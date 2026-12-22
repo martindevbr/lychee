@@ -24,6 +24,8 @@ const XS_IMM = 3
 const XT_RELEASE = 0
 // stops the program
 const XT_TRAP = 1
+// the message and the place of several copies of a check, and the jump to __trap
+const XT_TAIL = 4
 // LYCHEE_OVF=log: reports an overflow and goes back
 const XT_NOTE = 2
 // the 64-bit divide of rax by `reg`, for operands that do not fit in 32 bits
@@ -65,7 +67,11 @@ struct XmEmit {
 	// label of each block
 	blocks []int
 	stubs []XmStub
-	// label of the trap for a message and a place, by message << 32 | place
+	// The traps: their labels by message << 32 | place, and by copy << 32 | the first. The
+	// copies of one check share the code that loads the message (XT_TAIL).
+	tails map[int]int
+	uses []int
+	tail_at []int
 	traps map[int]int
 	// sweep over the intervals, for the registers that are live across a release: the next
 	// interval, and the end and register of those that go on

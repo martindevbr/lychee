@@ -178,7 +178,7 @@ fn xe_params(e XmEmit) {
 fn xm_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, short []bool) XmEmit {
 	n := len(f.blocks)
 	a := xm_asm(short)
-	e := XmEmit{g: g, f: f, al: al, info: info, a: a, traps: make(map[int]int)}
+	e := XmEmit{g: g, f: f, al: al, info: info, a: a, tails: make(map[int]int), traps: make(map[int]int)}
 	// Frame: outgoing arguments at the bottom, then the stack slots of spilled values.
 	e.out_area = 8 * info.out_words
 	for r in ra_callee_order() {
@@ -259,9 +259,9 @@ fn xe_stub(e XmEmit, s XmStub) {
 		regs := [RA_RAX, RA_RCX, RA_RDX, RA_R8, RA_R9, RA_R10, RA_R11]
 		for r in regs { xm_push(a, r) }
 		xm_alu_i(a, 5, RA_RSP, 8)
-		xe_static_addr(e, RA_RCX, s.place)
+		xe_static_addr(e, RA_RCX, ir_place(s.place))
 		xe_call(e, e.g.ovf_log)
-		xe_site(e, e.g.p.cx.statics.place_pos[s.place] or 0, 8)
+		xe_site(e, (e.g.p.cx.statics.place_pos[ir_place(s.place)] or 0) | (ir_copy(s.place) << 32), 8)
 		xm_alu_i(a, 0, RA_RSP, 8)
 		reverse(regs)
 		for r in regs { xm_pop(a, r) }
@@ -272,10 +272,20 @@ fn xe_stub(e XmEmit, s XmStub) {
 		xm_rr(a, 1, 0xF7, 7, s.reg)
 		xm_jmp(a, s.back)
 	} else {
-		xe_static_addr(e, RA_RCX, s.msg)
-		xe_static_addr(e, RA_RDX, s.place)
-		xe_call(e, e.g.trap)
-		xe_site(e, e.g.p.cx.statics.place_pos[s.place] or 0, 0)
+		// As called from the stub, whichever way it goes: a tail leaves the return address.
+		if s.kind == XT_TAIL || e.uses[s.reg] == 1 {
+			xe_static_addr(e, RA_RCX, s.msg)
+			xe_static_addr(e, RA_RDX, ir_place(s.place))
+		}
+		if s.kind == XT_TAIL {
+			xm_b(a, 0xE9)
+			xm_d32(a, 0)
+			append(a.call_at, len(a.code) - 4)
+			append(a.call_to, e.g.trap)
+			return
+		}
+		if e.uses[s.reg] == 1 { xe_call(e, e.g.trap) } else { xm_calls(a, s.back) }
+		xe_site(e, (e.g.p.cx.statics.place_pos[ir_place(s.place)] or 0) | (ir_copy(s.place) << 32), 0)
 	}
 }
 

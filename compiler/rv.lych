@@ -57,7 +57,7 @@ struct RvGen {
 // ---- before generation ----
 
 fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
-	p := BkProg{cx: cx, linux: false, funcs: lowered, keep: [], helpers: []}
+	p := BkProg{cx: cx, copies: op_copies(false), linux: false, funcs: lowered, keep: [], helpers: []}
 	stubs := ru_names()
 	for i, name in cx.names {
 		if starts_with(name, "__") && contains(stubs, px_plain(name)) { p.funcs[i] = none }

@@ -2,6 +2,61 @@
 
 import "ir.lych"
 import "opt_flow.lych"
+import "opt_reuse.lych"
+
+// The copies made of functions, for stack traces: they show the calls that a copy replaced.
+// Copy k is of function funcs[k], for the call at ats[k], a position with the copy that the
+// call itself belongs to above it (ir_place, ir_copy). Copy 0 is no copy.
+struct OpCopies {
+	// false when nobody asks: then every instruction belongs to copy 0
+	on bool
+	funcs []int
+	ats []int
+}
+
+fn op_copies(on bool) OpCopies {
+	return OpCopies{on: on, funcs: [-1], ats: [0]}
+}
+
+// The copies of one body: those that it holds become copies inside this one.
+struct OpInto {
+	all OpCopies
+	// this copy
+	own int
+	// the numbers of the copies in the body, and their numbers here
+	old []int
+	new []int
+}
+
+// True for a function that stack traces leave out.
+fn op_unseen(name str) bool {
+	return starts_with(name, "__") && !starts_with(name, "__lambda") && !starts_with(name, "__test_")
+}
+
+fn op_into(all OpCopies, call IrInst, caller str, callee str) OpInto {
+	if !all.on { return OpInto{all: all} }
+	// Between two functions of the runtime there is nothing to show.
+	if op_unseen(caller) && op_unseen(callee) { return OpInto{all: all, own: ir_copy(call.sub)} }
+	append(all.funcs, call.x)
+	append(all.ats, call.sub)
+	return OpInto{all: all, own: len(all.funcs) - 1}
+}
+
+// The place v of an instruction of the body, in the copy.
+fn op_place_in(into OpInto, v int) int {
+	if !into.all.on { return v }
+	k := ir_copy(v)
+	if k == 0 { return ir_place(v) | (into.own << 32) }
+	for j, o in into.old {
+		if o == k { return ir_place(v) | (into.new[j] << 32) }
+	}
+	at := op_place_in(into, into.all.ats[k])
+	append(into.all.funcs, into.all.funcs[k])
+	append(into.all.ats, at)
+	append(into.old, k)
+	append(into.new, len(into.all.funcs) - 1)
+	return ir_place(v) | ((len(into.all.funcs) - 1) << 32)
+}
 
 fn op_moved(v int, by int) int {
 	if ir_is_reg(v) { return v + by }
@@ -38,7 +93,7 @@ fn op_wanted(i IrInst, inlinable []bool) bool {
 // Replaces calls to small finished functions by a copy of their body. The callee's registers
 // are renumbered above the caller's, its parameters become copies of the arguments, and each
 // of its returns becomes a copy into the call's results and a jump to the code after the call.
-fn op_inline(f IrFunc, funcs []?IrFunc, inlinable []bool) bool {
+fn op_inline(f IrFunc, funcs []?IrFunc, inlinable []bool, copies OpCopies) bool {
 	found := false
 	for b in f.blocks {
 		for i in b.insts {
@@ -74,7 +129,8 @@ fn op_inline(f IrFunc, funcs []?IrFunc, inlinable []bool) bool {
 				after := entry + len(callee.blocks)
 				append(cur.insts, IrInst{op: IR_JMP, d: -1, x: entry})
 				append(out, cur)
-				for cb in callee.blocks { append(out, op_inline_block(cb, b, i, base, entry, after)) }
+				into := op_into(copies, i, f.name, callee.name)
+				for cb in callee.blocks { append(out, op_inline_block(cb, b, i, base, entry, after, into)) }
 				cur = IrBlock{insts: [], depth: b.depth, cold: b.cold}
 			}
 		}
@@ -95,7 +151,7 @@ fn op_inline(f IrFunc, funcs []?IrFunc, inlinable []bool) bool {
 }
 
 // A block of a callee as it stands in the caller, in place of `call` in block b.
-fn op_inline_block(cb IrBlock, b IrBlock, call IrInst, base int, entry int, after int) IrBlock {
+fn op_inline_block(cb IrBlock, b IrBlock, call IrInst, base int, entry int, after int, into OpInto) IrBlock {
 	insts := make([]IrInst, 0)
 	for i in cb.insts {
 		if i.op == IR_RET {
@@ -106,6 +162,9 @@ fn op_inline_block(cb IrBlock, b IrBlock, call IrInst, base int, entry int, afte
 			continue
 		}
 		j := op_copy_inst(i, base)
+		if j.op == IR_CALL { j.sub = op_place_in(into, j.sub) }
+		if j.op == IR_TRAP { j.y = op_place_in(into, j.y) }
+		if op_checked(j) { j.x = op_place_in(into, j.x) }
 		if j.op == IR_JMP || j.op == IR_BR { j.x += entry }
 		if j.op == IR_BR { j.y += entry }
 		append(insts, j)

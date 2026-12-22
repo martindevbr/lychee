@@ -86,10 +86,15 @@ const OP_RECURSIVE_LIMIT = 24
 // Optimizes every function, callees before callers, so that a call can be replaced by the
 // finished body of a small callee.
 fn op_run(funcs []?IrFunc, o OpOpts) {
+	op_run_noted(funcs, o, op_copies(false))
+}
+
+// The same, and fills in which copies were made.
+fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 	inlinable := make([]bool, len(funcs))
 	for i in op_postorder(funcs) {
 		if f := funcs[i] {
-			op_optimize(f, o, funcs, inlinable)
+			op_optimize(f, o, funcs, inlinable, copies)
 			recursive := op_calls(f, i)
 			cost := op_cost(f)
 			if o.inline && recursive && cost <= OP_RECURSIVE_LIMIT {
@@ -97,7 +102,7 @@ fn op_run(funcs []?IrFunc, o OpOpts) {
 				// of those calls: one level of the recursion then runs without a call.
 				funcs[i] = op_copy(f)
 				inlinable[i] = true
-				op_inline(f, funcs, inlinable)
+				for _ in 0..op_x() { op_inline(f, funcs, inlinable, copies) }
 				inlinable[i] = false
 				op_simplify(f, o)
 				funcs[i] = f
@@ -137,9 +142,9 @@ fn op_exit_releases(funcs []?IrFunc, entry int, main int) {
 	}
 }
 
-fn op_optimize(f IrFunc, o OpOpts, funcs []?IrFunc, inlinable []bool) {
+fn op_optimize(f IrFunc, o OpOpts, funcs []?IrFunc, inlinable []bool, copies OpCopies) {
 	op_cleanup(f)
-	if o.inline { op_inline(f, funcs, inlinable) }
+	if o.inline { op_inline(f, funcs, inlinable, copies) }
 	op_simplify(f, o)
 }
 
@@ -258,3 +263,5 @@ fn op_cost(f IrFunc) int {
 	}
 	return cost
 }
+
+fn op_x() int { return parse_int(env("LYCHEE_X") or "1") or 1 }

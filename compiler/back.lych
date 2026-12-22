@@ -3,6 +3,7 @@
 
 import "lower.lych"
 import "opt.lych"
+import "opt_inline.lych"
 import "regalloc.lych"
 
 struct BkProg {
@@ -11,6 +12,8 @@ struct BkProg {
 	// per function of the program: its form, or none for one that is not lowered (not
 	// reached, or extern) or whose machine code the compiler supplies
 	funcs []?IrFunc
+	// the copies that inlining made, for stack traces
+	copies OpCopies
 	// functions that are still reached after inlining
 	keep []bool
 	// Functions of the system layer that the generator calls for IR_COPY, IR_FILL, IB_MULH and
@@ -36,7 +39,7 @@ fn bk_is_stub(name str, linux bool) bool {
 
 // Optimizes the functions of a lowered program (`lw_program`) in place.
 fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
-	p := BkProg{cx: cx, linux: linux, funcs: lowered, keep: [], helpers: []}
+	p := BkProg{cx: cx, linux: linux, funcs: lowered, copies: op_copies(true), keep: [], helpers: []}
 	for i, f in cx.prog.funcs {
 		if bk_is_stub(f.name, linux) { p.funcs[i] = none }
 	}
@@ -44,7 +47,7 @@ fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
 	main := cx.index["main"] or -1
 	// A `main` used as a value can be called from anywhere.
 	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
-	op_run(p.funcs, op_opts(env("LYCHEE_OPT") or ""))
+	op_run_noted(p.funcs, op_opts(env("LYCHEE_OPT") or ""), p.copies)
 	roots := [entry]
 	if has(cx.index, "__setgb") { append(roots, cx.index["__setgb"]) }
 	p.keep = bk_reached(p, roots)

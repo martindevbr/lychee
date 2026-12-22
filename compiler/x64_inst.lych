@@ -312,13 +312,22 @@ fn xe_float_branch(e XmEmit, i IrInst, yes int, no int, next int) {
 }
 
 // The label of the stub that stops the program with this message and place, shared by every
-// check of the function that has both.
+// check of the function that has both and belongs to the same copy.
 fn xe_trap_entry(e XmEmit, msg int, place int) int {
-	key := (msg << 32) | place
+	tail := e.tails[(msg << 32) | ir_place(place)] or -1
+	if tail < 0 {
+		tail = len(e.uses)
+		e.tails[(msg << 32) | ir_place(place)] = tail
+		append(e.uses, 0)
+		append(e.tail_at, xm_label(e.a))
+	}
+	key := (place - ir_place(place)) | tail
 	if has(e.traps, key) { return e.traps[key] }
+	e.uses[tail] += 1
+	if e.uses[tail] == 2 { append(e.stubs, XmStub{kind: XT_TAIL, entry: e.tail_at[tail], msg: msg, place: place}) }
 	l := xm_label(e.a)
 	e.traps[key] = l
-	append(e.stubs, XmStub{kind: XT_TRAP, entry: l, msg: msg, place: place})
+	append(e.stubs, XmStub{kind: XT_TRAP, entry: l, back: e.tail_at[tail], reg: tail, msg: msg, place: place})
 	return l
 }
 

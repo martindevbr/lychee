@@ -34,7 +34,7 @@ fn wm_is_stub(name str) bool {
 
 // Optimizes a lowered program for this target, as bk_optimize does for the others.
 fn wm_prepare(cx LwCx, lowered []?IrFunc) BkProg {
-	p := BkProg{cx: cx, linux: false, funcs: lowered, keep: [], helpers: []}
+	p := BkProg{cx: cx, copies: op_copies(false), linux: false, funcs: lowered, keep: [], helpers: []}
 	for i, name in cx.names {
 		if !starts_with(name, "__") { continue }
 		if wm_is_stub(name) { p.funcs[i] = none }
