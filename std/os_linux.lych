@@ -111,6 +111,33 @@ fn __os_pages(size int) int {
 	return p
 }
 
+// The heap grows by 1 MB at a time up to 4 MB, which keeps small programs small, and then by a
+// quarter of what it has, in huge pages of 2 MB. The first use of an ordinary page of 4 KB
+// stops the program for the kernel to provide it; a huge page does that once for 512 of them,
+// at about a fifth of the cost.
+fn __os_chunk_size(have int) int {
+	if have < 4194304 { return 1048576 }
+	return min(max((have >> 2) & -2097152, 2097152), 67108864)
+}
+
+fn __os_chunk_round(n int) int {
+	if n < 2097152 { return (n + 65535) & -65536 }
+	return (n + 2097151) & -2097152
+}
+
+// Zeroed pages for the heap. From 2 MB on they start at a multiple of 2 MB and ask for huge
+// pages with madvise(MADV_HUGEPAGE); a kernel without them ignores that.
+fn __os_chunk(size int) int {
+	if size < 2097152 { return __os_pages(size) }
+	p := __os_pages(size + 2097152)
+	if p == 0 { return 0 }
+	q := (p + 2097151) & -2097152
+	if q > p { __os_unpages(p, q - p) }
+	if q < p + 2097152 { __os_unpages(q + size, p + 2097152 - q) }
+	__syscall(28, q, size, 14, 0, 0, 0)
+	return q
+}
+
 // Writes to standard output (fd 1) or standard error (fd 2).
 fn __os_write(fd int, p int, n int) {
 	__write_all(fd, p, n)

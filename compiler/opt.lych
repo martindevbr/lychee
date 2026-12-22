@@ -2069,7 +2069,7 @@ fn op_pow2_div(i IrInst) bool {
 fn op_has_checks(f IrFunc) bool {
 	for b in f.blocks {
 		for i in b.insts {
-			if op_pow2_div(i) || (i.op == IR_TRAP && i.sub == CC_UGE) || op_checked(i) { return true }
+			if op_pow2_div(i) || i.op == IR_TRAP || op_checked(i) { return true }
 		}
 	}
 	return false
@@ -2109,7 +2109,8 @@ fn op_find_defs(c OpRanges, f IrFunc) {
 // values bounded by the test of the loop or `if` they sit under, such as `i + 1` below
 // `while i < n`. A value that is never negative is also divided by a power of two with one
 // shift, and its remainder taken with one mask, instead of the five instructions that round
-// a negative value toward zero. Bounds checks that always pass go away.
+// a negative value toward zero. Bounds checks that always pass go away, and so do the tests of
+// a divisor for 0 and for -1 when its range has neither.
 fn op_ranges(f IrFunc) bool {
 	if !op_has_checks(f) { return false }
 	c := op_new_ranges(f)
@@ -2117,9 +2118,20 @@ fn op_ranges(f IrFunc) bool {
 	plain := make([]IrInst, 0)
 	shifts := make([]IrInst, 0)
 	inside := make([]int, 0)
+	jumps := make([]IrInst, 0)
+	kept := make([]int, 0)
 	for b, blk in f.blocks {
 		for k, i in blk.insts {
-			if i.op == IR_TRAP {
+			if (i.op == IR_BR || i.op == IR_TRAP) && !ir_is_reg(i.b) && i.sub <= CC_GE {
+				v := op_settled(i.sub, op_at(c, i.a, b, k), i.b)
+				if i.op == IR_TRAP {
+					if v == 0 { append(inside, (b << 32) | k) }
+				} else if v >= 0 {
+					append(jumps, i)
+					// Only the way taken is kept, once every instruction is judged.
+					append(kept, v)
+				}
+			} else if i.op == IR_TRAP {
 				if i.sub != CC_UGE || !ir_is_reg(i.b) { continue }
 				n := ir_num(i.b)
 				if c.def_from[n + 1] == c.def_from[n] + 1 && op_at(c, i.a, b, k).lo >= 0 && op_less(c, i.a, 0, n, b, k, 8) { append(inside, (b << 32) | k) }
@@ -2146,9 +2158,38 @@ fn op_ranges(f IrFunc) bool {
 			i.b -= 1
 		}
 	}
+	for n, i in jumps {
+		if kept[n] == 0 { i.x = i.y }
+		i.op = IR_JMP
+		i.sub = 0
+		i.a = 0
+		i.b = 0
+		i.y = 0
+	}
 	reverse(inside)
 	for at in inside { remove(f.blocks[at >> 32].insts, at & 4294967295) }
-	return len(plain) > 0 || len(shifts) > 0 || len(inside) > 0
+	if len(jumps) > 0 { op_cleanup(f) }
+	return len(plain) > 0 || len(shifts) > 0 || len(inside) > 0 || len(jumps) > 0
+}
+
+// What a signed comparison of a value of range r with a constant gives: 1, 0, or -1 when the
+// range does not settle it.
+fn op_settled(cc int, r OpRange, c int) int {
+	yes := false
+	no := false
+	if cc == CC_EQ || cc == CC_NE {
+		yes = r.lo == r.hi && r.lo == c
+		no = r.hi < c || c < r.lo
+	} else if cc == CC_LT || cc == CC_GE {
+		yes = r.hi < c
+		no = r.lo >= c
+	} else {
+		yes = r.hi <= c
+		no = r.lo > c
+	}
+	if !yes && !no { return -1 }
+	if yes != (cc == CC_NE || cc == CC_GE || cc == CC_GT) { return 1 }
+	return 0
 }
 
 // What op_at needs to know about a function.

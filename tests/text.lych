@@ -1,5 +1,6 @@
 // Tests for the text form of every type and for empty list literals.
 // Run with: lychee test tests/text.lych
+import "std/fs"
 
 enum Light {
 	Off
@@ -135,4 +136,16 @@ test "kinds of characters" {
 	assert !is_letter('@') && !is_letter('[') && !is_letter('`') && !is_letter('{') && !is_letter("é"[0])
 	assert is_space(' ') && is_space('\t') && is_space('\n') && is_space('\r') && !is_space('_')
 	assert all(bytes("a1"), c => is_letter(c) || is_digit(c))
+}
+
+test "a short text in memory used before ends with a zero byte, as the system wants names" {
+	// The interpreter outside Linux has files of its own and does not see this one.
+	if !file_exists("tests/text.lych") { return }
+	for n in 0..32 {
+		junk := make([]str, 0)
+		for i in 0..40 { append(junk, repeat("z", 31)) }
+		junk = []
+		name := "tests/text.lych"[..n % 6] + "tests/text.lych"[n % 6..]
+		assert file_exists(name) && file_exists("${name[..5]}/${name[6..]}") && file_exists(lower(upper(name)))
+	}
 }
