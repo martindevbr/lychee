@@ -1,0 +1,72 @@
+// std/sparse on grids: the heat equation on a square and in a cube, and the first with a wind,
+// which makes it not symmetric. sparse.py runs it next to SciPy.
+import "std/sparse"
+
+fn grid(n int, deep int, wind float) Csr {
+	row := make([]int, 0)
+	col := make([]int, 0)
+	data := make([]float, 0)
+	for z in 0..deep {
+		for y in 0..n {
+			for x in 0..n {
+				i := (z * n + y) * n + x
+				js := [i]
+				vs := [4.0]
+				if deep > 1 { vs[0] = 6.0 }
+				if x > 0 {
+					append(js, i - 1)
+					append(vs, -1 - wind)
+				}
+				if x < n - 1 {
+					append(js, i + 1)
+					append(vs, wind - 1)
+				}
+				if y > 0 { append(js, i - n) }
+				if y < n - 1 { append(js, i + n) }
+				if z > 0 { append(js, i - n * n) }
+				if z < deep - 1 { append(js, i + n * n) }
+				for k, j in js {
+					append(row, i)
+					append(col, j)
+					if k < len(vs) { append(data, vs[k]) } else { append(data, -1) }
+				}
+			}
+		}
+	}
+	size := n * n * deep
+	return csr(size, size, row, col, data)
+}
+
+fn bench(name str, what str, rounds int, f fn() float) {
+	best := 1e18
+	keep := 0.0
+	for r in 0..rounds {
+		t := time_ms()
+		keep = f()
+		best = min(best, float(time_ms() - t))
+	}
+	println("${name};${what};${fmt(best, 0)};${keep}")
+}
+
+fn off(a Csr, x []float, b []float) float {
+	return norm(vec_sub(spmv(a, x), b)) / norm(b)
+}
+
+fn main() ! {
+	for s in [[100, 1], [300, 1], [30, 30]] {
+		what := "${s[0]}x${s[0]}"
+		if s[1] > 1 { what += "x${s[1]}" }
+		a := grid(s[0], s[1], 0)
+		w := grid(s[0], s[1], 0.5)
+		b := make([]float, a.rows, 1)
+		bench("csr", what, 3, () => float(len(grid(s[0], s[1], 0).data)))
+		bench("spmv, 100 times", what, 3, () => {
+			x := b
+			for i in 0..100 { x = spmv(a, b) }
+			return x[0]
+		})
+		bench("cg", what, 3, () => off(a, cg(a, b, 1e-10) or b, b))
+		bench("gmres", what, 3, () => off(w, gmres(w, b, 1e-10) or b, b))
+		bench("spsolve", what, 2, () => off(w, spsolve(w, b) or b, b))
+	}
+}

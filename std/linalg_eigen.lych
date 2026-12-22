@@ -11,21 +11,31 @@ fn eigh(a Mat) !Eigh {
 	for i, v in w { w[i] = v / scale }
 	d := make([]float, n)
 	e := make([]float, n)
-	// The rows of z are the eigenvectors while the rotations are applied.
-	z := __la_waves(__la_tridiagonal(__la_p(w), n, d, e), true)
-	__la_ql(d, e, z)?
+	f := __la_tridiagonal(__la_p(w), n, d, e)
 	order := make([]int, n)
 	for i in 0..n { order[i] = i }
+	if n > 2 * __LA_DIVIDE {
+		q := zeros(n, n)
+		__la_conquer(d, e, 0, n, q)?
+		sort_by(order, i => d[i])
+		x := zeros(n, n)
+		for i, o in order { __copy(__la_p(x.data) + i * n * 8, __la_p(q.data) + o * n * 8, n * 8) }
+		__la_onto(f.vs, f.tau, 1, x, false)
+		return Eigh{values: map(order, o => d[o] * scale), vectors: transpose(x)}
+	}
+	// The rows of z are the eigenvectors while the rotations are applied.
+	z := __la_waves(__la_form(f.vs, f.tau, 1, n), true)
+	__la_ql(d, e, z)?
 	sort_by(order, i => d[i])
 	return Eigh{values: map(order, o => d[o] * scale), vectors: __la_columns(z, order, make([]float, n, 1))}
 }
 
 // Turns the symmetric matrix of n rows at a into t = q^T a q with the diagonal d and e beside
-// it, and returns the rows of q^T.
+// it, and returns the reflections of q, the first with its 1 in column 1.
 //
 // The reflections of a panel of rows are kept apart: the matrix after some of them is
 // a - sum of v w^T + w v^T, and that sum is subtracted once per panel.
-fn __la_tridiagonal(a int, n int, d []float, e []float) Mat {
+fn __la_tridiagonal(a int, n int, d []float, e []float) __LaQr {
 	la := n * 8
 	k := max(n - 2, 0)
 	vs := zeros(k, n)
@@ -86,7 +96,7 @@ fn __la_tridiagonal(a int, n int, d []float, e []float) Mat {
 	}
 	for i in k..n { d[i] = __la_g(a + (i * n + i) * 8) }
 	if n > 1 { e[n - 2] = __la_g(a + ((n - 2) * n + n - 1) * 8) }
-	return __la_form(vs, tau, 1, n)
+	return __LaQr{vs: vs, tau: tau}
 }
 
 // w += a v for the symmetric matrix of n rows of which the part on and above the diagonal is at
