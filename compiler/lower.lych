@@ -333,16 +333,24 @@ struct LwReach {
 	work []int
 }
 
-fn lw_reach_expr(r LwReach, e PxTE) {
-	name := ""
+// The functions that every program needs, whatever it calls.
+fn lw_roots() []str {
+	return ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"]
+}
+
+// The function that an expression names, or "": a call, or a function used as a value, which
+// may be called from anywhere.
+fn lw_named(e PxTE) str {
 	match e.k {
-		TeCall(n, _) { name = n }
-		// A function used as a value may be called from anywhere, so it stays in the program.
-		TeFuncRef(n) { name = n }
-		TeClosure(n, _, _) { name = n }
-		else { return }
+		TeCall(n, _) { return n }
+		TeFuncRef(n) { return n }
+		TeClosure(n, _, _) { return n }
+		else { return "" }
 	}
-	i := r.index[name] or -1
+}
+
+fn lw_reach_expr(r LwReach, e PxTE) {
+	i := r.index[lw_named(e)] or -1
 	if i >= 0 { append(r.work, i) }
 }
 
@@ -350,7 +358,7 @@ fn lw_reach_expr(r LwReach, e PxTE) {
 fn lw_reachable(cx LwCx) []bool {
 	live := make([]bool, len(cx.prog.funcs))
 	r := LwReach{index: cx.index, work: []}
-	for n in ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"] {
+	for n in lw_roots() {
 		if has(cx.index, n) { append(r.work, cx.index[n]) }
 	}
 	while len(r.work) > 0 {

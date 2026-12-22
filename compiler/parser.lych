@@ -48,6 +48,39 @@ fn px_parse(src str, file str) PxParsed {
 	return px_parse_tokens(lx.toks, file)
 }
 
+// Lexes and parses a file of the library without the bodies of its functions.
+fn px_parse_outline(src str, file str) PxParsed {
+	lx := px_lex_outline(src, file)
+	if len(lx.diags) > 0 { return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: lx.diags} }
+	r := px_parse_tokens(lx.toks, file)
+	r.src = src
+	r.unread = lx.unread
+	return r
+}
+
+// Parses a body that was left unread. Its nodes get the next ids of the file.
+fn px_parse_body(r PxParsed, u PxUnread, diags []PxDiag) PxBlock {
+	lx := px_lexer_new(r.src[u.start..u.end], u.line, u.col, px_keywords())
+	px_lex_run(lx) catch e {
+		append(diags, PxDiag{file: r.file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
+		return PxBlock{stmts: [], inline: true, open: "", tail: []}
+	}
+	enums := make(map[str]bool)
+	for it in r.unit.items {
+		match it.k {
+			ItEnum(n, _, _, _) { enums[n] = true }
+			else { }
+		}
+	}
+	p := px_parser_new(lx.toks, r.file, r.ids, enums, r.notes)
+	b := px_block(p) catch e {
+		append(diags, PxDiag{file: r.file, line: p.err_line, col: p.err_col, code: "E001", msg: p.err_msg, fix: p.err_fix})
+		return PxBlock{stmts: [], inline: true, open: "", tail: []}
+	}
+	px_settle_methods(p, r.unit)
+	return b
+}
+
 fn px_parser_new(toks []PxTok, file str, ids PxIds, enums map[str]bool, notes map[int]PxNote) PxParser {
 	p := PxParser{toks: make([]PxTok, 0), i: 0, file: file, cmts: make([]PxTok, 0), cs: make([]int, 0), ce: make([]int, 0), pending: make([]PxTok, 0), ids: ids, enums: enums, qualified: -1, notes: notes}
 	start := 0

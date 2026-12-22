@@ -69,13 +69,19 @@ fn ld_diag(l PxLoader, file str, pos int, code str, msg str, fix str) {
 	append(l.diags, PxDiag{file: file, line: px_pos_line(pos), col: px_pos_col(pos), code: code, msg: msg, fix: fix})
 }
 
+// The text of a standard file is read without the bodies of its functions.
+fn ld_parse(l PxLoader, name str, src str, trusted bool) PxParsed {
+	if trusted && name != "<entry>" && (env("LYCHEE_CHECK") or "") != "all" { return px_parse_outline(src, name) }
+	return px_parse(src, name)
+}
+
 // Adds one file. False when it, or a file it imports, has errors (then in l.diags).
 fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 	prog := l.prog
 	file := len(prog.files)
 	append(prog.files, name)
 	append(prog.trusted, trusted)
-	r := px_parse(src, name)
+	r := ld_parse(l, name, src, trusted)
 	append(prog.parses, r)
 	while len(l.links) <= file { append(l.links, make([]PxLink, 0)) }
 	if len(r.diags) > 0 {
@@ -107,6 +113,7 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 		ld_diag(l, name, px_pos(1, 1), "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")
 		return false
 	}
+	nth := 0
 	for it in r.unit.items {
 		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
@@ -127,9 +134,14 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 				}
 				body := PxBlock{stmts: [], inline: true, open: "", tail: []}
 				if b := f.body { body = b }
+				var unread ?PxUnread = none
+				if nth < len(r.unread) && r.unread[nth].line == r.ids.lines[it.id] {
+					unread = r.unread[nth]
+					nth += 1
+				}
 				sym := f.name
 				if f.sym != "" { sym = px_unescape(f.sym) }
-				append(prog.funcs, PxPFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: px_unescape(f.dll), sym: sym})
+				append(prog.funcs, PxPFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: px_unescape(f.dll), sym: sym})
 			}
 			ItTest(tname, body) {
 				fname := "__test_${len(l.tests)}"

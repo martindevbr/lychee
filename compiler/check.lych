@@ -9,6 +9,7 @@
 
 import "parser.lych"
 import "tast.lych"
+import "lower.lych"
 
 // ---- the program before checking ----
 
@@ -20,6 +21,9 @@ struct PxPFunc {
 	ret PxType
 	fallible bool
 	body PxBlock
+	// a function of the library is parsed when the program reaches it: until then, where
+	// its body is
+	unread ?PxUnread
 	file int
 	pos int
 	is_test bool
@@ -3343,6 +3347,7 @@ fn ck_any_err(c PxCk, es []PxTE) bool {
 // what is known by then.
 fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, pos int, fok bool, expect int, targs []int) PxTE {
 	g := c.gfuncs[gname]
+	ck_read_body(c, g)
 	gp := c.g_ptys[gname]
 	gr := c.g_ret[gname]
 	name := px_plain(gname)
@@ -4513,23 +4518,82 @@ fn px_check(prog PxProgram) PxCheckOut {
 			c.g_ret[f.name] = ret
 		}
 	}
-	for k, f in prog.funcs {
-		if len(f.tparams) == 0 { append(out.funcs, ck_body(c, prog, f, f.name, fptys[k], frets[k], make(map[str]int), make(map[int]str), 0, ck_show(c, frets[k]))) }
+	// The functions of the program are all checked; of the library, the ones that the program
+	// reaches, each when a checked body first names it. LYCHEE_CHECK=all checks every function
+	// of the library, for those who work on it.
+	all := (env("LYCHEE_CHECK") or "") == "all"
+	r := CkReach{index: make(map[str]int), wanted: make([]bool, len(prog.funcs)), todo: []}
+	for i, f in prog.funcs { r.index[f.name] = i }
+	for i, f in prog.funcs {
+		if all || !prog.trusted[f.file] { ck_reach(r, i) }
 	}
-	// Instances of generic functions, in the order they were first called.
-	k := 0
-	while k < len(c.pending) {
-		p := c.pending[k]
-		c.redirect_pos = p.site_pos
-		c.redirect_file = p.site_file
-		c.redirect_name = px_plain(p.name)
-		append(out.funcs, ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text))
-		k += 1
+	for n in lw_roots() { ck_reach(r, r.index[n] or -1) }
+	bodies := make([]?PxTFunc, len(prog.funcs))
+	// Instances of generic functions come in the order they were first called.
+	insts := make([]PxTFunc, 0)
+	next := 0
+	lifted := 0
+	while true {
+		if next < len(r.todo) {
+			i := r.todo[next]
+			next += 1
+			f := prog.funcs[i]
+			if f.is_ext || len(f.tparams) > 0 { continue }
+			c.redirect_pos = -1
+			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, ck_show(c, frets[i]))
+			bodies[i] = tf
+			lw_walk(r, tf.body, (x, s) => { }, ck_reach_expr)
+		} else if lifted < len(c.new_funcs) {
+			lw_walk(r, c.new_funcs[lifted].body, (x, s) => { }, ck_reach_expr)
+			lifted += 1
+		} else if len(insts) < len(c.pending) {
+			p := c.pending[len(insts)]
+			c.redirect_pos = p.site_pos
+			c.redirect_file = p.site_file
+			c.redirect_name = px_plain(p.name)
+			tf := ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text)
+			append(insts, tf)
+			lw_walk(r, tf.body, (x, s) => { }, ck_reach_expr)
+		} else {
+			break
+		}
 	}
+	// Extern functions have no body and are all kept.
+	for i, f in prog.funcs {
+		if f.is_ext { bodies[i] = ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, "") }
+		if tf := bodies[i] { append(out.funcs, tf) }
+	}
+	for f in insts { append(out.funcs, f) }
 	for f in c.new_funcs { append(out.funcs, f) }
 	for s in c.new_structs { append(out.structs, s) }
 	for e in c.new_enums { append(out.enums, e) }
 	return PxCheckOut{prog: out, diags: c.diags}
+}
+
+// The functions of the program that a checked body names, in the order they were met.
+struct CkReach {
+	index map[str]int
+	wanted []bool
+	todo []int
+}
+
+fn ck_reach(r CkReach, i int) {
+	if i < 0 || r.wanted[i] { return }
+	r.wanted[i] = true
+	append(r.todo, i)
+}
+
+fn ck_reach_expr(r CkReach, e PxTE) {
+	n := lw_named(e)
+	if n != "" { ck_reach(r, r.index[n] or -1) }
+}
+
+// Parses the body of a function of the library that was left unread.
+fn ck_read_body(c PxCk, f PxPFunc) {
+	if u := f.unread {
+		f.unread = none
+		f.body = px_parse_body(c.parses[f.file], u, c.diags)
+	}
 }
 
 // Checks the body of a function: a plain one, or an instance of a generic one with its type
@@ -4548,6 +4612,7 @@ fn ck_body(c PxCk, prog PxProgram, f PxPFunc, name str, ptys []int, ret int, ten
 	c.outer = []
 	c.depth = depth
 	for k, p in f.params { ck_declare(c, p, ptys[k], f.pos) }
+	ck_read_body(c, f)
 	cv := PxConv{ids: prog.parses[f.file].ids, notes: prog.parses[f.file].notes}
 	body := ck_block_noscope(c, cv_block(cv, f.body))
 	if ret != TY_VOID && !ck_diverges(body) { ck_error(c, f.pos, "E030", "function '${px_plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }

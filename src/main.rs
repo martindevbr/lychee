@@ -164,20 +164,49 @@ impl Loader {
         }
     }
 
+    /// Adds a file of the standard library, without the bodies of its functions.
+    fn add_std(&mut self, name: &str, src: &'static str) -> Result<(), Vec<Diag>> {
+        if self.ide.is_some() || check::check_everything() {
+            return self.add(name, src, true, None);
+        }
+        let file = self.prog.files.len() as u16;
+        let (tokens, unread) = lexer::lex_outline(src, file).map_err(|d| vec![d])?;
+        let from = self.prog.funcs.len();
+        self.add_tokens(name, src, tokens, true, None)?;
+        let mut unread = unread.into_iter().peekable();
+        for f in &mut self.prog.funcs[from..] {
+            if f.pos.file == file && unread.peek().map_or(false, |u| u.fn_line == f.pos.line) {
+                f.unread = unread.next().map(|u| (&src[u.range], u.pos));
+            }
+        }
+        Ok(())
+    }
+
     fn add(&mut self, name: &str, src: &str, trusted: bool, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
+        let file = self.prog.files.len() as u16;
+        let tokens = if self.ide.is_some() {
+            let (t, d) = lsp::lex_lenient(src, file);
+            self.fail(d)?;
+            t
+        } else {
+            match lexer::lex(src.as_bytes(), file, 1, 1) {
+                Ok(t) => t,
+                Err(d) => {
+                    self.prog.files.push(name.to_string());
+                    return Err(vec![d]);
+                }
+            }
+        };
+        self.add_tokens(name, src, tokens, trusted, dir)
+    }
+
+    fn add_tokens(&mut self, name: &str, src: &str, tokens: Vec<lexer::Token>, trusted: bool, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
         let file = self.prog.files.len() as u16;
         self.prog.files.push(name.to_string());
         self.prog.trusted.push(trusted);
         if let Some(ide) = &mut self.ide {
             ide.sources.push(src.to_string());
         }
-        let tokens = if self.ide.is_some() {
-            let (t, d) = lsp::lex_lenient(src, file);
-            self.fail(d)?;
-            t
-        } else {
-            lexer::lex(src.as_bytes(), file, 1, 1).map_err(|d| vec![d])?
-        };
         let unit = match &mut self.ide {
             Some(ide) => {
                 let (unit, d) = parser::parse_partial(tokens);
@@ -240,7 +269,7 @@ impl Loader {
             }
             if !self.seen.iter().any(|s| s == name) {
                 self.seen.push(name.to_string());
-                self.add(name, src, true, None)?;
+                self.add_std(name, src)?;
             }
             return Ok(None);
         }
@@ -354,13 +383,14 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
 
 /// Loads and checks a program.
 fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
+    let loading = std::time::Instant::now();
     let mut l = Loader::new(None, os);
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
-    if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
+    if let Err(d) = l.add_std("std/prelude", PRELUDE) {
         return Err(fail(&l, d));
     }
     let layer = if os == Os::Linux { ("std/os_linux", OS_LINUX) } else { ("std/os_windows", OS_WINDOWS) };
-    if let Err(d) = l.add(layer.0, layer.1, true, None) {
+    if let Err(d) = l.add_std(layer.0, layer.1) {
         return Err(fail(&l, d));
     }
     let src = match std::fs::read_to_string(path) {
@@ -386,6 +416,7 @@ fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
         return Err(fail(&l, d));
     }
     let mut prog = l.prog;
+    let loaded = loading.elapsed();
     let started = std::time::Instant::now();
     let diags = check::check(&mut prog);
     let checked = started.elapsed();
@@ -394,7 +425,7 @@ fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
     }
     // LYCHEE_TIME=1 reports where the compile time goes.
     if std::env::var("LYCHEE_TIME").is_ok() {
-        eprintln!("check {} us", checked.as_micros());
+        eprintln!("load {} us, check {} us", loaded.as_micros(), checked.as_micros());
     }
     Ok(prog)
 }

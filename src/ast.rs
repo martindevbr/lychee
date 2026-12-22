@@ -253,6 +253,9 @@ pub struct Func {
     pub ret: Type,
     pub fallible: bool,
     pub body: Vec<Stmt>,
+    /// The text of the body, from its `{`, while nobody needed it: a function of the library
+    /// is parsed when the program reaches it.
+    pub unread: Option<(&'static str, Pos)>,
     pub pos: Pos,
     pub is_test: bool,
     pub test_name: String,

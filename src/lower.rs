@@ -1487,20 +1487,28 @@ fn borrowed(e: &Expr) -> bool {
     }
 }
 
+/// The functions that every program needs, whatever it calls.
+pub const ROOTS: [&str; 7] = ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"];
+
+/// Gives the name of every function that a body names: calls, and functions used as a value,
+/// which may be called from anywhere.
+pub fn called(body: &[Stmt], f: &mut dyn FnMut(&str)) {
+    walk_stmts(body, &mut |n| {
+        if let Node::E(Expr { kind: EK::Call(name, _) | EK::FuncRef(name) | EK::Closure(name, _, _), .. }) = n {
+            f(name);
+        }
+    });
+}
+
 /// Marks the functions the program can reach from its entry point.
 pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
     let mut live = vec![false; prog.funcs.len()];
-    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"].iter().filter_map(|n| index.get(n).copied()).collect();
+    let mut work: Vec<usize> = ROOTS.iter().filter_map(|n| index.get(n).copied()).collect();
     while let Some(i) = work.pop() {
         if std::mem::replace(&mut live[i], true) {
             continue;
         }
-        walk_stmts(&prog.funcs[i].body, &mut |n| {
-            // A function used as a value may be called from anywhere, so it stays in the program.
-            if let Node::E(Expr { kind: EK::Call(name, _) | EK::FuncRef(name) | EK::Closure(name, _, _), .. }) = n {
-                work.extend(index.get(name.as_str()).copied());
-            }
-        });
+        called(&prog.funcs[i].body, &mut |name| work.extend(index.get(name).copied()));
     }
     live
 }

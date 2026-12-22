@@ -32,6 +32,12 @@ pub fn parse_partial(tokens: Vec<Token>) -> (Unit, Vec<Diag>) {
     parse_items(tokens, true)
 }
 
+/// The body of a function whose text was left unread by `lexer::lex_outline`.
+pub fn parse_body(src: &str, pos: Pos) -> Result<Vec<Stmt>, Diag> {
+    let tokens = crate::lexer::lex(src.as_bytes(), pos.file, pos.line, pos.col)?;
+    Parser { t: tokens, i: 0, no_struct: false, skipped: None }.block()
+}
+
 /// Most brackets open at once, and most operators in one expression or `else` in one chain.
 /// The parser and the checker call themselves for each: more would end their stack.
 const DEPTH: usize = 200;
@@ -308,6 +314,7 @@ impl Parser {
                 test_name: name,
                 ext: None,
                 sym: String::new(),
+                unread: None,
                 nslots: 0,
                 slot_types: Vec::new(),
                 assigned: Vec::new(),
@@ -386,7 +393,7 @@ impl Parser {
         };
         let body = if ext.is_some() { Vec::new() } else { self.block()? };
         let sym = name.clone();
-        Ok(Func { name, tparams, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, nslots: 0, slot_types: Vec::new(), assigned: Vec::new() })
+        Ok(Func { name, tparams, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, unread: None, nslots: 0, slot_types: Vec::new(), assigned: Vec::new() })
     }
 
     fn ty(&mut self) -> R<Type> {

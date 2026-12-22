@@ -458,19 +458,45 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     // the notes of their first instance, and lifted literals are numbered past the end.
     let recording = c.rec.is_some();
     let gindex: HashMap<String, usize> = prog.funcs.iter().enumerate().filter(|(_, f)| !f.tparams.is_empty()).map(|(i, f)| (f.name.clone(), i)).collect();
-    for (fi, f) in prog.funcs.iter_mut().enumerate() {
-        if f.ext.is_some() || !f.tparams.is_empty() {
+    // The functions of the program are all checked; of the library, the ones that the program
+    // reaches, each when a checked body first names it.
+    let all = check_everything();
+    let index: HashMap<String, usize> = prog.funcs.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
+    let mut reach = Reach { index, wanted: vec![false; prog.funcs.len()], todo: Vec::new() };
+    for (i, f) in prog.funcs.iter().enumerate() {
+        if all || !c.trusted[f.pos.file as usize] {
+            reach.want(i);
+        }
+    }
+    for name in crate::lower::ROOTS {
+        reach.name(name);
+    }
+    // Instances of generic functions come in the order they were first called.
+    let (mut t, mut k, mut lifted) = (0, 0, 0);
+    loop {
+        if t < reach.todo.len() {
+            let fi = reach.todo[t];
+            t += 1;
+            let f = &mut prog.funcs[fi];
+            if f.ext.is_some() || !f.tparams.is_empty() {
+                continue;
+            }
+            let ret_text = f.ret.show();
+            c.redirect = None;
+            c.func = fi;
+            c.quiet = false;
+            c.check_func(f, HashMap::new(), HashMap::new(), 0, ret_text);
+            reach.body(&f.body);
             continue;
         }
-        let ret_text = f.ret.show();
-        c.redirect = None;
-        c.func = fi;
-        c.quiet = false;
-        c.check_func(f, HashMap::new(), HashMap::new(), 0, ret_text);
-    }
-    // Instances of generic functions, in the order they were first called.
-    let mut k = 0;
-    while k < c.pending.len() {
+        if lifted < c.new_funcs.len() {
+            reach.body(&c.new_funcs[lifted].body);
+            lifted += 1;
+            continue;
+        }
+        if k == c.pending.len() {
+            break;
+        }
         let p = std::mem::replace(&mut c.pending[k], Pending { func: empty_func(), tenv: HashMap::new(), known: HashMap::new(), depth: 0, ret_text: String::new(), site: None });
         let mut f = p.func;
         c.redirect = p.site.map(|s| (s, plain(&f.name).to_string()));
@@ -481,6 +507,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
             c.func = gindex.get(&g).copied().unwrap_or(usize::MAX);
         }
         c.check_func(&mut f, p.tenv, p.known, p.depth, p.ret_text);
+        reach.body(&f.body);
         if !recording {
             prog.funcs.push(f);
         }
@@ -489,8 +516,12 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     if recording {
         return (c.diags, c.rec);
     }
-    // Only instances of generic definitions are compiled.
-    prog.funcs.retain(|f| f.tparams.is_empty());
+    // Only instances of generic definitions are compiled, and only what was checked.
+    let mut i = 0;
+    prog.funcs.retain(|f| {
+        i += 1;
+        f.tparams.is_empty() && (f.ext.is_some() || i > reach.wanted.len() || reach.wanted[i - 1])
+    });
     prog.structs.retain(|s| s.tparams.is_empty());
     prog.enums.retain(|e| e.tparams.is_empty());
     prog.funcs.append(&mut c.new_funcs);
@@ -501,6 +532,36 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     prog.structs.append(&mut c.new_structs);
     prog.enums.append(&mut c.new_enums);
     (c.diags, c.rec)
+}
+
+/// LYCHEE_CHECK=all checks every function of the library, for those who work on it.
+pub fn check_everything() -> bool {
+    std::env::var("LYCHEE_CHECK").map_or(false, |v| v == "all")
+}
+
+/// The functions of the program that a checked body names, in the order they were met.
+struct Reach {
+    index: HashMap<String, usize>,
+    wanted: Vec<bool>,
+    todo: Vec<usize>,
+}
+
+impl Reach {
+    fn want(&mut self, i: usize) {
+        if !std::mem::replace(&mut self.wanted[i], true) {
+            self.todo.push(i);
+        }
+    }
+
+    fn name(&mut self, name: &str) {
+        if let Some(&i) = self.index.get(name) {
+            self.want(i);
+        }
+    }
+
+    fn body(&mut self, body: &[Stmt]) {
+        crate::lower::called(body, &mut |name| self.name(name));
+    }
 }
 
 /// Finds a variable for a function literal in frame `k` or the frames around it. A local of an
@@ -561,6 +622,7 @@ fn empty_func() -> Func {
         test_name: String::new(),
         ext: None,
         sym: String::new(),
+        unread: None,
         nslots: 0,
         slot_types: Vec::new(),
         assigned: Vec::new(),
@@ -817,6 +879,7 @@ impl Checker {
         for (name, t) in &f.params {
             self.declare(name, t.clone(), f.pos);
         }
+        self.read_body(f);
         self.block_noscope(&mut f.body);
         if f.ret != Type::Void && !diverges(&f.body) {
             self.error(f.pos, "E030", format!("function '{}' must return {} on every path", plain(&f.name), ret_text), "end the function with `return value` or `fail \"message\"`");
@@ -825,6 +888,26 @@ impl Checker {
         f.nslots = self.nslots;
         f.slot_types = self.slot_types.clone();
         f.assigned = self.assigned.clone();
+    }
+
+    /// Parses the body of a function of the library that was left unread.
+    fn read_body(&mut self, f: &mut Func) {
+        if let Some((src, pos)) = f.unread.take() {
+            match crate::parser::parse_body(src, pos) {
+                Ok(body) => f.body = body,
+                Err(d) => self.diags.push(d),
+            }
+        }
+    }
+
+    /// A generic function, with its body.
+    fn generic(&mut self, name: &str) -> Func {
+        let mut g = self.gfuncs[name].clone();
+        if g.unread.is_some() {
+            self.read_body(&mut g);
+            self.gfuncs.insert(name.to_string(), g.clone());
+        }
+        g
     }
 
     /// Reference counting cannot free values that refer to each other. Reports the cycles that
@@ -1363,6 +1446,7 @@ impl Checker {
             test_name: String::new(),
             ext: None,
             sym: lifted.clone(),
+            unread: None,
             nslots: fr.nslots,
             slot_types: fr.slot_types,
             assigned: fr.assigned,
@@ -1388,7 +1472,7 @@ impl Checker {
     /// with what is known by then.
     #[allow(clippy::too_many_arguments)]
     fn generic_call(&mut self, gname: &str, mut args: Vec<Expr>, deferred: Vec<bool>, pos: Pos, fok: bool, expect: Option<Type>, targs: Vec<Type>) -> (EK, Type) {
-        let g = self.gfuncs[gname].clone();
+        let g = self.generic(gname);
         let name = plain(gname).to_string();
         let bad = (EK::Int(0), Type::Err);
         if g.fallible && !fok {
@@ -1444,7 +1528,7 @@ impl Checker {
 
     /// A generic function used as a value where a function type is expected.
     fn generic_ref(&mut self, gname: &str, pos: Pos, expect: Option<Type>) -> (EK, Type) {
-        let g = self.gfuncs[gname].clone();
+        let g = self.generic(gname);
         let tps = g.tparams.clone();
         let mut b = HashMap::new();
         if let Some(x) = &expect {
@@ -3769,7 +3853,7 @@ impl Checker {
                     return bad;
                 }
                 // A merge sort compiled for this element type and this function.
-                if let (Some(g), Type::Slice(elem), false) = (self.gfuncs.get("__msort").cloned(), &xs.ty, f.ty.has_err() || xs.ty.has_err()) {
+                if let (Some(g), Type::Slice(elem), false) = (self.gfuncs.contains_key("__msort").then(|| self.generic("__msort")), &xs.ty, f.ty.has_err() || xs.ty.has_err()) {
                     let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), (**elem).clone())].into_iter().collect();
                     let ptys = vec![xs.ty.clone(), f.ty.clone()];
                     let known = vec![None, self.known_fn(&f)];
@@ -4108,7 +4192,7 @@ impl Checker {
     }
 
     fn db_generic(&mut self, gname: &str, t: &Type, pos: Pos) -> String {
-        let g = self.gfuncs[gname].clone();
+        let g = self.generic(gname);
         let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), t.clone())].into_iter().collect();
         let row = Type::Map(Box::new(Type::Str), Box::new(Type::Str));
         let (ptys, ret) = if gname == "__db_row_of" { (vec![t.clone()], row) } else { (vec![row], t.clone()) };
@@ -4199,7 +4283,7 @@ impl Checker {
 
     fn json_generic(&mut self, kind: &str, arg: &Type, whole: &Type, dec: bool, pos: Pos) -> String {
         let gname = format!("__json_{}_{}", if dec { "dec" } else { "enc" }, kind);
-        let g = self.gfuncs[&gname].clone();
+        let g = self.generic(&gname);
         let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), arg.clone())].into_iter().collect();
         let (ptys, ret) = if dec { (vec![Type::Struct("JsonReader".into())], whole.clone()) } else { (vec![Type::Slice(Box::new(Type::Byte)), whole.clone()], Type::Void) };
         let n = ptys.len();
