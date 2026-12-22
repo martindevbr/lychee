@@ -724,7 +724,7 @@ test "total" {
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
 | `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
-| `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `make(map[str]int)` |
+| `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
@@ -777,7 +777,8 @@ match s {
 ## Maps
 
 ```
-m := make(map[str]int)
+m := make(map[str]int)      // empty
+m = {"a": 1, "b": 2}        // with pairs; the types come from them, or from where the map goes
 m["a"] = 1
 n := m["a"]                    // stops the program if the key is missing
 n := m["zz"] or 0              // default when missing

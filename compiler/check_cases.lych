@@ -336,6 +336,10 @@ fn ckt_cases() []str {
 		"fn main() {\n\tfor i, x := range [5, 6] { println(i, x) }\n\tfor _, x := range [5, 6] { println(x) }\n\tfor x := range [5, 6] { println(x) }\n}\n",
 		"fn main() {\n\tx := \"ok \${1 + 2}\"\n\tprintln(\"unclosed \${\")\n\tprintln(\"#\", x)\n}\n",
 		"fn main() ! {\n\tx := \"a\"\n\trun([\"a\", x], 5)?\n\trun(\"a\", RunOptions{limit: 3})?\n\trun([\"a\"], RunOptions{}, 3)?\n\tr := run([\"a\"], RunOptions{timeout: 5})\n\trun_input([\"a\"], 3)?\n\tstart([\"a\"])\n\texec([\"a\", x])\n\t__run_list([\"a\"])?\n}\n",
+		"fn main() {\n\ta := {}\n}\n",
+		"fn main() {\n\ta := {name: 1}\n\tb := {\"a\": 1, \"b\": \"x\"}\n\tvar c map[str]int = {\"a\": \"x\"}\n\td := {1.5: 1}\n\te := {\"a\": []}\n}\n",
+		"fn main() {\n\ta := {\"x\" 1}\n}\n",
+		"fn main() {\n\t{ println(1) }\n}\n",
 	]
 }
 
@@ -373,7 +377,7 @@ fn ckt_expected() []str {
 		"t.lych:1:1 E015 'len' is a builtin and cannot be redefined | fix: rename the function",
 		"t.lych:4:1 E015 function 'f' is defined twice | fix: remove or rename one definition",
 		"t.lych:4:1 E015 function 'trim' is defined twice | fix: remove or rename one definition",
-		"t.lych:1:13 E016 const 'A' must be a literal number, string or bool | fix: compute other values inside a function\nt.lych:2:11 E016 const 'B' must be a literal number, string or bool | fix: compute other values inside a function",
+		"t.lych:1:13 E016 const 'A' must be a literal number, string or bool | fix: compute other values inside a function; for a list write `fn names() []str { return [\"a\", \"b\"] }`\nt.lych:2:11 E016 const 'B' must be a literal number, string or bool | fix: compute other values inside a function; for a list write `fn names() []str { return [\"a\", \"b\"] }`",
 		"t.lych:1:1 E050 names starting with '__' are reserved for the standard library | fix: rename the function",
 		"t.lych:2:2 E050 names starting with '__' are reserved | fix: rename the variable",
 		"t.lych:2:7 E050 '__ld' is reserved for the standard library",
@@ -674,6 +678,10 @@ fn ckt_expected() []str {
 		"t.lych:4:8 E001 `for` iterates with 'in'; it does not take a condition | fix: a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`",
 		"t.lych:3:20 E001 this `\${` has no `}` | fix: for the characters themselves write `\\\${`",
 		"t.lych:3:16 E012 argument 'o' of run: expected RunOptions, got int\nt.lych:4:29 E022 RunOptions has no field 'limit' | fix: fields: input, env, shared, timeout, keep\nt.lych:5:2 E013 run takes 1 argument(s), got 3 | fix: signature: fn run(cmd str)\nt.lych:6:7 E020 the error of 'run' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `run(...)?`\nt.lych:7:19 E012 argument 'input' of run_input: expected str, got int | fix: convert with `str(x)` or interpolate: \"\${x}\"\nt.lych:8:2 E020 the error of 'start' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `start(...)?`\nt.lych:9:2 E011 unknown function 'exec' | fix: use `run([\"git\", \"log\", name])?`: r.code r.out r.err\nt.lych:10:2 E050 '__run_list' is reserved for the standard library",
+		"t.lych:2:8 E001 an empty map needs its types | fix: write `make(map[str]int)`",
+		"t.lych:2:8 E010 unknown name 'name' | fix: declare it first: `name := value`\nt.lych:3:21 E012 list element: expected int, got str | fix: convert with `parse_int(s)?`\nt.lych:4:22 E012 map values: expected []int, got []str\nt.lych:5:7 E014 map keys must be int or str, not float | fix: use `map[str]V` or `map[int]V`\nt.lych:6:7 E018 nothing tells the type of the values of this map | fix: write it: `map[str][]int{...}`",
+		"t.lych:2:12 E001 a map literal is written `{key: value}` | fix: text keys have quotes: `{\"a\": 1}`; a struct needs its name: `Name{field: value}`",
+		"t.lych:2:2 E001 expected a statement, found '{' | fix: a block belongs to an `if`, a loop, a function or a `match` arm",
 	]
 }
 

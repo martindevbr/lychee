@@ -216,6 +216,36 @@ impl Parser {
         self.err(format!("expected a name, found {}", self.describe()), "")
     }
 
+    /// After `map`, at `[`: true when a map type and `{` follow.
+    fn typed_map_ahead(&mut self) -> bool {
+        let save = self.i;
+        let ok = self.eat_sym("[") && self.ty().is_ok() && self.eat_sym("]") && self.ty().is_ok() && self.is_sym("{");
+        self.i = save;
+        ok
+    }
+
+    /// The pairs of a map literal, after its `{`.
+    fn map_pairs(&mut self) -> R<(Vec<Expr>, Vec<Expr>)> {
+        let (mut ks, mut vs) = (Vec::new(), Vec::new());
+        loop {
+            while self.peek() == &Tok::Newline || self.is_sym(",") {
+                self.next();
+            }
+            if self.is_sym("}") {
+                if ks.is_empty() {
+                    return self.err("an empty map needs its types", "write `make(map[str]int)`");
+                }
+                self.next();
+                return Ok((ks, vs));
+            }
+            ks.push(self.expr()?);
+            if !self.eat_sym(":") {
+                return self.err("a map literal is written `{key: value}`", "text keys have quotes: `{\"a\": 1}`; a struct needs its name: `Name{field: value}`");
+            }
+            vs.push(self.expr()?);
+        }
+    }
+
     fn item(&mut self, u: &mut Unit) -> R<()> {
         let pos = self.pos();
         if self.eat_kw("fn") {
@@ -637,6 +667,9 @@ impl Parser {
             if self.is_kw("else") {
                 return self.err("`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block");
             }
+            if self.is_sym("{") {
+                return self.err("expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm");
+            }
             let e = self.expr()?;
             if self.eat_sym(":=") {
                 let name = match e.kind {
@@ -1048,6 +1081,25 @@ impl Parser {
                 })();
                 self.no_struct = saved;
                 EK::ArrayLit(r?)
+            }
+            // `{"a": 1}`, a map: `__map_of(["a"], [1])`.
+            Tok::Sym("{") if !self.no_struct => {
+                let (ks, vs) = self.map_pairs()?;
+                EK::Call("__map_of".into(), vec![Expr::new(EK::ArrayLit(ks), pos), Expr::new(EK::ArrayLit(vs), pos)])
+            }
+            // Go's `map[str]int{"a": 1}` is accepted.
+            Tok::Ident(name) if name == "map" && !self.no_struct && self.typed_map_ahead() => {
+                self.next();
+                let k = self.ty()?;
+                self.expect_sym("]")?;
+                let v = self.ty()?;
+                self.next();
+                if self.is_sym("}") {
+                    self.next();
+                    return Ok(Expr::new(EK::Make(Type::Map(Box::new(k), Box::new(v)), Box::new(Expr::new(EK::Int(0), pos))), pos));
+                }
+                let (ks, vs) = self.map_pairs()?;
+                EK::GenCall("__map_of".into(), vec![k, v], vec![Expr::new(EK::ArrayLit(ks), pos), Expr::new(EK::ArrayLit(vs), pos)])
             }
             Tok::Ident(name) if self.is_sym("=>") => {
                 self.next();

@@ -290,6 +290,14 @@ fn cv_expr(cv PxConv, e PxExpr) PxU {
 			k = ULambda(lam.names, lam.types, lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
 		}
 		ExList(items, lay) { k = UList(cv_list(cv, items)) }
+		ExMap(ks, vs, lay, types) {
+			pairs := [PxU{k: UList(cv_list(cv, ks)), pos: pos}, PxU{k: UList(cv_list(cv, vs)), pos: pos}]
+			if len(types) == 0 {
+				k = UCall("__map_of", pairs)
+			} else {
+				k = UGenCall("__map_of", types, pairs)
+			}
+		}
 		ExUnary(op, x) {
 			u := cv_expr(cv, x)
 			k = UUnary(op, u)
@@ -1957,6 +1965,18 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 		}
 		return e
 	}
+	// `[[]]` where a [][]int is expected: the empty lists inside have the type of the others.
+	if tt_is_list(c.tt, to) && tt_is_list(c.tt, c.tt.a[to]) && e.ty != to {
+		match e.k {
+			TeList(items) {
+				t := c.tt.a[to]
+				out := map(items, i => ck_lit_to_float(c, i, t))
+				if ck_all_of(out, t) { return PxTE{k: TeList(out), ty: to, pos: e.pos} }
+			}
+			else { }
+		}
+		return e
+	}
 	if tt_is_list(c.tt, to) && c.tt.a[to] == TY_BYTE {
 		match e.k {
 			TeList(items) {
@@ -2162,8 +2182,14 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 			return te_at(acc.k, TY_STR, pos)
 		}
 		UIdent(name) { return ck_ident(c, name, pos, expect) }
-		UCall(name, args) { return ck_call_u(c, name, args, pos, fok, expect) }
-		UGenCall(name, targs, args) { return ck_gen_call(c, name, targs, args, pos, fok, expect) }
+		UCall(name, args) {
+			if name == "__map_of" && !ck_trusted(c) { return ck_map_lit(c, [], args, pos, expect) }
+			return ck_call_u(c, name, args, pos, fok, expect)
+		}
+		UGenCall(name, targs, args) {
+			if name == "__map_of" && !ck_trusted(c) { return ck_map_lit(c, map(targs, t => ck_type_written(c, t, pos)), args, pos, expect) }
+			return ck_gen_call(c, name, targs, args, pos, fok, expect)
+		}
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return ck_lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
 		UMethod(recv, name, args) {
 			if name == "" {
@@ -3543,6 +3569,47 @@ fn ck_any_err(c PxCk, es []PxTE) bool {
 	return false
 }
 
+// A map literal: a call of `__map_of` with the list of keys and the list of values. The types
+// are those written, or those of the map that is expected here, or come from the pairs.
+fn ck_map_lit(c PxCk, written []int, us []PxU, pos int, expect int) PxTE {
+	tt := c.tt
+	types := written
+	if len(types) == 0 && expect >= 0 {
+		want := expect
+		if tt_is_opt(tt, want) { want = tt.a[want] }
+		if tt_is_map(tt, want) { types = [tt.a[want], tt.b[want]] }
+	}
+	args := make([]PxTE, 0)
+	for i, u in us {
+		if len(types) == 0 {
+			append(args, ck_expr(c, u))
+		} else {
+			t := tt_list(tt, types[i])
+			c.expect = t
+			append(args, ck_lit_to_float(c, ck_expr(c, u), t))
+		}
+	}
+	if ck_any_err(c, args) { return ck_bad(pos) }
+	if len(types) == 0 {
+		k := tt.a[args[0].ty]
+		v := tt.a[args[1].ty]
+		if k != TY_INT && k != TY_STR {
+			ck_error(c, args[0].pos, "E014", "map keys must be int or str, not ${ck_show(c, k)}", "use `map[str]V` or `map[int]V`")
+			return ck_bad(pos)
+		}
+		if v == TY_EMPTY || v == TY_NONE {
+			ck_error(c, pos, "E018", "nothing tells the type of the values of this map", "write it: `map[${ck_show(c, k)}][]int{...}`")
+			return ck_bad(pos)
+		}
+	} else {
+		before := len(c.diags)
+		ck_want(c, args[0], tt_list(tt, types[0]), "map keys")
+		ck_want(c, args[1], tt_list(tt, types[1]), "map values")
+		if len(c.diags) > before { return ck_bad(pos) }
+	}
+	return ck_generic_call(c, "__map_of", us, args, [false, false], pos, false, -1, types)
+}
+
 // A call of a generic function: its type arguments come from the arguments, then from the
 // expected type; function literals and other deferred arguments are checked last, with
 // what is known by then.
@@ -4784,7 +4851,7 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 			UFloat(x) { v = te_at(TeFloat(x), TY_FLOAT, u.pos) }
 			UStr(x) { v = te_str(x, u.pos) }
 			UBool(x) { v = te_at(TeBool(x), TY_BOOL, u.pos) }
-			else { ck_error(c, u.pos, "E016", "const '${name}' must be a literal number, string or bool", "compute other values inside a function") }
+			else { ck_error(c, u.pos, "E016", "const '${name}' must be a literal number, string or bool", "compute other values inside a function; for a list write `fn names() []str { return [\"a\", \"b\"] }`") }
 		}
 		c.consts[name] = v
 		append(out.const_names, name)

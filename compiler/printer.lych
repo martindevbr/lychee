@@ -443,6 +443,21 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 			px_list_text(pr, items, lay)
 			push(pr.buf, "]")
 		}
+		ExMap(ks, vs, lay, types) {
+			if len(types) == 2 { px_w(pr, "map[${px_type_text(types[0])}]${px_type_text(types[1])}") }
+			push(pr.buf, "{")
+			n := len(ks)
+			deeper := px_items_open(pr, lay)
+			for k, x in ks {
+				px_item_before(pr, lay, k)
+				px_expr_text(pr, x)
+				push(pr.buf, ": ")
+				px_expr_text(pr, vs[k])
+				px_item_after(pr, lay, k, n)
+			}
+			px_items_end(pr, lay, deeper)
+			push(pr.buf, "}")
+		}
 		ExUnary(op, x) {
 			push(pr.buf, op)
 			// `- -x` must not become the `--` operator.

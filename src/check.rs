@@ -417,7 +417,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
             EK::Str(_) => Type::Str,
             EK::Bool(_) => Type::Bool,
             _ => {
-                c.error(e.pos, "E016", format!("const '{}' must be a literal number, string or bool", name), "compute other values inside a function");
+                c.error(e.pos, "E016", format!("const '{}' must be a literal number, string or bool", name), "compute other values inside a function; for a list write `fn names() []str { return [\"a\", \"b\"] }`");
                 Type::Err
             }
         };
@@ -803,6 +803,17 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
     }
     if let (Type::Slice(t), true) = (to, is_float_list(to)) {
         if let EK::ArrayLit(items) = &mut e.kind {
+            for i in items.iter_mut() {
+                lit_to_float(i, t);
+            }
+            if items.iter().all(|i| i.ty == **t || i.ty == Type::EmptyList) {
+                e.ty = to.clone();
+            }
+        }
+    }
+    // `[[]]` where a [][]int is expected: the empty lists inside have the type of the others.
+    if let (Type::Slice(t), EK::ArrayLit(items)) = (to, &mut e.kind) {
+        if matches!(**t, Type::Slice(_)) && e.ty != *to {
             for i in items.iter_mut() {
                 lit_to_float(i, t);
             }
@@ -1683,6 +1694,51 @@ impl Checker {
         let known: Vec<Option<String>> = out.iter().enumerate().map(|(k, a)| if matches!(ptys[k], Type::Fn(..)) && !assigns(&g.body, &g.params[k].0) { self.known_fn(a) } else { None }).collect();
         let inst = self.instance(gname, &g, b, &ptys, &ret, known, pos);
         (EK::Call(inst, out), ret)
+    }
+
+    /// A map literal: a call of `__map_of` with the list of keys and the list of values. The
+    /// types are those written, or those of the map that is expected here, or come from the pairs.
+    fn map_lit(&mut self, mut types: Vec<Type>, mut args: Vec<Expr>, pos: Pos, expect: Option<Type>) -> (EK, Type) {
+        if types.is_empty() {
+            let want = match expect {
+                Some(Type::Opt(t)) => Some(*t),
+                t => t,
+            };
+            if let Some(Type::Map(k, v)) = want {
+                types = vec![*k, *v];
+            }
+        }
+        for (i, a) in args.iter_mut().enumerate() {
+            self.expect = types.get(i).map(|t| Type::Slice(Box::new(t.clone())));
+            self.expr(a);
+            if let Some(t) = types.get(i) {
+                lit_to_float(a, &Type::Slice(Box::new(t.clone())));
+            }
+        }
+        if args.iter().any(|a| a.ty.has_err()) {
+            return (EK::Int(0), Type::Err);
+        }
+        if types.is_empty() {
+            let of = |a: &Expr| if let Type::Slice(t) = &a.ty { (**t).clone() } else { Type::Err };
+            let (k, v) = (of(&args[0]), of(&args[1]));
+            if !matches!(k, Type::Int | Type::Str) {
+                self.error(args[0].pos, "E014", format!("map keys must be int or str, not {}", k.show()), "use `map[str]V` or `map[int]V`");
+                return (EK::Int(0), Type::Err);
+            }
+            if v == Type::EmptyList || v == Type::NoneT {
+                self.error(pos, "E018", "nothing tells the type of the values of this map", format!("write it: `map[{}][]int{{...}}`", k.show()));
+                return (EK::Int(0), Type::Err);
+            }
+        } else {
+            let before = self.diags.len();
+            for (i, what) in ["map keys", "map values"].iter().enumerate() {
+                self.want(&args[i], &Type::Slice(Box::new(types[i].clone())), what);
+            }
+            if self.diags.len() > before {
+                return (EK::Int(0), Type::Err);
+            }
+        }
+        self.generic_call("__map_of", args, vec![false, false], pos, false, None, types)
     }
 
     /// A generic function used as a value where a function type is expected.
@@ -3108,6 +3164,11 @@ impl Checker {
                 };
                 self.error(pos, "E010", format!("unknown name '{}'", name), fix);
                 (EK::Int(0), Type::Err)
+            }
+            EK::Call(name, args) if name == "__map_of" && !self.is_trusted(pos) => self.map_lit(Vec::new(), args, pos, expect),
+            EK::GenCall(name, targs, args) if name == "__map_of" && !self.is_trusted(pos) => {
+                let targs = targs.iter().map(|t| self.subst_written(t, pos)).collect();
+                self.map_lit(targs, args, pos, expect)
             }
             EK::Call(name, args) => self.call(name, args, pos, fok, expect),
             EK::GenCall(name, targs, args) => self.gen_call(name, targs, args, pos, fok, expect),

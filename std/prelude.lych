@@ -1117,6 +1117,13 @@ fn join[T](xs []T, sep str) str {
 	return __as_str(buf)
 }
 
+// {k: v, ...}: the pairs of a map literal, in order.
+fn __map_of[K, V](ks []K, vs []V) map[K]V {
+	m := make(map[K]V)
+	for i, k in ks { m[k] = vs[i] }
+	return m
+}
+
 // make([]T, n, v): a list of n elements, each of them v.
 fn __filled[T](n int, v T) []T {
 	out := make([]T, 0)

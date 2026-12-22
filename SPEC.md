@@ -72,7 +72,7 @@ test "lookup" {
 ## Where it differs
 
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`), multiple return values, or `a, b = b, a`.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except one that is a struct or an enum. There are no map literals, no `+` on lists and no step in `for`.
+- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except one that is a struct or an enum. `{"a": 1, "b": 2}` is a map, an empty one `make(map[str]int)`. There is no `+` on lists and no step in `for`.
 - Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, except cycles of references: link those by index.
 - `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
 - Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value (`"\${"` is the plain characters), and `+` joins text with anything.
@@ -112,7 +112,7 @@ sort_by(xs, x => x.age)   sort(xs, (a, b) => a.age < b.age)     the same, stable
 make([]T, 0)  make([]T, n, value)  [1, 2]  []  contains(xs, v)  bisect(sorted, v)
 map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(xs, f)
 
-make(map[str]int)  m[k] = v  m[k] or default  has(m, k)  delete(m, k)  keys(m)     in order of insertion
+{"a": 1}  make(map[str]int)  m[k] = v  m[k] or default  has(m, k)  delete(m, k)  keys(m)     in order of insertion
 
 split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s)  lower(s)  upper(s)
 replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)
@@ -199,7 +199,6 @@ Enums encode as `"Name"` or `{"Name": value}`. Errors name the field: `field "[0
 ```
 struct Note { id int  text str }
 struct Input { text str }
-struct Problem { error str }
 struct State { next int  notes []Note }
 
 fn reply(conn int, status int, json str) { http_send(conn, status, "application/json", json) }    // sends and closes
@@ -207,7 +206,7 @@ fn reply(conn int, status int, json str) { http_send(conn, status, "application/
 fn handle(conn int, req Request, s State) {
 	if req.path == "/notes" && req.method == "POST" {
 		got := json_decode[Input](req.body) catch e {
-			reply(conn, 400, json_encode(Problem{error: e}))
+			reply(conn, 400, json_encode({"error": e}))
 			return
 		}
 		note := Note{id: s.next, text: got.text}
@@ -218,7 +217,7 @@ fn handle(conn int, req Request, s State) {
 		word := query_get(req.query, "word") or ""        // ?word=x, decoded
 		reply(conn, 200, json_encode(filter(s.notes, n => contains(n.text, word))))
 	} else {
-		reply(conn, 404, json_encode(Problem{error: "not found"}))
+		reply(conn, 404, json_encode({"error": "not found"}))
 	}
 }
 
