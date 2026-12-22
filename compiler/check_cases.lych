@@ -324,6 +324,7 @@ fn ckt_cases() []str {
 		"fn main() {\n\tc := make(chan int)\n\tx := recv(c, \"1\") or 0\n\ty := recv(c, 10)\n\tz := recv(c, 1, 2) or 0\n}\n",
 		"fn main() ! {\n\tdelete_file(\"x\")?\n\tdb := db_open(\"x\")?\n\tx := json_encode(1)\n\tws_broadcast(\"a\", x)\n\tweb_text(1)\n\thttp_serve(1)\n}\n",
 		"import \"std/db\"\nfn main() ! {\n\tdb_inserts(\"x\")\n\tdb_zzzzzzzzzzz()\n}\n",
+		"fn main() {\n\tfor i in 0..10 step 2 { println(i) }\n\tstep := 3\n\tfor i in 0..step { println(i) }\n}\n",
 	]
 }
 
@@ -650,6 +651,7 @@ fn ckt_expected() []str {
 		"t.lych:3:15 E012 milliseconds to wait: expected int, got str | fix: convert with `parse_int(s)?`\nt.lych:4:7 E020 the error of 'recv' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`\nt.lych:5:7 E013 recv takes 1 argument(s), got 3 | fix: usage: recv(channel), or recv(channel, ms) to wait for ms milliseconds at most",
 		"t.lych:2:2 E011 unknown function 'delete_file' | fix: add `import \"std/fs\"`\nt.lych:3:8 E011 unknown function 'db_open' | fix: add `import \"std/db\"`\nt.lych:4:7 E011 unknown function 'json_encode' | fix: add `import \"std/json\"`\nt.lych:5:2 E011 unknown function 'ws_broadcast' | fix: add `import \"std/ws\"`\nt.lych:6:2 E011 unknown function 'web_text' | fix: add `import \"std/web\"`\nt.lych:7:2 E011 unknown function 'http_serve' | fix: add `import \"std/http\"`",
 		"t.lych:3:2 E011 unknown function 'db_inserts' | fix: did you mean `db_insert`?\nt.lych:4:2 E011 unknown function 'db_zzzzzzzzzzz' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)",
+		"t.lych:2:17 E001 a range goes up by one, without a step | fix: use `while i < n { ... i += 2 }`, or compute the value: `for k in 0..5 { i := k * 2 }`",
 	]
 }
 

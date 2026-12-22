@@ -912,6 +912,7 @@ fn px_for(p PxParser) !PxSk {
 	if px_eat_sym(p, "..") {
 		b := px_bin(p, 0)?
 		if two { fail px_fail(p, "a range loop has a single variable", "write `for i in 0..n { }`") }
+		if px_kind(p) == TK_IDENT && (px_tok(p).text == "step" || px_tok(p).text == "by") { fail px_fail(p, "a range goes up by one, without a step", "use `while i < n { ... i += 2 }`, or compute the value: `for k in 0..5 { i := k * 2 }`") }
 		p.no_struct = saved
 		return StForRange(first, a, b, px_block(p)?)
 	}

@@ -773,6 +773,9 @@ impl Parser {
                 if second.is_some() {
                     return self.err("a range loop has a single variable", "write `for i in 0..n { }`");
                 }
+                if self.is_ident("step") || self.is_ident("by") {
+                    return self.err("a range goes up by one, without a step", "use `while i < n { ... i += 2 }`, or compute the value: `for k in 0..5 { i := k * 2 }`");
+                }
                 Ok((a, Some(b)))
             } else {
                 Ok((a, None))
