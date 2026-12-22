@@ -1,17 +1,22 @@
 // Core library: maps, an insertion-ordered hash table.
 
 // Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str),
-// whether the values are references, used. The entries sit in two arrays in insertion
-// order; the table is searched by linear probing, at most half full. A place of it that is
-// taken has the entry number plus one in its lower half and the upper half of the hash of the
-// key in its upper half. That half also says where the search for a key starts, so a key is only
-// looked at when it is almost surely the right one, and a table grows without the keys. delete leaves a hole in the arrays (key and value 0) and takes the entry out of
-// the table, so it costs the same as a lookup: `used` counts entries and holes, `len` the
-// entries. The holes are squeezed out before anything walks the arrays and when they fill up.
+// whether the values are references, used, how far a hash is shifted to give a place of the
+// table, the number that int keys are multiplied by, and how often it was changed for this size
+// of the table. The entries sit in two arrays in insertion order; the table is searched by
+// linear probing, at most half full. A place of it that is taken has the entry number plus one
+// in its lower half and the upper half of the hash of the key in its upper half. That half also
+// says where the search for a key starts, so a key is only looked at when it is almost surely
+// the right one, and a table grows without the keys. delete leaves a hole in the arrays (key and
+// value 0) and takes the entry out of the table, so it costs the same as a lookup: `used` counts
+// entries and holes, `len` the entries. The holes are squeezed out before anything walks the
+// arrays and when they fill up.
 
 // Mixed into every hash. It differs from run to run, so nobody can prepare keys that all
 // land in the same place of the table.
 global __hseed int
+// The number that int keys are multiplied by in a new map.
+global __hmul int
 
 fn __hash_seed() int {
 	x := __wmul(__os_ticks() ^ __hp ^ (__sp() << 20), 6364136223846793005) + unix_time()
@@ -22,7 +27,8 @@ fn __hash_seed() int {
 
 fn __map_new(kind int, valref int) int {
 	if __hseed == 0 { __hseed = __hash_seed() }
-	m := __alloc(72)
+	if kind == 0 && __hmul == 0 { __hmul = __hash_mul() }
+	m := __alloc(96)
 	__st(m + 8, __alloc(64))
 	__st(m + 16, __alloc(64))
 	__st(m + 24, __alloc(128))
@@ -30,6 +36,8 @@ fn __map_new(kind int, valref int) int {
 	__st(m + 40, 16)
 	__st(m + 48, kind)
 	__st(m + 56, valref)
+	__st(m + 72, 60)
+	__st(m + 80, __hmul)
 	__settid(m, 2)
 	return m
 }
@@ -66,13 +74,52 @@ fn __str_hash(k int) int {
 	return h * 0xD6E8FEB86659FD93
 }
 
-fn __int_hash(k int) int {
-	h := __wmul(k ^ __hseed, -7046029254386353131)
-	return __wmul(h ^ ((h >> 32) & 4294967295), 0xD6E8FEB86659FD93)
+// The hash of an int is one product with an odd number that nobody knows, of which the highest
+// bits count. For any two keys the chance that they meet is then no more than a few in the size
+// of the table, whoever chose them (Dietzfelbinger and others, 1997), and keys that follow each
+// other are laid out evenly, like the turns of the golden angle, instead of at random. When some
+// pattern of keys suits a number badly, __map_set changes it.
+
+// A new such number. Its multiples are spread evenly: taken as a fraction of 2^64, the first
+// parts of its continued fraction are small. About one number in ten is like that.
+fn __hash_mul() int {
+	x := __hmul ^ __hseed
+	while true {
+		x = __wmul(x ^ ((x >> 32) & 4294967295), -7046029254386353131) + 1
+		a := 1 << 62
+		b := (x >> 2) & 4611686018427387903
+		n := 0
+		while n < 24 && b != 0 && a / b <= 16 {
+			q := a % b
+			a = b
+			b = q
+			n += 1
+		}
+		if n == 24 { return x | 1 }
+	}
+	return 1
 }
 
-fn __map_hash(kind int, k int) int {
-	if kind == 0 { return __int_hash(k) }
+// Puts all entries in new places, with another number.
+fn __map_remix(m int) {
+	__map_compact(m)
+	__hmul = __hash_mul()
+	__st(m + 80, __hmul)
+	__st(m + 88, __ld(m + 88) + 1)
+	tab := __ld(m + 24)
+	mask := __ld(m + 40) - 1
+	keys := __ld(m + 8)
+	__fill(tab, (mask + 1) * 8, 0)
+	for e in 0..__ld(m) {
+		h := __wmul(__ld(keys + e * 8), __hmul)
+		i := (h >> __ld(m + 72)) & mask
+		while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
+		__st(tab + i * 8, (h & -4294967296) | (e + 1))
+	}
+}
+
+fn __map_hash(m int, k int) int {
+	if __ld(m + 48) == 0 { return __wmul(k, __ld(m + 80)) }
 	return __str_hash(k)
 }
 
@@ -91,8 +138,8 @@ fn __map_slot_i(m int, k int) int {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8) - 8
-	h := __int_hash(k)
-	i := (h >> 32) & mask
+	h := __wmul(k, __ld(m + 80))
+	i := (h >> __ld(m + 72)) & mask
 	while true {
 		e := __ld(tab + i * 8)
 		if e == 0 { return 0 }
@@ -110,7 +157,7 @@ fn __map_slot_s(m int, k int) int {
 	if n >= 8 || n == 0 { return __map_slot_long(m, k) }
 	w := __tail(__ld(k + 16), n)
 	h := __short_hash(w, n)
-	i := h >> 32
+	i := h >> __ld(m + 72)
 	while true {
 		i = i & (__ld(m + 40) - 1)
 		e := __ld(__ld(m + 24) + i * 8)
@@ -127,7 +174,7 @@ fn __map_slot_s(m int, k int) int {
 fn __map_slot_long(m int, k int) int {
 	n := __ld(k)
 	h := __str_hash(k)
-	i := h >> 32
+	i := h >> __ld(m + 72)
 	while true {
 		i = i & (__ld(m + 40) - 1)
 		e := __ld(__ld(m + 24) + i * 8)
@@ -177,21 +224,24 @@ fn __map_has(m int, k int) bool {
 	return __map_slot(m, k) != 0
 }
 
-// Puts the entries of the table into a new one of tcap places. The keys are not looked at.
+// Puts the entries of the table into a new one of tcap places, twice as many. The keys are not looked at.
 fn __map_rehash(m int, tcap int) {
 	old := __ld(m + 24)
 	tab := __alloc(tcap * 8)
 	mask := tcap - 1
+	shift := __ld(m + 72) - 1
 	for k in 0..__ld(m + 40) {
 		e := __ld(old + k * 8)
 		if e != 0 {
-			i := (e >> 32) & mask
+			i := (e >> shift) & mask
 			while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
 			__st(tab + i * 8, e)
 		}
 	}
 	__st(m + 24, tab)
 	__st(m + 40, tcap)
+	__st(m + 72, shift)
+	__st(m + 88, 0)
 	__release(old)
 }
 
@@ -275,10 +325,16 @@ fn __map_set(m int, k int, v int) {
 	__st(m + 64, n + 1)
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
-	h := __map_hash(__ld(m + 48), k)
-	i := (h >> 32) & mask
-	while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
+	h := __map_hash(m, k)
+	i := (h >> __ld(m + 72)) & mask
+	far := 0
+	while __ld(tab + i * 8) != 0 {
+		i = (i + 1) & mask
+		far += 1
+	}
 	__st(tab + i * 8, (h & -4294967296) | (n + 1))
+	// Among a million keys at random places hardly any is ever 100 away from its own.
+	if far > 200 && __ld(m + 48) == 0 && __ld(m + 88) < 4 { __map_remix(m) }
 }
 
 fn __map_del(m int, k int) {
@@ -286,8 +342,8 @@ fn __map_del(m int, k int) {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8)
-	h := __map_hash(kind, k)
-	i := (h >> 32) & mask
+	h := __map_hash(m, k)
+	i := (h >> __ld(m + 72)) & mask
 	e := 0
 	while true {
 		e = __ld(tab + i * 8)
@@ -310,7 +366,7 @@ fn __map_del(m int, k int) {
 		j = (j + 1) & mask
 		e2 := __ld(tab + j * 8)
 		if e2 == 0 { break }
-		from := (e2 >> 32) & mask
+		from := (e2 >> __ld(m + 72)) & mask
 		stays := false
 		if i <= j {
 			stays = i < from && from <= j
