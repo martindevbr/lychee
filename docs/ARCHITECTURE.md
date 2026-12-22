@@ -49,7 +49,7 @@ lyc -> load -> parser -> lexer          text to tokens to syntax tree (ast)
 
 - A stage reads what the stage before it left (`ast`, `tast`, `ir`) and calls no function of a later one.
 - `stage.lych` is the entry of a stage: import that one. `stage_part.lych` is a part: it is about one responsibility, its first line says which, and it imports the files whose names it uses, so its imports are its dependencies. Parts of one stage may import each other in a circle, as expressions and statements do.
-- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code, `wm_` `wx_` `wc_` `wl_` WebAssembly, `rv_` `rr_` `rs_` `ra_bin` `rl_` `ru_` `rt_` `re_` RISC-V, `xa_` `xl_` `xt_` `xs_` `xi_` Xtensa, `rd_` `rm_` `xd_` `xr_` their simulators, `am_` `ae_` `an_` `as_` ARM64, `ad_` `ax_` `ah_` its simulator, `tg_` targets. A search for `fn ck_binary` finds the one definition.
+- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code, `wm_` `wx_` `wc_` `wl_` WebAssembly, `rv_` `rr_` `rs_` `ra_bin` `rl_` `ru_` `rt_` `re_` RISC-V, `xa_` `xl_` `xt_` `xs_` `xi_` Xtensa, `rd_` `rm_` `xd_` `xr_` their simulators, `am_` `ae_` `an_` `as_` `aq_` ARM64, `ad_` `ax_` `ah_` `av_` its simulator, `tg_` targets. A search for `fn ck_binary` finds the one definition.
 
 ## How the library is layered
 

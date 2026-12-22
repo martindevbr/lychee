@@ -4,12 +4,14 @@
 // `lychee`. LYCHEE_SIM, words with spaces between them: `weak` makes the memory as unordered as
 // the processor may (arm_sim.lych), a number is the most instructions to run, `report` prints
 // how many were run, `trace` adds
-// every system call to /tmp/arm-trace.txt, seed=N another order of the threads.
+// every system call to /tmp/arm-trace.txt, seed=N another order of the threads, `plain` a processor
+// without instructions for AES and SHA-256.
 
 import "std/fs"
 import "std/host"
 import "arm_decode.lych"
 import "arm_start.lych"
+import "arm_vector.lych"
 
 // The variables of this process, as `name=value`. A file of /proc has no size to go by.
 fn _environment() []str {
@@ -32,7 +34,9 @@ fn main() {
 		// For arm.py --llvm: how the simulator reads each word of a file.
 		words := bytes(read_file(a[1]) or "")
 		for k in 0..len(words) / 4 {
-			i := ad_decode(mem_get32(words, 4 * k))
+			w := mem_get32(words, 4 * k)
+			i := ad_decode(w)
+			if i.op == AD_NONE { av_decode(w, i) }
 			println(i.op, i.rd, i.rn, i.rm, i.ra, i.imm, i.size, i.mode, i.shift)
 		}
 		return
@@ -52,7 +56,10 @@ fn main() {
 		println("${a[0]} is not a program for ARM64")
 		exit(1)
 	}
-	s := ax_new(full_path(a[0]) or a[0], file, a[1..], _environment())
+	// fp, asimd, aes, pmull and sha2 of HWCAP; `plain` leaves out the last three.
+	hwcap := 91
+	if contains(split(env("LYCHEE_SIM") or "", " "), "plain") { hwcap = 3 }
+	s := ax_new(full_path(a[0]) or a[0], file, a[1..], _environment(), hwcap)
 	s.host.data = data
 	report := false
 	for w in split(env("LYCHEE_SIM") or "", " ") {
