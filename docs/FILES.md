@@ -44,7 +44,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 430 | Typed nodes, and conversions between types |
 | cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 580 | Written by tools/gen_stubs.py; do not edit |
+| crypto_code | 600 | Written by tools/gen_stubs.py; do not edit |
 | doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | elf | 130 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 290 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -224,7 +224,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
 | fourier | 270 | The Fourier transform, convolution and spectra |
-| fourier_run | 460 | Part of std/fourier: the transform itself, on addresses |
+| fourier_run | 490 | Part of std/fourier: the transform itself, on addresses |
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
 | fs | 200 | File access |
 | hash | 140 | Hash functions |
@@ -250,6 +250,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
+| linalg_divide_svd | 170 | Part of std/linalg: singular values and vectors of a large bidiagonal matrix by divide and conquer (Gu and Eisenstat 1995; dbdsdc of LAPACK), with the tools ... |
 | linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
 | linalg_eigen | 170 | Part of std/linalg: eigenvalues of symmetric matrices |
 | linalg_expm | 40 | Part of std/linalg: the exponential of a matrix |
@@ -258,7 +259,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | linalg_qr | 170 | Part of std/linalg: QR factors and least squares |
 | linalg_schur | 500 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
 | linalg_solve | 380 | Part of std/linalg: linear systems, LU and Cholesky |
-| linalg_svd | 430 | Part of std/linalg: singular values, and what is read from them |
+| linalg_svd | 460 | Part of std/linalg: singular values, and what is read from them |
 | linalg_waves | 180 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | log | 380 | Log lines with a level and fields, counters and times |
 | log_metrics | 250 | Part of std/log: counters and times, given out as text for Prometheus |
@@ -331,9 +332,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | special | 270 | The error function, gamma and beta |
 | special_inc | 300 | Part of std/special: the incomplete gamma and beta functions and their inverses |
 | st7789 | 90 | Driver of the display controller ST7789, colour screens of up to 240 by 320 dots on SPI |
-| stats | 450 | Statistics: what data says, distributions, tests |
+| stats | 410 | Statistics: what data says, distributions, tests |
 | stats_dist | 320 | Part of std/stats: distributions, their densities, their parts and the inverse |
 | stats_random | 160 | Part of std/stats: random numbers of the distributions |
+| stats_sums | 100 | Part of std/stats: sums that carry their rounding errors along |
 | stats_tests | 210 | Part of std/stats: tests of hypotheses and confidence intervals |
 | template | 270 | A small text template engine for HTML |
 | template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |

@@ -4,35 +4,35 @@ On a Ryzen 5 5600GT with Windows 11 and NumPy 2.4.6 (OpenBLAS), 22 December 2026
 
 | Operation | Size | std/linalg | NumPy | Lychee / NumPy |
 |---|---|---|---|---|
-| matmul | 100 | 0.179 | 0.202 | 0.89 |
-| solve | 100 | 0.396 | 0.32 | 1.24 |
-| solve_mat | 100 | 0.727 | 0.801 | 0.91 |
-| cholesky | 100 | 0.277 | 0.173 | 1.61 |
-| qr | 100 | 1 | 1.52 | 0.66 |
-| eigh | 100 | 4.15 | 3.5 | 1.19 |
-| svd | 100 | 6.79 | 5.64 | 1.20 |
-| eigvals | 100 | 19.6 | 14 | 1.39 |
-| eig | 100 | 25.1 | 23.9 | 1.05 |
-| matmul | 300 | 4.59 | 5.03 | 0.91 |
-| solve | 300 | 4.09 | 3.28 | 1.25 |
-| solve_mat | 300 | 10.4 | 12.4 | 0.83 |
-| cholesky | 300 | 2.96 | 3.13 | 0.94 |
-| qr | 300 | 12.7 | 19.2 | 0.66 |
-| eigh | 300 | 36.6 | 34.3 | 1.07 |
-| svd | 300 | 89.5 | 63.3 | 1.41 |
-| eigvals | 300 | 179 | 156 | 1.15 |
-| eig | 300 | 250 | 207 | 1.21 |
-| matmul | 1000 | 161 | 155 | 1.04 |
-| solve | 1000 | 86.3 | 80 | 1.08 |
-| solve_mat | 1000 | 276 | 286 | 0.97 |
-| cholesky | 1000 | 57.4 | 54.8 | 1.05 |
-| qr | 1000 | 372 | 368 | 1.01 |
-| eigh | 1000 | 732 | 633 | 1.16 |
-| svd | 1000 | 2210 | 1300 | 1.71 |
-| eigvals | 1000 | 2600 | 2270 | 1.14 |
-| eig | 1000 | 4470 | 3120 | 1.43 |
+| matmul | 100 | 0.186 | 0.194 | 0.96 |
+| solve | 100 | 0.373 | 0.326 | 1.14 |
+| solve_mat | 100 | 0.734 | 0.832 | 0.88 |
+| cholesky | 100 | 0.27 | 0.17 | 1.59 |
+| qr | 100 | 1.04 | 1.59 | 0.65 |
+| eigh | 100 | 4.18 | 3.52 | 1.19 |
+| svd | 100 | 7.24 | 7.05 | 1.03 |
+| eigvals | 100 | 20.1 | 14.3 | 1.40 |
+| eig | 100 | 25.2 | 23.7 | 1.06 |
+| matmul | 300 | 5.26 | 4.63 | 1.14 |
+| solve | 300 | 5.12 | 5.38 | 0.95 |
+| solve_mat | 300 | 12.1 | 14.8 | 0.82 |
+| cholesky | 300 | 3.1 | 3.97 | 0.78 |
+| qr | 300 | 15.8 | 21.5 | 0.73 |
+| eigh | 300 | 41.2 | 37.6 | 1.10 |
+| svd | 300 | 71.8 | 69.2 | 1.04 |
+| eigvals | 300 | 179 | 160 | 1.11 |
+| eig | 300 | 261 | 220 | 1.19 |
+| matmul | 1000 | 179 | 160 | 1.12 |
+| solve | 1000 | 109 | 105 | 1.04 |
+| solve_mat | 1000 | 398 | 320 | 1.24 |
+| cholesky | 1000 | 84 | 70.8 | 1.19 |
+| qr | 1000 | 527 | 434 | 1.21 |
+| eigh | 1000 | 849 | 750 | 1.13 |
+| svd | 1000 | 1650 | 1470 | 1.12 |
+| eigvals | 1000 | 3010 | 2410 | 1.25 |
+| eig | 1000 | 5240 | 3580 | 1.46 |
 
-Where std/linalg loses: `svd` from 300 rows on, by 1.4 to 1.7, because LAPACK gets the vectors by divide and conquer and std/linalg by rotations; `cholesky` and `eigvals` of 100 rows; `eig` of 1000. Before December 2026 `svd` took 9.5 times as long as NumPy for 300 rows and `eigh` 3.2 times for 500. `lstsq` with four rows for each column takes 0.2 to 0.9 of the time of NumPy, which solves it through singular values: that is more work and gives an answer for dependent columns too.
+Where std/linalg loses clearly: `cholesky` and `eigvals` of 100 rows, by 1.6 and 1.4, and `eig` of 1000, by 1.5. Before December 2026 `svd` took 9.5 times as long as NumPy for 300 rows and `eigh` 3.2 times for 500. `lstsq` with four rows for each column takes 0.2 to 0.9 of the time of NumPy, which solves it through singular values: that is more work and gives an answer for dependent columns too.
 
 Small sizes, by the clock (`python docs/bench/linalg.py`):
 
@@ -66,7 +66,6 @@ With all 12 threads of the 6 cores (`python docs/bench/linalg.py threads`), 1000
 | qr | 89 ms | 97 ms | 0.9 |
 | lstsq | 496 ms | 261 ms | 1.9 |
 | eigh | 292 ms | 221 ms | 1.3 |
-| svd | 1,164 ms | 566 ms | 2.1 |
 | eigvals | 1,287 ms | 1,160 ms | 1.1 |
 | eig | 1,494 ms | 1,317 ms | 1.1 |
 
@@ -74,17 +73,17 @@ Without the machine code (as on a processor without FMA) `matmul` of 1000 rows t
 
 **Size.** The program `println(matmul(eye(3), eye(3)).data)` has 57,344 bytes on Windows and 55,016 on Linux; it had 55,296 and 54,248 before products ran on several threads. The threads of std/linalg have no heap and no globals, so none of what `spawn` needs comes with them.
 
-**Accuracy** of std/linalg / LAPACK, in units of 2^-52 times the size of the matrix (Frobenius norm): how far the factors multiplied together are from the matrix, and how far the vectors are from orthogonal, added up over all of them. For `eig` it is the worst residual of a vector. The rotations of `svd` cost three times the error of LAPACK at 1000 rows.
+**Accuracy** of std/linalg / LAPACK, in units of 2^-52 times the size of the matrix (Frobenius norm): how far the factors multiplied together are from the matrix, and how far the vectors are from orthogonal, added up over all of them. For `eig` it is the worst residual of a vector.
 
 | Matrix | svd | its vectors | qr | its vectors | eigh | its vectors | eig | cholesky |
 |---|---|---|---|---|---|---|---|---|
-| random 100 | 17 / 9.9 | 120 / 86 | 3.3 / 2.8 | 38 / 35 | 13 / 8 | 140 / 87 | 4.9 / 2.6 | 0.66 / 0.74 |
-| random 500 | 32 / 13 | 550 / 280 | 4.9 / 3.8 | 120 / 110 | 13 / 8.6 | 330 / 250 | 2.3 / 2.7 | 2.1 / 0.5 |
-| random 1000 | 45 / 15 | 1000 / 470 | 5.3 / 4 | 180 / 160 | 15 / 9.3 | 540 / 420 | 2.8 / 2.2 | 2.2 / 0.54 |
-| Hilbert 200 | 7 / 8.2 | 200 / 64 | 3.7 / 2.7 | 59 / 58 | 7.6 / 5.3 | 140 / 100 | 2.8 / 9.3 | 1.8 / 0.41 |
-| graded 200 | 11 / 13 | 130 / 110 | 0.88 / 0.9 | 58 / 57 | 11 / 8.2 | 160 / 120 | 0.93 / 0.78 | 1.4 / 0.56 |
-| rank 50 of 300 | 14 / 8.2 | 290 / 110 | 3.4 / 3.1 | 79 / 76 | 9.9 / 7.4 | 180 / 130 | 1.4 / 1.4 | 1.6 / 0.44 |
-| integers 300 | 26 / 12 | 330 / 180 | 4.3 / 3.5 | 80 / 76 | 11 / 8.3 | 210 / 180 | 2.6 / 3.1 | 0.77 / 0.51 |
+| random 100 | 18 / 9.9 | 120 / 86 | 3.3 / 2.8 | 38 / 35 | 13 / 8 | 140 / 87 | 4.9 / 2.6 | 0.66 / 0.74 |
+| random 500 | 17 / 13 | 330 / 280 | 4.9 / 3.8 | 120 / 110 | 13 / 8.6 | 330 / 250 | 2.3 / 2.7 | 2.1 / 0.5 |
+| random 1000 | 19 / 15 | 520 / 470 | 5.3 / 4 | 180 / 160 | 15 / 9.3 | 540 / 420 | 2.8 / 2.2 | 2.2 / 0.54 |
+| Hilbert 200 | 12 / 8.2 | 140 / 64 | 3.7 / 2.7 | 59 / 58 | 7.6 / 5.3 | 140 / 100 | 2.8 / 9.3 | 1.8 / 0.41 |
+| graded 200 | 16 / 13 | 150 / 110 | 0.88 / 0.9 | 58 / 57 | 11 / 8.2 | 160 / 120 | 0.93 / 0.78 | 1.4 / 0.56 |
+| rank 50 of 300 | 12 / 8.2 | 180 / 110 | 3.4 / 3.1 | 79 / 76 | 9.9 / 7.4 | 180 / 130 | 1.4 / 1.4 | 1.6 / 0.44 |
+| integers 300 | 14 / 12 | 200 / 180 | 4.3 / 3.5 | 80 / 76 | 11 / 8.3 | 210 / 180 | 2.6 / 3.1 | 0.77 / 0.51 |
 
 `expm` against the exponential in fractions of 2^-400, on 15 matrices with norms of 0.3 to 108: at most 25 units; SciPy 1.17.1 lost 10,142 on one of them.
 
