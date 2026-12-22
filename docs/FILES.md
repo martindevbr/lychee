@@ -35,12 +35,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp_call | 330 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp_check | 240 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp_code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
-| interp_files | 400 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
+| interp_files | 420 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
 | interp_host | 340 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
 | interp_run | 460 | Part of interp: runs the instructions of the current thread |
 | interp_secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
 | interp_shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
-| interp_state | 290 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
+| interp_state | 300 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir | 360 | The intermediate form between the typed tree and machine code |
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |

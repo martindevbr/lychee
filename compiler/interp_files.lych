@@ -332,6 +332,12 @@ fn vm_syscall(vm Vm, w []int) int {
 	if n == 9 {
 		// mmap: anonymous memory only
 		if w[5] != -1 { return VE_NOSYS }
+		if c == 0 {
+			// Addresses without access, which mprotect makes usable.
+			p := vm_grow(vm, max(b, 0))
+			if p == 0 { return VE_NOMEM }
+			return p
+		}
 		p := vm_map(vm, max(b, 0))
 		if p == 0 { return VE_NOMEM }
 		return p
@@ -339,6 +345,12 @@ fn vm_syscall(vm Vm, w []int) int {
 	if n == 11 {
 		// munmap: whole regions only, kept for the next mmap of that size
 		vm_unmap(vm, a, max(b, 0))
+		return 0
+	}
+	if n == 10 {
+		// mprotect: only for memory that was mapped without access
+		if vm_place(vm, a, max(b, 0)) < 0 { return VE_NOMEM }
+		if c == 3 { vm_mark(vm, a, max(b, 0), VS_RW) }
 		return 0
 	}
 	if n == 28 {
@@ -397,8 +409,8 @@ fn vm_syscall(vm Vm, w []int) int {
 		for k in i..i + max(b, 0) { vm.mem[k] = byte(random(256)) }
 		return max(b, 0)
 	}
-	// mprotect, signals (none reaches the program), kill, fsync, fdatasync, chmod,
+	// signals (none reaches the program), kill, fsync, fdatasync, chmod,
 	// setpgid, prctl, arch_prctl
-	if contains([10, 13, 14, 131, 62, 74, 75, 90, 109, 157, 158], n) { return 0 }
+	if contains([13, 14, 131, 62, 74, 75, 90, 109, 157, 158], n) { return 0 }
 	return VE_NOSYS
 }
