@@ -45,6 +45,9 @@ fn lyc_simulate(img RvImage) int {
 		m.pins = []
 	}
 	if ends_with(mode, "report") { print_err("${m.count} instructions; RAM used: stack ${RM_RAM + img.stack - m.low_sp}, globals and heap ${max(m.top + 4 - RM_RAM - img.stack, img.globals)}\n") }
-	if !m.stopped { return 1 }
+	if !m.stopped {
+		print_err("simulator: stopped after ${m.count} instructions\n")
+		return 1
+	}
 	return m.x[10]
 }

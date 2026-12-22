@@ -25,11 +25,14 @@ import tempfile
 import wasm
 from wasm import LYCHEE, ROOT, lyc
 
-ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20)}
+# The most instructions a program may run, about two minutes: what goes on longer has no end.
+# The slow suites below need up to 100 times 10 ** 9.
+LIMIT = 10 ** 10
+
+ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
 SKIP = wasm.SKIP | {"db", "library", "password", "x509"}
 # Thousands of millions of instructions, for floats in software: only when named.
 SLOW = {"linalg", "solve"}
-
 
 EDGES = os.path.join(ROOT, "tests", "tools", "chip_edges.lych")
 
@@ -38,7 +41,7 @@ def text(data):
     return data.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
-def result(path, test=False, args=(), stdin=b"", timeout=1500, opt=""):
+def result(path, test=False, args=(), stdin=b"", timeout=3600, opt=""):
     """Compiles path and runs it in the simulator: exit code and output, as CompletedProcess."""
     r = subprocess.run([lyc(), "test" if test else "run", "--target", "esp32c3", path, *args], cwd=ROOT, capture_output=True, input=stdin, timeout=timeout, env={**ENV, "LYCHEE_OPT": opt})
     return subprocess.CompletedProcess([], r.returncode, text(r.stdout), text(r.stderr))
@@ -60,6 +63,8 @@ def compare(path, d):
         src = f.read().replace("\r\n", "\n")
     test = re.search(r"^fn main\(", src, re.M) is None
     use, note = path, ""
+    if os.path.basename(path)[:-5] in SLOW:
+        ENV["LYCHEE_SIM"] = str(20 * LIMIT)
     b = result(path, test)
     if " E051 " in b.stderr and test:
         lines = [int(m) for m in re.findall(re.escape(path) + r":(\d+):\d+ E051", b.stderr)]
@@ -119,7 +124,7 @@ def tests_fail():
 def bench():
     """Instructions and sizes of small programs; the native ones only as a check of the results."""
     src = "tests/tools/chip_bench.lych"
-    env = {k: v for k, v in ENV.items() if k not in ("LYCHEE_RAM", "LYCHEE_STACK")}
+    env = {k: v for k, v in ENV.items() if k not in ("LYCHEE_RAM", "LYCHEE_STACK", "LYCHEE_SIM")}
     print("| Program | Flash | RAM, globals and heap | Stack | Instructions |\n|---|---|---|---|---|")
     with tempfile.TemporaryDirectory() as d:
         rows = [("examples/hello.lych", []), ("examples/chip/blink.lych", [])] + [(src, [n]) for n in "none fib sieve crc sort words texts trees floats".split()]

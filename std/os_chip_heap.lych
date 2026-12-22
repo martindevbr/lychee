@@ -97,6 +97,8 @@ fn __heap_join() {
 	run := 0
 	while b < __hp {
 		size := __class_size(__ldb(b + 7))
+		// The walk would not go on from here.
+		if size == 0 { __trap_in("damaged heap", __sp(), __pc(), 0, false) }
 		if (__ld(b) >> 32) & __HEAP_FREE == __HEAP_FREE {
 			if run == 0 { run = b }
 		} else if run != 0 {
