@@ -1,0 +1,62 @@
+# Installing Lychee
+
+To try the language without installing anything, use the [playground](https://martindevbr.github.io/lychee/play/): it runs the real compiler in the browser, built for WebAssembly, with an interpreter in place of the machine code ([PLAYGROUND.md](PLAYGROUND.md) says what it can and cannot do).
+
+## Installing a release
+
+Windows (PowerShell, no administrator rights; installs to `%LOCALAPPDATA%\Programs\lychee` and adds it to your user `PATH`):
+
+```
+irm https://raw.githubusercontent.com/martindevbr/lychee/main/install.ps1 | iex
+```
+
+Linux (installs to `~/.local/bin`):
+
+```
+curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
+```
+
+Both download the latest [release](https://github.com/martindevbr/lychee/releases) and check its SHA-256 sum before installing. Later, `lychee upgrade` does the same in place, and `lychee version` prints the version you have. Releases exist for x86-64 only; to build from source, see [Building from source](#building-from-source).
+
+Then start a project:
+
+```
+lychee new site mysite      or api, cli, worker
+cd mysite
+lychee test main.lych
+lychee run main.lych
+```
+
+## Building from source
+
+You need Windows 10 or 11, or Linux, on x86-64, and a [Rust toolchain](https://rustup.rs). The compiler has no dependencies besides the Rust standard library.
+
+```
+git clone https://github.com/martindevbr/lychee
+cd lychee
+cargo build --release
+```
+
+The result is a single file, `target/release/lychee.exe` (`lychee` on Linux). Copy it anywhere on your `PATH`.
+
+## Commands
+
+```
+lychee run examples/hello.lych      compile and run
+lychee test tests/core.lych         run the test blocks of a file
+lychee build examples/site.lych     write examples/site.exe
+lychee check file.lych              report errors only
+lychee summary file.lych            public signatures without bodies (also a package or std module)
+lychee add github.com/u/repo@v1.0  download a package and pin it in lychee.mod and lychee.lock
+lychee get                         download the packages lychee.lock pins; builds never use the network
+lychee spec                        print the language specification
+lychee lsp                         language server for editors
+lychee new api myapi               start a project: site, api, cli or worker
+lychee upgrade                     replace lychee with the latest release
+```
+
+Add `--json` right after the command to get diagnostics as JSON lines. Where the fix is mechanical, each line also carries the edit to apply; the format is in [REFERENCE.md](REFERENCE.md#json-diagnostics).
+
+## Editors
+
+`lychee lsp` is a language server built into the compiler. In an editor it shows errors as you type, with their fix, and gives hover with types and doc comments, go to definition (into imported files and the standard library too), completion, signature help, an outline, find references, rename and quick fixes. [editors/](../editors) has a VS Code extension that starts it, the Neovim configuration, and highlighting for both. Setup is in [editors/README.md](../editors/README.md).

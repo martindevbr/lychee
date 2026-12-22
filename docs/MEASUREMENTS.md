@@ -1,6 +1,6 @@
 # Measurements
 
-Every number of the [README](../../README.md) chart, with how it was taken and its limits. All numbers below come from this repository and can be reproduced. They were taken on one laptop and are indications, not a benchmark suite.
+Every number of the [README](../README.md) chart, with how it was taken and its limits. All numbers below come from this repository and can be reproduced. They were taken on one laptop and are indications, not a benchmark suite.
 
 ## Scoreboard
 
