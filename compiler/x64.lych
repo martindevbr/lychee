@@ -840,6 +840,8 @@ const XT_RELEASE = 0
 const XT_TRAP = 1
 // LYCHEE_OVF=log: reports an overflow and goes back
 const XT_NOTE = 2
+// the 64-bit divide of rax by `reg`, for operands that do not fit in 32 bits
+const XT_DIVIDE = 3
 
 struct XmStub {
 	kind int
@@ -1496,6 +1498,11 @@ fn xe_stub(e XmEmit, s XmStub) {
 		reverse(regs)
 		for r in regs { xm_pop(a, r) }
 		xm_jmp(a, s.back)
+	} else if s.kind == XT_DIVIDE {
+		xm_b(a, 0x48)
+		xm_b(a, 0x99)
+		xm_rr(a, 1, 0xF7, 7, s.reg)
+		xm_jmp(a, s.back)
 	} else {
 		xe_static_addr(e, RA_RCX, s.msg)
 		xe_static_addr(e, RA_RDX, s.place)
@@ -2098,12 +2105,8 @@ fn xe_divide(e XmEmit, op int, d int, x int, y int) {
 		xm_jcc(a, CC_NE, slow)
 		xm_rr(a, 0, 0x31, RA_RDX, RA_RDX)
 		xm_rr(a, 0, 0xF7, 6, rb)
-		xm_jmp(a, done)
-		xm_bind(a, slow)
-		xm_b(a, 0x48)
-		xm_b(a, 0x99)
-		xm_rr(a, 1, 0xF7, 7, rb)
 		xm_bind(a, done)
+		append(e.stubs, XmStub{kind: XT_DIVIDE, entry: slow, back: done, reg: rb})
 	}
 	if op == IB_DIV { xe_fin(e, d, RA_RAX) } else { xe_fin(e, d, RA_RDX) }
 }

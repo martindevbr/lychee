@@ -51,7 +51,7 @@ class Case:
     def stmt(self, depth):
         r = self.r
         self.size += 1
-        k = r.randrange(22)
+        k = r.randrange(24)
         if k < 10:
             # Mostly under a test that makes the index right, so that runs get far; the test
             # is also what the compiler may conclude from.
@@ -79,6 +79,18 @@ class Case:
             if r.random() < 0.3:
                 self.line("} else {")
                 self.block(depth)
+            self.line("}")
+        elif k > 21:
+            # Divisors and comparisons that the bounds of a variable may settle, or not.
+            self.n += 1
+            d, c, x = f"d{self.n}", r.choice([1, 2, 3, -1]), self.val()
+            self.line(f"{d} := {r.choice([-3, -2, -1, 0, 1, 2, 3, x])}")
+            self.line(f"for q{self.n} in 0..{r.randrange(1, 6)} {{")
+            self.line(f"\tif {d} {r.choice(['<', '<=', '>', '>=', '==', '!='])} {r.randrange(-3, 6)} {{ t = wrapping_add(t, 3) }} else {{ t = wrapping_add(t, 5) }}")
+            ops, e = ["<", "<=", ">", ">=", "==", "!="], r.randrange(-3, 6)
+            self.line(f"\tif {d} {r.choice(ops)} {e} {{ if {d} {r.choice(ops)} {e + r.randrange(-1, 2)} {{ t = wrapping_add(t, 11) }} else {{ t = wrapping_mul(t, 13) }} }}")
+            self.line(f"\t{r.choice(['', f'if {d} != 0 ', f'if {d} > 0 ', f'if {d} != 0 && {d} != 0 - 1 '])}{{ t = wrapping_add(t, ({x}) {r.choice('/%')} {d}) }}".replace("\t{", "\tif true {"))
+            self.line(f"\t{d} += {c}")
             self.line("}")
         elif k == 16 and self.ind > 1 and depth > 0:
             self.line(f"if {self.r.choice(self.vars)} > {r.randrange(1, 7)} {{ {r.choice(['break', 'continue'])} }}")
