@@ -48,6 +48,22 @@ fn xe_inst(e XmEmit, i IrInst, pos int, next int) {
 		}
 		x := e.leads[i.x]
 		y := e.leads[i.y]
+		if i.b == OP_MIN && i.sub <= CC_NE && e.pending == none {
+			// Only the lowest int less 1 overflows: jo and jno, and no constant of ten bytes.
+			xm_alu_i(a, 7, xe_src(e, i.a, XM_S0), 1)
+			if i.sub == CC_NE {
+				t := x
+				x = y
+				y = t
+			}
+			if x == next {
+				xm_jump(a, 0x0F81, 0x71, e.blocks[y])
+			} else {
+				xm_jump(a, 0x0F80, 0x70, e.blocks[x])
+				if y != next { xm_jmp(a, e.blocks[y]) }
+			}
+			return
+		}
 		xe_cmp(e, i.a, i.b)
 		if y == next {
 			xm_jcc(a, i.sub, e.blocks[x])

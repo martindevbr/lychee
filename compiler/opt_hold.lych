@@ -1,0 +1,67 @@
+// Pass: float constants of a loop, in registers.
+//
+// No instruction takes a float as part of itself: a constant is made in a machine register and
+// moved to one for floats at each use. In a loop without calls it stays in a register instead,
+// made once before the loop. This runs last, since other passes put constants where they are
+// used.
+
+import "ir.lych"
+import "opt_flow.lych"
+import "opt_reuse.lych"
+
+// Constants held for one loop at most, of the 14 registers for floats.
+const OH_MOST = 6
+
+fn op_hold(f IrFunc) bool {
+	if !any(f.blocks, b => b.depth > 0 && any(b.insts, i => oh_takes(i))) { return false }
+	ls := op_loops(f) or OpLoops{preds: [], idom: [], all: []}
+	changed := false
+	for l in ls.all {
+		if f.blocks[l.head].depth == 0 || f.blocks[l.head].cold { continue }
+		calls := false
+		for b, blk in f.blocks {
+			if l.inside[b] && any(blk.insts, i => i.op == IR_CALL || i.op == IR_SYSCALL) { calls = true }
+		}
+		before := ls.idom[l.head]
+		if calls || l.inside[before] { continue }
+		held := make([]int, 0)
+		regs := make([]int, 0)
+		for b, blk in f.blocks {
+			if !l.inside[b] || blk.cold { continue }
+			for i in blk.insts {
+				if !oh_takes(i) { continue }
+				i.a = oh_held(f, i.a, held, regs)
+				i.b = oh_held(f, i.b, held, regs)
+			}
+		}
+		if len(held) == 0 { continue }
+		insts := f.blocks[before].insts
+		last := insts[len(insts) - 1]
+		remove(insts, len(insts) - 1)
+		for k, c in held { append(insts, IrInst{op: IR_MOV, d: regs[k], a: c}) }
+		append(insts, last)
+		changed = true
+	}
+	return changed
+}
+
+fn oh_takes(i IrInst) bool {
+	return i.op == IR_BIN && i.sub >= IB_FADD && (oh_constant(i.a) || oh_constant(i.b))
+}
+
+// Zero costs nothing.
+fn oh_constant(v int) bool {
+	return !ir_is_reg(v) && v != 0
+}
+
+fn oh_held(f IrFunc, v int, held []int, regs []int) int {
+	if !oh_constant(v) { return v }
+	for k, c in held {
+		if c == v { return ir_reg(regs[k]) }
+	}
+	if len(held) == OH_MOST { return v }
+	f.nv += 1
+	append(held, v)
+	append(regs, f.nv - 1)
+	return ir_reg(f.nv - 1)
+}

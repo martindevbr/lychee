@@ -9,6 +9,7 @@ import "ir.lych"
 import "opt_flow.lych"
 import "opt_fold.lych"
 import "opt_guards.lych"
+import "opt_hold.lych"
 import "opt_inline.lych"
 import "opt_ranges.lych"
 import "opt_rc.lych"
@@ -54,13 +55,15 @@ struct OpOpts {
 	sums bool
 	// loops over lists with vectors, for a target that has them
 	vectors bool
+	// float constants of loops in registers, and the smaller and the larger float without a jump
+	floats bool
 	sum_run int
 	// how deep a function that calls itself is expanded into itself; less where room is short
 	rounds int
 }
 
 fn op_all(on bool) OpOpts {
-	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, sum_run: -1, rounds: 3}
+	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, sum_run: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -85,6 +88,7 @@ fn op_opts(text str) OpOpts {
 		if n == "select" { o.select = false }
 		if n == "sums" { o.sums = false }
 		if n == "vectors" { o.vectors = false }
+		if n == "floats" { o.floats = false }
 	}
 	return o
 }
@@ -142,15 +146,17 @@ fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.
-	if o.sum_run < 0 && !o.vectors { return }
+	if o.sum_run < 0 && !o.vectors && !o.floats { return }
 	for of in funcs {
 		if f := of {
 			changed := o.sum_run >= 0 && op_sums(f, o.sum_run)
 			if o.vectors && op_vectors(f) { changed = true }
-			if !changed { continue }
-			op_propagate(f, o.consts, o.copies)
-			op_dce(f)
-			op_cleanup(f)
+			if changed {
+				op_propagate(f, o.consts, o.copies)
+				op_dce(f)
+				op_cleanup(f)
+			}
+			if o.floats { op_hold(f) }
 		}
 	}
 }
@@ -224,7 +230,7 @@ fn op_simplify(f IrFunc, o OpOpts) {
 		op_fuse(f)
 	}
 	// After op_forward, which leaves one instruction of `n += 1`.
-	if o.select { op_select(f) }
+	if o.select { op_select(f, o.floats) }
 	if o.dce { op_dce(f) }
 	op_cleanup(f)
 }

@@ -32,15 +32,24 @@ const VP_SHL = 16
 const VP_SHR = 17
 // leaves the vectors before this group when the sign bit of a lane of a is set
 const VP_CHECK = 18
+// a when a < b, else b, and a when a > b, else b, for floats
+const VP_FMIN = 19
+const VP_FMAX = 20
+// ones where a is NaN
+const VP_NAN = 21
 // These need AVX2. All ones where a > b, and where a == b.
-const VP_GREATER = 19
-const VP_EQUAL = 20
-const VP_MIN = 21
-const VP_MAX = 22
+const VP_GREATER = 22
+const VP_EQUAL = 23
+const VP_MIN = 24
+const VP_MAX = 25
 // Gather node b over all turns: the smallest, the largest, how many lanes are all ones.
-const VP_LEAST = 23
-const VP_MOST = 24
-const VP_COUNT = 25
+const VP_LEAST = 26
+const VP_MOST = 27
+const VP_COUNT = 28
+// The smallest and the largest float t, as VP_FMIN(b, t) and VP_FMAX(b, t) or, when a is 1, with
+// t first. A result of zero is given up, since its sign depends on the order.
+const VP_FLEAST = 29
+const VP_FMOST = 30
 
 struct OpVecOp {
 	op int
@@ -98,8 +107,8 @@ fn ov_shift(p OvProgram, s int, a int, n int) int {
 
 // The operation for one of the intermediate form that needs nothing else, or -1.
 fn ov_plain(s int) int {
-	from := [IB_ADD, IB_SUB, IB_AND, IB_OR, IB_XOR, IB_FADD, IB_FSUB, IB_FMUL, IB_FDIV, IB_MIN, IB_MAX]
-	to := [VP_ADD, VP_SUB, VP_AND, VP_OR, VP_XOR, VP_FADD, VP_FSUB, VP_FMUL, VP_FDIV, VP_MIN, VP_MAX]
+	from := [IB_ADD, IB_SUB, IB_AND, IB_OR, IB_XOR, IB_FADD, IB_FSUB, IB_FMUL, IB_FDIV, IB_MIN, IB_MAX, IB_FMIN, IB_FMAX]
+	to := [VP_ADD, VP_SUB, VP_AND, VP_OR, VP_XOR, VP_FADD, VP_FSUB, VP_FMUL, VP_FDIV, VP_MIN, VP_MAX, VP_FMIN, VP_FMAX]
 	for k, x in from {
 		if x == s { return to[k] }
 	}
@@ -107,7 +116,7 @@ fn ov_plain(s int) int {
 }
 
 fn ov_wide(ops []OpVecOp) bool {
-	return any(ops, o => o.op >= VP_GREATER)
+	return any(ops, o => o.op >= VP_GREATER && o.op <= VP_COUNT)
 }
 
 fn ov_checks(ops []OpVecOp) bool {
@@ -119,7 +128,7 @@ fn ov_reads(o OpVecOp) []int {
 	op := o.op
 	if op == VP_STORE { return [o.c] }
 	if op >= VP_LEAST { return [o.b] }
-	if op == VP_FSQRT || op == VP_SHL || op == VP_SHR || op == VP_CHECK { return [o.a] }
+	if op == VP_FSQRT || op == VP_SHL || op == VP_SHR || op == VP_CHECK || op == VP_NAN { return [o.a] }
 	if op < VP_STORE { return [] }
 	return [o.a, o.b]
 }
@@ -208,7 +217,7 @@ fn ov_registers(ops []OpVecOp) []int {
 }
 
 fn ov_text(v OpVec) str {
-	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "greater", "equal", "min", "max", "least", "most", "count"]
+	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "greater", "equal", "min", "max", "least", "most", "count", "fleast", "fmost"]
 	parts := make([]str, 0)
 	for k, o in v.ops { append(parts, "${k} = ${names[o.op]} ${o.a} ${o.b} ${o.c}") }
 	return join(parts, "; ")

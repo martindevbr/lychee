@@ -116,7 +116,7 @@ fn ov_loop(f IrFunc, k int) ?OvLoop {
 		br = f.blocks[head].insts[0]
 	}
 	if br.op != IR_BR || (br.sub != CC_LT && br.sub != CC_ULT) || br.x != k || br.y == k || !ir_is_reg(br.a) || len(b.insts) > OV_LONGEST { return none }
-	l := OvLoop{f: f, body: k, head: head, at: ir_num(br.a), end: br.b, written: make(map[int]int), values: make(map[int]OvValue), p: ov_program(), over: -1}
+	l := OvLoop{f: f, body: k, head: head, at: ov_counter(b, br.a), end: br.b, written: make(map[int]int), values: make(map[int]OvValue), p: ov_program(), over: -1}
 	memory := false
 	for i in b.insts {
 		if i.op == IR_CALL || i.op == IR_TRAP || i.op == IR_RELEASE || i.op == IR_RETAIN { return none }
@@ -129,16 +129,30 @@ fn ov_loop(f IrFunc, k int) ?OvLoop {
 		if !ov_step(l, b.insts[k]) { return none }
 	}
 	last := l.values[l.at]
-	if last.kind != OV_INDEX || last.a != 0 || last.c != 1 || !ov_alone(l) || !ov_order(l) { return none }
+	next := OvValue{kind: OV_INDEX, c: 1}
+	if last != next || (l.values[ir_num(br.a)] or last) != next || !ov_alone(l) || !ov_order(l) { return none }
 	if len(l.reds) > 0 {
 		if l.over >= 0 && len(l.reds) > 1 { return none }
+		// A float that comes out as zero goes back to the first i, and the others with it. For the
+		// smallest and the largest, turns made again change nothing; a count would be wrong.
+		floats := any(l.red_ops, o => o.op >= VP_FLEAST)
+		if floats && len(l.reds) > 1 && any(l.red_ops, o => o.op == VP_COUNT) { return none }
 		if l.over >= 0 && !l.stored { ov_op(l.p, VP_CHECK, l.over, 0, 0) }
 	}
 	return ov_fits(l)
 }
 
+// The register that counts the turns, when the test at the end reads v: v itself, or the i of
+// v = i + 1.
+fn ov_counter(b IrBlock, v int) int {
+	for i in b.insts {
+		if i.d == ir_num(v) && i.op == IR_BIN && i.sub == IB_ADD && ir_is_reg(i.a) && i.b == 1 { return ir_num(i.a) }
+	}
+	return ir_num(v)
+}
+
 // The loop when its values fit in the registers for floats. With several gathered values each
-// gets a program of its own, so the first must fit with everything that is stored.
+// gets a program of its own, so the last must fit with everything that is stored.
 fn ov_fits(l OvLoop) ?OvLoop {
 	if len(l.bases) == 0 || len(l.bases) > OV_BASES { return none }
 	for r in 0..max(len(l.reds), 1) {
@@ -147,11 +161,12 @@ fn ov_fits(l OvLoop) ?OvLoop {
 	return l
 }
 
-// The program with the gathered value r alone; what is stored goes with the first.
+// The program with the gathered value r alone; what is stored goes with the last one, after the
+// others have read.
 fn ov_part(l OvLoop, r int) []OpVecOp {
 	ops := l.p.ops[..]
 	if r < len(l.red_ops) { append(ops, l.red_ops[r]) }
-	return ov_needed(ops, r == 0)
+	return ov_needed(ops, r >= len(l.red_ops) - 1)
 }
 
 // True when nothing the body computes is read after the loop, but for i and what it gathers:
@@ -301,6 +316,21 @@ fn ov_gathers(l OvLoop, i IrInst) bool {
 		op := VP_LEAST
 		if i.sub == IB_MAX { op = VP_MOST }
 		v = OpVecOp{op: op, b: n}
+	} else if i.sub == IB_FMIN || i.sub == IB_FMAX {
+		n := ov_node(l, x)
+		if n < 0 || l.stored { return false }
+		op := VP_FLEAST
+		if i.sub == IB_FMAX { op = VP_FMOST }
+		first := 0
+		if i.a == t {
+			// A NaN takes the place of t then, and the next number that of the NaN: such a group is
+			// left to the loop.
+			first = 1
+			nan := ov_op(l.p, VP_NAN, n, 0, 0)
+			if l.over >= 0 { nan = ov_op(l.p, VP_OR, l.over, nan, 0) }
+			l.over = nan
+		}
+		v = OpVecOp{op: op, a: first, b: n}
 	} else if i.sub == IB_ADDO || i.sub == IB_ADD {
 		m := ov_value(l, x) or OvValue{kind: -1}
 		if m.kind != OV_MASK { return false }
@@ -438,13 +468,18 @@ fn ov_enter(l OvLoop) {
 		d := os_reg(f)
 		append(f.vecs, OpVec{ops: ov_part(l, r), bases: len(l.bases), scalars: len(l.scalars), gathers: out >= 0})
 		append(insts, IrInst{op: IR_CALL, sub: OP_VECTOR, d: d, x: -1, y: out, c: len(f.vecs) - 1, args: args})
+		if r > 0 {
+			m := os_reg(f)
+			append(insts, IrInst{op: IR_BIN, sub: IB_MIN, d: m, a: ir_reg(from), b: ir_reg(d)})
+			d = m
+		}
 		from = d
 	}
 	append(insts, IrInst{op: IR_MOV, d: l.at, a: ir_reg(from)})
 	if l.head == l.body {
 		// This form does its test after a turn.
 		br := op_last(f.blocks[l.head])
-		append(insts, IrInst{op: IR_BR, sub: br.sub, d: -1, a: br.a, b: br.b, x: br.x, y: br.y})
+		append(insts, IrInst{op: IR_BR, sub: br.sub, d: -1, a: i, b: br.b, x: br.x, y: br.y})
 	} else {
 		append(insts, IrInst{op: IR_JMP, d: -1, x: loop})
 	}

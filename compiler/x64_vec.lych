@@ -11,9 +11,10 @@ import "x64_inst.lych"
 import "x64_operands.lych"
 
 // Words at the bottom of the frame while a program runs: four for a vector, n or where the
-// groups end, the addresses of the bases, the scalars, and what is gathered.
+// groups end, the first i, the addresses of the bases, the scalars, and what is gathered.
 const XV_END = 4
-const XV_BASES = 5
+const XV_FROM = 5
+const XV_BASES = 6
 
 // The bit of __cpu for AVX2.
 const XV_AVX2 = 4
@@ -47,7 +48,9 @@ fn xe_vector(e XmEmit, i IrInst) {
 	// uses for itself.
 	for k in 1..len(args) {
 		r := xe_src(e, args[k], XM_S1)
-		xm_store(a, RA_RSP, 8 * (XV_END + k - 1), r)
+		at := XV_END
+		if k > 1 { at = XV_BASES + k - 2 }
+		xm_store(a, RA_RSP, 8 * at, r)
 	}
 	done := xm_label(a)
 	narrow := xm_label(a)
@@ -63,6 +66,7 @@ fn xe_vector(e XmEmit, i IrInst) {
 		append(e.stubs, XmStub{kind: XT_CPU, entry: ask, back: back})
 	}
 	xe_into(e, XM_S0, args[0])
+	if v.gathers { xm_store(a, RA_RSP, 8 * XV_FROM, XM_S0) }
 	run := XvRun{e: e, v: v, wide: true, lanes: 4, regs: ov_registers(v.ops)}
 	// A base whose home is no machine register borrows one.
 	taken := make([]int, 0)
@@ -233,7 +237,7 @@ fn xv_program(r XvRun) {
 		} else if o.op == VP_RAMP || o.op == VP_FRAMP {
 			xm_rm(a, 1, 0x8D, XM_S1, XM_S0, -1, 1, o.a)
 			xv_count(r, regs[k], o.op == VP_FRAMP)
-		} else if o.op == VP_LEAST || o.op == VP_MOST {
+		} else if o.op >= VP_LEAST && o.op != VP_COUNT {
 			xm_load(a, XM_S1, RA_RSP, gathered)
 			xv_spread(r, regs[k])
 		} else if o.op == VP_COUNT {
@@ -262,10 +266,13 @@ fn xv_program(r XvRun) {
 	xm_jcc(a, CC_LT, again)
 	xm_bind(a, out)
 	for k, o in ops {
-		if o.op >= VP_LEAST { xv_gather(r, o.op, regs[k], gathered) }
+		if o.op >= VP_LEAST { xv_rm(r, 0x11, regs[k], RA_RSP, -1, 1, xv_slot(r, 0)) }
 	}
 	// vzeroupper: the code around uses the old form of these registers.
 	if r.wide { xm_hex(a.code, "C5F877") }
+	for o in ops {
+		if o.op >= VP_LEAST { xv_gather(r, o.op, gathered) }
+	}
 }
 
 fn xv_turn(r XvRun, o OpVecOp, d int, out int) {
@@ -290,6 +297,15 @@ fn xv_turn(r XvRun, o OpVecOp, d int, out int) {
 		xv_shift(r, 6, d, x, o.b)
 	} else if op == VP_SHR {
 		xv_shift(r, 2, d, x, o.b)
+	} else if op == VP_FMIN || op == VP_FMAX {
+		xv_op(r, 0x5D + (op - VP_FMIN) * 2, d, x, y)
+	} else if op == VP_NAN {
+		// cmpunordpd
+		xv_op(r, 0xC2, d, x, x)
+		xm_b(a, 3)
+	} else if op >= VP_FLEAST {
+		code := 0x5D + (op - VP_FLEAST) * 2
+		if o.a == 1 { xv_op(r, code, d, d, x) } else { xv_op(r, code, d, x, d) }
 	} else if op == VP_CHECK {
 		// movmskpd r11d, x
 		xv_rr(r, 0x50, XM_S1, 0, x)
@@ -314,10 +330,30 @@ fn xv_turn(r XvRun, o OpVecOp, d int, out int) {
 	}
 }
 
-// Puts what the lanes of a register gathered together in the word at `to`.
-fn xv_gather(r XvRun, op int, reg int, to int) {
+// Puts what the lanes gathered, in the first words of the frame, together in the word at `to`.
+fn xv_gather(r XvRun, op int, to int) {
 	a := r.e.a
-	xv_rm(r, 0x11, reg, RA_RSP, -1, 1, xv_slot(r, 0))
+	if op >= VP_FLEAST {
+		code := 0x0F5D
+		if op == VP_FMOST { code = 0x0F5F }
+		xm_load_x(a, 0, RA_RSP, -1, 1, xv_slot(r, 0))
+		for k in 1..r.lanes {
+			xm_b(a, 0xF2)
+			xm_rm(a, 0, code, 0, RA_RSP, -1, 1, xv_slot(r, k))
+		}
+		xm_movq_rx(a, XM_S1, 0)
+		// Zero, of either sign: back to the first i, with t as it was.
+		zero := xm_label(a)
+		after := xm_label(a)
+		xm_alu(a, 0x01, XM_S1, XM_S1)
+		xm_jcc(a, CC_EQ, zero)
+		xm_store_x(a, 0, RA_RSP, -1, 1, to)
+		xm_jmp(a, after)
+		xm_bind(a, zero)
+		xm_load(a, XM_S0, RA_RSP, xv_slot(r, XV_FROM))
+		xm_bind(a, after)
+		return
+	}
 	first := 0
 	if op == VP_COUNT {
 		xm_load(a, XM_S1, RA_RSP, to)

@@ -50,6 +50,7 @@ fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
 	off := split(env("LYCHEE_OPT") or "", ",")
 	o := op_opts(env("LYCHEE_OPT") or "")
 	o.vectors = o.sums && !contains(off, "vectors")
+	o.floats = o.sums && !contains(off, "floats")
 	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
 	op_run_noted(p.funcs, o, p.copies)
 	roots := [entry]
