@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.17.0
+
+Connections for every protocol, programs for the ESP32-S3, and a repair that servers should have: a text sent by a stranger could keep `regex_find_all` busy for seconds.
+
 - **A regex can no longer hold a server up.** `regex_find_all`, `regex_replace` and `regex_split` read the text once, however many matches there are: `a*b|a` on 20,000 bytes takes 4 ms in place of 9.8 s. No pattern or text makes a search take more than the length of the text times the size of the pattern. Searches with groups are about 5 times as fast.
 - **Calls and arithmetic are faster:** small recursive functions run several levels without a call, and values share registers better. Sums of long lists use vectors, with the same stop at an overflow. A native hello world is 2 KB larger.
 - Stack traces show every call, also those the compiler expanded in place (not yet on chips).

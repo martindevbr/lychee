@@ -31,22 +31,22 @@ Items of the list that are finished, with the version. What an item left open is
 | 19.6 Web safety by default | escaping by place, safe cookies, CSRF, headers, limits, processes without a shell, encrypted sessions | 0.14 |
 | 2.2 Bounds check removal | one look before a loop replaces the checks in it; `[]bool` in bytes; what is left is item 2.1 | 0.15, unreleased |
 | 3.1 Most reference count operations | borrowed locals, lent arguments, moves at the last use; what is left keeps the number | 0.14 |
-| 3.4 Large blocks go back to the system | large lists grow in place | unreleased |
-| 4.3 Compression | std/compress, packed answers of `http_serve`, unpacking in the http client | unreleased |
-| 4.1 Certificates by themselves | `http_tls_auto`, tried only against an authority of our own; RSA keys | unreleased |
+| 3.4 Large blocks go back to the system | large lists grow in place | 0.17 |
+| 4.3 Compression | std/compress, packed answers of `http_serve`, unpacking in the http client | 0.17 |
+| 4.1 Certificates by themselves | `http_tls_auto`, tried only against an authority of our own; RSA keys | 0.17 |
 | 6.2 `[1, x]`, `max(1, x)` and `[[], [1.0]]` with a float | checked on 22 December 2026 | 0.14 |
 | 6.3 Overflow stops the program | see 19.1; types of exact width are still open | 0.11 |
 | 7.1 Dates and time zones, command-line arguments, big numbers, templates by context | std/time, std/args, std/big, std/template | unreleased, templates 0.14 |
-| 8.1 Joins, groups, files that shrink, large transactions | [std/db](../modules/db.md) | unreleased |
+| 8.1 Joins, groups, files that shrink, large transactions | [std/db](../modules/db.md) | 0.17 |
 | 9.1 Stack traces | every runtime error prints its calls with lines | 0.11 |
-| 9.3 Formatter, documentation, test options | `lychee fmt`, `lychee doc`, `lychee test --only --coverage --bench` | unreleased |
+| 9.3 Formatter, documentation, test options | `lychee fmt`, `lychee doc`, `lychee test --only --coverage --bench` | 0.17 |
 | 10.3 Threads in the browser | Web Workers, nothing shared | 0.15 |
 | 10.2 First microcontroller | ESP32-C3, in a simulator | 0.15 |
-| 14.2 gzip and zip | std/compress, std/zip | unreleased |
+| 14.2 gzip and zip | std/compress, std/zip | 0.17 |
 | 16.3 No code for threads in programs without them | 22 KB against 36 KB on Windows | checked 22 December 2026 |
-| 17.1 Search in the documentation | on the website | unreleased |
-| 18.5 Big integers, fractions, decimals | std/big, std/decimal | unreleased |
+| 17.1 Search in the documentation | on the website | 0.17 |
+| 18.5 Big integers, fractions, decimals | std/big, std/decimal | 0.17 |
 | 18.9 Measuring the math | std/linalg and std/solve against NumPy and SciPy, [numbers](../measurements/linalg.md) | 0.13 |
-| 19.7 Limits against cheap attacks | sizes, slow clients, connections per address, seeded hashes, regex searches in line with the text | 0.11 to unreleased |
+| 19.7 Limits against cheap attacks | sizes, slow clients, connections per address, seeded hashes, regex searches in line with the text | 0.11 to 0.17 |
 | 19.9 Reproducible builds | CI compares the compiler built on both systems, byte by byte | 0.15 |
-| 4.2, 4.5 TCP, TLS and UDP for programs | `std/net`, `wss://` in `ws_connect`, answers in pieces with `http_stream` | unreleased |
+| 4.2, 4.5 TCP, TLS and UDP for programs | `std/net`, `wss://` in `ws_connect`, answers in pieces with `http_stream` | 0.17 |
