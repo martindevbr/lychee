@@ -33,10 +33,11 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 | `compiler/fmt.lych` | 27 | the formatter program |
 | `compiler/tests.lych` | 392 | front end tests |
 | `compiler/tast.lych` | 524 | type table, typed tree, its text form |
-| `compiler/check.lych` | 5067 | conversion to the Rust tree shape, name resolution, type checking, sugar to plain calls |
+| `compiler/check.lych` | 5245 | conversion to the Rust tree shape, name resolution, type checking, sugar to plain calls |
 | `compiler/load.lych` | 541 | loader: prelude, system layer, imports, entry function |
 | `compiler/ir.lych` | 345 | the intermediate form: instructions, what they read and write, text form |
-| `compiler/lower.lych` | 2007 | typed tree to intermediate form |
+| `compiler/borrow.lych` | 433 | which references need no count of their own |
+| `compiler/lower.lych` | 2264 | typed tree to intermediate form |
 | `compiler/opt.lych` | 2260 | the passes over the intermediate form |
 | `compiler/regalloc.lych` | 488 | liveness, intervals, linear scan |
 | `compiler/back.lych` | 121 | the order of the back end, and which functions are kept |
@@ -48,16 +49,16 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 | `compiler/paths.lych` | 156 | paths, directories, the encoding of text |
 | `compiler/pkg.lych` | 595 | packages: lychee.mod, lychee.lock, the cache, `add` and `get` |
 | `compiler/fixes.lych` | 259 | fixes as edits, `--json` diagnostics |
-| `compiler/summary.lych` | 182 | `summary` |
+| `compiler/summary.lych` | 231 | `summary` |
 | `compiler/new.lych` | 79 | `new` |
-| `compiler/mcp.lych` | 389 | `mcp` |
+| `compiler/mcp.lych` | 384 | `mcp` |
 | `compiler/upgrade.lych` | 185 | `upgrade` |
-| `compiler/lyc.lych` | 455 | the command line |
+| `compiler/lyc.lych` | 459 | the command line |
 | `compiler/check_tests.lych` | 176 | checker tests |
 | `compiler/ir_tests.lych` | 296 | back end tests, with the cases in `tests/ir/` |
-| `compiler/check_cases.lych` | 673 | erroneous programs and the Rust compiler's output for them |
+| `compiler/check_cases.lych` | 689 | erroneous programs and the Rust compiler's output for them |
 
-All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end, `pk_`, `fx_`, `sm_`, `nw_`, `mc_` and `up_` in the commands), types with `Px`, `Ir`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
+All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `bw_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end, `pk_`, `fx_`, `sm_`, `nw_`, `mc_` and `up_` in the commands), types with `Px`, `Ir`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
 ## Lexer
 

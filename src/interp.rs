@@ -362,12 +362,11 @@ fn trace(code: &Code, th: &Thread) -> String {
 pub fn run(prog: &Program, args: &[String]) -> i32 {
     let opts = opt::Opts::from_env();
     let ovf = std::env::var("LYCHEE_OVF").map_or(true, |v| v != "0");
-    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), ovf };
+    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), fields: Default::default(), sets: Vec::new(), ovf };
     for (i, f) in prog.funcs.iter().enumerate() {
         cx.index.insert(&f.name, i);
     }
-    cx.resizes = lower::resizers(prog, &cx.index);
-    cx.drops = lower::droppers(prog, &cx.index);
+    lower::summarize(&mut cx);
     let live = lower::reachable(prog, &cx.index);
 
     // The type table read by `__free`, as in x64::generate.

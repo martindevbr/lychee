@@ -4,7 +4,8 @@ This file describes how the compiler turns the checked syntax tree into machine 
 
 ```
 checked tree (check.rs)
-   |  lower.rs      tree to IR; every reference count operation becomes an instruction
+   |  borrow.rs     which references need no count of their own
+   |  lower.rs      tree to IR; every other reference count operation becomes an instruction
    |  opt.rs        passes over the IR, callees before callers
    |  regalloc.rs   live intervals and linear scan
    |  x64.rs        IR to x86-64 bytes, the same for Windows and Linux
@@ -50,7 +51,7 @@ Lowering walks the checked tree once per function and reproduces the reference c
 
 - An expression of a counted type yields an owned reference. Reading a local copies it to a fresh register and retains the copy.
 - Parameters are borrowed. A parameter that the body assigns to is retained on entry and becomes an owned local.
-- The variable of `for x in xs` is borrowed from the list when the body does not assign to it and nothing it can reach makes a list give up an element: no assignment to `ys[i]`, no `remove`, no call through a function value, directly or in a function it calls (`droppers`). Lists that only a local of the function can reach do not count. `b := xs[i]` is borrowed when that holds for the whole function and neither local is assigned again. `LYCHEE_OPT=borrow` turns this off.
+- A local that only receives values something else keeps holds no reference, a last use hands its reference on, and an argument read from such a place is lent (see [below](#references-that-need-no-count)).
 - Call arguments are lent. A local, a literal or `none` is passed as it is. An owned temporary is kept until the call returns and released then.
 - A block releases the locals it declared when it ends. `return`, `fail`, `?`, `break` and `continue` release everything that is owned up to the point they leave, including temporaries of expressions that are still being evaluated.
 - An assignment reads the old value, stores the new one, then releases the old.
@@ -58,6 +59,20 @@ Lowering walks the checked tree once per function and reproduces the reference c
 - For `m[k] or default`, the value is read and retained before the lent arguments are released, because one of them may hold the only reference to the map.
 
 Loops are laid out with the test at the bottom, so one iteration takes one taken branch.
+
+### References that need no count
+
+`src/borrow.rs` decides, before a function is lowered, which locals never hold a reference and which uses move one. `LYCHEE_OPT=borrow` turns all of it off.
+
+**What a call can do** (`summarize` in `lower.rs`). For every function, through everything it calls: whether it may make a list give up an element (`ys[i] = v` of a counted type, `remove`), and which fields of which structs it may assign to. A call through a function value may do all of it. Fields that no assignment in the program writes only ever have the value of the literal that made the struct, and the values in an enum never change, so those need no such question.
+
+**Borrowed locals** (`Plan::free`). A value read from a field, an element, the payload of an enum or another local is alive as long as the place it came from keeps it, and that place as long as the one before, up to a parameter or a local that owns its value and is never assigned to: the root. A local is borrowed when every value it receives is of that kind, the function can reach nothing that writes a field or drops an element on the way, and the root's block encloses its own. The set is found by assuming it of every local and removing the ones that fail until none does. This covers `b := xs[i]`, `if l := node.left`, the names bound by `match`, the subject of a `match`, the list a `for` walks, parameters that are assigned to, and the variable of `while cur != none { ... cur = c.next }`, all without a count. A list that only its own local can reach and whose elements are never read into another local may drop elements freely (`hidden_lists`).
+
+**Borrowing for one block** (`keeps`). Where the whole function does something harmful, the same question is asked again for the block of an `if v := ...`, of a loop or of the arms of a `match`, and for one call: the argument of `f(o.name)` is lent when neither `f` nor the other arguments can replace `o.name`.
+
+**Moves** (`Plan::moves`). The last use of a `:=` local gives its reference to whoever receives the value, when that use is in the block that declares the local, is evaluated exactly once and is the only one in its statement. In a `return` or `fail` the first condition falls away, since nothing runs after it. A local that is the root of a borrowed one never moves. A new object, or a local moved this way, enters a list through `__putm`, which is `__putr` without the count.
+
+What stays counted: a value stored in a second place, a value from a map or a global, a field read in a function that may assign to that field.
 
 ## Lists and strings
 
@@ -304,6 +319,19 @@ Compile time, measured inside the compiler with `LYCHEE_TIME=1`, best of 25 runs
 | `examples/api.lych` | 1.2 ms | 0.5 ms | 3.3 ms |
 
 The back end is about seven times slower than the generator it replaced, and a whole compilation about 2.4 times slower when only the work inside the compiler is counted. Of the 2.1 ms for `site.lych`, lowering takes 0.5 ms, the passes 0.85 ms, allocation 0.25 ms and the two emissions 0.5 ms. Seen from the command line, where starting the process and writing the file cost several milliseconds, `lychee check` plus `lychee build` took the same time before and after within the noise.
+
+**References that need no count.** The compiler written in Lychee is the largest program to count in: 4,475 count-up and 8,443 count-down instructions before, 1,203 and 4,030 after, and 1,155,584 bytes instead of 1,365,504. Without the moves the ups are 1,700, without the borrowed locals 2,066, without the question per block and per call 2,450, so each part does something the others do not.
+
+Time, as the median over 101 pairs of runs of the ratio new / old, in alternating order on a machine busy with other work (with the quartiles, which show the noise):
+
+| Program | New / old | Quartiles |
+|---|---|---|
+| `docs/bench/objects.lych` (reads lists and trees of objects) | 0.75 | 0.72 to 0.80 |
+| `docs/bench/trees.lych` | 0.92 | 0.82 to 1.02 |
+| `docs/bench/pipeline.lych` | 0.99 | 0.95 to 1.03 |
+| `docs/bench/words.lych` | 1.01 | 0.95 to 1.08 |
+
+`pipeline` has one count left in its loops, the one `filter` needs because the element is then in two lists, and it still takes 1.4 times as long as Rust. Its time is not in the counts: each of the two million orders is a block of its own, where Rust stores them side by side.
 
 ## Things to know
 

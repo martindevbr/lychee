@@ -1316,6 +1316,41 @@ fn ck_unify(c PxCk, pat int, act int, tps []str, b map[str]int) {
 	}
 }
 
+// pat with the type parameter n replaced, for a pattern that is n or a list of it, or -1.
+fn ck_with(tt PxTypes, pat int, n str, wide int) int {
+	if tt.kind[pat] == TYK_NAMED && tt.name[pat] == n { return wide }
+	if tt.kind[pat] != TYK_LIST { return -1 }
+	e := ck_with(tt, tt.a[pat], n, wide)
+	if e < 0 { return -1 }
+	return tt_list(tt, e)
+}
+
+// `max(1, x)` with a float x: a type parameter that was bound to int by one value and to float
+// by another is float, when the ints can become floats. pats holds the type of each argument,
+// or -1 for one to leave out, and more the types that come from the place where the result goes.
+fn ck_widen(c PxCk, pats []int, args []PxTE, more map[str]int, tps []str, b map[str]int) {
+	tt := c.tt
+	for n in tps {
+		if !has(b, n) { continue }
+		wide := ck_as_floats(tt, b[n])
+		seen := has(more, n) && more[n] == wide
+		fits := true
+		for k, pat in pats {
+			if pat < 0 { continue }
+			own := make(map[str]int)
+			ck_unify(c, pat, args[k].ty, tps, own)
+			if !has(own, n) { continue }
+			if own[n] == wide {
+				seen = true
+			} else {
+				to := ck_with(tt, pat, n, wide)
+				fits = fits && to >= 0 && ck_fits_floats(tt, args[k], to)
+			}
+		}
+		if seen && fits { b[n] = wide }
+	}
+}
+
 // A type as written with the parameters bound so far; the others become variables.
 fn ck_subst_partial(c PxCk, t int, b map[str]int, tps []str, pos int) int {
 	tt := c.tt
@@ -1418,16 +1453,6 @@ fn ck_mentions(tt PxTypes, t int, n str) bool {
 		}
 	}
 	return false
-}
-
-// A list literal used where a list of floats (type t, or -1) is expected: its ints are
-// floats, so it is checked with that type in mind, like the expressions of ck_deferrable.
-fn ck_takes_floats(c PxCk, u PxU, t int) bool {
-	if t < 0 || !ck_is_float_list(c.tt, t) { return false }
-	match u.k {
-		UList(items) { return len(items) > 0 }
-		else { return false }
-	}
 }
 
 // The type that the call of name expects for argument i when the callee is not generic, or -1.
@@ -1761,6 +1786,10 @@ fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
 		fix = "convert with `float(x)`, or write the literal with a decimal point: 2.0"
 	} else if got == TY_FLOAT && want == TY_INT {
 		fix = "convert with `int(x)` (drops the fraction)"
+	} else if tt_is_list(tt, got) && tt_is_list(tt, want) && tt.a[got] == TY_INT && tt.a[want] == TY_FLOAT {
+		fix = "convert with `map(xs, x => float(x))`"
+	} else if tt_is_list(tt, got) && tt_is_list(tt, want) && tt.a[got] == TY_FLOAT && tt.a[want] == TY_INT {
+		fix = "convert with `map(xs, x => int(x))` (drops the fractions), or make the other list a `[]float`"
 	} else if got == TY_FLOAT && want == TY_STR {
 		fix = to_text
 	} else if got == TY_STR && want == TY_FLOAT {
@@ -1785,6 +1814,36 @@ fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
 
 fn ck_want(c PxCk, e PxTE, t int, what str) {
 	if !ck_assignable(c, e, t) { ck_mismatch(c, e, t, what) }
+}
+
+// t with float in the place of int, for a number or a list of numbers at any depth.
+fn ck_as_floats(tt PxTypes, t int) int {
+	if t == TY_INT || t == TY_BYTE { return TY_FLOAT }
+	if tt_is_list(tt, t) { return tt_list(tt, ck_as_floats(tt, tt.a[t])) }
+	return t
+}
+
+fn ck_all_fit(tt PxTypes, items []PxTE, to int) bool {
+	for i in items {
+		if i.ty != TY_EMPTY && !ck_fits_floats(tt, i, to) { return false }
+	}
+	return true
+}
+
+// Whether ck_lit_to_float can give e the type to, a float or a list of floats.
+fn ck_fits_floats(tt PxTypes, e PxTE, to int) bool {
+	if e.ty == to { return true }
+	if to == TY_FLOAT { return e.ty == TY_INT || e.ty == TY_BYTE }
+	if !tt_is_list(tt, to) { return false }
+	match e.k {
+		TeList(items) {
+			for i in items {
+				if !ck_fits_floats(tt, i, tt.a[to]) { return false }
+			}
+			return true
+		}
+		else { return false }
+	}
 }
 
 // A list of floats, or of lists of floats.
@@ -1819,6 +1878,7 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 			if !fits { return v }
 			return PxTE{k: TeStruct(box, ["v"], [0], [v]), ty: to, pos: v.pos}
 		}
+		if tt_is_list(c.tt, t) { return ck_lit_to_float(c, e, t) }
 	}
 	if to == TY_FLOAT {
 		match e.k {
@@ -2100,7 +2160,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 				if tt_is_fn(tt, callee.ty) { ps = tt.params[callee.ty] }
 				vals := make([]PxTE, 0)
 				for k, a in args {
-					if k < len(ps) && (ck_deferrable(c, a) || ck_takes_floats(c, a, ps[k])) { c.expect = ps[k] }
+					if ck_deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
 					append(vals, ck_expr(c, a))
 				}
 				return ck_call_value(c, callee, vals, pos, fok)
@@ -2176,6 +2236,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 		UList(items) {
 			if len(items) == 0 { return te_at(TeList([]), TY_EMPTY, pos) }
 			want_elem := -1
+			if expect >= 0 && tt_is_opt(tt, expect) && tt_is_list(tt, tt.a[expect]) { expect = tt.a[expect] }
 			if expect >= 0 && tt_is_list(tt, expect) { want_elem = tt.a[expect] }
 			// A list that starts with a function literal takes its element type from the
 			// first element that has a type of its own.
@@ -2193,7 +2254,8 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 			elem := TY_ERR
 			out := make([]PxTE, 0)
 			for i, item in items {
-				if i == 0 || want_elem >= 0 {
+				// Ints ask nothing of the items after them, which may be floats.
+				if i == 0 || want_elem >= 0 || ck_as_floats(tt, elem) != elem {
 					c.expect = want_elem
 				} else {
 					c.expect = elem
@@ -2215,6 +2277,14 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 						elem = TY_ERR
 					}
 				} else {
+					if elem == TY_EMPTY && tt_is_list(tt, e.ty) {
+						// `[[], [1]]`: the first item that is not empty has the type.
+						elem = e.ty
+					} else if e.ty != elem && want_elem != elem && e.ty == ck_as_floats(tt, elem) && ck_all_fit(tt, out, e.ty) {
+						// One float makes floats of the ints before it: `[1, 2.5]`.
+						elem = e.ty
+						for k, b in out { out[k] = ck_lit_to_float(c, b, elem) }
+					}
 					e = ck_lit_to_float(c, e, elem)
 					ck_want(c, e, elem, "list element")
 				}
@@ -2243,7 +2313,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 					else { }
 				}
 			}
-			if optionals || ck_deferrable(c, r) || ck_takes_floats(c, r, le.ty) { c.expect = le.ty }
+			if optionals || ck_deferrable(c, r) { c.expect = le.ty }
 			return ck_binary(c, op, le, ck_expr(c, r), pos)
 		}
 		UTry(inner) { return ck_try(c, inner, pos, expect) }
@@ -3332,8 +3402,8 @@ fn ck_call_u(c PxCk, name str, us []PxU, pos int, fok bool, expect int) PxTE {
 	c.m.via_method = false
 	deferred := make([]bool, 0)
 	args := make([]PxTE, 0)
-	for k, u in us {
-		d := ck_deferrable(c, u) || ck_takes_floats(c, u, ck_expect_arg(c, name, [], k))
+	for u in us {
+		d := ck_deferrable(c, u)
 		append(deferred, d)
 		if d {
 			append(args, te_bad())
@@ -3417,11 +3487,20 @@ fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, po
 	for k, a in args {
 		if !deferred[k] { ck_unify(c, gp[k], a.ty, tps, b) }
 	}
+	if len(targs) == 0 {
+		pats := gp[..]
+		for k, d in deferred {
+			if d { pats[k] = -1 }
+		}
+		ck_widen(c, pats, args, make(map[str]int), tps, b)
+	}
 	if expect >= 0 { ck_unify(c, gr, expect, tps, b) }
 	for k, u in us {
 		if deferred[k] {
 			c.expect = ck_subst_partial(c, gp[k], b, tps, pos)
+			before := len(c.diags)
 			args[k] = ck_expr(c, u)
+			if len(c.diags) > before { ck_start_from(c, before, gp, args, deferred, tps) }
 			ck_unify(c, gp[k], args[k].ty, tps, b)
 		}
 	}
@@ -3451,6 +3530,23 @@ fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, po
 	}
 	inst := ck_instance(c, gname, b, ptys, ret, known, pos)
 	return te_call(inst, out, ret, pos)
+}
+
+// `fold(prices, 0, (acc, x) => acc + x)`: the 0 made the total an int. Says so in the errors
+// found since `before`.
+fn ck_start_from(c PxCk, before int, gp []int, args []PxTE, deferred []bool, tps []str) {
+	for k, a in args {
+		if deferred[k] || c.tt.kind[gp[k]] != TYK_NAMED || !contains(tps, c.tt.name[gp[k]]) { continue }
+		match a.k {
+			TeInt(v) {
+				for d in c.diags[before..] {
+					if d.msg == "return value: expected int, got float" { d.fix = "start from `${v}.0` instead of `${v}`" }
+				}
+				return
+			}
+			else { }
+		}
+	}
 }
 
 // A generic function used as a value where a function type is expected.
@@ -3538,7 +3634,16 @@ fn ck_generic_variant(c PxCk, vname str, us []PxU, args []PxTE, deferred []bool,
 		if !deferred[k] { ck_unify(c, tys[k], a.ty, tps, b) }
 	}
 	inst := ck_expected_inst(c, expect, en)
-	if inst != "" { ck_unify(c, ck_gen_pattern(c, en, tps), tt_named(c.tt, inst), tps, b) }
+	more := make(map[str]int)
+	if inst != "" {
+		ck_unify(c, ck_gen_pattern(c, en, tps), tt_named(c.tt, inst), tps, b)
+		ck_unify(c, ck_gen_pattern(c, en, tps), tt_named(c.tt, inst), tps, more)
+	}
+	known := tys[..]
+	for k, d in deferred {
+		if d { known[k] = -1 }
+	}
+	ck_widen(c, known, args, more, tps, b)
 	for k, u in us {
 		if deferred[k] {
 			c.expect = ck_subst_partial(c, tys[k], b, tps, pos)
@@ -3584,15 +3689,26 @@ fn ck_generic_struct_lit(c PxCk, name str, names []str, uvals []PxU, pos int, ex
 		}
 	}
 	b := make(map[str]int)
+	known := make([]int, 0)
 	for k, fname in names {
 		at := -1
 		for j, d in def.fields {
 			if d == fname && at < 0 { at = j }
 		}
-		if !deferred[k] && at >= 0 { ck_unify(c, pats[at], vals[k].ty, tps, b) }
+		if !deferred[k] && at >= 0 {
+			ck_unify(c, pats[at], vals[k].ty, tps, b)
+			append(known, pats[at])
+		} else {
+			append(known, -1)
+		}
 	}
 	inst := ck_expected_inst(c, expect, name)
-	if inst != "" { ck_unify(c, ck_gen_pattern(c, name, tps), tt_named(c.tt, inst), tps, b) }
+	more := make(map[str]int)
+	if inst != "" {
+		ck_unify(c, ck_gen_pattern(c, name, tps), tt_named(c.tt, inst), tps, b)
+		ck_unify(c, ck_gen_pattern(c, name, tps), tt_named(c.tt, inst), tps, more)
+	}
+	ck_widen(c, known, vals, more, tps, b)
 	for k, fname in names {
 		if !deferred[k] { continue }
 		at := -1
@@ -3897,10 +4013,6 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	// A function literal or a variant of a generic enum takes its type from the target,
 	// which is then checked first.
 	late := ck_deferrable(c, value)
-	match target.k {
-		UIdent(n) { late = late || ck_takes_floats(c, value, ck_var_type(c, n)) }
-		else { }
-	}
 	e := te_bad()
 	if !late { e = ck_expr(c, value) }
 	match target.k {
@@ -3988,7 +4100,16 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	}
 	if late { e = ck_expr(c, value) }
 	e = ck_lit_to_float(c, e, t.ty)
-	ck_want(c, e, t.ty, "assigned value")
+	written := ""
+	match target.k {
+		UIdent(n) { written = n }
+		else { }
+	}
+	if written != "" && t.ty == TY_INT && e.ty == TY_FLOAT {
+		ck_error(c, e.pos, "E012", "assigned value: expected int, got float", "declare `${written}` as a float, as in `${written} := 0.0`, or convert with `int(x)` (drops the fraction)")
+	} else {
+		ck_want(c, e, t.ty, "assigned value")
+	}
 	// Remember which local ends up stored inside which, for the cycle check.
 	appended := false
 	stored := e

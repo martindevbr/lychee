@@ -507,7 +507,7 @@ A float is not a map key. `==` on floats is exact: compare with a tolerance wher
 
 `random(n)` gives each int from 0 to n-1 with the same probability (0 for n <= 0), from xorshift64* started differently in each run and in each thread; `random_seed(s)` makes the sequence repeat; `random_float()` is in [0, 1). None of it is for secrets: use `random_bytes` of std/crypto.
 
-An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return, inside a list literal where a list of floats is expected (`solve(a, [1, 2])`). Going from float to int is always explicit. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
+An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return, inside a list literal where a list of floats is expected (`solve(a, [1, 2])`), beside a float in a list literal (`[1, 2.5]` is a `[]float`), and beside a float in a generic call (`max(1, x)`). A variable that holds a `[]int` does not change: `map(xs, x => float(x))`. Going from float to int is always explicit. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
 
 ## Functions as values (0.6)
 
