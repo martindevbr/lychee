@@ -237,6 +237,43 @@ Reserving a register cost one of the eight callee-saved registers: the hot map l
 
 **Division.** A division or remainder by a variable now tests whether both operands fit in 32 bits without sign (`(a | b) >> 32 == 0`) and then uses the 32-bit unsigned divide, as LLVM does on x86-64. On the trial division benchmark this made Lychee as fast as Rust (1.28 s against 1.29 s on one thread, before 2.13 s).
 
+## WebAssembly
+
+Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user's side). It takes the optimized form and ends the same way as the others, with the bytes of a file:
+
+| File | Contents |
+|---|---|
+| `compiler/wasm.lych` | which functions are kept, the type of each register and function, the sections of the module |
+| `compiler/wasm_cfg.lych` | jumps to blocks and loops |
+| `compiler/wasm_loops.lych` | long loops as functions |
+| `compiler/wasm_func.lych`, `wasm_inst.lych`, `wasm_emit.lych` | the code of one function: its blocks, instructions with effects, values |
+| `compiler/wasm_code.lych` | what they share: shapes of functions, encoding of numbers, static data |
+| `std/os_wasm.lych`, `std/os_wasm_files.lych`, `std/os_wasm.js` | the system layer over WASI, and the loader |
+
+**Jumps.** WebAssembly has no jump, only branches out of a `block` or to the start of a `loop`. The method is Ramsey's ("Beyond Relooper", ICFP 2022): walk the dominator tree; a block with one way in stands where the jump to it is, one with several ways in comes after a `block` that the jumps leave, and the target of a backward jump starts a `loop`. It was chosen over the older Relooper because it needs one pass, copies nothing and gives every reducible graph back without a variable that says where to go; Lychee source only makes reducible graphs. A block that leaves a loop is placed after the loop instead of inside, so that loops in a row do not nest. In a graph from elsewhere, each loop with several entries gets one block in front that tests a new register, and only the jumps into that loop go through it.
+
+**Values.** A register is a local, `f64` when it and its copies are used more by float operations (weighted by loop depth), else `i64`. A value read once, later in the same block, is computed where it is read and never gets a local, unless something in between changes what it depends on. Addresses are cut to 32 bits in the memory instruction. A constant offset goes into the instruction only from 0 to 4096, and static data starts at 4096, so that an index below zero that the constant makes up for cannot wrap.
+
+**Calls.** A fallible function returns two results. The type of a call through a value must match exactly, so every function that is used as a value takes only `i64`, takes the function value as a last parameter even if it ignores it, and returns value and error. There are no tail calls: the IR has none, and a trace shows every frame. `__guard` and `__unwind` are `try` and `throw`.
+
+**Checks.** There is no overflow flag. With a constant, or a second operand known not to be negative (`wm_signs`, from the ranges of `opt.lych`), a sum needs one comparison; else the signs of operands and result are combined. A product is safe when both factors are from 0 to 2^31 - 1, or lies between two constants; else `__wasm_mulo` looks at the high half. The code of each trap stands once at the end of the function and checks branch to it. Division by a constant stays a division, which engines turn into a multiplication themselves.
+
+**Loops of `main`.** V8 replaces the quick code of a function by the optimized one only at the next call, so a program that spends its life in one loop of `main` would stay with the quick code. The outermost loops of functions that run once become functions that return after 1, 2, 4... turns and are called again, and so do loops with a loop inside in other functions, from 8 turns. `LYCHEE_OPT=outline` turns it off; `numbers.lych` then takes 395 ms instead of 271.
+
+**Traces.** A program cannot read its stack. The compiler writes the offset, file and line of every call to the custom section `lychee`, and the loader puts them together with the stack of a JavaScript `Error`. This costs nothing while the program runs.
+
+## Adding a target
+
+What the compiler knows about a system, apart from its code generator, is one entry of `tg_of` in [compiler/target.lych](../compiler/target.lych): its name for `--target`, the files of its system layer, the file that `std/tls` stands for, and what it lacks. A new target supplies:
+
+1. **An entry in `tg_of`** and a bit for it in the modes of `load.lych` (`LD_WASM`).
+2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these.
+3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` with `ra_allocate` for a machine with registers, or `wm_generate`. `src/interp.rs` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
+4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function `__wasm_NAME` of the layer takes the place of `__NAME`. What the generator calls by itself goes into `lw_roots`, else its body is never read.
+5. **Instructions the machine lacks** as functions of the layer (`BkProg.helpers`), and passes it is better off without (`OpOpts`).
+6. **A file format**, like `pe.lych`, `elf.lych` and the end of `wasm.lych`.
+7. **A line in `lyc_compile`**, and tests: `tests/tools/wasm.py` compares any program with the native one, and the random programs of `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` found most of the errors planted in this generator.
+
 ## Debugging
 
 Three environment variables are read by the compiler. They are for work on the compiler and are not part of the language.

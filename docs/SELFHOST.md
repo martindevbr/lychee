@@ -1,6 +1,6 @@
 # Self-hosting Lychee: the compiler in Lychee
 
-The directory `compiler/` holds a Lychee compiler written in Lychee, from the source text to the executable file: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker, the lowering to the intermediate form, the optimizer, the register allocator, the emitter of machine code and the writers of Windows and Linux executables. It builds programs, and itself. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and writes the same executable files, byte by byte. It has every command of `lychee` as well, the language server included; see [What remains](#what-remains).
+The directory `compiler/` holds a Lychee compiler written in Lychee, from the source text to the executable file: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker, the lowering to the intermediate form, the optimizer, the register allocator, the emitter of machine code and the writers of Windows and Linux executables. It builds programs, and itself. It also builds WebAssembly, which the Rust compiler does not. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and writes the same executable files, byte by byte. It has the commands of `lychee` as well, all but the language server; see [What remains](#what-remains).
 
 ```
 lychee test compiler/tests.lych                 front end tests (from the repository root)
@@ -23,7 +23,7 @@ python tests/tools/compare_lsp.py                compare its answers with those 
 python tests/tools/bootstrap.py --suite          lyc builds itself, and then runs the test suite
 ```
 
-`lyc` takes `--target windows|linux` right after the command, and for `ir` to `code` `--test`, for the program that runs the file's tests. It runs on both systems and builds for both from either. `LYCHEE_OPT`, `LYCHEE_OVF` and `LYCHEE_TIME` work as in the Rust compiler. The standard library, the specification and the templates are inside the executable, so it works alone in any directory; `LYCHEE_STD` names a directory to read the library from instead. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
+`lyc` takes `--target windows|linux|wasm` right after the command, and for `ir` to `code` `--test`, for the program that runs the file's tests. It runs on both systems and builds for both from either. `LYCHEE_OPT`, `LYCHEE_OVF` and `LYCHEE_TIME` work as in the Rust compiler. The standard library, the specification and the templates are inside the executable, so it works alone in any directory; `LYCHEE_STD` names a directory to read the library from instead. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
 
 ## Files
 
@@ -48,6 +48,11 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 | `compiler/crypto_code.lych` | 339 | machine code of the crypto primitives, written by `src/stubs/gen.py` |
 | `compiler/pe.lych` | 231 | Windows executables |
 | `compiler/elf.lych` | 98 | Linux executables |
+| `compiler/target.lych` | 125 | what each system has: its layer, what it lacks |
+| `compiler/wasm.lych`, `wasm_*.lych` | 2,130 | WebAssembly modules ([BACKEND.md](BACKEND.md#webassembly)), which the Rust compiler does not make |
+| `compiler/wasm_tests.lych` | 226 | tests of those, which need node |
+| `compiler/lyc_wasm.lych` | 48 | writes a module with its loader and runs it in node |
+| `compiler/playground.lych` | 75 | the compiler of the playground, itself built as WebAssembly |
 | `compiler/std_files.lych` | 34 | the standard library inside the compiler |
 | `compiler/paths.lych` | 156 | paths, directories, the encoding of text |
 | `compiler/pkg.lych` | 595 | packages: lychee.mod, lychee.lock, the cache, `add` and `get` |
@@ -482,7 +487,7 @@ The compiler and its commands are complete. `src/` has only the interpreter beyo
 |---|---|---|
 | `release.yml` | builds both released executables with `cargo` (static C runtime, musl) | `lyc` builds both, from either system |
 | `ci.yml` | builds `target/release/lychee` in both jobs; `cargo test` | a seed: a released `lychee` that builds `compiler/lyc.lych` |
-| `pages.yml`, `site/build.py`, `site/static/worker.js`, `.cargo/config.toml` | `lychee.wasm` is `src/` built for `wasm32-wasip1`, and runs programs with `src/interp.rs` | nothing yet: a back end for WebAssembly in `compiler/` |
+| `pages.yml`, `site/build.py` | `src/interp.rs`, built for `wasm32-wasip1`, runs the playground programs with threads; the others are compiled by `lyc` in the page | threads in the WebAssembly target, or no such programs in the playground |
 | CI steps with `LYCHEE_INTERP=1`, `tests/tools/fuzz_floats.py` | the interpreter is the second opinion on native code | `LYCHEE_OPT=0` against the full optimizer, as `fuzz_loops.py` does; recorded results for floats |
 | `compare_ir.py`, `compare_cli.py`, `compare_lsp.py`, `bootstrap.py`, `fuzz_check.py --lyc` | the Rust compiler is the other side of the comparison | the last release as the other side, which shows what a change alters, and recorded files |
 | `compare_ir.py --record`, `record_std_checks.py`, `add_check_case.py` | record what the Rust compiler says | the same with `lyc`, whose new output is then read in the diff |
@@ -516,7 +521,7 @@ Each step leaves the repository whole, and `src/` stays until the last one.
 3. **A build script** (`tools/build.py`): finds a seed (`lychee` on the PATH, or the pinned release, checked against its SHA-256), builds `compiler/lyc.lych` with it, builds it again with the result, compares the two, and puts the last one at `target/release/lychee`. CI uses it in one more job, beside the Rust one.
 4. **A release made with `lyc`**, still with `src/` in the tree: `release.yml` builds both executables in one job, and the bootstrap proves that they are those that the Rust compiler would have built. This release is the first seed. From here on the compiler may use only what the pinned seed understands; a new feature of the language waits for the next release before `compiler/` uses it.
 5. **CI from the seed**: the build script in both jobs, without `cargo`, the `LYCHEE_INTERP` steps replaced; the version moves to `VERSION`; `gen.py` moves to `tools/` with another assembler.
-6. **The playground**: the only part with much work left. Until there is a WebAssembly back end, `src/` can go to a branch `playground`, from which `pages.yml` builds `lychee.wasm`; the language of the playground then stands still at that commit, and the page should say which version it runs. With the back end, `lyc` itself is built for WebAssembly and makes programs for the browser, and the interpreter is not needed at all.
+6. **The playground**: only its programs with threads still use `src/interp.rs`; decide between threads in the WebAssembly target and leaving them out.
 7. **Delete `src/`, `Cargo.toml`, `Cargo.lock` and `.cargo/`**, and rewrite the documents. The commit before it gets a tag: it can always build a compiler from nothing but Rust.
 
 What is lost with it: a build from source without a compiler that somebody else built (step 7's tag keeps that way open, one version at a time), and the second implementation that has found errors in both.

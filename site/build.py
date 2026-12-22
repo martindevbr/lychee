@@ -4,11 +4,14 @@ documentation, all from files of this repository.
     python site/build.py [--lychee path/to/lychee] [--wasm path/to/lychee.wasm] [--out _site]
 
 Needs the `markdown` package (pip install markdown). The lychee executable is used to
-print the diagnostics shown on the home page; lychee.wasm is the compiler the playground
-runs (cargo build --release --target wasm32-wasip1).
+print the diagnostics shown on the home page and to build the compiler of the playground:
+compiler/lyc.lych, which then compiles compiler/playground.lych to WebAssembly. lychee.wasm is
+the interpreter that the playground uses for programs with threads (cargo build --release
+--target wasm32-wasip1).
 """
 
 import argparse
+import gzip
 import html
 import json
 import os
@@ -41,6 +44,7 @@ DOCS = [
         ("limits", "docs/LIMITS.md", "Limits", "What Lychee does not do, or does slowly."),
         ("playground", "docs/PLAYGROUND.md", "The playground", "How the browser runs Lychee, and what it cannot do."),
         ("editors", "editors/README.md", "Editors", "VS Code, Vim, Neovim and any editor that speaks the language server protocol."),
+        ("wasm", "docs/WASM.md", "WebAssembly", "Programs for the browser and for node: what works, JavaScript, size and speed."),
         ("linux", "docs/LINUX.md", "The Linux target", "Static executables with system calls only: what differs from Windows."),
     ]),
     ("Inside the compiler", [
@@ -353,14 +357,14 @@ class Builder:
 <button id="stdin-toggle" aria-expanded="false" aria-controls="stdin">stdin</button>
 <button id="share">Share</button>
 <span id="shared" hidden></span>
-<span class="right"><a href="../docs/playground.html">Interpreted in your browser: no network, no processes</a></span>
+<span class="right"><a href="../docs/playground.html">Runs in your browser: no network, no processes</a></span>
 </div>
 <main id="main" class="panes">
 <div id="editor"></div>
 <div class="side">
 <div class="stdin-box"><label class="label" for="stdin">Standard input</label><textarea id="stdin" spellcheck="false" placeholder="Text the program reads with read_line()"></textarea></div>
 <div class="side-head"><span class="label">Output</span><span class="hint">Tab indents · Esc leaves the editor</span></div>
-<pre id="output" class="output" aria-live="polite" data-empty="Run the program to see what it prints. The first run loads the compiler (about 800 KB)."></pre>
+<pre id="output" class="output" aria-live="polite" data-empty="Run the program to see what it prints. The first run loads the compiler (about {self.compiler_size} KB)."></pre>
 </div>
 </main>
 <script type="application/json" id="examples">{data}</script>"""
@@ -481,7 +485,7 @@ class Builder:
 <dt>opt.rs</dt><dd>Constants and copies, dead code, inlining, strength reduction, redundant counts removed.</dd>
 <dt>regalloc.rs</dt><dd>Linear scan register allocation.</dd>
 <dt>x64.rs</dt><dd>x86-64 machine code, written into a PE or ELF file directly.</dd>
-<dt>interp.rs</dt><dd>Or, in the playground, the intermediate form run by an interpreter compiled to WebAssembly.</dd>
+<dt>wasm.lych</dt><dd>Or, in the compiler written in Lychee, WebAssembly for browsers. The playground runs that compiler, compiled by itself.</dd>
 </dl>
 </div></section>
 <section class="section"><div class="wrap">
@@ -512,16 +516,35 @@ for (const b of document.querySelectorAll('.install [role="tab"]')) b.onclick = 
         body = """<main id="main" class="wrap" style="padding:4rem 0"><h1>Not here</h1><p>No page has this address. Try the <a href="/lychee/">home page</a>, the <a href="/lychee/docs/">documentation</a> or the <a href="/lychee/play/">playground</a>.</p></main>"""
         self.page("404.html", "Not found · Lychee", body, root="/lychee/", nav="")
 
+    def build_compiler(self):
+        """The compiler of the playground: lychee builds lyc, which builds it for WebAssembly."""
+        shutil.copyfile(REPO / "std/os_wasm.js", self.out / "static" / "loader.js")
+        self.compiler_size = 0
+        if not self.lychee or not Path(self.lychee).exists():
+            print("note: no lychee executable; the playground will not run", file=sys.stderr)
+            return
+        with tempfile.TemporaryDirectory() as d:
+            lyc, wasm = Path(d) / ("lyc.exe" if os.name == "nt" else "lyc"), Path(d) / "compiler.wasm"
+            for cmd in ([str(Path(self.lychee).resolve()), "build", "compiler/lyc.lych", "-o", str(lyc)], [str(lyc), "build", "--target", "wasm", "compiler/playground.lych", "-o", str(wasm)]):
+                r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                if r.returncode:
+                    raise SystemExit(f"the compiler of the playground does not build:\n{r.stdout}{r.stderr}")
+            data = wasm.read_bytes()
+        (self.out / "static" / "compiler.wasm").write_bytes(data)
+        # What a visitor downloads: the server compresses it.
+        self.compiler_size = round(len(gzip.compress(data)) // 1000, -1)
+
     def run(self):
         if self.out.exists():
             shutil.rmtree(self.out)
         (self.out / "static").mkdir(parents=True)
         for f in (SITE / "static").iterdir():
             shutil.copyfile(f, self.out / "static" / f.name)
+        self.build_compiler()
         if self.wasm and Path(self.wasm).exists():
-            shutil.copyfile(self.wasm, self.out / "static" / "lychee.wasm")
+            shutil.copyfile(self.wasm, self.out / "static" / "interpreter.wasm")
         else:
-            print("note: no lychee.wasm; the playground will not run", file=sys.stderr)
+            print("note: no lychee.wasm; the playground will not run programs with threads", file=sys.stderr)
         (self.out / "img").mkdir()
         shutil.copyfile(REPO / "assets/lychee-icon-128.png", self.out / "img/icon-128.png")
         shutil.copyfile(REPO / "assets/banner-light.png", self.out / "img/banner-light.png")

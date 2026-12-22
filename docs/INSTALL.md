@@ -1,6 +1,6 @@
 # Installing Lychee
 
-To try the language without installing anything, use the [playground](https://martindevbr.github.io/lychee/play/): it runs the real compiler in the browser, built for WebAssembly, with an interpreter in place of the machine code ([PLAYGROUND.md](PLAYGROUND.md) says what it can and cannot do).
+To try the language without installing anything, use the [playground](https://martindevbr.github.io/lychee/play/): it runs the real compiler in the browser, which turns the program into WebAssembly ([PLAYGROUND.md](PLAYGROUND.md) says what it can and cannot do).
 
 ## Installing a release
 

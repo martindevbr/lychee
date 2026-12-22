@@ -1,6 +1,6 @@
 # How the compiler works
 
-There are two compilers with the same stages, and they write the same executables byte by byte. The one in `src/` is about 20,500 lines of Rust with no external crates; it is the one released, and it also holds the language server, the package commands and the playground. The one in `compiler/` is written in Lychee and builds itself; its files have the same names with the ending `.lych` ([SELFHOST.md](SELFHOST.md)). [ARCHITECTURE.md](ARCHITECTURE.md) says which file to open for what.
+There are two compilers with the same stages, and they write the same executables byte by byte. The one in `src/` is about 20,500 lines of Rust with no external crates; it is the one released, and it also holds the language server, the package commands and an interpreter. The one in `compiler/` is written in Lychee and builds itself; its files have the same names with the ending `.lych` ([SELFHOST.md](SELFHOST.md)). [ARCHITECTURE.md](ARCHITECTURE.md) says which file to open for what.
 
 ```
 source.lych
@@ -18,7 +18,7 @@ source.lych
 program.exe
 ```
 
-In the [playground](https://martindevbr.github.io/lychee/play/) the compiler is built for WebAssembly, and `interp.rs` runs the optimized intermediate form instead of `regalloc.rs` and `x64.rs`. `LYCHEE_INTERP=1 lychee run` does the same on any system; see [PLAYGROUND.md](PLAYGROUND.md).
+The one in Lychee also writes WebAssembly modules ([WASM.md](WASM.md)); compiled that way itself, it is what the [playground](https://martindevbr.github.io/lychee/play/) runs. Programs with threads go to `interp.rs` there, which runs the optimized intermediate form instead of machine code. `LYCHEE_INTERP=1 lychee run` does the same on any system; see [PLAYGROUND.md](PLAYGROUND.md).
 
 ## Facts about the generated programs
 

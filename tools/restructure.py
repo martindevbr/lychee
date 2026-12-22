@@ -423,10 +423,16 @@ def embed(root, new):
     load = "compiler/load.lych"
     text = new.get(load) or (root / load).read_text(encoding="utf-8")
     quoted = lambda xs: ", ".join('"%s"' % x for x in xs)
-    text = replace_once(text, r"^const LD_MAIN_FILE = \d+", "const LD_MAIN_FILE = %d" % (len(prelude) + len(win)), "LD_MAIN_FILE")
-    text = replace_once(text, r"^fn ld_base\(linux bool\) \[\]str \{\n.*?^\}", 'fn ld_base(linux bool) []str {\n\tfiles := [%s]\n\tlayer := [%s]\n\tif linux { layer = [%s] }\n\tfor f in layer { append(files, f) }\n\treturn files\n}' % (quoted(prelude), quoted(win), quoted(lin)), "ld_base")
+    text = replace_once(text, r'^\tfiles := \["prelude"[^\n]*\]$', "\tfiles := [%s]" % quoted(prelude), "ld_base")
     text = replace_once(text, r'^fn ld_std_hidden\(\) \[\]str \{\n\treturn \[(.*?)\]', lambda m: "fn ld_std_hidden() []str {\n\treturn [%s%s]" % (m.group(1), "".join(', "std/%s"' % p for p in parts if '"std/%s"' % p not in m.group(1))), "ld_std_hidden")
     new[load] = text
+
+    # The files of each system layer are in the table of targets.
+    target = "compiler/target.lych"
+    text = new.get(target) or (root / target).read_text(encoding="utf-8")
+    for files in (win, lin):
+        text = replace_once(text, r'layer: \["%s"[^\]]*\]' % files[0], "layer: [%s]" % quoted(files), "the layer %s" % files[0])
+    new[target] = text
 
     # The compiler in Lychee carries the library itself once it has this file.
     files = "compiler/std_files.lych"
@@ -462,7 +468,7 @@ def fix_summary(root, new, path):
     text = new.get(path) or (root / path).read_text(encoding="utf-8")
     if "sm_with_parts" in text:
         return
-    text = replace_once(text, r'^\tif key == "core".*?^\}', '''\tif key == "core" || key == "std/prelude" { return sm_with_parts("prelude", ld_base(false)) }
+    text = replace_once(text, r'^\tif key == "core".*?^\}', '''\tif key == "core" || key == "std/prelude" { return sm_with_parts("prelude", ld_base(tg_of(0))) }
 	names := map(ld_std_hidden(), m => m[4..])
 	if key != "std/tls" && (contains(ld_std_modules(), key) || contains(ld_std_hidden(), key)) { return sm_with_parts(key[4..], names) }
 	return ""

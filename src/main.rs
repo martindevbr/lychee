@@ -1023,12 +1023,13 @@ mod tests {
     /// used spawn sent SIGKILL to other processes when it ended.
     #[test]
     fn std_globals_have_one_owner() {
-        for skip in ["os_windows", "os_linux"] {
+        // A program has the system layer of one target.
+        for layer in ["os_windows", "os_linux", "os_wasm"] {
             let mut owner = std::collections::HashMap::new();
             for e in std::fs::read_dir("std").unwrap() {
                 let path = e.unwrap().path();
                 let name = path.file_name().unwrap().to_string_lossy().to_string();
-                if name.starts_with(skip) || !name.ends_with(".lych") {
+                if (name.starts_with("os_") && !name.starts_with(layer)) || !name.ends_with(".lych") {
                     continue;
                 }
                 for line in std::fs::read_to_string(&path).unwrap().lines() {

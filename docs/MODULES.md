@@ -534,6 +534,15 @@ Keys of the tables live in the same tree as the keys of `db_put`, under a differ
 - A page that cannot be read or does not make sense stops the program with exit code 3 and a message naming the file (`db: damaged page 12 in app.db`). Writes report their errors through `!`.
 - No SQL, no joins, one field per index, and conditions that all have to hold (`also`), not one or the other. For an OR, join two queries in code.
 
+## std/js
+
+Only for programs built with `lyc build --target wasm`; see [WASM.md](WASM.md#javascript).
+
+```
+js(code str, args []str) str                  runs JavaScript, the body of a function of `a`, the list of texts; returns its result as text
+js_on(code str, args []str, f fn(str)) str    the same, and back(text) in the code, now or later, calls f(text)
+```
+
 ## std/process
 
 Other programs, started directly instead of through the shell. For a command line with pipes and redirections, `run` of the core is shorter.

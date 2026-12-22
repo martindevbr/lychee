@@ -5,7 +5,7 @@ they print, their exit codes and the files they write.
 
 Builds compiler/lyc.lych with target/release/lychee (-k keeps the one in target/lyc-ir.exe).
 Every case runs once with each compiler, in a directory that is made anew with the same path,
-so paths in messages are the same. `build`, `run`, `test` and the executables themselves are
+so paths in messages are the same; INTENDED lists the differences that are meant. `build`, `run`, `test` and the executables themselves are
 compared by compare_ir.py; the language server and `mcp` have tests of their own too.
 """
 import argparse
@@ -38,6 +38,7 @@ FILES = {
     "trap.lych": "fn main() {\n\txs := [1]\n\tprintln(xs[len(xs)])\n}\n",
     "fails.lych": 'fn main() ! { fail "no" }\ntest "bad" { assert 1 == 2 }\n',
     "sp ace.lych": "fn main() { println(args()) }\n",
+    "m.lych": "fn main() {}\n",
     "bad8.lych": b'fn main() { println("\xff") }\n',
     "full/x.txt": "x",
     # Every kind of fix that is an edit, and errors in an imported file.
@@ -58,7 +59,7 @@ CASES = {
     "summary": [["summary", m] for m in STD + ["main.lych", "names.lych", "sub/more.lych", "syntax.lych", "bad8.lych", "none.lych", "full", "example.com/a/b"]] + [["summary"]],
     "new": [["new"], ["new", "site"], ["new", "zoo", "z"], ["new", "site", "full"], ["new", "site", "lib.lych"]] + [["new", t, "made/%s" % t] for t in ["site", "api", "cli", "worker"]],
     "check": [["check", f] for f in ["main.lych", "syntax.lych", "bad8.lych", "none.lych", "full"]] + [["check", "main.lych", "syntax.lych", "lib.lych"], ["check"], ["check", "--target", "mac", "main.lych"], ["check", "--target=linux", "names.lych"]],
-    "build": [["build", "main.lych"], ["build", "--target", "linux", "main.lych"], ["build", "main.lych", "-o", "out.bin"], ["build", "main.lych", "-o", "no/dir/x"], ["build", "main.lych", "x", "y"], ["build", "syntax.lych"], ["build", "lib.lych"]],
+    "build": [["build", "main.lych"], ["build", "m.lych"], ["build", "--target", "linux", "main.lych"], ["build", "main.lych", "-o", "out.bin"], ["build", "main.lych", "-o", "no/dir/x"], ["build", "main.lych", "x", "y"], ["build", "syntax.lych"], ["build", "lib.lych"]],
     "run": [["run", "main.lych"], ["run", "main.lych", "a"], ["run", "sp ace.lych"] + ODD, ["run", "main.lych", "a", "b", "c"], ["run", "trap.lych"], ["run", "fails.lych"], ["run", "syntax.lych"]],
     "test": [["test", "main.lych"], ["test", "fails.lych"], ["test", "main.lych", "syntax.lych", "fails.lych"], ["test", "none.lych"]],
 }
@@ -106,9 +107,21 @@ def tree(root, skip=()):
     return out
 
 
+# Differences that are intended: what lyc prints, and what lychee prints in its place. Only the
+# compiler in Lychee makes WebAssembly.
+INTENDED = {
+    b"--target windows|linux|wasm  system": b"--target windows|linux      system",
+    b"`--target windows`, `--target linux` or `--target wasm`": b"`--target windows` or `--target linux`",
+}
+
+
 def run(exe, args, cwd, **env):
     r = subprocess.run([exe, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, env=dict(os.environ, **env))
-    return r.returncode, r.stdout, r.stderr
+    err = r.stderr
+    if exe == LYC:
+        for mine, theirs in INTENDED.items():
+            err = err.replace(mine, theirs)
+    return r.returncode, r.stdout, err
 
 
 def talk(exe, at):

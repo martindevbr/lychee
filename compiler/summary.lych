@@ -38,7 +38,7 @@ fn sm_fail(s SmState, path str, msg str, fix str) str {
 // The source of a standard module with that of its parts, by its import path, or "" for any
 // other path.
 fn sm_std(key str) str {
-	if key == "core" || key == "std/prelude" { return sm_with_parts("prelude", ld_base(false)) }
+	if key == "core" || key == "std/prelude" { return sm_with_parts("prelude", ld_base(tg_of(0))) }
 	names := map(ld_std_hidden(), m => m[4..])
 	if key != "std/tls" && (contains(ld_std_modules(), key) || contains(ld_std_hidden(), key)) { return sm_with_parts(key[4..], names) }
 	return ""

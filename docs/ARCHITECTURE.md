@@ -26,8 +26,9 @@ Which file to open for what. Read this page and then only the files it names: ev
 | syntax | `compiler/lexer`, `compiler/parser*`, `compiler/ast`, `compiler/printer`; `src/lexer.rs`, `src/parser.rs` |
 | a rule of the type checker, a message, a builtin | the `compiler/check*` file of that kind of code, `src/check.rs`; then add a case with `tests/tools/add_check_case.py` |
 | the code that comes out | `compiler/lower*`, `compiler/opt*`, `compiler/regalloc`, `compiler/x64*`; `src/lower.rs`, `src/opt.rs`, `src/regalloc.rs`, `src/x64.rs`; [BACKEND.md](BACKEND.md) |
+| what a system has or lacks, WebAssembly | `compiler/target`, `compiler/wasm*`, `std/os_wasm*`; [WASM.md](WASM.md). `src/` does not have it |
 | the executable file | `compiler/pe`, `compiler/elf`; `src/pe.rs`, `src/elf.rs` |
-| a command | `compiler/lyc` and the file of its name; the language server is `compiler/lsp*`; `src/main.rs`, `src/pkg.rs`, `src/lsp.rs`, `src/mcp.rs` |
+| a command | `compiler/lyc`; `src/main.rs`, `src/pkg.rs`, `src/lsp.rs`, `src/mcp.rs` |
 | imports, packages, which names a file sees | `compiler/load*`; `src/main.rs`, `src/scope.rs`, `src/pkg.rs` |
 
 The two compilers must write the same bytes and the same messages, so a change to one is a change to both, in functions with matching names (`ck_binary` and `fn binary`, `lw_match` and the case of `match` in `src/lower.rs`).
@@ -44,15 +45,16 @@ lyc -> load -> parser -> lexer          text to tokens to syntax tree (ast)
        back -> opt, regalloc            passes, then a register for every value
          |
        x64 -> pe, elf                   machine code, then the file
+       wasm -> wasm_func -> wasm_inst   or a WebAssembly module, only in this compiler
 ```
 
 - A stage reads what the stage before it left (`ast`, `tast`, `ir`) and calls no function of a later one.
 - `stage.lych` is the entry of a stage: import that one. `stage_part.lych` is a part: it is about one responsibility, its first line says which, and it imports the files whose names it uses, so its imports are its dependencies. Parts of one stage may import each other in a circle, as expressions and statements do.
-- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code. A search for `fn ck_binary` finds the one definition.
+- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code, `wm_` `wx_` `wc_` `wl_` WebAssembly, `tg_` targets. A search for `fn ck_binary` finds the one definition.
 
 ## How the library is layered
 
-- Every program starts with the files of the prelude and those of the system layer of its target (`std/os_windows*` or `std/os_linux*`, which define the same `__os_` functions). Only the `__os_` functions talk to the system.
+- Every program starts with the files of the prelude and those of the system layer of its target (`std/os_windows*`, `std/os_linux*` or `std/os_wasm*`, which define the same `__os_` functions). Only the `__os_` functions talk to the system.
 - `std/module.lych` is what programs import. `std/module_part.lych` is a part of it that no program imports: `lychee summary std/module` shows both together.
 - All files of the library share one set of names. Names that start with `__` cannot be used by programs, and they carry the prefix of their module (`__http_`, `__db_`), because nothing else keeps them apart.
 - A program pays only for what it uses: at each build the bodies of library functions are skipped, and only those that the program reaches are parsed, checked and compiled. So the length and the number of the files of `std/` do not slow programs down, and an error in a function that nobody calls stays hidden: `LYCHEE_CHECK=all lychee check file.lych` checks everything, and so does `cargo test`.
@@ -63,7 +65,7 @@ lyc -> load -> parser -> lexer          text to tokens to syntax tree (ast)
 1. **At most 600 lines in a file of `compiler/` and `std/`**, which is 4,000 to 7,000 tokens. That is one reading of a file by an agent at a price that is small beside the rest of a task, and it is still room for a whole responsibility. `python tools/repo_map.py --check` fails above it.
 2. Split by responsibility, never at a line count: a file is right when its first line can say what it is for without "and also". A function that only one part uses stays in that part.
 3. The first comment line says what the file is for. The table below is made of those lines: run `python tools/repo_map.py` after adding, removing or renaming a file.
-4. A new file of `std/` goes into the lists in `src/main.rs` (`STD`, `HIDDEN`, `PRELUDE`, `OS_WINDOWS`, `OS_LINUX`) and in `compiler/load.lych` (`ld_std_modules`, `ld_std_hidden`, `ld_base`).
+4. A new file of `std/` goes into the lists in `src/main.rs` (`STD`, `HIDDEN`, `PRELUDE`, `OS_WINDOWS`, `OS_LINUX`) and in `compiler/load.lych` (`ld_std_modules`, `ld_std_hidden`, `ld_base`); a file of a system layer into `compiler/target.lych`. A file that only WebAssembly programs use is not in `src/main.rs`.
 5. In `compiler/`, a name that starts with `_` is private to its file. Leave the underscore out of what another part needs.
 6. A document is about one subject. When a section is read for other reasons than the rest, it is a file of its own, and the document keeps a link.
 
@@ -81,7 +83,7 @@ Files that are long on purpose:
 | `compiler/` | Lines | What it is |
 |---|---|---|
 | ast | 270 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| back | 120 | From the lowered program to the homes of its registers: the part of `generate` in src/x64.rs that comes before machine code |
+| back | 150 | From the lowered program to the homes of its registers: the part of `generate` in src/x64.rs that comes before machine code |
 | borrow | 430 | Which references need no count of their own, a port of src/borrow.rs |
 | check | 5480 | Name resolution and type checking, a port of src/check.rs |
 | check_cases | 700 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
@@ -95,7 +97,7 @@ Files that are long on purpose:
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 500 | Source text to tokens, following src/lexer.rs |
-| load | 680 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
+| load | 690 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
 | lower | 2290 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
 | lsp | 380 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | lsp_check | 220 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
@@ -105,21 +107,32 @@ Files that are long on purpose:
 | lsp_show | 380 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 100 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 460 | The Lychee compiler written in Lychee |
+| lyc | 490 | The Lychee compiler written in Lychee |
+| lyc_wasm | 40 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 2260 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
+| opt | 2270 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
 | parser | 1590 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
 | paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker: a port of src/pe.rs |
 | pkg | 600 | Packages: libraries kept in git repositories |
+| playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 540 | Syntax tree back to canonical Lychee source |
 | regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |
-| std_files | 30 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 40 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
+| target | 120 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator, following what src/check.rs leaves in the Rust syntax tree after checking |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
+| wasm | 460 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
+| wasm_cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
+| wasm_code | 150 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
+| wasm_emit | 360 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
+| wasm_func | 320 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
+| wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
+| wasm_loops | 170 | Loops of functions that run once, as functions of their own |
+| wasm_tests | 280 | Tests of the WebAssembly back end |
 | x64 | 2160 | Intermediate form to x86-64 machine code, the same for Windows and Linux: a port of src/x64.rs |
 
 | `std/` | Lines | What it is |
@@ -134,10 +147,13 @@ Files that are long on purpose:
 | heap | 70 | A priority queue: items come out smallest key first |
 | http | 1830 | Minimal blocking HTTP/1.1 server |
 | http_client | 550 | HTTP/1.1 client, loaded by import "std/http" |
+| js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 890 | JSON values, parsing and writing, and typed conversion |
 | linalg | 1120 | Vectors and matrices of floats |
 | math | 1090 | Floating point math in pure Lychee |
 | os_linux | 1390 | Operating system layer for Linux x86-64 |
+| os_wasm | 400 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_windows | 1260 | Operating system layer for Windows |
 | prelude | 3930 | Lychee runtime and core library |
 | process | 50 | Other programs, started directly instead of through the shell |
@@ -146,6 +162,7 @@ Files that are long on purpose:
 | template | 620 | A small text template engine for HTML |
 | time | 190 | Calendar dates in UTC, proleptic Gregorian calendar |
 | tls_linux | 500 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
+| tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 790 | Websites on top of std/http, safe by default |

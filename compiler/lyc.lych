@@ -2,7 +2,7 @@
 // are inside the executable; LYCHEE_STD names a directory to read the library from instead.
 //
 //   lychee build compiler/lyc.lych -o lyc.exe
-//   lyc build <file> [-o out]   compile to a native executable
+//   lyc build <file> [-o out]   compile to a native executable, or to WebAssembly
 //   lyc run <file> [args...]    compile and run
 //   lyc test <file...>          compile and run the test blocks
 //   lyc check <file...>         report errors without building
@@ -22,6 +22,7 @@ import "std/process"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
+import "lyc_wasm.lych"
 import "fixes.lych"
 import "lsp.lych"
 import "mcp.lych"
@@ -47,7 +48,7 @@ fn lyc_usage() str {
   upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
   --json                      diagnostics as JSON lines
-  --target windows|linux      system the program is built for; default: this one"
+  --target windows|linux|wasm  system the program is built for; default: this one"
 }
 
 // ---- where things are ----
@@ -134,6 +135,7 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 			if mode == LD_CHECK { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
 			cx := lw_new(out.prog)
 			if mode & LD_LINUX != 0 { diags = lyc_linux_diags(cx) }
+			if mode & LD_WASM != 0 { diags = tg_missing(cx, tg_of(mode)) }
 			if len(diags) == 0 { return cx }
 		}
 	}
@@ -149,6 +151,12 @@ fn lyc_compile(path str, job LycJob) ?[]byte {
 	if cx := lyc_front(path, job, clock) {
 		funcs := lw_program(cx)
 		lyc_step(clock, "lower")
+		if job.mode & LD_WASM != 0 {
+			module := lyc_module(cx, funcs)
+			lyc_step(clock, "opt and emit")
+			lyc_report_time(clock)
+			return module
+		}
 		p := bk_optimize(cx, funcs, linux)
 		lyc_step(clock, "opt")
 		g := xm_generate(p, false)
@@ -189,6 +197,14 @@ fn lyc_form(what str, path str, mode int) bool {
 		if what == "ir" {
 			print(lw_text(cx, funcs))
 		} else {
+			if mode & LD_WASM != 0 {
+				if what != "opt" {
+					lyc_error("a program for WebAssembly has no homes and no machine code; use `ir` or `opt`")
+					return false
+				}
+				print(bk_text(wm_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), []))
+				return true
+			}
 			p := bk_optimize(cx, funcs, mode & LD_LINUX != 0)
 			lyc_step(clock, "opt")
 			homes := make([]?RaAlloc, len(funcs))
@@ -284,6 +300,7 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 struct LycArgs {
 	cmd str
 	linux bool
+	wasm bool
 	json bool
 	tests bool
 	// the file and what follows it
@@ -307,11 +324,12 @@ fn lyc_args() LycArgs {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" {
-			lyc_error("unknown target '${value}'; use `--target windows` or `--target linux`")
+		if value != "windows" && value != "linux" && value != "wasm" {
+			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux` or `--target wasm`")
 			exit(1)
 		}
 		o.linux = value == "linux"
+		o.wasm = value == "wasm"
 	}
 	for i in 0..min(3, len(all)) {
 		if all[i] == "--json" {
@@ -333,23 +351,24 @@ fn lyc_args() LycArgs {
 // The job of a command with its options.
 fn lyc_job(o LycArgs, mode int) LycJob {
 	if o.linux { mode += LD_LINUX }
+	if o.wasm { mode += LD_WASM }
 	return LycJob{mode: mode, json: o.json}
 }
 
 // The name of the executable of a source file: another extension, or none for Linux.
-fn lyc_out_name(path str, linux bool) str {
+fn lyc_out_name(path str, o LycArgs) str {
 	at := len(px_dir(path))
 	name := path[at..]
 	dot := len(name) - 1
-	while dot > 1 && name[dot] != '.' { dot -= 1 }
-	if dot > 1 { name = name[..dot] }
-	if !linux { name = "${name}.exe" }
+	while dot > 0 && name[dot] != '.' { dot -= 1 }
+	if dot > 0 { name = name[..dot] }
+	if o.wasm { name = "${name}.wasm" } else if !o.linux { name = "${name}.exe" }
 	return path[..at] + name
 }
 
 fn lyc_build(o LycArgs) int {
 	path := o.rest[0]
-	out := lyc_out_name(path, o.linux)
+	out := lyc_out_name(path, o)
 	if len(o.rest) == 3 && o.rest[1] == "-o" {
 		out = o.rest[2]
 	} else if len(o.rest) > 1 {
@@ -357,6 +376,14 @@ fn lyc_build(o LycArgs) int {
 		return 1
 	}
 	if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) {
+		if o.wasm {
+			lyc_write_wasm(bytes, out) catch e {
+				lyc_error(e)
+				return 1
+			}
+			println("${replace(out, "\\", "/")} (${len(bytes)} bytes), run by ${replace(lyc_loader_name(out), "\\", "/")}")
+			return 0
+		}
 		write_file(out, str(bytes)) catch e {
 			lyc_error("cannot write ${out}: ${last_error()}")
 			return 1
@@ -368,8 +395,17 @@ fn lyc_build(o LycArgs) int {
 	return 1
 }
 
+// Runs what lyc_compile made, as lyc_run_exe does.
+fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, loopback bool, stable str) int {
+	if !o.wasm { return lyc_run_exe(bytes, args, o.linux, loopback, stable) }
+	return lyc_run_wasm(bytes, args) catch e {
+		lyc_error(e)
+		return 1
+	}
+}
+
 fn lyc_test_file(o LycArgs, path str, job LycJob) int {
-	if bytes := lyc_compile(path, job) { return lyc_run_exe(bytes, [], o.linux, true, "") }
+	if bytes := lyc_compile(path, job) { return lyc_run_bytes(o, bytes, [], true, "") }
 	return 1
 }
 
@@ -416,7 +452,7 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "summary" { return lyc_summary(o, path) }
 	if o.cmd == "build" { return lyc_build(o) }
 	if o.cmd == "run" {
-		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_exe(bytes, o.rest[1..], o.linux, false, path) }
+		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_bytes(o, bytes, o.rest[1..], false, path) }
 		return 1
 	}
 	if o.cmd == "test" || o.cmd == "check" {

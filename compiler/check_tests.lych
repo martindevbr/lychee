@@ -36,7 +36,10 @@ fn ckt_text(r PxLoaded) str {
 }
 
 fn ckt_check_file(path str) str {
-	return ckt_text(px_load(path, LD_CHECK, "std"))
+	mode := LD_CHECK
+	// Programs for a page import std/js.
+	if starts_with(path, "examples/browser/") { mode += LD_WASM }
+	return ckt_text(px_load(path, mode, "std"))
 }
 
 test "every file that lychee check accepts checks clean" {
@@ -53,7 +56,11 @@ test "every file that lychee check accepts checks clean" {
 test "the standard library inside the compiler is the one of std/" {
 	names := list_dir("std")?
 	assert len(names) >= 20
-	for n in names { assert px_std_source(n[..len(n) - 5]) == read_file("std/${n}")? }
+	for n in names {
+		text := px_wasm_loader()
+		if n != "os_wasm.js" { text = px_std_source(n[..len(n) - 5]) }
+		assert text == read_file("std/${n}")?
+	}
 	assert px_std_source("nothing") == ""
 }
 

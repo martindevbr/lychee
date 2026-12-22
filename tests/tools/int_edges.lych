@@ -1,0 +1,104 @@
+// Arithmetic on the ends of the range, with and without a constant: results, or the message of
+// the check that stopped it. tests/tools/wasm.py compares its output with the native one.
+
+struct Pair {
+	a int
+	b int
+}
+
+struct Out {
+	v int
+}
+
+fn outcome(f fn(Pair) int, p Pair) str {
+	out := Out{}
+	e := __try(q => {
+		out.v = f(q)
+		return 0
+	}, p)
+	if e == "" { return str(out.v) }
+	return "${split(e, " at ")[0]}"
+}
+
+fn edges() []int {
+	top := 9223372036854775807
+	xs := [0, 1, 2, 3, 7, 10, 255, 65536, 3037000499, 3037000500, 4294967295, 4294967296, 4611686018427387904, top / 3, top / 7, top - 1, top]
+	for k in 30..34 {
+		append(xs, (1 << k) - 1)
+		append(xs, 1 << k)
+		append(xs, (1 << k) + 1)
+	}
+	for x in xs[..] { append(xs, 0 - x) }
+	append(xs, 0 - top - 1)
+	return xs
+}
+
+fn main() {
+	two := [
+		fn(p Pair) int { return p.a + p.b },
+		fn(p Pair) int { return p.a - p.b },
+		fn(p Pair) int { return p.a * p.b },
+		fn(p Pair) int { return p.a / p.b },
+		fn(p Pair) int { return p.a % p.b },
+		fn(p Pair) int { return p.a << p.b },
+		fn(p Pair) int { return p.a >> p.b },
+		fn(p Pair) int {
+			if p.b < 0 { return 1 }
+			return p.a + p.b
+		},
+		fn(p Pair) int {
+			if p.b < 0 { return 1 }
+			return p.a - p.b
+		},
+		fn(p Pair) int {
+			if p.a < 0 { return 1 }
+			return p.a + p.b
+		},
+		fn(p Pair) int {
+			if p.a < 0 { return 1 }
+			return p.a - p.b
+		},
+	]
+	one := [
+		fn(p Pair) int { return p.a + 1 },
+		fn(p Pair) int { return p.a - 1 },
+		fn(p Pair) int { return p.a + 4611686018427387904 },
+		fn(p Pair) int { return p.a - 4611686018427387904 },
+		fn(p Pair) int { return p.a + (-9223372036854775807) },
+		fn(p Pair) int { return 5 - p.a },
+		fn(p Pair) int { return -5 - p.a },
+		fn(p Pair) int { return -p.a },
+		fn(p Pair) int { return p.a * 2 },
+		fn(p Pair) int { return p.a * 3 },
+		fn(p Pair) int { return p.a * 1000000007 },
+		fn(p Pair) int { return p.a * 4611686018427387904 },
+		fn(p Pair) int { return p.a * -1 },
+		fn(p Pair) int { return p.a * -2 },
+		fn(p Pair) int { return p.a * -3 },
+		fn(p Pair) int { return p.a / 7 },
+		fn(p Pair) int { return p.a / -7 },
+		fn(p Pair) int { return p.a / 8 },
+		fn(p Pair) int { return p.a % 10 },
+		fn(p Pair) int { return p.a % 16 },
+		fn(p Pair) int { return int(float(p.a)) },
+		fn(p Pair) int { return int(float(p.a) * 1.5) },
+	]
+	xs := edges()
+	for k, f in two {
+		for a in xs {
+			line := make([]str, 0)
+			for b in xs { append(line, outcome(f, Pair{a: a, b: b})) }
+			println(k, a, join(line, " "))
+		}
+	}
+	for k, f in one {
+		line := make([]str, 0)
+		for a in xs { append(line, outcome(f, Pair{a: a, b: 0})) }
+		println(k, join(line, " "))
+	}
+	for x in [0.0, -0.0, 0.5, -0.5, 1e18, 9.2e18, 9.3e18, -9.3e18, 1e300, -1e300] {
+		println(x, 0.0 - x, 1.0 / x, outcome(_ => int(x), Pair{}), x < 0.5, x <= 0.5, x > 0.5, x >= 0.5, x == 0.5, x != 0.5)
+		nan := x * 0.0 / 0.0
+		println(nan < x, nan <= x, nan > x, nan >= x, nan == x, nan != x, outcome(_ => int(nan), Pair{}))
+	}
+}

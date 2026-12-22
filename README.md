@@ -91,7 +91,7 @@ To use it with a coding agent, tell the agent: "Run `lychee spec` and read it. W
 | set up an editor or an agent | [Editors](editors/README.md), [AI agents](docs/AI-AGENTS.md) |
 | know what to expect | [What works and the roadmap](docs/STATUS.md), [limits](docs/LIMITS.md), [measurements](docs/MEASUREMENTS.md), [changelog](CHANGELOG.md), [what is missing](TODO.md) |
 | know the reasons | [Why another language](docs/WHY.md), [how models write code](docs/AI-STUDY.md), [research notes](docs/RESEARCH.md), [model trials](docs/trials/README.md) |
-| know the systems it runs on | [Linux](docs/LINUX.md), [the browser playground](docs/PLAYGROUND.md), [plan for microcontrollers](docs/EMBEDDED.md) |
+| know the systems it runs on | [Linux](docs/LINUX.md), [WebAssembly](docs/WASM.md), [the browser playground](docs/PLAYGROUND.md), [plan for microcontrollers](docs/EMBEDDED.md) |
 | understand or change the compiler | [How it works](docs/HOW-IT-WORKS.md), [repository map](docs/ARCHITECTURE.md), [code generator](docs/BACKEND.md), [the compiler in Lychee](docs/SELFHOST.md) |
 
 There are two compilers here that write the same executables, byte by byte: `src/`, in Rust, is the one released, and `compiler/`, in Lychee, builds itself and will replace it. The standard library in `std/` is written in Lychee. GitHub does not know `.lych` yet, so its language bar leaves that code out.

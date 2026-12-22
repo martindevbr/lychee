@@ -1,0 +1,460 @@
+// WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte.
+//
+//   wm_prepare   the passes of opt.lych, with the functions of std/os_wasm.lych put in place of
+//                the primitives that are machine code on the other targets
+//   wm_generate  the module: types, imports, functions, table, memory, globals, data, names and
+//                the table of call sites that std/os_wasm.js reads to print stack traces
+//
+// wasm_func.lych has the code of one function, with wasm_inst.lych and wasm_emit.lych;
+// wasm_cfg.lych turns its jumps into blocks and loops, and wasm_loops.lych takes long loops out
+// of functions that run once.
+//
+// A register is a local: f64 when the function uses it as a float, else i64. Addresses are 64
+// bits wide in the IR and 32 bits in memory instructions. Objects have the same layout in
+// memory as in native programs, so the prelude runs unchanged.
+
+import "check.lych"
+import "wasm_func.lych"
+import "wasm_loops.lych"
+
+fn wm_section(out []byte, id int, body []byte) {
+	if len(body) == 0 { return }
+	append(out, byte(id))
+	wm_u(out, len(body))
+	push(out, str(body))
+}
+
+// ---- the program before generation ----
+
+// Functions whose code is written here (wm_stub): their Lychee body is a placeholder.
+fn wm_is_stub(name str) bool {
+	return contains(["__guard", "__unwind", "__mem_grow"], px_plain(name))
+}
+
+// Optimizes a lowered program for this target, as bk_optimize does for the others.
+fn wm_prepare(cx LwCx, lowered []?IrFunc) BkProg {
+	p := BkProg{cx: cx, linux: false, funcs: lowered, keep: [], helpers: []}
+	for i, name in cx.names {
+		if !starts_with(name, "__") { continue }
+		if wm_is_stub(name) { p.funcs[i] = none }
+		if !starts_with(name, "__wasm_") { continue }
+		to := cx.index["__${name[7..]}"] or -1
+		if to >= 0 && p.funcs[to] != none { p.funcs[to] = p.funcs[i] }
+	}
+	for n in ["__wasm_copy", "__wasm_fill", "__wasm_mulh", "__wasm_mulo"] { append(p.helpers, cx.index[n]) }
+	entry := cx.index["__entry"]
+	main := cx.index["main"] or -1
+	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
+	o := op_opts(env("LYCHEE_OPT") or "")
+	// The engine turns a division by a constant into a multiplication itself, and has the high
+	// half of a product, which WebAssembly does not.
+	o.divide = false
+	op_run(p.funcs, o)
+	if o.ranges {
+		for of in p.funcs {
+			if f := of { wm_signs(f) }
+		}
+	}
+	// flush is exported: the host calls it when the engine stops the program.
+	p.keep = bk_reached(p, [entry, cx.index["flush"]])
+	return p
+}
+
+// Notes in the free field y of each checked operation which operands are known not to be
+// negative (WS_A, WS_B): the check is then shorter.
+fn wm_signs(f IrFunc) {
+	if !op_has_checks(f) { return }
+	c := op_new_ranges(f)
+	for b, blk in f.blocks {
+		for k, i in blk.insts {
+			if !op_checked(i) { continue }
+			if op_at(c, i.a, b, k).lo >= 0 { i.y = WS_A }
+			if op_at(c, i.b, b, k).lo >= 0 { i.y = i.y | WS_B }
+		}
+	}
+}
+
+// ---- types of registers ----
+
+fn wm_find(up []int, v int) int {
+	while up[v] != v {
+		up[v] = up[up[v]]
+		v = up[v]
+	}
+	return v
+}
+
+fn wm_vote(up []int, score []int, v int, w int) {
+	if !ir_is_reg(v) { return }
+	r := wm_find(up, ir_num(v))
+	score[r] += w
+}
+
+// The type of each register: f64 when it, and the registers it is copied from and to, are
+// used in more float operations than others, weighted by the depth of loops. Any choice is
+// correct, since a value moves between the two types bit by bit.
+fn wm_types(f IrFunc) []int {
+	up := make([]int, f.nv)
+	for v in 0..f.nv { up[v] = v }
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == IR_MOV && ir_is_reg(i.a) { up[wm_find(up, i.d)] = wm_find(up, ir_num(i.a)) }
+		}
+	}
+	score := make([]int, f.nv)
+	for b in f.blocks {
+		w := 1 << (3 * min(b.depth, 6))
+		for i in b.insts {
+			op := i.op
+			if op == IR_MOV || op == IR_CALL || op == IR_RET { continue }
+			of_a := -w
+			of_d := -w
+			if op == IR_BIN {
+				if i.sub >= IB_FADD {
+					of_a = w
+					if i.sub != IB_FSET { of_d = w }
+				}
+			} else if op == IR_UN {
+				if i.sub == IU_FNEG || i.sub == IU_SQRT || i.sub == IU_F2I { of_a = w }
+				if i.sub == IU_FNEG || i.sub == IU_SQRT || i.sub == IU_I2F { of_d = w }
+			} else if op == IR_LOAD {
+				if i.sub == IS_Q8 { of_d = 0 }
+			} else if op == IR_STORE {
+				if i.sub < IS_Q8 { wm_vote(up, score, i.c, -w) }
+			}
+			wm_vote(up, score, i.a, of_a)
+			wm_vote(up, score, i.b, of_a)
+			if i.d >= 0 { wm_vote(up, score, ir_reg(i.d), of_d) }
+		}
+	}
+	out := make([]int, f.nv, WT_I64)
+	for v in 0..f.nv {
+		if score[wm_find(up, v)] > 0 { out[v] = WT_F64 }
+	}
+	return out
+}
+
+// The shape of a function with a body, before its uses as a value are known.
+fn wm_shape(f IrFunc, types []int) WmShape {
+	s := WmShape{index: -1, slot: -1, types: types}
+	// wasm_loops.lych adds two registers.
+	while len(types) < f.nv { append(types, WT_I64) }
+	for v in f.params { append(s.params, s.types[v]) }
+	floats := 0
+	ints := 0
+	for b in f.blocks {
+		r := op_last(b)
+		if r.op != IR_RET { continue }
+		if r.y == 1 { s.err = true }
+		if r.x == 1 {
+			s.val = WT_I64
+			// Constants fit either type.
+			if ir_is_reg(r.a) {
+				if s.types[ir_num(r.a)] == WT_F64 { floats += 1 } else { ints += 1 }
+			}
+		}
+	}
+	if floats > ints { s.val = WT_F64 }
+	return s
+}
+
+fn wm_shapes(g WmGen) {
+	cx := g.p.cx
+	n := len(cx.prog.funcs)
+	once := wl_once(g.p, cx.index["__entry"])
+	for i, f in cx.prog.funcs {
+		s := WmShape{index: -1, slot: -1}
+		if g.p.keep[i] {
+			if body := g.p.funcs[i] {
+				types := wm_types(body)
+				if g.split { wl_split(body, i, n, -1, once[i], g.loops) }
+				s = wm_shape(body, types)
+			} else {
+				for t in f.ptys {
+					if f.is_ext && (t == TY_PTR || t == TY_I32) { append(s.params, WT_I32) } else { append(s.params, WT_I64) }
+				}
+				if f.ret == TY_I32 {
+					s.val = WT_I32
+				} else if f.ret != TY_VOID {
+					s.val = WT_I64
+				}
+			}
+		}
+		append(g.shapes, s)
+	}
+	for l in g.loops {
+		types := g.shapes[l.parent].types
+		while len(types) < l.f.nv { append(types, WT_I64) }
+		append(g.shapes, WmShape{params: map(l.f.params, v => types[v]), rets: append(map(l.outs, v => types[v]), WT_I64), index: -1, slot: -1, types: types})
+	}
+	// Functions that are values. Slot 0 of the table stays empty, so that no function has the
+	// address 0.
+	slots := 1
+	for i, of in g.p.funcs {
+		if !g.p.keep[i] { continue }
+		if f := of {
+			for b in f.blocks {
+				for k in b.insts {
+					to := -1
+					if k.op == IR_FNADDR { to = k.x }
+					if k.op == IR_STATIC && cx.statics.kinds[k.x] == LS_FUNC {
+						to = cx.statics.nums[k.x]
+						g.shapes[to].extra = true
+					}
+					if to < 0 { continue }
+					s := g.shapes[to]
+					if s.tabled { continue }
+					s.tabled = true
+					s.slot = slots
+					slots += 1
+					for n in 0..len(s.params) { s.params[n] = WT_I64 }
+					s.val = WT_I64
+					s.err = true
+				}
+			}
+		}
+	}
+}
+
+// The code of the functions of wm_is_stub.
+fn wm_stub(g WmGen, name str) {
+	b := make([]byte, 0)
+	if name == "__mem_grow" {
+		// memory.grow of the argument, sign extended
+		xm_hex(b, "00 2000 A7 4000 AC 0B")
+	} else if name == "__unwind" {
+		// throw tag 0 with the recover point
+		g.tag = true
+		xm_hex(b, "00 2000 0800 0B")
+	} else {
+		// __guard(rec, f, a): try { call f(a); rec[8] = 0; return its result } catch the tag: one
+		// for another recover point is thrown on, else rec[8] = 1 and the result is 0. These are
+		// the exception instructions that every engine has (try, catch, rethrow), not the newer
+		// try_table, which node 24 does not have yet.
+		g.tag = true
+		xm_hex(b, "00 0640 2002 2001 2001 A7 280200 11")
+		wm_u(b, wm_type(g, [WT_I64, WT_I64], [WT_I64, WT_I64]))
+		xm_hex(b, "00 1A 2000 A7 4200 370308 0F")
+		xm_hex(b, "0700 2000 52 0440 0901 0B 2000 A7 4201 370308 0B 4200 0B")
+	}
+	append(g.bodies, str(b))
+	append(g.sites, make([]int, 0))
+}
+
+// ---- the module ----
+
+// split: whether wasm_loops.lych may take loops out.
+fn wm_new(p BkProg, split bool) WmGen {
+	cx := p.cx
+	ovf := lw_static_str(cx.statics, "integer overflow")
+	g := WmGen{p: p, shapes: [], types: make(map[str]int), type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], tag: false, bodies: [], sites: [], loops: [], split: split}
+	wm_shapes(g)
+	return g
+}
+
+// The module of a program. LYCHEE_OPT=outline leaves every loop in its function.
+fn wm_generate(p BkProg) []byte {
+	return wm_finish(wm_new(p, !contains(split(env("LYCHEE_OPT") or "", ","), "outline")))
+}
+
+fn wm_finish(g WmGen) []byte {
+	p := g.p
+	cx := p.cx
+	prog := cx.prog
+	imports := make([]int, 0)
+	defined := make([]int, 0)
+	js := false
+	for i, f in prog.funcs {
+		if !p.keep[i] { continue }
+		if f.is_ext {
+			append(imports, i)
+			if f.dll == "lychee" { js = true }
+		} else {
+			append(defined, i)
+		}
+	}
+	for k, i in imports { g.shapes[i].index = k }
+	for k, i in defined { g.shapes[i].index = len(imports) + k }
+	for k, l in g.loops {
+		append(defined, len(prog.funcs) + k)
+		g.shapes[len(prog.funcs) + k].index = len(imports) + len(defined) - 1
+	}
+
+	// The type table that __free reads; the global __types has its address.
+	for w in xm_type_table(cx) { wm_word(g.data, w, 8) }
+	types_global := -1
+	for k, n in prog.global_names {
+		if n == "__types" { types_global = k }
+	}
+	import_types := map(imports, i => wm_type(g, g.shapes[i].params, wm_results(g.shapes[i])))
+	func_types := map(defined, i => wm_type(g, wm_params(g.shapes[i]), wm_results(g.shapes[i])))
+	for i in defined {
+		if i >= len(prog.funcs) { wm_function(g, i, g.loops[i - len(prog.funcs)].f) } else if f := p.funcs[i] { wm_function(g, i, f) } else { wm_stub(g, px_plain(prog.funcs[i].name)) }
+	}
+
+	out := make([]byte, 0)
+	xm_hex(out, "00 61 73 6D 01 00 00 00")
+	tag_type := 0
+	if g.tag { tag_type = wm_type(g, [WT_I64], []) }
+	b := make([]byte, 0)
+	wm_u(b, len(g.type_list))
+	for t in g.type_list { push(b, t) }
+	wm_section(out, 1, b)
+	if len(imports) > 0 {
+		b = []
+		wm_u(b, len(imports))
+		for k, i in imports {
+			wm_text(b, prog.funcs[i].dll)
+			wm_text(b, prog.funcs[i].sym)
+			append(b, 0)
+			wm_u(b, import_types[k])
+		}
+		wm_section(out, 2, b)
+	}
+	b = []
+	wm_u(b, len(defined))
+	for t in func_types { wm_u(b, t) }
+	wm_section(out, 3, b)
+	// The table: functions used as values, from slot 1 on.
+	slots := make([]int, 0)
+	for s in g.shapes {
+		if s.slot > 0 {
+			while len(slots) < s.slot { append(slots, 0) }
+			slots[s.slot - 1] = s.index
+		}
+	}
+	b = []
+	xm_hex(b, "01 70 00")
+	wm_u(b, len(slots) + 1)
+	wm_section(out, 4, b)
+	b = []
+	xm_hex(b, "01 00")
+	wm_u(b, (WM_BASE + len(g.data) + 65535) >> 16)
+	wm_section(out, 5, b)
+	if g.tag {
+		b = []
+		xm_hex(b, "01 00")
+		wm_u(b, tag_type)
+		wm_section(out, 13, b)
+	}
+	if g.nglobals > 0 {
+		b = []
+		wm_u(b, g.nglobals)
+		order := make([]int, g.nglobals)
+		for k, n in g.globals {
+			if n >= 0 { order[n] = k }
+		}
+		for k in order {
+			xm_hex(b, "7E 01 42")
+			if k == types_global { wm_s(b, WM_BASE) } else { append(b, 0) }
+			append(b, 0x0B)
+		}
+		wm_section(out, 6, b)
+	}
+	b = []
+	if js { append(b, 4) } else { append(b, 3) }
+	wm_text(b, "memory")
+	xm_hex(b, "02 00")
+	wm_text(b, "_start")
+	append(b, 0)
+	wm_u(b, g.shapes[cx.index["__entry"]].index)
+	wm_text(b, "flush")
+	append(b, 0)
+	wm_u(b, g.shapes[cx.index["flush"]].index)
+	if js {
+		wm_text(b, "table")
+		xm_hex(b, "01 00")
+	}
+	wm_section(out, 7, b)
+	if len(slots) > 0 {
+		b = []
+		xm_hex(b, "01 00 41 01 0B")
+		wm_u(b, len(slots))
+		for f in slots { wm_u(b, f) }
+		wm_section(out, 9, b)
+	}
+	b = []
+	wm_u(b, len(g.bodies))
+	starts := make([]int, 0)
+	for body in g.bodies {
+		wm_u(b, len(body))
+		append(starts, len(b))
+		push(b, body)
+	}
+	size := make([]byte, 0)
+	wm_u(size, len(b))
+	code_at := len(out) + 1 + len(size)
+	wm_section(out, 10, b)
+	b = []
+	xm_hex(b, "01 00 41")
+	wm_s(b, WM_BASE)
+	append(b, 0x0B)
+	wm_u(b, len(g.data))
+	push(b, str(g.data))
+	wm_section(out, 11, b)
+	wm_names(g, out, imports, defined)
+	wm_sites(g, out, len(imports), map(starts, s => s + code_at))
+	return out
+}
+
+// The standard custom section with the name of every function.
+fn wm_names(g WmGen, out []byte, imports []int, defined []int) {
+	names := make([]byte, 0)
+	wm_u(names, len(imports) + len(defined))
+	n := 0
+	for part in [imports, defined] {
+		for i in part {
+			wm_u(names, n)
+			// A loop has the name of its function.
+			if i >= len(g.p.funcs) { i = g.loops[i - len(g.p.funcs)].parent }
+			wm_text(names, g.p.cx.names[i])
+			n += 1
+		}
+	}
+	b := make([]byte, 0)
+	wm_text(b, "name")
+	append(b, 1)
+	wm_u(b, len(names))
+	push(b, str(names))
+	wm_section(out, 0, b)
+}
+
+// The custom section "lychee", for stack traces: the names of the source files that have
+// calls, then for each function with calls its number, how many there are, and for each its
+// distance in bytes from the one before (the first: from the start of the module), the file
+// and the line. Line 0 is the call of a loop that wasm_loops.lych made a function: that frame
+// is not one of the program.
+fn wm_sites(g WmGen, out []byte, first int, starts []int) {
+	files := g.p.cx.prog.files
+	number := make([]int, len(files), -1)
+	used := make([]int, 0)
+	body := make([]byte, 0)
+	count := 0
+	for k, sites in g.sites {
+		if len(sites) == 0 { continue }
+		count += 1
+		wm_u(body, first + k)
+		wm_u(body, len(sites) / 2)
+		last := 0
+		for j in 0..len(sites) / 2 {
+			at := starts[k] + sites[2 * j]
+			place := sites[2 * j + 1]
+			file := place >> 20
+			if number[file] < 0 {
+				number[file] = len(used)
+				append(used, file)
+			}
+			wm_u(body, at - last)
+			wm_u(body, number[file])
+			wm_u(body, place & 0xFFFFF)
+			last = at
+		}
+	}
+	b := make([]byte, 0)
+	wm_text(b, "lychee")
+	wm_u(b, len(used))
+	for f in used { wm_text(b, files[f]) }
+	wm_u(b, count)
+	push(b, str(body))
+	wm_section(out, 0, b)
+}

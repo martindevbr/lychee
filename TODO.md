@@ -489,6 +489,8 @@ Today Lychee runs on x86-64 Windows and x86-64 Linux only.
 
 ### 10.1 A portable compiler architecture (P1, L)
 
+**Done** (after 0.13) for systems: `compiler/target.lych`, errors for what a target lacks, and "Adding a target" in docs/BACKEND.md. Left: triples and other instruction sets.
+
 **In short:** before adding many targets, the compiler must be shaped so that a new target is a small, separate piece of work, not a rewrite.
 
 **Underneath:** split the work into three layers.
@@ -529,6 +531,8 @@ Then a target is a triple such as `riscv32-esp32c3-baremetal` or `arm64-macos`, 
 The plan and its open questions are in `docs/EMBEDDED.md`.
 
 ### 10.3 Web browsers (P1, M)
+
+**Done** (after 0.13): the backend, the WASI layer, `std/js` and the playground on compiled code. Left: threads on Web Workers, a small UI library, tests in Firefox and Safari.
 
 **In short:** run Lychee in the browser, so a site's front end and back end can be written in one language.
 

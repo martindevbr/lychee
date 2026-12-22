@@ -1,0 +1,93 @@
+# Lychee as WebAssembly
+
+`lyc`, the compiler written in Lychee, builds programs for the browser and for WASI:
+
+```
+lyc build --target wasm app.lych        writes app.wasm and app.js, its loader
+node app.js a b                         runs it on a computer, with arguments and files
+<script src="app.js"></script>          runs it in a page
+lyc run --target wasm app.lych a b      builds and runs it in node
+lyc test --target wasm app.lych         runs its test blocks in node
+```
+
+`lychee`, the compiler in Rust, does not have this target. Nothing else is needed to build: the module is encoded by [compiler/wasm.lych](../compiler/wasm.lych). It needs an engine with multi-value functions, bulk memory and BigInt: Chrome 85, Firefox 79, Safari 15, node 16. Tested here: node 24 on Windows, node 20 on Linux, Edge. Not tested: Firefox, Safari, and WASI hosts without JavaScript such as Wasmtime.
+
+## What is the same
+
+Results, output, exit codes, integer overflow, bounds checks, reference counts and leak reports are those of the native program, and so is the report of an error, with the calls that led to it. The prelude and the standard library run unchanged on the same memory layout; only the system layer is another one, [std/os_wasm.lych](../std/os_wasm.lych), over WASI preview 1. `os_name()` is `wasm`.
+
+## What is not
+
+- **No threads, no other programs, no sockets.** `spawn`, `run`, `exec`, `start`, `http_serve`, `http_get` and what builds on them are compile errors that name the place: `app.lych:4:7 E051 'spawn' needs threads, which a program for WebAssembly does not have | fix: ...`. A channel works within the one thread, with its limit and with `select`; a `recv` or a `send` to a full channel that nothing can end stops the program.
+- **Files** go through the directories that the host gives. In node those are the current directory, and `/`, or on Windows the drives of the current directory, the temporary directory, the home directory and the arguments. A relative path cannot leave the current directory with `..`. In a page there are no files, unless the page gives some (option `wasi`, as the playground does): opening one fails like a missing file. `db_open` locks a file only against the same program. `chmod` always fails, and `full_path` only takes the `.` and `..` out of a path. `last_error()` has the words and numbers of Linux.
+- **The stack is smaller.** A native program recurses some 500,000 calls deep, one in node about 10,000 (`node --stack-size=3900 app.js`, which `lyc run` uses, gives four times that). A page has what the browser gives. Going over it reads the same, `stack overflow in f`, but `__try`, the recover point of `http_serve`, does not catch it.
+- `exe_path()` is empty, `stopping()` is always false, `cpus()` is 1. `sleep` in a page blocks the page; use a timer.
+- The trace of an error needs the loader. Another WASI host prints the message and the line, not the calls.
+- `LYCHEE_OVF=log` has no effect.
+
+## JavaScript
+
+`import "std/js"` has two functions:
+
+```
+js(code, args) str          runs JavaScript, the body of a function in which `a` is the list of texts args;
+                            what it returns comes back as text ("" for nothing, JSON for an object)
+js_on(code, args, f) str    the same, and `back(text)` in the code, now or later, calls f(text)
+```
+
+That is enough for text on the page, events, timers and requests:
+
+```
+js("document.getElementById(a[0]).textContent = a[1]", ["count", "3 tasks"])
+js_on("document.getElementById('add').onclick = () => back('')", [], _ => add(app))
+js_on("setInterval(() => back(''), 1000)", [], _ => tick(app))
+js_on("fetch(a[0]).then(r => r.text()).then(back)", ["/tasks"], text => show(app, text))
+```
+
+- Give values through `args`, never inside the code: the code is compiled once for each different text, and a value in it could be read as code. `${` in a Lychee string is an interpolation, so write JavaScript templates with `+`.
+- State shared by several functions goes in a struct, as with any function literal.
+- After `main` returns the program stays, as long as `js_on` was called. `exit` ends it.
+- An exception in the code stops the program with its text and the trace.
+- The code runs through `new Function`, which a page with a Content-Security-Policy without `unsafe-eval` forbids.
+
+[examples/browser](../examples/browser) is a page with a form, a timer and a request. An `extern "module" "name" fn f(x int) int` of any module that is not a DLL is an import: an `int` is a BigInt, a `ptr` (a number, or the address of a text's bytes) and an `i32` are numbers.
+
+Before the loader, a page or a worker may set `LYCHEE = { wasm, args, env, stdin, write, exit, imports }`: the address or the bytes of the module, a list, an object, a text, `write(fd, text)` for output (else it goes to the element with the id `output`, or the console), `exit(code)`, and the functions for `extern`. `wasi`, a function of `{ mem, bytes, base }`, returns calls of WASI that take the place of the ones in the loader; `site/static/files.js` is one, for files in memory. With `LYCHEE = { library: true }` the loader runs nothing by itself, and `LYCHEE.start(options)` runs a program, any number of times.
+
+## Size and speed
+
+Bytes of the module, with function names and the table for traces, against the Windows executable:
+
+| Program | WebAssembly | gzip | Native |
+|---|---|---|---|
+| `docs/bench/hello.lych` | 2,063 | 1,144 | 17,408 |
+| `docs/bench/trees.lych` | 6,612 | 3,186 | 18,432 |
+| `docs/bench/words.lych` | 18,105 | 7,798 | 32,768 |
+| the compiler of the playground, with the library as text | 1,673,332 | 502,067 | not built |
+
+Time of the whole process in ms, best of 9 runs taken in turns (2 for the interpreter) on a laptop that was not idle (Windows 11, node 24). Starting node takes 46 of them:
+
+| Program | Native | WebAssembly | Less node's start | Interpreter (`LYCHEE_INTERP=1`) |
+|---|---|---|---|---|
+| `numbers.lych` | 143 | 271 | 225 | 8,872 |
+| `trees.lych` | 54 | 135 | 89 | 3,075 |
+| `words.lych` | 104 | 172 | 126 | 8,144 |
+| `pipeline.lych` | 88 | 164 | 118 | 2,374 |
+| `floats.lych` | 175 | 470 | 424 | 13,215 |
+
+Less the start, that is 1.2 to 1.7 times native, and 2.4 for `floats.lych`, whose matrix product pays for the overflow check of each index; the interpreter is 27 to 78 times slower than native. The loader is 15 KB, 5 KB compressed, the same for every program.
+
+## How the code is made
+
+[docs/BACKEND.md](BACKEND.md#webassembly) describes the generator and what another target would need.
+
+## Tests
+
+```
+lychee test compiler/wasm_tests.lych          encoding, random graphs of blocks, missing features, std/js
+python tests/tools/wasm.py                    test suites, examples and benchmarks against native programs
+python tests/tools/wasm.py --graphs 1000      more random graphs, many with loops that have several entries
+python tests/tools/wasm.py --plant            16 errors planted in the generator, each of which must be found
+python tests/tools/fuzz_loops.py --wasm       and fuzz_floats.py, fuzz_refs.py: random programs
+python tests/tools/wasm_browser.py            the example page and an error, in a browser without a window
+```

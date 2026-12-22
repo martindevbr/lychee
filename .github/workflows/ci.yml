@@ -127,6 +127,19 @@ jobs:
       - name: Random float programs, native against the interpreter
         timeout-minutes: 5
         run: python3 tests/tools/fuzz_floats.py --seed 12 --programs 80
+      - name: WebAssembly programs give what native ones give
+        timeout-minutes: 15
+        # The compiler in Lychee builds them and node runs them (docs/WASM.md). The browser part
+        # uses the Chrome of the runner.
+        run: |
+          set -e
+          target/release/lychee test compiler/wasm_tests.lych
+          python3 tests/tools/wasm.py
+          python3 tests/tools/wasm.py --graphs 1000 --seed 12
+          python3 tests/tools/fuzz_loops.py --seed 12 --cases 100 --wasm
+          python3 tests/tools/fuzz_floats.py --seed 12 --programs 40 --wasm
+          python3 tests/tools/fuzz_refs.py --seed 12 --programs 30 --wasm
+          python3 tests/tools/wasm_browser.py
       - name: Check examples
         run: |
           set -e
