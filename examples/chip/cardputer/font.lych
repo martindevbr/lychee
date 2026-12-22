@@ -25,3 +25,12 @@ fn font_columns() []byte {
 	for k in 0..len(digits) / 2 { append(out, byte(_digit(digits[2 * k]) * 16 + _digit(digits[2 * k + 1]))) }
 	return out
 }
+
+test "the table has five columns for each of the 95 letters" {
+	columns := font_columns()
+	assert len(columns) == 95 * 5
+	// L: a stem and a foot.
+	at := ('L' - 32) * 5
+	assert columns[at..at + 5] == [byte(127), byte(64), byte(64), byte(64), byte(64)]
+	assert all(columns, c => c < 128)
+}

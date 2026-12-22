@@ -9,11 +9,17 @@ const _CHIP = 0x34
 const ENTER = 10
 const BACK = 8
 const TAB = 9
+const ESC = 27
+const UP = 17
+const DOWN = 18
+const LEFT = 19
+const RIGHT = 20
 
 struct Keys {
 	bus I2c
+	// Shift and Fn are held
 	shift bool
-	fn_ bool
+	second bool
 }
 
 fn _set(k Keys, reg int, v int) ! {
@@ -36,28 +42,55 @@ fn keys_open() !Keys {
 const _PLAIN = "`1234567890-=\x08\tqwertyuiop[]\\\x01\x02asdfghjkl;'\n\x03\x04\x05zxcvbnm,./ "
 const _SHIFTED = "~!@#$%^&*()_+\x08\tQWERTYUIOP{}|\x01\x02ASDFGHJKL:\"\n\x03\x04\x05ZXCVBNM<>? "
 
-// The next key that was pressed, as a character: ENTER, BACK and TAB too; 0 when none waits.
-// Fn, Ctrl, Opt and Alt are 1, 3, 4 and 5.
+// What Fn makes of the keys with arrows, and of the one with the wave.
+fn _arrow(c int) int {
+	if c == ';' { return UP }
+	if c == '.' { return DOWN }
+	if c == ',' { return LEFT }
+	if c == '/' { return RIGHT }
+	if c == '`' { return ESC }
+	return c
+}
+
+// The next key that was pressed, as a character or one of the names above; 0 when none waits.
+// Ctrl, Opt and Alt are 3, 4 and 5.
 fn key(k Keys) !int {
 	while true {
 		e := int(i2c_ask(k.bus, _CHIP, [4], 1)?[0])
 		if e == 0 { return 0 }
 		// Bit 7: pressed; the rest counts the places, ten to a row of the controller.
 		at := (e & 127) - 1
-		if at < 0 || at >= 80 { continue }
-		column := at / 10 * 2 + at % 10 / 4
-		row := at % 10 % 4
-		place := row * 14 + column
-		if place >= len(_PLAIN) { continue }
+		place := key_place(at)
+		if place < 0 { continue }
 		c := int(_PLAIN[place])
 		down := e & 128 != 0
 		if c == 2 {
 			k.shift = down
-			continue
+		} else if c == 1 {
+			k.second = down
+		} else if down {
+			if k.second { return _arrow(c) }
+			if k.shift { return int(_SHIFTED[place]) }
+			return c
 		}
-		if !down { continue }
-		if k.shift { return int(_SHIFTED[place]) }
-		return c
 	}
 	return 0
+}
+
+// The place on the keyboard, 14 to a row from the top left, of a place that the controller
+// names; -1 for none. Its rows are pairs of columns here.
+fn key_place(at int) int {
+	if at < 0 || at >= 70 || at % 10 > 7 { return -1 }
+	return at % 10 % 4 * 14 + at / 10 * 2 + at % 10 / 4
+}
+
+test "every place of the keyboard is there once" {
+	seen := make([]bool, len(_PLAIN))
+	for at in 0..80 {
+		p := key_place(at)
+		if p < 0 { continue }
+		assert !seen[p]
+		seen[p] = true
+	}
+	assert all(seen, x => x) && len(_PLAIN) == 56 && len(_SHIFTED) == 56
 }

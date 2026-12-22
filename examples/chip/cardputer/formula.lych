@@ -1,0 +1,347 @@
+// Formulas as text: read into a tree, given a value, and numbers shown short. Nothing here
+// knows of the device: `lychee test examples/chip/cardputer/formula.lych` runs on any computer.
+//
+//   2 + 3 * 4      1.5e3 / 7      2^10      17 % 5      -(3 - 8)      2pi      3(4 + 1)
+//   sqrt(2)  sin  cos  tan  asin  acos  atan  exp  ln  log  abs  floor  round      pi  e  ans
+//   r = 3          keeps a value          f(x) = x^2 - r      makes a function
+
+import "std/math"
+
+enum Node {
+	Number(float)
+	Name(str)
+	Minus(Node)
+	// '+' '-' '*' '/' '%' '^'
+	Both(int, Node, Node)
+	Call(str, Node)
+}
+
+struct Function {
+	// the name of what goes in
+	of str
+	body Node
+}
+
+struct Desk {
+	values map[str]float
+	functions map[str]Function
+}
+
+fn new_desk() Desk {
+	return Desk{values: {"ans": 0.0}, functions: make(map[str]Function)}
+}
+
+const BUILT_IN = "sqrt sin cos tan asin acos atan exp ln log abs floor round"
+
+// ---- reading ----
+
+struct Reader {
+	text str
+	at int
+	depth int
+}
+
+fn is_letter(c int) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' }
+
+fn is_digit(c int) bool { return c >= '0' && c <= '9' }
+
+// The next character that is not a space, or 0 at the end.
+fn peek(r Reader) int {
+	while r.at < len(r.text) && r.text[r.at] == ' ' { r.at += 1 }
+	if r.at == len(r.text) { return 0 }
+	return r.text[r.at]
+}
+
+fn read_name(r Reader) str {
+	from := r.at
+	while r.at < len(r.text) && (is_letter(r.text[r.at]) || is_digit(r.text[r.at])) { r.at += 1 }
+	return r.text[from..r.at]
+}
+
+fn read_number(r Reader) !float {
+	from := r.at
+	while r.at < len(r.text) && (is_digit(r.text[r.at]) || r.text[r.at] == '.') { r.at += 1 }
+	// An exponent only with digits: 2e is 2 times e.
+	at := r.at
+	if at < len(r.text) && (r.text[at] == 'e' || r.text[at] == 'E') {
+		at += 1
+		if at < len(r.text) && (r.text[at] == '-' || r.text[at] == '+') { at += 1 }
+		if at < len(r.text) && is_digit(r.text[at]) {
+			while at < len(r.text) && is_digit(r.text[at]) { at += 1 }
+			r.at = at
+		}
+	}
+	return parse_float(r.text[from..r.at]) catch e { fail "${r.text[from..r.at]} is not a number" }
+}
+
+fn read_part(r Reader) !Node {
+	c := peek(r)
+	if c == 0 { fail "something is missing at the end" }
+	if c == '(' {
+		r.at += 1
+		inside := read_sum(r)?
+		if peek(r) != ')' { fail "a ) is missing" }
+		r.at += 1
+		return inside
+	}
+	if is_digit(c) || c == '.' { return Number(read_number(r)?) }
+	if is_letter(c) {
+		name := read_name(r)
+		if peek(r) == '(' { return Call(name, read_part(r)?) }
+		return Name(name)
+	}
+	fail "${r.text[r.at..r.at + 1]} cannot stand here"
+}
+
+fn read_power(r Reader) !Node {
+	left := read_part(r)?
+	if peek(r) != '^' { return left }
+	r.at += 1
+	// 2^3^2 is 2^(3^2), and 2^-1 has a sign.
+	return Both('^', left, read_sign(r)?)
+}
+
+fn read_sign(r Reader) !Node {
+	// Deep nesting would fill the stack of a chip.
+	r.depth += 1
+	if r.depth > 40 { fail "too many ( inside each other" }
+	c := peek(r)
+	var out Node = Number(0.0)
+	if c == '-' {
+		r.at += 1
+		out = Minus(read_sign(r)?)
+	} else {
+		out = read_power(r)?
+	}
+	r.depth -= 1
+	return out
+}
+
+fn read_product(r Reader) !Node {
+	left := read_sign(r)?
+	while true {
+		c := peek(r)
+		if c == '*' || c == '/' || c == '%' {
+			r.at += 1
+			left = Both(c, left, read_sign(r)?)
+		} else if c == '(' || is_letter(c) {
+			// 2pi, 3(4 + 1)
+			left = Both('*', left, read_power(r)?)
+		} else {
+			return left
+		}
+	}
+	return left
+}
+
+fn read_sum(r Reader) !Node {
+	left := read_product(r)?
+	while peek(r) == '+' || peek(r) == '-' {
+		c := peek(r)
+		r.at += 1
+		left = Both(c, left, read_product(r)?)
+	}
+	return left
+}
+
+fn read_formula(text str) !Node {
+	r := Reader{text: text}
+	n := read_sum(r)?
+	c := peek(r)
+	if c == ')' { fail "a ) too many" }
+	if c != 0 { fail "${text[r.at..r.at + 1]} cannot stand here" }
+	return n
+}
+
+// ---- values ----
+
+fn built_in(name str, x float) !float {
+	if name == "sqrt" {
+		if x < 0.0 { fail "the root of a number below 0" }
+		return sqrt(x)
+	}
+	if name == "sin" { return sin(x) }
+	if name == "cos" { return cos(x) }
+	if name == "tan" { return tan(x) }
+	if name == "asin" || name == "acos" {
+		if x < -1.0 || x > 1.0 { fail "${name} takes -1 to 1" }
+		if name == "asin" { return asin(x) }
+		return acos(x)
+	}
+	if name == "atan" { return atan(x) }
+	if name == "exp" { return exp(x) }
+	if name == "ln" || name == "log" {
+		if x <= 0.0 { fail "${name} takes a number above 0" }
+		if name == "ln" { return ln(x) }
+		return log10(x)
+	}
+	if name == "abs" { return abs(x) }
+	if x < -4e18 || x > 4e18 { return x }
+	if name == "floor" { return float(floor(x)) }
+	return float(round(x))
+}
+
+// What a formula gives. `of` is the name of what goes into the function being computed, with
+// its value x; "" for none.
+fn value(d Desk, n Node, of str, x float, depth int) !float {
+	if depth > 60 { fail "this never ends: a function that uses itself?" }
+	match n {
+		Number(v) { return v }
+		Name(name) {
+			if name == of { return x }
+			if has(d.values, name) { return d.values[name] }
+			if name == "pi" { return PI }
+			if name == "e" { return E }
+			if has(d.functions, name) || contains(split(BUILT_IN, " "), name) { fail "${name} needs its ( )" }
+			fail "${name} has no value yet: ${name} = 1 gives it one"
+		}
+		Minus(a) { return 0.0 - value(d, a, of, x, depth + 1)? }
+		Call(name, a) {
+			v := value(d, a, of, x, depth + 1)?
+			if has(d.functions, name) {
+				f := d.functions[name]
+				return value(d, f.body, f.of, v, depth + 1)?
+			}
+			if contains(split(BUILT_IN, " "), name) { return built_in(name, v)? }
+			// a(b + c) with a value a
+			return value(d, Name(name), of, x, depth + 1)? * v
+		}
+		Both(op, a, b) {
+			left := value(d, a, of, x, depth + 1)?
+			right := value(d, b, of, x, depth + 1)?
+			if op == '+' { return left + right }
+			if op == '-' { return left - right }
+			if op == '*' { return left * right }
+			if op == '^' { return power(left, right)? }
+			if right == 0.0 { fail "division by zero" }
+			q := left / right
+			if op == '/' { return q }
+			if q < -4e18 || q > 4e18 { fail "too large for %" }
+			return left - float(floor(q)) * right
+		}
+	}
+}
+
+fn power(a float, b float) !float {
+	// Whole exponents by products, which keeps 2^10 exact.
+	if b == float(round(clamp_float(b, -1000.0, 1000.0))) {
+		n := abs(round(b))
+		if a == 0.0 && b < 0.0 { fail "division by zero" }
+		out := 1.0
+		while n > 0 {
+			if n % 2 == 1 { out = out * a }
+			a = a * a
+			n = n / 2
+		}
+		if b < 0.0 { return 1.0 / out }
+		return out
+	}
+	if a < 0.0 { fail "a root of a number below 0" }
+	return pow(a, b)
+}
+
+// ---- lines ----
+
+// What one line does: keeps a value or a function, or computes. Gives the answer as text.
+fn line(d Desk, text str) !str {
+	at := find(text, "=")
+	if at >= 0 {
+		r := Reader{text: text[..at]}
+		if !is_letter(peek(r)) { fail "a name goes before =" }
+		name := read_name(r)
+		if contains(split("${BUILT_IN} pi e ans", " "), name) { fail "${name} is taken" }
+		if peek(r) == 0 {
+			v := value(d, read_formula(text[at + 1..])?, "", 0.0, 0)?
+			delete(d.functions, name)
+			d.values[name] = v
+			return "${name} = ${show(v)}"
+		}
+		r.at += 1
+		if text[r.at - 1] != '(' || !is_letter(peek(r)) { fail "write f(x) = ... for a function" }
+		of := read_name(r)
+		if peek(r) != ')' { fail "write f(x) = ... for a function" }
+		r.at += 1
+		if peek(r) != 0 { fail "write f(x) = ... for a function" }
+		d.functions[name] = Function{of: of, body: read_formula(text[at + 1..])?}
+		delete(d.values, name)
+		return "${name}(${of}) is ready"
+	}
+	v := value(d, read_formula(text)?, "", 0.0, 0)?
+	d.values["ans"] = v
+	return show(v)
+}
+
+// A number in at most about ten digits, without zeros at the end.
+fn show(v float) str {
+	if is_nan(v) { return "no number" }
+	if is_inf(v) {
+		if v < 0.0 { return "-infinite" }
+		return "infinite"
+	}
+	if v == 0.0 { return "0" }
+	size := int(floor(log10(abs(v))))
+	if size >= 12 || size < -6 {
+		m := v / pow(10.0, float(size))
+		// Rounding may give 10.
+		if abs(m) >= 9.999999995 {
+			m = m / 10.0
+			size += 1
+		}
+		return "${trim_zeros(fmt(m, 8))}e${size}"
+	}
+	return trim_zeros(fmt(v, max(9 - size, 0)))
+}
+
+fn trim_zeros(s str) str {
+	if !contains(s, ".") { return s }
+	n := len(s)
+	while s[n - 1] == '0' { n -= 1 }
+	if s[n - 1] == '.' { n -= 1 }
+	return s[..n]
+}
+
+// ---- tests ----
+
+fn answers(lines []str) str {
+	d := new_desk()
+	last := ""
+	for t in lines { last = line(d, t) catch e { "error: ${e}" } }
+	return last
+}
+
+test "sums, signs, powers and what binds first" {
+	for t in [["2 + 3 * 4", "14"], ["(2 + 3) * 4", "20"], ["-2^2", "-4"], ["2^3^2", "512"], ["2^-1", "0.5"], ["10 - 4 - 3", "3"], ["7 / 2 / 2", "1.75"], ["17 % 5", "2"], ["-7 % 5", "3"], ["0.1 + 0.2", "0.3"], ["1.5e3 / 3", "500"], ["2pi", "6.283185307"], ["3(4 + 1)", "15"], ["2e", "5.436563657"], ["1/3", "0.3333333333"], ["--5", "5"], [".5 * 4", "2"]] {
+		assert answers([t[0]]) == t[1]
+	}
+}
+
+test "names and functions" {
+	assert answers(["r = 3", "pi r^2"]) == "28.27433388" && answers(["7 * 6", "ans + 1"]) == "43"
+	assert answers(["f(x) = x^2 - 2", "f(3) + f(f(2))"]) == "9" && answers(["f(x) = x^2 - 2"]) == "f(x) is ready"
+	assert answers(["x = 5", "f(x) = x + 1", "f(1) + x"]) == "7" && answers(["a = 2", "a(3 + 4)"]) == "14"
+	assert answers(["sqrt(2)^2"]) == "2" && answers(["sin(pi / 6) + cos(0)"]) == "1.5" && answers(["log(1000) + ln(e)"]) == "4"
+}
+
+test "numbers large and small" {
+	for t in [["2^100", "1.2676506e30"], ["1 / 2^30", "9.31322575e-10"], ["123456789 * 1000", "123456789000"], ["10^12", "1e12"], ["1e-6", "0.000001"], ["9.9999999999e15", "1e16"], ["10^400", "infinite"], ["-1e-300", "-1e-300"]] {
+		assert answers([t[0]]) == t[1]
+	}
+}
+
+test "errors in plain words" {
+	for t in [["2 +", "something is missing at the end"], ["(1 + 2", "a ) is missing"], ["1 + 2)", "a ) too many"], ["1 / 0", "division by zero"], ["5 % 0", "division by zero"], ["y + 1", "y has no value yet: y = 1 gives it one"], ["sqrt(-1)", "the root of a number below 0"], ["sin + 1", "sin needs its ( )"], ["2 $ 3", "$ cannot stand here"], ["1.2.3", "1.2.3 is not a number"], ["pi = 3", "pi is taken"], ["3 = 4", "a name goes before ="], ["f(2) = 1", "write f(x) = ... for a function"], [repeat("(", 100), "too many ( inside each other"], ["", "something is missing at the end"]] {
+		assert answers([t[0]]) == "error: ${t[1]}"
+	}
+	assert answers(["f(x) = f(x) + 1", "f(1)"]) == "error: this never ends: a function that uses itself?"
+	assert answers([repeat("-", 100)]) == "error: too many ( inside each other"
+}
+
+test "any text gives an answer or an error" {
+	random_seed(3)
+	d := new_desk()
+	for _ in 0..3000 {
+		t := make([]byte, 0)
+		for _ in 0..random(14) { push(t, "0123456789.+-*/%^()=xfe sin pi"[random(28)..][..1]) }
+		line(d, str(t)) catch e { continue }
+	}
+}
