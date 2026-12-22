@@ -51,7 +51,7 @@ FILES = {"rv": "riscv", "arm": "arm64"}
 SHORT = {"riscv": "rv_", "arm64": "arm_"}
 KEEP_FILES = {"syntax", "server"}
 # Words that no function may be called after.
-WORDS = set("main embed fn struct enum const import if else for while return match in true false none break continue fail catch or extern test global spawn select as int float byte bool str map chan make len append print println has remove push delete keys sort copy min max abs close send recv".split())
+WORDS = set("main embed error_of add push_back length size count to_string toString to_str string includes contains_key has_key fn struct enum const import if else for while return match in true false none break continue fail catch or extern test global spawn select as int float byte bool str map chan make len append print println has remove push delete keys sort copy min max abs close send recv".split())
 WORD = re.compile(r"[A-Za-z_]\w*")
 
 
@@ -128,6 +128,9 @@ class Plan:
         """The plan for the tree; `table` has the names and files that are settled already."""
         table = table or {"names": {}, "files": {}}
         p.src = {os.path.basename(f)[:-5]: read(f) for f in glob.glob("compiler/*.lych", root_dir=ROOT)}
+        # Files elsewhere that import those of compiler/, by their path.
+        p.outside = [f for f in git("ls-files", "*.lych").split("\n") if not f.startswith("compiler/") and re.search(r'^import "[^"]*compiler/', read(f), re.M)]
+        p.src.update({f: read(f) for f in p.outside})
         p.toks = {f: tokens(s) for f, s in p.src.items()}
         p.defs = {f: definitions(s) for f, s in p.src.items()}
         p.package = {f: "" for f in p.src}
@@ -138,13 +141,13 @@ class Plan:
         for f, (name, _) in table["files"].items():
             if f in p.src:
                 p.package[f] = name
-        p.new_file = {f: tuple(table["files"].get(f) or p.file_name(f)) for f in p.src}
+        p.new_file = {f: tuple(table["files"].get(f) or p.file_name(f)) for f in p.src if f not in p.outside}
         p.errors = []
         p.private = collections.defaultdict(dict)
         p.home = {}
         for f, d in p.defs.items():
             for n in d:
-                if n.startswith("_") or n == "main" or (f.endswith("_tests") and p.package[f] == ""):
+                if f in p.outside or n.startswith("_") or n == "main" or (f.endswith("_tests") and p.package[f] == ""):
                     continue
                 if n in p.home:
                     p.errors.append("%s is defined in %s and in %s" % (n, p.home[n], f))
@@ -256,7 +259,8 @@ class Plan:
         for there in {u[0] for u in uses if u[0]}:
             if any(there in l and any(n in p.home and p.package[p.home[n]] == there and p.defs[p.home[n]][n] != "variant" for n in g) for g, l in p.items[f]) and there != "lower":
                 p.errors.append("%s has a variable called %s beside names of that package" % (f, there))
-        for m in re.finditer(r'^import "(?!std/)[^"]*"\n', s, re.M):
+        old = r'^import "[^"]*compiler/[^"]*"\n' if f in p.outside else r'^import "(?!std/)[^"]*"\n'
+        for m in re.finditer(old, s, re.M):
             edits.append((m.start(), m.end(), ""))
         out, at = [], 0
         for a, b, new in sorted(edits):
@@ -264,6 +268,8 @@ class Plan:
             at = b
         body = "".join(out) + s[at:]
         up = "../" if package else ""
+        if f in p.outside:
+            up = os.path.relpath("compiler", os.path.dirname(f)).replace("\\", "/") + "/"
         lines = "".join('import "%s%s"\n' % (up, there or name + ".lych") for there, name in sorted(uses))
         std = list(re.finditer(r'^import "std/[^"]*"\n', body, re.M))
         if std:
@@ -276,6 +282,8 @@ class Plan:
         return re.sub(r"\n\n\n+", "\n\n", body[:j] + lines + body[j:]).lstrip("\n")
 
     def path(p, f):
+        if f in p.outside:
+            return f
         name, file = p.new_file[f]
         return "compiler/%s%s.lych" % (name + "/" if name else "", file)
 
@@ -284,8 +292,9 @@ class Plan:
         if p.errors:
             sys.exit("\n".join(p.errors))
         for f in p.src:
-            git("rm", "-q", "--cached", "compiler/%s.lych" % f)
-            os.remove(os.path.join(ROOT, "compiler", f + ".lych"))
+            if f not in p.outside:
+                git("rm", "-q", "--cached", "compiler/%s.lych" % f)
+                os.remove(os.path.join(ROOT, "compiler", f + ".lych"))
         for path, text in new.items():
             write(path, text)
         p.mentions()
@@ -308,6 +317,8 @@ class Plan:
                         cut = line.index(m[0])
                         line = line[:cut] + re.sub(r"\\.|" + WORD.pattern, lambda w: p.written(w[0], p.package[m[1]]) if w[0] in p.home else w[0], line[cut:])
                     line = re.sub(r"compiler/(\w+)\.lych", lambda w: p.path(w[1]) if w[1] in p.src else w[0], line)
+                # In Python the parts of a path may stand alone: "compiler", "ir.lych".
+                line = re.sub(r'"compiler"( / |, )"(\w+)\.lych"', lambda w: w[1].join('"%s"' % x for x in p.path(w[2]).split("/")) if w[2] in p.src else w[0], line)
                 out.append(line)
             if "\n".join(out) != s:
                 write(path, "\n".join(out))

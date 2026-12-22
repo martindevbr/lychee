@@ -5,6 +5,7 @@ import "check_scope.lych"
 import "check_state.lych"
 import "check_types.lych"
 import "load_dir.lych"
+import "load_names.lych"
 import "paths.lych"
 import "tast.lych"
 
@@ -35,7 +36,7 @@ fn ck_seen(c PxCk, name str, f int) PxSeen {
 	}
 	if !has(c.m.homes, name) { return SeName(name) }
 	// These are no functions that the library has to define.
-	if name == "embed" || name == "error_of" || has(c.m.std_names, name) { return SeName(name) }
+	if name == "embed" || name == "error_of" || ld_is_foreign(name) || has(c.m.std_names, name) { return SeName(name) }
 	if starts_with(name, "_") { return SePrivate(c.m.homes[name][0].file) }
 	return SeHidden
 }
@@ -176,6 +177,7 @@ fn ck_unknown(c PxCk, pos int, code str, what str, name str, fix str) {
 	for p in c.m.programs {
 		if any(p.unit.items, it => contains(px_defined(it.k), name)) { fix = "'${name}' is in ${px_base(p.file)}, which defines `main` and so is a program, no part of the package; move one of them" }
 	}
+	if has(c.m.homes, name) { fix = ck_hidden_fix(c, name) }
 	ck_error(c, pos, code, "unknown ${what} '${name}'", fix)
 }
 
