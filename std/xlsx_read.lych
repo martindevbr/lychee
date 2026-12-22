@@ -4,6 +4,10 @@
 // for each row. A file of a few bytes can put one cell into the last corner of every sheet.
 const __XLSX_ROOM = 40000000
 
+// All parts together, unpacked; one of them may have 100 MB (zip_read). A thousandth of that can
+// be enough to make them.
+const __XLSX_BYTES = 400000000
+
 struct XlsxBook {
 	zip Zip
 	// Each part by its name in small letters. It leaves when it is read, so that a file cannot
@@ -15,6 +19,8 @@ struct XlsxBook {
 	// Days are counted from 1904.
 	mac bool
 	room int
+	// Bytes of the parts read so far.
+	bytes int
 }
 
 // Reads the bytes of an .xlsx file: its sheets in their order, hidden ones too. Formats, widths,
@@ -67,6 +73,8 @@ fn __xlsx_part(b XlsxBook, path str) !str {
 	name := b.parts[key]
 	delete(b.parts, key)
 	text := zip_read(b.zip, name)?
+	b.bytes += len(text)
+	if b.bytes > __XLSX_BYTES { fail "the file unpacks to more than ${__XLSX_BYTES / 1000000} MB" }
 	if !__zip_utf8(text) { fail "${path} is not UTF-8" }
 	return text
 }
@@ -123,7 +131,7 @@ fn __xlsx_strings(b XlsxBook, path str) ! {
 		e := __xml_next(x)?
 		if e == __XML_END { return }
 		if e == __XML_OPEN && x.name == "si" {
-			__xlsx_take(b, 1)?
+			__xlsx_take(b, 4)?
 			append(b.strings, __xlsx_rich(x)?)
 		}
 	}
@@ -133,7 +141,7 @@ fn __xlsx_strings(b XlsxBook, path str) ! {
 // looks. How to pronounce it (rPh) is left out.
 fn __xlsx_rich(x XmlReader) !str {
 	depth := len(x.open)
-	out := ""
+	pieces := make([]str, 0)
 	inside := false
 	aside := 0
 	while true {
@@ -142,22 +150,15 @@ fn __xlsx_rich(x XmlReader) !str {
 			if x.name == "rPh" { aside = len(x.open) }
 			inside = x.name == "t" && aside == 0
 		} else if e == __XML_CLOSE {
-			if len(x.open) < depth { return __xlsx_unescape(out) }
+			if len(x.open) < depth { break }
 			if len(x.open) < aside { aside = 0 }
 			inside = false
 		} else if inside {
-			out = __xlsx_longer(out, __xml_text(x)?)?
+			append(pieces, __xml_text(x)?)
 		}
 	}
-	return out
-}
-
-// Comments can cut a text into many pieces, and adding each copies what is there: the limit
-// keeps that short. A cell holds 32,767 letters.
-fn __xlsx_longer(s str, more str) !str {
-	if s == "" { return more }
-	if len(s) + len(more) > 200000 { fail "a text of more than 200,000 bytes in pieces" }
-	return s + more
+	if len(pieces) == 0 { return "" }
+	return __xlsx_unescape(join(pieces, ""))
 }
 
 // _x000D_ stands for the byte 13, which XML cannot hold, and _x005F_ for the _ of a text that
@@ -223,17 +224,24 @@ fn __xlsx_cells(b XlsxBook, path str) ![][]str {
 	kind := ""
 	style := 0
 	value := ""
+	// Comments can cut a value into many pieces: they are joined once, at its end.
+	more := make([]str, 0)
 	in_value := false
 	in_sheet := false
 	while true {
 		e := __xml_next(x)?
 		if e == __XML_END { break }
 		if e == __XML_TEXT {
-			if in_value { value = __xlsx_longer(value, __xml_text(x)?)? }
+			if !in_value { continue }
+			if value == "" { value = __xml_text(x)? } else { append(more, __xml_text(x)?) }
 			continue
 		}
 		if e == __XML_CLOSE {
 			in_value = false
+			if len(more) > 0 {
+				value += join(more, "")
+				more = []
+			}
 			if x.name == "sheetData" { in_sheet = false }
 			if x.name != "c" || !in_sheet || value == "" { continue }
 			text := __xlsx_shown(b, value, kind, style)?
