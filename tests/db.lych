@@ -772,7 +772,8 @@ test "child: a Db in another thread" {
 }
 
 test "a Db stays in its thread" {
-	if exe_path() == "" { return }   // the interpreter of the playground starts no processes
+	// The interpreter of the playground starts no processes.
+	if exe_path() == "" { return }
 	r := run("\"${exe_path()}\" db-thread")?
 	assert r.code == 3
 	assert contains(r.err, "a Db works only in the thread that opened it")
