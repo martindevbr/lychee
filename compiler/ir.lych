@@ -125,6 +125,13 @@ const IS_BUF = 4
 // store only: a field of a struct, which leaves them alone too
 const IS_OBJ = 5
 
+// What a register can hold.
+const IK_ANY = 0
+// the address of an object, or 0
+const IK_ADDRESS = 1
+// a byte or a bool
+const IK_BYTE = 2
+
 struct IrInst {
 	op int
 	sub int
@@ -154,6 +161,9 @@ struct IrFunc {
 	blocks []IrBlock
 	// number of virtual registers
 	nv int
+	// What the types of the program say about registers (IK_), for back ends with registers of
+	// 32 bits. May be shorter than nv; the rest is IK_ANY.
+	kinds []int
 }
 
 // Register n as an operand. n >> 32 is 0; it keeps (IR_TAG << 32) from being a constant of the

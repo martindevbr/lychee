@@ -1,0 +1,159 @@
+// Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products.
+
+// Machine code of the compiler: unsigned division of numbers below 2^32.
+fn __divu32(a int, b int) int { return 0 }
+fn __remu32(a int, b int) int { return 0 }
+
+// Zero bits above the highest one of a number below 2^32.
+fn __clz32(x int) int {
+	n := 0
+	if x & 0xFFFF0000 == 0 {
+		n += 16
+		x = (x << 16) & 0xFFFFFFFF
+	}
+	if x & 0xFF000000 == 0 {
+		n += 8
+		x = (x << 8) & 0xFFFFFFFF
+	}
+	if x & 0xF0000000 == 0 {
+		n += 4
+		x = (x << 4) & 0xFFFFFFFF
+	}
+	if x & 0xC0000000 == 0 {
+		n += 2
+		x = (x << 2) & 0xFFFFFFFF
+	}
+	if x == 0 { return 32 }
+	if x & 0x80000000 == 0 { n += 1 }
+	return n
+}
+
+fn __clz64(x int) int {
+	hi := (x >> 32) & 0xFFFFFFFF
+	if hi != 0 { return __clz32(hi) }
+	return 32 + __clz32(x & 0xFFFFFFFF)
+}
+
+// (u1 * 2^32 + u0) / v for u1 < v, all below 2^32: two digits of 16 bits, after Knuth and
+// Warren ("Hacker's Delight", 9-4).
+fn __divlu(u1 int, u0 int, v int) int {
+	s := __clz32(v)
+	v = v << s
+	vh := (v >> 16) & 0xFFFF
+	vl := v & 0xFFFF
+	x := ((u1 << 32) | u0) << s
+	top := (x >> 32) & 0xFFFFFFFF
+	a := (x >> 16) & 0xFFFF
+	b := x & 0xFFFF
+	q1 := __divu32(top, vh)
+	r := top - q1 * vh
+	while q1 > 0xFFFF || q1 * vl > ((r << 16) | a) {
+		q1 -= 1
+		r += vh
+		if r > 0xFFFF { break }
+	}
+	mid := ((top << 16) + a - q1 * v) & 0xFFFFFFFF
+	q0 := __divu32(mid, vh)
+	r = mid - q0 * vh
+	while q0 > 0xFFFF || q0 * vl > ((r << 16) | b) {
+		q0 -= 1
+		r += vh
+		if r > 0xFFFF { break }
+	}
+	return (q1 << 16) + q0
+}
+
+// n / d for numbers of 64 bits without sign.
+fn __udiv64(n int, d int) int {
+	n1 := (n >> 32) & 0xFFFFFFFF
+	n0 := n & 0xFFFFFFFF
+	d1 := (d >> 32) & 0xFFFFFFFF
+	d0 := d & 0xFFFFFFFF
+	if d1 == 0 {
+		if n1 == 0 { return __divu32(n0, d0) }
+		return (__divu32(n1, d0) << 32) | __divlu(__remu32(n1, d0), n0, d0)
+	}
+	if n1 < d1 { return 0 }
+	// The quotient has less than 32 bits: an estimate from the highest 32 bits of d, which is
+	// right or one too high; it is taken one lower and corrected.
+	s := __clz32(d1)
+	v := ((d << s) >> 32) & 0xFFFFFFFF
+	u := (n >> 1) & 0x7FFFFFFFFFFFFFFF
+	q := __divlu((u >> 32) & 0xFFFFFFFF, u & 0xFFFFFFFF, v)
+	q = ((q << s) >> 31) & 0xFFFFFFFF
+	if q != 0 { q -= 1 }
+	low := 1 << 63
+	if (n - q * d) ^ low >= d ^ low { q += 1 }
+	return q
+}
+
+// The compiler calls these for / and % when a number may need more than 32 bits. b is not 0;
+// for -1 the quotient wraps around.
+fn __chip_div(a int, b int) int {
+	x := a
+	y := b
+	if x < 0 { x = 0 - x }
+	if y < 0 { y = 0 - y }
+	q := __udiv64(x, y)
+	if a ^ b < 0 { return 0 - q }
+	return q
+}
+
+fn __chip_rem(a int, b int) int {
+	return a - __chip_div(a, b) * b
+}
+
+// The high 64 bits of the signed 128-bit product.
+fn __chip_mulh(a int, b int) int {
+	al := a & 0xFFFFFFFF
+	ah := a >> 32
+	bl := b & 0xFFFFFFFF
+	bh := b >> 32
+	t := ah * bl + (((al * bl) >> 32) & 0xFFFFFFFF)
+	u := al * bh + (t & 0xFFFFFFFF)
+	return ah * bh + (t >> 32) + (u >> 32)
+}
+
+// a * b, which fails when it does not fit in 64 bits.
+fn __chip_mulo(a int, b int) !int {
+	r := a * b
+	// Two numbers of 32 bits, signed.
+	if ((a + 0x80000000) | (b + 0x80000000)) >> 32 == 0 { return r }
+	if __chip_mulh(a, b) != r >> 63 { fail "" }
+	return r
+}
+
+// Copies n bytes forward, word by word when both ends allow it.
+fn __chip_copy(d int, s int, n int) {
+	end := d + n
+	if (d | s) & 7 == 0 {
+		while d + 8 <= end {
+			__st(d, __ld(s))
+			d += 8
+			s += 8
+		}
+	}
+	while d < end {
+		__stb(d, __ldb(s))
+		d += 1
+		s += 1
+	}
+}
+
+fn __chip_fill(d int, n int, v int) {
+	end := d + n
+	if d & 7 == 0 {
+		w := v & 255
+		w = w | w << 8
+		w = w | w << 16
+		w = w | w << 32
+		while d + 8 <= end {
+			__st(d, w)
+			d += 8
+		}
+	}
+	while d < end {
+		__stb(d, v)
+		d += 1
+	}
+}

@@ -1,6 +1,6 @@
 # Lychee on microcontrollers: design plan
 
-Status: **design only**. Nothing in this document is implemented in version 0.1, which targets Windows x86-64. This file records the plan for ESP32-class boards and the reasoning behind it, so the work can be judged before it starts.
+Status: the first stage, native code for the ESP32-C3, is being built (`lyc build --target esp32c3`). [How values map to a 32-bit chip](#how-values-map-to-a-32-bit-chip) is decided; the rest of this page is the plan and the reasoning behind it.
 
 The target is a board like the ESP32-S3: two 240 MHz cores, about 512 KB of internal RAM of which a large part is taken by the radio stack, and 4 to 16 MB of flash that the CPU can execute directly.
 
@@ -15,6 +15,33 @@ Before promising savings it helps to list what consumes RAM on these boards toda
 5. **Constants copied to RAM.** Text, tables and web pages end up in RAM unless the programmer marks every one of them by hand.
 
 Points 2 to 5 are decided by the language and its compiler. That is where Lychee can do better.
+
+## How values map to a 32-bit chip
+
+An `int` has 64 bits and every field, element and variable a slot of 8 bytes. On a chip with registers of 32 bits there were three ways to go:
+
+| | Results | Code | RAM |
+|---|---|---|---|
+| **A. Pairs of registers, narrowed where the compiler proves that 32 bits are enough** (chosen) | the same as everywhere | middle | slots of 8 bytes |
+| B. `int` of 32 bits on chips | other results: `time_ms()` in seconds since 1970, hashes, `random`, products and sums above 2^31 change or stop the program | smallest | slots of 4 bytes |
+| C. Results as in A, fields and elements that need only 4 bytes packed into 4 | the same | as A, but the library and the type table must know two sizes of slot | between the two |
+
+Counted on the optimized form of four typical programs ([examples/chip](../examples/chip), with the runtime they reach), as instructions of RV32IM, before the code generator existed:
+
+| Program | Values that always fit in 32 bits | Pairs for all | A | B |
+|---|---|---|---|---|
+| `blink` | 50% | 2,567 | 1,999 | 1,176 |
+| `button`, with time and text | 51% | 2,789 | 2,168 | 1,282 |
+| `thermostat`, with floats | 48% | 6,857 | 5,405 | 3,408 |
+| `console`, with a map and parsing | 43% | 9,359 | 7,660 | 4,651 |
+
+So A costs about 65% more instructions than B, and narrowing already saves a fifth. In flash that is a few kilobytes of 4 MB. B was refused for what it does to correctness: a program tested on a computer would compute something else on the chip, without an error where wrapping functions are used, and the library (maps, random numbers, parsing and printing of floats) would need a second version with its own tests. The rule is that **a program never silently computes something else on a chip**: it gives the same results, or it does not compile (`E051`).
+
+RAM is the real price of A: a list of 100 ints takes 800 bytes instead of 400. Bytes are packed already (`[]byte`, `str`), and lists of samples can be kept in them. C is the next step for RAM if programs need it; it changes neither the language nor the results.
+
+**How the narrowing works** (`compiler/rv_range.lych`): the compiler sees the whole program, so it computes the range of every variable, parameter, result and global over all calls, starting from nothing and adding until nothing changes. Addresses, lengths, bytes and bools are known from their types. Everything that stays between -2^31 and 2^32 takes one register.
+
+**Floats** have 64 bits as well. The chip has no hardware for them, so each operation is a function of `std/os_chip_float.lych`, with the results of a computer, bit for bit.
 
 ## The strategy: let the compiler see everything
 
@@ -59,7 +86,6 @@ No garbage collector, no object headers, no virtual tables, no exception tables,
 
 - **Radio libraries are closed.** Wi-Fi and Bluetooth on ESP32 need the vendor's binary libraries and their RTOS. Lychee firmware with networking will link against them. A firmware with no radio can be fully self-contained.
 - **Two CPU families.** The ESP32-C3 and C6 are RISC-V. The ESP32-S3 is Xtensa LX7. Each needs its own code generator. RISC-V comes first because the instruction set is simpler and publicly specified.
-- **`int` is 64 bits.** On a 32-bit CPU that costs code and time. The plan is to keep the semantics and let the compiler narrow values whose range it can prove, with explicit sized types as the fallback. This is an open design question.
 - **The savings are hypotheses.** Every claim above comes with a measurement to run against the same program written with ESP-IDF in C, with Rust, and with MicroPython: free heap after boot, RAM per task, flash size, and behavior after days of uptime.
 
 ## Order of work

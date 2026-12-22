@@ -2186,7 +2186,7 @@ fn op_copy(f IrFunc) IrFunc {
 		for i in b.insts { append(insts, op_copy_inst(i, 0)) }
 		append(blocks, IrBlock{insts: insts, depth: b.depth, cold: b.cold})
 	}
-	return IrFunc{name: f.name, params: f.params[..], blocks: blocks, nv: f.nv}
+	return IrFunc{name: f.name, params: f.params[..], blocks: blocks, nv: f.nv, kinds: f.kinds[..]}
 }
 
 fn op_wanted(i IrInst, inlinable []bool) bool {
@@ -2219,6 +2219,10 @@ fn op_inline(f IrFunc, funcs []?IrFunc, inlinable []bool) bool {
 			if callee := funcs[i.x] {
 				base := f.nv
 				f.nv += callee.nv
+				if len(callee.kinds) > 0 {
+					while len(f.kinds) < base { append(f.kinds, IK_ANY) }
+					for k in callee.kinds { append(f.kinds, k) }
+				}
 				if args := i.args {
 					for k, p in callee.params {
 						if k < len(args) { append(cur.insts, IrInst{op: IR_MOV, d: p + base, a: args[k]}) }

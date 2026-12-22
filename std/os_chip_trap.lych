@@ -1,0 +1,189 @@
+// The report of errors on a chip: the message, the line and the calls, sent to the serial port.
+//
+// Nothing here allocates memory, because the heap may be full. The table that the compiler
+// writes into the image (rv_trace.lych) has, all numbers of 4 bytes:
+//   [functions] [offset of the file names]
+//   per function, by address: [start | size of the frame / 16 << 20] [offset of its names, 0 for
+//     a function of the runtime]
+// The names: [length][bytes], then the number of calls (2 bytes) and for each its return
+// address / 2 from the start of the function (2 bytes), the file (1 byte) and the line (3 bytes).
+// The file names: the offset of each, there [length][bytes].
+
+fn __put_num(n int) {
+	if n < 0 {
+		__serial_byte('-')
+		n = 0 - n
+	}
+	if n >= 10 { __put_num(n / 10) }
+	__serial_byte(48 + n % 10)
+}
+
+// [length][bytes]
+fn __put_name(p int) {
+	__serial_put(p + 1, __ldb(p))
+}
+
+fn __put_place(place int) {
+	t := __trace_table()
+	__put_name(t + __reg_get(t + __reg_get(t + 4) + (place >> 20) * 4))
+	__serial_byte(':')
+	__put_num(place & 0xFFFFF)
+}
+
+// The entry of the function at an address of the code, or 0.
+fn __walk_func(pc int) int {
+	t := __trace_table()
+	off := pc - __code_start()
+	n := __reg_get(t)
+	if off < 0 { return 0 }
+	lo := 0
+	hi := n - 1
+	found := 0
+	while lo <= hi {
+		mid := (lo + hi) >> 1
+		e := t + 8 + mid * 8
+		if off < __reg_get(e) & 0xFFFFF {
+			hi = mid - 1
+		} else {
+			found = e
+			lo = mid + 1
+		}
+	}
+	return found
+}
+
+// file << 20 | line of the call that returns to pc in the function at entry e, or 0.
+fn __walk_place(e int, pc int) int {
+	t := __trace_table()
+	p := t + __reg_get(e + 4)
+	p += 1 + __ldb(p)
+	n := __ldb(p) | (__ldb(p + 1) << 8)
+	at := (pc - __code_start() - (__reg_get(e) & 0xFFFFF)) >> 1
+	for i in 0..n {
+		s := p + 2 + i * 6
+		if (__ldb(s) | (__ldb(s + 1) << 8)) == at { return (__ldb(s + 2) << 20) | __ldb(s + 3) | (__ldb(s + 4) << 8) | (__ldb(s + 5) << 16) }
+	}
+	return 0
+}
+
+fn __walk_more(n int, what str) {
+	if n == 0 { return }
+	__serial_text("  ... ")
+	__put_num(n)
+	__serial_text(what)
+}
+
+// Prints the calls that led to the frame at sp, innermost first, as __trace does. pc is an
+// address in its function: the return address of a call, or with `fault` where it stopped. The
+// return address of a function that calls nothing is still in the register ra. `place` is the
+// line of the first one when it is known. With `named`, prints the name of the first function
+// of the program and stops.
+fn __walk(sp int, pc int, ra int, fault bool, place int, named bool) {
+	last_e := 0
+	last := -1
+	same := 0
+	shown := 0
+	hidden := 0
+	first := true
+	while true {
+		e := __walk_func(pc)
+		if e == 0 { break }
+		frame := (__reg_get(e) >> 20) << 4
+		if __reg_get(e + 4) != 0 {
+			if named {
+				__put_name(__trace_table() + __reg_get(e + 4))
+				return
+			}
+			at := place
+			if !first || (!fault && place == 0) { at = __walk_place(e, pc) }
+			place = 0
+			if shown == 40 {
+				hidden += 1
+			} else if e == last_e && at == last {
+				same += 1
+			} else {
+				__walk_more(same, " more frames of the line above\n")
+				same = 0
+				last_e = e
+				last = at
+				__serial_text("  at ")
+				__put_name(__trace_table() + __reg_get(e + 4))
+				if at != 0 {
+					__serial_text(" (")
+					__put_place(at)
+					__serial_text(")")
+				}
+				__serial_text("\n")
+				shown += 1
+			}
+		}
+		off := pc - __code_start() - (__reg_get(e) & 0xFFFFF)
+		if first && (frame == 0 || (fault && off < 8)) {
+			// The frame is not there yet, or never: the first instruction makes it.
+			if fault && off > 0 { sp += frame }
+			pc = ra
+		} else if frame == 0 {
+			break
+		} else {
+			pc = __reg_get(sp + frame - 4)
+			sp += frame
+		}
+		first = false
+	}
+	__walk_more(same, " more frames of the line above\n")
+	__walk_more(hidden, " more frames\n")
+}
+
+// Where a trap in the code goes (rv_stubs.lych): the message, a packed place, the stack
+// pointer, an address in the function and the register ra.
+fn __trap_at(msg int, place int, sp int, pc int, ra int) {
+	if __grec != 0 {
+		__gerr = "trap: ${__as_str(msg)}\n"
+		__unwind(__grec)
+	}
+	__serial_text("trap: ")
+	__serial_text(__as_str(msg))
+	__serial_text(" at ")
+	__put_place(place)
+	__serial_text("\n")
+	__walk(sp, pc, ra, false, place, false)
+	__halt(2)
+}
+
+fn __chip_trap(msg str, where str) {
+	if __grec != 0 {
+		__gerr = "trap: ${msg} at ${where}\n"
+		__unwind(__grec)
+	}
+	__serial_text("trap: ")
+	__serial_text(msg)
+	__serial_text(" at ")
+	__serial_text(where)
+	__serial_text("\n")
+	__walk(__sp(), __pc(), 0, false, 0, false)
+	__halt(2)
+}
+
+fn __chip_main_failed(e str) {
+	__serial_text("error: ")
+	__serial_text(e)
+	__serial_text("\n")
+	__walk(__sp(), __pc(), 0, false, 0, false)
+	__halt(1)
+}
+
+// Where an exception of the processor goes, with its stack at the end of the heap: the cause,
+// the address it is about, and the registers of the place.
+fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
+	what := "invalid memory access"
+	if cause == 2 { what = "invalid instruction" }
+	if cause == 4 || cause == 6 { what = "memory access at an odd address" }
+	if (cause == 5 || cause == 7) && addr - sp > -65536 && addr - sp < 65536 { what = "stack overflow" }
+	__serial_text("trap: ")
+	__serial_text(what)
+	__serial_text(" in ")
+	__walk(sp, pc, ra, true, 0, true)
+	__serial_text("\n")
+	__walk(sp, pc, ra, true, 0, false)
+	__halt(2)
+}

@@ -1,0 +1,46 @@
+// Commands over the serial port: set and read pins, keep named values, list them.
+import "std/chip"
+
+fn number(words []str, k int) !int {
+	if k >= len(words) { fail "a number is missing" }
+	return parse_int(words[k])?
+}
+
+fn run_command(words []str, values map[str]int) !str {
+	c := words[0]
+	if c == "out" {
+		pin := number(words, 1)?
+		pin_out(pin)
+		pin_set(pin, number(words, 2)? != 0)
+		return "ok"
+	}
+	if c == "in" {
+		pin := number(words, 1)?
+		pin_in(pin, true)
+		if pin_get(pin) { return "1" }
+		return "0"
+	}
+	if c == "set" {
+		values[words[1]] = number(words, 2)?
+		return "ok"
+	}
+	if c == "add" {
+		values[words[1]] = (values[words[1]] or 0) + number(words, 2)?
+		return str(values[words[1]])
+	}
+	if c == "list" { return str(values) }
+	fail "unknown command: ${c}"
+}
+
+fn main() {
+	values := make(map[str]int)
+	println("ready")
+	while true {
+		line := read_line() or "bye"
+		words := split(trim(line), " ")
+		if words[0] == "" { continue }
+		if words[0] == "bye" { break }
+		answer := run_command(words, values) catch e { "error: ${e}" }
+		println(answer)
+	}
+}

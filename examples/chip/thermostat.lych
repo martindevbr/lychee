@@ -1,0 +1,40 @@
+// A thermostat with a simulated sensor: the average of the last readings, a band around the
+// goal, and one line of report for each step.
+import "std/chip"
+
+const HEATER = 4
+const READINGS = 8
+
+struct Room {
+	temp float
+	heating bool
+	last []float
+	at int
+}
+
+fn sensor(r Room, step int) float {
+	if r.heating { r.temp += 0.35 } else { r.temp -= 0.2 }
+	// Noise of a real sensor, repeatable.
+	return r.temp + float(step * 7919 % 21 - 10) / 50.0
+}
+
+fn average(xs []float) float {
+	t := 0.0
+	for x in xs { t += x }
+	return t / float(len(xs))
+}
+
+fn main() {
+	pin_out(HEATER)
+	r := Room{temp: 18.0, last: make([]float, READINGS, 18.0)}
+	goal := 21.0
+	for step in 0..40 {
+		r.last[r.at] = sensor(r, step)
+		r.at = (r.at + 1) % READINGS
+		t := average(r.last)
+		if t < goal - 0.5 { r.heating = true }
+		if t > goal + 0.5 { r.heating = false }
+		pin_set(HEATER, r.heating)
+		println("${pad_left(str(step), 2)}  ${fmt(t, 2)} C  heater ${r.heating}")
+	}
+}

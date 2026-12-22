@@ -23,18 +23,33 @@ struct PxTarget {
 	// files of std/: the system layer, and what std/tls stands for
 	layer []str
 	tls str
-	// std/js can be imported
+	// The layer's functions with this prefix take the place of the prelude's: __chip_trap that
+	// of __trap, __chip_flush that of flush. "" for none.
+	prefix str
+	// std/js can be imported, std/chip can be imported
 	js bool
+	chip bool
 	// DLLs can be called with `extern`
 	dlls bool
 	lacks []PxLack
 }
 
-// The target of a mode of px_load (LD_LINUX and LD_WASM of load.lych).
+// The target of a mode of px_load (LD_LINUX, LD_WASM and LD_CHIP of load.lych).
 fn tg_of(mode int) PxTarget {
+	if mode & 16 != 0 {
+		native := "or build a native program with `--target windows` or `--target linux`"
+		return PxTarget{name: "esp32c3", system: "the ESP32-C3", layer: ["os_chip", "os_chip_heap", "os_chip_trap", "os_chip_math", "os_chip_float", "os_chip_lacks"], tls: "tls_wasm", prefix: "__chip_", js: false, chip: true, dlls: false, lacks: [
+			PxLack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, ${native}", funcs: ["__os_thread"]},
+			PxLack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill"]},
+			PxLack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename"]},
+			PxLack{what: "a network", fix: "send the data over the serial port with println, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
+			PxLack{what: "the date", fix: "count from the start with time_ms(), ${native}", funcs: ["__os_unix_time", "__os_unix_ms"]},
+			PxLack{what: "a source of secret random numbers", fix: "use random(n) where nobody may gain by guessing, ${native}", funcs: ["__os_random"]},
+		]}
+	}
 	if mode & 8 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
-		return PxTarget{name: "wasm", system: "WebAssembly", layer: ["os_wasm", "os_wasm_files"], tls: "tls_wasm", js: true, dlls: false, lacks: [
+		return PxTarget{name: "wasm", system: "WebAssembly", layer: ["os_wasm", "os_wasm_files"], tls: "tls_wasm", prefix: "__wasm_", js: true, dlls: false, lacks: [
 			PxLack{what: "threads", fix: "do the work in this thread, ${native}", funcs: ["__os_thread"]},
 			PxLack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill"]},
 			PxLack{what: "sockets", fix: "in a browser use `fetch` through std/js, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},

@@ -21,6 +21,8 @@ const LD_CHECK = 2
 const LD_LINUX = 4
 // the program is for WebAssembly
 const LD_WASM = 8
+// the program is for the ESP32-C3
+const LD_CHIP = 16
 
 struct PxLoader {
 	prog PxProgram
@@ -91,7 +93,7 @@ fn ld_base(t PxTarget) []str {
 // module, named module_part, and std/x509. std/tls has one source per target. std/js is only for
 // programs that run inside JavaScript.
 fn ld_std_hidden() []str {
-	return ["std/http_client", "std/x509", "std/tls", "std/js"]
+	return ["std/http_client", "std/x509", "std/tls", "std/js", "std/chip"]
 }
 
 fn ld_std_modules() []str {
@@ -309,6 +311,10 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 	mods := ld_std_modules()
 	if key == "std/js" && !l.target.js {
 		ld_diag(l, from, pos, "E002", "std/js calls the JavaScript around the program, which a program for ${l.target.system} does not have", "build it for a browser: lyc build --target wasm")
+		return -2
+	}
+	if key == "std/chip" && !l.target.chip {
+		ld_diag(l, from, pos, "E002", "std/chip has the pins of a microcontroller, which a program for ${l.target.system} does not have", "build it for a chip: lyc build --target esp32c3")
 		return -2
 	}
 	if contains(mods, key) || contains(ld_std_hidden(), key) {
@@ -641,7 +647,32 @@ fn ld_start_with(std_dir str, mode int, ide ?LdIde) PxLoader {
 		}
 		if !ld_add(l, "std/${name}", src, true, "") { return l }
 	}
+	if l.target.prefix != "" { ld_replace(prog, l.target.prefix) }
 	return l
+}
+
+// Puts the functions of a system layer whose names start with the prefix in the place of the
+// prelude's functions of that name; the others keep theirs.
+fn ld_replace(prog PxProgram, prefix str) {
+	at := make(map[str]int)
+	for i, f in prog.funcs { at[f.name] = i }
+	kept := make([]PxPFunc, 0)
+	for f in prog.funcs {
+		if starts_with(f.name, prefix) {
+			name := f.name[len(prefix)..]
+			to := at["__${name}"] or (at[name] or -1)
+			if to >= 0 {
+				f.name = prog.funcs[to].name
+				prog.funcs[to] = f
+			}
+		}
+	}
+	seen := make(map[str]bool)
+	for f in prog.funcs {
+		if !has(seen, f.name) { append(kept, f) }
+		seen[f.name] = true
+	}
+	prog.funcs = kept
 }
 
 // Loads a program for checking or building. std_dir is the directory of the standard

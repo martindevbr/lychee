@@ -48,7 +48,7 @@ fn lyc_usage() str {
   upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
   --json                      diagnostics as JSON lines
-  --target windows|linux|wasm  system the program is built for; default: this one"
+  --target windows|linux|wasm|esp32c3  system the program is built for; default: this one"
 }
 
 // ---- where things are ----
@@ -135,7 +135,7 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 			if mode == LD_CHECK { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
 			cx := lw_new(out.prog)
 			if mode & LD_LINUX != 0 { diags = lyc_linux_diags(cx) }
-			if mode & LD_WASM != 0 { diags = tg_missing(cx, tg_of(mode)) }
+			if mode & (LD_WASM + LD_CHIP) != 0 { diags = tg_missing(cx, tg_of(mode)) }
 			if len(diags) == 0 { return cx }
 		}
 	}
@@ -301,6 +301,7 @@ struct LycArgs {
 	cmd str
 	linux bool
 	wasm bool
+	chip bool
 	json bool
 	tests bool
 	// the file and what follows it
@@ -324,12 +325,13 @@ fn lyc_args() LycArgs {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" && value != "wasm" {
-			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux` or `--target wasm`")
+		if value != "windows" && value != "linux" && value != "wasm" && value != "esp32c3" {
+			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target wasm` or `--target esp32c3`")
 			exit(1)
 		}
 		o.linux = value == "linux"
 		o.wasm = value == "wasm"
+		o.chip = value == "esp32c3"
 	}
 	for i in 0..min(3, len(all)) {
 		if all[i] == "--json" {
@@ -352,6 +354,7 @@ fn lyc_args() LycArgs {
 fn lyc_job(o LycArgs, mode int) LycJob {
 	if o.linux { mode += LD_LINUX }
 	if o.wasm { mode += LD_WASM }
+	if o.chip { mode += LD_CHIP }
 	return LycJob{mode: mode, json: o.json}
 }
 

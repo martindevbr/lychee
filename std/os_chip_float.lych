@@ -1,0 +1,311 @@
+// Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64.
+//
+// The method is that of John Hauser's SoftFloat. A number travels as its bits. Inside, a
+// significand has its highest bit at 62 and ten bits below the last one that is kept, the
+// lowest of which says whether anything smaller was there.
+
+const __F_FRAC = 0xFFFFFFFFFFFFF
+const __F_ONE = 0x10000000000000
+const __F_SIGN = 0x8000000000000000
+const __F_INF = 0x7FF0000000000000
+// What x86-64 gives for an operation without a result, such as 0 / 0.
+const __F_NAN = -2251799813685248
+
+fn __f_exp(a int) int {
+	return (a >> 52) & 0x7FF
+}
+
+fn __f_is_nan(a int) bool {
+	return a & 0x7FFFFFFFFFFFFFFF > __F_INF
+}
+
+// The result when a or b is not a number: the first that is not, made quiet.
+fn __f_nan(a int, b int) int {
+	if __f_is_nan(a) { return a | 0x8000000000000 }
+	return b | 0x8000000000000
+}
+
+fn __f_pack(sign int, exp int, sig int) int {
+	return sign + (exp << 52) + sig
+}
+
+// a >> n, with the lowest bit set when any bit was lost.
+fn __f_jam(a int, n int) int {
+	if n == 0 { return a }
+	if n > 62 {
+		if a != 0 { return 1 }
+		return 0
+	}
+	r := a >> n
+	if r << n != a { r = r | 1 }
+	return r
+}
+
+fn __f_round(sign int, exp int, sig int) int {
+	low := sig & 0x3FF
+	if exp < 0 {
+		sig = __f_jam(sig, 0 - exp)
+		exp = 0
+		low = sig & 0x3FF
+	} else if exp > 0x7FD || (exp == 0x7FD && sig + 0x200 < 0) {
+		return sign | __F_INF
+	}
+	sig = (sig + 0x200) >> 10
+	if low == 0x200 { sig = sig & -2 }
+	if sig == 0 { exp = 0 }
+	return __f_pack(sign, exp, sig)
+}
+
+// The same for a significand with its highest bit anywhere below 63.
+fn __f_norm_round(sign int, exp int, sig int) int {
+	if sig == 0 { return sign }
+	n := __clz64(sig) - 1
+	return __f_round(sign, exp - n, sig << n)
+}
+
+fn __f_add_same(a int, b int, sign int) int {
+	ea := __f_exp(a)
+	eb := __f_exp(b)
+	x := a & __F_FRAC
+	y := b & __F_FRAC
+	if ea == eb {
+		if ea == 0 { return a + y }
+		if ea == 0x7FF { return a }
+		return __f_round(sign, ea, (2 * __F_ONE + x + y) << 9)
+	}
+	x = x << 9
+	y = y << 9
+	hidden := 0x2000000000000000
+	exp := ea
+	if ea < eb {
+		if eb == 0x7FF { return sign | __F_INF }
+		exp = eb
+		if ea != 0 { x += hidden } else { x = x << 1 }
+		x = __f_jam(x, eb - ea)
+	} else {
+		if ea == 0x7FF { return a }
+		if eb != 0 { y += hidden } else { y = y << 1 }
+		y = __f_jam(y, ea - eb)
+	}
+	z := hidden + x + y
+	if z < 0x4000000000000000 {
+		exp -= 1
+		z = z << 1
+	}
+	return __f_round(sign, exp, z)
+}
+
+fn __f_add_other(a int, b int, sign int) int {
+	ea := __f_exp(a)
+	eb := __f_exp(b)
+	x := a & __F_FRAC
+	y := b & __F_FRAC
+	if ea == eb {
+		if ea == 0x7FF { return __F_NAN }
+		d := x - y
+		if d == 0 { return 0 }
+		if ea != 0 { ea -= 1 }
+		if d < 0 {
+			sign = sign ^ __F_SIGN
+			d = 0 - d
+		}
+		n := __clz64(d) - 11
+		exp := ea - n
+		if exp < 0 {
+			n = ea
+			exp = 0
+		}
+		return __f_pack(sign, exp, d << n)
+	}
+	x = x << 10
+	y = y << 10
+	hidden := 0x4000000000000000
+	if ea < eb {
+		sign = sign ^ __F_SIGN
+		if eb == 0x7FF { return sign | __F_INF }
+		if ea != 0 { x += hidden } else { x = x << 1 }
+		return __f_norm_round(sign, eb - 1, (y | hidden) - __f_jam(x, eb - ea))
+	}
+	if ea == 0x7FF { return a }
+	if eb != 0 { y += hidden } else { y = y << 1 }
+	return __f_norm_round(sign, ea - 1, (x | hidden) - __f_jam(y, ea - eb))
+}
+
+fn __chip_fadd(a int, b int) int {
+	if __f_is_nan(a) || __f_is_nan(b) { return __f_nan(a, b) }
+	sign := a & __F_SIGN
+	if a ^ b < 0 { return __f_add_other(a, b, sign) }
+	return __f_add_same(a, b, sign)
+}
+
+fn __chip_fsub(a int, b int) int {
+	if __f_is_nan(a) || __f_is_nan(b) { return __f_nan(a, b) }
+	sign := a & __F_SIGN
+	b = b ^ __F_SIGN
+	if a ^ b < 0 { return __f_add_other(a, b, sign) }
+	return __f_add_same(a, b, sign)
+}
+
+// The exponent that a subnormal number would have with its highest bit in place.
+fn __f_sub_exp(frac int) int {
+	return 12 - __clz64(frac)
+}
+
+fn __f_sub_sig(frac int) int {
+	return frac << (__clz64(frac) - 11)
+}
+
+fn __chip_fmul(a int, b int) int {
+	if __f_is_nan(a) || __f_is_nan(b) { return __f_nan(a, b) }
+	sign := (a ^ b) & __F_SIGN
+	ea := __f_exp(a)
+	eb := __f_exp(b)
+	x := a & __F_FRAC
+	y := b & __F_FRAC
+	if ea == 0x7FF || eb == 0x7FF {
+		// Infinity times zero.
+		if ea | x == 0 || eb | y == 0 { return __F_NAN }
+		return sign | __F_INF
+	}
+	if ea | x == 0 || eb | y == 0 { return sign }
+	if ea == 0 {
+		ea = __f_sub_exp(x)
+		x = __f_sub_sig(x)
+	}
+	if eb == 0 {
+		eb = __f_sub_exp(y)
+		y = __f_sub_sig(y)
+	}
+	x = (x | __F_ONE) << 10
+	y = (y | __F_ONE) << 10
+	lo := x * y
+	z := (__chip_mulh(x, y) << 1) | ((lo >> 63) & 1)
+	if lo << 1 != 0 { z = z | 1 }
+	exp := ea + eb - 0x3FF
+	if z < 0x4000000000000000 {
+		exp -= 1
+		z = z << 1
+	}
+	return __f_round(sign, exp, z)
+}
+
+fn __chip_fdiv(a int, b int) int {
+	if __f_is_nan(a) || __f_is_nan(b) { return __f_nan(a, b) }
+	sign := (a ^ b) & __F_SIGN
+	ea := __f_exp(a)
+	eb := __f_exp(b)
+	x := a & __F_FRAC
+	y := b & __F_FRAC
+	if ea == 0x7FF {
+		if eb == 0x7FF { return __F_NAN }
+		return sign | __F_INF
+	}
+	if eb == 0x7FF { return sign }
+	if eb | y == 0 {
+		if ea | x == 0 { return __F_NAN }
+		return sign | __F_INF
+	}
+	if ea | x == 0 { return sign }
+	if ea == 0 {
+		ea = __f_sub_exp(x)
+		x = __f_sub_sig(x)
+	}
+	if eb == 0 {
+		eb = __f_sub_exp(y)
+		y = __f_sub_sig(y)
+	}
+	x = x | __F_ONE
+	y = y | __F_ONE
+	exp := ea - eb + 0x3FE
+	if x < y {
+		exp -= 1
+		x = x << 1
+	}
+	// 56 bits, the first of which is 1.
+	q := 0
+	for _ in 0..56 {
+		q = q << 1
+		if x >= y {
+			x -= y
+			q = q | 1
+		}
+		x = x << 1
+	}
+	z := q << 7
+	if x != 0 { z = z | 1 }
+	return __f_round(sign, exp, z)
+}
+
+fn __chip_fsqrt(a int) int {
+	if __f_is_nan(a) { return a | 0x8000000000000 }
+	if a << 1 == 0 { return a }
+	if a < 0 { return __F_NAN }
+	if a == __F_INF { return a }
+	exp := __f_exp(a)
+	x := a & __F_FRAC
+	if exp == 0 {
+		exp = __f_sub_exp(x)
+		x = __f_sub_sig(x)
+	}
+	x = x | __F_ONE
+	// The exponent must be even.
+	exp -= 0x3FF
+	if exp & 1 != 0 {
+		x = x << 1
+		exp -= 1
+	}
+	// Two bits of x (54 of them, then zeros) for each bit of the root: 55 bits.
+	root := 0
+	rem := 0
+	x = x << 10
+	for _ in 0..55 {
+		rem = (rem << 2) | ((x >> 62) & 3)
+		x = x << 2
+		t := (root << 2) | 1
+		root = root << 1
+		if rem >= t {
+			rem -= t
+			root = root | 1
+		}
+	}
+	z := root << 8
+	if rem != 0 { z = z | 1 }
+	return __f_round(0, (exp >> 1) + 0x3FE, z)
+}
+
+fn __chip_feq(a int, b int) bool {
+	if __f_is_nan(a) || __f_is_nan(b) { return false }
+	return a == b || (a | b) << 1 == 0
+}
+
+// a < b
+fn __chip_flt(a int, b int) bool {
+	if __f_is_nan(a) || __f_is_nan(b) { return false }
+	if a ^ b < 0 { return a < 0 && (a | b) << 1 != 0 }
+	if a < 0 { return a > b }
+	return a < b
+}
+
+// a <= b
+fn __chip_fle(a int, b int) bool {
+	if __f_is_nan(a) || __f_is_nan(b) { return false }
+	if a ^ b < 0 { return a < 0 || (a | b) << 1 == 0 }
+	if a < 0 { return a >= b }
+	return a <= b
+}
+
+fn __chip_i2f(a int) int {
+	if a == __F_SIGN { return 0 - 0x3C20000000000000 }
+	if a < 0 { return __f_norm_round(__F_SIGN, 0x43C, 0 - a) }
+	return __f_norm_round(0, 0x43C, a)
+}
+
+// Toward zero; the smallest int for what does not fit.
+fn __chip_f2i(a int) int {
+	exp := __f_exp(a) - 0x433
+	if exp > 10 { return __F_SIGN }
+	x := (a & __F_FRAC) | __F_ONE
+	if exp >= 0 { x = x << exp } else if exp > -64 { x = x >> (0 - exp) } else { x = 0 }
+	if a < 0 { return 0 - x }
+	return x
+}
