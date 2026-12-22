@@ -1367,6 +1367,7 @@ routine("gemm", """(args): C += A B, or C -= A B when sign is the bit pattern of
     mov rsi, rbx
     mov rdx, [rcx]
 {nl.join(f"    vxorpd xmm{i}, xmm{i}, xmm{i}" for i in range(12))}
+{nl.join(f"    prefetcht0 [rdi{c} + {o}]" for c in gemm_c for o in (0, 88))}
     test rdx, rdx
     jz 5f
     .p2align 4
@@ -1514,6 +1515,211 @@ routine("rots", """(p, stride, ab, count): rotations of neighbors in a column of
     jnz 1b
 {nl.join(f"    vmovupd [rcx + {32 * j}], ymm{j}" for j in range(4))}
 9:  vzeroupper
+    ret
+""")
+
+
+routine("amax", "(x, n) -> the first i where |x[i]| is the largest; 0 for n = 0. No nan", f"""
+    vpcmpeqd ymm5, ymm5, ymm5
+    vpsrlq ymm5, ymm5, 1
+    vxorpd xmm0, xmm0, xmm0
+    vxorpd xmm1, xmm1, xmm1
+    mov r8, rcx
+    mov r9, rdx
+    sub r9, 8
+    jl 2f
+1:  vandpd ymm2, ymm5, [r8]
+    vandpd ymm3, ymm5, [r8 + 32]
+    vmaxpd ymm0, ymm0, ymm2
+    vmaxpd ymm1, ymm1, ymm3
+    add r8, 64
+    sub r9, 8
+    jge 1b
+2:  add r9, 8
+    jz 4f
+3:  vmovsd xmm2, qword ptr [r8]
+    vandpd xmm2, xmm2, xmm5
+    vmaxpd ymm0, ymm0, ymm2
+    add r8, 8
+    dec r9
+    jnz 3b
+4:  vmaxpd ymm0, ymm0, ymm1
+    vextractf128 xmm1, ymm0, 1
+    vmaxpd xmm0, xmm0, xmm1
+    vunpckhpd xmm1, xmm0, xmm0
+    vmaxsd xmm0, xmm0, xmm1
+    vbroadcastsd ymm0, xmm0
+    xor eax, eax
+    sub rdx, 4
+    jl 6f
+5:  vandpd ymm2, ymm5, [rcx + 8*rax]
+    vcmpeqpd ymm2, ymm2, ymm0
+    vmovmskpd r8d, ymm2
+    test r8d, r8d
+    jnz 8f
+    add rax, 4
+    cmp rax, rdx
+    jle 5b
+6:  add rdx, 4
+7:  cmp rax, rdx
+    jge 9f
+    vmovsd xmm2, qword ptr [rcx + 8*rax]
+    vandpd xmm2, xmm2, xmm5
+    vucomisd xmm2, xmm0
+    je 12f
+    inc rax
+    jmp 7b
+8:  bsf r8d, r8d
+    add rax, r8
+    jmp 12f
+9:  xor eax, eax
+12: vzeroupper
+    ret
+""")
+routine("peak", "(y, x, n, s): y[i] becomes |x[i]| * s where that is larger, s as the bits of a double", f"""
+    vpcmpeqd ymm5, ymm5, ymm5
+    vpsrlq ymm5, ymm5, 1
+    vmovq xmm4, r9
+    vbroadcastsd ymm4, xmm4
+    sub r8, 4
+    jl 2f
+1:  vandpd ymm0, ymm5, [rdx]
+    vmulpd ymm0, ymm0, ymm4
+    vmaxpd ymm0, ymm0, [rcx]
+    vmovupd [rcx], ymm0
+    add rcx, 32
+    add rdx, 32
+    sub r8, 4
+    jge 1b
+2:  add r8, 4
+    jz 4f
+3:  vmovsd xmm0, qword ptr [rdx]
+    vandpd xmm0, xmm0, xmm5
+    vmulsd xmm0, xmm0, xmm4
+    vmaxsd xmm0, xmm0, qword ptr [rcx]
+    vmovsd qword ptr [rcx], xmm0
+    add rcx, 8
+    add rdx, 8
+    dec r8
+    jnz 3b
+4:  vzeroupper
+    ret
+""")
+
+
+routine("over", "(x, n, d): x[i] /= d, d as the bits of a double", f"""
+    vmovq xmm1, r8
+    vbroadcastsd ymm1, xmm1
+    sub rdx, 4
+    jl 2f
+1:  vmovupd ymm0, [rcx]
+    vdivpd ymm0, ymm0, ymm1
+    vmovupd [rcx], ymm0
+    add rcx, 32
+    sub rdx, 4
+    jge 1b
+2:  add rdx, 4
+    jz 4f
+3:  vmovsd xmm0, qword ptr [rcx]
+    vdivsd xmm0, xmm0, xmm1
+    vmovsd qword ptr [rcx], xmm0
+    add rcx, 8
+    dec rdx
+    jnz 3b
+4:  vzeroupper
+    ret
+""")
+
+
+routine("flip", """(args): writes the transpose of a block of doubles. args = [from, bytes between its rows, to,
+/// bytes between its rows, rows, columns]; rows and columns are multiples of 4, above 0""", f"""
+{PUSH}
+    mov rdx, [rcx + 8]
+    mov r9, [rcx + 24]
+    lea r10, [rdx + 2*rdx]
+    lea r11, [r9 + 2*r9]
+    mov rsi, [rcx]
+    mov rdi, [rcx + 16]
+    mov rbx, [rcx + 32]
+1:  mov r12, rsi
+    mov r13, rdi
+    mov rbp, [rcx + 40]
+2:  vmovupd ymm0, [r12]
+    vmovupd ymm1, [r12 + rdx]
+    vmovupd ymm2, [r12 + 2*rdx]
+    vmovupd ymm3, [r12 + r10]
+    vunpcklpd ymm4, ymm0, ymm1
+    vunpckhpd ymm5, ymm0, ymm1
+    vunpcklpd ymm0, ymm2, ymm3
+    vunpckhpd ymm1, ymm2, ymm3
+    vperm2f128 ymm2, ymm4, ymm0, 0x20
+    vperm2f128 ymm3, ymm5, ymm1, 0x20
+    vperm2f128 ymm4, ymm4, ymm0, 0x31
+    vperm2f128 ymm5, ymm5, ymm1, 0x31
+    vmovupd [r13], ymm2
+    vmovupd [r13 + r9], ymm3
+    vmovupd [r13 + 2*r9], ymm4
+    vmovupd [r13 + r11], ymm5
+    add r12, 32
+    lea r13, [r13 + 4*r9]
+    sub rbp, 4
+    jg 2b
+    lea rsi, [rsi + 4*rdx]
+    add rdi, 32
+    sub rbx, 4
+    jg 1b
+    vzeroupper
+{POP}
+    ret
+""")
+
+
+both_row = ["r8", "r8 + r9", "r8 + 2*r9", "r8 + rbx"]
+routine("both", """(args): four rows of a matrix times a vector, and their sum with four factors, in one pass.
+/// args = [a, bytes between its rows, columns, u, y, v, x]: x[i] += the sum of a[i][j] * u[j], and
+/// y[j] += the sum of v[i] * a[i][j], for i below 4""", f"""
+    push rbx
+    mov r8, [rcx]
+    mov r9, [rcx + 8]
+    mov rdx, [rcx + 16]
+    mov r10, [rcx + 24]
+    mov r11, [rcx + 32]
+    mov rax, [rcx + 40]
+    lea rbx, [r9 + 2*r9]
+{nl.join(f"    vbroadcastsd ymm{4 + i}, qword ptr [rax + {8 * i}]{nl}    vxorpd xmm{i}, xmm{i}, xmm{i}" for i in range(4))}
+    sub rdx, 4
+    jl 2f
+    .p2align 4
+1:  vmovupd ymm8, [r10]
+    vmovupd ymm9, [r11]
+{nl.join(f"    vmovupd ymm10, [{both_row[i]}]{nl}    vfmadd231pd ymm{i}, ymm8, ymm10{nl}    vfmadd231pd ymm9, ymm{4 + i}, ymm10" for i in range(4))}
+    vmovupd [r11], ymm9
+    add r8, 32
+    add r10, 32
+    add r11, 32
+    sub rdx, 4
+    jge 1b
+2:  vhaddpd ymm0, ymm0, ymm1
+    vhaddpd ymm2, ymm2, ymm3
+    vperm2f128 ymm1, ymm0, ymm2, 0x21
+    vblendpd ymm0, ymm0, ymm2, 12
+    vaddpd ymm0, ymm0, ymm1
+    mov rax, [rcx + 48]
+    vaddpd ymm0, ymm0, [rax]
+    vmovupd [rax], ymm0
+    add rdx, 4
+    jz 4f
+3:  vmovsd xmm8, qword ptr [r10]
+    vmovsd xmm9, qword ptr [r11]
+{nl.join(f"    vmovsd xmm10, qword ptr [{both_row[i]}]{nl}    vmovsd xmm0, qword ptr [rax + {8 * i}]{nl}    vfmadd231sd xmm0, xmm8, xmm10{nl}    vmovsd qword ptr [rax + {8 * i}], xmm0{nl}    vfmadd231sd xmm9, xmm{4 + i}, xmm10" for i in range(4))}
+    vmovsd qword ptr [r11], xmm9
+    add r8, 8
+    add r10, 8
+    add r11, 8
+    dec rdx
+    jnz 3b
+4:  vzeroupper
+    pop rbx
     ret
 """)
 

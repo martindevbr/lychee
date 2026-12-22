@@ -45,6 +45,21 @@ test "matrix_rank, cond, pinv and null_space" {
 	assert error_of(cond(zeros(0, 0))) == "cond: a is 0x0; it needs at least one number"
 }
 
+test "matrices with many zero eigenvalues and singular values" {
+	random_seed(25)
+	for n in [30, 90, 160] {
+		b := rand(n, n / 6)
+		a := matmul(b, transpose(b))
+		e := eigh(a)?
+		assert far(matmul(transpose(e.vectors), e.vectors), eye(n)) < 1e-13 && abs(e.values[n - n / 6 - 1]) < 1e-13 * e.values[n - 1]
+		s := svd(a)?
+		assert abs(s.s[0] / e.values[n - 1] - 1) < 1e-13 && far(matmul(transpose(s.u), s.u), eye(n)) < 1e-13
+		c := matmul(rand(n, 3), rand(3, n))
+		eigh(mat_add(c, transpose(c)))?
+		assert len(filter(eigvals(c)?, z => hypot(z.re, z.im) > 1e-3)) == 3
+	}
+}
+
 test "expm" {
 	assert expm(zeros(3, 3))? == eye(3) && expm(zeros(0, 0))? == zeros(0, 0)
 	assert far(expm(mat([[1, 0], [0, -2]]))?, mat([[E, 0], [0, exp(-2)]])) < 1e-15

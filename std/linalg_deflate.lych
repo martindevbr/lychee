@@ -1,0 +1,208 @@
+// Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR
+// steps have isolated them (aggressive early deflation, Braman, Byers and Mathias 2002).
+
+// How many eigenvalues came off, and those of the rest of the window as shifts.
+struct __LaDeflated {
+	gone int
+	shifts []__LaShift
+}
+
+// Looks at the last k rows and columns before hi of the active block lo to hi. In the basis where
+// that window is a Schur form, the one element that ties it to the rest becomes a column, the
+// spike; an eigenvalue whose part of the spike is nothing is finished. The others go up, so that
+// each has its turn at the end, and what is left becomes Hessenberg again.
+fn __la_deflate(h int, ld int, n int, lo int, hi int, k int, z int, lz int, w int, tiny float, who str) !__LaDeflated {
+	ws := hi - k
+	corner := h + ws * ld + ws * 8
+	tie := 0.0
+	if ws > lo { tie = __la_g(corner - 8) }
+	t := make([]float, k * k)
+	tp := __la_p(t)
+	lt := k * 8
+	for i in 0..k { __copy(tp + i * lt, corner + i * ld, lt) }
+	u := eye(k)
+	up := __la_p(u.data)
+	__la_schur(tp, lt, k, up, lt, k, who)?
+	rest := k
+	moved := 0
+	while moved < rest {
+		at := rest - 1
+		size := abs(t[at * k + at])
+		if at > 0 && t[at * k + at - 1] != 0.0 {
+			size += __la_pair_im(tp + ((at - 1) * k + at - 1) * 8, lt)
+			at -= 1
+		}
+		if size == 0.0 { size = abs(tie) }
+		spike := abs(tie * u.data[at * k])
+		if at < rest - 1 { spike = max(spike, abs(tie * u.data[(at + 1) * k])) }
+		if spike <= max(tiny, __LA_EPS * size) {
+			rest = at
+			continue
+		}
+		wide := rest - at
+		stuck := false
+		while at > moved {
+			before := 1
+			if at - 2 >= moved && t[(at - 1) * k + at - 2] != 0.0 { before = 2 }
+			if !__la_swap(tp, k, up, at - before, before, wide) {
+				stuck = true
+				break
+			}
+			at -= before
+		}
+		if stuck { break }
+		moved += wide
+	}
+	shifts := __la_pairs(t, k, rest)
+	if rest == k { return __LaDeflated{gone: 0, shifts: shifts} }
+	if rest == 0 { tie = 0.0 }
+	if rest > 1 && tie != 0.0 { tie *= __la_unspike(t, u, rest) } else if rest > 0 { tie *= u.data[0] }
+	if ws > lo { __la_s(corner - 8, tie) }
+	for i in 0..k { __copy(corner + i * ld, tp + i * lt, lt) }
+	top := lo
+	right := hi
+	if w > 0 {
+		top = 0
+		right = n
+	}
+	__la_outside(h, ld, n, ws, hi, top, right, up, z, lz, w)
+	return __LaDeflated{gone: k - rest, shifts: shifts}
+}
+
+// Turns the first r numbers of the spike, column 0 of u, into one, and the first r rows and
+// columns of t back into a Hessenberg matrix. Returns that one number.
+fn __la_unspike(t []float, u Mat, r int) float {
+	k := u.cols
+	v := make([]float, r)
+	vp := __la_p(v)
+	for i in 0..r { v[i] = u.data[i * k] }
+	beta := [0.0]
+	tau := __la_house(vp, r, beta)
+	a := make([]float, r * r)
+	b := make([]float, r * r)
+	ap := __la_p(a)
+	bp := __la_p(b)
+	lr := r * 8
+	for i in 0..r {
+		__copy(ap + i * lr, __la_p(t) + i * k * 8, lr)
+		__la_mirror(vp, ap + i * lr, r, tau)
+	}
+	__la_flip(r, r, ap, lr, bp, lr)
+	for i in 0..r { __la_mirror(vp, bp + i * lr, r, tau) }
+	__la_flip(r, r, bp, lr, ap, lr)
+	q := __la_hessenberg(ap, r)
+	qp := __la_p(q.data)
+	// q times the reflection is what happened to the rows.
+	for i in 0..r { __la_mirror(vp, qp + i * lr, r, tau) }
+	for i in 0..r { __copy(__la_p(t) + i * k * 8, ap + i * lr, lr) }
+	if r < k { __la_replace(r, k - r, qp, __la_p(t) + lr, k * 8) }
+	__la_replace(r, k, qp, __la_p(u.data), k * 8)
+	return beta[0]
+}
+
+// Exchanges the blocks of p and q rows (1 or 2) that begin at row j of the Schur form of k rows
+// at t, by an orthogonal change of basis that the rows at u follow. False, with nothing changed,
+// when their eigenvalues are too close for that.
+fn __la_swap(t int, k int, u int, j int, p int, q int) bool {
+	m := p + q
+	d := make([]float, m * m)
+	most := 0.0
+	for r in 0..m {
+		for c in 0..m {
+			d[r * m + c] = __la_g(t + ((j + r) * k + j + c) * 8)
+			most = max(most, abs(d[r * m + c]))
+		}
+	}
+	// The x with a x - x b = c, for the blocks a and b and what is right of a: one equation for
+	// each of its numbers.
+	e := p * q
+	g := zeros(e, e + 1)
+	for r in 0..p {
+		for c in 0..q {
+			row := r * q + c
+			for i in 0..p { g.data[row * (e + 1) + i * q + c] += d[r * m + i] }
+			for i in 0..q { g.data[row * (e + 1) + r * q + i] -= d[(p + i) * m + p + c] }
+			g.data[row * (e + 1) + e] = d[r * m + p + c]
+		}
+	}
+	x := __la_tiny(g, __LA_EPS * most)
+	// (-x, 1) spans the space of the second block: its reflections put that first.
+	s := zeros(q, m)
+	for c in 0..q {
+		for r in 0..p { s.data[c * m + r] = -x[r * q + c] }
+		s.data[c * m + p + c] = 1.0
+	}
+	f := __la_reflect(s)
+	dp := __la_p(d)
+	turned := make([]float, m * m)
+	for pass in 0..2 {
+		for i in 0..q {
+			for r in 0..m { __la_mirror(__la_p(f.vs.data) + i * m * 8, dp + r * m * 8, m, f.tau[i]) }
+		}
+		__la_flip(m, m, dp, m * 8, __la_p(turned), m * 8)
+		__copy(dp, __la_p(turned), m * m * 8)
+	}
+	for r in q..m {
+		for c in 0..q {
+			if abs(d[r * m + c]) > 20.0 * __LA_EPS * most { return false }
+		}
+	}
+	for i in 0..q {
+		v := __la_p(f.vs.data) + i * m * 8
+		// The columns, a row at a time, and then the rows of t and of u.
+		for r in 0..j + m { __la_mirror(v, t + (r * k + j) * 8, m, f.tau[i]) }
+		__la_reflect_rows(t + (j * k + j) * 8, k, m, k - j, v, f.tau[i])
+		__la_reflect_rows(u + j * k * 8, k, m, k, v, f.tau[i])
+	}
+	for r in q..m {
+		for c in 0..q { __st(t + ((j + r) * k + j + c) * 8, 0) }
+	}
+	if q == 2 { __la_settle(t, k, u, j) }
+	if p == 2 { __la_settle(t, k, u, j + q) }
+	return true
+}
+
+// The reflection of m rows of w numbers.
+fn __la_reflect_rows(p int, k int, m int, w int, v int, tau float) {
+	sums := make([]float, w)
+	sp := __la_p(sums)
+	for r in 0..m { __la_axpy(sp, p + r * k * 8, w, __la_g(v + r * 8)) }
+	for r in 0..m { __la_axpy(p + r * k * 8, sp, w, -tau * __la_g(v + r * 8)) }
+}
+
+// Gives the 2x2 block at row j the form of a Schur matrix.
+fn __la_settle(t int, k int, u int, j int) {
+	cs := [1.0, 0.0]
+	p := t + (j * k + j) * 8
+	__la_two(p, k * 8, cs)
+	__la_turn(p + 16, p + k * 8 + 16, k - j - 2, cs[0], cs[1])
+	__la_turn_cols(t + j * 8, k * 8, j, cs[0], cs[1])
+	__la_turn(u + j * k * 8, u + (j + 1) * k * 8, k, cs[0], cs[1])
+}
+
+// The solution of up to four equations, the right side in the last column; a pivot below least
+// counts as that.
+fn __la_tiny(g Mat, least float) []float {
+	n := g.rows
+	w := g.cols
+	for j in 0..n {
+		best := j
+		for i in j..n {
+			if abs(g.data[i * w + j]) > abs(g.data[best * w + j]) { best = i }
+		}
+		for c in 0..w { swap(g.data, j * w + c, best * w + c) }
+		if abs(g.data[j * w + j]) < least { g.data[j * w + j] = max(least, 1e-300) }
+		for i in j + 1..n {
+			f := g.data[i * w + j] / g.data[j * w + j]
+			for c in j..w { g.data[i * w + c] -= f * g.data[j * w + c] }
+		}
+	}
+	x := make([]float, n)
+	for r in 0..n {
+		i := n - 1 - r
+		s := g.data[i * w + n]
+		for c in i + 1..n { s -= g.data[i * w + c] * x[c] }
+		x[i] = s / g.data[i * w + i]
+	}
+	return x
+}

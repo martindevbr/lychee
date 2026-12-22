@@ -18,7 +18,8 @@ fn __la_lu_rec(f __LuFac, j0 int, nc int) {
 	d := __la_p(f.d)
 	ld := n * 8
 	if nc > 16 {
-		h := nc / 2
+		// The kernel of the product takes 12 columns at a time.
+		h := nc - max(nc / 24, 1) * 12
 		__la_lu_rec(f, j0, h)
 		j1 := j0 + h
 		a11 := d + j0 * ld + j0 * 8
@@ -36,16 +37,8 @@ fn __la_lu_rec(f __LuFac, j0 int, nc int) {
 	__la_flip(m, nc, d + (j0 * n + j0) * 8, ld, tp, m * 8)
 	for j in 0..nc {
 		col := tp + j * m * 8
-		best := j
-		big := 0
-		for i in j..m {
-			v := __ld(col + i * 8) & __LA_ABS
-			if v > big {
-				big = v
-				best = i
-			}
-		}
-		if big == 0 { continue }
+		best := j + __la_amax(col + j * 8, m - j)
+		if t[j * m + best] == 0.0 { continue }
 		if best != j {
 			x := d + (j0 + j) * ld
 			y := d + (j0 + best) * ld
@@ -59,8 +52,8 @@ fn __la_lu_rec(f __LuFac, j0 int, nc int) {
 			f.sign = -f.sign
 		}
 		pivot := t[j * m + j]
-		for i in j + 1..m { t[j * m + i] /= pivot }
 		o := (j + 1) * 8
+		__la_over_all(col + o, m - j - 1, pivot)
 		for c in j + 1..nc { __la_axpy(tp + c * m * 8 + o, col + o, m - j - 1, -t[c * m + j]) }
 	}
 	__la_flip(nc, m, tp, m * 8, d + (j0 * n + j0) * 8, ld)
@@ -84,7 +77,8 @@ fn __la_lu(a Mat, who str) !__LuFac {
 }
 
 fn __la_finite(x []float, who str) ! {
-	if __la_max(x) * 0.0 == 0.0 { return }
+	// The sum of the squares is finite when all are, but for numbers whose squares are too large.
+	if __la_dot(__la_p(x), __la_p(x), len(x)) * 0.0 == 0.0 { return }
 	for i, v in x {
 		if v - v != 0.0 { fail "${who}: data[${i}] is ${v}; every number must be finite" }
 	}
@@ -111,19 +105,19 @@ fn __la_rcond(a Mat, f __LuFac, by_row bool) float {
 	line := make([]float, n)
 	lp := __la_p(line)
 	cols := make([]float, n)
+	cp := __la_p(cols)
 	for i in 0..n {
+		p := ap + i * n * 8
 		b := 1.0
-		if by_row { b = 1.0 / __as_float(__la_top(ap + i * n * 8, n)) }
-		for j in 0..n { __st(lp + j * 8, __ld(ap + (i * n + j) * 8) & __LA_ABS) }
-		for j, v in line {
-			if v * b > cols[j] { cols[j] = v * b }
-		}
+		if by_row { b = 1.0 / abs(__la_g(p + __la_amax(p, n) * 8)) }
+		__la_peak(cp, p, n, b)
 	}
 	over := make([]float, n)
 	for j, v in cols { over[j] = 1.0 / v }
 	w := make([]float, n)
 	for i in 0..n {
-		for j in 0..n { __st(lp + j * 8, __ld(ap + (i * n + j) * 8) & __LA_ABS) }
+		__fill(lp, n * 8, 0)
+		__la_peak(lp, ap + i * n * 8, n, 1.0)
 		w[i] = __la_dot(lp, __la_p(over), n)
 	}
 	if !by_row { w = make([]float, n, max_of(w)) }
@@ -344,7 +338,7 @@ fn cholesky(a Mat) !Mat {
 // Halves, as in __la_lu_rec, with l also kept transposed above the diagonal.
 fn __la_chol(a int, la int, n int) int {
 	if n > 24 {
-		h := n / 2
+		h := n - max(n / 24, 1) * 12
 		up := a + h * 8
 		low := a + h * la
 		bad := __la_chol(a, la, h)

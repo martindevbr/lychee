@@ -50,11 +50,7 @@ fn __la_hessenberg(a int, n int) Mat {
 			__la_s(a + (i + 1) * la + i * 8, beta[0])
 			for r in i + 2..n { __st(a + r * la + i * 8, 0) }
 			if t == 0.0 { continue }
-			for r in 0..n {
-				row := a + r * la + o
-				__la_s(xj + r * 8, __la_dot(row, vj + o, m))
-				if r > i { __la_axpy(yj + o, row, m, __la_g(vj + r * 8)) }
-			}
+			__la_both(n, m, a + o, la, vj + o, vj, xj, yj + o)
 			for l in 0..j {
 				vl := lp + l * la
 				xl := lp + (nb + l) * la
@@ -363,15 +359,25 @@ fn __la_schur(h int, ld int, n int, z int, lz int, w int, who str) ! {
 		turns += 1
 		left -= 1
 		if left < 0 || turns > 300 { fail "${who}: no convergence" }
+		if size > __LA_SMALL {
+			m := 6
+			if size > 150 { m = 10 }
+			if size > 400 { m = 16 }
+			if size > 1500 { m = 32 }
+			k := 3 * m
+			r := __la_deflate(h, ld, n, lo, hi, k, z, lz, w, tiny, who)?
+			hi -= r.gone
+			if r.gone > 0 { turns = 0 }
+			// While many come off by themselves there is no need for a sweep.
+			if r.gone * 7 > k || hi - lo <= __LA_SMALL { continue }
+			__la_sweep(h, ld, n, lo, hi, z, lz, w, m, turns, r.shifts)
+			continue
+		}
 		top := lo
 		right := hi
-		if w > 0 && size <= __LA_SMALL {
+		if w > 0 {
 			top = 0
 			right = n
-		}
-		if size > __LA_SMALL {
-			__la_sweep(h, ld, n, lo, hi, z, lz, w, turns, who)?
-			continue
 		}
 		e := h + (hi - 2) * ld + (hi - 2) * 8
 		sh := __la_shift(__la_g(e), __la_g(e + 8), __la_g(e + ld), __la_g(e + ld + 8), true)
@@ -417,17 +423,15 @@ fn __la_replace(m int, w int, u int, b int, lb int) {
 	__la_mm(false, m, w, m, u, m * 8, op, w * 8, b, lb)
 }
 
-// One pass of many double shifts over rows lo to hi, one close behind the other. They move
+// One pass of at most m double shifts over rows lo to hi, one close behind the other. They move
 // through a window of the matrix at a time; what they do there is gathered in an orthogonal
 // matrix, and a matrix product brings it to the rest (Braman, Byers and Mathias).
-fn __la_sweep(h int, ld int, n int, lo int, hi int, z int, lz int, w int, turns int, who str) ! {
-	size := hi - lo
-	m := 6
-	if size > 150 { m = 10 }
-	if size > 400 { m = 16 }
-	if size > 1500 { m = 32 }
-	shifts := __la_shifts(h, ld, hi, 2 * m, turns, who)?
+fn __la_sweep(h int, ld int, n int, lo int, hi int, z int, lz int, w int, m int, turns int, found []__LaShift) {
+	shifts := found
+	if turns > 0 && turns % 6 == 0 { shifts = __la_other_shifts(h, ld, hi, m) }
+	if len(shifts) > m { shifts = shifts[len(shifts) - m..] }
 	m = len(shifts)
+	if m == 0 { return }
 	at := make([]int, m, lo)
 	top := lo
 	right := hi
@@ -456,38 +460,37 @@ fn __la_sweep(h int, ld int, n int, lo int, hi int, z int, lz int, w int, turns 
 	}
 }
 
-// The eigenvalues of the last k rows and columns before hi, as shifts.
-fn __la_shifts(h int, ld int, hi int, k int, turns int, who str) ![]__LaShift {
+// Shifts from elsewhere, as in __la_schur, when the usual ones lead nowhere.
+fn __la_other_shifts(h int, ld int, hi int, m int) []__LaShift {
 	out := make([]__LaShift, 0)
-	if turns % 6 == 0 {
-		// As in __la_schur, when the usual shifts lead nowhere.
-		i := hi - 1
-		while i >= hi - k {
-			d := h + i * ld + i * 8
-			s := abs(__la_g(d - 8)) + abs(__la_g(d - ld - 16))
-			x := 0.75 * s + __la_g(d)
-			append(out, __la_shift(x, -0.4375 * s, s, x, false))
-			i -= 2
-		}
-		return out
+	i := hi - 1
+	for j in 0..m {
+		d := h + i * ld + i * 8
+		s := abs(__la_g(d - 8)) + abs(__la_g(d - ld - 16))
+		x := 0.75 * s + __la_g(d)
+		append(out, __la_shift(x, -0.4375 * s, s, x, false))
+		i -= 2
 	}
-	t := make([]float, k * k)
-	tp := __la_p(t)
-	for i in 0..k { __copy(tp + i * k * 8, h + (hi - k + i) * ld + (hi - k) * 8, k * 8) }
-	__la_schur(tp, k * 8, k, 0, 0, 0, who)?
+	return out
+}
+
+// The eigenvalues of the first r rows of the Schur form t of k rows, two by two.
+fn __la_pairs(t []float, k int, r int) []__LaShift {
+	out := make([]__LaShift, 0)
 	real := make([]float, 0)
 	i := 0
-	while i < k {
-		if i + 1 < k && t[(i + 1) * k + i] != 0.0 {
-			im := sqrt(abs(t[i * k + i + 1])) * sqrt(abs(t[(i + 1) * k + i]))
-			append(out, __LaShift{r1: t[i * k + i], i1: im, r2: t[i * k + i], i2: -im})
+	while i < r {
+		x := t[i * k + i]
+		if i + 1 < r && t[(i + 1) * k + i] != 0.0 {
+			im := __la_pair_im(__la_p(t) + (i * k + i) * 8, k * 8)
+			append(out, __LaShift{r1: x, i1: im, r2: x, i2: -im})
 			i += 2
 		} else {
-			append(real, t[i * k + i])
+			append(real, x)
 			i += 1
 		}
 	}
-	// Real shifts go two by two with a neighbor.
+	// Real shifts go with a neighbor.
 	sort(real, (x, y) => x < y)
 	for j in 0..len(real) / 2 { append(out, __LaShift{r1: real[2 * j], i1: 0.0, r2: real[2 * j + 1], i2: 0.0}) }
 	return out
