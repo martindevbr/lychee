@@ -345,8 +345,10 @@ def session(lang, task, rep, model, keep):
             end = m
     if not end:
         return {**row, "error": (p.stderr or p.stdout).decode("utf-8", "replace")[-300:]}
-    u = end["usage"]
-    row.update(turns=end["num_turns"], calls=calls, failed_calls=failed, seconds=round(time.time() - t0), out=u["output_tokens"], think=(u.get("output_tokens_details") or {}).get("thinking_tokens"), new=u["input_tokens"] + u.get("cache_creation_input_tokens", 0), cached=u.get("cache_read_input_tokens", 0), usd=round(end["total_cost_usd"], 5), result=end.get("subtype"))
+    # The totals of every model: `usage` counts only the last turn when a command that went on in
+    # the background woke the session again.
+    u = lambda k: sum(m.get(k) or 0 for m in end["modelUsage"].values())
+    row.update(turns=end["num_turns"], calls=calls, failed_calls=failed, seconds=round(time.time() - t0), out=u("outputTokens"), think=u("thinkingTokens"), new=u("inputTokens") + u("cacheCreationInputTokens"), cached=u("cacheReadInputTokens"), usd=round(end["total_cost_usd"], 5), result=end.get("subtype"))
     main = os.path.join(work, "main." + ext)
     row["bad"] = ["no program"]
     if os.path.exists(main):

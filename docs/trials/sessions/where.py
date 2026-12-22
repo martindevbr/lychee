@@ -31,9 +31,9 @@ def one(path):
     for line in open(path, encoding="utf-8"):
         m = json.loads(line)
         if m.get("type") == "result":
-            u = m["usage"]
-            c["written"] = u["output_tokens"]
-            c["reasoning"] = (u.get("output_tokens_details") or {}).get("thinking_tokens", 0)
+            u = m["modelUsage"].values()
+            c["written"] = sum(x["outputTokens"] for x in u)
+            c["reasoning"] = sum(x.get("thinkingTokens") or 0 for x in u)
         content = m["message"].get("content") if isinstance(m.get("message"), dict) else None
         for x in content if isinstance(content, list) else []:
             if x["type"] == "text" and m["type"] == "assistant":
