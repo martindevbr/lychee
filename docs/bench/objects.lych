@@ -1,0 +1,83 @@
+// Reading objects: a linked list walked with a loop, a search tree and an expression tree
+// walked with recursion, and a list of objects whose fields go to functions. Almost no
+// memory is allocated after the start, so this times loads and reference counts.
+
+struct Cell {
+	value int
+	next ?Cell
+}
+
+struct Entry {
+	key int
+	name str
+	left ?Entry
+	right ?Entry
+}
+
+enum Expr {
+	Num(int)
+	Add(Expr, Expr)
+	Mul(Expr, Expr)
+}
+
+fn cells(n int) Cell {
+	c := Cell{value: 0, next: none}
+	for i in 1..n { c = Cell{value: i, next: c} }
+	return c
+}
+
+fn total(first Cell) int {
+	t := 0
+	var cur ?Cell = first
+	while cur != none {
+		if c := cur {
+			t += c.value
+			cur = c.next
+		}
+	}
+	return t
+}
+
+fn index(lo int, hi int) ?Entry {
+	if lo >= hi { return none }
+	mid := (lo + hi) / 2
+	return Entry{key: mid, name: "k${mid}", left: index(lo, mid), right: index(mid + 1, hi)}
+}
+
+fn find_name(e Entry, key int) int {
+	if key == e.key { return name_size(e.name) }
+	if key < e.key {
+		if l := e.left { return find_name(l, key) }
+	} else {
+		if r := e.right { return find_name(r, key) }
+	}
+	return 0
+}
+
+fn name_size(name str) int { return len(name) }
+
+fn formula(d int) Expr {
+	if d == 0 { return Num(3) }
+	if d % 2 == 0 { return Mul(formula(d - 1), Num(1)) }
+	return Add(formula(d - 1), formula(d - 1))
+}
+
+fn eval(e Expr) int {
+	match e {
+		Num(n) { return n }
+		Add(a, b) { return eval(a) + eval(b) }
+		Mul(a, b) { return eval(a) * eval(b) }
+	}
+}
+
+fn main() {
+	list := cells(2000)
+	sum := 0
+	for i in 0..5000 { sum += total(list) }
+	if tree := index(0, 4096) {
+		for i in 0..1000000 { sum += find_name(tree, i * 7919 % 4096) }
+	}
+	e := formula(20)
+	for i in 0..1000 { sum += eval(e) }
+	println(sum)
+}

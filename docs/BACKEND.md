@@ -320,6 +320,19 @@ Compile time, measured inside the compiler with `LYCHEE_TIME=1`, best of 25 runs
 
 The back end is about seven times slower than the generator it replaced, and a whole compilation about 2.4 times slower when only the work inside the compiler is counted. Of the 2.1 ms for `site.lych`, lowering takes 0.5 ms, the passes 0.85 ms, allocation 0.25 ms and the two emissions 0.5 ms. Seen from the command line, where starting the process and writing the file cost several milliseconds, `lychee check` plus `lychee build` took the same time before and after within the noise.
 
+**References that need no count.** The compiler written in Lychee is the largest program to count in: 4,475 count-up and 8,443 count-down instructions before, 1,203 and 4,030 after, and 1,155,584 bytes instead of 1,365,504. Without the moves the ups are 1,700, without the borrowed locals 2,066, without the question per block and per call 2,450, so each part does something the others do not.
+
+Time, as the median over 101 pairs of runs of the ratio new / old, in alternating order on a machine busy with other work (with the quartiles, which show the noise):
+
+| Program | New / old | Quartiles |
+|---|---|---|
+| `docs/bench/objects.lych` (reads lists and trees of objects) | 0.75 | 0.72 to 0.80 |
+| `docs/bench/trees.lych` | 0.92 | 0.82 to 1.02 |
+| `docs/bench/pipeline.lych` | 0.99 | 0.95 to 1.03 |
+| `docs/bench/words.lych` | 1.01 | 0.95 to 1.08 |
+
+`pipeline` has one count left in its loops, the one `filter` needs because the element is then in two lists, and it still takes 1.4 times as long as Rust. Its time is not in the counts: each of the two million orders is a block of its own, where Rust stores them side by side.
+
 ## Things to know
 
 - **Static objects and counts.** A literal is not retained when it is bound to a local, but the local releases it when it goes out of scope, as in the old generator. The count of a static object starts at 2^30, so a loop that binds a literal a thousand million times used to bring it to zero and free static memory. `__free` now recognizes a static object by its missing block size and starts its count again.
