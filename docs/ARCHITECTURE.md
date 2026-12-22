@@ -11,7 +11,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | Directory | What is in it |
 |---|---|
 | `compiler/` | the compiler written in Lychee; it builds itself and will replace the one in `src/` |
-| `src/` | the compiler in Rust, the one released, with the language server, the package commands and the playground. It will be deleted: it is not being reorganized |
+| `src/` | the compiler in Rust, the one released until now. It will be deleted: it is not being reorganized |
 | `std/` | the standard library, in Lychee. Both compilers carry it inside |
 | `tests/` | one test file per subject, run with `lychee test`; `tests/tools/` compares the two compilers and fuzzes them; `tests/lsp`, `tests/mcp`, `tests/install` test those commands |
 | `docs/` | one document per subject; `docs/bench`, `docs/tokens`, `docs/problems` and `docs/trials` hold the programs that the measurements ran |
