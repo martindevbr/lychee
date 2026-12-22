@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
             target/release/lychee.exe test "$f"
           done
       - name: Check examples
@@ -83,7 +83,7 @@ jobs:
       - name: Language test suites
         run: |
           set -e
-          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
             target/release/lychee test "$f"
           done
       - name: A program with threads leaves other processes alone
@@ -133,7 +133,6 @@ jobs:
         # uses the Chrome of the runner.
         run: |
           set -e
-          target/release/lychee test compiler/wasm_tests.lych
           python3 tests/tools/wasm.py
           python3 tests/tools/wasm.py --graphs 1000 --seed 12
           python3 tests/tools/fuzz_loops.py --seed 12 --cases 100 --wasm

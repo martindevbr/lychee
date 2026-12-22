@@ -88,7 +88,7 @@ Files that are long on purpose:
 | check | 5480 | Name resolution and type checking, a port of src/check.rs |
 | check_cases | 700 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_record | 250 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
-| check_tests | 180 | Tests of the type checker written in Lychee |
+| check_tests | 270 | Tests of the type checker written in Lychee |
 | crypto_code | 340 | Written by src/stubs/gen.py; do not edit |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of src/elf.rs |
 | fixes | 260 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -112,10 +112,12 @@ Files that are long on purpose:
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | opt | 2270 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
+| opt_tests | 220 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | parser | 1590 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
 | paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker: a port of src/pe.rs |
 | pkg | 600 | Packages: libraries kept in git repositories |
+| pkg_tests | 150 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 540 | Syntax tree back to canonical Lychee source |
 | regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |

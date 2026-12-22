@@ -21,6 +21,8 @@ const LD_CHECK = 2
 const LD_LINUX = 4
 // the program is for WebAssembly
 const LD_WASM = 8
+// added to a mode: every function of the library is checked, as with LYCHEE_CHECK=all
+const LD_ALL = 16
 
 struct PxLoader {
 	prog PxProgram
@@ -105,7 +107,7 @@ fn ld_diag(l PxLoader, file str, pos int, code str, msg str, fix str) {
 // The text of a standard file is read without the bodies of its functions.
 fn ld_parse(l PxLoader, name str, src str, trusted bool) PxParsed {
 	if ide := l.ide { return ld_parse_again(ide, name, src, trusted) }
-	if trusted && name != "<entry>" && (env("LYCHEE_CHECK") or "") != "all" { return px_parse_outline(src, name) }
+	if trusted && name != "<entry>" && !l.prog.check_all { return px_parse_outline(src, name) }
 	return px_parse(src, name)
 }
 
@@ -631,6 +633,7 @@ fn ld_start(std_dir str, mode int) PxLoader {
 
 fn ld_start_with(std_dir str, mode int, ide ?LdIde) PxLoader {
 	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome)}
+	prog.check_all = mode & LD_ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
 	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: tg_of(mode), diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{}, ide: ide}
 	base := ld_base(l.target)
 	l.main_file = len(base)

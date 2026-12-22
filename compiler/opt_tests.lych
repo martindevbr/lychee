@@ -1,0 +1,223 @@
+// Tests of the passes over the intermediate form and of the register allocator, one at a time
+// on instructions written by hand. Run from the repository root:
+//   lychee test compiler/opt_tests.lych
+// ir_tests.lych compares whole functions with recorded ones, which shows that something
+// changed; these say what each pass must and must not do.
+
+import "opt.lych"
+import "regalloc.lych"
+
+fn _func(params []int, nv int, blocks [][]IrInst) IrFunc {
+	return IrFunc{name: "t", params: params, nv: nv, blocks: map(blocks, insts => IrBlock{insts: insts})}
+}
+
+fn _mov(d int, a int) IrInst {
+	return IrInst{op: IR_MOV, d: d, a: a}
+}
+
+fn _bin(op int, d int, a int, b int) IrInst {
+	return IrInst{op: IR_BIN, sub: op, d: d, a: a, b: b}
+}
+
+// d = the word, or the byte with IS_B1, at the address in register `base` + disp.
+fn _load(d int, base int, disp int, size int) IrInst {
+	return IrInst{op: IR_LOAD, sub: size, d: d, a: ir_reg(base), x: 1, y: disp}
+}
+
+fn _jmp(to int) IrInst {
+	return IrInst{op: IR_JMP, d: -1, x: to}
+}
+
+fn _br(cc int, a int, b int, yes int, no int) IrInst {
+	return IrInst{op: IR_BR, sub: cc, d: -1, a: a, b: b, x: yes, y: no}
+}
+
+fn _ret(a int) IrInst {
+	return IrInst{op: IR_RET, d: -1, a: a, x: 1}
+}
+
+fn _end() IrInst {
+	return IrInst{op: IR_RET, d: -1}
+}
+
+// d (or -1) = function 0 of the arguments.
+fn _call(d int, args []int) IrInst {
+	return IrInst{op: IR_CALL, d: d, x: 0, y: -1, args: args}
+}
+
+fn _retain(v int) IrInst {
+	return IrInst{op: IR_RETAIN, d: -1, a: ir_reg(v)}
+}
+
+fn _release(v int) IrInst {
+	return IrInst{op: IR_RELEASE, sub: 1, d: -1, a: ir_reg(v)}
+}
+
+// The operations of the IR_BIN of a block, in order.
+fn _ops(f IrFunc, b int) []int {
+	return map(filter(f.blocks[b].insts, i => i.op == IR_BIN), i => i.sub)
+}
+
+test "overflow checks go where the values fit" {
+	n := ir_reg(0)
+	// i = 0; while i < n { i = i + 1; x = b * 3; y = n + 1 }, with b a byte and n a parameter.
+	f := _func([0], 5, [
+		[_mov(1, 0), _jmp(2)],
+		[_bin(IB_ADDO, 1, ir_reg(1), 1), _load(2, 0, 0, IS_B1), _bin(IB_MULO, 3, ir_reg(2), 3), _bin(IB_ADDO, 4, n, 1), _jmp(2)],
+		[_br(CC_LT, ir_reg(1), n, 1, 3)],
+		[_end()],
+	])
+	assert op_ranges(f)
+	assert _ops(f, 1) == [IB_ADD, IB_MUL, IB_ADDO]
+	// A second write of i inside the loop, after the test, keeps the check.
+	g := _func([0], 2, [
+		[_mov(1, 0), _jmp(2)],
+		[_mov(1, n), _bin(IB_ADDO, 1, ir_reg(1), 1), _jmp(2)],
+		[_br(CC_LT, ir_reg(1), n, 1, 3)],
+		[_end()],
+	])
+	assert !op_ranges(g)
+	assert ir_is_reg(op_eval(IB_ADDO, 0, OP_MAX, 1))
+	assert op_eval(IB_MULO, 0, 1 << 31, 1 << 31) == 1 << 62
+}
+
+test "a value that is never negative divides by a shift" {
+	n := ir_reg(0)
+	b := ir_reg(1)
+	// b is a byte, n a parameter: b / 8, b % 8 and n % 8; then n % 8 under `if n >= 0`.
+	f := _func([0], 6, [
+		[_load(1, 0, 0, IS_B1), _bin(IB_DIV, 2, b, 8), _bin(IB_REM, 3, b, 8), _bin(IB_REM, 4, n, 8), _br(CC_GE, n, 0, 1, 2)],
+		[_bin(IB_REM, 5, n, 8), _bin(IB_DIV, 5, n, 6), _jmp(2)],
+		[_end()],
+	])
+	assert op_ranges(f)
+	assert _ops(f, 0) == [IB_SHR, IB_AND, IB_REM]
+	assert map(f.blocks[0].insts[1..4], i => i.b) == [3, 7, 8]
+	assert _ops(f, 1) == [IB_AND, IB_DIV]
+	assert map(f.blocks[1].insts[0..2], i => i.b) == [7, 6]
+}
+
+// Runs instructions that only compute, with n in register 0, and gives register 1.
+fn _compute(f IrFunc, n int) int {
+	r := make([]int, f.nv)
+	r[0] = n
+	for i in f.blocks[0].insts {
+		if i.op != IR_BIN { continue }
+		a := i.a
+		b := i.b
+		if ir_is_reg(a) { a = r[ir_num(a)] }
+		if ir_is_reg(b) { b = r[ir_num(b)] }
+		r[i.d] = op_eval(i.sub, i.x, a, b)
+		assert !ir_is_reg(r[i.d])
+	}
+	return r[1]
+}
+
+test "strength reduction keeps results" {
+	for c in [2, 4, 7, 8, 10, 1000, 4096] {
+		for op in [IB_DIV, IB_REM] {
+			f := _func([0], 2, [[_bin(op, 1, ir_reg(0), c), _ret(ir_reg(1))]])
+			assert op_strength(f, true)
+			assert !contains(_ops(f, 0), op)
+			for n in [0, 1, -1, 7, -7, 8, -8, 999, -999, 123456789, -123456789, OP_MAX, OP_MIN] {
+				want := n / c
+				if op == IB_REM { want = n % c }
+				assert _compute(f, n) == want
+			}
+		}
+	}
+}
+
+test "constants fold and branches resolve" {
+	// v0 = 6; v1 = v0 * 7; if v1 == 42 then b1 else b2
+	f := _func([], 2, [
+		[_mov(0, 6), _bin(IB_MUL, 1, ir_reg(0), 7), _br(CC_EQ, ir_reg(1), 42, 1, 2)],
+		[_ret(ir_reg(1))],
+		[_ret(0)],
+	])
+	op_optimize(f, op_all(true), [], [])
+	assert len(f.blocks) == 1
+	assert f.blocks[0].insts == [_ret(42)]
+}
+
+test "copies of a rewritten register stop at the write" {
+	// v1 = v0; v0 = 5; ret v1  must keep reading the old value.
+	f := _func([0], 2, [[_mov(1, ir_reg(0)), _mov(0, 5), _ret(ir_reg(1))]])
+	op_propagate(f, true, true)
+	assert f.blocks[0].insts[2] == _ret(ir_reg(1))
+}
+
+test "a reference taken and dropped with nothing between" {
+	// A load between the two is harmless.
+	f := _func([0], 2, [[_retain(0), _load(1, 0, 8, IS_Q8), _release(0), _ret(ir_reg(1))]])
+	assert op_rc(f)
+	assert len(f.blocks[0].insts) == 2
+	// A call between the two keeps both; so do a store, and the release of something else.
+	store := IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: ir_reg(0), x: 1, y: 8, c: 0}
+	for between in [_call(-1, []), store, _release(1)] {
+		g := _func([0, 1], 2, [[_retain(0), between, _release(0), _end()]])
+		assert !op_rc(g)
+		assert len(g.blocks[0].insts) == 4
+	}
+	// Counts on a static object go away.
+	h := _func([], 1, [[IrInst{op: IR_STATIC, d: 0, x: 0}, _retain(0), _call(-1, []), _release(0), _end()]])
+	assert op_rc(h)
+	assert len(h.blocks[0].insts) == 3
+}
+
+test "small functions are inlined" {
+	// callee(a, b): if a < b ret a else ret b
+	callee := _func([0, 1], 2, [[_br(CC_LT, ir_reg(0), ir_reg(1), 1, 2)], [_ret(ir_reg(0))], [_ret(ir_reg(1))]])
+	caller := _func([0], 2, [[_call(1, [ir_reg(0), 3]), _ret(ir_reg(1))]])
+	var funcs []?IrFunc = [callee, caller]
+	op_run(funcs, op_all(true))
+	f := funcs[1] or _func([], 0, [])
+	assert len(f.blocks) > 0
+	assert !any(f.blocks, b => any(b.insts, i => i.op == IR_CALL))
+	assert any(f.blocks, b => op_last(b).op == IR_BR && op_last(b).sub == CC_LT && op_last(b).a == ir_reg(0) && op_last(b).b == 3)
+}
+
+test "address arithmetic moves into the operand" {
+	// v2 = v0 + 16; v3 = v1 << 3; v4 = v2 + v3; v5 = load [v4]
+	f := _func([0, 1], 6, [[
+		_bin(IB_ADD, 2, ir_reg(0), 16),
+		_bin(IB_SHL, 3, ir_reg(1), 3),
+		_bin(IB_ADD, 4, ir_reg(2), ir_reg(3)),
+		_load(5, 4, 0, IS_Q8),
+		_ret(ir_reg(5)),
+	]])
+	op_addr(f)
+	op_dce(f)
+	assert f.blocks[0].insts[0] == IrInst{op: IR_LOAD, sub: IS_Q8, d: 5, a: ir_reg(0), b: ir_reg(1), x: 8, y: 16}
+}
+
+test "dead results are removed" {
+	f := _func([0], 3, [[_bin(IB_ADD, 1, ir_reg(0), 1), _bin(IB_ADD, 2, ir_reg(1), 1), _ret(ir_reg(0))]])
+	assert op_dce(f)
+	assert len(f.blocks[0].insts) == 1
+}
+
+// ---- homes of registers ----
+
+test "a value across a call gets a register that the call keeps" {
+	// v1 = call f(v0); v2 = add v0, v1; ret v2
+	f := _func([0], 3, [[_call(1, [ir_reg(0)]), _bin(IB_ADD, 2, ir_reg(0), ir_reg(1)), _ret(ir_reg(2))]])
+	a := ra_allocate(f)
+	assert a.loc[0] >= 0 && a.loc[0] < RA_XMM
+	assert (RA_CALLEE_SAVED >> a.loc[0]) & 1 != 0
+	assert a.loc[1] == RA_RAX && a.loc[2] == RA_RAX
+}
+
+test "values that live at the same time never share a home" {
+	// Thirty values defined in a row and all used at the end, inside a loop.
+	insts := make([]IrInst, 0)
+	for k in 0..30 { append(insts, _mov(k, k)) }
+	for k in 0..30 { append(insts, IrInst{op: IR_STOREG, d: -1, a: ir_reg(k), x: 0}) }
+	append(insts, _br(CC_EQ, ir_reg(0), 0, 0, 1))
+	a := ra_allocate(_func([], 30, [insts, [_end()]]))
+	for x in 0..30 {
+		assert a.loc[x] != RA_NOWHERE
+		for y in 0..x { assert a.loc[x] != a.loc[y] }
+	}
+	assert a.nslots > 0
+}

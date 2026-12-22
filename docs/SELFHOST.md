@@ -6,6 +6,8 @@ The directory `compiler/` holds a Lychee compiler written in Lychee, from the so
 lychee test compiler/tests.lych                 front end tests (from the repository root)
 lychee test compiler/check_tests.lych           checker tests
 lychee test compiler/ir_tests.lych              back end tests
+lychee test compiler/opt_tests.lych             one pass at a time, and the register allocator
+lychee test compiler/pkg_tests.lych             packages, from git repositories made on the spot
 lychee test compiler/lsp_tests.lych             language server tests
 lychee run compiler/fmt.lych file.lych           print the formatted file, or the errors and exit code 1
 lychee build compiler/lyc.lych -o lyc.exe        build the compiler; then, as with lychee:
@@ -499,18 +501,7 @@ The compiler and its commands are complete. `src/` has only the interpreter beyo
 
 `docs/charts`, `docs/tokens`, `install.sh` and `install.ps1` need none of it. The programs in Rust under `docs/bench` are the other side of measurements and stay.
 
-Tests of `cargo test` with no counterpart that runs without Rust:
-
-| Test | What it guards | Where to |
-|---|---|---|
-| `every_std_function_checks` | errors in library functions that nobody calls, on both systems | `LYCHEE_CHECK=all lyc check` of a file that imports every module, in CI |
-| `unread_bodies_are_the_same` | that skipping the bodies of the library changes nothing | `check_tests.lych` |
-| `std_globals_have_one_owner` | two files of the library with a `global` of one name | `check_tests.lych` |
-| `packages_from_local_repositories`, `manifest_and_lock_round_trip`, `which_imports_are_packages` | packages | a file of tests for `pkg.lych`; `compare_cli.py` has the cases of the first, against the Rust compiler |
-| `sums_and_versions` | reading SHA256SUMS, comparing versions | a test for `upgrade.lych` |
-| nine tests of `opt.rs` (`overflow_checks_go_where_the_values_fit`, `a_value_that_is_never_negative_divides_by_a_shift`, `strength_reduction_keeps_results`, `constants_fold_and_branches_resolve`, `copies_of_a_rewritten_register_stop_at_the_write`, `retain_release_pairs`, `small_functions_are_inlined`, `address_arithmetic_moves_into_the_operand`, `dead_results_are_removed`) and the two of `regalloc.rs` | one pass each, on instructions written by hand; `tests/ir/*.opt` only shows that the output did not change | `ir_tests.lych` |
-
-The others have one: constants and divisions in `ir_tests.lych`, positions, addresses and calls around a cursor in `lsp_tests.lych`, JSON in `tests/json.lych`, SHA-256 in `tests/hash.lych` and `tests/crypto.lych`, the edits of `--json` in `tests/mcp`, the templates in the CI step that builds them.
+Every test of `cargo test` has a counterpart in Lychee: `every_std_function_checks`, `unread_bodies_are_the_same` and `std_globals_have_one_owner` in `check_tests.lych`, packages and the versions of `upgrade` in `pkg_tests.lych`, the passes and the register allocator in `opt_tests.lych`, constants and divisions in `ir_tests.lych`, positions, addresses and calls around a cursor in `lsp_tests.lych`, JSON in `tests/json.lych`, SHA-256 in `tests/hash.lych`, the edits of `--json` in `tests/mcp`, the templates in the CI step that builds them.
 
 ### The order
 
