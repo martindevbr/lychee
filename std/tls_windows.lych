@@ -34,12 +34,6 @@ struct TlsState {
 	out []byte
 }
 
-// The credentials handle, shared by every connection of the program, so that SChannel can
-// resume earlier sessions. 0 until the first handshake.
-global __tls_cred ?[]byte
-// The same for hosts whose certificate is checked here.
-global __tls_cred_own ?[]byte
-
 fn __tls_none() TlsState {
 	return TlsState{}
 }
@@ -49,10 +43,13 @@ fn __sec(r int) int {
 	return r & 0xFFFFFFFF
 }
 
+// The credentials handle, one for the program, so that SChannel can resume earlier sessions:
+// a block of shared memory with its 16 bytes, at +2336 of the process block. The one at +2344
+// is for hosts whose certificate is checked here.
 fn __tls_credentials(own bool) ![]byte {
-	have := __tls_cred
-	if own { have = __tls_cred_own }
-	if c := have { return c }
+	slot := __proc_block() + 2336
+	if own { slot += 8 }
+	if __ld(slot) != 0 { return __tls_cred_at(__ld(slot)) }
 	cred := make([]byte, 16)
 	expiry := make([]int, 1)
 	// SCH_CREDENTIALS, version 5: the system default protocols, TLS 1.3 included where the
@@ -72,13 +69,17 @@ fn __tls_credentials(own bool) ![]byte {
 		r = __acquire_cred(0, "Microsoft Unified Security Protocol Provider", 2, 0, old, 0, 0, cred, expiry)
 	}
 	if r != 0 { fail "TLS: SChannel credentials unavailable (0x${__tls_hex(__sec(r))})" }
-	if own { __tls_cred_own = cred } else { __tls_cred = cred }
-	return cred
+	b := __salloc(16)
+	__copy(b, __buf(__addr(cred)), 16)
+	// When two threads come here at once, the first one's stays.
+	if __cas(slot, 0, b) != 0 { __sfree(b) }
+	return __tls_cred_at(__ld(slot))
 }
 
-fn __cleanup_tls() {
-	__tls_cred = none
-	__tls_cred_own = none
+fn __tls_cred_at(p int) []byte {
+	cred := make([]byte, 16)
+	__copy(__buf(__addr(cred)), p, 16)
+	return cred
 }
 
 fn __tls_hex(n int) str {
