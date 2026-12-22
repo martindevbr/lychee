@@ -1,6 +1,6 @@
 # TODO
 
-What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.15.0 and what is unreleased). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.16.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Which libraries come next and why: [docs/LIBRARIES.md](docs/LIBRARIES.md). Who does what, in which order: [docs/todo/PLAN.md](docs/todo/PLAN.md).
 
@@ -8,13 +8,11 @@ Sizes are rough: **S** is a few days of work, **M** one to two weeks, **L** a mo
 
 ## Only the owner can do these
 
-- **Say yes to a release.** The unreleased part of the [changelog](CHANGELOG.md) repairs wrong results of WebAssembly programs in 0.15.0.
 - **A real domain name** for the first run against Let's Encrypt (4.1). Its staging side is free.
 - **Paid trials with models** (1.1), and one run of `std/ai` against paid services (14.3).
 - **An outside audit** of the cryptography and TLS (19.5), or leave to download public test suites for it.
 - **A code-signing certificate** for Windows (16.2).
 - **Hardware:** a sensor and a display for the ESP32-S3, a board as radio (20.1, 20.4), an ESP32-C3 (10.2); a Mac if macOS is wanted (10.4).
-- **The colors of the website:** four palettes wait on the branch `agente-site`.
 - Closed code of a chip maker stays out unless the owner says otherwise (20.5).
 
 ## How to read the list
