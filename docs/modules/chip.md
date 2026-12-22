@@ -1,6 +1,6 @@
 # std/chip
 
-Only for programs built with `lyc build --target esp32c3`, a microcontroller; see [EMBEDDED.md](../EMBEDDED.md#programs-for-the-esp32-c3).
+Only for programs built with `lychee build --target esp32c3`, a microcontroller; see [EMBEDDED.md](../EMBEDDED.md#programs-for-the-esp32-c3).
 
 ```
 pin_out(pin int)                  makes pin 0 to 21 an output

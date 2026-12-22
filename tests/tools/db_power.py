@@ -140,7 +140,7 @@ fn __os_sync_dir(path str) {
 
 def build(tmp):
     """The writer with the traced std, and the checker with the real one."""
-    # The compiler in Lychee reads std/ from the directory in LYCHEE_STD; the one in Rust cannot.
+    # The compiler reads std/ from the directory in LYCHEE_STD.
     lyc = os.path.join(tmp, "lyc" + EXE)
     subprocess.run([LYCHEE, "build", "compiler/lyc.lych", "-o", lyc], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     shutil.copytree(os.path.join(ROOT, "std"), os.path.join(tmp, "std"))

@@ -1,7 +1,7 @@
 // Tests of the type checker written in Lychee. Run from the repository root:
 //   lychee test compiler/check_tests.lych
 // The expected texts of the erroneous programs (check_cases.lych) are the output of
-// `lychee check t.lych` from the Rust compiler, recorded once.
+// `lychee check t.lych`, recorded.
 
 import "std/fs"
 import "load.lych"
@@ -156,7 +156,7 @@ test "every global of the library has one owner" {
 	}
 }
 
-test "standard modules checked as user files give the Rust diagnostics" {
+test "standard modules checked as user files give the recorded diagnostics" {
 	// As a user file a standard module may not use `__` names or globals.
 	want := ckt_std_expected()
 	assert len(want) >= 15
@@ -167,7 +167,7 @@ test "standard modules checked as user files give the Rust diagnostics" {
 	}
 }
 
-test "erroneous programs give the diagnostics of the Rust checker" {
+test "erroneous programs give the recorded diagnostics" {
 	srcs := ckt_cases()
 	want := ckt_expected()
 	assert len(srcs) == len(want)
@@ -213,7 +213,7 @@ fn ckt_pkg_expected() []str {
 	]
 }
 
-test "packages load from the cache as the Rust loader loads them" {
+test "packages load from the cache" {
 	srcs := ckt_pkg_cases()
 	want := ckt_pkg_expected()
 	assert len(srcs) == len(want)

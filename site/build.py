@@ -52,7 +52,8 @@ DOCS = [
         ("files", "docs/FILES.md", "Files", "Every file of the compiler and the library, and what it is for."),
         ("backend", "docs/BACKEND.md", "Code generator", "Intermediate form, passes, register allocation, x86-64."),
         ("security", "docs/SECURITY-REVIEW.md", "Security review", "What was checked in the parts that meet hostile input, what was found, and what was not checked."),
-        ("selfhost", "docs/SELFHOST.md", "Compiler in Lychee", "The compiler written in Lychee, which builds itself."),
+        ("selfhost", "docs/SELFHOST.md", "Compiler in Lychee", "How the compiler builds itself, is compared, and is released."),
+        ("port", "docs/PORT.md", "The port from Rust", "How the compiler came to be written in Lychee, and what that showed."),
         ("embedded", "docs/EMBEDDED.md", "Microcontrollers", "The plan for ESP32-class boards."),
     ]),
     ("Research", [
@@ -475,16 +476,16 @@ class Builder:
 </div></section>
 <section class="section"><div class="wrap">
 <h2>How the compiler works</h2>
-<p class="lede">About 20,500 lines of Rust with no dependencies. A second compiler, written in Lychee, has the same stages, builds itself and writes the same executables byte by byte.</p>
+<p class="lede">Written in Lychee, with no dependencies: it builds itself.</p>
 <dl class="pipeline">
-<dt>lexer.rs</dt><dd>Text to tokens; a newline ends a statement.</dd>
-<dt>parser.rs</dt><dd>Tokens to a syntax tree. Recognizes syntax from other languages and suggests the Lychee form.</dd>
-<dt>check.rs</dt><dd>Names and types. Lowers interpolation, string operators and builtins to calls.</dd>
-<dt>lower.rs</dt><dd>Typed tree to an intermediate form with explicit reference counting.</dd>
-<dt>opt.rs</dt><dd>Constants and copies, dead code, inlining, strength reduction, redundant counts removed.</dd>
-<dt>regalloc.rs</dt><dd>Linear scan register allocation.</dd>
-<dt>x64.rs</dt><dd>x86-64 machine code, written into a PE or ELF file directly.</dd>
-<dt>wasm.lych</dt><dd>Or, in the compiler written in Lychee, WebAssembly for browsers. The playground runs that compiler, compiled by itself.</dd>
+<dt>lexer.lych</dt><dd>Text to tokens; a newline ends a statement.</dd>
+<dt>parser.lych</dt><dd>Tokens to a syntax tree. Recognizes syntax from other languages and suggests the Lychee form.</dd>
+<dt>check.lych</dt><dd>Names and types. Lowers interpolation, string operators and builtins to calls.</dd>
+<dt>lower.lych</dt><dd>Typed tree to an intermediate form with explicit reference counting.</dd>
+<dt>opt.lych</dt><dd>Constants and copies, dead code, inlining, strength reduction, redundant counts removed.</dd>
+<dt>regalloc.lych</dt><dd>Linear scan register allocation.</dd>
+<dt>x64.lych</dt><dd>x86-64 machine code, written into a PE or ELF file directly.</dd>
+<dt>wasm.lych</dt><dd>Or WebAssembly for browsers. The playground runs this compiler, compiled by itself.</dd>
 </dl>
 </div></section>
 <section class="section"><div class="wrap">
@@ -517,7 +518,7 @@ for (const b of document.querySelectorAll('.install [role="tab"]')) b.onclick = 
 
     def build_compiler(self):
         """The compiler of the playground: lychee builds lyc, which builds it for WebAssembly."""
-        # As `lyc build --target wasm` writes it for a program with threads.
+        # As `lychee build --target wasm` writes it for a program with threads.
         loader = b"".join((REPO / "std" / f).read_bytes() for f in ("os_wasm_threads.js", "os_wasm.js"))
         (self.out / "static" / "loader.js").write_bytes(loader)
         self.compiler_size = 0

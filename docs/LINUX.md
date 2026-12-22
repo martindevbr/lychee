@@ -16,7 +16,7 @@ The six suites in `tests/` and the programs in `examples/` give the same results
 
 ## Building and running
 
-The compiler itself builds on Linux with `cargo build --release` and has no dependencies there either.
+The compiler is a program like any other and has no dependencies on Linux either; [INSTALL.md](INSTALL.md#building-from-source) says how to build it.
 
 ```
 lychee build prog.lych                    for the system the compiler runs on
@@ -43,7 +43,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 
 ## How it is made
 
-- `src/elf.rs` writes the file: one read and execute segment with the headers and the code, one read and write segment with literals and globals. The file is position independent (`ET_DYN` without an interpreter), so the kernel loads it at a random address. The code reaches the data relative to `rip`; the few words of the data that hold an address, for string literals and function values, are corrected by 39 bytes of code that run before the program, from a list of 4 bytes per word. The stack is marked as not executable.
+- `compiler/elf.lych` writes the file: one read and execute segment with the headers and the code, one read and write segment with literals and globals. The file is position independent (`ET_DYN` without an interpreter), so the kernel loads it at a random address. The code reaches the data relative to `rip`; the few words of the data that hold an address, for string literals and function values, are corrected by 39 bytes of code that run before the program, from a list of 4 bytes per word. The stack is marked as not executable.
 - Functions still call each other with the convention used on Windows (arguments in `rcx`, `rdx`, `r8`, `r9`, then the stack). Only Lychee code calls Lychee code, so nothing outside has to agree.
 - The code generator has one more primitive for the library: `__syscall(number, a, b, c, d, e, f)`. It always takes the number and six arguments and returns what the kernel returned, which is a negative error number on failure.
 - The entry code stores the initial stack pointer in the library global `__sp0`. The arguments and the environment are read from there.

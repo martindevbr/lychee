@@ -1,5 +1,4 @@
-"""Writes compiler/crypto_code.lych, and src/stubs/crypto.rs while there is a compiler in Rust:
-the machine code of the primitives of std/crypto and std/linalg.
+"""Writes compiler/crypto_code.lych: the machine code of the primitives of std/crypto and std/linalg.
 
     python tools/gen_stubs.py             write them
     python tools/gen_stubs.py --check     only say whether the code written there is this one
@@ -1082,18 +1081,11 @@ def main():
     if a.check or not changed:
         return 1 if changed else 0
     note = "Written by tools/gen_stubs.py; do not edit. Machine code of the crypto and linear algebra primitives, in hex."
-    r = [f"//! {note}\n"]
     # A Lychee const is one literal, which may span lines; `xm_hex` skips the line breaks.
     ly = [f"// {note}"]
     for n, h in out.items():
-        r.append(f"/// {DOC[n]}")
-        r.append(f"pub const {n.upper()}: &str = concat!(")
-        r += [f'    "{h[i:i + 128]}",' for i in range(0, len(h), 128)]
-        r.append(");\n")
         ly += ["", f"// {DOC[n]}", f'const XC_{n.upper()} = "' + "\n".join(h[i:i + 128] for i in range(0, len(h), 128)) + '"']
     (ROOT / "compiler/crypto_code.lych").write_text("\n".join(ly) + "\n", encoding="utf-8", newline="\n")
-    if (ROOT / "src/stubs").is_dir():
-        (ROOT / "src/stubs/crypto.rs").write_text("\n".join(r), encoding="utf-8", newline="\n")
     return 0
 
 

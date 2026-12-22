@@ -14,7 +14,7 @@ Current position (pinned to one core): Lychee is faster than Rust on allocation-
 - **Induction variable simplification.**
 - **Unrolling:** do several iterations per jump.
 
-The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loops must first be recognized in the control flow graph, using dominators and back edges.
+The IR in `compiler/ir.lych` and the passes in `compiler/opt.lych` are where they belong. Loops must first be recognized in the control flow graph, using dominators and back edges.
 
 **Why:** this is most of the remaining gap on `numbers`.
 
@@ -28,7 +28,7 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 **Underneath:** in `for i in 0..len(xs)` the index is always valid, as long as the list's length does not change inside the loop. A range analysis can track the known minimum and maximum of each integer and drop the check when it is proven safe. A check can also be hoisted out of a loop by checking the largest index once.
 
-**Done** (0.13) for an index bounded by a loop or an `if` against the length of the same list, also through additions, subtractions and halving (`Ranges::below` in `src/opt.rs`). Not yet: a list whose length the loop may change through a call or `append`, a length kept in another variable than the list was made with (`make([]bool, n + 1)` and `j <= n`), and checking the largest index once before the loop.
+**Done** (0.13) for an index bounded by a loop or an `if` against the length of the same list, also through additions, subtractions and halving (`Ranges::below` in `compiler/opt.lych`). Not yet: a list whose length the loop may change through a call or `append`, a length kept in another variable than the list was made with (`make([]bool, n + 1)` and `j <= n`), and checking the largest index once before the loop.
 
 ## 2.3 Function literals without overhead (P1, M)
 

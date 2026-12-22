@@ -1,5 +1,5 @@
-"""Compares the commands of the compiler in Lychee with those of the compiler in Rust: what
-they print, their exit codes and the files they write.
+"""Compares the commands of the compiler with what is recorded, or with those of another version:
+what they print, their exit codes and the files they write.
 
     python tests/tools/compare_cli.py [-k] [--only NAME] [-v] [--lyc PATH] [--other PATH]
     python tests/tools/compare_cli.py --lyc PATH --other recorded     with tests/recorded/cli.txt

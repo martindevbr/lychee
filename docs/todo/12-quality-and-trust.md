@@ -10,7 +10,7 @@
 - A corpus of larger example apps written by models.
 - Running every example on both systems in CI.
 
-**Progress** (0.13): `tests/tools/fuzz_check.py` damages the programs of the repository, half of them only in names, types and values, and compares the compilers in Rust and in Lychee. It found a stack overflow on nested code, a crash on JSON structs with an unknown field type, and differences between the compilers. CI runs 1,500 programs each time. Larger applications written by models are still missing.
+**Progress** (0.13): `tests/tools/fuzz_check.py` damages the programs of the repository, half of them only in names, types and values, and compared the compiler in Rust that there was then with the one in Lychee. It found a stack overflow on nested code, a crash on JSON structs with an unknown field type, and differences between the compilers. CI runs 1,500 programs each time. Larger applications written by models are still missing.
 
 ## 12.3 Windows thread pointer risk (P3, S)
 

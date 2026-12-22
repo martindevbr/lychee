@@ -1,4 +1,4 @@
-// Threads and channels of a WebAssembly program made by Lychee. `lyc build --target wasm` puts
+// Threads and channels of a WebAssembly program made by Lychee. `lychee build --target wasm` puts
 // this file before std/os_wasm.js, only for programs that call spawn.
 //
 // Each thread is an instance of the module with its own memory. Several take turns inside one

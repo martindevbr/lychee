@@ -16,7 +16,7 @@ Each problem has a `.lych` and a `.py` file that print the same text. The inputs
 | 10_modular | 841 | 855 | 32 | 430 |
 | total | 5554 | 4739 | 223 | 2724 |
 
-To run it, build the compiler with `cargo build --release`, install the tokenizer with `pip install tiktoken`, and run `python docs/problems/run.py`. The script stops at the first problem whose two programs print different text or whose tests fail, and prints the table above when all ten pass. A single problem can be tried by hand with `lychee run docs/problems/07_nqueens.lych` and `lychee test docs/problems/07_nqueens.lych`.
+To run it, build the compiler with `python tools/build.py`, install the tokenizer with `pip install tiktoken`, and run `python docs/problems/run.py`. The script stops at the first problem whose two programs print different text or whose tests fail, and prints the table above when all ten pass. A single problem can be tried by hand with `lychee run docs/problems/07_nqueens.lych` and `lychee test docs/problems/07_nqueens.lych`.
 
 Tokens are counted over the whole source file, comments and tests included, with the o200k_base tokenizer, the same one `docs/tokens/count.py` uses. Other models split text differently, so the counts are good for comparing the two columns and not as exact costs. Times are the median of 5 runs of the whole process, start to exit, pinned to one core at high priority as `docs/bench/measure.py` does, with the two languages taking turns. The Lychee program is compiled once with `lychee build` and only the executable is timed. Python is CPython 3.13 and its time includes starting the interpreter. The numbers are from one Windows 11 notebook and will differ on another machine.
 

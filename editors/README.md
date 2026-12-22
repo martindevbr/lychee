@@ -127,7 +127,7 @@ The TextMate grammar in `vscode/syntaxes/lychee.tmLanguage.json` can also be loa
 
 ## Tests
 
-From the repository root, after `cargo build --release`:
+From the repository root, after `python tools/build.py`:
 
 ```
 python tests/lsp/test_lsp.py              the server, driven over stdin and stdout with scripted requests

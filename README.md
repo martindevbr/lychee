@@ -67,7 +67,7 @@ irm https://raw.githubusercontent.com/martindevbr/lychee/main/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
 ```
 
-Building from source takes `cargo build --release` and nothing else; see [docs/INSTALL.md](docs/INSTALL.md).
+The compiler is written in Lychee, so building it from source starts from a release: `python tools/build.py --download`; see [docs/INSTALL.md](docs/INSTALL.md).
 
 ## First commands
 
@@ -94,7 +94,7 @@ To use it with a coding agent, tell the agent: "Run `lychee spec` and read it. W
 | know the systems it runs on | [Linux](docs/LINUX.md), [WebAssembly](docs/WASM.md), [the browser playground](docs/PLAYGROUND.md), [plan for microcontrollers](docs/EMBEDDED.md) |
 | understand or change the compiler | [How it works](docs/HOW-IT-WORKS.md), [repository map](docs/ARCHITECTURE.md), [code generator](docs/BACKEND.md), [the compiler in Lychee](docs/SELFHOST.md) |
 
-There are two compilers here that write the same executables, byte by byte: `src/`, in Rust, is the one released, and `compiler/`, in Lychee, builds itself and will replace it. The standard library in `std/` is written in Lychee. GitHub does not know `.lych` yet, so its language bar leaves that code out.
+The compiler, in `compiler/`, is written in Lychee and builds itself. The standard library in `std/` is written in Lychee. GitHub does not know `.lych` yet, so its language bar leaves that code out.
 
 ## License
 

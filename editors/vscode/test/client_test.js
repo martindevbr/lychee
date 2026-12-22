@@ -1,6 +1,6 @@
 // Runs extension.js against the real `lychee lsp` with a stand-in for the `vscode` module,
 // so the client can be tested without VS Code. From the repository root, after
-// `cargo build --release`:
+// `python tools/build.py`:
 //
 //   node editors/vscode/test/client_test.js [path/to/lychee]
 "use strict";
@@ -14,7 +14,7 @@ const exe =
 	process.argv[2] ||
 	["lychee.exe", "lychee"].map((n) => path.join(root, "target", "release", n)).find((p) => fs.existsSync(p));
 if (!exe) {
-	console.error("build the compiler first: cargo build --release");
+	console.error("build the compiler first: python tools/build.py");
 	process.exit(2);
 }
 

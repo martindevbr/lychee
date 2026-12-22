@@ -3,23 +3,25 @@
 This file describes how the compiler turns the checked syntax tree into machine code: the intermediate representation, the optimization passes, the register allocator, the emitter and its calling convention, how to look inside, and what was measured.
 
 ```
-checked tree (check.rs)
-   |  borrow.rs     which references need no count of their own
-   |  lower.rs      tree to IR; every other reference count operation becomes an instruction
-   |  opt.rs        passes over the IR, callees before callers
-   |  regalloc.rs   live intervals and linear scan
-   |  x64.rs        IR to x86-64 bytes, the same for Windows and Linux
+checked tree (check)
+   |  borrow     which references need no count of their own
+   |  lower      tree to IR; every other reference count operation becomes an instruction
+   |  opt        passes over the IR, callees before callers
+   |  regalloc   live intervals and linear scan
+   |  x64        IR to x86-64 bytes, the same for Windows and Linux
    v
-code, data, fixups, imports (pe.rs or elf.rs writes the file)
+code, data, fixups, imports (pe or elf writes the file)
 ```
 
-The back end is about 4,800 lines of Rust with no dependency. It replaced a generator that walked the tree and wrote machine code directly, with results in `rax`, temporaries on the machine stack and the five most used locals of a function in callee-saved registers.
+It has no dependency. It replaced a generator that walked the tree and wrote machine code directly, with results in `rax`, temporaries on the machine stack and the five most used locals of a function in callee-saved registers.
 
-## The IR (`src/ir.rs`)
+## The IR (`compiler/ir.lych`)
 
 A function is a list of basic blocks in layout order. Block 0 is the entry. The last instruction of a block is its terminator: `Jmp`, `Br` or `Ret`.
 
 Values live in virtual registers, written `v0`, `v1` and so on. Every value is one 64-bit word; floats travel as bit patterns. The form is not SSA: a register may be written more than once. Slot `n` of the checked tree is register `n`, so a local variable is one register for its whole life, and temporaries are numbered after the slots. An operand is a register or a constant word.
+
+The names in the table are those of the constants in `ir.lych`: `Mov` is `IR_MOV`, `Add` is `IB_ADD`, `Neg` is `IU_NEG`.
 
 | Instruction | Meaning |
 |---|---|
@@ -45,7 +47,7 @@ Bounds checks and division checks are not special instructions. An indexed read 
 
 Each block carries its loop depth, used to weigh spill decisions, and a `cold` mark that sends it to the end of the function. The error path of `?` and the -1 path of a division are cold.
 
-## Lowering (`src/lower.rs`)
+## Lowering (`compiler/lower.lych`)
 
 Lowering walks the checked tree once per function and reproduces the reference counting rules of the old generator one for one:
 
@@ -62,7 +64,7 @@ Loops are laid out with the test at the bottom, so one iteration takes one taken
 
 ### References that need no count
 
-`src/borrow.rs` decides, before a function is lowered, which locals never hold a reference and which uses move one. `LYCHEE_OPT=borrow` turns all of it off.
+`compiler/borrow.lych` decides, before a function is lowered, which locals never hold a reference and which uses move one. `LYCHEE_OPT=borrow` turns all of it off.
 
 **What a call can do** (`summarize` in `lower.rs`). For every function, through everything it calls: whether it may make a list give up an element (`ys[i] = v` of a counted type, `remove`), and which fields of which structs it may assign to. A call through a function value may do all of it. Fields that no assignment in the program writes only ever have the value of the literal that made the struct, and the values in an enum never change, so those need no such question.
 
@@ -125,7 +127,7 @@ An instance is also specialized on the function arguments that are known where i
 
 The static objects a function mentions are entered in a table. They get a place in the data section only when the emitter meets an instruction that uses them, so literals of functions that were inlined everywhere and dropped cost nothing.
 
-## Passes (`src/opt.rs`)
+## Passes (`compiler/opt.lych`)
 
 Functions are optimized callees first. Each pass is a function over one `Func`, has unit tests at the end of the file, and can be turned off by name (see Debugging).
 
@@ -168,7 +170,7 @@ What is not done: no unrolling and no vectors (see [Ordinary loops](#ordinary-lo
 
 **What it costs.** The code of such loops twice, at most 96 instructions each. The look takes as long as two or three turns, so a loop of fewer than 8 constant turns is left alone. Building the compiler takes 1.9% longer; its file has the same size, and `docs/bench/loops.lych` grew from 52,736 to 53,760 bytes. It is off for chips, where memory for code is small and a comparison of 64 bits is long.
 
-## Register allocation (`src/regalloc.rs`)
+## Register allocation (`compiler/regalloc.lych`)
 
 Liveness is computed per block with bit sets and iterated to a fixed point. Each register then gets one interval, from its first write to its last read, widened over every block where it is live. An interval gets one home for its whole life: a machine register or an 8-byte stack slot.
 
@@ -187,7 +189,7 @@ A `Release` is not a call for the allocator. Its common path is a decrement and 
 
 **Float registers.** Results and operands of float operations, and their copies, get a home among xmm2 to xmm15 when they are not live across a call or a system call; xmm0 and xmm1 are scratch registers. Lychee code keeps no xmm register across a call, so there is nothing to save. A release does not count as a call: its slow path runs `__free`, which has no float code and must stay that way. Any instruction may read or write such a value, through a scratch register as for one on the stack, so floats still travel to calls and into objects as bit patterns.
 
-## The emitter (`src/x64.rs`)
+## The emitter (`compiler/x64.lych`)
 
 One emitter serves both systems. Only the file writers and the system layer of the standard library differ.
 
@@ -311,7 +313,7 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 **Traces.** Each frame has its size in the table, and the return address at its top; the start of each function makes the frame first of all, so the walk is right at any instruction where a load can fail.
 
-**Finding an error.** `lyc code` prints the second form with the registers. `tests/tools/chip.py FILE` compares a file with native, and the fuzzers with `--chip` keep the program that differs in `target/`.
+**Finding an error.** `lychee code` prints the second form with the registers. `tests/tools/chip.py FILE` compares a file with native, and the fuzzers with `--chip` keep the program that differs in `target/`.
 
 ## Adding a target
 
@@ -319,7 +321,7 @@ What the compiler knows about a system, apart from its code generator, is one en
 
 1. **An entry in `tg_of`** and a bit for it in the modes of `load.lych` (`LD_WASM`).
 2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these.
-3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` with `ra_allocate` for a machine with registers, or `wm_generate`. `src/interp.rs` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
+3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` with `ra_allocate` for a machine with registers, or `wm_generate`. `compiler/interp.lych` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
 4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function of the layer with the prefix of the target (`__wasm_NAME`, `__chip_NAME`) takes the place of `__NAME` or `NAME` of the prelude. What the generator calls by itself goes into `lw_roots`, else its body is never read.
 5. **Instructions the machine lacks** as functions of the layer (`BkProg.helpers`), and passes it is better off without (`OpOpts`).
 6. **A file format**, like `pe.lych`, `elf.lych` and the end of `wasm.lych`.
@@ -327,12 +329,19 @@ What the compiler knows about a system, apart from its code generator, is one en
 
 ## Debugging
 
-Three environment variables are read by the compiler. They are for work on the compiler and are not part of the language.
+Four commands print the forms of a program, for work on the compiler:
 
-`LYCHEE_IR=name` prints, for the function with that name, the IR after lowering, the IR after the passes, the home of every register, and the machine code in hexadecimal. `LYCHEE_IR=*` prints every function. `LYCHEE_IR_ONLY=lowered`, `optimized` or `homes` prints only the first, only the second, or the second and third of these, and writes no file. `LYCHEE_EXE=file` makes `run` and `test` write the program to that file instead of running it.
+| Command | What it prints |
+|---|---|
+| `lychee ir file.lych` | the IR of every function after lowering |
+| `lychee opt file.lych` | after the passes |
+| `lychee homes file.lych` | the same with the home of every register |
+| `lychee code file.lych` | the same with the machine code in hexadecimal |
+
+With `--test` after the command it is the program that runs the test blocks. `LYCHEE_EXE=file` makes `run` and `test` write the program to that file instead of running it.
 
 ```
-$ LYCHEE_IR=fib lychee build docs/bench/numbers.lych
+$ lychee ir docs/bench/numbers.lych
 ; lowered
 fn fib(v0) {
 b0:
@@ -349,11 +358,11 @@ To read the machine code, write the bytes to a file and give it to a disassemble
 
 `LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
 
-`LYCHEE_TIME=1` prints the time spent in the checker and in the back end, the size of the code and of the stack trace table.
+`LYCHEE_TIME=1` prints the time of each step of a build.
 
 `LYCHEE_OVF=0` builds without overflow checks, to measure what they cost. `LYCHEE_OVF=log` builds a program that prints `overflow at file:line` at each overflow and goes on with the wrapped result: the way the places in the standard library that relied on wrapping were found.
 
-`cargo test` runs the unit tests of the passes and of the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
+`compiler/opt_tests.lych` and `compiler/ir_tests.lych` test the passes and the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
 
 Memory errors show up as crashes or as a `leaked: N objects` line in `lychee test`. `tests/memory.lych`, `tests/lists.lych` and `tests/functions.lych` check that memory is freed.
 
@@ -512,7 +521,7 @@ A `[]Order` could hold the three words of each order side by side instead of the
 - `append` moves the buffer when it grows. A borrowed element then points to freed memory, so the borrow has to end at any `append` a function can reach, not only where an element is dropped. That takes away most of what the borrowed locals gained.
 - A field that is a reference has to be counted for each copy. Copying an order with a name costs a count and three words, where sharing costs a count. Only structs of plain fields gain clearly.
 - One assignment to a field, anywhere in the program or in a library it imports, changes the layout and the speed of every list of that struct. Nothing in the text shows why.
-- Every generic function of the prelude moves elements as single words: `sort`, `sort_by`, `reverse`, `swap`, `remove`, `map`, slices, the copies between threads, `json`, printing and comparing. Each needs a second form, in the prelude and in both compilers.
+- Every generic function of the prelude moves elements as single words: `sort`, `sort_by`, `reverse`, `swap`, `remove`, `map`, slices, the copies between threads, `json`, printing and comparing. Each needs a second form, in the prelude and in the compiler.
 - Sorting moves whole elements. Lychee sorts the million orders in 25 ms where Rust takes 31, because it moves addresses.
 - Memory stops being shared. `filter` copies what it keeps, and a list that holds the same large struct a thousand times stores it a thousand times.
 

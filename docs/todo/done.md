@@ -16,6 +16,7 @@ Items of the list that are finished, with the version. What an item left open is
 | 10.1 A portable compiler architecture | `compiler/target.lych`, errors for what a target lacks | 0.14 |
 | 10.3 Web browsers | WebAssembly, std/js, the playground on compiled code | 0.14 |
 | 11.1 Code generator in Lychee | the whole compiler with its commands and language server; it builds itself | 0.14 |
+| 11.2 Removing the compiler in Rust | releases, CI and the tools start from the release pinned in `tools/seed.json` | 0.15 |
 | 12.2 Security review of TLS and crypto | by the project itself, [SECURITY-REVIEW.md](../SECURITY-REVIEW.md); an outside one is item 19.5 | 0.14 |
 | 15.1 Ready-made setup for coding agents | `lychee new`, `lychee mcp`, `llms.txt`, the skill in `SKILLS/lychee` | 0.13 |
 | 15.2 Machine-readable diagnostics | `--json` with edits | 0.11 |

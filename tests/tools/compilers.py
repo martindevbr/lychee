@@ -4,9 +4,8 @@ fuzz_check and bootstrap.
     --lyc PATH     the compiler that is tested. Without it the tool builds compiler/lyc.lych with
                    the other compiler, to target/lyc-ir (-k keeps the one that is there)
     --other PATH   what it is compared with, any lychee, such as the last release: what the two
-                   do differently is then what changed since. Without it that is the compiler in
-                   Rust, when `cargo build --release` put it at target/release/lychee, and
-                   otherwise the files of tests/recorded
+                   do differently is then what changed since. Without it that is the files of
+                   tests/recorded, for the tools that have them
     --other recorded   the files of tests/recorded, for compare_cli, compare_lsp and fuzz_check.
                    They need no other compiler
     --record       writes those files, with what the tested compiler does. Read the diff
@@ -46,7 +45,7 @@ def choose(a, keep=False):
     other = os.path.abspath(a.other) if a.other and a.other != "recorded" else LYCHEE
     if a.other == "recorded" or getattr(a, "record", False):
         other = None
-    elif not a.other and os.path.exists(LYCHEE) and not is_rust(LYCHEE):
+    elif not a.other:
         # What tools/build.py puts there is compiler/ itself: nothing to compare it with.
         if a.no_record:
             sys.exit("name the compiler to compare with, --other PATH: the last release, for example. "
@@ -73,7 +72,7 @@ def content(path):
 
 @functools.lru_cache(None)
 def is_rust(exe):
-    """The compiler in Rust has no command `ir`."""
+    """Releases up to 0.14 are the compiler in Rust that there was then: it has no command `ir`."""
     r = subprocess.run([exe, "ir", "tests/ir/calls.lych"], cwd=ROOT, capture_output=True)
     return b"; lowered" not in r.stdout
 

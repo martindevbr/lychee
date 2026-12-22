@@ -2,20 +2,20 @@
 // are inside the executable; LYCHEE_STD names a directory to read the library from instead.
 //
 //   lychee build compiler/lyc.lych -o lyc.exe
-//   lyc build <file> [-o out]   compile to a native executable, or to WebAssembly
-//   lyc run <file> [args...]    compile and run
-//   lyc test <file...>          compile and run the test blocks
-//   lyc check <file...>         report errors without building
+//   lychee build <file> [-o out]   compile to a native executable, or to WebAssembly
+//   lychee run <file> [args...]    compile and run
+//   lychee test <file...>          compile and run the test blocks
+//   lychee check <file...>         report errors without building
 // Forms between source and machine code, for tests/tools/compare_ir.py:
-//   lyc dump <file>             the typed tree of the file's own functions
-//   lyc ir <file>               the lowered form of every function the program reaches
-//   lyc opt <file>              the optimized form of every function that is kept
-//   lyc homes <file>            that and the home of every register
-//   lyc code <file>             that and the machine code
+//   lychee dump <file>        the typed tree of the file's own functions
+//   lychee ir <file>          the lowered form of every function the program reaches
+//   lychee opt <file>         the optimized form of every function that is kept
+//   lychee homes <file>       that and the home of every register
+//   lychee code <file>        that and the machine code
 // Options, right after the command: --target windows|linux, and for the forms --test, for the
 // program that runs the file's tests.
 // LYCHEE_TIME=1 reports where the time goes, on standard error. LYCHEE_OPT and LYCHEE_OVF
-// work as in the Rust compiler.
+// are explained in docs/BACKEND.md.
 
 import "std/fs"
 import "load.lych"
@@ -273,7 +273,7 @@ fn lyc_path_hash(path str) int {
 
 // Writes the program to a temporary file, runs it and returns its exit code. A Linux program
 // on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
-// parrot). `stable` is the source file of `lyc run`, or "".
+// parrot). `stable` is the source file of `lychee run`, or "".
 fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) int {
 	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
 	keep := env("LYCHEE_EXE") or ""

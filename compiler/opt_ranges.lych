@@ -19,7 +19,7 @@ fn op_sum_below(h int, off int, l int) bool {
 // `length` is written once, and that write comes before every place looked at, so it means
 // the same value in all of them.
 fn op_less(c OpRanges, x int, off int, length int, b int, k int, fuel int) bool {
-	// The Rust code takes abs(off), which leaves the smallest int as it is.
+	// The smallest int passes the test: its absolute value does not fit an int.
 	if off > 4294967296 || (off < -4294967296 && off != OP_MIN) || c.budget == 0 || fuel == 0 { return false }
 	c.budget -= 1
 	at := c.def_at[c.def_from[length]]

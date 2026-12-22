@@ -2,7 +2,7 @@
 
 ## 3.1 Remove most reference count operations (P1, L)
 
-**Done** (0.14), except values from maps and globals, and fields that the same function may assign: borrowed locals, lent arguments and moves (`src/borrow.rs`, `compiler/borrow.lych`). `pipeline` got only about 1% faster, so counts were not what separates it from Rust; the likely cause, not measured, is that each struct is a heap block of its own (item 3.3).
+**Done** (0.14), except values from maps and globals, and fields that the same function may assign: borrowed locals, lent arguments and moves (`compiler/borrow.lych`, `compiler/borrow.lych`). `pipeline` got only about 1% faster, so counts were not what separates it from Rust; the likely cause, not measured, is that each struct is a heap block of its own (item 3.3).
 
 **In short:** every time a reference is copied, a counter goes up and later goes down. Most of these operations can be proven useless.
 
@@ -13,7 +13,7 @@
 
 Research such as Perceus (Koka) and Lean 4 shows this removes most count traffic. See `docs/RESEARCH.md`.
 
-**Progress** (0.13): parameters were already borrowed, and a returned local already moves. Loop variables and `b := xs[i]` now borrow from the list when no reachable code takes elements out of lists (`body_keeps` and `droppers` in `src/lower.rs`). Still missing: a local taken from a field (`n := node.next`) or a map, functions that change lists of another type than the one read, move at last use for arguments and for `append(xs, v)` of a new object, and calls through function values, which count as able to do anything.
+**Progress** (0.13): parameters were already borrowed, and a returned local already moves. Loop variables and `b := xs[i]` now borrow from the list when no reachable code takes elements out of lists (`body_keeps` and `droppers` in `compiler/lower.lych`). Still missing: a local taken from a field (`n := node.next`) or a map, functions that change lists of another type than the one read, move at last use for arguments and for `append(xs, v)` of a new object, and calls through function values, which count as able to do anything.
 
 **Why:** it speeds up almost every program and helps reach Rust on `numbers`.
 
