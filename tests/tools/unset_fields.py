@@ -146,7 +146,7 @@ def main():
                 usual, _ = lychee(exe, job[1], cwd, "parts")
                 if usual != 0:
                     return job[0], None, out
-            return job[0], (code == 0 or job[1][0] == "run") and WORD not in out, out
+            return job[0], (code == 0 or job[1][0] == "run") and WORD not in out and "leaked: " not in out, out
 
         try:
             with concurrent.futures.ThreadPoolExecutor(2) as pool:
