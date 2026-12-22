@@ -1,0 +1,45 @@
+// The first picture on a Cardputer: colours that the program computes, text in three sizes,
+// and every key that is pressed.
+import "std/chip"
+import "screen.lych"
+import "keys.lych"
+
+fn main() ! {
+	s := screen_open()?
+	for y in 0..HEIGHT {
+		for x in 0..WIDTH { dot(s, x, y, rgb(x * 255 / WIDTH, y * 255 / HEIGHT, 255 - x * 255 / WIDTH)) }
+	}
+	white := rgb(255, 255, 255)
+	// A frame at the very edge shows whether the picture sits right.
+	box(s, 0, 0, WIDTH, 1, white)
+	box(s, 0, HEIGHT - 1, WIDTH, 1, white)
+	box(s, 0, 0, 1, HEIGHT, white)
+	box(s, WIDTH - 1, 0, 1, HEIGHT, white)
+	write(s, 12, 10, "Lychee", white, 4)
+	write(s, 12, 48, "on a real chip", white, 2)
+	write(s, 12, 70, "red green blue: ", white, 1)
+	box(s, 110, 68, 20, 12, rgb(255, 0, 0))
+	box(s, 132, 68, 20, 12, rgb(0, 255, 0))
+	box(s, 154, 68, 20, 12, rgb(0, 0, 255))
+	write(s, 12, 86, "press keys:", white, 1)
+	t := time_us()
+	screen_show(s)
+	println("the picture was sent in", time_us() - t, "us")
+	k := keys_open()?
+	println("the keyboard is ready")
+	typed := ""
+	while true {
+		c := key(k)?
+		if c == 0 {
+			sleep(10)
+			continue
+		}
+		println("key", c)
+		if c >= 32 { typed += str([byte(c)]) }
+		if c == BACK { typed = "" }
+		if len(typed) > 18 { typed = typed[len(typed) - 18..] }
+		box(s, 8, 100, 224, 24, 0)
+		write(s, 12, 104, typed, rgb(255, 220, 0), 2)
+		screen_show(s)
+	}
+}

@@ -1,0 +1,63 @@
+// The keys of an M5Stack Cardputer ADV: a controller of the kind TCA8418 on I2C.
+
+import "std/chip"
+
+const _SDA = 8
+const _SCL = 9
+const _CHIP = 0x34
+
+const ENTER = 10
+const BACK = 8
+const TAB = 9
+
+struct Keys {
+	bus I2c
+	shift bool
+	fn_ bool
+}
+
+fn _set(k Keys, reg int, v int) ! {
+	i2c_write(k.bus, _CHIP, [byte(reg), byte(v)])?
+}
+
+fn keys_open() !Keys {
+	k := Keys{bus: i2c_open(_SDA, _SCL, 400000)?}
+	// Seven rows and eight columns are keys.
+	_set(k, 0x1D, 0x7F)?
+	_set(k, 0x1E, 0xFF)?
+	_set(k, 0x1F, 0)?
+	// Events of keys count, and those that wait are thrown away.
+	_set(k, 0x01, 1)?
+	while i2c_ask(k.bus, _CHIP, [4], 1)?[0] != 0 { }
+	_set(k, 0x02, 0x1F)?
+	return k
+}
+
+const _PLAIN = "`1234567890-=\x08\tqwertyuiop[]\\\x01\x02asdfghjkl;'\n\x03\x04\x05zxcvbnm,./ "
+const _SHIFTED = "~!@#$%^&*()_+\x08\tQWERTYUIOP{}|\x01\x02ASDFGHJKL:\"\n\x03\x04\x05ZXCVBNM<>? "
+
+// The next key that was pressed, as a character: ENTER, BACK and TAB too; 0 when none waits.
+// Fn, Ctrl, Opt and Alt are 1, 3, 4 and 5.
+fn key(k Keys) !int {
+	while true {
+		e := int(i2c_ask(k.bus, _CHIP, [4], 1)?[0])
+		if e == 0 { return 0 }
+		// Bit 7: pressed; the rest counts the places, ten to a row of the controller.
+		at := (e & 127) - 1
+		if at < 0 || at >= 80 { continue }
+		column := at / 10 * 2 + at % 10 / 4
+		row := at % 10 % 4
+		place := row * 14 + column
+		if place >= len(_PLAIN) { continue }
+		c := int(_PLAIN[place])
+		down := e & 128 != 0
+		if c == 2 {
+			k.shift = down
+			continue
+		}
+		if !down { continue }
+		if k.shift { return int(_SHIFTED[place]) }
+		return c
+	}
+	return 0
+}

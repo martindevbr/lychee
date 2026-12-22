@@ -15,6 +15,7 @@ import sys
 import time
 
 import serial
+import serial.tools.list_ports
 
 SYNC, MEM_BEGIN, MEM_END, MEM_DATA, READ_REG, SPEED = 0x08, 0x05, 0x06, 0x07, 0x0A, 0x0F
 BLOCK = 0x1800
@@ -33,6 +34,8 @@ class Board:
         self.p.timeout = 0.2
         # Neither line may pull at the chip when the port opens.
         self.p.dtr = self.p.rts = False
+        # The USB port of the chip itself, without a converter: other resets, no baud rate.
+        self.usb = any(p.device == port and (p.vid, p.pid) == (0x303A, 0x1001) for p in serial.tools.list_ports.comports())
         self.p.open()
         self.p.set_buffer_size(rx_size=1 << 20)
         self.left = b""
@@ -43,6 +46,21 @@ class Board:
     # RTS holds the chip in reset, DTR pulls GPIO 0, which then means "wait for a program".
     def reset(self, download):
         p = self.p
+        if self.usb:
+            # The chip follows the order of the two lines: DTR alone asks for the boot code.
+            p.rts = p.dtr = False
+            time.sleep(0.1)
+            if download:
+                p.dtr = True
+                time.sleep(0.1)
+                p.rts = True
+                p.dtr = False
+                p.rts = True
+            else:
+                p.rts = True
+            time.sleep(0.1)
+            p.dtr = p.rts = False
+            return
         p.baudrate = 115200
         p.dtr = False
         p.rts = True
@@ -107,6 +125,8 @@ class Board:
         return mac
 
     def speed(self, baud):
+        if self.usb:
+            return
         self.ask(SPEED, struct.pack("<II", baud, 0))
         self.p.baudrate = baud
         time.sleep(0.02)

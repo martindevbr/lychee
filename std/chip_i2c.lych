@@ -1,0 +1,190 @@
+// I2C, the bus of two wires for sensors and small devices, for std/chip: any two pins, the chip as the master.
+//
+// The program drives the wires itself and counts cycles, so nothing depends on which controller
+// a chip has. Nobody ever drives a wire high: a device or a resistor does, and that is how
+// a missing or stuck one shows.
+
+struct I2c {
+	sda int
+	scl int
+	// half a clock, in cycles of 160 MHz
+	half int
+}
+
+fn __i2c_wait(b I2c) {
+	t := __board_cycles()
+	while (__board_cycles() - t) & 0xFFFFFFFF < b.half { }
+}
+
+fn __i2c_pull(pin int) { __pin_bit(0x24, pin) }
+
+fn __i2c_free(pin int) { __pin_bit(0x28, pin) }
+
+// Lets the clock rise. A device may hold it for a while.
+fn __i2c_rise(b I2c) ! {
+	__i2c_free(b.scl)
+	if !pin_get(b.scl) {
+		end := time_us() + 25000
+		while !pin_get(b.scl) {
+			if time_us() > end { fail "I2C: the clock (pin ${b.scl}) is held low: a wire to ground, or a device that hangs" }
+		}
+	}
+	__i2c_wait(b)
+}
+
+fn __i2c_start(b I2c) ! {
+	__i2c_free(b.sda)
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	if !pin_get(b.sda) { fail "I2C: the data wire (pin ${b.sda}) is low where it should be free" }
+	__i2c_pull(b.sda)
+	__i2c_wait(b)
+	__i2c_pull(b.scl)
+}
+
+fn __i2c_stop(b I2c) ! {
+	__i2c_pull(b.sda)
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	__i2c_free(b.sda)
+	__i2c_wait(b)
+}
+
+// Sends a byte; whether somebody took it.
+fn __i2c_put(b I2c, v int) !bool {
+	for k in 0..8 {
+		one := (v >> (7 - k)) & 1 == 1
+		if one { __i2c_free(b.sda) } else { __i2c_pull(b.sda) }
+		__i2c_wait(b)
+		__i2c_rise(b)?
+		if one && !pin_get(b.sda) {
+			__i2c_free(b.scl)
+			fail "I2C: another master uses the bus"
+		}
+		__i2c_pull(b.scl)
+	}
+	__i2c_free(b.sda)
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	took := !pin_get(b.sda)
+	__i2c_pull(b.scl)
+	return took
+}
+
+fn __i2c_take(b I2c, more bool) !int {
+	v := 0
+	__i2c_free(b.sda)
+	for _ in 0..8 {
+		__i2c_wait(b)
+		__i2c_rise(b)?
+		v = v << 1
+		if pin_get(b.sda) { v += 1 }
+		__i2c_pull(b.scl)
+	}
+	if more { __i2c_pull(b.sda) }
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	__i2c_pull(b.scl)
+	__i2c_free(b.sda)
+	return v
+}
+
+// The address with the direction; false when nobody answers.
+fn __i2c_call(b I2c, addr int, read bool) !bool {
+	__i2c_start(b)?
+	low := 0
+	if read { low = 1 }
+	return __i2c_put(b, addr << 1 | low)?
+}
+
+fn __i2c_hex(v int) str {
+	d := "0123456789ABCDEF"
+	return "0x${d[v >> 4 & 15..(v >> 4 & 15) + 1]}${d[v & 15..(v & 15) + 1]}"
+}
+
+fn __i2c_check(addr int) ! {
+	if addr < 0 || addr > 127 { fail "I2C: an address has 7 bits, 0 to 127, not ${addr}" }
+}
+
+fn __i2c_nobody(b I2c, addr int) ! {
+	__i2c_stop(b)?
+	fail "I2C: nobody answers at address ${__i2c_hex(addr)}"
+}
+
+// Opens the bus at two pins, at hz up to 400000. A device that was cut off in the middle of a
+// byte gets nine clocks to finish it.
+fn i2c_open(sda int, scl int, hz int) !I2c {
+	if hz < 1000 || hz > 400000 { fail "I2C: ${hz} clocks a second; 1000 to 400000 are possible" }
+	b := I2c{sda: sda, scl: scl, half: 80000000 / hz}
+	for pin in [sda, scl] {
+		pin_in(pin, true)
+		pin_set(pin, false)
+		// The output register, which stays 0: what changes is whether the pin drives.
+		reg_write(__GPIO + 0x554 + pin * 4, __board_simple())
+	}
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	for _ in 0..9 {
+		if pin_get(sda) { break }
+		__i2c_pull(scl)
+		__i2c_wait(b)
+		__i2c_rise(b)?
+	}
+	if !pin_get(sda) { fail "I2C: the data wire (pin ${sda}) is held low: a wire to ground, or no power at a device" }
+	__i2c_start(b)?
+	__i2c_stop(b)?
+	return b
+}
+
+// Sends bytes to the device at an address.
+fn i2c_write(b I2c, addr int, data []byte) ! {
+	__i2c_check(addr)?
+	if !__i2c_call(b, addr, false)? { __i2c_nobody(b, addr)? }
+	for k, v in data {
+		if !__i2c_put(b, int(v))? {
+			__i2c_stop(b)?
+			fail "I2C: the device at ${__i2c_hex(addr)} refused byte ${k + 1} of ${len(data)}"
+		}
+	}
+	__i2c_stop(b)?
+}
+
+fn __i2c_answer(b I2c, addr int, n int) ![]byte {
+	if !__i2c_call(b, addr, true)? { __i2c_nobody(b, addr)? }
+	out := make([]byte, 0)
+	for k in 0..n { append(out, byte(__i2c_take(b, k + 1 < n)?)) }
+	__i2c_stop(b)?
+	return out
+}
+
+// Reads n bytes from the device at an address, at least one.
+fn i2c_read(b I2c, addr int, n int) ![]byte {
+	__i2c_check(addr)?
+	return __i2c_answer(b, addr, max(n, 1))?
+}
+
+// Sends bytes, often the number of a register, and reads n without letting the bus go.
+fn i2c_ask(b I2c, addr int, data []byte, n int) ![]byte {
+	__i2c_check(addr)?
+	if !__i2c_call(b, addr, false)? { __i2c_nobody(b, addr)? }
+	for v in data {
+		if !__i2c_put(b, int(v))? {
+			__i2c_stop(b)?
+			fail "I2C: the device at ${__i2c_hex(addr)} refused a byte"
+		}
+	}
+	return __i2c_answer(b, addr, max(n, 1))?
+}
+
+// The addresses where somebody answers. It only reads, one byte from each.
+fn i2c_scan(b I2c) ![]int {
+	out := make([]int, 0)
+	for addr in 8..120 {
+		if __i2c_call(b, addr, true)? {
+			__i2c_take(b, false)?
+			append(out, addr)
+		}
+		__i2c_stop(b)?
+	}
+	return out
+}
