@@ -101,7 +101,8 @@ fn vm_run(cx LwCx, lowered []?IrFunc, args []str, again str) int {
 	ovf := lw_static_str(cx.statics, "integer overflow")
 	main := cx.index["main"] or -1
 	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(lowered, cx.index["__entry"], main) }
-	op_run(lowered, op_opts(env("LYCHEE_OPT") or ""))
+	copies := op_copies(true)
+	op_run_noted(lowered, op_opts(env("LYCHEE_OPT") or ""), copies)
 	words := ["main"]
 	for a in args { append(words, a) }
 	vars := make([]str, 0)
@@ -112,7 +113,7 @@ fn vm_run(cx LwCx, lowered []?IrFunc, args []str, again str) int {
 	most := VM_MAX_MEM
 	if check { most = VM_MAX_MEM_CHECK }
 	vm := Vm{
-		cx: cx, funcs: lowered, natives: natives, code: make([]int, 0), starts: make([]int, 0),
+		cx: cx, copies: copies, funcs: lowered, natives: natives, code: make([]int, 0), starts: make([]int, 0),
 		statics: map(im.from, x => VM_BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: make([]VmThread, 0), next_tid: 2,
 		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: VM_BASE + im.stop_word,
 		nglobals: len(cx.prog.global_names), live_count: max(xm_global(cx.prog, "__live"), 0), free_lists: max(xm_global(cx.prog, "__free_lists"), 0),

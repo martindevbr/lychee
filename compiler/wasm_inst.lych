@@ -4,15 +4,20 @@ import "wasm_emit.lych"
 
 // Records the place of the call that is written next.
 fn wx_site(e WmEmit, place int) {
-	if place & 0xFFFFF == 0 { return }
+	if place & 0xFFFFF == 0 && ir_copy(place) == 0 { return }
 	append(e.sites, len(e.out))
 	append(e.sites, place)
 }
 
+// Message and place as one number: 20 bits for the message, 22 for the copy, 22 for the place.
+fn wx_trap_key(msg int, place int) int {
+	return (msg << 44) | (ir_copy(place) << 22) | ir_place(place)
+}
+
 fn wx_call_trap(e WmEmit, msg int, place int) {
 	wx_const(e, wm_static(e.g, msg), WT_I64)
-	wx_const(e, wm_static(e.g, place), WT_I64)
-	wx_site(e, e.g.p.cx.statics.place_pos[place] or 0)
+	wx_const(e, wm_static(e.g, ir_place(place)), WT_I64)
+	wx_site(e, (e.g.p.cx.statics.place_pos[ir_place(place)] or 0) | (ir_copy(place) << 32))
 	wx_op(e, 0x10)
 	wm_u(e.out, e.g.shapes[e.g.trap].index)
 	wx_op(e, 0x00)
@@ -20,7 +25,7 @@ fn wx_call_trap(e WmEmit, msg int, place int) {
 
 // Stops the program with a message when the i32 on the stack is not zero.
 fn wx_trap(e WmEmit, msg int, place int) {
-	k := e.traps[msg << 32 | place] or -1
+	k := e.traps[wx_trap_key(msg, place)] or -1
 	if k >= 0 {
 		// The block that ends before trap k is the last but k of those opened at the start.
 		wx_op(e, 0x0D)

@@ -34,7 +34,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fixes | 270 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | interp | 200 | Runs a program without machine code, by interpreting its optimized form |
-| interp_call | 330 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
+| interp_call | 340 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp_check | 240 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp_code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
 | interp_files | 420 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
@@ -44,8 +44,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp_shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp_state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ir | 360 | The intermediate form between the typed tree and machine code |
-| ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| ir | 380 | The intermediate form between the typed tree and machine code |
+| ir_tests | 350 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 500 | Source text to tokens |
 | load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
@@ -73,18 +73,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 260 | Passes over the intermediate form |
+| opt | 300 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
-| opt_fold | 410 | Passes: constants and copies, and dead code |
+| opt_fold | 440 | Passes: constants and copies, and dead code |
 | opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
-| opt_inline | 110 | Pass: inlining |
+| opt_inline | 170 | Pass: inlining |
 | opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt_rc | 90 | Pass: reference counts that cancel out |
-| opt_reuse | 430 | Passes: values already at hand, and work moved out of loops |
+| opt_reuse | 470 | Passes: values already at hand, and work moved out of loops |
 | opt_select | 100 | Pass: values chosen without a jump |
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
-| opt_tests | 310 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_sums | 120 | Pass: sums of lists, many numbers at a time |
+| opt_tests | 400 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | parser | 460 | Tokens to syntax tree, or error messages with fix hints |
 | parser_expr | 460 | Parser of expressions and calls |
@@ -98,7 +99,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 500 | Syntax tree back to canonical Lychee source |
 | printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
-| regalloc | 490 | Register allocation by linear scan over live intervals |
+| regalloc | 380 | Register allocation by linear scan over live ranges |
+| regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | rv | 380 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
 | rv_arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
@@ -124,20 +126,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 80 | Tests of the commands fmt and doc and of the options of test |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
-| wasm | 480 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
+| wasm | 530 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
 | wasm_cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm_code | 150 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
-| wasm_emit | 380 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
-| wasm_func | 320 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
+| wasm_emit | 390 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
+| wasm_func | 330 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 360 | Tests of the WebAssembly back end |
 | wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
-| x64_arith | 290 | Machine code of arithmetic: checked, integer, division, floats |
-| x64_asm | 360 | Encoding of x86-64 instructions, labels and jumps |
-| x64_func | 330 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
-| x64_inst | 340 | Instructions of the intermediate form to machine code |
+| x64 | 530 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
+| x64_asm | 370 | Encoding of x86-64 instructions, labels and jumps |
+| x64_func | 370 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64_inst | 360 | Instructions of the intermediate form to machine code |
 | x64_operands | 430 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | xt | 290 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 | xt_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
@@ -252,7 +254,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 320 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 490 | Core library: threads, spawn, wait and channels |
-| prelude_trace | 240 | Core library: recover points and stack traces |
+| prelude_trace | 270 | Core library: recover points and stack traces |
 | regex | 320 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |
 | regex_run | 250 | Part of std/regex: runs a compiled pattern over a text |

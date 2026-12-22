@@ -65,7 +65,7 @@ struct RvGen {
 // ---- before generation ----
 
 fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
-	p := BkProg{cx: cx, linux: false, funcs: lowered, keep: [], helpers: []}
+	p := BkProg{cx: cx, copies: op_copies(false), linux: false, funcs: lowered, keep: [], helpers: []}
 	stubs := ru_names()
 	if has(cx.index, "__messages") {
 		append(stubs, "__messages")
@@ -83,6 +83,7 @@ fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	// Memory for code is small there, and a check of 64 bits before a loop is long; there is
 	// no instruction for the smaller of two values.
 	o.guards = false
+	o.rounds = 1
 	o.select = false
 	op_run(p.funcs, o)
 	p.keep = rv_reached(p)
