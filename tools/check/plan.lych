@@ -1,0 +1,152 @@
+// The project file: what can be run, and the tasks that come of it.
+
+import "std/fs"
+import "std/json"
+import "sys.lych"
+import "files.lych"
+
+struct Project {
+	name str
+	// Distribution of WSL for the Linux tasks of a run started on Windows.
+	wsl ?str
+	// Names to use as {name} in commands, per system.
+	words map[str]map[str]str
+	// Variables for every task.
+	env ?[]str
+	build ?Build
+	// Lines of a log that hold one of these say what went wrong.
+	signs ?[]str
+	// A failure whose log has one of these was no failure of the test.
+	killed ?[]str
+	// Files that a step repeats a part of, with the SHA-256 they had then.
+	copies ?map[str]str
+	steps []Step
+}
+
+// What has to be made before the tasks, once for each state of the files it reads.
+struct Build {
+	reads []str
+	cmd []str
+	makes []str
+}
+
+struct Step {
+	name str
+	// One task for each file of these patterns, but those of `but`; or for each line that the
+	// command `list` prints. {file} and {name} stand for it in the command and the name.
+	each ?[]str
+	list ?[]str
+	but ?[]str
+	cmd []str
+	on ?[]str
+	env ?[]str
+	// Limits: seconds, and memory in MB.
+	secs ?int
+	mem ?int
+	// Texts that the output of a success has, and those it must not have.
+	must ?[]str
+	never ?[]str
+}
+
+struct Task {
+	name str
+	cmd []str
+	env []str
+	secs int
+	mem int
+	must []str
+	never []str
+}
+
+fn load_project(path str) !Project {
+	text := read_file(path)?
+	return json_decode[Project](text) catch e { fail "${path}: ${e}" }
+}
+
+fn fill(text str, words map[str]str) str {
+	if find(text, "{") < 0 { return text }
+	for k, v in words { text = replace(text, "{${k}}", v) }
+	return text
+}
+
+fn _fill_all(xs []str, words map[str]str) []str {
+	return map(xs, x => fill(x, words))
+}
+
+// The program of a command: one in the tree gets its full path, others are looked up.
+fn _command(cmd []str, words map[str]str, tree str) []str {
+	out := _fill_all(cmd, words)
+	if find(out[0], "/") > 0 && out[0][1] != ':' { out[0] = "${tree}/${out[0]}" }
+	return out
+}
+
+fn words_of(p Project, system str, home str, tree str) map[str]str {
+	words := make(map[str]str)
+	own := p.words[system] or make(map[str]str)
+	for k, v in own { words[k] = v }
+	words["home"] = home
+	words["tree"] = tree
+	return words
+}
+
+fn last_dot(name str) ?int {
+	for k in 1..len(name) {
+		if name[len(name) - k] == '.' { return len(name) - k }
+	}
+	return none
+}
+
+// Runs a command to its end; its output goes through a file.
+fn finish(s Sys, cmd []str, dir str, vars []str, log str) !RunResult {
+	p := s.spawn(cmd, dir, vars, log, 0)?
+	code := s.poll(p)
+	while code == RUNNING {
+		sleep(10)
+		code = s.poll(p)
+	}
+	s.stop(p)
+	return RunResult{code: code, out: read_file(log) or ""}
+}
+
+// The tasks of the project for a system, in the order of the file.
+fn expand(s Sys, p Project, home str, tree str) ![]Task {
+	out := make([]Task, 0)
+	taken := make(map[str]bool)
+	words := words_of(p, s.name, home, tree)
+	for st in p.steps {
+		if !contains(st.on or [s.name], s.name) { continue }
+		files := [""]
+		if g := st.each {
+			files = make([]str, 0)
+			for one in g {
+				for f in glob(tree, one) { append(files, f) }
+			}
+		}
+		if l := st.list {
+			r := finish(s, _command(l, words, tree), tree, [], "${tree}/../list.txt")?
+			if r.code != 0 { fail "the list of ${st.name}: ${trim(r.out)}" }
+			files = filter(map(lines(r.out), x => slashes(trim(x))), x => x != "")
+		}
+		for f in files {
+			name := base(f)
+			if dot := last_dot(name) { name = name[..dot] }
+			if any(st.but or [], x => matches(x, name)) { continue }
+			words["file"] = f
+			words["name"] = name
+			env := _fill_all(p.env or [], words)
+			more := st.env or []
+			for e in more { append(env, fill(e, words)) }
+			full := fill(st.name, words)
+			if has(taken, full) { full += "@${f}" }
+			taken[full] = true
+			append(out, Task{name: full, cmd: _command(st.cmd, words, tree), env: env, secs: st.secs or 900, mem: st.mem or 0, must: st.must or [], never: st.never or []})
+		}
+	}
+	return out
+}
+
+// Whether the words of a command line name a task: a pattern with *, or a part of its name.
+fn chosen(name str, what []str) bool {
+	if len(what) == 0 || contains(what, "all") { return true }
+	return any(what, w => matches(w, name) || (find(w, "*") < 0 && find(name, w) >= 0))
+}

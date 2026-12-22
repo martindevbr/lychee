@@ -1,0 +1,158 @@
+// What the client says about a run: a few lines, for readers that pay by the word.
+
+import "std/fs"
+import "std/json"
+import "sys.lych"
+import "files.lych"
+import "queue.lych"
+import "plan.lych"
+import "runner.lych"
+
+struct State {
+	system str
+	planned bool
+	tasks int
+	left_out []str
+	ok int
+	// Failed and killed, in the order they came, and what was said by the way.
+	bad []Result
+	notes []Result
+	ended bool
+	cancelled bool
+	// Of a run whose process is gone without an end.
+	died bool
+	running []str
+	work_left int
+}
+
+fn state_of(s Sys, home str, run Run, system str) State {
+	st := State{system: system}
+	dir := "${home}/runs/${run.id}"
+	project := read_json("${dir}/project.json", Project{})
+	past := read_json("${home}/past-${project.name}-${system}.json", make(map[str]Past))
+	done := make(map[str]bool)
+	for l in lines(read_file("${dir}/out-${system}.txt") or "") {
+		r := json_decode[Result](l) catch e { continue }
+		if r.state == "end" {
+			st.ended = true
+			st.cancelled = r.note == "cancelled"
+		} else if r.state == "note" || r.state == "again" {
+			append(st.notes, r)
+		} else {
+			done[r.task] = true
+			if r.state == "ok" { if r.task != "build" { st.ok += 1 } } else { append(st.bad, r) }
+		}
+	}
+	if file_exists("${dir}/plan-${system}.json") {
+		p := read_json("${dir}/plan-${system}.json", Plan{})
+		st.planned = true
+		st.tasks = len(p.tasks)
+		st.left_out = p.left_out
+		for t in p.tasks {
+			if !has(done, t) { st.work_left += (past[t] or Past{}).ms / 1000 }
+		}
+	}
+	path := "${home}/queue/${run.id}-${system}.json"
+	if !st.ended {
+		if file_exists(path) {
+			e := read_json(path, Entry{})
+			st.running = map(e.leases, l => l.task)
+			if e.system == s.name { st.died = s.born(e.pid) != e.born } else { st.died = unix_time() * 1000 - s.written(path) > SILENT }
+		} else {
+			// Not there yet, or gone; the runner of Windows starts the other one after the build.
+			st.died = unix_time() - run.started > 120 && !file_exists("${home}/queue/${run.id}-windows.json")
+		}
+	}
+	return st
+}
+
+// The lines of a log that say what went wrong: from the first with a sign on, or the last ones.
+fn excerpt(text str, signs []str) str {
+	rows := filter(lines(text), l => trim(l) != "")
+	from := max(len(rows) - 5, 0)
+	for i, r in rows {
+		if any(signs, x => find(r, x) >= 0) {
+			from = i
+			break
+		}
+	}
+	out := make([]str, 0)
+	for r in rows[from..min(from + 5, len(rows))] {
+		if len(r) > 220 { append(out, "    ${r[..220]}...") } else { append(out, "    ${r}") }
+	}
+	return join(out, "\n")
+}
+
+fn _seconds(ms int) str {
+	if ms < 10000 { return "${fmt(float(ms) / 1000, 1)} s" }
+	return "${ms / 1000} s"
+}
+
+fn describe(home str, run Run, system str, r Result, signs []str) str {
+	log := "${home}/runs/${run.id}/${log_name(system, r.task)}"
+	out := "${upper(r.state)} ${r.task} (${system}, ${_seconds(r.ms)}, ${r.mem} MB): ${r.note}"
+	if r.task == "(run)" { return "${upper(r.state)} ${system}: ${r.note}" }
+	if file_exists(log) {
+		text := excerpt(read_file(log) or "", signs)
+		if text != "" { out += "\n${text}\n    log: ${log}" }
+	}
+	return out
+}
+
+fn _some(xs []str, n int) str {
+	if len(xs) <= n { return join(xs, ", ") }
+	return "${join(xs[..n], ", ")} and ${len(xs) - n} more"
+}
+
+// One line for a system.
+fn summary(st State) str {
+	out := "${st.system}: ${st.ok}"
+	if st.planned { out += " of ${st.tasks}" }
+	out += " ok"
+	failed := len(filter(st.bad, r => r.state == "failed"))
+	if failed > 0 { out += ", ${failed} failed" }
+	if len(st.bad) > failed { out += ", ${len(st.bad) - failed} killed" }
+	if st.cancelled { return out + ", cancelled" }
+	if st.ended { return out + ", done" }
+	if st.died { return out + ", THE RUNNER DIED: start again" }
+	if len(st.running) > 0 { out += ", running ${_some(st.running, 4)}" } else { out += ", waiting for its turn" }
+	if st.work_left > 0 { out += ", at least ${st.work_left} s of work left, some of it side by side" }
+	return out
+}
+
+// Prints how a run is, with what failed. Returns the exit code: 0 passed, 1 not, 3 not over.
+fn report(s Sys, home str, run Run, from map[str]int, full bool) int {
+	signs := read_json("${home}/runs/${run.id}/project.json", Project{}).signs or []
+	over := true
+	bad := false
+	for system in run.systems {
+		st := state_of(s, home, run, system)
+		if !(st.ended || st.died) { over = false }
+		if len(st.bad) > 0 || st.died || st.cancelled { bad = true }
+		seen := min(from[system] or 0, len(st.bad))
+		news := st.bad[seen..]
+		for r in news[..min(len(news), 8)] { println(describe(home, run, system, r, signs)) }
+		if len(news) > 8 { println("and ${len(news) - 8} more: ${_some(map(news[8..], r => r.task), 20)}") }
+		from[system] = len(st.bad)
+		println(summary(st))
+		if st.ended || full {
+			for n in st.notes {
+				if n.state == "again" { println("  ${n.task} was killed (${n.note}) and tried again alone") } else { println("  note: ${n.note}") }
+			}
+			if len(st.left_out) > 0 { println("  NOT run, because it was not asked for: ${_groups(st.left_out)}") }
+		}
+	}
+	if !over { return 3 }
+	if bad { return 1 }
+	return 0
+}
+
+// Names of tasks by the part before the colon, with their number.
+fn _groups(names []str) str {
+	count := make(map[str]int)
+	for n in names {
+		g := split(n, ":")[0]
+		count[g] = (count[g] or 0) + 1
+	}
+	return join(map(keys(count), g => "${g} ${count[g]}"), ", ")
+}

@@ -6,7 +6,7 @@ Lychee is a compiled language. This repository has its compiler (`compiler/`), i
 2. To write Lychee, read what `lychee spec` prints (`SPEC.md`).
 3. The compiler builds itself, so `compiler/` may only use what the release pinned in `tools/seed.json` understands. A new form of the language is used there after the next release.
 
-Build and check, from the root of the repository:
+Tests run in the background through one queue for the machine, `check start` and `check wait`: [docs/TESTING.md](docs/TESTING.md). By hand, from the root of the repository:
 
 ```
 python tools/build.py                                 the compiler, target/release/lychee; it needs a lychee to

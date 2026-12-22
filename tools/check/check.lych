@@ -1,0 +1,193 @@
+// The commands of the tool. Each main file calls check_main with its system.
+//
+// The tool is installed once for a machine, as HOME/bin/check(.exe); HOME also holds the queue, the
+// runs and what is known of earlier ones. See README.md.
+
+import "std/fs"
+import "std/hash"
+import "std/json"
+import "sys.lych"
+import "files.lych"
+import "plan.lych"
+import "queue.lych"
+import "runner.lych"
+import "report.lych"
+
+const USAGE = "check start [NAME...] [--on windows|linux|both]   run tasks in the background; prints the number of the run
+                    NAME is a part of the name of tasks, or a pattern with *; none or `all` is all
+check wait ID [--for SECONDS]   until a new failure, the end, or the time (240). Exit code: 0 passed,
+                    1 something failed or was killed, 3 not over yet
+check status ID [--json]        the same at once, with everything that failed so far
+check cancel ID                 ends what the run started, and only that
+check list                      the runs of this machine that are not over, and what they use
+check plan [NAME...]            the names of the tasks, without running them"
+
+fn _die(text str) {
+	eprintln(text)
+	exit(2)
+}
+
+fn _git(root str, words []str, index str) !str {
+	cmd := ["git", "-C", root]
+	for w in words { append(cmd, w) }
+	vars := make(map[str]str)
+	if index != "" { vars["GIT_INDEX_FILE"] = index }
+	r := run(cmd, RunOptions{env: vars})?
+	if r.code != 0 { fail "git ${words[0]}: ${trim(r.err)}" }
+	return trim(r.out)
+}
+
+// The files as they are now, committed or not, as a tree of git; ignored ones are left out.
+// The index of the person is copied, not used.
+fn _snapshot(root str, index str) !str {
+	own := _git(root, ["rev-parse", "--git-path", "index"], "")?
+	if find(own, ":") < 0 && !starts_with(own, "/") { own = "${root}/${own}" }
+	if file_exists(own) { copy_file(own, index)? }
+	_git(root, ["add", "-A"], index)?
+	return _git(root, ["write-tree"], index)?
+}
+
+fn _start_run(s Sys, home str, what []str, systems []str) !Run {
+	root := slashes(_git(".", ["rev-parse", "--show-toplevel"], "")?)
+	project := load_project("${root}/check.json")?
+	make_dirs("${home}/queue")
+	make_dirs("${home}/runs")
+	last := 0
+	for n in list_dir("${home}/runs")? { last = max(last, parse_int(n) or 0) }
+	// Old runs go; those that are not over are among the newest.
+	for n in list_dir("${home}/runs")? {
+		if (parse_int(n) or last) < last - 40 { wipe("${home}/runs/${n}") }
+	}
+	id := last + 1
+	while true {
+		make_dir("${home}/runs/${id}") catch e {
+			id += 1
+			if id > last + 100 { fail e }
+			continue
+		}
+		break
+	}
+	dir := "${home}/runs/${id}"
+	tree := _snapshot(root, "${dir}/index")?
+	_git(root, ["archive", "--format=tar", "-o", "${dir}/tree.tar", tree], "")?
+	key := ""
+	if b := project.build {
+		cmd := ["ls-tree", tree]
+		for r in b.reads { append(cmd, r) }
+		key = sha256_hex(join(b.cmd, " ") + _git(root, cmd, "")?)[..20]
+	}
+	copy_file("${root}/check.json", "${dir}/project.json")?
+	run := Run{id: str(id), root: root, tree: tree, key: key, systems: systems, what: what, started: unix_time()}
+	write_file("${dir}/run.json", json_encode(run))?
+	s.detach([exe_path(), "_run", str(id)])?
+	return run
+}
+
+fn _load_run(home str, words []str) Run {
+	if len(words) == 0 { _die("which run? see `check list`") }
+	run := read_json("${home}/runs/${words[0]}/run.json", Run{})
+	if run.id == "" { _die("there is no run ${words[0]}") }
+	return run
+}
+
+fn _wait(s Sys, home str, run Run, seconds int) int {
+	path := "${home}/runs/${run.id}/seen.json"
+	seen := read_json(path, make(map[str]int))
+	end := time_ms() + seconds * 1000
+	while time_ms() < end {
+		over := true
+		news := false
+		for system in run.systems {
+			st := state_of(s, home, run, system)
+			if !st.ended && !st.died { over = false }
+			if len(st.bad) > (seen[system] or 0) { news = true }
+		}
+		if over || news { break }
+		sleep(500)
+	}
+	code := report(s, home, run, seen, false)
+	write_file(path, json_encode(seen)) catch e { }
+	return code
+}
+
+fn _list(s Sys, home str) {
+	for e in entries(s, home, Entry{run: "none", system: s.name}) {
+		println("run ${e.run} (${e.system}): ${len(e.leases)} tasks, ${sum(map(e.leases, l => l.mem))} MB set aside, ${sum(map(e.leases, l => l.cores))} processors: ${join(map(e.leases, l => l.task), ", ")}")
+	}
+}
+
+fn check_main(s Sys) {
+	home := env("CHECK_HOME") or parent(parent(slashes(exe_path())))
+	words := args()
+	if len(words) == 0 { _die(USAGE) }
+	command := words[0]
+	words = words[1..]
+	seconds := 240
+	systems := [s.name]
+	if s.name == "windows" { systems = ["windows", "linux"] }
+	as_json := false
+	names := make([]str, 0)
+	k := 0
+	while k < len(words) {
+		w := words[k]
+		next := ""
+		if k + 1 < len(words) { next = words[k + 1] }
+		if w == "--for" {
+			seconds = parse_int(next) catch e { _die("--for takes seconds") }
+			k += 1
+		} else if w == "--on" {
+			if next != "both" { systems = [next] }
+			if !contains(["windows", "linux", "both"], next) || (s.name == "linux" && next != "linux") { _die("--on ${next}: not a system that can be tested from here") }
+			k += 1
+		} else if w == "--json" {
+			as_json = true
+		} else if starts_with(w, "--") {
+			_die("unknown option ${w}\n${USAGE}")
+		} else {
+			append(names, w)
+		}
+		k += 1
+	}
+	if command == "start" {
+		run := _start_run(s, home, names, systems) catch e {
+			_die(e)
+			return
+		}
+		println("run ${run.id} started on ${join(systems, " and ")}: check wait ${run.id}")
+	} else if command == "wait" {
+		exit(_wait(s, home, _load_run(home, names), seconds))
+	} else if command == "status" {
+		run := _load_run(home, names)
+		if as_json {
+			println(json_encode(map(run.systems, x => state_of(s, home, run, x))))
+		} else {
+			exit(report(s, home, run, make(map[str]int), true))
+		}
+	} else if command == "cancel" {
+		run := _load_run(home, names)
+		write_file("${home}/runs/${run.id}/cancel", "") catch e { _die(e) }
+		exit(_wait(s, home, run, 30))
+	} else if command == "list" {
+		_list(s, home)
+	} else if command == "plan" {
+		root := slashes(_git(".", ["rev-parse", "--show-toplevel"], "") catch e {
+			_die(e)
+			return
+		})
+		p := load_project("${root}/check.json") catch e {
+			_die(e)
+			return
+		}
+		tasks := expand(s, p, home, root) catch e {
+			_die(e)
+			return
+		}
+		for t in tasks { if chosen(t.name, names) { println(t.name) } }
+	} else if command == "_run" {
+		run_side(s, home, names[0]) catch e {
+			append_file("${home}/runs/${names[0]}/out-${s.name}.txt", json_encode(Result{task: "(run)", state: "failed", note: e}) + "\n" + json_encode(Result{state: "end"}) + "\n") catch x { }
+		}
+	} else {
+		_die(USAGE)
+	}
+}
