@@ -13,6 +13,7 @@ import "borrow.lych"
 import "ir.lych"
 import "lower_emit.lych"
 import "lower_facts.lych"
+import "lower_fields.lych"
 import "lower_state.lych"
 import "lower_stmt.lych"
 import "tast.lych"
@@ -55,6 +56,7 @@ fn lw_new(prog PxTProg) LwCx {
 	}
 	for i, s in prog.structs { cx.tids[s.name] = LW_FIRST_TID + i }
 	for i, e in prog.enums { cx.tids[e.name] = LW_FIRST_TID + len(prog.structs) + i }
+	lf_fields(cx, lw_reachable(cx))
 	lw_summarize(cx)
 	cx.live = lw_reachable(cx)
 	return cx

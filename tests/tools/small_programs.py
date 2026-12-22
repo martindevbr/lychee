@@ -35,8 +35,8 @@ SIZES = [
     ("examples/hello.lych", {"linux": 17900, "windows": 19456, "wasm": 8400}),
     ("examples/primes.lych", {"linux": 17900, "windows": 19456}),
     ("examples/totals.lych", {"linux": 265000, "windows": 270000}),
-    ("examples/server.lych", {"linux": 140000, "windows": 140000}),
-    ("examples/notes.lych", {"linux": 185000, "windows": 187000}),
+    ("examples/server.lych", {"linux": 122000, "windows": 124000}),
+    ("examples/notes.lych", {"linux": 168000, "windows": 170000}),
 ]
 
 BORDER = {
