@@ -1,0 +1,292 @@
+"""What std/db finds after a power failure, simulated.
+
+Killing a program loses nothing that it wrote; a power failure loses, of everything written
+since the last sync, any part. This script builds a database program with a copy of std/ whose
+file functions also write down each call, runs it once, and then, for many moments of that
+run, makes the files a disk could have at that moment: what was synced is there, and of the
+later writes each 512-byte sector may be there or not, and the names of new or deleted files
+too. Each time std/db as it is has to open the files and find every transaction that had been
+committed, and the one under way whole or not at all. Run from the repository root:
+
+    python tests/tools/db_power.py [--moments 400] [--seed 1] [--keep]
+
+Needs target/release/lychee. Exit status 1 when a state is wrong.
+"""
+import argparse
+import os
+import random
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+EXE = ".exe" if os.name == "nt" else ""
+LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
+
+# Transactions of several sizes, a log that starts again many times, and closing and opening
+# in between. The mark says that a commit has returned.
+WRITER = '''import "std/db"
+
+fn main() ! {
+	path := args()[0]
+	n := 0
+	for round in 0..6 {
+		db := db_open(path)?
+		for i in 0..9 {
+			n += 1
+			db_begin(db)
+			db_put(db, "n", str(n))?
+			for k in 0..(n * 7) % 5 + 1 { db_put(db, "k${n}-${k}", repeat("${n};", (n * 131) % 2500))? }
+			if n > 12 { for k in 0..5 { db_delete(db, "k${n - 12}-${k}")? } }
+			db_commit(db)?
+			if __os_mark(n) { }
+		}
+		if round % 2 == 0 { db_close(db) } else { __os_leave(db.fd, db.wal) }
+	}
+}
+'''
+
+CHECKER = '''import "std/db"
+
+fn check(path str) !str {
+	db := db_open(path)?
+	n := parse_int(db_get(db, "n") or "0")?
+	keys := 0
+	for m in max(n - 11, 1)..n + 1 {
+		for k in 0..(m * 7) % 5 + 1 {
+			if db_get(db, "k${m}-${k}") != repeat("${m};", (m * 131) % 2500) { fail "n=${n}: k${m}-${k} is wrong" }
+			keys += 1
+		}
+	}
+	found := len(db_scan(db, "", "", 0))
+	if n > 0 { found -= 1 }
+	if found != keys { fail "n=${n}: ${found} keys, not ${keys}" }
+	// It goes on from here.
+	db_put(db, "n", str(n + 1000))?
+	db_close(db)
+	again := db_open(path)?
+	if db_get(again, "n") != str(n + 1000) { fail "a write after the repair is lost" }
+	db_close(again)
+	return str(n)
+}
+
+fn main() {
+	while true {
+		path := read_line() or ""
+		if path == "" { break }
+		println(check(path) catch e { "ERROR ${e}" })
+		flush()
+	}
+}
+'''
+
+TRACE = '''
+// ---- added by tests/tools/db_power.py ----
+global __tr int
+fn __note_op(kind int, h int, off int, p int, n int) {
+	if __tr == 0 {
+		name := env("DB_TRACE") or "trace"
+		__tr = __os_open(name, 1)
+	}
+	head := make([]int, 4)
+	head[0] = kind
+	head[1] = h
+	head[2] = off
+	head[3] = n
+	__os_put(__tr, __buf(__addr(head)), 32)
+	if n > 0 { __os_put(__tr, p, n) }
+}
+fn __os_mark(n int) bool {
+	__note_op(6, 0, n, 0, 0)
+	return true
+}
+// The files of a program that ended without db_close.
+fn __os_leave(a int, b int) {
+	__os_close(a)
+	__os_close(b)
+}
+fn __os_pwrite(h int, p int, n int, off int) bool {
+	__note_op(1, h, off, p, n)
+	return __os_pwrite0(h, p, n, off)
+}
+fn __os_sync(h int) bool {
+	ok := __os_sync0(h)
+	__note_op(2, h, 0, 0, 0)
+	return ok
+}
+fn __os_truncate(h int, size int) bool {
+	__note_op(3, h, size, 0, 0)
+	return __os_truncate0(h, size)
+}
+fn __os_open_excl(path str) int {
+	h := __os_open_excl0(path)
+	__note_op(4, h, 0, __buf(__addr(path)), len(path))
+	return h
+}
+fn __os_delete(path str) bool {
+	__note_op(5, 0, 0, __buf(__addr(path)), len(path))
+	return __os_delete0(path)
+}
+fn __os_sync_dir(path str) {
+	__os_sync_dir0(path)
+	__note_op(7, 0, 0, 0, 0)
+}
+'''
+
+
+def build(tmp):
+    """The writer with the traced std, and the checker with the real one."""
+    # The compiler in Lychee reads std/ from a directory; the one in Rust carries it inside.
+    lyc = os.path.join(tmp, "lyc" + EXE)
+    subprocess.run([LYCHEE, "build", "compiler/lyc.lych", "-o", lyc], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    shutil.copytree(os.path.join(ROOT, "std"), os.path.join(tmp, "std"))
+    for osname in ("os_windows", "os_linux"):
+        p = os.path.join(tmp, "std", osname + ".lych")
+        s = open(p, encoding="utf-8").read()
+        for f in ("pwrite", "sync", "truncate", "open_excl", "delete", "sync_dir"):
+            s, k = re.subn(r"^fn __os_%s\(" % f, "fn __os_%s0(" % f, s, flags=re.M)
+            assert k == 1, f
+        s = s.replace("	__os_sync(fd)\n", "	__os_sync0(fd)\n")
+        open(p, "w", encoding="utf-8", newline="\n").write(s + TRACE)
+    p = os.path.join(tmp, "std", "db.lych")
+    s = open(p, encoding="utf-8").read()
+    s, k = re.subn(r"const __DB_LOG_LIMIT = \d+", "const __DB_LOG_LIMIT = 90000", s)
+    assert k == 1
+    # Test functions of the traced system layer, under names a program may use.
+    s += '\nfn db_mark(n int) { __os_mark(n) }\nfn db_leave(db Db) { __os_leave(db.fd, db.wal) }\n'
+    open(p, "w", encoding="utf-8", newline="\n").write(s)
+    writer = WRITER.replace("if __os_mark(n) { }", "db_mark(n)").replace("__os_leave(db.fd, db.wal)", "db_leave(db)")
+    open(os.path.join(tmp, "writer.lych"), "w", newline="\n").write(writer)
+    open(os.path.join(tmp, "checker.lych"), "w", newline="\n").write(CHECKER)
+    subprocess.run([lyc, "build", "writer.lych", "-o", "writer" + EXE], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([LYCHEE, "build", "checker.lych", "-o", "checker" + EXE], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
+
+
+def read_trace(path):
+    data = open(path, "rb").read()
+    at, ops = 0, []
+    while at < len(data):
+        kind, h, off, n = struct.unpack("<4q", data[at:at + 32])
+        ops.append((kind, h, off, data[at + 32:at + 32 + n]))
+        at += 32 + n
+    return ops
+
+
+class File:
+    """A file: its bytes on the disk for sure, and what happened to it since the last sync."""
+
+    def __init__(self):
+        self.sure = b""
+        self.later = []
+
+    def sync(self):
+        self.sure = self.image(None)
+        self.later = []
+
+    def image(self, rnd):
+        """The bytes with all later writes, or with those that chance let through."""
+        b = bytearray(self.sure)
+        lose = 0 if rnd is None else rnd.choice([0, 0.1, 0.5, 0.9, 1])
+        for off, data in self.later:
+            if data is None:
+                if rnd is None or rnd.random() >= lose:
+                    del b[off:]
+                    b.extend(bytes(off - len(b)))
+                continue
+            if len(b) < off + len(data) and (rnd is None or rnd.random() >= lose):
+                b.extend(bytes(off + len(data) - len(b)))
+            for i in range(0, len(data), 512):
+                piece = data[i:i + 512]
+                if off + i + len(piece) <= len(b) and (rnd is None or rnd.random() >= lose):
+                    b[off + i:off + i + len(piece)] = piece
+        return bytes(b)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--moments", type=int, default=400)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--keep", action="store_true", help="keeps the directory of a wrong state")
+    a = ap.parse_args()
+    rnd = random.Random(a.seed)
+    tmp = tempfile.mkdtemp()
+    build(tmp)
+    subprocess.run([os.path.join(tmp, "writer" + EXE), "p.db"], cwd=tmp, check=True, env=dict(os.environ, DB_TRACE="trace"))
+    ops = read_trace(os.path.join(tmp, "trace"))
+    commits = [i for i, o in enumerate(ops) if o[0] == 6]
+    logs = sum(1 for o in ops if o[0] == 3)
+    # Moments near the ends of a log and the opening of the files are the hard ones.
+    hard = [i for i, o in enumerate(ops) if o[0] in (3, 4, 5, 7)]
+    moments = sorted([rnd.randrange(len(ops) + 1) for _ in range(a.moments // 2)] + [min(max(rnd.choice(hard) + rnd.randrange(-6, 7), 0), len(ops)) for _ in range(a.moments - a.moments // 2)])
+    def start():
+        return subprocess.Popen([os.path.join(tmp, "checker" + EXE)], cwd=tmp, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    checker = start()
+    # name -> file; names whose making or deleting may not be on the disk yet.
+    names, handles, unsure, done, wrong, at = {}, {}, {}, 0, 0, 0
+    for turn, moment in enumerate(moments):
+        while at < moment:
+            kind, h, off, data = ops[at]
+            at += 1
+            if kind == 1:
+                handles[h].later.append((off, data))
+            elif kind == 2:
+                handles[h].sync()
+            elif kind == 3:
+                handles[h].later.append((off, None))
+            elif kind == 4:
+                name = data.decode()
+                if name not in names:
+                    unsure.setdefault(name, []).append(names.get(name))
+                    names[name] = File()
+                handles[h] = names[name]
+            elif kind == 5:
+                name = data.decode()
+                if name in names:
+                    unsure.setdefault(name, []).append(names.pop(name))
+            elif kind == 6:
+                done = off
+            else:
+                unsure.clear()
+        for name in ("p.db", "p.db-wal"):
+            states = [names.get(name)] + unsure.get(name, [])
+            # Windows and the usual file systems of Linux keep the order of names and syncs,
+            # but a deleted log may be there again.
+            f = states[0] if name == "p.db" else rnd.choice(states)
+            path = os.path.join(tmp, "s" + name[1:])
+            if f is None:
+                if os.path.exists(path):
+                    os.remove(path)
+            else:
+                with open(path, "wb") as out:
+                    out.write(f.image(rnd))
+        if a.keep:
+            for name in ("s.db", "s.db-wal"):
+                if os.path.exists(os.path.join(tmp, name)):
+                    shutil.copyfile(os.path.join(tmp, name), os.path.join(tmp, "last-" + name))
+        checker.stdin.write("s.db\n")
+        checker.stdin.flush()
+        said = checker.stdout.readline().strip()
+        if said not in (str(done), str(done + 1)):
+            wrong += 1
+            print("moment %d of %d, %d commits done: %s" % (moment, len(ops), done, said))
+            # A database that did not open well is still open there.
+            checker.stdin.close()
+            checker.wait()
+            if a.keep:
+                break
+            checker = start()
+    checker.stdin.close()
+    checker.wait()
+    if a.keep and wrong:
+        print("the files are last-s.db and last-s.db-wal in " + tmp)
+    else:
+        shutil.rmtree(tmp, ignore_errors=True)
+    print("%d moments of a run with %d commits and %d logs, %d wrong" % (len(moments), len(commits), logs, wrong))
+    return 1 if wrong else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
