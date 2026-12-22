@@ -17,6 +17,10 @@ struct Response {
 	// A server sends this file instead of body, in pieces, and answers Range requests for
 	// parts of it. 404 when it cannot be opened.
 	file str
+	// A server may pack this answer with gzip although the request came with a cookie or a
+	// password. Leave it false when the answer has a secret, such as a CSRF token, beside
+	// text that the visitor chose: its packed size then tells the secret to who listens.
+	gzip bool
 	// Inside: the WebSocket that takes over the connection (ws_accept of std/ws).
 	upgrade int
 }
@@ -312,6 +316,7 @@ fn __hc_request(method str, t HttpTarget, headers map[str]str, body str) str {
 	}
 	if !has(headers, "user-agent") { __pushs(out, "User-Agent: lychee\r\n") }
 	if !has(headers, "accept") { __pushs(out, "Accept: */*\r\n") }
+	if __hc_unpacks(headers) { __pushs(out, "Accept-Encoding: gzip\r\n") }
 	if !has(headers, "content-length") && (len(body) > 0 || method == "POST" || method == "PUT" || method == "PATCH") {
 		__pushs(out, "Content-Length: ${len(body)}\r\n")
 	}
@@ -530,6 +535,7 @@ fn __hc_once(method str, t HttpTarget, headers map[str]str, body str) !Response 
 			fail e
 		}
 		c.used += 1
+		if __hc_unpacks(headers) { __hc_unpack(c, res)? }
 		if (res.headers["connection"] or "") == "close" {
 			__hc_close(c)
 		} else {

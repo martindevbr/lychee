@@ -44,7 +44,7 @@ Also not taken: paths from the project's root (they need a root, and single prog
 
 ## The compiler's own files
 
-A plan, for the release after the one that has packages is pinned in `tools/seed.json`: 0.14.0 does not know them, and builds `compiler/stage1.lych`, which reaches the first eight packages of this list. Each package uses only those above it.
+A plan. `tools/seed.json` pins 0.15.0, the first release that knows packages, so all of `compiler/` may use them. Each package uses only those above it in this list.
 
 | Package | Files | Uses |
 |---|---|---|
@@ -60,6 +60,7 @@ A plan, for the release after the one that has packages is pinned in `tools/seed
 | `interp` | interp* | paths, ir, lower, opt, x64 |
 | `wasm` | wasm* | tree, check, ir, lower, opt, x64 |
 | `riscv` | rv* | tree, check, ir, lower, opt, x64 |
+| `arm64` | arm* | the same |
 | `server` | lsp*, json, mcp: what speaks JSON over standard input | paths, syntax, tree, check, load |
 
 In `compiler/` itself stay the programs (`lyc`, `stage1`, `playground`, `fmt`), the commands and the tests, which are main files or test several packages. So `compiler/*_tests.lych` keeps its paths.

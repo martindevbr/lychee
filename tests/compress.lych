@@ -1,0 +1,125 @@
+// std/compress. tests/tools/diff_compress.py compares it with zlib.
+// Run with: lychee test tests/compress.lych
+import "std/compress"
+import "std/encoding"
+import "std/fs"
+
+fn own(name str) str {
+	return "${exe_path()}-${name}"
+}
+
+// Texts whose bytes repeat a little, a lot and not at all.
+fn samples() []str {
+	noise := make([]byte, 0)
+	x := 12345
+	for i in 0..70000 {
+		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+		append(noise, byte((x >> 16) & 255))
+	}
+	lines := make([]str, 0)
+	for i in 0..3000 { append(lines, "line ${i * i % 977} of a text that says little") }
+	return ["", "a", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "abcabcabcabcabcabcabcabcab", repeat("0123456789abcdef", 5000), join(lines, "\n"), str(noise), "${str(noise[..300])}${repeat("x", 100000)}${str(noise[..300])}"]
+}
+
+test "packs and unpacks" {
+	for s in samples() {
+		assert gunzip(gzip(s))? == s
+		assert zlib_decompress(zlib_compress(s))? == s
+		assert inflate(deflate(s))? == s
+		assert len(gzip(s)) <= len(s) + len(s) / 1000 + 40
+	}
+	assert len(gzip(repeat("a", 1000000))) < 1100
+}
+
+test "in pieces of any size" {
+	for s in samples() {
+		for format in ["gzip", "zlib", "deflate"] {
+			for size in [1, 3, 1000, 65536, 200000] {
+				if len(s) > 1000 && size < 100 { continue }
+				p := packer(format)
+				packed := ""
+				at := 0
+				while at < len(s) {
+					packed += pack(p, s[at..min(at + size, len(s))])
+					at += size
+				}
+				packed += pack_end(p)
+				u := unpacker(format)
+				out := make([]byte, 0)
+				at = 0
+				while at < len(packed) {
+					push(out, unpack(u, packed[at..min(at + size, len(packed))])?)
+					at += size
+				}
+				unpack_end(u)?
+				assert str(out) == s
+			}
+		}
+	}
+}
+
+fn why(data str) str {
+	gunzip(data) catch e { return e }
+	return ""
+}
+
+test "data from elsewhere" {
+	// Made by gzip, with the name of the file in the header, and by zlib.
+	named := hex_decode("1f8b08080000000002ff6e2e74787400cb48cdc9c95728cf2fca49e102002d3b08af0c000000")?
+	assert gunzip(str(named))? == "hello world\n"
+	assert zlib_decompress(str(hex_decode("789ccb48cdc9c90700062c0215")?))? == "hello"
+}
+
+test "limits" {
+	bomb := gzip(repeat("\x00", 3000000))
+	assert len(bomb) < 3100
+	assert why(bomb) == ""
+	e := gunzip_max(bomb, 2999999) catch x { x }
+	assert contains(e, "more than 2999999 bytes")
+	assert len(gunzip_max(bomb, 3000000)?) == 3000000
+	// The limit holds in pieces too, and over all the files in a row.
+	u := unpacker("gzip")
+	u.max = 5000000
+	assert len(unpack(u, bomb)?) == 3000000
+	e = unpack(u, bomb) catch x { x }
+	assert contains(e, "more than 5000000 bytes")
+}
+
+test "damaged data" {
+	z := gzip("the quick brown fox jumps over the lazy dog, the quick brown fox")
+	for n in 0..len(z) { assert why(z[..n]) == "the data is cut short" }
+	for i in 0..len(z) {
+		b := bytes(z)
+		b[i] = byte(b[i] ^ 16)
+		// Nothing checks bytes 4 to 9, the time, a hint and the system, and here bit 4 of the last
+		// packed byte comes after the end.
+		assert (why(str(b)) != "") == (i < 4 || (i > 9 && i != len(z) - 9))
+	}
+	assert why("not gzip at all") == "this is not gzip data"
+	assert why("${z}x") == "the data is cut short" && why("${z}xyzw") == "this is not gzip data"
+	assert gunzip("${z}${z}${"\x00\x00\x00"}")? == repeat("the quick brown fox jumps over the lazy dog, the quick brown fox", 2)
+	e := inflate("\x03\x00junk") catch x { x }
+	assert e == "there is more after the end of the data"
+	// A copy from before the beginning, a stored length that does not match, an unknown block.
+	for bad in ["\x03\x02\x00", "\x01\x01\x00\x00\x00a", "\x07"] {
+		e = inflate(bad) catch x { x }
+		assert starts_with(e, "broken data")
+	}
+}
+
+test "files" {
+	text := join(samples(), "\n")
+	write_file(own("a"), text)?
+	gzip_file(own("a"), own("a.gz"))?
+	assert gunzip(read_file(own("a.gz"))?)? == text
+	gunzip_file(own("a.gz"), own("b"), 0)?
+	assert read_file(own("b"))? == text
+	delete_file(own("b"))?
+	e := ""
+	gunzip_file(own("a.gz"), own("b"), 1000) catch x { e = x }
+	assert contains(e, "more than 1000 bytes") && !file_exists(own("b"))
+	write_file(own("c"), read_file(own("a.gz"))?[..500])?
+	gunzip_file(own("c"), own("b"), 0) catch x { e = x }
+	assert contains(e, "cut short") && !file_exists(own("b"))
+	for f in ["a", "a.gz", "c"] { delete_file(own(f))? }
+}

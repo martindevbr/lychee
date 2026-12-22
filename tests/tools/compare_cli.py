@@ -70,7 +70,7 @@ FILES = {
     "packs6.lych": 'import "mixed"\nfn main() {\n\tprintln(mixed.use(), len(embed("m.lych")), mixed.embed(1))\n\tx := Shap{n: 1}\n\ty := shape(1)\n}\n',
     "fix3.lych": 'fn main() {\n\tif true { println(1) } elif false { println("${x") }\n}\nfn b() { x := "\\q" }\n',
 }
-STD = "core std/http std/http_client std/x509 std/tls13 std/fs std/fs.lych std/json std/math std/time std/encoding std/hash std/csv std/regex std/template std/url std/crypto std/db std/web std/ws std/heap std/deque std/linalg std/solve std/tls std/nothing".split()
+STD = "core std/http std/http_client std/x509 std/tls13 std/fs std/fs.lych std/json std/math std/time std/encoding std/hash std/csv std/regex std/template std/url std/crypto std/db std/web std/ws std/heap std/deque std/linalg std/solve std/compress std/zip std/args std/tls std/nothing".split()
 ODD = ["x y", 'a"b', "%PATH%", "a&b|c", "\\", "end\\", "^", "", "$HOME", "ç日本"]
 
 FIXES = ["fix.lych", "fix2.lych", "fix3.lych", "syntax.lych", "bad8.lych", "none.lych", "main.lych"]

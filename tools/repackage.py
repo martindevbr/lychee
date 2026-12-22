@@ -43,11 +43,12 @@ PACKAGES = {
     "interp": ("interp interp_call interp_check interp_code interp_files interp_host interp_run interp_secret interp_shadow interp_state", "vm_ vs_", "Vm", "VM_"),
     "wasm": ("wasm wasm_cfg wasm_code wasm_emit wasm_func wasm_inst wasm_loops wasm_waits", "wm_ wx_ wc_ wl_ ww_", "Wm Wc Wl Ww", ""),
     "riscv": ("rv rv_alloc rv_arith rv_decode rv_elf rv_emit rv_enc rv_flow rv_lir rv_range rv_select rv_sim rv_stubs rv_trace", "rv_ rs_ rr_ rl_ ru_ rm_ rt_ re_ rd_ rw_", "Rv Rr Rd", "RV_"),
+    "arm64": ("arm arm_asm arm_decode arm_emit arm_func arm_host arm_inst arm_sim arm_stubs arm_sys", "am_ ae_ ax_ an_ as_", "Am Ae Ax An", ""),
     "server": ("lsp lsp_check lsp_complete lsp_names lsp_refs lsp_show lsp_text json mcp", "ls_ js_ mc_", "Ls Mc", "LS_"),
 }
 # A file loses the first part of its name when that is the package; these have another name.
-FILES = {"rv": "riscv"}
-SHORT = {"riscv": "rv_"}
+FILES = {"rv": "riscv", "arm": "arm64"}
+SHORT = {"riscv": "rv_", "arm64": "arm_"}
 KEEP_FILES = {"syntax", "server"}
 # Words that no function may be called after.
 WORDS = set("main embed fn struct enum const import if else for while return match in true false none break continue fail catch or extern test global spawn select as int float byte bool str map chan make len append print println has remove push delete keys sort copy min max abs close send recv".split())
