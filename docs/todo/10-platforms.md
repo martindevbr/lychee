@@ -1,85 +1,32 @@
 # 10. Platforms
 
-**Goal:** one language for every place code runs: microcontrollers, phones, browsers, desktops and servers. The same source should build for each target, and the compiler should say exactly which features a target lacks.
+**Goal:** one language for every place code runs: microcontrollers, phones, browsers, desktops and servers. The same source builds for each target, and the compiler says which features a target lacks.
 
-Today Lychee runs on x86-64 Windows and x86-64 Linux only.
+Today: Windows and Linux on x86-64, WebAssembly, and the ESP32-C3 in a simulator. In branches not merged when this was written: Linux on ARM64 (`agente-wasm`), tested in a simulator, and the ESP32-S3 (`agente-esp32s3`), tested on a board.
 
-## 10.1 More instruction sets (P1, L)
+## 10.1 ARM64 on real processors (P2, S)
 
-**In short:** a new system is a small piece of work now: `compiler/target.lych` describes each, the compiler says what a target lacks, and [BACKEND.md](../BACKEND.md) says what a new one must supply. Instruction sets beyond x86-64, WebAssembly and RISC-V of 32 bits are missing, and so are targets named by triples.
+**In short:** what the branch leaves open: a run on hardware (a CI machine with ARM64 is enough to start), pages of 16 and 64 KB, the checking mode of the interpreter, and speed: the atomic instructions of ARMv8.1, AES, SHA-256 and NEON for std/crypto and std/linalg. A server on ARM64 without the AES instructions is slow at https.
 
-**Underneath:** split the work into three layers.
+Other instruction sets (RISC-V of 64 bits, ARM Thumb-2 for the many Cortex-M boards) come when somebody has the hardware and a use for them. Thumb-2 is the most useful of them.
 
-- **Backends by instruction set**, below the IR. Each is an instruction selector, a register description and an encoder: x86-64 (done), ARM64, ARM Thumb-2, RISC-V (RV32 and RV64), Xtensa, WebAssembly, and later AVR.
-- **Object formats**: PE (done), ELF (done, static only), Mach-O, Wasm modules, raw binary and Intel HEX for chips.
-- **Runtime layers by system**, in Lychee, like `std/os_windows.lych` and `std/os_linux.lych` today. Each layer defines the same `__os_*` functions: Windows, Linux, macOS, the BSDs, Android, iOS, WASI, the browser, FreeRTOS/ESP-IDF, and bare metal with no system at all.
+## 10.2 Microcontrollers: clock, interrupts, sleep (P2, L)
 
-Then a target is a triple such as `riscv32-esp32c3-baremetal` or `arm64-macos`, chosen with `--target`.
+**In short:** programs run on the ESP32-S3 without an operating system. Missing beside the devices of chapter 20: interrupts declared as functions, sleep modes, a first test of the ESP32-C3 on a board, and `lychee flash` and `lychee monitor`, which need serial ports on Windows and Linux ([LIBRARIES.md](../LIBRARIES.md), number 10). The design is in [EMBEDDED.md](../EMBEDDED.md).
 
-**Also needed:**
-- **Capability checks.** A target declares what it has: files, threads, network, floats in hardware, heap size. Using `std/fs` on a chip without files must be a compile error with a clear `fix:`, not a crash.
-- **A portable intermediate.** Every backend shares the same optimizations, so speed work in section 2 helps every target at once.
-- **Testing every target in CI with emulators:** QEMU for ARM, RISC-V and Xtensa, Wasmtime for WASI, and a headless browser.
+## 10.3 Web browsers: a UI library (P2, L)
 
-## 10.2 Microcontrollers (P1, L)
+**In short:** programs run in the browser through WebAssembly and `std/js` ([WASM.md](../WASM.md)), threads included. A page still needs JavaScript or `std/js` by hand for each element: `std/ui`, number 6 of [the libraries](../LIBRARIES.md). Also open: tests in Firefox and Safari.
 
-**Progress** (after 0.13): works in a simulator for the ESP32-C3: RV32IMC generator, system layer, `std/chip`, simulator in Lychee. Missing: a test on a real chip, clock, interrupts, sleep, device libraries, radio, smaller list elements, and Xtensa for the ESP32-S3.
+## 10.4 macOS, and WebAssembly outside the browser (P2, L)
 
-**In short:** run Lychee firmware on chips with a few hundred kilobytes of RAM or less. That covers the ESP32 family, STM32 and other Cortex-M boards, Raspberry Pi Pico (RP2040 and RP2350), nRF52 and nRF53, and even 8-bit AVR (Arduino Uno). The ESP32 work is paused at a bytecode virtual machine prototype.
+**In short:** what many developers sit in front of, and cannot use.
 
 **Underneath:**
-- **Two delivery forms.**
-  - Native code per chip, the fastest form.
-  - A compact bytecode with a tiny interpreter, for chips without a backend yet and for updating programs without reflashing.
-- **Instruction sets:** RISC-V RV32IMC (ESP32-C3/C6/H2, GD32V, CH32V), Xtensa LX6/LX7 (ESP32, ESP32-S3), ARM Thumb-2 (Cortex-M0+/M3/M4/M7/M33), and AVR as a stretch.
-- **Memory with no operating system:**
-  - a fixed heap given at link time, with reference counting kept, because it is deterministic, which suits firmware;
-  - stack and heap limits checked at compile time where possible;
-  - no allocation in interrupt handlers.
-- **Hardware access:**
-  - volatile register reads and writes (item 13.3);
-  - interrupts declared as functions;
-  - a small portable layer for GPIO, timers, I2C, SPI, UART, ADC and PWM, so the same program runs on different boards;
-  - board files that describe pins and peripherals.
-- **Vendor SDKs:** on ESP32, link with ESP-IDF to get Wi-Fi, Bluetooth and FreeRTOS tasks. Elsewhere, run bare metal or on Zephyr or FreeRTOS. Threads (section 5) map to RTOS tasks.
-- **Tooling:** `lychee flash` and `lychee monitor` for each board family, and a size report that shows flash and RAM used by each function.
-- **Low memory:** dead code removal (item 16.3), no runtime parts a program does not use, and integer types of exact width (item 6.3).
-
-The plan and its open questions are in `docs/EMBEDDED.md`.
-
-## 10.3 Web browsers: threads and a UI library (P1, M)
-
-**Now** (after 0.14): threads are done, with workers and messages and no shared memory. Open: tests in Firefox and Safari, cheaper messages between workers (shared memory where a page has the headers), files shared between workers, and a small UI library.
-
-**In short:** Lychee programs run in the browser through WebAssembly and `std/js` ([WASM.md](../WASM.md)).
-
-**What is missing:**
-- threads mapped to Web Workers, where the browser allows it;
-- a small UI library for building pages: components, state and events, designed by the same token measurements as the rest of the language;
-- tests in Firefox and Safari.
-
-## 10.4 Servers and desktops (P2, L)
-
-**In short:** cover every common server and desktop system.
-
-**Underneath:**
-- **ARM64 on Linux and Windows:** cloud servers such as AWS Graviton, and Windows on ARM laptops.
-- **macOS on Intel and Apple Silicon:** a Mach-O writer, calls through `libSystem` (macOS has no stable system call interface), and ad-hoc code signing, which Apple Silicon requires.
-- **FreeBSD, OpenBSD and NetBSD:** small layers, since they are close to Linux.
-- **Containers:** a static Linux binary already runs in an empty container image. Document it and give a template.
-- **WASI:** WebAssembly outside the browser, for serverless platforms and sandboxes (Cloudflare Workers, Fastly, Wasmtime).
+- **macOS on Apple Silicon:** the ARM64 generator, a Mach-O writer, calls through `libSystem` (macOS has no stable system call interface), and ad-hoc code signing. It needs a machine to test on; whether one of CI is enough has to be tried.
+- **WASI:** the modules already use the calls of WASI preview 1, but come with a JavaScript loader. Say what runs under Wasmtime and test it.
+- **Windows on ARM64** comes after macOS: it runs the x86-64 programs.
 
 ## 10.5 Phones (P3, L)
 
-**In short:** Android and iOS apps.
-
-**Underneath:**
-- **Android:** ARM64 Linux with the Android system library (Bionic). An app needs a Java or Kotlin shell, so Lychee would produce a native library (item 13.2) called through JNI.
-- **iOS:** ARM64 Mach-O, a static library linked into an Xcode project, and Apple signing.
-- In both, the UI either stays native or uses a web view with the browser target (item 10.3).
-
-## 10.6 GPUs and accelerators (P3, L)
-
-**In short:** run number-heavy code on graphics cards.
-
-**Underneath:** compile a restricted subset of Lychee (no allocation, no strings) to SPIR-V for Vulkan or to WGSL for WebGPU, the same way other languages offer GPU kernels. This is far from the current goals and is listed so it is not forgotten.
+**In short:** Android and iOS apps. A site or a WebAssembly page works on phones today. A native app needs a library that a Java, Kotlin or Swift shell calls (item 13.2). In doubt whether it is worth it beside the web page.
