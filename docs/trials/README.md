@@ -129,7 +129,7 @@ On 21 December 2026 the sessions were measured step by step while the specificat
 | merged with 0.13 | 1.49 (1.33 to 1.68) | 1.96 (1.84 to 2.08) |
 
 - **The gain on the first five tasks does not carry over.** The new tasks ([more.py](sessions/more.py)) were written before anything was measured on them; there the intervals before and after overlap. Part of the first gain comes from examples in the specification that resemble those tasks: JSON kept in a file, a small server.
-- **The difference is reasoning, not program text.** On the first five tasks a Lychee session reasons 5,559 tokens against 1,931 and the programs are 906 against 868. The summaries of the hidden reasoning show the model composing the program there before writing it. After the changes: 3,700 tokens of reasoning, and programs 13% shorter than Python's.
+- **The difference is reasoning, not program text.** On the first five tasks a Lychee session reasons 5,559 tokens against 1,931 and the programs are 906 against 868. The summaries of the hidden reasoning show the model composing the program there before writing it. After the changes: 3,700 tokens of reasoning, and programs 12% shorter than Python's.
 - **Compile errors are rare** (in 6 of the last 33 sessions), so more accepted syntax saves little.
 - **Lychee was cheaper in one task**, the HTTP API (0.83, and 0.72 in the setup before), where Python needs much more code. A longer program (`vm`, 1.64) or fixing an existing one (`fix`, 1.93) did not make it cheaper.
 
