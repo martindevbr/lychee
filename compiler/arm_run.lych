@@ -1,0 +1,49 @@
+// Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments].
+//
+// For tests, where there is no ARM64: tests/tools/arm.py builds it and uses it. It is no part of
+// `lychee`. LYCHEE_SIM, words with spaces between them: `weak` makes the memory as unordered as
+// the processor may (arm_sim.lych), a number is the most instructions to run, `report` prints
+// how many were run, seed=N another order of the threads.
+
+import "std/fs"
+import "std/host"
+import "arm_host.lych"
+
+// The variables of this process, as `name=value`. A file of /proc has no size to go by.
+fn _environment() []str {
+	name := bytes("/proc/self/environ\0")
+	fd := host_call(2, [0, 0, 0, 0, 0, 0], name, 1)
+	text := make([]byte, 0)
+	b := make([]byte, 65536)
+	while fd >= 0 {
+		n := host_call(0, [fd, 0, len(b), 0, 0, 0], b, 2)
+		if n <= 0 { break }
+		push(text, str(b[..n]))
+	}
+	host_call(3, [fd, 0, 0, 0, 0, 0], b, 0)
+	return filter(split(str(text), "\0"), v => v != "")
+}
+
+fn main() {
+	a := args()
+	if len(a) == 0 || os_name() != "linux" {
+		println("usage, on Linux: arm_run file [arguments]")
+		exit(1)
+	}
+	file := bytes(read_file(a[0]) or "")
+	if len(file) < 64 || file[0] != 0x7F || file[18] != 183 {
+		println("${a[0]} is not a program for ARM64")
+		exit(1)
+	}
+	s := ax_new(full_path(a[0]) or a[0], file, a[1..], _environment())
+	report := false
+	for w in split(env("LYCHEE_SIM") or "", " ") {
+		if w == "weak" { s.weak = true }
+		if w == "report" { report = true }
+		if starts_with(w, "seed=") { s.rnd = parse_int(w[5..]) or 1 }
+		s.host.limit = parse_int(w) or s.host.limit
+	}
+	code := ax_go(s)
+	if report { print_err("${s.count} instructions\n") }
+	exit(code)
+}

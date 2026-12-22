@@ -34,8 +34,12 @@ struct PxTarget {
 	lacks []PxLack
 }
 
-// The target of a mode of px_load (LD_LINUX, LD_WASM and LD_CHIP of load.lych).
+// With LD_LINUX of load.lych: for ARM64 instead of x86-64.
+const LD_ARM = 128
+
+// The target of a mode of px_load (LD_LINUX, LD_WASM and LD_CHIP of load.lych, LD_ARM).
 fn tg_of(mode int) PxTarget {
+	if mode & LD_ARM != 0 { return PxTarget{name: "linux-arm64", system: "Linux on ARM64", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_arm64"], tls: "tls_linux", prefix: "__arm_", js: false, dlls: false, lacks: []} }
 	if mode & 32 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
 		return PxTarget{name: "esp32c3", system: "the ESP32-C3", layer: ["os_chip", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks"], tls: "tls_wasm", prefix: "__chip_", js: false, chip: true, dlls: false, lacks: [

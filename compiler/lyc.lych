@@ -21,6 +21,7 @@ import "std/fs"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
+import "arm.lych"
 import "lyc_chip.lych"
 import "lyc_wasm.lych"
 import "fixes.lych"
@@ -49,7 +50,7 @@ fn lyc_usage() str {
   upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
   --json                      diagnostics as JSON lines
-  --target windows|linux|wasm|esp32c3  system the program is built for; default: this one"
+  --target windows|linux|linux-arm64|wasm|esp32c3  system the program is built for; default: this one"
 }
 
 // ---- where things are ----
@@ -158,6 +159,11 @@ fn lyc_compile(path str, job LycJob) ?[]byte {
 			lyc_report_time(clock)
 			return module
 		}
+		if job.mode & LD_ARM != 0 {
+			g := am_generate(am_prepare(cx, funcs), false)
+			lyc_step(clock, "opt, alloc and emit")
+			return am_build(g.out)
+		}
 		p := bk_optimize(cx, funcs, linux)
 		lyc_step(clock, "opt")
 		g := xm_generate(p, false)
@@ -235,13 +241,15 @@ fn lyc_form(what str, path str, mode int) bool {
 				print(bk_text(wm_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), []))
 				return true
 			}
-			p := bk_optimize(cx, funcs, mode & LD_LINUX != 0)
+			arm := mode & LD_ARM != 0
+			p := BkProg{cx: cx, linux: true, funcs: [], keep: [], helpers: []}
+			if arm { p = am_prepare(cx, funcs) } else { p = bk_optimize(cx, funcs, mode & LD_LINUX != 0) }
 			lyc_step(clock, "opt")
 			homes := make([]?RaAlloc, len(funcs))
-			if what != "opt" { homes = bk_allocate(p) }
+			if what != "opt" && !arm { homes = bk_allocate(p) }
 			lyc_step(clock, "alloc")
 			listing := make([]str, 0)
-			if what == "code" { listing = xm_generate(p, true).listing }
+			if what == "code" && arm { listing = am_generate(p, true).listing } else if what == "code" { listing = xm_generate(p, true).listing }
 			print(bk_text(p, homes, listing))
 		}
 		lyc_step(clock, "print")
@@ -332,6 +340,7 @@ struct LycArgs {
 	linux bool
 	wasm bool
 	chip bool
+	arm bool
 	json bool
 	tests bool
 	// the file and what follows it
@@ -355,11 +364,12 @@ fn lyc_args() LycArgs {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" && value != "wasm" && value != "esp32c3" {
-			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target wasm` or `--target esp32c3`")
+		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "wasm" && value != "esp32c3" {
+			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm` or `--target esp32c3`")
 			exit(1)
 		}
-		o.linux = value == "linux"
+		o.arm = value == "linux-arm64"
+		o.linux = value == "linux" || o.arm
 		o.wasm = value == "wasm"
 		o.chip = value == "esp32c3"
 	}
@@ -383,6 +393,7 @@ fn lyc_args() LycArgs {
 // The job of a command with its options.
 fn lyc_job(o LycArgs, mode int) LycJob {
 	if o.linux { mode += LD_LINUX }
+	if o.arm { mode += LD_ARM }
 	if o.wasm { mode += LD_WASM }
 	if o.chip { mode += LD_CHIP }
 	return LycJob{mode: mode, json: o.json}

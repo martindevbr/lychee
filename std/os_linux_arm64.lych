@@ -1,0 +1,106 @@
+// Operating system layer for Linux on ARM64: what differs from x86-64. The rest is std/os_linux*.lych.
+//
+// The compiler puts the function __arm_NAME in the place of __NAME, and gives the system calls
+// their other numbers (compiler/arm_sys.lych). Here is what has another layout in memory.
+
+// Machine code of the compiler (compiler/arm_stubs.lych): forward copy, and fill.
+fn __arm_copy(d int, s int, n int) { }
+fn __arm_fill(d int, n int, v int) { }
+
+// ---- faults ----
+// The kernel calls the handler with the signal, a siginfo and a ucontext. In the ucontext the machine state starts at 176: the address that faulted, x0 to x30, the
+// stack pointer at 432 and the instruction at 440.
+
+// The return address of the function that faulted, as x30 had it.
+global __arm_link int
+
+fn __arm_os_fault(signal int, info int, uc int) {
+	sp := __ld(uc + 432)
+	pc := __ld(uc + 440)
+	__arm_link = __ld(uc + 424)
+	d := __ld(uc + 176) - sp
+	if d > -65536 && d < 65536 { __fault("stack overflow", sp, pc) }
+	__fault("invalid memory access", sp, pc)
+}
+
+// On this processor a call leaves the return address in x30, and the function stores it. A
+// fault before that, which is what a stack overflow is, has to go on from x30; the table marks
+// that part of a function with bit 30 of the depth.
+fn __arm_fault_text(what str, sp int, pc int) str {
+	t := __trace_table()
+	base := __code_start()
+	e := __tr_func(t, pc - base)
+	text := ""
+	if e == 0 {
+		// A function without a frame.
+		text = __trace(sp, __arm_link, false)
+	} else {
+		depth := __tr_depth(t, e, pc - base - (__ld(e) & 0xFFFFFFFF))
+		if depth == 0 || depth & 0x40000000 != 0 {
+			if depth != 0 { sp += (depth & 0x3FFFFFFF) + 8 }
+			text = __tr_line(t, e, -1)
+			if text != "" { text = "${text}\n" }
+			text = "${text}${__trace(sp, __arm_link, false)}"
+		} else {
+			text = __trace(sp, pc, true)
+		}
+	}
+	name := "?"
+	if starts_with(text, "  at ") {
+		n := 5
+		while n < len(text) && text[n] != 10 && text[n] != 32 { n += 1 }
+		name = text[5..n]
+	}
+	return "trap: ${what} in ${name}\n${text}"
+}
+
+// ---- files ----
+
+fn __arm_st_mode(st int) int {
+	return __ld(st + 16)
+}
+
+// ---- waiting for descriptors ----
+
+// ppoll takes the time as seconds and nanoseconds.
+fn __arm_poll(fds int, n int, ms int) int {
+	at := 0
+	if ms >= 0 {
+		// Its own place: callers keep their records in the scratch block.
+		at = __scratch() + 240
+		__st(at, ms / 1000)
+		__st(at + 8, ms % 1000 * 1000000)
+	}
+	return __syscall(271, fds, n, at, 0, 8, 0)
+}
+
+// Here struct epoll_event has 16 bytes: the events, 4 unused bytes, the data.
+fn __arm_os_poll_ctl(p int, op int, fd int, events int) {
+	ev := __scratch()
+	__st(ev, events)
+	__st(ev + 8, fd)
+	__syscall(233, p, op, fd, ev, 0, 0)
+}
+
+// The records become pairs (socket, flags) in place.
+fn __arm_os_poll_wait(p int, ev int, max int, ms int) int {
+	n := __syscall(281, p, ev, max, ms, 0, 8)
+	if n < 0 { return 0 }
+	for i in 0..n {
+		at := ev + i * 16
+		e := __ld(at) & 4294967295
+		fd := __ld(at + 8)
+		f := 0
+		// EPOLLIN EPOLLERR EPOLLHUP EPOLLRDHUP
+		if e & 8217 != 0 { f = 1 }
+		if e & 4 != 0 { f = f | 2 }
+		__st(at, fd)
+		__st(at + 8, f)
+	}
+	return n
+}
+
+// std/host gives numbers of x86-64, and only what the interpreter asks for.
+fn __arm_os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+	return -38
+}

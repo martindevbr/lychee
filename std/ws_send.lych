@@ -123,8 +123,8 @@ fn __ws_flush(core int) int {
 // closes it; until then its number cannot go to another connection.
 fn __ws_kill(core int) {
 	if __ld(core + 64) == 2 { return }
-	__st(core + 64, 2)
 	if __ld(core + 200) == 0 { __st(core + 200, 1006) }
+	__set_shared(core + 64, 2)
 	__ws_clear(core)
 	if __ld(core + 56) != -1 { __os_shutdown_both(__ld(core + 56)) }
 }
@@ -196,7 +196,7 @@ fn __ws_send(ws Ws, op int, data str) ! {
 	if !ok || __ws_flush(core) < 0 { fail __ws_over(core) }
 	while own && __ld(core + 88) > __WS_AHEAD {
 		if time_ms() - __ld(core + 104) > __WS_PING_MS || __ws_stop(core) { __ws_end(core) }
-		if __ld(core + 64) == 2 { fail __ws_over(core) }
+		if __get_shared(core + 64) == 2 { fail __ws_over(core) }
 		__os_poll_fd(__ld(core + 56), true, 250)
 		__ws_flush(core)
 	}

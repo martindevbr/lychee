@@ -19,6 +19,14 @@ fn __cas(p int, old int, new int) int { return 0 }
 fn __xadd(p int, v int) int { return 0 }
 fn __pause() { }
 
+// Reads or writes a word of shared memory outside of a lock, where the word says something about
+// other words: whoever reads the value with __get_shared sees also what the thread that wrote it
+// with __set_shared had written before. x86-64 does this with every access. ARM64 does not, and
+// the compiler puts its instructions for it in the place of these bodies. An address that __cas
+// published needs neither: what is read through an address is never older than the address.
+fn __get_shared(p int) int { return __ld(p) }
+fn __set_shared(p int, v int) { __st(p, v) }
+
 // What the processor has for std/hash, std/crypto and std/linalg: 1 AES and carry-less
 // multiplication, 2 SHA-256, 4 AVX2, 8 the machine code routines are there
 // (tools/gen_stubs.py), 32 AVX2 and FMA. 16 marks the answer as known. In the interpreter
