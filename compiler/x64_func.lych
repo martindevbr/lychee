@@ -284,11 +284,11 @@ fn xe_stub(e XmEmit, s XmStub) {
 		xm_jmp(a, s.back)
 	} else if s.kind == XT_CPU {
 		regs := ra_caller_order()
+		// r10 too: the arguments of __sum_run may be in place already.
+		append(regs, XM_S0)
 		for r in regs { xm_push(a, r) }
-		xm_alu_i(a, 5, RA_RSP, 8)
 		xe_call(e, e.g.p.cx.index["__cpu_crypto"])
-		xe_site(e, 0, len(regs) + 1)
-		xm_alu_i(a, 0, RA_RSP, 8)
+		xe_site(e, 0, len(regs))
 		// or rax, 16: known, as in __cpu
 		xm_alu_i(a, 1, RA_RAX, 16)
 		xm_mov(a, XM_S1, RA_RAX)

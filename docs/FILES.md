@@ -8,13 +8,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 |---|---|---|
 | arm | 290 | Intermediate form to ARM64 machine code, for Linux |
 | arm_asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
-| arm_crypto | 430 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
+| arm_chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
+| arm_crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
 | arm_crypto_tests | 160 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
 | arm_decode | 420 | Decodes ARM64 instructions, for the simulator |
 | arm_emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
-| arm_func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
+| arm_func | 300 | An ARM64 function as a whole: its frame, the code out of line, calls |
 | arm_host | 480 | A simulator of ARM64 programs: system calls, threads and signals |
-| arm_inst | 460 | Instructions of the intermediate form as ARM64 instructions |
+| arm_inst | 480 | Instructions of the intermediate form as ARM64 instructions |
 | arm_memory | 280 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
 | arm_numbers | 330 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
 | arm_numbers_tests | 220 | Tests of the ARM64 machine code for long numbers against std/big, most of all where a carry is rare: numbers full of ones or zeros, and those next to the ... |
@@ -24,11 +25,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm_sys | 80 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
-| arm_vector | 340 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
+| arm_vec | 290 | Programs for vectors (opt_vec_ops.lych) as ARM64 machine code, two lanes at a time |
+| arm_vec_tests | 270 | Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared with a plain reading of opt_vec_ops.lych, element by ... |
+| arm_vector | 520 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
 | arm_x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of arm_numbers.lych |
 | ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| back | 190 | From the lowered program to the homes of its registers: what comes before machine code |
-| back_parts | 500 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
+| back_parts | 490 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back_texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | borrow | 430 | Which references need no count of their own |
 | check | 440 | Name resolution and type checking |
@@ -37,7 +40,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_cases | 740 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_expr | 560 | Checks expressions: names, literals, indexing, error handling |
 | check_generic | 570 | Checks function literals and calls of generic functions, variants and structs |
-| check_json | 550 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check_json | 570 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check_match | 290 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check_names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check_ops | 300 | Checks `make`, fields, struct literals and operators |
@@ -51,7 +54,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 470 | Typed nodes, and conversions between types |
 | cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 1000 | Written by tools/gen_stubs.py; do not edit |
+| crypto_code | 1030 | Written by tools/gen_stubs.py; do not edit |
 | doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | elf | 130 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 290 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -101,7 +104,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | opt | 340 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
-| opt_fold | 440 | Passes: constants and copies, and dead code |
+| opt_fold | 450 | Passes: constants and copies, and dead code |
 | opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
 | opt_hold | 70 | Pass: float constants of a loop, in registers |
@@ -130,7 +133,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | regalloc | 430 | Register allocation by linear scan over live ranges |
 | regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
-| rv | 400 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| rv | 410 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
 | rv_arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | rv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
@@ -171,7 +174,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64_asm | 410 | Encoding of x86-64 instructions, labels and jumps |
 | x64_func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64_inst | 390 | Instructions of the intermediate form to machine code |
-| x64_operands | 440 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64_operands | 450 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64_trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
 | x64_vec | 380 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | xt | 300 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
@@ -260,8 +263,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 360 | JSON values, parsing and writing, and typed conversion |
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
-| json_text | 140 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
-| json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
+| json_text | 340 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
+| json_typed | 550 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
@@ -320,19 +323,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 730 | Lychee runtime and core library |
+| prelude | 330 | Lychee runtime and core library |
 | prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 500 | Core library: floats to text and back, exactly |
 | prelude_format | 260 | Core library: rounding, fmt, repeat and padding |
+| prelude_heap | 400 | Core library: the heap |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 400 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 530 | Core library: map, filter, fold and sorting |
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
-| prelude_text | 540 | Core library: functions over texts, and small ones over numbers and lists |
+| prelude_text | 600 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 290 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |

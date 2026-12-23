@@ -98,12 +98,13 @@ fn __arm_told(kind int) int {
 // ---- the processor ----
 
 // For __cpu in std/prelude_threads.lych: 1 with the instructions for AES and for products of
-// polynomials, 2 with those for SHA-256. Without a word from the kernel there are none.
+// polynomials, 2 with those for SHA-256; without a word from the kernel there are none. 4 and 8
+// are ChaCha20 and Poly1305, which need what every ARM64 processor has.
 fn __arm_cpu_crypto() int {
 	has := __arm_told(16)
-	out := 0
+	out := 12
 	// HWCAP_AES and HWCAP_PMULL, HWCAP_SHA2
-	if has & 24 == 24 { out = 1 }
+	if has & 24 == 24 { out = out | 1 }
 	if has & 64 != 0 { out = out | 2 }
 	return out
 }

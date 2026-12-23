@@ -77,7 +77,7 @@ Bytes of the module, with function names and the table for traces, against the W
 | Program | WebAssembly | gzip | Native |
 |---|---|---|---|
 | `docs/bench/hello.lych` | 349 | 293 | 1,024 |
-| `docs/bench/trees.lych` | 9,933 | 4,872 | 19,456 |
+| `docs/bench/trees.lych` | 10,103 | 4,872 | 19,456 |
 | `docs/bench/words.lych` | 24,869 | 11,028 | 33,280 |
 | the compiler of the playground, with the library as text | 2,430,365 | 755,039 | not built |
 

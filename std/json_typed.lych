@@ -108,6 +108,15 @@ fn __json_missing(seg str) str {
 
 // The next byte after spaces, or -1 at the end of the text.
 fn __json_peek(r JsonReader) int {
+	at := r.at
+	if at < len(r.text) {
+		c := r.text[at]
+		if c > ' ' { return c }
+	}
+	return __json_peek_on(r)
+}
+
+fn __json_peek_on(r JsonReader) int {
 	text := r.text
 	n := len(text)
 	i := r.at
@@ -186,7 +195,9 @@ fn __json_empty(r JsonReader, close int) bool {
 
 // After an item: true after a comma, false after the closing bracket.
 fn __json_next(r JsonReader, close int) !bool {
-	c := __json_peek(r)
+	c := -1
+	if r.at < len(r.text) { c = r.text[r.at] }
+	if c <= ' ' { c = __json_peek(r) }
 	if c == ',' {
 		r.at += 1
 		return true
@@ -329,6 +340,8 @@ fn __json_loose(r JsonReader) !str {
 }
 
 fn __json_dec_int(r JsonReader) !int {
+	v := __json_short_int(r)
+	if v != __JSON_NO_INT { return v }
 	c := __json_peek(r)
 	if c == '"' && r.quoted {
 		at := r.at
@@ -347,7 +360,7 @@ fn __json_dec_int(r JsonReader) !int {
 	neg := c == '-'
 	if neg { i += 1 }
 	// Accumulated as a negative number, which has the larger range.
-	v := 0
+	v = 0
 	lim := 7
 	if neg { lim = 8 }
 	digits := 0
@@ -387,49 +400,9 @@ fn __json_dec_byte(r JsonReader) !byte {
 	return byte(v)
 }
 
-// The number at r.at, moving past it, when it is one of at most 18 digits without an exponent. NaN,
-// and nothing is read, for every other text.
-fn __json_short(r JsonReader) float {
-	text := r.text
-	n := len(text)
-	i := r.at
-	neg := i < n && text[i] == '-'
-	if neg { i += 1 }
-	m := 0
-	from := i
-	while i < n {
-		d := text[i] - 48
-		if d < 0 || d > 9 { break }
-		m = m * 10 + d
-		i += 1
-		if m >= 100000000000000000 { return 0.0 / 0.0 }
-	}
-	exp := 0
-	if i > from && i < n && text[i] == '.' {
-		i += 1
-		from = i
-		while i < n {
-			d := text[i] - 48
-			if d < 0 || d > 9 { break }
-			if m >= 100000000000000000 { return 0.0 / 0.0 }
-			m = m * 10 + d
-			i += 1
-		}
-		exp = from - i
-	}
-	if i == from { return 0.0 / 0.0 }
-	if i < n {
-		c := text[i]
-		if c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-' { return 0.0 / 0.0 }
-	}
-	x := __short_float(m, exp)
-	if x < 0.0 { return 0.0 / 0.0 }
-	r.at = i
-	if neg { return -x }
-	return x
-}
-
 fn __json_dec_float(r JsonReader) !float {
+	x := __json_short(r)
+	if x == x { return x }
 	c := __json_peek(r)
 	if c == '"' && r.quoted {
 		at := r.at
@@ -442,8 +415,6 @@ fn __json_dec_float(r JsonReader) !float {
 	}
 	if c != '-' && (c < '0' || c > '9') { fail __json_expected(r, "float") }
 	start := r.at
-	x := __json_short(r)
-	if x == x { return x }
 	__json_number_end(r)
 	return __json_float(r.text, start, r.at) catch e {
 		r.at = start
@@ -463,11 +434,6 @@ fn __json_dec_bool(r JsonReader) !bool {
 		r.at = at
 	}
 	fail __json_expected(r, "bool")
-}
-
-fn __json_dec_str(r JsonReader) !str {
-	if __json_peek(r) != '"' { fail __json_expected(r, "str") }
-	return __json_string(r)
 }
 
 fn __json_dec_list[E](r JsonReader) ![]E {

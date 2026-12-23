@@ -52,4 +52,25 @@ fn main() ! {
 		}
 		println("aes-${size * 8}, all lengths: ${all}")
 	}
+
+	all = 0
+	for n in lens {
+		key := noise(32, n + 77)
+		nonce := noise(12, n * 5)
+		aad := noise(n % 41, n + 6)
+		text := noise(n, n + 11)
+		sealed := chacha20_poly1305_seal(key, nonce, aad, text)
+		all = (all * 31 + mark(sealed) + mark(chacha20(key, nonce, n * 1000003 & 0xFFFFFFFF, text)) + mark(poly1305(key, text))) & 0xFFFFFFFFFF
+		if n % 75 == 0 { println("chacha20-poly1305 ${n}: ${hex_encode(sealed[max(0, len(sealed) - 24)..])}") }
+		assert chacha20_poly1305_open(key, nonce, aad, sealed)? == text
+		at := n * 7 % len(sealed)
+		sealed[at] = byte(int(sealed[at]) ^ 1 << (n % 8))
+		changed := chacha20_poly1305_open(key, nonce, aad, sealed) catch e { bytes(e) }
+		assert str(changed) == "message authentication failed"
+	}
+	println("chacha20-poly1305, all lengths: ${all}")
+	// The counter goes over 2^32 inside a group of blocks, and the hash is at its largest.
+	ones := make([]byte, 1100, byte(255))
+	println("over the end of the counter: ${mark(chacha20(noise(32, 1), noise(12, 2), 0xFFFFFFFE, ones))}")
+	for n in [16, 64, 320, 1100] { println("hash of ones ${n}: ${hex_encode(poly1305(ones[..32], ones[..n]))}") }
 }

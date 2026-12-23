@@ -116,6 +116,9 @@ fn xm_info(g XmGen, f IrFunc) XmInfo {
 				// It may call __cpu_crypto, and keeps values at the bottom of the frame.
 				q.calls = true
 				q.out_words = max(q.out_words, xv_words(f.vecs[i.c]))
+			} else if op == IR_CALL && i.sub == OP_LEAF {
+				// It may call __cpu_crypto too.
+				q.calls = true
 			} else if op == IR_CALL && i.sub >= 0 {
 				q.calls = true
 				count := 0

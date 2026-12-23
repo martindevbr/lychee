@@ -6,12 +6,16 @@
 
 import "arm_decode.lych"
 import "arm_memory.lych"
+import "arm_sim.lych"
+import "std/math"
 
 // Memory: 16 bytes, or two times 16.
 const AD_LDRQ = 100
 const AD_STRQ = 101
 const AD_LDPQ = 102
 const AD_STPQ = 103
+// four times the 32 bits there
+const AD_LD1R = 104
 // ---- 16 bytes at once
 const AD_VEOR = 110
 const AD_VORR = 111
@@ -35,6 +39,50 @@ const AD_SHA256H = 125
 const AD_SHA256H2 = 126
 const AD_SHA256SU0 = 127
 const AD_SHA256SU1 = 128
+// words of 32 bits: left by imm; right by imm, under the bits of d that are left over
+const AD_VSHL = 130
+const AD_VSRI = 131
+// the halves of each word exchanged
+const AD_VREV16 = 132
+// the bytes of n that m names, 0 for a place outside
+const AD_VTBL = 133
+// the even or the odd parts, of `size` bytes, of n and m in turns
+const AD_VTRN1 = 134
+const AD_VTRN2 = 135
+// two parts of 64 bits; shifts by imm; comparisons give all ones; ints are signed
+const AD_DADD = 136
+const AD_DSUB = 137
+const AD_DSHL = 138
+const AD_DUSHR = 139
+const AD_DCMGT = 140
+const AD_DCMEQ = 141
+const AD_VNOT = 142
+// the bits of n go into d where m has ones, or zeros
+const AD_VBIT = 143
+const AD_VBIF = 144
+// two floats
+const AD_DFADD = 145
+const AD_DFSUB = 146
+const AD_DFMUL = 147
+const AD_DFDIV = 148
+const AD_DFSQRT = 149
+// d += n * m, rounded once
+const AD_DFMLA = 150
+const AD_DFCMGT = 151
+const AD_DFCMEQ = 152
+const AD_DSCVTF = 153
+// one float: n when the condition imm holds, else m; and n * m + a, rounded once
+const AD_FCSEL = 154
+const AD_FMADD = 155
+
+// Codes of instructions with three registers, and with two.
+fn _threes() [][]int {
+	return [[0x4EE08400, AD_DADD], [0x6EE08400, AD_DSUB], [0x4EE03400, AD_DCMGT], [0x6EE08C00, AD_DCMEQ], [0x6EA01C00, AD_VBIT], [0x6EE01C00, AD_VBIF], [0x4E60D400, AD_DFADD], [0x4EE0D400, AD_DFSUB], [0x6E60DC00, AD_DFMUL], [0x6E60FC00, AD_DFDIV], [0x4E60CC00, AD_DFMLA], [0x6EE0E400, AD_DFCMGT], [0x4E60E400, AD_DFCMEQ]]
+}
+
+fn _twos() [][]int {
+	return [[0x6E205800, AD_VNOT], [0x6EE1F800, AD_DFSQRT], [0x4E61D800, AD_DSCVTF]]
+}
 
 // ---- decoding ----
 
@@ -64,6 +112,48 @@ fn av_decode(w int, i AdInst) {
 	if two == 0x4E284800 { i.op = AD_AESE }
 	if two == 0x4E286800 { i.op = AD_AESMC }
 	if two == 0x5E282800 { i.op = AD_SHA256SU0 }
+	for x in _threes() {
+		if three == x[0] { i.op = x[1] }
+	}
+	for x in _twos() {
+		if two == x[0] { i.op = x[1] }
+	}
+	// 64 to 127 in the field of a shift mean parts of 64 bits.
+	if w & 0xFFC0FC00 == 0x4F405400 {
+		i.op = AD_DSHL
+		i.imm = _bits(w, 21, 16)
+	}
+	if w & 0xFFC0FC00 == 0x6F400400 {
+		i.op = AD_DUSHR
+		i.imm = 64 - _bits(w, 21, 16)
+	}
+	if w & 0xFFE00C00 == 0x1E600C00 {
+		i.op = AD_FCSEL
+		i.imm = _bits(w, 15, 12)
+	}
+	if w & 0xFFE08000 == 0x1F400000 {
+		i.op = AD_FMADD
+		i.ra = _bits(w, 14, 10)
+	}
+	if i.op == AD_FCSEL || i.op == AD_FMADD { return }
+	if two == 0x4D40C800 {
+		i.op = AD_LD1R
+		if i.rn == 31 { i.rn = 32 }
+	}
+	if two == 0x6E600800 { i.op = AD_VREV16 }
+	if three == 0x4E000000 { i.op = AD_VTBL }
+	if three & 0xFFBFFFFF == 0x4E802800 { i.op = AD_VTRN1 }
+	if three & 0xFFBFFFFF == 0x4E806800 { i.op = AD_VTRN2 }
+	if i.op == AD_VTRN1 || i.op == AD_VTRN2 { i.size = 4 << _bits(w, 22, 22) }
+	// A shift from 32 to 63 in this field means words of 32 bits.
+	if w & 0xFFE0FC00 == 0x4F205400 {
+		i.op = AD_VSHL
+		i.imm = _bits(w, 20, 16)
+	}
+	if w & 0xFFE0FC00 == 0x6F204400 {
+		i.op = AD_VSRI
+		i.imm = 32 - _bits(w, 20, 16)
+	}
 	if w & 0xFFE08400 == 0x6E000000 {
 		i.op = AD_VEXT
 		i.imm = _bits(w, 14, 11)
@@ -88,7 +178,7 @@ fn av_decode(w int, i AdInst) {
 fn av_has(op int, hwcap int) bool {
 	if op == AD_AESE || op == AD_AESMC { return hwcap & 8 != 0 }
 	if op == AD_PMULL || op == AD_PMULL2 { return hwcap & 16 != 0 }
-	return op < AD_SHA256H || hwcap & 64 != 0
+	return op < AD_SHA256H || op >= AD_VSHL || hwcap & 64 != 0
 }
 
 // ---- parts ----
@@ -241,11 +331,103 @@ fn _sha(t AxThread, i AdInst) {
 	}
 }
 
+// ---- moves inside registers ----
+
+fn _move(t AxThread, i AdInst) {
+	op := i.op
+	if op == AD_VSHL || op == AD_VSRI {
+		d := _words(t, i.rd)
+		for k, x in _words(t, i.rn) {
+			if op == AD_VSHL { d[k] = x << i.imm } else { d[k] = x >> i.imm | (d[k] & (-1 << (32 - i.imm))) }
+		}
+		_set_words(t, i.rd, d)
+		return
+	}
+	if op == AD_VREV16 {
+		_set_words(t, i.rd, map(_words(t, i.rn), x => (x >> 16) | (x << 16)))
+		return
+	}
+	if op == AD_VTBL {
+		from := _bytes_of(t, i.rn)
+		_set(t, i.rd, map(_bytes_of(t, i.rm), k => from[k & 15] * int(k < 16)))
+		return
+	}
+	n := _bytes_of(t, i.rn)
+	m := _bytes_of(t, i.rm)
+	out := make([]int, 16)
+	first := 0
+	if op == AD_VTRN2 { first = i.size }
+	for k in 0..16 {
+		// The pairs of parts: the first is from n, the second from m.
+		pair := k & -(2 * i.size)
+		at := pair + first + (k & (i.size - 1))
+		if k & i.size == 0 { out[k] = n[at] } else { out[k] = m[at] }
+	}
+	_set(t, i.rd, out)
+}
+
+// ---- two parts of 64 bits ----
+
+fn _ones(yes bool) int {
+	if yes { return -1 }
+	return 0
+}
+
+// One part of the result, from those of d, n and m.
+fn _double(op int, imm int, d int, n int, m int) int {
+	if op == AD_DADD { return wrapping_add(n, m) }
+	if op == AD_DSUB { return wrapping_sub(n, m) }
+	if op == AD_DSHL { return n << imm }
+	if op == AD_DUSHR { return (n >> imm) & ax_ones(64 - imm) }
+	if op == AD_DCMGT { return _ones(n > m) }
+	if op == AD_DCMEQ { return _ones(n == m) }
+	if op == AD_VNOT { return n ^ -1 }
+	if op == AD_VBIT { return (d & (m ^ -1)) | (n & m) }
+	if op == AD_VBIF { return (d & m) | (n & (m ^ -1)) }
+	if op == AD_DSCVTF { return float_bits(float(n)) }
+	x := float_from_bits(n)
+	y := float_from_bits(m)
+	if op == AD_DFCMGT { return _ones(x > y) }
+	if op == AD_DFCMEQ { return _ones(x == y) }
+	if op == AD_DFMLA { return av_fma(n, m, d) }
+	if op == AD_DFADD { return ax_float2(AD_FADD, n, m) }
+	if op == AD_DFSUB { return ax_float2(AD_FSUB, n, m) }
+	if op == AD_DFMUL { return ax_float2(AD_FMUL, n, m) }
+	if op == AD_DFDIV { return ax_float2(AD_FDIV, n, m) }
+	r := float_bits(sqrt(x))
+	if x != x { return n | 0x8000000000000 }
+	if r & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 { return 0x7FF8000000000000 }
+	return r
+}
+
+// a * b + c, rounded once. The bits of a NaN that comes out are not those of the processor.
+fn av_fma(a int, b int, c int) int {
+	r := fma(float_from_bits(a), float_from_bits(b), float_from_bits(c))
+	if r != r { return 0x7FF8000000000000 }
+	return float_bits(r)
+}
+
+fn _doubles(t AxThread, i AdInst) {
+	if i.op == AD_FMADD {
+		t.d[i.rd] = av_fma(t.d[i.rn], t.d[i.rm], t.d[i.ra])
+		t.hi[i.rd] = 0
+		return
+	}
+	lo := _double(i.op, i.imm, t.d[i.rd], t.d[i.rn], t.d[i.rm])
+	hi := _double(i.op, i.imm, t.hi[i.rd], t.hi[i.rn], t.hi[i.rm])
+	t.d[i.rd] = lo
+	t.hi[i.rd] = hi
+}
+
 // ---- running ----
 
 fn av_run(s AxSim, t AxThread, i AdInst) {
 	op := i.op
-	if op == AD_AESE || op == AD_AESMC {
+	if op >= AD_DADD {
+		_doubles(t, i)
+	} else if op >= AD_VSHL {
+		_move(t, i)
+	} else if op == AD_AESE || op == AD_AESMC {
 		_aes(s, t, i)
 	} else if op == AD_PMULL {
 		_polynomial(t, i.rd, t.d[i.rn], t.d[i.rm])
@@ -317,6 +499,11 @@ fn av_run(s AxSim, t AxThread, i AdInst) {
 
 // 16 bytes as two loads or stores of 8: the processor promises no more.
 fn av_memory(s AxSim, t AxThread, i AdInst, p int, from int) {
+	if i.op == AD_LD1R {
+		v := ax_load(s, t, p, 4, from, 33) & 0xFFFFFFFF
+		if s.fault == 0 { _set_words(t, i.rd, [v, v, v, v]) }
+		return
+	}
 	pair := i.op == AD_LDPQ || i.op == AD_STPQ
 	regs := [i.rd]
 	if pair { append(regs, i.ra) }
