@@ -97,10 +97,48 @@ fn bisect[T](xs []T, v T) int {
 	return lo
 }
 
+// The first k below n & -16 where the byte at p + k is the low one of `pair` and the byte at
+// p + off + k the high one, or n & -16. On x86-64 this is machine code that looks at 16 places at
+// once (xm_stub in compiler/x64.lych).
+fn __pair_run(p int, n int, off int, pair int) int {
+	first := (pair & 255) * 72340172838076673
+	last := (pair >> 8) * 72340172838076673
+	n = n & -16
+	i := 0
+	while i < n {
+		z := (__ld(p + i) ^ first) | (__ld(p + off + i) ^ last)
+		hit := ((((z & 9187201950435737471) + 9187201950435737471) | z) ^ -1) & -9187201950435737472
+		if hit != 0 { return i + __first_byte(hit) }
+		i += 8
+	}
+	return n
+}
+
+// Copies n & -16 bytes from p to d in the other case, as __recase8 does, and says how many, plus
+// 1 when one of them is 128 or more. Machine code on x86-64 too.
+fn __case_run(d int, p int, n int, first int) int {
+	n = n & -16
+	i := 0
+	wide := 0
+	while i < n {
+		w := __ld(p + i)
+		wide = wide | w
+		__st(d + i, __recase8(w, first))
+		i += 8
+	}
+	if wide & -9187201950435737472 != 0 { return n + 1 }
+	return n
+}
+
 // The first position from i up to n (not included) where the byte at p is c, or n.
 // Eight bytes are tested at a time: a word with c in every byte is taken off, and a byte
 // that became zero shows in the high bits.
 fn __find_byte(p int, i int, n int, c int) int {
+	if n - i >= 32 {
+		k := i + __pair_run(p + i, n - i, 0, c * 257)
+		if k < i + ((n - i) & -16) { return k }
+		i = k
+	}
 	pat := c * 72340172838076673
 	while i + 8 <= n {
 		x := __ld(p + i) ^ pat
@@ -160,6 +198,19 @@ fn __find(p int, n int, q int, m int, i int) int {
 // than the text passed so far, the method that never looks back goes on.
 fn __find_ends(p int, n int, q int, m int, i int) int {
 	stop := n - m + 1
+	pair := __ldb(q) | (__ldb(q + m - 1) << 8)
+	hits := 0
+	while stop - i >= 16 {
+		left := (stop - i) & -16
+		k := __pair_run(p + i, left, m - 1, pair)
+		i += k
+		if k == left { break }
+		if m == 2 || __memeq(p + i + 1, q + 1, m - 2) { return i }
+		i += 1
+		hits += 1
+		// Where both bytes match too often, the search of the lines below counts what that costs.
+		if hits > 8 { break }
+	}
 	first := __ldb(q) * 72340172838076673
 	last := __ldb(q + m - 1) * 72340172838076673
 	wasted := 0
@@ -431,6 +482,11 @@ fn __recase_long(s str, first int, up bool) str {
 	d := r + 24
 	i := 0
 	wide := 0
+	if n >= 32 {
+		i = __case_run(d, p, n, first)
+		wide = 0 - (i & 1)
+		i = i & -16
+	}
 	while i + 8 <= n {
 		w := __ld(p + i)
 		wide = wide | w

@@ -1865,6 +1865,72 @@ routine("fft4", """(args): count groups of four of the pass of a Fourier transfo
 """)
 
 
+routine("pair_run", "(p, n, off, pair) -> the first k below n & -16 where byte p + k is the low one of pair and byte p + off + k the high one, or n & -16; SSE2", """
+    movzx eax, r9b
+    imul eax, eax, 0x01010101
+    movd xmm0, eax
+    pshufd xmm0, xmm0, 0
+    shr r9d, 8
+    imul r9d, r9d, 0x01010101
+    movd xmm1, r9d
+    pshufd xmm1, xmm1, 0
+    xor eax, eax
+    add r8, rcx
+    and rdx, -16
+    jle 2f
+1: movdqu xmm2, [rcx+rax]
+    movdqu xmm3, [r8+rax]
+    pcmpeqb xmm2, xmm0
+    pcmpeqb xmm3, xmm1
+    pand xmm2, xmm3
+    pmovmskb r9d, xmm2
+    test r9d, r9d
+    jne 3f
+    add rax, 16
+    cmp rax, rdx
+    jne 1b
+2: ret
+3: bsf r9d, r9d
+    add rax, r9
+    ret
+""")
+
+routine("case_run", "(out, in, n, first) -> n & -16 bytes copied, with bit 32 of the 26 letters from first on changed: how many, plus 1 when one is 128 or more; SSE2", """
+    mov eax, 0x80
+    sub eax, r9d
+    imul eax, eax, 0x01010101
+    movd xmm0, eax
+    pshufd xmm0, xmm0, 0
+    mov eax, 0x99999999
+    movd xmm1, eax
+    pshufd xmm1, xmm1, 0
+    mov eax, 0x20202020
+    movd xmm4, eax
+    pshufd xmm4, xmm4, 0
+    pxor xmm5, xmm5
+    xor eax, eax
+    and r8, -16
+    jle 2f
+1: movdqu xmm2, [rdx+rax]
+    por xmm5, xmm2
+    movdqa xmm3, xmm2
+    paddb xmm3, xmm0
+    pcmpgtb xmm3, xmm1
+    pandn xmm3, xmm4
+    pxor xmm2, xmm3
+    movdqu [rcx+rax], xmm2
+    add rax, 16
+    cmp rax, r8
+    jne 1b
+2: pmovmskb edx, xmm5
+    neg edx
+    sbb rdx, rdx
+    and edx, 1
+    or rax, rdx
+    ret
+""")
+
+
 def assemblers(given):
     """Commands that assemble, in the order they are tried."""
     if given:

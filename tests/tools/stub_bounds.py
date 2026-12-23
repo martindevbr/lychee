@@ -150,6 +150,12 @@ def main(name):
             elif name == "flip":
                 for w in (4, 12):
                     run(words(0, [buf(1, 32 * n * 8 * w), 8 * w, buf(2, 8 * w * 32 * n), 32 * n, 4 * n, w]))
+            elif name == "pair_run":
+                for off in (0, 1, 7, 14):
+                    run(buf(0, n + off), n, off, 0x0202)
+                    run(buf(0, n + off), n, off, 0x0101)
+            elif name == "case_run":
+                run(buf(0, n // 16 * 16), buf(1, n // 16 * 16), n, 97)
             elif name == "peak":
                 run(buf(0, 8 * n), buf(1, 8 * n, ones), n, 1 << 62)
             elif name == "rots":
@@ -173,7 +179,7 @@ def able(name):
     return NEEDS[name] in flags
 
 
-NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both", "total", "moment", "fft4"]
+NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both", "total", "moment", "fft4", "pair_run", "case_run"]
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
