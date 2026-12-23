@@ -280,10 +280,71 @@ fn __tpl_run(pieces []TplPiece, from int, to int, scopes []TplValue, buf []byte)
 	}
 }
 
-// `more` has texts that hide the values of their names, or nothing.
-fn __tpl_render(source str, values TplValue, more map[str]str) !str {
+// ---- templates that are read already ----
+
+// A template and its pieces with the escaping of each value.
+struct TplRead {
+	source str
+	pieces []TplPiece
+}
+
+// The constants of the program among the templates: there are no more of them than it has.
+global __tpl_fixed ?[]TplRead
+// The others, __TPL_KEPT at most, each kept when it comes for the second time: a program that
+// makes a template for each request does not push out those that it uses again and again.
+global __tpl_known ?[]TplRead
+// The hashes of the last texts that came for the first time, and where the next one goes.
+global __tpl_once ?[]int
+global __tpl_turn int
+
+const __TPL_KEPT = 16
+// Longer texts, and those of more pieces, are read each time: a thread keeps some MB at most.
+const __TPL_LONG = 65536
+const __TPL_MANY = 2000
+
+// The pieces of a template, from those read before when it is there. The text is compared, and
+// kept with the pieces: that it is at the same address again would say nothing.
+fn __tpl_pieces(source str) ![]TplPiece {
+	fixed := __constant(source)
+	var kept []TplRead = []
+	if fixed { kept = __tpl_fixed or kept } else { kept = __tpl_known or kept }
+	for t in kept {
+		if t.source == source { return t.pieces }
+	}
+	pieces := __tpl_new(source)?
+	if !fixed {
+		if len(source) > __TPL_LONG || len(pieces) > __TPL_MANY { return pieces }
+		once := __tpl_once or make([]int, __TPL_KEPT)
+		h := __hash_of(source)
+		if !any(once, x => x == h) {
+			once[__tpl_turn] = h
+			__tpl_turn = (__tpl_turn + 1) % __TPL_KEPT
+			__tpl_once = once
+			return pieces
+		}
+		if len(kept) == __TPL_KEPT { remove(kept, 0) }
+	}
+	append(kept, TplRead{source: source, pieces: pieces})
+	if fixed { __tpl_fixed = kept } else { __tpl_known = kept }
+	return pieces
+}
+
+fn __tpl_new(source str) ![]TplPiece {
 	pieces := __tpl_scan(source)?
 	__tpl_contexts(pieces)
+	return pieces
+}
+
+fn __cleanup_template() {
+	__tpl_fixed = none
+	__tpl_known = none
+	__tpl_once = none
+	__tpl_turn = 0
+}
+
+// `more` has texts that hide the values of their names, or nothing.
+fn __tpl_render(source str, values TplValue, more map[str]str) !str {
+	pieces := __tpl_pieces(source)?
 	if values.kind != 2 { fail "template: the values must be a struct or a map" }
 	buf := make([]byte, 0)
 	scopes := [values]

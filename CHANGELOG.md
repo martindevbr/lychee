@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Pages of `std/template` and `std/web` render in half the time:** values go to them directly and not through JSON. A site with sessions and a database gives 24% more pages per second. `read_line` and `split` take about a third less time on a large log.
 - **On Linux a slow handler of `http_serve` no longer delays other connections:** another thread takes over meanwhile. Beside 32 requests that wait 200 ms, the slowest fast answer took 66 ms instead of 1,798. `log_metrics` shows connections, threads, live objects, and the paths whose requests leave values behind.
 
 ## 0.23.0

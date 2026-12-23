@@ -52,6 +52,17 @@ fn __short_hash(w int, n int) int {
 	return (h ^ ((h >> 32) & 4294967295)) * 0xD6E8FEB86659FD93
 }
 
+// The hash of a text, another one in every run.
+fn __hash_of(s str) int {
+	return __str_hash(__addr(s))
+}
+
+// Whether a text is a constant of the program: a static object has no size class
+// (std/prelude_heap.lych).
+fn __constant(s str) bool {
+	return __ldb(__addr(s) - 1) == 0
+}
+
 // Hash of the text at k: eight bytes at a time, each word multiplied in and folded.
 fn __str_hash(k int) int {
 	n := __ld(k)

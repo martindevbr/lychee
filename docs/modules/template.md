@@ -29,6 +29,10 @@ The names of a template are the fields of the struct: texts, numbers, bools and 
 {{url:name}} {{js:name}} {{attr:name}} {{css:name}} {{enc:name}} {{html:name}}   escaping chosen by hand
 ```
 
+**Wrong templates.** When the template of a call is a constant, a text in quotes, a `const` or `embed("page.html")`, the compiler reads it: a tag or a section that is not closed is an error with its place, and so is a name that is nowhere in the values when these are a struct without maps, enums or `Json` in it. Any other template is read when the program renders it, and fails there.
+
+**Read once.** Each thread keeps the constants that it has rendered as they were read, and of other templates the last 16 that came at least twice, up to 64 KB each, so rendering does not read them again.
+
 **Escaping by context.** Before rendering, the template's own text is read as HTML to know where each `{{name}}` stands, and the value is escaped for that place:
 
 | Where | Example | Escaping |

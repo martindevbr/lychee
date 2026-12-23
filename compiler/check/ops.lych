@@ -266,9 +266,8 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 			// Lists, maps, structs and enums compare by content.
 			wide := lt
 			if tree.tt_is_opt(tt, rt) { wide = rt }
-			d := te_str(desc(c, wide), pos)
-			defs := te_str(ck_defs(c), pos)
-			eq := te_call("__eq", [l, r, d, te_int(0, pos), defs], tree.TY_BOOL, pos)
+			as := shown_as(c, wide)
+			eq := te_call("__eq", [l, r, te_str(as.desc, pos), te_int(0, pos), te_str(as.layouts, pos)], tree.TY_BOOL, pos)
 			if op == "==" { return te_at(eq.k, tree.TY_BOOL, pos) }
 			return te_at(tree.TeUnary("!", eq), tree.TY_BOOL, pos)
 		}
