@@ -471,3 +471,40 @@ test "a list made here is no list from before" {
 	f.blocks[1].insts[1] = store(6)
 	assert !opt.is_quiet(f)
 }
+
+// lo = `lo`; hi = `hi` (register or number); while lo `cc` hi { mid = (lo + hi) / `by`; trap if mid >= v5;
+// if mid < v1 { lo = mid + 1 } else { hi = mid } }, where v5 is the length of v0.
+fn _halving(lo int, hi int, cc int, by int) ir.Func {
+	index := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(7), b: ot_reg(5)}
+	return ot_func([0, 1], 12, [[ot_load(5, 0, 0, ir.IS_LEN), ot_mov(2, lo), ot_mov(3, hi), ot_jmp(4)], [ot_bin(ir.IB_ADDO, 6, ot_reg(2), ot_reg(3)), ot_bin(ir.IB_DIV, 7, ot_reg(6), by), index, ot_br(ir.CC_LT, ot_reg(7), ot_reg(1), 2, 3)], [ot_bin(ir.IB_ADDO, 8, ot_reg(7), 1), ot_mov(2, ot_reg(8)), ot_jmp(4)], [ot_mov(3, ot_reg(7)), ot_jmp(4)], [ot_br(cc, ot_reg(2), ot_reg(3), 1, 5)], [ot_ret(ot_reg(2))]])
+}
+
+test "a binary search needs no check of its index" {
+	left := (f ir.Func) => {
+		opt.ranges(f)
+		return _checks(f)
+	}
+	f := _halving(0, ot_reg(5), ir.CC_LT, 2)
+	assert left(f) == 0
+	// Neither end is ever below 0, so half of the sum is a shift.
+	assert f.blocks[1].insts[1].sub == ir.IB_SHR
+	// The middle can be the upper end here, one past the list; and here the ends start elsewhere.
+	assert left(_halving(0, ot_reg(5), ir.CC_LE, 2)) == 1
+	assert left(_halving(0, 9, ir.CC_LT, 2)) == 1 && left(_halving(ot_reg(1), ot_reg(5), ir.CC_LT, 2)) == 1
+	// Half of a sum that may be below 0 is rounded towards it.
+	n := _halving(ot_reg(1), ot_reg(5), ir.CC_LT, 2)
+	opt.ranges(n)
+	assert n.blocks[1].insts[1].sub == ir.IB_DIV
+	// The whole sum is not the middle.
+	assert left(_halving(0, ot_reg(5), ir.CC_LT, 1)) == 1
+	// The list is another one in each turn.
+	g := _halving(0, ot_reg(5), ir.CC_LT, 2)
+	append(g.blocks[2].insts, ot_jmp(4))
+	g.blocks[2].insts[2] = ot_load(5, 0, 0, ir.IS_LEN)
+	assert left(g) == 1
+	// The same search again and again, with a list that is read anew before each: v9 counts.
+	o := _halving(0, ot_reg(5), ir.CC_LT, 2)
+	o.blocks[5].insts = [ot_bin(ir.IB_ADDO, 9, ot_reg(9), 1), ot_br(ir.CC_LT, ot_reg(9), 100, 0, 6)]
+	append(o.blocks, ir.Block{insts: [ot_ret(ot_reg(2))]})
+	assert left(o) == 0
+}

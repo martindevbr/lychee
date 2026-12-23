@@ -28,6 +28,12 @@ struct Ranges {
 	// nesting of op_at, kept small for the compiler's own stack
 	depth int
 	full Range
+	// per register: never below 0, by what all its writes make of others that never are
+	never_below []bool
+	// What `less` is at: register v + off is below the length while that is being shown for all
+	// that is written to v.
+	held_v []int
+	held_off []int
 	// The exact bounds that bounds found: the low 64 bits, and -1, 0 or 1 when the value
 	// is below, inside or above the 64-bit range.
 	lo int
@@ -153,6 +159,7 @@ fn base(c Ranges, x int) Range {
 	}
 	if up { hi = max(hi, top) }
 	if down { lo = min(lo, bottom) }
+	if x < len(c.never_below) && c.never_below[x] { lo = max(lo, 0) }
 	r := range(c, lo, hi)
 	c.busy[x] = false
 	c.base[x] = r
@@ -319,6 +326,26 @@ fn steady(c Ranges, x int, t int, tk int, b int, k int) bool {
 	return true
 }
 
+// True when no way at all leads from instruction k of block b to a write of register x.
+fn final(c Ranges, x int, b int, k int) bool {
+	for n in c.def_from[x]..c.def_from[x + 1] {
+		if c.def_at[n] >> 32 == b && (c.def_at[n] & 4294967295) - 1 > k { return false }
+	}
+	c.search += 1
+	work := make([]int, 0)
+	ir.succs(op_last(c.blocks[b]), work)
+	while len(work) > 0 {
+		q := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if c.seen[q] == c.search { continue }
+		c.seen[q] = c.search
+		if c.budget == 0 || writes(c, x, q) { return false }
+		c.budget -= 1
+		ir.succs(op_last(c.blocks[q]), work)
+	}
+	return true
+}
+
 // Range of v where instruction k of block b reads it: what its writes allow, narrowed by
 // the tests on the way there.
 fn op_at(c Ranges, v int, b int, k int) Range {
@@ -434,5 +461,61 @@ fn ranges_on(f ir.Func, p Paths) Ranges {
 	find_paths(f, p)
 	c := Ranges{blocks: f.blocks, preds: p.preds, idom: p.idom, def_from: [], def_at: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, full: Range{lo: MIN, hi: MAX}}
 	find_defs(c, f)
+	find_never_below(c, f)
 	return c
+}
+
+// Finds the registers that never hold anything below 0. Two that depend on each other, as the ends of
+// a binary search do, are found by taking all for such and then crossing out those with a write
+// that may be below 0 even so, until none is left to cross out: the first value below 0 would need
+// another one before it.
+fn find_never_below(c Ranges, f ir.Func) {
+	good := make([]bool, f.nv, true)
+	for p in f.params { good[p] = false }
+	// Only a register with several writes gains anything, and those that they come from.
+	for b in f.blocks {
+		for i in b.insts {
+			if i.d >= 0 && !_may_be_good(i) { good[i.d] = false }
+			if i.op == ir.IR_CALL && i.y >= 0 { good[i.y] = false }
+		}
+	}
+	changed := true
+	while changed {
+		changed = false
+		for b in f.blocks {
+			for i in b.insts {
+				if i.d >= 0 && good[i.d] && !_stays_good(good, i) {
+					good[i.d] = false
+					changed = true
+				}
+			}
+		}
+	}
+	c.never_below = good
+}
+
+// Whether the result can be 0 or above at all times, whatever the operands are found to be.
+fn _may_be_good(i ir.Inst) bool {
+	if i.op == ir.IR_MOV { return ir.is_reg(i.a) || i.a >= 0 }
+	if i.op == ir.IR_LOAD { return i.sub == ir.IS_B1 || i.sub == ir.IS_LEN }
+	if i.op != ir.IR_BIN { return false }
+	op := i.sub
+	if !ir.is_reg(i.b) && i.b < 0 { return op == ir.IB_AND }
+	return op == ir.IB_ADDO || op == ir.IB_MULO || op == ir.IB_AND || op == ir.IB_OR || op == ir.IB_XOR || op == ir.IB_SAR || op == ir.IB_SHR || op == ir.IB_DIV || op == ir.IB_REM || op == ir.IB_SET || op == ir.IB_FSET || op == ir.IB_MIN || op == ir.IB_MAX
+}
+
+fn _good(good []bool, v int) bool {
+	if ir.is_reg(v) { return good[ir.num(v)] }
+	return v >= 0
+}
+
+fn _stays_good(good []bool, i ir.Inst) bool {
+	if i.op == ir.IR_LOAD { return true }
+	if i.op == ir.IR_MOV { return _good(good, i.a) }
+	op := i.sub
+	if op == ir.IB_SET || op == ir.IB_FSET { return true }
+	if op == ir.IB_AND || op == ir.IB_MAX { return _good(good, i.a) || _good(good, i.b) }
+	if op == ir.IB_REM { return _good(good, i.a) }
+	if op == ir.IB_SAR || op == ir.IB_SHR { return _good(good, i.a) }
+	return _good(good, i.a) && _good(good, i.b)
 }
