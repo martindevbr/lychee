@@ -92,7 +92,7 @@ SIZES = [
     ("docs/EMBEDDED.md", r"`examples/chip/console.lych`, a map and parsing \| ([\d,]+) \|", "esp32c3", "examples/chip/console.lych"),
     ("docs/EMBEDDED.md", r"`examples/hello.lych` takes ([\d,]+) bytes", "esp32s3", "examples/hello.lych"),
     ("docs/EMBEDDED.md", r"`examples/chip/console.lych` ([\d,]+)\.", "esp32s3", "examples/chip/console.lych"),
-] + [(p, r"about ([\d,]+) tokens", "tokens", "SPEC.md") for p in ("README.md", "docs/WHY.md", "llms.txt", "site/home.py")]
+] + [(p, r"about ([\d,]+) tokens", "tokens", "SPEC.md") for p in ("README.md", "docs/WHY.md", "llms.txt", "site/templates/home.html")]
 
 
 def expect(where, ok, text):

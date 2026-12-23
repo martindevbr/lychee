@@ -15,7 +15,9 @@ from pathlib import Path
 LIMIT = 600
 # Long on purpose; docs/ARCHITECTURE.md says why.
 WHOLE = {"compiler/check_cases.lych", "compiler/x64/crypto_code.lych"}
-DIRS = ["compiler", "std"]
+DIRS = ["compiler", "std", "site"]
+# Programs that the site shows, which are not a part of it.
+SHOWN = ("site/home/", "site/examples/")
 
 
 def describe(text):
@@ -32,11 +34,15 @@ def describe(text):
     return text[:157].rsplit(" ", 1)[0] + " ..." if len(text) > 160 else text
 
 
+def files(root, d):
+    return [p for p in sorted((root / d).rglob("*.lych")) if not p.relative_to(root).as_posix().startswith(SHOWN)]
+
+
 def tables(root):
     out = []
     for d in DIRS:
         rows = ["| `%s/` | Lines | What it is |" % d, "|---|---|---|"]
-        for p in sorted((root / d).rglob("*.lych")):
+        for p in files(root, d):
             text = p.read_text(encoding="utf-8")
             # Tens, so that a small edit does not change the map.
             rows.append("| %s | %d | %s |" % (p.relative_to(root / d).with_suffix("").as_posix(), round(text.count("\n"), -1), describe(text).replace("|", "\\|")))
@@ -94,7 +100,7 @@ def main():
         print("the list of items in TODO.md is out of date: run python tools/repo_map.py")
         failed = 1
     for d in DIRS:
-        for p in sorted((root / d).rglob("*.lych")):
+        for p in files(root, d):
             n = p.read_text(encoding="utf-8").count("\n")
             if n > LIMIT and p.relative_to(root).as_posix() not in WHOLE:
                 print("%s has %d lines, over the limit of %d: split it by responsibility (docs/ARCHITECTURE.md)" % (p.relative_to(root).as_posix(), n, LIMIT))
