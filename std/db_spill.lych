@@ -139,13 +139,18 @@ fn __db_commit_spilled(db Db) ! {
 	__st(b + 40, __DB_END)
 	ok = ok && __os_pwrite(db.wal, b + 32, 16, end) && __os_pwrite(db.wal, b, 32, db.walsize)
 	if !ok || !__os_sync_data(db.wal) {
-		db_rollback(db)
+		__db_drop(db)
 		fail "db: cannot write the log of ${db.path}"
 	}
 	start := db.walsize + 32
 	db.walsize = end + 16
 	db.walroom = max(db.walroom, db.walsize)
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
+	changed := make([]int, 0)
+	for p in 1..max(len(db.slots), db.snap[1]) {
+		if (p < len(db.slots) && db.slots[p] != 0) || p >= db.npages { append(changed, p) }
+	}
+	__db_publish(db, changed)
 	__db_encode_meta(db, b)
 	ok = __os_pwrite(db.fd, b, 4096, 0)
 	buf := make([]byte, 255 * 4096)
@@ -176,4 +181,5 @@ fn __db_commit_spilled(db Db) ! {
 	__db_frames_shrink(db)
 	db.snap = [db.root, db.npages, db.free, db.nfree]
 	__db_trim(db)
+	__db_published(db, changed)
 }

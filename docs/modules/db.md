@@ -49,6 +49,7 @@ db_begin(db Db)              starts a transaction
 db_commit(db Db) !           writes every change since db_begin, all of them or none
 db_rollback(db Db)           drops every change since the outermost db_begin
 db_transaction(db, f) !T     runs f, a fn() !T: commits when it returns, rolls back when it fails
+db_snapshot(db, f) !T        runs f, a fn() !T, whose reads all see one state; for several threads
 ```
 
 `db_transaction` is the one to use when a step in between can fail. After `db_begin`, a `?` that leaves the function skips `db_commit`, and everything written from then on waits for a commit that never comes and is lost when the program ends.
@@ -63,9 +64,27 @@ id := db_transaction(db, () => {
 
 `f` has to return a value, `true` when there is nothing to tell. A `db_transaction` inside another is part of it.
 
-A `Db` works only in the thread that opened it. Used in another one it stops the program (in a handler of `http_serve`, the request) with a message: each copy would have a cache of its own over the same file.
+See [Several threads](#several-threads) for transactions of threads beside each other.
 
 Outside a transaction each change is committed on its own, which means a wait for the disk. Put many changes between `db_begin` and `db_commit` to write them in one go: that is hundreds of times faster. Transactions nest: an inner `db_commit` does nothing, the outer one writes. `db_close` drops a transaction that was never committed. When the log cannot be written, for instance because the disk is full, `db_commit` fails, the transaction is rolled back and the database keeps its state before `db_begin`. Reads inside a transaction see its own changes.
+
+## Several threads
+
+Open the database once and give the `Db` to the threads, as an argument of `spawn`, over a channel or in the state of `http_serve`: each works with a copy that has a cache of its own (up to 4 MB, 16 MB in the thread that opened it) over the same file.
+
+```
+db := db_open("app.db")?
+t := spawn(import_orders, db)                // fn import_orders(db Db) !
+n := db_count(db, Query{table: "orders"})    // waits for nobody
+```
+
+- Reads never wait for writers, nor writers for reads. Each read (`db_get`, `db_select`, ...) sees the state after some commit, whole. To see one state in several reads, put them into `db_snapshot`, or into `db_transaction` when a write depends on them.
+- One transaction at a time: `db_begin`, `db_transaction` and each write outside of them wait for the transaction of another thread, in the order in which they came. So keep slow work out of a transaction. After 10 s of waiting a line goes to stderr.
+- "Read, decide, write" belongs into one `db_transaction`. A write inside `db_snapshot` stops with an error when another thread has written since its start, because it could rest on old data.
+- A thread that ends inside a transaction, or a request that a runtime error ends, drops it. A `?` between `db_begin` and `db_commit` does not: the others wait until this thread commits or rolls back. `db_transaction` has no such gap.
+- `db_close` closes the database for all threads.
+
+While threads read, a commit keeps the pages that it changes in memory as they were, until nobody needs them. That is a sixteenth of the memory of the machine at most (or 64 MB, where that is more). A thread that holds one state while more than that changes gets a runtime error at its next read. A commit that changes more than 64 MB of existing pages waits for the threads that read, 10 s at most, and threads that begin to read wait for it.
 
 ## Tables
 
@@ -155,7 +174,7 @@ Keys of the tables live in the same tree as the keys of `db_put`, under a differ
 
 ## Limits
 
-- One program at a time, and one thread: there is no sharing between processes and no locking inside a program.
+- One program at a time: there is no sharing between processes. The threads of a program share a database, one transaction after the other.
 - A transaction of any size works. It may take a quarter of the memory of the machine, or some 700 MB where that is more. Past that it goes on with less: inserting four million random keys took 18 to 25 s with the limit forced down to 32,768 pages, and 11 to 14 s all in memory; deleting nine tenths of them, 47 to 59 s against 12 to 17 s, because each `db_delete` reads a page to say whether the key was there.
 - A program that shares its data with others has to serve it, with `http_serve` for instance.
 - An index keeps the first 400 bytes of a text value. Queries still compare whole values, but rows whose indexed values share their first 400 bytes come out of an index in id order.

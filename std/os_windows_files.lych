@@ -168,8 +168,6 @@ fn __os_full(path str) str {
 
 extern "kernel32.dll" "WriteFile" fn __write_file_at(h int, buf int, n int, got ptr, ov int) int
 extern "kernel32.dll" "FlushFileBuffers" fn __flush_file(h int) int
-extern "kernel32.dll" "SetFilePointerEx" fn __seek_ex(h int, dist int, out int, method int) int
-extern "kernel32.dll" "SetEndOfFile" fn __set_eof(h int) int
 
 global __ovl int
 
@@ -253,10 +251,14 @@ fn __os_sync_data(h int) bool {
 	return __os_sync(h)
 }
 
-// Sets the length of the file.
+extern "kernel32.dll" "SetFileInformationByHandle" fn __set_file_info(h int, kind int, info int, n int) i32
+
+// Sets the length of the file. In one call (FileEndOfFileInfo): with SetEndOfFile the length is where
+// the file pointer stands, and a read by another thread at that moment moves it.
 fn __os_truncate(h int, size int) bool {
-	if __seek_ex(h, size, 0, 0) == 0 { return false }
-	return __set_eof(h) != 0
+	info := __scratch()
+	__st(info, size)
+	return __set_file_info(h, 6, info, 8) != 0
 }
 
 // ---- files of uploads, used by std/http ----

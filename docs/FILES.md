@@ -241,15 +241,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
-| db | 350 | Embedded database in one file, with a write-ahead log |
-| db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
+| db | 380 | Embedded database in one file, with a write-ahead log |
+| db_aside | 300 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
+| db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
-| db_log | 320 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
-| db_rows | 200 | Part of std/db: rows to bytes and back |
+| db_log | 340 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_rows | 240 | Part of std/db: rows to bytes and back |
+| db_share | 500 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
-| db_tables | 590 | Part of std/db: tables, indexes and queries |
+| db_tables | 570 | Part of std/db: tables, indexes and queries |
 | db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
@@ -330,7 +332,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 450 | Operating system layer for Windows |
-| os_windows_files | 440 | Operating system layer for Windows: files |
+| os_windows_files | 450 | Operating system layer for Windows: files |
 | os_windows_net | 400 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_run | 530 | Operating system layer for Windows: running other programs |
@@ -357,7 +359,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 600 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 290 | Core library: recover points and stack traces |
+| prelude_trace | 300 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | regex | 450 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |

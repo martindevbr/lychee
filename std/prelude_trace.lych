@@ -10,27 +10,41 @@
 global __grec int
 global __gerr ?str
 global __gso int
+// How many recover points there were, and a function that gives back what the code under one held when
+// it fails (std/db_share): it gets the number of that recover point.
+global __gtry int
+global __gundo int
 
 // Machine code from the compiler (x64.xm_stub in compiler/x64/x64.lych), the same for every T.
 fn __guard[T](rec int, f fn(T) int, a T) int { return 0 }
 fn __unwind(rec int) { }
 
 fn __try[T](f fn(T) int, a T) str {
-	rec := __raw(16)
+	rec := __raw(24)
 	prev := __grec
+	__gtry += 1
+	__st(rec + 16, __gtry)
 	__grec = rec
 	__guard(rec, f, a)
 	__grec = prev
 	failed := __ld(rec + 8) != 0
+	id := __ld(rec + 16)
 	__rawfree(rec)
 	if !failed { return "" }
 	if __gso != 0 {
 		__gso = 0
 		__os_restack()
 	}
+	if __gundo != 0 { __call2(__gundo, id, 0) }
 	e := __gerr or "runtime error"
 	__gerr = none
 	return e
+}
+
+// The number of the recover point that this code runs under, 0 when there is none.
+fn __try_id() int {
+	if __grec == 0 { return 0 }
+	return __ld(__grec + 16)
 }
 
 // A stack overflow, or a read or write of memory that does not exist, reported by the

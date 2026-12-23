@@ -195,3 +195,41 @@ fn __db_get_row(db Db, table str, id int) ?map[str]str {
 	if s := __db_find(db, __db_rkey(table, id)) { return __db_dec_row(db, id, s) }
 	return none
 }
+
+fn __db_quote(buf []byte, s str) {
+	append(buf, '"')
+	for c in s {
+		if c == '"' || c == '\\' {
+			append(buf, '\\')
+			append(buf, c)
+		} else if c < 32 {
+			push(buf, "\\u00")
+			append(buf, "0123456789abcdef"[c >> 4])
+			append(buf, "0123456789abcdef"[c & 15])
+		} else {
+			append(buf, c)
+		}
+	}
+	append(buf, '"')
+}
+
+// Rows as a JSON array of objects. Every value is a JSON string, the id too.
+fn db_json(rows []map[str]str) str {
+	buf := make([]byte, 0)
+	append(buf, '[')
+	for i, r in rows {
+		if i > 0 { append(buf, ',') }
+		append(buf, '{')
+		first := true
+		for k, v in r {
+			if !first { append(buf, ',') }
+			first = false
+			__db_quote(buf, k)
+			append(buf, ':')
+			__db_quote(buf, v)
+		}
+		append(buf, '}')
+	}
+	append(buf, ']')
+	return __as_str(buf)
+}
