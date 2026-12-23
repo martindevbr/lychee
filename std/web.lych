@@ -350,6 +350,8 @@ fn __web_forward(req Request, p WebPipe) Response {
 }
 
 fn __web_io(p WebPipe) {
+	// All requests wait for the one thread of web_serve: more threads would only wait with them.
+	__st(__proc_block() + 2296, 1)
 	http_serve(p.port, __web_forward, p) catch e {
 		send(p.failed, e)
 	}

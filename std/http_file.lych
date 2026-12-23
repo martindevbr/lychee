@@ -1,4 +1,5 @@
-// Part of std/http: files as answers, ranges and content types.
+// Part of std/http: files as answers, ranges and content types; and the threads of the server, which
+// change places when a handler takes long.
 
 // Bytes of a file read and sent at a time (with the header of its block, 128 KB), and the
 // size up to which a file goes into the output with the headers.
@@ -121,4 +122,376 @@ fn __http_type(path str) str {
 	if e == "mp4" { return "video/mp4" }
 	if e == "webm" { return "video/webm" }
 	return "application/octet-stream"
+}
+
+// ---- threads of the server ----
+
+// Starts a worker whose record __http_reap frees after its end. False when the system has no
+// thread to give.
+fn __http_spawn(w HttpWorker) bool {
+	__http_reap()
+	__park = 1
+	spawn(__http_worker, w)
+	t := __park
+	__park = 0
+	if __os_thread(t) { return true }
+	__eprint("http_serve: the system cannot start another thread\n")
+	return false
+}
+
+// Called last by a thread started from a parked record (see __park in the prelude): leaves
+// the record in a list of the process block (+2096 lock, +2104 first).
+fn __http_ended() {
+	t := __me
+	if t == 0 || __ld(t + 8) & 8 == 0 { return }
+	p := __proc_block()
+	__os_lock(p + 2096)
+	__st(t + 16, __ld(p + 2104))
+	__st(p + 2104, t)
+	__os_unlock(p + 2096)
+}
+
+// Frees the records of the threads that have ended.
+fn __http_reap() {
+	p := __proc_block()
+	__os_lock(p + 2096)
+	t := __ld(p + 2104)
+	__st(p + 2104, 0)
+	__os_unlock(p + 2096)
+	while t != 0 {
+		next := __ld(t + 16)
+		__os_join(t)
+		__sfree(__ld(t + 24))
+		__sfree(t)
+		t = next
+	}
+}
+
+// Objects left behind by failed requests after which a worker hands over to a new one.
+fn __http_lost_max() int {
+	return 100000
+}
+
+// ---- seats: a slow handler does not hold up others ----
+// On Linux each worker sits at an event loop with its connections. When a handler has not
+// returned after 5 to 10 ms, the thread of http_serve gives the seat to another thread, one
+// that is free or a new one: the epoll set, the listening socket and every connection that
+// waits for its next request. The first thread keeps the connection that it answers, and those
+// with half a request, an upload or an answer on the way; each goes back to the seat once it
+// waits again, but one whose requests take long stays while it goes on sending them, or each of
+// them would stop the seat for these 5 to 10 ms. A thread with none left is free. So requests
+// that wait hold a thread each, up to __SEAT_THREADS, and nothing else.
+//
+// Threads share nothing, so what the next one must know about a connection is in shared memory,
+// in a table by descriptor, 32 bytes each:
+//   +0 the state, below. +8 the block of its TLS, or 0. +16 when it was last heard of. +24 its seat
+// 0 no connection, 1 it waits for a request and any thread at the seat can go on with it, 2 one
+// thread has it for itself, 3 while it is taken out of the epoll set of the seat, which 4 says
+// has happened: the thread at the seat does that when it hears of a connection that is not its
+// own, or the set would report it without end.
+//
+// A seat: +0 the epoll set, +8 the listening socket, +16 the number of the call of the handler
+// that runs now, 0 none, -1 once the seat was taken over, +24 the connection of that call, +32
+// how many threads sat here, +40 the number of the call at the last look, +48 1 when there may
+// be connections that no thread at the seat has a record of.
+
+const __SEAT = 64
+const __SEAT_THREADS = 512
+
+// Shared by all workers of a server.
+struct HttpSeats {
+	first int
+	count int
+	table int
+	size int
+	// Free threads wait here for a seat. +0 how many, +8 the threads beyond one for each seat, +16
+	// the highest descriptor in the table.
+	free chan int
+	words int
+}
+
+fn __seats_new(n int, room int) HttpSeats {
+	size := 2 * room + 8192
+	table := __os_pages(size * 32)
+	if table == 0 { __os_exit(4) }
+	return HttpSeats{first: __salloc(n * __SEAT), count: n, table: table, size: size, free: make(chan int), words: __salloc(24)}
+}
+
+fn __seats(w HttpWorker) HttpSeats {
+	if all := w.seats { return all }
+	__trap("http_serve: no seats", "")
+	return HttpSeats{free: make(chan int)}
+}
+
+// The look of the thread of http_serve, every 5 ms: a call that was there at the last one too
+// loses its seat.
+fn __seats_look(all HttpSeats, w HttpWorker) {
+	for i in 0..all.count {
+		seat := all.first + i * __SEAT
+		call := __get_shared(seat + 16)
+		if call == -2 {
+			// No thread could be had the last time.
+			if __seat_fill(w, seat) { __cas(seat + 16, -2, -1) }
+			continue
+		}
+		if call <= 0 || call != __ld(seat + 40) {
+			__st(seat + 40, call)
+			continue
+		}
+		if __get_shared(all.words) == 0 && __get_shared(all.words + 8) >= __SEAT_THREADS { continue }
+		fd := __ld(seat + 24)
+		if __cas(seat + 16, call, -1) != call { continue }
+		// The thread is still inside the handler, or finds out as soon as it returns.
+		__cas(all.table + fd * 32, 1, 2)
+		__set_shared(seat + 48, 1)
+		if !__seat_fill(w, seat) { __set_shared(seat + 16, -2) }
+	}
+}
+
+// Another thread for a seat. False when the system has none.
+fn __seat_fill(w HttpWorker, seat int) bool {
+	all := __seats(w)
+	if __xadd(all.words, -1) > 0 {
+		send(all.free, seat)
+		return true
+	}
+	__xadd(all.words, 1)
+	__xadd(all.words + 8, 1)
+	next := HttpWorker{port: w.port, tls: w.tls, server: w.server, idle: w.idle, shared: w.shared, ctl: w.ctl, handler: w.handler, handler2: w.handler2, state: w.state, d: w.d, defs: w.defs, seat: -seat, seats: w.seats}
+	if __http_spawn(next) { return true }
+	__xadd(all.words + 8, -1)
+	return false
+}
+
+// Waits for the next seat of a thread that has left one. False when it should end: nobody
+// needed it for ten seconds, or the server stops.
+fn __seat_next(w HttpWorker) bool {
+	all := __seats(w)
+	if !w.relieved || stopping() { return false }
+	seat := 0
+	if w.lost <= __http_lost_max() {
+		__xadd(all.words, 1)
+		seat = recv(all.free, 10000) or 0
+		// Whoever takes a free thread off the count sends it a seat: that may be on its way.
+		if seat == 0 && __xadd(all.words, -1) <= 0 {
+			__xadd(all.words, 1)
+			seat = recv(all.free) or 0
+		}
+	}
+	if seat == 0 {
+		__xadd(all.words + 8, -1)
+		return false
+	}
+	w.seat = seat
+	w.relieved = false
+	return true
+}
+
+// Around each call of a handler.
+fn __seat_begin(w HttpWorker, fd int) {
+	w.turn += 1
+	__st(w.seat + 24, fd)
+	__set_shared(w.seat + 16, w.turn)
+}
+
+fn __seat_end(w HttpWorker) {
+	if __cas(w.seat + 16, w.turn, 0) != w.turn { w.relieved = true }
+}
+
+// A new connection. False when the table has no place for it.
+fn __seat_enter(w HttpWorker, cn HttpServerConn, now int) bool {
+	all := __seats(w)
+	if cn.fd >= all.size { return false }
+	top := __ld(all.words + 16)
+	while cn.fd > top {
+		was := __cas(all.words + 16, top, cn.fd)
+		if was == top { break }
+		top = was
+	}
+	e := all.table + cn.fd * 32
+	__st(e + 8, 0)
+	__st(e + 16, now)
+	__st(e + 24, w.seat)
+	cn.entry = e
+	cn.held = cn.tls != none || !cn.keep
+	if cn.held { __set_shared(e, 2) } else { __set_shared(e, 1) }
+	return true
+}
+
+// After each event: whether another thread could go on with the connection.
+fn __seat_mark(w HttpWorker, cn HttpServerConn, now int) {
+	__st(cn.entry + 16, now)
+	held := cn.end != cn.start || cn.waiting || cn.again || cn.linger != 0 || cn.load != none || !cn.keep || cn.file != -1
+	if s := cn.tls {
+		if s.step != 3 || __http_left(cn) { held = true } else { __st(cn.entry + 8, s.t) }
+	}
+	if held == cn.held { return }
+	cn.held = held
+	// A thread that has left the seat changes the state only when it gives the connection back.
+	if w.relieved { return }
+	if held { __set_shared(cn.entry, 2) } else { __set_shared(cn.entry, 1) }
+}
+
+// The connection ends, or a WebSocket takes it.
+fn __seat_exit(cn HttpServerConn) {
+	e := cn.entry
+	cn.entry = 0
+	while e != 0 {
+		was := __get_shared(e)
+		if was != 3 && __cas(e, was, 0) == was { return }
+		__pause()
+	}
+}
+
+// Forgets a connection that another thread goes on with.
+fn __seat_drop(cn HttpServerConn) {
+	cn.entry = 0
+	cn.fd = -1
+	cn.ctl = 0
+	cn.tls = none
+	__http_conn_free(cn)
+}
+
+// This thread has lost its seat, inside the handler for the connection now (0: it gives the
+// seat away by itself). Returns an epoll set of its own for the connections that stay with it.
+fn __seat_leave(w HttpWorker, conns map[int]HttpServerConn, now int) int {
+	if now != 0 {
+		// The other thread marks this connection right after it takes the seat.
+		while __get_shared(conns[now].entry) == 1 { __pause() }
+	}
+	poll := __os_poll_new()
+	for fd in keys(conns) {
+		cn := conns[fd]
+		if cn.held || fd == now {
+			__os_poll_add(poll, fd)
+			if cn.waiting { __os_poll_out(poll, fd, true) }
+		} else {
+			delete(conns, fd)
+			__seat_drop(cn)
+		}
+	}
+	__set_shared(w.seat + 48, 1)
+	return poll
+}
+
+// Gives a connection that waits for its next request back to the seat.
+fn __seat_return(cn HttpServerConn) {
+	e := cn.entry
+	fd := cn.fd
+	seat := __ld(e + 24)
+	__seat_drop(cn)
+	while true {
+		was := __cas(e, 2, 1)
+		if was == 2 { break }
+		if was == 4 {
+			__set_shared(e, 1)
+			__os_poll_add(__ld(seat), fd)
+			break
+		}
+		__pause()
+	}
+	__set_shared(seat + 48, 1)
+}
+
+// Whether a thread that has left its seat keeps a connection for its next request: when the one
+// that came at `since` took long, and there are threads enough.
+fn __seat_keep(w HttpWorker, cn HttpServerConn, since int) bool {
+	cn.last = time_ms()
+	return cn.last - since >= 5 && __get_shared(__seats(w).words + 8) < __SEAT_THREADS / 2
+}
+
+// Gives back the connections that a thread without a seat has kept and that send nothing more.
+fn __seat_quiet(poll int, conns map[int]HttpServerConn, now int) {
+	for fd in keys(conns) {
+		cn := conns[fd]
+		if cn.held || now - cn.last < 1000 || stopping() { continue }
+		__os_poll_del(poll, fd)
+		delete(conns, fd)
+		__seat_return(cn)
+	}
+}
+
+// The seat heard of a connection that this thread has no record of: true when it goes on with it.
+fn __seat_take(w HttpWorker, conns map[int]HttpServerConn, fd int) bool {
+	all := __seats(w)
+	if fd >= all.size { return false }
+	e := all.table + fd * 32
+	if __ld(e + 24) != w.seat { return false }
+	state := __get_shared(e)
+	if state == 2 && __cas(e, 2, 3) == 2 {
+		__os_poll_del(__ld(w.seat), fd)
+		__set_shared(e, 4)
+	}
+	if state != 1 { return false }
+	ip := __os_peer(fd)
+	cn := HttpServerConn{fd: fd, buf: __raw(__HTTP_BUF), cap: __HTTP_BUF, out: make([]byte, 0), keep: true, last: __ld(e + 16), file: -1, ctl: w.ctl, temps: make([]str, 0), to_https: w.to_https, ip: ip, seat: __http_client_count(w, ip), entry: e}
+	if __ld(e + 8) != 0 {
+		cn.tls = TlsServer{t: __ld(e + 8), step: 3, hs: make([]byte, 0), tr: make([]byte, 0)}
+		cn.to_https = w.port
+	}
+	conns[fd] = cn
+	return true
+}
+
+// Takes the connections that nobody has a record of, so that silent ones are closed in time.
+fn __seat_sweep(w HttpWorker, conns map[int]HttpServerConn) {
+	if __xchg(w.seat + 48, 0) == 0 { return }
+	all := __seats(w)
+	for fd in 0..__get_shared(all.words + 16) + 1 {
+		e := all.table + fd * 32
+		if __ld(e + 24) == w.seat && __get_shared(e) == 1 && !has(conns, fd) { __seat_take(w, conns, fd) }
+	}
+}
+
+// ---- what log_metrics tells of a server ----
+// Shared memory at +2312 of the process block: +0 a lock, +8 the control block of the server
+// started last, +16 the objects that its workers have, +24 how many places are taken, then 64 of
+// them for the paths whose requests left objects behind: how many, the length of the path and the
+// path, 112 bytes at most. The first place is for the paths beyond the others.
+const __HTTP_PATHS = 64
+
+fn __http_watch(ctl int) {
+	slot := __proc_block() + 2312
+	if __ld(slot) == 0 {
+		t := __salloc(32 + __HTTP_PATHS * 128)
+		__st(t + 24, 1)
+		if __cas(slot, 0, t) != 0 { __sfree(t) }
+	}
+	__st(__ld(slot) + 8, ctl)
+}
+
+// The thread of a worker ends, and its heap with it.
+fn __http_gone(w HttpWorker) {
+	__xadd(__ld(__proc_block() + 2312) + 16, -w.told)
+	__xadd(w.ctl, -1)
+}
+
+// After the requests of one event: n objects more than before live in this thread, or fewer. A
+// handler that keeps nothing gives 0. Every path that keeps some is counted by itself, with a
+// `*` for each part that has a digit or is long, since these are often numbers of something.
+fn __http_left_behind(w HttpWorker, n int) {
+	t := __ld(__proc_block() + 2312)
+	if __live - w.told > 63 || w.told - __live > 63 {
+		__xadd(t + 16, __live - w.told)
+		w.told = __live
+	}
+	if n <= 0 { return }
+	parts := split(w.path, "/")
+	for i, p in parts {
+		if len(p) > 32 || any(bytes(p), c => is_digit(c)) { parts[i] = "*" }
+	}
+	name := join(parts, "/")
+	if len(name) > 112 { name = name[..111] + "*" }
+	p := __buf(__addr(name))
+	__os_lock(t)
+	k := 1
+	while k < __ld(t + 24) && !(__ld(t + 40 + k * 128) == len(name) && __memeq(t + 48 + k * 128, p, len(name))) { k += 1 }
+	if k == __HTTP_PATHS { k = 0 }
+	if k == __ld(t + 24) {
+		__st(t + 40 + k * 128, len(name))
+		__copy(t + 48 + k * 128, p, len(name))
+		__st(t + 24, k + 1)
+	}
+	__st(t + 32 + k * 128, __ld(t + 32 + k * 128) + n)
+	__os_unlock(t)
 }

@@ -364,6 +364,33 @@ test "asked to stop, the server finishes the request under way and http_serve re
 	assert r.status == -1
 }
 
+fn slow_client(base str, done chan str) {
+	for i in 0..3 { send(done, (http_get("${base}/slow") catch e { Response{body: e} }).body) }
+}
+
+test "slow handlers do not hold up other connections" {
+	s := start_server("serve")?
+	done := make(chan str)
+	clients := 2 * cpus() + 4
+	ts := make([]int, 0)
+	for i in 0..clients { append(ts, spawn(slow_client, s.base, done)) }
+	sleep(200)
+	// Each of these connections is a new one, which any worker may get.
+	worst := 0
+	for i in 0..100 {
+		t := time_ms()
+		assert http_fetch("GET", "${s.base}/hello", {"Connection": "close"}, "")?.body == "hello you"
+		worst = max(worst, time_ms() - t)
+		sleep(5)
+	}
+	assert worst < 500
+	for i in 0..3 * clients { assert recv(done)? == "slept" }
+	for t in ts { wait(t) }
+	// And the connections of slow requests are as good as any afterwards.
+	assert http_get("${s.base}/echo")?.body == "GET||"
+	stop_server(s)
+}
+
 test "http_serve without a state" {
 	s := start_server("plain")?
 	r := http_get("${s.base}/x/y")?
