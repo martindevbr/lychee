@@ -1,0 +1,460 @@
+// Random graphs of all kinds of values, built and cut at random, beside a model that has the same
+// graph as lists of numbers. The model says which objects are in use: all of them must have what
+// they had, and no other may be left. tests/tools/fuzz_cycles.py runs this with many seeds, with
+// searches that begin at once and take tiny steps, and with errors planted in the library.
+
+struct Node {
+	id int
+	next ?Node
+	prev ?Node
+	kids []Node
+	by map[int]Node
+	alt Alt
+	act fn() int
+	pair ?Pair[Node]
+	deep [][]Node
+	names []str
+	out chan int
+}
+
+enum Alt {
+	Empty
+	One(Node)
+	Two(Node, []Node)
+	Words([]str)
+}
+
+struct Pair[T] {
+	a T
+	b ?T
+}
+
+// ---- the model ----
+
+// Every object that can refer to others is an entity: what it is, and the entities that it refers
+// to, in the order of its places. 0 is none.
+enum Kind {
+	AsNode
+	AsList
+	AsMap
+	AsValue
+	AsLiteral
+	AsPair
+}
+
+struct Entity {
+	kind Kind
+	refs []int
+	// of a map
+	keys []int
+	// objects that belong to it alone
+	own int
+}
+
+// The places of a node.
+const NEXT = 0
+const PREV = 1
+const KIDS = 2
+const BY = 3
+const ALT = 4
+const ACT = 5
+const PAIR = 6
+const DEEP = 7
+const PLACES = 8
+
+struct World {
+	seed int
+	all []Entity
+	// what the program holds on to, and the entity of each
+	held []?Node
+	ids []int
+}
+
+fn dice(w World, n int) int {
+	w.seed = (w.seed * 1103515245 + 12345) & 0x7FFFFFFF
+	return (w.seed >> 8) % n
+}
+
+fn entity(w World, kind Kind, refs []int, own int) int {
+	append(w.all, Entity{kind: kind, refs: refs, keys: [], own: own})
+	return len(w.all) - 1
+}
+
+fn zero() int {
+	return 0
+}
+
+// A new node: the object, its texts and the list of them, its channel; its lists and its map.
+fn new_node(w World, slot int) {
+	kids := entity(w, AsList, [], 1)
+	by := entity(w, AsMap, [], 4)
+	deep := entity(w, AsList, [], 1)
+	id := entity(w, AsNode, [0, 0, kids, by, 0, 0, 0, deep], 5)
+	w.held[slot] = Node{id: id, kids: [], by: make(map[int]Node), alt: Empty, act: zero, deep: [], names: ["n${id}", "m${id}"], out: make(chan int)}
+	w.ids[slot] = id
+}
+
+fn node(w World, slot int) Node {
+	return w.held[slot] or fail_node()
+}
+
+fn fail_node() Node {
+	assert false
+	return Node{id: 0, by: make(map[int]Node), alt: Empty, act: zero, out: make(chan int)}
+}
+
+fn reader(n Node) fn() int {
+	return () => n.id
+}
+
+fn set_next(a Node, b ?Node) { a.next = b }
+
+fn set_prev(a Node, b ?Node) { a.prev = b }
+
+fn set_kids(a Node, b Node) { a.kids = b.kids }
+
+fn add(xs []Node, b Node) { append(xs, b) }
+
+fn put(m map[int]Node, k int, b Node) { m[k] = b }
+
+fn set_one(a Node, b Node) { a.alt = One(b) }
+
+fn set_two(a Node, b Node, c Node) { a.alt = Two(b, c.kids) }
+
+fn set_act(a Node, b Node) { a.act = reader(b) }
+
+fn set_pair(a Node, b Node, c ?Node) { a.pair = Pair[Node]{a: b, b: c} }
+
+fn add_deep(a Node, b Node) { append(a.deep, b.kids) }
+
+// A pair that only the two of it know, made in the middle of something else.
+fn litter(k int) int {
+	a := Node{id: 0, by: make(map[int]Node), alt: Empty, act: zero, out: make(chan int)}
+	b := Node{id: 0, by: make(map[int]Node), alt: Empty, act: zero, out: make(chan int)}
+	set_next(a, b)
+	set_prev(b, a)
+	add(b.kids, b)
+	set_act(a, a)
+	return k
+}
+
+fn swap_refs(xs []int, i int, j int) {
+	t := xs[i]
+	xs[i] = xs[j]
+	xs[j] = t
+}
+
+fn step(w World) {
+	i := dice(w, len(w.held))
+	j := dice(w, len(w.held))
+	k := dice(w, len(w.held))
+	what := dice(w, 26)
+	if w.ids[i] == 0 || what == 0 {
+		new_node(w, i)
+		return
+	}
+	if what == 1 && dice(w, 3) == 0 {
+		w.held[i] = none
+		w.ids[i] = 0
+		return
+	}
+	a := node(w, i)
+	e := w.all[w.ids[i]]
+	kids := w.all[e.refs[KIDS]]
+	by := w.all[e.refs[BY]]
+	deep := w.all[e.refs[DEEP]]
+	if what == 2 {
+		n := len(kids.refs)
+		if n > 0 {
+			at := dice(w, n)
+			remove(a.kids, at)
+			remove(kids.refs, at)
+		}
+		return
+	}
+	if what == 3 {
+		if len(by.keys) > 0 {
+			at := dice(w, len(by.keys))
+			delete(a.by, by.keys[at])
+			remove(by.keys, at)
+			remove(by.refs, at)
+		}
+		return
+	}
+	if what == 4 {
+		if len(a.deep) > 0 {
+			pop(a.deep)
+			pop(deep.refs)
+		}
+		return
+	}
+	if what == 5 {
+		// The keys come from a function that leaves cycles behind while the list is sorted.
+		if len(a.kids) > 1 {
+			sort_by(a.kids, n => litter(n.id))
+			sort_by(kids.refs, n => n)
+		}
+		return
+	}
+	if what == 6 {
+		if len(a.kids) > 1 {
+			x := dice(w, len(a.kids))
+			y := dice(w, len(a.kids))
+			swap(a.kids, x, y)
+			swap_refs(kids.refs, x, y)
+			reverse(a.kids)
+			reverse(kids.refs)
+		}
+		return
+	}
+	if what == 7 {
+		a.kids = []
+		e.refs[KIDS] = entity(w, AsList, [], 1)
+		return
+	}
+	if what == 8 {
+		a.alt = Words(["n", "t${a.id}"])
+		e.refs[ALT] = entity(w, AsValue, [], 3)
+		if dice(w, 2) == 0 {
+			a.alt = Empty
+			e.refs[ALT] = 0
+		}
+		return
+	}
+	if what == 9 {
+		a.act = zero
+		e.refs[ACT] = 0
+		return
+	}
+	if what == 10 {
+		a.pair = none
+		e.refs[PAIR] = 0
+		return
+	}
+	if what == 11 || what == 12 {
+		// Along a reference: from here on another object is held.
+		if what == 11 {
+			if n := a.next {
+				w.held[i] = n
+				w.ids[i] = e.refs[NEXT]
+			}
+		} else if len(a.kids) > 0 {
+			at := dice(w, len(a.kids))
+			w.held[i] = a.kids[at]
+			w.ids[i] = kids.refs[at]
+		}
+		return
+	}
+	if what == 13 {
+		set_next(a, none)
+		e.refs[NEXT] = 0
+		return
+	}
+	if w.ids[j] == 0 { return }
+	b := node(w, j)
+	bi := w.ids[j]
+	if what <= 15 {
+		set_next(a, b)
+		e.refs[NEXT] = bi
+	} else if what <= 17 {
+		set_prev(a, b)
+		e.refs[PREV] = bi
+	} else if what == 18 {
+		add(a.kids, b)
+		append(kids.refs, bi)
+	} else if what == 19 {
+		key := dice(w, 12)
+		put(a.by, key, b)
+		at := find_key(by.keys, key)
+		if at < 0 {
+			append(by.keys, key)
+			append(by.refs, bi)
+		} else {
+			by.refs[at] = bi
+		}
+	} else if what == 20 {
+		set_one(a, b)
+		e.refs[ALT] = entity(w, AsValue, [bi], 1)
+	} else if what == 21 {
+		if w.ids[k] == 0 { return }
+		set_two(a, b, node(w, k))
+		e.refs[ALT] = entity(w, AsValue, [bi, w.all[w.ids[k]].refs[KIDS]], 1)
+	} else if what == 22 {
+		set_act(a, b)
+		e.refs[ACT] = entity(w, AsLiteral, [bi], 1)
+	} else if what == 23 {
+		if w.ids[k] == 0 {
+			set_pair(a, b, none)
+		} else {
+			set_pair(a, b, node(w, k))
+		}
+		e.refs[PAIR] = entity(w, AsPair, [bi, w.ids[k]], 1)
+	} else if what == 24 {
+		add_deep(a, b)
+		append(deep.refs, w.all[bi].refs[KIDS])
+	} else {
+		set_kids(a, b)
+		e.refs[KIDS] = w.all[bi].refs[KIDS]
+	}
+}
+
+fn find_key(xs []int, k int) int {
+	for i, x in xs {
+		if x == k { return i }
+	}
+	return -1
+}
+
+// ---- what must be so ----
+
+fn same_list(w World, xs []Node, id int, todo []Node) {
+	refs := w.all[id].refs
+	assert len(xs) == len(refs)
+	for i, x in xs {
+		assert x.id == refs[i]
+		append(todo, x)
+	}
+}
+
+fn same_ref(x ?Node, id int, todo []Node) {
+	if n := x {
+		assert n.id == id
+		append(todo, n)
+	} else {
+		assert id == 0
+	}
+}
+
+// Every node that the program can reach is as the model has it.
+fn verify(w World) int {
+	todo := make([]Node, 0)
+	for i, h in w.held { same_ref(h, w.ids[i], todo) }
+	seen := make(map[int]bool)
+	while len(todo) > 0 {
+		n := pop(todo)
+		if has(seen, n.id) { continue }
+		seen[n.id] = true
+		e := w.all[n.id]
+		assert n.names == ["n${n.id}", "m${n.id}"]
+		same_ref(n.next, e.refs[NEXT], todo)
+		same_ref(n.prev, e.refs[PREV], todo)
+		same_list(w, n.kids, e.refs[KIDS], todo)
+		by := w.all[e.refs[BY]]
+		assert len(n.by) == len(by.keys)
+		for i, k in by.keys {
+			assert n.by[k].id == by.refs[i]
+			append(todo, n.by[k])
+		}
+		match n.alt {
+			Empty { assert e.refs[ALT] == 0 }
+			One(x) {
+				assert x.id == w.all[e.refs[ALT]].refs[0]
+				append(todo, x)
+			}
+			Two(x, xs) {
+				two := w.all[e.refs[ALT]].refs
+				assert x.id == two[0]
+				append(todo, x)
+				same_list(w, xs, two[1], todo)
+			}
+			Words(ws) { assert len(w.all[e.refs[ALT]].refs) == 0 && ws == ["n", "t${n.id}"] }
+		}
+		if e.refs[ACT] == 0 { assert n.act() == 0 } else { assert n.act() == w.all[e.refs[ACT]].refs[0] }
+		if p := n.pair {
+			two := w.all[e.refs[PAIR]].refs
+			assert p.a.id == two[0]
+			append(todo, p.a)
+			same_ref(p.b, two[1], todo)
+		} else {
+			assert e.refs[PAIR] == 0
+		}
+		deep := w.all[e.refs[DEEP]].refs
+		assert len(n.deep) == len(deep)
+		for i, xs in n.deep { same_list(w, xs, deep[i], todo) }
+	}
+	return len(seen)
+}
+
+// The objects that the model has in use.
+fn expected(w World) int {
+	seen := make([]bool, len(w.all))
+	todo := filter(w.ids, i => i != 0)
+	n := 0
+	while len(todo) > 0 {
+		i := pop(todo)
+		if seen[i] { continue }
+		seen[i] = true
+		n += w.all[i].own
+		for r in w.all[i].refs {
+			if r != 0 { append(todo, r) }
+		}
+	}
+	return n
+}
+
+// What there is besides the `base` objects from before: the model, which has three objects for each
+// entity, its lists and itself, and what it says.
+fn same_count(w World, base int) {
+	found := live_objects() - base - 4 - 3 * len(w.all)
+	want := expected(w)
+	if found != want { println("${found} objects, and ${want} in the model") }
+	assert found == want
+}
+
+// Runs a world. Everything that it made is gone at the end.
+fn run_world(seed int, steps int, wide int) int {
+	base := live_objects()
+	w := World{seed: seed, all: [], held: [], ids: []}
+	entity(w, AsList, [], 0)
+	for _ in 0..wide {
+		append(w.held, none)
+		append(w.ids, 0)
+	}
+	most := 0
+	for s in 0..steps {
+		step(w)
+		if s % (steps / 8 + 1) == 0 {
+			most = max(most, verify(w))
+			same_count(w, base)
+		}
+	}
+	most = max(most, verify(w))
+	same_count(w, base)
+	return most
+}
+
+fn seeds() []int {
+	from := parse_int(env("CYCLES_SEED") or "1") or 1
+	n := parse_int(env("CYCLES_RUNS") or "6") or 6
+	return map(range_list(n), i => from + i)
+}
+
+fn range_list(n int) []int {
+	out := make([]int, 0)
+	for i in 0..n { append(out, i) }
+	return out
+}
+
+test "random graphs beside a model" {
+	steps := parse_int(env("CYCLES_STEPS") or "4000") or 4000
+	for seed in seeds() {
+		before := live_objects()
+		most := run_world(seed * 7919, steps, 3 + seed % 13)
+		assert most > 0
+		assert live_objects() == before
+	}
+}
+
+fn worker(c chan int) {
+	most := run_world(31337, 3000, 7)
+	send(c, most)
+}
+
+test "each thread has its own" {
+	c := make(chan int)
+	ids := make([]int, 0)
+	for _ in 0..3 { append(ids, spawn(worker, c)) }
+	most := run_world(31337, 3000, 7)
+	for _ in ids { assert recv(c)? == most }
+	for id in ids { wait(id) }
+}
