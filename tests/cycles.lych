@@ -385,3 +385,116 @@ test "written the plain way" {
 	}
 	assert live_objects() == before
 }
+
+struct Small {
+	id int
+	next ?Small
+	wide ?Wide
+}
+
+struct Wide {
+	id int
+	a int
+	b int
+	c int
+	d int
+	small ?Small
+	back ?Wide
+	name str
+}
+
+fn wave(n int, kind int) []Small {
+	kept := make([]Small, 0)
+	for i in 0..n {
+		x := Small{id: i}
+		x.next = x
+		if kind % 2 == 0 {
+			w := Wide{id: i, a: 1, b: 2, c: 3, d: 4, name: "w${i}"}
+			w.small = x
+			w.back = w
+			x.wide = w
+		} else {
+			y := Small{id: -i, next: x}
+			x.next = y
+		}
+		if i % 97 == 0 { append(kept, x) }
+	}
+	return kept
+}
+
+test "waves of objects of other sizes" {
+	before := live_objects()
+	kept := make([][]Small, 0)
+	for round in 0..24 {
+		append(kept, wave(4000 + round * 531 % 3000, round))
+		if len(kept) > 3 { remove(kept, 0) }
+		for xs in kept {
+			for i, x in xs {
+				assert x.id == i * 97
+				if w := x.wide { assert w.id == x.id && w.name == "w${x.id}" && w.a + w.b + w.c + w.d == 10 }
+				if y := x.next { assert y.id == x.id || y.id == -x.id }
+			}
+		}
+	}
+	kept = []
+	assert live_objects() == before + 1
+}
+
+// Chains without a cycle, though their types could have one: they are freed at once, whole pages of
+// them, also while a search goes through the heap.
+fn chain(n int, kind int) Small {
+	x := Small{id: 0}
+	for i in 1..n {
+		if (i + kind) % 5 < kind {
+			x = Small{id: i, wide: Wide{id: i, name: "", small: x}}
+		} else {
+			x = Small{id: i, next: x}
+		}
+	}
+	return x
+}
+
+fn length(x Small) int {
+	n := 1
+	while true {
+		if y := x.next {
+			x = y
+		} else if w := x.wide {
+			x = w.small or x
+		} else {
+			break
+		}
+		n += 1
+	}
+	return n
+}
+
+// A broad tree without a cycle.
+fn broad(n int, kind int) Task {
+	root := Task{id: n}
+	for i in 0..n {
+		t := Task{id: i}
+		for k in 0..kind { need(t, Task{id: k}) }
+		need(root, t)
+	}
+	return root
+}
+
+test "large chains and trees come and go while others stay" {
+	before := live_objects()
+	stays := chain(60000, 2)
+	ring := chain(3, 0)
+	ring.next = ring
+	for round in 0..30 {
+		x := chain(20000 + round * 7919 % 15000, round % 6)
+		y := chain(9000, (round + 3) % 6)
+		assert length(x) == 20000 + round * 7919 % 15000
+		x = y
+		assert length(x) == 9000
+		t := broad(9000 + round * 531 % 2000, round % 5)
+		assert len(t.needs[round].needs) == round % 5
+	}
+	assert length(stays) == 60000 && ring.id == 2
+	stays = ring
+	assert live_objects() == before + 1
+}

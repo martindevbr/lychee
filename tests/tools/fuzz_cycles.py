@@ -43,11 +43,34 @@ PLANTED = [
     ("an object that leads to itself is no cycle", SEARCH, "if w & __CW_SELF == 0 && !__cyc_part_of(s, m) {", "if !__cyc_part_of(s, m) {"),
     ("the elements of maps are not seen", FIRST, "if t == 2 && __ld(p + 56) != 0 { return __ld(p + 64) }", "if t == 9 { return 0 }"),
     ("lists are not gone through", SEARCH, "if (g >> 32) & 16777215 < 4 { __cyc_push(s + __CS_LISTS, q) }", ""),
-    ("everything counts as in use", SEARCH, "if w & __CY_USED != 0 || (w != 0 && w & __CY_COUNT == h & 4294967295) { continue }", ""),
+    ("everything counts as in use", SEARCH, "\tif w & __CY_USED != 0 || (w != 0 && w & __CY_COUNT == __ld(p - 8) & 4294967295) { return }\n", "\tif w & __CY_USED != 0 { return }\n"),
     ("what is freed keeps what it had", SEARCH, "\t\t\t\tif mask & 1 == 1 { __cyc_drop(s, __ld(g), c) }\n", ""),
     ("a few objects: one more reference is overlooked", SEARCH, "if c < 0 || c == __ld(x - 8) & 4294967295 { continue }", "if c < 0 || c >= (__ld(x - 8) & 4294967295) - 1 { continue }"),
     ("pages are cut anew while a search lasts", "prelude_heap.lych", " && !__cyc_lasts() {", " {"),
 ]
+
+
+BLOCK = '''
+fn __fuzz_block(p int) {
+	page := p & -__PAGE
+	list := __ld(__cyc_start() + __CS_PAGES)
+	known := p & 7 == 0 && any_page(list, __ld(__cyc_start() + __CS_PAGES + 8), page)
+	if !known { return }
+	b := page + 128
+	while b < __cyc_page_end(page) {
+		if b == p - 8 { return }
+		b += __class_size((__ld(b) >> 56) & 255)
+	}
+	__trap("a search has an address inside of a block", "")
+}
+
+fn any_page(list int, n int, page int) bool {
+	for k in 0..n {
+		if __ld(list + k * 8) == page { return true }
+	}
+	return false
+}
+'''.replace("any_page", "__fuzz_page")
 
 
 def variant(base, name, pace, plant=None):
@@ -71,6 +94,11 @@ def variant(base, name, pace, plant=None):
         edit(SEARCH, "\t\tn -= 4\n\t\tif p == -1 { continue }\n", "\t\tif p == -1 { continue }\n\t\tn -= 1\n")
         edit(SEARCH, "\t\tn -= 4\n\t\tif p != -1 { __cyc_look(s, p) }\n", "\t\tif p != -1 {\n\t\t\tn -= 1\n\t\t\t__cyc_look(s, p)\n\t\t}\n")
         edit(SEARCH, "\t\t\t\tn -= 15\n", "\t\t\t\tn += 1\n")
+    # An address that a search kept from one turn to the next must be that of a block.
+    edit(SEARCH, "\ttop := __ld(way + 8)\n", "\ttop := __ld(way + 8)\n\t__fuzz_block(__ld(__ld(way) + top * 8 - 8))\n")
+    edit(SEARCH, "\t\t\tp = __ld(__ld(s + __CS_LISTS) + k * 8)\n", "\t\t\tp = __ld(__ld(s + __CS_LISTS) + k * 8)\n\t\t\t__fuzz_block(p)\n")
+    with open(os.path.join(std, FIRST), "a", encoding="utf-8", newline="") as f:
+        f.write(BLOCK)
     # The next one is due at once.
     full = "taken" if whole else "1 << 50"
     edit(FIRST, "\trare := __ld(s + __CS_RARE)\n", f"\t__st(s + __CS_SOON, 1 << 60)\n\t__st(s + __CS_DUE, 0)\n\t__st(s + __CS_FULL, {full})\n\tif taken >= 0 {{ return }}\n\trare := __ld(s + __CS_RARE)\n")
@@ -89,7 +117,11 @@ def variant(base, name, pace, plant=None):
 
 
 def run(a, std, seed, runs, steps):
-    return once(a, std, seed, runs, steps, TEST) or once(a, std, seed, runs, steps, PLAIN)
+    out = once(a, std, seed, runs, steps, TEST)
+    # The larger structures would take hours in the interpreter.
+    if out or a.check:
+        return out
+    return once(a, std, seed, runs, steps, PLAIN)
 
 
 def once(a, std, seed, runs, steps, test):
@@ -122,7 +154,7 @@ def main():
         if a.planted:
             for k, (what, *plant) in enumerate(PLANTED):
                 found = ""
-                for n, pace in enumerate(([PACES[7], PACES[6]] if 'a few' in what else [PACES[1], PACES[3], PACES[5], PACES[6]])):
+                for n, pace in enumerate(([PACES[7], PACES[6]] if 'a few' in what else [PACES[1], PACES[3], PACES[4], PACES[5], PACES[6]])):
                     std = variant(base, f"p{k}_{n}", pace, plant)
                     found = run(a, std, a.seed, a.runs, a.steps)
                     if found:
