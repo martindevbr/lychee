@@ -341,7 +341,8 @@ fn ck_held(c Ck, t int) int {
 	return tree.tt_named(c.tt, box)
 }
 
-// Type descriptor read by `__show` in the prelude.
+// Type descriptor for the copies made by `spawn` and `send`: as in shown.lych, but a struct or an
+// enum is @ and its name and `;`, and an optional number is a struct.
 fn desc(c Ck, t int) str {
 	tt := c.tt
 	if t == tree.TY_FLOAT { return "f" }
@@ -405,36 +406,6 @@ fn copy_defs(c Ck, t int) str {
 	return str(out)
 }
 
-// Layout of every struct and enum, one per line, for `__show`.
-fn ck_defs(c Ck) str {
-	if c.has_defs { return c.defs }
-	out := make([]byte, 0)
-	append(out, 10)
-	names := keys(c.structs)
-	sort_strs(names)
-	for n in names {
-		push(out, "${n}=S")
-		i := c.structs[n]
-		for k, f in c.s_fields[i] { push(out, "${f}:${desc(c, c.s_ftys[i][k])},") }
-		append(out, 10)
-	}
-	names = keys(c.enums)
-	sort_strs(names)
-	for n in names {
-		push(out, "${n}=E")
-		i := c.enums[n]
-		for k, v in c.e_names[i] {
-			ds := make([]str, 0)
-			for t in c.e_tys[i][k] { append(ds, desc(c, t)) }
-			push(out, "${v}(${join(ds, ",")})|")
-		}
-		append(out, 10)
-	}
-	c.defs = str(out)
-	c.has_defs = true
-	return c.defs
-}
-
 // Converts a checked expression to str, for print, str() and interpolation.
 fn ck_to_str(c Ck, e tree.TE) tree.TE {
 	t := e.ty
@@ -447,7 +418,8 @@ fn ck_to_str(c Ck, e tree.TE) tree.TE {
 	if tree.tt_is_list(tt, t) && tt.a[t] == tree.TY_BYTE { return te_call("__bstr", [e], tree.TY_STR, pos) }
 	if tree.tt_is_list(tt, t) || tree.tt_is_map(tt, t) || tree.tt_is_opt(tt, t) || tree.tt_is_named(tt, t) || tree.tt_is_chan(tt, t) {
 		// Any other value prints through a runtime walk guided by a type descriptor.
-		return te_call("__show", [e, te_str(desc(c, t), pos), te_int(0, pos), te_str(ck_defs(c), pos)], tree.TY_STR, pos)
+		as := shown_as(c, t)
+		return te_call("__show", [e, te_str(as.desc, pos), te_int(0, pos), te_str(as.layouts, pos)], tree.TY_STR, pos)
 	}
 	if t == tree.TY_VOID {
 		msg := "cannot convert nothing to str"

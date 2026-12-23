@@ -7,8 +7,6 @@
 //               no writing: the work at the end of a program for what it never started goes
 //   unmade   what lets go of a channel goes where nothing makes one, and the count of objects
 //               where nothing asks for it
-//   bp_layouts  the text that describes the types for printing and comparing has only those that
-//               the program prints or compares
 //   bp_ends     nothing follows the call that ends the program
 //   bp_guard    the handler for faults goes when nothing in the program can fault
 // docs/BACKEND.md, "Parts of the runtime", has the reasons. LYCHEE_OPT=parts turns them off.
@@ -136,92 +134,6 @@ fn unmade(p Prog, o opt.Opts) bool {
 	if live >= 0 && !_only_counted(p, live) { live = -1 }
 	if drop < 0 && live < 0 { return false }
 	return _sweep(p, o, t => contains(t.calls, drop) || contains(t.writes, live), n => (drop >= 0 && n.op == ir.IR_CALL && n.x == drop) || (n.op == ir.IR_STOREG && n.x == live))
-}
-
-// ---- layouts ----
-
-// The names of types in a text of descriptors: `@Name;`.
-fn _named(text str, out map[str]bool, work []str) {
-	i := find(text, "@")
-	while i >= 0 {
-		// The number behind a name that is defined more than once, of the type or the variant that
-		// the line is about: nothing is named here.
-		if i + 1 < len(text) && text[i + 1] >= '0' && text[i + 1] <= '9' {
-			i = find_from(text, "@", i + 1)
-			continue
-		}
-		end := find_from(text, ";", i)
-		if end < 0 { return }
-		// The name can end in such a number.
-		name := text[i + 1..end]
-		if !has(out, name) {
-			out[name] = true
-			append(work, name)
-		}
-		i = find_from(text, "@", end)
-	}
-}
-
-// Leaves out of the layouts that __show, __eq and __list_has read (check.ck_defs) the types that no
-// descriptor in a kept function names, directly or through the fields of another.
-fn bp_layouts(p Prog) {
-	if !lower.on() { return }
-	cx := p.cx
-	readers := filter(map(["__show", "__eq", "__list_has"], n => cx.index[n] or -1), i => i >= 0)
-	st := cx.statics
-	layouts := make(map[int]bool)
-	texts := make(map[int]bool)
-	for i, of in p.funcs {
-		if !p.keep[i] { continue }
-		if f := of {
-			statics := make(map[int]int)
-			for b in f.blocks {
-				for n in b.insts {
-					if n.op == ir.IR_STATIC && st.kinds[n.x] == lower.LS_STR {
-						texts[n.x] = true
-						statics[n.d] = n.x
-					}
-				}
-			}
-			if contains(readers, i) { continue }
-			for b in f.blocks {
-				for n in b.insts {
-					if n.op != ir.IR_CALL || !contains(readers, n.x) { continue }
-					args := n.args or []
-					last := args[len(args) - 1]
-					// Not a constant here: then nobody knows what is read.
-					if !ir.is_reg(last) || !has(statics, ir.num(last)) { return }
-					layouts[statics[ir.num(last)]] = true
-				}
-			}
-		}
-	}
-	named := make(map[str]bool)
-	work := make([]str, 0)
-	for id in texts {
-		if !has(layouts, id) { _named(st.texts[id], named, work) }
-	}
-	for id in layouts {
-		lines := make(map[str]str)
-		for line in split(st.texts[id], "\n") {
-			at := find(line, "=")
-			if at > 0 { lines[line[..at]] = line }
-		}
-		mine := make(map[str]bool)
-		for n in named { mine[n] = true }
-		left := work[..]
-		while len(left) > 0 {
-			n := left[len(left) - 1]
-			remove(left, len(left) - 1)
-			if has(lines, n) { _named(lines[n], mine, left) }
-		}
-		out := "\n"
-		for line in split(st.texts[id], "\n") {
-			at := find(line, "=")
-			if at > 0 && has(mine, line[..at]) { out = "${out}${line}\n" }
-		}
-		st.texts[id] = out
-	}
 }
 
 // ---- the end ----

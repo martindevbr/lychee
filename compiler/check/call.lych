@@ -91,9 +91,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		ck_want(c, v, tt.a[first], "value to look for")
 		// The most common kind, without what compares values of any type.
 		if tt.a[first] == tree.TY_STR { return te_call("__has_text", [args[0], v], tree.TY_BOOL, pos) }
-		d := te_str(desc(c, first), pos)
-		defs := te_str(ck_defs(c), pos)
-		return te_call("__list_has", [args[0], v, d, defs], tree.TY_BOOL, pos)
+		as := shown_as(c, first)
+		return te_call("__list_has", [args[0], v, te_str(as.desc, pos), te_str(as.layouts, pos)], tree.TY_BOOL, pos)
 	}
 	// `run` has forms for a list (a program and its arguments, for no shell) and for options,
 	// functions of their own in the prelude. Messages keep the name that was written.

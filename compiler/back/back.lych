@@ -66,7 +66,6 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
 	opt.run_noted(p.funcs, o, p.copies)
 	keep(p, roots, o)
-	bp_layouts(p)
 	// Without globals there is no block of them to set up.
 	if len(roots) > 1 && !uses_globals(p) { p.keep[roots[1]] = false }
 	return p

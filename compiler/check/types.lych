@@ -138,7 +138,6 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 	env[n] = tree.tt_named(tt, inst)
 	c.inst_gen[inst] = n
 	c.inst_args[inst] = args
-	c.has_defs = false
 	file := c.file
 	if is_struct {
 		idx := len(c.s_fields)
@@ -173,7 +172,6 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 		c.e_tys[idx] = vtys
 		append(c.new_enums, tree.TEnum{name: inst, variants: c.genums[n].variants, vtys: vtys, file: dfile, pos: dpos})
 	}
-	c.has_defs = false
 	return tree.tt_named(tt, inst)
 }
 

@@ -1,0 +1,104 @@
+// What the program needs to print and compare a value: the descriptor of its type and the
+// layouts of the structs and enums in it, two texts for __show, __eq and __list_has
+// (std/prelude_show.lych).
+
+import "../tree"
+
+// A descriptor and the layouts that it refers to.
+struct Shown {
+	desc str
+	layouts str
+}
+
+// i int, f float, b bool, y byte, s str, c channel, F function, [T list, {KV map, ?T optional,
+// ?B and the letter of a number or bool for an optional one, which is in a box, and @ with the
+// place of the layout of a struct or enum.
+fn _desc(c Ck, t int, at map[str]int) str {
+	tt := c.tt
+	if t == tree.TY_FLOAT { return "f" }
+	if t == tree.TY_BOOL { return "b" }
+	if t == tree.TY_BYTE { return "y" }
+	if t == tree.TY_STR { return "s" }
+	k := tt.kind[t]
+	if k == tree.TYK_LIST { return "[${_desc(c, tt.a[t], at)}" }
+	if k == tree.TYK_MAP { return "{${_desc(c, tt.a[t], at)}${_desc(c, tt.b[t], at)}" }
+	if k == tree.TYK_OPT {
+		inner := _desc(c, tt.a[t], at)
+		if box_of(tt.a[t]) != "" { inner = "B${inner}" }
+		return "?${inner}"
+	}
+	if k == tree.TYK_NAMED { return "@${_place(at[tt.name[t]] or 0)}" }
+	if k == tree.TYK_CHAN { return "c" }
+	if k == tree.TYK_FN { return "F" }
+	return "i"
+}
+
+// Four digits of six bits, the highest first, from "0" on. All places are as long, so the
+// layouts have the same length before and after the places are known.
+fn _place(n int) str {
+	out := make([]byte, 0)
+	for k in 0..4 { append(out, byte(48 + ((n >> (18 - 6 * k)) & 63))) }
+	return str(out)
+}
+
+// The structs and enums that a value of the type can hold, in the order they are met.
+fn _reached(c Ck, t int, out []str) {
+	tt := c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_LIST || k == tree.TYK_OPT {
+		_reached(c, tt.a[t], out)
+	} else if k == tree.TYK_MAP {
+		_reached(c, tt.a[t], out)
+		_reached(c, tt.b[t], out)
+	} else if k == tree.TYK_NAMED && !contains(out, tt.name[t]) {
+		n := tt.name[t]
+		append(out, n)
+		if has(c.structs, n) {
+			for ft in c.s_ftys[c.structs[n]] { _reached(c, ft, out) }
+		} else if has(c.enums, n) {
+			for tys in c.e_tys[c.enums[n]] {
+				for vt in tys { _reached(c, vt, out) }
+			}
+		}
+	}
+}
+
+// The layout of a struct: S, the descriptors of its fields, a line break, its name and those of
+// the fields with a tab behind each, and a line break; of an enum: E, for each variant the
+// descriptors of its values and |, and the names in the same way.
+fn _layout(c Ck, n str, at map[str]int) str {
+	out := make([]byte, 0)
+	names := make([]str, 0)
+	if has(c.structs, n) {
+		i := c.structs[n]
+		append(out, 'S')
+		for ft in c.s_ftys[i] { push(out, _desc(c, ft, at)) }
+		names = c.s_fields[i]
+	} else {
+		append(out, 'E')
+		if has(c.enums, n) {
+			i := c.enums[n]
+			for tys in c.e_tys[i] {
+				for vt in tys { push(out, _desc(c, vt, at)) }
+				append(out, '|')
+			}
+			names = c.e_names[i]
+		}
+	}
+	push(out, "\n${shown(n)}\t")
+	for x in names { push(out, "${shown(x)}\t") }
+	append(out, 10)
+	return str(out)
+}
+
+fn shown_as(c Ck, t int) Shown {
+	named := make([]str, 0)
+	_reached(c, t, named)
+	at := make(map[str]int)
+	place := 0
+	for n in named {
+		at[n] = place
+		place += len(_layout(c, n, at))
+	}
+	return Shown{desc: _desc(c, t, at), layouts: join(map(named, n => _layout(c, n, at)), "")}
+}

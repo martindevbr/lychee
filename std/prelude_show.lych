@@ -1,13 +1,12 @@
 // Core library: text form and equality of any value, guided by type descriptors.
 
 // ---- text form of any value, for print and interpolation ----
-// The compiler passes a type descriptor: i int, f float, b bool, y byte, s str, c channel,
-// F function, [T list, {KV map, ?T optional, @Name; struct or enum. `defs` describes every
-// struct ("Name=Sfield:T,...") and enum ("Name=EVariant(T,T)|...") on its own line.
+// The compiler passes the descriptor of the type and the layouts of the structs and enums in it
+// (compiler/check/shown.lych says how both are written): i int, f float, b bool, y byte, s str,
+// c channel, F function, [T list, {KV map, ?T optional, ?B and a letter for an optional number
+// or bool, @ and four digits a struct or enum, the place of its layout.
 
-// A struct, enum or variant name as written: a name defined in more than one file is
-// `Name@k` inside the compiler.
-// The value of a ?int, ?float, ?byte or ?bool (`check.box_of` in compiler/check/values.lych).
+// The value of a ?int, ?float, ?byte or ?bool (`ck_box_of` in compiler/check/values.lych).
 struct __Int {
 	v int
 }
@@ -21,21 +20,18 @@ struct __Bool {
 	v bool
 }
 
-fn __shown(s str) str {
-	at := find(s, "@")
-	if at < 0 { return s }
-	out := s[..at]
-	k := at + 1
-	while k < len(s) && s[k] >= '0' && s[k] <= '9' { k += 1 }
-	return out + __shown(s[k..])
-}
-
+// Where the descriptor at place i ends.
 fn __desc_end(d str, i int) int {
 	c := d[i]
-	if c == '[' || c == '?' { return __desc_end(d, i + 1) }
+	if c == '@' { return i + 5 }
+	if c == '[' || c == '?' || c == 'B' { return __desc_end(d, i + 1) }
 	if c == '{' { return __desc_end(d, i + 2) }
-	if c == '@' { return find_from(d, ";", i) + 1 }
 	return i + 1
+}
+
+// The place of the layout that the descriptor at place i names.
+fn __desc_at(d str, i int) int {
+	return ((d[i + 1] - 48) << 18) | ((d[i + 2] - 48) << 12) | ((d[i + 3] - 48) << 6) | (d[i + 4] - 48)
 }
 
 fn __show(v int, d str, i int, defs str) str {
@@ -50,6 +46,7 @@ fn __show(v int, d str, i int, defs str) str {
 		if v == 0 { return "none" }
 		return __show(v, d, i + 1, defs)
 	}
+	if c == 'B' { return __show(__ld(v), d, i + 1, defs) }
 	parts := make([]str, 0)
 	if c == '[' {
 		b := __ld(v + 16)
@@ -72,61 +69,74 @@ fn __show(v int, d str, i int, defs str) str {
 		}
 		return "{${join(parts, ", ")}}"
 	}
-	name := d[i + 1..find_from(d, ";", i)]
-	p := find(defs, "\n${name}=") + len(name) + 2
-	if defs[p] == 'S' {
-		p += 1
-		// The box of an optional number shows as the number: its layout is "v:i,".
-		if name == "__Int" || name == "__Float" || name == "__Byte" || name == "__Bool" { return __show(__ld(v), defs, p + 2, defs) }
+	p := __desc_at(d, i) + 1
+	// The names are behind the descriptors, first that of the type.
+	q := find_from(defs, "\n", p) + 1
+	end := find_from(defs, "\t", q)
+	name := defs[q..end]
+	if defs[p - 1] == 'S' {
 		idx := 0
 		while defs[p] != '\n' {
-			colon := find_from(defs, ":", p)
-			parts = append(parts, "${defs[p..colon]}: ${__show(__ld(v + idx * 8), defs, colon + 1, defs)}")
-			p = __desc_end(defs, colon + 1) + 1
+			q = end + 1
+			end = find_from(defs, "\t", q)
+			parts = append(parts, "${defs[q..end]}: ${__show(__ld(v + idx * 8), defs, p, defs)}")
+			p = __desc_end(defs, p)
 			idx += 1
 		}
-		return "${__shown(name)}{${join(parts, ", ")}}"
+		return "${name}{${join(parts, ", ")}}"
 	}
-	p += 1
-	for t in 0..__ld(v) { p = find_from(defs, "|", p) + 1 }
-	open := find_from(defs, "(", p)
-	variant := defs[p..open]
-	p = open + 1
+	for t in 0..__ld(v) + 1 {
+		q = end + 1
+		end = find_from(defs, "\t", q)
+	}
+	p = __desc_variant(defs, p, __ld(v))
 	idx := 1
-	while defs[p] != ')' {
+	while defs[p] != '|' {
 		parts = append(parts, __show(__ld(v + idx * 8), defs, p, defs))
 		p = __desc_end(defs, p)
-		if defs[p] == ',' { p += 1 }
 		idx += 1
 	}
-	if len(parts) == 0 { return __shown(variant) }
-	return "${__shown(variant)}(${join(parts, ", ")})"
+	if len(parts) == 0 { return defs[q..end] }
+	return "${defs[q..end]}(${join(parts, ", ")})"
 }
 
-// ---- equality by content, guided by the same type descriptors as __show ----
+// The descriptors of variant t, of an enum whose first ones are at place p.
+fn __desc_variant(defs str, p int, t int) int {
+	while t > 0 {
+		if defs[p] == '|' {
+			p += 1
+			t -= 1
+		} else {
+			p = __desc_end(defs, p)
+		}
+	}
+	return p
+}
+
+// ---- equality by content, guided by the same descriptors ----
 
 fn __eq(a int, b int, d str, i int, defs str) bool {
 	c := d[i]
 	if c == 'i' || c == 'y' || c == 'b' || c == 'F' { return a == b }
 	if c == 'f' { return __as_float(a) == __as_float(b) }
-	if c == 's' { return __as_str(a) == __as_str(b) }
+	if c == 's' { return a == b || __as_str(a) == __as_str(b) }
 	if c == 'c' { return __ld(a) == __ld(b) }
 	if c == '?' {
 		if a == 0 || b == 0 { return a == b }
 		return __eq(a, b, d, i + 1, defs)
 	}
 	if a == b { return true }
+	if c == 'B' { return __eq(__ld(a), __ld(b), d, i + 1, defs) }
 	if c == '[' {
 		n := __ld(a)
 		if n != __ld(b) { return false }
 		p := __ld(a + 16)
 		q := __ld(b + 16)
-		for k in 0..n {
-			if d[i + 1] == 'y' || d[i + 1] == 'b' {
-				if __ldb(p + k) != __ldb(q + k) { return false }
-			} else if !__eq(__ld(p + k * 8), __ld(q + k * 8), d, i + 1, defs) {
-				return false
-			}
+		k := d[i + 1]
+		if k == 'y' || k == 'b' { return __memeq(p, q, n) }
+		if k == 'i' { return __memeq(p, q, n * 8) }
+		for j in 0..n {
+			if !__eq(__ld(p + j * 8), __ld(q + j * 8), d, i + 1, defs) { return false }
 		}
 		return true
 	}
@@ -143,28 +153,27 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 		}
 		return true
 	}
-	name := d[i + 1..find_from(d, ";", i)]
-	p := find(defs, "\n${name}=") + len(name) + 2
-	if defs[p] == 'S' {
-		p += 1
-		idx := 0
-		while defs[p] != '\n' {
-			colon := find_from(defs, ":", p)
-			if !__eq(__ld(a + idx * 8), __ld(b + idx * 8), defs, colon + 1, defs) { return false }
-			p = __desc_end(defs, colon + 1) + 1
-			idx += 1
-		}
-		return true
+	p := __desc_at(d, i)
+	idx := 0
+	end := '\n'
+	if defs[p] == 'E' {
+		if __ld(a) != __ld(b) { return false }
+		p = __desc_variant(defs, p + 1, __ld(a)) - 1
+		idx = 1
+		end = '|'
 	}
-	if __ld(a) != __ld(b) { return false }
 	p += 1
-	for t in 0..__ld(a) { p = find_from(defs, "|", p) + 1 }
-	p = find_from(defs, "(", p) + 1
-	idx := 1
-	while defs[p] != ')' {
-		if !__eq(__ld(a + idx * 8), __ld(b + idx * 8), defs, p, defs) { return false }
-		p = __desc_end(defs, p)
-		if defs[p] == ',' { p += 1 }
+	while defs[p] != end {
+		x := __ld(a + idx * 8)
+		y := __ld(b + idx * 8)
+		// Most fields are numbers and texts.
+		if defs[p] == 'i' {
+			if x != y { return false }
+			p += 1
+		} else {
+			if !__eq(x, y, defs, p, defs) { return false }
+			p = __desc_end(defs, p)
+		}
 		idx += 1
 	}
 	return true
