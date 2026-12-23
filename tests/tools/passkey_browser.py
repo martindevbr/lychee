@@ -127,12 +127,17 @@ def main():
         d = None
         try:
             said = os.path.join(folder, "DevToolsActivePort")
+            port = 0
             for _ in range(300):
-                if os.path.exists(said) and os.path.getsize(said):
+                # On Windows it cannot be opened while the browser writes it.
+                try:
+                    with open(said) as f:
+                        port = int(f.readline())
                     break
-                time.sleep(0.1)
-            with open(said) as f:
-                port = int(f.readline())
+                except (OSError, ValueError):
+                    time.sleep(0.1)
+            if not port:
+                raise RuntimeError("the browser did not say its port within 30 s; it %s" % ("runs" if b.poll() is None else "ended with %d" % b.returncode))
             d = DevTools(port)
             for what in ("Page.enable", "Network.enable", "WebAuthn.enable"):
                 d.call(what)
