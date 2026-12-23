@@ -257,15 +257,47 @@ def fuzz(a, lychee, seeds, ways, quiet=False):
 
 # ---- planted errors ----
 
-# (what, file, old text, new text). The first four happened: two things met that no test had together.
+# (what, file, old text, new text). The first five happened: two things met that no test had together.
 PLANTS = [
+    ("the words of the ESP32-C3 come from anywhere", "compiler/load/target.lych", "un8 words_anywhere xadd", "un8 xadd"),
+    ("the threads of WebAssembly replace a function of the heap", "compiler/wasm/waits.lych", "load.names(load.TG_THREADS) {", 'load.names(load.TG_THREADS + " block") {'),
+    ("what the processor has is read from the globals of the thread", "compiler/x64/arith.lych", "native.data_ref(a, rip(a, 0x8B, S1), native.ZEROS + 8 * cpu)", "tls(e, 0x8B, S1, cpu)"),
+    ("variants that two packages share are written to JSON by their inner name", "compiler/check/json.lych", "\t\tfor k, u in variants {\n\t\t\tv := written(u)\n", "\t\tfor k, v in variants {\n"),
+    ("a quote inside a text inside a text ends it", "compiler/syntax/lexer.lych", "if c == '\\\\' && lx.i < n {\n\t\t\t\tbump(lx)\n\t\t\t} else if c == '$'", "if c == '$'"),
+    ("a retain and a release cancel out over a call", "compiler/opt/rc.lych", "op == ir.IR_RELEASE || op == ir.IR_CALL || op == ir.IR_STOREG", "op == ir.IR_RELEASE || op == ir.IR_STOREG"),
+    ("what is known of a field outlives a write to it", "compiler/opt/reuse.lych", "\t\t\t\t\tunfield(known, i.y)\n", "\t\t\t\t\tif i.y < 0 { unfield(known, i.y) }\n"),
+    ("what is known outlives a call", "compiler/opt/reuse.lych", "\t\t\t\tcut(known, 0)\n\t\t\t} else {\n\t\t\t\tstale", "\t\t\t\tpast_call(known)\n\t\t\t} else {\n\t\t\t\tstale"),
+    ("the last use of a local counts as sure inside a loop", "compiler/lower/borrow.lych", "w.maybe == 0 && home + 1 == len(w.path)", "w.maybe == 0"),
+    ("the last use of a local counts as sure after ||", "compiler/lower/borrow.lych", 'if op == "&&" || op == "||" { maybe(w, b) } else { bw_expr(w, b) }', "bw_expr(w, b)"),
+    ("a value that the block of a catch assigns to is read after it", "compiler/lower/keep.lych", "return s >= 0 && l.assigned[s] && tree.changes(after, s)", "return false"),
+    ("a way past a test is found by a value written since", "compiler/opt/thread.lych", "if i.op != ir.IR_MOV { return v }", "if i.op != ir.IR_MOV { k -= 1\n\t\t\t\tcontinue }"),
+    ("a list that grows by a reference does not count it", "std/prelude_lists.lych", "\t__inc(v)\n\t__st(__ld(xs + 16) + n * 8, v)", "\t__st(__ld(xs + 16) + n * 8, v)"),
+    ("what a list lets go of when it removes stays counted", "std/prelude_lists.lych", "\t__st(xs, n - 1)\n\t__dec(old)\n", "\t__st(xs, n - 1)\n"),
+    ("a map that squeezes out its holes loses the last entry", "std/prelude_maps.lych", "if e != 0 { __st(to + (e & 4294967295) * 8 - 8, 1) }", "if e != 0 && (e & 4294967295 < used || used < 8) { __st(to + (e & 4294967295) * 8 - 8, 1) }"),
+    ("a value taken out of a message is not let go", "std/prelude_copies.lych", "if vr == 1 { __dec(val) }", ""),
+    ("a closed channel answers before it is empty", "std/prelude_channels.lych", "\twhile __ld(core + 24) == 0 {\n\t\tif __ld(core + 40) != 0 {\n\t\t\t__os_unlock(core)\n\t\t\tfail \"channel closed\"\n\t\t}\n\t\t__chan_wait(core, core + 8, core + 48, -1)", "\twhile __ld(core + 24) == 0 || __ld(core + 40) != 0 {\n\t\tif __ld(core + 40) != 0 {\n\t\t\t__os_unlock(core)\n\t\t\tfail \"channel closed\"\n\t\t}\n\t\t__chan_wait(core, core + 8, core + 48, -1)"),
+    ("WebAssembly: a function that waits forgets one register in seven", "compiler/wasm/waits.lych", "& 1 == 1 { append(saved, v) }", "& 1 == 1 && v % 7 != 3 { append(saved, v) }"),
+    ("WebAssembly: a load moves past a call or a release", "compiler/wasm/func.lych", "op == ir.IR_SYSCALL { return 7 }", "op == ir.IR_SYSCALL { return 0 }"),
+    ("WebAssembly: a loop loses a value that it writes in some turns only", "compiler/wasm/loops.lych", "(read[v] || written[v])", "read[v]"),
+    ("ESP32-C3: a value that lives across a call gets a register that calls change", "compiler/riscv/alloc.lych", "permitted = callee_mask", "permitted = all"),
+    ("ESP32-C3: the lost bits of a shifted float are dropped", "std/os_chip_float.lych", "if r << n != a { r = r | 1 }", ""),
+    ("both chips: copies are followed after the original changed", "compiler/riscv/flow.lych", "if from[m] == x { from[m] = -1 }", ""),
+    ("ESP32-S3: moves in a circle lose a value", "compiler/xtensa/emit.lych", "xt_mov(e, S1, src[0])", ""),
+    ("ESP32-S3: a carry is compared after its target was written", "compiler/xtensa/emit.lych", "if d != x && (konst || d != y) {", "if d != x {"),
+]
+# These are seen on Linux only.
+PLANTS_ARM = [
+    ("ARM64: the ninth argument is read one word away", "compiler/arm64/func.lych", "from := e.frame + 8 * (k - 8)", "from := e.frame + 8 * (k - 7)"),
+    ("ARM64: a value over a call is in a register that calls change", "compiler/arm64/asm.lych", "if i.op == ir.IR_CALL { return AR_CALLER_SAVED }", "if i.op == ir.IR_CALL { return 255 }"),
+    ("ARM64: moves in a circle lose a value", "compiler/arm64/emit.lych", "{ e.from_val[j] = AR_S1 }", "{ e.from_val[j] = AR_S0 }"),
+    ("ARM64: a comparison of floats is true for NaN", "compiler/arm64/inst.lych", "\\x00\\x01\\x04\\x09", "\\x00\\x01\\x0B\\x09"),
 ]
 
 
 def plant(a, ways):
-    base = os.path.join(ROOT, "target", "plant-programs")
+    base = os.path.join(ROOT, "target", "plant-programs-" + sys.platform)
     missed = 0
-    for what, file, old, new in [("nothing", "SPEC.md", "", "")] + PLANTS:
+    for what, file, old, new in [("nothing", "SPEC.md", "", "")] + PLANTS + (PLANTS_ARM if LINUX else []):
         if file != "SPEC.md" and a.plant not in what:
             continue
         shutil.rmtree(base, ignore_errors=True)
@@ -281,7 +313,7 @@ def plant(a, ways):
             sys.exit(f"--plant: {file} does not have this text once: {old}")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(src.replace(old, new) if old else src)
-        exe = wasm.lyc("target/plant-programs/compiler", os.path.join(base, "lyc" + wasm.EXE))
+        exe = wasm.lyc(f"target/plant-programs-{sys.platform}/compiler", os.path.join(base, "lyc" + wasm.EXE))
         ran, failed, _ = fuzz(a, exe, range(a.seed, a.seed + a.programs), ways, quiet=True)
         if file == "SPEC.md":
             if failed:
