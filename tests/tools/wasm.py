@@ -207,7 +207,7 @@ PLANTS = [
     ("<= and > of floats change places", "compiler/wasm_emit.lych", "[0x61, 0x62, 0x63, 0x65, 0x64, 0x66]", "[0x61, 0x62, 0x63, 0x64, 0x65, 0x66]"),
     ("a branch turned around keeps its condition", "compiler/wasm_func.lych", "\t\tno = i.x\n\t\tcc = ir_negate(cc)", "\t\tno = i.x"),
     ("a load moves past a call or a release", "compiler/wasm_func.lych", "op == IR_SYSCALL { return 7 }", "op == IR_SYSCALL { return 0 }"),
-    ("a load moves past a store", "compiler/wasm_func.lych", "if i.sub == IS_BUF || i.sub == IS_OBJ { return 2 }\n\t\treturn 3", "return 0"),
+    ("a load moves past a store", "compiler/wasm_func.lych", "if i.sub == IS_BUF || i.sub == IS_OBJ || i.sub == IS_REF { return 2 }\n\t\treturn 3", "return 0"),
     ("a value moves past a write of what it is made from", "compiler/wasm_func.lych", "if j.d >= 0 && contains(mine, j.d) { break }", ""),
     ("an object is freed at a count of 1", "compiler/wasm_inst.lych", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_op(e, 0x45)", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_const(e, 1, WT_I32)\n\t\twx_op(e, 0x46)"),
     ("the shift to the right loses the sign", "compiler/wasm_emit.lych", "\treturn 0x86 + op - IB_SHL", "\tif op == IB_SAR { return 0x88 }\n\treturn 0x86 + op - IB_SHL"),
