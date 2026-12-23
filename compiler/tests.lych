@@ -144,8 +144,8 @@ test "lexer: newline rule, comments, interpolation" {
 	assert join(kinds, " ") == "x := f ( a , b ) // note NL // own y := STR NL EOF"
 	note := lx.toks[8]
 	own := lx.toks[10]
-	assert !note.own_line && own.own_line && own.blank && own.line == 4 && own.col == 1
-	s := lx.toks[13].parts or []
+	assert !syntax.own_line(note) && syntax.own_line(own) && syntax.blank(own) && own.line == 4 && own.col == 1
+	s := syntax.tok_parts(lx.toks[13])
 	assert len(s) == 3 && s[0].raw == "v=" && s[1].code && s[2].raw == "!"
 	code := s[1].toks
 	assert code[0].text == "x" && code[0].line == 5 && code[0].col == 11

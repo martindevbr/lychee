@@ -1,0 +1,70 @@
+// The words and symbols of the language, for the lexer.
+
+// Whether a word is a keyword. Asked for every name of a program: its length and its first letter
+// tell most of them apart.
+fn is_keyword(w str) bool {
+	n := len(w)
+	if n < 2 || n > 8 { return false }
+	c := w[0]
+	if c == 'f' { return w == "fn" || w == "for" || w == "fail" || w == "false" }
+	if c == 'i' { return w == "if" || w == "in" || w == "import" }
+	if c == 'e' { return w == "else" || w == "enum" || w == "extern" }
+	if c == 'c' { return w == "const" || w == "catch" || w == "continue" }
+	if c == 't' { return w == "true" || w == "test" }
+	if c == 'a' { return w == "assert" }
+	if c == 's' { return w == "struct" }
+	if c == 'm' { return w == "match" }
+	if c == 'r' { return w == "return" }
+	if c == 'n' { return w == "none" }
+	if c == 'b' { return w == "break" }
+	if c == 'o' { return w == "or" }
+	if c == 'w' { return w == "while" }
+	if c == 'v' { return w == "var" }
+	return c == 'g' && w == "global"
+}
+
+// The text of a symbol of one character, or of two: constants, so that no token has its own. The
+// frequent ones come first.
+fn sym_text(c int, d int) str {
+	if d == 0 {
+		if c == '(' { return "(" }
+		if c == ')' { return ")" }
+		if c == ',' { return "," }
+		if c == '.' { return "." }
+		if c == '{' { return "{" }
+		if c == '}' { return "}" }
+		if c == '[' { return "[" }
+		if c == ']' { return "]" }
+		if c == ':' { return ":" }
+		if c == '=' { return "=" }
+		if c == '+' { return "+" }
+		if c == '-' { return "-" }
+		if c == '<' { return "<" }
+		if c == '>' { return ">" }
+		if c == '?' { return "?" }
+		if c == '!' { return "!" }
+		if c == '&' { return "&" }
+		if c == '*' { return "*" }
+		if c == '/' { return "/" }
+		if c == '%' { return "%" }
+		if c == '|' { return "|" }
+		if c == '^' { return "^" }
+		return ";"
+	}
+	if d == '=' {
+		if c == ':' { return ":=" }
+		if c == '=' { return "==" }
+		if c == '!' { return "!=" }
+		if c == '+' { return "+=" }
+		if c == '<' { return "<=" }
+		if c == '>' { return ">=" }
+		if c == '-' { return "-=" }
+	}
+	if c == '&' && d == '&' { return "&&" }
+	if c == '|' && d == '|' { return "||" }
+	if c == '.' && d == '.' { return ".." }
+	return str([byte(c), byte(d)])
+}
+
+// The kind of each byte: 1 for what starts a name, 2 for a digit.
+const CLASS = "0000000000000000000000000000000000000000000000002222222222000000011111111111111111111111111000010111111111111111111111111110000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"

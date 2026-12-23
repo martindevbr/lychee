@@ -29,14 +29,40 @@ struct Tok {
 	val int
 	line int
 	col int
-	// Line of the last character: differs from line for a string that spans lines.
-	end_line int
+	// what few tokens have; the others stay small, for a program has hundreds of thousands
+	more ?TokMore
+}
+
+struct TokMore {
 	// Pieces of a string literal, none for every other token.
 	parts ?[]LexPart
+	// Line of the last character.
+	end_line int
 	// For a comment: nothing else precedes it on its line.
 	own_line bool
 	// At least one empty line separates this token from the previous one.
 	blank bool
+}
+
+fn tok_parts(t Tok) []LexPart {
+	if m := t.more { return m.parts or [] }
+	return []
+}
+
+// Line of the last character: differs from the line of the token for a string that spans lines.
+fn end_line(t Tok) int {
+	if m := t.more { return m.end_line }
+	return t.line
+}
+
+fn own_line(t Tok) bool {
+	if m := t.more { return m.own_line }
+	return false
+}
+
+fn blank(t Tok) bool {
+	if m := t.more { return m.blank }
+	return false
 }
 
 // One piece of a string literal: literal text exactly as written (escapes kept), or the
@@ -69,7 +95,6 @@ struct Lexer {
 	line int
 	col int
 	toks []Tok
-	words Words
 	// Bracket depth per brace context; newlines end statements only at depth 0.
 	depth []int
 	// Line breaks since the last token, and whether the current line has a token yet.
@@ -105,32 +130,13 @@ struct LexOut {
 	unread []Unread
 }
 
-fn keywords() map[str]bool {
-	m := make(map[str]bool)
-	for k in split("fn struct enum match extern import const global test if else while for in return fail break continue assert var true false none catch or", " ") { m[k] = true }
-	return m
-}
-
-// What every lexer looks up, made once for many of them.
-struct Words {
-	kws map[str]bool
-	// the text of each symbol of one character, by its byte: tokens share them
-	syms []str
-}
-
-fn lex_words() Words {
-	w := Words{kws: keywords(), syms: make([]str, 128, "")}
-	for s in split("+ - : = ! * / % < > & | . ^ ( ) [ ] { } , ; ?", " ") { w.syms[s[0]] = s }
-	return w
-}
-
-fn lexer_new(src str, line int, col int, words Words) Lexer {
-	return Lexer{src: src, i: 0, line: line, col: col, toks: make([]Tok, 0), words: words, depth: [0]}
+fn lexer_new(src str, line int, col int) Lexer {
+	return Lexer{src: src, i: 0, line: line, col: col, toks: make([]Tok, 0), depth: [0]}
 }
 
 // Lexes a whole file. On an error the token list is incomplete and diags holds one entry.
 fn px_lex(src str, file str) LexOut {
-	lx := lexer_new(src, 1, 1, lex_words())
+	lx := lexer_new(src, 1, 1)
 	lx.internal = file == "<json>"
 	out := LexOut{toks: lx.toks, diags: make([]Diag, 0)}
 	lex_run(lx) catch e {
@@ -144,8 +150,8 @@ fn px_lex(src str, file str) LexOut {
 // `{` and `}` only. The library is written in the canonical form, where the body of a
 // function that starts with `fn` in column 1 ends at the first line that starts with `}`.
 // Comments are left out.
-fn lex_outline(src str, file str, words Words) LexOut {
-	lx := lexer_new(src, 1, 1, words)
+fn lex_outline(src str, file str) LexOut {
+	lx := lexer_new(src, 1, 1)
 	lx.outline = true
 	lx.plain = true
 	lx.unread = []
@@ -186,24 +192,31 @@ fn lex_fail(lx Lexer, line int, col int, msg str, fix str) str {
 	return msg
 }
 
-fn ends_stmt(kind int, text str) bool {
-	if kind == TK_INT || kind == TK_FLOAT || kind == TK_STR || kind == TK_IDENT || kind == TK_CHAR { return true }
-	if kind == TK_KW { return text == "return" || text == "break" || text == "continue" || text == "none" || text == "true" || text == "false" }
+fn ends_stmt(t Tok) bool {
+	kind := t.kind
+	if kind == TK_IDENT { return true }
 	if kind == TK_SYM {
-		c := text[0]
-		if len(text) == 1 { return c == ')' || c == ']' || c == '}' || c == '?' || c == '!' }
-		return text == "++" || text == "--"
+		c := t.sym
+		return c == ')' || c == ']' || c == '}' || c == '?' || c == '!' || c == '+' + '+' * 256 || c == '-' + '-' * 256
 	}
-	return false
+	if kind == TK_KW {
+		s := t.text
+		return s == "return" || s == "break" || s == "continue" || s == "none" || s == "true" || s == "false"
+	}
+	return kind == TK_INT || kind == TK_FLOAT || kind == TK_STR || kind == TK_CHAR
 }
 
 fn px_push(lx Lexer, t Tok) {
-	t.blank = lx.nls >= 2
-	t.end_line = lx.line
+	// Only the formatter wants to know of empty lines. A literal may hold a line break.
+	if t.more == none && ((lx.nls >= 2 && !lx.plain) || lx.line != t.line) { t.more = TokMore{} }
+	if m := t.more {
+		m.blank = lx.nls >= 2
+		m.end_line = lx.line
+	}
 	if t.kind == TK_COMMENT {
-		t.own_line = !lx.line_used
+		if m := t.more { m.own_line = !lx.line_used }
 	} else {
-		lx.ends = ends_stmt(t.kind, t.text)
+		lx.ends = ends_stmt(t)
 	}
 	lx.nls = 0
 	lx.line_used = true
@@ -279,7 +292,7 @@ fn sym_len(c int, d int) int {
 fn after_dot(lx Lexer) bool {
 	if len(lx.toks) == 0 { return false }
 	t := lx.toks[len(lx.toks) - 1]
-	return t.kind == TK_SYM && t.text == "." && t.line == lx.line
+	return t.sym == '.' && t.line == lx.line
 }
 
 fn lex_run(lx Lexer) ! {
@@ -299,7 +312,7 @@ fn lex_run(lx Lexer) ! {
 			while lx.i < n && src[lx.i] != '\n' { lx.i += 1 }
 			lx.col += lx.i - start
 			if lx.plain { continue }
-			px_push(lx, Tok{kind: TK_COMMENT, text: trim(src[start..lx.i]), line: line, col: col})
+			px_push(lx, Tok{kind: TK_COMMENT, text: trim(src[start..lx.i]), line: line, col: col, more: TokMore{}})
 			continue
 		}
 		if c == '\n' {
@@ -309,7 +322,7 @@ fn lex_run(lx Lexer) ! {
 			lx.nls += 1
 			lx.line_used = false
 			if lx.depth[len(lx.depth) - 1] == 0 && lx.ends {
-				append(lx.toks, Tok{kind: TK_NL, text: "", line: line, col: col, end_line: line})
+				append(lx.toks, Tok{kind: TK_NL, text: "", line: line, col: col})
 				lx.ends = false
 			}
 			continue
@@ -318,21 +331,23 @@ fn lex_run(lx Lexer) ! {
 			lex_number(lx, line, col)?
 			continue
 		}
-		if is_ident_start(c) {
+		if CLASS[c] == '1' {
 			start := lx.i
-			while lx.i < n && (is_ident_start(src[lx.i]) || px_is_digit(src[lx.i]) || (lx.internal && src[lx.i] == '@' && lx.i + 1 < n && px_is_digit(src[lx.i + 1]))) { lx.i += 1 }
-			lx.col += lx.i - start
-			word := src[start..lx.i]
+			i := start + 1
+			while i < n && (CLASS[src[i]] != '0' || (lx.internal && src[i] == '@' && i + 1 < n && px_is_digit(src[i + 1]))) { i += 1 }
+			lx.i = i
+			lx.col += i - start
+			word := src[start..i]
 			kind := TK_IDENT
 			// After a dot a keyword is the name of a field: `x.in`.
-			if len(word) <= 8 && has(lx.words.kws, word) && !after_dot(lx) { kind = TK_KW }
+			if is_keyword(word) && !after_dot(lx) { kind = TK_KW }
 			px_push(lx, Tok{kind: kind, text: word, line: line, col: col})
 			continue
 		}
 		if c == '"' {
 			bump(lx)
 			parts := lex_string(lx, line, col)?
-			px_push(lx, Tok{kind: TK_STR, text: "", line: line, col: col, parts: parts})
+			px_push(lx, Tok{kind: TK_STR, text: "", line: line, col: col, more: TokMore{parts: parts}})
 			continue
 		}
 		if c == '\'' {
@@ -360,12 +375,8 @@ fn lex_run(lx Lexer) ! {
 			if c == '~' { fix = "bitwise not is `x ^ -1`" }
 			fail lex_fail(lx, line, col, "unexpected character '${latin1(c)}'", fix)
 		}
-		s := lx.words.syms[c]
-		sym := int(c)
-		if k == 2 {
-			s = src[lx.i..lx.i + 2]
-			sym += at(src, lx.i + 1) * 256
-		}
+		second := 0
+		if k == 2 { second = src[lx.i + 1] }
 		lx.i += k
 		lx.col += k
 		top := len(lx.depth) - 1
@@ -378,11 +389,11 @@ fn lex_run(lx Lexer) ! {
 		} else if c == '}' {
 			if top > 0 { remove(lx.depth, top) }
 		}
-		px_push(lx, Tok{kind: TK_SYM, text: s, sym: sym, line: line, col: col})
+		px_push(lx, Tok{kind: TK_SYM, text: sym_text(c, second), sym: c + second * 256, line: line, col: col})
 		if lx.outline && c == '{' && at(src, lx.i) == '\n' { skip_body(lx, line, col) }
 	}
-	if lx.ends { append(lx.toks, Tok{kind: TK_NL, text: "", line: lx.line, col: lx.col, end_line: lx.line}) }
-	append(lx.toks, Tok{kind: TK_EOF, text: "", line: lx.line, col: lx.col, end_line: lx.line})
+	if lx.ends { append(lx.toks, Tok{kind: TK_NL, text: "", line: lx.line, col: lx.col}) }
+	append(lx.toks, Tok{kind: TK_EOF, text: "", line: lx.line, col: lx.col})
 }
 
 fn lex_number(lx Lexer, line int, col int) ! {
@@ -522,7 +533,7 @@ fn lex_string(lx Lexer, line int, col int) ![]LexPart {
 				}
 			}
 			if raw != "" { append(parts, LexPart{code: false, raw: raw}) }
-			sub := lexer_new(src[from..lx.i - 1], code_line, code_col, lx.words)
+			sub := lexer_new(src[from..lx.i - 1], code_line, code_col)
 			sub.plain = lx.plain
 			lex_run(sub) catch e {
 				lx.err_line = sub.err_line
@@ -550,6 +561,6 @@ fn package_name(path str) str {
 	for c in last {
 		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return "" }
 	}
-	if has(keywords(), last) || contains(["int", "float", "byte", "bool", "str", "map", "chan", "ptr", "make", "_"], last) { return "" }
+	if is_keyword(last) || contains(["int", "float", "byte", "bool", "str", "map", "chan", "ptr", "make", "_"], last) { return "" }
 	return last
 }
