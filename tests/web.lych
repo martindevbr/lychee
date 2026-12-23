@@ -333,6 +333,8 @@ test "redirects stay on the site" {
 	assert web_redirect(c, "//evil.example/x").headers["Location"] == "/"
 	assert web_redirect(c, "/\\evil.example").headers["Location"] == "/"
 	assert web_redirect(c, "https://evil.example").headers["Location"] == "/"
+	// Browsers take tabs out of an address, and this one becomes //evil.example.
+	assert web_redirect(c, "/\t/evil.example").headers["Location"] == "/"
 	assert web_redirect(c, "javascript:alert(1)").headers["Location"] == "/"
 	assert web_redirect(c, "/ok\r\nSet-Cookie: x=1").headers["Location"] == "/"
 	assert web_redirect(c, "/a").status == 303

@@ -49,7 +49,8 @@ fn web_text(c Ctx, status int, text str) Response {
 // //evil.example or https://evil.example from a ?next= value, goes to "/" instead.
 fn web_redirect(c Ctx, path str) Response {
 	to := path
-	if !starts_with(to, "/") || starts_with(to, "//") || starts_with(to, "/\\") || contains(to, "\r") || contains(to, "\n") { to = "/" }
+	// A browser drops tabs and line breaks before it reads an address: "/<tab>/evil.example".
+	if !starts_with(to, "/") || starts_with(to, "//") || starts_with(to, "/\\") || any(bytes(to), b => b < 32 || b == 127) { to = "/" }
 	h := make(map[str]str)
 	h["Location"] = to
 	return web_done(c, Response{status: 303, headers: h})
