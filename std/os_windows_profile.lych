@@ -36,6 +36,9 @@ fn __profile_top(s int, sp int) int {
 	return min(__ld(s + 128) + __ld(s + 128 + 24), sp + __PROFILE_STACK)
 }
 
+// Another thread takes the samples, so the end of one needs nothing.
+fn __profile_leave() { }
+
 fn __profile_clock(s int) {
 	__create_thread(0, 0, __profile_thread, s, 0, 0)
 }
