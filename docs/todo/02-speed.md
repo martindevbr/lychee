@@ -8,7 +8,7 @@ Where it stands: [the scoreboard](../MEASUREMENTS.md#scoreboard), measured with 
 
 Since 0.30 a loop has a copy for each state of a flag that it carries, and a matrix product written with `i * n + j` steps its addresses.
 
-**What is missing:** `running` (1.3 times gcc) and `sieve` (1.14 times), and the matrix product (1.15 times), whose sums of unknown numbers keep their overflow checks. A flag set to an unknown value, as in `last = is_space(c)`, gets no copies. The speed of the new loops on ARM64 and as WebAssembly has not been measured. The table is in [BACKEND.md](../BACKEND.md).
+**What is missing:** `sieve` (1.1 times gcc), and `find` of a word that is a few letters away (1.9 times): what a call costs before the search begins. A flag set to an unknown value, as in `last = is_space(c)`, gets no copies. The table is in [BACKEND.md](../BACKEND.md).
 
 ## 2.3 Function literals without overhead (P3, M)
 
@@ -18,9 +18,9 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 
 ## 2.4 Vector instructions (SIMD) (P3, L)
 
-**In short:** loops over `[]float` and `[]int` whose turns do not depend on each other use AVX2 or SSE2, and so do sums, counts and the smallest and largest of ints.
+**In short:** loops over `[]float`, `[]int`, `[]byte`, texts and `[]bool` whose turns do not depend on each other use AVX2 or SSE2, and so do sums, counts and the smallest and largest of ints.
 
-**What is missing:** loops over bytes and `[]bool`, products of ints, fields of structs (the five bodies of `floats`, 1.1 times Rust), and short rows without a call for each.
+**What is missing:** ARM64 and WebAssembly take these loops one at a time. On x86-64: lists filled by `append` or at an index that grows only in some turns, bytes mixed with ints or floats in one loop, products of ints, fields of structs (the five bodies of `floats`, 1.1 times Rust), and short rows without a call for each. `for c in bytes(s)` copies the text first.
 
 ## 2.5 Faster cryptography (P3, S)
 
