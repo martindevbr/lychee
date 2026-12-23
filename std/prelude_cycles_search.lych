@@ -71,6 +71,28 @@ fn __cyc_all() {
 	__st(s + __CS_BUSY, 0)
 }
 
+// There are n objects more than before: how many of them are not in cycles that nobody refers to. 0
+// when that is not known after a short search, because the suspects lead to much that is in use.
+fn __cyc_left(n int) int {
+	if !__cyclic() || n <= 0 { return n }
+	before := __live - n
+	s := __cyc_state()
+	if s == 0 || __ld(s + __CS_BUSY) != 0 { return n }
+	__st(s + __CS_BUSY, 1)
+	for _ in 0..3 {
+		if __ld(s + __CS_STEP) == 0 {
+			__cyc_sweep(s)
+			if __ld(s + __CS_LIST + 8) == 0 { break }
+			__cyc_begin(s)
+		}
+		__cyc_work(s, __STEP)
+	}
+	__st(s + __CS_BUSY, 0)
+	if __ld(s + __CS_STEP) == 0 { return __live - before }
+	__st(s + __CS_DUE, __ld(s + __CS_LIST + 8) + 64)
+	return 0
+}
+
 // The heap got n bytes from the system. Few large objects do not wait for many suspects: a search is
 // due when that makes as much as there was, or 8 MB.
 fn __cyc_grown(n int) {

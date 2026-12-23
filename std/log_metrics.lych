@@ -263,9 +263,9 @@ global __log_told int
 
 // After the requests of one event: n objects more than before live in this thread, or fewer. path
 // is the text of the last one. A handler that keeps nothing gives 0.
-// Every path that keeps some is counted by itself, with a `*` for each part that has a digit or
-// is long, since these are often numbers of something.
+// Every path that keeps some is counted by itself, with a `*` for each part with a digit or a long one.
 fn __log_left(path int, n int) int {
+	n = __cyc_left(n)
 	t := __ld(__proc_block() + 2352)
 	live := __live
 	if live - __log_told > 63 || __log_told - live > 63 {
