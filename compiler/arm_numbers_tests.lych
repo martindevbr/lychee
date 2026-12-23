@@ -3,33 +3,30 @@
 
 import "std/big"
 import "std/host"
-import "arm_asm.lych"
-import "arm_memory.lych"
-import "arm_numbers.lych"
-import "arm_sim.lych"
-import "arm_x25519.lych"
-import "x64_asm.lych"
+import "arm64"
+import "arm64_sim"
+import "native"
 
 const AZ_BASE = 0x40000000
 const AZ_AT = 32768
 
 struct AzCode {
-	s AxSim
-	t AxThread
+	s arm64_sim.Sim
+	t arm64_sim.Thread
 }
 
 fn _load(name str) AzCode {
-	a := xm_asm([])
-	au_stub(a, name)
+	a := native.asm([])
+	arm64.au_stub(a, name)
 	return _ready(a)
 }
 
-fn _ready(a XmAsm) AzCode {
-	assert am_resolve(a)
+fn _ready(a native.Asm) AzCode {
+	assert arm64.resolve(a)
 	mem := make([]byte, 65536)
 	for k, c in a.code { mem[k] = c }
-	t := AxThread{id: 1, pc: 0, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
-	s := AxSim{mem: mem, base: AZ_BASE, low: AZ_BASE, pages: make([]byte, 18, byte(7)), text: AZ_BASE, code: make([]?AdInst, len(a.code) / 4), threads: [t], host: AxHost{handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1}
+	t := arm64_sim.Thread{id: 1, pc: 0, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+	s := arm64_sim.Sim{mem: mem, base: AZ_BASE, low: AZ_BASE, pages: make([]byte, 18, byte(7)), text: AZ_BASE, code: make([]?arm64_sim.Inst, len(a.code) / 4), threads: [t], host: arm64_sim.Host{handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1}
 	return AzCode{s: s, t: t}
 }
 
@@ -45,7 +42,7 @@ fn _run(c AzCode, args int) {
 	c.t.pc = AZ_BASE
 	// Going back to where no code is counts as a fault: that of the run before.
 	c.s.fault = 0
-	ax_run(c.s, c.t, 1000000)
+	arm64_sim.ax_run(c.s, c.t, 1000000)
 	assert c.t.pc == AZ_BASE + 65536
 }
 
@@ -201,20 +198,20 @@ test "sums of X25519" {
 		append(edges, big_sub(p, big(k)))
 	}
 	for minus in [false, true] {
-		a := xm_asm([])
-		au_field_sum(a, 0, 1, 2, minus)
-		am_w(a, 0xD65F03C0)
+		a := native.asm([])
+		arm64.field_sum(a, 0, 1, 2, minus)
+		arm64.w(a, 0xD65F03C0)
 		c := _ready(a)
 		c.t.x[26] = 38
 		for x in edges {
 			for y in edges {
 				// The numbers stand at the stack pointer of _run.
 				at := (60000 & -16) - AZ_AT
-				_put(c, 0, at + au_slot(1), x, 4)
-				_put(c, 0, at + au_slot(2), y, 4)
+				_put(c, 0, at + arm64.au_slot(1), x, 4)
+				_put(c, 0, at + arm64.au_slot(2), y, 4)
 				_run(c, 0)
 				z := big(0)
-				for j in 0..8 { z = big_add(big_shl(z, 32), big(mem_get32(c.s.mem, AZ_AT + at + au_slot(0) + 28 - 4 * j))) }
+				for j in 0..8 { z = big_add(big_shl(z, 32), big(mem_get32(c.s.mem, AZ_AT + at + arm64.au_slot(0) + 28 - 4 * j))) }
 				want := big_add(x, y)
 				if minus { want = big_sub(x, y) }
 				assert big_sign(big_mod(big_sub(z, want), p)) == 0

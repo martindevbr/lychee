@@ -1,0 +1,470 @@
+// Instructions of the intermediate form as ARM64 instructions.
+
+import "../back"
+import "../ir"
+import "../native"
+import "../opt"
+
+// Emits one instruction. pos is its position in the intervals, next the block placed after
+// this one, or -1.
+fn inst(e Emit, i ir.Inst, pos int, next int) {
+	a := e.a
+	op := i.op
+	if op == ir.IR_MOV {
+		inst_mov(e, i.d, i.a)
+	} else if op == ir.IR_BIN {
+		bin(e, i)
+	} else if op == ir.IR_LOAD {
+		l := e.al.loc[i.d]
+		if (i.sub == ir.IS_Q8 || i.sub == ir.IS_OBJ) && l >= AR_FLOAT && l < AR_STACK {
+			ae_mem(e, i, AL_D)
+			access(e, AL_D, l - AR_FLOAT)
+			return
+		}
+		form := AL_X
+		if i.sub == ir.IS_B1 { form = AL_B }
+		if i.sub == ir.IS_D4 { form = AL_SW }
+		ae_mem(e, i, form)
+		rd := dreg(e, i.d, AR_S0)
+		access(e, form, rd)
+		fin(e, i.d, rd)
+	} else if op == ir.IR_STORE {
+		inst_store(e, i)
+	} else if op == ir.IR_CALL {
+		inst_call(e, i)
+	} else if op == ir.IR_BR {
+		if !ir.is_reg(i.a) && !ir.is_reg(i.b) {
+			to := i.y
+			if ir.eval(i.sub, i.a, i.b) { to = i.x }
+			if e.leads[to] != next { b(a, e.blocks[e.leads[to]]) }
+			return
+		}
+		x := e.leads[i.x]
+		y := e.leads[i.y]
+		if x == next {
+			branch(e, ir.negate(i.sub), i.a, i.b, e.blocks[y])
+		} else {
+			branch(e, i.sub, i.a, i.b, e.blocks[x])
+			if y != next { b(a, e.blocks[y]) }
+		}
+	} else if op == ir.IR_JMP {
+		if e.leads[i.x] != next { b(a, e.blocks[e.leads[i.x]]) }
+	} else if op == ir.IR_TRAP {
+		if ir.is_reg(i.a) || ir.is_reg(i.b) {
+			branch(e, i.sub, i.a, i.b, trap_entry(e, i.x, i.y))
+		} else if ir.eval(i.sub, i.a, i.b) {
+			b(a, trap_entry(e, i.x, i.y))
+		}
+	} else if op == ir.IR_RETAIN || op == ir.IR_RELEASE {
+		inst_count(e, i, pos)
+	} else if op == ir.IR_RET {
+		if i.x == 1 { move(e, 0, i.a) }
+		if i.y == 1 { move(e, 1, i.b) }
+		pmove(e)
+		epilogue(e)
+	} else if op == ir.IR_UN {
+		inst_un(e, i)
+	} else if op == ir.IR_LOADG {
+		rd := dreg(e, i.d, AR_S0)
+		am_mem(a, AL_X, rd, AR_GLOBALS, 8 * i.x)
+		fin(e, i.d, rd)
+	} else if op == ir.IR_STOREG {
+		am_mem(a, AS_X, src_z(e, i.a, AR_S0), AR_GLOBALS, 8 * i.x)
+	} else if op == ir.IR_STATIC {
+		rd := dreg(e, i.d, AR_S0)
+		static_addr(e, rd, i.x)
+		fin(e, i.d, rd)
+	} else if op == ir.IR_FNADDR {
+		rd := dreg(e, i.d, AR_S0)
+		append(a.call_at, len(a.code))
+		append(a.call_to, i.x)
+		address(a, rd)
+		fin(e, i.d, rd)
+	} else if op == ir.IR_COPY || op == ir.IR_FILL {
+		move(e, 0, i.a)
+		move(e, 1, i.b)
+		move(e, 2, i.c)
+		pmove(e)
+		k := back.COPY
+		if op == ir.IR_FILL { k = back.FILL }
+		call(e, e.g.p.helpers[k])
+		site(e, 0, 0)
+	} else {
+		assert op == ir.IR_SYSCALL
+		// Number in x8, arguments in x0 to x5, result in x0.
+		args := i.args or []
+		for k in 0..7 { move(e, [8, 0, 1, 2, 3, 4, 5][k], args[k]) }
+		pmove(e)
+		w(a, 0xD4000001)
+		fin(e, i.d, 0)
+	}
+}
+
+fn inst_mov(e Emit, d int, v int) {
+	l := e.al.loc[d]
+	if l < 0 { return }
+	if l < AR_FLOAT {
+		into(e, l, v)
+	} else if l < AR_STACK {
+		x := l - AR_FLOAT
+		fmov(e.a, x, src_x(e, v, x))
+	} else {
+		frame_mem(e, AS_X, src_z(e, v, AR_S0), ae_slot(e, l))
+	}
+}
+
+// Adds 1 to the count of the object at a, or takes 1 away and frees the object at 0.
+fn inst_count(e Emit, i ir.Inst, pos int) {
+	a := e.a
+	far := e.reach == AR_FAR
+	r := src(e, i.a, AR_S0)
+	back := native.label(a)
+	if i.sub == 1 { cbz(a, r, false, far, back) }
+	am_mem(a, AL_W, AR_S1, r, -8)
+	// The forms for 32 bits.
+	if i.op == ir.IR_RETAIN {
+		w(a, 0x11000400 | (AR_S1 << 5) | AR_S1)
+		am_mem(a, AS_W, AR_S1, r, -8)
+	} else {
+		w(a, 0x51000400 | (AR_S1 << 5) | AR_S1)
+		am_mem(a, AS_W, AR_S1, r, -8)
+		entry := native.label(a)
+		am_if(a, 0x34000000 | AR_S1, 1 << 24, far, entry)
+		append(e.stubs, native.Stub{kind: native.XT_RELEASE, entry: entry, back: back, reg: r, saved: live_across(e, pos)})
+	}
+	native.bind(a, back)
+}
+
+fn inst_un(e Emit, i ir.Inst) {
+	a := e.a
+	op := i.sub
+	if op == ir.IU_I2F {
+		x := dreg_x(e, i.d)
+		w(a, 0x9E620000 | (src_z(e, i.a, AR_S0) << 5) | x)
+		fin_x(e, i.d, x)
+		return
+	}
+	if op == ir.IU_F2I {
+		// The nearest int is given for floats out of range, and 0 for NaN. The library expects
+		// what x86-64 gives for both, the smallest int: so that is chosen unless |x| < 2^63.
+		x := src_x(e, i.a, AR_FS0)
+		rd := dreg(e, i.d, AR_S0)
+		w(a, 0x1E60C000 | (x << 5) | AR_FS1)
+		w(a, 0x9E780000 | (x << 5) | rd)
+		mov_i(a, AR_S1, 0x43E0000000000000)
+		fmov_dx(a, AR_FS0, AR_S1)
+		fcmp(a, AR_FS1, AR_FS0)
+		mov_i(a, AR_S1, opt.MIN)
+		csel(a, rd, rd, AR_S1, AC_MI)
+		fin(e, i.d, rd)
+		return
+	}
+	l := e.al.loc[i.d]
+	if op == ir.IU_SQRT || (op == ir.IU_FNEG && l >= AR_FLOAT && l < AR_STACK) {
+		y := src_x(e, i.a, AR_FS0)
+		x := dreg_x(e, i.d)
+		code := 0x1E61C000
+		if op == ir.IU_FNEG { code = 0x1E614000 }
+		w(a, code | (y << 5) | x)
+		fin_x(e, i.d, x)
+		return
+	}
+	ra := src(e, i.a, AR_S0)
+	rd := dreg(e, i.d, AR_S0)
+	if op == ir.IU_NEG {
+		rrr(a, AO_SUB, rd, AR_ZR, ra, 0)
+	} else if op == ir.IU_NOT {
+		logic_i(a, AO_EOR, rd, ra, bitmask(1))
+	} else if op == ir.IU_FNEG {
+		logic_i(a, AO_EOR, rd, ra, bitmask(opt.MIN))
+	} else {
+		// sxtw
+		w(a, 0x93407C00 | (ra << 5) | rd)
+	}
+	fin(e, i.d, rd)
+}
+
+fn inst_store(e Emit, i ir.Inst) {
+	v := i.c
+	if ir.is_reg(v) && (i.sub == ir.IS_Q8 || i.sub == ir.IS_OBJ) {
+		l := e.al.loc[ir.num(v)]
+		if l >= AR_FLOAT && l < AR_STACK {
+			ae_mem(e, i, AS_D)
+			access(e, AS_D, l - AR_FLOAT)
+			return
+		}
+	}
+	form := AS_X
+	if i.sub == ir.IS_B1 { form = AS_B }
+	if i.sub == ir.IS_D4 { form = AS_W }
+	ae_mem(e, i, form)
+	r := reg_of(e, v)
+	if v == 0 { r = AR_ZR }
+	if r < 0 {
+		// The value needs a scratch register too: fold the address into one first.
+		if e.idx == AR_S1 {
+			shift := 0
+			if e.scaled { shift = am_log(form) }
+			rrr(e.a, AO_ADD, AR_S0, e.base, e.idx, shift)
+			e.base = AR_S0
+			e.idx = -1
+			e.off = 0
+		}
+		r = src(e, v, AR_S1)
+	}
+	access(e, form, r)
+}
+
+fn inst_call(e Emit, i ir.Inst) {
+	if i.sub == ir.OP_VECTOR {
+		vector(e, i)
+		return
+	}
+	args := i.args or []
+	for k in 8..len(args) { frame_mem(e, AS_X, src_z(e, args[k], AR_S0), 8 * (k - 8)) }
+	for k in 0..min(len(args), 8) { move(e, k, args[k]) }
+	if i.x >= 0 {
+		pmove(e)
+		call(e, i.x)
+	} else {
+		move(e, AR_S0, i.a)
+		pmove(e)
+		// blr
+		w(e.a, 0xD63F0000 | (AR_S0 << 5))
+	}
+	site(e, i.sub, 0)
+	if i.d >= 0 { result(e, i.d, 0) }
+	if i.y >= 0 { result(e, i.y, 1) }
+	pmove(e)
+}
+
+// A result of a call, in register r: stored in its home, or added to the set of writes.
+fn result(e Emit, v int, r int) {
+	l := e.al.loc[v]
+	if l >= 0 && l < AR_FLOAT { move_from(e, l, native.XS_REG, r) } else { fin(e, v, r) }
+}
+
+// ---- arithmetic ----
+
+fn alu_op(op int) int {
+	if op == ir.IB_ADD { return AO_ADD }
+	if op == ir.IB_SUB { return AO_SUB }
+	if op == ir.IB_AND { return AO_AND }
+	if op == ir.IB_OR { return AO_ORR }
+	return AO_EOR
+}
+
+fn bin(e Emit, i ir.Inst) {
+	a := e.a
+	op := i.sub
+	if opt.checked(i) {
+		checked(e, ir.unchecked(op), i.x, i.d, i.a, i.b)
+		return
+	}
+	if op == ir.IB_FSET {
+		cond := float_cmp(e, i)
+		rd := dreg(e, i.d, AR_S0)
+		cset(a, rd, cond)
+		fin(e, i.d, rd)
+		return
+	}
+	if op >= ir.IB_FADD {
+		x := src_x(e, i.a, AR_FS0)
+		y := src_x(e, i.b, AR_FS1)
+		if op == ir.IB_FMA {
+			z := src_x(e, i.c, AR_FS2)
+			d := dreg_x(e, i.d)
+			// fmadd
+			w(a, 0x1F400000 | (y << 16) | (z << 10) | (x << 5) | d)
+			fin_x(e, i.d, d)
+			return
+		}
+		d := dreg_x(e, i.d)
+		if op == ir.IB_FMIN || op == ir.IB_FMAX {
+			// fcsel: y when either is NaN or both are equal, as minsd and maxsd of x86-64
+			fcmp(a, x, y)
+			w(a, 0x1E600C00 | (y << 16) | (picks(op == ir.IB_FMAX) << 12) | (x << 5) | d)
+			fin_x(e, i.d, d)
+			return
+		}
+		rrr(a, [AO_FADD, AO_FSUB, AO_FMUL, AO_FDIV][op - ir.IB_FADD], d, x, y, 0)
+		fin_x(e, i.d, d)
+		return
+	}
+	rd := dreg(e, i.d, AR_S0)
+	if op <= ir.IB_XOR {
+		arith(e, op, rd, i.a, i.b)
+	} else if op == ir.IB_SHL || op == ir.IB_SAR || op == ir.IB_SHR {
+		n := src(e, i.a, AR_S0)
+		form := AO_LSL
+		if op == ir.IB_SAR { form = AO_ASR }
+		if op == ir.IB_SHR { form = AO_LSR }
+		if ir.is_reg(i.b) {
+			rrr(a, form, rd, n, src(e, i.b, AR_S1), 0)
+		} else if i.b & 63 == 0 {
+			mov(a, rd, n)
+		} else {
+			shift_i(a, form, rd, n, i.b & 63)
+		}
+	} else if op == ir.IB_SET {
+		ae_cmp(e, i.a, i.b)
+		cset(a, rd, am_cc(i.x))
+	} else if op == ir.IB_DIV || op == ir.IB_REM {
+		n := src(e, i.a, AR_S0)
+		m := src(e, i.b, AR_S1)
+		if op == ir.IB_DIV {
+			rrr(a, AO_SDIV, rd, n, m, 0)
+		} else {
+			// The function keeps its return address in the frame (ae_info), so x30 is free.
+			rrr(a, AO_SDIV, AR_LR, n, m, 0)
+			msub(a, rd, AR_LR, m, n)
+		}
+	} else if op == ir.IB_MULH {
+		rrr(a, AO_SMULH, rd, src(e, i.a, AR_S0), src(e, i.b, AR_S1), 0)
+	} else if op == ir.IB_MIN || op == ir.IB_MAX {
+		n := src(e, i.a, AR_S0)
+		m := src(e, i.b, AR_S1)
+		am_cmp(a, n, m)
+		cc := ir.CC_LT
+		if op == ir.IB_MAX { cc = ir.CC_GT }
+		csel(a, rd, n, m, am_cc(cc))
+	} else {
+		assert op == ir.IB_ROL32
+		n := src(e, i.a, AR_S0)
+		if ir.is_reg(i.b) {
+			// To the left by b is to the right by -b; the instruction takes the count modulo 32.
+			m := src(e, i.b, AR_S1)
+			rrr(a, AO_SUB, AR_S1, AR_ZR, m, 0)
+			rrr(a, AO_RORW, rd, n, AR_S1, 0)
+		} else {
+			by := (32 - (i.b & 31)) & 31
+			w(a, 0x13800000 | (n << 16) | (by << 10) | (n << 5) | rd)
+		}
+	}
+	fin(e, i.d, rd)
+}
+
+// Plain + - * & | ^ into rd.
+fn arith(e Emit, op int, rd int, x int, y int) {
+	a := e.a
+	if op != ir.IB_SUB && !ir.is_reg(x) {
+		t := x
+		x = y
+		y = t
+	}
+	if op == ir.IB_MUL {
+		n := src(e, x, AR_S0)
+		rrr(a, AO_MUL, rd, n, src(e, y, AR_S1), 0)
+		return
+	}
+	if !ir.is_reg(y) {
+		n := src(e, x, AR_S0)
+		if op == ir.IB_ADD || op == ir.IB_SUB {
+			form := alu_op(op)
+			if imm12(y) {
+				rri(a, form, rd, n, y)
+				return
+			}
+			if y != opt.MIN && imm12(-y) {
+				rri(a, form ^ 0x40000000, rd, n, -y)
+				return
+			}
+		} else {
+			bits := bitmask(y)
+			if bits >= 0 {
+				logic_i(a, alu_op(op), rd, n, bits)
+				return
+			}
+		}
+	}
+	n := src_z(e, x, AR_S0)
+	rrr(a, alu_op(op), rd, n, src_z(e, y, AR_S1), 0)
+}
+
+// `+ - *` that stop the program when the signed result does not fit.
+fn checked(e Emit, op int, place int, d int, x int, y int) {
+	a := e.a
+	if op != ir.IB_SUB && !ir.is_reg(x) {
+		t := x
+		x = y
+		y = t
+	}
+	rd := dreg(e, d, AR_S0)
+	n := src(e, x, AR_S0)
+	if op == ir.IB_MUL {
+		// The high half has to be the sign of the low one. x30 is free, as for the remainder.
+		m := src(e, y, AR_S1)
+		rrr(a, AO_SMULH, AR_LR, n, m, 0)
+		rrr(a, AO_MUL, rd, n, m, 0)
+		// cmp x30, rd, asr 63
+		w(a, 0xEB80001F | (rd << 16) | (63 << 10) | (AR_LR << 5))
+		overflow(e, 1, place)
+	} else {
+		form := AO_ADDS
+		if op == ir.IB_SUB { form = AO_SUBS }
+		if !ir.is_reg(y) && imm12(y) {
+			rri(a, form, rd, n, y)
+		} else if !ir.is_reg(y) && y != opt.MIN && imm12(-y) {
+			rri(a, form ^ 0x40000000, rd, n, -y)
+		} else {
+			rrr(a, form, rd, n, src_z(e, y, AR_S1), 0)
+		}
+		overflow(e, AC_VS, place)
+	}
+	fin(e, d, rd)
+}
+
+// To the overflow stub of the place when the condition holds.
+fn overflow(e Emit, cond int, place int) {
+	far := e.reach == AR_FAR
+	if e.g.ovf_log < 0 {
+		bcond(e.a, cond, far, trap_entry(e, e.g.ovf_msg, place))
+		return
+	}
+	entry := native.label(e.a)
+	back := native.label(e.a)
+	bcond(e.a, cond, far, entry)
+	native.bind(e.a, back)
+	append(e.stubs, native.Stub{kind: native.XT_NOTE, entry: entry, back: back, place: place})
+}
+
+// The label of the stub that stops the program with this message and place, as x64.trap_entry.
+fn trap_entry(e Emit, msg int, place int) int {
+	both := (msg << 32) | ir.place(place)
+	tail := e.tails[both] or -1
+	if tail < 0 {
+		tail = len(e.uses)
+		e.tails[both] = tail
+		append(e.uses, 0)
+		append(e.tail_at, native.label(e.a))
+	}
+	key := (place - ir.place(place)) | tail
+	if has(e.traps, key) { return e.traps[key] }
+	e.uses[tail] += 1
+	if e.uses[tail] == 2 { append(e.stubs, native.Stub{kind: native.XT_TAIL, entry: e.tail_at[tail], msg: msg, place: place}) }
+	l := native.label(e.a)
+	e.traps[key] = l
+	append(e.stubs, native.Stub{kind: native.XT_TRAP, entry: l, back: e.tail_at[tail], reg: tail, msg: msg, place: place})
+	return l
+}
+
+// Compares the two floats of a comparison. Returns the condition that is true for it, and
+// false when either is NaN, except for `!=`.
+fn float_cmp(e Emit, i ir.Inst) int {
+	x := src_x(e, i.a, AR_FS0)
+	y := src_x(e, i.b, AR_FS1)
+	fcmp(e.a, x, y)
+	// eq, ne, mi, ls, gt, ge
+	return "\x00\x01\x04\x09\x0C\x0A"[i.x]
+}
+
+fn float_branch(e Emit, i ir.Inst, yes int, no int, next int) {
+	far := e.reach == AR_FAR
+	cond := float_cmp(e, i)
+	if yes == next {
+		bcond(e.a, cond ^ 1, far, e.blocks[no])
+		return
+	}
+	bcond(e.a, cond, far, e.blocks[yes])
+	if no != next { b(e.a, e.blocks[no]) }
+}

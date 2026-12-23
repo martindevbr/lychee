@@ -1,0 +1,205 @@
+// Encodes instructions of RV32IMC: 4 bytes, or 2 where the compressed set has the same instruction.
+
+fn half(out []byte, v int) {
+	append(out, byte(v & 255))
+	append(out, byte((v >> 8) & 255))
+}
+
+fn word(out []byte, v int) {
+	half(out, v)
+	half(out, v >> 16)
+}
+
+fn set_word(out []byte, at int, v int) {
+	for k in 0..4 { out[at + k] = byte((v >> (8 * k)) & 255) }
+}
+
+// ---- the 4-byte formats ----
+
+fn r(funct7 int, rs2 int, rs1 int, funct3 int, rd int, opcode int) int {
+	return (funct7 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+}
+
+fn i(imm int, rs1 int, funct3 int, rd int, opcode int) int {
+	return ((imm & 0xFFF) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+}
+
+fn s(imm int, rs2 int, rs1 int, funct3 int) int {
+	return r((imm >> 5) & 127, rs2, rs1, funct3, imm & 31, 0x23)
+}
+
+fn rv_b(off int, rs2 int, rs1 int, funct3 int) int {
+	return r(((off >> 12) & 1) << 6 | (off >> 5) & 63, rs2, rs1, funct3, (off & 0x1E) | ((off >> 11) & 1), 0x63)
+}
+
+fn jal(rd int, off int) int {
+	return (((off >> 20) & 1) << 31) | (((off >> 1) & 1023) << 21) | (((off >> 11) & 1) << 20) | (off & 0xFF000) | (rd << 7) | 0x6F
+}
+
+fn lui(rd int, upper int) int {
+	return (upper & 0xFFFFF000) | (rd << 7) | 0x37
+}
+
+// The 4-byte form of an instruction on machine registers.
+fn long(op int, d int, a int, b int, imm int) int {
+	if op <= AND {
+		f7 := 0
+		if op == SUB || op == SRA { f7 = 32 }
+		return r(f7, b, a, [0, 0, 1, 2, 3, 4, 5, 5, 6, 7][op], d, 0x33)
+	}
+	if op <= REMU { return r(1, b, a, [0, 1, 3, 4, 5, 6, 7][op - MUL], d, 0x33) }
+	if op <= ANDI { return i(imm, a, [0, 2, 3, 4, 6, 7][op - ADDI], d, 0x13) }
+	if op == SLLI { return i(imm & 31, a, 1, d, 0x13) }
+	if op == SRLI { return i(imm & 31, a, 5, d, 0x13) }
+	if op == SRAI { return i(imm & 31 | 0x400, a, 5, d, 0x13) }
+	if op == LW || op == LWV { return i(imm, a, 2, d, 0x03) }
+	if op == LBU { return i(imm, a, 4, d, 0x03) }
+	if op == SW { return s(imm, b, a, 2) }
+	assert op == SB
+	return s(imm, b, a, 0)
+}
+
+// ---- the 2-byte formats ----
+
+fn small(r int) bool {
+	return r >= 8 && r <= 15
+}
+
+fn ci(funct3 int, imm int, rd int, quadrant int) int {
+	return (funct3 << 13) | (((imm >> 5) & 1) << 12) | (rd << 7) | ((imm & 31) << 2) | quadrant
+}
+
+// The 2-byte form, or 0 when there is none.
+fn short(op int, d int, a int, b int, imm int) int {
+	fits6 := imm >= -32 && imm <= 31
+	if op == ADDI {
+		if d == a && d != 0 && imm != 0 && fits6 { return ci(0, imm, d, 1) }
+		if a == 0 && d != 0 && fits6 { return ci(2, imm, d, 1) }
+		if imm == 0 && d != 0 && a != 0 { return 0x8002 | (d << 7) | (a << 2) }
+		if d == 2 && a == 2 && imm & 15 == 0 && imm != 0 && imm >= -512 && imm <= 496 {
+			return 0x6101 | (((imm >> 9) & 1) << 12) | (((imm >> 4) & 1) << 6) | (((imm >> 6) & 1) << 5) | (((imm >> 7) & 3) << 3) | (((imm >> 5) & 1) << 2)
+		}
+		if a == 2 && small(d) && imm & 3 == 0 && imm > 0 && imm < 1024 {
+			return (((imm >> 4) & 3) << 11) | (((imm >> 6) & 15) << 7) | (((imm >> 2) & 1) << 6) | (((imm >> 3) & 1) << 5) | ((d - 8) << 2)
+		}
+		return 0
+	}
+	if op == ADD && d != 0 {
+		if d == a && b != 0 { return 0x9002 | (d << 7) | (b << 2) }
+		if d == b && a != 0 { return 0x9002 | (d << 7) | (a << 2) }
+		if a == 0 && b != 0 { return 0x8002 | (d << 7) | (b << 2) }
+		if b == 0 && a != 0 { return 0x8002 | (d << 7) | (a << 2) }
+		return 0
+	}
+	if op == SUB || op == XOR || op == OR || op == AND {
+		if op != SUB && d == b && d != a {
+			b = a
+			a = d
+		}
+		if d != a || !small(d) || !small(b) { return 0 }
+		which := 0
+		if op == XOR { which = 1 }
+		if op == OR { which = 2 }
+		if op == AND { which = 3 }
+		return 0x8C01 | ((d - 8) << 7) | (which << 5) | ((b - 8) << 2)
+	}
+	if op == SLLI && d == a && d != 0 && imm > 0 { return ci(0, imm, d, 2) & 0xEFFF }
+	if (op == SRLI || op == SRAI) && d == a && small(d) && imm > 0 {
+		return 0x8001 | ((op - SRLI) << 10) | ((d - 8) << 7) | ((imm & 31) << 2)
+	}
+	if op == ANDI && d == a && small(d) && fits6 {
+		return 0x8801 | (((imm >> 5) & 1) << 12) | ((d - 8) << 7) | ((imm & 31) << 2)
+	}
+	if (op == LW || op == LWV || op == SW) && imm >= 0 && imm & 3 == 0 {
+		store := op == SW
+		r := d
+		if store { r = b }
+		if a == 2 && imm < 256 {
+			if store { return 0xC002 | (((imm >> 2) & 15) << 9) | (((imm >> 6) & 3) << 7) | (r << 2) }
+			if r != 0 { return 0x4002 | (((imm >> 5) & 1) << 12) | (r << 7) | (((imm >> 2) & 7) << 4) | (((imm >> 6) & 3) << 2) }
+		}
+		if small(a) && small(r) && imm < 128 {
+			v := 0x4000
+			if store { v = 0xC000 }
+			return v | (((imm >> 3) & 7) << 10) | ((a - 8) << 7) | (((imm >> 2) & 1) << 6) | (((imm >> 6) & 1) << 5) | ((r - 8) << 2)
+		}
+	}
+	return 0
+}
+
+// Appends an instruction in its shortest form.
+fn put(out []byte, op int, d int, a int, b int, imm int) {
+	if op == MV {
+		op = ADDI
+		imm = 0
+	}
+	c := short(op, d, a, b, imm)
+	if c != 0 { half(out, c) } else { word(out, long(op, d, a, b, imm)) }
+}
+
+// d = v, any 32 bits: one or two instructions.
+fn put_li(out []byte, d int, v int) {
+	v = (v << 32) >> 32
+	if v >= -2048 && v <= 2047 {
+		put(out, ADDI, d, 0, 0, v)
+		return
+	}
+	low := (v << 52) >> 52
+	upper := (v - low) & 0xFFFFFFFF
+	page := (upper >> 12) & 0xFFFFF
+	// c.lui: 6 bits of the page, with a sign.
+	small := (page << 44) >> 44
+	if small >= -32 && small <= 31 && small != 0 && d != 2 { half(out, ci(3, small, d, 1)) } else { word(out, lui(d, upper)) }
+	if low != 0 { put(out, ADDI, d, d, 0, low) }
+}
+
+// The same in 8 bytes always, for an address that is filled in later (fill_address).
+fn put_address(out []byte, d int) {
+	word(out, lui(d, 0))
+	word(out, long(ADDI, d, d, 0, 0))
+}
+
+fn fill_address(out []byte, at int, d int, v int) {
+	low := (v << 52) >> 52
+	set_word(out, at, lui(d, v - low))
+	set_word(out, at + 4, long(ADDI, d, d, 0, low))
+}
+
+// ---- branches ----
+
+// Bytes of a conditional branch over a distance: 2, 4, or 8 with a jump.
+fn branch_size(op int, a int, b int, off int) int {
+	if b == 0 && op <= BNE && small(a) && off >= -256 && off <= 254 { return 2 }
+	if off >= -4096 && off <= 4094 { return 4 }
+	return 8
+}
+
+fn jump_size(off int) int {
+	if off >= -2048 && off <= 2046 { return 2 }
+	return 4
+}
+
+fn cj(off int) int {
+	return 0xA001 | (((off >> 11) & 1) << 12) | (((off >> 4) & 1) << 11) | (((off >> 8) & 3) << 9) | (((off >> 10) & 1) << 8) | (((off >> 6) & 1) << 7) | (((off >> 7) & 1) << 6) | (((off >> 1) & 7) << 3) | (((off >> 5) & 1) << 2)
+}
+
+// A branch or jump of the size given, over off bytes from its start.
+fn put_branch(out []byte, op int, a int, b int, off int, size int) {
+	if size == 2 {
+		v := 0xC001
+		if op == BNE { v = 0xE001 }
+		half(out, v | (((off >> 8) & 1) << 12) | (((off >> 3) & 3) << 10) | ((a - 8) << 7) | (((off >> 6) & 3) << 5) | (((off >> 1) & 3) << 3) | (((off >> 5) & 1) << 2))
+		return
+	}
+	f3 := [0, 1, 4, 5, 6, 7]
+	if size == 4 {
+		word(out, rv_b(off, b, a, f3[op - BEQ]))
+		return
+	}
+	word(out, rv_b(8, b, a, f3[inverse(op) - BEQ]))
+	word(out, jal(0, off - 4))
+}
+
+fn put_jump(out []byte, off int, size int) {
+	if size == 2 { half(out, cj(off)) } else { word(out, jal(0, off)) }
+}

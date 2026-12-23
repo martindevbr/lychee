@@ -1,0 +1,288 @@
+// Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists.
+//
+// A register is a number from 0 to 15: a0 has the return address, a1 is the stack pointer.
+// The fields are named as in the manual: r (bits 12 to 15), s (8 to 11), t (4 to 7).
+
+// With three registers, xa_rrr: r = s op t.
+const XA_ADD = 0x800000
+const XA_ADDX2 = 0x900000
+const XA_ADDX4 = 0xA00000
+const XA_ADDX8 = 0xB00000
+const XA_SUB = 0xC00000
+const XA_AND = 0x100000
+const XA_OR = 0x200000
+const XA_XOR = 0x300000
+const XA_MULL = 0x820000
+const XA_MULUH = 0xA20000
+const XA_MULSH = 0xB20000
+const XA_QUOU = 0xC20000
+const XA_QUOS = 0xD20000
+const XA_REMU = 0xE20000
+const XA_REMS = 0xF20000
+// r = s when t is 0, is not
+const XA_MOVEQZ = 0x830000
+const XA_MOVNEZ = 0x930000
+// r = the smaller one, without sign
+const XA_MINU = 0x630000
+// the 32 bits of s:t from the place in SAR on
+const XA_SRC = 0x810000
+// r = -t; r = t shifted by SAR
+const XA_NEG = 0x600000
+const XA_SRL = 0x910000
+const XA_SRA = 0xB10000
+// r = s shifted by SAR
+const XA_SLL = 0xA10000
+// SAR = s, or 32 - s for shifts to the left
+const XA_SSR = 0x400000
+const XA_SSL = 0x401000
+// t = number of zeros above the highest 1 in s
+const XA_NSAU = 0x40F000
+
+// Without operands.
+const XA_SYSCALL = 0x005000
+const XA_ISYNC = 0x002000
+const XA_RSYNC = 0x002010
+const XA_MEMW = 0x0020C0
+const XA_RET = 0x000080
+// sleeps until an interrupt, any level
+const XA_WAITI = 0x007000
+
+// Special registers.
+const XA_LCOUNT = 2
+const XA_SAR = 3
+const XA_EPC1 = 177
+const XA_VECBASE = 231
+const XA_EPC6 = 182
+const XA_EXCSAVE1 = 209
+// what a watched address is, and what is watched: the first of two
+const XA_DBREAKA = 144
+const XA_DBREAKC = 160
+const XA_INTENABLE = 228
+const XA_PS = 230
+const XA_EXCCAUSE = 232
+const XA_CCOUNT = 234
+const XA_EXCVADDR = 238
+
+// Loads and stores with a number of 8 bits, xa_mem.
+const XA_L8UI = 0
+const XA_L32I = 2
+const XA_S8I = 4
+const XA_S32I = 6
+
+// Branches on two registers, the field r of xa_branch.
+const XA_BNONE = 0
+const XA_BEQ = 1
+const XA_BLT = 2
+const XA_BLTU = 3
+const XA_BANY = 8
+const XA_BNE = 9
+const XA_BGE = 10
+const XA_BGEU = 11
+// on one bit of s; bits above 15 take the next number
+const XA_BBCI = 6
+const XA_BBSI = 14
+// Against 0, branch0.
+const XA_BEQZ = 0x16
+const XA_BNEZ = 0x56
+const XA_BLTZ = 0x96
+const XA_BGEZ = 0xD6
+// Against one of the constants of b4, xa_branch_const; the last two of b4u.
+const XA_BEQI = 0x26
+const XA_BNEI = 0x66
+const XA_BLTI = 0xA6
+const XA_BGEI = 0xE6
+const XA_BLTUI = 0xB6
+const XA_BGEUI = 0xF6
+
+fn half(out []byte, v int) {
+	append(out, byte(v & 255))
+	append(out, byte((v >> 8) & 255))
+}
+
+fn put(out []byte, v int) {
+	half(out, v)
+	append(out, byte((v >> 16) & 255))
+}
+
+fn word(out []byte, v int) {
+	half(out, v)
+	half(out, v >> 16)
+}
+
+fn xa_set(out []byte, at int, v int, n int) {
+	for k in 0..n { out[at + k] = byte((v >> (8 * k)) & 255) }
+}
+
+fn xa_rrr(out []byte, op int, r int, s int, t int) {
+	if op == XA_ADD { half(out, 0x000A | (r << 12) | (s << 8) | (t << 4)) } else { put(out, op | (r << 12) | (s << 8) | (t << 4)) }
+}
+
+fn xa_mov(out []byte, d int, a int) {
+	half(out, 0x000D | (a << 8) | (d << 4))
+}
+
+// ---- constants ----
+
+fn fits_movi(v int) bool {
+	return v >= -2048 && v <= 2047
+}
+
+fn movi(out []byte, d int, v int) {
+	if v >= -32 && v <= 95 {
+		half(out, 0x000C | (d << 8) | (v & 0x70) | ((v & 15) << 12))
+		return
+	}
+	assert fits_movi(v)
+	put(out, 0x00A002 | ((v & 255) << 16) | (((v >> 8) & 15) << 8) | (d << 4))
+}
+
+// d = the word at a multiple of 4, `back` bytes before the instruction, both counted from its
+// address rounded up to a multiple of 4: 4 to 262144.
+fn l32r(d int, back int) int {
+	assert back >= 4 && back <= 262144 && back & 3 == 0
+	return 0x000001 | (d << 4) | (((0 - back / 4) & 0xFFFF) << 8)
+}
+
+// ---- sums, shifts and bits with a constant ----
+
+fn fits_addi(v int) bool {
+	return v >= -128 && v <= 127
+}
+
+// d = a + v for the numbers that one instruction takes: -128 to 127, or multiples of 256.
+fn xa_addi(out []byte, d int, a int, v int) {
+	if v == -1 || (v >= 1 && v <= 15) {
+		// 0 stands for -1.
+		n := max(v, 0)
+		half(out, 0x000B | (d << 12) | (a << 8) | (n << 4))
+		return
+	}
+	if fits_addi(v) {
+		put(out, 0x00C002 | ((v & 255) << 16) | (a << 8) | (d << 4))
+		return
+	}
+	assert v & 255 == 0 && v >= -32768 && v <= 32512
+	put(out, 0x00D002 | (((v >> 8) & 255) << 16) | (a << 8) | (d << 4))
+}
+
+// Shifts by 1 to 31.
+fn slli(out []byte, d int, a int, n int) {
+	k := 32 - n
+	put(out, 0x010000 | ((k >> 4) << 20) | (d << 12) | (a << 8) | ((k & 15) << 4))
+}
+
+fn srai(out []byte, d int, a int, n int) {
+	put(out, 0x210000 | ((n >> 4) << 20) | (d << 12) | ((n & 15) << 8) | (a << 4))
+}
+
+fn srli(out []byte, d int, a int, n int) {
+	// Only up to 15; above, the bits that are left.
+	if n > 15 { extui(out, d, a, n, 32 - n) } else { put(out, 0x410000 | (d << 12) | (n << 8) | (a << 4)) }
+}
+
+// d = `width` bits (1 to 16) of a from bit n on.
+fn extui(out []byte, d int, a int, n int, width int) {
+	assert width >= 1 && width <= 16
+	put(out, 0x040000 | ((width - 1) << 20) | ((n >> 4) << 16) | (d << 12) | ((n & 15) << 8) | (a << 4))
+}
+
+// SAR = n, 0 to 31
+fn ssai(out []byte, n int) {
+	put(out, 0x404000 | ((n & 15) << 8) | ((n >> 4) << 4))
+}
+
+// ---- memory ----
+
+// Whether the offset fits: 0 to 255 bytes, or 0 to 255 words.
+fn fits_mem(op int, off int) bool {
+	if op == XA_L8UI || op == XA_S8I { return off >= 0 && off <= 255 }
+	return off >= 0 && off <= 1020 && off & 3 == 0
+}
+
+fn xa_mem(out []byte, op int, t int, base int, off int) {
+	assert fits_mem(op, off)
+	if op == XA_L8UI || op == XA_S8I {
+		put(out, 0x000002 | (off << 16) | (op << 12) | (base << 8) | (t << 4))
+	} else if off <= 60 {
+		v := 8
+		if op == XA_S32I { v = 9 }
+		half(out, v | ((off >> 2) << 12) | (base << 8) | (t << 4))
+	} else {
+		put(out, 0x000002 | ((off >> 2) << 16) | (op << 12) | (base << 8) | (t << 4))
+	}
+}
+
+// ---- special registers ----
+
+fn rsr(out []byte, t int, sr int) {
+	put(out, 0x030000 | (sr << 8) | (t << 4))
+}
+
+fn wsr(out []byte, t int, sr int) {
+	put(out, 0x130000 | (sr << 8) | (t << 4))
+}
+
+// ---- jumps ----
+// Distances count from the address after 4 bytes, as the processor does: off = to - (at + 4).
+
+// -131072 to 131071
+fn xa_j(off int) int {
+	return 0x000006 | ((off & 0x3FFFF) << 6)
+}
+
+// To a function at a multiple of 4; off = to - ((at & -4) + 4).
+fn call0(off int) int {
+	assert off & 3 == 0 && off >= -524288 && off < 524288
+	return 0x000005 | (((off >> 2) & 0x3FFFF) << 6)
+}
+
+fn callx0(s int) int {
+	return 0x0000C0 | (s << 8)
+}
+
+fn jx(s int) int {
+	return 0x0000A0 | (s << 8)
+}
+
+// -128 to 127
+fn xa_branch(op int, s int, t int, off int) int {
+	return 0x000007 | (op << 12) | (s << 8) | (t << 4) | ((off & 255) << 16)
+}
+
+// -2048 to 2047
+fn branch0(op int, s int, off int) int {
+	return op | (s << 8) | ((off & 0xFFF) << 12)
+}
+
+// The short form, for beqz and bnez: 0 to 63.
+fn branch0_short(op int, s int, off int) int {
+	v := 0x008C
+	if op == XA_BNEZ { v = 0x00CC }
+	return v | (s << 8) | (off & 0x30) | ((off & 15) << 12)
+}
+
+// k is the place of the constant in b4 or b4u; -128 to 127.
+fn xa_branch_const(op int, s int, k int, off int) int {
+	return op | (s << 8) | (k << 12) | ((off & 255) << 16)
+}
+
+// The constants that a branch can compare with, by their place; -1 for the others.
+fn b4(v int) int {
+	if v == -1 { return 0 }
+	if v >= 1 && v <= 8 { return v }
+	return _place(v)
+}
+
+fn b4u(v int) int {
+	if v == 32768 { return 0 }
+	if v == 65536 { return 1 }
+	if v >= 2 && v <= 8 { return v }
+	return _place(v)
+}
+
+fn _place(v int) int {
+	for k, x in [10, 12, 16, 32, 64, 128, 256] {
+		if x == v { return 9 + k }
+	}
+	return -1
+}

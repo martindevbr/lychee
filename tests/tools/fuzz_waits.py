@@ -3,7 +3,7 @@
     python tests/tools/fuzz_waits.py [--seed N] [--programs N]
 
 A WebAssembly program leaves all its functions when it waits, and comes back into them
-(compiler/wasm_waits.lych). Here functions with loops, branches, recursion, function values and
+(compiler/wasm/waits.lych). Here functions with loops, branches, recursion, function values and
 values of every kind ask a second thread for an answer in the middle of expressions. Each
 program runs with the threads in turns, where every question waits, and in workers. All the
 random choices come from the seed; a program that differs is kept in target/fuzz_waits_fail.lych.

@@ -18,38 +18,46 @@ Which file to open for what. Read this page and then only the files it names: ev
 | Change | Files |
 |---|---|
 | a library function | its file in `std/` ([FILES.md](FILES.md)), the test of the module in `tests/`, its page in `docs/modules/`, one line in `SPEC.md` when models need it |
-| syntax | `compiler/lexer`, `compiler/parser*`, `compiler/ast`, `compiler/printer` |
-| a rule of the type checker, a message, a builtin | the `compiler/check*` file of that kind of code; then add a case with `tests/tools/add_check_case.py` |
-| the code that comes out | `compiler/lower*`, `compiler/opt*`, `compiler/regalloc`, `compiler/x64*`; [BACKEND.md](BACKEND.md) |
-| what a system has or lacks, WebAssembly | `compiler/target`, `compiler/wasm*`, `std/os_wasm*`; [WASM.md](WASM.md) |
-| Linux on ARM64 | `compiler/arm*`, `std/os_linux_arm64`; [ARM64.md](ARM64.md) |
-| microcontrollers | `compiler/rv*`, `compiler/xt*`, `std/os_chip*`, `std/chip`; [BACKEND.md](BACKEND.md#risc-v-for-chips) and [EMBEDDED.md](EMBEDDED.md) |
-| the executable file | `compiler/pe`, `compiler/elf` |
-| a command | `compiler/lyc`, and its own file: `pkg`, `lsp*`, `mcp`, `summary`, `new`, `upgrade` |
-| imports, packages, which names a file sees | `compiler/load*` |
+| syntax | `compiler/syntax`: `lexer`, `parser*`, `ast`, `printer*` |
+| a rule of the type checker, a message, a builtin | the file of `compiler/check` for that kind of code; then add a case with `tests/tools/add_check_case.py` |
+| the code that comes out | `compiler/lower`, `compiler/opt`, `compiler/back`, `compiler/x64`; [BACKEND.md](BACKEND.md) |
+| what a system has or lacks, WebAssembly | `compiler/load/target`, `compiler/lower/missing`, `compiler/wasm`, `std/os_wasm*`; [WASM.md](WASM.md) |
+| Linux on ARM64 | `compiler/arm64`, `std/os_linux_arm64`; [ARM64.md](ARM64.md) |
+| microcontrollers | `compiler/riscv`, `compiler/xtensa`, `std/os_chip*`, `std/chip`; [BACKEND.md](BACKEND.md#risc-v-for-chips) and [EMBEDDED.md](EMBEDDED.md) |
+| the executable file | `compiler/native/pe`, `compiler/native/elf` |
+| a command | `compiler/commands/commands`, and its own file there or in `compiler/server`: `lsp*`, `mcp`, `doc`, `summary`; `compiler/load/pkg` for `add` and `get` |
+| imports, packages, which names a file sees | `compiler/load` |
 
 What the commands print is recorded in `tests/recorded/`: after a change of a message, `compare_cli.py --record` or `compare_lsp.py --record`, and read the diff. The compiler is built by the release pinned in `tools/seed.json`, so `compiler/` uses only what that one understands.
 
 ## How the compiler is layered
 
-```
-lyc -> load -> parser -> lexer          text to tokens to syntax tree (ast)
-         |
-       check -> tast                    names and types; sugar becomes calls of the library
-         |
-       lower -> ir                      typed tree to intermediate form, with reference counts
-         |
-       back -> opt, regalloc            passes, then a register for every value
-         |
-       x64 -> pe, elf                   machine code, then the file
-       arm -> arm_func, arm_inst, arm_asm   or machine code for Linux on ARM64
-       wasm -> wasm_func -> wasm_inst   or a WebAssembly module, only in this compiler
-       rv -> rv_range, rv_select, rv_alloc, rv_emit   or the flash image of a chip, only in this compiler
-```
+The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directories-as-packages)). A package uses only those above it in this list, which `compiler/layers_tests.lych` checks with the loader of the compiler itself:
 
-- A stage reads what the stage before it left (`ast`, `tast`, `ir`) and calls no function of a later one.
-- `stage.lych` is the entry of a stage: import that one. `stage_part.lych` is a part: it is about one responsibility, its first line says which, and it imports the files whose names it uses, so its imports are its dependencies. Parts of one stage may import each other in a circle, as expressions and statements do.
-- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code, `wm_` `wx_` `wc_` `wl_` WebAssembly, `rv_` `rr_` `rs_` `ra_bin` `rl_` `ru_` `rt_` `re_` RISC-V, `xa_` `xl_` `xt_` `xs_` `xi_` Xtensa, `rd_` `rm_` `xd_` `xr_` their simulators, `am_` `ae_` `an_` `as_` `aq_` `au_` `ay_` `ak_` ARM64, `ad_` `ax_` `ah_` `av_` its simulator, `tg_` targets. A search for `fn ck_binary` finds the one definition.
+| Package | What it holds |
+|---|---|
+| `paths` | paths, directories, the encoding of text |
+| `syntax` | text to tokens to the syntax tree (`ast`), the way back (`printer`), messages (`fixes`) |
+| `tree` | the types and the typed tree that the checker makes |
+| `check` | names and types; sugar becomes calls of the library |
+| `load` | which files a program has: imports, packages, `lychee.mod`, the library inside the compiler; what each target has (`target`) |
+| `ir` | the intermediate form, and in it the programs for vectors |
+| `lower` | typed tree to intermediate form, with reference counts; what a target lacks (`missing`), the table of types (`table`) |
+| `opt` | the passes. They know nothing but `ir` |
+| `back` | which functions and parts of the runtime are kept, then a home for every value (`regalloc`) |
+| `native` | what x86-64 and ARM64 share: the program in machine code, labels, the table for traces, PE and ELF files |
+| `x64`, `arm64`, `wasm`, `riscv`, `xtensa` | a generator each. `xtensa` takes the second form of `riscv` |
+| `arm64_sim`, `chip_sim` | the simulators. They use no other package, so an error of an encoder is not repeated in them |
+| `interp` | runs the optimized form, and checks memory |
+| `server` | what answers questions about a program: the language server, `mcp`, `doc`, `summary` |
+| `commands` | the words after `lychee`, and the way of a program through all this |
+
+In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playground`, `arm_run`) and the tests, with what only they use (`check_cases`, `opt_make`).
+
+- A stage reads what the stage before it left (`ast`, `tree`, `ir`) and calls no function of a later one.
+- The files of a package see each other's names, so they have no import lines for each other, and what is imported is what the package depends on. A file is about one responsibility, and its first line says which.
+- `lychee summary compiler/opt` prints what a package offers, in place of reading it.
+- Names have no prefix for their package: `opt.guards`, `check.member_type`. A prefix that is left tells groups inside a package apart (`te_` makes typed nodes, `tt_` asks the table of types; `rs_` chooses instructions, `rr_` finds ranges; the constants `TK_`, `TY_`, `IR_`, `IB_`), or the short name was taken. `grep -rn "fn member_type" compiler` finds the one definition.
 
 ## How the library is layered
 
@@ -64,17 +72,17 @@ lyc -> load -> parser -> lexer          text to tokens to syntax tree (ast)
 1. **At most 600 lines in a file of `compiler/` and `std/`**, which is 4,000 to 7,000 tokens. That is one reading of a file by an agent at a price that is small beside the rest of a task, and it is still room for a whole responsibility. `python tools/repo_map.py --check` fails above it.
 2. Split by responsibility, never at a line count: a file is right when its first line can say what it is for without "and also". A function that only one part uses stays in that part.
 3. The first comment line says what the file is for. [FILES.md](FILES.md) is made of those lines: run `python tools/repo_map.py` after adding, removing or renaming a file, or an item of `docs/todo/`.
-4. A new file of `std/` goes into the lists in `compiler/std_files.lych` and in `compiler/load.lych` (`ld_std_modules`, `ld_std_hidden`, `ld_base`); a file of a system layer into `compiler/target.lych`. One that uses raw memory also goes into `RAW` of `tests/std_rules.lych` and into [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
-5. In `compiler/`, a name that starts with `_` is private to its file. Leave the underscore out of what another part needs.
+4. A new file of `std/` goes into the lists in `compiler/load/std_files.lych` and in `compiler/load/load.lych` (`load.std_modules`, `load.std_hidden`, `load.ld_base`); a file of a system layer into `compiler/load/target.lych`. One that uses raw memory also goes into `RAW` of `tests/std_rules.lych` and into [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
+5. In `compiler/`, a name that starts with `_` is private to its package. Leave the underscore out of what another package needs. A new package gets its place in `LAYERS` of `compiler/layers_tests.lych` and a line in the table above.
 6. A document is about one subject. When a section is read for other reasons than the rest, it is a file of its own, and the document keeps a link: `MODULES.md`, `MEASUREMENTS.md`, `RESEARCH.md` and `TODO.md` are lists of such files.
 
 Files that are long on purpose:
 
 - `compiler/check_cases.lych` is a table of erroneous programs and their messages, appended to by a script. Nobody reads it: search it, or run `add_check_case.py`.
-- `compiler/crypto_code.lych` is written by `tools/gen_stubs.py`.
+- `compiler/x64/crypto_code.lych` is written by `tools/gen_stubs.py`.
 - `docs/REFERENCE.md` is one text because `lychee spec full` prints it.
 - Test files and the tools in `tests/tools/` are independent blocks: find the one block by its name. Cutting them would only add programs to compile.
 
 ## Files
 
-Every file of `compiler/` and `std/`, its length and what it is for, is a line of [FILES.md](FILES.md). Search it instead of reading it: `grep '^| check' docs/FILES.md` lists the parts of the checker.
+Every file of `compiler/` and `std/`, its length and what it is for, is a line of [FILES.md](FILES.md). Search it instead of reading it: `grep '^| check/' docs/FILES.md` lists the parts of the checker.

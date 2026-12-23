@@ -1,0 +1,168 @@
+// References that a function may borrow, because something else keeps them alive.
+
+import "../ir"
+import "../tree"
+
+// Whether the value of an expression stays alive while some code runs, without a reference of
+// its own: it is read through fields and elements from a local, and nothing the code can reach
+// assigns to that local or changes one of the places on the way.
+struct Keep {
+	fx Fx
+	root int
+	// the root holds no reference itself: what it held stays alive when it is assigned to
+	free bool
+	// the local that will receive the value, or -1; one that is assigned to needs its own
+	// reference
+	into int
+	ok bool
+	// the code is the arguments of a call: the block of a `catch` in it could assign to the root
+	call bool
+}
+
+// Starts the question for expression e; ok is false when the answer is no already.
+fn keep(l Lower, e tree.TE, into int) Keep {
+	root := e
+	while true {
+		next := root
+		match root.k {
+			TeField(o, _, _) { next = o }
+			TeIndex(o, _) { next = o }
+			else { break }
+		}
+		root = next
+	}
+	r := tree.local(root)
+	k := Keep{fx: Fx{cx: l.cx, own: l.alone, walked: r, sets: [], calls: []}, root: r, free: r >= 0 && l.plan.free[r], into: into, ok: false, call: false}
+	if r < 0 || !l.cx.borrowing || l.cx.counts[e.ty] == PLAIN { return k }
+	k.ok = true
+	// What evaluating e does counts too, on every list.
+	k.fx.own = []
+	k.call = true
+	tree.walk_expr(k, e, keep_stmt, keep_expr)
+	k.fx.own = l.alone
+	k.call = false
+	return k
+}
+
+fn keep_stmt(k Keep, s tree.TS) {
+	match s.k {
+		TsAssign(t, _) {
+			n := tree.local(t)
+			if n >= 0 && ((n == k.root && !k.free) || n == k.into) { k.ok = false }
+		}
+		else { }
+	}
+	fx_stmt(k.fx, s)
+}
+
+fn keep_expr(k Keep, e tree.TE) {
+	match e.k {
+		TeCatch(_, _, _, _) {
+			if k.call { k.ok = false }
+		}
+		else { }
+	}
+	fx_expr(k.fx, e)
+}
+
+// The answer, once k has seen the code.
+fn kept(l Lower, k Keep, e tree.TE) bool {
+	if !k.ok { return false }
+	reach := lw_reach(l.cx, k.fx)
+	at := e
+	while true {
+		next := at
+		match at.k {
+			TeField(o, _, _) {
+				if !keeps_field(l.cx.prog.types, reach, at) { return false }
+				next = o
+			}
+			TeIndex(o, _) {
+				if reach.drops { return false }
+				next = o
+			}
+			TeLocal(_) { return true }
+			else { return false }
+		}
+		at = next
+	}
+	return false
+}
+
+// True when e is a local that the block of a `catch` in one of the expressions after it assigns
+// to. Operands and arguments are evaluated from left to right, so e has to be read before.
+fn early(l Lower, e tree.TE, after []tree.TE) bool {
+	s := tree.local(e)
+	match e.k {
+		TeCast(x) { s = tree.local(x) }
+		else { }
+	}
+	return s >= 0 && l.assigned[s] && tree.changes(after, s)
+}
+
+// The value of an operand that is no reference, read before `after` is evaluated.
+fn operand(l Lower, e tree.TE, after []tree.TE) int {
+	v := lw_expr(l, e)
+	if !early(l, e, after) { return v }
+	t := new_reg(l)
+	mov(l, t, v)
+	return ir.reg(t)
+}
+
+// eval_ref for an operand that is read before `after` is evaluated.
+fn operand_ref(l Lower, e tree.TE, after []tree.TE) int {
+	if l.cx.counts[e.ty] == PLAIN || !early(l, e, after) { return eval_ref(l, e) }
+	// A reference of its own: the local may drop the one it has.
+	v := lw_expr(l, e)
+	l.fresh = true
+	return v
+}
+
+// An expression as an owned reference, or borrowed when `lent`.
+fn lw_value(l Lower, e tree.TE, lent bool) int {
+	if lent { return lend(l, e) }
+	return lw_expr(l, e)
+}
+
+// Evaluates an expression that something else keeps alive, without taking a reference: what
+// bw_plan or kept allows.
+fn lend(l Lower, e tree.TE) int {
+	match e.k {
+		TeLocal(slot) {
+			t := new_reg(l)
+			mov(l, t, ir.reg(slot))
+			return ir.reg(t)
+		}
+		TeField(obj, name, idx) {
+			x := note(l, load(l, lend(l, obj), 8 * idx, field_size(l.cx, e.ty)), e.ty)
+			unset(l, name, x, e)
+			return x
+		}
+		TeIndex(obj, idx) { return note(l, element(l, lend(l, obj), obj, idx, e.ty, e.pos), e.ty) }
+		else { return lw_expr(l, e) }
+	}
+}
+
+// The element of list o, the value of obj, without a reference.
+fn element(l Lower, o int, obj tree.TE, idx tree.TE, ty int, pos int) int {
+	i := lw_expr(l, idx)
+	n := load(l, o, LEN, ir.IS_LEN)
+	trap_if(l, ir.CC_UGE, i, n, "index out of bounds", pos)
+	buf := load(l, o, BUF, ir.IS_BUF)
+	if l.cx.bytes[obj.ty] { return load_at(l, buf, i, 1, 0, ir.IS_B1) }
+	size := ir.IS_Q8
+	if l.cx.counts[ty] != PLAIN { size = ir.IS_REF }
+	return load_at(l, buf, i, 8, 0, size)
+}
+
+// The kind of memory that a field of this type is.
+fn field_size(cx Cx, ty int) int {
+	if cx.counts[ty] == PLAIN { return ir.IS_OBJ }
+	return ir.IS_REF
+}
+
+// True when e is the last use of a local that still owns its value.
+fn moves(l Lower, e tree.TE) bool {
+	s := tree.local(e)
+	return s >= 0 && has(l.plan.moves, bw_key(s, e.pos)) && contains(l.owned, s)
+}

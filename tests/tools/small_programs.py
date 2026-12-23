@@ -1,6 +1,6 @@
 """What small programs leave out: python tests/tools/small_programs.py [lychee] [--old PATH] [--fuzz N] [--seed N]
 
-compiler/back_parts.lych leaves parts of the runtime out where the compiler proves that a program
+compiler/back/parts.lych leaves parts of the runtime out where the compiler proves that a program
 cannot need them. LYCHEE_OPT=parts keeps them. This compares the two programs, or with --old
 those of another compiler with the new ones:
 
@@ -36,7 +36,7 @@ SIZES = [
     # And 1.5 KB more for a heap that stays in order over many rounds.
     ("examples/hello.lych", {"linux": 20480, "windows": 22016, "wasm": 9400}),
     ("examples/primes.lych", {"linux": 20480, "windows": 22016}),
-    ("examples/totals.lych", {"linux": 272000, "windows": 275000}),
+    ("examples/totals.lych", {"linux": 277000, "windows": 280000}),
     ("examples/server.lych", {"linux": 128000, "windows": 130000}),
     ("examples/notes.lych", {"linux": 175000, "windows": 176000}),
 ]

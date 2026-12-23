@@ -8,18 +8,20 @@
 
 import "std/fs"
 import "std/hash"
-import "../../compiler/load.lych"
-import "../../compiler/check.lych"
-import "../../compiler/back.lych"
-import "../../compiler/lower.lych"
-import "../../compiler/parser.lych"
-import "../../compiler/pe.lych"
+import "../../compiler/back"
+import "../../compiler/check"
+import "../../compiler/load"
+import "../../compiler/lower"
+import "../../compiler/native"
+import "../../compiler/syntax"
+import "../../compiler/tree"
+import "../../compiler/x64"
 
-fn by_number(prog PxProgram) {
+fn by_number(prog check.Program) {
 	for f, p in prog.parses {
 		if prog.trusted[f] { continue }
 		at := make(map[int]int)
-		for it in p.unit.items { at[px_pos(p.ids.lines[it.id], p.ids.cols[it.id])] = px_pos(it.id + 1, 1) }
+		for it in p.unit.items { at[tree.pos(p.ids.lines[it.id], p.ids.cols[it.id])] = tree.pos(it.id + 1, 1) }
 		for i in 0..len(p.ids.lines) {
 			p.ids.lines[i] = i + 1
 			p.ids.cols[i] = 1
@@ -40,30 +42,30 @@ fn by_number(prog PxProgram) {
 	}
 }
 
-fn first_error(ds []PxDiag) str {
+fn first_error(ds []syntax.Diag) str {
 	return "error ${ds[0].code} ${ds[0].msg}"
 }
 
-fn hash_of(path str, mode int, kept map[str]LdParse, files map[str]bool) str {
-	r := px_load_kept(path, mode, "", kept)
+fn hash_of(path str, mode int, kept map[str]load.Parse, files map[str]bool) str {
+	r := load.load_kept(path, mode, "", kept)
 	for i, f in r.prog.files {
-		if !r.prog.trusted[i] { files[ld_clean(f)] = true }
+		if !r.prog.trusted[i] { files[load.ld_clean(f)] = true }
 	}
 	if len(r.diags) > 0 { return first_error(r.diags) }
 	by_number(r.prog)
-	out := px_check(r.prog)
+	out := check.check(r.prog)
 	if len(out.diags) > 0 { return first_error(out.diags) }
-	cx := lw_new(out.prog)
-	g := xm_generate(bk_optimize(cx, lw_program(cx), false), false)
-	return sha256_hex(str(pe_build(g.out)))[..16]
+	cx := lower.new(out.prog)
+	g := x64.generate(back.optimize(cx, lower.program(cx), false), false)
+	return sha256_hex(str(native.pe_build(g.out)))[..16]
 }
 
 fn main() {
-	kept := make(map[str]LdParse)
+	kept := make(map[str]load.Parse)
 	for path in args() {
 		main := false
 		tests := false
-		for it in px_parse(read_file(path) or "", path).unit.items {
+		for it in syntax.parse(read_file(path) or "", path).unit.items {
 			match it.k {
 				ItFn(f) { main = main || f.name == "main" }
 				ItTest(_, _) { tests = true }
@@ -71,8 +73,8 @@ fn main() {
 			}
 		}
 		files := make(map[str]bool)
-		if main { println(path, hash_of(path, LD_BUILD, kept, files)) }
-		if tests { println("test", path, hash_of(path, LD_TEST, kept, files)) }
+		if main { println(path, hash_of(path, load.BUILD, kept, files)) }
+		if tests { println("test", path, hash_of(path, load.TEST, kept, files)) }
 		println("files", path, join(keys(files), " "))
 		flush()
 	}

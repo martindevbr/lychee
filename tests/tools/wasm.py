@@ -44,7 +44,7 @@ def lyc(sources="compiler", out=LYC):
     if os.environ.get("LYC") and out == LYC:
         return os.environ["LYC"]
     std = os.path.join(ROOT, sources, "..", "std")
-    files = glob.glob(os.path.join(ROOT, sources, "*.lych")) + glob.glob(os.path.join(std, "*"))
+    files = glob.glob(os.path.join(ROOT, sources, "**", "*.lych"), recursive=True) + glob.glob(os.path.join(std, "*"))
     if not os.path.exists(out) or any(os.path.getmtime(f) > os.path.getmtime(out) for f in files):
         r = subprocess.run([LYCHEE, "build", f"{sources}/lyc.lych", "-o", out], cwd=ROOT, capture_output=True, text=True)
         if r.returncode:
@@ -194,26 +194,26 @@ def check_all(files, compiler=None, quiet=False):
 
 # Errors for --plant: what, the file, the text and what takes its place.
 PLANTS = [
-    ("a function that waits forgets one register in seven", "compiler/wasm_waits.lych", "& 1 == 1 { append(saved, v) }", "& 1 == 1 && v % 7 != 3 { append(saved, v) }"),
-    ("function values are taken as never waiting", "compiler/wasm_waits.lych", "{ return w.values }", "{ return false }"),
-    ("a call that waited is made again with the number of the one after it", "compiler/wasm_waits.lych", "{ return back[lo] }", "{ return back[min(lo + 1, len(back) - 1)] }"),
+    ("a function that waits forgets one register in seven", "compiler/wasm/waits.lych", "& 1 == 1 { append(saved, v) }", "& 1 == 1 && v % 7 != 3 { append(saved, v) }"),
+    ("function values are taken as never waiting", "compiler/wasm/waits.lych", "{ return w.values }", "{ return false }"),
+    ("a call that waited is made again with the number of the one after it", "compiler/wasm/waits.lych", "{ return returns[lo] }", "{ return returns[min(lo + 1, len(returns) - 1)] }"),
     ("a channel with a limit takes one more", "std/os_wasm_threads.js", "x.cap && x.list.length >= x.cap", "x.cap && x.list.length > x.cap"),
     ("select looks at the last channel first", "std/os_wasm_threads.js", "list.findIndex(", "list.findLastIndex("),
     ("the last reference to a channel goes one too early", "std/os_wasm_threads.js", "refs <= 0", "refs <= 1"),
-    ("the overflow check of a sum with a constant looks the wrong way", "compiler/wasm_inst.lych", "up := (b > 0) == (op == IB_ADDO)", "up := (b > 0) != (op == IB_ADDO)"),
-    ("every second operand of a checked sum is taken as not negative", "compiler/wasm_inst.lych", "} else if signs & WS_B != 0 {", "} else if signs < 4 {"),
-    ("factors of 33 bits are taken as safe", "compiler/wasm_inst.lych", "wx_const(e, 2147483647, WT_I64)", "wx_const(e, 8589934591, WT_I64)"),
-    ("a float out of range goes to the instruction that traps", "compiler/wasm_emit.lych", "wx_const(e, 0x43E0000000000000, WT_F64)", "wx_const(e, 0x7FF0000000000000, WT_F64)"),
-    ("<= and > of floats change places", "compiler/wasm_emit.lych", "[0x61, 0x62, 0x63, 0x65, 0x64, 0x66]", "[0x61, 0x62, 0x63, 0x64, 0x65, 0x66]"),
-    ("a branch turned around keeps its condition", "compiler/wasm_func.lych", "\t\tno = i.x\n\t\tcc = ir_negate(cc)", "\t\tno = i.x"),
-    ("a load moves past a call or a release", "compiler/wasm_func.lych", "op == IR_SYSCALL { return 7 }", "op == IR_SYSCALL { return 0 }"),
-    ("a load moves past a store", "compiler/wasm_func.lych", "if i.sub == IS_BUF || i.sub == IS_OBJ { return 2 }\n\t\treturn 3", "return 0"),
-    ("a value moves past a write of what it is made from", "compiler/wasm_func.lych", "if j.d >= 0 && contains(mine, j.d) { break }", ""),
-    ("an object is freed at a count of 1", "compiler/wasm_inst.lych", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_op(e, 0x45)", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_const(e, 1, WT_I32)\n\t\twx_op(e, 0x46)"),
-    ("the shift to the right loses the sign", "compiler/wasm_emit.lych", "\treturn 0x86 + op - IB_SHL", "\tif op == IB_SAR { return 0x88 }\n\treturn 0x86 + op - IB_SHL"),
-    ("a loop does not return what only the code after it reads", "compiler/wasm_loops.lych", "for t in exits { wanted = wanted || wl_has(live, t, v) }", ""),
-    ("a loop loses a value that it writes in some turns only", "compiler/wasm_loops.lych", "(read[v] || written[v])", "read[v]"),
-    ("a loop that ran out of turns counts as over", "compiler/wasm_loops.lych", "a: ir_reg(code), b: -1, x: again, y: again + 1}", "a: ir_reg(code), b: -2, x: again, y: again + 1}"),
+    ("the overflow check of a sum with a constant looks the wrong way", "compiler/wasm/inst.lych", "up := (b > 0) == (op == ir.IB_ADDO)", "up := (b > 0) != (op == ir.IB_ADDO)"),
+    ("every second operand of a checked sum is taken as not negative", "compiler/wasm/inst.lych", "} else if signs & WS_B != 0 {", "} else if signs < 4 {"),
+    ("factors of 33 bits are taken as safe", "compiler/wasm/inst.lych", "wx_const(e, 2147483647, WT_I64)", "wx_const(e, 8589934591, WT_I64)"),
+    ("a float out of range goes to the instruction that traps", "compiler/wasm/emit.lych", "wx_const(e, 0x43E0000000000000, WT_F64)", "wx_const(e, 0x7FF0000000000000, WT_F64)"),
+    ("<= and > of floats change places", "compiler/wasm/emit.lych", "[0x61, 0x62, 0x63, 0x65, 0x64, 0x66]", "[0x61, 0x62, 0x63, 0x64, 0x65, 0x66]"),
+    ("a branch turned around keeps its condition", "compiler/wasm/func.lych", "\t\tno = i.x\n\t\tcc = ir.negate(cc)", "\t\tno = i.x"),
+    ("a load moves past a call or a release", "compiler/wasm/func.lych", "op == ir.IR_SYSCALL { return 7 }", "op == ir.IR_SYSCALL { return 0 }"),
+    ("a load moves past a store", "compiler/wasm/func.lych", "if i.sub == ir.IS_BUF || i.sub == ir.IS_OBJ || i.sub == ir.IS_REF { return 2 }\n\t\treturn 3", "return 0"),
+    ("a value moves past a write of what it is made from", "compiler/wasm/func.lych", "if j.d >= 0 && contains(mine, j.d) { break }", ""),
+    ("an object is freed at a count of 1", "compiler/wasm/inst.lych", "\t\twx_val(e, ir.reg(q), WT_I32)\n\t\twx_op(e, 0x45)", "\t\twx_val(e, ir.reg(q), WT_I32)\n\t\twx_const(e, 1, WT_I32)\n\t\twx_op(e, 0x46)"),
+    ("the shift to the right loses the sign", "compiler/wasm/emit.lych", "\treturn 0x86 + op - ir.IB_SHL", "\tif op == ir.IB_SAR { return 0x88 }\n\treturn 0x86 + op - ir.IB_SHL"),
+    ("a loop does not return what only the code after it reads", "compiler/wasm/loops.lych", "for t in exits { wanted = wanted || wl_has(live, t, v) }", ""),
+    ("a loop loses a value that it writes in some turns only", "compiler/wasm/loops.lych", "(read[v] || written[v])", "read[v]"),
+    ("a loop that ran out of turns counts as over", "compiler/wasm/loops.lych", "a: ir.reg(code), b: -1, x: again, y: again + 1}", "a: ir.reg(code), b: -2, x: again, y: again + 1}"),
     ("the high half of a product loses a carry", "std/os_wasm.lych", "return ah * bh + (t >> 32) + (u >> 32)", "return ah * bh + (t >> 32)"),
     ("a short copy forgets its last bytes", "std/os_wasm.lych", "\t\t__st(d + n - 8, last)\n", ""),
 ]

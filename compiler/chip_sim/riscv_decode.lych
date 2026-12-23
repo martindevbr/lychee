@@ -1,0 +1,218 @@
+// Decodes instructions of RV32IMC, for the simulator. Written from the manual and not from riscv/enc.lych, so that each checks the other.
+
+// Kinds of instructions; the order is for the search in riscv.lych.
+const RD_ADDI = 1
+const RD_ADD = 2
+const RD_LW = 3
+const RD_SW = 4
+const RD_BEQ = 5
+const RD_BNE = 6
+const RD_BLT = 7
+const RD_BGE = 8
+const RD_BLTU = 9
+const RD_BGEU = 10
+const RD_JAL = 11
+const RD_JALR = 12
+const RD_LUI = 13
+const RD_AUIPC = 14
+const RD_SUB = 15
+const RD_SLL = 16
+const RD_SLT = 17
+const RD_SLTU = 18
+const RD_XOR = 19
+const RD_SRL = 20
+const RD_SRA = 21
+const RD_OR = 22
+const RD_AND = 23
+const RD_SLTI = 24
+const RD_SLTIU = 25
+const RD_XORI = 26
+const RD_ORI = 27
+const RD_ANDI = 28
+const RD_SLLI = 29
+const RD_SRLI = 30
+const RD_SRAI = 31
+const RD_LBU = 32
+const RD_SB = 33
+const RD_MUL = 34
+const RD_MULH = 35
+const RD_MULHSU = 36
+const RD_MULHU = 37
+const RD_DIV = 38
+const RD_DIVU = 39
+const RD_REM = 40
+const RD_REMU = 41
+const RD_LB = 42
+const RD_LH = 43
+const RD_LHU = 44
+const RD_SH = 45
+const RD_FENCE = 46
+const RD_CSR = 47
+const RD_WFI = 48
+const RD_ECALL = 49
+const RD_EBREAK = 50
+const RD_MRET = 51
+// not an instruction
+const RD_NONE = 0
+
+struct RdInst {
+	op int
+	rd int
+	rs1 int
+	rs2 int
+	// signed; for a CSR instruction its number, with funct3 << 12
+	imm int
+	size int
+}
+
+// The bits from hi to lo of an instruction.
+fn _bits(w int, hi int, lo int) int {
+	return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
+}
+
+// A number of n bits with a sign.
+fn _signed(v int, n int) int {
+	return (v << (64 - n)) >> (64 - n)
+}
+
+fn rd_word(w int) RdInst {
+	i := RdInst{rd: _bits(w, 11, 7), rs1: _bits(w, 19, 15), rs2: _bits(w, 24, 20), size: 4}
+	f3 := _bits(w, 14, 12)
+	f7 := _bits(w, 31, 25)
+	opcode := _bits(w, 6, 0)
+	i.imm = _signed(_bits(w, 31, 20), 12)
+	if opcode == 0x37 || opcode == 0x17 {
+		i.op = RD_LUI
+		if opcode == 0x17 { i.op = RD_AUIPC }
+		i.imm = _signed(w & 0xFFFFF000, 32)
+	} else if opcode == 0x6F {
+		i.op = RD_JAL
+		i.imm = _signed((_bits(w, 31, 31) << 20) | (_bits(w, 19, 12) << 12) | (_bits(w, 20, 20) << 11) | (_bits(w, 30, 21) << 1), 21)
+	} else if opcode == 0x67 {
+		if f3 == 0 { i.op = RD_JALR }
+	} else if opcode == 0x63 {
+		i.op = [RD_BEQ, RD_BNE, RD_NONE, RD_NONE, RD_BLT, RD_BGE, RD_BLTU, RD_BGEU][f3]
+		i.imm = _signed((_bits(w, 31, 31) << 12) | (_bits(w, 7, 7) << 11) | (_bits(w, 30, 25) << 5) | (_bits(w, 11, 8) << 1), 13)
+	} else if opcode == 0x03 {
+		i.op = [RD_LB, RD_LH, RD_LW, RD_NONE, RD_LBU, RD_LHU, RD_NONE, RD_NONE][f3]
+	} else if opcode == 0x23 {
+		if f3 < 3 { i.op = [RD_SB, RD_SH, RD_SW][f3] }
+		i.imm = _signed((f7 << 5) | i.rd, 12)
+	} else if opcode == 0x13 {
+		i.op = [RD_ADDI, RD_SLLI, RD_SLTI, RD_SLTIU, RD_XORI, RD_SRLI, RD_ORI, RD_ANDI][f3]
+		if f3 == 1 || f3 == 5 {
+			i.imm = i.rs2
+			if f3 == 5 && f7 == 32 {
+				i.op = RD_SRAI
+			} else if f7 != 0 {
+				i.op = RD_NONE
+			}
+		}
+	} else if opcode == 0x33 {
+		if f7 == 0 { i.op = [RD_ADD, RD_SLL, RD_SLT, RD_SLTU, RD_XOR, RD_SRL, RD_OR, RD_AND][f3] }
+		if f7 == 32 && f3 == 0 { i.op = RD_SUB }
+		if f7 == 32 && f3 == 5 { i.op = RD_SRA }
+		if f7 == 1 { i.op = [RD_MUL, RD_MULH, RD_MULHSU, RD_MULHU, RD_DIV, RD_DIVU, RD_REM, RD_REMU][f3] }
+	} else if opcode == 0x0F {
+		i.op = RD_FENCE
+	} else if opcode == 0x73 {
+		if f3 != 0 && f3 != 4 {
+			i.op = RD_CSR
+			i.imm = _bits(w, 31, 20) | (f3 << 12)
+		} else if w == 0x00000073 {
+			i.op = RD_ECALL
+		} else if w == 0x00100073 {
+			i.op = RD_EBREAK
+		} else if w == 0x30200073 {
+			i.op = RD_MRET
+		} else if w == 0x10500073 {
+			i.op = RD_WFI
+		}
+	}
+	return i
+}
+
+fn _made(op int, rd int, rs1 int, rs2 int, imm int) RdInst {
+	return RdInst{op: op, rd: rd, rs1: rs1, rs2: rs2, imm: imm, size: 2}
+}
+
+// A compressed instruction as the full one that it stands for.
+fn half(h int) RdInst {
+	none_ := _made(RD_NONE, 0, 0, 0, 0)
+	f3 := _bits(h, 15, 13)
+	full := _bits(h, 11, 7)
+	low := _bits(h, 6, 2)
+	// Registers of three bits: x8 to x15.
+	a := 8 + _bits(h, 9, 7)
+	b := 8 + _bits(h, 4, 2)
+	imm6 := _signed((_bits(h, 12, 12) << 5) | low, 6)
+	q := h & 3
+	if q == 0 {
+		if f3 == 0 {
+			imm := (_bits(h, 10, 7) << 6) | (_bits(h, 12, 11) << 4) | (_bits(h, 5, 5) << 3) | (_bits(h, 6, 6) << 2)
+			if imm == 0 { return none_ }
+			return _made(RD_ADDI, b, 2, 0, imm)
+		}
+		off := (_bits(h, 5, 5) << 6) | (_bits(h, 12, 10) << 3) | (_bits(h, 6, 6) << 2)
+		if f3 == 2 { return _made(RD_LW, b, a, 0, off) }
+		if f3 == 6 { return _made(RD_SW, 0, a, b, off) }
+		return none_
+	}
+	if q == 1 {
+		if f3 == 0 { return _made(RD_ADDI, full, full, 0, imm6) }
+		if f3 == 2 { return _made(RD_ADDI, full, 0, 0, imm6) }
+		if f3 == 3 {
+			if full == 2 {
+				imm := _signed((_bits(h, 12, 12) << 9) | (_bits(h, 4, 3) << 7) | (_bits(h, 5, 5) << 6) | (_bits(h, 2, 2) << 5) | (_bits(h, 6, 6) << 4), 10)
+				if imm == 0 { return none_ }
+				return _made(RD_ADDI, 2, 2, 0, imm)
+			}
+			if imm6 == 0 { return none_ }
+			return _made(RD_LUI, full, 0, 0, imm6 << 12)
+		}
+		if f3 == 1 || f3 == 5 {
+			off := _signed((_bits(h, 12, 12) << 11) | (_bits(h, 8, 8) << 10) | (_bits(h, 10, 9) << 8) | (_bits(h, 6, 6) << 7) | (_bits(h, 7, 7) << 6) | (_bits(h, 2, 2) << 5) | (_bits(h, 11, 11) << 4) | (_bits(h, 5, 3) << 1), 12)
+			link := 0
+			if f3 == 1 { link = 1 }
+			return _made(RD_JAL, link, 0, 0, off)
+		}
+		if f3 >= 6 {
+			off := _signed((_bits(h, 12, 12) << 8) | (_bits(h, 6, 5) << 6) | (_bits(h, 2, 2) << 5) | (_bits(h, 11, 10) << 3) | (_bits(h, 4, 3) << 1), 9)
+			op := RD_BEQ
+			if f3 == 7 { op = RD_BNE }
+			return _made(op, 0, a, 0, off)
+		}
+		kind := _bits(h, 11, 10)
+		if kind == 0 || kind == 1 {
+			if _bits(h, 12, 12) == 1 { return none_ }
+			return _made([RD_SRLI, RD_SRAI][kind], a, a, 0, low)
+		}
+		if kind == 2 { return _made(RD_ANDI, a, a, 0, imm6) }
+		if _bits(h, 12, 12) == 1 { return none_ }
+		return _made([RD_SUB, RD_XOR, RD_OR, RD_AND][_bits(h, 6, 5)], a, a, b, 0)
+	}
+	if f3 == 0 {
+		if _bits(h, 12, 12) == 1 { return none_ }
+		return _made(RD_SLLI, full, full, 0, low)
+	}
+	if f3 == 2 {
+		if full == 0 { return none_ }
+		return _made(RD_LW, full, 2, 0, (_bits(h, 3, 2) << 6) | (_bits(h, 12, 12) << 5) | (_bits(h, 6, 4) << 2))
+	}
+	if f3 == 6 { return _made(RD_SW, 0, 2, low, (_bits(h, 8, 7) << 6) | (_bits(h, 12, 9) << 2)) }
+	if f3 != 4 { return none_ }
+	if _bits(h, 12, 12) == 0 {
+		if low != 0 { return _made(RD_ADD, full, 0, low, 0) }
+		if full == 0 { return none_ }
+		return _made(RD_JALR, 0, full, 0, 0)
+	}
+	if low != 0 { return _made(RD_ADD, full, full, low, 0) }
+	if full == 0 { return _made(RD_EBREAK, 0, 0, 0, 0) }
+	return _made(RD_JALR, 1, full, 0, 0)
+}
+
+// The instruction whose first four bytes are w.
+fn rd_decode(w int) RdInst {
+	if w & 3 == 3 { return rd_word(w) }
+	return half(w & 0xFFFF)
+}

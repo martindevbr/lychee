@@ -1,0 +1,457 @@
+// Parser of expressions and calls.
+
+fn expr(p Parser) !Expr {
+	e := bin(p, 0)?
+	while true {
+		t := tok(p)
+		if eat_kw(p, "or") {
+			at := tok(p)
+			if is_kw(p, "break") || is_kw(p, "continue") || is_kw(p, "return") {
+				s := stmt(p)?
+				return node(p, t, ExOr(e, node(p, at, ExLeave(s))))
+			}
+			d := bin(p, 0)?
+			e = node(p, t, ExOr(e, d))
+		} else if eat_kw(p, "catch") {
+			name := ident(p)?
+			body := block(p)?
+			e = node(p, t, ExCatch(e, name, body))
+		} else {
+			return e
+		}
+	}
+}
+
+// How strongly the binary operator at a token binds, or -1 when there is none.
+fn px_level(t Tok) int {
+	c := t.sym
+	if c == 0 {
+		if t.kind == TK_IDENT && t.text == "and" { return 1 }
+		return -1
+	}
+	if c == '|' * 257 { return 0 }
+	if c == '&' * 257 { return 1 }
+	if c == '<' || c == '>' || c == '=' * 257 || c == '!' + '=' * 256 || c == '<' + '=' * 256 || c == '>' + '=' * 256 { return 2 }
+	if c == '+' || c == '-' || c == '|' || c == '^' { return 3 }
+	if c == '*' || c == '/' || c == '%' || c == '&' || c == '<' * 257 || c == '>' * 257 { return 4 }
+	return -1
+}
+
+// Operands and the operators between them that bind at least as strongly as `level`.
+fn bin(p Parser, level int) !Expr {
+	l := unary(p)?
+	while true {
+		t := tok(p)
+		k := px_level(t)
+		if k < level { return l }
+		op := t.text
+		if t.sym == 0 { op = "&&" }
+		next(p)
+		r := bin(p, k + 1)?
+		l = node(p, t, ExBinary(op, l, r))
+	}
+}
+
+fn unary(p Parser) !Expr {
+	t := tok(p)
+	if eat_at(p, '-') {
+		e := unary(p)?
+		return node(p, t, ExUnary("-", e))
+	}
+	word_not := false
+	if is_ident(p, "not") {
+		n := peek_at(p, 1)
+		k := n.kind
+		word_not = k == TK_IDENT || k == TK_INT || k == TK_CHAR || k == TK_STR || (k == TK_KW && (n.text == "true" || n.text == "false")) || n.sym == '(' || n.sym == '!'
+	}
+	if word_not || at_sym(p, '!') {
+		next(p)
+		e := unary(p)?
+		return node(p, t, ExUnary("!", e))
+	}
+	if at_sym(p, '&') || at_sym(p, '*') { fail px_fail(p, "no address-of or dereference operators", "struct, slice and str values are already references; use the value directly") }
+	return postfix(p)?
+}
+
+fn px_upper(s str) bool {
+	return len(s) > 0 && s[0] >= 'A' && s[0] <= 'Z'
+}
+
+// A struct or enum name: an uppercase letter first, after the `_` of a private name.
+fn type_like(s str) bool {
+	k := 0
+	while k < len(s) && s[k] == '_' { k += 1 }
+	return k < len(s) && s[k] >= 'A' && s[k] <= 'Z'
+}
+
+// `Shape.Circle(1.0)`, `Shape.Dot`: the name before the dot is an enum of this file, or
+// looks like a type name (capitalized, not all capitals) in front of a capitalized variant.
+fn enum_prefix(p Parser, e Expr, member str) bool {
+	match e.k {
+		ExIdent(n) {
+			if has(p.enums, n) { return true }
+			if !px_upper(n) || !px_upper(member) { return false }
+			return lower(n) != n && upper(n) != n
+		}
+		else { return false }
+	}
+}
+
+// The note for a receiver name about to be dropped by a rewrite.
+fn recv_note(p Parser, e Expr, kind int, name str) Note {
+	recv := ""
+	match e.k {
+		ExIdent(n) { recv = n }
+		else { }
+	}
+	return Note{kind: kind, name: name, recv: recv, line: p.ids.lines[e.id], col: p.ids.cols[e.id]}
+}
+
+// Builtin names for method calls carried over from other languages, when the mapping
+// does not depend on types. `push` is kept: on a byte buffer it is the real `push`.
+fn method_name(name str, nargs int) str {
+	if nargs == 1 {
+		if name == "to_string" || name == "toString" || name == "to_str" || name == "string" { return "str" }
+		if name == "length" || name == "size" || name == "count" { return "len" }
+	}
+	if nargs == 2 {
+		if name == "push_back" || name == "add" { return "append" }
+		if name == "contains_key" || name == "has_key" { return "has" }
+		if name == "includes" { return "contains" }
+	}
+	return name
+}
+
+fn postfix(p Parser) !Expr {
+	e := primary(p)?
+	while true {
+		t := tok(p)
+		if eat_at(p, '.') {
+			name := ident(p)?
+			if eat_at(p, '(') {
+				// `x.f(a)` means `f(x, a)`.
+				if enum_prefix(p, e, name) {
+					note := recv_note(p, e, 2, name)
+					drop(p, e)
+					c := px_args(p)?
+					c.name = name
+					e = node(p, t, ExCall(c))
+					p.notes[e.id] = note
+					continue
+				}
+				// Parentheses around the receiver are not needed in argument position.
+				// They are dropped before the arguments are parsed, so that the ids
+				// match those of the canonical text.
+				recv := e
+				while true {
+					match recv.k {
+						ExParen(x) {
+							drop(p, recv)
+							recv = x
+						}
+						else { break }
+					}
+				}
+				c := px_args(p)?
+				args := [recv]
+				for a in c.args { append(args, a) }
+				c.args = args
+				// The receiver becomes the first item, on the line of '('.
+				if !p.plain { lay_first(c.lay) }
+				c.name = method_name(name, len(args))
+				append(p.methods, c)
+				append(p.method_names, name)
+				e = node(p, t, ExCall(c))
+				p.notes[e.id] = Note{kind: 1, name: name, recv: "", line: 0, col: 0}
+				continue
+			}
+			// `csv.Row{...}` and `csv.Pair[int]{...}`: a struct of a file imported with `as`.
+			alias := ""
+			match e.k {
+				ExIdent(n) { alias = n }
+				else { }
+			}
+			// `csv.decode[Row](t)`: a generic function of a file imported with `as`, with its
+			// type arguments; `x.f[T](a)` means `f[T](x, a)`.
+			if alias != "" && at_sym(p, '[') && generic_call_ahead(p) {
+				drop(p, e)
+				next(p)
+				targs := make([]Type, 0)
+				while true {
+					append(targs, type(p)?)
+					if !eat_at(p, ',') { break }
+				}
+				expect_sym(p, "]")?
+				expect_sym(p, "(")?
+				c := px_args(p)?
+				c.name = "${alias}.${name}"
+				c.targs = targs
+				e = node(p, t, ExCall(c))
+				continue
+			}
+			if alias != "" && !p.no_struct && type_like(name) && (at_sym(p, '{') || (at_sym(p, '[') && generic_literal_ahead(p))) {
+				at := Tok{kind: TK_IDENT, text: alias, val: 0, line: p.ids.lines[e.id], col: p.ids.cols[e.id]}
+				drop(p, e)
+				targs := make([]Type, 0)
+				if eat_at(p, '[') {
+					while true {
+						append(targs, type(p)?)
+						if !eat_at(p, ',') { break }
+					}
+					expect_sym(p, "]")?
+				}
+				next(p)
+				e = struct_lit(p, at, "${alias}.${name}", targs)?
+				continue
+			}
+			if enum_prefix(p, e, name) {
+				note := recv_note(p, e, 3, name)
+				drop(p, e)
+				e = node(p, t, ExIdent(name))
+				p.notes[e.id] = note
+				p.qualified = e.id
+			} else {
+				e = node(p, t, ExField(e, name))
+			}
+		} else if at_sym(p, '[') {
+			next(p)
+			saved := p.no_struct
+			p.no_struct = false
+			e = px_index(p, e, t)?
+			p.no_struct = saved
+		} else if eat_at(p, '?') {
+			e = node(p, t, ExTry(e))
+		} else if at_sym(p, '(') && callable(e) {
+			// `fs[0](x)`, `f(x)(y)`: a call of the value on the left, which is kept as the
+			// first argument of a call without a name.
+			next(p)
+			c := px_args(p)?
+			args := [e]
+			for a in c.args { append(args, a) }
+			c.args = args
+			if !p.plain { lay_first(c.lay) }
+			c.method = true
+			e = node(p, t, ExCall(c))
+		} else {
+			return e
+		}
+	}
+}
+
+// What `(` after it calls: not a number, a text or an operation in parentheses.
+fn callable(e Expr) bool {
+	match e.k {
+		ExParen(x) { return callable(x) }
+		ExIndex(x, i) { return true }
+		ExCall(c) { return true }
+		ExIdent(n) { return true }
+		ExField(x, n) { return true }
+		else { return false }
+	}
+}
+
+// Makes room for a first item, on the line of `(`.
+fn lay_first(lay Items) {
+	breaks := [false]
+	leads := [make([]str, 0)]
+	trails := [""]
+	for k in 0..len(lay.breaks) {
+		append(breaks, lay.breaks[k])
+		append(leads, lay.leads[k])
+		append(trails, lay.trails[k])
+	}
+	lay.breaks = breaks
+	lay.leads = leads
+	lay.trails = trails
+}
+
+fn px_index(p Parser, obj Expr, t Tok) !Expr {
+	var lo ?Expr = none
+	if !is_sym(p, "..") { lo = expr(p)? }
+	var e ?Expr = none
+	if eat_sym(p, "..") {
+		var hi ?Expr = none
+		if !at_sym(p, ']') { hi = expr(p)? }
+		e = node(p, t, ExSlice(obj, lo, hi))
+	} else if at_sym(p, ':') {
+		fail px_fail(p, "slices use '..'", "write `s[a..b]`")
+	} else if l := lo {
+		e = node(p, t, ExIndex(obj, l))
+	}
+	expect_sym(p, "]")?
+	if r := e { return r }
+	fail px_fail(p, "expected an index", "")
+}
+
+// Call arguments after '(' up to and including ')'. The name is set by the caller.
+fn px_args(p Parser) !Call {
+	saved := p.no_struct
+	p.no_struct = false
+	c := Call{name: "", args: make([]Expr, 0), lay: items_new(p), method: false}
+	while !at_sym(p, ')') {
+		item_start(p, c.lay)
+		append(c.args, expr(p)?)
+		if !eat_at(p, ',') { break }
+	}
+	if at_sym(p, ')') { items_close(p, c.lay) }
+	expect_sym(p, ")")?
+	p.no_struct = saved
+	return c
+}
+
+fn primary(p Parser) !Expr {
+	t := tok(p)
+	at := p.i
+	next(p)
+	k := t.kind
+	if k == TK_INT || k == TK_CHAR { return node(p, t, ExInt(t.val, t.text)) }
+	if k == TK_FLOAT { return node(p, t, ExFloat(t.text)) }
+	if k == TK_KW {
+		if t.text == "true" { return node(p, t, ExBool(true)) }
+		if t.text == "false" { return node(p, t, ExBool(false)) }
+		if t.text == "none" { return node(p, t, ExNone) }
+	}
+	if k == TK_STR {
+		parts := make([]Part, 0)
+		for part in (t.parts or []) {
+			if !part.code {
+				append(parts, PtLit(part.raw))
+				continue
+			}
+			sub := parser_new(part.toks, p.file, p.ids, p.enums, p.notes, p.plain)
+			e := expr(sub) catch err {
+				fail_at(p, sub.err_line, sub.err_col, sub.err_msg, sub.err_fix)
+				fail err
+			}
+			if !(kind(sub) == TK_NL || kind(sub) == TK_EOF) {
+				px_fail(sub, "unexpected text inside \${ }", "put a single expression inside \${ }")
+				fail fail_at(p, sub.err_line, sub.err_col, sub.err_msg, sub.err_fix)
+			}
+			// Method calls inside the braces are settled with those of the file.
+			for k, mc in sub.methods {
+				append(p.methods, mc)
+				append(p.method_names, sub.method_names[k])
+			}
+			// Comments written inside the braces are kept, after the expression.
+			notes := make([]str, 0)
+			for c in part.toks {
+				if c.kind == TK_COMMENT { append(notes, c.text) }
+			}
+			append(parts, PtCode(e, notes))
+		}
+		return node(p, t, ExStr(parts))
+	}
+	if t.sym == '(' && arrow_after_paren(p) {
+		lam := lambda_params(p, ")")?
+		expect_sym(p, "=>")?
+		return lambda_body(p, lam, t)?
+	}
+	if t.sym == '|' {
+		lam := lambda_params(p, "|")?
+		return lambda_body(p, lam, t)?
+	}
+	if k == TK_SYM && t.text == "||" { return lambda_body(p, lambda_new(), t)? }
+	if k == TK_KW && t.text == "fn" && at_sym(p, '(') { return fn_literal(p, t)? }
+	if t.sym == '(' {
+		saved := p.no_struct
+		p.no_struct = false
+		e := expr(p)?
+		p.no_struct = saved
+		expect_sym(p, ")")?
+		return node(p, t, ExParen(e))
+	}
+	if t.sym == '[' {
+		saved := p.no_struct
+		p.no_struct = false
+		items := make([]Expr, 0)
+		lay := items_new(p)
+		while !at_sym(p, ']') {
+			item_start(p, lay)
+			append(items, expr(p)?)
+			if !eat_at(p, ',') { break }
+		}
+		if at_sym(p, ']') { items_close(p, lay) }
+		expect_sym(p, "]")?
+		p.no_struct = saved
+		return node(p, t, ExList(items, lay))
+	}
+	if t.sym == '{' && !p.no_struct { return map_lit(p, t, [])? }
+	if k == TK_IDENT && t.text == "map" && !p.no_struct && typed_map_ahead(p) {
+		next(p)
+		kt := type(p)?
+		expect_sym(p, "]")?
+		vt := type(p)?
+		next(p)
+		if at_sym(p, '}') {
+			next(p)
+			return node(p, t, ExMake(TyMap(kt, vt), none, none))
+		}
+		return map_lit(p, t, [kt, vt])?
+	}
+	if k == TK_IDENT && is_sym(p, "=>") {
+		next(p)
+		lam := lambda_new()
+		append(lam.names, t.text)
+		append(lam.types, none)
+		return lambda_body(p, lam, t)?
+	}
+	if k == TK_IDENT && at_sym(p, '[') && generic_call_ahead(p) {
+		next(p)
+		targs := make([]Type, 0)
+		while true {
+			append(targs, type(p)?)
+			if !eat_at(p, ',') { break }
+		}
+		expect_sym(p, "]")?
+		expect_sym(p, "(")?
+		c := px_args(p)?
+		c.name = t.text
+		c.targs = targs
+		return node(p, t, ExCall(c))
+	}
+	if k == TK_IDENT && at_sym(p, '[') && !p.no_struct && type_like(t.text) && generic_literal_ahead(p) {
+		next(p)
+		targs := make([]Type, 0)
+		while true {
+			append(targs, type(p)?)
+			if !eat_at(p, ',') { break }
+		}
+		expect_sym(p, "]")?
+		next(p)
+		return struct_lit(p, t, t.text, targs)?
+	}
+	if k == TK_IDENT {
+		name := t.text
+		if name == "make" && at_sym(p, '(') {
+			next(p)
+			ty := type(p)?
+			var n ?Expr = none
+			if eat_at(p, ',') { n = expr(p)? }
+			var fill ?Expr = none
+			if eat_at(p, ',') { fill = expr(p)? }
+			expect_sym(p, ")")?
+			if fill != none {
+				match ty {
+					TyList(e) { }
+					else { fail px_fail(p, "only a list is made with a value", "write `make([]int, n, 0)`") }
+				}
+			}
+			return node(p, t, ExMake(ty, n, fill))
+		}
+		if eat_at(p, '(') {
+			c := px_args(p)?
+			c.name = name
+			return node(p, t, ExCall(c))
+		}
+		if at_sym(p, '{') && !p.no_struct && type_like(name) {
+			next(p)
+			return struct_lit(p, t, name, [])?
+		}
+		if name == "null" || name == "nil" { return node(p, t, ExNone) }
+		return node(p, t, ExIdent(name))
+	}
+	p.i = at
+	fix := ""
+	if k == TK_KW && (t.text == "if" || t.text == "match") { fix = "`if` and `match` are statements: declare the variable first, then assign it inside each branch" }
+	fail fail_at(p, t.line, t.col, "expected an expression, found ${px_describe(t)}", fix)
+}

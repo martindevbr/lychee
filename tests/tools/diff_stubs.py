@@ -1,4 +1,4 @@
-"""Differential test of the number routines in compiler/crypto_code.lych against Python ints.
+"""Differential test of the number routines in compiler/x64/crypto_code.lych against Python ints.
 
     python tests/tools/diff_stubs.py [--seed N] [--cases N]        (Windows, x86-64)
 
@@ -20,7 +20,7 @@ from diff_crypto import CURVES, P25519, ec_add, ec_mul, x25519
 
 M64 = (1 << 64) - 1
 GUARD = 0x5AA5C33C5AA5C33C
-SRC = (pathlib.Path(__file__).parents[2] / "compiler" / "crypto_code.lych").read_text(encoding="utf-8")
+SRC = (pathlib.Path(__file__).parents[2] / "compiler" / "x64" / "crypto_code.lych").read_text(encoding="utf-8")
 
 
 def code_of(name):

@@ -1,0 +1,19 @@
+// Types of one name in two packages, compared and printed. The program carries a text that
+// describes the types it compares, and only those: what a type refers to was not found when it
+// shared its name with another, and the comparison was wrong or did not end.
+
+import "same_names/leaf"
+import "same_names/tree"
+
+test "types that share their names are compared by all they contain" {
+	assert leaf.grow(1) == leaf.grow(1) && leaf.grow(1) != leaf.grow(2)
+	assert tree.grow(1) == tree.grow(1) && tree.grow(1) != tree.grow(2)
+	assert contains([leaf.grow(1), leaf.grow(2)], leaf.grow(2))
+	one := leaf.One(leaf.Leaf{n: 3})
+	assert one == leaf.One(leaf.Leaf{n: 3}) && one != leaf.Two
+}
+
+test "types that share their names are printed whole" {
+	assert "${leaf.grow(1)}" == "Tree{leaf: Leaf{n: 1}, name: \"a\"}"
+	assert "${tree.grow(2)}" == "Tree{leaves: [Leaf{x: 2.0}], part: One(Leaf{x: 0.5})}"
+}

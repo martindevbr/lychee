@@ -1,0 +1,90 @@
+// The report of `lychee test --coverage`: from what test programs noted, the lines that did not
+// run. The compiler uses it for several programs together, and every test program with coverage
+// carries this file, with other names (`entry` in test_options.lych).
+//
+// What a program notes: `F path` for a file, `N name` for each function in it, and below each
+// function `line:column 1` for a statement that ran and `line:column 0` for one that did not.
+
+struct CrFile {
+	path str
+	names []str
+	// by function: its statements by position, and whether each ran
+	ran []map[int]bool
+}
+
+// Adds what a program noted to what others did: a statement ran when it ran in one of them.
+fn cr_add(files []CrFile, text str) {
+	f := CrFile{}
+	points := make(map[int]bool)
+	for row in split(text, "\n") {
+		if row == "" { continue }
+		if starts_with(row, "F ") {
+			at := 0
+			while at < len(files) && files[at].path != row[2..] { at += 1 }
+			if at == len(files) { append(files, CrFile{path: row[2..]}) }
+			f = files[at]
+		} else if starts_with(row, "N ") {
+			at := 0
+			while at < len(f.names) && f.names[at] != row[2..] { at += 1 }
+			if at == len(f.names) {
+				append(f.names, row[2..])
+				append(f.ran, make(map[int]bool))
+			}
+			points = f.ran[at]
+		} else {
+			colon := find(row, ":")
+			space := find(row, " ")
+			key := ((parse_int(row[..colon]) or 0) << 24) + (parse_int(row[colon + 1..space]) or 0)
+			points[key] = (points[key] or false) || row[space + 1] == '1'
+		}
+	}
+}
+
+// Neighbouring lines as `12-14`.
+fn cr_span(from int, to int) str {
+	if from == to { return "${from}" }
+	return "${from}-${to}"
+}
+
+// The report. A line counts as run when every statement on it ran.
+fn cr_report(files []CrFile) str {
+	lines := 0
+	ran := 0
+	out := make([]str, 0)
+	for f in files {
+		parts := make([]str, 0)
+		never := make([]str, 0)
+		for i, name in f.names {
+			at := keys(f.ran[i])
+			sort_ints(at)
+			called := false
+			spans := make([]str, 0)
+			from := 0
+			to := 0
+			k := 0
+			while k < len(at) {
+				line := at[k] >> 24
+				hit := true
+				while k < len(at) && at[k] >> 24 == line {
+					if f.ran[i][at[k]] { called = true } else { hit = false }
+					k += 1
+				}
+				lines += 1
+				if hit {
+					ran += 1
+					if from > 0 { append(spans, cr_span(from, to)) }
+					from = 0
+				} else {
+					if from == 0 { from = line }
+					to = line
+				}
+			}
+			if from > 0 { append(spans, cr_span(from, to)) }
+			if !called { append(never, name) } else if len(spans) > 0 { append(parts, "${name} ${join(spans, " ")}") }
+		}
+		if len(never) > 0 { append(parts, "never called: ${join(never, " ")}") }
+		if len(parts) > 0 { append(out, "${f.path}: ${join(parts, ", ")}\n") }
+	}
+	if len(out) == 0 { return "coverage: every line ran, ${lines} of them\n" }
+	return "coverage: ${ran} of ${lines} lines ran; these did not:\n${join(out, "")}"
+}

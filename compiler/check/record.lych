@@ -1,0 +1,255 @@
+// What a check records for the language server: every local declaration, every checked
+// expression with its type and what its name refers to, and the types of the definitions.
+//
+// Normal compiles do not record: each hook in the checker is one test of `c.recording`.
+// Declarations and expressions of the standard library are left out, since the server
+// answers questions about the program only.
+
+import "../syntax"
+import "../tree"
+
+// How a noted expression is written.
+const EXPR = 0
+const NAME = 1
+const CALL = 2
+// `.name`, and a call written `x.name(...)`; the position is that of the dot
+const FIELD = 3
+const METHOD = 4
+const STRUCT = 5
+
+// What the name of a noted expression refers to: nothing known, or
+const TO_NONE = 0
+// the slot `index` of the function the note belongs to
+const TO_LOCAL = 1
+// the function `target`
+const TO_FUNC = 2
+// the field `index` of the struct `target`
+const TO_FIELD = 3
+// the variant `target`
+const TO_VARIANT = 4
+
+// A local variable or parameter. `pos` is where its statement starts.
+struct Decl {
+	func int
+	slot int
+	name str
+	ty int
+	file int
+	pos int
+}
+
+struct Note {
+	file int
+	pos int
+	func int
+	how int
+	name str
+	ty int
+	to int
+	index int
+	target str
+}
+
+struct Record {
+	decls []Decl
+	notes []Note
+	// types of the parameters and results of the functions, by their index in the program
+	func_tys [][]int
+	func_rets []int
+	// types of the fields of every struct, and of the values of every variant of every enum
+	struct_tys [][]int
+	variant_tys [][]int
+	consts []tree.TE
+	// The function being checked, by its index in the program. A generic function has the
+	// notes of its first instance; a function literal gets a number past the end.
+	func int
+	next_func int
+	outer_funcs []int
+	// generic functions whose first instance was recorded already
+	first map[str]bool
+	// set while something is checked that has no place of its own in the source
+	quiet bool
+}
+
+fn record_new() Record {
+	return Record{first: make(map[str]bool)}
+}
+
+// Checks a program like check, and records what the language server needs in c.rec.
+fn check_recorded(prog Program) Ck {
+	c := new(prog)
+	c.recording = true
+	r := c.rec
+	r.decls = make([]Decl, 0)
+	r.notes = make([]Note, 0)
+	r.struct_tys = make([][]int, 0)
+	r.variant_tys = make([][]int, 0)
+	r.outer_funcs = make([]int, 0)
+	r.next_func = len(prog.funcs)
+	program(c, prog)
+	return c
+}
+
+// Types of a definition as the server shows them: those of a generic definition as written.
+fn note_types(c Ck, tys []syntax.Type, tparams []str, checked []int) []int {
+	if len(tparams) == 0 { return checked }
+	return map(tys, t => type(c, t))
+}
+
+fn note_func(c Ck, i int) {
+	c.rec.func = i
+	c.rec.quiet = false
+}
+
+// Before an instance of a generic function is checked. Generated functions, such as the
+// conversions to JSON, have no place in the source.
+fn note_instance(c Ck, name str, index map[str]int) {
+	r := c.rec
+	g := split(name, "[")[0]
+	r.quiet = has(r.first, g) || !has(index, g) || !has(c.gfuncs, g)
+	r.first[g] = true
+	r.func = index[g] or -1
+}
+
+fn note_enter(c Ck) {
+	r := c.rec
+	append(r.outer_funcs, r.func)
+	r.func = r.next_func
+	r.next_func += 1
+}
+
+fn note_leave(c Ck) {
+	r := c.rec
+	last := len(r.outer_funcs) - 1
+	r.func = r.outer_funcs[last]
+	remove(r.outer_funcs, last)
+}
+
+fn note_decl(c Ck, name str, slot int, ty int, pos int) {
+	if c.rec.quiet || name == "" || trusted(c) { return }
+	append(c.rec.decls, Decl{func: c.rec.func, slot: slot, name: name, ty: ty, file: c.file, pos: pos})
+}
+
+fn note_arm(c Ck, arm UArm, variant str, ty int) {
+	if c.rec.quiet || trusted(c) { return }
+	append(c.rec.notes, Note{file: c.file, pos: arm.pos, func: c.rec.func, how: NAME, name: arm.variant, ty: ty, to: TO_VARIANT, target: variant})
+}
+
+fn note(c Ck, u U, e tree.TE) {
+	if c.rec.quiet || trusted(c) { return }
+	n := Note{file: c.file, pos: e.pos, func: c.rec.func, ty: e.ty}
+	match u.k {
+		UIdent(x) {
+			n.how = NAME
+			n.name = x
+		}
+		UCall(x, _) {
+			n.how = CALL
+			n.name = x
+		}
+		UGenCall(x, _, _) {
+			n.how = CALL
+			n.name = x
+		}
+		UField(_, x) {
+			n.how = FIELD
+			n.name = x
+		}
+		UMethod(_, x, _) {
+			n.how = METHOD
+			n.name = x
+		}
+		UStruct(x, _, _, targs) {
+			if len(targs) == 0 {
+				n.how = STRUCT
+				n.name = x
+			}
+		}
+		else { }
+	}
+	name := n.name
+	if n.how == STRUCT { name = "" }
+	match e.k {
+		TeLocal(s) {
+			if name != "" {
+				n.to = TO_LOCAL
+				n.index = s
+			}
+		}
+		TeField(o, f, i) {
+			if f == name {
+				if n.how == NAME && tree.tt_is_named(c.tt, o.ty) && starts_with(c.tt.name[o.ty], "__env") {
+					_origin(c, n, i)
+				} else {
+					_field(c, n, o, i, name)
+				}
+			}
+		}
+		TeFuncRef(f) {
+			n.to = TO_FUNC
+			n.target = split(f, "[")[0]
+		}
+		TeCall(f, _) {
+			if name != "" && plain(f) == name && has(c.sigs, f) {
+				n.to = TO_FUNC
+				n.target = split(f, "[")[0]
+			}
+		}
+		TeCallValue(callee, _) {
+			match callee.k {
+				TeLocal(s) {
+					n.to = TO_LOCAL
+					n.index = s
+				}
+				TeField(o, _, i) { _field(c, n, o, i, "") }
+				else { }
+			}
+		}
+		TeEnum(tag, _) {
+			if tree.tt_is_named(c.tt, e.ty) && has(c.enums, c.tt.name[e.ty]) {
+				vs := c.e_names[c.enums[c.tt.name[e.ty]]]
+				if tag < len(vs) && written(vs[tag]) == name {
+					n.to = TO_VARIANT
+					n.target = vs[tag]
+				}
+			}
+		}
+		else { }
+	}
+	append(c.rec.notes, n)
+}
+
+// The note is about field i of the value o, when its struct has one there of this name.
+fn _field(c Ck, n Note, o tree.TE, i int, name str) {
+	if !tree.tt_is_named(c.tt, o.ty) { return }
+	s := c.tt.name[o.ty]
+	if !has(c.structs, s) { return }
+	fields := c.s_fields[c.structs[s]]
+	if i >= len(fields) || (name != "" && fields[i] != name) { return }
+	n.to = TO_FIELD
+	n.index = i
+	n.target = c.inst_gen[s] or s
+}
+
+// The note is about field i of the environment of the function literal being checked: the
+// local it was captured from, in the function that local belongs to.
+fn _origin(c Ck, n Note, i int) {
+	vals := c.cap_vals
+	k := len(c.outer)
+	while k > 0 && i >= 1 && i <= len(vals) {
+		k -= 1
+		match vals[i - 1].k {
+			TeLocal(s) {
+				n.func = c.rec.outer_funcs[k]
+				n.to = TO_LOCAL
+				n.index = s
+				return
+			}
+			TeField(_, _, j) {
+				vals = c.outer[k].cap_vals
+				i = j
+			}
+			else { return }
+		}
+	}
+}

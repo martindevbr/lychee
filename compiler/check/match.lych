@@ -1,0 +1,279 @@
+// Checks `match` and `assert`, with the text that a failed assert shows.
+
+import "../tree"
+
+fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
+	tt := c.tt
+	e := ck_expr(c, u)
+	t := e.ty
+	en := ""
+	if tree.tt_is_named(tt, t) && has(c.enums, tt.name[t]) {
+		en = tt.name[t]
+	} else if t != tree.TY_ERR {
+		error(c, pos, "E012", "match needs an enum value, got ${show(c, t)}", "use `if / else if` for other types")
+	}
+	tmp := fresh(c)
+	c.slot_types[tmp] = t
+	vnames := make([]str, 0)
+	vtys := make([][]int, 0)
+	if en != "" {
+		vnames = c.e_names[c.enums[en]]
+		vtys = c.e_tys[c.enums[en]]
+	}
+	seen := make([]str, 0)
+	out := make([]tree.TArm, 0)
+	for arm in arms {
+		ck_push(c)
+		found := -1
+		for k, v in vnames {
+			if written(v) == arm.variant && found < 0 { found = k }
+		}
+		tys := make([]int, 0)
+		tag := 0
+		if found >= 0 {
+			tys = vtys[found]
+			tag = found
+			if c.recording { note_arm(c, arm, vnames[found], t) }
+			if contains(seen, arm.variant) { error(c, arm.pos, "E024", "variant '${arm.variant}' appears twice in this match", "keep one arm") }
+			append(seen, arm.variant)
+			if len(arm.binds) != len(tys) {
+				shape := "`${arm.variant} { }`"
+				if len(tys) > 0 {
+					vs := make([]str, 0)
+					for k in 0..len(tys) { append(vs, "v${k + 1}") }
+					shape = "`${arm.variant}(${join(vs, ", ")}) { }`"
+				}
+				error(c, arm.pos, "E013", "variant '${arm.variant}' carries ${len(tys)} value(s), this arm names ${len(arm.binds)}", "write ${shape}; use _ to ignore a value")
+			}
+		} else if en != "" {
+			error(c, arm.pos, "E022", "enum ${en} has no variant '${arm.variant}'", "variants: ${join(vnames, ", ")}")
+		}
+		slots := make([]int, 0)
+		for k, name in arm.binds {
+			ty := tree.TY_ERR
+			if k < len(tys) { ty = tys[k] }
+			if name == "_" {
+				append(slots, fresh(c))
+			} else {
+				append(slots, declare(c, name, ty, arm.pos))
+			}
+		}
+		b := block_noscope(c, arm.body)
+		pop(c)
+		append(out, tree.TArm{variant: arm.variant, tag: tag, binds: arm.binds, slots: slots, body: b, pos: arm.pos})
+	}
+	eb := make([]tree.TS, 0)
+	if has_else {
+		eb = ck_block(c, els)
+	} else {
+		missing := make([]str, 0)
+		for v in vnames {
+			if !contains(seen, written(v)) { append(missing, v) }
+		}
+		if en != "" && len(missing) > 0 { error(c, pos, "E024", "match does not cover: ${join(missing, ", ")}", "add an arm for each, or a final `else { }` arm") }
+	}
+	return tree.TS{k: tree.TsMatch(e, out, has_else, eb, tmp), pos: pos}
+}
+
+// The parts of `a && b && c` in the order they are evaluated.
+fn split_and(e tree.TE, out []tree.TE) {
+	match e.k {
+		TeBinary(o, l, r) {
+			if o == "&&" {
+				split_and(l, out)
+				split_and(r, out)
+				return
+			}
+		}
+		else { }
+	}
+	append(out, e)
+}
+
+fn is_zero(e tree.TE) bool {
+	match e.k {
+		TeInt(n) { return n == 0 }
+		else { return false }
+	}
+}
+
+// The module whose functions start like this name, when the program does not import it.
+fn missing_module(c Ck, name str) str {
+	for m in [["db_", "db_open", "std/db"], ["web_", "web_setup", "std/web"], ["ws_", "ws_accept", "std/ws"], ["http_", "http_serve", "std/http"]] {
+		if starts_with(name, m[0]) && !has(c.sigs, m[1]) { return m[2] }
+	}
+	return ""
+}
+
+// One part of an assert, taken apart: what is compared, and what to do with it.
+struct Assert {
+	// values that are kept in slots before the comparison
+	lets []tree.TS
+	cond tree.TE
+	// the text ": <a> == <b>", or none when the values have no text form
+	detail ?tree.TE
+}
+
+// Whether evaluating e again later gives the same value and does nothing: constants and what is
+// read or computed from locals. A call may do anything.
+fn repeatable(e tree.TE) bool {
+	match e.k {
+		TeInt(_) { return true }
+		TeFloat(_) { return true }
+		TeStr(_) { return true }
+		TeBool(_) { return true }
+		TeNone { return true }
+		TeLocal(_) { return true }
+		TeField(x, _, _) { return repeatable(x) }
+		TeIndex(x, i) { return repeatable(x) && repeatable(i) }
+		TeUnary(_, x) { return repeatable(x) }
+		TeBinary(_, x, y) { return repeatable(x) && repeatable(y) }
+		TeLen(x) { return repeatable(x) }
+		TeCast(x) { return repeatable(x) }
+		TeList(xs) { return all(xs, x => repeatable(x)) }
+		TeEnum(_, xs) { return all(xs, x => repeatable(x)) }
+		TeStruct(_, _, _, xs) { return all(xs, x => repeatable(x)) }
+		TeCall(n, xs) { return n == "__i2f" && repeatable(xs[0]) }
+		else { return false }
+	}
+}
+
+// Whether e is the same whatever is evaluated after it: a constant, or a local, which nothing
+// but its own function changes.
+fn steady(e tree.TE) bool {
+	match e.k {
+		TeInt(_) { return true }
+		TeFloat(_) { return true }
+		TeStr(_) { return true }
+		TeBool(_) { return true }
+		TeLocal(_) { return true }
+		else { return false }
+	}
+}
+
+// The value of e in a slot of its own.
+fn keep(c Ck, a Assert, e tree.TE) tree.TE {
+	if steady(e) { return e }
+	slot := fresh(c)
+	c.slot_types[slot] = e.ty
+	append(a.lets, tree.TS{k: tree.TsLet("", e, slot), pos: e.pos})
+	return te_at(tree.TeLocal(slot), e.ty, e.pos)
+}
+
+// The two operands of a part, evaluated once: when one of them may do something, both are kept
+// in slots, in their order, for the comparison and for the message.
+fn keep_both(c Ck, a Assert, l tree.TE, r tree.TE) []tree.TE {
+	if repeatable(l) && repeatable(r) { return [l, r] }
+	s := te_local(l)
+	if s >= 0 && contains(c.assigned, s) && tree.changes([r], s) {
+		// `x == (f() catch e { x = 5; 1 })` compares the x of before.
+		slot := fresh(c)
+		c.slot_types[slot] = l.ty
+		append(a.lets, tree.TS{k: tree.TsLet("", l, slot), pos: l.pos})
+		l = te_at(tree.TeLocal(slot), l.ty, l.pos)
+	}
+	x := keep(c, a, l)
+	return [x, keep(c, a, r)]
+}
+
+// The operands in the place of the first two arguments of a call.
+fn with_two(call tree.TE, two []tree.TE) tree.TE {
+	match call.k {
+		TeCall(n, args) {
+			out := two[..]
+			for x in args[2..] { append(out, x) }
+			return te_at(tree.TeCall(n, out), call.ty, call.pos)
+		}
+		else { return call }
+	}
+}
+
+// Takes apart `a == b` and friends, `contains(text, part)` and everything else.
+fn assert_part(c Ck, cond tree.TE) Assert {
+	out := Assert{cond: cond}
+	call := cond
+	turned := false
+	match cond.k {
+		TeUnary(u, inner) {
+			if u == "!" {
+				call = inner
+				turned = true
+			}
+		}
+		else { }
+	}
+	match call.k {
+		TeCall(n, a) {
+			if (n == "__streq" || n == "__eq") && printable(c, a[0].ty) && printable(c, a[1].ty) {
+				two := keep_both(c, out, a[0], a[1])
+				out.cond = with_two(call, two)
+				if turned { out.cond = te_at(tree.TeUnary("!", out.cond), tree.TY_BOOL, cond.pos) }
+				op := "=="
+				if turned { op = "!=" }
+				out.detail = assert_detail(c, op, two, cond.pos)
+			}
+		}
+		TeBinary(o, l, r) {
+			if turned || !cmp_op(o) { return out }
+			match l.k {
+				TeCall(n, a) {
+					// contains(text, part) is find(text, part) >= 0; the position says nothing.
+					if n == "__strcmp" || (n == "find" && o == ">=" && is_zero(r)) {
+						if !printable(c, a[0].ty) || !printable(c, a[1].ty) { return out }
+						two := keep_both(c, out, a[0], a[1])
+						out.cond = te_at(tree.TeBinary(o, with_two(l, two), r), cond.ty, cond.pos)
+						op := o
+						if n == "find" { op = "contains" }
+						out.detail = assert_detail(c, op, two, cond.pos)
+						return out
+					}
+				}
+				TeLen(x) {
+					// Enums without values compare by tag; show the variants.
+					match r.k {
+						TeLen(y) {
+							if tree.tt_is_named(c.tt, x.ty) {
+								two := keep_both(c, out, x, y)
+								out.cond = te_at(tree.TeBinary(o, te_at(tree.TeLen(two[0]), l.ty, l.pos), te_at(tree.TeLen(two[1]), r.ty, r.pos)), cond.ty, cond.pos)
+								out.detail = assert_detail(c, o, two, cond.pos)
+								return out
+							}
+						}
+						else { }
+					}
+				}
+				else { }
+			}
+			if !printable(c, l.ty) || !printable(c, r.ty) { return out }
+			two := keep_both(c, out, l, r)
+			out.cond = te_at(tree.TeBinary(o, two[0], two[1]), cond.ty, cond.pos)
+			out.detail = assert_detail(c, o, two, cond.pos)
+		}
+		else { }
+	}
+	return out
+}
+
+// The text ": <a> == <b>" for a comparison that failed.
+fn assert_detail(c Ck, op str, two []tree.TE, pos int) tree.TE {
+	if op != "contains" && two[0].ty == tree.TY_STR && two[1].ty == tree.TY_STR {
+		// Texts that print alike but differ are shown with escapes, decided at run time.
+		return te_call("__astr", [two[0], two[1], te_str(op, pos)], tree.TY_STR, pos)
+	}
+	msg := te_join(te_str(": ", pos), assert_show(c, two[0], pos), pos)
+	msg = te_join(msg, te_str(" ${op} ", pos), pos)
+	return te_join(msg, assert_show(c, two[1], pos), pos)
+}
+
+// Function values compare but have no text form.
+fn printable(c Ck, t int) bool {
+	return t != tree.TY_VOID && t != tree.TY_ERR && t != tree.TY_NONE && t != tree.TY_EMPTY && t != tree.TY_PTR && t != tree.TY_I32 && !tree.tt_is_fn(c.tt, t)
+}
+
+fn assert_show(c Ck, e tree.TE, pos int) tree.TE {
+	quoted := e.ty == tree.TY_STR
+	// Long values are cut so that one failed assertion stays readable.
+	s := te_call("__clip", [ck_to_str(c, e)], tree.TY_STR, pos)
+	if quoted { return te_join(te_join(te_str("\"", pos), s, pos), te_str("\"", pos), pos) }
+	return s
+}

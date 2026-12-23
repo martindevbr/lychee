@@ -15,13 +15,13 @@ code, data, fixups, imports (pe or elf writes the file)
 
 It has no dependency. It replaced a generator that walked the tree and wrote machine code directly, with results in `rax`, temporaries on the machine stack and the five most used locals of a function in callee-saved registers.
 
-## The IR (`compiler/ir.lych`)
+## The IR (`compiler/ir/ir.lych`)
 
 A function is a list of basic blocks in layout order. Block 0 is the entry. The last instruction of a block is its terminator: `Jmp`, `Br` or `Ret`.
 
 Values live in virtual registers, written `v0`, `v1` and so on. Every value is one 64-bit word; floats travel as bit patterns. The form is not SSA: a register may be written more than once. Slot `n` of the checked tree is register `n`, so a local variable is one register for its whole life, and temporaries are numbered after the slots. An operand is a register or a constant word.
 
-The names in the table are those of the constants in `ir.lych`: `Mov` is `IR_MOV`, `Add` is `IB_ADD`, `Neg` is `IU_NEG`.
+The names in the table are those of the constants in `ir/ir.lych`: `Mov` is `ir.IR_MOV`, `Add` is `ir.IB_ADD`, `Neg` is `ir.IU_NEG`.
 
 | Instruction | Meaning |
 |---|---|
@@ -47,7 +47,7 @@ Bounds checks and division checks are not special instructions. An indexed read 
 
 Each block carries its loop depth, used to weigh spill decisions, and a `cold` mark that sends it to the end of the function. The error path of `?` and the -1 path of a division are cold.
 
-## Lowering (`compiler/lower.lych`)
+## Lowering (`compiler/lower/lower.lych`)
 
 Lowering walks the checked tree once per function and reproduces the reference counting rules of the old generator one for one:
 
@@ -64,7 +64,7 @@ Loops are laid out with the test at the bottom, so one iteration takes one taken
 
 ### References that need no count
 
-`compiler/borrow.lych` decides, before a function is lowered, which locals never hold a reference and which uses move one. `LYCHEE_OPT=borrow` turns all of it off.
+`compiler/lower/borrow.lych` decides, before a function is lowered, which locals never hold a reference and which uses move one. `LYCHEE_OPT=borrow` turns all of it off.
 
 **What a call can do** (`summarize` in `lower.rs`). For every function, through everything it calls: whether it may make a list give up an element (`ys[i] = v` of a counted type, `remove`), and which fields of which structs it may assign to. A call through a function value may do all of it. Fields that no assignment in the program writes only ever have the value of the literal that made the struct, and the values in an enum never change, so those need no such question.
 
@@ -92,7 +92,7 @@ p + 24   the elements, as long as they fit in the block the object was created i
 
 `make`, a list literal, a slice and every string create the object with its elements inside, in one allocation, and set the capacity to whatever the block has room for (`make([]int, 0)` holds three elements before it needs anything else). When a list outgrows that room, `__grow` of the prelude moves the elements to a raw block (`__raw`, no count, not seen by `live_objects()`), stores its address at `p + 16` and frees the previous raw block. `__free` releases the elements of a list of references and then the raw block, which it recognizes by an address other than `p + 24`.
 
-Elements take 8 bytes, and one byte in a `[]byte` and a `[]bool` (`tt_is_small`). Everything that depends on the size goes through one of five places: the ending of the list functions (`__put1`, `ck_list_fn`), the size given to `__mk`, `__substr` for slices, `LwCx.bytes` for loads, stores and literals, and the library where it walks lists by a type descriptor (`y` and `b` in `__show`, `__eq`, `__list_has`, `__pack` and `__unpack`). A `bool` is stored as 0 or 1 and loaded with zeros above. Fields, map values and parts of an enum keep words of 8 bytes. A `[]bool` is no text: the conversions ask for `TY_BYTE`.
+Elements take 8 bytes, and one byte in a `[]byte` and a `[]bool` (`tree.tt_is_small`). Everything that depends on the size goes through one of five places: the ending of the list functions (`__put1`, `check.list_fn`), the size given to `__mk`, `__substr` for slices, `lower.Cx.bytes` for loads, stores and literals, and the library where it walks lists by a type descriptor (`y` and `b` in `__show`, `__eq`, `__list_has`, `__pack` and `__unpack`). A `bool` is stored as 0 or 1 and loaded with zeros above. Fields, map values and parts of an enum keep words of 8 bytes. A `[]bool` is no text: the conversions ask for `tree.TY_BYTE`.
 
 A `str` and a `[]byte` have the same layout, so `__as_str` and `__as_bytes` stay casts without a copy. A byte buffer has one byte more than its capacity and the bytes from the length on are zero: the address of the elements is a zero-terminated string for a system call or a DLL (`DataPtr` loads `[p + 16]`). A string literal is a static object of the same shape whose third word holds the address of its own bytes; the file writers fill that word in (`Output::data_ptrs`), which is possible because both executables are loaded at a fixed address.
 
@@ -147,12 +147,12 @@ An instance is also specialized on the function arguments that are known where i
 
 The static objects a function mentions are entered in a table. They get a place in the data section only when the emitter meets an instruction that uses them, so literals of functions that were inlined everywhere and dropped cost nothing.
 
-## Passes (`compiler/opt.lych`)
+## Passes (`compiler/opt/opt.lych`)
 
 Functions are optimized callees first. Each pass is a function over one `Func`, has unit tests at the end of the file, and can be turned off by name (see Debugging).
 
 1. **Control flow cleanup** (`cleanup`). Jumps to empty blocks are redirected, unreachable blocks are dropped, a block is joined to its only predecessor, and cold blocks move to the end. It runs between the other passes.
-2. **Inlining** (`inline`). A call to a small function that is already finished is replaced by a copy of its body: registers are renumbered above the caller's, parameters become copies of the arguments, each return becomes a copy into the call's results and a jump to the code after the call. Size is counted in instructions, where a call counts 5, a release 4 and a trap 3; the limit is 16. `min`, `max`, `abs`, `__is_space`, `__buf` and the fast paths of `append` are below it. For that purpose each `__put` function of the prelude is split in two: the case with room, and a `__grow` function that stays a call. A small function that calls itself (limit 24) receives a copy of its own body at each of those calls, and again at the calls in the copies, up to three deep and up to a size of 180: `fib` becomes 15 copies with 16 calls. Raising the limit of 16 to 24 or 32 was measured on the compiler: no faster, and 4% and 12% larger. Which copy an instruction belongs to is kept above its place (`ir_copy`, `OpCopies`), for stack traces.
+2. **Inlining** (`inline`). A call to a small function that is already finished is replaced by a copy of its body: registers are renumbered above the caller's, parameters become copies of the arguments, each return becomes a copy into the call's results and a jump to the code after the call. Size is counted in instructions, where a call counts 5, a release 4 and a trap 3; the limit is 16. `min`, `max`, `abs`, `__is_space`, `__buf` and the fast paths of `append` are below it. For that purpose each `__put` function of the prelude is split in two: the case with room, and a `__grow` function that stays a call. A small function that calls itself (limit 24) receives a copy of its own body at each of those calls, and again at the calls in the copies, up to three deep and up to a size of 180: `fib` becomes 15 copies with 16 calls. Raising the limit of 16 to 24 or 32 was measured on the compiler: no faster, and 4% and 12% larger. Which copy an instruction belongs to is kept above its place (`ir.ir_copy`, `opt.Copies`), for stack traces.
 3. **Constant and copy propagation with folding** (`propagate`). A register written exactly once is known everywhere it is read, because lowering never reads a register before the write that defines it. A register written several times is followed only inside one block, until it or its source is written again. Operations on constants are computed with the wrapping behavior of the machine, constants move to the right operand, identities such as `x + 0` and `x * 1` disappear, and a branch on constants becomes a jump. `(x + 1) + 2` becomes `x + 3` when both registers are written once, so that the arguments of an expanded recursion all come from one register. Floats are not folded.
 4. **Dead code elimination** (`dce`). Instructions without effects whose result is never read are removed.
 5. **Strength reduction** (`strength`). Multiplication by a power of two becomes a shift. Division and remainder by a constant of 2 or more become shifts, or a multiplication by a precomputed reciprocal (`MulH`) with the correction steps from Hacker's Delight, chapter 10.
@@ -160,7 +160,7 @@ Functions are optimized callees first. Each pass is a function over one `Func`, 
 7. **Reference counts** (`rc`). A retain and a later release of the same register in the same block are both removed when nothing in between can run other code, write memory or release anything: no call, no store, no other release, no copy, fill or system call. Loads, arithmetic, other retains and traps may sit in between. This removes the counting around `a.b.c`, `len(a.b)` and `a.b[i]`. Counts on a register that is known to hold a static object are removed too.
 8. **Overflow checks** (`ranges`), right after constant propagation. For each `AddO SubO MulO` it computes the range of both operands where they are read, and turns the instruction into the plain one when the exact result fits in 64 bits. The range of a register comes from all its writes: constants, byte and 4-byte loads, `Len` loads, `&` with a value that is not negative, shifts by constants, `%` and `/` by constants, comparisons, and the arithmetic of operands with known ranges (a checked result cannot leave the 64-bit range, since it would have stopped the program). A register whose only other write is `x = x + c` (checked, `c` constant) keeps the lowest of its other writes as lower bound: a loop counter. The copy `t = x + c; x = t`, as lowering writes it, counts as one. That is what removes the tests for 0 and -1 from `n % d` under `d = 3; while d * d <= n { ...; d += 2 }`: the primes of `docs/bench/parallel.lych` take what they take in Rust with one thread (1,550 ms and 1,557, before 1,684). Then the tests on the way narrow it: walking up the dominator tree from the use, every block entered from a single branch on `x < y`, `x <= c`, `x > y`, `x >= c`, `x == c` or `x < len` unsigned adds that bound, as long as no write of `x` can reach the use from the start of that block without passing it again (a backward search that stops at the block). `i + 1` under `while i < n`, `n - 1` under `if n > 0`, `i * 8` with `i` below a length, `c - 48` of a byte and `seed * 1103515245` with `seed` a remainder by 2^31 all lose their check. A budget on the searches keeps huge functions fast to compile. The same ranges turn `x / 2^k` and `x % 2^k` into one shift and one mask when `x` is never negative, where the general form needs five instructions to round a negative value toward zero.
 9. **Local rewrites** (`forward`, `fuse`). `t = a + b; x = t` becomes `x = a + b`, which turns `total = total + x` into one instruction on `total`. A comparison whose only use is the branch after it becomes a compare-and-branch.
-10. **Values at hand** (`reuse`), before the overflow checks. In a block, and in the blocks only it leads to, a computed or loaded value is taken from the register that has it, and a bounds check that already passed is dropped. What a store may change depends on the kinds of the two (`changes`): writing an element changes no length, no element address, no field and no reference; writing a reference changes only references; writing a plain field changes that field, by its offset, of any struct, and leaves the value stored at hand; writing raw memory may change all. A global that was read stays at hand until it is written or something is released. A call forgets everything, unless the function is known to write no element, field, length or global (`IR_QUIET`): callees are finished first, so `op_is_quiet` can tell. Over such a call the tests of an index that passed stay, with the length and the element address they are about, and hoisting treats it like a change of a count. So `t += m[xs[i]] + xs[i]` reads the length of `xs` once. The gain is small: 15% in a loop over a grid with a map, nothing in `words`, `pipeline` or the compiler.
+10. **Values at hand** (`reuse`), before the overflow checks. In a block, and in the blocks only it leads to, a computed or loaded value is taken from the register that has it, and a bounds check that already passed is dropped. What a store may change depends on the kinds of the two (`changes`): writing an element changes no length, no element address, no field and no reference; writing a reference changes only references; writing a plain field changes that field, by its offset, of any struct, and leaves the value stored at hand; writing raw memory may change all. A global that was read stays at hand until it is written or something is released. A call forgets everything, unless the function is known to write no element, field, length or global (`ir.IR_QUIET`): callees are finished first, so `opt.is_quiet` can tell. Over such a call the tests of an index that passed stay, with the length and the element address they are about, and hoisting treats it like a change of a count. So `t += m[xs[i]] + xs[i]` reads the length of `xs` once. The gain is small: 15% in a loop over a grid with a map, nothing in `words`, `pipeline` or the compiler.
 11. **Hoisting** (`hoist`), right after `reuse`. Lengths, element addresses and fields leave a loop that changes none of their kind, when every turn reads them before the loop can end elsewhere; multiplications and float operations leave it when their operands come from outside. Checked operations stay, since a loop that makes no turn must not stop the program.
 12. **Bounds checks** (`Ranges::below`, in `ranges`). The check of `xs[i]` goes away when `i` is never negative and `i < len` follows from the tests on the way there, through additions and subtractions that cannot wrap. `tests/tools/fuzz_loops.py` compares random programs with and without passes 8 and 10 to 14.
 13. **One look before a loop** (`guards`), after the bounds checks. See [below](#one-look-before-a-loop).
@@ -196,9 +196,9 @@ What is not done: no unrolling, no removal of count operations across calls, and
 
 **What it costs.** The code of such loops twice, at most 96 instructions each. The look takes as long as two or three turns, so a loop of fewer than 8 constant turns is left alone. Building the compiler takes 1.9% longer; its file has the same size, and `docs/bench/loops.lych` grew from 52,736 to 53,760 bytes. It is off for chips, where memory for code is small and a comparison of 64 bits is long.
 
-## Register allocation (`compiler/regalloc.lych`)
+## Register allocation (`compiler/back/regalloc.lych`)
 
-Liveness is computed per block with bit sets and iterated to a fixed point. Each register then gets its ranges (`regalloc_live.lych`): the stretches of code between a write and the reads that need it. It has one home for its whole life, a machine register or an 8-byte stack slot, and two registers may share a home when their ranges do not meet, so one can live in the gaps of another.
+Liveness is computed per block with bit sets and iterated to a fixed point. Each register then gets its ranges (`back/regalloc_live.lych`): the stretches of code between a write and the reads that need it. It has one home for its whole life, a machine register or an 8-byte stack slot, and two registers may share a home when their ranges do not meet, so one can live in the gaps of another.
 
 Registers are visited in order of their first range (linear scan, after Poletto and Sarkar):
 
@@ -215,7 +215,7 @@ A `Release` is not a call for the allocator. Its common path is a decrement and 
 
 **Float registers.** Results and operands of float operations, and their copies, get a home among xmm2 to xmm15 when they are not live across a call or a system call; xmm0 and xmm1 are scratch registers. Lychee code keeps no xmm register across a call, so there is nothing to save. A release does not count as a call: its slow path runs `__free`, which has no float code and must stay that way. Any instruction may read or write such a value, through a scratch register as for one on the stack, so floats still travel to calls and into objects as bit patterns.
 
-## The emitter (`compiler/x64.lych`)
+## The emitter (`compiler/x64/x64.lych`)
 
 One emitter serves both systems. Only the file writers and the system layer of the standard library differ.
 
@@ -231,7 +231,7 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Traps.** `TrapIf` is a compare and a jump to a stub at the end of the function that loads the message and the place and calls `__trap`. Stubs with the same message and place are shared inside a function; those of several copies of one check call a common piece of code that loads both and jumps to `__trap`, so each copy has a return address of its own. A checked operation is computed with instructions that set the overflow flag (`add`, `sub`, `imul`, never `lea` or `neg`), followed by `jo` to the stub of "integer overflow" and its place; `d = a - d` goes through the scratch register.
 
-**Stack trace table.** While a function is emitted, the emitter records the return address of each call with its `at` (a trap stub's call takes the place of the trap; a release stub's call records the registers it pushed), and the offset after each instruction of the prologue that moves `rsp`. `xm_trace_table` (`compiler/x64_trace.lych`) writes them all once the code is complete: per function, sorted by address, where its code starts and where its record is. A record has the size of the code, the frame, the name, the prologue and the calls, each as the distance from the one before, in numbers of 7 bits per byte: 3 bytes for most calls. Of a function of the runtime, which no trace shows, only the calls are there that a walk up the stack needs. A copy of another function says its name, the line of the call it replaced and the copy around it, so the trace shows every call as if nothing had been copied. A walk reads a record from its start; what it finds is kept for the next frame at the same place, so four million frames of a recursion take a quarter of a second. The table of a chip has no such list: there a trace leaves copied functions out, to save flash. Copies of runtime functions inside runtime functions are left out. The stubs `__code_start` and `__trace_table` give their addresses. `__trace` in the prelude walks the stack with it: from a return address it finds the function by binary search and the call site, which gives the frame size and the line; the return address of the caller is at `rsp + frame size`. For a fault (a stack overflow) it starts at the faulting instruction and takes the frame size from the prologue entries. Functions that call nothing and have no frame are left out. The table is about 4 KB for a hello world and 10 KB for `examples/site.lych`; running code never reads it.
+**Stack trace table.** While a function is emitted, the emitter records the return address of each call with its `at` (a trap stub's call takes the place of the trap; a release stub's call records the registers it pushed), and the offset after each instruction of the prologue that moves `rsp`. `native.trace_table` (`compiler/native/trace.lych`) writes them all once the code is complete: per function, sorted by address, where its code starts and where its record is. A record has the size of the code, the frame, the name, the prologue and the calls, each as the distance from the one before, in numbers of 7 bits per byte: 3 bytes for most calls. Of a function of the runtime, which no trace shows, only the calls are there that a walk up the stack needs. A copy of another function says its name, the line of the call it replaced and the copy around it, so the trace shows every call as if nothing had been copied. A walk reads a record from its start; what it finds is kept for the next frame at the same place, so four million frames of a recursion take a quarter of a second. The table of a chip has no such list: there a trace leaves copied functions out, to save flash. Copies of runtime functions inside runtime functions are left out. The stubs `__code_start` and `__trace_table` give their addresses. `__trace` in the prelude walks the stack with it: from a return address it finds the function by binary search and the call site, which gives the frame size and the line; the return address of the caller is at `rsp + frame size`. For a fault (a stack overflow) it starts at the faulting instruction and takes the frame size from the prologue entries. Functions that call nothing and have no frame are left out. The table is about 4 KB for a hello world and 10 KB for `examples/site.lych`; running code never reads it.
 
 **Recover points.** `__guard(rec, f, a)` pushes the callee-saved registers and `rec`, stores `rsp` in `rec`, and calls `f(a)`; `__unwind(rec)` restores `rsp` from `rec`, pops the registers and returns 0 from `__guard` with `rec[8] = 1`. `__try` of the prelude wraps them; `http_serve` runs each request through it.
 
@@ -291,18 +291,18 @@ Reserving a register cost one of the eight callee-saved registers: the hot map l
 
 **Division.** A division or remainder by a variable now tests whether both operands fit in 32 bits without sign (`(a | b) >> 32 == 0`) and then uses the 32-bit unsigned divide, as LLVM does on x86-64. On the trial division benchmark this made Lychee as fast as Rust (1.28 s against 1.29 s on one thread, before 2.13 s).
 
-## Parts of the runtime (`compiler/back_parts.lych`)
+## Parts of the runtime (`compiler/back/parts.lych`)
 
-Every program starts with the whole runtime in reach: a handler for faults that prints a trace needs texts, texts need the heap, the heap needs locks. What nothing reaches is left out (`bk_reached`), so a part goes when the last reference to it goes. There is no option for it: the passes run for every program, and `LYCHEE_OPT=parts` turns them off to compare. `lychee map FILE` prints what is left, with its size and the calls that first lead there.
+Every program starts with the whole runtime in reach: a handler for faults that prints a trace needs texts, texts need the heap, the heap needs locks. What nothing reaches is left out (`back.reached`), so a part goes when the last reference to it goes. There is no option for it: the passes run for every program, and `LYCHEE_OPT=parts` turns them off to compare. `lychee map FILE` prints what is left, with its size and the calls that first lead there.
 
-- **Texts at the end** (`bp_texts`). When every call that prints is one of a chain of constants after which the program ends, the texts of a chain are joined and written by one call of `__os_say`: the same single write that the buffer would have made at the end, through the same loop for interrupted and partial writes. Nothing but releases may stand between the chain and the end. A program that prints anywhere else keeps the buffer. The bytes are a static of the kind `LS_BYTES`, without the header of an object; for a console of Windows there is the same text in UTF-16.
-- **Globals** (`bp_globals`). A global that no kept function sets to anything but 0 is read as 0, and one that nobody reads is not written. So `flush` disappears where nothing prints into the buffer, the end of process groups where nothing starts a program, and the way back to a recover point where there is none.
-- **Channels and counts** (`bp_unmade`). `__free` lets go of a channel only where something makes one, and the count of live objects is kept only where something asks for it.
-- **Fields** (`compiler/lower_fields.lych`). A field that no struct literal and no assignment in the functions the program can reach gives another value than `""`, 0, false or none is read as that value. Copying the same field from another object does not count. So a server that never names `Response.file` has no code for sending files, and a query without `join` none for joins. A struct is left alone when the library takes its address, when it is cast, given to a function of the system, or the environment of a function literal. The compiler that this builds has to build itself again byte for byte, which is the first test of it; `tests/unset_fields.lych` is the second. `LYCHEE_OPT=fields` leaves the reads in and stops the program when such a field has a value; `tests/tools/unset_fields.py` runs the suites, their single tests and the examples that way.
-- **Layouts** (`bp_layouts`). The text that describes types for `__show`, `__eq` and `__list_has` keeps the types that a descriptor in the program names, directly or through a field.
+- **Texts at the end** (`back.texts`). When every call that prints is one of a chain of constants after which the program ends, the texts of a chain are joined and written by one call of `__os_say`: the same single write that the buffer would have made at the end, through the same loop for interrupted and partial writes. Nothing but releases may stand between the chain and the end. A program that prints anywhere else keeps the buffer. The bytes are a static of the kind `lower.LS_BYTES`, without the header of an object; for a console of Windows there is the same text in UTF-16.
+- **Globals** (`back.globals`). A global that no kept function sets to anything but 0 is read as 0, and one that nobody reads is not written. So `flush` disappears where nothing prints into the buffer, the end of process groups where nothing starts a program, and the way back to a recover point where there is none.
+- **Channels and counts** (`back.unmade`). `__free` lets go of a channel only where something makes one, and the count of live objects is kept only where something asks for it.
+- **Fields** (`compiler/lower/fields.lych`). A field that no struct literal and no assignment in the functions the program can reach gives another value than `""`, 0, false or none is read as that value. Copying the same field from another object does not count. So a server that never names `Response.file` has no code for sending files, and a query without `join` none for joins. A struct is left alone when the library takes its address, when it is cast, given to a function of the system, or the environment of a function literal. The compiler that this builds has to build itself again byte for byte, which is the first test of it; `tests/unset_fields.lych` is the second. `LYCHEE_OPT=fields` leaves the reads in and stops the program when such a field has a value; `tests/tools/unset_fields.py` runs the suites, their single tests and the examples that way.
+- **Layouts** (`back.bp_layouts`). The text that describes types for `__show`, `__eq` and `__list_has` keeps the types that a descriptor in the program names, directly or through a field.
 - **Places of checks.** On Windows and Linux a check passes no text `file:line` to `__trap`, which finds the place in the table for stack traces by the address it was called from (`__trap_place`). All checks of a function with one message share the code that loads it, so one more check costs a call of 5 bytes out of line and 3 or 4 bytes of table.
-- **The end** (`bp_ends`, `bp_entry`). Nothing follows a call that ends the program, and what only the entry calls stands in the entry.
-- **The handler for faults** (`bp_guard`). It is left out only when nothing in the program can fault. The proof looks at the finished form of every function that the entry can reach, and all of this must hold:
+- **The end** (`back.bp_ends`, `back.bp_entry`). Nothing follows a call that ends the program, and what only the entry calls stands in the entry.
+- **The handler for faults** (`back.bp_guard`). It is left out only when nothing in the program can fault. The proof looks at the finished form of every function that the entry can reach, and all of this must hold:
   - only these instructions occur: copies, arithmetic without checks and without division, globals, jumps, returns, calls by name, the address of bytes that only the system reads, and accesses to such bytes at a constant place inside them;
   - no function calls itself, directly or in a circle, and no function is called through a value;
   - the functions of the system it calls are the few of `_faults`, on Linux the calls `write` and `exit_group`; no function of a DLL that the program declares;
@@ -320,12 +320,12 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 | File | Contents |
 |---|---|
-| `compiler/wasm.lych` | which functions are kept, the type of each register and function, the sections of the module |
-| `compiler/wasm_cfg.lych` | jumps to blocks and loops |
-| `compiler/wasm_loops.lych` | long loops as functions |
-| `compiler/wasm_waits.lych` | functions that may wait save themselves and return to JavaScript |
-| `compiler/wasm_func.lych`, `wasm_inst.lych`, `wasm_emit.lych` | the code of one function: its blocks, instructions with effects, values |
-| `compiler/wasm_code.lych` | what they share: shapes of functions, encoding of numbers, static data |
+| `compiler/wasm/wasm.lych` | which functions are kept, the type of each register and function, the sections of the module |
+| `compiler/wasm/cfg.lych` | jumps to blocks and loops |
+| `compiler/wasm/loops.lych` | long loops as functions |
+| `compiler/wasm/waits.lych` | functions that may wait save themselves and return to JavaScript |
+| `compiler/wasm/func.lych`, `wasm/inst.lych`, `wasm/emit.lych` | the code of one function: its blocks, instructions with effects, values |
+| `compiler/wasm/code.lych` | what they share: shapes of functions, encoding of numbers, static data |
 | `std/os_wasm.lych`, `std/os_wasm_files.lych`, `std/os_wasm_threads.lych`, `std/os_wasm.js`, `std/os_wasm_threads.js` | the system layer over WASI, and the loader |
 
 **Jumps.** WebAssembly has no jump, only branches out of a `block` or to the start of a `loop`. The method is Ramsey's ("Beyond Relooper", ICFP 2022): walk the dominator tree; a block with one way in stands where the jump to it is, one with several ways in comes after a `block` that the jumps leave, and the target of a backward jump starts a `loop`. It was chosen over the older Relooper because it needs one pass, copies nothing and gives every reducible graph back without a variable that says where to go; Lychee source only makes reducible graphs. A block that leaves a loop is placed after the loop instead of inside, so that loops in a row do not nest. In a graph from elsewhere, each loop with several entries gets one block in front that tests a new register, and only the jumps into that loop go through it.
@@ -334,7 +334,7 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 **Calls.** A fallible function returns two results. The type of a call through a value must match exactly, so every function that is used as a value takes only `i64`, takes the function value as a last parameter even if it ignores it, and returns value and error. There are no tail calls: the IR has none, and a trace shows every frame. `__guard` and `__unwind` are `try` and `throw`.
 
-**Checks.** There is no overflow flag. With a constant, or a second operand known not to be negative (`wm_signs`, from the ranges of `opt.lych`), a sum needs one comparison; else the signs of operands and result are combined. A product is safe when both factors are from 0 to 2^31 - 1, or lies between two constants; else `__wasm_mulo` looks at the high half. The code of each trap stands once at the end of the function and checks branch to it. Division by a constant stays a division, which engines turn into a multiplication themselves.
+**Checks.** There is no overflow flag. With a constant, or a second operand known not to be negative (`wasm.signs`, from the ranges of `opt/opt.lych`), a sum needs one comparison; else the signs of operands and result are combined. A product is safe when both factors are from 0 to 2^31 - 1, or lies between two constants; else `__wasm_mulo` looks at the high half. The code of each trap stands once at the end of the function and checks branch to it. Division by a constant stays a division, which engines turn into a multiplication themselves.
 
 **Loops of `main`.** V8 replaces the quick code of a function by the optimized one only at the next call, so a program that spends its life in one loop of `main` would stay with the quick code. The outermost loops of functions that run once become functions that return after 1, 2, 4... turns and are called again, and so do loops with a loop inside in other functions, from 8 turns. `LYCHEE_OPT=outline` turns it off; `numbers.lych` then takes 395 ms instead of 271.
 
@@ -346,14 +346,14 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 | File | Contents |
 |---|---|
-| `compiler/rv.lych` | which functions are kept, constants and globals, the image |
-| `compiler/rv_range.lych` | the range of every register, parameter, result and global, through the whole program |
-| `compiler/rv_lir.lych` | the second form: a flat list of RISC-V instructions on values of 32 bits |
-| `compiler/rv_select.lych`, `rv_arith.lych` | from the first form to the second |
-| `compiler/rv_flow.lych`, `rv_alloc.lych` | what is needed later, copies and unused instructions, linear scan |
-| `compiler/rv_emit.lych`, `rv_enc.lych`, `rv_stubs.lych` | frames, moves around calls, the size of jumps; encoding, 2 bytes where possible; the start, exceptions and short helpers |
-| `compiler/rv_trace.lych`, `rv_elf.lych` | the table for traces, the ELF file |
-| `compiler/rv_decode.lych`, `rv_sim.lych` | the simulator, which shares nothing with the encoder |
+| `compiler/riscv/riscv.lych` | which functions are kept, constants and globals, the image |
+| `compiler/riscv/range.lych` | the range of every register, parameter, result and global, through the whole program |
+| `compiler/riscv/lir.lych` | the second form: a flat list of RISC-V instructions on values of 32 bits |
+| `compiler/riscv/select.lych`, `riscv/arith.lych` | from the first form to the second |
+| `compiler/riscv/flow.lych`, `riscv/alloc.lych` | what is needed later, copies and unused instructions, linear scan |
+| `compiler/riscv/emit.lych`, `riscv/enc.lych`, `riscv/stubs.lych` | frames, moves around calls, the size of jumps; encoding, 2 bytes where possible; the start, exceptions and short helpers |
+| `compiler/riscv/trace.lych`, `riscv/elf.lych` | the table for traces, the ELF file |
+| `compiler/chip_sim/riscv_decode.lych`, `chip_sim/riscv.lych` | the simulator, which shares nothing with the encoder |
 | `std/os_chip*.lych` | the system layer: serial port and time, heap, traps, division, floats |
 
 **Halves.** Register `v` becomes the values `32 + 2v` and `33 + 2v`. When its range is from 0 to 2^32 - 1 the upper half is `x0`, and when it is from -2^31 to 2^31 - 1 it is the sign of the lower one, made where somebody asks for it. Parameters and results that always fit travel in one register. The ranges must hold whatever the order of the calls, so the analysis starts from no value at all and only grows; a range that keeps growing goes to the next of a few sizes. Functions that are values, or that machine code calls, take any 64-bit numbers.
@@ -368,18 +368,18 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 ## Xtensa for the ESP32-S3
 
-`--target esp32s3` shares everything with RISC-V up to the second form: the ranges, the choice of instructions, the passes on them, the allocator (with other registers, `RvBank`), the table for traces and the system layer. What differs:
+`--target esp32s3` shares everything with RISC-V up to the second form: the ranges, the choice of instructions, the passes on them, the allocator (with other registers, `riscv.Bank`), the table for traces and the system layer. What differs:
 
 | File | Contents |
 |---|---|
-| `compiler/xt.lych` | the layout of code and constants, the image for flash or RAM, what the board needs at the start |
-| `compiler/xt_legal.lych` | rewrites the second form for Xtensa |
-| `compiler/xt_emit.lych`, `xt_enc.lych`, `xt_stubs.lych` | frames, moves, jumps; encoding in 3 or 2 bytes; the start, exceptions and short helpers |
-| `compiler/xt_image.lych` | the file format of the boot code |
-| `compiler/xt_decode.lych`, `xt_sim.lych` | the simulator |
+| `compiler/xtensa/xtensa.lych` | the layout of code and constants, the image for flash or RAM, what the board needs at the start |
+| `compiler/xtensa/legal.lych` | rewrites the second form for Xtensa |
+| `compiler/xtensa/emit.lych`, `xtensa/enc.lych`, `xtensa/stubs.lych` | frames, moves, jumps; encoding in 3 or 2 bytes; the start, exceptions and short helpers |
+| `compiler/xtensa/image.lych` | the file format of the boot code |
+| `compiler/chip_sim/xtensa_decode.lych`, `chip_sim/xtensa.lych` | the simulator |
 | `std/os_chip_s3.lych` | the serial ports, pins and exceptions; `os_chip_c3.lych` has those of the other chip |
 
-**The second form for Xtensa.** There is no register that is always 0, no comparison that gives 0 or 1, and few instructions take a constant. So a carry becomes a branch over an addition (`XT_CARRY`), comparisons with one of sixteen constants become branches of their own, masks of low bits become `extui`, a shift by 1 to 3 before a sum becomes `addx`, and shifts of a pair use `src`, which takes 32 bits out of 64.
+**The second form for Xtensa.** There is no register that is always 0, no comparison that gives 0 or 1, and few instructions take a constant. So a carry becomes a branch over an addition (`riscv.XT_CARRY`), comparisons with one of sixteen constants become branches of their own, masks of low bits become `extui`, a shift by 1 to 3 before a sum becomes `addx`, and shifts of a pair use `src`, which takes 32 bits out of 64.
 
 **Calls** are the plain ones (`call0`) and not the windowed ones, which slide over 64 registers. The windowed kind saves stores in shallow calls, but it needs handlers that spill the window, the walk for a trace has to flush it, and leaving through several calls at once (`__unwind`) has to repair it. The plain kind keeps the walk and the allocator of RISC-V. What it costs shows in few registers: 2 to 7 for arguments and results, 10 and 11 between calls, 12 to 15 across them, 8 and 9 as scratch, and a0 as one more between calls in functions that save it anyway. The windowed kind comes back when the libraries for the radio are to be linked.
 
@@ -389,19 +389,19 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 ## ARM64
 
-`--target linux-arm64`: [docs/ARM64.md](ARM64.md) has the registers, the frames, the system calls and the order of memory. `regalloc.lych` takes a description of the processor (`RaMachine`), and `arm.lych` fills the same structures as `x64.lych` (`XmGen`, `XmAsm`), so static data, type table and trace table are the same code.
+`--target linux-arm64`: [docs/ARM64.md](ARM64.md) has the registers, the frames, the system calls and the order of memory. `back/regalloc.lych` takes a description of the processor (`back.Machine`), and `arm64/arm64.lych` fills the same structures as `x64/x64.lych` (`native.Gen`, `native.Asm`), so static data, type table and trace table are the same code.
 
 ## Adding a target
 
-What the compiler knows about a system, apart from its code generator, is one entry of `tg_of` in [compiler/target.lych](../compiler/target.lych): its name for `--target`, the files of its system layer, the file that `std/tls` stands for, and what it lacks. A new target supplies:
+What the compiler knows about a system, apart from its code generator, is one entry of `load.of` in [compiler/load/target.lych](../compiler/load/target.lych): its name for `--target`, the files of its system layer, the file that `std/tls` stands for, and what it lacks. A new target supplies:
 
-1. **An entry in `tg_of`** and a bit for it in the modes of `load.lych` (`LD_WASM`).
-2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these. `__os_reserve` may give 0: then large lists grow by moving, and nobody calls `__os_commit`, `__os_drop` and `__os_huge`. Where it does not, the sizes it gets are multiples of 64 KB, which is right for pages of 4, 16 and 64 KB.
-3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` or `am_generate` with `ra_allocate_for` for a machine with registers, or `wm_generate`. `compiler/interp.lych` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
-4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function of the layer with the prefix of the target (`__wasm_NAME`, `__chip_NAME`) takes the place of `__NAME` or `NAME` of the prelude. What the generator calls by itself goes into `lw_roots`, else its body is never read.
-5. **Instructions the machine lacks** as functions of the layer (`BkProg.helpers`), and passes it is better off without (`OpOpts`).
-6. **A file format**, like `pe.lych`, `elf.lych` and the end of `wasm.lych`.
-7. **A line in `lyc_compile`**, and tests: `tests/tools/wasm.py` compares any program with the native one, and the random programs of `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` found most of the errors planted in the two generators that exist besides x86-64.
+1. **An entry in `load.of`** and a bit for it in the modes of `load/load.lych` (`load.WASM`).
+2. **A system layer** `std/os_<name>.lych`, also in `compiler/load/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `lower.missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these. `__os_reserve` may give 0: then large lists grow by moving, and nobody calls `__os_commit`, `__os_drop` and `__os_huge`. Where it does not, the sizes it gets are multiples of 64 KB, which is right for pages of 4, 16 and 64 KB.
+3. **A code generator** from the optimized functions of a `back.Prog` to bytes: `x64.generate` or `arm64.generate` with `back.allocate_for` for a machine with registers, or `wasm.generate`. `compiler/interp/interp.lych` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`lower.type_table`), the static objects (`native.static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
+4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`back.is_stub`) or Lychee: a function of the layer with the prefix of the target (`__wasm_NAME`, `__chip_NAME`) takes the place of `__NAME` or `NAME` of the prelude. What the generator calls by itself goes into `tree.lw_roots`, else its body is never read.
+5. **Instructions the machine lacks** as functions of the layer (`back.Prog.helpers`), and passes it is better off without (`opt.Opts`).
+6. **A file format**, like `native/pe.lych`, `native/elf.lych` and the end of `wasm/wasm.lych`.
+7. **A line in `commands.compile`**, and tests: `tests/tools/wasm.py` compares any program with the native one, and the random programs of `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` found most of the errors planted in the two generators that exist besides x86-64.
 
 ## Debugging
 
@@ -555,7 +555,7 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 **After 0.17** the same program came level with the one of gcc. What was changed, each measured in processor cycles against the library before it:
 
 - **A text is not cleared before it is written** (`__text`): only the word with its end is. In the checking mode a new text holds 0xDD until it is written, so a byte that somebody forgets shows.
-- **`"${a} ${b} ${i}"` is one call**, `__cat3` or `__cat7` of the prelude, which gets the texts and the ints as they are (`te_concat` in `compiler/check_values.lych`). It adds up the lengths, makes the text once and stores the parts from the last to the first, a short one as the word that ends where the part does. There is no text for each int and none in between. A longer chain goes in steps of seven parts.
+- **`"${a} ${b} ${i}"` is one call**, `__cat3` or `__cat7` of the prelude, which gets the texts and the ints as they are (`check.te_concat` in `compiler/check/values.lych`). It adds up the lengths, makes the text once and stores the parts from the last to the first, a short one as the word that ends where the part does. There is no text for each int and none in between. A longer chain goes in steps of seven parts.
 - **A part of a text of up to 7 bytes** is one load, one shift and one store (`__part`), and `split` at one byte finds all the separators of a word at once.
 - **Maps.** A place of the table holds the number of the entry in its lower half and the upper half of the hash in its upper half. A key is looked at only when that half agrees, a table grows and closes gaps without the keys, and a key of up to 7 bytes is hashed and compared as one word. Int keys are multiplied by an odd number that differs from run to run, and the highest bits of the product give the place; the number is chosen so that keys that follow each other spread evenly, and a map that finds a key more than 200 places from its own takes another one.
 - **`__free`** gives a text in a block of 64 bytes back without a further call, and frees the parts of structs by turns of a loop instead of calls inside calls (`__free_parts`): dropping a chain of a million structs ended the program with a stack overflow. Links that are lists still recurse.
@@ -614,7 +614,7 @@ gcc also adds the results up in one register, which another order of the sums al
 
 ### Loops with vectors
 
-`compiler/opt_vec.lych` looks at the innermost loops that count one index up by 1 and have no jump inside. Each value of a turn is followed as a formula of the index, and the loop becomes a small program of vector operations (`compiler/opt_vec_ops.lych`) that `compiler/x64_vec.lych` writes out twice, for AVX2 (four elements) and for SSE2 (two). Before the loop come the questions, asked once: are at least 8 turns left, do the lists that are written overlap the others, which instructions does the processor have. The loop as it was written stays behind the vectors and does the turns that are left, so an error stops at the same turn as before.
+`compiler/opt/vec.lych` looks at the innermost loops that count one index up by 1 and have no jump inside. Each value of a turn is followed as a formula of the index, and the loop becomes a small program of vector operations (`compiler/ir/vectors.lych`) that `compiler/x64/vec.lych` writes out twice, for AVX2 (four elements) and for SSE2 (two). Before the loop come the questions, asked once: are at least 8 turns left, do the lists that are written overlap the others, which instructions does the processor have. The loop as it was written stays behind the vectors and does the turns that are left, so an error stops at the same turn as before.
 
 **The results are the same bits.** Every element gets the operations of its turn, in their order. So a sum or a product of floats over a list is *not* done with vectors: another order of the additions gives another result. `dot` of `std/linalg` has an order of its own, which its documentation gives.
 
@@ -635,9 +635,9 @@ Nanoseconds per step on Linux, lists of 4,000 numbers, the least of three rounds
 
 Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their numbers are fields of structs.
 
-**`fma(a, b, c)`** of `std/math` is a function in Lychee that computes the exact sum with ints. For x86-64, `op_fma` makes one operation (`IB_FMA`) of each call before the other passes run, so a loop with it can be hoisted from and get vectors, where it needs AVX2 with FMA. Outside vectors the instruction stands behind a test of a global, and a stub calls the function where the processor has none. In a list of 4,000 a step takes 0.20 ns in `y[i] = fma(a, x[i], y[i])` and 1.1 in a sum, against 32 and 30 for the function. `a * b + c` never becomes one, since the result is another. `tests/tools/fuzz_fma.py` compares both with each other and with exact fractions.
+**`fma(a, b, c)`** of `std/math` is a function in Lychee that computes the exact sum with ints. For x86-64, `opt.op_fma` makes one operation (`ir.IB_FMA`) of each call before the other passes run, so a loop with it can be hoisted from and get vectors, where it needs AVX2 with FMA. Outside vectors the instruction stands behind a test of a global, and a stub calls the function where the processor has none. In a list of 4,000 a step takes 0.20 ns in `y[i] = fma(a, x[i], y[i])` and 1.1 in a sum, against 32 and 30 for the function. `a * b + c` never becomes one, since the result is another. `tests/tools/fuzz_fma.py` compares both with each other and with exact fractions.
 
-**`floor`, `ceil` and `round`** are a conversion and a comparison. The comparison is now added instead of jumped over (`op_steps`): for a million numbers in no order, `floor` went from 6.3 to 1.3 ns and `round` from 7.3 to 2.2, with `int(x)` at 1.0. `roundsd` would need SSE4.1 and a test for it, for the 0.2 ns between `floor` and `int`.
+**`floor`, `ceil` and `round`** are a conversion and a comparison. The comparison is now added instead of jumped over (`opt.steps`): for a million numbers in no order, `floor` went from 6.3 to 1.3 ns and `round` from 7.3 to 2.2, with `int(x)` at 1.0. `roundsd` would need SSE4.1 and a test for it, for the 0.2 ns between `floor` and `int`.
 
 **What the processor has** is read from the word `__cpu_bits` of the main thread, by its place in the image, and not from the globals of the running thread: `std/linalg` starts threads that have none (`__os_share`), and it cannot know which of its loops became vectors.
 
@@ -645,7 +645,7 @@ Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their n
 
 `tests/tools/fuzz_vectors.py` writes random loops, with lists that overlap, numbers near the ends of the range, NaN and both zeros, and compares each with and without the pass, with SSE2 only, in the interpreter and as WebAssembly.
 
-**Other processors.** The program of an `OpVec` does not depend on x86. ARM64 needs its own `x64_vec.lych` with two lanes; `FMIN` and `FMAX` must be a comparison and a selection (`fcmgt`, `bsl`), since `fmin` treats NaN and zeros differently. The overflow test is made of `eor` and `and`, which it has.
+**Other processors.** The program of an `ir.Vec` does not depend on x86. ARM64 needs its own `x64/vec.lych` with two lanes; `FMIN` and `FMAX` must be a comparison and a selection (`fcmgt`, `bsl`), since `fmin` treats NaN and zeros differently. The overflow test is made of `eor` and `and`, which it has.
 
 ### Structs inside lists: a design that was not built
 

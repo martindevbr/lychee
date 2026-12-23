@@ -1,0 +1,357 @@
+// Facts about the program that the lowering needs: reachable functions, what each may change,
+// slots that own their value.
+
+import "../tree"
+
+struct LwReach {
+	index map[str]int
+	work []int
+}
+
+fn reach_expr(r LwReach, e tree.TE) {
+	name := tree.named(e)
+	i := r.index[name] or -1
+	if i >= 0 { append(r.work, i) }
+	// Lowering calls the second where the list takes the reference over.
+	if name == "__putr" { append(r.work, r.index["__putm"]) }
+}
+
+// Marks the functions the program can reach from its entry point.
+fn reachable(cx Cx) []bool {
+	live := make([]bool, len(cx.prog.funcs))
+	r := LwReach{index: cx.index, work: []}
+	for n in tree.lw_roots() {
+		if has(cx.index, n) { append(r.work, cx.index[n]) }
+	}
+	while len(r.work) > 0 {
+		i := r.work[len(r.work) - 1]
+		remove(r.work, len(r.work) - 1)
+		if live[i] { continue }
+		live[i] = true
+		tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
+	}
+	return live
+}
+
+// What a piece of code does that matters for the lists it did not create itself.
+struct Fx {
+	cx Cx
+	// locals that only ever hold lists that this activation of the function created: a
+	// mutator applied to one of them cannot touch a list that a loop of another function is
+	// walking. Empty for none; the local `walked` does not count as one.
+	own []bool
+	walked int
+	// calls a mutator on a list that may be known elsewhere
+	direct bool
+	// takes an element out of a list that may be known elsewhere, or puts another in its
+	// place: the list gives up its reference to the element
+	drops bool
+	// calls through a function value
+	unknown bool
+	// the numbered fields it writes
+	sets []int
+	// functions called by name
+	calls []int
+}
+
+fn fx_own(fx Fx, e tree.TE) bool {
+	s := tree.local(e)
+	return s >= 0 && s < len(fx.own) && s != fx.walked && fx.own[s]
+}
+
+fn fx_stmt(fx Fx, s tree.TS) {
+	match s.k {
+		TsAssign(target, _) {
+			match target.k {
+				TeIndex(list, _) {
+					if fx.cx.counts[target.ty] != PLAIN && !fx_own(fx, list) { fx.drops = true }
+				}
+				TeField(_, _, _) {
+					if fx.cx.counts[target.ty] != PLAIN {
+						key := field(fx.cx.prog.types, target)
+						if key != "" { append(fx.sets, fx.cx.fields[key]) }
+					}
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+fn fx_expr(fx Fx, e tree.TE) {
+	match e.k {
+		TeCall(name, args) {
+			i := fx.cx.index[name] or -1
+			if i < 0 {
+				if i == LI_CALL2 || i == LI_CALLF { fx.unknown = true }
+				return
+			}
+			flags := fx.cx.flags[i]
+			if flags & LF_MUTATOR != 0 {
+				if len(args) == 0 || !fx_own(fx, args[0]) {
+					fx.direct = true
+					if flags & LF_DROPS != 0 { fx.drops = true }
+				}
+			} else if flags & LF_UNKNOWN != 0 {
+				fx.unknown = true
+			} else {
+				append(fx.calls, i)
+			}
+		}
+		TeCallValue(_, _) { fx.unknown = true }
+		else { }
+	}
+}
+
+// Collects the effects of a body.
+fn effects(cx Cx, body []tree.TS, own []bool, walked int) Fx {
+	fx := Fx{cx: cx, own: own, walked: walked, sets: [], calls: []}
+	tree.walk(fx, body, fx_stmt, fx_expr)
+	return fx
+}
+
+fn lw_any(calls []int, marked []bool) bool {
+	for c in calls {
+		if marked[c] { return true }
+	}
+	return false
+}
+
+// The effects with those of the functions called.
+fn lw_reach(cx Cx, fx Fx) BwReach {
+	sets := make([]bool, len(cx.fields), fx.unknown)
+	if !fx.unknown {
+		for s in fx.sets { sets[s] = true }
+		for c in fx.calls {
+			for k, w in cx.sets[c] {
+				i := k * 62
+				while w != 0 {
+					if w & 1 != 0 { sets[i] = true }
+					w = w >> 1
+					i += 1
+				}
+			}
+		}
+	}
+	return BwReach{drops: fx.drops || fx.unknown || lw_any(fx.calls, cx.drops), sets: sets, ids: cx.fields}
+}
+
+fn field_stmt(cx Cx, s tree.TS) {
+	match s.k {
+		TsAssign(t, _) {
+			if cx.counts[t.ty] == PLAIN { return }
+			key := field(cx.prog.types, t)
+			if key != "" && !has(cx.fields, key) { cx.fields[key] = len(cx.fields) }
+		}
+		else { }
+	}
+}
+
+// Fills cx.resizes, cx.drops and cx.sets, what a call to each function may do to values that
+// existed before the call. A function that only appends to lists it created itself does not
+// change the length or the buffer of an existing one: `split`, `join` and most functions that
+// build a result are of that kind.
+fn summarize(cx Cx) {
+	n := len(cx.prog.funcs)
+	for f in cx.prog.funcs { tree.walk(cx, f.body, field_stmt, (c, e) => { }) }
+	words := (len(cx.fields) + 61) / 62
+	calls := make([][]int, 0)
+	for i, f in cx.prog.funcs {
+		flags := cx.flags[i]
+		sets := make([]int, words)
+		append(cx.sets, sets)
+		if flags & LF_MUTATOR != 0 {
+			append(cx.resizes, true)
+			append(cx.drops, flags & LF_DROPS != 0)
+			append(calls, [])
+			continue
+		}
+		fx := effects(cx, f.body, own_slots(cx, f), -1)
+		append(cx.resizes, fx.unknown || fx.direct)
+		append(cx.drops, fx.unknown || fx.drops)
+		append(calls, fx.calls)
+		if fx.unknown {
+			for k in 0..len(cx.fields) { sets[k / 62] = sets[k / 62] | (1 << (k % 62)) }
+		}
+		for k in fx.sets { sets[k / 62] = sets[k / 62] | (1 << (k % 62)) }
+	}
+	changed := true
+	while changed {
+		changed = false
+		for i in 0..n {
+			mine := cx.sets[i]
+			for c in calls[i] {
+				if cx.resizes[c] && !cx.resizes[i] {
+					cx.resizes[i] = true
+					changed = true
+				}
+				if cx.drops[c] && !cx.drops[i] {
+					cx.drops[i] = true
+					changed = true
+				}
+				for k, w in cx.sets[c] {
+					if w | mine[k] != mine[k] {
+						mine[k] = w | mine[k]
+						changed = true
+					}
+				}
+			}
+		}
+	}
+}
+
+struct Slots {
+	cx Cx
+	// 0 nothing seen, 1 owns so far, 2 does not
+	state []int
+	// uses that hand the list on, minus those that do not (see alone_slots)
+	shared []int
+	sign int
+}
+
+// True when the value given to a slot is a list that the slot then owns.
+fn lw_fresh(cx Cx, e tree.TE, slot int) bool {
+	match e.k {
+		TeList(_) { return true }
+		TeCall(name, args) {
+			i := cx.index[name] or -1
+			if i < 0 { return false }
+			if cx.flags[i] & LF_MAKES != 0 { return true }
+			return cx.flags[i] & LF_MUTATOR != 0 && len(args) > 0 && tree.local(args[0]) == slot
+		}
+		else { return false }
+	}
+}
+
+fn own_stmt(w Slots, s tree.TS) {
+	slot := -1
+	fresh := false
+	match s.k {
+		TsLet(_, e, n) {
+			slot = n
+			fresh = lw_fresh(w.cx, e, n)
+		}
+		TsAssign(t, e) {
+			slot = tree.local(t)
+			if slot >= 0 { fresh = lw_fresh(w.cx, e, slot) }
+		}
+		else { }
+	}
+	if slot < 0 { return }
+	if fresh && w.state[slot] != 2 {
+		w.state[slot] = 1
+	} else {
+		w.state[slot] = 2
+	}
+}
+
+// Per slot: true when the local owns its lists, that is, when every value it receives is a
+// new list, or the list it already holds coming back from a mutator. Parameters never do.
+fn own_slots(cx Cx, f tree.TFunc) []bool {
+	n := max(f.nslots, len(f.params))
+	w := Slots{cx: cx, state: make([]int, n), shared: [], sign: 0}
+	for k in 0..len(f.params) { w.state[k] = 2 }
+	tree.walk(w, f.body, own_stmt, (c, e) => { })
+	own := make([]bool, n)
+	for k, s in w.state { own[k] = s == 1 }
+	return own
+}
+
+fn allow(w Slots, e tree.TE) {
+	s := tree.local(e)
+	if s >= 0 { w.shared[s] -= w.sign }
+}
+
+fn alone_stmt(w Slots, s tree.TS) {
+	match s.k {
+		TsAssign(t, _) { allow(w, t) }
+		TsForEach(_, _, coll, _, _) { allow(w, coll) }
+		TsReturn(r) {
+			// Takes back all that the walk counts inside the returned expression.
+			if e := r {
+				w.sign = -w.sign
+				tree.walk_expr(w, e, alone_stmt, alone_expr)
+				w.sign = -w.sign
+			}
+		}
+		else { }
+	}
+}
+
+fn alone_expr(w Slots, e tree.TE) {
+	match e.k {
+		TeLocal(s) { w.shared[s] += w.sign }
+		TeIndex(x, _) { allow(w, x) }
+		TeLen(x) { allow(w, x) }
+		TeCall(name, args) {
+			i := w.cx.index[name] or -1
+			if i < 0 { return }
+			flags := w.cx.flags[i]
+			if flags & LF_STMT != 0 {
+				if len(args) > 0 { allow(w, args[0]) }
+			} else if flags & LF_READS != 0 {
+				for a in args { allow(w, a) }
+			}
+		}
+		else { }
+	}
+}
+
+// Per slot: true when the local owns its lists and no other variable, field, element or
+// function ever receives them while the function runs. Such a list can only be reached
+// through its local, so it is never the list that a loop over something else walks.
+// The local may be indexed, measured, walked by a `for`, changed by `append`, `remove` or
+// `push` as statements, given to a function that only reads it, and used in any way inside
+// a `return`, after which this activation changes nothing any more.
+//
+// Every
+// use of a local counts 1 and every allowed one takes 1 back.
+fn alone_slots(cx Cx, f tree.TFunc) []bool {
+	alone := own_slots(cx, f)
+	w := Slots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
+	tree.walk(w, f.body, alone_stmt, alone_expr)
+	for k, n in w.shared {
+		if n != 0 { alone[k] = false }
+	}
+	return alone
+}
+
+fn hidden_stmt(w Slots, s tree.TS) {
+	match s.k {
+		TsForEach(_, _, coll, _, _) {
+			n := tree.local(coll)
+			if n >= 0 { w.shared[n] = 1 }
+		}
+		else { }
+	}
+}
+
+fn hidden_expr(w Slots, e tree.TE) {
+	match e.k {
+		TeIndex(o, _) {
+			n := tree.local(o)
+			if n >= 0 && w.cx.counts[e.ty] != PLAIN { w.shared[n] = 1 }
+		}
+		else { }
+	}
+}
+
+// Lists that only a local can reach and whose elements no other local receives by reading:
+// what leaves them matters to nobody.
+fn lw_hidden(cx Cx, f tree.TFunc, alone []bool) []bool {
+	w := Slots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
+	tree.walk(w, f.body, hidden_stmt, hidden_expr)
+	hidden := alone[..]
+	for k, n in w.shared {
+		if n != 0 { hidden[k] = false }
+	}
+	return hidden
+}
+
+fn flag(cx Cx, bit int, names []str) {
+	for n in names {
+		i := cx.index[n] or -1
+		if i >= 0 { cx.flags[i] = cx.flags[i] | bit }
+	}
+}

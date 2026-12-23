@@ -1,0 +1,72 @@
+// What the bytes of an executable are: the functions with their size and who calls them first, and the tables.
+
+import "../back"
+import "../native"
+import "../riscv"
+
+fn _row(size int, what str) str {
+	n := "${size}"
+	while len(n) < 8 { n = " ${n}" }
+	return "${n}  ${what}\n"
+}
+
+// The functions that lead to function f, from the start of the program on.
+fn _chain(p back.Prog, f int) str {
+	names := make([]str, 0)
+	k := p.by[f]
+	while k >= 0 && len(names) < 40 {
+		append(names, p.cx.names[k])
+		k = p.by[k]
+	}
+	reverse(names)
+	return join(names, " > ")
+}
+
+// The image of a program for a chip.
+fn image(img riscv.Image) str {
+	order := make([]int, 0)
+	for k, n in img.sizes {
+		if n > 0 { append(order, k) }
+	}
+	sort_by(order, k => -img.sizes[k])
+	out := make([]byte, 0)
+	for k in order { push(out, _row(img.sizes[k], img.names[k])) }
+	push(out, _row(len(img.bytes) - fold(img.sizes, 0, (a, b) => a + b), "constants, tables, the start of the image, padding"))
+	push(out, _row(len(img.bytes), "together"))
+	return str(out)
+}
+
+// The program for Windows or Linux as `lychee map` prints it: largest first, all in bytes. build
+// makes the file.
+fn text(g native.Gen, build fn(native.Output) []byte) str {
+	p := g.p
+	sizes := make([]int, len(p.funcs))
+	code := 0
+	for f in g.frames {
+		sizes[f.func] = f.end - f.start
+		code += f.end - f.start
+	}
+	order := filter(map(g.frames, f => f.func), f => sizes[f] > 0)
+	sort_by(order, f => -sizes[f])
+	out := make([]byte, 0)
+	push(out, "functions of the program and the library, and the calls that first lead there:\n")
+	for f in order {
+		by := _chain(p, f)
+		if by != "" { by = "  < ${by}" }
+		push(out, _row(sizes[f], p.cx.names[f] + by))
+	}
+	all := len(g.out.code)
+	tables := g.types + g.trace
+	texts := len(g.out.data) + len(g.out.consts) - tables
+	zeros := g.out.zeros
+	bytes := build(g.out)
+	push(out, "\nthe file:\n")
+	push(out, _row(code, "functions"))
+	push(out, _row(all - code, "start, machine code routines, alignment"))
+	push(out, _row(texts, "texts and other constants"))
+	push(out, _row(g.types, "table of types, for freeing objects"))
+	push(out, _row(g.trace, "table for stack traces"))
+	push(out, _row(len(bytes) - all - texts - tables, "headers, imports, relocations, padding"))
+	push(out, _row(len(bytes), "together, and ${zeros} bytes of memory for globals"))
+	return str(out)
+}

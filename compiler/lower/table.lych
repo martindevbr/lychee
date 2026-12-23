@@ -1,0 +1,48 @@
+// What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed.
+
+import "../tree"
+
+// Count of a static object: large enough never to reach zero.
+const IMMORTAL = 0x40000000
+
+// The words of a mask, [n][n words]: bit j of word w is set when field 64 * w + j is counted.
+fn masks(table []int, counts []int, tys []int) {
+	words := [0]
+	for j, t in tys {
+		if len(words) <= j / 64 { append(words, 0) }
+		if counts[t] != PLAIN { words[j / 64] = words[j / 64] | (1 << (j % 64)) }
+	}
+	while len(words) > 1 && words[len(words) - 1] == 0 { remove(words, len(words) - 1) }
+	append(table, len(words))
+	for w in words { append(table, w) }
+}
+
+// Type table read by `__free`: an index by type id, then one descriptor per type. Struct:
+// [2][masks]. Enum: [3][index of the masks of each variant's payload].
+fn type_table(cx Cx) []int {
+	prog := cx.prog
+	table := make([]int, FIRST_TID + len(prog.structs) + len(prog.enums))
+	for i, s in prog.structs {
+		table[FIRST_TID + i] = len(table)
+		append(table, 2)
+		masks(table, cx.counts, s.ftys)
+	}
+	for i, e in prog.enums {
+		table[FIRST_TID + len(prog.structs) + i] = len(table)
+		append(table, 3)
+		at := len(table)
+		for _ in e.vtys { append(table, 0) }
+		for v, tys in e.vtys {
+			table[at + v] = len(table)
+			masks(table, cx.counts, tys)
+		}
+	}
+	return table
+}
+
+fn xm_global(prog tree.TProg, name str) int {
+	for i, n in prog.global_names {
+		if n == name { return i }
+	}
+	return -1
+}

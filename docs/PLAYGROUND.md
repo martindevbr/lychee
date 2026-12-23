@@ -4,7 +4,7 @@ The [playground](https://martindevbr.github.io/lychee/play/) runs Lychee in the 
 
 A program that needs what a page does not have (sockets, other programs, functions of a DLL) gets the compile error `E051` with the place.
 
-This page is also about the interpreter of the compiler ([compiler/interp.lych](../compiler/interp.lych)), which runs the optimized intermediate form on a computer. It is only for tests: [checking the interpreter](#checking-the-interpreter) and [checking memory](#checking-memory).
+This page is also about the interpreter of the compiler ([compiler/interp/interp.lych](../compiler/interp/interp.lych)), which runs the optimized intermediate form on a computer. It is only for tests: [checking the interpreter](#checking-the-interpreter) and [checking memory](#checking-memory).
 
 ## What runs the same as a native program
 
@@ -56,7 +56,7 @@ The language and library suites give the same result as the native programs, exc
 
 ## Checking memory
 
-The standard library is written with raw memory intrinsics (`__ld`, `__st`, `__copy` and others), which nothing checks in a native program. `LYCHEE_INTERP=check` interprets the same program with every access looked up first in a map of what may be touched ([compiler/interp_shadow.lych](../compiler/interp_shadow.lych)):
+The standard library is written with raw memory intrinsics (`__ld`, `__st`, `__copy` and others), which nothing checks in a native program. `LYCHEE_INTERP=check` interprets the same program with every access looked up first in a map of what may be touched ([compiler/interp/shadow.lych](../compiler/interp/shadow.lych)):
 
 ```
 LYCHEE_INTERP=check lychee test tests/db.lych
@@ -82,7 +82,7 @@ Functions of the runtime appear in this trace, and `LYCHEE_OPT=inline` turns inl
 
 On Linux the system calls of this mode go to the real system, so programs with files, sockets, threads and child processes run under it, and `exe_path()` gives a script that starts the same program in the same mode. On other systems it has the files in memory of the playground and no network. It takes about 1.5 to 2 times as long as the plain interpreter.
 
-It does not check the machine code routines for AES, SHA-256, ChaCha20 and matrices (`compiler/crypto_code.lych`): the interpreter runs the versions written in Lychee instead. Nor does it reach `std/os_windows.lych` and `std/tls_windows.lych`, which only a native Windows program runs.
+It does not check the machine code routines for AES, SHA-256, ChaCha20 and matrices (`compiler/x64/crypto_code.lych`): the interpreter runs the versions written in Lychee instead. Nor does it reach `std/os_windows.lych` and `std/tls_windows.lych`, which only a native Windows program runs.
 
 A program whose first line is `// raw memory: LYCHEE_INTERP=check` may use the intrinsics itself, in this mode only. `tests/tools/memory_check.py` uses that to plant one bug at a time and see that each is caught.
 

@@ -12,7 +12,7 @@ Written on 22 December 2026. A package is the work of one agent. At most five ru
 ## Before wave 1: the coordinator
 
 1. **Merge the four branches**, in this order: `agente-ws`, `agente-estrutura`, `agente-wasm`, `agente-esp32s3`. Tried with `git merge-tree`: none conflicts with `volta33`. Between them, besides `docs/FILES.md`, which is generated: `back.lych` (ws and estrutura), `regalloc.lych` (estrutura and wasm; estrutura rewrote most of it, so test ARM64 again), and twelve small places between wasm and esp32s3. Then all suites once, on the result.
-2. **One commit that registers the new modules**, so that packages do not meet in the same lists: `net`, `log`, `jobs`, `bus`, `postgres`, `mail`, `ai`, `oauth`, `xlsx`, `pdf`, `serial`, `stats` as a file with one comment line each in `std/`, their names in `compiler/std_files.lych` and `compiler/load.lych`, an empty section each in `SPEC.md`, a page in `docs/modules/`, and `net` and `bus` in `RAW` of `tests/std_rules.lych`. A module that is not finished at a release is taken out of the lists for it.
+2. **One commit that registers the new modules**, so that packages do not meet in the same lists: `net`, `log`, `jobs`, `bus`, `postgres`, `mail`, `ai`, `oauth`, `xlsx`, `pdf`, `serial`, `stats` as a file with one comment line each in `std/`, their names in `compiler/load/std_files.lych` and `compiler/load/load.lych`, an empty section each in `SPEC.md`, a page in `docs/modules/`, and `net` and `bus` in `RAW` of `tests/std_rules.lych`. A module that is not finished at a release is taken out of the lists for it.
 
 ## Wave 1: starts when that is done
 

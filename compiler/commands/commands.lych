@@ -1,0 +1,530 @@
+// The commands: what each word after `lychee` does, their options, and the way of a program through the stages.
+
+import "std/fs"
+import "../arm64"
+import "../back"
+import "../check"
+import "../interp"
+import "../load"
+import "../lower"
+import "../native"
+import "../paths"
+import "../riscv"
+import "../server"
+import "../syntax"
+import "../tree"
+import "../wasm"
+import "../x64"
+import "../xtensa"
+
+fn usage() str {
+	return "lychee <command> [file.lych] [options]
+  build <file> [-o out]       compile to a native executable
+  run <file> [args...]        compile and run
+  test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
+  check <file|dir...>         report errors without building; a directory is a package
+  fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
+  summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
+  doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+  add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                              --from <git url or directory> when it is not https://<path>.git
+  get                         download the packages that lychee.lock pins (builds stay offline)
+  spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+  lsp                         language server for editors, on stdin and stdout
+  mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+  version                     print the compiler version
+  new <template> <dir>        start a project: site, api, cli or worker
+  upgrade [--force]           replace this lychee with the latest release
+options, right after the command:
+  --json                      diagnostics as JSON lines
+  --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one"
+}
+
+// ---- where things are ----
+
+// The directory of the standard library, or "" for the one inside this program.
+fn std() str {
+	return env("LYCHEE_STD") or ""
+}
+
+fn error(text str) {
+	print_err("lychee: ${text}\n")
+}
+
+// ---- compiling ----
+
+// The time of each step of a compilation, for LYCHEE_TIME.
+struct Clock {
+	last int
+	steps []str
+}
+
+fn lyc_clock() Clock {
+	return Clock{last: time_ms()}
+}
+
+fn step(c Clock, name str) {
+	now := time_ms()
+	append(c.steps, "${name} ${now - c.last} ms")
+	c.last = now
+}
+
+fn report_time(c Clock) {
+	if (env("LYCHEE_TIME") or "") != "" { print_err("${join(c.steps, ", ")}\n") }
+}
+
+// Extern functions that a program for Linux reaches: there are no DLLs to link them from.
+fn linux_diags(cx lower.Cx) []syntax.Diag {
+	diags := make([]syntax.Diag, 0)
+	prog := cx.prog
+	for i, f in prog.funcs {
+		if !cx.live[i] || !f.is_ext { continue }
+		for g in prog.funcs {
+			if g.is_ext && g.dll == f.dll && g.sym == f.sym {
+				append(diags, syntax.Diag{file: prog.files[g.file], line: tree.pos_line(g.pos), col: tree.pos_col(g.pos), code: "E051", msg: "extern function '${check.plain(g.name)}' of ${g.dll} cannot be used on Linux", fix: "use the standard library instead, or build with `--target windows`"})
+				break
+			}
+		}
+	}
+	return diags
+}
+
+// Writes diagnostics to standard error, one per line, or one JSON object per line.
+fn lyc_report(diags []syntax.Diag, json bool) {
+	if json {
+		print_err(syntax.json_lines(diags))
+		return
+	}
+	for d in diags { print_err("${syntax.diag_text(d)}\n") }
+}
+
+// What a command does with a program.
+struct LycJob {
+	// LD_ constants
+	mode int
+	// diagnostics as JSON
+	json bool
+	// one of several files: "errors" stands on its line before they are reported
+	many bool
+	// for `test`
+	tests ?Options
+	// what the files of one command share
+	kept map[str]load.Parse
+	// The work for the only program of a command stays in memory until the process ends, which
+	// gives it back at once: freeing every node of it took a tenth of the time.
+	last ?Held
+}
+
+struct Held {
+	loaded []load.Loaded
+	outs []check.CheckOut
+	checked []lower.Cx
+	made []back.Prog
+	code []native.Gen
+}
+
+// Loads and checks a program and gathers what the back end needs to know about it. Reports
+// its errors on standard error and returns none when it has any.
+fn front(path str, job LycJob, clock Clock) ?lower.Cx {
+	mode := job.mode
+	r := load.load_kept(path, mode, std(), job.kept)
+	if h := job.last { append(h.loaded, r) }
+	step(clock, "load")
+	diags := r.diags
+	if len(diags) == 0 {
+		if o := job.tests {
+			entry(r.prog, o) catch e {
+				if job.many && o.missed { return none }
+				if job.many { println("errors") }
+				lyc_report([syntax.Diag{file: replace(path, "\\", "/"), line: 1, col: 1, code: "E002", msg: e, fix: ""}], job.json)
+				return none
+			}
+		}
+		r.prog.errors_only = std() == "" && load.errors_only(r.prog, mode)
+		out := check.check(r.prog)
+		if h := job.last { append(h.outs, out) }
+		step(clock, "check")
+		diags = out.diags
+		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last}, clock) }
+		if len(diags) == 0 {
+			if o := job.tests {
+				if o.coverage { cover(r.prog, out.prog) }
+			}
+			// A check has nothing left to find, unless something may be missing on the target.
+			if r.prog.errors_only || mode == load.CHECK || mode == load.CHECK + load.PACKAGE { return lower.Cx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lower.statics()} }
+			cx := lower.new(out.prog)
+			if mode & load.LINUX != 0 { diags = linux_diags(cx) }
+			if mode & (load.WASM + load.CHIP) != 0 { diags = lower.missing(cx, load.of(mode)) }
+			if h := job.last { append(h.checked, cx) }
+			if len(diags) == 0 { return cx }
+		}
+	}
+	if job.many { println("errors") }
+	lyc_report(diags, job.json)
+	return none
+}
+
+// The bytes of the executable of a program, or none after reporting its errors.
+fn compile(path str, job LycJob) ?[]byte {
+	clock := lyc_clock()
+	linux := job.mode & load.LINUX != 0
+	if cx := front(path, job, clock) {
+		funcs := lower.program(cx)
+		step(clock, "lower")
+		if job.mode & load.WASM != 0 {
+			module := lyc_module(cx, funcs)
+			step(clock, "opt and emit")
+			report_time(clock)
+			return module
+		}
+		if job.mode & load.ARM != 0 {
+			g := arm64.generate(arm64.prepare(cx, funcs), false)
+			step(clock, "opt, alloc and emit")
+			return arm64.build(g.out)
+		}
+		p := back.optimize(cx, funcs, linux)
+		step(clock, "opt")
+		g := x64.generate(p, false)
+		if h := job.last {
+			append(h.made, p)
+			append(h.code, g)
+		}
+		step(clock, "alloc and emit")
+		var bytes []byte = []
+		if linux { bytes = native.el_build(g.out) } else { bytes = native.pe_build(g.out) }
+		step(clock, "file")
+		report_time(clock)
+		return bytes
+	}
+	return none
+}
+
+// Builds a program for a chip: to the file `out`, or with "" to the simulator, which runs it.
+fn chip(path str, job LycJob, out str, args []str) int {
+	clock := lyc_clock()
+	if cx := front(path, job, clock) {
+		quiet := out == ""
+		if quiet { out = env("LYCHEE_EXE") or "" }
+		img := chip_image(cx, lower.program(cx), args, out)
+		most := chip_code(cx)
+		if img.code_end - img.code_at > most {
+			// A call reaches that far, and the table for traces counts that far.
+			error("the program needs ${img.code_end - img.code_at} bytes of code; this chip can have ${most}")
+			return 1
+		}
+		step(clock, "image")
+		report_time(clock)
+		if out == "" { return simulate(img) }
+		if img.heap_lo + 4096 > img.heap_hi {
+			error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096} bytes more RAM than the chip has")
+			return 1
+		}
+		write_file(out, str(chip_file(img, out))) catch e {
+			error("cannot write ${out}: ${last_error()}")
+			return 1
+		}
+		if !quiet { println(chip_report(img, out)) }
+		return 0
+	}
+	return 1
+}
+
+// Prints the typed tree of the file's own functions; false when it has errors.
+fn dump(path str) bool {
+	if cx := front(path, LycJob{mode: load.CHECK}, lyc_clock()) {
+		p := cx.prog
+		for f in p.funcs {
+			if !p.trusted[f.file] { print("${tree.dump_func(p.types, f)}\n") }
+		}
+		return true
+	}
+	return false
+}
+
+// Prints a form of a program: "ir" the lowered one, "opt" the optimized one, "homes" that and
+// the homes of its registers, "code" that and the machine code. False when it has errors.
+fn form(what str, path str, mode int) bool {
+	clock := lyc_clock()
+	if cx := front(path, LycJob{mode: mode}, clock) {
+		funcs := lower.program(cx)
+		step(clock, "lower")
+		if what == "ir" {
+			print(lower.text(cx, funcs))
+		} else {
+			if what == "map" && mode & load.CHIP != 0 {
+				print(image(chip_image(cx, funcs, [], "")))
+				return true
+			}
+			if mode & load.CHIP != 0 {
+				p := riscv.prepare(cx, funcs)
+				if what == "opt" { print(back.text(p, make([]?back.Alloc, len(funcs)), [])) } else if xtensa(cx) {
+					for t in xtensa.generate(p, [], true, false).listing { print(t) }
+				} else {
+					for t in riscv.generate(p, [], true).listing { print(t) }
+				}
+				return true
+			}
+			if mode & load.WASM != 0 {
+				if what != "opt" {
+					error("a program for WebAssembly has no homes, no machine code and no map; use `ir` or `opt`")
+					return false
+				}
+				print(back.text(wasm.prepare(cx, funcs), make([]?back.Alloc, len(funcs)), []))
+				return true
+			}
+			if mode & load.ARM != 0 {
+				p := arm64.prepare(cx, funcs)
+				if what == "map" {
+					print(text(arm64.generate(p, false), arm64.build))
+					return true
+				}
+				listing := make([]str, 0)
+				if what == "code" { listing = arm64.generate(p, true).listing }
+				print(back.text(p, make([]?back.Alloc, len(funcs)), listing))
+				return true
+			}
+			p := back.optimize(cx, funcs, mode & load.LINUX != 0)
+			step(clock, "opt")
+			if what == "map" {
+				build := native.pe_build
+				if mode & load.LINUX != 0 { build = native.el_build }
+				print(text(x64.generate(p, false), build))
+				return true
+			}
+			homes := make([]?back.Alloc, len(funcs))
+			if what != "opt" { homes = back.bk_allocate(p) }
+			step(clock, "alloc")
+			listing := make([]str, 0)
+			if what == "code" { listing = x64.generate(p, true).listing }
+			print(back.text(p, homes, listing))
+		}
+		step(clock, "print")
+		report_time(clock)
+		return true
+	}
+	return false
+}
+
+// ---- the command line ----
+
+struct Args {
+	cmd str
+	linux bool
+	wasm bool
+	chip bool
+	arm bool
+	// that chip is the ESP32-S3
+	s3 bool
+	json bool
+	tests bool
+	// the file and what follows it
+	rest []str
+}
+
+// Options stand right after the command: after the file, a word belongs to the program run.
+fn lyc_args() Args {
+	all := args()
+	o := Args{linux: os_name() == "linux", arm: load.on_arm()}
+	// `--json` may stand before or after the command, and before `--target`.
+	k := 1
+	if len(all) > 0 && all[0] == "--json" { k += 1 }
+	if len(all) > k && all[k] == "--json" { k += 1 }
+	if k < len(all) && (all[k] == "--target" || starts_with(all[k], "--target=")) {
+		value := ""
+		if all[k] != "--target" {
+			value = all[k][9..]
+		} else if k + 1 < len(all) {
+			value = all[k + 1]
+			remove(all, k + 1)
+		}
+		remove(all, k)
+		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "wasm" && value != "esp32c3" && value != "esp32s3" {
+			error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target esp32c3` or `--target esp32s3`")
+			exit(1)
+		}
+		o.arm = value == "linux-arm64"
+		o.linux = value == "linux" || o.arm
+		o.wasm = value == "wasm"
+		o.chip = starts_with(value, "esp32")
+		o.s3 = value == "esp32s3"
+	}
+	for i in 0..min(3, len(all)) {
+		if all[i] == "--json" {
+			o.json = true
+			remove(all, i)
+			break
+		}
+	}
+	if len(all) == 0 { return o }
+	o.cmd = all[0]
+	o.rest = all[1..]
+	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code", "map"], o.cmd) {
+		o.tests = true
+		o.rest = o.rest[1..]
+	}
+	return o
+}
+
+// The job of a command with its options.
+fn lyc_job(o Args, mode int) LycJob {
+	if o.linux { mode += load.LINUX }
+	if o.arm { mode += load.ARM }
+	if o.wasm { mode += load.WASM }
+	if o.chip { mode += load.CHIP }
+	if o.s3 { mode += load.S3 }
+	return LycJob{mode: mode, json: o.json}
+}
+
+// The name of the executable of a source file: another extension, or none for Linux.
+fn out_name(path str, o Args) str {
+	at := len(paths.dir(path))
+	name := path[at..]
+	dot := len(name) - 1
+	while dot > 0 && name[dot] != '.' { dot -= 1 }
+	if dot > 0 { name = name[..dot] }
+	if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
+	return path[..at] + name
+}
+
+fn build(o Args) int {
+	path := o.rest[0]
+	out := out_name(path, o)
+	if len(o.rest) == 3 && o.rest[1] == "-o" {
+		out = o.rest[2]
+	} else if len(o.rest) > 1 {
+		error("unexpected arguments after the file: ${join(o.rest[1..], " ")}; options such as --target go before it: lychee build --target linux ${path} -o out")
+		return 1
+	}
+	if o.chip { return chip(path, lyc_job(o, load.BUILD), out, []) }
+	job := lyc_job(o, load.BUILD)
+	job.last = Held{}
+	if bytes := compile(path, job) {
+		if o.wasm {
+			write_wasm(bytes, out) catch e {
+				error(e)
+				return 1
+			}
+			println("${replace(out, "\\", "/")} (${len(bytes)} bytes), run by ${replace(loader_name(out), "\\", "/")}")
+			return 0
+		}
+		write_program(out, str(bytes)) catch e {
+			error("cannot write ${out}: ${last_error()}")
+			return 1
+		}
+		if o.linux { make_executable(out) }
+		println("${replace(out, "\\", "/")} (${len(bytes)} bytes)")
+		// Not by returning, which would free what `job` holds.
+		exit(0)
+	}
+	return 1
+}
+
+// Whether LYCHEE_INTERP asks for the interpreter, which runs programs for Linux.
+fn interpreted(o Args) bool {
+	return !o.wasm && !o.chip && (env("LYCHEE_INTERP") or "0") != "0"
+}
+
+// Interprets a program and gives its exit code.
+fn interpret(path str, job LycJob, args []str) int {
+	job.mode = (job.mode & 3) + load.LINUX
+	again := ""
+	if env("LYCHEE_INTERP") == "check" {
+		// Tests of the checking mode, and of the inside of the library under it, may use the raw
+		// intrinsics: nothing they do goes unchecked.
+		if starts_with(read_file(path) or "", "// raw memory: LYCHEE_INTERP=check") { job.mode += load.RAW }
+		// A program that starts itself again, as some tests do, has to get the interpreter.
+		// LYCHEE_SELF: what follows the file are arguments, for `test` too.
+		what := "run"
+		if job.mode & 3 == load.TEST { what = "test" }
+		// By its full path in a program that was started in another directory.
+		rel := shell_quote(path)
+		again = "env \"LYCHEE_SELF=$0\" ${shell_quote(exe_path())} ${what} \"\$(if [ -e ${rel} ]; then echo ${rel}; else echo ${shell_quote(full_path(path) or path)}; fi)\""
+	}
+	if cx := front(path, job, lyc_clock()) { return interp.vm_run(cx, lower.program(cx), args, again) }
+	return 1
+}
+
+fn shell_quote(s str) str {
+	return "'${replace(s, "'", "'\\''")}'"
+}
+
+// Runs what compile made, as run_exe does.
+fn run_bytes(o Args, bytes []byte, args []str, vars map[str]str, source str) int {
+	if !o.wasm { return run_exe(bytes, args, o.linux, vars, source) }
+	return run_wasm(bytes, args) catch e {
+		error(e)
+		return 1
+	}
+}
+
+fn summary(o Args, path str) int {
+	s := server.SmState{}
+	text := server.summary(s, path)
+	if len(s.diags) == 0 {
+		print(text)
+		return 0
+	}
+	lyc_report(s.diags, o.json)
+	return 1
+}
+
+// The exit code of the command.
+fn lyc_main(o Args) int {
+	if o.cmd == "version" || o.cmd == "--version" {
+		println("lychee ${paths.version()}")
+		return 0
+	}
+	if o.cmd == "spec" {
+		text := server.sm_spec(o.rest) catch e {
+			error(e)
+			return 1
+		}
+		print(text)
+		return 0
+	}
+	if o.cmd == "mcp" { return server.mc_run() }
+	if o.cmd == "lsp" { return server.ls_run(std()) }
+	if o.cmd == "doc" { return server.command(o.rest) }
+	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
+	if o.cmd == "upgrade" { return up_command(o.rest) }
+	if o.cmd == "new" { return nw_command(o.rest) }
+	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
+	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
+		print_err("${usage()}\n")
+		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
+		return 1
+	}
+	if len(o.rest) == 0 {
+		error("missing file\n${usage()}")
+		return 1
+	}
+	path := o.rest[0]
+	if o.cmd == "summary" { return summary(o, path) }
+	if o.cmd == "build" { return build(o) }
+	if o.cmd == "run" {
+		if o.chip { return chip(path, lyc_job(o, load.BUILD), "", o.rest[1..]) }
+		if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), o.rest[1..]) }
+		job := lyc_job(o, load.BUILD)
+		job.last = Held{}
+		if bytes := compile(path, job) { exit(run_bytes(o, bytes, o.rest[1..], make(map[str]str), path)) }
+		return 1
+	}
+	// A program that the interpreter runs has started itself again: these are its arguments.
+	if o.cmd == "test" && interpreted(o) && env("LYCHEE_SELF") != none {
+		job := lyc_job(o, load.TEST)
+		job.tests = Options{}
+		return interpret(path, job, o.rest[1..])
+	}
+	if o.cmd == "test" || o.cmd == "check" { return each(o) }
+	ok := false
+	mode := load.BUILD
+	if o.tests { mode = load.TEST }
+	if o.cmd == "dump" { ok = dump(path) } else { ok = form(o.cmd, path, lyc_job(o, mode).mode) }
+	if ok { return 0 }
+	return 1
+}
+
+// The compiler as a program: the exit code of the command in its arguments.
+fn lyc_start() int {
+	return lyc_main(lyc_args())
+}

@@ -1,0 +1,78 @@
+// `new <template> <dir>`: writes a working project from a template inside the compiler.
+
+import "std/fs"
+import "../paths"
+
+// One line about each template.
+fn nw_about(template str) str {
+	if template == "site" { return "A website with a form: std/http, std/db and std/template." }
+	if template == "api" { return "A JSON API over std/http that keeps items in std/db." }
+	if template == "cli" { return "A command-line tool that reads arguments and files." }
+	return "A pool of threads fed by channels."
+}
+
+fn nw_main(template str) str {
+	if template == "site" { return embed("../../templates/site/main.lych") }
+	if template == "api" { return embed("../../templates/api/main.lych") }
+	if template == "cli" { return embed("../../templates/cli/main.lych") }
+	return embed("../../templates/worker/main.lych")
+}
+
+fn templates() []str {
+	return ["site", "api", "cli", "worker"]
+}
+
+struct NwFile {
+	name str
+	text str
+}
+
+// The files of a template.
+fn nw_files(template str) []NwFile {
+	about := nw_about(template)
+	agents := replace(embed("../../templates/AGENTS.md"), "{{about}}", "This project is ${lower(about[..1])}${about[1..]}")
+	return [
+		NwFile{name: "main.lych", text: nw_main(template)},
+		NwFile{name: "AGENTS.md", text: agents},
+		NwFile{name: "CLAUDE.md", text: "@AGENTS.md\n"},
+		// Project configuration that Claude Code and other clients read; they ask before using it.
+		NwFile{name: ".mcp.json", text: "{\n  \"mcpServers\": {\n    \"lychee\": { \"command\": \"lychee\", \"args\": [\"mcp\"] }\n  }\n}\n"},
+		NwFile{name: ".gitignore", text: "*.exe\n*.db\n*.db-wal\nweb.key\n.uploads\n"},
+	]
+}
+
+fn list() str {
+	return join(map(templates(), t => "  ${pad_right(t, 8)} ${nw_about(t)}"), "\n")
+}
+
+// Runs the command with the words after `new`; returns the exit code.
+fn nw_command(args []str) int {
+	if len(args) < 2 {
+		print_err("usage: lychee new <template> <dir>\ntemplates:\n${list()}\n")
+		return 1
+	}
+	template := args[0]
+	dir := args[1]
+	if !contains(templates(), template) {
+		print_err("lychee: unknown template '${template}'\ntemplates:\n${list()}\n")
+		return 1
+	}
+	if len(list_dir(dir) or []) > 0 {
+		print_err("lychee: ${dir} is not empty; choose a new directory\n")
+		return 1
+	}
+	paths.make_dirs(dir) catch e {
+		print_err("lychee: cannot create ${dir}: ${e}\n")
+		return 1
+	}
+	for f in nw_files(template) {
+		path := paths.px_join(dir, f.name)
+		write_file(path, f.text) catch e {
+			print_err("lychee: cannot write ${path}: ${last_error()}\n")
+			return 1
+		}
+	}
+	shown := replace(dir, "\\", "/")
+	println("created ${shown} from the ${template} template\n  cd ${shown}\n  lychee test main.lych\n  lychee run main.lych")
+	return 0
+}

@@ -1,8 +1,7 @@
 // The first program for the ESP32-S3: instructions put together by hand, which print registers of the chip over UART0.
 //   lychee run tests/tools/board/proof.lych proof.bin && python tests/tools/board.py --image proof.bin
 import "std/fs"
-import "../../../compiler/xt_enc.lych"
-import "../../../compiler/xt_image.lych"
+import "../../../compiler/xtensa"
 
 const DATA = 0x3FC88000
 const CODE = 0x40378000
@@ -23,78 +22,78 @@ fn main() ! {
 	stop := [0x600080B0, 0x50D83AA1, 0x60008098, 0, 0x600080B8, 0x8F1D312A, 0x600080B4, 0x40000000, 0x6001F064, 0x50D83AA1, 0x6001F048, 0, 0x60020064, 0x50D83AA1, 0x60020048, 0]
 	regs := registers()
 	words := [0x60000000, DATA + 8 + 4 * len(stop), 3000000]
-	for w in words[..2] { xa_word(out, w) }
-	for w in stop { xa_word(out, w) }
-	for r in regs { xa_word(out, r[0]) }
-	xa_word(out, 0)
-	xa_word(out, words[2])
+	for w in words[..2] { xtensa.word(out, w) }
+	for w in stop { xtensa.word(out, w) }
+	for r in regs { xtensa.word(out, r[0]) }
+	xtensa.word(out, 0)
+	xtensa.word(out, words[2])
 	delay := len(out) - 4
 	b := make([]byte, 0)
-	l32r := (d int, at int) => { xa_put(out, xa_l32r(d, ((len(out) + 3) & -4) - at)) }
-	op := (v int) => { xa_put(out, v) }
+	l32r := (d int, at int) => { xtensa.put(out, xtensa.l32r(d, ((len(out) + 3) & -4) - at)) }
+	op := (v int) => { xtensa.put(out, v) }
 	// putc(a2), changes a8
 	putc := len(out)
-	xa_mem(b, XA_L32I, 8, 15, 28)
-	xa_extui(b, 8, 8, 16, 10)
+	xtensa.xa_mem(b, xtensa.XA_L32I, 8, 15, 28)
+	xtensa.extui(b, 8, 8, 16, 10)
 	push(out, str(b))
-	op(xa_branch_const(XA_BGEUI, 8, xa_b4u(64), putc - (len(out) + 4)))
+	op(xtensa.xa_branch_const(xtensa.XA_BGEUI, 8, xtensa.b4u(64), putc - (len(out) + 4)))
 	b = []
-	xa_mem(b, XA_S32I, 2, 15, 0)
-	xa_put(b, XA_RET)
+	xtensa.xa_mem(b, xtensa.XA_S32I, 2, 15, 0)
+	xtensa.put(b, xtensa.XA_RET)
 	push(out, str(b))
 	while len(out) & 3 != 0 { append(out, 0) }
-	call := (to int) => { xa_put(out, xa_call0(to - ((len(out) & -4) + 4))) }
+	call := (to int) => { xtensa.put(out, xtensa.call0(to - ((len(out) & -4) + 4))) }
 	// hex(a10): 8 digits; changes a2, a8, a11, a14
 	hex := len(out)
 	b = []
-	xa_mov(b, 14, 0)
-	xa_movi(b, 11, 8)
+	xtensa.xa_mov(b, 14, 0)
+	xtensa.movi(b, 11, 8)
 	push(out, str(b))
 	digit := len(out)
 	b = []
-	xa_extui(b, 2, 10, 28, 4)
-	xa_slli(b, 10, 10, 4)
-	xa_addi(b, 8, 2, -10)
-	xa_put(b, xa_branch0(XA_BLTZ, 8, 2))
-	xa_addi(b, 2, 2, 39)
-	xa_addi(b, 2, 2, 48)
+	xtensa.extui(b, 2, 10, 28, 4)
+	xtensa.slli(b, 10, 10, 4)
+	xtensa.xa_addi(b, 8, 2, -10)
+	xtensa.put(b, xtensa.branch0(xtensa.XA_BLTZ, 8, 2))
+	xtensa.xa_addi(b, 2, 2, 39)
+	xtensa.xa_addi(b, 2, 2, 48)
 	push(out, str(b))
 	call(putc)
 	b = []
-	xa_addi(b, 11, 11, -1)
+	xtensa.xa_addi(b, 11, 11, -1)
 	push(out, str(b))
-	op(xa_branch0(XA_BNEZ, 11, digit - (len(out) + 4)))
-	op(xa_jx(14))
+	op(xtensa.branch0(xtensa.XA_BNEZ, 11, digit - (len(out) + 4)))
+	op(xtensa.jx(14))
 	while len(out) & 3 != 0 { append(out, 0) }
 	say := (c int) => {
 		w := make([]byte, 0)
-		xa_movi(w, 2, c)
+		xtensa.movi(w, 2, c)
 		push(out, str(w))
 		call(putc)
 	}
 	entry := len(out)
 	// No interrupts, no register window.
 	b = []
-	xa_movi(b, 2, 0)
-	xa_wsr(b, 2, XA_INTENABLE)
-	xa_rsr(b, 13, XA_PS)
-	xa_movi(b, 2, 0x20)
-	xa_wsr(b, 2, XA_PS)
-	xa_put(b, XA_RSYNC)
+	xtensa.movi(b, 2, 0)
+	xtensa.wsr(b, 2, xtensa.XA_INTENABLE)
+	xtensa.rsr(b, 13, xtensa.XA_PS)
+	xtensa.movi(b, 2, 0x20)
+	xtensa.wsr(b, 2, xtensa.XA_PS)
+	xtensa.put(b, xtensa.XA_RSYNC)
 	push(out, str(b))
 	for k in 0..len(stop) / 2 {
 		l32r(2, 8 + 8 * k)
 		l32r(3, 12 + 8 * k)
 		b = []
-		xa_mem(b, XA_S32I, 3, 2, 0)
-		xa_put(b, XA_MEMW)
+		xtensa.xa_mem(b, xtensa.XA_S32I, 3, 2, 0)
+		xtensa.put(b, xtensa.XA_MEMW)
 		push(out, str(b))
 	}
 	l32r(15, 0)
 	for c in "\nhello from Lychee\nps " { say(c) }
 	mov := (d int, a int) => {
 		w := make([]byte, 0)
-		xa_mov(w, d, a)
+		xtensa.xa_mov(w, d, a)
 		push(out, str(w))
 	}
 	mov(10, 13)
@@ -106,7 +105,7 @@ fn main() ! {
 	l32r(12, 4)
 	top := len(out)
 	b = []
-	xa_mem(b, XA_L32I, 10, 12, 0)
+	xtensa.xa_mem(b, xtensa.XA_L32I, 10, 12, 0)
 	push(out, str(b))
 	// beqz over the rest, filled in below
 	hole := len(out)
@@ -114,28 +113,28 @@ fn main() ! {
 	call(hex)
 	say(32)
 	b = []
-	xa_mem(b, XA_L32I, 10, 12, 0)
-	xa_mem(b, XA_L32I, 10, 10, 0)
-	xa_addi(b, 12, 12, 4)
+	xtensa.xa_mem(b, xtensa.XA_L32I, 10, 12, 0)
+	xtensa.xa_mem(b, xtensa.XA_L32I, 10, 10, 0)
+	xtensa.xa_addi(b, 12, 12, 4)
 	push(out, str(b))
 	call(hex)
 	say(10)
-	op(xa_j(top - (len(out) + 4)))
-	xa_set(out, hole, xa_branch0(XA_BEQZ, 10, len(out) - (hole + 4)), 3)
+	op(xtensa.xa_j(top - (len(out) + 4)))
+	xtensa.xa_set(out, hole, xtensa.branch0(xtensa.XA_BEQZ, 10, len(out) - (hole + 4)), 3)
 	// Then a sign of life for ever: the cycle counter.
 	life := len(out)
 	b = []
-	xa_rsr(b, 10, XA_CCOUNT)
+	xtensa.rsr(b, 10, xtensa.XA_CCOUNT)
 	push(out, str(b))
 	call(hex)
 	say(10)
 	l32r(9, delay)
 	b = []
-	xa_addi(b, 9, 9, -1)
-	xa_put(b, xa_branch0(XA_BNEZ, 9, -2 - 4))
+	xtensa.xa_addi(b, 9, 9, -1)
+	xtensa.put(b, xtensa.branch0(xtensa.XA_BNEZ, 9, -2 - 4))
 	push(out, str(b))
-	op(xa_j(life - (len(out) + 4)))
+	op(xtensa.xa_j(life - (len(out) + 4)))
 	while len(out) & 3 != 0 { append(out, 0) }
-	write_file(args()[0], str(xi_image([XiPart{addr: DATA, bytes: out}], CODE + entry)))?
+	write_file(args()[0], str(xtensa.image([xtensa.Part{addr: DATA, bytes: out}], CODE + entry)))?
 	println("${len(out)} bytes, entry ${entry}")
 }
