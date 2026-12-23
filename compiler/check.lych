@@ -429,9 +429,9 @@ fn ck_body(c PxCk, prog PxProgram, f PxPFunc, name str, ptys []int, ret int, ten
 	for k, p in f.params { ck_declare(c, p, ptys[k], f.pos) }
 	ck_read_body(c, f)
 	cv := PxConv{ids: prog.parses[f.file].ids, notes: prog.parses[f.file].notes}
-	tree := cv_block(cv, f.body)
-	append(c.trees, tree)
-	body := ck_block_noscope(c, tree)
+	block := cv_block(cv, f.body)
+	append(c.trees, block)
+	body := ck_block_noscope(c, block)
 	if ret != TY_VOID && !ck_diverges(c, body) { ck_error(c, f.pos, "E030", "function '${px_plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
 	ck_cycles(c)
 	c.scopes = CkLocals{marks: [0]}

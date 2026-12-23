@@ -206,17 +206,17 @@ fn rr_program(p BkProg, open []int, words []int) RrProg {
 		for i, of in p.funcs {
 			if f := r.funcs[i] {
 				f.ranges.budget = 200000
-				if ir := of {
-					for k, v in ir.params {
+				if form := of {
+					for k, v in form.params {
 						kind := IK_ANY
-						if v < len(ir.kinds) { kind = ir.kinds[v] }
+						if v < len(form.kinds) { kind = form.kinds[v] }
 						x := f.params[k]
 						if kind == IK_ADDRESS && !rr_is_empty(x) && (x.lo < 0 || x.hi > 4294967295) { x = r.word }
 						rr_reg(r, f, v, x)
 					}
-					for b, blk in ir.blocks {
+					for b, blk in form.blocks {
 						for k, inst in blk.insts {
-							if rr_ready(r, f, inst, uses) { rr_inst(r, f, ir, inst, b, k) }
+							if rr_ready(r, f, inst, uses) { rr_inst(r, f, form, inst, b, k) }
 						}
 					}
 				}

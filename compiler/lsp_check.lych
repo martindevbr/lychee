@@ -95,20 +95,20 @@ fn _func_start(a LsCheck, file int, pos int) int {
 // after one leaves names undeclared and paths without a return, so later errors in that
 // function wait until the syntax is fixed. Uses of a definition that did not parse at all
 // are not reported either.
-fn _shown_diags(a LsCheck, syntax []PxDiag, checked []PxDiag) []LsDiag {
+fn _shown_diags(a LsCheck, unread []PxDiag, checked []PxDiag) []LsDiag {
 	index := make(map[str]int)
 	for i, f in a.prog.files {
 		if !has(index, f) { index[f] = i }
 	}
 	out := make([]LsDiag, 0)
 	starts := make([]int, 0)
-	for d in syntax {
+	for d in unread {
 		file := index[d.file] or LD_MAIN_FILE
 		append(out, LsDiag{file: file, d: d})
 		append(starts, _func_start(a, file, px_pos(d.line, d.col)))
 	}
 	lost := make([]str, 0)
-	if len(syntax) > 0 { lost = _lost_names(a) }
+	if len(unread) > 0 { lost = _lost_names(a) }
 	broken := len(out)
 	for d in checked {
 		file := index[d.file] or LD_MAIN_FILE

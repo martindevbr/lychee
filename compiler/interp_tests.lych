@@ -14,14 +14,14 @@ import "load.lych"
 import "lower.lych"
 import "lower_expr.lych"
 
-fn _run(src str, check bool) !int {
+fn _run(src str, checking bool) !int {
 	r := px_load_source("t.lych", src, LD_BUILD + LD_LINUX, "")
 	assert len(r.diags) == 0
 	out := px_check(r.prog)
 	if len(out.diags) > 0 { fail px_diag_text(out.diags[0]) }
 	cx := lw_new(out.prog)
 	again := ""
-	if check { again = "true" }
+	if checking { again = "true" }
 	return vm_run(cx, lw_program(cx), ["a", "bc"], again)
 }
 

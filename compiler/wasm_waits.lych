@@ -148,7 +148,7 @@ fn ww_function(w WwProg, f IrFunc) {
 	st := f.nv
 	p := f.nv + 1
 	f.nv += 2
-	back := make([]int, 0)
+	returns := make([]int, 0)
 	for n, b in calls {
 		blk := f.blocks[b]
 		call := blk.insts[0]
@@ -180,23 +180,23 @@ fn ww_function(w WwProg, f IrFunc) {
 		append(save, op_copy_inst(leave, 0))
 		append(load, ww_jump(b))
 		out := ww_put(f, save, 0, true)
-		append(back, ww_put(f, load, 0, true))
+		append(returns, ww_put(f, load, 0, true))
 		blk.insts = [call, IrInst{op: IR_LOADG, d: st, x: w.state}, IrInst{op: IR_BR, sub: CC_EQ, d: -1, a: ir_reg(st), b: 1, x: out, y: next}]
 	}
 	// Which call it was: halves of the numbers, not one after the other.
 	n := f.nv
 	f.nv += 1
-	first := ww_pick(f, back, 0, len(back), n)
+	first := ww_pick(f, returns, 0, len(returns), n)
 	take := ww_put(f, [IrInst{op: IR_CALL, d: p, x: w.pop, y: -1}, IrInst{op: IR_LOAD, sub: IS_Q8, d: n, a: ir_reg(p)}, ww_jump(first)], 0, true)
 	f.blocks[0].insts = [IrInst{op: IR_LOADG, d: st, x: w.state}, IrInst{op: IR_BR, sub: CC_EQ, d: -1, a: ir_reg(st), b: 2, x: take, y: entry}]
 }
 
-// The block that jumps to back[n], for n from lo up to hi.
-fn ww_pick(f IrFunc, back []int, lo int, hi int, n int) int {
-	if hi - lo == 1 { return back[lo] }
+// The block that jumps to returns[n], for n from lo up to hi.
+fn ww_pick(f IrFunc, returns []int, lo int, hi int, n int) int {
+	if hi - lo == 1 { return returns[lo] }
 	mid := (lo + hi) / 2
-	a := ww_pick(f, back, lo, mid, n)
-	b := ww_pick(f, back, mid, hi, n)
+	a := ww_pick(f, returns, lo, mid, n)
+	b := ww_pick(f, returns, mid, hi, n)
 	return ww_put(f, [IrInst{op: IR_BR, sub: CC_LT, d: -1, a: ir_reg(n), b: mid, x: a, y: b}], 0, true)
 }
 

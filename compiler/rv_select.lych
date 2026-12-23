@@ -451,11 +451,11 @@ fn rs_sigs(p BkProg, r RrProg) []RvSig {
 	for i, tf in p.cx.prog.funcs {
 		sig := RvSig{params: [], val: RW_NONE, err: tf.fallible}
 		if f := r.funcs[i] {
-			if ir := p.funcs[i] {
-				read := make([]bool, ir.nv)
+			if form := p.funcs[i] {
+				read := make([]bool, form.nv)
 				uses := make([]int, 0)
 				gives := false
-				for b in ir.blocks {
+				for b in form.blocks {
 					for k in b.insts {
 						ir_uses(k, uses)
 						if k.op == IR_RET {
@@ -465,7 +465,7 @@ fn rs_sigs(p BkProg, r RrProg) []RvSig {
 					}
 				}
 				for u in uses { read[u] = true }
-				for k, v in ir.params {
+				for k, v in form.params {
 					cls := RW_WIDE
 					if !f.open { cls = rw_of(f.params[k]) }
 					if !f.open && !f.pinned && !read[v] { cls = RW_NONE }

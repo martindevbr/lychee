@@ -93,16 +93,16 @@ fn xe_inst(e XmEmit, i IrInst, pos int, next int) {
 		xm_bind(a, skip)
 	} else if op == IR_RELEASE {
 		r := xe_src(e, i.a, XM_S1)
-		back := xm_label(a)
+		after := xm_label(a)
 		entry := xm_label(a)
 		if i.sub == 1 {
 			xm_alu(a, 0x85, r, r)
-			xm_jcc(a, CC_EQ, back)
+			xm_jcc(a, CC_EQ, after)
 		}
 		xm_rm(a, 0, 0xFF, 1, r, -1, 1, -8)
 		xm_jcc(a, CC_EQ, entry)
-		xm_bind(a, back)
-		append(e.stubs, XmStub{kind: XT_RELEASE, entry: entry, back: back, reg: r, saved: xe_live_across(e, pos)})
+		xm_bind(a, after)
+		append(e.stubs, XmStub{kind: XT_RELEASE, entry: entry, back: after, reg: r, saved: xe_live_across(e, pos)})
 	} else if op == IR_RET {
 		if i.x == 1 { xe_move(e, RA_RAX, i.a) }
 		if i.y == 1 { xe_move(e, RA_RDX, i.b) }
@@ -380,10 +380,10 @@ fn xe_trap_entry(e XmEmit, msg int, place int) int {
 fn xe_jo(e XmEmit, place int) {
 	if e.g.ovf_log >= 0 {
 		entry := xm_label(e.a)
-		back := xm_label(e.a)
+		after := xm_label(e.a)
 		xm_jump(e.a, 0x0F80, 0x70, entry)
-		xm_bind(e.a, back)
-		append(e.stubs, XmStub{kind: XT_NOTE, entry: entry, back: back, place: place})
+		xm_bind(e.a, after)
+		append(e.stubs, XmStub{kind: XT_NOTE, entry: entry, back: after, place: place})
 		return
 	}
 	xm_jump(e.a, 0x0F80, 0x70, xe_trap_entry(e, e.g.ovf_msg, place))
