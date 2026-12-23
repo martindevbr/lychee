@@ -7,7 +7,7 @@ import "std/compress_formats"
 
 // data as a gzip file (RFC 1952), the format of .gz and of Content-Encoding: gzip.
 fn gzip(data str) str {
-	return __def_all(2, data, 6)
+	return __def_all(2, data)
 }
 
 // What a gzip file holds. Several files in a row, as `cat a.gz b.gz` makes, are read as one.
@@ -22,7 +22,7 @@ fn gunzip_max(data str, max int) !str {
 
 // data in the zlib format (RFC 1950), which PNG, PDF and git use.
 fn zlib_compress(data str) str {
-	return __def_all(1, data, 6)
+	return __def_all(1, data)
 }
 
 fn zlib_decompress(data str) !str {
@@ -31,7 +31,7 @@ fn zlib_decompress(data str) !str {
 
 // Bare deflate data (RFC 1951), without a header or a checksum.
 fn deflate(data str) str {
-	return __def_all(0, data, 6)
+	return __def_all(0, data)
 }
 
 fn inflate(data str) !str {
@@ -43,7 +43,7 @@ fn inflate(data str) !str {
 // Packs data that comes in pieces: `p := packer("gzip")`, then out += pack(p, piece) for each
 // piece, and pack_end(p) once. format is "gzip", "zlib" or "deflate".
 fn packer(format str) Packer {
-	return __def_new(__compress_kind(format), 6, 1 << 40)
+	return __def_new(__compress_kind(format), 1 << 40)
 }
 
 // Packs a piece and returns what is ready of the packed data, often nothing for a small piece.
