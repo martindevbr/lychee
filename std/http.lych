@@ -399,9 +399,11 @@ fn __http_put_header(out []byte, name str, value str) {
 	}
 }
 
-// A byte that may appear in a header name.
+// A byte that may appear in a header name: visible, and none of `:(),/;<>=?@[]{}"\`. One bit
+// for each byte below 64, and one for each from there to 127.
 fn __http_tchar(c int) bool {
-	return c > 32 && c < 127 && c != ':' && c != '(' && c != ')' && c != ',' && c != '/' && c != ';' && c != '<' && c != '>' && c != '=' && c != '?' && c != '@' && c != '[' && c != ']' && c != '{' && c != '}' && c != '"' && c != '\\'
+	if c < 64 { return (0x3FF6CFA00000000 >> c) & 1 == 1 }
+	return c < 128 && (0x57FFFFFFC7FFFFFE >> (c - 64)) & 1 == 1
 }
 
 // The text without CR, LF and NUL, for a header value.
