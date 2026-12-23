@@ -176,6 +176,10 @@ fn end_task(d Side, l Live, code int, why str) bool {
 			for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = unix_time() + days * DAY } }
 		}
 	}
+	if r.state == "failed" || r.state == "killed" {
+		// The same files passed before, perhaps: that is worth nothing now.
+		for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = 0 } }
+	}
 	old := d.past[name] or Past{}
 	// The peak goes down slowly: the next run may need what an earlier one did.
 	p := Past{mem: max(l.peak, old.mem * 9 / 10), ms: ms, load: old.load, bad: said != "", best: old.best}
