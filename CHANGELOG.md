@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- The compiler does less for each program: checking a small one takes a fifth less work, building it a tenth. `std/regex` is twice as fast on lines of a log.
 - On ARM64, key exchange and signatures (X25519, P-256, P-384, RSA) run in machine code: 12 to 37 times fewer instructions for X25519 and P-256.
 - **New module `std/mail`** sends mail: SMTP with TLS always and the certificate checked, text and html, files and pictures, DKIM, and a directory in place of a server for tests. Checked against false servers only, not yet with a real provider. Example: `examples/reset.lych`, passwords set anew by mail.
 - `rsa_sign` in std/crypto makes PKCS #1 v1.5 signatures, for protocols that ask for them.
