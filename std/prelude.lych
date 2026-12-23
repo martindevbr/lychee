@@ -11,7 +11,8 @@ global __free_lists int
 global __live int
 global __types int
 // Bit 0: freed memory is filled, for tests. Bit 1: this thread has made a large block
-// (prelude_large). One test when a block is freed asks for both.
+// (prelude_large). Bit 2: something with many parts is being freed. One test when a block is
+// freed asks for all of them.
 global __memcheck int
 // Linux: the stack pointer at process start, saved by the entry code (argc, argv, envp).
 global __sp0 int
@@ -19,6 +20,12 @@ global __sp0 int
 global __chunks int
 // Their total size.
 global __heap int
+// The rest of the page that new small blocks are cut from, and 1 when it was used before.
+global __bump int
+global __bump_end int
+global __bump_used int
+// Pages that began to wait since __free_lists was emptied into the pages.
+global __waits int
 // Size of those blocks: 0 lets the system layer choose. A thread that waits on one connection asks for less.
 global __hsize int
 
@@ -29,23 +36,30 @@ global __hsize int
 fn __chunk(n int) int {
 	n = (n + 7) & -8
 	if __hp + n > __hend {
-		size := __hsize
-		if size == 0 { size = __os_chunk_size(__heap) }
-		own := n > size >> 1
-		if own { size = __os_chunk_round(n + 32) }
-		p := __os_chunk(size)
-		if p == 0 { __os_exit(4) }
-		__heap = __heap + size
-		__st(p, __chunks)
-		__st(p + 8, size)
-		__chunks = p
-		if own { return p + 32 }
-		__hp = p + 32
-		__hend = p + size
+		p := __chunk_new(n)
+		if p != 0 { return p }
 	}
-	r := __hp
-	__hp = __hp + n
-	return r
+	// From the end, since pages of small blocks are taken from the start.
+	__hend = __hend - n
+	return __hend
+}
+
+// Goes on in a new chunk, or gives the address of one that n bytes have for themselves.
+fn __chunk_new(n int) int {
+	size := __hsize
+	if size == 0 { size = __os_chunk_size(__heap) }
+	own := n > size >> 1
+	if own { size = __os_chunk_round(n + 32) }
+	p := __os_chunk(size)
+	if p == 0 { __os_exit(4) }
+	__heap = __heap + size
+	__st(p, __chunks)
+	__st(p + 8, size)
+	__chunks = p
+	if own { return p + 32 }
+	__hp = p + 32
+	__hend = p + size
+	return 0
 }
 
 // The heap hands out blocks of 32, 48 and 64 bytes and of the powers of two from 128: size
@@ -53,6 +67,133 @@ fn __chunk(n int) int {
 // bytes), the type id (3 bytes) and the class (1 byte). The payload follows it, so a struct
 // of three fields takes 32 bytes. A static object has class 0. A free block holds the address
 // of the next one of its class in place of the header.
+
+// Blocks of up to 512 bytes are cut from pages of 16 KB, whatever their class, one behind the
+// other, so what is made together lies together. A freed block goes on the list of its class in
+// __free_lists and is the next one handed out. But when something with many parts is freed,
+// each block goes on a list in its own page. Pages whose blocks are all free are cut anew, and
+// the lists of others are used up one page at a time. With the lists of the classes alone, each
+// round of building something large and freeing it mixed the order a little more, until each
+// block was in another corner of the memory. A page is at a multiple of its size and starts with
+// 128 bytes:
+//   +0 a bit for each class for which it waits   +8 how many bytes were cut into blocks
+//   +16 to +56 for class 2 to 7 the first free block, +80 to +120 the next page that waits
+//   +64 how many bytes are in the free blocks
+// __free_lists has for each class the first free block, and from +256 on the first page that waits.
+
+const __PAGE = 16384
+const __PAGED = 7
+
+// A block of a class, 2 to 7, of which __free_lists has none: the address of the header, plus 1
+// when the memory was used before.
+fn __page_block(c int) int {
+	size := __class_size(c)
+	while __bump + size > __bump_end {
+		b := __page_next(c)
+		if b != 0 { return b }
+	}
+	b := __bump
+	__bump = b + size
+	return b + __bump_used
+}
+
+// Takes a block, and all others of class c, from the next page that waits; or finds a page to
+// cut new ones from, and then the answer is 0.
+fn __page_next(c int) int {
+	slot := __free_lists + c * 8
+	page := 0
+	while true {
+		page = __ld(slot + 256)
+		if page == 0 { break }
+		b := __ld(page + c * 8)
+		if b != 0 && __ld(page + 64) == __ld(page + 8) {
+			// All free: neither a list in it nor a free byte is left.
+			__fill(page + 16, 56, 0)
+			break
+		}
+		__st(slot + 256, __ld(page + 64 + c * 8))
+		__st(page, __ld(page) ^ (1 << c))
+		// Without a block when it was cut anew since it began to wait.
+		if b != 0 {
+			__st(page + c * 8, 0)
+			next := __ld(b)
+			__st(slot, next)
+			n := 1
+			while next != 0 {
+				next = __ld(next)
+				n += 1
+			}
+			__st(page + 64, __ld(page + 64) - n * __class_size(c))
+			return b + 1
+		}
+	}
+	if __bump_end != 0 {
+		old := (__bump_end - 1) & -__PAGE
+		__st(old + 8, __bump - old - 128)
+	}
+	__bump_used = 1
+	if page == 0 {
+		__bump_used = 0
+		page = (__hp + __PAGE - 1) & -__PAGE
+		if page + __PAGE > __hend {
+			__chunk_new(0)
+			page = (__hp + __PAGE - 1) & -__PAGE
+		}
+		__hp = page + __PAGE
+	}
+	// Until it is cut up, no number of free bytes is all of them.
+	__st(page + 8, -1)
+	__bump = page + 128
+	__bump_end = page + __PAGE
+	return 0
+}
+
+// Puts a block, by the address of its header, on the list of its class, 2 to 7, in its page.
+fn __page_give(b int, c int) {
+	page := b & -__PAGE
+	old := __ld(page + c * 8)
+	__st(b, old)
+	__st(page + c * 8, b)
+	__st(page + 64, __ld(page + 64) + __class_size(c))
+	if old == 0 { __page_wait(page, c) }
+}
+
+fn __page_wait(page int, c int) {
+	if (__ld(page) >> c) & 1 != 0 { return }
+	slot := __free_lists + 256 + c * 8
+	__waits = __waits + 1
+	__st(page, __ld(page) | (1 << c))
+	__st(page + 64 + c * 8, __ld(slot))
+	__st(slot, page)
+}
+
+// The end of freeing something with many parts. After 64 pages, about 1 MB, the blocks in
+// __free_lists go to their pages too: those that were freed one by one meanwhile would keep many
+// pages from being wholly free.
+fn __many_end(before int) {
+	__memcheck = before
+	if before & 4 != 0 || __waits < 64 { return }
+	for c in 2..__PAGED + 1 {
+		b := __ld(__free_lists + c * 8)
+		__st(__free_lists + c * 8, 0)
+		while b != 0 {
+			next := __ld(b)
+			__page_give(b, c)
+			b = next
+		}
+	}
+	__waits = 0
+}
+
+// Whether a freed block may go straight to its free list, or to that of its page: tests fill it
+// first, and a chip has a heap of its own.
+fn __quick() bool {
+	return __memcheck & 5 == 0
+}
+
+fn __many() bool {
+	return __memcheck & 5 == 4
+}
 
 // The class of a block for n bytes of payload.
 fn __class(n int) int {
@@ -111,6 +252,11 @@ fn __block(n int) int {
 		__st(b, c << 56)
 		return b + 1
 	}
+	if c <= __PAGED {
+		b = __page_block(c)
+		__st(b & -2, c << 56)
+		return b
+	}
 	if n > __LARGE { b = __large(n) }
 	if b != 0 { c = __LARGE_CLASS } else { b = __chunk(__class_size(c)) }
 	__st(b, c << 56)
@@ -120,9 +266,9 @@ fn __block(n int) int {
 // The same for the sizes of most structs, which the compiler knows: head is the header.
 fn __new32(head int) int {
 	l := __free_lists
-	if l == 0 { return __alloc_as(24, (head >> 32) & 16777215) }
+	if l == 0 { return __new_cut(head, 32) }
 	b := __ld(l + 16)
-	if b == 0 { return __alloc_as(24, (head >> 32) & 16777215) }
+	if b == 0 { return __new_cut(head, 32) }
 	__st(l + 16, __ld(b))
 	__st(b, head)
 	__st(b + 8, 0)
@@ -134,9 +280,9 @@ fn __new32(head int) int {
 
 fn __new48(head int) int {
 	l := __free_lists
-	if l == 0 { return __alloc_as(40, (head >> 32) & 16777215) }
+	if l == 0 { return __new_cut(head, 48) }
 	b := __ld(l + 24)
-	if b == 0 { return __alloc_as(40, (head >> 32) & 16777215) }
+	if b == 0 { return __new_cut(head, 48) }
 	__st(l + 24, __ld(b))
 	__st(b, head)
 	__st(b + 8, 0)
@@ -144,6 +290,21 @@ fn __new48(head int) int {
 	__st(b + 24, 0)
 	__st(b + 32, 0)
 	__st(b + 40, 0)
+	__live = __live + 1
+	return b + 8
+}
+
+// The same where the page in use has no free block: from the page that blocks are cut from.
+fn __new_cut(head int, size int) int {
+	b := __bump
+	if b + size > __bump_end { return __alloc_as(size - 8, (head >> 32) & 16777215) }
+	__bump = b + size
+	__st(b, head)
+	__st(b + 8, 0)
+	__st(b + 16, 0)
+	__st(b + 24, 0)
+	__st(b + size - 16, 0)
+	__st(b + size - 8, 0)
 	__live = __live + 1
 	return b + 8
 }
@@ -157,8 +318,13 @@ fn __text(n int) int {
 	l := __free_lists
 	if l == 0 { return __text_any(n) }
 	b := __ld(l + 32)
-	if b == 0 { return __text_any(n) }
-	__st(l + 32, __ld(b))
+	if b != 0 {
+		__st(l + 32, __ld(b))
+	} else {
+		b = __bump
+		if b + 64 > __bump_end { return __text_any(n) }
+		__bump = b + 64
+	}
 	__st(b, 288230376151711745)
 	__st(b + 8, n)
 	__st(b + 16, 31)
@@ -242,6 +408,10 @@ fn __rawfree_seen(p int) {
 		return
 	}
 	if __memcheck & 1 != 0 { __fill(p - 8, __class_size(c), 221) }
+	if __memcheck & 4 != 0 && c <= __PAGED {
+		__page_give(p - 8, c)
+		return
+	}
 	slot := __free_lists + c * 8
 	__st(p - 8, __ld(slot))
 	__st(slot, p - 8)
@@ -281,12 +451,6 @@ fn __words_anywhere() bool {
 // then releases its block. Type ids: 0 is a string or a list of plain values, 1 is a list
 // of references, 2 is a map, 3 is a channel, 4 and above are structs and enums described
 // in the type table.
-// Whether a freed block may go straight to its free list: tests fill it first, and a chip has a
-// heap of its own.
-fn __quick() bool {
-	return __memcheck & 1 == 0
-}
-
 fn __free(p int) {
 	t := __tid(p)
 	if t >= 4 {
@@ -321,18 +485,14 @@ fn __free_more(p int, t int) {
 	}
 	if t < 2 {
 		buf := __ld(p + 16)
-		if t == 1 {
-			__free_items(buf, __ld(p))
-		}
+		if t == 1 { __free_items(buf, __ld(p)) }
 		if buf != p + 24 { __rawfree(buf) }
 	} else if t == 2 {
 		keys := __ld(p + 8)
 		vals := __ld(p + 16)
-		// Holes left by delete hold 0, which __dec ignores.
-		for k in 0..__ld(p + 64) {
-			if __ld(p + 48) == 1 { __dec(__ld(keys + k * 8)) }
-			if __ld(p + 56) != 0 { __dec(__ld(vals + k * 8)) }
-		}
+		// Holes left by delete hold 0.
+		if __ld(p + 48) == 1 { __free_items(keys, __ld(p + 64)) }
+		if __ld(p + 56) != 0 { __free_items(vals, __ld(p + 64)) }
 		__release(keys)
 		__release(vals)
 		__release(__ld(p + 24))
@@ -343,10 +503,13 @@ fn __free_more(p int, t int) {
 	__release(p)
 }
 
-// Drops the n references at buf. Short texts that nobody else holds go straight to their free
-// list: the count of a new object is 1, and class 4 leaves out static objects, whose count is high.
+// Drops the n references at buf. Short texts that nobody else holds take a short way: the count
+// of a new object is 1, and class 4 leaves out static objects, whose count is high.
 fn __free_items(buf int, n int) {
+	before := __memcheck
+	if n > 32 { __memcheck = before | 4 }
 	quick := __quick()
+	many := __many()
 	for k in 0..n {
 		q := __ld(buf + k * 8)
 		if q == 0 { continue }
@@ -356,6 +519,9 @@ fn __free_items(buf int, n int) {
 				__st(q - 8, __ld(l + 32))
 				__st(l + 32, q - 8)
 				__live = __live - 1
+			} else if many {
+				__page_give(q - 8, 4)
+				__live = __live - 1
 			} else {
 				__release(q)
 			}
@@ -363,6 +529,7 @@ fn __free_items(buf int, n int) {
 			__dec(q)
 		}
 	}
+	if n > 32 { __many_end(before) }
 }
 
 // A struct, an enum value or a function value whose last reference is gone: type ids from 4 on.
@@ -372,10 +539,15 @@ fn __free_items(buf int, n int) {
 // is not released yet: its first word is how many there are, the next ones are their addresses,
 // and in place of its count and type stands the address of the object that waited before it.
 fn __free_parts(p int, t int) {
+	before := __memcheck
+	turns := 0
 	waiting := 0
 	while true {
+		turns += 1
+		if turns == 32 { __memcheck = before | 4 }
 		c := __ldb(p - 1)
 		next := 0
+		gone := 0
 		if c == 0 {
 			__free_static(p)
 		} else {
@@ -415,14 +587,7 @@ fn __free_parts(p int, t int) {
 				words -= 1
 			}
 			if more == 0 {
-				if c <= 4 && __quick() {
-					slot := __free_lists + c * 8
-					__st(p - 8, __ld(slot))
-					__st(slot, p - 8)
-					__live = __live - 1
-				} else {
-					__release(p)
-				}
+				gone = p
 			} else {
 				__st(p, more)
 				__st(p - 8, waiting | (c << 56))
@@ -430,18 +595,42 @@ fn __free_parts(p int, t int) {
 			}
 		}
 		p = next
-		if p == 0 {
-			if waiting == 0 { return }
+		empty := 0
+		if p == 0 && waiting != 0 {
 			n := __ld(waiting)
 			p = __ld(waiting + n * 8)
 			if n > 1 {
 				__st(waiting, n - 1)
 			} else {
-				done := waiting
-				waiting = __ld(done - 8) & 72057594037927935
-				__st(done - 8, __ldb(done - 1) << 56)
-				__release(done)
+				empty = waiting
+				waiting = __ld(empty - 8) & 72057594037927935
+				__st(empty - 8, __ldb(empty - 1) << 56)
 			}
+		}
+		if gone == 0 {
+			gone = empty
+			empty = 0
+		}
+		while gone != 0 {
+			c = __ldb(gone - 1)
+			b := gone - 8
+			if c <= __PAGED && __many() {
+				__page_give(b, c)
+				__live = __live - 1
+			} else if c <= 4 && __quick() {
+				slot := __free_lists + c * 8
+				__st(b, __ld(slot))
+				__st(slot, b)
+				__live = __live - 1
+			} else {
+				__release(gone)
+			}
+			gone = empty
+			empty = 0
+		}
+		if p == 0 {
+			if turns >= 32 { __many_end(before) }
+			return
 		}
 		t = __tid(p)
 	}
