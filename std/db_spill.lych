@@ -139,7 +139,7 @@ fn __db_commit_spilled(db Db) ! {
 	__st(b + 40, __DB_END)
 	ok = ok && __os_pwrite(db.wal, b + 32, 16, end) && __os_pwrite(db.wal, b, 32, db.walsize)
 	if !ok || !__os_sync_data(db.wal) {
-		__db_drop(db)
+		__db_refuse(db)
 		fail "db: cannot write the log of ${db.path}"
 	}
 	start := db.walsize + 32
@@ -171,9 +171,10 @@ fn __db_commit_spilled(db Db) ! {
 		if run == 0 {
 			p += 1
 		} else if !ok || !__os_pwrite(db.fd, rb, run * 4096, first * 4096) {
-			// The log has the changes: closed without touching it, the next db_open replays it.
+			// The commit stands, for the log has it: closed without touching it, the next db_open replays it.
 			__db_shut(db)
-			fail "db: cannot write ${db.path}; the database is closed and db_open replays its log"
+			ok = false
+			break
 		}
 	}
 	db.slots = make([]int, 0)
@@ -181,5 +182,5 @@ fn __db_commit_spilled(db Db) ! {
 	__db_frames_shrink(db)
 	db.snap = [db.root, db.npages, db.free, db.nfree]
 	__db_trim(db)
-	__db_published(db, changed)
+	if ok { __db_published(db, changed) }
 }

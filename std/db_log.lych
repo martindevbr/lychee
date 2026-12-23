@@ -81,7 +81,8 @@ fn __db_commit(db Db) ! {
 fn __db_write(db Db) ! {
 	if len(db.sums) > 0 { __db_commit_spilled(db)? } else { __db_commit_whole(db)? }
 	if db.walsize > __DB_LOG_LIMIT {
-		__db_checkpoint(db)?
+		// The commit stands, whatever becomes of this: when it fails, the database is over.
+		__db_checkpoint(db) catch e { }
 		__db_tidy(db)
 	}
 }
@@ -130,7 +131,7 @@ fn __db_commit_whole(db Db) ! {
 	off += at
 	if ok { __db_log_ahead(db, off) }
 	if !ok || !__os_sync_data(db.wal) {
-		__db_drop(db)
+		__db_refuse(db)
 		fail "db: cannot write the log of ${db.path}"
 	}
 	db.walsize = off
@@ -160,13 +161,9 @@ fn __db_commit_whole(db Db) ! {
 	db.snap = [db.root, db.npages, db.free, db.nfree]
 	__db_trim(db)
 	if ok { __db_published(db, pages) }
-	// The pages are in the log, which replays them on the next open.
-	if !ok {
-		// The frames may now differ from the file. The log holds the changes: close
-		// without touching it, so that the next db_open replays it.
-		__db_shut(db)
-		fail "db: cannot write ${db.path}; the database is closed and db_open replays its log"
-	}
+	// The commit stands, for the log has it. But the file and the frames may differ now: closed
+	// without touching the log, the next db_open replays it.
+	if !ok { __db_shut(db) }
 }
 
 // Takes what is behind `size` out of the log: the record of a transaction that failed must not be
@@ -177,9 +174,18 @@ fn __db_cut_log(wal int, size int) bool {
 	return __os_pwrite(wal, __buf(__addr(zeros)), 32, size)
 }
 
+// Forgets a commit that did not reach the disk, or only the cache of the system: it must not be found by the
+// next db_open. When the system does not take that either, nobody goes on with this log.
+fn __db_refuse(db Db) {
+	__db_drop(db)
+	if db.open && !__os_sync(db.wal) { __db_shut(db) }
+}
+
 // The main file holds every change: sync it and start the log again.
 fn __db_checkpoint(db Db) ! {
 	if db.walsize <= 32 { return }
+	// After a sync that failed the next one says that all is well, and the log is the only whole copy.
+	if !db.open { fail "db: ${db.path} is closed" }
 	__db_next_epoch(db)?
 }
 
@@ -232,7 +238,11 @@ fn __db_main_epoch(db Db) int {
 // Copies the complete records of the log into the main file. old: only when they were written
 // before epochs. Returns whether there were any. What the system does not give is no end of the log:
 // the records behind it would be lost.
-fn __db_replay(db Db, old bool) !bool {
+//
+// sure: only writes them again where they are, and syncs that. A program that was killed may have left them only in
+// the cache of the system, and after a sync that failed they stay there for good. If the power goes while such a
+// record is being copied into the main file, neither of the two is whole.
+fn __db_replay(db Db, old bool, sure bool) !bool {
 	size := __os_size(db.wal)
 	buf := make([]byte, 255 * 4104)
 	b := __buf(__addr(buf))
@@ -263,19 +273,29 @@ fn __db_replay(db Db, old bool) !bool {
 		if __ld(b) != h || __ld(b + 8) != __DB_END { break }
 		if old && meta[2] != 0 { break }
 		// Its count of pages: a page that is new to the file is in the record.
-		if meta[0] != 0 || meta[1] > __os_size(db.fd) / 4096 + n { fail "db: the log of ${db.path} is damaged" }
+		if !sure && (meta[0] != 0 || meta[1] > __os_size(db.fd) / 4096 + n) { fail "db: the log of ${db.path} is damaged" }
 		done = 0
 		while done < n {
 			m := min(n - done, 255)
 			if __os_pread(db.wal, b, m * 4104, off + 32 + done * 4104) != m * 4104 { fail __db_no_log(db) }
+			if sure && !__os_pwrite(db.wal, b, m * 4104, off + 32 + done * 4104) { fail __db_no_log(db) }
 			for k in 0..m {
 				e := b + k * 4104
+				if sure { break }
 				if __ld(e) < 0 || __ld(e) >= meta[1] { fail "db: the log of ${db.path} is damaged" }
 				if !__os_pwrite(db.fd, e + 8, 4096, __ld(e) * 4096) { fail "db: cannot write ${db.path}" }
 			}
 			done += m
 		}
+		if sure {
+			for part in [[off, 32], [end, 16]] {
+				if __os_pread(db.wal, b, part[1], part[0]) != part[1] || !__os_pwrite(db.wal, b, part[1], part[0]) { fail __db_no_log(db) }
+			}
+		}
 		off = end + 16
+	}
+	if sure && off > 32 {
+		if __os_pread(db.wal, b, 32, 0) != 32 || !__os_pwrite(db.wal, b, 32, 0) || !__os_sync(db.wal) { fail "db: cannot write the log of ${db.path}" }
 	}
 	return off > 32
 }
@@ -305,7 +325,7 @@ fn __db_recover(db Db) ! {
 	// A damaged first page is repaired from the log, whatever its epoch was.
 	ours := db.salt != 0 && (epoch < 1 || epoch == db.salt)
 	applied := false
-	if ours { applied = __db_replay(db, epoch == -1)? }
+	if ours && __db_replay(db, epoch == -1, true)? { applied = __db_replay(db, epoch == -1, false)? }
 	if epoch == -1 && !applied {
 		__db_create(db)?
 		return
@@ -328,16 +348,21 @@ fn __db_recover(db Db) ! {
 	if applied || epoch == 0 || (ours && size > 32) {
 		if epoch == 0 { db.salt = __db_random_epoch()? }
 		__db_next_epoch(db)?
-	} else if ours {
-		db.walsize = 32
 	} else {
-		db.salt = epoch
+		if !ours {
+			// A program that was killed, or a sync that failed, may have left this epoch only in the cache of
+			// the system, which takes it for written. With the one before it on the disk, the new log would be of no use.
+			db.salt = epoch
+			__db_encode_meta(db, b)
+			if !__os_pwrite(db.fd, b, 4096, 0) || !__os_sync(db.fd) { fail "db: cannot write ${db.path}" }
+		}
+		// The same for the log.
 		__db_wal_header(db)?
 	}
 	// Pages past the last one: a compaction that ended before it could cut them off.
 	if __os_size(db.fd) > db.npages * 4096 { __os_truncate(db.fd, db.npages * 4096) }
-	// The name of a new log has to be on the disk too.
-	if size == 0 { __os_sync_dir(db.path) }
+	// The names of the files too: who made them may have been killed before that.
+	__os_sync_dir(db.path)
 }
 
 // A new database: an empty leaf as the root, then the meta page. It is on the disk before the
