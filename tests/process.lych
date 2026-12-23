@@ -23,6 +23,15 @@ test "child process" {
 		print_err("done")
 		exit(0)
 	}
+	if a[0] == "lines" {
+		// Of each line its length and its last byte.
+		while line := read_line() {
+			last := 0
+			if len(line) > 0 { last = int(line[len(line) - 1]) }
+			print("${len(line)}:${last} ")
+		}
+		exit(0)
+	}
 	if a[0] == "deeper" {
 		// A chain without an end but for the one that `lychee test` makes.
 		n := parse_int(a[1]) or 21
@@ -185,4 +194,17 @@ test "a test program that starts itself again and again is stopped" {
 	assert r.code == 2
 	assert starts_with(r.err, "error: this test program has started itself 5 times")
 	assert !contains(r.out + r.err, "tests:")
+}
+
+// Input is read in pieces of 64 KB: the end of a line falls before, on and behind the end of one.
+test "lines at the end of what was read" {
+	for end in ["\n", "\r\n"] {
+		for n in 65531..65541 {
+			r := run([exe_path(), "lines"], RunOptions{input: repeat("a", n) + end + end + "b" + end + repeat("c", 140000) + end + "\rd"})?
+			assert r.out == "${n}:97 0:0 1:98 140000:99 2:100 "
+		}
+	}
+	assert run([exe_path(), "lines"], RunOptions{input: ""})?.out == ""
+	assert run([exe_path(), "lines"], RunOptions{input: "\r"})?.out == "0:0 "
+	assert run([exe_path(), "lines"], RunOptions{input: "x\r\r\n\n"})?.out == "2:13 0:0 "
 }
