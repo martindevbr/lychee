@@ -23,6 +23,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 WINDOWS = os.name == "nt"
 WORD = "taken for unset"
 PROCESSES = 60
+# This suite starts hundreds of processes at once, so it runs alone, after the others, and may.
+ALONE, MANY = "proc_module", 400
 SUITES = "args csv db db_join decimal fs http_client http_gzip json proc_module process regex template time unset_fields url web xlsx zip".split()
 PLANTED = """struct Options {
 	name str
@@ -44,7 +46,8 @@ def lychee(exe, args, cwd=ROOT, opt="fields"):
 
 
 def limit():
-    """Limits this program and all it starts, before it starts anything."""
+    """Limits this program and all it starts, before it starts anything. Gives a function that changes the
+    number on Windows, where it counts only what this program started; elsewhere the limit leaves room."""
     if not WINDOWS:
         import resource
         mine = 0
@@ -60,7 +63,7 @@ def limit():
         if hard != resource.RLIM_INFINITY:
             most = min(most, hard)
         resource.setrlimit(resource.RLIMIT_NPROC, (most, most))
-        return
+        return lambda n: None
     import ctypes
     from ctypes import wintypes
 
@@ -78,6 +81,12 @@ def limit():
     limits = Limits(flags=0x2008, active=PROCESSES)
     if not job or not k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)) or not k.AssignProcessToJobObject(job, k.GetCurrentProcess()):
         sys.exit("cannot limit the number of processes: error %d" % ctypes.get_last_error())
+
+    def change(n):
+        limits.active = n
+        if not k.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits)):
+            sys.exit("cannot change the number of processes: error %d" % ctypes.get_last_error())
+    return change
 
 
 def starts_itself(text):
@@ -103,7 +112,7 @@ def main():
     exe = os.path.join(ROOT, "target", "release", "lychee" + (".exe" if WINDOWS else ""))
     if args and os.path.isfile(args[0]):
         exe = os.path.abspath(args.pop(0))
-    limit()
+    change = limit()
     failed, count = [], 0
     with tempfile.TemporaryDirectory() as tmp:
         for k, given in enumerate(['name: "n"', "most: 4", "next: 5"]):
@@ -148,14 +157,19 @@ def main():
                     return job[0], None, out
             return job[0], (code == 0 or job[1][0] == "run") and WORD not in out and "leaked: " not in out, out
 
-        try:
+        def in_turn():
             with concurrent.futures.ThreadPoolExecutor(2) as pool:
-                for name, good, out in pool.map(one, jobs):
-                    count += 1
-                    if good is None:
-                        print("not counted, fails without the check too: %s: %s" % (name, out[-300:]))
-                    elif not good:
-                        failed.append("%s: %s" % (name, out[-1500:]))
+                yield from pool.map(one, [j for j in jobs if not j[0].startswith(ALONE)])
+            change(MANY)
+            yield from map(one, [j for j in jobs if j[0].startswith(ALONE)])
+
+        try:
+            for name, good, out in in_turn():
+                count += 1
+                if good is None:
+                    print("not counted, fails without the check too: %s: %s" % (name, out[-300:]))
+                elif not good:
+                    failed.append("%s: %s" % (name, out[-1500:]))
         finally:
             for path in glob.glob(os.path.join(ROOT, "tests", "one-%d-*" % os.getpid())):
                 os.remove(path)

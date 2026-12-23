@@ -521,12 +521,14 @@ def lost():
             slow += time.time() - t > 0.25
             if time.time() - t0 > 20:
                 break
-    return "of %d connections without the server %d were slow" % (n + 1, slow)
+    return slow, "of %d connections without the server %d were slow" % (n + 1, slow)
 
 
-def wave(p):
+def wave(p, again=2):
     """What a thousand connections leave behind. Promised is that each is answered; how soon also
-    depends on the system, so the time is printed and has a wide limit."""
+    depends on the system, so the time is printed and has a wide limit. When the system loses
+    connections, it is tried again: Windows refuses one that finds no room with a server, so one that
+    nobody answers was lost on the way, and others without the server are measured as well."""
     before = rss(p)[0]
     cs, where, done = [], "connecting", 0
     t0 = t1 = t2 = time.time()
@@ -547,7 +549,15 @@ def wave(p):
         check("1000 connections", done == 1000, "%d answered with 200" % done)
         print("1000 connections: open in %.1f s, answered in %.1f s more" % (t1 - t0, t2 - t1), flush=True)
     except OSError as e:
-        check("1000 connections", False, "%r after %.1f s while %s: %d were open, %d answered; %s" % (e, time.time() - t0, where, len(cs), done, lost()))
+        after = time.time() - t0
+        slow, without = lost()
+        what = "%r after %.1f s while %s: %d were open, %d answered; %s" % (e, after, where, len(cs), done, without)
+        if again and (slow or (where == "connecting" and getattr(e, "winerror", 0) == 10060)):
+            print("tried again, the system loses connections: 1000 connections: " + what, flush=True)
+            [s.close() for s in cs]
+            time.sleep(5)
+            return wave(p, again - 1)
+        check("1000 connections", False, what)
     [s.close() for s in cs]
     ok = until(lambda: rss(p)[0] - before < 150)
     check("memory after a wave of connections", ok, "%.0f MB before, %.0f after" % (before, rss(p)[0]))
