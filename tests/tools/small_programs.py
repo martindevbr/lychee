@@ -37,10 +37,12 @@ SIZES = [
     # 23 December 2026: 1% more, since short loops begin at the start of a line of the cache.
     ("examples/hello.lych", {"linux": 21000, "windows": 22016, "wasm": 9600}),
     ("examples/primes.lych", {"linux": 21000, "windows": 22016}),
-    ("examples/totals.lych", {"linux": 277000, "windows": 280000}),
+    # 23 December 2026: 1 KB for loops of the library that have a copy for each state of a flag, and
+    # for lengths that stay in registers over calls which make a text.
+    ("examples/totals.lych", {"linux": 278000, "windows": 281000}),
     # 23 December 2026: tables for gzip in a third less time, split without growing its list, and
     # on Linux 4 KB for handing connections over while a handler is slow.
-    ("examples/server.lych", {"linux": 138000, "windows": 134000}),
+    ("examples/server.lych", {"linux": 138000, "windows": 134500}),
     ("examples/notes.lych", {"linux": 200000, "windows": 197500}),
 ]
 

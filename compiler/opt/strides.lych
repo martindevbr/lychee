@@ -1,0 +1,256 @@
+// Pass: addresses that a loop steps instead of adding them up in each turn.
+//
+// In `t += a[i * n + k] * b[k * n + j]` the values settle that no index overflows (guards), and what
+// is left are sums of something from outside and something that changes:
+//
+//     p = i * n + k; x = load [a + p*8]       =>   a1 = a + i*n*8 before the loop;  x = load [a1 + k*8]
+//     q = kn + j;    y = load [b + q*8]       =>   b1 = b + j*8 before the loop;    y = load [b1 + kn*8]
+//     kn = kn + n                             =>   s = b1 + kn*8, too:              y = load [s]; s += n*8
+//
+// Only plain sums are taken apart, which wrap around as addresses do, so the address is the same in
+// every turn whatever the values are. A sum with a check stays.
+
+import "../ir"
+
+// Registers that a loop may keep for all its turns, of the 14 there are.
+const _HELD = 10
+
+struct Stepping {
+	f ir.Func
+	l Loop
+	// writes and reads of each register in the whole function, and which ones the loop writes
+	ndef []int
+	uses []int
+	written []bool
+	// what goes before the loop
+	ahead []ir.Inst
+	// the sums made there: base, what is added, scale, register
+	made [][]int
+	held int
+}
+
+fn strides(f ir.Func, paths Paths) bool {
+	if !_may_stride(f) { return false }
+	ndef := def_counts(f)
+	uses := use_counts(f)
+	ls := loops_on(f, paths) or return false
+	changed := false
+	for l in ls.all {
+		if f.blocks[l.head].depth == 0 || f.blocks[l.head].cold { continue }
+		before := -1
+		ways := 0
+		for p in ls.preds[l.head] {
+			if l.inside[p] { continue }
+			before = p
+			ways += 1
+		}
+		if ways != 1 || op_last(f.blocks[before]).op != ir.IR_JMP { continue }
+		if !_step_loop(f, l, before, ndef, uses) { continue }
+		changed = true
+		ndef = def_counts(f)
+		uses = use_counts(f)
+	}
+	return changed
+}
+
+// A load or store whose address has an index.
+fn _indexed(i ir.Inst) bool {
+	return (i.op == ir.IR_LOAD || i.op == ir.IR_STORE) && ir.is_reg(i.a) && ir.is_reg(i.b)
+}
+
+fn _plain_sum(i ir.Inst) bool {
+	return i.op == ir.IR_BIN && i.sub == ir.IB_ADD && ir.is_reg(i.a)
+}
+
+// Whether some index in a loop is a sum of two registers, or grows by itself: most functions end
+// here.
+fn _may_stride(f ir.Func) bool {
+	index := make([]bool, 0)
+	for b in f.blocks {
+		if b.depth == 0 || b.cold { continue }
+		for i in b.insts {
+			if !_indexed(i) { continue }
+			if len(index) == 0 { index = make([]bool, f.nv) }
+			index[ir.num(i.b)] = true
+		}
+	}
+	if len(index) == 0 { return false }
+	alone := make([]bool, 0)
+	for b in f.blocks {
+		if b.depth == 0 || b.cold { continue }
+		for i in b.insts {
+			if !_plain_sum(i) || !index[i.d] { continue }
+			if i.a == ir.reg(i.d) {
+				if len(alone) == 0 { alone = make([]bool, f.nv) }
+				alone[i.d] = true
+			} else if ir.is_reg(i.b) {
+				return true
+			}
+		}
+	}
+	if len(alone) == 0 { return false }
+	// A counter is compared with the end of its loop, and stays an index.
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_BR || i.op == ir.IR_TRAP {
+				if op_in(alone, i.a) { alone[ir.num(i.a)] = false }
+				if op_in(alone, i.b) { alone[ir.num(i.b)] = false }
+			}
+		}
+	}
+	return contains(alone, true)
+}
+
+fn _step_loop(f ir.Func, l Loop, before int, ndef []int, uses []int) bool {
+	s := Stepping{f: f, l: l, ndef: ndef, uses: uses, written: make([]bool, f.nv), ahead: [], made: [], held: 0}
+	read := make([]bool, f.nv)
+	regs := make([]int, 0)
+	for b, blk in f.blocks {
+		if !l.inside[b] { continue }
+		for i in blk.insts {
+			if i.op == ir.IR_CALL || i.op == ir.IR_SYSCALL { return false }
+			if i.d >= 0 { s.written[i.d] = true }
+			cut_ints(regs)
+			ir.uses(i, regs)
+			for r in regs { read[r] = true }
+		}
+	}
+	for v in 0..len(read) {
+		if read[v] && (!s.written[v] || ndef[v] > 1) { s.held += 1 }
+	}
+	changed := false
+	for b, blk in f.blocks {
+		if !l.inside[b] || blk.cold { continue }
+		k := 0
+		while k < len(blk.insts) {
+			if _apart(s, blk.insts, k) { changed = true } else { k += 1 }
+		}
+	}
+	for v in 0..len(read) {
+		if read[v] && s.written[v] && ndef[v] > 1 && _run(s, v) { changed = true }
+	}
+	if !changed { return false }
+	insts := f.blocks[before].insts
+	last := insts[len(insts) - 1]
+	remove(insts, len(insts) - 1)
+	for i in s.ahead { append(insts, i) }
+	append(insts, last)
+	return true
+}
+
+// Whether operand v is the same in every turn; what was made for that is newer than the list.
+fn _steady(s Stepping, v int) bool {
+	return !ir.is_reg(v) || ir.num(v) >= len(s.written) || !s.written[ir.num(v)]
+}
+
+fn _step_reg(s Stepping) int {
+	s.f.nv += 1
+	return s.f.nv - 1
+}
+
+// base + v * scale, computed before the loop.
+fn _ahead(s Stepping, base int, v int, scale int) int {
+	for m in s.made {
+		if m[0] == base && m[1] == v && m[2] == scale { return m[3] }
+	}
+	by := v
+	if scale != 1 {
+		by = ir.reg(_step_reg(s))
+		append(s.ahead, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SHL, d: ir.num(by), a: v, b: ctz(scale)})
+	}
+	d := ir.reg(_step_reg(s))
+	append(s.ahead, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: ir.num(d), a: base, b: by})
+	append(s.made, [base, v, scale, d])
+	s.held += 1
+	return d
+}
+
+// The sum at insts[k], of something from outside and something else, goes when it is nothing but an
+// index of what follows it in its block. True when it is gone.
+fn _apart(s Stepping, insts []ir.Inst, k int) bool {
+	i := insts[k]
+	if !_plain_sum(i) || !ir.is_reg(i.b) || s.ndef[i.d] != 1 { return false }
+	fixed := i.a
+	moves := i.b
+	if !_steady(s, fixed) {
+		fixed = i.b
+		moves = i.a
+	}
+	if !_steady(s, fixed) || _steady(s, moves) { return false }
+	left := s.uses[i.d]
+	found := make([]ir.Inst, 0)
+	bases := make([]int, 0)
+	for n in k + 1..len(insts) {
+		m := insts[n]
+		if left > 0 && reads(m, ir.reg(i.d)) {
+			if !_indexed(m) || m.b != ir.reg(i.d) || m.a == m.b || m.c == m.b || !_steady(s, m.a) { return false }
+			append(found, m)
+			left -= 1
+			if !contains(bases, m.a) { append(bases, m.a) }
+		}
+		if left == 0 { break }
+		if ir.reg(m.d) == moves { return false }
+	}
+	if left > 0 || len(found) == 0 || s.held + len(bases) > _HELD { return false }
+	for m in found {
+		m.a = _ahead(s, m.a, fixed, m.x)
+		m.b = moves
+	}
+	op_add(s.uses, fixed, -1)
+	op_add(s.uses, moves, len(found) - 1)
+	remove(insts, k)
+	return true
+}
+
+// Register v that grows by the same amount wherever the loop writes it, and is only the index of one
+// list, becomes the address itself.
+fn _run(s Stepping, v int) bool {
+	r := ir.reg(v)
+	var step ?ir.Inst = none
+	found := make([]ir.Inst, 0)
+	for b, blk in s.f.blocks {
+		if !s.l.inside[b] { continue }
+		for i in blk.insts {
+			if i.d == v {
+				if step != none || !_plain_sum(i) || i.a != r || i.b == r || !_steady(s, i.b) { return false }
+				step = i
+			} else if reads(i, r) {
+				if !_indexed(i) || i.b != r || i.a == r || i.c == r || !_steady(s, i.a) { return false }
+				if len(found) > 0 && (found[0].a != i.a || found[0].x != i.x) { return false }
+				append(found, i)
+			}
+		}
+	}
+	if len(found) == 0 || s.uses[v] != len(found) + 1 { return false }
+	scale := found[0].x
+	if i := step {
+		by := 0
+		if ir.is_reg(i.b) {
+			by = i.b
+			if scale != 1 {
+				by = ir.reg(_step_reg(s))
+				append(s.ahead, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SHL, d: ir.num(by), a: i.b, b: ctz(scale)})
+			}
+		} else {
+			by = wrapping_mul(i.b, scale)
+			if !fits32(i.b) || !fits32(by) { return false }
+		}
+		at := _step_reg(s)
+		off := r
+		if scale != 1 {
+			off = ir.reg(_step_reg(s))
+			append(s.ahead, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SHL, d: ir.num(off), a: r, b: ctz(scale)})
+		}
+		append(s.ahead, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: at, a: found[0].a, b: off})
+		i.d = at
+		i.a = ir.reg(at)
+		i.b = by
+		for m in found {
+			m.a = ir.reg(at)
+			m.b = 0
+			m.x = 1
+		}
+		return true
+	}
+	return false
+}
