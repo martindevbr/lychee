@@ -126,11 +126,15 @@ fn ov_loop(f ir.Func, k int) ?OvLoop {
 	last := l.values[l.at]
 	next := OvValue{kind: OV_INDEX, c: 1}
 	if last != next || (l.values[ir.num(br.a)] or last) != next || !ov_alone(l) || !ov_order(l.refs) { return none }
+	// Without either, the program would be empty, and a stop for an overflow would be lost with it.
+	if !l.stored && len(l.reds) == 0 { return none }
 	if len(l.reds) > 0 {
 		if l.over >= 0 && len(l.reds) > 1 { return none }
 		// A float that comes out as zero goes back to the first i, and the others with it. For the
 		// smallest and the largest, turns made again change nothing; a count would be wrong.
 		floats := any(l.red_ops, o => o.op >= ir.VP_FLEAST)
+		// A store would be made again too.
+		if floats && l.stored { return none }
 		if floats && len(l.reds) > 1 && any(l.red_ops, o => o.op == ir.VP_COUNT) { return none }
 		if len(l.reds) > 1 && l.stored && !ov_near(l.bases, l.refs) { return none }
 		if l.over >= 0 && !l.stored { ir.ov_op(l.p, ir.VP_CHECK, l.over, 0, 0) }
