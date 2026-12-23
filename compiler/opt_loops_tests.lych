@@ -1,4 +1,5 @@
-// Tests of the passes that change the shape of loops: opt/states.lych and opt/strides.lych.
+// Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych
+// and opt/unroll.lych.
 
 import "opt_make.lych"
 import "ir"
@@ -103,4 +104,54 @@ test "a loop steps an address instead of adding it up" {
 	o := _summing()
 	o.blocks[0].insts[2] = ot_mov(5, 0)
 	assert opt.strides(o, opt.Paths{}) && any(o.blocks[2].insts, i => i.d == 5)
+}
+
+test "four turns of a short loop at a time" {
+	f := _summing()
+	opt.strides(f, opt.Paths{})
+	turn := len(f.blocks[2].insts) - 2
+	assert opt.unroll(f)
+	// In front: is the list long enough, are four turns left, the turns, and is something left.
+	long := filter(f.blocks, b => len(b.insts) > 2 * turn)
+	assert len(long) == 1 && len(long[0].insts) == 4 * turn + 2
+	// The counter is only an index, so it counts once, and the copies add to the address.
+	loads := filter(long[0].insts, i => i.op == ir.IR_LOAD && i.b == ot_reg(3))
+	assert map(loads, i => i.y) == [0, 8, 16, 24]
+	assert len(filter(long[0].insts, i => i.d == 3)) == 1
+	// The counter is a number of the sum too: it counts in each copy.
+	g := _summing()
+	opt.strides(g, opt.Paths{})
+	for i in g.blocks[2].insts {
+		if i.d == 10 { i.b = ot_reg(3) }
+	}
+	assert opt.unroll(g)
+	assert any(g.blocks, b => len(filter(b.insts, i => i.d == 3 && i.op == ir.IR_BIN && i.b == 1)) == 4)
+	// A product that waits for the one before, a call, another step and an end that moves.
+	for bad in [ot_bin(ir.IB_MUL, 9, ot_reg(9), ot_reg(6)), ot_call(10, []), ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_bin(ir.IB_ADD, 2, ot_reg(2), -1)] {
+		h := _summing()
+		opt.strides(h, opt.Paths{})
+		h.blocks[2].insts[2] = bad
+		assert !opt.unroll(h)
+	}
+	// The counter counts before it is an index.
+	c := _summing()
+	opt.strides(c, opt.Paths{})
+	body := c.blocks[2].insts
+	at := 0
+	while body[at].d != 3 { at += 1 }
+	step := body[at]
+	remove(body, at)
+	c.blocks[2].insts = [step]
+	for i in body { append(c.blocks[2].insts, i) }
+	assert opt.unroll(c)
+	late := filter(c.blocks, b => len(b.insts) > 2 * turn)[0]
+	assert map(filter(late.insts, i => i.op == ir.IR_LOAD && i.b == ot_reg(3)), i => i.y) == [8, 16, 24, 32]
+	// An address that would not fit into the instruction.
+	k := _summing()
+	opt.strides(k, opt.Paths{})
+	for i in k.blocks[2].insts {
+		if i.op == ir.IR_LOAD && i.b == ot_reg(3) { i.y = 2147483640 }
+	}
+	assert opt.unroll(k)
+	assert !any(k.blocks, b => any(b.insts, i => i.op == ir.IR_LOAD && i.y > 2147483647))
 }

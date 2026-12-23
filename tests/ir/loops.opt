@@ -58,28 +58,28 @@ b0:
     v19 = load buf [v1 + 16]
     v25 = load len [v2]
     v26 = load buf [v2 + 16]
-    jmp b13
+    jmp b16
 b1:  ; depth 1
     v6 = 0
-    jmp b11
+    jmp b14
 b2:  ; depth 2
     v8 = 0
     v9 = 0
-    if v3 Gt 0 then b3 else b9
+    if v3 Gt 0 then b3 else b12
 b3:  ; depth 2
     v36 = mul v4, v3
     v31 = add v3, -1
     v32 = add v31, v36
-    if v32 Ult v13 then b4 else b9
+    if v32 Ult v13 then b4 else b12
 b4:  ; depth 2
     v34 = mul v31, v3
     v35 = add v34, v6
-    if v35 Ult v18 then b5 else b9
+    if v35 Ult v18 then b5 else b12
 b5:  ; depth 2
     v45 = or v4, v3
     v46 = or v45, v36
     v47 = or v46, v6
-    if v47 Ule 2147483647 then b6 else b9
+    if v47 Ule 2147483647 then b6 else b12
 b6:  ; depth 2
     v48 = shl v36, 3
     v49 = add v14, v48
@@ -87,16 +87,44 @@ b6:  ; depth 2
     v51 = add v19, v50
     v52 = shl v3, 3
     v53 = v51
-    jmp b7
-b7:  ; depth 3
+    if v3 Gt 3 then b7 else b10
+b7:  ; depth 2
+    v55 = add v3, -3
+    if v9 Lt v55 then b8 else b10
+b8:  ; depth 3
+    v38 = load [v49 + v9*8]
+    v41 = load [v53]
+    v42 = mulo(0) v38, v41
+    v8 = addo(0) v8, v42
+    v53 = add v53, v52
+    v38 = load [v49 + v9*8 + 8]
+    v41 = load [v53]
+    v42 = mulo(0) v38, v41
+    v8 = addo(0) v8, v42
+    v53 = add v53, v52
+    v38 = load [v49 + v9*8 + 16]
+    v41 = load [v53]
+    v42 = mulo(0) v38, v41
+    v8 = addo(0) v8, v42
+    v53 = add v53, v52
+    v38 = load [v49 + v9*8 + 24]
+    v41 = load [v53]
+    v42 = mulo(0) v38, v41
+    v8 = addo(0) v8, v42
+    v53 = add v53, v52
+    v9 = add v9, 4
+    if v9 Lt v55 then b8 else b9
+b9:  ; depth 2
+    if v9 Lt v3 then b10 else b13
+b10:  ; depth 3
     v38 = load [v49 + v9*8]
     v41 = load [v53]
     v42 = mulo(0) v38, v41
     v8 = addo(0) v8, v42
     v9 = add v9, 1
     v53 = add v53, v52
-    if v9 Lt v3 then b7 else b10
-b8:
+    if v9 Lt v3 then b10 else b13
+b11:
     v11 = mulo(0) v4, v3
     v12 = addo(0) v11, v9
     trap if v12 Uge v13 (static 1, 0)
@@ -108,24 +136,24 @@ b8:
     v21 = mulo(0) v15, v20
     v8 = addo(0) v8, v21
     v9 = add v9, 1
-    jmp b9
-b9:
-    if v9 Lt v3 then b8 else b10
-b10:  ; depth 2
+    jmp b12
+b12:
+    if v9 Lt v3 then b11 else b13
+b13:  ; depth 2
     v23 = mulo(2) v4, v3
     v24 = addo(2) v23, v6
     trap if v24 Uge v25 (static 1, 2)
     store [v26 + v24*8], v8
     v6 = add v6, 1
-    jmp b11
-b11:  ; depth 2
-    if v6 Lt v3 then b2 else b12
-b12:  ; depth 1
+    jmp b14
+b14:  ; depth 2
+    if v6 Lt v3 then b2 else b15
+b15:  ; depth 1
     v4 = add v4, 1
-    jmp b13
-b13:  ; depth 1
-    if v4 Lt v3 then b1 else b14
-b14:
+    jmp b16
+b16:  ; depth 1
+    if v4 Lt v3 then b1 else b17
+b17:
     v27 = addo(3) v3, 1
     v28 = load len [v2]
     trap if v27 Uge v28 (static 1, 3)
@@ -134,8 +162,8 @@ b14:
     ret v30
 }
 
-; homes: v0=rcx v1=rdx v3=r9 v2=[0] v4=rax v13=rbx v14=[3] v18=rsi v19=rdx v25=[2] v26=[1] v6=r12 v8=r13 v9=r14 v36=r15 v31=r8 v32=rbp v34=r8 v35=r8 v45=r8 v46=r8 v47=r8 v48=r15 v49=r8 v50=rbp v51=rbp v52=r15 v53=rbp v38=rdi v41=rcx v42=rdi v11=rcx v12=rcx v15=rcx v16=r8 v17=r8 v20=r8 v21=rcx v23=rcx v24=rcx v27=r9 v28=rax v29=rax v30=rax
-; stack slots: 4
+; homes: v0=rcx v1=rdx v3=r9 v2=[0] v4=rax v13=rbx v14=[3] v18=rsi v19=[4] v25=[2] v26=[1] v6=r12 v8=r13 v9=r14 v36=r15 v31=r8 v32=rbp v34=r8 v35=r8 v45=r8 v46=r8 v47=r8 v48=r15 v49=r8 v50=rbp v51=rbp v52=r15 v53=rbp v55=rdi v38=rcx v41=rdx v42=rcx v11=rcx v12=rcx v15=rcx v16=rdx v17=rdx v20=rdx v21=rcx v23=rcx v24=rcx v27=r9 v28=rax v29=rax v30=rax
+; stack slots: 5
 
 fn search_all(v0) {
 b0:

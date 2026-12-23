@@ -26,7 +26,7 @@ import wasm
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LYCHEE = os.environ.get("LYCHEE") or os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
-OFF = {"off": "states", "none": "0", "alone": "reuse,ranges,guards,select,strides,thread,sums,vectors,floats"}
+OFF = {"off": "states", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,sums,vectors,floats"}
 TEXTS = 7
 
 
@@ -206,7 +206,7 @@ class Grid(Case):
         if depth < 2 and self.r.random() < 0.8:
             self.nest(depth + 1)
         else:
-            for _ in range(self.r.randint(1, 3)):
+            for _ in range(self.r.choice([1, 1, 2, 3])):
                 self.turn(2)
         self.ind -= 1
 
@@ -267,10 +267,10 @@ def main():
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--cases", type=int, default=200)
     ap.add_argument("--ways", default="off,none,alone")
-    ap.add_argument("--grids", action="store_true", help="loops with sums as indexes, for the pass that steps addresses (opt/strides.lych)")
+    ap.add_argument("--grids", action="store_true", help="loops with sums as indexes, for the passes that step addresses and take several turns at a time (opt/strides.lych, opt/unroll.lych)")
     a = ap.parse_args()
     if a.grids:
-        OFF.update(off="strides", alone="states,select,thread,sums,vectors,floats,reuse")
+        OFF.update(off="strides,unroll", alone="states,select,thread,sums,vectors,floats,reuse")
     ways = ["all"] + a.ways.split(",")
     print("seed", a.seed, flush=True)
     done = runs = stopped = split = 0

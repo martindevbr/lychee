@@ -23,7 +23,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
 
 
-PASSES = "reuse,ranges,guards,select,states,strides"
+PASSES = "reuse,ranges,guards,select,states,strides,unroll"
 
 
 class Case:

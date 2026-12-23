@@ -1,0 +1,147 @@
+// Pass: four turns of a short loop at a time.
+//
+// A turn of a few instructions costs a jump back and a comparison, and processors take one such jump
+// in a cycle. A loop of one block that counts up by one gets a second form before it:
+//
+//     if n > 3 && k < n - 3 { do { body; body; body; body } while k < n - 3 }
+//     if k < n { the loop as it was }
+//
+// The bodies follow each other in full, with every check, so all happens in the same order.
+
+import "../ir"
+
+const _TIMES = 4
+// Instructions of a body, with the counting and the ends.
+const _BODY = 8
+// With fewer, a turn takes the one cycle that a sum or a store takes anyway.
+const _LEAST = 5
+// Cycles from a value to the same one of the next turn, from which on a shorter turn is no gain.
+const _WAIT = 3
+
+fn unroll(f ir.Func) bool {
+	// Texts and lists of the runtime are mostly short, and every program would carry the copies.
+	if unseen(f.name) { return false }
+	changed := false
+	n := len(f.blocks)
+	order := make([]int, 0)
+	for b in 0..n {
+		blk := f.blocks[b]
+		last := op_last(blk)
+		if blk.depth > 0 && !blk.cold && (last.op == ir.IR_BR || last.op == ir.IR_JMP) {
+			// The test stands at the end of the body, or alone behind it.
+			at := b
+			if last.op == ir.IR_JMP && len(f.blocks[last.x].insts) == 1 { at = last.x }
+			ends := op_last(f.blocks[at])
+			if ends.op == ir.IR_BR && ends.x == b && at >= b {
+				before := _way_in(f, b, at, n)
+				if before >= 0 && _unroll(f, b, at, before, order) { changed = true }
+			}
+		}
+		append(order, b)
+	}
+	if changed { reorder(f, order) }
+	return changed
+}
+
+// The one block that leads into the loop of block b with its test in block `at`, or -1.
+fn _way_in(f ir.Func, b int, at int, n int) int {
+	before := -1
+	for p in 0..n {
+		last := op_last(f.blocks[p])
+		if p == b || p == at || (last.op != ir.IR_JMP && last.op != ir.IR_BR) { continue }
+		if last.x == b && at != b { return -1 }
+		if last.x != at && (last.op == ir.IR_JMP || (last.y != at && last.y != b)) { continue }
+		if before >= 0 || last.x == last.y || (last.op == ir.IR_BR && last.y == b && at != b) { return -1 }
+		before = p
+	}
+	return before
+}
+
+fn _unroll(f ir.Func, b int, tested int, before int, order []int) bool {
+	insts := f.blocks[b].insts
+	ends := op_last(f.blocks[tested])
+	if len(insts) > _BODY || len(insts) < _LEAST || ends.sub != ir.CC_LT || ends.y == b || ends.y == tested || !ir.is_reg(ends.a) || !ir.is_reg(ends.b) { return false }
+	k := ir.num(ends.a)
+	steps := 0
+	at := -1
+	for n, i in insts {
+		op := i.op
+		if op == ir.IR_CALL || op == ir.IR_RELEASE || op == ir.IR_RETAIN || op == ir.IR_COPY || op == ir.IR_FILL || op == ir.IR_SYSCALL { return false }
+		if i.d == ir.num(ends.b) { return false }
+		if i.d != k { continue }
+		if op != ir.IR_BIN || i.sub != ir.IB_ADD || i.a != ends.a || i.b != 1 { return false }
+		steps += 1
+		at = n
+	}
+	if steps != 1 || _waits(insts) { return false }
+	// k only as an index: then the copies count once.
+	only := true
+	for n, i in insts {
+		if n == at || n == len(insts) - 1 { continue }
+		if reads(i, ends.a) && !(_indexed(i) && i.b == ends.a && i.a != i.b && i.c != i.b && fits32(i.y + _TIMES * i.x)) { only = false }
+	}
+	f.nv += 1
+	end := ir.reg(f.nv - 1)
+	body := make([]ir.Inst, 0)
+	for t in 0.._TIMES {
+		for n, i in insts {
+			if n == len(insts) - 1 || (only && n == at) { continue }
+			c := copy_inst(i, 0)
+			if only && _indexed(c) && c.b == ends.a {
+				ahead := t
+				if n > at { ahead += 1 }
+				c.y += ahead * c.x
+			}
+			append(body, c)
+		}
+	}
+	if only { append(body, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: k, a: ends.a, b: _TIMES}) }
+	first := len(f.blocks)
+	depth := f.blocks[before].depth
+	append(body, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ends.a, b: end, x: first + 2, y: first + 3})
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_GT, d: -1, a: ends.b, b: _TIMES - 1, x: first + 1, y: tested}], depth: depth})
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: ir.num(end), a: ends.b, b: 1 - _TIMES}, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ends.a, b: end, x: first + 2, y: tested}], depth: depth})
+	append(f.blocks, ir.Block{insts: body, depth: f.blocks[b].depth})
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ends.a, b: ends.b, x: b, y: ends.y}], depth: depth})
+	last := op_last(f.blocks[before])
+	if last.x == tested { last.x = first } else { last.y = first }
+	for x in first..first + 4 { append(order, x) }
+	return true
+}
+
+// Whether each turn has to wait for the one before: a value goes from turn to turn through
+// operations that take longer than a turn, as in `h = h * 31 + x` or a sum of floats.
+fn _waits(insts []ir.Inst) bool {
+	for carried in insts {
+		if carried.d < 0 { continue }
+		// The registers that depend on it, and the cycles until they are there.
+		regs := [carried.d]
+		cycles := [0]
+		for i in insts {
+			if i.d < 0 { continue }
+			most := -1
+			for n, r in regs {
+				if reads(i, ir.reg(r)) { most = max(most, cycles[n]) }
+			}
+			n := 0
+			while n < len(regs) && regs[n] != i.d { n += 1 }
+			if n == len(regs) {
+				if most < 0 { continue }
+				append(regs, i.d)
+				append(cycles, 0)
+			}
+			if most < 0 { cycles[n] = -99 } else { cycles[n] = most + _cycles(i) }
+		}
+		if cycles[0] >= _WAIT { return true }
+	}
+	return false
+}
+
+fn _cycles(i ir.Inst) int {
+	if i.op == ir.IR_LOAD { return 4 }
+	if i.op == ir.IR_UN && i.sub == ir.IU_SQRT { return 12 }
+	if i.op != ir.IR_BIN { return 1 }
+	if i.sub == ir.IB_DIV || i.sub == ir.IB_REM || i.sub == ir.IB_FDIV { return 12 }
+	if i.sub == ir.IB_MUL || i.sub == ir.IB_MULO || i.sub == ir.IB_MULH || i.sub >= ir.IB_FADD { return 3 }
+	return 1
+}
