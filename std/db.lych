@@ -216,12 +216,13 @@ fn db_fields(pairs []str) map[str]str {
 // path-wal next to it. Only one program at a time can have a database open; all threads of the
 // program can use the Db, each a copy that spawn, a channel or http_serve makes.
 fn db_open(path str) !Db {
-	fd := __os_open_excl(path)
-	if fd == -1 { fail "db: cannot open ${path} (the directory is missing, or it is open already, in another program or here: the threads of a program share the Db of one db_open)" }
-	wal := __os_open_excl("${path}-wal")
+	fd := __db_open_file(path)
+	if fd == -1 { fail "db: cannot open ${path} (the directory is missing, or it is open already, in another program or here: the threads of a program share the Db of one db_open): ${__os_error()}" }
+	wal := __db_open_file("${path}-wal")
 	if wal == -1 {
+		why := __os_error()
 		__os_close(fd)
-		fail "db: cannot open ${path}-wal"
+		fail "db: cannot open ${path}-wal: ${why}"
 	}
 	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), pend: make([]str, 0), seqs: make(map[str]int), over: make(map[str]str), room: max(__os_memory() / 98304, __DB_DIRTY), slots: make([]int, 0), sums: make([]int, 0), slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
 	__db_share_new(db)
@@ -237,6 +238,21 @@ fn db_open(path str) !Db {
 	return db
 }
 
+// On Windows a virus scanner or an indexer may have the file for a moment after a write, and lets nobody write
+// meanwhile: ERROR_SHARING_VIOLATION, or ERROR_ACCESS_DENIED for one that is being deleted. Another db_open
+// gives another error (ERROR_LOCK_VIOLATION), and is refused at once.
+fn __db_open_file(path str) int {
+	end := time_ms() + 1000
+	while true {
+		h := __os_open_excl(path)
+		if h != -1 || __os_name() != "windows" { return h }
+		why := __os_error()
+		if time_ms() > end || !(ends_with(why, "(os error 32)") || ends_with(why, "(os error 5)")) { return -1 }
+		sleep(5)
+	}
+	return -1
+}
+
 // Closes the database, for every thread that uses it.
 fn db_close(db Db) {
 	if !db.open { return }
@@ -244,7 +260,7 @@ fn db_close(db Db) {
 	if db.depth > 0 { db_rollback(db) }
 	if db.pins > 0 {
 		db.pins = 1
-		__db_out(db)
+		__db_go(db)
 	}
 	if !__db_took(db) { return }
 	__db_checkpoint(db) catch e { }

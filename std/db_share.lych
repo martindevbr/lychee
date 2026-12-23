@@ -44,6 +44,8 @@ const __DB_S_LOST = 96
 const __DB_S_MANY = 104
 // The next block that no database uses, the files (T; -1 when closed), and 1 during a commit (T).
 const __DB_S_NEXT = 112
+// 1 when the files of a database that is over are still open, because a thread went on reading.
+const __DB_S_KEPT = 120
 const __DB_S_FD = 128
 const __DB_S_WAL = 136
 const __DB_S_PHASE = 144
@@ -86,6 +88,8 @@ global __db_holds int
 global __db_drops int
 // The number of this thread among those that use databases, 0 before the first use.
 global __db_me int
+// The slot of the read under way, or 0.
+global __db_quick int
 // The shared block whose lock this thread holds, or 0.
 global __db_locked int
 
@@ -175,6 +179,10 @@ fn __db_undo(from int) {
 		__set_shared(broken + __DB_S_OPEN, 0)
 		__db_unlock(broken)
 	}
+	if __db_quick != 0 {
+		__set_shared(__db_quick, 0)
+		__db_quick = 0
+	}
 	h := __db_held
 	while h != 0 && __ld(h) > 0 {
 		n := __ld(h) - 1
@@ -201,9 +209,9 @@ fn __db_undo(from int) {
 }
 
 fn __cleanup_db() {
-	if __db_held == 0 { return }
+	if __db_held == 0 && __db_quick == 0 { return }
 	__db_undo(0)
-	__rawfree(__db_held)
+	if __db_held != 0 { __rawfree(__db_held) }
 	__db_held = 0
 }
 
@@ -249,7 +257,10 @@ fn __db_take_turn(db Db, s int) bool {
 fn __db_give_turn(s int, wipe str) bool {
 	quiet := false
 	over := __get_shared(s + __DB_S_OPEN) == 0
-	if over { quiet = __db_close_files(s, wipe) }
+	if over {
+		__db_lose_states(s)
+		quiet = __db_close_files(s, wipe)
+	}
 	__db_lock(s)
 	called := __ld(s + __DB_S_CALLED)
 	// Who waits for a database that is over goes away without the turn.
@@ -266,6 +277,8 @@ fn __db_give_turn(s int, wipe str) bool {
 		for i in 0..16 { __os_wake_all(s + __DB_S_TURNS + i * 8) }
 	}
 	if quiet { __db_share_old(s) }
+	// The last reader may have ended since the look at the slots, when the turn was not free for it.
+	if over && !quiet && __ld(s + __DB_S_FD) != -1 && !__db_busy(s, 0, 0) { __db_close_if_free(s) }
 	return quiet
 }
 
@@ -323,7 +336,7 @@ fn __db_took(db Db) bool {
 	if db.pins > 0 {
 		db.pin = __db_hold(s, 0)
 		__db_lock(s)
-		__db_take_slot(db, s, db.seen)
+		__db_take_slot(db, s, db.seen, false)
 		__db_unlock(s)
 	}
 	return true
@@ -359,45 +372,60 @@ fn __db_tell(db Db) {
 
 // ---- readers ----
 
-// Before a read: from here to __db_out this thread sees one state. Inside a transaction it has
-// the turn, and nothing changes.
+// Before one read of the library: from here to __db_out this thread sees one state. Inside a transaction
+// it has the turn, and inside db_snapshot a state already. No code of the program runs in between, so
+// one word is enough to give the slot back after a runtime error.
 fn __db_in(db Db) {
+	__db_mine(db)
+	if db.depth > 0 || db.pins > 0 { return }
+	slot := db.slot_at
+	// In this order: a commit first changes the number, then looks at the slots. A new copy has no state
+	// yet, and must not take 0 for one: the slot may be that of another thread by the next step.
+	if db.seen != 0 && __cas(slot, 0, db.seen) == 0 {
+		__db_quick = slot
+		s := db.share
+		if __get_shared(s + __DB_S_NOW) == db.seen && __get_shared(s + __DB_S_DOOR) == 0 && __ld(s + __DB_S_OPEN) != 0 && __ld(s + __DB_S_USE) == db.use { return }
+		__db_quick = 0
+		__set_shared(slot, 0)
+	}
+	__db_in_slowly(db, true)
+}
+
+fn __db_out(db Db) {
+	slot := __db_quick
+	if slot == 0 { return }
+	__db_quick = 0
+	__set_shared(slot, 0)
+	// The last one that read a database that is over closes its files.
+	if __ld(db.share + __DB_S_OPEN) == 0 { __db_close_if_free(db.share) }
+}
+
+// The same for longer, for db_snapshot: the list of holds has it, and it can be in itself.
+fn __db_stay(db Db) {
 	__db_mine(db)
 	if db.depth > 0 { return }
 	if db.pins == 0 {
-		s := db.share
-		slot := db.slot_at
-		now := db.seen
-		db.pin = __db_hold(s, slot)
-		// In this order: a commit first changes the number, then looks at the slots. A new copy has no state
-		// yet, and must not take 0 for one: the slot may be that of another thread by the next step.
-		if now != 0 && __cas(slot, 0, now) == 0 {
-			if __get_shared(s + __DB_S_NOW) != now || __get_shared(s + __DB_S_DOOR) != 0 || __ld(s + __DB_S_OPEN) == 0 || __ld(s + __DB_S_USE) != db.use {
-				__set_shared(slot, 0)
-				__db_in_slowly(db, s)
-			} else {
-				h := __db_held
-				__st(h, __ld(h) + 1)
-			}
-		} else {
-			__db_in_slowly(db, s)
-		}
+		db.pin = __db_hold(db.share, 0)
+		__db_in_slowly(db, false)
 	}
 	db.pins += 1
 }
 
-fn __db_out(db Db) {
-	if db.depth > 0 { return }
+fn __db_go(db Db) {
+	if db.drops != __db_drops { __db_settle(db) }
+	if db.depth > 0 || db.pins == 0 { return }
 	db.pins -= 1
 	if db.pins == 0 {
 		__db_let_go(db.pin)
 		__set_shared(db.slot_at, 0)
+		if __ld(db.share + __DB_S_OPEN) == 0 { __db_close_if_free(db.share) }
 	}
 }
 
 // Another commit is the last one, or another thread uses the slot, or readers have to wait.
-fn __db_in_slowly(db Db, s int) {
+fn __db_in_slowly(db Db, quick bool) {
 	__db_deep()
+	s := db.share
 	__db_lock(s)
 	while __ld(s + __DB_S_DOOR) != 0 && __ld(s + __DB_S_USE) == db.use { __os_cond_wait_ms(s + __DB_S_COND, s, 1000) }
 	if __ld(s + __DB_S_OPEN) == 0 || __ld(s + __DB_S_USE) != db.use {
@@ -405,16 +433,20 @@ fn __db_in_slowly(db Db, s int) {
 		db.open = false
 		__db_die(db, "database used after db_close")
 	}
-	__db_take_slot(db, s, __ld(s + __DB_S_NOW))
+	__db_take_slot(db, s, __ld(s + __DB_S_NOW), quick)
 	if __ld(s + __DB_S_NOW) != db.seen { __db_refresh(db, s) }
 	__db_unlock(s)
 }
 
-// Puts a state into a slot, and the slot into the hold that __db_hold has written.
-fn __db_take_slot(db Db, s int, now int) {
+// Puts a state into a slot, and the slot into __db_quick or into the hold that __db_hold has written.
+fn __db_take_slot(db Db, s int, now int, quick bool) {
 	slot := __db_free_slot(s, db.slot_at)
 	__xchg(slot, now)
 	db.slot_at = slot
+	if quick {
+		__db_quick = slot
+		return
+	}
 	h := __db_held
 	__st(h + 24 + __ld(h) * 32, slot)
 	__st(h, __ld(h) + 1)
@@ -518,7 +550,7 @@ fn __db_belong(db Db) {
 	if __db_me == 0 {
 		__db_me = __xadd(__proc_block() + __DB_THREADS, 1) + 1
 		// Every module there counts from 1.
-		if __os_name() == "wasm" { __db_me = __db_random_epoch() }
+		if __os_name() == "wasm" { __db_me = __db_random_epoch() or 1 }
 		undo := DbUndo{f: __db_undo}
 		__gundo = __ld(__addr(undo))
 	}
@@ -560,25 +592,4 @@ fn __db_join_in(db Db) {
 	// Of a database that is over it takes nothing: the block may belong to the next one.
 	if __ld(s + __DB_S_USE) == db.use && __ld(s + __DB_S_OPEN) != 0 { __st(s + __DB_S_MANY, __ld(s + __DB_S_MANY) + 1) }
 	__db_unlock(s)
-}
-
-// Closes the database for every thread and leaves the log as it is. The files are closed when the turn is given
-// back: by this thread, by the one that has it, or here when nobody has it.
-fn __db_shut(db Db) {
-	if !db.open { return }
-	__db_deep()
-	db.open = false
-	s := db.share
-	if db.pins > 0 {
-		__db_let_go(db.pin)
-		__set_shared(db.slot_at, 0)
-		db.pins = 0
-	}
-	__set_shared(s + __DB_S_OPEN, 0)
-	if db.turns == 0 { __db_close_if_free(s) }
-}
-
-// Closes the files of a database that is over, unless a thread has the turn: that one does it.
-fn __db_close_if_free(s int) {
-	if __cas(s + __DB_S_TURN, 0, 1) == 0 { __db_give_turn(s, "") }
 }

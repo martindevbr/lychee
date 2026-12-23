@@ -109,7 +109,7 @@ fn __db_select_wide(db Db, q Query) []map[str]str {
 		j.base.limit = want
 		out := make([]map[str]str, 0)
 		while true {
-			rows := db_select(db, j.base)
+			rows := __db_select(db, j.base)
 			for r in rows { __db_join_row(db, j, r, out) }
 			if want == 0 || len(out) >= want || len(rows) < j.base.limit { break }
 			j.base.offset += j.base.limit
@@ -118,7 +118,7 @@ fn __db_select_wide(db Db, q Query) []map[str]str {
 		return __db_ordered(out, "", false, q.offset, q.limit)
 	}
 	rows := make([]map[str]str, 0)
-	for r in db_select(db, j.base) { __db_join_row(db, j, r, rows) }
+	for r in __db_select(db, j.base) { __db_join_row(db, j, r, rows) }
 	if q.group != "" || q.sum != "" {
 		if order == "" { order = q.group }
 		g := __db_groups(q)
@@ -159,7 +159,7 @@ fn __db_join(db Db, q Query) DbJoin {
 	}
 	if j.to != "id" && !contains(__db_indexes(db, q.join), j.to) {
 		// No index on the field that has to match: one reading of the table serves all rows.
-		for r in db_select(db, j.other) {
+		for r in __db_select(db, j.other) {
 			v := r[j.to] or ""
 			if !has(j.found, v) { j.found[v] = make([]map[str]str, 0) }
 			append(j.found[v], r)
@@ -184,7 +184,7 @@ fn __db_join_row(db Db, j DbJoin, r map[str]str, out []map[str]str) {
 		if j.all { return }
 		// Rows seen before are kept, up to some thousands: many rows match the same few.
 		if len(j.found) >= 4096 { j.found = make(map[str][]map[str]str) }
-		j.found[v] = db_select(db, __db_and(j.other, Query{eq: v}, j.to))
+		j.found[v] = __db_select(db, __db_and(j.other, Query{eq: v}, j.to))
 	}
 	for o in j.found[v] {
 		row := make(map[str]str)
