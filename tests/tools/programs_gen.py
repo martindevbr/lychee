@@ -74,6 +74,15 @@ class Gen(More):
             t = self.type(sc.pkg, 2, False)
             ps = self.paths(("opt", t), sc)
             o = X(("opt", t), [r.choice(ps)], self.zero(t, sc.pkg)) if ps else self.call(("opt", t), 2, sc)
+            ms = [(n, vt) for n, vt, _ in sc.vars if vt[0] == "map"]
+            if r.randrange(2):
+                # What a map has under a key, also in a map that nobody else holds.
+                key = r.choice([STR, INT])
+                t = self.type(sc.pkg, 1, False)
+                n, vt = r.choice(ms) if ms and r.randrange(4) else (self.lit(("map", key[0], t), 2, sc, False), ("map", key[0], t))
+                t = vt[2]
+                at = r.choice(['"k1"', '"k4"']) if vt[1] == "str" else r.choice(["1", "38"])
+                o = X(("opt", t), [n, "[", r.choice([at, self.ex((vt[1],), 1, sc)]), "]"], self.zero(t, sc.pkg))
             if o:
                 v, s = self.new(), sc.inner()
                 s.vars.append((v, t, False))

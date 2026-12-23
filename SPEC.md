@@ -112,7 +112,7 @@ sort_by(xs, x => x.age)   sort(xs, (a, b) => a.age < b.age)     the same, stable
 make([]T, 0)  make([]T, n, value)  [1, 2]  []  contains(xs, v)  bisect(sorted, v)  pop(xs) T    removes the last and gives it
 map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(xs, f)
 
-{"a": 1}  make(map[str]int)  m[k] = v  m[k] or default  has(m, k)  delete(m, k)  keys(m)     in order of insertion
+{"a": 1}  make(map[str]int)  m[k] = v  m[k] or default  if v := m[k] { }  has(m, k)  delete(m, k)  keys(m)     in order of insertion
 
 split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s)  lower(s)  upper(s)
 replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)

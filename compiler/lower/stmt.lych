@@ -88,6 +88,10 @@ fn lw_stmt(l Lower, s tree.TS) {
 			place(l, end)
 		}
 		TsIfLet(_, slot, e, a, b) {
+			if l.cx.counts[e.ty] == PLAIN {
+				lw_if_found(l, slot, e, a, b)
+				return
+			}
 			lent := l.plan.free[slot]
 			if !lent {
 				k := keep(l, e, slot)
@@ -414,4 +418,40 @@ fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int) {
 	lw_block(l, els)
 	place(l, end)
 	drop_owned(l, outer)
+}
+
+// `if v := m[k] { } else { }` where the values are no references: tests the address of the value
+// that __map_slot gives.
+fn lw_if_found(l Lower, slot int, e tree.TE, a []tree.TS, b []tree.TS) {
+	match e.k {
+		TeMapOr(place_of, _) {
+			match place_of.k {
+				TeCall(name, args) {
+					then := block_new(l)
+					els := block_new(l)
+					end := block_new(l)
+					i := l.cx.index[name]
+					if lends(l, args) {
+						// The map may be gone after the call, so its value is read at once.
+						v := call(l, i, args, PLAIN, none)
+						br(l, ir.CC_NE, l.addr, 0, then, els)
+						place(l, then)
+						mov(l, slot, v)
+					} else {
+						at := call(l, i, args, -1, none)
+						br(l, ir.CC_NE, at, 0, then, els)
+						place(l, then)
+						mov(l, slot, load(l, at, 0, ir.IS_Q8))
+					}
+					lw_block(l, a)
+					jmp(l, end)
+					place(l, els)
+					lw_block(l, b)
+					place(l, end)
+				}
+				else { }
+			}
+		}
+		else { }
+	}
 }
