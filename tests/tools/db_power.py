@@ -188,26 +188,66 @@ fn __os_mark(n int) bool {
 	__note_op(6, 0, n, 0, 0)
 	return true
 }
+fn __os_begin(n int) bool {
+	__note_op(10, 0, n, 0, 0)
+	return true
+}
+fn __os_refused(n int) bool {
+	__note_op(11, 0, n, 0, 0)
+	return true
+}
+// Counts the calls and the syncs, and is true for a sync that has to fail. The program is killed at call DB_DIE.
+fn __bad_sync() bool {
+	at := __proc_block() + 3008
+	n := __ld(at) + 1
+	__st(at, n)
+	for x in split(env("DB_FAIL") or "", ",") {
+		if x == str(n) {
+			// DB_THEN: the program is killed so many calls after that.
+			if t := env("DB_THEN") { __st(at + 16, __ld(at + 8) + (parse_int(t) or 0)) }
+			return true
+		}
+	}
+	return false
+}
+fn __die() {
+	at := __proc_block() + 3016
+	n := __ld(at) + 1
+	__st(at, n)
+	if env("DB_DIE") == str(n) || n == __ld(at + 8) { __os_exit(7) }
+}
 // The files of a program that ended without db_close.
 fn __os_leave(a int, b int) {
 	__os_close(a)
 	__os_close(b)
 }
 fn __os_pwrite(h int, p int, n int, off int) bool {
+	__die()
 	__note_op(1, h, off, p, n)
 	return __os_pwrite0(h, p, n, off)
 }
 fn __os_sync(h int) bool {
+	__die()
+	if __bad_sync() {
+		__note_op(9, h, 0, 0, 0)
+		return false
+	}
 	ok := __os_sync0(h)
 	__note_op(2, h, 0, 0, 0)
 	return ok
 }
 fn __os_sync_data(h int) bool {
+	__die()
+	if __bad_sync() {
+		__note_op(9, h, 0, 0, 0)
+		return false
+	}
 	ok := __os_sync_data0(h)
 	__note_op(8, h, 0, 0, 0)
 	return ok
 }
 fn __os_truncate(h int, size int) bool {
+	__die()
 	__note_op(3, h, size, 0, 0)
 	return __os_truncate0(h, size)
 }
@@ -217,6 +257,7 @@ fn __os_open_excl(path str) int {
 	return h
 }
 fn __os_delete(path str) bool {
+	__die()
 	__note_op(5, 0, 0, __buf(__addr(path)), len(path))
 	return __os_delete0(path)
 }
@@ -227,12 +268,17 @@ fn __os_sync_dir(path str) {
 '''
 
 
-def build(tmp, threads):
-    """The writer with the traced std, and the checker with the real one."""
+def build(tmp, threads, writer=None, broken=None):
+    """The writer with the traced std, and the checker with the real one. broken: (file, text, what is left of it)."""
     # The compiler reads std/ from the directory in LYCHEE_STD.
     lyc = os.path.join(tmp, "lyc" + EXE)
     subprocess.run([LYCHEE, "build", "compiler/lyc.lych", "-o", lyc], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     shutil.copytree(os.path.join(ROOT, "std"), os.path.join(tmp, "std"))
+    if broken:
+        p = os.path.join(tmp, "std", broken[0] + ".lych")
+        s = open(p, encoding="utf-8").read()
+        assert s.count(broken[1]) == 1, broken
+        open(p, "w", encoding="utf-8", newline="\n").write(s.replace(broken[1], broken[2]))
     for osname in ("os_windows", "os_linux"):
         # The system layer is one file or several.
         found = []
@@ -256,9 +302,9 @@ def build(tmp, threads):
     assert "__os_memory() / 98304" in s
     s = s.replace("__os_memory() / 98304", "0")
     # Test functions of the traced system layer, under names a program may use.
-    s += '\nfn db_mark(n int) { __os_mark(n) }\nfn db_leave(db Db) { __os_leave(db.fd, db.wal) }\n'
+    s += '\nfn db_mark(n int) { __os_mark(n) }\nfn db_leave(db Db) { __os_leave(db.fd, db.wal) }\nfn db_begun(n int) { __os_begin(n) }\nfn db_refused(n int) { __os_refused(n) }\nfn db_over(db Db) bool { return __ld(db.share + __DB_S_OPEN) == 0 || !db.open }\n'
     open(p, "w", encoding="utf-8", newline="\n").write(s)
-    writer = (WRITER_THREADS if threads else WRITER).replace("if __os_mark(n) { }", "db_mark(n)").replace("__os_leave(db.fd, db.wal)", "db_leave(db)")
+    writer = (writer or (WRITER_THREADS if threads else WRITER)).replace("if __os_mark(n) { }", "db_mark(n)").replace("__os_leave(db.fd, db.wal)", "db_leave(db)")
     open(os.path.join(tmp, "writer.lych"), "w", newline="\n").write(writer)
     open(os.path.join(tmp, "checker.lych"), "w", newline="\n").write(CHECKER)
     subprocess.run([lyc, "build", "writer.lych", "-o", "writer" + EXE], cwd=tmp, env=dict(os.environ, LYCHEE_STD=os.path.join(tmp, "std")), check=True, stdout=subprocess.DEVNULL)
@@ -281,6 +327,35 @@ class File:
     def __init__(self):
         self.sure = b""
         # The same without the cuts since the last whole sync, when there were any.
+        self.uncut = None
+        self.later = []
+        # What the system shows, and which pages of it the disk will never get by themselves.
+        self.shown = bytearray()
+        self.lost = set()
+
+    def write(self, off, data):
+        """data none: the length."""
+        b = self.shown
+        if data is None:
+            del b[off:]
+            b.extend(bytes(off - len(b)))
+            self.later.append((off, None))
+            return
+        b.extend(bytes(max(off + len(data) - len(b), 0)))
+        b[off:off + len(data)] = data
+        pages = [p for p in range(off // 4096, (off + len(data) - 1) // 4096 + 1) if p in self.lost]
+        # The system writes whole pages: with them goes what it had not written before.
+        for p in pages:
+            self.lost.discard(p)
+            self.later.append((p * 4096, bytes(b[p * 4096:p * 4096 + 4096])))
+        self.later.append((off, data))
+
+    def fail(self, rnd):
+        """A sync that failed: a part is on the disk, the rest is taken for written."""
+        for off, data in self.later:
+            if data is not None:
+                self.lost.update(range(off // 4096, (off + len(data) - 1) // 4096 + 1))
+        self.sure = self.image(rnd)
         self.uncut = None
         self.later = []
 
@@ -351,13 +426,13 @@ def main():
             kind, h, off, data = ops[at]
             at += 1
             if kind == 1:
-                handles[h].later.append((off, data))
+                handles[h].write(off, data)
             elif kind == 2:
                 handles[h].sync()
             elif kind == 8:
                 handles[h].sync_data()
             elif kind == 3:
-                handles[h].later.append((off, None))
+                handles[h].write(off, None)
             elif kind == 4:
                 name = data.decode()
                 if name not in names:

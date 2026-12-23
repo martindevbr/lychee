@@ -255,11 +255,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
-| db_log | 360 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_log | 390 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_rows | 240 | Part of std/db: rows to bytes and back |
 | db_share | 600 | Part of std/db: one database, several threads |
-| db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
+| db_spill | 190 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 570 | Part of std/db: tables, indexes and queries |
 | db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
@@ -343,7 +343,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 460 | Operating system layer for Windows |
 | os_windows_files | 450 | Operating system layer for Windows: files |
-| os_windows_net | 400 | Operating system layer for Windows: sockets, for std/http and its client |
+| os_windows_net | 420 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 530 | Operating system layer for Windows: running other programs |
