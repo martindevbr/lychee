@@ -95,6 +95,14 @@ fn main() ! {
 }
 """
 
+BRIEF = """fn main() {
+	s := 0
+	n := parse_int(args()[0]) or 0
+	for i in 0..n { s = (s ^ (i * 7)) % 1000003 }
+	println(s >= 0)
+}
+"""
+
 # 100000 objects at one line, 300000 at the other.
 OBJECTS = """struct P { a int  b int }
 
@@ -185,6 +193,12 @@ total = re.search(r"about (\d+) objects", err)
 check("objects: how many", total and 396000 <= int(total.group(1)) <= 401000, err)
 check("objects: points", near(err, r"objects\.lych:12 in points", 75, 1.5), err)
 check("objects: names", near(err, r"objects\.lych:5 in names", 25, 1.5), err)
+# A short program many times, each time with another length, so that it ends at every point of the
+# sampler's round. On Windows the sampler could have the program stopped just then, and nobody was
+# left to let it go on.
+for i in range(50):
+    code, out, err = profile("brief.lych", BRIEF, [], [str(600000 + i * 77777)], {})
+    ends("brief run %d" % i, code, out, err, 0, "true\n")
 # A program that would run for ever.
 code, out, err = profile("ever.lych", "fn main() {\n\ts := 1\n\twhile s != -1 { s = (s * 31 + 7) % 1000003 }\n}\n", ["--for", "1"], [], {})
 check("--for", code == 0 and near(err, r"ever\.lych:3 in main", 100, 2), err)
