@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- The website has a new look: a half-peeled lychee whose flesh holds a program that the compiler refuses, corrects and runs, lanes that show how threads share the work, and documents that are easier to read. It works without JavaScript and without motion.
 - **The website is built by a Lychee program**, `lychee run site/build.lych`, with a Markdown reader of its own, in half the time of the Python program that it replaces: about 3 seconds for 116 pages.
 - The skill for agents (`SKILLS/lychee`) is written anew: one page that is enough for a small program, and a page for each larger subject. What an agent reads before a typical task went down by 9 to 40%. CI compiles and runs every example in it.
 
