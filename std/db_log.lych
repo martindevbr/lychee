@@ -29,9 +29,12 @@ fn __db_wal_header(db Db) ! {
 	__st(b + 16, __db_sum(11, b, 16))
 	if !__os_pwrite(db.wal, b, 32, 0) { fail "db: cannot write the log of ${db.path}" }
 	if !__os_sync(db.wal) { fail "db: cannot sync the log of ${db.path}" }
-	if !__os_truncate(db.wal, 32) { fail "db: cannot shorten the log of ${db.path}" }
+	// A log that this program has written keeps its place on the disk for the next records
+	// (__db_log_ahead). The records still in it have an older epoch, so they are none.
+	keep := max(min(db.walroom, __DB_LOG_LIMIT), 32)
+	if db.walroom != keep && !__os_truncate(db.wal, keep) { fail "db: cannot shorten the log of ${db.path}" }
 	db.walsize = 32
-	db.walroom = 32
+	db.walroom = keep
 }
 
 // Called before the sync of a record that ends at `end`. A sync takes about twice as long when the
