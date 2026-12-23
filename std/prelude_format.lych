@@ -21,6 +21,13 @@ fn round(x float) int {
 	return i
 }
 
+fn __not_zero(digits []byte) bool {
+	for c in digits {
+		if c != '0' { return true }
+	}
+	return false
+}
+
 // A float with a fixed number of decimals: fmt(3.14159, 2) is "3.14". The exact value of x
 // is rounded to the nearest; a tie goes away from zero, so fmt(0.125, 2) is "0.13".
 fn fmt(x float, decimals int) str {
@@ -44,12 +51,8 @@ fn fmt(x float, decimals int) str {
 		}
 	}
 	t := __fmt_exact(x, d)
-	nonzero := false
-	for c in t {
-		if c != '0' { nonzero = true }
-	}
 	out := make([]byte, 0)
-	if neg && nonzero { append(out, '-') }
+	if neg && __not_zero(t) { append(out, '-') }
 	n := len(t)
 	// The digits before the point: all but the last d, or a zero.
 	if n <= d { append(out, '0') }

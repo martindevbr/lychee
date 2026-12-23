@@ -72,6 +72,7 @@ fn build(g Guard, o Loop, body []int, before int, latch int, grows int, after []
 				for w in g.waiting {
 					if w.v == i.d { fits = false }
 				}
+				if g.short && i.sub == ir.IB_ADDO && old.a == ir.reg(g.k) && old.b == g.step { fits = true }
 				if fits && ir.unchecked(i.sub) >= 0 {
 					i.sub = ir.unchecked(i.sub)
 					i.x = 0

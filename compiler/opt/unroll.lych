@@ -60,7 +60,8 @@ fn _way_in(f ir.Func, b int, at int, n int) int {
 fn _unroll(f ir.Func, b int, tested int, before int, order []int) bool {
 	insts := f.blocks[b].insts
 	ends := op_last(f.blocks[tested])
-	if len(insts) > _BODY || len(insts) < _LEAST || ends.sub != ir.CC_LT || ends.y == b || ends.y == tested || !ir.is_reg(ends.a) || !ir.is_reg(ends.b) { return false }
+	if len(insts) > _BODY || len(insts) < _LEAST || (ends.sub != ir.CC_LT && ends.sub != ir.CC_ULT) || ends.y == b || ends.y == tested || !ir.is_reg(ends.a) || !ir.is_reg(ends.b) { return false }
+	// Without a sign the way in and every test have none either; an end below 0 is none for the copies.
 	k := ir.num(ends.a)
 	steps := 0
 	at := -1
@@ -98,11 +99,11 @@ fn _unroll(f ir.Func, b int, tested int, before int, order []int) bool {
 	if only { append(body, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: k, a: ends.a, b: _TIMES}) }
 	first := len(f.blocks)
 	depth := f.blocks[before].depth
-	append(body, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ends.a, b: end, x: first + 2, y: first + 3})
+	append(body, ir.Inst{op: ir.IR_BR, sub: ends.sub, d: -1, a: ends.a, b: end, x: first + 2, y: first + 3})
 	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_GT, d: -1, a: ends.b, b: _TIMES - 1, x: first + 1, y: tested}], depth: depth})
-	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: ir.num(end), a: ends.b, b: 1 - _TIMES}, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ends.a, b: end, x: first + 2, y: tested}], depth: depth})
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: ir.num(end), a: ends.b, b: 1 - _TIMES}, ir.Inst{op: ir.IR_BR, sub: ends.sub, d: -1, a: ends.a, b: end, x: first + 2, y: tested}], depth: depth})
 	append(f.blocks, ir.Block{insts: body, depth: f.blocks[b].depth})
-	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ends.a, b: ends.b, x: b, y: ends.y}], depth: depth})
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ends.sub, d: -1, a: ends.a, b: ends.b, x: b, y: ends.y}], depth: depth})
 	last := op_last(f.blocks[before])
 	if last.x == tested { last.x = first } else { last.y = first }
 	for x in first..first + 4 { append(order, x) }

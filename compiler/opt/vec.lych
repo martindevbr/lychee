@@ -125,7 +125,7 @@ fn ov_loop(f ir.Func, k int) ?OvLoop {
 	}
 	last := l.values[l.at]
 	next := OvValue{kind: OV_INDEX, c: 1}
-	if last != next || (l.values[ir.num(br.a)] or last) != next || !ov_alone(l) || !ov_order(l) { return none }
+	if last != next || (l.values[ir.num(br.a)] or last) != next || !ov_alone(l) || !ov_order(l.refs) { return none }
 	if len(l.reds) > 0 {
 		if l.over >= 0 && len(l.reds) > 1 { return none }
 		// A float that comes out as zero goes back to the first i, and the others with it. For the
@@ -176,17 +176,17 @@ fn ov_alone(l OvLoop) bool {
 	all := use_counts(l.f)
 	for v in keys(l.written) {
 		if v == l.at || contains(l.reds, v) { continue }
-		if all[v] != (inside[v] or 0) { return false }
+		if all[v] != (inside[v] or 0) && !_unread(l.f, op_last(l.f.blocks[l.head]).y, v) { return false }
 	}
 	return true
 }
 
 // True when no turn reads or writes what another of its group writes, for places in the same
 // list. Places in different ones are compared before the loop.
-fn ov_order(l OvLoop) bool {
-	for s in l.refs {
+fn ov_order(refs []OvRef) bool {
+	for s in refs {
 		if !s.store { continue }
-		for r in l.refs {
+		for r in refs {
 			if r.base != s.base || r.disp == s.disp || abs(r.disp - s.disp) >= 32 { continue }
 			// What is read ahead, before the store, is what the loop would have read.
 			if r.store || r.order > s.order || r.disp < s.disp { return false }
@@ -479,7 +479,7 @@ fn ov_enter(l OvLoop) {
 		append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: p, a: ir.reg(t), b: b.list})
 		append(places, ir.reg(p))
 	}
-	insts = ov_apart(l, insts, places, depth)
+	insts = ov_apart(f, l.refs, l.head, insts, places, depth)
 	from := l.at
 	parts := make([][]ir.VecOp, 0)
 	for r in 0..max(len(l.reds), 1) { append(parts, ov_part(l, r)) }
@@ -538,12 +538,11 @@ fn ov_unless(f ir.Func, insts []ir.Inst, depth int, br ir.Inst) {
 
 // For each place that is stored to and each other list: they must start at the same element,
 // or 32 bytes apart or more. Lists are apart as a whole; only raw memory of the library is not.
-fn ov_apart(l OvLoop, insts []ir.Inst, places []int, depth int) []ir.Inst {
-	f := l.f
+fn ov_apart(f ir.Func, refs []OvRef, loop int, insts []ir.Inst, places []int, depth int) []ir.Inst {
 	done := make([]int, 0)
-	for s in l.refs {
+	for s in refs {
 		if !s.store { continue }
-		for r in l.refs {
+		for r in refs {
 			key := (s.base << 32) | (r.base << 24) | ((r.disp - s.disp) & 0xFFFFFF)
 			if r.base == s.base || contains(done, key) { continue }
 			append(done, key)
@@ -553,7 +552,7 @@ fn ov_apart(l OvLoop, insts []ir.Inst, places []int, depth int) []ir.Inst {
 			append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: t, a: ir.reg(x), b: r.disp - s.disp + 31})
 			append(insts, ir.Inst{op: ir.IR_BR, sub: ir.CC_UGT, d: -1, a: ir.reg(t), b: 62, x: len(f.blocks) + 2, y: len(f.blocks) + 1})
 			append(f.blocks, ir.Block{insts: insts, depth: depth, cold: false})
-			insts = [ir.Inst{op: ir.IR_BR, sub: ir.CC_NE, d: -1, a: ir.reg(x), b: s.disp - r.disp, x: l.head, y: len(f.blocks) + 1}]
+			insts = [ir.Inst{op: ir.IR_BR, sub: ir.CC_NE, d: -1, a: ir.reg(x), b: s.disp - r.disp, x: loop, y: len(f.blocks) + 1}]
 			append(f.blocks, ir.Block{insts: insts, depth: depth, cold: false})
 			insts = []
 		}

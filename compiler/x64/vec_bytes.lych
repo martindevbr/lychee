@@ -1,0 +1,132 @@
+// Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with
+// SSE2 for what is left, or for all where the processor has no more.
+
+import "../back"
+import "../ir"
+import "../native"
+
+// Writes the program out for r.wide, for as long as whole groups are left. When there is none it
+// goes to `few`, and to `done` with the turn that ends the loop when the program looks for it.
+fn byte_program(r Run, few int, done int) {
+	a := r.e.a
+	ops := r.v.ops
+	regs := r.regs
+	step := 8 * r.lanes
+	gathered := xv_slot(r, words(r.v) - 1)
+	// The last i at which a group can start.
+	load(a, S1, back.RA_RSP, xv_slot(r, XV_END))
+	alu_i(a, 5, S1, step)
+	alu(a, 0x39, S0, S1)
+	jcc(a, ir.CC_GT, few)
+	store(a, back.RA_RSP, xv_slot(r, XV_FROM), S1)
+	for k, o in ops {
+		if o.op <= ir.VP_SCALAR { _outside(r, o, regs[k]) } else if o.op >= ir.VP_LEAST { fill(r, regs[k], 0) }
+	}
+	again := native.label(a)
+	out := native.label(a)
+	align_loop(a)
+	native.bind(a, again)
+	for k, o in ops { _byte_turn(r, o, regs[k], out) }
+	alu_i(a, 0, S0, step)
+	xm_rm(a, 1, 0x3B, S0, back.RA_RSP, -1, 1, xv_slot(r, XV_FROM))
+	jcc(a, ir.CC_LE, again)
+	if r.v.finds {
+		rest := native.label(a)
+		jmp(a, rest)
+		native.bind(a, out)
+		// bsf r11d, r11d; add r10, r11
+		xm_rr(a, 0, 0x0FBC, S1, S1)
+		alu(a, 0x01, S0, S1)
+		if r.wide { native.hex(a.code, "C5F877") }
+		jmp(a, done)
+		native.bind(a, rest)
+		if r.wide { native.hex(a.code, "C5F877") }
+		return
+	}
+	native.bind(a, out)
+	for k, o in ops {
+		if o.op < ir.VP_LEAST { continue }
+		xv_rm(r, 0x11, regs[k], back.RA_RSP, -1, 1, xv_slot(r, 0))
+		if r.wide { native.hex(a.code, "C5F877") }
+		if o.op == ir.VP_SUM8 { gather(r, ir.VP_COUNT, gathered) } else { _together(r, o.op, gathered) }
+		return
+	}
+	if r.wide { native.hex(a.code, "C5F877") }
+}
+
+fn _byte_turn(r Run, o ir.VecOp, d int, out int) {
+	a := r.e.a
+	op := o.op
+	if op == ir.VP_STOP {
+		// pmovmskb r11d, x
+		xv_rr(r, 0xD7, S1, 0, r.regs[o.a])
+		if o.b == 1 {
+			// xor r11d, all: what is left are the lanes without the bit.
+			all := 0xFFFF
+			if r.wide { all = -1 }
+			xm_rr(a, 0, 0x81, 6, S1)
+			d32(a, all)
+		} else {
+			xm_rr(a, 0, 0x85, S1, S1)
+		}
+		jcc(a, ir.CC_NE, out)
+	} else if op == ir.VP_SUM8 {
+		// psadbw against zeros: the sum of each 8 lanes.
+		xv_op(r, 0xF6, 0, r.regs[o.b], r.regs[o.a])
+		xv_op(r, 0xD4, d, d, 0)
+	} else if op >= ir.VP_MOST8 {
+		xv_op(r, _folds(op), d, d, r.regs[o.b])
+	} else {
+		turn(r, o, d, out)
+	}
+}
+
+// The instruction that puts two groups of a gathering together: pmaxub, por, pxor.
+fn _folds(op int) int {
+	if op == ir.VP_OR8 { return 0xEB }
+	if op == ir.VP_XOR8 { return 0xEF }
+	return 0xDE
+}
+
+// Puts the bytes in the first words of the frame together, and that with the word at `to`.
+fn _together(r Run, op int, to int) {
+	a := r.e.a
+	fold := _folds(op)
+	// movupd xmm0, [first half]
+	_half(r, 0, 0)
+	if r.wide {
+		_half(r, 1, 2)
+		sse(a, 0x66, fold, 0, 1)
+	}
+	n := 8
+	while n > 0 {
+		sse(a, 0x66, 0x28, 1, 0)
+		// psrldq xmm1, n
+		sse(a, 0x66, 0x73, 3, 1)
+		xm_b(a, n)
+		sse(a, 0x66, fold, 0, 1)
+		n = n / 2
+	}
+	movq_rx(a, S1, 0)
+	// movzx r11d, r11b
+	xm_rr(a, 0, 0x0FB6, S1, S1)
+	if op == ir.VP_LEAST8 { alu_i(a, 6, S1, 255) }
+	if op == ir.VP_OR8 {
+		xm_rm(a, 1, 0x0B, S1, back.RA_RSP, -1, 1, to)
+	} else if op == ir.VP_XOR8 {
+		xm_rm(a, 1, 0x33, S1, back.RA_RSP, -1, 1, to)
+	} else {
+		// cmp r11, [to]; cmovg or cmovl r11, [to]
+		xm_rm(a, 1, 0x3B, S1, back.RA_RSP, -1, 1, to)
+		cc := 0x0F4F
+		if op == ir.VP_MOST8 { cc = 0x0F4C }
+		xm_rm(a, 1, cc, S1, back.RA_RSP, -1, 1, to)
+	}
+	store(a, back.RA_RSP, to, S1)
+}
+
+// movupd x, [the two words of the frame from k on]
+fn _half(r Run, x int, k int) {
+	xm_b(r.e.a, 0x66)
+	xm_rm(r.e.a, 0, 0x0F10, x, back.RA_RSP, -1, 1, xv_slot(r, k))
+}

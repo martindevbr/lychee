@@ -51,6 +51,8 @@ struct Opts {
 	sums bool
 	// loops over lists with vectors, for a target that has them
 	vectors bool
+	// the same for lists of bytes and flags, and for texts
+	bytes bool
 	// float constants of loops in registers, and the smaller and the larger float without a jump
 	floats bool
 	// ints of more than 32 bits stay in registers over a loop (hold)
@@ -63,7 +65,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, unroll: on, select: on, sums: on, vectors: false, bytes: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -92,6 +94,7 @@ fn opts(text str) Opts {
 		if n == "select" { o.select = false }
 		if n == "sums" { o.sums = false }
 		if n == "vectors" { o.vectors = false }
+		if n == "bytes" { o.bytes = false }
 		if n == "floats" { o.floats = false }
 	}
 	return o
@@ -154,13 +157,14 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.
-	if o.sum_run < 0 && !o.vectors && !o.floats && !o.states && !o.strides && !o.unroll { return }
+	if o.sum_run < 0 && !o.vectors && !o.bytes && !o.floats && !o.states && !o.strides && !o.unroll { return }
 	for of in funcs {
 		if f := of {
 			if !any(f.blocks, b => b.depth > 0) { continue }
 			changed := o.sum_run >= 0 && sums(f, o.sum_run)
 			if o.vectors && vectors(f) { changed = true }
 			paths := Paths{}
+			if o.bytes && byte_loops(f, paths) { changed = true }
 			if o.strides && strides(f, paths) { changed = true }
 			if o.unroll && unroll(f) {
 				changed = true

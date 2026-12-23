@@ -6,11 +6,11 @@ b0:
     v2 = 0
     v3 = 2
     v9 = addo(1) v0, 1
+    v10 = load len [v8]
+    v11 = load buf [v8 + 16]
     jmp b10
 b1:  ; depth 1
-    v10 = load len [v8]
     trap if v3 Uge v10 (static 2, 3)
-    v11 = load buf [v8 + 16]
     v12 = load8 [v11 + v3*1]
     if v12 Ne 0 then b9 else b2
 b2:  ; depth 1
@@ -25,14 +25,12 @@ b5:  ; depth 1
     if v3 Ule 2147483647 then b6 else b8
 b6:  ; depth 2
     store8 [v11 + v5*1], 1
-    v5 = addo(6) v5, v3
+    v5 = add v5, v3
     if v5 Le v0 then b6 else b9
 b7:
-    v15 = load len [v8]
-    trap if v5 Uge v15 (static 2, 7)
-    v16 = load buf [v8 + 16]
-    store8 [v16 + v5*1], 1
-    v5 = addo(6) v5, v3
+    trap if v5 Uge v10 (static 2, 6)
+    store8 [v11 + v5*1], 1
+    v5 = addo(7) v5, v3
     jmp b8
 b8:
     if v5 Le v0 then b7 else b9
@@ -46,7 +44,7 @@ b11:
     ret v2
 }
 
-; homes: v0=rbx v6=rcx v7=r8 v8=rax v2=rcx v3=rdx v9=r8 v10=r9 v11=rsi v12=rdi v5=rdi v15=r9 v16=r9
+; homes: v0=rbx v6=rcx v7=r8 v8=rax v2=rcx v3=rdx v9=r8 v10=r9 v11=rsi v12=rdi v5=rdi
 ; stack slots: 0
 
 fn matmul(v0, v1, v2, v3) {
@@ -522,31 +520,57 @@ b0:
     v8 = load buf [v0 + 16]
     v11 = load len [v1]
     v12 = load buf [v1 + 16]
-    if v7 Ugt 0 then b1 else b4
+    if v7 Ugt 0 then b1 else b8
 b1:
-    if v7 Le v11 then b2 else b4
-b2:  ; depth 1
+    if v7 Le v11 then b2 else b8
+b2:
+    if v7 Gt 3 then b3 else b6
+b3:
+    v15 = add v7, -3
+    if v3 Ult v15 then b4 else b6
+b4:  ; depth 1
+    v13 = load [v8 + v3*8]
+    v14 = addo(0) v2, v13
+    v2 = v14
+    store [v12 + v3*8], v14
+    v13 = load [v8 + v3*8 + 8]
+    v14 = addo(0) v14, v13
+    v2 = v14
+    store [v12 + v3*8 + 8], v14
+    v13 = load [v8 + v3*8 + 16]
+    v14 = addo(0) v14, v13
+    v2 = v14
+    store [v12 + v3*8 + 16], v14
+    v13 = load [v8 + v3*8 + 24]
+    v14 = addo(0) v14, v13
+    v2 = v14
+    store [v12 + v3*8 + 24], v14
+    v3 = add v3, 4
+    if v3 Ult v15 then b4 else b5
+b5:
+    if v3 Ult v7 then b6 else b9
+b6:  ; depth 1
     v13 = load [v8 + v3*8]
     v14 = addo(0) v2, v13
     v2 = v14
     store [v12 + v3*8], v14
     v3 = add v3, 1
-    if v3 Ult v7 then b2 else b5
-b3:
+    if v3 Ult v7 then b6 else b9
+b7:
     v9 = load [v8 + v3*8]
     v10 = addo(0) v2, v9
     v2 = v10
     trap if v3 Uge v11 (static 1, 2)
     store [v12 + v3*8], v10
     v3 = add v3, 1
-    jmp b4
-b4:
-    if v3 Ult v7 then b3 else b5
-b5:
+    jmp b8
+b8:
+    if v3 Ult v7 then b7 else b9
+b9:
     ret v2
 }
 
-; homes: v0=rcx v1=rdx v2=rax v3=r8 v7=r9 v8=rcx v11=rbx v12=rdx v13=rbx v14=rbx v9=rsi v10=rsi
+; homes: v0=rcx v1=rdx v2=rax v3=r8 v7=r9 v8=rcx v11=rbx v12=rdx v15=rbx v13=rsi v14=rdi v9=rsi v10=rsi
 ; stack slots: 0
 
 fn insertion(v0) {
@@ -791,27 +815,52 @@ b17:
     release? v44
     v47 = static 9
     v233 = 0
+    v234 = 0
     v235 = 0
     v237 = load len [v47]
     v239 = load buf [v47 + 16]
-    if v237 Gt 0 then b18 else b23
+    v295 = min 16, v237
+    jmp b23
 b18:  ; depth 1
     v240 = load8 [v239 + v235*1]
     if v240 Eq 32 then b19 else b20
 b19:  ; depth 1
-    v235 = add v235, 1
-    if v235 Lt v237 then b18 else b23
+    v234 = 0
+    jmp b22
 b20:  ; depth 1
-    v233 = addo(10) v233, 1
-    v235 = add v235, 1
-    if v235 Lt v237 then b21 else b23
+    if v234 Ne 0 then b22 else b21
 b21:  ; depth 1
-    v240 = load8 [v239 + v235*1]
-    if v240 Eq 32 then b19 else b22
+    v234 = 1
+    v233 = addo(10) v233, 1
+    jmp b22
 b22:  ; depth 1
     v235 = add v235, 1
-    if v235 Lt v237 then b21 else b23
-b23:
+    jmp b23
+b23:  ; depth 1
+    if v235 Lt v295 then b18 else b24
+b24:
+    if v235 Lt v237 then b26 else b30
+b25:
+    v295 = v237
+    jmp b23
+b26:
+    v297 = sub v237, v235
+    if v297 Lt 16 then b25 else b27
+b27:
+    v298 = add v235, -1
+    if v298 Ugt 2305843009213693952 then b25 else b28
+b28:
+    if v233 Gt 4611686018427387904 then b25 else b29
+b29:
+    v299, err v233 = vectors 3(v235, v237, v239, v233)
+    v235 = v299
+    v300 = load8 [v239 + v299*1 - 1]
+    v301 = set(eq) v300, 32
+    v302 = mul v301, 255
+    v303 = and v302, 1
+    v234 = xor v303, 1
+    jmp b25
+b30:
     v49 = call __itoa(v233)
     v244 = call __cat3(0, v231, v49, 0)
     release? v231
@@ -871,8 +920,9 @@ b23:
     vectors 0: 0 = load 0 0 0; 1 = least 0 0 0
     vectors 1: 0 = load 0 0 0; 1 = most 0 0 0
     vectors 2: 0 = load 0 0 0; 1 = const 1 0 0; 2 = greater 0 1 0; 3 = count 0 2 0
+    vectors 3: 0 = const 0 0 0; 1 = load 0 0 0; 2 = const 2314885530818453536 0 0; 3 = equal8 1 2 0; 4 = load 0 -1 0; 5 = equal8 4 2 0; 6 = const -1 0 0; 7 = xor 5 6 0; 8 = or 3 7 0; 9 = const 72340172838076673 0 0; 10 = andn 8 9 0; 11 = andn 3 10 0; 12 = sum8 0 11 0
 }
 
-; homes: v86=rbx v87=rax v90=rax v93=rsi v3=rax v97=rdi v98=rax v100=rax v101=rax v104=rbp v5=rax v108=rax v109=rcx v112=rcx v115=rcx v7=rdx v119=rax v120=rcx v123=rcx v126=rcx v9=rdx v130=rax v131=rcx v134=rcx v137=rcx v11=rdx v139=rcx v140=rax v144=r8 v145=r9 v282=rax v283=rax v284=rdx v146=rdx v13=rbx v14=r8 v150=rdi v152=rcx v153=rax v155=r8 v157=r9 v286=rax v287=rax v288=rdx v158=rdx v17=rbx v162=r12 v19=r8 v165=rbx v172=rax v173=rcx v174=rdx v167=r8 v168=rdx v169=r9 v290=rdi v291=r9 v181=rdi v182=rcx v22=rdi v187=r12 v24=r8 v190=rbx v193=rcx v194=rax v198=rdx v199=r8 v200=r9 v202=r9 v27=rdi v205=r12 v29=r8 v208=rbx v31=rax v32=rdi v211=r12 v34=r8 v214=rbx v36=rdi v37=r12 v218=rax v219=rcx v222=rcx v225=r13 v39=rcx v40=rax v41=rdi v228=r12 v43=rax v44=rbx v45=r8 v231=rdi v47=rax v233=rcx v235=rdx v237=r8 v239=rax v240=r9 v49=rbx v244=r12 v51=r8 v247=rbx v53=rax v54=rdi v250=r12 v56=r8 v253=rbx v58=rax v59=rdi v256=rbp v61=r8 v259=rbx v63=rcx v64=rdx v65=rax v66=rdi v262=rbp v68=r8 v265=rbx v70=rax v71=rdi v268=rbp v73=r8 v271=rbx v75=rax v76=rdi v274=rbp v78=r8 v277=rbx v80=rax v81=rsi v280=rax
+; homes: v86=rbx v87=rax v90=rax v93=rsi v3=rax v97=rdi v98=rax v100=rax v101=rax v104=rbp v5=rax v108=rax v109=rcx v112=rcx v115=rcx v7=rdx v119=rax v120=rcx v123=rcx v126=rcx v9=rdx v130=rax v131=rcx v134=rcx v137=rcx v11=rdx v139=rcx v140=rax v144=r8 v145=r9 v282=rax v283=rax v284=rdx v146=rdx v13=rbx v14=r8 v150=rdi v152=rcx v153=rax v155=r8 v157=r9 v286=rax v287=rax v288=rdx v158=rdx v17=rbx v162=r12 v19=r8 v165=rbx v172=rax v173=rcx v174=rdx v167=r8 v168=rdx v169=r9 v290=rdi v291=r9 v181=rdi v182=rcx v22=rdi v187=r12 v24=r8 v190=rbx v193=rcx v194=rax v198=rdx v199=r8 v200=r9 v202=r9 v27=rdi v205=r12 v29=r8 v208=rbx v31=rax v32=rdi v211=r12 v34=r8 v214=rbx v36=rdi v37=r12 v218=rax v219=rcx v222=rcx v225=r13 v39=rcx v40=rax v41=rdi v228=r12 v43=rax v44=rbx v45=r8 v231=rdi v47=rax v233=rcx v234=rdx v235=r8 v237=r9 v239=rax v295=rbx v240=r12 v297=rbx v298=rbx v299=rdx v300=rdx v301=rdx v302=rdx v303=rdx v49=rbx v244=r12 v51=r8 v247=rbx v53=rax v54=rdi v250=r12 v56=r8 v253=rbx v58=rax v59=rdi v256=rbp v61=r8 v259=rbx v63=rcx v64=rdx v65=rax v66=rdi v262=rbp v68=r8 v265=rbx v70=rax v71=rdi v268=rbp v73=r8 v271=rbx v75=rax v76=rdi v274=rbp v78=r8 v277=rbx v80=rax v81=rsi v280=rax
 ; stack slots: 0
 

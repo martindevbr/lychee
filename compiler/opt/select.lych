@@ -35,8 +35,12 @@ fn op_select(f ir.Func, floats bool) bool {
 				ni := n.insts[0]
 				if to < 0 && op_last(y).x == op_last(n).x && yi.op == ir.IR_MOV && ni.op == ir.IR_MOV && yi.d == ni.d {
 					op := -1
-					if yi.a == br.a && ni.a == br.b { op = picks(br.sub, true) }
-					if op < 0 && yi.a == br.b && ni.a == br.a { op = picks(br.sub, false) }
+					p := source(blk, br.a)
+					q := source(blk, br.b)
+					v := source(blk, yi.a)
+					other := source(blk, ni.a)
+					if v == p && other == q { op = picks(br.sub, true) }
+					if op < 0 && v == q && other == p { op = picks(br.sub, false) }
 					if op >= 0 {
 						append(made, ir.Inst{op: ir.IR_BIN, sub: op, d: yi.d, a: br.a, b: br.b})
 						to = op_last(y).x

@@ -1,0 +1,509 @@
+// Pass: loops over bytes and flags, 16 or 32 turns at a time.
+//
+// The loops of vec.lych have one block. Here a turn may have an `if`, `&&`, `break` and `return`:
+// each block of the loop has a mask, the lanes that come through it, and where two ways meet a
+// register has the value of either way by such a mask. So
+//
+//     for i in 0..len(s) { if s[i] == a || s[i] == b { n += 1 } }
+//
+// becomes a program that compares 32 bytes at once and adds up how many are equal. The program
+// stands before the loop as it was written (bytes_enter.lych), which makes the turns that are left
+// and also those that are not like the others: a group with a lane that leaves the loop is not
+// begun, and neither is one that reaches the end of a list whose index is checked in the loop.
+// So all stops, with their messages, are those of the loop.
+//
+// A flag that says how the turn before ended (`inside = c != ' '`) is what the same operations
+// give for the bytes one place earlier.
+
+import "../ir"
+
+// Instructions and blocks of a loop at most.
+const BY_LONGEST = 72
+const BY_BLOCKS = 24
+
+// The index i + inv + c is below lim, or the loop does what vectors do not. `length` when lim is the
+// length of a list.
+struct ByLimit {
+	inv int
+	c int
+	lim int
+	length bool
+}
+
+struct ByLoop {
+	f ir.Func
+	head int
+	latch int
+	inside []bool
+	m ByMasks
+	// the register that counts the turns
+	at int
+	// the registers that the loop writes
+	written []int
+	bases []OvBase
+	refs []OvRef
+	scalars []int
+	limits []ByLimit
+	// loads of lengths and element addresses, which the loop does not change, before it
+	early []ir.Inst
+	// what must not hold before the loop, as conditions of traps
+	never []ir.Inst
+	// registers that a checked sum adds to, and places i + inv with a check
+	bounded []int
+	place_sums []int
+	sums_index bool
+	// other registers that every turn adds one to, and for each the register before the loop with
+	// what it is ahead of i
+	seconds []int
+	ahead []int
+	// the lanes that end the loop, as a mask
+	stop int
+	// what is to be stored, not written out yet: the node, where, and its mask
+	wait_v int
+	wait_at OvRef
+	wait_mask int
+	stores bool
+	// the block whose test ends the loop when i reaches `end`, and that test
+	tested int
+	end int
+	// that test comes after a turn
+	after bool
+	reds []int
+	red_ops []ir.VecOp
+	// registers that become a constant when a lane says so, by the number in reds
+	sets []int
+	// a register that is read behind the loop has its value of the last turn
+	tail bool
+	// Registers with how the turn before ended, which the program reads: the register, and what it is
+	// at the end of a turn, a node of `turn` or, when flags has 1 for it, a mask.
+	hands []int
+	hand_nodes []int
+	flags []int
+	turn []ir.VecOp
+	first_c int
+}
+
+// Where a way through a turn leads into a block: its mask and the registers then.
+struct ByWay {
+	mask int
+	regs map[int]ByValue
+}
+
+// Gives every loop over bytes that allows it a program for vectors in front.
+fn byte_loops(f ir.Func, paths Paths) bool {
+	// The functions of the runtime are in every program and mostly see short texts.
+	if unseen(f.name) || !any(f.blocks, b => b.depth > 0 && !b.cold && any(b.insts, i => i.sub == ir.IS_B1 && (i.op == ir.IR_LOAD || i.op == ir.IR_STORE))) { return false }
+	found := make([]ByLoop, 0)
+	ls := loops_on(f, paths) or return false
+	for k, o in ls.all {
+		// Only the innermost ones.
+		if any(ls.all[..k], p => o.inside[p.head]) { continue }
+		if l := by_loop(f, o, ls) { append(found, l) }
+	}
+	if len(found) == 0 { return false }
+	n := len(f.blocks)
+	before := make([][]int, 0)
+	after := make([][]int, 0)
+	for _ in 0..n {
+		append(before, [])
+		append(after, [])
+	}
+	for l in found {
+		first := 0
+		while !l.inside[first] { first += 1 }
+		last := n - 1
+		while !l.inside[last] { last -= 1 }
+		from := len(f.blocks)
+		by_enter(l, n)
+		for k in from..len(f.blocks) {
+			// What a loop with an early end does after its first turns stands behind it.
+			if k == from || !by_later(l) { append(before[first], k) } else { append(after[last], k) }
+		}
+	}
+	order := make([]int, 0)
+	for b in 0..n {
+		for k in before[b] { append(order, k) }
+		append(order, b)
+		for k in after[b] { append(order, k) }
+	}
+	reorder(f, order)
+	paths.known = false
+	return true
+}
+
+// ---- which loops ----
+
+fn by_loop(f ir.Func, o Loop, ls Loops) ?ByLoop {
+	// A loop that guards made a better copy of has depth 0.
+	if len(o.latches) != 1 || f.blocks[o.head].depth == 0 || f.blocks[o.head].cold || o.size > BY_BLOCKS { return none }
+	written := make([]int, 0)
+	size := 0
+	bytes := false
+	for b, inside in o.inside {
+		if !inside { continue }
+		size += len(f.blocks[b].insts)
+		if size > BY_LONGEST { return none }
+		for i in f.blocks[b].insts {
+			if i.op > ir.IR_STORE && i.op != ir.IR_TRAP && i.op != ir.IR_JMP && i.op != ir.IR_BR { return none }
+			if (i.op == ir.IR_LOAD || i.op == ir.IR_STORE) && i.sub == ir.IS_B1 { bytes = true }
+			if i.d >= 0 && !contains(written, i.d) { append(written, i.d) }
+		}
+	}
+	if !bytes { return none }
+	order := by_order(f, o) or return none
+	p := ir.program()
+	m := by_masks(p)
+	l := ByLoop{f: f, head: o.head, latch: o.latches[0], inside: o.inside, m: m, at: -1, written: written, stop: by_never(), wait_v: -1, wait_at: OvRef{}, wait_mask: by_never(), tested: -1, first_c: 0}
+	by_counters(l, o, ls)
+	if l.at < 0 || !by_test(l) { return none }
+	for _ in l.seconds { append(l.ahead, reg(f)) }
+	regs := make(map[int]ByValue)
+	for r in written { regs[r] = ByValue{kind: BY_CARRY, a: r} }
+	regs[l.at] = ByValue{kind: BY_INDEX}
+	for k, r in l.seconds { regs[r] = ByValue{kind: BY_INDEX, a: ir.reg(l.ahead[k])} }
+	ways := make([][]ByWay, 0)
+	for _ in order { append(ways, []) }
+	append(ways[0], ByWay{mask: by_always(), regs: regs})
+	for k, b in order {
+		if len(ways[k]) == 0 { continue }
+		w := by_meet(l, ways[k], !any(ways[k + 1..], x => len(x) > 0))
+		insts := f.blocks[b].insts
+		for n in 0..len(insts) - 1 {
+			if !by_step(l, insts[n], w) { return none }
+		}
+		br := insts[len(insts) - 1]
+		if br.op == ir.IR_JMP {
+			if br.x == l.head { regs = w.regs } else { append(ways[by_find(order, br.x)], w) }
+			continue
+		}
+		yes := by_branch(l, b, br, w) or return none
+		for side in 0..2 {
+			to := br.x
+			holds := yes
+			if side == 1 {
+				to = br.y
+				holds = by_not(yes)
+			}
+			mask := by_and(m, w.mask, holds)
+			if !l.inside[to] {
+				if mask == by_never() { continue }
+				if l.stores { return none }
+				l.stop = by_or(m, l.stop, mask)
+			} else if to == l.head {
+				regs = w.regs
+			} else if mask != by_never() {
+				append(ways[by_find(order, to)], ByWay{mask: mask, regs: by_copy(w.regs)})
+			}
+		}
+	}
+	if !by_write(l) || !by_ends(l, regs) { return none }
+	return by_fits(l)
+}
+
+fn by_find(order []int, b int) int {
+	for k, x in order {
+		if x == b { return k }
+	}
+	return -1
+}
+
+fn by_copy(regs map[int]ByValue) map[int]ByValue {
+	out := make(map[int]ByValue)
+	for r, v in regs { out[r] = v }
+	return out
+}
+
+// The blocks of the loop, each after all that lead to it, or none when there is a loop inside.
+fn by_order(f ir.Func, o Loop) ?[]int {
+	order := make([]int, 0)
+	// 1 for a block on the way from the head, 2 for one that is done
+	state := make([]int, len(f.blocks))
+	stack := [o.head]
+	step := [0]
+	state[o.head] = 1
+	while len(stack) > 0 {
+		top := len(stack) - 1
+		t := succ(op_last(f.blocks[stack[top]]), step[top])
+		if t < 0 {
+			append(order, stack[top])
+			state[stack[top]] = 2
+			remove(stack, top)
+			remove(step, top)
+			continue
+		}
+		step[top] += 1
+		if !o.inside[t] || t == o.head || state[t] == 2 { continue }
+		if state[t] == 1 { return none }
+		state[t] = 1
+		append(stack, t)
+		append(step, 0)
+	}
+	reverse(order)
+	return order
+}
+
+// Finds the register that counts the turns: in every turn it grows by one, once, and it says
+// where bytes are.
+fn by_counters(l ByLoop, o Loop, ls Loops) {
+	f := l.f
+	for b, inside in l.inside {
+		if !inside || !dominates(ls.idom, b, l.latch) { continue }
+		for i in f.blocks[b].insts {
+			if i.op != ir.IR_BIN || (i.sub != ir.IB_ADD && i.sub != ir.IB_ADDO) || i.b != 1 || !ir.is_reg(i.a) { continue }
+			v := ir.num(i.a)
+			if v != i.d && !by_moves(l, i.d, v) { continue }
+			if by_writes(l, v) != 1 { continue }
+			if l.at < 0 && by_tested(l, v, i.d) { l.at = v } else if by_places(l, v) { append(l.seconds, v) }
+		}
+	}
+}
+
+// Whether v says where a byte is.
+fn by_places(l ByLoop, v int) bool {
+	for b, inside in l.inside {
+		if inside && any(l.f.blocks[b].insts, i => (i.op == ir.IR_LOAD || i.op == ir.IR_STORE) && i.b == ir.reg(v)) { return true }
+	}
+	return false
+}
+
+// Whether the loop has v = t.
+fn by_moves(l ByLoop, t int, v int) bool {
+	for b, inside in l.inside {
+		if inside && any(l.f.blocks[b].insts, i => i.op == ir.IR_MOV && i.d == v && i.a == ir.reg(t)) { return true }
+	}
+	return false
+}
+
+fn by_writes(l ByLoop, v int) int {
+	n := 0
+	for b, inside in l.inside {
+		if inside { n += len(filter(l.f.blocks[b].insts, i => i.d == v)) }
+	}
+	return n
+}
+
+// Whether the end of the loop looks at v, or at t, which is v + 1.
+fn by_tested(l ByLoop, v int, t int) bool {
+	for b, inside in l.inside {
+		if !inside { continue }
+		br := op_last(l.f.blocks[b])
+		if br.op == ir.IR_BR && (l.inside[br.x] != l.inside[br.y] || b == l.latch) && (br.a == ir.reg(v) || br.a == ir.reg(t)) && (br.sub == ir.CC_LT || br.sub == ir.CC_ULT) { return true }
+	}
+	return false
+}
+
+// Finds the test that ends the loop: `if i < end` at the start of a turn, or after one.
+fn by_test(l ByLoop) bool {
+	head := l.f.blocks[l.head]
+	for b in [l.head, l.latch] {
+		br := op_last(l.f.blocks[b])
+		if br.op != ir.IR_BR || (br.sub != ir.CC_LT && br.sub != ir.CC_ULT) || !l.inside[br.x] || l.inside[br.y] { continue }
+		if ir.is_reg(br.b) && contains(l.written, ir.num(br.b)) { continue }
+		l.end = br.b
+		l.tested = b
+		if br.x == l.head {
+			// v = i + 1; i = v; if v < end
+			if br.a != ir.reg(l.at) && !by_moves(l, ir.num(br.a), l.at) { continue }
+			l.after = true
+			return true
+		}
+		// What stands before the test in its block runs once more than the turns.
+		if b == l.head && br.a == ir.reg(l.at) && all(head.insts[..len(head.insts) - 1], i => i.op == ir.IR_LOAD) { return true }
+	}
+	return false
+}
+
+// ---- one turn ----
+
+// The state at the start of a block, where several ways meet. Lanes that left the loop are in none
+// of them; so when no way leads around the block it has all lanes.
+fn by_meet(l ByLoop, ways []ByWay, all bool) ByWay {
+	w := ways[0]
+	for o in ways[1..] {
+		for r in l.written {
+			w.regs[r] = by_merge(l, o.mask, w.regs[r], o.regs[r])
+		}
+		w.mask = by_or(l.m, w.mask, o.mask)
+	}
+	if all { w.mask = by_always() }
+	return w
+}
+
+// What an operand holds.
+fn by_value(l ByLoop, w ByWay, v int) ByValue {
+	if ir.is_reg(v) {
+		if x := w.regs[ir.num(v)] { return x }
+		// The length of a list, read before the loop, has a new register.
+	}
+	return by_outside(v)
+}
+
+fn by_step(l ByLoop, i ir.Inst, w ByWay) bool {
+	op := i.op
+	if op == ir.IR_LOAD {
+		if i.sub == ir.IS_LEN || i.sub == ir.IS_BUF {
+			a := by_value(l, w, i.a)
+			if a.kind != BY_OUTSIDE || !ir.is_reg(a.a) || i.b != 0 { return false }
+			w.regs[i.d] = by_outside(ir.reg(by_early(l, i, a.a)))
+			return true
+		}
+		// A load after a store sees what that one wrote.
+		if !by_write(l) { return false }
+		at := by_place(l, i, w, false)
+		if at < 0 { return false }
+		w.regs[i.d] = by_byte(by_load(l, l.refs[at]), 0, 255)
+		return true
+	}
+	if op == ir.IR_STORE {
+		at := by_place(l, i, w, true)
+		if at < 0 { return false }
+		v := by_bits(l, by_value(l, w, i.c))
+		if v < 0 { return false }
+		r := l.refs[at]
+		if l.wait_v >= 0 && (l.wait_at.base != r.base || l.wait_at.disp != r.disp) && !by_write(l) { return false }
+		if l.wait_v < 0 {
+			l.wait_v = v
+			l.wait_mask = w.mask
+		} else {
+			l.wait_v = by_choose(l.m, w.mask, v, l.wait_v)
+			l.wait_mask = by_or(l.m, l.wait_mask, w.mask)
+		}
+		l.wait_at = r
+		return true
+	}
+	if op == ir.IR_MOV {
+		w.regs[i.d] = by_value(l, w, i.a)
+		return true
+	}
+	if op == ir.IR_TRAP { return by_trap(l, i, w) }
+	a := by_value(l, w, i.a)
+	if op == ir.IR_UN {
+		if i.sub == ir.IU_NEG {
+			x := by_bits(l, a)
+			if x < 0 { return false }
+			w.regs[i.d] = by_low(by_op(l.m, ir.VP_SUB8, by_const(l.m, 0), x))
+			return true
+		}
+		if i.sub != ir.IU_NOT { return false }
+		if a.kind == BY_MASK || a.kind == BY_CARRY {
+			w.regs[i.d] = by_flag(by_not(by_mask(l.m, a) or return false))
+			return true
+		}
+		x := by_exact(l, a) or return false
+		w.regs[i.d] = by_byte(by_op(l.m, ir.VP_XOR, x.a, by_const(l.m, 1)), 0, x.hi | 1)
+		return true
+	}
+	w.regs[i.d] = by_binary(l, i, a, by_value(l, w, i.b)) or return false
+	return true
+}
+
+// The node with the bytes at a place; without a store in between it is read once.
+fn by_load(l ByLoop, r OvRef) int {
+	if !l.stores {
+		for k, o in l.m.p.ops {
+			if o.op == ir.VP_LOAD && o.a == r.base && o.b == r.disp { return k }
+		}
+	}
+	return by_op(l.m, ir.VP_LOAD, r.base, r.disp)
+}
+
+// Adds the store that waits to the program. False when the loop may still end after it.
+fn by_write(l ByLoop) bool {
+	if l.wait_v < 0 { return true }
+	m := l.m
+	v := l.wait_v
+	if !l.stores { by_stops(l) }
+	if l.wait_mask != by_always() { v = by_choose(m, l.wait_mask, v, by_op(m, ir.VP_LOAD, l.wait_at.base, l.wait_at.disp)) }
+	l.stores = true
+	ir.ov_op(m.p, ir.VP_STORE, l.wait_at.base, l.wait_at.disp, v)
+	l.wait_v = -1
+	return true
+}
+
+// The end of the loop for a lane, before anything of its group is written.
+fn by_stops(l ByLoop) {
+	if l.stop == by_never() { return }
+	n := l.stop >> 1
+	o := l.m.p.ops[n]
+	// x >= 128 is the highest bit of x.
+	if o.op == ir.VP_EQUAL8 && l.m.p.ops[o.a].op == ir.VP_MAX8 && l.m.p.ops[o.a].a == o.b && by_known(l.m, l.m.p.ops[o.a].b) == 128 { n = o.b }
+	ir.ov_op(l.m.p, ir.VP_STOP, n, l.stop & 1, 0)
+}
+
+// The register with the length or the element address that an instruction loads: read before the
+// loop. Its list is there even when no turn comes to the load, since only bytes decide that.
+fn by_early(l ByLoop, i ir.Inst, a int) int {
+	for e in l.early {
+		if e.a == a && e.y == i.y && e.sub == i.sub { return e.d }
+	}
+	d := reg(l.f)
+	append(l.early, ir.Inst{op: ir.IR_LOAD, sub: i.sub, d: d, a: a, y: i.y})
+	return d
+}
+
+// The number of the place that a load or store of a byte goes to, or -1.
+fn by_place(l ByLoop, i ir.Inst, w ByWay, store bool) int {
+	if i.sub != ir.IS_B1 || i.x != 1 || !ir.is_reg(i.a) || !ir.is_reg(i.b) { return -1 }
+	a := by_value(l, w, i.a)
+	x := by_value(l, w, i.b)
+	if a.kind != BY_OUTSIDE || x.kind != BY_INDEX { return -1 }
+	base := OvBase{list: a.a, inv: x.a}
+	k := 0
+	while k < len(l.bases) && l.bases[k] != base { k += 1 }
+	if k == len(l.bases) { append(l.bases, base) }
+	disp := i.y + x.c
+	if !within(disp, 1 << 20) { return -1 }
+	l.first_c = min(l.first_c, x.c)
+	append(l.refs, OvRef{base: k, disp: disp, store: store, order: len(l.refs)})
+	return len(l.refs) - 1
+}
+
+// i + inv is added with a check.
+fn by_place_sum(l ByLoop, inv int) {
+	if !contains(l.place_sums, inv) { append(l.place_sums, inv) }
+}
+
+// ---- tests ----
+
+// Adds the limit that makes `i + ... cc lim` hold in every lane. False when there is none.
+fn by_below(l ByLoop, cc int, a ByValue, b ByValue) bool {
+	if a.kind != BY_INDEX || b.kind != BY_OUTSIDE { return false }
+	c := a.c
+	if cc == ir.CC_LE || cc == ir.CC_ULE { c -= 1 } else if cc != ir.CC_LT && cc != ir.CC_ULT { return false }
+	// Without a sign, an index below 0 is large.
+	if cc >= ir.CC_ULT {
+		l.first_c = min(l.first_c, a.c)
+		if a.a != 0 { by_place_sum(l, a.a) }
+	}
+	v := ByLimit{inv: a.a, c: c, lim: b.a, length: any(l.early, e => e.sub == ir.IS_LEN && ir.reg(e.d) == b.a)}
+	if !contains(l.limits, v) { append(l.limits, v) }
+	return true
+}
+
+fn by_trap(l ByLoop, i ir.Inst, w ByWay) bool {
+	a := by_value(l, w, i.a)
+	b := by_value(l, w, i.b)
+	if a.kind == BY_INDEX || b.kind == BY_INDEX { return by_below(l, ir.negate(i.sub), a, b) || by_below(l, ir.negate(ir.ir_swap(i.sub)), b, a) }
+	if a.kind == BY_OUTSIDE && b.kind == BY_OUTSIDE {
+		append(l.never, ir.Inst{op: ir.IR_BR, sub: i.sub, d: -1, a: a.a, b: b.a})
+		return true
+	}
+	holds := by_compare(l, i.sub, a, b) or return false
+	if l.stores { return false }
+	l.stop = by_or(l.m, l.stop, by_and(l.m, w.mask, holds))
+	return true
+}
+
+// The mask of the lanes for which the branch at the end of block b goes to its x.
+fn by_branch(l ByLoop, b int, br ir.Inst, w ByWay) ?int {
+	if b == l.tested { return by_always() }
+	a := by_value(l, w, br.a)
+	c := by_value(l, w, br.b)
+	if a.kind == BY_INDEX || c.kind == BY_INDEX {
+		// The way that a later turn may go must lead out.
+		if l.inside[br.x] && !l.inside[br.y] && (by_below(l, br.sub, a, c) || by_below(l, ir.ir_swap(br.sub), c, a)) { return by_always() }
+		if l.inside[br.y] && !l.inside[br.x] && (by_below(l, ir.negate(br.sub), a, c) || by_below(l, ir.negate(ir.ir_swap(br.sub)), c, a)) { return by_never() }
+		return none
+	}
+	return by_compare(l, br.sub, a, c)
+}

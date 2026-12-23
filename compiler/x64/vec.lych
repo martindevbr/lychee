@@ -58,7 +58,7 @@ fn vector(e Emit, i ir.Inst) {
 		xe_cpu(e, cpu)
 	}
 	into(e, S0, args[0])
-	if v.gathers { store(a, back.RA_RSP, 8 * XV_FROM, S0) }
+	if v.gathers && !v.bytes { store(a, back.RA_RSP, 8 * XV_FROM, S0) }
 	run := Run{e: e, v: v, wide: true, lanes: 4, regs: ir.registers(v.ops)}
 	// A base whose home is no machine register borrows one.
 	taken := make([]int, 0)
@@ -86,14 +86,18 @@ fn vector(e Emit, i ir.Inst) {
 		xm_rr(a, 0, 0xF7, 0, S1)
 		if any(v.ops, o => o.op == ir.VP_FMA) { d32(a, XV_FMA) } else { d32(a, XV_AVX2) }
 		jcc(a, ir.CC_EQ, narrow)
-		program(run)
-		if !needs { jmp(a, done) }
+		if v.bytes {
+			byte_program(run, narrow, done)
+		} else {
+			program(run)
+			if !needs { jmp(a, done) }
+		}
 	}
 	native.bind(a, narrow)
 	if !needs {
 		run.wide = false
 		run.lanes = 2
-		program(run)
+		if v.bytes { byte_program(run, done, done) } else { program(run) }
 	}
 	native.bind(a, done)
 	if v.gathers { load(a, S1, back.RA_RSP, xv_slot(run, words(v) - 1)) }
@@ -224,6 +228,16 @@ fn xv_count(r Run, d int, float bool) {
 	xv_rm(r, 0x10, d, back.RA_RSP, -1, 1, xv_slot(r, 0))
 }
 
+// Every lane of d = a constant or a scalar.
+fn _outside(r Run, o ir.VecOp, d int) {
+	if o.op == ir.VP_CONST {
+		fill(r, d, o.a)
+		return
+	}
+	load(r.e.a, S1, back.RA_RSP, xv_slot(r, XV_BASES + r.v.bases + o.a))
+	spread(r, d)
+}
+
 // ---- the program ----
 
 fn program(r Run) {
@@ -233,11 +247,8 @@ fn program(r Run) {
 	n := len(ops)
 	gathered := xv_slot(r, words(r.v) - 1)
 	for k, o in ops {
-		if o.op == ir.VP_CONST {
-			fill(r, regs[k], o.a)
-		} else if o.op == ir.VP_SCALAR {
-			load(a, S1, back.RA_RSP, xv_slot(r, XV_BASES + r.v.bases + o.a))
-			spread(r, regs[k])
+		if o.op <= ir.VP_SCALAR {
+			_outside(r, o, regs[k])
 		} else if o.op == ir.VP_RAMP || o.op == ir.VP_FRAMP {
 			xm_rm(a, 1, 0x8D, S1, S0, -1, 1, o.a)
 			xv_count(r, regs[k], o.op == ir.VP_FRAMP)
@@ -327,16 +338,20 @@ fn turn(r Run, o ir.VecOp, d int, out int) {
 	rs := ir.ov_reads(o)
 	if len(rs) > 0 { x = r.regs[rs[0]] }
 	if len(rs) > 1 { y = r.regs[rs[1]] }
+	scale := 8
+	if r.v.bytes { scale = 1 }
 	if op == ir.VP_LOAD {
-		xv_rm(r, 0x10, d, r.bases[o.a], S0, 8, o.b + r.ahead)
+		xv_rm(r, 0x10, d, r.bases[o.a], S0, scale, o.b + r.ahead)
 	} else if op == ir.VP_STORE {
-		xv_rm(r, 0x11, x, r.bases[o.a], S0, 8, o.b)
+		xv_rm(r, 0x11, x, r.bases[o.a], S0, scale, o.b)
 	} else if op >= ir.VP_FADD && op <= ir.VP_FDIV {
 		xv_op(r, [0x58, 0x5C, 0x59, 0x5E][op - ir.VP_FADD], d, x, y)
 	} else if op == ir.VP_FSQRT {
 		xv_rr(r, 0x51, d, 0, x)
 	} else if op >= ir.VP_ADD && op <= ir.VP_XOR {
 		xv_op(r, [0xD4, 0xFB, 0xDB, 0xEB, 0xEF][op - ir.VP_ADD], d, x, y)
+	} else if op >= ir.VP_ANDN && op <= ir.VP_MAX8 {
+		xv_op(r, [0xDF, 0xFC, 0xF8, 0x74, 0xDA, 0xDE][op - ir.VP_ANDN], d, x, y)
 	} else if op == ir.VP_SHL {
 		shift(r, 6, d, x, o.b)
 	} else if op == ir.VP_SHR {

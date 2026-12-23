@@ -56,6 +56,8 @@ struct Guard {
 	// What runs before the loop, in order: instructions, and ir.IR_BR for a condition without
 	// which the original loop runs.
 	steps []ir.Inst
+	// The bound is no more than a length, and the step is small: k + step does not overflow.
+	short bool
 	// Registers that must hold a value from 0 to SMALL, and how many the steps test already.
 	smalls []int
 	tested int
@@ -483,6 +485,7 @@ fn look(g Guard, form Form, size int) bool {
 		if g.cc == ir.CC_LE { cc = ir.CC_LT }
 		if g.bound != size || g.cc == ir.CC_LE { need(g, cc, g.bound, size) }
 		if ir.is_reg(g.step) { small(g, g.step) }
+		g.short = true
 		return true
 	}
 	if form.b != 0 { small(g, form.b) }
