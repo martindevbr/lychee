@@ -27,6 +27,7 @@ import "std/fs"
 import "std/compress"
 import "std/net"
 import "std/postgres"
+import "std/oauth"
 import "std/mail"
 import "std/ai"
 import "std/zip"
@@ -756,6 +757,24 @@ fn opt_conf(url str) ?MailConf {
 	return __mail_conf(url) catch e { return none }
 }
 
+// What a passkey says, and the keys of a provider.
+fn t_oauth(r Rnd) str {
+	key := __cr_cat(hex_decode("a5010203262001215820") or [], __cr_cat(sha256([]), __cr_cat(hex_decode("225820") or [], sha256([]))))
+	data := __cr_cat(sha256([]), __cr_cat(hex_decode("4500000001000000000000000000000000000000000003616263") or [], key))
+	whole := __cr_cat(hex_decode("a363666d74646e6f6e656761747453746d74a0686175746844617461588a") or [], data)
+	for b in [whole, data, key] {
+		m := bytes(mutate(r, str(b), ["\x5b\x7f\xff\xff\xff\xff\xff\xff\xff", "\xa1", "\x81", "\x9f", "\xff", "\x58", "\x00"]))
+		__passkey_attested(m) catch e { __passkey_data(m) or PasskeyData{} }
+		__passkey_cose(m) catch e { continue }
+	}
+	jwks := mutate(r, "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"x\":\"${repeat("A", 43)}\",\"y\":\"${repeat("A", 43)}\"}]}", ["\"", "[", "{", "null", "5", "RSA", ","])
+	keys := __oauth_read_keys(jwks) catch e { return "" }
+	for k in keys {
+		if k.alg == "ES256" && len(k.n) != 65 { return "a key of a wrong length" }
+	}
+	return ""
+}
+
 fn t_ws(r Rnd) str {
 	b := make([]byte, 0)
 	for k in 0..1 + below(r, 4) {
@@ -1246,6 +1265,7 @@ fn run_case(c Case) int {
 	if t == "pieces" { c.bad = t_pieces(r) }
 	if t == "events" { c.bad = t_events(r) }
 	if t == "mail" { c.bad = t_mail(r) }
+	if t == "oauth" { c.bad = t_oauth(r) }
 	if t == "postgres" { c.bad = t_postgres(r) }
 	if t == "ai" { c.bad = t_ai(r) }
 	if t == "net" { c.bad = t_net(r) }

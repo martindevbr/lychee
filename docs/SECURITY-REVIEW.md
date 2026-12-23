@@ -194,6 +194,20 @@ The parsers of pieces are the target `ai` of `fuzz_parsers.py`; the checking mod
 
 None of its files uses raw memory. `mail_check.py --check` ran in the checking mode, and `fuzz_parsers.py` has the target `mail`.
 
+## Signing in with others: std/oauth
+
+| What | State |
+|---|---|
+| The way back (RFC 6749, 7636, 9207, 9700): `state` for this browser, provider and address, once; PKCE S256; `nonce`; the provider's name | checked, each with cases in `oauth_check.py`: answers used again, also with the old cookie, of another browser, another tab, another provider |
+| ID tokens (OpenID Connect Core 3.1.3.7, RFC 8725): algorithm by a list of ours, key, `iss`, `aud`, `azp`, `exp`, `iat`, `nbf`, `nonce`, `sub`, `at_hash` | checked; 46 false tokens, among them `none`, HMAC with the public key, a key inside the token |
+| The provider's addresses | https, given by a document whose name is the one that was asked; no redirects; 10 seconds and 512 KB |
+| Keys: 2048 bits or more, on the curve, for signing; at most 100, fetched early at most every 30 seconds | checked |
+| Open redirects | only paths of the site. Found on the way: `web_redirect` let `/<tab>/evil.example` through, which browsers read as another site; repaired |
+| Mailboxes that the provider has not checked | not shown to the program |
+| Passkeys (WebAuthn 7.1 and 7.2): question, origin, site, person recognized, signature, account, count | checked; attestation is ignored. CBOR with definite lengths, 8 levels, no tags; 400 damaged answers |
+
+Not done: a run against a real provider, the conformance suite of the OpenID Foundation, back-channel logout.
+
 ## Certificates by themselves: RFC 8555
 
 `std/http_acme.lych`, behind `http_tls_auto`. Everything that the authority sends is treated as hostile, although it comes over https with a checked certificate. `tests/acme.lych` runs it against an authority of its own (`tests/tools/acme_ca.lych`) that is strict about nonces, signatures, addresses, requests and the order of steps, and that has 30 ways to answer wrongly.

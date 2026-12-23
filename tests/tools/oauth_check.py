@@ -156,6 +156,14 @@ class Provider:
         path = urllib.parse.urlparse(h.path).path
         if path.endswith("/.well-known/openid-configuration"):
             return self.answer(h, self.how.get("places_raw") or self.places(), what="places")
+        if path == "/authorize":
+            # For a real browser: a visitor who says yes at once.
+            q = self.authorize(self.issuer + h.path)
+            h.send_response(303)
+            h.send_header("Location", self.asked[-1]["redirect_uri"] + "?" + urllib.parse.urlencode(q))
+            h.send_header("Content-Length", "0")
+            h.end_headers()
+            return
         if path == "/keys":
             self.fetched += 1
             odd = [{"kty": "oct", "k": "AAAA"}, {"kty": 5}, "text", {"kty": "EC", "crv": "P-521", "x": "", "y": "", "kid": "big"}]
@@ -206,22 +214,33 @@ class Provider:
 
 class Site:
     def __init__(self, provider, **env):
-        self.port = free_port()
-        self.base = "http://localhost:%d" % self.port
-        self.folder = tempfile.mkdtemp(dir=TMP)
-        self.log = open(os.path.join(self.folder, "log"), "w+b")
-        e = dict(ENV, SITE=self.base, ISSUER=provider.issuer, CLIENT_ID="client one", CLIENT_SECRET="s:cret %", PORT=str(self.port), WEB_KEY="k" * 40, **env)
-        self.p = subprocess.Popen(SITE, cwd=self.folder, env=e, stdout=self.log, stderr=self.log)
-        for _ in range(200):
-            try:
-                Visitor(self).get("/nothing")
+        # A free port may be taken by another program of this machine before the site has it.
+        # Then the site ends, and what answers there is not ours.
+        for _ in range(10):
+            self.port = free_port()
+            self.base = "http://localhost:%d" % self.port
+            self.folder = tempfile.mkdtemp(dir=TMP)
+            self.log = open(os.path.join(self.folder, "log"), "w+b")
+            e = dict(ENV, SITE=self.base, ISSUER=provider.issuer, CLIENT_ID="client one", CLIENT_SECRET="s:cret %", PORT=str(self.port), WEB_KEY="k" * 40, **env)
+            self.p = subprocess.Popen(SITE, cwd=self.folder, env=e, stdout=self.log, stderr=self.log)
+            if self.starts():
                 return
-            except OSError:
-                time.sleep(0.05)
+            self.close()
         raise RuntimeError("the site does not start: " + self.said())
 
+    def starts(self):
+        for _ in range(400):
+            time.sleep(0.05)
+            if self.p.poll() is not None:
+                return False
+            try:
+                if "data-passkey" in Visitor(self).get("/passkey.js", timeout=5)[2]:
+                    return self.p.poll() is None
+            except (OSError, http.client.HTTPException):
+                pass
+        return False
+
     def said(self):
-        self.log.flush()
         with open(self.log.name, "rb") as f:
             return f.read().decode("utf-8", "replace")
 
@@ -267,6 +286,13 @@ class Visitor:
 
     def post(self, path, body=""):
         return self.ask("POST", path, body, {"X-CSRF-Token": self.token(), "Content-Type": "application/json"})
+
+    def question(self, path):
+        """What the site asks a device."""
+        got = self.post(path)
+        if got[0] != 200:
+            raise RuntimeError("%s: %s; the site says: %s" % (path, got, self.site.said()[-600:]))
+        return json.loads(got[2])
 
     def who(self):
         m = re.search(r"<h1>Hello (.*?)</h1>\n<p>(.*?)</p>", self.get("/")[2])
@@ -604,16 +630,17 @@ def passkeys():
     s = Site(p)
 
     def add(v, d, how=None):
-        return v.post("/passkey/add", d.create(v, json.loads(v.post("/passkey/new")[2]), how))
+        return v.post("/passkey/add", d.create(v, v.question("/passkey/new"), how))
 
     def use(d, how=None, v=None):
         v = v or Visitor(s)
-        return v, v.post("/passkey/login", d.get(v, json.loads(v.post("/passkey/ask")[2]), how))
+        return v, v.post("/passkey/login", d.get(v, v.question("/passkey/ask"), how))
 
     def no(name, got, want):
         check("passkey: " + name, got[0] == 403 and got[2].startswith("passkey: ") and want in got[2], got)
-    ann, _ = sign_in(s, p)
-    options = json.loads(ann.post("/passkey/new")[2])
+    ann, got = sign_in(s, p)
+    check("passkey: signed in", got[0] == 303, (got, s.said()))
+    options = ann.question("/passkey/new")
     check("passkey: the question", options["rp"]["id"] == "localhost" and options["authenticatorSelection"]["userVerification"] == "required" and [x["alg"] for x in options["pubKeyCredParams"]] == [-7, -257] and len(options["challenge"]) == 43 and options["user"]["id"] != "1", options)
     check("passkey: only for those who are signed in", Visitor(s).post("/passkey/new")[0] == 404)
     phone, laptop = Device("phone"), Device("laptop", True)
@@ -627,9 +654,9 @@ def passkeys():
     bob, _ = sign_in(s, p)
     pad = Device("pad")
     check("passkey: another account", add(bob, pad)[0] == 303 and use(pad)[0].who() == ("Bob", ""))
-    mine = phone.handle
+    mine = phone.handle, phone.count
     no("the same one twice", (403, "", "passkey: " + add(bob, phone)[2]), "here already")
-    phone.handle = mine
+    phone.handle, phone.count = mine
     # A device that never counts.
     still = Device("still")
     add(ann, still, {"count": 0})
@@ -683,7 +710,7 @@ def passkeys():
         no("add: " + name, add(ann, Device("odd"), how), "cannot be read")
     # The same answer again, with the cookie from before.
     v = Visitor(s)
-    options = json.loads(v.post("/passkey/ask")[2])
+    options = v.question("/passkey/ask")
     said, before = phone.get(v, options), dict(v.cookies)
     csrf = {"X-CSRF-Token": v.token(), "Content-Type": "application/json"}
     check("passkey: once", v.ask("POST", "/passkey/login", said, csrf)[0] == 303)
@@ -691,9 +718,9 @@ def passkeys():
     no("twice", v.ask("POST", "/passkey/login", said, csrf), "nothing was asked")
     # A question for one thing answered with the other.
     v, _ = sign_in(s, p)
-    o = json.loads(v.post("/passkey/new")[2])
+    o = v.question("/passkey/new")
     no("a new one where one was to be used", v.post("/passkey/login", phone.get(v, o)), "for adding one")
-    o = json.loads(v.post("/passkey/ask")[2])
+    o = v.question("/passkey/ask")
     o["user"] = {"id": "x"}
     no("used where a new one was to be made", v.post("/passkey/add", Device("mix").create(v, o)), "for signing in")
     # Damage.
@@ -712,7 +739,7 @@ def passkeys():
                 b[at:at] = rnd.randbytes(rnd.randrange(1, 9))
             else:
                 b[at:at + 1] = bytes([rnd.choice([0, 0x5B, 0x7F, 0x9B, 0xBB, 0xFF])])
-        got = ann.post("/passkey/add", Device("dmg").create(ann, json.loads(ann.post("/passkey/new")[2]), {"whole": bytes(b)}))
+        got = ann.post("/passkey/add", Device("dmg").create(ann, ann.question("/passkey/new"), {"whole": bytes(b)}))
         if got[0] not in (303, 403) or (got[0] == 403 and not got[2].startswith(("passkey: ", "this passkey"))):
             strange.append((bytes(b).hex(), got))
     check("passkey: %d damaged answers" % n, not strange, strange[:2])

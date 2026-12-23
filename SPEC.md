@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `oauth`, `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -400,6 +400,10 @@ http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one t
 HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`; before it `if web_limit(c, "login", 10, 600) { return web_text(c, 429, "wait") }`: 10 per client address in 600 seconds. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.
 
 Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
+
+### std/oauth
+
+`o := oauth_setup(issuer, id, secret, "https://site/back")?`, `return oauth_start(c, o, "/")?`, at /back `u := oauth_finish(c, o)?`, `web_login(c, u.id)`.
 
 ### std/ws
 

@@ -150,7 +150,7 @@ Every answer made by these functions gets:
 
 A header already in the answer is kept, and `w.headers` replaces the defaults for the whole site; to change one answer, change `r.headers` after the call, with the names written as above. An HTML answer adds the hidden `csrf` field right after every `<form>` tag whose method is post and whose action stays on the site (no scheme, no `//`), unless the page has a field named `csrf` already, so forms need nothing written for it. `web_page` renders with std/template, so values are escaped by their place in the HTML; a template error answers 500 and is printed on standard error.
 
-`web_redirect` sends only to paths that start with one `/`: `//evil.example`, `/\evil.example`, `https://...`, `javascript:...` and anything with a line break go to `/`, so a `?next=` value cannot send visitors to another site.
+`web_redirect` sends only to paths that start with one `/`: `//evil.example`, `/\evil.example`, `https://...`, `javascript:...` and anything with a line break or a tab go to `/`, so a `?next=` value cannot send visitors to another site.
 
 ## Sessions
 
