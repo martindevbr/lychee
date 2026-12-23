@@ -64,7 +64,7 @@ fn __http_gzip(req Request, r Response) Response {
 		packed = __gz_file(r.file)
 	} else {
 		if len(r.body) > __GZ_MOST { return out }
-		packed = __def_all(2, r.body, 3)
+		packed = __def_all(2, r.body)
 		if len(packed) > len(r.body) * 9 / 10 { packed = "" }
 	}
 	if packed == "" { return out }
@@ -136,7 +136,7 @@ fn __gz_file(path str) str {
 	got := __os_pread(h, __buf(__addr(buf)), size, 0)
 	__os_close(h)
 	if got != size { return "" }
-	packed := __def_all(2, __as_str(buf), 6)
+	packed := __def_all(2, __as_str(buf))
 	if len(packed) > size * 9 / 10 { packed = "" }
 	__gz_keep(path, size, time, packed)
 	return packed

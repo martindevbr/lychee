@@ -31,4 +31,4 @@ Memory does not grow with the length: packing a file of 312 MB and unpacking it 
 
 ## Size and speed
 
-Packing works as zlib's level 6 does: sizes are within 0.1% of zlib's on source code, documentation, a program and an image. Packing runs at about 70 to 90% of zlib's speed, unpacking at 0.8 to 1.4 times. `tests/tools/diff_compress.py` compares both directions with Python's `zlib` and `gzip` on random, real and damaged data.
+There is one level of packing. Against zlib's level 6, on 20 to 100 MB of each: a web server's log comes out as large, JSON 4% smaller, source text 0.6% and programs 3% larger, in 57 to 79% of the processor time of Python's `zlib`; random bytes take a sixth of it. Against Go, its level 7 gives about the same sizes in about the same time (JSON: 7% larger in a quarter less time), and its default level is 1.6 to 2.2 times faster with files 2 to 13% larger. Unpacking runs at 0.8 to 1.4 times the speed of zlib. `tests/tools/diff_compress.py` compares both directions with Python's `zlib` and `gzip` on random, real and damaged data.

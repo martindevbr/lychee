@@ -123,3 +123,33 @@ test "files" {
 	assert contains(e, "cut short") && !file_exists(own("b"))
 	for f in ["a", "a.gz", "c"] { delete_file(own(f))? }
 }
+
+// Where nothing repeats, the packer looks at fewer places; it must find what comes after.
+test "random bytes, then what repeats" {
+	noise := make([]byte, 0)
+	x := 1
+	for _ in 0..60000 {
+		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+		append(noise, byte(x >> 16 & 255))
+	}
+	s := str(noise)
+	assert len(gzip(s)) < len(s) + 60
+	// The same again within reach, and out of reach of a copy.
+	again := s[..20000] + s[..20000]
+	assert len(gzip(again)) < 22000
+	assert gunzip(gzip(again))? == again
+	text := s + repeat("one line of a log, number seven\n", 3000) + s
+	assert len(gzip(text)) < 2 * len(s) + 2000
+	assert gunzip(gzip(text))? == text
+}
+
+test "every length near the end" {
+	for n in 0..40 {
+		s := "abcdefgh" + repeat("x", n) + "abcdefgh"[..n % 9]
+		assert gunzip(gzip(s))? == s
+		p := packer("zlib")
+		out := ""
+		for c in s { out += pack(p, chr(c)) }
+		assert zlib_decompress(out + pack_end(p))? == s
+	}
+}
