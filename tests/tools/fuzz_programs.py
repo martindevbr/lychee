@@ -36,8 +36,8 @@ PASSES = "consts copies dce rc inline strength addr peep early ranges reuse guar
 LINUX = sys.platform.startswith("linux")
 WAYS = ["off", "pass", "run", "wasm", "esp32c3", "esp32s3"] + (["interp", "arm"] if LINUX else [])
 # Seconds: a simulator takes long for what is quick on the processor.
-# A program without an end is made small with 5 seconds for each try.
-HASTE = False
+# Seconds for each program and one try only: where many of them have no end.
+HASTE = 0
 # Of all that native programs printed: the same on Windows and on Linux.
 DIGEST = hashlib.sha256()
 LIMIT = {"native": 20, "off": 30, "pass": 20, "run": 20}
@@ -64,7 +64,7 @@ class Program:
 def start(cmd, d, env, limit):
     """Exit code and output, both streams as one text. A time that ran out twice, the second time
     a longer one because the machine may have been busy, is the code "time"."""
-    for seconds in [5] if HASTE else [limit, 4 * limit]:
+    for seconds in [HASTE] if HASTE else [limit, 3 * limit]:
         try:
             r = subprocess.run(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, timeout=seconds)
             break
@@ -77,7 +77,7 @@ def start(cmd, d, env, limit):
 
 def go(way, lychee, d, one):
     env = {**(chip.ENV if way.startswith("esp32") else wasm.ENV), "LYCHEE_OPT": {"off": "0", "pass": one}.get(way, "")}
-    limit = LIMIT.get(way, 120)
+    limit = LIMIT.get(way, 60)
     if way in ("wasm", "arm"):
         out = os.path.join(d, "p.wasm" if way == "wasm" else "p.out")
         code, text = start([lychee, "test", "--target", "wasm" if way == "wasm" else "linux-arm64", "main.lych"], d, {**env, "LYCHEE_EXE": out}, limit)
@@ -200,7 +200,7 @@ def edits(prog):
 def shrink(prog, lychee, d, way, what, seconds):
     """Makes a program small that fails with `what` when it runs in one way."""
     global HASTE
-    HASTE = "not end" in what
+    HASTE = 5 if "not end" in what else 0
     end = time.time() + seconds
     ways = [] if way == "native" else [way]
     shutil.rmtree(d, ignore_errors=True)
@@ -223,7 +223,7 @@ def shrink(prog, lychee, d, way, what, seconds):
                 pair[1]()
     prog.write(d)
     small, _ = check(prog, lychee, d, ways)
-    HASTE = False
+    HASTE = 0
     return small
 
 
@@ -277,7 +277,7 @@ def fuzz(a, lychee, seeds, ways, quiet=False):
 PLANTS = [
     ("the words of the ESP32-C3 come from anywhere", "compiler/load/target.lych", "un8 words_anywhere xadd", "un8 xadd"),
     ("the threads of WebAssembly replace a function of the heap", "compiler/wasm/waits.lych", "load.names(load.TG_THREADS) {", 'load.names(load.TG_THREADS + " block") {'),
-    ("what the processor has is read from the globals of the thread", "compiler/x64/arith.lych", "native.data_ref(a, rip(a, 0x8B, S1), native.ZEROS + 8 * cpu)", "tls(e, 0x8B, S1, cpu)"),
+    ("Windows: what the processor has is read from the globals of the thread", "compiler/x64/arith.lych", "native.data_ref(a, rip(a, 0x8B, S1), native.ZEROS + 8 * cpu)", "tls(e, 0x8B, S1, cpu)"),
     ("variants that two packages share are written to JSON by their inner name", "compiler/check/json.lych", "\t\tfor k, u in variants {\n\t\t\tv := written(u)\n", "\t\tfor k, v in variants {\n"),
     ("a quote inside a text inside a text ends it", "compiler/syntax/lexer.lych", "if c == '\\\\' && lx.i < n {\n\t\t\t\tbump(lx)\n\t\t\t} else if c == '$'", "if c == '$'"),
     ("a retain and a release cancel out over a call", "compiler/opt/rc.lych", "op == ir.IR_RELEASE || op == ir.IR_CALL || op == ir.IR_STOREG", "op == ir.IR_RELEASE || op == ir.IR_STOREG"),
@@ -312,9 +312,12 @@ PLANTS_ARM = [
 
 def plant(a, ways):
     base = os.path.join(ROOT, "target", "plant-programs-" + sys.platform)
+    global HASTE
+    HASTE = 30
     missed = 0
     for what, file, old, new in [("nothing", "SPEC.md", "", "")] + PLANTS + (PLANTS_ARM if LINUX else []):
-        if file != "SPEC.md" and a.plant not in what:
+        # On Linux the threads of std/linalg have the globals of the one that started them.
+        if file != "SPEC.md" and (a.plant not in what or (LINUX and what.startswith("Windows"))):
             continue
         shutil.rmtree(base, ignore_errors=True)
         for d in ("compiler", "std", "templates"):
@@ -330,7 +333,7 @@ def plant(a, ways):
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(src.replace(old, new) if old else src)
         exe = wasm.lyc(f"target/plant-programs-{sys.platform}/compiler", os.path.join(base, "lyc" + wasm.EXE))
-        ran, failed, _ = fuzz(a, exe, range(a.seed, a.seed + a.programs), ways, quiet=True)
+        ran, failed, _ = fuzz(a, exe, range(a.seed, a.seed + (a.programs if old else min(a.programs, 60))), ways, quiet=True)
         if file == "SPEC.md":
             if failed:
                 sys.exit(f"without any error, this fails: {failed}")

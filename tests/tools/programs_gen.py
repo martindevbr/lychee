@@ -101,6 +101,17 @@ class Gen(Values):
     def over(self, sc, out):
         """What a field had is in use after a call that may have given it another value."""
         r = self.r
+        own = [(v, t) for v, t, _ in sc.vars if t in self.renews and not sc.pure and not any(("field", ft) in sc.frozen for _, ft in self.fields(t))]
+        if own and r.randrange(2):
+            v, t = r.choice(own)
+            sc.fn.mut |= {("field", ft) for _, ft in self.fields(t)}
+            olds = [(self.new(), n, ft) for n, ft in self.fields(t) if ft[0] not in ("fn", "opt")]
+            out += [St(["%s := %s.%s" % (o, v, n)]) for o, n, _ in olds]
+            out.append(St([self.q(sc.pkg, t[1], "renew_" + t[2].lower()) + "(%s, " % v, self.lit(t, 2, sc, True), ", 2)"]))
+            sc.vars += [(o, ft, True) for o, _, ft in olds]
+            if not sc.quiet and sc.fn.lines + sc.mult < 50:
+                out += [self.show(sc, X(ft, [o], self.zero(ft, sc.pkg))) for o, _, ft in olds]
+            return
         fs = [(f, i, v) for f in self.funcs if f.mut and self.may_call(f, sc) for i, (_, t) in enumerate(f.params)
               for v, vt, _ in sc.vars if vt == t and self.is_struct(t) and any(("field", ft) in f.mut for _, ft in self.fields(t))]
         if not fs:
@@ -285,10 +296,21 @@ class Gen(Values):
     # ---- definitions ----
 
     def struct(self, pkg, name):
+        """A struct, and a function that gives one the values of another."""
         r = self.r
         fs = [("%s%d" % (r.choice("abnxkv"), i), self.type(pkg, 2)) for i in range(r.randrange(1, 5))]
         self.structs[pkg, name] = {"fields": fs}
-        return St(blocks=[(["struct %s {" % name], [St(["%s %s" % (n, self.ty(t, pkg))]) for n, t in fs])])
+        self.renews.add(("n", pkg, name, ()))
+        # It calls itself, so that no copy of it takes the place of a call.
+        renew = "fn renew_%s(x %s, y %s, n int) {\n\tif n > 0 {\n\t\trenew_%s(x, y, n - 1)\n\t\treturn\n\t}\n%s\n}" % (name.lower(), name, name, name.lower(), "\n".join("\tx.%s = y.%s" % (n, n) for n, _ in fs))
+        # One block of code from end to end, where counts of references may cancel out.
+        olds = [n for n, ft in fs if ft[0] != "fn"][:2]
+        give = "fn give_%s(x %s, y %s) str {\n%s\n\trenew_%s(x, y, 2)\n\treturn %s\n}" % (name.lower(), name, name, "\n".join("\told%d := x.%s" % (i, n) for i, n in enumerate(olds)), name.lower(), " + ".join("kept(old%d, 2)" % i for i in range(len(olds))))
+        me = ("n", pkg, name, ())
+        f = Func(pkg, "give_" + name.lower(), [("x", me), ("y", me)], STR)
+        f.mut, f.cost = {("field", ft) for _, ft in fs}, 12
+        self.funcs.append(f)
+        return St([renew]), St([give]), St(blocks=[(["struct %s {" % name], [St(["%s %s" % (n, self.ty(t, pkg))]) for n, t in fs])])
 
     def enum(self, pkg, name, names):
         r = self.r
@@ -403,6 +425,7 @@ class Gen(Values):
             "fn tame(x float) float { return min(max(x, -1000000.0), 1000000.0) }",
             "fn at[T](xs []T, i int, d T) T {\n\tif len(xs) == 0 { return d }\n\treturn xs[abs(i % len(xs))]\n}",
             "fn refill[T](xs []T, v T) {\n\twhile len(xs) > 0 { remove(xs, len(xs) - 1) }\n\tappend(xs, v)\n}",
+            "fn kept[T](x T, n int) str {\n\tif n > 0 { return kept(x, n - 1) }\n\treturn cut(str(x))\n}",
             "fn pick[T](c bool, a T, b T) T {\n\tif c { return a }\n\treturn b\n}",
             "fn twice[T](x T, f fn(T) T) T { return f(f(x)) }",
             "fn boxed[T](xs []T) Box[T] {\n\tb := Box[T]{all: xs, last: none}\n\tif len(xs) > 0 { b.last = xs[len(xs) - 1] }\n\treturn b\n}",
@@ -419,13 +442,13 @@ class Gen(Values):
                 self.consts.append((pkg, n, t))
         for pkg in ("left", "right"):
             vs = r.sample(VARIANTS, len(VARIANTS))
-            defs = [self.struct(pkg, types[0]), self.enum(pkg, types[1], vs)]
+            defs = [*self.struct(pkg, types[0]), self.enum(pkg, types[1], vs)]
             if r.randrange(2):
-                defs.append(self.struct(pkg, types[2]) if r.randrange(2) else self.enum(pkg, types[2], vs))
+                defs += self.struct(pkg, types[2]) if r.randrange(2) else [self.enum(pkg, types[2], vs)]
             if r.randrange(3) == 0:
                 defs += self.tree(pkg, "Limb", funcs[8])
             self.files[pkg] += defs + [self.func(pkg, n) for n in funcs[:3]]
-        defs = [self.struct("main", types[3]), self.enum("main", types[4], ["Red", "Green", "Blue", "Grey", "Teal", "Pink"])]
+        defs = [*self.struct("main", types[3]), self.enum("main", types[4], ["Red", "Green", "Blue", "Grey", "Teal", "Pink"])]
         if r.randrange(2):
             defs += self.tree("main", types[5], funcs[9])
         defs += [self.func("main", f) for f in funcs[10:10 + r.randrange(1, 4)]]

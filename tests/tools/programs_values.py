@@ -78,6 +78,8 @@ class Values:
         self.r, self.threads, self.n = r, threads, 0
         self.structs, self.enums, self.funcs, self.consts = {}, {}, [], []
         self.files, self.uses = {}, {}
+        # Structs with a function renew_NAME.
+        self.renews = set()
         # Variables that a function literal took: they cannot be assigned any more.
         self.captured = set()
 
