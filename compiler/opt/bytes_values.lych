@@ -1,0 +1,552 @@
+// What a register holds in a loop over bytes (bytes.lych): bytes, conditions as masks, places,
+// and what is gathered; and the operations on them.
+//
+// A condition is a mask, all ones in the lanes where it holds: the number of its node times two,
+// plus 1 for the other lanes. Up to six comparisons are told apart in tables of truth, 64 bits
+// for all their cases, so that two ways to say the same condition are one node.
+
+import "../ir"
+
+// What a register holds.
+// Something that this pass does not follow; to read it ends the search.
+const BY_NOTHING = 0
+// node a, a byte from lo to hi, plus c
+const BY_BYTE = 1
+// something whose low 8 bits are those of node a
+const BY_LOW = 2
+// 1 where mask a holds, else 0
+const BY_MASK = 3
+// i + a + c, for an operand a from outside, or 0
+const BY_INDEX = 4
+// the operand a, which the loop does not change
+const BY_OUTSIDE = 5
+// what register a held when the turn began
+const BY_CARRY = 6
+// that plus the byte of node b, at most hi
+const BY_SUM = 7
+// that and node b, put together by the operation c for vectors; hi is 1 when not every lane does
+const BY_FOLD = 8
+
+struct ByValue {
+	kind int
+	a int
+	b int
+	c int
+	lo int
+	hi int
+}
+
+// A node that is all ones where node x is from lo to hi.
+struct BySpan {
+	x int
+	lo int
+	hi int
+}
+
+struct ByMasks {
+	p ir.Program
+	// how many comparisons have a place in the tables of truth
+	atoms int
+	truth map[int]int
+	// the mask for a table
+	known map[int]int
+	spans map[int]BySpan
+	// Registers that hold how the turn before ended.
+	prevs []int
+}
+
+const BY_ATOMS = 6
+
+fn by_masks(p ir.Program) ByMasks {
+	m := ByMasks{p: p, truth: make(map[int]int), known: make(map[int]int), spans: make(map[int]BySpan)}
+	zero := by_const(m, 0)
+	m.truth[zero] = 0
+	m.known[0] = 2 * zero
+	m.known[-1] = 2 * zero + 1
+	return m
+}
+
+// The byte v in every lane.
+fn by_const(m ByMasks, v int) int {
+	return ir.ov_const(m.p, wrapping_mul(v & 255, 0x0101010101010101))
+}
+
+// Zeros are the first node of every program.
+fn by_never() int {
+	return 0
+}
+
+fn by_always() int {
+	return 1
+}
+
+fn by_op(m ByMasks, op int, a int, b int) int {
+	return ir.ov_op(m.p, op, a, b, 0)
+}
+
+// The byte of a node that is a constant, or -1.
+fn by_known(m ByMasks, n int) int {
+	o := m.p.ops[n]
+	if o.op == ir.VP_CONST { return o.a & 255 }
+	return -1
+}
+
+// ---- masks ----
+
+// A comparison, or a flag, as a mask with a place in the tables.
+fn by_atom(m ByMasks, n int) int {
+	if !has(m.truth, n) && m.atoms < BY_ATOMS {
+		t := by_table(1 << m.atoms)
+		m.truth[n] = t
+		m.known[t] = 2 * n
+		m.known[t ^ -1] = 2 * n + 1
+		m.atoms += 1
+	}
+	return 2 * n
+}
+
+// The table of a comparison: as many zeros as `width`, as many ones, and so on.
+fn by_table(width int) int {
+	return [0xAAAAAAAAAAAAAAAA, 0xCCCCCCCCCCCCCCCC, 0xF0F0F0F0F0F0F0F0, 0xFF00FF00FF00FF00, 0xFFFF0000FFFF0000, 0xFFFFFFFF00000000][ctz(width)]
+}
+
+fn by_truth(m ByMasks, a int) ?int {
+	t := m.truth[a >> 1] or return none
+	return t ^ -(a & 1)
+}
+
+fn by_not(a int) int {
+	return a ^ 1
+}
+
+fn by_or(m ByMasks, a int, b int) int {
+	return by_not(by_and(m, by_not(a), by_not(b)))
+}
+
+fn by_and(m ByMasks, a int, b int) int {
+	if a == by_never() || b == by_never() || a == by_not(b) { return by_never() }
+	if a == by_always() || a == b { return b }
+	if b == by_always() { return a }
+	t := none_of(m, a, b)
+	if x := t {
+		if k := m.known[x] { return k }
+	}
+	p := by_narrow(m, a)
+	q := by_narrow(m, b)
+	out := -1
+	if (p | q) & 1 == 0 {
+		if s := m.spans[p >> 1] {
+			if u := m.spans[q >> 1] {
+				if s.x == u.x { out = by_span(m, s.x, max(s.lo, u.lo), min(s.hi, u.hi)) }
+			}
+		}
+	}
+	if out < 0 {
+		if p & 1 == 1 && q & 1 == 1 {
+			out = 2 * by_op(m, ir.VP_OR, p >> 1, q >> 1) + 1
+		} else if p & 1 == 1 {
+			out = 2 * by_op(m, ir.VP_ANDN, p >> 1, q >> 1)
+		} else if q & 1 == 1 {
+			out = 2 * by_op(m, ir.VP_ANDN, q >> 1, p >> 1)
+		} else {
+			out = 2 * by_op(m, ir.VP_AND, p >> 1, q >> 1)
+		}
+	}
+	if x := t {
+		if !has(m.truth, out >> 1) { m.truth[out >> 1] = x ^ -(out & 1) }
+		m.known[x] = out
+		m.known[x ^ -1] = by_not(out)
+	}
+	return out
+}
+
+fn none_of(m ByMasks, a int, b int) ?int {
+	x := by_truth(m, a) or return none
+	y := by_truth(m, b) or return none
+	return x & y
+}
+
+// Not from 0 to hi is from hi + 1 to 255: such a mask, turned around, is one of its own again.
+fn by_narrow(m ByMasks, a int) int {
+	if a & 1 == 0 { return a }
+	if s := m.spans[a >> 1] {
+		if s.lo == 0 { return by_span(m, s.x, s.hi + 1, 255) }
+		if s.hi == 255 { return by_span(m, s.x, 0, s.lo - 1) }
+	}
+	return a
+}
+
+// Where node x is from lo to hi, for any two ints.
+fn by_span(m ByMasks, x int, lo int, hi int) int {
+	lo = max(lo, 0)
+	hi = min(hi, 255)
+	if lo > hi { return by_never() }
+	if lo == 0 && hi == 255 { return by_always() }
+	n := 0
+	if lo == hi {
+		n = by_op(m, ir.VP_EQUAL8, x, by_const(m, lo))
+	} else if lo == 0 {
+		n = by_op(m, ir.VP_EQUAL8, by_op(m, ir.VP_MIN8, x, by_const(m, hi)), x)
+	} else if hi == 255 {
+		n = by_op(m, ir.VP_EQUAL8, by_op(m, ir.VP_MAX8, x, by_const(m, lo)), x)
+	} else {
+		t := by_op(m, ir.VP_SUB8, x, by_const(m, lo))
+		n = by_op(m, ir.VP_EQUAL8, by_op(m, ir.VP_MIN8, t, by_const(m, hi - lo)), t)
+	}
+	if !has(m.spans, n) { m.spans[n] = BySpan{x: x, lo: lo, hi: hi} }
+	return 2 * n
+}
+
+// Node a where the mask holds, else node b.
+fn by_choose(m ByMasks, mask int, a int, b int) int {
+	if a == b || mask == by_always() { return a }
+	if mask == by_never() { return b }
+	if mask & 1 == 1 {
+		t := a
+		a = b
+		b = t
+	}
+	n := mask >> 1
+	x := by_known(m, a)
+	y := by_known(m, b)
+	if y == 0 { return by_op(m, ir.VP_AND, n, a) }
+	if x == 0 { return by_op(m, ir.VP_ANDN, n, b) }
+	if x >= 0 && y >= 0 { return by_op(m, ir.VP_XOR, by_op(m, ir.VP_AND, n, by_const(m, x ^ y)), b) }
+	// b, and b with something added: that is added where the mask holds.
+	if by_steps(m, a, b) {
+		o := m.p.ops[a]
+		return by_op(m, o.op, b, by_op(m, ir.VP_AND, n, o.b))
+	}
+	if by_steps(m, b, a) {
+		o := m.p.ops[b]
+		return by_op(m, o.op, a, by_op(m, ir.VP_ANDN, n, o.b))
+	}
+	return by_op(m, ir.VP_OR, by_op(m, ir.VP_AND, n, a), by_op(m, ir.VP_ANDN, n, b))
+}
+
+fn by_steps(m ByMasks, a int, b int) bool {
+	o := m.p.ops[a]
+	return (o.op == ir.VP_ADD8 || o.op == ir.VP_SUB8 || o.op == ir.VP_XOR) && o.a == b && by_known(m, o.b) >= 0
+}
+
+// ---- values ----
+
+fn by_byte(n int, lo int, hi int) ByValue {
+	return ByValue{kind: BY_BYTE, a: n, lo: lo, hi: hi}
+}
+
+fn by_low(n int) ByValue {
+	return ByValue{kind: BY_LOW, a: n}
+}
+
+fn by_flag(mask int) ByValue {
+	return ByValue{kind: BY_MASK, a: mask}
+}
+
+fn by_outside(v int) ByValue {
+	return ByValue{kind: BY_OUTSIDE, a: v}
+}
+
+// The operand of a value from outside when it is a constant.
+fn by_number(v ByValue) ?int {
+	if v.kind == BY_OUTSIDE && !ir.is_reg(v.a) { return v.a }
+	return none
+}
+
+// The number of 1 where the mask holds.
+fn by_ones(m ByMasks, mask int) int {
+	if mask == by_always() { return by_const(m, 1) }
+	if mask & 1 == 1 { return by_op(m, ir.VP_ANDN, mask >> 1, by_const(m, 1)) }
+	return by_op(m, ir.VP_AND, mask >> 1, by_const(m, 1))
+}
+
+// The value as a node that is all of it, with the least and the most that it can be.
+fn by_exact(l ByLoop, v ByValue) ?ByValue {
+	m := l.m
+	if v.kind == BY_BYTE {
+		if v.c == 0 { return v }
+		if v.lo + v.c < 0 || v.hi + v.c > 255 { return none }
+		return by_byte(by_op(m, ir.VP_ADD8, v.a, by_const(m, v.c)), v.lo + v.c, v.hi + v.c)
+	}
+	if v.kind == BY_MASK { return by_byte(by_ones(m, v.a), 0, 1) }
+	if v.kind == BY_CARRY {
+		by_note(m, v.a)
+		return by_byte(by_op(m, ir.VP_PREV8, v.a, 0), 0, 255)
+	}
+	if v.kind != BY_OUTSIDE { return none }
+	if ir.is_reg(v.a) { return by_byte(ir.ov_op(m.p, ir.VP_SCALAR, by_scalar(l, v.a), 0, 1), 0, 255) }
+	if v.a < 0 || v.a > 255 { return none }
+	return by_byte(by_const(m, v.a), v.a, v.a)
+}
+
+// A node with the low 8 bits of the value, or -1.
+fn by_bits(l ByLoop, v ByValue) int {
+	if v.kind == BY_LOW { return v.a }
+	if v.kind == BY_BYTE && v.c != 0 { return by_op(l.m, ir.VP_ADD8, v.a, by_const(l.m, v.c)) }
+	if v.kind == BY_OUTSIDE {
+		if ir.is_reg(v.a) { return by_op(l.m, ir.VP_SCALAR, by_scalar(l, v.a), 0) }
+		return by_const(l.m, v.a)
+	}
+	if v.kind != BY_BYTE && v.kind != BY_MASK { return -1 }
+	x := by_exact(l, v) or return -1
+	return x.a
+}
+
+// The value as a condition, when it is 0 or 1.
+fn by_mask(m ByMasks, v ByValue) ?int {
+	if v.kind == BY_MASK { return v.a }
+	if v.kind == BY_CARRY {
+		by_note(m, v.a)
+		return by_atom(m, by_op(m, ir.VP_PREV, v.a, 0))
+	}
+	n := by_number(v) or -1
+	if n == 0 { return by_never() }
+	if n == 1 { return by_always() }
+	return none
+}
+
+fn by_note(m ByMasks, r int) {
+	if !contains(m.prevs, r) { append(m.prevs, r) }
+}
+
+// The mask where a cc b holds, or none.
+fn by_compare(l ByLoop, cc int, a ByValue, b ByValue) ?int {
+	m := l.m
+	if a.kind == BY_OUTSIDE && !ir.is_reg(a.a) {
+		if k := by_number(b) {
+			if ir.eval(cc, a.a, k) { return by_always() }
+			return by_never()
+		}
+		return by_compare(l, ir.ir_swap(cc), b, a)
+	}
+	if k := by_number(b) {
+		if (k == 0 || k == 1) && (cc == ir.CC_EQ || cc == ir.CC_NE) && (a.kind == BY_MASK || a.kind == BY_CARRY) {
+			mask := by_mask(m, a) or return none
+			if (k == 0) == (cc == ir.CC_EQ) { mask = by_not(mask) }
+			return mask
+		}
+		x := a
+		if x.kind != BY_BYTE { x = by_exact(l, a) or return none }
+		if a.kind == BY_OUTSIDE || !within(k, 1 << 40) { return none }
+		return by_within(m, cc, x, k)
+	}
+	if a.kind == BY_OUTSIDE && b.kind == BY_OUTSIDE { return none }
+	x := by_exact(l, a) or return none
+	y := by_exact(l, b) or return none
+	if cc == ir.CC_EQ || cc == ir.CC_NE {
+		mask := by_atom(m, by_op(m, ir.VP_EQUAL8, x.a, y.a))
+		if cc == ir.CC_NE { mask = by_not(mask) }
+		return mask
+	}
+	// Both are 0 to 255, so the unsigned order is the same.
+	if cc >= ir.CC_ULT { cc -= ir.CC_ULT - ir.CC_LT }
+	if cc == ir.CC_LT { return by_not(by_atom(m, by_op(m, ir.VP_EQUAL8, by_op(m, ir.VP_MIN8, x.a, y.a), y.a))) }
+	if cc == ir.CC_GE { return by_atom(m, by_op(m, ir.VP_EQUAL8, by_op(m, ir.VP_MIN8, x.a, y.a), y.a)) }
+	if cc == ir.CC_GT { return by_not(by_atom(m, by_op(m, ir.VP_EQUAL8, by_op(m, ir.VP_MIN8, x.a, y.a), x.a))) }
+	return by_atom(m, by_op(m, ir.VP_EQUAL8, by_op(m, ir.VP_MIN8, x.a, y.a), x.a))
+}
+
+// The mask where byte x with its c compares so with the number k.
+fn by_within(m ByMasks, cc int, x ByValue, k int) ?int {
+	at := k - x.c
+	mask := 0
+	if cc == ir.CC_EQ || cc == ir.CC_NE {
+		mask = by_span(m, x.a, at, at)
+	} else if cc == ir.CC_LT || cc == ir.CC_GE {
+		mask = by_span(m, x.a, 0, at - 1)
+	} else if cc == ir.CC_LE || cc == ir.CC_GT {
+		mask = by_span(m, x.a, 0, at)
+	} else {
+		// Without a sign, what is below 0 is large.
+		if k < 0 { return none }
+		if cc == ir.CC_ULT || cc == ir.CC_UGE { at -= 1 }
+		mask = by_span(m, x.a, -x.c, at)
+	}
+	if mask > by_always() { mask = by_atom(m, mask >> 1) | (mask & 1) }
+	if cc == ir.CC_NE || cc == ir.CC_GE || cc == ir.CC_GT || cc == ir.CC_UGE || cc == ir.CC_UGT { mask = by_not(mask) }
+	return mask
+}
+
+// The value that is b where the mask holds and a elsewhere.
+fn by_merge(l ByLoop, mask int, a ByValue, b ByValue) ByValue {
+	if a == b { return a }
+	m := l.m
+	nothing := ByValue{}
+	if a.kind == BY_NOTHING || b.kind == BY_NOTHING { return nothing }
+	if a.kind == BY_SUM || b.kind == BY_SUM {
+		if (a.kind != BY_SUM && a.kind != BY_CARRY) || (b.kind != BY_SUM && b.kind != BY_CARRY) || a.a != b.a { return nothing }
+		// A register that is only carried has the node 0, zeros, in b.
+		return ByValue{kind: BY_SUM, a: a.a, b: by_choose(m, mask, b.b, a.b), hi: max(a.hi, b.hi)}
+	}
+	if a.kind == BY_FOLD || b.kind == BY_FOLD {
+		if (a.kind != BY_FOLD && a.kind != BY_CARRY) || (b.kind != BY_FOLD && b.kind != BY_CARRY) || a.a != b.a { return nothing }
+		op := max(a.c, b.c)
+		if (a.kind == BY_FOLD && a.c != op) || (b.kind == BY_FOLD && b.c != op) { return nothing }
+		return ByValue{kind: BY_FOLD, a: a.a, b: by_choose(m, mask, b.b, a.b), c: op, hi: 1}
+	}
+	if a.kind == BY_INDEX || b.kind == BY_INDEX { return nothing }
+	if (a.kind == BY_MASK || a.kind == BY_CARRY || by_number(a) != none) && (b.kind == BY_MASK || b.kind == BY_CARRY || by_number(b) != none) {
+		if x := by_mask(m, a) {
+			if y := by_mask(m, b) { return by_flag(by_or(m, by_and(m, mask, y), by_and(m, by_not(mask), x))) }
+		}
+	}
+	if a.kind == BY_CARRY || b.kind == BY_CARRY { return nothing }
+	if x := by_exact(l, a) {
+		if y := by_exact(l, b) { return by_byte(by_choose(m, mask, y.a, x.a), min(x.lo, y.lo), max(x.hi, y.hi)) }
+	}
+	x := by_bits(l, a)
+	y := by_bits(l, b)
+	if x < 0 || y < 0 { return nothing }
+	return by_low(by_choose(m, mask, y, x))
+}
+
+// ---- operations ----
+
+// The value of a sub b, for an operation of ints, or none.
+fn by_binary(l ByLoop, i ir.Inst, a ByValue, b ByValue) ?ByValue {
+	m := l.m
+	s := i.sub
+	if s == ir.IB_SET { return by_flag(by_compare(l, i.x, a, b) or return none) }
+	if a.kind == BY_OUTSIDE && b.kind == BY_OUTSIDE { return none }
+	if s == ir.IB_ADD || s == ir.IB_ADDO {
+		if a.kind == BY_OUTSIDE || (a.kind == BY_BYTE && (b.kind == BY_CARRY || b.kind == BY_SUM)) || (a.kind == BY_MASK && b.kind != BY_OUTSIDE) { return by_add(l, s, b, a) }
+		return by_add(l, s, a, b)
+	}
+	if s == ir.IB_SUB || s == ir.IB_SUBO {
+		if k := by_number(b) {
+			if within(k, 1 << 16) { return by_add(l, s - 1, a, by_outside(-k)) }
+		}
+		if s == ir.IB_SUBO && (by_exact(l, a) == none || by_exact(l, b) == none) { return none }
+		return _low_op(l, ir.VP_SUB8, a, b)
+	}
+	if s == ir.IB_SHL || s == ir.IB_SHR || s == ir.IB_SAR { return by_shift(l, s, a, by_number(b) or return none) }
+	if (a.kind == BY_CARRY || b.kind == BY_CARRY) && (s == ir.IB_OR || s == ir.IB_XOR || s == ir.IB_MIN || s == ir.IB_MAX) {
+		c := a
+		x := b
+		if b.kind == BY_CARRY {
+			c = b
+			x = a
+		}
+		if x.kind == BY_CARRY { return none }
+		n := by_exact(l, x) or return none
+		v := ByValue{kind: BY_FOLD, a: c.a, b: n.a, c: ir.VP_OR8}
+		if s == ir.IB_XOR { v.c = ir.VP_XOR8 }
+		if s == ir.IB_MAX { v.c = ir.VP_MOST8 }
+		if s == ir.IB_MIN {
+			v.c = ir.VP_LEAST8
+			v.b = by_op(m, ir.VP_XOR, n.a, by_const(m, 255))
+		}
+		return v
+	}
+	if s == ir.IB_AND {
+		if k := by_number(b) {
+			if k >= 0 && k <= 255 {
+				if k == 255 {
+					if x := by_exact(l, a) { return x }
+				}
+				n := by_bits(l, a)
+				if n < 0 { return none }
+				if k == 255 { return by_byte(n, 0, 255) }
+				return by_byte(by_op(m, ir.VP_AND, n, by_const(m, k)), 0, k)
+			}
+		}
+	}
+	if s == ir.IB_AND || s == ir.IB_OR || s == ir.IB_XOR {
+		op := ir.plain(s)
+		if a.kind != BY_LOW && b.kind != BY_LOW && !(b.kind == BY_OUTSIDE && ir.is_reg(b.a)) {
+			if x := by_exact(l, a) {
+				if y := by_exact(l, b) {
+					hi := 1
+					while hi <= max(x.hi, y.hi) { hi *= 2 }
+					return by_byte(by_op(m, op, x.a, y.a), 0, hi - 1)
+				}
+			}
+		}
+		return _low_op(l, op, a, b)
+	}
+	if s == ir.IB_MIN || s == ir.IB_MAX {
+		x := by_exact(l, a) or return none
+		y := by_exact(l, b) or return none
+		if s == ir.IB_MIN { return by_byte(by_op(m, ir.VP_MIN8, x.a, y.a), min(x.lo, y.lo), min(x.hi, y.hi)) }
+		return by_byte(by_op(m, ir.VP_MAX8, x.a, y.a), max(x.lo, y.lo), max(x.hi, y.hi))
+	}
+	return none
+}
+
+// The low 8 bits of an operation that needs no others.
+fn _low_op(l ByLoop, op int, a ByValue, b ByValue) ?ByValue {
+	x := by_bits(l, a)
+	y := by_bits(l, b)
+	if x < 0 || y < 0 { return none }
+	return by_low(by_op(l.m, op, x, y))
+}
+
+// a + b, where b is the value from outside if one is.
+fn by_add(l ByLoop, s int, a ByValue, b ByValue) ?ByValue {
+	m := l.m
+	k := by_number(b) or 1 << 60
+	if a.kind == BY_INDEX {
+		if b.kind != BY_OUTSIDE { return none }
+		if s == ir.IB_ADDO {
+			l.sums_index = true
+			if a.a != 0 { by_place_sum(l, a.a) }
+		}
+		if k < 1 << 60 {
+			if !within(k, 1 << 16) || !within(a.c + k, 1 << 16) { return none }
+			return ByValue{kind: BY_INDEX, a: a.a, c: a.c + k}
+		}
+		if a.a != 0 { return none }
+		if s == ir.IB_ADDO { by_place_sum(l, b.a) }
+		return ByValue{kind: BY_INDEX, a: b.a, c: a.c}
+	}
+	if a.kind == BY_CARRY || a.kind == BY_SUM {
+		if b.kind == BY_CARRY || b.kind == BY_SUM { return none }
+		x := by_exact(l, b) or return none
+		if s == ir.IB_ADDO && !contains(l.bounded, a.a) { append(l.bounded, a.a) }
+		if a.kind == BY_CARRY { return ByValue{kind: BY_SUM, a: a.a, b: x.a, hi: x.hi} }
+		if a.hi + x.hi > 255 { return none }
+		return ByValue{kind: BY_SUM, a: a.a, b: by_op(m, ir.VP_ADD8, a.b, x.a), hi: a.hi + x.hi}
+	}
+	if a.kind == BY_BYTE && within(k, 1 << 16) && within(a.c + k, 1 << 16) {
+		return ByValue{kind: BY_BYTE, a: a.a, c: a.c + k, lo: a.lo, hi: a.hi}
+	}
+	if s == ir.IB_ADDO && (a.kind == BY_LOW || b.kind == BY_LOW) { return none }
+	if a.kind != BY_LOW && b.kind != BY_LOW {
+		if x := by_exact(l, a) {
+			if y := by_exact(l, b) {
+				if x.hi + y.hi <= 255 { return by_byte(by_op(m, ir.VP_ADD8, x.a, y.a), x.lo + y.lo, x.hi + y.hi) }
+				return by_low(by_op(m, ir.VP_ADD8, x.a, y.a))
+			}
+		}
+		if s == ir.IB_ADDO { return none }
+	}
+	return _low_op(l, ir.VP_ADD8, a, b)
+}
+
+fn by_shift(l ByLoop, s int, a ByValue, n int) ?ByValue {
+	m := l.m
+	n = n & 63
+	if n == 0 { return a }
+	if s == ir.IB_SHL {
+		x := by_bits(l, a)
+		if x < 0 { return none }
+		if n > 7 { return by_low(by_const(m, 0)) }
+		out := by_op(m, ir.VP_AND, by_op(m, ir.VP_SHL, x, n), by_const(m, 255 << n))
+		if v := by_exact(l, a) {
+			if v.hi << n <= 255 { return by_byte(out, v.lo << n, v.hi << n) }
+		}
+		return by_low(out)
+	}
+	v := by_exact(l, a) or return none
+	if n > 7 { return by_byte(by_const(m, 0), 0, 0) }
+	return by_byte(by_op(m, ir.VP_AND, by_op(m, ir.VP_SHR, v.a, n), by_const(m, 255 >> n)), v.lo >> n, v.hi >> n)
+}
+
+// The number of the scalar for a value from outside.
+fn by_scalar(l ByLoop, v int) int {
+	for k, s in l.scalars {
+		if s == v { return k }
+	}
+	append(l.scalars, v)
+	return len(l.scalars) - 1
+}

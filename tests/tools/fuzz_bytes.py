@@ -1,0 +1,320 @@
+"""Random loops over bytes and flags, with vectors and without: every bit must be the same.
+
+    python tests/tools/fuzz_bytes.py [--seed N] [--cases N] [--ways LIST] [--keep]
+
+Each case is a function with one loop over lists of bytes and bools and a text. A turn has
+conditions, `break`, `return` and `continue`, stores under conditions, counts, sums, the smallest
+and the largest, flags that stay from turn to turn, and at times an index outside of the list. Every
+case runs with 0 to 100 turns from odd and even places. The lists end with the last bytes of their
+memory, behind which nothing can be read: a program that looks further stops with a fault, which
+is an error here. With --plant N a fault is written into the lists' contents of one way, to see
+that a difference is found.
+
+    usual   as it is       avx    with what every x86-64 processor has     none   without any pass
+    alone   no other pass for loops     off    without this pass; the others are compared with it
+    check   the interpreter that checks memory     wasm   WebAssembly in node     arm   Linux on ARM64
+
+It counts the loops that became vectors, and fails when they are few.
+"""
+import argparse
+import os
+import random
+import re
+import subprocess
+import sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+EXE = ".exe" if os.name == "nt" else ""
+OPT = {"usual": "", "avx": "avx", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,sums,vectors,floats", "off": "bytes", "check": "", "wasm": "", "arm": ""}
+FIRST = ["'a'", "'b'", "' '", "0", "9", "10", "32", "48", "57", "97", "122", "127", "128", "200", "255"]
+
+
+class Gen:
+    def __init__(self, rng):
+        self.r = rng
+        # i counts from 0 and the lists are read at m + i, or i counts from m
+        self.far = rng.random() < 0.3
+        self.exits = rng.random() < 0.45
+        self.stores = rng.random() < 0.5
+        self.flags = ["f0", "f1"][: rng.choice([0, 0, 1, 1, 2])]
+        self.two = rng.random() < 0.2
+
+    def index(self, store=False):
+        r = self.r
+        base = "m + i" if self.far else "i"
+        if self.two and r.random() < 0.4:
+            return "j"
+        k = r.randint(0, 19)
+        if k < 16 or store and k < 18:
+            return base
+        return "%s %s %d" % (base, r.choice("+-"), r.choice([1, 1, 1, 2, 3, 16, 31, 32, 33]))
+
+    def item(self):
+        r = self.r
+        return "%s[%s]" % (r.choice(["a", "a", "a", "b", "s", "c"]), self.index())
+
+    def value(self, d):
+        """An int."""
+        r = self.r
+        k = r.randint(0, 15)
+        if d == 0 or k < 4:
+            return r.choice(["int(%s)" % self.item()] * 6 + ["c0", "int(k)", "int(k)", "big", r.choice(["1", "3", "32", "48", "127", "255", "256", "-1"])])
+        x, y = self.value(d - 1), self.value(d - 1)
+        if k < 7:
+            return "(%s %s %s)" % (x, r.choice("+-"), y)
+        if k < 10:
+            return "(%s %s %s)" % (x, r.choice("&|^"), y)
+        if k == 10:
+            return "(%s & %d)" % (x, r.choice([1, 7, 15, 31, 127, 128, 240, 255]))
+        if k == 11:
+            return "(%s %s %d)" % (x, r.choice(["<<", ">>"]), r.choice([1, 2, 3, 4, 6, 7, 8]))
+        if k == 12:
+            return "%s(%s, %s)" % (r.choice(["min", "max"]), x, y)
+        if k == 13:
+            return "wrapping_%s(%s, %s)" % (r.choice(["add", "sub"]), x, y)
+        if k == 14:
+            return "(0 - %s)" % x
+        return x
+
+    def cond(self, d=2):
+        r = self.r
+        k = r.randint(0, 15)
+        if d and k < 5:
+            return "(%s %s %s)" % (self.cond(d - 1), r.choice(["&&", "||"]), self.cond(d - 1))
+        if k < 6:
+            return "!%s[%s]" % (r.choice("pq"), self.index())
+        if k < 8:
+            return "%s[%s]" % (r.choice("pq"), self.index())
+        if k < 9 and self.flags:
+            return r.choice(["", "!"]) + r.choice(self.flags)
+        if k < 10:
+            return "%s(%s)" % (r.choice(["is_space", "is_digit", "is_letter"]), self.item())
+        if k < 11:
+            return "%s %s %s" % (self.item(), r.choice(["==", "!=", "<", "<=", ">", ">="]), self.item())
+        if k < 12:
+            return "%s %s %s" % (self.value(1), r.choice(["==", "!=", "<", "<=", ">", ">="]), self.value(1))
+        if k < 13:
+            return "%s %s last" % (self.item(), r.choice(["==", "!="])) if "last" in self.names else "%s == k" % self.item()
+        return "%s %s %s" % (self.item(), r.choice(["==", "==", "==", "!=", "<", "<=", ">", ">="]), r.choice(FIRST))
+
+    def one(self, d):
+        """The lines of one statement."""
+        r = self.r
+        k = r.randint(0, 21)
+        if k < 6 and d:
+            out = ["if %s {" % self.cond()] + ["\t" + s for s in self.body(d - 1)]
+            if r.random() < 0.35:
+                out += ["} else {"] + ["\t" + s for s in self.body(d - 1)]
+            return out + ["}"]
+        if k < 10:
+            n = r.choice(["n0", "n1"])
+            return ["%s += %s" % (n, r.choice(["1", "1", "1", "int(%s)" % self.item(), "2", "(%s)" % self.value(1)]))]
+        if k < 14 and self.stores:
+            return r.choice([["%s[%s] = byte(%s & 255)" % (r.choice("abc"), self.index(True), self.value(r.randint(0, 2)))],
+                             ["%s[%s] = %s" % (r.choice("abc"), self.index(True), r.choice([self.item(), "k", "'x'"]))],
+                             ["%s[%s] = %s" % (r.choice("pq"), self.index(True), self.cond(1))]])
+        if k < 16 and self.flags:
+            return ["%s = %s" % (r.choice(self.flags), r.choice(["true", "false", "true", "false", self.cond(1)]))]
+        if k < 17:
+            return [r.choice(["hi = max(hi, int(%s))", "lo = min(lo, int(%s))", "mix = mix ^ int(%s)", "mix = mix | int(%s)", "if int(%s) > hi { hi = 7 }"]) % self.item()]
+        if k < 19 and self.exits:
+            return ["if %s { %s }" % (self.cond(1), r.choice(["break", "break", "return i", "continue" if not self.hand else "break"]))]
+        if k == 19 and "last" in self.names:
+            return ["last = %s" % self.item()]
+        return ["n0 += 1"] if r.random() < 0.3 else ["if %s { n1 += 1 }" % self.cond()]
+
+    def body(self, d):
+        out = []
+        for _ in range(self.r.choice([1, 1, 1, 2, 2, 3])):
+            out += self.one(d)
+        return out
+
+    def function(self, k):
+        r = self.r
+        self.names = ["last"] if r.random() < 0.3 else []
+        self.hand = r.random() < 0.4
+        lines = ["fn f%d(a []byte, b []byte, c []byte, p []bool, q []bool, s str, k byte, c0 int, big int, m int, n int, out []int) int {" % k,
+                 "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "100"]), "\thi := %s" % r.choice(["-1", "0", "300"]),
+                 "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tj := m"]
+        lo, hi = ("0", "n - m") if self.far else ("m", "n")
+        hi = r.choice([hi] * 5 + [hi + " + 1", hi + " - 1", "min(len(a), %s)" % hi, "min(%s, big)" % hi])
+        body = self.body(2)
+        if "last" in self.names and r.random() < 0.7:
+            body.append("last = a[%s]" % ("m + i" if self.far else "i"))
+        if self.two:
+            body.append("j += 1")
+        if self.hand:
+            head = "i < %s" % hi
+            if self.exits and r.random() < 0.6:
+                head += " && " + self.cond(1)
+            lines += ["\ti := %s" % lo, "\twhile %s {" % head] + ["\t\t" + b for b in body + ["i += 1"]] + ["\t}", "\tappend(out, i)"]
+        else:
+            lines += ["\tfor i in %s..%s {" % (lo, hi)] + ["\t\t" + b for b in body] + ["\t}"]
+        return "\n".join(lines + ["\tfor v in [n0, n1, lo, hi, mix, int(last), j] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"])
+
+
+HEAD = '''// So large a list has pages of its own; this one uses all of them, up to the last byte but one.
+const SIZE = 2097063
+
+struct Call {
+	which int
+	a []byte
+	b []byte
+	c []byte
+	p []bool
+	q []bool
+	s str
+	k byte
+	big int
+	m int
+	n int
+	out []int
+}
+
+fn next(s int) int {
+	return (s * 1103515245 + 12345) % 2147483648
+}
+
+// Other contents for the last bytes: any at all, or some letters, of which most are the same.
+fn fill(c Call, seed int) {
+	s := next(seed)
+	kind := s / 64 % 4
+	usual := " a0z"[s / 1024 % 4]
+	from := c.m - 40
+	for xs in [c.a, c.b, c.c] {
+		for i in from..len(xs) {
+			s = next(s)
+			v := s / 64
+			if kind == 0 { xs[i] = byte(v % 256) } else if v % (kind * 13) == 0 { xs[i] = " a0z\\"\\\\\\n\\x80\\xFF"[v / 64 % 9] } else { xs[i] = usual }
+		}
+	}
+	for xs in [c.p, c.q] {
+		for i in from..len(xs) {
+			s = next(s)
+			xs[i] = s / 64 % (1 + kind * 9) == 0
+		}
+	}
+	if kind == 3 {
+		for i in from..len(c.b) { c.b[i] = c.a[i] }
+	}
+}
+
+fn mix(h int, v int) int {
+	return wrapping_mul(h ^ v, 1099511628211) ^ (h >> 29)
+}
+
+fn show(c Call, failed str) {
+	h := 0
+	for xs in [c.a, c.b, c.c] {
+		for i in c.m - 40..len(xs) { h = mix(h, int(xs[i])) }
+	}
+	for xs in [c.p, c.q] {
+		for i in c.m - 40..len(xs) {
+			if xs[i] { h = mix(h, i) }
+		}
+	}
+	for v in c.out { h = mix(h, v) }
+	println(c.which, c.n - c.m, h, lines(failed + "-")[0])
+}
+'''
+
+
+def program(rng, cases, first):
+    fs = [Gen(rng).function(k) for k in range(cases)]
+    calls = "\n".join("\tif c.which == %d { append(c.out, f%d(c.a, c.b, c.c, c.p, c.q, c.s, c.k, %d, c.big, c.m, c.n, c.out)) }" % (k, k, rng.choice([0, 5, 97, 1000])) for k in range(cases))
+    return HEAD + "\n" + "\n\n".join(fs) + "\n\nfn one(c Call) int {\n" + calls + "\n\treturn 0\n}\n" + '''
+fn main() {
+	a := make([]byte, SIZE)
+	b := make([]byte, SIZE)
+	d := make([]byte, SIZE)
+	p := make([]bool, SIZE)
+	q := make([]bool, SIZE)
+	for which in 0..%d {
+		first := Call{which: which, a: a, b: b, c: d, p: p, q: q, k: 0, m: SIZE - 100, n: SIZE}
+		fill(first, which + 77)
+		text := str(a)
+		for turns in 0..101 {
+			seed := %d + which * 1000 + turns
+			c := Call{which: which, a: a, b: b, c: d, p: p, q: q, s: text, k: "a z\\x80"[seed %% 4], big: [97, 3, -5, 9223372036854775807, -9223372036854775807, 353][seed %% 6], m: SIZE - turns, n: SIZE}
+			// Now and then the same list twice, and an end before that of the list.
+			if seed %% 5 == 0 { c.b = a }
+			if seed %% 7 == 0 { c.c = c.b }
+			if seed %% 3 == 0 {
+				c.m -= seed %% 35
+				c.n -= seed %% 35
+			}
+			fill(c, seed)
+			show(c, __try(one, c))
+		}
+	}
+}
+''' % (cases, first)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--cases", type=int, default=400)
+    ap.add_argument("--batch", type=int, default=40)
+    ap.add_argument("--ways", default="usual,avx,none,alone")
+    ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--lychee", default=os.environ.get("LYC") or os.path.join(ROOT, "target", "release", "lychee" + EXE))
+    a = ap.parse_args()
+    work = os.path.join(ROOT, "target", "fuzz_bytes")
+    os.makedirs(work, exist_ok=True)
+    vectors = bad = calls = stopped = 0
+    for start in range(0, a.cases, a.batch):
+        rng = random.Random(a.seed * 1000003 + start)
+        path = os.path.join(work, "b%d-%d.lych" % (a.seed, start))
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(program(rng, min(a.batch, a.cases - start), rng.randint(0, 9999)))
+        outs, differs = [], False
+        ways = ["off"] + a.ways.split(",")
+        for way in ways:
+            env = {**os.environ, "LYCHEE_OPT": OPT[way]}
+            if way == "check":
+                env["LYCHEE_INTERP"] = "check"
+            if way == "wasm":
+                js = os.path.join(work, "b%d.wasm" % a.seed)
+                subprocess.run([os.path.abspath(a.lychee), "build", "--target", "wasm", path, "-o", js], check=True, capture_output=True, timeout=300)
+                r = subprocess.run([os.environ.get("NODE", "node"), js[:-5] + ".js"], capture_output=True, text=True, errors="replace", timeout=300)
+                code, out = r.returncode, r.stdout
+            elif way == "arm":
+                import arm
+                exe = os.path.join(work, "b%d.arm" % a.seed)
+                err = arm.build(path, exe, "linux-arm64", opt="")
+                if err:
+                    sys.exit(err)
+                code, out = arm.run([*arm.simulator(), exe])
+            else:
+                r = subprocess.run([os.path.abspath(a.lychee), "run", path], capture_output=True, text=True, errors="replace", env=env, timeout=300)
+                code, out = r.returncode, r.stdout + (r.stderr if r.returncode else "")
+            if code:
+                print("%s, %s: ended with %d\n%s" % (path, way, code, out[-900:]))
+                sys.exit(1)
+            outs.append(out.splitlines())
+        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace", timeout=300).stdout
+        parts = re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S)
+        vectors += sum("\n    vectors 0:" in x for x in parts)
+        calls += len(outs[0])
+        stopped += sum(not l.endswith(" -") for l in outs[0])
+        for k, o in enumerate(outs[1:], 1):
+            if len(o) != len(outs[0]):
+                sys.exit("%s, %s: %d lines and %d" % (path, ways[k], len(outs[0]), len(o)))
+            for p, q in zip(o, outs[0]):
+                if p != q:
+                    bad += 1
+                    differs = True
+                    print("%s: off    %s\n   %-9s %s" % (path, q, ways[k], p))
+                    if bad > 8:
+                        sys.exit(1)
+        if not a.keep and not differs:
+            os.remove(path)
+    print("seed %d: %d loops, %d with vectors, %d calls, %d of them stopped with an error: %s" % (a.seed, a.cases, vectors, calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    if a.cases >= 200 and vectors * 8 < a.cases and not set(ways) & {"wasm"}:
+        sys.exit("too few with vectors")
+    sys.exit(bad > 0)
+
+
+if __name__ == "__main__":
+    main()

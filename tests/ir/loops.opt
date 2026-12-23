@@ -263,80 +263,82 @@ b0:
     v11 = load buf [v1 + 16]
     v14 = load len [v0]
     v15 = load buf [v0 + 16]
-    jmp b27
+    jmp b28
 b1:  ; depth 1
     v6 = 1
     v9 = addo(1) v2, -1
-    if v9 Gt 1 then b2 else b25
+    if v9 Gt 1 then b2 else b26
 b2:  ; depth 1
-    if v4 Ult v10 then b3 else b25
+    if v4 Ult v10 then b3 else b26
 b3:  ; depth 1
-    if v4 Ule 2147483647 then b4 else b25
+    if v4 Ule 2147483647 then b4 else b26
 b4:  ; depth 1
     v61 = load ref [v11 + v4*8]
     v53 = add v4, -1
-    if v53 Ult v14 then b5 else b25
+    if v53 Ult v14 then b5 else b26
 b5:  ; depth 1
     v63 = load ref [v15 + v53*8]
     v64 = load len [v63]
-    if v9 Le v64 then b6 else b25
+    if v9 Le v64 then b6 else b26
 b6:  ; depth 1
     v65 = load buf [v63 + 16]
     v55 = add v4, 1
-    if v55 Ult v14 then b7 else b25
+    if v55 Ult v14 then b7 else b26
 b7:  ; depth 1
     v68 = load ref [v15 + v55*8]
     v69 = load len [v68]
-    if v9 Le v69 then b8 else b25
+    if v9 Le v69 then b8 else b26
 b8:  ; depth 1
     v70 = load buf [v68 + 16]
-    if v4 Ult v14 then b9 else b25
+    if v4 Ult v14 then b9 else b26
 b9:  ; depth 1
     v73 = load ref [v15 + v4*8]
     v75 = load len [v73]
     v58 = add v9, -2
-    if v58 Ult v75 then b10 else b25
+    if v58 Ult v75 then b10 else b26
 b10:  ; depth 1
-    if v9 Ule 2147483647 then b11 else b25
+    if v9 Ule 2147483647 then b11 else b26
 b11:  ; depth 1
     v76 = load buf [v73 + 16]
-    if v9 Ult v75 then b12 else b25
+    if v9 Ult v75 then b12 else b26
 b12:  ; depth 1
     v83 = load len [v61]
-    if v9 Le v83 then b13 else b25
+    if v9 Le v83 then b13 else b26
 b13:  ; depth 1
     v84 = load buf [v61 + 16]
-    v91 = sub v9, v6
-    if v91 Lt 8 then b23 else b14
+    if v6 Ge v9 then b24 else b14
 b14:  ; depth 1
+    v91 = sub v9, v6
+    if v91 Lt 8 then b24 else b15
+b15:  ; depth 1
     v92 = sub v65, v84
     v93 = add v92, 31
-    if v93 Ugt 62 then b16 else b15
-b15:  ; depth 1
-    if v92 Ne 0 then b23 else b16
+    if v93 Ugt 62 then b17 else b16
 b16:  ; depth 1
+    if v92 Ne 0 then b24 else b17
+b17:  ; depth 1
     v94 = sub v70, v84
     v95 = add v94, 31
-    if v95 Ugt 62 then b18 else b17
-b17:  ; depth 1
-    if v94 Ne 0 then b23 else b18
+    if v95 Ugt 62 then b19 else b18
 b18:  ; depth 1
+    if v94 Ne 0 then b24 else b19
+b19:  ; depth 1
     v96 = sub v76, v84
     v97 = add v96, 23
-    if v97 Ugt 62 then b20 else b19
-b19:  ; depth 1
-    if v96 Ne 8 then b23 else b20
+    if v97 Ugt 62 then b21 else b20
 b20:  ; depth 1
+    if v96 Ne 8 then b24 else b21
+b21:  ; depth 1
     v98 = sub v76, v84
     v99 = add v98, 39
-    if v99 Ugt 62 then b22 else b21
-b21:  ; depth 1
-    if v98 Ne -8 then b23 else b22
+    if v99 Ugt 62 then b23 else b22
 b22:  ; depth 1
+    if v98 Ne -8 then b24 else b23
+b23:  ; depth 1
     v100 = vectors 0(v6, v9, v65, v70, v76, v84)
     v6 = v100
-    if v100 Lt v9 then b23 else b26
-b23:  ; depth 2
+    if v100 Lt v9 then b24 else b27
+b24:  ; depth 2
     v66 = load [v65 + v6*8]
     v71 = load [v70 + v6*8]
     v72 = addo(2) v66, v71
@@ -351,8 +353,8 @@ b23:  ; depth 2
     v82 = sar v87, 2
     store [v84 + v6*8], v82
     v6 = v79
-    if v79 Lt v9 then b23 else b26
-b24:
+    if v79 Lt v9 then b24 else b27
+b25:
     trap if v4 Uge v10 (static 3, 2)
     v12 = load ref [v11 + v4*8]
     v13 = add v4, -1
@@ -391,15 +393,15 @@ b24:
     v46 = load buf [v12 + 16]
     store [v46 + v6*8], v44
     v6 = v39
-    jmp b25
-b25:
-    if v6 Lt v9 then b24 else b26
-b26:  ; depth 1
-    v4 = add v4, 1
-    jmp b27
+    jmp b26
+b26:
+    if v6 Lt v9 then b25 else b27
 b27:  ; depth 1
-    if v4 Lt v8 then b1 else b28
-b28:
+    v4 = add v4, 1
+    jmp b28
+b28:  ; depth 1
+    if v4 Lt v8 then b1 else b29
+b29:
     v47 = load len [v1]
     trap if v47 Ule 1 (static 3, 4)
     v48 = load buf [v1 + 16]
@@ -460,34 +462,36 @@ b0:
     v8 = load buf [v0 + 16]
     v10 = load len [v1]
     v11 = load buf [v1 + 16]
-    if v6 Gt 0 then b1 else b10
+    if v6 Gt 0 then b1 else b11
 b1:
-    if v2 Ge 0 then b2 else b10
+    if v2 Ge 0 then b2 else b11
 b2:
-    if v6 Le v7 then b3 else b10
+    if v6 Le v7 then b3 else b11
 b3:
-    if v6 Le v10 then b4 else b10
+    if v6 Le v10 then b4 else b11
 b4:
-    v25 = sub v6, v2
-    if v25 Lt 8 then b8 else b5
+    if v2 Ge v6 then b9 else b5
 b5:
+    v25 = sub v6, v2
+    if v25 Lt 8 then b9 else b6
+b6:
     v26 = sub v11, v8
     v27 = add v26, 31
-    if v27 Ugt 62 then b7 else b6
-b6:
-    if v26 Ne 0 then b8 else b7
+    if v27 Ugt 62 then b8 else b7
 b7:
+    if v26 Ne 0 then b9 else b8
+b8:
     v28 = vectors 0(v2, v6, v8, v11)
     v2 = v28
-    if v28 Lt v6 then b8 else b11
-b8:  ; depth 1
+    if v28 Lt v6 then b9 else b12
+b9:  ; depth 1
     v21 = load [v8 + v2*8]
     v22 = load [v11 + v2*8]
     v23 = addo(0) v21, v22
     store [v8 + v2*8], v23
     v2 = add v2, 1
-    if v2 Lt v6 then b8 else b11
-b9:
+    if v2 Lt v6 then b9 else b12
+b10:
     trap if v2 Uge v7 (static 1, 0)
     v9 = load [v8 + v2*8]
     trap if v2 Uge v10 (static 1, 0)
@@ -495,10 +499,10 @@ b9:
     v13 = addo(0) v9, v12
     store [v8 + v2*8], v13
     v2 = add v2, 1
-    jmp b10
-b10:
-    if v2 Lt v6 then b9 else b11
+    jmp b11
 b11:
+    if v2 Lt v6 then b10 else b12
+b12:
     v16 = load len [v0]
     trap if v16 Ule 1 (static 1, 2)
     v17 = load buf [v0 + 16]
@@ -787,27 +791,52 @@ b17:
     release? v44
     v47 = static 9
     v233 = 0
+    v234 = 0
     v235 = 0
     v237 = load len [v47]
     v239 = load buf [v47 + 16]
-    if v237 Gt 0 then b18 else b23
+    v295 = min 16, v237
+    jmp b23
 b18:  ; depth 1
     v240 = load8 [v239 + v235*1]
     if v240 Eq 32 then b19 else b20
 b19:  ; depth 1
-    v235 = add v235, 1
-    if v235 Lt v237 then b18 else b23
+    v234 = 0
+    jmp b22
 b20:  ; depth 1
-    v233 = addo(10) v233, 1
-    v235 = add v235, 1
-    if v235 Lt v237 then b21 else b23
+    if v234 Ne 0 then b22 else b21
 b21:  ; depth 1
-    v240 = load8 [v239 + v235*1]
-    if v240 Eq 32 then b19 else b22
+    v234 = 1
+    v233 = addo(10) v233, 1
+    jmp b22
 b22:  ; depth 1
     v235 = add v235, 1
-    if v235 Lt v237 then b21 else b23
-b23:
+    jmp b23
+b23:  ; depth 1
+    if v235 Lt v295 then b18 else b24
+b24:
+    if v235 Lt v237 then b26 else b30
+b25:
+    v295 = v237
+    jmp b23
+b26:
+    v297 = sub v237, v235
+    if v297 Lt 16 then b25 else b27
+b27:
+    v298 = add v235, -1
+    if v298 Ugt 2305843009213693952 then b25 else b28
+b28:
+    if v233 Gt 4611686018427387904 then b25 else b29
+b29:
+    v299, err v233 = vectors 3(v235, v237, v239, v233)
+    v235 = v299
+    v300 = load8 [v239 + v299*1 - 1]
+    v301 = set(eq) v300, 32
+    v302 = mul v301, 255
+    v303 = and v302, 1
+    v234 = xor v303, 1
+    jmp b25
+b30:
     v49 = call __itoa(v233)
     v244 = call __cat3(0, v231, v49, 0)
     release? v231
@@ -867,8 +896,9 @@ b23:
     vectors 0: 0 = load 0 0 0; 1 = least 0 0 0
     vectors 1: 0 = load 0 0 0; 1 = most 0 0 0
     vectors 2: 0 = load 0 0 0; 1 = const 1 0 0; 2 = greater 0 1 0; 3 = count 0 2 0
+    vectors 3: 0 = const 0 0 0; 1 = load 0 0 0; 2 = const 2314885530818453536 0 0; 3 = equal8 1 2 0; 4 = load 0 -1 0; 5 = equal8 4 2 0; 6 = const -1 0 0; 7 = xor 5 6 0; 8 = or 3 7 0; 9 = const 72340172838076673 0 0; 10 = andn 8 9 0; 11 = andn 3 10 0; 12 = sum8 0 11 0
 }
 
-; homes: v86=rbx v87=rax v90=rax v93=rsi v3=rax v97=rdi v98=rax v100=rax v101=rax v104=rbp v5=rax v108=rax v109=rcx v112=rcx v115=rcx v7=rdx v119=rax v120=rcx v123=rcx v126=rcx v9=rdx v130=rax v131=rcx v134=rcx v137=rcx v11=rdx v139=rcx v140=rax v144=r8 v145=r9 v282=rax v283=rax v284=rdx v146=rdx v13=rbx v14=r8 v150=rdi v152=rcx v153=rax v155=r8 v157=r9 v286=rax v287=rax v288=rdx v158=rdx v17=rbx v162=r12 v19=r8 v165=rbx v172=rax v173=rcx v174=rdx v167=r8 v168=rdx v169=r9 v290=rdi v291=r9 v181=rdi v182=rcx v22=rdi v187=r12 v24=r8 v190=rbx v193=rcx v194=rax v198=rdx v199=r8 v200=r9 v202=r9 v27=rdi v205=r12 v29=r8 v208=rbx v31=rax v32=rdi v211=r12 v34=r8 v214=rbx v36=rdi v37=r12 v218=rax v219=rcx v222=rcx v225=r13 v39=rcx v40=rax v41=rdi v228=r12 v43=rax v44=rbx v45=r8 v231=rdi v47=rax v233=rcx v235=rdx v237=r8 v239=rax v240=r9 v49=rbx v244=r12 v51=r8 v247=rbx v53=rax v54=rdi v250=r12 v56=r8 v253=rbx v58=rax v59=rdi v256=rbp v61=r8 v259=rbx v63=rcx v64=rdx v65=rax v66=rdi v262=rbp v68=r8 v265=rbx v70=rax v71=rdi v268=rbp v73=r8 v271=rbx v75=rax v76=rdi v274=rbp v78=r8 v277=rbx v80=rax v81=rsi v280=rax
+; homes: v86=rbx v87=rax v90=rax v93=rsi v3=rax v97=rdi v98=rax v100=rax v101=rax v104=rbp v5=rax v108=rax v109=rcx v112=rcx v115=rcx v7=rdx v119=rax v120=rcx v123=rcx v126=rcx v9=rdx v130=rax v131=rcx v134=rcx v137=rcx v11=rdx v139=rcx v140=rax v144=r8 v145=r9 v282=rax v283=rax v284=rdx v146=rdx v13=rbx v14=r8 v150=rdi v152=rcx v153=rax v155=r8 v157=r9 v286=rax v287=rax v288=rdx v158=rdx v17=rbx v162=r12 v19=r8 v165=rbx v172=rax v173=rcx v174=rdx v167=r8 v168=rdx v169=r9 v290=rdi v291=r9 v181=rdi v182=rcx v22=rdi v187=r12 v24=r8 v190=rbx v193=rcx v194=rax v198=rdx v199=r8 v200=r9 v202=r9 v27=rdi v205=r12 v29=r8 v208=rbx v31=rax v32=rdi v211=r12 v34=r8 v214=rbx v36=rdi v37=r12 v218=rax v219=rcx v222=rcx v225=r13 v39=rcx v40=rax v41=rdi v228=r12 v43=rax v44=rbx v45=r8 v231=rdi v47=rax v233=rcx v234=rdx v235=r8 v237=r9 v239=rax v295=rbx v240=r12 v297=rbx v298=rbx v299=rdx v300=rdx v301=rdx v302=rdx v303=rdx v49=rbx v244=r12 v51=r8 v247=rbx v53=rax v54=rdi v250=r12 v56=r8 v253=rbx v58=rax v59=rdi v256=rbp v61=r8 v259=rbx v63=rcx v64=rdx v65=rax v66=rdi v262=rbp v68=r8 v265=rbx v70=rax v71=rdi v268=rbp v73=r8 v271=rbx v75=rax v76=rdi v274=rbp v78=r8 v277=rbx v80=rax v81=rsi v280=rax
 ; stack slots: 0
 

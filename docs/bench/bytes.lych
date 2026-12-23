@@ -128,6 +128,32 @@ fn mark(xs []byte, fs []bool) int {
 	return 0
 }
 
+// How many words, with how the byte before was.
+fn words_in(s str) int {
+	n := 0
+	inside := false
+	for i in 0..len(s) {
+		if s[i] == ' ' {
+			inside = false
+		} else if !inside {
+			inside = true
+			n += 1
+		}
+	}
+	return n
+}
+
+// How many runs of the same byte.
+fn runs_in(xs []byte) int {
+	n := 0
+	last := byte(0)
+	for x in xs {
+		if x != last { n += 1 }
+		last = x
+	}
+	return n
+}
+
 // The best of nine rounds of about 20 ms, for a function that takes `steps` steps.
 fn bench(name str, steps int, f fn() int) {
 	reps := 1
@@ -186,5 +212,7 @@ fn main() {
 	bench("count_true", n, () => count_true(some))
 	bench("any_true", n, () => flag(any_true(no)))
 	bench("all_true", n, () => flag(all_true(yes)))
+	bench("words_in", n, () => words_in(text))
+	bench("runs_in", n, () => runs_in(xs))
 	bench("mark", n, () => mark(xs, no))
 }
