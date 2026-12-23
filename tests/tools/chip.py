@@ -252,7 +252,7 @@ def main():
         os.environ["LYCHEE_SIM"] = ENV["LYCHEE_SIM"] = str(4 * 10 ** 9)
         quick = [f for f in suites() if os.path.basename(f) not in ("json.lych", "regex.lych", "password.lych", "x509.lych")]
         # What is only in the code of the other chip is not noticed there.
-        plants = PLANTS_S3 + [p for p in PLANTS if not re.search(r"rv_(emit|enc|stubs)", p[1])] if TARGET == "esp32s3" else PLANTS
+        plants = PLANTS_S3 + [p for p in PLANTS if not re.search(r"riscv/(emit|enc|stubs)", p[1])] if TARGET == "esp32s3" else PLANTS
         wasm.plant(a.cases, a.plant, plants, "--chip", lambda: tests_fail() or check_all(programs()[:2] + quick, quiet=True), ENV)
     bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
     print(f"{bad} different" if bad else "all the same")
