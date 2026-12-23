@@ -93,10 +93,11 @@ fn run_tasks(d Side, tasks []Task) bool {
 	s := d.s
 	waiting := tasks[..]
 	// What failed last time, then what is not known, then the longest.
+	slow := d.project.slow or make(map[str]int)
 	sort_by(waiting, t => {
 		p := d.past[t.name] or Past{}
 		if p.bad { return -2000000000 }
-		if p.ms == 0 { return -1000000000 }
+		if p.ms == 0 { return -1000000000 - (slow[t.name] or 0) }
 		return -p.ms
 	})
 	alone := make(map[str]bool)
@@ -258,10 +259,10 @@ fn _reached(d Side, tasks []Task) ![]Task {
 }
 
 // The tasks of this side.
-fn _tasks(d Side) ![]Task {
+fn _tasks(d Side, lacking []str) ![]Task {
 	tree := "${d.local}/tree"
 	_unpack(d)?
-	all := expand(d.s, d.project, d.home, tree)?
+	all := expand(d.s, d.project, d.home, tree, lacking)?
 	for f, sum in (d.project.copies or make(map[str]str)) {
 		if sha256_hex(read_file("${tree}/${f}") or "") != sum { tell(d, Result{task: "copies:${f}", state: "failed", note: "${f} has changed: bring the steps of the project file that repeat it up to date, then its sum in `copies`"}) }
 	}
@@ -269,9 +270,10 @@ fn _tasks(d Side) ![]Task {
 }
 
 fn _work(d Side) ! {
-	all := _tasks(d)?
+	lacking := make([]str, 0)
+	all := _tasks(d, lacking)?
 	named := filter(all, t => chosen(t.name, d.run.what))
-	mine := part_of(named, d.run.part or "1/1")?
+	mine := part_of(named, d.run.part or "1/1", d.project.slow or make(map[str]int))?
 	// After a runner that died, the rest.
 	done := make([]str, 0)
 	for l in lines(get_file("${d.dir}/out-${d.s.name}.txt")) {
@@ -286,7 +288,7 @@ fn _work(d Side) ! {
 	for t in all { now[t.name] = true }
 	gone := filter(before, n => !has(now, n))
 	put_file(known, json_encode(keys(now)), false, 1000)
-	plan := json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !chosen(t.name, d.run.what)), t => t.name), work: work, gone: gone})
+	plan := json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !chosen(t.name, d.run.what)), t => t.name), work: work, gone: gone, lacking: filter(lacking, n => chosen(n, d.run.what))})
 	if !put_file("${d.dir}/plan-${d.s.name}.json", plan, false, 10000) { fail "cannot write the plan" }
 	if b := d.project.build {
 		_build(d, b) catch e {

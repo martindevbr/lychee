@@ -34,11 +34,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_cases | 740 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_expr | 560 | Checks expressions: names, literals, indexing, error handling |
 | check_generic | 570 | Checks function literals and calls of generic functions, variants and structs |
-| check_json | 540 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check_json | 550 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check_match | 290 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check_names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check_ops | 300 | Checks `make`, fields, struct literals and operators |
 | check_record | 250 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
+| check_schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check_scope | 330 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check_state | 360 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check_stmt | 440 | Checks statements: blocks, conditions and loops, and which of them end a function |
@@ -144,7 +145,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 210 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 220 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 190 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
@@ -182,6 +183,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `std/` | Lines | What it is |
 |---|---|---|
+| ai | 320 | Language models of any provider, over the two forms of request that nearly all of them take |
+| ai_call | 240 | Part of std/ai: a request sent, waited for within its time, and sent again after errors that pass |
+| ai_read | 400 | Part of std/ai: an answer put together from the pieces in which it comes, in both forms |
+| ai_send | 230 | Part of std/ai: messages and tools, and the text of a request in both forms |
 | args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
 | big | 220 | Whole numbers of any size, and exact fractions |
 | big_div | 270 | Part of std/big: division, square root and greatest common divisor of magnitudes |
@@ -239,7 +244,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | host | 160 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 410 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
-| http_client | 570 | HTTP/1.1 client, loaded by import "std/http" |
+| http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |

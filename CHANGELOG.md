@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Security: the http client no longer carries headers such as `X-Api-Key` to another host, port or scheme** when it follows a redirect; before, only `Authorization` and `Cookie` stayed behind.
+- **New module `std/ai`:** language models of any provider or on this machine: conversations, answers in pieces, answers as checked structs, tools with a say of the program, pictures, retries and a time limit for the whole. Tested against false providers of both forms, not yet against real ones.
+- A function literal can stand where an optional function is expected without writing its types.
 - **std/db:** rows go straight into structs, with a seventh of the work and less than half the memory; queries for a few rows through an index and ordered lists take a third or less; single commits take about half the time on Linux. File formats are unchanged, and every commit still waits for the disk.
 - `lychee check` and the language server read only what a program reaches: checking a small program takes a third of the work, and 151 files in one command 1.7 s in place of 12.5. On Windows, `run` and `test` of an unchanged program start several times faster.
 - **Texts and memory:** the `words` benchmark takes about the time of C, building and freeing trees and writing reports less. Repaired: freeing a chain of a million structs no longer overflows the stack.
