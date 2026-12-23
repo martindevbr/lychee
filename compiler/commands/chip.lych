@@ -74,10 +74,16 @@ fn simulated(img riscv.Image, m chip_sim.RvMachine, step fn(chip_sim.RvMachine, 
 	m.watch = mode == "pins"
 	while !m.stopped && m.count < limit {
 		step(m, min(2000000, limit - m.count))
-		if len(m.out) > 0 {
-			print(str(m.out))
+		// A 4 at the end may begin the two bytes that say that the program is over, which are no output:
+		// they stay until the processor has gone on.
+		n := len(m.out)
+		if !m.stopped && m.count < limit {
+			if n > 0 && m.out[n - 1] == 4 { n -= 1 } else if n > 1 && m.out[n - 2] == 4 { n -= 2 }
+		}
+		if n > 0 {
+			print(str(m.out[..n]))
 			flush()
-			m.out = []
+			m.out = m.out[n..]
 		}
 		for p in m.pins { print_err("pin ${p}\n") }
 		m.pins = []
