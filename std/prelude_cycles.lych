@@ -1,74 +1,74 @@
-// Core library: values that refer to each other. Which objects may have been left behind in a cycle,
-// and what is known about each.
+// Core library: values that refer to each other. When to look for them, how to go through the
+// objects of the heap, and what a search writes down about each.
 //
 // Counts free everything but cycles: objects that keep each other alive when nothing else refers
 // to them. The compiler knows which types can be part of one (compiler/lower/cycles.lych). When it
 // finds none, __cyclic() is false and nothing of this file or of prelude_cycles_search is in the
 // program.
 //
-// A cycle can only be left behind by a reference that goes away while others stay. So a count that
-// goes down, and not to zero, puts an object of such a type on a list of suspects, once, if it
-// refers to anything that could lead back to it. When the list is long, or the program has grown, a
-// search starts from them: std/prelude_cycles_search.lych.
+// Letting go of a reference costs nothing more than in other programs: nobody notes anything. A
+// search finds the objects by going through the pages of the heap. For that a freed block keeps the
+// word with its size, and the link to the next free one stands behind it (__free_put).
 //
-// Bit 31 of the count says that an object is known here: it is on a list, or the search is at it.
-// When the last reference to such an object goes, its parts are let go at once, and its block stays
-// until nobody has its address any more. A count of zero with that bit is such a block.
-
-const __KNOWN = 2147483648
-const __COUNT = 2147483647
-const __UNKNOWN = -2147483649
+// A search belongs to the place where the heap needs memory that it never used: a program that
+// makes do with what it freed has no garbage that grows. There the heap says how much it takes
+// (__cyc_point). Each time that it has grown by half, and by 4 MB at least, a few objects picked at
+// random are looked at with their neighbours (__cyc_try). When some of them are garbage a search of
+// everything begins. Without such a sign it waits until the heap has grown by 64 MB, or by as much as
+// was in use, and longer each time that it finds little.
 
 // The state of a thread is a raw block. It starts with lists of words, each with an address, a
-// length and the room:
-// the suspects,
-const __CS_LIST = 0
-// those that the running search began with,
-const __CS_OLD = 24
-// the way that the search is on, two words for each object: address; place in it, flags, number,
+// length and the room: the pages of the heap,
+const __CS_PAGES = 0
+// the lists and maps that the search met,
+const __CS_LISTS = 24
+// objects in use whose references are still to be followed, or the way that the search is on: an
+// object, then its place and number,
 const __CS_WAY = 48
-// objects behind it that are part of a cycle that is not finished,
+// objects behind the way that are part of a cycle that is not finished,
 const __CS_OPEN = 72
-// known objects whose last reference went,
-const __CS_DEAD = 96
-// the objects of all cycles, one cycle after the other,
-const __CS_FOUND = 120
-// for each cycle where its objects start, and how many references it has from outside,
-const __CS_CYCLES = 144
-// the cycles that seem to have none.
-const __CS_LOOSE = 168
-// At how many suspects something is to be done, and at how many objects of the program.
-const __CS_DUE = 192
-const __CS_LIVE = 200
+// the objects of all cycles, one cycle after the other, and where each cycle starts.
+const __CS_FOUND = 96
+const __CS_GROUPS = 120
+// Bytes that the heap has taken; at how many something is to be done; at how many a search begins.
+const __CS_TAKEN = 144
+const __CS_DUE = 152
+const __CS_FULL = 160
 // 1 while no search may run
-const __CS_BUSY = 208
-// The step of the search: 0 none, 1 follow the references, 2 collect the objects of a cycle, 3 count
-// its references, 4 make sure that what is loose is garbage, 5 free it, 6 let go of the rest; and how
-// far each of these is.
-const __CS_STEP = 216
-const __CS_AT = 224
-const __CS_BOUND = 232
-const __CS_MEMBER = 240
-const __CS_PLACE = 248
-// The table of regions, its places - 1, the regions in it, and the one looked at last
-const __CS_REGIONS = 256
-const __CS_MASK = 264
-const __CS_USED = 272
-const __CS_LAST = 280
-const __CS_PAGE = 288
-// The block that pages are cut from and the pages left in it
-const __CS_BLOCK = 296
-const __CS_LEFT = 304
-// Bytes that the heap got since the last search, 1 while the dead are taken apart, how many times
-// longer than usual the next search waits, objects seen by this one, objects freed by it
-const __CS_GROWN = 312
-const __CS_EMPTYING = 320
-const __CS_RARE = 328
-const __CS_SEEN = 336
-const __CS_FREED = 344
-// How much of the way is written down in the table
-const __CS_NOTED = 352
-const __CS_SIZE = 360
+const __CS_BUSY = 168
+// The step of the search (std/prelude_cycles_search.lych), 0 for none, and how far it is: page and
+// block, list and place in it
+const __CS_STEP = 176
+const __CS_AT = 184
+const __CS_BLOCK = 192
+const __CS_LIST = 200
+const __CS_PLACE = 208
+// pages that there were when it began
+const __CS_LAST = 216
+// the cycle at hand
+const __CS_GROUP = 224
+// Objects that others refer to, those of them that are in use, and objects freed
+const __CS_MET = 232
+const __CS_USED = 240
+const __CS_FREED = 248
+// How many times longer than usual the next search waits, and a number for picking at random
+const __CS_RARE = 256
+const __CS_SEED = 264
+// The table of regions, its places - 1, the regions in it, the one looked at last and its part
+const __CS_REGIONS = 272
+const __CS_MASK = 280
+const __CS_COUNT = 288
+const __CS_REGION = 296
+const __CS_PART = 304
+// The block that parts of the table are cut from, and the bytes left in it
+const __CS_ROOM = 312
+const __CS_LEFT = 320
+// Room for __cyc_try: up to 48 objects and how many references each has from the others
+const __CS_TRY = 328
+// Bytes that the heap has handed out in whole pages, and at how many a search begins
+const __CS_GIVEN = 1096
+const __CS_SOON = 1104
+const __CS_SIZE = 1112
 
 // Whether some type of the program can form cycles. The compiler puts the answer here.
 fn __cyclic() bool {
@@ -86,18 +86,118 @@ fn __cyc_keep(s int) {
 	__st(__free_lists, s)
 }
 
-// How many suspects are worth a search.
-fn __cyc_suspects() int {
-	return 4096
+// The growth of the heap that is worth a look, and the one that is worth a search in any case.
+fn __cyc_little() int {
+	return 4194304
+}
+
+fn __cyc_much() int {
+	return 67108864
 }
 
 fn __cyc_start() int {
-	s := __raw(__CS_SIZE)
-	__st(s + __CS_DUE, __cyc_suspects())
-	__st(s + __CS_LIVE, __live + __cyc_suspects() * 16)
-	__st(s + __CS_RARE, 1)
+	s := __cyc_state()
+	if s != 0 { return s }
+	s = __raw(__CS_SIZE)
 	__cyc_keep(s)
+	__st(s + __CS_DUE, __cyc_little())
+	__st(s + __CS_FULL, __cyc_much())
+	__st(s + __CS_SOON, 1 << 60)
+	__st(s + __CS_RARE, 1)
+	__st(s + __CS_SEED, 88172645463325252)
 	return s
+}
+
+// ---- when ----
+
+// The heap hands out n bytes, of which it takes `more` from the system: a page with free blocks, or a
+// new one. Objects may be freed here, but none that the program can still come by, so for whoever
+// asked for memory nothing changes.
+fn __cyc_point(more int, n int) {
+	s := __cyc_state()
+	if s == 0 { return }
+	__st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + more)
+	__st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + n)
+	if __ld(s + __CS_BUSY) != 0 { return }
+	if __ld(s + __CS_STEP) != 0 {
+		__st(s + __CS_BUSY, 1)
+		__cyc_work(s, min(n >> 1, 32768))
+		__st(s + __CS_BUSY, 0)
+	} else if __ld(s + __CS_TAKEN) >= __ld(s + __CS_DUE) || __ld(s + __CS_GIVEN) >= __ld(s + __CS_SOON) {
+		__st(s + __CS_BUSY, 1)
+		__cyc_due(s)
+		__st(s + __CS_BUSY, 0)
+	}
+}
+
+fn __cyc_due(s int) {
+	taken := __ld(s + __CS_TAKEN)
+	if taken < __ld(s + __CS_FULL) && __ld(s + __CS_GIVEN) < __ld(s + __CS_SOON) {
+		some := 0
+		for _ in 0..32 {
+			p := __cyc_pick(s)
+			if p != 0 && __cyc_try(s, p) { some += 1 }
+		}
+		if some < 4 {
+			__st(s + __CS_DUE, min(taken + max(__cyc_little(), taken >> 1), __ld(s + __CS_FULL)))
+			return
+		}
+	}
+	__cyc_begin(s)
+}
+
+// When the next search is due. This one freed `freed` of `met` objects. When that is much, the next
+// one is due when as much memory was handed out as is in use now: that is mostly what this one freed,
+// so the heap does not grow.
+fn __cyc_plan(s int, freed int, met int) {
+	taken := __ld(s + __CS_TAKEN)
+	room := taken / max(met, 1) * min(freed, met)
+	if freed * 8 >= met && freed > 0 {
+		__st(s + __CS_RARE, 1)
+		__st(s + __CS_SOON, __ld(s + __CS_GIVEN) + max(__cyc_little(), taken - room))
+		return
+	}
+	__st(s + __CS_SOON, 1 << 60)
+	rare := __ld(s + __CS_RARE)
+	__st(s + __CS_RARE, min(rare * 2, 8))
+	__st(s + __CS_DUE, taken + max(__cyc_little(), taken >> 1))
+	__st(s + __CS_FULL, taken + max(__cyc_much(), taken * rare))
+}
+
+// Whether a search is under way.
+fn __cyc_lasts() bool {
+	s := __cyc_state()
+	return s != 0 && __ld(s + __CS_STEP) != 0
+}
+
+// The heap gave n bytes back to the system.
+fn __cyc_gave(n int) {
+	s := __cyc_state()
+	if s != 0 { __st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) - n) }
+}
+
+// A raw zeroed block, without a search on the way.
+fn __cyc_quiet(n int) int {
+	s := __cyc_start()
+	busy := __ld(s + __CS_BUSY)
+	__st(s + __CS_BUSY, 1)
+	p := __raw(n)
+	__st(s + __CS_BUSY, busy)
+	return p
+}
+
+// Frees all cycles that there are, in one go: before somebody counts objects.
+fn __cyc_all() {
+	s := __cyc_start()
+	if __ld(s + __CS_BUSY) != 0 { return }
+	__st(s + __CS_BUSY, 1)
+	while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
+	while true {
+		__cyc_begin(s)
+		while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
+		if __ld(s + __CS_FREED) == 0 { break }
+	}
+	__st(s + __CS_BUSY, 0)
 }
 
 // A thread ends, and the tests count what is left.
@@ -105,59 +205,75 @@ fn __cleanup_cycles() {
 	if __cyclic() && __memcheck & 1 != 0 { __cyc_all() }
 }
 
-// ---- references that go away ----
+// ---- the objects of the heap ----
 
-// Lets go of a reference to an object whose type can be part of a cycle; 0 is none. Static objects
-// have no class, and on a chip no count that could be written.
-fn __let_go(p int) {
-	if p == 0 { return }
-	h := __ld(p - 8)
-	if h >> 56 == 0 { return }
-	__st(p - 8, h - 1)
-	n := (h - 1) & 4294967295
-	if n == 0 {
-		__free(p)
-	} else if n & __KNOWN != 0 {
-		__cyc_known(p, n)
-	} else if __cyc_leads(p) {
-		__suspect(p)
-	}
+// In the checking mode of the interpreter each block is one of its own, and there are no pages: it
+// answers here with the address of object k, 0 when that is gone, or -1 behind the last one.
+fn __heap_object(k int) int {
+	return -2
 }
 
-// The same for any object.
-fn __let_go_any(p int) {
-	if p == 0 { return }
-	h := __ld(p - 8)
-	if h >> 56 == 0 { return }
-	__st(p - 8, h - 1)
-	n := (h - 1) & 4294967295
-	if n == 0 {
-		__free(p)
-	} else if n & __KNOWN != 0 {
-		__cyc_known(p, n)
-	} else if __cyc_may(p) && __cyc_leads(p) {
-		__suspect(p)
-	}
+// A new page of the heap.
+fn __cyc_page(page int) {
+	s := __cyc_start()
+	__st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + __PAGE)
+	__cyc_push(s + __CS_PAGES, page)
 }
 
-// Whether an object can be part of a cycle, by its type: the word before the descriptor of the type
-// says it (compiler/lower/table.lych). Lists of references have no type of their
-// own: one whose first elements are texts or lists of plain values cannot.
-fn __cyc_may(p int) bool {
-	t := __tid(p)
-	if t >= 4 { return __ld(__types + __ld(__types + t * 8) * 8 - 8) != 0 }
-	if t == 0 || t == 3 { return false }
-	buf := __ld(p + 16)
-	n := __cyc_len(p)
-	for k in 0..min(n, 8) {
-		q := __ld(buf + k * 8)
-		if q == 0 || __ldb(q - 1) == 0 { continue }
-		u := __tid(q)
-		if u >= 4 { return __ld(__types + __ld(__types + u * 8) * 8 - 8) != 0 }
-		return u == 1 || u == 2
+// The next object of the walk that is a struct, an enum value or a function value and can be part of
+// a cycle; -1 when there was none among the next blocks, 0 at the end. Every cycle has such an
+// object. Blocks that nobody uses, and raw ones, have a count of 0.
+fn __cyc_walk(s int) int {
+	k := __ld(s + __CS_AT)
+	if __heap_object(k) != -2 {
+		p := __heap_object(k)
+		if p == -1 { return 0 }
+		__st(s + __CS_AT, k + 1)
+		if p != 0 && __cyc_can(__ld(p - 8)) { return p }
+		return -1
 	}
-	return n > 8
+	if k >= __ld(s + __CS_LAST) { return 0 }
+	page := __ld(__ld(s + __CS_PAGES) + k * 8)
+	b := max(__ld(s + __CS_BLOCK), page + 128)
+	end := __cyc_page_end(page)
+	for _ in 0..64 {
+		if b >= end {
+			__st(s + __CS_AT, k + 1)
+			__st(s + __CS_BLOCK, 0)
+			return -1
+		}
+		h := __ld(b)
+		p := b + 8
+		b += __class_size((h >> 56) & 255)
+		if __cyc_can(h) {
+			__st(s + __CS_BLOCK, b)
+			return p
+		}
+	}
+	__st(s + __CS_BLOCK, b)
+	return -1
 }
+
+fn __cyc_page_end(page int) int {
+	if page == (__bump_end - 1) & -__PAGE { return __bump }
+	return page + 128 + __ld(page + 8)
+}
+
+// Whether a header is that of a live object whose type can be part of a cycle: the word before the
+// descriptor of the type says it (compiler/lower/table.lych).
+fn __cyc_can(h int) bool {
+	t := (h >> 32) & 16777215
+	return t >= 4 && h & 4294967295 != 0 && __ld(__types + __ld(__types + t * 8) * 8 - 8) != 0
+}
+
+fn __cyc_first(s int) {
+	__st(s + __CS_AT, 0)
+	__st(s + __CS_BLOCK, 0)
+	__st(s + __CS_LIST, 0)
+	__st(s + __CS_PLACE, 0)
+}
+
+// ---- the references inside an object ----
 
 // How many places for references a list or a map has; 0 for others.
 fn __cyc_len(p int) int {
@@ -187,132 +303,6 @@ fn __cyc_many(p int, d int) int {
 fn __cyc_slot(p int, d int, k int) int {
 	if d != 0 { return p + __ld(d + 8 + k * 8) }
 	return __ld(p + 16) + k * 8
-}
-
-// Whether an object refers to anything that could lead back to it. What does not is no part of a
-// cycle now, and before it is left behind in one it loses a reference again. So the leaves of a
-// tree are never suspects.
-fn __cyc_leads(p int) bool {
-	d := __cyc_places(p)
-	n := __cyc_many(p, d)
-	if d == 0 && n > 8 { return true }
-	for k in 0..n {
-		q := __ld(__cyc_slot(p, d, k))
-		if q != 0 && __ldb(q - 1) != 0 && (__tid(q) >= 4 || __cyc_len(q) != 0) { return true }
-	}
-	return false
-}
-
-fn __suspect(p int) {
-	__st(p - 8, __ld(p - 8) | __KNOWN)
-	s := __cyc_state()
-	if s == 0 { s = __cyc_start() }
-	__cyc_push(s + __CS_LIST, p)
-	if (__ld(s + __CS_LIST + 8) >= __ld(s + __CS_DUE) || __live >= __ld(s + __CS_LIVE)) && __ld(s + __CS_BUSY) == 0 { __cyc_turn(s) }
-}
-
-// A known object lost a reference; n is its count.
-fn __cyc_known(p int, n int) {
-	s := __cyc_state()
-	if n == __KNOWN {
-		__cyc_push(s + __CS_DEAD, p)
-		if __ld(s + __CS_EMPTYING) != 0 { return }
-		// Not one inside the other: a chain of such objects may be long.
-		busy := __ld(s + __CS_BUSY)
-		__st(s + __CS_BUSY, 1)
-		__st(s + __CS_EMPTYING, 1)
-		while __ld(s + __CS_DEAD + 8) > 0 { __cyc_empty(s, __cyc_pop(s + __CS_DEAD), 0) }
-		__st(s + __CS_EMPTYING, 0)
-		__st(s + __CS_BUSY, busy)
-		return
-	}
-	// Without a search it is on the list, and so it is when the search has not been at it.
-	if __ld(s + __CS_STEP) == 0 { return }
-	e := __cyc_entry(s, p)
-	if e == 0 { return }
-	w := __ld(e)
-	if w == 0 { return }
-	c := (w >> 40) & __CY_MOST
-	// What the table says of a cycle that was freed is about objects that were here before.
-	if c != 0 && __ld(__ld(s + __CS_CYCLES) + c * 16 - 16) < 0 { return }
-	if w & (__CY_DONE | __CY_LISTED) == 0 {
-		__cyc_push(s + __CS_LIST, p)
-		w = w | __CY_LISTED
-	}
-	__st(e, w | __CY_TOUCHED)
-	if c != 0 {
-		at := __ld(s + __CS_CYCLES) + c * 16 - 8
-		left := __ld(at) - 1
-		__st(at, left)
-		if left == 0 && c != __ld(s + __CS_BOUND) { __cyc_push(s + __CS_LOOSE, c) }
-	}
-}
-
-fn __cyc_dead(p int) bool {
-	return __ld(p - 8) & 4294967295 == __KNOWN
-}
-
-// Lets go of all that an object without references refers to, but for what belongs to cycle c, and
-// leaves its block.
-fn __cyc_empty(s int, p int, c int) {
-	t := __tid(p)
-	if t >= 4 {
-		// As in __free_parts.
-		d := __types + __ld(__types + t * 8) * 8 + 8
-		f := p
-		if __ld(d - 8) == 3 {
-			d = __types + __ld(d + __ld(p) * 8) * 8
-			f = p + 8
-		}
-		for w in 0..__ld(d) {
-			mask := __ld(d + 8 + w * 8)
-			g := f + w * 512
-			while mask != 0 {
-				if mask & 1 == 1 { __cyc_drop(s, __ld(g), c) }
-				mask = (mask >> 1) & 9223372036854775807
-				g += 8
-			}
-		}
-	} else if t == 1 {
-		buf := __ld(p + 16)
-		for k in 0..__ld(p) { __cyc_drop(s, __ld(buf + k * 8), c) }
-		if buf != p + 24 { __rawfree(buf) }
-	} else if t == 2 {
-		if __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }
-		if __ld(p + 56) != 0 {
-			for k in 0..__ld(p + 64) { __cyc_drop(s, __ld(__ld(p + 16) + k * 8), c) }
-		}
-		__release(__ld(p + 8))
-		__release(__ld(p + 16))
-		__release(__ld(p + 24))
-	}
-	__st(p - 8, __KNOWN | (__ldb(p - 1) << 56))
-	__live = __live - 1
-}
-
-// Lets go of a reference unless it is one inside cycle c. Such an object may be gone already: only
-// the table is asked.
-fn __cyc_drop(s int, q int, c int) {
-	if q == 0 { return }
-	if c != 0 {
-		e := __cyc_entry(s, q)
-		if e != 0 && (__ld(e) >> 40) & __CY_MOST == c { return }
-	}
-	__let_go_any(q)
-}
-
-// Nobody has the address of an object here any more: it is unknown again, and the block of a dead
-// one is given back. One that still has its type was let go by code that knew from its type that it
-// is in no cycle, and did not ask here: a list of texts that __cyc_may could not tell.
-fn __cyc_forget(p int) {
-	if __cyc_dead(p) {
-		if __tid(p) != 0 { __cyc_empty(__cyc_state(), p, 0) }
-		__live = __live + 1
-		__st(p - 8, (__ldb(p - 1) << 56) | 1)
-		__release(p)
-	} else {
-		__st(p - 8, __ld(p - 8) & __UNKNOWN)
-	}
 }
 
 // ---- lists of words ----
@@ -346,7 +336,7 @@ fn __cyc_pop(a int) int {
 // Empties a list, and gives back what a long one took.
 fn __cyc_clear(a int) {
 	__st(a + 8, 0)
-	if __ld(a + 16) > 65536 {
+	if __ld(a + 16) > 4096 {
 		__rawfree(__ld(a))
 		__st(a, 0)
 		__st(a + 16, 0)
@@ -355,45 +345,38 @@ fn __cyc_clear(a int) {
 
 // ---- the table of a search ----
 
-// What a search knows of an object is an entry of one word. Each region of memory, of 128 places
-// where an object may start, has a page with an entry for each of them; the regions are in a table
-// with open addressing: number + 1, page. An entry of 0: the search did not come by, or had no need
-// to write it down.
+// What a search knows of an object is an entry of one word. A page of the heap has the address of
+// its entries at +72, one for each 32 bytes, since no two blocks are closer. Objects outside of the pages
+// are found by their region, of 128 places where an object may start: a table with open addressing
+// has number + 1 of a region and the address of its entries. An entry of 0: nobody referred to the object yet.
 
-// The number of the object, by when it was met, or in the last step the references to it; and
-// it is on the way, or behind it in an open cycle
-const __CY_OPEN = 4294967296
-// it is part of no cycle
-const __CY_DONE = 8589934592
-// it lost a reference since
-const __CY_TOUCHED = 17179869184
-// it is on a list of suspects too
-const __CY_LISTED = 34359738368
-// From bit 40 on the number of its cycle, up to this.
-const __CY_MOST = 16777215
+// The entry of an object, or 0 when there is none for its page or its region.
+fn __cyc_entry(s int, p int) int {
+	if __pages() && __ldb(p - 1) <= __PAGED {
+		part := __ld((p & -__PAGE) + 72)
+		if part == 0 { return 0 }
+		return part + ((p & (__PAGE - 1)) >> 5) * 8
+	}
+	return __cyc_far(s, p)
+}
 
 // Two objects are never closer than 2 to this many bytes.
 fn __cyc_grain() int {
 	return 5
 }
 
-// How many pages are made at once.
-fn __cyc_pages() int {
-	return 7
-}
-
-// Address of the entry of an object, or 0 when its region has no page.
-fn __cyc_entry(s int, p int) int {
+fn __cyc_far(s int, p int) int {
 	r := (p >> (__cyc_grain() + 7)) + 1
 	at := ((p >> __cyc_grain()) & 127) * 8
-	if __ld(s + __CS_LAST) == r { return __ld(s + __CS_PAGE) + at }
+	if __ld(s + __CS_REGION) == r { return __ld(s + __CS_PART) + at }
+	if __ld(s + __CS_REGIONS) == 0 { return 0 }
 	mask := __ld(s + __CS_MASK)
 	i := (__wmul(r, -7046029254386353131) >> 32) & mask
 	while true {
 		q := __ld(s + __CS_REGIONS) + i * 16
 		if __ld(q) == r {
-			__st(s + __CS_LAST, r)
-			__st(s + __CS_PAGE, __ld(q + 8))
+			__st(s + __CS_REGION, r)
+			__st(s + __CS_PART, __ld(q + 8))
 			return __ld(q + 8) + at
 		}
 		if __ld(q) == 0 { return 0 }
@@ -402,38 +385,51 @@ fn __cyc_entry(s int, p int) int {
 	return 0
 }
 
-// The same, with a page made where there is none.
+// The same, made where there is none.
 fn __cyc_make(s int, p int) int {
 	e := __cyc_entry(s, p)
 	if e != 0 { return e }
-	if __ld(s + __CS_USED) * 2 >= __ld(s + __CS_MASK) { __cyc_regions(s) }
-	left := __ld(s + __CS_LEFT)
-	if left == 0 {
-		b := __raw_unset(__cyc_pages() * 1024 + 8)
-		__st(b, __ld(s + __CS_BLOCK))
-		__st(s + __CS_BLOCK, b)
-		left = __cyc_pages()
+	if __pages() && __ldb(p - 1) <= __PAGED {
+		__st((p & -__PAGE) + 72, __cyc_part(s, __PAGE >> 2))
+		return __cyc_entry(s, p)
 	}
-	__st(s + __CS_LEFT, left - 1)
-	page := __ld(s + __CS_BLOCK) + left * 1024 - 1016
-	__fill(page, 1024, 0)
-	__cyc_region(__ld(s + __CS_REGIONS), __ld(s + __CS_MASK), (p >> (__cyc_grain() + 7)) + 1, page)
-	__st(s + __CS_USED, __ld(s + __CS_USED) + 1)
-	return __cyc_entry(s, p)
+	if __ld(s + __CS_REGIONS) == 0 || __ld(s + __CS_COUNT) * 2 >= __ld(s + __CS_MASK) { __cyc_regions(s) }
+	__cyc_region(__ld(s + __CS_REGIONS), __ld(s + __CS_MASK), (p >> (__cyc_grain() + 7)) + 1, __cyc_part(s, 1024))
+	__st(s + __CS_COUNT, __ld(s + __CS_COUNT) + 1)
+	return __cyc_far(s, p)
 }
 
-fn __cyc_region(tab int, mask int, r int, page int) {
+// n bytes for entries, all 0, cut from a block that has room for more.
+fn __cyc_part(s int, n int) int {
+	left := __ld(s + __CS_LEFT)
+	if left < n {
+		left = __cyc_parts()
+		b := __raw_unset(left + 8)
+		__st(b, __ld(s + __CS_ROOM))
+		__st(s + __CS_ROOM, b)
+	}
+	__st(s + __CS_LEFT, left - n)
+	part := __ld(s + __CS_ROOM) + 8 + left - n
+	__fill(part, n, 0)
+	return part
+}
+
+fn __cyc_parts() int {
+	return 28672
+}
+
+fn __cyc_region(tab int, mask int, r int, part int) {
 	i := (__wmul(r, -7046029254386353131) >> 32) & mask
 	while __ld(tab + i * 16) != 0 { i = (i + 1) & mask }
 	__st(tab + i * 16, r)
-	__st(tab + i * 16 + 8, page)
+	__st(tab + i * 16 + 8, part)
 }
 
 // Makes the table of regions, or one of twice the size.
 fn __cyc_regions(s int) {
 	old := __ld(s + __CS_REGIONS)
 	n := __ld(s + __CS_MASK) + 1
-	if old == 0 { n = 32 }
+	if old == 0 { n = 16 }
 	tab := __raw(n * 32)
 	if old != 0 {
 		for i in 0..n {
@@ -445,25 +441,15 @@ fn __cyc_regions(s int) {
 	__st(s + __CS_MASK, n * 2 - 1)
 }
 
-// Empties the table. One block of pages stays for the next search.
+// Forgets all entries.
 fn __cyc_reset(s int) {
-	b := __ld(s + __CS_BLOCK)
-	if b != 0 {
-		while __ld(b) != 0 {
-			next := __ld(b)
-			__rawfree(b)
-			b = next
-		}
-		__st(s + __CS_BLOCK, b)
-		__st(s + __CS_LEFT, __cyc_pages())
+	for k in 0..__ld(s + __CS_PAGES + 8) { __st(__ld(__ld(s + __CS_PAGES) + k * 8) + 72, 0) }
+	b := __ld(s + __CS_ROOM)
+	while b != 0 {
+		next := __ld(b)
+		__rawfree(b)
+		b = next
 	}
-	if __ld(s + __CS_MASK) > 1024 {
-		__rawfree(__ld(s + __CS_REGIONS))
-		__st(s + __CS_REGIONS, 0)
-		__st(s + __CS_MASK, 0)
-	} else if __ld(s + __CS_REGIONS) != 0 {
-		__fill(__ld(s + __CS_REGIONS), (__ld(s + __CS_MASK) + 1) * 16, 0)
-	}
-	__st(s + __CS_USED, 0)
-	__st(s + __CS_LAST, 0)
+	if __ld(s + __CS_REGIONS) != 0 { __rawfree(__ld(s + __CS_REGIONS)) }
+	for w in [__CS_ROOM, __CS_LEFT, __CS_REGIONS, __CS_MASK, __CS_COUNT, __CS_REGION, __CS_PART] { __st(s + w, 0) }
 }

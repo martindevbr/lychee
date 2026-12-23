@@ -37,7 +37,6 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
 	back.texts(p, [entry])
 	opt.run_noted(p.funcs, o, p.copies)
-	lower.let_go(cx, p.funcs)
 	back.keep(p, [entry], o)
 	// At the end: what comes before knows the calls of the system by their numbers on x86-64.
 	translate(p.funcs, p.keep)

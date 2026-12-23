@@ -203,7 +203,7 @@ fn assign(l Lower, target tree.TE, e tree.TE, pos int) {
 				old := new_reg(l)
 				mov(l, old, ir.reg(slot))
 				mov(l, slot, v)
-				release(l, typed(l, ir.reg(old), target.ty))
+				release(l, ir.reg(old))
 			} else {
 				mov(l, slot, v)
 			}
@@ -215,7 +215,7 @@ fn assign(l Lower, target tree.TE, e tree.TE, pos int) {
 				old := new_reg(l)
 				emit(l, ir.Inst{op: ir.IR_LOADG, d: old, x: i})
 				emit(l, ir.Inst{op: ir.IR_STOREG, d: -1, a: v, x: i})
-				release(l, typed(l, ir.reg(old), target.ty))
+				release(l, ir.reg(old))
 			} else {
 				emit(l, ir.Inst{op: ir.IR_STOREG, d: -1, a: v, x: i})
 			}
@@ -230,7 +230,7 @@ fn assign(l Lower, target tree.TE, e tree.TE, pos int) {
 			if counted {
 				old := load(l, o, 8 * idx, ir.IS_REF)
 				store(l, o, 8 * idx, v, ir.IS_REF)
-				release(l, typed(l, old, target.ty))
+				release(l, old)
 			} else {
 				store(l, o, 8 * idx, v, ir.IS_OBJ)
 			}
@@ -252,7 +252,7 @@ fn assign(l Lower, target tree.TE, e tree.TE, pos int) {
 			} else if counted {
 				old := load_at(l, buf, i, 8, 0, ir.IS_REF)
 				store_at(l, buf, i, 8, 0, v, ir.IS_REF)
-				release(l, typed(l, old, target.ty))
+				release(l, old)
 			} else {
 				store_at(l, buf, i, 8, 0, v, ir.IS_Q8)
 			}

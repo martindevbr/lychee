@@ -69,6 +69,13 @@ fn __proc_block() int {
 	return __proc
 }
 
+// Room for them. The last reference to a channel may ask for it, in the middle of freeing: no search for
+// cycles may go through the heap then.
+fn __shelf_new() int {
+	if __cyclic() { return __cyc_quiet(__SHELVES * 16) }
+	return __raw(__SHELVES * 16)
+}
+
 // A zeroed block of shared memory with room for n bytes. Blocks come in power-of-two sizes
 // and go back to a free list per size, under the lock of the process block.
 fn __salloc(n int) int {
@@ -80,7 +87,7 @@ fn __salloc(n int) int {
 	}
 	b := 0
 	if c < __SHELVES {
-		if __shelf == 0 { __shelf = __raw(__SHELVES * 16) }
+		if __shelf == 0 { __shelf = __shelf_new() }
 		at := __shelf + c * 16
 		if __ld(at) == 0 {
 			p := __proc_block()
@@ -137,7 +144,7 @@ fn __sfree(q int) {
 		c += 1
 	}
 	if c < __SHELVES {
-		if __shelf == 0 { __shelf = __raw(__SHELVES * 16) }
+		if __shelf == 0 { __shelf = __shelf_new() }
 		at := __shelf + c * 16
 		__st(b, __ld(at))
 		__st(at, b)

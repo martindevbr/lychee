@@ -270,11 +270,7 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		return a
 	}
 	if id == LI_DEC {
-		if l.cx.cycles {
-			emit(l, ir.Inst{op: ir.IR_RELEASE, sub: 1, d: -1, a: a, x: LET_GO_ANY})
-		} else {
-			release(l, a)
-		}
+		release(l, a)
 		return 0
 	}
 	if id == LI_TID { return bin(l, ir.IB_AND, 0, load(l, a, -4, ir.IS_D4), 0xFFFFFF) }

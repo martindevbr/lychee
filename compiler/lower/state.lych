@@ -152,11 +152,7 @@ struct Cx {
 	// Whether some type can be part of a cycle of references; per type, whether it can; and the
 	// same per struct and then enum, among them the captured values of literals (cycles.lych).
 	cycles bool
-	// it is known that none can
-	acyclic bool
 	cyclic []bool
-	// per type: its releases ask (_holds)
-	asks []bool
 	cyclic_ids []bool
 	// every instruction notes its line, for `lychee profile`; the program is the same
 	lines bool
@@ -208,8 +204,6 @@ struct Lower {
 	// integer `+ - *` stop on overflow; off in the internal functions of the standard
 	// library (`__` names), whose arithmetic is on addresses and sizes of objects that exist
 	ovf bool
-	// registers that hold a reference to a value of a cyclic type
-	cyclic map[int]bool
 	// packed position of the statement or call being lowered, given to calls
 	at int
 	file int

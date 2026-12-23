@@ -52,7 +52,6 @@ fn __chunk_new(n int) int {
 	__st(p, __chunks)
 	__st(p + 8, size)
 	__chunks = p
-	if __cyclic() { __cyc_grown(size) }
 	if own { return p + 32 }
 	__hp = p + 32
 	__hend = p + size
@@ -60,9 +59,10 @@ fn __chunk_new(n int) int {
 }
 
 // The heap hands out blocks of 32, 48 and 64 bytes and of the powers of two from 128: size
-// classes 2, 3, 4 and 5 on. A block starts with a header of one word: the reference count (4 bytes),
-// the type id (3 bytes) and the class (1 byte). The payload follows it, so a struct of three fields
-// takes 32 bytes. A static object has class 0. A free block has the address of the next one there.
+// classes 2, 3, 4 and 5 on. A block starts with a header of one word: the reference count (4
+// bytes), the type id (3 bytes) and the class (1 byte). The payload follows it, so a struct
+// of three fields takes 32 bytes. A static object has class 0. A free block holds the address
+// of the next one of its class in place of the header.
 
 // Blocks of up to 512 bytes are cut from pages of 16 KB, whatever their class, one behind the
 // other, so what is made together lies together. A freed block goes on the list of its class in
@@ -82,6 +82,25 @@ const __PAGED = 7
 // The size of the heap from which on that is worth it: a smaller one is in the caches in any order.
 const __ORDERED = 4194304
 
+// Puts a free block of class c, by the address of its header, in front of the list at slot. Where
+// objects can form cycles the header stays, with a count of 0, so that a search can go through a page
+// from block to block (std/prelude_cycles.lych), and the link stands behind it.
+fn __free_put(b int, slot int, c int) {
+	if __cyclic() {
+		__st(b, c << 56)
+		__st(b + 8, __ld(slot))
+	} else {
+		__st(b, __ld(slot))
+	}
+	__st(slot, b)
+}
+
+// The free block after b in its list.
+fn __free_next(b int) int {
+	if __cyclic() { return __ld(b + 8) }
+	return __ld(b)
+}
+
 // A block of a class, 2 to 7, of which __free_lists has none: the address of the header, plus 1
 // when the memory was used before.
 fn __page_block(c int) int {
@@ -99,12 +118,13 @@ fn __page_block(c int) int {
 // cut new ones from, and then the answer is 0.
 fn __page_next(c int) int {
 	slot := __free_lists + c * 8
+	if __cyclic() { __cyc_point(0, __PAGE) }
 	page := 0
 	while true {
 		page = __ld(slot + 256)
 		if page == 0 { break }
 		b := __ld(page + c * 8)
-		if b != 0 && __ld(page + 64) == __ld(page + 8) {
+		if b != 0 && __ld(page + 64) == __ld(page + 8) && !(__cyclic() && __cyc_lasts()) {
 			// All free: neither a list in it nor a free byte is left.
 			__fill(page + 16, 56, 0)
 			break
@@ -114,11 +134,11 @@ fn __page_next(c int) int {
 		// Without a block when it was cut anew since it began to wait.
 		if b != 0 {
 			__st(page + c * 8, 0)
-			next := __ld(b)
+			next := __free_next(b)
 			__st(slot, next)
 			n := 1
 			while next != 0 {
-				next = __ld(next)
+				next = __free_next(next)
 				n += 1
 			}
 			__st(page + 64, __ld(page + 64) - n * __class_size(c))
@@ -143,6 +163,7 @@ fn __page_next(c int) int {
 	__st(page + 8, -1)
 	__bump = page + 128
 	__bump_end = page + __PAGE
+	if __cyclic() && __bump_used == 0 { __cyc_page(page) }
 	return 0
 }
 
@@ -150,8 +171,7 @@ fn __page_next(c int) int {
 fn __page_give(b int, c int) {
 	page := b & -__PAGE
 	old := __ld(page + c * 8)
-	__st(b, old)
-	__st(page + c * 8, b)
+	__free_put(b, page + c * 8, c)
 	__st(page + 64, __ld(page + 64) + __class_size(c))
 	if old == 0 { __page_wait(page, c) }
 }
@@ -175,7 +195,7 @@ fn __many_end() {
 		b := __ld(__free_lists + c * 8)
 		__st(__free_lists + c * 8, 0)
 		while b != 0 {
-			next := __ld(b)
+			next := __free_next(b)
 			__page_give(b, c)
 			b = next
 		}
@@ -252,7 +272,7 @@ fn __block(n int) int {
 	slot := __free_lists + c * 8
 	b := __ld(slot)
 	if b != 0 {
-		__st(slot, __ld(b))
+		__st(slot, __free_next(b))
 		__st(b, c << 56)
 		return b + 1
 	}
@@ -261,6 +281,7 @@ fn __block(n int) int {
 		__st(b & -2, c << 56)
 		return b
 	}
+	if __cyclic() { __cyc_point(n, n) }
 	if n > __LARGE { b = __large(n) }
 	if b != 0 { c = __LARGE_CLASS } else { b = __chunk(__class_size(c)) }
 	__st(b, c << 56)
@@ -273,7 +294,7 @@ fn __new32(head int) int {
 	if l == 0 { return __new_cut(head, 32) }
 	b := __ld(l + 16)
 	if b == 0 { return __new_cut(head, 32) }
-	__st(l + 16, __ld(b))
+	__st(l + 16, __free_next(b))
 	__st(b, head)
 	__st(b + 8, 0)
 	__st(b + 16, 0)
@@ -287,7 +308,7 @@ fn __new48(head int) int {
 	if l == 0 { return __new_cut(head, 48) }
 	b := __ld(l + 24)
 	if b == 0 { return __new_cut(head, 48) }
-	__st(l + 24, __ld(b))
+	__st(l + 24, __free_next(b))
 	__st(b, head)
 	__st(b + 8, 0)
 	__st(b + 16, 0)
@@ -323,7 +344,7 @@ fn __text(n int) int {
 	if l == 0 { return __text_any(n) }
 	b := __ld(l + 32)
 	if b != 0 {
-		__st(l + 32, __ld(b))
+		__st(l + 32, __free_next(b))
 	} else {
 		b = __bump
 		if b + 64 > __bump_end { return __text_any(n) }
@@ -399,9 +420,8 @@ fn __rawfree(p int) {
 		__rawfree_seen(p)
 		return
 	}
-	slot := __free_lists + __ldb(p - 1) * 8
-	__st(p - 8, __ld(slot))
-	__st(slot, p - 8)
+	c := __ldb(p - 1)
+	__free_put(p - 8, __free_lists + c * 8, c)
 }
 
 // The same where blocks are filled or some of them are large.
@@ -416,7 +436,5 @@ fn __rawfree_seen(p int) {
 		__page_give(p - 8, c)
 		return
 	}
-	slot := __free_lists + c * 8
-	__st(p - 8, __ld(slot))
-	__st(slot, p - 8)
+	__free_put(p - 8, __free_lists + c * 8, c)
 }

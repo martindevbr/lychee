@@ -10,8 +10,8 @@
 // by a parser, and what takes most programs out.
 //
 // Without a type that is left, `__cyclic()` is false in the library (std/prelude_cycles.lych), and
-// the program is the same, byte for byte, as if there were no collector. With one, the release of a
-// value of these types goes through __let_go, and the type table marks them.
+// the program is the same, byte for byte, as if there were no collector. With one, the type table marks
+// these types, and the heap says when it takes memory.
 //
 // LYCHEE_OPT=cycles turns the collector off. LYCHEE_CYCLES=1 names the types that are left, and for
 // each group of them the write that was found first.
@@ -414,16 +414,6 @@ fn _seen_block(w _Seen, body []tree.TS) {
 
 // ---- the answer ----
 
-// Whether the type can be part of a cycle, or is one of lists or maps of such.
-fn _holds(cx Cx, t int) bool {
-	tt := cx.prog.types
-	while !cx.cyclic[t] {
-		k := tt.kind[t]
-		if k == tree.TYK_LIST || k == tree.TYK_OPT { t = tt.a[t] } else if k == tree.TYK_MAP { t = tt.b[t] } else { return false }
-	}
-	return true
-}
-
 // Fills cx.cyclic from the functions marked in `live`.
 fn find_cycles(cx Cx, live []bool) {
 	n := len(cx.prog.types.kind)
@@ -461,9 +451,6 @@ fn find_cycles(cx Cx, live []bool) {
 		cx.cycles = true
 		if tree.tt_is_named(x.tt, t) { cx.cyclic_ids[cx.tids[x.tt.name[t]] - FIRST_TID] = true }
 	}
-	// The library knows a list or a map only by its elements (__cyc_may), so one that holds such values
-	// may be on its list of suspects as well, whatever holds it. Its releases have to ask too.
-	for t in 0..n { append(cx.asks, _holds(cx, t)) }
 	for i, _ in cx.prog.structs {
 		if found[x.part[n + i]] { cx.cyclic_ids[i] = true }
 	}
@@ -490,16 +477,30 @@ fn _without_stmt(x int, s tree.TS) {
 	}
 }
 
+// `x && __cyclic()` and the like.
+fn _without_expr(x int, e tree.TE) {
+	match e.k {
+		TeBinary(op, a, _) {
+			if op != "&&" { return }
+			match a.k {
+				TeCall(name, _) {
+					if name == "__cyclic" { e.k = tree.TeBool(false) }
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
 // Takes what is only for cycles out of the functions of the library that every program has, so that
 // nothing of the collector is lowered, or optimized, for nothing.
-fn without_cycles(cx Cx) {
-	for name in ["__free_parts", "__chunk_new", "__large", "live_objects"] {
-		i := cx.index[name] or -1
-		if i < 0 { continue }
-		tree.walk(0, cx.prog.funcs[i].body, _without_stmt, (c, e) => { })
+fn without_cycles(cx Cx, live []bool) {
+	for i, f in cx.prog.funcs {
+		if !live[i] || !starts_with(cx.prog.files[f.file], "std/prelude") { continue }
+		tree.walk(0, f.body, _without_stmt, _without_expr)
 		cx.named[i] = none
 	}
-	cx.acyclic = true
 	// The numbers of the files are in the table for stack traces: as if these were not there.
 	files := make([]str, 0)
 	trusted := make([]bool, 0)

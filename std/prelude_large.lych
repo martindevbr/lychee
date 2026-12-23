@@ -64,14 +64,14 @@ fn __large(n int) int {
 		__st(m + 24, have)
 		__st(m + 32, at)
 		__st(m + 40, size)
-		if __cyclic() { __cyc_grown(have) }
 	}
 	__st(m + 16, need)
 	__memcheck = __memcheck | 2
 	return m + 56
 }
 
-// Memory comes in the steps of the heap, but at least 2 MB: one page of Linux in place of 512 small ones.
+// Memory comes in the steps of the heap, but at least 2 MB at once: on Linux that is one page,
+// where the first use of 512 small ones would stop the program as often.
 fn __large_pages(need int) int {
 	return __os_chunk_round(max(need, 2097152))
 }
@@ -160,7 +160,7 @@ fn __large_grow(xs int, es int, size int) {
 fn __large_free(p int) {
 	m := p - 64
 	have := __ld(m + 24)
-	if __spare + have <= max(__spare_most, 67108864) {
+	if __spare + have <= max(__spare_most, 67108864) || (__cyclic() && __cyc_lasts()) {
 		if __memcheck & 1 != 0 { __fill(p, __ld(m + 16) - 64, 221) }
 		__st(m + 48, __spares)
 		__spares = m
@@ -172,6 +172,7 @@ fn __large_free(p int) {
 	last := __ld(m + 8)
 	if next != 0 { __st(next + 8, last) }
 	if last != 0 { __st(last, next) } else { __larges = next }
+	if __cyclic() { __cyc_gave(have) }
 	__os_unpages(__ld(m + 32), __ld(m + 40))
 }
 

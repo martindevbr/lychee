@@ -30,7 +30,7 @@ fn reachable(cx Cx) []bool {
 	live := make([]bool, len(cx.prog.funcs))
 	r := LwReach{index: cx.index, work: []}
 	for n in tree.lw_roots() {
-		if has(cx.index, n) && !(cx.acyclic && starts_with(n, "__let_go")) { append(r.work, cx.index[n]) }
+		if has(cx.index, n) { append(r.work, cx.index[n]) }
 	}
 	while len(r.work) > 0 {
 		i := r.work[len(r.work) - 1]
