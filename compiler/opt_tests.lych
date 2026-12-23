@@ -5,60 +5,8 @@
 // changed; these say what each pass must and must not do.
 
 import "opt.lych"
+import "opt_make.lych"
 import "regalloc.lych"
-
-// Register n as an operand. The number comes from a list, so that the operand is no constant of
-// this program: the compiler cannot fold those (see ir_reg).
-fn _reg(n int) int {
-	ns := [n]
-	return ir_reg(ns[0])
-}
-
-fn _func(params []int, nv int, blocks [][]IrInst) IrFunc {
-	return IrFunc{name: "t", params: params, nv: nv, blocks: map(blocks, insts => IrBlock{insts: insts})}
-}
-
-fn _mov(d int, a int) IrInst {
-	return IrInst{op: IR_MOV, d: d, a: a}
-}
-
-fn _bin(op int, d int, a int, b int) IrInst {
-	return IrInst{op: IR_BIN, sub: op, d: d, a: a, b: b}
-}
-
-// d = the word, or the byte with IS_B1, at the address in register `base` + disp.
-fn _load(d int, base int, disp int, size int) IrInst {
-	return IrInst{op: IR_LOAD, sub: size, d: d, a: _reg(base), x: 1, y: disp}
-}
-
-fn _jmp(to int) IrInst {
-	return IrInst{op: IR_JMP, d: -1, x: to}
-}
-
-fn _br(cc int, a int, b int, yes int, no int) IrInst {
-	return IrInst{op: IR_BR, sub: cc, d: -1, a: a, b: b, x: yes, y: no}
-}
-
-fn _ret(a int) IrInst {
-	return IrInst{op: IR_RET, d: -1, a: a, x: 1}
-}
-
-fn _end() IrInst {
-	return IrInst{op: IR_RET, d: -1}
-}
-
-// d (or -1) = function 0 of the arguments.
-fn _call(d int, args []int) IrInst {
-	return IrInst{op: IR_CALL, d: d, x: 0, y: -1, args: args}
-}
-
-fn _retain(v int) IrInst {
-	return IrInst{op: IR_RETAIN, d: -1, a: _reg(v)}
-}
-
-fn _release(v int) IrInst {
-	return IrInst{op: IR_RELEASE, sub: 1, d: -1, a: _reg(v)}
-}
 
 // The operations of the IR_BIN of a block, in order.
 fn _ops(f IrFunc, b int) []int {
@@ -66,22 +14,22 @@ fn _ops(f IrFunc, b int) []int {
 }
 
 test "overflow checks go where the values fit" {
-	n := _reg(0)
+	n := ot_reg(0)
 	// i = 0; while i < n { i = i + 1; x = b * 3; y = n + 1 }, with b a byte and n a parameter.
-	f := _func([0], 5, [
-		[_mov(1, 0), _jmp(2)],
-		[_bin(IB_ADDO, 1, _reg(1), 1), _load(2, 0, 0, IS_B1), _bin(IB_MULO, 3, _reg(2), 3), _bin(IB_ADDO, 4, n, 1), _jmp(2)],
-		[_br(CC_LT, _reg(1), n, 1, 3)],
-		[_end()],
+	f := ot_func([0], 5, [
+		[ot_mov(1, 0), ot_jmp(2)],
+		[ot_bin(IB_ADDO, 1, ot_reg(1), 1), ot_load(2, 0, 0, IS_B1), ot_bin(IB_MULO, 3, ot_reg(2), 3), ot_bin(IB_ADDO, 4, n, 1), ot_jmp(2)],
+		[ot_br(CC_LT, ot_reg(1), n, 1, 3)],
+		[ot_end()],
 	])
 	assert op_ranges(f)
 	assert _ops(f, 1) == [IB_ADD, IB_MUL, IB_ADDO]
 	// A second write of i inside the loop, after the test, keeps the check.
-	g := _func([0], 2, [
-		[_mov(1, 0), _jmp(2)],
-		[_mov(1, n), _bin(IB_ADDO, 1, _reg(1), 1), _jmp(2)],
-		[_br(CC_LT, _reg(1), n, 1, 3)],
-		[_end()],
+	g := ot_func([0], 2, [
+		[ot_mov(1, 0), ot_jmp(2)],
+		[ot_mov(1, n), ot_bin(IB_ADDO, 1, ot_reg(1), 1), ot_jmp(2)],
+		[ot_br(CC_LT, ot_reg(1), n, 1, 3)],
+		[ot_end()],
 	])
 	assert !op_ranges(g)
 	assert ir_is_reg(op_eval(IB_ADDO, 0, OP_MAX, 1))
@@ -89,13 +37,13 @@ test "overflow checks go where the values fit" {
 }
 
 test "a value that is never negative divides by a shift" {
-	n := _reg(0)
-	b := _reg(1)
+	n := ot_reg(0)
+	b := ot_reg(1)
 	// b is a byte, n a parameter: b / 8, b % 8 and n % 8; then n % 8 under `if n >= 0`.
-	f := _func([0], 6, [
-		[_load(1, 0, 0, IS_B1), _bin(IB_DIV, 2, b, 8), _bin(IB_REM, 3, b, 8), _bin(IB_REM, 4, n, 8), _br(CC_GE, n, 0, 1, 2)],
-		[_bin(IB_REM, 5, n, 8), _bin(IB_DIV, 5, n, 6), _jmp(2)],
-		[_end()],
+	f := ot_func([0], 6, [
+		[ot_load(1, 0, 0, IS_B1), ot_bin(IB_DIV, 2, b, 8), ot_bin(IB_REM, 3, b, 8), ot_bin(IB_REM, 4, n, 8), ot_br(CC_GE, n, 0, 1, 2)],
+		[ot_bin(IB_REM, 5, n, 8), ot_bin(IB_DIV, 5, n, 6), ot_jmp(2)],
+		[ot_end()],
 	])
 	assert op_ranges(f)
 	assert _ops(f, 0) == [IB_SHR, IB_AND, IB_REM]
@@ -123,7 +71,7 @@ fn _compute(f IrFunc, n int) int {
 test "strength reduction keeps results" {
 	for c in [2, 4, 7, 8, 10, 1000, 4096] {
 		for op in [IB_DIV, IB_REM] {
-			f := _func([0], 2, [[_bin(op, 1, _reg(0), c), _ret(_reg(1))]])
+			f := ot_func([0], 2, [[ot_bin(op, 1, ot_reg(0), c), ot_ret(ot_reg(1))]])
 			assert op_strength(f, true)
 			assert !contains(_ops(f, 0), op)
 			for n in [0, 1, -1, 7, -7, 8, -8, 999, -999, 123456789, -123456789, OP_MAX, OP_MIN] {
@@ -137,88 +85,88 @@ test "strength reduction keeps results" {
 
 test "constants fold and branches resolve" {
 	// v0 = 6; v1 = v0 * 7; if v1 == 42 then b1 else b2
-	f := _func([], 2, [
-		[_mov(0, 6), _bin(IB_MUL, 1, _reg(0), 7), _br(CC_EQ, _reg(1), 42, 1, 2)],
-		[_ret(_reg(1))],
-		[_ret(0)],
+	f := ot_func([], 2, [
+		[ot_mov(0, 6), ot_bin(IB_MUL, 1, ot_reg(0), 7), ot_br(CC_EQ, ot_reg(1), 42, 1, 2)],
+		[ot_ret(ot_reg(1))],
+		[ot_ret(0)],
 	])
 	op_optimize(f, op_all(true), [], [], op_copies(false))
 	assert len(f.blocks) == 1
-	assert f.blocks[0].insts == [_ret(42)]
+	assert f.blocks[0].insts == [ot_ret(42)]
 }
 
 test "copies of a rewritten register stop at the write" {
 	// v1 = v0; v0 = 5; ret v1  must keep reading the old value.
-	f := _func([0], 2, [[_mov(1, _reg(0)), _mov(0, 5), _ret(_reg(1))]])
+	f := ot_func([0], 2, [[ot_mov(1, ot_reg(0)), ot_mov(0, 5), ot_ret(ot_reg(1))]])
 	op_propagate(f, true, true)
-	assert f.blocks[0].insts[2] == _ret(_reg(1))
+	assert f.blocks[0].insts[2] == ot_ret(ot_reg(1))
 }
 
 test "a reference taken and dropped with nothing between" {
 	// A load between the two is harmless.
-	f := _func([0], 2, [[_retain(0), _load(1, 0, 8, IS_Q8), _release(0), _ret(_reg(1))]])
+	f := ot_func([0], 2, [[ot_retain(0), ot_load(1, 0, 8, IS_Q8), ot_release(0), ot_ret(ot_reg(1))]])
 	assert op_rc(f)
 	assert len(f.blocks[0].insts) == 2
 	// A call between the two keeps both; so do a store, and the release of something else.
-	store := IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: _reg(0), x: 1, y: 8, c: 0}
-	for between in [_call(-1, []), store, _release(1)] {
-		g := _func([0, 1], 2, [[_retain(0), between, _release(0), _end()]])
+	store := IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: ot_reg(0), x: 1, y: 8, c: 0}
+	for between in [ot_call(-1, []), store, ot_release(1)] {
+		g := ot_func([0, 1], 2, [[ot_retain(0), between, ot_release(0), ot_end()]])
 		assert !op_rc(g)
 		assert len(g.blocks[0].insts) == 4
 	}
 	// Counts on a static object go away.
-	h := _func([], 1, [[IrInst{op: IR_STATIC, d: 0, x: 0}, _retain(0), _call(-1, []), _release(0), _end()]])
+	h := ot_func([], 1, [[IrInst{op: IR_STATIC, d: 0, x: 0}, ot_retain(0), ot_call(-1, []), ot_release(0), ot_end()]])
 	assert op_rc(h)
 	assert len(h.blocks[0].insts) == 3
 }
 
 test "small functions are inlined" {
 	// callee(a, b): if a < b ret a else ret b
-	callee := _func([0, 1], 2, [[_br(CC_LT, _reg(0), _reg(1), 1, 2)], [_ret(_reg(0))], [_ret(_reg(1))]])
-	caller := _func([0], 2, [[_call(1, [_reg(0), 3]), _ret(_reg(1))]])
+	callee := ot_func([0, 1], 2, [[ot_br(CC_LT, ot_reg(0), ot_reg(1), 1, 2)], [ot_ret(ot_reg(0))], [ot_ret(ot_reg(1))]])
+	caller := ot_func([0], 2, [[ot_call(1, [ot_reg(0), 3]), ot_ret(ot_reg(1))]])
 	var funcs []?IrFunc = [callee, caller]
 	op_run(funcs, op_all(true))
-	f := funcs[1] or _func([], 0, [])
+	f := funcs[1] or ot_func([], 0, [])
 	assert len(f.blocks) > 0
 	assert !any(f.blocks, b => any(b.insts, i => i.op == IR_CALL))
 	// What is left of the test is the smaller value.
-	assert f.blocks[0].insts[0] == _bin(IB_MIN, 1, _reg(0), 3)
+	assert f.blocks[0].insts[0] == ot_bin(IB_MIN, 1, ot_reg(0), 3)
 }
 
 test "address arithmetic moves into the operand" {
 	// v2 = v0 + 16; v3 = v1 << 3; v4 = v2 + v3; v5 = load [v4]
-	f := _func([0, 1], 6, [[
-		_bin(IB_ADD, 2, _reg(0), 16),
-		_bin(IB_SHL, 3, _reg(1), 3),
-		_bin(IB_ADD, 4, _reg(2), _reg(3)),
-		_load(5, 4, 0, IS_Q8),
-		_ret(_reg(5)),
+	f := ot_func([0, 1], 6, [[
+		ot_bin(IB_ADD, 2, ot_reg(0), 16),
+		ot_bin(IB_SHL, 3, ot_reg(1), 3),
+		ot_bin(IB_ADD, 4, ot_reg(2), ot_reg(3)),
+		ot_load(5, 4, 0, IS_Q8),
+		ot_ret(ot_reg(5)),
 	]])
 	op_addr(f)
 	op_dce(f)
-	assert f.blocks[0].insts[0] == IrInst{op: IR_LOAD, sub: IS_Q8, d: 5, a: _reg(0), b: _reg(1), x: 8, y: 16}
+	assert f.blocks[0].insts[0] == IrInst{op: IR_LOAD, sub: IS_Q8, d: 5, a: ot_reg(0), b: ot_reg(1), x: 8, y: 16}
 }
 
 test "dead results are removed" {
-	f := _func([0], 3, [[_bin(IB_ADD, 1, _reg(0), 1), _bin(IB_ADD, 2, _reg(1), 1), _ret(_reg(0))]])
+	f := ot_func([0], 3, [[ot_bin(IB_ADD, 1, ot_reg(0), 1), ot_bin(IB_ADD, 2, ot_reg(1), 1), ot_ret(ot_reg(0))]])
 	assert op_dce(f)
 	assert len(f.blocks[0].insts) == 1
 }
 
 // for i in 0..n { [between]; if i >= len(xs) stop; t = t + xs[i] }, with xs and n parameters.
 fn _sum_loop(between []IrInst) IrFunc {
-	body := [IrInst{op: IR_TRAP, sub: CC_UGE, d: -1, a: _reg(4), b: _reg(2)}, IrInst{op: IR_LOAD, sub: IS_Q8, d: 5, a: _reg(3), b: _reg(4), x: 8}]
+	body := [IrInst{op: IR_TRAP, sub: CC_UGE, d: -1, a: ot_reg(4), b: ot_reg(2)}, IrInst{op: IR_LOAD, sub: IS_Q8, d: 5, a: ot_reg(3), b: ot_reg(4), x: 8}]
 	for i in between { append(body, i) }
-	total := _bin(IB_ADDO, 6, _reg(6), _reg(5))
+	total := ot_bin(IB_ADDO, 6, ot_reg(6), ot_reg(5))
 	total.x = 1
 	append(body, total)
-	append(body, _bin(IB_ADD, 4, _reg(4), 1))
-	append(body, _jmp(2))
-	f := _func([0, 1], 7, [
-		[_load(2, 0, 0, IS_LEN), _load(3, 0, 16, IS_BUF), _mov(4, 0), _mov(6, 0), _jmp(2)],
+	append(body, ot_bin(IB_ADD, 4, ot_reg(4), 1))
+	append(body, ot_jmp(2))
+	f := ot_func([0, 1], 7, [
+		[ot_load(2, 0, 0, IS_LEN), ot_load(3, 0, 16, IS_BUF), ot_mov(4, 0), ot_mov(6, 0), ot_jmp(2)],
 		body,
-		[_br(CC_LT, _reg(4), _reg(1), 1, 3)],
-		[_ret(_reg(6))],
+		[ot_br(CC_LT, ot_reg(4), ot_reg(1), 1, 3)],
+		[ot_ret(ot_reg(6))],
 	])
 	f.blocks[1].depth = 1
 	f.blocks[2].depth = 1
@@ -233,7 +181,7 @@ test "one look before a loop replaces its checks" {
 	looks := 0
 	for b in f.blocks {
 		last := op_last(b)
-		if last.op == IR_BR && last.sub == CC_LE && last.a == _reg(1) && last.b == _reg(2) { looks += 1 }
+		if last.op == IR_BR && last.sub == CC_LE && last.a == ot_reg(1) && last.b == ot_reg(2) { looks += 1 }
 		if !any(b.insts, i => i.op == IR_LOAD && i.sub == IS_Q8) { continue }
 		copies += 1
 		// The copy has no check, and the original behind it is as it was.
@@ -246,39 +194,39 @@ test "one look before a loop replaces its checks" {
 	assert !op_guards(f)
 	// A call or a store to raw memory may change the length, and so does a second write of the
 	// counter.
-	store := IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: _reg(0), x: 1}
-	for i in [_call(-1, []), store, _bin(IB_ADDO, 4, _reg(4), 1)] { assert !op_guards(_sum_loop([i])) }
+	store := IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: ot_reg(0), x: 1}
+	for i in [ot_call(-1, []), store, ot_bin(IB_ADDO, 4, ot_reg(4), 1)] { assert !op_guards(_sum_loop([i])) }
 }
 
 // The first block after op_select of: if v0 cc v1 { arm }; ret v1
 fn _selected(cc int, arm []IrInst) []IrInst {
-	return _chosen(_br(cc, _reg(0), _reg(1), 1, 2), arm)
+	return _chosen(ot_br(cc, ot_reg(0), ot_reg(1), 1, 2), arm)
 }
 
 fn _chosen(br IrInst, arm []IrInst) []IrInst {
-	f := _func([0, 1], 3, [[br], arm, [_ret(_reg(1))]])
+	f := ot_func([0, 1], 3, [[br], arm, [ot_ret(ot_reg(1))]])
 	f.blocks[0].depth = 1
 	op_select(f, true)
 	return f.blocks[0].insts
 }
 
 test "values are chosen without a jump" {
-	assert _selected(CC_LT, [_mov(1, _reg(0)), _jmp(2)])[0] == _bin(IB_MIN, 1, _reg(0), _reg(1))
-	assert _selected(CC_GE, [_mov(1, _reg(0)), _jmp(2)])[0] == _bin(IB_MAX, 1, _reg(0), _reg(1))
-	assert _selected(CC_LT, [_mov(0, _reg(1)), _jmp(2)])[0] == _bin(IB_MAX, 0, _reg(0), _reg(1))
+	assert _selected(CC_LT, [ot_mov(1, ot_reg(0)), ot_jmp(2)])[0] == ot_bin(IB_MIN, 1, ot_reg(0), ot_reg(1))
+	assert _selected(CC_GE, [ot_mov(1, ot_reg(0)), ot_jmp(2)])[0] == ot_bin(IB_MAX, 1, ot_reg(0), ot_reg(1))
+	assert _selected(CC_LT, [ot_mov(0, ot_reg(1)), ot_jmp(2)])[0] == ot_bin(IB_MAX, 0, ot_reg(0), ot_reg(1))
 	// The other way: if v0 cc v1 { } else { arm }
-	assert _chosen(_br(CC_LT, _reg(0), _reg(1), 2, 1), [_mov(1, _reg(0)), _jmp(2)])[0] == _bin(IB_MAX, 1, _reg(0), _reg(1))
-	assert _chosen(_br(CC_LT, _reg(0), _reg(1), 2, 1), [_mov(0, _reg(1)), _jmp(2)])[0] == _bin(IB_MIN, 0, _reg(0), _reg(1))
-	less := _chosen(_br(CC_ULT, _reg(0), _reg(1), 2, 1), [_bin(IB_ADDO, 1, _reg(1), -1), _jmp(2)])
-	assert less[0].sub == IB_SET && less[0].x == CC_UGE && less[1] == _bin(IB_SUBO, 1, _reg(1), _reg(3))
+	assert _chosen(ot_br(CC_LT, ot_reg(0), ot_reg(1), 2, 1), [ot_mov(1, ot_reg(0)), ot_jmp(2)])[0] == ot_bin(IB_MAX, 1, ot_reg(0), ot_reg(1))
+	assert _chosen(ot_br(CC_LT, ot_reg(0), ot_reg(1), 2, 1), [ot_mov(0, ot_reg(1)), ot_jmp(2)])[0] == ot_bin(IB_MIN, 0, ot_reg(0), ot_reg(1))
+	less := _chosen(ot_br(CC_ULT, ot_reg(0), ot_reg(1), 2, 1), [ot_bin(IB_ADDO, 1, ot_reg(1), -1), ot_jmp(2)])
+	assert less[0].sub == IB_SET && less[0].x == CC_UGE && less[1] == ot_bin(IB_SUBO, 1, ot_reg(1), ot_reg(3))
 	// Not an order of signed values, not one of the two, and more than one instruction.
-	assert len(_selected(CC_ULT, [_mov(1, _reg(0)), _jmp(2)])) == 1
-	assert len(_selected(CC_LT, [_mov(1, _reg(2)), _jmp(2)])) == 1
-	assert len(_selected(CC_LT, [_mov(1, _reg(0)), _mov(2, _reg(0)), _jmp(2)])) == 1
+	assert len(_selected(CC_ULT, [ot_mov(1, ot_reg(0)), ot_jmp(2)])) == 1
+	assert len(_selected(CC_LT, [ot_mov(1, ot_reg(2)), ot_jmp(2)])) == 1
+	assert len(_selected(CC_LT, [ot_mov(1, ot_reg(0)), ot_mov(2, ot_reg(0)), ot_jmp(2)])) == 1
 	// if v0 == v1 { v1 += 1 }: the sum keeps its check.
-	count := _selected(CC_EQ, [_bin(IB_ADDO, 1, _reg(1), 1), _jmp(2)])
-	assert count[0] == _bin(IB_SET, 3, _reg(0), _reg(1))
-	assert count[1] == _bin(IB_ADDO, 1, _reg(1), _reg(3))
+	count := _selected(CC_EQ, [ot_bin(IB_ADDO, 1, ot_reg(1), 1), ot_jmp(2)])
+	assert count[0] == ot_bin(IB_SET, 3, ot_reg(0), ot_reg(1))
+	assert count[1] == ot_bin(IB_ADDO, 1, ot_reg(1), ot_reg(3))
 	assert op_eval(IB_MIN, 0, OP_MIN, 1) == OP_MIN && op_eval(IB_MAX, 0, OP_MIN, 1) == 1
 }
 
@@ -286,7 +234,7 @@ test "values are chosen without a jump" {
 
 test "a value across a call gets a register that the call keeps" {
 	// v1 = call f(v0); v2 = add v0, v1; ret v2
-	f := _func([0], 3, [[_call(1, [_reg(0)]), _bin(IB_ADD, 2, _reg(0), _reg(1)), _ret(_reg(2))]])
+	f := ot_func([0], 3, [[ot_call(1, [ot_reg(0)]), ot_bin(IB_ADD, 2, ot_reg(0), ot_reg(1)), ot_ret(ot_reg(2))]])
 	a := ra_allocate(f)
 	assert a.loc[0] >= 0 && a.loc[0] < RA_XMM
 	assert (RA_CALLEE_SAVED >> a.loc[0]) & 1 != 0
@@ -296,10 +244,10 @@ test "a value across a call gets a register that the call keeps" {
 test "values that live at the same time never share a home" {
 	// Thirty values defined in a row and all used at the end, inside a loop.
 	insts := make([]IrInst, 0)
-	for k in 0..30 { append(insts, _mov(k, k)) }
-	for k in 0..30 { append(insts, IrInst{op: IR_STOREG, d: -1, a: _reg(k), x: 0}) }
-	append(insts, _br(CC_EQ, _reg(0), 0, 0, 1))
-	a := ra_allocate(_func([], 30, [insts, [_end()]]))
+	for k in 0..30 { append(insts, ot_mov(k, k)) }
+	for k in 0..30 { append(insts, IrInst{op: IR_STOREG, d: -1, a: ot_reg(k), x: 0}) }
+	append(insts, ot_br(CC_EQ, ot_reg(0), 0, 0, 1))
+	a := ra_allocate(ot_func([], 30, [insts, [ot_end()]]))
 	for x in 0..30 {
 		assert a.loc[x] != RA_NOWHERE
 		for y in 0..x { assert a.loc[x] != a.loc[y] }
@@ -309,14 +257,14 @@ test "values that live at the same time never share a home" {
 
 test "a home is free again in the gaps of a register" {
 	// v1 = v0 + 1; global = v1; v2 = v0 + 2; global = v2; v1 = v2; ret v1
-	use := (v int) => IrInst{op: IR_STOREG, d: -1, a: _reg(v), x: 0}
-	f := _func([0], 3, [[_bin(IB_ADD, 1, _reg(0), 1), use(1), _bin(IB_ADD, 2, _reg(0), 2), use(2), _mov(1, _reg(2)), _ret(_reg(1))]])
+	use := (v int) => IrInst{op: IR_STOREG, d: -1, a: ot_reg(v), x: 0}
+	f := ot_func([0], 3, [[ot_bin(IB_ADD, 1, ot_reg(0), 1), use(1), ot_bin(IB_ADD, 2, ot_reg(0), 2), use(2), ot_mov(1, ot_reg(2)), ot_ret(ot_reg(1))]])
 	r := ra_ranges(f, ra_liveness(f))
 	assert !ra_meet(r, 1, 2) && ra_meet(r, 0, 1) && !ra_meet(r, 0, 2)
 	a := ra_allocate(f)
 	assert a.loc[1] == a.loc[2] && a.loc[0] != a.loc[1]
 	// A parameter that is written before it is read does not keep what it came with.
-	g := _func([0], 1, [[_mov(0, 5), _ret(_reg(0))]])
+	g := ot_func([0], 1, [[ot_mov(0, 5), ot_ret(ot_reg(0))]])
 	assert ra_ranges(g, ra_liveness(g)).start[0] == 3
 }
 
@@ -324,8 +272,8 @@ test "a home is free again in the gaps of a register" {
 
 test "how often a function is expanded into itself" {
 	// if v0 < 2 { ret v0 }; ret t(v0 - 1) + t(v0 - 2)
-	self := (d int, v int) => IrInst{op: IR_CALL, d: d, x: 0, y: -1, args: [_reg(v)]}
-	two := _func([0], 6, [[_br(CC_LT, _reg(0), 2, 1, 2)], [_ret(_reg(0))], [_bin(IB_ADD, 1, _reg(0), -1), self(2, 1), _bin(IB_ADD, 3, _reg(0), -2), self(4, 3), _bin(IB_ADDO, 5, _reg(2), _reg(4)), _ret(_reg(5))]])
+	self := (d int, v int) => IrInst{op: IR_CALL, d: d, x: 0, y: -1, args: [ot_reg(v)]}
+	two := ot_func([0], 6, [[ot_br(CC_LT, ot_reg(0), 2, 1, 2)], [ot_ret(ot_reg(0))], [ot_bin(IB_ADD, 1, ot_reg(0), -1), self(2, 1), ot_bin(IB_ADD, 3, ot_reg(0), -2), self(4, 3), ot_bin(IB_ADDO, 5, ot_reg(2), ot_reg(4)), ot_ret(ot_reg(5))]])
 	assert op_rounds(two, 0, op_cost(two)) == 3
 	assert op_rounds(two, 0, 90) == 0 && op_rounds(two, 0, 60) == 1 && op_rounds(two, 0, 30) == 2
 	copies := op_copies(true)
@@ -345,7 +293,7 @@ test "how often a function is expanded into itself" {
 
 // v2 = 0; v3 = 0; while v3 < v1 { v4 = load [v0 + v3*8]; v2 += v4; v3 += 1 }; ret v2
 fn _adding(add int, size int, step int) IrFunc {
-	f := _func([0, 1], 5, [[_mov(2, 0), _mov(3, 0), _jmp(2)], [IrInst{op: IR_LOAD, sub: size, d: 4, a: _reg(0), b: _reg(3), x: 8}, _bin(add, 2, _reg(2), _reg(4)), _bin(IB_ADD, 3, _reg(3), step), _jmp(2)], [_br(CC_LT, _reg(3), _reg(1), 1, 3)], [_ret(_reg(2))]])
+	f := ot_func([0, 1], 5, [[ot_mov(2, 0), ot_mov(3, 0), ot_jmp(2)], [IrInst{op: IR_LOAD, sub: size, d: 4, a: ot_reg(0), b: ot_reg(3), x: 8}, ot_bin(add, 2, ot_reg(2), ot_reg(4)), ot_bin(IB_ADD, 3, ot_reg(3), step), ot_jmp(2)], [ot_br(CC_LT, ot_reg(3), ot_reg(1), 1, 3)], [ot_ret(ot_reg(2))]])
 	f.blocks[1].depth = 1
 	f.blocks[2].depth = 1
 	return f
@@ -367,7 +315,7 @@ test "only a plain checked sum of words is made with vectors" {
 
 // The block after op_reuse.
 fn _reused(insts []IrInst) []IrInst {
-	f := _func([0, 1], 9, [insts])
+	f := ot_func([0, 1], 9, [insts])
 	op_reuse(f)
 	return f.blocks[0].insts
 }
@@ -377,249 +325,27 @@ fn _is_mov(i IrInst) bool {
 }
 
 fn _field(base int, disp int, v int) IrInst {
-	return IrInst{op: IR_STORE, sub: IS_OBJ, d: -1, a: _reg(base), x: 1, y: disp, c: _reg(v)}
+	return IrInst{op: IR_STORE, sub: IS_OBJ, d: -1, a: ot_reg(base), x: 1, y: disp, c: ot_reg(v)}
 }
 
 test "a store to a field changes that field of any struct and no other" {
 	// v2 = v0.8; v1.16 = v2; v3 = v0.8
-	assert _is_mov(_reused([_load(2, 0, 8, IS_OBJ), _field(1, 16, 2), _load(3, 0, 8, IS_OBJ), _ret(_reg(3))])[2])
+	assert _is_mov(_reused([ot_load(2, 0, 8, IS_OBJ), _field(1, 16, 2), ot_load(3, 0, 8, IS_OBJ), ot_ret(ot_reg(3))])[2])
 	// v2 = v0.8; v1.8 = v4; v3 = v0.8: v0 and v1 may be the same.
-	assert !_is_mov(_reused([_load(2, 0, 8, IS_OBJ), _field(1, 8, 4), _load(3, 0, 8, IS_OBJ), _ret(_reg(3))])[2])
+	assert !_is_mov(_reused([ot_load(2, 0, 8, IS_OBJ), _field(1, 8, 4), ot_load(3, 0, 8, IS_OBJ), ot_ret(ot_reg(3))])[2])
 	// v0.8 = v4; v3 = v0.8 is v4, unless v4 is written in between.
-	assert _reused([_field(0, 8, 4), _load(3, 0, 8, IS_OBJ), _ret(_reg(3))])[1] == _mov(3, _reg(4))
-	assert !_is_mov(_reused([_field(0, 8, 4), _mov(4, 1), _load(3, 0, 8, IS_OBJ), _ret(_reg(3))])[2])
+	assert _reused([_field(0, 8, 4), ot_load(3, 0, 8, IS_OBJ), ot_ret(ot_reg(3))])[1] == ot_mov(3, ot_reg(4))
+	assert !_is_mov(_reused([_field(0, 8, 4), ot_mov(4, 1), ot_load(3, 0, 8, IS_OBJ), ot_ret(ot_reg(3))])[2])
 	// A word read without a kind may be any field.
-	assert !_is_mov(_reused([_load(2, 0, 8, IS_Q8), _field(1, 16, 2), _load(3, 0, 8, IS_Q8), _ret(_reg(3))])[2])
+	assert !_is_mov(_reused([ot_load(2, 0, 8, IS_Q8), _field(1, 16, 2), ot_load(3, 0, 8, IS_Q8), ot_ret(ot_reg(3))])[2])
 }
 
 test "a global is read once until something may change it" {
 	get := (d int, g int) => IrInst{op: IR_LOADG, d: d, x: g}
 	put := (g int) => IrInst{op: IR_STOREG, d: -1, a: 5, x: g}
-	assert _reused([get(2, 1), put(3), get(4, 1), _ret(_reg(4))])[2] == _mov(4, _reg(2))
-	assert _reused([get(2, 1), put(1), get(4, 1), _ret(_reg(4))])[2].op == IR_LOADG
-	assert _reused([get(2, 1), get(4, 3), _ret(_reg(4))])[1].op == IR_LOADG
-	assert _reused([get(2, 1), IrInst{op: IR_RELEASE, d: -1, a: _reg(0)}, get(4, 1), _ret(_reg(4))])[2].op == IR_LOADG
-	assert _reused([get(2, 1), IrInst{op: IR_CALL, d: -1, x: 0, y: -1}, get(4, 1), _ret(_reg(4))])[2].op == IR_LOADG
-}
-
-// ---- vectors ----
-
-// i = 0; do { body; i += 1 } while i < v2, with the lists' elements at v0 and v1, i in v3.
-fn _turns(body []IrInst) IrFunc {
-	insts := body[..]
-	append(insts, _bin(IB_ADD, 3, _reg(3), 1))
-	append(insts, _br(CC_LT, _reg(3), _reg(2), 1, 2))
-	f := _func([0, 1, 2], 20, [[_mov(3, 0), _mov(9, 0), _jmp(1)], insts, [_ret(_reg(9))]])
-	f.blocks[1].depth = 1
-	return f
-}
-
-// The element `off` places after i of the list at v`base`, and a store there.
-fn _at(d int, base int, off int) IrInst {
-	return IrInst{op: IR_LOAD, sub: IS_Q8, d: d, a: _reg(base), b: _reg(3), x: 8, y: 8 * off}
-}
-
-fn _put(base int, off int, v int) IrInst {
-	return IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: _reg(base), b: _reg(3), x: 8, y: 8 * off, c: _reg(v)}
-}
-
-test "which loops become vectors" {
-	double := _bin(IB_FADD, 5, _reg(4), _reg(4))
-	assert op_vectors(_turns([_at(4, 0, 0), double, _put(1, 0, 5)]))
-	// In place, and from places that are written later.
-	assert op_vectors(_turns([_at(4, 0, 0), double, _put(0, 0, 5)]))
-	assert op_vectors(_turns([_at(4, 0, 1), double, _put(0, 0, 5)]))
-	// A turn reads what the one before wrote, unless that lies a whole group back.
-	assert !op_vectors(_turns([_at(4, 0, -1), double, _put(0, 0, 5)]))
-	assert !op_vectors(_turns([_at(4, 0, 0), double, _put(0, 3, 5)]))
-	assert op_vectors(_turns([_at(4, 0, -4), double, _put(0, 0, 5)]))
-	assert !op_vectors(_turns([_at(4, 1, 0), _put(0, 0, 4), _at(5, 0, 1), _put(1, 0, 5)]))
-	assert op_vectors(_turns([_at(5, 0, 1), _at(4, 1, 0), _put(0, 0, 4), _put(1, 0, 5)]))
-	assert !op_vectors(_turns([_at(4, 0, 0), double, _put(0, 1, 5), _put(0, 0, 4)]))
-	// A sum of floats keeps its order, and so does what is read after the loop.
-	assert !op_vectors(_turns([_at(4, 0, 0), _bin(IB_FADD, 9, _reg(9), _reg(4))]))
-	assert !op_vectors(_turns([_at(9, 0, 0), _put(1, 0, 9)]))
-	// Bytes, calls, checked products and other steps.
-	assert !op_vectors(_turns([IrInst{op: IR_LOAD, sub: IS_B1, d: 4, a: _reg(0), b: _reg(3), x: 1}, _put(1, 0, 4)]))
-	assert !op_vectors(_turns([_at(4, 0, 0), _call(5, [_reg(4)]), _put(1, 0, 5)]))
-	assert !op_vectors(_turns([_at(4, 0, 0), _bin(IB_MULO, 5, _reg(4), 3), _put(1, 0, 5)]))
-	// Nothing may be stored before the last check for an overflow.
-	assert op_vectors(_turns([_at(4, 0, 0), _bin(IB_ADDO, 5, _reg(4), 3), _put(1, 0, 5)]))
-	assert !op_vectors(_turns([_at(4, 0, 0), _put(1, 0, 4), _bin(IB_ADDO, 5, _reg(4), 3), _put(1, 0, 5)]))
-}
-
-test "what a loop gathers" {
-	f := _turns([_at(4, 0, 0), _bin(IB_FMAX, 9, _reg(4), _reg(9)), _put(1, 0, 4)])
-	assert op_vectors(f) && len(f.vecs) == 1 && f.vecs[0].gathers
-	// max(m, x) takes a NaN, so such a group is left to the loop.
-	g := _turns([_at(4, 0, 0), _bin(IB_FMAX, 9, _reg(9), _reg(4))])
-	assert op_vectors(g) && any(g.vecs[0].ops, o => o.op == VP_CHECK) && !any(f.vecs[0].ops, o => o.op == VP_CHECK)
-	// The count of what is larger than 7, but not together with a float that may start again.
-	count := [_at(4, 0, 0), _bin(IB_SET, 5, _reg(4), 7), _bin(IB_ADDO, 9, _reg(9), _reg(5))]
-	count[1].x = CC_GT
-	assert op_vectors(_turns(count))
-	append(count, _bin(IB_FMIN, 10, _reg(4), _reg(10)))
-	assert !op_vectors(_turns(count))
-	// Two gathered values: what is stored goes with the last program.
-	two := _turns([_at(4, 0, 0), _at(6, 1, 0), _bin(IB_MIN, 9, _reg(9), _reg(4)), _bin(IB_MAX, 10, _reg(10), _reg(6)), _put(1, 0, 4)])
-	assert op_vectors(two) && len(two.vecs) == 2
-	assert map(two.vecs, v => any(v.ops, o => o.op == VP_STORE)) == [false, true]
-}
-
-test "registers of a program for vectors" {
-	p := ov_program()
-	x := ov_op(p, VP_LOAD, 0, 0, 0)
-	y := ov_op(p, VP_LOAD, 0, 8, 0)
-	c := ov_const(p, 5)
-	s := ov_op(p, VP_FMUL, x, c, 0)
-	t := ov_op(p, VP_FADD, s, y, 0)
-	ov_op(p, VP_STORE, 1, 0, t)
-	regs := ov_registers(p.ops)
-	assert regs[c] == 15 && regs[x] != regs[y] && regs[s] == regs[x] && regs[t] == regs[s]
-	// Sixteen values at once do not fit.
-	many := ov_program()
-	xs := make([]int, 0)
-	for k in 0..16 { append(xs, ov_op(many, VP_LOAD, 0, 8 * k, 0)) }
-	for v in xs { ov_op(many, VP_STORE, 1, 0, v) }
-	assert ov_registers(many.ops) == []
-}
-
-// ---- floats without a jump, and constants ----
-
-test "the smaller float, the larger one and the size" {
-	// if v0 cc v1 { d = one } else { d = other }
-	pick := (cc int, one int, other int) => {
-		f := _func([0, 1], 9, [[_bin(IB_FSET, 3, _reg(0), _reg(1)), _br(CC_NE, _reg(3), 0, 1, 2)], [_mov(2, _reg(one)), _jmp(3)], [_mov(2, _reg(other)), _jmp(3)], [_ret(_reg(2))]])
-		f.blocks[0].insts[0].x = cc
-		op_select(f, true)
-		return f.blocks[0].insts[0]
-	}
-	assert pick(CC_LT, 0, 1) == _bin(IB_FMIN, 2, _reg(0), _reg(1))
-	assert pick(CC_LT, 1, 0) == _bin(IB_FMAX, 2, _reg(1), _reg(0))
-	assert pick(CC_GT, 0, 1) == _bin(IB_FMAX, 2, _reg(0), _reg(1))
-	assert pick(CC_GT, 1, 0) == _bin(IB_FMIN, 2, _reg(1), _reg(0))
-	// With <= the other zero of 0.0 and -0.0 comes out.
-	assert pick(CC_LE, 0, 1).sub == IB_FSET && pick(CC_GE, 0, 1).sub == IB_FSET
-	// v4 = v0; v0 = 1; if v4 < v1 { v2 = v4 } else { v2 = v1 }: v4 is no copy of v0 any more.
-	g := _func([0, 1], 9, [[_mov(4, _reg(0)), _mov(0, 1), _bin(IB_FSET, 3, _reg(4), _reg(1)), _br(CC_NE, _reg(3), 0, 1, 2)], [_mov(2, _reg(4)), _jmp(3)], [_mov(2, _reg(1)), _jmp(3)], [_ret(_reg(2))]])
-	g.blocks[0].insts[2].x = CC_LT
-	assert op_select(g, true) && g.blocks[0].insts[2] == _bin(IB_FMIN, 2, _reg(4), _reg(1))
-	f := _func([0], 9, [[_bin(IB_FSET, 3, _reg(0), 0), _br(CC_NE, _reg(3), 0, 1, 2)], [IrInst{op: IR_UN, sub: IU_FNEG, d: 2, a: _reg(0)}, _jmp(3)], [_mov(2, _reg(0)), _jmp(3)], [_ret(_reg(2))]])
-	f.blocks[0].insts[0].x = CC_LT
-	assert op_select(f, true)
-	assert f.blocks[0].insts[1].sub == IB_FMAX && f.blocks[0].insts[1].b == _reg(0)
-}
-
-test "float constants of a loop are made before it" {
-	half := 0x3FE0000000000000
-	f := _turns([_at(4, 0, 0), _bin(IB_FMUL, 5, _reg(4), half), _bin(IB_FADD, 9, _reg(9), _reg(5))])
-	assert op_hold(f)
-	first := f.blocks[0].insts
-	assert any(first, i => i.op == IR_MOV && i.a == half)
-	assert !any(f.blocks[1].insts, i => i.a == half || i.b == half)
-	assert !op_hold(_turns([_at(4, 0, 0), _call(5, []), _bin(IB_FMUL, 5, _reg(4), half)]))
-}
-
-test "one more or one less without a jump, as in floor" {
-	// if v0 > v1 { v2 = v4 - 1 } else { v2 = v4 }
-	steps := (cc int, by int, one int, other int) => {
-		add := _bin(IB_ADDO, 2, _reg(4), by)
-		add.x = 77
-		f := _func([0, 1, 4], 9, [[_bin(IB_FSET, 3, _reg(0), _reg(1)), _br(cc, _reg(3), 0, one, other)], [add, _jmp(3)], [_mov(2, _reg(4)), _jmp(3)], [_ret(_reg(2))]])
-		f.blocks[0].insts[0].x = CC_GT
-		op_select(f, true)
-		return f.blocks[0].insts
-	}
-	less := steps(CC_NE, -1, 1, 2)
-	assert less[1].sub == IB_SUBO && less[1].a == _reg(4) && less[1].b == _reg(3) && less[1].x == 77
-	assert steps(CC_NE, 1, 1, 2)[1].sub == IB_ADDO
-	turned := steps(CC_EQ, 1, 1, 2)
-	assert turned[1].sub == IB_XOR && turned[2].b == ir_reg(turned[1].d)
-	assert steps(CC_NE, 1, 2, 1)[1].sub == IB_XOR && steps(CC_EQ, 1, 2, 1)[1].sub == IB_ADDO
-	assert op_last(IrBlock{insts: steps(CC_NE, 2, 1, 2)}).op == IR_BR
-	// The other way gives another value.
-	other := _func([0, 1, 4], 9, [[_bin(IB_FSET, 3, _reg(0), _reg(1)), _br(CC_NE, _reg(3), 0, 1, 2)], [_bin(IB_ADDO, 2, _reg(4), 1), _jmp(3)], [_mov(2, _reg(1)), _jmp(3)], [_ret(_reg(2))]])
-	other.blocks[0].insts[0].x = CC_GT
-	assert !op_select(other, true)
-}
-
-test "calls that are one operation" {
-	f := _turns([_at(4, 0, 0), _call(5, [_reg(4), 0x3FE0000000000000, _reg(4)]), _put(1, 0, 5)])
-	f.blocks[1].insts[1].x = 33
-	of := make([]?IrFunc, 0)
-	append(of, f)
-	op_fma(of, 33)
-	i := f.blocks[1].insts[1]
-	assert i.op == IR_BIN && i.sub == IB_FMA && i.c == _reg(4) && i.d == 5
-	assert op_vectors(f) && any(f.vecs[0].ops, o => o.op == VP_FMA) && ov_wide(f.vecs[0].ops)
-	g := _turns([_at(4, 0, 0), i, _put(1, 0, 5)])
-	assert op_hold(g)
-	// The third operand counts: these are not the same value.
-	h := _func([0, 1, 2], 9, [[_bin(IB_FMA, 3, _reg(0), _reg(1)), _bin(IB_FMA, 4, _reg(0), _reg(1)), _bin(IB_FADD, 5, _reg(3), _reg(4)), _ret(_reg(5))]])
-	h.blocks[0].insts[0].c = _reg(2)
-	assert !op_reuse(h)
-	h.blocks[0].insts[1].c = _reg(2)
-	assert op_reuse(h)
-}
-
-test "a fused operation leaves a loop only when all three operands do" {
-	stays := _turns([_at(4, 0, 0), _bin(IB_FMA, 5, _reg(0), _reg(1)), _put(1, 0, 5)])
-	stays.blocks[1].insts[1].c = _reg(4)
-	op_hoist(stays)
-	assert any(stays.blocks[1].insts, i => i.sub == IB_FMA && i.op == IR_BIN)
-	leaves := _turns([_at(4, 0, 0), _bin(IB_FMA, 5, _reg(0), _reg(1)), _put(1, 0, 5)])
-	leaves.blocks[1].insts[1].c = _reg(2)
-	op_hoist(leaves)
-	assert !any(leaves.blocks[1].insts, i => i.sub == IB_FMA && i.op == IR_BIN)
-}
-
-test "a counter that grows through a copy keeps its lowest value" {
-	// v1 = 3; while v1 < v0 { trap if v1 == 0; v2 = v1 + step; v1 = v2 }
-	left := (step int) => {
-		f := _func([0], 9, [[_mov(1, 3), _jmp(1)], [_br(CC_LT, _reg(1), _reg(0), 2, 3)], [IrInst{op: IR_TRAP, sub: CC_EQ, d: -1, a: _reg(1)}, _bin(IB_ADDO, 2, _reg(1), step), _mov(1, _reg(2)), _jmp(1)], [_ret(_reg(1))]])
-		op_ranges(f)
-		n := 0
-		for b in f.blocks { n += len(filter(b.insts, i => i.op == IR_TRAP)) }
-		return n
-	}
-	assert left(2) == 0 && left(-1) == 1
-}
-
-test "a call that changes nothing leaves lengths where they are" {
-	// while v1 < v0 { v2 = len [v3]; v4 = call(v1); v5 = len [v3]; v1 = v1 + 1 }
-	make_loop := (call IrInst) => {
-		f := _func([0, 3], 9, [[_mov(1, 0), _jmp(1)], [_load(2, 3, 0, IS_LEN), call, _load(5, 3, 0, IS_LEN), IrInst{op: IR_STORE, sub: IS_B1, d: -1, a: _reg(2), c: _reg(5)}, _bin(IB_ADD, 1, _reg(1), 1), _br(CC_LT, _reg(1), _reg(0), 1, 2)], [_ret(_reg(1))]])
-		f.blocks[1].depth = 1
-		return f
-	}
-	lengths := (f IrFunc) => len(filter(f.blocks[1].insts, i => i.op == IR_LOAD))
-	loud := make_loop(_call(4, [_reg(1)]))
-	op_reuse(loud)
-	assert lengths(loud) == 2
-	call := _call(4, [_reg(1)])
-	call.b = IR_QUIET
-	f := make_loop(call)
-	op_reuse(f)
-	assert lengths(f) == 1 && f.blocks[1].insts[1].op == IR_CALL
-	assert !op_guards(f)
-	// Out of the loop, without the store of an unknown kind.
-	g := make_loop(call)
-	remove(g.blocks[1].insts, 3)
-	assert op_hoist(g) && lengths(g) == 0
-	h := make_loop(_call(4, [_reg(1)]))
-	remove(h.blocks[1].insts, 3)
-	op_hoist(h)
-	assert lengths(h) == 2
-}
-
-test "which functions change nothing" {
-	of := (i IrInst) => op_is_quiet(_func([0], 5, [[i, _ret(_reg(0))]]))
-	assert of(_load(1, 0, 0, IS_Q8)) && of(IrInst{op: IR_RETAIN, d: -1, a: _reg(0)}) && of(IrInst{op: IR_RELEASE, d: -1, a: _reg(0)})
-	assert !of(IrInst{op: IR_STORE, sub: IS_OBJ, d: -1, a: _reg(0), c: 1}) && !of(IrInst{op: IR_STOREG, d: -1, a: _reg(0)}) && !of(IrInst{op: IR_SYSCALL, d: 1})
-	call := _call(1, [])
-	assert !of(call)
-	f := _func([0], 5, [[call, _ret(_reg(0))]])
-	call.x = 2
-	op_mark_quiet(f, [false, false, true])
-	assert op_is_quiet(f)
+	assert _reused([get(2, 1), put(3), get(4, 1), ot_ret(ot_reg(4))])[2] == ot_mov(4, ot_reg(2))
+	assert _reused([get(2, 1), put(1), get(4, 1), ot_ret(ot_reg(4))])[2].op == IR_LOADG
+	assert _reused([get(2, 1), get(4, 3), ot_ret(ot_reg(4))])[1].op == IR_LOADG
+	assert _reused([get(2, 1), IrInst{op: IR_RELEASE, d: -1, a: ot_reg(0)}, get(4, 1), ot_ret(ot_reg(4))])[2].op == IR_LOADG
+	assert _reused([get(2, 1), IrInst{op: IR_CALL, d: -1, x: 0, y: -1}, get(4, 1), ot_ret(ot_reg(4))])[2].op == IR_LOADG
 }

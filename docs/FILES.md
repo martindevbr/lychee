@@ -109,16 +109,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
 | opt_hold | 70 | Pass: float constants of a loop, in registers |
 | opt_inline | 170 | Pass: inlining |
+| opt_make | 60 | Instructions and functions of the intermediate form in short, for opt_tests.lych and opt_vec_tests.lych |
 | opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt_rc | 90 | Pass: reference counts that cancel out |
 | opt_reuse | 520 | Passes: values already at hand, and work moved out of loops |
 | opt_select | 230 | Pass: values chosen without a jump |
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
 | opt_sums | 110 | Pass: sums of lists, many numbers at a time |
-| opt_tests | 620 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 350 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 400 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt_vec | 530 | Pass: loops over lists, two or four turns at a time |
 | opt_vec_ops | 230 | Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes them, x64_vec.lych writes them out |
+| opt_vec_tests | 230 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | parser | 460 | Tokens to syntax tree, or error messages with fix hints |
 | parser_expr | 470 | Parser of expressions and calls |
 | parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |

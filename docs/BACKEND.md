@@ -438,7 +438,7 @@ To read the machine code, write the bytes to a file and give it to a disassemble
 
 `LYCHEE_OVF=0` builds without overflow checks, to measure what they cost. `LYCHEE_OVF=log` builds a program that prints `overflow at file:line` at each overflow and goes on with the wrapped result: the way the places in the standard library that relied on wrapping were found.
 
-`compiler/opt_tests.lych` and `compiler/ir_tests.lych` test the passes and the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
+`compiler/opt_tests.lych`, `opt_vec_tests.lych` and `ir_tests.lych` test the passes and the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
 
 Memory errors show up as crashes or as a `leaked: N objects` line in `lychee test`. `tests/memory.lych`, `tests/lists.lych` and `tests/functions.lych` check that memory is freed.
 

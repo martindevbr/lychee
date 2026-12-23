@@ -320,17 +320,20 @@ fn shorten_deeper(s Shelf, at int) int {
 	return shorten(s, at) + 1
 }
 
-// It calls itself, so that it is not copied into the loop.
+// Too long to be copied into the loop.
 fn swap_items(s Shelf, at int) int {
-	if at > 1000 { return swap_items(s, at - 1) }
 	if at == 2 { s.items = s.other }
+	t := at
+	for x in s.other { t += x % 2 }
+	for x in s.other { t += x % 5 }
+	if t < 0 { return t }
 	return at
 }
 
 fn only_reads(s Shelf, at int) int {
 	t := 0
 	for x in s.items { t += x }
-	if t < 0 { println(t) }
+	for x in s.other { t += x % 7 }
 	return t + at
 }
 
