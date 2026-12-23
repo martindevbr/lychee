@@ -170,14 +170,16 @@ test "template frees its memory" {
 	lists := no_lists()
 	lists["items"] = [vals([["n", "a<b"]]), vals([["n", "c"]])]
 	v := vals([["t", "x&y"]])
-	before := live_objects()
+	before := 0
 	for i in 0..200 {
+		// The first times leave the templates as they were read, for the next ones.
+		if i == 3 { before = live_objects() }
 		out := template_render_list("{{t}}{{#items}}[{{n}}{{{n}}}]{{/items}}{{^items}}-{{/items}}{{#items}}{{#items}}.{{/items}}{{/items}}", v, lists)?
 		assert out == "x&amp;y[a&lt;ba<b][cc]...."
 		bad := template_render_list("{{#items}}{{oops}}{{/items}}", v, lists) or "failed"
 		assert bad == "failed"
-		bad2 := template_render("{{#items}} never closed", v) or "failed"
-		assert bad2 == "failed"
+		bad2 := render("{{#items}} never closed", v)
+		assert starts_with(bad2, "ERROR: ")
 	}
 	assert live_objects() == before
 }
@@ -307,4 +309,27 @@ test "a map given to a template stays as it is" {
 	assert template_render("{{a}}{{list}}", m)? == "12"
 	assert template_render_list("{{a}}{{#list}}{{b}}{{/list}}", m, {"list": [{"b": "3"}, {"b": "4"}]})? == "134"
 	assert m == {"a": "1", "list": "2"}
+}
+
+test "templates are read once" {
+	v := vals([["x", "<1>"]])
+	// Made while the program runs, over and over, in memory that is used again.
+	for i in 0..300 {
+		t := "${i % 40}: {{x}} ${i % 40}"
+		assert template_render(t, v)? == "${i % 40}: &lt;1&gt; ${i % 40}"
+		u := "a href=${i % 3}{{{x}}}"
+		assert template_render(u, v)? == "a href=${i % 3}<1>"
+		wrong := "{{x}}${i % 3}{{"
+		assert (template_render(wrong, v) or "") == ""
+	}
+	// Many that come once leave little behind.
+	template_render("warm {{x}}", v)?
+	before := live_objects()
+	for i in 0..2000 { template_render("only once ${i} {{x}}", v)? }
+	assert live_objects() - before < 200
+	// The same text with other values, and as a constant and not.
+	for w in ["a", "b&"] {
+		assert template_render("<p>{{x}}</p>", vals([["x", w]]))? == "<p>" + replace(w, "&", "&amp;") + "</p>"
+		assert template_render(join(["<p>{{x", "}}</p>"], ""), vals([["x", w]]))? == "<p>" + replace(w, "&", "&amp;") + "</p>"
+	}
 }
