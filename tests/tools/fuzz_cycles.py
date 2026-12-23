@@ -48,11 +48,11 @@ def variant(base, name, pace, plant=None):
     std = os.path.join(base, name)
     shutil.copytree(os.path.join(ROOT, "std"), std)
 
-    def edit(file, old, new):
+    def edit(file, old, new, places=1):
         path = os.path.join(std, file)
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
-        if text.count(old) != 1:
+        if text.count(old) != places:
             sys.exit(f"{file} has {text.count(old)} places with: {old}")
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(text.replace(old, new))
@@ -60,7 +60,7 @@ def variant(base, name, pace, plant=None):
     suspects, step, between = pace
     edit(FIRST, "fn __cyc_suspects() int {\n\treturn 4096\n", f"fn __cyc_suspects() int {{\n\treturn {suspects}\n")
     edit(SEARCH, "const __STEP = 4096\n", f"const __STEP = {step}\n")
-    edit(SEARCH, "__ld(s + __CS_LIST + 8) + 64)", f"__ld(s + __CS_LIST + 8) + {between})")
+    edit(SEARCH, "__ld(s + __CS_LIST + 8) + 64)", f"__ld(s + __CS_LIST + 8) + {between})", 2)
     # Searches that found little wait no longer here.
     edit(SEARCH, "rare = min(__ld(s + __CS_RARE) * 2, 16)", "rare = 1")
     edit(SEARCH, "max(__cyc_suspects(), seen) * rare", "__cyc_suspects()")

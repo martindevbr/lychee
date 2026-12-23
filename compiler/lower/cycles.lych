@@ -13,7 +13,8 @@
 // the program is the same, byte for byte, as if there were no collector. With one, the release of a
 // value of these types goes through __let_go, and the type table marks them.
 //
-// LYCHEE_OPT=cycles turns the collector off.
+// LYCHEE_OPT=cycles turns the collector off. LYCHEE_CYCLES=1 names the types that are left, and for
+// each group of them the write that was found first.
 
 import "../tree"
 
@@ -215,7 +216,7 @@ fn _closes(w _Seen, into tree.TE, v tree.TE) {
 		else { }
 	}
 	if env("LYCHEE_CYCLES") != none { eprintln("write ${w.x.cx.prog.funcs[w.x.func].name} line ${tree.pos_line(v.pos)}: ${tree.tt_show(w.x.tt, into.ty)} <- ${tree.tt_show(w.x.tt, v.ty)}") }
-	if env("LYCHEE_CYCLES") != "2" { w.found[from] = true }
+	w.found[from] = true
 }
 
 // Evaluates an expression whose object is only looked into.
@@ -403,7 +404,7 @@ fn _seen_block(w _Seen, body []tree.TS) {
 				_seen_block(w, els)
 				_join(w, after)
 			}
-			TsBreak, TsContinue {
+			TsBreak | TsContinue {
 				for i, m in w.mine { w.left[i] = w.left[i] && m }
 				_leave(w)
 			}

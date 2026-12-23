@@ -424,7 +424,7 @@ assert c.n == 1
 
 Because the literal has a copy, a captured variable cannot be assigned inside the literal (E019), nor in the enclosing function after the literal (E019): the literal would keep the old value. Appending to a captured list, or changing a captured struct's fields, is allowed. A literal cannot call itself through the variable it is assigned to (that variable does not exist yet); write a named function.
 
-**Cycles.** A literal stored inside a value it captures, as in `s.on_click = () => s.n` or `append(handlers, () => len(handlers))`, would keep that value alive forever, and is reported as E030. Pass the value as an argument instead.
+**Cycles.** A literal stored inside a value it captures, as in `s.on_click = () => s.n` or `append(handlers, () => len(handlers))`, makes a cycle, and is reported as E030. Pass the value as an argument instead.
 
 **Cost.** A literal that captures nothing is compiled as a plain function and costs nothing to create. One that captures allocates one object for its captured values when it is created. When a literal or a named function is passed directly to a generic function (such as `map`, `filter`, `sort` or `sort_by`), the generic function is compiled for that literal: the calls are direct and usually inlined, so `map(xs, x => x * 2)` runs as a plain loop.
 
@@ -643,7 +643,7 @@ Function values compare with `==`: a named function is always the same value, an
 
 `sort(xs, before)` sorts any list in place and keeps the order of equal elements. `before` is a `fn(T, T) bool` that tells whether its first argument goes before the second.
 
-The compiler rejects, with error E030, code where two local values are each stored inside the other, because such a cycle is never freed.
+The compiler rejects, with error E030, code where two local values are each stored inside the other. Cycles that come about in any other way are freed ([Memory](#memory-04)).
 
 ## Library added in 0.5
 
@@ -685,7 +685,9 @@ A program may define a function with the same name as a library function. Its ow
 
 ## Memory (0.4)
 
-Memory is freed automatically when the last reference to a value goes away. Nothing is written for it. Two values that refer to each other in a cycle are never freed, and `lychee test` reports them as `leaked: N objects`. Link such values by an index into a list instead of a direct reference. `live_objects()` returns the number of heap objects alive, for tests that check a piece of code frees what it allocates.
+Memory is freed automatically when the last reference to a value goes away. Nothing is written for it. `live_objects()` returns the number of heap objects alive, for tests that check a piece of code frees what it allocates.
+
+Values that refer to each other in a cycle are freed too, but not at once: a search runs in small steps while the program goes on, and `live_objects()` and the end of `lychee test` finish it first. The compiler decides from the types and the assignments of a program whether a cycle is possible at all. Where it is not, the program has no code for this. Where it is, letting go of a value of such a type costs more. A cycle through a message that waits in a channel is not found.
 
 ## Changes in 0.3
 

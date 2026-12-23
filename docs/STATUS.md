@@ -14,7 +14,7 @@
 | Language server (`lychee lsp`): errors as you type, hover, definition, completion, signature help, outline, references, rename, quick fixes | Working, covered by [tests/lsp](../tests/lsp) |
 | Core library: strings with upper and lower case beyond ASCII, lists, sorting, conversion | Working, covered by [tests/text_case.lych](../tests/text_case.lych) and [tests/lists.lych](../tests/lists.lych) |
 | Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.lych](../tests/habits.lych) |
-| Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.lych](../tests/memory.lych) |
+| Automatic memory release by reference counting, with cycles found by a search, a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.lych](../tests/memory.lych), [tests/cycles.lych](../tests/cycles.lych) and [tests/cycles_random.lych](../tests/cycles_random.lych) |
 | Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lych](../tests/functions.lych) |
 | Function literals with captures, generic functions, structs and enums, `map` `filter` `fold` `any` `all` `sum` `sort_by` | Working, covered by [tests/closures.lych](../tests/closures.lych) and [tests/generics.lych](../tests/generics.lych) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](../tests/text.lych) |
