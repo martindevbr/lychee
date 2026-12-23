@@ -352,7 +352,7 @@ test "a program built here runs, and building leaves no objects" {
 test "lowering a large file frees its memory" {
 	before := live_objects()
 	for k in 0..2 {
-		cx := irt_lower(load.load("compiler/syntax/parser.lych", load.CHECK, "std"))?
+		cx := irt_lower(load.load("compiler/syntax/parser.lych", load.CHECK + load.PACKAGE, "std"))?
 		funcs := make([]ir.Func, 0)
 		for i, f in cx.prog.funcs {
 			if !f.is_ext { append(funcs, lower.func(cx, i)) }
