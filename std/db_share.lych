@@ -3,8 +3,7 @@
 // Each thread has its own copy of a Db, with a cache of its own. What belongs to all of them is
 // one block of shared memory per open database, at db.share:
 //
-//   one writer    A transaction holds the turn (+16) from its begin to its end. Who waits for it
-//                 gets it in order.
+//   one writer    A transaction holds the turn (+16) from its begin to its end. Who waits gets it in order.
 //   many readers  A read, or a db_snapshot, holds one state of the database for its whole length: it
 //                 leaves the number of the last commit (+64) in a slot. It never waits for a
 //                 writer, nor a writer for it.
@@ -16,12 +15,10 @@
 //   caches        A commit adds the numbers of the pages it changed to a ring. A thread that comes
 //                 to a newer state drops those from its cache.
 //
-// As long as only the thread of db_open uses the Db, nothing is put aside and nothing goes to
-// the ring.
+// As long as only the thread of db_open uses the Db, nothing is put aside and nothing goes to the ring.
 //
 // A runtime error that ends one request, or a thread that ends, gives back what it held: each
-// thread has a list of the turns and slots it holds (__db_held), which __try and the end of the
-// thread go through.
+// thread has a list of the turns and slots it holds (__db_held), which __try and the end of the thread go through.
 
 // The shared block: __DB_S_LOCK guards the words without a note. Words marked T belong to who has the turn.
 const __DB_S_LOCK = 0
@@ -516,6 +513,8 @@ fn __db_mine(db Db) {
 }
 
 fn __db_settle(db Db) {
+	// When the stack ends in the middle of this, nobody would do the rest of it.
+	__db_deep()
 	db.drops = __db_drops
 	if db.self == __addr(db) && db.me == __db_me {
 		// A runtime error ended what it was doing, and __db_undo gave back what it held.
@@ -535,7 +534,7 @@ fn __db_settle(db Db) {
 		db.open = false
 		__trap("db: in WebAssembly a Db works only in the thread that opened it, because threads have no memory in common: let the others ask over a channel, in ${db.path}", "std/db")
 	}
-	__db_belong(db)
+	__db_thread()
 	db.most = __DB_FRAMES_COPY
 	db.seen = 0
 	db.turns = 0
@@ -543,17 +542,23 @@ fn __db_settle(db Db) {
 	__db_reset(db)
 	__db_forget(db)
 	if db.open { __db_join_in(db) }
+	// Last: until here it is still a copy that has to join.
+	__db_belong(db)
 }
 
-// Makes this thread the one that uses this Db.
-fn __db_belong(db Db) {
+// The first use of any Db in this thread: its number, which in WebAssembly each module would count from 1.
+fn __db_thread() {
 	if __db_me == 0 {
 		__db_me = __xadd(__proc_block() + __DB_THREADS, 1) + 1
-		// Every module there counts from 1.
 		if __os_name() == "wasm" { __db_me = __db_random_epoch() or 1 }
 		undo := DbUndo{f: __db_undo}
 		__gundo = __ld(__addr(undo))
 	}
+}
+
+// Makes this thread the one that uses this Db.
+fn __db_belong(db Db) {
+	__db_thread()
 	db.me = __db_me
 	db.self = __addr(db)
 }
