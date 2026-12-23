@@ -8,6 +8,8 @@
 
 **In short:** `for j in 0..n step 2`, `~x` and `a, b = b, a + b` each get a message with the way to write it. The pair is the first thing a model writes; two-value returns would also let `heap_pop` give the key. Measure in tokens before adding any.
 
+**Also:** `f([1, 2])` is refused when `f` takes a `[]?int`, although `f([1, none])` and `var xs []?int = [1, 2]` work; `[]?[]int` is the same.
+
 ## 6.3 Integer types of exact width (P3, M)
 
 **In short:** the only integer types are `int` (64-bit, signed) and `byte`. Binary formats and protocols read and write numbers of 2, 4 and 8 bytes with functions of `std/net` (`get_u32`, `put_u16_le`, `sign_extend`), and that was enough for PostgreSQL, TLS and the devices so far. In doubt whether types are worth their words.
