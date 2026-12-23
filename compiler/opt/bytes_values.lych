@@ -358,9 +358,9 @@ fn by_within(m ByMasks, cc int, x ByValue, k int) ?int {
 		mask = by_span(m, x.a, 0, at)
 	} else {
 		// Without a sign, what is below 0 is large.
-		if k < 0 { return none }
+		if k < 0 || x.c != 0 { return none }
 		if cc == ir.CC_ULT || cc == ir.CC_UGE { at -= 1 }
-		mask = by_span(m, x.a, -x.c, at)
+		mask = by_span(m, x.a, 0, at)
 	}
 	if mask > by_always() { mask = by_atom(m, mask >> 1) | (mask & 1) }
 	if cc == ir.CC_NE || cc == ir.CC_GE || cc == ir.CC_GT || cc == ir.CC_UGE || cc == ir.CC_UGT { mask = by_not(mask) }

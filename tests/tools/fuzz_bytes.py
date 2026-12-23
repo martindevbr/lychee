@@ -135,8 +135,24 @@ class Gen:
             return ["last = %s" % self.item()]
         return ["n0 += 1"] if r.random() < 0.3 else ["if %s { n1 += 1 }" % self.cond()]
 
+    def moving(self):
+        """Copies between two lists that may be one, some places apart, with or without a change."""
+        r = self.r
+        base = "m + i" if self.far else "i"
+        near = lambda: "%s %s %d" % (base, r.choice("+-"), r.choice([1, 2, 5, 15, 16, 17, 31, 32, 33]))
+        x, y = r.sample("abc", 2)
+        v = "%s[%s]" % (y, r.choice([base, near()]))
+        out = ["%s[%s] = %s" % (x, r.choice([base, near()]), r.choice([v, v, "byte((int(%s) + 1) & 255)" % v, "byte(int(%s) ^ int(%s[%s]))" % (v, r.choice("abc"), base)]))]
+        if r.random() < 0.3:
+            out = ["if %s {" % self.cond(1), "\t" + out[0], "}"]
+        if r.random() < 0.3:
+            out.insert(r.choice([0, len(out)]), "n0 += int(%s[%s])" % (r.choice("abc"), base))
+        return out
+
     def body(self, d):
         out = []
+        if d == 2 and self.r.random() < 0.15:
+            return self.moving()
         for _ in range(self.r.choice([1, 1, 1, 2, 2, 3]) if not self.plain else self.r.choice([1, 1, 2])):
             out += self.one(d)
         return out
@@ -192,7 +208,7 @@ fn fill(c Call, seed int) {
 	s := next(seed)
 	kind := s / 64 % 4
 	usual := " a0z"[s / 1024 % 4]
-	from := c.m - 40
+	from := max(c.m - 40, 0)
 	for xs in [c.a, c.b, c.c] {
 		for i in from..len(xs) {
 			s = next(s)
@@ -206,7 +222,7 @@ fn fill(c Call, seed int) {
 			xs[i] = s / 64 % (1 + kind * 9) == 0
 		}
 	}
-	if kind == 3 {
+	if kind == 3 && len(c.b) == len(c.a) {
 		for i in from..len(c.b) { c.b[i] = c.a[i] }
 	}
 }
@@ -218,10 +234,10 @@ fn mix(h int, v int) int {
 fn show(c Call, failed str) {
 	h := 0
 	for xs in [c.a, c.b, c.c] {
-		for i in c.m - 40..len(xs) { h = mix(h, int(xs[i])) }
+		for i in max(c.m - 40, 0)..len(xs) { h = mix(h, int(xs[i])) }
 	}
 	for xs in [c.p, c.q] {
-		for i in c.m - 40..len(xs) {
+		for i in max(c.m - 40, 0)..len(xs) {
 			if xs[i] { h = mix(h, i) }
 		}
 	}
@@ -251,12 +267,22 @@ fn main() {
 			seed := %d + which * 1000 + turns
 			c := Call{which: which, a: a, b: b, c: d, p: p, q: q, s: text, k: "a z\\x80"[seed %% 4], big: [97, 3, -5, 9223372036854775807, -9223372036854775807, 353][seed %% 6], m: SIZE - turns, n: SIZE}
 			// Now and then the same list twice, and an end before that of the list.
-			if seed %% 5 == 0 { c.b = a }
-			if seed %% 7 == 0 { c.c = c.b }
-			if seed %% 7 == 1 { c.c = short }
+			if seed %% 3 == 1 { c.b = a }
+			if seed %% 4 == 0 { c.c = c.b }
+			if seed %% 7 == 1 && seed %% 4 != 0 { c.c = short }
 			if seed %% 3 == 0 {
 				c.m -= seed %% 35
 				c.n -= seed %% 35
+			}
+			if seed %% 8 == 3 {
+				// Short lists from their start, where a place before i may be none.
+				c.a = make([]byte, turns)
+				c.b = make([]byte, turns)
+				c.c = make([]byte, turns)
+				c.p = make([]bool, turns)
+				c.q = make([]bool, turns)
+				c.m = 0
+				c.n = turns
 			}
 			fill(c, seed)
 			show(c, __try(one, c))
