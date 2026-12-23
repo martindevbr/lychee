@@ -65,7 +65,7 @@ TEXTS = {"test_cover.txt": "commands", "test_depth.txt": "commands", "test_run.t
 WORDS = set("main embed error_of add push_back length size count to_string toString to_str string includes contains_key has_key fn struct enum const import if else for while return match in true false none break continue fail catch or extern test global spawn select as and not null nil let var val auto assert sqrt eprintln int float byte bool str map chan make len append print println has remove push delete keys sort copy min max abs close send recv".split())
 # What names files and definitions of the compiler, and in it the records of what was, which stay.
 PLACES = ["docs", "tests", "tools", "site", "std", "examples", "editors", ".github", "check.json", "AGENTS.md", "README.md", "SKILLS"]
-RECORDS = ("tools/repackage", "tests/recorded", "docs/trials", "docs/bench", "docs/PORT.md", "docs/PACKAGES.md", "docs/FILES.md", "docs/MEASUREMENTS.md", "docs/measurements", "docs/RESEARCH.md", "docs/research", "docs/problems", "docs/todo")
+RECORDS = ("tools/repackage", "tools/check/", "tests/recorded", "docs/trials", "docs/bench", "docs/PORT.md", "docs/PACKAGES.md", "docs/FILES.md", "docs/MEASUREMENTS.md", "docs/measurements", "docs/RESEARCH.md", "docs/research", "docs/problems", "docs/todo")
 # Tools with tables of errors that they plant in the source.
 PLANTED = ("tests/tools/wasm.py", "tests/tools/chip.py", "tests/tools/arm.py")
 WORD = re.compile(r"[A-Za-z_]\w*")
@@ -259,7 +259,7 @@ class Plan:
             name, short = p.new_file[w]
             return short if name == package else name + "/" + short
         moved = lambda w: w in p.new_file and p.new_file[w][0]
-        text = re.sub(r"(?<![\w/])compiler/(\w+)\b(?![\w*])", lambda m: "compiler/%s/%s" % p.new_file[m[1]] if moved(m[1]) else m[0], text)
+        text = re.sub(r"(?<!\w)(?<!\w/)compiler/(\w+)\b(?![\w*])", lambda m: "compiler/%s/%s" % p.new_file[m[1]] if moved(m[1]) else m[0], text)
         text = re.sub(r"(?<![\w/.])(\w+)\.lych\b", lambda m: file(m[1]) + ".lych" if moved(m[1]) else m[0], text)
         def word(m):
             w = m[0]
@@ -376,6 +376,7 @@ class Plan:
                 new = s
                 for a, b in reversed(notes):
                     new = new[:a] + p.note(s[a:b], "") + new[b:]
+                new = "\n".join(p.line(path, line) for line in new.split("\n"))
             else:
                 new = "\n".join(p.line(path, line) for line in s.split("\n"))
             if new != s:
