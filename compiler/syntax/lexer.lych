@@ -512,6 +512,7 @@ fn skip_code(lx Lexer, line int, col int, code_line int, code_col int, deep int)
 	depth := 1
 	text := false
 	while depth > 0 {
+		if lx.i >= n && deep > 0 { fail lex_fail(lx, code_line, code_col - 2, "this `\${` has no `}`", "for the characters themselves write `\\\${`") }
 		if lx.i >= n { fail lex_fail(lx, line, col, "unterminated string", "close the string with \"") }
 		c := src[lx.i]
 		bump(lx)

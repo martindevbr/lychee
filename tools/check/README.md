@@ -49,6 +49,7 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 | `versions`, `minds` | commands that print the versions of the programs used, and starts of names of variables: both are part of every sum |
 | `slow` | seconds of the long tasks, for a machine that has not run them: what `--part` balances with |
 | `secs`, `mem`, `load` | time limit (900); memory to set aside while nothing is known (2500 MB); percent of a processor to set aside at least |
+| `vast` | true for a program that reserves far more addresses than it uses memory: it starts without a limit of the system, and only the look at what it uses, some times a second, stops it |
 | `must`, `never` | texts that the output of a success has, and does not have |
 | `signs`, `killed` | texts that mark the lines worth showing; texts that say that a program was killed and did not fail |
 | `copies` | files whose content a step repeats, with their SHA-256: a run fails when one changes |

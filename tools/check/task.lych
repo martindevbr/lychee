@@ -83,7 +83,9 @@ fn begin_stage(d Side, l Live) ! {
 		dir = l.place
 		for e in t.make_env { append(vars, fill(e, words)) }
 	}
-	l.proc = s.spawn(located(map(cmd, x => fill(x, words)), l.place), dir, vars, l.log, l.most)?
+	starts := l.most
+	if l.task.vast { starts = 0 }
+	l.proc = s.spawn(located(map(cmd, x => fill(x, words)), l.place), dir, vars, l.log, starts)?
 }
 
 // Whether one of the texts of `unless` is in what the commands of `make` printed, or, with
