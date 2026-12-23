@@ -28,7 +28,7 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | Closures and generics (filter, map, fold, sort by key) | 0.069 s | 2.2 s | 0.066 s | 1.04 times the Rust time on Windows, 0.73 on Linux |
 | HTTP server, 64 keep-alive connections, Windows, on a laptop (i5-12450HX) | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run; [the ceiling of a desktop](measurements/http-server.md) |
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
-| CPU-parallel (primes, 12 threads) | 0.21 s | 9.3 s (processes) | 0.21 s | level with Rust on both systems; **1.4 times its time with 4 threads on Windows** |
+| CPU-parallel (primes, 12 threads) | 0.21 s | 9.3 s (processes) | 0.21 s | level with Rust on both systems |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
 | Hello world executable, Windows | 1.024 KB, the floor of the format in its normal form | none | 130 KB | 23 KB in 0.17; [how the others were built](measurements/size.md) |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
@@ -72,7 +72,7 @@ The model figures come from eleven sessions of one model (Claude Haiku) on six t
 | parallel, 12 threads | Windows | **0.21 s** |  |  | 0.21 s | 0.25 s | 0.30 s | 0.32 s | 9.31 s |
 | parallel, 12 threads | Linux | 0.23 s | 0.24 s | **0.21 s** | 0.22 s |  | 0.28 s | 0.36 s | 7.44 s |
 
-Measured with 0.20 on 22 December 2026. Against Rust, Lychee is ahead in all rows but two on Windows: `pipeline`, 4% behind, and `parallel`, level. Against C on Linux it is ahead on allocation (1.2 times gcc) and level, within 10%, on start-up, calls and arithmetic (2% behind gcc) and text (7% behind). It is far ahead of C on `pipeline` only because the C program sorts with `qsort`, which calls a function for each comparison; Rust is the fair neighbour there. With 4 threads on Windows, `parallel` takes 0.46 s against 0.32 for Rust, which is not explained yet; with 1, 2, 8 and 12 threads they are level.
+Measured with 0.20 on 22 December 2026. Against Rust, Lychee is ahead in all rows but two on Windows: `pipeline`, 4% behind, and `parallel`, level. Against C on Linux it is ahead on allocation (1.2 times gcc) and level, within 10%, on start-up, calls and arithmetic (2% behind gcc) and text (7% behind). It is far ahead of C on `pipeline` only because the C program sorts with `qsort`, which calls a function for each comparison; Rust is the fair neighbour there. `parallel` is level with Rust at every number of threads. (This session showed 0.46 s against 0.32 with 4 threads on Windows: the languages ran one after the other, and something else was busy meanwhile. In 41 runs in turns the medians are 0.338 and 0.350 s; compare.py takes turns there too since.)
 
 ### Charts
 
