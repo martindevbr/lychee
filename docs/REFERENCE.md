@@ -1201,7 +1201,7 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 ## Commands
 
 ```
-lychee run file.lych        compile and run
+lychee run file.lych a -b   compile and run with these arguments; a `--` right after the file is dropped
 lychee profile file.lych    run it and say which lines take the time
 lychee test file.lych       run the test blocks; prints failures and a summary line
 lychee check file.lych      errors only

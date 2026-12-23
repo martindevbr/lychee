@@ -162,7 +162,7 @@ exit code 0
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    run <file> [args...]        compile and run
+    run <file> [args...]        compile and run; the arguments may stand after a --
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
     test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
@@ -197,7 +197,7 @@ exit code 0
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    run <file> [args...]        compile and run
+    run <file> [args...]        compile and run; the arguments may stand after a --
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
     test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
@@ -222,7 +222,7 @@ exit code 0
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    run <file> [args...]        compile and run
+    run <file> [args...]        compile and run; the arguments may stand after a --
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
     test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
@@ -247,7 +247,7 @@ exit code 1
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    run <file> [args...]        compile and run
+    run <file> [args...]        compile and run; the arguments may stand after a --
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
     test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
@@ -272,7 +272,7 @@ exit code 0
 stderr
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    run <file> [args...]        compile and run
+    run <file> [args...]        compile and run; the arguments may stand after a --
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
     test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
@@ -664,7 +664,7 @@ stderr
   lychee: missing file
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    run <file> [args...]        compile and run
+    run <file> [args...]        compile and run; the arguments may stand after a --
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
     test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
@@ -800,7 +800,7 @@ stderr
   lychee: missing file
   lychee <command> [file.lych] [options]
     build <file> [-o out]       compile to a native executable
-    run <file> [args...]        compile and run
+    run <file> [args...]        compile and run; the arguments may stand after a --
     profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
     test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
     check <file|dir...>         report errors without building; a directory is a package
@@ -883,6 +883,26 @@ file
 exit code 0
 stdout
   ["a"] 8 2
+file 
+=== run main.lych -- --x
+exit code 0
+stdout
+  ["--x"] 8 2
+file 
+=== run main.lych -- -- a
+exit code 0
+stdout
+  ["--", "a"] 8 2
+file 
+=== run main.lych a --
+exit code 0
+stdout
+  ["a", "--"] 8 2
+file 
+=== run main.lych --
+exit code 0
+stdout
+  [] 8 2
 file 
 === run sp ace.lych x y a"b %PATH% a&b|c \ end\ ^  $HOME ç日本
 exit code 0

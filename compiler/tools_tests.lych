@@ -53,6 +53,12 @@ test "fmt leaves broken files alone" {
 	delete_dir(dir)?
 }
 
+test "a -- right after the file is not for the program" {
+	assert commands.program_args(["f.lych"]) == [] && commands.program_args(["f.lych", "--"]) == []
+	assert commands.program_args(["f.lych", "--out", "x"]) == commands.program_args(["f.lych", "--", "--out", "x"])
+	assert commands.program_args(["f.lych", "--", "--", "-x"]) == ["--", "-x"] && commands.program_args(["f.lych", "a", "--"]) == ["a", "--"]
+}
+
 test "options of test" {
 	words := ["a.lych", "--only", "two words", "b.lych", "--slow", "--seed", "7"]
 	o := commands.parse(words)?

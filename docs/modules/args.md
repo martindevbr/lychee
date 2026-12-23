@@ -34,6 +34,7 @@ match args_as[Command]("todo add TEXT | todo list | todo done N | todo build FIL
 - Numbers, floats and bools are read from their text. `--` ends the options; `-` and `-5` are values.
 - Wrong arguments print `todo: N: expected a whole number, found "x"` and the usage to standard error, and end the program with code 2. `--help` and `-h` print the usage and end it with 0.
 - `args_parse[T](usage, list) !T` does the same for a list, with an error instead of an end: for tests.
+- `lychee run tool.lych --out x` and `lychee run tool.lych -- --out x` are the same: `run` and `profile` take a `--` right after the file away. The built program gets every word, so there a `--` ends the options.
 - Usage and struct have to name the same things. When they do not, the program stops at its first run with a message that names the field.
 
 There are no joined short options (`-xvf`, `-O2`) and no numbers for exit codes other than 2.

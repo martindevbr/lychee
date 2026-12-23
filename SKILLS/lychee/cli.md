@@ -43,6 +43,7 @@ test "commands" {
 
 Without commands: `struct Opts { files []str  out ?str  verbose bool }` and `o := args_as[Opts]("wc FILES... [-o|--out FILE] [-v|--verbose]")`.
 
+- **Trying it:** `lychee run main.lych add milk --tag shop`, also with a `--` after the file.
 - **Exit codes:** an error that leaves `main() !` prints `error: message` and gives 1; a trap (index, missing key, overflow, assert) gives 2 and a trace. Results go to standard output, all the rest to `eprintln`.
 - **Input:** `lines(read_all())`, or `while line := read_line() { }` to answer before the input ends.
 - **Files:** `write_file` replaces the whole file. Where half a file would hurt, `replace_file(path, data)?`. `list_dir(path)?` gives names without the path; for all below, call yourself again where `is_dir(path)`. `make_dir(path)?` makes one level and fails when it is there: `if !is_dir(path) { make_dir(path)? }`. `file_exists` is for files.

@@ -32,6 +32,14 @@ fn write_program(out str, data str) ! {
 	write_file(out, data)?
 }
 
+// The arguments of a program out of the words after `run`: those after the file. A `--` right
+// after the file only says where they start, as `cargo run` and npm have it, and is none of
+// them; a second one is.
+fn program_args(words []str) []str {
+	if len(words) > 1 && words[1] == "--" { return words[2..] }
+	return words[1..]
+}
+
 // A number for a text, the same in every run.
 fn text_hash(text str) int {
 	h := 1469598103934665603
