@@ -71,7 +71,7 @@ BORDER = {
     "overflow": 'fn main() { n := 9223372036854775807\n if n + len(args()) + 1 == 5 { println("a") } }',
     "overflow_loop": 'fn main() { n := 1\n for i in 0..70 { n = n * 3 }\n if n == 5 { println("a") } }',
     "sum": 'fn main() { n := 0\n for i in 0..70 { n += i }\n if n == 2415 { println("a") } }',
-    "assert": 'fn main() { assert len(args()) == 1\n println("a") }',
+    "claim": 'fn main() { assert len(args()) == 1\n println("a") }',
     "missing_key": 'fn main() { m := {"a": 1}\n if m["b"] == 1 { println("a") } }',
     "number": 'fn main() { println(len(args()) + 5) }',
     "input": 'fn main() { l := read_line() or "nothing"\n println(l) }',
