@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- On ARM64, key exchange and signatures (X25519, P-256, P-384, RSA) run in machine code: 12 to 37 times fewer instructions for X25519 and P-256.
+
 ## 0.19.0
 
 The version of speed: programs that carry only what they use, texts and loops at the pace of C, matrices at that of NumPy, and Linux on ARM64. It also repairs a leak of secrets: please update if your programs send API keys in headers of their own.
