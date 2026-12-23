@@ -9,10 +9,10 @@ Sizes are rough: **S** is a few days of work, **M** one to two weeks, **L** a mo
 ## Only the owner can do these
 
 - **A real domain name** for the first run against Let's Encrypt (4.1). Its staging side is free.
-- **Paid trials with models** (1.1), and one run of `std/ai` against paid services (14.3).
+- **Paid trials with models** (1.1), and one run of `std/ai` against paid services (14.3), and accounts for one run of `std/mail` and of `std/oauth` against real providers.
 - **An outside audit** of the cryptography and TLS (19.5), or leave to download public test suites for it.
 - **A code-signing certificate** for Windows (16.2).
-- **Hardware:** a sensor and a display for the ESP32-S3, a board as radio (20.1, 20.4), an ESP32-C3 (10.2); a Mac if macOS is wanted (10.4).
+- **Hardware:** a board as radio (20.4), an ESP32-C3 (10.2); a Mac if macOS is wanted (10.4).
 - Closed code of a chip maker stays out unless the owner says otherwise (20.5).
 
 ## How to read the list
