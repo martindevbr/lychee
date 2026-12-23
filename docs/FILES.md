@@ -150,8 +150,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | target | 160 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 160 | Walks over the typed tree |
-| test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
-| tests | 400 | Tests of the Lychee front end written in Lychee |
+| test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
+| tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 80 | Tests of the commands fmt and doc and of the options of test |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | wasm | 550 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
@@ -297,7 +297,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_files | 380 | Operating system layer for Linux: files |
 | os_linux_net | 560 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
-| os_linux_run | 380 | Operating system layer for Linux: running other programs |
+| os_linux_run | 400 | Operating system layer for Linux: running other programs |
 | os_wasm | 450 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
