@@ -981,6 +981,7 @@ while true {
 db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time, any thread of it
 db_close(db Db)                        writes everything, removes the log
 db_compact(db Db) !                    gives the space of deleted data back at once; it also happens by itself when most of the file is free
+db_check(db Db) []str                  reads the whole file and says what is wrong in it; [] when it is sound
 db_put(db Db, key str, value str) !    keys up to 999 bytes, values of any length; any bytes
 db_get(db Db, key str) ?str
 db_delete(db Db, key str) !bool        false when absent

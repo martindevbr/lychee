@@ -26,10 +26,10 @@ class X:
 
 class St:
     """parts for a plain statement; blocks [(head parts, [St])] for one with blocks inside."""
-    __slots__ = ("parts", "blocks")
+    __slots__ = ("parts", "blocks", "end")
 
-    def __init__(self, parts=None, blocks=None):
-        self.parts, self.blocks = parts, blocks
+    def __init__(self, parts=None, blocks=None, end="}"):
+        self.parts, self.blocks, self.end = parts, blocks, end
 
 
 def text_of(parts):
@@ -45,7 +45,7 @@ def render(sts, depth, out):
         for head, body in s.blocks:
             out.append(tab + text_of(head))
             render(body, depth + 1, out)
-        out.append(tab + "}")
+        out.append(tab + s.end)
 
 
 class Func:
@@ -78,6 +78,8 @@ class Values:
         self.r, self.threads, self.n = r, threads, 0
         self.structs, self.enums, self.funcs, self.consts = {}, {}, [], []
         self.files, self.uses = {}, {}
+        # Structs with a function renew_NAME.
+        self.renews = set()
         # Variables that a function literal took: they cannot be assigned any more.
         self.captured = set()
 
@@ -371,7 +373,7 @@ class Values:
 
     def int(self, d, sc):
         r, e = self.r, lambda t=INT: self.ex(t, d - 1, sc)
-        k = r.randrange(21)
+        k = r.randrange(24)
         m = r.choice(["7", "10", "64", "100", "1009"])
         if k < 3:
             p = ["(", e(), " %% %s %s (" % (m, r.choice("+-*")), e(), " %% %s))" % r.choice(["13", "1000", "256"])]
@@ -408,6 +410,15 @@ class Values:
             p = ["(parse_int(", e(STR), ") or ", e(), ")"]
         elif k == 17:
             p = ["find(", e(STR), ", ", e(STR), ")"]
+        elif k == 21:
+            # By a number that nobody knows before: small, or as long as the other.
+            wide = lambda: X(INT, ["wrapping_mul(", e(), ", 7046029254386353131)"], "1")
+            p = ["(", wide(), " %s (abs(" % r.choice("/%"), r.choice([e, wide])(), r.choice([" % 1000) + 1))", " >> 1) | 1))", " >> 24) | 1))"])]
+        elif k == 22:
+            # All 64 bits are in use.
+            p = ["wrapping_mul(", e(), ", 7046029254386353131)"]
+        elif k == 20:
+            p = ["((", e(), " >> 32) * (", e(), " >> 33))"]
         elif k == 19:
             p = ["int(", e(BYTE), ")"]
         elif k == 18:

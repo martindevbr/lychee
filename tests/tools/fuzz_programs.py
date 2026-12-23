@@ -36,8 +36,8 @@ PASSES = "consts copies dce rc inline strength addr peep early ranges reuse guar
 LINUX = sys.platform.startswith("linux")
 WAYS = ["off", "pass", "run", "wasm", "esp32c3", "esp32s3"] + (["interp", "arm"] if LINUX else [])
 # Seconds: a simulator takes long for what is quick on the processor.
-# A program without an end is made small with 5 seconds for each try.
-HASTE = False
+# Seconds for each program and one try only: where many of them have no end.
+HASTE = 0
 # Of all that native programs printed: the same on Windows and on Linux.
 DIGEST = hashlib.sha256()
 LIMIT = {"native": 20, "off": 30, "pass": 20, "run": 20}
@@ -64,7 +64,7 @@ class Program:
 def start(cmd, d, env, limit):
     """Exit code and output, both streams as one text. A time that ran out twice, the second time
     a longer one because the machine may have been busy, is the code "time"."""
-    for seconds in [5] if HASTE else [limit, 4 * limit]:
+    for seconds in [HASTE] if HASTE else [limit, 3 * limit]:
         try:
             r = subprocess.run(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, timeout=seconds)
             break
@@ -77,7 +77,7 @@ def start(cmd, d, env, limit):
 
 def go(way, lychee, d, one):
     env = {**(chip.ENV if way.startswith("esp32") else wasm.ENV), "LYCHEE_OPT": {"off": "0", "pass": one}.get(way, "")}
-    limit = LIMIT.get(way, 120)
+    limit = LIMIT.get(way, 60)
     if way in ("wasm", "arm"):
         out = os.path.join(d, "p.wasm" if way == "wasm" else "p.out")
         code, text = start([lychee, "test", "--target", "wasm" if way == "wasm" else "linux-arm64", "main.lych"], d, {**env, "LYCHEE_EXE": out}, limit)
@@ -108,6 +108,8 @@ def fault(way, got, want):
         return f"{way}: trap: " + re.sub(r"'[^']*'|\d+| in \S+", "_", m.group(1))[:60]
     if code:
         return f"{way}: exit code {code}"
+    if re.search(r"^WRONG", text, re.M):
+        return f"{way}: is wrong by its own account"
     if re.search(r"leaked", text):
         return f"{way}: leaks"
     return "" if want is None or body(got) == body(want) else f"{way}: prints something else"
@@ -200,7 +202,7 @@ def edits(prog):
 def shrink(prog, lychee, d, way, what, seconds):
     """Makes a program small that fails with `what` when it runs in one way."""
     global HASTE
-    HASTE = "not end" in what
+    HASTE = 5 if "not end" in what else 0
     end = time.time() + seconds
     ways = [] if way == "native" else [way]
     shutil.rmtree(d, ignore_errors=True)
@@ -223,7 +225,7 @@ def shrink(prog, lychee, d, way, what, seconds):
                 pair[1]()
     prog.write(d)
     small, _ = check(prog, lychee, d, ways)
-    HASTE = False
+    HASTE = 0
     return small
 
 
@@ -262,6 +264,8 @@ def fuzz(a, lychee, seeds, ways, quiet=False):
             DIGEST.update(want.encode())
         for w in use:
             per[w] += 1
+        if ran % 1000 == 0 and not quiet:
+            print(f"{ran} programs, {len(failed)} failed", flush=True)
         if bad:
             failed.append((seed, bad[1]))
             if not quiet:
@@ -277,7 +281,7 @@ def fuzz(a, lychee, seeds, ways, quiet=False):
 PLANTS = [
     ("the words of the ESP32-C3 come from anywhere", "compiler/load/target.lych", "un8 words_anywhere xadd", "un8 xadd"),
     ("the threads of WebAssembly replace a function of the heap", "compiler/wasm/waits.lych", "load.names(load.TG_THREADS) {", 'load.names(load.TG_THREADS + " block") {'),
-    ("what the processor has is read from the globals of the thread", "compiler/x64/arith.lych", "native.data_ref(a, rip(a, 0x8B, S1), native.ZEROS + 8 * cpu)", "tls(e, 0x8B, S1, cpu)"),
+    ("Windows: what the processor has is read from the globals of the thread", "compiler/x64/arith.lych", "native.data_ref(a, rip(a, 0x8B, S1), native.ZEROS + 8 * cpu)", "tls(e, 0x8B, S1, cpu)"),
     ("variants that two packages share are written to JSON by their inner name", "compiler/check/json.lych", "\t\tfor k, u in variants {\n\t\t\tv := written(u)\n", "\t\tfor k, v in variants {\n"),
     ("a quote inside a text inside a text ends it", "compiler/syntax/lexer.lych", "if c == '\\\\' && lx.i < n {\n\t\t\t\tbump(lx)\n\t\t\t} else if c == '$'", "if c == '$'"),
     ("a retain and a release cancel out over a call", "compiler/opt/rc.lych", "op == ir.IR_RELEASE || op == ir.IR_CALL || op == ir.IR_STOREG", "op == ir.IR_RELEASE || op == ir.IR_STOREG"),
@@ -286,7 +290,7 @@ PLANTS = [
     ("the last use of a local counts as sure inside a loop", "compiler/lower/borrow.lych", "w.maybe == 0 && home + 1 == len(w.path)", "w.maybe == 0"),
     ("the last use of a local counts as sure after ||", "compiler/lower/borrow.lych", 'if op == "&&" || op == "||" { maybe(w, b) } else { bw_expr(w, b) }', "bw_expr(w, b)"),
     ("a value that the block of a catch assigns to is read after it", "compiler/lower/keep.lych", "return s >= 0 && l.assigned[s] && tree.changes(after, s)", "return false"),
-    ("a way past a test is found by a value written since", "compiler/opt/thread.lych", "if i.op != ir.IR_MOV { return v }", "if i.op != ir.IR_MOV { k -= 1\n\t\t\t\tcontinue }"),
+    ("a way past a test takes the wrong side", "compiler/opt/thread.lych", "if (last.sub == ir.CC_NE) == (last.x == b) { return 1 }", "if last.x == b { return 1 }"),
     ("a list that grows by a reference does not count it", "std/prelude_lists.lych", "\t__inc(v)\n\t__st(__ld(xs + 16) + n * 8, v)", "\t__st(__ld(xs + 16) + n * 8, v)"),
     ("what a list lets go of when it removes stays counted", "std/prelude_lists.lych", "\t__st(xs, n - 1)\n\t__dec(old)\n", "\t__st(xs, n - 1)\n"),
     ("a map that squeezes out its holes loses the last entry", "std/prelude_maps.lych", "if e != 0 { __st(to + (e & 4294967295) * 8 - 8, 1) }", "if e != 0 && (e & 4294967295 < used || used < 8) { __st(to + (e & 4294967295) * 8 - 8, 1) }"),
@@ -296,7 +300,8 @@ PLANTS = [
     ("WebAssembly: a load moves past a call or a release", "compiler/wasm/func.lych", "op == ir.IR_SYSCALL { return 7 }", "op == ir.IR_SYSCALL { return 0 }"),
     ("WebAssembly: a loop loses a value that it writes in some turns only", "compiler/wasm/loops.lych", "(read[v] || written[v])", "read[v]"),
     ("ESP32-C3: a value that lives across a call gets a register that calls change", "compiler/riscv/alloc.lych", "permitted = callee_mask", "permitted = all"),
-    ("ESP32-C3: the lost bits of a shifted float are dropped", "std/os_chip_float.lych", "if r << n != a { r = r | 1 }", ""),
+    ("both chips: the estimate of a long division is not corrected", "std/os_chip_math.lych", "if (n - q * d) ^ low >= d ^ low { q += 1 }", ""),
+    ("both chips: a half of rounding goes up instead of to even", "std/os_chip_float.lych", "if low == 0x200 { sig = sig & -2 }", ""),
     ("both chips: copies are followed after the original changed", "compiler/riscv/flow.lych", "if from[m] == x { from[m] = -1 }", ""),
     ("ESP32-S3: moves in a circle lose a value", "compiler/xtensa/emit.lych", "xt_mov(e, S1, src[0])", ""),
     ("ESP32-S3: a carry is compared after its target was written", "compiler/xtensa/emit.lych", "if d != x && (konst || d != y) {", "if d != x {"),
@@ -306,15 +311,18 @@ PLANTS_ARM = [
     ("ARM64: the ninth argument is read one word away", "compiler/arm64/func.lych", "from := e.frame + 8 * (k - 8)", "from := e.frame + 8 * (k - 7)"),
     ("ARM64: a value over a call is in a register that calls change", "compiler/arm64/asm.lych", "if i.op == ir.IR_CALL { return AR_CALLER_SAVED }", "if i.op == ir.IR_CALL { return 255 }"),
     ("ARM64: moves in a circle lose a value", "compiler/arm64/emit.lych", "{ e.from_val[j] = AR_S1 }", "{ e.from_val[j] = AR_S0 }"),
-    ("ARM64: a comparison of floats is true for NaN", "compiler/arm64/inst.lych", "\\x00\\x01\\x04\\x09", "\\x00\\x01\\x0B\\x09"),
+    ("ARM64: a remainder is taken with the operands turned around", "compiler/arm64/inst.lych", "msub(a, rd, AR_LR, m, n)", "msub(a, rd, AR_LR, n, n)"),
 ]
 
 
 def plant(a, ways):
     base = os.path.join(ROOT, "target", "plant-programs-" + sys.platform)
+    global HASTE
+    HASTE = 30
     missed = 0
     for what, file, old, new in [("nothing", "SPEC.md", "", "")] + PLANTS + (PLANTS_ARM if LINUX else []):
-        if file != "SPEC.md" and a.plant not in what:
+        # On Linux the threads of std/linalg have the globals of the one that started them.
+        if file != "SPEC.md" and (a.plant not in what or (LINUX and what.startswith("Windows"))):
             continue
         shutil.rmtree(base, ignore_errors=True)
         for d in ("compiler", "std", "templates"):
@@ -330,7 +338,7 @@ def plant(a, ways):
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(src.replace(old, new) if old else src)
         exe = wasm.lyc(f"target/plant-programs-{sys.platform}/compiler", os.path.join(base, "lyc" + wasm.EXE))
-        ran, failed, _ = fuzz(a, exe, range(a.seed, a.seed + a.programs), ways, quiet=True)
+        ran, failed, _ = fuzz(a, exe, range(a.seed, a.seed + (a.programs if old else min(a.programs, 60))), ways, quiet=True)
         if file == "SPEC.md":
             if failed:
                 sys.exit(f"without any error, this fails: {failed}")
@@ -342,6 +350,7 @@ def plant(a, ways):
 
 
 def main():
+    sys.stdout.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30), help="of the first program; the others follow")
     ap.add_argument("--programs", type=int)

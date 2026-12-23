@@ -96,7 +96,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
 | load/std_files | 240 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/target | 120 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/target | 130 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 320 | Lowers calls and intrinsics |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
@@ -247,15 +247,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
-| db | 380 | Embedded database in one file, with a write-ahead log |
-| db_aside | 300 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
+| db | 390 | Embedded database in one file, with a write-ahead log |
+| db_aside | 330 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
+| db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
-| db_log | 340 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_log | 350 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_rows | 240 | Part of std/db: rows to bytes and back |
-| db_share | 510 | Part of std/db: one database, several threads |
+| db_share | 580 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 570 | Part of std/db: tables, indexes and queries |
 | db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
@@ -342,7 +343,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_files | 450 | Operating system layer for Windows: files |
 | os_windows_net | 400 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
-| os_windows_profile | 80 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
+| os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 530 | Operating system layer for Windows: running other programs |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
 | passkey_read | 160 | Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1) |

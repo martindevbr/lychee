@@ -65,6 +65,8 @@ fn __db_commit(db Db) ! {
 		__db_drop(db)
 		__db_die(db, "database closed in the middle of a transaction")
 	}
+	// From here to the end there is no way back: not in the middle of it because of the stack.
+	__db_deep()
 	phase := db.share + __DB_S_PHASE
 	__st(phase, 1)
 	__db_write(db) catch e {
@@ -167,6 +169,14 @@ fn __db_commit_whole(db Db) ! {
 	}
 }
 
+// Takes what is behind `size` out of the log: the record of a transaction that failed must not be
+// there after a crash. A record without its head is none.
+fn __db_cut_log(wal int, size int) bool {
+	if __os_truncate(wal, size) { return true }
+	zeros := make([]byte, 32)
+	return __os_pwrite(wal, __buf(__addr(zeros)), 32, size)
+}
+
 // The main file holds every change: sync it and start the log again.
 fn __db_checkpoint(db Db) ! {
 	if db.walsize <= 32 { return }
@@ -176,7 +186,12 @@ fn __db_checkpoint(db Db) ! {
 // Everything of the log is in the main file: waits until that is on the disk, then starts a
 // new log.
 fn __db_next_epoch(db Db) ! {
-	if !__os_sync(db.fd) { fail "db: cannot sync ${db.path}" }
+	if !__os_sync(db.fd) {
+		// A system may forget what it could not write, and say that all is well the next time. So the log,
+		// which has all of it, must not start again.
+		__db_shut(db)
+		fail "db: cannot sync ${db.path}; the database is closed and db_open replays its log"
+	}
 	b := __buf(__addr(db.page))
 	db.salt += 1
 	__db_encode_meta(db, b)
