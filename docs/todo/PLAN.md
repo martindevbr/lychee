@@ -69,3 +69,19 @@ Measure again after 3B, alone, as above.
 macOS (10.4) comes next if there is a machine to test on. Cycles (3.2), the ARM64 speed work (10.1), nested tools for people (9.1, 9.2, 9.5) and everything marked P3 wait until something asks for them.
 
 The token goal (1.1) is not a package, because every trial costs money. The time for it is after wave 2: then tasks exist where a library does the work.
+
+## Where whole programs lose time (22 December 2026)
+
+Measured on Linux on a machine that was not quiet; the shares are firmer than the times. "At most" is computed, not promised.
+
+| | Share today | At most |
+|---|---|---|
+| Loading and checking the library in every build, run and test | 49 of 87 million instructions for hello | a third of a hello build |
+| `csv_parse` holds the whole file | 1,256 MB for 100 MB, 1.7 times Go's time | rows one at a time: a few MB, up to 40% of the time |
+| gzip packing: the search for copies | about 70% of the time, twice Go's instructions | half |
+| `read_line` and `split` over a large log | 1.35 times Go's time | a quarter |
+| Page data goes to a template as JSON text | 15% of the server's own processor time | 8% of a request |
+| `==` and printing of structs look the type up by text | 19% of one large suite | most of it |
+| Two `fstat` for each small file | 22% of the system calls | little |
+
+Little is left in small HTTP answers (85% is the kernel's), many small files, the JSON service, worker pools and new HTTPS connections; the last four take less time than Go's.
