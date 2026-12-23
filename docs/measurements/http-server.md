@@ -48,3 +48,16 @@ The work scales with the number of cores; hyper-threading adds nothing to a loop
 **Single-threaded code** did not get slower. Each thread having its own globals, reached through the thread's TLS, was measured against the previous version on the three benchmarks above (medians of 41 pinned runs): `numbers` 177 ms before, 163 ms after; `trees` 60 and 59 ms; `words` 127 and 126 ms. The gain on `numbers` comes from aligning loops, added while measuring. Details in [docs/BACKEND.md](../BACKEND.md).
 
 **After threads and function literals were combined** in 0.10, everything was measured again in one session, against the compilers of each feature alone: `numbers` 160 ms (162 with threads alone, 173 with function literals alone), `trees` 56 ms (59, 59), `words` 126 ms (124, 123), `pipeline` 195 ms (204 with function literals alone), the HTTP server 212,000 to 223,000 requests/s (214,000 to 220,000 with threads alone; Rust 196,000 to 203,000 in the same runs), and the primes on 12 threads 0.24 s (0.26 with threads alone, Rust 0.26). The executables grew with the threads support (16-byte alignment of functions and loop heads, globals reached through the thread): the guestbook from 25 to 27 KB, hello world from 5.0 to 5.5 KB.
+
+## A site of std/web on many threads
+
+23 December 2026, Ryzen 5 5600GT (6 cores, 12 threads), 32 connections on the same machine, [sites.py](../bench/http/sites.py): requests per second, and in brackets where the slowest 1% begins. One database of 10,000 rows. *read* is a page with 20 rows of an indexed table, *write* changes one row, *mix* has nine pages to one write, *think* waits 5 ms before it reads, as for something outside. On one thread the same site also counts its requests in its state; 0.29.2 gives the same numbers as that within 5%, except for writes on Windows (390 and 367, which the disk sets).
+
+| | Linux (WSL 2), one thread | Linux, many | Windows, one thread | Windows, many |
+|---|---|---|---|---|
+| read | 28,641 (3 ms) | 119,195 (1 ms) | 34,995 (2 ms) | 67,477 (4 ms) |
+| write | 1,911 (46 ms) | 11,939 (9 ms) | 390 (99 ms) | 5,674 (20 ms) |
+| mix | 11,541 (9 ms) | 53,569 (4 ms) | 3,414 (27 ms) | 27,233 (9 ms) |
+| think | 204 (496 ms) | 5,500 (21 ms) | 84 (477 ms) | 2,006 (31 ms) |
+
+What it costs: with the server on one processor and the files in memory, writing is 5% slower (14,108 and 14,797 with 0.29.2), and reading 25% faster. On Windows with 400 connections, reading goes from 32,670 to 68,020 per second, but the slowest 1% from 16 to 61 ms; the site then takes about 125 MB for its caches where it took 52.
