@@ -113,6 +113,13 @@ struct Lexer {
 	// Leave comments out.
 	plain bool
 	unread []Unread
+	// Bounds for too_deep: brackets open now and at most, tokens since the last line end that
+	// ends a statement and at most, and how often `else` stands.
+	level int
+	level_max int
+	run int
+	run_max int
+	elses int
 }
 
 // The text of a function body left unread: the line of its `fn`, the column of its `{` on
@@ -128,6 +135,12 @@ struct LexOut {
 	toks []Tok
 	diags []Diag
 	unread []Unread
+	shallow bool
+}
+
+// Whether no bracket, expression or chain can be over the limits that too_deep looks for.
+fn shallow(lx Lexer) bool {
+	return lx.level_max <= DEPTH && lx.run_max <= CHAIN && lx.elses <= CHAIN
 }
 
 fn lexer_new(src str, line int, col int) Lexer {
@@ -160,6 +173,7 @@ fn lex_outline(src str, file str) LexOut {
 		append(out.diags, Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
 	}
 	out.toks = lx.toks
+	out.shallow = shallow(lx)
 	out.unread = lx.unread
 	return out
 }
@@ -171,15 +185,18 @@ fn skip_body(lx Lexer, line int, col int) {
 	head := open + 1 - col
 	if at(src, head) != 'f' || at(src, head + 1) != 'n' || at(src, head + 2) != ' ' { return }
 	n := len(src)
-	while lx.i < n {
-		c := src[lx.i]
-		lx.i += 1
-		if c == '\n' {
-			lx.line += 1
-			lx.col = 1
-			if at(src, lx.i) == '}' { break }
+	i := lx.i
+	lines := 0
+	while i < n {
+		i += 1
+		if src[i - 1] == '\n' {
+			lines += 1
+			if i < n && src[i] == '}' { break }
 		}
 	}
+	lx.i = i
+	lx.line += lines
+	if lines > 0 { lx.col = 1 }
 	append(lx.unread, Unread{line: line, col: col, start: open, end: min(lx.i + 1, n)})
 }
 
@@ -220,6 +237,7 @@ fn px_push(lx Lexer, t Tok) {
 	}
 	lx.nls = 0
 	lx.line_used = true
+	lx.run += 1
 	append(lx.toks, t)
 }
 
@@ -309,7 +327,8 @@ fn lex_run(lx Lexer) ! {
 		col := lx.col
 		if c == '/' && at(src, lx.i + 1) == '/' {
 			start := lx.i
-			while lx.i < n && src[lx.i] != '\n' { lx.i += 1 }
+			lx.i = find_from(src, "\n", start)
+			if lx.i < 0 { lx.i = n }
 			lx.col += lx.i - start
 			if lx.plain { continue }
 			px_push(lx, Tok{kind: TK_COMMENT, text: trim(src[start..lx.i]), line: line, col: col, more: TokMore{}})
@@ -323,6 +342,8 @@ fn lex_run(lx Lexer) ! {
 			lx.line_used = false
 			if lx.depth[len(lx.depth) - 1] == 0 && lx.ends {
 				append(lx.toks, Tok{kind: TK_NL, text: "", line: line, col: col})
+				if lx.run > lx.run_max { lx.run_max = lx.run }
+				lx.run = 0
 				lx.ends = false
 			}
 			continue
@@ -340,7 +361,10 @@ fn lex_run(lx Lexer) ! {
 			word := src[start..i]
 			kind := TK_IDENT
 			// After a dot a keyword is the name of a field: `x.in`.
-			if is_keyword(word) && !after_dot(lx) { kind = TK_KW }
+			if is_keyword(word) && !after_dot(lx) {
+				kind = TK_KW
+				if word == "else" { lx.elses += 1 }
+			}
 			px_push(lx, Tok{kind: kind, text: word, line: line, col: col})
 			continue
 		}
@@ -380,6 +404,12 @@ fn lex_run(lx Lexer) ! {
 		lx.i += k
 		lx.col += k
 		top := len(lx.depth) - 1
+		if c == '(' || c == '[' || c == '{' {
+			lx.level += 1
+			if lx.level > lx.level_max { lx.level_max = lx.level }
+		} else if (c == ')' || c == ']' || c == '}') && lx.level > 0 {
+			lx.level -= 1
+		}
 		if c == '(' || c == '[' {
 			lx.depth[top] += 1
 		} else if c == ')' || c == ']' {
@@ -393,6 +423,7 @@ fn lex_run(lx Lexer) ! {
 		if lx.outline && c == '{' && at(src, lx.i) == '\n' { skip_body(lx, line, col) }
 	}
 	if lx.ends { append(lx.toks, Tok{kind: TK_NL, text: "", line: lx.line, col: lx.col}) }
+	lx.run_max = max(lx.run_max, lx.run)
 	append(lx.toks, Tok{kind: TK_EOF, text: "", line: lx.line, col: lx.col})
 }
 
@@ -543,6 +574,10 @@ fn lex_string(lx Lexer, line int, col int) ![]LexPart {
 				fail e
 			}
 			append(parts, LexPart{code: true, toks: sub.toks})
+			// Inside the text the count of brackets goes on, and each value counts for a token.
+			lx.level_max = max(lx.level_max, lx.level + 1 + sub.level_max)
+			lx.run_max = max(lx.run_max, max(sub.run_max, len(parts)))
+			lx.elses += sub.elses
 			start = lx.i
 			continue
 		}
@@ -550,17 +585,4 @@ fn lex_string(lx Lexer, line int, col int) ![]LexPart {
 	raw := src[start..lx.i - 1]
 	if raw != "" || len(parts) == 0 { append(parts, LexPart{code: false, raw: raw}) }
 	return parts
-}
-
-// The name that a package gets from its path, or "" when its last part is no name.
-fn package_name(path str) str {
-	parts := filter(split(replace(path, "\\", "/"), "/"), s => s != "")
-	if len(parts) == 0 { return "" }
-	last := parts[len(parts) - 1]
-	if last == "" || (last[0] >= '0' && last[0] <= '9') { return "" }
-	for c in last {
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return "" }
-	}
-	if is_keyword(last) || contains(["int", "float", "byte", "bool", "str", "map", "chan", "ptr", "make", "_"], last) { return "" }
-	return last
 }

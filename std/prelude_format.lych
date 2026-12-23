@@ -259,3 +259,43 @@ fn __astr(a str, b str, op str) str {
 	}
 	return ": \"" + __clip(x) + "\" " + op + " \"" + __clip(y) + "\""
 }
+
+// Whether n bytes are UTF-8: no overlong forms, no surrogates, nothing above U+10FFFF.
+// Everything in the library that has to know asks here.
+fn __utf8(p int, n int) bool {
+	i := 0
+	while i < n {
+		// Eight bytes of ASCII at a time: the high bit of each is 0.
+		while i + 8 <= n && (__ld(p + i) & -9187201950435737472) == 0 { i += 8 }
+		if i >= n { return true }
+		c := __ldb(p + i)
+		i += 1
+		if c < 128 { continue }
+		more := 1
+		lo := 128
+		hi := 191
+		if c < 0xC2 || c > 0xF4 { return false }
+		if c >= 0xF0 {
+			more = 3
+			if c == 0xF0 { lo = 0x90 }
+			if c == 0xF4 { hi = 0x8F }
+		} else if c >= 0xE0 {
+			more = 2
+			if c == 0xE0 { lo = 0xA0 }
+			if c == 0xED { hi = 0x9F }
+		}
+		if i + more > n { return false }
+		for k in 0..more {
+			b := __ldb(p + i)
+			if b < lo || b > hi { return false }
+			lo = 128
+			hi = 191
+			i += 1
+		}
+	}
+	return true
+}
+
+fn __is_utf8(s str) bool {
+	return __utf8(__buf(__addr(s)), len(s))
+}

@@ -281,12 +281,12 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		out := make([]tree.TE, 0)
 		for k, a in args {
 			a = lit_to_float(c, a, v.tys[k])
-			ck_want(c, a, v.tys[k], "value of variant ${name}")
+			if a.ty != v.tys[k] { ck_want(c, a, v.tys[k], "value of variant ${name}") }
 			append(out, a)
 		}
 		return te_at(tree.TeEnum(v.tag, out), tree.tt_named(tt, v.en), pos)
 	}
-	if contains(intrinsics(), name) {
+	if starts_with(name, "__") && contains(intrinsics(), name) {
 		if !trusted(c) {
 			error(c, pos, "E050", "'${name}' is reserved for the standard library", "")
 			return ck_bad(pos)
@@ -387,7 +387,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	for k, a in args {
 		pt := sig.ptys[k]
 		a = lit_to_float(c, a, pt)
-		ck_want(c, a, pt, "argument '${sig.pnames[k]}' of ${shown}")
+		if a.ty != pt { ck_want(c, a, pt, "argument '${sig.pnames[k]}' of ${shown}") }
 		if tree.tt_is_fn(tt, pt) { goes_alone(c, name, k, a) }
 		if pt == tree.TY_PTR && (a.ty == tree.TY_STR || tree.tt_is_list(tt, a.ty)) {
 			append(out, te_at(tree.TeDataPtr(a), tree.TY_INT, a.pos))

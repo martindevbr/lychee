@@ -190,7 +190,7 @@ fn __ws_over(core int) str {
 // sends. It waits while the client is slow, up to 30 seconds without progress. From another
 // thread it never waits: a client with more than 4 MB waiting is dropped.
 fn ws_send(ws Ws, text str) ! {
-	if !__ws_utf8(__buf(__addr(text)), len(text)) { fail "ws_send: the text is not UTF-8; use ws_send_binary" }
+	if !__is_utf8(text) { fail "ws_send: the text is not UTF-8; use ws_send_binary" }
 	__ws_send(ws, 1, text)?
 }
 
@@ -239,7 +239,7 @@ fn __ws_say_close(core int, code int, reason str) {
 		while n > 0 && (text[n] & 192) == 128 { n -= 1 }
 		text = text[..n]
 	}
-	if !__ws_utf8(__buf(__addr(text)), len(text)) { text = "" }
+	if !__is_utf8(text) { text = "" }
 	body := chr(code >> 8) + chr(code & 255) + text
 	f := __ws_frame(8, __buf(__addr(body)), len(body), __ld(core + 192) == 1)
 	if __ws_put(core, f, true, true) && __ld(core + 200) == 0 { __st(core + 200, code) }
@@ -410,7 +410,7 @@ fn ws_count(room str) int {
 // gets the messages in the same order. It never waits: a client with more than 4 MB waiting
 // is dropped.
 fn ws_broadcast(room str, text str) {
-	if !__ws_utf8(__buf(__addr(text)), len(text)) { __trap("ws_broadcast: the text is not UTF-8; use ws_broadcast_binary", "std/ws") }
+	if !__is_utf8(text) { __trap("ws_broadcast: the text is not UTF-8; use ws_broadcast_binary", "std/ws") }
 	__ws_cast(room, 1, text)
 }
 

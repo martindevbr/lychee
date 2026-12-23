@@ -49,6 +49,12 @@ fn mem_copy(to []byte, at int, from []byte, start int, n int) {
 	__copy(__ld(__addr(to) + 16) + at, __ld(__addr(from) + 16) + start, n)
 }
 
+// Whether the text is UTF-8 throughout, eight bytes at a time where they are ASCII: the check of
+// the library, for its test. (The compiler has its own, since an older one builds it.)
+fn host_utf8(s str) bool {
+	return __is_utf8(s)
+}
+
 // ---- bytes that grow in place ----
 //
 // A list that grows by moving leaves its old copies behind, together as large as itself. Here

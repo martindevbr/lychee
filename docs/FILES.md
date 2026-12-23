@@ -46,13 +46,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/page | 160 | Pages of std/template |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
-| check/scope | 320 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
+| check/scope | 330 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 440 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 200 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 320 | The parser's tree to the untyped tree that the checker reads |
-| check/types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
+| check/types | 540 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 440 | Typed nodes, and conversions between types |
 | check_cases | 750 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 310 | Tests of the type checker written in Lychee |
@@ -166,7 +166,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | syntax/ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 280 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
-| syntax/lexer | 560 | Source text to tokens |
+| syntax/lexer | 590 | Source text to tokens |
 | syntax/parser | 480 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 460 | Parser of expressions and calls |
 | syntax/parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
@@ -174,6 +174,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 500 | Syntax tree back to canonical Lychee source |
 | syntax/printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
+| syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 90 | Tests of the commands fmt and doc and of the options of test |
 | tree/tast | 540 | The typed, lowered program that check/check.lych produces for the code generator |
@@ -354,7 +355,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
-| prelude_format | 260 | Core library: rounding, fmt, repeat and padding |
+| prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
 | prelude_heap | 400 | Core library: the heap |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
@@ -409,7 +410,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_session | 200 | Part of std/web: sessions, logins and cookies |
 | ws | 320 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
-| ws_receive | 420 | Part of std/ws: input, frames and their checks |
+| ws_receive | 390 | Part of std/ws: input, frames and their checks |
 | ws_send | 450 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
@@ -421,7 +422,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | xlsx_write | 280 | Part of std/xlsx: from sheets of text to the archive |
 | xlsx_xml | 240 | Part of std/xlsx: a small reader of XML, one tag or text at a time |
 | zip | 100 | Zip archives: reading, unpacking and writing them |
-| zip_read | 310 | Part of std/zip: reading an archive and unpacking it |
+| zip_read | 280 | Part of std/zip: reading an archive and unpacking it |
 | zip_write | 160 | Part of std/zip: writing an archive |
 
 <!-- end of map -->

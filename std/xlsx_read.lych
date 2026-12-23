@@ -75,7 +75,7 @@ fn __xlsx_part(b XlsxBook, path str) !str {
 	text := zip_read(b.zip, name)?
 	b.bytes += len(text)
 	if b.bytes > __XLSX_BYTES { fail "the file unpacks to more than ${__XLSX_BYTES / 1000000} MB" }
-	if !__zip_utf8(text) { fail "${path} is not UTF-8" }
+	if !__is_utf8(text) { fail "${path} is not UTF-8" }
 	return text
 }
 

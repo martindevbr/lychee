@@ -24,7 +24,7 @@ fn parse_plain(src str, file str) Parsed {
 		d := Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix}
 		return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]}
 	}
-	r := parse_as(lx.toks, file, false, true)
+	r := parse_as(lx.toks, file, false, true, shallow(lx))
 	r.toks = [lx.toks]
 	return r
 }
@@ -33,7 +33,7 @@ fn parse_plain(src str, file str) Parsed {
 fn parse_outline(src str, file str) Parsed {
 	lx := lex_outline(src, file)
 	if len(lx.diags) > 0 { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: lx.diags} }
-	r := parse_as(lx.toks, file, false, true)
+	r := parse_as(lx.toks, file, false, true, lx.shallow)
 	r.src = src
 	r.unread = lx.unread
 	r.toks = [lx.toks]
@@ -120,11 +120,13 @@ fn too_deep(toks []Tok, file str, outside int) ?Diag {
 // Parses a file from its tokens. With `recover`, every item and statement that parsed is kept
 // beside the errors.
 fn parse_tokens(toks []Tok, file str, recover bool) Parsed {
-	return parse_as(toks, file, recover, false)
+	return parse_as(toks, file, recover, false, false)
 }
 
-fn parse_as(toks []Tok, file str, recover bool, plain bool) Parsed {
-	if d := too_deep(toks, file, 0) { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]} }
+fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed {
+	if !shallow {
+		if d := too_deep(toks, file, 0) { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]} }
+	}
 	enums := make(map[str]bool)
 	for k, t in toks {
 		// With `{` or `[` after the name it is not a field called `enum`.
