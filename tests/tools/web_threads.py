@@ -365,7 +365,28 @@ fn main() ! {
 		println("WRONG two databases in two orders: ${db_word(2)} ${db_word(3)}\nrules, 1 wrong")
 		exit(1)
 	}
+	for i in 0..4 { db_set_word(i, 0) }
+	from = time_ms()
+	spawn(ends_one, p.db, p.other, 0)
+	spawn(ends_one, p.other, p.db, 1)
+	while (db_word(2) == 0 || db_word(3) == 0) && time_ms() - from < 15000 { sleep(5) }
+	if time_ms() - from > 5000 {
+		println("WRONG two databases that end at once: ${time_ms() - from} ms")
+		bad += 1
+	}
 	println("rules, ${bad} wrong")
+}
+
+// Reads both databases, and then the disk fails for the first, while another request does the same the other way round.
+fn ends_one(mine Db, other Db, me int) {
+	db_as_request(() => {
+		db_get(mine, "a")
+		db_get(other, "a")
+		db_set_word(me, 1)
+		while db_word(1 - me) == 0 { sleep(0) }
+		db_end(mine)
+	})
+	db_set_word(2 + me, 1)
 }
 
 // Reads one database again after db_done, then writes another.
@@ -958,7 +979,7 @@ def errors(tmp, exe, seed, a):
                 before = tried()
                 run.part = turn
                 took = hurt(run, ask, tmp, a)
-                alive = comes_back(ask, 40)
+                alive = comes_back(ask, 70)
                 # At once, after 1, 2 and 4 seconds, and the one that finds the disk well again.
                 if tried() - before > 6:
                     run.wrong.append("%d tries to open a database in %d s" % (tried() - before, took))

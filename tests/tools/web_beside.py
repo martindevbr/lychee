@@ -124,17 +124,19 @@ def main():
             log = open(os.path.join(tmp, "log"), "w+", encoding="utf-8", errors="replace")
             p = subprocess.Popen([exe, str(port), "s%d" % k], cwd=tmp, env=env, stdout=log, stderr=log, preexec_fn=children.WITH_ME)
             try:
-                for _ in range(200):
+                # A site that is forced with a captured value may never answer.
+                end = time.time() + 10
+                while time.time() < end:
                     try:
                         get(http.client.HTTPConnection("127.0.0.1", port, timeout=5), "/wait")
                         break
                     except OSError:
                         time.sleep(0.03)
                 t = time.time()
-                clients(port, a.clients, 2, "/wait")
+                waits = clients(port, a.clients, 2, "/wait")
                 took = time.time() - t
                 beside = took < a.clients * 2 * 0.05 / 2
-                got = clients(port, a.clients, a.requests // a.clients, "/count")
+                got = clients(port, a.clients, a.requests // a.clients, "/count") if any(s == 200 for s, _ in waits) else []
             finally:
                 p.kill()
                 p.wait()
