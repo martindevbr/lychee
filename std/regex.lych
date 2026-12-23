@@ -21,6 +21,15 @@ struct Regex {
 	first []bool
 	// True when a match can only start at the start of the text.
 	anchored bool
+	// The only byte that a match can start with, or -1.
+	only int
+	// A text that every match has in it, or "", and how many bytes of the match can stand before
+	// it at most, -1 for any number.
+	need str
+	lead int
+	// The working memory of the last search, for the next one.
+	run ?RxRun
+	trace ?RxTrace
 }
 
 struct Match {
@@ -67,6 +76,8 @@ struct RxRun {
 	nbefores []int
 	// Set when the end of the program was reached.
 	hit bool
+	// Where the text that every match has in it was found last.
+	needed int
 }
 
 // The working memory for the groups of matches: threads as notes, each an instruction and
@@ -241,7 +252,92 @@ fn regex_compile(pattern str) !Regex {
 	first := make([]bool, 256)
 	if __rx_start(pr, p.classes, true, first) & 1 != 0 { first = make([]bool, 0) }
 	anchored := __rx_start(pr, p.classes, false, make([]bool, 256)) == 0
-	return Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, groups: p.groups, first: first, anchored: anchored}
+	only := -1
+	starts := 0
+	for c, ok in first {
+		if ok {
+			only = c
+			starts += 1
+		}
+	}
+	if starts != 1 { only = -1 }
+	nd := RxNeed{text: make([]byte, 0)}
+	__rx_need(nd, node)
+	__rx_need_end(nd)
+	return Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, groups: p.groups, first: first, anchored: anchored, only: only, need: nd.best, lead: nd.best_lead}
+}
+
+// The longest text that every match must have, gathered from left to right.
+struct RxNeed {
+	// The bytes that stand next to each other so far, and how many bytes can come before them.
+	text []byte
+	lead int
+	best str
+	best_lead int
+}
+
+fn __rx_need_end(nd RxNeed) {
+	if len(nd.text) > len(nd.best) {
+		nd.best = str(nd.text)
+		nd.best_lead = nd.lead
+	}
+	if nd.lead >= 0 { nd.lead += len(nd.text) }
+	nd.text = make([]byte, 0)
+}
+
+fn __rx_need(nd RxNeed, node RxNode) {
+	match node {
+		RxEmpty { }
+		RxBol { }
+		RxEol { }
+		RxChar(c) { append(nd.text, byte(c)) }
+		RxCat(items) {
+			for it in items { __rx_need(nd, it) }
+		}
+		RxGroup(inner, _) { __rx_need(nd, inner) }
+		RxRep(inner, lo, _, _) {
+			if lo > 0 {
+				// The first time around, whatever comes after it.
+				__rx_need(nd, inner)
+			}
+			__rx_need_end(nd)
+			nd.lead = __rx_sum(nd.lead, __rx_longest(node))
+		}
+		else {
+			__rx_need_end(nd)
+			nd.lead = __rx_sum(nd.lead, __rx_longest(node))
+		}
+	}
+}
+
+// Sums of lengths where -1 stands for any length, as does more than a million.
+fn __rx_sum(a int, b int) int {
+	if a < 0 || b < 0 || a + b > 1000000 { return -1 }
+	return a + b
+}
+
+// The most bytes that a node can match, or -1.
+fn __rx_longest(node RxNode) int {
+	match node {
+		RxChar(_) { return 1 }
+		RxAny { return 1 }
+		RxSet(_) { return 1 }
+		RxCat(items) { return fold(items, 0, (n, it) => __rx_sum(n, __rx_longest(it))) }
+		RxAlt(a, b) {
+			x := __rx_longest(a)
+			y := __rx_longest(b)
+			if x < 0 || y < 0 { return -1 }
+			return max(x, y)
+		}
+		RxRep(inner, _, hi, _) {
+			x := __rx_longest(inner)
+			if x == 0 { return 0 }
+			if x < 0 || hi < 0 || x * hi > 1000000 { return -1 }
+			return x * hi
+		}
+		RxGroup(inner, _) { return __rx_longest(inner) }
+		else { return 0 }
+	}
 }
 
 // The match at text[start..end]; its groups are left out unless `with_groups` is set.
