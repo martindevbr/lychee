@@ -1,5 +1,5 @@
 // Loops over bytes and flags, one line per loop: its name and the nanoseconds of one step, the
-// best of several rounds. bytes.c and bytes.rs are the same; `loops.py --bytes` runs them in turns.
+// best of several rounds. bytes.c is the same; `python docs/bench/loops.py --bytes` runs both in turns.
 
 fn count_byte(s str, c byte) int {
 	n := 0
@@ -9,9 +9,9 @@ fn count_byte(s str, c byte) int {
 	return n
 }
 
-fn count_blank(s str) int {
+fn count_blank(xs []byte) int {
 	n := 0
-	for c in bytes(s) {
+	for c in xs {
 		if c == ' ' || c == '\t' || c == '\n' || c == '\r' { n += 1 }
 	}
 	return n
@@ -38,8 +38,8 @@ fn find_quote(s str) int {
 	return i
 }
 
-fn is_ascii(s str) bool {
-	for c in bytes(s) {
+fn is_ascii(xs []byte) bool {
+	for c in xs {
 		if c >= 128 { return false }
 	}
 	return true
@@ -182,11 +182,7 @@ fn main() {
 	text := repeat("some words of a text ", 200)
 	n := len(text)
 	xs := make([]byte, n)
-	push_at := 0
-	for c in bytes(text) {
-		xs[push_at] = c
-		push_at += 1
-	}
+	for i in 0..n { xs[i] = text[i] }
 	ys := xs[..]
 	out := make([]byte, n)
 	no := make([]bool, n)
@@ -194,12 +190,12 @@ fn main() {
 	some := make([]bool, n)
 	for i in 0..n { some[i] = i % 3 == 0 }
 	bench("count_byte", n, () => count_byte(text, 'o'))
-	bench("count_blank", n, () => count_blank(text))
+	bench("count_blank", n, () => count_blank(xs))
 	bench("count_digits", n, () => count_digits(xs))
 	bench("find_byte", n, () => find_byte(text, '#'))
 	bench("find_quote", n, () => find_quote(text))
 	bench("find_near", 10, () => find_byte(text, 'a'))
-	bench("is_ascii", n, () => flag(is_ascii(text)))
+	bench("is_ascii", n, () => flag(is_ascii(xs)))
 	bench("same", n, () => flag(same(xs, ys)))
 	bench("sum_bytes", n, () => sum_bytes(xs))
 	bench("upper_into", n, () => upper_into(xs, out))

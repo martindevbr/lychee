@@ -27,7 +27,7 @@ fn by_ends(l ByLoop, regs map[int]ByValue) bool {
 			continue
 		}
 		// Not read behind the loop: a value of one turn, or of the turn before (by_back).
-		if all[r] == (inside[r] or 0) { continue }
+		if all[r] == (inside[r] or 0) || by_unused(l, r) { continue }
 		if v.kind == BY_SUM && v.a == r {
 			append(l.reds, r)
 			append(l.red_ops, ir.VecOp{op: ir.VP_SUM8, a: by_const(m, 0), b: v.b})
@@ -62,6 +62,16 @@ fn by_ends(l ByLoop, regs map[int]ByValue) bool {
 	if len(l.refs) == 0 || (!l.stores && len(l.reds) == 0 && l.stop == by_never()) { return false }
 	if l.stores && len(l.reds) > 1 && !ov_near(l.bases, l.refs) { return false }
 	return by_back(l, regs) && ov_order(l.refs) && (l.stop == by_never() || by_lists(l))
+}
+
+// Whether no way out of the loop leads to something that reads register r. The loop that guards left
+// behind its copy uses the same registers, but writes them first.
+fn by_unused(l ByLoop, r int) bool {
+	ways := make([]int, 0)
+	for b, inside in l.inside {
+		if inside { ir.succs(op_last(l.f.blocks[b]), ways) }
+	}
+	return all(ways, b => l.inside[b] || _unread(l.f, b, r))
 }
 
 // 1 when flag r becomes a constant in the lanes of a mask and else stays as it was, 0 when its

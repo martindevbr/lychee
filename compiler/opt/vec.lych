@@ -176,7 +176,7 @@ fn ov_alone(l OvLoop) bool {
 	all := use_counts(l.f)
 	for v in keys(l.written) {
 		if v == l.at || contains(l.reds, v) { continue }
-		if all[v] != (inside[v] or 0) { return false }
+		if all[v] != (inside[v] or 0) && !_unread(l.f, op_last(l.f.blocks[l.head]).y, v) { return false }
 	}
 	return true
 }

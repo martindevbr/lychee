@@ -35,16 +35,18 @@ class Gen:
         # i counts from 0 and the lists are read at m + i, or i counts from m
         self.far = rng.random() < 0.3
         self.exits = rng.random() < 0.45
-        self.stores = rng.random() < 0.5
+        self.stores = rng.random() < 0.4
         self.flags = ["f0", "f1"][: rng.choice([0, 0, 1, 1, 2])]
         self.two = rng.random() < 0.2
+        # Loops as people write them: one or two short statements that nearly always become vectors.
+        self.plain = rng.random() < 0.45
 
     def index(self, store=False):
         r = self.r
         base = "m + i" if self.far else "i"
         if self.two and r.random() < 0.4:
             return "j"
-        k = r.randint(0, 19)
+        k = 0 if self.plain and r.random() < 0.95 else r.randint(0, 19)
         if k < 16 or store and k < 18:
             return base
         return "%s %s %d" % (base, r.choice("+-"), r.choice([1, 1, 1, 2, 3, 16, 31, 32, 33]))
@@ -78,7 +80,7 @@ class Gen:
 
     def cond(self, d=2):
         r = self.r
-        k = r.randint(0, 15)
+        k = r.randint(0, 15) if not self.plain else r.choice([0, 6, 7, 9, 10, 13, 14, 15])
         if d and k < 5:
             return "(%s %s %s)" % (self.cond(d - 1), r.choice(["&&", "||"]), self.cond(d - 1))
         if k < 6:
@@ -100,7 +102,17 @@ class Gen:
     def one(self, d):
         """The lines of one statement."""
         r = self.r
-        k = r.randint(0, 21)
+        k = r.randint(0, 25) if not self.plain else r.choice([0, 6, 10, 12, 14, 16, 17, 20, 22, 23, 23, 24, 25])
+        if k == 22 and self.stores:
+            # A value that a condition changes, and a place not far from the one that is read.
+            to = self.index(True) if r.random() < 0.5 else "%s %s %d" % ("m + i" if self.far else "i", r.choice("+-"), r.choice([1, 2, 5, 15, 16, 17, 31, 32, 33]))
+            return ["v = %s" % self.value(1), "if %s { v = %s }" % (self.cond(1), r.choice(["v + 3", "v - 32", "v ^ 32", self.value(1)])), "%s[%s] = byte(v & 255)" % (r.choice("abc"), to)]
+        if k == 23:
+            return ["if %s { %s }" % (self.cond(1), r.choice(["hi = max(hi, int(%s))", "lo = min(lo, int(%s))", "mix = mix ^ int(%s)"]) % self.item())]
+        if k == 24:
+            return ["if int(%s) %s %s { n1 += 1 }" % (self.item(), r.choice(["==", "<", ">=", "!="]), r.choice(["big", "c0", "c0"]))]
+        if k == 25:
+            return ["if %s { n0 += int(%s) }" % (self.cond(1), self.item())]
         if k < 6 and d:
             out = ["if %s {" % self.cond()] + ["\t" + s for s in self.body(d - 1)]
             if r.random() < 0.35:
@@ -125,7 +137,7 @@ class Gen:
 
     def body(self, d):
         out = []
-        for _ in range(self.r.choice([1, 1, 1, 2, 2, 3])):
+        for _ in range(self.r.choice([1, 1, 1, 2, 2, 3]) if not self.plain else self.r.choice([1, 1, 2])):
             out += self.one(d)
         return out
 
@@ -134,8 +146,8 @@ class Gen:
         self.names = ["last"] if r.random() < 0.3 else []
         self.hand = r.random() < 0.4
         lines = ["fn f%d(a []byte, b []byte, c []byte, p []bool, q []bool, s str, k byte, c0 int, big int, m int, n int, out []int) int {" % k,
-                 "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "100"]), "\thi := %s" % r.choice(["-1", "0", "300"]),
-                 "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tj := m"]
+                 "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "300", "100", "-5"]), "\thi := %s" % r.choice(["-1", "-9", "0", "300"]),
+                 "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tv := 0", "\tj := m"]
         lo, hi = ("0", "n - m") if self.far else ("m", "n")
         hi = r.choice([hi] * 5 + [hi + " + 1", hi + " - 1", "min(len(a), %s)" % hi, "min(%s, big)" % hi])
         body = self.body(2)
@@ -227,6 +239,8 @@ fn main() {
 	a := make([]byte, SIZE)
 	b := make([]byte, SIZE)
 	d := make([]byte, SIZE)
+	// One that ends earlier: an index outside of it stops the loop in the middle.
+	short := make([]byte, SIZE - 23)
 	p := make([]bool, SIZE)
 	q := make([]bool, SIZE)
 	for which in 0..%d {
@@ -239,6 +253,7 @@ fn main() {
 			// Now and then the same list twice, and an end before that of the list.
 			if seed %% 5 == 0 { c.b = a }
 			if seed %% 7 == 0 { c.c = c.b }
+			if seed %% 7 == 1 { c.c = short }
 			if seed %% 3 == 0 {
 				c.m -= seed %% 35
 				c.n -= seed %% 35
