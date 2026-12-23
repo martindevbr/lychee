@@ -4,6 +4,12 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.26.1
+
+**Please update from 0.26.0 if several threads of a program share a `std/db` database.**
+
+- Repairs a mistake of 0.26.0 that could damage a database: when one thread wrote inside `db_snapshot` after another had changed the database, the write was refused, but a program that went on running, as a server does, gave the turn back with old values, and later commits could overwrite others. Programs with one thread, and programs that never write inside `db_snapshot`, were not affected.
+
 ## 0.26.0
 
 A database that all threads of a program share, a lighter `lychee check`, and a repair of the profiler.
