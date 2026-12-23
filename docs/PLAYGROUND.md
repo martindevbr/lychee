@@ -94,12 +94,12 @@ lychee run site/build.lych
 node tests/tools/play.mjs _site
 ```
 
-`site/build.lych` builds the module `compiler.wasm` from [compiler/playground.lych](../compiler/playground.lych). The last command opens the built page in a browser without a window and runs every example, and endless loops with Stop, also in a thread.
+`site/build.lych` builds the module `compiler.wasm` from [compiler/playground.lych](../compiler/playground.lych). The last command opens the built page in a browser without a window and runs every example, endless loops with Stop, also in a thread, and pages whose files fail to load or stop in the middle.
 
 | File of `site/static/` | What it does |
 |---|---|
 | `play.js`, `output.js` | the page of the playground, and what shows the output of a program, which the home page uses too |
-| `lychee.js` | the editor, and `Runner`, which loads the modules once and gives them to the worker |
+| `lychee.js` | the editor, and `Runner`, which loads the modules once and gives them to the worker. A file that fails, or is not there after 8 seconds, is asked for again; after some tries the output says so |
 | `worker.js` | runs in a Web Worker, so that an endless loop holds up nothing on the page: compiles, runs, and sends the output in batches. Stop ends the worker |
 | `files.js` | files in memory, as calls of WASI |
 | `loader.js` | [std/os_wasm_threads.js](../std/os_wasm_threads.js) and [std/os_wasm.js](../std/os_wasm.js), which run any program made with `--target wasm` |
