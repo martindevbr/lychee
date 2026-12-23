@@ -280,7 +280,8 @@ fn __http_parked(id int) int {
 fn __http_head_end(b int, from int, end int) int {
 	i := from
 	while i + 3 < end {
-		if __ldb(b + i + 3) == 10 && __ldb(b + i + 2) == 13 && __ldb(b + i + 1) == 10 && __ldb(b + i) == 13 { return i + 4 }
+		i = __find_byte(b, i, end - 3, 13)
+		if i + 3 < end && __ldb(b + i + 1) == 10 && __ldb(b + i + 2) == 13 && __ldb(b + i + 3) == 10 { return i + 4 }
 		i += 1
 	}
 	return -1
