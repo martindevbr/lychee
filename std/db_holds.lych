@@ -68,7 +68,7 @@ fn __db_undo(from int) int {
 	broken := __db_locked
 	if broken != 0 {
 		// The turn of the site (std/db_request) has no file, and is never over.
-		if __ld(broken + __DB_S_FD) != -1 { __set_shared(broken + __DB_S_OPEN, 0) }
+		if __ld(broken + __DB_S_FD) != -1 { __db_end_broken(broken, 1) }
 		__db_unlock(broken)
 	}
 	if __db_quick != 0 {
@@ -86,13 +86,15 @@ fn __db_undo(from int) int {
 		__db_drops += 1
 		if slot != 0 {
 			__set_shared(slot, 0)
+			// The last reader of a database that is over closes its files, also this way.
+			if __get_shared(s + __DB_S_OPEN) == 0 { __db_close_if_free(s) }
 		} else {
 			open += 1
 			if __ld(s + __DB_S_PHASE) != 0 {
 				// In the middle of a commit: the log has it or not, which db_open finds out.
-				__set_shared(s + __DB_S_OPEN, 0)
+				__db_end_broken(s, 1)
 			} else if __get_shared(s + __DB_S_OPEN) != 0 && __ld(s + __DB_S_FD) != -1 {
-				if !__db_cut_log(__ld(s + __DB_S_WAL), __ld(s + __DB_S_META + 40)) { __set_shared(s + __DB_S_OPEN, 0) }
+				if !__db_cut_log(__ld(s + __DB_S_WAL), __ld(s + __DB_S_META + 40)) { __db_end_broken(s, 1) }
 				__st(s + __DB_S_META + 48, __ld(s + __DB_S_META + 40))
 			}
 			__db_give_turn(s, "")

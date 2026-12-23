@@ -381,7 +381,7 @@ fn handle(req Request, w Web) !Response {
 fn main() ! {
 	w := web_setup()?                   // key from WEB_KEY or the file web.key
 	w.files = "public"                  // static files: public/app.css is /app.css
-	http_serve(8080, handle, w)?        // web_serve(8080, handle, app): one handler thread, app may hold a Db
+	http_serve(8080, handle, w)?        // web_serve(8080, handle, app): one request after the other, app may hold a Db
 }
 ```
 

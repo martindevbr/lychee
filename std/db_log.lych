@@ -83,6 +83,13 @@ fn __db_commit(db Db) ! {
 	__st(phase, 0)
 }
 
+// A record of this thread is on its way to the log. From here on a request does not start again: whether the
+// record is there may be known only to the disk.
+fn __db_goes(db Db) {
+	if __fx == 1 { __fx = 2 }
+	__db_unsure = 1
+}
+
 fn __db_write(db Db) ! {
 	if len(db.sums) > 0 { __db_commit_spilled(db)? } else { __db_commit_whole(db)? }
 	if db.walsize > __DB_LOG_LIMIT {
@@ -94,6 +101,7 @@ fn __db_write(db Db) ! {
 
 fn __db_commit_whole(db Db) ! {
 	if len(db.dirty) == 0 && db.npages == db.snap[1] { return }
+	__db_goes(db)
 	pages := db.dirty[..]
 	sort_ints(pages)
 	// Record: magic, salt, page count, 0; then page number and image for each page,
@@ -140,6 +148,7 @@ fn __db_commit_whole(db Db) ! {
 		fail "db: cannot write the log of ${db.path}"
 	}
 	db.walsize = off
+	__db_unsure = 0
 	for p in db.npages..db.snap[1] { append(pages, p) }
 	__db_publish(db, pages)
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
@@ -183,6 +192,8 @@ fn __db_cut_log(wal int, size int) bool {
 // next db_open. When the system does not take that either, nobody goes on with this log.
 fn __db_refuse(db Db) {
 	__db_drop(db)
+	// Still open: the record is cut out.
+	if db.open { __db_unsure = 0 }
 	if db.open && !__os_sync(db.wal) { __db_shut(db) }
 }
 

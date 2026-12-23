@@ -1,0 +1,115 @@
+// A site of std/web with one database, and the load for it, to compare one thread with many.
+//
+//   sites serve PORT                 the site
+//   sites load PORT CONNECTIONS SECONDS read|write|mix|think
+//
+// read: a page with 20 rows of an indexed table. write: one row changes. mix: nine pages to one
+// write. think: a page after 5 ms of waiting, as for something outside. The load prints requests per second, the median and the
+// slowest 1% in milliseconds, and how many answers were not 200. sites.py runs all of it, and
+// makes the form for one thread: there each request also changes a number in the state.
+
+import "std/web"
+import "std/net"
+
+const PAGE = "<h1>{{title}}</h1><ul>{{#rows}}<li>{{id}}: {{text}}</li>{{/rows}}</ul>"
+
+struct App {
+	calls int
+	web Web
+	db Db
+}
+
+struct Page {
+	title str
+	rows []map[str]str
+}
+
+fn handle(req Request, app App) !Response {
+	// app.calls += 1
+	c := web(req, app.web)
+	if r := c.stop { return r }
+	if route(c, "GET", "/list/:of") || route(c, "GET", "/think/:of") {
+		if starts_with(c.path, "/think") { sleep(5) }
+		of := c.params["of"]
+		return web_page(c, PAGE, Page{title: of, rows: db_select(app.db, Query{table: "t", where: "of", eq: of, limit: 20})})
+	}
+	if route(c, "GET", "/set/:id") {
+		db_update(app.db, "t", parse_int(c.params["id"])?, db_fields(["text", "changed ${time_ms()}"]))?
+		return web_text(c, 200, "ok")
+	}
+	return web_text(c, 404, "no")
+}
+
+struct Job {
+	port int
+	me int
+	end int
+	kind str
+	out chan []int
+}
+
+fn client(j Job) {
+	times := make([]int, 0)
+	bad := 0
+	c := net_connect("127.0.0.1", j.port) catch e {
+		send(j.out, [0 - 1])
+		return
+	}
+	n := j.me * 7919
+	while time_ms() < j.end {
+		n = (n * 1103515245 + 12345) % 2147483648
+		path := "/list/g${n / 64 % 500}"
+		if j.kind == "think" { path = "/think/g${n / 64 % 500}" }
+		if j.kind == "write" || (j.kind == "mix" && n / 64 % 10 == 0) { path = "/set/${1 + n / 1024 % 10000}" }
+		t := time_ms()
+		ok := ask(c, path) catch e { false }
+		append(times, time_ms() - t)
+		if !ok { bad += 1 }
+	}
+	append(times, bad)
+	send(j.out, times)
+}
+
+fn ask(c NetConn, path str) !bool {
+	net_write(c, "GET ${path} HTTP/1.1\r\nHost: localhost\r\n\r\n")?
+	first := net_read_line(c)?
+	size := 0
+	while true {
+		line := net_read_line(c)?
+		if line == "" { break }
+		if starts_with(lower(line), "content-length:") { size = parse_int(trim(line[15..]))? }
+	}
+	net_read(c, size)?
+	return starts_with(first, "HTTP/1.1 200")
+}
+
+fn main() ! {
+	a := args()
+	port := parse_int(a[1])?
+	if a[0] == "serve" {
+		db := db_open("sites.db")?
+		if db_count(db, Query{table: "t"}) == 0 {
+			db_index(db, "t", "of")?
+			db_begin(db)
+			for i in 0..10000 { db_insert(db, "t", db_fields(["of", "g${i % 500}", "text", "row ${i} ${repeat("x", 60)}"]))? }
+			db_commit(db)?
+		}
+		app := App{web: Web{key: bytes(repeat("k", 32))}, db: db}
+		web_serve(port, handle, app)?
+		return
+	}
+	n := parse_int(a[2])?
+	secs := parse_int(a[3])?
+	out := make(chan []int)
+	end := time_ms() + secs * 1000
+	for i in 0..n { spawn(client, Job{port: port, me: i + 1, end: end, kind: a[4], out: out}) }
+	all := make([]int, 0)
+	bad := 0
+	for i in 0..n {
+		times := recv(out)?
+		bad += times[len(times) - 1]
+		for t in times[..len(times) - 1] { append(all, t) }
+	}
+	sort_ints(all)
+	println("${len(all) / secs} ${all[len(all) / 2]} ${all[len(all) * 99 / 100]} ${bad}")
+}

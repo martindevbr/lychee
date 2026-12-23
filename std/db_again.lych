@@ -1,0 +1,149 @@
+// Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on
+// (std/web_many). Everywhere else it stays closed until the program calls db_open.
+//
+// Only between two requests, by a thread that holds nothing, and only when the files are closed, which is
+// when no other thread holds anything of it either. It is a db_open like the one of a program that has
+// started again: it builds only on what is on the disk, and brings in what the log has. The other threads find the
+// new one in a list in shared memory, each at its next request; a request that is under way when a database
+// ends does not go on with the new one, for it has read the old one.
+//
+// A disk may go on refusing. So the next try has to wait: one second after the first, then twice as
+// long each time, up to a minute. Each writes one line; requests in between get 503.
+
+// Words of the process block: a lock, the list, when the last try was, and how long the next one waits.
+const __DB_BACK = 2432
+const __DB_BACK_MOST = 60000
+
+struct DbBack {
+	path str
+	db ?Db
+	why str
+}
+
+fn __db_is_over(db Db) bool {
+	return __get_shared(db.share + __DB_S_OPEN) == 0 || __ld(db.share + __DB_S_USE) != db.use
+}
+
+// Whether it is over by an error of the system, so that it can come back.
+fn __db_broken(db Db) bool {
+	s := db.share
+	if __ld(s + __DB_S_USE) == db.use { return __get_shared(s + __DB_S_OPEN) == 0 && __ld(s + __DB_S_BROKEN) == 1 }
+	return __db_next_of(db) != 0
+}
+
+// Called when the files of such a database are closed: from now on it can be opened. An entry of the list: the
+// next one, the shared block and its use that is over, and the ones that came after, 0 so long as nobody has opened it.
+fn __db_may_come_back(s int, use int) {
+	head := __proc_block() + __DB_BACK + 8
+	e := __salloc(40)
+	__st(e + 8, s)
+	__st(e + 16, use)
+	__st(e + 24, 0)
+	while true {
+		next := __get_shared(head)
+		__st(e, next)
+		if __cas(head, next, e) == next { return }
+	}
+}
+
+fn __db_next_of(db Db) int {
+	e := __get_shared(__proc_block() + __DB_BACK + 8)
+	while e != 0 && !(__ld(e + 8) == db.share && __ld(e + 16) == db.use) { e = __ld(e) }
+	return e
+}
+
+// Brings a copy that holds nothing to the next opening of its database. False when it is at the last one.
+fn __db_follow(db Db) bool {
+	e := __db_next_of(db)
+	if e == 0 || __get_shared(e + 24) == 0 { return false }
+	db.share = __ld(e + 24)
+	db.use = __ld(e + 32)
+	db.fd = __ld(db.share + __DB_S_FD)
+	db.wal = __ld(db.share + __DB_S_WAL)
+	db.open = true
+	return true
+}
+
+// Before a request, when this thread holds nothing: 0 when it can use the database, or never again, and 1
+// when not now.
+fn __db_back(db Db) int {
+	if !__db_is_over(db) || !__db_broken(db) { return 0 }
+	p := __proc_block() + __DB_BACK
+	__os_lock(p)
+	r := __db_back_locked(db, p)
+	__os_unlock(p)
+	return r
+}
+
+fn __db_back_locked(db Db, p int) int {
+	// Another thread may have done it.
+	while __db_follow(db) { }
+	if !__db_is_over(db) {
+		__db_come_in(db)
+		return 0
+	}
+	db.open = false
+	s := db.share
+	if __ld(s + __DB_S_USE) == db.use {
+		// Its files are open as long as somebody reads, and the last reader may have ended by an error.
+		__db_lock(s)
+		if __ld(s + __DB_S_USE) == db.use { __st(s + __DB_S_KEPT, 1) }
+		__db_unlock(s)
+		__db_close_if_free(s)
+		if __ld(s + __DB_S_USE) == db.use { return 1 }
+	}
+	e := __db_next_of(db)
+	if e == 0 { return 0 }
+	now := time_ms()
+	last := __ld(p + 16)
+	wait := __ld(p + 24)
+	if last != 0 && now - last < wait { return 1 }
+	if last == 0 || now - last > 2 * __DB_BACK_MOST { wait = 0 } else { wait = min(max(wait * 2, 1000), __DB_BACK_MOST) }
+	b := DbBack{path: db.path}
+	mine := __db_here
+	broken := __try(__db_back_open, b)
+	__db_here = mine
+	__st(p + 16, max(time_ms(), 1))
+	if broken != "" { b.why = broken }
+	if n := b.db {
+		__st(p + 24, wait)
+		__st(e + 32, n.use)
+		__set_shared(e + 24, n.share)
+		__eprint("web_serve: ${db.path} was closed by an error of the system, and is open again\n")
+		__db_follow(db)
+		__db_come_in(db)
+		return 0
+	}
+	wait = max(wait, 1000)
+	__st(p + 24, wait)
+	__eprint("web_serve: ${db.path} was closed by an error of the system, and cannot be opened: ${trim(b.why)}. Requests get 503; the next try is in ${wait / 1000} s\n")
+	return 1
+}
+
+fn __db_back_open(b DbBack) int {
+	// db_open would make a new one.
+	if !__os_exists(b.path) {
+		b.why = "the file is gone"
+		return 0
+	}
+	b.db = db_open(b.path) catch e {
+		b.why = e
+		return 0
+	}
+	return 0
+}
+
+// The Db of this thread begins with the new one as a copy does that came from another thread.
+fn __db_come_in(db Db) {
+	db.open = true
+	db.turns = 0
+	db.pins = 0
+	db.req = 0
+	db.track = false
+	db.clash = false
+	db.asleep = false
+	db.seen = 0
+	__db_reset(db)
+	__db_forget(db)
+	__db_join_in(db)
+}

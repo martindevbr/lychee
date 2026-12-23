@@ -1,0 +1,244 @@
+// Which sites may answer several requests at the same time: `web_serve` of std/web.
+//
+// By its contract web_serve runs the handler for one request after the other, and what one
+// request changes the next one sees. Threads share nothing, so a handler on several of them has a copy of
+// its state in each. That is the same only when nothing but a Db ever changes, and when nothing
+// that a handler does asks for the state of something else that handlers change. So all of this has to be so,
+// for every web_serve of the program:
+//   - the handler is a function, not a variable or a literal that captures values;
+//   - its state is made of numbers, text, optionals, channels, a Web, a Db, and structs and enums of the
+//     program of those: no list, no map, no function, and nothing else of the library, which may be
+//     a connection or a file;
+//   - no function that the handler can reach sets a field of one of those structs, whichever value it has;
+//   - none changes the request, for it may be needed a second time;
+//   - of the library it calls only what is in BESIDE: what works on its arguments alone, on a Db, or
+//     only sends something away. Receiving is not there, nor files that are written, nor other programs.
+// What is not known to be right counts as wrong: the site then has one thread, as before. A new function of the
+// library is not in the list until somebody puts it there.
+
+import "../tree"
+
+// Functions of the library by the name in their definition; tests/beside.lych checks that each exists.
+const BESIDE = "
+web web_csp web_form web_cookies route web_limit csrf_field web_html web_page web_page_list web_json web_text web_redirect
+web_file web_done content_type web_safe_path web_login web_logout set_cookie set_cookie_with delete_cookie
+query_get html_escape http_json url_decode url_encode query_parse query_text url_parse url_text
+db_fields db_begin db_commit db_rollback db_transaction db_put db_get db_delete db_scan db_prefix db_snapshot db_done db_json
+db_insert db_row db_update db_remove db_index db_select db_count db_remove_rows db_select_as db_row_as
+password_hash password_check same_text random_bytes hmac_sha256 hmac_sha384 hmac_sha512 hkdf_extract hkdf_expand
+sha256 sha256_hex sha384 sha512 fnv1a hex_encode hex_decode base64_encode base64_decode base64url_encode base64url_decode
+json_parse json_text json_quote json_get json_encode json_decode form_decode csv_parse csv_text
+template_render template_render_list escape_attr escape_js safe_url
+regex_compile regex_match regex_find regex_find_all regex_replace regex_split
+gzip gunzip gunzip_max zlib_compress zlib_decompress deflate inflate
+read_file file_exists file_size file_time is_dir list_dir full_path
+time_ms unix_time unix_ms sleep random random_float env args os_name cpus flush
+is_leap_year days_in_month weekday_name month_name date_from_unix date_to_unix date_iso date_parse_iso
+date_new weekday_of date_add_seconds date_add_days date_add_months days_between months_between day_of_year iso_week date_of_week
+iso_text iso_text_ms iso_to_unix iso_to_unix_ms rfc2822_text rfc2822_to_unix date_format date_parse
+zone_fixed zone_offset zone_date zone_unix zone_times
+log_on log_info log_debug log_warn log_error mail_address stopping
+dec dec_parse dec_text dec_fmt dec_group dec_round dec_add dec_sub dec_mul dec_div dec_neg dec_abs dec_pow dec_sign dec_cmp dec_less
+dec_sum dec_float dec_of_units dec_units dec_split
+wrapping_add wrapping_sub wrapping_mul parse_float parse_int floor ceil round fmt repeat pad_left pad_right
+sort_ints sort_strs map filter fold any all sum sort_by bytes chr push min max abs swap reverse min_of max_of bisect find_from find
+starts_with ends_with split join lines is_digit is_digits is_letter is_space trim replace lower upper
+float_bits float_from_bits is_nan is_inf exp expm1 ln log2 log10 pow hypot cbrt clamp clamp_float
+gcd lcm mod ipow isqrt mul_mod pow_mod inv_mod is_prime choose sin cos tan atan atan2 asin acos sinh cosh tanh
+heap_len heap_push heap_key heap_peek heap_pop deque_len push_back push_front pop_back pop_front deque_get
+"
+
+// What the checker itself puts into a program for its operators, text, lists, maps, print, conversions and send.
+const BESIDE_INNER = "
+__append1 __append8 __append_all __appendr __as_bytes __as_float __as_str __astr __bstr __btoa __cat3 __cat7 __chan_new
+__chan_send __clip __concat __db_from_row __db_row __db_row_of __db_struct __del1 __del8 __delr __eprintln
+__eq __f2i __filled __float_bits __ftoa __has_text __i2f __itoa __json_dec __json_enc __json_put_json
+__json_schema __json_value __list_has __map_del __map_get __map_has __map_keys __map_new __map_of __map_set __map_slot
+__mk __msort __print __println __pushs __put1 __put8 __putm __putr __remove __remove1 __remove8 __remover __row_dec
+__row_names __show __sort_by __sqrt __strcmp __streq __subslice __subslicer __substr __take_bytes __take_str __texts
+__tpl_bool __tpl_byte __tpl_float __tpl_int __tpl_json __tpl_text __tpl_texts __tpl_val __trap __wadd __wmul __wsub
+"
+
+struct Beside {
+	c Ck
+	out tree.TProg
+	index map[str]int
+	allowed map[str]bool
+	// The structs of the program that a state is made of.
+	kept map[str]bool
+	// Functions that a handler can reach, and those still to be looked at.
+	seen map[int]bool
+	todo []int
+	// Whether the one looked at is of the program.
+	ours bool
+	// Whether what the walk comes to next is a map that is only read.
+	looks bool
+	// Why not, "" while nothing was found.
+	why str
+}
+
+fn beside_no(b Beside, why str) {
+	if b.why == "" { b.why = why }
+}
+
+// Decides it for a checked program, and says so in __web_beside of std/web.
+fn beside(c Ck, out tree.TProg) {
+	at := -1
+	for i, f in out.funcs {
+		if f.name == "__web_beside" { at = i }
+	}
+	if at < 0 || beside_why(c, out) != "" { return }
+	pos := out.funcs[at].pos
+	out.funcs[at].body = [tree.TS{k: tree.TsReturn(te_at(tree.TeBool(true), tree.TY_BOOL, pos)), pos: pos}]
+}
+
+fn beside_why(c Ck, out tree.TProg) str {
+	b := Beside{c: c, out: out, index: make(map[str]int), allowed: make(map[str]bool), kept: make(map[str]bool), seen: make(map[int]bool), todo: []}
+	for i, f in out.funcs { b.index[f.name] = i }
+	for list in [BESIDE, BESIDE_INNER] {
+		for n in split(replace(list, "\n", " "), " ") { b.allowed[n] = true }
+	}
+	sites := [0]
+	for f in out.funcs {
+		if out.trusted[f.file] { continue }
+		tree.walk(b, f.body, (b, s) => { }, (b, e) => {
+			n := tree.named(e)
+			if !starts_with(n, "web_serve[") { return }
+			sites[0] = sites[0] + 1
+			match e.k {
+				TeCall(_, args) { beside_site(b, args[1]) }
+				else { beside_no(b, "web_serve is used as a value") }
+			}
+		})
+	}
+	if sites[0] == 0 { return "no web_serve" }
+	while len(b.todo) > 0 && b.why == "" {
+		i := b.todo[len(b.todo) - 1]
+		remove(b.todo, len(b.todo) - 1)
+		f := b.out.funcs[i]
+		b.ours = !b.out.trusted[f.file]
+		if f.is_ext {
+			// Those of the library are called by the library alone.
+			if b.ours { beside_no(b, "it calls ${plain(f.name)}, which is not Lychee") }
+			continue
+		}
+		tree.walk(b, f.body, beside_set, beside_use)
+	}
+	return b.why
+}
+
+// One call of web_serve: its handler, and the state that it takes.
+fn beside_site(b Beside, handler tree.TE) {
+	match handler.k {
+		TeFuncRef(n) {
+			beside_call(b, n)
+			tt := b.c.tt
+			if len(tt.params[handler.ty]) == 2 { beside_state(b, tt.params[handler.ty][1], []) }
+		}
+		else { beside_no(b, "the handler is a variable or captures values") }
+	}
+}
+
+// Whether each thread may have a copy of a value of type t. `on` has the types around it.
+fn beside_state(b Beside, t int, on []str) {
+	tt := b.c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_BASE || k == tree.TYK_CHAN { return }
+	if k == tree.TYK_OPT {
+		beside_state(b, tt.a[t], on)
+		return
+	}
+	n := tt.name[t]
+	if k != tree.TYK_NAMED {
+		beside_no(b, "the state has a ${show(b.c, t)}")
+		return
+	}
+	if contains(on, n) {
+		beside_no(b, "the state has a ${show(b.c, t)} inside another one")
+		return
+	}
+	if n == "Web" || n == "Db" { return }
+	under := on[..]
+	append(under, n)
+	for s in b.out.structs {
+		if s.name != n { continue }
+		if b.out.trusted[s.file] { break }
+		b.kept[n] = true
+		for x in s.ftys { beside_state(b, x, under) }
+		return
+	}
+	for e in b.out.enums {
+		if e.name != n || b.out.trusted[e.file] { continue }
+		for tys in e.vtys {
+			for x in tys { beside_state(b, x, under) }
+		}
+		return
+	}
+	beside_no(b, "the state has a ${show(b.c, t)}")
+}
+
+fn beside_call(b Beside, n str) {
+	i := b.index[n] or -1
+	if i < 0 {
+		// Code of the compiler's own, such as __ld, has no function here. The program cannot name it.
+		if b.ours && !has(b.allowed, n) { beside_no(b, "it calls ${plain(n)}") }
+		return
+	}
+	if b.ours && b.out.trusted[b.out.funcs[i].file] && !has(b.allowed, beside_base(n)) {
+		beside_no(b, "it calls ${plain(n)}")
+		return
+	}
+	if has(b.seen, i) { return }
+	b.seen[i] = true
+	append(b.todo, i)
+}
+
+// The name in the definition of an instance.
+fn beside_base(n str) str {
+	at := find(n, "[")
+	if at > 0 { return n[..at] }
+	return n
+}
+
+fn beside_type(b Beside, t int) str {
+	if b.c.tt.kind[t] != tree.TYK_NAMED { return "" }
+	return b.c.tt.name[t]
+}
+
+fn beside_set(b Beside, s tree.TS) {
+	if !b.ours { return }
+	b.looks = false
+	match s.k {
+		// The collection comes next in the walk.
+		TsForEach(_, _, _, _, _) { b.looks = true }
+		TsAssign(to, _) {
+			match to.k {
+				TeField(o, name, _) {
+					n := beside_type(b, o.ty)
+					if has(b.kept, n) || contains(["Web", "Request", "Upload"], n) { beside_no(b, "it sets ${name} of a ${plain(n)}") }
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+fn beside_use(b Beside, e tree.TE) {
+	n := tree.named(e)
+	if n != "" { beside_call(b, n) }
+	if !b.ours { return }
+	match e.k {
+		TeGlobal(_) { beside_no(b, "it uses a global") }
+		TeField(o, name, _) {
+			of := beside_type(b, o.ty)
+			// The request may be needed again as it came: its headers are only for looking something up.
+			if of == "Request" && (name == "parts" || (name == "headers" && !b.looks)) { beside_no(b, "it uses ${name} of a Request") }
+			b.looks = false
+			// The lists and maps of a Web could be changed through such a value.
+			if of == "Db" || (of == "Web" && !contains([tree.TYK_BASE, tree.TYK_OPT], b.c.tt.kind[e.ty])) { beside_no(b, "it uses ${name} of a ${of}") }
+		}
+		TeCall(called, _) { b.looks = contains(["__map_get", "__map_has", "__map_slot", "__map_keys"], called) }
+		else { b.looks = false }
+	}
+}

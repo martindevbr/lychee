@@ -34,7 +34,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
+| beside_tests | 180 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/assign | 220 | Checks assignments and the forms that change a value in place |
+| check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 420 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/check | 460 | Name resolution and type checking |
 | check/expr | 580 | Checks expressions: names, literals, indexing, error handling |
@@ -250,17 +252,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
 | db | 430 | Embedded database in one file, with a write-ahead log |
-| db_aside | 380 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
+| db_again | 150 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
+| db_aside | 400 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_holds | 110 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
-| db_log | 390 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_log | 400 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 280 | Part of std/db: the requests of a server that run beside each other on one database |
 | db_rows | 240 | Part of std/db: rows to bytes and back |
-| db_share | 570 | Part of std/db: one database, several threads |
+| db_share | 590 | Part of std/db: one database, several threads |
 | db_spill | 190 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 570 | Part of std/db: tables, indexes and queries |
 | db_tree | 420 | Part of std/db: the tree of keys: find, set, split, unset, walk |
@@ -413,9 +416,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
 | tls_windows_shared | 270 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | url | 240 | URLs, percent-encoding and query strings |
-| web | 380 | Websites on top of std/http, safe by default |
+| web | 390 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
-| web_many | 320 | Part of std/web: web_serve with a handler that answers many requests at once |
+| web_many | 470 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_receive | 390 | Part of std/ws: input, frames and their checks |

@@ -151,6 +151,8 @@ fn __db_upper(keys []str, k str) int {
 // http_serve that ends one request and not the program, so the database is closed first, with
 // what was not committed dropped: nothing more is written to a damaged file.
 fn __db_die(db Db, what str) {
+	// What the disk did not give may be there the next time; a damaged page stays as it is.
+	if db.open && !starts_with(what, "cannot read") && !starts_with(what, "database ") { __db_end_broken(db.share, 2) }
 	__db_shut(db)
 	__trap("db: ${what} in ${db.path}", "std/db")
 }

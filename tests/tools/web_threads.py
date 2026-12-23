@@ -42,14 +42,23 @@ BREAKS = {
     "others": ("db_request", "		db.clash = !over\n", ""),
     "again": ("web_many", "if end & 7 == 4 {", "if false {"),
     "effect": ("prelude_channels", "fn __chan_send(w int, v int, d str, defs str, where str) {\n	if __fx != 0 { __outside() }\n", "fn __chan_send(w int, v int, d str, defs str, where str) {\n"),
-    "written": ("db_aside", "if __fx == 1 { __fx = 2 }", ""),
+    "written": ("db_log", "	if __fx == 1 { __fx = 2 }\n", ""),
     "keep": ("db_request", "	// Held until the end of the request.\n	__db_pin(db)\n", "	if __db_run == 1 { return }\n"),
     "open": ("db_request", "{ said = said | 8 }", "{ }"),
     "group": ("web_many", "ok := broken == \"\" && run.failed == \"\" && __db_group_next()", "ok := true"),
     "group-out": ("prelude_trace", "	if __fx >= 3 {\n", "	if __fx >= 4 {\n"),
-    "group-end": ("web_many", "	if ok { return job.resp or Response{status: 500} }\n", "	if job.again { return job.resp or Response{status: 500} }\n"),
+    "group-end": ("web_many", "	if end == __WEB_STANDS { return", "	if job.again { return"),
     "order": ("db_request", "		__db_take_site(db.path)\n		if __db_took", "		if __db_took"),
     "count": ("web", "1 - __db_again", "1"),
+    # Those of a database that comes back are for --errors.
+    "undo": db_threads.BREAKS["undo"],
+    "last-reader": ("db_holds", "			if __get_shared(s + __DB_S_OPEN) == 0 { __db_close_if_free(s) }\n", ""),
+    "cross": ("db_aside", " || __db_run != 0 || __db_holds_more(s)", ""),
+    "next-use": ("db_share", "	if __ld(s + __DB_S_USE) != use {\n		__db_unlock(s)\n		return false\n	}\n", ""),
+    "over": ("db_share", "	if !quiet && __ld(s + __DB_S_OPEN) != 0 { over = false }\n", ""),
+    "let-go": ("web_many", "fn __web_not_now() Response {\n	__db_group_end(false)\n", "fn __web_not_now() Response {\n"),
+    "follow": ("db_share", "	while db.main == none && __db_follow(db) { db.main = __db_main_of(db) }\n", ""),
+    "unsure": ("web_many", "	if unsure != 0 { return __WEB_UNSURE }\n", ""),
 }
 
 SITE = '''import "std/web"
@@ -83,28 +92,34 @@ fn read_all(app App, ks []str) map[str]str {
 }
 
 fn handle(req Request, app App) !Response {
-	c := web(req, app.web)
-	if r := c.stop { return r }
-	if route(c, "GET", "/fail/:kind/:n") {
-		// Outside of the rules: the next call of the system fails, or a runtime error comes, see db_threads.py.
-		db_fail_at(parse_int(c.params["kind"])?, parse_int(c.params["n"])?)
+	// What the test itself asks for needs neither a session nor a database.
+	if starts_with(req.path, "/fail/") {
+		// The next call of the system fails, or a runtime error comes, see db_threads.py.
+		p := split(req.path, "/")
+		db_fail_at(parse_int(p[2])?, parse_int(p[3])?)
 		return Response{status: 200, body: str(db_calls_were())}
 	}
-	if c.path == "/walked" {
+	if req.path == "/walked" {
 		println("W${db_walked()}")
 		flush()
 		return Response{status: 200, body: "ok"}
 	}
-	if c.path == "/alive" { return Response{status: 200, body: str(!db_is_over(app.db) && !db_is_over(app.other))} }
+	if req.path == "/stop" {
+		db_ask_to_stop()
+		return Response{status: 200, body: "ok"}
+	}
+	c := web(req, app.web)
+	if r := c.stop { return r }
+	if c.path == "/alive" {
+		db_put(app.other, "o-alive", "1")?
+		db_put(app.db, "alive", "1")?
+		return web_text(c, 200, "true")
+	}
 	if c.path == "/deep" { return web_text(c, 200, str(deep(app.db, 0, 1 << 60, [0]))) }
 	if c.path == "/deep-near" {
 		far := [0]
 		db_broken(() => { deep(app.db, 0, 1 << 60, far) })
 		return web_text(c, 200, str(deep(app.db, 0, far[0] - 200, far)))
-	}
-	if c.path == "/stop" {
-		db_ask_to_stop()
-		return web_text(c, 200, "ok")
 	}
 	n := parse_int(c.session["n"] or "0")? + 1
 	if route(c, "GET", "/see") {
@@ -365,14 +380,11 @@ fn pad(n int) str {
 
 
 def many_std(tmp, broken, tight=False, errors=False):
-    std = db_threads.threads_std(tmp, None, tight, 3, errors, False, errors)
-    p = os.path.join(std, "web.lych")
-    t = open(p, encoding="utf-8").read()
-    i = t.index("fn web_serve[T]")
-    j = t.index("{\n", i) + 2
-    end = t.index("\n}\n", j)
-    t = t[:j] + "\t__web_serve_many(port, handler, state)?" + t[end:]
-    open(p, "w", encoding="utf-8", newline="\n").write(t)
+    std = db_threads.threads_std(tmp, None, tight, 3, bool(errors), False, bool(errors))
+    db_threads.change(std, "web", "fn __web_beside() bool { return false }", "fn __web_beside() bool { return true }")
+    if errors:
+        # So many errors as here do not come in a year: the site does not wait for long between them.
+        db_threads.change(std, "db_again", "const __DB_BACK_MOST = 60000", "const __DB_BACK_MOST = %d" % (60000 if errors == "refuse" else 40))
     if not errors:
         db_threads.change(std, "db", "fn db_ask_to_stop()", "fn db_walked() str { return \"\" }\nfn db_ask_to_stop()")
     # The pauses do not count as slow work, and chance decides too who runs a request.
@@ -430,7 +442,7 @@ class Run:
                 conn.request("GET", "/see?keys=" + ",".join(keys), headers=head)
                 r = conn.getresponse()
                 body = r.read().decode()
-                if r.status == 500 and self.part is not None:
+                if r.status in (500, 503) and self.part is not None:
                     continue
                 if r.status != 200:
                     self.wrong.append("GET answered %d %s" % (r.status, body))
@@ -464,7 +476,9 @@ class Run:
         conn.close()
 
     def go(self, alone=True):
-        if alone:
+        if callable(alone):
+            alone()
+        elif alone:
             self.alone()
         ts = [threading.Thread(target=self.guard, args=(i,)) for i in range(self.clients)]
         [t.start() for t in ts]
@@ -472,9 +486,9 @@ class Run:
 
     def guard(self, me):
         try:
-            self.client(me)
+            self.alone() if me is None else self.client(me)
         except Exception as e:
-            self.wrong.append("client %d: %r" % (me, e))
+            self.wrong.append("client %s: %r" % (me, e))
 
 
 def model(run, rows, final, paid_twice, paid, again, injected=False):
@@ -512,6 +526,11 @@ def model(run, rows, final, paid_twice, paid, again, injected=False):
         pays += kind == "pay"
         if injected and status == 500:
             # An error of the system: it may have written or not, but not in part, and never twice.
+            continue
+        if injected and status == 503 and "not now" in body:
+            # Its database was over when it came.
+            if op in ops:
+                wrong.append("%s: 503 at once, but it wrote" % op)
             continue
         want = {"crash": 500, "crash-early": 500, "fail": 500, "open": 500}.get(kind, 200)
         if status == 503 and kind == "twice":
@@ -597,7 +616,7 @@ def one(tmp, exe, seed, ops, clients, kill=False):
             # In the middle of the work. What was answered with 200 has to be there.
             timer = threading.Timer(random.Random(seed).uniform(0.1, 2.5), p.kill)
             timer.start()
-            run.go()
+            run.go(lambda: run.guard(None))
             timer.cancel()
             p.kill()
             p.communicate()
@@ -813,10 +832,57 @@ def sites(tmp, env, n):
     return not wrong
 
 
+def comes_back(ask, secs=10):
+    """Asks until both databases take a write again: "true", or what came last."""
+    end = time.time() + secs
+    said = ""
+    while said != "true" and time.time() < end:
+        said = ask("/alive")
+        time.sleep(0.01)
+    return said
+
+
+def hurt(run, ask, tmp, a):
+    """Lets the disk refuse everything for some seconds, or fills it, while the clients go on."""
+    begin, part = time.time(), 1000 * (run.part + 1)
+    secs = 9 if a.disk == "refuses" else 3
+    ballast = os.path.join(tmp, "ballast")
+    run.part = part
+    run.go(False)
+    if a.disk == "refuses":
+        ask("/fail/7/%d" % (secs * 1000))
+    else:
+        with open(ballast, "wb", 0) as f:
+            try:
+                while True:
+                    f.write(b"x" * 4096)
+            except OSError:
+                pass
+    codes = {}
+    while time.time() < begin + secs:
+        part += 1
+        run.part = part
+        n = len(run.sent)
+        t = time.time()
+        run.go(False)
+        for kind, status, body in list(run.sent.values())[n:]:
+            codes[status] = codes.get(status, 0) + 1
+        if time.time() - t > 8:
+            run.wrong.append("%d requests took %d s while the disk %s" % (len(run.sent) - n, time.time() - t, a.disk))
+            break
+        time.sleep(0.2)
+    print("  while the disk %s: %s" % (a.disk, sorted(codes.items())))
+    if a.disk == "refuses":
+        ask("/fail/0/0")
+    else:
+        os.remove(ballast)
+    return time.time() - begin
+
+
 def errors(tmp, exe, seed, a):
     """One site for a long time: again and again something fails in it, and it goes on. When a database has ended by
-    that, the program is started again, as a supervisor does, on the same files. At the end everything
-    that was ever answered is compared."""
+    that, the site opens it again by itself. Now and then the program stops and starts, on the same files. At
+    the end everything that was ever answered is compared."""
     rnd = random.Random(seed)
     for f in ("site.db", "site.db-wal", "other.db", "other.db-wal"):
         if os.path.exists(os.path.join(tmp, f)):
@@ -830,9 +896,20 @@ def errors(tmp, exe, seed, a):
     began = time.time()
 
     def ask(path):
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
-        c.request("GET", path)
-        return c.getresponse().read().decode()
+        end = time.time() + 10
+        while True:
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+            c.request("GET", path)
+            r = c.getresponse()
+            said = r.read().decode()
+            # While a database is over every path gets 503.
+            if r.status == 200 or path == "/alive" or time.time() > end:
+                return said
+            time.sleep(0.01)
+
+    def tried():
+        with open(log.name, encoding="utf-8", errors="replace") as f:
+            return f.read().count("was closed by an error of the system")
 
     def start():
         p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=log, text=True)
@@ -851,15 +928,25 @@ def errors(tmp, exe, seed, a):
             print("  %.1f s: turn %d" % (time.time() - began, turn), file=sys.stderr, flush=True)
         what = "/fail/%d/%d" % (kind, rnd.randrange(1, {1: 400, 2: 400, 3: 900, 4: 300}.get(kind, 2)))
         try:
-            if kind in (5, 6):
+            if a.disk:
+                what = "the disk " + a.disk
+                before = tried()
+                run.part = turn
+                took = hurt(run, ask, tmp, a)
+                alive = comes_back(ask, 40)
+                # At once, after 1, 2 and 4 seconds, and the one that finds the disk well again.
+                if tried() - before > 6:
+                    run.wrong.append("%d tries to open a database in %d s" % (tried() - before, took))
+            elif kind in (5, 6):
                 ask("/deep-near")
             else:
                 ask(what)
-            # In the middle of the work of all clients, which goes on after it.
-            run.part = turn
-            run.go(rnd.randrange(3) == 0)
-            ask("/fail/0/0")
-            alive = ask("/alive")
+            if not a.disk:
+                # In the middle of the work of all clients, which goes on after it.
+                run.part = turn
+                run.go(rnd.randrange(3) == 0)
+                ask("/fail/0/0")
+                alive = comes_back(ask)
         except Exception as e:
             run.wrong.append("turn %d, %s: %r" % (turn, what, e))
             break
@@ -867,9 +954,9 @@ def errors(tmp, exe, seed, a):
             run.wrong.append("turn %d, %s: the program ended with %s" % (turn, what, p.returncode))
             break
         if alive != "true":
+            run.wrong.append("turn %d, %s: the database does not come back: %s" % (turn, what, alive[:200]))
+        if turn % 5 == 4 and not run.wrong:
             ends += 1
-            if a.verbose:
-                print("  %.1f s: %s ended a database" % (time.time() - began, what if kind < 5 else "the stack"), file=sys.stderr, flush=True)
             ask("/walked")
             ask("/stop")
             try:
@@ -919,11 +1006,18 @@ def main():
     ap.add_argument("--sites", action="store_true", help="the example sites instead, with many visitors")
     ap.add_argument("--ways", action="store_true", help="with --errors: which ways out were not walked")
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--disk", choices=["refuses", "is full"], help="with --errors: each time the disk refuses everything for some seconds, or is full (Linux)")
     ap.add_argument("--errors", type=int, default=0, help="so many errors in one long run")
     a = ap.parse_args()
     bad = 0
+    if a.disk == "is full" and not os.environ.get("SMALL_DISK"):
+        # A disk of 6 MB, in a namespace of this program alone.
+        d = tempfile.mkdtemp()
+        cmd = 'mount -t tmpfs -o size=6m small "$0" && exec "$@"'
+        env = dict(os.environ, SMALL_DISK=d)
+        return subprocess.run(["unshare", "-Urm", "sh", "-c", cmd, d, sys.executable] + sys.argv, env=env).returncode
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        env = dict(os.environ, LYCHEE_STD=many_std(tmp, a.broken, errors=a.errors > 0))
+        env = dict(os.environ, LYCHEE_STD=many_std(tmp, a.broken, errors=("refuse" if a.disk else a.errors > 0)))
         if a.sites:
             return 0 if sites(tmp, env, a.clients) else 1
         # The cases of the rule one by one, then sites at random.
@@ -945,13 +1039,13 @@ def main():
         subprocess.run([LYCHEE, "build", src, "-o", exe], env=env, check=True, stdout=subprocess.DEVNULL)
         for seed in range(a.first, a.first + a.seeds) if a.errors else []:
             t = time.time()
-            run, wrong, said, ends, walked = errors(tmp, exe, seed, a)
+            run, wrong, said, ends, walked = errors(os.environ.get("SMALL_DISK") or tmp, exe, seed, a)
             told = {}
             for x in said.split("\n"):
                 m = re.search(r"(injected|stack overflow|cannot [a-z]+|database used after|answered 503|transaction of the database open)", x)
                 if m:
                     told[m.group(1)] = told.get(m.group(1), 0) + 1
-            print("seed %d: %s, %d errors in %d s, %d requests, %d pages compared, started again %d times; %s" % (seed, "ok" if not wrong else "%d WRONG: %s" % (len(wrong), "; ".join(wrong[:4])[:900]), a.errors, time.time() - t, len(run.sent), len(run.seen), ends, sorted(told.items())))
+            print("seed %d: %s, %d errors in %d s, %d requests, %d pages compared, started again %d times, databases opened again %d times; %s" % (seed, "ok" if not wrong else "%d WRONG: %s" % (len(wrong), "; ".join(wrong[:4])[:900]), a.errors, time.time() - t, len(run.sent), len(run.seen), ends, said.count("and is open again"), sorted(told.items())))
             bad += bool(wrong)
             if wrong:
                 print("  server: " + said[-700:].replace("\n", " | "))

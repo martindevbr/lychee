@@ -23,6 +23,9 @@
 // have left more than __http_lost_max objects behind hands its listening socket to a new
 // worker, finishes its connections and ends, which returns its whole heap to the system.
 
+// HttpWorker.rule of the next server that this thread starts.
+global __http_rule int
+
 struct HttpWorker {
 	port int
 	// Connections speak TLS.
@@ -60,7 +63,7 @@ struct HttpWorker {
 	slow int
 	// The path of the last request.
 	path str
-	// A function value of std/web_many that calls the handler, 0 for __http_answer itself.
+	// 0, or two words of std/web_many: the function value that calls the handler, and its channel.
 	rule int
 }
 
@@ -206,7 +209,7 @@ fn __http_lost() str {
 fn __http_answer(w HttpWorker, state int, req Request) Response {
 	j := HttpJob{w: w, state: state, req: req}
 	live := __live
-	if w.rule != 0 { __call2(w.rule, __addr(j), 0) } else { j.broken = __try(__http_run, j) }
+	if w.rule != 0 { __call2(__ld(w.rule), __addr(j), 0) } else { j.broken = __try(__http_run, j) }
 	if j.broken != "" {
 		w.lost += max(__live - live, 0)
 		__eprint("http_serve: ${req.method} ${req.path}: ${j.broken}")
@@ -237,7 +240,8 @@ fn __http_start(w HttpWorker) ! {
 	w.tls = __ld(__proc_block() + 2232) != 0
 	to_https := __xchg(__proc_block() + 2248, 0)
 	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) or http_tls_auto before the server starts" }
-	w.rule = __xchg(__proc_block() + 2392, 0)
+	w.rule = __http_rule
+	__http_rule = 0
 	events := __os_events()
 	port := w.port
 	n := cpus()

@@ -64,7 +64,10 @@ const __DB_S_SLOTS = 256
 const __DB_SLOTS = 120
 const __DB_S_LOOK = 7936
 const __DB_S_TURNS = 7944
-const __DB_S_BYTES = 8072
+// Why the database is over: 1 after an error of the system or of the program, 2 when a page is damaged, 0 after
+// db_close (std/db_again).
+const __DB_S_BROKEN = 8072
+const __DB_S_BYTES = 8080
 
 const __DB_RING = 8190
 const __DB_HEADS = 1000
@@ -95,6 +98,8 @@ global __db_me int
 global __db_quick int
 // The shared block whose lock this thread holds, or 0.
 global __db_locked int
+// 1 when the last commit of this thread ended without knowing whether its record is in the log.
+global __db_unsure int
 // The Dbs of this thread, one for each database; what a request does at its first read and at its first
 // write, in a server that runs them beside each other (std/db_request).
 global __db_here ?[]Db
@@ -135,6 +140,11 @@ fn __db_take_turn(path str, s int, use int) bool {
 	// Without other threads the turn is always free here.
 	if __threads == 0 { return true }
 	__db_lock(s)
+	// The block may have the next database already: a ticket of the last one would be called there, and nobody come.
+	if __ld(s + __DB_S_USE) != use {
+		__db_unlock(s)
+		return false
+	}
 	// It is given back under the lock, and then to the ticket called next, if there is one.
 	if __cas(s + __DB_S_TURN, 0, 1) != 0 {
 		ticket := __ld(s + __DB_S_TICKET)
@@ -176,6 +186,9 @@ fn __db_give_turn(s int, wipe str) bool {
 		return quiet
 	}
 	__db_lock(s)
+	// When another thread was quicker to close the files, the block may have the next database by now, whose
+	// db_open waits for this turn.
+	if !quiet && __ld(s + __DB_S_OPEN) != 0 { over = false }
 	called := __ld(s + __DB_S_CALLED)
 	// Who waits for a database that is over goes away without the turn.
 	late := !over && __ld(s + __DB_S_OPEN) == 0
@@ -456,8 +469,8 @@ fn __db_mine(db Db) Db {
 
 // The Db that does the work for all copies of this thread is the first one it uses.
 fn __db_known(db Db) {
-	// Without those that an error has ended.
-	l := filter(__db_all(), d => d.open || d.turns > 0 || d.pins > 0)
+	// Without those that are closed for good.
+	l := filter(__db_all(), d => d.open || d.turns > 0 || d.pins > 0 || __db_broken(d))
 	append(l, db)
 	__db_here = l
 }
@@ -494,10 +507,9 @@ fn __db_settle(db Db) {
 		__trap("db: in WebAssembly a Db works only in the thread that opened it, because threads have no memory in common: let the others ask over a channel, in ${db.path}", "std/db")
 	}
 	__db_thread()
-	db.main = none
-	for d in __db_all() {
-		if d.share == db.share && d.use == db.use { db.main = d }
-	}
+	db.main = __db_main_of(db)
+	// A site may have opened it again since the copy was made, more than once.
+	while db.main == none && __db_follow(db) { db.main = __db_main_of(db) }
 	db.req = 0
 	db.track = false
 	db.marks = make([]int, 0)
@@ -513,6 +525,13 @@ fn __db_settle(db Db) {
 	}
 	// Last: a runtime error on the way leaves a copy that has to begin again.
 	__db_belong(db)
+}
+
+fn __db_main_of(db Db) ?Db {
+	for d in __db_all() {
+		if d.share == db.share && d.use == db.use { return d }
+	}
+	return none
 }
 
 // The first use of any Db in this thread: its number, which in WebAssembly each module would count from 1.

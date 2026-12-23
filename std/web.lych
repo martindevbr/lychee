@@ -4,7 +4,7 @@
 // or multipart with files), the query, a CSRF check for every unsafe method, and static
 // files. The answer helpers (web_html, web_page, web_json, web_text, web_redirect,
 // web_file, web_done) add security headers and the session cookie. route matches paths
-// with :name parts. web_serve runs a handler on one thread, so its state may hold a Db.
+// with :name parts. web_serve answers as if one request came after the other, so its state may hold a Db.
 
 import "std/http"
 import "std/crypto"
@@ -46,8 +46,7 @@ struct Web {
 	// Most requests from one client address in a minute, files included; more get 429. 0 is
 	// no limit.
 	rate int
-	// Sessions are kept in this database instead of in the cookie. Only with web_serve or a
-	// loop of your own: a Db cannot go to the threads of http_serve.
+	// Sessions are kept in this database instead of in the cookie.
 	store ?Db
 }
 
@@ -366,11 +365,20 @@ fn __web_io(p WebPipe) {
 	close(p.failed)
 }
 
-// Serves on port like http_serve, but every request is answered by handler on this one
-// thread, in order, while the workers of http_serve read and write the connections. So
-// state is never copied and may hold a Db or anything else. Returns after Ctrl+C or SIGTERM,
+// Whether several threads may run the handlers of this program: the compiler puts true here when it has
+// found that nobody can tell the difference (compiler/check/beside.lych).
+fn __web_beside() bool { return false }
+
+// Serves on port like http_serve, but the handler works as if it answered one request after the
+// other, so state may hold a Db or anything else. When the handler changes nothing but databases, requests
+// run beside each other on all processors (std/web_many); else on this one thread, in order, while the
+// workers of http_serve read and write the connections. Returns after Ctrl+C or SIGTERM,
 // as http_serve does. Fails when the port cannot be opened.
 fn web_serve[T](port int, handler fn(Request, T) !Response, state T) ! {
+	if __web_beside() && __web_free() {
+		__web_serve_many(port, handler, state)?
+		return
+	}
 	jobs := make(chan WebJob)
 	failed := make(chan str)
 	spawn(__web_io, WebPipe{port: port, jobs: jobs, failed: failed})

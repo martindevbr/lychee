@@ -77,6 +77,8 @@ fn db_fail_at(kind int, n int) {
 	if __ld(p) != 0 { __st(p + 24, __ld(p + 16)) }
 	__st(p + 8, n)
 	__st(p + 16, 0)
+	// 7: for n milliseconds from now on every call of the system fails.
+	__st(p + 32, time_ms() + n)
 	__xchg(p, kind)
 }
 fn db_stack_ends() bool { return __ld(__proc_block() + 3200) == 5 }
@@ -88,6 +90,7 @@ fn db_over(db Db) bool { return !db.open || __get_shared(db.share + __DB_S_OPEN)
 fn __inject(kind int) bool {
 	p := __proc_block() + 3200
 	on := __ld(p)
+	if on == 7 { return kind == 1 && time_ms() < __ld(p + 32) }
 	if on != kind && !(on == 2 && kind == 1) { return false }
 	k := __xadd(p + 16, 1) + 1 - __ld(p + 8)
 	return k == 0 || (on == 2 && k >= 0 && k < 5)
@@ -486,7 +489,7 @@ fn __os_pread(h int, p int, n int, off int) int {
 	if __inject(1) { return -1 }
 	return __os_pread0(h, p, n, off)
 }
-fn __os_random(p int, n int) bool { return !__inject(1) && __os_random0(p, n) }
+fn __os_random(p int, n int) bool { return (__ld(__proc_block() + 3200) == 7 || !__inject(1)) && __os_random0(p, n) }
 fn __os_sync(h int) bool { return !__inject(1) && __os_sync0(h) }
 fn __os_sync_data(h int) bool { return !__inject(1) && __os_sync_data0(h) }
 fn __os_truncate(h int, size int) bool { return !__inject(1) && __os_truncate0(h, size) }
@@ -1152,6 +1155,8 @@ fn __db_undo0(from int) int {
             assert s.count(a) == 1
             s = s.replace(a, "fn __db_group_end(ok bool) bool {\n	__in_undo = !ok\n	ok = __db_group_end0(ok)\n	__in_undo = false\n	return ok\n}\nfn __db_group_end0(ok bool) bool {\n")
             open(p, "w", encoding="utf-8", newline="\n").write(s)
+            # So does the look at the databases before it.
+            change(std, "db_again", "fn __db_back(db Db) int {\n", "fn __db_back(db Db) int {\n	__in_undo = true\n	r := __db_back0(db)\n	__in_undo = false\n	return r\n}\nfn __db_back0(db Db) int {\n")
         # After __db_deep there is room for the calls that give back.
         for a in ("	__db_give_turn(db.share, wipe)\n", "	if db.turns == 0 { __db_close_if_free(s) }\n"):
             name = "db_share" if a in texts["db_share"] else "db_aside"
@@ -1171,8 +1176,8 @@ fn __db_undo0(from int) int {
         open(os.path.join(std, name + ".lych"), "w", encoding="utf-8", newline="\n").write(s)
     if errors:
         # Nobody reads for ten seconds in these runs: who waits so long waits for itself.
-        change(std, "db_aside", "		__st(s + __DB_S_KEPT, 1)\n", "		__st(s + __DB_S_KEPT, 1)\n		__eprint(\"waited 10 s for a reader\\n\")\n")
-        mark_ways(std, None, ("db_request", "web_many") if web else ())
+        change(std, "db_aside", "		__st(s + __DB_S_KEPT, 1)\n", "		__st(s + __DB_S_KEPT, 1)\n		if end != 0 { __eprint(\"waited 10 s for a reader\\n\") }\n")
+        mark_ways(std, None, ("db_request", "db_again", "web_many") if web else ())
     if join:
         change(std, "db_aside", "	end := time_ms() + 10000\n	// Somebody", "	end := time_ms() + 60\n	// Somebody")
     return std

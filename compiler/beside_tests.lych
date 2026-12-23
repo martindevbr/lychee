@@ -1,0 +1,179 @@
+// Tests of the decision which sites may answer several requests at the same time (check/beside.lych):
+//   lychee test compiler/beside_tests.lych
+
+import "std/fs"
+import "check"
+import "load"
+import "syntax"
+import "tree"
+
+const HEAD = "import \"std/web\"\nimport \"std/fs\"\nimport \"std/log\"\nimport \"std/net\"\nimport \"std/postgres\"\nimport \"std/proc\"\n"
+// Without a state: what one looks like does not matter here.
+const SERVE = "fn serve(of ?App) ! {\n\tif app := of { web_serve(8080, handle, app)? }\n}\n\nfn main() ! { serve(none)? }\n"
+
+fn reason(out check.CheckOut) str {
+	if c := out.by { return check.beside_why(c, out.prog) }
+	return "not checked"
+}
+
+// Why a program has one thread, "" when it may have more.
+fn why_text(src str) str {
+	r := load.load_source("t.lych", src, load.CHECK, "std")
+	if len(r.diags) > 0 { return syntax.diag_text(r.diags[0]) }
+	r.prog.errors_only = false
+	out := check.check(r.prog)
+	if len(out.diags) > 0 { return syntax.diag_text(out.diags[0]) }
+	why := reason(out)
+	// What it says is what the program gets.
+	for f in out.prog.funcs {
+		if f.name == "__web_beside" { assert contains(tree.dump_func(out.prog.types, f), "true:bool") == (why == "") }
+	}
+	return why
+}
+
+// A site with one more field in its state, more functions, and a handler that also does `does`.
+fn site(field str, more str, does str) str {
+	return "${HEAD}struct App {\n\tweb Web\n\tdb Db\n\t${field}\n}\n${more}\nfn handle(req Request, app App) !Response {\n\tc := web(req, app.web)\n\tif r := c.stop { return r }\n\t${does}\n\treturn web_text(c, 200, \"ok\")\n}\n${SERVE}"
+}
+
+fn expect(what str, src str, want str) {
+	got := why_text(src)
+	if got != want { println("${what}: got `${got}`, expected `${want}`") }
+	assert got == want
+}
+
+test "sites that may" {
+	expect("nothing", site("", "", ""), "")
+	expect("a write", site("", "", "db_put(app.db, \"n\", str(parse_int(db_get(app.db, \"n\") or \"0\")? + 1))?"), "")
+	expect("lists and maps of its own", site("", "", "xs := [3, 1, 2]\n\tappend(xs, 4)\n\txs[0] = 5\n\tsort_ints(xs)\n\tm := make(map[str]int)\n\tm[\"a\"] = 1\n\tm[\"a\"] += 1\n\tdelete(m, \"a\")\n\tfor k, v in m { println(\"\${k} \${v} \${len(map(xs, x => x + 1))}\") }"), "")
+	expect("its own structs", site("", "struct Row {\n\tn int\n\tname str\n}\n", "r := Row{n: 1}\n\tr.n += 1\n\tid := db_insert(app.db, \"rows\", r)?\n\tfor x in db_select_as[Row](app.db, Query{table: \"rows\"})? { x.name = \"\${x.n}\" }\n\tif y := db_row_as[Row](app.db, \"rows\", id)? { println(y.name) }"), "")
+	expect("the session", site("", "", "c.session[\"n\"] = \"1\"\n\tweb_login(c, \"ann\")\n\tif web_limit(c, \"x\", 1, 2) { return web_text(c, 429, \"\") }"), "")
+	expect("a transaction", site("", "", "db_transaction(app.db, () => {\n\t\tdb_put(app.db, \"a\", c.path)?\n\t\treturn 1\n\t})?"), "")
+	expect("text, numbers, a channel that it sends to", site("name str\n\tn int\n\tmails chan str\n\tlast ?int", "", "send(app.mails, app.name)"), "")
+	expect("a struct inside", site("box Box", "struct Box {\n\tn int\n\tkind Kind\n}\n\nenum Kind {\n\tBig(int)\n\tNoKind\n}\n", "match app.box.kind {\n\t\tBig(n) { println(n + app.box.n) }\n\t\telse { }\n\t}"), "")
+	expect("a generic function of the program", site("", "fn twice[T](x T, f fn(T) T) T { return f(f(x)) }\n", "println(twice(1, x => x * 2))"), "")
+	expect("a page", site("", "struct Page {\n\ttitle str\n\trows []map[str]str\n}\n", "return web_page(c, \"<p>{{title}}</p>{{#rows}}{{id}}{{/rows}}\", Page{title: \"a\", rows: db_select(app.db, Query{table: \"t\"})})"), "")
+	expect("a form", site("", "struct Form {\n\tname str\n\tage ?int\n}\n", "f := web_form[Form](c)?\n\tprintln(json_encode(f))"), "")
+	src := "${HEAD}fn handle(req Request, w Web) !Response { return web_text(web(req, w), 200, \"ok\") }\n\nfn main() ! {\n\tweb_serve(8080, handle, web_setup()?)?\n}\n"
+	expect("a Web alone", src, "")
+}
+
+test "state that handlers change" {
+	expect("a counter", site("hits int", "", "app.hits += 1"), "it sets hits of a App")
+	expect("a text", site("last str", "", "app.last = c.path"), "it sets last of a App")
+	expect("an optional", site("last ?str", "", "app.last = c.path"), "it sets last of a App")
+	expect("a list", site("seen []str", "", "append(app.seen, c.path)"), "the state has a []str")
+	expect("a list nobody changes", site("seen []str", "", ""), "the state has a []str")
+	expect("a map", site("seen map[str]int", "", "app.seen[c.path] = 1"), "the state has a map[str]int")
+	expect("an optional map", site("seen ?map[str]int", "", ""), "the state has a map[str]int")
+	expect("a list in a struct", site("box Box", "struct Box { xs []int }\n", ""), "the state has a []int")
+	expect("a list in an enum", site("kind Kind", "enum Kind {\n\tMany([]int)\n\tNoKind\n}\n", ""), "the state has a []int")
+	expect("a list in a generic struct", site("box Box[[]int]", "struct Box[T] { x T }\n", ""), "the state has a []int")
+	box := "struct Box { n int }\n"
+	expect("a struct inside", site("box Box", box, "app.box.n = 2"), "it sets n of a Box")
+	expect("by another name", site("box Box", box, "b := app.box\n\tb.n = 2"), "it sets n of a Box")
+	expect("in another function", site("box Box", box + "\nfn count(b Box) { b.n += 1 }\n", "count(app.box)"), "it sets n of a Box")
+	expect("in a method", site("box Box", box + "\nfn count(b Box) { b.n += 1 }\n", "app.box.count()"), "it sets n of a Box")
+	expect("in a function literal", site("box Box", box, "f := () => { app.box.n += 1 }\n\tf()"), "it sets n of a Box")
+	expect("in a literal that the library calls", site("box Box", box, "db_transaction(app.db, () => {\n\t\tapp.box.n += 1\n\t\treturn 1\n\t})?"), "it sets n of a Box")
+	expect("in a function given to the library", site("box Box", box + "\nfn up(b Box) int {\n\tb.n += 1\n\treturn b.n\n}\n", "println(sum(map([app.box], up)))"), "it sets n of a Box")
+	expect("through an optional", site("box ?Box", box, "if b := app.box { b.n += 1 }"), "it sets n of a Box")
+	expect("through a match", site("kind Kind", box + "enum Kind {\n\tOne(Box)\n\tNoKind\n}\n", "match app.kind {\n\t\tOne(b) { b.n += 1 }\n\t\telse { }\n\t}"), "it sets n of a Box")
+	expect("through a generic struct", site("box Cell[int]", "struct Cell[T] { x T }\n", "app.box.x = 3"), "it sets x of a Cell")
+	expect("in a generic function", site("box Cell[int]", "struct Cell[T] { x T }\n\nfn put[T](c Cell[T], x T) { c.x = x }\n", "put(app.box, 3)"), "it sets x of a Cell")
+	expect("in a catch", site("hits int", "", "db_put(app.db, \"a\", \"b\") catch e { app.hits += 1 }"), "it sets hits of a App")
+	expect("in a loop", site("hits int", "", "for i in 0..3 { if i == 2 { app.hits += 1 } }"), "it sets hits of a App")
+	expect("the settings", site("", "", "app.web.cache = 5"), "it sets cache of a Web")
+	expect("the settings in the context", site("", "", "c.web.cache = 5"), "it sets cache of a Web")
+	expect("the headers", site("", "", "app.web.headers[\"X\"] = c.path"), "it uses headers of a Web")
+	expect("the headers by another name", site("", "", "h := c.web.headers\n\th[\"X\"] = c.path"), "it uses headers of a Web")
+	expect("paths without a token", site("", "", "append(app.web.no_csrf, c.path)"), "it uses no_csrf of a Web")
+	expect("the database itself", site("", "", "app.db = db_open(c.path)?"), "it sets db of a App")
+	expect("inside the database", site("", "", "app.db.path = \"x\""), "it uses path of a Db")
+	expect("a tree", site("top Node", "struct Node {\n\tn int\n\tnext ?Node\n}\n", ""), "the state has a Node inside another one")
+	expect("a function", site("f fn(int) int", "", "println(app.f(1))"), "the state has a fn(int) int")
+}
+
+test "the request" {
+	expect("looking at headers", site("", "", "if has(req.headers, \"x\") { println(req.headers[\"x\"] or \"\") }\n\tfor k, v in c.req.headers { println(k + v) }\n\tprintln(req.headers[\"y\"] or \"\")"), "")
+	expect("a changed path", site("", "", "req.path = \"/\""), "it sets path of a Request")
+	expect("a changed header", site("", "", "req.headers[\"x\"] = c.path"), "it uses headers of a Request")
+	expect("headers by another name", site("", "", "h := req.headers\n\th[\"x\"] = c.path"), "it uses headers of a Request")
+	expect("a header less", site("", "", "delete(c.req.headers, \"x\")"), "it uses headers of a Request")
+	expect("headers given away", site("", "fn f(h map[str]str) { h[\"x\"] = \"\" }\n", "f(req.headers)"), "it uses headers of a Request")
+	expect("a changed upload", site("", "", "if has(c.files, \"f\") { c.files[\"f\"].name = \"x\" }"), "it sets name of a Upload")
+	expect("the parts", site("", "", "println(len(req.parts))"), "it uses parts of a Request")
+}
+
+test "what the handler captures or cannot be seen" {
+	start := "${HEAD}struct App {\n\tweb Web\n\tdb Db\n}\n\nfn one(req Request, app App) !Response { return web_text(web(req, app.web), 200, \"1\") }\nfn main() ! {\n\tapp := App{web: web_setup()?, db: db_open(\"a.db\")?}\n"
+	expect("a literal", "${start}\tweb_serve(8080, (req Request, app App) => { return web_text(web(req, app.web), 200, \"2\") }, app)?\n}\n", "")
+	expect("a captured list", "${start}\tseen := [1]\n\tweb_serve(8080, (req Request, app App) => {\n\t\tappend(seen, 1)\n\t\treturn web_text(web(req, app.web), 200, \"\${len(seen)}\")\n\t}, app)?\n}\n", "the handler is a variable or captures values")
+	expect("a variable", "${start}\th := one\n\tif len(args()) > 0 { h = one }\n\tweb_serve(8080, h, app)?\n}\n", "the handler is a variable or captures values")
+	expect("a parameter", "${HEAD}struct App {\n\tweb Web\n\tdb Db\n}\n\nfn one(req Request, app App) !Response { return web_text(web(req, app.web), 200, \"1\") }\nfn run_it(h fn(Request, App) !Response, app App) ! { web_serve(8080, h, app)? }\nfn main() ! { run_it(one, App{web: web_setup()?, db: db_open(\"a.db\")?})? }\n", "the handler is a variable or captures values")
+	// One site that may not is enough for all of the program.
+	expect("two sites", "${HEAD}struct App {\n\tweb Web\n\tn int\n}\n\nfn one(req Request, w Web) !Response { return web_text(web(req, w), 200, \"1\") }\nfn two(req Request, app App) !Response {\n\tapp.n += 1\n\treturn web_text(web(req, app.web), 200, \"\${app.n}\")\n}\n\nfn second(app App) { web_serve(8081, two, app) catch e { } }\n\nfn main() ! {\n\tspawn(second, App{web: web_setup()?})\n\tweb_serve(8080, one, web_setup()?)?\n}\n", "it sets n of a App")
+}
+
+test "values and functions of the library that are not made for this" {
+	expect("a connection", site("pg Pg", "", ""), "the state has a Pg")
+	expect("a socket", site("out ?NetConn", "", ""), "the state has a NetConn")
+	expect("a program", site("p ?Proc", "", ""), "the state has a Proc")
+	expect("receiving", site("asks chan str", "", "println(recv(app.asks)?)"), "it calls __chan_recv")
+	expect("receiving for a while", site("asks chan str", "", "println(recv(app.asks, 10) or \"\")"), "it calls __chan_recv_ms")
+	expect("receiving in a loop", site("asks chan str", "", "for x in app.asks { println(x) }"), "it calls __chan_recv")
+	expect("waiting for one of two", site("asks chan str", "", "println(select(app.asks, app.asks, 1))"), "it calls __sel_wait")
+	expect("closing", site("asks chan str", "", "close(app.asks)"), "it calls __chan_close")
+	expect("a file as a counter", site("", "", "write_file(\"n\", str(parse_int(read_file(\"n\") or \"0\")? + 1))?"), "it calls write_file")
+	expect("an upload", site("", "", "if has(c.files, \"f\") { web_save(c.files[\"f\"], \"f\")? }"), "it calls web_save")
+	expect("a function that writes, as a value", site("", "", "for f in [delete_file] { f(\"x\") catch e { } }"), "it calls delete_file")
+	expect("another program", site("", "", "println(run(\"date\")?.out)"), "it calls run")
+	expect("a thread", site("", "fn work(n int) { println(n) }\n", "t := spawn(work, 1)\n\twait(t)"), "it calls __spawn")
+	expect("a second database", site("", "", "d := db_open(\"b.db\")?\n\tdb_close(d)"), "it calls db_open")
+	expect("compaction", site("", "", "db_compact(app.db)?"), "it calls db_compact")
+	expect("the end", site("", "", "if c.path == \"/end\" { exit(0) }"), "it calls exit")
+	expect("the same numbers", site("", "", "random_seed(5)"), "it calls random_seed")
+	expect("another site", site("", "", "println(http_get(\"http://127.0.0.1/\")?.body)"), "it calls http_get")
+	expect("code that is not Lychee", site("", "extern \"kernel32.dll\" fn GetTickCount() i32\n", "println(GetTickCount())"), "it calls GetTickCount, which is not Lychee")
+	expect("the name of one in the list", site("n int", "fn trim(app App) str {\n\tapp.n += 1\n\treturn \"\"\n}\n", "println(trim(app))"), "it sets n of a App")
+}
+
+// Each name in the lists is a function: another library would leave a hole, and a wrong name does nothing.
+test "the lists name functions of the library" {
+	defined := make(map[str]bool)
+	for n in list_dir("std")? {
+		for line in lines(read_file("std/${n}")?) {
+			if !starts_with(line, "fn ") { continue }
+			name := line[3..]
+			end := 0
+			while end < len(name) && (is_letter(name[end]) || is_digit(name[end]) || name[end] == '_') { end += 1 }
+			defined[name[..end]] = true
+		}
+	}
+	for n in split(replace(check.BESIDE, "\n", " "), " ") {
+		if n != "" && !has(defined, n) { println("not in std: ${n}") }
+		assert n == "" || has(defined, n)
+	}
+	// Those that the checker writes may be instructions of the compiler.
+	written := ""
+	for n in list_dir("compiler/check")? {
+		if n != "beside.lych" { written = written + read_file("compiler/check/${n}")? }
+	}
+	for n in split(replace(check.BESIDE_INNER, "\n", " "), " ") {
+		if n != "" && !contains(written, "\"${n}") { println("not in the checker: ${n}") }
+		assert n == "" || contains(written, "\"${n}")
+	}
+}
+
+test "the examples" {
+	want := {"examples/app.lych": "", "examples/reset.lych": "", "examples/signin.lych": "the state has a Oauth", "examples/board/main.lych": "it calls"}
+	for path, w in want {
+		r := load.load(path, load.CHECK, "std")
+		assert len(r.diags) == 0
+		out := check.check(r.prog)
+		assert len(out.diags) == 0
+		got := reason(out)
+		if (w == "" && got != "") || !starts_with(got, w) { println("${path}: ${got}") }
+		assert starts_with(got, w) && (w != "" || got == "")
+	}
+}
