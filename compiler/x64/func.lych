@@ -237,6 +237,7 @@ fn emit(g native.Gen, f ir.Func, al back.Alloc, info native.Info, short []bool) 
 		k := 0
 		while k < len(insts) {
 			i := insts[k]
+			if i.at != 0 { native.note_line(a, i.at) }
 			if k + 1 < len(insts) {
 				j := insts[k + 1]
 				if i.op == ir.IR_BIN && i.sub == ir.IB_FSET && i.x > ir.CC_NE && j.op == ir.IR_BR && j.sub <= ir.CC_NE && j.b == 0 && j.a == ir.reg(i.d) && info.nuse[i.d] == 1 {
@@ -265,6 +266,7 @@ fn xe_stub(e Emit, s native.Stub) {
 	a := e.a
 	native.bind(a, s.entry)
 	if s.kind == native.XT_RELEASE {
+		if s.place != 0 { native.note_line(a, s.place) }
 		regs := make([]int, 0)
 		for r in back.caller_order() {
 			if (s.saved >> r) & 1 != 0 { append(regs, r) }

@@ -1202,6 +1202,7 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 
 ```
 lychee run file.lych        compile and run
+lychee profile file.lych    run it and say which lines take the time
 lychee test file.lych       run the test blocks; prints failures and a summary line
 lychee check file.lych      errors only
 lychee fmt [path...]        put files, or the .lych files of directories, in the canonical layout; the current
@@ -1223,6 +1224,24 @@ lychee upgrade              replace this lychee with the latest release
 ```
 
 `lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
+
+`lychee profile [--memory] [--for SECONDS] file.lych [args...]` runs a program and then reports, on standard error, where its time goes: about a thousand times a second it notes where the program is. Each of the first lines of the report is a line of your own files, with the time of everything that the library and the runtime do for it, what that was, and the calls that led there; below are the functions, with and without what they call:
+
+```
+profile of log.lych: ran 0.23 s, of the processor 0.22 s in the program and 0.00 s in the system
+
+   time  line, with all that the library does for it
+  59.9%  log.lych:6 in main:  p := split(line, " ")
+         split 59.5%, growing lists 0.4%
+  12.4%  log.lych:5 in main:  while line := read_line() {
+         read_line 11.6%, cutting and joining texts 0.4%, searching 0.4%
+```
+
+- `--memory` counts the objects that are made (texts, lists, structs, maps) instead of the time. A program makes few of them where it is fast.
+- `--for 10` stops a program that does not end by itself, such as a server, after ten seconds. Ctrl+C does the same.
+- Only the time of the processor counts, in all threads: a program that waits for the network or the disk shows in the first line, where "ran" is much more than the rest. The lines are those of the optimized program, so a line may get a part of its neighbour's time.
+- On Linux the counters of the kernel take the samples, and nothing is added to the program. Where the system forbids them (`kernel.perf_event_paranoid` above 2, most containers) a timer inside the program does it, some 250 times a second; with `LYCHEE_PERF=0` too. On Windows a thread inside the program does it, without the rights of an administrator. The report says which one it was.
+- It works for programs on Windows and on Linux with x86-64, each on its own system. Programs that yours starts are left out, unless they are the same file.
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
 

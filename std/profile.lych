@@ -1,0 +1,83 @@
+// What `lychee profile` puts into a program besides itself: samples of where it is, written to
+// the file that LYCHEE_PROFILE names. No other program has this file.
+//
+// A sample is a list of words: how many they are, how much it stands for, the place in the code,
+// the time of the processor in the program and in the system so far (microseconds, 0 where the
+// command asks the system itself), three words not used, and then the words of the stack that
+// may be return addresses: the place in the code, and above it, from bit 32 on, how many words
+// above the stack pointer it stood. compiler/commands/profile_read.lych reads them.
+//
+// The state is a block of pages that no thread owns, at __proc + 56: +0 a lock, +8 the file, +16
+// and +24 the start and the end of the code, +32 the objects made so far, +40 the count at which
+// the next one is sampled, +48 the count at the last sample, +56 the state of a random number;
+// +64 the words that the system fills in, +4096 the sample.
+
+const __PROFILE_HEAD = 8
+const __PROFILE_WORDS = 2000
+// How far up the stack is looked at.
+const __PROFILE_STACK = 65536
+
+fn __profile_start() {
+	to := __os_env("LYCHEE_PROFILE") or ""
+	if to == "" { return }
+	s := __os_pages(65536)
+	if s == 0 { return }
+	table := __trace_table()
+	last := table + 8 + __tr_word(table) * 8
+	__st(s + 8, __profile_open(to[1..]))
+	if __ld(s + 8) < 0 { return }
+	__st(s + 16, __code_start())
+	__st(s + 24, __code_start() + __tr_word(last) + (__tr_num(table + __tr_word(last + 4)) & __TR_VALUE))
+	__st(s + 56, 88172645463325252)
+	__st(__proc_block() + 56, s)
+	if to[0] == 'm' { __st(s + 40, 1) } else { __profile_clock(s) }
+}
+
+// Collects a sample of a stack. The caller holds the lock. It must not make an object: the
+// thread may have been stopped anywhere, even while it was making one itself.
+fn __profile_take(s int, pc int, sp int, top int, weight int) {
+	from := __ld(s + 16)
+	to := __ld(s + 24)
+	out := s + 4096
+	n := __PROFILE_HEAD
+	p := sp
+	while p < top && n < __PROFILE_WORDS {
+		v := __ld(p)
+		if v >= from && v < to {
+			__st(out + n * 8, (v - from) | (((p - sp) >> 3) << 32))
+			n += 1
+		}
+		p += 8
+	}
+	__st(out, n)
+	__st(out + 8, weight)
+	__st(out + 16, -1)
+	if pc >= from && pc < to { __st(out + 16, pc - from) }
+}
+
+// Called where an object is made, with --memory. The more there were, the rarer a sample is: a
+// program that makes a thousand million has some ten thousand. The distance is random, so that
+// a loop which makes objects in turns has all of them seen.
+fn __profile_object() {
+	if __proc == 0 { return }
+	s := __ld(__proc + 56)
+	if s == 0 { return }
+	n := __xadd(s + 32, 1) + 1
+	if n >= __ld(s + 40) { __profile_made(s, n, __sp(), __pc()) }
+}
+
+fn __profile_made(s int, n int, sp int, pc int) {
+	while __cas(s, 0, 1) != 0 { __pause() }
+	if n > __ld(s + 48) {
+		x := __ld(s + 56)
+		x = x ^ (x << 13)
+		x = x ^ ((x >> 7) & 144115188075855871)
+		x = x ^ (x << 17)
+		__st(s + 56, x)
+		__profile_take(s, pc, sp, __profile_top(s, sp), n - __ld(s + 48))
+		__st(s + 48, n)
+		__st(s + 40, n + 1 + (x & 1073741823) % (n / 500 + 1))
+		__profile_write(s)
+	}
+	__xchg(s, 0)
+}

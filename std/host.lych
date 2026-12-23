@@ -159,3 +159,18 @@ fn host_exec(mem []byte, path int, args []int, vars []int) int {
 	for l in lists { append(l, 0) }
 	return __os_syscall(59, base + path, __ld(__addr(lists[0]) + 16), __ld(__addr(lists[1]) + 16), 0, 0, 0)
 }
+
+// What has come into a ring of samples of the kernel (perf_event_open), mapped at `at` with one
+// page in front of `size` bytes, a power of two; the kernel may then use their place again.
+fn host_ring(at int, size int) []byte {
+	head := __ld(at + 1024)
+	tail := __ld(at + 1032)
+	b := make([]byte, head - tail)
+	to := __ld(__addr(b) + 16)
+	from := tail & (size - 1)
+	n := min(size - from, head - tail)
+	__copy(to, at + 4096 + from, n)
+	__copy(to + n, at + 4096, head - tail - n)
+	__st(at + 1032, head)
+	return b
+}

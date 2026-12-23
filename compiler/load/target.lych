@@ -57,6 +57,15 @@ fn names(list str) []str {
 
 // With LINUX of load.lych: for ARM64 instead of x86-64.
 const ARM = 512
+// Added to a mode: the program samples itself for `lychee profile` (std/profile.lych), its time
+// or with OBJECTS also the objects that it makes.
+const PROFILE = 1024
+const OBJECTS = 2048
+
+// The source of a library file with the objects it makes counted.
+fn counted(src str) str {
+	return replace(src, "\t__live = __live + 1\n", "\t__live = __live + 1\n\t__profile_object()\n")
+}
 
 // The target of a mode of load (LINUX, WASM, CHIP, S3 of load.lych, ARM).
 fn of(mode int) Target {

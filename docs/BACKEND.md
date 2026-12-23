@@ -313,6 +313,10 @@ Tables follow the functions that read them: the table of types is written when `
 
 **The files.** Zeros are not in the file: globals are memory behind the data. A program with data that changes (texts as objects) has two segments or sections, as before. One without has its constants behind the code, in the part that can be read and run and never written. For Linux that is one segment and the mark that the stack holds no code. For Windows it is one section, `.text`, with the import tables in it, as Microsoft's linker makes with `/MERGE:.rdata=.text`: the system writes the addresses of the imports before the program starts and takes the right to write away again. 512 bytes of headers and one block of 512 are the least that a file with these alignments can have. The manifest, which asks for UTF-8 in the functions that take text, is there when a program calls one. The block of relocations always is: without one Windows would not move the image to a random address.
 
+## The profiler
+
+`lychee profile` (`compiler/commands/profile*.lych`) builds the program with `lower.Cx.lines`: each instruction of the intermediate form then carries the line it was made for (`ir.Inst.at`), inlining keeps the calls around it, and the generator notes at which byte another line starts. The machine code is the same. A pass that makes a new instruction may leave `at` 0; the code then counts for the line before it. A sample is the place in the code and the words of the stack that point into the code; the frames that the compiler still has in memory say which of them are return addresses. On Linux the samples come from `perf_event_open`, else from `std/profile.lych` inside the program, which the loader adds with the modes `PROFILE` and `OBJECTS` only. `tests/tools/profile_check.py` runs it on programs whose answer is known.
+
 ## WebAssembly
 
 Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user's side). It takes the optimized form and ends the same way as the others, with the bytes of a file:

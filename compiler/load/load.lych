@@ -432,12 +432,17 @@ fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
 	l := Loader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: of(mode), diags: make([]syntax.Diag, 0), links: make([][]check.Link, 0), user_ids: make(map[str]int), dirs: make(map[str]bool), pkg: Pkg{}, ide: ide, kept: kept}
 	base := ld_base(l.target)
+	if mode & PROFILE != 0 {
+		append(base, "profile")
+		append(base, "os_${l.target.name}_profile")
+	}
 	l.main_file = len(base)
 	for name in base {
 		src := std_text(l, name) catch e {
 			diag(l, "std/${name}", tree.pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
 		}
+		if mode & OBJECTS != 0 { src = counted(src) }
 		if !ld_add(l, "std/${name}", src, true, "") { return l }
 	}
 	if l.target.prefix != "" { ld_replace(l, l.target.prefix, l.target.replaces, true) }
@@ -571,6 +576,7 @@ fn main_rest(l Loader, mode int) Loaded {
 	if mode & RAW != 0 { prog.trusted[l.main_file] = true }
 	entry := ld_entry(l, mode & 3)
 	if entry == "" { return Loaded{prog: prog, diags: l.diags} }
+	if mode & PROFILE != 0 { entry = replace(entry, "__os_guard(true)\n", "__os_guard(true)\n\t__profile_start()\n") }
 	if !ld_add(l, "<entry>", entry, true, "") { return Loaded{prog: prog, diags: l.diags} }
 	return Loaded{prog: prog, diags: l.diags}
 }

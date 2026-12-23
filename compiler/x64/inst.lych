@@ -94,7 +94,7 @@ fn inst(e Emit, i ir.Inst, pos int, next int) {
 		xm_rm(a, 0, 0xFF, 1, r, -1, 1, -8)
 		jcc(a, ir.CC_EQ, entry)
 		native.bind(a, after)
-		append(e.stubs, native.Stub{kind: native.XT_RELEASE, entry: entry, back: after, reg: r, saved: live_across(e, pos)})
+		append(e.stubs, native.Stub{kind: native.XT_RELEASE, entry: entry, back: after, reg: r, saved: live_across(e, pos), place: native.noted(e.a)})
 	} else if op == ir.IR_RET {
 		if i.x == 1 { move(e, back.RA_RAX, i.a) }
 		if i.y == 1 { move(e, back.RA_RDX, i.b) }

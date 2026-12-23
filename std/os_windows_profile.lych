@@ -1,0 +1,81 @@
+// Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych).
+// A thread of its own stops each of the others a thousand times a second, looks where it is and
+// lets it go on. That needs no rights beyond those of the program.
+
+extern "kernel32.dll" "CreateFileA" fn __profile_file(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
+extern "kernel32.dll" "WriteFile" fn __profile_put(h int, buf int, n int, got int, ov int) int
+extern "kernel32.dll" "CreateWaitableTimerExW" fn __profile_timer(sec int, name int, flags int, access int) int
+extern "kernel32.dll" "SetWaitableTimer" fn __profile_due(h int, due int, period int, f int, arg int, resume int) i32
+extern "kernel32.dll" "SetThreadPriority" fn __profile_first(h int, p int) i32
+extern "kernel32.dll" "GetCurrentThreadId" fn __profile_me() i32
+extern "kernel32.dll" "GetThreadId" fn __profile_id(h int) i32
+extern "kernel32.dll" "QueryThreadCycleTime" fn __profile_cycles(h int, out int) i32
+extern "kernel32.dll" "SuspendThread" fn __profile_stop(h int) i32
+extern "kernel32.dll" "ResumeThread" fn __profile_go(h int) i32
+extern "kernel32.dll" "GetThreadContext" fn __profile_context(h int, ctx int) i32
+extern "kernel32.dll" "GetProcessTimes" fn __profile_times(h int, made int, ended int, kernel int, user int) i32
+extern "ntdll.dll" "NtGetNextThread" fn __profile_next(process int, h int, access int, attributes int, flags int, out int) i32
+
+// FILE_APPEND_DATA, shared, OPEN_ALWAYS: programs that this one starts from its own file add
+// their samples.
+fn __profile_open(path str) int {
+	return __profile_file(path, 4, 3, 0, 4, 128, 0)
+}
+
+fn __profile_write(s int) {
+	__profile_times(-1, s + 80, s + 88, s + 96, s + 104)
+	__st(s + 4096 + 24, __ld(s + 104) / 10)
+	__st(s + 4096 + 32, __ld(s + 96) / 10)
+	__profile_put(__ld(s + 8), s + 4096, __ld(s + 4096) * 8, s + 72, 0)
+}
+
+// The end of the stack that sp is in, or as far as a sample looks.
+fn __profile_top(s int, sp int) int {
+	// Address and size of the pages around it.
+	if __vquery(sp, s + 128, 48) == 0 { return sp }
+	return min(__ld(s + 128) + __ld(s + 128 + 24), sp + __PROFILE_STACK)
+}
+
+fn __profile_clock(s int) {
+	__create_thread(0, 0, __profile_thread, s, 0, 0)
+}
+
+// Runs without globals of its own: it must not read one, make an object or print.
+fn __profile_thread(s int) {
+	me := __profile_me()
+	// THREAD_PRIORITY_TIME_CRITICAL: it has to come up while the others keep the machine busy.
+	__profile_first(-2, 15)
+	// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, from Windows 10 1803 on.
+	timer := __profile_timer(0, 0, 2, 2031619)
+	// CONTEXT, aligned to 16
+	ctx := s + 1024
+	while true {
+		if timer == 0 { __sleep(1) } else {
+			__st(s + 64, -10000)
+			__profile_due(timer, s + 64, 0, 0, 0, 0)
+			__wait_handle(timer, -1)
+		}
+		h := 0
+		while true {
+			// THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION
+			end := __profile_next(-1, h, 74, 0, 0, s + 112) != 0
+			if h != 0 { __close_handle(h) }
+			if end { break }
+			h = __ld(s + 112)
+			if __profile_id(h) == me { continue }
+			// One that runs right now has more cycles when asked again; one that waits is let alone.
+			__profile_cycles(h, s + 120)
+			__profile_cycles(h, s + 128)
+			if __ld(s + 120) == __ld(s + 128) || __profile_stop(h) < 0 { continue }
+			// CONTEXT_CONTROL
+			__st(ctx + 48, 1048577)
+			ok := __profile_context(h, ctx) != 0
+			if ok {
+				sp := __ld(ctx + 152)
+				__profile_take(s, __ld(ctx + 248), sp, __profile_top(s, sp), 1)
+			}
+			__profile_go(h)
+			if ok { __profile_write(s) }
+		}
+	}
+}

@@ -54,6 +54,13 @@ fn relocate(s []byte, at int, entry int, count int) {
 	le(s, entry - (at + EL_STUB), 4)
 }
 
+// Where the code starts in the file, and in the image.
+fn text_at(segments int, size int) int {
+	at := EL_EHDR + segments * EL_PHDR
+	if size > EL_TINY { at = (at + EL_ALIGN - 1) / EL_ALIGN * EL_ALIGN }
+	return at
+}
+
 // The bytes of the executable. Uses up the code and data of p, which has no imports: the
 // driver reports those for this target before it gets here.
 fn el_build(p Output) []byte {
@@ -62,8 +69,7 @@ fn el_build(p Output) []byte {
 	apart := len(data) > 0
 	segments := 2
 	if apart || p.zeros > 0 { segments = 3 }
-	text_off := EL_EHDR + segments * EL_PHDR
-	if len(code) > EL_TINY { text_off = (text_off + EL_ALIGN - 1) / EL_ALIGN * EL_ALIGN }
+	text_off := text_at(segments, len(code))
 	// The code, the relocating stub with one 32-bit word per address, then the data.
 	start := text_off + len(code)
 	words := len(p.data_at) + len(p.code_at)
