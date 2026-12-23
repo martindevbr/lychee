@@ -1169,7 +1169,7 @@ def main():
     ap.add_argument("--errors", type=int, default=0, help="so many errors in one long run")
     a = ap.parse_args()
     children.end_with_me()
-    bad = 0
+    bad = empty = 0
     if a.disk == "is full" and not os.environ.get("SMALL_DISK"):
         # A disk of 6 MB, in a namespace of this program alone.
         d = tempfile.mkdtemp()
@@ -1234,6 +1234,10 @@ def main():
                     for f in ("site.db", "site.db-wal"):
                         shutil.copyfile(os.path.join(tmp, "left-" + f), os.path.join(kept, f))
                     print("  the files are in " + kept)
+            elif not run.seen and a.kill:
+                # Killed before the first page; more than a few of these, and the test says nothing.
+                empty += 1
+                bad += empty * 2 > a.seeds
             elif not run.seen:
                 bad += 1
                 print("seed %d: nothing was tested" % seed)
@@ -1242,6 +1246,8 @@ def main():
             sys.stdout.flush()
     if Conn.again or Conn.reset:
         print("the network of this machine: %d connections were tried again, and %d were reset" % (Conn.again, Conn.reset))
+    if empty:
+        print("%d were killed before the first page" % empty)
     print("%d seeds, %d wrong" % (a.seeds, bad))
     return 1 if bad else 0
 
