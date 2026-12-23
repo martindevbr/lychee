@@ -477,6 +477,8 @@ def many_std(tmp, broken, tight=False, errors=False):
     # The thread that writes gives over to a new one after a few runtime errors.
     db_threads.change(std, "http_seats", "	return 100000\n", "	return 2000\n")
     db_threads.change(std, "web_many", "	while worn {\n", "	while worn {\n		__eprint(\"another thread writes\\n\")\n")
+    # Some threads run handlers themselves, the others ask the pool.
+    db_threads.change(std, "web_many", "fn __web_room() int { return max(2 * cpus(), 16) }", "fn __web_room() int { return 5 }")
     # The pauses do not count as slow work, and chance decides too who runs a request.
     p = os.path.join(std, "web_many.lych")
     t = open(p, encoding="utf-8").read()
@@ -970,6 +972,27 @@ def comes_back(ask, secs=10):
     return said
 
 
+def step_by_step(run, ask):
+    """One request after the other, each with an error at the next call of the system, and the four calls after it: also a
+    commit whose record is in the log, cannot be synced and cannot be taken out."""
+    begin = time.time()
+    conn = Conn("127.0.0.1", run.port, timeout=60)
+    for n in range(-8, 14):
+        if n > 0:
+            ask("/fail/2/%d" % n)
+        op = "n%d-%d" % (run.part, n)
+        form = urllib.parse.urlencode({"id": op, "read": KEYS[n % 60], "write": KEYS[n % 60] + "," + KEYS[(n + 7) % 60], "later": ""})
+        conn.request("POST", "/do/plain", form, {"Content-Type": "application/x-www-form-urlencoded"})
+        r = conn.getresponse()
+        run.sent[op] = ("plain", r.status, r.read().decode())
+        ask("/fail/0/0")
+        if comes_back(ask) != "true":
+            run.wrong.append("%s: the database does not come back" % op)
+            break
+    conn.close()
+    return time.time() - begin
+
+
 def hurt(run, ask, tmp, a):
     """Lets the disk refuse everything for some seconds, or fills it, while the clients go on."""
     begin, part = time.time(), 1000 * (run.part + 1)
@@ -1066,10 +1089,10 @@ def errors(tmp, exe, seed, a):
                 what = "the disk " + a.disk
                 before = tried()
                 run.part = turn
-                took = hurt(run, ask, tmp, a)
+                took = step_by_step(run, ask) if a.disk == "breaks" else hurt(run, ask, tmp, a)
                 alive = comes_back(ask, 70)
                 # At once, after 1, 2 and 4 seconds, and the one that finds the disk well again.
-                if tried() - before > 6:
+                if a.disk != "breaks" and tried() - before > 6:
                     run.wrong.append("%d tries to open a database in %d s" % (tried() - before, took))
             elif kind in (5, 6):
                 ask("/deep-near")
@@ -1140,7 +1163,7 @@ def main():
     ap.add_argument("--sites", action="store_true", help="the example sites instead, with many visitors")
     ap.add_argument("--ways", action="store_true", help="with --errors: which ways out were not walked")
     ap.add_argument("--verbose", action="store_true")
-    ap.add_argument("--disk", choices=["refuses", "is full"], help="with --errors: each time the disk refuses everything for some seconds, or is full (Linux)")
+    ap.add_argument("--disk", choices=["refuses", "is full", "breaks"], help="with --errors: each time the disk refuses everything for some seconds, or is full (Linux), or breaks at each step of one request")
     ap.add_argument("--errors", type=int, default=0, help="so many errors in one long run")
     a = ap.parse_args()
     children.end_with_me()
@@ -1152,7 +1175,7 @@ def main():
         env = dict(os.environ, SMALL_DISK=d)
         return subprocess.run(["unshare", "-Urm", "sh", "-c", cmd, d, sys.executable] + sys.argv, env=env).returncode
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        env = dict(os.environ, LYCHEE_STD=many_std(tmp, a.broken, errors=("refuse" if a.disk else a.errors > 0)))
+        env = dict(os.environ, LYCHEE_STD=many_std(tmp, a.broken, errors=("refuse" if a.disk in ("refuses", "is full") else a.errors > 0)))
         if a.sites:
             return 0 if sites(tmp, env, a.clients) else 1
         # The cases of the rule one by one, then sites at random.

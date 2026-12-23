@@ -488,7 +488,8 @@ fn main() ! {
 CALLS = '''
 fn __os_pwrite(h int, p int, n int, off int) bool {
 	if __inject(1) {
-		__os_pwrite0(h, p, n / 2, off)
+		// A few bytes go whole or not at all.
+		if n > 64 { __os_pwrite0(h, p, n / 2, off) }
 		return false
 	}
 	return __os_pwrite0(h, p, n, off)
