@@ -19,7 +19,7 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 
 ## Memory
 
-- **Cycles are freed late, and cost time.** Values that refer to each other are found by a search in small steps, not when the last reference to them goes. Only programs whose types can form cycles pay: 1.1 to 6 times the time in the programs measured ([research](research/12-cycles.md)). The largest group of such values is counted in one go before it is freed, 14 ms for a million of them. A channel that holds a message with itself inside is never freed. The compiler still refuses the plainest cycles (E030).
+- **Cycles are freed late, and cost time.** Values that refer to each other are found by a search in small steps, not when the last reference to them goes. Only programs whose types can form cycles pay: 1.1 to 10 times the time in the programs measured ([research](research/12-cycles.md)). The largest group of such values is counted in one go before it is freed, 14 ms for a million of them. A channel that holds a message with itself inside is never freed. The compiler still refuses the plainest cycles (E030).
 - **Small objects keep their memory.** Freed blocks of up to 512 KB are reused by the program and go back to the system only when their thread ends, which the main thread does with the program. Of larger ones, up to 64 MB may wait to be used again, and the rest goes back.
 - **Structs are always references.** There are no value structs, and no structs inside a list without a block of their own. So sorting structs with a comparison is slower than in Rust: `sort_by` with a key is the fast way.
 

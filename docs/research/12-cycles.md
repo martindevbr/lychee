@@ -19,13 +19,13 @@
 
 | Program | Before | After |
 |---|---|---|
-| 1,000,000 requests that leave 4 objects in a cycle | 0.2 s, 618 MB and growing | 0.7 s, 12 MB |
+| 1,000,000 requests that leave 4 objects in a cycle | 0.2 s, 618 MB and growing | 0.8 s, 12 MB |
 | The same beside 100,000 users that stay | 0.2 s, 637 MB | 1.5 s, 159 MB |
-| List of a million nodes, both directions, built four times | 72 ms, 133 MB | 415 ms, 140 MB |
-| Search tree, 5 times 100,000 insertions (no cycle in it) | 100 ms, 6.6 MB | 186 ms, 16 MB |
-| Graph of 100,000 nodes and 400,000 edges, 5 times | 161 ms, 61 MB | 595 ms, 71 MB |
-| The compiler builds itself (its trees could have cycles) | 633 ms | 697 ms |
-| The compiler checks itself | 173 ms | 215 ms |
+| List of a million nodes, both directions, built four times | 51 ms, 133 MB | 501 ms, 146 MB |
+| Search tree, 5 times 100,000 insertions (no cycle in it) | 102 ms, 6.6 MB | 198 ms, 16 MB |
+| Graph of 100,000 nodes and 400,000 edges, 5 times | 113 ms, 61 MB | 539 ms, 71 MB |
+| The compiler builds itself (its trees could have cycles) | 638 ms | 694 ms |
+| The compiler checks itself | 175 ms | 216 ms |
 
 The longest pause was 14 ms, for one group of a million objects, and 0.3 ms for a server with small ones.
 
