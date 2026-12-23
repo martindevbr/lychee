@@ -165,7 +165,7 @@ def machine():
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--runs", type=int, default=15)
-    ap.add_argument("--par-runs", type=int, default=5)
+    ap.add_argument("--par-runs", type=int, default=15)
     ap.add_argument("--only", default=",".join(BENCHES + ["parallel"]))
     ap.add_argument("--langs", default="")
     ap.add_argument("--skip-parallel", action="store_true")
@@ -244,21 +244,23 @@ def main():
 
     if "parallel" in only:
         expected = None
-        for name, argv in programs["parallel"].items():
-            row = {}
-            counts = THREADS if name != "Python" else [12]
-            for t in counts:
-                mask = 0xFF if t <= 8 else 0xFFF
-                ts = []
-                for _ in range(a.par_runs):
-                    s, o = timed(argv + [str(t)], mask, capture=True)
+        # In turns as well: with 4 threads on the 4 cores of the first 8 processors, whatever else
+        # runs puts two threads on one core, and a run takes up to half as long again.
+        rows = {name: {t: [] for t in (THREADS if name != "Python" else [12])} for name in programs["parallel"]}
+        for t in THREADS:
+            mask = 0xFF if t <= 8 else 0xFFF
+            for k in range(a.par_runs):
+                names = [n for n in rows if t in rows[n]]
+                for name in names[k % len(names):] + names[:k % len(names)]:
+                    s, o = timed(programs["parallel"][name] + [str(t)], mask, capture=True)
                     expected = expected or o
                     if o != expected:
                         raise RuntimeError(f"parallel {name}: {o} != {expected}")
-                    ts.append(s)
-                row[str(t)] = round(statistics.median(ts), 4)
-                print(f"parallel  {name:11} {t:2} threads  median {statistics.median(ts):7.3f} s", flush=True)
-            result["parallel"][name] = row
+                    rows[name][t].append(s)
+        for name, row in rows.items():
+            for t, ts in row.items():
+                print(f"parallel  {name:11} {t:2} threads  median {statistics.median(ts):7.3f} s   best {min(ts):7.3f} s", flush=True)
+            result["parallel"][name] = {str(t): round(statistics.median(ts), 4) for t, ts in row.items()}
         result["parallel_output"] = expected
         result["parallel_runs"] = a.par_runs
         out_path.write_text(json.dumps(result, indent=1) + "\n", newline="\n")
