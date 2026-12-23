@@ -97,7 +97,8 @@ CLAIMS = [
     (START, "int overflow", STOPS, "x := 9223372036854775807\n println(x + len(args()) + 1)"),
     (START, "division by zero", STOPS, "println(1 / len(args()))"),
     (START, "`b := a` shares, `a[..]` copies a list", YES, "a := [1]\n b := a\n c := a[..]\n append(b, 2)\n assert a == [1, 2] && c == [1]"),
-    (START, "holds the same row n times", YES, "g := make([][]int, 2, make([]int, 2, 0))\n g[0][0] = 1\n assert g[1][0] == 1"),
+    (START, "is n rows of them", YES, "g := map(make([]int, 2), _ => make([]int, 2, 0))\n g[0][0] = 1\n assert g[1][0] == 0 && len(g) == 2"),
+    (START, "is n rows of them", NO, "g := make([][]int, 2, make([]int, 2, 0))"),
     (START, "`s[i]` and `for c in s` give bytes", YES, 's := "ab"\n for c in s { assert c == s[0] || c == \'b\' }\n assert "${s[0]}" == "97" && chr(s[0]) == "a"'),
     (START, "the order is that of insertion", YES, 'assert keys({"b": 1, "a": 2}) == ["b", "a"]'),
     (START, "Keys are str or int", NO, "m := make(map[float]int)"),
@@ -107,7 +108,8 @@ CLAIMS = [
     (START, "has to give the fields that are structs or enums", NO, "struct A { x int }\nstruct B { a A }\nfn main() { println(B{}) }"),
     (START, "Variants of all enums", NO, "enum A { X }\nenum B { X }\nfn main() { }"),
     (CLI, "and gives 1", YES, 'import "std/fs"\ntest "x" {\n write_file("claim.lych", "fn main() ! { fail \\"boom\\" }")?\n r := run([env("LYCHEE") or "", "run", "claim.lych"])?\n assert r.code == 1 && starts_with(r.err, "error: boom")\n delete_file("claim.lych")?\n}'),
-    (CLI, "makes one level and fails when it is there", YES, 'import "std/fs"\ntest "x" {\n make_dir("claimed")?\n assert is_dir("claimed") && error_of(make_dir("claimed")) != none && error_of(make_dir("claims/a/b")) != none\n delete_dir("claimed")?\n}'),
+    (CLI, "makes those above it too and is fine when it is there", YES, 'import "std/fs"\ntest "x" {\n make_dir("claimed/a")?\n make_dir("claimed/a")?\n assert is_dir("claimed/a")\n delete_tree("claimed")?\n}'),
+    (CLI, "with `/` on every system", YES, 'import "std/fs"\ntest "x" { assert path_join("a", "b.c") == "a/b.c" && path_parent("a/b.c") == "a" && path_name("a/b.c") == "b.c" && path_ext("a/b.c") == ".c" && path_normalize("a/../b") == "b" }'),
     (PORT, "sorting is stable", YES, "xs := [[1, 2], [0, 2], [2, 1]]\n sort_by(xs, x => x[1])\n assert xs == [[2, 1], [1, 2], [0, 2]]"),
     (PORT, "is never negative", YES, 'import "std/math"\ntest "x" { assert mod(-7, 3) == 2 && wrapping_mul(9223372036854775807, 2) == -2 }'),
     (BUGS, "keeps empty pieces", YES, 'assert split("a  b", " ") == ["a", "", "b"] && split("", ",") == [""]'),
@@ -237,22 +239,9 @@ def check_claim(cwd, page, words, kind, code):
 
 # Each message in the table of debugging.md that has no useful `fix:`, and a program that gets it.
 MESSAGES = {
-    "cannot compare byte with str": 's := "a"\n assert s[0] == "a"',
-    "left operand of '+': expected int, got []int": "xs := [1] + [2]",
-    "expected ']', found keyword 'for'": "xs := [x for x in [1]]",
-    "expected ')', found string": 'println(f"a")',
-    "unexpected number 1 after statement": "x := true ? 1 : 2",
-    "expected a name, found number 1": "match 1 { 1 { } else { } }",
-    "expected ')', found '='": "fn f(a int = 3) { }",
-    "expected a name, found '('": "struct P { x int }\nfn (p P) f() { }",
-    "unexpected '{' after statement": "try { } catch e { }",
-    "expected an expression, found '.'": "xs := [1]\n  .map(x => x)",
-    "expected '{', found end of line": "if true\n  && true { }",
-    "unexpected character '#'": "x := 1 # one",
     "the name 'Add' is already used": "struct Add { x int }\nenum E { Add(Add) }",
     "'?' needs a fallible function around it": "fn f() int { return parse_int(\"1\")? }",
     "cannot infer U for 'map'": "map([1], x => println(x))",
-    "unknown function 'sha256_hex'": 'println(sha256_hex("a"))',
 }
 
 

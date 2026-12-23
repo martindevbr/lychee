@@ -278,8 +278,68 @@ fn __os_mkdir(path str) bool {
 	return __wasm_at(path, text) && __ok(__wasi_mkdir(__wasm_dir, __wasm_path, __wasm_plen))
 }
 
-fn __os_mkdir_private(path str) {
-	__os_mkdir(path)
+fn __os_mkdir_private(path str) bool {
+	return __os_mkdir(path)
+}
+
+// ---- whole directories, used by std/fs_tree ----
+
+// What a path itself is: 0 nothing, 1 a file, 2 a directory, 3 a link, 4 something else.
+fn __os_kind(path str) int {
+	kind := __wasm_kind(path)
+	if kind < 0 { return 0 }
+	if kind == 4 { return 1 }
+	if kind == 3 { return 2 }
+	if kind == 7 { return 3 }
+	return 4
+}
+
+// True for a directory and for a link to one.
+fn __os_dir_there(path str) bool {
+	text := make([]byte, 0)
+	v := __scratch()
+	return __wasm_at(path, text) && __wasi_path_stat(__wasm_dir, 1, __wasm_path, __wasm_plen, v) == 0 && __ldb(v + 16) == 3
+}
+
+// Opens the file `to`, made when missing, to take the data of the open file h: its descriptor with
+// nothing in it, -1 when it cannot be opened, -2 when it is the same file.
+fn __os_copy_into(h int, to str) int {
+	v := __scratch()
+	__wasi_filestat(h, v)
+	disk := __ld(v)
+	file := __ld(v + 8)
+	fd := __wasm_open(to, 1, __WASM_WRITE, 0)
+	if fd < 0 { return -1 }
+	v = __scratch()
+	if __wasi_filestat(fd, v) == 0 && file != 0 && __ld(v) == disk && __ld(v + 8) == file {
+		__os_close(fd)
+		return -2
+	}
+	__os_truncate(fd, 0)
+	return fd
+}
+
+fn __os_mkdir_like(from str, to str) bool {
+	return __os_mkdir(to)
+}
+
+// Links are not copied here: not every host of WASI makes them. ENOSYS
+fn __os_copy_link(from str, to str) bool {
+	return __ok(52)
+}
+
+// Removes a directory with all that is in it: "", or the path of what could not be removed.
+fn __os_delete_tree(path str) str {
+	if __os_kind(path) == 0 { return "" }
+	names := __os_dir(path) or return path
+	for name in names {
+		at := "${path}/${name}"
+		left := ""
+		if __os_kind(at) == 2 { left = __os_delete_tree(at) } else if !__os_delete(at) { left = at }
+		if left != "" { return left }
+	}
+	if !__os_rmdir(path) { return path }
+	return ""
 }
 
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2

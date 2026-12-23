@@ -79,7 +79,7 @@ test "lookup" {
 - `==` compares any two values of the same type by content. `/` on int rounds toward zero. An int goes where a float is expected; back with `int(x)`, `floor(x)`, `ceil(x)`, `round(x)`.
 - A missing key in `m[k]`, an index or slice out of range (`xs[-1]` too), division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
 - Functions are values: `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`; the type is `fn(int) int`. A literal copies the outer variables it uses; to change shared state, use a struct or a list.
-- Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(r) { } Rect(w, _) { } else { } }`, for enums only.
+- Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(w) | Rect(w, _) { } else { } }`, for enums only.
 - Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. Types are inferred; write them where nothing tells them: `Stack[int]{}`.
 
 ## Errors and optionals
@@ -114,9 +114,9 @@ map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(
 
 {"a": 1}  make(map[str]int)  m[k] = v  m[k] or default  if v := m[k] { }  has(m, k)  delete(m, k)  keys(m)     in order of insertion
 
-split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s)  lower(s)  upper(s)
+split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s) trim_start trim_end  lower(s) upper(s)
 replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)
-contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if absent     find_from(s, sub, start)
+contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if absent     find_from(s, sub, start)  find_last(s, sub)
 chr(b) str  bytes(s) []byte    push(buf, s) adds text to a []byte, str(buf) at the end: for long texts, where s += t is slow
 time_ms()  unix_time()  sleep(ms)
 embed("file.txt") str    read when the program is compiled
@@ -125,7 +125,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 ## Modules
 
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
+`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `copy_file(from, to) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !` (with those above it; fine when it is there). Whole directories, paths: `lychee spec fs`.
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
@@ -242,7 +242,23 @@ proc_id()   proc_born(id)   // own id; when a process started, 0 for none: ids a
 memory_total()   memory_free()
 ```
 
-`run` takes `dir`, `output` and `memory` too. In `std/fs`: `file_size(path)?`, `file_time(path)?` (ms since 1970), `replace_file(path, data)?` (never half written), `l := lock_file(path, ms)?` (between programs), `unlock_file(l)`.
+`run` takes `dir`, `output` and `memory` too. Locks between programs: `lychee spec fs`.
+
+### std/fs
+
+```
+import "std/fs"
+is_dir(path)  file_size(path)?  file_time(path)?      // file_exists is for files; time in ms since 1970
+if make_dir(path)? { }                                // true when it was not there; of several at once one gets true
+copy_dir(from, to)?    delete_tree(path)?             // with all below; links are copied and removed as links
+delete_dir(path)?      d := make_temp_dir()?          // an empty one; a new one, which stays until delete_tree(d)?
+replace_file(path, data)?                             // never half written
+l := lock_file(path, ms)?  unlock_file(l)             // between programs
+path_join("a", "b/c.txt")  path_parent(p)  path_name(p)  path_ext(p)    // a/b/c.txt a/b c.txt .txt
+path_normalize("a/./b/../c")                          // a/c, on the text alone; full_path(p)? asks the disk
+```
+
+Paths are written with `/` on every system. A name from outside: `path_name(x)`, refused when it is `""` or `".."`. For all files below a directory, call yourself again where `is_dir(path)`.
 
 ### std/csv
 

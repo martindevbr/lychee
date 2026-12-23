@@ -20,7 +20,7 @@ import "../xtensa"
 fn usage() str {
 	return "lychee <command> [file.lych] [options]
   build <file> [-o out]       compile to a native executable
-  run <file> [args...]        compile and run
+  run <file> [args...]        compile and run; the arguments may stand after a --
   profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
   test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
   check <file|dir...>         report errors without building; a directory is a package
@@ -439,10 +439,14 @@ fn interpret(path str, job LycJob, args []str) int {
 		// A program that starts itself again, as some tests do, has to get the interpreter.
 		// LYCHEE_SELF: what follows the file are arguments, for `test` too.
 		what := "run"
-		if job.mode & 3 == load.TEST { what = "test" }
+		first := " --"
+		if job.mode & 3 == load.TEST {
+			what = "test"
+			first = ""
+		}
 		// By its full path in a program that was started in another directory.
 		rel := shell_quote(path)
-		again = "env \"LYCHEE_SELF=$0\" ${shell_quote(exe_path())} ${what} \"\$(if [ -e ${rel} ]; then echo ${rel}; else echo ${shell_quote(full_path(path) or path)}; fi)\""
+		again = "env \"LYCHEE_SELF=$0\" ${shell_quote(exe_path())} ${what} \"\$(if [ -e ${rel} ]; then echo ${rel}; else echo ${shell_quote(full_path(path) or path)}; fi)\"${first}"
 	}
 	if cx := front(path, job, lyc_clock()) { return interp.vm_run(cx, lower.program(cx), args, again) }
 	return 1
@@ -507,11 +511,12 @@ fn lyc_main(o Args) int {
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }
 	if o.cmd == "run" {
-		if o.chip { return chip(path, lyc_job(o, load.BUILD), "", o.rest[1..]) }
-		if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), o.rest[1..]) }
+		words := program_args(o.rest)
+		if o.chip { return chip(path, lyc_job(o, load.BUILD), "", words) }
+		if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), words) }
 		job := lyc_job(o, load.BUILD)
 		job.last = Held{}
-		if bytes := compile(path, job) { exit(run_bytes(o, bytes, o.rest[1..], make(map[str]str), path)) }
+		if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, make(map[str]str), path)) }
 		return 1
 	}
 	// A program that the interpreter runs has started itself again: these are its arguments.

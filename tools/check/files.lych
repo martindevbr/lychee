@@ -26,6 +26,13 @@ fn make_dirs(path str) {
 	make_dir(path) catch e { }
 }
 
+// The lock and the numbers of runs need a make_dir that fails when the directory is there. After
+// 0.31 it does not, and says by its result whether it made it: nothing may run without a lock
+// because of a newer compiler.
+fn strict_dirs(there str) ! {
+	if error_of(make_dir(there)) == none { fail "this tool was built by a Lychee newer than 0.31: in files.lych and check.lych write `if make_dir(path)? { }` where it asks whether make_dir failed, and take strict_dirs out" }
+}
+
 // Removes a file or a directory with all in it. Only what is inside a directory of runs or builds: a
 // wrong path must not cost anybody a file.
 fn wipe(path str) {

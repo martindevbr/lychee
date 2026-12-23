@@ -197,12 +197,18 @@ fn _real(vm Vm, w []int) int {
 	}
 	// accept, accept4
 	if n == 43 || n == 288 { return _patient(vm, c, false) }
-	// open, chdir, mkdir, rmdir, unlink, chmod, access; rename; stat, lstat
+	// open, chdir, mkdir, rmdir, unlink, chmod, access; stat, lstat
 	if contains([2, 80, 83, 84, 87, 90, 21], n) {
 		if !_path(vm, c, 0) { return VE_FAULT }
 		return _do(vm, c)
 	}
-	if n == 82 {
+	// openat, unlinkat
+	if n == 257 || n == 263 {
+		if !_path(vm, c, 1) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	// rename, symlink
+	if n == 82 || n == 88 {
 		if !_path(vm, c, 0) || !_path(vm, c, 1) { return VE_FAULT }
 		return _do(vm, c)
 	}

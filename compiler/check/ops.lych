@@ -108,6 +108,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 		s := nearest(name, seen_names(c, keys(c.structs)))
 		fix := "define `struct ${name} { ... }`"
 		if s != "" { fix = "did you mean `${s}`?" }
+		if import_fix(c, name, true) != "" { fix = import_fix(c, name, true) }
 		unknown(c, pos, "E014", "struct", name, fix)
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
 	}

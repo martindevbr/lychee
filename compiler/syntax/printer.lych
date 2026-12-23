@@ -189,8 +189,16 @@ fn stmt_text(pr Pr, k Sk) {
 				if a.is_else {
 					push(pr.buf, "else")
 				} else {
-					push(pr.buf, a.variant)
-					if len(a.binds) > 0 { w(pr, "(${join(a.binds, ", ")})") }
+					_pattern(pr, a.variant, a.binds)
+					for x in a.also {
+						push(pr.buf, " |")
+						if x.broken {
+							push(pr.buf, "\n")
+							tabs(pr)
+							push(pr.buf, "\t")
+						} else { push(pr.buf, " ") }
+						_pattern(pr, x.variant, x.binds)
+					}
 				}
 				push(pr.buf, " ")
 				block_text(pr, a.body)
@@ -220,6 +228,12 @@ fn stmt_text(pr Pr, k Sk) {
 			expr_text(pr, e)
 		}
 	}
+}
+
+// A variant in an arm, with the names of its values.
+fn _pattern(pr Pr, variant str, binds []str) {
+	push(pr.buf, variant)
+	if len(binds) > 0 { w(pr, "(${join(binds, ", ")})") }
 }
 
 fn if_text(pr Pr, bind str, c Expr, then Block, els Else) {

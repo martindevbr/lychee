@@ -1,0 +1,135 @@
+// Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant.
+// Run from the repository root: lychee test compiler/slips_tests.lych
+
+import "check"
+import "interp"
+import "load"
+import "lower"
+import "syntax"
+
+fn _errors(src str) []syntax.Diag {
+	r := load.load_source("t.lych", src, load.CHECK, "")
+	if len(r.diags) > 0 { return r.diags }
+	return check.check(r.prog).diags
+}
+
+// The exit code of a program.
+fn _run(src str) !int {
+	r := load.load_source("t.lych", src, load.BUILD + load.LINUX, "")
+	for d in r.diags { fail syntax.diag_text(d) }
+	out := check.check(r.prog)
+	for d in out.diags { fail syntax.diag_text(d) }
+	cx := lower.new(out.prog)
+	return interp.vm_run(cx, lower.program(cx), [], "")
+}
+
+// Does what the errors say, once: from the end of the file to its start, nothing twice in one place.
+fn _apply(src str, diags []syntax.Diag) str {
+	f := syntax.file(src)
+	edits := make([]syntax.Edit, 0)
+	for d in diags {
+		for e in syntax.quick(f, d).edits { append(edits, e) }
+	}
+	sort(edits, (a, b) => a.line > b.line || (a.line == b.line && a.col > b.col))
+	lines := split(src, "\n")
+	last := syntax.Edit{}
+	for e in edits {
+		if e == last { continue }
+		last = e
+		l := lines[e.line - 1]
+		lines[e.line - 1] = l[..e.col - 1] + e.text + l[e.col - 1 + e.size..]
+	}
+	return join(lines, "\n")
+}
+
+test "fixes that are changes to the text" {
+	cases := [
+		["fn main() {\n\tc := true\n\tx := c ? 1 : 2\n\tassert x == 1\n}\n", "fn main() {\n\tc := true\n\tx := 2\n\tif c { x = 1 }\n\tassert x == 1\n}\n"],
+		["fn main() {\n\tn := 3\n\tx := 0\n\tx = n > 2 && n < 9 ? n * 2 : -n\n\tassert x == 6\n}\n", "fn main() {\n\tn := 3\n\tx := 0\n\tif n > 2 && n < 9 { x = n * 2 } else { x = -n }\n\tassert x == 6\n}\n"],
+		["fn f(c bool) int {\n\treturn c ? 1 : 2\n}\nfn main() { assert f(false) == 2 }\n", "fn f(c bool) int {\n\tif c { return 1 }\n\treturn 2\n}\nfn main() { assert f(false) == 2 }\n"],
+		["fn main() {\n\txs := [4]\n\ty := len(xs) == 0 ? 0 : xs[0]\n\tassert y == 4\n}\n", "fn main() {\n\txs := [4]\n\ty := 0\n\tif !(len(xs) == 0) { y = xs[0] }\n\tassert y == 4\n}\n"],
+		["fn main() {\n\tc := 3\n\tprintln(c > 1 ? \"ab\" : \"b\", 7)\n}\n", "fn main() {\n\tc := 3\n\tvalue := \"b\"\n\tif c > 1 { value = \"ab\" }\n\tprintln(value, 7)\n}\n"],
+		["fn main() {\n\tn := 2\n\tprintln(\"\${n == 1 ? \"one\" : \"many\"} left\")\n}\n", "fn main() {\n\tn := 2\n\tvalue := \"many\"\n\tif n == 1 { value = \"one\" }\n\tprintln(\"\${value} left\")\n}\n"],
+		["fn main() {\n\tc := false\n\tc ? exit(1) : println(\"no\")\n}\n", "fn main() {\n\tc := false\n\tif c { exit(1) } else { println(\"no\") }\n}\n"],
+		["fn main() {\n\tys := map([1, 2], n => n > 1 ? n : 0)\n\tassert ys == [0, 2]\n}\n", "fn main() {\n\tys := map([1, 2], n => { if n > 1 { return n }; return 0 })\n\tassert ys == [0, 2]\n}\n"],
+		["fn f(a int = 3, b str) int { return a }\nfn main() { assert f(3, \"\") == 3 }\n", "fn f(a int, b str) int { return a }\nfn main() { assert f(3, \"\") == 3 }\n"],
+		["fn f(a int, xs []int = [1, 2]) int { return a + len(xs) }\nfn main() { assert f(3, [1, 2]) == 5 }\n", "fn f(a int, xs []int) int { return a + len(xs) }\nfn main() { assert f(3, [1, 2]) == 5 }\n"],
+		["struct P { x int }\nfn (p P) f() int { return p.x }\nfn (p *P) add(n int, m int) { p.x += n + m }\nfn main() {\n\tp := P{x: 1}\n\tp.add(1, 2)\n\tassert p.f() == 4\n}\n", "struct P { x int }\nfn f(p P) int { return p.x }\nfn add(p P, n int, m int) { p.x += n + m }\nfn main() {\n\tp := P{x: 1}\n\tp.add(1, 2)\n\tassert p.f() == 4\n}\n"],
+		["fn main() {\n\txs := [1, 2, 3]\n\tassert [x * 2 for x in xs] == [2, 4, 6]\n\tassert [x * 2 for x in xs if x > 1] == [4, 6]\n\tassert [x for x in xs if x != 2] == [1, 3]\n\tys := [x for x in xs]\n\tassert ys == xs\n}\n", "fn main() {\n\txs := [1, 2, 3]\n\tassert map(xs, x => x * 2) == [2, 4, 6]\n\tassert map(filter(xs, x => x > 1), x => x * 2) == [4, 6]\n\tassert filter(xs, x => x != 2) == [1, 3]\n\tys := xs[..]\n\tassert ys == xs\n}\n"],
+		["fn main() {\n\tn := 0\n\tfor i in 0..=2 { n += i }\n\tk := 3\n\tfor i in 1..=k { n += i }\n\tassert n == 9\n}\n", "fn main() {\n\tn := 0\n\tfor i in 0..3 { n += i }\n\tk := 3\n\tfor i in 1..k + 1 { n += i }\n\tassert n == 9\n}\n"],
+		["# a comment\nfn main() {\n\t# another\n\tx := 1 # end\n\tassert x == 1\n}\n", "// a comment\nfn main() {\n\t// another\n\tx := 1 // end\n\tassert x == 1\n}\n"],
+		["fn main() {\n\tn := 2\n\tassert `a \"b\" \${n}` == \"a \\\"b\\\" 2\"\n\tassert 'it is' + \"\" == \"it is\"\n}\n", "fn main() {\n\tn := 2\n\tassert \"a \\\"b\\\" \${n}\" == \"a \\\"b\\\" 2\"\n\tassert \"it is\" + \"\" == \"it is\"\n}\n"],
+		["fn main() {\n\txs := [1, 2, 3]\n\tys := xs // all\n\t\t.map(x => x + 1)\n\t\t.filter(x => x > 2)\n\tassert ys == [3, 4]\n}\n", "fn main() {\n\txs := [1, 2, 3]\n\tys := xs. // all\n\t\tmap(x => x + 1).\n\t\tfilter(x => x > 2)\n\tassert ys == [3, 4]\n}\n"],
+		["fn main() {\n\ta := 1\n\tb := 2\n\tif a == 1\n\t\t&& b == 2\n\t\t|| b == 3 { exit(0) }\n\texit(1)\n}\n", "fn main() {\n\ta := 1\n\tb := 2\n\tif a == 1 &&\n\t\tb == 2 ||\n\t\tb == 3 { exit(0) }\n\texit(1)\n}\n"],
+		["fn main() {\n\ta := 1\n\tb := a\n\t\t+ 2 // two\n\t\t* 3\n\tassert b == 7\n}\n", "fn main() {\n\ta := 1\n\tb := a +\n\t\t2 * // two\n\t\t3\n\tassert b == 7\n}\n"],
+		["fn main() {\n\tn := 2\n\tassert f\"{n} of {n + 1}\" == \"2 of 3\"\n\tassert r\"a.b\" == \"a.b\"\n}\n", "fn main() {\n\tn := 2\n\tassert \"\${n} of \${n + 1}\" == \"2 of 3\"\n\tassert \"a.b\" == \"a.b\"\n}\n"],
+		["fn main() {\n\tassert \"\\u0041\\\\u\" == \"A\\\\u\" && len(\"\\u00e9\") == 2\n\tassert \"\\u{1F600}\" == \"\\ud83d\\ude00\" && bytes(\"\\e[0m\")[0] == 27\n}\n", "fn main() {\n\tassert \"\\x41\\\\u\" == \"A\\\\u\" && len(\"é\") == 2\n\tassert \"😀\" == \"😀\" && bytes(\"\\x1B[0m\")[0] == 27\n}\n"],
+		["fn main() {\n\ts := \"a'b\"\n\tassert s[0] == \"a\" && \"'\" == s[1]\n\tfor c in s { if c == \"x\" || c >= \"z\" { exit(1) } }\n}\n", "fn main() {\n\ts := \"a'b\"\n\tassert s[0] == 'a' && '\\'' == s[1]\n\tfor c in s { if c == 'x' || c >= 'z' { exit(1) } }\n}\n"],
+		["// Hashes.\nimport \"std/fs\"\nfn main() {\n\tassert len(sha256_hex(\"a\")) == 64 && !file_exists(\"none\")\n\tassert (mean([1.0, 3.0]) or 0.0) == 2.0\n}\n", "// Hashes.\nimport \"std/stats\"\nimport \"std/hash\"\nimport \"std/fs\"\nfn main() {\n\tassert len(sha256_hex(\"a\")) == 64 && !file_exists(\"none\")\n\tassert (mean([1.0, 3.0]) or 0.0) == 2.0\n}\n"],
+		["fn f(d Date) int { return d.year }\nfn main() { assert f(date_new(2026, 1, 2)) == 2026 }\n", "import \"std/time\"\nfn f(d Date) int { return d.year }\nfn main() { assert f(date_new(2026, 1, 2)) == 2026 }\n"],
+	]
+	for c in cases {
+		src := c[0]
+		for _ in 0..8 {
+			diags := _errors(src)
+			if len(diags) == 0 { break }
+			assert diags[0].fix != ""
+			new := _apply(src, diags)
+			if new == src { break }
+			src = new
+		}
+		assert src == c[1]
+		assert _run(src)? == 0
+	}
+}
+
+// Every piece of code that a fix shows stands in the right program; "..." is for the reader.
+test "fixes to do by hand" {
+	cases := [
+		["fn main() {\n\ta := [1]\n\tb := a + [2]\n\tassert b == [1, 2] && a == [1]\n}\n", "fn main() {\n\ta := [1]\n\tb := append(a[..], 2)\n\tassert b == [1, 2] && a == [1]\n}\n"],
+		["fn main() {\n\tassert [1] + [2] == [1, 2]\n}\n", "fn main() {\n\tassert append([1], 2) == [1, 2]\n}\n"],
+		["fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tc := a + b\n\tassert c == [1, 2, 3]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tout := a[..]\n\tfor x in b { append(out, x) }\n\tassert out == [1, 2, 3]\n}\n"],
+		["fn main() {\n\ta := [1]\n\ta += [2]\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tappend(a, 2)\n\tassert a == [1, 2]\n}\n"],
+		["fn main() {\n\ta := [1]\n\tb := [2]\n\ta = a + b\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2]\n\tfor x in b { append(a, x) }\n\tassert a == [1, 2]\n}\n"],
+		["fn main() {\n\ts := \"abc\"\n\tt := \"a\"\n\tassert s[0] == t\n}\n", "fn main() {\n\ts := \"abc\"\n\tt := \"a\"\n\tassert chr(s[0]) == t\n}\n"],
+		["fn main() {\n\ts := \"abc\"\n\tassert s[1] == \"bc\"\n}\n", "fn main() {\n\ts := \"abc\"\n\tassert starts_with(s[1..], \"bc\")\n}\n"],
+		["fn f(a int) int { return a }\nfn main() {\n\tn := 1\n\ty := n > 1 ? f(1) : f(2)\n\tassert y == 2\n}\n", "fn f(a int) int { return a }\nfn main() {\n\tn := 1\n\ty := 0\n\tif n > 1 { y = f(1) } else { y = f(2) }\n\tassert y == 2\n}\n"],
+		["fn main() {\n\tx := 2\n\tmatch x {\n\t\t1 { exit(1) }\n\t\t2 { exit(0) }\n\t\telse { exit(3) }\n\t}\n}\n", "fn main() {\n\tx := 2\n\tif x == 1 { exit(1) } else if x == 2 { exit(0) } else { exit(3) }\n}\n"],
+		["fn main() {\n\tmatch 1 { }\n}\n", "fn main() {\n\tif 1 == 0 { exit(1) } else { exit(0) }\n}\n"],
+		["fn main() {\n\tmatch len(\"a\") {\n\t\t2 { exit(1) }\n\t}\n}\n", "fn main() {\n\tvalue := len(\"a\")\n\tif value == 2 { exit(1) } else { exit(0) }\n}\n"],
+		["fn main() {\n\tout := [i * i for i in range(1, 4)]\n\tassert out == [1, 4, 9]\n}\n", "fn main() {\n\tout := make([]int, 0)\n\tfor i in 1..4 { append(out, i * i) }\n\tassert out == [1, 4, 9]\n}\n"],
+		["fn main() {\n\tout := [i for i in 0..9 if i > 6]\n\tassert out == [7, 8]\n}\n", "fn main() {\n\tout := make([]int, 0)\n\tfor i in 0..9 { if i > 6 { append(out, i) } }\n\tassert out == [7, 8]\n}\n"],
+		["fn main() {\n\tn := 3\n\tg := make([][]int, n, make([]int, 2, 0))\n\tg[0][0] = 1\n\tassert g[1][0] == 0 && len(g) == 3\n}\n", "fn main() {\n\tn := 3\n\tg := map(make([]int, n), _ => make([]int, 2, 0))\n\tg[0][0] = 1\n\tassert g[1][0] == 0 && len(g) == 3\n}\n"],
+		["fn main() {\n\trow := [1.5, 2]\n\tg := make([][]float, 2, row)\n\tg[0][0] = 1\n\tassert g[1][0] == 1.5\n}\n", "fn main() {\n\trow := [1.5, 2]\n\tg := map(make([]int, 2), _ => row[..])\n\tg[0][0] = 1\n\tassert g[1][0] == 1.5\n}\n"],
+		["fn main() {\n\tg := make([][]float, 2, [0, 1])\n\tassert g[1][1] == 1.0\n}\n", "fn main() {\n\tg := map(make([]int, 2), _ => []float{0, 1})\n\tassert g[1][1] == 1.0\n}\n"],
+		["fn main() {\n\tg := make([][]int, 2, [])\n\tappend(g[0], 1)\n\tassert g[1] == []\n}\n", "fn main() {\n\tg := map(make([]int, 2), _ => make([]int, 0))\n\tappend(g[0], 1)\n\tassert g[1] == []\n}\n"],
+	]
+	for c in cases {
+		diags := _errors(c[0])
+		assert len(diags) > 0
+		for d in diags {
+			shown := split(d.fix, "`")
+			assert len(shown) > 2
+			for i in 0..len(shown) / 2 {
+				code := shown[2 * i + 1]
+				// A piece that is no code but names what is wrong stands in the wrong program.
+				if code == "if" || code == "match" { continue }
+				for part in split(replace(replace(code, " { ... }", "\n"), "...", "\n"), "\n") { assert contains(c[1], trim(part)) }
+			}
+		}
+		assert _run(c[1])? == 0
+	}
+}
+
+test "what only looks like a slip" {
+	// The message stays what it was, or there is none.
+	assert _errors("fn f() !int { return 1 }\nfn main() ! {\n\tm := {f()? : 2, f()? - 1: 3}\n\tassert len(m) == 2\n}\n") == []
+	assert contains(_errors("fn main() {\n\tx := 1 2\n}\n")[0].fix, "its own line")
+	assert starts_with(_errors("fn main() {\n\tx := 'ab\n}\n")[0].fix, "write one byte")
+	assert _errors("fn main() {\n\tprintln(make([]str, 3, \"a\"), make([]chan int, 2, make(chan int)), make([][]int, 1, [1]), make([]?[]int, 2, none))\n}\n") == []
+	// A name of the program comes before one of the library, and one that nobody has gets no import.
+	assert !contains(_errors("fn main() {\n\tprintln(sha257_hex(\"a\"))\n}\n")[0].fix, "import \"")
+	assert contains(_errors("fn main() {\n\tx := 1\n\t*x = 2\n}\n")[0].msg, "address-of")
+	// One mistake, one message.
+	assert len(_errors("fn main() {\n\tf := x => x + 1\n\tprintln(f(1))\n}\n")) == 1
+}

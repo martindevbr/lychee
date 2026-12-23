@@ -144,6 +144,12 @@ fn __os_dir(path str) ?[]str {
 	// O_RDONLY | O_DIRECTORY
 	fd := __ok(__syscall(2, __buf(__addr(path)), 65536, 0, 0, 0, 0))
 	if fd < 0 { return none }
+	out := __names(fd)
+	__os_close(fd)
+	return out
+}
+
+fn __names(fd int) []str {
 	out := make([]str, 0)
 	buf := make([]byte, 8192)
 	b := __buf(__addr(buf))
@@ -158,7 +164,6 @@ fn __os_dir(path str) ?[]str {
 			at += __ldb(b + at + 16) + __ldb(b + at + 17) * 256
 		}
 	}
-	__os_close(fd)
 	return out
 }
 
@@ -273,8 +278,98 @@ fn __os_rename(from str, to str) int {
 }
 
 // A directory that only this user can open (mode 700).
-fn __os_mkdir_private(path str) {
-	__syscall(83, __buf(__addr(path)), 448, 0, 0, 0, 0)
+fn __os_mkdir_private(path str) bool {
+	return __ok(__syscall(83, __buf(__addr(path)), 448, 0, 0, 0, 0)) == 0
+}
+
+// ---- whole directories, used by std/fs_tree ----
+
+// What a path itself is: 0 nothing, 1 a file, 2 a directory, 3 a link, 4 something else.
+fn __os_kind(path str) int {
+	st := __scratch()
+	if __ok(__syscall(6, __buf(__addr(path)), st, 0, 0, 0, 0)) != 0 { return 0 }
+	kind := __st_mode(st) & 61440
+	if kind == 32768 { return 1 }
+	if kind == 16384 { return 2 }
+	if kind == 40960 { return 3 }
+	return 4
+}
+
+// True for a directory and for a link to one (stat).
+fn __os_dir_there(path str) bool {
+	st := __scratch()
+	return __syscall(4, __buf(__addr(path)), st, 0, 0, 0, 0) == 0 && __st_mode(st) & 61440 == 16384
+}
+
+// Opens the file `to`, made when missing, to take the data of the open file h: its descriptor with
+// nothing in it, -1 when it cannot be opened, -2 when it is the same file. A new one gets the
+// permissions of h, less those that the umask takes, and never setuid.
+fn __os_copy_into(h int, to str) int {
+	st := __scratch()
+	__syscall(5, h, st, 0, 0, 0, 0)
+	disk := __ld(st)
+	file := __ld(st + 8)
+	// O_WRONLY | O_CREAT | O_CLOEXEC
+	fd := __ok(__syscall(2, __buf(__addr(to)), 524353, __st_mode(st) & 511, 0, 0, 0))
+	if fd < 0 { return -1 }
+	__syscall(5, fd, st, 0, 0, 0, 0)
+	if __ld(st) == disk && __ld(st + 8) == file {
+		__os_close(fd)
+		return -2
+	}
+	__os_truncate(fd, 0)
+	return fd
+}
+
+// Makes a directory with the permissions of another, and that of its owner to work in it.
+fn __os_mkdir_like(from str, to str) bool {
+	st := __scratch()
+	mode := 448
+	if __syscall(4, __buf(__addr(from)), st, 0, 0, 0, 0) == 0 { mode = __st_mode(st) & 511 | 448 }
+	return __ok(__syscall(83, __buf(__addr(to)), mode, 0, 0, 0, 0)) == 0
+}
+
+// Makes the link `from` again as `to`.
+fn __os_copy_link(from str, to str) bool {
+	buf := make([]byte, 4097)
+	n := __ok(__syscall(89, __buf(__addr(from)), __buf(__addr(buf)), 4096, 0, 0, 0))
+	if n < 0 { return false }
+	words := str(buf[..n])
+	return __ok(__syscall(88, __buf(__addr(words)), __buf(__addr(to)), 0, 0, 0, 0)) == 0
+}
+
+// Removes a directory with all that is in it: "", or the path of what could not be removed.
+fn __os_delete_tree(path str) str {
+	// AT_FDCWD
+	return __delete_in(-100, path, path)
+}
+
+// The same for the directory `name` in the open one `at`. Every name is looked up in a directory
+// that is open, so nobody can lead this out of the tree with a link put in a place while it runs.
+fn __delete_in(at int, name str, path str) str {
+	// openat with O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+	fd := __ok(__syscall(257, at, __buf(__addr(name)), 720896, 0, 0, 0))
+	if fd < 0 {
+		if __oserr == 2 { return "" }
+		return path
+	}
+	left := ""
+	for n in __names(fd) {
+		// unlinkat; ENOENT, EISDIR
+		r := __syscall(263, fd, __buf(__addr(n)), 0, 0, 0, 0)
+		if r == 0 || r == -2 { continue }
+		if r == -21 { left = __delete_in(fd, n, "${path}/${n}") } else {
+			__ok(r)
+			left = "${path}/${n}"
+		}
+		if left != "" { break }
+	}
+	__os_close(fd)
+	if left != "" { return left }
+	// AT_REMOVEDIR
+	r := __ok(__syscall(263, at, __buf(__addr(name)), 512, 0, 0, 0))
+	if r != 0 && __oserr != 2 { return path }
+	return ""
 }
 
 fn __os_pid() int {

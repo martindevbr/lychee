@@ -1,0 +1,520 @@
+// Slips: forms of other languages that the parser stumbles over, said with the text to write in their place.
+//
+// The parser knows only that something else belongs there. Here an error is looked at again, with the
+// text of the file at hand: what costs nothing for a program without errors. Where the change is
+// mechanical, the diagnostic has it as edits too.
+
+// An error, the tokens of its file, the code inside texts and the comments included, and the
+// index of the token it stands at.
+struct _Slip {
+	lines []str
+	toks []Tok
+	k int
+	d Diag
+}
+
+const _LONG = 100
+
+// Gives the errors of a file that does not parse better words, where one of the slips is the cause.
+fn slips(src str, diags []Diag) {
+	if len(diags) == 0 { return }
+	lx := px_lex(src, "")
+	toks := make([]Tok, 0)
+	_inside(lx.toks, toks)
+	lines := split(src, "\n")
+	for d in diags {
+		s := _Slip{lines: lines, toks: toks, k: fx_index(toks, d.line, d.col), d: d}
+		if d.code != "E001" || d.line > len(lines) { continue }
+		if len(lx.diags) > 0 && lx.diags[0].line == d.line && lx.diags[0].col == d.col {
+			_letters(s)
+			continue
+		}
+		if s.k < 0 { continue }
+		if _ternary(s) || _comprehension(s) || _default(s) || _receiver(s) || _range(s) || _dots(s) || _switch(s) || _python(s) { continue }
+	}
+}
+
+fn _inside(toks []Tok, out []Tok) {
+	for t in toks {
+		append(out, t)
+		for p in tok_parts(t) {
+			if p.code { _inside(filter(p.toks, x => x.kind != TK_NL && x.kind != TK_EOF), out) }
+		}
+	}
+}
+
+fn _say(s _Slip, msg str, fix str, edits []Edit) bool {
+	if msg != "" { s.d.msg = msg }
+	s.d.fix = fix
+	s.d.edits = edits
+	return true
+}
+
+// ---- reading the text ----
+
+fn _sym(s _Slip, i int, text str) bool {
+	return i >= 0 && i < len(s.toks) && is(s.toks[i], text)
+}
+
+fn _word(s _Slip, i int, text str) bool {
+	return i >= 0 && i < len(s.toks) && s.toks[i].kind == TK_KW && s.toks[i].text == text
+}
+
+fn _name(s _Slip, i int) str {
+	if i < 0 || i >= len(s.toks) || s.toks[i].kind != TK_IDENT { return "" }
+	return s.toks[i].text
+}
+
+// The column behind token i, where the spaces before the next one start.
+fn _end(s _Slip, i int) int {
+	t := s.toks[i]
+	if t.kind != TK_STR { return t.col + max(len(t.text), 1) }
+	l := s.lines[t.line - 1]
+	// Past the pieces of the text, whose code has tokens of its own.
+	c := t.col
+	depth := 0
+	while c < len(l) {
+		if l[c] == '\\' { c += 1 } else if l[c] == '$' && at(l, c + 1) == '{' { depth += 1 } else if l[c] == '}' && depth > 0 { depth -= 1 } else if l[c] == '"' && depth == 0 { return c + 2 }
+		c += 1
+	}
+	return len(l) + 1
+}
+
+// The text of the tokens from i to j, j not included, when they stand on one line and are not
+// too many to be repeated in a message; else "".
+fn _text(s _Slip, i int, j int) str {
+	if j <= i || s.toks[i].line != s.toks[j - 1].line { return "" }
+	// The code inside a text comes after the text.
+	end := 0
+	for k in i..j { end = max(end, _end(s, k)) }
+	l := s.lines[s.toks[i].line - 1]
+	t := l[s.toks[i].col - 1..min(end - 1, len(l))]
+	if len(t) > _LONG { return "" }
+	return t
+}
+
+// From i on, the index of the first token outside of brackets for which `stop` is true, or that
+// closes a bracket opened before, or ends the line.
+fn _until(s _Slip, i int, stop fn(Tok) bool) int {
+	depth := 0
+	for k in i..len(s.toks) {
+		t := s.toks[k]
+		if t.kind == TK_EOF || t.kind == TK_COMMENT { return k }
+		if depth == 0 && (t.kind == TK_NL || is(t, ";") || is(t, ",") || stop(t)) { return k }
+		if is(t, "(") || is(t, "[") || is(t, "{") { depth += 1 }
+		if is(t, ")") || is(t, "]") || is(t, "}") {
+			if depth == 0 { return k }
+			depth -= 1
+		}
+	}
+	return len(s.toks)
+}
+
+// Backwards from i, the index of the bracket that is open there, or -1.
+fn _opened(s _Slip, i int) int {
+	depth := 0
+	k := i - 1
+	while k >= 0 {
+		t := s.toks[k]
+		if is(t, ")") || is(t, "]") || is(t, "}") { depth += 1 }
+		if is(t, "(") || is(t, "[") || is(t, "{") {
+			if depth == 0 { return k }
+			depth -= 1
+		}
+		k -= 1
+	}
+	return -1
+}
+
+// Whether a value costs nothing and cannot stop the program: names, fields and literals.
+fn _plain(s _Slip, i int, j int) bool {
+	for k in i..j {
+		t := s.toks[k]
+		number := t.kind == TK_INT || t.kind == TK_FLOAT || t.kind == TK_CHAR
+		text := t.kind == TK_STR && !any(tok_parts(t), p => p.code)
+		fine := number || text || t.kind == TK_IDENT || is(t, ".") || (is(t, "-") && k == i) || (t.kind == TK_KW && t.text != "none")
+		if !fine { return false }
+	}
+	return true
+}
+
+fn _not(s _Slip, i int, j int, cond str) str {
+	if j - i == 1 { return "!${cond}" }
+	return "!(${cond})"
+}
+
+// The replacement of the tokens from i to j, j not included, on one line.
+fn _instead(s _Slip, i int, j int, text str) Edit {
+	end := 0
+	for k in i..j { end = max(end, _end(s, k)) }
+	return Edit{line: s.toks[i].line, col: s.toks[i].col, size: end - s.toks[i].col, text: text}
+}
+
+// ---- the slips ----
+
+fn _operand(t Tok) bool {
+	return t.kind == TK_IDENT || t.kind == TK_INT || t.kind == TK_FLOAT || t.kind == TK_CHAR || t.kind == TK_STR || is(t, "(") || is(t, "!")
+}
+
+// `c ? a : b`
+fn _ternary(s _Slip) bool {
+	line := s.d.line
+	q := s.k
+	while q >= 0 && s.toks[q].line == line && !is(s.toks[q], "?") { q -= 1 }
+	if q < 1 || s.toks[q].line != line || s.toks[q - 1].line != line { return false }
+	colon := _until(s, q + 1, t => is(t, ":"))
+	if colon >= len(s.toks) || !is(s.toks[colon], ":") || s.k > colon { return false }
+	end := _until(s, colon + 1, t => is(t, ":"))
+	// In a text, the code of the next value follows.
+	for k in colon + 2..end {
+		if _operand(s.toks[k]) && _operand(s.toks[k - 1]) && !is(s.toks[k], "(") && !is(s.toks[k - 1], "(") && !is(s.toks[k - 1], "!") {
+			end = k
+			break
+		}
+	}
+	// Where the condition starts: behind what assigns, an open bracket, a comma or a word.
+	from := q
+	depth := 0
+	while from > 0 {
+		t := s.toks[from - 1]
+		if t.line != line || t.kind == TK_NL { break }
+		if is(t, ")") || is(t, "]") || is(t, "}") { depth += 1 }
+		if is(t, "(") || is(t, "[") || is(t, "{") {
+			if depth == 0 { break }
+			depth -= 1
+		}
+		if depth == 0 && (t.kind == TK_KW && t.text != "true" && t.text != "false" && t.text != "none" || is(t, "=") || is(t, ":=") || is(t, ",") || is(t, ";") || is(t, "=>") || is(t, "+=") || is(t, ":")) { break }
+		if t.kind == TK_STR && _operand(s.toks[from]) { break }
+		from -= 1
+	}
+	cond := _text(s, from, q)
+	a := _text(s, q + 1, colon)
+	b := _text(s, colon + 1, end)
+	msg := "there is no `c ? a : b`"
+	if cond == "" || a == "" || b == "" || any(s.toks[q + 1..end], t => is(t, "?")) { return _say(s, msg, "`if` is a statement: declare the variable above, then assign it in the blocks of `if c { } else { }`", []) }
+	lead := from - 1
+	first := from
+	while first > 0 && s.toks[first - 1].line == line && s.toks[first - 1].kind != TK_NL { first -= 1 }
+	indent := "\n" + repeat("\t", s.toks[first].col - 1)
+	if _word(s, lead, "return") {
+		edits := make([]Edit, 0)
+		if first == lead { append(edits, _instead(s, lead, end, "if ${cond} { return ${a} }${indent}return ${b}")) }
+		return _say(s, msg, "write `if ${cond} { return ${a} }` and below it `return ${b}`", edits)
+	}
+	if _sym(s, lead, "=>") { return _say(s, msg, "give the function a block: `{ if ${cond} { return ${a} }; return ${b} }`", [_instead(s, from, end, "{ if ${cond} { return ${a} }; return ${b} }")]) }
+	target := _text(s, first, lead)
+	if _sym(s, lead, "=") && target != "" && s.toks[first].kind == TK_IDENT {
+		new := "if ${cond} { ${target} = ${a} } else { ${target} = ${b} }"
+		return _say(s, msg, "write `${new}`", [_instead(s, first, end, new)])
+	}
+	if from == first {
+		new := "if ${cond} { ${a} } else { ${b} }"
+		return _say(s, msg, "write `${new}`", [_instead(s, from, end, new)])
+	}
+	declares := _sym(s, lead, ":=") && lead == first + 1
+	name := "value"
+	if declares { name = target }
+	start := ""
+	then := ""
+	if _plain(s, colon + 1, end) {
+		start = "${name} := ${b}"
+		then = "if ${cond} { ${name} = ${a} }"
+	} else if _plain(s, q + 1, colon) {
+		start = "${name} := ${a}"
+		then = "if ${_not(s, from, q, cond)} { ${name} = ${b} }"
+	} else {
+		return _say(s, msg, "`if` is a statement: declare `${name}` above with a value of its type, then `if ${cond} { ${name} = ${a} } else { ${name} = ${b} }`", [])
+	}
+	if declares { return _say(s, msg, "write `${start}` and below it `${then}`", [_instead(s, first, end, "${start}${indent}${then}")]) }
+	edits := make([]Edit, 0)
+	if s.toks[first].kind == TK_IDENT && !any(s.toks[first..from], t => is(t, "{") || is(t, "=>")) { edits = [_instead(s, from, end, name), Edit{line: line, col: s.toks[first].col, text: "${start}${indent}${then}${indent}"}] }
+	return _say(s, msg, "write `${start}` above, below it `${then}`, and here `${name}`", edits)
+}
+
+// `[f(x) for x in xs if c(x)]`
+fn _comprehension(s _Slip) bool {
+	k := s.k
+	open := _opened(s, k)
+	if !_word(s, k, "for") || !_sym(s, open, "[") { return false }
+	msg := "there are no list comprehensions"
+	item := _text(s, open + 1, k)
+	x := _name(s, k + 1)
+	if x == "" || !_word(s, k + 2, "in") || item == "" { return _say(s, msg, "fill a list in a loop: `for k, v in m { append(out, v) }`", []) }
+	mid := _until(s, k + 3, t => t.kind == TK_KW && t.text == "if")
+	xs := _text(s, k + 3, mid)
+	close := mid
+	cond := ""
+	if _word(s, mid, "if") {
+		close = _until(s, mid + 1, t => false)
+		cond = _text(s, mid + 1, close)
+	}
+	if !_sym(s, close, "]") || xs == "" || (cond == "" && close != mid) { return _say(s, msg, "use `map(filter(xs, x => c), x => f)`, or fill a list in a loop", []) }
+	numbers := s.toks[k + 3..mid]
+	if _name(s, k + 3) == "range" && _sym(s, k + 4, "(") {
+		// range(n) and range(a, b)
+		comma := _until(s, k + 5, t => false)
+		xs = "0..${_text(s, k + 5, comma)}"
+		if _sym(s, comma, ",") { xs = "${_text(s, k + 5, comma)}..${_text(s, comma + 1, _until(s, comma + 1, t => false))}" }
+		numbers = []
+	}
+	if len(numbers) == 0 || any(numbers, t => is(t, "..")) {
+		add := "append(out, ${item})"
+		if cond != "" { add = "if ${cond} { ${add} }" }
+		return _say(s, msg, "fill a list in a loop: `for ${x} in ${xs} { ${add} }`", [])
+	}
+	if cond != "" { xs = "filter(${xs}, ${x} => ${cond})" } else if item == x { xs = "${xs}[..]" }
+	new := "map(${xs}, ${x} => ${item})"
+	if _sym(s, open + 1, "{") { new = "map(${xs}, ${x} => (${item}))" }
+	if item == x { new = xs }
+	return _say(s, msg, "write `${new}`", [_instead(s, open, close + 1, new)])
+}
+
+// `fn f(a int = 3)`
+fn _default(s _Slip) bool {
+	k := s.k
+	if !_sym(s, k, "=") || k < 2 { return false }
+	open := _opened(s, k)
+	name := _name(s, open - 1)
+	if !_sym(s, open, "(") || name == "" || !_word(s, open - 2, "fn") { return false }
+	from := k
+	while from > open + 1 && !is(s.toks[from - 1], ",") { from -= 1 }
+	end := _until(s, k + 1, t => false)
+	value := _text(s, k + 1, end)
+	param := _text(s, from, k)
+	if value == "" || param == "" { return false }
+	at := _end(s, k - 1)
+	return _say(s, "a parameter has no default value", "write `${param}`, and give `${value}` in the calls of ${name}", [Edit{line: s.d.line, col: at, size: _end(s, end - 1) - at}])
+}
+
+// `fn (p P) f()`
+fn _receiver(s _Slip) bool {
+	k := s.k
+	if !_sym(s, k, "(") || !_word(s, k - 1, "fn") { return false }
+	close := matching(s.toks, k)
+	name := _name(s, close + 1)
+	if close < 0 || name == "" || !_sym(s, close + 2, "(") { return false }
+	me := replace(replace(_text(s, k + 1, close), "*", ""), "&", "")
+	rest := _text(s, close + 3, matching(s.toks, close + 2))
+	if me == "" { return false }
+	new := "${name}(${me}"
+	whole := new
+	if !_sym(s, close + 3, ")") {
+		new += ", "
+		whole = "${new}${rest}"
+	}
+	return _say(s, "a method is a function that takes the value first", "write `fn ${whole})`; `${split(me, " ")[0]}.${name}()` calls it", [_instead(s, k, close + 3, new)])
+}
+
+// `0..=2`
+fn _range(s _Slip) bool {
+	k := s.k
+	if !_sym(s, k, "=") || !_sym(s, k - 1, "..") { return false }
+	end := _until(s, k + 1, t => is(t, "{"))
+	hi := _text(s, k + 1, end)
+	if hi == "" { return false }
+	new := "${hi} + 1"
+	if end == k + 2 && s.toks[k + 1].kind == TK_INT && s.toks[k + 1].val < INT_MAX { new = str(s.toks[k + 1].val + 1) }
+	from := k - 1
+	while from > 0 && s.toks[from - 1].line == s.d.line && !(s.toks[from - 1].kind == TK_KW || is(s.toks[from - 1], "[") || is(s.toks[from - 1], "(")) { from -= 1 }
+	return _say(s, "the end of a range is not included", "write `${_text(s, from, k)}${new}`", [_instead(s, k, end, new)])
+}
+
+// A line that starts with `.map(...)`, or with an operator.
+fn _dots(s _Slip) bool {
+	i := s.k
+	// After `if a` the end of the line is what the parser did not expect.
+	if s.toks[i].kind == TK_NL {
+		while i < len(s.toks) - 1 && (s.toks[i].kind == TK_NL || s.toks[i].kind == TK_COMMENT) { i += 1 }
+		if !is(s.toks[i], "&&") && !is(s.toks[i], "||") { return false }
+	}
+	op := s.toks[i].text
+	// `*p = 1` is a pointer, which has its own message.
+	if op == "*" { return false }
+	if i < 2 || !_goes_on(s, i) || s.toks[i - 1].kind != TK_NL && s.toks[i - 1].line == s.toks[i].line { return false }
+	edits := make([]Edit, 0)
+	say := ""
+	// This line and those after it that start in the same way.
+	while i < len(s.toks) && _goes_on(s, i) {
+		above := i - 1
+		while above > 0 && (s.toks[above].kind == TK_NL || s.toks[above].kind == TK_COMMENT) { above -= 1 }
+		size := len(s.toks[i].text)
+		put := s.toks[i].text
+		if put != "." {
+			put = " ${put}"
+			if at(s.lines[s.toks[i].line - 1], s.toks[i].col - 1 + size) == ' ' { size += 1 }
+		}
+		append(edits, Edit{line: s.toks[i].line, col: s.toks[i].col, size: size})
+		append(edits, Edit{line: s.toks[above].line, col: _end(s, above), text: put})
+		end := i + 1
+		depth := 0
+		while end < len(s.toks) && (depth > 0 || s.toks[end].kind != TK_NL) {
+			if is(s.toks[end], "(") || is(s.toks[end], "[") || is(s.toks[end], "{") { depth += 1 }
+			if is(s.toks[end], ")") || is(s.toks[end], "]") || is(s.toks[end], "}") { depth -= 1 }
+			end += 1
+		}
+		if say == "" {
+			first := above
+			while first > 0 && s.toks[first - 1].line == s.toks[above].line && s.toks[first - 1].kind != TK_NL { first -= 1 }
+			up := _text(s, first, above + 1)
+			here := _text(s, i + 1, _until(s, i + 1, t => is(t, "{")))
+			say = "end the line above with `${op}`"
+			if up != "" && here != "" { say = "an expression goes on after a `${op}` at the end of the line: write `${up}${put}` above and `${here}` here" }
+		}
+		i = end
+		while i < len(s.toks) && (s.toks[i].kind == TK_NL || s.toks[i].kind == TK_COMMENT) { i += 1 }
+	}
+	return _say(s, "a line cannot start with '${op}'", say, edits)
+}
+
+// Whether token i is a dot or an operator that needs something before it.
+fn _goes_on(s _Slip, i int) bool {
+	t := s.toks[i]
+	return t.kind == TK_SYM && contains([".", "&&", "||", "+", "*", "/", "%", "==", "!=", "<", "<=", ">", ">="], t.text)
+}
+
+// `f"{x} items"`, and `try { }`.
+fn _python(s _Slip) bool {
+	k := s.k
+	name := _name(s, k - 1)
+	if name == "try" && _sym(s, k, "{") { return _say(s, "there is no `try`", "handle the error where the call is: `x := f() catch e { return }`, `f() or 0`, or `f()?` to pass it up", []) }
+	t := s.toks[k]
+	if t.kind != TK_STR || (name != "f" && name != "r") || s.toks[k - 1].col + 1 != t.col || s.toks[k - 1].line != t.line { return false }
+	raw := join(map(tok_parts(t), p => p.raw), "")
+	if any(tok_parts(t), p => p.code) || (name == "r" && contains(raw, "\\")) || contains(raw, "{{") { return _say(s, "a text has no letter before it", "write \"...\", with `\${x}` for a value and `\\\\` for a backslash", []) }
+	if contains(raw, ":") && contains(raw, "{") { return _say(s, "a text has no letter before it", "write \"...\" with `\${x}` for a value, `\${fmt(x, 2)}` for two decimals and `\${pad_left(x, 5)}` for a width", []) }
+	new := "\"${raw}\""
+	if name == "f" { new = replace(new, "{", "\${") }
+	return _say(s, "a text has no letter before it", "write `${new}`", [_instead(s, k - 1, k + 1, new)])
+}
+
+// `match x { 1 { } "a" { } }`
+fn _switch(s _Slip) bool {
+	open := _opened(s, s.k)
+	if !_sym(s, open, "{") || !_literal(s, s.k) { return false }
+	m := open - 1
+	while m > 0 && s.toks[m].line == s.toks[open].line && !_word(s, m, "match") { m -= 1 }
+	if !_word(s, m, "match") { return false }
+	x := _text(s, m + 1, open)
+	one := _text(s, s.k, _until(s, s.k, t => is(t, "{")))
+	if x == "" || one == "" { return false }
+	above := ""
+	if !_plain(s, m + 1, open) {
+		above = "`value := ${x}` above, then "
+		x = "value"
+	}
+	chain := "if ${x} == ${one} { ... }"
+	// The next arm, for a second example.
+	body := _until(s, s.k, t => is(t, "{"))
+	if _sym(s, body, "{") {
+		i := matching(s.toks, body) + 1
+		while i > 0 && i < len(s.toks) && (s.toks[i].kind == TK_NL || s.toks[i].kind == TK_COMMENT || is(s.toks[i], ",")) { i += 1 }
+		if i > 0 && _literal(s, i) { chain += " else if ${x} == ${_text(s, i, _until(s, i, t => is(t, "{")))} { ... }" }
+	}
+	return _say(s, "`match` is for enums", "write ${above}`${chain} else { ... }`", [])
+}
+
+fn _literal(s _Slip, i int) bool {
+	if i >= len(s.toks) { return false }
+	t := s.toks[i]
+	return t.kind == TK_INT || t.kind == TK_STR || t.kind == TK_CHAR || t.kind == TK_FLOAT || is(t, "-") || (t.kind == TK_KW && (t.text == "true" || t.text == "false"))
+}
+
+// ---- characters that start no token ----
+
+// Text between double quotes, with the escapes that it needs there.
+fn _quoted(raw str) str {
+	return "\"" + replace(replace(raw, "\\", "\\\\"), "\"", "\\\"") + "\""
+}
+
+fn _letters(s _Slip) bool {
+	l := s.lines[s.d.line - 1]
+	at := s.d.col - 1
+	c := l[at..min(at + 1, len(l))]
+	if c == "#" {
+		note := trim(l[at + 1..])
+		if len(note) > 40 { note = "..." }
+		return _say(s, "", "a comment starts with `//`: write `// ${note}`", [Edit{line: s.d.line, col: s.d.col, size: 1, text: "//"}])
+	}
+	if c == "`" || c == "'" {
+		end := find_from(l, c, at + 1)
+		raw := ""
+		if end > 0 { raw = l[at + 1..end] }
+		if c == "'" && (len(raw) < 2 || starts_with(raw, "\\")) { return false }
+		if c == "`" && (end < 0 || len(raw) > _LONG) { return _say(s, "", "a text has double quotes, also one of several lines", []) }
+		new := _quoted(raw)
+		what := "a text has double quotes"
+		if c == "'" { what = "single quotes hold one byte, and a text has double ones" }
+		return _say(s, "", "${what}: write `${new}`", [Edit{line: s.d.line, col: s.d.col, size: len(raw) + 2, text: new}])
+	}
+	if starts_with(s.d.msg, "unknown escape '\\") { return _escape(s, l, at) }
+	return false
+}
+
+// `\u0041`, `\u{1F600}`, `\e`: the character itself, or its byte as \xHH.
+fn _escape(s _Slip, l str, from int) bool {
+	kind := split(s.d.msg, "'\\")[1][..1]
+	i := find_from(l, "\\${kind}", from)
+	// Not the second backslash of a pair.
+	while i > 0 && _slashes(l, i) % 2 == 1 { i = find_from(l, "\\${kind}", i + 1) }
+	if i < 0 { return false }
+	named := find("a07b08v0Bf0Ce1B", kind)
+	if named >= 0 && named % 3 == 0 {
+		new := "\\x${"a07b08v0Bf0Ce1B"[named + 1..named + 3]}"
+		return _say(s, "", "write `${new}`", [Edit{line: s.d.line, col: i + 1, size: 2, text: new}])
+	}
+	if kind != "u" && kind != "U" { return false }
+	size := 2
+	code := _hex_at(l, i, kind)
+	if at(l, i + 2) == '{' { size = find_from(l, "}", i) + 1 - i } else if kind == "u" { size = 6 } else { size = 10 }
+	if code >= 0xD800 && code < 0xDC00 && l[min(i + 6, len(l))..min(i + 8, len(l))] == "\\u" {
+		low := _hex_at(l, i + 6, kind)
+		if low >= 0xDC00 && low < 0xE000 {
+			code = 0x10000 + (code - 0xD800) * 1024 + low - 0xDC00
+			size = 12
+		}
+	}
+	if code < 0 || code > 0x10FFFF || (code >= 0xD800 && code < 0xE000) { return _say(s, "", "write the character itself, or its bytes as `\\xHH`", []) }
+	if code < 128 {
+		new := _as_hex(code)
+		return _say(s, "", "one byte is `\\xHH`: write `${new}`", [Edit{line: s.d.line, col: i + 1, size: size, text: new}])
+	}
+	new := _character(code)
+	bytes_ := join(map(bytes(new), b => _as_hex(b)), "")
+	return _say(s, "", "write the character itself, `${new}`, or its bytes, `${bytes_}`", [Edit{line: s.d.line, col: i + 1, size: size, text: new}])
+}
+
+fn _as_hex(b int) str {
+	digits := "0123456789ABCDEF"
+	return "\\x${chr(digits[b / 16])}${chr(digits[b % 16])}"
+}
+
+// How many backslashes stand before place i.
+fn _slashes(l str, i int) int {
+	n := 0
+	while i - n > 0 && l[i - n - 1] == '\\' { n += 1 }
+	return n
+}
+
+// The number of the escape at i: four digits after \u, eight after \U, or any in braces. -1 for none.
+fn _hex_at(l str, i int, kind str) int {
+	from := i + 2
+	n := 4
+	if kind == "U" { n = 8 }
+	if at(l, from) == '{' {
+		from += 1
+		n = max(find_from(l, "}", from) - from, 0)
+	}
+	if n == 0 || n > 8 || from + n > len(l) { return -1 }
+	code := 0
+	for c in l[from..from + n] {
+		if hex(c) < 0 { return -1 }
+		code = code * 16 + hex(c)
+	}
+	return code
+}
+
+fn _character(c int) str {
+	if c < 0x800 { return str([byte(0xC0 | c >> 6), byte(0x80 | (c & 63))]) }
+	if c < 0x10000 { return str([byte(0xE0 | c >> 12), byte(0x80 | (c >> 6 & 63)), byte(0x80 | (c & 63))]) }
+	return str([byte(0xF0 | c >> 18), byte(0x80 | (c >> 12 & 63)), byte(0x80 | (c >> 6 & 63)), byte(0x80 | (c & 63))])
+}

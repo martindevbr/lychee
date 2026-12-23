@@ -215,6 +215,24 @@ fn px_if(p Parser) !Sk {
 	return StIf(bind, c, then, ElNone)
 }
 
+// `csv.Add(x)`: the variant of an enum of a file imported with `as`, kept as written.
+fn _variant(p Parser) !str {
+	variant := ident(p)?
+	if eat_at(p, '.') { variant = "${variant}.${ident(p)?}" }
+	return variant
+}
+
+// The names for the values of a variant, if there are any.
+fn _binds(p Parser, binds []str, places ?[]int) ! {
+	if !eat_at(p, '(') { return }
+	while !at_sym(p, ')') {
+		if at := places { append(at, id(p, tok(p))) }
+		append(binds, ident(p)?)
+		if !eat_at(p, ',') { break }
+	}
+	expect_sym(p, ")")?
+}
+
 fn px_match(p Parser) !Sk {
 	subject := px_cond(p)?
 	expect_sym(p, "{")?
@@ -238,20 +256,32 @@ fn px_match(p Parser) !Sk {
 			continue
 		}
 		if is_ident(p, "case") || is_ident(p, "_") { fail px_fail(p, "arms are written `Variant(x) { ... }`", "remove `case`; the catch-all arm is `else { ... }`") }
-		variant := ident(p)?
-		// `csv.Add(x)`: the variant of an enum of a file imported with `as`, kept as written.
-		if eat_at(p, '.') { variant = "${variant}.${ident(p)?}" }
+		variant := _variant(p)?
 		binds := make([]str, 0)
-		if eat_at(p, '(') {
-			while !at_sym(p, ')') {
-				append(binds, ident(p)?)
-				if !eat_at(p, ',') { break }
+		_binds(p, binds, none)?
+		also := make([]Alt, 0)
+		// `A | B { }`; a comma in its place is read too.
+		while true {
+			ahead := 0
+			while peek_at(p, ahead).kind == TK_NL { ahead += 1 }
+			bar := peek_at(p, ahead)
+			if tok_is_sym(bar, "||") || (bar.kind == TK_KW && bar.text == "or") {
+				two := variant
+				if peek_at(p, ahead + 1).kind == TK_IDENT { two = "${variant} | ${peek_at(p, ahead + 1).text}" }
+				fail fail_at(p, bar.line, bar.col, "variants that share an arm have a `|` between them, not `${bar.text}`", "write `${two} { ... }`")
 			}
-			expect_sym(p, ")")?
+			if bar.sym != '|' && (ahead > 0 || bar.sym != ',') { break }
+			for _ in 0..ahead + 1 { next(p) }
+			while kind(p) == TK_NL { next(p) }
+			at := tok(p)
+			if is_kw(p, "else") || is_ident(p, "_") { fail px_fail(p, "the arm for every other variant stands alone", "write `else { ... }` as the last arm") }
+			alt := Alt{id: id(p, at), variant: _variant(p)?, broken: at.line > t.line && (ahead > 0 || at.line > bar.line)}
+			_binds(p, alt.binds, alt.places)?
+			append(also, alt)
 		}
 		if at_sym(p, '=') || is_sym(p, "->") || is_sym(p, "=>") || at_sym(p, ':') { fail px_fail(p, "no arrow or colon after the pattern", "write `${variant} { ... }`") }
 		body := block(p)?
-		append(arms, Arm{id: id(p, t), is_else: false, variant: variant, binds: binds, body: body, lead: lead, trail: take_trail(p)})
+		append(arms, Arm{id: id(p, t), is_else: false, variant: variant, binds: binds, also: also, body: body, lead: lead, trail: take_trail(p)})
 	}
 	return StMatch(subject, arms, tail)
 }

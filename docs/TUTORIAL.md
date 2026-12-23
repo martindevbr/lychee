@@ -527,7 +527,7 @@ fn handle(req Request, app App) !Response {
 fn main() ! {
 	port := 8080
 	if len(args()) > 0 { port = parse_int(args()[0])? }
-	make_dir("photos") catch e { }
+	make_dir("photos")?
 	http_max_body("/photo", 20 * 1048576)
 	app := App{web: web_setup()?, db: db_open("list.db")?}
 	app.web.files = "public"
@@ -537,7 +537,7 @@ fn main() ! {
 }
 ```
 
-`make_dir` fails when the directory is there already. That is fine here, and the empty block says so.
+`make_dir` makes the directory when it is missing, and is content when it is there already.
 
 ## 8. A test for the whole thing
 

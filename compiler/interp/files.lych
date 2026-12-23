@@ -16,10 +16,12 @@ const VE_NOTDIR = -20
 const VE_ISDIR = -21
 const VE_INVAL = -22
 const VE_NOSYS = -38
+const VE_NOTEMPTY = -39
 
 struct File {
 	data []byte
 	time int
+	id int
 }
 
 const VD_CLOSED = 0
@@ -43,6 +45,8 @@ struct Files {
 	// paths locked with flock, and the descriptor that holds each
 	locks map[str]int
 	input_done bool
+	// how many files were made, for their numbers
+	made int
 }
 
 fn files() Files {
@@ -151,6 +155,11 @@ fn _write(vm Vm, fd int, p int, n int, place int) int {
 	return n
 }
 
+fn _new_file(vm Vm) File {
+	vm.files.made += 1
+	return File{data: make([]byte, 0), time: _now(vm), id: vm.files.made}
+}
+
 fn _resize(f File, n int) {
 	while len(f.data) < n { append(f.data, 0) }
 	if len(f.data) > n { f.data = f.data[..n] }
@@ -158,6 +167,7 @@ fn _resize(f File, n int) {
 
 fn _open(vm Vm, path str, flags int) int {
 	f := vm.files
+	if path == "" { return VE_NOENT }
 	path = _full(path)
 	writes := flags & 3 != 0
 	if has(f.dirs, path) {
@@ -170,19 +180,19 @@ fn _open(vm Vm, path str, flags int) int {
 	}
 	if has(f.files, path) {
 		if flags & 192 == 192 { return VE_EXIST }
-		if flags & 512 != 0 && writes { f.files[path] = File{data: make([]byte, 0), time: _now(vm)} }
+		if flags & 512 != 0 && writes { f.files[path] = _new_file(vm) }
 	} else {
 		if flags & 64 == 0 || !has(f.dirs, _parent(path)) { return VE_NOENT }
-		f.files[path] = File{data: make([]byte, 0), time: _now(vm)}
+		f.files[path] = _new_file(vm)
 	}
 	return _new_fd(f, Open{kind: VD_FILE, path: path, append: flags & 1024 != 0})
 }
 
-fn _stat(vm Vm, fd int, p int) int {
-	o := _fd(vm, fd)
+fn _stat(vm Vm, o Open, p int) int {
 	mode := 0x2190
 	size := 0
 	time := 0
+	id := 0
 	if o.kind == VD_CLOSED { return VE_BADF }
 	if o.kind == VD_DIR {
 		mode = 0x41ED
@@ -193,10 +203,12 @@ fn _stat(vm Vm, fd int, p int) int {
 		mode = 0x81A4
 		size = len(vm.files.files[o.path].data)
 		time = vm.files.files[o.path].time
+		id = vm.files.files[o.path].id
 	}
 	i := may(vm, p, 144, VU_WRITE_MANY)
 	if i < 0 { return VE_FAULT }
 	mem_fill(vm.mem, i, 144, 0)
+	mem_put64(vm.mem, i + 8, id)
 	mem_put32(vm.mem, i + 24, mode)
 	mem_put64(vm.mem, i + 48, size)
 	mem_put64(vm.mem, i + 88, time)
@@ -250,9 +262,22 @@ fn _seek(vm Vm, fd int, off int, whence int) int {
 
 // Calls on paths: rename, mkdir, rmdir, unlink.
 fn _path_call(vm Vm, n int, a int, b int) int {
-	f := vm.files
-	path := _full(text(vm, a) or "\0")
+	path := text(vm, a) or "\0"
 	if contains(path, "\0") { return VE_FAULT }
+	return _on_path(vm, n, path, b)
+}
+
+// openat and unlinkat: the path that a name has in the directory of a descriptor.
+fn _name_at(vm Vm, fd int, a int) str {
+	name := text(vm, a) or "\0"
+	if fd == -100 || starts_with(name, "/") || contains(name, "\0") { return name }
+	return "${_fd(vm, fd).path}/${name}"
+}
+
+fn _on_path(vm Vm, n int, path str, b int) int {
+	f := vm.files
+	if path == "" { return VE_NOENT }
+	path = _full(path)
 	if n == 82 {
 		to := _full(text(vm, b) or "\0")
 		if contains(to, "\0") { return VE_FAULT }
@@ -266,6 +291,7 @@ fn _path_call(vm Vm, n int, a int, b int) int {
 		f.dirs[path] = true
 	} else if n == 84 {
 		if !has(f.dirs, path) { return VE_NOENT }
+		if any(keys(f.dirs), x => starts_with(x, "${path}/")) || any(keys(f.files), x => starts_with(x, "${path}/")) { return VE_NOTEMPTY }
 		delete(f.dirs, path)
 	} else {
 		if has(f.dirs, path) { return VE_ISDIR }
@@ -324,7 +350,14 @@ fn syscall(vm Vm, w []int) int {
 		_unlock(vm.files, a)
 		return 0
 	}
-	if n == 5 { return _stat(vm, a, b) }
+	if n == 5 { return _stat(vm, _fd(vm, a), b) }
+	if n == 4 || n == 6 {
+		path := text(vm, a) or return VE_FAULT
+		if path == "" { return VE_NOENT }
+		o := Open{kind: VD_FILE, path: _full(path)}
+		if has(vm.files.dirs, o.path) { o.kind = VD_DIR } else if !has(vm.files.files, o.path) { return VE_NOENT }
+		return _stat(vm, o, b)
+	}
 	if n == 8 { return _seek(vm, a, b, c) }
 	if n == 9 {
 		// mmap: anonymous memory only
@@ -392,8 +425,23 @@ fn syscall(vm Vm, w []int) int {
 		return len(home)
 	}
 	if n == 82 || n == 83 || n == 84 || n == 87 { return _path_call(vm, n, a, b) }
-	// readlink
-	if n == 89 { return VE_NOENT }
+	if n == 257 || n == 263 {
+		path := _name_at(vm, a, b)
+		if contains(path, "\0") { return VE_FAULT }
+		if n == 257 { return _open(vm, path, c) }
+		if c & 512 != 0 { return _on_path(vm, 84, path, 0) }
+		return _on_path(vm, 87, path, 0)
+	}
+	// readlink: there are no links, but the names of open files
+	if n == 89 {
+		path := text(vm, a) or return VE_FAULT
+		if !starts_with(path, "/proc/self/fd/") { return VE_NOENT }
+		full := _fd(vm, parse_int(path[14..]) or -1).path
+		i := may(vm, b, min(len(full), max(c, 0)), VU_WRITE_MANY)
+		if i < 0 { return VE_FAULT }
+		mem_copy(vm.mem, i, bytes(full), 0, min(len(full), max(c, 0)))
+		return min(len(full), max(c, 0))
+	}
 	if n == 202 { return _futex(vm, a, b, c, w[4]) }
 	if n == 217 { return _list(vm, a, b, c) }
 	if n == 228 {

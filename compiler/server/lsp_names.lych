@@ -383,6 +383,7 @@ fn _arm_in_stmt(ids syntax.Ids, s syntax.Stmt, pos int) bool {
 		StMatch(_, arms, _) {
 			for x in arms {
 				if !x.is_else && tree.pos(ids.lines[x.id], ids.cols[x.id]) == pos { return true }
+				if any(x.also, y => tree.pos(ids.lines[y.id], ids.cols[y.id]) == pos) { return true }
 				if _arm_in(ids, x.body, pos) { return true }
 			}
 			return false

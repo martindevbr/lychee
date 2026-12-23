@@ -2,26 +2,13 @@
 
 ## Messages whose repair is not obvious
 
-An error ends with `fix:`, which is right to apply as written. These have none, or none that helps:
+An error ends with `fix:`, which is right to apply as written, also for what comes from other languages: `c ? 1 : 2`, `xs + ys`, list comprehensions, methods with a receiver, `#` comments, functions of a module that is not imported. `lychee mcp` applies those that are mechanical. These three have a `fix:` that does not say enough:
 
 | The compiler says | You wrote | Write |
 |---|---|---|
-| `cannot compare byte with str` | `s[i] == "a"` | `s[i] == 'a'` |
-| `left operand of '+': expected int, got []int` | `xs + ys` | `for y in ys { append(xs, y) }` |
-| `expected ']', found keyword 'for'` | a list comprehension | `map` and `filter`, or a loop |
-| `expected ')', found string` | `f"..."` | `"... ${x}"` |
-| `unexpected number 1 after statement` | `c ? 1 : 2` | `x := 2`, then `if c { x = 1 }` |
-| `expected a name, found number 1` or `string` | `match` on a number or text; `P{1, 2}` | `else if`; `P{x: 1, y: 2}` |
-| `expected ')', found '='` | a default argument | a struct of options, or a second function |
-| `expected a name, found '('` | `fn (p P) f()`, or a method inside a struct | `fn f(p P)`, called as `p.f()` |
-| `unexpected '{' after statement` | `try { }` | `f() catch e { }` |
-| `expected an expression, found '.'` | a line that begins with `.map(...)` | the chain on one line |
-| `expected '{', found end of line` | a condition that goes on with `&&` in the next line | `&&` at the end of the line |
-| `unexpected character '#'` | a comment | `// ...` |
 | `the name 'Add' is already used` | a variant called like a struct or another variant | another name for one of them |
 | `'?' needs a fallible function around it` | `f()?` where the return type has no `!` | `!T`, or `f() or ...` |
 | `cannot infer U for 'map'` | `map(xs, x => println(x))` | a loop: `map` needs a value |
-| `unknown function 'sha256_hex'` | a function of a module not imported | `lychee doc sha256_hex` names the module |
 
 ## A program that stops
 
@@ -54,7 +41,7 @@ The message does not show the key or the index: put `eprintln(names, prices)` be
 - A number where a letter should be: `s[i]` is a byte, `chr(s[i])` its text.
 - `x or 0 + 5` gives `x` or 5: write `(x or 0) + 5`.
 - A value that changes by itself is shared: assigning a struct, list or map does not copy it. `xs[..]` copies a list, but not the structs in it.
-- All rows of a grid change together: `make([][]int, n, row)` holds one row n times.
+- All rows of a grid change together: they are one row, appended n times. `map(make([]int, n), _ => make([]int, m, 0))` has n of them.
 - `split(s, " ")` keeps empty pieces, and `split("", ",")` has one, `""`. `parse_int(" 5")` fails: `trim` first.
 - `leaked: N objects` in a test means values that refer to each other in a circle: keep an index into a list instead.
 - Tests run in the current directory: give them files of their own and delete those at the end.

@@ -57,7 +57,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - `env(name)` is case sensitive, like the system. A variable that is set to the empty string returns `""`; on Windows it returns `none`.
 - `args()` receives the arguments exactly as the kernel passes them. On Windows they are split from the command line by spaces and double quotes.
 - Paths use `/` only. `\` is an ordinary character in a file name.
-- `write_file` and `append_file` create files with mode 644, and `make_dir` creates directories with mode 755, both reduced by the process umask.
+- `write_file` and `append_file` create files with mode 644, and `make_dir` creates directories with mode 755, both reduced by the process umask. `copy_file` and `copy_dir` give what is new the permissions of the old, without setuid; `make_temp_dir` makes a directory with mode 700.
 - `std/http` sets `SO_REUSEADDR` on the listening socket, so a server can be restarted at once on the same port. A client that closes the connection early does not end the server: sending uses `MSG_NOSIGNAL`.
 - Threads are made with the `clone` system call, each with an 8 MB stack mapped by the program and a guard page. The FS base of each thread points at its own copy of the library's globals. `exit()` from any thread ends the whole process (`exit_group`).
 - `http_serve` gives each worker its own listening socket with `SO_REUSEPORT` and an `epoll` loop; Windows uses a thread per connection instead. When a handler takes long, another thread takes over the loop of its worker ([http_seats.lych](../std/http_seats.lych)).

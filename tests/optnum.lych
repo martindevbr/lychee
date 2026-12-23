@@ -135,6 +135,43 @@ test "fallible functions and generics" {
 	assert fs == [none, 0.0, 0.5]
 }
 
+struct Row {
+	xs []?int
+	ys []?str
+}
+
+enum Cells {
+	Cells([]?float)
+}
+
+fn known(xs []?int) int { return len(filter(xs, x => x != none)) }
+
+fn lists(xs []?[]int, ys []?str) str { return "${xs} ${ys}" }
+
+fn two() []?int { return [1, 2] }
+
+fn rows(xs [][]?int) int { return sum(map(xs, x => known(x))) }
+
+test "a list literal without none where a list of optionals is expected" {
+	n := 7
+	assert known([1, 2]) == 2 && known([n, n + 1]) == 2 && known([]) == 0 && known([1, none]) == 1
+	assert lists([[1], []], ["a"]) == "[[1], []] [\"a\"]" && lists([[1]], []) == "[[1]] []"
+	assert two() == [1, 2] && rows([[1], [2, none]]) == 2 && rows([[1], [2]]) == 2
+	r := Row{xs: [3], ys: ["b"]}
+	r.xs = [4, 5]
+	append(r.xs, none)
+	assert r.xs == [4, 5, none] && r.ys == ["b"]
+	assert str(Cells([1, 2.5])) == "Cells([1.0, 2.5])"
+	c := make(chan []?int)
+	send(c, [1])
+	assert recv(c)? == [1]
+	var o ?[]?int = [1]
+	assert (o or []) == [1]
+	before := live_objects()
+	for _ in 0..10 { known([1, 2]) }
+	assert live_objects() == before
+}
+
 test "json" {
 	r := json_decode[Reading]("{\"id\":3,\"level\":0,\"ratio\":null,\"ok\":false}")?
 	assert r == Reading{id: 3, level: 0, ok: false}

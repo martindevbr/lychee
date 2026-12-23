@@ -2,6 +2,99 @@
 
 import "../tree"
 
+// What the arms of a match share.
+struct _Match {
+	// the enum, "" when the subject is none, with its variants
+	enum_ str
+	names []str
+	tys [][]int
+	// the variants that have an arm
+	seen []str
+	ty int
+}
+
+// The number of the variant that an arm names, -1 for none. It has to be the first arm for it, and
+// to name each of its values.
+fn _variant_tag(c Ck, m _Match, variant str, binds []str, pos int) int {
+	found := -1
+	for k, v in m.names {
+		if written(v) == variant && found < 0 { found = k }
+	}
+	if found < 0 {
+		if m.enum_ != "" { error(c, pos, "E022", "enum ${m.enum_} has no variant '${variant}'", "variants: ${join(m.names, ", ")}") }
+		return -1
+	}
+	n := len(m.tys[found])
+	if c.recording { note_arm(c, pos, variant, m.names[found], m.ty) }
+	if contains(m.seen, variant) { error(c, pos, "E024", "variant '${variant}' appears twice in this match", "keep one arm") }
+	append(m.seen, variant)
+	if len(binds) != n {
+		shape := "`${variant} { }`"
+		if n > 0 {
+			vs := make([]str, 0)
+			for k in 0..n { append(vs, "v${k + 1}") }
+			shape = "`${variant}(${join(vs, ", ")}) { }`"
+		}
+		error(c, pos, "E013", "variant '${variant}' carries ${n} value(s), this arm names ${len(binds)}", "write ${shape}; use _ to ignore a value")
+	}
+	return found
+}
+
+// The type of value k of a variant.
+fn _value_type(m _Match, tag int, k int) int {
+	if tag < 0 || k >= len(m.tys[tag]) { return tree.TY_ERR }
+	return m.tys[tag][k]
+}
+
+fn _not_shared(c Ck, pos int, variant str, name str) {
+	error(c, pos, "E013", "'${variant}' gives no value '${name}'", "variants that share an arm name the same values: use '${name}' in each, write _ for it, or write an arm for each variant")
+}
+
+// A further variant of an arm: it gives the same names as the first, each of the same type, in any
+// order, since the body is one for all of them.
+fn _also(c Ck, m _Match, arm UArm, tag int, slots []int, x UAlt) tree.TAlt {
+	at := _variant_tag(c, m, x.variant, x.binds, x.pos)
+	out := make([]int, 0)
+	told := at < 0 || tag < 0 || len(x.binds) != len(m.tys[at])
+	for k, name in x.binds {
+		i := -1
+		for j, n in arm.binds {
+			if n == name && name != "_" { i = j }
+		}
+		if i < 0 {
+			append(out, fresh(c))
+			if name != "_" && !told { _not_shared(c, x.places[k], arm.variant, name) }
+			told = told || name != "_"
+			continue
+		}
+		append(out, slots[i])
+		if c.recording { note_bind(c, x.places[k], name, _value_type(m, at, k), slots[i]) }
+		a := _value_type(m, tag, i)
+		b := _value_type(m, at, k)
+		if a != b && a != tree.TY_ERR && b != tree.TY_ERR { error(c, x.places[k], "E012", "'${name}' is ${show(c, a)} in '${arm.variant}' and ${show(c, b)} in '${x.variant}'", "write an arm for each of the two variants") }
+		for j in 0..k {
+			if x.binds[j] == name { error(c, x.places[k], "E015", "'${name}' is named twice in '${x.variant}'", "give each value its own name, or write _") }
+		}
+	}
+	for name in arm.binds {
+		if name != "_" && !told && !contains(x.binds, name) {
+			_not_shared(c, x.pos, x.variant, name)
+			told = true
+		}
+	}
+	return tree.TAlt{variant: x.variant, tag: max(at, 0), binds: x.binds, slots: out}
+}
+
+// What to write for a match on something else: `if x == A { ... } else { ... }`.
+fn _other_match(x str, t int, arms []UArm) str {
+	value := ""
+	if t == tree.TY_INT { value = "0" }
+	if t == tree.TY_STR { value = "\"\"" }
+	if len(arms) > 0 { value = arms[0].variant }
+	if x == "" || value == "" { return "use `if / else if` for other types" }
+	return "`match` is for enums: write `if ${x} == ${value} { ... } else { ... }`"
+}
+
 fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
@@ -9,8 +102,8 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	en := ""
 	if tree.tt_is_named(tt, t) && has(c.enums, tt.name[t]) {
 		en = tt.name[t]
-	} else if t != tree.TY_ERR {
-		error(c, pos, "E012", "match needs an enum value, got ${show(c, t)}", "use `if / else if` for other types")
+	} else if t != tree.TY_ERR && !(tree.tt_is_named(tt, t) && !has_type(c, tt.name[t])) {
+		error(c, pos, "E012", "match needs an enum value, got ${show(c, t)}", _other_match(as_text(u), t, arms))
 	}
 	tmp := fresh(c)
 	c.slot_types[tmp] = t
@@ -22,45 +115,22 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	}
 	seen := make([]str, 0)
 	out := make([]tree.TArm, 0)
+	m := _Match{enum_: en, names: vnames, tys: vtys, seen: seen, ty: t}
 	for arm in arms {
 		ck_push(c)
-		found := -1
-		for k, v in vnames {
-			if written(v) == arm.variant && found < 0 { found = k }
-		}
-		tys := make([]int, 0)
-		tag := 0
-		if found >= 0 {
-			tys = vtys[found]
-			tag = found
-			if c.recording { note_arm(c, arm, vnames[found], t) }
-			if contains(seen, arm.variant) { error(c, arm.pos, "E024", "variant '${arm.variant}' appears twice in this match", "keep one arm") }
-			append(seen, arm.variant)
-			if len(arm.binds) != len(tys) {
-				shape := "`${arm.variant} { }`"
-				if len(tys) > 0 {
-					vs := make([]str, 0)
-					for k in 0..len(tys) { append(vs, "v${k + 1}") }
-					shape = "`${arm.variant}(${join(vs, ", ")}) { }`"
-				}
-				error(c, arm.pos, "E013", "variant '${arm.variant}' carries ${len(tys)} value(s), this arm names ${len(arm.binds)}", "write ${shape}; use _ to ignore a value")
-			}
-		} else if en != "" {
-			error(c, arm.pos, "E022", "enum ${en} has no variant '${arm.variant}'", "variants: ${join(vnames, ", ")}")
-		}
+		tag := _variant_tag(c, m, arm.variant, arm.binds, arm.pos)
 		slots := make([]int, 0)
 		for k, name in arm.binds {
-			ty := tree.TY_ERR
-			if k < len(tys) { ty = tys[k] }
 			if name == "_" {
 				append(slots, fresh(c))
 			} else {
-				append(slots, declare(c, name, ty, arm.pos))
+				append(slots, declare(c, name, _value_type(m, tag, k), arm.pos))
 			}
 		}
+		also := map(arm.also, x => _also(c, m, arm, tag, slots, x))
 		b := block_noscope(c, arm.body)
 		pop(c)
-		append(out, tree.TArm{variant: arm.variant, tag: tag, binds: arm.binds, slots: slots, body: b, pos: arm.pos})
+		append(out, tree.TArm{variant: arm.variant, tag: max(tag, 0), binds: arm.binds, slots: slots, also: also, body: b, pos: arm.pos})
 	}
 	eb := make([]tree.TS, 0)
 	if has_else {

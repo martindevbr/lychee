@@ -67,6 +67,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 	late := by_place(c, value)
 	e := te_bad()
 	if !late { e = ck_expr(c, value) }
+	if e.ty == tree.TY_ERR { grows(c, target, value) }
 	match target.k {
 		UIdent(n) {
 			if var_type(c, n) < 0 && has(c.consts, n) {

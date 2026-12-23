@@ -97,23 +97,6 @@ fn bisect[T](xs []T, v T) int {
 	return lo
 }
 
-// The first k below n & -16 where the byte at p + k is the low one of `pair` and the byte at
-// p + off + k the high one, or n & -16. On x86-64 this is machine code that looks at 16 places at
-// once (x64.xm_stub in compiler/x64/x64.lych).
-fn __pair_run(p int, n int, off int, pair int) int {
-	first := (pair & 255) * 72340172838076673
-	last := (pair >> 8) * 72340172838076673
-	n = n & -16
-	i := 0
-	while i < n {
-		z := (__ld(p + i) ^ first) | (__ld(p + off + i) ^ last)
-		hit := ((((z & 9187201950435737471) + 9187201950435737471) | z) ^ -1) & -9187201950435737472
-		if hit != 0 { return i + __first_byte(hit) }
-		i += 8
-	}
-	return n
-}
-
 // Copies n & -16 bytes from p to d in the other case, as __recase8 does, and says how many, plus
 // 1 when one of them is 128 or more. Machine code on x86-64 too.
 fn __case_run(d int, p int, n int, first int) int {
@@ -128,173 +111,6 @@ fn __case_run(d int, p int, n int, first int) int {
 	}
 	if wide & -9187201950435737472 != 0 { return n + 1 }
 	return n
-}
-
-// The first position from i up to n (not included) where the byte at p is c, or n.
-// Eight bytes are tested at a time: a word with c in every byte is taken off, and a byte
-// that became zero shows in the high bits.
-fn __find_byte(p int, i int, n int, c int) int {
-	if n - i >= 32 {
-		k := i + __pair_run(p + i, n - i, 0, c * 257)
-		if k < i + ((n - i) & -16) { return k }
-		i = k
-	}
-	pat := c * 72340172838076673
-	while i + 8 <= n {
-		x := __ld(p + i) ^ pat
-		hit := (x - 72340172838076673) & (x ^ -1) & -9187201950435737472
-		if hit != 0 { return i + __first_byte(hit) }
-		i += 8
-	}
-	if n < 8 {
-		while i < n && __ldb(p + i) != c { i += 1 }
-		return i
-	}
-	if i >= n { return n }
-	// The last word of the text, without the bytes before i. What the shift brings in above it
-	// can only match right after the last byte, at n, which is the answer for none.
-	x := (__ld(p + n - 8) ^ pat) >> ((i + 8 - n) * 8)
-	hit := (x - 72340172838076673) & (x ^ -1) & -9187201950435737472
-	if hit == 0 { return n }
-	return i + __first_byte(hit)
-}
-
-// The position of the lowest byte of a word whose high bit is set, for a word of such bits.
-// The bits below it fill the bytes before; each of those has its lowest bit set, and the
-// product adds these up in the highest byte.
-fn __first_byte(hit int) int {
-	low := (hit - 1) & (hit ^ -1)
-	return ((low & 72340172838076673) * 72340172838076673 >> 56) - 1
-}
-
-// Index of the first sub at or after start, or -1. The time is linear in the two lengths.
-// A long sub in a long text is searched from the end of the sub, which lets most of the
-// text be skipped (Horspool), others by their first and last byte; when that wastes more
-// comparisons than the text passed so far, the search goes on with a method that never looks
-// back (Knuth, Morris and Pratt).
-fn find_from(s str, sub str, start int) int {
-	n := len(s)
-	m := len(sub)
-	i := max(start, 0)
-	if i + m > n { return -1 }
-	if m == 0 { return i }
-	p := __buf(__addr(s))
-	q := __buf(__addr(sub))
-	return __find(p, n, q, m, i)
-}
-
-fn __find(p int, n int, q int, m int, i int) int {
-	if m == 1 {
-		i = __find_byte(p, i, n, __ldb(q))
-		if i == n { return -1 }
-		return i
-	}
-	if m >= 16 && n - i >= 1024 { return __find_long(p, n, q, m, i) }
-	return __find_ends(p, n, q, m, i)
-}
-
-// The search for a sub of 2 bytes or more by its first and last byte, eight places at a time: a
-// byte of z is zero where both match. When the places that match without being right cost more
-// than the text passed so far, the method that never looks back goes on.
-fn __find_ends(p int, n int, q int, m int, i int) int {
-	stop := n - m + 1
-	pair := __ldb(q) | (__ldb(q + m - 1) << 8)
-	hits := 0
-	while stop - i >= 16 {
-		left := (stop - i) & -16
-		k := __pair_run(p + i, left, m - 1, pair)
-		i += k
-		if k == left { break }
-		if m == 2 || __memeq(p + i + 1, q + 1, m - 2) { return i }
-		i += 1
-		hits += 1
-		// Where both bytes match too often, the search of the lines below counts what that costs.
-		if hits > 8 { break }
-	}
-	first := __ldb(q) * 72340172838076673
-	last := __ldb(q + m - 1) * 72340172838076673
-	wasted := 0
-	from := i
-	while i + 8 <= stop {
-		z := (__ld(p + i) ^ first) | (__ld(p + i + m - 1) ^ last)
-		hit := ((((z & 9187201950435737471) + 9187201950435737471) | z) ^ -1) & -9187201950435737472
-		while hit != 0 {
-			at := i + __first_byte(hit)
-			if m == 2 || __memeq(p + at + 1, q + 1, m - 2) { return at }
-			hit = hit & (hit - 1)
-			wasted += m
-			if wasted > 8 * (at - from) + 256 { return __find_kmp(p, n, q, m, at + 1) }
-		}
-		i += 8
-	}
-	while i < stop {
-		if __ldb(p + i) == __ldb(q) && __memeq(p + i, q, m) { return i }
-		i += 1
-	}
-	return -1
-}
-
-fn __find_long(p int, n int, q int, m int, i int) int {
-	// For each byte value: how far sub can move when that byte is under its last place.
-	tab := __raw(256)
-	__fill(tab, 256, min(m, 255))
-	for j in max(m - 255, 0)..m - 1 { __stb(tab + __ldb(q + j), m - 1 - j) }
-	last := __ldb(q + m - 1)
-	stop := n - m + 1
-	wasted := 0
-	from := i
-	found := -1
-	slow := false
-	while i < stop {
-		c := __ldb(p + i + m - 1)
-		if c == last {
-			j := 0
-			while j < m - 1 && __ldb(p + i + j) == __ldb(q + j) { j += 1 }
-			if j == m - 1 {
-				found = i
-				break
-			}
-			wasted += j + 1
-			if wasted > 2 * (i - from) + 64 {
-				slow = true
-				break
-			}
-		}
-		i += __ldb(tab + c)
-	}
-	__rawfree(tab)
-	if slow { return __find_kmp(p, n, q, m, i) }
-	return found
-}
-
-// The search that never looks back: `fall` says, for each length of sub matched, the longest
-// shorter match that is still alive when the next byte differs.
-fn __find_kmp(p int, n int, q int, m int, i int) int {
-	fall := __raw(m * 8)
-	k := 0
-	for j in 1..m {
-		while k > 0 && __ldb(q + j) != __ldb(q + k) { k = __ld(fall + (k - 1) * 8) }
-		if __ldb(q + j) == __ldb(q + k) { k += 1 }
-		__st(fall + j * 8, k)
-	}
-	k = 0
-	found := -1
-	while i < n {
-		c := __ldb(p + i)
-		while k > 0 && c != __ldb(q + k) { k = __ld(fall + (k - 1) * 8) }
-		if c == __ldb(q + k) { k += 1 }
-		i += 1
-		if k == m {
-			found = i - m
-			break
-		}
-	}
-	__rawfree(fall)
-	return found
-}
-
-fn find(s str, sub str) int {
-	return find_from(s, sub, 0)
 }
 
 fn starts_with(s str, p str) bool {
@@ -433,6 +249,20 @@ fn trim(s str) str {
 	while b > a && __is_space(__ldb(p + b - 1)) { b -= 1 }
 	if b - a == len(s) { return s }
 	return s[a..b]
+}
+
+// The text without the spaces, tabs and line breaks at its start.
+fn trim_start(s str) str {
+	a := 0
+	while a < len(s) && __is_space(s[a]) { a += 1 }
+	return s[a..]
+}
+
+// The text without the spaces, tabs and line breaks at its end.
+fn trim_end(s str) str {
+	b := len(s)
+	while b > 0 && __is_space(s[b - 1]) { b -= 1 }
+	return s[..b]
 }
 
 fn replace(s str, old str, new str) str {

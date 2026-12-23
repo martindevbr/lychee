@@ -666,7 +666,7 @@ repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) st
 live_objects() int            heap objects alive now
 ```
 
-`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `delete_dir(path) !` (an empty one), `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
+`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `delete_dir(path) !` (an empty one), `make_dir(path) !bool` (with those above it; true when it was not there) and `list_dir(path) ![]str` (sorted names).
 
 `import "std/http"`: `Request` gained `headers map[str]str` with lower-case names, and `http_json(conn, status, body)` sends a JSON body.
 
@@ -703,6 +703,7 @@ This long form describes the canonical language. Since 0.3 the compiler also acc
 | `nil`, `null` | `none` |
 | `"n=" + n` | `"n=${n}"` |
 | `Shape.Circle(1.0)`, `Shape.Dot` | `Circle(1.0)`, `Dot` |
+| `A, B { }` in a `match` | `A \| B { }` |
 | `[]` | an empty list of the type the context expects |
 | `return f()` where `f` is fallible | `return f()?` |
 | `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` as a whole statement | `xs = append(xs, v)` and so on |
@@ -832,6 +833,8 @@ match s {
 }
 ```
 
+Several variants share an arm with `|`: `Circle(w) | Rect(w, _) { println(w) }`. Each of them names the same values, of the same types, in any order; `Dot | Empty { }` names none.
+
 `match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.
 
 ## Maps
@@ -898,6 +901,7 @@ append(xs, v)                       adds v at the end, in place; xs = append(xs,
 remove(xs, i)                       removes the item at index i, in place
 pop(xs) T                           removes the last item and gives it; an empty list stops the program
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
+make([]T, n, v) []T                 n times v, which is no list, map or struct: that would be the same one in every place
 str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions
 sqrt(x float) float   parse_float(s str) !float
@@ -907,15 +911,15 @@ random(n int) int                   0 to n-1, each as likely     random_float() 
 error_of(call) ?str                 the message of the error of a call, or none
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
-chr(b int) str                      one-byte string
+chr(b int) str                      one-byte string; std/encoding has from_code_points([233]) for "é", and code_points(s)
 push(buf []byte, s str) []byte      append text to a byte buffer: buf = push(buf, s)
 parse_int(s str) !int
 find(s str, sub str) int            index or -1
-find_from(s str, sub str, start int) int
+find_from(s str, sub str, start int) int     find_last(s str, sub str) int    the last one, or -1
 starts_with(s str, p str) bool      ends_with(s str, p str) bool
 split(s str, sep str) []str         join(xs []str, sep str) str
 lines(s str) []str                  the lines of a text without \n or \r\n; a final line ending adds no empty line
-trim(s str) str   lower(s str) str   upper(s str) str
+trim(s str) str   trim_start(s str) str   trim_end(s str) str   lower(s str) str   upper(s str) str
 is_digits(s str) bool               one or more characters, all of them digits
 is_digit(c byte) bool   is_letter(c byte) bool (ASCII)   is_space(c byte) bool
 replace(s str, old str, new str) str
@@ -939,7 +943,15 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 read_file(path str) !str      write_file(path str, data str) !
 file_exists(path str) bool    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
-full_path(path str) !str      with links and `..` resolved
+make_dir(path str) !bool      with those above it; true when it made this one, false when it was there, also as a link
+copy_file(from str, to str) !      over one that is there, with the permissions of the old one when it is new
+copy_dir(from str, to str) !       all that is in it, into a directory that is made when missing; links stay links
+delete_tree(path str) !       a directory with all that is in it; links in it go, what they lead to stays; no error when
+                              there is none; refuses a root, "", `.`, `..` and a link
+make_temp_dir() !str          a new directory for this user alone, in TMPDIR or /tmp, on Windows in TEMP
+path_join(a str, b str) str   a/b; an absolute b stands alone        path_normalize(path str) str   without `.`, `..`, `//`
+path_parent(path str) str     "." for a plain name      path_name(path str) str      path_ext(path str) str   ".gz"
+full_path(path str) !str      with links and `..` resolved; the path_ functions look at the text alone
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
 replace_file(path str, data str) !     readers find the old contents or the new, never a part
@@ -1201,7 +1213,7 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 ## Commands
 
 ```
-lychee run file.lych        compile and run
+lychee run file.lych a -b   compile and run with these arguments; a `--` right after the file is dropped
 lychee profile file.lych    run it and say which lines take the time
 lychee test file.lych       run the test blocks; prints failures and a summary line
 lychee check file.lych      errors only
@@ -1263,7 +1275,7 @@ Errors come one per line as `file:line:col CODE message | fix: what to change`. 
 | `fix` | what to change, as text; may be empty |
 | `edits` | present only when the fix is mechanical: replace the text from `line:col` up to `end_line:end_col` (exclusive) with `text`. An empty `text` deletes, and equal start and end inserts. Edits of one error do not overlap and refer to the file as it was read |
 
-The edits are the quick fixes of the language server: a "did you mean" name, a missing `?`, a stray `?`, `elif`, a second `:=`, a type name like `number`, a lowercase struct name and a visibility word. Apply the edits of several errors from the last one in the file to the first, so earlier positions stay valid. Everything else is printed as without `--json`: the `ok` of `check`, the test results and the output of the program.
+The edits are the quick fixes of the language server: a "did you mean" name, a missing `?`, a stray `?`, `elif`, a second `:=`, a type name like `number`, a lowercase struct name, a visibility word, an `import` that is missing, a byte compared with `"a"`, and the forms of other languages that can be turned into Lychee where they stand: `c ? a : b`, list comprehensions, default values and receivers of functions, `0..=n`, comments with `#`, texts in backticks or single quotes, `\u0041`, and lines that start with a dot or an operator. The text of an edit may have line breaks. Apply the edits of several errors from the last one in the file to the first, so earlier positions stay valid. Everything else is printed as without `--json`: the `ok` of `check`, the test results and the output of the program.
 
 ## Common mistakes
 
@@ -1274,9 +1286,11 @@ Forms of other languages with one obvious meaning are accepted; [the table](#cha
 | `if x { }` with x int | `if x != 0 { }` |
 | `for (i = 0; i < n; i++)` | `for i in 0..n { }` |
 | `loop { }` | `while true { }` |
-| `switch x { case 1: }` | `match` for enums, `if` and `else if` for other values |
+| `switch x { case 1: }` | `match` for enums, with `A \| B { }` for several of them, `if` and `else if` for other values |
 | `v := if a { 1 } else { 2 }` | declare `v`, then assign it in each branch |
 | `a, b = b, a` | `swap(xs, i, j)` for elements, or a third variable |
+| `xs + ys` on lists | `for y in ys { append(xs, y) }`, on a copy `xs[..]` when xs has to stay as it is |
+| `make([][]int, n, row)` | `map(make([]int, n), _ => row[..])`: a list for each place, not one n times |
 | `x := 1` twice in one block | second time `x = 2` |
 | ignoring a fallible call | add `?`, `or default`, or `catch e { }` |
 | `maybe?` on an optional | `maybe or default`, or `if v := maybe { }` |

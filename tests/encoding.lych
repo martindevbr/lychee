@@ -206,3 +206,32 @@ test "decode errors name the position of the bad character wherever it stands" {
 		append(all, byte(i & 255))
 	}
 }
+
+test "code points" {
+	assert code_points("Aé漢😀") == [65, 233, 28450, 128512] && code_points("") == []
+	assert from_code_points([65, 233, 28450, 128512]) == "Aé漢😀" && from_code_points([]) == ""
+	// Characters of every size, those at the edges among them, and each byte alone.
+	size := 0
+	for start in [0, 0x700, 0xD700, 0xE000, 0xFF80, 0x3FF80, 0x10FF00] {
+		some := make([]int, 0)
+		for c in start..start + 256 { append(some, c) }
+		text := from_code_points(some)
+		assert code_points(text) == some
+		size += len(text)
+	}
+	assert size == 128 + 128 * 2 + 256 * 2 + 256 * 3 * 2 + 128 * 3 + 128 * 4 + 256 * 4 * 2
+	for c in 0..256 {
+		want := 65533
+		if c < 128 { want = c }
+		assert code_points(chr(c)) == [want]
+	}
+}
+
+test "what is no character becomes U+FFFD" {
+	sign := "\xEF\xBF\xBD"
+	assert from_code_points([-1, 0xD800, 0xDFFF, 0x110000, 9223372036854775807]) == repeat(sign, 5)
+	// Cut short, too long, half of a pair, a byte that continues nothing.
+	assert code_points("a\xC3") == [97, 65533] && code_points("\xC0\x80") == [65533, 65533]
+	assert code_points("\xED\xA0\x80b") == [65533, 65533, 65533, 98] && code_points("\xE2\x82A") == [65533, 65533, 65]
+	assert code_points("\xF4\x90\x80\x80") == [65533, 65533, 65533, 65533]
+}

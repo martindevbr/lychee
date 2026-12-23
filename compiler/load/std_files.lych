@@ -104,6 +104,7 @@ fn std_source(name str) str {
 	if name == "prelude_heap" { return embed("../../std/prelude_heap.lych") }
 	if name == "prelude_copies" { return embed("../../std/prelude_copies.lych") }
 	if name == "prelude_decimals" { return embed("../../std/prelude_decimals.lych") }
+	if name == "prelude_find" { return embed("../../std/prelude_find.lych") }
 	if name == "prelude_floats" { return embed("../../std/prelude_floats.lych") }
 	if name == "prelude_format" { return embed("../../std/prelude_format.lych") }
 	if name == "prelude_large" { return embed("../../std/prelude_large.lych") }
@@ -226,7 +227,41 @@ fn std_source(name str) str {
 	if name == "db_request" { return embed("../../std/db_request.lych") }
 	if name == "db_again" { return embed("../../std/db_again.lych") }
 	if name == "web_many" { return embed("../../std/web_many.lych") }
+	if name == "fs_path" { return embed("../../std/fs_path.lych") }
+	if name == "fs_tree" { return embed("../../std/fs_tree.lych") }
 	if name == "db_holds" { return embed("../../std/db_holds.lych") }
+	return ""
+}
+
+// Modules for one kind of program, or seldom needed, which `available:` does not list.
+fn std_beside() []str {
+	return ["std/chip", "std/js", "std/x509", "std/passkey"]
+}
+
+// The module to import for a function or constant of the library, or for a type, or "". It is asked for an
+// unknown name, so every file is read only when there is an error.
+fn module_with(std_dir str, name str, type bool) str {
+	// Who writes `set()` does not think of a matrix.
+	if contains(["get", "set", "row", "col"], name) { return "" }
+	marks := ["\nfn ${name}(", "\nfn ${name}[", "\nconst ${name} "]
+	if type { marks = ["\nstruct ${name} ", "\nstruct ${name}[", "\nenum ${name} ", "\nenum ${name}["] }
+	modules := std_modules()
+	for m in std_beside() { append(modules, m) }
+	names := modules[..]
+	for n in std_hidden() { append(names, n) }
+	for n in names {
+		if starts_with(n, "std/tls") || n == "std/host" { continue }
+		src := std_source(n[4..])
+		if std_dir != "" { src = read_file("${std_dir}/${n[4..]}.lych") or src }
+		if !any(marks, m => contains(src, m)) { continue }
+		if contains(modules, n) { return n }
+		// A part of a module, by the longest name that it starts with.
+		best := ""
+		for m in modules {
+			if starts_with(n, "${m}_") && len(m) > len(best) { best = m }
+		}
+		if best != "" { return best }
+	}
 	return ""
 }
 

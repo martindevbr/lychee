@@ -25,6 +25,11 @@ test "fmt rewrites spellings and layout" {
 	assert tlt_format("// a\n\n\n\n// b\nfn f() { }   // c\n\n\n// end") == "// a\n\n// b\nfn f() { } // c\n\n// end\n"
 }
 
+test "fmt writes an arm for several variants with |" {
+	assert tlt_format("fn f(e E) {\n\tmatch e {\n\t\tA(x),B( x ){ }\n\t\tC\n|m.D|\nF { g() }\n\t}\n}\n") == "fn f(e E) {\n\tmatch e {\n\t\tA(x) | B(x) { }\n\t\tC |\n\t\t\tm.D |\n\t\t\tF { g() }\n\t}\n}\n"
+	assert tlt_format("fn f(e E) {\n\tmatch e {\n\t\tA | // one\n\t\tB { } // two\n\t}\n}\n") == "fn f(e E) {\n\tmatch e {\n\t\tA |\n\t\t\tB { // one\n\t\t} // two\n\t}\n}\n"
+}
+
 test "fmt keeps Windows line endings" {
 	assert tlt_format("fn f() {\r\n  x:=\"a\r\nb\"\r\n}\r\n") == "fn f() {\r\n\tx := \"a\r\nb\"\r\n}\r\n"
 	// Mixed endings: the text of the program is kept, the lines end as usual.
@@ -51,6 +56,12 @@ test "fmt leaves broken files alone" {
 	delete_file("${dir}/.hidden/skip.lych")?
 	delete_dir("${dir}/.hidden")?
 	delete_dir(dir)?
+}
+
+test "a -- right after the file is not for the program" {
+	assert commands.program_args(["f.lych"]) == [] && commands.program_args(["f.lych", "--"]) == []
+	assert commands.program_args(["f.lych", "--out", "x"]) == commands.program_args(["f.lych", "--", "--out", "x"])
+	assert commands.program_args(["f.lych", "--", "--", "-x"]) == ["--", "-x"] && commands.program_args(["f.lych", "a", "--"]) == ["a", "--"]
 }
 
 test "options of test" {

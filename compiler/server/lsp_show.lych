@@ -41,6 +41,13 @@ fn builtins() []Builtin {
 		Builtin{name: "delete", params: ["m map[K]V", "key K"], ret: "", doc: "Removes the key from the map."},
 		Builtin{name: "keys", params: ["m map[K]V"], ret: "[]K", doc: "The keys of the map, as a new list."},
 		Builtin{name: "embed", params: ["file str"], ret: "str", doc: "The contents of a file, read when the program is compiled and carried in the executable. The path is plain text in quotes, relative to the source file."},
+		Builtin{name: "contains", params: ["xs", "v"], ret: "bool", doc: "Whether a list has the value, or a str the text: `contains(xs, 3)`, `contains(s, \"ab\")`. For a key of a map: `has(m, key)`."},
+		Builtin{name: "spawn", params: ["f", "values..."], ret: "int", doc: "Runs `f(values...)` on a new thread, with copies of the values. f is a named function or a literal that captures nothing, and returns nothing: results go through a channel. Gives a number for `wait`."},
+		Builtin{name: "wait", params: ["thread int"], ret: "", doc: "Waits until the thread that `spawn` gave has ended."},
+		Builtin{name: "send", params: ["c chan T", "v T"], ret: "", doc: "Puts a copy of the value into the channel. It waits only when the channel was made with a size, as `make(chan int, 100)`, and is full."},
+		Builtin{name: "recv", params: ["c chan T", "ms int"], ret: "!T", doc: "Takes the next value out of the channel and waits for one. Fails once the channel is closed and empty, and with `ms`, which may be left out, after so many milliseconds."},
+		Builtin{name: "select", params: ["a chan A", "b chan B", "ms int"], ret: "int", doc: "Waits until one of the channels has a value or is closed, and gives its place: 0 for the first. -1 after `ms` milliseconds, which may be left out."},
+		Builtin{name: "close", params: ["c chan T"], ret: "", doc: "Nothing more can be sent. Who reads gets what is in the channel, then `recv` fails and `for v in c` ends."},
 		Builtin{name: "sort", params: ["xs []T", "before fn(T, T) bool"], ret: "", doc: "Sorts the list in place, keeping equal items in order. `before(a, b)` is true when `a` goes first."},
 	]
 }

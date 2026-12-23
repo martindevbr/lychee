@@ -154,6 +154,7 @@ fn rename(f File, d Diag, title str, new str) Fix {
 
 // The edit that a diagnostic's fix describes, in the file it is about.
 fn quick(f File, d Diag) Fix {
+	if len(d.edits) > 0 { return Fix{title: "Write it as in Lychee", edits: d.edits} }
 	toks := f.toks
 	at := fx_index(toks, d.line, d.col)
 	fix := d.fix
@@ -164,6 +165,27 @@ fn quick(f File, d Diag) Fix {
 		k := name_after(toks, d.line, d.col, name)
 		if k > 0 && is(toks[k - 1], ".") { return Fix{} }
 		return rename(f, d, "Change to", between(fix, "`"))
+	}
+	// An import goes above the first one, or on the first line.
+	if starts_with(fix, "add `import ") && ends_with(between(fix, "`"), "\"") {
+		at := 1
+		for t in toks {
+			if t.kind == TK_KW && t.text == "import" && t.col == 1 {
+				at = t.line
+				break
+			}
+		}
+		return Fix{title: "Add ${between(fix, "`")}", edits: [Edit{line: at, col: 1, text: "${between(fix, "`")}\n"}]}
+	}
+	// A byte beside a text of one byte: that is written in single quotes.
+	if starts_with(d.msg, "cannot compare ") && starts_with(fix, "write the byte in single quotes") && at >= 0 {
+		for k in [at - 1, at + 1] {
+			if k < 0 || k >= len(toks) || toks[k].kind != TK_STR || toks[k].line != d.line { continue }
+			raw := join(map(tok_parts(toks[k]), p => p.raw), "")
+			new := raw
+			if raw == "'" { new = "\\'" } else if raw == "\\\"" { new = "\"" }
+			return Fix{title: "Write it in single quotes", edits: [Edit{line: d.line, col: toks[k].col, size: len(raw) + 2, text: "'${new}'"}]}
+		}
 	}
 	if d.code == "E014" && starts_with(d.msg, "unknown type") {
 		if !starts_with(fix, "use `") { return Fix{} }
@@ -230,7 +252,7 @@ fn fx_edits(diags []Diag) [][]Edit {
 			files[d.file] = file(text)
 		}
 		f := files[d.file]
-		if len(f.toks) == 0 { append(out, []) } else { append(out, quick(f, d).edits) }
+		if len(f.toks) == 0 && len(d.edits) == 0 { append(out, []) } else { append(out, quick(f, d).edits) }
 	}
 	return out
 }

@@ -56,7 +56,9 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		}
 		UGenCall(name, targs, args) {
 			if name == "__map_of" && !trusted(c) { return map_lit(c, map(targs, t => type_written(c, t, pos)), args, pos, expect) }
-			return gen_call(c, name, targs, args, pos, fok, expect)
+			e := gen_call(c, name, targs, args, pos, fok, expect)
+			if name == "__filled" && !trusted(c) && tree.tt_is_list(tt, e.ty) { same_everywhere(c, tt.a[e.ty], args[0], args[1], pos) }
+			return e
 		}
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
 		UMethod(recv, name, args) {
@@ -277,7 +279,11 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				}
 			}
 			if optionals || by_place(c, r) { c.expect = le.ty }
-			return binary(c, op, le, ck_expr(c, r), pos)
+			re := ck_expr(c, r)
+			if le.ty != re.ty || op == "+" {
+				if e := slip(c, op, l, r, le, re, pos) { return e }
+			}
+			return binary(c, op, le, re, pos)
 		}
 		UTry(inner) { return try(c, inner, pos, expect) }
 		UCatch(inner, name, body) {
@@ -424,7 +430,9 @@ fn ident(c Ck, name str, pos int, expect int) tree.TE {
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
 	} else {
 		s := nearest(name, names)
-		if s != "" {
+		if import_fix(c, name, false) != "" {
+			fix = import_fix(c, name, false)
+		} else if s != "" {
 			fix = "did you mean `${s}`?"
 		} else {
 			fix = "declare it first: `${name} := value`"

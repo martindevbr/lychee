@@ -378,6 +378,22 @@ fn disown(l Lower, slot int) {
 	}
 }
 
+// Whether a slot for a value of a variant counts as a reference to it.
+fn lw_holds(l Lower, slot int) bool {
+	return l.cx.counts[l.slot_types[slot]] != PLAIN && !l.plan.free[slot]
+}
+
+// Reads the values of a variant of the enum in tmp into their slots.
+fn lw_values(l Lower, tmp int, binds []str, slots []int) {
+	for i, name in binds {
+		if name == "_" { continue }
+		slot := slots[i]
+		x := load(l, ir.reg(tmp), 8 * (i + 1), ir.IS_Q8)
+		if lw_holds(l, slot) { retain(l, x, l.cx.counts[l.slot_types[slot]]) }
+		mov(l, slot, x)
+	}
+}
+
 fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int) {
 	lent := l.plan.free[tmp]
 	if !lent {
@@ -396,19 +412,38 @@ fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int) {
 		tag := load(l, ir.reg(tmp), 0, ir.IS_Q8)
 		hit := block_new(l)
 		next := block_new(l)
-		br(l, ir.CC_EQ, tag, arm.tag, hit, next)
-		place(l, hit)
-		mark := len(l.owned)
-		for i, name in arm.binds {
-			if name == "_" { continue }
-			slot := arm.slots[i]
-			x := load(l, ir.reg(tmp), 8 * (i + 1), ir.IS_Q8)
-			kind := l.cx.counts[l.slot_types[slot]]
-			if kind != PLAIN && !l.plan.free[slot] {
-				retain(l, x, kind)
-				append(l.owned, slot)
+		named := any(arm.binds, n => n != "_")
+		// Each further variant puts its values where the first has them, and the body follows.
+		for x in arm.also {
+			other := block_new(l)
+			if !named {
+				br(l, ir.CC_EQ, tag, x.tag, hit, other)
+				place(l, other)
+				continue
 			}
-			mov(l, slot, x)
+			here := block_new(l)
+			br(l, ir.CC_EQ, tag, x.tag, here, other)
+			place(l, here)
+			lw_values(l, tmp, x.binds, x.slots)
+			jmp(l, hit)
+			place(l, other)
+		}
+		mark := len(l.owned)
+		if len(arm.also) > 0 && named {
+			first := block_new(l)
+			br(l, ir.CC_EQ, tag, arm.tag, first, next)
+			place(l, first)
+			lw_values(l, tmp, arm.binds, arm.slots)
+			jmp(l, hit)
+			place(l, hit)
+		} else {
+			br(l, ir.CC_EQ, tag, arm.tag, hit, next)
+			place(l, hit)
+			lw_values(l, tmp, arm.binds, arm.slots)
+		}
+		for i, name in arm.binds {
+			slot := arm.slots[i]
+			if name != "_" && lw_holds(l, slot) { append(l.owned, slot) }
 		}
 		for s in arm.body { lw_stmt(l, s) }
 		drop_owned(l, mark)

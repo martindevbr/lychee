@@ -1,0 +1,207 @@
+// What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a
+// text, one list n times, `match` on a number, and a name whose module is not imported.
+
+import "../syntax"
+import "../tree"
+
+// An expression as text, for a message that says what to write; "" for one that is too long
+// for it, or of a kind that seldom stands there.
+fn as_text(u U) str {
+	s := _as_text(u) or return ""
+	if len(s) > 80 { return "" }
+	return s
+}
+
+fn _as_text(u U) !str {
+	match u.k {
+		UInt(n) { return str(n) }
+		UFloat(t) { return t }
+		UBool(b) { return str(b) }
+		UNone { return "none" }
+		UStr(t) { return "\"${_escaped(t)}\"" }
+		UIdent(n) { return n }
+		UField(o, n) { return "${_as_text(o)?}.${n}" }
+		UIndex(o, i) { return "${_as_text(o)?}[${_as_text(i)?}]" }
+		URange(o, lo, hi) {
+			from := _as_text(lo)?
+			if from == "0" { from = "" }
+			to := ""
+			if h := hi { to = _as_text(h)? }
+			return "${_as_text(o)?}[${from}..${to}]"
+		}
+		UList(xs) { return "[${_all(xs)?}]" }
+		UCall(n, args) { return "${n}(${_all(args)?})" }
+		UMethod(o, n, args) { return "${_as_text(o)?}.${n}(${_all(args)?})" }
+		UMake(t, n) { return "make(${syntax.type_text(t)}, ${_as_text(n)?})" }
+		UGenCall(n, targs, args) {
+			if n == "__filled" { return "make([]${syntax.type_text(targs[0])}, ${_all(args)?})" }
+			fail ""
+		}
+		UBinary(op, a, b) { return "${_operand(a)?} ${op} ${_operand(b)?}" }
+		UUnary(op, a) { return "${op}${_operand(a)?}" }
+		UTry(a) { return "${_as_text(a)?}?" }
+		else { fail "" }
+	}
+}
+
+// The bytes of a text as they are written between double quotes.
+fn _escaped(t str) str {
+	out := make([]byte, 0)
+	for i, c in t {
+		if c == '\n' { push(out, "\\n") } else if c == '\t' { push(out, "\\t") } else if c == '\r' { push(out, "\\r") } else if c == 0 { push(out, "\\0") } else {
+			if c == '"' || c == '\\' || (c == '$' && i + 1 < len(t) && t[i + 1] == '{') { append(out, '\\') }
+			append(out, c)
+		}
+	}
+	return str(out)
+}
+
+fn _all(xs []U) !str {
+	out := make([]str, 0)
+	for x in xs { append(out, _as_text(x)?) }
+	return join(out, ", ")
+}
+
+fn _operand(u U) !str {
+	match u.k {
+		UBinary(_, _, _) { return "(${_as_text(u)?})" }
+		else { return _as_text(u)? }
+	}
+}
+
+fn _listy(c Ck, t int) bool {
+	return t == tree.TY_EMPTY || tree.tt_is_list(c.tt, t)
+}
+
+// Reports `a + b` of two lists, and a byte beside a text, and gives what stands for the result;
+// none for everything else.
+fn slip(c Ck, op str, l U, r U, le tree.TE, re tree.TE, pos int) ?tree.TE {
+	if op == "+" && _listy(c, le.ty) && _listy(c, re.ty) {
+		error(c, pos, "E012", "'+' does not join lists", _join_fix(as_text(l), r))
+		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+	}
+	if cmp_op(op) && ((le.ty == tree.TY_BYTE && re.ty == tree.TY_STR) || (le.ty == tree.TY_STR && re.ty == tree.TY_BYTE)) {
+		error(c, pos, "E012", "cannot compare ${show(c, le.ty)} with ${show(c, re.ty)}", _byte_fix(op, l, r, le.ty == tree.TY_BYTE))
+		return te_at(tree.TeBool(false), tree.TY_BOOL, pos)
+	}
+	return none
+}
+
+// One more item is `append` on a copy; more of them take a loop.
+fn _join_fix(a str, r U) str {
+	copy := "${a}[..]"
+	// What was just made needs no copy.
+	if starts_with(a, "[") || starts_with(a, "make(") { copy = a }
+	if a == "" { copy = "xs[..]" }
+	match r.k {
+		UList(items) {
+			if len(items) == 1 && a != "" && as_text(items[0]) != "" { return "write `append(${copy}, ${as_text(items[0])})`, a new list with one item more" }
+		}
+		else { }
+	}
+	b := as_text(r)
+	if b == "" { b = "ys" }
+	return "add the items to a list: `out := ${copy}`, then `for x in ${b} { append(out, x) }`"
+}
+
+// The same for `xs = xs + ys` and `xs += ys`, where the list itself can grow. Its error is the last one.
+fn grows(c Ck, target U, value U) {
+	match value.k {
+		UBinary(op, l, r) {
+			xs := as_text(target)
+			if op != "+" || xs == "" || len(c.diags) == 0 || as_text(l) != xs { return }
+			d := c.diags[len(c.diags) - 1]
+			if d.msg != "'+' does not join lists" { return }
+			d.fix = "write `for x in ${or_text(as_text(r), "ys")} { append(${xs}, x) }`"
+			match r.k {
+				UList(items) {
+					if len(items) == 1 && as_text(items[0]) != "" { d.fix = "write `append(${xs}, ${as_text(items[0])})`" }
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+fn or_text(s str, other str) str {
+	if s == "" { return other }
+	return s
+}
+
+fn _byte_fix(op str, l U, r U, byte_left bool) str {
+	b := l
+	t := r
+	if !byte_left {
+		b = r
+		t = l
+	}
+	one := as_text(b)
+	other := as_text(t)
+	match t.k {
+		UStr(raw) {
+			if len(raw) != 1 {
+				from := "s[i..]"
+				match b.k {
+					UIndex(o, i) {
+						if one != "" { from = "${as_text(o)}[${as_text(i)}..]" }
+					}
+					else { }
+				}
+				return "a byte is never equal to a text of several: write `starts_with(${from}, ${other})`"
+			}
+			if raw == "'" { raw = "\\'" } else if raw != "\"" { raw = _escaped(raw) }
+			if one == "" { return "write the byte in single quotes: `'${raw}'`" }
+			if byte_left { return "write the byte in single quotes: `${one} ${op} '${raw}'`" }
+			return "write the byte in single quotes: `'${raw}' ${op} ${one}`"
+		}
+		else { }
+	}
+	if one == "" || other == "" { return "`chr(b)` is the text of a byte" }
+	if byte_left { return "write `chr(${one}) ${op} ${other}`" }
+	return "write `${other} ${op} chr(${one})`"
+}
+
+// `make([][]int, n, row)`: every place would hold the same list, map or struct.
+fn same_everywhere(c Ck, elem int, n U, fill U, pos int) {
+	tt := c.tt
+	t := elem
+	if tree.tt_is_opt(tt, t) { t = tt.a[t] }
+	if !tree.tt_is_list(tt, t) && !tree.tt_is_map(tt, t) && !(tree.tt_is_named(tt, t) && has(c.structs, tt.name[t])) { return }
+	what := "list"
+	if tree.tt_is_map(tt, t) { what = "map" } else if !tree.tt_is_list(tt, t) { what = "struct" }
+	new := as_text(fill)
+	match fill.k {
+		UNone { return }
+		UList(items) {
+			if len(items) == 0 { new = "make(${show(c, t)}, 0)" } else if new != "" && tt.a[t] == tree.TY_FLOAT { new = "${show(c, t)}{${new[1..len(new) - 1]}}" }
+		}
+		UIdent(_) { new = _copied(c, t, fill) }
+		UField(_, _) { new = _copied(c, t, fill) }
+		UIndex(_, _) { new = _copied(c, t, fill) }
+		else { }
+	}
+	match n.k {
+		UInt(k) {
+			if k < 2 { return }
+		}
+		else { }
+	}
+	count := or_text(as_text(n), "n")
+	fix := "make one for each place: `for _ in 0..${count} { append(out, ...) }`"
+	if new != "" { fix = "write `map(make([]int, ${count}), _ => ${new})`, which makes one for each" }
+	error(c, pos, "E019", "every place of this list would hold the same ${what}: a change of one is a change of all", fix)
+}
+
+// A copy of a list that is there already, "" for what `[..]` does not copy in full.
+fn _copied(c Ck, t int, fill U) str {
+	if !tree.tt_is_list(c.tt, t) || tree.tt_is_ref(c.tt, c.tt.a[t]) || as_text(fill) == "" { return "" }
+	return "${as_text(fill)}[..]"
+}
+
+// The module of the library that defines a name, as the fix that imports it, or "".
+fn import_fix(c Ck, name str, type bool) str {
+	m := c.m.library(name, type)
+	if m == "" { return "" }
+	return "add `import \"${m}\"`"
+}
