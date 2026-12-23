@@ -34,6 +34,7 @@ Results, output, exit codes, integer overflow, bounds checks, reference counts a
 - Threads that take turns change only when one waits (`recv`, `send` to a full channel, `select`, `wait`, `sleep`, reading input). One that computes without end holds up the others in its worker.
 - A message to another worker and the answer take about 40 microseconds, 4 when both threads are in one place, 1 in a native program: give threads large pieces of work. A program that sends a great many small messages can be faster with `threads: 0`.
 - While `main` waits, the page goes on, and functions given to `js_on` run. Such a function can wait itself only when `main` is over.
+- A thread that cannot start ends the program with `error: a thread cannot run` and exit code 1, also when the browser never starts its worker: then after 30 seconds in which `main` waits.
 - `js` in a thread runs in its worker, which has no `document`.
 - A trap or an `exit` in a thread ends the program as soon as `main` waits or ends. A `send` to a closed channel in another worker is reported with its line but without the calls.
 
