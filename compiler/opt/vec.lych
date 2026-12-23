@@ -132,6 +132,7 @@ fn ov_loop(f ir.Func, k int) ?OvLoop {
 		// smallest and the largest, turns made again change nothing; a count would be wrong.
 		floats := any(l.red_ops, o => o.op >= ir.VP_FLEAST)
 		if floats && len(l.reds) > 1 && any(l.red_ops, o => o.op == ir.VP_COUNT) { return none }
+		if len(l.reds) > 1 && l.stored && !ov_near(l.bases, l.refs) { return none }
 		if l.over >= 0 && !l.stored { ir.ov_op(l.p, ir.VP_CHECK, l.over, 0, 0) }
 	}
 	return ov_fits(l)
@@ -190,6 +191,18 @@ fn ov_order(l OvLoop) bool {
 			// What is read ahead, before the store, is what the loop would have read.
 			if r.store || r.order > s.order || r.disp < s.disp { return false }
 		}
+	}
+	return true
+}
+
+// Whether nothing reads what the loop stores: the programs of a loop that gathers several values run
+// one after the other over the whole list, and only the last one stores.
+fn ov_near(bases []OvBase, refs []OvRef) bool {
+	if any(bases, b => b.inv != 0) { return false }
+	stored := false
+	for r in refs {
+		if r.disp != refs[0].disp || (stored && !r.store) { return false }
+		if r.store { stored = true }
 	}
 	return true
 }
@@ -277,9 +290,14 @@ fn ov_place(l OvLoop, i ir.Inst, store bool) int {
 	while k < len(l.bases) && l.bases[k] != base { k += 1 }
 	if k == len(l.bases) { append(l.bases, base) }
 	disp := i.y + 8 * x.c
-	if abs(disp) > 1 << 20 { return -1 }
+	if !within(disp, 1 << 20) { return -1 }
 	append(l.refs, OvRef{base: k, disp: disp, store: store, order: len(l.p.ops)})
 	return len(l.refs) - 1
+}
+
+// Whether v is from -most to most; abs would stop at the smallest int.
+fn within(v int, most int) bool {
+	return v >= -most && v <= most
 }
 
 // d = i + c, d = i + inv.
@@ -293,7 +311,7 @@ fn ov_index(l OvLoop, i ir.Inst) bool {
 	}
 	if a.kind != OV_INDEX || b.kind != OV_OUTSIDE { return false }
 	if !ir.is_reg(b.a) {
-		if abs(b.a) > 1 << 16 || abs(a.c) > 1 << 16 { return false }
+		if !within(b.a, 1 << 16) || !within(a.c, 1 << 16) { return false }
 		l.values[i.d] = OvValue{kind: OV_INDEX, a: a.a, c: a.c + b.a}
 		return true
 	}
