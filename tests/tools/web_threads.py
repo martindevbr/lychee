@@ -386,7 +386,28 @@ fn main() ! {
 		bad += 1
 		last
 	}
+	for i in 0..4 { db_set_word(i, 0) }
+	again := db_open("${path}-again")?
+	block := again.share
+	db_end(again)
+	spawn(opens, path)
+	db_late_closer(block)
+	from = time_ms()
+	while db_word(2) == 0 && time_ms() - from < 3000 { sleep(1) }
+	if db_word(2) == 0 {
+		println("WRONG db_open waits for the turn of a database that is over")
+		bad += 1
+	}
 	println("rules, ${bad} wrong")
+}
+
+fn opens(path str) {
+	while db_word(0) == 0 { sleep(0) }
+	db_open("${path}-next") catch e {
+		println("WRONG ${e}")
+		return
+	}
+	db_set_word(2, 1)
 }
 
 fn reads_and_breaks(db Db) {

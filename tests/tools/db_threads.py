@@ -59,6 +59,14 @@ fn db_hold_at(n int) {
 	__jit_at = n
 	__set_shared(__proc_block() + 3000, 1)
 }
+// A thread that comes to close the files of a database that is over already, and is held in the middle of it.
+fn db_late_closer(s int) {
+	__cas(s + __DB_S_TURN, 0, 1)
+	db_hold_at(1)
+	__db_give_turn(s, "")
+	db_hold_at(0)
+	__set_shared(__proc_block() + 3000, 0)
+}
 fn db_word(i int) int { return __get_shared(__proc_block() + 3008 + i * 8) }
 fn db_set_word(i int, v int) { __set_shared(__proc_block() + 3008 + i * 8, v) }
 fn db_passed() int { return __jit_n }
