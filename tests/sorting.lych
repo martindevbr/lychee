@@ -1,0 +1,145 @@
+// Sorting and the other functions over lists, for every type of element and of key.
+import "std/heap"
+import "std/deque"
+
+fn naive_sort[T](xs []T) []T {
+	ys := xs[..]
+	for i in 1..len(ys) {
+		j := i
+		while j > 0 && ys[j] < ys[j - 1] {
+			t := ys[j]
+			ys[j] = ys[j - 1]
+			ys[j - 1] = t
+			j -= 1
+		}
+	}
+	return ys
+}
+
+// What the library does with a list, against the obvious way.
+fn all_of[T](xs []T, extra T) {
+	want := naive_sort(xs)
+	a := xs[..]
+	sort_by(a, x => x)
+	assert a == want
+	b := xs[..]
+	sort(b, (x, y) => x < y)
+	assert b == want
+	assert min_of(xs) == want[0] && max_of(xs) == want[len(want) - 1]
+	r := xs[..]
+	reverse(r)
+	for i in 0..len(xs) { assert r[i] == xs[len(xs) - 1 - i] }
+	for i in 0..len(xs) { swap(r, i, 0) }
+	sort_by(r, x => x)
+	assert r == want
+	for x in xs {
+		k := bisect(want, x)
+		assert k <= len(want) && contains(xs, x)
+		for i in 0..k { assert want[i] < x || want[i] == x }
+		if k < len(want) { assert !(want[k] < x) }
+	}
+	c := xs[..]
+	remove(c, 1)
+	append(c, extra)
+	assert len(c) == len(xs) && c[len(c) - 1] == extra && c[0] == xs[0] && c[1] == xs[2]
+	d := xs[2..]
+	append(d, extra)
+	assert c[1..] == d
+	h := Heap[T, T]{}
+	for x in xs { heap_push(h, x, x) }
+	for w in want { assert heap_pop(h) == w }
+	q := Deque[T]{}
+	for x in xs {
+		push_back(q, x)
+		push_front(q, extra)
+	}
+	for x in xs {
+		assert pop_front(q) == extra
+	}
+	for x in xs { assert pop_front(q) == x }
+	assert filter(xs, x => x == xs[0])[0] == xs[0]
+	assert map(xs, x => x) == xs
+	assert any(xs, x => x == xs[2])
+}
+
+test "every element type" {
+	random_seed(5)
+	for n in [3, 5, 16, 17, 40, 120, 333] {
+		all_of(map(make([]int, n), _ => random(1000) - 500), 7)
+		all_of(map(make([]int, n), _ => float(random(1000) - 500) / 7), 7.5)
+		all_of(map(make([]int, n), _ => byte(random(256))), byte(7))
+		all_of(map(make([]int, n), _ => "s${random(100)}"), "zz")
+	}
+}
+
+struct Card {
+	id int
+	name str
+	worth float
+}
+
+// Up to 0.29.2 a key of one byte wrote eight times its place, over whatever was behind it.
+test "sort_by with keys of one byte" {
+	for n in [2, 7, 16, 17, 99, 100, 500] {
+		names := make([]str, 0)
+		for i in 0..n { append(names, chr(byte(97 + i * 7 % 26)) + pad_left("${i}", 4)) }
+		beside := make([]int, 40, 5)
+		sort_by(names, s => s[0])
+		sorted := names[..]
+		sort_strs(sorted)
+		assert names == sorted && beside == make([]int, 40, 5)
+		sort_by(names, s => int(s[len(s) - 1] == '0'))
+		for i in 1..n { assert !(ends_with(names[i - 1], "0") && !ends_with(names[i], "0")) }
+		letters := bytes(join(names, ""))
+		sort_by(letters, b => b)
+		for i in 1..len(letters) { assert letters[i - 1] <= letters[i] }
+	}
+}
+
+test "sort_by puts nan at the end and keeps the order of both zeros" {
+	nan := 0.0 / 0.0
+	inf := 1.0 / 0.0
+	for n in [8, 64, 640] {
+		cards := make([]Card, 0)
+		for i in 0..n { append(cards, Card{id: i, worth: [3.0, nan, -0.0, inf, 0.0, -inf, -2.5, 1e-300][i % 8]}) }
+		sort_by(cards, c => c.worth)
+		text := join(map(cards, c => str(c.worth)), " ")
+		part := n / 8
+		assert starts_with(text, repeat("-inf ", part) + repeat("-2.5 ", part) + "-0.0 0.0 ")
+		assert ends_with(text, repeat(" 3.0", part) + repeat(" inf", part) + repeat(" nan", part))
+		for i in 1..n {
+			if cards[i - 1].worth == cards[i].worth { assert cards[i - 1].id < cards[i].id }
+		}
+	}
+}
+
+// It must not, and what comes out is not in order; but nothing may break.
+test "a comparison that changes the list" {
+	cards := map(make([]int, 50), _ => Card{id: 1, name: "old", worth: 1.0})
+	calls := [0]
+	sort(cards, (a, b) => {
+		calls[0] += 1
+		if calls[0] == 20 {
+			for i in 0..50 { cards[i] = Card{id: 100 + i, name: "new${i}", worth: 2.0} }
+		}
+		return a.id < b.id
+	})
+	assert all(cards, c => c.name == "old")
+	calls[0] = 0
+	sort(cards, (a, b) => {
+		calls[0] += 1
+		if calls[0] == 20 {
+			while len(cards) > 10 { remove(cards, 0) }
+		}
+		return a.id < b.id
+	})
+	assert len(cards) == 10 && all(cards, c => c.name == "old" && c.id == 1)
+}
+
+test "a nan inside a value" {
+	nan := 0.0 / 0.0
+	var a ?float = nan
+	assert a != a && [nan] != [nan] && !contains([1.0, nan], nan)
+	xs := [nan]
+	assert xs == xs
+}

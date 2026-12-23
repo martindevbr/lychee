@@ -366,7 +366,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_lists | 420 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 420 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
-| prelude_sort | 530 | Core library: map, filter, fold and sorting |
+| prelude_sort | 500 | Core library: map, filter, fold and sorting |
 | prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 600 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
