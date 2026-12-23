@@ -288,6 +288,8 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 		cmp := te_call("__strcmp", [l, r], tree.TY_INT, pos)
 		return te_at(tree.TeBinary(op, cmp, te_int(0, pos)), tree.TY_BOOL, pos)
 	}
+	// sort_by orders its keys, which may be bools.
+	if cmp_op(op) && lt == tree.TY_BOOL && rt == tree.TY_BOOL && trusted(c) { return te_at(tree.TeBinary(op, l, r), tree.TY_BOOL, pos) }
 	if cmp_op(op) {
 		if l.ty != tree.TY_INT { ck_want(c, l, tree.TY_INT, "left operand of '${op}'") }
 		if r.ty != tree.TY_INT { ck_want(c, r, tree.TY_INT, "right operand of '${op}'") }

@@ -6,11 +6,19 @@ import "../tree"
 struct LwReach {
 	index map[str]int
 	work []int
+	// the function walked holds a list of constants
+	listed bool
 }
 
 fn reach_expr(r LwReach, e tree.TE) {
 	name := tree.named(e)
-	if name == "" { return }
+	if name == "" {
+		match e.k {
+			TeList(items) { r.listed = r.listed || (len(items) > 0 && all(items, constant)) }
+			else { }
+		}
+		return
+	}
 	i := r.index[name] or -1
 	if i >= 0 { append(r.work, i) }
 	// Lowering calls the second where the list takes the reference over.
@@ -34,8 +42,10 @@ fn reachable(cx Cx) []bool {
 			continue
 		}
 		from := len(r.work)
+		r.listed = false
 		tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
 		cx.named[i] = r.work[from..]
+		cx.listed[i] = r.listed
 	}
 	return live
 }

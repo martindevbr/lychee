@@ -5,6 +5,9 @@
 import "same_names/leaf"
 import "same_names/tree"
 
+// A name of the library: that of the program wins, and other files keep the library's.
+fn pop(xs []int) int { return 100 + len(xs) }
+
 test "types that share their names are compared by all they contain" {
 	assert leaf.grow(1) == leaf.grow(1) && leaf.grow(1) != leaf.grow(2)
 	assert tree.grow(1) == tree.grow(1) && tree.grow(1) != tree.grow(2)
@@ -16,4 +19,11 @@ test "types that share their names are compared by all they contain" {
 test "types that share their names are printed whole" {
 	assert "${leaf.grow(1)}" == "Tree{leaf: Leaf{n: 1}, name: \"a\"}"
 	assert "${tree.grow(2)}" == "Tree{leaves: [Leaf{x: 2.0}], part: One(Leaf{x: 0.5})}"
+}
+
+test "a function named like one of the library" {
+	xs := [1, 2]
+	assert pop(xs) == 102 && xs.pop() == 102 && len(xs) == 2
+	assert leaf.pop(leaf.grow(7)) == "own a" && leaf.popped(leaf.grow(7)) == "own a 7"
+	assert tree.last(tree.grow(3)) == tree.Leaf{x: 3.0}
 }

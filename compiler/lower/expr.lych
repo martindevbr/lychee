@@ -126,9 +126,11 @@ fn lw_expr(l Lower, e tree.TE) int {
 		}
 		TeBinary(op, a, b) { return binary(l, op, a, b, e.pos) }
 		TeLen(x) {
+			n := table_len(x)
+			if n >= 0 { return n }
 			o := eval_ref(l, x)
 			fresh := l.fresh
-			n := load(l, o, LEN, ir.IS_LEN)
+			n = load(l, o, LEN, ir.IS_LEN)
 			if fresh { release(l, o) }
 			return n
 		}
@@ -161,6 +163,7 @@ fn lw_expr(l Lower, e tree.TE) int {
 			return p
 		}
 		TeList(items) { return lw_list(l, e.ty, items) }
+		TeTable(_) { return static_addr(l, static_list(l.cx, e)) }
 		TeTry(inner) {
 			v := lw_expr(l, inner)
 			err := take_err(l)

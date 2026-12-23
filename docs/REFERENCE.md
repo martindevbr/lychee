@@ -465,7 +465,7 @@ filter(xs []T, keep fn(T) bool) []T      the elements for which keep is true
 fold(xs []T, init A, f fn(A, T) A) A     f(f(init, xs[0]), xs[1]) and so on
 any(xs []T, f fn(T) bool) bool           all(xs []T, f fn(T) bool) bool
 sum(xs []int) int
-sort_by(xs []T, key fn(T) K)             sorts in place by a key (int, float, byte or str), stable; nan last
+sort_by(xs []T, key fn(T) K)             sorts in place by a key (int, float, byte, bool, str, or a list of them), stable; nan last
 sort(xs []T, before fn(T, T) bool)       sorts in place, stable
 ```
 
@@ -764,7 +764,7 @@ test "total" {
 ## Rules
 
 - One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
-- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
+- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. A `const` is a number, string, bool or a list of them, and a list may name other constants, wherever they stand: `const ALL = [FIRST, 2, 3]`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
 - Declaration order does not matter. `import` adds the public names of another file; see [Files, imports and packages](#files-imports-and-packages).
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
 - No classes, macros, exceptions, null, pointers or inheritance. Functions are plain: write `f(x)`; `x.f()` is accepted and means the same.
@@ -866,7 +866,7 @@ v := f() or 0                  // use a default value
 v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
 v := f() catch e { -1 }        // or ends with a value of the same type as the call
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
-v := f() or continue           // also break, return and return x: leave when there is no value
+v := f() or continue           // also break, return, return x and fail "message": leave when there is no value
 v := f() or g() or 0           // the first that has a value
 ```
 
@@ -882,8 +882,9 @@ A `?T` holds a `T` or `none`. Use it with:
 
 ```
 if v := maybe { use(v) } else { }     // v is the plain T inside the block
+if v := m[k] { use(v) }               // the value of a key that is there; one look into the map
 v := maybe or default_value
-line := read_line() or break          // also continue, return and return x; the same for m[k]
+line := read_line() or break          // also continue, return, return x and fail "message"; the same for m[k]
 if maybe == none { }
 var cur ?Node = none
 ```
@@ -895,6 +896,7 @@ print(x) println(x)                 any value; structs, enums, lists and maps pr
 len(x)                              str, list or map
 append(xs, v)                       adds v at the end, in place; xs = append(xs, v) works too
 remove(xs, i)                       removes the item at index i, in place
+pop(xs) T                           removes the last item and gives it; an empty list stops the program
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
 str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions
@@ -920,7 +922,7 @@ replace(s str, old str, new str) str
 min(a, b)   max(a, b)   abs(a)          two ints or two floats (min and max: also two texts)
 min_of(xs) max_of(xs)               smallest and largest element of a list of ints, floats or texts; the list must not be empty
 sort_ints(xs []int)   sort_strs(xs []str)      sort in place, ascending
-sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)     stable, by an int, float or str key
+sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)     stable, by an int, float, bool or str key, or a list: x => [x.a, x.b]
 reverse(xs)   swap(xs, i, j)        in place
 bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()

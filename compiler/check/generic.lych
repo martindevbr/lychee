@@ -181,8 +181,14 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 				return ck_bad(pos)
 			}
 		}
+		// `s.pop()` of a type with a pop of its own, which this file sees by the type alone.
+		if name == "pop" && via_method {
+			home := method_home(c, written, args[0].ty)
+			if home != "" { name = home }
+		}
 	}
-	if len(us) > 0 && contains(["append", "remove", "push", "sort", "sort_by", "sort_ints", "sort_strs", "reverse", "swap"], name) { keeps_const(c, us[0], args[0], pos) }
+	if len(us) > 0 && contains(["append", "remove", "pop", "push", "sort", "sort_by", "sort_ints", "sort_strs", "reverse", "swap"], name) { keeps_const(c, us[0], args[0], pos) }
+	if name == "pop" && len(us) == 1 && !deferred[0] { return ck_pop(c, args[0], pos) }
 	// Generic functions and the variants of generic enums infer their type arguments.
 	if has(c.gfuncs, name) { return generic_call(c, name, us, args, deferred, pos, fok, expect, []) }
 	if has(c.variants, name) && has(c.genums, c.variants[name].en) { return generic_variant(c, name, us, args, deferred, pos, expect) }
@@ -348,6 +354,10 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 		r := subst_partial(c, gr, b, tps, pos)
 		error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "write the types: `${name}[${join(tps, ", ")}](...)`, or declare the result with its type: `var x ${show(c, r)} = ${name}(...)`")
 		return ck_bad(pos)
+	}
+	if gname == "sort_by" {
+		if any_err(c, args) { return ck_bad(pos) }
+		if !key_type(b[tps[1]]) { return sort_lists(c, args, b[tps[1]], pos) }
 	}
 	ptys := make([]int, 0)
 	for p in gp { append(ptys, subst_with(c, p, b, pos)) }

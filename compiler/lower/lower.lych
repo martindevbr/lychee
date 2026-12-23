@@ -21,7 +21,7 @@ fn new(prog tree.TProg) Cx {
 		n := trim(p)
 		if n == "borrow" || n == "0" || n == "none" { borrow = false }
 	}
-	cx := Cx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), named: make([]?[]int, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: []}
+	cx := Cx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: []}
 	for i, f in prog.funcs {
 		cx.index[f.name] = i
 		append(cx.names, f.name)
@@ -31,9 +31,9 @@ fn new(prog tree.TProg) Cx {
 	cx.trap = cx.index["__trap"] or -1
 	cx.grow = map(["__grow", "__grow8", "__grow1"], n => cx.index[n] or -1)
 	cx.putm = cx.index["__putm"] or -1
-	flag(cx, LF_MUTATOR, ["__put8", "__putr", "__putm", "__put1", "__del8", "__delr", "__del1", "__append8", "__appendr", "__append1", "__remove8", "__remover", "__remove1", "__grow", "__grow8", "__grow1", "__pushs", "push"])
-	flag(cx, LF_DROPS, ["__delr", "__remover"])
-	flag(cx, LF_STMT, ["__put8", "__putr", "__put1", "__del8", "__delr", "__del1", "__pushs"])
+	flag(cx, LF_MUTATOR, ["__put8", "__putr", "__putm", "__put1", "__del8", "__delr", "__del1", "__append8", "__appendr", "__append1", "__remove8", "__remover", "__remove1", "__pop8", "__popr", "__pop1", "__grow", "__grow8", "__grow1", "__pushs", "push"])
+	flag(cx, LF_DROPS, ["__delr", "__remover", "__popr"])
+	flag(cx, LF_STMT, ["__put8", "__putr", "__put1", "__del8", "__delr", "__del1", "__pushs", "__pop8", "__popr", "__pop1"])
 	flag(cx, LF_READS, ["__bstr", "join", "__show", "__eq", "__list_has", "__has_text", "__subslice", "__subslicer", "__substr"])
 	flag(cx, LF_PRIVATE, ["__mk", "__map_keys", "__subslice", "__subslicer", "__substr", "__bstr"])
 	flag(cx, LF_UNKNOWN, ["__guard"])
@@ -97,6 +97,7 @@ fn intrinsics(m map[str]int) {
 fn func(cx Cx, k int) ir.Func {
 	f := cx.prog.funcs[k]
 	trusted := cx.prog.trusted[f.file]
+	if cx.listed[k] && cx.borrowing { place_tables(cx, f, k) }
 	alone := alone_slots(cx, f, cx.own[k][..])
 	plan := Plan{free: make([]bool, max(f.nslots, len(f.params))), moves: make(map[int]bool)}
 	if cx.borrowing { plan = bw_plan(cx.prog.types, cx.counts, f, lw_reach(cx, effects(cx, f.body, lw_hidden(cx, f, alone), -1))) }

@@ -143,3 +143,47 @@ test "a nan inside a value" {
 	xs := [nan]
 	assert xs == xs
 }
+
+// ---- keys of sort_by ----
+
+fn ids(cards []Card) str { return join(map(cards, c => c.id), " ") }
+
+fn by_key[T, K](xs []T, key fn(T) K) { sort_by(xs, key) }
+
+test "a key that is a bool" {
+	cards := map([3, 1, 4, 2, 5], n => Card{id: n, name: "c${n}", worth: 0.0})
+	sort_by(cards, c => c.id % 2 == 0)
+	assert ids(cards) == "3 1 5 4 2"
+	by_key(cards, c => c.id > 2)
+	assert ids(cards) == "1 2 3 5 4"
+	many := map(make([]int, 300), _ => 0)
+	for i in 0..300 { many[i] = i }
+	sort_by(many, n => n % 3 != 0)
+	assert many[..3] == [0, 3, 6] && many[100..103] == [1, 2, 4] && many[299] == 299
+}
+
+test "a key that is a list" {
+	nan := 0.0 / 0.0
+	cards := [Card{id: 1, name: "b", worth: 2.0}, Card{id: 2, name: "a", worth: nan}, Card{id: 3, name: "b", worth: -0.0}, Card{id: 4, name: "a", worth: 0.0}]
+	sort_by(cards, c => [c.name, "${10 - c.id}"])
+	assert ids(cards) == "4 2 3 1"
+	sort_by(cards, c => [-(c.id % 2), c.id])
+	assert ids(cards) == "1 3 2 4"
+	sort_by(cards, c => [c.worth, float(c.id)])
+	assert ids(cards) == "3 4 1 2"
+	sort_by(cards, c => [c.name == "b", c.id > 2])
+	assert ids(cards) == "2 4 1 3"
+	// Equal keys keep their order.
+	by_key(cards, c => [1, 1])
+	assert ids(cards) == "2 4 1 3"
+	rows := [[3, 1], [3], [1, 9], [], [-1, 5]]
+	sort_by(rows, r => r)
+	assert rows == [[], [-1, 5], [1, 9], [3], [3, 1]]
+	bs := bytes("hello")
+	sort_by(bs, b => [b & 1, b])
+	assert str(bs) == "hlleo"
+	xs := make([]int, 0)
+	for i in 0..1000 { append(xs, i * 7919 % 1000) }
+	sort_by(xs, x => [x / 100 % 2, -x])
+	assert xs[0] == 899 && xs[499] == 0 && xs[500] == 999 && xs[999] == 100
+}

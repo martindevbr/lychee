@@ -34,6 +34,10 @@ fn removes_past(xs []int) int {
 	return 0
 }
 
+fn pops_empty(xs []int) int { return pop(xs) }
+
+fn pops_no_text(xs []str) int { return len(pop(xs)) }
+
 fn slice_past(s str) int { return len(s[3..99]) }
 
 fn byte_past(s str) int { return int(s[99]) }
@@ -76,6 +80,8 @@ test "a recovered error leaves nothing behind" {
 	assert left(past_the_end, xs, "index out of bounds") == 0
 	assert left(writes_past, xs, "index out of bounds") == 0
 	assert left(removes_past, xs, "out of bounds") == 0
+	assert left(pops_empty, make([]int, 0), "out of bounds") == 0
+	assert left(pops_no_text, make([]str, 0), "out of bounds") == 0
 	assert left(in_a_loop, xs, "index out of bounds") == 0
 	assert left(slice_past, "abcd", "slice") == 0
 	assert left(byte_past, "abcd", "index out of bounds") == 0

@@ -88,7 +88,7 @@ A function whose return type starts with `!` (`!int`, or `!` alone) can `fail "m
 
 ```
 v := f()?                    // pass the error up, in a function with `!` or a test
-v := f() or 0                // a default; also `or break`, `or continue`, `or return x`
+v := f() or 0                // a default; also `or break`, `or continue`, `or return x`, `or fail "message"`
 v := f() catch e { return }  // e is the message; the block leaves (return, fail, continue, exit) or ends with a value
 ```
 
@@ -108,11 +108,11 @@ is_digits(s)    one or more digits, nothing else   is_digit(c) is_letter(c) is_s
 min(a, b) max(a, b) abs(a)    min_of(xs) max_of(xs) sum(xs)    sqrt(x)    random(n) int    random_float()
 
 append(xs, v)  remove(xs, i)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)     change xs, return nothing
-sort_by(xs, x => x.age)   sort(xs, (a, b) => a.age < b.age)     the same, stable
-make([]T, 0)  make([]T, n, value)  [1, 2]  []  contains(xs, v)  bisect(sorted, v)
+sort_by(xs, x => x.age)   sort_by(xs, x => [-x.age, x.id])   sort(xs, (a, b) => a.age < b.age)     the same, stable
+make([]T, 0)  make([]T, n, value)  [1, 2]  []  contains(xs, v)  bisect(sorted, v)  pop(xs) T    removes the last and gives it
 map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(xs, f)
 
-{"a": 1}  make(map[str]int)  m[k] = v  m[k] or default  has(m, k)  delete(m, k)  keys(m)     in order of insertion
+{"a": 1}  make(map[str]int)  m[k] = v  m[k] or default  if v := m[k] { }  has(m, k)  delete(m, k)  keys(m)     in order of insertion
 
 split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s)  lower(s)  upper(s)
 replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)

@@ -6,11 +6,10 @@ fn expr(p Parser) !Expr {
 		t := tok(p)
 		if eat_kw(p, "or") {
 			at := tok(p)
-			if is_kw(p, "break") || is_kw(p, "continue") || is_kw(p, "return") {
+			if is_kw(p, "break") || is_kw(p, "continue") || is_kw(p, "return") || is_kw(p, "fail") {
 				s := stmt(p)?
 				return node(p, t, ExOr(e, node(p, at, ExLeave(s))))
 			}
-			if is_kw(p, "fail") { fail px_fail(p, "`or` takes a value, break, continue or return, and not fail", "for a call: `f() catch e { fail \"message\" }`; for an optional: `if v := maybe { } else { fail \"message\" }`") }
 			d := bin(p, 0)?
 			e = node(p, t, ExOr(e, d))
 		} else if eat_kw(p, "catch") {

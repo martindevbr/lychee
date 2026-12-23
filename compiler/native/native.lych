@@ -124,6 +124,7 @@ fn static_at(g Gen, id int) int {
 		push(g.out.consts, st.texts[id])
 		return g.static_off[id]
 	}
+	if st.kinds[id] == lower.LS_LIST { return _table_at(g, id, st.tables[st.nums[id]]) }
 	align_data(g)
 	le(data, 0, 8)
 	le(data, lower.IMMORTAL, 8)
@@ -144,6 +145,33 @@ fn static_at(g Gen, id int) int {
 		append(g.fn_at, off)
 		append(g.fn_to, st.nums[id])
 		le(data, 0, 8)
+	}
+	g.static_off[id] = off
+	return off
+}
+
+// The same for a list of constants, after the objects that its elements are.
+fn _table_at(g Gen, id int, t lower.Table) int {
+	data := g.out.data
+	if t.refs {
+		for w in t.words { static_at(g, w) }
+	}
+	align_data(g)
+	le(data, 0, 8)
+	le(data, lower.table_header(t), 8)
+	off := len(data)
+	le(data, len(t.words), 8)
+	le(data, len(t.words), 8)
+	append(g.out.data_at, off + 16)
+	append(g.out.data_to, off + 24)
+	le(data, 0, 8)
+	for w in t.words {
+		if t.refs {
+			append(g.out.data_at, len(data))
+			append(g.out.data_to, static_at(g, w))
+			w = 0
+		}
+		le(data, w, 8)
 	}
 	g.static_off[id] = off
 	return off

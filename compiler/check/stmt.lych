@@ -63,6 +63,33 @@ fn has_call(u U) bool {
 	}
 }
 
+// `if v := m[k] { }`: a lookup that gives none without the key. A value that is no reference has
+// no box made for it: the statement looks at the place that was found (lower/stmt.lych).
+fn if_found(c Ck, e tree.TE) tree.TE {
+	match e.k {
+		TeCall(n, args) {
+			if n != "__map_get" || e.ty == tree.TY_ERR { return e }
+			place := te_call("__map_slot", [args[0], args[1]], tree.TY_INT, e.pos)
+			t := e.ty
+			if tree.tt_counted(c.tt, t) && !tree.tt_is_opt(c.tt, t) { t = tree.tt_opt(c.tt, t) }
+			return te_at(tree.TeMapOr(place, te_at(tree.TeNone, t, e.pos)), t, e.pos)
+		}
+		else { return e }
+	}
+}
+
+fn found_plain(e tree.TE) bool {
+	match e.k {
+		TeMapOr(_, d) {
+			match d.k {
+				TeNone { return e.ty == tree.TY_INT || e.ty == tree.TY_FLOAT || e.ty == tree.TY_BYTE || e.ty == tree.TY_BOOL }
+				else { return false }
+			}
+		}
+		else { return false }
+	}
+}
+
 fn ck_stmt(c Ck, s US) tree.TS {
 	pos := s.pos
 	tt := c.tt
@@ -128,18 +155,17 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			return tree.TS{k: tree.TsIf(cond, then, ck_block(c, b)), pos: pos}
 		}
 		UsIfLet(name, u, a, b) {
-			e := ck_expr(c, u)
+			e := if_found(c, ck_expr(c, u))
 			inner := tree.TY_ERR
 			if tree.tt_is_opt(tt, e.ty) {
 				inner = tt.a[e.ty]
+			} else if found_plain(e) {
+				inner = e.ty
 			} else if e.ty != tree.TY_ERR {
-				fix := "use a plain `if condition { }`"
-				if is_lookup(e) { fix = "a lookup gives the value itself and stops without the key: `if has(m, k) { ${name} := m[k] ... }`, or `${name} := m[k] or ...`" }
-				error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${show(c, e.ty)}", fix)
+				error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${show(c, e.ty)}", "use a plain `if condition { }`")
 			}
 			ck_push(c)
-			box := box_of(inner)
-			if box != "" {
+			if box_of(inner) != "" && !found_plain(e) {
 				// The test gives the box; the name is the value in it.
 				held := ck_held(c, inner)
 				bslot := declare(c, "", held, pos)

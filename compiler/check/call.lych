@@ -81,6 +81,23 @@ fn append_many(c Ck, args []tree.TE, pos int) tree.TE {
 	return generic_call(c, "__append_all", us, [xs, te_at(tree.TeList(more), xs.ty, pos)], [false, false], pos, false, -1, [])
 }
 
+// `pop(xs)`: the last element, which leaves the list.
+fn ck_pop(c Ck, xs tree.TE, pos int) tree.TE {
+	t := xs.ty
+	if !tree.tt_is_list(c.tt, t) {
+		if t == tree.TY_ERR { return ck_bad(pos) }
+		fix := hidden_fix(c, "pop")
+		if t == tree.TY_STR { fix = "a str does not change: `s[..len(s) - 1]` is the text without its last byte" }
+		if tree.tt_is_opt(c.tt, t) && tree.tt_is_list(c.tt, c.tt.a[t]) { fix = "the list may be none: `if xs := value { pop(xs) }`" }
+		error(c, pos, "E012", "pop needs a list, got ${show(c, t)}", fix)
+		return ck_bad(pos)
+	}
+	s := te_local(xs)
+	if s >= 0 { append(c.touched, s) }
+	e := c.tt.a[t]
+	return te_call(list_fn(c, "__pop", e), [xs, ck_here(c, pos)], e, pos)
+}
+
 fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	tt := c.tt
 	// A local variable holding a function is called like a function.
@@ -336,7 +353,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			fix = "use `parse_int(s)?`"
 		} else if name == "add" || name == "insert" || name == "push_back" {
 			fix = "use `xs = append(xs, value)`"
-		} else if name == "pop" || name == "erase" || name == "splice" {
+		} else if name == "erase" || name == "splice" {
 			fix = "use `xs = remove(xs, index)`"
 		} else if name == "contains_key" || name == "has_key" || name == "exists" {
 			fix = "use `has(m, key)`"
@@ -383,6 +400,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		} else {
 			cands := make([]str, 0)
 			for k in keys(c.sigs) {
+				// So short that much is near it, and `check --fix` would write what changes a list.
+				if k == "pop" && distance(name, k) > 1 { continue }
 				if !starts_with(k, "__") && find(k, "[") < 0 { append(cands, plain(k)) }
 			}
 			s := nearest(name, seen_names(c, cands))

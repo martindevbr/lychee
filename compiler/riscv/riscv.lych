@@ -186,6 +186,7 @@ fn static(g Gen, id int) int {
 			push(g.data, st.texts[id])
 			return g.static_at[id]
 		}
+		if st.kinds[id] == lower.LS_LIST { return _table(g, id, st.tables[st.nums[id]]) }
 		size := 16
 		if st.kinds[id] == lower.LS_STR { size = 33 + len(st.texts[id]) }
 		room(g, size)
@@ -210,6 +211,27 @@ fn static(g Gen, id int) int {
 		g.static_at[id] = at
 	}
 	return g.static_at[id]
+}
+
+// A list of constants, after the objects that its elements are.
+fn _table(g Gen, id int, t lower.Table) int {
+	if t.refs {
+		for w in t.words { static(g, w) }
+	}
+	n := len(t.words)
+	room(g, 32 + 8 * n)
+	header := lower.table_header(t)
+	word(g.data, header & 0xFFFFFFFF)
+	word(g.data, header >> 32)
+	at := g.base + len(g.data)
+	for w in [n, 0, n, 0, at + 24, 0] { word(g.data, w) }
+	for w in t.words {
+		if t.refs { w = static(g, w) }
+		word(g.data, w & 0xFFFFFFFF)
+		word(g.data, (w >> 32) & 0xFFFFFFFF)
+	}
+	g.static_at[id] = at
+	return at
 }
 
 fn rv_global(g Gen, n int) int {

@@ -84,3 +84,87 @@ test "equal texts from different places are one key, at every length" {
 	z := {"a": 1, "a\0": 2, "\0": 3, "": 4}
 	assert len(z) == 4 && z["a" + chr(0)] == 2 && z[chr(0)] == 3 && z[line[..0]] == 4
 }
+
+// ---- `if v := m[k]` ----
+
+struct Shelf {
+	name str
+	books map[str]int
+}
+
+fn made(n int) map[str]int { return {"a": n} }
+
+fn made_texts(n int) map[int]str { return {1: "v${n}"} }
+
+fn found(m map[str]int, k str) int {
+	if v := m[k] { return v } else { return -1 }
+}
+
+test "if v := m[k] of numbers" {
+	m := {"a": 1, "zero": 0}
+	assert found(m, "a") == 1 && found(m, "zero") == 0 && found(m, "x") == -1
+	seen := 0
+	if v := made(7)["a"] { seen = v }
+	if v := made(8)["b"] { seen = v } else { seen += 100 }
+	assert seen == 107
+	f := {"x": 1.5}
+	if v := f["x"] { assert v * 2 == 3.0 } else { assert false }
+	b := {1: true, 2: false}
+	if v := b[2] { assert !v } else { assert false }
+	y := {1: byte(200)}
+	if v := y[1] { assert v == byte(200) } else { assert false }
+	s := Shelf{name: "s", books: m}
+	if v := s.books["a"] {
+		s.books["a"] = v + 1
+		delete(s.books, "a")
+		assert v == 1 && !has(m, "a")
+	}
+	g := (k str) => {
+		if v := m[k] { return v + 10 }
+		return 0
+	}
+	assert map(["zero", "q"], g) == [10, 0]
+}
+
+test "if v := m[k] of texts, lists, structs and optionals" {
+	before := live_objects()
+	for i in 0..3 {
+		out := make([]str, 0)
+		if v := made_texts(i)[1] { append(out, v) }
+		if v := made_texts(i)[2] { append(out, v) } else { append(out, "none") }
+		assert out == ["v${i}", "none"]
+		m := {"l": [i]}
+		if v := m["l"] {
+			delete(m, "l")
+			append(v, 2)
+			assert v == [i, 2] && len(m) == 0
+		}
+		s := {"s": Shelf{name: "n${i}"}}
+		if v := s["s"] { v.name = v.name + "!" }
+		assert s["s"].name == "n${i}!"
+		// Neither without the key nor with none there is a value.
+		o := make(map[str]?int)
+		o["n"] = none
+		o["v"] = i
+		n := 0
+		for k in ["n", "v", "z"] {
+			if v := o[k] { n += v * 10 } else { n += 1 }
+		}
+		assert n == i * 10 + 2
+	}
+	assert live_objects() == before
+}
+
+test "while v := m[k]" {
+	next := {1: 2, 2: 3, 3: 5}
+	at := 1
+	while n := next[at] { at = n }
+	assert at == 5
+	c := {"k": "z"}
+	turns := 0
+	while x := c["k"] {
+		delete(c, "k")
+		turns += len(x)
+	}
+	assert turns == 1
+}

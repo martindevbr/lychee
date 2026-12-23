@@ -30,7 +30,7 @@ The names in the table are those of the constants in `ir/ir.lych`: `Mov` is `ir.
 | `Un(op, d, a)` | `Neg`, `Not` (boolean), `FNeg`, `I2F`, `F2I`, `Sqrt`, `Sext32` |
 | `Load(d, mem, size)`, `Store(mem, a, size)` | memory at `base + index * scale + disp`; sizes are 8 bytes, 4 bytes (sign extended on load, used for type ids), 1 byte (zero extended). Four kinds of 8 bytes say what is there: `Len` a length or a tag (0 to 2^48), `Buf` the address of elements, `Obj` a plain field of a struct, `Ref` a reference in a field or an element |
 | `LoadG`, `StoreG` | a global of the standard library |
-| `Static(d, id)` | address of a static object: a string literal, the shared object of an enum variant without payload, or a named function used as a value |
+| `Static(d, id)` | address of a static object: a string literal, a list of constants that is only read, the shared object of an enum variant without payload, or a named function used as a value |
 | `FnAddr(d, f)` | address of a function's code, stored in the environment of a function literal |
 | `Retain(a, nullable)` | adds a reference; with the flag, zero is skipped |
 | `Release(a, nullable)` | drops a reference and frees the object when it was the last one |
@@ -144,6 +144,8 @@ The checker compiles generic definitions by copying them. A generic struct or en
 An instance is also specialized on the function arguments that are known where it is called: a named function, a function literal, or a parameter of the calling instance that is itself bound to one. Such an instance is named with them, `map[Order, int](_, __lambda1)`, and a call through that parameter in its body becomes a direct call of the known function (with the environment as the last argument when it has one). The inliner then usually puts the body of the literal into the loop. For `map(big, o => o.price * o.qty)` the loop of the instance is one load of each element, a multiplication and the append.
 
 `sort(xs, before)` is checked as before and compiled as an instance of the prelude's generic merge sort `__msort`, specialized on `before`. `sort_by` merges the keys together with the element words in raw buffers, so its inner loop reads memory in order; `__wide(xs)`, folded to a constant by the lowering, tells a list of bytes from a list of words.
+
+A list of constants is a static object too (`lower.LS_LIST`, a `[]byte` is a text) where nothing can change it or keep it: indexed, measured, walked by a `for`, or in a local, a parameter or an argument that is used in no other way. `compiler/lower/tables.lych` finds those places before a function is lowered; every other use makes a new list, as the language says. 3 million calls of `contains(WORDS, x)` with a `const` of six texts take 16 ms in place of 82.
 
 The static objects a function mentions are entered in a table. They get a place in the data section only when the emitter meets an instruction that uses them, so literals of functions that were inlined everywhere and dropped cost nothing.
 

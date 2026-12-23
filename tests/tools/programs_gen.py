@@ -74,6 +74,15 @@ class Gen(More):
             t = self.type(sc.pkg, 2, False)
             ps = self.paths(("opt", t), sc)
             o = X(("opt", t), [r.choice(ps)], self.zero(t, sc.pkg)) if ps else self.call(("opt", t), 2, sc)
+            ms = [(n, vt) for n, vt, _ in sc.vars if vt[0] == "map"]
+            if r.randrange(2):
+                # What a map has under a key, also in a map that nobody else holds.
+                key = r.choice([STR, INT])
+                t = self.type(sc.pkg, 1, False)
+                n, vt = r.choice(ms) if ms and r.randrange(4) else (self.lit(("map", key[0], t), 2, sc, False), ("map", key[0], t))
+                t = vt[2]
+                at = r.choice(['"k1"', '"k4"']) if vt[1] == "str" else r.choice(["1", "38"])
+                o = X(("opt", t), [n, "[", r.choice([at, self.ex((vt[1],), 1, sc)]), "]"], self.zero(t, sc.pkg))
             if o:
                 v, s = self.new(), sc.inner()
                 s.vars.append((v, t, False))
@@ -176,6 +185,27 @@ class Gen(More):
         r = self.r
         if sc.pure:
             return
+        tables = [(self.q(sc.pkg, p, n), t) for p, n, t in self.consts if t[0] == "list" and self.sees(sc.pkg, p)]
+        if tables and r.randrange(6) == 0:
+            # A function changes what it takes for its own list, or one inside it.
+            p, t = r.choice(tables)
+            if t[1][0] == "list" and r.randrange(3):
+                if r.randrange(2):
+                    v = self.new()
+                    out.append(St(blocks=[(["for %s in %s {" % (v, p)], [St(["append(%s, " % v, self.ex(t[1][1], 1, sc), ")"])])]))
+                    return
+                p, t = p + "[0]", t[1]
+            v = self.new()
+            how = r.randrange(3)
+            if how == 0:
+                out.append(St(["%s := emptied(%s)" % (v, p)]))
+                sc.vars.append((v, t, True))
+            elif how == 1:
+                out.append(St(["refill(%s, " % p, self.ex(t[1], 1, sc), ")"]))
+            else:
+                out.append(St(["%s := moved(%s, " % (v, p), self.ex(t[1], 1, sc), ", 0)"]))
+                sc.vars.append((v, STR, True))
+            return
         spots = []
         for n, t, _ in sc.vars:
             if t[0] in ("list", "map"):
@@ -227,6 +257,19 @@ class Gen(More):
             i = r.randrange(2)
             out.append(St(blocks=[(["if len(%s) > %d && len(%s) < 20 {" % (p, i, p)], [
                 self.show(sc, X(STR, ["moved(%s, " % p, self.ex(t[1], 1, sc), ", %d)" % i], '"z"'))])]))
+        elif k == 3 and r.randrange(2):
+            # The last element, which may be the only one that holds it.
+            v = self.new()
+            if r.randrange(3) == 0 and not sc.quiet and sc.fn.lines + sc.mult < 40:
+                # Read before it goes, and used when it is gone.
+                out.append(St(blocks=[(["if len(%s) > 1 {" % p], [St(["%s := %s[len(%s) - 1]" % (v, p, p)]), St(["pop(%s)" % p]), St(['others := map([1, 2, 3, 4], i => ["other ${i}"])']), St(["if len(others) == 4 { others = [] }"]), self.show(sc, X(t[1], [v], self.zero(t[1], sc.pkg)))])]))
+            elif r.randrange(3) == 0:
+                out.append(St(["%s := emptied(%s)" % (v, p)]))
+                sc.vars.append((v, t, True))
+            else:
+                out.append(St(["var %s %s = " % (v, self.ty(t[1], sc.pkg)), self.ex(t[1], 1, sc, True)]))
+                out.append(St([r.choice(["if len(%s) > 0 { %s = pop(%s) }" % (p, v, p), "if len(%s) > 1 { pop(%s) }" % (p, p)])]))
+                sc.vars.append((v, t[1], True))
         elif k == 3:
             out.append(St(["if len(%s) > 2 { remove(%s, %d) }" % (p, p, r.randrange(3))]))
         elif k == 4 and r.randrange(2):
@@ -242,7 +285,7 @@ class Gen(More):
         else:
             s = sc.inner()
             s.frozen |= {t, ("field", t)}
-            out.append(St(["sort_by(%s, " % p, self.closure(("fn", (t[1],), r.choice([INT, STR, FLOAT])), 1, s, typed=False), ")"]))
+            out.append(St(["sort_by(%s, " % p, self.closure(("fn", (t[1],), r.choice([INT, STR, FLOAT, BOOL, BYTE] + [("list", k) for k in (INT, STR, FLOAT, BOOL, BYTE)])), 1, s, typed=False), ")"]))
 
     def loop(self, sc, out):
         r = self.r
@@ -369,6 +412,30 @@ class Gen(More):
         self.enums[pkg, name] = {"variants": vs}
         return St(blocks=[(["enum %s {" % name], [St(["%s%s" % (v, "(%s)" % ", ".join(self.ty(t, pkg) for t in ts) if ts else "")]) for v, ts in vs])])
 
+    def const_list(self, pkg, name):
+        """A const list. Every use of it is a list of its own as far as a program can tell."""
+        r = self.r
+        elem = r.choice([INT, INT, FLOAT, STR, STR, BOOL, BYTE])
+        t = r.choice([("list", elem)] * 2 + [("list", ("list", elem))])
+
+        def lit(t):
+            named = [self.q(pkg, p, n) for p, n, ct in self.consts if ct == t and self.sees(pkg, p)]
+            if named and r.randrange(3) == 0:
+                return r.choice(named)
+            if t == BYTE:
+                return r.choice(["0", "7", "97", "255"])
+            if t[0] != "list":
+                return text_of([self.lit(t, 0, Scope(pkg, Func(pkg, "", [], INT)), False)])
+            return (self.ty(t, pkg) + "{%s}" if t[1] == BYTE else "[%s]") % ", ".join(lit(t[1]) for _ in range(r.randrange(1, 6)))
+
+        got = lit(t)
+        # A name alone is no list.
+        if got[-1] not in "]}":
+            got = "[%s]" % got
+            t = ("list", t)
+        self.consts.append((pkg, name, t))
+        return St(["const %s = " % name, got])
+
     def tree(self, pkg, name, fn):
         """A struct that refers to itself, with what makes one and what walks through it."""
         t = ("n", pkg, name, ())
@@ -471,6 +538,7 @@ class Gen(More):
             "fn tame(x float) float {\n\tif !(x > -1000000.0) { return -1000000.0 }\n\treturn min(x, 1000000.0)\n}",
             "fn at[T](xs []T, i int, d T) T {\n\tif len(xs) == 0 { return d }\n\treturn xs[abs(i % len(xs))]\n}",
             "fn refill[T](xs []T, v T) {\n\twhile len(xs) > 0 { remove(xs, len(xs) - 1) }\n\tappend(xs, v)\n}",
+            "fn emptied[T](xs []T) []T {\n\tout := make([]T, 0)\n\twhile len(xs) > 0 { append(out, pop(xs)) }\n\treturn out\n}",
             "fn kept[T](x T, n int) str {\n\tif n > 0 { return kept(x, n - 1) }\n\treturn cut(str(x))\n}",
             "fn grown[T](xs []T, v T, n int) {\n\tif n > 0 { grown(xs, v, n - 1) }\n\tappend(xs, v)\n\treverse(xs)\n}",
             "fn moved[T](xs []T, v T, i int) str {\n\tif i < 0 { return moved(xs, v, -i) }\n\ta := xs[i]\n\tgrown(xs, v, 9)\n\tb := xs[i]\n\treturn kept(a, 1) + kept(b, 1)\n}",
@@ -492,6 +560,8 @@ class Gen(More):
                 t = r.choice([INT, FLOAT, STR])
                 self.files[pkg].append(St(["const %s = " % n, self.lit(t, 0, Scope(pkg, Func(pkg, "", [], INT)), False)]))
                 self.consts.append((pkg, n, t))
+            for n in r.sample(["TABLE", "GRID", "WORDS", "DEEP"], 2):
+                self.files[pkg].append(self.const_list(pkg, n))
         for pkg in ("left", "right"):
             vs = r.sample(VARIANTS, len(VARIANTS))
             defs = [*self.struct(pkg, types[0]), self.enum(pkg, types[1], vs)]
@@ -526,7 +596,8 @@ class Gen(More):
             if k is not None:
                 ask = next(f for f in self.funcs if f.svc == k + 1)
                 call = "q := Svc%d{ins: make(chan %s), outs: make(chan %s)}\nt := spawn(serve%d, q)\n%s\nclose(q.ins)\nwait(t)" % (k, self.ty(ask.params[0][1], "main"), self.ty(ask.ret, "main"), k, call)
-            defs.append(St(blocks=[(["fn case%d() {" % c], [St([call])])]))
+            tables = ", ".join(["%d" % c] + [self.q("main", p, n) for p, n, t in self.consts if t[0] == "list"])
+            defs.append(St(blocks=[(["fn case%d() {" % c], [St([call]), St(["println(%s)" % tables])])]))
         self.files["main"] += defs
         self.cases = [St(["case%d()" % c]) for c in range(cases)]
 

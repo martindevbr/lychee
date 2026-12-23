@@ -268,6 +268,18 @@ test "packages load from the cache" {
 	assert failed == 0
 }
 
+// tests/packages/orders is a directory, and a package. A file goes before a directory, so from
+// orders.lych beside it "orders" is that file again.
+test "a file that imports itself in place of the directory of its name" {
+	text := (path str, name str) => ckt_text(load.load_source_in(path, "import \"${name}\"\n\nfn main() {\n\tprintln(1)\n}\n", load.CHECK, "std", ""))
+	for name in ["orders", "../packages/orders"] {
+		assert text("tests/packages/orders.lych", name) == "tests/packages/orders.lych:1:1 E002 \"${name}\" is this file itself, and not the directory of the same name | fix: rename the file or the directory: a file goes before a directory"
+	}
+	assert text("tests/packages/other.lych", "orders") == "ok"
+	// Without such a directory there is nothing to confuse.
+	assert text("tests/packages/alone.lych", "alone") == "ok"
+}
+
 test "every diagnostic code is covered" {
 	seen := make(map[str]bool)
 	for t in ckt_expected() {

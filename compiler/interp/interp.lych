@@ -43,6 +43,19 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 	for id in 0..len(st.kinds) {
 		while len(data) % 8 != 0 { append(data, 0) }
 		_word(data, 0)
+		if st.kinds[id] == lower.LS_LIST {
+			t := st.tables[st.nums[id]]
+			_word(data, lower.table_header(t))
+			append(im.from, len(data))
+			for w in [len(t.words), len(t.words), BASE + len(data) + 24] { _word(data, w) }
+			for w in t.words {
+				// The elements have a smaller number than the list, so they stand already.
+				if t.refs { w = BASE + im.from[w] }
+				_word(data, w)
+			}
+			append(im.to, len(data))
+			continue
+		}
 		_word(data, IMMORTAL)
 		append(im.from, len(data))
 		if st.kinds[id] == lower.LS_STR {

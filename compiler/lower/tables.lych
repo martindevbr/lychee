@@ -1,0 +1,202 @@
+// Lists of constants that are only read: one object in the data of the program, for every use.
+//
+// A `const` list is a new list at each use, because whoever receives it may change or keep it.
+// Where nothing can, nobody sees the difference, and the list becomes a static object. Such a
+// place is one that indexes or measures the list or walks over it, a local or a parameter that
+// is used in no other way, and an argument of a function that only reads it. An element that is
+// a list itself has to be read in such a place too. Everything else, and every use of a raw
+// address, makes the list anew.
+
+import "../tree"
+
+// ---- the constants ----
+
+// Whether an element can stand in the data of a program.
+fn constant(e tree.TE) bool {
+	match e.k {
+		TeInt(_) { return true }
+		TeFloat(_) { return true }
+		TeStr(_) { return true }
+		TeBool(_) { return true }
+		TeList(items) { return all(items, constant) }
+		else { return false }
+	}
+}
+
+// The number of elements of a table, or -1 for any other expression.
+fn table_len(e tree.TE) int {
+	match e.k {
+		TeTable(items) { return len(items) }
+		else { return -1 }
+	}
+}
+
+// The word before a static list: its count, and its type id as in lw_list.
+fn table_header(t Table) int {
+	if t.refs { return IMMORTAL | (REF_LIST << 32) }
+	return IMMORTAL
+}
+
+fn _items(e tree.TE) []tree.TE {
+	match e.k {
+		TeList(items) { return items }
+		TeTable(items) { return items }
+		else { return [] }
+	}
+}
+
+// The static object of a list of constants. Lists with the same elements are the same object.
+fn static_list(cx Cx, e tree.TE) int {
+	st := cx.statics
+	items := _items(e)
+	if cx.bytes[e.ty] {
+		// A list of bytes is laid out as a text is.
+		text := make([]byte, 0)
+		for x in items { append(text, byte(_word(cx, x))) }
+		return static_str(st, str(text))
+	}
+	t := Table{refs: len(items) > 0 && cx.counts[items[0].ty] != PLAIN, words: map(items, x => _word(cx, x))}
+	key := "${t.refs} ${join(t.words, " ")}"
+	id := st.lists[key] or -1
+	if id < 0 {
+		append(st.tables, t)
+		id = static(st, LS_LIST, "", len(st.tables) - 1)
+		st.lists[key] = id
+	}
+	return id
+}
+
+fn _word(cx Cx, e tree.TE) int {
+	match e.k {
+		TeInt(v) { return v }
+		TeFloat(text) { return float_bits(parse_float(text) or 0.0) }
+		TeBool(b) {
+			if b { return 1 }
+			return 0
+		}
+		TeStr(s) { return static_str(cx.statics, s) }
+		else { return static_list(cx, e) }
+	}
+}
+
+// ---- the places ----
+
+struct Reads {
+	cx Cx
+	slots []int
+	// per slot: nothing but reading happens to its lists, as far as is known
+	keep []bool
+	// uses per slot, minus those that only read
+	uses []int
+	// lists of constants in a place that only reads become tables
+	mark bool
+}
+
+// Values that nobody can change: numbers and texts.
+fn _fixed(cx Cx, ty int) bool {
+	return cx.counts[ty] == PLAIN || ty == tree.TY_STR
+}
+
+fn _base(e tree.TE) tree.TE {
+	match e.k {
+		TeIndex(o, _) { return _base(o) }
+		else { return e }
+	}
+}
+
+// The value of e is only read.
+fn _read(w Reads, e tree.TE) {
+	b := _base(e)
+	s := tree.local(b)
+	if s >= 0 { w.uses[s] -= 1 }
+	if !w.mark { return }
+	match b.k {
+		TeList(items) {
+			if len(items) > 0 && all(items, constant) { b.k = tree.TeTable(items) }
+		}
+		else { }
+	}
+}
+
+fn _read_stmt(w Reads, s tree.TS) {
+	match s.k {
+		TsForEach(_, _, list, slots, _) {
+			if _fixed(w.cx, w.slots[slots[1]]) || w.keep[slots[1]] { _read(w, list) }
+		}
+		TsLet(_, e, slot) {
+			if w.keep[slot] { _read(w, e) }
+		}
+		TsAssign(t, e) {
+			slot := tree.local(t)
+			if slot >= 0 {
+				w.uses[slot] -= 1
+				if w.keep[slot] { _read(w, e) }
+			} else {
+				b := tree.local(_base(t))
+				if b >= 0 { w.keep[b] = false }
+			}
+		}
+		else { }
+	}
+}
+
+fn _read_expr(w Reads, e tree.TE) {
+	match e.k {
+		TeLocal(s) { w.uses[s] += 1 }
+		TeIndex(o, _) {
+			if _fixed(w.cx, e.ty) { _read(w, o) }
+		}
+		TeLen(x) { _read(w, x) }
+		TeCall(name, args) {
+			i := w.cx.index[name] or -1
+			if i < 0 { return }
+			for k, a in args {
+				if tree.tt_is_list(w.cx.prog.types, a.ty) && _only_reads(w.cx, i, k, a.ty) { _read(w, a) }
+			}
+		}
+		else { }
+	}
+}
+
+// Whether function i does nothing but read the list, of type ty, that is its argument k.
+fn _only_reads(cx Cx, i int, k int, ty int) bool {
+	if cx.flags[i] & LF_READS != 0 {
+		// A part of a list holds the same elements.
+		return cx.names[i] != "__subslicer" || _fixed(cx, cx.prog.types.a[ty])
+	}
+	if cx.flags[i] & LF_MUTATOR != 0 || cx.prog.funcs[i].is_ext { return false }
+	if known := cx.reads[i] { return known[k] }
+	f := cx.prog.funcs[i]
+	// What calls itself is taken to change its lists.
+	cx.reads[i] = make([]bool, max(f.nslots, len(f.params)))
+	r := _slots_read(cx, f)
+	cx.reads[i] = r
+	return r[k]
+}
+
+// Per slot of a function: it holds lists, and does nothing but read them.
+fn _slots_read(cx Cx, f tree.TFunc) []bool {
+	n := max(f.nslots, len(f.params))
+	keep := map(f.slot_types, t => tree.tt_is_list(cx.prog.types, t))
+	w := Reads{cx: cx, slots: f.slot_types, keep: keep, uses: [], mark: false}
+	left := len(filter(keep, k => k))
+	while left > 0 {
+		w.uses = make([]int, n)
+		tree.walk(w, f.body, _read_stmt, _read_expr)
+		for s, u in w.uses {
+			if u != 0 { keep[s] = false }
+		}
+		// A slot that is out may have lent others its lists.
+		now := len(filter(keep, k => k))
+		if now == left { break }
+		left = now
+	}
+	return keep
+}
+
+// Makes tables of the lists of constants that function k, f, only reads.
+fn place_tables(cx Cx, f tree.TFunc, k int) {
+	keep := cx.reads[k] or _slots_read(cx, f)
+	cx.reads[k] = keep
+	tree.walk(Reads{cx: cx, slots: f.slot_types, keep: keep[..], uses: make([]int, len(keep)), mark: true}, f.body, _read_stmt, _read_expr)
+}

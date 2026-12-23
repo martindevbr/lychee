@@ -39,25 +39,6 @@ fn check(prog Program) CheckOut {
 	return program(new(prog), prog)
 }
 
-// A list of literals, which a const may be: every use of the const makes the list.
-fn const_list(u U) bool {
-	match u.k {
-		UList(items) { return len(items) > 0 && all(items, i => const_item(i)) }
-		UListOf(_, items) { return all(items, i => const_item(i)) }
-		else { return false }
-	}
-}
-
-fn const_item(u U) bool {
-	match u.k {
-		UInt(_) { return true }
-		UFloat(_) { return true }
-		UStr(_) { return true }
-		UBool(_) { return true }
-		else { return const_list(u) }
-	}
-}
-
 fn program(c Ck, prog Program) CheckOut {
 	tt := c.tt
 	out := tree.TProg{types: tt, funcs: make([]tree.TFunc, 0), structs: make([]tree.TStruct, 0), enums: make([]tree.TEnum, 0), const_names: make([]str, 0), const_vals: make([]tree.TE, 0), global_names: make([]str, 0), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted}
@@ -207,29 +188,8 @@ fn program(c Ck, prog Program) CheckOut {
 		append(out.global_names, name)
 		append(out.global_tys, t)
 	}
-	for i, name in prog.const_names {
-		f := prog.const_files[i]
-		c.file = f
-		cv := Conv{ids: prog.parses[f].ids, notes: prog.parses[f].notes}
-		u := cv_expr(cv, prog.const_vals[i])
-		v := te_at(tree.TeInt(0), tree.TY_ERR, u.pos)
-		match u.k {
-			UInt(x) { v = te_int(x, u.pos) }
-			UFloat(x) { v = te_at(tree.TeFloat(x), tree.TY_FLOAT, u.pos) }
-			UStr(x) { v = te_str(x, u.pos) }
-			UBool(x) { v = te_at(tree.TeBool(x), tree.TY_BOOL, u.pos) }
-			else {
-				if const_list(u) {
-					v = ck_expr(c, u)
-				} else {
-					error(c, u.pos, "E016", "const '${name}' must be a literal: a number, string, bool or a list of them", "compute other values inside a function")
-				}
-			}
-		}
-		c.consts[name] = v
-		append(out.const_names, name)
-		append(out.const_vals, v)
-	}
+	out.const_names = prog.const_names[..]
+	out.const_vals = consts(c, prog)
 	builtins := ck_builtins()
 	fptys := make([][]int, 0)
 	frets := make([]int, 0)
