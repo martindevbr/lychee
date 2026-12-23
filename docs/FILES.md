@@ -166,7 +166,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | syntax/ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 280 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
-| syntax/lexer | 590 | Source text to tokens |
+| syntax/lexer | 600 | Source text to tokens |
 | syntax/parser | 480 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 460 | Parser of expressions and calls |
 | syntax/parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |

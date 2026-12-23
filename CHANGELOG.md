@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `json_encode` and `json_decode` of an enum compile also when another package has a variant of the same name.
+- Texts and characters inside `${ }` are read rightly when they hold quotes or braces: `"${"${"k\"q"}"}"` was called unterminated.
 - **A program that ends for want of memory says so,** with the size it asked for. Before, it ended without a word with code 4.
 - Under a limit on addresses (`ulimit -v`) large blocks reserve less room to grow: a server with 40 uploads at once needs 670 MB of addresses instead of up to 3.9 GB.
 - `http_serve` says in the answer what was wrong with a bad request.
