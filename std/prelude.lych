@@ -271,6 +271,12 @@ fn __buf(p int) int {
 	return __ld(p + 16)
 }
 
+// Whether the processor reads a word wherever it starts: known when a program is built, so asking
+// costs nothing.
+fn __words_anywhere() bool {
+	return true
+}
+
 // Runs when the last reference to an object goes away: drops the references it holds,
 // then releases its block. Type ids: 0 is a string or a list of plain values, 1 is a list
 // of references, 2 is a map, 3 is a channel, 4 and above are structs and enums described
