@@ -359,6 +359,10 @@ fn ckt_cases() []str {
 		"fn main() {\n\tm := {\"a\": [1]}\n\tfor x in m[\"b\"] or [] { println(x) }\n}\n",
 		"fn f(x ?int) !int {\n\ty := x or fail \"none\"\n\treturn y\n}\nfn main() { println(f(2) or 1) }\n",
 		"fn main() {\n\tm := {\"a\": 1}\n\tif x := m[\"a\"] { println(x) }\n}\n",
+		"const A = [B]\nconst B = [A]\n\nfn main() { println(A) }\n",
+		"const A = [Q, 1]\n\nfn f() { }\n\nconst B = [f]\n\nfn main() { println(A) }\n",
+		"const A = [B, 1]\nconst B = \"x\"\n\nfn main() { println(A) }\n",
+		"const A = 1\nconst B = A\n\nfn main() { println(A) }\n",
 	]
 }
 
@@ -720,6 +724,10 @@ fn ckt_expected() []str {
 		"t.lych:3:18 E001 expected '{', found keyword 'or' | fix: put parentheses around it: `for x in (m[k] or []) { }`",
 		"t.lych:2:12 E001 `or` takes a value, break, continue or return, and not fail | fix: for a call: `f() catch e { fail \"message\" }`; for an optional: `if v := maybe { } else { fail \"message\" }`",
 		"t.lych:3:2 E012 `if x := ...` needs an optional value, got int | fix: a lookup gives the value itself and stops without the key: `if has(m, k) { x := m[k] ... }`, or `x := m[k] or ...`",
+		"t.lych:2:11 E016 const 'B' is made of itself | fix: write its elements out",
+		"t.lych:1:12 E010 unknown name 'Q' | fix: declare it first: `Q := value`\nt.lych:5:11 E016 const 'B' must be a literal: a number, string, bool or a list of them | fix: compute other values inside a function",
+		"t.lych:1:15 E012 list element: expected str, got int | fix: convert with `str(x)` or interpolate: \"\${x}\"",
+		"t.lych:2:11 E016 const 'B' must be a literal: a number, string, bool or a list of them | fix: compute other values inside a function",
 	]
 }
 

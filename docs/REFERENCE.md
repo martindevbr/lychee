@@ -764,7 +764,7 @@ test "total" {
 ## Rules
 
 - One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
-- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
+- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. A `const` is a number, string, bool or a list of them, and a list may name other constants, wherever they stand: `const ALL = [FIRST, 2, 3]`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
 - Declaration order does not matter. `import` adds the public names of another file; see [Files, imports and packages](#files-imports-and-packages).
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
 - No classes, macros, exceptions, null, pointers or inheritance. Functions are plain: write `f(x)`; `x.f()` is accepted and means the same.

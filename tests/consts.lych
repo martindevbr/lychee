@@ -10,6 +10,15 @@ const GRID = [[1, 2, 3], [4, 5, 6]]
 const NAMES = [["a", "b"], ["c"]]
 const CUBE = [[[1], [2, 3]], [[4, 5, 6]]]
 
+// Of other constants, wherever they stand.
+const ALL = [ROW, [TWO, 3], NUMS]
+const ROW = [ONE, TWO]
+const ONE = 1
+const TWO = 2
+const MIXED = [ONE, 0.5]
+const SOME = [NAME, "x"]
+const NAME = "n"
+
 struct Keeper {
 	xs []int
 	grid [][]int
@@ -166,6 +175,13 @@ test "a use that keeps the list has its own" {
 	s := WORDS[4]
 	s = s + "!"
 	assert s == "${WORDS[4]}!"
+}
+
+test "constants made of others" {
+	assert ALL[0] == [1, 2] && ALL[1] == [2, 3] && len(ALL[2]) == 6 && MIXED == [1.0, 0.5] && contains(SOME, "n")
+	r := ALL[0]
+	append(r, 3)
+	assert len(ALL[0]) == 2 && len(ROW) == 2
 }
 
 test "out of range stops as in any list" {

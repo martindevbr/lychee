@@ -376,14 +376,22 @@ class Gen(More):
         t = r.choice([("list", elem)] * 2 + [("list", ("list", elem))])
 
         def lit(t):
+            named = [self.q(pkg, p, n) for p, n, ct in self.consts if ct == t and self.sees(pkg, p)]
+            if named and r.randrange(3) == 0:
+                return r.choice(named)
             if t == BYTE:
                 return r.choice(["0", "7", "97", "255"])
             if t[0] != "list":
                 return text_of([self.lit(t, 0, Scope(pkg, Func(pkg, "", [], INT)), False)])
             return (self.ty(t, pkg) + "{%s}" if t[1] == BYTE else "[%s]") % ", ".join(lit(t[1]) for _ in range(r.randrange(1, 6)))
 
+        got = lit(t)
+        # A name alone is no list.
+        if got[-1] not in "]}":
+            got = "[%s]" % got
+            t = ("list", t)
         self.consts.append((pkg, name, t))
-        return St(["const %s = " % name, lit(t)])
+        return St(["const %s = " % name, got])
 
     def tree(self, pkg, name, fn):
         """A struct that refers to itself, with what makes one and what walks through it."""
