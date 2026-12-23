@@ -62,6 +62,7 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	o := opt.opts(env("LYCHEE_OPT") or "")
 	o.vectors = o.sums && !contains(off, "vectors")
 	o.floats = o.sums && !contains(off, "floats")
+	o.ints = o.floats
 	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
 	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
 	opt.run_noted(p.funcs, o, p.copies)

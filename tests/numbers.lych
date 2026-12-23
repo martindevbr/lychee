@@ -677,3 +677,38 @@ test "very small and very large floats have the fewest digits that read back" {
 		}
 	}
 }
+
+// Loops with constants of 64 bits, few and many of them, and with many values to keep.
+fn scramble(xs []int, seed int) int {
+	h := seed
+	for x in xs { h = ((h ^ x & 72340172838076673) + (x | 1234567890123)) & 9187201950435737471 ^ h >> 7 & 81985529216486895 }
+	return h
+}
+
+fn scramble_crowded(xs []int, a int, b int, c int, d int, e int, g int) int {
+	h := 1
+	t := a
+	for x in xs {
+		h = h ^ x & 72340172838076673 ^ (a + x & 1311768467294899695)
+		t = t ^ h & 9187201950435737471 ^ b ^ (c & x) ^ (d | x & 1234567890123) ^ e ^ (g & h)
+	}
+	return h ^ t ^ a ^ b ^ c ^ d ^ e ^ g
+}
+
+test "constants of 64 bits in loops" {
+	ops := [(h int, x int) => (h ^ (x & 72340172838076673)) + (x | 1234567890123), (h int, x int) => h & 9187201950435737471 ^ x >> 7 & 81985529216486895]
+	for n in [0, 1, 2, 9, 40] {
+		xs := make([]int, n)
+		for i in 0..n { xs[i] = i * 7919 * (i + 13) }
+		h := 5
+		for x in xs { h = ops[1](ops[0](h, x), h) }
+		assert scramble(xs, 5) == h
+		k := 1
+		t := 77
+		for x in xs {
+			k = k ^ (x & 72340172838076673) ^ (77 + x & 1311768467294899695)
+			t = t ^ (k & 9187201950435737471) ^ 3 ^ (5 & x) ^ (9 | (x & 1234567890123)) ^ 11 ^ (13 & k)
+		}
+		assert scramble_crowded(xs, 77, 3, 5, 9, 11, 13) == k ^ t ^ 77 ^ 3 ^ 5 ^ 9 ^ 11 ^ 13
+	}
+}

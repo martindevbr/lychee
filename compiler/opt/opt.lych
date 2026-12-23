@@ -45,6 +45,8 @@ struct Opts {
 	vectors bool
 	// float constants of loops in registers, and the smaller and the larger float without a jump
 	floats bool
+	// ints of more than 32 bits stay in registers over a loop (hold)
+	ints bool
 	sum_run int
 	// the function that ir.IB_FMA stands for, or -1
 	fma int
@@ -53,7 +55,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, sum_run: -1, fma: -1, rounds: 3}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -151,7 +153,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 				dce(f)
 				cleanup(f)
 			}
-			if o.floats { hold(f) }
+			if o.floats { hold(f, o.ints) }
 		}
 	}
 }
