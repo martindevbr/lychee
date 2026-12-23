@@ -1,0 +1,95 @@
+// `lychee profile`: builds a program, runs it and says in which lines its time goes, or with
+// --memory which lines make its objects.
+//
+// On Linux the counters of the kernel sample it from outside (profile_perf). Where they are
+// forbidden, on Windows and for objects, the program is built with the samplers of std/profile
+// and writes the samples itself. Both write the same records, which profile_read puts together.
+
+import "std/fs"
+import "std/host"
+import "../load"
+import "../paths"
+
+struct ProfileOptions {
+	memory bool
+	// seconds after which the program is stopped, 0 for never
+	limit int
+}
+
+// Takes the options in front of the file out of the words after `profile`.
+fn profile_options(words []str) !ProfileOptions {
+	o := ProfileOptions{}
+	while len(words) > 0 && starts_with(words[0], "--") {
+		w := words[0]
+		remove(words, 0)
+		if w == "--memory" {
+			o.memory = true
+		} else if w == "--for" {
+			if len(words) == 0 { fail "--for needs a number of seconds" }
+			o.limit = parse_int(words[0]) or 0
+			if o.limit < 1 || o.limit > 86400 { fail "--for needs a number of seconds, from 1 to 86400" }
+			remove(words, 0)
+		} else {
+			fail "unknown option '${w}'; lychee profile takes --memory and --for SECONDS, before the file"
+		}
+	}
+	if len(words) == 0 { fail "missing file: lychee profile [--memory] [--for SECONDS] FILE [ARGUMENTS]" }
+	return o
+}
+
+fn profile(o Args) int {
+	opt := profile_options(o.rest) catch e {
+		error(e)
+		return 1
+	}
+	if o.wasm || o.chip || o.arm || o.linux != (os_name() == "linux") {
+		error("lychee profile runs programs for Windows and for Linux on x86-64, each on its own system")
+		return 1
+	}
+	path := o.rest[0]
+	job := lyc_job(o, load.BUILD)
+	job.last = Held{}
+	job.lines = true
+	samples := paths.temp_name("lychee-samples")
+	perf := perf_none()
+	if opt.memory { job.mode += load.PROFILE + load.OBJECTS } else {
+		if o.linux { perf = perf_open() }
+		if len(perf.rings) == 0 { job.mode += load.PROFILE }
+	}
+	exe := compile(path, job) or []
+	if len(exe) == 0 { return 1 }
+	vars := make(map[str]str)
+	if job.mode & load.OBJECTS != 0 { vars["LYCHEE_PROFILE"] = "m${samples}" } else if job.mode & load.PROFILE != 0 { vars["LYCHEE_PROFILE"] = "t${samples}" }
+	// Ctrl+C ends the program, and this one then reports.
+	stopping()
+	if len(perf.rings) > 0 {
+		perf.path = samples
+		if h := job.last { perf_code(perf, h.code[0], exe) }
+		spawn(perf_watch, perf)
+	}
+	start := time_ms()
+	code := run_exe(exe, o.rest[1..], o.linux, vars, path, opt.limit * 1000)
+	took := time_ms() - start
+	// Stopped as asked for.
+	if opt.limit > 0 && took >= opt.limit * 1000 { code = 0 }
+	if len(perf.rings) > 0 {
+		send(perf.stop, 1)
+		perf.lost = recv(perf.done) or 0
+	}
+	flush()
+	r := Report{memory: opt.memory, took: took}
+	if o.linux {
+		// getrusage(RUSAGE_CHILDREN)
+		u := make([]byte, 144)
+		host_call(98, [-1, 0, 0, 0, 0, 0], u, 2)
+		r.user = mem_get64(u, 0) * 1000000 + mem_get64(u, 8)
+		r.system = mem_get64(u, 16) * 1000000 + mem_get64(u, 24)
+	}
+	data := bytes(read_file(samples) or "")
+	delete_file(samples) catch e { }
+	r.note = perf.note
+	if perf.lost > 0 { r.note = "${r.note}; ${perf.lost} samples were lost" }
+	if h := job.last { print_err(profile_report(r, h.code[0], data)) }
+	exit(code)
+	return code
+}

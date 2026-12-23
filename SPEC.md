@@ -1,6 +1,6 @@
 # Lychee Lang 0.24
 
-A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough.
+A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough. When one is slow, `lychee profile f.lych a b` runs it and names the lines that take the time, with `--memory` before the file those that make the objects.
 
 Do not draft or verify a program in your head: write the file straight away and run it. The compiler finds every slip at once, each with a `fix:` to apply, so a wrong guess costs one line.
 

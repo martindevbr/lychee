@@ -1,0 +1,48 @@
+// Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel
+// are forbidden, and its file (std/profile.lych).
+
+// O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC
+fn __profile_open(path str) int {
+	return __syscall(2, __buf(__addr(path)), 525377, 384, 0, 0, 0)
+}
+
+fn __profile_write(s int) {
+	__syscall(1, __ld(s + 8), s + 4096, __ld(s + 4096) * 8, 0, 0, 0)
+}
+
+// The end of the stack that sp is in, or as far as a sample looks.
+fn __profile_top(s int, sp int) int {
+	top := __sp0
+	if __me != 0 { top = __ld(__me + 88) + __ld(__me + 96) }
+	return min(top, sp + __PROFILE_STACK)
+}
+
+// SIGPROF for each millisecond of processor time, or each tick of the kernel where that is
+// longer. It reaches a thread that is running.
+fn __profile_clock(s int) {
+	act := __chunk(32)
+	__st(act, __ld(__addr(__profile_tick)))
+	// SA_SIGINFO | SA_ONSTACK | SA_RESTORER | SA_RESTART
+	__st(act + 8, 469762052)
+	__st(act + 16, __ld(__addr(__sigreturn)))
+	__st(act + 24, 0)
+	__syscall(13, 27, act, 0, 8, 0, 0)
+	every := __chunk(32)
+	__st(every, 0)
+	__st(every + 8, 1000)
+	__st(every + 16, 0)
+	__st(every + 24, 1000)
+	// setitimer(ITIMER_PROF)
+	__syscall(38, 2, every, 0, 0, 0, 0)
+}
+
+// uc is the ucontext, as in __os_fault. While another thread writes its sample, this one is left out.
+fn __profile_tick(unused int, uc int) {
+	if __proc == 0 { return }
+	s := __ld(__proc + 56)
+	if s == 0 || __cas(s, 0, 1) != 0 { return }
+	sp := __ld(uc + 160)
+	__profile_take(s, __ld(uc + 168), sp, __profile_top(s, sp), 1)
+	__profile_write(s)
+	__xchg(s, 0)
+}

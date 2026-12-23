@@ -21,6 +21,7 @@ fn usage() str {
 	return "lychee <command> [file.lych] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run
+  profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
   test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
   check <file|dir...>         report errors without building; a directory is a package
   fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
@@ -113,6 +114,8 @@ struct LycJob {
 	// The work for the only program of a command stays in memory until the process ends, which
 	// gives it back at once: freeing every node of it took a tenth of the time.
 	last ?Held
+	// the machine code knows its lines, for `profile`
+	lines bool
 }
 
 struct Held {
@@ -169,6 +172,7 @@ fn compile(path str, job LycJob) ?[]byte {
 	clock := lyc_clock()
 	linux := job.mode & load.LINUX != 0
 	if cx := front(path, job, clock) {
+		cx.lines = job.lines
 		funcs := lower.program(cx)
 		step(clock, "lower")
 		if job.mode & load.WASM != 0 {
@@ -450,7 +454,7 @@ fn shell_quote(s str) str {
 
 // Runs what compile made, as run_exe does.
 fn run_bytes(o Args, bytes []byte, args []str, vars map[str]str, source str) int {
-	if !o.wasm { return run_exe(bytes, args, o.linux, vars, source) }
+	if !o.wasm { return run_exe(bytes, args, o.linux, vars, source, 0) }
 	return run_wasm(bytes, args) catch e {
 		error(e)
 		return 1
@@ -489,7 +493,7 @@ fn lyc_main(o Args) int {
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
-	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
+	if !contains(["build", "run", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1
@@ -498,6 +502,7 @@ fn lyc_main(o Args) int {
 		error("missing file\n${usage()}")
 		return 1
 	}
+	if o.cmd == "profile" { return profile(o) }
 	path := o.rest[0]
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }

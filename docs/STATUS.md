@@ -34,7 +34,7 @@
 | Multiple files with `import`, private `_names`, `import "x" as x` with `x.name`, clashes reported where used | Working, covered by [tests/modules.lych](../tests/modules.lych) and the checker cases |
 | Directories as packages: `import "shop/stock"` gives `stock.take(x)` | Working, covered by [tests/packages.lych](../tests/packages.lych) |
 | Packages from git repositories: `lychee add`, `lychee get`, `lychee.lock` with commits and SHA-256, offline builds that check the hash | Working, covered by [compiler/pkg_tests.lych](../compiler/pkg_tests.lych) and [the recorded commands](../tests/recorded) with local repositories |
-| `lychee fmt`, `doc`, `summary`, `test` with `--only`, `--coverage`, `--slow`, `--bench` and `--seed`, `mcp`, `new`, `upgrade` | Working, covered by [compiler/tools_tests.lych](../compiler/tools_tests.lych), [tests/mcp](../tests/mcp) and [tests/install](../tests/install) |
+| `lychee fmt`, `doc`, `summary`, `profile` (Windows, and Linux on x86-64), `test` with `--only`, `--coverage`, `--slow`, `--bench` and `--seed`, `mcp`, `new`, `upgrade` | Working, covered by [compiler/tools_tests.lych](../compiler/tools_tests.lych), [tests/mcp](../tests/mcp) and [tests/install](../tests/install) |
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
 | WebAssembly for pages and node, threads included; JavaScript with `std/js` | Working, covered by [tests/tools/wasm.py](../tests/tools/wasm.py) against native programs, in node and Edge; not tested in Firefox and Safari; see [WASM.md](WASM.md) |

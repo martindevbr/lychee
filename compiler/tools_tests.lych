@@ -64,6 +64,15 @@ test "options of test" {
 	assert error_of(commands.parse(["--bench", "--coverage"])) != none
 }
 
+test "options of profile" {
+	words := ["--for", "10", "--memory", "a.lych", "--for", "x"]
+	o := commands.profile_options(words)?
+	assert o.memory && o.limit == 10 && words == ["a.lych", "--for", "x"]
+	assert error_of(commands.profile_options(["--for", "0", "a.lych"])) == "--for needs a number of seconds, from 1 to 86400"
+	assert starts_with(error_of(commands.profile_options(["--fast", "a.lych"])) or "", "unknown option '--fast'")
+	assert starts_with(error_of(commands.profile_options(["--memory"])) or "", "missing file")
+}
+
 test "doc finds functions of the library" {
 	text := server.do_text(["sort_by", "http_serve", "len"])?
 	assert contains(text, "fn sort_by[T, K](xs []T, key fn(T) K)\n") && contains(text, "import \"std/http\"\n// ") && contains(text, "fn len(")

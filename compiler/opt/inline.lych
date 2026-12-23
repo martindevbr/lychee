@@ -63,7 +63,7 @@ fn moved(v int, by int) int {
 
 // A copy of an instruction with `by` added to its registers.
 fn copy_inst(i ir.Inst, by int) ir.Inst {
-	j := ir.Inst{op: i.op, sub: i.sub, d: i.d, a: moved(i.a, by), b: moved(i.b, by), c: moved(i.c, by), x: i.x, y: i.y}
+	j := ir.Inst{op: i.op, sub: i.sub, d: i.d, a: moved(i.a, by), b: moved(i.b, by), c: moved(i.c, by), x: i.x, y: i.y, at: i.at}
 	if j.d >= 0 { j.d += by }
 	if j.op == ir.IR_CALL && j.y >= 0 { j.y += by }
 	if args := i.args {
@@ -163,6 +163,7 @@ fn inline_block(cb ir.Block, b ir.Block, call ir.Inst, base int, entry int, afte
 		if j.op == ir.IR_CALL && j.sub >= 0 { j.sub = place_in(into, j.sub) }
 		if j.op == ir.IR_TRAP { j.y = place_in(into, j.y) }
 		if checked(j) { j.x = place_in(into, j.x) }
+		if j.at != 0 { j.at = place_in(into, j.at) }
 		if j.op == ir.IR_JMP || j.op == ir.IR_BR { j.x += entry }
 		if j.op == ir.IR_BR { j.y += entry }
 		append(insts, j)

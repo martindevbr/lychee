@@ -64,8 +64,8 @@ fn drop_exes() {
 // Writes the program to a temporary file, runs it and returns its exit code. A Linux program
 // on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
 // parrot). `vars` are for its environment, and `source` is the source file of
-// `lychee run`, or "".
-fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str) int {
+// `lychee run`, or "". After `limit` milliseconds it is stopped, 0 for never.
+fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str, limit int) int {
 	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
 	keep := env("LYCHEE_EXE") or ""
 	if keep != "" {
@@ -110,7 +110,7 @@ fn run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str) i
 	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", wsl_path(exe)] }
 	for a in args { append(line, a) }
 	code := 1
-	r := run(line, RunOptions{env: vars, shared: true}) catch e {
+	r := run(line, RunOptions{env: vars, shared: true, timeout: limit}) catch e {
 		error(e)
 		RunResult{code: 1}
 	}

@@ -1,0 +1,200 @@
+// The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it.
+//
+// The events are opened for this thread, asleep, one for each processor. The program that it
+// starts inherits them, and they wake when that begins to run (enable_on_exec). A thread
+// empties their rings meanwhile and writes the samples as std/profile.lych does.
+
+import "std/fs"
+import "std/host"
+import "../native"
+
+struct Perf {
+	// address of the ring of each processor
+	rings []int
+	size int
+	// for the report: what the samples are, and what they leave out
+	note str
+	// the file for the samples
+	path str
+	// where the code starts in the image, and its bytes
+	text int
+	code int
+	stop chan int
+	done chan int
+	lost int
+}
+
+// Processor cycles between two samples: a thousand a second at 4 GHz. No round number, so that
+// no loop keeps step with it.
+const PERF_CYCLES = 3999971
+
+fn perf_none() Perf {
+	return Perf{stop: make(chan int), done: make(chan int)}
+}
+
+// perf_event_open for this thread on a processor; negative when the system refuses.
+fn _perf_event(kind int, period int, kernel bool, cpu int) int {
+	a := make([]byte, 128)
+	mem_put32(a, 0, kind)
+	mem_put32(a, 4, 112)
+	mem_put64(a, 16, period)
+	// IP | TID | REGS_USER | STACK_USER
+	mem_put64(a, 24, 1 | 2 | 1 << 12 | 1 << 13)
+	// disabled, inherit, exclude_hv, mmap, enable_on_exec, task
+	flags := 1 | 2 | 64 | 256 | 4096 | 8192
+	if !kernel { flags = flags | 32 }
+	mem_put64(a, 40, flags)
+	// the stack pointer and the place in the code
+	mem_put64(a, 80, 1 << 7 | 1 << 8)
+	mem_put32(a, 88, 16384)
+	// PERF_FLAG_FD_CLOEXEC
+	return host_call(298, [0, 0, cpu, -1, 8, 0], a, 1)
+}
+
+// Opens the events, with the counter of cycles or else the clock of the kernel, and with the
+// time in the system or else without. No rings when none of them may be used; the note says why.
+fn perf_open() Perf {
+	p := perf_none()
+	level := trim(read_file("/proc/sys/kernel/perf_event_paranoid") or "")
+	why := 0
+	if (env("LYCHEE_PERF") or "") == "0" {
+		p.note = "by a timer in the program"
+		return p
+	}
+	for kind in 0..2 {
+		for kernel in [true, false] {
+			period := PERF_CYCLES
+			if kind == 1 { period = 999983 }
+			why = _perf_rings(p, kind, period, kernel)
+			if why == 0 {
+				p.note = "by the counters of the processor"
+				if kind == 1 { p.note = "by the clock of the kernel" }
+				if !kernel { p.note = "${p.note}, only of the program itself (kernel.perf_event_paranoid is ${level}; with 1 they show the system too)" }
+				return p
+			}
+		}
+	}
+	p.rings = []
+	p.note = "by a timer in the program, since the counters of the kernel are not there (error ${0 - why})"
+	if level != "" && (why == -1 || why == -13) { p.note = "by a timer in the program: the counters of the kernel are finer, and forbidden here (kernel.perf_event_paranoid is ${level}; it takes 2, or in a container the right to call perf_event_open)" }
+	return p
+}
+
+// 0, or the error of the system.
+fn _perf_rings(p Perf, kind int, period int, kernel bool) int {
+	p.rings = []
+	p.size = 262144
+	fds := make([]int, 0)
+	absent := 0
+	why := 0
+	cpu := 0
+	while cpu < 4096 && absent < 64 {
+		fd := _perf_event(kind, period, kernel, cpu)
+		cpu += 1
+		if fd < 0 {
+			// ENODEV and EINVAL: a processor that is off, or beyond the last. For the first it is
+			// the event that the system does not have.
+			why = fd
+			if len(fds) == 0 || (fd != -19 && fd != -22) { break }
+			absent += 1
+			continue
+		}
+		absent = 0
+		why = 0
+		append(fds, fd)
+		at := host_call(9, [0, 4096 + p.size, 3, 1, fd, 0], [], 0)
+		if at < 0 && at > -4096 {
+			why = at
+			break
+		}
+		append(p.rings, at)
+	}
+	if len(p.rings) > 0 && len(p.rings) == len(fds) { return 0 }
+	for at in p.rings { host_call(11, [at, 4096 + p.size, 0, 0, 0, 0], [], 0) }
+	for fd in fds { host_call(3, [fd, 0, 0, 0, 0, 0], [], 0) }
+	p.rings = []
+	if why == 0 { return -1 }
+	return why
+}
+
+fn perf_code(p Perf, g native.Gen, file []byte) {
+	p.code = g.frames[len(g.frames) - 1].end
+	p.text = native.text_at(int(file[56]), p.code)
+}
+
+// What the watcher knows of the processes.
+struct _Watched {
+	// where the code of the program is in each process that runs it
+	base map[int]int
+	// the path of the program: the first thing that was started
+	name str
+	out []byte
+	lost int
+}
+
+// Until told to stop: empties the rings. The answer is how many samples the kernel dropped.
+fn perf_watch(p Perf) {
+	w := _Watched{base: make(map[int]int)}
+	last := false
+	while true {
+		for at in p.rings { _perf_read(p, w, host_ring(at, p.size)) }
+		if len(w.out) > 0 {
+			append_file(p.path, str(w.out)) catch e { }
+			w.out = []
+		}
+		if last { break }
+		recv(p.stop, 10) catch e { continue }
+		last = true
+	}
+	send(p.done, w.lost)
+}
+
+fn _perf_read(p Perf, w _Watched, b []byte) {
+	at := 0
+	while at + 8 <= len(b) {
+		kind := mem_get32(b, at)
+		size := mem_get32(b, at + 4) >> 16
+		if size < 8 { return }
+		pid := 0
+		if size >= 24 { pid = mem_get32(b, at + 8) }
+		if kind == 9 {
+			_perf_sample(p, w, b, at + 8)
+		} else if kind == 2 {
+			w.lost += mem_get64(b, at + 16)
+		} else if kind == 1 {
+			// A mapping with code: address, length, offset in the file, path.
+			name := split(str(b[at + 40..at + size]), "\0")[0]
+			if w.name == "" { w.name = name }
+			if name == w.name && mem_get64(b, at + 32) == 0 { w.base[pid] = mem_get64(b, at + 16) + p.text }
+		} else if kind == 7 {
+			// A fork: process, parent.
+			parent := mem_get32(b, at + 12)
+			if has(w.base, parent) && !has(w.base, pid) { w.base[pid] = w.base[parent] }
+		}
+		at += size
+	}
+}
+
+// One sample as std/profile.lych writes it: place in the code, process and thread, the kind of
+// registers, the stack pointer and the place in the program, then the stack: how much was
+// asked for, that much, and how much of it there is.
+fn _perf_sample(p Perf, w _Watched, b []byte, at int) {
+	pid := mem_get32(b, at + 8)
+	if mem_get64(b, at + 16) == 0 { return }
+	base := w.base[pid] or 0
+	room := mem_get64(b, at + 40)
+	have := 0
+	if room > 0 { have = mem_get64(b, at + 48 + room) }
+	words := [0, 1, -1, 0, 0, 0, 0, 0]
+	if base != 0 {
+		end := base + p.code
+		pc := mem_get64(b, at + 32)
+		if pc >= base && pc < end { words[2] = pc - base }
+		for k in 0..have / 8 {
+			v := mem_get64(b, at + 48 + k * 8)
+			if v >= base && v < end { append(words, v - base | k << 32) }
+		}
+	}
+	words[0] = len(words)
+	for v in words { native.le(w.out, v, 8) }
+}

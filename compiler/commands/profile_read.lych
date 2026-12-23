@@ -1,0 +1,454 @@
+// The samples of `lychee profile` (std/profile.lych says how they are written), and the report:
+// the lines of the program's own files that cost most, with all that the library and the
+// runtime do for them, and the calls that lead there.
+
+import "std/fs"
+import "std/host"
+import "../back"
+import "../ir"
+import "../native"
+import "../paths"
+
+struct Report {
+	memory bool
+	// milliseconds from start to end
+	took int
+	// microseconds of the processor in the program and in the system
+	user int
+	system int
+	// how the samples were taken
+	note str
+}
+
+// One of the calls that a sample stands in, inlined ones too.
+struct _Call {
+	func int
+	file int
+	line int
+}
+
+// What one line of the program costs.
+struct _Spot {
+	call _Call
+	weight int
+	// by what it was doing, and by the calls that led to it
+	doing map[str]int
+	from map[str]int
+}
+
+// What a function costs: with all that it calls, and without the program's other functions.
+struct _Part {
+	name str
+	weight int
+	own int
+	// by the function of the program that it called
+	calls map[str]int
+}
+
+struct _Sum {
+	name str
+	weight int
+}
+
+// ---- the stack of a sample ----
+
+// The frame whose code holds a place, or -1.
+fn _frame_at(g native.Gen, off int) int {
+	lo := 0
+	hi := len(g.frames) - 1
+	while lo <= hi {
+		mid := (lo + hi) / 2
+		if off < g.frames[mid].start { hi = mid - 1 } else { lo = mid + 1 }
+	}
+	if hi < 0 || off >= g.frames[hi].end { return -1 }
+	return hi
+}
+
+// Which call of the frame returns to a place, or -1 when none does.
+fn _site(f native.Frame, off int) int {
+	rets := f.asm.site_ret
+	lo := 0
+	hi := len(rets) - 1
+	while lo <= hi {
+		mid := (lo + hi) / 2
+		if rets[mid] == off - f.start { return mid }
+		if rets[mid] < off - f.start { lo = mid + 1 } else { hi = mid - 1 }
+	}
+	return -1
+}
+
+// The places in the code of a sample at word `at` of n words, innermost first: where it was, -1
+// for outside of the program, and then the return addresses.
+fn _walk(g native.Gen, b []byte, at int, n int) []int {
+	pc := mem_get64(b, at + 16)
+	out := [pc]
+	// how many words above the stack pointer the next return address is, or -1 for anywhere
+	want := -1
+	i := _frame_at(g, pc)
+	if i >= 0 {
+		f := g.frames[i]
+		want = 0
+		for k, off in f.asm.bound_at {
+			if off <= pc - f.start { want = f.asm.bound_depth[k] / 8 }
+		}
+	}
+	for k in 8..n {
+		v := mem_get64(b, at + k * 8)
+		up := v >> 32
+		if want >= 0 && up < want { continue }
+		if want >= 0 && up > want {
+			// Not where it should be: at the end of a function the frame is partly gone. Of the
+			// calls further up nothing is guessed.
+			if len(out) > 1 { break }
+		}
+		off := v & 0xFFFFFFFF
+		j := _frame_at(g, off)
+		if j < 0 {
+			// Machine code of the runtime that calls a function, as for a request of a server.
+			if want >= 0 { want = -1 }
+			continue
+		}
+		site := _site(g.frames[j], off)
+		if site < 0 {
+			if want >= 0 && len(out) > 1 { break }
+			continue
+		}
+		append(out, off)
+		want = up + 1 + g.frames[j].depth / 8 + g.frames[j].asm.site_extra[site]
+	}
+	if len(out) == 1 && want >= 0 { return _loose(g, b, at, n, pc) }
+	return out
+}
+
+// The same where the frame of the innermost function is on its way out: from the first word that
+// is a return address.
+fn _loose(g native.Gen, b []byte, at int, n int, pc int) []int {
+	for k in 8..n {
+		off := mem_get64(b, at + k * 8) & 0xFFFFFFFF
+		j := _frame_at(g, off)
+		if j >= 0 && _site(g.frames[j], off) >= 0 {
+			mem_put64(b, at + 16, -1)
+			out := _walk(g, b, at, n)
+			out[0] = pc
+			return out
+		}
+	}
+	return [pc]
+}
+
+// The place in the source of an instruction: the last one noted before it.
+fn _place_of(a native.Asm, off int) int {
+	lines := a.lines or []
+	lo := 0
+	hi := len(lines) / 2 - 1
+	while lo <= hi {
+		mid := (lo + hi) / 2
+		if off < lines[mid * 2] { hi = mid - 1 } else { lo = mid + 1 }
+	}
+	if hi < 0 { return 0 }
+	return lines[hi * 2 + 1]
+}
+
+// The calls that places in the code stand for, innermost first.
+fn _calls(g native.Gen, stack []int) []_Call {
+	out := make([]_Call, 0)
+	for k, off in stack {
+		i := _frame_at(g, off)
+		if i < 0 { continue }
+		f := g.frames[i]
+		place := 0
+		if k == 0 { place = _place_of(f.asm, off - f.start) } else {
+			site := _site(f, off)
+			if site >= 0 { place = f.asm.site_place[site] }
+			// What is freed at the end of a block has no place of its own.
+			if ir.place(place) == 0 { place = _place_of(f.asm, off - f.start - 1) }
+		}
+		all := g.p.copies
+		while ir.ir_copy(place) != 0 {
+			copy := ir.ir_copy(place)
+			append(out, _call(all.funcs[copy], place))
+			place = all.ats[copy]
+		}
+		append(out, _call(f.func, place))
+	}
+	return out
+}
+
+fn _call(func int, place int) _Call {
+	at := ir.place(place)
+	return _Call{func: func, file: at >> 20, line: at & 0xFFFFF}
+}
+
+// ---- names ----
+
+// What a function that nobody wrote into the program does, by the start of its name.
+fn _runtime(name str) str {
+	kinds := [
+		"freeing objects: __free __release __rawfree __dec __drop __empty __un",
+		"making objects: __new __alloc __mk __block __raw __chunk __clear __large __page __pages",
+		"making texts: __text __cat __str __itoa __ftoa __put __take",
+		"maps: __map __hash",
+		"growing lists: __grow __append __push __room",
+		"comparing: __eq __cmp __memeq __less",
+		"channels: __chan __sel",
+		"spawn: __spawn __pack __unpack __salloc __sfree __thread",
+		"cutting and joining texts: __sub __part __slice __concat __join",
+		"searching: __find __words",
+		"printing: __print __show __eprint __quick",
+		"the system: __os __syscall",
+	]
+	for row in kinds {
+		parts := split(row, ": ")
+		for start in split(parts[1], " ") {
+			if starts_with(name, start) { return parts[0] }
+		}
+	}
+	return "the runtime (${split(name[2..], "[")[0]})"
+}
+
+fn _name(g native.Gen, func int) str {
+	name := g.p.cx.names[func]
+	shown := back.shown(name)
+	if shown == "" { return _runtime(name) }
+	// Without the number of its file, which two functions of one name have, and without types.
+	return split(split(shown, "@")[0], "[")[0]
+}
+
+// Whether a call stands in a function of the program's own files.
+fn _written(g native.Gen, c _Call) bool {
+	return c.line > 0 && !g.p.cx.prog.trusted[c.file] && back.shown(g.p.cx.names[c.func]) != ""
+}
+
+fn _file_name(g native.Gen, file int) str {
+	return replace(g.p.cx.prog.files[file], "\\", "/")
+}
+
+// The same as the report shows it: without the directory of the program, which stands on top.
+fn _short(g native.Gen, file int) str {
+	name := _file_name(g, file)
+	dir := replace(paths.dir(name_of_main(g)), "\\", "/")
+	if dir != "" && starts_with(name, "${dir}/") { return name[len(dir) + 1..] }
+	return name
+}
+
+fn name_of_main(g native.Gen) str {
+	i := g.p.cx.index["main"] or 0
+	return _file_name(g, g.p.cx.prog.funcs[i].file)
+}
+
+// The largest of a map, at most n.
+fn _largest(m map[str]int, n int) []_Sum {
+	out := make([]_Sum, 0)
+	for k, v in m { append(out, _Sum{name: k, weight: v}) }
+	sort(out, (a, b) => a.weight > b.weight || (a.weight == b.weight && a.name < b.name))
+	return out[..min(n, len(out))]
+}
+
+// ---- the report ----
+
+fn _percent(part int, all int) str {
+	tenths := (part * 1000 + all / 2) / max(all, 1)
+	return "${tenths / 10}.${tenths % 10}%"
+}
+
+fn _column(s str, width int) str {
+	return repeat(" ", max(width - len(s), 0)) + s
+}
+
+fn _seconds(us int) str {
+	ms := (us + 500) / 1000
+	return "${ms / 1000}.${ms % 1000 / 100}${ms % 100 / 10} s"
+}
+
+fn _add(m map[str]int, key str, n int) {
+	m[key] = (m[key] or 0) + n
+}
+
+// The text of a line of the source, cut to what fits a screen.
+fn _source(files map[str][]str, name str, line int) str {
+	if !has(files, name) { files[name] = split(read_file(name) or "", "\n") }
+	lines := files[name]
+	if line < 1 || line > len(lines) { return "" }
+	s := trim(lines[line - 1])
+	if len(s) <= 72 { return s }
+	// Not in the middle of a letter of several bytes.
+	n := 69
+	while n > 0 && s[n] & 192 == 128 { n -= 1 }
+	return "${s[..n]}..."
+}
+
+// The calls outside of the first own one: `main (x.lych:8)`, the innermost first.
+fn _way(g native.Gen, calls []_Call, from int) str {
+	out := make([]str, 0)
+	last := ""
+	for c in calls[from..] {
+		if g.p.cx.prog.trusted[c.file] || c.line == 0 { continue }
+		s := "${_name(g, c.func)} ${_short(g, c.file)}:${c.line}"
+		if s == last { continue }
+		last = s
+		if len(out) == 3 {
+			append(out, "...")
+			break
+		}
+		append(out, s)
+	}
+	return join(out, " < ")
+}
+
+// Adds a stack to what its functions cost, each once.
+fn _parts(g native.Gen, calls []_Call, w int, parts map[str]_Part) {
+	seen := make(map[str]bool)
+	below := ""
+	for d in calls {
+		if !_written(g, d) { continue }
+		name := "${_name(g, d.func)}  ${_short(g, d.file)}"
+		if !has(parts, name) { parts[name] = _Part{name: name, calls: make(map[str]int)} }
+		p := parts[name]
+		if below == "" { p.own += w }
+		if !has(seen, name) {
+			p.weight += w
+			if below != name { _add(p.calls, below, w) }
+		}
+		seen[name] = true
+		below = name
+	}
+}
+
+// The functions worth a line: those that do no more than call one of the others are left out.
+fn _main_parts(parts map[str]_Part) []_Part {
+	out := make([]_Part, 0)
+	for name, p in parts {
+		next := _largest(p.calls, 2)
+		passes := false
+		for c in next {
+			if c.name != "" && c.weight * 100 >= p.weight * 95 { passes = true }
+		}
+		if !passes { append(out, p) }
+	}
+	sort(out, (a, b) => a.weight > b.weight || (a.weight == b.weight && a.name < b.name))
+	return out
+}
+
+// What a stack without a function of the program is: the outermost public function of the
+// library in it, as in a thread that the library started.
+fn _apart(g native.Gen, calls []_Call) str {
+	name := "the system"
+	for i, c in calls {
+		if i == 0 || back.shown(g.p.cx.names[c.func]) != "" { name = _name(g, c.func) }
+	}
+	return name
+}
+
+fn profile_report(r Report, g native.Gen, b []byte) str {
+	// Equal stacks are looked up once.
+	stacks := make(map[str]int)
+	kept := make([][]int, 0)
+	weights := make([]int, 0)
+	samples := 0
+	total := 0
+	at := 0
+	while at + 64 <= len(b) {
+		n := mem_get64(b, at)
+		// The last one may be cut off by the end of the program.
+		if n < 8 || n > 4096 || at + n * 8 > len(b) { break }
+		w := mem_get64(b, at + 8)
+		if mem_get64(b, at + 24) + mem_get64(b, at + 32) > r.user + r.system {
+			r.user = mem_get64(b, at + 24)
+			r.system = mem_get64(b, at + 32)
+		}
+		stack := _walk(g, b, at, n)
+		key := join(map(stack, v => str(v)), " ")
+		if !has(stacks, key) {
+			stacks[key] = len(kept)
+			append(kept, stack)
+			append(weights, 0)
+		}
+		weights[stacks[key]] += w
+		samples += 1
+		total += w
+		at += n * 8
+	}
+	spots := make(map[str]_Spot)
+	parts := make(map[str]_Part)
+	apart := make(map[str]int)
+	for i, stack in kept {
+		calls := _calls(g, stack)
+		w := weights[i]
+		own := 0
+		while own < len(calls) && !_written(g, calls[own]) { own += 1 }
+		if own == len(calls) {
+			_add(apart, _apart(g, calls), w)
+			continue
+		}
+		c := calls[own]
+		key := "${c.file} ${c.line} ${c.func}"
+		if !has(spots, key) { spots[key] = _Spot{call: c, doing: make(map[str]int), from: make(map[str]int)} }
+		spot := spots[key]
+		spot.weight += w
+		what := "itself"
+		if own > 0 { what = _name(g, calls[own - 1].func) } else if stack[0] < 0 { what = "the system" }
+		_add(spot.doing, what, w)
+		_add(spot.from, _way(g, calls, own + 1), w)
+		_parts(g, calls[own..], w, parts)
+	}
+	return _text_of(r, g, samples, total, apart, spots, parts)
+}
+
+fn _text_of(r Report, g native.Gen, samples int, total int, apart map[str]int, spots map[str]_Spot, parts map[str]_Part) str {
+	out := make([]str, 0)
+	append(out, "")
+	if r.memory {
+		append(out, "profile of ${name_of_main(g)}: about ${total} objects made, by ${samples} samples")
+	} else {
+		note := r.note
+		if note != "" { note = " ${note}" }
+		append(out, "profile of ${name_of_main(g)}: ran ${_seconds(r.took * 1000)}, of the processor ${_seconds(r.user)} in the program and ${_seconds(r.system)} in the system")
+		append(out, "${samples} samples${note}")
+	}
+	if samples == 0 {
+		append(out, "nothing to show: the program was over at once, or waited all the time\n")
+		return join(out, "\n")
+	}
+	if !r.memory && samples < 100 { append(out, "these are few: give the program more to do for numbers to rely on") }
+	unit := "time"
+	if r.memory { unit = "objects" }
+	append(out, "")
+	append(out, "${_column(unit, 7)}  line, with all that the library does for it")
+	rows := make([]_Spot, 0)
+	for k, s in spots { append(rows, s) }
+	sort(rows, (a, b) => a.weight > b.weight || (a.weight == b.weight && a.call.line < b.call.line))
+	files := make(map[str][]str)
+	for i, s in rows {
+		if i == 8 || (i > 0 && s.weight * 300 < total) || (i > 4 && s.weight * 100 < total) { break }
+		name := _file_name(g, s.call.file)
+		append(out, "${_column(_percent(s.weight, total), 7)}  ${_short(g, s.call.file)}:${s.call.line} in ${_name(g, s.call.func)}:  ${_source(files, name, s.call.line)}")
+		doing := _largest(s.doing, 4)
+		if len(doing) > 1 || doing[0].name != "itself" { append(out, "         ${join(map(doing, d => "${d.name} ${_percent(d.weight, total)}"), ", ")}") }
+		way := _largest(s.from, 1)[0]
+		if way.name != "" {
+			more := ""
+			if len(s.from) > 1 { more = " (${_percent(way.weight, s.weight)} of its calls, ${len(s.from)} ways in all)" }
+			append(out, "         from ${way.name}${more}")
+		}
+	}
+	names := _largest(apart, len(apart))
+	rest := 0
+	for a in names { rest += a.weight }
+	if rest * 100 >= total {
+		append(out, "${_column(_percent(rest, total), 7)}  outside of the program's own functions: what the library does by itself, starting and ending")
+		append(out, "         ${join(map(names[..min(4, len(names))], a => "${a.name} ${_percent(a.weight, total)}"), ", ")}")
+	}
+	append(out, "")
+	append(out, "${_column(unit, 7)}  ${_column("own", 7)}  function, with all that it calls, and without other functions of the program")
+	all := _main_parts(parts)
+	shown := all[..min(5, len(all))]
+	// In a large program the first ones say little, and those that do much themselves more.
+	rich := all[len(shown)..]
+	sort(rich, (a, b) => a.own > b.own || (a.own == b.own && a.name < b.name))
+	for p in rich[..min(5, len(rich))] { append(shown, p) }
+	for i, p in shown {
+		if i > 0 && p.weight * 100 < total { continue }
+		append(out, "${_column(_percent(p.weight, total), 7)}  ${_column(_percent(p.own, total), 7)}  ${p.name}")
+	}
+	return "${join(out, "\n")}\n"
+}

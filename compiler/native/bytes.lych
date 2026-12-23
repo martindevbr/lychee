@@ -30,6 +30,8 @@ struct Asm {
 	// and the return address from there on
 	bound_at []int
 	bound_depth []int
+	// for `lychee profile`: offset and place of each instruction that starts another line
+	lines ?[]int
 }
 
 fn asm(short []bool) Asm {
@@ -55,6 +57,22 @@ fn put(out []byte, at int, v int, n int) {
 fn label(a Asm) int {
 	append(a.labels, -1)
 	return len(a.labels) - 1
+}
+
+// The code from here on belongs to a place of the source, until the next note.
+fn note_line(a Asm, place int) {
+	lines := a.lines or []
+	n := len(lines)
+	if n > 0 && lines[n - 1] == place { return }
+	append(lines, len(a.code))
+	append(lines, place)
+	a.lines = lines
+}
+
+// The place that the code belongs to now, 0 where nobody asks.
+fn noted(a Asm) int {
+	if lines := a.lines { return lines[len(lines) - 1] }
+	return 0
 }
 
 fn bind(a Asm, l int) {
