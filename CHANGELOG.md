@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.25.0
+
+A profiler that names the lines of your program, and what it found in our own.
+
 - Building takes a tenth less work. Programs that look at texts character by character are quicker: a chain of tests such as `is_space(c)` in an `if` is a few comparisons now, and `split` of long lines takes a fifth fewer cycles.
 - **`lychee profile file.lych`** runs a program and says which of its lines take the time, with the calls that lead there; `--memory` says which make the objects, `--for 10` stops a server. On Windows and on Linux x86-64.
 
