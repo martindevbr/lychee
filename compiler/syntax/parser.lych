@@ -24,7 +24,9 @@ fn parse_plain(src str, file str) Parsed {
 		d := Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix}
 		return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]}
 	}
-	return parse_as(lx.toks, file, false, true)
+	r := parse_as(lx.toks, file, false, true)
+	r.toks = [lx.toks]
+	return r
 }
 
 // Lexes and parses a file of the library without the bodies of its functions.
