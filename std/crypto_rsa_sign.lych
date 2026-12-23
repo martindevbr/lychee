@@ -1,8 +1,7 @@
 // Part of std/crypto: making RSA signatures (PSS), in constant time.
 
-// The primes are handled as numbers of one word more than they need. The result of a Montgomery
-// product is then below the modulus from the start, but for a chance of 1 in 2^64, so the last
-// step of __mont_mul, the one that branches, always goes the same way.
+// The primes are handled as numbers of one word more than they need, so that both halves of a
+// message are below the modulus (__rsa_enter).
 // Exponents are read four bits at a time, and every entry of the table for each. Preparing a key
 // (rsa_key) is not in constant time; it happens once, when the program loads it.
 
