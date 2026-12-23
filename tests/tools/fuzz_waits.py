@@ -14,6 +14,7 @@ import random
 import subprocess
 import sys
 import tempfile
+import time
 
 import wasm
 from wasm import LYCHEE, ROOT
@@ -202,6 +203,38 @@ class Gen:
         return "\n".join(out)
 
 
+# More than a pipe holds, from the program and from a thread, without files and with them.
+LONG = """IMPORTfn work(c chan str) {
+	send(c, repeat("0123456789abcde\\n", 20000))
+	println(repeat("thread\\n", 30000))
+}
+fn main() {
+	c := make(chan str)
+	t := spawn(work, c)
+	println(recv(c) or "")
+	wait(t)
+	for i in 0..3 { println(repeat("x", 300000), FILES) }
+}
+"""
+
+
+def slow_reader(d):
+    """Nothing is lost when whoever reads the output comes late: the pipe is full until then."""
+    for load, files in (("", "true"), ('import "std/fs"\n', 'file_exists("nothing")')):
+        path = os.path.join(d, "long.lych")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(LONG.replace("IMPORT", load).replace("FILES", files))
+        err = wasm.build(path, os.path.join(d, "long.wasm"))
+        if err:
+            sys.exit(err[:1500])
+        p = subprocess.Popen(["node", os.path.join(d, "long.js")], stdout=subprocess.PIPE)
+        time.sleep(1)
+        out = p.stdout.read().replace(b"\r\n", b"\n")
+        want = 320001 + 210001 + 3 * (300002 + len("true" if files == "true" else "false"))
+        if p.wait() or len(out) != want:
+            sys.exit(f"a slow reader gets {len(out)} bytes of {want}, exit code {p.returncode}" + (", in a program with files" if load else ""))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
@@ -244,7 +277,8 @@ def main():
                     at = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
                     sys.exit(f"DIFFERENT with the threads in {name}, exit codes {want[0]} and {got[0]}, line {at + 1}, program in target/fuzz_waits_fail.lych\n  native: {x[at:at + 2]}\n  wasm:   {y[at:at + 2]}\n{got[2][:500]}")
             lines += want[1].count("\n")
-    print(f"{a.programs} programs, {lines} lines: the same native and as WebAssembly")
+        slow_reader(d)
+    print(f"{a.programs} programs, {lines} lines: the same native and as WebAssembly, and nothing lost to a slow reader")
 
 
 def run(cmd):
