@@ -132,7 +132,7 @@ def build(site):
 <h1>A language for AI agents to&nbsp;write</h1>
 <div class="hero-text">
 {tear("small", "1000 100", TEAR_SMALL)}
-<p>Lychee is a small compiled language. A model that has never seen it reads a specification of about 2,500 tokens and writes working programs. For each mistake, the compiler names the change to make.</p>
+<p>Lychee is a small compiled language. A model that has never seen it reads a specification of about 2,600 tokens and writes working programs. For each mistake, the compiler names the change to make.</p>
 <p>It is for people who let a coding agent build their tools and servers, and want one small executable at the end.</p>
 <p class="actions"><a class="button" href="#install">Install</a> <a href="docs/tour.html">Tour of the language</a></p>
 </div>
