@@ -848,3 +848,19 @@ test "clean up" {
 	delete_dir(own("files") + "/sub") catch e { }
 	delete_dir(own("files")) catch e { }
 }
+
+struct Counted {
+	csrf int
+	name str
+}
+
+test "the token in a page" {
+	c := web(req("GET", "/"), web_setup()?)
+	assert len(c.csrf) > 20
+	m := {"a": "1"}
+	assert web_page(c, "{{a}} {{csrf}}", m).body == "1 ${c.csrf}"
+	assert m == {"a": "1"}
+	assert web_page(c, "{{csrf}}", {"csrf": "mine"}).body == "mine"
+	assert web_page(c, "{{csrf}}{{name}}", Counted{csrf: 5, name: "x"}).body == "${c.csrf}x"
+	assert web_page(c, "{{#rows}}{{csrf}}{{/rows}}", {"rows": [{"a": "1"}, {"csrf": "row"}]}).body == "${c.csrf}row"
+}

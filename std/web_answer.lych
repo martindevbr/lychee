@@ -18,7 +18,7 @@ fn web_html(c Ctx, html str) Response {
 // lists. The template also has {{csrf}}, the token. A template error answers 500 and is
 // printed on standard error.
 fn web_page[T](c Ctx, template str, values T) Response {
-	return __web_render(c, template, __tpl_of(values) or TplValue{})
+	return __web_render(c, template, __tpl_of(values))
 }
 
 // The same with the lists in a map of their own.
@@ -27,8 +27,11 @@ fn web_page_list(c Ctx, template str, values map[str]str, lists map[str][]map[st
 }
 
 fn __web_render(c Ctx, template str, values TplValue) Response {
-	if !has(values.texts, "csrf") { values.texts["csrf"] = c.csrf }
-	html := __tpl_render(template, values) catch e {
+	// {{csrf}} is the token, unless the values have a text of that name.
+	more := make(map[str]str)
+	given := __tpl_field(values, "csrf") or TplValue{}
+	if !given.quoted { more["csrf"] = c.csrf }
+	html := __tpl_render(template, values, more) catch e {
 		__eprint("web: ${e}\n")
 		return web_text(c, 500, "internal error")
 	}

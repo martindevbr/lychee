@@ -37,7 +37,8 @@ SIZES = [
     ("examples/hello.lych", {"linux": 20480, "windows": 22016, "wasm": 9400}),
     ("examples/primes.lych", {"linux": 20480, "windows": 22016}),
     ("examples/totals.lych", {"linux": 277000, "windows": 280000}),
-    ("examples/server.lych", {"linux": 128000, "windows": 130000}),
+    # 23 December 2026: tables for gzip in a third less time, split without growing its list.
+    ("examples/server.lych", {"linux": 130500, "windows": 132500}),
     ("examples/notes.lych", {"linux": 175000, "windows": 176000}),
 ]
 

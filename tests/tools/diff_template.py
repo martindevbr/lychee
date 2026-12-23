@@ -176,6 +176,13 @@ def render(src, values, lists):
         err(pieces[stack[-1]][2], b"section {{#%s}} is never closed" % pieces[stack[-1]][1])
     out = bytearray()
 
+    def lookup(scopes, name):
+        """A text, a list, or None: the innermost scope that has the name."""
+        for sc in reversed(scopes):
+            if name in sc:
+                return sc[name]
+        return None
+
     def run(lo, hi, scopes):
         i = lo
         while i < hi:
@@ -183,23 +190,28 @@ def render(src, values, lists):
             if kind == "text":
                 out.extend(text)
             elif kind in ("value", "raw"):
-                for sc in reversed(scopes):
-                    if text in sc:
-                        out.extend(esc(sc[text]) if kind == "value" else sc[text])
-                        break
-                else:
+                v = lookup(scopes, text)
+                if v is None:
                     err(pos, b"unknown name '%s'" % text)
+                if isinstance(v, list):
+                    err(pos, b"'%s' is a list or has fields: write {{#%s}}...{{/%s}}" % (text, text, text))
+                out.extend(esc(v) if kind == "value" else v)
             elif kind in ("open", "inverted"):
-                items = lists.get(text, [])
-                if kind == "open":
-                    for it in items:
+                v = lookup(scopes, text)
+                if kind == "inverted":
+                    if not v:
+                        run(i + 1, end, scopes)
+                elif isinstance(v, list):
+                    for it in v:
                         run(i + 1, end, scopes + [it])
-                elif not items:
-                    run(i + 1, end, scopes)
+                elif v:
+                    # A text that is not empty: once, and it has no names in it.
+                    run(i + 1, end, scopes + [{}])
                 i = end
             i += 1
 
-    run(0, len(pieces), [values])
+    # A list hides a value of its name.
+    run(0, len(pieces), [{**values, **lists}])
     return bytes(out)
 
 

@@ -327,33 +327,48 @@ fn split(s str, sep str) []str {
 	return append(out, __substr(s, start, n, ""))
 }
 
-// The pieces of the text of n bytes at p that end at the byte c. The
-// answer is where the last piece, which has no such byte after it, starts. A word is searched
-// once for all the places in it: a byte of x is zero there, and only there adding 127 to its
-// lower seven bits, with the byte itself, leaves the highest bit clear.
+// The bytes of the word x that are zero, as their highest bits: only there adding 127 to the
+// lower seven bits, with the byte itself, leaves that bit clear.
+fn __zeros(x int) int {
+	return ((((x & 9187201950435737471) + 9187201950435737471) | x) ^ -1) & -9187201950435737472
+}
+
+// The pieces of the text of n bytes at p that end at the byte c. The answer is where the last
+// piece, which has no such byte after it, starts. A word is searched once for all the places in
+// it, first to count them: the list gets its size at once.
 fn __split_byte(out []str, p int, n int, c int) int {
 	pat := c * 72340172838076673
-	start := 0
+	whole := n & -8
+	// The bytes after the last whole word, and c nowhere behind them.
+	rest := 0
+	if whole < n { rest = __zeros(__tail(p + whole, n - whole) ^ pat) & ((1 << ((n - whole) * 8)) - 1) }
 	i := 0
+	k := ((rest >> 7) * 72340172838076673 >> 56) & 255
+	while i < whole {
+		k += ((__zeros(__ld(p + i) ^ pat) >> 7) & 72340172838076673) * 72340172838076673 >> 56
+		i += 8
+	}
+	if k == 0 { return 0 }
+	list := __addr(out)
+	// And the last piece.
+	if k >= __ld(list + 8) { __grow(list, 8, k + 1) }
+	to := __ld(list + 16)
+	start := 0
+	i = 0
 	while i < n {
-		w := 0
-		most := -9187201950435737472
-		if i + 8 <= n {
-			w = __ld(p + i)
-		} else {
-			w = __tail(p + i, n - i)
-			most = most & ((1 << ((n - i) * 8)) - 1)
-		}
-		x := w ^ pat
-		hit := ((((x & 9187201950435737471) + 9187201950435737471) | x) ^ -1) & most
+		hit := rest
+		if i < whole { hit = __zeros(__ld(p + i) ^ pat) }
 		while hit != 0 {
 			at := i + __first_byte(hit)
-			append(out, __take_str(__part(p, n, start, at - start)))
+			__st(to, __part(p, n, start, at - start))
+			to += 8
 			start = at + 1
 			hit = hit & (hit - 1)
 		}
 		i += 8
 	}
+	__st(list, k)
+	__settid(list, 1)
 	return start
 }
 
@@ -365,20 +380,6 @@ fn join[T](xs []T, sep str) str {
 		__pushs(buf, "${x}")
 	}
 	return __as_str(buf)
-}
-
-// {k: v, ...}: the pairs of a map literal, in order.
-fn __map_of[K, V](ks []K, vs []V) map[K]V {
-	m := make(map[K]V)
-	for i, k in ks { m[k] = vs[i] }
-	return m
-}
-
-// make([]T, n, v): a list of n elements, each of them v.
-fn __filled[T](n int, v T) []T {
-	out := make([]T, 0)
-	for i in 0..n { append(out, v) }
-	return out
 }
 
 // The lines of a text without their line endings, \n or \r\n. A line ending at the end of the

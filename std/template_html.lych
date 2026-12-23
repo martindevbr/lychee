@@ -334,21 +334,26 @@ fn __tpl_value(buf []byte, v str, ctx int) []byte {
 	return out
 }
 
+// The bytes between the signs are added in one piece.
 fn __tpl_escape(buf []byte, s str) []byte {
-	for c in s {
+	from := 0
+	for i, c in s {
+		// One bit for each of " & ' < >.
+		if c > 62 || (0x500000C400000000 >> c) & 1 == 0 { continue }
+		__json_part(buf, s, from, i)
+		from = i + 1
 		if c == '&' {
-			buf = push(buf, "&amp;")
+			push(buf, "&amp;")
 		} else if c == '<' {
-			buf = push(buf, "&lt;")
+			push(buf, "&lt;")
 		} else if c == '>' {
-			buf = push(buf, "&gt;")
+			push(buf, "&gt;")
 		} else if c == '"' {
-			buf = push(buf, "&quot;")
-		} else if c == 39 {
-			buf = push(buf, "&#39;")
+			push(buf, "&quot;")
 		} else {
-			buf = append(buf, c)
+			push(buf, "&#39;")
 		}
 	}
+	__json_part(buf, s, from, len(s))
 	return buf
 }
