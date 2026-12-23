@@ -48,6 +48,7 @@ test "sites that may" {
 	expect("lists and maps of its own", site("", "", "xs := [3, 1, 2]\n\tappend(xs, 4)\n\txs[0] = 5\n\tsort_ints(xs)\n\tm := make(map[str]int)\n\tm[\"a\"] = 1\n\tm[\"a\"] += 1\n\tdelete(m, \"a\")\n\tfor k, v in m { println(\"\${k} \${v} \${len(map(xs, x => x + 1))}\") }"), "")
 	expect("its own structs", site("", "struct Row {\n\tn int\n\tname str\n}\n", "r := Row{n: 1}\n\tr.n += 1\n\tid := db_insert(app.db, \"rows\", r)?\n\tfor x in db_select_as[Row](app.db, Query{table: \"rows\"})? { x.name = \"\${x.n}\" }\n\tif y := db_row_as[Row](app.db, \"rows\", id)? { println(y.name) }"), "")
 	expect("the session", site("", "", "c.session[\"n\"] = \"1\"\n\tweb_login(c, \"ann\")\n\tif web_limit(c, \"x\", 1, 2) { return web_text(c, 429, \"\") }"), "")
+	expect("the forms of 0.30", site("", "const ROLES = [\"ann\", \"bob\"]\n", "xs := [3, 1, 2]\n\tprintln(pop(xs), contains(ROLES, c.path))\n\tsort_by(xs, x => [-x, 1])\n\tsort_by(xs, x => x > 1)\n\tm := {\"a\": 1}\n\tif v := m[c.path] { println(v) }\n\tn := m[\"a\"] or fail \"none\"\n\tprintln(n)"), "")
 	expect("a transaction", site("", "", "db_transaction(app.db, () => {\n\t\tdb_put(app.db, \"a\", c.path)?\n\t\treturn 1\n\t})?"), "")
 	expect("text, numbers, a channel that it sends to", site("name str\n\tn int\n\tmails chan str\n\tlast ?int", "", "send(app.mails, app.name)"), "")
 	expect("a struct inside", site("box Box", "struct Box {\n\tn int\n\tkind Kind\n}\n\nenum Kind {\n\tBig(int)\n\tNoKind\n}\n", "match app.box.kind {\n\t\tBig(n) { println(n + app.box.n) }\n\t\telse { }\n\t}"), "")
