@@ -258,10 +258,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
-| db_holds | 110 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
+| db_holds | 120 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
 | db_log | 400 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
-| db_request | 280 | Part of std/db: the requests of a server that run beside each other on one database |
+| db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
 | db_rows | 240 | Part of std/db: rows to bytes and back |
 | db_share | 590 | Part of std/db: one database, several threads |
 | db_spill | 190 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
@@ -361,7 +361,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 330 | Lychee runtime and core library |
-| prelude_channels | 330 | Core library: channels, and select over several of them |
+| prelude_channels | 340 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |

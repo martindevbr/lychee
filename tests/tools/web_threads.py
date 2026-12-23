@@ -29,6 +29,7 @@ import time
 import urllib.parse
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import children
 import db_model
 import db_threads
 
@@ -50,6 +51,7 @@ BREAKS = {
     "group-end": ("web_many", "	if end == __WEB_STANDS { return", "	if job.again { return"),
     "order": ("db_request", "		__db_take_site(db.path)\n		if __db_took", "		if __db_took"),
     "count": ("web", "1 - __db_again", "1"),
+    "aside": ("prelude_channels", "			__call2(__gundo, -1, 0)\n", ""),
     # Those of a database that comes back are for --errors.
     "undo": db_threads.BREAKS["undo"],
     "last-reader": ("db_holds", "			if __get_shared(s + __DB_S_OPEN) == 0 { __db_close_if_free(s) }\n", ""),
@@ -71,6 +73,7 @@ struct App {
 	other Db
 	paid chan str
 	count chan int
+	mails chan str
 }
 
 struct Said {
@@ -131,7 +134,7 @@ fn handle(req Request, app App) !Response {
 	}
 	kind := ""
 	// A route for each, so that one that waits for its turn at the start does not slow the others.
-	for k in ["plain", "pay", "limited", "slow", "twice", "undo", "crash", "crash-early", "fail", "open"] {
+	for k in ["plain", "pay", "limited", "slow", "twice", "undo", "crash", "crash-early", "fail", "open", "mail"] {
 		if route(c, "POST", "/do/${k}") { kind = k }
 	}
 	if kind == "" { return web_text(c, 404, "no") }
@@ -177,6 +180,13 @@ fn handle(req Request, app App) !Response {
 	for k in writes {
 		if k[0] == 'o' { db_put(app.other, k, "${id}:${len(got[k] or "")}")? }
 	}
+	if kind == "mail" {
+		// The channel is full most of the time, and who empties it writes too.
+		send(app.mails, id)
+		for k in writes {
+			if k[0] == 'k' && db_get(app.db, k) != wrote_as(id, got[k] or "") { fail "another request came between" }
+		}
+	}
 	if kind == "slow" {
 		db_done(app.db)
 		sleep(3)
@@ -201,6 +211,15 @@ fn deep(db Db, n int, from int, far []int) int {
 	return deep(db, n + 1, from, far) + 1
 }
 
+fn wrote_as(id str, was str) str { return "${id}:${len(was)}" + repeat(".", len(id) * 37 % 900) }
+
+fn postman(app App) {
+	for id in app.mails {
+		sleep(15)
+		db_broken(() => { db_put(app.db, "mailed", id) catch e { } })
+	}
+}
+
 // Counts the payments: which came twice, on stdout.
 fn cashier(app App) {
 	seen := make(map[str]bool)
@@ -217,19 +236,22 @@ fn main() ! {
 	other := db_open("other.db")?
 	if a[0] == "dump" {
 		for r in db_select(db, Query{table: "log"}) { println(json_encode(r)) }
-		println(json_encode(read_all(App{web: Web{}, db: db, other: other, paid: make(chan str), count: make(chan int)}, split(a[1] + ",again", ","))))
+		println(json_encode(read_all(App{web: Web{}, db: db, other: other, paid: make(chan str), count: make(chan int), mails: make(chan str)}, split(a[1] + ",again", ","))))
 		why := db_verify_now(db)
 		if why != "" { println("DAMAGED ${why}") }
 		return
 	}
 	db_index(db, "part", "of")?
 	w := Web{key: bytes(repeat("k", 32)), no_csrf: ["/"], store: db}
-	app := App{web: w, db: db, other: other, paid: make(chan str), count: make(chan int)}
+	app := App{web: w, db: db, other: other, paid: make(chan str), count: make(chan int), mails: make(chan str, 1)}
 	t := spawn(cashier, app)
+	post := spawn(postman, app)
 	web_serve(parse_int(a[0])?, handle, app)?
 	close(app.paid)
 	println("PAID ${recv(app.count)?}")
 	wait(t)
+	close(app.mails)
+	wait(post)
 	db_close(db)
 	db_close(other)
 }
@@ -387,6 +409,9 @@ def many_std(tmp, broken, tight=False, errors=False):
         db_threads.change(std, "db_again", "const __DB_BACK_MOST = 60000", "const __DB_BACK_MOST = %d" % (60000 if errors == "refuse" else 40))
     if not errors:
         db_threads.change(std, "db", "fn db_ask_to_stop()", "fn db_walked() str { return \"\" }\nfn db_ask_to_stop()")
+    # The thread that writes gives over to a new one after a few runtime errors.
+    db_threads.change(std, "http_seats", "	return 100000\n", "	return 2000\n")
+    db_threads.change(std, "web_many", "	while worn {\n", "	while worn {\n		__eprint(\"another thread writes\\n\")\n")
     # The pauses do not count as slow work, and chance decides too who runs a request.
     p = os.path.join(std, "web_many.lych")
     t = open(p, encoding="utf-8").read()
@@ -451,7 +476,7 @@ class Run:
                 with self.lock:
                     self.seen.append(said)
             else:
-                kind = rnd.choice(["plain"] * 6 + ["pay", "pay", "limited", "slow", "twice", "undo", "crash", "crash-early", "fail", "open"])
+                kind = rnd.choice(["plain"] * 6 + ["pay", "pay", "limited", "slow", "twice", "undo", "crash", "crash-early", "fail", "open", "mail"])
                 op = "c%d-%s%d" % (me, "" if self.part is None else "%d-" % self.part, i)
                 read = some(KEYS, 4) + some(OTHER, 2) + some(SETS, 1)
                 write = rnd.sample(KEYS, 1 + rnd.randrange(3)) + some(SETS, 1) + some(OTHER, 1)
@@ -601,7 +626,7 @@ def one(tmp, exe, seed, ops, clients, kill=False):
     port = 20000 + (os.getpid() * 7 + seed) % 9000
     env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
     errors = open(os.path.join(tmp, "errors.txt"), "w+", encoding="utf-8", errors="replace")
-    p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
+    p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=errors, text=True, preexec_fn=children.WITH_ME)
     run = Run(port, seed, ops, clients)
     try:
         for _ in range(100):
@@ -722,7 +747,7 @@ def sites(tmp, env, n):
         os.mkdir(cwd)
         port = 29000 + os.getpid() % 3000 + len(name)
         with open(os.path.join(cwd, "log"), "w+", encoding="utf-8", errors="replace") as log:
-            p = subprocess.Popen([exe, str(port)], cwd=cwd, env=dict(env, LYCHEE_HOST="127.0.0.1", SITE="http://127.0.0.1:%d" % port), stdout=log, stderr=log)
+            p = subprocess.Popen([exe, str(port)], cwd=cwd, env=dict(env, LYCHEE_HOST="127.0.0.1", SITE="http://127.0.0.1:%d" % port), stdout=log, stderr=log, preexec_fn=children.WITH_ME)
             try:
                 for _ in range(100):
                     try:
@@ -912,7 +937,7 @@ def errors(tmp, exe, seed, a):
             return f.read().count("was closed by an error of the system")
 
     def start():
-        p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=log, text=True)
+        p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=log, text=True, preexec_fn=children.WITH_ME)
         for _ in range(200):
             try:
                 ask("/alive")
@@ -1009,6 +1034,7 @@ def main():
     ap.add_argument("--disk", choices=["refuses", "is full"], help="with --errors: each time the disk refuses everything for some seconds, or is full (Linux)")
     ap.add_argument("--errors", type=int, default=0, help="so many errors in one long run")
     a = ap.parse_args()
+    children.end_with_me()
     bad = 0
     if a.disk == "is full" and not os.environ.get("SMALL_DISK"):
         # A disk of 6 MB, in a namespace of this program alone.
@@ -1042,7 +1068,7 @@ def main():
             run, wrong, said, ends, walked = errors(os.environ.get("SMALL_DISK") or tmp, exe, seed, a)
             told = {}
             for x in said.split("\n"):
-                m = re.search(r"(injected|stack overflow|cannot [a-z]+|database used after|answered 503|transaction of the database open)", x)
+                m = re.search(r"(another thread writes|injected|stack overflow|cannot [a-z]+|database used after|answered 503|transaction of the database open)", x)
                 if m:
                     told[m.group(1)] = told.get(m.group(1), 0) + 1
             print("seed %d: %s, %d errors in %d s, %d requests, %d pages compared, started again %d times, databases opened again %d times; %s" % (seed, "ok" if not wrong else "%d WRONG: %s" % (len(wrong), "; ".join(wrong[:4])[:900]), a.errors, time.time() - t, len(run.sent), len(run.seen), ends, said.count("and is open again"), sorted(told.items())))
@@ -1059,7 +1085,7 @@ def main():
             if wrong:
                 bad += 1
                 print("seed %d: %d wrong: %s" % (seed, len(wrong), "; ".join(wrong[:4])[:900]))
-                odd = [x for x in said.split("\n") if x and "as planned" not in x and "division by zero" not in x and "transaction of the database open" not in x and not x.startswith("  at ")]
+                odd = [x for x in said.split("\n") if x and "as planned" not in x and "division by zero" not in x and "transaction of the database open" not in x and not x.startswith(("  at ", "another thread"))]
                 print("  server: " + " | ".join(odd[:5])[:900])
                 if a.broken:
                     break

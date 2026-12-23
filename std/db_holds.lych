@@ -62,8 +62,12 @@ fn __db_let_go(id int) {
 }
 
 // Gives back what was taken under recover point `from` or a later one, which are gone: their
-// code will not do it. Transactions that were open are dropped. Returns how many.
+// code will not do it. Transactions that were open are dropped. Returns how many. Below 0: see __db_step_aside.
 fn __db_undo(from int) int {
+	if from < 0 {
+		__db_step_aside()
+		return 0
+	}
 	open := 0
 	broken := __db_locked
 	if broken != 0 {

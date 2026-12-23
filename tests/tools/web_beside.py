@@ -19,6 +19,9 @@ import tempfile
 import threading
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import children
+
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
@@ -99,6 +102,7 @@ def main():
     ap.add_argument("--clients", type=int, default=16)
     ap.add_argument("--force", action="store_true")
     a = ap.parse_args()
+    children.end_with_me()
     env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
     wrong = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -118,7 +122,7 @@ def main():
                 sys.exit("%s: %s" % (name, r.stdout + r.stderr))
             port = 21000 + (os.getpid() * 11 + k) % 9000
             log = open(os.path.join(tmp, "log"), "w+", encoding="utf-8", errors="replace")
-            p = subprocess.Popen([exe, str(port), "s%d" % k], cwd=tmp, env=env, stdout=log, stderr=log)
+            p = subprocess.Popen([exe, str(port), "s%d" % k], cwd=tmp, env=env, stdout=log, stderr=log, preexec_fn=children.WITH_ME)
             try:
                 for _ in range(200):
                     try:

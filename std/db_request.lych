@@ -175,6 +175,20 @@ fn __db_group_end(ok bool) bool {
 	return ok
 }
 
+// While a request waits for room in a channel, the thread that empties it may want to write. The request lets go of the
+// databases, but keeps the turn of the site: other requests go on waiting, and only threads of the program
+// come in between, as they do when every write of a handler is a transaction of its own.
+fn __db_step_aside() {
+	for db in __db_all() {
+		if db.turns > 0 && db.depth == 0 {
+			db.turns = 1
+			__db_leave(db)
+			db.req = 0
+			__db_run = 2
+		}
+	}
+}
+
 // Gives back all that this thread still holds of a database, and drops a transaction that is open: then it
 // returns true. Also of one that has ended by an error, where a turn from an earlier request may be left.
 fn __db_finish(db Db, keep bool) bool {

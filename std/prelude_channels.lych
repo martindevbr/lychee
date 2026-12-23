@@ -94,6 +94,12 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 	__chan_lock(core)
 	cap := __ld(core + 56)
 	if cap > 0 {
+		if __fx != 0 && __gundo != 0 && __ld(core + 64) >= cap {
+			// Whoever receives may need a database first that this request holds.
+			__os_unlock(core)
+			__call2(__gundo, -1, 0)
+			__chan_lock(core)
+		}
 		while __ld(core + 64) >= cap && __ld(core + 40) == 0 {
 			__chan_wait(core, core + 72, core + 80, -1)
 		}
