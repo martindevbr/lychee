@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.28.0
+
+Forms that models write first and that now simply work.
+
 - **Forms that models write first now work:** list literals as in Go (`[]int{1, 2}`), constants that are lists, several values for `append`, a call in the target of `+=` (it runs once), `{}` where the types are known from its use, `_ = f()`, `'\x41'`, `make([]str, n)` and a type in parentheses.
 - An error that ends a test says where in the test it came from. Several messages say more plainly what to write.
 
