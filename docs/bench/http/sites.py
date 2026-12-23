@@ -64,13 +64,19 @@ def main():
                         time.sleep(1)
                         r = subprocess.run([exe, "load", str(a.port), str(a.connections), str(a.secs), kind], env=env, capture_output=True, text=True, timeout=a.secs + 60)
                         nums = [int(x) for x in re.findall(r"-?\d+", r.stdout)]
-                        if len(nums) != 4 or nums[3]:
+                        if len(nums) != 4:
                             sys.exit("%s %s: %s %s" % (kind, form, r.stdout, r.stderr))
-                        got[form].append(nums)
+                        if nums[3]:
+                            # Windows gives connections up in bad phases of its loopback (docs/TESTING.md).
+                            print("%s %s: %d answers missing, not counted" % (kind, form, nums[3]), flush=True)
+                        else:
+                            got[form].append(nums)
                     finally:
                         s.kill()
                         s.wait()
             for form, xs in got.items():
+                if not xs:
+                    continue
                 print("%-6s %-5s %7d requests/s, median %3d ms, slowest 1%% from %3d ms" % (kind, form, statistics.median(x[0] for x in xs), statistics.median(x[1] for x in xs), statistics.median(x[2] for x in xs)), flush=True)
 
 

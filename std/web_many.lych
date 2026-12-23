@@ -304,8 +304,10 @@ fn __web_pool(w HttpWorker) {
 
 // Runs the handler for a request on a worker, or sends it to the thread that writes.
 fn __web_rule(j HttpJob) int {
-	if !__web_owns(j.w.rule) {
-		pool := j.w.rule + 32
+	pool := j.w.rule + 32
+	// Where a connection has a thread, the ones with databases would leave the processors to nobody else: so with a pool
+	// all requests go there, and wait for the same time.
+	if (!__os_events() && __web_own > 0 && __get_shared(pool) == 2) || !__web_owns(j.w.rule) {
 		if __ld(pool) == 0 && __cas(pool, 0, 1) == 0 {
 			n := 0
 			for i in 0..__web_room() { n += int(__web_pool_more(j.w)) }
