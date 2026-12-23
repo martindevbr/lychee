@@ -8,7 +8,7 @@
 
 **In short:** `for j in 0..n step 2`, `~x` and `a, b = b, a + b` each get a message with the way to write it. The pair is the first thing a model writes; two-value returns would also let `heap_pop` give the key. Measure in tokens before adding any.
 
-**Also:** `f([1, 2])` is refused when `f` takes a `[]?int`, although `f([1, none])` and `var xs []?int = [1, 2]` work; `[]?[]int` is the same.
+**Also:** `{"a": [true]}` is refused for a parameter of type `map[str][]?bool`, and so is `[1, 2] == xs` with a list of optionals on the right.
 
 ## 6.3 Integer types of exact width (P3, M)
 
@@ -25,10 +25,6 @@
 ## 6.6 Interfaces that stay the same between versions of a library (P3, M)
 
 **In short:** nothing warns when a new version of a package removes or changes a public function. Compare the summaries of the two versions when `lychee add` changes one.
-
-## 6.8 Messages that lead to the repair (P2, S)
-
-**In short:** some usual slips get a message without a useful `fix:`: `[1] + [2]`, `s[0] == "a"`, `c ? 1 : 2`, `match 1 { }`, `f(a int = 3)`, `fn (p P) f()`, a list comprehension, `0..=2`, `#` comments, backticks, a line that starts with `.map(...)`. A function used without its import (`sha256_hex`) does not name the module. `lychee doc` does not know `contains`, `spawn`, `wait`, `send`, `recv`, `close`, `select`, `pin_out` and `rgb_led`. `make([][]int, n, row)` puts the same row in n times without a warning.
 
 ## 6.7 Better error recovery in the compiler (P3, M)
 

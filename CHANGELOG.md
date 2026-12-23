@@ -4,6 +4,12 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.32.0
+
+- **Changed:** `make_dir` also makes the directories above, is content when the directory is there, and returns whether it made it; a program that used its failure as a lock has to use the result. `make([][]int, n, row)` with a list, map or struct is an error, because every place would hold the same one. `lychee run f.lych -- args` drops the `--`.
+- **New:** `copy_file`, `copy_dir`, `delete_tree`, `make_temp_dir`, `path_join`, `path_parent`, `path_name`, `path_ext`, `path_normalize` in std/fs; `trim_start`, `trim_end`, `find_last`; `code_points`, `from_code_points` in std/encoding; `A(n) | B(n) { }` in `match`; `[1, 2]` where a `[]?int` is expected.
+- **Messages:** forms of other languages (ternaries, comprehensions, default values, receivers, `0..=n`, `#`, backticks, `\u0041`, lines that start with a dot, `+` on lists, `s[0] == "a"`) say what to write, many as edits; an unknown function, type or constant of the library names its module.
+- **Fixed:** `list_dir("")` listed the root of the disk on Windows; `is_dir`, `file_size`, `full_path` and `delete_dir` in the playground; `move_file` to another disk keeps the permissions.
 - The website has a new look: a half-peeled lychee whose flesh holds a program that the compiler refuses, corrects and runs, lanes that show how threads share the work, and documents that are easier to read. It works without JavaScript and without motion.
 - **The website is built by a Lychee program**, `lychee run site/build.lych`, with a Markdown reader of its own, in half the time of the Python program that it replaces: about 3 seconds for 116 pages.
 - The skill for agents (`SKILLS/lychee`) is written anew: one page that is enough for a small program, and a page for each larger subject. What an agent reads before a typical task went down by 9 to 40%. CI compiles and runs every example in it.
