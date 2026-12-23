@@ -198,7 +198,7 @@ fn __db_frame(db Db, p int) int {
 	} else {
 		got = __os_pread(db.fd, a, 4096, p * 4096)
 		// Without the turn others may be writing the file.
-		if db.turns == 0 && __db_from_aside(db, p, a) { got = 4096 }
+		if __threads != 0 && db.turns == 0 && __db_from_aside(db, p, a) { got = 4096 }
 	}
 	if got != 4096 { __db_die(db, "cannot read page ${p}") }
 	while len(db.fslot) <= p { append(db.fslot, 0) }
@@ -396,6 +396,12 @@ fn __db_cached(db Db, p int) ?DbNode {
 	return none
 }
 
+// Remembers for the request under way that it has read page p.
+fn __db_note(db Db, p int) {
+	while len(db.marks) <= p { append(db.marks, 0) }
+	db.marks[p] = __db_reqs
+}
+
 // The page decoded, without keeping it: for reading.
 fn __db_view(db Db, p int) DbNode {
 	if c := __db_cached(db, p) { return c }
@@ -504,6 +510,7 @@ fn __db_ovf_read(db Db, o int) str {
 	done := 0
 	p := o >> 32
 	while p != 0 && done < n {
+		if db.track { __db_note(db, p) }
 		if c := __db_cached(db, p) {
 			if c.kind != 3 || len(c.data) == 0 || done + len(c.data) > n { __db_die(db, "damaged overflow chain at page ${p}") }
 			__copy(ob + done, __buf(__addr(c.data)), len(c.data))

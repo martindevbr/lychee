@@ -115,6 +115,7 @@ fn gunzip_file(from str, to str, max int) ! {
 }
 
 fn __compress_file(from str, to str, step fn(str) !str, last fn() !str) ! {
+	if __fx != 0 { __outside() }
 	h := __os_open(from, 0)
 	if h == -1 { fail "cannot open ${from}" }
 	out := __os_open(to, 1)

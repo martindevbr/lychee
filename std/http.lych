@@ -288,7 +288,7 @@ fn __hc_join(t HttpTarget, loc str) str {
 // The table is in shared memory, at +2304 of the process block: a lock, then 8192 rows of 8 places of
 // 3 words: tag, when its time is over, count. A new tag takes a free place of its row, or the
 // one with the lowest count: an attacker with many addresses pushes out small counts first.
-fn __http_count(tag int, now int, span int) int {
+fn __http_count(tag int, now int, span int, more int) int {
 	slot := __proc_block() + 2304
 	if __ld(slot) == 0 {
 		t := __salloc(16 + 8192 * 192)
@@ -318,7 +318,7 @@ fn __http_count(tag int, now int, span int) int {
 		__st(at + 8, now + span)
 		__st(at + 16, 0)
 	}
-	n := __ld(at + 16) + 1
+	n := __ld(at + 16) + more
 	__st(at + 16, n)
 	__os_unlock(t)
 	return n

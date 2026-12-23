@@ -17,6 +17,7 @@ import "std/json"
 import "std/time"
 import "std/web_session"
 import "std/web_answer"
+import "std/web_many"
 
 // The settings of a site, made once with web_setup and passed to every request.
 struct Web {
@@ -275,6 +276,7 @@ fn route(c Ctx, method str, pattern str) bool {
 			rest := join(got[min(i, len(got))..], "/")
 			params[w[1..]] = __web_unpercent(rest)
 			c.params = params
+			__web_route = pattern
 			return true
 		}
 		if i >= len(got) { return false }
@@ -287,6 +289,7 @@ fn route(c Ctx, method str, pattern str) bool {
 	}
 	if len(got) != len(want) { return false }
 	c.params = params
+	__web_route = pattern
 	return true
 }
 
@@ -301,7 +304,7 @@ fn web_limit(c Ctx, what str, most int, seconds int) bool {
 	h := hmac_sha256(c.web.key, bytes("limit|${what}|${c.ip}"))
 	tag := 0
 	for i in 0..8 { tag = tag << 8 | h[i] }
-	return __http_count(tag, time_ms(), max(seconds, 1) * 1000) > most
+	return __http_count(tag, time_ms(), max(seconds, 1) * 1000, 1 - __db_again) > most
 }
 
 // The client of a request. Only a proxy next to the server is believed: each one adds the
@@ -335,6 +338,10 @@ fn __web_ip(req Request) str {
 struct WebJob {
 	req Request
 	reply chan Response
+	// It runs for the second time.
+	again bool
+	// The answer, until the commit that it waits for.
+	resp ?Response
 }
 
 struct WebPipe {
@@ -368,7 +375,9 @@ fn web_serve[T](port int, handler fn(Request, T) !Response, state T) ! {
 	failed := make(chan str)
 	spawn(__web_io, WebPipe{port: port, jobs: jobs, failed: failed})
 	for job in jobs {
-		send(job.reply, handler(job.req, state) catch e { __http_failed(job.req, e) })
+		resp := handler(job.req, state) catch e { __http_failed(job.req, e) }
+		if __http_left_open() { resp = __http_failed(job.req, __http_lost()) }
+		send(job.reply, resp)
 	}
 	e := recv(failed) or ""
 	if e != "" { fail e }

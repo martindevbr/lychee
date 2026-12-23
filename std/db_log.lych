@@ -1,7 +1,11 @@
 // Part of std/db: transactions, the write-ahead log and recovery.
 
-fn __db_begin(db Db) {
-	__db_mine(db)
+fn __db_begin(db Db) !Db {
+	db = __db_mine(db)
+	if __fx != 0 && db.depth == db.base {
+		if __db_wrote == 0 { __db_wrote = __db_moment() }
+		if r := __db_rule { r.write(db)? }
+	}
 	if db.depth == 0 {
 		__db_take(db)
 		__db_trim(db)
@@ -10,6 +14,7 @@ fn __db_begin(db Db) {
 		__db_ease(db, db.room)
 	}
 	db.depth += 1
+	return db
 }
 
 fn __db_end(db Db) ! {

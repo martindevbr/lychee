@@ -1,0 +1,112 @@
+// Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a
+// runtime error or the end of the thread can give all of it back.
+
+// Writes a hold behind the end of the list, and returns its number. It counts when the first word of the
+// list, how many there are, says so: that is set right after the thing itself was taken, with no call in between where the stack could end.
+fn __db_hold(s int, slot int) int {
+	h := __db_held
+	if h == 0 || __ld(h) == __ld(h + 8) {
+		n := 6
+		if h != 0 { n = __ld(h + 8) * 2 }
+		b := __raw(16 + n * 32)
+		__st(b, 0)
+		if h != 0 {
+			__copy(b, h, 16 + __ld(h) * 32)
+			__rawfree(h)
+		}
+		__st(b + 8, n)
+		__db_held = b
+		h = b
+	}
+	__db_holds += 1
+	at := h + 16 + __ld(h) * 32
+	__st(at, s)
+	__st(at + 8, slot)
+	__st(at + 16, __try_id())
+	__st(at + 24, __db_holds)
+	return __db_holds
+}
+
+// Before anything is taken, changed under the lock or given back: whether the stack has room for all of it.
+// When it ends, it ends here, where nothing is half done. The system wants to see each page of it in turn.
+global __db_touched int
+fn __db_deep() {
+	at := __sp()
+	if at == 0 { return }
+	for i in 1..9 { __db_touched = __db_touched | __ldb(at - i * 4096) }
+}
+
+// Where hold number id is in the list, or -1.
+fn __db_hold_at(id int) int {
+	h := __db_held
+	if h == 0 { return -1 }
+	i := __ld(h) - 1
+	while i >= 0 && __ld(h + 40 + i * 32) != id { i -= 1 }
+	return i
+}
+
+fn __db_let_go(id int) {
+	top := __db_held
+	// Nearly always the last one.
+	if top != 0 && __ld(top) > 0 && __ld(top + 8 + __ld(top) * 32) == id {
+		__st(top, __ld(top) - 1)
+		return
+	}
+	i := __db_hold_at(id)
+	if i < 0 { return }
+	h := __db_held
+	n := __ld(h) - 1
+	at := h + 16 + i * 32
+	if i < n { __move(at, at + 32, (n - i) * 32) }
+	__st(h, n)
+}
+
+// Gives back what was taken under recover point `from` or a later one, which are gone: their
+// code will not do it. Transactions that were open are dropped. Returns how many.
+fn __db_undo(from int) int {
+	open := 0
+	broken := __db_locked
+	if broken != 0 {
+		// The turn of the site (std/db_request) has no file, and is never over.
+		if __ld(broken + __DB_S_FD) != -1 { __set_shared(broken + __DB_S_OPEN, 0) }
+		__db_unlock(broken)
+	}
+	if __db_quick != 0 {
+		__set_shared(__db_quick, 0)
+		__db_quick = 0
+	}
+	h := __db_held
+	while h != 0 && __ld(h) > 0 {
+		n := __ld(h) - 1
+		at := h + 16 + n * 32
+		if __ld(at + 16) < from { break }
+		s := __ld(at)
+		slot := __ld(at + 8)
+		__st(h, n)
+		__db_drops += 1
+		if slot != 0 {
+			__set_shared(slot, 0)
+		} else {
+			open += 1
+			if __ld(s + __DB_S_PHASE) != 0 {
+				// In the middle of a commit: the log has it or not, which db_open finds out.
+				__set_shared(s + __DB_S_OPEN, 0)
+			} else if __get_shared(s + __DB_S_OPEN) != 0 && __ld(s + __DB_S_FD) != -1 {
+				if !__db_cut_log(__ld(s + __DB_S_WAL), __ld(s + __DB_S_META + 40)) { __set_shared(s + __DB_S_OPEN, 0) }
+				__st(s + __DB_S_META + 48, __ld(s + __DB_S_META + 40))
+			}
+			__db_give_turn(s, "")
+		}
+	}
+	if broken != 0 { __db_close_if_free(broken) }
+	return open
+}
+
+fn __cleanup_db() {
+	__db_here = none
+	__db_rule = none
+	if __db_held == 0 && __db_quick == 0 { return }
+	__db_undo(0)
+	if __db_held != 0 { __rawfree(__db_held) }
+	__db_held = 0
+}

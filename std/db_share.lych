@@ -31,6 +31,9 @@ const __DB_S_COND = 8
 const __DB_S_TURN = 16
 const __DB_S_TICKET = 24
 const __DB_S_CALLED = 32
+// How often others took the turn since the first in line came to its place, and 1 while that one is awake.
+const __DB_S_PASSED = 40
+const __DB_S_AWAKE = 120
 // How many pages are put aside, and 1 while a commit writes pages that it did not put aside.
 const __DB_S_ASIDE = 48
 const __DB_S_ALONE = 56
@@ -75,6 +78,9 @@ const __DB_OLD = 4128
 const __DB_FRAMES_COPY = 1023
 // A commit that changes more pages than this waits for the readers instead of putting them aside.
 const __DB_ASIDE = 16384
+// Waking a thread takes about as long as a short transaction. So the first in line is awake before the
+// turn is free, and the turn is for whoever comes first; but after so many times it goes to the first in line.
+const __DB_PASS = 4
 // Words of the process block: the first shared block that no database uses, and how many threads
 // have used one.
 const __DB_BLOCKS = 2368
@@ -92,9 +98,18 @@ global __db_me int
 global __db_quick int
 // The shared block whose lock this thread holds, or 0.
 global __db_locked int
+// The Dbs of this thread, one for each database; what a request does at its first read and at its first
+// write, in a server that runs them beside each other (std/db_request).
+global __db_here ?[]Db
+global __db_rule ?DbRule
 
 struct DbUndo {
-	f fn(int)
+	f fn(int) int
+}
+
+struct DbRule {
+	read fn(Db) !
+	write fn(Db) !
 }
 
 // The lock of a shared block, held for some instructions. When the stack ends in the middle of them, or
@@ -109,123 +124,19 @@ fn __db_unlock(s int) {
 	__os_unlock(s)
 }
 
-// ---- what a thread holds ----
-
-// Writes a hold behind the end of the list, and returns its number. It counts when the first word of the
-// list, how many there are, says so: that is set right after the thing itself was taken, with no call in between where the stack could end.
-fn __db_hold(s int, slot int) int {
-	h := __db_held
-	if h == 0 || __ld(h) == __ld(h + 8) {
-		n := 6
-		if h != 0 { n = __ld(h + 8) * 2 }
-		b := __raw(16 + n * 32)
-		__st(b, 0)
-		if h != 0 {
-			__copy(b, h, 16 + __ld(h) * 32)
-			__rawfree(h)
-		}
-		__st(b + 8, n)
-		__db_held = b
-		h = b
-	}
-	__db_holds += 1
-	at := h + 16 + __ld(h) * 32
-	__st(at, s)
-	__st(at + 8, slot)
-	__st(at + 16, __try_id())
-	__st(at + 24, __db_holds)
-	return __db_holds
-}
-
-// Before anything is taken, changed under the lock or given back: whether the stack has room for all of it.
-// When it ends, it ends here, where nothing is half done. The system wants to see each page of it in turn.
-global __db_touched int
-fn __db_deep() {
-	at := __sp()
-	if at == 0 { return }
-	for i in 1..9 { __db_touched = __db_touched | __ldb(at - i * 4096) }
-}
-
-// Where hold number id is in the list, or -1.
-fn __db_hold_at(id int) int {
-	h := __db_held
-	if h == 0 { return -1 }
-	i := __ld(h) - 1
-	while i >= 0 && __ld(h + 40 + i * 32) != id { i -= 1 }
-	return i
-}
-
-fn __db_let_go(id int) {
-	top := __db_held
-	// Nearly always the last one.
-	if top != 0 && __ld(top) > 0 && __ld(top + 8 + __ld(top) * 32) == id {
-		__st(top, __ld(top) - 1)
-		return
-	}
-	i := __db_hold_at(id)
-	if i < 0 { return }
-	h := __db_held
-	n := __ld(h) - 1
-	at := h + 16 + i * 32
-	if i < n { __move(at, at + 32, (n - i) * 32) }
-	__st(h, n)
-}
-
-// Gives back what was taken under recover point `from` or a later one, which are gone: their
-// code will not do it. Transactions that were open are dropped.
-fn __db_undo(from int) {
-	broken := __db_locked
-	if broken != 0 {
-		__set_shared(broken + __DB_S_OPEN, 0)
-		__db_unlock(broken)
-	}
-	if __db_quick != 0 {
-		__set_shared(__db_quick, 0)
-		__db_quick = 0
-	}
-	h := __db_held
-	while h != 0 && __ld(h) > 0 {
-		n := __ld(h) - 1
-		at := h + 16 + n * 32
-		if __ld(at + 16) < from { break }
-		s := __ld(at)
-		slot := __ld(at + 8)
-		__st(h, n)
-		__db_drops += 1
-		if slot != 0 {
-			__set_shared(slot, 0)
-		} else {
-			if __ld(s + __DB_S_PHASE) != 0 {
-				// In the middle of a commit: the log has it or not, which db_open finds out.
-				__set_shared(s + __DB_S_OPEN, 0)
-			} else if __get_shared(s + __DB_S_OPEN) != 0 {
-				if !__db_cut_log(__ld(s + __DB_S_WAL), __ld(s + __DB_S_META + 40)) { __set_shared(s + __DB_S_OPEN, 0) }
-				__st(s + __DB_S_META + 48, __ld(s + __DB_S_META + 40))
-			}
-			__db_give_turn(s, "")
-		}
-	}
-	if broken != 0 { __db_close_if_free(broken) }
-}
-
-fn __cleanup_db() {
-	if __db_held == 0 && __db_quick == 0 { return }
-	__db_undo(0)
-	if __db_held != 0 { __rawfree(__db_held) }
-	__db_held = 0
-}
-
 // ---- the turn ----
 
 // False when the database is over, and then without the turn.
-fn __db_take_turn(db Db, s int) bool {
+fn __db_take_turn(path str, s int, use int) bool {
 	if __cas(s + __DB_S_TURN, 0, 1) == 0 { return true }
 	h := __db_held
 	if h != 0 {
 		for i in 0..__ld(h) {
-			if __ld(h + 16 + i * 32) == s && __ld(h + 24 + i * 32) == 0 { __trap("db: this thread has a transaction open on another copy of the Db: use one Db in a thread, in ${db.path}", "std/db") }
+			if __ld(h + 16 + i * 32) == s && __ld(h + 24 + i * 32) == 0 { __trap("db: this thread has a transaction open on another copy of the Db: use one Db in a thread, in ${path}", "std/db") }
 		}
 	}
+	// Without other threads the turn is always free here.
+	if __threads == 0 { return true }
 	__db_lock(s)
 	// It is given back under the lock, and then to the ticket called next, if there is one.
 	if __cas(s + __DB_S_TURN, 0, 1) != 0 {
@@ -233,9 +144,9 @@ fn __db_take_turn(db Db, s int) bool {
 		__st(s + __DB_S_TICKET, ticket + 1)
 		since := time_ms()
 		told := false
-		while __ld(s + __DB_S_USE) != db.use || __ld(s + __DB_S_CALLED) <= ticket {
+		while __ld(s + __DB_S_USE) != use || __ld(s + __DB_S_CALLED) <= ticket {
 			// Nobody is called any more when the database is over.
-			if __ld(s + __DB_S_OPEN) == 0 || __ld(s + __DB_S_USE) != db.use {
+			if __ld(s + __DB_S_OPEN) == 0 || __ld(s + __DB_S_USE) != use {
 				__db_unlock(s)
 				return false
 			}
@@ -243,7 +154,7 @@ fn __db_take_turn(db Db, s int) bool {
 			if !told && time_ms() - since > 10000 {
 				told = true
 				__db_unlock(s)
-				__eprint("db: a thread has waited 10 s for the transaction of another one: is there a db_begin without db_commit or db_rollback? In ${db.path}\n")
+				__eprint("db: a thread has waited 10 s for the transaction of another one: is there a db_begin without db_commit or db_rollback? In ${path}\n")
 				__db_lock(s)
 			}
 		}
@@ -260,6 +171,12 @@ fn __db_give_turn(s int, wipe str) bool {
 	if over {
 		__db_lose_states(s)
 		quiet = __db_close_files(s, wipe)
+	}
+	if __threads == 0 {
+		// Nobody waits.
+		__xchg(s + __DB_S_TURN, 0)
+		if quiet { __db_share_old(s) }
+		return quiet
 	}
 	__db_lock(s)
 	called := __ld(s + __DB_S_CALLED)
@@ -284,14 +201,17 @@ fn __db_give_turn(s int, wipe str) bool {
 
 // The turn for this Db, for one transaction or a job of the library around several.
 fn __db_take(db Db) {
-	if !__db_took(db) { __db_die(db, "database used after db_close") }
+	got := __db_took(db)
+	if got == 0 { __db_die(db, "database used after db_close") }
+	if got == 2 { __trap("db: another thread changed the database after this one read it in db_snapshot, so what it wants to write may rest on old data: read inside db_transaction instead, in ${db.path}", "std/db") }
 }
 
-// The same. False when the database is closed.
-fn __db_took(db Db) bool {
+// The same: 1 when this thread has the turn, 0 when the database is closed, 2 when it has changed since
+// the state that this thread held, which it holds no longer.
+fn __db_took(db Db) int {
 	if db.turns > 0 {
 		db.turns += 1
-		return true
+		return 1
 	}
 	__db_deep()
 	s := db.share
@@ -305,16 +225,16 @@ fn __db_took(db Db) bool {
 	}
 	db.turn = __db_hold(s, 0)
 	h := __db_held
-	if !__db_take_turn(db, s) {
+	if !__db_take_turn(db.path, s, db.use) {
 		db.open = false
-		return false
+		return 0
 	}
 	__st(h, __ld(h) + 1)
 	db.turns = 1
 	if __ld(s + __DB_S_USE) != db.use || __get_shared(s + __DB_S_OPEN) == 0 {
 		db.open = false
 		__db_leave(db)
-		return false
+		return 0
 	}
 	// Before anything below gives the turn back: that writes them down again, for the next one.
 	m := s + __DB_S_META
@@ -323,11 +243,11 @@ fn __db_took(db Db) bool {
 	db.salt = __ld(m + 32)
 	db.walsize = __ld(m + 40)
 	db.walroom = __ld(m + 48)
-	if __ld(s + __DB_S_NOW) != db.seen {
-		if db.pins > 0 {
+	if __threads != 0 && __ld(s + __DB_S_NOW) != db.seen {
+		if (db.pins > 0 || db.asleep) && (!db.track || !__db_unread(db, s)) {
 			db.pins = 0
 			__db_leave(db)
-			__trap("db: another thread changed the database after this one read it in db_snapshot, so what it wants to write may rest on old data: read inside db_transaction instead, in ${db.path}", "std/db")
+			return 2
 		}
 		__db_lock(s)
 		__db_refresh(db, s)
@@ -339,7 +259,7 @@ fn __db_took(db Db) bool {
 		__db_take_slot(db, s, db.seen, false)
 		__db_unlock(s)
 	}
-	return true
+	return 1
 }
 
 fn __db_leave(db Db) {
@@ -374,21 +294,34 @@ fn __db_tell(db Db) {
 
 // Before one read of the library: from here to __db_out this thread sees one state. Inside a transaction
 // it has the turn, and inside db_snapshot a state already. No code of the program runs in between, so
-// one word is enough to give the slot back after a runtime error.
-fn __db_in(db Db) {
-	__db_mine(db)
-	if db.depth > 0 || db.pins > 0 { return }
+// one word is enough to give the slot back after a runtime error. Returns the Db of this thread that does
+// the work.
+fn __db_in(db Db) Db {
+	db = __db_mine(db)
+	if db.turns > 0 || db.pins > 0 { return db }
+	if __fx != 0 && db.req == 0 {
+		if r := __db_rule {
+			r.read(db) catch e { }
+			if db.turns > 0 || db.pins > 0 { return db }
+		}
+	}
+	if __threads == 0 {
+		// Nobody can change it meanwhile.
+		if __ld(db.share + __DB_S_OPEN) == 0 { __db_die(db, "database used after db_close") }
+		return db
+	}
 	slot := db.slot_at
 	// In this order: a commit first changes the number, then looks at the slots. A new copy has no state
 	// yet, and must not take 0 for one: the slot may be that of another thread by the next step.
 	if db.seen != 0 && __cas(slot, 0, db.seen) == 0 {
 		__db_quick = slot
 		s := db.share
-		if __get_shared(s + __DB_S_NOW) == db.seen && __get_shared(s + __DB_S_DOOR) == 0 && __ld(s + __DB_S_OPEN) != 0 && __ld(s + __DB_S_USE) == db.use { return }
+		if __get_shared(s + __DB_S_NOW) == db.seen && __get_shared(s + __DB_S_DOOR) == 0 && __ld(s + __DB_S_OPEN) != 0 && __ld(s + __DB_S_USE) == db.use { return db }
 		__db_quick = 0
 		__set_shared(slot, 0)
 	}
 	__db_in_slowly(db, true)
+	return db
 }
 
 fn __db_out(db Db) {
@@ -401,9 +334,16 @@ fn __db_out(db Db) {
 }
 
 // The same for longer, for db_snapshot: the list of holds has it, and it can be in itself.
-fn __db_stay(db Db) {
-	__db_mine(db)
-	if db.depth > 0 { return }
+fn __db_stay(db Db) Db {
+	db = __db_mine(db)
+	if __fx != 0 && db.req == 0 && db.turns == 0 {
+		if r := __db_rule { r.read(db) catch e { } }
+	}
+	if db.turns == 0 { __db_pin(db) }
+	return db
+}
+
+fn __db_pin(db Db) {
 	if db.pins == 0 {
 		db.pin = __db_hold(db.share, 0)
 		__db_in_slowly(db, false)
@@ -413,7 +353,7 @@ fn __db_stay(db Db) {
 
 fn __db_go(db Db) {
 	if db.drops != __db_drops { __db_settle(db) }
-	if db.depth > 0 || db.pins == 0 { return }
+	if db.turns > 0 || db.pins == 0 { return }
 	db.pins -= 1
 	if db.pins == 0 {
 		__db_let_go(db.pin)
@@ -510,22 +450,41 @@ fn __db_forget(db Db) {
 }
 
 // Before anything else is done with a Db: whether it belongs to this thread and is open.
-fn __db_mine(db Db) {
-	if db.self != __addr(db) || db.me != __db_me || db.drops != __db_drops { __db_settle(db) }
+fn __db_mine(db Db) Db {
+	if db.self != __id(db) || db.me != __db_me || db.drops != __db_drops { __db_settle(db) }
+	if m := db.main { return __db_mine(m) }
 	if !db.open { __db_die(db, "database used after db_close") }
+	return db
+}
+
+// The Db that does the work for all copies of this thread is the first one it uses.
+fn __db_known(db Db) {
+	// Without those that an error has ended.
+	l := filter(__db_all(), d => d.open || d.turns > 0 || d.pins > 0)
+	append(l, db)
+	__db_here = l
+}
+
+fn __db_all() []Db {
+	return __db_here or make([]Db, 0)
 }
 
 fn __db_settle(db Db) {
 	db.drops = __db_drops
-	if db.self == __addr(db) && db.me == __db_me {
+	if db.self == __id(db) && db.me == __db_me {
 		// A runtime error ended what it was doing, and __db_undo gave back what it held.
-		if db.pins > 0 && __db_hold_at(db.pin) < 0 { db.pins = 0 }
+		if db.pins > 0 && __db_hold_at(db.pin) < 0 {
+			db.pins = 0
+			db.req = 0
+		}
 		if db.turns > 0 && __db_hold_at(db.turn) < 0 {
 			db.turns = 0
-			__db_reset(db)
-			__db_forget(db)
-			db.root = db.snap[0]
-			db.npages = db.snap[1]
+			if db.depth > 0 {
+				__db_reset(db)
+				__db_forget(db)
+				db.root = db.snap[0]
+				db.npages = db.snap[1]
+			}
 		}
 		return
 	}
@@ -535,18 +494,30 @@ fn __db_settle(db Db) {
 		db.open = false
 		__trap("db: in WebAssembly a Db works only in the thread that opened it, because threads have no memory in common: let the others ask over a channel, in ${db.path}", "std/db")
 	}
-	__db_belong(db)
+	__db_thread()
+	db.main = none
+	for d in __db_all() {
+		if d.share == db.share && d.use == db.use { db.main = d }
+	}
+	db.req = 0
+	db.track = false
+	db.marks = make([]int, 0)
 	db.most = __DB_FRAMES_COPY
 	db.seen = 0
 	db.turns = 0
 	db.pins = 0
 	__db_reset(db)
 	__db_forget(db)
-	if db.open { __db_join_in(db) }
+	if db.open && db.main == none {
+		__db_join_in(db)
+		__db_known(db)
+	}
+	// Last: a runtime error on the way leaves a copy that has to begin again.
+	__db_belong(db)
 }
 
-// Makes this thread the one that uses this Db.
-fn __db_belong(db Db) {
+// The first use of any Db in this thread: its number, and __db_undo from now on.
+fn __db_thread() {
 	if __db_me == 0 {
 		__db_me = __xadd(__proc_block() + __DB_THREADS, 1) + 1
 		// Every module there counts from 1.
@@ -554,8 +525,13 @@ fn __db_belong(db Db) {
 		undo := DbUndo{f: __db_undo}
 		__gundo = __ld(__addr(undo))
 	}
+}
+
+// Makes this thread the one that uses this Db.
+fn __db_belong(db Db) {
+	__db_thread()
 	db.me = __db_me
-	db.self = __addr(db)
+	db.self = __id(db)
 }
 
 // The changes of a transaction that is over without having been written.
@@ -570,6 +546,7 @@ fn __db_reset(db Db) {
 	db.over = make(map[str]str)
 	db.over_size = 0
 	db.near = none
+	db.base = 0
 }
 
 // The first use of a copy: from now on commits put pages aside.

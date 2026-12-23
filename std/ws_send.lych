@@ -48,6 +48,7 @@ fn __ws_drop(f int) {
 // Puts a frame in the queue of a connection. False when the connection is over, or when a
 // client does not take what other threads send it (own is false). closing marks the last.
 fn __ws_put(core int, f int, closing bool, own bool) bool {
+	if __fx != 0 { __outside() }
 	node := __salloc(16)
 	__os_lock(core)
 	ok := __ld(core + 64) == 0
@@ -78,6 +79,7 @@ fn __ws_put(core int, f int, closing bool, own bool) bool {
 // Sends what the socket takes: 1 when nothing waits any more, 0 when the socket is full, -1
 // when the connection is over. Any thread may call it.
 fn __ws_flush(core int) int {
+	if __fx != 0 { __outside() }
 	__os_lock(core)
 	r := 1
 	while true {
@@ -290,6 +292,7 @@ fn __ws_find(hub int, h int, name str) int {
 // Puts the connection in a room: a name that ws_broadcast sends to. A room exists while a
 // connection is in it, and a connection that ends leaves its rooms.
 fn ws_join(ws Ws, room str) {
+	if __fx != 0 { __outside() }
 	core := __ws_core(ws)
 	if __ld(core + 192) == 1 { __trap("ws_join: rooms are for connections of ws_accept", "std/ws") }
 	hub := __ws_hub()
@@ -343,6 +346,7 @@ fn ws_join(ws Ws, room str) {
 
 // Takes the connection out of a room.
 fn ws_leave(ws Ws, room str) {
+	if __fx != 0 { __outside() }
 	core := __ws_core(ws)
 	hub := __ws_hub()
 	__os_lock(hub)
@@ -420,6 +424,7 @@ fn ws_broadcast_binary(room str, data str) {
 }
 
 fn __ws_cast(room str, op int, data str) {
+	if __fx != 0 { __outside() }
 	f := __ws_frame(op, __buf(__addr(data)), len(data), false)
 	hub := __ws_hub()
 	// Under the lock of the hub the frame only enters the queues, which gives every member the

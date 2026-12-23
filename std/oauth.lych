@@ -228,5 +228,5 @@ fn __oauth_used(c Ctx, once str) bool {
 	h := hmac_sha256(c.web.key, bytes("once|" + once))
 	tag := 0
 	for i in 0..8 { tag = (tag << 8) | h[i] }
-	return __http_count(tag, time_ms(), (__OAUTH_SECONDS + 60) * 1000) > 1
+	return __http_count(tag, time_ms(), (__OAUTH_SECONDS + 60) * 1000, 1 - __db_again) > 1
 }

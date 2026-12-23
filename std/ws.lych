@@ -78,6 +78,7 @@ struct WsJob[T] {
 // sites, check req.headers["origin"] and delete it before the call.
 fn ws_accept[T](req Request, handler fn(Ws, T) !, state T) Response {
 	if r := __ws_refusal(req) { return r }
+	if __fx != 0 { __outside() }
 	ws := __ws_new(Request{method: req.method, path: req.path, query: req.query, headers: req.headers})
 	core := __ws_core(ws)
 	__http_reap()

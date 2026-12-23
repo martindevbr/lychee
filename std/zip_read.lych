@@ -92,6 +92,7 @@ fn zip_extract(z Zip, dir str) ! {
 		if ends_with(e.name, "/") { continue }
 		path = "${dir}/${e.name}"
 		// What is there goes first, so that a link is replaced and not followed.
+		if __fx != 0 { __outside() }
 		__os_delete(path)
 		h := __os_create(path)
 		if h == -1 { fail "cannot create ${path}" }

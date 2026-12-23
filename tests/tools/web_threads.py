@@ -1,0 +1,988 @@
+"""A site of std/web whose handler runs on many threads, checked against a model.
+
+    python tests/tools/web_threads.py [--seeds 5] [--first 1] [--ops 300] [--clients 12] [--break NAME]
+
+Clients send random requests. Each one that writes says what it had read before its first write
+and what it wrote, in a row of the table "log", so the rows are the order in which the requests took
+effect. Afterwards they are run again one by one on a map: every request must have read what the map
+holds at its place, every page must show one state of the map, and each request must be there once
+when it was answered with 200 and not at all when it was answered with 503. Some requests send a message to another
+thread first (a payment): never twice. Others end in runtime errors, or leave a transaction open.
+
+It runs on a copy of std/ in which web_serve always answers on all threads, with small
+limits and random pauses as in db_threads.py. --break takes one part of the rule out, to see that
+the test finds it.
+Needs target/release/lychee.
+"""
+import argparse
+import http.client
+import json
+import os
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import urllib.parse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import db_model
+import db_threads
+
+EXE, LYCHEE = db_model.EXE, db_model.LYCHEE
+
+BREAKS = {
+    "clash": ("db_request", "if p < len(db.marks) && db.marks[p] == __db_reqs { ok = false }", ""),
+    "note": ("db_tree", "	for depth in 0..__DB_DEPTH {\n		if db.track { __db_note(db, p) }\n", "	for depth in 0..__DB_DEPTH {\n"),
+    "note-rows": ("db_tables", "	if db.track { __db_note(db, p) }\n", ""),
+    "ring": ("db_request", "ok := pos - db.pos <= __DB_RING", "ok := true"),
+    "others": ("db_request", "		db.clash = !over\n", ""),
+    "again": ("web_many", "if end & 7 == 4 {", "if false {"),
+    "effect": ("prelude_channels", "fn __chan_send(w int, v int, d str, defs str, where str) {\n	if __fx != 0 { __outside() }\n", "fn __chan_send(w int, v int, d str, defs str, where str) {\n"),
+    "written": ("db_aside", "if __fx == 1 { __fx = 2 }", ""),
+    "keep": ("db_request", "	// Held until the end of the request.\n	__db_pin(db)\n", "	if __db_run == 1 { return }\n"),
+    "open": ("db_request", "{ said = said | 8 }", "{ }"),
+    "group": ("web_many", "ok := broken == \"\" && run.failed == \"\" && __db_group_next()", "ok := true"),
+    "group-out": ("prelude_trace", "	if __fx >= 3 {\n", "	if __fx >= 4 {\n"),
+    "group-end": ("web_many", "	if ok { return job.resp or Response{status: 500} }\n", "	if job.again { return job.resp or Response{status: 500} }\n"),
+    "order": ("db_request", "		__db_take_site(db.path)\n		if __db_took", "		if __db_took"),
+    "count": ("web", "1 - __db_again", "1"),
+}
+
+SITE = '''import "std/web"
+import "std/db"
+import "std/json"
+
+struct App {
+	web Web
+	db Db
+	other Db
+	paid chan str
+	count chan int
+}
+
+struct Said {
+	log int
+	got map[str]str
+	n int
+}
+
+fn read_all(app App, ks []str) map[str]str {
+	out := make(map[str]str)
+	for k in ks {
+		if k == "" { continue }
+		if k[0] == 'o' { out[k] = db_get(app.other, k) or "" } else if k[0] == 's' {
+			// All rows with one value of an indexed field.
+			out[k] = join(map(db_select(app.db, Query{table: "part", where: "of", eq: k}), r => r["v"]), ",")
+		} else { out[k] = db_get(app.db, k) or "" }
+	}
+	return out
+}
+
+fn handle(req Request, app App) !Response {
+	c := web(req, app.web)
+	if r := c.stop { return r }
+	if route(c, "GET", "/fail/:kind/:n") {
+		// Outside of the rules: the next call of the system fails, or a runtime error comes, see db_threads.py.
+		db_fail_at(parse_int(c.params["kind"])?, parse_int(c.params["n"])?)
+		return Response{status: 200, body: str(db_calls_were())}
+	}
+	if c.path == "/walked" {
+		println("W${db_walked()}")
+		flush()
+		return Response{status: 200, body: "ok"}
+	}
+	if c.path == "/alive" { return Response{status: 200, body: str(!db_is_over(app.db) && !db_is_over(app.other))} }
+	if c.path == "/deep" { return web_text(c, 200, str(deep(app.db, 0, 1 << 60, [0]))) }
+	if c.path == "/deep-near" {
+		far := [0]
+		db_broken(() => { deep(app.db, 0, 1 << 60, far) })
+		return web_text(c, 200, str(deep(app.db, 0, far[0] - 200, far)))
+	}
+	if c.path == "/stop" {
+		db_ask_to_stop()
+		return web_text(c, 200, "ok")
+	}
+	n := parse_int(c.session["n"] or "0")? + 1
+	if route(c, "GET", "/see") {
+		got := read_all(app, split(c.query["keys"] or "", ","))
+		last := db_select(app.db, Query{table: "log", desc: true, limit: 1})
+		at := 0
+		if len(last) > 0 { at = parse_int(last[0]["id"])? }
+		return web_json(c, 200, json_encode(Said{log: at, got: got}))
+	}
+	kind := ""
+	// A route for each, so that one that waits for its turn at the start does not slow the others.
+	for k in ["plain", "pay", "limited", "slow", "twice", "undo", "crash", "crash-early", "fail", "open"] {
+		if route(c, "POST", "/do/${k}") { kind = k }
+	}
+	if kind == "" { return web_text(c, 404, "no") }
+	id := c.form["id"] or ""
+	if kind == "limited" {
+		if web_limit(c, "limited-${id}", 1, 600) { return web_text(c, 429, "counted twice") }
+	}
+	got := read_all(app, split(c.form["read"] or "", ","))
+	if kind == "pay" { send(app.paid, id) }
+	if kind == "crash-early" {
+		zero := len(got) - len(got)
+		return web_text(c, 200, str(1 / zero))
+	}
+	writes := split(c.form["write"] or "", ",")
+	if kind == "open" {
+		db_begin(app.db)
+		db_put(app.db, writes[0], "never") catch e { }
+		return web_text(c, 200, "forgot")
+	}
+	if kind == "undo" {
+		// It changes its mind, and goes on.
+		db_begin(app.db)
+		db_put(app.db, writes[0], "never") catch e { }
+		db_rollback(app.db)
+	}
+	log := db_transaction(app.db, () => {
+		for k, v in read_all(app, split(c.form["later"] or "", ",")) { got[k] = v }
+		wrote := make(map[str]str)
+		for k in writes {
+			wrote[k] = "${id}:${len(got[k] or "")}"
+			if k[0] == 's' {
+				wrote[k] = "${id}"
+				db_insert(app.db, "part", db_fields(["of", k, "v", id]))?
+			} else if k[0] != 'o' { db_put(app.db, k, wrote[k] + repeat(".", len(id) * 37 % 900))? }
+			if kind == "crash" && k == writes[len(writes) - 1] {
+				zero := len(k) - len(k)
+				db_put(app.db, k, str(1 / zero))?
+			}
+			if kind == "fail" { fail "as planned" }
+		}
+		return db_insert(app.db, "log", db_fields(["op", id, "read", json_encode(got), "wrote", json_encode(wrote)]))?
+	})?
+	for k in writes {
+		if k[0] == 'o' { db_put(app.other, k, "${id}:${len(got[k] or "")}")? }
+	}
+	if kind == "slow" {
+		db_done(app.db)
+		sleep(3)
+	}
+	if kind == "twice" {
+		// A second part of its own: what it reads now may be old when it writes again.
+		db_done(app.db)
+		m := parse_int(db_get(app.db, "again") or "0")?
+		sleep(m % 3)
+		db_put(app.db, "again", str(m + 1))?
+	}
+	c.session["n"] = str(n)
+	return web_json(c, 200, json_encode(Said{log: log, got: got, n: n}))
+}
+
+// Reads and writes near the end of the stack.
+fn deep(db Db, n int, from int, far []int) int {
+	far[0] = n
+	if n >= from {
+		if n % 3 == 0 { db_put(db, "deep", "x") catch e { } } else { db_get(db, "k1") }
+	}
+	return deep(db, n + 1, from, far) + 1
+}
+
+// Counts the payments: which came twice, on stdout.
+fn cashier(app App) {
+	seen := make(map[str]bool)
+	for id in app.paid {
+		if has(seen, id) { println("TWICE ${id}") }
+		seen[id] = true
+	}
+	send(app.count, len(seen))
+}
+
+fn main() ! {
+	a := args()
+	db := db_open("site.db")?
+	other := db_open("other.db")?
+	if a[0] == "dump" {
+		for r in db_select(db, Query{table: "log"}) { println(json_encode(r)) }
+		println(json_encode(read_all(App{web: Web{}, db: db, other: other, paid: make(chan str), count: make(chan int)}, split(a[1] + ",again", ","))))
+		why := db_verify_now(db)
+		if why != "" { println("DAMAGED ${why}") }
+		return
+	}
+	db_index(db, "part", "of")?
+	w := Web{key: bytes(repeat("k", 32)), no_csrf: ["/"], store: db}
+	app := App{web: w, db: db, other: other, paid: make(chan str), count: make(chan int)}
+	t := spawn(cashier, app)
+	web_serve(parse_int(a[0])?, handle, app)?
+	close(app.paid)
+	println("PAID ${recv(app.count)?}")
+	wait(t)
+	db_close(db)
+	db_close(other)
+}
+'''
+
+
+# What a request reads, what another thread then changes, and whether the request has to start again
+# when it writes after that: each kind of read for itself.
+RULES = '''import "std/db"
+
+struct Pair {
+	db Db
+	other Db
+	name str
+}
+
+fn look(p Pair) str {
+	db := p.db
+	n := p.name
+	if n == "a missing key" { return db_get(db, "k0100x") or "none" }
+	if n == "a long value" { return db_get(db, "long") or "" }
+	if n == "a prefix" { return str(len(db_prefix(db, "k010", 0))) }
+	if n == "a scan" { return str(len(db_scan(db, "k0100", "k0110", 0))) }
+	if n == "a row" { return (db_row(db, "t", 100) or db_fields(["of", ""]))["of"] }
+	if n == "rows by an index" { return str(len(db_select(db, Query{table: "t", where: "of", eq: "g1"}))) }
+	if n == "no rows by an index" { return str(len(db_select(db, Query{table: "t", where: "of", eq: "g77"}))) }
+	if n == "a count" { return str(db_count(db, Query{table: "t", where: "of", eq: "g1"})) }
+	if n == "all rows" { return str(len(db_select(db, Query{table: "t"}))) }
+	if n == "the last row" { return db_select(db, Query{table: "t", desc: true, limit: 1})[0]["id"] }
+	if n == "a sum" { return db_select(db, Query{table: "t", sum: "n"})[0]["sum"] }
+	if n == "a join" { return str(len(db_select(db, Query{table: "u", join: "t", on: "id", to: "of"}))) }
+	if n == "another database" { return db_get(p.other, "k") or "none" }
+	return db_get(db, "k0100") or "none"
+}
+
+// What the other thread writes, and what look says after it.
+fn change(p Pair) ! {
+	db := p.db
+	n := p.name
+	if n == "a missing key" { db_put(db, "k0100x", "there")? }
+	if n == "a long value" { db_put(db, "long", repeat("b", 9000))? }
+	if n == "a prefix" || n == "a scan" { db_put(db, "k0105x", "new")? }
+	if n == "a row" { db_update(db, "t", 100, db_fields(["of", "g88"]))? }
+	if n == "rows by an index" || n == "a count" || n == "all rows" || n == "the last row" || n == "a sum" { db_insert(db, "t", db_fields(["of", "g1", "n", "5"]))? }
+	if n == "no rows by an index" { db_insert(db, "t", db_fields(["of", "g77", "n", "5"]))? }
+	if n == "a join" { db_insert(db, "t", db_fields(["of", "1", "n", "0"]))? }
+	if n == "another database" { db_put(p.other, "k", "new")? }
+	if n == "a key" || n == "what it read after its first part" { db_put(db, "k0100", "new")? }
+	if n == "nothing of it" { db_put(db, "k0900", "new")? }
+	if n == "nothing of it, but too much" {
+		for i in 0..100 { db_put(db, "k0900", "new ${i}")? }
+	}
+}
+
+fn changer(p Pair) {
+	while db_word(0) == 0 { sleep(0) }
+	change(p) catch e { println("FAILED ${e}") }
+	db_set_word(1, 1)
+}
+
+fn main() ! {
+	path := args()[0]
+	bad := 0
+	for name in ["a key", "a missing key", "a long value", "a prefix", "a scan", "a row", "rows by an index", "no rows by an index", "a count", "all rows", "the last row", "a sum", "a join", "another database", "nothing of it", "nothing of it, but too much", "what it read after its first part"] {
+		db := db_open("${path}-${replace(name, " ", "_")}")?
+		other := db_open("${path}-other-${replace(name, " ", "_")}")?
+		db_index(db, "t", "of")?
+		db_begin(db)
+		for i in 0..1000 { db_put(db, "k${pad(i)}", "old ${repeat(".", 100)}")? }
+		for i in 0..600 { db_insert(db, "t", db_fields(["of", "g${i % 50}", "n", "1", "text", repeat("t", 100)]))? }
+		for i in 0..3 { db_insert(db, "u", db_fields(["name", "u${i}"]))? }
+		db_put(db, "long", repeat("a", 9000))?
+		db_commit(db)?
+		p := Pair{db: db, other: other, name: name}
+		db_set_word(0, 0)
+		db_set_word(1, 0)
+		t := spawn(changer, p)
+		said := ["", "", ""]
+		end := db_as_request(() => {
+			if name == "what it read after its first part" {
+				db_put(db, "first", "1") catch e { }
+				db_done(db)
+			}
+			said[0] = look(p)
+			db_set_word(0, 1)
+			while db_word(1) == 0 { sleep(0) }
+			// Still the same state.
+			said[1] = look(p)
+			db_put(db, "k0500", "mine") catch e { said[2] = "refused" }
+		})
+		wait(t)
+		want := 4
+		if name == "nothing of it" { want = 2 }
+		if name == "what it read after its first part" { want = 5 }
+		mine := db_get(db, "k0500") == "mine"
+		if said[0] != said[1] || end != want || (said[2] == "refused") != (want >= 4) || mine != (want < 4) {
+			println("WRONG ${name}: ended with ${end}, not ${want}; ${said[0] == said[1]} ${said[2]} ${mine}")
+			bad += 1
+		}
+		db_close(db)
+		db_close(other)
+	}
+	db := db_open("${path}-order")?
+	p := Pair{db: db, other: db_open("${path}-order-other")?, name: ""}
+	for i in 0..4 { db_set_word(i, 0) }
+	spawn(after_done, p)
+	spawn(two_at_once, p)
+	from := time_ms()
+	while (db_word(2) == 0 || db_word(3) == 0) && time_ms() - from < 5000 { sleep(5) }
+	if db_word(2) != 4 || db_word(3) != 4 {
+		println("WRONG two databases in two orders: ${db_word(2)} ${db_word(3)}\nrules, 1 wrong")
+		exit(1)
+	}
+	println("rules, ${bad} wrong")
+}
+
+// Reads one database again after db_done, then writes another.
+fn after_done(p Pair) {
+	end := db_as_request_with(true, () => {
+		db_put(p.db, "a", "1") catch e { println("FAILED ${e}") }
+		db_done(p.db)
+		db_get(p.db, "a")
+		db_set_word(0, 1)
+		from := time_ms()
+		while db_word(1) == 0 && time_ms() - from < 300 { sleep(1) }
+		db_put(p.other, "a", "1") catch e { println("FAILED ${e}") }
+	})
+	db_set_word(2, 4 + int(end >= 4))
+}
+
+// Writes the same two in the other order.
+fn two_at_once(p Pair) {
+	while db_word(0) == 0 { sleep(0) }
+	end := db_as_request(() => {
+		db_put(p.other, "b", "1") catch e { println("FAILED ${e}") }
+		db_set_word(1, 1)
+		db_put(p.db, "b", "1") catch e { println("FAILED ${e}") }
+	})
+	db_set_word(3, 4 + int(end >= 4))
+}
+
+fn pad(n int) str {
+	s := str(n)
+	while len(s) < 4 { s = "0" + s }
+	return s
+}
+'''
+
+
+def many_std(tmp, broken, tight=False, errors=False):
+    std = db_threads.threads_std(tmp, None, tight, 3, errors, False, errors)
+    p = os.path.join(std, "web.lych")
+    t = open(p, encoding="utf-8").read()
+    i = t.index("fn web_serve[T]")
+    j = t.index("{\n", i) + 2
+    end = t.index("\n}\n", j)
+    t = t[:j] + "\t__web_serve_many(port, handler, state)?" + t[end:]
+    open(p, "w", encoding="utf-8", newline="\n").write(t)
+    if not errors:
+        db_threads.change(std, "db", "fn db_ask_to_stop()", "fn db_walked() str { return \"\" }\nfn db_ask_to_stop()")
+    # The pauses do not count as slow work, and chance decides too who runs a request.
+    p = os.path.join(std, "web_many.lych")
+    t = open(p, encoding="utf-8").read()
+    for a, b in (("const __WEB_SLOW = 2\n", "const __WEB_SLOW = 100\n"), ("	kind := __web_known(j.req)\n", "	kind := __web_known(j.req)\n	if kind < __WEB_LONELY && random(3) == 0 { kind = 0 }\n")):
+        assert t.count(a) == 1, a
+        t = t.replace(a, b)
+    open(p, "w", encoding="utf-8", newline="\n").write(t)
+    if broken:
+        name, a, b = BREAKS[broken]
+        p = os.path.join(std, name + ".lych")
+        t = open(p, encoding="utf-8").read()
+        assert t.count(a) == 1, (broken, t.count(a))
+        open(p, "w", encoding="utf-8", newline="\n").write(t.replace(a, b))
+    return std
+
+
+KEYS = ["k%d" % i for i in range(60)]
+OTHER = ["o%d" % i for i in range(8)]
+SETS = ["s%d" % i for i in range(6)]
+
+
+class Run:
+    def __init__(self, port, seed, ops, clients):
+        self.port, self.seed, self.ops, self.clients = port, seed, ops, clients
+        self.lock = threading.Lock()
+        self.sent, self.seen, self.wrong = {}, [], []
+        self.codes = {}
+        # For a run in parts: which one, and the cookies of the clients.
+        self.part, self.cookies = None, None
+
+    def alone(self):
+        """Payments one after the other: nobody disturbs them, so the thread that writes gets them,
+        and finds that they do something outside before they write."""
+        for i in range(16):
+            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+            op = "a%s-%d" % ("" if self.part is None else self.part, i)
+            conn.request("POST", "/do/pay", urllib.parse.urlencode({"id": op, "read": KEYS[i], "write": KEYS[i], "later": ""}), {"Content-Type": "application/x-www-form-urlencoded"})
+            r = conn.getresponse()
+            self.sent[op] = ("pay", r.status, r.read().decode())
+            conn.close()
+
+    def client(self, me):
+        rnd = random.Random(self.seed * 1000 + me + 100000 * (self.part or 0))
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        cookie, n = "", 0
+
+        def some(keys, most):
+            return rnd.sample(keys, rnd.randrange(most + 1))
+        for i in range(self.ops):
+            head = {"Cookie": cookie} if cookie else {}
+            if rnd.random() < 0.4:
+                keys = some(KEYS, 12) + some(SETS, 2)
+                conn.request("GET", "/see?keys=" + ",".join(keys), headers=head)
+                r = conn.getresponse()
+                body = r.read().decode()
+                if r.status == 500 and self.part is not None:
+                    continue
+                if r.status != 200:
+                    self.wrong.append("GET answered %d %s" % (r.status, body))
+                    continue
+                said = json.loads(body)
+                with self.lock:
+                    self.seen.append(said)
+            else:
+                kind = rnd.choice(["plain"] * 6 + ["pay", "pay", "limited", "slow", "twice", "undo", "crash", "crash-early", "fail", "open"])
+                op = "c%d-%s%d" % (me, "" if self.part is None else "%d-" % self.part, i)
+                read = some(KEYS, 4) + some(OTHER, 2) + some(SETS, 1)
+                write = rnd.sample(KEYS, 1 + rnd.randrange(3)) + some(SETS, 1) + some(OTHER, 1)
+                if rnd.random() < 0.5:
+                    # What it writes rests on what it read.
+                    read = list(dict.fromkeys(read + write))
+                form = urllib.parse.urlencode({"id": op, "read": ",".join(read), "write": ",".join(write), "later": ",".join(some(KEYS, 2))})
+                conn.request("POST", "/do/" + kind, form, dict(head, **{"Content-Type": "application/x-www-form-urlencoded"}))
+                r = conn.getresponse()
+                body = r.read().decode()
+                with self.lock:
+                    self.sent[op] = (kind, r.status, body)
+                    self.codes[(kind, r.status)] = self.codes.get((kind, r.status), 0) + 1
+                if r.status == 200 and kind != "open" and self.part is None:
+                    said = json.loads(body)
+                    if said["n"] != n + 1:
+                        self.wrong.append("%s: the session counts %d after %d" % (op, said["n"], n))
+                    n = said["n"]
+            for h, v in r.getheaders():
+                if h.lower() == "set-cookie" and "session=" in v:
+                    cookie = v.split(";")[0]
+        conn.close()
+
+    def go(self, alone=True):
+        if alone:
+            self.alone()
+        ts = [threading.Thread(target=self.guard, args=(i,)) for i in range(self.clients)]
+        [t.start() for t in ts]
+        [t.join() for t in ts]
+
+    def guard(self, me):
+        try:
+            self.client(me)
+        except Exception as e:
+            self.wrong.append("client %d: %r" % (me, e))
+
+
+def model(run, rows, final, paid_twice, paid, again, injected=False):
+    wrong = list(run.wrong)
+    state, states, ops = {}, [], {}
+    states.append({})
+    for i, r in enumerate(rows):
+        if int(r["id"]) != i + 1:
+            wrong.append("row %s at place %d" % (r["id"], i + 1))
+        op = r["op"]
+        if op in ops:
+            wrong.append("%s wrote twice" % op)
+        ops[op] = i
+        for k, v in json.loads(r["read"]).items():
+            # Two databases have a commit each: an error can come between them.
+            if state.get(k, "") != v and not (injected and k[0] == "o"):
+                wrong.append("%s at %d had read %s = %r, but it was %r" % (op, i + 1, k, v[:40], state.get(k, "")[:40]))
+        for k, v in json.loads(r["wrote"]).items():
+            if k[0] == "s":
+                state[k] = (state[k] + "," if state.get(k) else "") + v
+            elif k[0] == "o":
+                state[k] = v
+            else:
+                state[k] = v + "." * (len(op) * 37 % 900)
+        states.append(dict(state))
+    for s in run.seen:
+        for k, v in s["got"].items():
+            if states[s["log"]].get(k, "") != v:
+                wrong.append("a page of state %d shows %s = %r, not %r" % (s["log"], k, v[:40], states[s["log"]].get(k, "")[:40]))
+    for k, v in final.items():
+        if state.get(k, "") != v and not (injected and k[0] == "o"):
+            wrong.append("at the end %s = %r, not %r" % (k, v[:40], state.get(k, "")[:40]))
+    pays, twos = 0, 0
+    for op, (kind, status, body) in run.sent.items():
+        pays += kind == "pay"
+        if injected and status == 500:
+            # An error of the system: it may have written or not, but not in part, and never twice.
+            continue
+        want = {"crash": 500, "crash-early": 500, "fail": 500, "open": 500}.get(kind, 200)
+        if status == 503 and kind == "twice":
+            if op not in ops:
+                wrong.append("%s: 503, and its first part is lost" % op)
+            continue
+        if status == 503 and kind == "pay":
+            if op in ops:
+                wrong.append("%s: 503, but it wrote" % op)
+        elif status != want:
+            wrong.append("%s (%s): %d %s" % (op, kind, status, body[:80]))
+        if (op in ops) != (status == 200):
+            wrong.append("%s (%s): answered %d, in the log: %s" % (op, kind, status, op in ops))
+        if kind == "twice":
+            twos += 1
+        if status == 200 and kind != "open" and json.loads(body)["log"] != ops.get(op, -2) + 1:
+            wrong.append("%s: told another place" % op)
+    if injected:
+        if paid_twice:
+            wrong.append("paid twice: %s" % paid_twice[:5])
+        return wrong
+    if int(again or 0) != twos:
+        wrong.append("%s second parts for %d requests" % (again, twos))
+    if paid_twice or paid != pays:
+        wrong.append("%d payments for %d requests, twice: %s" % (paid, pays, paid_twice))
+    return wrong
+
+
+def after_kill(run, exe, tmp, env):
+    wrong = list(run.wrong)
+    # As the kill left them, for a look when something is wrong.
+    for f in ("site.db", "site.db-wal"):
+        if os.path.exists(os.path.join(tmp, f)):
+            shutil.copyfile(os.path.join(tmp, f), os.path.join(tmp, "left-" + f))
+    d = subprocess.run([exe, "dump", ",".join(KEYS + SETS)], cwd=tmp, env=env, capture_output=True, text=True)
+    lines = d.stdout.strip().split("\n")
+    if d.returncode != 0 or lines[-1].startswith("DAMAGED"):
+        return wrong + [(d.stderr + lines[-1])[-600:]]
+    rows = [json.loads(x) for x in lines[:-1]]
+    state, ops = {}, {}
+    for i, r in enumerate(rows):
+        if int(r["id"]) != i + 1 or r["op"] in ops:
+            wrong.append("row %s of %s at place %d" % (r["id"], r["op"], i + 1))
+        ops[r["op"]] = i
+        for k, v in json.loads(r["read"]).items():
+            # The other database has commits of its own.
+            if k[0] != "o" and state.get(k, "") != v:
+                wrong.append("%s at %d had read %s = %r, but it was %r" % (r["op"], i + 1, k, v[:40], state.get(k, "")[:40]))
+        for k, v in json.loads(r["wrote"]).items():
+            if k[0] == "s":
+                v = (state[k] + "," if state.get(k) else "") + v
+            elif k[0] != "o":
+                v += "." * (len(r["op"]) * 37 % 900)
+            state[k] = v
+    for k, v in json.loads(lines[-1]).items():
+        if k not in ("", "again") and state.get(k, "") != v:
+            wrong.append("after the kill %s = %r, not %r" % (k, v[:40], state.get(k, "")[:40]))
+    for op, (kind, status, body) in run.sent.items():
+        if status == 200 and kind != "open" and op not in ops:
+            wrong.append("%s was answered 200 and is lost" % op)
+    return wrong
+
+
+def one(tmp, exe, seed, ops, clients, kill=False):
+    for f in ("site.db", "site.db-wal", "other.db", "other.db-wal"):
+        if os.path.exists(os.path.join(tmp, f)):
+            os.remove(os.path.join(tmp, f))
+    port = 20000 + (os.getpid() * 7 + seed) % 9000
+    env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
+    errors = open(os.path.join(tmp, "errors.txt"), "w+", encoding="utf-8", errors="replace")
+    p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=errors, text=True)
+    run = Run(port, seed, ops, clients)
+    try:
+        for _ in range(100):
+            try:
+                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c.request("GET", "/see")
+                c.getresponse().read()
+                break
+            except OSError:
+                time.sleep(0.05)
+        if kill:
+            # In the middle of the work. What was answered with 200 has to be there.
+            timer = threading.Timer(random.Random(seed).uniform(0.1, 2.5), p.kill)
+            timer.start()
+            run.go()
+            timer.cancel()
+            p.kill()
+            p.communicate()
+            run.wrong = [x for x in run.wrong if not x.startswith("client ")]
+            return run, after_kill(run, exe, tmp, env), ""
+        run.go()
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c.request("GET", "/stop")
+        c.getresponse().read()
+        out = p.communicate(timeout=30)[0]
+    except Exception as e:
+        p.kill()
+        out = p.communicate()[0]
+        run.wrong.append("the server: %r" % e)
+    if p.returncode != 0:
+        run.wrong.append("the server ended with %s" % p.returncode)
+    errors.seek(0)
+    said = errors.read()
+    twice = re.findall(r"^TWICE (.*)$", out, re.M)
+    paid = re.findall(r"^PAID (\d+)$", out, re.M)
+    d = subprocess.run([exe, "dump", ",".join(KEYS + OTHER + SETS)], cwd=tmp, env=env, capture_output=True, text=True)
+    lines = d.stdout.strip().split("\n")
+    if d.returncode != 0 or lines[-1].startswith("DAMAGED"):
+        run.wrong.append((d.stderr + lines[-1])[-600:])
+        return run, run.wrong, said
+    rows = [json.loads(x) for x in lines[:-1]]
+    final = json.loads(lines[-1])
+    again = final.pop("again")
+    return run, model(run, rows, final, twice, int(paid[0]) if paid else -1, again), said
+
+
+# ---- the example sites ----
+
+DUMP = '''import "std/db"
+import "std/json"
+
+fn main() ! {
+	db := db_open(args()[0])?
+	for t in split(args()[1], ",") { println(json_encode(db_select(db, Query{table: t}))) }
+	db_close(db)
+}
+'''
+
+
+class Visitor:
+    """A browser with one session, which sends the token of the page it saw last."""
+
+    def __init__(self, port):
+        self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        self.cookie, self.token, self.at = "", "", ""
+
+    def ask(self, method, path, **fields):
+        head = {"Cookie": self.cookie} if self.cookie else {}
+        body = None
+        if method == "POST":
+            head["Content-Type"] = "application/x-www-form-urlencoded"
+            body = urllib.parse.urlencode(dict(fields, csrf=self.token))
+        self.conn.request(method, path, body, head)
+        r = self.conn.getresponse()
+        text = r.read().decode("utf-8", "replace")
+        for h, v in r.getheaders():
+            if h.lower() == "set-cookie" and "session=" in v:
+                self.cookie = v.split(";")[0]
+        m = re.search(r'name="csrf" value="([^"]+)"', text)
+        if m:
+            self.token = m.group(1)
+        self.at = r.getheader("Location") or path
+        if r.status == 303:
+            self.ask("GET", self.at)
+        return r.status, text
+
+
+def together(n, f):
+    """f(0) to f(n - 1) on threads of their own; what they return, or their errors."""
+    out = [None] * n
+
+    def run(i):
+        try:
+            out[i] = f(i)
+        except Exception as e:
+            out[i] = "%s: %s" % (type(e).__name__, e)
+    ts = [threading.Thread(target=run, args=(i,)) for i in range(n)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    return out
+
+
+def sites(tmp, env, n):
+    wrong = []
+
+    def check(what, ok, more=""):
+        if not ok:
+            wrong.append("%s: %s" % (what, str(more)[:500]))
+
+    dump = os.path.join(tmp, "dump" + EXE)
+    open(os.path.join(tmp, "dump.lych"), "w", newline="\n").write(DUMP)
+    subprocess.run([LYCHEE, "build", os.path.join(tmp, "dump.lych"), "-o", dump], check=True, stdout=subprocess.DEVNULL)
+
+    def serve(source, name, f, tables):
+        exe = os.path.join(tmp, name + EXE)
+        subprocess.run([LYCHEE, "build", os.path.join(db_model.ROOT, "examples", source), "-o", exe], env=env, check=True, stdout=subprocess.DEVNULL)
+        cwd = os.path.join(tmp, name + "-files")
+        os.mkdir(cwd)
+        port = 29000 + os.getpid() % 3000 + len(name)
+        with open(os.path.join(cwd, "log"), "w+", encoding="utf-8", errors="replace") as log:
+            p = subprocess.Popen([exe, str(port)], cwd=cwd, env=dict(env, LYCHEE_HOST="127.0.0.1", SITE="http://127.0.0.1:%d" % port), stdout=log, stderr=log)
+            try:
+                for _ in range(100):
+                    try:
+                        Visitor(port).ask("GET", "/")
+                        break
+                    except OSError:
+                        time.sleep(0.05)
+                f(port)
+            finally:
+                p.terminate()
+                p.wait()
+            log.seek(0)
+            said = log.read()
+        db = [x for x in os.listdir(cwd) if x.endswith(".db")]
+        r = subprocess.run([dump, os.path.join(cwd, db[0]), ",".join(tables)], capture_output=True, text=True)
+        check(name + " leaves a sound database", r.returncode == 0, r.stderr)
+        check(name + " says nothing odd", "trap" not in said and "http_serve:" not in said and "web_serve:" not in said, said[-500:])
+        return [json.loads(x) for x in r.stdout.strip().split("\n")]
+
+    def app(port):
+        # Everybody wants the same name: one gets it.
+        def same(i):
+            v = Visitor(port)
+            v.ask("GET", "/")
+            return v.ask("POST", "/signup", name="same", password="password%d" % i)[0]
+        got = together(n, same)
+        check("app: one of %d gets the name" % n, got.count(303) == 1, got)
+
+        def notes(i):
+            v = Visitor(port)
+            v.ask("GET", "/")
+            s, text = v.ask("POST", "/signup", name="user%d" % i, password="password")
+            if s != 303:
+                return "sign up: %d %s" % (s, text[:80])
+            mine = 0
+            for k in range(12):
+                s, text = v.ask("POST", "/notes", title="note %d of %d" % (k, i), body="b")
+                mine += 1
+                s2, page = v.ask("GET", "/")
+                if s != 303 or page.count('class="note"') != mine:
+                    return "after note %d: %d, %d on the page of %d" % (k, s, page.count('class="note"'), mine)
+                if k % 3 == 2:
+                    v.ask("POST", re.search(r"/notes/\d+/delete", page).group(0))
+                    mine -= 1
+            return "ok"
+        got = together(n, notes)
+        check("app: notes", got == ["ok"] * n, got)
+    users, notes = serve("app.lych", "app", app, ["users", "notes"])
+    check("app: accounts", sorted(u["name"] for u in users) == sorted(["same"] + ["user%d" % i for i in range(n)]), [u["name"] for u in users])
+    check("app: rows", len(notes) == n * 8, len(notes))
+
+    def reset(port):
+        def same(i):
+            v = Visitor(port)
+            v.ask("GET", "/signup")
+            return v.ask("POST", "/signup", email="same@example.com", password="password%d" % i)[0]
+        got = together(n, same)
+        check("reset: one of %d gets the address" % n, got.count(303) == 1, got)
+
+        def forgot(i):
+            v = Visitor(port)
+            v.ask("GET", "/forgot")
+            return v.ask("POST", "/forgot", email="same@example.com")[0]
+        got = together(n, forgot)
+        check("reset: forgot", got == [200] * n, got)
+    users, resets = serve("reset.lych", "reset", reset, ["users", "resets"])
+    check("reset: accounts", len(users) == 1, users)
+    check("reset: at most three links", len(resets) == 3, len(resets))
+
+    def board(port):
+        vs = [Visitor(port) for _ in range(n)]
+
+        def enter(i):
+            vs[i].ask("GET", "/")
+            return vs[i].ask("POST", "/signup", name="user%d" % i, password="password")[0]
+        got = together(n, enter)
+        check("board: sign up", got == [303] * n, got)
+        vs[0].ask("POST", "/boards", title="Work")
+        for i in range(1, n):
+            vs[0].ask("POST", "/boards/1/members", name="user%d" % i)
+
+        def work(i):
+            for k in range(8):
+                s, text = vs[i].ask("POST", "/boards/1/cards", title="card %d-%d" % (i, k))
+                if s != 303:
+                    return "%d %s" % (s, text[:80])
+                s, page = vs[i].ask("GET", "/boards/1")
+                m = re.search(r'/cards/(\d+)">card %d-%d<' % (i, k), page)
+                if not m:
+                    return "card %d-%d is not on the page" % (i, k)
+                s, text = vs[i].ask("POST", "/cards/%s/move" % m.group(1), column="done")
+                if s != 303:
+                    return "move: %d %s" % (s, text[:80])
+                if k % 4 == 3:
+                    vs[i].ask("POST", "/cards/%s/comments" % m.group(1), text="done")
+                    vs[i].ask("POST", "/cards/%s/delete" % m.group(1))
+            return "ok"
+        got = together(n, work)
+        check("board: cards", got == ["ok"] * n, got)
+    cards, events, members, comments = serve("board/main.lych", "board", board, ["cards", "events", "members", "comments"])
+    check("board: rows", (len(cards), len(events), len(members), len(comments)) == (n * 6, n - 1 + n * 18, n, 0), (len(cards), len(events), len(members), len(comments)))
+    # Each card that comes or moves goes to the end: no two on one place.
+    check("board: places", len(set(c["place"] for c in cards)) == len(cards), sorted(int(c["place"]) for c in cards))
+    r = subprocess.run([sys.executable, os.path.join(db_model.ROOT, "tests", "tools", "oauth_check.py")], env=env, capture_output=True, text=True)
+    check("signin: oauth_check.py", r.returncode == 0, r.stdout[-600:] + r.stderr[-300:])
+    print("sites: %s" % ("ok, %s" % r.stdout.strip().split("\n")[-1] if not wrong else "; ".join(wrong)))
+    return not wrong
+
+
+def errors(tmp, exe, seed, a):
+    """One site for a long time: again and again something fails in it, and it goes on. When a database has ended by
+    that, the program is started again, as a supervisor does, on the same files. At the end everything
+    that was ever answered is compared."""
+    rnd = random.Random(seed)
+    for f in ("site.db", "site.db-wal", "other.db", "other.db-wal"):
+        if os.path.exists(os.path.join(tmp, f)):
+            os.remove(os.path.join(tmp, f))
+    port = 20000 + (os.getpid() * 7 + seed) % 9000
+    env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
+    log = open(os.path.join(tmp, "errors.txt"), "w+", encoding="utf-8", errors="replace")
+    out, starts, walked, ends = [], 0, set(), 0
+    run = Run(port, seed, a.ops, a.clients)
+    run.cookies = {}
+    began = time.time()
+
+    def ask(path):
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        c.request("GET", path)
+        return c.getresponse().read().decode()
+
+    def start():
+        p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=log, text=True)
+        for _ in range(200):
+            try:
+                ask("/alive")
+                return p
+            except OSError:
+                time.sleep(0.03)
+        raise RuntimeError("the site does not start")
+
+    p = start()
+    for turn in range(a.errors):
+        kind = 1 + turn % 6
+        if a.verbose:
+            print("  %.1f s: turn %d" % (time.time() - began, turn), file=sys.stderr, flush=True)
+        what = "/fail/%d/%d" % (kind, rnd.randrange(1, {1: 400, 2: 400, 3: 900, 4: 300}.get(kind, 2)))
+        try:
+            if kind in (5, 6):
+                ask("/deep-near")
+            else:
+                ask(what)
+            # In the middle of the work of all clients, which goes on after it.
+            run.part = turn
+            run.go(rnd.randrange(3) == 0)
+            ask("/fail/0/0")
+            alive = ask("/alive")
+        except Exception as e:
+            run.wrong.append("turn %d, %s: %r" % (turn, what, e))
+            break
+        if p.poll() is not None:
+            run.wrong.append("turn %d, %s: the program ended with %s" % (turn, what, p.returncode))
+            break
+        if alive != "true":
+            ends += 1
+            if a.verbose:
+                print("  %.1f s: %s ended a database" % (time.time() - began, what if kind < 5 else "the stack"), file=sys.stderr, flush=True)
+            ask("/walked")
+            ask("/stop")
+            try:
+                out.append(p.communicate(timeout=60)[0])
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out.append(p.communicate()[0])
+                run.wrong.append("turn %d, %s: it does not stop" % (turn, what))
+                break
+            p = start()
+        if run.wrong:
+            run.wrong.insert(0, "in turn %d, %s" % (turn, what if kind < 5 else "the stack ends"))
+            break
+    try:
+        ask("/stop")
+        out.append(p.communicate(timeout=60)[0])
+    except Exception as e:
+        p.kill()
+        out.append(p.communicate()[0])
+        run.wrong.append("at the end: %r" % e)
+    text = "".join(out)
+    for m in re.findall(r"^W(.*)$", text, re.M):
+        walked.update(int(x) for x in m.split())
+    log.seek(0)
+    said = log.read()
+    if "waited 10 s" in said:
+        run.wrong.append("somebody waited 10 s for itself")
+    d = subprocess.run([exe, "dump", ",".join(KEYS + OTHER + SETS) + ",again"], cwd=tmp, env=env, capture_output=True, text=True)
+    lines = d.stdout.strip().split("\n")
+    if d.returncode != 0 or lines[-1].startswith("DAMAGED"):
+        run.wrong.append((d.stderr + lines[-1])[-600:])
+        return run, run.wrong, said, ends, walked
+    rows = [json.loads(x) for x in lines[:-1]]
+    final = json.loads(lines[-1])
+    wrong = model(run, rows, final, re.findall(r"^TWICE (.*)$", text, re.M), 0, final.pop("again"), True)
+    return run, wrong, said, ends, walked
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--seeds", type=int, default=5)
+    ap.add_argument("--first", type=int, default=1)
+    ap.add_argument("--ops", type=int, default=300)
+    ap.add_argument("--clients", type=int, default=12)
+    ap.add_argument("--break", dest="broken", choices=sorted(BREAKS))
+    ap.add_argument("--kill", action="store_true", help="the server is killed in the middle: no request that was answered may be lost")
+    ap.add_argument("--sites", action="store_true", help="the example sites instead, with many visitors")
+    ap.add_argument("--ways", action="store_true", help="with --errors: which ways out were not walked")
+    ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--errors", type=int, default=0, help="so many errors in one long run")
+    a = ap.parse_args()
+    bad = 0
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        env = dict(os.environ, LYCHEE_STD=many_std(tmp, a.broken, errors=a.errors > 0))
+        if a.sites:
+            return 0 if sites(tmp, env, a.clients) else 1
+        # The cases of the rule one by one, then sites at random.
+        src, exe = os.path.join(tmp, "rules.lych"), os.path.join(tmp, "rules" + EXE)
+        open(src, "w", newline="\n").write(RULES)
+        subprocess.run([LYCHEE, "build", src, "-o", exe], env=env, check=True, stdout=subprocess.DEVNULL)
+        try:
+            r = subprocess.run([exe, os.path.join(tmp, "r")], capture_output=True, text=True, timeout=120)
+            said = r.stdout + r.stderr[-1000:]
+        except subprocess.TimeoutExpired:
+            said = "no end"
+        print(said.strip())
+        if "rules, 0 wrong" not in said:
+            bad += 1
+            if a.broken:
+                return 1
+        src, exe = os.path.join(tmp, "site.lych"), os.path.join(tmp, "site" + EXE)
+        open(src, "w", newline="\n").write(SITE)
+        subprocess.run([LYCHEE, "build", src, "-o", exe], env=env, check=True, stdout=subprocess.DEVNULL)
+        for seed in range(a.first, a.first + a.seeds) if a.errors else []:
+            t = time.time()
+            run, wrong, said, ends, walked = errors(tmp, exe, seed, a)
+            told = {}
+            for x in said.split("\n"):
+                m = re.search(r"(injected|stack overflow|cannot [a-z]+|database used after|answered 503|transaction of the database open)", x)
+                if m:
+                    told[m.group(1)] = told.get(m.group(1), 0) + 1
+            print("seed %d: %s, %d errors in %d s, %d requests, %d pages compared, started again %d times; %s" % (seed, "ok" if not wrong else "%d WRONG: %s" % (len(wrong), "; ".join(wrong[:4])[:900]), a.errors, time.time() - t, len(run.sent), len(run.seen), ends, sorted(told.items())))
+            bad += bool(wrong)
+            if wrong:
+                print("  server: " + said[-700:].replace("\n", " | "))
+            left = [x for k, x in db_threads.WAYS.items() if k not in walked]
+            if a.ways:
+                print("walked %d of %d ways out; not:\n  %s" % (len(walked), len(db_threads.WAYS), "\n  ".join(left)))
+            sys.stdout.flush()
+        for seed in range(a.first, a.first + a.seeds) if not a.errors else []:
+            run, wrong, said = one(tmp, exe, seed, a.ops, a.clients, a.kill)
+            again = said.count("answered 503")
+            if wrong:
+                bad += 1
+                print("seed %d: %d wrong: %s" % (seed, len(wrong), "; ".join(wrong[:4])[:900]))
+                odd = [x for x in said.split("\n") if x and "as planned" not in x and "division by zero" not in x and "transaction of the database open" not in x and not x.startswith("  at ")]
+                print("  server: " + " | ".join(odd[:5])[:900])
+                if a.broken:
+                    break
+                if a.kill:
+                    kept = tempfile.mkdtemp()
+                    for f in ("site.db", "site.db-wal"):
+                        shutil.copyfile(os.path.join(tmp, "left-" + f), os.path.join(kept, f))
+                    print("  the files are in " + kept)
+            elif not run.seen:
+                bad += 1
+                print("seed %d: nothing was tested" % seed)
+            elif seed == a.first:
+                print("seed %d: ok, %d requests, %d pages compared, %d answered 503; %s" % (seed, a.ops * a.clients, len(run.seen), again, sorted(run.codes.items())))
+            sys.stdout.flush()
+    print("%d seeds, %d wrong" % (a.seeds, bad))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

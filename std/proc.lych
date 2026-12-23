@@ -32,6 +32,7 @@ fn proc_start(cmd []str, o RunOptions) !Proc {
 	__run_env_ok(o)?
 	if find(o.dir, "\0") >= 0 || find(o.output, "\0") >= 0 { fail "cannot run ${cmd[0]}: a path has a zero byte" }
 	flush()
+	if __fx != 0 { __outside() }
 	p := __os_proc_start(cmd, __run_vars(o), o)
 	if len(p) == 0 { fail __not_run(cmd, cmd[0], o.dir) }
 	if len(p) == 1 { fail "cannot create ${o.output}: ${__os_error()}" }

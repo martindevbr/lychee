@@ -5,7 +5,7 @@
 // the database as it was at the start. It waits for nobody, and nobody waits for it.
 // Inside a transaction, which has that already, it only runs f.
 fn db_snapshot[T](db Db, f fn() !T) !T {
-	__db_stay(db)
+	db = __db_stay(db)
 	depth := db.depth
 	v := f() catch e {
 		__db_snapped(db, depth)
@@ -53,6 +53,7 @@ fn __db_from_aside(db Db, p int, a int) bool {
 // Before a commit writes its pages into the file, when their record is in the log. `changed` has
 // them, and also the pages that the file loses.
 fn __db_publish(db Db, changed []int) {
+	if __threads == 0 { return }
 	s := db.share
 	__db_lock(s)
 	many := __ld(s + __DB_S_MANY) != 0
@@ -113,12 +114,14 @@ fn __db_put_aside(s int, p int, a int) {
 
 // The pages of a commit are in the file: its state is the one that counts.
 fn __db_published(db Db, changed []int) {
+	// A request that has written cannot start again.
+	if __fx == 1 { __fx = 2 }
 	s := db.share
 	__db_lock(s)
 	now := __ld(s + __DB_S_NOW) + 1
 	__st(s + __DB_S_META, db.root)
 	__st(s + __DB_S_META + 8, db.npages)
-	if __ld(s + __DB_S_MANY) != 0 {
+	if __threads != 0 && __ld(s + __DB_S_MANY) != 0 {
 		pos := __ld(s + __DB_S_POS)
 		if len(changed) <= __DB_RING {
 			ring := __ld(s + __DB_S_RING)
@@ -133,7 +136,7 @@ fn __db_published(db Db, changed []int) {
 	waiting := __ld(s + __DB_S_ALONE) != 0 || __ld(s + __DB_S_DOOR) != 0
 	__st(s + __DB_S_ALONE, 0)
 	__set_shared(s + __DB_S_DOOR, 0)
-	if __ld(s + __DB_S_ASIDE) != 0 { __db_sweep(s) }
+	if __threads != 0 && __ld(s + __DB_S_ASIDE) != 0 { __db_sweep(s) }
 	__db_unlock(s)
 	if waiting { __os_wake_all(s + __DB_S_COND) }
 }
@@ -281,8 +284,8 @@ fn __db_close_files(s int, wipe str) bool {
 	end := time_ms() + 10000
 	// Somebody has waited already.
 	if __ld(s + __DB_S_KEPT) != 0 { end = 0 }
-	quiet := false
-	while true {
+	quiet := __threads == 0
+	while !quiet {
 		__db_lock(s)
 		// Also those that have lost their state: they may be reading the file at this moment.
 		quiet = !__db_busy(s, 0, 0)
@@ -304,7 +307,7 @@ fn __db_close_files(s int, wipe str) bool {
 	if wipe != "" { __os_delete(wipe) }
 	__os_close(fd)
 	__db_lock(s)
-	if __ld(s + __DB_S_MANY) != 0 {
+	if __threads != 0 && __ld(s + __DB_S_MANY) != 0 {
 		__sfree(__ld(s + __DB_S_RING))
 		__sfree(__ld(s + __DB_S_HEADS))
 		c := __ld(s + __DB_S_CHUNKS)

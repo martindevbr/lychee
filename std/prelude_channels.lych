@@ -88,6 +88,7 @@ fn __chan_new(cap int) int {
 }
 
 fn __chan_send(w int, v int, d str, defs str, where str) {
+	if __fx != 0 { __outside() }
 	core := __ld(w)
 	node := __pack_node(v, __buf(__addr(d)), __buf(__addr(defs)))
 	__chan_lock(core)
@@ -117,6 +118,7 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 }
 
 fn __chan_recv(w int, d str, defs str) !int {
+	if __fx != 0 { __outside() }
 	core := __ld(w)
 	__chan_look(core)
 	__chan_lock(core)
@@ -143,6 +145,7 @@ fn __chan_recv(w int, d str, defs str) !int {
 
 // recv(c, ms): fails with "timeout" when nothing comes in time.
 fn __chan_recv_ms(w int, ms int, d str, defs str) !int {
+	if __fx != 0 { __outside() }
 	core := __ld(w)
 	start := time_ms()
 	if ms > 0 { __chan_look(core) }
@@ -180,6 +183,7 @@ fn __chan_took(core int) bool {
 }
 
 fn __chan_close(w int) {
+	if __fx != 0 { __outside() }
 	core := __ld(w)
 	__os_lock(core)
 	__st(core + 40, 1)
