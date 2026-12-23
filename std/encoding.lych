@@ -149,3 +149,49 @@ fn base64url_decode(s str) ![]byte {
 	if len(s) % 4 == 1 { fail "base64url: bad length ${len(s)}" }
 	return __enc_b64_decode(s, len(s), true)
 }
+
+// ---- characters as numbers ----
+
+// The code points of a text: 'A' is 65, "é" 233, "😀" 128512. A byte that is no part of UTF-8 gives
+// 65533, the sign for that.
+fn code_points(s str) []int {
+	out := make([]int, 0)
+	i := 0
+	while i < len(s) {
+		c := int(s[i])
+		n := 1
+		if c >= 0xF0 { n = 4 } else if c >= 0xE0 { n = 3 } else if c >= 0xC0 { n = 2 }
+		if n > 1 && (i + n > len(s) || !__is_utf8(s[i..i + n])) || (n == 1 && c > 127) {
+			append(out, 65533)
+			i += 1
+			continue
+		}
+		if n > 1 { c = c & (127 >> n) }
+		for k in 1..n { c = c << 6 | (s[i + k] & 63) }
+		append(out, c)
+		i += n
+	}
+	return out
+}
+
+// The text of code points, one after the other: from_code_points([72, 233]) is "Hé". What is no
+// character, such as -1, 0xD800 or 0x110000, becomes U+FFFD.
+fn from_code_points(codes []int) str {
+	out := make([]byte, 0)
+	for c in codes {
+		if c < 0 || c > 0x10FFFF || (c >= 0xD800 && c < 0xE000) { c = 65533 }
+		if c < 128 {
+			append(out, byte(c))
+			continue
+		}
+		if c < 0x800 { append(out, byte(0xC0 | c >> 6)) } else {
+			if c < 0x10000 { append(out, byte(0xE0 | c >> 12)) } else {
+				append(out, byte(0xF0 | c >> 18))
+				append(out, byte(0x80 | (c >> 12 & 63)))
+			}
+			append(out, byte(0x80 | (c >> 6 & 63)))
+		}
+		append(out, byte(0x80 | (c & 63)))
+	}
+	return str(out)
+}

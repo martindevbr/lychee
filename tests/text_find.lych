@@ -44,4 +44,31 @@ test "find and replace against the plain search" {
 
 test "trim" {
 	assert trim("  a b\t\n") == "a b" && trim("ab") == "ab" && trim(" \n") == ""
+	assert trim_start(" \r\n\ta b ") == "a b " && trim_start("ab") == "ab" && trim_start(" \n") == "" && trim_start("") == ""
+	assert trim_end(" a b \r\n\t") == " a b" && trim_end("ab") == "ab" && trim_end(" \n") == "" && trim_end("") == ""
+}
+
+test "find_last" {
+	assert find_last("a/b/c", "/") == 3 && find_last("abc", "x") == -1 && find_last("", "a") == -1 && find_last("ab", "abc") == -1
+	assert find_last("abc", "") == 3 && find_last("", "") == 0 && find_last("aaaa", "aa") == 2 && find_last("abc", "abc") == 0
+	seed := 11
+	for round in 0..2000 {
+		seed = lcg(seed)
+		s := letters(seed, seed / 65536 % 60, 1 + round % 3)
+		sub := letters(seed + round, 1 + round % 5, 1 + round % 3)
+		want := -1
+		at := find(s, sub)
+		while at >= 0 {
+			want = at
+			at = find_from(s, sub, at + 1)
+		}
+		assert find_last(s, sub) == want
+	}
+}
+
+test "find_last in a long text that is nearly right everywhere" {
+	a := repeat("a", 200000)
+	b := repeat("a", 50000) + "b" + repeat("a", 50000)
+	assert find_last(a, b) == -1 && find_last(b + a, b) == 0
+	assert find_last("x" + b + a, b) == 1 && find_last(a + b + a, b) == 200000
 }

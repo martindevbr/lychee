@@ -37,7 +37,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | beside_tests | 180 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/assign | 220 | Checks assignments and the forms that change a value in place |
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
-| check/call | 440 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/call | 450 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/check | 420 | Name resolution and type checking |
 | check/consts | 100 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 440 | Checks expressions: names, literals, indexing, error handling |
@@ -277,13 +277,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_tree | 420 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
-| encoding | 150 | Hex and base64 text encodings of bytes |
+| encoding | 200 | Hex and base64 text encodings of bytes |
 | fourier | 270 | The Fourier transform, convolution and spectra |
 | fourier_run | 490 | Part of std/fourier: the transform itself, on addresses |
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
 | fs | 190 | File access |
 | fs_path | 110 | Part of std/fs: paths as text |
-| fs_tree | 150 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
+| fs_tree | 140 | Part of std/fs: copies of files and directories, directories with all that is in them, and temporary ones |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 180 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
@@ -354,10 +354,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
 | os_wasm | 460 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
-| os_wasm_files | 480 | Operating system layer for WebAssembly: files, for std/fs and std/db |
+| os_wasm_files | 490 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 460 | Operating system layer for Windows |
-| os_windows_files | 540 | Operating system layer for Windows: files |
+| os_windows_files | 550 | Operating system layer for Windows: files |
 | os_windows_net | 420 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
@@ -383,7 +383,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
-| prelude_text | 600 | Core library: functions over texts, and small ones over numbers and lists |
+| prelude_text | 640 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 310 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 320 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |

@@ -907,15 +907,15 @@ random(n int) int                   0 to n-1, each as likely     random_float() 
 error_of(call) ?str                 the message of the error of a call, or none
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
-chr(b int) str                      one-byte string
+chr(b int) str                      one-byte string; std/encoding has from_code_points([233]) for "é", and code_points(s)
 push(buf []byte, s str) []byte      append text to a byte buffer: buf = push(buf, s)
 parse_int(s str) !int
 find(s str, sub str) int            index or -1
-find_from(s str, sub str, start int) int
+find_from(s str, sub str, start int) int     find_last(s str, sub str) int    the last one, or -1
 starts_with(s str, p str) bool      ends_with(s str, p str) bool
 split(s str, sep str) []str         join(xs []str, sep str) str
 lines(s str) []str                  the lines of a text without \n or \r\n; a final line ending adds no empty line
-trim(s str) str   lower(s str) str   upper(s str) str
+trim(s str) str   trim_start(s str) str   trim_end(s str) str   lower(s str) str   upper(s str) str
 is_digits(s str) bool               one or more characters, all of them digits
 is_digit(c byte) bool   is_letter(c byte) bool (ASCII)   is_space(c byte) bool
 replace(s str, old str, new str) str

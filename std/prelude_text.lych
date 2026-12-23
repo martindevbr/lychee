@@ -297,6 +297,36 @@ fn find(s str, sub str) int {
 	return find_from(s, sub, 0)
 }
 
+// Where the last sub in s starts, or -1.
+fn find_last(s str, sub str) int {
+	n := len(s)
+	m := len(sub)
+	if m == 0 { return n }
+	p := __buf(__addr(s))
+	q := __buf(__addr(sub))
+	first := __ldb(q)
+	work := 4 * n + 1000
+	i := n - m
+	while i >= 0 {
+		if __ldb(p + i) == first {
+			if __memeq(p + i, q, m) { return i }
+			work -= m
+			// Many places that are nearly right: turned around, find has its ways for them.
+			if work < 0 {
+				a := bytes(s[..i + m - 1])
+				b := bytes(sub)
+				reverse(a)
+				reverse(b)
+				k := find(__as_str(a), __as_str(b))
+				if k < 0 { return -1 }
+				return i - 1 - k
+			}
+		}
+		i -= 1
+	}
+	return -1
+}
+
 fn starts_with(s str, p str) bool {
 	if len(p) > len(s) { return false }
 	return __memeq(__buf(__addr(s)), __buf(__addr(p)), len(p))
@@ -433,6 +463,20 @@ fn trim(s str) str {
 	while b > a && __is_space(__ldb(p + b - 1)) { b -= 1 }
 	if b - a == len(s) { return s }
 	return s[a..b]
+}
+
+// The text without the spaces, tabs and line breaks at its start.
+fn trim_start(s str) str {
+	a := 0
+	while a < len(s) && __is_space(s[a]) { a += 1 }
+	return s[a..]
+}
+
+// The text without the spaces, tabs and line breaks at its end.
+fn trim_end(s str) str {
+	b := len(s)
+	while b > 0 && __is_space(s[b - 1]) { b -= 1 }
+	return s[..b]
 }
 
 fn replace(s str, old str, new str) str {

@@ -114,9 +114,9 @@ map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(
 
 {"a": 1}  make(map[str]int)  m[k] = v  m[k] or default  if v := m[k] { }  has(m, k)  delete(m, k)  keys(m)     in order of insertion
 
-split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s)  lower(s)  upper(s)
+split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s) trim_start trim_end  lower(s) upper(s)
 replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)
-contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if absent     find_from(s, sub, start)
+contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if absent     find_from(s, sub, start)  find_last(s, sub)
 chr(b) str  bytes(s) []byte    push(buf, s) adds text to a []byte, str(buf) at the end: for long texts, where s += t is slow
 time_ms()  unix_time()  sleep(ms)
 embed("file.txt") str    read when the program is compiled

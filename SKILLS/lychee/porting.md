@@ -7,7 +7,7 @@ Translate what the program does, not line by line. Take over its tests, or recor
 | `xs[-1]`, `s[:9]`, `xs[::-1]` | `xs[len(xs) - 1]`, `s[..min(9, len(s))]`, `reverse(xs)` in place |
 | `[f(x) for x in xs if p(x)]` | `map(filter(xs, x => p(x)), x => f(x))`, or a loop |
 | `s.split()` | `filter(split(s, " "), w => w != "")` |
-| `ord(c)`, `chr(n)`, digit to number | `int(c)` of a byte, `chr(n)`, `int(c - '0')` |
+| `ord(c)`, `chr(n)`, digit to number | `int(c)` of a byte, `chr(n)`, `int(c - '0')`; beyond ASCII std/encoding: `code_points(s)`, `from_code_points([n])` |
 | `f"{x:.2f}"`, `f"{n:>5}"`, `f"{n:03}"` | `fmt(x, 2)`, `pad_left(str(n), 5)`, `repeat("0", 3 - len(str(n))) + n` |
 | `d.get(k, 0)`, `defaultdict(list)`, `Counter` | `d[k] or 0`; `if !has(d, k) { d[k] = [] }`; `d[k] = (d[k] or 0) + 1` |
 | `x in xs`, `k in d`, a set | `contains(xs, x)`, `has(d, k)`, a `map[str]bool` |
