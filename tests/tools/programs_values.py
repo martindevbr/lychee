@@ -373,7 +373,7 @@ class Values:
 
     def int(self, d, sc):
         r, e = self.r, lambda t=INT: self.ex(t, d - 1, sc)
-        k = r.randrange(21)
+        k = r.randrange(24)
         m = r.choice(["7", "10", "64", "100", "1009"])
         if k < 3:
             p = ["(", e(), " %% %s %s (" % (m, r.choice("+-*")), e(), " %% %s))" % r.choice(["13", "1000", "256"])]
@@ -410,6 +410,15 @@ class Values:
             p = ["(parse_int(", e(STR), ") or ", e(), ")"]
         elif k == 17:
             p = ["find(", e(STR), ", ", e(STR), ")"]
+        elif k == 21:
+            # By a number that nobody knows before: small, or as long as the other.
+            wide = lambda: X(INT, ["wrapping_mul(", e(), ", 7046029254386353131)"], "1")
+            p = ["(", wide(), " %s (abs(" % r.choice("/%"), r.choice([e, wide])(), r.choice([" % 1000) + 1))", " >> 1) | 1))", " >> 24) | 1))"])]
+        elif k == 22:
+            # All 64 bits are in use.
+            p = ["wrapping_mul(", e(), ", 7046029254386353131)"]
+        elif k == 20:
+            p = ["((", e(), " >> 32) * (", e(), " >> 33))"]
         elif k == 19:
             p = ["int(", e(BYTE), ")"]
         elif k == 18:

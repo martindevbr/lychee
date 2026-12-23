@@ -300,7 +300,8 @@ PLANTS = [
     ("WebAssembly: a load moves past a call or a release", "compiler/wasm/func.lych", "op == ir.IR_SYSCALL { return 7 }", "op == ir.IR_SYSCALL { return 0 }"),
     ("WebAssembly: a loop loses a value that it writes in some turns only", "compiler/wasm/loops.lych", "(read[v] || written[v])", "read[v]"),
     ("ESP32-C3: a value that lives across a call gets a register that calls change", "compiler/riscv/alloc.lych", "permitted = callee_mask", "permitted = all"),
-    ("ESP32-C3: the lost bits of a shifted float are dropped", "std/os_chip_float.lych", "if r << n != a { r = r | 1 }", ""),
+    ("both chips: the estimate of a long division is not corrected", "std/os_chip_math.lych", "if (n - q * d) ^ low >= d ^ low { q += 1 }", ""),
+    ("both chips: a half of rounding goes up instead of to even", "std/os_chip_float.lych", "if low == 0x200 { sig = sig & -2 }", ""),
     ("both chips: copies are followed after the original changed", "compiler/riscv/flow.lych", "if from[m] == x { from[m] = -1 }", ""),
     ("ESP32-S3: moves in a circle lose a value", "compiler/xtensa/emit.lych", "xt_mov(e, S1, src[0])", ""),
     ("ESP32-S3: a carry is compared after its target was written", "compiler/xtensa/emit.lych", "if d != x && (konst || d != y) {", "if d != x {"),
@@ -310,7 +311,7 @@ PLANTS_ARM = [
     ("ARM64: the ninth argument is read one word away", "compiler/arm64/func.lych", "from := e.frame + 8 * (k - 8)", "from := e.frame + 8 * (k - 7)"),
     ("ARM64: a value over a call is in a register that calls change", "compiler/arm64/asm.lych", "if i.op == ir.IR_CALL { return AR_CALLER_SAVED }", "if i.op == ir.IR_CALL { return 255 }"),
     ("ARM64: moves in a circle lose a value", "compiler/arm64/emit.lych", "{ e.from_val[j] = AR_S1 }", "{ e.from_val[j] = AR_S0 }"),
-    ("ARM64: a comparison of floats is true for NaN", "compiler/arm64/inst.lych", "\\x00\\x01\\x04\\x09", "\\x00\\x01\\x0B\\x09"),
+    ("ARM64: a remainder is taken with the operands turned around", "compiler/arm64/inst.lych", "msub(a, rd, AR_LR, m, n)", "msub(a, rd, AR_LR, n, n)"),
 ]
 
 
