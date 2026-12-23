@@ -209,7 +209,7 @@ fn __heap_block(n int) int {
 }
 
 fn __chip_alloc_as(n int, tid int) int {
-	b := __heap_block(n)
+	b := __heap_block(__cyc_fresh(n))
 	__st(b, 1 | (tid << 32) | (__ldb(b + 7) << 56))
 	__live = __live + 1
 	return (b + 8) & 4294967295
@@ -255,6 +255,8 @@ fn __chip_free_items(buf int, n int) {
 // ---- cycles (std/prelude_cycles.lych) ----
 
 global __cyc_at int
+// The bytes in use at which the next search is due.
+global __cyc_next_at int
 
 fn __chip_cyc_state() int {
 	return __cyc_at
@@ -264,16 +266,53 @@ fn __chip_cyc_keep(s int) {
 	__cyc_at = s
 }
 
-// A search is due much earlier than on a PC, where 4096 objects are nothing.
-fn __chip_cyc_suspects() int {
-	return 64
-}
-
 // Blocks come in steps of 16 bytes.
 fn __chip_cyc_grain() int {
 	return 4
 }
 
-fn __chip_cyc_pages() int {
-	return 1
+fn __chip_cyc_parts() int {
+	return 1024
+}
+
+// Every block says its size, so the heap is one long page.
+fn __chip_cyc_walk(s int) int {
+	b := __ld(s + __CS_BLOCK)
+	if b == 0 { b = __heap_first() }
+	for _ in 0..64 {
+		if b >= __hp { return 0 }
+		h := __ld(b)
+		p := b + 8
+		b = (b + __heap_bytes(b)) & 4294967295
+		if __cyc_can(h) {
+			__st(s + __CS_BLOCK, b)
+			return p
+		}
+	}
+	__st(s + __CS_BLOCK, b)
+	return -1
+}
+
+// Before an object of n bytes is made: a search in one go, which takes some milliseconds here, when
+// twice as much is in use as after the last one, or five eighths of the memory. Its table needs up to
+// half of what the objects take; without that much left there is none. The answer is n.
+fn __cyc_fresh(n int) int {
+	if __cyclic() {
+		used := (__hp - __heap_lists - __heap_free) & 4294967295
+		if used >= max(__cyc_next_at, 16384) { __cyc_now(used) }
+	}
+	return n
+}
+
+fn __cyc_now(used int) {
+	all := (__hend - __heap_lists) & 4294967295
+	if all - used < (used >> 1) + 4096 { return }
+	s := __cyc_start()
+	if __ld(s + __CS_BUSY) != 0 { return }
+	__st(s + __CS_BUSY, 1)
+	__cyc_begin(s, 1)
+	while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
+	__st(s + __CS_BUSY, 0)
+	used = (__hp - __heap_lists - __heap_free) & 4294967295
+	__cyc_next_at = min(used + max(used, 16384), max((all * 5) >> 3, used + 8192))
 }

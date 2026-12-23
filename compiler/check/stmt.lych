@@ -40,12 +40,6 @@ fn ck_cond(c Ck, u U) tree.TE {
 	return e
 }
 
-fn edge(c Ck, holder int, held int, pos int) {
-	append(c.holder, holder)
-	append(c.held, held)
-	append(c.edge_pos, pos)
-}
-
 // True for a call or a method call, or an access through one.
 fn has_call(u U) bool {
 	match u.k {
@@ -125,25 +119,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			}
 			slot := declare(c, name, ty, pos)
 			match e.k {
-				TeStruct(n, names, idx, vals) {
-					for v in vals {
-						for b in held_locals(v) { edge(c, slot, b, pos) }
-					}
-				}
-				TeEnum(tag, items) {
-					for v in items {
-						for b in held_locals(v) { edge(c, slot, b, pos) }
-					}
-				}
-				TeList(items) {
-					for v in items {
-						for b in held_locals(v) { edge(c, slot, b, pos) }
-					}
-				}
-				TeClosure(n, env, vals) {
-					append(c.closures, slot)
-					for b in held_locals(e) { edge(c, slot, b, pos) }
-				}
+				TeClosure(n, env, vals) { append(c.closures, slot) }
 				else { }
 			}
 			return tree.TS{k: tree.TsLet(name, e, slot), pos: pos}

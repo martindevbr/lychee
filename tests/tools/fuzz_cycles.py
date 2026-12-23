@@ -4,14 +4,17 @@
                                       [--check] [--option=...]
 
 tests/cycles_random.lych does one graph after the other and knows which objects must be in use
-(std/prelude_cycles*.lych frees the others). As it is, a search begins after some thousand suspects
-and takes a few turns. Here it is built with copies of std/ in which searches begin after one or a
-few of them and take steps of one or a few references, so that the program changes the graph
-between any two steps. It runs as a test: freed memory is overwritten, and lost objects are counted.
+(std/prelude_cycles*.lych frees the others). As it is, a search begins when the heap has grown by
+some MB. Here it is built with copies of std/ in which one follows the other, with steps of one or a
+few references, and in which the program stops for them at many more places: wherever it makes a
+map, a channel or a text, or appends an object. So the graph changes between any two steps. It runs
+as a test: freed memory is overwritten, and lost objects are counted. tests/cycles.lych runs as well,
+with its larger structures.
 
 --check runs it in the checking mode of the interpreter (LYCHEE_INTERP=check, on Linux), where each
-access to a freed block stops the program. --planted puts errors into the library, one at a time,
-and wants each to be found.
+access to a freed block stops the program. A search is done in one go there, since it looks at blocks
+that may be free by now, which that mode does not allow. --planted puts errors into the library, one
+at a time, and wants each to be found.
 """
 import argparse
 import os
@@ -23,24 +26,27 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
 TEST = os.path.join(ROOT, "tests", "cycles_random.lych")
+PLAIN = os.path.join(ROOT, "tests", "cycles.lych")
 SEARCH = "prelude_cycles_search.lych"
 FIRST = "prelude_cycles.lych"
 
-# Suspects for a search, references in a turn, suspects between two turns.
-PACES = [(1, 1, 1), (2, 3, 1), (5, 7, 2), (16, 40, 3), (3, 200, 1), (64, 1000, 5), (4096, 4096, 64)]
+# References in a step; whether the cheap test may end a search early; whether there are searches, or
+# only a few objects are looked at each time (__cyc_try).
+PACES = [(1, False, True), (3, False, True), (7, True, True), (40, False, True), (200, True, True), (1000, False, True), (1 << 40, False, True), (1 << 40, False, False)]
 
+FINAL = "& __CY_COUNT != __ld(p - 8) & 4294967295 { return (to - from) * 2 }"
 PLANTED = [
-    ("the last count is not looked at", SEARCH, "& 4294967295 != __ld(p - 8) & __COUNT { return (to - from) * 2 }", "& 4294967295 == 4294967295 { return 1 }"),
-    ("one reference too few is enough", SEARCH, "& 4294967295 != __ld(p - 8) & __COUNT { return (to - from) * 2 }", "& 4294967295 < (__ld(p - 8) & __COUNT) - 1 { return 1 }"),
-    ("only the first object is looked at", SEARCH, "	for k in from..to {\n		p := __ld(list + k * 8)\n		if __ld(__cyc_entry", "	for k in from..from + 1 {\n		p := __ld(list + k * 8)\n		if __ld(__cyc_entry"),
-    ("the way is not written down between turns", SEARCH, "> __ld(s + __CS_NOTED) { __cyc_note(s) }", "< 0 { __cyc_note(s) }"),
-    ("references inside are let go when it is freed", SEARCH, "__cyc_empty(s, p, c)", "__cyc_empty(s, p, 0)"),
-    ("a block on a list is given back", SEARCH, "		if __ld(__cyc_entry(s, p)) & __CY_LISTED == 0 { __cyc_forget(p) }\n", "		__cyc_forget(p)\n"),
-    ("a lost reference during a search is forgotten", FIRST, "	if w & (__CY_DONE | __CY_LISTED) == 0 {\n		__cyc_push(s + __CS_LIST, p)", "	if w & (__CY_DONE | __CY_LISTED) == 0 {\n		__cyc_push(s + __CS_LIST, p)\n		__st(s + __CS_LIST + 8, __ld(s + __CS_LIST + 8) - 1)"),
-    ("a suspect met on the way is dropped", SEARCH, "if w & __CY_TOUCHED != 0 && !__cyc_dead(p) {", "if w & __CY_TOUCHED != 0 && __cyc_dead(p) {"),
-    ("an object that leads to itself is no cycle", SEARCH, "if w & __CW_SELF != 0 || __cyc_part", "if __cyc_part"),
+    ("the last count is not looked at", SEARCH, FINAL, "& __CY_COUNT == 4294967295 { return 1 }"),
+    ("one reference too few is enough", SEARCH, FINAL, "& __CY_COUNT < (__ld(p - 8) & 4294967295) - 1 { return 1 }"),
+    ("only the first object is looked at", SEARCH, "\tfor k in from..to {\n\t\tp := __ld(list + k * 8)\n\t\tif __ld(__cyc_entry", "\tfor k in from..from + 1 {\n\t\tp := __ld(list + k * 8)\n\t\tif __ld(__cyc_entry"),
+    ("references inside are let go when it is freed", SEARCH, "\t\tif __cyc_group(s, q) == c { return }\n", ""),
+    ("an object that leads to itself is no cycle", SEARCH, "if w & __CW_SELF == 0 && !__cyc_part_of(s, m) {", "if !__cyc_part_of(s, m) {"),
     ("the elements of maps are not seen", FIRST, "if t == 2 && __ld(p + 56) != 0 { return __ld(p + 64) }", "if t == 9 { return 0 }"),
-    ("dead objects keep what they had", FIRST, "				if mask & 1 == 1 { __cyc_drop(s, __ld(g), c) }\n", ""),
+    ("lists are not gone through", SEARCH, "if (g >> 32) & 16777215 < 4 { __cyc_push(s + __CS_LISTS, q) }", ""),
+    ("everything counts as in use", SEARCH, "if w & __CY_USED != 0 || (w != 0 && w & __CY_COUNT == h & 4294967295) { continue }", ""),
+    ("what is freed keeps what it had", SEARCH, "\t\t\t\tif mask & 1 == 1 { __cyc_drop(s, __ld(g), c) }\n", ""),
+    ("a few objects: one more reference is overlooked", SEARCH, "if c < 0 || c == __ld(x - 8) & 4294967295 { continue }", "if c < 0 || c >= (__ld(x - 8) & 4294967295) - 1 { continue }"),
+    ("pages are cut anew while a search lasts", "prelude_heap.lych", " && !__cyc_lasts() {", " {"),
 ]
 
 
@@ -57,24 +63,41 @@ def variant(base, name, pace, plant=None):
         with open(path, "w", encoding="utf-8", newline="") as f:
             f.write(text.replace(old, new))
 
-    suspects, step, between = pace
-    edit(FIRST, "fn __cyc_suspects() int {\n\treturn 4096\n", f"fn __cyc_suspects() int {{\n\treturn {suspects}\n")
-    edit(SEARCH, "const __STEP = 4096\n", f"const __STEP = {step}\n")
-    edit(SEARCH, "__ld(s + __CS_LIST + 8) + 64)", f"__ld(s + __CS_LIST + 8) + {between})", 2)
-    # Searches that found little wait no longer here.
-    edit(SEARCH, "rare = min(__ld(s + __CS_RARE) * 2, 16)", "rare = 1")
-    edit(SEARCH, "max(__cyc_suspects(), seen) * rare", "__cyc_suspects()")
+    step, early, whole = pace
+    edit(FIRST, "\t\tunits := min(max(given - __ld(s + __CS_SEEN), 1024) >> (1 - __ld(s + __CS_SIGN)), 32768)\n", f"\t\tunits := {step}\n")
+    # With small steps object by object, and what is not one takes no time: the heap is mostly the model.
+    if step < 100:
+        edit(SEARCH, "if __heap_object(at) == -2 && at <", "if __heap_object(at) == -3 && at <", 2)
+        edit(SEARCH, "\t\tn -= 4\n\t\tif p == -1 { continue }\n", "\t\tif p == -1 { continue }\n\t\tn -= 1\n")
+        edit(SEARCH, "\t\tn -= 4\n\t\tif p != -1 { __cyc_look(s, p) }\n", "\t\tif p != -1 {\n\t\t\tn -= 1\n\t\t\t__cyc_look(s, p)\n\t\t}\n")
+        edit(SEARCH, "\t\t\t\tn -= 15\n", "\t\t\t\tn += 1\n")
+    # The next one is due at once.
+    full = "taken" if whole else "1 << 50"
+    edit(FIRST, "\trare := __ld(s + __CS_RARE)\n", f"\t__st(s + __CS_SOON, 1 << 60)\n\t__st(s + __CS_DUE, 0)\n\t__st(s + __CS_FULL, {full})\n\tif taken >= 0 {{ return }}\n\trare := __ld(s + __CS_RARE)\n")
+    edit(FIRST, "fn __cyc_little() int {\n\treturn 4194304\n", "fn __cyc_little() int {\n\treturn 0\n")
+    edit(FIRST, "fn __cyc_much() int {\n\treturn 67108864\n", f"fn __cyc_much() int {{\n\treturn {0 if whole else '1 << 50'}\n")
+    if not whole:
+        edit(FIRST, "\t\tif some < 4 {\n", "\t\tif some < 40 {\n")
+        edit(FIRST, "min(taken + max(__cyc_little(), taken >> 1), __ld(s + __CS_FULL))", "0")
+    if not early:
+        edit(SEARCH, "\treturn unknown <= 2\n", "\treturn unknown < 0\n")
+    for file, head in [("prelude_maps.lych", "fn __map_new(kind int, valref int) int {\n"), ("prelude_lists.lych", "fn __cat3(ints int, a int, b int, c int) str {\n"), ("prelude_lists.lych", "fn __putr(xs int, v int) {\n"), ("prelude_channels.lych", "fn __chan_new(cap int) int {\n")]:
+        edit(file, head, head + "\tif __cyclic() { __cyc_start() }\n\t__cyc_point(0)\n")
     if plant:
         edit(*plant)
     return std
 
 
 def run(a, std, seed, runs, steps):
+    return once(a, std, seed, runs, steps, TEST) or once(a, std, seed, runs, steps, PLAIN)
+
+
+def once(a, std, seed, runs, steps, test):
     env = dict(os.environ, LYCHEE_STD=std, CYCLES_SEED=str(seed), CYCLES_RUNS=str(runs), CYCLES_STEPS=str(steps), LYCHEE_HOST="127.0.0.1")
     if a.check:
         env["LYCHEE_INTERP"] = "check"
     try:
-        r = subprocess.run([a.lychee, "test", *a.option, TEST], capture_output=True, text=True, env=env, timeout=a.timeout)
+        r = subprocess.run([a.lychee, "test", *a.option, test], capture_output=True, text=True, env=env, timeout=a.timeout)
     except subprocess.TimeoutExpired:
         return "takes too long"
     if r.returncode == 0 and "leaked" not in r.stdout and " 0 failed" in r.stdout:
@@ -99,7 +122,7 @@ def main():
         if a.planted:
             for k, (what, *plant) in enumerate(PLANTED):
                 found = ""
-                for n, pace in enumerate(PACES[:4]):
+                for n, pace in enumerate(([PACES[7], PACES[6]] if 'a few' in what else [PACES[1], PACES[3], PACES[5], PACES[6]])):
                     std = variant(base, f"p{k}_{n}", pace, plant)
                     found = run(a, std, a.seed, a.runs, a.steps)
                     if found:
@@ -107,9 +130,9 @@ def main():
                 print(f"{what}: {'found, ' + found.splitlines()[0][:100] if found else 'NOT FOUND'}", flush=True)
                 bad += not found
         else:
-            for n, pace in enumerate(PACES):
+            for n, pace in enumerate(PACES[6:7] if a.check else PACES):
                 out = run(a, variant(base, f"s{n}", pace), a.seed, a.runs, a.steps)
-                print(f"suspects {pace[0]}, step {pace[1]}, between {pace[2]}: {out or f'{a.runs} graphs of {a.steps} steps'}", flush=True)
+                print(f"{f'steps of {pace[0]}' if pace[2] else 'a few objects'}{', early end' if pace[1] else ''}: {out or f'{a.runs} graphs of {a.steps} steps'}", flush=True)
                 bad += bool(out)
     print("faults:", bad)
     sys.exit(1 if bad else 0)

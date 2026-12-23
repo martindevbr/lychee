@@ -144,11 +144,50 @@ fn swap_refs(xs []int, i int, j int) {
 	xs[j] = t
 }
 
+// The only reference that the program has to an object goes into the graph, and out of it again at
+// another place. For a search that saw half of that the object has no reference from outside.
+fn shuffle(w World, i int, j int) {
+	if w.ids[i] == 0 || w.ids[j] == 0 || i == j { return }
+	a := node(w, i)
+	b := node(w, j)
+	ai := w.ids[i]
+	bi := w.ids[j]
+	set_next(a, b)
+	set_prev(b, a)
+	add(b.kids, a)
+	w.all[ai].refs[NEXT] = bi
+	w.all[bi].refs[PREV] = ai
+	append(w.all[w.all[bi].refs[KIDS]].refs, ai)
+	w.held[i] = none
+	w.ids[i] = 0
+	litter(1)
+	// Both are held by j now. Then j is let go as well, but for one step along the way.
+	at := b
+	id := bi
+	for round in 0..6 {
+		if round % 2 == 0 {
+			w.held[j] = at.prev
+			id = w.all[id].refs[PREV]
+		} else {
+			w.held[j] = at.next
+			id = w.all[id].refs[NEXT]
+		}
+		w.ids[j] = id
+		if n := w.held[j] { at = n } else { break }
+		assert at.id == id
+		litter(round)
+	}
+}
+
 fn step(w World) {
 	i := dice(w, len(w.held))
 	j := dice(w, len(w.held))
 	k := dice(w, len(w.held))
-	what := dice(w, 26)
+	what := dice(w, 28)
+	if what >= 26 {
+		shuffle(w, i, j)
+		return
+	}
 	if w.ids[i] == 0 || what == 0 {
 		new_node(w, i)
 		return

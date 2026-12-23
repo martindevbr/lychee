@@ -8,7 +8,7 @@
 //
 // Letting go of a reference costs nothing more than in other programs: nobody notes anything. A
 // search finds the objects by going through the pages of the heap. For that a freed block keeps the
-// word with its size, and the link to the next free one stands behind it (__free_put).
+// word with its size, and the link to the next free one stands behind it (__free_link).
 //
 // A search belongs to the place where the heap needs memory that it never used: a program that
 // makes do with what it freed has no garbage that grows. There the heap says how much it takes
@@ -115,12 +115,37 @@ fn __cyc_start() int {
 	return s
 }
 
+// ---- free blocks ----
+
+// Where the link of a free block of class c goes, whose header is at b. Where objects can form
+// cycles the header stays, with a count of 0, so that a search can go through a page from block to
+// block, and the link stands behind it. Elsewhere the link takes the place of the header.
+fn __free_link(b int, c int) int {
+	if __cyclic() {
+		__st(b, c << 56)
+		return b + 8
+	}
+	return b
+}
+
+// The place of that link.
+fn __free_after(b int) int {
+	if __cyclic() { return b + 8 }
+	return b
+}
+
 // ---- when ----
 
 // The heap is about to hand out a block of n bytes that has no page, or with 0 to look for another
-// page. Objects may be freed here, but none that the program can still come by, so for whoever asked
+// page. The answer is n: all that the heap asks here is written like that, as a value on its way, so
+// that nothing of it is left in other programs. Objects may be freed here, but none that the program can still come by, so for whoever asked
 // for memory nothing changes.
-fn __cyc_point(n int) {
+fn __cyc_point(n int) int {
+	if __cyclic() { __cyc_pass(n) }
+	return n
+}
+
+fn __cyc_pass(n int) {
 	s := __cyc_state()
 	if s == 0 { return }
 	if n <= __LARGE { __cyc_took(n) }
@@ -182,31 +207,55 @@ fn __cyc_plan(s int, freed int, met int) {
 }
 
 // A page with n free bytes is used again.
-fn __cyc_again(n int) {
-	s := __cyc_state()
-	if s != 0 { __st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + n) }
+fn __cyc_again(n int) int {
+	if __cyclic() {
+		s := __cyc_state()
+		if s != 0 { __st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + n) }
+	}
+	return n
 }
 
 // Whether a search is under way.
 fn __cyc_lasts() bool {
-	s := __cyc_state()
-	return s != 0 && __ld(s + __CS_STEP) != 0
+	if __cyclic() {
+		s := __cyc_state()
+		return s != 0 && __ld(s + __CS_STEP) != 0
+	}
+	return false
 }
 
 // The heap got n bytes from the system, or gave them back.
-fn __cyc_took(n int) {
-	s := __cyc_state()
-	if s != 0 { __st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + n) }
+fn __cyc_took(n int) int {
+	if __cyclic() {
+		s := __cyc_state()
+		if s != 0 { __st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + n) }
+	}
+	return n
 }
 
-// A raw zeroed block, without a search on the way.
+fn __cyc_gave(n int) int {
+	if __cyclic() { __cyc_took(-n) }
+	return n
+}
+
+// A raw zeroed block for the shelves of shared memory (std/prelude_threads.lych). The last reference to a
+// channel may ask for them, in the middle of freeing: no search may go through the heap then.
 fn __cyc_quiet(n int) int {
-	s := __cyc_start()
-	busy := __ld(s + __CS_BUSY)
-	__st(s + __CS_BUSY, 1)
-	p := __raw(n)
-	__st(s + __CS_BUSY, busy)
-	return p
+	if __cyclic() {
+		s := __cyc_start()
+		busy := __ld(s + __CS_BUSY)
+		__st(s + __CS_BUSY, 1)
+		p := __raw(n)
+		__st(s + __CS_BUSY, busy)
+		return p
+	}
+	return __raw(n)
+}
+
+// The number of live objects, once all cycles are freed.
+fn __cyc_counted() int {
+	if __cyclic() { __cyc_all() }
+	return __live
 }
 
 // Frees all cycles that there are, in one go: before somebody counts objects.
@@ -237,12 +286,16 @@ fn __heap_object(k int) int {
 }
 
 // A page of the heap is cut into blocks, a new one or one that was used before.
-fn __cyc_page(page int, used int) {
-	s := __cyc_start()
-	__cyc_again(__PAGE)
-	if used != 0 { return }
-	__cyc_took(__PAGE)
-	__cyc_push(s + __CS_PAGES, page)
+fn __cyc_page(page int, used int) int {
+	if __cyclic() {
+		s := __cyc_start()
+		__cyc_again(__PAGE)
+		if used == 0 {
+			__cyc_took(__PAGE)
+			__cyc_push(s + __CS_PAGES, page)
+		}
+	}
+	return 0
 }
 
 // The next object of the walk that is a struct, an enum value or a function value and can be part of

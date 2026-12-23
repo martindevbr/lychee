@@ -359,3 +359,29 @@ test "a long list of constant texts beside cycles" {
 	}
 	assert live_objects() == before
 }
+
+struct Plain {
+	id int
+	next ?Plain
+	prev ?Plain
+	kids []Plain
+	act fn() int
+}
+
+fn none_yet() int { return 0 }
+
+test "written the plain way" {
+	before := live_objects()
+	for i in 0..2000 {
+		a := Plain{id: 1, act: none_yet}
+		b := Plain{id: 2, act: none_yet}
+		a.next = b
+		b.prev = a
+		a.act = () => a.id
+		append(a.kids, a)
+		fs := make([]fn() int, 0)
+		append(fs, () => len(fs))
+		assert a.act() == 1 && fs[0]() == 1
+	}
+	assert live_objects() == before
+}

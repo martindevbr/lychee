@@ -636,9 +636,10 @@ fn __cyc_empty(s int, p int, c int) {
 				g += 8
 			}
 		}
-	} else if t == 1 {
+	} else if t < 2 {
+		// An empty list may not have got its type yet: then it has 0 elements here.
 		buf := __ld(p + 16)
-		for k in 0..__ld(p) { __cyc_drop(s, __ld(buf + k * 8), c) }
+		for k in 0..__cyc_len(p) { __cyc_drop(s, __ld(buf + k * 8), c) }
 		if buf != p + 24 { __rawfree(buf) }
 	} else {
 		if __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }
