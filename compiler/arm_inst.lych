@@ -3,6 +3,7 @@
 import "arm_asm.lych"
 import "arm_emit.lych"
 import "arm_func.lych"
+import "arm_vec.lych"
 import "ir.lych"
 import "opt_fold.lych"
 import "opt_reuse.lych"
@@ -222,6 +223,10 @@ fn ae_inst_store(e AeEmit, i IrInst) {
 }
 
 fn ae_inst_call(e AeEmit, i IrInst) {
+	if i.sub == OP_VECTOR {
+		ak_vector(e, i)
+		return
+	}
 	args := i.args or []
 	for k in 8..len(args) { ae_frame_mem(e, AS_X, ae_src_z(e, args[k], AR_S0), 8 * (k - 8)) }
 	for k in 0..min(len(args), 8) { ae_move(e, k, args[k]) }
@@ -273,7 +278,22 @@ fn ae_bin(e AeEmit, i IrInst) {
 	if op >= IB_FADD {
 		x := ae_src_x(e, i.a, AR_FS0)
 		y := ae_src_x(e, i.b, AR_FS1)
+		if op == IB_FMA {
+			z := ae_src_x(e, i.c, AR_FS2)
+			d := ae_dreg_x(e, i.d)
+			// fmadd
+			am_w(a, 0x1F400000 | (y << 16) | (z << 10) | (x << 5) | d)
+			ae_fin_x(e, i.d, d)
+			return
+		}
 		d := ae_dreg_x(e, i.d)
+		if op == IB_FMIN || op == IB_FMAX {
+			// fcsel: y when either is NaN or both are equal, as minsd and maxsd of x86-64
+			am_fcmp(a, x, y)
+			am_w(a, 0x1E600C00 | (y << 16) | (ak_picks(op == IB_FMAX) << 12) | (x << 5) | d)
+			ae_fin_x(e, i.d, d)
+			return
+		}
 		am_rrr(a, [AO_FADD, AO_FSUB, AO_FMUL, AO_FDIV][op - IB_FADD], d, x, y, 0)
 		ae_fin_x(e, i.d, d)
 		return

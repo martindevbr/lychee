@@ -171,6 +171,8 @@ jobs:
           python3 tests/tools/fuzz_loops.py --seed 12 --cases 200
           python3 tests/tools/fuzz_refs.py --seed 12 --programs 60
           python3 tests/tools/fuzz_floats.py --seed 12 --programs 60
+          python3 tests/tools/fuzz_vectors.py --cases 400
+          python3 tests/tools/fuzz_fma.py --cases 200000 --shown 20000
       - name: Install script and upgrade, against a local fake release
         if: ${{ !cancelled() && matrix.part == 'programs' }}
         run: sh tests/install/test_install.sh target/release/lychee
@@ -180,7 +182,7 @@ jobs:
           set -e
           grep -m1 Features /proc/cpuinfo
           python3 tests/tools/diff_crypto.py --cases 1000
-          for bits in 0 1 2; do python3 tests/tools/diff_crypto.py --cases 300 --cpu $bits; done
+          for bits in 0 1 2 12; do python3 tests/tools/diff_crypto.py --cases 300 --cpu $bits; done
       - name: Speed of ciphers and matrices
         if: ${{ !cancelled() && matrix.part == 'programs' }}
         run: python3 tests/tools/arm.py --speed
