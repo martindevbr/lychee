@@ -37,6 +37,18 @@ fn _shifted(m Moves, xs []int) {
 	}
 }
 
+// For each padding, where the last jump back to the loop behind it ends, or 0.
+fn _loop_ends(a native.Asm) []int {
+	ends := make([]int, len(a.aligns))
+	for k, at in a.jump_at {
+		l := a.jump_to[k]
+		p := a.aligned[l] - 1
+		x := a.labels[l]
+		if p >= 0 && at > x && x == a.aligns[p] + room_to(a.start + a.aligns[p], 64) { ends[p] = max(ends[p], at + 4) }
+	}
+	return ends
+}
+
 // Writes the jumps marked in `short` with one byte of distance, fits the padding before loops
 // again and moves every offset that was noted.
 fn shrink(a native.Asm, short []bool) {
@@ -45,6 +57,7 @@ fn shrink(a native.Asm, short []bool) {
 	r := 0
 	w := 0
 	p := 0
+	ends := _loop_ends(a)
 	for k in 0..len(a.jump_at) + 1 {
 		last := k == len(a.jump_at)
 		at := len(code)
@@ -64,8 +77,16 @@ fn shrink(a native.Asm, short []bool) {
 				r += 1
 			}
 			a.aligns[p] = w
-			r = from + (32 - from % 32) % 32
-			n := (32 - w % 32) % 32
+			r = from + room_to(a.start + from, 64)
+			// Processors take their instructions from 32 bytes at a time and from one line of 64:
+			// a loop that fits into a line is not spread over two.
+			n := room_to(a.start + w, 32)
+			size := ends[p] - r
+			for j in k..len(a.jump_at) {
+				if a.jump_at[j] >= ends[p] { break }
+				if short[j] { size -= 3 + int(code[a.jump_at[j] - 1] != 0xE9) }
+			}
+			if size > 0 && size <= 64 && (a.start + w + n) % 64 + size > 64 { n += 32 }
 			nops(code, w, n)
 			w += n
 			_add(m, r, w, p)

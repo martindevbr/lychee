@@ -134,35 +134,42 @@ b14:
 ; homes: v0=rcx v1=rdx v3=r9 v2=[0] v4=rax v13=rbx v14=rcx v18=rsi v19=rdx v25=[2] v26=[1] v6=r12 v8=r13 v9=r14 v36=r15 v31=r8 v32=rbp v34=r8 v35=r8 v45=r8 v46=r8 v47=r8 v44=r8 v37=rbp v38=rbp v40=rdi v41=rdi v42=rbp v11=r8 v12=r8 v15=r8 v16=rdi v17=rdi v20=rdi v21=r8 v23=r8 v24=r8 v27=r9 v28=rax v29=rax v30=rax
 ; stack slots: 3
 
-fn search(v0, v1) {
+fn search_all(v0) {
 b0:
+    v1 = 0
     v2 = 0
-    v5 = load len [v0]
-    v3 = v5
-    v9 = load buf [v0 + 16]
-    jmp b4
+    v4 = load len [v0]
+    v17 = load buf [v0 + 16]
+    jmp b7
 b1:  ; depth 1
-    v6 = addo(0) v2, v3
-    v12 = sar v6, 63
-    v13 = shr v12, 63
-    v14 = add v6, v13
-    v7 = sar v14, 1
-    trap if v7 Uge v5 (static 1, 2)
-    v10 = load [v9 + v7*8]
-    if v10 Lt v1 then b2 else b3
-b2:  ; depth 1
-    v2 = add v7, 1
-    jmp b4
-b3:  ; depth 1
-    v3 = v7
-    jmp b4
-b4:  ; depth 1
-    if v2 Lt v3 then b1 else b5
-b5:
-    ret v2
+    v5 = mul v2, 3
+    v10 = 0
+    v11 = load len [v0]
+    jmp b5
+b2:  ; depth 2
+    v14 = addo(0) v10, v11
+    v15 = shr v14, 1
+    v18 = load [v17 + v15*8]
+    if v18 Lt v5 then b3 else b4
+b3:  ; depth 2
+    v10 = add v15, 1
+    jmp b5
+b4:  ; depth 2
+    v11 = v15
+    jmp b5
+b5:  ; depth 2
+    if v10 Lt v11 then b2 else b6
+b6:  ; depth 1
+    v1 = addo(1) v1, v10
+    v2 = add v2, 1
+    jmp b7
+b7:  ; depth 1
+    if v2 Lt v4 then b1 else b8
+b8:
+    ret v1
 }
 
-; homes: v0=rcx v1=rdx v2=rax v5=r8 v3=r9 v9=rcx v6=rbx v12=rsi v13=rsi v14=rbx v7=rbx v10=rsi
+; homes: v0=rcx v1=rax v2=rdx v4=r8 v17=r9 v5=rbx v10=rsi v11=rdi v14=rbp v15=rbp v18=r12
 ; stack slots: 0
 
 fn grid_sum(v0) {
@@ -612,10 +619,10 @@ b0:
     v149 = load buf [v90 + 24]
     if v148 Lt 48 then b3 else b1
 b1:
-    v316 = shl v144, 3
-    v317 = add v316, v149
-    v143, err v318 = call __sum_run(v317, v148, v143)
-    v144 = sub v148, v318
+    v308 = shl v144, 3
+    v309 = add v308, v149
+    v143, err v310 = call __sum_run(v309, v148, v143)
+    v144 = sub v148, v310
     jmp b3
 b2:  ; depth 1
     v150 = load [v149 + v144*8]
@@ -635,10 +642,10 @@ b4:
     v161 = load buf [v97 + 16]
     if v159 Lt 48 then b7 else b5
 b5:
-    v320 = shl v157, 3
-    v321 = add v320, v161
-    v156, err v322 = call __sum_run(v321, v159, v156)
-    v157 = sub v159, v322
+    v312 = shl v157, 3
+    v313 = add v312, v161
+    v156, err v314 = call __sum_run(v313, v159, v156)
+    v157 = sub v159, v314
     jmp b7
 b6:  ; depth 1
     v162 = load [v161 + v157*8]
@@ -664,9 +671,9 @@ b8:
     v173 = 0
     if v176 Lt 8 then b11 else b9
 b9:
-    v324, err v171 = vectors 0(v173, v176, v177, v171)
-    v325, err v172 = vectors 1(v173, v176, v177, v172)
-    v173 = min v324, v325
+    v316, err v171 = vectors 0(v173, v176, v177, v171)
+    v317, err v172 = vectors 1(v173, v176, v177, v172)
+    v173 = min v316, v317
     jmp b11
 b10:  ; depth 1
     v185 = load [v177 + v173*8]
@@ -768,71 +775,59 @@ b17:
     release? v43
     call __println(v254)
     release? v254
-    v256 = 0
-    v257 = 0
-    v259 = load len [v97]
-    jmp b19
-b18:  ; depth 1
-    v260 = mul v257, 3
-    v261 = call search(v97, v260)
-    v256 = addo(7) v256, v261
-    v257 = add v257, 1
-    jmp b19
-b19:  ; depth 1
-    if v257 Lt v259 then b18 else b20
-b20:
-    v46 = call __itoa(v256)
+    v45 = call search_all(v97)
+    v46 = call __itoa(v45)
     v47 = static 1
-    v265 = call __cat3(0, v46, v47, 0)
+    v257 = call __cat3(0, v46, v47, 0)
     release? v46
-    v49 = static 8
-    v267 = 0
-    v268 = 0
-    v269 = 0
-    v271 = load len [v49]
-    v273 = load buf [v49 + 16]
-    jmp b26
+    v49 = static 7
+    v259 = 0
+    v260 = 0
+    v261 = 0
+    v263 = load len [v49]
+    v265 = load buf [v49 + 16]
+    jmp b23
+b18:  ; depth 1
+    v266 = load8 [v265 + v261*1]
+    if v266 Eq 32 then b19 else b20
+b19:  ; depth 1
+    v260 = 0
+    jmp b22
+b20:  ; depth 1
+    if v260 Ne 0 then b22 else b21
 b21:  ; depth 1
-    v274 = load8 [v273 + v269*1]
-    if v274 Eq 32 then b22 else b23
+    v260 = 1
+    v259 = addo(8) v259, 1
+    jmp b22
 b22:  ; depth 1
-    v268 = 0
-    jmp b25
+    v261 = add v261, 1
+    jmp b23
 b23:  ; depth 1
-    if v268 Ne 0 then b25 else b24
-b24:  ; depth 1
-    v268 = 1
-    v267 = addo(9) v267, 1
-    jmp b25
-b25:  ; depth 1
-    v269 = add v269, 1
-    jmp b26
-b26:  ; depth 1
-    if v269 Lt v271 then b21 else b27
-b27:
-    v51 = call __itoa(v267)
-    v278 = call __cat3(0, v265, v51, 0)
-    release? v265
+    if v261 Lt v263 then b18 else b24
+b24:
+    v51 = call __itoa(v259)
+    v270 = call __cat3(0, v257, v51, 0)
+    release? v257
     release? v51
     v53 = static 1
-    v281 = call __cat3(0, v278, v53, 0)
-    release? v278
+    v273 = call __cat3(0, v270, v53, 0)
+    release? v270
     v55 = call grid_sum(v108)
     v56 = call __itoa(v55)
-    v284 = call __cat3(0, v281, v56, 0)
-    release? v281
+    v276 = call __cat3(0, v273, v56, 0)
+    release? v273
     release? v56
     v58 = static 1
-    v287 = call __cat3(0, v284, v58, 0)
-    release? v284
+    v279 = call __cat3(0, v276, v58, 0)
+    release? v276
     v60 = call blur(v108, v108, 3, 3)
     v61 = call __itoa(v60)
-    v290 = call __cat3(0, v287, v61, 0)
-    release? v287
+    v282 = call __cat3(0, v279, v61, 0)
+    release? v279
     release? v61
     v63 = static 1
-    v293 = call __cat3(0, v290, v63, 0)
-    release? v290
+    v285 = call __cat3(0, v282, v63, 0)
+    release? v282
     v65 = call __new48(216172782113783809)
     store [v65], 1
     store [v65 + 8], 2
@@ -849,40 +844,40 @@ b27:
     release? v65
     release? v67
     v70 = call __ftoa(v69)
-    v296 = call __cat3(0, v293, v70, 0)
-    release? v293
+    v288 = call __cat3(0, v285, v70, 0)
+    release? v285
     release? v70
     v72 = static 1
-    v299 = call __cat3(0, v296, v72, 0)
-    release? v296
+    v291 = call __cat3(0, v288, v72, 0)
+    release? v288
     v74 = call add_into(v97, v97)
     v75 = call __itoa(v74)
-    v302 = call __cat3(0, v299, v75, 0)
-    release? v299
+    v294 = call __cat3(0, v291, v75, 0)
+    release? v291
     release? v75
     v77 = static 1
-    v305 = call __cat3(0, v302, v77, 0)
-    release? v302
+    v297 = call __cat3(0, v294, v77, 0)
+    release? v294
     v79 = call running(v97, v97)
     v80 = call __itoa(v79)
-    v308 = call __cat3(0, v305, v80, 0)
-    release? v305
+    v300 = call __cat3(0, v297, v80, 0)
+    release? v297
     release? v80
     v82 = static 1
-    v311 = call __cat3(0, v308, v82, 0)
-    release? v308
+    v303 = call __cat3(0, v300, v82, 0)
+    release? v300
     v84 = call insertion(v97)
     v85 = call __itoa(v84)
-    v314 = call __cat3(0, v311, v85, 0)
-    release? v311
+    v306 = call __cat3(0, v303, v85, 0)
+    release? v303
     release? v85
-    call __println(v314)
+    call __println(v306)
     ret
     vectors 0: 0 = load 0 0 0; 1 = least 0 0 0
     vectors 1: 0 = load 0 0 0; 1 = most 0 0 0
     vectors 2: 0 = load 0 0 0; 1 = const 1 0 0; 2 = greater 0 1 0; 3 = count 0 2 0
 }
 
-; homes: v90=rbx v91=rax v94=rax v97=rsi v3=rax v101=rdi v102=rax v104=rax v105=rax v108=rbp v5=rax v112=rax v113=rcx v116=rcx v119=rcx v7=rdx v123=rax v124=rcx v127=rcx v130=rcx v9=rdx v134=rax v135=rcx v138=rcx v141=rcx v11=rdx v143=rcx v144=rax v148=r8 v149=r9 v316=rax v317=rax v318=rdx v150=rdx v13=rbx v14=r8 v154=rdi v156=rcx v157=rax v159=r8 v161=r9 v320=rax v321=rax v322=rdx v162=rdx v17=rbx v166=r12 v19=r8 v169=rbx v176=rax v177=rcx v178=rdx v171=r8 v172=rdx v173=r9 v324=rdi v325=r9 v185=rdi v186=rcx v22=rdi v191=r12 v24=r8 v194=rbx v197=rcx v198=rax v202=rdx v203=r8 v204=r9 v206=r9 v27=rdi v209=r12 v29=r8 v212=rbx v31=rax v32=rdi v215=r12 v34=r8 v218=rbx v222=rax v223=rcx v226=rcx v229=rdi v37=rcx v233=rax v234=rcx v237=rcx v240=r12 v39=rcx v244=rax v245=rcx v248=rcx v251=r13 v41=rcx v42=rax v43=rdi v254=r12 v256=rbx v257=rdi v259=r12 v260=rdx v261=rax v46=rbx v47=r8 v265=rdi v49=rax v267=rcx v268=rdx v269=r8 v271=r9 v273=rax v274=rbx v51=rbx v278=r12 v53=r8 v281=rbx v55=rax v56=rdi v284=r12 v58=r8 v287=rbx v60=rax v61=rdi v290=rbp v63=r8 v293=rbx v65=rdi v66=rax v67=rbp v68=rax v69=rax v70=rdi v296=rbp v72=r8 v299=rbx v74=rax v75=rdi v302=rbp v77=r8 v305=rbx v79=rax v80=rdi v308=rbp v82=r8 v311=rbx v84=rax v85=rsi v314=rax
+; homes: v90=rbx v91=rax v94=rax v97=rsi v3=rax v101=rdi v102=rax v104=rax v105=rax v108=rbp v5=rax v112=rax v113=rcx v116=rcx v119=rcx v7=rdx v123=rax v124=rcx v127=rcx v130=rcx v9=rdx v134=rax v135=rcx v138=rcx v141=rcx v11=rdx v143=rcx v144=rax v148=r8 v149=r9 v308=rax v309=rax v310=rdx v150=rdx v13=rbx v14=r8 v154=rdi v156=rcx v157=rax v159=r8 v161=r9 v312=rax v313=rax v314=rdx v162=rdx v17=rbx v166=r12 v19=r8 v169=rbx v176=rax v177=rcx v178=rdx v171=r8 v172=rdx v173=r9 v316=rdi v317=r9 v185=rdi v186=rcx v22=rdi v191=r12 v24=r8 v194=rbx v197=rcx v198=rax v202=rdx v203=r8 v204=r9 v206=r9 v27=rdi v209=r12 v29=r8 v212=rbx v31=rax v32=rdi v215=r12 v34=r8 v218=rbx v222=rax v223=rcx v226=rcx v229=rdi v37=rcx v233=rax v234=rcx v237=rcx v240=r12 v39=rcx v244=rax v245=rcx v248=rcx v251=r13 v41=rcx v42=rax v43=rdi v254=r12 v45=rax v46=rbx v47=r8 v257=rdi v49=rax v259=rcx v260=rdx v261=r8 v263=r9 v265=rax v266=rbx v51=rbx v270=r12 v53=r8 v273=rbx v55=rax v56=rdi v276=r12 v58=r8 v279=rbx v60=rax v61=rdi v282=rbp v63=r8 v285=rbx v65=rdi v66=rax v67=rbp v68=rax v69=rax v70=rdi v288=rbp v72=r8 v291=rbx v74=rax v75=rdi v294=rbp v77=r8 v297=rbx v79=rax v80=rdi v300=rbp v82=r8 v303=rbx v84=rax v85=rsi v306=rax
 ; stack slots: 0
 

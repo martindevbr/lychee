@@ -284,22 +284,26 @@ fn short_jumps(a native.Asm) []bool {
 		if d > 120 || a.code[at - 1] == 0xE8 { continue }
 		to := a.labels[a.jump_to[k]]
 		for p in a.aligns {
-			if p >= min(at, to) && p <= max(at, to) { d += 31 }
+			if p >= min(at, to) && p <= max(at, to) { d += 63 }
 		}
 		out[k] = d <= 120
 	}
 	return out
 }
 
-// Pads with no-op instructions up to the next multiple of 32 bytes, the unit in which
-// processors fetch decoded instructions: a short loop across two of them can take half as
-// long again.
+// Makes room before a loop, up to the next multiple of 64 bytes of the program: the most that shrink
+// can want there.
 fn align_loop(a native.Asm) {
 	append(a.aligns, len(a.code))
-	n := (32 - len(a.code) % 32) % 32
+	n := room_to(a.start + len(a.code), 64)
 	at := len(a.code)
 	for _ in 0..n { append(a.code, 0) }
 	nops(a.code, at, n)
+}
+
+// How many bytes are missing from x to the next multiple of n.
+fn room_to(x int, n int) int {
+	return (n - x % n) % n
 }
 
 // Writes n bytes of instructions that do nothing at a place that exists.
