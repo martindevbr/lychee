@@ -227,7 +227,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_sha512 | 110 | Part of std/crypto: SHA-512 and SHA-384 |
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |
-| csv | 110 | CSV text as rows of fields, following RFC 4180 |
+| csv | 120 | CSV text as rows of fields, following RFC 4180 |
+| csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
 | db | 350 | Embedded database in one file, with a write-ahead log |
 | db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
@@ -388,8 +389,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |
 | x509_verify | 170 | Part of std/x509: chains of certificates up to a root, and name constraints |
-| xlsx | 170 | Spreadsheets of Excel, LibreOffice and others: .xlsx files |
-| xlsx_read | 310 | Part of std/xlsx: from the archive to sheets of text |
+| xlsx | 150 | Spreadsheets of Excel, LibreOffice and others: .xlsx files |
+| xlsx_read | 320 | Part of std/xlsx: from the archive to sheets of text |
 | xlsx_values | 150 | Part of std/xlsx: numbers, dates, and the formats that tell them apart |
 | xlsx_write | 280 | Part of std/xlsx: from sheets of text to the archive |
 | xlsx_xml | 240 | Part of std/xlsx: a small reader of XML, one tag or text at a time |

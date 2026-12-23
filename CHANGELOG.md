@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **`std/csv` reads row by row:** `csv_open`, `csv_from`, `csv_row`, and `csv_row_as` for structs. The totals of a 100 MB file take 4 MB of memory instead of 1,303, and half the time.
+
 ## 0.20.0
 
 Mail, HTTPS connections in half a millisecond, JSON a third faster, and programs that stay as fast after weeks as in the first minute.

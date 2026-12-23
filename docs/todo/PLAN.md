@@ -77,7 +77,6 @@ Measured on Linux on a machine that was not quiet; the shares are firmer than th
 | | Share today | At most |
 |---|---|---|
 | Loading and checking the library in every build, run and test | 49 of 87 million instructions for hello | a third of a hello build |
-| `csv_parse` holds the whole file | 1,256 MB for 100 MB, 1.7 times Go's time | rows one at a time: a few MB, up to 40% of the time |
 | gzip packing: the search for copies | about 70% of the time, twice Go's instructions | half |
 | `read_line` and `split` over a large log | 1.35 times Go's time | a quarter |
 | Page data goes to a template as JSON text | 15% of the server's own processor time | 8% of a request |
