@@ -154,3 +154,12 @@ test "sums modulo n: one path, inside the buffers" {
 test "X25519: one path, inside the buffers" {
 	_all("__x25519", [_out(32), _in(32), _in(32)], [-1, -2, -3], false)
 }
+
+test "ChaCha20: one path, inside the buffers" {
+	for n in [0, 1, 3] { _all("__chacha_hw", [_in(64), _in(512 * n), _out(512 * n)], [-1, -2, -3, n], false) }
+}
+
+test "Poly1305: one path, inside the buffers" {
+	for n in [0, 1, 2, 9] { _all("__poly_hw", [_out(40), _in(16 * n)], [-1, -2, n, 1], false) }
+	for n in [0, 1, 4] { _all("__poly_wide_hw", [_out(40), _in(64 + 128 * n)], [-1, -2, n], false) }
+}

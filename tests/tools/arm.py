@@ -259,7 +259,7 @@ PLANTS = [
     ("the blocks of the counter go up by two at the end of eight", "compiler/arm_crypto.lych", "\t_counters(a, 8)\n", "\t_counters(a, 8)\n\t_v(a, AQ_ADD, 31, 31, 30)\n"),
     ("the middle of a group of an AES-256 key is left out", "compiler/arm_crypto.lych", "am_rri(a, AO_SUBS, 31, 9, 4)", "am_rri(a, AO_SUBS, 31, 9, 5)"),
     ("SHA-256 mixes in a wrong word", "compiler/arm_crypto.lych", "AQ_SHA256SU1, w, 4 + (k + 2) % 4, 4 + (k + 3) % 4", "AQ_SHA256SU1, w, 4 + (k + 1) % 4, 4 + (k + 3) % 4"),
-    ("a processor without AES is taken for one with it", "std/os_linux_arm64.lych", "if has & 24 == 24 { out = 1 }", "out = 1"),
+    ("a processor without AES is taken for one with it", "std/os_linux_arm64.lych", "if has & 24 == 24 { out = out | 1 }", "out = out | 1"),
     ("a product modulo the prime of P-256 loses the last carry of a row", "compiler/arm_numbers.lych", "au_op(a, AU_ADC, t[5], t[5], AR_ZR)", "au_op(a, AO_ADD, t[5], t[5], AR_ZR)"),
     ("X25519 loses the second borrow of a difference", "compiler/arm_x25519.lych", "am_csel(a, 7, 26, AR_ZR, over)\n\tau_op(a, last", "am_csel(a, 7, AR_ZR, AR_ZR, over)\n\tau_op(a, last"),
     ("X25519 leaves a result between p and 2^255", "compiler/arm_x25519.lych", "am_mov_i(a, 11, 19)", "am_mov_i(a, 11, 18)"),
@@ -406,6 +406,17 @@ def reading(op, i, at):
     if op in ("pmull", "pmull2"):
         part = "1d" if op == "pmull" else "2d"
         return f"{op} v{rd}.1q, v{rn}.{part}, v{rm}.{part}"
+    if op == "ld1r":
+        return f"ld1r {{ v{rd}.4s }}, [{r(rn)}]"
+    if op in ("vshl", "vsri"):
+        return f"{op[1:]} v{rd}.4s, v{rn}.4s, #{h(imm)}"
+    if op == "vrev16":
+        return f"rev32 v{rd}.8h, v{rn}.8h"
+    if op == "vtbl":
+        return f"tbl v{rd}.16b, {{ v{rn}.16b }}, v{rm}.16b"
+    if op in ("vtrn1", "vtrn2"):
+        part = "4s" if w else "2d"
+        return f"{op[1:]} v{rd}.{part}, v{rn}.{part}, v{rm}.{part}"
     if op == "vext":
         return f"ext v{rd}.16b, v{rn}.16b, v{rm}.16b, #{h(imm)}"
     if op == "vzero":

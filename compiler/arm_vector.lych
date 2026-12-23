@@ -12,6 +12,8 @@ const AD_LDRQ = 100
 const AD_STRQ = 101
 const AD_LDPQ = 102
 const AD_STPQ = 103
+// four times the 32 bits there
+const AD_LD1R = 104
 // ---- 16 bytes at once
 const AD_VEOR = 110
 const AD_VORR = 111
@@ -35,6 +37,16 @@ const AD_SHA256H = 125
 const AD_SHA256H2 = 126
 const AD_SHA256SU0 = 127
 const AD_SHA256SU1 = 128
+// words of 32 bits: left by imm; right by imm, under the bits of d that are left over
+const AD_VSHL = 130
+const AD_VSRI = 131
+// the halves of each word exchanged
+const AD_VREV16 = 132
+// the bytes of n that m names, 0 for a place outside
+const AD_VTBL = 133
+// the even or the odd parts, of `size` bytes, of n and m in turns
+const AD_VTRN1 = 134
+const AD_VTRN2 = 135
 
 // ---- decoding ----
 
@@ -64,6 +76,24 @@ fn av_decode(w int, i AdInst) {
 	if two == 0x4E284800 { i.op = AD_AESE }
 	if two == 0x4E286800 { i.op = AD_AESMC }
 	if two == 0x5E282800 { i.op = AD_SHA256SU0 }
+	if two == 0x4D40C800 {
+		i.op = AD_LD1R
+		if i.rn == 31 { i.rn = 32 }
+	}
+	if two == 0x6E600800 { i.op = AD_VREV16 }
+	if three == 0x4E000000 { i.op = AD_VTBL }
+	if three & 0xFFBFFFFF == 0x4E802800 { i.op = AD_VTRN1 }
+	if three & 0xFFBFFFFF == 0x4E806800 { i.op = AD_VTRN2 }
+	if i.op == AD_VTRN1 || i.op == AD_VTRN2 { i.size = 4 << _bits(w, 22, 22) }
+	// A shift from 32 to 63 in this field means words of 32 bits.
+	if w & 0xFFE0FC00 == 0x4F205400 {
+		i.op = AD_VSHL
+		i.imm = _bits(w, 20, 16)
+	}
+	if w & 0xFFE0FC00 == 0x6F204400 {
+		i.op = AD_VSRI
+		i.imm = 32 - _bits(w, 20, 16)
+	}
 	if w & 0xFFE08400 == 0x6E000000 {
 		i.op = AD_VEXT
 		i.imm = _bits(w, 14, 11)
@@ -88,7 +118,7 @@ fn av_decode(w int, i AdInst) {
 fn av_has(op int, hwcap int) bool {
 	if op == AD_AESE || op == AD_AESMC { return hwcap & 8 != 0 }
 	if op == AD_PMULL || op == AD_PMULL2 { return hwcap & 16 != 0 }
-	return op < AD_SHA256H || hwcap & 64 != 0
+	return op < AD_SHA256H || op >= AD_VSHL || hwcap & 64 != 0
 }
 
 // ---- parts ----
@@ -241,11 +271,48 @@ fn _sha(t AxThread, i AdInst) {
 	}
 }
 
+// ---- moves inside registers ----
+
+fn _move(t AxThread, i AdInst) {
+	op := i.op
+	if op == AD_VSHL || op == AD_VSRI {
+		d := _words(t, i.rd)
+		for k, x in _words(t, i.rn) {
+			if op == AD_VSHL { d[k] = x << i.imm } else { d[k] = x >> i.imm | (d[k] & (-1 << (32 - i.imm))) }
+		}
+		_set_words(t, i.rd, d)
+		return
+	}
+	if op == AD_VREV16 {
+		_set_words(t, i.rd, map(_words(t, i.rn), x => (x >> 16) | (x << 16)))
+		return
+	}
+	if op == AD_VTBL {
+		from := _bytes_of(t, i.rn)
+		_set(t, i.rd, map(_bytes_of(t, i.rm), k => from[k & 15] * int(k < 16)))
+		return
+	}
+	n := _bytes_of(t, i.rn)
+	m := _bytes_of(t, i.rm)
+	out := make([]int, 16)
+	first := 0
+	if op == AD_VTRN2 { first = i.size }
+	for k in 0..16 {
+		// The pairs of parts: the first is from n, the second from m.
+		pair := k & -(2 * i.size)
+		at := pair + first + (k & (i.size - 1))
+		if k & i.size == 0 { out[k] = n[at] } else { out[k] = m[at] }
+	}
+	_set(t, i.rd, out)
+}
+
 // ---- running ----
 
 fn av_run(s AxSim, t AxThread, i AdInst) {
 	op := i.op
-	if op == AD_AESE || op == AD_AESMC {
+	if op >= AD_VSHL {
+		_move(t, i)
+	} else if op == AD_AESE || op == AD_AESMC {
 		_aes(s, t, i)
 	} else if op == AD_PMULL {
 		_polynomial(t, i.rd, t.d[i.rn], t.d[i.rm])
@@ -317,6 +384,11 @@ fn av_run(s AxSim, t AxThread, i AdInst) {
 
 // 16 bytes as two loads or stores of 8: the processor promises no more.
 fn av_memory(s AxSim, t AxThread, i AdInst, p int, from int) {
+	if i.op == AD_LD1R {
+		v := ax_load(s, t, p, 4, from, 33) & 0xFFFFFFFF
+		if s.fault == 0 { _set_words(t, i.rd, [v, v, v, v]) }
+		return
+	}
 	pair := i.op == AD_LDPQ || i.op == AD_STPQ
 	regs := [i.rd]
 	if pair { append(regs, i.ra) }

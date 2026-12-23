@@ -8,7 +8,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 |---|---|---|
 | arm | 290 | Intermediate form to ARM64 machine code, for Linux |
 | arm_asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
-| arm_crypto | 430 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
+| arm_chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
+| arm_crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
 | arm_crypto_tests | 160 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
 | arm_decode | 420 | Decodes ARM64 instructions, for the simulator |
 | arm_emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
@@ -24,7 +25,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm_sys | 80 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
-| arm_vector | 340 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
+| arm_vector | 410 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
 | arm_x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of arm_numbers.lych |
 | ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 190 | From the lowered program to the homes of its registers: what comes before machine code |
