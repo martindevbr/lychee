@@ -183,9 +183,10 @@ fn __db_refuse(db Db) {
 
 // The main file holds every change: sync it and start the log again.
 fn __db_checkpoint(db Db) ! {
+	// The commit before this could not write the main file. After a sync that failed the next one says that all
+	// is well, and the log is the only whole copy.
+	if !db.open { fail "db: cannot write ${db.path}; the database is closed and db_open replays its log" }
 	if db.walsize <= 32 { return }
-	// After a sync that failed the next one says that all is well, and the log is the only whole copy.
-	if !db.open { fail "db: ${db.path} is closed" }
 	__db_next_epoch(db)?
 }
 
