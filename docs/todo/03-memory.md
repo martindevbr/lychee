@@ -24,3 +24,5 @@ Option (a) keeps the language simple for models. Its cost is a pause, so it shou
 ## 3.4 Return memory to the system (P3, S)
 
 **In short:** freed large blocks go back to the system. The memory of small objects is reused by the program and never given back: release the regions of a size that stay empty.
+
+**Also seen (23 December 2026):** `docs/bench/pipeline.lych` needs 139 MB on Linux at its peak, the same program in Rust 89 MB: a list that grows is copied while the old one is still there. After a pause WSL 2 has to fetch those pages from Windows again, which costs about 15 ms ([MEASUREMENTS.md](../MEASUREMENTS.md#idle)). A list that grows in place where the memory behind it is free (`mremap`, or the end of the heap) would help both.

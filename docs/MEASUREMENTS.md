@@ -4,7 +4,7 @@ Every number of the [README](../README.md) chart, with how it was taken and its 
 
 ## Scoreboard
 
-Where Lychee stands against other languages, updated at each version. The rows on speed, network and the database are from version 0.20, taken on 22 December 2026 on one desktop with nothing else running; where a row names a laptop, or gives tokens, it is older, and its section names the version or the day. Every number is measured with files in this repository; the sections below explain each one and its limits.
+Where Lychee stands against other languages, updated at each version. The rows on speed are from version 0.29.2, taken on 23 December 2026, those on JSON, network and the database from 0.20, taken the day before, all on one desktop with nothing else running; where a row names a laptop, or gives tokens, it is older, and its section names the version or the day. Every number is measured with files in this repository; the sections below explain each one and its limits.
 
 | Measure | Lychee | Python | Rust | Verdict |
 |---|---|---|---|---|
@@ -21,14 +21,14 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | Tokens of an API client decoding nested JSON | 338 | 227 (dicts, unchecked) | not written | 20% fewer than with the Json tree (422), **50% more than Python** |
 | Tokens of a web app: accounts, sessions, CSRF, uploads, static files, database | 1,380 | 2,934 (standard library only) | not written | half of Python |
 | **Speed** (Windows, one core; C and more languages in the table below) | | | | |
-| Calls and arithmetic | 0.088 s | 7.2 s | 0.117 s | 1.3 times faster than Rust; on Linux level with gcc |
+| Calls and arithmetic | 0.090 s | 7.1 s | 0.118 s | 1.3 times faster than Rust; on Linux level with gcc |
 | Allocation (building trees) | 0.038 s | 0.92 s | 0.25 s | 6.6 times faster than Rust, 1.7 times faster than Go |
-| Text and maps | 0.048 s | 0.29 s | 0.16 s | 3.3 times faster than Rust, 2.4 times faster than Go; on Linux 1.07 times the time of C |
+| Text and maps | 0.046 s | 0.29 s | 0.16 s | 3.4 times faster than Rust, 2.5 times faster than Go; on Linux level with C |
 | JSON into structs, 5.3 MB | 0.010 s | 0.134 s (json + dataclasses) | not measured | 13 times faster than Python, 7 times faster than the Json tree |
-| Closures and generics (filter, map, fold, sort by key) | 0.069 s | 2.2 s | 0.066 s | 1.04 times the Rust time on Windows, 0.73 on Linux |
+| Closures and generics (filter, map, fold, sort by key) | 0.070 s | 2.2 s | 0.066 s | 1.05 times the Rust time on Windows, 0.89 on Linux ([0.73 without pauses](#idle)) |
 | HTTP server, 64 keep-alive connections, Windows, on a laptop (i5-12450HX) | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run; [the ceiling of a desktop](measurements/http-server.md) |
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
-| CPU-parallel (primes, 12 threads) | 0.21 s | 9.3 s (processes) | 0.21 s | level with Rust on both systems |
+| CPU-parallel (primes, 12 threads) | 0.21 s | 9.8 s (processes) | 0.21 s | level with Rust on both systems |
 | Build of a small program, Windows, with 0.21 | 16 to 21 ms | none | 0.4 s | the whole process, by [build_time.py](bench/build_time.py); 11 ms on Linux for hello |
 | Hello world executable, Windows | 1,024 bytes, the floor of the format in its normal form | none | 130 KB | 23 KB in 0.17; [how the others were built](measurements/size.md) |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
@@ -59,20 +59,22 @@ The model figures come from eleven sessions of one model (Claude Haiku) on six t
 
 | Program | System | Lychee | C (gcc) | C (clang) | Rust | Go | Java | JavaScript | Python |
 |---|---|---|---|---|---|---|---|---|---|
-| hello (ms) | Windows | **4.5** |  |  | 5.7 | 8.2 | 70 | 45 | 26 |
-| hello (ms) | Linux | 1.4 | 1.5 | **1.4** | 1.5 |  | 24 | 82 | 12.7 |
-| numbers (ms) | Windows | **88** |  |  | 117 | 211 | 223 | 519 | 7,191 |
-| numbers (ms) | Linux | 91 | **89** | 122 | 136 |  | 197 | 601 | 5,407 |
-| trees (ms) | Windows | **38** |  |  | 249 | 62 | 153 | 125 | 915 |
-| trees (ms) | Linux | **34** | 40 | 45 | 79 |  | 81 | 172 | 671 |
-| words (ms) | Windows | **48** |  |  | 157 | 115 | 326 | 248 | 289 |
-| words (ms) | Linux | 45 | 42 | **42** | 76 |  | 312 | 245 | 204 |
-| pipeline (ms) | Windows | 69 |  |  | **66** | 292 | 671 | 448 | 2,190 |
-| pipeline (ms) | Linux | **56** | 174 | 170 | 78 |  | 519 | 600 | 1,869 |
-| parallel, 12 threads | Windows | **0.21 s** |  |  | 0.21 s | 0.25 s | 0.30 s | 0.32 s | 9.31 s |
-| parallel, 12 threads | Linux | 0.23 s | 0.24 s | **0.21 s** | 0.22 s |  | 0.28 s | 0.36 s | 7.44 s |
+| hello (ms) | Windows | **4.4** |  |  | 5.8 | 8.4 | 70 | 46 | 28.4 |
+| hello (ms) | Linux | **1.3** | 1.4 | 1.3 | 1.5 |  | 23.8 | 80 | 12.2 |
+| numbers (ms) | Windows | **90** |  |  | 118 | 212 | 225 | 519 | 7,109 |
+| numbers (ms) | Linux | 93 | **90** | 123 | 136 |  | 199 | 604 | 5,357 |
+| trees (ms) | Windows | **38** |  |  | 251 | 65 | 154 | 124 | 923 |
+| trees (ms) | Linux | **34** | 40 | 45 | 79 |  | 83 | 176 | 678 |
+| words (ms) | Windows | **46** |  |  | 156 | 117 | 326 | 245 | 290 |
+| words (ms) | Linux | **41** | 42 | 42 | 75 |  | 311 | 246 | 204 |
+| pipeline (ms) | Windows | 70 |  |  | **66** | 293 | 673 | 449 | 2,196 |
+| pipeline (ms) | Linux | **69** | 175 | 170 | 77 |  | 539 | 599 | 1,869 |
+| parallel, 12 threads | Windows | **0.21 s** |  |  | 0.21 s | 0.25 s | 0.30 s | 0.32 s | 9.75 s |
+| parallel, 12 threads | Linux | 0.22 s | 0.25 s | 0.22 s | **0.22 s** |  | 0.28 s | 0.36 s | 7.08 s |
 
-Measured with 0.20 on 22 December 2026. Against Rust, Lychee is ahead in all rows but two on Windows: `pipeline`, 4% behind, and `parallel`, level. Against C on Linux it is ahead on allocation (1.2 times gcc) and level, within 10%, on start-up, calls and arithmetic (2% behind gcc) and text (7% behind). It is far ahead of C on `pipeline` only because the C program sorts with `qsort`, which calls a function for each comparison; Rust is the fair neighbour there. `parallel` is level with Rust at every number of threads. (This session showed 0.46 s against 0.32 with 4 threads on Windows: the languages ran one after the other, and something else was busy meanwhile. In 41 runs in turns the medians are 0.338 and 0.350 s; compare.py takes turns there too since.)
+Measured with 0.29.2 on 23 December 2026. Against Rust, Lychee is ahead in all rows but three: `pipeline` on Windows, 5% behind, and `parallel`, level on both systems. Against C on Linux it is ahead on allocation (1.2 times gcc) and level, within 10%, on start-up, calls and arithmetic (4% behind gcc) and text (3% ahead). It is far ahead of C on `pipeline` only because the C program sorts with `qsort`, which calls a function for each comparison; Rust is the fair neighbour there.
+
+<a id="idle"></a>**A pause before a program costs Lychee time on this Linux.** `pipeline` takes 57 ms when it runs at once after another program and 69 to 72 ms after a pause of two seconds, as here, where Python runs before it; 0.20 to 0.29.2 build equally fast programs. Rust (76 ms) and C take the same time in both cases. Lychee takes its memory in pages of 2 MB. The likely reason is that WSL 2 gives such free pages back to Windows while nothing runs, and has to ask for them again; small pages stay. We have not measured a Linux without a virtual machine. The table has the slower figure.
 
 ### Charts
 
@@ -92,11 +94,11 @@ Building and dropping millions of small tree nodes: Lychee is 1.2 times faster t
 
 ![Text and maps](charts/words.svg)
 
-Formatting, splitting and counting strings in a hash map: Lychee is ahead of every other language on Windows; on Linux C is 1.07 times faster, a tie.
+Formatting, splitting and counting strings in a hash map: Lychee is ahead of every other language on Windows; on Linux it is level with C.
 
 ![Closures and generics](charts/pipeline.svg)
 
-Filter, map, fold and sort with function literals: level with Rust on Windows (4% behind) and 1.4 times faster on Linux; the C program sorts with `qsort`, which costs it most of its time.
+Filter, map, fold and sort with function literals: level with Rust on Windows (5% behind) and 1.1 times faster on Linux; the C program sorts with `qsort`, which costs it most of its time.
 
 ![Start-up](charts/hello.svg)
 
