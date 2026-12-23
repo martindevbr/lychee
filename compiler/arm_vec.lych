@@ -170,6 +170,10 @@ fn _access(e AeEmit, load bool, t int, base int, off int) {
 		return
 	}
 	am_rrr(a, AO_ADD, AR_S1, b, _I, 0)
+	if off >= 0 && off % 16 == 0 {
+		aq_mem(a, load, t, AR_S1, off)
+		return
+	}
 	if off < -256 || off > 255 {
 		am_add_off(a, AR_S1, AR_S1, off, AR_S0)
 		off = 0
