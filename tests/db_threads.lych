@@ -248,29 +248,42 @@ fn on_its_copy(req Request, db Db) !Response {
 	return Response{status: 200, body: "ok"}
 }
 
-test "child: a worker whose stack ends in its first use of the database" {
-	if len(args()) != 1 || args()[0] != "first-use" { return }
+// Ends the child: none of the tests behind this one may run in it.
+fn must(ok bool, what str) {
+	if ok { return }
+	println("WRONG: ${what}")
+	exit(4)
+}
+
+fn first_use() ! {
 	db := db_open(tmp_db("first"))?
 	db_put(db, "k", "old")?
 	spawn((db Db) => {
 		http_serve(0, on_its_copy, db) catch e { exit(9) }
 	}, db)
 	base := "http://127.0.0.1:${http_port()?}"
-	// One connection, so one worker. How many calls its stack holds:
+	// How many calls the stack of a worker holds:
 	lo := 0
 	hi := 100000000
 	while hi - lo > 1 {
 		mid := (lo + hi) / 2
 		if http_get("${base}/calls/${mid}")?.status == 200 { lo = mid } else { hi = mid }
 	}
-	assert http_get("${base}/first/${lo - 20}")?.status == 500
-	assert http_get("${base}/get")?.body == "old"
+	// The first use gets a little more room each time, so that the stack ends at every stage of it.
+	room := 0
+	while http_get("${base}/first/${lo - room}")?.status == 500 { room += 1 + room / 4 }
 	db_put(db, "k", "new")?
 	// It has to see what others commit, and must not write over it.
-	assert http_get("${base}/get")?.body == "new"
-	assert http_get("${base}/put")?.status == 200
-	assert db_get(db, "k") == "new" && db_get(db, "worker") == "1"
+	got := http_get("${base}/get")?.body
+	must(got == "new", "the worker reads ${got} after a commit, with room for ${room} calls")
+	must(http_get("${base}/put")?.status == 200, "the worker cannot write")
+	must(db_get(db, "k") == "new" && db_get(db, "worker") == "1", "the write of the worker took a commit back")
 	println("all right")
+}
+
+test "child: a worker whose stack ends in its first use of the database" {
+	if len(args()) != 1 || args()[0] != "first-use" { return }
+	first_use() catch e { must(false, e) }
 	exit(0)
 }
 
@@ -279,5 +292,7 @@ test "a runtime error in the first use of a Db by a thread leaves a copy that jo
 	r := run("\"${exe_path()}\" first-use")?
 	if r.code != 0 { println("the child ended with ${r.code}: ${r.out} ${r.err}") }
 	assert r.code == 0 && contains(r.out, "all right")
+	// The stack did end inside of the first use, before that worked.
+	assert contains(r.err, "at db_get")
 	cleanup("${exe_path()}-first.db")
 }
