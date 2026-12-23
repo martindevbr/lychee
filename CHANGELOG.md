@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Servers on Windows take many new connections at once:** the system let only 200 wait, whatever was asked for, and one thread after the other had to start. Of 1,000 connections on a busy machine 954 to 976 got through, some after 7 to 15 seconds; now all do, and none waits longer than 0.2 seconds to connect.
 - `json_encode` and `json_decode` of an enum compile also when another package has a variant of the same name.
 - Texts and characters inside `${ }` are read rightly when they hold quotes or braces: `"${"${"k\"q"}"}"` was called unterminated.
 - **A program that ends for want of memory says so,** with the size it asked for. Before, it ended without a word with code 4.

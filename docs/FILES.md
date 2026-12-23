@@ -276,7 +276,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_seats | 240 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
-| http_serve | 550 | Part of std/http: http_serve, its workers and the event loop |
+| http_serve | 560 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
