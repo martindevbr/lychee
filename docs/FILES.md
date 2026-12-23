@@ -90,7 +90,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/names | 310 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 220 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 230 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/target | 100 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 320 | Lowers calls and intrinsics |
@@ -262,10 +262,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http | 420 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
-| http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
+| http_conn | 530 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
-| http_serve | 570 | Part of std/http: http_serve, its workers and the event loop |
+| http_seats | 410 | Part of std/http: the threads of http_serve, which change places when a handler takes long, and what log_metrics tells of a server |
+| http_serve | 600 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
@@ -291,7 +292,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | linalg_svd | 460 | Part of std/linalg: singular values, and what is read from them |
 | linalg_waves | 180 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | log | 380 | Log lines with a level and fields, counters and times |
-| log_metrics | 250 | Part of std/log: counters and times, given out as text for Prometheus |
+| log_metrics | 280 | Part of std/log: counters and times, given out as text for Prometheus |
 | mail | 130 | Sending mail through a mail server |
 | mail_dkim | 100 | Part of std/mail: signing a message for a domain (DKIM, RFC 6376), with rsa-sha256 |
 | mail_form | 260 | Part of std/mail: a message as a struct becomes the text that travels (RFC 5322 and MIME) |
@@ -389,7 +390,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
 | tls_windows_shared | 260 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | url | 240 | URLs, percent-encoding and query strings |
-| web | 370 | Websites on top of std/http, safe by default |
+| web | 380 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_session | 200 | Part of std/web: sessions, logins and cookies |
 | ws | 320 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |

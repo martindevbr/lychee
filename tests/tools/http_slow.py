@@ -1,5 +1,5 @@
 """Do the connections of http_serve keep their order and their bytes while slow handlers hand
-their places from thread to thread? Linux, where the event loops are (std/http_file, "seats").
+their places from thread to thread? Linux, where the event loops are (std/http_seats).
 
     python3 tests/tools/http_slow.py [--secs 20] [--seed N] [--conns 60] [--tls] [--silent]
 

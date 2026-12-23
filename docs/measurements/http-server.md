@@ -23,6 +23,17 @@ Each figure is the range of two to four runs of 10 seconds; in every pair of run
 
 On this machine no: Lychee is at 92 to 95% of the best server that does nothing, and neither completion ports nor registered I/O move the limit. About nine tenths of the processor time on both sides is spent in Windows, on the loopback connection. The load program alone takes some 45 us of a processor for each request, so 500,000 of them would need 22 processors for the load before any server had answered. With less beside it the same machine gave 110,000 to 130,000 for Lychee and for Rust. Only another method would give more: several requests at once on each connection, or a load from other machines.
 
+**Fast requests beside slow ones.** [slow.py](../bench/http/slow.py) keeps 32 connections open that ask for `/` every few milliseconds, and others that ask for a path whose handler takes long, without a pause, for 4 seconds. Linux (WSL 2) on the Ryzen 5 5600GT, 23 December 2026, on a busy machine; before and after threads took over the loops of slow handlers:
+
+| Slow connections | Worst fast answer | Fast answers | Slow answers |
+|---|---|---|---|
+| none | 0.6 ms, now 0.8 | 24,770, now 24,808 | |
+| 8, the handler waits 200 ms | 599 ms, now 39 | 8,184, now 24,646 | 141, now 160 |
+| 32, the handler waits 200 ms | 1,798 ms, now 66 | 2,602, now 24,555 | 241, now 640 |
+| 8, the handler computes for 50 ms | 248 ms, now 32 | 14,923, now 24,683 | 403, now 640 |
+
+What is left of the worst times comes from the first moments: once a connection has sent a slow request it keeps its thread while it goes on. Without slow handlers the throughput is the same, 181,000 against 182,000 requests/s (medians of 10 rounds in turns), and so is the processor time of an idle server. Windows, where each connection has a thread, answered all fast requests within 0.4 ms beside 8 slow ones, before and after. `tests/tools/http_slow.py` checks that nothing is lost or mixed up on the way.
+
 **CPU-parallel work.** Counting the primes below 10 million by trial division, split over threads ([parallel.lych](../bench/parallel.lych), [parallel.rs](../bench/parallel.rs), timed by [par_time.py](../bench/par_time.py), high priority, up to 8 threads on the performance cores, median of 5 runs):
 
 | Threads | 1 | 2 | 4 | 8 | 12 |

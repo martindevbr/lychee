@@ -13,7 +13,7 @@
 // type, as the second argument of handler(req, state); channels inside it stay shared.
 //
 // A handler that takes long would hold up the other connections of an event loop. So another
-// thread takes the loop over meanwhile, and the first one ends its request (std/http, "seats").
+// thread takes the loop over meanwhile, and the first one ends its request (std/http_seats).
 //
 // The thread that called http_serve only watches: when the program is asked to stop
 // (stopping()), the workers stop accepting, finish the requests in progress, close idle
@@ -54,6 +54,8 @@ struct HttpWorker {
 	// The number of the handler's call now, and whether another thread has taken the seat over.
 	turn int
 	relieved bool
+	// Where the thread of http_serve says that it sleeps.
+	nap int
 	// For log_metrics: the path of the last request, and the objects that this thread has told of.
 	path str
 	told int
@@ -246,7 +248,7 @@ fn __http_start(w HttpWorker) ! {
 		for i in 0..more { spawn(__http_worker, r) }
 	}
 	if shared { w.server = first }
-	if events && __xchg(__proc_block() + 2296, 0) == 0 { w.seats = __seats_new(n, room) }
+	if events && __xchg(__proc_block() + 2296, 0) == 0 { __seats_new(w, n, room) }
 	for i in 0..n {
 		if !shared {
 			// The first worker takes the socket opened here; the others open their own.
@@ -263,7 +265,7 @@ fn __http_start(w HttpWorker) ! {
 	looked := time_ms()
 	while !stopping() {
 		if all := w.seats {
-			sleep(5)
+			__seats_rest(all)
 			__seats_look(all, w)
 		} else {
 			sleep(50)

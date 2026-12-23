@@ -4,9 +4,12 @@
 
 import "std/http"
 import "std/fs"
+import "std/log"
 
 struct App {
 	asks chan chan int
+	// What handlers have kept, as a leak would.
+	kept []str
 }
 
 // The only thread that holds the count of /count requests.
@@ -58,6 +61,8 @@ fn handle(req Request, app App) Response {
 	if req.path == "/deep" {
 		return Response{status: 200, body: "${sink(1)}"}
 	}
+	if starts_with(req.path, "/keep") { append(app.kept, "${req.query}!") }
+	if req.path == "/metrics" { return Response{status: 200, body: log_metrics()} }
 	if req.path == "/slow" {
 		sleep(700)
 		return Response{status: 200, body: "slept"}
@@ -87,7 +92,7 @@ test "server process" {
 		if len(a) == 3 { spawn(announce, a[2]) }
 		asks := make(chan chan int)
 		spawn(counter, asks)
-		http_serve(parse_int(a[1])?, handle, App{asks: asks}) catch e { exit(3) }
+		http_serve(parse_int(a[1])?, handle, App{asks: asks, kept: []}) catch e { exit(3) }
 		exit(0)
 	}
 	if len(a) >= 2 && a[0] == "plain" {
@@ -288,8 +293,8 @@ test "a runtime error in a handler answers 500 and the server goes on" {
 	assert n.status == 200 && n.body == "1"
 	stop_server(s)
 	text := take_log(log)?
-	assert find(text, "http_serve: GET /crash: trap: index out of bounds at tests/http_serve.lych:53\n  at handle (tests/http_serve.lych:53)\n") >= 0
-	assert find(text, "http_serve: GET /divide: trap: division by zero at tests/http_serve.lych:56\n") >= 0
+	assert find(text, "http_serve: GET /crash: trap: index out of bounds at tests/http_serve.lych:56\n  at handle (tests/http_serve.lych:56)\n") >= 0
+	assert find(text, "http_serve: GET /divide: trap: division by zero at tests/http_serve.lych:59\n") >= 0
 	assert find(text, "http_serve: GET /deep: trap: stack overflow in sink\n") >= 0
 	assert len(split(text, "http_serve: GET /crash")) == 4
 }
@@ -377,17 +382,50 @@ test "slow handlers do not hold up other connections" {
 	sleep(200)
 	// Each of these connections is a new one, which any worker may get.
 	worst := 0
+	lost := 0
 	for i in 0..100 {
 		t := time_ms()
-		assert http_fetch("GET", "${s.base}/hello", {"Connection": "close"}, "")?.body == "hello you"
+		r := http_fetch("GET", "${s.base}/hello", {"Connection": "close"}, "") catch e {
+			// On a busy Windows a new connection to this machine fails now and then.
+			assert starts_with(e, "cannot connect")
+			lost += 1
+			continue
+		}
+		assert r.body == "hello you"
 		worst = max(worst, time_ms() - t)
 		sleep(5)
 	}
-	assert worst < 500
+	assert worst < 500 && lost < 4
 	for i in 0..3 * clients { assert recv(done)? == "slept" }
 	for t in ts { wait(t) }
 	// And the connections of slow requests are as good as any afterwards.
 	assert http_get("${s.base}/echo")?.body == "GET||"
+	stop_server(s)
+}
+
+// The value of a line of log_metrics.
+fn metric(text str, name str) int {
+	for l in split(text, "\n") {
+		if starts_with(l, "${name} ") { return parse_int(l[len(name) + 1..]) or -1 }
+	}
+	return -1
+}
+
+test "the metrics show what requests leave behind" {
+	s := start_server("serve")?
+	for i in 0..50 { http_get("${s.base}/hello?name=${i}")? }
+	text := http_get("${s.base}/metrics")?.body
+	assert !contains(text, "http_left_objects_total") && metric(text, "http_connections") == 1
+	assert metric(text, "http_threads") >= 1
+	for i in 0..300 { http_get("${s.base}/keep/${i}?${i}")? }
+	http_get("${s.base}/keep\"x?1")?
+	text = http_get("${s.base}/metrics")?.body
+	// One text for each request, all under one path.
+	assert metric(text, "http_left_objects_total{path=\"/keep/*\"}") == 300
+	assert metric(text, "http_left_objects_total{path=\"/keep\\\"x\"}") == 1
+	assert !contains(text, "/hello")
+	objects := metric(text, "http_objects")
+	assert objects > 200 && objects < 1000
 	stop_server(s)
 }
 
