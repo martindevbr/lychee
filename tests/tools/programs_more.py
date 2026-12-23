@@ -130,9 +130,11 @@ class More(Values):
         sc.vars.append((v, t, True))
 
     def leave(self, sc, out):
-        """A value or away: or continue, or break, or return."""
+        """A value or away: or continue, or break, or return, or fail."""
         r, t = self.r, self.type(sc.pkg, 1, False)
         ways = (["break", "continue"] if sc.loop else []) + ([["return ", self.ex(sc.ret, 1, sc, True)]] if sc.ret else [])
+        if sc.fall:
+            ways.append(['fail cut("left ${', self.any_of(sc), '}")'])
         if not ways:
             return
         o = self.paths(("opt", t), sc)

@@ -88,7 +88,7 @@ A function whose return type starts with `!` (`!int`, or `!` alone) can `fail "m
 
 ```
 v := f()?                    // pass the error up, in a function with `!` or a test
-v := f() or 0                // a default; also `or break`, `or continue`, `or return x`
+v := f() or 0                // a default; also `or break`, `or continue`, `or return x`, `or fail "message"`
 v := f() catch e { return }  // e is the message; the block leaves (return, fail, continue, exit) or ends with a value
 ```
 

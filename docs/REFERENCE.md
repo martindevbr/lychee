@@ -866,7 +866,7 @@ v := f() or 0                  // use a default value
 v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
 v := f() catch e { -1 }        // or ends with a value of the same type as the call
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
-v := f() or continue           // also break, return and return x: leave when there is no value
+v := f() or continue           // also break, return, return x and fail "message": leave when there is no value
 v := f() or g() or 0           // the first that has a value
 ```
 
@@ -883,7 +883,7 @@ A `?T` holds a `T` or `none`. Use it with:
 ```
 if v := maybe { use(v) } else { }     // v is the plain T inside the block
 v := maybe or default_value
-line := read_line() or break          // also continue, return and return x; the same for m[k]
+line := read_line() or break          // also continue, return, return x and fail "message"; the same for m[k]
 if maybe == none { }
 var cur ?Node = none
 ```

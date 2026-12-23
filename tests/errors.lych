@@ -407,3 +407,59 @@ test "passing asserts keep nothing" {
 	}
 	assert live_objects() == before
 }
+
+// ---- `or fail` ----
+
+struct Hold {
+	v ?int
+	name str
+}
+
+fn upto(n int) !int {
+	if n > 5 { fail "g ${n}" }
+	return n
+}
+
+fn only(n int) ! { if n > 5 { fail "no" } }
+
+fn entry(m map[str]int, k str) !int { return m[k] or fail "no ${k}" }
+
+fn shout(o ?str) !str {
+	s := o or fail "none"
+	return s + "!"
+}
+
+fn above(n int) !int { return (upto(n) or fail "over: ${n}") + 1 }
+
+fn lens(xs []?[]int) !int {
+	n := 0
+	for x in xs { n += len(x or fail "hole after ${n}") }
+	return n
+}
+
+fn quiet(n int) ! { only(n) or fail "e ${n}" }
+
+fn named(r Hold) !int {
+	t := "tmp ${r.name}"
+	return r.v or upto(9) or fail "${t} has none"
+}
+
+fn flag(bs []bool, o ?bool) !bool { return o or fail "unset" }
+
+test "or fail" {
+	m := {"a": 1}
+	assert entry(m, "a")? == 1 && error_of(entry(m, "z")) == "no z"
+	assert shout("x")? == "x!" && error_of(shout(none)) == "none"
+	assert above(1)? == 2 && error_of(above(9)) == "over: 9"
+	var xs []?[]int = [[1], [2, 3]]
+	assert lens(xs)? == 3
+	append(xs, none)
+	assert error_of(lens(xs)) == "hole after 3"
+	assert error_of(quiet(1)) == none && error_of(quiet(7)) == "e 7"
+	assert named(Hold{v: 3})? == 3 && error_of(named(Hold{name: "q"})) == "tmp q has none"
+	assert flag([], false)? == false && error_of(flag([], none)) == "unset"
+	f := fn(x int) !int { return upto(x) or fail "lit" }
+	assert f(2)? == 2 && error_of(f(8)) == "lit"
+	n := m["b"] or m["a"] or fail "neither"
+	assert n == 1
+}
