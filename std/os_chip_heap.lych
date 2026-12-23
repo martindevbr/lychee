@@ -251,3 +251,29 @@ fn __chip_free(p int) {
 fn __chip_free_items(buf int, n int) {
 	for k in 0..n { __dec(__ld(buf + k * 8)) }
 }
+
+// ---- cycles (std/prelude_cycles.lych) ----
+
+global __cyc_at int
+
+fn __chip_cyc_state() int {
+	return __cyc_at
+}
+
+fn __chip_cyc_keep(s int) {
+	__cyc_at = s
+}
+
+// A search is due much earlier than on a PC, where 4096 objects are nothing.
+fn __chip_cyc_suspects() int {
+	return 64
+}
+
+// Blocks come in steps of 16 bytes.
+fn __chip_cyc_grain() int {
+	return 4
+}
+
+fn __chip_cyc_pages() int {
+	return 1
+}

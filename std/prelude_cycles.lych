@@ -322,7 +322,7 @@ fn __cyc_push(a int, v int) {
 
 fn __cyc_room(a int, n int) {
 	old := __ld(a)
-	if old == 0 || __ldb(old - 1) != __LARGE_CLASS || !__large_more(old, n * 16) {
+	if old == 0 || !__pages() || __ldb(old - 1) != __LARGE_CLASS || !__large_more(old, n * 16) {
 		to := __raw_unset(max(n * 16, 504))
 		if old != 0 {
 			__copy(to, old, n * 8)
@@ -373,6 +373,11 @@ fn __cyc_grain() int {
 	return 5
 }
 
+// How many pages are made at once.
+fn __cyc_pages() int {
+	return 7
+}
+
 // Address of the entry of an object, or 0 when its region has no page.
 fn __cyc_entry(s int, p int) int {
 	r := (p >> (__cyc_grain() + 7)) + 1
@@ -400,10 +405,10 @@ fn __cyc_make(s int, p int) int {
 	if __ld(s + __CS_USED) * 2 >= __ld(s + __CS_MASK) { __cyc_regions(s) }
 	left := __ld(s + __CS_LEFT)
 	if left == 0 {
-		b := __raw_unset(7176)
+		b := __raw_unset(__cyc_pages() * 1024 + 8)
 		__st(b, __ld(s + __CS_BLOCK))
 		__st(s + __CS_BLOCK, b)
-		left = 7
+		left = __cyc_pages()
 	}
 	__st(s + __CS_LEFT, left - 1)
 	page := __ld(s + __CS_BLOCK) + left * 1024 - 1016
@@ -446,7 +451,7 @@ fn __cyc_reset(s int) {
 			b = next
 		}
 		__st(s + __CS_BLOCK, b)
-		__st(s + __CS_LEFT, 7)
+		__st(s + __CS_LEFT, __cyc_pages())
 	}
 	if __ld(s + __CS_MASK) > 1024 {
 		__rawfree(__ld(s + __CS_REGIONS))
