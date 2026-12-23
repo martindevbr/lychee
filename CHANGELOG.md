@@ -4,6 +4,11 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `x or fail "message"`, for optionals, map lookups and calls that can fail.
+- `pop(xs)` takes the last element off a list and gives it. A function of your own with that name still wins.
+- `if v := m[k] { } else { }` and `while v := m[k] { }` look a key up once. For a map of optionals, a missing key goes to `else`.
+- A list of constants that is only read is part of the program's data and no longer built at each use: `contains(WORDS, x)` is five times as fast. A `const` list may name other constants: `const ALL = [FIRST, 2, 3]`.
+- `sort_by` takes a bool or a list as key, `x => [-x.age, x.id]`, and names the allowed keys in one message.
 - Loops that carry a flag or a small state from turn to turn (scanners, parsers, tokenizers) get a copy for each state and no longer ask for it: counting words takes 0.39 ns per byte instead of 0.64, a text with escapes less than half of what it took.
 - Products of matrices written with `i * n + j` step their addresses and take four turns at a time, with every overflow check: 0.42 ns per step instead of 0.59.
 - Loops that cut or join texts read the length of a list once.
