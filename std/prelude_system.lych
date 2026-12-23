@@ -12,6 +12,17 @@ fn args() []str {
 // One line from standard input without the line ending, or none at the end of input.
 fn read_line() ?str {
 	flush()
+	at := __find_byte(__ib, __ip, __ie, 10)
+	if at == __ie { return __read_long() }
+	// The whole line is there, as most are.
+	from := __ip
+	__ip = at + 1
+	if at > from && __ldb(__ib + at - 1) == 13 { at -= 1 }
+	return __take_str(__part(__ib, __ie, from, at - from))
+}
+
+// A line of which the buffer has the start or nothing.
+fn __read_long() ?str {
 	line := make([]byte, 0)
 	any := false
 	while true {
@@ -23,7 +34,7 @@ fn read_line() ?str {
 		}
 		any = true
 		from := __ip
-		while __ip < __ie && __ldb(__ib + __ip) != 10 { __ip = __ip + 1 }
+		__ip = __find_byte(__ib, from, __ie, 10)
 		n := __ip - from
 		b := __addr(line)
 		if __ld(b) + n > __ld(b + 8) { __grow(b, 1, (__ld(b) + n) * 2) }
