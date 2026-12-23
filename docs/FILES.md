@@ -144,7 +144,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/unroll | 150 | Pass: four turns of a short loop at a time |
 | opt/values | 520 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
-| opt/vec | 520 | Pass: loops over lists, two or four turns at a time |
+| opt/vec | 540 | Pass: loops over lists, two or four turns at a time |
 | opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_tests | 520 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |

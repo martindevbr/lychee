@@ -259,3 +259,77 @@ test "the smallest, the largest and a count" {
 	assert widest([7]) == [7, 7, 1]
 	assert most(9223372036854775803, 4) == 9223372036854775807
 }
+
+// The end of these loops may lie far below their start: no turn, also with vectors and with the
+// routine for sums.
+fn ones(a []float, n int) {
+	if n > len(a) { return }
+	i := 2
+	while i < n {
+		a[i] = 1.0
+		i += 1
+	}
+}
+
+fn sum_until(xs []int, n int) int {
+	if n > len(xs) { return -1 }
+	t := 0
+	i := 2
+	while i < n {
+		t += xs[i]
+		i += 1
+	}
+	return t
+}
+
+test "a loop that ends below its start" {
+	least := -9223372036854775807 - 1
+	for n in [least, least + 1, least + 2, -5, 0, 2] {
+		a := make([]float, 20)
+		ones(a, n)
+		assert a == make([]float, 20) && sum_until(make([]int, 100, 3), n) == 0
+	}
+	assert sum_until(make([]int, 100, 3), 100) == 294
+}
+
+// One list by two names: what a turn stores is what it reads after that.
+fn ends_after(a []int, b []int) []int {
+	low := 1000
+	high := -1000
+	for i in 0..len(a) {
+		a[i] = 5
+		x := b[i]
+		if x < low { low = x }
+		if x > high { high = x }
+	}
+	return [low, high]
+}
+
+// What it reads was stored some turns before.
+fn ends_before(a []int) []int {
+	low := 1000
+	high := -1000
+	for i in 8..len(a) {
+		x := a[i - 8]
+		if x < low { low = x }
+		if x > high { high = x }
+		a[i] = x + 1
+	}
+	return [low, high]
+}
+
+test "the smallest and the largest of a list that the loop writes" {
+	xs := make([]int, 100, 7)
+	assert ends_after(xs, xs) == [5, 5] && ends_after(xs, make([]int, 100, 7)) == [7, 7]
+	assert ends_before(make([]int, 100, 7)) == [7, 18]
+}
+
+fn far_sum(xs []int, first int) int {
+	t := 0
+	for i in 0..len(xs) { t += xs[wrapping_add(wrapping_add(i, -9223372036854775807 - 1), first)] }
+	return t
+}
+
+test "an index with the smallest int in it" {
+	assert far_sum(make([]int, 20, 1), -9223372036854775807 - 1) == 20
+}

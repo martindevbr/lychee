@@ -302,7 +302,8 @@ fn _adding(add int, size int, step int) ir.Func {
 
 test "only a plain checked sum of words is made with vectors" {
 	f := _adding(ir.IB_ADDO, ir.IS_Q8, 1)
-	assert opt.sums(f, 7) && len(f.blocks) == 6
+	// Three blocks before it: may it make a turn, is it long enough, the call.
+	assert opt.sums(f, 7) && len(f.blocks) == 7
 	calls := 0
 	for b in f.blocks { calls += len(filter(b.insts, i => i.op == ir.IR_CALL && i.sub == ir.OP_LEAF && i.x == 7)) }
 	assert calls == 1
