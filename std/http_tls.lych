@@ -168,10 +168,10 @@ fn __http_redirect_https(cn HttpServerConn, path str, query str, headers map[str
 	for i, c in host {
 		if c == ':' { end = i }
 		if c == ']' { end = len(host) }
-		if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '.' && c != '-' && c != '_' && c != ':' && c != '[' && c != ']' { return __http_refuse(cn, 400) }
+		if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '.' && c != '-' && c != '_' && c != ':' && c != '[' && c != ']' { return __http_reject(cn, 400, "bad request: a host with a character that is not allowed") }
 	}
 	host = host[..end]
-	if host == "" { return __http_refuse(cn, 400) }
+	if host == "" { return __http_reject(cn, 400, "bad request: no host") }
 	to := "https://${host}"
 	if cn.to_https != 443 { to += ":${cn.to_https}" }
 	if !starts_with(path, "/") { path = "/" }

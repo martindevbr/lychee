@@ -227,6 +227,12 @@ def going_away():
     clean("end")
 
 
+def junk():
+    """The whole boundary with something else behind it, by chance or not, is a boundary."""
+    got = ask("POST", "/up", b"--" + B.encode() + b'\r\nContent-Disposition: form-data; name="f"; filename="x"\r\n\r\nabc\r\n--' + B.encode() + b"junk" * 50, MULTI)
+    check("a 400 says why", got[0] == 400 and got[1] == b"bad request: bad multipart boundary line\n", got)
+
+
 def limits():
     # Too large is said before the body is sent, and arrives although the body follows.
     for path, ctype, n, status in [("/up", MULTI, 2000 * 1048576 + 1, 413), ("/up/small", MULTI, 5001, 413), ("/up/small/x", "a/b", 5001, 413), ("/len", "a/b", 16777217, 413), ("/raw", "text/plain", 16777217, 413), ("/upper", "a/b", 16777217, 413)]:
@@ -585,6 +591,7 @@ def main():
                     os.remove(mine)
                 uploads(mode)
                 going_away()
+                junk()
                 limits()
                 announced(p)
                 memory(p, a.mb, 4)
