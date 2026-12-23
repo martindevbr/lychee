@@ -139,7 +139,12 @@ class Gen(Values):
             out.append(St(["var %s %s = " % (v, self.ty(t[1], sc.pkg)), self.ex(t[1], 2, sc, True)]))
             out.append(St(["if len(%s) > 0 { %s = %s }" % (t[2], p, v)]))
         elif t[0] == "field":
+            v = self.new() if t[1][0] not in ("opt", "fn") and r.randrange(3) == 0 else None
+            if v:
+                out.append(St(["%s := %s" % (v, p)]))
             out.append(St([p + " = ", self.ex(t[1], 2, sc, True)]))
+            if v:
+                sc.vars.append((v, t[1], True))
         elif t[0] == "map":
             if k < 4:
                 out.append(St(["if len(%s) < 20 { %s[" % (p, p), self.ex((t[1],), 1, sc), "] = ", self.ex(t[2], 2, sc, True), " }"]))
@@ -154,8 +159,16 @@ class Gen(Values):
             out.append(St(["if len(%s) > 0 { %s[%d %% len(%s)] = %s }" % (p, p, r.randrange(9), p, v)]))
         elif k == 3:
             out.append(St(["if len(%s) > 2 { remove(%s, %d) }" % (p, p, r.randrange(3))]))
-        elif k == 4:
+        elif k == 4 and r.randrange(2):
             out.append(St(["reverse(%s)" % p]))
+        elif k == 4:
+            # What was in the list is still in use when a call has emptied it.
+            v = self.new()
+            out.append(St(["%s := at(%s, %d, " % (v, p, r.randrange(3)), self.ex(t[1], 0, sc), ")"]))
+            out.append(St(["refill(%s, " % p, self.ex(t[1], 1, sc), ")"]))
+            sc.vars.append((v, t[1], True))
+            if not sc.quiet and sc.fn.lines + sc.mult < 40:
+                out.append(self.show(sc, X(t[1], [v], self.zero(t[1], sc.pkg))))
         else:
             s = sc.inner()
             s.frozen |= {t, ("field", t)}
@@ -368,6 +381,7 @@ class Gen(Values):
             "fn cut(s str) str { return s[..min(len(s), 80)] }",
             "fn tame(x float) float { return min(max(x, -1000000.0), 1000000.0) }",
             "fn at[T](xs []T, i int, d T) T {\n\tif len(xs) == 0 { return d }\n\treturn xs[abs(i % len(xs))]\n}",
+            "fn refill[T](xs []T, v T) {\n\twhile len(xs) > 0 { remove(xs, len(xs) - 1) }\n\tappend(xs, v)\n}",
             "fn pick[T](c bool, a T, b T) T {\n\tif c { return a }\n\treturn b\n}",
             "fn twice[T](x T, f fn(T) T) T { return f(f(x)) }",
             "fn boxed[T](xs []T) Box[T] {\n\tb := Box[T]{all: xs, last: none}\n\tif len(xs) > 0 { b.last = xs[len(xs) - 1] }\n\treturn b\n}",

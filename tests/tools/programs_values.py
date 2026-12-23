@@ -221,12 +221,21 @@ class Values:
         if self.is_struct(t):
             parts = [self.ty(t, pkg) + "{"]
             for i, (n, f) in enumerate(self.fields(t)):
-                parts += [", " if i else "", n + ": ", self.ex(f, d - 1, sc, True)]
+                parts += [", " if i else "", n + ": ", self.ex(f, d - 1, self.without(sc, t, f), True)]
             return X(t, parts + ["}"], z)
         v, ts = r.choice(self.variants(t))
         if d <= 0 or not ts:
             return X(t, [z if ts else self.q(pkg, t[1], v)], z)
-        return X(t, [self.q(pkg, t[1], v), "("] + self.commas([self.ex(a, d - 1, sc, True) for a in ts]) + [")"], z)
+        return X(t, [self.q(pkg, t[1], v), "("] + self.commas([self.ex(a, d - 1, self.without(sc, t, a), True) for a in ts]) + [")"], z)
+
+    def without(self, sc, t, part):
+        """The scope for a part of a value of type t. One that can hold another t gets no variable
+        that does: twice itself inside itself, again and again, would grow without end."""
+        if t not in self.reach(part):
+            return sc
+        s = sc.inner()
+        s.vars = [v for v in sc.vars if t not in self.reach(v[1])]
+        return s
 
     def apart(self, sc):
         """The scope of a function value. It may be called while a list that it could change is

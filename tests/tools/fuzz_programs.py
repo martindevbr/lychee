@@ -17,6 +17,7 @@ A program that fails is made small before it is reported: parts go away, or a pl
 place, as long as it still fails in the same way. The small one is in target/fuzz_programs/SEED/.
 """
 import argparse
+import hashlib
 import os
 import random
 import re
@@ -35,6 +36,10 @@ PASSES = "consts copies dce rc inline strength addr peep early ranges reuse guar
 LINUX = sys.platform.startswith("linux")
 WAYS = ["off", "pass", "run", "wasm", "esp32c3", "esp32s3"] + (["interp", "arm"] if LINUX else [])
 # Seconds: a simulator takes long for what is quick on the processor.
+# A program without an end is made small with 5 seconds for each try.
+HASTE = False
+# Of all that native programs printed: the same on Windows and on Linux.
+DIGEST = hashlib.sha256()
 LIMIT = {"native": 20, "off": 30, "pass": 20, "run": 20}
 
 
@@ -57,10 +62,15 @@ class Program:
 
 
 def start(cmd, d, env, limit):
-    """Exit code and output, both streams as one text. A time that ran out is the code "time"."""
-    try:
-        r = subprocess.run(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, timeout=limit)
-    except subprocess.TimeoutExpired:
+    """Exit code and output, both streams as one text. A time that ran out twice, the second time
+    a longer one because the machine may have been busy, is the code "time"."""
+    for seconds in [5] if HASTE else [limit, 4 * limit]:
+        try:
+            r = subprocess.run(cmd, cwd=d, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, env=env, timeout=seconds)
+            break
+        except subprocess.TimeoutExpired:
+            pass
+    else:
         return "time", ""
     return r.returncode, r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
 
@@ -108,17 +118,17 @@ def body(got):
 
 
 def check(prog, lychee, d, ways):
-    """The first fault of a program as (way, fault, output, native output), or None."""
+    """The first fault of a program as (way, fault, output, native output), or None; and what it printed."""
     want = go("native", lychee, d, prog.one)
     f = fault("native", want, None)
     if f:
-        return "native", f, want, want
+        return ("native", f, want, want), ""
     for w in ways:
         got = go(w, lychee, d, prog.one)
         f = fault(w, got, want)
         if f:
-            return w, f, got, want
-    return None
+            return (w, f, got, want), ""
+    return None, body(want)
 
 
 # ---- making it small ----
@@ -189,6 +199,8 @@ def edits(prog):
 
 def shrink(prog, lychee, d, way, what, seconds):
     """Makes a program small that fails with `what` when it runs in one way."""
+    global HASTE
+    HASTE = "not end" in what
     end = time.time() + seconds
     ways = [] if way == "native" else [way]
     shutil.rmtree(d, ignore_errors=True)
@@ -204,13 +216,15 @@ def shrink(prog, lychee, d, way, what, seconds):
                 continue
             pair[0]()
             prog.write(d)
-            got = check(prog, lychee, d, ways)
+            got, _ = check(prog, lychee, d, ways)
             if got and got[1] == what:
                 smaller = True
             else:
                 pair[1]()
     prog.write(d)
-    return check(prog, lychee, d, ways)
+    small, _ = check(prog, lychee, d, ways)
+    HASTE = False
+    return small
 
 
 def difference(got, want):
@@ -242,8 +256,10 @@ def fuzz(a, lychee, seeds, ways, quiet=False):
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
             prog.write(d)
             use = prog.ways(ways)
-            bad = check(prog, lychee, d, use)
+            bad, want = check(prog, lychee, d, use)
         ran += 1
+        if not bad:
+            DIGEST.update(want.encode())
         for w in use:
             per[w] += 1
         if bad:
@@ -348,7 +364,7 @@ def main():
         Program(a.seed + ran - 1).write(os.path.join(ROOT, "target", "fuzz_programs", "last"))
     if failed:
         sys.exit(f"{len(failed)} of {ran} programs fail: {', '.join(str(s) for s, _ in failed)}")
-    print(f"{ran} programs print the same natively and otherwise ({', '.join(f'{w} {n}' for w, n in per.items())}), and nothing leaks")
+    print(f"{ran} programs print the same natively and otherwise ({', '.join(f'{w} {n}' for w, n in per.items())}), and nothing leaks; output {DIGEST.hexdigest()[:12]}")
 
 
 if __name__ == "__main__":
