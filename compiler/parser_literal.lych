@@ -10,11 +10,11 @@ import "parser_tokens.lych"
 // The fields of a struct literal after its `{`.
 // After `map`, at `[`: true when a map type and `{` follow.
 fn px_typed_map_ahead(p PxParser) bool {
-	if !px_is_sym(p, "[") { return false }
+	if !px_at_sym(p, '[') { return false }
 	save := p.i
 	npend := len(p.pending)
 	px_next(p)
-	ok := px_type_ok(p) && px_eat_sym(p, "]") && px_type_ok(p) && px_is_sym(p, "{")
+	ok := px_type_ok(p) && px_eat_at(p, ']') && px_type_ok(p) && px_at_sym(p, '{')
 	p.i = save
 	if len(p.pending) > npend { p.pending = p.pending[0..npend] }
 	return ok
@@ -29,10 +29,10 @@ fn px_type_ok(p PxParser) bool {
 fn px_map_lit(p PxParser, t PxTok, types []PxType) !PxExpr {
 	ks := make([]PxExpr, 0)
 	vs := make([]PxExpr, 0)
-	lay := px_items_new()
+	lay := px_items_new(p)
 	while true {
-		while px_kind(p) == TK_NL || px_is_sym(p, ",") { px_next(p) }
-		if px_is_sym(p, "}") {
+		while px_kind(p) == TK_NL || px_at_sym(p, ',') { px_next(p) }
+		if px_at_sym(p, '}') {
 			if len(ks) == 0 { fail px_fail(p, "an empty map needs its types", "write `make(map[str]int)`") }
 			px_items_close(p, lay)
 			px_next(p)
@@ -40,7 +40,7 @@ fn px_map_lit(p PxParser, t PxTok, types []PxType) !PxExpr {
 		}
 		px_item_start(p, lay)
 		append(ks, px_expr(p)?)
-		if !px_eat_sym(p, ":") { fail px_fail(p, "a map literal is written `{key: value}`", "text keys have quotes: `{\"a\": 1}`; a struct needs its name: `Name{field: value}`") }
+		if !px_eat_at(p, ':') { fail px_fail(p, "a map literal is written `{key: value}`", "text keys have quotes: `{\"a\": 1}`; a struct needs its name: `Name{field: value}`") }
 		append(vs, px_expr(p)?)
 	}
 	return px_node(p, t, ExMap(ks, vs, lay, types))
@@ -48,17 +48,17 @@ fn px_map_lit(p PxParser, t PxTok, types []PxType) !PxExpr {
 
 fn px_struct_lit(p PxParser, t PxTok, name str, targs []PxType) !PxExpr {
 	fields := make([]PxFieldInit, 0)
-	lay := px_items_new()
+	lay := px_items_new(p)
 	while true {
-		while px_kind(p) == TK_NL || px_is_sym(p, ",") { px_next(p) }
-		if px_is_sym(p, "}") {
+		while px_kind(p) == TK_NL || px_at_sym(p, ',') { px_next(p) }
+		if px_at_sym(p, '}') {
 			px_items_close(p, lay)
 			px_next(p)
 			break
 		}
 		px_item_start(p, lay)
-		f := px_field_name(p, px_tok_is_sym(px_peek_at(p, 1), ":"))?
-		if !px_eat_sym(p, ":") { fail px_fail(p, "struct fields are written `name: value`", "write `${name}{${f}: value}`") }
+		f := px_field_name(p, px_peek_at(p, 1).sym == ':')?
+		if !px_eat_at(p, ':') { fail px_fail(p, "struct fields are written `name: value`", "write `${name}{${f}: value}`") }
 		append(fields, PxFieldInit{name: f, value: px_expr(p)?})
 	}
 	return px_node(p, t, ExStruct(name, fields, lay, targs))
@@ -75,9 +75,9 @@ fn px_generic_literal_ahead(p PxParser) bool {
 			ok = false
 			break
 		}
-		if !px_eat_sym(p, ",") { break }
+		if !px_eat_at(p, ',') { break }
 	}
-	ok = ok && px_eat_sym(p, "]") && px_is_sym(p, "{")
+	ok = ok && px_eat_at(p, ']') && px_at_sym(p, '{')
 	p.i = save
 	if len(p.pending) > npend { p.pending = p.pending[0..npend] }
 	return ok
@@ -100,9 +100,9 @@ fn px_generic_call_ahead(p PxParser) bool {
 			ok = false
 			break
 		}
-		if !px_eat_sym(p, ",") { break }
+		if !px_eat_at(p, ',') { break }
 	}
-	ok = ok && px_eat_sym(p, "]") && px_is_sym(p, "(")
+	ok = ok && px_eat_at(p, ']') && px_at_sym(p, '(')
 	p.i = save
 	if len(p.pending) > npend { p.pending = p.pending[0..npend] }
 	return ok
@@ -116,9 +116,9 @@ fn px_arrow_after_paren(p PxParser) bool {
 	while j < len(p.toks) {
 		t := p.toks[j]
 		if t.kind == TK_EOF { return false }
-		if px_tok_is_sym(t, "(") {
+		if t.sym == '(' {
 			depth += 1
-		} else if px_tok_is_sym(t, ")") {
+		} else if t.sym == ')' {
 			depth -= 1
 			if depth == 0 { return j + 1 < len(p.toks) && px_tok_is_sym(p.toks[j + 1], "=>") }
 		}
@@ -136,13 +136,13 @@ fn px_lambda_params(p PxParser, close str) !PxLambda {
 	lam := px_lambda_new()
 	while !px_is_sym(p, close) {
 		append(lam.names, px_ident(p)?)
-		px_eat_sym(p, ":")
-		if px_is_sym(p, ",") || px_is_sym(p, close) {
+		px_eat_at(p, ':')
+		if px_at_sym(p, ',') || px_is_sym(p, close) {
 			append(lam.types, none)
 		} else {
 			append(lam.types, px_type(p)?)
 		}
-		if !px_eat_sym(p, ",") { break }
+		if !px_eat_at(p, ',') { break }
 	}
 	px_expect_sym(p, close)?
 	return lam
@@ -150,7 +150,7 @@ fn px_lambda_params(p PxParser, close str) !PxLambda {
 
 // The body of an arrow function literal: a block, or one expression.
 fn px_lambda_body(p PxParser, lam PxLambda, t PxTok) !PxExpr {
-	if px_is_sym(p, "{") {
+	if px_at_sym(p, '{') {
 		lam.body = px_block(p)?
 	} else {
 		at := px_tok(p)
@@ -166,18 +166,18 @@ fn px_fn_literal(p PxParser, t PxTok) !PxExpr {
 	px_expect_sym(p, "(")?
 	lam := px_lambda_new()
 	lam.full = true
-	while !px_is_sym(p, ")") {
+	while !px_at_sym(p, ')') {
 		name := px_ident(p)?
-		px_eat_sym(p, ":")
-		if px_is_sym(p, ",") || px_is_sym(p, ")") { fail px_fail(p, "parameter '${name}' needs a type", "write `fn(${name} int) int { ... }`, or the short form `${name} => ...` where the type is known") }
+		px_eat_at(p, ':')
+		if px_at_sym(p, ',') || px_at_sym(p, ')') { fail px_fail(p, "parameter '${name}' needs a type", "write `fn(${name} int) int { ... }`, or the short form `${name} => ...` where the type is known") }
 		append(lam.names, name)
 		append(lam.types, px_type(p)?)
-		if !px_eat_sym(p, ",") { break }
+		if !px_eat_at(p, ',') { break }
 	}
 	px_expect_sym(p, ")")?
 	px_eat_sym(p, "->")
-	lam.fallible = px_eat_sym(p, "!")
-	if !px_is_sym(p, "{") { lam.ret = px_type(p)? }
+	lam.fallible = px_eat_at(p, '!')
+	if !px_at_sym(p, '{') { lam.ret = px_type(p)? }
 	lam.body = px_block(p)?
 	return px_node(p, t, ExLambda(lam))
 }

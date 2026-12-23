@@ -155,7 +155,7 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	// parameters standing for any type.
 	for s in prog.structs {
 		c.file = s.file
-		poison := ck_poison(s.name, s.tparams)
+		poison := ck_poison(c, s.name, s.tparams)
 		ftys := make([]int, 0)
 		for t in s.ftys {
 			id := ck_subst_with(c, ck_type(c, t), poison, s.pos)
@@ -170,7 +170,7 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	}
 	for e in prog.enums {
 		c.file = e.file
-		poison := ck_poison(e.name, e.tparams)
+		poison := ck_poison(c, e.name, e.tparams)
 		vtys := make([][]int, 0)
 		for tys in e.vtys {
 			ids := make([]int, 0)
@@ -225,7 +225,7 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 		if !ck_trusted(c) && starts_with(f.name, "__") && !f.is_test { ck_error(c, f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function") }
 		if contains(builtins, px_plain(f.name)) { ck_error(c, f.pos, "E015", "'${f.name}' is a builtin and cannot be redefined", "rename the function") }
 		// The signature of a generic function keeps its type parameters; any other one is resolved.
-		poison := ck_poison("", f.tparams)
+		poison := ck_poison(c, "", f.tparams)
 		ptys := make([]int, 0)
 		raw := make([]int, 0)
 		for t in f.ptys {
@@ -318,7 +318,7 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	for f in c.new_funcs { append(out.funcs, f) }
 	for s in c.new_structs { append(out.structs, s) }
 	for e in c.new_enums { append(out.enums, e) }
-	return PxCheckOut{prog: out, diags: c.diags}
+	return PxCheckOut{prog: out, diags: c.diags, by: c}
 }
 
 // The functions of the program that a checked body names, in the order they were met.
@@ -419,22 +419,22 @@ fn ck_body(c PxCk, prog PxProgram, f PxPFunc, name str, ptys []int, ret int, ten
 	c.file = f.file
 	tf := PxTFunc{name: name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
 	if f.is_ext { return tf }
-	fr := ck_frame_new()
+	fr := ck_frame_new(tenv, known)
 	fr.ret = ret
 	fr.fallible = f.fallible
 	fr.is_test = f.is_test
-	fr.tenv = tenv
-	fr.known = known
 	ck_restore(c, fr)
 	c.outer = []
 	c.depth = depth
 	for k, p in f.params { ck_declare(c, p, ptys[k], f.pos) }
 	ck_read_body(c, f)
 	cv := PxConv{ids: prog.parses[f.file].ids, notes: prog.parses[f.file].notes}
-	body := ck_block_noscope(c, cv_block(cv, f.body))
+	tree := cv_block(cv, f.body)
+	append(c.trees, tree)
+	body := ck_block_noscope(c, tree)
 	if ret != TY_VOID && !ck_diverges(c, body) { ck_error(c, f.pos, "E030", "function '${px_plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
 	ck_cycles(c)
-	c.scopes = []
+	c.scopes = CkLocals{marks: [0]}
 	tf.body = body
 	tf.nslots = c.nslots
 	tf.slot_types = c.slot_types

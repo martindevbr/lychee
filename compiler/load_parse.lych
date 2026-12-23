@@ -24,7 +24,7 @@ struct LdParse {
 // The text of a standard file is read without the bodies of its functions.
 fn ld_parse(l PxLoader, name str, src str, trusted bool) PxParsed {
 	if ide := l.ide { return ld_parse_again(ide, name, src, trusted) }
-	if !trusted || name == "<entry>" || l.prog.check_all { return px_parse(src, name) }
+	if !trusted || name == "<entry>" || l.prog.check_all { return px_parse_plain(src, name) }
 	if !has(l.kept, name) || l.kept[name].src != src { l.kept[name] = LdParse{src: src, parsed: px_parse_outline(src, name)} }
 	return ld_fresh(l.kept[name].parsed)
 }

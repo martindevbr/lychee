@@ -35,10 +35,17 @@ struct PxParser {
 	// rest of its function still parses
 	recover bool
 	skipped []PxDiag
+	// The body of a library function, which nobody prints: without comments, and how it is laid
+	// out is not noted. The places for that share these.
+	plain bool
+	bare PxItems
+	no_lines []str
 }
 
-fn px_parser_new(toks []PxTok, file str, ids PxIds, enums map[str]bool, notes map[int]PxNote) PxParser {
-	p := PxParser{toks: make([]PxTok, 0), i: 0, file: file, cmts: make([]PxTok, 0), cs: make([]int, 0), ce: make([]int, 0), pending: make([]PxTok, 0), ids: ids, enums: enums, qualified: -1, notes: notes}
+fn px_parser_new(toks []PxTok, file str, ids PxIds, enums map[str]bool, notes map[int]PxNote, plain bool) PxParser {
+	p := PxParser{toks: toks, i: 0, file: file, ids: ids, enums: enums, qualified: -1, notes: notes, plain: plain, bare: PxItems{}, no_lines: []}
+	if plain { return p }
+	p.toks = []
 	start := 0
 	for t in toks {
 		if t.kind == TK_COMMENT {
@@ -56,7 +63,8 @@ fn px_parser_new(toks []PxTok, file str, ids PxIds, enums map[str]bool, notes ma
 
 // ---- layout of bracketed items ----
 
-fn px_items_new() PxItems {
+fn px_items_new(p PxParser) PxItems {
+	if p.plain { return p.bare }
 	return PxItems{breaks: make([]bool, 0), leads: make([][]str, 0), trails: make([]str, 0), tail: make([]str, 0), close_nl: false}
 }
 
@@ -87,6 +95,7 @@ fn px_after_trail(it PxItems) bool {
 // Called before each item. Comments always end up before a line break, also those
 // written inside an item's expression, which move to the end of the item.
 fn px_item_start(p PxParser, it PxItems) {
+	if p.plain { return }
 	leads := px_items_comments(p, it, make([]str, 0))
 	append(it.breaks, px_line_break(p) || px_after_trail(it) || len(leads) > 0)
 	append(it.leads, leads)
@@ -95,6 +104,7 @@ fn px_item_start(p PxParser, it PxItems) {
 
 // Called at the closing bracket, before it is consumed.
 fn px_items_close(p PxParser, it PxItems) {
+	if p.plain { return }
 	it.tail = px_items_comments(p, it, it.tail)
 	it.close_nl = px_line_break(p) || px_after_trail(it) || len(it.tail) > 0
 }
@@ -118,7 +128,9 @@ fn px_next(p PxParser) PxTok {
 	t := p.toks[p.i]
 	if p.i < len(p.toks) - 1 {
 		p.i += 1
-		for k in p.cs[p.i]..p.ce[p.i] { append(p.pending, p.cmts[k]) }
+		if !p.plain {
+			for k in p.cs[p.i]..p.ce[p.i] { append(p.pending, p.cmts[k]) }
+		}
 	}
 	return t
 }
@@ -126,6 +138,17 @@ fn px_next(p PxParser) PxTok {
 fn px_is_sym(p PxParser, s str) bool {
 	t := p.toks[p.i]
 	return t.kind == TK_SYM && t.text == s
+}
+
+// The same for a symbol of one character, which is quicker.
+fn px_at_sym(p PxParser, c int) bool {
+	return p.toks[p.i].sym == c
+}
+
+fn px_eat_at(p PxParser, c int) bool {
+	if p.toks[p.i].sym != c { return false }
+	px_next(p)
+	return true
 }
 
 fn px_is_kw(p PxParser, s str) bool {
@@ -185,7 +208,7 @@ fn px_describe(t PxTok) str {
 
 // Records an error at the current token and returns its message, for `fail px_fail(...)`.
 fn px_after_fix(p PxParser) str {
-	if px_is_sym(p, ",") { return "one assignment per line; exchange two values through a third, or two elements with `swap(xs, i, j)`" }
+	if px_at_sym(p, ',') { return "one assignment per line; exchange two values through a third, or two elements with `swap(xs, i, j)`" }
 	return "put each statement on its own line"
 }
 
@@ -250,6 +273,7 @@ fn px_drop(p PxParser, e PxExpr) {
 // Comments and blank lines above the current token. At the start of a block or file
 // a blank line is dropped.
 fn px_take_lead(p PxParser, first bool) []str {
+	if p.plain { return p.no_lines }
 	out := make([]str, 0)
 	for c in p.pending {
 		if c.blank && !(first && len(out) == 0) { append(out, "") }
@@ -273,6 +297,7 @@ fn px_take_trail(p PxParser) str {
 
 // Comments before a closing brace or the end of the file.
 fn px_take_tail(p PxParser, first bool) []str {
+	if p.plain { return p.no_lines }
 	out := make([]str, 0)
 	for c in p.pending {
 		if c.blank && !(first && len(out) == 0) { append(out, "") }

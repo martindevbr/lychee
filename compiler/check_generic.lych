@@ -9,6 +9,7 @@ import "check_ops.lych"
 import "check_record.lych"
 import "check_scope.lych"
 import "check_state.lych"
+import "check_threads.lych"
 import "check_stmt.lych"
 import "check_tree.lych"
 import "check_types.lych"
@@ -78,10 +79,9 @@ fn ck_lambda(c PxCk, names []str, types []?PxType, full bool, ret_t PxType, fall
 	c.binding = ""
 	tenv := c.tenv
 	append(c.outer, ck_save(c))
-	fr := ck_frame_new()
+	fr := ck_frame_new(tenv, make(map[int]str))
 	fr.ret = ret
 	fr.fallible = fl
-	fr.tenv = tenv
 	fr.infer_ret = infer
 	fr.self_name = self_name
 	ck_restore(c, fr)
@@ -347,6 +347,7 @@ fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, po
 	for k, a in args {
 		a = ck_lit_to_float(c, a, ptys[k])
 		ck_want(c, a, ptys[k], "argument '${g.params[k]}' of ${name}")
+		if tt_is_fn(c.tt, ptys[k]) { ck_goes_alone(c, gname, k, a) }
 		append(out, a)
 	}
 	known := make([]str, 0)

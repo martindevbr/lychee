@@ -21,26 +21,42 @@ fn px_parse(src str, file str) PxParsed {
 	return px_parse_tokens(lx.toks, file, false)
 }
 
+// The same for a file that is only compiled: without its comments, and without how the items of
+// calls and lists are laid out, which is what printing a tree needs.
+fn px_parse_plain(src str, file str) PxParsed {
+	lx := px_lexer_new(src, 1, 1, px_lex_words())
+	lx.internal = file == "<json>"
+	lx.plain = true
+	px_lex_run(lx) catch e {
+		d := PxDiag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix}
+		return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: [d]}
+	}
+	return px_parse_as(lx.toks, file, false, true)
+}
+
 // Lexes and parses a file of the library without the bodies of its functions.
 fn px_parse_outline(src str, file str) PxParsed {
 	words := px_lex_words()
 	lx := px_lex_outline(src, file, words)
 	if len(lx.diags) > 0 { return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: lx.diags} }
-	r := px_parse_tokens(lx.toks, file, false)
+	r := px_parse_as(lx.toks, file, false, true)
 	r.src = src
 	r.unread = lx.unread
 	r.words = words
+	r.toks = [lx.toks]
 	return r
 }
 
 // Parses a body that was left unread. Its nodes get the next ids of the file.
 fn px_parse_body(r PxParsed, u PxUnread, diags []PxDiag) PxBlock {
 	lx := px_lexer_new(r.src[u.start..u.end], u.line, u.col, r.words or px_lex_words())
+	lx.plain = true
 	px_lex_run(lx) catch e {
 		append(diags, PxDiag{file: r.file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
 		return PxBlock{stmts: [], inline: true, open: "", tail: []}
 	}
-	p := px_parser_new(lx.toks, r.file, r.ids, r.enums, r.notes)
+	p := px_parser_new(lx.toks, r.file, r.ids, r.enums, r.notes, true)
+	append(r.toks, lx.toks)
 	b := px_block(p) catch e {
 		append(diags, PxDiag{file: r.file, line: p.err_line, col: p.err_col, code: "E001", msg: p.err_msg, fix: p.err_fix})
 		return PxBlock{stmts: [], inline: true, open: "", tail: []}
@@ -69,17 +85,17 @@ fn px_too_deep(toks []PxTok, file str, outside int) ?PxDiag {
 	run := 0
 	for k, t in toks {
 		if t.kind == TK_SYM {
-			s := t.text
-			if s == "(" || s == "[" || s == "{" {
+			s := t.sym
+			if s == '(' || s == '[' || s == '{' {
 				depth += 1
 				if depth > PX_DEPTH { return px_deep(t, file) }
 				if depth < len(elses) { elses[depth] = 0 } else { append(elses, 0) }
-			} else if s == ")" || s == "]" || s == "}" {
+			} else if s == ')' || s == ']' || s == '}' {
 				depth = max(depth - 1, outside)
 			}
-			if s == "," || s == ";" || s == "{" || s == "}" || s == "=" || s == ":=" {
+			if s == ',' || s == ';' || s == '{' || s == '}' || s == '=' || s == ':' + '=' * 256 {
 				run = 0
-			} else if s != ")" && s != "]" && s != ":" {
+			} else if s != ')' && s != ']' && s != ':' {
 				run += 1
 			}
 		} else if t.kind == TK_KW {
@@ -94,8 +110,9 @@ fn px_too_deep(toks []PxTok, file str, outside int) ?PxDiag {
 			while j < len(toks) && toks[j].kind == TK_COMMENT { j += 1 }
 			if j >= len(toks) || !(toks[j].kind == TK_NL || (toks[j].kind == TK_KW && toks[j].text == "else")) { elses[depth] = 0 }
 		} else if t.kind == TK_STR {
-			if len(t.parts) > 2 * PX_CHAIN { return px_long(t, file, "values in one text") }
-			for p in t.parts {
+			parts := t.parts or []
+			if len(parts) > 2 * PX_CHAIN { return px_long(t, file, "values in one text") }
+			for p in parts {
 				if p.code {
 					if depth >= PX_DEPTH { return px_deep(t, file) }
 					if d := px_too_deep(p.toks, file, depth + 1) { return d }
@@ -110,13 +127,17 @@ fn px_too_deep(toks []PxTok, file str, outside int) ?PxDiag {
 // Parses a file from its tokens. With `recover`, every item and statement that parsed is kept
 // beside the errors.
 fn px_parse_tokens(toks []PxTok, file str, recover bool) PxParsed {
+	return px_parse_as(toks, file, recover, false)
+}
+
+fn px_parse_as(toks []PxTok, file str, recover bool, plain bool) PxParsed {
 	if d := px_too_deep(toks, file, 0) { return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: [d]} }
 	enums := make(map[str]bool)
 	for k, t in toks {
 		// With `{` or `[` after the name it is not a field called `enum`.
 		if t.kind == TK_KW && t.text == "enum" && k + 2 < len(toks) && toks[k + 1].kind == TK_IDENT && toks[k + 2].kind == TK_SYM { enums[toks[k + 1].text] = true }
 	}
-	p := px_parser_new(toks, file, PxIds{lines: make([]int, 0), cols: make([]int, 0)}, enums, make(map[int]PxNote))
+	p := px_parser_new(toks, file, PxIds{lines: make([]int, 0), cols: make([]int, 0)}, enums, make(map[int]PxNote), plain)
 	p.recover = recover
 	p.skipped = []
 	unit := PxUnit{items: make([]PxItem, 0), tail: []}
@@ -236,14 +257,14 @@ fn px_item(p PxParser) !PxIk {
 		tail := make([]str, 0)
 		while true {
 			px_skip_members(p)
-			if px_is_sym(p, "}") {
+			if px_at_sym(p, '}') {
 				tail = px_take_tail(p, len(fields) == 0)
 				px_next(p)
 				break
 			}
 			lead := px_take_lead(p, len(fields) == 0)
 			f := px_field_name(p, px_field_ahead(p))?
-			px_eat_sym(p, ":")
+			px_eat_at(p, ':')
 			t := px_type(p)?
 			append(fields, PxMember{name: f, types: [t], lead: lead, trail: px_take_trail(p)})
 		}
@@ -257,7 +278,7 @@ fn px_item(p PxParser) !PxIk {
 		tail := make([]str, 0)
 		while true {
 			px_skip_members(p)
-			if px_is_sym(p, "}") {
+			if px_at_sym(p, '}') {
 				tail = px_take_tail(p, len(variants) == 0)
 				px_next(p)
 				break
@@ -265,14 +286,14 @@ fn px_item(p PxParser) !PxIk {
 			lead := px_take_lead(p, len(variants) == 0)
 			v := px_ident(p)?
 			payload := make([]PxType, 0)
-			if px_eat_sym(p, "(") {
-				while !px_is_sym(p, ")") {
-					if px_kind(p) == TK_IDENT && px_tok_is_sym(px_peek_at(p, 1), ":") { fail px_fail(p, "variant values have no names", "write `${v}(int, str)` with types only") }
+			if px_eat_at(p, '(') {
+				while !px_at_sym(p, ')') {
+					if px_kind(p) == TK_IDENT && px_peek_at(p, 1).sym == ':' { fail px_fail(p, "variant values have no names", "write `${v}(int, str)` with types only") }
 					append(payload, px_type(p)?)
-					if !px_eat_sym(p, ",") { break }
+					if !px_eat_at(p, ',') { break }
 				}
 				px_expect_sym(p, ")")?
-			} else if px_is_sym(p, "{") {
+			} else if px_at_sym(p, '{') {
 				fail px_fail(p, "variant values go in parentheses", "write `${v}(int, str)`")
 			}
 			append(variants, PxMember{name: v, types: payload, lead: lead, trail: px_take_trail(p)})
@@ -325,21 +346,22 @@ fn px_item(p PxParser) !PxIk {
 fn px_field_ahead(p PxParser) bool {
 	n := px_peek_at(p, 1)
 	m := px_peek_at(p, 2)
-	if px_at_item(p) && (n.kind == TK_STR || px_tok_is_sym(m, "(") || px_tok_is_sym(m, "{") || px_tok_is_sym(m, "[") || px_tok_is_sym(m, "=")) { return false }
-	return n.kind == TK_IDENT || px_tok_is_sym(n, ":") || px_tok_is_sym(n, "[") || px_tok_is_sym(n, "?") || (n.kind == TK_KW && n.text == "fn")
+	if px_at_item(p) && (n.kind == TK_STR || m.sym == '(' || m.sym == '{' || m.sym == '[' || m.sym == '=') { return false }
+	return n.kind == TK_IDENT || n.sym == ':' || n.sym == '[' || n.sym == '?' || (n.kind == TK_KW && n.text == "fn")
 }
 
 // Separators between struct fields, enum variants and match arms.
 fn px_skip_members(p PxParser) {
-	while px_kind(p) == TK_NL || px_is_sym(p, ",") || px_is_sym(p, ";") { px_next(p) }
+	while px_kind(p) == TK_NL || px_at_sym(p, ',') || px_at_sym(p, ';') { px_next(p) }
 }
 
 // A string literal without interpolation, as written between the quotes.
 fn px_plain_string(p PxParser, what str) !str {
 	t := px_tok(p)
-	if t.kind == TK_STR && len(t.parts) == 1 && !t.parts[0].code {
+	parts := t.parts or []
+	if len(parts) == 1 && !parts[0].code {
 		px_next(p)
-		return t.parts[0].raw
+		return parts[0].raw
 	}
 	fail px_fail(p, "expected ${what}", "")
 }
@@ -349,16 +371,16 @@ fn px_plain_string(p PxParser, what str) !str {
 fn px_tparams(p PxParser) ![]str {
 	out := make([]str, 0)
 	close := "]"
-	if px_is_sym(p, "<") {
+	if px_at_sym(p, '<') {
 		close = ">"
-	} else if !px_is_sym(p, "[") {
+	} else if !px_at_sym(p, '[') {
 		return out
 	}
 	px_next(p)
 	while true {
 		append(out, px_ident(p)?)
-		while !px_is_sym(p, ",") && !px_is_sym(p, close) && !(px_kind(p) == TK_EOF || px_kind(p) == TK_NL || px_is_sym(p, "{") || px_is_sym(p, "(")) { px_next(p) }
-		if !px_eat_sym(p, ",") { break }
+		while !px_at_sym(p, ',') && !px_is_sym(p, close) && !(px_kind(p) == TK_EOF || px_kind(p) == TK_NL || px_at_sym(p, '{') || px_at_sym(p, '(')) { px_next(p) }
+		if !px_eat_at(p, ',') { break }
 	}
 	px_expect_sym(p, close)?
 	return out
@@ -370,21 +392,21 @@ fn px_func(p PxParser, is_extern bool, dll str, sym str) !PxFunc {
 	tparams := px_tparams(p)?
 	px_expect_sym(p, "(")?
 	params := make([]PxParam, 0)
-	lay := px_items_new()
-	while !px_is_sym(p, ")") {
+	lay := px_items_new(p)
+	while !px_at_sym(p, ')') {
 		px_item_start(p, lay)
 		// `a int` is the Lychee form; `a: int` is accepted too.
 		pn := px_ident(p)?
-		px_eat_sym(p, ":")
+		px_eat_at(p, ':')
 		append(params, PxParam{name: pn, ty: px_type(p)?})
-		if !px_eat_sym(p, ",") { break }
+		if !px_eat_at(p, ',') { break }
 	}
-	if px_is_sym(p, ")") { px_items_close(p, lay) }
+	if px_at_sym(p, ')') { px_items_close(p, lay) }
 	px_expect_sym(p, ")")?
 	px_eat_sym(p, "->")
-	fallible := px_eat_sym(p, "!")
+	fallible := px_eat_at(p, '!')
 	ret := TyVoid
-	if !(px_is_sym(p, "{") || px_kind(p) == TK_NL || px_kind(p) == TK_EOF) { ret = px_type(p)? }
+	if !(px_at_sym(p, '{') || px_kind(p) == TK_NL || px_kind(p) == TK_EOF) { ret = px_type(p)? }
 	f := PxFunc{name: name, tparams: tparams, params: params, params_lay: lay, ret: ret, fallible: fallible, body: none, is_extern: is_extern, dll: dll, sym: sym}
 	if !is_extern { f.body = px_block(p)? }
 	return f
@@ -405,53 +427,54 @@ fn px_type(p PxParser) !PxType {
 		// A function type: fn(int, str) bool, fn(str) !int, fn(int).
 		px_expect_sym(p, "(")?
 		params := make([]PxType, 0)
-		while !px_is_sym(p, ")") {
+		while !px_at_sym(p, ')') {
 			n := px_peek_at(p, 1)
-			if px_kind(p) == TK_IDENT && (n.kind == TK_IDENT || px_tok_is_sym(n, ":")) { fail px_fail(p, "a function type lists types only", "write `fn(int, str) bool`, without parameter names") }
+			if px_kind(p) == TK_IDENT && px_tok(p).text != "chan" && (n.kind == TK_IDENT || n.sym == ':') { fail px_fail(p, "a function type lists types only", "write `fn(int, str) bool`, without parameter names") }
 			append(params, px_type(p)?)
-			if !px_eat_sym(p, ",") { break }
+			if !px_eat_at(p, ',') { break }
 		}
 		px_expect_sym(p, ")")?
 		px_eat_sym(p, "->")
-		fallible := px_eat_sym(p, "!")
+		fallible := px_eat_at(p, '!')
 		ret := TyVoid
-		if px_kind(p) == TK_IDENT || px_is_sym(p, "[") || px_is_sym(p, "?") || (px_is_kw(p, "fn") && px_tok_is_sym(px_peek_at(p, 1), "(")) { ret = px_type(p)? }
+		if px_kind(p) == TK_IDENT || px_at_sym(p, '[') || px_at_sym(p, '?') || (px_is_kw(p, "fn") && px_peek_at(p, 1).sym == '(') { ret = px_type(p)? }
 		return TyFn(params, ret, fallible)
 	}
-	if px_eat_sym(p, "[") {
+	if px_eat_at(p, '[') {
 		px_expect_sym(p, "]")?
 		return TyList(px_type(p)?)
 	}
-	if px_eat_sym(p, "?") { return TyOpt(px_type(p)?) }
-	if px_is_sym(p, "&") || px_is_sym(p, "*") { fail px_fail(p, "no pointer or borrow types", "struct, slice and str values are already references; write the plain type") }
-	if px_is_sym(p, "!") { fail px_fail(p, "'!' is only allowed on a function return type", "write `fn f() !int`") }
-	if px_is_sym(p, "(") { fail px_fail(p, "expected a type, found ${px_describe(px_tok(p))}", "a function returns one value: return a struct or a list") }
+	if px_eat_at(p, '?') { return TyOpt(px_type(p)?) }
+	if px_at_sym(p, '&') || px_at_sym(p, '*') { fail px_fail(p, "no pointer or borrow types", "struct, slice and str values are already references; write the plain type") }
+	if px_at_sym(p, '!') { fail px_fail(p, "'!' is only allowed on a function return type", "write `fn f() !int`") }
+	if px_at_sym(p, '(') { fail px_fail(p, "expected a type, found ${px_describe(px_tok(p))}", "a function returns one value: return a struct or a list") }
 	if px_kind(p) != TK_IDENT { fail px_fail(p, "expected a type, found ${px_describe(px_tok(p))}", "types: int byte bool str []T ?T StructName") }
 	n := px_ident(p)?
 	// `csv.Row`: a type of a file imported with `import "..." as csv`.
-	if px_is_sym(p, ".") && px_peek_at(p, 1).kind == TK_IDENT {
+	if px_at_sym(p, '.') && px_peek_at(p, 1).kind == TK_IDENT {
 		px_next(p)
 		n = "${n}.${px_ident(p)?}"
 	}
-	if n == "chan" && (px_kind(p) == TK_IDENT || px_is_sym(p, "[") || px_is_sym(p, "?") || px_is_kw(p, "fn")) { return TyChan(px_type(p)?) }
-	if n == "map" && px_eat_sym(p, "[") {
+	if n == "chan" && (px_kind(p) == TK_IDENT || px_at_sym(p, '[') || px_at_sym(p, '?') || px_is_kw(p, "fn")) { return TyChan(px_type(p)?) }
+	if n == "map" && px_eat_at(p, '[') {
 		k := px_type(p)?
 		px_expect_sym(p, "]")?
 		return TyMap(k, px_type(p)?)
 	}
 	// A generic type with its arguments: `Pair[int, str]`; `Pair<int, str>` is accepted too.
-	if px_is_sym(p, "[") || px_is_sym(p, "<") {
+	if px_at_sym(p, '[') || px_at_sym(p, '<') {
 		close := "]"
-		if px_is_sym(p, "<") { close = ">" }
+		if px_at_sym(p, '<') { close = ">" }
 		px_next(p)
 		args := make([]PxType, 0)
 		while true {
 			append(args, px_type(p)?)
-			if !px_eat_sym(p, ",") { break }
+			if !px_eat_at(p, ',') { break }
 		}
 		// `Box<Pair<int>>` ends with one `>>` token.
 		if close == ">" && px_is_sym(p, ">>") {
 			p.toks[p.i].text = ">"
+			p.toks[p.i].sym = '>'
 		} else {
 			px_expect_sym(p, close)?
 		}

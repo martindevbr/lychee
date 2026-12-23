@@ -29,43 +29,39 @@ fn px_expr(p PxParser) !PxExpr {
 	}
 }
 
-// The binary operator of this precedence level at the current token, or "".
-fn px_binop(t PxTok, level int) str {
-	if t.kind == TK_SYM {
-		s := t.text
-		if level == 0 {
-			if s == "||" { return s }
-		} else if level == 1 {
-			if s == "&&" { return s }
-		} else if level == 2 {
-			if s == "==" || s == "!=" || s == "<" || s == "<=" || s == ">" || s == ">=" { return s }
-		} else if level == 3 {
-			if s == "+" || s == "-" || s == "|" || s == "^" { return s }
-		} else if s == "*" || s == "/" || s == "%" || s == "<<" || s == ">>" || s == "&" {
-			return s
-		}
-		return ""
+// How strongly the binary operator at a token binds, or -1 when there is none.
+fn px_level(t PxTok) int {
+	c := t.sym
+	if c == 0 {
+		if t.kind == TK_IDENT && t.text == "and" { return 1 }
+		return -1
 	}
-	if t.kind == TK_IDENT && level == 1 && t.text == "and" { return "&&" }
-	return ""
+	if c == '|' * 257 { return 0 }
+	if c == '&' * 257 { return 1 }
+	if c == '<' || c == '>' || c == '=' * 257 || c == '!' + '=' * 256 || c == '<' + '=' * 256 || c == '>' + '=' * 256 { return 2 }
+	if c == '+' || c == '-' || c == '|' || c == '^' { return 3 }
+	if c == '*' || c == '/' || c == '%' || c == '&' || c == '<' * 257 || c == '>' * 257 { return 4 }
+	return -1
 }
 
+// Operands and the operators between them that bind at least as strongly as `level`.
 fn px_bin(p PxParser, level int) !PxExpr {
-	if level == 5 { return px_unary(p)? }
-	l := px_bin(p, level + 1)?
+	l := px_unary(p)?
 	while true {
 		t := px_tok(p)
-		op := px_binop(t, level)
-		if op == "" { return l }
+		k := px_level(t)
+		if k < level { return l }
+		op := t.text
+		if t.sym == 0 { op = "&&" }
 		px_next(p)
-		r := px_bin(p, level + 1)?
+		r := px_bin(p, k + 1)?
 		l = px_node(p, t, ExBinary(op, l, r))
 	}
 }
 
 fn px_unary(p PxParser) !PxExpr {
 	t := px_tok(p)
-	if px_eat_sym(p, "-") {
+	if px_eat_at(p, '-') {
 		e := px_unary(p)?
 		return px_node(p, t, ExUnary("-", e))
 	}
@@ -73,14 +69,14 @@ fn px_unary(p PxParser) !PxExpr {
 	if px_is_ident(p, "not") {
 		n := px_peek_at(p, 1)
 		k := n.kind
-		word_not = k == TK_IDENT || k == TK_INT || k == TK_CHAR || k == TK_STR || (k == TK_KW && (n.text == "true" || n.text == "false")) || px_tok_is_sym(n, "(") || px_tok_is_sym(n, "!")
+		word_not = k == TK_IDENT || k == TK_INT || k == TK_CHAR || k == TK_STR || (k == TK_KW && (n.text == "true" || n.text == "false")) || n.sym == '(' || n.sym == '!'
 	}
-	if word_not || px_is_sym(p, "!") {
+	if word_not || px_at_sym(p, '!') {
 		px_next(p)
 		e := px_unary(p)?
 		return px_node(p, t, ExUnary("!", e))
 	}
-	if px_is_sym(p, "&") || px_is_sym(p, "*") { fail px_fail(p, "no address-of or dereference operators", "struct, slice and str values are already references; use the value directly") }
+	if px_at_sym(p, '&') || px_at_sym(p, '*') { fail px_fail(p, "no address-of or dereference operators", "struct, slice and str values are already references; use the value directly") }
 	return px_postfix(p)?
 }
 
@@ -137,9 +133,9 @@ fn px_postfix(p PxParser) !PxExpr {
 	e := px_primary(p)?
 	while true {
 		t := px_tok(p)
-		if px_eat_sym(p, ".") {
+		if px_eat_at(p, '.') {
 			name := px_ident(p)?
-			if px_eat_sym(p, "(") {
+			if px_eat_at(p, '(') {
 				// `x.f(a)` means `f(x, a)`.
 				if px_enum_prefix(p, e, name) {
 					note := px_recv_note(p, e, 2, name)
@@ -168,7 +164,7 @@ fn px_postfix(p PxParser) !PxExpr {
 				for a in c.args { append(args, a) }
 				c.args = args
 				// The receiver becomes the first item, on the line of '('.
-				px_lay_first(c.lay)
+				if !p.plain { px_lay_first(c.lay) }
 				c.name = px_method_name(name, len(args))
 				append(p.methods, c)
 				append(p.method_names, name)
@@ -184,13 +180,13 @@ fn px_postfix(p PxParser) !PxExpr {
 			}
 			// `csv.decode[Row](t)`: a generic function of a file imported with `as`, with its
 			// type arguments; `x.f[T](a)` means `f[T](x, a)`.
-			if alias != "" && px_is_sym(p, "[") && px_generic_call_ahead(p) {
+			if alias != "" && px_at_sym(p, '[') && px_generic_call_ahead(p) {
 				px_drop(p, e)
 				px_next(p)
 				targs := make([]PxType, 0)
 				while true {
 					append(targs, px_type(p)?)
-					if !px_eat_sym(p, ",") { break }
+					if !px_eat_at(p, ',') { break }
 				}
 				px_expect_sym(p, "]")?
 				px_expect_sym(p, "(")?
@@ -200,14 +196,14 @@ fn px_postfix(p PxParser) !PxExpr {
 				e = px_node(p, t, ExCall(c))
 				continue
 			}
-			if alias != "" && !p.no_struct && px_type_like(name) && (px_is_sym(p, "{") || (px_is_sym(p, "[") && px_generic_literal_ahead(p))) {
+			if alias != "" && !p.no_struct && px_type_like(name) && (px_at_sym(p, '{') || (px_at_sym(p, '[') && px_generic_literal_ahead(p))) {
 				at := PxTok{kind: TK_IDENT, text: alias, val: 0, line: p.ids.lines[e.id], col: p.ids.cols[e.id]}
 				px_drop(p, e)
 				targs := make([]PxType, 0)
-				if px_eat_sym(p, "[") {
+				if px_eat_at(p, '[') {
 					while true {
 						append(targs, px_type(p)?)
-						if !px_eat_sym(p, ",") { break }
+						if !px_eat_at(p, ',') { break }
 					}
 					px_expect_sym(p, "]")?
 				}
@@ -224,15 +220,15 @@ fn px_postfix(p PxParser) !PxExpr {
 			} else {
 				e = px_node(p, t, ExField(e, name))
 			}
-		} else if px_is_sym(p, "[") {
+		} else if px_at_sym(p, '[') {
 			px_next(p)
 			saved := p.no_struct
 			p.no_struct = false
 			e = px_index(p, e, t)?
 			p.no_struct = saved
-		} else if px_eat_sym(p, "?") {
+		} else if px_eat_at(p, '?') {
 			e = px_node(p, t, ExTry(e))
-		} else if px_is_sym(p, "(") && px_callable(e) {
+		} else if px_at_sym(p, '(') && px_callable(e) {
 			// `fs[0](x)`, `f(x)(y)`: a call of the value on the left, which is kept as the
 			// first argument of a call without a name.
 			px_next(p)
@@ -240,7 +236,7 @@ fn px_postfix(p PxParser) !PxExpr {
 			args := [e]
 			for a in c.args { append(args, a) }
 			c.args = args
-			px_lay_first(c.lay)
+			if !p.plain { px_lay_first(c.lay) }
 			c.method = true
 			e = px_node(p, t, ExCall(c))
 		} else {
@@ -282,9 +278,9 @@ fn px_index(p PxParser, obj PxExpr, t PxTok) !PxExpr {
 	var e ?PxExpr = none
 	if px_eat_sym(p, "..") {
 		var hi ?PxExpr = none
-		if !px_is_sym(p, "]") { hi = px_expr(p)? }
+		if !px_at_sym(p, ']') { hi = px_expr(p)? }
 		e = px_node(p, t, ExSlice(obj, lo, hi))
-	} else if px_is_sym(p, ":") {
+	} else if px_at_sym(p, ':') {
 		fail px_fail(p, "slices use '..'", "write `s[a..b]`")
 	} else if l := lo {
 		e = px_node(p, t, ExIndex(obj, l))
@@ -298,13 +294,13 @@ fn px_index(p PxParser, obj PxExpr, t PxTok) !PxExpr {
 fn px_args(p PxParser) !PxCall {
 	saved := p.no_struct
 	p.no_struct = false
-	c := PxCall{name: "", args: make([]PxExpr, 0), lay: px_items_new(), method: false}
-	while !px_is_sym(p, ")") {
+	c := PxCall{name: "", args: make([]PxExpr, 0), lay: px_items_new(p), method: false}
+	while !px_at_sym(p, ')') {
 		px_item_start(p, c.lay)
 		append(c.args, px_expr(p)?)
-		if !px_eat_sym(p, ",") { break }
+		if !px_eat_at(p, ',') { break }
 	}
-	if px_is_sym(p, ")") { px_items_close(p, c.lay) }
+	if px_at_sym(p, ')') { px_items_close(p, c.lay) }
 	px_expect_sym(p, ")")?
 	p.no_struct = saved
 	return c
@@ -324,12 +320,12 @@ fn px_primary(p PxParser) !PxExpr {
 	}
 	if k == TK_STR {
 		parts := make([]PxPart, 0)
-		for part in t.parts {
+		for part in (t.parts or []) {
 			if !part.code {
 				append(parts, PtLit(part.raw))
 				continue
 			}
-			sub := px_parser_new(part.toks, p.file, p.ids, p.enums, p.notes)
+			sub := px_parser_new(part.toks, p.file, p.ids, p.enums, p.notes, p.plain)
 			e := px_expr(sub) catch err {
 				px_fail_at(p, sub.err_line, sub.err_col, sub.err_msg, sub.err_fix)
 				fail err
@@ -352,18 +348,18 @@ fn px_primary(p PxParser) !PxExpr {
 		}
 		return px_node(p, t, ExStr(parts))
 	}
-	if k == TK_SYM && t.text == "(" && px_arrow_after_paren(p) {
+	if t.sym == '(' && px_arrow_after_paren(p) {
 		lam := px_lambda_params(p, ")")?
 		px_expect_sym(p, "=>")?
 		return px_lambda_body(p, lam, t)?
 	}
-	if k == TK_SYM && t.text == "|" {
+	if t.sym == '|' {
 		lam := px_lambda_params(p, "|")?
 		return px_lambda_body(p, lam, t)?
 	}
 	if k == TK_SYM && t.text == "||" { return px_lambda_body(p, px_lambda_new(), t)? }
-	if k == TK_KW && t.text == "fn" && px_is_sym(p, "(") { return px_fn_literal(p, t)? }
-	if k == TK_SYM && t.text == "(" {
+	if k == TK_KW && t.text == "fn" && px_at_sym(p, '(') { return px_fn_literal(p, t)? }
+	if t.sym == '(' {
 		saved := p.no_struct
 		p.no_struct = false
 		e := px_expr(p)?
@@ -371,29 +367,29 @@ fn px_primary(p PxParser) !PxExpr {
 		px_expect_sym(p, ")")?
 		return px_node(p, t, ExParen(e))
 	}
-	if k == TK_SYM && t.text == "[" {
+	if t.sym == '[' {
 		saved := p.no_struct
 		p.no_struct = false
 		items := make([]PxExpr, 0)
-		lay := px_items_new()
-		while !px_is_sym(p, "]") {
+		lay := px_items_new(p)
+		while !px_at_sym(p, ']') {
 			px_item_start(p, lay)
 			append(items, px_expr(p)?)
-			if !px_eat_sym(p, ",") { break }
+			if !px_eat_at(p, ',') { break }
 		}
-		if px_is_sym(p, "]") { px_items_close(p, lay) }
+		if px_at_sym(p, ']') { px_items_close(p, lay) }
 		px_expect_sym(p, "]")?
 		p.no_struct = saved
 		return px_node(p, t, ExList(items, lay))
 	}
-	if k == TK_SYM && t.text == "{" && !p.no_struct { return px_map_lit(p, t, [])? }
+	if t.sym == '{' && !p.no_struct { return px_map_lit(p, t, [])? }
 	if k == TK_IDENT && t.text == "map" && !p.no_struct && px_typed_map_ahead(p) {
 		px_next(p)
 		kt := px_type(p)?
 		px_expect_sym(p, "]")?
 		vt := px_type(p)?
 		px_next(p)
-		if px_is_sym(p, "}") {
+		if px_at_sym(p, '}') {
 			px_next(p)
 			return px_node(p, t, ExMake(TyMap(kt, vt), none, none))
 		}
@@ -406,12 +402,12 @@ fn px_primary(p PxParser) !PxExpr {
 		append(lam.types, none)
 		return px_lambda_body(p, lam, t)?
 	}
-	if k == TK_IDENT && px_is_sym(p, "[") && px_generic_call_ahead(p) {
+	if k == TK_IDENT && px_at_sym(p, '[') && px_generic_call_ahead(p) {
 		px_next(p)
 		targs := make([]PxType, 0)
 		while true {
 			append(targs, px_type(p)?)
-			if !px_eat_sym(p, ",") { break }
+			if !px_eat_at(p, ',') { break }
 		}
 		px_expect_sym(p, "]")?
 		px_expect_sym(p, "(")?
@@ -420,12 +416,12 @@ fn px_primary(p PxParser) !PxExpr {
 		c.targs = targs
 		return px_node(p, t, ExCall(c))
 	}
-	if k == TK_IDENT && px_is_sym(p, "[") && !p.no_struct && px_type_like(t.text) && px_generic_literal_ahead(p) {
+	if k == TK_IDENT && px_at_sym(p, '[') && !p.no_struct && px_type_like(t.text) && px_generic_literal_ahead(p) {
 		px_next(p)
 		targs := make([]PxType, 0)
 		while true {
 			append(targs, px_type(p)?)
-			if !px_eat_sym(p, ",") { break }
+			if !px_eat_at(p, ',') { break }
 		}
 		px_expect_sym(p, "]")?
 		px_next(p)
@@ -433,13 +429,13 @@ fn px_primary(p PxParser) !PxExpr {
 	}
 	if k == TK_IDENT {
 		name := t.text
-		if name == "make" && px_is_sym(p, "(") {
+		if name == "make" && px_at_sym(p, '(') {
 			px_next(p)
 			ty := px_type(p)?
 			var n ?PxExpr = none
-			if px_eat_sym(p, ",") { n = px_expr(p)? }
+			if px_eat_at(p, ',') { n = px_expr(p)? }
 			var fill ?PxExpr = none
-			if px_eat_sym(p, ",") { fill = px_expr(p)? }
+			if px_eat_at(p, ',') { fill = px_expr(p)? }
 			px_expect_sym(p, ")")?
 			if fill != none {
 				match ty {
@@ -449,12 +445,12 @@ fn px_primary(p PxParser) !PxExpr {
 			}
 			return px_node(p, t, ExMake(ty, n, fill))
 		}
-		if px_eat_sym(p, "(") {
+		if px_eat_at(p, '(') {
 			c := px_args(p)?
 			c.name = name
 			return px_node(p, t, ExCall(c))
 		}
-		if px_is_sym(p, "{") && !p.no_struct && px_type_like(name) {
+		if px_at_sym(p, '{') && !p.no_struct && px_type_like(name) {
 			px_next(p)
 			return px_struct_lit(p, t, name, [])?
 		}

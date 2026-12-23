@@ -23,14 +23,16 @@ struct PxTok {
 	// Identifier, keyword or symbol text; number and character literals as written;
 	// a comment from `//` to the end of the line, without trailing spaces.
 	text str
+	// The bytes of a symbol as a number, the first one lowest; 0 for every other token.
+	sym int
 	// Value of an integer or character literal.
 	val int
 	line int
 	col int
 	// Line of the last character: differs from line for a string that spans lines.
 	end_line int
-	// Pieces of a string literal.
-	parts []PxLexPart
+	// Pieces of a string literal, none for every other token.
+	parts ?[]PxLexPart
 	// For a comment: nothing else precedes it on its line.
 	own_line bool
 	// At least one empty line separates this token from the previous one.
@@ -83,6 +85,8 @@ struct PxLexer {
 	internal bool
 	// Leave the bodies of functions unread, and note where they are.
 	outline bool
+	// Leave comments out.
+	plain bool
 	unread []PxUnread
 }
 
@@ -143,6 +147,7 @@ fn px_lex(src str, file str) PxLexOut {
 fn px_lex_outline(src str, file str, words PxWords) PxLexOut {
 	lx := px_lexer_new(src, 1, 1, words)
 	lx.outline = true
+	lx.plain = true
 	lx.unread = []
 	out := PxLexOut{toks: [], diags: [], unread: []}
 	px_lex_run(lx) catch e {
@@ -293,7 +298,7 @@ fn px_lex_run(lx PxLexer) ! {
 			start := lx.i
 			while lx.i < n && src[lx.i] != '\n' { lx.i += 1 }
 			lx.col += lx.i - start
-			if lx.outline { continue }
+			if lx.plain { continue }
 			px_push(lx, PxTok{kind: TK_COMMENT, text: trim(src[start..lx.i]), line: line, col: col})
 			continue
 		}
@@ -356,7 +361,11 @@ fn px_lex_run(lx PxLexer) ! {
 			fail px_lex_fail(lx, line, col, "unexpected character '${px_latin1(c)}'", fix)
 		}
 		s := lx.words.syms[c]
-		if k == 2 { s = src[lx.i..lx.i + 2] }
+		sym := int(c)
+		if k == 2 {
+			s = src[lx.i..lx.i + 2]
+			sym += px_at(src, lx.i + 1) * 256
+		}
 		lx.i += k
 		lx.col += k
 		top := len(lx.depth) - 1
@@ -369,7 +378,7 @@ fn px_lex_run(lx PxLexer) ! {
 		} else if c == '}' {
 			if top > 0 { remove(lx.depth, top) }
 		}
-		px_push(lx, PxTok{kind: TK_SYM, text: s, line: line, col: col})
+		px_push(lx, PxTok{kind: TK_SYM, text: s, sym: sym, line: line, col: col})
 		if lx.outline && c == '{' && px_at(src, lx.i) == '\n' { px_skip_body(lx, line, col) }
 	}
 	if lx.ends { append(lx.toks, PxTok{kind: TK_NL, text: "", line: lx.line, col: lx.col, end_line: lx.line}) }
@@ -514,6 +523,7 @@ fn px_lex_string(lx PxLexer, line int, col int) ![]PxLexPart {
 			}
 			if raw != "" { append(parts, PxLexPart{code: false, raw: raw}) }
 			sub := px_lexer_new(src[from..lx.i - 1], code_line, code_col, lx.words)
+			sub.plain = lx.plain
 			px_lex_run(sub) catch e {
 				lx.err_line = sub.err_line
 				lx.err_col = sub.err_col
