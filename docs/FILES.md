@@ -27,8 +27,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_vector | 340 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
 | arm_x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of arm_numbers.lych |
 | ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| back | 190 | From the lowered program to the homes of its registers: what comes before machine code |
-| back_parts | 500 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
+| back_parts | 490 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back_texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | borrow | 430 | Which references need no count of their own |
 | check | 440 | Name resolution and type checking |
@@ -51,7 +51,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 470 | Typed nodes, and conversions between types |
 | cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 600 | Written by tools/gen_stubs.py; do not edit |
+| crypto_code | 620 | Written by tools/gen_stubs.py; do not edit |
 | doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | elf | 130 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 290 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -101,7 +101,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | opt | 340 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
-| opt_fold | 440 | Passes: constants and copies, and dead code |
+| opt_fold | 450 | Passes: constants and copies, and dead code |
 | opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
 | opt_hold | 70 | Pass: float constants of a loop, in registers |
@@ -130,7 +130,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | regalloc | 430 | Register allocation by linear scan over live ranges |
 | regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
-| rv | 400 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| rv | 410 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
 | rv_arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | rv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
@@ -171,7 +171,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64_asm | 410 | Encoding of x86-64 instructions, labels and jumps |
 | x64_func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64_inst | 390 | Instructions of the intermediate form to machine code |
-| x64_operands | 440 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64_operands | 450 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64_trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
 | x64_vec | 380 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | xt | 300 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
