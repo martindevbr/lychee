@@ -3,6 +3,8 @@
 # Build the client first: lychee build --target linux docs/bench/https_get.lych
 # Then: sh docs/bench/tls_bench.sh docs/bench/https_get
 set -e
+# The server is held to X25519, so that both clients do the same key exchange: OpenSSL 3.5 adds
+# ML-KEM otherwise.
 client=$(realpath "$1")
 dir=$(mktemp -d)
 cd "$dir"
@@ -18,7 +20,7 @@ echo small > small.txt
 export SSL_CERT_FILE="$dir/ca.pem"
 for kind in ec rsa; do
 	for suite in TLS_CHACHA20_POLY1305_SHA256 TLS_AES_128_GCM_SHA256; do
-		openssl s_server -quiet -accept 8443 -cert $kind.pem -key $kind.key -WWW -tls1_3 -ciphersuites $suite > /dev/null 2>&1 &
+		openssl s_server -quiet -accept 8443 -cert $kind.pem -key $kind.key -WWW -tls1_3 -groups X25519 -ciphersuites $suite > /dev/null 2>&1 &
 		pid=$!
 		sleep 0.5
 		echo "== $kind key, $suite"

@@ -2,6 +2,17 @@
 
 `json_decode[T]` and `json_encode` work on any type: the compiler writes an encoder and a decoder for each struct and enum, and decoding reads the text once, straight into the structs. On 20,000 orders of an API response (5.3 MB of nested objects and lists, [docs/bench/json_typed.lych](../bench/json_typed.lych) and [json_typed.py](../bench/json_typed.py)), one laptop, one session:
 
+With 0.20 on a desktop with a Ryzen 5 5600GT and nothing else running, medians of eleven runs; Windows and Linux are the same:
+
+| | Lychee 0.20 | Python 3.13, Linux |
+|---|---|---|
+| Into structs | 10 ms (`json_decode`) | 134 ms (`json.loads` and dataclasses) |
+| Through a tree, then copied by hand | 78 ms (`json_parse`) | |
+| Tree only | 45 ms | 67 ms (`json.loads`, C code) |
+| Encode | 6 ms | 162 ms (`asdict` and `json.dumps`) |
+
+With an early version on a laptop, so not to be compared with the table above:
+
 | | Lychee | Python 3.13 |
 |---|---|---|
 | Into structs | 40 ms (`json_decode`) | 833 ms (`json.loads` and dataclasses) |

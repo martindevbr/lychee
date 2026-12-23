@@ -328,7 +328,8 @@ SUMMARY_EXTRA = {
     "AES-128-GCM, Linux": ("net", "AES-128-GCM, Linux", "faster", "slower"),
     "Database: 100,000 inserts": ("db", "100,000 inserts", "faster", "slower"),
     "Database: indexed rows insert": ("db", "Indexed rows insert", "faster", "slower"),
-    "Hello world executable size": ("size", "Hello world executable", "smaller", "larger"),
+    "Database: single commits": ("db", "Single commits", "faster", "slower"),
+    "Hello world executable size": ("size", "Hello world, Linux", "smaller", "larger"),
 }
 
 
@@ -457,7 +458,7 @@ def summary_chart(win, lin, counts, m, out):
     y += 14
     body += tick_labels(y)
     el, y = footer([
-        "Speed: Lychee after 0.13.0 on a desktop (Ryzen 5 5600GT), 22 December 2026, medians of 21 runs (C on Linux only, Go on Windows only).",
+        "Speed: Lychee 0.20.0 on a desktop (Ryzen 5 5600GT), 22 December 2026, medians of 21 runs (C on Linux only, Go on Windows only).",
         "Tokens: docs/tokens/counts.json. Other rows: docs/charts/measured.json, copied from the sections of docs/MEASUREMENTS.md it names.",
         "Level: within 10%, the run-to-run spread noted there. Every number, how it was taken and its limits: docs/MEASUREMENTS.md.",
     ], y + 6)
