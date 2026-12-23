@@ -1,5 +1,6 @@
 // The server of tests/tools/http_slow.py: handlers that take as long as they are asked to.
 import "std/ws"
+import "std/web"
 import "std/crypto"
 
 fn echo(ws Ws, state int) ! {
@@ -21,7 +22,13 @@ fn handle(req Request, state int) Response {
 fn main() ! {
 	a := args()
 	http_max_body("/up", 100 * 1048576)
-	if len(a) == 3 { http_tls(a[1], a[2])? }
+	if len(a) == 2 {
+		web_serve(parse_int(a[0])?, (req, state) => handle(req, state), 7)?
+		println("bye")
+		return
+	}
+	if len(a) == 4 { http_to_https(parse_int(a[3])?) }
+	if len(a) > 2 { http_tls(a[1], a[2])? }
 	http_serve(parse_int(a[0])?, handle, 7)?
 	println("bye")
 }

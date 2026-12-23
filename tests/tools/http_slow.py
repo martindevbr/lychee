@@ -168,6 +168,31 @@ def state(pid):
     return int(text.split("Threads:")[1].split()[0]), len(os.listdir("/proc/%d/fd" % pid)), int(text.split("VmRSS:")[1].split()[0])
 
 
+def other_servers(a, tmp, server):
+    """Those whose threads keep their places end as well: web_serve, and the port that sends to https."""
+    ports = []
+    for _ in range(2):
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            ports.append(s.getsockname()[1])
+    ways = {"web_serve": ["web"]}
+    if a.tls:
+        ways = {"http_to_https": [tmp + "/c.pem", tmp + "/k.pem", str(ports[1])]}
+    for name, more in ways.items():
+        p = subprocess.Popen([server, str(ports[0])] + more, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(os.environ, LYCHEE_HOST="127.0.0.1"))
+        time.sleep(0.5)
+        s = socket.create_connection(("127.0.0.1", ports[len(more) // 3]), timeout=10)
+        s.sendall(get("/w?300"))
+        time.sleep(0.1)
+        p.send_signal(signal.SIGTERM)
+        got = s.recv(1000)
+        out = p.communicate(timeout=20)[0]
+        print("%s ended with %d" % (name, p.returncode))
+        if p.returncode != 0 or out.strip() != b"bye" or not (b"/w 300" in got or b" 308 " in got):
+            bad.append((name, got, out))
+            print("  ", got, out)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--secs", type=float, default=20)
@@ -266,6 +291,7 @@ def main():
         log = [x for x in err.read().decode("utf-8", "replace").split("\n") if x and "/crash" not in x and "slow_server.lych" not in x and "websocket" not in x and "std/" not in x]
         if log:
             print("log:", log[:5])
+        other_servers(a, tmp, server)
     raise SystemExit(1 if bad else 0)
 
 

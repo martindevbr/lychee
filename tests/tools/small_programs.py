@@ -37,7 +37,7 @@ SIZES = [
     ("examples/hello.lych", {"linux": 20480, "windows": 22016, "wasm": 9400}),
     ("examples/primes.lych", {"linux": 20480, "windows": 22016}),
     ("examples/totals.lych", {"linux": 277000, "windows": 280000}),
-    ("examples/server.lych", {"linux": 128000, "windows": 130000}),
+    ("examples/server.lych", {"linux": 134000, "windows": 132000}),
     ("examples/notes.lych", {"linux": 175000, "windows": 176000}),
 ]
 

@@ -8,6 +8,7 @@ and as text, read by a small parser of `name=value`. Then the labels of counters
 texts, and the answer of log_metrics() is read by the rules of Prometheus' text form.
 """
 import json
+import os
 import random
 import re
 import subprocess
@@ -113,9 +114,20 @@ def main():
     label = r'[a-zA-Z_][a-zA-Z0-9_]*="(?:[^"\\\n]|\\["\\n])*"'
     row = re.compile(r"[a-zA-Z_:][a-zA-Z0-9_:]*_total(?:\{%s(?:,%s)*\})? \d+$" % (label, label))
     seen, total, families = set(), 0, []
-    for line in metrics.split("\n")[:-1]:
+    lines = metrics.split("\n")[:-1]
+    # The memory of the program, once, as a gauge of a believable size; Windows has none. The
+    # other gauges belong to servers, and this program has no server.
+    if os.name != "nt":
+        at = lines.index("# TYPE process_resident_memory_bytes gauge")
+        memory = lines[at + 1]
+        del lines[at:at + 2]
+        if not re.match(r"process_resident_memory_bytes \d+$", memory) or not 1 << 18 < int(memory.split(" ")[1]) < 1 << 32:
+            problems.append("the memory: %r" % memory)
+    for line in lines:
         if line.startswith("# TYPE "):
             families.append(line.split(" ")[2])
+            if line.split(" ")[3:] != ["counter"]:
+                problems.append("a line of metrics: %r" % line)
             continue
         series, n = line.rsplit(" ", 1)
         names = re.findall(r'([a-zA-Z_][a-zA-Z0-9_]*)="(?:[^"\\]|\\.)*"', series)

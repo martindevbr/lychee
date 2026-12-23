@@ -245,7 +245,55 @@ fn log_metrics() str {
 	return __as_str(out)
 }
 
-// What std/http keeps at +2312 of the process block when the program has a server (std/http_seats).
+// ---- what a server tells ----
+// std/http has its control block at +2360 of the process block, and calls __log_left, whose
+// function value the first call of log_metrics leaves at +2312: a program without log_metrics
+// has none of this. The numbers are in shared memory at +2352: +0 a lock, +8 the objects
+// that the workers have, +16 how many places are taken, then 64 of them for the paths whose
+// requests left objects behind: how many, the length of the path and the path, 112 bytes at most.
+// The first place is for the paths beyond the others.
+const __LOG_PATHS = 64
+
+struct LogWatch {
+	left fn(int, int) int
+}
+
+// The objects that this thread has told of.
+global __log_told int
+
+// After the requests of one event: n objects more than before live in this thread, or fewer. path
+// is the text of the last one. A handler that keeps nothing gives 0.
+// Every path that keeps some is counted by itself, with a `*` for each part that has a digit or
+// is long, since these are often numbers of something.
+fn __log_left(path int, n int) int {
+	t := __ld(__proc_block() + 2352)
+	live := __live
+	if live - __log_told > 63 || __log_told - live > 63 {
+		__xadd(t + 8, live - __log_told)
+		__log_told = live
+	}
+	if n <= 0 { return 0 }
+	parts := split(__str_at(__buf(path), __ld(path)), "/")
+	for i, p in parts {
+		if len(p) > 32 || any(bytes(p), c => is_digit(c)) { parts[i] = "*" }
+	}
+	name := join(parts, "/")
+	if len(name) > 112 { name = name[..111] + "*" }
+	p := __buf(__addr(name))
+	__os_lock(t)
+	k := 1
+	while k < __ld(t + 16) && !(__ld(t + 32 + k * 128) == len(name) && __memeq(t + 40 + k * 128, p, len(name))) { k += 1 }
+	if k == __LOG_PATHS { k = 0 }
+	if k == __ld(t + 16) {
+		__st(t + 32 + k * 128, len(name))
+		__copy(t + 40 + k * 128, p, len(name))
+		__st(t + 16, k + 1)
+	}
+	__st(t + 24 + k * 128, __ld(t + 24 + k * 128) + n)
+	__os_unlock(t)
+	return 0
+}
+
 fn __log_server(out []byte) {
 	fd := __os_open("/proc/self/statm", 0)
 	if fd >= 0 {
@@ -255,16 +303,24 @@ fn __log_server(out []byte) {
 		pages := split(str(buf), " ")
 		if len(pages) > 1 { push(out, "# TYPE process_resident_memory_bytes gauge\nprocess_resident_memory_bytes ${(parse_int(pages[1]) or 0) * 4096}\n") }
 	}
-	t := __ld(__proc_block() + 2312)
-	if t == 0 { return }
-	ctl := __ld(t + 8)
-	push(out, "# TYPE http_connections gauge\nhttp_connections ${__ld(ctl + 8)}\n# TYPE http_threads gauge\nhttp_threads ${__ld(ctl)}\n# TYPE http_objects gauge\nhttp_objects ${__ld(t + 16)}\n")
+	p := __proc_block()
+	ctl := __ld(p + 2360)
+	if ctl == 0 { return }
+	if __ld(p + 2352) == 0 {
+		made := __salloc(24 + __LOG_PATHS * 128)
+		__st(made + 16, 1)
+		if __cas(p + 2352, 0, made) != 0 { __sfree(made) }
+		watch := LogWatch{left: __log_left}
+		__set_shared(p + 2312, __ld(__addr(watch)))
+	}
+	t := __ld(p + 2352)
+	push(out, "# TYPE http_connections gauge\nhttp_connections ${__ld(ctl + 8)}\n# TYPE http_threads gauge\nhttp_threads ${__ld(ctl)}\n# TYPE http_objects gauge\nhttp_objects ${__ld(t + 8)}\n")
 	rows := make([]str, 0)
-	for k in 0..64 {
-		n := __ld(t + 32 + k * 128)
+	for k in 0..__LOG_PATHS {
+		n := __ld(t + 24 + k * 128)
 		if n == 0 { continue }
 		path := make([]byte, 0)
-		__log_label(path, __str_at(t + 48 + k * 128, __ld(t + 40 + k * 128)))
+		__log_label(path, __str_at(t + 40 + k * 128, __ld(t + 32 + k * 128)))
 		if k == 0 { push(path, "other") }
 		append(rows, "http_left_objects_total{path=\"${str(path)}\"} ${n}\n")
 	}

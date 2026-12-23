@@ -65,7 +65,7 @@ report_seconds_count 4
 
 Names get `_total` or `_seconds` at the end when they lack it, and characters that Prometheus does not take become `_`. The limits of the buckets are 5, 10, 25, 50, 100, 250 and 500 ms, 1, 2.5, 5 and 10 s. Labels are a map or a struct, `""` for none; the same labels in another order are the same series.
 
-When the program has a server of `http_serve` or `web_serve`, these come with the others:
+When the program has a server of `http_serve` or `web_serve`, these come with the others. The workers count objects from the first call of `log_metrics` on, and a program that never calls it carries nothing of this:
 
 | | |
 |---|---|

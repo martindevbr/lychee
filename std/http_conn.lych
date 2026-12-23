@@ -6,20 +6,35 @@ fn __http_linger_nb(cn HttpServerConn, now int) {
 	cn.linger = now + __HTTP_LINGER_MS
 }
 
-// The record of a new connection. When too many are open it holds a 503 answer to send, and
-// keep is false.
-fn __http_conn_new(fd int, w HttpWorker) HttpServerConn {
-	cn := HttpServerConn{fd: fd, buf: __raw(__HTTP_BUF), cap: __HTTP_BUF, out: make([]byte, 0), keep: true, last: time_ms(), file: -1, ctl: w.ctl, temps: make([]str, 0), to_https: w.to_https, ip: __os_peer(fd)}
+// The record of a connection, a new one or, with its place in the table of http_seats, one that another
+// thread had. When too many are open it holds a 503 answer to send, and keep is false.
+fn __http_conn_new(fd int, w HttpWorker, place int) HttpServerConn {
+	cn := HttpServerConn{fd: fd, buf: __raw(__HTTP_BUF), cap: __HTTP_BUF, out: make([]byte, 0), keep: true, last: time_ms(), file: -1, ctl: w.ctl, temps: make([]str, 0), to_https: w.to_https, ip: __os_peer(fd), place: place}
 	if w.tls {
-		cn.tls = TlsServer{t: __http_tls(0, 0, 0, 0, 0), hs: make([]byte, 0), tr: make([]byte, 0)}
+		cn.tls = TlsServer{hs: make([]byte, 0), tr: make([]byte, 0)}
 		cn.to_https = w.port
 	}
+	if __os_events() {
+		if place != 0 {
+			cn.last = __ld(place + 16)
+			cn.seat = __ld(place + 32)
+			if s := cn.tls {
+				s.t = __ld(place + 8)
+				s.step = 3
+			}
+			return cn
+		}
+		if fd < __ld(w.seats + 16) { cn.place = __ld(w.seats + 8) + fd * __PLACE } else { cn.keep = false }
+	}
+	if s := cn.tls { s.t = __http_tls(0, 0, 0, 0, 0) }
 	open := __xadd(w.ctl + 8, 1)
 	// One client can hold a quarter of the places, so that it cannot take them all. A proxy, which
 	// brings the connections of everyone, has a private address and is not counted.
 	greedy := false
-	cn.seat = __http_client_count(w, cn.ip)
-	if cn.seat != 0 {
+	if !__http_private(cn.ip) {
+		h := w.ctl
+		for c in cn.ip { h = __wmul(h ^ c, -7046029254386353131) }
+		cn.seat = w.ctl + 32 + __ld(w.ctl + 24) * 16 + ((h >> 32) & (__HTTP_SEATS - 1)) * 8
 		greedy = __xadd(cn.seat, 1) >= max(__ld(w.ctl + 16) / 4, 8)
 	}
 	if greedy || open >= __ld(w.ctl + 16) {
@@ -29,19 +44,17 @@ fn __http_conn_new(fd int, w HttpWorker) HttpServerConn {
 		// Far too many: not even the time to read the answer.
 		if greedy || open >= __ld(w.ctl + 16) + __HTTP_OVER { cn.linger = 0 }
 	}
+	if __os_events() && cn.place != 0 {
+		__st(cn.place + 24, w.seat)
+		__st(cn.place + 32, cn.seat)
+		if fd > __ld(w.seat + 32) { __st(w.seat + 32, fd) }
+		__seat_mark(w, cn)
+	}
 	return cn
 }
 
-// Where the connections of an address are counted, 0 for a private one.
-fn __http_client_count(w HttpWorker, ip str) int {
-	if __http_private(ip) { return 0 }
-	h := w.ctl
-	for c in ip { h = __wmul(h ^ c, -7046029254386353131) }
-	return w.ctl + 32 + __ld(w.ctl + 24) * 16 + ((h >> 32) & (__HTTP_SEATS - 1)) * 8
-}
-
 fn __http_conn_free(cn HttpServerConn) {
-	__seat_exit(cn)
+	if __os_events() && cn.place != 0 { __set_shared(cn.place, 0) }
 	__rawfree(cn.buf)
 	// Files are closed before they are deleted.
 	__http_load_end(cn)
@@ -118,9 +131,10 @@ fn __http_go(cn HttpServerConn, w HttpWorker, state int) int {
 		cn.again = true
 	} else if cn.file == -1 && cn.keep {
 		live := __live
-		whole := cn.load == none
 		if !__http_step(cn, w, state) { cn.keep = false }
-		if __live != live && whole && cn.load == none && cn.up == 0 { __http_left_behind(w, __live - live) }
+		// std/log counts what requests leave behind, once log_metrics has asked for it.
+		watch := __ld(__proc_block() + 2312)
+		if watch != 0 && __live != live && cn.load == none { __call2(watch, __addr(w.path), __live - live) }
 	}
 	return __http_send(cn, w, state)
 }
@@ -213,7 +227,10 @@ fn __http_file_end(cn HttpServerConn) {
 fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 	core := __http_parked(cn.up)
 	if core == 0 { return }
-	__seat_exit(cn)
+	if __os_events() {
+		__set_shared(cn.place, 0)
+		cn.place = 0
+	}
 	n := len(cn.out) - cn.sent
 	out := __salloc(16 + n)
 	__st(out, 1)
@@ -452,10 +469,18 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 // in the buffer may follow, 1 when it must wait, 2 when the connection closes.
 fn __http_respond(cn HttpServerConn, w HttpWorker, state int, req Request, keep bool) int {
 	w.path = req.path
-	seated := w.seat != 0 && !w.relieved && cn.entry != 0
-	if seated { __seat_begin(w, cn.fd) }
+	seated := __os_events() && !w.relieved
+	if seated {
+		// The number of the call; the thread of http_serve sees when it stays (http_seats).
+		w.turn += 1
+		__st(w.seat + 24, cn.fd)
+		__st(w.seat + 56, w.turn)
+		__set_shared(w.seat + 16, w.turn)
+		// A wake that is missed here costs a slow call 50 ms more, and saves all others a fence.
+		if __get_shared(w.seats + 48) == 1 { __os_wake(w.seats + 48) }
+	}
 	r := __http_answer(w, state, req)
-	if seated { __seat_end(w) }
+	if seated && __cas(w.seat + 16, w.turn, 0) != w.turn { w.relieved = true }
 	// A worker that failed requests have left too much behind hands over to a new one:
 	// this connection closes after the answer.
 	if w.lost > __http_lost_max() { keep = false }

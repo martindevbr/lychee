@@ -233,6 +233,8 @@ fn __os_nodelay(s int) {
 extern "ws2_32.dll" "WSAGetLastError" fn __wsa_error() i32
 extern "ws2_32.dll" "WSAPoll" fn __wsa_poll(fds int, n int, ms int) i32
 
+fn __os_nap(p int, was int, ms int) { sleep(min(ms, 5)) }
+
 // Whether http_serve runs an event loop per worker (see std/http.lych). Not here: on this
 // system a thread per connection served more requests per second than WSAPoll.
 fn __os_events() bool {
