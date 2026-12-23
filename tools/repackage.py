@@ -270,6 +270,9 @@ class Plan:
             return file(w) if moved(w) and "_" in w else w
         return re.sub(r"(?<![\w/.$])[A-Za-z_]\w*(?![\w/]|\.lych)", word, text)
 
+    def paths_in(p, text):
+        return re.sub(r"compiler/(\w+)\.lych", lambda w: p.path(w[1]) if w[1] in p.src else w[0], text)
+
     def rewrite(p, f):
         s, ts, package = p.src[f], p.toks[f], p.package[f]
         edits, uses = [], set()
@@ -278,6 +281,8 @@ class Plan:
             n = s[a:b]
             if kind == "text" and package and text(i - 2) == "embed":
                 edits.append((a, b, n.replace('"../', '"../../', 1)))
+            elif kind == "text" and "compiler/" in n and text(i - 1) != "import":
+                edits.append((a, b, p.paths_in(n)))
             if kind == "word" and n in p.private[f]:
                 edits.append((a, b, p.private[f][n]))
             if kind != "word" or n not in p.home:
@@ -388,7 +393,7 @@ class Plan:
             if path in PLANTED and line.startswith("    (\""):
                 cut = line.index(m[0])
                 line = line[:cut] + re.sub(r"\\.|" + WORD.pattern, lambda w: p.private[m[1]].get(w[0]) or (p.written(w[0], p.package[m[1]]) if w[0] in p.home else w[0]), line[cut:])
-            line = re.sub(r"compiler/(\w+)\.lych", lambda w: p.path(w[1]) if w[1] in p.src else w[0], line)
+            line = p.paths_in(line)
         # In Python the parts of a path may stand alone: "compiler", "ir.lych".
         return re.sub(r'"compiler"( / |, )"(\w+)\.lych"', lambda w: w[1].join('"%s"' % x for x in p.path(w[2]).split("/")) if w[2] in p.src else w[0], line)
 
