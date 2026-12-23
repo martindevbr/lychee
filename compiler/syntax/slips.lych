@@ -450,8 +450,6 @@ fn _letters(s _Slip) bool {
 	return false
 }
 
-const _NAMED = ["a", "07", "b", "08", "v", "0B", "f", "0C", "e", "1B"]
-
 // `\u0041`, `\u{1F600}`, `\e`: the character itself, or its byte as \xHH.
 fn _escape(s _Slip, l str, from int) bool {
 	kind := split(s.d.msg, "'\\")[1][..1]
@@ -459,8 +457,10 @@ fn _escape(s _Slip, l str, from int) bool {
 	// Not the second backslash of a pair.
 	while i > 0 && _slashes(l, i) % 2 == 1 { i = find_from(l, "\\${kind}", i + 1) }
 	if i < 0 { return false }
-	for k in 0..len(_NAMED) / 2 {
-		if _NAMED[2 * k] == kind { return _say(s, "", "write `\\x${_NAMED[2 * k + 1]}`", [Edit{line: s.d.line, col: i + 1, size: 2, text: "\\x${_NAMED[2 * k + 1]}"}]) }
+	named := find("a07b08v0Bf0Ce1B", kind)
+	if named >= 0 && named % 3 == 0 {
+		new := "\\x${"a07b08v0Bf0Ce1B"[named + 1..named + 3]}"
+		return _say(s, "", "write `${new}`", [Edit{line: s.d.line, col: i + 1, size: 2, text: new}])
 	}
 	if kind != "u" && kind != "U" { return false }
 	size := 2
