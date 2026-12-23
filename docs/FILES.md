@@ -30,7 +30,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 260 | Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared with a plain reading of ir/vectors.lych, element by ... |
 | back/back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
-| back/parts | 470 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back/parts | 480 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 430 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
