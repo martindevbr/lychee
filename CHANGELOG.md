@@ -4,9 +4,19 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `lychee profile` on Windows could wait for ever when the program ended just as a sample was taken. Repaired.
+- **Servers on Windows take many new connections at once:** the system let only 200 wait, whatever was asked for, and one thread after the other had to start. Of 1,000 connections on a busy machine 954 to 976 got through, some after 7 to 15 seconds; now all do, and none waits longer than 0.2 seconds to connect.
+- `json_encode` and `json_decode` of an enum compile also when another package has a variant of the same name.
+- Texts and characters inside `${ }` are read rightly when they hold quotes or braces: `"${"${"k\"q"}"}"` was called unterminated.
 - **A program that ends for want of memory says so,** with the size it asked for. Before, it ended without a word with code 4.
 - Under a limit on addresses (`ulimit -v`) large blocks reserve less room to grow: a server with 40 uploads at once needs 670 MB of addresses instead of up to 3.9 GB.
 - `http_serve` says in the answer what was wrong with a bad request.
+
+## 0.26.1
+
+**Please update from 0.26.0 if several threads of a program share a `std/db` database.**
+
+- Repairs a mistake of 0.26.0 that could damage a database: when one thread wrote inside `db_snapshot` after another had changed the database, the write was refused, but a program that went on running, as a server does, gave the turn back with old values, and later commits could overwrite others. Programs with one thread, and programs that never write inside `db_snapshot`, were not affected.
 
 ## 0.26.0
 

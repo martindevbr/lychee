@@ -1,6 +1,16 @@
 // Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych).
 // A thread of its own stops each of the others a thousand times a second, looks where it is and
 // lets it go on. That needs no rights beyond those of the program.
+//
+// A stopped thread may hold any lock of the system. So between __profile_stop and __profile_go the
+// sampler reads its registers and its stack and calls nothing else, and it never stops a thread
+// that starts or ends: each signs on when it is ready and off before it goes. When the program
+// ends, the system ends the other threads first, the sampler too: a thread that it had stopped at
+// that moment would wait for ever. So nobody may end the program before the lock at +0 is his,
+// and the sampler stops threads only while it has the lock.
+//
+// The threads are in the block of the state from __PROFILE_THREADS on, four words for each: its
+// handle or 0 for a free place, and the lowest address and the end of its stack.
 
 extern "kernel32.dll" "CreateFileA" fn __profile_file(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
 extern "kernel32.dll" "WriteFile" fn __profile_put(h int, buf int, n int, got int, ov int) int
@@ -8,13 +18,16 @@ extern "kernel32.dll" "CreateWaitableTimerExW" fn __profile_timer(sec int, name 
 extern "kernel32.dll" "SetWaitableTimer" fn __profile_due(h int, due int, period int, f int, arg int, resume int) i32
 extern "kernel32.dll" "SetThreadPriority" fn __profile_first(h int, p int) i32
 extern "kernel32.dll" "GetCurrentThreadId" fn __profile_me() i32
-extern "kernel32.dll" "GetThreadId" fn __profile_id(h int) i32
 extern "kernel32.dll" "QueryThreadCycleTime" fn __profile_cycles(h int, out int) i32
 extern "kernel32.dll" "SuspendThread" fn __profile_stop(h int) i32
 extern "kernel32.dll" "ResumeThread" fn __profile_go(h int) i32
 extern "kernel32.dll" "GetThreadContext" fn __profile_context(h int, ctx int) i32
 extern "kernel32.dll" "GetProcessTimes" fn __profile_times(h int, made int, ended int, kernel int, user int) i32
-extern "ntdll.dll" "NtGetNextThread" fn __profile_next(process int, h int, access int, attributes int, flags int, out int) i32
+extern "kernel32.dll" "OpenThread" fn __profile_thread_of(access int, inherit int, id int) int
+
+const __PROFILE_THREADS = 32768
+// More threads at once than this are not seen.
+const __PROFILE_MOST = 1000
 
 // FILE_APPEND_DATA, shared, OPEN_ALWAYS: programs that this one starts from its own file add
 // their samples.
@@ -23,7 +36,7 @@ fn __profile_open(path str) int {
 }
 
 fn __profile_write(s int) {
-	__profile_times(-1, s + 80, s + 88, s + 96, s + 104)
+	__profile_times(-1, s + 136, s + 144, s + 96, s + 104)
 	__st(s + 4096 + 24, __ld(s + 104) / 10)
 	__st(s + 4096 + 32, __ld(s + 96) / 10)
 	__profile_put(__ld(s + 8), s + 4096, __ld(s + 4096) * 8, s + 72, 0)
@@ -36,49 +49,104 @@ fn __profile_top(s int, sp int) int {
 	return min(__ld(s + 128) + __ld(s + 128 + 24), sp + __PROFILE_STACK)
 }
 
-// Another thread takes the samples, so the end of one needs nothing.
-fn __profile_leave() { }
+fn __profile_lock(s int) {
+	while __cas(s, 0, 1) != 0 { __sleep(0) }
+}
+
+// Called by a thread that is ready to work.
+fn __profile_enter() {
+	if __proc == 0 || __ld(__proc + 56) == 0 { return }
+	s := __ld(__proc + 56)
+	// THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION
+	h := __profile_thread_of(74, 0, __profile_me())
+	__profile_lock(s)
+	at := s + __PROFILE_THREADS
+	last := at + __PROFILE_MOST * 32
+	while at < last && __ld(at) != 0 { at += 32 }
+	// The pages in use around this place: the start of all of the stack, their address and size.
+	if h != 0 && at < last && __vquery(__sp(), s + 256, 48) != 0 {
+		__st(at + 8, __ld(s + 256 + 8))
+		__st(at + 16, __ld(s + 256) + __ld(s + 256 + 24))
+		__st(at, h)
+		__st(s + 80, max(__ld(s + 80), at + 32))
+		h = 0
+	}
+	__xchg(s, 0)
+	if h != 0 { __close_handle(h) }
+}
+
+// Called by a thread at its end: its place in the list is the one with the stack it stands on.
+fn __profile_leave() {
+	if __proc == 0 || __ld(__proc + 56) == 0 { return }
+	s := __ld(__proc + 56)
+	sp := __sp()
+	h := 0
+	__profile_lock(s)
+	at := s + __PROFILE_THREADS
+	while at < __ld(s + 80) {
+		if __ld(at) != 0 && sp >= __ld(at + 8) && sp < __ld(at + 16) {
+			h = __ld(at)
+			__st(at, 0)
+		}
+		at += 32
+	}
+	__xchg(s, 0)
+	if h != 0 { __close_handle(h) }
+}
+
+// Called before the program ends. The lock stays taken.
+fn __profile_end() {
+	if __proc == 0 || __ld(__proc + 56) == 0 { return }
+	__profile_lock(__ld(__proc + 56))
+}
 
 fn __profile_clock(s int) {
+	__profile_enter()
 	__create_thread(0, 0, __profile_thread, s, 0, 0)
 }
 
 // Runs without globals of its own: it must not read one, make an object or print.
 fn __profile_thread(s int) {
-	me := __profile_me()
 	// THREAD_PRIORITY_TIME_CRITICAL: it has to come up while the others keep the machine busy.
 	__profile_first(-2, 15)
 	// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, from Windows 10 1803 on.
 	timer := __profile_timer(0, 0, 2, 2031619)
-	// CONTEXT, aligned to 16
-	ctx := s + 1024
 	while true {
 		if timer == 0 { __sleep(1) } else {
 			__st(s + 64, -10000)
 			__profile_due(timer, s + 64, 0, 0, 0, 0)
 			__wait_handle(timer, -1)
 		}
-		h := 0
-		while true {
-			// THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION
-			end := __profile_next(-1, h, 74, 0, 0, s + 112) != 0
-			if h != 0 { __close_handle(h) }
-			if end { break }
-			h = __ld(s + 112)
-			if __profile_id(h) == me { continue }
-			// One that runs right now has more cycles when asked again; one that waits is let alone.
-			__profile_cycles(h, s + 120)
-			__profile_cycles(h, s + 128)
-			if __ld(s + 120) == __ld(s + 128) || __profile_stop(h) < 0 { continue }
-			// CONTEXT_CONTROL
-			__st(ctx + 48, 1048577)
-			ok := __profile_context(h, ctx) != 0
-			if ok {
-				sp := __ld(ctx + 152)
-				__profile_take(s, __ld(ctx + 248), sp, __profile_top(s, sp), 1)
-			}
-			__profile_go(h)
+		at := s + __PROFILE_THREADS
+		while at < __ld(s + 80) {
+			// Who has the lock may be waiting for the processor that this thread is on: no waiting.
+			if __cas(s, 0, 1) != 0 { break }
+			ok := __ld(at) != 0 && __profile_look(s, at)
+			__xchg(s, 0)
 			if ok { __profile_write(s) }
+			at += 32
 		}
 	}
+}
+
+// A sample of the thread at a place of the list, if it runs right now.
+fn __profile_look(s int, at int) bool {
+	h := __ld(at)
+	// One that runs has more cycles when asked again; one that waits is let alone.
+	__profile_cycles(h, s + 120)
+	__profile_cycles(h, s + 128)
+	if __ld(s + 120) == __ld(s + 128) { return false }
+	// CONTEXT, aligned to 16, with CONTEXT_CONTROL
+	ctx := s + 1024
+	__st(ctx + 48, 1048577)
+	if __profile_stop(h) < 0 { return false }
+	ok := __profile_context(h, ctx) != 0
+	if ok {
+		sp := __ld(ctx + 152)
+		top := sp
+		if sp >= __ld(at + 8) && sp < __ld(at + 16) { top = min(__ld(at + 16), sp + __PROFILE_STACK) }
+		__profile_take(s, __ld(ctx + 248), sp, top, 1)
+	}
+	__profile_go(h)
+	return ok
 }

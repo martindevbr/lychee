@@ -238,6 +238,14 @@ fn __db_took(db Db) bool {
 		return true
 	}
 	s := db.share
+	if db.pins > 0 {
+		// It needs its state no longer: either it is still the last one afterwards, or it is of no use. And
+		// who has the turn may be waiting for readers to end.
+		__set_shared(db.slot_at, 0)
+		__db_let_go(db.pin)
+		// When the wait ends in a runtime error, __db_settle finds that the hold is gone.
+		__db_drops += 1
+	}
 	__db_take_turn(db, s)
 	db.turn = __db_hold(s, 0)
 	db.turns = 1
@@ -246,8 +254,16 @@ fn __db_took(db Db) bool {
 		__db_leave(db)
 		return false
 	}
+	// Before anything below gives the turn back: that writes them down again, for the next one.
+	m := s + __DB_S_META
+	db.free = __ld(m + 16)
+	db.nfree = __ld(m + 24)
+	db.salt = __ld(m + 32)
+	db.walsize = __ld(m + 40)
+	db.walroom = __ld(m + 48)
 	if __ld(s + __DB_S_NOW) != db.seen {
 		if db.pins > 0 {
+			db.pins = 0
 			__db_leave(db)
 			__trap("db: another thread changed the database after this one read it in db_snapshot, so what it wants to write may rest on old data: read inside db_transaction instead, in ${db.path}", "std/db")
 		}
@@ -255,12 +271,13 @@ fn __db_took(db Db) bool {
 		__db_refresh(db, s)
 		__os_unlock(s)
 	}
-	m := s + __DB_S_META
-	db.free = __ld(m + 16)
-	db.nfree = __ld(m + 24)
-	db.salt = __ld(m + 32)
-	db.walsize = __ld(m + 40)
-	db.walroom = __ld(m + 48)
+	if db.pins > 0 {
+		__os_lock(s)
+		db.slot_at = __db_free_slot(s, db.slot_at)
+		__xchg(db.slot_at, db.seen)
+		__os_unlock(s)
+		db.pin = __db_hold(s, db.slot_at)
+	}
 	return true
 }
 

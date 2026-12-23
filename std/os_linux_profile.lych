@@ -24,6 +24,9 @@ fn __profile_top(s int, sp int) int {
 	return min(top, sp + __PROFILE_STACK)
 }
 
+// Nothing to do when a thread starts.
+fn __profile_enter() { }
+
 // Called at the end of a thread, before it gives its memory back, the stack for signals too:
 // from here on none may come. (rt_sigprocmask, SIG_BLOCK, SIGPROF)
 fn __profile_leave() {

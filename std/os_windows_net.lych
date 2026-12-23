@@ -40,7 +40,8 @@ fn __os_sock_port(s int) int {
 }
 
 fn __os_listen(s int) bool {
-	return __listen(s, 1024) == 0
+	// SOMAXCONN_HINT(1024): a plain number above 200 counts as 200 here.
+	return __listen(s, -1024) == 0
 }
 
 // The next connection, or -1.
