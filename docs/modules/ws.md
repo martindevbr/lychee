@@ -45,7 +45,7 @@ struct Ws {
 
 ## The life of a connection
 
-`ws_accept` checks the handshake and returns the answer: 101; 426 when the request is not a WebSocket handshake of version 13; 400 for a bad key; 403 for another site (below). Once the 101 is sent the connection leaves the workers of `http_serve`, and `handler(ws, state)` runs on a new thread with a copy of `state`, like `spawn`. `state` can be a name, a struct, a channel to the thread that owns the database; pass `0` when there is nothing to pass.
+`ws_accept` checks the handshake and returns the answer: 101; 426 when the request is not a WebSocket handshake of version 13; 400 for a bad key; 403 for another site (below). Once the 101 is sent the connection leaves the workers of `http_serve`, and `handler(ws, state)` runs on a new thread with a copy of `state`, like `spawn`. `state` can be a name, a struct, a `Db` or a channel; pass `0` when there is nothing to pass.
 
 The connection closes when the handler returns (code 1000) or fails. `ws_read` and `ws_send` fail once the connection is over, so `?` on them ends the handler, and that error is not printed. To do something at the end, catch it: `text := ws_read(ws) catch e { break }`. The error text has the close code and reason, `websocket closed (1001 going away)`; 1006 means the connection was lost, 1005 a close without a code. Any other error, and a runtime error, is printed to stderr with the path and closes with 1011; the server goes on.
 

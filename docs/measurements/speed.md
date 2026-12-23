@@ -2,6 +2,8 @@
 
 ## Speed, build time and size
 
+This first part is the history, of versions 0.7 and 0.10 on a laptop; the numbers of today are under [Speed against more languages](#speed-against-more-languages).
+
 Four programs, each also written in Rust and built with `rustc -C opt-level=3`. Times are the median of 15 runs with the process pinned to one core, taken with [docs/bench/measure.py](../bench/measure.py). Sources are in [docs/bench](../bench).
 
 | Program | Lychee 0.10 | Lychee 0.7 | Rust | CPython 3.13 |
@@ -11,7 +13,7 @@ Four programs, each also written in Rust and built with `rustc -C opt-level=3`. 
 | `words`: 300,000 lines of text split, counted in a map, upper-cased | 0.13 s | 0.19 s | 0.15 s | 0.23 s |
 | `pipeline`: 2 million structs filtered, mapped, folded and sorted by key with function literals | 0.20 s | cannot compile it | 0.09 s | 2.1 s |
 
-- **Calls and arithmetic** (`numbers`): Lychee takes 1.25 times the Rust time (0.16 s after loop alignment; it was 0.17 s). Version 0.8 replaced the code generator with one that has an intermediate form, register allocation by linear scan, inlining and a few cheap passes, which cut this test by 40%. The remaining distance is loop optimization and vectorization, which the compiler does not do.
+- **Calls and arithmetic** (`numbers`): Lychee takes 1.25 times the Rust time (0.16 s after loop alignment; it was 0.17 s). Version 0.8 replaced the code generator with one that has an intermediate form, register allocation by linear scan, inlining and a few cheap passes, which cut this test by 40%. The remaining distance was loop optimization and vectorization, which came after 0.17.
 - **Allocation** (`trees`): Lychee is about 4 times faster than Rust with `Box`. Its allocator takes and returns fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is a favorable case and not evidence about programs in general.
 - **Text and maps** (`words`): Lychee is slightly faster than Rust written in the plain way (`String`, `HashMap`, `format!`) and 1.8 times faster than Python.
 - **Closures and generics** (`pipeline`): Lychee takes about 2.3 times the Rust time and is about 10 times faster than CPython. The literals are inlined into the instances of `filter`, `map` and `fold`; what remains is allocation (each order is a heap object, where Rust stores them inline in the vector), and `sort_by`, which takes about 90 ms of the 0.22 s. With a comparison function instead of a key, the sort alone takes about 0.27 s, because each comparison reads two structs from scattered memory. Times varied between 0.20 and 0.24 s across sessions on this machine. The three programs that do not use function values compile to the same bytes as before function literals were added.
@@ -54,14 +56,14 @@ The script finds the compilers on `PATH` (or in the variables `LYCHEE`, `RUSTC`,
 
 How the numbers were taken, on 22 December 2026:
 
-- One desktop, AMD Ryzen 5 5600GT (6 cores, 12 threads), Windows 11 for one set and WSL 2 with Parrot 7.4 (kernel 6.18) for the other, one after the other. The machine was mostly idle on Windows; the Linux set is noisier, with the best run 10 to 20% under the median.
+- One desktop, AMD Ryzen 5 5600GT (6 cores, 12 threads), Windows 11 for one set and WSL 2 with Parrot 7.4 (kernel 6.18) for the other, one after the other. Nothing else was running.
 - Each run is the whole process from start to exit, so it includes the start-up of the JVM, Node and the Python interpreter, and the JIT warm-up of Java and JavaScript. The `hello` row shows that cost alone. No run is discarded as warm-up.
 - Each process is confined to one logical processor before it starts (on Windows it is created suspended, given its affinity and high priority, then resumed; on Linux the affinity is set before `exec`), so the runtimes see one core. The languages take turns run by run, so that a change in clock speed hits all of them alike. Figures are medians of 21 runs; the primes are medians of 5 runs with 1 to 12 threads.
-- Compilers and flags: Lychee from the main branch after 0.13.0; Rust 1.99 on Windows and 1.100 on Linux, with `-C opt-level=3`; Go 1.27.5 (default flags), on Windows only; gcc 14.2 and clang 19.1 with `-O2`, on Linux only; OpenJDK 21 on Windows and 25 on Linux; Node 24.22 and 20.19; CPython 3.12 and 3.13.
+- Compilers and flags: Lychee 0.20.0; Rust 1.99 on Windows and 1.100 on Linux, with `-C opt-level=3`; Go 1.27.5 (default flags), on Windows only; gcc 14.2 and clang 19.1 with `-O2`, on Linux only; OpenJDK 21 on Windows and 25 on Linux; Node 24.22 and 20.19; CPython 3.12 and 3.13.
 - Where a language lacks something, the version says so in a comment: C has no map, so `words.c` carries a small hash table, and its `qsort` is not stable, so `pipeline.c` breaks ties by id; JavaScript cannot hold the 64-bit seed product of `pipeline` in a double and computes it modulo 2^32 with `Math.imul`, which gives the same numbers; Python runs the primes in processes, as its threads share one lock. In `trees` the leaf is a shared value or a null pointer in every language except Rust, which boxes each leaf as before.
 
-Two gaps of this set were explained and mostly closed afterwards, and `words` became faster: see [BACKEND.md](../BACKEND.md#where-linux-and-short-texts-lost-time). The table and the chart are from before that. The sets taken with version 0.10 on a laptop are in `windows-laptop-0.10.json` and `linux-laptop-0.10.json`; against Rust on Windows, `pipeline` went from 2.2 times its time to 1.1, `numbers` from 1.23 to 1.08.
+The sets taken with version 0.10 on a laptop are in `windows-laptop-0.10.json` and `linux-laptop-0.10.json`. Against Rust on Windows, `pipeline` went from 2.2 times its time to 1.04, and `numbers` from 1.23 to 0.75. What made the difference is in [BACKEND.md](../BACKEND.md#measurements).
 
-Float arithmetic has its own program, [floats.lych](../bench/floats.lych) and [floats.rs](../bench/floats.rs): five bodies under gravity, the Mandelbrot set and a matrix product, with the same printed results. On the same desktop, medians of 21 runs on one core: 177 ms in Lychee and 134 ms in Rust, 1.3 times. Before floats had registers of their own it took 511 ms. It is written in these two languages only, so it is not in the chart.
+Float arithmetic has its own program, [floats.lych](../bench/floats.lych) and [floats.rs](../bench/floats.rs): five bodies under gravity, the Mandelbrot set and a matrix product, with the same printed results. On the same desktop with 0.13, medians of 21 runs on one core: 177 ms in Lychee and 134 ms in Rust, 1.3 times. Before floats had registers of their own it took 511 ms. It is written in these two languages only, so it is not in the chart.
 
 Read differences under about 10% as ties.

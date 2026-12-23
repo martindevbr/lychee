@@ -1,6 +1,6 @@
 # Lychee on microcontrollers
 
-Status: native programs without an operating system for two chips. `--target esp32s3` (two Xtensa LX7 cores, of which one is used) **was tested on a real board**; `--target esp32c3` (RISC-V, RV32IMC) works in a simulator and **has never run on a chip**: see [Not tested on hardware](#not-tested-on-hardware). `lychee run` uses a simulator for both. The first sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it.
+Status: native programs without an operating system for two chips. `--target esp32s3` (two Xtensa LX7 cores, of which one is used) **was tested on a real board**; `--target esp32c3` (RISC-V, RV32IMC) works in a simulator and **has never run on a chip**: see [Not tested on hardware](#not-tested-on-hardware). `lychee run` uses a simulator for both. The first sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it; what is open is in [the list](todo/20-devices-and-radio.md).
 
 ## Programs for the ESP32-C3
 
@@ -25,7 +25,7 @@ fn main() {
 }
 ```
 
-`std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` (from the start), `random` and channels in one thread. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
+`std/chip` has the pins (`pin_out pin_in pin_set pin_get`) and any 32-bit register of the reference manual (`reg_read reg_write`, one access each, in the order written). The serial port is standard input and output, so `println` and `read_line` work, and so do `sleep`, `time_ms` (from the start), `random` and channels in one thread. I2C and SPI are in [std/bus](modules/bus.md), which was tried with devices on the ESP32-S3 only. The rest of the standard library works too when it needs only memory: text, maps, JSON, regular expressions, hashes, math. Threads, files, sockets, other programs, the date and secret random numbers are compile errors, `E051`, with a `fix:`.
 
 There is no operating system in between: the image holds the program and the part of the library that it uses. A trap prints its message and the calls that led to it over the serial port, then the program stops:
 
@@ -172,7 +172,7 @@ The target is a board like the ESP32-S3: two 240 MHz cores, about 512 KB of inte
 
 Before promising savings it helps to list what consumes RAM on these boards today:
 
-1. **Radio and network stacks.** Wi-Fi, Bluetooth, lwIP and TLS take tens of kilobytes each. They are closed binary libraries from the chip vendor. No language can shrink them, and Lychee will link against them like every other toolchain.
+1. **Radio and network stacks.** Wi-Fi, Bluetooth, lwIP and TLS take tens of kilobytes each. They are closed binary libraries from the chip vendor, which no language can shrink. Lychee does not link them: the plan is a second chip as radio ([20.4 and 20.5](todo/20-devices-and-radio.md)).
 2. **Task stacks.** Every RTOS task reserves a fixed stack, usually 2 to 8 KB, sized by guesswork because nobody knows the real worst case. Ten tasks can waste more RAM than the whole application logic uses.
 3. **Heap fragmentation.** `malloc` and `free` of objects with different sizes and lifetimes (strings above all) leave holes. A board with 80 KB free can fail a 4 KB allocation after running for a week.
 4. **Language runtimes.** Interpreted options (MicroPython, Lua, JavaScript engines) add a garbage collector, a header on every object, and a copy of the program structure in RAM.
@@ -244,19 +244,19 @@ The second benefit is the one that makes a complex system practical: **bytecode 
 
 ## What Lychee does not carry
 
-No garbage collector, no virtual tables, no exception tables, no format-string interpreter (interpolation is compiled to direct appends). Every object does have a header of one word, and a table of types for freeing, copying and printing values is in the flash memory. 
+No garbage collector, no virtual tables, no exception tables, no format-string interpreter (interpolation is compiled to direct appends). Every object does have a header of one word, and a table of types for freeing, copying and printing values is in the flash memory.
 
 ## Honest limits
 
-- **Radio libraries are closed.** Wi-Fi and Bluetooth on ESP32 need the vendor's binary libraries and their RTOS. Lychee firmware with networking will link against them. A firmware with no radio can be fully self-contained.
-- **Two CPU families.** The ESP32-C3 and C6 are RISC-V. The ESP32-S3 is Xtensa LX7. Each needs its own code generator. RISC-V comes first because the instruction set is simpler and publicly specified.
+- **Radio libraries are closed.** Wi-Fi and Bluetooth on the ESP32 itself need the vendor's binary libraries and their RTOS. A firmware with no radio is self-contained; one with radio is to speak to a second chip that runs them.
+- **Two CPU families.** The ESP32-C3 and C6 are RISC-V. The ESP32-S3 is Xtensa LX7. Each has its own code generator.
 - **The savings are hypotheses.** Every claim above comes with a measurement to run against the same program written with ESP-IDF in C, with Rust, and with MicroPython: free heap after boot, RAM per task, flash size, and behavior after days of uptime.
 
 ## Order of work
 
 1. An intermediate form between the checker and the code generators: done.
 2. Scoped arenas with escape checking, on the desktop target first, where they are easy to test.
-3. RISC-V (RV32IMC) code generator, first for the ESP32-C3: done for programs without radio. Objects that link with the vendor SDK are still to do.
+3. RISC-V (RV32IMC) code generator, first for the ESP32-C3: done for programs without radio. Not yet run on a chip.
 4. Stack depth analysis and stackless tasks.
 5. Bytecode format and its interpreter, then live module replacement.
 6. Xtensa LX7 code generator for the ESP32-S3: done, with one core and without radio.

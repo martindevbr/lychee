@@ -4,18 +4,6 @@ One set of libraries for sensors, displays, Bluetooth and Wi-Fi that serves micr
 
 **Decided:** the first radio is a second chip behind a serial port, with open documentation. Closed code of a manufacturer is linked only with the owner's consent.
 
-## 20.1 One description of a device for every system (P1, M)
-
-**In short:** a driver is written once, against a bus and not against a chip. The same program runs on an ESP32, on a Raspberry Pi and, with a simulated device, on a desktop or in CI. Today there are pins and registers, so no sensor can be read without writing the bus by hand.
-
-**Underneath:**
-- `std/bus`: an I2C bus and an SPI bus as plain values, `i2c_read`, `i2c_write`, `spi_move`. Three layers below: registers on the ESP32-S3, `/dev/i2c-*` and `spidev` on Linux, and a list of expected traffic for tests.
-- No interfaces in the language are needed: the bus is one struct, and the target decides what is under it.
-- The errors that happen in practice, named: nobody answers at this address, the line is held low, no pull-up.
-- Proof: two controllers of the same chip connected to each other, then one sensor and one display on a board.
-
-Rust has this split and it works: drivers over [`embedded-hal`](https://docs.rs/embedded-hal-bus), the same drivers on [Linux](https://docs.rs/linux-embedded-hal), and [a mock for tests](https://docs.rs/crate/embedded-hal-mock/latest).
-
 ## 20.2 The compiler checks the hardware (P2, L)
 
 **In short:** before anything is flashed, the build says which pins, how much memory and which abilities the program uses, and refuses what the board does not have. An agent can then wire and program a board without trying things on it.
@@ -50,9 +38,9 @@ Not the same thing, but looked at: [SPARK](https://blog.adacore.com/formal-proof
 
 **Left out:** the longest run time (WCET). It needs a model of the cache and the bus of each chip, and nobody asks for it here.
 
-## 20.3 Record a device, replay it without one (P3, S)
+## 20.3 Record a radio, replay it without one (P3, S)
 
-**In short:** done for I2C, SPI and pins with the tapes of [std/bus](../modules/bus.md). Radio is open.
+**In short:** I2C, SPI and pins are recorded and replayed by the tapes of [std/bus](../modules/bus.md). Radio is open, with 20.4.
 
 ## 20.4 Bluetooth Low Energy (P2, L)
 

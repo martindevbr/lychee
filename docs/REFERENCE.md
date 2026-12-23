@@ -127,26 +127,22 @@ fn main() {
 }
 ```
 
-`http_serve` calls it. When the program is asked to stop, the server stops accepting connections, answers the requests under way, closes idle keep-alive connections and returns, after 10 seconds at most. The shutdown path of a program is the code after `http_serve`. A database belongs to one thread, which handlers reach through a channel; closing the channel ends its loop, it closes the database, and `main` waits for it:
+`http_serve` calls it. When the program is asked to stop, the server stops accepting connections, answers the requests under way, closes idle keep-alive connections and returns, after 10 seconds at most. The shutdown path of a program is the code after `http_serve`. The threads of a program share a database, so the handlers get it as their state, and it is closed there:
 
 ```
-fn store(asks chan Ask) {
-	db := db_open("app.db") catch e { return }
-	for a in asks {
-		// read or write, answer on a.reply
-	}
-	// Every committed write is on disk; the file is closed.
-	db_close(db)
+fn handle(req Request, db Db) !Response {
+	id := db_insert(db, "visits", {"path": req.path})?
+	return Response{status: 200, body: "visit ${id}"}
 }
 
 fn main() ! {
-	asks := make(chan Ask)
-	t := spawn(store, asks)
-	http_serve(8080, handle, App{asks: asks})?
-	close(asks)
-	wait(t)
+	db := db_open("app.db")?
+	http_serve(8080, handle, db)?
+	db_close(db)                 // every committed write was on disk before; this tidies up
 }
 ```
+
+Data in memory that handlers share lives in a thread of its own, which they ask through a channel. Closing the channel after `http_serve` ends the loop of that thread, and `main` waits for it with `wait(t)`.
 
 ### An error in a request handler
 

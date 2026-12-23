@@ -22,6 +22,7 @@ DOCS = [
         ("editors", "editors/README.md", "Editors", "VS Code, Vim, Neovim and any editor that speaks the language server protocol."),
         ("wasm", "docs/WASM.md", "WebAssembly", "Programs for the browser and for node: what works, JavaScript, size and speed."),
         ("linux", "docs/LINUX.md", "The Linux target", "Static executables with system calls only: what differs from Windows."),
+        ("arm64", "docs/ARM64.md", "Linux on ARM64", "Servers and small boards: what works, how it was tested, what is missing."),
     ]),
     ("Inside the compiler", [
         ("how-it-works", "docs/HOW-IT-WORKS.md", "How it works", "The stages of the compiler and facts about the programs it writes."),

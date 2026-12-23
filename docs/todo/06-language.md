@@ -8,13 +8,13 @@
 
 **In short:** `for j in 0..n step 2`, `~x` and `a, b = b, a + b` each get a message with the way to write it. The pair is the first thing a model writes; two-value returns would also let `heap_pop` give the key. Measure in tokens before adding any.
 
-## 6.3 Integer types of exact width (P2, M)
+## 6.3 Integer types of exact width (P3, M)
 
-**In short:** the only integer types are `int` (64-bit, signed) and `byte`. Binary formats, network protocols, hashes and registers of chips need `u32` or `i16`, today emulated with masks. In doubt whether types are the answer: functions that read and write numbers of 2, 4 and 8 bytes in a `[]byte`, in both orders, may be enough and cost no words of the language. The protocols of wave 1 and 2 of [the plan](PLAN.md) will show it.
+**In short:** the only integer types are `int` (64-bit, signed) and `byte`. Binary formats and protocols read and write numbers of 2, 4 and 8 bytes with functions of `std/net` (`get_u32`, `put_u16_le`, `sign_extend`), and that was enough for PostgreSQL, TLS and the devices so far. In doubt whether types are worth their words.
 
 ## 6.4 Compile-time evaluation and fixed-size arrays (P3, M)
 
-**In short:** tables computed once (CRC tables, lookup tables) are built at run time, and there are no fixed-size arrays such as `[16]byte`. Useful above all on chips, where a table in flash costs no RAM.
+**In short:** a constant can be a list of plain values (0.28), but not the result of a function: tables such as that of CRC are built at run time. There are no fixed-size arrays such as `[16]byte`. Useful above all on chips, where a table in flash costs no RAM.
 
 ## 6.5 Typed data: nested forms and rows (P3, S)
 

@@ -1,12 +1,12 @@
 # 18. Math and heavy computation
 
-**Goal:** solving equations, simulations, statistics and other number-heavy work should be short to write and close to C with tuned libraries. `std/math`, `std/linalg`, `std/solve`, `std/big` and `std/decimal` exist ([modules](../MODULES.md)).
+**Goal:** solving equations, simulations, statistics and other number-heavy work should be short to write and close to C with tuned libraries. `std/math`, `std/linalg`, `std/sparse`, `std/solve`, `std/stats`, `std/fourier`, `std/special`, `std/big` and `std/decimal` exist ([modules](../MODULES.md)).
 
-## 18.1 Fast float arithmetic in the compiler (P2, M)
+## 18.1 Float arithmetic: what is left (P3, M)
 
-**In short:** floats stay in the registers of the processor and a comparison jumps directly; `docs/bench/floats.lych` takes 1.3 times the time of Rust.
+**In short:** `fma` is one instruction, `floor`, `ceil` and `round` have no jumps, and simple loops use vectors. `docs/bench/floats.lych` took 1.3 times the time of Rust with 0.13 and was not measured as a whole since.
 
-**What is missing:** fused multiply-add, `floor`, `ceil` and `round` as one instruction, float registers that survive calls, constants kept in registers inside loops. Vectors are item 2.4.
+**What is missing:** float registers that survive calls, and numbers side by side when they are fields of structs (items 2.4 and 3.3).
 
 ## 18.2 Larger matrices (P3, S)
 
@@ -16,11 +16,11 @@
 
 ## 18.3 Equations: what is left (P3, S)
 
-**In short:** whole-number variables and sparse tables in `linprog`; `curve_fit` takes three times SciPy's time.
+**In short:** whole-number variables and sparse tables in `linprog`.
 
 ## 18.4 Exact derivatives (P3, M)
 
-**In short:** a trial ([derivatives.lych](../bench/derivatives.lych)) made `minimize` 2 to 4 times as fast with exact derivatives, and a hundred times as precise. First `minimize` and `curve_fit` should take a derivative that the program gives, as `newton` does. Then `gradient(f, x)`, where the compiler writes the derivative of a named function, as it writes the reader for `json_decode[T]`: some 500 to 800 lines, a guess.
+**In short:** `minimize_grad` and `curve_fit_grad` take the derivatives that the program gives, and check them. Missing is `gradient(f, x)`, where the compiler writes the derivative of a named function, as it writes the reader for `json_decode[T]`: some 500 to 800 lines, a guess.
 
 ## 18.8 Parallel loops (P3, M)
 

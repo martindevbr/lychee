@@ -229,7 +229,7 @@ Run `lychee run main.lych` and open http://localhost:8080. The milk and the brea
 
 `handle` may fail, so every step in it can use `?`. An error that leaves it is printed on the server, and the visitor gets a page that says no more than "internal server error": a message about a file or a table is not for strangers. What a visitor did wrong is another matter. `parse_item` fails when the text is empty, and there `catch` shows the message on the page.
 
-`web_serve` runs `handle` for one request after the other on this thread, which is why it can use the database directly. It returns when you press Ctrl+C, and the last line closes the database.
+`web_serve` runs `handle` for one request after the other on this thread, so nothing here has to think of two requests at once. For more traffic, `http_serve` runs the handler on every processor, and its threads share the database. `web_serve` returns when you press Ctrl+C, and the last line closes the database.
 
 `web_setup` made a file `web.key`. It encrypts the session cookies of the next step. Do not put it in version control.
 
@@ -370,7 +370,7 @@ fn changed(c Ctx) Response {
 
 `ws_join` puts the connection in a room, which is only a name, and `ws_broadcast` sends a text to everyone in it. The page never says anything, but `ws_read` is what notices that it is gone: then it fails, `?` ends the function, and the connection leaves the room.
 
-Threads in Lychee share nothing. `watch` cannot touch the database, which belongs to the thread of `web_serve`, and the program stops with a message if you hand it over all the same. So the message only says that something changed, and the page asks for the new list with an ordinary request. In `handle`, two routes are new and two end with `changed`:
+Threads in Lychee share nothing in memory. `watch` knows only what it was given, a name. It does not have to know more: the message only says that something changed, and the page asks for the new list with an ordinary request. In `handle`, two routes are new and two end with `changed`:
 
 ```
 fn handle(req Request, app App) !Response {

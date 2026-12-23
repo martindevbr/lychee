@@ -57,6 +57,10 @@ CLAIMS = [
     (LIMITS, "none for MySQL, SQLite or Redis", NO, 'import "std/mysql"\nfn main() { }'),
     (LIMITS, "one join per query", YES, 'import "std/db"\ntest "x" { q := Query{table: "a", join: "b", on: "b"} }'),
     (LIMITS, "hold only int, float, bool, byte, str", NO, 'import "std/db"\nstruct R { id int  tags []str }\nfn main() ! { db_insert(db_open("x.db")?, "r", R{})? }'),
+    (LIMITS, "The threads of the program share it", YES, 'import "std/db"\nimport "std/fs"\nfn add(db Db) { db_put(db, "a", "1") catch e { println(e) } }\ntest "x" {\n db := db_open("claim.db")?\n t := spawn(add, db)\n wait(t)\n assert db_get(db, "a") == "1" && db_check(db) == []\n db_close(db)\n delete_file("claim.db")?\n}'),
+    (LIMITS, "I2C and SPI exist on the ESP32-S3", YES, '--target esp32s3\nimport "std/bus"\nfn main() ! { i2c_open(1, 2, 400000)? }'),
+    (LIMITS, "and threads are missing", NO, '--target esp32s3\nfn f() { }\nfn main() { spawn(f) }'),
+    (LIMITS, "`log_metrics` names the paths of a server", YES, 'import "std/log"\nfn main() { println(log_metrics()) }'),
     (LIMITS, "Forms are flat", YES, 'import "std/json"\nstruct F { a []str }\ntest "x" { assert error_of(form_decode[F]("a=1&a=2")) != none }'),
     (LIMITS, "count bytes of UTF-8", YES, 'assert len("\u00e9") == 2'),
     (LIMITS, "`is_letter` knows a to z only", YES, 'assert !is_letter("\u00e9"[0]) && upper("\u00e9") == "\u00c9"'),
@@ -64,6 +68,8 @@ CLAIMS = [
     (SKILL, "programs without radio for the ESP32-S3", YES, '--target esp32s3\nassert 1 + 1 == 2'),
     (SKILL, "`std/js` calls JavaScript", YES, '--target wasm\nimport "std/js"\nfn main() { js("", []) }'),
     (SKILL, "`http_tls_auto` gets the certificate, `http_tls` takes files", YES, 'import "std/http"\nfn main() ! {\n http_tls("a", "b")?\n http_tls_auto(AutoTls{names: []})?\n}'),
+    (SKILL, "`linux-arm64`", YES, '--target linux-arm64\nfn main() { println(1) }'),
+    (SKILL, "`std/ai`, `std/mail`, `std/oauth`", YES, 'import "std/ai"\nimport "std/mail"\nimport "std/oauth"\nfn main() { }'),
     (SKILL, "default arguments", NO, "fn f(a int = 3) { }"),
     (SKILL, "operator overloading", NO, "struct A { }\nfn main() { println(A{} + A{}) }"),
     (SKILL, "exceptions", NO, "try { } catch e { }"),
@@ -75,7 +81,7 @@ CLAIMS = [
 
 # Page, what stands around the number, the target, the program (or a page, for its tokens).
 SIZES = [
-    ("docs/MEASUREMENTS.md", r"Hello world executable, Windows \| ([\d.]+) KB", "windows", "docs/bench/hello.lych"),
+    ("docs/MEASUREMENTS.md", r"Hello world executable, Windows \| ([\d,]+) bytes", "windows", "docs/bench/hello.lych"),
     ("docs/LINUX.md", r"A hello world is about ([\d.]+) KB", "linux", "docs/bench/hello.lych"),
     ("docs/WASM.md", r"`docs/bench/hello.lych` \| ([\d,]+) \|", "wasm", "docs/bench/hello.lych"),
     ("docs/WASM.md", r"`docs/bench/trees.lych` \| ([\d,]+) \|", "wasm", "docs/bench/trees.lych"),
