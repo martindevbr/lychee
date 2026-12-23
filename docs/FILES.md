@@ -93,7 +93,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
 | lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
 | lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
-| lsp_tests | 130 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
+| lsp_tests | 140 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | lyc | 540 | The Lychee compiler written in Lychee |
 | lyc_chip | 90 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
