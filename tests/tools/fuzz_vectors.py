@@ -98,11 +98,32 @@ class Gen:
         r.shuffle(body)
         return body
 
+    def debts(self):
+        """What a program for vectors may forget: checked sums that nobody reads, and stores beside a
+        smallest or largest float, whose program may go back to its first turn."""
+        r = self.r
+        x = lambda names: "%s[%s]" % (self.list(names), r.choice(["i", "i", "i", self.index()]))
+        if r.random() < 0.4:
+            body = ["w = %s %s %s" % (x(INTS), r.choice("+-"), x(INTS)) for _ in range(r.choice([1, 1, 2]))]
+            if r.random() < 0.4:
+                body.append(r.choice(["w += 1", "if %s > m { count += 1 }" % x(INTS), "%s[i] = 5" % self.list(INTS), "if %s > hi { hi = 3 }" % x(INTS)]))
+        else:
+            e = x(FLOATS)
+            body = [r.choice(["fhi = max(fhi, %s)", "flo = min(flo, %s)", "fhi = max(%s, fhi)", "if %s > fhi { fhi = " + e + " }"]) % e]
+            for _ in range(r.choice([1, 1, 2])):
+                body.append(r.choice(["%s = %s + 1.0" % (e, e), "%s = %s" % (x(FLOATS), self.f(1)), "%s = %s + 1" % (("%s[i]" % self.list(INTS),) * 2), "if %s > m { count += 1 }" % x(INTS)]))
+        r.shuffle(body)
+        return body
+
     def function(self, k):
         r = self.r
         body = []
         several = r.random() < 0.5
-        if several:
+        owed = r.random() < 0.25
+        if owed:
+            several = True
+            body = self.debts()
+        elif several:
             body = self.gathering()
         for _ in range(0) if several else range(r.choice([1, 1, 1, 2, 2, 3])):
             t = r.randint(0, 9)
@@ -134,7 +155,7 @@ class Gen:
             used = sorted(set(re.findall(r"(\w+(?:\.\w|\[\d\])?)\[(?=i|m)", " ".join(body))))
             look = ["\tif %s || from < %d { return }" % (" || ".join("to > len(%s)" % x for x in used + ["a"]), r.choice([0, 1, 9]))]
         lines = ["fn f%d(a []float, b []float, c []float, x []int, y []int, z []int, k float, m int, n int, out []int, h Call, fg [][]float, ig [][]int, from int, to int) {" % k,
-                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
+                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tw := 0", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
         lines += look
         if r.random() < (0.6 if look else 0.2):
             lines += ["\ti := %s" % lo, "\twhile i < %s {" % hi] + ["\t\t" + b for b in body] + ["\t\ti += 1", "\t}"]
@@ -196,6 +217,14 @@ fn fill(c Call) {
 	c.x = ints(c.n, c.seed + 3)
 	c.y = ints(c.n, c.seed + 4)
 	c.z = ints(c.n + 3, c.seed + 5)
+	if c.seed / 3 % 4 < 2 {
+		// None above zero, or none below: the largest or the smallest one is a zero of either sign.
+		s := 1.0
+		if c.seed / 3 % 4 == 0 { s = -1.0 }
+		for xs in [c.a, c.b, c.c] {
+			for i, v in xs { xs[i] = s * abs(v) }
+		}
+	}
 	if c.same & 1 == 1 { c.b = c.a }
 	if c.same & 2 == 2 { c.c = c.b }
 	if c.same & 4 == 4 { c.y = c.x }
@@ -255,7 +284,7 @@ def main():
     ap.add_argument("--wasm", action="store_true", help="in node as well (NODE names it)")
     ap.add_argument("--arm", action="store_true", help="for Linux on ARM64 as well, on the processor or in the simulator")
     ap.add_argument("--keep", action="store_true")
-    ap.add_argument("--lychee", default=os.path.join(ROOT, "target", "release", "lychee" + EXE))
+    ap.add_argument("--lychee", default=os.environ.get("LYC") or os.path.join(ROOT, "target", "release", "lychee" + EXE))
     a = ap.parse_args()
     work = os.path.join(ROOT, "target", "fuzz_vectors")
     os.makedirs(work, exist_ok=True)
