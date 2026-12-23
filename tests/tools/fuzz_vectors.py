@@ -208,6 +208,7 @@ def main():
     ap.add_argument("--batch", type=int, default=40)
     ap.add_argument("--interp", action="store_true")
     ap.add_argument("--wasm", action="store_true", help="in node as well (NODE names it)")
+    ap.add_argument("--arm", action="store_true", help="for Linux on ARM64 as well, on the processor or in the simulator")
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--lychee", default=os.path.join(ROOT, "target", "release", "lychee" + EXE))
     a = ap.parse_args()
@@ -235,6 +236,18 @@ def main():
             r = subprocess.run([os.environ.get("NODE", "node"), js[:-5] + ".js"], capture_output=True, text=True, errors="replace")
             ways.append(("wasm", {}))
             outs.append(r.stdout.splitlines())
+        if a.arm:
+            import arm
+            for name, opt in (("arm64", ""), ("arm64, no vectors", "vectors")):
+                exe = os.path.join(work, "v.arm")
+                err = arm.build(path, exe, "linux-arm64", opt=opt)
+                if err:
+                    sys.exit(err)
+                code, out = arm.run([*arm.simulator(), exe])
+                if code:
+                    sys.exit("%s ended with %d\n%s" % (name, code, out[-1500:]))
+                ways.append((name, {}))
+                outs.append(out.splitlines())
         code = subprocess.run([a.lychee, "code", path], capture_output=True, text=True, errors="replace").stdout
         vectors += len(re.findall(r"^    vectors \d+:", code, re.M))
         calls += len(outs[0])

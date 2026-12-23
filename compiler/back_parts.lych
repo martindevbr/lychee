@@ -55,39 +55,38 @@ fn bp_globals(p BkProg, o OpOpts) bool {
 	for i, of in p.funcs {
 		if !p.keep[i] { continue }
 		if f := of {
-			for b in f.blocks {
-				for n in b.insts {
-					if n.op == IR_STOREG && n.a != 0 { set[n.x] = true }
-					if n.op == IR_LOADG { read[n.x] = true }
-				}
-			}
+			t := bk_known(p, i, f)
+			for g in t.sets { set[g] = true }
+			for g in t.reads { read[g] = true }
 		}
 	}
-	any := false
+	return _sweep(p, o, t => any(t.reads, g => !set[g]) || any(t.writes, g => !read[g] || !set[g]), n => {
+		if n.op == IR_LOADG && !set[n.x] {
+			op_to_mov(n, 0)
+			return false
+		}
+		return n.op == IR_STOREG && (!read[n.x] || !set[n.x])
+	})
+}
+
+// Goes through the kept functions whose facts ask for it and drops the instructions for which
+// `drop` is true; it may change others. True when there was such a function.
+fn _sweep(p BkProg, o OpOpts, asks fn(BkFacts) bool, drop fn(IrInst) bool) bool {
+	some := false
 	for i, of in p.funcs {
 		if !p.keep[i] { continue }
 		if f := of {
-			changed := false
+			if !asks(bk_known(p, i, f)) { continue }
 			for b in f.blocks {
-				dead := make([]bool, len(b.insts))
-				for k, n in b.insts {
-					if n.op == IR_LOADG && !set[n.x] {
-						op_to_mov(n, 0)
-						changed = true
-					} else if n.op == IR_STOREG && (!read[n.x] || !set[n.x]) {
-						dead[k] = true
-						changed = true
-					}
-				}
+				dead := map(b.insts, drop)
 				if op_any(dead) { op_sweep(b.insts, dead) }
 			}
-			if changed {
-				op_simplify(f, o)
-				any = true
-			}
+			op_simplify(f, o)
+			bk_changed(p, i)
+			some = true
 		}
 	}
-	return any
+	return some
 }
 
 // Whether a kept function makes a channel: an object with type id 3 (__free in std/prelude.lych).
@@ -95,6 +94,7 @@ fn _channels(p BkProg, alloc int) bool {
 	for i, of in p.funcs {
 		if !p.keep[i] { continue }
 		if f := of {
+			if !contains(bk_known(p, i, f).calls, alloc) { continue }
 			for b in f.blocks {
 				for n in b.insts {
 					if (n.op != IR_CALL && n.op != IR_FNADDR) || n.x != alloc { continue }
@@ -112,8 +112,7 @@ fn _only_counted(p BkProg, g int) bool {
 	for i, of in p.funcs {
 		if !p.keep[i] { continue }
 		if f := of {
-			reads := any(f.blocks, b => any(b.insts, n => n.op == IR_LOADG && n.x == g))
-			if !reads { continue }
+			if !contains(bk_known(p, i, f).reads, g) { continue }
 			defs := op_def_counts(f)
 			uses := op_use_counts(f)
 			for b in f.blocks {
@@ -149,28 +148,7 @@ fn bp_unmade(p BkProg, o OpOpts) bool {
 	live := bp_global(cx, "__live")
 	if live >= 0 && !_only_counted(p, live) { live = -1 }
 	if drop < 0 && live < 0 { return false }
-	any := false
-	for i, of in p.funcs {
-		if !p.keep[i] { continue }
-		if f := of {
-			changed := false
-			for b in f.blocks {
-				dead := make([]bool, len(b.insts))
-				for k, n in b.insts {
-					if (drop >= 0 && n.op == IR_CALL && n.x == drop) || (live >= 0 && n.op == IR_STOREG && n.x == live) {
-						dead[k] = true
-						changed = true
-					}
-				}
-				if op_any(dead) { op_sweep(b.insts, dead) }
-			}
-			if changed {
-				op_simplify(f, o)
-				any = true
-			}
-		}
-	}
-	return any
+	return _sweep(p, o, t => contains(t.calls, drop) || contains(t.writes, live), n => (drop >= 0 && n.op == IR_CALL && n.x == drop) || (n.op == IR_STOREG && n.x == live))
 }
 
 // ---- layouts ----
@@ -255,9 +233,9 @@ fn bp_layouts(p BkProg) {
 
 // ---- the end ----
 
-// Whether the program is over after an instruction.
-fn _over(p BkProg, i IrInst) bool {
-	if i.op == IR_CALL && i.x >= 0 { return contains(["exit", "__os_exit", "ExitProcess", "__wasi_exit", "__stop_chip", "__halt"], p.cx.names[i.x]) }
+// Whether the program is over after an instruction. `ends` has the functions that end it.
+fn _over(ends []int, i IrInst) bool {
+	if i.op == IR_CALL { return i.x >= 0 && contains(ends, i.x) }
 	if i.op != IR_SYSCALL { return false }
 	args := i.args or [0]
 	return args[0] == 231
@@ -265,10 +243,13 @@ fn _over(p BkProg, i IrInst) bool {
 
 // Drops what follows the end of the program in a block. True when a function changed.
 fn bp_ends(p BkProg, o OpOpts) bool {
-	any := false
+	some := false
+	ends := filter(map(["exit", "__os_exit", "ExitProcess", "__wasi_exit", "__stop_chip", "__halt"], n => p.cx.index[n] or -1), i => i >= 0)
 	for i, of in p.funcs {
 		if !p.keep[i] { continue }
 		if f := of {
+			t := bk_known(p, i, f)
+			if !t.system && !any(ends, e => contains(t.calls, e)) { continue }
 			// What a return of this function gives.
 			value := 0
 			error := 0
@@ -282,7 +263,7 @@ fn bp_ends(p BkProg, o OpOpts) bool {
 			changed := false
 			for b in f.blocks {
 				for k, n in b.insts {
-					if k + 1 < len(b.insts) && op_last(b).op != IR_RET && _over(p, n) || k + 2 < len(b.insts) && _over(p, n) {
+					if (n.op == IR_CALL || n.op == IR_SYSCALL) && _over(ends, n) && (k + 2 < len(b.insts) || (k + 1 < len(b.insts) && op_last(b).op != IR_RET)) {
 						op_cut(b.insts, k + 1)
 						append(b.insts, IrInst{op: IR_RET, d: -1, x: value, y: error})
 						changed = true
@@ -292,11 +273,12 @@ fn bp_ends(p BkProg, o OpOpts) bool {
 			}
 			if changed {
 				op_simplify(f, o)
-				any = true
+				bk_changed(p, i)
+				some = true
 			}
 		}
 	}
-	return any
+	return some
 }
 
 // ---- faults ----
@@ -386,6 +368,7 @@ fn bp_guard(p BkProg) bool {
 		n := len(p.funcs)
 		if !_faults(p, entry, make([]int, n), make([]int, n)) {
 			p.calm = true
+			bk_changed(p, entry)
 			return true
 		}
 		all := [call]
@@ -421,12 +404,11 @@ fn bp_entry(p BkProg, o OpOpts) bool {
 	for i, of in p.funcs {
 		if !p.keep[i] { continue }
 		if f := of {
+			for to in bk_known(p, i, f).calls { calls[to] += 1 }
+			if i != entry { continue }
 			for b in f.blocks {
 				for n in b.insts {
-					if (n.op == IR_CALL || n.op == IR_FNADDR) && n.x >= 0 {
-						calls[n.x] += 1
-						if i == entry && n.op == IR_CALL { mine[n.x] = true }
-					}
+					if n.op == IR_CALL && n.x >= 0 { mine[n.x] = true }
 				}
 			}
 		}
@@ -443,6 +425,7 @@ fn bp_entry(p BkProg, o OpOpts) bool {
 	if f := p.funcs[entry] {
 		op_inline(f, p.funcs, mine, p.copies)
 		op_simplify(f, o)
+		bk_changed(p, entry)
 	}
 	return true
 }
@@ -451,6 +434,12 @@ fn bp_entry(p BkProg, o OpOpts) bool {
 
 // Which functions are kept, after the passes. The roots are those that the machine code calls.
 fn bp_keep(p BkProg, roots []int, o OpOpts) {
+	p.facts = make([]?BkFacts, len(p.funcs))
+	_parts(p, roots, o)
+	p.facts = []
+}
+
+fn _parts(p BkProg, roots []int, o OpOpts) {
 	p.keep = bk_reached(p, roots)
 	if !bp_on() { return }
 	for _ in 0..8 {
@@ -486,7 +475,7 @@ fn bp_uses_globals(p BkProg) bool {
 				for n in b.insts {
 					if n.op == IR_LOADG || n.op == IR_STOREG { return true }
 					// The word with what the processor has (xe_cpu).
-					if (n.op == IR_CALL && n.sub == OP_VECTOR) || (n.op == IR_BIN && n.sub == IB_FMA) { return true }
+					if !p.plain_vectors && ((n.op == IR_CALL && n.sub < 0) || (n.op == IR_BIN && n.sub == IB_FMA)) { return true }
 				}
 			}
 		} else if p.cx.names[i] == "__gsize" {

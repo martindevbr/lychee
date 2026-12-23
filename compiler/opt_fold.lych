@@ -277,6 +277,8 @@ struct OpFacts {
 	base []int
 	plus []int
 	changed bool
+	// an instruction became another one, which may tell more: worth a second look
+	more bool
 }
 
 // What an operand that is a register stands for, followed for up to 64 steps.
@@ -324,7 +326,13 @@ fn op_is_offset(i IrInst) bool {
 // the lowering never reads a register before the write that defines it. A register written
 // several times is followed only inside one block, until it or its source is written again.
 fn op_propagate(f IrFunc, consts bool, copies bool) bool {
-	if !consts && !copies { return false }
+	return op_propagated(f, consts, copies) > 0
+}
+
+// The same: 0 when nothing changed, 1 when only operands did, which leaves nothing for a second
+// time as long as the blocks stay as they are, else 2.
+fn op_propagated(f IrFunc, consts bool, copies bool) int {
+	if !consts && !copies { return 0 }
 	ndef := op_def_counts(f)
 	missing := ir_reg(f.nv)
 	c := OpFacts{none_yet: missing, fact: make([]int, f.nv, missing), local: make([]int, f.nv, missing), keys: [], sources: make([]int, f.nv), base: make([]int, f.nv, missing), plus: make([]int, f.nv)}
@@ -358,6 +366,8 @@ fn op_propagate(f IrFunc, consts bool, copies bool) bool {
 					if ir_is_reg(args[j]) { args[j] = op_follow(c, args[j]) }
 				}
 			}
+			// A copy of what now is a constant, or a register that is written once.
+			if i.op == IR_MOV && c.fact[i.d] == missing && ndef[i.d] == 1 && (!ir_is_reg(i.a) || (ndef[ir_num(i.a)] == 1 && i.a != ir_reg(i.d))) { c.more = true }
 			if consts {
 				// (x + 1) + 2 is x + 3.
 				if op_is_offset(i) && c.base[ir_num(i.a)] != c.none_yet {
@@ -366,6 +376,7 @@ fn op_propagate(f IrFunc, consts bool, copies bool) bool {
 						i.a = c.base[ir_num(i.a)]
 						i.b = sum
 						c.changed = true
+						c.more = true
 						if c.base[i.d] != c.none_yet {
 							c.base[i.d] = i.a
 							c.plus[i.d] = sum
@@ -373,7 +384,10 @@ fn op_propagate(f IrFunc, consts bool, copies bool) bool {
 					}
 				}
 				r := op_fold(i)
-				if r != OP_SAME { c.changed = true }
+				if r != OP_SAME {
+					c.changed = true
+					c.more = true
+				}
 				if r == OP_REMOVE { continue }
 			}
 			if w != k { insts[w] = i }
@@ -396,7 +410,9 @@ fn op_propagate(f IrFunc, consts bool, copies bool) bool {
 		}
 		op_cut(insts, w)
 	}
-	return c.changed
+	if c.more { return 2 }
+	if c.changed { return 1 }
+	return 0
 }
 
 // ---- dead code elimination ----

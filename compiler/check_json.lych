@@ -418,6 +418,21 @@ fn ck_json_zero(c PxCk, name str, t int) str {
 	return "\tvar ${name} ${ts} = ${v}\n"
 }
 
+// The names of fields as __json_field reads them, for a text in the source: for each the length of
+// the name with its quotes and the number of the field, in two bytes each, and the name in quotes.
+// Zeros follow the last one.
+fn ck_json_names(fields []str) str {
+	s := make([]byte, 0)
+	for i, f in fields {
+		for v in [len(f) + 2, i] {
+			for b in [v & 255, v >> 8] { push(s, "\\x${"0123456789abcdef"[b >> 4..(b >> 4) + 1]}${"0123456789abcdef"[b & 15..(b & 15) + 1]}") }
+		}
+		push(s, "\\\"${f}\\\"")
+	}
+	for i in 0..12 { push(s, "\\x00") }
+	return str(s)
+}
+
 // Source of __json_enc[S] or __json_dec[S] for struct S. Decoding reads the fields into
 // locals in any order, skips unknown keys, and builds the struct at the end.
 fn ck_json_struct_src(c PxCk, n str, fields []str, ftys []int, dec bool) str {
@@ -440,21 +455,25 @@ fn ck_json_struct_src(c PxCk, n str, fields []str, ftys []int, dec bool) str {
 		push(s, ck_json_zero(c, "f${i}", t))
 		if !tt_is_named(tt, t) && !tt_is_opt(tt, t) { push(s, "\ts${i} := false\n") }
 	}
-	push(s, "\t__json_open(r, '{', \"an object\")?\n\tif !__json_empty(r, '}') {\n\t\twhile true {\n\t\t\t__json_key(r)?\n")
+	push(s, "\t__json_open(r, '{', \"an object\")?\n")
+	if len(fields) == 0 {
+		push(s, "\tif !__json_empty(r, '}') {\n\t\twhile true {\n\t\t\t__json_key(r)?\n")
+	} else {
+		push(s, "\tk := -1\n\twhile true {\n\t\t\tk = __json_field(r, \"${ck_json_names(fields)}\", k)?\n\t\t\ti := k >> 32\n")
+	}
 	for i, f in fields {
 		t := ftys[i]
 		kw := " else if"
 		if i == 0 { kw = "\t\t\tif" }
-		push(s, "${kw} __json_key_is(r, \"${f}\") {\n\t\t\t\tf${i} = __json_dec[${ck_show(c, t)}](r) catch e { fail __json_at(\".${f}\", e) }\n")
+		push(s, "${kw} i == ${i} {\n\t\t\t\tf${i} = __json_dec[${ck_show(c, t)}](r) catch e { fail __json_at(\".${f}\", e) }\n")
 		if !tt_is_named(tt, t) && !tt_is_opt(tt, t) { push(s, "\t\t\t\ts${i} = true\n") }
 		push(s, "\t\t\t}")
 	}
 	if len(fields) == 0 {
-		push(s, "\t\t\t__json_skip(r)?\n")
+		push(s, "\t\t\t__json_skip(r)?\n\t\t\tif !__json_next(r, '}')? { break }\n\t\t}\n\t}\n")
 	} else {
-		push(s, " else {\n\t\t\t\t__json_skip(r)?\n\t\t\t}\n")
+		push(s, " else if i == -1 {\n\t\t\t\t__json_skip(r)?\n\t\t\t} else {\n\t\t\t\tbreak\n\t\t\t}\n\t}\n")
 	}
-	push(s, "\t\t\tif !__json_next(r, '}')? { break }\n\t\t}\n\t}\n")
 	for i, f in fields {
 		t := ftys[i]
 		if tt_is_named(tt, t) {

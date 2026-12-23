@@ -3,6 +3,7 @@
 import "arm_asm.lych"
 import "arm_emit.lych"
 import "arm_inst.lych"
+import "arm_vec.lych"
 import "ir.lych"
 import "opt_flow.lych"
 import "opt_reuse.lych"
@@ -219,7 +220,9 @@ fn ae_info(g XmGen, f IrFunc) XmInfo {
 	q.out_words = 0
 	for b in f.blocks {
 		for i in b.insts {
-			if i.op == IR_CALL { q.out_words = max(q.out_words, len(i.args or []) - 8) }
+			if i.op == IR_CALL && i.sub == OP_VECTOR {
+				q.out_words = max(q.out_words, ak_words(f.vecs[i.c]))
+			} else if i.op == IR_CALL { q.out_words = max(q.out_words, len(i.args or []) - 8) }
 			if i.op == IR_COPY || i.op == IR_FILL || (i.op == IR_BIN && i.sub == IB_REM) { q.calls = true }
 		}
 	}
