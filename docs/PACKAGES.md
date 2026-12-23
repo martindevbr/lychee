@@ -42,6 +42,32 @@ Also not taken: paths from the project's root (they need a root, and single prog
 - **SPEC.md**: 5,472 tokens before, 5,526 with it.
 - **Compile time**: one directory listing per package. Files of a package that nobody uses are still parsed and checked, as an imported file is.
 
+## Proposal: an error for circles
+
+Not decided, and not in the language: today packages may import each other. A trial (branch `trial-package-circles`, 144 lines in `load/circle.lych`) reports the shortest circle, at the import in it that the fewest names go through:
+
+```
+shop/stock/stock.lych:1:1 E053 packages import each other in a circle: shop/order -> shop/stock -> shop/order | fix: take this import out: move what it is used for (order.Line) to a package that both can import, or pass it in as an argument
+```
+
+**What it would give.** The order of the packages can be relied on: a package can be read, tested and taken elsewhere with only what stands below it. It makes no program faster, since names are settled after everything is loaded.
+
+**What it costs.**
+
+- To compile: nothing that can be measured in a small program, 0.1% of the instructions of `check` for the compiler with its 20 packages. The compiler grows by 8 KB.
+- To write: the example above, two packages of 180 tokens with their `main`, needs a third package for the type both use, and has 191. A model that wrote the circle has one more round.
+
+**What breaks.** Of the 504 source files in this repository the trial refuses five, all of them the test in `tests/packages`, which has a circle on purpose; with it 11 recorded runs of `compare_cli.py`. Programs of others that have a circle since 0.15 stop to build, and nobody can say how many there are.
+
+**What the rule has to leave alone.** Files that import each other as files (`tests/circle.lych`), because one namespace is what they ask for. Imports of `*_test.lych`, or a test could not use a package above its own. A circle through a file outside the packages counts: it is one all the same.
+
+**A warning first?** The compiler has none: a program has errors or it builds, and `--json`, the language server and `mcp` pass on nothing else. A kind of message for one rule would cost all of them something, and output beside a successful build is easily passed over by a model. Two ways need no warning:
+
+1. **An error at once**, in a release that says so. The message names the import and what to move, so that the repair is one step.
+2. **Only where it is asked for**: a line `layers` in `lychee.mod`. Nothing breaks, and the compiler could use it in place of its own test; but it is one more thing to know, and those who do not know it get no help.
+
+The recommendation is the first, before 1.0, and only if a trial with models shows that they repair it in one round. The gain is order in large programs, and there are few of those yet, so nothing is lost by waiting for that trial.
+
 ## The compiler's own files
 
 `compiler/` was one directory of 150 files whose names started with what they were part of, and it is the first large program that uses packages: 20 of them, since the release after 0.21. [ARCHITECTURE.md](ARCHITECTURE.md#how-the-compiler-is-layered) lists them in their order, each using only those before it, and `compiler/layers_tests.lych` fails when that changes. The programs, and the tests, which look into several packages, stay in `compiler/` itself.
@@ -70,6 +96,6 @@ It also found an error in the compiler: types of the same name in two packages w
 **What was awkward**, as wishes for the language and its messages:
 
 1. **Constants of another package are long.** A generator reads `if op == ir.IR_BIN && i.sub == ir.IB_FMA`: 3,200 of the 8,100 qualified names are constants, and the group prefix has to stay, because `ir.BIN` and `ir.ADD` do not say of what. A `match` over an enum needs neither. What is missing is a cheap way to give a set of numbers the same comfort.
-2. **Nothing says that packages are layers.** The compiler has a test of its own for it. A line in `lychee.mod`, or an option of `check`, could do it for every program.
+2. **Nothing says that packages are layers.** The compiler has a test of its own for it. A line in `lychee.mod`, or an option of `check`, could do it for every program; see [the proposal](#proposal-an-error-for-circles).
 3. **One missing import in a directory of separate programs gives a wall of errors.** `lychee check` of a file reads it again with the files beside it when a name is missing. In the old `compiler/` that ended in more than forty messages about private names defined twice, and none about the name. The first error should win when the second reading fails.
 4. **A private name belongs to the package.** Four pairs of files each had a `_name` of their own, and one of each pair had to change.

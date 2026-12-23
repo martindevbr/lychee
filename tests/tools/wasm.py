@@ -17,7 +17,8 @@ and fuzz_refs.py. Programs run in node (NODE names it). The compiler is target/l
 from compiler/lyc.lych by target/release/lychee whenever a source is newer.
 
 A test block that needs something WebAssembly lacks is left out on both sides; the compiler
-names those places (E051), so nothing is listed here.
+names those places (E051), so nothing is listed here. LINUX_FILES has the tests that Windows
+cannot compare, by name.
 """
 import argparse
 import glob
@@ -37,6 +38,9 @@ ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
 # Suites about sockets and other programs: too little is left without them. The files
 # part of process.lych is about the native systems; compiler/wasm_tests.lych has one for this.
 SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "acme", "acme_damage", "acme_renew", "proc", "errors"}
+# Tests that read files of Linux, which a module under node finds there and not on Windows, while
+# the native program for Windows asks the system: the time zones, and /proc.
+LINUX_FILES = {"jobs": ["once a day, also when clocks change"], "proc_module": ["files that say that they are empty"]} if os.name == "nt" else {}
 
 
 def lyc(sources="compiler", out=LYC):
@@ -130,13 +134,19 @@ def compare(path, d, compiler=None):
     wasm = os.path.join(d, "p.wasm")
     use, note = path, ""
     err = build(path, wasm, test=test, compiler=compiler)
-    if " E051 " in err and test:
+    left_out = LINUX_FILES.get(os.path.basename(path)[:-5], []) if test else []
+    if (" E051 " in err or left_out) and test:
         lines = [int(m) for m in re.findall(re.escape(path) + r":(\d+):\d+ E051", err)]
+        for name in left_out:
+            at = src.find(f'\ntest "{name}" {{')
+            if at < 0:
+                sys.exit(f"{path} has no test \"{name}\" any more: change LINUX_FILES")
+            lines.append(src.count("\n", 0, at) + 2)
         src, n = without(src, lines)
         use = os.path.join(os.path.dirname(path), "wasm_part_" + os.path.basename(path)).replace("\\", "/")
         with open(os.path.join(ROOT, use), "w", encoding="utf-8", newline="\n") as f:
             f.write(src)
-        note = f" ({n} tests need what WebAssembly lacks)"
+        note = f" ({n} tests left out: they need what WebAssembly lacks{' or files of Linux' if left_out else ''})"
     try:
         if note:
             err = build(use, wasm, test=test, compiler=compiler)
