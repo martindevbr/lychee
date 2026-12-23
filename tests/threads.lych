@@ -397,7 +397,7 @@ test "many threads at once, and what lies next to their list" {
 	for i in 0..8 { append(more, make([]int, 9)) }
 	for i in 1..40 { ids[i] = spawn(short_nap) }
 	for t in ids { wait(t) }
-	assert more == make([][]int, 8, more[0]) && len(more[0]) == 9 && s.c == 9000000000
+	assert more == map(make([]int, 8), _ => more[0][..]) && len(more[0]) == 9 && s.c == 9000000000
 }
 
 enum Reply[T] {

@@ -37,14 +37,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | beside_tests | 180 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/assign | 220 | Checks assignments and the forms that change a value in place |
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
-| check/call | 450 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/call | 460 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/check | 420 | Name resolution and type checking |
 | check/consts | 100 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 440 | Checks expressions: names, literals, indexing, error handling |
 | check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
+| check/hints | 200 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
-| check/match | 340 | Checks `match` and `assert`, with the text that a failed assert shows |
+| check/match | 350 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/ops | 300 | Checks `make`, fields, struct literals and operators |
 | check/ors | 190 | Checks `value or default`, `value or return` and `error_of(call)` |
@@ -58,8 +59,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/threads | 240 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 340 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
-| check/values | 440 | Typed nodes, and conversions between types |
-| check_cases | 790 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check/values | 460 | Typed nodes, and conversions between types |
+| check_cases | 820 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 320 | Tests of the type checker written in Lychee |
 | chip_sim/riscv | 380 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
@@ -100,7 +101,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/names | 310 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 240 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 280 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/target | 130 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 440 | Which references need no count of their own |
 | lower/call | 320 | Lowers calls and intrinsics |
@@ -163,20 +164,21 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | riscv/stubs | 320 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | riscv/trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
-| server/doc | 160 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
+| server/doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | server/lsp | 390 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | server/lsp_check | 230 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | server/lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
 | server/lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
-| server/lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
+| server/lsp_show | 400 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | server/lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | server/mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | server/summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
+| slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | syntax/ast | 300 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| syntax/fixes | 280 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
+| syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
 | syntax/parser | 490 | Tokens to syntax tree, or error messages with fix hints |
@@ -186,6 +188,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 520 | Syntax tree back to canonical Lychee source |
 | syntax/printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
+| syntax/slips | 520 | Slips: forms of other languages that the parser stumbles over, said with the text to write in their place |
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 100 | Tests of the commands fmt and doc and of the options of test |
@@ -374,6 +377,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_channels | 340 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
+| prelude_find | 220 | Core library: the place of a text inside another one, from the start and from the end |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
 | prelude_heap | 420 | Core library: the heap |
@@ -383,7 +387,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
-| prelude_text | 640 | Core library: functions over texts, and small ones over numbers and lists |
+| prelude_text | 430 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 310 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 320 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |

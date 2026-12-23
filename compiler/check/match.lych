@@ -85,6 +85,16 @@ fn _also(c Ck, m _Match, arm UArm, tag int, slots []int, x UAlt) tree.TAlt {
 	return tree.TAlt{variant: x.variant, tag: max(at, 0), binds: x.binds, slots: out}
 }
 
+// What to write for a match on something else: `if x == A { ... } else { ... }`.
+fn _other_match(x str, t int, arms []UArm) str {
+	value := ""
+	if t == tree.TY_INT { value = "0" }
+	if t == tree.TY_STR { value = "\"\"" }
+	if len(arms) > 0 { value = arms[0].variant }
+	if x == "" || value == "" { return "use `if / else if` for other types" }
+	return "`match` is for enums: write `if ${x} == ${value} { ... } else { ... }`"
+}
+
 fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
@@ -92,8 +102,8 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	en := ""
 	if tree.tt_is_named(tt, t) && has(c.enums, tt.name[t]) {
 		en = tt.name[t]
-	} else if t != tree.TY_ERR {
-		error(c, pos, "E012", "match needs an enum value, got ${show(c, t)}", "use `if / else if` for other types")
+	} else if t != tree.TY_ERR && !(tree.tt_is_named(tt, t) && !has_type(c, tt.name[t])) {
+		error(c, pos, "E012", "match needs an enum value, got ${show(c, t)}", _other_match(as_text(u), t, arms))
 	}
 	tmp := fresh(c)
 	c.slot_types[tmp] = t

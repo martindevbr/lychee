@@ -9,9 +9,12 @@
 fn parse(src str, file str) Parsed {
 	lx := px_lex(src, file)
 	if len(lx.diags) > 0 {
+		slips(src, lx.diags)
 		return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: lx.diags}
 	}
-	return parse_tokens(lx.toks, file, false)
+	r := parse_tokens(lx.toks, file, false)
+	slips(src, r.diags)
+	return r
 }
 
 // The same for a file that is only compiled: without its comments, and without how the items of
@@ -22,9 +25,11 @@ fn parse_plain(src str, file str) Parsed {
 	lx.plain = true
 	lex_run(lx) catch e {
 		d := Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix}
+		slips(src, [d])
 		return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]}
 	}
 	r := parse_as(lx.toks, file, false, true, shallow(lx))
+	slips(src, r.diags)
 	r.toks = [lx.toks]
 	return r
 }

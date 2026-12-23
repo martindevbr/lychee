@@ -79,11 +79,11 @@ struct Loaded {
 
 // Index of the main file in a program for Windows or Linux, which is what the language server
 // reads: it follows the files of ld_base. Loader.main_file has it for every target.
-const MAIN_FILE = 21
+const MAIN_FILE = 22
 
 // The files that every program for a system starts with: the prelude and the system layer.
 fn ld_base(t Target) []str {
-	files := ["prelude", "prelude_channels", "prelude_copies", "prelude_decimals", "prelude_floats", "prelude_format", "prelude_heap", "prelude_large", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
+	files := ["prelude", "prelude_channels", "prelude_copies", "prelude_decimals", "prelude_find", "prelude_floats", "prelude_format", "prelude_heap", "prelude_large", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
 	for f in t.layer { append(files, f) }
 	return files
 }
@@ -432,7 +432,7 @@ fn ld_start(std_dir str, mode int) Loader {
 }
 
 fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
-	prog := check.Program{funcs: make([]check.PFunc, 0), structs: make([]check.PStruct, 0), enums: make([]check.PEnum, 0), const_names: make([]str, 0), const_vals: make([]syntax.Expr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]syntax.Type, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]syntax.Parsed, 0), scopes: make([]check.Scope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]check.Home), packages: make([]check.Package, 0), programs: make([]syntax.Parsed, 0), package_of: make(map[int]int)}
+	prog := check.Program{funcs: make([]check.PFunc, 0), structs: make([]check.PStruct, 0), enums: make([]check.PEnum, 0), const_names: make([]str, 0), const_vals: make([]syntax.Expr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]syntax.Type, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]syntax.Parsed, 0), scopes: make([]check.Scope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]check.Home), packages: make([]check.Package, 0), programs: make([]syntax.Parsed, 0), package_of: make(map[int]int), library: (n, type) => module_with(std_dir, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
 	l := Loader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: of(mode), diags: make([]syntax.Diag, 0), links: make([][]check.Link, 0), user_ids: make(map[str]int), dirs: make(map[str]bool), pkg: Pkg{}, ide: ide, kept: kept}
 	base := ld_base(l.target)

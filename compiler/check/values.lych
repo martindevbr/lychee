@@ -164,7 +164,9 @@ fn mismatch(c Ck, e tree.TE, want int, what str) {
 	tt := c.tt
 	fix := ""
 	to_text := "convert with `str(x)` or interpolate: \"\${x}\""
-	if (got == tree.TY_INT || got == tree.TY_BYTE || got == tree.TY_BOOL) && want == tree.TY_STR {
+	if got == tree.TY_BYTE && want == tree.TY_STR {
+		fix = "write `chr(b)` for the text of a byte; `str(b)` is its number"
+	} else if (got == tree.TY_INT || got == tree.TY_BOOL) && want == tree.TY_STR {
 		fix = to_text
 	} else if got == tree.TY_STR && want == tree.TY_INT {
 		fix = "convert with `parse_int(s)?`"

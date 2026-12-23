@@ -106,7 +106,7 @@ test "depot" {
 - Loops: `for x in xs`, `for i, x in xs`, `for k, v in m`, `for i in 0..n` (without n, no step), `while c`, `while line := read_line()`.
 - `if v := m[k] { } else { }` for a key or any `?T`. `x or y` gives a default; also `or return z`, `or continue`, `or fail "message"`. It takes in all that follows: `(m[k] or 0) + 1`.
 - These stop the program: `m[k]` without the key, also in `m[k] += 1` and `append(m[k], v)` (before it `if !has(m, k) { m[k] = [] }`); an index or slice out of range, so no `xs[-1]`, and `s[..min(9, len(s))]`; int overflow; division by zero.
-- Lists, maps and structs are references: `b := a` shares, `a[..]` copies a list. `make([]int, n, 0)` is n zeros; `make([][]int, n, row)` holds the same row n times, so append a new one in a loop.
+- Lists, maps and structs are references: `b := a` shares, `a[..]` copies a list. `make([]int, n, 0)` is n zeros; `map(make([]int, n), _ => make([]int, m, 0))` is n rows of them.
 - `s[i]` and `for c in s` give bytes: compare with `'a'`, back to text with `chr(c)`. Long texts: `b := make([]byte, 0)`, `push(b, t)`, `str(b)`; `s += t` in a loop is slow.
 - An empty map is `make(map[str]int)`, a set is a `map[str]bool`. Keys are str or int; the order is that of insertion.
 - `append(xs, v)`, `sort_by(xs, x => [-x.age, x.id])`, `sort(xs, (a, b) => a < b)`, `reverse(xs)` change the list. `pop(xs)` gives its last element.

@@ -98,6 +98,7 @@ Spelling (forms the compiler accepts, rewritten while parsing):
 | `s.includes(t)` | `contains(s, t)` |
 | `Shape.Circle(1.0)`, `Shape.Dot` | `Circle(1.0)`, `Dot` |
 | `V()` in an enum | `V` |
+| `A, B { }` in a `match` | `A \| B { }` |
 
 Since functions are values, `x.f(a)` can also call a function stored in field `f` of the struct in variable `x`, and only the checker knows which. The formatter settles each method call after reading the whole file: when `x` is a plain name and a struct of the file has a function-typed field `f`, the call stays `x.f(a)`; when `f` is a function of the file, a builtin or core function, or one of the foreign names below, or when `x` is not a plain name (the checker then never looks for a field), it becomes `f(x, a)`; otherwise it stays `x.f(a)`, since `x` may hold a struct with a function field declared in another file. The renames below apply to method syntax only, and not when the file defines a function of that name. A plain call such as `to_string(x)` is kept as written: whether it means `str` depends on the program. `Shape.` is dropped when `Shape` is an enum declared in the file, or when it is a capitalized, mixed-case name in front of a capitalized member; the checker decides this with types, which the formatter does not have.
 

@@ -40,6 +40,7 @@ fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
 			r = syntax.parse_tokens(syntax.fx_lex(src, name, lexed), name, true)
 			for d in r.diags { append(lexed, d) }
 			r.diags = lexed
+			syntax.slips(src, r.diags)
 		}
 		ide.parses[name] = Parse{src: src, parsed: r}
 	}

@@ -584,7 +584,9 @@ fn valid_type(c Ck, t int, pos int, ext bool) {
 				fix = "use `map[str]V` or `map[int]V`"
 			} else {
 				s := nearest(n, seen_names(c, keys(c.structs)))
-				if s != "" {
+				if import_fix(c, n, true) != "" {
+					fix = import_fix(c, n, true)
+				} else if s != "" {
 					fix = "did you mean `${s}`?"
 				} else {
 					fix = "define `struct ${n} { ... }`"

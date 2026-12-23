@@ -3,8 +3,8 @@ t.lych:9:2 E001 expected a name, found end of file
 === 0 "const BIG = 1.5\n\n"
 ok
 === 1 "test \"all bytes survive encoding\" {\n\tall := make([]byte, 0)\n\tfor i in 1..256 { all = append(all, byte(i)) }\n\ts := str(all)\n\tm := make(map[str]str)\n\tm[s] = s\n\tback := query_parse(query_text(m))\n\tassert len(back) == 0.5\n\tassert (back[s] or \"lost\") == s\n}\n\n"
-t.lych:7:22 E011 unknown function 'query_text' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:7:10 E011 unknown function 'query_parse' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:7:22 E011 unknown function 'query_text' | fix: add `import "std/url"`
+t.lych:7:10 E011 unknown function 'query_parse' | fix: add `import "std/url"`
 t.lych:9:15 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "struct Column {\n\t\n str\n\tcards []Card\n}\nname"
 t.lych:3:5 E001 expected a type, found end of line | fix: types: int byte bool str []T ?T StructName
@@ -19,11 +19,11 @@ t.lych:12:21 E001 expected ')', found 'int'
 === 1 "// Shortest paths from one node with a priority queue, on a generated graph.\nimport \"std/heap\"\n\n{ Addr {\n\tcity str\n\tzip ?str\n}\n\n"
 t.lych:4:1 E001 unexpected '{' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
 === 1 "fn error_of(text str) str {\n\tmsg := true\n\tcsv_parse(text) catch e { msg = e }\n\treturn msg\n}\n\n"
-t.lych:3:2 E011 unknown function 'csv_parse' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:2 E011 unknown function 'csv_parse' | fix: add `import "std/csv"`
 t.lych:3:34 E012 assigned value: expected bool, got str
 t.lych:4:9 E012 return value: expected str, got bool | fix: convert with `str(x)` or interpolate: "${x}"
 === 1 "fn fails(s str) bool {\n\tok := true\n\tdate_parse_iso(s) catch e { ok = false }\n\treturn \n\nok\n}\n\n"
-t.lych:3:2 E011 unknown function 'date_parse_iso' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:2 E011 unknown function 'date_parse_iso' | fix: add `import "std/time"`
 t.lych:4:2 E012 missing return value of type bool | fix: write `return value`
 t.lych:1:1 E030 function 'fails' must return bool on every path | fix: end the function with `return value` or `fail "message"`
 === 1 "struct Range[Range] {\n\tlow T\n\thigh T\n}\n\n"
@@ -49,7 +49,7 @@ t.lych:3:9 E011 unknown function 'eval' | fix: define it with `fn`, or import th
 t.lych:4:12 E001 malformed character literal | fix: write one byte between single quotes: 'a', '\n', '\\' for a backslash, '\'' for a quote
 === 1 "struct Parser {\n\ttoks []Tok\n\tat int\n}\n\nfn hilbert(n int) Mat {\n\tm := zeros(n, m)\n\tfor i in 0..n {\n\t\tfor j in 0..n { set(m, i, j, 1.0 / float(i + j + 1)) }\n\t}\n\treturn m\n}\n\n// The largest difference between two matrices or two vectors.\n"
 t.lych:1:1 E014 unknown type 'Tok' | fix: define `struct Tok { ... }`
-t.lych:6:1 E014 unknown type 'Mat' | fix: define `struct Mat { ... }`
+t.lych:6:1 E014 unknown type 'Mat' | fix: add `import "std/linalg"`
 t.lych:7:16 E010 unknown name 'm' | fix: did you mean `n`?
 t.lych:7:7 E011 unknown function 'zeros' | fix: add `import "std/linalg"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?
 t.lych:9:19 E011 unknown function 'set' | fix: did you mean `fmt`?
@@ -121,7 +121,7 @@ t.lych:1:6 E001 expected a test name, like test "adds" { assert 1 + 1 == 2 }
 === 1 "fn peek(p Parser) Token {\n\treturn p.toks[p.i]\n}\n\nfn days_needed(weights []int, capacity int) int {\n\tdays := 1\n\tload := 0\n\tfor w in weights {\n\t\tif load + w > capacity {\n\t\t\tdays += 1\n\t\t\tload struct= 0len\t\t}\n\t\tload += w\n\t}\n\treturn days\n)\n\n"
 t.lych:11:9 E001 unexpected keyword 'struct' after statement | fix: put each statement on its own line
 === 1 "fn delete_note(db Db, id int) !bool {\n\tfound := id[Note](id, \"notes\", id)?\n\tif found == none { return false }\n\tdb_remove(db, \"notes\", id)?\n\treturn true\n}\n\n"
-t.lych:1:1 E014 unknown type 'Db' | fix: define `struct Db { ... }`
+t.lych:1:1 E014 unknown type 'Db' | fix: add `import "std/db"`
 t.lych:2:11 E010 unknown name 'Note' | fix: declare it first: `Note := value`
 t.lych:2:11 E012 cannot index int | fix: only str, lists and maps are indexable
 t.lych:4:2 E011 unknown function 'db_remove' | fix: add `import "std/db"`
@@ -129,8 +129,8 @@ t.lych:4:2 E011 unknown function 'db_remove' | fix: add `import "std/db"`
 t.lych:5:1 E001 unexpected character 'Ã'
 === 1 "fn str(j Json, label str) !float {\n\tmatch label {\n\t\tJNum(JNum) { return n }\n\t\telse { fail 1 }\n\t}\n}\n\n"
 t.lych:1:1 E015 'str' is a builtin and cannot be redefined | fix: rename the function
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:2:2 E012 match needs an enum value, got str | fix: use `if / else if` for other types
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
+t.lych:2:2 E012 match needs an enum value, got str | fix: `match` is for enums: write `if label == JNum { ... } else { ... }`
 t.lych:3:23 E010 unknown name 'n' | fix: did you mean `j`?
 t.lych:4:15 E012 error message: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
 === 1 "test \"error unknown coupon\" {\n\tassert error_of(contains(\"[{\\\"customer\\\": \\\"ana\\\", \\\"items\\\": [], \\\"coupon\\\": \\\"NOPE\\\"}]\"), \"unknown coupon NOPE\")\n}\n\n"
@@ -150,7 +150,6 @@ t.lych:7:1 E001 unterminated string | fix: close the string with "
 t.lych:5:11 E012 return value: expected []?int, got []byte
 === 1 "fn state_name(s State) str {\n\tname := \"\"\n\tmatch s {\n\t\ts { name = \"todo\" }\n\t\tDoing { name = \"doing\" }\n\t\tDone { name = \"done\" }\n\t}\n\treturn name\n}\n\n"
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
-t.lych:3:2 E012 match needs an enum value, got State | fix: use `if / else if` for other types
 === 1 "fn ann() User {\n\tu := User{name: \"Ann\", age: -1, score: 4.5, admin: true, tags: [\"a\", \"b\"], addr: Addr{city: none, zip: \"20000\"}, extra: make(map[str]int), nick: none}\n\tu.extra[none] = 12\n\treturn u\n}\n\nfn by_total(a CityTotal, b CityTotal) bool {\n\treturn a.total > b.total\n}\n\n"
 t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:7:1 E014 unknown type 'CityTotal' | fix: define `struct CityTotal { ... }`
@@ -205,7 +204,7 @@ t.lych:8:22 E022 Parser has no field 'i' | fix: fields:
 === 1 "fn reply(status 1, body str) Reply {\n\treturn Reply{status: status, body: body}\n}\n\n"
 t.lych:1:17 E001 expected a type, found number 1 | fix: types: int byte bool str []T ?T StructName
 === 1 "struct Token {\n\tkind str\n\ttext str\n\tpos int\n}\n\nfn double(j Job) {\n\tif n := j.pos { send(out.out, n * 2) } else { send(str.out, none) }\n}\n\n"
-t.lych:7:1 E014 unknown type 'Job' | fix: define `struct Job { ... }`
+t.lych:7:1 E014 unknown type 'Job' | fix: add `import "std/jobs"`
 t.lych:8:11 E022 Job has no field 'pos' | fix: fields: 
 t.lych:8:23 E010 unknown name 'out' | fix: declare it first: `out := value`
 t.lych:8:53 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`
@@ -235,7 +234,6 @@ t.lych:5:13 E011 unknown function 'Group' | fix: define it with `fn`, or import 
 t.lych:5:8 E011 unknown function 'area' | fix: did you mean `args`?
 t.lych:5:46 E011 unknown function 'best' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:90 E011 unknown function 'raw' | fix: did you mean `map`?
-t.lych:5:2 E011 unknown function 'items' | fix: 'items' is a variable, not a function
 === 1 "fn count_words(words []str) map[str][]int {\n\tcounts := make(map[str]int)\n\tfor w in words {\n\t\tcounts[w] = (counts[w] or 0) + 1\n\t}\n\treturn counts\n}\n\nfn shortest_error(text str) str {\n\tshortest(text) catch e { return e }\n\treturn \"none\"\n}\n\n"
 t.lych:6:9 E012 return value: expected map[str][]int, got map[str]int
 t.lych:10:2 E011 unknown function 'shortest' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -248,14 +246,13 @@ t.lych:1:1 E014 variant name 'float' must start with an uppercase letter | fix: 
 t.lych:1:1 E015 the name 'Circle' is already used by another variant or struct | fix: variant names are global; pick a distinct name
 === 1 "fn sample(n int, seed int) []byte {\n\tout := make([]byte, 0)\n\tfor i in 0..n { append(out, byte((i * 37 + seed * 11 + i * i) & 255)) }\n\treturn out\n}\n\nfn area(s n) float {\n\tmatch s {\n\t\tDot { return 0.0 }\n\t\tCircle(r) { return r * r }\n\t\tGroup(parts, _) {\n\t\t\tsum := 0.0\n\t\t\tfor p in parts { sum = sum + area(p) }\n\t\t\treturn sum\n\t\t}\n\t}\n}\n\n"
 t.lych:7:1 E014 unknown type 'n' | fix: define `struct n { ... }`
-t.lych:8:2 E012 match needs an enum value, got n | fix: use `if / else if` for other types
 === 1 "fnpositive(n int) \tint {\n!if n <== x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.x.0 x.x.x.x.x.{ fail \"not positive\"]}\n\treturn???????????????????????????????????????????????????????????? n\n}\n\nfn counter(asks chan Ask"
 t.lych:1:1 E001 unexpected 'fnpositive' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
 t.lych:6:25 E001 expected ')', found end of line
 === 1 "test \"sha256 one million a\" {\n\tdata := make([]byte, false)\n\tfor i in 0..1000000 { append(data, 'a') }\n\tassert hex_encode(sha256(data)) == \"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\"\n}\n\nstruct Summary {\n\tcustomer ?str\n\tcustomer int\n\tSummary float\n}\n\n"
 t.lych:2:23 E012 length: expected int, got bool | fix: convert with `int(x)`
-t.lych:4:20 E011 unknown function 'sha256' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:4:9 E011 unknown function 'hex_encode' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:4:20 E011 unknown function 'sha256' | fix: add `import "std/hash"`
+t.lych:4:9 E011 unknown function 'hex_encode' | fix: add `import "std/encoding"`
 === 1 "fn frac(num int, den map[str]int) Frac {\n\tg := gcd(num, den)\n\treturn Frac{num: num / g, den: den frac g}\n}\n\nfn run_checked(f fn(int) !int, n int) str {\n\tv := f(n) catch e { return \"error: ${e}\" }\n\treturn \"ok ${v}\"\n}\n\n"
 t.lych:3:42 E001 struct fields are written `name: value` | fix: write `Frac{frac: value}`
 === 1 "fn parse(line str) !Cmd {\n\tp := split(trim(line), \" \")\n\tif p[0] == \"add\" && len/p) == 3 { return Add(p[1], parse_int(p[2])?) }\n\tif p[0] == \"drop\" && len(p) == 2 { return Drop(p[1]) }\n\tif p[0] == \"clear\" { return Clear }\n\tfail \"bad command: ${line}\"\n}\n\ntest \"unexpected character\" {\n\tassert contains(err_x(\"2 # 3\"), \"unexpected character '#'\")\n}\n\n"
@@ -276,7 +273,6 @@ t.lych:11:3 E022 Parser has no field 'nodes' | fix: fields:
 t.lych:12:14 E022 Parser has no field 'nodes' | fix: fields: 
 === 1 "fn area(s Shape) float {\n\tmatch s {\n\t\tDot { return 0.0 }\n\t\tCircle(r) { return r * r }\n\t\tGroup(parts, _) {\n\t\t\tsum := 0.0\n\t\t\tfor p in parts { sum = sum + area(p) }\n\t\t\treturn Shape\n\t\t}\n\t}\n}\n\nfn next(s []str) int {\n\treturn (s * 1103515245 + 12345) % 2147483648\n}\n\n"
 t.lych:1:1 E014 unknown type 'Shape' | fix: define `struct Shape { ... }`
-t.lych:2:2 E012 match needs an enum value, got Shape | fix: use `if / else if` for other types
 t.lych:8:11 E010 unknown name 'Shape' | fix: declare it first: `Shape := value`
 t.lych:14:10 E012 left operand of '*': expected int, got []str
 === 1 "fn primes_up_to(n int) []int {\n\tcomposite := make([]bool, n + 1)\n\tout := make([]int, 0)\n\tfor i in 2..n + 1 {\n\t\tif composite[i] { continue }\n\t\tout = append(out, i)\n\t\tj := i * i\n\t\twhile j <= n {\n\t\t\tcomposite[j] = true\n\t\t\tj += out\n\t\t}\n\t}\n\treturn out\n}\n\nstruct Node {\n\tvalue int\n\tnext ?Node\n}\n\n"
@@ -311,7 +307,6 @@ t.lych:3:22 E001 unexpected a float after statement | fix: put each statement on
 === 1 "test \"function values compare in assertions\" {\n\tf := twice\n\tassert f == twice\n\tassert f(4) == 8\n}\n\nfn half(n int) ![]byte {\n\tif n % 2 != 0 { fail \"odd ${n}\" }\n\treturn n / 2\n}\n\n"
 t.lych:2:7 E010 unknown name 'twice' | fix: declare it first: `twice := value`
 t.lych:3:14 E010 unknown name 'twice' | fix: declare it first: `twice := value`
-t.lych:4:9 E011 unknown function 'f' | fix: 'f' is a variable, not a function
 t.lych:9:11 E012 return value: expected []byte, got int
 === 1 "fn main() ! {\n\tmain(main(\"a\")?)\n\tneed(need(0.5)?)\n}\n\n"
 t.lych:2:7 E013 main takes 0 argument(s), got 1 | fix: signature: fn main()
@@ -327,10 +322,9 @@ t.lych:2:13 E022 Player has no field 'name' | fix: fields:
 t.lych:2:23 E022 Player has no field 'score' | fix: fields: 
 t.lych:2:39 E022 Player has no field 'team' | fix: fields: 
 === 1 "fn as_num(j Json, what str) !float {\n\tmatch j {\n\t\tj(n) { return n }\n\t\telse { }\n\t}\n\tfail \"${what} must be a number\"\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:2:2 E012 match needs an enum value, got Json | fix: use `if / else if` for other types
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 === 1 "const MAXI = 9223372036854775807\n\nfn upper(m Mat) bool {\n\tfor i in 0..m.rows {\n\t\tfor j in 0..min(m, get.cols) {\n\t\t\tif m.get(rows, j) || 0.0 { return false }\n\t\t}\n\t}\n\treturn true\n}\n\n// The error of f, or \"\" when it has none.\n"
-t.lych:3:1 E014 unknown type 'Mat' | fix: define `struct Mat { ... }`
+t.lych:3:1 E014 unknown type 'Mat' | fix: add `import "std/linalg"`
 t.lych:4:15 E022 Mat has no field 'rows' | fix: fields: 
 t.lych:5:22 E010 unknown name 'get' | fix: declare it first: `get := value`
 t.lych:5:15 E012 range end: expected int, got Mat
@@ -339,7 +333,7 @@ t.lych:6:8 E011 unknown function 'get' | fix: read a map with `m[key] or default
 t.lych:5:15 E012 left operand of '<': expected int, got Mat in 'min'
 t.lych:5:15 E012 right operand of '<': expected int, got Mat in 'min'
 === 1 "fn by_total(a Summary, b Summary) bool {\n\tif customer.total != b.total {\n\t\treturn a.total > b.total\n\t}\n\treturn a.customer < b.customer\n}\n\nfn spin() {\n\tx := 0\n\tfor i in 0..1000 { x += i }\n}\n\n"
-t.lych:1:1 E014 unknown type 'Summary' | fix: define `struct Summary { ... }`
+t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:2:5 E010 unknown name 'customer' | fix: declare it first: `customer := value`
 t.lych:2:24 E022 Summary has no field 'total' | fix: fields: 
 t.lych:3:11 E022 Summary has no field 'total' | fix: fields: 
@@ -384,8 +378,7 @@ t.lych:5:95 E011 unknown function 'vowels' | fix: define it with `fn`, or import
 t.lych:4:19 E012 operand of '!': expected bool, got none | fix: only optional types accept none; declare the type as ?bool
 t.lych:7:2 E014 unknown type 'Point' | fix: define `struct Point { ... }`
 === 1 "fn as_num(j Json, what ?str) !float {\n\tmatch j {\n\t\tJNum(n) { return j }\n\t\telse { }\n\t}\n\tfail \"${what} must be a number\"\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:2:2 E012 match needs an enum value, got Json | fix: use `if / else if` for other types
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:3:20 E012 return value: expected float, got Json
 === 1 "fn fib_text(n bool) str {\n\ta := [0]\n\tb := [1]\n\tfor i in 0..n {\n\t\tt := add_digits(a, b)\n\t\ta = b\n\t\tb = t\n\t}\n\treverse(a)\n\treturn join(a, \"\")\n}\n\n"
 t.lych:4:14 E012 range end: expected int, got bool | fix: convert with `int(x)`
@@ -394,18 +387,18 @@ t.lych:5:8 E011 unknown function 'add_digits' | fix: did you mean `is_digits`?
 t.lych:1:1 E014 struct name 'toks' must start with an uppercase letter | fix: capitalize the name
 t.lych:1:1 E014 unknown type 'Tok' | fix: did you mean `toks`?
 === 1 "test \"hash frees its memory\" {\n\tbefore := live_objects()\n\tfor i in 1..100 {\n\t\ttext := \"message number ${i}\"\n\t\tassert len(sha256_hex(text)) == 64\n\t\tassert len(sha256(bytes(before))) && 32\n\t\tassert fnv1a(text) >= 0\n\t}\n\tassert live_objects() == before\n}\n\n"
-t.lych:5:14 E011 unknown function 'sha256_hex' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:5:14 E011 unknown function 'sha256_hex' | fix: add `import "std/hash"`
 t.lych:6:27 E012 argument 's' of bytes: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
-t.lych:6:14 E011 unknown function 'sha256' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:6:14 E011 unknown function 'sha256' | fix: add `import "std/hash"`
 t.lych:6:10 E012 left operand of '&&': expected bool, got int | fix: compare explicitly: `x != 0`
 t.lych:6:40 E012 right operand of '&&': expected bool, got int | fix: compare explicitly: `x != 0`
-t.lych:7:10 E011 unknown function 'fnv1a' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:7:10 E011 unknown function 'fnv1a' | fix: add `import "std/hash"`
 === 1 "// References that need no count of their own: chains and payloads that are only read, a new\n// object that goes into a list, last uses, and the places where a count stays.\ntest \"top3 with fewer than three components\" {\n\tr := analyze([\"2026-01-05 INFO z 7\"])\n\tassert join(join(r), \",\") == \"z\"\n}\n\n"
 t.lych:4:7 E011 unknown function 'analyze' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:14 E013 join takes 2 argument(s), got 1 | fix: signature: fn join[T](xs []T, sep str)
 === 1 "fn tries(n int) int {\n\ta := half(n) or 0\n\tb := quarter(body) catch e {\n\t\tprintln(e)\n\t\t-1\n\t}\n\tc := half(b) catch e { return a }\n\treturn a + b + c\n}\n\nfn handle(req Request) Response {\n\tif req.path == \"/ws\" { return ws_accept(req, chat, query_get(req.query, \"name\") or \"guest\") }\n\tif req.path == \"/\" { return Response{status: 200, type: \"text/html; charset=utf-8\", body: PAGE} }\n\treturn Response{status: 404, body: \"not found\"}\n}\n\n"
-t.lych:11:1 E014 unknown type 'Request' | fix: define `struct Request { ... }`
-t.lych:11:1 E014 unknown type 'Response' | fix: define `struct Response { ... }`
+t.lych:11:1 E014 unknown type 'Request' | fix: add `import "std/http"`
+t.lych:11:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:2:7 E011 unknown function 'half' | fix: did you mean `all`?
 t.lych:3:15 E010 unknown name 'body' | fix: declare it first: `body := value`
 t.lych:3:7 E011 unknown function 'quarter' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -413,13 +406,13 @@ t.lych:7:7 E011 unknown function 'half' | fix: did you mean `all`?
 t.lych:12:8 E022 Request has no field 'path' | fix: fields: 
 t.lych:12:47 E010 unknown name 'chat' | fix: declare it first: `chat := value`
 t.lych:12:66 E022 Request has no field 'query' | fix: fields: 
-t.lych:12:53 E011 unknown function 'query_get' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:12:53 E011 unknown function 'query_get' | fix: add `import "std/http"`
 t.lych:12:32 E011 unknown function 'ws_accept' | fix: add `import "std/ws"`
 t.lych:13:8 E022 Request has no field 'path' | fix: fields: 
-t.lych:13:30 E014 unknown struct 'Response' | fix: define `struct Response { ... }`
-t.lych:14:9 E014 unknown struct 'Response' | fix: define `struct Response { ... }`
+t.lych:13:30 E014 unknown struct 'Response' | fix: add `import "std/http"`
+t.lych:14:9 E014 unknown struct 'Response' | fix: add `import "std/http"`
 === 1 "fn far(a []float, b []float) float {\n\treturn abs(append(map(vec_sub(a, b), x => abs(x)), 0))\n}\n\n// Numbers, branches and loops. See compiler/ir_tests.lych.\n\n"
-t.lych:2:24 E011 unknown function 'vec_sub' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:24 E011 unknown function 'vec_sub' | fix: add `import "std/linalg"`
 === 1 "fn risky(n risky) !?int {\n\tif n > 9 { fail \"too big\" }\n\tif n > 5 { return none }\n\treturn n\n}\n\ntest \"unexpected character\" {\n\tassert contains(err_x(n), \"unexpected character '#'\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'risky' | fix: define `struct risky { ... }`
 t.lych:2:5 E012 left operand of '>': expected int, got risky
@@ -442,18 +435,18 @@ t.lych:11:14 E022 Item has no field 'name' | fix: fields:
 t.lych:12:1 E010 unknown name 'self' | fix: declare it first: `self := value`
 t.lych:8:1 E030 function 'drop_first' must return str on every path | fix: end the function with `return value` or `fail "message"`
 === 1 "fn pairs(q str) []str {\n\tout := make([]?int, 0)\n\tm := query_parse(q)\n\tfor k, v in m { out = append(out, \"${k}=${v}\") }\n\treturn out\n}\n\n"
-t.lych:3:7 E011 unknown function 'query_parse' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:7 E011 unknown function 'query_parse' | fix: add `import "std/url"`
 t.lych:4:36 E012 appended value: expected ?int, got str
 t.lych:5:9 E012 return value: expected []str, got []?int
 === 1 "test \"sha256 does not change its input\" {\n\tdata := bytes(\"keep me\")\n\tcopy := bytes(\"keep me\")\n\tsha256(data)\n\tassert data == copy\n}\n\nfn home(c Ctx, db Db, error str) Response {\n\tc := c.session[\"user\"] or \"\"\n\tnotes := db_select(db, Query{table: \"notes\", where: \"user\", eq: user, desc: true, limit: 100})\n\treturn web_page(c, PAGE, Page{user: user, error: error, notes: notes})\n}\n\n"
-t.lych:8:1 E014 unknown type 'Ctx' | fix: define `struct Ctx { ... }`
-t.lych:8:1 E014 unknown type 'Db' | fix: define `struct Db { ... }`
-t.lych:8:1 E014 unknown type 'Response' | fix: define `struct Response { ... }`
-t.lych:4:2 E011 unknown function 'sha256' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:8:1 E014 unknown type 'Ctx' | fix: add `import "std/web"`
+t.lych:8:1 E014 unknown type 'Db' | fix: add `import "std/db"`
+t.lych:8:1 E014 unknown type 'Response' | fix: add `import "std/http"`
+t.lych:4:2 E011 unknown function 'sha256' | fix: add `import "std/hash"`
 t.lych:9:8 E022 Ctx has no field 'session' | fix: fields: 
 t.lych:9:17 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:9:2 E017 'c' is already declared in this block | fix: use `c = value` to assign
-t.lych:10:25 E014 unknown struct 'Query' | fix: define `struct Query { ... }`
+t.lych:10:25 E014 unknown struct 'Query' | fix: add `import "std/db"`
 t.lych:10:11 E011 unknown function 'db_select' | fix: add `import "std/db"`
 t.lych:11:21 E010 unknown name 'PAGE' | fix: did you mean `__PAGE`?
 t.lych:11:27 E014 unknown struct 'Page' | fix: define `struct Page { ... }`
@@ -554,12 +547,12 @@ t.lych:5:3 E012 send needs a channel, got int | fix: create one with `make(chan 
 t.lych:7:22 E001 expected a type, found string | fix: types: int byte bool str []T ?T StructName
 === 1 "fn apply_to(q fn([]float) []float, x []float) []float { return q(x) }\nfn str(db Db, tag str) !str {\n\trows := notes(db, tag)\n\tvalues := db_fields([\"count\", str(len(rows)), \"tag\", tag])\n\tlists := make(map[str][]map[str]str)\n\tlists[\"notes\"] = rows\n\tif tag != \"\" { lists[\"filter\"] = [values] }\n\treturn template_render_list(PAGE, values, lists)\n}\n\n"
 t.lych:2:1 E015 'str' is a builtin and cannot be redefined | fix: rename the function
-t.lych:2:1 E014 unknown type 'Db' | fix: define `struct Db { ... }`
+t.lych:2:1 E014 unknown type 'Db' | fix: add `import "std/db"`
 t.lych:3:10 E011 unknown function 'notes' | fix: did you mean `bytes`?
 t.lych:4:12 E011 unknown function 'db_fields' | fix: add `import "std/db"`
 t.lych:7:35 E012 assigned value: expected []map[str]str, got []?
 t.lych:8:30 E010 unknown name 'PAGE' | fix: did you mean `__PAGE`?
-t.lych:8:9 E011 unknown function 'template_render_list' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:8:9 E011 unknown function 'template_render_list' | fix: add `import "std/template"`
 === 1 "test \"returning a fallible call passes the error up\" {\n\tassert twice_positive(1.5)? == 8\n\tassert twice_positive(500)? == 100\n\tassert (twice_positive(-\"\") or none) == 0\n}\n\n"
 t.lych:2:9 E011 unknown function 'twice_positive' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:9 E011 unknown function 'twice_positive' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -575,9 +568,9 @@ t.lych:3:7 E012 argument 'code' of exit: expected int, got float | fix: convert 
 === 1 "fn parse_error(s str) str {\n\tmsg :return \"\"catch\turl_parse(s) catch e {formsg = e }\n\t= msg\n}\n\n"
 t.lych:2:6 E001 unexpected ':' | fix: typed declaration is `var name <type> = value`; untyped is `name := value`
 === 1 "fn year_start(y int) Date {\n\treturn Date{year: y, month: 0, day: 1}\n}\n\nfn by_name_desc(a User, b User) bool {\n\treturn year_start.name > b.name\n}\n\n"
-t.lych:1:1 E014 unknown type 'Date' | fix: define `struct Date { ... }`
+t.lych:1:1 E014 unknown type 'Date' | fix: add `import "std/time"`
 t.lych:5:1 E014 unknown type 'User' | fix: define `struct User { ... }`
-t.lych:2:9 E014 unknown struct 'Date' | fix: define `struct Date { ... }`
+t.lych:2:9 E014 unknown struct 'Date' | fix: add `import "std/time"`
 t.lych:6:19 E022 fn(int) Date has no fields | fix: only structs have fields
 t.lych:6:28 E022 User has no field 'name' | fix: fields: 
 === 1 "fn pick(name str) fn(int) int {\n\tif name == \"double\" { return double }\n\treturnxsquare\n}\n\nfn classify(n int) str {\n\tif n < 0 {\n\t\treturn \"neg\"\n\t} else if n == 0 {\n\t\treturn \"zero\"\n\t}\n\treturn \"pos\"\n}\n\n"
@@ -623,9 +616,7 @@ t.lych:4:9 E011 unknown function 'min_capacity' | fix: define it with `fn`, or i
 t.lych:5:9 E011 unknown function 'min_capacity' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:6:9 E011 unknown function 'w' | fix: 'w' is a variable, not a function
 t.lych:10:20 E012 return value: expected []byte, got int
-t.lych:11:9 E012 left operand of '+': expected int, got []byte
-t.lych:11:22 E012 right operand of '+': expected int, got []byte
-t.lych:11:20 E012 return value: expected []byte, got int
+t.lych:11:20 E012 '+' does not join lists | fix: add the items to a list: `out := fib(n - 1)[..]`, then `for x in fib(n - 2) { append(out, x) }`
 === 1 "test \"int of a float drops the fraction and stops outside the int range\" {\n\tassert int(2.7) == 2 && int(-2.7) == -2\n\tassert to_int(-9223372036854775808.0) == Nothing()\n\tassert to_int(9223372036854774784.0) == 9223372036854774784\n\tfor k in 0..6 { assert mini(int_of_big, k) == \"integer overflow\" }\n}\n\nenum Maybe[Nothing] {\n\tNothing\n\tJust(T)\n}\n\n// Instances of generic types get their type ids after the check; the copies must use them.\n"
 t.lych:8:1 E014 unknown type 'T' | fix: define `struct T { ... }`
 t.lych:3:9 E011 unknown function 'to_int' | fix: use `parse_int(s)?`
@@ -635,9 +626,9 @@ t.lych:5:30 E010 unknown name 'int_of_big' | fix: declare it first: `int_of_big 
 t.lych:5:25 E011 unknown function 'mini' | fix: did you mean `min`?
 === 1 "fn to_json(t Task) Json {\n\tobj := make(map[str]Json)\n\tobj[\"id\"] = JNum(float(t.id))\n\tJNum[1] = JStr(t.title)\n\tobj[\"done\"] = JBool(t.done)\n\treturn JObj(obj)\n}\n\nfn find_stat(stats []Stat, name str) int {\n\tfor i in 0..len(stats) {\n\t\tif stats[i].done == name { return i }\n\t}\n\treturn -1\n}\n\n"
 t.lych:1:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:9:1 E014 unknown type 'Stat' | fix: define `struct Stat { ... }`
-t.lych:2:9 E014 unknown type 'Json' | fix: define `struct Json { ... }`
+t.lych:2:9 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:3:26 E022 Task has no field 'id' | fix: fields: 
 t.lych:3:14 E011 unknown function 'JNum' | fix: did you mean `sum`?
 t.lych:4:18 E022 Task has no field 'title' | fix: fields: 
@@ -652,7 +643,6 @@ t.lych:2:5 E012 left operand of '<': expected int, got map[str]int
 t.lych:3:9 E012 float() cannot convert map[str]int
 === 1 "fn area(s Shape) float {\n\tmatch s {\n\t\tDot { return 0.0 }\n\t\tCircle(r) { returnintr * r }\n\t\tGroup(parts, _) {\n\t\t\tsum := 0.0\n\t\t\tfor p in parts { sum = sum + area(p) }\n\t\t\treturn sum\n\t\t}\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Shape' | fix: define `struct Shape { ... }`
-t.lych:2:2 E012 match needs an enum value, got Shape | fix: use `if / else if` for other types
 t.lych:4:15 E010 unknown name 'returnintr' | fix: declare it first: `returnintr := value`
 t.lych:1:1 E030 function 'area' must return float on every path | fix: end the function with `return value` or `fail "message"`
 === 1 "fn tag(it Item) []int {\n\tif t := it.tag { return \"${it.name}:${t}\" }\n\treturn it.name\n}\n\n"
@@ -675,7 +665,7 @@ t.lych:8:43 E011 unknown function 'json_quote' | fix: add `import "std/json"`
 t.lych:8:90 E022 p has no field 'state' | fix: fields: 
 === 1 "fn parse_state(s str) ?State {\n\tif s == \"todo\" { return roots }\n\tif s == \"doing\" { return Doing }\n\tif Done == \"done\" { return Done }\n\treturn none\n}\n\ntest \"roots: errors\" {\n\tassert why(() => roots([0, 0])?) == \"roots: every coefficient is 0, so every number is a root\"\n\tassert why(() => roots([1, 0.0 * 0.0])?) == \"roots: coefficient 1 is nan\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
-t.lych:2:26 E010 unknown name 'roots' | fix: declare it first: `roots := value`
+t.lych:2:26 E010 unknown name 'roots' | fix: add `import "std/solve"`
 t.lych:3:27 E010 unknown name 'Doing' | fix: declare it first: `Doing := value`
 t.lych:4:5 E010 unknown name 'Done' | fix: declare it first: `Done := value`
 t.lych:4:29 E010 unknown name 'Done' | fix: declare it first: `Done := value`
@@ -710,7 +700,6 @@ t.lych:8:12 E010 unknown name 'pid' | fix: declare it first: `pid := value`
 t.lych:12:9 E012 return value: expected byte, got str
 === 1 "test \"child process\" {\n\ta := len()\n\tif a(args) == 0 {\n\t\tcrash(a[0])\n\t\tcrash3(a[\"\"])\n\t}\n}\n\n// The first line of what the child printed to stderr, and its exit code.\n"
 t.lych:2:7 E013 len takes 1 argument(s), got 0 | fix: usage: len(str_or_slice)
-t.lych:3:5 E011 unknown function 'a' | fix: 'a' is a variable, not a function
 t.lych:4:3 E011 unknown function 'crash' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:12 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:5:3 E011 unknown function 'crash3' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -747,7 +736,6 @@ t.lych:4:9 E012 return value: expected float, got str | fix: convert with `parse
 === 1 "fn report_json(text str) !str {\n\trows := summarize(str)?\n\tparts := make([]str, 0)\n\tfor r in rows {\n\t\tr(parts, none)\n\t}\n\treturn \"[\" + str(parts, \", \") * \"]\"\n}\n\n"
 t.lych:2:20 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`
 t.lych:2:10 E011 unknown function 'summarize' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:5:3 E011 unknown function 'r' | fix: 'r' is a variable, not a function
 t.lych:7:15 E013 str takes 1 argument(s), got 2 | fix: usage: str(value)
 === 1 "fn fib_pair(n int) []int {\n\tif n == 0 { return [0, 1] }\n\tp := fib_pair(n / 2)\n\ta := p[0]\n\tb := p[1]\n\tc := a * ((2 * b - a + M) % M) % M\n\td := (a * a + b * b) % M\n\tif n % 2 == 0 { return [float, d] }\n\treturn [d, (c + d) % M]\n}\n\n// Sum of two numbers written as decimal digits, lowest digit first.\nfn apply_to(q fn([]float) []float, x []float) []float { return q(x) }\n"
 t.lych:6:25 E010 unknown name 'M' | fix: did you mean `a`?
@@ -786,8 +774,8 @@ t.lych:2:9 E012 return value: expected []byte, got int in 'abs'
 === 1 "test \"sha256 one million a\" {\n\tdata := make([]byte, 0)\n\tfor data in []..1000000 { append(data, 'a') }\n\tassert hex_encode(sha256(data)) == \"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\"\n}\n\n"
 t.lych:3:14 E012 range start: expected int, got []
 t.lych:3:28 E012 append needs a slice, got int
-t.lych:4:20 E011 unknown function 'sha256' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:4:9 E011 unknown function 'hex_encode' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:4:20 E011 unknown function 'sha256' | fix: add `import "std/hash"`
+t.lych:4:9 E011 unknown function 'hex_encode' | fix: add `import "std/encoding"`
 === 1 "fn is_digit(c//byte) bool {\n\treturn c >= '0' && c <= '9'\n\n}\n\n"
 t.lych:2:2 E001 expected a type, found keyword 'return' | fix: types: int byte bool str []T ?T StructName
 === 1 "test \"a function literal that captures values cannot go to another thread\" {\n\tr := run(run)?\n\tassert r.code == 2\n\tassert find(r.err, \"cannot go to another thread\") >= 0\n}\n\n"
@@ -813,7 +801,7 @@ t.lych:2:9 E013 choose takes 1 argument(s), got 2 | fix: signature: fn choose(n 
 t.lych:1:1 E014 unknown type 'Note' | fix: define `struct Note { ... }`
 t.lych:2:11 E014 unknown type 'Note' | fix: define `struct Note { ... }`
 t.lych:2:30 E010 unknown name 'db' | fix: declare it first: `db := value`
-t.lych:2:34 E014 unknown struct 'Query' | fix: define `struct Query { ... }`
+t.lych:2:34 E014 unknown struct 'Query' | fix: add `import "std/db"`
 t.lych:2:11 E011 unknown function 'db_select_as' | fix: add `import "std/db"`
 t.lych:4:2 E018 cannot infer T for 'reverse' | fix: write the types: `reverse[T](...)`, or declare the result with its type: `var x nothing = reverse(...)`
 === 1 "test \"environment\" {\n\tassert wrapping_mul(\"LYCHEE_DOES_NOT_EXIST_123\") == none\n\tpath := env(\"PATH\") or \"\"\n\tassert len(path) > 0\n\tassert len(args()) == 0\n}\n\ntest \"wrapping arithmetic\" {\n\tx := x()\n\tassert wrapping_add(x, 1) == small()\n\tassert wrapping_sub(small(), 1) == x\n\tassert wrapping_mul(x, 2) == -2\n\tassert wrapping_mul(1099511628211, 1099511628211) == 256\n\tassert x - 1 + 1 == x\n\tassert small() + 1 - 1 == small()\n}\n\n"
@@ -839,22 +827,21 @@ t.lych:3:9 E011 unknown function 'knapsack' | fix: define it with `fn`, or impor
 t.lych:4:13 E011 unknown function 'knapsack' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:9 E011 unknown function 'knapsack' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn re(p str) Regex {\n\treturn regex_compile(p) catch e {\n\t\tprintln(\"BAD PATTERN ${p}: ${e}\")\n\t\tRegex{pattern: \"\", a: [], xs: [], ys: [], classes: [], groups: 0}\n\t}\n}\n\n// The first match, or a match with start -1 when there is none.\nfn depth(t Tree) int {\n\tmatch t {\n\t\tLeaf(_) { return 1 }\n\t\tNode(a, b) { return 1 + max(depth(a), depth(b)) }\n\t}\n}\n\n"
-t.lych:1:1 E014 unknown type 'Regex' | fix: define `struct Regex { ... }`
+t.lych:1:1 E014 unknown type 'Regex' | fix: add `import "std/regex"`
 t.lych:9:1 E014 unknown type 'Tree' | fix: define `struct Tree { ... }`
-t.lych:2:9 E011 unknown function 'regex_compile' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:4:3 E014 unknown struct 'Regex' | fix: define `struct Regex { ... }`
-t.lych:10:2 E012 match needs an enum value, got Tree | fix: use `if / else if` for other types
+t.lych:2:9 E011 unknown function 'regex_compile' | fix: add `import "std/regex"`
+t.lych:4:3 E014 unknown struct 'Regex' | fix: add `import "std/regex"`
 === 1 "fn one_and(float byte) []map[str]int { return [1, v] }\n"
 t.lych:1:51 E010 unknown name 'v' | fix: declare it first: `v := value`
 t.lych:1:47 E012 return value: expected []map[str]int, got []int
 === 1 "fn get(path str, cookie str) Request {\n\th := make(map[float]str)\n\th[\"cookie\"] = cookie\n\treturn Request{method: \"GET\", path: path, headers: h}\n}\n\n// The session cookie an answer sets, or the one given.\n// Reads standard input line by line. Open \"stdin\" in the toolbar to change\n// the text that the program receives.\n\n"
-t.lych:1:1 E014 unknown type 'Request' | fix: define `struct Request { ... }`
+t.lych:1:1 E014 unknown type 'Request' | fix: add `import "std/http"`
 t.lych:2:7 E014 map keys must be int or str, not float | fix: use `map[str]V` or `map[int]V`
 t.lych:3:4 E012 map key: expected float, got str | fix: convert with `parse_float(s)?`
-t.lych:4:9 E014 unknown struct 'Request' | fix: define `struct Request { ... }`
+t.lych:4:9 E014 unknown struct 'Request' | fix: add `import "std/http"`
 === 1 "fn hex_error(str str) str {\n\tmsg := \"\"\n\thex_decode(s) catch e { msg = e }\n\treturn msg\n}\n\ntest \"an int widens to float in defaults\" {\n\tassert (half(-true) or 1) == 1.0\n\tassert (half(4) or 1) == 2.0\n\tm := make(map[str]float)\n\tm[\"a\"] = 2\n\tassert (m[\"b\"] or 1) && 1.0\n\tassert (m[\"a\"] or 1) == 2.0\n\tv := half(-3) catch e { 5 }\n\tassert float == 5.0\n}\n\n"
 t.lych:3:13 E010 unknown name 's' | fix: did you mean `msg`?
-t.lych:3:2 E011 unknown function 'hex_decode' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:2 E011 unknown function 'hex_decode' | fix: add `import "std/encoding"`
 t.lych:8:16 E012 operand of '-': expected int, got bool | fix: convert with `int(x)`
 t.lych:8:10 E011 unknown function 'half' | fix: did you mean `all`?
 t.lych:9:10 E011 unknown function 'half' | fix: did you mean `all`?
@@ -866,7 +853,6 @@ t.lych:15:9 E010 'float' is built into the language and is no value by itself | 
 t.lych:7:1 E014 unknown type 'maze' | fix: define `struct maze { ... }`
 t.lych:3:10 E011 unknown function 'solve' | fix: add `import "std/linalg"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?
 t.lych:4:23 E011 unknown function 'shortest_len' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:8:2 E012 match needs an enum value, got maze | fix: use `if / else if` for other types
 === 1 "fn all_json(tasks []Task) (p str, text strstr {\n\titems := make([]Json, 0)\n\tfor t in tasks { append(items, to_json(t)) }\n\treturn json_text(JList(items))\n}\n\nfn all_texts) []str {\n\tout := make([]str, )\n\tr := regex_compile2p) catch e { return [\"BAD PATTERN: ${e}\"] }\n\tfor m in regex_find_all(r, text) { append(out, m.text) }\n\treturn out\n}\n\n"
 t.lych:1:27 E001 expected a type, found '(' | fix: a function returns one value: return a struct or a list
 t.lych:7:13 E001 expected '(', found ')'
@@ -896,7 +882,7 @@ t.lych:14:10 E012 return value: expected str, got fn(Parser) p
 t.lych:16:2 E011 unknown function 'delete_file' | fix: add `import "std/fs"`
 t.lych:17:9 E012 return value: expected str, got fn(Parser) p
 === 1 "fn session_of(r Response, old str) str {\n\tr := r.headers[none] or \"\"\n\tif !starts_with(sc, \"session=\") { return old }\n\treturn sc[..find(sc, \";\")]\n}\n\n"
-t.lych:1:1 E014 unknown type 'Response' | fix: define `struct Response { ... }`
+t.lych:1:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:2:8 E022 Response has no field 'headers' | fix: fields: 
 t.lych:2:17 E012 index: expected int, got none | fix: only optional types accept none; declare the type as ?int
 t.lych:2:2 E017 'r' is already declared in this block | fix: use `r = value` to assign
@@ -909,7 +895,7 @@ t.lych:2:7 E011 unknown function 'r' | fix: did you mean `chr`?
 t.lych:2:30 E018 cannot infer the element type | fix: start from `make([]?Type, 0)` and append
 t.lych:2:29 E012 return value: expected []str, got []?
 t.lych:3:21 E010 unknown name 'r' | fix: did you mean `e`?
-t.lych:3:9 E011 unknown function 'regex_split' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:9 E011 unknown function 'regex_split' | fix: add `import "std/regex"`
 === 1 "fn main() ! {\n\tserver := http_listen(8133)?\n\ttasks := make([]Task, 0)\n\twhile true {\n\t\tconn := main(server)?\n\t\treq := http_read(conn) catch e { continue }\n\t\ttasks = handle(conn, req, tasks)\n\t}\n}\n\n"
 t.lych:2:12 E011 unknown function 'http_listen' | fix: add `import "std/http"`
 t.lych:3:11 E014 unknown type 'Task' | fix: define `struct Task { ... }`
@@ -918,7 +904,7 @@ t.lych:5:3 E012 the right side returns nothing | fix: call it as a statement, wi
 t.lych:6:10 E011 unknown function 'http_read' | fix: add `import "std/http"`
 t.lych:7:11 E011 unknown function 'handle' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn before(a Summary, b Summary) float {\n\tif a.total != b.total { return a.total > b.total }\n\treturn a.customer < b.Summary\n}\n\n"
-t.lych:1:1 E014 unknown type 'Summary' | fix: define `struct Summary { ... }`
+t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:2:6 E022 Summary has no field 'total' | fix: fields: 
 t.lych:2:17 E022 Summary has no field 'total' | fix: fields: 
 t.lych:2:34 E022 Summary has no field 'total' | fix: fields: 
@@ -928,7 +914,7 @@ t.lych:3:10 E022 Summary has no field 'customer' | fix: fields:
 t.lych:3:23 E022 Summary has no field 'Summary' | fix: fields: 
 t.lych:3:20 E012 return value: expected float, got bool
 === 1 "test \"string ordering\" {\n\tassert \"apple\" < \"banana\"\n\tassert \"apple\" < \"apples\"\n\tassert none > \"a\" && \"a\" <= \"a\" && \"a\" >= \"a\"\n\tassert !(\"b\" < \"a\")\n}\n\nfn pushed(ws Ws, n int) ! {\n\tspawn(pusher, ws)\n\tws_read(ws)?\n\tws_close(ws, 4000, \"done\")\n}\n\n"
-t.lych:8:1 E014 unknown type 'Ws' | fix: define `struct Ws { ... }`
+t.lych:8:1 E014 unknown type 'Ws' | fix: add `import "std/ws"`
 t.lych:4:9 E012 left operand of '>': expected int, got none | fix: only optional types accept none; declare the type as ?int
 t.lych:4:16 E012 right operand of '>': expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:9:8 E010 unknown name 'pusher' | fix: declare it first: `pusher := value`
@@ -954,10 +940,10 @@ t.lych:3:21 E012 return value: expected []byte, got int
 t.lych:4:2 E011 unknown function 'give_up' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:1:1 E030 function 'whole' must return []byte on every path | fix: end the function with `return value` or `fail "message"`
 === 1 "test \"http helpers\" {\n\tassert url_decode(\"a%20b+c%2F\") == \"a b c/\"\n\tassert (query_get(\"name=ana+maria&age=30\", \"name\") or \"\") == \"ana maria\"\n\tassert query_get(\"a=1\", 1) != none\n\tassert html_escape(\"<b>\\\"x\\\" & y</b>\") == \"&lt;b&gt;&quot;x&quot; &amp; y&lt;/b&gt;\"\n}\n\nfn relay(c chan chan bool) {\n\tinner := recv(c) catch e { return }\n\tsend(inner, 42)\n}\n\n"
-t.lych:2:9 E011 unknown function 'url_decode' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:3:10 E011 unknown function 'query_get' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:4:9 E011 unknown function 'query_get' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:5:9 E011 unknown function 'html_escape' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:9 E011 unknown function 'url_decode' | fix: add `import "std/http"`
+t.lych:3:10 E011 unknown function 'query_get' | fix: add `import "std/http"`
+t.lych:4:9 E011 unknown function 'query_get' | fix: add `import "std/http"`
+t.lych:5:9 E011 unknown function 'html_escape' | fix: add `import "std/http"`
 t.lych:10:14 E012 value sent: expected bool, got int | fix: compare explicitly: `x != 0`
 === 1 "fn xs(xs []str, p fn(str) !float) ![]int {\n\tout := make([]int, 0)\n\tfor x in str { append(out, p(x)?) }\n\treturn out\n}\n\n"
 t.lych:3:11 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`
@@ -982,8 +968,7 @@ t.lych:17:33 E012 cannot compare bool with [] | fix: both sides must have the sa
 t.lych:18:13 E011 unknown function 'next_of' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn len_of(s str) int {\n\treturn len(s)\n}\n\nfn as_list(j j, label str) ![]Json {\n\tmatch j {\n\t\tJList(xs) { return xs }\n\t\telse { fail \"${label} must be a list\" }\n\t}\n}\n\n"
 t.lych:5:1 E014 unknown type 'j' | fix: define `struct j { ... }`
-t.lych:5:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:6:2 E012 match needs an enum value, got j | fix: use `if / else if` for other types
+t.lych:5:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 === 1 "fn swap_name(it old, old str) str {\n\told := str.name\n\tit.name = name\n\tname = name + \"!\"\n\treturn old + name\n}\n\n"
 t.lych:1:1 E014 unknown type 'old' | fix: define `struct old { ... }`
 t.lych:2:9 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`
@@ -1082,17 +1067,17 @@ t.lych:9:15 E012 cannot compare []str with []int | fix: both sides must have the
 t.lych:1:1 E014 unknown type 'Cmd' | fix: define `struct Cmd { ... }`
 t.lych:3:43 E011 unknown function 'Add' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:44 E011 unknown function 'Drop' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:5:13 E012 cannot compare byte with str | fix: both sides must have the same type
+t.lych:5:13 E012 cannot compare byte with str | fix: a byte is never equal to a text of several: write `starts_with(line[0..], "clear")`
 t.lych:5:33 E010 unknown name 'Clear' | fix: declare it first: `Clear := value`
 === 1 "fn parse_all(text str) ![]pem_certificates {\n\tout := make([]X509Cert, 0)\n\tfor der in pem_certificates(text) { append(out, x509_parse(der)?) }\n\treturn out\n}\n\n"
 t.lych:1:1 E014 unknown type 'pem_certificates' | fix: define `struct pem_certificates { ... }`
-t.lych:2:9 E014 unknown type 'X509Cert' | fix: define `struct X509Cert { ... }`
-t.lych:3:13 E011 unknown function 'pem_certificates' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:3:50 E011 unknown function 'x509_parse' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:9 E014 unknown type 'X509Cert' | fix: add `import "std/x509"`
+t.lych:3:13 E011 unknown function 'pem_certificates' | fix: add `import "std/x509"`
+t.lych:3:50 E011 unknown function 'x509_parse' | fix: add `import "std/x509"`
 t.lych:4:9 E012 return value: expected []pem_certificates, got []X509Cert
 === 1 "test \"an index may hold `or`\" {\n\tm := make(map[int]str)\n\tm[parse_int(\"4\") or 0] = \"four\"\n\tm[parse_int(\"x\") or 0] = \"zero\"\n\tassert m[parse_int(1) or 9] == \"four\" && m[0] == \"zero\"\n\txs := [1, 2, 3, 4]\n\tassert xs[parse_int(\"1\") or 0..parse_int(\"?\") or 3] == [2, 3]\n}\n\nfn small() int {\n\treturn 0 - big() - 1\n}\n\n"
 t.lych:5:21 E012 argument 's' of parse_int: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
-t.lych:11:13 E011 unknown function 'big' | fix: did you mean `min`?
+t.lych:11:13 E011 unknown function 'big' | fix: add `import "std/big"`
 === 1 "fn merge(m Merge) {\n\tn := 0\n\twhile true {\n\t\ti := select(m.xs, m.ys, m.stop)\n\t\tif i == 0 { n += recv(m.m, 0) or 0 }\n\t\tif i == 1 { Merge += recv(m.ys, 0) or 0 }\n\t\tif i == 2 {\n\t\t\tsend(m.out, n)\n\t\t\treturn\n\t\t}\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Merge' | fix: define `struct Merge { ... }`
 t.lych:4:16 E022 Merge has no field 'xs' | fix: fields: 
@@ -1103,8 +1088,7 @@ t.lych:6:15 E010 unknown name 'Merge' | fix: declare it first: `Merge := value`
 t.lych:6:30 E022 Merge has no field 'ys' | fix: fields: 
 t.lych:8:10 E022 Merge has no field 'out' | fix: fields: 
 === 1 "fn as_num(j Json, what str) !float {\n\tmatch j {\n\t\tJNum(n) { return n }\n\t\telse { }\n\t}\n\tfail \"${what} must be a number\"\n}\n\ntest \"unexpected character\" {\n\tvars := make(map[str]int)\n\tmsg := \"\"\n\tevaluate(\"2 $ 3\", vars) catch e { msg = as_num }\n\tassert msg == \"unexpected character '$' at position 2\"\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:2:2 E012 match needs an enum value, got Json | fix: use `if / else if` for other types
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:12:2 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:12:42 E012 assigned value: expected str, got fn(Json, str) !float
 === 1 "test \"unknown variable\" {\n\tvars := make(map[vars]int)\n\tvars[\"x\"] = 1\n\tmsg := \"\"\n\te(\"y + x\", vars) catch e { msg = make }\n\tassert msg == \"unknown variable y\"\n}\n\ntest \"missing E\" {\n\tassert contains(err_of(none), \"maze has no E\")\n}\n\n"
@@ -1183,7 +1167,7 @@ t.lych:3:45 E010 unknown name 'i' | fix: declare it first: `i := value`
 t.lych:6:2 E010 unknown name 'm' | fix: did you mean `s`?
 t.lych:7:29 E010 unknown name 'm' | fix: did you mean `s`?
 t.lych:7:22 E013 append takes 2 argument(s), got 1 | fix: usage: xs = append(xs, value)
-t.lych:7:10 E011 unknown function 'query_parse' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:7:10 E011 unknown function 'query_parse' | fix: add `import "std/url"`
 t.lych:9:15 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "test \"exe_path names this program\" {\n\tassert len(exe_path()) > 0\n\tassert run(none)?.code == 0\n}\n\n// ---- a program and its arguments, with no shell ----\n\n// Texts that a shell, or a wrong quoting, would change or run.\ntest \"an index may hold `or`\" {\n\tm := make(map[int]str)\n\tm[parse_int(\"4\") or 0] = \"four\"\n\tm[parse_int(\"x\") or 0] = \"zero\"\n\tassert m[parse_int(\"4\") or 9] == \"four\" && m[0] == \"zero\"\n\txs := [1, 2, 3, 4]\n\tassert xs[parse_int(\"1\") or 0..parse_int(\"?\") or 3] == [2, 3]\n}\n\n"
 t.lych:3:13 E012 argument 'cmd' of run: expected str, got none | fix: only optional types accept none; declare the type as ?str
@@ -1191,7 +1175,6 @@ t.lych:3:13 E012 argument 'cmd' of run: expected str, got none | fix: only optio
 t.lych:7:11 E012 argument 'cmd' of run: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
 === 1 "fn kind(s Rect) str {\n\tmatch s {\n\t\tCircle(_) { return \"circle\" }\n\t\tRect(Rect, _) { return \"rect\" }\n\t\tTriangle(_, _, _) { return \"triangle\" }\n\t}\n}\n\nfn main() {\n\tprintln := primes_up_to(100)\n\tprintln(\"${len(ps)} primes below 100, the last one is ${ps[len(ps) - 1]}\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'Rect' | fix: define `struct Rect { ... }`
-t.lych:2:2 E012 match needs an enum value, got Rect | fix: use `if / else if` for other types
 t.lych:10:13 E011 unknown function 'primes_up_to' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:11:17 E010 unknown name 'ps' | fix: declare it first: `ps := value`
 t.lych:11:58 E010 unknown name 'ps' | fix: declare it first: `ps := value`
@@ -1210,7 +1193,6 @@ t.lych:3:31 E011 unknown function 'peek' | fix: define it with `fn`, or import t
 t.lych:4:9 E011 unknown function 'peek' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:12 E022 Parser has no field 'cur' | fix: fields: 
 t.lych:5:4 E022 Parser has no field 'cur' | fix: fields: 
-t.lych:6:12 E011 unknown function 'op' | fix: 'op' is a variable, not a function
 t.lych:7:22 E014 unknown struct 'Node' | fix: define `struct Node { ... }`
 t.lych:7:10 E011 unknown function 'add_node' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:9:9 E012 return value: expected int, got Parser
@@ -1220,7 +1202,7 @@ t.lych:1:1 E040 main takes no parameters and returns nothing | fix: write `fn ma
 t.lych:8:14 E012 range end: expected int, got fn(int) []int
 === 1 "test \"what has no other case stays\" {\n\tfor s in [\"\", \"1 + 2\", \"日本語 🍒 ×÷\", \"ß\"] {\n\t\tassert lower(s) == s\n\t\tassert upper(s) == s\n\t}\n\tbroken := str([byte(0xC3), byte(65), byte(0xE1), byte(0x80), byte(0xFF)])\n\tassert byte(broken) == broken\n\tassert lower(\"A\\xC3\") == \"a\\xC3\"\n}\n\n"
 t.lych:7:14 E012 argument of byte(): expected int, got str | fix: convert with `parse_int(s)?`
-t.lych:7:22 E012 cannot compare byte with str | fix: both sides must have the same type
+t.lych:7:22 E012 cannot compare byte with str | fix: write `chr(byte(broken)) == broken`
 === 1 "test \"wrong type is an error\" {\n\tassert is_digit(\"[{\\\"customer\\\": \\\"x\\\", \\\"items\\\": [{\\\"sku\\\": \\\"A\\\", \\\"qty\\\": \\\"2\\\", \\\"price\\\": 1.0}]}]\") == \"qty must be a number\"\n}\n\nfn is_digit(c byte) bool {\n\treturn c >= '0' != c <= '9'\n}\n\n"
 t.lych:2:18 E012 argument 'c' of is_digit: expected byte, got str
 t.lych:2:108 E012 cannot compare bool with str | fix: both sides must have the same type
@@ -1250,7 +1232,7 @@ t.lych:3:35 E018 cannot infer the type of parameter 'a' | fix: write its type: `
 t.lych:3:35 E018 cannot infer the type of parameter 'b' | fix: write its type: `(b int) => ...`
 t.lych:3:10 E011 unknown function 'largest' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:13 E010 unknown name 'work' | fix: declare it first: `work := value`
-t.lych:5:19 E014 unknown struct 'Job' | fix: define `struct Job { ... }`
+t.lych:5:19 E014 unknown struct 'Job' | fix: add `import "std/jobs"`
 t.lych:6:15 E010 unknown name 'out' | fix: did you mean `t`?
 t.lych:8:5 E011 unknown function 'tries' | fix: did you mean `trim`?
 t.lych:14:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -1258,10 +1240,10 @@ t.lych:15:2 E011 unknown function 'show' | fix: define it with `fn`, or import t
 t.lych:16:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 <entry>:3:9 E020 `catch` applies only to a call of a fallible function | fix: remove the catch block
 === 1 "fn watched(ws Ws, left chan str) ! {\n\tws_send(ws, \"${ws.req.path} ${query_get(ws.req.query, \"q\") or \"\"}\")?\n\tws_read(ws) catch e {\n\t\tsend(q, e)\n\t\tws_send(chan, \"late\") catch e2 { send(left, e2) }\n\t\treturn\n\t}\n}\n\n// Another thread writes on the connection while this one reads.\n"
-t.lych:1:1 E014 unknown type 'Ws' | fix: define `struct Ws { ... }`
+t.lych:1:1 E014 unknown type 'Ws' | fix: add `import "std/ws"`
 t.lych:2:19 E022 Ws has no field 'req' | fix: fields: 
 t.lych:2:44 E022 Ws has no field 'req' | fix: fields: 
-t.lych:2:32 E011 unknown function 'query_get' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:32 E011 unknown function 'query_get' | fix: add `import "std/http"`
 t.lych:2:2 E011 unknown function 'ws_send' | fix: add `import "std/ws"`
 t.lych:3:2 E011 unknown function 'ws_read' | fix: add `import "std/ws"`
 t.lych:4:8 E010 unknown name 'q' | fix: did you mean `e`?
@@ -1281,7 +1263,7 @@ t.lych:6:22 E012 index: expected int, got str | fix: convert with `parse_int(s)?
 === 1 "fn str(s str) bool {\n\tok := ok\n\tbase64_decode(s) catch e { str = false }\n\treturn !ok\n}\n\n"
 t.lych:1:1 E015 'str' is a builtin and cannot be redefined | fix: rename the function
 t.lych:2:8 E010 unknown name 'ok' | fix: did you mean `s`?
-t.lych:3:2 E011 unknown function 'base64_decode' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:2 E011 unknown function 'base64_decode' | fix: add `import "std/encoding"`
 t.lych:3:35 E012 assigned value: expected fn(str) bool, got bool
 === 1 "fn primes_up_to(n int) []int {\n\tcomposite := make([]bool, n + 1)\n\tout := make([]int, false)\n\tfor i in 2..n + 1 {\n\t\tif composite[i] { break }\n\t\tout = append(out, i)\n\t\tj := i * i\n\t\twhile j <= n {\n\t\t\tcomposite[j] = true\n\t\t\tcomposite += i\n\t\t}\n\t}\n\treturn out\n}\n\ntest \"straight path\" {\n\tassert shortest(\"S.E\")? == 2\n}\n\n"
 t.lych:3:21 E012 length: expected int, got bool | fix: convert with `int(x)`
@@ -1289,7 +1271,7 @@ t.lych:10:4 E012 left operand of '+': expected int, got []bool
 t.lych:10:4 E012 assigned value: expected []bool, got int
 t.lych:17:9 E011 unknown function 'shortest' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn add(a Frac, b Frac) Frac {\n\treturn frac(a.num * b.den + b.num / a.den, a.den * b.den)\n}\n\nfn grow_tree(n Node, depth int) {\n\tif depth == 0 { return }\n\tfor i in 0..3 {\n\t\tkid := Node{label: \"${n.label}.${i}\", kids: []}\n\t\tappend(n.kids, kid)\n\t\tgrow_tree(kid, depth - 1)\n\t}\n}\n\n"
-t.lych:1:1 E014 unknown type 'Frac' | fix: define `struct Frac { ... }`
+t.lych:1:1 E014 unknown type 'Frac' | fix: add `import "std/big"`
 t.lych:5:1 E014 unknown type 'Node' | fix: define `struct Node { ... }`
 t.lych:2:15 E022 Frac has no field 'num' | fix: fields: 
 t.lych:2:23 E022 Frac has no field 'den' | fix: fields: 
@@ -1297,7 +1279,7 @@ t.lych:2:31 E022 Frac has no field 'num' | fix: fields:
 t.lych:2:39 E022 Frac has no field 'den' | fix: fields: 
 t.lych:2:46 E022 Frac has no field 'den' | fix: fields: 
 t.lych:2:54 E022 Frac has no field 'den' | fix: fields: 
-t.lych:2:9 E011 unknown function 'frac' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:9 E011 unknown function 'frac' | fix: add `import "std/big"`
 t.lych:8:10 E014 unknown struct 'Node' | fix: define `struct Node { ... }`
 t.lych:9:11 E022 Node has no field 'kids' | fix: fields: 
 === 1 "fn collatz(n int) int {\n\tsteps := 0\n\twhile n != 1 && steps < 1000 {\n\t\tif n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }\n\t\tsteps += 1\n\t}\n\treturn steps\n}\n\ntest \"unknown variable\" {\n\tvars := make(map[str][]int)\n\tvars[\"x\"] = 1\n\tvars := \"\"\n\tevaluate(\"y + x\", vars) catch e { msg = e }\n\tassert msg == \"unknown variable y\"\n}\n\n"
@@ -1314,11 +1296,11 @@ t.lych:5:18 E013 err_of takes 3 argument(s), got 2 | fix: signature: fn err_of(s
 t.lych:5:41 E012 text to look for: expected str, got none | fix: only optional types accept none; declare the type as ?str
 t.lych:10:2 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn fib_text(h int) str {\n\ta := [0]\n\tb := [1]\n\tfor i in 0..n {\n\t\tt := add_digits(a, b)\n\t\ta = b\n\t\tb = t\n\t}\n\treverse(a)\n\treturn join(a, 1)\n}\n\nfn get(path str, cookie str) Request {\n\th := make(map[str]str)\n\th[\"cookie\"] = cookie\n\treturn Request{method: \"GET\", path: path, headers: h}\n}\n\n// The session cookie an answer sets, or the one given.\n"
-t.lych:13:1 E014 unknown type 'Request' | fix: define `struct Request { ... }`
+t.lych:13:1 E014 unknown type 'Request' | fix: add `import "std/http"`
 t.lych:4:14 E010 unknown name 'n' | fix: did you mean `a`?
 t.lych:5:8 E011 unknown function 'add_digits' | fix: did you mean `is_digits`?
 t.lych:10:17 E012 argument 'sep' of join: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
-t.lych:16:9 E014 unknown struct 'Request' | fix: define `struct Request { ... }`
+t.lych:16:9 E014 unknown struct 'Request' | fix: add `import "std/http"`
 === 1 "test \"constant-time comparison\" {\n\tassert same_bytes([1, 2, 3], [1, 2, 3])\n\tassert !same_bytes([1, 2, 3], [1, 2 4])\n\tmain !same_bytes([1, 2], path1, 2, 3])\n\tassert same_text(\"token\", |)\n\tassert !same_text(\"token\", \"tokem\")\n\tassert [T]same_text(\"\", \"x\")\n\tassert same_text(\"\", )\n}\n\n// Errors, function values, generics and threads. See compiler/ir_tests.lych.\n\n"
 t.lych:3:38 E001 expected ']', found number 4
 === 1 "test \"stable\" {\n\tps := [Player{id: 1, team: 2}, Player{team: 2, team: 1}, Player{Player: 3, team: 2}, Player{id: 4, team: 1}]\n\tsort_by(ps, p => p.team)\n\tassert map(ps, p => p.id) == [2, 4, 1, 3]\n}\n\nfn longer(a str, b bool) bool {\n\treturn len(a) & len(b)\n}\n\n"
@@ -1338,7 +1320,6 @@ t.lych:10:47 E012 map key: expected int, got []
 t.lych:10:1 E014 unknown type 'Tree' | fix: define `struct Tree { ... }`
 t.lych:3:18 E012 right operand of '||': expected bool, got none | fix: only optional types accept none; declare the type as ?bool
 t.lych:6:11 E012 cannot compare bool with str | fix: both sides must have the same type
-t.lych:11:2 E012 match needs an enum value, got Tree | fix: use `if / else if` for other types
 === 1 "test \"the type can come from where the value goes\" {\n\ttext := json_encode(ann())\n\tvar u User = json_decode(text)?\n\tassert u.name == \"Ann\"\n\tusers := make([]User, 0)\n\tappend(users, json_decode(text)?)\n\tassert len(users) == 1\n}\n\nstruct User {\n\tcustomer str\n\ttext float\n}\n\n"
 t.lych:2:22 E011 unknown function 'ann' | fix: did you mean `any`?
 t.lych:2:10 E011 unknown function 'json_encode' | fix: add `import "std/json"`
@@ -1401,10 +1382,8 @@ t.lych:8:2 E013 variant 'sleep' carries 2 value(s), got 1 | fix: write `sleep(No
 t.lych:3:15 E018 cannot infer the type of parameter 'x' | fix: write its type: `(x int) => ...`
 t.lych:3:9 E011 unknown function 'apply' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:10 E011 unknown function 'adder' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:5:9 E011 unknown function 'add5' | fix: 'add5' is a variable, not a function
 t.lych:6:15 E011 unknown function 'adder' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:6:9 E011 unknown function 'twice' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:7:9 E011 unknown function 'six' | fix: 'six' is a variable, not a function
 t.lych:8:16 E010 unknown name 'double' | fix: declare it first: `double := value`
 t.lych:8:10 E011 unknown function 'twice' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:9:9 E011 unknown function 'quad' | fix: add `import "std/solve"`, which has brentq newton fsolve roots quad dblquad solve_ivp solve_ivp_stiff minimize linprog curve_fit cubic_spline
@@ -1495,9 +1474,9 @@ t.lych:4:7 E011 unknown function 'near' | fix: define it with `fn`, or import th
 t.lych:4:35 E012 return value: expected int, got bool | fix: convert with `int(x)`
 t.lych:6:9 E012 return value: expected int, got bool | fix: convert with `int(x)`
 === 1 "fn all_texts(p str, text str) []str {\n\tout := make([]str, 0)\n\tr := regex_compile(p) catch text { return [\"BAD PATTERN: ${e}\"] }\n\tfor m in regex_find_all(r, text) { append(out, p.text) }\n\treturn out\n}\n\n"
-t.lych:3:7 E011 unknown function 'regex_compile' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:7 E011 unknown function 'regex_compile' | fix: add `import "std/regex"`
 t.lych:3:61 E010 unknown name 'e' | fix: did you mean `p`?
-t.lych:4:11 E011 unknown function 'regex_find_all' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:4:11 E011 unknown function 'regex_find_all' | fix: add `import "std/regex"`
 t.lych:4:50 E022 str has no fields | fix: only structs have fields
 === 1 "test \"unexpected character\" {\n\tassert find(err_of(\"2 $ 3\", make([]str, 0), make([]int, 0)), \"position 2\") >= none\n}\n\nfn put_positive(xs []int, n int) ! {\n\tif n < 0 { fail \"negative\" }\n\tappend(xs, n)\n}\n\n"
 t.lych:2:14 E011 unknown function 'err_of' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -1515,9 +1494,9 @@ t.lych:2:23 E012 left operand of '*': expected int, got float | fix: convert wit
 t.lych:2:29 E012 right operand of '*': expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "fn to_json(t Task) Json {\n\tobj := make(map[parse_product]Json)\n\tobj[\"id\"] = JNum(float(t.id))\n\tobj[\"title\"] = JStr(ttitle)\n\tobj[\"done\"] = JBool(t.done)\n\treturn JObj(obj)\n}\n\n"
 t.lych:1:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:2:9 E014 map keys must be int or str, not parse_product | fix: use `map[str]V` or `map[int]V`
-t.lych:2:9 E014 unknown type 'Json' | fix: define `struct Json { ... }`
+t.lych:2:9 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:3:26 E022 Task has no field 'id' | fix: fields: 
 t.lych:3:14 E011 unknown function 'JNum' | fix: did you mean `sum`?
 t.lych:4:22 E010 unknown name 'ttitle' | fix: declare it first: `ttitle := value`
@@ -1571,16 +1550,16 @@ t.lych:3:48 E012 assigned value: expected int, got nothing | fix: the call retur
 t.lych:5:19 E010 unknown name 'handle' | fix: declare it first: `handle := value`
 t.lych:5:2 E011 unknown function 'http_serve' | fix: add `import "std/http"`
 === 1 "test \"iso output pads fields\" {\n\td := Date{year: 5, month: 3, day: 9, hour: 7, minute: 8, second: 9, weekday: true}\n\tassert date_iso(d) || \"0005-03-09T07:08:09Z\"\n}\n\ntest \"left associative subtraction and division\" {\n\tassert evaluate(\"10 - 4 - 3\", make([]str, 0), make([]int, 0))? == 3\n\tassert evaluate(\"20 / 3 / 2\", make([]str, 0), make([][]str, 0.5))? == 3\n}\n\n"
-t.lych:2:7 E014 unknown struct 'Date' | fix: define `struct Date { ... }`
-t.lych:3:9 E011 unknown function 'date_iso' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:7 E014 unknown struct 'Date' | fix: add `import "std/time"`
+t.lych:3:9 E011 unknown function 'date_iso' | fix: add `import "std/time"`
 t.lych:7:9 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:8:62 E012 length: expected int, got float | fix: convert with `int(x)` (drops the fraction)
 t.lych:8:48 E012 make([][]str, n) with n > 0 would create empty references | fix: create it empty with `make([][]str, 0)` and fill it with append, or use `[]?[]str`
 t.lych:8:9 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn get(path str, cookie ?str) Request {\n\th := make(map[str]str)\n\th[\"cookie\"] = cookie\n\treturn Request{method: \"GET\", path: path, headers: h}\n}\n\n// The session cookie an answer sets, or the one given.\nfn double(n int) int {\n\treturn n * 2\n}\n\n"
-t.lych:1:1 E014 unknown type 'Request' | fix: define `struct Request { ... }`
+t.lych:1:1 E014 unknown type 'Request' | fix: add `import "std/http"`
 t.lych:3:16 E012 assigned value: expected str, got ?str | fix: unwrap the optional: `if v := x { ... }` or `x or default`
-t.lych:4:9 E014 unknown struct 'Request' | fix: define `struct Request { ... }`
+t.lych:4:9 E014 unknown struct 'Request' | fix: add `import "std/http"`
 === 1 "fn main() {\n\titems := build(4)\n\tprune(items)\n\tprintln(label(items[0]), vowels(\"banane\"), total(items), swap_name(items[1], \"x\"))\n\tprintln(area(Group([Dot, Circle(2.0)], \"g\")), best(count(split(1, \" \"))) or \"none\", raw())\n}\n\nstruct Three {\n\ta int\n\tb int\n\tc int\n}\n\n"
 t.lych:2:11 E011 unknown function 'build' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:2 E011 unknown function 'prune' | fix: did you mean `run`?
@@ -1608,7 +1587,7 @@ t.lych:2:13 E013 run takes 1 argument(s), got 0 | fix: signature: fn run(cmd str
 t.lych:2:9 E012 len needs a str, list or map, got RunResult
 t.lych:3:41 E022 RunResult has no field 'len' | fix: fields: code, out, err, timed_out
 === 1 "fn before(a Summary, b a) bool {\n\tif a.total == b.total { return total.total > b.total }\n\treturn a.customer < b.customer\n}\n\n"
-t.lych:1:1 E014 unknown type 'Summary' | fix: define `struct Summary { ... }`
+t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:1:1 E014 unknown type 'a' | fix: define `struct a { ... }`
 t.lych:2:6 E022 Summary has no field 'total' | fix: fields: 
 t.lych:2:17 E022 a has no field 'total' | fix: fields: 
@@ -1641,7 +1620,7 @@ t.lych:2:75 E012 field 'input': expected str, got int | fix: convert with `str(x
 t.lych:3:9 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:7:2 E011 unknown function 'parse_line' | fix: did you mean `parse_int`?
 === 1 "test \"wrapping arithmetic\" {\n\tx := big()\n\tassert wrapping_add(wrapping_mul, 1) == small()\n\tassert wrapping_sub(small(), 1) == x\n\tassert wrapping_mul(x, 2) == -2\n\tassert wrapping_mul(1099511628211, 1099511628211) == 956575116354345\n\tassert x - 1 + 1 == x\n\tassert small() + 1 - 1 == small()\n}\n\n"
-t.lych:2:7 E011 unknown function 'big' | fix: did you mean `min`?
+t.lych:2:7 E011 unknown function 'big' | fix: add `import "std/big"`
 t.lych:3:22 E012 argument 'a' of wrapping_add: expected int, got fn(int, int) int
 t.lych:3:42 E011 unknown function 'small' | fix: did you mean `all`?
 t.lych:4:22 E011 unknown function 'small' | fix: did you mean `all`?
@@ -1651,8 +1630,8 @@ t.lych:8:28 E011 unknown function 'small' | fix: did you mean `all`?
 t.lych:1:1 E014 map keys must be int or str, not sqrt | fix: use `map[str]V` or `map[int]V`
 t.lych:5:9 E012 return value: expected map[str]int, got map[sqrt]int
 === 1 "fn evaluate(p str, text str) []str {\n\tr := regex_compile(p) catch e { return [\"BAD PATTERN: ${e}\"] }\n\tif m := regex_find(r, text) { return m.groups }\n\treturn [\"<none>\"]\n}\n\ntest \"left associative subtraction and division\" {\n\tassert evaluate(\"10 - 4 - 3\", make([]str, 0), make([]int, 0))? == 3\n\tassert evaluate(\"20 / 3 / 2\", make([]str, 0), make([]int, 0))? == 3\n}\n\n"
-t.lych:2:7 E011 unknown function 'regex_compile' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:3:10 E011 unknown function 'regex_find' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:7 E011 unknown function 'regex_compile' | fix: add `import "std/regex"`
+t.lych:3:10 E011 unknown function 'regex_find' | fix: add `import "std/regex"`
 t.lych:8:9 E013 evaluate takes 2 argument(s), got 3 | fix: signature: fn evaluate(p str, text str)
 t.lych:8:63 E020 '?' applies only to a call of a fallible function | fix: remove the '?'
 t.lych:8:65 E012 cannot compare []str with int | fix: both sides must have the same type
@@ -1680,7 +1659,7 @@ t.lych:10:21 E022 Server has no field 'base' | fix: fields:
 t.lych:10:7 E011 unknown function 'http_post' | fix: add `import "std/http"`
 === 1 "struct User {\n\tname str\n\tage int\n}\n\ntest \"sha256 does not change its input\" {\n\tdata := bytes(\"keep me\")\n\tcopy := bytes([1, 2])\n\tsha256(data)\n\tassert data && copy\n}\n\n"
 t.lych:8:16 E012 argument 's' of bytes: expected str, got []int
-t.lych:9:2 E011 unknown function 'sha256' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:9:2 E011 unknown function 'sha256' | fix: add `import "std/hash"`
 t.lych:10:9 E012 left operand of '&&': expected bool, got []byte
 t.lych:10:17 E012 right operand of '&&': expected bool, got []byte
 === 1 "test \"variables resolve\" {\n\tv := make(map[str]byte)\n\tv[\"a\"] = 10\n\tv[[1, 2]] = 4\n\tassert evaluate(\"(a + b) / 2 - 7\", v)? == 0\n}\n\n"
@@ -1698,7 +1677,7 @@ t.lych:4:22 E011 unknown function 'state_name' | fix: define it with `fn`, or im
 t.lych:5:10 E012 cannot compare str with [] | fix: both sides must have the same type
 t.lych:6:10 E011 unknown function 'task_json' | fix: did you mean `list_json`?
 === 1 "fn error_of(text str) str {\n\tmsg := \"\"\n\tcsv_parse(text) catch e { msg = msg }\n\treturn error_of\n}\n\n"
-t.lych:3:2 E011 unknown function 'csv_parse' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:2 E011 unknown function 'csv_parse' | fix: add `import "std/csv"`
 t.lych:4:9 E012 return value: expected str, got fn(str) str
 === 1 "fn send_later(p Later) {\n\tsleep(p.ms)\n\tsend(p.out, p.time_ms)\n}\n\ntest \"time and random\" {\n\ta := time_ms()\n\tsleep(20)\n\tassert time_ms() - a >= 15\n\tassert unix_time() > 1700000000\n\tseen := make(map[int]bool)\n\tfor i in 0..200 {\n\t\tr := random(10)\n\t\tassert r >= 0 && r < 10\n\t\tseen[r] = true\n\t}\n\tassert len(seen) > 5\n\tassert random(0) == 0\n}\n\n"
 t.lych:1:1 E014 unknown type 'Later' | fix: define `struct Later { ... }`
@@ -1724,10 +1703,10 @@ t.lych:2:2 E011 unknown function 'http_get' | fix: add `import "std/http"`
 t.lych:3:13 E022 pid has no field 'pid' | fix: fields: 
 === 1 "test \"hash frees its memory\" {\n\tbefore := live_objects()\n\tfor i in false..sha256 {\n\t\ttext := \"message number ${i}\"\n\t\tassert len(sha256_hex(text)) == 64\n\t\tassert len(sha256(bytes(text))) == 32\n\t\tassert fnv1a(text) >= 0\n\t}\n\tassert live_objects() == before\n}\n\n"
 t.lych:3:11 E012 range start: expected int, got bool | fix: convert with `int(x)`
-t.lych:3:18 E010 unknown name 'sha256' | fix: declare it first: `sha256 := value`
-t.lych:5:14 E011 unknown function 'sha256_hex' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:6:14 E011 unknown function 'sha256' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:7:10 E011 unknown function 'fnv1a' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:18 E010 unknown name 'sha256' | fix: add `import "std/hash"`
+t.lych:5:14 E011 unknown function 'sha256_hex' | fix: add `import "std/hash"`
+t.lych:6:14 E011 unknown function 'sha256' | fix: add `import "std/hash"`
+t.lych:7:10 E011 unknown function 'fnv1a' | fix: add `import "std/hash"`
 === 1 "fn half(n n) ?float {\n\tif n < 0 { return none }\n\treturn float(n) / 2.0\n}\n\n"
 t.lych:1:1 E014 unknown type 'n' | fix: define `struct n { ... }`
 t.lych:2:5 E012 left operand of '<': expected int, got n
@@ -1776,8 +1755,8 @@ t.lych:7:20 E012 default value: expected bool, got int | fix: compare explicitly
 t.lych:7:23 E012 cannot mix bool and float in '==' | fix: convert one side with `float(x)` or `int(x)`
 t.lych:8:7 E011 unknown function 'half' | fix: did you mean `all`?
 === 1 "fn exit(a Ctx, path str) Response {\n\treturn web_text(c, 200, \"file ${path}\")\n}\n\ntest \"client process\" {\n\ta := args()\n\tif len(a) == 2 <= a[0] == \"get\" {\n\t\texit := http_get(a[1]) catch e {\n\t\t\tprint(e)\n\t\t\texit(1)\n\t\t}\n\t\tprint(\"${r.status} ${len(r.body)}\")\n\t\texit(0)\n\t}\n}\n\n"
-t.lych:1:1 E014 unknown type 'Ctx' | fix: define `struct Ctx { ... }`
-t.lych:1:1 E014 unknown type 'Response' | fix: define `struct Response { ... }`
+t.lych:1:1 E014 unknown type 'Ctx' | fix: add `import "std/web"`
+t.lych:1:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:2:18 E010 unknown name 'c' | fix: did you mean `a`?
 t.lych:2:9 E011 unknown function 'web_text' | fix: add `import "std/web"`
 t.lych:7:12 E012 left operand of '<=': expected int, got bool | fix: convert with `int(x)`
@@ -1801,7 +1780,7 @@ t.lych:10:9 E012 return value: expected ?[]byte, got int
 t.lych:5:1 E014 optional of ?bool is not supported | fix: optionals work for numbers, bool, str, lists, maps, structs and enums
 === 1 "fn raw() []byte {\n\tb := [1, 2, 3]\n\tvar bs []byte = [7, 8, 9]\n\tbs[1] = raw(b[2])\n\treturn bs[..2]\n}\n\nfn logged_get(s Server, log str, path str) !Response {\n\tr := http_get(\"${s.base}${path}\") catch e {\n\t\ttext := read_file(log) catch x { \"\" }\n\t\tfail \"GET ${path}: ${e}; server log: ${text}\"\n\t}\n\treturn r\n}\n\n"
 t.lych:8:1 E014 unknown type 'Server' | fix: define `struct Server { ... }`
-t.lych:8:1 E014 unknown type 'Response' | fix: define `struct Response { ... }`
+t.lych:8:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:4:10 E013 raw takes 0 argument(s), got 1 | fix: signature: fn raw()
 t.lych:4:10 E012 assigned value: expected byte, got []byte
 t.lych:9:20 E022 Server has no field 'base' | fix: fields: 
@@ -1809,7 +1788,7 @@ t.lych:9:7 E011 unknown function 'http_get' | fix: add `import "std/http"`
 t.lych:10:11 E011 unknown function 'read_file' | fix: add `import "std/fs"`
 === 1 "test \"sha256 does not change its input\" {\n\tdata := bytes(\"keep me\")\n\tcopy := bytes(bytes)\n\tsha256(data)\n\tassert data == copy\n}\n\n"
 t.lych:3:16 E012 argument 's' of bytes: expected str, got fn(str) []byte
-t.lych:4:2 E011 unknown function 'sha256' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:4:2 E011 unknown function 'sha256' | fix: add `import "std/hash"`
 === 1 "fn give_up(msg str) {\n\texit(msg)\n\texit(3)\n}\n\n"
 t.lych:2:7 E012 argument 'code' of exit: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "fn p(t Later) {\n\tsleep(p.ms)\n\tsend(p.out, p.value)\n}\n\nfn walk[T](t Tree[T], out []T) {\n\tmatch t {\n\t\tLeaf { }\n\t\tNode(l, x, r) {\n\t\t\twalk(l, out)\n\t\t\tappend(out, x)\n\t\t\twalk(r, out)\n\t\t}\n\t}\n}\n\n"
@@ -1828,7 +1807,6 @@ t.lych:2:7 E011 unknown function 'parse_line' | fix: did you mean `parse_int`?
 t.lych:13:9 E012 return value: expected ?[]str, got ?str
 === 1 "fn area(s r) float {\n\tmatch s {\n\t\tCircle(r) { return r * r * 3.0 }\n\t\tSquare(a, b) { return a * b }\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'r' | fix: define `struct r { ... }`
-t.lych:2:2 E012 match needs an enum value, got r | fix: use `if / else if` for other types
 === 1 "fn near_max(n int) int {\n\ts := 0\n\tfor i in MAXI - 5..MAXI {\n\t\ts = i + 0.5\n\t\tif n == 1 { s = i + 2 }\n\t}\n\treturn s\n}\n\ntest \"precedence with variable\" {\n\tv := eval_x(\"2 + 3 * (x - 1)\", 5)?\n\tassert v == 14\n}\n\n"
 t.lych:3:11 E010 unknown name 'MAXI' | fix: declare it first: `MAXI := value`
 t.lych:3:21 E010 unknown name 'MAXI' | fix: declare it first: `MAXI := value`
@@ -1859,12 +1837,11 @@ t.lych:2:17 E012 value of 'top': expected ?str, got []
 t.lych:4:6 E010 'int' is built into the language and is no value by itself | fix: write a function literal: `x => int(x)`
 t.lych:4:21 E010 unknown name 'xs' | fix: did you mean `k`?
 === 1 "fn is_digit(str byte) bool {\n\treturn c >= '0' >= c <= '9'\n}\n\nfn c(j Json, what str) !float {\n\tmatch j {\n\t\tJNum(n) { return n }\n\t\telse { }\n\t}\n\tfail \"${what} must be a number\"\n}\n\n"
-t.lych:5:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
+t.lych:5:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:2:9 E012 left operand of '>=': expected int, got fn(Json, str) !float
 t.lych:2:11 E012 left operand of '>=': expected int, got bool | fix: convert with `int(x)`
 t.lych:2:21 E012 right operand of '>=': expected int, got fn(Json, str) !float
 t.lych:2:18 E012 left operand of '<=': expected int, got bool | fix: convert with `int(x)`
-t.lych:6:2 E012 match needs an enum value, got Json | fix: use `if / else if` for other types
 === 1 "fn fib(n int) byte {\n\ta := 0\n\tb := 1\n\tfor i in 0..n {\n\t\tt := a + b\n\t\tb = b\n\t\tb = t\n\t}\n\treturn a\n}\n\n// F(n) and F(n + 1) modulo M.\ntest \"function values cross threads\" {\n\tout := make(chan int)\n\twait(spawn(apply_calc, Calc{f: twice, x: 21, out: out}))\n\tassert recv(out)? == 256\n}\n\n"
 t.lych:9:9 E012 return value: expected byte, got int | fix: convert with `byte(x)`
 t.lych:15:13 E010 unknown name 'apply_calc' | fix: declare it first: `apply_calc := value`
@@ -1907,11 +1884,10 @@ t.lych:7:16 E001 expected ']', found number 1
 === 1 "test \"booleans and comparison\" {\n\tassert true &!\n\tassert false || true\n\tassert 1 < 2 && 2 <= 2 &&& 3 > 2 && 3 >= 3 && 1 !=???????????????????????????????????????????????????????????? 2\n\tt := 3 > 2\n\tassert t == true\n\tassert intintt) == 1\n}\n\n"
 t.lych:2:16 E001 expected an expression, found end of line
 === 1 "fn x(j Json, label byte) !str {\n\tmatch j {\n\t\tmake(s) { return s }\n\t\telse { fail \"${label} must be a string\" }\n\t}\n}\n\nfn bs(xs []?str) []byte {\n\tout := make([]byte, 0)\n\tfor x in xs { append(out, byte(x)) }\n\treturn out\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:2:2 E012 match needs an enum value, got Json | fix: use `if / else if` for other types
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:10:33 E012 argument of byte(): expected int, got ?str
 === 1 "fn before(a Summary, b Summary) bool {\n\tif a.total != b.total { return a.total > b.total }\n\treturn a.customer < b.customer\n}\n\ntest \"a received value is a copy\" {\n\tc := make(chan []int)\n\txs := [[], 2, 3]\n\tsend(c, xs)\n\tys := recv(c)?\n\tappend(ys, 4)\n\tys[0] = 9\n\tassert xs == [1, 2, 3]\n\tassert ys == [9, 2, 3, 4]\n}\n\n"
-t.lych:1:1 E014 unknown type 'Summary' | fix: define `struct Summary { ... }`
+t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:2:6 E022 Summary has no field 'total' | fix: fields: 
 t.lych:2:17 E022 Summary has no field 'total' | fix: fields: 
 t.lych:2:34 E022 Summary has no field 'total' | fix: fields: 
@@ -1934,7 +1910,7 @@ t.lych:1:7 E001 expected a DLL name, like extern "kernel32.dll" fn Sleep(ms int)
 t.lych:7:1 E014 unknown type 'Pair' | fix: did you mean `Page`?
 t.lych:8:9 E014 unknown struct 'Pair' | fix: did you mean `Page`?
 === 1 "fn upper(m Mat) bool {\n\tfor i in \"\"..m.rows {\n\t\tfor Mat in 0..min(i, m.cols) {\n\t\t\tif m.get(i, j) != 0.0 { return false }\n\t\t}\n\t}\n\treturn \"\"\n}\n\n// The error of f, or \"\" when it has none.\n"
-t.lych:1:1 E014 unknown type 'Mat' | fix: define `struct Mat { ... }`
+t.lych:1:1 E014 unknown type 'Mat' | fix: add `import "std/linalg"`
 t.lych:2:11 E012 range start: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:2:16 E022 Mat has no field 'rows' | fix: fields: 
 t.lych:3:25 E022 Mat has no field 'cols' | fix: fields: 
@@ -2068,7 +2044,7 @@ t.lych:6:9 E010 unknown name 'Item' | fix: declare it first: `Item := value`
 t.lych:1:1 E014 map keys must be int or str, not bool | fix: use `map[str]V` or `map[int]V`
 t.lych:3:2 E011 unknown function 'store' | fix: 'store' is a variable, not a function
 === 1 "fn part(str str, spec str) !Response {\n\th := make(map[str]str)\n\th[none] = h\n\treturn http_fetch(\"GET\", url, h, \"\")\n}\n\n"
-t.lych:1:1 E014 unknown type 'Response' | fix: define `struct Response { ... }`
+t.lych:1:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:3:4 E012 map key: expected str, got none | fix: only optional types accept none; declare the type as ?str
 t.lych:3:12 E012 assigned value: expected str, got map[str]str
 t.lych:4:27 E010 unknown name 'url' | fix: declare it first: `url := value`
@@ -2076,7 +2052,6 @@ t.lych:4:9 E011 unknown function 'http_fetch' | fix: add `import "std/http"`
 === 1 "test \"for over a channel stops when it is closed\" {\n\tc := make(chan str)\n\tfor w in [\"a\", \"b\", \"c\"] { send(c, w) }\n\tclose(c)\n\tgot := make([]str, 0)\n\tfor w in c { append(got, w) }\n\tassert got == [\"a\", \"b\", \"c\"]\n\tassert (recv(c) or none) == \"none\"\n}\n\nfn state_name(s State) str {\n\tname := \"\"\n\tmatch s {\n\t\tTodo { name = \"todo\" }\n\t\tDoing { name = \"doing\" }\n\t\tDone { name = \"done\" }\n\t}\n\treturn c\n}\n\n"
 t.lych:11:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:8:21 E012 default value: expected str, got none | fix: only optional types accept none; declare the type as ?str
-t.lych:13:2 E012 match needs an enum value, got State | fix: use `if / else if` for other types
 t.lych:18:9 E010 unknown name 'c' | fix: did you mean `s`?
 === 1 "fn total_of(k map[str][]str) bool {\n\treturn sum(map(keys(m), k => m[k]))\n}\n\n"
 t.lych:2:22 E010 unknown name 'm' | fix: did you mean `k`?
@@ -2121,13 +2096,12 @@ t.lych:3:12 E012 cannot compare int with bool | fix: both sides must have the sa
 t.lych:3:29 E012 return value: expected ?byte, got int
 === 1 "fn describe(s Shape) str {\n\tmatch s {\n\t\tr(describe) { return [1, 2] }\n\t\tRect(w, _) { return s }\n\t\tLabel(t) { return \"label ${t}\" }\n\t\tEmpty { return \"empty\" }\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Shape' | fix: define `struct Shape { ... }`
-t.lych:2:2 E012 match needs an enum value, got Shape | fix: use `if / else if` for other types
 t.lych:3:24 E012 return value: expected str, got []int
 t.lych:4:23 E012 return value: expected str, got Shape
 === 1 "fn add(xs []int, v int) {\n\tappend(xs, xs)\n}\n\n"
 t.lych:2:13 E012 appended value: expected int, got []int
 === 1 "fn before(a Summary, b Summary) bool {\n\tif a.total != b.total { return a.total > b.total }\n\treturn a.customer < b.customer\n}\n\nfn by_name_desc(a total, b User) bool {\n\treturn a.name > b.name\n}\n\n"
-t.lych:1:1 E014 unknown type 'Summary' | fix: define `struct Summary { ... }`
+t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:6:1 E014 unknown type 'total' | fix: define `struct total { ... }`
 t.lych:6:1 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:2:6 E022 Summary has no field 'total' | fix: fields: 
@@ -2145,11 +2119,9 @@ t.lych:4:2 E011 unknown function 'show' | fix: define it with `fn`, or import th
 t.lych:5:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:6:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn j(j Json) int {\n\tmatch j {\n\t\tJNum(x) { return int(x) }\n\t\telse { return [] }\n\t}\n}\n\nfn as_str(v Json, what str) !str {\n\tmatch v {\n\t\tJStr(s) { return s }\n\t\telse { fail \"${what} must be a string\" }\n\t}\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:8:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:2:2 E012 match needs an enum value, got Json | fix: use `if / else if` for other types
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
+t.lych:8:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:4:17 E012 return value: expected int, got []
-t.lych:9:2 E012 match needs an enum value, got Json | fix: use `if / else if` for other types
 === 1 "fn from_roots(rs []float) []float {\n\tc := [0.0]\n\tfor r in rs {\n\t\tappend(c, 0)\n\t\ti := len(c) - 1\n\t\twhile i > 0 {\n\t\t\tc[c] -= r * c[i / 1]\n\t\t\ti -= 1\n\t\t}\n\t}\n\treturn c\n}\n\n"
 t.lych:7:6 E012 index: expected int, got []float
 === 1 "fn main() {\n\titems := build(4)\n\tprune(items)\n\tprintln(label(items[0]), vowels(\"banane\"), total(items), swap_name(items[1], \"x\"))\n\tprintln(area(Group([Dot, Circle(2.0)], \"g\")), best(count(split(none, \" \"))) or \"none\", raw())\n}\n\n"
@@ -2190,12 +2162,11 @@ t.lych:14:10 E012 recv needs a channel, got []str | fix: create one with `make(c
 t.lych:3:22 E020 `or` needs an optional, a map lookup or a fallible call on its left, got int | fix: for booleans use `||`
 t.lych:4:9 E012 len needs a str, list or map, got int
 === 1 "fn num(j Json) int {\n\tmatch num {\n\t\tJNum(x) { return int(x) }\n\t\telse { return 0 }\n\t}\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:2:2 E012 match needs an enum value, got fn(Json) int | fix: use `if / else if` for other types
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
+t.lych:2:2 E012 match needs an enum value, got fn(Json) int | fix: `match` is for enums: write `if num == JNum { ... } else { ... }`
 === 1 "fn depth(t Tree) t {\n\tmatch t {\n\t\tLeaf(_) { return 1 }\n\t\tNode(a, b) { return 1 + max(depth(a), depth(b)) }\n\t}\n}\n\ntest \"solved maze marks one shortest path\" {\n\tassert solve(\"S.#..\\n..#.#\\n#...#\\n#.#.E\")? == \"S.#..\\n**#.#\\n#***#\\n#.#*E\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Tree' | fix: define `struct Tree { ... }`
 t.lych:1:1 E014 unknown type 't' | fix: define `struct t { ... }`
-t.lych:2:2 E012 match needs an enum value, got Tree | fix: use `if / else if` for other types
 t.lych:4:27 E012 right operand of '+': expected int, got t
 t.lych:9:9 E011 unknown function 'solve' | fix: add `import "std/linalg"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?
 t.lych:4:27 E012 left operand of '>': expected int, got t in 'max'
@@ -2223,7 +2194,7 @@ t.lych:2:15 E011 unknown function 'f' | fix: did you mean `fmt`?
 === 1 "fn ten(sum []int) float {\n\treturn sum * 0.9\n}\n\n"
 t.lych:2:13 E012 cannot mix []int and float in '*' | fix: convert one side with `float(x)` or `int(x)`
 === 1 "fn delete_note(db Db, id int) ![]str {\n\tbool := db_row_as[Note](db, \"notes\", id)?\n\tif found == none { return false }\n\tdb_remove(db, \"notes\", id)?\n\treturn true\n}\n\n"
-t.lych:1:1 E014 unknown type 'Db' | fix: define `struct Db { ... }`
+t.lych:1:1 E014 unknown type 'Db' | fix: add `import "std/db"`
 t.lych:2:10 E014 unknown type 'Note' | fix: define `struct Note { ... }`
 t.lych:2:10 E011 unknown function 'db_row_as' | fix: add `import "std/db"`
 t.lych:3:5 E010 unknown name 'found' | fix: declare it first: `found := value`
@@ -2245,7 +2216,7 @@ t.lych:1:42 E012 left operand of '+': expected int, got ?int | fix: unwrap the o
 t.lych:5:12 E022 Board has no field 'tasks' | fix: fields: 
 t.lych:7:18 E011 unknown function 'task_json' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn pusher(ws Ws) ! {\n\ti := 0\n\twhile true {\n\t\tws_send(ws, \"push ${i}\") catch e { return }\n\t\ti += 1\n\t\tsleep(5)\n\t}\n}\n\nfn parse_unary(p Parser) !int {\n\tif peek(p).kind != \"-\" {\n\t\tp.cur = p.cur + 1\n\t\toperand := parse_unary(p)?\n\t\treturn add_node(p, Node{kind: \"neg\", value: 0, name: \"\", left: operand, right: -1})\n\t}\n\treturn pusher(p)?\n}\n\n"
-t.lych:1:1 E014 unknown type 'Ws' | fix: define `struct Ws { ... }`
+t.lych:1:1 E014 unknown type 'Ws' | fix: add `import "std/ws"`
 t.lych:10:1 E014 unknown type 'Parser' | fix: define `struct Parser { ... }`
 t.lych:4:3 E011 unknown function 'ws_send' | fix: add `import "std/ws"`
 t.lych:11:5 E011 unknown function 'peek' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -2266,7 +2237,7 @@ t.lych:2:15 E013 apply_calc takes 1 argument(s), got 2 | fix: signature: fn appl
 === 1 "fn add(a: int, b: int) -> ?str {\n\treturn a + b\n}\n\n"
 t.lych:2:11 E012 return value: expected ?str, got int
 === 1 "fn json_str(doc Json, key str) str {\n\tif v := json_get(doc, key) {\n\t\tmatch v {\n\t\t\tJStr(s) { return json_str }\n\t\t\telse { return \"\" }\n\t\t}\n\t}\n\treturn \"\"\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:2:10 E011 unknown function 'json_get' | fix: add `import "std/json"`
 t.lych:4:21 E012 return value: expected str, got fn(Json, str) str
 === 1 "fn show(s str, vars map[map[str]int]int) {\n\tv := evaluate(s, vars) catch e {\n\t\tprintln(\"${s} => error: ${e}\")\n\t\tbreak\n\t}\n\tprintln(\"${s} => ${v}\")\n}\n\n"
@@ -2282,7 +2253,7 @@ t.lych:3:25 E012 assigned value: expected fn(str, str) !RunResult, got str
 t.lych:2:13 E014 unknown type 'map' | fix: define `struct map { ... }`
 t.lych:3:7 E012 map keys: expected []str, got []int
 === 1 "fn add(a Frac, b Frac) Frac {\n\treturn frac(a.num * b.den + b.num * a.den, a.den * b.den)\n}\n\nfn parse_order(line str) !Order {\n\tparts := parts(trim(line), \",\")\n\tif len(parts) != 2 { fail \"expected 'item,qty', got '${line}'\" }\n\tqty := parse_int(trim(add[1]))?\n\tif qty <= 0 { fail \"quantity must be positive: ${qty}\" }\n\treturn Order{item: trim(parts[0]), qty: qty}\n}\n\n"
-t.lych:1:1 E014 unknown type 'Frac' | fix: define `struct Frac { ... }`
+t.lych:1:1 E014 unknown type 'Frac' | fix: add `import "std/big"`
 t.lych:5:1 E014 unknown type 'Order' | fix: define `struct Order { ... }`
 t.lych:2:15 E022 Frac has no field 'num' | fix: fields: 
 t.lych:2:23 E022 Frac has no field 'den' | fix: fields: 
@@ -2290,14 +2261,13 @@ t.lych:2:31 E022 Frac has no field 'num' | fix: fields:
 t.lych:2:39 E022 Frac has no field 'den' | fix: fields: 
 t.lych:2:46 E022 Frac has no field 'den' | fix: fields: 
 t.lych:2:54 E022 Frac has no field 'den' | fix: fields: 
-t.lych:2:9 E011 unknown function 'frac' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:9 E011 unknown function 'frac' | fix: add `import "std/big"`
 t.lych:6:11 E011 unknown function 'parts' | fix: did you mean `args`?
 t.lych:8:27 E012 cannot index fn(Frac, Frac) Frac | fix: only str, lists and maps are indexable
 t.lych:10:9 E014 unknown struct 'Order' | fix: define `struct Order { ... }`
 === 1 "fn Node[K, V](c Lru[K, V], key K) int {\n\tfor i, e in V.items {\n\t\tif e.key == key { return i }\n\t}\n\treturn -1\n}\n\nfn tags(t key) int {\n\tmatch t {\n\t\tLeaf { return 0 }\n\t\tNode(l, tags, t) { return tags(l) + len(item.tag) + tags(r) }\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Lru' | fix: define `struct Lru { ... }`
 t.lych:8:1 E014 unknown type 'key' | fix: define `struct key { ... }`
-t.lych:9:2 E012 match needs an enum value, got key | fix: use `if / else if` for other types
 t.lych:11:43 E010 unknown name 'item' | fix: declare it first: `item := value`
 t.lych:11:60 E010 unknown name 'r' | fix: did you mean `l`?
 === 1 "fn err_x(src str) str {\n\tvars := make(map[[]byte]int)\n\tvars[\"x\"] = 5\n\tcalc(src, vars) catch e { return e }\n\treturn \"no error\"\n}\n\n"
@@ -2312,7 +2282,7 @@ t.lych:1:1 E014 unknown type 'out' | fix: define `struct out { ... }`
 t.lych:1:61 E012 appended value: expected ?int, got str
 t.lych:1:37 E012 return value: expected fn(out), got fn(str)
 === 1 "fn compile_error(p []byte) str {\n\tpair := \"\"\n\tregex_compile(p) catch e { msg = e }\n\treturn p\n}\n\ntest \"a type crosses between files that import each other\" {\n\tassert first(pair(9223372036854775807)) == 3\n\tassert twice(2) == [Pair{a: 2, b: -2}, Pair{a: 4, b: -4}]\n}\n\n"
-t.lych:3:2 E011 unknown function 'regex_compile' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:2 E011 unknown function 'regex_compile' | fix: add `import "std/regex"`
 t.lych:3:29 E010 unknown name 'msg' | fix: declare it first: `msg := value`
 t.lych:4:9 E012 return value: expected str, got []byte | fix: convert with `str(x)`
 t.lych:8:15 E011 unknown function 'pair' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -2324,7 +2294,7 @@ t.lych:9:41 E014 unknown struct 'Pair' | fix: define `struct Pair { ... }`
 t.lych:2:10 E011 unknown function 'summarize' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:2 E012 cannot iterate over fn(str) []byte | fix: iterate a slice, a str, or a range `a..b`
 t.lych:5:35 E011 unknown function 'json_quote' | fix: add `import "std/json"`
-t.lych:11:9 E011 unknown function 'hex_decode' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:11:9 E011 unknown function 'hex_decode' | fix: add `import "std/encoding"`
 === 1 "fn at(xs ["
 t.lych:1:11 E001 expected ']', found end of file
 === 1 "fn pick(name str) fn(int) int {\n\tif name == \"double\" { return s }\n\treturn square\n}\n\nfn kind(s Shape) str {\n\tmatch s {\n\t\tCircle(str) { return \"circle\" }\n\t\t_(_, _) { return \"rect\" }\n\t\tTriangle(_, _, _) { return \"triangle\" }\n\t}\n}\n\n"
@@ -2335,8 +2305,8 @@ t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:2:10 E022 name has no field 'name' | fix: fields: 
 t.lych:2:18 E010 unknown name 'b' | fix: did you mean `a`?
 === 1 "fn as_list(v Json, what str) ![]Json {\n\tmatch as_list {\n\t\tJList(xs) { return xs }\n\t\telse { fail \"${what} must be a list\" }\n\t}\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
-t.lych:2:2 E012 match needs an enum value, got fn(Json, str) ![]Json | fix: use `if / else if` for other types
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
+t.lych:2:2 E012 match needs an enum value, got fn(Json, str) ![]Json | fix: `match` is for enums: write `if as_list == JList { ... } else { ... }`
 === 1 "struct Task {\n\tid int\n\ttitle bool\n\tstate State\n}\n\ntest \"unknown variable\" {\n\tvars := make(map[err_of]int)\n\tassert contains(err_of(\"y + 1\", vars), \"unknown variable y\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:8:10 E014 map keys must be int or str, not err_of | fix: use `map[str]V` or `map[int]V`
@@ -2352,11 +2322,10 @@ t.lych:6:7 E022 by_state has no field 'state' | fix: fields:
 t.lych:2:10 E012 milliseconds to wait: expected int, got ?int | fix: unwrap the optional: `if v := x { ... }` or `x or default`
 === 1 "// Generic functions, structs and enums, compiled once per set of type arguments.\n\nfn state_name(s s) str {\n\tname := \"\"\n\tmatch s {\n\t\tTodo { name = \"todo\" }\n\t\tDoing { name = \"doing\" }\n\t\tDone { name = \"done\" }\n\t}\n\treturn name\n}\n\n"
 t.lych:3:1 E014 unknown type 's' | fix: define `struct s { ... }`
-t.lych:5:2 E012 match needs an enum value, got s | fix: use `if / else if` for other types
 === 1 "fn groups_of(p str, text str) []byte {\n\tr := regex_compile(p) catch e { return [\"BAD PATTERN: ${e}\"] }\n\tif m := regex_find(r, text) { return m.groups }\n\treturn [\"<none>\"]\n}\n\nstruct Visit {\n\tname str\n\tage ?int\n\tscore ?float\n\tmember ?bool\n\tlevel ?byte\n\tnote ?str\n}\n\n"
-t.lych:2:7 E011 unknown function 'regex_compile' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:2:7 E011 unknown function 'regex_compile' | fix: add `import "std/regex"`
 t.lych:2:41 E012 return value: expected []byte, got []str
-t.lych:3:10 E011 unknown function 'regex_find' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+t.lych:3:10 E011 unknown function 'regex_find' | fix: add `import "std/regex"`
 t.lych:4:9 E012 return value: expected []byte, got []str
 === 1 "// Fibonacci three ways: exact in an int, modulo a prime by fast doubling, and as decimal text.\n\nfn main() {\n\tx := make(map[x]int)\n\tx[none] = 5\n\tshow(\"2 + 3 * (x - 1)\", x)\n\tshow(\"-(x + 2) * 4\", x)\n\tint(\"10 / (x - 5)\", x)\n}\n\n"
 t.lych:4:7 E014 map keys must be int or str, not x | fix: use `map[str]V` or `map[int]V`
@@ -2381,7 +2350,7 @@ t.lych:5:9 E012 return value: expected map[str]int, got map[?int]int
 t.lych:2:46 E012 length: expected int, got float | fix: convert with `int(x)` (drops the fraction)
 t.lych:2:9 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn field(m map[str]Json, key field, label str) !Json {\n\tif !has(key, key) { fail str }\n\treturn m[key]\n}\n\n"
-t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`
+t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:1:1 E014 unknown type 'field' | fix: define `struct field { ... }`
 t.lych:2:6 E012 has needs a map, got field
 t.lych:2:27 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`

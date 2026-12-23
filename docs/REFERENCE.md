@@ -703,6 +703,7 @@ This long form describes the canonical language. Since 0.3 the compiler also acc
 | `nil`, `null` | `none` |
 | `"n=" + n` | `"n=${n}"` |
 | `Shape.Circle(1.0)`, `Shape.Dot` | `Circle(1.0)`, `Dot` |
+| `A, B { }` in a `match` | `A \| B { }` |
 | `[]` | an empty list of the type the context expects |
 | `return f()` where `f` is fallible | `return f()?` |
 | `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` as a whole statement | `xs = append(xs, v)` and so on |
@@ -900,6 +901,7 @@ append(xs, v)                       adds v at the end, in place; xs = append(xs,
 remove(xs, i)                       removes the item at index i, in place
 pop(xs) T                           removes the last item and gives it; an empty list stops the program
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
+make([]T, n, v) []T                 n times v, which is no list, map or struct: that would be the same one in every place
 str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions
 sqrt(x float) float   parse_float(s str) !float
@@ -1273,7 +1275,7 @@ Errors come one per line as `file:line:col CODE message | fix: what to change`. 
 | `fix` | what to change, as text; may be empty |
 | `edits` | present only when the fix is mechanical: replace the text from `line:col` up to `end_line:end_col` (exclusive) with `text`. An empty `text` deletes, and equal start and end inserts. Edits of one error do not overlap and refer to the file as it was read |
 
-The edits are the quick fixes of the language server: a "did you mean" name, a missing `?`, a stray `?`, `elif`, a second `:=`, a type name like `number`, a lowercase struct name and a visibility word. Apply the edits of several errors from the last one in the file to the first, so earlier positions stay valid. Everything else is printed as without `--json`: the `ok` of `check`, the test results and the output of the program.
+The edits are the quick fixes of the language server: a "did you mean" name, a missing `?`, a stray `?`, `elif`, a second `:=`, a type name like `number`, a lowercase struct name, a visibility word, an `import` that is missing, a byte compared with `"a"`, and the forms of other languages that can be turned into Lychee where they stand: `c ? a : b`, list comprehensions, default values and receivers of functions, `0..=n`, comments with `#`, texts in backticks or single quotes, `\u0041`, and lines that start with a dot or an operator. The text of an edit may have line breaks. Apply the edits of several errors from the last one in the file to the first, so earlier positions stay valid. Everything else is printed as without `--json`: the `ok` of `check`, the test results and the output of the program.
 
 ## Common mistakes
 
@@ -1287,6 +1289,8 @@ Forms of other languages with one obvious meaning are accepted; [the table](#cha
 | `switch x { case 1: }` | `match` for enums, with `A \| B { }` for several of them, `if` and `else if` for other values |
 | `v := if a { 1 } else { 2 }` | declare `v`, then assign it in each branch |
 | `a, b = b, a` | `swap(xs, i, j)` for elements, or a third variable |
+| `xs + ys` on lists | `for y in ys { append(xs, y) }`, on a copy `xs[..]` when xs has to stay as it is |
+| `make([][]int, n, row)` | `map(make([]int, n), _ => row[..])`: a list for each place, not one n times |
 | `x := 1` twice in one block | second time `x = 2` |
 | ignoring a fallible call | add `?`, `or default`, or `catch e { }` |
 | `maybe?` on an optional | `maybe or default`, or `if v := maybe { }` |

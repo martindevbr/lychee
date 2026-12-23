@@ -407,8 +407,13 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			fix = "add `import \"${missing_module(c, name)}\"`"
 		} else if is_self_name(c, name) {
 			fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
+		} else if var_type(c, name) == tree.TY_ERR {
+			// What is wrong with it was said where it got its value.
+			return ck_bad(pos)
 		} else if var_type(c, name) >= 0 {
 			fix = "'${name}' is a variable, not a function"
+		} else if import_fix(c, name, false) != "" {
+			fix = import_fix(c, name, false)
 		} else {
 			cands := make([]str, 0)
 			for k in keys(c.sigs) {
