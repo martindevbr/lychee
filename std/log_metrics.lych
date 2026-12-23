@@ -241,7 +241,34 @@ fn log_metrics() str {
 	}
 	refused := __ld(table + __LOG_LISTS * 8 + 8)
 	if refused != 0 { push(out, "# TYPE log_refused_total counter\nlog_refused_total ${refused}\n") }
+	__log_server(out)
 	return __as_str(out)
+}
+
+// What std/http keeps at +2312 of the process block when the program has a server (std/http_seats).
+fn __log_server(out []byte) {
+	fd := __os_open("/proc/self/statm", 0)
+	if fd >= 0 {
+		buf := make([]byte, 128)
+		__os_pread(fd, __buf(__addr(buf)), 128, 0)
+		__os_close(fd)
+		pages := split(str(buf), " ")
+		if len(pages) > 1 { push(out, "# TYPE process_resident_memory_bytes gauge\nprocess_resident_memory_bytes ${(parse_int(pages[1]) or 0) * 4096}\n") }
+	}
+	t := __ld(__proc_block() + 2312)
+	if t == 0 { return }
+	ctl := __ld(t + 8)
+	push(out, "# TYPE http_connections gauge\nhttp_connections ${__ld(ctl + 8)}\n# TYPE http_threads gauge\nhttp_threads ${__ld(ctl)}\n# TYPE http_objects gauge\nhttp_objects ${__ld(t + 16)}\n")
+	rows := make([]str, 0)
+	for k in 0..64 {
+		n := __ld(t + 32 + k * 128)
+		if n == 0 { continue }
+		path := make([]byte, 0)
+		__log_label(path, __str_at(t + 48 + k * 128, __ld(t + 40 + k * 128)))
+		if k == 0 { push(path, "other") }
+		append(rows, "http_left_objects_total{path=\"${str(path)}\"} ${n}\n")
+	}
+	if len(rows) > 0 { push(out, "# TYPE http_left_objects_total counter\n${join(rows, "")}") }
 }
 
 // Milliseconds as seconds: 2.5 for 2500.

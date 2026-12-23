@@ -18,10 +18,8 @@ fn __http_conn_new(fd int, w HttpWorker) HttpServerConn {
 	// One client can hold a quarter of the places, so that it cannot take them all. A proxy, which
 	// brings the connections of everyone, has a private address and is not counted.
 	greedy := false
-	if !__http_private(cn.ip) {
-		h := w.ctl
-		for c in cn.ip { h = __wmul(h ^ c, -7046029254386353131) }
-		cn.seat = w.ctl + 32 + __ld(w.ctl + 24) * 16 + ((h >> 32) & (__HTTP_SEATS - 1)) * 8
+	cn.seat = __http_client_count(w, cn.ip)
+	if cn.seat != 0 {
 		greedy = __xadd(cn.seat, 1) >= max(__ld(w.ctl + 16) / 4, 8)
 	}
 	if greedy || open >= __ld(w.ctl + 16) {
@@ -34,7 +32,16 @@ fn __http_conn_new(fd int, w HttpWorker) HttpServerConn {
 	return cn
 }
 
+// Where the connections of an address are counted, 0 for a private one.
+fn __http_client_count(w HttpWorker, ip str) int {
+	if __http_private(ip) { return 0 }
+	h := w.ctl
+	for c in ip { h = __wmul(h ^ c, -7046029254386353131) }
+	return w.ctl + 32 + __ld(w.ctl + 24) * 16 + ((h >> 32) & (__HTTP_SEATS - 1)) * 8
+}
+
 fn __http_conn_free(cn HttpServerConn) {
+	__seat_exit(cn)
 	__rawfree(cn.buf)
 	// Files are closed before they are deleted.
 	__http_load_end(cn)
@@ -109,8 +116,11 @@ fn __http_grow(cn HttpServerConn, size int) {
 fn __http_go(cn HttpServerConn, w HttpWorker, state int) int {
 	if cn.waiting {
 		cn.again = true
-	} else if cn.file == -1 && cn.keep && !__http_step(cn, w, state) {
-		cn.keep = false
+	} else if cn.file == -1 && cn.keep {
+		live := __live
+		whole := cn.load == none
+		if !__http_step(cn, w, state) { cn.keep = false }
+		if __live != live && whole && cn.load == none && cn.up == 0 { __http_left_behind(w, __live - live) }
 	}
 	return __http_send(cn, w, state)
 }
@@ -203,6 +213,7 @@ fn __http_file_end(cn HttpServerConn) {
 fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 	core := __http_parked(cn.up)
 	if core == 0 { return }
+	__seat_exit(cn)
 	n := len(cn.out) - cn.sent
 	out := __salloc(16 + n)
 	__st(out, 1)
@@ -440,7 +451,11 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 // Calls the handler with a request and appends its answer to cn.out. 0 when the next request
 // in the buffer may follow, 1 when it must wait, 2 when the connection closes.
 fn __http_respond(cn HttpServerConn, w HttpWorker, state int, req Request, keep bool) int {
+	w.path = req.path
+	seated := w.seat != 0 && !w.relieved && cn.entry != 0
+	if seated { __seat_begin(w, cn.fd) }
 	r := __http_answer(w, state, req)
+	if seated { __seat_end(w) }
 	// A worker that failed requests have left too much behind hands over to a new one:
 	// this connection closes after the answer.
 	if w.lost > __http_lost_max() { keep = false }

@@ -65,6 +65,17 @@ report_seconds_count 4
 
 Names get `_total` or `_seconds` at the end when they lack it, and characters that Prometheus does not take become `_`. The limits of the buckets are 5, 10, 25, 50, 100, 250 and 500 ms, 1, 2.5, 5 and 10 s. Labels are a map or a struct, `""` for none; the same labels in another order are the same series.
 
+When the program has a server of `http_serve` or `web_serve`, these come with the others:
+
+| | |
+|---|---|
+| `http_connections`, `http_threads` | open connections, and the threads that serve them |
+| `http_objects` | the values that live in these threads, to some 60 for each |
+| `http_left_objects_total{path="/orders/*"}` | how many values more there were after the requests for a path than before |
+| `process_resident_memory_bytes` | the memory of the program (Linux) |
+
+A handler that keeps nothing never shows under `http_left_objects_total`. A path that grows there with every request keeps something: a list or map in the state that only grows, or values that point to each other, which are never freed. A cache shows too, but stops growing. A part of a path that has a digit or more than 32 characters counts as `*`; the first 63 paths have a line each, and all others are `other`.
+
 Threads share nothing, but these numbers are in shared memory, and every thread adds to them with one atomic instruction: nothing is collected from the threads and nothing is lost when one ends. Adding costs 100 ns without labels, up to 250 ns when four threads add to the same one, and 700 to 1000 ns with two labels. A program has at most 10,000 series, because labels with text from visitors could fill the memory: further ones are not kept, and `log_refused_total` counts how often that happened. The numbers start at zero with the program, which Prometheus expects.
 
 ## Where it works

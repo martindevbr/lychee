@@ -1,0 +1,27 @@
+// The server of tests/tools/http_slow.py: handlers that take as long as they are asked to.
+import "std/ws"
+import "std/crypto"
+
+fn echo(ws Ws, state int) ! {
+	while true { ws_send(ws, ws_read(ws)?)? }
+}
+
+fn handle(req Request, state int) Response {
+	q := split(req.query, ",")
+	ms := parse_int(q[0]) or 0
+	if ms > 0 { sleep(ms) }
+	if req.path == "/ws" { return ws_accept(req, echo, 0) }
+	if req.path == "/big" { return Response{status: 200, body: repeat("0123456789", 100000)} }
+	if req.path == "/up" { return Response{status: 200, body: join(map(req.parts, p => "${p.size}"), " ")} }
+	if req.path == "/post" { return Response{status: 200, body: "${len(req.body)} ${sha256_hex(req.body)}"} }
+	if req.path == "/crash" { return Response{status: 200, body: "${1 / (state - state)}"} }
+	return Response{status: 200, body: "${req.path} ${req.query}"}
+}
+
+fn main() ! {
+	a := args()
+	http_max_body("/up", 100 * 1048576)
+	if len(a) == 3 { http_tls(a[1], a[2])? }
+	http_serve(parse_int(a[0])?, handle, 7)?
+	println("bye")
+}

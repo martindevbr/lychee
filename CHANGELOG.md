@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **On Linux a slow handler of `http_serve` no longer delays other connections:** another thread takes over meanwhile. Beside 32 requests that wait 200 ms, the slowest fast answer took 66 ms instead of 1,798. `log_metrics` shows connections, threads, live objects, and the paths whose requests leave values behind.
 - **New module `std/oauth`:** sign in with an OpenID provider or GitHub, and passkeys. Tested against false providers and the virtual device of a browser, not yet against a real provider.
 - **gzip, zlib and zip pack in a third to almost half less time,** with files as large as zlib's for logs and text, smaller for JSON and 3% larger for programs.
 
