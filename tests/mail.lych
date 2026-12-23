@@ -95,7 +95,8 @@ test "a message goes out, and the next one over the same connection" {
 	text := got[7]
 	assert header(text, "Message-ID") == id && ends_with(id, "@example.com>")
 	assert header(text, "To") == "Bob <bob@example.org>, eve@example.org"
-	assert !contains(text, "zed") && !contains(lower(text), "bcc")
+	// Not "bcc" anywhere: the random digits of the Message-ID can have it.
+	assert !contains(text, "zed") && !any(split(lower(text), "\n"), line => starts_with(line, "bcc"))
 	assert ends_with(text, "\n\nOne\n..two\n...\n")
 	mail_send(m, hello(["bob@example.org"]))?
 	assert starts_with(heard(f)[0], "MAIL FROM:")
