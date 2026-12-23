@@ -29,4 +29,8 @@ python tests/tools/fuzz_programs.py --seed 4711 --programs 1   that one again
 python tests/tools/fuzz_programs.py --plant                 errors put in on purpose, and how many programs find each
 ```
 
-A program that fails is made small first, in `target/fuzz_programs/SEED/`: usually 20 lines that `lychee test main.lych` runs. After a change of the compiler, some minutes of it are worth more than most suites; the CI runs the same programs every time. What the language gains goes into `programs_gen.py` (statements, definitions, threads) or `programs_values.py` (expressions).
+A program that fails is made small first, in `target/fuzz_programs/SEED/`: usually 20 lines that `lychee test main.lych` runs. After a change of the compiler, some minutes of it are worth more than most suites; the CI runs the same programs every time. What the language gains goes into `programs_gen.py` (statements, definitions, threads), `programs_more.py` (channels, errors through function values, `nan`) or `programs_values.py` (expressions). A mistake in the library is the same in every way of running: only a program that looks at its own result finds it.
+
+## Applications
+
+`tests/apps` has three programs of the size that users write: a spreadsheet (`calc`), a scripting language (`script`) and a text search with threads (`search`). `python tests/apps/check_apps.py target/release/lychee` gives each and a second version of it in Python the same random input. They show what the small tests do not: how messages read to somebody who is busy with something else.
