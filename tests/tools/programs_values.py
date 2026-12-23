@@ -533,6 +533,9 @@ class Values:
             p = ["(", e(t), " %s " % r.choice(["==", "!="] if t == STR else ["<", ">", "<=", ">=", "==", "!="]), e(t), ")"]
         elif k < 5:
             a = self.any_of(sc, d - 1)
+            if self.wild and r.randrange(4) == 0:
+                # Only nan is not equal to itself, and what has one inside is.
+                return X(BOOL, ["(", a, " == ", a, ")"], "true")
             p = ["(", a, " %s " % r.choice(["==", "!="]), e(a.t), ")"]
         elif k == 5:
             p = ["(", e(), " %s " % r.choice(["&&", "||"]), e(), ")"]

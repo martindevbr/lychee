@@ -297,7 +297,7 @@ PLANTS = [
     ("a value taken out of a message is not let go", "std/prelude_copies.lych", "if vr == 1 { __dec(val) }", ""),
     ("a closed channel answers before it is empty", "std/prelude_channels.lych", "\twhile __ld(core + 24) == 0 {\n\t\tif __ld(core + 40) != 0 {\n\t\t\t__os_unlock(core)\n\t\t\tfail \"channel closed\"\n\t\t}\n\t\t__chan_wait(core, core + 8, core + 48, -1)", "\twhile __ld(core + 24) == 0 || __ld(core + 40) != 0 {\n\t\tif __ld(core + 40) != 0 {\n\t\t\t__os_unlock(core)\n\t\t\tfail \"channel closed\"\n\t\t}\n\t\t__chan_wait(core, core + 8, core + 48, -1)"),
     ("select does not see that a channel was closed", "std/prelude_channels.lych", "\t\t\tif __ld(core + 24) != 0 || __ld(core + 40) != 0 {\n\t\t\t\tgot = i", "\t\t\tif __ld(core + 24) != 0 {\n\t\t\t\tgot = i"),
-    ("two boxes with nan are equal when they are the same", "std/prelude_show.lych", "\tif c == 'B' { return __eq(__ld(a), __ld(b), d, i + 1, defs) }\n", "\tif c == 'B' { return a == b || __ld(a) == __ld(b) }\n"),
+    ("max of floats gives the other operand for nan and for two zeros", "compiler/opt/select.lych", "sub: ir.IB_FMAX, d: yi.d, a: q, b: p})", "sub: ir.IB_FMAX, d: yi.d, a: p, b: q})"),
     ("WebAssembly: a function that waits forgets one register in seven", "compiler/wasm/waits.lych", "& 1 == 1 { append(saved, v) }", "& 1 == 1 && v % 7 != 3 { append(saved, v) }"),
     ("WebAssembly: a load moves past a call or a release", "compiler/wasm/func.lych", "op == ir.IR_SYSCALL { return 7 }", "op == ir.IR_SYSCALL { return 0 }"),
     ("WebAssembly: a loop loses a value that it writes in some turns only", "compiler/wasm/loops.lych", "(read[v] || written[v])", "read[v]"),
