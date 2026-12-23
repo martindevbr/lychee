@@ -57,6 +57,7 @@ fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str) 
 	project := load_project("${root}/check.json")?
 	make_dirs("${home}/queue")
 	make_dirs("${home}/runs")
+	strict_dirs(home)?
 	last := 0
 	for n in list_dir("${home}/runs")? { last = max(last, parse_int(n) or 0) }
 	// Old runs go; those that are not over are among the newest.

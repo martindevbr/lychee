@@ -1,0 +1,145 @@
+// Part of std/fs: copies of files and directories, directories with all that is in them, and
+// temporary ones.
+//
+// Links: removing never follows one, copying makes the same link again. __os_kind says what a
+// path itself is: 1 a file, 2 a directory, 3 a link, 4 something else, 0 nothing.
+
+import "std/fs_path"
+
+// Makes a directory and those above it that are missing. True when it made this one, false when
+// it was there already, also as a link to a directory; so of several that ask at once, one gets
+// true.
+fn make_dir(path str) !bool {
+	if __fx != 0 { __outside() }
+	if path != "" {
+		if __os_mkdir(path) { return true }
+		if __os_dir_there(path) { return false }
+		up := path_parent(path)
+		if up != path && up != "." && __os_kind(up) == 0 {
+			make_dir(up)?
+			if __os_mkdir(path) { return true }
+			if __os_dir_there(path) { return false }
+		}
+	}
+	fail "cannot create directory ${path}"
+}
+
+// Makes a new empty directory where the system keeps temporary files, open to this user alone, and
+// returns its path. It stays until delete_tree(path).
+fn make_temp_dir() !str {
+	if __fx != 0 { __outside() }
+	place := env("TMPDIR") or "/tmp"
+	if __os_name() == "windows" { place = env("TEMP") or (env("TMP") or ".") }
+	for _ in 0..100 {
+		path := path_join(place, "lychee-${__os_pid()}-${random(1000000000000)}")
+		if __os_mkdir_private(path) { return path }
+		if __os_kind(path) == 0 { break }
+	}
+	fail "cannot create a directory in ${place}: ${__os_error()}"
+}
+
+// Copies a file, piece by piece, over one that is there. A new file gets the permissions of the
+// old one. Links are followed on both sides. When it fails, `to` may have a part of the data.
+fn copy_file(from str, to str) ! {
+	if __fx != 0 { __outside() }
+	__copy_data(from, to, false)?
+}
+
+// With `whole`, a copy that fails half way is removed.
+fn __copy_data(from str, to str, whole bool) ! {
+	h := __os_open(from, 0)
+	if h == -1 { fail "cannot open ${from}: ${__os_error()}" }
+	out := __os_copy_into(h, to)
+	if out < 0 {
+		why := "it is the same file"
+		if out == -1 { why = __os_error() }
+		__os_close(h)
+		fail "cannot copy ${from} to ${to}: ${why}"
+	}
+	size := __os_size(h)
+	buf := make([]byte, 131072)
+	done := 0
+	ok := true
+	while ok {
+		n := __os_read(h, __buf(__addr(buf)), len(buf))
+		if n <= 0 { break }
+		ok = __os_put(out, __buf(__addr(buf)), n) == n
+		done += n
+	}
+	why := ""
+	if !ok { why = __os_error() } else if done < size { why = "it ended after ${done} of ${size} bytes" }
+	__os_close(h)
+	__os_close(out)
+	if why == "" { return }
+	if whole { __os_delete(to) }
+	fail "cannot copy ${from} to ${to}: ${why}"
+}
+
+// Copies what is in a directory, with all below it, into another one, which is made when it is
+// missing; files of the same names there are replaced, others stay. A link is copied as a link,
+// with the words it has. What is new gets the permissions of the old.
+fn copy_dir(from str, to str) ! {
+	if __fx != 0 { __outside() }
+	// All names first: so a copy into the directory itself ends.
+	names := make([]str, 0)
+	__tree(from, "", names)?
+	if __os_kind(to) == 0 {
+		make_dir(path_parent(to))?
+		if !__os_mkdir_like(from, to) && __os_kind(to) == 0 { fail "cannot create directory ${to}: ${__os_error()}" }
+	}
+	if !__os_dir_there(to) { fail "cannot copy ${from} to ${to}: that is no directory" }
+	for name in names {
+		a := path_join(from, name)
+		b := path_join(to, name)
+		kind := __os_kind(a)
+		there := __os_kind(b)
+		if kind == 2 {
+			if there != 2 && !__os_mkdir_like(a, b) { fail "cannot create directory ${b}: ${__os_error()}" }
+			continue
+		}
+		// A link that is there is replaced and not followed: it could lead anywhere.
+		if there == 3 || (there == 1 && kind == 3) { __remove_name(b) }
+		if kind == 1 { copy_file(a, b)? } else if kind != 3 {
+			fail "cannot copy ${a}: it is no file, directory or link"
+		} else if !__os_copy_link(a, b) { fail "cannot copy the link ${a} to ${b}: ${__os_error()}" }
+	}
+}
+
+// The names of all that is in a directory, each directory before what is in it, as paths from it.
+fn __tree(dir str, below str, out []str) ! {
+	at := path_join(dir, below)
+	names := __os_dir(at) or fail "cannot list ${at}: ${__os_error()}"
+	for n in names {
+		name := path_join(below, n)
+		append(out, name)
+		if __os_kind(path_join(dir, name)) == 2 { __tree(dir, name, out)? }
+	}
+}
+
+// Removes a file or a link. Windows removes a link to a directory as a directory.
+fn __remove_name(path str) bool {
+	return __os_delete(path) || __os_rmdir(path)
+}
+
+// Removes a directory with all that is in it. Links in it are removed, and what they lead to
+// stays. It is no error when there is nothing of that name. A root, "", `.`, `..` and a path
+// that ends in one of them are refused, and so is a link.
+fn delete_tree(path str) ! {
+	if __fx != 0 { __outside() }
+	// With a separator at its end a link would be followed.
+	p := path[..__path_end(path)]
+	last := path_name(p)
+	// Windows does not see dots and spaces at the end of a name.
+	while __os_name() == "windows" && last != "" && (last[len(last) - 1] == '.' || last[len(last) - 1] == ' ') { last = last[..len(last) - 1] }
+	if last == "" || last == "." || last == ".." || __path_end(p) == __path_root(p) { fail "delete_tree does not remove \"${path}\": give the name of a directory, not a root, `.` or `..`" }
+	kind := __os_kind(p)
+	if kind == 3 { fail "cannot delete ${path}: it is a link; delete_file(path) removes it, or delete_dir(path) on Windows" }
+	if kind == 1 || kind == 4 { fail "cannot delete ${path}: it is no directory; use delete_file(path)" }
+	if kind == 2 {
+		// Another name of a root, such as a share or a disk without a letter.
+		full := __os_full(p)
+		if full != "" && path_parent(full) == full { fail "delete_tree does not remove \"${path}\": it is the root ${full}" }
+	}
+	left := __os_delete_tree(p)
+	if left != "" { fail "cannot delete ${left}: ${__os_error()}" }
+}

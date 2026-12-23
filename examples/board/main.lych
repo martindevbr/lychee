@@ -166,7 +166,7 @@ fn main() ! {
 	w.files = "public"
 	http_max_body("/cards", 200 * 1048576)
 	app := App{web: w, db: open_store("board.db")?, looks: make(chan Look), files: "files"}
-	make_dir(app.files) catch e { }
+	make_dir(app.files)?
 	spawn(presence, app.looks)
 	println("open http://localhost:${port}")
 	web_serve(port, handle, app)?
@@ -218,7 +218,7 @@ test "a team at work" {
 	path := "${exe_path()}-main.db"
 	db := test_store(path)?
 	app := App{web: Web{key: bytes(repeat("k", 32)), files: "public"}, db: db, looks: make(chan Look), files: "${exe_path()}-files"}
-	make_dir(app.files) catch e { }
+	make_dir(app.files)?
 	ann := new_browser(app, "ann")
 	bob := new_browser(app, "bob")
 	assert contains(post(Browser{app: app}, "/login", "name=ann&password=nope&csrf=TOKEN").body, "missing or wrong CSRF token")

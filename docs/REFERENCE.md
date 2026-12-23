@@ -666,7 +666,7 @@ repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) st
 live_objects() int            heap objects alive now
 ```
 
-`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `delete_dir(path) !` (an empty one), `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
+`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `delete_dir(path) !` (an empty one), `make_dir(path) !bool` (with those above it; true when it was not there) and `list_dir(path) ![]str` (sorted names).
 
 `import "std/http"`: `Request` gained `headers map[str]str` with lower-case names, and `http_json(conn, status, body)` sends a JSON body.
 
@@ -939,7 +939,15 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 read_file(path str) !str      write_file(path str, data str) !
 file_exists(path str) bool    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
-full_path(path str) !str      with links and `..` resolved
+make_dir(path str) !bool      with those above it; true when it made this one, false when it was there, also as a link
+copy_file(from str, to str) !      over one that is there, with the permissions of the old one when it is new
+copy_dir(from str, to str) !       all that is in it, into a directory that is made when missing; links stay links
+delete_tree(path str) !       a directory with all that is in it; links in it go, what they lead to stays; no error when
+                              there is none; refuses a root, "", `.`, `..` and a link
+make_temp_dir() !str          a new directory for this user alone, in TMPDIR or /tmp, on Windows in TEMP
+path_join(a str, b str) str   a/b; an absolute b stands alone        path_normalize(path str) str   without `.`, `..`, `//`
+path_parent(path str) str     "." for a plain name      path_name(path str) str      path_ext(path str) str   ".gz"
+full_path(path str) !str      with links and `..` resolved; the path_ functions look at the text alone
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
 replace_file(path str, data str) !     readers find the old contents or the new, never a part

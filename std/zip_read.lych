@@ -77,7 +77,7 @@ fn zip_extract(z Zip, dir str) ! {
 		total += e.size
 		if total > limit { fail "the archive unpacks to more than ${limit} bytes; allow more with z.max" }
 	}
-	if !file_exists(dir) { make_dir(dir) catch e { } }
+	make_dir(dir)?
 	made := make(map[str]bool)
 	for e in z.entries {
 		parts := split(e.name, "/")
@@ -87,7 +87,7 @@ fn zip_extract(z Zip, dir str) ! {
 			if has(made, path) { continue }
 			made[path] = true
 			// A link where a directory should be could lead anywhere.
-			if !is_dir(path) { make_dir(path) catch x { fail "${path} is there and is no directory" } }
+			if !is_dir(path) && !__os_mkdir(path) { fail "${path} is there and is no directory" }
 		}
 		if ends_with(e.name, "/") { continue }
 		path = "${dir}/${e.name}"

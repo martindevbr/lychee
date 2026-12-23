@@ -326,9 +326,7 @@ fn mc_run() int {
 	for k in 0..1000 {
 		// The name must not exist yet: nobody else can then have prepared what is in it.
 		st.dir = paths.temp_name("lychee-mcp")
-		made := true
-		make_dir(st.dir) catch e { made = false }
-		if made { break }
+		if make_dir(st.dir) or false { break }
 		if k == 999 {
 			print_err("lychee: cannot create a temporary directory: ${last_error()}\n")
 			return 1

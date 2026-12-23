@@ -1,0 +1,282 @@
+// std/fs: paths as text, whole directories, copies, links. Run with: lychee test tests/fs.lych
+// Everything happens inside a temporary directory that the test makes.
+import "std/fs"
+
+fn windows() bool { return os_name() == "windows" }
+
+test "path_join" {
+	assert path_join("a", "b") == "a/b" && path_join("a/", "b/c") == "a/b/c"
+	assert path_join("", "b") == "b" && path_join("a", "") == "a" && path_join("", "") == ""
+	assert path_join("/", "b") == "/b" && path_join("a", "/b") == "/b"
+	assert path_join("a", "../b") == "a/../b"
+	if windows() {
+		assert path_join("a\\", "b") == "a\\b" && path_join("a", "\\b") == "\\b"
+		assert path_join("a", "c:/b") == "c:/b" && path_join("c:/", "b") == "c:/b" && path_join("c:", "b") == "c:b"
+	} else {
+		assert path_join("a\\", "b") == "a\\/b" && path_join("a", "c:/b") == "a/c:/b"
+	}
+}
+
+test "path_parent, path_name and path_ext" {
+	// path, parent, name, extension
+	cases := [["a/b/c.txt", "a/b", "c.txt", ".txt"], ["c.txt", ".", "c.txt", ".txt"], ["a/b/", "a", "b", ""], ["a//b.x//", "a", "b.x", ".x"], ["/", "/", "", ""], ["/a", "/", "a", ""],
+		["", ".", "", ""], [".", ".", ".", ""], ["..", ".", "..", ""], ["a/..", "a", "..", ""], ["a/.profile", "a", ".profile", ""], ["a/..x.y", "a", "..x.y", ".y"],
+		["a.d/b", "a.d", "b", ""], ["b.tar.gz", ".", "b.tar.gz", ".gz"], ["a.", ".", "a.", "."], ["ç/é.ü", "ç", "é.ü", ".ü"]]
+	if windows() {
+		append(cases, ["c:\\a\\b.x", "c:\\a", "b.x", ".x"])
+		append(cases, ["c:/a", "c:/", "a", ""])
+		append(cases, ["c:\\", "c:\\", "", ""])
+		append(cases, ["c:a.b", "c:.", "a.b", ".b"])
+		append(cases, ["x/c:a", "x", "a", ""])
+		append(cases, ["\\\\srv\\share\\x", "\\\\srv\\share\\", "x", ""])
+		append(cases, ["//srv/share", "//srv/share", "", ""])
+	} else {
+		append(cases, ["a\\b.x", ".", "a\\b.x", ".x"])
+		append(cases, ["//a", "/", "a", ""])
+	}
+	for c in cases { assert [c[0], path_parent(c[0]), path_name(c[0]), path_ext(c[0])] == c }
+}
+
+test "path_normalize" {
+	cases := [["a/./b//../c/", "a/c"], ["", "."], [".", "."], ["a/..", "."], ["../a/../..", "../.."], ["/..", "/"], ["/../a", "/a"], ["./a", "a"], ["a", "a"], ["/", "/"], ["a/b/../../../c", "../c"]]
+	if windows() {
+		append(cases, ["C:\\a\\..\\b\\", "C:/b"])
+		append(cases, ["c:\\..\\..", "c:/"])
+		append(cases, ["c:a\\..", "c:."])
+		append(cases, ["c:..\\a", "c:../a"])
+		append(cases, ["a/../c:/b", "./c:/b"])
+		append(cases, ["\\\\srv\\share\\..\\x", "//srv/share/x"])
+	} else {
+		append(cases, ["a\\..\\b", "a\\..\\b"])
+		append(cases, ["//a", "/a"])
+	}
+	for c in cases {
+		assert path_normalize(c[0]) == c[1]
+		assert path_normalize(c[1]) == c[1]
+	}
+}
+
+// Random texts of the characters that matter: parts put together name the same place again, and
+// what is normal stays so.
+test "paths taken apart and put together" {
+	pieces := ["/", "/", "\\", ".", "..", "a", "b.c", ":", "c:", " "]
+	for _ in 0..3000 {
+		p := ""
+		for _ in 0..random(8) { p += pieces[random(len(pieces))] }
+		n := path_normalize(p)
+		assert path_normalize(n) == n
+		again := path_join(path_parent(p), path_name(p))
+		if path_name(p) != "" && !(windows() && find_from(p, ":", 2) >= 0) { assert path_normalize(again) == n }
+		assert ends_with(path_name(p), path_ext(p)) && path_name(path_name(p)) == path_name(p)
+		assert path_parent(path_parent("/")) == "/"
+	}
+}
+
+test "make_dir" {
+	d := make_temp_dir()?
+	assert is_dir(d) && len(list_dir(d)?) == 0
+	assert make_dir("${d}/a/b/c")? && !(make_dir("${d}/a/b/c")?) && make_dir("${d}/a/x/")?
+	assert is_dir("${d}/a/b/c") && !(make_dir("${d}/a/b/c/")?) && !(make_dir("${d}/a/.")?)
+	assert !(make_dir(d)?) && !(make_dir(".")?) && (!is_dir("/") || !(make_dir("/")?))
+	write_file("${d}/f", "x")?
+	assert error_of(make_dir("${d}/f")) == "cannot create directory ${d}/f" && last_error() != ""
+	assert error_of(make_dir("${d}/f/g")) == "cannot create directory ${d}/f/g"
+	assert error_of(make_dir("")) == "cannot create directory "
+	delete_tree(d)?
+	assert !is_dir(d)
+}
+
+test "temporary directories are different" {
+	a := make_temp_dir()?
+	b := make_temp_dir()?
+	assert a != b && is_dir(a) && is_dir(b)
+	delete_tree(a)?
+	assert !is_dir(a) && is_dir(b)
+	delete_tree(b)?
+}
+
+test "copy_file" {
+	d := make_temp_dir()?
+	data := repeat("0123456789abcdef", 20000) + "\0\r\n"
+	write_file("${d}/a", data)?
+	copy_file("${d}/a", "${d}/b")?
+	assert read_file("${d}/b")? == data
+	write_file("${d}/s", "short")?
+	copy_file("${d}/s", "${d}/b")?
+	assert read_file("${d}/b")? == "short" && read_file("${d}/s")? == "short"
+	write_file("${d}/e", "")?
+	copy_file("${d}/e", "${d}/b")?
+	assert read_file("${d}/b")? == ""
+	// A file over itself stays what it is.
+	assert contains(error_of(copy_file("${d}/s", "${d}/./s")) or "", "it is the same file")
+	assert read_file("${d}/s")? == "short"
+	assert starts_with(error_of(copy_file("${d}/none", "${d}/b")) or "", "cannot open ${d}/none: ")
+	assert error_of(copy_file("${d}/s", "${d}/no/b")) != none
+	make_dir("${d}/dir")?
+	assert error_of(copy_file("${d}/s", "${d}/dir")) != none && error_of(copy_file("${d}/dir", "${d}/x")) != none
+	assert read_file("${d}/b")? == "" && !file_exists("${d}/x")
+	delete_tree(d)?
+}
+
+fn files_of(dir str) ![]str {
+	out := make([]str, 0)
+	for n in list_dir(dir)? {
+		p := "${dir}/${n}"
+		if is_dir(p) {
+			append(out, "${n}/")
+			for x in files_of(p)? { append(out, "${n}/${x}") }
+		} else { append(out, "${n}=${read_file(p)?}") }
+	}
+	return out
+}
+
+test "copy_dir" {
+	d := make_temp_dir()?
+	make_dir("${d}/a/sub/empty")?
+	write_file("${d}/a/one", "1")?
+	write_file("${d}/a/sub/two", "2")?
+	copy_dir("${d}/a", "${d}/new/b")?
+	want := ["one=1", "sub/", "sub/empty/", "sub/two=2"]
+	assert files_of("${d}/new/b")? == want
+	// Into one that is there: the same names are replaced, the others stay.
+	write_file("${d}/new/b/one", "old")?
+	write_file("${d}/new/b/own", "o")?
+	copy_dir("${d}/a", "${d}/new/b")?
+	assert files_of("${d}/new/b")? == ["one=1", "own=o", "sub/", "sub/empty/", "sub/two=2"]
+	// Into itself: once, what was there before.
+	copy_dir("${d}/a", "${d}/a/in")?
+	assert files_of("${d}/a/in")? == want
+	assert contains(error_of(copy_dir("${d}/a", "${d}/a")) or "", "same file")
+	assert files_of("${d}/a/in")? == want
+	assert error_of(copy_dir("${d}/none", "${d}/x")) != none && error_of(copy_dir("", "${d}/x")) != none && !is_dir("${d}/x")
+	assert error_of(copy_dir("${d}/a", "${d}/a/one")) != none
+	delete_tree(d)?
+}
+
+test "delete_tree" {
+	d := make_temp_dir()?
+	make_dir("${d}/t/x/y/z")?
+	for k in 0..300 { write_file("${d}/t/x/${k}", "")? }
+	write_file("${d}/t/x/y/.hidden file", "")?
+	write_file("${d}/keep", "k")?
+	delete_tree("${d}/t/")?
+	assert list_dir(d)? == ["keep"]
+	delete_tree("${d}/t")?
+	delete_tree("${d}/no/such")?
+	assert contains(error_of(delete_tree("${d}/keep")) or "", "it is no directory")
+	refused := ["", "/", "//", ".", "..", "./", "../", "/.", "/..", "${d}/.", "${d}/..", "${d}/../"]
+	if windows() {
+		for p in ["c:", "C:\\", "C:/", "\\", "C:\\.", "\\\\?\\C:\\", "//localhost/c$", "${d}\\..\\", "${d}/. ", "${d}/...", "${d}/.. "] { append(refused, p) }
+	}
+	for p in refused { assert starts_with(error_of(delete_tree(p)) or "", "delete_tree does not remove \"${p}\"") }
+	assert read_file("${d}/keep")? == "k"
+	// Files that may not be written, as git makes them. The interpreter has no permissions.
+	make_dir("${d}/git")?
+	write_file("${d}/git/object", "x")?
+	chmod("${d}/git/object", 292) catch e { }
+	delete_tree("${d}/git")?
+	assert !is_dir("${d}/git")
+	delete_tree(d)?
+	assert !is_dir(d)
+}
+
+test "an empty name lists nothing" {
+	assert error_of(list_dir("")) != none
+}
+
+// A link, or false where this user, or the interpreter, cannot make one.
+fn link(to str, at str, dir bool) bool {
+	if exe_path() == "" { return false }
+	cmd := ["ln", "-s", to, at]
+	if windows() {
+		cmd = ["cmd", "/c", "mklink", replace(at, "/", "\\"), replace(to, "/", "\\")]
+		// A junction needs no rights.
+		if dir { cmd = ["cmd", "/c", "mklink", "/J", replace(at, "/", "\\"), replace(to, "/", "\\")] }
+	}
+	r := run(cmd) or return false
+	return r.code == 0
+}
+
+test "links to directories" {
+	d := make_temp_dir()?
+	make_dir("${d}/out/deep")?
+	write_file("${d}/out/file", "safe")?
+	make_dir("${d}/t/sub")?
+	if link("${d}/out", "${d}/t/sub/link", true) {
+		// It counts as a directory that is there, and is none of its own.
+		assert !(make_dir("${d}/t/sub/link")?) && make_dir("${d}/t/sub/link/new")? && is_dir("${d}/out/new")
+		// The copy has the link, not what it leads to.
+		copy_dir("${d}/t", "${d}/copy")?
+		assert !is_dir("${d}/copy/sub/link") && read_file("${d}/copy/sub/link/file")? == "safe"
+		copy_dir("${d}/t", "${d}/copy")?
+		assert read_file("${d}/copy/sub/link/file")? == "safe"
+		delete_tree("${d}/copy")?
+		assert files_of("${d}/out")? == ["deep/", "file=safe", "new/"]
+		// The link itself, also with a separator behind it.
+		for p in ["${d}/t/sub/link", "${d}/t/sub/link/"] { assert contains(error_of(delete_tree(p)) or "", "it is a link") }
+		// Through a link the directory it leads to can be named.
+		delete_tree("${d}/t/sub/link/deep")?
+		delete_tree("${d}/t")?
+		assert files_of("${d}/out")? == ["file=safe", "new/"] && !is_dir("${d}/t")
+		// A directory never replaces a link in the place where it goes.
+		make_dir("${d}/a/x")?
+		write_file("${d}/a/x/file", "changed")?
+		make_dir("${d}/b")?
+		assert link("${d}/out", "${d}/b/x", true)
+		assert error_of(copy_dir("${d}/a", "${d}/b")) != none && read_file("${d}/out/file")? == "safe"
+	}
+	delete_tree(d)?
+	assert !is_dir(d)
+}
+
+test "links to files" {
+	d := make_temp_dir()?
+	write_file("${d}/real", "safe")?
+	make_dir("${d}/t")?
+	if link("${d}/real", "${d}/t/link", false) {
+		copy_file("${d}/t/link", "${d}/plain")?
+		assert read_file("${d}/plain")? == "safe"
+		assert contains(error_of(copy_file("${d}/real", "${d}/t/link")) or "", "same file") && read_file("${d}/real")? == "safe"
+		copy_dir("${d}/t", "${d}/copy")?
+		write_file("${d}/real", "new")?
+		assert read_file("${d}/copy/link")? == "new"
+		// A file goes in the place of a link, not into what that leads to.
+		make_dir("${d}/a")?
+		write_file("${d}/a/link", "other")?
+		copy_dir("${d}/a", "${d}/copy")?
+		assert read_file("${d}/copy/link")? == "other" && read_file("${d}/real")? == "new"
+		delete_tree("${d}/t")?
+		assert read_file("${d}/real")? == "new"
+		// One that leads nowhere is removed as well.
+		make_dir("${d}/t")?
+		assert link("${d}/nowhere", "${d}/t/dead", false)
+		delete_tree("${d}/t")?
+	}
+	delete_tree(d)?
+	assert !is_dir(d)
+}
+
+fn mode(path str) str {
+	r := run(["stat", "-c", "%a", path]) or return ""
+	return trim(r.out)
+}
+
+test "permissions" {
+	if windows() || exe_path() == "" { return }
+	d := make_temp_dir()?
+	if mode(d) == "" { return }
+	assert mode(d) == "700"
+	make_dir("${d}/a/ro")?
+	write_file("${d}/a/tool", "x")?
+	write_file("${d}/a/secret", "x")?
+	write_file("${d}/a/ro/f", "x")?
+	chmod("${d}/a/tool", 493 + 2048)?
+	chmod("${d}/a/secret", 384)?
+	chmod("${d}/a/ro", 320)?
+	chmod("${d}/a", 448)?
+	copy_dir("${d}/a", "${d}/b")?
+	// A program stays one, but not with the rights of its owner; what was closed stays closed.
+	assert map(["b", "b/tool", "b/secret", "b/ro"], n => mode("${d}/${n}")) == ["700", "755", "600", "700"]
+	chmod("${d}/a/ro", 448)?
+	delete_tree(d)?
+}
