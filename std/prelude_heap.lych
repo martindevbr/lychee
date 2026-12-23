@@ -118,7 +118,7 @@ fn __page_block(c int) int {
 // cut new ones from, and then the answer is 0.
 fn __page_next(c int) int {
 	slot := __free_lists + c * 8
-	if __cyclic() { __cyc_point(0, __PAGE) }
+	if __cyclic() { __cyc_point(0) }
 	page := 0
 	while true {
 		page = __ld(slot + 256)
@@ -142,6 +142,7 @@ fn __page_next(c int) int {
 				n += 1
 			}
 			__st(page + 64, __ld(page + 64) - n * __class_size(c))
+			if __cyclic() { __cyc_again(n * __class_size(c)) }
 			return b + 1
 		}
 	}
@@ -163,7 +164,7 @@ fn __page_next(c int) int {
 	__st(page + 8, -1)
 	__bump = page + 128
 	__bump_end = page + __PAGE
-	if __cyclic() && __bump_used == 0 { __cyc_page(page) }
+	if __cyclic() { __cyc_page(page, __bump_used) }
 	return 0
 }
 
@@ -281,7 +282,7 @@ fn __block(n int) int {
 		__st(b & -2, c << 56)
 		return b
 	}
-	if __cyclic() { __cyc_point(n, n) }
+	if __cyclic() { __cyc_point(n) }
 	if n > __LARGE { b = __large(n) }
 	if b != 0 { c = __LARGE_CLASS } else { b = __chunk(__class_size(c)) }
 	__st(b, c << 56)

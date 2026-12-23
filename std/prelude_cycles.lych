@@ -68,7 +68,14 @@ const __CS_TRY = 328
 // Bytes that the heap has handed out in whole pages, and at how many a search begins
 const __CS_GIVEN = 1096
 const __CS_SOON = 1104
-const __CS_SIZE = 1112
+// The lowest page, and 1 when the search began with signs of garbage
+const __CS_BASE = 1112
+const __CS_SIGN = 1120
+// Bytes handed out when the last part of a search was done
+const __CS_SEEN = 1128
+// Objects of the program when the search began
+const __CS_LIVE = 1136
+const __CS_SIZE = 1144
 
 // Whether some type of the program can form cycles. The compiler puts the answer here.
 fn __cyclic() bool {
@@ -110,18 +117,21 @@ fn __cyc_start() int {
 
 // ---- when ----
 
-// The heap hands out n bytes, of which it takes `more` from the system: a page with free blocks, or a
-// new one. Objects may be freed here, but none that the program can still come by, so for whoever
-// asked for memory nothing changes.
-fn __cyc_point(more int, n int) {
+// The heap is about to hand out a block of n bytes that has no page, or with 0 to look for another
+// page. Objects may be freed here, but none that the program can still come by, so for whoever asked
+// for memory nothing changes.
+fn __cyc_point(n int) {
 	s := __cyc_state()
 	if s == 0 { return }
-	__st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + more)
-	__st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + n)
+	if n <= __LARGE { __cyc_took(n) }
+	given := __ld(s + __CS_GIVEN) + n
+	__st(s + __CS_GIVEN, given)
 	if __ld(s + __CS_BUSY) != 0 { return }
 	if __ld(s + __CS_STEP) != 0 {
 		__st(s + __CS_BUSY, 1)
-		__cyc_work(s, min(n >> 1, 32768))
+		units := min(max(given - __ld(s + __CS_SEEN), 1024) >> (1 - __ld(s + __CS_SIGN)), 32768)
+		__st(s + __CS_SEEN, given)
+		__cyc_work(s, units)
 		__st(s + __CS_BUSY, 0)
 	} else if __ld(s + __CS_TAKEN) >= __ld(s + __CS_DUE) || __ld(s + __CS_GIVEN) >= __ld(s + __CS_SOON) {
 		__st(s + __CS_BUSY, 1)
@@ -142,26 +152,39 @@ fn __cyc_due(s int) {
 			__st(s + __CS_DUE, min(taken + max(__cyc_little(), taken >> 1), __ld(s + __CS_FULL)))
 			return
 		}
+		__cyc_begin(s, 1)
+		return
 	}
-	__cyc_begin(s)
+	// Known to pay, by the one before, or only because it is time.
+	if __ld(s + __CS_GIVEN) >= __ld(s + __CS_SOON) { __cyc_begin(s, 1) } else { __cyc_begin(s, 0) }
 }
 
 // When the next search is due. This one freed `freed` of `met` objects. When that is much, the next
-// one is due when as much memory was handed out as is in use now: that is mostly what this one freed,
-// so the heap does not grow.
+// one is due when as much memory was handed out as was in use: that part of the objects there were at
+// its start which this one found to be, with 64 bytes for each.
+// That is mostly what this one freed, so the heap does not grow.
 fn __cyc_plan(s int, freed int, met int) {
 	taken := __ld(s + __CS_TAKEN)
-	room := taken / max(met, 1) * min(freed, met)
-	if freed * 8 >= met && freed > 0 {
-		__st(s + __CS_RARE, 1)
-		__st(s + __CS_SOON, __ld(s + __CS_GIVEN) + max(__cyc_little(), taken - room))
+	rare := __ld(s + __CS_RARE)
+	__st(s + __CS_DUE, taken + max(__cyc_little(), taken >> 1))
+	if freed * 8 >= met { rare = 1 }
+	if freed > 0 && rare < 4 {
+		// Less than an eighth: twice as long from time to time, and in the end no more.
+		if freed * 8 < met { rare *= 2 }
+		__st(s + __CS_RARE, rare)
+		__st(s + __CS_SOON, __ld(s + __CS_GIVEN) + max(__cyc_little(), __ld(s + __CS_LIVE) * 64 / max(met, 1) * __ld(s + __CS_USED)) * rare)
+		__st(s + __CS_FULL, taken + max(__cyc_much(), taken))
 		return
 	}
 	__st(s + __CS_SOON, 1 << 60)
-	rare := __ld(s + __CS_RARE)
 	__st(s + __CS_RARE, min(rare * 2, 8))
-	__st(s + __CS_DUE, taken + max(__cyc_little(), taken >> 1))
 	__st(s + __CS_FULL, taken + max(__cyc_much(), taken * rare))
+}
+
+// A page with n free bytes is used again.
+fn __cyc_again(n int) {
+	s := __cyc_state()
+	if s != 0 { __st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + n) }
 }
 
 // Whether a search is under way.
@@ -170,10 +193,10 @@ fn __cyc_lasts() bool {
 	return s != 0 && __ld(s + __CS_STEP) != 0
 }
 
-// The heap gave n bytes back to the system.
-fn __cyc_gave(n int) {
+// The heap got n bytes from the system, or gave them back.
+fn __cyc_took(n int) {
 	s := __cyc_state()
-	if s != 0 { __st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) - n) }
+	if s != 0 { __st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + n) }
 }
 
 // A raw zeroed block, without a search on the way.
@@ -193,7 +216,7 @@ fn __cyc_all() {
 	__st(s + __CS_BUSY, 1)
 	while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
 	while true {
-		__cyc_begin(s)
+		__cyc_begin(s, 1)
 		while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
 		if __ld(s + __CS_FREED) == 0 { break }
 	}
@@ -213,10 +236,12 @@ fn __heap_object(k int) int {
 	return -2
 }
 
-// A new page of the heap.
-fn __cyc_page(page int) {
+// A page of the heap is cut into blocks, a new one or one that was used before.
+fn __cyc_page(page int, used int) {
 	s := __cyc_start()
-	__st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + __PAGE)
+	__cyc_again(__PAGE)
+	if used != 0 { return }
+	__cyc_took(__PAGE)
 	__cyc_push(s + __CS_PAGES, page)
 }
 

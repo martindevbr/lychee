@@ -64,6 +64,7 @@ fn __large(n int) int {
 		__st(m + 24, have)
 		__st(m + 32, at)
 		__st(m + 40, size)
+		if __cyclic() { __cyc_took(have) }
 	}
 	__st(m + 16, need)
 	__memcheck = __memcheck | 2
@@ -172,7 +173,7 @@ fn __large_free(p int) {
 	last := __ld(m + 8)
 	if next != 0 { __st(next + 8, last) }
 	if last != 0 { __st(last, next) } else { __larges = next }
-	if __cyclic() { __cyc_gave(have) }
+	if __cyclic() { __cyc_took(-have) }
 	__os_unpages(__ld(m + 32), __ld(m + 40))
 }
 
