@@ -189,7 +189,9 @@ fn __os_open_excl(path str) int {
 	h := __create_file(path, 0xC0000000, 3, 0, 4, 128, 0)
 	if h == -1 { return -1 }
 	if __lock_file(h, 3, 0, 1, 0, __overlapped(4611686018427387904)) == 0 {
+		why := __last_err()
 		__close_handle(h)
+		__set_last_err(why)
 		return -1
 	}
 	return h

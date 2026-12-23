@@ -36,6 +36,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import db_model
@@ -73,12 +74,13 @@ fn __jit_step() {
 // a moment, 4 one under the lock, 0 nothing), at which one, and how many there were.
 fn db_fail_at(kind int, n int) {
 	p := __proc_block() + 3200
-	__st(p + 24, __ld(p + 16))
+	if __ld(p) != 0 { __st(p + 24, __ld(p + 16)) }
 	__st(p + 8, n)
 	__st(p + 16, 0)
 	__xchg(p, kind)
 }
 fn db_stack_ends() bool { return __ld(__proc_block() + 3200) == 5 }
+fn db_log_restarted(db Db, main str) bool { return __ld(__buf(__addr(main)) + 48) != db.salt }
 fn db_calls_were() int { return __ld(__proc_block() + 3224) }
 fn db_is_over(db Db) bool { return !db.open || __get_shared(db.share + __DB_S_OPEN) == 0 || __ld(db.share + __DB_S_USE) != db.use }
 fn __inject(kind int) bool {
@@ -120,6 +122,8 @@ fn db_state(db Db) str {
 	s := db.share
 	return "depth ${db.depth} pins ${db.pins} seen ${db.seen} now ${__ld(s + __DB_S_NOW)} lost ${__ld(s + __DB_S_LOST)} aside ${__ld(s + __DB_S_ASIDE)} root ${db.root} of ${db.npages}, ${__ld(s + __DB_S_META)} of ${__ld(s + __DB_S_META + 8)}"
 }
+// What a thread does that finds a damaged page.
+fn db_end(db Db) { __db_shut(db) }
 fn db_verify_now(db Db) str {
 	db_begin(db)
 	db.depth -= 1
@@ -140,11 +144,12 @@ BREAKS = {
     "wait": ("db_aside", "if empty || time_ms() >= end { break }", "break"),
     "lost": ("db_aside", "if __ld(s + __DB_S_LOST) > db.seen { e = 0 }", ""),
     "sweep": ("db_aside", "v >= __ld(e + 24) && v < __ld(e + 16)", "false"),
-    "recheck": ("db_share", "__get_shared(s + __DB_S_NOW) != now || ", ""),
+    "recheck": ("db_share", "__get_shared(s + __DB_S_NOW) == db.seen && ", ""),
     "turn": ("db_share", "\tif !__db_take_turn(db, s) {", "\tif false {"),
-    "undo": ("db_share", "\tif h == 0 { return }\n\twhile", "\tif h != 0 { return }\n\twhile"),
-    "zero": ("db_share", "if now != 0 && __cas", "if now != -1 && __cas"),
+    "undo": ("db_share", "	while h != 0 && __ld(h) > 0 {\n		n := __ld(h) - 1\n", "	while h != h {\n		n := __ld(h) - 1\n"),
+    "zero": ("db_share", "if db.seen != 0 && __cas", "if db.seen != -1 && __cas"),
     "alone": ("db_aside", "if !many { __st(s + __DB_S_ALONE, 1) }", ""),
+    "late": ("db_share", "	if late {\n", "	if false {\n"),
     "alone-wait": ("db_share", "if __ld(s + __DB_S_ALONE) != 0 {", "if false {"),
 }
 
@@ -468,6 +473,7 @@ fn __os_pread(h int, p int, n int, off int) int {
 	if __inject(1) { return -1 }
 	return __os_pread0(h, p, n, off)
 }
+fn __os_random(p int, n int) bool { return !__inject(1) && __os_random0(p, n) }
 fn __os_sync(h int) bool { return !__inject(1) && __os_sync0(h) }
 fn __os_sync_data(h int) bool { return !__inject(1) && __os_sync_data0(h) }
 fn __os_truncate(h int, size int) bool { return !__inject(1) && __os_truncate0(h, size) }
@@ -489,7 +495,7 @@ struct Try {
 
 // Texts of errors that may come: anything else is wrong.
 fn expected(e str) bool {
-	for x in ["injected", "stack overflow", "cannot write", "cannot sync", "cannot shorten", "cannot read page", "used after db_close", "closed in the middle", "may rest on old data", "changed too much", "cannot open"] {
+	for x in ["injected", "stack overflow", "cannot write", "cannot sync", "cannot shorten", "cannot read", "no random bytes", "used after db_close", "closed in the middle", "may rest on old data", "changed too much", "cannot open"] {
 		if find(e, x) >= 0 { return true }
 	}
 	return false
@@ -678,29 +684,57 @@ fn misused(db Db, kind int, c chan Db) str {
 	return why
 }
 
+fn one_more(db Db, seed int, k int, m Model) ! {
+	db_transaction(db, () => {
+		change(k, seed, m, db)?
+		return true
+	})?
+}
+
 // How a program ends that is killed, for kind 6: the files closed as they are.
 fn opening(path str, seed int, upto int, n int) ! {
 	db := db_open(path)?
 	db_index(db, "t", "group")?
+	db_close(db)
+	db = db_open(path)?
+	// The file as it was, and the log with what came after: a crash before any page was written in its place.
+	before := read_file(path)?
 	m := new_model()
-	for k in 1..upto + 1 { db_transaction(db, () => {
-		change(k, seed, m, db)?
-		return true
-	})? }
+	k := 0
+	while k < upto || db.walsize <= 32 {
+		k += 1
+		one_more(db, seed, k, m)?
+		// The log has started again: the file has all until here.
+		if db_log_restarted(db, before) { before = read_file(path)? }
+		if db.walsize > 45000 { break }
+	}
 	db_leave(db)
+	write_file(path, before)?
+	log := read_file("${path}-wal")?
 	// Opening it again and again while something fails, at every call in turn, and a new one too.
 	calls := 0
 	for file in [path, path + "2"] {
 		for try in 0..2 {
+			if file == path {
+				write_file(path, before)?
+				write_file("${path}-wal", log)?
+			}
 			db_fail_at(1, n + try)
 			why := attempt(() => {
 				d := db_open(file)?
+				db_fail_at(0, 0)
+				// It opened all the same: then nothing may be missing.
+				if file == path { same(d, m, seed, R{s: try})? }
 				db_leave(d)
 				return 1
 			})
 			db_fail_at(0, 0)
 			calls = max(calls, db_calls_were())
-			if why != "" && !expected(why) && find(why, "is not a database") < 0 && find(why, "cannot read the log") < 0 { fail why }
+			if why != "" && !expected(why) { fail why }
+			// And after an opening that failed all is there too.
+			d := db_open(file)?
+			if file == path { same(d, m, seed, R{s: try})? }
+			db_leave(d)
 		}
 	}
 	println("CALLS ${calls}")
@@ -885,6 +919,8 @@ fn reads_on(j Job) {
 
 fn uses_first(j Job) {
 	db_hold_at(j.at)
+	// One read by itself takes another way to its state than db_snapshot.
+	db_get(j.db, "none")
 	said := look(j.db, j.many) catch e { "wrong: ${e}" }
 	passed := db_passed()
 	db_set_word(0, 1)
@@ -914,8 +950,89 @@ fn beside(path str, at int) !int {
 	return parse_int(said[1])?
 }
 
+// A thread that goes on reading one state while another closes the database: it reads to its end what it
+// began to read, and then its going away closes the files.
+fn reads_long(j Job) {
+	db_hold_at(0)
+	said := db_snapshot(j.db, () => {
+		first := look(j.db, j.many)?
+		db_set_word(0, 1)
+		while db_word(1) == 0 { sleep(0) }
+		sleep(j.at)
+		for i in 0..3 { if look(j.db, j.many)? != first { fail "another state" } }
+		return first
+	}) catch e { "wrong: ${e}" }
+	send(j.out, said)
+}
+
+fn closed_while_read(path str, late int) ! {
+	db := db_open(path)?
+	put_all(db, 0, 10)?
+	for i in 0..4 { db_set_word(i, 0) }
+	db_hold_at(0)
+	out := make(chan str)
+	t := spawn(reads_long, Job{db: db, many: 10, at: late, out: out})
+	while db_word(0) == 0 { sleep(0) }
+	put_all(db, 1, 10)?
+	db_set_word(1, 1)
+	db_close(db)
+	said := recv(out)?
+	wait(t)
+	if said != "0" { fail "a reader ${late} ms beside db_close: ${said}" }
+	again := db_open(path)?
+	if look(again, 10)? != "1" { fail "after a long reader" }
+	db_close(again)
+}
+
+// Another thread finds that the database is over, at each moment of a commit and of giving the turn back.
+fn ends_it(j Job) {
+	db_hold_at(0)
+	look(j.db, j.many) catch e { "" }
+	db_set_word(3, 1)
+	while db_word(0) == 0 { sleep(0) }
+	db_end(j.db)
+	db_set_word(1, 1)
+	send(j.out, "")
+}
+
+fn over(path str, many int, at int) !int {
+	db := db_open(path)?
+	put_all(db, 0, many)?
+	for i in 0..4 { db_set_word(i, 0) }
+	out := make(chan str)
+	t := spawn(ends_it, Job{db: db, many: many, out: out})
+	while db_word(3) == 0 { sleep(0) }
+	db_hold_at(at)
+	why := db_broken(() => { put_all(db, 1, many) catch e { } })
+	passed := db_passed()
+	db_set_word(0, 1)
+	recv(out)?
+	wait(t)
+	db_hold_at(0)
+	if why != "" && find(why, "closed") < 0 && find(why, "db_close") < 0 { fail "the database ends at ${at} of a commit: ${why}" }
+	// Its files are closed, and it is whole.
+	again := db_open(path)?
+	said := look(again, many)?
+	if said != "0" && said != "1" { fail "after the end at ${at}: ${said}" }
+	why = db_verify_now(again)
+	if why != "" { fail why }
+	db_close(again)
+	return passed
+}
+
 fn main() ! {
 	runs := 0
+	for late in [0, 20, 50, 55, 60, 65, 100, 200] {
+		closed_while_read(args()[0], late)?
+		runs += 1
+	}
+	for many in [1, 10] {
+		k := 1
+		while over(args()[0], many, k)? >= k {
+			k += 1
+			runs += 1
+		}
+	}
 	at := 1
 	while beside(args()[0], at)? >= at {
 		at += 1
@@ -945,11 +1062,12 @@ JITTER = [
     ("db_aside", r"^(\t+)if __ldb\(a\) != 4 .*$", True, True),
     ("db_aside", r"^(\t+)if __xadd\(s \+ __DB_S_ASIDE, 0\) != 0 \{$", True, False),
     ("db_aside", r"^(\t+)if !many \{ return \}$", True, False),
-    ("db_share", r"^(\t+)if now != -?\d && __cas\(slot, 0, now\) == 0 \{$", True, "__jit_only"),
+    ("db_share", r"^(\t+)if db\.seen != -?\d && __cas\(slot, 0, db\.seen\) == 0 \{$", True, "__jit_only"),
     ("db_share", r"^(\t+)if !__db_take_turn\(db, s\) \{$", True, False),
-    ("db_share", r"^(\t+)__set_shared\(db\.slot_at, 0\)$", "__jit_only", True),
+    ("db_share", r"^(\t+)__set_shared\((?:db\.slot_at|slot), 0\)$", "__jit_only", True),
     ("db_share", r"^(\t+)if db\.open \{ __db_join_in\(db\) \}$", True, True),
     ("db_share", r"^(\t+)__st\(s \+ __DB_S_RING, __salloc.*$", True, True),
+    ("db_share", r"^(\t+)over := __get_shared\(s \+ __DB_S_OPEN\) == 0$", False, True),
 ]
 
 
@@ -957,7 +1075,14 @@ JITTER = [
 TIGHT = [("n <= 16384 || n <= __os_memory() / 65536", "n <= 12"), ("__db_empty(db, s, 10000)", "__db_empty(db, s, 2)"), ("max(n * 2, 256)", "max(n * 2, 10)")]
 
 
-def threads_std(tmp, broken, tight, slots, errors=False):
+def change(std, name, a, b):
+    p = os.path.join(std, name + ".lych")
+    s = open(p, encoding="utf-8").read()
+    assert s.count(a) == 1, a
+    open(p, "w", encoding="utf-8", newline="\n").write(s.replace(a, b))
+
+
+def threads_std(tmp, broken, tight, slots, errors=False, join=False):
     std = db_model.small_std(tmp)
     texts = {}
     for name in ("db", "db_share", "db_aside", "db_pages", "db_log", "db_spill"):
@@ -998,9 +1123,10 @@ fn __db_undo0(from int) {
 """)
         # After __db_deep there is room for the calls that give back.
         for a in ("	__db_give_turn(db.share, wipe)\n", "	if db.turns == 0 { __db_close_if_free(s) }\n"):
-            assert texts["db_share"].count(a) == 1
-            texts["db_share"] = texts["db_share"].replace(a, "	quiet := __in_undo\n	__in_undo = true\n" + a + "	__in_undo = quiet\n")
-        names = ("pwrite", "pread", "sync", "sync_data", "truncate", "open_excl")
+            name = "db_share" if a in texts["db_share"] else "db_aside"
+            assert texts[name].count(a) == 1
+            texts[name] = texts[name].replace(a, "	quiet := __in_undo\n	__in_undo = true\n" + a + "	__in_undo = quiet\n")
+        names = ("pwrite", "pread", "sync", "sync_data", "truncate", "open_excl", "random")
         for system in ("os_windows", "os_linux"):
             for p in sorted(glob.glob(os.path.join(std, system + "*.lych"))):
                 s = open(p, encoding="utf-8").read()
@@ -1013,7 +1139,11 @@ fn __db_undo0(from int) {
     for name, s in texts.items():
         open(os.path.join(std, name + ".lych"), "w", encoding="utf-8", newline="\n").write(s)
     if errors:
+        # Nobody reads for ten seconds in these runs: who waits so long waits for itself.
+        change(std, "db_aside", "		__st(s + __DB_S_KEPT, 1)\n", "		__st(s + __DB_S_KEPT, 1)\n		__eprint(\"waited 10 s for a reader\\n\")\n")
         mark_ways(std)
+    if join:
+        change(std, "db_aside", "	end := time_ms() + 10000\n	// Somebody", "	end := time_ms() + 60\n	// Somebody")
     return std
 
 
@@ -1052,14 +1182,78 @@ def kills(cmd, tmp, env, a):
     return wrong
 
 
+BUSY = '''import "std/db"
+
+fn main() ! {
+	for i in 0..200 {
+		db := db_open("m.db")?
+		if (db_get(db, "n") or "0") != str(i) { fail "${i}" }
+		db_put(db, "n", str(i + 1))?
+		db_close(db)
+	}
+	println("ok")
+}
+'''
+
+
+def busy(exe, tmp):
+    """Windows: another program has the files open now and then, and lets nobody write meanwhile."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = wintypes.HANDLE
+    p = subprocess.Popen([exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    held, rnd = 0, random.Random(1)
+    while p.poll() is None:
+        name = os.path.join(tmp, rnd.choice(["m.db", "m.db-wal"]))
+        # GENERIC_READ, FILE_SHARE_READ and for the log also FILE_SHARE_DELETE, OPEN_EXISTING
+        h = k.CreateFileW(name, 0x80000000, 1 | (4 if name.endswith("wal") else 0), None, 3, 0, None)
+        if h not in (None, wintypes.HANDLE(-1).value):
+            held += 1
+            time.sleep(rnd.uniform(0.001, 0.03))
+            k.CloseHandle(wintypes.HANDLE(h))
+        time.sleep(rnd.uniform(0, 0.004))
+    out, err = p.communicate()
+    print("busy: another program held a file %d times; %s" % (held, (out + err).strip()[-300:]))
+    return 0 if out.strip() == "ok" and held > 5 else 1
+
+
 KINDS = {1: "a call of the system fails", 2: "five calls fail", 3: "a runtime error at a moment", 4: "a runtime error under the lock", 5: "the stack ends", 6: "opening after a crash, a call of the system fails"}
 
 
 WAYS = {}
 
 
-def mark_ways(std):
+def suite_ways(tmp):
+    """The ways out that the suites of std/db walk, in a library without any other change."""
+    ours, WAYS_WERE = {}, dict(WAYS)
+    WAYS.clear()
+    std = os.path.join(tmp, "std-suites")
+    shutil.copytree(os.path.join(ROOT, "std"), std)
+    note = os.path.join(tmp, "walked").replace("\\", "/")
+    mark_ways(std, """
+fn __walk(k int) {
+	at := __proc_block() + 16384 + k
+	if __ldb(at) != 0 { return }
+	__stb(at, 1)
+	h := __os_open("%s", 2)
+	line := "${k}\\n"
+	__os_put(h, __buf(__addr(line)), len(line))
+	__os_close(h)
+}
+""" % note)
+    ours = dict(WAYS)
+    WAYS.clear()
+    WAYS.update(WAYS_WERE)
+    for suite in ("db", "db_file", "db_join", "db_threads"):
+        r = subprocess.run([LYCHEE, "test", "tests/%s.lych" % suite], cwd=ROOT, env=dict(os.environ, LYCHEE_STD=std), capture_output=True, text=True)
+        print("suite %s: %s" % (suite, r.stdout.strip().split("\n")[-1]))
+    return {ours[int(x)] for x in open(note).read().split()}
+
+
+def mark_ways(std, walk=None):
     """Before every way out of the functions that hold something: a note that it was walked."""
+    seen = {}
     for name in ("db", "db_share", "db_aside", "db_log", "db_spill", "db_compact"):
         p = os.path.join(std, name + ".lych")
         lines, out, where = open(p, encoding="utf-8").read().split("\n"), [], "?"
@@ -1075,14 +1269,18 @@ def mark_ways(std):
                 out.append(line)
                 continue
             k = len(WAYS)
-            WAYS[k] = "%s %s: %s" % (name, where, (one.group(3) if one else two.group(2))[:90])
+            what = "%s %s: %s" % (name, where, (one.group(3) if one else two.group(2))[:90])
+            seen[what] = seen.get(what, 0) + 1
+            WAYS[k] = what + (" (number %d)" % seen[what] if seen[what] > 1 else "")
             if one:
                 t = one.group(1)
                 out += ["%s%s {" % (t, one.group(2)), "%s\t__walk(%d)" % (t, k), "%s\t%s" % (t, one.group(3)), t + "}"]
             else:
                 out += ["%s__walk(%d)" % (two.group(1), k), line]
         s = "\n".join(out)
-        if name == "db":
+        if name == "db" and walk:
+            s += walk
+        elif name == "db":
             s += "\nfn __walk(k int) { __stb(__proc_block() + 16384 + k, 1) }\nfn db_walked() str {\n	out := make([]byte, 0)\n	for k in 0..1000 { if __ldb(__proc_block() + 16384 + k) != 0 { push(out, \" ${k}\") } }\n	return str(out)\n}\n"
         open(p, "w", encoding="utf-8", newline="\n").write(s)
 
@@ -1135,10 +1333,11 @@ def errors(cmd, tmp, env, a):
         sys.stdout.flush()
         wrong += len(bad)
     if a.ways:
-        print("walked %d of %d ways out; not:" % (len(walked), len(WAYS)))
-        for k, x in WAYS.items():
-            if k not in walked:
-                print("  " + x)
+        suites = suite_ways(tmp)
+        left = [x for k, x in WAYS.items() if k not in walked]
+        print("walked %d of %d ways out here, and %d more by the suites:" % (len(walked), len(WAYS), len([x for x in left if x in suites])))
+        for x in left:
+            print("  %s %s" % ("suites" if x in suites else "NOBODY", x))
     return wrong
 
 
@@ -1153,14 +1352,23 @@ def main():
     ap.add_argument("--join", action="store_true", help="a first use held at each step of a commit, and the other way round")
     ap.add_argument("--kill", type=int, default=0, help="stops the program so many times")
     ap.add_argument("--errors", action="store_true", help="an error at every place where one can come")
+    ap.add_argument("--busy", action="store_true", help="Windows: another program has the files open now and then")
     ap.add_argument("--ways", action="store_true", help="with --errors: which ways out of the library no run has walked")
     ap.add_argument("--most", type=int, default=400, help="with --errors: at most so many places of each kind")
     ap.add_argument("--keep", action="store_true", help="keeps the directory")
     a = ap.parse_args()
     tmp = tempfile.mkdtemp()
-    env = dict(os.environ, LYCHEE_STD=threads_std(tmp, a.broken, a.tight, 1 if a.join else 3, a.errors))
+    if a.busy:
+        if os.name != "nt":
+            return 0
+        open(os.path.join(tmp, "busy.lych"), "w", newline="\n").write(BUSY)
+        subprocess.run([LYCHEE, "build", os.path.join(tmp, "busy.lych"), "-o", os.path.join(tmp, "busy.exe")], check=True, stdout=subprocess.DEVNULL)
+        bad = busy(os.path.join(tmp, "busy.exe"), tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
+        return bad
+    env = dict(os.environ, LYCHEE_STD=threads_std(tmp, a.broken, a.tight, 1 if a.join else 3, a.errors, a.join))
     src = os.path.join(tmp, "threads.lych")
-    open(src, "w", newline="\n").write(JOIN if a.join else PROGRAM[:PROGRAM.index("fn main() ! {")] + ERRORS if a.errors else PROGRAM)
+    open(src, "w", newline="\n").write(JOIN if a.join else PROGRAM[:PROGRAM.index("fn main() ! {")].replace('import "std/db"\n', 'import "std/db"\nimport "std/fs"\n') + ERRORS if a.errors else PROGRAM)
     exe = os.path.join(tmp, "threads" + EXE)
     check = env.get("LYCHEE_INTERP")
     if not check:

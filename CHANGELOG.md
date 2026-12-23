@@ -12,6 +12,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 Repairs in `std/db` for the rare moments when the system refuses something. Please update if a program of yours keeps data.
 
 - **`db_check(db)`** gives one line for each thing that is wrong in a database, and `[]` when it is sound. If several threads shared a database under 0.26.0 and wrote inside `db_snapshot`, run it once: `for line in db_check(db) { println(line) }`. A commit that was lost without leaving a trace cannot be seen this way. A damaged file is repaired by copying what can be read into a new database.
+- **A disk error while `db_open` reads the log after a crash no longer loses commits.** The read that failed was taken for the end of the log. Now `db_open` fails, and the next one has everything. This fault is older than 0.26.
+- A database that closed itself after an error can be opened again at once, and `db_open` says which error the system gave. On Windows it tries again for up to a second when another program holds the file.
 - When the disk refuses to take the main file, the database closes and keeps its log. Before, the program went on, and data could be lost later.
 - A commit that failed and could not be cut from the log can no longer come back after a crash.
 - An error inside `std/db`, or the end of the stack, no longer leaves other threads waiting.
