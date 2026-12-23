@@ -64,7 +64,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 	}
 	// A function literal or a variant of a generic enum takes its type from the target,
 	// which is then checked first.
-	late := deferrable(c, value)
+	late := by_place(c, value)
 	e := te_bad()
 	if !late { e = ck_expr(c, value) }
 	match target.k {

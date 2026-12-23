@@ -329,6 +329,39 @@ fn empty_map(args []U) bool {
 	}
 }
 
+// A type parameter that is ?T in the type of the place and T by a value: the value goes into the
+// optional, as everywhere.
+fn fill_opts(c Ck, more map[str]int, b map[str]int) {
+	for n, t in more {
+		if tree.tt_is_opt(c.tt, t) && has(b, n) && (b[n] == c.tt.a[t] || b[n] == tree.TY_NONE) { b[n] = t }
+	}
+}
+
+// Expressions for which the type of the place counts, even where they have one of their own: as
+// `Good("a")` for an Outcome[?str, int].
+fn by_place(c Ck, u U) bool {
+	match u.k {
+		UStruct(n, _, _, targs) { return len(targs) == 0 && has(c.gstructs, resolve(c, n)) }
+		UCall(n, _) {
+			vn := resolve(c, n)
+			if var_type(c, n) < 0 && has(c.variants, vn) && has(c.genums, c.variants[vn].en) { return true }
+		}
+		UMethod(o, n, _) {
+			match o.k {
+				UIdent(a) {
+					vn := member_of(c, a, n)
+					if var_type(c, a) < 0 && has(c.variants, vn) && has(c.genums, c.variants[vn].en) { return true }
+				}
+				else { }
+			}
+		}
+		UNone { return true }
+		UList(items) { return any(items, i => by_place(c, i)) }
+		else { }
+	}
+	return deferrable(c, u)
+}
+
 // Expressions that take their type from where they are used: function literals, the
 // variants without values of generic enums, and lists of them. In a call they are checked
 // after the other arguments, with the parameter type as the expected type.

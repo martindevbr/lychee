@@ -71,7 +71,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				}
 				vals := make([]tree.TE, 0)
 				for k, a in args {
-					if deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
+					if by_place(c, a) && k < len(ps) { c.expect = ps[k] }
 					append(vals, ck_expr(c, a))
 				}
 				return call_value(c, callee, vals, pos, fok)
@@ -109,7 +109,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				if tree.tt_is_fn(tt, callee.ty) { ps = tt.params[callee.ty] }
 				vals := make([]tree.TE, 0)
 				for k, a in args {
-					if deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
+					if by_place(c, a) && k < len(ps) { c.expect = ps[k] }
 					append(vals, ck_expr(c, a))
 				}
 				return call_value(c, callee, vals, pos, fok)
@@ -276,7 +276,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 					else { }
 				}
 			}
-			if optionals || deferrable(c, r) { c.expect = le.ty }
+			if optionals || by_place(c, r) { c.expect = le.ty }
 			return binary(c, op, le, ck_expr(c, r), pos)
 		}
 		UTry(inner) { return try(c, inner, pos, expect) }

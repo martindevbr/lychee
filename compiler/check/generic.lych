@@ -147,7 +147,7 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 		want := -1
 		if k < len(wants) { want = wants[k] }
 		if k == 1 && len(us) == 3 && name == "http_serve" { want = expect_arg(c, name, [te_bad(), te_bad(), te_bad()], k) }
-		d := deferrable(c, u) || lifts(c, u, want)
+		d := by_place(c, u) || lifts(c, u, want)
 		append(deferred, d)
 		if d {
 			append(args, te_bad())
@@ -241,21 +241,6 @@ fn is_call(u U) bool {
 		UMethod(o, n, a) { return true }
 		else { return false }
 	}
-}
-
-// `error_of(f(x))` is the message of the error of f(x), or none:
-// `(fn() !?str { f(x)?; return none })() catch e { e }`.
-fn ck_error_of(c Ck, us []U, pos int) tree.TE {
-	if len(us) != 1 || !is_call(us[0]) {
-		error(c, pos, "E013", "error_of takes one call of a fallible function", "write `error_of(f(x))`: the message of its error, or none")
-		return ck_bad(pos)
-	}
-	tries := US{k: UsExpr(U{k: UTry(us[0]), pos: pos}), pos: pos}
-	ends := US{k: UsReturn(U{k: UNone, pos: pos}), pos: pos}
-	lam := U{k: ULambda([], [], true, syntax.TyOpt(syntax.TyName("str")), true, false, [tries, ends]), pos: pos}
-	run := U{k: UMethod(lam, "", []), pos: pos}
-	message := US{k: UsExpr(U{k: UIdent("#e"), pos: pos}), pos: pos}
-	return ck_expr(c, U{k: UCatch(run, "#e", [message]), pos: pos})
 }
 
 // A map literal: a call of `__map_of` with the list of keys and the list of values. The types
@@ -502,6 +487,7 @@ fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos
 	if inst != "" {
 		unify(c, gen_pattern(c, en, tps), tree.tt_named(c.tt, inst), tps, b)
 		unify(c, gen_pattern(c, en, tps), tree.tt_named(c.tt, inst), tps, more)
+		fill_opts(c, more, b)
 	}
 	known := tys[..]
 	for k, d in deferred {
@@ -544,7 +530,7 @@ fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect in
 	deferred := make([]bool, 0)
 	vals := make([]tree.TE, 0)
 	for u in uvals {
-		d := deferrable(c, u)
+		d := by_place(c, u)
 		append(deferred, d)
 		if d {
 			append(vals, te_bad())
@@ -571,6 +557,7 @@ fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect in
 	if inst != "" {
 		unify(c, gen_pattern(c, name, tps), tree.tt_named(c.tt, inst), tps, b)
 		unify(c, gen_pattern(c, name, tps), tree.tt_named(c.tt, inst), tps, more)
+		fill_opts(c, more, b)
 	}
 	widen(c, known, vals, more, tps, b)
 	for k, fname in names {

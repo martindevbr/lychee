@@ -154,3 +154,35 @@ test "generic code frees what it allocates" {
 	}
 	assert live_objects() == before
 }
+
+enum Outcome[A, B] {
+	Good(A)
+	Both(A, []B)
+	Nope
+}
+
+struct Two[A, B] {
+	a A
+	b B
+}
+
+fn told(o Outcome[?str, int]) str { return str(o) }
+
+// "a" is a str; where an Outcome[?str, int] goes, Good("a") is one of those.
+test "a value for a type parameter that is an optional in the type of the place" {
+	var x Outcome[?str, int] = Good("a")
+	assert told(x) == told(Good("a")) && x == Good("a") && x != Good(none)
+	x = Both("b", [1])
+	xs := [x, Good("c"), Nope]
+	append(xs, Both(none, []))
+	xs[2] = Good("d")
+	assert str(xs) == "[Both(\"b\", [1]), Good(\"c\"), Good(\"d\"), Both(none, [])]"
+	var y Outcome[?int, float] = Both(4, [1, 2.5])
+	var z Outcome[str, ?int] = Both("z", [1, none])
+	assert str(y) == "Both(4, [1.0, 2.5])" && str(z) == "Both(\"z\", [1, none])"
+	var p Two[?str, Two[?int, int]] = Two{a: "p", b: Two{a: 1, b: 2}}
+	assert p.a == "p" && p.b.a == 1
+	m := make(map[str]Two[?str, int])
+	m["k"] = Two{a: "v", b: 1}
+	assert m["k"].a == "v"
+}

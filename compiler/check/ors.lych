@@ -1,5 +1,6 @@
-// Checks `value or default` and `value or return`.
+// Checks `value or default`, `value or return` and `error_of(call)`.
 
+import "../syntax"
 import "../tree"
 
 // `a or b or c`, which the parser reads as `(a or b) or c`. That is right for booleans and where
@@ -37,7 +38,7 @@ fn ck_or(c Ck, u U, expect int) tree.TE {
 		if i > 0 && (is_lookup(e) || is_fallible_call(c, e)) && is_call(d) {
 			// Where the second one can fail too, only the ones after it can handle that.
 			c.fok = true
-			if deferrable(c, d) { c.expect = e.ty }
+			if by_place(c, d) { c.expect = e.ty }
 			second := ck_expr(c, d)
 			d = U{k: UDone(second), pos: d.pos}
 			if is_fallible_call(c, second) {
@@ -118,7 +119,7 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 		ULeave(st) { return or_leave(c, e, st, pos) }
 		else { }
 	}
-	if deferrable(c, dflt) {
+	if by_place(c, dflt) {
 		c.expect = t
 		if tree.tt_is_opt(tt, t) { c.expect = tt.a[t] }
 	}
@@ -166,4 +167,23 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 	}
 	error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", "for booleans use `||`")
 	return te_at(tree.TeOr(e, d, false), t, pos)
+}
+
+// `error_of(f(x))` is the message of the error of f(x), or none:
+// `(fn() !?str { f(x)?; return none })() catch e { e }`.
+fn ck_error_of(c Ck, us []U, pos int) tree.TE {
+	if len(us) != 1 || !is_call(us[0]) {
+		error(c, pos, "E013", "error_of takes one call of a fallible function", "write `error_of(f(x))`: the message of its error, or none")
+		return ck_bad(pos)
+	}
+	tries := US{k: UsExpr(U{k: UTry(us[0]), pos: pos}), pos: pos}
+	ends := US{k: UsReturn(U{k: UNone, pos: pos}), pos: pos}
+	lam := U{k: ULambda([], [], true, syntax.TyOpt(syntax.TyName("str")), true, false, [tries, ends]), pos: pos}
+	run := U{k: UMethod(lam, "", []), pos: pos}
+	message := US{k: UsExpr(U{k: UIdent("#e"), pos: pos}), pos: pos}
+	// The literal is gone once it was called: what it captured may change again.
+	before := c.captured[..]
+	e := ck_expr(c, U{k: UCatch(run, "#e", [message]), pos: pos})
+	c.captured = before
+	return e
 }

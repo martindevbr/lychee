@@ -53,6 +53,16 @@ test "the first that has a value, of booleans and optionals that may fail" {
 	assert a == none
 }
 
+fn told(x int) str {
+	message := error_of(half(x)) or "fine"
+	// error_of has only looked at x.
+	x = x * 2
+	return "${message} ${x}"
+}
+test "a variable that error_of has seen may change" {
+	assert told(3) == "odd 6" && told(2) == "fine 4"
+}
+
 fn first_even(xs []int) int {
 	for x in xs {
 		h := half(x) or continue

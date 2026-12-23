@@ -38,12 +38,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/call | 420 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/check | 460 | Name resolution and type checking |
 | check/expr | 440 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 580 | Checks function literals and calls of generic functions, variants and structs |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/match | 280 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/ops | 300 | Checks `make`, fields, struct literals and operators |
-| check/ors | 170 | Checks `value or default` and `value or return` |
+| check/ors | 190 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
@@ -53,7 +53,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/stmt | 460 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 200 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 320 | The parser's tree to the untyped tree that the checker reads |
-| check/types | 560 | Types as written to types of the table, and generic types: substitution, instances, unification |
+| check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 440 | Typed nodes, and conversions between types |
 | check_cases | 750 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 310 | Tests of the type checker written in Lychee |
