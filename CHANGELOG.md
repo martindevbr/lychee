@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **`lychee profile file.lych`** runs a program and says which of its lines take the time, with the calls that lead there; `--memory` says which make the objects, `--for 10` stops a server. On Windows and on Linux x86-64.
+
 ## 0.24.0
 
 Servers that stay quick beside slow requests, and wrong page templates found by the compiler.
