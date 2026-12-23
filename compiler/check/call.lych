@@ -382,13 +382,14 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		} else if name == "index_of" || name == "indexOf" {
 			fix = "use `find(s, sub)`, which returns -1 when absent"
 		} else if contains(["rfind", "rindex", "last_index", "last_index_of", "lastIndexOf"], name) {
-			fix = "use `find_last(s, sub)`, which returns -1 when absent"
+			// In these words, because `check --json` makes an edit of them.
+			fix = "did you mean `find_last`?"
 		} else if contains(["strip", "trimmed", "trim_space"], name) {
-			fix = "use `trim(s)`"
+			fix = "did you mean `trim`?"
 		} else if contains(["lstrip", "trim_left", "trimStart", "trimLeft"], name) {
-			fix = "use `trim_start(s)`"
+			fix = "did you mean `trim_start`?"
 		} else if contains(["rstrip", "trim_right", "trimEnd", "trimRight"], name) {
-			fix = "use `trim_end(s)`"
+			fix = "did you mean `trim_end`?"
 		} else if contains(["ord", "charCodeAt", "codePointAt"], name) {
 			fix = "a byte is a number already: `int(s[i])`; `import \"std/encoding\"` has `code_points(s)`"
 		} else if contains(["code_points", "from_code_points"], name) {
