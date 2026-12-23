@@ -44,7 +44,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
-| check/match | 280 | Checks `match` and `assert`, with the text that a failed assert shows |
+| check/match | 340 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/ops | 300 | Checks `make`, fields, struct literals and operators |
 | check/ors | 190 | Checks `value or default`, `value or return` and `error_of(call)` |
@@ -56,10 +56,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 490 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 240 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
-| check/tree | 320 | The parser's tree to the untyped tree that the checker reads |
+| check/tree | 340 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 440 | Typed nodes, and conversions between types |
-| check_cases | 780 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 790 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 320 | Tests of the type checker written in Lychee |
 | chip_sim/riscv | 380 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
@@ -112,10 +112,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/lower | 150 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
 | lower/state | 260 | What the lowering works on: constants, the state of a function, static objects |
-| lower/stmt | 460 | Lowers statements |
+| lower/stmt | 490 | Lowers statements |
 | lower/table | 50 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
 | lower/tables | 200 | Lists of constants that are only read: one object in the data of the program, for every use |
-| lsp_tests | 140 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
+| lsp_tests | 150 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
 | native/bytes | 120 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |
 | native/elf | 140 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
@@ -175,21 +175,21 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | server/summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| syntax/ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| syntax/ast | 300 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 280 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
 | syntax/parser | 490 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 460 | Parser of expressions and calls |
 | syntax/parser_literal | 210 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
-| syntax/parser_stmt | 300 | Parser of statements and blocks |
+| syntax/parser_stmt | 330 | Parser of statements and blocks |
 | syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
-| syntax/printer | 510 | Syntax tree back to canonical Lychee source |
+| syntax/printer | 520 | Syntax tree back to canonical Lychee source |
 | syntax/printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 100 | Tests of the commands fmt and doc and of the options of test |
-| tree/tast | 540 | The typed, lowered program that check/check.lych produces for the code generator |
+| tree/tast | 550 | The typed, lowered program that check/check.lych produces for the code generator |
 | tree/tast_walk | 160 | Walks over the typed tree |
 | wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm/code | 170 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |

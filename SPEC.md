@@ -79,7 +79,7 @@ test "lookup" {
 - `==` compares any two values of the same type by content. `/` on int rounds toward zero. An int goes where a float is expected; back with `int(x)`, `floor(x)`, `ceil(x)`, `round(x)`.
 - A missing key in `m[k]`, an index or slice out of range (`xs[-1]` too), division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
 - Functions are values: `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`; the type is `fn(int) int`. A literal copies the outer variables it uses; to change shared state, use a struct or a list.
-- Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(r) { } Rect(w, _) { } else { } }`, for enums only.
+- Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(w) | Rect(w, _) { } else { } }`, for enums only.
 - Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. Types are inferred; write them where nothing tells them: `Stack[int]{}`.
 
 ## Errors and optionals

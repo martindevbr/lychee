@@ -832,6 +832,8 @@ match s {
 }
 ```
 
+Several variants share an arm with `|`: `Circle(w) | Rect(w, _) { println(w) }`. Each of them names the same values, of the same types, in any order; `Dot | Empty { }` names none.
+
 `match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.
 
 ## Maps
@@ -1282,7 +1284,7 @@ Forms of other languages with one obvious meaning are accepted; [the table](#cha
 | `if x { }` with x int | `if x != 0 { }` |
 | `for (i = 0; i < n; i++)` | `for i in 0..n { }` |
 | `loop { }` | `while true { }` |
-| `switch x { case 1: }` | `match` for enums, `if` and `else if` for other values |
+| `switch x { case 1: }` | `match` for enums, with `A \| B { }` for several of them, `if` and `else if` for other values |
 | `v := if a { 1 } else { 2 }` | declare `v`, then assign it in each branch |
 | `a, b = b, a` | `swap(xs, i, j)` for elements, or a third variable |
 | `x := 1` twice in one block | second time `x = 2` |

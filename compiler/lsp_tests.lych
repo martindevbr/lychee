@@ -80,6 +80,15 @@ test "names in generic functions and function literals" {
 	assert map(server.references(a, step.sym), s => tree.pos_line(s.pos)) == [9, 10]
 }
 
+test "an arm for several variants" {
+	src := "enum E {\n\tA(int, str)\n\tB(str, int)\n\tC\n}\nfn f(e E) int {\n\tmatch e {\n\t\tA(n, _) |\n\t\t\tB(_, n) {\n\t\t\treturn n + 1\n\t\t}\n\t\tC { return 0 }\n\t}\n}\n"
+	a := _checked(src)
+	assert _errors(a) == ""
+	assert contains(_hover(a, 9, 4), "B(str, int)") && contains(_hover(a, 9, 9), "n int") && contains(_hover(a, 8, 5), "n int")
+	for at in [[8, 5], [9, 9], [10, 11]] { assert _refs(a, at[0], at[1]) == "t.lych:8 t.lych:9 t.lych:10" }
+	assert _refs(a, 9, 4) == "t.lych:3 t.lych:9"
+}
+
 test "a second check uses the parses of the first" {
 	parses := make(map[str]load.Parse)
 	for k in 0..3 {

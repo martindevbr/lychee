@@ -69,9 +69,18 @@ enum Usk {
 	UsMatch(U, []UArm, bool, []US)
 }
 
+// A further variant of an arm, with the places of its names.
+struct UAlt {
+	variant str
+	binds []str
+	places []int
+	pos int
+}
+
 struct UArm {
 	variant str
 	binds []str
+	also []UAlt
 	body []US
 	pos int
 }
@@ -81,6 +90,11 @@ struct UArm {
 struct Conv {
 	ids syntax.Ids
 	notes map[int]syntax.Note
+}
+
+// `csv.Add(x)` is the variant Add: the subject decides the enum.
+fn _variant(v str) str {
+	return v[find(v, ".") + 1..]
 }
 
 fn cv_pos(cv Conv, id int) int {
@@ -299,11 +313,8 @@ fn cv_stmt(cv Conv, s syntax.Stmt) US {
 					has_else = true
 					els = cv_block(cv, a.body)
 				} else {
-					// `csv.Add(x)` is the variant Add: the subject decides the enum.
-					v := a.variant
-					dot := find(v, ".")
-					if dot >= 0 { v = v[dot + 1..] }
-					append(out, UArm{variant: v, binds: a.binds, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
+					also := map(a.also, x => UAlt{variant: _variant(x.variant), binds: x.binds, places: map(x.places, i => cv_pos(cv, i)), pos: cv_pos(cv, x.id)})
+					append(out, UArm{variant: _variant(a.variant), binds: a.binds, also: also, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
 				}
 			}
 			k = UsMatch(cv_expr(cv, e), out, has_else, els)

@@ -289,12 +289,21 @@ enum Tsk {
 	TsMatch(TE, []TArm, bool, []TS, int)
 }
 
+struct TAlt {
+	variant str
+	tag int
+	binds []str
+	slots []int
+}
+
 struct TArm {
 	variant str
 	tag int
 	// names bound to the payload and their slots; `_` ignores a value
 	binds []str
 	slots []int
+	// the other variants of the arm, whose values go to the same slots
+	also []TAlt
 	body []TS
 	pos int
 }
@@ -512,6 +521,10 @@ fn ts_dump(d Dump, s TS, ind str) {
 			for a in arms {
 				bs := make([]str, 0)
 				for k, b in a.binds { append(bs, "${b}=$${a.slots[k]}") }
+				for x in a.also {
+					append(bs, "| ${x.variant}#${x.tag}")
+					for k, b in x.binds { append(bs, "${b}=$${x.slots[k]}") }
+				}
 				append(d.lines, "${ind}  ${a.variant}#${a.tag}(${join(bs, ", ")})")
 				ts_block(d, a.body, ind)
 			}

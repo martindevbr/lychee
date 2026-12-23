@@ -353,12 +353,35 @@ class Gen(More):
         head = ["match (", self.ex(t, 2, sc), ") {"]
         some = vs[:] if r.randrange(2) else r.sample(vs, r.randrange(1, len(vs) + 1))
         arms = []
-        for v, ts in some:
+        r.shuffle(some)
+        while some:
+            v, ts = some.pop()
             s = sc.inner()
             names = [self.new() if r.randrange(5) else "_" for _ in ts]
-            s.vars += [(n, a, False) for n, a in zip(names, ts) if n != "_"]
-            v = self.q(sc.pkg, t[1], v) if r.randrange(3) == 0 else v
-            arms.append(St(blocks=[(["%s%s {" % (v, "(%s)" % ", ".join(names) if ts else "")], self.block(s, r.randrange(1, 3)))]))
+            # Further variants of the arm, which give the names that all of them can give.
+            group = [(v, ts)] + [some.pop() for _ in range(min(len(some), r.choice([0, 0, 0, 1, 2])))]
+            shared = [(n, a) for n, a in zip(names, ts) if n != "_"]
+            for _, us in group[1:]:
+                left = list(us)
+                keep = []
+                for n, a in shared:
+                    if a in left:
+                        left.remove(a)
+                        keep.append((n, a))
+                shared = keep
+            s.vars += [(n, a, False) for n, a in shared]
+            heads = []
+            for v, us in group:
+                left, given = list(shared), []
+                r.shuffle(left)
+                for a in us:
+                    hit = next((x for x in left if x[1] == a), None)
+                    given.append(hit[0] if hit else "_")
+                    if hit:
+                        left.remove(hit)
+                v = self.q(sc.pkg, t[1], v) if r.randrange(3) == 0 else v
+                heads.append("%s%s" % (v, "(%s)" % ", ".join(given) if us else ""))
+            arms.append(St(blocks=[([" | ".join(heads) + " {"], self.block(s, r.randrange(1, 3)))]))
         if len(some) < len(vs):
             arms.append(St(blocks=[(["else {"], self.block(sc.inner(), 1))]))
         out.append(St(blocks=[(head, arms)]))

@@ -172,12 +172,25 @@ struct Block {
 	tail []str
 }
 
+// A further variant of an arm.
+struct Alt {
+	id int
+	variant str
+	binds []str
+	// nodes for the places of the names in binds
+	places []int
+	// it stands on a new line
+	broken bool
+}
+
 struct Arm {
 	id int
 	// the catch-all `else { }` arm
 	is_else bool
 	variant str
 	binds []str
+	// the other variants of `A | B { }`
+	also []Alt
 	body Block
 	lead []str
 	trail str

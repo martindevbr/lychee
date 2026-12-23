@@ -1,0 +1,130 @@
+// Arms of `match` for several variants. Run with: lychee test tests/match.lych
+import "modules/csv_a.lych" as a
+import "modules/typed.lych" as ty
+
+enum Op {
+	Add
+	Sub
+	Mul(int)
+	Neg(int)
+	Pair(int, str)
+	Tag(str, int)
+	Name(str)
+	Items([]int)
+	Nest(Op)
+	Both(Op, []int)
+	Maybe(?str)
+	Real(float)
+	Half(float)
+}
+
+fn kind(o Op) str {
+	match o {
+		Add | Sub { return "plain" }
+		Mul(n) | Neg(n) { return "one ${n}" }
+		// The names decide, not the places.
+		Pair(n, s) | Tag(s, n) { return "${s}${n}" }
+		Real(x) | Half(x) { return fmt(x * 2, 1) }
+		Name(_) |
+			Items(_) | Nest(_) |
+			Both(_, _) | Maybe(_) { return "more" }
+	}
+}
+
+test "one arm for several variants" {
+	all := [Add, Sub, Mul(2), Neg(-3), Pair(4, "p"), Tag("t", 5), Name("n"), Items([1]), Nest(Add), Both(Sub, []), Maybe(none), Real(1.5), Half(0.25)]
+	assert map(all, o => kind(o)) == ["plain", "plain", "one 2", "one -3", "p4", "t5", "more", "more", "more", "more", "more", "3.0", "0.5"]
+}
+
+fn texts(o Op, out []str) {
+	match o {
+		Pair(_, s) | Tag(s, _) | Name(s) {
+			append(out, s)
+			s = "${s}!"
+			append(out, s)
+		}
+		Items(xs) | Both(_, xs) {
+			append(xs, len(xs))
+			append(out, "${xs}")
+		}
+		Nest(o) { texts(o, out) }
+		else { }
+	}
+}
+
+test "values with references" {
+	before := live_objects()
+	for k in 0..3 {
+		out := make([]str, 0)
+		xs := [7]
+		for o in [Name("n${k}"), Tag("t${k}", 1), Pair(1, "p${k}"), Items(xs), Both(Name("x"), xs), Nest(Nest(Items(xs))), Add, Maybe("m")] { texts(o, out) }
+		assert out == ["n${k}", "n${k}!", "t${k}", "t${k}!", "p${k}", "p${k}!", "[7, 1]", "[7, 1, 2]", "[7, 1, 2, 3]"]
+		// The subject is made for the match alone, and gone after it.
+		match Tag("only${k}", k) {
+			Tag(s, _) | Name(s) { append(out, s) }
+			else { }
+		}
+		assert out[len(out) - 1] == "only${k}"
+	}
+	assert live_objects() == before
+}
+
+fn first(os []Op) int {
+	for i, o in os {
+		n := i
+		match o {
+			Add | Sub { continue }
+			Mul(n) | Neg(n) {
+				if n < 0 { break }
+				return n
+			}
+			else { n += 100 }
+		}
+		if n > 100 { return -n }
+	}
+	return 0
+}
+
+test "arms that leave" {
+	assert first([Add, Sub, Mul(3)]) == 3 && first([Sub, Neg(-1), Mul(3)]) == 0 && first([Add, Name("a")]) == -101 && first([]) == 0
+}
+
+enum Tree[T] {
+	Leaf(T)
+	Last(T, int)
+	Fork(Tree[T], Tree[T])
+	Row(Tree[T], int, Tree[T])
+	Nothing
+}
+
+fn total[T](t Tree[T], f fn(T) int) int {
+	match t {
+		Leaf(v) | Last(v, _) { return f(v) }
+		Fork(a, b) | Row(b, _, a) { return total(a, f) + 10 * total(b, f) }
+		Nothing { return 0 }
+	}
+}
+
+test "generic enums and function literals" {
+	assert total(Fork(Leaf(1), Row(Last(2, 9), 0, Nothing)), x => x) == 201
+	assert total(Row(Leaf("ab"), 1, Last("c", 1)), s => len(s)) == 21
+	match Pair(3, "x") {
+		Mul(n) | Pair(n, _) {
+			f := (x int) => x + n
+			assert f(4) == 7
+		}
+		else { assert false }
+	}
+}
+
+test "variants of another file" {
+	var o ty.Outcome[str, str] = ty.Bad("x")
+	match o {
+		ty.Good(v) | ty.Bad(v) { assert v == "x" }
+		Vague { assert false }
+	}
+	match a.Num(3) {
+		a.Text(_) | a.Empty { assert false }
+		Num(n) { assert n == 3 }
+	}
+}
