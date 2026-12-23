@@ -4,12 +4,12 @@ struct Asm {
 	code []byte
 	// offset of each label, once bound
 	labels []int
+	// and how many paddings stood before it then
+	aligned []int
 	// jumps: offset of the displacement, label, and whether it has one byte
 	jump_at []int
 	jump_to []int
 	jump_short []bool
-	// Which jumps, in order of emission, may use the two-byte form. Empty on the first pass.
-	short []bool
 	// places to fill in: with the offset of data, an import slot, or a function
 	data_at []int
 	data_to []int
@@ -34,8 +34,8 @@ struct Asm {
 	lines ?[]int
 }
 
-fn asm(short []bool) Asm {
-	return Asm{short: short}
+fn asm() Asm {
+	return Asm{}
 }
 
 // Appends the low `n` bytes of v, the lowest first.
@@ -56,6 +56,7 @@ fn put(out []byte, at int, v int, n int) {
 
 fn label(a Asm) int {
 	append(a.labels, -1)
+	append(a.aligned, 0)
 	return len(a.labels) - 1
 }
 
@@ -77,6 +78,7 @@ fn noted(a Asm) int {
 
 fn bind(a Asm, l int) {
 	a.labels[l] = len(a.code)
+	a.aligned[l] = len(a.aligns)
 }
 
 // Appends bytes written in hexadecimal; spaces and line breaks between them are skipped.

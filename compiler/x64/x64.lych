@@ -40,7 +40,7 @@ fn call_ref(a native.Asm, f int) {
 // the stack.
 fn entry(g native.Gen, types_off int) native.Asm {
 	cx := g.p.cx
-	a := native.asm([])
+	a := native.asm()
 	i := lower.xm_global(cx.prog, "__types")
 	if types_off >= 0 {
 		native.data_ref(a, rip(a, 0x8D, back.RA_RAX), native.CONSTS + types_off)
@@ -129,7 +129,7 @@ fn generate(p back.Prog, listing bool) native.Gen {
 	return g
 }
 
-// Emits one function: twice, the second time with the jumps that turned out to be short.
+// Emits one function.
 fn function(g native.Gen, i int, f ir.Func, listing bool) {
 	al := back.ra_allocate(f)
 	code := g.out.code
@@ -149,9 +149,9 @@ fn function(g native.Gen, i int, f ir.Func, listing bool) {
 	start := len(code)
 	g.fn_off[i] = start
 	info := native.info(g, f, XV_BASES + 1)
-	e := emit(g, f, al, info, [])
+	e := emit(g, f, al, info)
 	short := short_jumps(e.a)
-	if opt.op_any(short) { e = emit(g, f, al, info, short) }
+	if opt.op_any(short) { shrink(e.a, short) }
 	a := e.a
 	// A function can end with a call that never returns, the report of an error. Its return
 	// address must still lie inside the function, or the stack trace takes it for the next.

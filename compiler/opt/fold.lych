@@ -415,38 +415,62 @@ fn propagated(f ir.Func, consts bool, copies bool) int {
 
 // ---- dead code elimination ----
 
+// Whether i was the last reader of a register whose write comes no more in this round.
+fn _lost(uses []int, passed []bool, i ir.Inst) bool {
+	return _free(uses, passed, i.a) || _free(uses, passed, i.b) || _free(uses, passed, i.c) || any(i.args or [], v => _free(uses, passed, v))
+}
+
+fn _free(uses []int, passed []bool, v int) bool {
+	return ir.is_reg(v) && uses[ir.num(v)] == 0 && passed[ir.num(v)]
+}
+
+// Makes the first n of marks false, and at least so many.
+fn _clear(marks []bool, n int) {
+	for k in 0..min(n, len(marks)) { marks[k] = false }
+	while len(marks) < n { append(marks, false) }
+}
+
 // Removes instructions without effects whose result is never read.
 fn dce(f ir.Func) bool {
 	uses := use_counts(f)
 	changed := false
 	again := true
+	// The registers whose writes were passed in this round: when one loses its last reader after
+	// that, another round is needed.
+	passed := make([]bool, f.nv)
+	dead := make([]bool, 0)
 	while again {
 		again = false
 		bi := len(f.blocks) - 1
 		while bi >= 0 {
 			insts := f.blocks[bi].insts
-			var dead []bool = []
+			some := false
 			k := len(insts) - 1
 			while k >= 0 {
 				i := insts[k]
-				if i.d >= 0 && uses[i.d] == 0 {
-					if ir.pure(i) {
-						op_count(uses, i, -1)
-						if len(dead) == 0 { dead = make([]bool, len(insts)) }
-						dead[k] = true
-					} else if i.op == ir.IR_CALL {
-						i.d = -1
+				if i.d >= 0 {
+					if uses[i.d] == 0 {
+						if ir.pure(i) {
+							op_count(uses, i, -1)
+							if _lost(uses, passed, i) { again = true }
+							if !some { _clear(dead, len(insts)) }
+							some = true
+							dead[k] = true
+						} else if i.op == ir.IR_CALL {
+							i.d = -1
+						}
+					} else {
+						passed[i.d] = true
 					}
 				}
 				k -= 1
 			}
-			if len(dead) > 0 {
+			if some {
 				sweep(insts, dead)
-				again = true
+				changed = true
 			}
 			bi -= 1
 		}
-		if again { changed = true }
 	}
 	return changed
 }

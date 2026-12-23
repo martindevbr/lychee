@@ -18,25 +18,55 @@ import "../tree"
 
 struct Fields {
 	cx Cx
-	// by struct and field: may have another value
-	given map[str]bool
-	// structs that something besides the program text can change
-	open map[str]bool
+	// per type: the number of the struct that it is or that it may be, else -1
+	named []int
+	// per struct: where its fields start in `given`, and whether something besides the program
+	// text can change it
+	first []int
+	open []bool
+	// per field of every struct: may have another value
+	given []bool
 	changed bool
-	// LYCHEE_OPT=fields, and the field that is taken for unset in any case
+	// the target of the assignment that the walk is at is next, which is no read
+	target bool
+	// LYCHEE_OPT=fields, and the field that is taken for unset in any case, or -1
 	check bool
-	planted str
+	planted int
 }
 
-fn _struct(x Fields, t int) str {
-	tt := x.cx.prog.types
-	if tree.tt_is_opt(tt, t) { t = tt.a[t] }
-	if !tree.tt_is_named(tt, t) { return "" }
-	return tt.name[t]
+// The number of the struct of that name, or -1.
+fn _number(cx Cx, name str) int {
+	n := (cx.tids[name] or 0) - FIRST_TID
+	if n < 0 || n >= len(cx.prog.structs) { return -1 }
+	return n
 }
 
-fn _key(name str, field int) str {
-	return "${name}#${field}"
+fn _fields_new(cx Cx) Fields {
+	x := Fields{cx: cx, planted: -1}
+	tt := cx.prog.types
+	for t in 0..len(tt.kind) {
+		u := t
+		if tree.tt_is_opt(tt, t) { u = tt.a[t] }
+		n := -1
+		if tree.tt_is_named(tt, u) { n = _number(cx, tt.name[u]) }
+		append(x.named, n)
+	}
+	for s in cx.prog.structs {
+		append(x.first, len(x.given))
+		append(x.open, false)
+		for _ in s.ftys { append(x.given, false) }
+	}
+	for p in split(env("LYCHEE_OPT") or "", ",") {
+		n := trim(p)
+		if n == "fields" { x.check = true }
+		if !starts_with(n, "fields:") { continue }
+		for i, s in cx.prog.structs {
+			for f in 0..len(s.ftys) {
+				if n[7..] == "${s.name}#${f}" { x.planted = x.first[i] + f }
+			}
+		}
+	}
+	return x
 }
 
 fn _empty(e tree.TE) bool {
@@ -49,22 +79,22 @@ fn _empty(e tree.TE) bool {
 	}
 }
 
-fn _give(x Fields, name str, field int, v tree.TE) {
-	if name == "" || _empty(v) { return }
+fn _give(x Fields, n int, field int, v tree.TE) {
+	if n < 0 || _empty(v) { return }
 	match v.k {
 		TeField(o, _, f) {
-			if f == field && _struct(x, o.ty) == name { return }
+			if f == field && x.named[o.ty] == n { return }
 		}
 		else { }
 	}
-	x.given[_key(name, field)] = true
+	x.given[x.first[n] + field] = true
 }
 
 fn _gives_stmt(x Fields, s tree.TS) {
 	match s.k {
 		TsAssign(t, v) {
 			match t.k {
-				TeField(o, _, f) { _give(x, _struct(x, o.ty), f, v) }
+				TeField(o, _, f) { _give(x, x.named[o.ty], f, v) }
 				else { }
 			}
 		}
@@ -73,22 +103,24 @@ fn _gives_stmt(x Fields, s tree.TS) {
 }
 
 fn _open(x Fields, t int) {
-	name := _struct(x, t)
-	if name != "" { x.open[name] = true }
+	if x.named[t] >= 0 { x.open[x.named[t]] = true }
 }
 
 fn _gives_expr(x Fields, e tree.TE) {
 	match e.k {
 		TeStruct(name, _, idx, vals) {
+			n := x.named[e.ty]
 			// The box of a ?int or a ?float has another name than its type.
-			if _struct(x, e.ty) != name { x.open[name] = true }
-			for k, v in vals { _give(x, name, idx[k], v) }
+			if n < 0 || x.cx.prog.structs[n].name != name {
+				n = _number(x.cx, name)
+				if n < 0 { return }
+				x.open[n] = true
+			}
+			for k, v in vals { _give(x, n, idx[k], v) }
 			// One that is left out here has a value from elsewhere, for all this knows.
-			for i, s in x.cx.prog.structs {
-				if s.name != name { continue }
-				for f in 0..len(s.ftys) {
-					if !contains(idx, f) { x.given[_key(name, f)] = true }
-				}
+			if len(idx) == len(x.cx.prog.structs[n].ftys) { return }
+			for f in 0..len(x.cx.prog.structs[n].ftys) {
+				if !contains(idx, f) { x.given[x.first[n] + f] = true }
 			}
 		}
 		TeCall(name, args) {
@@ -100,7 +132,10 @@ fn _gives_expr(x Fields, e tree.TE) {
 			}
 		}
 		// The captured values are the fields of the environment.
-		TeClosure(_, env, _) { x.open[env] = true }
+		TeClosure(_, env, _) {
+			n := _number(x.cx, env)
+			if n >= 0 { x.open[n] = true }
+		}
 		TeCast(v) {
 			if v.ty != e.ty {
 				_open(x, e.ty)
@@ -121,28 +156,25 @@ fn _quiet(e tree.TE) bool {
 	}
 }
 
-// Marks the targets of assignments, which are no reads.
-fn _mark(x Fields, s tree.TS) {
+// The walk comes to the target of an assignment right after the statement.
+fn _at_target(x Fields, s tree.TS) {
 	match s.k {
-		TsAssign(t, _) { t.pos = t.pos | (1 << 62) }
-		else { }
-	}
-}
-
-fn _unmark(x Fields, s tree.TS) {
-	match s.k {
-		TsAssign(t, _) { t.pos = t.pos & ((1 << 62) - 1) }
+		TsAssign(_, _) { x.target = true }
 		else { }
 	}
 }
 
 fn _replace(x Fields, e tree.TE) {
+	if x.target {
+		x.target = false
+		return
+	}
 	match e.k {
 		TeField(o, _, f) {
-			if e.pos >> 62 != 0 || !_quiet(o) { return }
-			name := _struct(x, o.ty)
-			key := _key(name, f)
-			if name == "" || (key != x.planted && (has(x.open, name) || has(x.given, key))) { return }
+			n := x.named[o.ty]
+			if n < 0 || !_quiet(o) { return }
+			at := x.first[n] + f
+			if at != x.planted && (x.open[n] || x.given[at]) { return }
 			tt := x.cx.prog.types
 			if x.check {
 				if e.ty == tree.TY_STR || e.ty == tree.TY_INT || e.ty == tree.TY_BOOL || tree.tt_is_opt(tt, e.ty) { e.k = tree.TeField(o, UNSET, f) }
@@ -180,21 +212,17 @@ fn _fold(x Fields, e tree.TE) {
 // Replaces the reads in the functions that are marked in `live`.
 fn fields(cx Cx, live []bool) {
 	if !on() { return }
-	x := Fields{cx: cx, given: make(map[str]bool), open: make(map[str]bool)}
-	for p in split(env("LYCHEE_OPT") or "", ",") {
-		n := trim(p)
-		if n == "fields" { x.check = true }
-		if starts_with(n, "fields:") { x.planted = n[7..] }
-	}
+	x := _fields_new(cx)
 	for i, f in cx.prog.funcs {
 		if live[i] { tree.walk(x, f.body, _gives_stmt, _gives_expr) }
 	}
 	for i, f in cx.prog.funcs {
 		if !live[i] { continue }
 		x.changed = false
-		tree.walk(x, f.body, _mark, (c, e) => { })
-		tree.walk(x, f.body, (c, s) => { }, _replace)
-		tree.walk(x, f.body, _unmark, (c, e) => { })
-		if x.changed { tree.walk(x, f.body, (c, s) => { }, _fold) }
+		tree.walk(x, f.body, _at_target, _replace)
+		if x.changed {
+			tree.walk(x, f.body, (c, s) => { }, _fold)
+			cx.named[i] = none
+		}
 	}
 }

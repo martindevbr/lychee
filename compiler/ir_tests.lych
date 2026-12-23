@@ -268,7 +268,7 @@ test "the whole back end leaves no objects" {
 }
 
 fn irt_bytes(f fn(native.Asm)) str {
-	a := native.asm([])
+	a := native.asm()
 	f(a)
 	return native.hex_text(a.code)
 }
@@ -292,7 +292,7 @@ test "machine code of single instructions" {
 }
 
 test "jumps get their short form when the target is near" {
-	a := native.asm([])
+	a := native.asm()
 	near := native.label(a)
 	far := native.label(a)
 	x64.jcc(a, ir.CC_LT, near)

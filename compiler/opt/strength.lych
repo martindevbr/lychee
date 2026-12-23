@@ -265,10 +265,11 @@ fn reads(i ir.Inst, v int) bool {
 fn forward(f ir.Func) bool {
 	ndef := def_counts(f)
 	nuse := use_counts(f)
+	dead := make([]bool, 0)
 	changed := false
 	for b in f.blocks {
 		insts := b.insts
-		var dead []bool = []
+		some := false
 		for k, i in insts {
 			if i.op != ir.IR_MOV || !ir.is_reg(i.a) { continue }
 			x := i.d
@@ -276,7 +277,7 @@ fn forward(f ir.Func) bool {
 			if x == t || ndef[t] != 1 || nuse[t] != 1 { continue }
 			j := k - 1
 			while j >= 0 && j >= k - 12 {
-				if len(dead) > 0 && dead[j] {
+				if some && dead[j] {
 					j -= 1
 					continue
 				}
@@ -285,7 +286,8 @@ fn forward(f ir.Func) bool {
 				if p.d == t {
 					if e != x {
 						p.d = x
-						if len(dead) == 0 { dead = make([]bool, len(insts)) }
+						if !some { _clear(dead, len(insts)) }
+						some = true
 						dead[k] = true
 						changed = true
 					}
@@ -295,14 +297,14 @@ fn forward(f ir.Func) bool {
 				j -= 1
 			}
 		}
-		if len(dead) > 0 { sweep(insts, dead) }
+		if some { sweep(insts, dead) }
 	}
 	return changed
 }
 
 // A comparison whose only use is the branch right after it becomes a compare-and-branch.
 fn fuse(f ir.Func) bool {
-	nuse := use_counts(f)
+	var counts ?[]int = none
 	changed := false
 	for b in f.blocks {
 		n := len(b.insts)
@@ -310,7 +312,11 @@ fn fuse(f ir.Func) bool {
 		s := b.insts[n - 2]
 		br := b.insts[n - 1]
 		if s.op != ir.IR_BIN || s.sub != ir.IB_SET || br.op != ir.IR_BR || br.sub > ir.CC_NE || br.b != 0 { continue }
-		if br.a != ir.reg(s.d) || nuse[s.d] != 1 { continue }
+		if br.a != ir.reg(s.d) { continue }
+		// What this pass changes leaves the number of uses of all others as it is.
+		nuse := counts or use_counts(f)
+		counts = nuse
+		if nuse[s.d] != 1 { continue }
 		if br.sub == ir.CC_NE { br.sub = s.x } else { br.sub = ir.negate(s.x) }
 		br.a = s.a
 		br.b = s.b

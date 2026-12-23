@@ -52,9 +52,9 @@ fn inst(e Emit, i ir.Inst, pos int, next int) {
 				y = t
 			}
 			if x == next {
-				jump(a, 0x0F81, 0x71, e.blocks[y])
+				jump(a, 0x0F81, e.blocks[y])
 			} else {
-				jump(a, 0x0F80, 0x70, e.blocks[x])
+				jump(a, 0x0F80, e.blocks[x])
 				if y != next { jmp(a, e.blocks[y]) }
 			}
 			return
@@ -373,10 +373,10 @@ fn jo(e Emit, place int) {
 	if e.g.ovf_log >= 0 {
 		entry := native.label(e.a)
 		after := native.label(e.a)
-		jump(e.a, 0x0F80, 0x70, entry)
+		jump(e.a, 0x0F80, entry)
 		native.bind(e.a, after)
 		append(e.stubs, native.Stub{kind: native.XT_NOTE, entry: entry, back: after, place: place})
 		return
 	}
-	jump(e.a, 0x0F80, 0x70, trap_entry(e, e.g.ovf_msg, place))
+	jump(e.a, 0x0F80, trap_entry(e, e.g.ovf_msg, place))
 }

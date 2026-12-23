@@ -31,9 +31,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_vec_tests | 260 | Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared with a plain reading of ir/vectors.lych, element by ... |
 | back/back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 390 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
-| back/regalloc | 430 | Register allocation by linear scan over live ranges |
+| back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
-| back/texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
+| back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | check/assign | 200 | Checks assignments and the forms that change a value in place |
 | check/call | 400 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/check | 430 | Name resolution and type checking |
@@ -101,8 +101,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/call | 320 | Lowers calls and intrinsics |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 420 | Lowers expressions |
-| lower/facts | 360 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
-| lower/fields | 200 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
+| lower/facts | 380 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
+| lower/fields | 230 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower/lower | 140 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
@@ -117,24 +117,25 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | native/native | 150 | A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take |
 | native/pe | 270 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
 | native/trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
-| opt/flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
-| opt/fold | 450 | Passes: constants and copies, and dead code |
-| opt/guards | 540 | Pass: one look before a loop in place of a check in every turn |
+| opt/flow | 200 | Pass: control flow cleanup; and changes to lists of instructions |
+| opt/fold | 480 | Passes: constants and copies, and dead code |
+| opt/guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt/guards_copy | 150 | Part of the pass guards: writes the copy of the loop and the look before it |
-| opt/hold | 70 | Pass: float constants of a loop, in registers |
+| opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
-| opt/opt | 330 | Passes over the intermediate form |
-| opt/ranges | 220 | Pass: overflow and bounds checks that the values prove unnecessary |
+| opt/opt | 360 | Passes over the intermediate form |
+| opt/ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
-| opt/reuse | 520 | Passes: values already at hand, and work moved out of loops |
+| opt/reuse | 560 | Passes: values already at hand, and work moved out of loops |
 | opt/select | 230 | Pass: values chosen without a jump |
-| opt/strength | 320 | Passes: strength reduction, address folding and local rewrites |
+| opt/strength | 330 | Passes: strength reduction, address folding and local rewrites |
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
+| opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 520 | Pass: loops over lists, two or four turns at a time |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for opt_tests.lych and opt_vec_tests.lych |
-| opt_tests | 350 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
-| opt_vec_tests | 230 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
+| opt_tests | 390 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_vec_tests | 250 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
@@ -192,6 +193,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64/shrink | 110 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 380 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/x64 | 270 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | xt_tests | 400 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |

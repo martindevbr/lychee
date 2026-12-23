@@ -59,7 +59,7 @@ fn homes(p back.Prog) []?back.Alloc {
 // is -1 when nothing reads the table of types.
 fn _entry(g native.Gen, types_off int) native.Asm {
 	cx := g.p.cx
-	a := native.asm([])
+	a := native.asm()
 	if g.out.zeros > 0 {
 		native.data_ref(a, len(a.code), native.ZEROS)
 		address(a, AR_GLOBALS)
@@ -139,7 +139,7 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		while len(out.code) % 16 != 0 { word_to(out.code, 0xD503201F) }
 		at := len(out.code)
 		g.fn_off[i] = at
-		a := native.asm([])
+		a := native.asm()
 		needs := AN_NONE
 		if aq_is(f.name) {
 			aq_stub(a, f.name, out.consts)
@@ -252,7 +252,7 @@ fn build(p native.Output) []byte {
 fn _relocate(p native.Output, start int, data_addr int, words int) {
 	code := p.code
 	stub := 48
-	a := native.asm([])
+	a := native.asm()
 	next := native.label(a)
 	done := native.label(a)
 	// adrp x1, image; adr x2, words; mov x3, count

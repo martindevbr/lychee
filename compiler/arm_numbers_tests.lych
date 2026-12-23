@@ -16,7 +16,7 @@ struct AzCode {
 }
 
 fn _load(name str) AzCode {
-	a := native.asm([])
+	a := native.asm()
 	arm64.au_stub(a, name)
 	return _ready(a)
 }
@@ -198,7 +198,7 @@ test "sums of X25519" {
 		append(edges, big_sub(p, big(k)))
 	}
 	for minus in [false, true] {
-		a := native.asm([])
+		a := native.asm()
 		arm64.field_sum(a, 0, 1, 2, minus)
 		arm64.w(a, 0xD65F03C0)
 		c := _ready(a)

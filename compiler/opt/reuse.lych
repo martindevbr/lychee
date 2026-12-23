@@ -4,12 +4,19 @@ import "../ir"
 
 // Registers that hold the element address of a list, and nothing else.
 fn buffers(f ir.Func) []bool {
-	ndef := def_counts(f)
 	buf := make([]bool, f.nv)
+	some := false
 	for b in f.blocks {
 		for i in b.insts {
-			if i.op == ir.IR_LOAD && i.sub == ir.IS_BUF { buf[i.d] = ndef[i.d] == 1 }
+			if i.op == ir.IR_LOAD && i.sub == ir.IS_BUF {
+				buf[i.d] = true
+				some = true
+			}
 		}
+	}
+	if !some { return buf }
+	for v, n in def_counts(f) {
+		if n != 1 { buf[v] = false }
 	}
 	return buf
 }
@@ -204,6 +211,7 @@ fn reuse(f ir.Func) bool {
 		}
 	}
 	after := make([]?[]ir.Inst, n)
+	shared := make([]bool, n)
 	changed := false
 	// Blocks with one way in come after the block before them, whatever the layout.
 	order := make([]int, 0)
@@ -215,24 +223,30 @@ fn reuse(f ir.Func) bool {
 		b := order[next]
 		next += 1
 		last := op_last(blocks[b])
-		leads := false
+		leads := 0
 		for k in 0..2 {
 			t := succ(last, k)
 			if t > 0 && npred[t] == 1 {
 				append(order, t)
-				leads = true
+				leads += 1
 			}
 		}
-		known := make([]ir.Inst, 0)
+		var given ?[]ir.Inst = none
 		if b != 0 && npred[b] == 1 {
-			if before := after[pred[b]] { known = before[..] }
+			given = after[pred[b]]
+			// The first of two ways leaves the list as it is for the second.
+			if shared[pred[b]] {
+				if before := given { given = before[..] }
+				shared[pred[b]] = false
+			}
 		}
+		known := given or make([]ir.Inst, 0)
 		insts := blocks[b].insts
 		w := 0
 		for k in 0..len(insts) {
 			i := insts[k]
 			op := i.op
-			shared := op == ir.IR_LOAD || op == ir.IR_LOADG || op == ir.IR_UN || (op == ir.IR_BIN && i.sub != ir.IB_SET && i.sub != ir.IB_FSET)
+			same := op == ir.IR_LOAD || op == ir.IR_LOADG || op == ir.IR_UN || (op == ir.IR_BIN && i.sub != ir.IB_SET && i.sub != ir.IB_FSET)
 			if op == ir.IR_TRAP {
 				if op_known(known, i) >= 0 {
 					changed = true
@@ -240,12 +254,12 @@ fn reuse(f ir.Func) bool {
 				}
 				append(known, i)
 			}
-			if shared {
+			if same {
 				at := op_known(known, i)
 				if at >= 0 {
 					to_mov(i, ir.reg(known[at].d))
 					changed = true
-					shared = false
+					same = false
 				}
 			}
 			// What this instruction makes stale.
@@ -270,7 +284,7 @@ fn reuse(f ir.Func) bool {
 			if d >= 0 {
 				unknow(known, d)
 				v := ir.reg(d)
-				if shared && i.a != v && i.b != v { append(known, i) }
+				if same && i.a != v && i.b != v { append(known, i) }
 			}
 			if op == ir.IR_CALL && i.y >= 0 { unknow(known, i.y) }
 			if len(known) > MOST { remove(known, 0) }
@@ -278,7 +292,10 @@ fn reuse(f ir.Func) bool {
 			w += 1
 		}
 		cut(insts, w)
-		if leads { after[b] = known }
+		if leads > 0 {
+			after[b] = known
+			shared[b] = leads == 2
+		}
 	}
 	return changed
 }
@@ -324,7 +341,11 @@ struct Loops {
 // makes before the loop can end elsewhere: its list then exists before the loop too.
 // Checked operations stay, since they can stop the program.
 fn hoist(f ir.Func) bool {
-	if l := op_loops(f) {
+	return hoist_on(f, Paths{})
+}
+
+fn hoist_on(f ir.Func, p Paths) bool {
+	if l := loops_on(f, p) {
 		ndef := def_counts(f)
 		buf := buffers(f)
 		changed := false
@@ -337,6 +358,25 @@ fn hoist(f ir.Func) bool {
 }
 
 fn op_loops(f ir.Func) ?Loops {
+	return loops_on(f, Paths{})
+}
+
+// The ways between the blocks of a function, which several passes in a row ask for: valid while
+// known is true, until something changes the jumps.
+struct Paths {
+	known bool
+	preds [][]int
+	idom []int
+}
+
+fn find_paths(f ir.Func, p Paths) {
+	if p.known { return }
+	p.preds = op_preds(f)
+	p.idom = dominators(f, p.preds)
+	p.known = true
+}
+
+fn loops_on(f ir.Func, p Paths) ?Loops {
 	n := len(f.blocks)
 	back := false
 	for b, blk in f.blocks {
@@ -345,8 +385,9 @@ fn op_loops(f ir.Func) ?Loops {
 		if last.op == ir.IR_BR && last.y <= b { back = true }
 	}
 	if !back { return none }
-	preds := op_preds(f)
-	idom := dominators(f, preds)
+	find_paths(f, p)
+	preds := p.preds
+	idom := p.idom
 	// Loops by their first block: the blocks from which it can be reached again.
 	loops := make([]Loop, 0)
 	for h in 0..n {

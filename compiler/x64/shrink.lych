@@ -1,0 +1,111 @@
+// Jumps in their short form: the code of a function as it would be if it had been written with
+// them from the start.
+
+import "../native"
+
+// What happened to the code at one place: from the old offset `end` on, everything is moved by
+// `shift`. `align` is the number of the padding before a loop, or -1 for a jump.
+struct Moves {
+	end []int
+	shift []int
+	align []int
+}
+
+fn _add(m Moves, end int, to int, align int) {
+	append(m.end, end)
+	append(m.shift, to - end)
+	append(m.align, align)
+}
+
+// The number of the last move that offset x is behind, or -1.
+fn _last(m Moves, x int) int {
+	lo := 0
+	hi := len(m.end)
+	while lo < hi {
+		mid := (lo + hi) / 2
+		if m.end[mid] <= x { lo = mid + 1 } else { hi = mid }
+	}
+	return lo - 1
+}
+
+// Offsets in rising order. Where a padding was empty before, they were taken ahead of it.
+fn _shifted(m Moves, xs []int) {
+	k := -1
+	for i, x in xs {
+		while k + 1 < len(m.end) && (m.end[k + 1] < x || (m.end[k + 1] == x && m.align[k + 1] < 0)) { k += 1 }
+		if k >= 0 { xs[i] = x + m.shift[k] }
+	}
+}
+
+// Writes the jumps marked in `short` with one byte of distance, fits the padding before loops
+// again and moves every offset that was noted.
+fn shrink(a native.Asm, short []bool) {
+	code := a.code
+	m := Moves{}
+	r := 0
+	w := 0
+	p := 0
+	for k in 0..len(a.jump_at) + 1 {
+		last := k == len(a.jump_at)
+		at := len(code)
+		start := at
+		if !last {
+			if !short[k] { continue }
+			at = a.jump_at[k]
+			// E9, or 0F and 80 to 8F
+			start = at - 1
+			if code[start] != 0xE9 { start -= 1 }
+		}
+		while p < len(a.aligns) && a.aligns[p] <= start {
+			from := a.aligns[p]
+			while r < from {
+				code[w] = code[r]
+				w += 1
+				r += 1
+			}
+			a.aligns[p] = w
+			r = from + (32 - from % 32) % 32
+			n := (32 - w % 32) % 32
+			nops(code, w, n)
+			w += n
+			_add(m, r, w, p)
+			p += 1
+		}
+		while r < start {
+			code[w] = code[r]
+			w += 1
+			r += 1
+		}
+		if last { break }
+		if start == at - 1 { code[w] = 0xEB } else { code[w] = byte(code[at - 1] - 0x10) }
+		code[w + 1] = 0
+		w += 2
+		r = at + 4
+		_add(m, r, w, -1)
+	}
+	a.code = code[..w]
+	for l, x in a.labels {
+		k := _last(m, x)
+		while k >= 0 && m.align[k] >= a.aligned[l] { k -= 1 }
+		if k >= 0 { a.labels[l] = x + m.shift[k] }
+	}
+	for k, x in a.jump_at {
+		if short[k] {
+			// Its move ends behind the old distance; the new one is the byte before that.
+			i := _last(m, x + 4)
+			while m.align[i] >= 0 { i -= 1 }
+			a.jump_at[k] = x + 4 + m.shift[i] - 1
+			a.jump_short[k] = true
+		} else {
+			i := _last(m, x)
+			if i >= 0 { a.jump_at[k] = x + m.shift[i] }
+		}
+	}
+	for xs in [a.data_at, a.iat_at, a.call_at, a.site_ret, a.bound_at] { _shifted(m, xs) }
+	if lines := a.lines {
+		for i in 0..len(lines) / 2 {
+			k := _last(m, lines[2 * i])
+			if k >= 0 { lines[2 * i] += m.shift[k] }
+		}
+	}
+}

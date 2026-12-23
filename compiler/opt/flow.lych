@@ -71,12 +71,21 @@ fn resolve(fwd []int, b int) int {
 // and moves cold blocks to the end.
 // True when there was something to do.
 fn cleanup(f ir.Func) bool {
+	found := _FOUND | _AGAIN
 	changed := false
-	while cleanup_once(f) { changed = true }
+	while found & _AGAIN != 0 {
+		found = cleanup_once(f)
+		if found & _FOUND != 0 { changed = true }
+	}
 	return changed
 }
 
-fn cleanup_once(f ir.Func) bool {
+// What cleanup_once found: something to change, and that a block is only a jump now, which
+// another round follows.
+const _FOUND = 1
+const _AGAIN = 2
+
+fn cleanup_once(f ir.Func) int {
 	blocks := f.blocks
 	n := len(blocks)
 	changed := false
@@ -152,8 +161,10 @@ fn cleanup_once(f ir.Func) bool {
 		}
 	}
 	reorder := false
+	again := false
 	for b in 0..n {
 		if !seen[b] || blocks[b].cold { reorder = true }
+		if changed && seen[b] && fwd[b] == b && blocks[b].insts[0].op == ir.IR_JMP { again = true }
 	}
 	if reorder {
 		to := make([]int, n)
@@ -180,5 +191,7 @@ fn cleanup_once(f ir.Func) bool {
 			f.blocks = order
 		}
 	}
-	return changed
+	if again { return _FOUND | _AGAIN }
+	if changed { return _FOUND }
+	return 0
 }

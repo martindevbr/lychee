@@ -35,6 +35,8 @@ struct Opts {
 	ranges bool
 	// reuse of values already computed or loaded, and moving them out of loops
 	reuse bool
+	// ways into a test that settle it lead past it
+	thread bool
 	// a second copy of inner loops, without the checks that one look before the loop settles
 	guards bool
 	// smaller, larger and counted values without a jump
@@ -45,6 +47,8 @@ struct Opts {
 	vectors bool
 	// float constants of loops in registers, and the smaller and the larger float without a jump
 	floats bool
+	// ints of more than 32 bits stay in registers over a loop (hold)
+	ints bool
 	sum_run int
 	// the function that ir.IB_FMA stands for, or -1
 	fma int
@@ -53,7 +57,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, sum_run: -1, fma: -1, rounds: 3}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, select: on, sums: on, vectors: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -74,6 +78,7 @@ fn opts(text str) Opts {
 		if n == "early" { o.early = false }
 		if n == "ranges" { o.ranges = false }
 		if n == "reuse" { o.reuse = false }
+		if n == "thread" { o.thread = false }
 		if n == "guards" { o.guards = false }
 		if n == "select" { o.select = false }
 		if n == "sums" { o.sums = false }
@@ -151,7 +156,7 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 				dce(f)
 				cleanup(f)
 			}
-			if o.floats { hold(f) }
+			if o.floats { hold(f, o.ints) }
 		}
 	}
 }
@@ -211,44 +216,72 @@ fn exit_releases(funcs []?ir.Func, entry int, main int) {
 
 fn optimize(f ir.Func, o Opts, funcs []?ir.Func, inlinable []bool, copies Copies) {
 	cleanup(f)
-	if o.inline { inline(f, funcs, inlinable, copies) }
-	simplify(f, o)
+	if o.inline && inline(f, funcs, inlinable, copies) { cleanup(f) }
+	_simplify_clean(f, o)
 }
 
 // Every pass except inlining, in order.
 fn simplify(f ir.Func, o Opts) {
 	cleanup(f)
+	_simplify_clean(f, o)
+}
+
+fn _simplify_clean(f ir.Func, o Opts) {
+	rounds_left := true
 	for _ in 0..4 {
 		found := propagated(f, o.consts, o.copies)
-		if !(o.dce && dce(f)) && found == 0 { break }
+		if !(o.dce && dce(f)) && found == 0 {
+			rounds_left = false
+			break
+		}
 		// Joined blocks show copies to each other.
-		if !cleanup(f) && found < 2 { break }
+		if !cleanup(f) && found < 2 {
+			rounds_left = false
+			break
+		}
 	}
+	if o.thread && thread(f) {
+		propagate(f, o.consts, o.copies)
+		dce(f)
+		cleanup(f)
+	}
+	// Whether a pass changed something since the last one that cleans up.
+	dirty := false
+	paths := Paths{}
 	if o.reuse {
 		if reuse(f) {
 			propagate(f, o.consts, o.copies)
 			dce(f)
+			dirty = true
 		}
-		if hoist(f) && reuse(f) {
+		if hoist_on(f, paths) && reuse(f) {
 			propagate(f, o.consts, o.copies)
 			dce(f)
+			dirty = true
+			paths.known = false
 		}
 	}
-	if o.ranges && ranges(f) && o.consts { propagate(f, o.consts, o.copies) }
-	if o.guards && guards(f) {
+	if o.ranges && find_ranges(f, paths) {
+		if o.consts { propagate(f, o.consts, o.copies) }
+		dirty = true
+		paths.known = false
+	}
+	if o.guards && guards_on(f, paths) {
 		propagate(f, o.consts, o.copies)
 		dce(f)
 		if o.reuse && reuse(f) { propagate(f, o.consts, o.copies) }
+		dirty = true
 	}
-	if o.strength { strength(f, o.divide) }
-	if o.addr { addr(f) }
-	if o.rc { rc(f) }
+	if o.strength && strength(f, o.divide) { dirty = true }
+	if o.addr && addr(f) { dirty = true }
+	if o.rc && rc(f) { dirty = true }
 	if o.peep {
-		forward(f)
-		fuse(f)
+		if forward(f) { dirty = true }
+		if fuse(f) { dirty = true }
 	}
 	// After forward, which leaves one instruction of `n += 1`.
-	if o.select { op_select(f, o.floats) }
+	if o.select && op_select(f, o.floats) { dirty = true }
+	if !dirty && !rounds_left { return }
 	if o.dce { dce(f) }
 	cleanup(f)
 }

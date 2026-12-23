@@ -1,4 +1,4 @@
-// Pass: float constants of a loop, in registers.
+// Pass: constants of a loop, in registers: floats, and ints of more than 32 bits.
 //
 // No instruction takes a float as part of itself: a constant is made in a machine register and
 // moved to one for floats at each use. In a loop without calls it stays in a register instead,
@@ -10,8 +10,9 @@ import "../ir"
 // Constants held for one loop at most, of the 14 registers for floats.
 const OH_MOST = 6
 
-fn hold(f ir.Func) bool {
-	if !any(f.blocks, b => b.depth > 0 && any(b.insts, i => takes(i))) { return false }
+// `ints` for a target where they are worth it.
+fn hold(f ir.Func, ints bool) bool {
+	if !any(f.blocks, b => b.depth > 0 && any(b.insts, i => takes(i) || (ints && _large(i)))) { return false }
 	ls := op_loops(f) or Loops{preds: [], idom: [], all: []}
 	changed := false
 	for l in ls.all {
@@ -24,9 +25,16 @@ fn hold(f ir.Func) bool {
 		if calls || l.inside[before] { continue }
 		held := make([]int, 0)
 		regs := make([]int, 0)
+		room := 0
+		if ints { room = _room(f, l) }
 		for b, blk in f.blocks {
 			if !l.inside[b] || blk.cold { continue }
 			for i in blk.insts {
+				if room > 0 && _large(i) {
+					n := len(held)
+					i.b = oh_held(f, i.b, held, regs)
+					room -= len(held) - n
+				}
 				if !takes(i) { continue }
 				i.a = oh_held(f, i.a, held, regs)
 				i.b = oh_held(f, i.b, held, regs)
@@ -42,6 +50,47 @@ fn hold(f ir.Func) bool {
 		changed = true
 	}
 	return changed
+}
+
+// An operation on ints with a constant that no instruction holds. The low 32 bits are taken with a
+// move, and the lowest int has a comparison of its own.
+fn _large(i ir.Inst) bool {
+	return i.op == ir.IR_BIN && i.sub < ir.IB_FADD && !ir.is_reg(i.b) && !fits32(i.b) && i.b != 4294967295 && i.b != MIN && ir.is_reg(i.a)
+}
+
+// How many registers for ints a loop surely has left: those that hold something all along are the
+// ones that it reads and does not write, and the ones that are written more than once.
+fn _room(f ir.Func, l Loop) int {
+	ndef := def_counts(f)
+	inside := make([]bool, f.nv)
+	for b, blk in f.blocks {
+		if !l.inside[b] { continue }
+		for i in blk.insts {
+			if i.d >= 0 && ndef[i.d] == 1 { inside[i.d] = true }
+		}
+	}
+	busy := make([]bool, f.nv)
+	n := 0
+	regs := make([]int, 0)
+	for b, blk in f.blocks {
+		if !l.inside[b] { continue }
+		for i in blk.insts {
+			cut_ints(regs)
+			ir.uses(i, regs)
+			for r in regs {
+				if !inside[r] && !busy[r] {
+					busy[r] = true
+					n += 1
+				}
+			}
+		}
+	}
+	// Of the 14 some are for what a turn computes.
+	return min(9 - n, 4)
+}
+
+fn cut_ints(xs []int) {
+	while len(xs) > 0 { remove(xs, len(xs) - 1) }
 }
 
 fn takes(i ir.Inst) bool {
