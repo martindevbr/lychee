@@ -477,12 +477,31 @@ OTHER = ["o%d" % i for i in range(8)]
 SETS = ["s%d" % i for i in range(6)]
 
 
+class Conn(http.client.HTTPConnection):
+    """On Windows a connection to this machine may fail after seconds, in plain Python too (docs/TESTING.md): nothing
+    was sent then, so it is tried again, and counted. So are those that are reset later, in long runs: nobody
+    knows then whether the request was answered."""
+    again = 0
+    reset = 0
+
+    def connect(self):
+        for k in range(5):
+            try:
+                return super().connect()
+            except TimeoutError:
+                if os.name != "nt" or k == 4:
+                    raise
+                Conn.again += 1
+
+
 class Run:
     def __init__(self, port, seed, ops, clients):
         self.port, self.seed, self.ops, self.clients = port, seed, ops, clients
         self.lock = threading.Lock()
         self.sent, self.seen, self.wrong = {}, [], []
         self.codes = {}
+        # The request that each client is at, and since when.
+        self.at = {}
         # For a run in parts: which one, and the cookies of the clients.
         self.part, self.cookies = None, None
 
@@ -490,7 +509,7 @@ class Run:
         """Payments one after the other: nobody disturbs them, so the thread that writes gets them,
         and finds that they do something outside before they write."""
         for i in range(16):
-            conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+            conn = Conn("127.0.0.1", self.port, timeout=60)
             op = "a%s-%d" % ("" if self.part is None else self.part, i)
             conn.request("POST", "/do/pay", urllib.parse.urlencode({"id": op, "read": KEYS[i], "write": KEYS[i], "later": ""}), {"Content-Type": "application/x-www-form-urlencoded"})
             r = conn.getresponse()
@@ -499,18 +518,26 @@ class Run:
 
     def client(self, me):
         rnd = random.Random(self.seed * 1000 + me + 100000 * (self.part or 0))
-        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=60)
+        conn = Conn("127.0.0.1", self.port, timeout=60)
         cookie, n = "", 0
 
         def some(keys, most):
             return rnd.sample(keys, rnd.randrange(most + 1))
         for i in range(self.ops):
+            self.at[me] = (i, time.time())
             head = {"Cookie": cookie} if cookie else {}
             if rnd.random() < 0.4:
                 keys = some(KEYS, 12) + some(SETS, 2)
-                conn.request("GET", "/see?keys=" + ",".join(keys), headers=head)
-                r = conn.getresponse()
-                body = r.read().decode()
+                try:
+                    conn.request("GET", "/see?keys=" + ",".join(keys), headers=head)
+                    r = conn.getresponse()
+                    body = r.read().decode()
+                except ConnectionResetError:
+                    if os.name != "nt" or self.part is None:
+                        raise
+                    Conn.reset += 1
+                    conn.close()
+                    continue
                 if r.status in (500, 503) and self.part is not None:
                     continue
                 if r.status != 200:
@@ -528,9 +555,19 @@ class Run:
                     # What it writes rests on what it read.
                     read = list(dict.fromkeys(read + write))
                 form = urllib.parse.urlencode({"id": op, "read": ",".join(read), "write": ",".join(write), "later": ",".join(some(KEYS, 2))})
-                conn.request("POST", "/do/" + kind, form, dict(head, **{"Content-Type": "application/x-www-form-urlencoded"}))
-                r = conn.getresponse()
-                body = r.read().decode()
+                try:
+                    conn.request("POST", "/do/" + kind, form, dict(head, **{"Content-Type": "application/x-www-form-urlencoded"}))
+                    r = conn.getresponse()
+                    body = r.read().decode()
+                except ConnectionResetError:
+                    if os.name != "nt" or self.part is None:
+                        raise
+                    Conn.reset += 1
+                    conn.close()
+                    with self.lock:
+                        # As after an error in the middle: it may be there, but once.
+                        self.sent[op] = (kind, 500, "")
+                    continue
                 with self.lock:
                     self.sent[op] = (kind, r.status, body)
                     self.codes[(kind, r.status)] = self.codes.get((kind, r.status), 0) + 1
@@ -557,7 +594,8 @@ class Run:
         try:
             self.alone() if me is None else self.client(me)
         except Exception as e:
-            self.wrong.append("client %s: %r" % (me, e))
+            i, since = self.at.get(me, (0, time.time()))
+            self.wrong.append("client %s, request %d, after %.1f s, %s: %r" % (me, i, time.time() - since, time.strftime("%H:%M:%S"), e))
 
 
 def model(run, rows, final, paid_twice, paid, again, injected=False):
@@ -675,7 +713,7 @@ def one(tmp, exe, seed, ops, clients, kill=False):
     try:
         for _ in range(100):
             try:
-                c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+                c = Conn("127.0.0.1", port, timeout=5)
                 c.request("GET", "/see")
                 c.getresponse().read()
                 break
@@ -692,7 +730,7 @@ def one(tmp, exe, seed, ops, clients, kill=False):
             run.wrong = [x for x in run.wrong if not x.startswith("client ")]
             return run, after_kill(run, exe, tmp, env), ""
         run.go()
-        c = http.client.HTTPConnection("127.0.0.1", port, timeout=20)
+        c = Conn("127.0.0.1", port, timeout=20)
         c.request("GET", "/stop")
         c.getresponse().read()
         out = p.communicate(timeout=30)[0]
@@ -734,7 +772,7 @@ class Visitor:
     """A browser with one session, which sends the token of the page it saw last."""
 
     def __init__(self, port):
-        self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        self.conn = Conn("127.0.0.1", port, timeout=60)
         self.cookie, self.token, self.at = "", "", ""
 
     def ask(self, method, path, **fields):
@@ -936,7 +974,7 @@ def hurt(run, ask, tmp, a):
         run.go(False)
         for kind, status, body in list(run.sent.values())[n:]:
             codes[status] = codes.get(status, 0) + 1
-        if time.time() - t > 8:
+        if time.time() - t > (25 if os.name == "nt" else 8):
             run.wrong.append("%d requests took %d s while the disk %s" % (len(run.sent) - n, time.time() - t, a.disk))
             break
         time.sleep(0.2)
@@ -967,12 +1005,18 @@ def errors(tmp, exe, seed, a):
     def ask(path):
         end = time.time() + 10
         while True:
-            c = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
-            c.request("GET", path)
-            r = c.getresponse()
-            said = r.read().decode()
+            c = Conn("127.0.0.1", port, timeout=60)
+            try:
+                c.request("GET", path)
+                r = c.getresponse()
+                said = r.read().decode()
+            except ConnectionResetError:
+                if os.name != "nt":
+                    raise
+                Conn.reset += 1
+                continue
             # While a database is over every path gets 503.
-            if r.status == 200 or path == "/alive" or time.time() > end:
+            if r.status != 503 or path == "/alive" or time.time() > end:
                 return said
             time.sleep(0.01)
 
@@ -1144,6 +1188,8 @@ def main():
             elif seed == a.first:
                 print("seed %d: ok, %d requests, %d pages compared, %d answered 503; %s" % (seed, a.ops * a.clients, len(run.seen), again, sorted(run.codes.items())))
             sys.stdout.flush()
+    if Conn.again or Conn.reset:
+        print("the network of this machine: %d connections were tried again, and %d were reset" % (Conn.again, Conn.reset))
     print("%d seeds, %d wrong" % (a.seeds, bad))
     return 1 if bad else 0
 
