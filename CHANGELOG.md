@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **New HTTPS connections take about a third less time:** key exchange and signatures use the wide multiplications of newer processors, and an X25519 key pair a table that is read whole each time. Programs that use TLS are about 24 KB larger.
 - Floats with an exponent, such as `1.5e-7`, are read from text about 12 times faster.
 - `http_serve` reads requests with a third fewer instructions. On Windows an unchanged program starts again without being written anew.
 - **JSON into structs** takes about a third less time than in 0.17, writing it about half.
