@@ -63,6 +63,9 @@ Also not taken: paths from the project's root (they need a root, and single prog
 | the same for the instructions of ARM64 | 44,972 tokens | 38,544 |
 | instructions to check it, to build it | 1,062 and 3,908 million | 1,050 and 3,900 million |
 | memory to check it, to build it | 121 and 199 MB | 111 and 189 MB |
+| the language server after an edit of the checker's main file | 125 ms | 53 ms |
+
+It also found an error in the compiler: types of the same name in two packages were compared and printed wrong (`tests/same_names.lych`).
 
 **What was awkward**, as wishes for the language and its messages:
 
