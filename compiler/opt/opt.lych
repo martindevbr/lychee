@@ -1,0 +1,332 @@
+// Passes over the intermediate form.
+// Each one changes an ir.Func in place and can be switched off by name (see `opts`).
+//
+// Two rules of ir/ir.lych matter here. The fields an instruction does not use are 0 (d is -1),
+// so that every register among a, b, c and args is read. And a constant computed here may not
+// look like a register: the folding leaves such an operation as it is.
+
+import "../ir"
+
+const MIN = 0x8000000000000000
+const MAX = 9223372036854775807
+
+struct Opts {
+	// constant folding and propagation
+	consts bool
+	// copy propagation
+	copies bool
+	// dead code elimination
+	dce bool
+	// removal of redundant retain/release pairs
+	rc bool
+	// inlining of small functions
+	inline bool
+	// multiplication and division by constants
+	strength bool
+	// division by constants too; off for a target whose own compiler does it better
+	divide bool
+	// folding of address arithmetic into memory operands
+	addr bool
+	// small local rewrites: results written straight to their destination, compare and branch
+	peep bool
+	// return ahead of the prologue on a leading test (done by the emitter)
+	early bool
+	// removal of overflow and bounds checks that the values make unnecessary
+	ranges bool
+	// reuse of values already computed or loaded, and moving them out of loops
+	reuse bool
+	// a second copy of inner loops, without the checks that one look before the loop settles
+	guards bool
+	// smaller, larger and counted values without a jump
+	select bool
+	// sums of lists with vectors, by the routine at index sum_run; -1 for a target without it
+	sums bool
+	// loops over lists with vectors, for a target that has them
+	vectors bool
+	// float constants of loops in registers, and the smaller and the larger float without a jump
+	floats bool
+	sum_run int
+	// the function that ir.IB_FMA stands for, or -1
+	fma int
+	// how deep a function that calls itself is expanded into itself; less where room is short
+	rounds int
+}
+
+fn op_all(on bool) Opts {
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, sum_run: -1, fma: -1, rounds: 3}
+}
+
+// The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
+// comma separated list of the passes to turn off. `borrow` is read by `lower.new`.
+fn opts(text str) Opts {
+	o := op_all(true)
+	for p in split(text, ",") {
+		n := trim(p)
+		if n == "0" || n == "none" { o = op_all(false) }
+		if n == "consts" { o.consts = false }
+		if n == "copies" { o.copies = false }
+		if n == "dce" { o.dce = false }
+		if n == "rc" { o.rc = false }
+		if n == "inline" { o.inline = false }
+		if n == "strength" { o.strength = false }
+		if n == "addr" { o.addr = false }
+		if n == "peep" { o.peep = false }
+		if n == "early" { o.early = false }
+		if n == "ranges" { o.ranges = false }
+		if n == "reuse" { o.reuse = false }
+		if n == "guards" { o.guards = false }
+		if n == "select" { o.select = false }
+		if n == "sums" { o.sums = false }
+		if n == "vectors" { o.vectors = false }
+		if n == "floats" { o.floats = false }
+	}
+	return o
+}
+
+// Largest weighted size of a function that is copied into its callers.
+const INLINE_LIMIT = 16
+// The same for a function that calls itself and is expanded into itself, and how much of it
+// there may be then.
+const RECURSIVE_LIMIT = 24
+const RECURSIVE_ROOM = 180
+
+// How often a function of that size is expanded into itself: each time, every call left in it
+// becomes a copy of the function as it was written.
+fn op_rounds(f ir.Func, me int, cost int) int {
+	calls := 0
+	for b in f.blocks { calls += len(filter(b.insts, i => i.op == ir.IR_CALL && i.x == me)) }
+	own := cost - 5 * calls
+	rounds := 0
+	copies := 1
+	leaves := calls
+	while rounds < 3 {
+		copies += leaves
+		leaves *= calls
+		if own * copies + 5 * leaves > RECURSIVE_ROOM { break }
+		rounds += 1
+	}
+	return rounds
+}
+
+// Optimizes every function, callees before callers, so that a call can be replaced by the
+// finished body of a small callee.
+fn op_run(funcs []?ir.Func, o Opts) {
+	run_noted(funcs, o, copies(false))
+}
+
+// The same, and fills in which copies were made.
+fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
+	if o.fma >= 0 { op_fma(funcs, o.fma) }
+	inlinable := make([]bool, len(funcs))
+	quiet := make([]bool, len(funcs))
+	for i in postorder(funcs) {
+		if f := funcs[i] {
+			if o.reuse { mark_quiet(f, quiet) }
+			optimize(f, o, funcs, inlinable, copies)
+			recursive := calls(f, i)
+			cost := op_cost(f)
+			if o.inline && recursive && cost <= RECURSIVE_LIMIT {
+				// A small function that calls itself receives a copy of its own body at each
+				// of those calls, up to three deep: those levels then run without a call.
+				funcs[i] = op_copy(f)
+				inlinable[i] = true
+				for _ in 0..min(op_rounds(f, i, cost), o.rounds) { inline(f, funcs, inlinable, copies) }
+				inlinable[i] = false
+				simplify(f, o)
+				funcs[i] = f
+			}
+			inlinable[i] = o.inline && !recursive && cost <= INLINE_LIMIT
+			quiet[i] = is_quiet(f)
+		}
+	}
+	// At the end, since it makes functions longer and copies of them would cost more.
+	if o.sum_run < 0 && !o.vectors && !o.floats { return }
+	for of in funcs {
+		if f := of {
+			if !any(f.blocks, b => b.depth > 0) { continue }
+			changed := o.sum_run >= 0 && sums(f, o.sum_run)
+			if o.vectors && vectors(f) { changed = true }
+			if changed {
+				propagate(f, o.consts, o.copies)
+				dce(f)
+				cleanup(f)
+			}
+			if o.floats { hold(f) }
+		}
+	}
+}
+
+// Makes one operation of each call of the function that computes a * b + c, so that a loop with it
+// counts as one without calls.
+fn op_fma(funcs []?ir.Func, routine int) {
+	for of in funcs {
+		if f := of {
+			for b in f.blocks {
+				for i in b.insts {
+					if i.op != ir.IR_CALL || i.x != routine || i.d < 0 { continue }
+					args := i.args or []
+					i.op = ir.IR_BIN
+					i.sub = ir.IB_FMA
+					i.a = args[0]
+					i.b = args[1]
+					i.c = args[2]
+					i.x = 0
+					i.y = 0
+					i.args = none
+				}
+			}
+		}
+	}
+}
+
+// The program ends when `main` returns, so what `main` releases last goes back to the system
+// at once with the rest of the memory. Drops the releases right before its returns, unless
+// something besides `entry` can call it. Objects have no finalizers, so nothing is skipped
+// but the work of freeing them one by one.
+fn exit_releases(funcs []?ir.Func, entry int, main int) {
+	from_entry := false
+	for k, of in funcs {
+		if f := of {
+			for b in f.blocks {
+				for i in b.insts {
+					if (i.op == ir.IR_CALL || i.op == ir.IR_FNADDR) && i.x == main {
+						if k != entry { return }
+						from_entry = true
+					}
+				}
+			}
+		}
+	}
+	if !from_entry { return }
+	if f := funcs[main] {
+		for b in f.blocks {
+			last := op_last(b)
+			if last.op != ir.IR_RET { continue }
+			remove(b.insts, len(b.insts) - 1)
+			while len(b.insts) > 0 && op_last(b).op == ir.IR_RELEASE { remove(b.insts, len(b.insts) - 1) }
+			append(b.insts, last)
+		}
+	}
+}
+
+fn optimize(f ir.Func, o Opts, funcs []?ir.Func, inlinable []bool, copies Copies) {
+	cleanup(f)
+	if o.inline { inline(f, funcs, inlinable, copies) }
+	simplify(f, o)
+}
+
+// Every pass except inlining, in order.
+fn simplify(f ir.Func, o Opts) {
+	cleanup(f)
+	for _ in 0..4 {
+		found := propagated(f, o.consts, o.copies)
+		if !(o.dce && dce(f)) && found == 0 { break }
+		// Joined blocks show copies to each other.
+		if !cleanup(f) && found < 2 { break }
+	}
+	if o.reuse {
+		if reuse(f) {
+			propagate(f, o.consts, o.copies)
+			dce(f)
+		}
+		if hoist(f) && reuse(f) {
+			propagate(f, o.consts, o.copies)
+			dce(f)
+		}
+	}
+	if o.ranges && ranges(f) && o.consts { propagate(f, o.consts, o.copies) }
+	if o.guards && guards(f) {
+		propagate(f, o.consts, o.copies)
+		dce(f)
+		if o.reuse && reuse(f) { propagate(f, o.consts, o.copies) }
+	}
+	if o.strength { strength(f, o.divide) }
+	if o.addr { addr(f) }
+	if o.rc { rc(f) }
+	if o.peep {
+		forward(f)
+		fuse(f)
+	}
+	// After forward, which leaves one instruction of `n += 1`.
+	if o.select { op_select(f, o.floats) }
+	if o.dce { dce(f) }
+	cleanup(f)
+}
+
+// The functions that function i calls by name.
+fn callees(funcs []?ir.Func, i int) []int {
+	out := make([]int, 0)
+	if f := funcs[i] {
+		for b in f.blocks {
+			for k in b.insts {
+				if k.op == ir.IR_CALL && k.x >= 0 && funcs[k.x] != none { append(out, k.x) }
+			}
+		}
+	}
+	return out
+}
+
+struct Visit {
+	func int
+	callees []int
+	next int
+}
+
+// Functions in an order where every callee comes before its callers, except inside cycles.
+fn postorder(funcs []?ir.Func) []int {
+	n := len(funcs)
+	seen := make([]bool, n)
+	order := make([]int, 0)
+	stack := make([]Visit, 0)
+	for root in 0..n {
+		if funcs[root] == none || seen[root] { continue }
+		seen[root] = true
+		append(stack, Visit{func: root, callees: callees(funcs, root)})
+		while len(stack) > 0 {
+			v := stack[len(stack) - 1]
+			if v.next < len(v.callees) {
+				c := v.callees[v.next]
+				v.next += 1
+				if !seen[c] {
+					seen[c] = true
+					append(stack, Visit{func: c, callees: callees(funcs, c)})
+				}
+			} else {
+				append(order, v.func)
+				remove(stack, len(stack) - 1)
+			}
+		}
+	}
+	return order
+}
+
+fn calls(f ir.Func, me int) bool {
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_CALL && i.x == me { return true }
+		}
+	}
+	return false
+}
+
+// Size of a function as seen by a caller that would receive a copy. Calls and the cold
+// paths of releases and traps weigh more, since they are what a call site saves.
+fn op_cost(f ir.Func) int {
+	cost := 0
+	for b in f.blocks {
+		for i in b.insts {
+			op := i.op
+			if op == ir.IR_JMP { continue }
+			if op == ir.IR_CALL {
+				cost += 5
+			} else if op == ir.IR_RELEASE || op == ir.IR_SYSCALL {
+				cost += 4
+			} else if op == ir.IR_TRAP || op == ir.IR_COPY || op == ir.IR_FILL {
+				cost += 3
+			} else {
+				cost += 1
+			}
+		}
+	}
+	return cost
+}

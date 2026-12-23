@@ -1,0 +1,474 @@
+// A simulator of ARM64 programs: system calls, threads and signals. The calls go to the Linux that runs the simulator.
+//
+// Numbers and a few structures differ from those of x86-64 and are changed on the way. The
+// threads of the program share the one thread of the simulator, so a call that would wait is made
+// only when it does not have to, and is tried again later.
+
+import "std/fs"
+import "std/host"
+
+// Waits.
+const AW_NONE = 0
+const AW_FUTEX = 1
+const AW_AGAIN = 2
+
+// The answer of a call that has to be made again: no Linux gives it.
+const AH_AGAIN = -1000000
+
+fn now() int { return time_ms() }
+
+// A call of the system of this computer, with addresses as they are.
+fn sys(s Sim, n int, a []int) int {
+	return host_call(n, a, s.mem, 0)
+}
+
+fn _get(s Sim, p int) int {
+	at := place(s, p, 8, AX_READ)
+	s.fault = 0
+	if at < 0 { return 0 }
+	return mem_get64(s.mem, at)
+}
+
+fn put(s Sim, p int, v int) {
+	mem_put64(s.mem, p - s.base, v)
+}
+
+fn _text(s Sim, p int) str {
+	out := make([]byte, 0)
+	k := p - s.base
+	while s.mem[k] != 0 {
+		append(out, s.mem[k])
+		k += 1
+	}
+	return str(out)
+}
+
+fn place_text(s Sim, p int, text str) {
+	mem_copy(s.mem, p - s.base, bytes(text), 0, len(text))
+	s.mem[p - s.base + len(text)] = 0
+}
+
+// ---- pages ----
+
+fn _round(n int) int { return (n + 4095) & -4096 }
+
+fn protect(s Sim, p int, n int, how int) bool {
+	first := (p - s.low) >> AX_PAGE
+	count := _round(n) >> AX_PAGE
+	if s.host.data > 0 {
+		// RLIMIT_DATA counts the pages that can be written.
+		were := 0
+		for k in first..first + count {
+			if int(s.pages[k]) & AX_WRITE != 0 { were += 1 }
+		}
+		more := 0 - were
+		if how & AX_WRITE != 0 { more += count }
+		if more > 0 && (s.host.written + more) << AX_PAGE > s.host.data { return false }
+		s.host.written += more
+	}
+	mem_fill(s.pages, first, count, how)
+	return true
+}
+
+// mmap, only of memory without a file. Pieces that came back are used again first.
+fn _map(s Sim, n int, how int) int {
+	h := s.host
+	n = _round(n)
+	p := 0
+	for k in 0..len(h.free_n) {
+		if h.free_n[k] < n { continue }
+		p = h.free_at[k]
+		h.free_at[k] += n
+		h.free_n[k] -= n
+		if h.free_n[k] == 0 {
+			remove(h.free_at, k)
+			remove(h.free_n, k)
+		}
+		break
+	}
+	if p == 0 {
+		if h.next + n > s.base + len(s.mem) { return -12 }
+		p = h.next
+		h.next += n
+	}
+	if !protect(s, p, n, how & 7) {
+		append(h.free_at, p)
+		append(h.free_n, n)
+		return -12
+	}
+	return p
+}
+
+fn _unmap(s Sim, p int, n int) int {
+	if p < s.base || n <= 0 { return -22 }
+	n = _round(n)
+	protect(s, p, n, 0)
+	// MADV_DONTNEED: zeros the next time.
+	sys(s, 28, [p, n, 4, 0, 0, 0])
+	append(s.host.free_at, p)
+	append(s.host.free_n, n)
+	return 0
+}
+
+// ---- threads ----
+
+fn thread(id int) Thread {
+	return Thread{id: id, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+}
+
+fn running(s Sim) int {
+	return len(filter(s.threads, t => !t.done))
+}
+
+// clone. With the flag for shared memory a thread of the simulator, else a real fork.
+fn _clone(s Sim, t Thread, a []int) int {
+	if a[0] & 0x100 == 0 {
+		r := sys(s, 57, [0, 0, 0, 0, 0, 0])
+		if r == 0 {
+			for o in s.threads {
+				if o.id != t.id { o.done = true }
+			}
+		}
+		return r
+	}
+	c := thread(1000 + len(s.threads))
+	for k in 0..34 { c.x[k] = t.x[k] }
+	for k in 0..32 {
+		c.d[k] = t.d[k]
+		c.hi[k] = t.hi[k]
+	}
+	c.x[32] = a[1]
+	c.x[0] = 0
+	c.pc = t.pc
+	// What the new thread reads is at least as new as this call.
+	c.floor = s.clock
+	if a[0] & 0x100000 != 0 { mem_put32(s.mem, a[2] - s.base, c.id) }
+	if a[0] & 0x200000 != 0 { c.clear = a[4] }
+	append(s.threads, c)
+	return c.id
+}
+
+fn _end(s Sim, t Thread) {
+	t.done = true
+	drain(s, t)
+	if t.clear != 0 {
+		mem_put32(s.mem, t.clear - s.base, 0)
+		_wake(s, t.clear, 1 << 30)
+	}
+}
+
+fn _wake(s Sim, p int, n int) int {
+	woken := 0
+	for t in s.threads {
+		if woken < n && !t.done && t.waits == AW_FUTEX && t.futex == p {
+			t.waits = AW_NONE
+			t.x[0] = 0
+			woken += 1
+		}
+	}
+	return woken
+}
+
+fn _futex(s Sim, t Thread, a []int) int {
+	op := a[1] & 127
+	if op == 1 { return _wake(s, a[0], a[2]) }
+	if op != 0 { return -38 }
+	at := place(s, a[0], 4, AX_READ)
+	if at < 0 {
+		s.fault = 0
+		return -14
+	}
+	if mem_get32(s.mem, at) != a[2] & 0xFFFFFFFF { return -11 }
+	t.waits = AW_FUTEX
+	t.futex = a[0]
+	t.until = 0
+	if a[3] != 0 { t.until = now() + _millis(s, a[3], 1000000) }
+	return 0
+}
+
+// The time in a structure of seconds and a part of them, in ms and not less than asked for.
+fn _millis(s Sim, p int, unit int) int {
+	return _get(s, p) * 1000 + (_get(s, p + 8) + unit - 1) / unit
+}
+
+// ---- calls that can wait ----
+
+fn _late(t Thread, ms int) bool {
+	if ms < 0 { return false }
+	if t.since == 0 { return ms == 0 }
+	return now() - t.since >= ms
+}
+
+// Whether a descriptor can be read (or written) at once, or is one that never waits.
+fn _ready(s Sim, fd int, write bool) bool {
+	flags := sys(s, 72, [fd, 3, 0, 0, 0, 0])
+	if flags < 0 || flags & 2048 != 0 { return true }
+	h := s.host.scratch
+	events := 1
+	if write { events = 4 }
+	put(s, h, (fd & 0xFFFFFFFF) | (events << 32))
+	return sys(s, 7, [h, 1, 0, 0, 0, 0]) != 0
+}
+
+fn _patient(s Sim, t Thread, n int, a []int, write bool) int {
+	if running(s) == 1 || _ready(s, a[0], write) { return sys(s, n, a) }
+	key := "${a[0]} ${write}"
+	if _late(t, s.host.limits[key] or -1) { return -11 }
+	return AH_AGAIN
+}
+
+// ---- structures ----
+
+// What newfstatat and fstat fill in: 144 bytes on x86-64, 128 on ARM64.
+fn _stat(s Sim, to int, r int) int {
+	if r != 0 { return r }
+	h := s.host.scratch
+	links := _get(s, h + 16)
+	mode := _get(s, h + 24)
+	w := [_get(s, h), _get(s, h + 8), (mode & 0xFFFFFFFF) | (links << 32), (mode >> 32 & 0xFFFFFFFF) | (_get(s, h + 32) << 32), _get(s, h + 40), 0, _get(s, h + 48), _get(s, h + 56) & 0xFFFFFFFF, _get(s, h + 64)]
+	for k in 0..9 { put(s, to + 8 * k, w[k]) }
+	for k in 0..6 { put(s, to + 72 + 8 * k, _get(s, h + 72 + 8 * k)) }
+	return 0
+}
+
+fn _epoll(s Sim, t Thread, a []int) int {
+	h := s.host.scratch + 4096
+	most := min(a[2], 4000)
+	ms := a[3]
+	if running(s) > 1 { ms = 0 }
+	r := sys(s, 232, [a[0], h, most, ms, 0, 0])
+	if r == 0 && running(s) > 1 && !_late(t, a[3]) { return AH_AGAIN }
+	for k in 0..max(r, 0) {
+		at := h - s.base + 12 * k
+		put(s, a[1] + 16 * k, mem_get32(s.mem, at))
+		put(s, a[1] + 16 * k + 8, mem_get64(s.mem, at + 4))
+	}
+	return r
+}
+
+fn _poll(s Sim, t Thread, a []int) int {
+	ms := -1
+	if a[2] != 0 { ms = _millis(s, a[2], 1000000) }
+	if running(s) == 1 { return sys(s, 7, [a[0], a[1], ms, 0, 0, 0]) }
+	r := sys(s, 7, [a[0], a[1], 0, 0, 0, 0])
+	if r != 0 || _late(t, ms) { return r }
+	return AH_AGAIN
+}
+
+// Flags of open: the bits for directories and links.
+fn _open_flags(v int) int {
+	return (v & (0xC000 ^ -1)) | ((v & 0xC000) << 2)
+}
+
+// execve. A program for ARM64 is given to this simulator again.
+fn _exec(s Sim, a []int) int {
+	path := _text(s, a[0])
+	// The script of readlink below: the program itself.
+	if path == "${s.host.path}.sh" { path = s.host.path }
+	head := bytes(read_file(path) or "")
+	if len(head) < 20 || head[0] != 0x7F || head[18] != 183 { return sys(s, 59, a) }
+	h := s.host.scratch + 8192
+	place_text(s, h, exe_path())
+	place_text(s, h + 4096, path)
+	list := h + 8192
+	put(s, list, h)
+	rest := list + 8
+	limit := max(s.host.limit_next, s.host.data)
+	if limit > 0 {
+		place_text(s, h + 4000, "data=${limit}")
+		put(s, rest, h + 4000)
+		rest += 8
+	}
+	put(s, rest, h + 4096)
+	k := 1
+	while _get(s, a[1] + 8 * k) != 0 {
+		put(s, rest + 8 * k, _get(s, a[1] + 8 * k))
+		k += 1
+	}
+	put(s, rest + 8 * k, 0)
+	return sys(s, 59, [h, list, a[2], 0, 0, 0])
+}
+
+// ---- signals ----
+
+fn _action(s Sim, a []int) int {
+	h := s.host
+	if a[2] != 0 { mem_fill(s.mem, a[2] - s.base, 32, 0) }
+	if a[1] == 0 { return 0 }
+	to := _get(s, a[1])
+	h.handlers[a[0]] = to
+	// The stop signals reach the simulator, which passes them on.
+	if contains([1, 2, 15], a[0]) && to > 1 { s.host.stops = stopping() || true }
+	// Whether a signal is left out is told to the system: SIG_DFL and SIG_IGN.
+	if a[0] == 13 || (to < 2 && a[0] != 11) { return sys(s, 13, [13, a[1], 0, 8, 0, 0]) }
+	return 0
+}
+
+// Calls the handler of a signal in thread t: the frame of the kernel on its stack for signals.
+fn deliver(s Sim, t Thread, sig int, address int) bool {
+	to := s.host.handlers[sig] or 0
+	if to < 2 { return false }
+	drain(s, t)
+	sp := t.x[32]
+	if t.alt != 0 && (sp < t.alt || sp > t.alt + t.alt_size) { sp = t.alt + t.alt_size }
+	sp = (sp - 4800) & -16
+	uc := sp + 128
+	if place(s, sp, 4800, AX_WRITE) < 0 { return false }
+	mem_fill(s.mem, sp - s.base, 4800, 0)
+	put(s, sp, sig)
+	put(s, uc + 176, address)
+	for k in 0..31 { put(s, uc + 184 + 8 * k, t.x[k]) }
+	put(s, uc + 432, t.x[32])
+	put(s, uc + 440, t.pc)
+	flags := 0
+	for k, f in [t.v, t.c, t.z, t.n] {
+		if f { flags = flags | (1 << (28 + k)) }
+	}
+	put(s, uc + 448, flags)
+	for k in 0..32 {
+		put(s, uc + 1024 + 8 * k, t.d[k])
+		put(s, uc + 1280 + 8 * k, t.hi[k])
+	}
+	t.x[0] = sig
+	t.x[1] = sp
+	t.x[2] = uc
+	t.x[30] = s.host.handlers[1000 + sig] or 0
+	t.x[32] = sp
+	t.pc = to
+	return true
+}
+
+fn _return(s Sim, t Thread) {
+	uc := t.x[32] + 128
+	for k in 0..31 { t.x[k] = _get(s, uc + 184 + 8 * k) }
+	t.x[32] = _get(s, uc + 432)
+	t.pc = _get(s, uc + 440)
+	flags := _get(s, uc + 448)
+	t.v = (flags >> 28) & 1 == 1
+	t.c = (flags >> 29) & 1 == 1
+	t.z = (flags >> 30) & 1 == 1
+	t.n = (flags >> 31) & 1 == 1
+	for k in 0..32 {
+		t.d[k] = _get(s, uc + 1024 + 8 * k)
+		t.hi[k] = _get(s, uc + 1280 + 8 * k)
+	}
+}
+
+// ---- the calls ----
+
+// Numbers on ARM64 and on x86-64, for calls whose arguments are the same.
+fn ah_same() []int {
+	return [64, 1, 57, 3, 62, 8, 29, 16, 67, 17, 68, 18, 172, 39, 198, 41, 210, 48, 200, 49, 201, 50, 204, 51, 205, 52, 209, 55, 129, 62, 25, 72, 32, 73, 82, 74, 83, 75, 46, 77, 154, 109, 167, 157, 49, 80, 135, 14, 137, 128, 157, 112, 165, 98, 173, 110, 74, 289, 199, 53, 61, 217, 113, 228, 20, 291, 59, 293, 261, 302, 278, 318, 34, 258, 35, 263, 276, 316, 53, 268, 24, 292, 78, 267]
+}
+
+fn call(s Sim, t Thread, same map[int]int) int {
+	n := t.x[8]
+	a := t.x[..6]
+	if n == 98 { return _futex(s, t, a) }
+	if n == 222 { return _map(s, a[1], a[2]) }
+	if n == 215 { return _unmap(s, a[0], a[1]) }
+	if n == 226 {
+		if !protect(s, a[0], a[1], a[2] & 7) { return -12 }
+		return 0
+	}
+	if n == 233 {
+		// madvise: MADV_DONTNEED makes the pages zero, the rest is advice.
+		if a[2] != 4 { return 0 }
+		return sys(s, 28, a)
+	}
+	if n == 220 { return _clone(s, t, a) }
+	if n == 93 {
+		_end(s, t)
+		// The last thread ends the program.
+		if running(s) == 0 {
+			s.stopped = true
+			s.code_ = a[0] & 255
+		}
+		return 0
+	}
+	if n == 94 {
+		s.stopped = true
+		s.code_ = a[0] & 255
+		return 0
+	}
+	if n == 134 {
+		s.host.handlers[1000 + a[0]] = 0
+		if a[1] != 0 { s.host.handlers[1000 + a[0]] = _get(s, a[1] + 16) }
+		return _action(s, a)
+	}
+	if n == 139 {
+		_return(s, t)
+		return t.x[0]
+	}
+	if n == 132 {
+		t.alt = _get(s, a[0])
+		t.alt_size = _get(s, a[0] + 16)
+		return 0
+	}
+	// read, recvfrom; write, sendto; accept, accept4
+	if n == 63 { return _patient(s, t, 0, a, false) }
+	if n == 207 { return _patient(s, t, 45, a, false) }
+	if n == 64 && running(s) > 1 { return _patient(s, t, 1, a, true) }
+	if n == 206 { return _patient(s, t, 44, a, true) }
+	if n == 202 { return _patient(s, t, 43, a, false) }
+	if n == 242 { return _patient(s, t, 288, a, false) }
+	if n == 203 { return sys(s, 42, a) }
+	if n == 208 {
+		if a[1] == 1 && (a[2] == 20 || a[2] == 21) {
+			ms := _millis(s, a[3], 1000)
+			if ms == 0 { ms = -1 }
+			s.host.limits["${a[0]} ${a[2] == 21}"] = ms
+		}
+		return sys(s, 54, a)
+	}
+	if n == 56 { return sys(s, 257, [a[0], a[1], _open_flags(a[2]), a[3], 0, 0]) }
+	if n == 80 { return _stat(s, a[1], sys(s, 5, [a[0], s.host.scratch, 0, 0, 0, 0])) }
+	if n == 79 { return _stat(s, a[2], sys(s, 262, [a[0], a[1], s.host.scratch, a[3], 0, 0])) }
+	if n == 73 { return _poll(s, t, a) }
+	if n == 22 { return _epoll(s, t, a) }
+	if n == 21 {
+		// struct epoll_event has 12 bytes on x86-64.
+		h := s.host.scratch
+		if a[3] != 0 {
+			mem_put32(s.mem, h - s.base, _get(s, a[3]) & 0xFFFFFFFF)
+			mem_put64(s.mem, h - s.base + 4, _get(s, a[3] + 8))
+		}
+		return sys(s, 233, [a[0], a[1], a[2], h, 0, 0])
+	}
+	if n == 101 {
+		ms := _millis(s, a[0], 1000000)
+		if running(s) == 1 { return sys(s, 35, a) }
+		if _late(t, ms) { return 0 }
+		return AH_AGAIN
+	}
+	if n == 260 {
+		if running(s) == 1 || a[2] & 1 == 1 { return sys(s, 61, a) }
+		r := sys(s, 61, [a[0], a[1], a[2] | 1, a[3], 0, 0])
+		if r == 0 { return AH_AGAIN }
+		return r
+	}
+	if n == 221 { return _exec(s, a) }
+	if n == 261 && a[1] == 2 && a[2] != 0 {
+		// The simulator needs more memory than the program may have: it keeps the limit itself.
+		s.host.limit_next = _get(s, a[2])
+		return 0
+	}
+	if n == 123 {
+		put(s, a[2], 3)
+		return 8
+	}
+	if n == 78 && _text(s, a[1]) == "/proc/self/exe" {
+		// A script that starts the program here, for programs that run themselves through a shell.
+		path := "${s.host.path}.sh"
+		if !file_exists(path) {
+			write_file(path, "#!/bin/sh\nexec '${exe_path()}' '${s.host.path}' \"$@\"\n") catch e { return -2 }
+			chmod(path, 493) catch e { return -2 }
+		}
+		m := min(len(path), a[3])
+		mem_copy(s.mem, a[2] - s.base, bytes(path), 0, m)
+		return m
+	}
+	if has(same, n) { return sys(s, same[n], a) }
+	println("simulator: system call ${n} of ARM64 is not known to compiler/arm64_sim/host.lych")
+	exit(3)
+}

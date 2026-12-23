@@ -4,6 +4,14 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.22.0
+
+Two repairs, one of them of security, and a compiler in packages. Please update if a web program of yours redirects to an address that a visitor can choose, or if two of its packages have types of the same name.
+
+- **Security: `web_redirect` in `std/web` could lead to another site.** It keeps redirects on the site itself, but let a tab through: browsers drop it, so `/<tab>/evil.example` became `//evil.example`. Any control character now leads to `/`.
+- **Types with the same name in two packages** were compared and printed wrongly, and a program could hang. Each has a name of its own inside the program now.
+- The compiler is divided into 20 packages that only use those below them, and a test keeps it so. The programs it writes are the same byte for byte. The language server checks a file again in about 53 ms instead of 125.
+
 ## 0.21.0
 
 CSV files of any size in a few megabytes, commits level with SQLite, and small programs built in 16 ms on Windows.

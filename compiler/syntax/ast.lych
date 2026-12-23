@@ -1,0 +1,289 @@
+// Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych.
+//
+// The tree holds the canonical form of the program: foreign spellings the compiler
+// accepts (`let`, `->`, `x.f(a)`, `for cond { }`, `x++`, `nil`, ...) are already
+// rewritten by the parser. It also holds what a formatter needs and a compiler does not:
+// literals as written, parentheses, comments, blank lines and whether a block or list
+// was written on one line. It holds no positions: every expression, statement, arm and
+// item has an `id`, an index into the position table of the parse (Ids), so that two
+// parses of the same program give equal trees even when the layout differs.
+// No node refers to its parent, so reference counting frees the whole tree.
+
+enum Type {
+	// int float byte bool str ptr i32, or a struct or enum name
+	TyName(str)
+	TyList(Type)
+	TyOpt(Type)
+	TyMap(Type, Type)
+	// fn(params) result, fallible
+	TyFn([]Type, Type, bool)
+	// chan T
+	TyChan(Type)
+	// no return value
+	TyVoid
+	// a generic struct or enum with its type arguments: Pair[int, str]
+	TyGen(str, []Type)
+}
+
+struct Expr {
+	id int
+	k Ek
+}
+
+enum Ek {
+	// value and spelling as written: 42, 0xFF, 1_000, 'a'
+	ExInt(int, str)
+	// spelling as written: 1.5, 2e9
+	ExFloat(str)
+	ExStr([]Part)
+	ExBool(bool)
+	ExNone
+	ExIdent(str)
+	ExCall(Call)
+	ExField(Expr, str)
+	ExIndex(Expr, Expr)
+	// x[lo..hi], either bound may be left out
+	ExSlice(Expr, ?Expr, ?Expr)
+	// Name{field: value}, or Name[A, B]{field: value} with the type arguments
+	ExStruct(str, []FieldInit, Items, []Type)
+	// a function literal
+	ExLambda(Lambda)
+	// [a, b]
+	ExList([]Expr, Items)
+	// keys, values, and the types of `map[str]int{...}` when written
+	ExMap([]Expr, []Expr, Items, []Type)
+	// "-" or "!"
+	ExUnary(str, Expr)
+	ExBinary(str, Expr, Expr)
+	// call()?
+	ExTry(Expr)
+	// value or default
+	ExOr(Expr, Expr)
+	// the right side of `value or break`, also `continue` and `return`
+	ExLeave(Stmt)
+	// call() catch name { body }
+	ExCatch(Expr, str, Block)
+	// make(type) or make(type, n)
+	// make(type), make(type, n), make([]T, n, value)
+	ExMake(Type, ?Expr, ?Expr)
+	ExParen(Expr)
+}
+
+// A call. A struct, so that the parser can still change a method-syntax call once it
+// knows the functions and struct fields of the file.
+struct Call {
+	name str
+	args []Expr
+	lay Items
+	// printed as `args[0].name(rest)`: a call through a function stored in a field
+	method bool
+	// type arguments written in brackets: `json_decode[User](text)`
+	targs []Type
+}
+
+// Layout of the items of a list, call, parameter list or struct literal, one entry per
+// item: whether a line break precedes it, the comment lines above it, the comment after
+// it on its line. Then the comments above the closing bracket, and whether that bracket
+// starts a line.
+struct Items {
+	breaks []bool
+	leads [][]str
+	trails []str
+	tail []str
+	close_nl bool
+}
+
+// A piece of a string literal: text exactly as written between the quotes, or ${expr}
+// with the comments written inside the braces.
+enum Part {
+	PtLit(str)
+	PtCode(Expr, []str)
+}
+
+// A function literal: `x => x * 2`, `(a, b int) => { ... }`, `fn(a int) int { ... }`.
+// `|x| x * 2` is read as the arrow form.
+struct Lambda {
+	names []str
+	// the type of each parameter, or none where it comes from the expected type
+	types []?Type
+	// written `fn(...) T { }`, with every type given; ret and fallible are as written
+	full bool
+	ret Type
+	fallible bool
+	// the arrow form with one expression: the body holds one StExpr statement
+	expr_body bool
+	body Block
+}
+
+struct FieldInit {
+	name str
+	value Expr
+}
+
+// Comments and blank lines are kept on statements, arms, members and items:
+// `lead` holds the lines above (a comment, or "" for one blank line) and `trail`
+// the comment at the end of the line.
+struct Stmt {
+	id int
+	k Sk
+	lead []str
+	trail str
+}
+
+enum Sk {
+	// name, declared type (var x T = v), value
+	StLet(str, ?Type, Expr)
+	StAssign(Expr, Expr)
+	// x += v: the operator without '='
+	StOpAssign(str, Expr, Expr)
+	StExpr(Expr)
+	// bound name of `if v := opt` or "", condition, then, else
+	StIf(str, Expr, Block, Else)
+	// The name of `while x := maybe { }`, or "".
+	StWhile(str, Expr, Block)
+	// for i in lo..hi
+	StForRange(str, Expr, Expr, Block)
+	// for [index,] name in collection; index is "" when absent
+	StForEach(str, str, Expr, Block)
+	// subject, arms in written order, comments before the closing brace
+	StMatch(Expr, []Arm, []str)
+	StReturn(?Expr)
+	StFail(Expr)
+	StBreak
+	StContinue
+	StAssert(Expr)
+}
+
+enum Else {
+	ElNone
+	ElBlock(Block)
+	ElIf(Stmt)
+}
+
+struct Block {
+	stmts []Stmt
+	// written on one line: `{ a; b }`
+	inline bool
+	// comment right after '{'
+	open str
+	// comments and blank lines before '}'
+	tail []str
+}
+
+struct Arm {
+	id int
+	// the catch-all `else { }` arm
+	is_else bool
+	variant str
+	binds []str
+	body Block
+	lead []str
+	trail str
+}
+
+struct Param {
+	name str
+	ty Type
+}
+
+struct Func {
+	name str
+	// type parameters of a generic function
+	tparams []str
+	params []Param
+	params_lay Items
+	ret Type
+	fallible bool
+	// none for extern functions
+	body ?Block
+	is_extern bool
+	// for extern: the DLL, and the exported symbol when it differs from the name ("" if not)
+	dll str
+	sym str
+}
+
+// A struct field (one type) or an enum variant (its payload types).
+struct Member {
+	name str
+	types []Type
+	lead []str
+	trail str
+}
+
+struct Item {
+	id int
+	k Ik
+	lead []str
+	trail str
+}
+
+enum Ik {
+	ItFn(Func)
+	// name, type parameters, fields, comments before the closing brace
+	ItStruct(str, []str, []Member, []str)
+	ItEnum(str, []str, []Member, []str)
+	// path as written between the quotes, and the name after `as` or ""
+	ItImport(str, str)
+	ItConst(str, Expr)
+	ItGlobal(str, Type)
+	// name as written between the quotes
+	ItTest(str, Block)
+}
+
+struct Unit {
+	items []Item
+	// comments and blank lines at the end of the file
+	tail []str
+}
+
+// Position of every node, indexed by its id.
+struct Ids {
+	lines []int
+	cols []int
+}
+
+// What the parser rewrote at a node, for the checker, which needs the program as it
+// was written: kind 1 is a call written with method syntax `x.name(a)` (name as
+// written, the receiver is the first argument); kind 2 is `E.name(a)` with the receiver
+// name E dropped; kind 3 is `E.name` read as the name. recv, line and col give the
+// dropped receiver of kinds 2 and 3.
+struct Note {
+	kind int
+	name str
+	recv str
+	line int
+	col int
+}
+
+struct Parsed {
+	file str
+	unit Unit
+	ids Ids
+	diags []Diag
+	// notes by node id
+	notes map[int]Note
+	// for a file of the library: its text, and the function bodies left unread in it
+	src str
+	unread []Unread
+	// what reading each of those needs: the enums of the file, and the words of the language
+	enums map[str]bool
+	words ?Words
+	// the tokens of the file and of those bodies, which go when the parse goes: a command for one
+	// program ends without freeing them
+	toks [][]Tok
+}
+
+// The names that an item of a file defines.
+fn defined(k Ik) []str {
+	match k {
+		ItFn(f) { return [f.name] }
+		ItStruct(n, _, _, _) { return [n] }
+		ItEnum(n, _, ms, _) {
+			out := [n]
+			for m in ms { append(out, m.name) }
+			return out
+		}
+		ItConst(n, _) { return [n] }
+		else { return [] }
+	}
+}

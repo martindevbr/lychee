@@ -1,0 +1,382 @@
+// Instructions of the intermediate form to machine code.
+
+import "../back"
+import "../ir"
+import "../native"
+import "../opt"
+
+// Emits one instruction. pos is its position in the intervals, next the block placed after
+// this one, or -1.
+fn inst(e Emit, i ir.Inst, pos int, next int) {
+	a := e.a
+	op := i.op
+	if op == ir.IR_MOV {
+		inst_mov(e, i.d, i.a)
+	} else if op == ir.IR_BIN {
+		bin(e, i)
+	} else if op == ir.IR_LOAD {
+		mem(e, i)
+		l := loc(e, i.d)
+		if (i.sub == ir.IS_Q8 || i.sub == ir.IS_OBJ) && l >= back.RA_XMM && l < back.RA_STACK {
+			load_x(a, l - back.RA_XMM, e.base, e.idx, e.scale, e.disp)
+			return
+		}
+		rd := dreg(e, i.d, S0)
+		if i.sub == ir.IS_B1 {
+			xe_rm(e, 0, 0x0FB6, rd)
+		} else if i.sub == ir.IS_D4 {
+			xe_rm(e, 1, 0x63, rd)
+		} else {
+			xe_rm(e, 1, 0x8B, rd)
+		}
+		fin(e, i.d, rd)
+	} else if op == ir.IR_STORE {
+		inst_store(e, i)
+	} else if op == ir.IR_CALL {
+		inst_call(e, i)
+	} else if op == ir.IR_BR {
+		if !ir.is_reg(i.a) && !ir.is_reg(i.b) {
+			to := i.y
+			if ir.eval(i.sub, i.a, i.b) { to = i.x }
+			if e.leads[to] != next { jmp(a, e.blocks[e.leads[to]]) }
+			return
+		}
+		x := e.leads[i.x]
+		y := e.leads[i.y]
+		if i.b == opt.MIN && i.sub <= ir.CC_NE && e.pending == none {
+			// Only the lowest int less 1 overflows: jo and jno, and no constant of ten bytes.
+			alu_i(a, 7, src(e, i.a, S0), 1)
+			if i.sub == ir.CC_NE {
+				t := x
+				x = y
+				y = t
+			}
+			if x == next {
+				jump(a, 0x0F81, 0x71, e.blocks[y])
+			} else {
+				jump(a, 0x0F80, 0x70, e.blocks[x])
+				if y != next { jmp(a, e.blocks[y]) }
+			}
+			return
+		}
+		cmp(e, i.a, i.b)
+		if y == next {
+			jcc(a, i.sub, e.blocks[x])
+		} else if x == next {
+			jcc(a, ir.negate(i.sub), e.blocks[y])
+		} else {
+			jcc(a, i.sub, e.blocks[x])
+			jmp(a, e.blocks[y])
+		}
+	} else if op == ir.IR_JMP {
+		if e.leads[i.x] != next { jmp(a, e.blocks[e.leads[i.x]]) }
+	} else if op == ir.IR_TRAP {
+		if !ir.is_reg(i.a) && !ir.is_reg(i.b) && !ir.eval(i.sub, i.a, i.b) { return }
+		cmp(e, i.a, i.b)
+		jcc(a, i.sub, trap_entry(e, i.x, i.y))
+	} else if op == ir.IR_RETAIN {
+		r := src(e, i.a, S1)
+		skip := native.label(a)
+		if i.sub == 1 {
+			alu(a, 0x85, r, r)
+			jcc(a, ir.CC_EQ, skip)
+		}
+		xm_rm(a, 0, 0xFF, 0, r, -1, 1, -8)
+		native.bind(a, skip)
+	} else if op == ir.IR_RELEASE {
+		r := src(e, i.a, S1)
+		after := native.label(a)
+		entry := native.label(a)
+		if i.sub == 1 {
+			alu(a, 0x85, r, r)
+			jcc(a, ir.CC_EQ, after)
+		}
+		xm_rm(a, 0, 0xFF, 1, r, -1, 1, -8)
+		jcc(a, ir.CC_EQ, entry)
+		native.bind(a, after)
+		append(e.stubs, native.Stub{kind: native.XT_RELEASE, entry: entry, back: after, reg: r, saved: live_across(e, pos)})
+	} else if op == ir.IR_RET {
+		if i.x == 1 { move(e, back.RA_RAX, i.a) }
+		if i.y == 1 { move(e, back.RA_RDX, i.b) }
+		pmove(e)
+		epilogue(e)
+	} else if op == ir.IR_UN {
+		inst_un(e, i)
+	} else if op == ir.IR_LOADG {
+		// Globals live in a block per thread (see tls).
+		rd := dreg(e, i.d, S0)
+		tls(e, 0x8B, rd, i.x)
+		fin(e, i.d, rd)
+	} else if op == ir.IR_STOREG {
+		tls(e, 0x89, src(e, i.a, S0), i.x)
+	} else if op == ir.IR_STATIC {
+		rd := dreg(e, i.d, S0)
+		static_addr(e, rd, i.x)
+		fin(e, i.d, rd)
+	} else if op == ir.IR_FNADDR {
+		rd := dreg(e, i.d, S0)
+		append(a.call_at, rip(a, 0x8D, rd))
+		append(a.call_to, i.x)
+		fin(e, i.d, rd)
+	} else if op == ir.IR_COPY {
+		// rep movsb
+		move(e, back.RA_RDI, i.a)
+		move(e, back.RA_RSI, i.b)
+		move(e, back.RA_RCX, i.c)
+		pmove(e)
+		xm_b(a, 0xF3)
+		xm_b(a, 0xA4)
+	} else if op == ir.IR_FILL {
+		// rep stosb
+		move(e, back.RA_RDI, i.a)
+		move(e, back.RA_RCX, i.b)
+		move(e, back.RA_RAX, i.c)
+		pmove(e)
+		xm_b(a, 0xF3)
+		xm_b(a, 0xAA)
+	} else {
+		assert op == ir.IR_SYSCALL
+		// Number in rax, arguments in rdi, rsi, rdx, r10, r8, r9. The kernel changes rcx and r11.
+		args := i.args or []
+		for k, r in [back.RA_RAX, back.RA_RDI, back.RA_RSI, back.RA_RDX, back.RA_R10, back.RA_R8, back.RA_R9] { move(e, r, args[k]) }
+		pmove(e)
+		xm_b(a, 0x0F)
+		xm_b(a, 0x05)
+		fin(e, i.d, back.RA_RAX)
+	}
+}
+
+fn inst_mov(e Emit, d int, v int) {
+	l := loc(e, d)
+	if l < 0 { return }
+	if l < back.RA_XMM {
+		into(e, l, v)
+	} else if l < back.RA_STACK {
+		x := l - back.RA_XMM
+		movaps(e.a, x, src_x(e, v, x))
+	} else if !ir.is_reg(v) && opt.fits32(v) {
+		xm_rm(e.a, 1, 0xC7, 0, back.RA_RSP, -1, 1, xe_slot(e, l))
+		d32(e.a, v)
+	} else {
+		r := src(e, v, S0)
+		store(e.a, back.RA_RSP, xe_slot(e, l), r)
+	}
+}
+
+fn inst_un(e Emit, i ir.Inst) {
+	a := e.a
+	op := i.sub
+	if op == ir.IU_I2F {
+		ra := src(e, i.a, S0)
+		x := dreg_x(e, i.d)
+		// The conversion keeps the upper half of its target: clear it first, so that it does
+		// not wait for whatever was there.
+		xm_rr(a, 0, 0x0F57, x, x)
+		xm_b(a, 0xF2)
+		xm_rr(a, 1, 0x0F2A, x, ra)
+		fin_x(e, i.d, x)
+		return
+	}
+	if op == ir.IU_F2I {
+		x := src_x(e, i.a, 0)
+		rd := dreg(e, i.d, S0)
+		xm_b(a, 0xF2)
+		xm_rr(a, 1, 0x0F2C, rd, x)
+		fin(e, i.d, rd)
+		return
+	}
+	if op == ir.IU_SQRT {
+		y := src_x(e, i.a, 0)
+		x := dreg_x(e, i.d)
+		// As for the conversion above: without this each root waits for the last value of x.
+		if x != y { xm_rr(a, 0, 0x0F57, x, x) }
+		sse(a, 0xF2, 0x51, x, y)
+		fin_x(e, i.d, x)
+		return
+	}
+	l := loc(e, i.d)
+	if op == ir.IU_FNEG && l >= back.RA_XMM && l < back.RA_STACK {
+		// Flip the sign bit.
+		y := src_x(e, i.a, 0)
+		x := l - back.RA_XMM
+		mov_i(a, S1, opt.MIN)
+		movq_xr(a, 1, S1)
+		movaps(a, x, y)
+		xm_rr(a, 0, 0x0F57, x, 1)
+		return
+	}
+	ra := src(e, i.a, S0)
+	rd := dreg(e, i.d, S0)
+	if op == ir.IU_NEG {
+		mov(a, rd, ra)
+		xm_rr(a, 1, 0xF7, 3, rd)
+	} else if op == ir.IU_NOT {
+		mov(a, rd, ra)
+		alu_i(a, 6, rd, 1)
+	} else if op == ir.IU_FNEG {
+		mov_i(a, S1, opt.MIN)
+		mov(a, rd, ra)
+		alu(a, 0x31, rd, S1)
+	} else {
+		xm_rr(a, 1, 0x63, rd, ra)
+	}
+	fin(e, i.d, rd)
+}
+
+fn inst_store(e Emit, i ir.Inst) {
+	a := e.a
+	v := i.c
+	mem(e, i)
+	wide := i.sub != ir.IS_B1 && i.sub != ir.IS_D4
+	r := -1
+	if ir.is_reg(v) {
+		l := loc(e, ir.num(v))
+		if (i.sub == ir.IS_Q8 || i.sub == ir.IS_OBJ) && l >= back.RA_XMM && l < back.RA_STACK {
+			store_x(a, l - back.RA_XMM, e.base, e.idx, e.scale, e.disp)
+			return
+		}
+		if l < back.RA_XMM { r = l }
+	}
+	if r < 0 && (ir.is_reg(v) || !opt.fits32(v)) {
+		// The value needs a scratch register too: fold the address into one first.
+		if e.idx == S1 {
+			xe_rm(e, 1, 0x8D, S0)
+			e.base = S0
+			e.idx = -1
+			e.disp = 0
+		}
+		r = src(e, v, S1)
+	}
+	if r >= 0 {
+		if wide {
+			xe_rm(e, 1, 0x89, r)
+		} else if i.sub == ir.IS_D4 {
+			xe_rm(e, 0, 0x89, r)
+		} else {
+			rmf(a, 0, needs_rex(r), 0x88, r, e.base, e.idx, e.scale, e.disp)
+		}
+	} else if wide {
+		xe_rm(e, 1, 0xC7, 0)
+		d32(a, v)
+	} else if i.sub == ir.IS_D4 {
+		xe_rm(e, 0, 0xC7, 0)
+		d32(a, v)
+	} else {
+		xe_rm(e, 0, 0xC6, 0)
+		xm_b(a, v)
+	}
+}
+
+fn inst_call(e Emit, i ir.Inst) {
+	a := e.a
+	if i.sub == ir.OP_VECTOR {
+		vector(e, i)
+		return
+	}
+	if i.sub < 0 {
+		// A routine of the compiler's own (opt/sums.lych).
+		if args := i.args {
+			move(e, S0, args[0])
+			move(e, back.RA_RDX, args[1])
+			move(e, back.RA_RAX, args[2])
+		}
+		pmove(e)
+		if e.g.cpu_bits >= 0 { xe_cpu(e, e.g.cpu_bits) } else { mov_i(a, S1, 0) }
+		call(e, i.x)
+		if i.d >= 0 { result(e, i.d, back.RA_RAX) }
+		if i.y >= 0 { result(e, i.y, back.RA_RDX) }
+		pmove(e)
+		return
+	}
+	if args := i.args {
+		for k in 4..len(args) {
+			v := args[k]
+			if !ir.is_reg(v) && opt.fits32(v) {
+				xm_rm(a, 1, 0xC7, 0, back.RA_RSP, -1, 1, 8 * k)
+				d32(a, v)
+			} else {
+				r := src(e, v, S0)
+				store(a, back.RA_RSP, 8 * k, r)
+			}
+		}
+		for k, r in back.arg_regs() {
+			if k < len(args) { move(e, r, args[k]) }
+		}
+	}
+	if i.x >= 0 {
+		pmove(e)
+		call(e, i.x)
+	} else {
+		move(e, S0, i.a)
+		pmove(e)
+		xm_rr(a, 0, 0xFF, 2, S0)
+	}
+	site(e, i.sub, 0)
+	if i.d >= 0 { result(e, i.d, back.RA_RAX) }
+	if i.y >= 0 { result(e, i.y, back.RA_RDX) }
+	pmove(e)
+}
+
+// A result of a call, in register r: stored in its home, or added to the set of writes.
+fn result(e Emit, v int, r int) {
+	l := loc(e, v)
+	if l < 0 { return }
+	if l < back.RA_XMM {
+		move_from(e, l, native.XS_REG, r)
+	} else if l < back.RA_STACK {
+		movq_xr(e.a, l - back.RA_XMM, r)
+	} else {
+		store(e.a, back.RA_RSP, xe_slot(e, l), r)
+	}
+}
+
+// Compares the two floats of i and jumps. `ja` and `jae` are not taken when either is NaN,
+// and their opposites are, so a comparison with NaN is false both ways round.
+fn float_branch(e Emit, i ir.Inst, yes int, no int, next int) {
+	xa := src_x(e, i.a, 0)
+	xb := src_x(e, i.b, 1)
+	if i.x == ir.CC_LT || i.x == ir.CC_LE { sse(e.a, 0x66, 0x2E, xb, xa) } else { sse(e.a, 0x66, 0x2E, xa, xb) }
+	cc := ir.CC_UGE
+	if i.x == ir.CC_LT || i.x == ir.CC_GT { cc = ir.CC_UGT }
+	if yes == next {
+		jcc(e.a, ir.negate(cc), e.blocks[no])
+	} else {
+		jcc(e.a, cc, e.blocks[yes])
+		if no != next { jmp(e.a, e.blocks[no]) }
+	}
+}
+
+// The label of the stub that stops the program with this message and place, shared by every
+// check of the function that has both and belongs to the same copy. All stubs with one message
+// share the code that loads it.
+fn trap_entry(e Emit, msg int, place int) int {
+	tail := e.tails[msg] or -1
+	if tail < 0 {
+		tail = len(e.uses)
+		e.tails[msg] = tail
+		append(e.uses, 0)
+		append(e.tail_at, native.label(e.a))
+	}
+	key := (ir.ir_copy(place) << 39) | (ir.place(place) << 15) | tail
+	assert ir.ir_copy(place) < 1 << 24 && ir.place(place) < 1 << 24 && tail < 1 << 15
+	if has(e.traps, key) { return e.traps[key] }
+	e.uses[tail] += 1
+	if e.uses[tail] == 2 { append(e.stubs, native.Stub{kind: native.XT_TAIL, entry: e.tail_at[tail], msg: msg, place: place}) }
+	l := native.label(e.a)
+	e.traps[key] = l
+	append(e.stubs, native.Stub{kind: native.XT_TRAP, entry: l, back: e.tail_at[tail], reg: tail, msg: msg, place: place})
+	return l
+}
+
+// `jo` to the overflow stub of the place.
+fn jo(e Emit, place int) {
+	if e.g.ovf_log >= 0 {
+		entry := native.label(e.a)
+		after := native.label(e.a)
+		jump(e.a, 0x0F80, 0x70, entry)
+		native.bind(e.a, after)
+		append(e.stubs, native.Stub{kind: native.XT_NOTE, entry: entry, back: after, place: place})
+		return
+	}
+	jump(e.a, 0x0F80, 0x70, trap_entry(e, e.g.ovf_msg, place))
+}

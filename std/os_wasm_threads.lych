@@ -6,7 +6,7 @@
 //
 // An instance cannot stop in the middle to wait: JavaScript hears of other threads only when
 // the program has returned to it. So a function that may wait can leave and come back:
-// compiler/wasm_waits.lych adds the code. __thr_state says which way it goes.
+// compiler/wasm/waits.lych adds the code. __thr_state says which way it goes.
 //
 // The compiler puts the function __thr_NAME in the place of __NAME of the prelude or of
 // os_wasm.lych, and only in programs that reach spawn: the others do not have any of this.
@@ -46,7 +46,7 @@ const __THR_EVER = 4611686018427387904
 // ---- leaving and coming back ----
 
 // Leaves the program, and gives the result when JavaScript has called it again. Every caller
-// has the code of wasm_waits.lych around this call.
+// has the code of wasm/waits.lych around this call.
 fn __thr_block() int {
 	if __thr_state == 2 {
 		__thr_state = 0

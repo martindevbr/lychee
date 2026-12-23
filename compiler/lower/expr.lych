@@ -1,0 +1,423 @@
+// Lowers expressions.
+
+import "std/math"
+import "../ir"
+import "../tree"
+
+// The size class of a block with n bytes of payload, and the size of a class: __class and
+// __class_size of the prelude.
+fn block_class(n int) int {
+	if n <= 56 { return max((n + 23) >> 4, 2) }
+	c := 5
+	while block_size(c) < n + 8 { c += 1 }
+	return c
+}
+
+fn block_size(c int) int {
+	if c <= 4 { return c << 4 }
+	return 64 << (c - 4)
+}
+
+// Allocates `words` zeroed words with one reference and a type id.
+fn alloc(l Lower, words int, tid int) int {
+	c := block_class(words * 8)
+	i := ir.Inst{op: ir.IR_CALL, sub: l.at, d: 0, x: 0, y: -1}
+	if c < 4 {
+		i.x = l.cx.alloc[c - 2]
+		i.b = ir.IR_QUIET
+		i.args = [lw_const(l, 1 | (tid << 32) | (c << 56))]
+	} else {
+		i.x = l.cx.alloc[2]
+		i.b = ir.IR_QUIET
+		i.args = [words * 8, tid]
+	}
+	i.d = new_reg(l)
+	emit(l, i)
+	return ir.reg(i.d)
+}
+
+// Evaluates the parts of a new object into its words from `first` on. The object is held, so
+// that an early exit releases it.
+fn fill(l Lower, p int, first int, parts []tree.TE) {
+	mark := hold(l, p)
+	for i, x in parts {
+		v := lw_expr(l, x)
+		store(l, p, 8 * (first + i), v, ir.IS_Q8)
+	}
+	truncate(l.temps, mark)
+}
+
+// The layouts text with the type id of each name after its `S` or `E`.
+fn layouts(l Lower, text str) str {
+	lines := make([]str, 0)
+	for line in split(text, "\n") {
+		eq := find(line, "=")
+		if eq < 0 {
+			append(lines, line)
+		} else {
+			tid := l.cx.tids[line[..eq]] or 0
+			append(lines, "${line[..eq + 2]}${tid}${line[eq + 2..]}")
+		}
+	}
+	return join(lines, "\n")
+}
+
+// Evaluates an expression. A counted result is an owned reference.
+fn lw_expr(l Lower, e tree.TE) int {
+	match e.k {
+		TeLocal(slot) {
+			kind := l.cx.counts[e.ty]
+			if kind == PLAIN { return ir.reg(slot) }
+			if moves(l, e) {
+				disown(l, slot)
+				return lend(l, e)
+			}
+			// A copy, so that the reference taken here stays tied to this value even when the
+			// local is assigned again before the copy is consumed.
+			t := new_reg(l)
+			mov(l, t, ir.reg(slot))
+			retain(l, ir.reg(t), kind)
+			return ir.reg(t)
+		}
+		TeInt(v) { return lw_const(l, v) }
+		TeFloat(text) { return lw_const(l, float_bits(parse_float(text) or 0.0)) }
+		TeBool(b) {
+			if b { return 1 }
+			return 0
+		}
+		TeNone { return 0 }
+		TeStr(s) { return static_addr(l, static_str(l.cx.statics, s)) }
+		TeLayouts(s) { return static_addr(l, static_str(l.cx.statics, layouts(l, s))) }
+		TeGlobal(i) {
+			d := new_reg(l)
+			emit(l, ir.Inst{op: ir.IR_LOADG, d: d, x: i})
+			// Reading a counted global gives an owned reference; it may still be empty.
+			if l.cx.counts[e.ty] != PLAIN { retain(l, ir.reg(d), NULLABLE) }
+			return ir.reg(d)
+		}
+		TeCall(name, args) {
+			if l.known && name == "__map_get" { return l.given }
+			l.at = lw_pack(l.file, tree.pos_line(e.pos))
+			i := l.cx.index[name]
+			if i < 0 { return intrinsic(l, i, args, e.pos) }
+			return call(l, i, args, -1, none)
+		}
+		TeField(obj, name, idx) {
+			o := eval_ref(l, obj)
+			fresh := l.fresh
+			x := note(l, load(l, o, 8 * idx, field_size(l.cx, e.ty)), e.ty)
+			unset(l, name, x, e)
+			kind := l.cx.counts[e.ty]
+			if kind != PLAIN { retain(l, x, kind) }
+			if fresh { release(l, o) }
+			return x
+		}
+		TeIndex(obj, idx) {
+			o := operand_ref(l, obj, [idx])
+			fresh := l.fresh
+			mark := len(l.temps)
+			if fresh { hold(l, o) }
+			x := note(l, element(l, o, obj, idx, e.ty, e.pos), e.ty)
+			truncate(l.temps, mark)
+			kind := l.cx.counts[e.ty]
+			if kind != PLAIN { retain(l, x, kind) }
+			if fresh { release(l, o) }
+			return x
+		}
+		TeBinary(op, a, b) { return binary(l, op, a, b, e.pos) }
+		TeLen(x) {
+			o := eval_ref(l, x)
+			fresh := l.fresh
+			n := load(l, o, LEN, ir.IS_LEN)
+			if fresh { release(l, o) }
+			return n
+		}
+		TeUnary(op, x) {
+			v := lw_expr(l, x)
+			if op != "-" { return un(l, ir.IU_NOT, v) }
+			if x.ty == tree.TY_FLOAT { return un(l, ir.IU_FNEG, v) }
+			// The negation of the smallest int does not fit.
+			if l.ovf { return arith(l, ir.IB_SUB, 0, v, e.pos) }
+			return un(l, ir.IU_NEG, v)
+		}
+		TeCast(x) { return lw_expr(l, x) }
+		TeStruct(name, _, idx, vals) {
+			p := alloc(l, len(vals), l.cx.tids[name])
+			mark := hold(l, p)
+			for i, x in vals {
+				v := lw_expr(l, x)
+				store(l, p, 8 * idx[i], v, ir.IS_Q8)
+			}
+			truncate(l.temps, mark)
+			return p
+		}
+		TeEnum(tag, args) {
+			if len(args) == 0 { return static_addr(l, static_tag(l.cx.statics, tag)) }
+			tid := 0
+			if tree.tt_is_named(l.cx.prog.types, e.ty) { tid = l.cx.tids[l.cx.prog.types.name[e.ty]] }
+			p := alloc(l, len(args) + 1, tid)
+			store(l, p, 0, tag, ir.IS_Q8)
+			fill(l, p, 1, args)
+			return p
+		}
+		TeList(items) { return lw_list(l, e.ty, items) }
+		TeTry(inner) {
+			v := lw_expr(l, inner)
+			err := take_err(l)
+			ok := block_new(l)
+			bad := block_new(l)
+			l.f.blocks[bad].cold = true
+			br(l, ir.CC_EQ, err, 0, ok, bad)
+			// Pass the error up.
+			place(l, bad)
+			if l.main { main_failed(l, err, e.pos) }
+			leave_err(l, err)
+			place(l, ok)
+			return v
+		}
+		TeOr(inner, other, fallible) {
+			v := lw_expr(l, inner)
+			r := new_reg(l)
+			mov(l, r, v)
+			ok := block_new(l)
+			miss := block_new(l)
+			if fallible {
+				err := take_err(l)
+				br(l, ir.CC_EQ, err, 0, ok, miss)
+				place(l, miss)
+				// The error message is dropped in favor of the default.
+				release(l, err)
+			} else {
+				br(l, ir.CC_NE, ir.reg(r), 0, ok, miss)
+				place(l, miss)
+			}
+			mov(l, r, lw_expr(l, other))
+			place(l, ok)
+			return ir.reg(r)
+		}
+		TeMapOr(slot, other) {
+			if l.known { return l.given }
+			return map_or(l, slot, other, l.cx.counts[e.ty], e.pos)
+		}
+		TeCatch(inner, _, slot, body) { return lw_catch(l, inner, slot, body, e.ty) }
+		TeLeave(s) {
+			lw_stmt(l, s)
+			// Never reached.
+			return 0
+		}
+		TeFuncRef(name) { return static_addr(l, static_func(l.cx.statics, l.cx.index[name])) }
+		TeClosure(name, envname, vals) {
+			// The environment: the address of the code, then the captured values.
+			p := alloc(l, len(vals) + 1, l.cx.tids[envname])
+			code := fn_addr(l, name)
+			store(l, p, 0, code, ir.IS_Q8)
+			fill(l, p, 1, vals)
+			return p
+		}
+		TeCallValue(f, args) {
+			l.at = lw_pack(l.file, tree.pos_line(e.pos))
+			return call(l, -1, args, -1, f)
+		}
+		TeDataPtr(x) {
+			v := lw_expr(l, x)
+			return load(l, v, BUF, ir.IS_Q8)
+		}
+	}
+}
+
+fn lw_list(l Lower, ty int, items []tree.TE) int {
+	tt := l.cx.prog.types
+	n := len(items)
+	bytes := l.cx.bytes[ty]
+	size := n * 8
+	if bytes { size = n + 1 }
+	words := (INLINE + size + 7) / 8
+	tid := 0
+	if tree.tt_is_list(tt, ty) && l.cx.counts[tt.a[ty]] != PLAIN { tid = REF_LIST }
+	p := alloc(l, words, tid)
+	// The length, the capacity (whatever the block has room for, as in `__mk` of the prelude)
+	// and the address of the elements, which start inside the object.
+	store(l, p, LEN, n, ir.IS_Q8)
+	block := block_size(block_class(words * 8))
+	// The heap of a chip (std/os_chip_heap.lych) has blocks in steps of 16 bytes.
+	if has(l.cx.index, "__heap_take") { block = (words * 8 + 23) & -16 }
+	room := block - 8 - INLINE
+	if bytes { room -= 1 } else { room = room >> 3 }
+	store(l, p, CAP, room, ir.IS_Q8)
+	first := bin(l, ir.IB_ADD, 0, p, INLINE)
+	store(l, p, BUF, first, ir.IS_Q8)
+	if !bytes {
+		fill(l, p, INLINE / 8, items)
+		return p
+	}
+	mark := hold(l, p)
+	for i, x in items {
+		v := lw_expr(l, x)
+		store(l, p, INLINE + i, v, ir.IS_B1)
+	}
+	truncate(l.temps, mark)
+	return p
+}
+
+// `m[k] or default`: `slot` is the call that gives the address of the value.
+fn map_or(l Lower, slot tree.TE, other tree.TE, kind int, pos int) int {
+	name := ""
+	args := make([]tree.TE, 0)
+	match slot.k {
+		TeCall(n, xs) {
+			name = n
+			args = xs
+		}
+		else { assert false }
+	}
+	l.at = lw_pack(l.file, tree.pos_line(pos))
+	f := l.cx.index[name]
+	if lends(l, args) {
+		// The value is read before the lent arguments are released, because one of them may
+		// be the only reference to the map.
+		r := call(l, f, args, kind, none)
+		addr := l.addr
+		miss := block_new(l)
+		end := block_new(l)
+		br(l, ir.CC_NE, addr, 0, end, miss)
+		place(l, miss)
+		mov(l, ir.num(r), lw_expr(l, other))
+		place(l, end)
+		return r
+	}
+	addr := call(l, f, args, -1, none)
+	r := new_reg(l)
+	hit := block_new(l)
+	miss := block_new(l)
+	end := block_new(l)
+	br(l, ir.CC_NE, addr, 0, hit, miss)
+	place(l, hit)
+	x := load(l, addr, 0, ir.IS_Q8)
+	if kind != PLAIN { retain(l, x, kind) }
+	mov(l, r, x)
+	jmp(l, end)
+	place(l, miss)
+	mov(l, r, lw_expr(l, other))
+	place(l, end)
+	return ir.reg(r)
+}
+
+fn lw_catch(l Lower, inner tree.TE, slot int, body []tree.TS, ty int) int {
+	v := lw_expr(l, inner)
+	err := take_err(l)
+	r := new_reg(l)
+	mov(l, r, v)
+	ok := block_new(l)
+	handler := block_new(l)
+	br(l, ir.CC_EQ, err, 0, ok, handler)
+	place(l, handler)
+	mov(l, slot, err)
+	mark := len(l.owned)
+	append(l.owned, slot)
+	// The block may end with an expression whose value replaces the failed result.
+	x := 0
+	for k, s in body {
+		if k == len(body) - 1 && ty != tree.TY_VOID {
+			match s.k {
+				TsExpr(last) {
+					if last.ty != tree.TY_VOID {
+						x = lw_expr(l, last)
+						continue
+					}
+				}
+				else { }
+			}
+		}
+		lw_stmt(l, s)
+	}
+	drop_owned(l, mark)
+	mov(l, r, x)
+	place(l, ok)
+	return ir.reg(r)
+}
+
+fn binary(l Lower, op str, x tree.TE, y tree.TE, pos int) int {
+	cc := lw_cc(op)
+	if op == "&&" || op == "||" {
+		v := lw_expr(l, x)
+		res := new_reg(l)
+		mov(l, res, v)
+		rest := block_new(l)
+		end := block_new(l)
+		cc = ir.CC_NE
+		if op == "&&" { cc = ir.CC_EQ }
+		br(l, cc, ir.reg(res), 0, end, rest)
+		place(l, rest)
+		mov(l, res, lw_expr(l, y))
+		place(l, end)
+		return ir.reg(res)
+	}
+	if l.cx.counts[x.ty] != PLAIN || l.cx.counts[y.ty] != PLAIN {
+		// The only comparison between references is an optional against `none`.
+		side := x
+		match x.k {
+			TeNone { side = y }
+			else { }
+		}
+		o := eval_ref(l, side)
+		fresh := l.fresh
+		if cc != ir.CC_NE { cc = ir.CC_EQ }
+		res := bin(l, ir.IB_SET, cc, o, 0)
+		if fresh { release(l, o) }
+		return res
+	}
+	a := operand(l, x, [y])
+	b := lw_expr(l, y)
+	if x.ty == tree.TY_FLOAT {
+		// Floats travel as bit patterns in ordinary registers.
+		if cc >= 0 { return bin(l, ir.IB_FSET, cc, a, b) }
+		if op == "+" { return bin(l, ir.IB_FADD, 0, a, b) }
+		if op == "-" { return bin(l, ir.IB_FSUB, 0, a, b) }
+		if op == "*" { return bin(l, ir.IB_FMUL, 0, a, b) }
+		return bin(l, ir.IB_FDIV, 0, a, b)
+	}
+	if cc >= 0 { return bin(l, ir.IB_SET, cc, a, b) }
+	if op == "+" { return arith(l, ir.IB_ADD, a, b, pos) }
+	if op == "-" { return arith(l, ir.IB_SUB, a, b, pos) }
+	if op == "*" { return arith(l, ir.IB_MUL, a, b, pos) }
+	if op == "&" { return bin(l, ir.IB_AND, 0, a, b) }
+	if op == "|" { return bin(l, ir.IB_OR, 0, a, b) }
+	if op == "^" { return bin(l, ir.IB_XOR, 0, a, b) }
+	if op == "<<" || op == ">>" {
+		// The machine would take the count modulo 64.
+		if l.ovf && !(b >= 0 && b <= 63) { trap_if(l, ir.CC_UGE, b, 64, "shift count out of range", pos) }
+		if op == "<<" { return bin(l, ir.IB_SHL, 0, a, b) }
+		return bin(l, ir.IB_SAR, 0, a, b)
+	}
+	div := ir.IB_REM
+	if op == "/" { div = ir.IB_DIV }
+	// A constant divisor needs no zero or overflow check.
+	match y.k {
+		TeInt(v) {
+			if v != 0 && v != -1 { return bin(l, div, 0, a, b) }
+		}
+		else { }
+	}
+	trap_if(l, ir.CC_EQ, b, 0, "division by zero", pos)
+	// The machine faults on the smallest int divided by -1. Negating says the same: an
+	// overflow for that one value, checked like any other negation.
+	res := new_reg(l)
+	normal := block_new(l)
+	minus := block_new(l)
+	end := block_new(l)
+	l.f.blocks[minus].cold = true
+	br(l, ir.CC_EQ, b, -1, minus, normal)
+	place(l, minus)
+	if op == "/" && l.ovf {
+		mov(l, res, arith(l, ir.IB_SUB, 0, a, pos))
+	} else if op == "/" {
+		emit(l, ir.Inst{op: ir.IR_UN, sub: ir.IU_NEG, d: res, a: a})
+	} else {
+		mov(l, res, 0)
+	}
+	jmp(l, end)
+	place(l, normal)
+	emit(l, ir.Inst{op: ir.IR_BIN, sub: div, d: res, a: a, b: b})
+	place(l, end)
+	return ir.reg(res)
+}

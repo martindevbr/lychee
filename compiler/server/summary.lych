@@ -1,0 +1,268 @@
+// `summary <file|dir|module>`: the public signatures of a file, a package, a standard module or
+// the core library.
+
+import "std/fs"
+import "../check"
+import "../load"
+import "../paths"
+import "../syntax"
+
+struct SmState {
+	// the files shown already, by their full path
+	seen []str
+	project ?load.Project
+	verified []str
+	// only the names of the file itself
+	alone bool
+	// errors, when a file cannot be read or parsed
+	diags []syntax.Diag
+}
+
+// A summary, or "" with the errors in s.diags. The summary of a file includes the names it
+// passes on: those of the files it imports without `as`.
+fn summary(s SmState, path str) str {
+	// Packages come from the project of the current directory.
+	root := load.find_root(".")
+	if root != "" {
+		s.project = load.load_project(root) catch e { return sm_fail(s, path, e, "") }
+	}
+	if load.is_package(path) && !file_exists(path) && !is_dir(path) {
+		r := load.resolve(s.project, load.cache_dir(), path, s.verified)
+		if r.file == "" { return sm_fail(s, path, r.msg, r.fix) }
+		return _file_or_dir(s, r.file)
+	}
+	return _file_or_dir(s, path)
+}
+
+// The summary of a file, or of a package: that of its files one after another, without what
+// they import, since a package gives away only its own names.
+fn _file_or_dir(s SmState, path str) str {
+	if !is_dir(path) { return sm_file(s, path) }
+	out := make([]byte, 0)
+	for n in load.dir_names(path) {
+		if load.test_name(n) { continue }
+		file := paths.px_join(path, n)
+		p := syntax.parse_outline(load.ld_read(file) or "", n)
+		if load.has_main(p) { continue }
+		st := SmState{seen: [""], alone: true}
+		push(out, sm_file(st, file))
+		if len(st.diags) > 0 {
+			s.diags = st.diags
+			return ""
+		}
+	}
+	if len(out) == 0 { return sm_fail(s, path, "the directory '${path}' has no files for a package", "") }
+	return str(out)
+}
+
+fn sm_fail(s SmState, path str, msg str, fix str) str {
+	append(s.diags, syntax.Diag{file: path, line: 1, col: 1, code: "E002", msg: msg, fix: fix})
+	return ""
+}
+
+// The source of a standard module with that of its parts, by its import path, or "" for any
+// other path.
+fn std(key str) str {
+	if key == "core" || key == "std/prelude" { return with_parts("prelude", load.ld_base(load.of(0))) }
+	names := map(load.std_hidden(), m => m[4..])
+	if key != "std/tls" && (contains(load.std_modules(), key) || contains(load.std_hidden(), key)) { return with_parts(key[4..], names) }
+	return ""
+}
+
+// The source of a standard file followed by the parts of it that are in the list.
+fn with_parts(name str, files []str) str {
+	texts := [load.std_source(name)]
+	for f in files {
+		if starts_with(f, "${name}_") { append(texts, load.std_source(f)) }
+	}
+	return join(texts, "")
+}
+
+// A text as a literal, with its escapes.
+fn quote(s str) str {
+	out := make([]byte, 0)
+	append(out, '"')
+	for c in paths.lossy(s) {
+		if c == '"' || c == '\\' {
+			append(out, '\\')
+			append(out, c)
+		} else if c == '\n' {
+			push(out, "\\n")
+		} else if c == '\r' {
+			push(out, "\\r")
+		} else if c == '\t' {
+			push(out, "\\t")
+		} else if c == 0 {
+			push(out, "\\0")
+		} else if c < 32 || c == 127 {
+			hex := "0123456789abcdef"
+			push(out, "\\u{")
+			if c > 15 { append(out, hex[c >> 4]) }
+			append(out, hex[c & 15])
+			push(out, "}")
+		} else {
+			append(out, c)
+		}
+	}
+	append(out, '"')
+	return str(out)
+}
+
+fn sm_const(p syntax.Parsed, e syntax.Expr) str {
+	u := check.cv_expr(check.Conv{ids: p.ids, notes: p.notes}, e)
+	match u.k {
+		UInt(v) { return str(v) }
+		UBool(b) { return str(b) }
+		UStr(t) { return quote(t) }
+		else { return "?" }
+	}
+}
+
+fn function(f syntax.Func) str {
+	ps := map(f.params, p => "${p.name} ${syntax.type_text(p.ty)}")
+	ext := ""
+	if f.is_extern { ext = "extern \"${check.unescape(f.dll)}\" " }
+	return "${ext}fn ${f.name}${syntax.tparams_text(f.tparams)}(${join(ps, ", ")})${syntax.result_text(f.ret, f.fallible)}\n"
+}
+
+fn member(m syntax.Member) str {
+	if len(m.types) == 0 { return m.name }
+	return "${m.name}(${join(map(m.types, t => syntax.type_text(t)), ", ")})"
+}
+
+// The file of an import in the file at `path`, or "" for one that cannot be found.
+fn sm_import(s SmState, path str, import_path str) str {
+	if load.is_package(import_path) { return load.resolve(s.project, load.cache_dir(), import_path, s.verified).file }
+	full := paths.px_join(paths.dir(path), import_path)
+	file := paths.source_path(full)
+	if !file_exists(file) && is_dir(full) { return "" }
+	return file
+}
+
+fn sm_file(s SmState, path str) str {
+	top := len(s.seen) == 0
+	append(s.seen, full_path(path) or path)
+	key := path
+	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
+	src := std(key)
+	standard := src != ""
+	name := replace(path, "\\", "/")
+	if !standard {
+		src = load.ld_read(path) catch e { return sm_fail(s, name, "cannot read file: ${e}", "") }
+	}
+	p := syntax.parse(src, name)
+	if len(p.diags) > 0 {
+		s.diags = p.diags
+		return ""
+	}
+	out := make([]byte, 0)
+	passed := make([]byte, 0)
+	for it in p.unit.items {
+		match it.k {
+			ItImport(text, alias) {
+				q := check.unescape(text)
+				if standard && starts_with(q, "${key}_") { continue }
+				if standard || starts_with(q, "std/") {
+					push(out, "import \"${q}\"\n")
+				} else if alias == "" && !s.alone {
+					file := sm_import(s, path, q)
+					if file != "" && !is_dir(file) && !contains(s.seen, full_path(file) or file) {
+						push(passed, sm_file(s, file))
+						if len(s.diags) > 0 { return "" }
+					}
+				}
+			}
+			else { }
+		}
+	}
+	// Private names stay out, and so do the internal names of the standard library.
+	for it in p.unit.items {
+		match it.k {
+			ItConst(n, e) {
+				if !starts_with(n, "_") { push(out, "const ${n} = ${sm_const(p, e)}\n") }
+			}
+			else { }
+		}
+	}
+	for it in p.unit.items {
+		match it.k {
+			ItStruct(n, tps, ms, _) {
+				if !starts_with(n, "_") { push(out, "struct ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => "${m.name} ${syntax.type_text(m.types[0])}"), ", ")} }\n") }
+			}
+			else { }
+		}
+	}
+	for it in p.unit.items {
+		match it.k {
+			ItEnum(n, tps, ms, _) {
+				if !starts_with(n, "_") { push(out, "enum ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => member(m)), ", ")} }\n") }
+			}
+			else { }
+		}
+	}
+	for it in p.unit.items {
+		match it.k {
+			ItTest(n, _) {
+				if top { push(out, "test \"${check.unescape(n)}\"\n") }
+			}
+			ItFn(f) {
+				if !starts_with(f.name, "_") && !(standard && f.is_extern) { push(out, function(f)) }
+			}
+			else { }
+		}
+	}
+	push(out, str(passed))
+	return str(out)
+}
+
+// ---- the specification ----
+
+fn trim_end(s str) str {
+	n := len(s)
+	while n > 0 && (s[n - 1] == ' ' || (s[n - 1] >= 9 && s[n - 1] <= 13)) { n -= 1 }
+	return s[..n]
+}
+
+// What `lychee spec` prints: the language and the core library; with names of modules, their
+// sections; with `all`, the whole of SPEC.md; with `full`, the reference.
+fn sm_spec(words []str) !str {
+	spec := embed("../../SPEC.md")
+	if len(words) == 1 && words[0] == "full" { return embed("../../docs/REFERENCE.md") }
+	if len(words) == 1 && words[0] == "all" { return spec }
+	mark := "\n## Modules in detail\n"
+	at := find(spec, mark)
+	core := spec
+	modules := ""
+	if at >= 0 {
+		core = spec[..at]
+		modules = spec[at + len(mark)..]
+	}
+	if len(words) == 0 { return trim_end(core) + "\n" }
+	names := make([]str, 0)
+	texts := make([]str, 0)
+	for i, part in split(modules, "\n### ") {
+		end := find(part, "\n")
+		if i > 0 && end >= 0 {
+			name := part[..end]
+			if starts_with(name, "std/") { name = name[4..] }
+			append(names, name)
+			append(texts, part[end + 1..])
+		}
+	}
+	out := ""
+	for w in words {
+		name := w
+		while starts_with(name, "std/") { name = name[4..] }
+		k := 0
+		while k < len(names) && names[k] != name { k += 1 }
+		if k < len(names) {
+			out += "### ${name}\n${trim_end(texts[k])}\n\n"
+		} else if contains(load.std_modules(), "std/${name}") {
+			text := sm_file(SmState{}, "std/${name}")
+			out += "### ${name}\n\n`import \"std/${name}\"`:\n\n```\n${trim_end(text)}\n```\n\n"
+		} else {
+			fail "no module '${w}'; sections: ${join(names, ", ")}, also `all` and `full`"
+		}
+	}
+	return trim_end(out) + "\n"
+}

@@ -1,0 +1,44 @@
+// Tests that the packages of the compiler are layers: each uses only those before it in the list.
+//   lychee test compiler/layers_tests.lych
+// The language allows packages to use each other in a circle; the compiler does not do it.
+
+import "std/fs"
+import "check"
+import "load"
+import "paths"
+
+// From the bottom up. docs/ARCHITECTURE.md says what each one is for.
+const LAYERS = "paths syntax tree check load ir lower opt back native x64 arm64 wasm riscv xtensa arm64_sim chip_sim interp server commands"
+
+test "a package uses only those below it" {
+	order := make(map[str]int)
+	for k, name in split(LAYERS, " ") { order[name] = k }
+	for name in list_dir("compiler")? {
+		if is_dir("compiler/${name}") && !has(order, name) { fail "compiler/${name} has no place in LAYERS" }
+	}
+	seen := make(map[str]bool)
+	wrong := make([]str, 0)
+	// The compiler, and the simulator of ARM64, which only tests use.
+	for main in ["compiler/lyc.lych", "compiler/arm_run.lych"] {
+		r := load.load(main, load.CHECK, "")
+		assert len(r.diags) == 0
+		prog := r.prog
+		for f, file in prog.files {
+			own := check.package(prog, f)
+			if own < 0 { continue }
+			name := paths.px_base(prog.packages[own].path)
+			seen[name] = true
+			for l in prog.scopes[f].links {
+				to := check.package(prog, l.file)
+				if to < 0 {
+					append(wrong, "${file} uses ${l.path}, which is in no package")
+				} else if to != own && (order[paths.px_base(prog.packages[to].path)] or 0) >= (order[name] or 0) {
+					append(wrong, "${file} uses ${l.path}, which stands above it")
+				}
+			}
+		}
+	}
+	for w in wrong { println(w) }
+	assert len(wrong) == 0
+	assert len(seen) == len(order)
+}

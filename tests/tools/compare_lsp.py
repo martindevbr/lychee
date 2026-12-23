@@ -38,7 +38,7 @@ EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = LYC = None
 os.environ["LYCHEE_PKG"] = os.path.join(ROOT, "tests", "pkgproj", "cache")
 
-FILES = ["tests/lsp/*.lych", "tests/modules/*.lych", "tests/modules.lych", "tests/pkgproj/*.lych", "tests/errors.lych", "tests/generics.lych", "tests/closures.lych", "tests/threads.lych", "examples/*.lych", "examples/board/*.lych", "std/json.lych", "compiler/ast.lych", "compiler/pkg.lych"]
+FILES = ["tests/lsp/*.lych", "tests/modules/*.lych", "tests/modules.lych", "tests/pkgproj/*.lych", "tests/errors.lych", "tests/generics.lych", "tests/closures.lych", "tests/threads.lych", "examples/*.lych", "examples/board/*.lych", "std/json.lych", "compiler/syntax/ast.lych", "compiler/load/pkg.lych"]
 # Documents that exist only in the editor.
 EXTRA = {
     "tests/lsp/empty.lych": "",
@@ -286,7 +286,7 @@ def odd_messages(pair):
 
 
 def measure(args):
-    for name in ["compiler/check.lych", "examples/app.lych", "examples/hello.lych"]:
+    for name in ["compiler/check/check.lych", "examples/app.lych", "examples/hello.lych"]:
         path = os.path.join(ROOT, name)
         text = open(path, encoding="utf-8", newline="").read()
         for label, exe in [(compilers.side(LYCHEE), LYCHEE), ("lyc", LYC)]:

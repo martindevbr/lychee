@@ -1,0 +1,400 @@
+// Which definition a name means in a file, private names, and `did you mean`.
+
+import "../paths"
+import "../syntax"
+import "../tree"
+
+// ---- the names a file sees ----
+
+enum Seen {
+	SeName(str)
+	// imported from several files
+	SeMany([]str)
+	// private to the file given
+	SePrivate(int)
+	// defined in a file that this one does not see
+	SeHidden
+}
+
+fn user_scope(c Ck, f int) bool {
+	return f < len(c.m.fscopes) && c.m.fscopes[f].user
+}
+
+// What a name written in file f means there, without reporting anything.
+fn seen(c Ck, name str, f int) Seen {
+	if !user_scope(c, f) { return SeName(name) }
+	sc := c.m.fscopes[f]
+	if has(sc.names, name) {
+		v := sc.names[name]
+		if len(v) == 1 { return SeName(v[0]) }
+		return SeMany(v)
+	}
+	if !has(c.m.homes, name) { return SeName(name) }
+	// These are no functions that the library has to define.
+	if name == "embed" || name == "error_of" || is_foreign(name) || has(c.m.std_names, name) { return SeName(name) }
+	if starts_with(name, "_") { return SePrivate(c.m.homes[name][0].file) }
+	return SeHidden
+}
+
+// Names from other languages that the checker reads as Lychee's own (`xs.push_back(v)`), unless
+// the program has a function of that name.
+fn is_foreign(n str) bool {
+	return contains(["add", "push_back", "length", "size", "count", "to_string", "toString", "to_str", "string", "includes", "contains_key", "has_key"], n)
+}
+
+// The internal name of a name written in the file being checked; "" with c.m.scope_err set to
+// 1 when an error was reported, 2 when the name belongs to a file that this one does not see.
+fn scoped(c Ck, name str, pos int) str {
+	c.m.scope_err = 0
+	match seen(c, name, c.file) {
+		SeName(n) { return n }
+		SeMany(v) {
+			ambiguous(c, name, v, pos)
+			c.m.scope_err = 1
+		}
+		SePrivate(f) {
+			private_error(c, name, f, pos)
+			c.m.scope_err = 1
+		}
+		SeHidden { c.m.scope_err = 2 }
+	}
+	return ""
+}
+
+// The internal name of a function as a call writes it, `f` or `csv.f`; for hints.
+fn callee(c Ck, name str) str {
+	dot := find(name, ".")
+	if dot < 0 { return resolve(c, name) }
+	a := name[..dot]
+	m := name[dot + 1..]
+	g := alias_file(c, a)
+	if g >= 0 && var_type(c, a) < 0 && g < len(c.m.exports) && has(c.m.exports[g], m) && len(c.m.exports[g][m]) == 1 { return c.m.exports[g][m][0] }
+	return resolve(c, m)
+}
+
+// The internal name of a name written in the file being checked, or the name itself; for hints.
+fn resolve(c Ck, name str) str {
+	match seen(c, name, c.file) {
+		SeName(n) { return n }
+		else { return name }
+	}
+}
+
+// How file `from` names file f in messages: the import path it wrote, or the file name.
+fn file_label(c Ck, from int, f int) str {
+	if user_scope(c, from) {
+		for l in c.m.fscopes[from].links {
+			if l.file == f || (l.package && same_package(c, l.file, f)) { return l.path }
+		}
+	}
+	k := c.m.package_of[f] or -1
+	if k >= 0 && !same_package(c, from, f) { return c.m.packages[k].path }
+	return c.files[f]
+}
+
+fn same_package(c Ck, f int, g int) bool {
+	k := c.m.package_of[f] or -1
+	return k >= 0 && k == (c.m.package_of[g] or -1)
+}
+
+fn exports_has(c Ck, g int, name str, n str) bool {
+	if g >= len(c.m.exports) || !has(c.m.exports[g], name) { return false }
+	return contains(c.m.exports[g][name], n)
+}
+
+fn ambiguous(c Ck, name str, cands []str, pos int) {
+	links := c.m.fscopes[c.file].links
+	paths := make([]str, 0)
+	for n in cands {
+		p := ""
+		found := false
+		for l in links {
+			if !found && l.alias == "" && exports_has(c, l.file, name, n) {
+				p = l.path
+				found = true
+			}
+		}
+		if !found {
+			for h in c.m.homes[name] {
+				if !found && h.name == n {
+					p = c.files[h.file]
+					found = true
+				}
+			}
+		}
+		if !contains(paths, p) { append(paths, p) }
+	}
+	last := ""
+	if len(paths) > 0 { last = paths[len(paths) - 1] }
+	a := alias_for(last)
+	quoted := make([]str, 0)
+	for p in paths { append(quoted, "\"${p}\"") }
+	error(c, pos, "E015", "'${name}' is defined in ${join(quoted, " and ")}", "import one of them with a name: `import \"${last}\" as ${a}`, then write `${a}.${name}`")
+}
+
+fn private_error(c Ck, name str, f int, pos int) {
+	label := file_label(c, c.file, f)
+	if has(c.m.package_of, f) {
+		error(c, pos, "E052", "'${name}' is private to the package \"${label}\"", "names starting with `_` are seen only in their own package; use a public name of \"${label}\", or rename it there without `_`")
+		return
+	}
+	error(c, pos, "E052", "'${name}' is private to \"${label}\"", "names starting with `_` are seen only in their own file; use a public name of \"${label}\", or rename it there without `_`")
+}
+
+// The fix for a name defined in a file that the file being checked does not see.
+fn hidden_fix(c Ck, name str) str {
+	if !has(c.m.homes, name) { return "" }
+	if user_scope(c, c.file) {
+		for l in c.m.fscopes[c.file].links {
+			if l.alias == "" || l.file >= len(c.m.exports) || !has(c.m.exports[l.file], name) { continue }
+			if var_type(c, l.alias) >= 0 { return "`${l.alias}.${name}` is in \"${l.path}\", but a variable is called ${l.alias} here; rename the variable" }
+			if l.package { return "write `${l.alias}.${name}`: it is in the package \"${l.path}\"" }
+			return "write `${l.alias}.${name}`: \"${l.path}\" is imported as ${l.alias}"
+		}
+	}
+	f := c.m.homes[name][0].file
+	if has(c.m.package_of, f) {
+		p := c.m.packages[c.m.package_of[f]]
+		path := rel_path(c.files[c.file], p.path)
+		return "add ${package_import(path)} and write `${package_word(path)}.${name}`"
+	}
+	return "'${name}' is defined in \"${rel_path(c.files[c.file], c.files[f])}\"; import that file"
+}
+
+// The name that an import of a package gives, and the import.
+fn package_word(path str) str {
+	name := syntax.package_name(path)
+	if name == "" { return alias_for(path) }
+	return name
+}
+
+fn package_import(path str) str {
+	if syntax.package_name(path) == "" { return "`import \"${path}\" as ${alias_for(path)}`" }
+	return "`import \"${path}\"`"
+}
+
+// Reports an unknown name, with the reason when it is that a program defines it.
+fn unknown(c Ck, pos int, code str, what str, name str, fix str) {
+	for p in c.m.programs {
+		if any(p.unit.items, it => contains(syntax.defined(it.k), name)) { fix = "'${name}' is in ${paths.px_base(p.file)}, which defines `main` and so is a program, no part of the package; move one of them" }
+	}
+	if has(c.m.homes, name) && user_scope(c, c.file) && !has(c.m.fscopes[c.file].names, name) { fix = hidden_fix(c, name) }
+	error(c, pos, code, "unknown ${what} '${name}'", fix)
+}
+
+// Which of the library's and the program's names, given by their internal names, this file can
+// write as they are.
+fn seen_names(c Ck, names []str) []str {
+	out := make([]str, 0)
+	for n in names {
+		w := plain(n)
+		match seen(c, w, c.file) {
+			SeName(_) { append(out, w) }
+			else { }
+		}
+	}
+	return out
+}
+
+// The import that is missing when an unknown name is that of a package of the program, or "".
+fn missing_package(c Ck, name str) str {
+	for p in c.m.packages {
+		path := rel_path(c.files[c.file], p.path)
+		if package_word(path) == name { return "add ${package_import(path)}" }
+	}
+	return ""
+}
+
+// The file that alias a names in the file being checked, or -1.
+fn alias_file(c Ck, a str) int {
+	if !user_scope(c, c.file) { return -1 }
+	sc := c.m.fscopes[c.file]
+	if has(sc.aliases, a) { return sc.aliases[a] }
+	return -1
+}
+
+// The internal name of `a.name`, where alias a names file g; "" after an error.
+fn ck_member(c Ck, a str, g int, name str, pos int) str {
+	found := make([]str, 0)
+	if g < len(c.m.exports) && has(c.m.exports[g], name) { found = c.m.exports[g][name] }
+	if len(found) == 1 { return found[0] }
+	label := file_label(c, c.file, g)
+	if len(found) > 1 {
+		error(c, pos, "E015", "'${a}.${name}' is defined twice in the files of \"${label}\"", "rename one of them")
+		return ""
+	}
+	if has(c.m.homes, name) && starts_with(name, "_") {
+		for h in c.m.homes[name] {
+			if h.file == g || same_package(c, h.file, g) {
+				private_error(c, name, g, pos)
+				return ""
+			}
+		}
+	}
+	cands := make([]str, 0)
+	if g < len(c.m.exports) { cands = keys(c.m.exports[g]) }
+	s := nearest(name, cands)
+	fix := "`lychee summary ${label}` lists its public names"
+	if s != "" { fix = "did you mean `${a}.${s}`?" }
+	error(c, pos, "E010", "\"${label}\" has no public name '${name}'", fix)
+	return ""
+}
+
+// The internal name of a struct or enum as written (`Row` or `csv.Row`); "" after an error.
+fn type_name(c Ck, n str, pos int, what str) str {
+	dot := find(n, ".")
+	if dot >= 0 {
+		a := n[..dot]
+		g := alias_file(c, a)
+		if g < 0 {
+			fix := missing_package(c, a)
+			if fix == "" { fix = "import the file as ${a}: `import \"...\" as ${a}`" }
+			error(c, pos, "E014", "unknown ${what} '${n}'", fix)
+			return ""
+		}
+		return ck_member(c, a, g, n[dot + 1..], pos)
+	}
+	x := scoped(c, n, pos)
+	if c.m.scope_err == 2 { error(c, pos, "E014", "unknown ${what} '${n}'", hidden_fix(c, n)) }
+	return x
+}
+
+fn base_type(n str) bool {
+	return n == "int" || n == "float" || n == "byte" || n == "bool" || n == "str" || n == "ptr" || n == "i32"
+}
+
+// A type as written in the file being checked with its struct and enum names made
+// internal; names in tps are type parameters. A name in error becomes "?".
+fn tr(c Ck, t syntax.Type, pos int, tps []str) syntax.Type {
+	if trusted(c) { return t }
+	match t {
+		TyName(n) {
+			if base_type(n) || contains(tps, n) { return t }
+			x := type_name(c, n, pos, "type")
+			if x == "" { return syntax.TyName("?") }
+			return syntax.TyName(x)
+		}
+		TyGen(n, args) {
+			out := make([]syntax.Type, 0)
+			for a in args { append(out, tr(c, a, pos, tps)) }
+			x := type_name(c, n, pos, "type")
+			if x == "" { return syntax.TyName("?") }
+			return syntax.TyGen(x, out)
+		}
+		TyList(e) { return syntax.TyList(tr(c, e, pos, tps)) }
+		TyOpt(e) { return syntax.TyOpt(tr(c, e, pos, tps)) }
+		TyChan(e) { return syntax.TyChan(tr(c, e, pos, tps)) }
+		TyMap(k, v) {
+			kt := tr(c, k, pos, tps)
+			return syntax.TyMap(kt, tr(c, v, pos, tps))
+		}
+		TyFn(ps, r, fl) {
+			out := make([]syntax.Type, 0)
+			for p in ps { append(out, tr(c, p, pos, tps)) }
+			return syntax.TyFn(out, tr(c, r, pos, tps), fl)
+		}
+		TyVoid { return t }
+	}
+}
+
+// A type written in a function body: internal names, then the type arguments of the instance.
+fn type_written(c Ck, t syntax.Type, pos int) int {
+	return subst(c, type(c, tr(c, t, pos, keys(c.tenv))), pos)
+}
+
+// A name that the file of a call `x.f(...)` does not see: a public function of the file that
+// defines the type of x, or "".
+fn method_home(c Ck, name str, recv int) str {
+	tt := c.tt
+	if !tree.tt_is_named(tt, recv) { return "" }
+	n := tt.name[recv]
+	f := -1
+	if has(c.m.type_files, n) {
+		f = c.m.type_files[n]
+	} else if has(c.inst_gen, n) && has(c.m.type_files, c.inst_gen[n]) {
+		f = c.m.type_files[c.inst_gen[n]]
+	}
+	if f < 0 || f >= len(c.m.exports) || !has(c.m.exports[f], name) { return "" }
+	v := c.m.exports[f][name]
+	if len(v) == 1 { return v[0] }
+	return ""
+}
+
+// A short alias suggested for an import path: its last part, as a name.
+fn alias_for(path str) str {
+	p := path
+	while ends_with(p, "/") { p = p[..len(p) - 1] }
+	k := len(p) - 1
+	while k >= 0 && p[k] != '/' { k -= 1 }
+	last := p[k + 1..]
+	while ends_with(last, ".lych") { last = last[..len(last) - 5] }
+	s := ""
+	for b in bytes(last) {
+		if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' {
+			s = s + chr(b)
+		} else if b >= 'A' && b <= 'Z' {
+			s = s + chr(b + 32)
+		} else {
+			s = s + "_"
+		}
+	}
+	if s == "" || (s[0] >= '0' && s[0] <= '9') { s = "m" + s }
+	return s
+}
+
+// Path of file `to` relative to the directory of file `from`, both as shown in messages.
+fn rel_path(from str, to str) str {
+	a := split(from, "/")
+	b := split(to, "/")
+	nd := len(a) - 1
+	k := 0
+	while k < nd && k + 1 < len(b) && a[k] == b[k] { k += 1 }
+	if k == 0 && (starts_with(to, "/") || contains(to, ":")) { return to }
+	out := make([]str, 0)
+	for j in 0..nd - k { append(out, "..") }
+	for j in k..len(b) { append(out, b[j]) }
+	return join(out, "/")
+}
+
+fn trusted(c Ck) bool {
+	return c.trusted[c.file]
+}
+
+fn has_type(c Ck, n str) bool {
+	return has(c.structs, n) || has(c.enums, n)
+}
+
+// ---- did you mean ----
+
+fn distance(a str, b str) int {
+	prev := make([]int, 0)
+	for j in 0..len(b) + 1 { append(prev, j) }
+	for i in 1..len(a) + 1 {
+		cur := make([]int, 0)
+		append(cur, i)
+		for j in 1..len(b) + 1 {
+			sub := prev[j - 1]
+			if a[i - 1] != b[j - 1] { sub += 1 }
+			append(cur, min(sub, min(prev[j] + 1, cur[j - 1] + 1)))
+		}
+		prev = cur
+	}
+	return prev[len(b)]
+}
+
+// The closest candidate by edit distance, or "".
+fn nearest(name str, cands []str) str {
+	best := ""
+	bd := -1
+	limit := max(2, len(name) / 3)
+	for cand in cands {
+		// Values without a name of their own, such as the box of `if v := optional`.
+		if cand == "" { continue }
+		d := distance(name, cand)
+		if d <= limit && (bd < 0 || d < bd || (d == bd && cand < best)) {
+			best = cand
+			bd = d
+		}
+	}
+	return best
+}

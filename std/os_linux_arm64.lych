@@ -1,9 +1,9 @@
 // Operating system layer for Linux on ARM64: what differs from x86-64. The rest is std/os_linux*.lych.
 //
 // The compiler puts the function __arm_NAME in the place of __NAME, and gives the system calls
-// their other numbers (compiler/arm_sys.lych). Here is what has another layout in memory.
+// their other numbers (compiler/arm64/sys.lych). Here is what has another layout in memory.
 
-// Machine code of the compiler (compiler/arm_stubs.lych): forward copy, and fill.
+// Machine code of the compiler (compiler/arm64/stubs.lych): forward copy, and fill.
 fn __arm_copy(d int, s int, n int) { }
 fn __arm_fill(d int, n int, v int) { }
 
@@ -27,7 +27,7 @@ fn __arm_os_fault(signal int, info int, uc int) {
 // On this processor a call leaves the return address in x30, and the function stores it. A
 // fault before that, which is what a stack overflow is, has to go on from x30. The table for stack
 // traces has two steps for it: one that says where in the frame it will be, and one that adds
-// nothing to the frame, after which it is there (compiler/arm_func.lych).
+// nothing to the frame, after which it is there (compiler/arm64/func.lych).
 fn __arm_fault_text(what str, sp int, pc int) str {
 	t := __trace_table()
 	off := pc - __code_start()

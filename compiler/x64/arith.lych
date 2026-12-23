@@ -1,0 +1,355 @@
+// Machine code of arithmetic: checked, integer, division, floats.
+
+import "../back"
+import "../ir"
+import "../native"
+import "../opt"
+
+// The opcode of `op d, s`.
+fn alu_op(op int) int {
+	if op == ir.IB_ADD { return 0x01 }
+	if op == ir.IB_OR { return 0x09 }
+	if op == ir.IB_AND { return 0x21 }
+	if op == ir.IB_SUB { return 0x29 }
+	return 0x31
+}
+
+// The extension digit of `op d, imm`.
+fn alu_ext(op int) int {
+	if op == ir.IB_ADD { return 0 }
+	if op == ir.IB_OR { return 1 }
+	if op == ir.IB_AND { return 4 }
+	if op == ir.IB_SUB { return 5 }
+	return 6
+}
+
+fn imul_i(e Emit, d int, s int, c int) {
+	if small(c) {
+		xm_rr(e.a, 1, 0x6B, d, s)
+		xm_b(e.a, c)
+	} else {
+		xm_rr(e.a, 1, 0x69, d, s)
+		d32(e.a, c)
+	}
+}
+
+// True for a constant that `add`, `sub` and the like take as an immediate.
+fn imm(v int) bool {
+	return !ir.is_reg(v) && opt.fits32(v) && v != -2147483648
+}
+
+// `+ - *` that stop the program when the signed result does not fit. The result is computed
+// with instructions that set the overflow flag (no `lea`, no `neg`), then `jo`.
+fn xe_checked(e Emit, op int, place int, d int, x int, y int) {
+	a := e.a
+	commutes := op != ir.IB_SUB
+	if commutes && !ir.is_reg(x) {
+		t := x
+		x = y
+		y = t
+	}
+	ra := src(e, x, S0)
+	rd := dreg(e, d, S0)
+	// The register the result is computed in, then moved to rd after the jump.
+	w := rd
+	if imm(y) {
+		if op == ir.IB_MUL {
+			imul_i(e, rd, ra, y)
+		} else {
+			mov(a, rd, ra)
+			alu_i(a, alu_ext(op), rd, y)
+		}
+	} else {
+		rb := src(e, y, S1)
+		if rd == rb && rd != ra {
+			if op == ir.IB_MUL {
+				xm_rr(a, 1, 0x0FAF, rd, ra)
+			} else if commutes {
+				xm_rr(a, 1, 0x03, rd, ra)
+			} else {
+				// d = a - d: work in the scratch register.
+				w = S0
+				mov(a, S0, ra)
+				alu(a, 0x29, S0, rb)
+			}
+		} else {
+			mov(a, rd, ra)
+			if op == ir.IB_MUL { xm_rr(a, 1, 0x0FAF, rd, rb) } else { alu(a, alu_op(op), rd, rb) }
+		}
+	}
+	jo(e, place)
+	mov(a, rd, w)
+	fin(e, d, rd)
+}
+
+fn bin(e Emit, i ir.Inst) {
+	a := e.a
+	op := i.sub
+	d := i.d
+	plain := op
+	checked := opt.checked(i)
+	if op == ir.IB_FMA {
+		xe_fma(e, i)
+		return
+	}
+	if checked { plain = ir.unchecked(op) }
+	if m := e.pending {
+		// `d = a op [memory]`
+		e.pending = none
+		x := i.a
+		if i.b != ir.reg(m.d) { x = i.b }
+		rd := reg_of(e, ir.reg(d))
+		mem(e, m)
+		mov(a, rd, reg_of(e, x))
+		xe_rm(e, 1, alu_op(plain) + 2, rd)
+		if checked { jo(e, i.x) }
+		return
+	}
+	if checked {
+		xe_checked(e, plain, i.x, d, i.a, i.b)
+	} else if op <= ir.IB_XOR {
+		arith(e, op, d, i.a, i.b)
+	} else if op == ir.IB_SHL || op == ir.IB_SAR || op == ir.IB_SHR {
+		ext := 7
+		if op == ir.IB_SHL { ext = 4 }
+		if op == ir.IB_SHR { ext = 5 }
+		if !ir.is_reg(i.b) {
+			ra := src(e, i.a, S0)
+			rd := dreg(e, d, S0)
+			mov(a, rd, ra)
+			shift_i(a, ext, rd, i.b & 63)
+			fin(e, d, rd)
+		} else {
+			// The count goes in cl. Work in a scratch register, since the result may live in rcx.
+			into(e, S0, i.a)
+			into(e, back.RA_RCX, i.b)
+			xm_rr(a, 1, 0xD3, ext, S0)
+			fin(e, d, S0)
+		}
+	} else if op == ir.IB_SET {
+		cmp(e, i.a, i.b)
+		rd := dreg(e, d, S0)
+		rr8(a, 0x0F90 | xm_cc(i.x), 0, rd)
+		rr8(a, 0x0FB6, rd, rd)
+		fin(e, d, rd)
+	} else if op == ir.IB_DIV || op == ir.IB_REM || op == ir.IB_MULH {
+		divide(e, op, d, i.a, i.b)
+	} else if op == ir.IB_MIN || op == ir.IB_MAX {
+		from := src(e, i.a, S0)
+		rb := src(e, i.b, S1)
+		rd := dreg(e, d, S0)
+		if rd == rb {
+			rb = from
+			from = rd
+		}
+		mov(a, rd, from)
+		alu(a, 0x39, rd, rb)
+		cmov := 0x0F4F
+		if op == ir.IB_MAX { cmov = 0x0F4C }
+		xm_rr(a, 1, cmov, rd, rb)
+		fin(e, d, rd)
+	} else if op == ir.IB_ROL32 {
+		// 32-bit forms of rol, which also clear the upper half.
+		if !ir.is_reg(i.b) {
+			ra := src(e, i.a, S0)
+			rd := dreg(e, d, S0)
+			xm_rr(a, 0, 0x8B, rd, ra)
+			if i.b & 31 != 0 {
+				xm_rr(a, 0, 0xC1, 0, rd)
+				xm_b(a, i.b & 31)
+			}
+			fin(e, d, rd)
+		} else {
+			into(e, S0, i.a)
+			into(e, back.RA_RCX, i.b)
+			xm_rr(a, 0, 0x8B, S0, S0)
+			xm_rr(a, 0, 0xD3, 0, S0)
+			fin(e, d, S0)
+		}
+	} else if op == ir.IB_FSET {
+		float_set(e, i)
+	} else {
+		xe_float(e, op, d, i.a, i.b)
+	}
+}
+
+// Plain + - * & | ^.
+fn arith(e Emit, op int, d int, x int, y int) {
+	a := e.a
+	commutes := op != ir.IB_SUB
+	if commutes && !ir.is_reg(x) {
+		t := x
+		x = y
+		y = t
+	}
+	rd := dreg(e, d, S0)
+	if op == ir.IB_SUB && !ir.is_reg(x) && ir.is_reg(y) {
+		// d = c - y, with c put where the result goes.
+		rb := src(e, y, S1)
+		if rd != rb {
+			mov_i(a, rd, x)
+			alu(a, 0x29, rd, rb)
+			fin(e, d, rd)
+			return
+		}
+	}
+	ra := src(e, x, S0)
+	if imm(y) {
+		if op == ir.IB_ADD || op == ir.IB_SUB {
+			c := y
+			if op == ir.IB_SUB { c = -c }
+			if rd == ra { add_i(a, rd, c) } else { xm_rm(a, 1, 0x8D, rd, ra, -1, 1, c) }
+		} else if op == ir.IB_MUL {
+			imul_i(e, rd, ra, y)
+		} else {
+			mov(a, rd, ra)
+			alu_i(a, alu_ext(op), rd, y)
+		}
+	} else {
+		rb := src(e, y, S1)
+		if op == ir.IB_ADD && rd != ra && rd != rb {
+			xm_rm(a, 1, 0x8D, rd, ra, rb, 1, 0)
+		} else if op == ir.IB_SUB && rd == rb && rd != ra {
+			// d = a - d
+			xm_rr(a, 1, 0xF7, 3, rd)
+			alu(a, 0x01, rd, ra)
+		} else {
+			from := rb
+			if rd == rb && commutes { from = ra } else { mov(a, rd, ra) }
+			if op == ir.IB_MUL { xm_rr(a, 1, 0x0FAF, rd, from) } else { alu(a, alu_op(op), rd, from) }
+		}
+	}
+	fin(e, d, rd)
+}
+
+fn divide(e Emit, op int, d int, x int, y int) {
+	a := e.a
+	// rdx:rax is fixed. Keep the second operand away from both.
+	where(e, y)
+	rb := e.val
+	if e.kind != native.XS_REG || rb == back.RA_RAX || rb == back.RA_RDX {
+		fetch(e, S1, e.kind, e.val)
+		rb = S1
+	}
+	into(e, back.RA_RAX, x)
+	if op == ir.IB_MULH {
+		xm_rr(a, 1, 0xF7, 5, rb)
+	} else {
+		// When both operands fit in 32 bits and are not negative, a 32-bit unsigned divide
+		// gives the same result and is several times faster.
+		slow := native.label(a)
+		done := native.label(a)
+		mov(a, S0, back.RA_RAX)
+		alu(a, 0x09, S0, rb)
+		shift_i(a, 5, S0, 32)
+		jcc(a, ir.CC_NE, slow)
+		xm_rr(a, 0, 0x31, back.RA_RDX, back.RA_RDX)
+		xm_rr(a, 0, 0xF7, 6, rb)
+		native.bind(a, done)
+		append(e.stubs, native.Stub{kind: native.XT_DIVIDE, entry: slow, back: done, reg: rb})
+	}
+	if op == ir.IB_DIV { fin(e, d, back.RA_RAX) } else { fin(e, d, back.RA_RDX) }
+}
+
+fn xe_float(e Emit, op int, d int, x int, y int) {
+	a := e.a
+	xa := src_x(e, x, 0)
+	xb := src_x(e, y, 1)
+	xd := dreg_x(e, d)
+	code := 0x5E
+	if op == ir.IB_FADD { code = 0x58 }
+	if op == ir.IB_FSUB { code = 0x5C }
+	if op == ir.IB_FMUL { code = 0x59 }
+	if op == ir.IB_FMIN { code = 0x5D }
+	if op == ir.IB_FMAX { code = 0x5F }
+	if xd == xb && xd != xa {
+		if op == ir.IB_FADD || op == ir.IB_FMUL {
+			sse(a, 0xF2, code, xd, xa)
+		} else {
+			movaps(a, 0, xa)
+			sse(a, 0xF2, code, 0, xb)
+			movaps(a, xd, 0)
+		}
+	} else {
+		movaps(a, xd, xa)
+		sse(a, 0xF2, code, xd, xb)
+	}
+	fin_x(e, d, xd)
+}
+
+// r11 = what the processor has, as __cpu gives it. Not from the globals of the thread: std/linalg
+// has threads without any (__os_share). The word is the one of the main thread, found from the
+// code, and whoever finds it empty fills it; they all write the same.
+fn xe_cpu(e Emit, cpu int) {
+	a := e.a
+	ask := native.label(a)
+	back := native.label(a)
+	native.data_ref(a, rip(a, 0x8B, S1), native.ZEROS + 8 * cpu)
+	alu(a, 0x85, S1, S1)
+	jcc(a, ir.CC_EQ, ask)
+	native.bind(a, back)
+	append(e.stubs, native.Stub{kind: native.XT_CPU, entry: ask, back: back})
+}
+
+// d = a * b + c, rounded once: the instruction, or the function where the processor has none.
+fn xe_fma(e Emit, i ir.Inst) {
+	a := e.a
+	cpu := e.g.cpu_bits
+	if cpu >= 0 {
+		xe_cpu(e, cpu)
+		mov(a, S0, S1)
+	}
+	movaps(a, 0, src_x(e, i.c, 0))
+	x := i.a
+	y := i.b
+	where(e, x)
+	if e.kind != native.XS_XMM {
+		x = i.b
+		y = i.a
+	}
+	rx := src_x(e, x, 1)
+	ry := -1
+	where(e, y)
+	if e.kind == native.XS_XMM { ry = e.val } else { into(e, S1, y) }
+	slow := native.label(a)
+	back := native.label(a)
+	append(e.stubs, native.Stub{kind: native.XT_FMA, entry: slow, back: back, reg: rx, saved: ry})
+	if cpu >= 0 {
+		// test r10d, 32
+		xm_rr(a, 0, 0xF7, 0, S0)
+		d32(a, 32)
+		jcc(a, ir.CC_EQ, slow)
+		if ry < 0 { xm_push(a, S1) }
+		xm_fma(a, false, 0, rx, ry)
+		if ry < 0 { pop(a, S1) }
+	} else {
+		jmp(a, slow)
+	}
+	native.bind(a, back)
+	fin_x(e, i.d, 0)
+}
+
+// Comparisons are false when either side is NaN, except `!=`.
+fn float_set(e Emit, i ir.Inst) {
+	a := e.a
+	x := src_x(e, i.a, 0)
+	y := src_x(e, i.b, 1)
+	rd := dreg(e, i.d, S0)
+	cc := i.x
+	if cc == ir.CC_LT || cc == ir.CC_LE { sse(a, 0x66, 0x2E, y, x) } else { sse(a, 0x66, 0x2E, x, y) }
+	set := 0x0F93
+	if cc == ir.CC_LT || cc == ir.CC_GT { set = 0x0F97 }
+	if cc == ir.CC_EQ { set = 0x0F94 }
+	if cc == ir.CC_NE { set = 0x0F95 }
+	rr8(a, set, 0, S0)
+	// Equal and ordered, or different or unordered.
+	if cc == ir.CC_EQ {
+		rr8(a, 0x0F9B, 0, S1)
+		rr8(a, 0x20, S1, S0)
+	} else if cc == ir.CC_NE {
+		rr8(a, 0x0F9A, 0, S1)
+		rr8(a, 0x08, S1, S0)
+	}
+	rr8(a, 0x0FB6, rd, S0)
+	fin(e, i.d, rd)
+}

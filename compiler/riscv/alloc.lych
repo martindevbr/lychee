@@ -1,0 +1,239 @@
+// Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych.
+
+import "../back"
+
+// x5 (t0) links the short helpers, x30 and x31 (t5, t6) are scratch, x3 (gp) is where RAM data
+// starts, x4 is not used. The rest holds values: x10 to x17, x6, x7, x28 and x29 only between
+// calls, x8, x9 and x18 to x27 across them.
+const LINK = 5
+const T5 = 30
+const T6 = 31
+// homes from here on are slots of the frame, 4 bytes each
+const SLOT = 32
+
+// The short instructions reach x8 to x15 only, so these come first.
+fn caller_order() []int {
+	return [15, 14, 13, 12, 11, 10, 16, 17, 6, 7, 28, 29]
+}
+
+fn callee_order() []int {
+	return [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+}
+
+// The registers of a processor: those that hold values between calls and across them, in the
+// order of preference, the first register for arguments and how many there are. `link` is one
+// that calls and the short helpers change, for values between those, in functions that save it;
+// 0 for none.
+struct Bank {
+	caller []int
+	callee []int
+	first int
+	words int
+	link int
+}
+
+fn bank() Bank {
+	return Bank{caller: caller_order(), callee: callee_order(), first: 10, words: 8}
+}
+
+struct Alloc {
+	// register or SLOT + slot of each value, -1 for one that does not exist
+	loc []int
+	slots int
+	// registers of bank.callee that are used, as bits
+	saved int
+	// it needs a frame for the return address
+	calls bool
+	// most words of arguments beyond the registers
+	extra int
+	bank Bank
+}
+
+fn mask(order []int) int {
+	m := 0
+	for r in order { m = m | (1 << r) }
+	return m
+}
+
+struct Scan {
+	start []int
+	end []int
+	weight []int
+	hint []int
+	near []int
+	calls []int
+	// calls and short helpers
+	links []int
+}
+
+fn touch(s Scan, x int, p int) {
+	if p < s.start[x] { s.start[x] = p }
+	if p > s.end[x] { s.end[x] = p }
+}
+
+fn scan(f RvFunc, bank Bank) Scan {
+	runs := rl_runs(f)
+	live := rl_live(f, runs)
+	n := f.nv
+	s := Scan{start: make([]int, n, 1 << 40), end: make([]int, n, -1), weight: make([]int, n), hint: make([]int, n, -1), near: make([]int, n, -1), calls: [], links: []}
+	xs := make([]int, 0)
+	for k, r in runs {
+		// Live at the end of a run: from a write in it, or through all of it.
+		seen := make(map[int]bool)
+		for at in r.from..r.to {
+			i := f.code[at]
+			p := 2 * at
+			w := 1 << (3 * min(i.depth, 6))
+			clear(xs)
+			reads(i, xs)
+			for x in xs {
+				// Read before any write here: alive since the start.
+				if !has(seen, x) { touch(s, x, 2 * r.from) }
+				touch(s, x, p)
+				s.weight[x] += w
+			}
+			clear(xs)
+			rl_writes(i, xs)
+			for x in xs {
+				seen[x] = true
+				touch(s, x, p + 1)
+				s.weight[x] += w
+			}
+			if i.op == CALL { append(s.calls, p) }
+			if i.op == CALL || i.op == RETAIN || i.op == RELEASE { append(s.links, p) }
+			hints(s, i, bank)
+		}
+		for w in 0..live.words {
+			bits := live.data[k * live.words + w]
+			v := w * 64
+			while bits != 0 {
+				if bits & 1 != 0 {
+					if !has(seen, v) { touch(s, v, 2 * r.from) }
+					touch(s, v, 2 * r.to - 1)
+				}
+				bits = (bits >> 1) & 9223372036854775807
+				v += 1
+			}
+		}
+	}
+	return s
+}
+
+fn hints(s Scan, i Inst, bank Bank) {
+	if i.op == CALL || i.op == RET {
+		for k, a in i.args {
+			if k < bank.words && a >= 32 && s.hint[a] < 0 { s.hint[a] = bank.first + k }
+		}
+	}
+	if i.op == CALL || i.op == ENTER {
+		for k, r in i.rets {
+			if k < bank.words && s.hint[r] < 0 { s.hint[r] = bank.first + k }
+		}
+	}
+	if i.op == MV && i.a >= 32 && i.d >= 32 {
+		s.near[i.d] = i.a
+		if s.near[i.a] < 0 { s.near[i.a] = i.d }
+	} else if (is_alu(i.op) || is_alu_imm(i.op) || i.op == XT_CARRY || i.op == XT_BORROW) && i.a >= 32 && i.d >= 32 && s.near[i.d] < 0 {
+		s.near[i.d] = i.a
+	}
+}
+
+// Whether v lives across one of the places.
+fn crosses(s Scan, places []int, v int) bool {
+	lo := 0
+	hi := len(places)
+	while lo < hi {
+		mid := (lo + hi) / 2
+		if places[mid] < s.start[v] { lo = mid + 1 } else { hi = mid }
+	}
+	// Read by the call and not after it: the argument registers get a copy.
+	return lo < len(places) && places[lo] < s.end[v]
+}
+
+fn allocate(f RvFunc, bank Bank) Alloc {
+	s := scan(f, bank)
+	out := Alloc{loc: make([]int, f.nv, -1), bank: bank}
+	out.calls = bank.link != 0 && len(s.links) > 0
+	for i in f.code {
+		if i.op == CALL {
+			out.calls = true
+			out.extra = max(out.extra, len(i.args) - bank.words)
+		}
+	}
+	order := make([]int, 0)
+	for v in 32..f.nv {
+		if s.end[v] >= 0 { append(order, v) }
+	}
+	starts := s.start
+	ends := s.end
+	sort_by(order, v => (starts[v] << 24) + ends[v])
+	caller := bank.caller
+	callee := bank.callee
+	link := 0
+	if bank.link != 0 && out.calls {
+		link = 1 << bank.link
+		caller = caller[..]
+		append(caller, bank.link)
+	}
+	callee_mask := mask(callee)
+	all := mask(caller) | callee_mask
+	free := all
+	active := make([]int, 0)
+	slot_end := make([]int, 0)
+	for v in order {
+		w := 0
+		for a in active[..] {
+			if s.end[a] < s.start[v] {
+				free = free | (1 << out.loc[a])
+			} else {
+				active[w] = a
+				w += 1
+			}
+		}
+		while len(active) > w { remove(active, len(active) - 1) }
+		permitted := all
+		if crosses(s, s.calls, v) { permitted = callee_mask } else if link != 0 && crosses(s, s.links, v) { permitted = all ^ link }
+		can := free & permitted
+		r := -1
+		if can != 0 {
+			if s.hint[v] >= 0 && (can >> s.hint[v]) & 1 != 0 { r = s.hint[v] }
+			if r < 0 && s.near[v] >= 0 {
+				l := out.loc[s.near[v]]
+				if l >= 0 && l < 32 && (can >> l) & 1 != 0 { r = l }
+			}
+			if r < 0 { r = back.first(caller, can) }
+			if r < 0 { r = back.first(callee, can & out.saved) }
+			if r < 0 { r = back.first(callee, can) }
+		}
+		if r < 0 {
+			// The cheapest goes to the frame.
+			victim := -1
+			for k, a in active {
+				if (permitted >> out.loc[a]) & 1 != 0 && (victim < 0 || s.weight[a] < s.weight[active[victim]]) { victim = k }
+			}
+			spill := v
+			if victim >= 0 && s.weight[active[victim]] < s.weight[v] {
+				spill = active[victim]
+				out.loc[v] = out.loc[spill]
+				active[victim] = v
+			}
+			slot := -1
+			for k, e in slot_end {
+				if e < s.start[spill] { slot = k }
+			}
+			if slot < 0 {
+				slot = len(slot_end)
+				append(slot_end, 0)
+			}
+			slot_end[slot] = s.end[spill]
+			out.loc[spill] = SLOT + slot
+			continue
+		}
+		out.loc[v] = r
+		free = free ^ (1 << r)
+		append(active, v)
+		if (callee_mask >> r) & 1 != 0 { out.saved = out.saved | (1 << r) }
+	}
+	out.slots = len(slot_end)
+	return out
+}

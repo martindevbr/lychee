@@ -2,35 +2,40 @@
 //   lychee test compiler/rv_tests.lych
 // tests/tools/chip.py compares whole programs with native ones.
 
-import "load.lych"
-import "lyc_chip.lych"
+import "check"
+import "chip_sim"
+import "commands"
+import "load"
+import "lower"
+import "riscv"
+import "syntax"
 
-fn rx_front(src str) !LwCx {
-	r := px_load_source("test.lych", src, LD_BUILD + LD_CHIP, env("LYCHEE_STD") or "std")
+fn rx_front(src str) !lower.Cx {
+	r := load.load_source("test.lych", src, load.BUILD + load.CHIP, env("LYCHEE_STD") or "std")
 	diags := r.diags
 	if len(diags) == 0 {
-		out := px_check(r.prog)
+		out := check.check(r.prog)
 		diags = out.diags
-		if len(diags) == 0 { return lw_new(out.prog) }
+		if len(diags) == 0 { return lower.new(out.prog) }
 	}
-	fail px_diag_text(diags[0])
+	fail syntax.diag_text(diags[0])
 }
 
-fn rx_image(src str, args []str) !RvImage {
+fn rx_image(src str, args []str) !riscv.Image {
 	cx := rx_front(src)?
-	return lyc_chip_image(cx, lw_program(cx), args, "")
+	return commands.chip_image(cx, lower.program(cx), args, "")
 }
 
 struct RxRun {
 	out str
 	code int
-	m RvMachine
+	m chip_sim.RvMachine
 }
 
-fn rx_start(img RvImage, limit int) RxRun {
-	m := rm_new(img.bytes, img.heap_hi - RM_RAM)
+fn rx_start(img riscv.Image, limit int) RxRun {
+	m := chip_sim.rm_new(img.bytes, img.heap_hi - chip_sim.RM_RAM)
 	m.watch = true
-	rm_run(m, limit)
+	chip_sim.rm_run(m, limit)
 	return RxRun{out: str(m.out), code: m.x[10], m: m}
 }
 
@@ -43,7 +48,7 @@ fn rx_run(src str) !RxRun {
 // The bytes of one instruction, lowest first, as one number.
 fn rx_code(op int, d int, a int, b int, imm int) int {
 	out := make([]byte, 0)
-	rv_put(out, op, d, a, b, imm)
+	riscv.put(out, op, d, a, b, imm)
 	return rx_number(out)
 }
 
@@ -55,102 +60,102 @@ fn rx_number(b []byte) int {
 
 fn rx_branch(op int, a int, b int, off int, size int) int {
 	out := make([]byte, 0)
-	if op == RV_J { rv_put_jump(out, off, size) } else { rv_put_branch(out, op, a, b, off, size) }
+	if op == riscv.J { riscv.put_jump(out, off, size) } else { riscv.put_branch(out, op, a, b, off, size) }
 	return rx_number(out)
 }
 
-fn rx_show(i RdInst) str {
+fn rx_show(i chip_sim.RdInst) str {
 	return "${i.op} ${i.rd} ${i.rs1} ${i.rs2} ${i.imm}"
 }
 
 // One form for the ways to write the same: a move, and operands in either order.
 fn rx_same(op int, d int, a int, b int, imm int) str {
-	if op == RD_ADDI && imm == 0 {
-		op = RD_ADD
+	if op == chip_sim.RD_ADDI && imm == 0 {
+		op = chip_sim.RD_ADD
 		b = 0
 	}
-	if (op == RD_ADD || op == RD_AND || op == RD_OR || op == RD_XOR) && a > b { return "${op} ${d} ${b} ${a} 0" }
+	if (op == chip_sim.RD_ADD || op == chip_sim.RD_AND || op == chip_sim.RD_OR || op == chip_sim.RD_XOR) && a > b { return "${op} ${d} ${b} ${a} 0" }
 	return "${op} ${d} ${a} ${b} ${imm}"
 }
 
 test "encodings known from the manual and from disassemblies" {
 	// a0 is x10, s0 x8, ra x1, sp x2
 	for t in [
-		[rv_long(RV_ADDI, 0, 0, 0, 0), 0x00000013],
-		[rv_long(RV_ADDI, 2, 2, 0, -16), 0xFF010113],
-		[rv_long(RV_ADD, 10, 10, 11, 0), 0x00B50533],
-		[rv_long(RV_SUB, 10, 10, 11, 0), 0x40B50533],
-		[rv_long(RV_SLTU, 10, 10, 11, 0), 0x00B53533],
-		[rv_long(RV_MUL, 10, 10, 11, 0), 0x02B50533],
-		[rv_long(RV_MULHU, 10, 10, 11, 0), 0x02B53533],
-		[rv_long(RV_DIVU, 10, 10, 11, 0), 0x02B55533],
-		[rv_long(RV_REMU, 10, 10, 11, 0), 0x02B57533],
-		[rv_long(RV_SLTIU, 10, 10, 0, 1), 0x00153513],
-		[rv_long(RV_SRAI, 10, 10, 0, 31), 0x41F55513],
-		[rv_long(RV_LW, 10, 2, 0, 0), 0x00012503],
-		[rv_long(RV_LBU, 10, 10, 0, 0), 0x00054503],
-		[rv_long(RV_SW, 0, 2, 10, 0), 0x00A12023],
-		[rv_long(RV_SB, 0, 10, 11, 0), 0x00B50023],
-		[rv_lui(10, 0x12345000), 0x12345537],
-		[rv_jal(1, 0), 0x000000EF],
-		[rx_branch(RV_BEQ, 10, 11, 8, 4), 0x00B50463],
-		[rx_branch(RV_BLTU, 10, 11, 8, 4), 0x00B56463],
+		[riscv.long(riscv.ADDI, 0, 0, 0, 0), 0x00000013],
+		[riscv.long(riscv.ADDI, 2, 2, 0, -16), 0xFF010113],
+		[riscv.long(riscv.ADD, 10, 10, 11, 0), 0x00B50533],
+		[riscv.long(riscv.SUB, 10, 10, 11, 0), 0x40B50533],
+		[riscv.long(riscv.SLTU, 10, 10, 11, 0), 0x00B53533],
+		[riscv.long(riscv.MUL, 10, 10, 11, 0), 0x02B50533],
+		[riscv.long(riscv.MULHU, 10, 10, 11, 0), 0x02B53533],
+		[riscv.long(riscv.DIVU, 10, 10, 11, 0), 0x02B55533],
+		[riscv.long(riscv.REMU, 10, 10, 11, 0), 0x02B57533],
+		[riscv.long(riscv.SLTIU, 10, 10, 0, 1), 0x00153513],
+		[riscv.long(riscv.SRAI, 10, 10, 0, 31), 0x41F55513],
+		[riscv.long(riscv.LW, 10, 2, 0, 0), 0x00012503],
+		[riscv.long(riscv.LBU, 10, 10, 0, 0), 0x00054503],
+		[riscv.long(riscv.SW, 0, 2, 10, 0), 0x00A12023],
+		[riscv.long(riscv.SB, 0, 10, 11, 0), 0x00B50023],
+		[riscv.lui(10, 0x12345000), 0x12345537],
+		[riscv.jal(1, 0), 0x000000EF],
+		[rx_branch(riscv.BEQ, 10, 11, 8, 4), 0x00B50463],
+		[rx_branch(riscv.BLTU, 10, 11, 8, 4), 0x00B56463],
 		// 2 bytes
-		[rx_code(RV_ADDI, 2, 2, 0, -16), 0x1141],
-		[rx_code(RV_ADDI, 2, 2, 0, 16), 0x0141],
-		[rx_code(RV_ADDI, 2, 2, 0, -32), 0x1101],
-		[rx_code(RV_ADDI, 2, 2, 0, 32), 0x6105],
-		[rx_code(RV_ADDI, 8, 2, 0, 32), 0x1000],
-		[rx_code(RV_ADDI, 10, 0, 0, 0), 0x4501],
-		[rx_code(RV_ADDI, 10, 10, 0, -1), 0x157D],
-		[rx_code(RV_MV, 10, 11, 0, 0), 0x852E],
-		[rx_code(RV_ADD, 10, 10, 11, 0), 0x952E],
-		[rx_code(RV_SUB, 10, 10, 11, 0), 0x8D0D],
-		[rx_code(RV_XOR, 10, 10, 11, 0), 0x8D2D],
-		[rx_code(RV_OR, 10, 10, 11, 0), 0x8D4D],
-		[rx_code(RV_AND, 10, 10, 11, 0), 0x8D6D],
-		[rx_code(RV_ANDI, 10, 10, 0, 1), 0x8905],
-		[rx_code(RV_SRLI, 10, 10, 0, 1), 0x8105],
-		[rx_code(RV_SRAI, 10, 10, 0, 1), 0x8505],
-		[rx_code(RV_SLLI, 15, 15, 0, 2), 0x078A],
-		[rx_code(RV_LW, 10, 10, 0, 0), 0x4108],
-		[rx_code(RV_SW, 0, 2, 1, 12), 0xC606],
-		[rx_code(RV_LW, 1, 2, 0, 12), 0x40B2],
-		[rx_code(RV_SW, 0, 2, 8, 24), 0xCC22],
-		[rx_code(RV_LW, 8, 2, 0, 24), 0x4462],
-		[rx_branch(RV_J, 0, 0, 0, 2), 0xA001],
-		[rx_branch(RV_J, 0, 0, -2, 2), 0xBFFD],
-		[rx_branch(RV_BNE, 10, 0, -2, 2), 0xFD7D],
+		[rx_code(riscv.ADDI, 2, 2, 0, -16), 0x1141],
+		[rx_code(riscv.ADDI, 2, 2, 0, 16), 0x0141],
+		[rx_code(riscv.ADDI, 2, 2, 0, -32), 0x1101],
+		[rx_code(riscv.ADDI, 2, 2, 0, 32), 0x6105],
+		[rx_code(riscv.ADDI, 8, 2, 0, 32), 0x1000],
+		[rx_code(riscv.ADDI, 10, 0, 0, 0), 0x4501],
+		[rx_code(riscv.ADDI, 10, 10, 0, -1), 0x157D],
+		[rx_code(riscv.MV, 10, 11, 0, 0), 0x852E],
+		[rx_code(riscv.ADD, 10, 10, 11, 0), 0x952E],
+		[rx_code(riscv.SUB, 10, 10, 11, 0), 0x8D0D],
+		[rx_code(riscv.XOR, 10, 10, 11, 0), 0x8D2D],
+		[rx_code(riscv.OR, 10, 10, 11, 0), 0x8D4D],
+		[rx_code(riscv.AND, 10, 10, 11, 0), 0x8D6D],
+		[rx_code(riscv.ANDI, 10, 10, 0, 1), 0x8905],
+		[rx_code(riscv.SRLI, 10, 10, 0, 1), 0x8105],
+		[rx_code(riscv.SRAI, 10, 10, 0, 1), 0x8505],
+		[rx_code(riscv.SLLI, 15, 15, 0, 2), 0x078A],
+		[rx_code(riscv.LW, 10, 10, 0, 0), 0x4108],
+		[rx_code(riscv.SW, 0, 2, 1, 12), 0xC606],
+		[rx_code(riscv.LW, 1, 2, 0, 12), 0x40B2],
+		[rx_code(riscv.SW, 0, 2, 8, 24), 0xCC22],
+		[rx_code(riscv.LW, 8, 2, 0, 24), 0x4462],
+		[rx_branch(riscv.J, 0, 0, 0, 2), 0xA001],
+		[rx_branch(riscv.J, 0, 0, -2, 2), 0xBFFD],
+		[rx_branch(riscv.BNE, 10, 0, -2, 2), 0xFD7D],
 	] { assert t[0] == t[1] }
 	lui := make([]byte, 0)
-	rv_put_li(lui, 10, 4096)
+	riscv.put_li(lui, 10, 4096)
 	assert rx_number(lui) == 0x6505
 }
 
 test "the decoder reads known encodings" {
-	assert rx_show(rd_decode(0x00B50463)) == "${RD_BEQ} 8 10 11 8"
-	assert rx_show(rd_decode(0x12345537)) == "${RD_LUI} 10 ${rd_decode(0x12345537).rs1} ${rd_decode(0x12345537).rs2} ${0x12345000}"
-	assert rx_show(rd_decode(0x1141)) == "${RD_ADDI} 2 2 0 -16"
-	assert rx_show(rd_decode(0x1101)) == "${RD_ADDI} 2 2 0 -32"
-	assert rx_show(rd_decode(0x6105)) == "${RD_ADDI} 2 2 0 32"
-	assert rx_show(rd_decode(0x1000)) == "${RD_ADDI} 8 2 0 32"
-	assert rx_show(rd_decode(0x40B2)) == "${RD_LW} 1 2 0 12"
-	assert rx_show(rd_decode(0xC606)) == "${RD_SW} 0 2 1 12"
-	assert rx_show(rd_decode(0x6505)) == "${RD_LUI} 10 0 0 4096"
-	assert rx_show(rd_decode(0x8082)) == "${RD_JALR} 0 1 0 0"
-	assert rx_show(rd_decode(0xBFFD)) == "${RD_JAL} 0 0 0 -2"
-	assert rx_show(rd_decode(0xFD7D)) == "${RD_BNE} 0 10 0 -2"
-	assert rx_show(rd_decode(0x8505)) == "${RD_SRAI} 10 10 0 1"
-	assert rd_decode(0x30200073).op == RD_MRET && rd_decode(0x10500073).op == RD_WFI
+	assert rx_show(chip_sim.rd_decode(0x00B50463)) == "${chip_sim.RD_BEQ} 8 10 11 8"
+	assert rx_show(chip_sim.rd_decode(0x12345537)) == "${chip_sim.RD_LUI} 10 ${chip_sim.rd_decode(0x12345537).rs1} ${chip_sim.rd_decode(0x12345537).rs2} ${0x12345000}"
+	assert rx_show(chip_sim.rd_decode(0x1141)) == "${chip_sim.RD_ADDI} 2 2 0 -16"
+	assert rx_show(chip_sim.rd_decode(0x1101)) == "${chip_sim.RD_ADDI} 2 2 0 -32"
+	assert rx_show(chip_sim.rd_decode(0x6105)) == "${chip_sim.RD_ADDI} 2 2 0 32"
+	assert rx_show(chip_sim.rd_decode(0x1000)) == "${chip_sim.RD_ADDI} 8 2 0 32"
+	assert rx_show(chip_sim.rd_decode(0x40B2)) == "${chip_sim.RD_LW} 1 2 0 12"
+	assert rx_show(chip_sim.rd_decode(0xC606)) == "${chip_sim.RD_SW} 0 2 1 12"
+	assert rx_show(chip_sim.rd_decode(0x6505)) == "${chip_sim.RD_LUI} 10 0 0 4096"
+	assert rx_show(chip_sim.rd_decode(0x8082)) == "${chip_sim.RD_JALR} 0 1 0 0"
+	assert rx_show(chip_sim.rd_decode(0xBFFD)) == "${chip_sim.RD_JAL} 0 0 0 -2"
+	assert rx_show(chip_sim.rd_decode(0xFD7D)) == "${chip_sim.RD_BNE} 0 10 0 -2"
+	assert rx_show(chip_sim.rd_decode(0x8505)) == "${chip_sim.RD_SRAI} 10 10 0 1"
+	assert chip_sim.rd_decode(0x30200073).op == chip_sim.RD_MRET && chip_sim.rd_decode(0x10500073).op == chip_sim.RD_WFI
 	// What is not an instruction of this chip: zeros, ones, a float load, c.addiw of 64 bits
 	// is c.jal here.
-	assert rd_decode(0).op == RD_NONE && rd_decode(0xFFFFFFFF).op == RD_NONE && rd_decode(0x00052507).op == RD_NONE
-	assert rd_decode(0x2001).op == RD_JAL
+	assert chip_sim.rd_decode(0).op == chip_sim.RD_NONE && chip_sim.rd_decode(0xFFFFFFFF).op == chip_sim.RD_NONE && chip_sim.rd_decode(0x00052507).op == chip_sim.RD_NONE
+	assert chip_sim.rd_decode(0x2001).op == chip_sim.RD_JAL
 }
 
 test "encoder and decoder agree on random instructions" {
 	random_seed(11)
-	kinds := [RD_ADD, RD_SUB, RD_SLL, RD_SLT, RD_SLTU, RD_XOR, RD_SRL, RD_SRA, RD_OR, RD_AND, RD_MUL, RD_MULH, RD_MULHU, RD_DIV, RD_DIVU, RD_REM, RD_REMU]
+	kinds := [chip_sim.RD_ADD, chip_sim.RD_SUB, chip_sim.RD_SLL, chip_sim.RD_SLT, chip_sim.RD_SLTU, chip_sim.RD_XOR, chip_sim.RD_SRL, chip_sim.RD_SRA, chip_sim.RD_OR, chip_sim.RD_AND, chip_sim.RD_MUL, chip_sim.RD_MULH, chip_sim.RD_MULHU, chip_sim.RD_DIV, chip_sim.RD_DIVU, chip_sim.RD_REM, chip_sim.RD_REMU]
 	small := 0
 	for round in 0..60000 {
 		// Often the registers and numbers that the 2-byte forms can take.
@@ -168,40 +173,40 @@ test "encoder and decoder agree on random instructions" {
 		want := ""
 		k := random(29)
 		if k < 17 {
-			rv_put(out, k, d, a, b, 0)
+			riscv.put(out, k, d, a, b, 0)
 			want = rx_same(kinds[k], d, a, b, 0)
 		} else if k < 23 {
-			rv_put(out, RV_ADDI + k - 17, d, a, 0, imm)
-			want = rx_same([RD_ADDI, RD_SLTI, RD_SLTIU, RD_XORI, RD_ORI, RD_ANDI][k - 17], d, a, 0, imm)
+			riscv.put(out, riscv.ADDI + k - 17, d, a, 0, imm)
+			want = rx_same([chip_sim.RD_ADDI, chip_sim.RD_SLTI, chip_sim.RD_SLTIU, chip_sim.RD_XORI, chip_sim.RD_ORI, chip_sim.RD_ANDI][k - 17], d, a, 0, imm)
 		} else if k < 26 {
 			imm = random(32)
-			rv_put(out, RV_SLLI + k - 23, d, a, 0, imm)
-			want = rx_same([RD_SLLI, RD_SRLI, RD_SRAI][k - 23], d, a, 0, imm)
+			riscv.put(out, riscv.SLLI + k - 23, d, a, 0, imm)
+			want = rx_same([chip_sim.RD_SLLI, chip_sim.RD_SRLI, chip_sim.RD_SRAI][k - 23], d, a, 0, imm)
 		} else if k == 26 {
 			op := random(2)
-			rv_put(out, RV_LW + op, d, a, 0, imm)
-			want = "${[RD_LW, RD_LBU][op]} ${d} ${a} 0 ${imm}"
+			riscv.put(out, riscv.LW + op, d, a, 0, imm)
+			want = "${[chip_sim.RD_LW, chip_sim.RD_LBU][op]} ${d} ${a} 0 ${imm}"
 		} else if k == 27 {
 			op := random(2)
-			rv_put(out, RV_SW + op, 0, a, b, imm)
-			want = "${[RD_SW, RD_SB][op]} 0 ${a} ${b} ${imm}"
+			riscv.put(out, riscv.SW + op, 0, a, b, imm)
+			want = "${[chip_sim.RD_SW, chip_sim.RD_SB][op]} 0 ${a} ${b} ${imm}"
 		} else {
 			op := random(6)
 			off := imm * 2
 			if op > 1 { b = 9 }
-			size := rv_branch_size(RV_BEQ + op, a, b, off)
-			rv_put_branch(out, RV_BEQ + op, a, b, off, size)
+			size := riscv.branch_size(riscv.BEQ + op, a, b, off)
+			riscv.put_branch(out, riscv.BEQ + op, a, b, off, size)
 			assert size <= 4
-			want = "${[RD_BEQ, RD_BNE, RD_BLT, RD_BGE, RD_BLTU, RD_BGEU][op]} 0 ${a} ${b} ${off}"
+			want = "${[chip_sim.RD_BEQ, chip_sim.RD_BNE, chip_sim.RD_BLT, chip_sim.RD_BGE, chip_sim.RD_BLTU, chip_sim.RD_BGEU][op]} 0 ${a} ${b} ${off}"
 		}
-		i := rd_decode(rx_number(out))
+		i := chip_sim.rd_decode(rx_number(out))
 		assert i.size == len(out)
 		if i.size == 2 { small += 1 }
 		if i.size == 4 {
 			// The fields that this format does not have hold other bits.
-			if (i.op >= RD_SLTI && i.op <= RD_LBU) || i.op == RD_ADDI || i.op == RD_LW { i.rs2 = 0 }
-			if i.op == RD_SW || i.op == RD_SB || (i.op >= RD_BEQ && i.op <= RD_BGEU) { i.rd = 0 }
-			if i.op == RD_ADD || (i.op >= RD_SUB && i.op <= RD_AND) || (i.op >= RD_MUL && i.op <= RD_REMU) { i.imm = 0 }
+			if (i.op >= chip_sim.RD_SLTI && i.op <= chip_sim.RD_LBU) || i.op == chip_sim.RD_ADDI || i.op == chip_sim.RD_LW { i.rs2 = 0 }
+			if i.op == chip_sim.RD_SW || i.op == chip_sim.RD_SB || (i.op >= chip_sim.RD_BEQ && i.op <= chip_sim.RD_BGEU) { i.rd = 0 }
+			if i.op == chip_sim.RD_ADD || (i.op >= chip_sim.RD_SUB && i.op <= chip_sim.RD_AND) || (i.op >= chip_sim.RD_MUL && i.op <= chip_sim.RD_REMU) { i.imm = 0 }
 		}
 		got := rx_same(i.op, i.rd, i.rs1, i.rs2, i.imm)
 		// x0 as a target: nothing happens, whatever the numbers.
@@ -215,12 +220,12 @@ test "jumps of every distance, and numbers of 32 bits" {
 	for _ in 0..3000 {
 		off := (random(1 << 20) - (1 << 19)) * 2
 		if random(2) == 0 { off = (random(4000) - 2000) * 2 }
-		i := rd_decode(rx_branch(RV_J, 0, 0, off, rv_jump_size(off)))
-		assert i.op == RD_JAL && i.rd == 0 && i.imm == off
+		i := chip_sim.rd_decode(rx_branch(riscv.J, 0, 0, off, riscv.jump_size(off)))
+		assert i.op == chip_sim.RD_JAL && i.rd == 0 && i.imm == off
 		v := random(1 << 32)
 		if random(3) == 0 { v = random(100) << 12 }
 		out := make([]byte, 0)
-		rv_put_li(out, 10, v)
+		riscv.put_li(out, 10, v)
 		append(out, 0x73)
 		append(out, 0)
 		append(out, 0x50)
@@ -230,21 +235,21 @@ test "jumps of every distance, and numbers of 32 bits" {
 }
 
 // Runs bare machine code from the start address.
-fn rx_words(code []byte) RvMachine {
+fn rx_words(code []byte) chip_sim.RvMachine {
 	img := make([]byte, 8)
 	push(img, str(code))
-	m := rm_new(img, 65536)
-	rm_run(m, 100000)
+	m := chip_sim.rm_new(img, 65536)
+	chip_sim.rm_run(m, 100000)
 	assert m.stopped
 	return m
 }
 
-fn rx_asm(insts [][]int) RvMachine {
+fn rx_asm(insts [][]int) chip_sim.RvMachine {
 	out := make([]byte, 0)
 	for i in insts {
-		if len(i) == 1 { rv_word(out, i[0]) } else if len(i) == 2 { rv_put_li(out, i[0], i[1]) } else { rv_put(out, i[0], i[1], i[2], i[3], i[4]) }
+		if len(i) == 1 { riscv.word(out, i[0]) } else if len(i) == 2 { riscv.put_li(out, i[0], i[1]) } else { riscv.put(out, i[0], i[1], i[2], i[3], i[4]) }
 	}
-	rv_word(out, 0x10500073)
+	riscv.word(out, 0x10500073)
 	return rx_words(out)
 }
 
@@ -252,29 +257,29 @@ test "arithmetic of the simulator at its edges" {
 	top := 0x80000000
 	ones := 0xFFFFFFFF
 	for t in [
-		[RV_DIV, top, ones, top], [RV_REM, top, ones, 0], [RV_DIV, 7, 0, ones], [RV_REM, 7, 0, 7],
-		[RV_DIVU, 7, 0, ones], [RV_REMU, 7, 0, 7], [RV_DIV, ones - 6, 2, ones - 2], [RV_REM, ones - 6, 2, ones],
-		[RV_MULHU, ones, ones, ones - 1], [RV_MULH, ones, ones, 0], [RV_MULH, top, top, 0x40000000],
-		[RV_MUL, ones, ones, 1], [RV_SRA, top, 31, ones], [RV_SRL, top, 31, 1], [RV_SLL, 1, 33, 2],
-		[RV_SLT, top, 1, 1], [RV_SLTU, top, 1, 0], [RV_SUB, 0, 1, ones], [RV_ADD, ones, 1, 0],
+		[riscv.DIV, top, ones, top], [riscv.REM, top, ones, 0], [riscv.DIV, 7, 0, ones], [riscv.REM, 7, 0, 7],
+		[riscv.DIVU, 7, 0, ones], [riscv.REMU, 7, 0, 7], [riscv.DIV, ones - 6, 2, ones - 2], [riscv.REM, ones - 6, 2, ones],
+		[riscv.MULHU, ones, ones, ones - 1], [riscv.MULH, ones, ones, 0], [riscv.MULH, top, top, 0x40000000],
+		[riscv.MUL, ones, ones, 1], [riscv.SRA, top, 31, ones], [riscv.SRL, top, 31, 1], [riscv.SLL, 1, 33, 2],
+		[riscv.SLT, top, 1, 1], [riscv.SLTU, top, 1, 0], [riscv.SUB, 0, 1, ones], [riscv.ADD, ones, 1, 0],
 	] { assert rx_asm([[11, t[1]], [12, t[2]], [t[0], 10, 11, 12, 0]]).x[10] == t[3] }
-	assert rx_asm([[RV_ADDI, 0, 0, 0, 5], [RV_ADD, 10, 0, 0, 0]]).x[10] == 0
-	assert rx_asm([[11, 0], [RV_SLTIU, 10, 11, 0, -1]]).x[10] == 1
+	assert rx_asm([[riscv.ADDI, 0, 0, 0, 5], [riscv.ADD, 10, 0, 0, 0]]).x[10] == 0
+	assert rx_asm([[11, 0], [riscv.SLTIU, 10, 11, 0, -1]]).x[10] == 1
 }
 
 test "the simulator refuses bad addresses" {
-	ram := RM_RAM
+	ram := chip_sim.RM_RAM
 	for t in [
 		// address, operation, cause
-		[ram + 2, RV_LW, 4], [ram + 1, RV_SW, 6], [ram + 65536, RV_LW, 5], [ram + 65536, RV_SB, 7], [ram - 70000, RV_SW, 7],
-		[ram - 70000, RV_LW, 5], [0, RV_LW, 5], [0, RV_SB, 7], [RM_DROM, RV_SW, 7], [RM_DROM + 100000, RV_LBU, 5], [RM_IROM, RV_SW, 7],
+		[ram + 2, riscv.LW, 4], [ram + 1, riscv.SW, 6], [ram + 65536, riscv.LW, 5], [ram + 65536, riscv.SB, 7], [ram - 70000, riscv.SW, 7],
+		[ram - 70000, riscv.LW, 5], [0, riscv.LW, 5], [0, riscv.SB, 7], [chip_sim.RM_DROM, riscv.SW, 7], [chip_sim.RM_DROM + 100000, riscv.LBU, 5], [chip_sim.RM_IROM, riscv.SW, 7],
 	] {
 		insts := [[11, t[0]], [t[1], 10, 11, 0, 0]]
-		if t[1] == RV_SW || t[1] == RV_SB { insts = [[11, t[0]], [t[1], 0, 11, 10, 0]] }
+		if t[1] == riscv.SW || t[1] == riscv.SB { insts = [[11, t[0]], [t[1], 0, 11, 10, 0]] }
 		m := rx_asm(insts)
 		assert m.csr[0x342] == t[2] && m.csr[0x343] == t[0]
 	}
-	assert !has(rx_asm([[11, ram + 65532], [RV_SW, 0, 11, 11, 0], [RV_LBU, 10, 11, 0, 3]]).csr, 0x342)
+	assert !has(rx_asm([[11, ram + 65532], [riscv.SW, 0, 11, 11, 0], [riscv.LBU, 10, 11, 0, 3]]).csr, 0x342)
 	// an instruction that does not exist, and a jump out of the memory
 	assert rx_asm([[0xFFFFFFFF]]).csr[0x342] == 2
 	assert rx_asm([[0x00000067]]).csr[0x342] == 1
@@ -362,19 +367,19 @@ test "arguments, and what a chip lacks" {
 	assert rx_start(rx_image(src, ["a", "", "é d"])?, 1000000).out == "a||é d\n"
 	assert rx_start(rx_image(src, [])?, 1000000).out == "\n"
 	cx := rx_front("import \"std/fs\"\nfn work(n int) { println(n) }\nfn main() ! {\n\tt := spawn(work, 1)\n\twait(t)\n\tprintln(read_file(\"x\")?, run(\"ls\")?.out)\n}\n")?
-	texts := map(tg_missing(cx, tg_of(LD_CHIP)), d => px_diag_text(d))
+	texts := map(lower.missing(cx, load.of(load.CHIP)), d => syntax.diag_text(d))
 	assert len(texts) == 3 && starts_with(texts[0], "test.lych:4:7 E051 'spawn' needs threads, which a program for the ESP32-C3 does not have | fix: ")
 	// The registers are not for programs of a system.
-	r := px_load_source("test.lych", "import \"std/chip\"\nfn main() { pin_out(8) }\n", LD_BUILD, "std")
+	r := load.load_source("test.lych", "import \"std/chip\"\nfn main() { pin_out(8) }\n", load.BUILD, "std")
 	assert len(r.diags) == 1 && r.diags[0].code == "E002"
 }
 
 test "the ELF file" {
 	img := rx_image("fn main() { println(1) }\n", [])?
-	b := rv_elf(img)
+	b := riscv.elf(img)
 	w := (at int) => rx_number(b[at..at + 4])
 	assert str(b[..4]) == "\x7fELF" && b[4] == 1 && rx_number(b[18..20]) == 243
-	assert w(24) == RV_FLASH_CODE + img.entry && w(32) + 7 * 40 == len(b)
+	assert w(24) == riscv.FLASH_CODE + img.entry && w(32) + 7 * 40 == len(b)
 	// The program headers hold the image, in order.
 	size := 0
 	for k in 0..3 {
@@ -396,10 +401,10 @@ test "I2C wires that are stuck" {
 	src := "import \"std/bus\"\nfn main() ! {\n\tb := i2c_open(8, 9, 100000)?\n\tprintln(i2c_scan(b)?)\n}\n"
 	for t in [[1, 0, 0], [0, 1000, 1], [0, 5, 2]] {
 		img := rx_image(src, [])?
-		m := rm_new(img.bytes, img.heap_hi - RM_RAM)
+		m := chip_sim.rm_new(img.bytes, img.heap_hi - chip_sim.RM_RAM)
 		m.bus.stuck_scl = t[0] == 1
 		m.bus.stuck_sda = t[1]
-		rm_run(m, 100000000)
+		chip_sim.rm_run(m, 100000000)
 		want := ["error: I2C: the clock (pin 9) is held low: a wire to ground, or a device that hangs\n", "error: I2C: the data wire (pin 8) is held low: a wire to ground, or no power at a device\n", "[80]\n"][t[2]]
 		assert starts_with(str(m.out), want)
 	}

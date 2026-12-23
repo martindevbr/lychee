@@ -1,6 +1,6 @@
 """Whether fields that are taken for unset are: python tests/tools/unset_fields.py [lychee] [--each] [NAME...]
 
-compiler/lower_fields.lych leaves out what the library does for fields that a program never sets.
+compiler/lower/fields.lych leaves out what the library does for fields that a program never sets.
 With LYCHEE_OPT=fields a program reads them all the same and stops when one has a value. This
 builds and runs programs that way once: the examples that end by themselves and the suites. A
 suite sets nearly every field of its module in some test, which hides mistakes, so with --each

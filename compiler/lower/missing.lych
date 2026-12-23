@@ -1,0 +1,86 @@
+// What a program reaches that its target does not have: threads, files, a network.
+
+import "../check"
+import "../load"
+import "../syntax"
+import "../tree"
+
+// The functions that a function names, in calls and as values, with the places.
+struct Uses {
+	names []str
+	poss []int
+}
+
+fn tg_expr(u Uses, e tree.TE) {
+	match e.k {
+		TeCall(n, _) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		TeFuncRef(n) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		TeClosure(n, _, _) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		else { }
+	}
+}
+
+// The places of the user's files where the program reaches something the target lacks. For
+// targets with an empty list of lacks nothing is looked at.
+fn missing(cx Cx, t load.Target) []syntax.Diag {
+	diags := make([]syntax.Diag, 0)
+	if len(t.lacks) == 0 { return diags }
+	prog := cx.prog
+	n := len(prog.funcs)
+	uses := make([]Uses, 0)
+	for i, f in prog.funcs {
+		u := Uses{}
+		if cx.live[i] { tree.walk(u, f.body, (c, s) => { }, tg_expr) }
+		append(uses, u)
+	}
+	for i, f in prog.funcs {
+		if !cx.live[i] { continue }
+		if f.is_ext && ends_with(lower(f.dll), ".dll") { append(diags, syntax.Diag{file: prog.files[f.file], line: tree.pos_line(f.pos), col: tree.pos_col(f.pos), code: "E051", msg: "extern function '${check.plain(f.name)}' of ${f.dll} cannot be used in a program for ${t.system}", fix: "use the standard library instead, or build with `--target windows`"}) }
+	}
+	for lack in t.lacks {
+		// Library functions that lead to one of lack.funcs through the library alone.
+		bad := make([]bool, n)
+		for f in lack.funcs {
+			i := cx.index[f] or -1
+			if i >= 0 { bad[i] = true }
+		}
+		changed := true
+		while changed {
+			changed = false
+			for i, f in prog.funcs {
+				if bad[i] || !cx.live[i] || !prog.trusted[f.file] { continue }
+				for name in uses[i].names {
+					k := cx.index[name] or -1
+					if k >= 0 && bad[k] {
+						bad[i] = true
+						changed = true
+						break
+					}
+				}
+			}
+		}
+		for i, f in prog.funcs {
+			if !cx.live[i] || prog.trusted[f.file] { continue }
+			for j, name in uses[i].names {
+				k := cx.index[name] or -1
+				if k < 0 || !bad[k] { continue }
+				shown := check.plain(name)
+				if shown == "__spawn" { shown = "spawn" }
+				pos := uses[i].poss[j]
+				if pos == 0 { pos = f.pos }
+				d := syntax.Diag{file: prog.files[f.file], line: tree.pos_line(pos), col: tree.pos_col(pos), code: "E051", msg: "'${shown}' needs ${lack.what}, which a program for ${t.system} does not have", fix: lack.fix}
+				if !any(diags, (o syntax.Diag) => o == d) { append(diags, d) }
+			}
+		}
+	}
+	return diags
+}

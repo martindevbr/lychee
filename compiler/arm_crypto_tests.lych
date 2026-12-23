@@ -3,12 +3,9 @@
 // buffers, and that it changes only the registers that it may.
 
 import "std/host"
-import "arm_asm.lych"
-import "arm_crypto.lych"
-import "arm_memory.lych"
-import "arm_numbers.lych"
-import "arm_sim.lych"
-import "x64_asm.lych"
+import "arm64"
+import "arm64_sim"
+import "native"
 
 const AY_BASE = 0x40000000
 // Each buffer has a page of its own, with pages between them that nobody may touch.
@@ -37,25 +34,25 @@ fn _place(k int, size int, at_end bool) int {
 // the address of the first buffer, -2 for that of the second; with `packed` x0 points to a list
 // of them.
 fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed int) AyRun {
-	a := xm_asm([])
+	a := native.asm([])
 	consts := make([]byte, 0)
-	if au_is(name) { au_stub(a, name) } else { aq_stub(a, name, consts) }
-	assert am_resolve(a)
+	if arm64.au_is(name) { arm64.au_stub(a, name) } else { arm64.aq_stub(a, name, consts) }
+	assert arm64.resolve(a)
 	mem := make([]byte, 262144)
 	table := 32768
 	for k, c in consts { mem[table + k] = c }
-	for at in a.data_at { am_put_address(a.code, at, AY_BASE + at, AY_BASE + table) }
+	for at in a.data_at { arm64.put_address(a.code, at, AY_BASE + at, AY_BASE + table) }
 	for k, c in a.code { mem[k] = c }
-	t := AxThread{id: 1, pc: AY_BASE, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
-	s := AxSim{mem: mem, base: AY_BASE, low: AY_BASE, pages: make([]byte, 66), text: AY_BASE, code: make([]?AdInst, len(a.code) / 4), threads: [t], host: AxHost{hwcap: 91, handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1, follows: true}
-	for k in 0..8 { s.pages[k] = byte(AX_READ | AX_EXEC) }
-	if len(consts) > 0 { s.pages[table / AY_PAGE] = byte(AX_READ) }
+	t := arm64_sim.Thread{id: 1, pc: AY_BASE, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+	s := arm64_sim.Sim{mem: mem, base: AY_BASE, low: AY_BASE, pages: make([]byte, 66), text: AY_BASE, code: make([]?arm64_sim.Inst, len(a.code) / 4), threads: [t], host: arm64_sim.Host{hwcap: 91, handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1, follows: true}
+	for k in 0..8 { s.pages[k] = byte(arm64_sim.AX_READ | arm64_sim.AX_EXEC) }
+	if len(consts) > 0 { s.pages[table / AY_PAGE] = byte(arm64_sim.AX_READ) }
 	random_seed(seed)
 	places := make([]int, 0)
 	for k, b in buffers {
 		at := _place(k, b.size, at_end)
-		how := AX_READ
-		if b.write { how = how | AX_WRITE }
+		how := arm64_sim.AX_READ
+		if b.write { how = how | arm64_sim.AX_WRITE }
 		s.pages[at / AY_PAGE] = byte(how)
 		for j in 0..b.size {
 			if b.secret { mem[at + j] = byte(random(256)) } else { mem[at + j] = byte(j * 5 + k) }
@@ -74,7 +71,7 @@ fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed
 	}
 	if packed {
 		at := _place(len(buffers), 8 * len(list), at_end)
-		s.pages[at / AY_PAGE] = byte(AX_READ)
+		s.pages[at / AY_PAGE] = byte(arm64_sim.AX_READ)
 		for k, v in list { mem_put64(mem, at + 8 * k, v) }
 		list = [AY_BASE + at]
 	}
@@ -84,10 +81,10 @@ fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed
 	}
 	t.x[31] = 0
 	t.x[32] = AY_BASE + 248 * 1024
-	for k in 60..62 { s.pages[k] = byte(AX_READ | AX_WRITE) }
+	for k in 60..62 { s.pages[k] = byte(arm64_sim.AX_READ | arm64_sim.AX_WRITE) }
 	for k, v in list { t.x[k] = v }
 	t.x[30] = AY_BASE + 200000
-	why := ax_run(s, t, 1000000)
+	why := arm64_sim.ax_run(s, t, 1000000)
 	// Back at the caller, where no code is.
 	if t.pc != AY_BASE + 200000 { println("${name}: stopped by ${why} at ${t.pc - AY_BASE}, address ${s.fault - AY_BASE}") }
 	assert t.pc == AY_BASE + 200000

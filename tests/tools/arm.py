@@ -52,7 +52,7 @@ def simulator():
     """The simulator, built again when its source is newer."""
     if HERE:
         return []
-    sources = glob.glob(os.path.join(ROOT, "compiler", "arm_*.lych")) + [LYCHEE]
+    sources = glob.glob(os.path.join(ROOT, "compiler", "arm64_sim", "*.lych")) + [LYCHEE]
     if not os.path.exists(SIM) or any(os.path.getmtime(f) > os.path.getmtime(SIM) for f in sources):
         r = subprocess.run([LYCHEE, "build", "--target", "linux", "compiler/arm_run.lych", "-o", SIM + ".new"], cwd=ROOT, capture_output=True)
         if r.returncode:
@@ -239,33 +239,33 @@ def speed():
 # What, the file, the text and what takes its place.
 PLANTS = [
     ("nothing", "SPEC.md", "", ""),
-    ("the high half of a checked product is not looked at", "compiler/arm_inst.lych", "ae_overflow(e, 1, place)", "ae_overflow(e, AC_VS, place)"),
-    ("a remainder is taken with the operands turned around", "compiler/arm_inst.lych", "am_msub(a, rd, AR_LR, m, n)", "am_msub(a, rd, AR_LR, n, n)"),
-    ("less than, for numbers without sign, is less or equal", "compiler/arm_asm.lych", "\\x0A\\x03\\x09", "\\x0A\\x09\\x09"),
-    ("a rotation goes the other way", "compiler/arm_inst.lych", "by := (32 - (i.b & 31)) & 31", "by := i.b & 31"),
-    ("an int made of a float is cut off at the ends", "compiler/arm_inst.lych", "am_csel(a, rd, rd, AR_S1, AC_MI)", "am_csel(a, rd, rd, rd, AC_MI)"),
-    ("a comparison of floats is true for NaN", "compiler/arm_inst.lych", "\\x00\\x01\\x04\\x09", "\\x00\\x01\\x0B\\x09"),
-    ("a value over a call is in a register that calls change", "compiler/arm_asm.lych", "if i.op == IR_CALL { return AR_CALLER_SAVED }", "if i.op == IR_CALL { return 255 }"),
-    ("a copy changes a register that nobody knows of", "compiler/arm_asm.lych", "{ return 127 }", "{ return 31 }"),
-    ("moves in a circle lose a value", "compiler/arm_emit.lych", "{ e.from_val[j] = AR_S1 }", "{ e.from_val[j] = AR_S0 }"),
-    ("the ninth argument is read one word away", "compiler/arm_func.lych", "from := e.frame + 8 * (k - 8)", "from := e.frame + 8 * (k - 7)"),
-    ("freeing an object forgets the registers from the tenth on", "compiler/arm_func.lych", "for r in 0..17 {", "for r in 0..9 {"),
-    ("a trap that copies share is reached by a call", "compiler/arm_func.lych", "0x14000000, 4)", "0x94000000, 4)"),
-    ("the return address is looked for one word off", "compiler/arm.lych", "depth := e.frame - 8", "depth := e.frame"),
+    ("the high half of a checked product is not looked at", "compiler/arm64/inst.lych", "overflow(e, 1, place)", "overflow(e, AC_VS, place)"),
+    ("a remainder is taken with the operands turned around", "compiler/arm64/inst.lych", "msub(a, rd, AR_LR, m, n)", "msub(a, rd, AR_LR, n, n)"),
+    ("less than, for numbers without sign, is less or equal", "compiler/arm64/asm.lych", "\\x0A\\x03\\x09", "\\x0A\\x09\\x09"),
+    ("a rotation goes the other way", "compiler/arm64/inst.lych", "by := (32 - (i.b & 31)) & 31", "by := i.b & 31"),
+    ("an int made of a float is cut off at the ends", "compiler/arm64/inst.lych", "csel(a, rd, rd, AR_S1, AC_MI)", "csel(a, rd, rd, rd, AC_MI)"),
+    ("a comparison of floats is true for NaN", "compiler/arm64/inst.lych", "\\x00\\x01\\x04\\x09", "\\x00\\x01\\x0B\\x09"),
+    ("a value over a call is in a register that calls change", "compiler/arm64/asm.lych", "if i.op == ir.IR_CALL { return AR_CALLER_SAVED }", "if i.op == ir.IR_CALL { return 255 }"),
+    ("a copy changes a register that nobody knows of", "compiler/arm64/asm.lych", "{ return 127 }", "{ return 31 }"),
+    ("moves in a circle lose a value", "compiler/arm64/emit.lych", "{ e.from_val[j] = AR_S1 }", "{ e.from_val[j] = AR_S0 }"),
+    ("the ninth argument is read one word away", "compiler/arm64/func.lych", "from := e.frame + 8 * (k - 8)", "from := e.frame + 8 * (k - 7)"),
+    ("freeing an object forgets the registers from the tenth on", "compiler/arm64/func.lych", "for r in 0..17 {", "for r in 0..9 {"),
+    ("a trap that copies share is reached by a call", "compiler/arm64/func.lych", "0x14000000, 4)", "0x94000000, 4)"),
+    ("the return address is looked for one word off", "compiler/arm64/arm64.lych", "depth := e.frame - 8", "depth := e.frame"),
     ("the overflow of the stack is reported from a wrong place", "std/os_linux_arm64.lych", "__arm_link = __ld(uc + 424)", "__arm_link = __ld(uc + 416)"),
     ("poll waits seconds for milliseconds", "std/os_linux_arm64.lych", "__st(at, ms / 1000)", "__st(at, ms)"),
     ("the mode of a file is where x86-64 has it", "std/os_linux_arm64.lych", "return __ld(st + 16)", "return __ld(st + 24)"),
-    ("GHASH forgets what is above x^192", "compiler/arm_crypto.lych", "\t_v(a, AQ_PMULL2, 22, 21, 7)\n\t_v(a, AQ_EXT8, 5, 6, 22)\n", "\t_v(a, AQ_PMULL2, 22, 21, 7)\n\t_v(a, AQ_EXT8, 5, 6, 6)\n"),
-    ("the blocks of the counter go up by two at the end of eight", "compiler/arm_crypto.lych", "\t_counters(a, 8)\n", "\t_counters(a, 8)\n\t_v(a, AQ_ADD, 31, 31, 30)\n"),
-    ("the middle of a group of an AES-256 key is left out", "compiler/arm_crypto.lych", "am_rri(a, AO_SUBS, 31, 9, 4)", "am_rri(a, AO_SUBS, 31, 9, 5)"),
-    ("SHA-256 mixes in a wrong word", "compiler/arm_crypto.lych", "AQ_SHA256SU1, w, 4 + (k + 2) % 4, 4 + (k + 3) % 4", "AQ_SHA256SU1, w, 4 + (k + 1) % 4, 4 + (k + 3) % 4"),
+    ("GHASH forgets what is above x^192", "compiler/arm64/crypto.lych", "\taq_v(a, AQ_PMULL2, 22, 21, 7)\n\taq_v(a, AQ_EXT8, 5, 6, 22)\n", "\taq_v(a, AQ_PMULL2, 22, 21, 7)\n\taq_v(a, AQ_EXT8, 5, 6, 6)\n"),
+    ("the blocks of the counter go up by two at the end of eight", "compiler/arm64/crypto.lych", "\t_counters(a, 8)\n", "\t_counters(a, 8)\n\taq_v(a, AQ_ADD, 31, 31, 30)\n"),
+    ("the middle of a group of an AES-256 key is left out", "compiler/arm64/crypto.lych", "rri(a, AO_SUBS, 31, 9, 4)", "rri(a, AO_SUBS, 31, 9, 5)"),
+    ("SHA-256 mixes in a wrong word", "compiler/arm64/crypto.lych", "AQ_SHA256SU1, w, 4 + (k + 2) % 4, 4 + (k + 3) % 4", "AQ_SHA256SU1, w, 4 + (k + 1) % 4, 4 + (k + 3) % 4"),
     ("a processor without AES is taken for one with it", "std/os_linux_arm64.lych", "if has & 24 == 24 { out = out | 1 }", "out = out | 1"),
-    ("a product modulo the prime of P-256 loses the last carry of a row", "compiler/arm_numbers.lych", "au_op(a, AU_ADC, t[5], t[5], AR_ZR)", "au_op(a, AO_ADD, t[5], t[5], AR_ZR)"),
-    ("X25519 loses the second borrow of a difference", "compiler/arm_x25519.lych", "am_csel(a, 7, 26, AR_ZR, over)\n\tau_op(a, last", "am_csel(a, 7, AR_ZR, AR_ZR, over)\n\tau_op(a, last"),
-    ("X25519 leaves a result between p and 2^255", "compiler/arm_x25519.lych", "am_mov_i(a, 11, 19)", "am_mov_i(a, 11, 18)"),
-    ("vectors: a zero as the smallest float is not given up", "compiler/arm_vec.lych", "am_bcond(a, 1, false, same)", "am_b(a, same)"),
-    ("vectors: an overflow in the second lane is not seen", "compiler/arm_vec.lych", "\t_lane(a, AR_S1, x, 1)\n", "\t_lane(a, AR_S1, x, 0)\n"),
-    ("the exclusive store has no barrier after it", "compiler/arm_stubs.lych", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_w(a, DMB_ISH)\n\tam_mov(a, 0, 3)", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_mov(a, 0, 3)"),
+    ("a product modulo the prime of P-256 loses the last carry of a row", "compiler/arm64/numbers.lych", "au_op(a, AU_ADC, t[5], t[5], AR_ZR)", "au_op(a, AO_ADD, t[5], t[5], AR_ZR)"),
+    ("X25519 loses the second borrow of a difference", "compiler/arm64/x25519.lych", "csel(a, 7, 26, AR_ZR, over)\n\tau_op(a, last", "csel(a, 7, AR_ZR, AR_ZR, over)\n\tau_op(a, last"),
+    ("X25519 leaves a result between p and 2^255", "compiler/arm64/x25519.lych", "mov_i(a, 11, 19)", "mov_i(a, 11, 18)"),
+    ("vectors: a zero as the smallest float is not given up", "compiler/arm64/vec.lych", "bcond(a, 1, false, same)", "b(a, same)"),
+    ("vectors: an overflow in the second lane is not seen", "compiler/arm64/vec.lych", "\t_lane(a, AR_S1, x, 1)\n", "\t_lane(a, AR_S1, x, 0)\n"),
+    ("the exclusive store has no barrier after it", "compiler/arm64/stubs.lych", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tw(a, DMB_ISH)\n\tmov(a, 0, 3)", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tmov(a, 0, 3)"),
     ("a lock is given back before what it protects is written", "std/os_linux.lych", "if __xadd(p, -1) != 1 {", "was := __ld(p)\n\t__st(p, was - 1)\n\tif was != 1 {"),
 ]
 
@@ -324,10 +324,10 @@ COND = "eq ne hs lo mi pl vs vc hi ls ge lt gt le al nv".split()
 
 
 def names():
-    """The kinds of instructions of arm_decode.lych and arm_vector.lych by number."""
+    """The kinds of instructions of compiler/arm64_sim/decode.lych and vector.lych by number."""
     text = ""
-    for part in ("arm_decode.lych", "arm_vector.lych"):
-        with open(os.path.join(ROOT, "compiler", part), encoding="utf-8") as f:
+    for part in ("decode.lych", "vector.lych"):
+        with open(os.path.join(ROOT, "compiler", "arm64_sim", part), encoding="utf-8") as f:
             text += f.read()
     return {int(n): k.lower() for k, n in re.findall(r"^const AD_(\w+) = (\d+)", text, re.M)}
 

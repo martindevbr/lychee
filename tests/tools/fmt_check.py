@@ -30,7 +30,7 @@ EXE = ".exe" if os.name == "nt" else ""
 JOBS = min(4, os.cpu_count() or 1)
 WORK = os.path.join(ROOT, "target", "fmt")
 # The compiler carries the text of these files, so a new layout of theirs is another compiler.
-EMBEDDED = ("std/", "templates/", "tests/embed", "compiler/cover_report.lych")
+EMBEDDED = ("std/", "templates/", "tests/embed", "compiler/commands/cover_report.lych")
 WORD = re.compile(r"\w+")
 SYMBOLS = ["=>", "->", ":=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "..", "+=", "-=", "*=", "/=", "%=", "++", "--"]
 

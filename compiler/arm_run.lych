@@ -2,16 +2,14 @@
 //
 // For tests, where there is no ARM64: tests/tools/arm.py builds it and uses it. It is no part of
 // `lychee`. LYCHEE_SIM, words with spaces between them: `weak` makes the memory as unordered as
-// the processor may (arm_sim.lych), a number is the most instructions to run, `report` prints
+// the processor may (arm64_sim/sim.lych), a number is the most instructions to run, `report` prints
 // how many were run, `trace` adds
 // every system call to /tmp/arm-trace.txt, seed=N another order of the threads, `plain` a processor
 // without instructions for AES and SHA-256.
 
 import "std/fs"
 import "std/host"
-import "arm_decode.lych"
-import "arm_start.lych"
-import "arm_vector.lych"
+import "arm64_sim"
 
 // The variables of this process, as `name=value`. A file of /proc has no size to go by.
 fn _environment() []str {
@@ -35,8 +33,8 @@ fn main() {
 		words := bytes(read_file(a[1]) or "")
 		for k in 0..len(words) / 4 {
 			w := mem_get32(words, 4 * k)
-			i := ad_decode(w)
-			if i.op == AD_NONE { av_decode(w, i) }
+			i := arm64_sim.ad_decode(w)
+			if i.op == arm64_sim.AD_NONE { arm64_sim.av_decode(w, i) }
 			println(i.op, i.rd, i.rn, i.rm, i.ra, i.imm, i.size, i.mode, i.shift)
 		}
 		return
@@ -59,7 +57,7 @@ fn main() {
 	// fp, asimd, aes, pmull and sha2 of HWCAP; `plain` leaves out the last three.
 	hwcap := 91
 	if contains(split(env("LYCHEE_SIM") or "", " "), "plain") { hwcap = 3 }
-	s := ax_new(full_path(a[0]) or a[0], file, a[1..], _environment(), hwcap)
+	s := arm64_sim.new(full_path(a[0]) or a[0], file, a[1..], _environment(), hwcap)
 	s.host.data = data
 	report := false
 	for w in split(env("LYCHEE_SIM") or "", " ") {
@@ -69,7 +67,7 @@ fn main() {
 		if starts_with(w, "seed=") { s.rnd = parse_int(w[5..]) or 1 }
 		s.host.limit = parse_int(w) or s.host.limit
 	}
-	code := ax_go(s)
+	code := arm64_sim.go(s)
 	if report { print_err("${s.count} instructions\n") }
 	exit(code)
 }

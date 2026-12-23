@@ -3,7 +3,7 @@
 // os_chip_c3.lych and os_chip_s3.lych have what differs: the port, the pins, the exceptions.
 // os_chip_heap.lych has the memory, os_chip_trap.lych the report of errors, os_chip_math.lych
 // and os_chip_float.lych the arithmetic that the processor lacks. What a chip does not have
-// (compiler/target.lych) is a compile error, so the bodies at the end never run.
+// (compiler/load/target.lych) is a compile error, so the bodies at the end never run.
 //
 // The compiler puts the function __chip_NAME in the place of the prelude's __NAME or NAME.
 
@@ -126,7 +126,7 @@ fn __os_sleep(ms int) {
 // ---- process ----
 
 // Writes a constant text to standard output for a program that prints nothing else but at its
-// end (compiler/back_parts.lych): n bytes at p. The rest is for other systems.
+// end (compiler/back/parts.lych): n bytes at p. The rest is for other systems.
 fn __os_say(p int, n int, w int, wn int) {
 	__os_write(1, p, n)
 }
@@ -236,7 +236,7 @@ fn __os_cond_wait_ms(cv int, lock int, ms int) {
 	__os_sleep(ms)
 }
 
-// ---- what a chip lacks (compiler/target.lych) ----
+// ---- what a chip lacks (compiler/load/target.lych) ----
 
 fn __os_unix_time() int { return 0 }
 fn __os_unix_ms() int { return 0 }

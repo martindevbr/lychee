@@ -1,0 +1,436 @@
+// Checks statements: blocks, conditions and loops, and which of them end a function.
+
+import "../tree"
+
+fn ck_block(c Ck, body []US) []tree.TS {
+	ck_push(c)
+	out := block_noscope(c, body)
+	pop(c)
+	return out
+}
+
+fn block_noscope(c Ck, body []US) []tree.TS {
+	out := make([]tree.TS, 0)
+	for s in body { append(out, ck_stmt(c, s)) }
+	return out
+}
+
+fn ck_cond(c Ck, u U) tree.TE {
+	e := ck_expr(c, u)
+	ck_want(c, e, tree.TY_BOOL, "condition")
+	return e
+}
+
+fn edge(c Ck, holder int, held int, pos int) {
+	append(c.holder, holder)
+	append(c.held, held)
+	append(c.edge_pos, pos)
+}
+
+// True for a call or a method call, or an access through one.
+fn has_call(u U) bool {
+	match u.k {
+		UCall(n, a) { return true }
+		UMethod(r, n, a) { return true }
+		UField(o, n) { return has_call(o) }
+		UIndex(o, i) { return has_call(o) || has_call(i) }
+		else { return false }
+	}
+}
+
+fn ck_stmt(c Ck, s US) tree.TS {
+	pos := s.pos
+	tt := c.tt
+	match s.k {
+		UsLet(name, annot, u) {
+			// The declared type is resolved first: the value may take its type from it.
+			at := -1
+			if a := annot { at = type_written(c, a, pos) }
+			c.expect = at
+			match u.k {
+				ULambda(ns, ts, full, r, fl, eb, body) { c.binding = name }
+				else { }
+			}
+			e := ck_expr(c, u)
+			c.binding = ""
+			ty := e.ty
+			if at >= 0 {
+				ty = at
+				valid_type(c, ty, pos, false)
+				e = lit_to_float(c, e, ty)
+				ck_want(c, e, ty, "value of '${name}'")
+			} else if ty == tree.TY_NONE {
+				error(c, pos, "E018", "cannot infer the type of '${name}' from none", "write `var ${name} ?Type = none`")
+				ty = tree.TY_ERR
+			} else if ty == tree.TY_EMPTY {
+				error(c, pos, "E018", "cannot infer the element type of '${name}' from []", "write `${name} := make([]T, 0)` with the element type, or `var ${name} []T = []`")
+				ty = tree.TY_ERR
+			} else if ty == tree.TY_VOID {
+				fix := "call it as a statement, without `:=`"
+				if called(e) != "" { fix = nothing_fix(e) }
+				error(c, pos, "E012", "the right side returns nothing", fix)
+				ty = tree.TY_ERR
+			}
+			slot := declare(c, name, ty, pos)
+			match e.k {
+				TeStruct(n, names, idx, vals) {
+					for v in vals {
+						for b in held_locals(v) { edge(c, slot, b, pos) }
+					}
+				}
+				TeEnum(tag, items) {
+					for v in items {
+						for b in held_locals(v) { edge(c, slot, b, pos) }
+					}
+				}
+				TeList(items) {
+					for v in items {
+						for b in held_locals(v) { edge(c, slot, b, pos) }
+					}
+				}
+				TeClosure(n, env, vals) {
+					append(c.closures, slot)
+					for b in held_locals(e) { edge(c, slot, b, pos) }
+				}
+				else { }
+			}
+			return tree.TS{k: tree.TsLet(name, e, slot), pos: pos}
+		}
+		UsAssign(target, value) { return assign(c, target, value, pos) }
+		UsIf(cu, a, b) {
+			cond := ck_cond(c, cu)
+			then := ck_block(c, a)
+			return tree.TS{k: tree.TsIf(cond, then, ck_block(c, b)), pos: pos}
+		}
+		UsIfLet(name, u, a, b) {
+			e := ck_expr(c, u)
+			inner := tree.TY_ERR
+			if tree.tt_is_opt(tt, e.ty) {
+				inner = tt.a[e.ty]
+			} else if e.ty != tree.TY_ERR {
+				error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${show(c, e.ty)}", "use a plain `if condition { }`")
+			}
+			ck_push(c)
+			box := box_of(inner)
+			if box != "" {
+				// The test gives the box; the name is the value in it.
+				held := ck_held(c, inner)
+				bslot := declare(c, "", held, pos)
+				vslot := declare(c, name, inner, pos)
+				body := [tree.TS{k: tree.TsLet(name, te_at(tree.TeField(te_at(tree.TeLocal(bslot), held, pos), "v", 0), inner, pos), vslot), pos: pos}]
+				for x in block_noscope(c, a) { append(body, x) }
+				pop(c)
+				return tree.TS{k: tree.TsIfLet(name, bslot, e, body, ck_block(c, b)), pos: pos}
+			}
+			slot := declare(c, name, inner, pos)
+			then := block_noscope(c, a)
+			pop(c)
+			return tree.TS{k: tree.TsIfLet(name, slot, e, then, ck_block(c, b)), pos: pos}
+		}
+		UsWhile(cu, body) {
+			cond := ck_cond(c, cu)
+			c.loops += 1
+			b := ck_block(c, body)
+			c.loops -= 1
+			return tree.TS{k: tree.TsWhile(cond, b), pos: pos}
+		}
+		UsForRange(name, lu, hu, body) {
+			lo := ck_expr(c, lu)
+			ck_want(c, lo, tree.TY_INT, "range start")
+			hi := ck_expr(c, hu)
+			ck_want(c, hi, tree.TY_INT, "range end")
+			ck_push(c)
+			slot := declare(c, name, tree.TY_INT, pos)
+			hislot := fresh(c)
+			c.loops += 1
+			b := block_noscope(c, body)
+			c.loops -= 1
+			pop(c)
+			return tree.TS{k: tree.TsForRange(name, slot, lo, hi, hislot, b), pos: pos}
+		}
+		UsForEach(idx, var_name, u, body) { return for_each(c, idx, var_name, u, body, pos) }
+		UsReturn(ue) {
+			if u := ue {
+				// `return f()` with a fallible f passes the error up, like `return f()?`.
+				if c.fallible {
+					match u.k {
+						UCall(n, args) {
+							fname := resolve(c, n)
+							if has(c.sigs, fname) && c.sigs[fname].fallible { u = U{k: UTry(u), pos: pos} }
+						}
+						UGenCall(n, targs, args) {
+							fname := callee(c, n)
+							if has(c.sigs, fname) && c.sigs[fname].fallible { u = U{k: UTry(u), pos: pos} }
+						}
+						else { }
+					}
+				}
+				if !c.infer_ret && c.ret != tree.TY_VOID { c.expect = c.ret }
+				e := ck_expr(c, u)
+				if c.infer_ret {
+					// An arrow literal returns the type of its first returned value.
+					c.infer_ret = false
+					if e.ty == tree.TY_VOID {
+						// The body is a call that returns nothing.
+						c.ret = tree.TY_VOID
+						return tree.TS{k: tree.TsExpr(act_in_place(c, e, pos)), pos: pos}
+					}
+					if e.ty == tree.TY_NONE || e.ty == tree.TY_EMPTY {
+						error(c, pos, "E018", "cannot infer the result type of this function literal", "write the literal with its types: `fn(x int) ?T { ... }`")
+						c.ret = tree.TY_ERR
+						return tree.TS{k: tree.TsReturn(e), pos: pos}
+					}
+					c.ret = e.ty
+					return tree.TS{k: tree.TsReturn(e), pos: pos}
+				}
+				if c.ret == tree.TY_VOID {
+					error(c, pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`")
+				} else {
+					e = lit_to_float(c, e, c.ret)
+					ck_want(c, e, c.ret, "return value")
+				}
+				return tree.TS{k: tree.TsReturn(e), pos: pos}
+			}
+			if c.infer_ret {
+				c.infer_ret = false
+				c.ret = tree.TY_VOID
+			} else if c.ret != tree.TY_VOID {
+				error(c, pos, "E012", "missing return value of type ${show(c, c.ret)}", "write `return value`")
+			}
+			return tree.TS{k: tree.TsReturn(none), pos: pos}
+		}
+		UsFail(u) {
+			e := ck_expr(c, u)
+			ck_want(c, e, tree.TY_STR, "error message")
+			if !c.fallible { error(c, pos, "E021", "`fail` needs a fallible function", "mark the return type with '!': `fn f() !int`") }
+			return tree.TS{k: tree.TsFail(e), pos: pos}
+		}
+		UsBreak {
+			if c.loops == 0 { error(c, pos, "E019", "break/continue outside of a loop", "") }
+			return tree.TS{k: tree.TsBreak, pos: pos}
+		}
+		UsContinue {
+			if c.loops == 0 { error(c, pos, "E019", "break/continue outside of a loop", "") }
+			return tree.TS{k: tree.TsContinue, pos: pos}
+		}
+		UsAssert(u) {
+			cond := ck_cond(c, u)
+			// Lower to `if !cond { fail/trap }`, adding the compared values to the message.
+			// `a && b` is `assert a` and then `assert b`, each saying which part failed.
+			parts := make([]tree.TE, 0)
+			split_and(cond, parts)
+			total := len(parts)
+			chain := make([]tree.TS, 0)
+			i := total - 1
+			while i >= 0 {
+				part := assert_part(c, parts[i])
+				detail := part.detail
+				if total > 1 && detail == none { detail = te_str(": part ${i + 1} of ${total}", pos) }
+				here := ck_here(c, pos)
+				failure := tree.TsBreak
+				if c.is_test {
+					msg := te_join(te_str("assert failed at ", pos), here, pos)
+					if d := detail { msg = te_join(msg, d, pos) }
+					failure = tree.TsFail(msg)
+				} else {
+					msg := te_str("assert failed", pos)
+					if d := detail { msg = te_join(msg, d, pos) }
+					failure = tree.TsExpr(te_call("__trap", [msg, here], tree.TY_VOID, pos))
+				}
+				negated := te_at(tree.TeUnary("!", part.cond), tree.TY_BOOL, pos)
+				chain = [tree.TS{k: tree.TsIf(negated, [tree.TS{k: failure, pos: pos}], chain), pos: pos}]
+				if len(part.lets) > 0 {
+					// `if true { a := f(); b := g(); if !(a == b) { ... } else { the next part } }`
+					append(part.lets, chain[0])
+					chain = [tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), part.lets, []), pos: pos}]
+				}
+				i -= 1
+			}
+			return chain[0]
+		}
+		UsExpr(u) {
+			// `append(xs, v)`, `remove(xs, i)` and `push(buf, s)` change the list itself, so as
+			// statements they need no result: they become calls that return nothing.
+			c.discard = true
+			return tree.TS{k: tree.TsExpr(act_in_place(c, ck_expr(c, u), pos)), pos: pos}
+		}
+		UsMatch(u, arms, has_else, els) { return ck_match(c, u, arms, has_else, els, pos) }
+	}
+}
+
+fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
+	tt := c.tt
+	e := ck_expr(c, u)
+	if tree.tt_is_chan(tt, e.ty) {
+		// `for v in c { body }` receives until the channel is closed and empty:
+		// `if true { ch := c; while true { v := recv(ch) catch e { break }; body } }`.
+		if idx != "" { error(c, pos, "E012", "a channel has no index", "write `for v in channel { }`") }
+		get := U{k: UCall("#recv", [U{k: UIdent("#ch"), pos: pos}]), pos: pos}
+		first := US{k: UsLet(var_name, none, U{k: UCatch(get, "#e", [US{k: UsBreak, pos: pos}]), pos: pos}), pos: pos}
+		inner := [first]
+		for st in body { append(inner, st) }
+		lp := US{k: UsWhile(U{k: UBool(true), pos: pos}, inner), pos: pos}
+		bind := US{k: UsLet("#ch", none, u), pos: pos}
+		return ck_stmt(c, US{k: UsIf(U{k: UBool(true), pos: pos}, [bind, lp], []), pos: pos})
+	}
+	slots := [0, 0, 0]
+	if tree.tt_is_map(tt, e.ty) {
+		k := tt.a[e.ty]
+		v := tt.b[e.ty]
+		// Iterate a snapshot of the keys; with two names the second is the value.
+		direct := false
+		match e.k {
+			TeLocal(s) { direct = true }
+			TeGlobal(i) { direct = true }
+			TeField(o, n, i) { direct = true }
+			else { }
+		}
+		if idx != "" && !direct {
+			// `for k, v in f() { }`: `if true { m := f(); for k, v in m { } }`.
+			bind := US{k: UsLet("#map", none, u), pos: pos}
+			lp := US{k: UsForEach(idx, var_name, U{k: UIdent("#map"), pos: pos}, body), pos: pos}
+			return ck_stmt(c, US{k: UsIf(U{k: UBool(true), pos: pos}, [bind, lp], []), pos: pos})
+		}
+		m := e
+		keys_call := te_call("__map_keys", [m], tree.tt_list(tt, k), pos)
+		ck_push(c)
+		slots[0] = fresh(c)
+		slots[2] = fresh(c)
+		c.slot_types[slots[2]] = keys_call.ty
+		has_first := false
+		first := tree.TS{k: tree.TsBreak, pos: pos}
+		if idx != "" {
+			slots[1] = declare(c, idx, k, pos)
+			vslot := declare(c, var_name, v, pos)
+			key := te_at(tree.TeLocal(slots[1]), k, pos)
+			get := te_call("__map_get", [m, key, ck_here(c, pos)], v, pos)
+			first = tree.TS{k: tree.TsLet(var_name, get, vslot), pos: pos}
+			has_first = true
+		} else {
+			slots[1] = declare(c, var_name, k, pos)
+		}
+		c.loops += 1
+		b := block_noscope(c, body)
+		c.loops -= 1
+		pop(c)
+		if has_first {
+			all := [first]
+			for st in b { append(all, st) }
+			b = all
+		}
+		return tree.TS{k: tree.TsForEach("", var_name, keys_call, slots, b), pos: pos}
+	}
+	elem := tree.TY_ERR
+	if e.ty == tree.TY_STR {
+		elem = tree.TY_BYTE
+	} else if tree.tt_is_list(tt, e.ty) {
+		elem = tt.a[e.ty]
+	} else if e.ty != tree.TY_ERR {
+		fix := "iterate a slice, a str, or a range `a..b`"
+		if e.ty == tree.TY_VOID { fix = nothing_fix(e) }
+		error(c, pos, "E012", "cannot iterate over ${show(c, e.ty)}", fix)
+	}
+	ck_push(c)
+	if idx != "" {
+		slots[0] = declare(c, idx, tree.TY_INT, pos)
+	} else {
+		slots[0] = fresh(c)
+	}
+	slots[1] = declare(c, var_name, elem, pos)
+	slots[2] = fresh(c)
+	c.slot_types[slots[2]] = e.ty
+	c.loops += 1
+	b := block_noscope(c, body)
+	c.loops -= 1
+	pop(c)
+	return tree.TS{k: tree.TsForEach(idx, var_name, e, slots, b), pos: pos}
+}
+
+// True when control never continues past the end of the block. c.nevers holds the program's own
+// functions that always end in `exit`.
+fn diverges(c Ck, body []tree.TS) bool {
+	if len(body) == 0 { return false }
+	match body[len(body) - 1].k {
+		TsReturn(e) { return true }
+		TsFail(e) { return true }
+		TsBreak { return true }
+		TsContinue { return true }
+		TsIf(cond, a, b) { return len(b) > 0 && diverges(c, a) && diverges(c, b) }
+		TsIfLet(n, slot, e, a, b) { return len(b) > 0 && diverges(c, a) && diverges(c, b) }
+		TsExpr(e) {
+			match e.k {
+				TeCall(n, args) { return n == "exit" || n == "__trap" || n == "ExitProcess" || has(c.nevers, n) }
+				else { return false }
+			}
+		}
+		TsWhile(cond, b) {
+			match cond.k {
+				TeBool(v) { return v && !has_break(b) }
+				else { return false }
+			}
+		}
+		// Without `else` the checker has already required every variant.
+		TsMatch(e, arms, has_else, els, slot) {
+			for a in arms {
+				if !diverges(c, a.body) { return false }
+			}
+			return !has_else || diverges(c, els)
+		}
+		else { return false }
+	}
+}
+
+// True when a statement of the body, or a `catch` or `or break` in an expression of it, ends the
+// loop around the body.
+fn has_break(body []tree.TS) bool {
+	for s in body {
+		if breaks(s) { return true }
+	}
+	return false
+}
+
+fn breaks(s tree.TS) bool {
+	match s.k {
+		TsBreak { return true }
+		TsContinue { return false }
+		TsIf(cond, a, b) { return expr_breaks(cond) || has_break(a) || has_break(b) }
+		TsIfLet(n, slot, e, a, b) { return expr_breaks(e) || has_break(a) || has_break(b) }
+		TsMatch(e, arms, has_else, els, slot) { return expr_breaks(e) || any(arms, a => has_break(a.body)) || (has_else && has_break(els)) }
+		TsLet(n, e, slot) { return expr_breaks(e) }
+		TsAssign(t, e) { return expr_breaks(t) || expr_breaks(e) }
+		TsExpr(e) { return expr_breaks(e) }
+		TsFail(e) { return expr_breaks(e) }
+		TsReturn(r) {
+			if e := r { return expr_breaks(e) }
+			return false
+		}
+		// The body of an inner loop ends that loop; its header is evaluated outside of it.
+		TsWhile(cond, b) { return expr_breaks(cond) }
+		TsForRange(n, slot, lo, hi, hislot, b) { return expr_breaks(lo) || expr_breaks(hi) }
+		TsForEach(i, n, e, slots, b) { return expr_breaks(e) }
+	}
+}
+
+fn expr_breaks(e tree.TE) bool {
+	match e.k {
+		TeCatch(x, n, slot, body) { return expr_breaks(x) || has_break(body) }
+		TeLeave(s) { return breaks(s) }
+		TeOr(a, b, fallible) { return expr_breaks(a) || expr_breaks(b) }
+		TeMapOr(a, b) { return expr_breaks(a) || expr_breaks(b) }
+		TeBinary(op, a, b) { return expr_breaks(a) || expr_breaks(b) }
+		TeIndex(a, b) { return expr_breaks(a) || expr_breaks(b) }
+		TeUnary(op, x) { return expr_breaks(x) }
+		TeTry(x) { return expr_breaks(x) }
+		TeLen(x) { return expr_breaks(x) }
+		TeCast(x) { return expr_breaks(x) }
+		TeDataPtr(x) { return expr_breaks(x) }
+		TeField(x, n, i) { return expr_breaks(x) }
+		TeCall(n, xs) { return any(xs, x => expr_breaks(x)) }
+		TeCallValue(f, xs) { return expr_breaks(f) || any(xs, x => expr_breaks(x)) }
+		TeList(xs) { return any(xs, x => expr_breaks(x)) }
+		TeEnum(tag, xs) { return any(xs, x => expr_breaks(x)) }
+		TeStruct(n, names, idx, xs) { return any(xs, x => expr_breaks(x)) }
+		TeClosure(n, env, xs) { return any(xs, x => expr_breaks(x)) }
+		else { return false }
+	}
+}

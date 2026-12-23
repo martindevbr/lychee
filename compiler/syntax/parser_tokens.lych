@@ -1,0 +1,305 @@
+// What the parser is made of: reading tokens, layout of bracketed items, node ids and comments.
+
+struct Parser {
+	// tokens without comments
+	toks []Tok
+	i int
+	// True while parsing an `if`/`while`/`for`/`match` header, where `Name {` starts the block.
+	no_struct bool
+	file str
+	// comments, and for each token the range of comments just before it
+	cmts []Tok
+	cs []int
+	ce []int
+	// comments passed over and not yet attached to a node
+	pending []Tok
+	ids Ids
+	// enums declared in this file, for `Shape.Circle(x)`
+	enums map[str]bool
+	// calls written with method syntax and the name as written, settled once the file's
+	// functions and struct fields are known (settle_methods)
+	methods []Call
+	method_names []str
+	// id of the last `Shape.Dot` rewritten to `Dot`, which is not a name for `:=`
+	qualified int
+	// rewrites the checker needs to undo, by node id (shared with the parsers of `${ }`)
+	notes map[int]Note
+	err_line int
+	err_col int
+	err_msg str
+	err_fix str
+	// language server only: a broken statement is noted in `skipped` and passed over, so the
+	// rest of its function still parses
+	recover bool
+	skipped []Diag
+	// The body of a library function, which nobody prints: without comments, and how it is laid
+	// out is not noted. The places for that share these.
+	plain bool
+	bare Items
+	no_lines []str
+}
+
+fn parser_new(toks []Tok, file str, ids Ids, enums map[str]bool, notes map[int]Note, plain bool) Parser {
+	p := Parser{toks: toks, i: 0, file: file, ids: ids, enums: enums, qualified: -1, notes: notes, plain: plain, bare: Items{}, no_lines: []}
+	if plain { return p }
+	p.toks = []
+	start := 0
+	for t in toks {
+		if t.kind == TK_COMMENT {
+			append(p.cmts, t)
+		} else {
+			append(p.toks, t)
+			append(p.cs, start)
+			append(p.ce, len(p.cmts))
+			start = len(p.cmts)
+		}
+	}
+	for k in 0..p.ce[0] { append(p.pending, p.cmts[k]) }
+	return p
+}
+
+// ---- layout of bracketed items ----
+
+fn items_new(p Parser) Items {
+	if p.plain { return p.bare }
+	return Items{breaks: make([]bool, 0), leads: make([][]str, 0), trails: make([]str, 0), tail: make([]str, 0), close_nl: false}
+}
+
+// True when the current token starts a line after the previous token ended.
+fn line_break(p Parser) bool {
+	return p.i > 0 && tok(p).line > p.toks[p.i - 1].end_line
+}
+
+// Gives the comments passed over since the previous item: one at the end of the previous
+// item's line becomes its trail, the others go to out (lines above what comes next).
+fn items_comments(p Parser, it Items, out []str) []str {
+	for c in p.pending {
+		if !c.own_line && len(it.trails) > 0 && it.trails[len(it.trails) - 1] == "" {
+			it.trails[len(it.trails) - 1] = c.text
+		} else {
+			append(out, c.text)
+		}
+	}
+	if len(p.pending) > 0 { p.pending = [] }
+	return out
+}
+
+// True when the last item has a trailing comment, so what follows must start a line.
+fn after_trail(it Items) bool {
+	return len(it.trails) > 0 && it.trails[len(it.trails) - 1] != ""
+}
+
+// Called before each item. Comments always end up before a line break, also those
+// written inside an item's expression, which move to the end of the item.
+fn item_start(p Parser, it Items) {
+	if p.plain { return }
+	leads := items_comments(p, it, make([]str, 0))
+	append(it.breaks, line_break(p) || after_trail(it) || len(leads) > 0)
+	append(it.leads, leads)
+	append(it.trails, "")
+}
+
+// Called at the closing bracket, before it is consumed.
+fn items_close(p Parser, it Items) {
+	if p.plain { return }
+	it.tail = items_comments(p, it, it.tail)
+	it.close_nl = line_break(p) || after_trail(it) || len(it.tail) > 0
+}
+
+// ---- token access ----
+
+fn tok(p Parser) Tok {
+	return p.toks[p.i]
+}
+
+fn kind(p Parser) int {
+	return p.toks[p.i].kind
+}
+
+fn peek_at(p Parser, k int) Tok {
+	return p.toks[min(p.i + k, len(p.toks) - 1)]
+}
+
+// Returns the current token and moves to the next one, collecting the comments between.
+fn next(p Parser) Tok {
+	t := p.toks[p.i]
+	if p.i < len(p.toks) - 1 {
+		p.i += 1
+		if !p.plain {
+			for k in p.cs[p.i]..p.ce[p.i] { append(p.pending, p.cmts[k]) }
+		}
+	}
+	return t
+}
+
+fn is_sym(p Parser, s str) bool {
+	t := p.toks[p.i]
+	return t.kind == TK_SYM && t.text == s
+}
+
+// The same for a symbol of one character, which is quicker.
+fn at_sym(p Parser, c int) bool {
+	return p.toks[p.i].sym == c
+}
+
+fn eat_at(p Parser, c int) bool {
+	if p.toks[p.i].sym != c { return false }
+	next(p)
+	return true
+}
+
+fn is_kw(p Parser, s str) bool {
+	t := p.toks[p.i]
+	return t.kind == TK_KW && t.text == s
+}
+
+fn is_ident(p Parser, s str) bool {
+	t := p.toks[p.i]
+	return t.kind == TK_IDENT && t.text == s
+}
+
+fn tok_is_sym(t Tok, s str) bool {
+	return t.kind == TK_SYM && t.text == s
+}
+
+fn eat_sym(p Parser, s str) bool {
+	if is_sym(p, s) {
+		next(p)
+		return true
+	}
+	return false
+}
+
+fn eat_kw(p Parser, s str) bool {
+	if is_kw(p, s) {
+		next(p)
+		return true
+	}
+	return false
+}
+
+// Skips line ends and semicolons; returns how many line ends it skipped.
+fn skip_nl(p Parser) int {
+	n := 0
+	while true {
+		t := p.toks[p.i]
+		if t.kind == TK_NL {
+			n += 1
+		} else if !(t.kind == TK_SYM && t.text == ";") {
+			return n
+		}
+		next(p)
+	}
+}
+
+fn px_describe(t Tok) str {
+	k := t.kind
+	if k == TK_INT || k == TK_CHAR { return "number ${t.val}" }
+	if k == TK_FLOAT { return "a float" }
+	if k == TK_STR { return "string" }
+	if k == TK_IDENT || k == TK_SYM { return "'${t.text}'" }
+	if k == TK_KW { return "keyword '${t.text}'" }
+	if k == TK_NL { return "end of line" }
+	return "end of file"
+}
+
+// Records an error at the current token and returns its message, for `fail px_fail(...)`.
+fn after_fix(p Parser) str {
+	if at_sym(p, ',') { return "one assignment per line; exchange two values through a third, or two elements with `swap(xs, i, j)`" }
+	return "put each statement on its own line"
+}
+
+fn px_fail(p Parser, msg str, fix str) str {
+	t := p.toks[p.i]
+	return fail_at(p, t.line, t.col, msg, fix)
+}
+
+fn fail_at(p Parser, line int, col int, msg str, fix str) str {
+	p.err_line = line
+	p.err_col = col
+	p.err_msg = msg
+	p.err_fix = fix
+	return msg
+}
+
+fn expect_sym(p Parser, s str) ! {
+	if eat_sym(p, s) { return }
+	fail px_fail(p, "expected '${s}', found ${px_describe(tok(p))}", "")
+}
+
+fn ident(p Parser) !str {
+	t := p.toks[p.i]
+	if t.kind == TK_IDENT {
+		next(p)
+		return t.text
+	}
+	fail px_fail(p, "expected a name, found ${px_describe(t)}", "")
+}
+
+// The name of a field, which may be a keyword: JSON of others has fields such as `in` and `for`.
+// `follows` says whether the token after it can come after a name there; if not, a keyword is
+// the error it always was.
+fn field_name(p Parser, follows bool) !str {
+	if kind(p) == TK_KW && follows { return next(p).text }
+	return ident(p)?
+}
+
+// ---- nodes, comments ----
+
+// A new node id at the position of token t.
+fn id(p Parser, t Tok) int {
+	append(p.ids.lines, t.line)
+	append(p.ids.cols, t.col)
+	return len(p.ids.lines) - 1
+}
+
+fn node(p Parser, t Tok, k Ek) Expr {
+	return Expr{id: id(p, t), k: k}
+}
+
+// Forgets the most recent node when a rewrite drops it, so that ids stay the same as in
+// the parse of the canonical text.
+fn drop(p Parser, e Expr) {
+	last := len(p.ids.lines) - 1
+	if e.id == last {
+		remove(p.ids.lines, last)
+		remove(p.ids.cols, last)
+	}
+}
+
+// Comments and blank lines above the current token. At the start of a block or file
+// a blank line is dropped.
+fn take_lead(p Parser, first bool) []str {
+	if p.plain { return p.no_lines }
+	out := make([]str, 0)
+	for c in p.pending {
+		if c.blank && !(first && len(out) == 0) { append(out, "") }
+		append(out, c.text)
+	}
+	if tok(p).blank && !(first && len(out) == 0) { append(out, "") }
+	if len(p.pending) > 0 { p.pending = [] }
+	return out
+}
+
+// The comment at the end of the line just parsed, if any. Other pending comments stay
+// for the next node: a comment inside a multi-line expression moves below it.
+fn take_trail(p Parser) str {
+	n := len(p.pending)
+	if n == 0 { return "" }
+	c := p.pending[n - 1]
+	if c.own_line { return "" }
+	remove(p.pending, n - 1)
+	return c.text
+}
+
+// Comments before a closing brace or the end of the file.
+fn take_tail(p Parser, first bool) []str {
+	if p.plain { return p.no_lines }
+	out := make([]str, 0)
+	for c in p.pending {
+		if c.blank && !(first && len(out) == 0) { append(out, "") }
+		append(out, c.text)
+	}
+	if len(p.pending) > 0 { p.pending = [] }
+	return out
+}

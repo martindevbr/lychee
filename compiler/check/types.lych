@@ -1,0 +1,528 @@
+// Types as written to types of the table, and generic types: substitution, instances,
+// unification.
+
+import "../syntax"
+import "../tree"
+
+// ---- types ----
+
+fn type(c Ck, t syntax.Type) int {
+	match t {
+		TyName(n) {
+			if n == "?" { return tree.TY_ERR }
+			if n == "int" { return tree.TY_INT }
+			if n == "float" { return tree.TY_FLOAT }
+			if n == "byte" { return tree.TY_BYTE }
+			if n == "bool" { return tree.TY_BOOL }
+			if n == "str" { return tree.TY_STR }
+			if n == "ptr" { return tree.TY_PTR }
+			if n == "i32" { return tree.TY_I32 }
+			return tree.tt_named(c.tt, n)
+		}
+		TyList(e) { return tree.tt_list(c.tt, type(c, e)) }
+		TyOpt(e) { return tree.tt_opt(c.tt, type(c, e)) }
+		TyMap(k, v) { return tree.tt_map(c.tt, type(c, k), type(c, v)) }
+		TyChan(e) { return tree.tt_chan(c.tt, type(c, e)) }
+		TyFn(ps, r, fallible) {
+			ids := make([]int, 0)
+			for p in ps { append(ids, type(c, p)) }
+			return tree.tt_fn(c.tt, ids, type(c, r), fallible)
+		}
+		TyVoid { return tree.TY_VOID }
+		TyGen(n, args) {
+			ids := make([]int, 0)
+			for a in args { append(ids, type(c, a)) }
+			return tree.tt_gen(c.tt, n, ids)
+		}
+	}
+}
+
+// ---- generic types ----
+
+// Binds every type parameter of a generic definition to the poison type, so that its types
+// can be checked once for the names they use. The definition's own name stands for itself.
+fn ck_poison(c Ck, name str, tparams []str) map[str]int {
+	if len(tparams) == 0 { return c.no_params }
+	env := make(map[str]int)
+	for t in tparams { env[t] = tree.TY_ERR }
+	if name != "" { env[name] = tree.TY_ERR }
+	return env
+}
+
+// A type as written in the function being checked: type parameters replaced by the arguments
+// of the instance, generic types turned into their instances.
+fn subst(c Ck, t int, pos int) int {
+	return subst_with(c, t, c.tenv, pos)
+}
+
+fn subst_with(c Ck, t int, env map[str]int, pos int) int {
+	tt := c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_NAMED {
+		n := tt.name[t]
+		if len(env) > 0 && has(env, n) { return env[n] }
+		tps := make([]str, 0)
+		is_gen := false
+		if has(c.gstructs, n) {
+			tps = c.gstructs[n].tparams
+			is_gen = true
+		} else if has(c.genums, n) {
+			tps = c.genums[n].tparams
+			is_gen = true
+		}
+		if is_gen {
+			error(c, pos, "E014", "'${n}' needs type arguments", "write them: `${n}[${join(tps, ", ")}]`")
+			return tree.TY_ERR
+		}
+		return t
+	}
+	if k == tree.TYK_LIST { return tree.tt_list(tt, subst_with(c, tt.a[t], env, pos)) }
+	if k == tree.TYK_OPT { return tree.tt_opt(tt, subst_with(c, tt.a[t], env, pos)) }
+	if k == tree.TYK_CHAN { return tree.tt_chan(tt, subst_with(c, tt.a[t], env, pos)) }
+	if k == tree.TYK_MAP {
+		mk := subst_with(c, tt.a[t], env, pos)
+		return tree.tt_map(tt, mk, subst_with(c, tt.b[t], env, pos))
+	}
+	if k == tree.TYK_FN {
+		ps := make([]int, 0)
+		for p in tt.params[t] { append(ps, subst_with(c, p, env, pos)) }
+		return tree.tt_fn(tt, ps, subst_with(c, tt.a[t], env, pos), tt.fallible[t])
+	}
+	if k == tree.TYK_GEN {
+		args := make([]int, 0)
+		for p in tt.params[t] { append(args, subst_with(c, p, env, pos)) }
+		return instantiate(c, tt.name[t], args, pos)
+	}
+	return t
+}
+
+// The instance of a generic struct or enum for these type arguments, made on first use.
+fn instantiate(c Ck, n str, args []int, pos int) int {
+	tt := c.tt
+	tparams := make([]str, 0)
+	is_struct := false
+	dpos := 0
+	dfile := 0
+	if has(c.gstructs, n) {
+		s := c.gstructs[n]
+		tparams = s.tparams
+		is_struct = true
+		dpos = s.pos
+		dfile = s.file
+	} else if has(c.genums, n) {
+		e := c.genums[n]
+		tparams = e.tparams
+		dpos = e.pos
+		dfile = e.file
+	} else {
+		if has(c.structs, n) || has(c.enums, n) { error(c, pos, "E014", "'${n}' takes no type arguments", "write `${n}`") }
+		return tree.tt_named(tt, n)
+	}
+	if len(args) != len(tparams) {
+		error(c, pos, "E014", "'${n}' takes ${len(tparams)} type argument(s), got ${len(args)}", "write `${n}[${join(tparams, ", ")}]`")
+		return tree.TY_ERR
+	}
+	for a in args {
+		if tree.tt_has_err(tt, a) || tree.tt_has_var(tt, a) { return tree.TY_ERR }
+	}
+	shown := make([]str, 0)
+	for a in args { append(shown, show(c, a)) }
+	inst := "${n}[${join(shown, ", ")}]"
+	if has(c.structs, inst) || has(c.enums, inst) { return tree.tt_named(tt, inst) }
+	if len(inst) > 300 {
+		error(c, pos, "E014", "the type '${n}' grows without end", "a generic type must not contain itself with larger and larger type arguments")
+		return tree.TY_ERR
+	}
+	env := make(map[str]int)
+	for k, tp in tparams { env[tp] = args[k] }
+	env[n] = tree.tt_named(tt, inst)
+	c.inst_gen[inst] = n
+	c.inst_args[inst] = args
+	c.has_defs = false
+	file := c.file
+	if is_struct {
+		idx := len(c.s_fields)
+		c.structs[inst] = idx
+		append(c.s_fields, make([]str, 0))
+		append(c.s_ftys, make([]int, 0))
+		c.file = dfile
+		ftys := make([]int, 0)
+		for t in c.gs_ftys[n] { append(ftys, subst_with(c, t, env, dpos)) }
+		c.file = file
+		for t in ftys { valid_inst(c, t, pos) }
+		c.s_fields[idx] = c.gstructs[n].fields
+		c.s_ftys[idx] = ftys
+		append(c.new_structs, tree.TStruct{name: inst, fields: c.gstructs[n].fields, ftys: ftys, file: dfile, pos: dpos})
+	} else {
+		idx := len(c.e_names)
+		c.enums[inst] = idx
+		append(c.e_names, make([]str, 0))
+		append(c.e_tys, make([][]int, 0))
+		c.file = dfile
+		vtys := make([][]int, 0)
+		for tys in c.ge_vtys[n] {
+			ids := make([]int, 0)
+			for t in tys { append(ids, subst_with(c, t, env, dpos)) }
+			append(vtys, ids)
+		}
+		c.file = file
+		for tys in vtys {
+			for t in tys { valid_inst(c, t, pos) }
+		}
+		c.e_names[idx] = c.genums[n].variants
+		c.e_tys[idx] = vtys
+		append(c.new_enums, tree.TEnum{name: inst, variants: c.genums[n].variants, vtys: vtys, file: dfile, pos: dpos})
+	}
+	c.has_defs = false
+	return tree.tt_named(tt, inst)
+}
+
+// The rules a type argument can break: an optional of a value that is not a reference, a
+// map key that is not int or str.
+fn valid_inst(c Ck, t int, pos int) {
+	tt := c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_OPT {
+		e := tt.a[t]
+		if !tree.tt_is_ref(tt, e) && e != tree.TY_ERR && box_of(e) == "" {
+			error(c, pos, "E014", "optional of ${show(c, e)} is not supported", "optionals work for numbers, bool, str, lists, maps, structs and enums")
+		} else {
+			valid_inst(c, e, pos)
+		}
+	} else if k == tree.TYK_LIST {
+		valid_inst(c, tt.a[t], pos)
+	} else if k == tree.TYK_MAP {
+		if tt.a[t] != tree.TY_INT && tt.a[t] != tree.TY_STR && tt.a[t] != tree.TY_ERR { error(c, pos, "E014", "map keys must be int or str, not ${show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
+		valid_inst(c, tt.b[t], pos)
+	} else if k == tree.TYK_FN {
+		for p in tt.params[t] { valid_inst(c, p, pos) }
+		valid_inst(c, tt.a[t], pos)
+	}
+}
+
+// Binds type parameters by matching a type as written against the type of a value.
+fn unify(c Ck, pat int, act int, tps []str, b map[str]int) {
+	tt := c.tt
+	pk := tt.kind[pat]
+	ak := tt.kind[act]
+	if pk == tree.TYK_NAMED && contains(tps, tt.name[pat]) {
+		n := tt.name[pat]
+		if !has(b, n) && act != tree.TY_NONE && act != tree.TY_EMPTY && act != tree.TY_VOID && !tree.tt_has_var(tt, act) && !tree.tt_has_err(tt, act) { b[n] = act }
+		return
+	}
+	if (pk == tree.TYK_LIST && ak == tree.TYK_LIST) || (pk == tree.TYK_OPT && ak == tree.TYK_OPT) || (pk == tree.TYK_CHAN && ak == tree.TYK_CHAN) {
+		unify(c, tt.a[pat], tt.a[act], tps, b)
+		return
+	}
+	if pk == tree.TYK_OPT {
+		unify(c, tt.a[pat], act, tps, b)
+		return
+	}
+	if pk == tree.TYK_MAP && ak == tree.TYK_MAP {
+		unify(c, tt.a[pat], tt.a[act], tps, b)
+		unify(c, tt.b[pat], tt.b[act], tps, b)
+		return
+	}
+	if pk == tree.TYK_FN && ak == tree.TYK_FN && len(tt.params[pat]) == len(tt.params[act]) {
+		for k, p in tt.params[pat] { unify(c, p, tt.params[act][k], tps, b) }
+		unify(c, tt.a[pat], tt.a[act], tps, b)
+		return
+	}
+	if pk == tree.TYK_GEN && ak == tree.TYK_NAMED && has(c.inst_gen, tt.name[act]) {
+		inst := tt.name[act]
+		aargs := c.inst_args[inst]
+		if c.inst_gen[inst] == tt.name[pat] && len(tt.params[pat]) == len(aargs) {
+			for k, p in tt.params[pat] { unify(c, p, aargs[k], tps, b) }
+		}
+	}
+}
+
+// pat with the type parameter n replaced, for a pattern that is n or a list of it, or -1.
+fn with(tt tree.Types, pat int, n str, wide int) int {
+	if tt.kind[pat] == tree.TYK_NAMED && tt.name[pat] == n { return wide }
+	if tt.kind[pat] != tree.TYK_LIST { return -1 }
+	e := with(tt, tt.a[pat], n, wide)
+	if e < 0 { return -1 }
+	return tree.tt_list(tt, e)
+}
+
+// `max(1, x)` with a float x: a type parameter that was bound to int by one value and to float
+// by another is float, when the ints can become floats. pats holds the type of each argument,
+// or -1 for one to leave out, and more the types that come from the place where the result goes.
+fn widen(c Ck, pats []int, args []tree.TE, more map[str]int, tps []str, b map[str]int) {
+	tt := c.tt
+	for n in tps {
+		if !has(b, n) { continue }
+		wide := as_floats(tt, b[n])
+		seen := has(more, n) && more[n] == wide
+		fits := true
+		for k, pat in pats {
+			if pat < 0 { continue }
+			own := make(map[str]int)
+			unify(c, pat, args[k].ty, tps, own)
+			if !has(own, n) { continue }
+			if own[n] == wide {
+				seen = true
+			} else {
+				to := with(tt, pat, n, wide)
+				fits = fits && to >= 0 && fits_floats(tt, args[k], to)
+			}
+		}
+		if seen && fits { b[n] = wide }
+	}
+}
+
+// A type as written with the parameters bound so far; the others become variables.
+fn subst_partial(c Ck, t int, b map[str]int, tps []str, pos int) int {
+	tt := c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_NAMED && contains(tps, tt.name[t]) {
+		if has(b, tt.name[t]) { return b[tt.name[t]] }
+		return tree.tt_var(tt, tt.name[t])
+	}
+	if k == tree.TYK_LIST { return tree.tt_list(tt, subst_partial(c, tt.a[t], b, tps, pos)) }
+	if k == tree.TYK_OPT { return tree.tt_opt(tt, subst_partial(c, tt.a[t], b, tps, pos)) }
+	if k == tree.TYK_CHAN { return tree.tt_chan(tt, subst_partial(c, tt.a[t], b, tps, pos)) }
+	if k == tree.TYK_MAP {
+		mk := subst_partial(c, tt.a[t], b, tps, pos)
+		return tree.tt_map(tt, mk, subst_partial(c, tt.b[t], b, tps, pos))
+	}
+	if k == tree.TYK_FN {
+		ps := make([]int, 0)
+		for p in tt.params[t] { append(ps, subst_partial(c, p, b, tps, pos)) }
+		return tree.tt_fn(tt, ps, subst_partial(c, tt.a[t], b, tps, pos), tt.fallible[t])
+	}
+	if k == tree.TYK_GEN {
+		args := make([]int, 0)
+		vars := false
+		for p in tt.params[t] {
+			a := subst_partial(c, p, b, tps, pos)
+			if tree.tt_has_var(tt, a) { vars = true }
+			append(args, a)
+		}
+		if vars { return tree.tt_gen(tt, tt.name[t], args) }
+		return instantiate(c, tt.name[t], args, pos)
+	}
+	return t
+}
+
+// The generic pattern `Name[T, U]` of a generic definition.
+fn gen_pattern(c Ck, n str, tps []str) int {
+	args := make([]int, 0)
+	for t in tps { append(args, tree.tt_named(c.tt, t)) }
+	return tree.tt_gen(c.tt, n, args)
+}
+
+// The instance name of generic en that an expected type asks for, or "".
+fn expected_inst(c Ck, expect int, en str) str {
+	if expect < 0 { return "" }
+	tt := c.tt
+	t := expect
+	if tree.tt_is_opt(tt, t) { t = tt.a[t] }
+	if tree.tt_is_named(tt, t) && has(c.inst_gen, tt.name[t]) && c.inst_gen[tt.name[t]] == en { return tt.name[t] }
+	return ""
+}
+
+// Expressions that take their type from where they are used: function literals, the
+// variants without values of generic enums, and lists of them. In a call they are checked
+// after the other arguments, with the parameter type as the expected type.
+fn deferrable(c Ck, u U) bool {
+	match u.k {
+		ULambda(names, types, full, ret, fallible, expr_body, body) { return true }
+		UIdent(n) {
+			if var_type(c, n) >= 0 { return false }
+			vn := resolve(c, n)
+			if !has(c.variants, vn) { return false }
+			v := c.variants[vn]
+			return len(v.tys) == 0 && has(c.genums, v.en)
+		}
+		UList(items) {
+			for i in items {
+				if deferrable(c, i) { return true }
+			}
+			return false
+		}
+		UTry(x) { return deferrable(c, x) }
+		UCatch(x, n, b) { return deferrable(c, x) }
+		// `Maybe.Nothing` is `Nothing`.
+		UField(o, n) {
+			match o.k {
+				UIdent(en) { return var_type(c, en) < 0 && has(c.genums, resolve(c, en)) && deferrable(c, U{k: UIdent(n), pos: u.pos}) }
+				else { return false }
+			}
+		}
+		UCall(n, args) {
+			// A variant such as `Ok(1)` of `enum Result[T, E]`, whose values do not tell E.
+			vn := resolve(c, n)
+			if var_type(c, n) < 0 && has(c.variants, vn) && has(c.genums, c.variants[vn].en) {
+				v := c.variants[vn]
+				return any(c.genums[v.en].tparams, t => !any(v.tys, ty => mentions(c.tt, ty, t)))
+			}
+			// A generic function whose result has a type parameter that no parameter has.
+			g := resolve(c, n)
+			if var_type(c, n) >= 0 || !has(c.gfuncs, g) { return false }
+			for t in c.gfuncs[g].tparams {
+				found := false
+				for p in c.g_ptys[g] {
+					if mentions(c.tt, p, t) { found = true }
+				}
+				if !found { return true }
+			}
+			return false
+		}
+		else { return false }
+	}
+}
+
+// True when type t mentions the type parameter n.
+fn mentions(tt tree.Types, t int, n str) bool {
+	k := tt.kind[t]
+	if k == tree.TYK_NAMED || k == tree.TYK_VAR { return tt.name[t] == n }
+	if k == tree.TYK_LIST || k == tree.TYK_OPT || k == tree.TYK_CHAN { return mentions(tt, tt.a[t], n) }
+	if k == tree.TYK_MAP { return mentions(tt, tt.a[t], n) || mentions(tt, tt.b[t], n) }
+	if k == tree.TYK_FN && mentions(tt, tt.a[t], n) { return true }
+	if k == tree.TYK_FN || k == tree.TYK_GEN {
+		for p in tt.params[t] {
+			if mentions(tt, p, n) { return true }
+		}
+	}
+	return false
+}
+
+// True when u names a function that cannot fail where one that may fail (type t, or -1) is
+// wanted, with the same parameters and result: lift makes that one of it.
+fn lifts(c Ck, u U, t int) bool {
+	match u.k {
+		UIdent(n) { return lifts_name(c, n, t) }
+		else { return false }
+	}
+}
+
+fn lifts_name(c Ck, n str, t int) bool {
+	tt := c.tt
+	if t < 0 || !tree.tt_is_fn(tt, t) || !tt.fallible[t] || var_type(c, n) >= 0 { return false }
+	name := resolve(c, n)
+	if !has(c.sigs, name) { return false }
+	s := c.sigs[name]
+	return !s.ext && !s.fallible && len(s.tparams) == 0 && len(s.ptys) == len(tt.params[t]) && (s.ret == tt.a[t] || tree.tt_has_var(tt, tt.a[t]))
+}
+
+// The function fname, which cannot fail, as a value of the type that may: a function with the
+// same parameters that calls it.
+fn lift(c Ck, fname str, sig Sig, pos int) tree.TE {
+	name := "__may_${fname}"
+	if !has(c.sigs, name) {
+		args := make([]tree.TE, 0)
+		for i, t in sig.ptys { append(args, te_at(tree.TeLocal(i), t, pos)) }
+		call := te_call(fname, args, sig.ret, pos)
+		st := tree.TS{k: tree.TsReturn(call), pos: pos}
+		if sig.ret == tree.TY_VOID { st = tree.TS{k: tree.TsExpr(call), pos: pos} }
+		c.sigs[name] = Sig{pnames: sig.pnames, ptys: sig.ptys, ret: sig.ret, fallible: true, ext: false, tparams: []}
+		append(c.new_funcs, tree.TFunc{name: name, params: sig.pnames[..], ptys: sig.ptys[..], ret: sig.ret, fallible: true, body: [st], file: c.file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name, nslots: len(sig.ptys), slot_types: sig.ptys[..], assigned: []})
+	}
+	return te_at(tree.TeFuncRef(name), tree.tt_fn(c.tt, sig.ptys, sig.ret, true), pos)
+}
+
+// The type that the call of name expects for argument i when the callee is not generic, or -1.
+fn expect_arg(c Ck, name str, args []tree.TE, i int) int {
+	tt := c.tt
+	vt := var_type(c, name)
+	if vt >= 0 && tree.tt_is_fn(tt, vt) {
+		if i < len(tt.params[vt]) { return tt.params[vt][i] }
+		return -1
+	}
+	if i == 1 && len(args) > 0 && tree.tt_is_list(tt, args[0].ty) {
+		e := tt.a[args[0].ty]
+		if name == "append" || name == "push" { return e }
+		if name == "sort" { return tree.tt_fn(tt, [e, e], tree.TY_BOOL, false) }
+	}
+	if i > 0 && len(args) > 0 && (name == "send" || name == "spawn") && !has(c.sigs, resolve(c, name)) {
+		t := args[0].ty
+		if name == "send" && i == 1 && tree.tt_is_chan(tt, t) { return tt.a[t] }
+		if name == "spawn" && tree.tt_is_fn(tt, t) && i <= len(tt.params[t]) { return tt.params[t][i - 1] }
+		return -1
+	}
+	if has(c.variants, name) {
+		v := c.variants[name]
+		if i < len(v.tys) { return v.tys[i] }
+		return -1
+	}
+	// http_serve(port, handler, state): the handler takes the state too.
+	if name == "http_serve" && len(args) == 3 && i == 1 && has(c.sigs, "__http_serve_with") { return tree.tt_fn(tt, [tree.tt_named(tt, "Request"), args[2].ty], tree.tt_named(tt, "Response"), true) }
+	fname := resolve(c, name)
+	if has(c.sigs, fname) && i < len(c.sigs[fname].ptys) { return c.sigs[fname].ptys[i] }
+	return -1
+}
+
+// The function an argument certainly refers to: a named function, a function literal, or a
+// parameter of this instance that is bound to one; "" when unknown.
+fn known_fn(c Ck, e tree.TE) str {
+	match e.k {
+		TeFuncRef(n) { return n }
+		TeClosure(n, env, vals) { return n }
+		TeLocal(s) {
+			if has(c.known, s) { return c.known[s] }
+			return ""
+		}
+		else { return "" }
+	}
+}
+
+fn show(c Ck, t int) str {
+	return tree.tt_show(c.tt, t)
+}
+
+fn valid_type(c Ck, t int, pos int, ext bool) {
+	tt := c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_LIST {
+		if tt.a[t] == tree.TY_BOOL { return }
+		valid_type(c, tt.a[t], pos, false)
+	} else if k == tree.TYK_OPT {
+		e := tt.a[t]
+		if e == tree.TY_ERR || box_of(e) != "" { return }
+		if !tree.tt_is_ref(tt, e) {
+			error(c, pos, "E014", "optional of ${show(c, e)} is not supported", "optionals work for numbers, bool, str, lists, maps, structs and enums")
+		} else {
+			valid_type(c, e, pos, false)
+		}
+	} else if k == tree.TYK_FN {
+		for p in tt.params[t] { valid_type(c, p, pos, false) }
+		if tt.a[t] != tree.TY_VOID { valid_type(c, tt.a[t], pos, false) }
+	} else if k == tree.TYK_CHAN {
+		valid_type(c, tt.a[t], pos, false)
+	} else if k == tree.TYK_MAP {
+		if tt.a[t] != tree.TY_INT && tt.a[t] != tree.TY_STR && tt.a[t] != tree.TY_ERR { error(c, pos, "E014", "map keys must be int or str, not ${show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
+		valid_type(c, tt.b[t], pos, false)
+	} else if k == tree.TYK_NAMED {
+		n := tt.name[t]
+		if !has_type(c, n) {
+			fix := ""
+			if n == "i64" || n == "i32" || n == "u64" || n == "u32" || n == "usize" || n == "isize" || n == "long" || n == "i16" || n == "u16" || n == "number" || n == "Int" || n == "integer" {
+				fix = "use `int` (64-bit signed)"
+			} else if n == "u8" || n == "char" || n == "i8" {
+				fix = "use `byte`"
+			} else if n == "string" || n == "String" || n == "text" {
+				fix = "use `str`"
+			} else if n == "boolean" || n == "Bool" {
+				fix = "use `bool`"
+			} else if n == "void" || n == "unit" {
+				fix = "omit the return type"
+			} else if n == "f64" || n == "f32" || n == "double" || n == "Float" || n == "real" {
+				fix = "use `float` (64-bit)"
+			} else if n == "dict" || n == "Map" || n == "HashMap" || n == "object" || n == "table" {
+				fix = "use `map[str]V` or `map[int]V`"
+			} else {
+				s := nearest(n, seen_names(c, keys(c.structs)))
+				if s != "" {
+					fix = "did you mean `${s}`?"
+				} else {
+					fix = "define `struct ${n} { ... }`"
+				}
+			}
+			unknown(c, pos, "E014", "type", n, fix)
+		}
+	} else if (t == tree.TY_PTR || t == tree.TY_I32) && !ext {
+		error(c, pos, "E014", "type '${show(c, t)}' is only valid in extern declarations", "use `int`")
+	}
+}

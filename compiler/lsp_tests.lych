@@ -5,47 +5,51 @@
 // tests/lsp/test_lsp.py drives the whole server; tests/tools/compare_lsp.py compares its
 // answers with the recorded ones or with those of another lychee.
 
-import "lsp.lych"
+import "check"
+import "load"
+import "paths"
+import "server"
+import "tree"
 
-fn _checked(src str) LsCheck {
-	return ls_check("t.lych", src, make(map[str]str), make(map[str]LdParse), "", false)
+fn _checked(src str) server.Check {
+	return server.check("t.lych", src, make(map[str]str), make(map[str]load.Parse), "", false)
 }
 
 // The diagnostics as `line:col code`.
-fn _errors(a LsCheck) str {
+fn _errors(a server.Check) str {
 	return join(map(a.diags, x => "${x.d.line}:${x.d.col} ${x.d.code}"), ", ")
 }
 
-fn _hover(a LsCheck, line int, col int) str {
-	if f := ls_resolve(a, LD_MAIN_FILE, line, col) { return ls_hover(a, f.sym, "") or "" }
+fn _hover(a server.Check, line int, col int) str {
+	if f := server.resolve(a, load.MAIN_FILE, line, col) { return server.hover(a, f.sym, "") or "" }
 	return ""
 }
 
 test "columns in bytes and in UTF-16 units" {
-	t := ls_text("a := \"é😀\" + b\nx\r\n")
+	t := server.ls_text("a := \"é😀\" + b\nx\r\n")
 	// `+` is byte 15 counted from 1, after é (2 bytes, 1 unit) and the emoji (4 bytes, 2 units).
-	assert ls_range(t, 1, 15, 1) == ls_range_of(0, 11, 0, 12)
-	assert ls_col(t, 0, 11) == 15
-	assert ls_line(t, 2) == "x"
-	assert ls_offset(t, 1, 1) == len("a := \"é😀\" + b\nx")
-	assert ls_offset(t, 9, 0) == len(t.src)
+	assert server.ls_range(t, 1, 15, 1) == server.range_of(0, 11, 0, 12)
+	assert server.ls_col(t, 0, 11) == 15
+	assert server.ls_line(t, 2) == "x"
+	assert server.offset(t, 1, 1) == len("a := \"é😀\" + b\nx")
+	assert server.offset(t, 9, 0) == len(t.src)
 }
 
 test "addresses of files" {
 	if os_name() == "windows" {
-		assert ls_uri_path("file:///c%3A/x%20y/a.lych") == "c:/x y/a.lych"
-		assert ls_path_uri("C:\\x y\\a.lych") == "file:///C:/x%20y/a.lych"
+		assert server.uri_path("file:///c%3A/x%20y/a.lych") == "c:/x y/a.lych"
+		assert server.path_uri("C:\\x y\\a.lych") == "file:///C:/x%20y/a.lych"
 	} else {
-		assert ls_uri_path("file:///tmp/x%20y/a.lych") == "/tmp/x y/a.lych"
-		assert ls_path_uri("/tmp/x y/a.lych") == "file:///tmp/x%20y/a.lych"
+		assert server.uri_path("file:///tmp/x%20y/a.lych") == "/tmp/x y/a.lych"
+		assert server.path_uri("/tmp/x y/a.lych") == "file:///tmp/x%20y/a.lych"
 	}
 }
 
 test "the call around a cursor" {
-	assert ls_call_at("x := f(a, g(1, 2), ", 19) == LsCall{name: "f", method: false, commas: 2}
-	assert ls_call_at("xs.append(", 10) == LsCall{name: "append", method: true, commas: 0}
-	assert ls_call_at("f(\"a, b\", ", 10) == LsCall{name: "f", method: false, commas: 1}
-	assert ls_call_at("", 0) == none
+	assert server.call_at("x := f(a, g(1, 2), ", 19) == server.Call{name: "f", method: false, commas: 2}
+	assert server.call_at("xs.append(", 10) == server.Call{name: "append", method: true, commas: 0}
+	assert server.call_at("f(\"a, b\", ", 10) == server.Call{name: "f", method: false, commas: 1}
+	assert server.call_at("", 0) == none
 }
 
 test "a syntax error leaves the rest of the file" {
@@ -61,7 +65,7 @@ test "a file that does not lex, and one with nothing in it" {
 	assert _errors(_checked(repeat("~\n", 30))) == join(map([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], n => "${n}:1 E001"), ", ")
 	assert len(_checked("").diags) == 0
 	// Half a letter in a message would not be JSON.
-	assert px_is_utf8(_checked("fn main() { println(\"\\é\") }\n").diags[0].d.msg)
+	assert paths.is_utf8(_checked("fn main() { println(\"\\é\") }\n").diags[0].d.msg)
 }
 
 test "names in generic functions and function literals" {
@@ -72,14 +76,14 @@ test "names in generic functions and function literals" {
 	assert contains(_hover(a, 10, 26), "y int")
 	assert contains(_hover(a, 10, 30), "step int")
 	assert contains(_hover(a, 12, 12), "Box.v T")
-	step := ls_resolve(a, LD_MAIN_FILE, 10, 30) or LsFound{sym: LsSym{}, spot: LsSpot{}}
-	assert map(ls_references(a, step.sym), s => px_pos_line(s.pos)) == [9, 10]
+	step := server.resolve(a, load.MAIN_FILE, 10, 30) or server.Found{sym: server.Sym{}, spot: server.Spot{}}
+	assert map(server.references(a, step.sym), s => tree.pos_line(s.pos)) == [9, 10]
 }
 
 test "a second check uses the parses of the first" {
-	parses := make(map[str]LdParse)
+	parses := make(map[str]load.Parse)
 	for k in 0..3 {
-		a := ls_check("t.lych", "import \"std/json\"\nfn main() {\n\tprintln(json_encode([${k}]), map([1], x => x + n${k}))\n}\n", make(map[str]str), parses, "", false)
+		a := server.check("t.lych", "import \"std/json\"\nfn main() {\n\tprintln(json_encode([${k}]), map([1], x => x + n${k}))\n}\n", make(map[str]str), parses, "", false)
 		assert len(a.diags) == 1
 		assert a.diags[0].d.msg == "unknown name 'n${k}'"
 	}
@@ -88,15 +92,15 @@ test "a second check uses the parses of the first" {
 }
 
 test "a check for a normal build records nothing" {
-	r := px_load_source("t.lych", "fn main() {\n\tprintln(1)\n}\n", LD_CHECK, "")
-	c := ck_new(r.prog)
-	ck_program(c, r.prog)
+	r := load.load_source("t.lych", "fn main() {\n\tprintln(1)\n}\n", load.CHECK, "")
+	c := check.new(r.prog)
+	check.program(c, r.prog)
 	assert len(c.rec.notes) == 0 && len(c.rec.decls) == 0
 }
 
-fn _refs(a LsCheck, line int, col int) str {
-	f := ls_resolve(a, LD_MAIN_FILE, line, col) or LsFound{sym: LsSym{}, spot: LsSpot{}}
-	return join(map(ls_references(a, f.sym), s => "${px_base(a.prog.files[s.file])}:${px_pos_line(s.pos)}"), " ")
+fn _refs(a server.Check, line int, col int) str {
+	f := server.resolve(a, load.MAIN_FILE, line, col) or server.Found{sym: server.Sym{}, spot: server.Spot{}}
+	return join(map(server.references(a, f.sym), s => "${paths.px_base(a.prog.files[s.file])}:${tree.pos_line(s.pos)}"), " ")
 }
 
 test "names of a package" {
@@ -113,23 +117,23 @@ test "a file of a package is read with the files beside it" {
 	path := "tests/packages/shop/stock/item.lych"
 	src := read_file(path)?
 	none_open := make(map[str]str)
-	assert !ls_check(path, src, none_open, make(map[str]LdParse), "", false).package
-	a := ls_check(path, "${src}\nfn gone(i Item) bool {\n\treturn is_low(i) && i.take(0)? == 0\n}\n", none_open, make(map[str]LdParse), "", false)
+	assert !server.check(path, src, none_open, make(map[str]load.Parse), "", false).package
+	a := server.check(path, "${src}\nfn gone(i Item) bool {\n\treturn is_low(i) && i.take(0)? == 0\n}\n", none_open, make(map[str]load.Parse), "", false)
 	assert a.package && _errors(a) == "25:31 E021"
 	assert contains(_hover(a, 25, 10), "fn is_low(i Item) bool")
 	// A program in the same directory is on its own.
 	tool := "tests/packages/shop/stock/tool.lych"
-	assert !ls_check(tool, "fn main() {\n\tprintln(LIMIT)\n}\n", none_open, make(map[str]LdParse), "", false).package
+	assert !server.check(tool, "fn main() {\n\tprintln(LIMIT)\n}\n", none_open, make(map[str]load.Parse), "", false).package
 }
 
 test "fields named like keywords" {
 	a := _checked("struct Rule {\n\tin int\n\tfor str\n}\nfn main() {\n\tr := Rule{in: 1, for: \"a\"}\n\tprintln(r.for, r.in)\n}\n")
 	assert _errors(a) == ""
 	assert contains(_hover(a, 7, 12), "for str") && contains(_hover(a, 6, 12), "in int") && contains(_hover(a, 2, 2), "in int")
-	if f := ls_resolve(a, LD_MAIN_FILE, 7, 12) { assert len(ls_references(a, f.sym)) == 3 } else { assert false }
+	if f := server.resolve(a, load.MAIN_FILE, 7, 12) { assert len(server.references(a, f.sym)) == 3 } else { assert false }
 }
 
 test "the main file follows the files of the core library" {
-	assert len(ld_base(tg_of(0))) == LD_MAIN_FILE
-	assert len(ld_base(tg_of(LD_LINUX))) == LD_MAIN_FILE
+	assert len(load.ld_base(load.of(0))) == load.MAIN_FILE
+	assert len(load.ld_base(load.of(load.LINUX))) == load.MAIN_FILE
 }
