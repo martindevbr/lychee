@@ -44,6 +44,9 @@ global __nkids int
 global __park int
 // The record of this thread, 0 in the main one.
 global __me int
+// 1 when there may be other threads: this one has started some, or was started. The compiler sees that nothing
+// sets it in a program without threads, and leaves out what stands behind it (back/parts.lych).
+global __threads int
 // Packing buffer of this thread (a raw block), its capacity and the bytes used.
 global __pkb int
 global __pkc int
@@ -185,6 +188,8 @@ fn __fn_alone(f int) {
 }
 
 fn __spawn(f int, arg int, kind int, d str, defs str) int {
+	if __fx != 0 { __outside() }
+	__threads = 1
 	park := __park
 	__park = 0
 	__fn_alone(f)
@@ -237,6 +242,7 @@ fn __wait(id int, where str) {
 fn __thread_entry(t int) {
 	__setgb(__ld(t + 24))
 	__me = t
+	__threads = 1
 	if __ld(t + 8) & 8 != 0 { __hsize = 65536 }
 	__os_guard(false)
 	__thread_run(t)

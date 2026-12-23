@@ -123,6 +123,7 @@ fn __db_unspill(db Db) {
 
 // The commit of a transaction that has pages in the log already.
 fn __db_commit_spilled(db Db) ! {
+	__db_goes(db)
 	b := __buf(__addr(db.page))
 	ok := __db_spill(db)
 	__db_encode_meta(db, b)
@@ -144,6 +145,7 @@ fn __db_commit_spilled(db Db) ! {
 	}
 	start := db.walsize + 32
 	db.walsize = end + 16
+	__db_unsure = 0
 	db.walroom = max(db.walroom, db.walsize)
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
 	changed := make([]int, 0)

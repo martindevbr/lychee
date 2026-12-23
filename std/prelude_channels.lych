@@ -88,11 +88,18 @@ fn __chan_new(cap int) int {
 }
 
 fn __chan_send(w int, v int, d str, defs str, where str) {
+	if __fx != 0 { __outside() }
 	core := __ld(w)
 	node := __pack_node(v, __buf(__addr(d)), __buf(__addr(defs)))
 	__chan_lock(core)
 	cap := __ld(core + 56)
 	if cap > 0 {
+		if __fx != 0 && __gundo != 0 && __ld(core + 64) >= cap {
+			// Whoever receives may need a database first that this request holds.
+			__os_unlock(core)
+			__call2(__gundo, -1, 0)
+			__chan_lock(core)
+		}
 		while __ld(core + 64) >= cap && __ld(core + 40) == 0 {
 			__chan_wait(core, core + 72, core + 80, -1)
 		}
@@ -117,6 +124,7 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 }
 
 fn __chan_recv(w int, d str, defs str) !int {
+	if __fx != 0 { __outside() }
 	core := __ld(w)
 	__chan_look(core)
 	__chan_lock(core)
@@ -143,6 +151,7 @@ fn __chan_recv(w int, d str, defs str) !int {
 
 // recv(c, ms): fails with "timeout" when nothing comes in time.
 fn __chan_recv_ms(w int, ms int, d str, defs str) !int {
+	if __fx != 0 { __outside() }
 	core := __ld(w)
 	start := time_ms()
 	if ms > 0 { __chan_look(core) }
@@ -180,6 +189,7 @@ fn __chan_took(core int) bool {
 }
 
 fn __chan_close(w int) {
+	if __fx != 0 { __outside() }
 	core := __ld(w)
 	__os_lock(core)
 	__st(core + 40, 1)

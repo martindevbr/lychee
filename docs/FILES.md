@@ -30,16 +30,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 260 | Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared with a plain reading of ir/vectors.lych, element by ... |
 | back/back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
-| back/parts | 390 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back/parts | 460 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
+| beside_tests | 180 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/assign | 220 | Checks assignments and the forms that change a value in place |
+| check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 440 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/check | 420 | Name resolution and type checking |
 | check/consts | 100 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 440 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 590 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
 | check/match | 280 | Checks `match` and `assert`, with the text that a failed assert shows |
@@ -53,7 +55,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 490 | Checks statements: blocks, conditions and loops, and which of them end a function |
-| check/threads | 200 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
+| check/threads | 240 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 320 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 440 | Typed nodes, and conversions between types |
@@ -257,26 +259,29 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
-| db | 400 | Embedded database in one file, with a write-ahead log |
-| db_aside | 380 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
+| db | 430 | Embedded database in one file, with a write-ahead log |
+| db_again | 150 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
+| db_aside | 400 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
-| db_log | 390 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_holds | 120 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
+| db_log | 400 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
 | db_rows | 240 | Part of std/db: rows to bytes and back |
-| db_share | 600 | Part of std/db: one database, several threads |
+| db_share | 590 | Part of std/db: one database, several threads |
 | db_spill | 190 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 570 | Part of std/db: tables, indexes and queries |
-| db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db_tree | 420 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
 | fourier | 270 | The Fourier transform, convolution and spectra |
 | fourier_run | 490 | Part of std/fourier: the transform itself, on addresses |
 | fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
-| fs | 200 | File access |
+| fs | 210 | File access |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 180 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
@@ -287,7 +292,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_seats | 240 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
-| http_serve | 560 | Part of std/http: http_serve, its workers and the event loop |
+| http_serve | 600 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
@@ -364,7 +369,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 330 | Lychee runtime and core library |
-| prelude_channels | 330 | Core library: channels, and select over several of them |
+| prelude_channels | 340 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
@@ -377,8 +382,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 600 | Core library: functions over texts, and small ones over numbers and lists |
-| prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 300 | Core library: recover points and stack traces |
+| prelude_threads | 310 | Core library: threads, spawn and wait, and the memory that threads share |
+| prelude_trace | 320 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 450 | Regular expressions without backtracking blowup |
@@ -417,14 +422,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_trust | 100 | Part of std/tls: authorities that a program names itself for a host (net_trust of std/net) |
 | tls_wasm | 20 | std/tls for WebAssembly, which has no sockets (compiler/load/target.lych). std/http_client needs these names to compile; a program that reaches them is ... |
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
-| tls_windows_shared | 260 | Part of std/tls on Windows: a connection of SChannel that several threads use |
+| tls_windows_shared | 270 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | url | 240 | URLs, percent-encoding and query strings |
-| web | 380 | Websites on top of std/http, safe by default |
+| web | 390 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
-| web_session | 200 | Part of std/web: sessions, logins and cookies |
-| ws | 320 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
+| web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
+| web_session | 210 | Part of std/web: sessions, logins and cookies |
+| ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_receive | 390 | Part of std/ws: input, frames and their checks |
-| ws_send | 450 | Part of std/ws: output of a connection, and rooms |
+| ws_send | 460 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |

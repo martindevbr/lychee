@@ -23,6 +23,9 @@
 // have left more than __http_lost_max objects behind hands its listening socket to a new
 // worker, finishes its connections and ends, which returns its whole heap to the system.
 
+// HttpWorker.rule of the next server that this thread starts.
+global __http_rule int
+
 struct HttpWorker {
 	port int
 	// Connections speak TLS.
@@ -60,6 +63,8 @@ struct HttpWorker {
 	slow int
 	// The path of the last request.
 	path str
+	// 0, or two words of std/web_many: the function value that calls the handler, and its channel.
+	rule int
 }
 
 // One connection: the raw receive buffer with its unread bytes [start, end), where the
@@ -170,14 +175,32 @@ struct HttpJob {
 	req Request
 	resp ?Response
 	failed str
+	// The runtime error that ended the handler.
+	broken str
 }
 
 fn __http_run(j HttpJob) int {
 	j.resp = __http_call(j.w, j.state, j.req) catch e {
-		j.failed = e
-		return 0
+		j.failed = __http_why(e)
+		Response{status: 0}
 	}
+	if j.w.rule == 0 && __http_left_open() { __http_open(j) }
 	return 0
+}
+
+// Gives back what the handler left behind in databases (std/db_share), and says whether there was a transaction.
+fn __http_left_open() bool {
+	return __gundo != 0 && __call2(__gundo, __try_id(), 0) != 0
+}
+
+// Such a handler has failed: what it wrote is lost.
+fn __http_open(j HttpJob) {
+	j.resp = Response{status: 0}
+	if j.failed == "" { j.failed = __http_lost() }
+}
+
+fn __http_lost() str {
+	return "the handler left a transaction of the database open, so nothing of it was saved: use db_transaction, or db_commit or db_rollback on every way out"
 }
 
 // Answers a request with the handler. A runtime error in the handler answers 500 and goes to
@@ -186,13 +209,22 @@ fn __http_run(j HttpJob) int {
 fn __http_answer(w HttpWorker, state int, req Request) Response {
 	j := HttpJob{w: w, state: state, req: req}
 	live := __live
-	failed := __try(__http_run, j)
-	if failed != "" {
+	if w.rule != 0 { __call2(__ld(w.rule), __addr(j), 0) } else { j.broken = __try(__http_run, j) }
+	if j.broken != "" {
 		w.lost += max(__live - live, 0)
-		__eprint("http_serve: ${req.method} ${req.path}: ${failed}")
+		__eprint("http_serve: ${req.method} ${req.path}: ${j.broken}")
 		return Response{status: 500, body: "internal server error\n"}
 	}
-	return j.resp or __http_failed(req, j.failed)
+	resp := j.resp or Response{status: 0}
+	// 0: the handler has failed.
+	if resp.status == 0 && j.failed != "" { return __http_failed(req, j.failed) }
+	return resp
+}
+
+// An error is one also when its text is empty.
+fn __http_why(e str) str {
+	if e == "" { return "the handler failed without a text" }
+	return e
 }
 
 // The answer when the handler fails: what went wrong goes to stderr, not to the visitor.
@@ -208,6 +240,8 @@ fn __http_start(w HttpWorker) ! {
 	w.tls = __ld(__proc_block() + 2232) != 0
 	to_https := __xchg(__proc_block() + 2248, 0)
 	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) or http_tls_auto before the server starts" }
+	w.rule = __http_rule
+	__http_rule = 0
 	events := __os_events()
 	port := w.port
 	n := cpus()
@@ -309,6 +343,7 @@ fn __http_worker(w HttpWorker) {
 	// This worker's copy of the state, kept for its whole life.
 	state := 0
 	if w.state != 0 { state = __unpack_node(w.state, w.d, w.defs) }
+	w.lost = 0
 	__xadd(w.ctl, 1)
 	if __os_events() {
 		if w.seat != 0 {

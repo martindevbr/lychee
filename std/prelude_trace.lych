@@ -14,6 +14,10 @@ global __gso int
 // it fails (std/db_share): it gets the number of that recover point.
 global __gtry int
 global __gundo int
+// For std/db_request, which may run the handler of a request a second time: 0 outside of a request, 1 when
+// the request has done nothing that others could see, 2 when it has; 3 when it shares its commit with others
+// and has to run alone before it does; 4 when it has to start again, and 5 when it would have to but cannot.
+global __fx int
 
 // Machine code from the compiler (x64.xm_stub in compiler/x64/x64.lych), the same for every T.
 fn __guard[T](rec int, f fn(T) int, a T) int { return 0 }
@@ -39,6 +43,16 @@ fn __try[T](f fn(T) int, a T) str {
 	e := __gerr or "runtime error"
 	__gerr = none
 	return e
+}
+
+// Every function of the library that does something outside of this thread asks this first:
+//     if __fx != 0 { __outside() }
+fn __outside() {
+	if __fx >= 3 {
+		__fx = max(__fx, 4)
+		__trap("the request starts again", "std/db")
+	}
+	__fx = 2
 }
 
 // The number of the recover point that this code runs under, 0 when there is none.

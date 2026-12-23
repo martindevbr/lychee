@@ -394,7 +394,7 @@ fn handle(req Request, w Web) !Response {
 	if route(c, "GET", "/n/:id") { return web_page(c, TPL, note) }
 	return web_text(c, 404, "no")  // also web_html web_json web_redirect web_done(c, Response)
 }
-http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one thread, app may hold a Db
+http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one request after the other, app may hold a Db
 ```
 
 HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`; before it `if web_limit(c, "login", 10, 600) { return web_text(c, 429, "wait") }`: 10 per client address in 600 seconds. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.

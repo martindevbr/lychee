@@ -8,8 +8,10 @@
 // and the end is cut off. It takes time in line with the size of the file and needs room on the
 // disk for the pages that move. Removing much and committing does it alone in small databases.
 fn db_compact(db Db) ! {
-	__db_mine(db)
+	db = __db_mine(db)
 	if db.depth > 0 { fail "db: db_compact inside a transaction" }
+	if __fx == 3 { __outside() }
+	if __fx != 0 { if r := __db_rule { r.write(db)? } }
 	__db_take(db)
 	__db_shrink(db) catch e {
 		__db_leave(db)
@@ -19,7 +21,7 @@ fn db_compact(db Db) ! {
 }
 
 fn __db_shrink(db Db) ! {
-	__db_begin(db)
+	__db_begin(db)?
 	__db_move_all(db) catch e {
 		db_rollback(db)
 		fail e

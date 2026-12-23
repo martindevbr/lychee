@@ -1,0 +1,489 @@
+// Part of std/web: web_serve with a handler that answers many requests at once.
+//
+// The workers of http_serve run the handler, each with a copy of the state, by the rule of
+// std/db_request. The thread that called web_serve does what one thread does best: requests that write the
+// database, one after the other. Threads that take turns would have to wake each other for every
+// one of them, which takes longer than the writing. So that thread gets
+//   - the requests that have to start again, because another one has changed what they had read,
+//   - those of routes that are known to write soon after they begin.
+// A request that does slow work before it writes, such as checking a password, stays with its worker, and only
+// what it writes waits for its turn.
+
+// The pattern of the last route that matched, for the request under way, and when that began.
+global __web_route ?str
+global __web_began int
+// The objects that failed requests have left in the memory of the thread that writes.
+global __web_lost int
+// Where this worker sends requests to the thread that writes.
+global __web_ask ?chan WebJob
+// And to the pool, when it has no databases of its own.
+global __web_more ?chan WebJob
+
+struct WebRule {
+	f fn(HttpJob) int
+}
+
+struct WebAsk {
+	c chan WebJob
+}
+
+// A handler and its request, for __try.
+struct WebRun {
+	call fn() !Response
+	resp Response
+	failed str
+}
+
+// Whether requests can have databases of their own here: not in the middle of a transaction or a
+// db_snapshot of this thread, which would be around all of them.
+fn __web_free() bool {
+	if __os_name() != "windows" && __os_name() != "linux" { return false }
+	for db in __db_all() {
+		if db.depth > 0 || db.turns > 0 || db.pins > 0 { return false }
+	}
+	// Each thread gets a copy of the state: without the pages that this one has in memory.
+	for db in __db_all() { __db_forget(db) }
+	return true
+}
+
+fn __web_serve_many[T](port int, handler fn(Request, T) !Response, state T) ! {
+	jobs := make(chan WebJob)
+	failed := make(chan str)
+	spawn((a int, b fn(Request, T) !Response, c T, d WebPipe) => __web_many(a, b, c, d), port, handler, state, WebPipe{port: port, jobs: jobs, failed: failed})
+	worn := __web_writer(jobs, handler, state)
+	while worn {
+		// The heap of a thread goes back to the system with it. That of this one stays as it is.
+		said := make(chan bool)
+		__park = 1
+		spawn((a chan WebJob, b fn(Request, T) !Response, c T, d chan bool) => send(d, __web_writer(a, b, c)), jobs, handler, state, said)
+		t := __park
+		__park = 0
+		// When the system has no thread to give, this one goes on.
+		if __os_thread(t) { worn = recv(said) or false } else { worn = __web_writer(jobs, handler, state) }
+	}
+	e := recv(failed) or ""
+	if e != "" { fail e }
+}
+
+// The thread that writes: answers what comes over the channel until the server stops. True when it should end
+// before that, because requests that ended in runtime errors have left too much behind.
+fn __web_writer[T](jobs chan WebJob, handler fn(Request, T) !Response, state T) bool {
+	__web_lost = 0
+	ask := WebAsk{c: jobs}
+	// The first message of the channel, 0 when none waits.
+	first := __ld(__ld(__addr(ask))) + 24
+	group := make([]WebJob, 0)
+	for job in jobs {
+		if len(group) == 0 && __web_lost > __http_lost_max() {
+			// Those that wait in the channel are for the next one; this one is answered first.
+			send(job.reply, __web_one(job, false, () => handler(job.req, state)?))
+			__db_group_end(false)
+			return true
+		}
+		if len(group) == 0 && !__web_ready() {
+			send(job.reply, __web_not_now())
+			continue
+		}
+		known := __web_known(job.req)
+		if known < __WEB_LONELY {
+			// All it writes is one commit, so pages that others read meanwhile show all of it or nothing;
+			// and requests that wait share it, for a commit takes most of the time of a small request.
+			ok := __web_in_group(job, known, () => handler(job.req, state)?)
+			append(group, job)
+			if ok && __ld(first) != 0 && len(group) < __WEB_GROUP { continue }
+			end := __web_commit(ok)
+			for g in group { send(g.reply, __web_answer_of(g, end, () => handler(g.req, state)?)) }
+			group = []
+			continue
+		}
+		if len(group) > 0 {
+			end := __web_commit(true)
+			for g in group { send(g.reply, __web_answer_of(g, end, () => handler(g.req, state)?)) }
+			group = []
+		}
+		send(job.reply, __web_one(job, __ld(first) != 0, () => handler(job.req, state)?))
+	}
+	return false
+}
+
+// On a thread of its own: the workers, until the server stops.
+fn __web_many[T](port int, handler fn(Request, T) !Response, state T, p WebPipe) {
+	rule := WebRule{f: __web_rule}
+	pool := make(chan WebJob)
+	ask := WebAsk{c: p.jobs}
+	more := WebAsk{c: pool}
+	// Of this server alone, for a program may have several: the rule, the two channels, how many threads have
+	// databases of their own, and the pool: 0 none, 1 when a thread is starting it, 2 when it is there.
+	words := __salloc(40)
+	__st(words, __ld(__addr(rule)))
+	__st(words + 8, __ld(__ld(__addr(ask))))
+	__st(words + 16, __ld(__ld(__addr(more))))
+	__http_rule = words
+	http_serve(port, handler, state) catch e {
+		send(p.failed, e)
+	}
+	close(pool)
+	close(p.jobs)
+	close(p.failed)
+}
+
+// The end of a group: its commit stands, nothing of it is there, or only the disk knows.
+const __WEB_STANDS = 1
+const __WEB_NOTHING = 0
+const __WEB_UNSURE = 2
+
+// Ends a group. A commit can end in a runtime error, when a page cannot be read or the database is over: then
+// nothing of it counts, and each request finds that out for itself.
+fn __web_commit(ok bool) int {
+	__db_unsure = 0
+	if ok {
+		end := WebEnd{}
+		broken := __try(__web_commit_run, end)
+		if broken == "" && end.ok { return __WEB_STANDS }
+		if broken != "" { __eprint("web_serve: ${broken}") }
+	}
+	unsure := __db_unsure
+	__db_unsure = 0
+	__db_group_end(false)
+	if unsure != 0 { return __WEB_UNSURE }
+	return __WEB_NOTHING
+}
+
+struct WebEnd {
+	ok bool
+}
+
+fn __web_commit_run(end WebEnd) int {
+	end.ok = __db_group_end(true)
+	return 0
+}
+
+// The answer of a request whose group is over: when nothing of the group is there, it runs alone. When its
+// commit may be in the log, which the next db_open finds out, a second run could write everything twice.
+fn __web_answer_of(job WebJob, end int, call fn() !Response) Response {
+	if end == __WEB_STANDS { return job.resp or Response{status: 500} }
+	if end == __WEB_UNSURE { return __http_failed(job.req, "the disk failed in the middle of the commit: whether it was saved shows when the database is open again") }
+	return __web_one(job, false, call)
+}
+
+// Whether all databases of this thread can be used: one that an error of the system has closed is opened
+// again (std/db_again). Asked between two requests.
+fn __web_ready() bool {
+	ready := true
+	for db in __db_all() {
+		if __db_back(db) != 0 { ready = false }
+	}
+	return ready
+}
+
+// Also on the thread that writes, which may still have the turns of its last request.
+fn __web_not_now() Response {
+	__db_group_end(false)
+	return Response{status: 503, type: "text/plain; charset=utf-8", body: "not now; try again\n", headers: {"Retry-After": "1"}}
+}
+
+// Runs one request whose commit is that of the group. False when it did something that needs a commit
+// of its own: a message to another thread, a rollback, an error in the middle of it.
+fn __web_in_group(job WebJob, known int, call fn() !Response) bool {
+	run := WebRun{call: call, resp: Response{status: 0}}
+	__db_again = int(job.again)
+	__web_begin(true)
+	__fx = 3
+	broken := __web_try(run)
+	ok := broken == "" && run.failed == "" && __db_group_next()
+	if __fx == 4 { __web_note(__web_what(job.req), __WEB_LONELY) }
+	job.resp = run.resp
+	// It may run a second time now.
+	job.again = true
+	__db_again = 0
+	// Most often that says nothing new.
+	if ok && (__db_wrote == 0 || known < __WEB_MOST) { __web_learn(job.req, __db_wrote != 0, 0) }
+	__fx = 0
+	__db_run = 0
+	return ok
+}
+
+// The thread that writes: answers one request with the turn from the start. more: the next one is there.
+fn __web_one(job WebJob, more bool, call fn() !Response) Response {
+	if !__web_ready() { return __web_not_now() }
+	run := WebRun{call: call, resp: Response{status: 0}}
+	__db_again = int(job.again)
+	__web_begin(true)
+	broken := __web_try(run)
+	end := __web_end(job.req, more)
+	__db_again = 0
+	if broken != "" {
+		__eprint("web_serve: ${job.req.method} ${job.req.path}: ${broken}")
+		return Response{status: 500, body: "internal server error\n"}
+	}
+	if end & 8 != 0 { return __http_failed(job.req, __http_lost()) }
+	if run.failed != "" { return __http_failed(job.req, run.failed) }
+	return run.resp
+}
+
+fn __web_try(run WebRun) str {
+	live := __live
+	broken := __try(__web_run, run)
+	if broken != "" { __web_lost += max(__live - live, 0) }
+	return broken
+}
+
+fn __web_run(r WebRun) int {
+	call := r.call
+	r.resp = call() catch e {
+		r.failed = __http_why(e)
+		Response{status: 0}
+	}
+	return 0
+}
+
+fn __web_begin(firm bool) {
+	__web_route = none
+	__db_request(firm)
+	__web_began = __db_moment()
+}
+
+// The end of a request, which says what its route does.
+fn __web_end(req Request, more bool) int {
+	wrote := __db_wrote
+	end := __db_request_end(more)
+	__web_learn(req, wrote != 0, wrote - __web_began)
+	return end
+}
+
+// ---- how many threads have the databases ----
+// Each has a cache for them, of 4 MB at most. On Windows a connection has a thread, and on Linux a slow handler
+// gets one more: hundreds of caches, nearly all of them cold. So the first threads that come run the handler themselves,
+// and the others send their requests to a pool.
+
+// The words of the server (__web_many) in which this thread counts, -1 in the pool, 0 for a thread without databases.
+global __web_own int
+
+fn __web_room() int { return max(2 * cpus(), 16) }
+
+fn __web_owns(words int) bool {
+	if __web_own != 0 { return true }
+	if __ld(words + 24) >= __web_room() { return false }
+	if __xadd(words + 24, 1) >= __web_room() {
+		__xadd(words + 24, -1)
+		return false
+	}
+	__web_own = words
+	return true
+}
+
+fn __cleanup_web() {
+	if __web_own > 0 { __xadd(__web_own + 24, -1) }
+	__web_own = 0
+	__web_ask = none
+	__web_more = none
+}
+
+// Starts a thread of the pool (as __http_spawn).
+fn __web_pool_more(w HttpWorker) bool {
+	__http_reap()
+	__park = 1
+	spawn(__web_pool, w)
+	t := __park
+	__park = 0
+	return __os_thread(t)
+}
+
+fn __web_pool(w HttpWorker) {
+	w.lost = 0
+	state := __unpack_node(w.state, w.d, w.defs)
+	// Beyond those that are counted.
+	__web_own = -1
+	c := __web_chan(__ld(w.rule + 16))
+	for job in c {
+		send(job.reply, __http_answer(w, state, job.req))
+		if w.lost > __http_lost_max() && __web_pool_more(w) { break }
+	}
+	__http_ended()
+}
+
+// Runs the handler for a request on a worker, or sends it to the thread that writes.
+fn __web_rule(j HttpJob) int {
+	pool := j.w.rule + 32
+	// Where a connection has a thread, the ones with databases would leave the processors to nobody else: so with a pool
+	// all requests go there, and wait for the same time.
+	if (!__os_events() && __web_own > 0 && __get_shared(pool) == 2) || !__web_owns(j.w.rule) {
+		if __ld(pool) == 0 && __cas(pool, 0, 1) == 0 {
+			n := 0
+			for i in 0..__web_room() { n += int(__web_pool_more(j.w)) }
+			__set_shared(pool, 2 * int(n > 0))
+		}
+		if __get_shared(pool) == 2 {
+			if __web_more == none { __web_more = __web_chan(__ld(j.w.rule + 16)) }
+			j.resp = __web_give(__web_more, j.req, false)
+			return 0
+		}
+		// Not yet, or the system has no more threads: this one takes part after all.
+		__web_own = -1
+	}
+	kind := __web_known(j.req)
+	if kind % __WEB_LONELY >= __WEB_SURE || kind >= __WEB_ALWAYS {
+		j.resp = __web_send(j, false)
+		return 0
+	}
+	if !__web_ready() {
+		j.resp = __web_not_now()
+		return 0
+	}
+	__web_begin(false)
+	j.broken = __try(__http_run, j)
+	end := __web_end(j.req, false)
+	// It met the end of a database and has done nothing yet: once more, with the database open again.
+	if end == 1 && (j.broken != "" || j.failed != "") && any(__db_all(), d => __db_is_over(d) && __db_broken(d)) { end = 4 }
+	if end & 7 < 4 {
+		if end & 8 != 0 { __http_open(j) }
+		return 0
+	}
+	// Also when it ended in a runtime error: that may come from the same.
+	j.broken = ""
+	j.failed = ""
+	if end & 7 == 4 {
+		j.resp = __web_send(j, true)
+		return 0
+	}
+	what := __web_what(j.req)
+	__web_note(what, __WEB_ALWAYS)
+	__eprint("web_serve: ${what}: another request changed what this one had read, after it had already sent or written something. So it did not run again, and answered 503. From now on ${what} waits for its turn at the start; to avoid that, write to the database before the slow or outside work\n")
+	j.resp = Response{status: 503, type: "text/plain; charset=utf-8", body: "busy; try again\n", headers: {"Retry-After": "1"}}
+	return 0
+}
+
+fn __web_send(j HttpJob, again bool) Response {
+	if __web_ask == none { __web_ask = __web_chan(__ld(j.w.rule + 8)) }
+	return __web_give(__web_ask, j.req, again)
+}
+
+// A channel object of this thread for the core of one.
+fn __web_chan(core int) chan WebJob {
+	__xadd(core + 16, 1)
+	ask := WebAsk{c: make(chan WebJob)}
+	mine := __ld(__addr(ask))
+	old := __ld(mine)
+	__st(mine, core)
+	if __xadd(old + 16, -1) == 1 { __sfree(old) }
+	return ask.c
+}
+
+fn __web_give(to ?chan WebJob, req Request, again bool) Response {
+	if c := to {
+		reply := make(chan Response, 1)
+		send(c, WebJob{req: req, reply: reply, again: again})
+		return recv(reply) or Response{status: 503, body: "stopping"}
+	}
+	return Response{status: 503, body: "stopping"}
+}
+
+// ---- what is known about the routes ----
+// In shared memory, at +2424 of the process block: a lock, how many there are, then up to __WEB_ROUTES
+// routes such as "POST /notes/:id/delete" that have written: the length of the text, how sure it is that
+// the next request writes at once, and the text. Requests that match no route count together.
+
+const __WEB_ROUTES = 128
+const __WEB_ROUTE_SIZE = 256
+// From here on the requests of a route go to the thread that writes.
+const __WEB_SURE = 4
+const __WEB_MOST = 8
+const __WEB_ALWAYS = 1000000
+// Its requests need a commit of their own.
+const __WEB_LONELY = 1000
+// Requests that share a commit at most.
+const __WEB_GROUP = 64
+// Milliseconds of work before the first write that are worth a thread of their own.
+const __WEB_SLOW = 2
+
+fn __web_what(req Request) str {
+	return "${req.method} ${__web_route or "*"}"
+}
+
+fn __web_known(req Request) int {
+	t := __ld(__proc_block() + 2424)
+	if t == 0 { return 0 }
+	other := 0
+	for i in 0..__get_shared(t + 8) {
+		at := t + 16 + i * __WEB_ROUTE_SIZE
+		fit := __web_fits(at + 16, __ld(at), req.method, req.path)
+		if fit == 1 { return __ld(at + 8) }
+		if fit == 2 { other = __ld(at + 8) }
+	}
+	return other
+}
+
+// Whether a request has the route in the n bytes at p: 1 yes, 2 when that stands for requests without
+// a route, 0 no.
+fn __web_fits(p int, n int, method str, path str) int {
+	m := len(method)
+	if n < m + 2 || !__memeq(p, __buf(__addr(method)), m) || __ldb(p + m) != ' ' { return 0 }
+	i := m + 1
+	if __ldb(p + i) == '*' { return 2 }
+	end := len(path)
+	if end > 1 && path[end - 1] == '/' { end -= 1 }
+	k := 0
+	while i < n {
+		c := __ldb(p + i)
+		if c == '*' && __ldb(p + i - 1) == '/' { return 1 }
+		if c == ':' && __ldb(p + i - 1) == '/' {
+			while i < n && __ldb(p + i) != '/' { i += 1 }
+			if k >= end || path[k] == '/' { return 0 }
+			while k < end && path[k] != '/' { k += 1 }
+			continue
+		}
+		if k >= end || path[k] != c { return 0 }
+		i += 1
+		k += 1
+	}
+	return int(k == end)
+}
+
+fn __web_learn(req Request, wrote bool, before int) {
+	if !wrote && __ld(__proc_block() + 2424) == 0 { return }
+	sure := -1
+	if wrote && before < __WEB_SLOW { sure = 1 }
+	if wrote && before >= __WEB_SLOW { sure = -__WEB_MOST }
+	__web_note(__web_what(req), sure)
+}
+
+fn __web_note(what str, more int) {
+	n := len(what)
+	if n > __WEB_ROUTE_SIZE - 16 { return }
+	slot := __proc_block() + 2424
+	if __ld(slot) == 0 {
+		made := __salloc(16 + __WEB_ROUTES * __WEB_ROUTE_SIZE)
+		if __cas(slot, 0, made) != 0 { __sfree(made) }
+	}
+	t := __ld(slot)
+	b := __buf(__addr(what))
+	for i in 0..__get_shared(t + 8) {
+		at := t + 16 + i * __WEB_ROUTE_SIZE
+		if __ld(at) == n && __memeq(at + 16, b, n) {
+			// Two threads may do this at once, and one of the changes is lost: it is a guess in any case.
+			was := __ld(at + 8)
+			// Lonely ones stay so, and those that always wait too.
+			now := was % __WEB_LONELY + more
+			if more >= __WEB_LONELY {
+				now = max(was, more)
+			} else if was >= __WEB_ALWAYS {
+				now = was
+			} else {
+				now = was / __WEB_LONELY * __WEB_LONELY + min(max(now, 0), __WEB_MOST)
+			}
+			if now != was { __st(at + 8, now) }
+			return
+		}
+	}
+	// A route that does not write is worth a line only next to those without a route.
+	__os_lock(t)
+	k := __ld(t + 8)
+	if k < __WEB_ROUTES {
+		at := t + 16 + k * __WEB_ROUTE_SIZE
+		__st(at, n)
+		__st(at + 8, min(max(more, 0), __WEB_ALWAYS))
+		__copy(at + 16, b, n)
+		__set_shared(t + 8, k + 1)
+	}
+	__os_unlock(t)
+}

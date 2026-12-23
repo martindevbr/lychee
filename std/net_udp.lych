@@ -50,6 +50,7 @@ fn udp_send(u Udp, host str, port int, data str) ! {
 		__os_lock(core)
 		s := __ld(core + 96)
 		k := -1
+		if __fx != 0 { __outside() }
 		if s >= 0 { k = __os_sendto(s, __buf(__addr(data)), len(data), to[0]) }
 		__os_unlock(core)
 		if s < 0 { fail "the UDP port is closed" }

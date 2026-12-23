@@ -44,6 +44,8 @@
 import "std/json"
 import "std/db_share"
 import "std/db_aside"
+import "std/db_holds"
+import "std/db_request"
 import "std/db_pages"
 import "std/db_tree"
 import "std/db_log"
@@ -166,6 +168,19 @@ struct Db {
 	turns int
 	turn int
 	drops int
+	// The Db of this thread for the same database when this is one more copy: it does the work.
+	main ?Db
+	// Inside a request (std/db_request): 1 when the state is held until its end; and the pages that were read
+	// since, as those with the number of this request in marks.
+	req int
+	track bool
+	// What the request has read here was changed while it waited for its turn.
+	clash bool
+	// It has let go of its state while it waits, and takes it again when nothing that it read has changed.
+	asleep bool
+	// 1 while requests share a commit: the transaction around theirs.
+	base int
+	marks []int
 	// How many frames it may have.
 	most int
 }
@@ -224,8 +239,9 @@ fn db_open(path str) !Db {
 		__os_close(fd)
 		fail "db: cannot open ${path}-wal: ${why}"
 	}
-	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), pend: make([]str, 0), seqs: make(map[str]int), over: make(map[str]str), room: max(__os_memory() / 98304, __DB_DIRTY), slots: make([]int, 0), sums: make([]int, 0), slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
+	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), pend: make([]str, 0), seqs: make(map[str]int), over: make(map[str]str), room: max(__os_memory() / 98304, __DB_DIRTY), slots: make([]int, 0), sums: make([]int, 0), marks: make([]int, 0), slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
 	__db_share_new(db)
+	__db_known(db)
 	__db_take(db)
 	__db_recover(db) catch e {
 		// The log stays: it may have what the main file lacks.
@@ -256,21 +272,26 @@ fn __db_open_file(path str) int {
 // Closes the database, for every thread that uses it.
 fn db_close(db Db) {
 	if !db.open { return }
-	__db_mine(db)
+	if m := db.main {
+		if !m.open { return }
+	}
+	db = __db_mine(db)
 	if db.depth > 0 { db_rollback(db) }
 	if db.pins > 0 {
 		db.pins = 1
 		__db_go(db)
 	}
-	if !__db_took(db) { return }
+	if __db_took(db) != 1 { return }
 	__db_checkpoint(db) catch e { }
 	__db_tidy(db)
 	wipe := ""
 	if db.open && db.walsize <= 32 { wipe = "${db.path}-wal" }
 	db.open = false
 	__set_shared(db.share + __DB_S_OPEN, 0)
+	db.turns = min(db.turns, 1)
 	__db_leave_for_good(db, wipe)
 	__db_forget(db)
+	if l := __db_here { __db_here = filter(l, d => d.self != db.self) }
 }
 
 // ---- public: transactions ----
@@ -278,19 +299,28 @@ fn db_close(db Db) {
 // Starts a transaction: the changes until db_commit are written together, or not at all.
 // Transactions nest: only the outermost db_commit writes.
 fn db_begin(db Db) {
-	__db_begin(db)
+	// It fails only inside a request that has to start again, where every write fails too.
+	__db_begin(db) catch e { db }
 }
 
 fn db_commit(db Db) ! {
-	__db_mine(db)
-	if db.depth == 0 { fail "db: db_commit without db_begin" }
+	db = __db_mine(db)
+	if db.depth == db.base {
+		if __fx >= 4 { fail __db_clashed(db) }
+		fail "db: db_commit without db_begin"
+	}
 	__db_end(db)?
 }
 
 // Drops every change since the outermost db_begin.
 fn db_rollback(db Db) {
-	if db.open { __db_mine(db) }
-	if db.depth == 0 { return }
+	if db.open { db = __db_mine(db) }
+	if db.depth == db.base { return }
+	if db.base > 0 {
+		// What requests before this one did goes too: all of them run again, one by one.
+		__fx = 4
+		return
+	}
 	__db_drop(db)
 	__db_leave(db)
 }
@@ -330,14 +360,14 @@ fn __db_drop(db Db) {
 //		return id
 //	})?
 fn db_transaction[T](db Db, f fn() !T) !T {
-	__db_mine(db)
-	if db.depth > 0 { return f()? }
-	db_begin(db)
+	db = __db_mine(db)
+	if db.depth > db.base { return f()? }
+	db = __db_begin(db)?
 	v := f() catch e {
 		db_rollback(db)
 		fail e
 	}
-	if db.depth != 1 {
+	if db.depth != db.base + 1 {
 		db_rollback(db)
 		fail "db: db_begin and db_commit do not match inside db_transaction"
 	}
@@ -355,14 +385,14 @@ fn __db_ukey(key str) !str {
 
 fn db_put(db Db, key str, value str) ! {
 	k := __db_ukey(key)?
-	__db_begin(db)
+	db = __db_begin(db)?
 	__db_set(db, k, value)
 	__db_end(db)?
 }
 
 fn db_get(db Db, key str) ?str {
 	if len(key) >= __DB_MAX_KEY { return none }
-	__db_in(db)
+	db = __db_in(db)
 	v := __db_find(db, "u${key}")
 	__db_out(db)
 	return v
@@ -371,14 +401,14 @@ fn db_get(db Db, key str) ?str {
 // Removes a key. Returns false when it was not there.
 fn db_delete(db Db, key str) !bool {
 	if len(key) >= __DB_MAX_KEY { return false }
-	__db_begin(db)
+	db = __db_begin(db)?
 	found := __db_unset(db, "u${key}")
 	__db_end(db)?
 	return found
 }
 
 fn __db_items(db Db, lo str, hi str, limit int) []DbItem {
-	__db_in(db)
+	db = __db_in(db)
 	items := __db_range(db, lo, hi, false, limit)
 	__db_out(db)
 	for it in items {

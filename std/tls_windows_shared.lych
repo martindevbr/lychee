@@ -172,6 +172,7 @@ fn __sc_step(t int) int {
 // Sends what waits in the output: 1 when nothing is left, 0 when the socket is full, -1 when
 // the connection is broken.
 fn __sc_flush(t int, fd int) int {
+	if __fx != 0 { __outside() }
 	while __ld(t + 896) < __ld(t + 888) {
 		k := __os_send_nb(fd, __ld(t + 880) + __ld(t + 896), __ld(t + 888) - __ld(t + 896))
 		if k == -2 { return 0 }

@@ -161,7 +161,7 @@ web_login(c Ctx, user str)     new session id and CSRF token, then session["user
 web_logout(c Ctx)              drops the data and starts a new session
 ```
 
-Call `web_login` after checking a password: the new id means that an id known before the login (session fixation) is worth nothing. Session data lives in the cookie by default, and a browser keeps at most about 4 KB per cookie. Keep ids and small values there. The visitor can keep an old cookie and send it again until it ends, so nothing that may be spent once, such as a credit, belongs in it. With `w.store` set to a Db, the cookie carries only the id and the end time and the data is kept under the key `session:<id>`; `web_logout` then deletes it, so an old cookie is refused even though it opens. Rows of sessions that expire without a logout stay in the database. A Db cannot go to the threads of `http_serve`, so use `store` with `web_serve` or a loop of your own.
+Call `web_login` after checking a password: the new id means that an id known before the login (session fixation) is worth nothing. Session data lives in the cookie by default, and a browser keeps at most about 4 KB per cookie. Keep ids and small values there. The visitor can keep an old cookie and send it again until it ends, so nothing that may be spent once, such as a credit, belongs in it. With `w.store` set to a Db, the cookie carries only the id and the end time and the data is kept under the key `session:<id>`; `web_logout` then deletes it, so an old cookie is refused even though it opens. Rows of sessions that expire without a logout stay in the database..
 
 ## Limits
 
@@ -214,13 +214,13 @@ A GET with a `Range` header gets `206 Partial Content` for one range (`bytes=0-9
 
 Text files up to 4 MB go out packed with gzip to browsers that take it. Pages do not: they carry the CSRF token of the session beside text from the request, and packing the two together gives the token away (BREACH). `r.gzip = true` packs an answer that has no such secret; see [REFERENCE.md](../REFERENCE.md#packed-answers).
 
-## One thread for the handler
+## Requests beside each other
 
 ```
 web_serve(port int, handler fn(Request, T) !Response, state T) !
 ```
 
-Like `http_serve(port, handler, state)`, but the handler runs on the calling thread, one request after the other, and `state` is never copied, so what one request changes in it the next one sees. It returns after Ctrl+C or SIGTERM, as `http_serve` does: close the database after it. The workers of `http_serve` still read and write the connections, so a slow client holds a worker, not the handler. The price is that requests are answered one at a time. It fails when the port cannot be opened.
+`web_serve` answers as if the handler ran for one request after the other: what one request changes, the next one sees, and `state` may hold a `Db`. It returns after Ctrl+C or SIGTERM, as `http_serve` does: close the database after it. It fails when the port cannot be opened.
 
 ```
 struct App {
@@ -233,6 +233,23 @@ fn main() ! {
 	web_serve(8080, handle, app)?
 }
 ```
+
+When the compiler can see that nobody can tell the difference, the requests run beside each other on all processors, each thread with a copy of the state. Nothing has to be written for it.
+
+**What is guaranteed.** The answers and the database are those of some order of the requests, one after the other, and a request that begins after another one was answered comes after it. A handler that reads a number, decides and writes needs no `db_transaction` for this. Several databases in one state are included. A request reads one state of the database from its first read on, without waiting; from its first write to its end it has the turn, and other requests that write wait for it. `db_done(db)` ends that early: what follows it is like a second request. Threads of the program that are no requests take part with each transaction for itself, as ever.
+
+**When a handler runs twice.** When another request changed a page that this one had read before its first write, it starts again from the beginning, once at most, with the turn from the start; the first run leaves no trace in the database, and `web_limit` counts it once. It starts again only while it has done nothing outside: sent to a channel, or written to the database. After that the answer is 503 with `Retry-After`, a line on stderr names the route, and from then on requests of that route take the turn at their start. So write to the database first and send afterwards. What a handler prints or logs in its first run is there twice.
+
+**What keeps a site on one thread**, silently and with the same answers. One of these in any `web_serve` of the program is enough:
+
+- the handler is a function literal that captures values, or a variable;
+- the state holds a list, a map, a function, a struct inside one of its own type, or a value of the library other than `Web` and `Db`, such as a Postgres connection. Numbers, text, optionals, channels, and structs and enums of these are fine;
+- a function that the handler can reach sets a field of a struct that the state is made of, also of another value of that type, or changes the `Web` or the `Request`;
+- it calls something of the library that asks for or changes a state outside of the database: `recv`, `select`, `close`, `spawn`, everything that writes files (`write_file`, `web_save`), other programs, connections (`http_get`, `pg_query`, `mail_send`, `ws_accept`, `ws_broadcast`, `oauth_*`), `log_count`, `random_seed`, `db_open`, `db_close`, `db_compact`; or an `extern` function. The full list of what it may call is `BESIDE` in [compiler/check/beside.lych](../../compiler/check/beside.lych).
+
+A mail or a payment therefore goes over a channel to a thread of its own (`send` is fine), as in [examples/reset.lych](../../examples/reset.lych). On one thread a slow handler holds up all others, but no client that is slow to read or write does.
+
+**Errors.** With several threads a runtime error in the handler answers 500 and drops what the request had not committed; on one thread it ends the program, since the state may be half changed. When the system refuses to write or to read, std/db closes the database. A site with several threads opens it again before its next request, once nobody uses the old one, with a `db_open` that brings in the log; stderr says so. Until then requests get 503. When it does not work, or it happens again soon, the next try waits for one second, then for two, up to a minute. A database with a damaged page stays closed. A request whose commit the disk broke off in the middle gets 500, and may have been saved.
 
 ## Limits of the server
 
@@ -255,7 +272,7 @@ Memory follows what a client sends, not the length it announces. A client that s
 
 Answer headers cannot carry line breaks: a value with `\n` is sent as several header lines with the same name (that is how several `Set-Cookie` go out), CR and NUL are dropped, and characters that may not appear in a header name are removed from it. A HEAD request gets the headers of the GET answer without its body.
 
-What one address asks for is limited with `web_limit` and `w.rate`; nothing stops an attack from many addresses. With `web_serve` a runtime error in the handler ends the program, because the state that stays in use, such as a database in the middle of a transaction, may be half changed.
+What one address asks for is limited with `web_limit` and `w.rate`; nothing stops an attack from many addresses. With `web_serve` on one thread a runtime error in the handler ends the program (see [Requests beside each other](#requests-beside-each-other)).
 
 ## Tests
 

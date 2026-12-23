@@ -9,7 +9,7 @@ fn db_insert[T](db Db, table str, row T) !int {
 
 fn __db_insert(db Db, table str, row map[str]str) !int {
 	__db_name("table", table)?
-	__db_begin(db)
+	db = __db_begin(db)?
 	id := 1
 	if has(db.seqs, table) {
 		id = db.seqs[table] + 1
@@ -25,7 +25,7 @@ fn __db_insert(db Db, table str, row map[str]str) !int {
 
 // The row with this id, with its "id" field, or none.
 fn db_row(db Db, table str, id int) ?map[str]str {
-	__db_in(db)
+	db = __db_in(db)
 	row := __db_get_row(db, table, id)
 	__db_out(db)
 	return row
@@ -39,7 +39,7 @@ fn db_update[T](db Db, table str, id int, changes T) !bool {
 }
 
 fn __db_update(db Db, table str, id int, changes map[str]str) !bool {
-	__db_begin(db)
+	db = __db_begin(db)?
 	found := false
 	if row := __db_get_row(db, table, id) {
 		found = true
@@ -64,7 +64,7 @@ fn __db_update(db Db, table str, id int, changes map[str]str) !bool {
 
 // Removes a row. Returns false when there is no row with this id.
 fn db_remove(db Db, table str, id int) !bool {
-	__db_begin(db)
+	db = __db_begin(db)?
 	found := false
 	if row := __db_get_row(db, table, id) {
 		found = true
@@ -79,7 +79,7 @@ fn db_remove(db Db, table str, id int) !bool {
 fn db_index(db Db, table str, field str) ! {
 	__db_name("table", table)?
 	__db_name("field", field)?
-	__db_begin(db)
+	db = __db_begin(db)?
 	fields := __db_indexes(db, table)
 	if !contains(fields, field) && field != "id" {
 		append(fields, field)
@@ -232,6 +232,7 @@ fn __db_lead(db Db, q Query) Query {
 // not decoded are read where they lie, from a copy. Returns true when the scan is over.
 fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) bool {
 	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
+	if db.track { __db_note(db, p) }
 	c := DbNode{}
 	decoded := false
 	if d := __db_cached(db, p) {
@@ -431,7 +432,7 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 // A field with db_index, or "id", reads only the matching rows; any other field reads all.
 // With `join`, `group` or `sum`: std/db_group.
 fn db_select(db Db, q Query) []map[str]str {
-	__db_in(db)
+	db = __db_in(db)
 	rows := __db_select(db, q)
 	__db_out(db)
 	return rows
@@ -454,7 +455,7 @@ fn __db_select(db Db, q Query) []map[str]str {
 // Number of rows that pass the test of the query, after offset and limit. The rows are
 // counted where they lie: none is decoded or sorted.
 fn db_count(db Db, q Query) int {
-	__db_in(db)
+	db = __db_in(db)
 	n := __db_count(db, q)
 	__db_out(db)
 	return n
@@ -477,7 +478,7 @@ fn __db_count(db Db, q Query) int {
 // Returns how many were removed.
 fn db_remove_rows(db Db, q Query) !int {
 	if __db_is_wide(q) { fail "db: db_remove_rows takes a query without join, group and sum" }
-	__db_begin(db)
+	db = __db_begin(db)?
 	rows := db_select(db, q)
 	for r in rows {
 		id := parse_int(r["id"] or "0") or 0
@@ -496,7 +497,7 @@ fn db_select_as[T](db Db, q Query) ![]T {
 		for row in db_select(db, q) { append(out, __db_struct[T](row)?) }
 		return out
 	}
-	__db_in(db)
+	db = __db_in(db)
 	found := __db_find_rows(db, q, false).found
 	__db_out(db)
 	fields := __row_names[T]()
@@ -514,7 +515,7 @@ fn db_select_as[T](db Db, q Query) ![]T {
 
 // The row with this id as a struct, or none.
 fn db_row_as[T](db Db, table str, id int) !?T {
-	__db_in(db)
+	db = __db_in(db)
 	got := __db_find(db, __db_rkey(table, id))
 	__db_out(db)
 	if s := got {

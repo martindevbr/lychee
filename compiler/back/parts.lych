@@ -32,16 +32,87 @@ fn _outside(name str) bool {
 	return name == "__types" || name == "__sp0" || starts_with(name, "__thr_")
 }
 
+// The blocks of a function that run while the globals not in `set` are 0, as a function of their own.
+fn _runs(f ir.Func, set []bool) ir.Func {
+	seen := make([]bool, len(f.blocks))
+	work := [0]
+	out := ir.Func{name: f.name, params: [], nv: f.nv}
+	while len(work) > 0 {
+		k := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if seen[k] { continue }
+		seen[k] = true
+		b := f.blocks[k]
+		append(out.blocks, b)
+		// Registers that hold 0 because of that.
+		zeros := make([]int, 0)
+		for n in b.insts {
+			if n.op == ir.IR_LOADG && !set[n.x] {
+				append(zeros, n.d)
+			} else if len(zeros) > 0 {
+				zeros = filter(zeros, r => r != n.d && (n.op != ir.IR_CALL || r != n.y))
+			}
+		}
+		last := b.insts[len(b.insts) - 1]
+		if last.op == ir.IR_JMP { append(work, last.x) }
+		if last.op != ir.IR_BR { continue }
+		x := last.a
+		if ir.is_reg(x) && contains(zeros, ir.num(x)) { x = 0 }
+		y := last.b
+		if ir.is_reg(y) && contains(zeros, ir.num(y)) { y = 0 }
+		if ir.is_reg(x) || ir.is_reg(y) {
+			append(work, last.x)
+			append(work, last.y)
+		} else if ir.eval(last.sub, x, y) {
+			append(work, last.x)
+		} else {
+			append(work, last.y)
+		}
+	}
+	return out
+}
+
+// Which globals something sets to anything but 0. A write that only runs when a global is set already sets
+// nothing by itself: so this begins with none of them, follows the code that runs then, and begins again as
+// long as that finds one more.
+fn _sets(p Prog, roots []int) []bool {
+	set := map(p.cx.prog.global_names, n => _outside(n))
+	names := bk_names(p.cx)
+	more := true
+	while more {
+		more = false
+		seen := make([]bool, len(p.funcs))
+		work := roots[..]
+		while len(work) > 0 {
+			i := work[len(work) - 1]
+			remove(work, len(work) - 1)
+			if seen[i] { continue }
+			seen[i] = true
+			if f := p.funcs[i] {
+				t := known(p, i, f)
+				if any(t.reads, g => !set[g]) { t = bk_facts(p, names, _runs(f, set)) }
+				for g in t.sets {
+					if !set[g] { more = true }
+					set[g] = true
+				}
+				for to in t.refs {
+					if !seen[to] { append(work, to) }
+				}
+			}
+		}
+	}
+	return set
+}
+
 // Uses the facts about globals once. True when a function changed.
-fn globals(p Prog, o opt.Opts) bool {
+fn globals(p Prog, roots []int, o opt.Opts) bool {
 	names := p.cx.prog.global_names
-	set := map(names, n => _outside(n))
+	set := _sets(p, roots)
 	read := map(names, n => _outside(n))
 	for i, of in p.funcs {
 		if !p.keep[i] { continue }
 		if f := of {
 			t := known(p, i, f)
-			for g in t.sets { set[g] = true }
 			for g in t.reads { read[g] = true }
 		}
 	}
@@ -348,7 +419,7 @@ fn _parts(p Prog, roots []int, o opt.Opts) {
 	p.keep = reached(p, roots)
 	if !lower.on() { return }
 	for _ in 0..8 {
-		changed := globals(p, o)
+		changed := globals(p, roots, o)
 		if unmade(p, o) || bp_ends(p, o) { changed = true }
 		if bp_guard(p) || bp_entry(p, o) { changed = true }
 		if !changed { break }

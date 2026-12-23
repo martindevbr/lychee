@@ -291,6 +291,7 @@ fn program(c Ck, prog Program) CheckOut {
 	for f in c.new_funcs { append(out.funcs, f) }
 	for s in c.new_structs { append(out.structs, s) }
 	for e in c.new_enums { append(out.enums, e) }
+	if len(c.diags) == 0 { beside(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}
 }
 
@@ -407,6 +408,7 @@ fn ck_body(c Ck, prog Program, f PFunc, name str, ptys []int, ret int, tenv map[
 	body := block_noscope(c, block)
 	if ret != tree.TY_VOID && !diverges(c, body) { error(c, f.pos, "E030", "function '${plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
 	cycles(c)
+	if has(c.structs, "Db") && ret == tree.tt_named(c.tt, "Response") { left_open(c, body) }
 	c.scopes = Locals{marks: [0]}
 	tf.body = body
 	tf.nslots = c.nslots

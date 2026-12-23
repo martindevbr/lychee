@@ -5,7 +5,7 @@
 // the database as it was at the start. It waits for nobody, and nobody waits for it.
 // Inside a transaction, which has that already, it only runs f.
 fn db_snapshot[T](db Db, f fn() !T) !T {
-	__db_stay(db)
+	db = __db_stay(db)
 	depth := db.depth
 	v := f() catch e {
 		__db_snapped(db, depth)
@@ -53,6 +53,7 @@ fn __db_from_aside(db Db, p int, a int) bool {
 // Before a commit writes its pages into the file, when their record is in the log. `changed` has
 // them, and also the pages that the file loses.
 fn __db_publish(db Db, changed []int) {
+	if __threads == 0 { return }
 	s := db.share
 	__db_lock(s)
 	many := __ld(s + __DB_S_MANY) != 0
@@ -118,7 +119,7 @@ fn __db_published(db Db, changed []int) {
 	now := __ld(s + __DB_S_NOW) + 1
 	__st(s + __DB_S_META, db.root)
 	__st(s + __DB_S_META + 8, db.npages)
-	if __ld(s + __DB_S_MANY) != 0 {
+	if __threads != 0 && __ld(s + __DB_S_MANY) != 0 {
 		pos := __ld(s + __DB_S_POS)
 		if len(changed) <= __DB_RING {
 			ring := __ld(s + __DB_S_RING)
@@ -133,7 +134,7 @@ fn __db_published(db Db, changed []int) {
 	waiting := __ld(s + __DB_S_ALONE) != 0 || __ld(s + __DB_S_DOOR) != 0
 	__st(s + __DB_S_ALONE, 0)
 	__set_shared(s + __DB_S_DOOR, 0)
-	if __ld(s + __DB_S_ASIDE) != 0 { __db_sweep(s) }
+	if __threads != 0 && __ld(s + __DB_S_ASIDE) != 0 { __db_sweep(s) }
 	__db_unlock(s)
 	if waiting { __os_wake_all(s + __DB_S_COND) }
 }
@@ -244,6 +245,7 @@ fn __db_share_new(db Db) {
 	__st(s + __DB_S_USE, __ld(s + __DB_S_USE) + 1)
 	__st(s + __DB_S_MANY, 0)
 	__st(s + __DB_S_PHASE, 0)
+	__st(s + __DB_S_BROKEN, 0)
 	__st(s + __DB_S_ALONE, 0)
 	__st(s + __DB_S_KEPT, 0)
 	__st(s + __DB_S_TICKET, 0)
@@ -266,6 +268,15 @@ fn __db_share_first(db Db) {
 	__st(db.share + __DB_S_META + 8, db.npages)
 }
 
+fn __db_holds_more(s int) bool {
+	h := __db_held
+	if h == 0 { return false }
+	for i in 0..__ld(h) {
+		if __ld(h + 16 + i * 32) != s { return true }
+	}
+	return false
+}
+
 // Closes the files, when no thread reads any more. Whoever calls has the turn, or is the only
 // one who knows the database. When a reader does not end within 10 seconds the files stay open, because its next
 // read must not go to another file that has the same number by then, and it closes them when it ends.
@@ -279,10 +290,11 @@ fn __db_close_files(s int, wipe str) bool {
 	__xchg(s + __DB_S_DOOR, 1)
 	__db_unlock(s)
 	end := time_ms() + 10000
-	// Somebody has waited already.
-	if __ld(s + __DB_S_KEPT) != 0 { end = 0 }
-	quiet := false
-	while true {
+	// Somebody has waited already. Or a reader may be waiting for something that this thread holds, such as the
+	// end of a second database; and the requests of a site do not wait for each other here.
+	if __ld(s + __DB_S_KEPT) != 0 || __db_run != 0 || __db_holds_more(s) { end = 0 }
+	quiet := __threads == 0
+	while !quiet {
 		__db_lock(s)
 		// Also those that have lost their state: they may be reading the file at this moment.
 		quiet = !__db_busy(s, 0, 0)
@@ -304,7 +316,7 @@ fn __db_close_files(s int, wipe str) bool {
 	if wipe != "" { __os_delete(wipe) }
 	__os_close(fd)
 	__db_lock(s)
-	if __ld(s + __DB_S_MANY) != 0 {
+	if __threads != 0 && __ld(s + __DB_S_MANY) != 0 {
 		__sfree(__ld(s + __DB_S_RING))
 		__sfree(__ld(s + __DB_S_HEADS))
 		c := __ld(s + __DB_S_CHUNKS)
@@ -318,6 +330,7 @@ fn __db_close_files(s int, wipe str) bool {
 		__st(s + __DB_S_LOOK, 0)
 		__xchg(s + __DB_S_ASIDE, 0)
 	}
+	if __threads != 0 && __ld(s + __DB_S_BROKEN) == 1 { __db_may_come_back(s, __ld(s + __DB_S_USE)) }
 	// Copies in other threads may still have the address. The number of uses tells them.
 	__st(s + __DB_S_USE, __ld(s + __DB_S_USE) + 1)
 	__xchg(s + __DB_S_DOOR, 0)
@@ -367,8 +380,15 @@ fn __db_shut(db Db) {
 		__set_shared(db.slot_at, 0)
 		db.pins = 0
 	}
-	__set_shared(s + __DB_S_OPEN, 0)
+	__db_end_broken(s, 1)
 	if db.turns == 0 { __db_close_if_free(s) }
+}
+
+// The database is over, not by db_close. The first reason counts.
+fn __db_end_broken(s int, why int) {
+	if __get_shared(s + __DB_S_OPEN) == 0 { return }
+	__cas(s + __DB_S_BROKEN, 0, why)
+	__set_shared(s + __DB_S_OPEN, 0)
 }
 
 // Closes the files of a database that is over, unless a thread has the turn: that one does it.

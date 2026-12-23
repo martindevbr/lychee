@@ -1,0 +1,295 @@
+// Part of std/db: the requests of a server that run beside each other on one database.
+//
+// One rule for all of them. A request reads the state of the database that its first read finds,
+// without waiting for anybody. At its first write it takes the turn of the site and keeps it to its end.
+// When others have changed a page that it had read, what it wants to write may be wrong: it starts
+// again from the beginning, this time with the turn from the start, so once at most. When they changed only other
+// pages, all it read is still true in the last state, and it goes on with that.
+//
+// Starting again is right only while the request has done nothing outside: written the database, sent
+// a message to a thread, a mail or anything over the network, changed a file, started a program.
+// The library notes this in __fx. Such a request gets 503 (std/web_many).
+
+import "std/db_again"
+
+// The number of the request under way in this thread; 0 without one, 1 while it runs freely, 2 when it has the
+// turn from the start; the hold of the turn of the site; and 1 while it runs for the second time.
+global __db_reqs int
+global __db_run int
+global __db_site int
+global __db_again int
+// When the request under way first wrote, or wanted to, in units of __os_ticks; 0 not yet.
+global __db_wrote int
+
+// The word of the process block with the block that has the turn of the site: a shared block without
+// a file. It lets a request write several databases without two of them waiting for each other.
+const __DB_SITE = 2384
+
+fn __db_request(firm bool) {
+	if __db_rule == none { __db_rule = DbRule{read: __db_first_read, write: __db_first_write} }
+	__db_reqs += 1
+	__db_run = 1 + int(firm)
+	__fx = 1
+	__db_wrote = 0
+	if firm { __db_take_site("the site") }
+}
+
+// The time, only for a request that runs freely: it is a call of the system.
+fn __db_moment() int {
+	if __db_run == 2 { return 1 }
+	return __os_ticks()
+}
+
+fn __db_take_site(path str) {
+	if __db_site != 0 && __db_hold_at(__db_site) >= 0 { return }
+	p := __proc_block() + __DB_SITE
+	if __ld(p) == 0 {
+		s := ((__salloc(__DB_S_BYTES + 64) + 63) | 63) - 63
+		__st(s + __DB_S_FD, -1)
+		__st(s + __DB_S_OPEN, 1)
+		// When two make one, the other stays unused.
+		__cas(p, 0, s)
+	}
+	s := __ld(p)
+	__db_deep()
+	__db_site = __db_hold(s, 0)
+	h := __db_held
+	if __db_take_turn(path, s, 0) { __st(h, __ld(h) + 1) }
+}
+
+// Takes the state again that a request had let go of. When it is not the last one any more, and the request has
+// read pages that have changed, or when the database is over, it has none.
+fn __db_again_in(db Db, s int) {
+	db.asleep = false
+	db.pin = __db_hold(s, 0)
+	__db_lock(s)
+	over := __ld(s + __DB_S_OPEN) == 0 || __ld(s + __DB_S_USE) != db.use
+	if over || (__ld(s + __DB_S_NOW) != db.seen && !__db_unread_locked(db, s)) {
+		__db_unlock(s)
+		db.track = false
+		db.clash = !over
+		return
+	}
+	db.pins = 1
+	__db_take_slot(db, s, __ld(s + __DB_S_NOW), false)
+	if __ld(s + __DB_S_NOW) != db.seen { __db_refresh(db, s) }
+	__db_unlock(s)
+}
+
+// Whether another thread waits for a turn.
+fn __db_wanted(s int) bool {
+	return s == 0 || __ld(s + __DB_S_TICKET) != __ld(s + __DB_S_CALLED)
+}
+
+fn __db_give_site() {
+	if __db_site != 0 && __db_hold_at(__db_site) >= 0 {
+		__db_deep()
+		__db_let_go(__db_site)
+		__db_give_turn(__ld(__proc_block() + __DB_SITE), "")
+	}
+	__db_site = 0
+}
+
+fn __db_clashed(db Db) str {
+	return "db: another request changed what this one had read in ${db.path}; the server runs it again or answers 503"
+}
+
+fn __db_first_read(db Db) ! {
+	if __db_run == 2 {
+		// Nobody can change it any more, and with the turn it needs no slot. After db_done the turn of the
+		// site is gone too: it always comes first, or two requests could wait for each other.
+		__db_take_site(db.path)
+		if __db_took(db) == 0 { __db_die(db, "database used after db_close") }
+		db.req = 1
+		return
+	}
+	// Held until the end of the request.
+	__db_pin(db)
+	db.req = 1
+	db.track = true
+}
+
+// The turn for the rest of the request. Fails when it has to start again.
+fn __db_first_write(db Db) ! {
+	if __fx >= 4 { fail __db_clashed(db) }
+	if __fx == 3 && db.base == 0 {
+		__db_share_commit(db)
+		return
+	}
+	if db.turns > 0 { return }
+	// Who has a turn may be waiting for readers to end: this one lets go of its states while it waits.
+	__db_deep()
+	for d in __db_all() {
+		if d.pins > 0 {
+			__db_let_go(d.pin)
+			__set_shared(d.slot_at, 0)
+			d.pins = 0
+			d.asleep = true
+		}
+	}
+	__db_take_site(db.path)
+	got := __db_took(db)
+	db.asleep = false
+	if got == 0 { __db_die(db, "database used after db_close") }
+	// What it read in other databases has to be true at the same moment.
+	for d in __db_all() {
+		if d.asleep { __db_again_in(d, d.share) }
+		if d.clash && got == 1 {
+			got = 2
+			__db_leave(db)
+		}
+	}
+	if got == 2 {
+		if __fx == 1 { __fx = 4 } else { __fx = 5 }
+		fail __db_clashed(db)
+	}
+	// With the turn it needs no slot.
+	db.track = false
+	db.req = 1
+}
+
+// Begins the transaction that the requests of a group have around theirs. Its commit is one for all, so
+// only one database can take part.
+fn __db_share_commit(db Db) {
+	for d in __db_all() {
+		if d.base > 0 { __outside() }
+	}
+	__fx = 0
+	__db_begin(db) catch e { db }
+	db.base = 1
+	__fx = 3
+}
+
+// The end of a group: one commit for all, or none of it. False when it did not work, and nothing is written.
+fn __db_group_end(ok bool) bool {
+	__fx = 0
+	__db_run = 0
+	for db in __db_all() {
+		if ok && db.open && db.base > 0 {
+			db.base = 0
+			__db_end(db) catch e { ok = false }
+		}
+		__db_finish(db, false)
+	}
+	__db_give_site()
+	return ok
+}
+
+// While a request waits for room in a channel, the thread that empties it may want to write. The request lets go of the
+// databases, but keeps the turn of the site: other requests go on waiting, and only threads of the program
+// come in between, as they do when every write of a handler is a transaction of its own.
+fn __db_step_aside() {
+	for db in __db_all() {
+		if db.turns > 0 && db.depth == 0 {
+			db.turns = 1
+			__db_leave(db)
+			db.req = 0
+			__db_run = 2
+		}
+	}
+}
+
+// Gives back all that this thread still holds of a database, and drops a transaction that is open: then it
+// returns true. Also of one that has ended by an error, where a turn from an earlier request may be left.
+fn __db_finish(db Db, keep bool) bool {
+	if db.drops != __db_drops { __db_settle(db) }
+	// A runtime error in the middle of a commit, under a turn that an earlier request took, which __db_undo
+	// leaves alone: how much of it is in the file nobody knows, but the log does.
+	if db.turns > 0 && __ld(db.share + __DB_S_PHASE) != 0 { __db_shut(db) }
+	open := db.depth > 0
+	if open {
+		db.turns = max(db.turns, 1)
+		__db_drop(db)
+	}
+	if db.turns > 0 {
+		db.turns = 1
+		if keep && db.open && !__db_wanted(db.share) { return open }
+		__db_leave(db)
+	}
+	__db_unpin(db)
+	db.req = 0
+	db.clash = false
+	db.asleep = false
+	return open
+}
+
+// The end of one request of a group. False when all of them have to run again, one by one.
+fn __db_group_next() bool {
+	ok := __fx == 3
+	for db in __db_all() {
+		if db.drops != __db_drops || db.depth > db.base { ok = false }
+	}
+	return ok
+}
+
+fn __db_unpin(db Db) {
+	if db.drops != __db_drops { __db_settle(db) }
+	if db.pins > 0 {
+		__db_let_go(db.pin)
+		__set_shared(db.slot_at, 0)
+		db.pins = 0
+		if db.turns == 0 && __ld(db.share + __DB_S_OPEN) == 0 { __db_close_if_free(db.share) }
+	}
+	db.track = false
+}
+
+// Whether the pages that the request has read are the same in the last state as in its own.
+fn __db_unread(db Db, s int) bool {
+	__db_lock(s)
+	ok := __db_unread_locked(db, s)
+	__db_unlock(s)
+	return ok
+}
+
+fn __db_unread_locked(db Db, s int) bool {
+	pos := __ld(s + __DB_S_POS)
+	ok := pos - db.pos <= __DB_RING
+	if ok {
+		ring := __ld(s + __DB_S_RING)
+		for i in db.pos..pos {
+			p := __ld(ring + i % __DB_RING * 8)
+			if p < len(db.marks) && db.marks[p] == __db_reqs { ok = false }
+		}
+	}
+	return ok
+}
+
+// The end of a request, also of one that ended in a runtime error: gives back all it held. The value of
+// __fx, and 8 more when it left a transaction open, which is dropped.
+// keep: this thread has the next request already, and goes on with the turn unless others wait for it.
+fn __db_request_end(keep bool) int {
+	said := __fx
+	__fx = 0
+	__db_run = 0
+	if keep && __db_wanted(__ld(__proc_block() + __DB_SITE)) { keep = false }
+	for db in __db_all() {
+		if __db_finish(db, keep) { said = said | 8 }
+	}
+	if !keep { __db_give_site() }
+	return said
+}
+
+// Inside a handler of web_serve: this request is through with the database, for now. Others may
+// write from here on, and what it reads later is the last state then. For slow work behind a write, such as a
+// mail or a payment.
+fn db_done(db Db) {
+	if __db_run == 0 { return }
+	if __fx == 3 { __outside() }
+	db = __db_mine(db)
+	if db.depth > 0 { __trap("db: db_done inside a transaction, in ${db.path}", "std/db") }
+	if db.turns > 0 {
+		db.turns = 1
+		__db_leave(db)
+	}
+	busy := false
+	for d in __db_all() {
+		if d.turns > 0 {
+			// Another database that it writes still needs the turn of the site.
+			busy = true
+		} else {
+			__db_unpin(d)
+			d.req = 0
+		}
+	}
+	if !busy { __db_give_site() }
+}

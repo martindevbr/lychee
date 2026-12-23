@@ -15,6 +15,7 @@ struct ZipWriter {
 // Starts a new archive, replacing a file that is there: then zip_add and zip_add_file for each
 // file, and zip_finish, without which it is no archive.
 fn zip_create(path str) !ZipWriter {
+	if __fx != 0 { __outside() }
 	h := __os_open(path, 1)
 	if h == -1 { fail "cannot create ${path}" }
 	return __zip_writer(h, path)
