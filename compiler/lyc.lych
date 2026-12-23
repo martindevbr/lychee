@@ -504,7 +504,11 @@ fn lyc_main(o LycArgs) int {
 		return 1
 	}
 	// A program that the interpreter runs has started itself again: these are its arguments.
-	if o.cmd == "test" && lyc_interpreted(o) && env("LYCHEE_SELF") != none { return lyc_interpret(path, lyc_job(o, LD_TEST), o.rest[1..]) }
+	if o.cmd == "test" && lyc_interpreted(o) && env("LYCHEE_SELF") != none {
+		job := lyc_job(o, LD_TEST)
+		job.tests = ToOptions{}
+		return lyc_interpret(path, job, o.rest[1..])
+	}
 	if o.cmd == "test" || o.cmd == "check" { return lyc_each(o) }
 	ok := false
 	mode := LD_BUILD
