@@ -83,8 +83,10 @@ footer { padding: 28px 0 40px; font: 16px/1.4 var(--head); color: var(--ink-2); 
 footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; }
 footer span { margin-right: auto; padding-block: 4px; }
 footer a { color: inherit; text-decoration-color: currentColor; padding-block: 4px; }
-.lost { padding-block: 12vh 20vh; }
-.lost h1 { font-size: clamp(34px, 5vw, 56px); }
+.lost { padding-block: 10vh 20vh; }
+.lost img { display: block; margin-bottom: 28px; }
+.lost h1 { font-size: clamp(38px, 6vw, 68px); letter-spacing: -0.028em; }
+.lost p { font-size: 21px; max-width: 30em; }
 
 /* ---- the search ---- */
 
@@ -136,6 +138,25 @@ footer a { color: inherit; text-decoration-color: currentColor; padding-block: 4
 .terminal b { font-weight: 400; }
 .terminal b::before { content: "$ "; color: var(--on-seed-2); }
 
+/* A line that runs along the output while a program works, but not for one that ends at once. */
+:is(.side, .runner) { position: relative; }
+:is(.side, .runner):has(.output.busy)::after { content: ""; position: absolute; z-index: 1; left: 0; bottom: var(--output, auto); top: var(--side, auto); width: 30%; height: 3px; background: var(--on-seed-alert); opacity: 0; }
+
+/* ---- motion: only for those who want it, and only as an answer to something ---- */
+
 @media (prefers-reduced-motion: no-preference) {
-  button, .button { transition: background-color 0.12s, border-color 0.12s; }
+  button, .button { transition: background-color 0.12s, border-color 0.12s, transform 0.12s; }
+  button:active:not(:disabled), .button:active { transform: translateY(2px); }
+  :is(.side, .runner):has(.output.busy)::after { animation: along 1.1s linear 0.25s infinite; }
+  .search, .search::backdrop { transition: opacity 0.16s ease-out, transform 0.16s ease-out; }
+  @starting-style {
+    .search[open] { opacity: 0; transform: translateY(-14px); }
+    .search[open]::backdrop { opacity: 0; }
+  }
+  /* From page to page the text fades over, and the logo, the links and the menu stay (@view-transition stands in the
+     head of each page: in this file the browser may read it too late). */
+  .brand { view-transition-name: brand; }
+  .bar nav { view-transition-name: links; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 0.18s; }
 }
+@keyframes along { from { opacity: 1; transform: translateX(-100%); } to { opacity: 1; transform: translateX(334%); } }

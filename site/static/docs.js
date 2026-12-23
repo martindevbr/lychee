@@ -1,4 +1,6 @@
 // The contents list of a page follows the reading.
+import "./copy.js";
+
 const toc = document.getElementById("toc");
 const menu = document.getElementById("menu");
 

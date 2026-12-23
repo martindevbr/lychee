@@ -87,7 +87,9 @@ export async function execute(runner, editor, out, cmd, stdin, buttons) {
   for (const b of buttons) b.disabled = true;
   const stop = buttons.stop;
   if (stop) stop.hidden = false;
+  out.box.classList.add("busy");
   const r = await runner.run(cmd, editor.value, stdin, (kind, text) => out.write(kind, text));
+  out.box.classList.remove("busy");
   out.end();
   const [text, cls] = describe(cmd, r);
   if (cmd === "check" && r.code === 0 && !out.box.textContent.trim()) out.box.innerHTML = "";
