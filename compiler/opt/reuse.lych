@@ -1,4 +1,4 @@
-// Passes: values already at hand, and work moved out of loops.
+// Pass: values already at hand.
 
 import "../ir"
 
@@ -51,7 +51,7 @@ fn changes(i ir.Inst, buf []bool) int {
 		if element(i, buf) { return REST }
 		return ALL
 	}
-	if op == ir.IR_CALL && i.b == ir.IR_QUIET { return REST }
+	if op == ir.IR_CALL && i.b & ir.IR_QUIET != 0 { return REST }
 	if op == ir.IR_CALL || op == ir.IR_COPY || op == ir.IR_FILL || op == ir.IR_SYSCALL { return ALL }
 	if op == ir.IR_RETAIN || op == ir.IR_RELEASE { return REST }
 	return 0
@@ -167,18 +167,24 @@ fn past_call(known []ir.Inst) {
 fn mark_quiet(f ir.Func, quiet []bool) {
 	for b in f.blocks {
 		for i in b.insts {
-			if i.op == ir.IR_CALL && i.x >= 0 && i.sub >= 0 && quiet[i.x] { i.b = ir.IR_QUIET }
+			if i.op == ir.IR_CALL && i.x >= 0 && i.sub >= 0 && quiet[i.x] { i.b = i.b | ir.IR_QUIET }
 		}
 	}
 }
 
-// Whether a finished function changes nothing in the sense of ir.IR_QUIET.
+// Whether a finished function changes nothing in the sense of ir.IR_QUIET. What it does to lists that
+// it made itself concerns nobody who was there before.
 fn is_quiet(f ir.Func) bool {
+	var lists ?Lists = none
 	for b in f.blocks {
 		for i in b.insts {
 			op := i.op
-			if op == ir.IR_STORE || op == ir.IR_STOREG || op == ir.IR_COPY || op == ir.IR_FILL || op == ir.IR_SYSCALL { return false }
-			if op == ir.IR_CALL && i.b != ir.IR_QUIET { return false }
+			if op == ir.IR_STOREG || op == ir.IR_SYSCALL { return false }
+			if op == ir.IR_STORE || op == ir.IR_COPY || op == ir.IR_FILL || (op == ir.IR_CALL && i.b & ir.IR_QUIET == 0) {
+				l := lists or find_lists(f, def_counts(f))
+				lists = l
+				if l.none_made || changed_list(l, i) < 0 { return false }
+			}
 		}
 	}
 	return true
@@ -210,6 +216,9 @@ fn reuse(f ir.Func) bool {
 			}
 		}
 	}
+	// Registers that became copies in this block, each with what it is a copy of: what comes after
+	// is compared as if it named that one.
+	copied := make([]int, 0)
 	after := make([]?[]ir.Inst, n)
 	shared := make([]bool, n)
 	changed := false
@@ -242,11 +251,18 @@ fn reuse(f ir.Func) bool {
 		}
 		known := given or make([]ir.Inst, 0)
 		insts := blocks[b].insts
+		cut_ints(copied)
 		w := 0
 		for k in 0..len(insts) {
 			i := insts[k]
 			op := i.op
+			if len(copied) > 0 {
+				i.a = _through(copied, i.a)
+				i.b = _through(copied, i.b)
+				i.c = _through(copied, i.c)
+			}
 			same := op == ir.IR_LOAD || op == ir.IR_LOADG || op == ir.IR_UN || (op == ir.IR_BIN && i.sub != ir.IB_SET && i.sub != ir.IB_FSET)
+			made := -1
 			if op == ir.IR_TRAP {
 				if op_known(known, i) >= 0 {
 					changed = true
@@ -260,10 +276,11 @@ fn reuse(f ir.Func) bool {
 					to_mov(i, ir.reg(known[at].d))
 					changed = true
 					same = false
+					made = known[at].d
 				}
 			}
 			// What this instruction makes stale.
-			if op == ir.IR_CALL && i.b == ir.IR_QUIET {
+			if op == ir.IR_CALL && i.b & ir.IR_QUIET != 0 {
 				past_call(known)
 			} else if op == ir.IR_CALL || op == ir.IR_SYSCALL {
 				cut(known, 0)
@@ -281,6 +298,14 @@ fn reuse(f ir.Func) bool {
 				if op == ir.IR_RELEASE { unglobal(known, -1) }
 			}
 			d := i.d
+			if len(copied) > 0 {
+				if d >= 0 { _overwritten(copied, d) }
+				if op == ir.IR_CALL && i.y >= 0 { _overwritten(copied, i.y) }
+			}
+			if made >= 0 && made != d {
+				append(copied, d)
+				append(copied, made)
+			}
 			if d >= 0 {
 				unknow(known, d)
 				v := ir.reg(d)
@@ -300,258 +325,27 @@ fn reuse(f ir.Func) bool {
 	return changed
 }
 
-fn op_preds(f ir.Func) [][]int {
-	preds := make([][]int, 0)
-	for _ in f.blocks { append(preds, []) }
-	for b, blk in f.blocks {
-		last := op_last(blk)
-		if last.op == ir.IR_JMP || last.op == ir.IR_BR { append(preds[last.x], b) }
-		if last.op == ir.IR_BR { append(preds[last.y], b) }
+fn _through(copied []int, v int) int {
+	if !ir.is_reg(v) { return v }
+	k := 0
+	while k < len(copied) {
+		if copied[k] == ir.num(v) { return ir.reg(copied[k + 1]) }
+		k += 2
 	}
-	return preds
+	return v
 }
 
-fn dominates(idom []int, a int, b int) bool {
-	while a != b {
-		if idom[b] == b { return false }
-		b = idom[b]
-	}
-	return true
-}
-
-struct Loop {
-	head int
-	latches []int
-	inside []bool
-	size int
-}
-
-struct Loops {
-	preds [][]int
-	idom []int
-	// inner loops before outer ones
-	all []Loop
-}
-
-// Moves out of a loop what gives the same result in every turn: lengths, element addresses
-// and fields the loop does not change, and multiplications and float operations on values
-// from outside. Inner loops go first, so that a value can leave several loops.
-//
-// A load may run once although the loop makes no turn, so it must be one that every turn
-// makes before the loop can end elsewhere: its list then exists before the loop too.
-// Checked operations stay, since they can stop the program.
-fn hoist(f ir.Func) bool {
-	return hoist_on(f, Paths{})
-}
-
-fn hoist_on(f ir.Func, p Paths) bool {
-	if l := loops_on(f, p) {
-		ndef := def_counts(f)
-		buf := buffers(f)
-		changed := false
-		for o in l.all {
-			if hoist_loop(f, o, l.preds, l.idom, ndef, buf) { changed = true }
+// Register x is written: it is no copy any more, and none of it.
+fn _overwritten(copied []int, x int) {
+	w := 0
+	k := 0
+	while k < len(copied) {
+		if copied[k] != x && copied[k + 1] != x {
+			copied[w] = copied[k]
+			copied[w + 1] = copied[k + 1]
+			w += 2
 		}
-		return changed
+		k += 2
 	}
-	return false
-}
-
-fn op_loops(f ir.Func) ?Loops {
-	return loops_on(f, Paths{})
-}
-
-// The ways between the blocks of a function, which several passes in a row ask for: valid while
-// known is true, until something changes the jumps.
-struct Paths {
-	known bool
-	preds [][]int
-	idom []int
-}
-
-fn find_paths(f ir.Func, p Paths) {
-	if p.known { return }
-	p.preds = op_preds(f)
-	p.idom = dominators(f, p.preds)
-	p.known = true
-}
-
-fn loops_on(f ir.Func, p Paths) ?Loops {
-	n := len(f.blocks)
-	back := false
-	for b, blk in f.blocks {
-		last := op_last(blk)
-		if (last.op == ir.IR_JMP || last.op == ir.IR_BR) && last.x <= b { back = true }
-		if last.op == ir.IR_BR && last.y <= b { back = true }
-	}
-	if !back { return none }
-	find_paths(f, p)
-	preds := p.preds
-	idom := p.idom
-	// Loops by their first block: the blocks from which it can be reached again.
-	loops := make([]Loop, 0)
-	for h in 0..n {
-		latches := make([]int, 0)
-		for p in preds[h] {
-			if dominates(idom, h, p) { append(latches, p) }
-		}
-		if len(latches) == 0 { continue }
-		inside := make([]bool, n)
-		inside[h] = true
-		size := 1
-		work := latches[..]
-		while len(work) > 0 {
-			b := work[len(work) - 1]
-			remove(work, len(work) - 1)
-			if inside[b] { continue }
-			inside[b] = true
-			size += 1
-			for p in preds[b] { append(work, p) }
-		}
-		append(loops, Loop{head: h, latches: latches, inside: inside, size: size})
-	}
-	sort_by(loops, l => l.size)
-	return Loops{preds: preds, idom: idom, all: loops}
-}
-
-fn dominates_all(idom []int, b int, xs []int) bool {
-	for x in xs {
-		if !dominates(idom, b, x) { return false }
-	}
-	return true
-}
-
-fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bool) bool {
-	before := -1
-	for p in preds[l.head] {
-		if l.inside[p] { continue }
-		if before >= 0 { return false }
-		before = p
-	}
-	if before < 0 || op_last(f.blocks[before]).op != ir.IR_JMP { return false }
-	written := make([]bool, f.nv)
-	stale := 0
-	leaves := make([]int, 0)
-	for b, blk in f.blocks {
-		if !l.inside[b] { continue }
-		for i in blk.insts {
-			if i.d >= 0 { written[i.d] = true }
-			if i.op == ir.IR_CALL && i.y >= 0 { written[i.y] = true }
-			stale = stale | changes(i, buf)
-		}
-		last := op_last(blk)
-		out := last.op == ir.IR_RET
-		if last.op != ir.IR_RET && !l.inside[last.x] { out = true }
-		if last.op == ir.IR_BR && !l.inside[last.y] { out = true }
-		if out && b != l.head { append(leaves, b) }
-	}
-	moved := make([]ir.Inst, 0)
-	while true {
-		from := len(moved)
-		for b, blk in f.blocks {
-			if !l.inside[b] { continue }
-			always := dominates_all(idom, b, l.latches)
-			if always {
-				for x in leaves {
-					if !dominates(idom, b, x) { always = false }
-				}
-			}
-			k := 0
-			while k < len(blk.insts) {
-				i := blk.insts[k]
-				loads := always && i.b == 0 && class(i.sub) & (stale | REST) == 0 && !element(i, buf)
-				if movable(i, loads) && ndef[i.d] == 1 && !op_in(written, i.a) && !op_in(written, i.b) && !op_in(written, i.c) {
-					written[i.d] = false
-					append(moved, i)
-					remove(blk.insts, k)
-				} else {
-					k += 1
-				}
-			}
-		}
-		if len(moved) == from { break }
-	}
-	if len(moved) == 0 { return false }
-	insts := f.blocks[before].insts
-	last := insts[len(insts) - 1]
-	remove(insts, len(insts) - 1)
-	for i in moved { append(insts, i) }
-	append(insts, last)
-	return true
-}
-
-fn op_in(set []bool, v int) bool {
-	return ir.is_reg(v) && set[ir.num(v)]
-}
-
-fn movable(i ir.Inst, loads bool) bool {
-	if i.op == ir.IR_LOAD { return loads }
-	if i.op == ir.IR_BIN {
-		s := i.sub
-		return s == ir.IB_MUL || s == ir.IB_MULH || (s >= ir.IB_FADD && s <= ir.IB_FDIV) || s == ir.IB_FMA
-	}
-	return i.op == ir.IR_UN && (i.sub == ir.IU_I2F || i.sub == ir.IU_SQRT)
-}
-
-// Immediate dominator of each reachable block (Cooper, Harvey and Kennedy). The entry is its
-// own, and so is a block that cannot be reached.
-fn dominators(f ir.Func, preds [][]int) []int {
-	n := len(f.blocks)
-	order := make([]int, 0)
-	seen := make([]bool, n)
-	// blocks being visited, and the successor of each to go to next
-	stack := [0]
-	step := [0]
-	seen[0] = true
-	while len(stack) > 0 {
-		top := len(stack) - 1
-		t := succ(op_last(f.blocks[stack[top]]), step[top])
-		if t < 0 {
-			append(order, stack[top])
-			remove(stack, top)
-			remove(step, top)
-			continue
-		}
-		step[top] += 1
-		if !seen[t] {
-			seen[t] = true
-			append(stack, t)
-			append(step, 0)
-		}
-	}
-	reverse(order)
-	rpo := make([]int, n)
-	for i, b in order { rpo[b] = i }
-	idom := make([]int, n, -1)
-	idom[0] = 0
-	changed := true
-	while changed {
-		changed = false
-		for i, b in order {
-			if i == 0 { continue }
-			to := -1
-			for p in preds[b] {
-				if idom[p] < 0 { continue }
-				if to < 0 {
-					to = p
-					continue
-				}
-				x := p
-				y := to
-				while x != y {
-					while rpo[x] > rpo[y] { x = idom[x] }
-					while rpo[y] > rpo[x] { y = idom[y] }
-				}
-				to = x
-			}
-			if to >= 0 && idom[b] != to {
-				idom[b] = to
-				changed = true
-			}
-		}
-	}
-	for b in 0..n {
-		if idom[b] < 0 { idom[b] = b }
-	}
-	return idom
+	while len(copied) > w { remove(copied, len(copied) - 1) }
 }

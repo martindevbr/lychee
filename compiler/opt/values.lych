@@ -112,6 +112,8 @@ fn base(c Ranges, x int) Range {
 	up := false
 	down := false
 	some := false
+	top := MIN
+	bottom := MAX
 	lo := MIN
 	hi := MAX
 	for n in c.def_from[x]..c.def_from[x + 1] {
@@ -124,14 +126,19 @@ fn base(c Ranges, x int) Range {
 		b := at >> 32
 		k := (at & 4294967295) - 1
 		i := c.blocks[b].insts[k]
-		// `t = x + 2; x = t`, as it comes from lowering, is one of them too.
-		step := i
-		if i.op == ir.IR_MOV && ir.is_reg(i.a) {
-			t := c.def_from[ir.num(i.a)]
-			if c.def_from[ir.num(i.a) + 1] == t + 1 && c.def_at[t] != 0 { step = c.blocks[c.def_at[t] >> 32].insts[(c.def_at[t] & 4294967295) - 1] }
-		}
+		sa := step_at(c, i, at)
+		step := c.blocks[sa >> 32].insts[(sa & 4294967295) - 1]
 		if step.op == ir.IR_BIN && step.sub == ir.IB_ADDO && step.a == ir.reg(x) && !ir.is_reg(step.b) {
-			if step.b >= 0 { up = true } else { down = true }
+			// What a step leaves is bounded by the tests on the way to it: `while i >= 0` before
+			// `i - 1`. While x is busy they are all that is known of it there.
+			after := result(c, step, sa >> 32, (sa & 4294967295) - 1)
+			if step.b >= 0 {
+				up = true
+				top = max(top, after.hi)
+			} else {
+				down = true
+				bottom = min(bottom, after.lo)
+			}
 			continue
 		}
 		one := result(c, i, b, k)
@@ -144,12 +151,21 @@ fn base(c Ranges, x int) Range {
 		}
 		some = true
 	}
-	if up { hi = MAX }
-	if down { lo = MIN }
+	if up { hi = max(hi, top) }
+	if down { lo = min(lo, bottom) }
 	r := range(c, lo, hi)
 	c.busy[x] = false
 	c.base[x] = r
 	return r
+}
+
+// The place, as in def_at, of the instruction that computes what i at `at` writes: i itself, or for a
+// copy the only write of its source. `t = x + 2; x = t`, as it comes from lowering, is a step of x.
+fn step_at(c Ranges, i ir.Inst, at int) int {
+	if i.op != ir.IR_MOV || !ir.is_reg(i.a) { return at }
+	t := c.def_from[ir.num(i.a)]
+	if c.def_from[ir.num(i.a) + 1] != t + 1 || c.def_at[t] == 0 { return at }
+	return c.def_at[t]
 }
 
 fn range(c Ranges, lo int, hi int) Range {
@@ -270,6 +286,34 @@ fn unchanged(c Ranges, x int, t int, b int, k int) bool {
 		if writes(c, x, q) { return false }
 		if q == t { continue }
 		if q == 0 { return false }
+		for p in c.preds[q] { append(work, p) }
+	}
+	return true
+}
+
+// True when no way from instruction tk of block t to instruction k of block b, without coming to
+// that one again, writes register x.
+fn steady(c Ranges, x int, t int, tk int, b int, k int) bool {
+	for n in c.def_from[x]..c.def_from[x + 1] {
+		at := c.def_at[n]
+		db := at >> 32
+		dk := (at & 4294967295) - 1
+		// In the block that ends the way, ahead of its end; and in the one where it starts.
+		if db == b && dk < k && (t != b || tk > k || dk > tk) { return false }
+		if db == t && dk > tk { return false }
+	}
+	if t == b && tk < k { return true }
+	c.search += 1
+	work := make([]int, 0)
+	for p in c.preds[b] { append(work, p) }
+	while len(work) > 0 {
+		q := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if c.seen[q] == c.search || q == t { continue }
+		c.seen[q] = c.search
+		if c.budget == 0 || q == 0 { return false }
+		c.budget -= 1
+		if writes(c, x, q) { return false }
 		for p in c.preds[q] { append(work, p) }
 	}
 	return true

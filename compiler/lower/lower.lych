@@ -21,7 +21,7 @@ fn new(prog tree.TProg) Cx {
 		n := trim(p)
 		if n == "borrow" || n == "0" || n == "none" { borrow = false }
 	}
-	cx := Cx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), named: make([]?[]int, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1}
+	cx := Cx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), named: make([]?[]int, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: []}
 	for i, f in prog.funcs {
 		cx.index[f.name] = i
 		append(cx.names, f.name)
@@ -29,6 +29,7 @@ fn new(prog tree.TProg) Cx {
 	cx.alloc = [cx.index["__new32"], cx.index["__new48"], cx.index["__alloc_as"]]
 	cx.main_failed = cx.index["__main_failed"] or -1
 	cx.trap = cx.index["__trap"] or -1
+	cx.grow = map(["__grow", "__grow8", "__grow1"], n => cx.index[n] or -1)
 	cx.putm = cx.index["__putm"] or -1
 	flag(cx, LF_MUTATOR, ["__put8", "__putr", "__putm", "__put1", "__del8", "__delr", "__del1", "__append8", "__appendr", "__append1", "__remove8", "__remover", "__remove1", "__grow", "__grow8", "__grow1", "__pushs", "push"])
 	flag(cx, LF_DROPS, ["__delr", "__remover"])
