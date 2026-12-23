@@ -4,6 +4,11 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.32.1
+
+- Playground: a run no longer waits for ever when a file of the page fails to load or its connection stops in the middle. The file is asked for again, and after some tries the output says what is wrong.
+- WebAssembly: a thread that cannot start, for want of memory or because the browser never starts its worker, ends the program with `error: a thread cannot run` and exit code 1. Before, the program could wait for ever.
+
 ## 0.32.0
 
 - **Changed:** `make_dir` also makes the directories above, is content when the directory is there, and returns whether it made it; a program that used its failure as a lock has to use the result. `make([][]int, n, row)` with a list, map or struct is an error, because every place would hold the same one. `lychee run f.lych -- args` drops the `--`.
