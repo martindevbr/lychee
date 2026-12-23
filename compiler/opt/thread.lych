@@ -1,0 +1,157 @@
+// Pass: ways into a test that settle it go straight on to where it leads.
+//
+// `if is_space(c)` with is_space as `c == ' ' || c == '\t' || ...` becomes, once the function is
+// copied in, a chain of blocks: each puts 0 or 1 in a register, and the next one tests that before
+// it goes on. The way by which a block was entered often says what the test finds: from a branch
+// on the same value, or with a constant written just before.
+
+import "../ir"
+
+// Rounds at most; each one follows a chain by one block more.
+const _ROUNDS = 8
+// Instructions looked at to find out that a register is not read any more.
+const _LOOK = 600
+
+fn thread(f ir.Func) bool {
+	changed := false
+	for _ in 0.._ROUNDS {
+		some := false
+		paths := Paths{}
+		for p in 0..len(f.blocks) {
+			end := op_last(f.blocks[p])
+			if end.op == ir.IR_JMP {
+				if _tests(f.blocks[end.x]) && _skip(f, paths, p, end.x) { some = true }
+			} else if end.op == ir.IR_BR && end.sub <= ir.CC_NE && end.b == 0 {
+				x := end.x
+				y := end.y
+				if _tests(f.blocks[x]) && _skip(f, paths, p, x) { some = true }
+				if y != x && _tests(f.blocks[y]) && _skip(f, paths, p, y) { some = true }
+			}
+		}
+		if !some { return changed }
+		changed = true
+		cleanup(f)
+	}
+	return changed
+}
+
+// Whether block b starts a loop.
+fn _heads(f ir.Func, paths Paths, b int) bool {
+	return any(paths.preds[b], p => p >= b && dominates(paths.idom, b, p))
+}
+
+// A block of copies, two at most, that ends with a test of a register for 0.
+fn _tests(b ir.Block) bool {
+	n := len(b.insts)
+	last := b.insts[n - 1]
+	if last.op != ir.IR_BR || n > 3 || last.sub > ir.CC_NE || last.b != 0 || !ir.is_reg(last.a) || last.x == last.y { return false }
+	for k in 0..n - 1 {
+		if b.insts[k].op != ir.IR_MOV { return false }
+	}
+	return true
+}
+
+// The operand that register v, as it is at the end of insts[..n], is a copy of.
+fn _origin(insts []ir.Inst, n int, v int) int {
+	k := n - 1
+	while k >= 0 && ir.is_reg(v) {
+		i := insts[k]
+		if i.d == ir.num(v) || ir.err(i) == ir.num(v) {
+			if i.op != ir.IR_MOV { return v }
+			v = i.a
+		}
+		k -= 1
+	}
+	return v
+}
+
+// Whether the last instructions of p, on the way to b, settle that operand v is 0 (0) or not (1);
+// -1 when nobody knows.
+fn _known(f ir.Func, p int, b int, v int) int {
+	insts := f.blocks[p].insts
+	n := len(insts) - 1
+	last := insts[n]
+	from := _origin(insts, n, v)
+	if !ir.is_reg(from) {
+		if from == 0 { return 0 }
+		return 1
+	}
+	if last.op != ir.IR_BR || last.sub > ir.CC_NE || last.b != 0 || !ir.is_reg(last.a) || last.x == last.y { return -1 }
+	if _origin(insts, n, last.a) != from { return -1 }
+	// Both are copies of `from`, which is the same for both only when it was not written between.
+	if any(insts[..n], i => i.d == ir.num(from) || ir.err(i) == ir.num(from)) && !_one_value(insts, n, from) { return -1 }
+	if (last.sub == ir.CC_NE) == (last.x == b) { return 1 }
+	return 0
+}
+
+// True when register v is written once in insts[..n], and before anything there reads it.
+fn _one_value(insts []ir.Inst, n int, v int) bool {
+	writes := 0
+	for k in 0..n {
+		if writes == 0 && reads(insts[k], v) { return false }
+		if insts[k].d == ir.num(v) || ir.err(insts[k]) == ir.num(v) { writes += 1 }
+	}
+	return writes == 1
+}
+
+// Leads the way from p to b past the test in b, when p settles it. True when it did.
+fn _skip(f ir.Func, paths Paths, p int, b int) bool {
+	if p == b || f.blocks[b].depth > f.blocks[p].depth { return false }
+	tested := f.blocks[b].insts
+	last := tested[len(tested) - 1]
+	value := _known(f, p, b, _origin(tested, len(tested) - 1, last.a))
+	if value < 0 { return false }
+	to := last.y
+	if (value == 1) == (last.sub == ir.CC_NE) { to = last.x }
+	if to == b { return false }
+	// The first block of a loop stays the only way into it, and there is not another way back to
+	// one: the passes for loops look for one of each.
+	find_paths(f, paths)
+	if _heads(f, paths, b) || (to <= p && dominates(paths.idom, to, p)) { return false }
+	// The copies in b are not made on this way.
+	for k in 0..len(tested) - 1 {
+		if !_unread(f, to, tested[k].d) { return false }
+	}
+	insts := f.blocks[p].insts
+	end := insts[len(insts) - 1]
+	if end.x == b { end.x = to }
+	if end.op == ir.IR_BR && end.y == b { end.y = to }
+	// What p only wrote for the test goes, so that its own comparison can become a branch.
+	k := len(insts) - 2
+	while k >= 0 && insts[k].op == ir.IR_MOV {
+		d := insts[k].d
+		used := false
+		for j in k + 1..len(insts) {
+			if reads(insts[j], ir.reg(d)) { used = true }
+		}
+		if !used && _unread(f, end.x, d) && (end.op != ir.IR_BR || _unread(f, end.y, d)) { remove(insts, k) }
+		k -= 1
+	}
+	return true
+}
+
+// True when nothing from block b on reads what register v holds at its start.
+fn _unread(f ir.Func, b int, v int) bool {
+	seen := make([]bool, len(f.blocks))
+	work := [b]
+	looked := 0
+	r := ir.reg(v)
+	while len(work) > 0 {
+		at := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if seen[at] { continue }
+		seen[at] = true
+		written := false
+		for i in f.blocks[at].insts {
+			if reads(i, r) { return false }
+			if i.d == v || ir.err(i) == v {
+				written = true
+				break
+			}
+		}
+		looked += len(f.blocks[at].insts)
+		if looked > _LOOK { return false }
+		if !written { ir.succs(op_last(f.blocks[at]), work) }
+	}
+	return true
+}

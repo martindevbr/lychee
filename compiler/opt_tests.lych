@@ -350,3 +350,37 @@ test "a global is read once until something may change it" {
 	assert _reused([get(2, 1), ir.Inst{op: ir.IR_RELEASE, d: -1, a: ot_reg(0)}, get(4, 1), ot_ret(ot_reg(4))])[2].op == ir.IR_LOADG
 	assert _reused([get(2, 1), ir.Inst{op: ir.IR_CALL, d: -1, x: 0, y: -1}, get(4, 1), ot_ret(ot_reg(4))])[2].op == ir.IR_LOADG
 }
+
+test "ways into a test that settle it lead past it" {
+	// is_space(v0) in a condition: v1 = v0 == 32; if v1 { 2 } else { v1 = v0 == 9 }; 2: if v1 { 3 } else { 4 }
+	equals := (d int, c int) => {
+		i := ot_bin(ir.IB_SET, d, ot_reg(0), c)
+		i.x = ir.CC_EQ
+		return i
+	}
+	chain := (after ir.Inst) => ot_func([0], 9, [[equals(3, 32), ot_mov(1, ot_reg(3)), ot_br(ir.CC_NE, ot_reg(3), 0, 2, 1)], [equals(1, 9), ot_jmp(2)], [ot_mov(2, ot_reg(1)), ot_br(ir.CC_NE, ot_reg(2), 0, 3, 4)], [after, ot_ret(ot_reg(0))], [ot_ret(0)]])
+	f := chain(ot_mov(5, 1))
+	assert opt.thread(f)
+	first := opt.op_last(f.blocks[0])
+	assert first.x == 2 && len(f.blocks) == 4 && !any(f.blocks[0].insts, i => i.op == ir.IR_MOV)
+	// Where the value is read again, its copy has to be made.
+	assert !opt.thread(chain(ot_mov(5, ot_reg(2))))
+	// Another value than the one that the branch was about.
+	g := chain(ot_mov(5, 1))
+	g.blocks[0].insts[1] = ot_mov(1, ot_reg(0))
+	assert !opt.thread(g)
+	// The copy made for the test stays where something else reads it.
+	k := chain(ot_mov(5, ot_reg(1)))
+	assert opt.thread(k) && any(k.blocks[0].insts, i => i.op == ir.IR_MOV && i.d == 1)
+	// v1 = v0; v0 = v0 + 1; if v0: that says nothing of v1.
+	w := ot_func([0], 9, [[ot_mov(1, ot_reg(0)), ot_bin(ir.IB_ADD, 0, ot_reg(0), 1), ot_br(ir.CC_NE, ot_reg(0), 0, 2, 1)], [equals(1, 9), ot_jmp(2)], [ot_br(ir.CC_NE, ot_reg(1), 0, 3, 4)], [ot_ret(1)], [ot_ret(0)]])
+	assert !opt.thread(w)
+	// A constant written before a jump.
+	h := ot_func([0], 9, [[ot_br(ir.CC_LT, ot_reg(0), 5, 1, 2)], [ot_mov(1, 1), ot_jmp(3)], [equals(1, 9), ot_jmp(3)], [ot_br(ir.CC_EQ, ot_reg(1), 0, 4, 5)], [ot_ret(1)], [ot_ret(2)]])
+	assert opt.thread(h)
+	to := h.blocks[opt.op_last(h.blocks[0]).x]
+	assert opt.op_last(to).op == ir.IR_RET && opt.op_last(to).a == 2
+	// The test of a loop stays the way into it.
+	l := ot_func([0], 9, [[ot_mov(1, 1), ot_jmp(1)], [ot_br(ir.CC_NE, ot_reg(1), 0, 2, 3)], [equals(1, 9), ot_jmp(1)], [ot_ret(0)]])
+	assert !opt.thread(l)
+}

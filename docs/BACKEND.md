@@ -168,7 +168,8 @@ Functions are optimized callees first. Each pass is a function over one `Func`, 
 
 15. **Sums of lists** (`sums`), once every function is finished, on x86-64 only. A loop that is nothing but `t += xs[i]` with a check gets a call to the routine `__sum_run` before it, for 48 numbers or more. See [Ordinary loops](#ordinary-loops).
 16. **Vectors** (`vectors`), after it and also on x86-64 only. A loop whose turns do not depend on each other gets a second form before it that takes two or four elements at a time. See [Loops with vectors](#loops-with-vectors).
-17. **Constants at hand** (`floats`), last. Up to six float constants of a loop without calls are put into registers before it. On x86-64, `select` also turns the smaller and the larger of two floats and `abs` into `minsd` and `maxsd`; only comparisons with `<` and `>` allow that, since the instructions return the second operand for a NaN and for two zeros.
+17. **Constants at hand** (`floats`), last. Up to six float constants of a loop without calls are put into registers before it. On x86-64, `select` also turns the smaller and the larger of two floats and `abs` into `minsd` and `maxsd`; only comparisons with `<` and `>` allow that, since the instructions return the second operand for a NaN and for two zeros. Ints of more than 32 bits stay in registers as well where the loop leaves some free, on x86-64: loops that look at eight bytes of a text at once have several (22% fewer cycles in `split` of long lines).
+18. **Ways past a test** (`thread`), after the first round of copies and folding, on every target. `if is_space(c)`, with `is_space` as `c == ' ' || c == '\t' || ...`, is a chain of blocks after inlining: each puts 0 or 1 in a register and the next one tests it. Where the way into such a test settles it, by a branch on the same value or by a constant just written, the way leads straight to where the test goes, and what is left is one comparison and one branch for each character. `examples/totals.lych` with 60,000 orders takes 5% fewer cycles, and the compiler checks itself with 3% fewer instructions. The start of a loop is left alone, since the passes for loops look for one way in and one way back. `tests/tools/fuzz_conditions.py` writes programs of such conditions.
 
 A call of `__trap` never returns, and lowering ends the way through the function there. A way that led back would count as part of a loop, and the loop would read the length of its list again at every turn.
 
@@ -241,7 +242,7 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Empty blocks.** A block of copies between registers that got the same home, and a jump, is not emitted: jumps to it go where it leads.
 
-**Jumps.** Each function is emitted twice. The first time every jump is long; jumps that span 120 bytes or less are then marked and the second emission uses the two-byte form for them. Code only gets shorter on the second pass, so the marked jumps still reach.
+**Jumps.** A function is written once, with four bytes of distance in every jump. Then the jumps whose target lies at most 120 bytes away get the form with one byte (`compiler/x64/shrink.lych`): the code behind them moves up in place, the padding before loops is fitted again, and every offset that was noted moves along. Code only gets shorter that way, so the chosen jumps still reach. Until 0.23 the function was written a second time instead, which cost 4% of all instructions of a build.
 
 **Reachability.** After inlining, only functions that are still called, or used as a value, are emitted.
 
@@ -435,7 +436,7 @@ b2:
 
 To read the machine code, write the bytes to a file and give it to a disassembler, for example `objdump -D -b binary -mi386:x86-64 -Mintel code.bin`.
 
-`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`, `sums`, `vectors`, `floats`; `avx` lets vectors use only the instructions that every x86-64 processor has. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
+`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`, `thread`, `sums`, `vectors`, `floats`; `avx` lets vectors use only the instructions that every x86-64 processor has. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
 
 `LYCHEE_TIME=1` prints the time of each step of a build.
 

@@ -35,6 +35,8 @@ struct Opts {
 	ranges bool
 	// reuse of values already computed or loaded, and moving them out of loops
 	reuse bool
+	// ways into a test that settle it lead past it
+	thread bool
 	// a second copy of inner loops, without the checks that one look before the loop settles
 	guards bool
 	// smaller, larger and counted values without a jump
@@ -55,7 +57,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, select: on, sums: on, vectors: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -76,6 +78,7 @@ fn opts(text str) Opts {
 		if n == "early" { o.early = false }
 		if n == "ranges" { o.ranges = false }
 		if n == "reuse" { o.reuse = false }
+		if n == "thread" { o.thread = false }
 		if n == "guards" { o.guards = false }
 		if n == "select" { o.select = false }
 		if n == "sums" { o.sums = false }
@@ -236,6 +239,11 @@ fn _simplify_clean(f ir.Func, o Opts) {
 			rounds_left = false
 			break
 		}
+	}
+	if o.thread && thread(f) {
+		propagate(f, o.consts, o.copies)
+		dce(f)
+		cleanup(f)
 	}
 	// Whether a pass changed something since the last one that cleans up.
 	dirty := false
