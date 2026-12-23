@@ -56,11 +56,11 @@ BREAKS = {
     "undo": db_threads.BREAKS["undo"],
     "last-reader": ("db_holds", "			if __get_shared(s + __DB_S_OPEN) == 0 { __db_close_if_free(s) }\n", ""),
     "cross": ("db_aside", " || __db_run != 0 || __db_holds_more(s)", ""),
-    "next-use": ("db_share", "	if __ld(s + __DB_S_USE) != use {\n		__db_unlock(s)\n		return false\n	}\n", ""),
+    "next-use": ("db_share", "	if __ld(s + __DB_S_USE) != use {\n", "	if false {\n"),
     "over": ("db_share", "	if !quiet && __ld(s + __DB_S_OPEN) != 0 { over = false }\n", ""),
     "let-go": ("web_many", "fn __web_not_now() Response {\n	__db_group_end(false)\n", "fn __web_not_now() Response {\n"),
     "follow": ("db_share", "	while db.main == none && __db_follow(db) { db.main = __db_main_of(db) }\n", ""),
-    "unsure": ("web_many", "	if unsure != 0 { return __WEB_UNSURE }\n", ""),
+    "unsure": ("web_many", "	if unsure != 0 {", "	if false {"),
 }
 
 SITE = '''import "std/web"

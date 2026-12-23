@@ -175,6 +175,7 @@ A database is where a fault does the most harm, and here there were some. **Vers
 | A crash or a power cut at any moment | `db_power.py` loses any part of what was not synced; `db_threads.py --kill` ends a program with several threads |
 | Threads beside each other | `db_threads.py`: random schedules, each state compared with a model, and protections taken out to see that this is found |
 | An error of the system, or in the program, at each step | `db_threads.py --errors`: the n-th call fails, for each n, and the threads go on |
+| Requests of a site beside each other | `web_threads.py`: random requests, each compared with a model that runs them one by one, with kills, errors and a disk that is full or refuses; each protection taken out once. `web_beside.py` and `compiler/beside_tests.lych`: sites that the compiler has to keep on one thread |
 | A damaged file | refused with an error that names it; `db_check` says what is wrong in one |
 
 Not tested: disks that say a sync is done when it is not.
