@@ -2,11 +2,11 @@
 
 Where it stands: [the scoreboard](../MEASUREMENTS.md#scoreboard), measured with 0.20 on a quiet machine.
 
-## 2.1 Loops: what is left (P2, M)
+## 2.1 Loops: what is left (P3, M)
 
-**In short:** invariant values, running sums, rows and the checks of the index leave the innermost loops that count up. A `[]bool` takes a byte for each element.
+**In short:** loops that count up or down, binary searches and loops that fill a new list keep no index checks that the values settle.
 
-**What is missing:** loops that count down (insertion sort keeps its checks), and loops with calls or `append` in them. Unrolling checked sums was tried and made them slower. The table of fourteen loops against C and Rust is in [BACKEND.md](../BACKEND.md); the binary search is 1.3 times slower than gcc for a reason not found.
+**What is missing:** checked products and sums set the pace of a matrix product written with `i * n + j` (1.6 times gcc). `words of a text` is 1.9 times gcc, which makes a copy of the loop for each state of a flag. Loops that call a function which changes lists read their lengths again. The table is in [BACKEND.md](../BACKEND.md).
 
 ## 2.3 Function literals without overhead (P3, M)
 
@@ -14,11 +14,11 @@ Where it stands: [the scoreboard](../MEASUREMENTS.md#scoreboard), measured with 
 
 Measured (0.13): calls are not what separates `pipeline` from Rust, so do this only when a program shows that it matters.
 
-## 2.4 Vector instructions: what is left (P3, M)
+## 2.4 Vector instructions (SIMD) (P3, L)
 
-**In short:** simple loops over `[]int` and `[]float` take two or four numbers at a time (0.19), and so do sums of ints, the search in texts, ciphers and matrices.
+**In short:** loops over `[]float` and `[]int` whose turns do not depend on each other use AVX2 or SSE2, and so do sums, counts and the smallest and largest of ints.
 
-**What is missing:** loops over bytes and `[]bool`, products of ints, conversions, an `if` that stays a jump, and numbers that are fields of structs, where Rust takes 20 ms and Lychee 32 for five bodies. As WebAssembly nothing uses vectors.
+**What is missing:** loops over bytes and `[]bool`, products of ints, fields of structs (the five bodies of `floats`, 1.1 times Rust), and short rows without a call for each.
 
 ## 2.5 Faster cryptography (P3, S)
 

@@ -4,6 +4,12 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.29.0
+
+Loops that were behind C and Rust, and WebAssembly programs that lose no output.
+
+- **Loops keep fewer index checks:** those that count down, binary searches, and loops that fill a new list. In our table a binary search takes 25 ns instead of 35 (gcc 30), an insertion sort 0.32 instead of 0.51 a step (gcc 0.36), the smallest and largest of a list 0.13 instead of 0.44 (Rust 0.29).
+- Short loops with vectors start without a wait of some 60 ns: a grid with rows of 12 numbers took 6.9 ns a step and takes 0.9.
 - WebAssembly in node: a program with threads no longer loses output when whoever reads it is slow.
 
 ## 0.28.0

@@ -1,6 +1,6 @@
 # TODO
 
-What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.28.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.29.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Which libraries come next and why: [docs/LIBRARIES.md](docs/LIBRARIES.md). Who does what, in which order: [docs/todo/PLAN.md](docs/todo/PLAN.md).
 
@@ -37,9 +37,9 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [2. Speed](docs/todo/02-speed.md)
 
-- 2.1 Loops: what is left (P2, M)
+- 2.1 Loops: what is left (P3, M)
 - 2.3 Function literals without overhead (P3, M)
-- 2.4 Vector instructions: what is left (P3, M)
+- 2.4 Vector instructions (SIMD) (P3, L)
 - 2.5 Faster cryptography (P3, S)
 - 2.6 Better register allocation and instruction choice (P3, M)
 
