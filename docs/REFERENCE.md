@@ -465,7 +465,7 @@ filter(xs []T, keep fn(T) bool) []T      the elements for which keep is true
 fold(xs []T, init A, f fn(A, T) A) A     f(f(init, xs[0]), xs[1]) and so on
 any(xs []T, f fn(T) bool) bool           all(xs []T, f fn(T) bool) bool
 sum(xs []int) int
-sort_by(xs []T, key fn(T) K)             sorts in place by a key (int, float, byte or str), stable; nan last
+sort_by(xs []T, key fn(T) K)             sorts in place by a key (int, float, byte, bool, str, or a list of them), stable; nan last
 sort(xs []T, before fn(T, T) bool)       sorts in place, stable
 ```
 
@@ -922,7 +922,7 @@ replace(s str, old str, new str) str
 min(a, b)   max(a, b)   abs(a)          two ints or two floats (min and max: also two texts)
 min_of(xs) max_of(xs)               smallest and largest element of a list of ints, floats or texts; the list must not be empty
 sort_ints(xs []int)   sort_strs(xs []str)      sort in place, ascending
-sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)     stable, by an int, float or str key
+sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)     stable, by an int, float, bool or str key, or a list: x => [x.a, x.b]
 reverse(xs)   swap(xs, i, j)        in place
 bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()

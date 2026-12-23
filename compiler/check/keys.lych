@@ -1,0 +1,28 @@
+// Checks the key that sort_by orders by.
+
+import "../tree"
+
+// What sort_by puts in order by itself: each is a word.
+fn key_type(t int) bool {
+	return t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BYTE || t == tree.TY_BOOL || t == tree.TY_STR || t == tree.TY_ERR
+}
+
+// `sort_by(xs, f)` where the key is of any other type, t: lists of the plain ones have a function
+// of the library to themselves (std/prelude_sort.lych).
+fn sort_lists(c Ck, args []tree.TE, t int, pos int) tree.TE {
+	tt := c.tt
+	if !tree.tt_is_list(tt, t) || !key_type(tt.a[t]) {
+		fix := "return one of these from the key function"
+		if tree.tt_is_named(tt, t) && has(c.structs, tt.name[t]) { fix = "return one of its fields, or several of one type: `x => [x.a, x.b]`" }
+		if tree.tt_is_opt(tt, t) { fix = "give those without a value a key: `value or 0`" }
+		error(c, pos, "E012", "the key of sort_by must be an int, float, byte, bool, str or a list of one of them, got ${show(c, t)}", fix)
+		return ck_bad(pos)
+	}
+	e := tt.a[t]
+	kind := 0
+	if tree.tt_is_small(e) { kind = 1 }
+	if e == tree.TY_FLOAT { kind = 2 }
+	if e == tree.TY_STR { kind = 3 }
+	all := [args[0], args[1], te_int(kind, pos)]
+	return generic_call(c, "__sort_lists", map(all, a => U{k: UDone(a), pos: pos}), all, [false, false, false], pos, false, -1, [])
+}

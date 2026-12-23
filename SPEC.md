@@ -108,7 +108,7 @@ is_digits(s)    one or more digits, nothing else   is_digit(c) is_letter(c) is_s
 min(a, b) max(a, b) abs(a)    min_of(xs) max_of(xs) sum(xs)    sqrt(x)    random(n) int    random_float()
 
 append(xs, v)  remove(xs, i)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)     change xs, return nothing
-sort_by(xs, x => x.age)   sort(xs, (a, b) => a.age < b.age)     the same, stable
+sort_by(xs, x => x.age)   sort_by(xs, x => [-x.age, x.id])   sort(xs, (a, b) => a.age < b.age)     the same, stable
 make([]T, 0)  make([]T, n, value)  [1, 2]  []  contains(xs, v)  bisect(sorted, v)  pop(xs) T    removes the last and gives it
 map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(xs, f)
 

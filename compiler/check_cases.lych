@@ -368,6 +368,8 @@ fn ckt_cases() []str {
 		"fn f(b ?int) !int {\n\tc := b or fail 3\n\treturn c\n}\n\nfn main() { }\n",
 		"fn main() {\n\tpop(\"abc\")\n\tpop([1], 0)\n\tpop({\"a\": 1})\n}\n",
 		"const T = [1, 2]\n\nfn main() { pop(T) }\n",
+		"struct P { a int }\nfn main() {\n\txs := [3, 1, 2]\n\tsort_by(xs, x => x > 1)\n\tsort_by(xs, x => [x, 1])\n\tsort_by(xs, x => P{a: x})\n\tsort_by(xs, x => none)\n\tsort_by(xs, x => println(x))\n}\n",
+		"struct P {\n\ta ?int\n}\n\nfn main() {\n\txs := [P{a: 1}, P{a: 2}]\n\tsort_by(xs, x => x.a)\n\tsort_by(xs, x => [x])\n}\n",
 	]
 }
 
@@ -607,7 +609,7 @@ fn ckt_expected() []str {
 		"t.lych:5:7 E018 cannot infer the types of 'id' used as a value | fix: use it where its function type is known, or wrap it: `x => id(x)`",
 		"t.lych:4:1 E015 function 'id' is defined twice | fix: remove or rename one definition",
 		"t.lych:5:7 E020 the error of 'bad' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `bad(...)?`\nt.lych:6:7 E020 the error of 'bad' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `bad(...)?`\nt.lych:6:7 E013 bad takes 1 argument(s), got 2 | fix: signature: fn bad[T](x T)",
-		"t.lych:4:21 E012 return value: expected bool, got int | fix: compare explicitly: `x != 0`\nt.lych:6:2 E012 left operand of '<=': expected int, got []int in 'sort_by'\nt.lych:6:2 E012 right operand of '<=': expected int, got []int in 'sort_by'",
+		"t.lych:4:21 E012 return value: expected bool, got int | fix: compare explicitly: `x != 0`",
 		"t.lych:2:17 E018 cannot infer the type of parameter 'x' | fix: write its type: `(x int) => ...`\nt.lych:2:7 E011 unknown function 'mapp' | fix: did you mean `map`?\nt.lych:3:18 E018 cannot infer the type of parameter 'x' | fix: write its type: `(x int) => ...`\nt.lych:3:7 E011 unknown function 'filtr' | fix: did you mean `filter`?",
 		"t.lych:7:7 E018 cannot infer B for 'Pair' | fix: write them: `Pair[A, B]{...}`\nt.lych:8:31 E012 field 'b': expected str, got int | fix: convert with `str(x)` or interpolate: \"\${x}\"\nt.lych:9:7 E014 'Pair' takes 2 type argument(s), got 1 | fix: write `Pair[A, B]`\nt.lych:10:2 E014 'Pair' needs type arguments | fix: write them: `Pair[A, B]`",
 		"t.lych:1:1 E014 unknown type 'Tt' | fix: define `struct Tt { ... }`\nt.lych:6:7 E022 Box[int] literal needs a value for: w | fix: struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out",
@@ -625,7 +627,7 @@ fn ckt_expected() []str {
 		"t.lych:5:19 E012 return value: expected int, got str | fix: convert with `parse_int(s)?`\nt.lych:6:13 E012 argument 'f' of apply: expected fn(int) int, got fn() int",
 		"ok",
 		"ok",
-		"t.lych:3:32 E012 return value: expected int, got str | fix: convert with `parse_int(s)?`\nt.lych:2:2 E012 left operand of '<=': expected int, got []int in 'sort_by'\nt.lych:2:2 E012 right operand of '<=': expected int, got []int in 'sort_by'",
+		"t.lych:3:32 E012 return value: expected int, got str | fix: convert with `parse_int(s)?`",
 		"ok",
 		"t.lych:5:2 E012 spawn needs a function that returns nothing, got fn(int) int | fix: send the result back through a channel: pass a `chan T` to the function and call `send(c, result)`",
 		"t.lych:5:2 E013 spawn passes 0 value(s), but the function takes 1 | fix: write one value for each of its parameters after the function",
@@ -738,6 +740,8 @@ fn ckt_expected() []str {
 		"t.lych:2:17 E012 error message: expected str, got int | fix: convert with `str(x)` or interpolate: \"\${x}\"",
 		"t.lych:2:2 E012 pop needs a list, got str | fix: a str does not change: `s[..len(s) - 1]` is the text without its last byte\nt.lych:3:2 E013 pop takes 1 argument(s), got 2 | fix: signature: fn pop[T](xs []T)\nt.lych:4:2 E012 pop needs a list, got map[str]int",
 		"t.lych:3:13 E019 the const 'T' cannot be changed | fix: copy it first: `xs := T[..]`",
+		"t.lych:6:2 E012 the key of sort_by must be an int, float, byte, bool, str or a list of one of them, got P | fix: return one of its fields, or several of one type: `x => [x.a, x.b]`\nt.lych:7:19 E018 cannot infer the result type of this function literal | fix: write the literal with its types: `fn(x int) ?T { ... }`\nt.lych:8:2 E018 cannot infer K for 'sort_by' | fix: write the types: `sort_by[T, K](...)`, or declare the result with its type: `var x nothing = sort_by(...)`",
+		"t.lych:7:2 E012 the key of sort_by must be an int, float, byte, bool, str or a list of one of them, got ?int | fix: give those without a value a key: `value or 0`\nt.lych:8:2 E012 the key of sort_by must be an int, float, byte, bool, str or a list of one of them, got []P | fix: return one of these from the key function",
 	]
 }
 

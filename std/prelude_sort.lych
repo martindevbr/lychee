@@ -264,13 +264,14 @@ fn sum[T](xs []T) T {
 
 // Makes ints of the n floats at ka that sort like them, both zeros as one and nan behind all.
 fn __float_keys(ka int, n int) {
-	for i in 0..n {
-		k := __ld(ka + i * 8)
-		// Without its sign, a nan is above infinity.
-		if k & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 { k = 0x7FFFFFFFFFFFFFFF }
-		if k < 0 { k = __wsub(1 << 63, k) }
-		__st(ka + i * 8, k)
-	}
+	for i in 0..n { __st(ka + i * 8, __float_key(__ld(ka + i * 8))) }
+}
+
+fn __float_key(k int) int {
+	// Without its sign, a nan is above infinity.
+	if k & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 { k = 0x7FFFFFFFFFFFFFFF }
+	if k < 0 { k = __wsub(1 << 63, k) }
+	return k
 }
 
 // Sorts the n words at ka as ints, and moves the n words at pa with them. Equal keys keep their order.
@@ -297,8 +298,8 @@ fn __sort_keys(ka int, pa int, n int) {
 	}
 }
 
-// Sorts in place by a key of each element (int, byte, float or str), keeping the order of equal keys.
-// nan goes to the end. The function must not change the list.
+// Sorts in place by a key of each element (int, byte, bool, float, str, or a list of them, compared
+// from its first element on), keeping the order of equal keys. nan goes to the end. The function must not change the list.
 fn sort_by[T, K](xs []T, key fn(T) K) {
 	n := len(xs)
 	if n < 2 { return }
@@ -499,4 +500,49 @@ fn __sort_by(xs int, less int) {
 	if __ld(xs) == n { __copy(__ld(xs + 16), src, n * 8) }
 	__rawfree(one)
 	__rawfree(two)
+}
+
+// sort_by where the key is a list; the compiler calls it. `kind` says what is in the lists: 0
+// ints, 1 bytes or bools, 2 floats, 3 texts.
+fn __sort_lists[T, E](xs []T, key fn(T) []E, kind int) {
+	n := len(xs)
+	if n < 2 { return }
+	ks := make([][]E, 0)
+	order := make([]int, 0)
+	for i, x in xs {
+		append(ks, key(x))
+		append(order, i)
+	}
+	if len(ks) != n || len(xs) != n { __trap("the key function changed the length of the list", "sort_by") }
+	sort(order, (a, b) => __list_before(__addr(ks[a]), __addr(ks[b]), kind))
+	old := xs[..]
+	for i in 0..n { xs[i] = old[order[i]] }
+}
+
+// Whether list a comes before list b: the first element that differs decides, and where there is
+// none, the shorter list comes first.
+fn __list_before(a int, b int, kind int) bool {
+	p := __ld(a + 16)
+	q := __ld(b + 16)
+	for i in 0..min(__ld(a), __ld(b)) {
+		x := 0
+		y := 0
+		if kind == 1 {
+			x = __ldb(p + i)
+			y = __ldb(q + i)
+		} else {
+			x = __ld(p + i * 8)
+			y = __ld(q + i * 8)
+		}
+		if x == y { continue }
+		if kind == 3 {
+			x = __order(x, y, 0)
+			y = 0
+		} else if kind == 2 {
+			x = __float_key(x)
+			y = __float_key(y)
+		}
+		if x != y { return x < y }
+	}
+	return __ld(a) < __ld(b)
 }

@@ -261,7 +261,7 @@ class Gen(More):
         else:
             s = sc.inner()
             s.frozen |= {t, ("field", t)}
-            out.append(St(["sort_by(%s, " % p, self.closure(("fn", (t[1],), r.choice([INT, STR, FLOAT])), 1, s, typed=False), ")"]))
+            out.append(St(["sort_by(%s, " % p, self.closure(("fn", (t[1],), r.choice([INT, STR, FLOAT, BOOL, BYTE] + [("list", k) for k in (INT, STR, FLOAT, BOOL, BYTE)])), 1, s, typed=False), ")"]))
 
     def loop(self, sc, out):
         r = self.r
