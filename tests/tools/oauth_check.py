@@ -264,18 +264,27 @@ class Visitor:
         self.site = site
         self.cookies = {}
         self.host = "localhost:%d" % site.port
+        # One connection, as a browser has: Windows takes a second or more for some new ones when
+        # there are many in a row.
+        self.line = None
 
     def ask(self, method, path, body=None, headers=None, timeout=60):
-        c = http.client.HTTPConnection("127.0.0.1", self.site.port, timeout=timeout)
         h = {"Host": self.host, "Cookie": "; ".join("%s=%s" % x for x in self.cookies.items())}
         h.update(headers or {})
-        c.request(method, path, body, h)
-        r = c.getresponse()
+        try:
+            if self.line is None:
+                raise http.client.NotConnected()
+            self.line.request(method, path, body, h)
+            r = self.line.getresponse()
+        except (http.client.NotConnected, http.client.RemoteDisconnected, ConnectionError):
+            # The first question, or the site has closed the connection since the last one.
+            self.line = http.client.HTTPConnection("127.0.0.1", self.site.port, timeout=timeout)
+            self.line.request(method, path, body, h)
+            r = self.line.getresponse()
         text = r.read().decode("utf-8", "replace")
         for line in r.headers.get_all("Set-Cookie") or []:
             name, value = line.split(";")[0].split("=", 1)
             self.cookies[name] = value
-        c.close()
         return r.status, r.headers.get("Location", ""), text
 
     def get(self, path, **kw):
