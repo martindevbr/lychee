@@ -1,0 +1,346 @@
+// The functions of formulas, on arguments that are computed already. IF, IFERROR, AND and OR are in
+// engine.lych: they do not look at every argument.
+
+import "std/math"
+
+// Every value of the arguments, those of ranges one by one.
+fn flat(args []Value) []Value {
+	out := make([]Value, 0)
+	for a in args {
+		match a {
+			Area(_, vs) { for v in vs { append(out, v) } }
+			else { append(out, a) }
+		}
+	}
+	return out
+}
+
+// The numbers of the arguments. In a range only real numbers count; written out, a text that is a
+// number counts too. An error anywhere is the result.
+fn numbers(args []Value) ![]float {
+	out := make([]float, 0)
+	for a in args {
+		match a {
+			Area(_, vs) {
+				for v in vs {
+					match v {
+						Num(x) { append(out, x) }
+						Bad(e) { fail e }
+						else { }
+					}
+				}
+			}
+			else { append(out, to_num(a)?) }
+		}
+	}
+	return out
+}
+
+fn area_of(v Value) !Grid {
+	match v {
+		Area(cols, vs) { return Grid{cols: cols, cells: vs} }
+		Bad(e) { fail e }
+		else { return Grid{cols: 1, cells: [v]} }
+	}
+}
+
+struct Grid {
+	cols int
+	cells []Value
+}
+
+fn arg_num(args []Value, i int, missing float) !float {
+	if i >= len(args) { return missing }
+	return to_num(args[i])?
+}
+
+fn arg_int(args []Value, i int, missing int) !int {
+	x := arg_num(args, i, missing)?
+	if abs(x) > 1e9 { fail NUM }
+	return floor(x)
+}
+
+struct Arity {
+	least int
+	most int
+}
+
+fn arities() map[str]Arity {
+	m := make(map[str]Arity)
+	for line in ["SUM 1 255", "AVERAGE 1 255", "MIN 1 255", "MAX 1 255", "COUNT 1 255", "COUNTA 1 255", "MEDIAN 1 255", "PRODUCT 1 255", "STDEV 1 255",
+		"ABS 1 1", "SQRT 1 1", "ROUND 1 2", "INT 1 1", "MOD 2 2", "POWER 2 2", "EXP 1 1", "LN 1 1", "PI 0 0", "SIGN 1 1",
+		"LEN 1 1", "LEFT 1 2", "RIGHT 1 2", "MID 3 3", "UPPER 1 1", "LOWER 1 1", "TRIM 1 1", "CONCAT 1 255", "REPT 2 2", "FIND 2 3", "SUBSTITUTE 3 3", "VALUE 1 1",
+		"NOT 1 1", "ISBLANK 1 1", "ISNUMBER 1 1", "ISTEXT 1 1", "ISERROR 1 1", "NA 0 0",
+		"VLOOKUP 3 4", "MATCH 2 3", "INDEX 2 3", "COUNTIF 2 2", "SUMIF 2 3", "ROWS 1 1", "COLUMNS 1 1", "LARGE 2 2", "SMALL 2 2"] {
+		w := split(line, " ")
+		m[w[0]] = Arity{least: parse_int(w[1]) or 0, most: parse_int(w[2]) or 0}
+	}
+	return m
+}
+
+fn call_function(name str, args []Value) !Value {
+	if name == "SUM" { return Num(fold(numbers(args)?, 0.0, (a, b) => a + b)) }
+	if name == "PRODUCT" { return Num(fold(numbers(args)?, 1.0, (a, b) => a * b)) }
+	if name == "COUNT" {
+		n := 0
+		for v in flat(args) {
+			match v {
+				Num(_) { n += 1 }
+				else { }
+			}
+		}
+		return Num(n)
+	}
+	if name == "COUNTA" { return Num(len(filter(flat(args), v => v != Empty))) }
+	if name == "AVERAGE" {
+		xs := numbers(args)?
+		if len(xs) == 0 { fail DIV }
+		return Num(sum(xs) / len(xs))
+	}
+	if name == "MIN" || name == "MAX" {
+		xs := numbers(args)?
+		if len(xs) == 0 { return Num(0) }
+		if name == "MIN" { return Num(min_of(xs)) }
+		return Num(max_of(xs))
+	}
+	if name == "MEDIAN" {
+		xs := numbers(args)?
+		if len(xs) == 0 { fail NUM }
+		sort_by(xs, x => x)
+		m := len(xs) / 2
+		if len(xs) % 2 == 1 { return Num(xs[m]) }
+		return Num((xs[m - 1] + xs[m]) / 2)
+	}
+	if name == "STDEV" {
+		xs := numbers(args)?
+		if len(xs) < 2 { fail DIV }
+		mean := sum(xs) / len(xs)
+		return Num(sqrt(sum(map(xs, x => (x - mean) * (x - mean))) / (len(xs) - 1)))
+	}
+	if name == "LARGE" || name == "SMALL" {
+		xs := numbers(args[..1])?
+		k := arg_int(args, 1, 1)?
+		if k < 1 || k > len(xs) { fail NUM }
+		sort_by(xs, x => x)
+		if name == "SMALL" { return Num(xs[k - 1]) }
+		return Num(xs[len(xs) - k])
+	}
+	if name == "ABS" { return Num(abs(to_num(args[0])?)) }
+	if name == "SIGN" { return Num(order(to_num(args[0])?, 0.0)) }
+	if name == "SQRT" {
+		x := to_num(args[0])?
+		if x < 0 { fail NUM }
+		return Num(sqrt(x))
+	}
+	if name == "EXP" { return Num(exp(to_num(args[0])?)) }
+	if name == "LN" {
+		x := to_num(args[0])?
+		if x <= 0 { fail NUM }
+		return Num(ln(x))
+	}
+	if name == "PI" { return Num(PI) }
+	if name == "INT" {
+		x := to_num(args[0])?
+		if abs(x) > 1e15 { return Num(x) }
+		return Num(floor(x))
+	}
+	if name == "ROUND" { return Num(rounded(to_num(args[0])?, arg_int(args, 1, 0)?)) }
+	if name == "MOD" {
+		a := to_num(args[0])?
+		b := to_num(args[1])?
+		if b == 0 { fail DIV }
+		if abs(a / b) > 1e15 { fail NUM }
+		return Num(a - b * floor(a / b))
+	}
+	if name == "POWER" { return power(to_num(args[0])?, to_num(args[1])?) }
+	if name == "LEN" { return Num(len(to_text(args[0])?)) }
+	if name == "LEFT" || name == "RIGHT" {
+		s := to_text(args[0])?
+		n := arg_int(args, 1, 1)?
+		if n < 0 { fail VALUE }
+		n = min(n, len(s))
+		if name == "LEFT" { return Text(s[..n]) }
+		return Text(s[len(s) - n..])
+	}
+	if name == "MID" {
+		s := to_text(args[0])?
+		from := arg_int(args, 1, 1)?
+		n := arg_int(args, 2, 0)?
+		if from < 1 || n < 0 { fail VALUE }
+		if from > len(s) { return Text("") }
+		return Text(s[from - 1..min(len(s), from - 1 + n)])
+	}
+	if name == "UPPER" { return Text(upper(to_text(args[0])?)) }
+	if name == "LOWER" { return Text(lower(to_text(args[0])?)) }
+	if name == "TRIM" { return Text(join(filter(split(to_text(args[0])?, " "), w => w != ""), " ")) }
+	if name == "CONCAT" {
+		parts := make([]str, 0)
+		for v in flat(args) { append(parts, to_text(v)?) }
+		return Text(join(parts, ""))
+	}
+	if name == "REPT" {
+		s := to_text(args[0])?
+		n := arg_int(args, 1, 0)?
+		if n < 0 || n * len(s) > 32767 { fail VALUE }
+		return Text(repeat(s, n))
+	}
+	if name == "FIND" {
+		at := arg_int(args, 2, 1)?
+		s := to_text(args[1])?
+		if at < 1 || at > len(s) + 1 { fail VALUE }
+		i := find_from(s, to_text(args[0])?, at - 1)
+		if i < 0 { fail VALUE }
+		return Num(i + 1)
+	}
+	if name == "SUBSTITUTE" {
+		old := to_text(args[1])?
+		s := to_text(args[0])?
+		if old == "" { return Text(s) }
+		return Text(replace(s, old, to_text(args[2])?))
+	}
+	if name == "VALUE" { return Num(to_num(args[0])?) }
+	if name == "NOT" { return Truth(!to_truth(args[0])?) }
+	if name == "NA" { fail NA }
+	if starts_with(name, "IS") {
+		match args[0] {
+			Empty { return Truth(name == "ISBLANK") }
+			Num(_) { return Truth(name == "ISNUMBER") }
+			Text(_) { return Truth(name == "ISTEXT") }
+			Bad(_) { return Truth(name == "ISERROR") }
+			Area(_, _) { fail VALUE }
+			else { return Truth(false) }
+		}
+	}
+	return look_up(name, args)?
+}
+
+fn rounded(x float, places int) float {
+	p := pow(10, float(abs(places)))
+	if places >= 0 {
+		if abs(x * p) > 1e15 { return x }
+		return float(round(x * p)) / p
+	}
+	return float(round(x / p)) * p
+}
+
+fn power(a float, b float) !Value {
+	if a == 0 && b < 0 { fail DIV }
+	x := pow(a, b)
+	if x != x || abs(x) > 1e300 { fail NUM }
+	return Num(x)
+}
+
+// Functions that search ranges.
+fn look_up(name str, args []Value) !Value {
+	if name == "ROWS" {
+		g := area_of(args[0])?
+		return Num(len(g.cells) / g.cols)
+	}
+	if name == "COLUMNS" { return Num(area_of(args[0])?.cols) }
+	if name == "INDEX" {
+		g := area_of(args[0])?
+		row := arg_int(args, 1, 1)?
+		col := arg_int(args, 2, 1)?
+		if row < 1 || col < 1 || col > g.cols || row > len(g.cells) / g.cols { fail REF }
+		return found(g.cells[(row - 1) * g.cols + col - 1])
+	}
+	if name == "MATCH" {
+		g := area_of(args[1])?
+		i := position(args[0], g.cells, arg_int(args, 2, 1)? != 0)?
+		return Num(i + 1)
+	}
+	if name == "VLOOKUP" {
+		g := area_of(args[1])?
+		col := arg_int(args, 2, 1)?
+		if col < 1 { fail VALUE }
+		if col > g.cols { fail REF }
+		sorted := true
+		if len(args) == 4 { sorted = to_truth(args[3])? }
+		first := make([]Value, 0)
+		for i in 0..len(g.cells) / g.cols { append(first, g.cells[i * g.cols]) }
+		return found(g.cells[position(args[0], first, sorted)? * g.cols + col - 1])
+	}
+	if name == "COUNTIF" {
+		wanted := criterion(args[1])?
+		return Num(len(filter(area_of(args[0])?.cells, v => meets(v, wanted))))
+	}
+	if name == "SUMIF" {
+		g := area_of(args[0])?
+		wanted := criterion(args[1])?
+		from := g
+		if len(args) == 3 { from = area_of(args[2])? }
+		total := 0.0
+		for i, v in g.cells {
+			if i >= len(from.cells) || !meets(v, wanted) { continue }
+			match from.cells[i] {
+				Num(x) { total += x }
+				Bad(e) { fail e }
+				else { }
+			}
+		}
+		return Num(total)
+	}
+	fail NAME
+}
+
+fn found(v Value) !Value {
+	match v {
+		Bad(e) { fail e }
+		Empty { return Num(0) }
+		else { return v }
+	}
+}
+
+// Where v is; in a sorted list the last place whose value is not above v.
+fn position(v Value, xs []Value, sorted bool) !int {
+	to_text(v)?
+	at := -1
+	for i, x in xs {
+		if x == Empty || kind_rank(x) != kind_rank(v) { continue }
+		c := compare(x, v)?
+		if c == 0 && !sorted { return i }
+		if sorted {
+			if c > 0 { break }
+			at = i
+		}
+	}
+	if at < 0 { fail NA }
+	return at
+}
+
+struct Criterion {
+	op str
+	value Value
+}
+
+// ">=5", "<>x", or a value that must be there.
+fn criterion(v Value) !Criterion {
+	match v {
+		Text(s) {
+			for op in ["<=", ">=", "<>", "<", ">", "="] {
+				if starts_with(s, op) { return Criterion{op: op, value: read_value(s[len(op)..])} }
+			}
+			return Criterion{op: "=", value: read_value(s)}
+		}
+		Bad(e) { fail e }
+		Area(_, _) { fail VALUE }
+		Empty { return Criterion{op: "=", value: Num(0)} }
+		else { return Criterion{op: "=", value: v} }
+	}
+}
+
+fn meets(v Value, c Criterion) bool {
+	same := kind_rank(v) == kind_rank(c.value) && v != Empty
+	if c.op == "<>" { return !same || (compare(v, c.value) or 1) != 0 }
+	if !same { return false }
+	return holds(c.op, compare(v, c.value) or return false)
+}
+
+fn holds(op str, order int) bool {
+	if op == "=" { return order == 0 }
+	if op == "<>" { return order != 0 }
+	if op == "<" { return order < 0 }
+	if op == ">" { return order > 0 }
+	if op == "<=" { return order <= 0 }
+	return order >= 0
+}

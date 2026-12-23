@@ -1,0 +1,180 @@
+// A spreadsheet for the terminal: cells with formulas, computed again when something changes, with
+// copies that move their references, rows that come and go, undo, and CSV files.
+//
+//	printf 'set A1 2\nset A2 =A1*21\nget A2\n' | lychee run tests/apps/calc.lych
+//
+// tests/apps/check_apps.py compares it with another one, in Python.
+
+import "sheet"
+
+fn main() {
+	s := sheet.new_sheet()
+	for line in lines(read_all()) {
+		if line == "" || line[0] == '#' { continue }
+		out := sheet.command(s, line) catch e { "error: ${e}" }
+		if out != "" { println(out) }
+	}
+}
+
+fn run_all(s sheet.Sheet, text str) []str {
+	out := make([]str, 0)
+	for line in lines(trim(text)) {
+		x := sheet.command(s, trim(line)) catch e { "error: ${e}" }
+		if x != "" { append(out, x) }
+	}
+	return out
+}
+
+test "formulas and what depends on them" {
+	s := sheet.new_sheet()
+	assert run_all(s, "
+		set A1 2
+		set A2 3
+		set A3 =A1*A2+1
+		get A3
+		set B1 =SUM(A1:A3)*2
+		get B1
+		set A1 10
+		get B1
+		get A3") == ["7", "24", "88", "31"]
+	// Only what depends on the change is computed again.
+	before := s.computed
+	run_all(s, "set C1 =1+1\nset C2 5")
+	assert s.computed == before + 1
+}
+
+test "each cell is computed once, after everything that it reads" {
+	s := sheet.new_sheet()
+	run_all(s, "set A1 1")
+	for i in 2..200 { run_all(s, "set A${i} =A${i - 1}+A1\nset B${i} =SUM(A1:A${i})+B${i - 1}") }
+	before := s.computed
+	run_all(s, "set A1 2")
+	assert s.computed - before == 2 * 198
+	assert run_all(s, "get A199\nget B3\nget B199") == ["398", "${2 + 4 + 2 + 4 + 6}", "${sum(map(numbers(2, 200), n => n * (n + 1)))}"]
+}
+
+fn numbers(a int, b int) []int {
+	out := make([]int, 0)
+	for i in a..b { append(out, i) }
+	return out
+}
+
+test "circles are found, and go away" {
+	s := sheet.new_sheet()
+	assert run_all(s, "
+		set A1 =B1
+		set B1 =C1+1
+		set C1 =A1
+		set D1 =A1+1
+		get A1
+		get D1
+		set C1 5
+		get A1
+		get D1
+		set E1 =E1
+		get E1") == ["#CYCLE!", "#CYCLE!", "6", "7", "#CYCLE!"]
+}
+
+test "references move with a copy, those with a dollar do not" {
+	s := sheet.new_sheet()
+	assert run_all(s, "
+		set A1 1
+		set A2 2
+		set A3 3
+		set B1 =A1*$A$3+A$1+$A1
+		copy B1 B2:C3
+		formula B3
+		formula C2
+		get B3
+		set D1 =SUM($A1:A1)
+		copy D1 D2:D3
+		formula D3
+		get D3
+		copy A1 E1
+		get E1
+		set A9 =A1
+		copy A9 A8
+		formula A8") == ["=A3*$A$3+A$1+$A3", "=B2*$A$3+B$1+$A2", "13", "=SUM($A3:A3)", "3", "1", "=#REF!"]
+}
+
+test "rows come and go, and undo" {
+	s := sheet.new_sheet()
+	assert run_all(s, "
+		set A1 1
+		set A2 2
+		set A3 3
+		set B1 =SUM(A1:A3)
+		set B2 =A3
+		insert 2 2
+		formula B1
+		formula B4
+		get B1
+		delete 5 1
+		formula B1
+		formula B4
+		get B1
+		get B4
+		undo
+		get B1
+		undo
+		formula B2
+		undo
+		undo
+		get B1") == ["=SUM(A1:A5)", "=A5", "6", "=SUM(A1:A4)", "=#REF!", "3", "#REF!", "6", "=A3"]
+}
+
+test "functions, errors and what they do to each other" {
+	s := sheet.new_sheet()
+	assert run_all(s, "
+		set A1 pear
+		set A2 fig
+		set A3 apple
+		set B1 3
+		set B2 1.5
+		set B3 =1/0
+		set C1 =VLOOKUP(\"FIG\",A1:B3,2,FALSE)
+		get C1
+		set C2 =VLOOKUP(\"plum\",A1:B3,2,FALSE)
+		get C2
+		set C3 =IFERROR(C2,\"none\")&\"!\"
+		get C3
+		set C4 =SUM(B1:B3)
+		get C4
+		set C5 =IF(B1>2,LEFT(A1,2),B3)
+		get C5
+		set C6 =ROUND(-2.5,0)+MOD(-7,3)*10^2
+		get C6
+		set C7 =COUNTIF(B1:B2,\">=1.5\")
+		get C7
+		set C8 =ISERROR(B3)
+		get C8
+		set C9 =FOO(1)
+		get C9
+		set D1 =LEN()
+		get D1
+		set D2 =2^3^2-50%
+		get D2") == ["1.5", "#N/A", "none!", "#DIV/0!", "pe", "197", "2", "TRUE", "#NAME?", "#VALUE!", "63.5"]
+	assert run_all(s, "set A1 =1+\nset A1 =(1\nget A1\nset ZZZ1 1\nget") == ["error: the formula ends too early", "error: expected ) at 2", "pear", "error: 'ZZZ1' is no cell", "error: a cell is missing"]
+}
+
+test "a formula is written as it was read" {
+	for t in ["1-(2-3)", "(1+2)*3", "-A1^2", "(-3)%", "\"a\"\"b\"&B2", "IF(A1<>2,TRUE,#N/A)", "1<2", "(1<2)&\"x\"", "SUM(A1:$B$2,3)", "2^(3^2)", "10%%", "1>=(#REF!<=\"B\")"] {
+		assert sheet.write_node(sheet.parse_formula(t)?, 0) == t
+	}
+	assert sheet.write_node(sheet.parse_formula(" ((1 + 2)) + sum( a1 : b2 ) ")?, 0) == "1+2+SUM(A1:B2)"
+}
+
+test "columns and CSV" {
+	s := sheet.new_sheet()
+	sheet.load(s, "name,price\n\"nuts, mixed\",2.5\nbolts,\"=B2*4\"\n")?
+	assert sheet.command(s, "show")? == "  | A           | B
+1 | name        | price
+2 | nuts, mixed |   2.5
+3 | bolts       |    10"
+	assert sheet.saved(s) == "name,price\n\"nuts, mixed\",2.5\nbolts,=B2*4\n"
+	assert sheet.col_name(0) == "A" && sheet.col_name(25) == "Z" && sheet.col_name(26) == "AA" && sheet.col_name(701) == "ZZ"
+	for col in [0, 25, 26, 51, 52, 701] {
+		r := sheet.read_ref(sheet.col_name(col) + "7") or sheet.Ref{}
+		assert r.col == col && r.row == 6
+	}
+}

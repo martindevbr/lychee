@@ -1,0 +1,132 @@
+// The commands that a person or a script gives.
+
+import "std/csv"
+import "std/fs"
+
+const HELP = "set A1 TEXT | get A1 | formula A1 | copy A1 B1:B9 | insert ROW N | delete ROW N | undo | show | load FILE | save FILE | cells"
+
+fn need_ref(w []str, i int) !Ref {
+	if i >= len(w) { fail "a cell is missing" }
+	return read_ref(w[i]) or no_ref(w[i])?
+}
+
+fn no_ref(s str) !Ref { fail "'${s}' is no cell" }
+
+fn need_box(w []str, i int) !Box {
+	if i >= len(w) { fail "a range is missing" }
+	ends := split(w[i], ":")
+	a := need_ref(ends, 0)?
+	if len(ends) == 1 { return box(a, a) }
+	return box(a, need_ref(ends, 1)?)
+}
+
+fn need_count(w []str, i int, most int) !int {
+	if i >= len(w) || !is_digits(w[i]) { fail "a number is missing" }
+	n := parse_int(w[i])?
+	if n < 1 || n > most { fail "${n} is not between 1 and ${most}" }
+	return n
+}
+
+// Does one command, and gives what it has to say.
+fn command(s Sheet, line str) !str {
+	w := split(line, " ")
+	what := w[0]
+	if what == "set" {
+		r := need_ref(w, 1)?
+		text := join(w[2..], " ")
+		change(s, [place(r.row, r.col)], [text])?
+		return ""
+	}
+	if what == "get" {
+		r := need_ref(w, 1)?
+		return show(value_at(s, place(r.row, r.col)))
+	}
+	if what == "formula" {
+		r := need_ref(w, 1)?
+		return text_at(s, place(r.row, r.col))
+	}
+	if what == "copy" {
+		r := need_ref(w, 1)?
+		copy_cell(s, place(r.row, r.col), need_box(w, 2)?)?
+		return ""
+	}
+	if what == "insert" || what == "delete" {
+		row := need_count(w, 1, MAX_ROW)?
+		n := need_count(w, 2, 10000)?
+		if what == "delete" { n = -n }
+		change_rows(s, row - 1, n)?
+		return ""
+	}
+	if what == "undo" {
+		if !undo(s) { fail "nothing to undo" }
+		return ""
+	}
+	if what == "show" { return table(s) }
+	if what == "cells" {
+		places := keys(s.cells)
+		sort_ints(places)
+		return join(map(places, p => "${place_text(p)} ${show(value_at(s, p))}"), "\n")
+	}
+	if what == "load" {
+		load(s, read_file(join(w[1..], " "))?)?
+		return ""
+	}
+	if what == "save" {
+		write_file(join(w[1..], " "), saved(s))?
+		return ""
+	}
+	if what == "help" { return HELP }
+	fail "unknown command '${what}'"
+}
+
+fn load(s Sheet, text str) ! {
+	places := make([]int, 0)
+	texts := make([]str, 0)
+	for row, fields in csv_parse(text)? {
+		for col, f in fields {
+			if col >= MAX_COL || row >= MAX_ROW { fail "too large" }
+			append(places, place(row, col))
+			append(texts, f)
+		}
+	}
+	change(s, places, texts)?
+}
+
+// All cells as CSV, formulas as formulas.
+fn saved(s Sheet) str {
+	b := extent(s)
+	rows := make([][]str, 0)
+	for row in 0..b.bottom + 1 { append(rows, map(make([]int, b.right + 1), _ => "")) }
+	for p in keys(s.cells) { rows[p / MAX_COL][p % MAX_COL] = text_at(s, p) }
+	return csv_text(rows)
+}
+
+// The values in columns: numbers to the right, texts to the left.
+fn table(s Sheet) str {
+	b := extent(s)
+	if b.bottom < 0 { return "" }
+	wide := make([]int, b.right + 1, 1)
+	for p, c in s.cells { wide[p % MAX_COL] = max(wide[p % MAX_COL], min(24, len(show(c.value)))) }
+	margin := len(str(b.bottom + 1))
+	out := make([]str, 0)
+	head := [pad_left("", margin)]
+	for col in 0..b.right + 1 { append(head, pad_right(col_name(col), wide[col])) }
+	append(out, trim_end(join(head, " | ")))
+	for row in 0..b.bottom + 1 {
+		line := [pad_left(str(row + 1), margin)]
+		for col in 0..b.right + 1 {
+			v := value_at(s, place(row, col))
+			t := show(v)
+			if len(t) > 24 { t = t[..23] + "~" }
+			if kind_rank(v) == 0 { append(line, pad_left(t, wide[col])) } else { append(line, pad_right(t, wide[col])) }
+		}
+		append(out, trim_end(join(line, " | ")))
+	}
+	return join(out, "\n")
+}
+
+fn trim_end(s str) str {
+	n := len(s)
+	while n > 0 && s[n - 1] == ' ' { n -= 1 }
+	return s[..n]
+}

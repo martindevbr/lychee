@@ -1,0 +1,160 @@
+// What a cell can hold, and how that is written.
+
+enum Value {
+	Empty
+	Num(float)
+	Text(str)
+	Truth(bool)
+	// "#DIV/0!" and the like: every formula that uses one gives it on.
+	Bad(str)
+	// a range of cells, row by row; only as an argument of a function
+	Area(int, []Value)
+}
+
+const DIV = "#DIV/0!"
+const VALUE = "#VALUE!"
+const REF = "#REF!"
+const NAME = "#NAME?"
+const NA = "#N/A"
+const NUM = "#NUM!"
+const CYCLE = "#CYCLE!"
+const ERRORS = ["#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#N/A", "#NUM!", "#CYCLE!"]
+
+fn show(v Value) str {
+	match v {
+		Empty { return "" }
+		Num(x) { return show_number(x) }
+		Text(s) { return s }
+		Truth(b) {
+			if b { return "TRUE" }
+			return "FALSE"
+		}
+		Bad(e) { return e }
+		Area(_, _) { return VALUE }
+	}
+}
+
+// Whole numbers without a point, others with ten decimals at most.
+fn show_number(x float) str {
+	if x != x || abs(x) > 1e300 { return NUM }
+	if abs(x) < 1e15 && float(round(x)) == x { return str(round(x)) }
+	if abs(x) >= 1e15 || abs(x) < 1e-6 { return str(x) }
+	s := fmt(x, 10)
+	n := len(s)
+	while s[n - 1] == '0' { n -= 1 }
+	if s[n - 1] == '.' { n -= 1 }
+	return s[..n]
+}
+
+// What somebody types into a cell that is no formula.
+fn read_value(s str) Value {
+	if s == "" { return Empty }
+	if s[0] == '\'' { return Text(s[1..]) }
+	if upper(s) == "TRUE" { return Truth(true) }
+	if upper(s) == "FALSE" { return Truth(false) }
+	if ends_with(s, "%") {
+		if x := number(s[..len(s) - 1]) { return Num(x / 100) }
+	}
+	if x := number(s) { return Num(x) }
+	return Text(s)
+}
+
+// A number as people write it: no nan, no inf.
+fn number(s str) ?float {
+	t := trim(s)
+	if t == "" || !(is_digit(t[len(t) - 1]) || is_digit(t[0])) { return none }
+	return parse_float(t) or return none
+}
+
+fn is_blank(v Value) bool {
+	match v {
+		Empty { return true }
+		Text(s) { return s == "" }
+		else { return false }
+	}
+}
+
+// The number that a value is in a sum: an empty cell is 0, and a text that looks like one counts.
+fn to_num(v Value) !float {
+	match v {
+		Empty { return 0 }
+		Num(x) { return x }
+		Truth(b) {
+			if b { return 1 }
+			return 0
+		}
+		Text(s) { return number(s) or fail_with(VALUE)? }
+		Bad(e) { fail e }
+		Area(_, _) { fail VALUE }
+	}
+}
+
+fn fail_with(e str) !float { fail e }
+
+fn to_text(v Value) !str {
+	match v {
+		Bad(e) { fail e }
+		Area(_, _) { fail VALUE }
+		else { return show(v) }
+	}
+}
+
+fn to_truth(v Value) !bool {
+	match v {
+		Truth(b) { return b }
+		Num(x) { return x != 0 }
+		Empty { return false }
+		Text(s) {
+			if upper(s) == "TRUE" { return true }
+			if upper(s) == "FALSE" { return false }
+			fail VALUE
+		}
+		Bad(e) { fail e }
+		Area(_, _) { fail VALUE }
+	}
+}
+
+fn kind_rank(v Value) int {
+	match v {
+		Num(_) { return 0 }
+		Text(_) { return 1 }
+		Truth(_) { return 2 }
+		else { return 3 }
+	}
+}
+
+// -1, 0 or 1. Numbers come before texts and texts before truths; case does not count in texts.
+fn compare(a Value, b Value) !int {
+	a = settled(a, b)?
+	b = settled(b, a)?
+	ra := kind_rank(a)
+	rb := kind_rank(b)
+	if ra != rb { return order(ra, rb) }
+	match a {
+		Num(x) { return order(x, to_num(b)?) }
+		Text(s) { return order(lower(s), lower(to_text(b)?)) }
+		Truth(x) { return order(int(x), int(to_truth(b)?)) }
+		else { return 0 }
+	}
+}
+
+fn order[T](a T, b T) int {
+	if a < b { return -1 }
+	return int(a > b)
+}
+
+// An empty cell is 0, "" or FALSE, whatever it is compared with.
+fn settled(v Value, other Value) !Value {
+	match v {
+		Bad(e) { fail e }
+		Area(_, _) { fail VALUE }
+		Empty {
+			match other {
+				Text(_) { return Text("") }
+				Truth(_) { return Truth(false) }
+				else { return Num(0) }
+			}
+		}
+		else { return v }
+	}
+}
