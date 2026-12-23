@@ -1,0 +1,206 @@
+// Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them.
+
+import "std/oauth"
+import "std/oauth_fetch"
+import "std/crypto"
+import "std/encoding"
+import "std/json"
+
+struct OauthKey {
+	kid str
+	// "RS256" or "ES256": what it is used for.
+	alg str
+	// RSA: modulus and exponent. EC: the uncompressed point in n.
+	n []byte
+	e []byte
+}
+
+struct OauthJwk {
+	kty str
+	kid ?str
+	use ?str
+	alg ?str
+	n ?str
+	e ?str
+	crv ?str
+	x ?str
+	y ?str
+}
+
+// Clocks may differ this much, in seconds.
+const __OAUTH_SKEW = 120
+
+// The keys of a JWK set that can sign ID tokens; others in it are passed over. At most 100.
+fn __oauth_read_keys(text str) ![]OauthKey {
+	bad := "oauth: the keys of the provider cannot be read"
+	out := make([]OauthKey, 0)
+	set := json_parse(text) catch e { fail bad }
+	if list := json_get(set, "keys") {
+		match list {
+			JList(xs) {
+				for x in xs {
+					k := json_decode[OauthJwk](json_text(x)) catch e { continue }
+					if key := __oauth_key(k) {
+						if len(out) < 100 { append(out, key) }
+					}
+				}
+			}
+			else { fail bad }
+		}
+	} else {
+		fail bad
+	}
+	if len(out) == 0 { fail "oauth: the provider has no key for RS256 or ES256" }
+	return out
+}
+
+fn __oauth_key(k OauthJwk) ?OauthKey {
+	if (k.use or "sig") != "sig" { return none }
+	if k.kty == "RSA" && (k.alg or "RS256") == "RS256" {
+		n := base64url_decode(k.n or "") or []
+		e := base64url_decode(k.e or "") or []
+		while len(n) > 0 && n[0] == 0 { n = n[1..] }
+		// 2048 to 8192 bits, and an odd exponent above 1.
+		if len(n) < 256 || (len(n) == 256 && n[0] < 128) || len(n) > 1024 || len(e) == 0 || len(e) > 4 || e[len(e) - 1] & 1 == 0 || (len(e) == 1 && e[0] < 3) { return none }
+		return OauthKey{kid: k.kid or "", alg: "RS256", n: n, e: e}
+	}
+	if k.kty == "EC" && (k.alg or "ES256") == "ES256" && (k.crv or "") == "P-256" {
+		x := base64url_decode(k.x or "") or []
+		y := base64url_decode(k.y or "") or []
+		if len(x) != 32 || len(y) != 32 { return none }
+		return OauthKey{kid: k.kid or "", alg: "ES256", n: __oauth_point(x, y)}
+	}
+	return none
+}
+
+// A point in the uncompressed form.
+fn __oauth_point(x []byte, y []byte) []byte {
+	p := [byte(4)]
+	for b in x { append(p, b) }
+	for b in y { append(p, b) }
+	return p
+}
+
+// Whether sig is the signature of a key over data. raw: an ES256 signature is two numbers of 32
+// bytes, as in tokens, and not DER, as in passkeys.
+fn __oauth_signed(key OauthKey, data []byte, sig []byte, raw bool) bool {
+	digest := sha256(data)
+	if key.alg == "RS256" { return rsa_verify(key.n, key.e, "sha256", digest, sig) }
+	if key.alg != "ES256" { return false }
+	if !raw { return ecdsa_verify("P-256", key.n, digest, sig) }
+	if len(sig) != 64 { return false }
+	body := make([]byte, 0)
+	for half in [sig[..32], sig[32..]] {
+		while len(half) > 1 && half[0] == 0 { half = half[1..] }
+		if half[0] >= 128 { half = __cr_cat([byte(0)], half) }
+		append(body, 2)
+		append(body, byte(len(half)))
+		for b in half { append(body, b) }
+	}
+	return ecdsa_verify("P-256", key.n, digest, __cr_cat([byte(0x30), byte(len(body))], body))
+}
+
+// The claims of an ID token, all of it checked but the nonce.
+fn __oauth_claims(o Oauth, token str, now int) !Json {
+	bad := "oauth: the token of the provider cannot be read"
+	parts := split(token, ".")
+	if len(token) > 65536 || len(parts) != 3 { fail bad }
+	head := json_parse(str(base64url_decode(parts[0]) or [])) catch e { fail bad }
+	sig := base64url_decode(parts[2]) or []
+	alg := __oauth_text(head, "alg")
+	// The list is ours: "none", and HMAC with a public key as its secret, are not on it.
+	if alg != "RS256" && alg != "ES256" { fail "oauth: the token is signed in a way that is not accepted" }
+	if json_get(head, "crit") != none { fail "oauth: the token asks for something that is not known here" }
+	kid := __oauth_text(head, "kid")
+	data := bytes(parts[0] + "." + parts[1])
+	good := __oauth_by(__oauth_keys(o, false)?, alg, kid, data, sig)
+	if !good { good = __oauth_by(__oauth_keys(o, true)?, alg, kid, data, sig) }
+	if !good { fail "oauth: the token is not signed by the provider" }
+	j := json_parse(str(base64url_decode(parts[1]) or [])) catch e { fail bad }
+	if __oauth_text(j, "iss") != o.issuer { fail "oauth: the token is of another provider" }
+	__oauth_for_us(j, o.client)?
+	exp := __oauth_moment(j, "exp")
+	iat := __oauth_moment(j, "iat")
+	if exp < 0 || iat < 0 { fail bad }
+	if now >= exp + __OAUTH_SKEW { fail "oauth: the token has ended" }
+	if iat > now + __OAUTH_SKEW || __oauth_moment(j, "nbf") > now + __OAUTH_SKEW { fail "oauth: the token is of a time to come: check the clock" }
+	sub := __oauth_text(j, "sub")
+	if sub == "" || len(sub) > 255 { fail bad }
+	return j
+}
+
+// Tries the key with the name that the token gives, or without a name each of the kind.
+fn __oauth_by(keys []OauthKey, alg str, kid str, data []byte, sig []byte) bool {
+	tried := 0
+	for k in keys {
+		if k.alg != alg || (kid != "" && k.kid != kid) { continue }
+		tried += 1
+		if tried > 10 { return false }
+		if __oauth_signed(k, data, sig, true) { return true }
+	}
+	return false
+}
+
+fn __oauth_for_us(j Json, client str) ! {
+	bad := "oauth: the token is for another site"
+	many := false
+	ours := false
+	if aud := json_get(j, "aud") {
+		match aud {
+			JStr(s) { ours = s == client }
+			JList(xs) {
+				many = len(xs) != 1
+				ours = contains(xs, JStr(client))
+			}
+			else { }
+		}
+	}
+	if !ours { fail bad }
+	if azp := json_get(j, "azp") {
+		if azp != JStr(client) { fail bad }
+	} else if many {
+		fail bad
+	}
+}
+
+// The token of access belongs to this ID token, when that says so.
+fn __oauth_at_hash(j Json, token str) ! {
+	if json_get(j, "at_hash") == none { return }
+	if __oauth_text(j, "at_hash") != base64url_encode(sha256(bytes(token))[..16]) { fail "oauth: the tokens do not belong together" }
+}
+
+// A text of an object, "" when it is none.
+fn __oauth_text(j Json, key str) str {
+	if v := json_get(j, key) {
+		match v {
+			JStr(s) { return s }
+			else { }
+		}
+	}
+	return ""
+}
+
+// A moment in seconds, or -1.
+fn __oauth_moment(j Json, key str) int {
+	if v := json_get(j, key) {
+		match v {
+			JNum(x) {
+				if x >= 0 && x < 1e12 { return int(x) }
+			}
+			else { }
+		}
+	}
+	return -1
+}
+
+fn __oauth_id(o Oauth, who str) str {
+	return "${o.issuer}#${who}"
+}
+
+fn __oauth_who(o Oauth, user OauthUser, j Json) {
+	user.id = __oauth_id(o, __oauth_text(j, "sub"))
+	user.name = __oauth_text(j, "name")
+	user.claims = json_text(j)
+	v := json_get(j, "email_verified") or JNull
+	if v == JBool(true) || v == JStr("true") { user.email = __oauth_text(j, "email") }
+}

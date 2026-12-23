@@ -1,0 +1,229 @@
+// std/oauth against a small provider on a thread of this program. What a provider and a device can
+// lie about is in tests/tools/oauth_check.py, a real browser in tests/tools/passkey_browser.py.
+
+import "std/oauth"
+import "std/x509"
+
+// ---- the provider ----
+
+struct Role {
+	// What to give for the next code: an answer of the token address.
+	next chan str
+	// The bodies of the questions there, with the header Authorization in front.
+	asked chan str
+	issuer chan str
+}
+
+// The keys of RFC 7515, appendix A.2 (RSA) and A.3 (P-256).
+const KEYS = "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"a2\",\"n\":\"ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ\",\"e\":\"AQAB\"},{\"kty\":\"EC\",\"kid\":\"a3\",\"crv\":\"P-256\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\"y\":\"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\"},OURS]}"
+const A2 = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw"
+const A3 = "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU1Q"
+
+fn secret_key() []byte { return sha256(bytes("the key of this provider")) }
+
+fn ours() str {
+	p := ecdsa_public("P-256", secret_key()) or []
+	return "{\"kty\":\"EC\",\"kid\":\"ours\",\"use\":\"sig\",\"crv\":\"P-256\",\"x\":\"${base64url_encode(p[1..33])}\",\"y\":\"${base64url_encode(p[33..])}\"}"
+}
+
+// A signature in DER as the two numbers of a token.
+fn raw_of(der []byte) []byte {
+	out := make([]byte, 0)
+	at := 2
+	for i in 0..2 {
+		n := int(der[at + 1])
+		half := der[at + 2..at + 2 + n]
+		while len(half) > 32 { half = half[1..] }
+		for k in 0..32 - len(half) { append(out, 0) }
+		for b in half { append(out, b) }
+		at += 2 + n
+	}
+	return out
+}
+
+fn token_of(claims str) !str {
+	text := base64url_encode(bytes("{\"alg\":\"ES256\",\"kid\":\"ours\"}")) + "." + base64url_encode(bytes(claims))
+	return text + "." + base64url_encode(raw_of(ecdsa_sign("P-256", secret_key(), sha256(bytes(text)))?))
+}
+
+fn reply(json str) Response { return Response{status: 200, type: "application/json", body: json} }
+
+fn provider(req Request, r Role) !Response {
+	issuer := "http://" + req.headers["host"]
+	if req.path == "/.well-known/openid-configuration" {
+		return reply("{\"issuer\":\"${issuer}\",\"authorization_endpoint\":\"${issuer}/a\",\"token_endpoint\":\"${issuer}/t\",\"jwks_uri\":\"${issuer}/k\",\"token_endpoint_auth_methods_supported\":[\"client_secret_post\"]}")
+	}
+	if req.path == "/k" { return reply(replace(KEYS, "OURS", ours())) }
+	if req.path == "/t" {
+		send(r.asked, (req.headers["authorization"] or "") + "|" + req.body)
+		return reply(recv(r.next)?)
+	}
+	if req.headers["authorization"] != "Bearer acc" { return Response{status: 401, body: "{}"} }
+	if req.path == "/user" { return reply("{\"id\":583231,\"login\":\"octo\",\"name\":null}") }
+	if req.path == "/emails" { return reply("[{\"email\":\"a@x\",\"primary\":true,\"verified\":false},{\"email\":\"b@x\",\"primary\":false,\"verified\":true}]") }
+	return Response{status: 404}
+}
+
+fn run_provider(r Role) {
+	http_serve(0, provider, r) catch e { println(e) }
+}
+
+fn start_provider() !Role {
+	r := Role{next: make(chan str), asked: make(chan str), issuer: make(chan str)}
+	spawn(run_provider, r)
+	send(r.issuer, "http://127.0.0.1:${http_port()?}")
+	return r
+}
+
+fn issuer_of(r Role) !str {
+	i := recv(r.issuer)?
+	send(r.issuer, i)
+	return i
+}
+
+// ---- a visitor ----
+
+struct Visitor {
+	cookie str
+}
+
+fn context(v Visitor, query str) Ctx {
+	return web(Request{method: "GET", path: "/", query: query, headers: {"cookie": v.cookie, "host": "localhost:1"}}, Web{key: bytes(repeat("k", 32))})
+}
+
+fn kept(v Visitor, r Response) Response {
+	if has(r.headers, "Set-Cookie") { v.cookie = split(r.headers["Set-Cookie"], ";")[0] }
+	return r
+}
+
+// Goes to the provider and gives what stands in the address.
+fn go(v Visitor, o Oauth, next str) !map[str]str {
+	c := context(v, "")
+	r := kept(v, oauth_start(c, o, next)?)
+	to := r.headers["Location"]
+	return query_parse(to[find(to, "?")..])
+}
+
+fn come(v Visitor, o Oauth, state str) !OauthUser {
+	c := context(v, "code=c1&state=${state}")
+	u := oauth_finish(c, o) catch e {
+		kept(v, web_text(c, 403, e))
+		fail e
+	}
+	kept(v, web_text(c, 200, ""))
+	return u
+}
+
+fn claims_for(issuer str, nonce str, more str) str {
+	now := unix_time()
+	return "{\"iss\":\"${issuer}\",\"aud\":\"me\",\"sub\":\"7\",\"iat\":${now},\"exp\":${now + 60},\"nonce\":\"${nonce}\"${more}}"
+}
+
+test "what cannot be set up" {
+	for bad in ["http://accounts.example.com", "accounts.example.com", "ftp://localhost", "https://", "", "https://a.example/#x", "http://localhost.evil.example"] {
+		assert starts_with(error_of(oauth_setup(bad, "me", "s", "https://site.example/back")) or "", "oauth: the issuer")
+		assert starts_with(error_of(oauth_setup("https://a.example", "me", "s", bad)) or "", "oauth: the address to come back to")
+	}
+	assert error_of(oauth_setup("https://a.example", "", "s", "https://site.example/back")) == "oauth: no client id"
+	assert !contains("${oauth_setup("https://a.example", "me", "hidden", "https://site.example/back")?}", "hidden")
+	// Where nobody answers, the site goes on.
+	o := oauth_setup("http://127.0.0.1:1", "me", "s", "http://localhost/back")?
+	assert starts_with(error_of(go(Visitor{}, o, "/")) or "", "oauth: cannot connect")
+	assert oauth_logout(context(Visitor{}, ""), o, "/bye").headers["Location"] == "/bye"
+}
+
+test "in, renewed and out" {
+	r := start_provider()?
+	issuer := issuer_of(r)?
+	o := oauth_setup(issuer, "me", "sec ret", "http://localhost:1/back")?
+	o.params = {"prompt": "login", "state": "mine", "scope": "mine"}
+	v := Visitor{}
+	q := go(v, o, "/x?y=1")?
+	assert q["prompt"] == "login" && q["state"] != "mine" && q["scope"] == "openid email profile"
+	t := token_of(claims_for(issuer, q["nonce"], ",\"email\":\"a@x\",\"email_verified\":true,\"name\":\"Ann\""))?
+	send(r.next, "{\"access_token\":\"acc\",\"token_type\":\"bearer\",\"expires_in\":100,\"refresh_token\":\"r1\",\"id_token\":\"${t}\"}")
+	u := come(v, o, q["state"])?
+	assert u.id == issuer + "#7" && u.email == "a@x" && u.name == "Ann" && u.next == "/x?y=1"
+	assert u.token == "acc" && u.refresh == "r1" && abs(u.ends - unix_time() - 100) < 5 && contains(u.claims, "\"sub\":\"7\"")
+	f := query_parse(split(recv(r.asked)?, "|")[1])
+	// The provider takes the secret in the form only. RFC 7636: the verifier gives the challenge.
+	assert f["client_secret"] == "sec ret" && f["client_id"] == "me" && f["redirect_uri"] == o.back && f["code"] == "c1"
+	assert base64url_encode(sha256(bytes(f["code_verifier"]))) == q["code_challenge"] && len(f["code_verifier"]) >= 43
+
+	send(r.next, "{\"access_token\":\"acc2\",\"token_type\":\"Bearer\"}")
+	oauth_refresh(o, u)?
+	assert u.token == "acc2" && u.refresh == "r1" && u.ends == 0
+	assert contains(recv(r.asked)?, "refresh_token=r1")
+	// Tokens of somebody else are no renewal.
+	other := token_of(replace(claims_for(issuer, "", ""), "\"sub\":\"7\"", "\"sub\":\"8\""))?
+	send(r.next, "{\"access_token\":\"acc3\",\"token_type\":\"Bearer\",\"id_token\":\"${other}\"}")
+	assert error_of(oauth_refresh(o, u)) == "oauth: the new token is for somebody else" && u.token == "acc2"
+	send(r.next, "{\"error\":\"invalid_grant\"}")
+	assert error_of(oauth_refresh(o, u)) == "oauth: the provider refused: invalid_grant"
+	assert contains(error_of(oauth_refresh(o, OauthUser{})) or "", "offline_access")
+	// This provider has no page for the end.
+	assert oauth_logout(context(v, ""), o, "https://evil.example").headers["Location"] == "/"
+}
+
+test "the signatures of RFC 7515" {
+	r := start_provider()?
+	o := oauth_setup(issuer_of(r)?, "me", "s", "http://localhost:1/back")?
+	for good in [A2, A3] {
+		for i in 0..3 {
+			t := good
+			// The signature, then the claims, with one letter changed.
+			if i == 1 { t = good[..len(good) - 20] + "AAAA" + good[len(good) - 16..] }
+			if i == 2 { t = replace(good, ".eyJpc3MiOiJqb2Ui", ".eyJpc3MiOiJqb2Uj") }
+			v := Visitor{}
+			q := go(v, o, "/")?
+			send(r.next, "{\"access_token\":\"acc\",\"token_type\":\"Bearer\",\"id_token\":\"${t}\"}")
+			e := error_of(come(v, o, q["state"])) or ""
+			// Signed well, and not by our provider: "joe" says so himself.
+			if i == 0 { assert e == "oauth: the token is of another provider" } else { assert e == "oauth: the token is not signed by the provider" }
+		}
+	}
+}
+
+test "a provider without OpenID" {
+	r := start_provider()?
+	issuer := issuer_of(r)?
+	g := oauth_setup("https://github.com", "me", "s", "https://site.example/back")?
+	assert g.login_url == "https://github.com/login/oauth/authorize" && g.user_url == "https://api.github.com/user"
+	assert starts_with(kept(Visitor{}, oauth_start(context(Visitor{}, ""), g, "/")?).headers["Location"], g.login_url + "?response_type=code&client_id=me&redirect_uri=https%3A%2F%2Fsite.example%2Fback&")
+	o := oauth_setup(issuer, "me", "s", "http://localhost:1/back")?
+	o.login_url = issuer + "/a"
+	o.token_url = issuer + "/t"
+	o.user_url = issuer + "/user"
+	o.emails_url = issuer + "/emails"
+	v := Visitor{}
+	q := go(v, o, "/")?
+	assert !has(q, "nonce") && has(q, "code_challenge")
+	send(r.next, "{\"access_token\":\"acc\",\"token_type\":\"bearer\"}")
+	u := come(v, o, q["state"])?
+	// The first mailbox is not checked, and the checked one is not the main one.
+	assert u.id == issuer + "#583231" && u.name == "octo" && u.email == ""
+	q = go(v, o, "/")?
+	send(r.next, "{\"access_token\":\"wrong\",\"token_type\":\"bearer\"}")
+	assert contains(error_of(come(v, o, q["state"])) or "", "does not say who this is (status 401)")
+}
+
+test "answers of one provider are not for another" {
+	r := start_provider()?
+	issuer := issuer_of(r)?
+	a := oauth_setup(issuer, "me", "s", "http://localhost:1/back")?
+	b := oauth_setup(issuer, "me", "s", "http://localhost:1/other")?
+	v := Visitor{}
+	q := go(v, a, "/")?
+	assert contains(error_of(come(v, b, q["state"])) or "", "not known here")
+	// And it is used up by that.
+	assert contains(error_of(come(v, a, q["state"])) or "", "not known here")
+}
+
+test "the script and the question for passkeys" {
+	s := passkey_script()
+	assert contains(s.body, "navigator.credentials.create") && !contains(s.body, "\\\\")
+	c := context(Visitor{}, "")
+	r := passkey_options(c, "7", "A \"quoted\" name")
+	assert contains(r.body, "\"name\":\"A \\\"quoted\\\" name\"") && contains(r.body, "\"rp\":{\"id\":\"localhost\"") && !contains(r.body, "\"id\":\"7\"")
+	assert starts_with(error_of(passkey_add(context(Visitor{}, ""))) or "", "passkey: the answer of the browser")
+}

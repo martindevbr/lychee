@@ -1,0 +1,198 @@
+// Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer.
+//
+//	if route(c, "POST", "/passkey/new") { return passkey_options(c, user, name) }     signed in already
+//	if route(c, "POST", "/passkey/add") { db_insert(db, "passkeys", passkey_add(c)?)? }
+//	if route(c, "POST", "/passkey/ask") { return passkey_options(c, "", "") }
+//	if route(c, "POST", "/passkey/login") { web_login(c, passkey_check(c, find)?.user) }
+//
+// and passkey_script() as a file for buttons in the page. The device makes a pair of keys for each
+// site and account; the site keeps the public one. Attestation, the maker's word about the
+// device, is neither asked for nor looked at.
+
+import "std/oauth"
+import "std/oauth_token"
+import "std/passkey_read"
+
+// What to keep for each passkey, a row of a table. Look it up by `credential`.
+struct Passkey {
+	credential str
+	// The account it was added to.
+	user str
+	key str
+	// The name of the site it was made for.
+	site str
+	// Goes up with each use on devices that count, and never down unless there is a copy.
+	count int
+}
+
+struct PasskeyAnswer {
+	rawId str
+	response PasskeySaid
+}
+
+struct PasskeySaid {
+	clientDataJSON str
+	attestationObject ?str
+	authenticatorData ?str
+	signature ?str
+	userHandle ?str
+}
+
+struct PasskeyClient {
+	type str
+	challenge str
+	origin str
+	crossOrigin ?bool
+}
+
+// The question for the browser, as JSON: to add a passkey to the account `user`, shown on the
+// device as name, or with user "" to sign in. The random part is good once, for ten minutes.
+fn passkey_options(c Ctx, user str, name str) Response {
+	challenge := base64url_encode(random_bytes(32))
+	c.session["passkey"] = "${challenge}.${unix_time()}.${url_encode(user)}"
+	site := json_quote(__passkey_site(c))
+	common := "\"challenge\":\"${challenge}\",\"timeout\":300000"
+	if user == "" { return web_json(c, 200, "{${common},\"rpId\":${site},\"userVerification\":\"required\"}") }
+	who := "{\"id\":\"${__passkey_handle(c, user)}\",\"name\":${json_quote(name)},\"displayName\":${json_quote(name)}}"
+	return web_json(c, 200, "{${common},\"rp\":{\"id\":${site},\"name\":${site}},\"user\":${who},\"pubKeyCredParams\":[{\"type\":\"public-key\",\"alg\":-7},{\"type\":\"public-key\",\"alg\":-257}],\"authenticatorSelection\":{\"residentKey\":\"required\",\"requireResidentKey\":true,\"userVerification\":\"required\"},\"attestation\":\"none\"}")
+}
+
+// Checks the browser's answer to passkey_options(c, user, name), and gives what to keep. The
+// account is the one of the question.
+fn passkey_add(c Ctx) !Passkey {
+	a := __passkey_answer(c)?
+	asked := __passkey_recall(c)?
+	if asked[1] == "" { fail "passkey: this was asked for signing in, not for adding one" }
+	__passkey_client(c, a, "webauthn.create", asked[0])?
+	d := __passkey_attested(base64url_decode(a.response.attestationObject or "") or [])?
+	__passkey_flags(d, __passkey_site(c))?
+	if len(d.key) == 0 || base64url_encode(d.id) != a.rawId { fail __PASSKEY_BAD }
+	return Passkey{credential: a.rawId, user: asked[1], key: __passkey_key_text(__passkey_cose(d.key)?), site: __passkey_site(c), count: d.count}
+}
+
+// Checks the browser's answer to passkey_options(c, "", ""). find gets the credential and gives
+// the Passkey that was kept for it. Returns it with its new count: keep that, and sign in its user.
+fn passkey_check(c Ctx, find fn(str) !?Passkey) !Passkey {
+	a := __passkey_answer(c)?
+	asked := __passkey_recall(c)?
+	if asked[1] != "" { fail "passkey: this was asked for adding one, not for signing in" }
+	__passkey_client(c, a, "webauthn.get", asked[0])?
+	kept := find(a.rawId)?
+	if p := kept {
+		if p.credential != a.rawId { fail "passkey: this one is not known here" }
+		if h := a.response.userHandle {
+			if h != "" && h != __passkey_handle(c, p.user) { fail "passkey: it belongs to another account" }
+		}
+		raw := base64url_decode(a.response.authenticatorData or "") or []
+		d := __passkey_data(raw)?
+		if p.site != __passkey_site(c) { fail "passkey: it was made for another site" }
+		__passkey_flags(d, p.site)?
+		client := base64url_decode(a.response.clientDataJSON) or []
+		sig := base64url_decode(a.response.signature or "") or []
+		if !__oauth_signed(__passkey_key_of(p.key)?, __cr_cat(raw, sha256(client)), sig, false) { fail "passkey: the signature is wrong" }
+		if (d.count != 0 || p.count != 0) && d.count <= p.count { fail "passkey: its count went back: there may be a copy of it" }
+		return Passkey{credential: p.credential, user: p.user, key: p.key, site: p.site, count: d.count}
+	}
+	fail "passkey: this one is not known here"
+}
+
+const __PASSKEY_BAD = "passkey: the answer of the browser cannot be read"
+
+fn __passkey_answer(c Ctx) !PasskeyAnswer {
+	return json_decode[PasskeyAnswer](c.req.body) catch e { fail __PASSKEY_BAD }
+}
+
+// The random part of the question and the account. Good once.
+fn __passkey_recall(c Ctx) ![]str {
+	bad := "passkey: nothing was asked, or it took too long; try again"
+	p := split(c.session["passkey"] or "", ".")
+	if len(p) < 3 { fail bad }
+	delete(c.session, "passkey")
+	age := unix_time() - (parse_int(p[1]) or 0)
+	if age < 0 || age > __OAUTH_SECONDS || __oauth_used(c, p[0]) { fail bad }
+	return [p[0], url_decode(join(p[2..], "."))]
+}
+
+// The number that a device keeps for an account: it tells nothing about it.
+fn __passkey_handle(c Ctx, user str) str {
+	return base64url_encode(hmac_sha256(c.web.key, bytes("passkey|" + user)))
+}
+
+// The host that the browser sees, with its port. Only a proxy next to us is believed.
+fn __passkey_host(c Ctx) str {
+	h := c.req.headers
+	if __http_private(c.req.ip) && has(h, "x-forwarded-host") { return lower(trim(split(h["x-forwarded-host"], ",")[0])) }
+	return lower(h["host"] or "")
+}
+
+fn __passkey_site(c Ctx) str {
+	return split(__passkey_host(c), ":")[0]
+}
+
+// What the browser says that it did, and for which page. The browser writes the origin itself, so
+// a page of another site cannot pass on what a visitor does there.
+fn __passkey_client(c Ctx, a PasskeyAnswer, kind str, challenge str) ! {
+	text := str(base64url_decode(a.response.clientDataJSON) or [])
+	d := json_decode[PasskeyClient](text) catch e { fail __PASSKEY_BAD }
+	if d.type != kind || !same_text(d.challenge, challenge) { fail "passkey: the answer is not the one to our question" }
+	host := __passkey_host(c)
+	ok := d.origin == "https://" + host || (__passkey_site(c) == "localhost" && d.origin == "http://" + host)
+	if !ok || (d.crossOrigin or false) { fail "passkey: the answer comes from another site" }
+}
+
+fn __passkey_flags(d PasskeyData, site str) ! {
+	if !same_bytes(d.site, sha256(bytes(site))) { fail "passkey: it was made for another site" }
+	// Present, and recognized by the device: finger, face or PIN.
+	if d.flags & 1 == 0 || d.flags & 4 == 0 { fail "passkey: the device did not check who is there" }
+	// Copied to other devices, although it said that it cannot be.
+	if d.flags & 16 != 0 && d.flags & 8 == 0 { fail __PASSKEY_BAD }
+}
+
+// The script for the page, to be served as a file of the site:
+//	if route(c, "GET", "/passkey.js") { return passkey_script() }
+// It gives each button like this one its work:
+//	<button data-passkey="/passkey/new" data-send="/passkey/add" data-csrf="{{csrf}}">
+// asks at the first address, lets the device answer, and sends that to the second; then the
+// browser goes where that answer redirects. A failure is shown in an element with the attribute
+// data-passkey-error, or else in a message.
+fn passkey_script() Response {
+	return Response{status: 200, type: "text/javascript; charset=utf-8", headers: {"X-Content-Type-Options": "nosniff", "Cache-Control": "no-cache"}, body: __PASSKEY_JS}
+}
+
+const __PASSKEY_JS = "'use strict';
+(() => {
+	const bytes = s => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+	const text = b => b ? btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '') : null;
+	const post = async (url, csrf, body) => {
+		const r = await fetch(url, {method: 'POST', headers: {'X-CSRF-Token': csrf, 'Content-Type': 'application/json'}, body: body});
+		if (!r.ok) throw new Error(await r.text());
+		return r;
+	};
+	const run = async b => {
+		const o = await (await post(b.dataset.passkey, b.dataset.csrf, '')).json();
+		o.challenge = bytes(o.challenge);
+		let c;
+		if (o.user) {
+			o.user.id = bytes(o.user.id);
+			c = await navigator.credentials.create({publicKey: o});
+		} else {
+			c = await navigator.credentials.get({publicKey: o});
+		}
+		const a = c.response;
+		const r = await post(b.dataset.send, b.dataset.csrf, JSON.stringify({rawId: text(c.rawId), response: {
+			clientDataJSON: text(a.clientDataJSON), attestationObject: text(a.attestationObject),
+			authenticatorData: text(a.authenticatorData), signature: text(a.signature), userHandle: text(a.userHandle)}}));
+		if (r.redirected) location = r.url; else location.reload();
+	};
+	document.addEventListener('click', e => {
+		const b = e.target.closest('[data-passkey]');
+		if (!b) return;
+		e.preventDefault();
+		b.disabled = true;
+		run(b).catch(x => {
+			const at = document.querySelector('[data-passkey-error]');
+			if (at) at.textContent = x.message; else alert(x.message);
+		}).finally(() => { b.disabled = false; });
+	});
+})();
+"
