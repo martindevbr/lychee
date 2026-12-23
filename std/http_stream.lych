@@ -42,7 +42,11 @@ fn http_stream(method str, url str, headers map[str]str, body str) !HttpStream {
 	for k, v in headers { hs[lower(k)] = v }
 	// Not packed: a packed answer would come in other pieces than it was sent.
 	if !has(hs, "accept-encoding") { hs["accept-encoding"] = "identity" }
-	c := __hc_follow(upper(method), url, hs, body)?
+	return __http_stream_of(__hc_follow(upper(method), url, hs, body)?)
+}
+
+// The answer of a connection whose headers have been read.
+fn __http_stream_of(c HttpConn) HttpStream {
 	res := c.res or Response{}
 	c.net.link = __net_link(0)
 	c.net.turn = 0

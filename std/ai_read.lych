@@ -1,0 +1,404 @@
+// Part of std/ai: an answer put together from the pieces in which it comes, in both forms.
+
+import "std/json"
+import "std/ai_send"
+
+// What r.stop is besides the constants of std/ai: the model waits for tools, or the provider
+// wants to be asked to go on.
+const __AI_TOOLS = "tools"
+const __AI_PAUSE = "pause"
+// Most parts of one answer, and most bytes of it.
+const __AI_PARTS = 256
+const __AI_BYTES = 67108864
+
+// An answer under way.
+struct AiReader {
+	messages bool
+	model str
+	stop str
+	// Why the model refused.
+	refusal str
+	input int
+	output int
+	cached int
+	// Tokens that a cache of the provider took in, which /messages counts by themselves.
+	stored int
+	parts []AiPart
+	// Of /chat/completions: thoughts, as text and as list.
+	thoughts []byte
+	details []Json
+	size int
+	// What came is in the form of an answer: there is no asking again for nothing.
+	begun bool
+	message ?AiMessage
+}
+
+// A part of an answer: a text, a call, or something that only goes back as it was.
+struct AiPart {
+	index int
+	// "text", "tool_use" or another type of block.
+	kind str
+	id str
+	name str
+	text []byte
+	// The arguments of a call.
+	input []byte
+	sign []byte
+	// The block as it began, for /messages; what goes back with the call, for the other form.
+	block map[str]Json
+	raw str
+}
+
+fn __ai_str(j Json, key str) str {
+	if v := json_get(j, key) {
+		match v {
+			JStr(s) { return s }
+			else { }
+		}
+	}
+	return ""
+}
+
+// A count, or -1 when there is none that makes sense.
+fn __ai_int(j Json, key str) int {
+	if v := json_get(j, key) {
+		match v {
+			JNum(x) {
+				if x >= 0.0 && x < 1000000000000.0 { return int(x) }
+			}
+			else { }
+		}
+	}
+	return -1
+}
+
+fn __ai_list(j Json, key str) []Json {
+	if v := json_get(j, key) {
+		match v {
+			JList(xs) { return xs }
+			else { }
+		}
+	}
+	return []
+}
+
+fn __ai_field(j Json, key str) Json {
+	return json_get(j, key) or JNull
+}
+
+fn __ai_object(j Json) map[str]Json {
+	match j {
+		JObj(m) { return m }
+		else { }
+	}
+	return make(map[str]Json)
+}
+
+// Takes one event, or a whole answer when `whole`, and returns the text that it brought.
+fn __ai_feed(r AiReader, data str, whole bool) !str {
+	r.size += len(data)
+	if r.size > __AI_BYTES { fail __ai_error("the answer is longer than 64 MB", "answer") }
+	j := json_parse(data) catch e { fail __ai_error("the answer is not JSON: ${__ai_clean(e, "")}", "answer") }
+	if j == JNull || len(__ai_object(j)) == 0 { return "" }
+	problem := __ai_field(j, "error")
+	if problem != JNull { fail __ai_problem(0, problem) }
+	if !r.messages { return __ai_chunk(r, j, whole) }
+	if !whole { return __ai_block_event(r, j) }
+	text := __ai_begin(r, j)
+	for i, b in __ai_list(j, "content") { text += __ai_block(r, i, b)? }
+	__ai_ended(r, j)
+	return text
+}
+
+// ---- /messages ----
+
+fn __ai_block_event(r AiReader, j Json) !str {
+	kind := __ai_str(j, "type")
+	if kind == "message_start" { return __ai_begin(r, __ai_field(j, "message")) }
+	if kind == "content_block_start" { return __ai_block(r, __ai_int(j, "index"), __ai_field(j, "content_block")) }
+	if kind == "content_block_delta" {
+		d := __ai_field(j, "delta")
+		p := __ai_part(r, __ai_int(j, "index"))?
+		piece := __ai_str(d, "text")
+		push(p.text, piece)
+		// Thoughts are text of a part that is not shown.
+		push(p.text, __ai_str(d, "thinking"))
+		push(p.sign, __ai_str(d, "signature"))
+		push(p.input, __ai_str(d, "partial_json"))
+		cited := __ai_field(d, "citation")
+		if cited != JNull {
+			all := __ai_list(JObj(p.block), "citations")
+			append(all, cited)
+			p.block["citations"] = JList(all)
+		}
+		if p.kind == "text" { return piece }
+		return ""
+	}
+	if kind == "message_delta" {
+		__ai_ended(r, __ai_field(j, "delta"))
+		__ai_tokens(r, __ai_field(j, "usage"))
+	}
+	// Others, such as ping, and those that do not exist yet.
+	return ""
+}
+
+fn __ai_begin(r AiReader, message Json) str {
+	r.model = __ai_str(message, "model")
+	__ai_tokens(r, __ai_field(message, "usage"))
+	return ""
+}
+
+// The numbers of a later event are for the whole answer, not to be added.
+fn __ai_tokens(r AiReader, u Json) {
+	read := __ai_int(u, "input_tokens")
+	cached := __ai_int(u, "cache_read_input_tokens")
+	stored := __ai_int(u, "cache_creation_input_tokens")
+	wrote := __ai_int(u, "output_tokens")
+	// input is all that was read: what came from the cache and went into it as well.
+	fresh := r.input - r.cached - r.stored
+	if read >= 0 { fresh = read }
+	if cached >= 0 { r.cached = cached }
+	if stored >= 0 { r.stored = stored }
+	if wrote >= 0 { r.output = wrote }
+	r.input = fresh + r.cached + r.stored
+}
+
+fn __ai_block(r AiReader, index int, b Json) !str {
+	r.begun = true
+	if len(r.parts) >= __AI_PARTS { fail __ai_error("the answer has more than ${__AI_PARTS} parts", "answer") }
+	fields := __ai_object(b)
+	p := AiPart{index: index, kind: __ai_str(b, "type"), id: __ai_str(b, "id"), name: __ai_str(b, "name"), block: fields}
+	if p.kind == "thinking" { push(p.text, __ai_str(b, "thinking")) }
+	push(p.sign, __ai_str(b, "signature"))
+	append(r.parts, p)
+	if p.kind != "text" { return "" }
+	push(p.text, __ai_str(b, "text"))
+	return __ai_str(b, "text")
+}
+
+fn __ai_part(r AiReader, index int) !AiPart {
+	i := len(r.parts) - 1
+	while i >= 0 {
+		if r.parts[i].index == index { return r.parts[i] }
+		i -= 1
+	}
+	fail __ai_error("the answer has a piece of a part that never began", "answer")
+}
+
+fn __ai_ended(r AiReader, j Json) {
+	stop := __ai_str(j, "stop_reason")
+	if stop == "" { return }
+	r.stop = stop
+	if stop == "end_turn" || stop == "stop_sequence" { r.stop = "end" }
+	if stop == "max_tokens" || stop == "model_context_window_exceeded" { r.stop = "length" }
+	if stop == "tool_use" { r.stop = __AI_TOOLS }
+	if stop == "pause_turn" { r.stop = __AI_PAUSE }
+	if stop == "refusal" {
+		why := __ai_field(j, "stop_details")
+		r.refusal = __ai_str(why, "explanation")
+		if r.refusal == "" { r.refusal = __ai_str(why, "category") }
+		if r.refusal == "" { r.refusal = "no reason given" }
+	}
+}
+
+// ---- /chat/completions ----
+
+fn __ai_chunk(r AiReader, j Json, whole bool) !str {
+	if r.model == "" { r.model = __ai_str(j, "model") }
+	u := __ai_field(j, "usage")
+	read := __ai_int(u, "prompt_tokens")
+	wrote := __ai_int(u, "completion_tokens")
+	cached := __ai_int(__ai_field(u, "prompt_tokens_details"), "cached_tokens")
+	if read >= 0 { r.input = read }
+	if wrote >= 0 { r.output = wrote }
+	if cached >= 0 { r.cached = cached }
+	// Only the first of several answers, which nobody asked for.
+	for choice in __ai_list(j, "choices") {
+		if __ai_int(choice, "index") > 0 { continue }
+		key := "delta"
+		if whole { key = "message" }
+		d := __ai_field(choice, key)
+		piece := __ai_str(d, "content")
+		if piece != "" {
+			r.begun = true
+			if len(r.parts) == 0 || r.parts[0].kind != "text" { r.parts = __ai_first(AiPart{index: -1, kind: "text"}, r.parts) }
+			push(r.parts[0].text, piece)
+		}
+		r.refusal += __ai_str(d, "refusal")
+		push(r.thoughts, __ai_str(d, "reasoning_content"))
+		for t in __ai_list(d, "reasoning_details") { append(r.details, t) }
+		for call in __ai_list(d, "tool_calls") { __ai_call_piece(r, call)? }
+		stop := __ai_str(choice, "finish_reason")
+		if stop != "" {
+			r.stop = stop
+			if stop == "stop" { r.stop = "end" }
+			if stop == "tool_calls" { r.stop = __AI_TOOLS }
+			if stop == "content_filter" && r.refusal == "" { r.refusal = "a filter of the provider stopped the answer" }
+		}
+		return piece
+	}
+	return ""
+}
+
+fn __ai_first(p AiPart, rest []AiPart) []AiPart {
+	out := [p]
+	for x in rest { append(out, x) }
+	return out
+}
+
+// A call comes in pieces: the id and the name first, then the arguments. Some servers leave out
+// the index, or give the same one to every call.
+fn __ai_call_piece(r AiReader, call Json) ! {
+	r.begun = true
+	f := __ai_field(call, "function")
+	id := __ai_str(call, "id")
+	name := __ai_str(f, "name")
+	index := __ai_int(call, "index")
+	at := -1
+	for i, p in r.parts {
+		if p.kind != "tool_use" { continue }
+		if index < 0 || p.index == index { at = i }
+	}
+	if at >= 0 && name != "" && ((id != "" && r.parts[at].id != id) || (index < 0 && id == "")) { at = -1 }
+	if at < 0 {
+		if len(r.parts) >= __AI_PARTS { fail __ai_error("the answer has more than ${__AI_PARTS} parts", "answer") }
+		if name == "" { fail __ai_error("the answer has a piece of a call that never began", "answer") }
+		if id == "" { id = "call_${len(r.parts)}" }
+		at = len(r.parts)
+		append(r.parts, AiPart{index: index, kind: "tool_use", id: id, name: name})
+	}
+	p := r.parts[at]
+	push(p.input, __ai_str(f, "arguments"))
+	match __ai_field(f, "arguments") {
+		JObj(all) { push(p.input, json_text(JObj(all))) }
+		else { }
+	}
+	more := __ai_field(call, "extra_content")
+	if more != JNull { p.raw = json_text(more) }
+}
+
+// ---- the end ----
+
+// Makes the message out of the parts. It fails when the end of the answer is missing.
+fn __ai_finish(r AiReader) !AiMessage {
+	if r.stop == "" { fail __ai_error("the answer broke off", "network") }
+	a := AiMessage{role: "assistant"}
+	text := make([]byte, 0)
+	blocks := make([]Json, 0)
+	for p in r.parts {
+		if p.kind == "text" {
+			push(text, str(p.text))
+			if len(p.text) == 0 { continue }
+			p.block["text"] = JStr(str(p.text))
+		} else if p.kind == "tool_use" {
+			// One that was cut has no result, and may not go back without one.
+			if r.stop != __AI_TOOLS && (r.messages || r.stop != "end") { continue }
+			input := __ai_input(str(p.input), p.block)
+			append(a.calls, AiCall{id: p.id, name: p.name, input: json_text(input), raw: p.raw})
+			p.block["input"] = input
+		} else if p.kind == "thinking" {
+			if len(p.sign) == 0 { continue }
+			p.block["thinking"] = JStr(str(p.text))
+			p.block["signature"] = JStr(str(p.sign))
+		} else if len(p.input) > 0 {
+			p.block["input"] = __ai_input(str(p.input), p.block)
+		}
+		append(blocks, JObj(p.block))
+	}
+	a.text = str(text)
+	// Some servers say "stop" beside calls, and others "tool_calls" without one.
+	if !r.messages && r.stop == "end" && len(a.calls) > 0 { r.stop = __AI_TOOLS }
+	if r.stop == __AI_TOOLS && len(a.calls) == 0 { fail __ai_error("the answer ends for a call and has none", "answer") }
+	if r.messages {
+		a.raw = json_text(JList(blocks))
+	} else if len(a.calls) > 0 {
+		back := make(map[str]Json)
+		if len(r.thoughts) > 0 { back["reasoning_content"] = JStr(str(r.thoughts)) }
+		if len(r.details) > 0 { back["reasoning_details"] = JList(r.details) }
+		if len(back) > 0 { a.raw = json_text(JObj(back)) }
+	}
+	return a
+}
+
+// The arguments of a call as an object. Both forms want one back, also for text that is none: the
+// name of its field then tells the model.
+fn __ai_input(text str, block map[str]Json) Json {
+	if trim(text) == "" { return JObj(__ai_object(__ai_field(JObj(block), "input"))) }
+	j := json_parse(text) or JNull
+	match j {
+		JObj(m) { return j }
+		else { }
+	}
+	return JObj({"arguments_that_are_no_json_object": JStr(text)})
+}
+
+// The JSON in an answer: some models put it in a code block, or think aloud before it.
+fn __ai_json_in(text str) str {
+	i := find(text, "</think>")
+	if starts_with(trim(text), "<think>") && i >= 0 { text = text[i + 8..] }
+	text = trim(text)
+	if !starts_with(text, "```") || !ends_with(text, "```") || len(text) < 7 { return text }
+	text = text[3..len(text) - 3]
+	if starts_with(text, "json") { text = text[4..] }
+	return trim(text)
+}
+
+// ---- errors ----
+
+// Text of a provider for an error: one line, not too long, without the key.
+fn __ai_clean(s str, key str) str {
+	if key != "" { s = replace(s, key, "***") }
+	n := __ai_utf8(s, 0)
+	if n > 500 {
+		n = 500
+		while n > 0 && (int(s[n]) & 192) == 128 { n -= 1 }
+	}
+	out := make([]byte, 0)
+	for c in s[..n] {
+		if c < 32 || c == 127 { append(out, ' ') } else { append(out, c) }
+	}
+	return str(out)
+}
+
+// The error that a provider reports, with a status or inside of an answer (0).
+fn __ai_problem(status int, j Json) str {
+	said := __ai_str(j, "message")
+	match j {
+		JStr(s) { said = s }
+		else { }
+	}
+	kind := "${__ai_str(j, "type")} ${__ai_str(j, "code")}"
+	if status == 0 && __ai_int(j, "code") > 0 { status = __ai_int(j, "code") }
+	low := lower(said)
+	code := "request"
+	what := "the provider did not take the request"
+	if status == 401 {
+		// Some repeat a part of the key here.
+		return __ai_error("the provider does not accept the key", "key")
+	}
+	if status == 403 || contains(kind, "permission") {
+		code = "key"
+		what = "the key may not do this"
+	} else if status == 402 || contains(kind, "quota") || contains(kind, "billing") {
+		code = "quota"
+		what = "the account has no credit left"
+	} else if status == 413 || contains(kind, "too_large") || contains(kind, "context_length") || contains(kind, "exceed_context") || ((status == 0 || status == 400 || status == 500) && (contains(low, "prompt is too long") || contains(low, "context length") || contains(low, "context size") || contains(low, "context window"))) {
+		code = "too_long"
+		what = "the conversation is too long"
+	} else if status == 429 || contains(kind, "rate_limit") {
+		code = "rate_limit"
+		what = "too many requests"
+	} else if status == 529 || status == 503 || contains(kind, "overloaded") {
+		code = "overloaded"
+		what = "the provider is overloaded"
+	} else if contains(kind, "content_filter") || contains(kind, "content_policy") {
+		code = "refused"
+		what = "the provider refused the request"
+	} else if status >= 500 || status == 408 || (status == 0 && !contains(kind, "invalid_request")) {
+		code = "server"
+		what = "the provider has a fault"
+	}
+	if status > 0 { what += ", status ${status}" }
+	if said != "" { what += ": ${__ai_clean(said, "")}" }
+	return __ai_error(what, code)
+}

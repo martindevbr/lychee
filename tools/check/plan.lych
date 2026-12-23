@@ -29,6 +29,8 @@ struct Project {
 	// network, the clock, threads or chance have a part in its result. Else such a task always
 	// runs, and only the others are left out.
 	select ?bool
+	// Seconds that the long tasks take, for a machine that has not run them yet.
+	slow ?map[str]int
 	// Commands per system that print the versions of the programs that tasks use.
 	versions ?map[str][][]str
 	// Variables whose names start so may change a result.
@@ -67,6 +69,9 @@ struct Step {
 	// The directory to run in, from the root.
 	dir ?str
 	on ?[]str
+	// A command that says with its exit code whether this machine has what the step needs. Where it
+	// has not, the step is left out, and every report says so.
+	when ?[]str
 	env ?[]str
 	// The files that a task reads (see reach.lych); it runs in a directory with these alone.
 	// "~file" is there, but does not count: something made of others that are in the list.
@@ -167,13 +172,20 @@ fn finish(s Sys, cmd []str, dir str, vars []str, log str) !RunResult {
 }
 
 // The tasks of the project for a system, in the order of the file. Its files are in `tree`.
-fn expand(s Sys, p Project, home str, tree str) ![]Task {
+fn expand(s Sys, p Project, home str, tree str, lacking []str) ![]Task {
 	out := make([]Task, 0)
 	taken := make(map[str]bool)
 	sets := p.sets or make(map[str][]str)
 	for st in p.steps {
 		if !contains(st.on or [s.name], s.name) { continue }
 		words := words_of(p, s.name, home, tree)
+		if w := st.when {
+			r := finish(s, located(_fill_all(w, words), tree), tree, [], "${tree}-list.txt")?
+			if r.code != 0 {
+				append(lacking, st.name)
+				continue
+			}
+		}
 		files := [""]
 		if g := st.each {
 			files = make([]str, 0)
@@ -242,16 +254,24 @@ fn _task(st Step, words map[str]str, cmd []str, sets map[str][]str) Task {
 	return t
 }
 
-// The tasks of one part of several, "2/4". They are dealt out in turns, so that those of one
-// kind, which stand together, are spread; together the parts have every task once.
-fn part_of(tasks []Task, part str) ![]Task {
+// The tasks of one part of several, "2/4". The longest first, by the seconds in `slow`, each goes to
+// the part that has the least; together the parts have every task once.
+fn part_of(tasks []Task, part str, slow map[str]int) ![]Task {
 	w := split(part, "/")
 	if len(w) != 2 || !is_digits(w[0]) || !is_digits(w[1]) { fail "--part takes K/N, such as 2/4" }
 	k := parse_int(w[0])?
 	n := parse_int(w[1])?
 	if k < 1 || k > n { fail "--part ${part}: there is no such part" }
+	sorted := tasks[..]
+	sort_by(sorted, t => -(slow[t.name] or 2))
+	sums := make([]int, n)
 	out := make([]Task, 0)
-	for i, t in tasks { if i % n == k - 1 { append(out, t) } }
+	for t in sorted {
+		least := 0
+		for i in 1..n { if sums[i] < sums[least] { least = i } }
+		sums[least] += slow[t.name] or 2
+		if least == k - 1 { append(out, t) }
+	}
 	return out
 }
 

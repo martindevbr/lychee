@@ -34,11 +34,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_cases | 740 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_expr | 560 | Checks expressions: names, literals, indexing, error handling |
 | check_generic | 570 | Checks function literals and calls of generic functions, variants and structs |
-| check_json | 540 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check_json | 550 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check_match | 290 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check_names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check_ops | 300 | Checks `make`, fields, struct literals and operators |
 | check_record | 250 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
+| check_schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check_scope | 330 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check_state | 360 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check_stmt | 440 | Checks statements: blocks, conditions and loops, and which of them end a function |
@@ -67,18 +68,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 380 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 510 | Source text to tokens |
-| load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load_dir | 180 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load_names | 310 | The names each file sees: private names, clashes, `import as` |
 | load_parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | lower | 150 | Typed tree to intermediate form |
 | lower_call | 320 | Lowers calls and intrinsics |
-| lower_emit | 270 | Writes blocks and instructions, and the reference counting of values |
-| lower_expr | 420 | Lowers expressions |
+| lower_emit | 280 | Writes blocks and instructions, and the reference counting of values |
+| lower_expr | 430 | Lowers expressions |
 | lower_facts | 360 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
-| lower_fields | 190 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
+| lower_fields | 200 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower_keep | 170 | References that a function may borrow, because something else keeps them alive |
-| lower_state | 220 | What the lowering works on: constants, the state of a function, static objects |
+| lower_state | 230 | What the lowering works on: constants, the state of a function, static objects |
 | lower_stmt | 420 | Lowers statements |
 | lsp | 390 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | lsp_check | 230 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
@@ -144,13 +145,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 210 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 220 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
-| target | 160 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| target | 190 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 160 | Walks over the typed tree |
-| test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
-| tests | 400 | Tests of the Lychee front end written in Lychee |
+| test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
+| tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 80 | Tests of the commands fmt and doc and of the options of test |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | wasm | 550 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
@@ -160,7 +161,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_func | 330 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
-| wasm_tests | 370 | Tests of the WebAssembly back end |
+| wasm_tests | 380 | Tests of the WebAssembly back end |
 | wasm_waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
@@ -182,6 +183,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `std/` | Lines | What it is |
 |---|---|---|
+| ai | 320 | Language models of any provider, over the two forms of request that nearly all of them take |
+| ai_call | 240 | Part of std/ai: a request sent, waited for within its time, and sent again after errors that pass |
+| ai_read | 400 | Part of std/ai: an answer put together from the pieces in which it comes, in both forms |
+| ai_send | 230 | Part of std/ai: messages and tools, and the text of a request in both forms |
 | args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
 | big | 220 | Whole numbers of any size, and exact fractions |
 | big_div | 270 | Part of std/big: division, square root and greatest common divisor of magnitudes |
@@ -239,7 +244,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | host | 160 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 410 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
-| http_client | 570 | HTTP/1.1 client, loaded by import "std/http" |
+| http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
@@ -292,7 +297,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_files | 380 | Operating system layer for Linux: files |
 | os_linux_net | 560 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
-| os_linux_run | 380 | Operating system layer for Linux: running other programs |
+| os_linux_run | 400 | Operating system layer for Linux: running other programs |
 | os_wasm | 450 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
@@ -307,7 +312,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 530 | Lychee runtime and core library |
+| prelude | 540 | Lychee runtime and core library |
 | prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |

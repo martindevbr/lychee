@@ -38,6 +38,7 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 | `words` | what `{word}` stands for in commands, per system. `{home}`, `{tree}` (the copy of the files), `{tmp}` (a directory for this task alone), `{file}` and `{name}` are always there |
 | `build` | done once for each state of the files that it `reads`; what it `makes` is kept |
 | `each`, `list`, `but` | files, or the lines that a command prints; one task for each, without those named in `but` |
+| `when` | a command that fails where the machine lacks what the step needs; the report names such steps |
 | `on`, `env` | systems; variables |
 | `dir` | the directory to run in, from the root |
 | `reads` | the files a task gets: `src/*` (a * also stands for slashes), `src/main.c+` with all that it leads to (`follow`), `-src/old/*` without these, `@name` a list in `sets`, `~out/shop` there but not counted, since what it is made of is in the list. Without `reads` a task gets all files and always runs |
@@ -45,6 +46,7 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 | `make`, `make_env`, `covers`, `unless` | commands that write what `cmd` runs to `{made}`; the files that these speak for, which are gone when `cmd` runs; texts in what they print, or after `file: ` in the file of the task, that say that the network, the clock or chance have a part in the result. When what is made is the same byte by byte, and none of `unless` is there, the result holds |
 | `repeats` | for a step without `make`: its result is decided by the files alone. Such results count for 14 days, others for one |
 | `versions`, `minds` | commands that print the versions of the programs used, and starts of names of variables: both are part of every sum |
+| `slow` | seconds of the long tasks, for a machine that has not run them: what `--part` balances with |
 | `secs`, `mem`, `load` | time limit (900); memory to set aside while nothing is known (2500 MB); percent of a processor to set aside at least |
 | `must`, `never` | texts that the output of a success has, and does not have |
 | `signs`, `killed` | texts that mark the lines worth showing; texts that say that a program was killed and did not fail |

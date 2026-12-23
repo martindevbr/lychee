@@ -271,6 +271,12 @@ fn __buf(p int) int {
 	return __ld(p + 16)
 }
 
+// Whether the processor reads a word wherever it starts: known when a program is built, so asking
+// costs nothing.
+fn __words_anywhere() bool {
+	return true
+}
+
 // Runs when the last reference to an object goes away: drops the references it holds,
 // then releases its block. Type ids: 0 is a string or a list of plain values, 1 is a list
 // of references, 2 is a map, 3 is a channel, 4 and above are structs and enums described
@@ -508,15 +514,20 @@ fn __ovf_note(where str) {
 // Stops the program with a report. Checks in the code give no place (0, on Windows and Linux):
 // it stands in the table for stack traces, with the call that came here.
 fn __trap(msg str, where str) {
-	if __addr(where) == 0 { where = __trap_place(__sp(), __pc()) }
-	// Under a recover point the report goes straight to __gerr, so that no local of this
-	// frame, which __unwind abandons, holds a reference to it.
+	// Under a recover point the report goes straight to __gerr. No local of this frame may hold
+	// a reference to a text: __unwind abandons the frame, and nobody would let go of it.
 	if __grec != 0 {
-		__gerr = __trap_text("trap: ${msg} at ", where, __trace(__sp(), __pc(), false))
+		__gerr = __trap_report(msg, where, __sp(), __pc())
 		__unwind(__grec)
 	}
-	__eprint(__trap_text("trap: ${msg} at ", where, __trace(__sp(), __pc(), false)))
+	__eprint(__trap_report(msg, where, __sp(), __pc()))
 	__os_exit(2)
+}
+
+// What __trap reports, for its own stack pointer and an address in its code.
+fn __trap_report(msg str, where str, sp int, pc int) str {
+	if __addr(where) == 0 { where = __trap_place(sp, pc) }
+	return __trap_text("trap: ${msg} at ", where, __trace(sp, pc, false))
 }
 
 // In steps of up to three parts, so that a small program needs no more than __cat3.

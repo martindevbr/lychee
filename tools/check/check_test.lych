@@ -401,10 +401,10 @@ test "a step that finds no file is an error" {
 	make_dirs("${d}/tests")
 	write_file("${d}/tests/a.txt", "")?
 	s := Sys{name: "none", spawn: (a, b, c, e, f) => no_proc(), detach: nothing, poll: q => 0, usage: q => [], stop: q => { }, born: q => 0, pid: () => 0, memory: () => [0, 0], ticks: () => [0, 0], ooms: () => 0, written: q => 0}
-	assert len(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], cmd: ["x"]}), "", d)?) == 1
-	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x"]}), "", d)) != none
-	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x", "{files}"]}), "", d)) != none
-	assert error_of(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], but: ["a"], cmd: ["x"]}), "", d)) != none
+	assert len(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], cmd: ["x"]}), "", d, [])?) == 1
+	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x"]}), "", d, [])) != none
+	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x", "{files}"]}), "", d, [])) != none
+	assert error_of(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], but: ["a"], cmd: ["x"]}), "", d, [])) != none
 	wipe(d)
 	delete_dir(parent(d))?
 	delete_dir(parent(parent(d)))?
@@ -420,11 +420,13 @@ fn with_step(step Step) Project {
 
 test "parts have every task once" {
 	tasks := map([1, 2, 3, 4, 5, 6, 7], k => Task{name: str(k)})
+	// The two long ones are apart.
+	assert !any(part_of(tasks, "1/3", {"2": 9, "5": 8})?, t => t.name == "5") && any(part_of(tasks, "1/3", {"2": 9, "5": 8})?, t => t.name == "2")
 	names := make([]str, 0)
-	for k in 1..4 { for t in part_of(tasks, "${k}/3")? { append(names, t.name) } }
+	for k in 1..4 { for t in part_of(tasks, "${k}/3", {"2": 9, "5": 8})? { append(names, t.name) } }
 	sort_strs(names)
 	assert names == ["1", "2", "3", "4", "5", "6", "7"]
-	for bad in ["0/3", "4/3", "1", "a/b"] { assert error_of(part_of(tasks, bad)) != none }
+	for bad in ["0/3", "4/3", "1", "a/b"] { assert error_of(part_of(tasks, bad, make(map[str]int))) != none }
 }
 
 test "a quiet machine is for one, and ends by itself" {

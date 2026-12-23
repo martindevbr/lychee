@@ -27,6 +27,7 @@ import "std/fs"
 import "std/compress"
 import "std/net"
 import "std/postgres"
+import "std/ai"
 import "std/zip"
 import "std/xlsx"
 
@@ -604,6 +605,82 @@ fn t_rows(r Rnd) str {
 	return rows_agree[Tree](r, ["i", "l", "m", "e", "c", "j", "oj"], ["12", "[1, 2]", "{\"a\":1.5}", "Pale", "{\"i\":1,\"f\":2,\"b\":true,\"y\":\"3\",\"s\":\"\"}", "[1]", "x"], false)
 }
 
+// Answers of language models, in pieces that are damaged, moved, doubled and cut.
+fn t_ai(r Rnd) str {
+	messages := below(r, 2) == 0
+	all := [
+		"{\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"One\"},\"finish_reason\":null}],\"usage\":null}",
+		"{\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" tw\\u00f6 \",\"reasoning_content\":\"hm\",\"reasoning_details\":[{\"a\":1}]}}]}",
+		"{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"f\",\"arguments\":\"\"}}]}}]}",
+		"{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"x\\\":\"}},{\"index\":1,\"id\":\"b\",\"extra_content\":{\"s\":\"t\"},\"function\":{\"name\":\"g\",\"arguments\":{\"y\":2}}}]}}]}",
+		"{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"1}\"}}]}}]}",
+		"{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}",
+		"{\"choices\":[],\"usage\":{\"prompt_tokens\":2e1,\"completion_tokens\":1e300,\"prompt_tokens_details\":{\"cached_tokens\":-1}}}",
+	]
+	if messages {
+		all = [
+			"{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"content\":[],\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":5,\"output_tokens\":1}}}",
+			"{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hm\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"Eq==\"}}",
+			"{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"One\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"a\":1}}}",
+			"{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" tw\\u00f6 \"}}",
+			"{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"f\",\"input\":{}}}",
+			"{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"1}\"}}",
+			"{\"type\":\"content_block_stop\",\"index\":2}",
+			"{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_details\":null},\"usage\":{\"output_tokens\":7}}",
+		]
+	}
+	hurt := below(r, 4) > 0
+	if hurt {
+		at := below(r, len(all))
+		words := ["{", "}", "[", "]", "null", "\"", "1e999", "-1", "\"index\":", "\"error\":{\"message\":\"x\"},", "\\ud800", "\\u0000", "tool_use", "text", "stop", "\xff"]
+		all[at] = mutate(r, all[at], words)
+		if below(r, 3) == 0 { all[at] = "{\"type\":\"${rnd_text(r)}\",\"new\":[${all[below(r, len(all))]}]}" }
+		if below(r, 3) == 0 { swap(all, below(r, len(all)), below(r, len(all))) }
+		if below(r, 3) == 0 { remove(all, below(r, len(all))) }
+	}
+	a := AiReader{messages: messages}
+	text := ""
+	for x in all { text += __ai_feed(a, x, false) catch e { return ai_bad_error(e) } }
+	m := __ai_finish(a) catch e { return ai_bad_error(e) }
+	if !hurt && (m.text != "One twö " || m.calls[0].input != "{\"x\":1}" || (messages && a.input != 17)) { return "the wrong answer: ${m}" }
+	if text != m.text { return "pieces ${json_quote(text)} are not the text ${json_quote(m.text)}" }
+	if a.input < 0 || a.output < 0 || a.cached < 0 { return "tokens below zero" }
+	// What goes back is a request in good form, whatever came.
+	chat := [AiMessage{role: "user", text: "\xffhi"}, m]
+	for c in m.calls {
+		json_decode[map[str]Json](c.input) catch e { return "a call with ${c.input}" }
+		append(chat, AiMessage{role: "tool", id: c.id, text: rnd_text(r)})
+	}
+	for form in [true, false] {
+		body := __ai_body(form, "m", "", chat, [], "", 1, "") catch e { return e }
+		json_parse(body) catch e { return "a request that is no JSON: ${e} ${body}" }
+		if __ai_utf8(__ai_quote(rnd_text(r)), 0) < 0 { return "" }
+	}
+	__ai_json_in(rnd_text(r))
+	url := mutate(r, "https://example.com:443/v1/messages?k=hunter2", ["http:", "//", "@", "localhost", "127.0.0.1", "?", "#", "/chat/completions", "[", "]", ":", "\r\n", " "])
+	place := __ai_address(url) catch e {
+		if find(e, "hunter2") >= 0 { return "a secret in an error" }
+		return ai_bad_error(e)
+	}
+	t := place.target
+	if !t.secure && !__ai_is_near(t.host) { return "plain http to ${t.host}" }
+	return ""
+}
+
+fn rnd_text(r Rnd) str {
+	return mutate(r, "```json\n{\"a\": \"ü☂\"}\n```", ["<think>", "</think>", "\xff", "\xf0\x9f", "\"", "\\", "```", "\x00"])
+}
+
+fn ai_bad_error(e str) str {
+	if ai_code(e) == "" || contains(e, "\n") || len(e) > 700 { return "an error in the wrong form: ${json_quote(e)}" }
+	return ""
+}
+
 fn t_ws(r Rnd) str {
 	b := make([]byte, 0)
 	for k in 0..1 + below(r, 4) {
@@ -1094,6 +1171,7 @@ fn run_case(c Case) int {
 	if t == "pieces" { c.bad = t_pieces(r) }
 	if t == "events" { c.bad = t_events(r) }
 	if t == "postgres" { c.bad = t_postgres(r) }
+	if t == "ai" { c.bad = t_ai(r) }
 	if t == "net" { c.bad = t_net(r) }
 	if t == "ws" { c.bad = t_ws(r) }
 	if t == "pem" { c.bad = t_pem(r, c.pem) }
