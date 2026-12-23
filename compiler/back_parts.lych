@@ -149,9 +149,15 @@ fn bp_unmade(p BkProg, o OpOpts) bool {
 fn _named(text str, out map[str]bool, work []str) {
 	i := find(text, "@")
 	while i >= 0 {
+		// The number behind a name that is defined more than once, of the type or the variant that
+		// the line is about: nothing is named here.
+		if i + 1 < len(text) && text[i + 1] >= '0' && text[i + 1] <= '9' {
+			i = find_from(text, "@", i + 1)
+			continue
+		}
 		end := find_from(text, ";", i)
 		if end < 0 { return }
-		// A name that is defined more than once has an `@` itself.
+		// The name can end in such a number.
 		name := text[i + 1..end]
 		if !has(out, name) {
 			out[name] = true
