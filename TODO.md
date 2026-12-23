@@ -42,7 +42,6 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 2.4 Vector instructions (SIMD) (P2, L)
 - 2.5 Faster cryptography (P3, M)
 - 2.6 Better register allocation and instruction choice (P3, M)
-- 2.7 Measure again for the chart (P1, S)
 
 ### [3. Memory](docs/todo/03-memory.md)
 
@@ -92,7 +91,6 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 9.2 Profiler (P3, M)
 - 9.4 Compile speed for big projects (P3, M)
 - 9.5 Language server: formatting and workspace search (P3, M)
-- 9.6 Tests that do not hold an agent for half an hour (P1, M)
 
 ### [10. Platforms](docs/todo/10-platforms.md)
 

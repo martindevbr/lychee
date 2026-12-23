@@ -29,9 +29,3 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 ## 2.6 Better register allocation and instruction choice (P3, M)
 
 **In short:** values share a register in the gaps of each other. Left: splitting the life of a value, and addresses such as `[base + index*8 + disp]`. Measure with a profiler (item 9.2) before choosing.
-
-## 2.7 Measure again for the chart (P1, S)
-
-**In short:** the goal is to be as fast as the fastest languages, and the figures that say how far it is are older than the work that closed the gap. The speed rows of the README are from just before 0.14, and other programs used the machine during most later sessions.
-
-**How:** on a machine with nothing else running, after the speed branches are merged: `docs/bench/measure.py` in all languages in turns, `docs/charts/make_charts.py`, the ciphers, std/db against SQLite with an index, the HTTP servers, and the size of a hello world (the table says 16 KB; 22,016 bytes were measured on Windows on 22 December). Publish it whichever way it goes.

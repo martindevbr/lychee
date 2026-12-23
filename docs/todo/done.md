@@ -56,3 +56,8 @@ Items of the list that are finished, with the version. What an item left open is
 | 18.7 Statistics | `std/stats`, `std/special`, `std/fourier` | 0.18 |
 | Logs, jobs, processes | `std/log`, `std/jobs`, `std/proc` | 0.18 |
 | 20.1 A bus for chips and Linux | `std/bus`, tried on an ESP32-S3 with a screen, a keyboard and a motion sensor | 0.18 |
+| 2.7 Measured again for the chart | a quiet desktop, all languages in turns, `docs/bench/compare.py`; the next time after a change that speed depends on | 0.20 |
+| 9.6 Tests that hold nobody | `tools/check`: one queue with limits, results kept by the program; complete sets on GitHub in about ten minutes | 0.17 |
+| 9.2 A profiler | `lychee profile`, Windows and Linux x86-64 | 0.25 |
+| 5.2 Slow handlers of `http_serve` | another thread takes the other connections over, Linux | 0.24 |
+| 14.3 Models as a service, 7.4 sign-in, mail | `std/ai`, `std/oauth`, `std/mail`; not yet against real providers | 0.19 to 0.23 |
