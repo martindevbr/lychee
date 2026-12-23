@@ -130,8 +130,10 @@ fn op_run(funcs []?IrFunc, o OpOpts) {
 fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 	if o.fma >= 0 { op_fma(funcs, o.fma) }
 	inlinable := make([]bool, len(funcs))
+	quiet := make([]bool, len(funcs))
 	for i in op_postorder(funcs) {
 		if f := funcs[i] {
+			if o.reuse { op_mark_quiet(f, quiet) }
 			op_optimize(f, o, funcs, inlinable, copies)
 			recursive := op_calls(f, i)
 			cost := op_cost(f)
@@ -146,6 +148,7 @@ fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 				funcs[i] = f
 			}
 			inlinable[i] = o.inline && !recursive && cost <= OP_INLINE_LIMIT
+			quiet[i] = op_is_quiet(f)
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.

@@ -29,9 +29,11 @@ fn lw_alloc(l LwLower, words int, tid int) int {
 	i := IrInst{op: IR_CALL, sub: l.at, d: 0, x: 0, y: -1}
 	if c < 4 {
 		i.x = l.cx.alloc[c - 2]
+		i.b = IR_QUIET
 		i.args = [lw_const(l, 1 | (tid << 32) | (c << 56))]
 	} else {
 		i.x = l.cx.alloc[2]
+		i.b = IR_QUIET
 		i.args = [words * 8, tid]
 	}
 	i.d = lw_new_reg(l)

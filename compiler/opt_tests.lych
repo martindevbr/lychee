@@ -584,3 +584,42 @@ test "a counter that grows through a copy keeps its lowest value" {
 	}
 	assert left(2) == 0 && left(-1) == 1
 }
+
+test "a call that changes nothing leaves lengths where they are" {
+	// while v1 < v0 { v2 = len [v3]; v4 = call(v1); v5 = len [v3]; v1 = v1 + 1 }
+	make_loop := (call IrInst) => {
+		f := _func([0, 3], 9, [[_mov(1, 0), _jmp(1)], [_load(2, 3, 0, IS_LEN), call, _load(5, 3, 0, IS_LEN), IrInst{op: IR_STORE, sub: IS_B1, d: -1, a: _reg(2), c: _reg(5)}, _bin(IB_ADD, 1, _reg(1), 1), _br(CC_LT, _reg(1), _reg(0), 1, 2)], [_ret(_reg(1))]])
+		f.blocks[1].depth = 1
+		return f
+	}
+	lengths := (f IrFunc) => len(filter(f.blocks[1].insts, i => i.op == IR_LOAD))
+	loud := make_loop(_call(4, [_reg(1)]))
+	op_reuse(loud)
+	assert lengths(loud) == 2
+	call := _call(4, [_reg(1)])
+	call.b = IR_QUIET
+	f := make_loop(call)
+	op_reuse(f)
+	assert lengths(f) == 1 && f.blocks[1].insts[1].op == IR_CALL
+	assert !op_guards(f)
+	// Out of the loop, without the store of an unknown kind.
+	g := make_loop(call)
+	remove(g.blocks[1].insts, 3)
+	assert op_hoist(g) && lengths(g) == 0
+	h := make_loop(_call(4, [_reg(1)]))
+	remove(h.blocks[1].insts, 3)
+	op_hoist(h)
+	assert lengths(h) == 2
+}
+
+test "which functions change nothing" {
+	of := (i IrInst) => op_is_quiet(_func([0], 5, [[i, _ret(_reg(0))]]))
+	assert of(_load(1, 0, 0, IS_Q8)) && of(IrInst{op: IR_RETAIN, d: -1, a: _reg(0)}) && of(IrInst{op: IR_RELEASE, d: -1, a: _reg(0)})
+	assert !of(IrInst{op: IR_STORE, sub: IS_OBJ, d: -1, a: _reg(0), c: 1}) && !of(IrInst{op: IR_STOREG, d: -1, a: _reg(0)}) && !of(IrInst{op: IR_SYSCALL, d: 1})
+	call := _call(1, [])
+	assert !of(call)
+	f := _func([0], 5, [[call, _ret(_reg(0))]])
+	call.x = 2
+	op_mark_quiet(f, [false, false, true])
+	assert op_is_quiet(f)
+}

@@ -111,11 +111,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_inline | 170 | Pass: inlining |
 | opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt_rc | 90 | Pass: reference counts that cancel out |
-| opt_reuse | 470 | Passes: values already at hand, and work moved out of loops |
+| opt_reuse | 520 | Passes: values already at hand, and work moved out of loops |
 | opt_select | 230 | Pass: values chosen without a jump |
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
 | opt_sums | 110 | Pass: sums of lists, many numbers at a time |
-| opt_tests | 590 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 620 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 400 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt_vec | 530 | Pass: loops over lists, two or four turns at a time |
 | opt_vec_ops | 230 | Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes them, x64_vec.lych writes them out |

@@ -168,6 +168,8 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 	if ret != TY_VOID { i.d = lw_new_reg(l) }
 	if fallible { i.y = lw_new_reg(l) }
 	i.args = vals
+	// What makes objects writes only where nothing was.
+	if idx >= 0 && (idx == cx.trap || contains(cx.alloc, idx)) { i.b = IR_QUIET }
 	lw_emit(l, i)
 	if idx >= 0 && idx == cx.trap {
 		// It never returns: a way that ends here leads into no loop and changes nothing for what
