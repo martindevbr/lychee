@@ -60,6 +60,7 @@ db_commit(db Db) !           writes every change since db_begin, all of them or 
 db_rollback(db Db)           drops every change since the outermost db_begin
 db_transaction(db, f) !T     runs f, a fn() !T: commits when it returns, rolls back when it fails
 db_snapshot(db, f) !T        runs f, a fn() !T, whose reads all see one state; for several threads
+db_done(db)                  in a handler of web_serve: done with writing, so others may; for slow work after it
 ```
 
 `db_transaction` is the one to use when a step in between can fail. After `db_begin`, a `?` that leaves the function skips `db_commit`, and everything written from then on waits for a commit that never comes and is lost when the program ends.

@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.31.0
+
 - **Sites use all processors.** `web_serve` answers requests beside each other when its handler changes nothing but databases, with the answers that one after the other would give. The compiler decides it; other sites stay on one thread as before. A handler may start again, once, when another request changed what it had read and it has done nothing outside yet. After that the answer is 503. On such a site a runtime error in a handler answers 500 instead of ending the program.
 - **A site opens its database again** after an error of the disk, with everything the log has. While the disk refuses, requests get 503.
 - **Repaired in std/db with several threads:** after an error had closed a database, `db_open` or the threads after it could wait for ever, and the files could stay open when the last reader ended in a runtime error. Two requests that each held one of two failing databases waited ten seconds for each other.
