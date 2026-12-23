@@ -341,8 +341,6 @@ fn run_side(s Sys, home str, id str) ! {
 	entry := Entry{run: id, system: s.name, pid: pid, born: s.born(pid), total: s.memory()[0]}
 	d := Side{s: s, written: s.written, gone: (p, b) => s.born(p) != b, home: home, dir: dir, local: local, run: run, project: project, entry: entry}
 	d.past = read_json(past_path(d), make(map[str]Past))
-	before := read_json(entry_path(home, entry), Entry{})
-	if before.pid != 0 && s.born(before.pid) != before.born { reap(s, before) }
 	beat(d)
 	make_dirs(local)
 	put_file("${local}/runner.json", json_encode([pid, entry.born]), false, 1000)
