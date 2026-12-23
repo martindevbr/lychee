@@ -24,6 +24,43 @@ fn goes_alone(c Ck, name str, k int, f tree.TE) {
 	if fix != "" && captures(c, f) { error(c, f.pos, "E012", "${name} runs this function on other threads, and it captures values of this one", fix) }
 }
 
+// A transaction of std/db that the handler of a request has begun, while the walk below comes past.
+struct Begun {
+	c Ck
+	open bool
+}
+
+// In a function that answers a request, a `?` between db_begin and db_commit leaves the transaction open:
+// what it wrote is lost, and until the server ends it the other requests wait. It is taken for over at the first
+// db_commit, db_rollback or return in the text, so nothing that is right is reported.
+fn left_open(c Ck, body []tree.TS) {
+	if trusted(c) { return }
+	tree.walk(Begun{c: c}, body, (b, s) => {
+		// What comes after it in the text is another way through the function.
+		match s.k {
+			TsReturn(_) { b.open = false }
+			TsFail(_) { b.open = false }
+			TsBreak { b.open = false }
+			TsContinue { b.open = false }
+			else { }
+		}
+	}, (b, e) => {
+		match e.k {
+			TeCall(name, _) {
+				if !has(b.c.m.std_names, name) { return }
+				if name == "db_begin" { b.open = true }
+				if name == "db_commit" || name == "db_rollback" { b.open = false }
+			}
+			TeTry(x) {
+				if !b.open || starts_with(called(x), "db_commit") { return }
+				error(b.c, e.pos, "E020", "a `?` between db_begin and db_commit leaves the transaction open when it fails", "use `db_transaction(db, () => { ...; return value })?`, which drops the changes when a step in it fails")
+				b.open = false
+			}
+			else { }
+		}
+	})
+}
+
 // `spawn(f, a, b)`: the values travel in a struct made for this call, to a function that calls
 // f with its fields.
 fn spawn_many(c Ck, f tree.TE, vals []tree.TE, pos int) tree.TE {
