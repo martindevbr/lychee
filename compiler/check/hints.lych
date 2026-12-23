@@ -176,10 +176,9 @@ fn same_everywhere(c Ck, elem int, n U, fill U, pos int) {
 		UList(items) {
 			if len(items) == 0 { new = "make(${show(c, t)}, 0)" } else if new != "" && tt.a[t] == tree.TY_FLOAT { new = "${show(c, t)}{${new[1..len(new) - 1]}}" }
 		}
-		UIdent(_) | UField(_, _) | UIndex(_, _) {
-			new = ""
-			if what == "list" && !tree.tt_is_ref(tt, tt.a[t]) && as_text(fill) != "" { new = "${as_text(fill)}[..]" }
-		}
+		UIdent(_) { new = _copied(c, t, fill) }
+		UField(_, _) { new = _copied(c, t, fill) }
+		UIndex(_, _) { new = _copied(c, t, fill) }
 		else { }
 	}
 	match n.k {
@@ -192,6 +191,12 @@ fn same_everywhere(c Ck, elem int, n U, fill U, pos int) {
 	fix := "make one for each place: `for _ in 0..${count} { append(out, ...) }`"
 	if new != "" { fix = "write `map(make([]int, ${count}), _ => ${new})`, which makes one for each" }
 	error(c, pos, "E019", "every place of this list would hold the same ${what}: a change of one is a change of all", fix)
+}
+
+// A copy of a list that is there already, "" for what `[..]` does not copy in full.
+fn _copied(c Ck, t int, fill U) str {
+	if !tree.tt_is_list(c.tt, t) || tree.tt_is_ref(c.tt, c.tt.a[t]) || as_text(fill) == "" { return "" }
+	return "${as_text(fill)}[..]"
 }
 
 // The module of the library that defines a name, as the fix that imports it, or "".
