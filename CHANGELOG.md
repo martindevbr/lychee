@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `lychee check` takes an eighth to a quarter less work, and builds about a twentieth less. Names in zip files and texts in spreadsheets are checked for UTF-8 by the full rules.
+
 ## 0.25.0
 
 A profiler that names the lines of your program, and what it found in our own.
