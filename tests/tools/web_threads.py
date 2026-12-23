@@ -52,8 +52,8 @@ BREAKS = {
     "order": ("db_request", "		__db_take_site(db.path)\n		if __db_took", "		if __db_took"),
     "count": ("web", "1 - __db_again", "1"),
     "aside": ("prelude_channels", "			__call2(__gundo, -1, 0)\n", ""),
-    # Those of a database that comes back are for --errors.
-    "undo": db_threads.BREAKS["undo"],
+    # Those of a database that comes back are for --errors, or have a case of their own in RULES. What __db_undo gives
+    # back is not here: __db_request_end gives the same back a second time, so only db_threads.py misses it.
     "last-reader": ("db_holds", "			if __get_shared(s + __DB_S_OPEN) == 0 { __db_close_if_free(s) }\n", ""),
     "cross": ("db_aside", " || __db_run != 0 || __db_holds_more(s)", ""),
     "next-use": ("db_share", "	if __ld(s + __DB_S_USE) != use {\n", "	if false {\n"),
@@ -1190,6 +1190,12 @@ def main():
             sys.stdout.flush()
         for seed in range(a.first, a.first + a.seeds) if not a.errors else []:
             run, wrong, said = one(tmp, exe, seed, a.ops, a.clients, a.kill)
+            for _ in range(3):
+                # Windows gave a connection up, after 19 s in which the system on the other side took no byte: again.
+                if os.name != "nt" or not any("ConnectionResetError(10054" in x for x in run.wrong):
+                    break
+                Conn.reset += 1
+                run, wrong, said = one(tmp, exe, seed, a.ops, a.clients, a.kill)
             again = said.count("answered 503")
             if wrong:
                 bad += 1
