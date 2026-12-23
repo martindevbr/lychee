@@ -56,6 +56,30 @@ fn __env_list(env []str) []int {
 	return out
 }
 
+// Sets a variable of this program's environment, which the programs it starts inherit: in a copy
+// of what the kernel left on the stack, with the pairs behind the variables.
+fn __os_setenv(name str, value str) {
+	words := __env_list(["${name}=${value}"])
+	argc := __ld(__sp0)
+	p := __sp0 + 16 + argc * 8
+	while __ld(p) != 0 { p += 8 }
+	p += 8
+	n := 0
+	// The kinds of those pairs are small. The interpreter has none there.
+	while __ld(p + n * 16) > 0 && __ld(p + n * 16) < 256 { n += 1 }
+	// In pages of its own: std/proc starts programs from a process that has given its heap back.
+	text := "${name}=${value}\0"
+	size := (argc + len(words) + 2 * n + 4) * 8
+	b := __os_pages((size + len(text) + 4095) & -4096)
+	if b == 0 { return }
+	__copy(b, __sp0, (argc + 2) * 8)
+	__copy(b + (argc + 2) * 8, __buf(__addr(words)), len(words) * 8)
+	__copy(b + (argc + 2 + len(words)) * 8, p, n * 16)
+	__copy(b + size, __buf(__addr(text)), len(text))
+	__st(b + (argc + 2) * 8, b + size)
+	__sp0 = b
+}
+
 // The files that a program's name may stand for: itself, or one in each directory of PATH,
 // leaving out those that depend on the current directory.
 fn __candidates(name str) []str {

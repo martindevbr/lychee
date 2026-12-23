@@ -17,6 +17,7 @@ parse must be reported and left alone, byte for byte, and the formatter must not
 import argparse
 import collections
 import concurrent.futures
+import hashlib
 import os
 import random
 import re
@@ -136,11 +137,33 @@ def read(p):
         return f.read()
 
 
+# path: the lines of fmt_bytes about its programs, and the text of each file they consist of
+KNOWN = {}
+
+
 def hashes(tool, tree, files):
+    """What fmt_bytes says about the files of a tree. A program whose files are all as they were
+    is the same program and is not compiled again: formatting leaves most of them alone."""
+    now = {}
+
+    def text(f):
+        if f not in now:
+            p = os.path.join(tree, f)
+            now[f] = hashlib.sha256(read(p)).digest() if os.path.isfile(p) else None
+        return now[f]
+
+    new = [f for f in files if f not in KNOWN or any(text(g) != t for g, t in KNOWN[f][1].items())]
     # Compiling takes nearly all the time. Small parts, since the compiler itself is one of the files.
-    parts = [files[k:k + 10] for k in range(0, len(files), 10)]
+    parts = [new[k:k + 10] for k in range(0, len(new), 10)]
     with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
-        return [l for out in pool.map(lambda p: run([tool, *p], tree)[0].splitlines(), parts) for l in out]
+        for part, out in zip(parts, pool.map(lambda p: run([tool, *p], tree)[0].splitlines(), parts)):
+            # The files of a program end its lines, in the order asked for.
+            for f in part:
+                k = next(k for k, l in enumerate(out) if l.startswith("files "))
+                used = set(out[k].split(" ")[2:]) | {f}
+                KNOWN[f] = (out[:k], {g: text(g) for g in used if g})
+                out = out[k + 1:]
+    return [l for f in files for l in KNOWN[f][0]]
 
 
 def comments(data):

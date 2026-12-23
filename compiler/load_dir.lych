@@ -157,13 +157,17 @@ fn ld_needs_package(path str, prog PxProgram, diags []PxDiag) bool {
 	for f in prog.funcs {
 		if f.name == "main" && prog.files[f.file] == shown { return false }
 	}
+	names := keys(missing)
 	dir := px_dir(path)
 	from := dir
 	if from == "" { from = "." }
 	for n in ld_dir_names(from) {
 		other := px_join(dir, n)
 		if ld_key(other) == ld_key(path) { continue }
-		p := px_parse_outline(read_file(other) or "", n)
+		// Most files do not even have the word, and need no parse.
+		src := read_file(other) or ""
+		if !any(names, m => contains(src, m)) { continue }
+		p := px_parse_outline(src, n)
 		if ld_has_main(p) { continue }
 		for it in p.unit.items {
 			for d in px_defined(it.k) {

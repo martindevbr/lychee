@@ -1,0 +1,11 @@
+
+// A test that starts this program again must end the child in a block of its own; without one
+// the child runs every test, that test too, and so on without end.
+fn __test_depth() {
+	n := parse_int(env("LYCHEE_TEST_DEPTH") or "0") or 0
+	if n >= 5 {
+		__eprint("error: this test program has started itself ${n} times: a test that runs exe_path() needs a block that ends the child, such as `if len(args()) > 0 { ...; exit(0) }` in the first test\n")
+		__os_exit(2)
+	}
+	__os_setenv("LYCHEE_TEST_DEPTH", "${n + 1}")
+}

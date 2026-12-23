@@ -3,7 +3,8 @@
 // hashes must be the same. The position of a node becomes its number in the file.
 //
 //   fmt_bytes FILE...     from the root of a tree; `path hash` for each program and `test path
-//                         hash` for its tests, or `path error MESSAGE`
+//                         hash` for its tests, or `path error MESSAGE`; then `files path` with the
+//                         files that both consist of, the library left out
 
 import "std/fs"
 import "std/hash"
@@ -43,8 +44,11 @@ fn first_error(ds []PxDiag) str {
 	return "error ${ds[0].code} ${ds[0].msg}"
 }
 
-fn hash_of(path str, mode int) str {
-	r := px_load(path, mode, "")
+fn hash_of(path str, mode int, kept map[str]LdParse, files map[str]bool) str {
+	r := px_load_kept(path, mode, "", kept)
+	for i, f in r.prog.files {
+		if !r.prog.trusted[i] { files[ld_clean(f)] = true }
+	}
 	if len(r.diags) > 0 { return first_error(r.diags) }
 	by_number(r.prog)
 	out := px_check(r.prog)
@@ -55,6 +59,7 @@ fn hash_of(path str, mode int) str {
 }
 
 fn main() {
+	kept := make(map[str]LdParse)
 	for path in args() {
 		main := false
 		tests := false
@@ -65,8 +70,10 @@ fn main() {
 				else { }
 			}
 		}
-		if main { println(path, hash_of(path, LD_BUILD)) }
-		if tests { println("test", path, hash_of(path, LD_TEST)) }
+		files := make(map[str]bool)
+		if main { println(path, hash_of(path, LD_BUILD, kept, files)) }
+		if tests { println("test", path, hash_of(path, LD_TEST, kept, files)) }
+		println("files", path, join(keys(files), " "))
 		flush()
 	}
 }
