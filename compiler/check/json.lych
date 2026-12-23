@@ -494,12 +494,14 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 }
 
 // Source of __json_enc[E] or __json_dec[E] for enum E: a variant without values is "Name",
-// one with a value {"Name": value}, one with several {"Name": [a, b]}.
+// one with a value {"Name": value}, one with several {"Name": [a, b]}. Variants of two packages
+// may share a name: the text and the arms of a match have it as it is written.
 fn json_enum_src(c Ck, n str, variants []str, vtys [][]int, dec bool) str {
 	s := make([]byte, 0)
 	if !dec {
 		push(s, "fn __gen(buf []byte, v ${n}) {\n\tmatch v {\n")
-		for k, v in variants {
+		for k, u in variants {
+			v := written(u)
 			tys := vtys[k]
 			if len(tys) == 0 {
 				push(s, "\t\t${v} { push(buf, \"\\\"${v}\\\"\") }\n")
@@ -522,18 +524,19 @@ fn json_enum_src(c Ck, n str, variants []str, vtys [][]int, dec bool) str {
 		push(s, "\t}\n}\n")
 		return str(s)
 	}
-	names := join(variants, ", ")
+	names := join(map(variants, u => written(u)), ", ")
 	push(s, "fn __gen(r JsonReader) !${n} {\n\tif __json_peek(r) == '\"' {\n\t\t__json_tag(r)?\n")
-	for k, v in variants {
-		if len(vtys[k]) == 0 { push(s, "\t\tif __json_key_is(r, \"${v}\") { return ${v} }\n") }
+	for k, u in variants {
+		if len(vtys[k]) == 0 { push(s, "\t\tif __json_key_is(r, \"${written(u)}\") { return ${u} }\n") }
 	}
 	push(s, "\t\tfail __json_bad_tag(r, \"${names}\")\n\t}\n")
 	push(s, "\t__json_open(r, '{', \"a string or an object\")?\n\t__json_key(r)?\n")
-	for k, v in variants {
+	for k, u in variants {
+		v := written(u)
 		tys := vtys[k]
 		push(s, "\tif __json_key_is(r, \"${v}\") {\n")
 		if len(tys) == 0 {
-			push(s, "\t\t__json_skip(r)?\n\t\t__json_close(r, '}')?\n\t\treturn ${v}\n\t}\n")
+			push(s, "\t\t__json_skip(r)?\n\t\t__json_close(r, '}')?\n\t\treturn ${u}\n\t}\n")
 			continue
 		}
 		if len(tys) == 1 {
@@ -548,7 +551,7 @@ fn json_enum_src(c Ck, n str, variants []str, vtys [][]int, dec bool) str {
 		}
 		binds := make([]str, 0)
 		for j in 0..len(tys) { append(binds, "a${j}") }
-		push(s, "\t\t__json_close(r, '}')?\n\t\treturn ${v}(${join(binds, ", ")})\n\t}\n")
+		push(s, "\t\t__json_close(r, '}')?\n\t\treturn ${u}(${join(binds, ", ")})\n\t}\n")
 	}
 	push(s, "\tfail __json_bad_tag(r, \"${names}\")\n}\n")
 	return str(s)
