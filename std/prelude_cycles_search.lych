@@ -1,0 +1,489 @@
+// Core library: the search for values that only refer to each other, and their end.
+//
+// The search follows the references from the suspects, each object once, and finds the strongly
+// connected components of what it sees: the largest groups in which every object leads to every
+// other (Tarjan 1972, in the form of Pearce 2016, which notes nothing of what is in no cycle). A
+// group is garbage when no reference comes from outside of it. Those from the inside are counted, and
+// the counts of the objects say how many there are in all. (Lins 1992, Bacon and Rajan 2001 count
+// down in the objects themselves instead, and go over everything three times.)
+//
+// In small steps. The search does a few thousand references at a time, when more suspects come, and
+// the program goes on in between and changes what was seen. So a group that seems to be garbage is
+// counted once more right before it is freed, in one go: it is freed when, for each of its objects,
+// every reference was found inside. That test alone decides. Whatever the program did meanwhile, a
+// mistake before it can only leave a cycle for a later search: the program can no longer change
+// garbage, and what it does change becomes a suspect again. The last count and the freeing take time
+// for the group that is freed, as freeing a large tree does.
+//
+// Why the test is right: a value in use is held by a counted reference from a local, a global, or
+// an object that is itself in use. So on the way from the program to any object of a group there is a
+// first reference that comes from outside, and the object that it leads to has a count higher than
+// what was found inside. This holds too while the library moves the elements of a list about, since
+// that list is in use.
+//
+// Freeing. The references inside the group are taken out first. Then each object is freed as always,
+// by __free, once, and lets go of what it refers to outside. A group that hung on it alone loses its
+// last reference from outside that way, and is freed next.
+
+// References that one turn looks at.
+const __STEP = 4096
+
+// Flags of an object on the way, between its place (from bit 32 on) and its number, or that of
+// the earliest object it leads back to.
+const __CW_BACK = 1073741824
+const __CW_SELF = 2147483648
+const __CW_NUMBER = 1073741823
+
+// ---- when ----
+
+// Something is to be done: begin a search, or go on with it.
+fn __cyc_turn(s int) {
+	__st(s + __CS_BUSY, 1)
+	if __ld(s + __CS_STEP) == 0 {
+		__cyc_sweep(s)
+		// Mostly objects that are gone by now: the list has room again.
+		if __ld(s + __CS_LIST + 8) * 2 < __ld(s + __CS_DUE) && __live < __ld(s + __CS_LIVE) {
+			__st(s + __CS_BUSY, 0)
+			return
+		}
+		__cyc_begin(s)
+	}
+	__cyc_work(s, __STEP)
+	if __ld(s + __CS_STEP) != 0 {
+		// A search that lasts goes on after 64 more suspects.
+		__st(s + __CS_DUE, __ld(s + __CS_LIST + 8) + 64)
+		__st(s + __CS_LIVE, __live + 2048)
+	}
+	__st(s + __CS_BUSY, 0)
+}
+
+// Frees all cycles that there are, in one go: before somebody counts objects.
+fn __cyc_all() {
+	s := __cyc_state()
+	if s == 0 || __ld(s + __CS_BUSY) != 0 { return }
+	__st(s + __CS_BUSY, 1)
+	while true {
+		while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
+		__cyc_sweep(s)
+		if __ld(s + __CS_LIST + 8) == 0 { break }
+		__cyc_begin(s)
+	}
+	__st(s + __CS_BUSY, 0)
+}
+
+// The heap got n bytes from the system. Few large objects do not wait for many suspects: a search is
+// due when that makes as much as there was, or 8 MB.
+fn __cyc_grown(n int) {
+	s := __cyc_state()
+	if s == 0 { return }
+	all := __ld(s + __CS_GROWN) + n
+	__st(s + __CS_GROWN, all)
+	if all > max(8388608, (__heap - all) * min(__ld(s + __CS_RARE), 4)) { __st(s + __CS_LIVE, 0) }
+}
+
+// Takes the objects that are gone out of the list of suspects.
+fn __cyc_sweep(s int) {
+	list := __ld(s + __CS_LIST)
+	left := 0
+	for k in 0..__ld(s + __CS_LIST + 8) {
+		p := __ld(list + k * 8)
+		if __cyc_dead(p) {
+			__cyc_forget(p)
+		} else {
+			__st(list + left * 8, p)
+			left += 1
+		}
+	}
+	__st(s + __CS_LIST + 8, left)
+}
+
+fn __cyc_begin(s int) {
+	// The two lists change places.
+	for k in 0..3 {
+		a := __ld(s + __CS_LIST + k * 8)
+		__st(s + __CS_LIST + k * 8, __ld(s + __CS_OLD + k * 8))
+		__st(s + __CS_OLD + k * 8, a)
+	}
+	if __ld(s + __CS_REGIONS) == 0 { __cyc_regions(s) }
+	__st(s + __CS_AT, 0)
+	__st(s + __CS_BOUND, 0)
+	__st(s + __CS_GROWN, 0)
+	__st(s + __CS_SEEN, 0)
+	__st(s + __CS_FREED, 0)
+	__st(s + __CS_STEP, 1)
+}
+
+// The next search is due after as many suspects as this one saw objects, or when there are twice as
+// many objects as now: so what is spent on searching is a fixed part of the work that makes them.
+// Where it was for little, the next one is put off for longer each time.
+fn __cyc_end(s int) {
+	seen := __ld(s + __CS_SEEN)
+	rare := 1
+	if __ld(s + __CS_FREED) * 8 < seen { rare = min(__ld(s + __CS_RARE) * 2, 16) }
+	__st(s + __CS_RARE, rare)
+	__st(s + __CS_DUE, max(__cyc_suspects(), seen) * rare)
+	__st(s + __CS_LIVE, __live + max(__live * min(rare, 4), __cyc_suspects() * 16))
+	__cyc_clear(s + __CS_WAY)
+	__cyc_clear(s + __CS_OPEN)
+	__cyc_clear(s + __CS_FOUND)
+	__cyc_clear(s + __CS_CYCLES)
+	__cyc_clear(s + __CS_LOOSE)
+	__cyc_reset(s)
+	__st(s + __CS_STEP, 0)
+}
+
+// Does about n references of the search.
+fn __cyc_work(s int, n int) {
+	while n > 0 && __ld(s + __CS_STEP) != 0 {
+		step := __ld(s + __CS_STEP)
+		if step == 1 {
+			n = __cyc_follow(s, n)
+		} else if step == 2 {
+			n = __cyc_collect(s, n)
+		} else if step == 3 {
+			n = __cyc_count(s, n)
+		} else if step == 4 {
+			if __ld(s + __CS_LOOSE + 8) > 0 {
+				n -= __cyc_loose(s, __cyc_pop(s + __CS_LOOSE))
+			} else {
+				__st(s + __CS_AT, 0)
+				__st(s + __CS_MEMBER, 0)
+				__st(s + __CS_STEP, 5)
+			}
+		} else {
+			n = __cyc_leave(s, n)
+		}
+	}
+	// Objects on the way that nothing was written down of could be freed before the next turn.
+	if __ld(s + __CS_WAY + 8) > __ld(s + __CS_NOTED) { __cyc_note(s) }
+}
+
+// ---- following references ----
+
+// Takes the next suspect. False when there is none.
+fn __cyc_take(s int) bool {
+	k := __ld(s + __CS_AT)
+	if k == __ld(s + __CS_OLD + 8) { return false }
+	__st(s + __CS_AT, k + 1)
+	p := __ld(__ld(s + __CS_OLD) + k * 8)
+	e := __cyc_entry(s, p)
+	w := 0
+	if e != 0 { w = __ld(e) }
+	if w != 0 {
+		// It was met on the way. It is still a suspect if it lost a reference since.
+		if w & __CY_TOUCHED != 0 && !__cyc_dead(p) {
+			__cyc_push(s + __CS_LIST, p)
+			return true
+		}
+		__st(e, w & (-1 ^ __CY_LISTED))
+		if w & __CY_DONE != 0 { __cyc_forget(p) }
+		return true
+	}
+	if __cyc_dead(p) || !__cyc_leads(p) {
+		__cyc_forget(p)
+		return true
+	}
+	__cyc_step(s, p, __cyc_make(s, p), 0)
+	return true
+}
+
+// Goes on to object p. With e, the address of its entry, it is written down.
+fn __cyc_step(s int, p int, e int, bits int) {
+	n := __ld(s + __CS_SEEN) + 1
+	__st(s + __CS_SEEN, n)
+	if e != 0 {
+		__st(e, n | __CY_OPEN | bits)
+		__st(p - 8, __ld(p - 8) | __KNOWN)
+	}
+	__cyc_push(s + __CS_WAY, p)
+	__cyc_push(s + __CS_WAY, n)
+}
+
+fn __cyc_follow(s int, n int) int {
+	while n > 0 {
+		n -= 1
+		if __ld(s + __CS_WAY + 8) == 0 {
+			if !__cyc_take(s) {
+				__cyc_clear(s + __CS_OLD)
+				__st(s + __CS_STEP, 4)
+				return n
+			}
+			continue
+		}
+		top := __ld(s + __CS_WAY) + __ld(s + __CS_WAY + 8) * 8 - 16
+		p := __ld(top)
+		w := __ld(top + 8)
+		at := -1
+		if !__cyc_dead(p) { at = __cyc_next(p, w >> 32) }
+		if at < 0 {
+			if __cyc_back(s, p, w) { return n }
+			continue
+		}
+		__st(top + 8, (w & 4294967295) | ((at + 1) << 32))
+		q := __cyc_at(p, at)
+		if q == p {
+			__st(top + 8, __ld(top + 8) | __CW_SELF)
+			continue
+		}
+		if q == 0 { continue }
+		h := __ld(q - 8)
+		if (h >> 56) & 255 == 0 { continue }
+		if h & 4294967295 == 1 {
+			// This is the only reference to it: nobody will come by again, so there is no need
+			// to write it down.
+			if __cyc_leads(q) { __cyc_step(s, q, 0, 0) }
+			continue
+		}
+		e := __cyc_entry(s, q)
+		if e != 0 && __ld(e) != 0 {
+			v := __ld(e)
+			if v & __CY_OPEN != 0 { __cyc_earlier(top, v & __CW_NUMBER) }
+			continue
+		}
+		if !__cyc_leads(q) { continue }
+		bits := 0
+		// On the list that the search began with, or on the other: __cyc_take finds out.
+		if h & __KNOWN != 0 { bits = __CY_LISTED }
+		__cyc_step(s, q, __cyc_make(s, q), bits)
+	}
+	return n
+}
+
+// The object at `top` leads back to number m.
+fn __cyc_earlier(top int, m int) {
+	w := __ld(top + 8)
+	if m < w & __CW_NUMBER { __st(top + 8, (w & (-1 ^ __CW_NUMBER)) | m | __CW_BACK) }
+}
+
+// All references of p, the last on the way, were followed. True when it completes a cycle.
+fn __cyc_back(s int, p int, w int) bool {
+	left := __ld(s + __CS_WAY + 8) - 2
+	__st(s + __CS_WAY + 8, left)
+	if left < __ld(s + __CS_NOTED) { __st(s + __CS_NOTED, left) }
+	m := w & __CW_NUMBER
+	if w & __CW_BACK != 0 {
+		// Part of a cycle with something that is still on the way.
+		e := __cyc_make(s, p)
+		__st(e, (__ld(e) & (__CY_TOUCHED | __CY_LISTED)) | m | __CY_OPEN)
+		__st(p - 8, __ld(p - 8) | __KNOWN)
+		__cyc_push(s + __CS_OPEN, p)
+		__cyc_earlier(__ld(s + __CS_WAY) + left * 8 - 16, m)
+		return false
+	}
+	if w & __CW_SELF != 0 || __cyc_part(s, m) {
+		c := __ld(s + __CS_CYCLES + 8) / 2 + 1
+		if c <= __CY_MOST {
+			__cyc_push(s + __CS_CYCLES, __ld(s + __CS_FOUND + 8))
+			__cyc_push(s + __CS_CYCLES, 0)
+			__cyc_join(s, p, c)
+			__st(s + __CS_BOUND, c)
+			__st(s + __CS_PLACE, m)
+			__st(s + __CS_STEP, 2)
+			return true
+		}
+		// More cycles than there are numbers: the next search has another look.
+		while __cyc_part(s, m) { __cyc_later(s, __cyc_pop(s + __CS_OPEN)) }
+		__cyc_later(s, p)
+		return false
+	}
+	if __ld(p - 8) & __KNOWN != 0 { __cyc_done(s, p) }
+	return false
+}
+
+// Whether the last open object belongs to the cycle that object number m began.
+fn __cyc_part(s int, m int) bool {
+	n := __ld(s + __CS_OPEN + 8)
+	if n == 0 { return false }
+	return __ld(__cyc_entry(s, __ld(__ld(s + __CS_OPEN) + n * 8 - 8))) & __CW_NUMBER >= m
+}
+
+fn __cyc_done(s int, p int) {
+	e := __cyc_entry(s, p)
+	w := __ld(e)
+	__st(e, __CY_DONE | (w & (__CY_TOUCHED | __CY_LISTED)))
+	if w & __CY_LISTED == 0 { __cyc_forget(p) }
+}
+
+fn __cyc_later(s int, p int) {
+	e := __cyc_make(s, p)
+	if __ld(e) & __CY_LISTED == 0 {
+		__cyc_push(s + __CS_LIST, p)
+		__st(p - 8, __ld(p - 8) | __KNOWN)
+	}
+	__st(e, __CY_DONE | __CY_TOUCHED | __CY_LISTED)
+}
+
+// Writes down the objects on the way that came since the last turn and have no entry.
+fn __cyc_note(s int) {
+	k := __ld(s + __CS_NOTED)
+	while k < __ld(s + __CS_WAY + 8) {
+		at := __ld(s + __CS_WAY) + k * 8
+		p := __ld(at)
+		if __ld(p - 8) & __KNOWN == 0 {
+			__st(__cyc_make(s, p), (__ld(at + 8) & __CW_NUMBER) | __CY_OPEN)
+			__st(p - 8, __ld(p - 8) | __KNOWN)
+		}
+		k += 2
+	}
+	__st(s + __CS_NOTED, k)
+}
+
+// ---- cycles ----
+
+// Puts an object into cycle c.
+fn __cyc_join(s int, p int, c int) {
+	e := __cyc_make(s, p)
+	__st(e, (__ld(e) & (__CY_TOUCHED | __CY_LISTED)) | (c << 40))
+	__st(p - 8, __ld(p - 8) | __KNOWN)
+	__cyc_push(s + __CS_FOUND, p)
+}
+
+fn __cyc_collect(s int, n int) int {
+	c := __ld(s + __CS_BOUND)
+	m := __ld(s + __CS_PLACE)
+	while n > 0 {
+		n -= 1
+		if !__cyc_part(s, m) {
+			__st(s + __CS_MEMBER, __ld(__ld(s + __CS_CYCLES) + c * 16 - 16))
+			__st(s + __CS_PLACE, 0)
+			__st(s + __CS_STEP, 3)
+			return n
+		}
+		__cyc_join(s, __cyc_pop(s + __CS_OPEN), c)
+	}
+	return n
+}
+
+// The cycle that an object belongs to, or 0.
+fn __cyc_of(s int, p int) int {
+	if p == 0 || __ld(p - 8) & __KNOWN == 0 { return 0 }
+	e := __cyc_entry(s, p)
+	if e == 0 { return 0 }
+	return (__ld(e) >> 40) & __CY_MOST
+}
+
+// Counts the references that the cycle collected last has from outside: the counts of its objects
+// less those found inside.
+fn __cyc_count(s int, n int) int {
+	c := __ld(s + __CS_BOUND)
+	left := __ld(s + __CS_CYCLES) + c * 16 - 8
+	k := __ld(s + __CS_MEMBER)
+	at := __ld(s + __CS_PLACE)
+	while n > 0 {
+		if k == __ld(s + __CS_FOUND + 8) {
+			__st(s + __CS_BOUND, 0)
+			if __ld(left) == 0 { __cyc_push(s + __CS_LOOSE, c) }
+			__st(s + __CS_STEP, 1)
+			return n
+		}
+		n -= 1
+		p := __ld(__ld(s + __CS_FOUND) + k * 8)
+		if at == 0 && !__cyc_dead(p) { __st(left, __ld(left) + (__ld(p - 8) & __COUNT)) }
+		if !__cyc_dead(p) { at = __cyc_next(p, at) } else { at = -1 }
+		if at < 0 {
+			k += 1
+			at = 0
+			continue
+		}
+		if __cyc_of(s, __cyc_at(p, at)) == c { __st(left, __ld(left) - 1) }
+		at += 1
+	}
+	__st(s + __CS_MEMBER, k)
+	__st(s + __CS_PLACE, at)
+	return n
+}
+
+// Counts the references inside cycle c again, for each object, in one go, and frees it when there are
+// no others. How many objects it has.
+fn __cyc_loose(s int, c int) int {
+	cycles := __ld(s + __CS_CYCLES)
+	from := __ld(cycles + c * 16 - 16)
+	if from < 0 { return 1 }
+	to := __ld(s + __CS_FOUND + 8)
+	if c * 2 < __ld(s + __CS_CYCLES + 8) { to = __ld(cycles + c * 16) }
+	if to < 0 { to = -1 - to }
+	list := __ld(s + __CS_FOUND)
+	for k in from..to {
+		e := __cyc_entry(s, __ld(list + k * 8))
+		__st(e, __ld(e) & -4294967296)
+	}
+	for k in from..to {
+		p := __ld(list + k * 8)
+		if __cyc_dead(p) { continue }
+		at := __cyc_next(p, 0)
+		while at >= 0 {
+			q := __cyc_at(p, at)
+			if __cyc_of(s, q) == c {
+				e := __cyc_entry(s, q)
+				__st(e, __ld(e) + 1)
+			}
+			at = __cyc_next(p, at + 1)
+		}
+	}
+	for k in from..to {
+		p := __ld(list + k * 8)
+		if __ld(__cyc_entry(s, p)) & 4294967295 != __ld(p - 8) & __COUNT { return to - from }
+	}
+	__st(cycles + c * 16 - 16, -1 - from)
+	for k in from..to {
+		p := __ld(list + k * 8)
+		if __cyc_dead(p) { continue }
+		at := __cyc_next(p, 0)
+		while at >= 0 {
+			if __cyc_of(s, __cyc_at(p, at)) == c { __st(__cyc_slot(p, at), 0) }
+			at = __cyc_next(p, at + 1)
+		}
+	}
+	for k in from..to {
+		p := __ld(list + k * 8)
+		e := __cyc_entry(s, p)
+		listed := __ld(e) & __CY_LISTED != 0
+		__st(e, __CY_DONE)
+		if __cyc_dead(p) {
+			if !listed { __cyc_forget(p) }
+			continue
+		}
+		__st(s + __CS_FREED, __ld(s + __CS_FREED) + 1)
+		if listed {
+			// A list has its address: the block stays.
+			__st(p - 8, (__ld(p - 8) & -4294967296) | __KNOWN)
+			__cyc_empty(p)
+		} else {
+			__st(p - 8, __ld(p - 8) & -4294967296)
+			__free(p)
+		}
+	}
+	return (to - from) * 4
+}
+
+// Lets go of the objects of the cycles that are in use.
+fn __cyc_leave(s int, n int) int {
+	c := __ld(s + __CS_AT)
+	k := __ld(s + __CS_MEMBER)
+	cycles := __ld(s + __CS_CYCLES)
+	while n > 0 {
+		n -= 1
+		if c * 2 == __ld(s + __CS_CYCLES + 8) {
+			__cyc_end(s)
+			return n
+		}
+		from := __ld(cycles + c * 16)
+		to := __ld(s + __CS_FOUND + 8)
+		if c * 2 + 2 < __ld(s + __CS_CYCLES + 8) { to = __ld(cycles + c * 16 + 16) }
+		if to < 0 { to = -1 - to }
+		if from < 0 || k >= to {
+			c += 1
+			k = to
+			continue
+		}
+		p := __ld(__ld(s + __CS_FOUND) + k * 8)
+		k += 1
+		e := __cyc_entry(s, p)
+		w := __ld(e)
+		__st(e, __CY_DONE)
+		if w & __CY_LISTED == 0 { __cyc_forget(p) }
+	}
+	__st(s + __CS_AT, c)
+	__st(s + __CS_MEMBER, k)
+	return n
+}

@@ -486,17 +486,17 @@ fn without_cycles(cx Cx) {
 		cx.named[i] = none
 	}
 	cx.acyclic = true
-	// The numbers of the files are in the table for stack traces: as if this one were not there.
-	k := -1
+	// The numbers of the files are in the table for stack traces: as if these were not there.
+	files := make([]str, 0)
+	trusted := make([]bool, 0)
+	to := make([]int, 0)
 	for i, n in cx.prog.files {
-		if n == "std/prelude_cycles" { k = i }
+		append(to, len(files))
+		if starts_with(n, "std/prelude_cycles") { continue }
+		append(files, n)
+		append(trusted, cx.prog.trusted[i])
 	}
-	if k < 0 { return }
-	cx.prog.files = filter(cx.prog.files, n => n != "std/prelude_cycles")
-	trusted := cx.prog.trusted[..]
-	remove(trusted, k)
+	cx.prog.files = files
 	cx.prog.trusted = trusted
-	for f in cx.prog.funcs {
-		if f.file >= k { f.file -= 1 }
-	}
+	for f in cx.prog.funcs { f.file = to[f.file] }
 }

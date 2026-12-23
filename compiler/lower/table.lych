@@ -17,36 +17,48 @@ fn masks(table []int, counts []int, tys []int) {
 	for w in words { append(table, w) }
 }
 
-// Begins the descriptor of a type; n counts the structs and then the enums. In a program whose
-// types can form cycles, the word before it is 1 for a type that can be part of one.
-fn _mark(cx Cx, table []int, n int) {
-	if cx.cycles {
-		if cx.cyclic_ids[n] { append(table, 1) } else { append(table, 0) }
-	}
-	table[FIRST_TID + n] = len(table)
-}
-
 // Type table read by `__free`: an index by type id, then one descriptor per type. Struct:
 // [2][masks]. Enum: [3][index of the masks of each variant's payload].
 fn type_table(cx Cx) []int {
 	prog := cx.prog
 	table := make([]int, FIRST_TID + len(prog.structs) + len(prog.enums))
 	for i, s in prog.structs {
-		_mark(cx, table, i)
+		_cycle_masks(cx, table, i, [s.ftys])
 		append(table, 2)
 		masks(table, cx.counts, s.ftys)
 	}
 	for i, e in prog.enums {
-		_mark(cx, table, len(prog.structs) + i)
+		_cycle_masks(cx, table, len(prog.structs) + i, e.vtys)
 		append(table, 3)
-		at := len(table)
-		for _ in e.vtys { append(table, 0) }
-		for v, tys in e.vtys {
-			table[at + v] = len(table)
-			masks(table, cx.counts, tys)
-		}
+		_variants(table, cx.counts, e.vtys)
 	}
 	return table
+}
+
+fn _variants(table []int, counts []int, vtys [][]int) {
+	at := len(table)
+	for _ in vtys { append(table, 0) }
+	for v, tys in vtys {
+		table[at + v] = len(table)
+		masks(table, counts, tys)
+	}
+}
+
+// Begins the descriptor of struct or enum n. In a program whose types can form cycles
+// (cycles.lych) the word before it is 0 for a type that cannot be part of one. For others it is the
+// index of a second description: the masks of a struct, or the indexes for an enum, with only
+// those fields that can lead on around a cycle.
+fn _cycle_masks(cx Cx, table []int, n int, tys [][]int) {
+	if cx.cycles {
+		at := 0
+		if cx.cyclic_ids[n] {
+			at = len(table)
+			can := map(cx.cyclic, c => int(c))
+			if n < len(cx.prog.structs) { masks(table, can, tys[0]) } else { _variants(table, can, tys) }
+		}
+		append(table, at)
+	}
+	table[FIRST_TID + n] = len(table)
 }
 
 fn xm_global(prog tree.TProg, name str) int {
