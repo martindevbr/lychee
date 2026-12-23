@@ -219,7 +219,9 @@ def main():
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d, ThreadPoolExecutor(4) as ex:
         paths = []
         for k in range(a.files):
-            p = os.path.join(d, f"f{k}.lych")
+            # Each in a directory of its own: a wrong name is also looked for in the files beside it.
+            os.mkdir(os.path.join(d, f"f{k}"))
+            p = os.path.join(d, f"f{k}", f"f{k}.lych")
             t = r.choice(texts)
             if r.random() < 0.5:
                 # One piece of a file: errors are then not hidden by the first ones.

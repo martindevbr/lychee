@@ -1183,6 +1183,7 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 
   A line counts only when every statement on it ran, so `if n < 0 { fail "negative" }` is listed until a test makes it fail. The lines of the tests themselves are not counted, nor is a program that stops before its end. With several files or directories there is one report for all: a statement ran when a test of any of them ran it.
 - `--slow` lists the five slowest tests with their milliseconds.
+- A test may start its own program, with `run([exe_path(), "child"])`: then the first test has to end the child, `if len(args()) > 0 { ...; exit(0) }`, on an error as well (`or`, `catch`, not `?`). A child that goes on runs every test, and that one too. So that this cannot go on without end, a test program that has started itself 5 times stops with exit code 2.
 - `--bench` runs each test again and again and prints the median and the best time of one run: a benchmark is a test, chosen with `--only`. The checks inside it are timed too.
 - `--seed N` repeats the random numbers of a failed test. Every run starts `random()` somewhere else, and a failure of a test that used it ends with the `--seed` to give. So a test with random inputs is a loop:
 
