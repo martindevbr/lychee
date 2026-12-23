@@ -1,6 +1,7 @@
 // One task from its start to its result: its directory, what it makes, and how it ended.
 
 import "std/fs"
+import "std/proc"
 import "sys.lych"
 import "files.lych"
 import "queue.lych"
@@ -83,7 +84,6 @@ fn begin_stage(d Side, l Live) ! {
 		for e in t.make_env { append(vars, fill(e, words)) }
 	}
 	l.proc = s.spawn(located(map(cmd, x => fill(x, words)), l.place), dir, vars, l.log, l.most)?
-	l.lease.proc = l.proc
 }
 
 // Whether one of the texts of `unless` is in what the commands of `make` printed, or, with
@@ -143,7 +143,7 @@ fn next_stage(d Side, l Live) !bool {
 fn end_task(d Side, l Live, code int, why str) bool {
 	s := d.s
 	s.stop(l.proc)
-	if why != "" && l.proc.pid != 0 { s.poll(l.proc) }
+	if why != "" && l.proc.id != 0 { s.poll(l.proc) }
 	ms := time_ms() - l.start
 	text := get_file(l.log)
 	said := why

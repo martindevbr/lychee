@@ -218,6 +218,7 @@ fn expand(s Sys, p Project, home str, tree str, lacking []str) ![]Task {
 			words["file"] = f
 			words["name"] = name
 			t := _task(st, words, _fill_all(st.cmd, words), sets)
+			if has(taken, t.name) && f == "" { fail "two steps have the name ${t.name}" }
 			if has(taken, t.name) { t.name += "@${f}" }
 			taken[t.name] = true
 			append(out, t)

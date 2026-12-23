@@ -17,7 +17,6 @@ struct Lease {
 	// Percent of a processor.
 	load int
 	now int
-	proc ?Proc
 }
 
 struct Entry {
@@ -52,16 +51,8 @@ fn publish(home str, e Entry) {
 	put_file(entry_path(home, e), json_encode(e), false, 2000)
 }
 
-// Ends what a runner of this system that is gone left running.
-fn reap(s Sys, e Entry) {
-	for l in e.leases {
-		// Windows did it already, with the job; a handle means nothing here.
-		if p := l.proc { if p.job == 0 { s.stop(p) } }
-	}
-}
-
-// The runners that are alive, without `mine`. The files of dead ones are removed; what they left
-// running on this system is ended.
+// The runners that are alive, without `mine`. The files of dead ones are removed; what they ran
+// ended with them.
 fn entries(s Sys, home str, mine Entry) []Entry {
 	out := make([]Entry, 0)
 	clock := s.written(entry_path(home, mine))
@@ -80,7 +71,6 @@ fn entries(s Sys, home str, mine Entry) []Entry {
 		dead := clock - s.written(path) > SILENT
 		if e.system == s.name {
 			dead = s.born(e.pid) != e.born
-			if dead { reap(s, e) }
 		}
 		if dead { delete_file(path) catch x { } } else { append(out, e) }
 	}

@@ -1,8 +1,22 @@
-// The tool for Windows.
+// The tool for Windows. It differs in one thing: how busy the processors are is not in the library,
+// and a program with an `extern` of a DLL cannot be built for Linux.
 
 import "check.lych"
-import "sys_windows.lych"
+import "sys.lych"
+
+extern "kernel32.dll" "GetSystemTimes" fn _system_times(idle ptr, kernel ptr, user ptr) i32
+
+fn _ticks() []int {
+	idle := [0]
+	kernel := [0]
+	user := [0]
+	_system_times(idle, kernel, user)
+	// The time of the kernel has that of being idle in it.
+	return [kernel[0] + user[0] - idle[0], kernel[0] + user[0]]
+}
 
 fn main() {
-	check_main(windows())
+	s := this_system()
+	s.ticks = _ticks
+	check_main(s)
 }
