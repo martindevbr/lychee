@@ -161,8 +161,10 @@ test "the lists name functions of the library" {
 		if n != "beside.lych" { written = written + read_file("compiler/check/${n}")? }
 	}
 	for n in split(replace(check.BESIDE_INNER, "\n", " "), " ") {
-		if n != "" && !contains(written, "\"${n}") { println("not in the checker: ${n}") }
-		assert n == "" || contains(written, "\"${n}")
+		// Some come in one version for each width: `list_fn(c, "__pop", e)` is __pop1, __pop8 or __popr.
+		known := n == "" || contains(written, "\"${n}") || contains(written, "\"${n[..len(n) - 1]}\"")
+		if !known { println("not in the checker: ${n}") }
+		assert known
 	}
 }
 
