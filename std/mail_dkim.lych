@@ -1,0 +1,96 @@
+// Part of std/mail: signing a message for a domain (DKIM, RFC 6376), with rsa-sha256.
+
+import "std/crypto"
+import "std/encoding"
+import "std/x509"
+import "std/mail_text"
+
+// The key of a domain, and the name under which its public half stands in the DNS:
+// SELECTOR._domainkey.DOMAIN.
+struct MailKey {
+	selector str
+	key RsaKey
+}
+
+fn __mail_key(pem str, selector str) !MailKey {
+	if __mail_wrong("a@${selector}.example") != "" { fail "selector is the name of the key in the DNS, as in ?dkim=key.pem&selector=mail" }
+	if k := pem_rsa_key(pem)? { return MailKey{selector: selector, key: k} }
+	fail "the key is not an RSA key; make one with: openssl genrsa -out dkim.pem 2048"
+}
+
+// The DKIM-Signature header for a message: head are its header lines, body what follows the
+// empty line. Both are signed in the relaxed form, which survives other spaces and folding.
+fn __mail_sign(k MailKey, domain str, head str, body str, now int) !str {
+	names := make([]str, 0)
+	signed := make([]byte, 0)
+	lines := split(replace(head, "\r\n ", " "), "\r\n")
+	for line in lines {
+		colon := find(line, ":")
+		if colon < 1 { continue }
+		append(names, lower(line[..colon]))
+		__mail_relaxed(signed, line)
+	}
+	// Named once more than it is there: then nobody can add a second one that is shown.
+	for name in ["from", "to", "cc", "subject", "reply-to", "date", "content-type"] { append(names, name) }
+	out := make([]byte, 0)
+	push(out, "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=${lower(domain)};\r\n s=${k.selector}; t=${now};\r\n bh=${base64_encode(sha256(bytes(__mail_relaxed_body(body))))};\r\n h=")
+	col := 3
+	for i, name in names {
+		if i > 0 { append(out, ':') }
+		if col + len(name) > 72 {
+			push(out, "\r\n ")
+			col = 1
+		}
+		push(out, name)
+		col += len(name) + 1
+	}
+	push(out, ";\r\n b=")
+	// The signature signs its own header too, with an empty b= and no line end.
+	__mail_relaxed(signed, replace(str(out), "\r\n ", " "))
+	sig := base64_encode(rsa_sign(k.key, "sha256", sha256(signed[..len(signed) - 2]))?)
+	at := 0
+	while at < len(sig) {
+		end := min(at + 70, len(sig))
+		if at > 0 { push(out, "\r\n ") }
+		push(out, sig[at..end])
+		at = end
+	}
+	push(out, "\r\n")
+	return str(out)
+}
+
+// A header without folding: the name in small letters, runs of spaces as one, none at the ends.
+fn __mail_relaxed(out []byte, line str) {
+	colon := find(line, ":")
+	push(out, lower(line[..colon]))
+	append(out, ':')
+	push(out, trim(__mail_spaces(line[colon + 1..])))
+	push(out, "\r\n")
+}
+
+fn __mail_spaces(s str) str {
+	out := make([]byte, 0)
+	space := false
+	for c in s {
+		if c == ' ' || c == '\t' {
+			space = true
+			continue
+		}
+		// Spaces before a line end go too.
+		if space && c != '\r' { append(out, ' ') }
+		space = false
+		append(out, c)
+	}
+	if space { append(out, ' ') }
+	return str(out)
+}
+
+// A body without empty lines at its end.
+fn __mail_relaxed_body(body str) str {
+	s := __mail_spaces(body)
+	if ends_with(s, " ") { s = s[..len(s) - 1] }
+	n := len(s)
+	while n >= 2 && s[n - 2] == '\r' && s[n - 1] == '\n' { n -= 2 }
+	if n == 0 { return "" }
+	return s[..n] + "\r\n"
+}
