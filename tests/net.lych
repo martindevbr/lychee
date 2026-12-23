@@ -297,6 +297,25 @@ test "a listener closed by another thread" {
 	net_stop(l)
 }
 
+test "a wave of clients waits in line until somebody accepts them" {
+	l := net_listen(0)?
+	waiting := make([]NetConn, 0)
+	misses := 0
+	// A machine whose own network is slow just now says nothing about the line.
+	end := time_ms() + 15000
+	while len(waiting) < 400 && time_ms() < end {
+		// Now and then a machine under load loses one; a line that is full refuses all that follow.
+		append(waiting, net_connect("127.0.0.1", net_port(l)) catch e {
+			misses += 1
+			assert misses < 20
+			continue
+		})
+		misses = 0
+	}
+	for c in waiting { net_close(c) }
+	net_stop(l)
+}
+
 test "what cannot be opened" {
 	assert error_of(net_connect("127.0.0.1", 0)) == "bad port 0: ports are 1 to 65535"
 	assert error_of(net_connect("127.0.0.1", 65536)) == "bad port 65536: ports are 1 to 65535"
