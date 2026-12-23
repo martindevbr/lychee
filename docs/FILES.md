@@ -125,7 +125,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | native/pe | 270 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
 | native/trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
 | opt/bytes | 510 | Pass: loops over bytes and flags, 16 or 32 turns at a time |
-| opt/bytes_ends | 230 | What a group of turns over bytes leaves behind (bytes.lych): the values that it gathers, those that the next turn or the code behind the loop reads, and ... |
+| opt/bytes_ends | 240 | What a group of turns over bytes leaves behind (bytes.lych): the values that it gathers, those that the next turn or the code behind the loop reads, and ... |
 | opt/bytes_enter | 220 | The way into a program for vectors over bytes (bytes.lych): what is asked before it, and what follows it |
 | opt/bytes_values | 550 | What a register holds in a loop over bytes (bytes.lych): bytes, conditions as masks, places, and what is gathered; and the operations on them |
 | opt/flow | 200 | Pass: control flow cleanup; and changes to lists of instructions |
@@ -213,7 +213,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
-| x64/shrink | 130 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
+| x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/vec_bytes | 130 | Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with SSE2 for what is left, or for all where the processor has ... |
 | x64/x64 | 270 | Intermediate form to x86-64 machine code, the same for Windows and Linux |

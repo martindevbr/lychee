@@ -162,6 +162,7 @@ globalThis.LYCHEE_THREADS = function threads(c) {
     };
   }
 
+  const cannot = e => `error: a thread cannot run: ${e.message || (e.type ? "its worker cannot be loaded" : e)}\n`;
   // A new thread here: an instance that gets the packed argument.
   function begin(thread, args, data, options) {
     starting++;
@@ -174,7 +175,7 @@ globalThis.LYCHEE_THREADS = function threads(c) {
         u.bytes(at, data.length).set(data);
         run(u, () => u.exports.thr_main(...args));
       },
-    });
+    }).catch(e => { if (!over) { c.main.report(cannot(e)); options.stop(1); } });
   }
   function run(u, f) {
     u.top = f;
@@ -289,9 +290,16 @@ globalThis.LYCHEE_THREADS = function threads(c) {
     // A worker, and the hub's side of what its threads ask for.
     function employ(k) {
       const w = { count: 0, idle: 0 };
+      const failed = e => { if (over) return; main.report(cannot(e)); main.stop(1); };
+      // Nobody says so when a worker never starts. These are seconds in which messages could come:
+      // while main computes, none is counted.
+      let left = 30;
+      const watch = () => timer(1000, () => { if (--left) here = watch(); else failed("its worker does not start"); });
+      let here = watch();
       function heard(m) {
         if (over) return;
-        if (m.op === "ended") { w.count--; hub.ended(...m.args); }
+        if (m.op === "here") here();
+        else if (m.op === "ended") { w.count--; hub.ended(...m.args); }
         else if (m.op === "write") main.write(...m.args);
         else if (m.op === "exit") main.stop(m.args[0]);
         else if (m.from === undefined && m.op !== "send") hub[m.op](...m.args);
@@ -305,7 +313,6 @@ globalThis.LYCHEE_THREADS = function threads(c) {
         }
         if (!over) pump();
       }
-      const failed = e => { main.report(`error: a thread cannot run: ${e.message || e}\n`); main.stop(1); };
       const hello = { number: k, module: c.module, options: c.options, cores };
       const text = `globalThis.LYCHEE = { library: true };\nglobalThis.LYCHEE_THREADS = ${threads};\n(${c.source})();\n`;
       if (node) {
@@ -319,7 +326,7 @@ globalThis.LYCHEE_THREADS = function threads(c) {
         const url = URL.createObjectURL(new Blob([`${text}onmessage = e => { LYCHEE_THREADS({ start: LYCHEE.start, hello: e.data }); };`], { type: "text/javascript" }));
         const x = new Worker(url);
         x.onmessage = e => heard(e.data);
-        x.onerror = failed;
+        x.onerror = e => { e.preventDefault(); failed(e); };
         x.postMessage(hello);
         w.post = m => x.postMessage(m);
         w.end = () => { x.terminate(); URL.revokeObjectURL(url); };
@@ -364,6 +371,7 @@ globalThis.LYCHEE_THREADS = function threads(c) {
       else { wake(units.get(m.wake), m.result, m.data); pump(); }
     };
     if (node) node.parentPort.on("message", heard); else onmessage = e => heard(e.data);
+    post({ op: "here" });
     return makeDoor(post);
   }
 

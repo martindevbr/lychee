@@ -4,17 +4,44 @@ b0:
     v2 = 0
     v7 = load len [v0]
     v8 = load buf [v0 + 16]
-    jmp b2
-b1:  ; depth 1
+    if v7 Gt 3 then b1 else b5
+b1:
+    v19 = add v7, -3
+    if v2 Ult v19 then b2 else b5
+b2:  ; depth 1
     v9 = load ref [v8 + v2*8]
     v10 = load field [v9 + 8]
     v11 = mulo(0) v10, v2
     v1 = addo(0) v1, v11
     v2 = add v2, 1
-    jmp b2
-b2:  ; depth 1
-    if v2 Ult v7 then b1 else b3
+    v9 = load ref [v8 + v2*8]
+    v10 = load field [v9 + 8]
+    v11 = mulo(0) v10, v2
+    v1 = addo(0) v1, v11
+    v2 = add v2, 1
+    v9 = load ref [v8 + v2*8]
+    v10 = load field [v9 + 8]
+    v11 = mulo(0) v10, v2
+    v1 = addo(0) v1, v11
+    v2 = add v2, 1
+    v9 = load ref [v8 + v2*8]
+    v10 = load field [v9 + 8]
+    v11 = mulo(0) v10, v2
+    v1 = addo(0) v1, v11
+    v2 = add v2, 1
+    if v2 Ult v19 then b2 else b3
 b3:
+    if v2 Ult v7 then b4 else b6
+b4:  ; depth 1
+    v9 = load ref [v8 + v2*8]
+    v10 = load field [v9 + 8]
+    v11 = mulo(0) v10, v2
+    v1 = addo(0) v1, v11
+    v2 = add v2, 1
+    jmp b5
+b5:  ; depth 1
+    if v2 Ult v7 then b4 else b6
+b6:
     v14 = load len [v0]
     trap if v14 Ule 0 (static 1, 2)
     v15 = load buf [v0 + 16]
@@ -24,7 +51,7 @@ b3:
     ret v18
 }
 
-; homes: v0=rcx v1=rax v2=rdx v7=r8 v8=r9 v9=rbx v10=rbx v11=rbx v14=rdx v15=rcx v16=rcx v17=rcx v18=rax
+; homes: v0=rcx v1=rax v2=rdx v7=r8 v8=r9 v19=rbx v9=rsi v10=rsi v11=rsi v14=rdx v15=rcx v16=rcx v17=rcx v18=rax
 ; stack slots: 0
 
 fn prune(v0) {

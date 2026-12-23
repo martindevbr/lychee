@@ -6,7 +6,8 @@
 // get workers of their own, which end with this one (std/os_wasm_threads.js).
 
 globalThis.LYCHEE = { library: true };
-importScripts("loader.js", "files.js");
+// A second try of the page has an address of its own, and so do its files.
+importScripts(`loader.js${location.search}`, `files.js${location.search}`);
 
 let compiler = null;
 
@@ -85,3 +86,6 @@ onmessage = async ({ data }) => {
     }
   }
 };
+
+// The page sends nothing before this, and begins again with another worker when it does not come.
+postMessage({ type: "here" });

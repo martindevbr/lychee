@@ -342,18 +342,56 @@ export class Editor {
 
 // ---- running programs ----
 
-// One worker that compiles and runs; a stopped run throws it away and starts another.
+// A connection can fail, or stop in the middle without an error, and the browser then waits for
+// ever. So what failed, or is not here after this many milliseconds, is asked for once more; of
+// two requests the first to be done counts, and after some tries the reader gets a message.
+const PATIENCE = 8000;
+
 // Compiled modules, by file: a worker that Stop ended is replaced without loading them again.
 const modules = new Map();
 
+async function compiled(url, signal) {
+  const res = await fetch(url, { signal });
+  if (!res.ok) throw new Error(`cannot load the compiler (${res.status})`);
+  if (WebAssembly.compileStreaming && res.headers.get("content-type") === "application/wasm") return WebAssembly.compileStreaming(res);
+  return WebAssembly.compile(await res.arrayBuffer());
+}
+
+// Loads it past the cache, which may wait for the first request. It is given up when nothing
+// comes for a while, and not when a slow connection takes long.
+async function compiledAgain(url) {
+  const gone = new AbortController();
+  let timer = 0;
+  const wait = () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => gone.abort(new Error("cannot load the compiler: the connection does not answer")), 2 * PATIENCE);
+  };
+  try {
+    wait();
+    const res = await fetch(url, { signal: gone.signal, cache: "reload" });
+    if (!res.ok) throw new Error(`cannot load the compiler (${res.status})`);
+    const parts = [];
+    for (const from = res.body.getReader(); ;) {
+      const { done, value } = await from.read();
+      if (done) break;
+      parts.push(value);
+      wait();
+    }
+    return await WebAssembly.compile(await new Blob(parts).arrayBuffer());
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function moduleOf(url) {
   if (!modules.has(url)) {
-    const m = (async () => {
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`cannot load the compiler (${res.status})`);
-      if (WebAssembly.compileStreaming && res.headers.get("content-type") === "application/wasm") return WebAssembly.compileStreaming(res);
-      return WebAssembly.compile(await res.arrayBuffer());
-    })();
+    const m = new Promise((ok, no) => {
+      const first = new AbortController();
+      let second = null;
+      const again = () => second ??= compiledAgain(url).catch(() => compiledAgain(url)).then(ok, no).finally(() => first.abort());
+      const late = setTimeout(again, PATIENCE);
+      compiled(url, first.signal).then(ok, again).finally(() => clearTimeout(late));
+    });
     modules.set(url, m);
     // A failed download is tried again at the next run.
     m.catch(() => modules.delete(url));
@@ -361,52 +399,79 @@ function moduleOf(url) {
   return modules.get(url);
 }
 
+// One worker that compiles and runs; a stopped run throws it away and starts another.
 export class Runner {
   constructor(root) {
     this.root = root;
     this.worker = null;
     this.busy = null;
-    // The worker has the compiler.
+    // The promise of the worker, which has the compiler then.
     this.ready = null;
   }
 
   start() {
     if (!this.worker) {
-      const w = new Worker(`${this.root}static/worker.js`);
-      this.worker = w;
-      this.ready = moduleOf(`${this.root}static/compiler.wasm`).then((module) => w.postMessage({ type: "compiler", module }));
-      this.ready.catch(() => {});
+      this.ready = Promise.all([this.employ(0), moduleOf(`${this.root}static/compiler.wasm`)]).then(([w, module]) => {
+        w.postMessage({ type: "compiler", module });
+        return w;
+      });
+      // The next run begins anew.
+      const ready = this.ready;
+      ready.catch(() => { if (!this.busy && this.ready === ready) this.stop(); });
     }
-    return this.worker;
+    return this.ready;
+  }
+
+  // The promise of a worker that has said its first word.
+  employ(tries) {
+    return new Promise((ok, no) => {
+      const w = new Worker(`${this.root}static/worker.js${tries ? `?try=${tries}` : ""}`);
+      this.worker = w;
+      const again = (e) => {
+        clearTimeout(late);
+        if (this.worker !== w) return;
+        w.terminate();
+        if (tries === 2) no(new Error(`cannot start the playground: ${e?.message || "its files do not load"}`));
+        else setTimeout(() => { if (this.worker === w) ok(this.employ(tries + 1)); }, 300 * tries);
+      };
+      const late = setTimeout(again, PATIENCE * (tries + 1));
+      w.onmessage = () => { clearTimeout(late); ok(w); };
+      // A file did not come: the browser says so here and nowhere else.
+      w.onerror = again;
+    });
   }
 
   // cmd: "run", "check" or "test". on(kind, text) receives "out", "err" and finally "exit".
   run(cmd, code, stdin, on) {
     if (this.busy) this.stop();
-    const w = this.start();
+    const ready = this.start();
     return new Promise((resolve) => {
-      this.busy = { resolve, on };
-      w.onmessage = ({ data }) => {
-        if (data.type === "out" || data.type === "err") on(data.type, data.text);
-        else if (data.type === "exit") {
-          this.busy = null;
-          resolve(data);
-        } else if (data.type === "fatal") {
-          on("err", data.text + "\n");
-          this.busy = null;
-          resolve({ code: -1, ms: 0 });
-        }
-      };
-      // The module cannot be loaded.
+      const busy = this.busy = { resolve, on };
       const failed = (e) => {
-        if (this.worker !== w) return;
+        if (this.busy !== busy) return;
         on("err", `${e.message || e}\n`);
-        const busy = this.busy;
         this.busy = null;
         this.stop();
-        busy.resolve({ code: -1, ms: 0 });
+        resolve({ code: -1, ms: 0 });
       };
-      this.ready.then(() => w.postMessage({ type: "run", cmd, code, stdin }), failed);
+      const late = setTimeout(() => { if (this.busy === busy) on("err", "Still loading the compiler.\n"); }, PATIENCE);
+      ready.then((w) => {
+        if (this.busy !== busy) return;
+        w.onmessage = ({ data }) => {
+          if (data.type === "out" || data.type === "err") on(data.type, data.text);
+          else if (data.type === "exit") {
+            this.busy = null;
+            resolve(data);
+          } else if (data.type === "fatal") {
+            on("err", data.text + "\n");
+            this.busy = null;
+            resolve({ code: -1, ms: 0 });
+          }
+        };
+        // An error that nobody caught there: no answer comes any more.
+        w.onerror = failed;
+        w.postMessage({ type: "run", cmd, code, stdin });
+      }).catch(failed).finally(() => clearTimeout(late));
     });
   }
 
