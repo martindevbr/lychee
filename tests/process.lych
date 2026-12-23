@@ -23,6 +23,14 @@ test "child process" {
 		print_err("done")
 		exit(0)
 	}
+	if a[0] == "deeper" {
+		// A chain without an end but for the one that `lychee test` makes.
+		n := parse_int(a[1]) or 21
+		if n > 20 { exit(7) }
+		r := run([exe_path(), "deeper", "${n + 1}"]) catch e { exit(8) }
+		print_err(r.err)
+		exit(r.code)
+	}
 	if a[0] == "flood" {
 		while true { println("again and again") }
 	}
@@ -170,4 +178,11 @@ test "files that others have open" {
 	assert len(filter(all, l => starts_with(l, "a"))) == 200
 	delete_file(path)?
 	delete_file("${path}.stop")?
+}
+
+test "a test program that starts itself again and again is stopped" {
+	r := run([exe_path(), "deeper", "1"])?
+	assert r.code == 2
+	assert starts_with(r.err, "error: this test program has started itself 5 times")
+	assert !contains(r.out + r.err, "tests:")
 }
