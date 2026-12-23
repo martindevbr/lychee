@@ -16,6 +16,18 @@ fn cleanup(path str) {
 	delete_file("${path}-wal") catch e { }
 }
 
+test "child: another program" {
+	if len(args()) != 2 || args()[0] != "second" { return }
+	db := db_open(args()[1]) catch e {
+		println("refused: ${e}")
+		exit(0)
+	}
+	println("opened ${db_get(db, "a") or "none"}")
+	db_close(db)
+	// So that no other test runs here.
+	exit(0)
+}
+
 struct Work {
 	db Db
 	me int
@@ -186,16 +198,6 @@ test "child: db_close is for all threads" {
 	db_close(db)
 	send(p.go, 1)
 	wait(t)
-}
-
-test "child: another program" {
-	if len(args()) != 2 || args()[0] != "second" { return }
-	db := db_open(args()[1]) catch e {
-		println("refused: ${e}")
-		return
-	}
-	println("opened ${db_get(db, "a") or "none"}")
-	db_close(db)
 }
 
 fn holds(p Pair) ! {
