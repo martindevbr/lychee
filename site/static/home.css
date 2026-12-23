@@ -1,4 +1,4 @@
-/* The home page: the rind torn open over the flesh, with a program where the seed is. */
+/* The home page: a lychee whose rind is torn open, with a program written on its flesh. */
 
 .home .bar { position: absolute; left: 50%; translate: -50% 0; z-index: 2; }
 .home .bar nav a, .home .find { color: var(--on-open); }
@@ -8,16 +8,57 @@
 .logo .flesh-of { fill: var(--logo-flesh); }
 .logo .name-of { fill: var(--logo-ink); }
 
-.hero { position: relative; isolation: isolate; overflow-x: clip; padding-top: 104px; }
-.tear { position: absolute; z-index: -1; top: 0; height: 100%; left: 50%; width: calc(var(--w) * 2600 / 1240); max-width: none; translate: -50% 0; fill: var(--open); }
-.tear.small { display: none; }
-.hero .wrap { display: grid; grid-template-columns: 33fr 52fr; column-gap: calc(var(--w) * 0.12); }
-.home h1 { grid-column: 1 / -1; color: var(--on-open); font-size: calc(var(--w) * 0.0615); line-height: 1; letter-spacing: -0.026em; margin-bottom: 34px; }
-.hero-text { color: var(--on-open); padding-bottom: 60px; }
-.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding-top: 10px; font-family: var(--head); font-size: 17px; }
+/* The field ends above the foot of the fruit, which hangs over the page. */
+.hero { position: relative; isolation: isolate; overflow-x: clip; padding-top: 88px; }
+.hero::before { content: ""; position: absolute; z-index: -1; inset: 0 0 calc(var(--fruit) * 0.12 + 60px); background: var(--open); }
+.hero { --fruit: min(53.5vw, 690px); }
+.hero .wrap { display: grid; grid-template-columns: minmax(0, 1fr) var(--fruit); column-gap: clamp(28px, 4vw, 64px); align-items: end; }
+.hero-text { align-self: start; color: var(--on-open); padding-bottom: calc(var(--fruit) * 0.12 + 92px); }
+.home h1 { font-size: clamp(42px, 5.35vw, 76px); line-height: 0.99; letter-spacing: -0.03em; margin-bottom: 30px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding-top: 12px; font-family: var(--head); font-size: 17px; }
 .actions a { color: var(--on-open); text-decoration-color: currentColor; }
-.actions .button { background: var(--open-button); border-color: var(--open-button); color: var(--on-open-button); font-weight: 700; font-size: 17px; text-decoration: none; padding: 12px 20px; }
+.actions .button { background: var(--open-button); border-color: var(--open-button); color: var(--on-open-button); font-weight: 700; font-size: 17px; text-decoration: none; padding: 13px 22px; }
 .actions .button:hover { background: var(--open-button-deep); border-color: var(--open-button-deep); }
+
+.fruit { min-width: 0; margin-right: calc(var(--fruit) * -0.02); }
+.fruit-round { position: relative; width: var(--fruit); aspect-ratio: 1; font: calc(var(--fruit) * 0.0238)/1.58 var(--code); }
+.fruit-round svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.fruit-rind { pointer-events: none; }
+.flesh-disc { fill: var(--flesh); stroke: var(--tear); stroke-width: 5; }
+.skin { fill: var(--skin); }
+.scales { fill: var(--scale); }
+.tips { fill: var(--tip); }
+.edge { fill: none; stroke: var(--tear); stroke-width: 8; stroke-linejoin: round; }
+.fruit-code { position: absolute; left: 26%; top: 14%; color: var(--flesh-ink); --t-kw: var(--flesh-kw); --t-str: var(--flesh-str); --t-num: var(--flesh-str); --t-type: var(--flesh-quiet); --t-op: var(--flesh-quiet); }
+.fruit-code .line { display: block; padding: 0; width: max-content; }
+.fruit-code .line > code { display: block; font-size: inherit; line-height: inherit; white-space: pre; text-indent: 0; padding: 0 0 0 calc(var(--in, 0) * 3ch); }
+.fruit-code ins { color: var(--on-accent); background: var(--accent); text-decoration: none; border-radius: 3px; padding: 1px 4px; margin-left: 2px; }
+.fruit-code .wrong { position: relative; }
+/* The line that the compiler names, while its error stands. */
+.fruit-code .wrong::before { content: ""; position: absolute; inset: 1px -8px 1px calc(3 * var(--in) * 1ch - 8px); border-bottom: 2px solid var(--accent); background: rgb(200 50 76 / 0.12); border-radius: 3px 3px 0 0; opacity: 0; }
+.fruit-said { position: absolute; left: 24.5%; width: 58%; top: 70.4%; font-size: 0.9em; line-height: 1.5; color: var(--on-seed); }
+.fruit-said div { width: fit-content; }
+.fruit-said b { font-weight: 400; }
+.fruit-said b::before { content: "$ "; color: var(--on-seed-2); }
+.fruit-said .err { color: var(--on-seed-alert); }
+.fruit-said .fix { color: var(--on-seed-2); }
+.fruit-acts { display: flex; justify-content: center; align-items: center; gap: 6px 20px; min-height: 60px; font: 16px/1.25 var(--head); max-width: none !important; }
+.fruit-acts a { color: var(--ink-2); text-decoration-color: currentColor; padding-block: 8px; }
+.replay { min-width: 104px; }
+/* Its place is kept until the opening begins. */
+@media (scripting: enabled) and (prefers-reduced-motion: no-preference) { .replay[hidden] { display: inline-block !important; visibility: hidden; } }
+
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+
+/* The peel: the torn edge comes down over the skin, which stays where it is, since the skin is
+   moved and turned back by the same amount. */
+.peel, .still { transform-box: view-box; transform-origin: 320px 322px; }
+.opening .peel { animation: peel 1.7s cubic-bezier(0.62, 0.02, 0.2, 1) backwards; }
+.opening .still { animation: still 1.7s cubic-bezier(0.62, 0.02, 0.2, 1) backwards; }
+@keyframes peel { from { transform: translateY(-560px) rotate(-34deg); } }
+@keyframes still { from { transform: rotate(34deg) translateY(560px); } }
+.opening:not(.playing) :is(.peel, .still) { animation-play-state: paused; }
+.opening:not(.playing) :is(.fruit-code, .fruit-said) { visibility: hidden; }
 
 .runner { min-width: 0; align-self: start; border-radius: 8px; overflow: hidden; background: var(--sheet); box-shadow: 0 0 0 1px var(--line), 0 24px 48px -28px var(--shadow); }
 .runner-head { display: flex; align-items: center; gap: 6px 18px; min-height: 56px; padding: 8px 8px 8px 20px; font: 16px/1.25 var(--head); }
@@ -26,6 +67,7 @@
 .runner-head .run { min-width: 72px; }
 .runner-code > pre { padding: 8px 20px 16px; }
 .runner .editor .ed-view, .runner .editor textarea { padding-top: 8px; }
+.runner { --output: 129px; }
 .runner .output { height: 132px; }
 .runner .recorded { color: var(--on-seed-2); }
 
@@ -38,7 +80,24 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
 .split > * { min-width: 0; }
 .flip { grid-template-columns: 52fr 33fr; }
 .flip .runner { order: -1; }
-.program pre, .files pre { background: var(--tint); border-radius: 6px; padding: 16px 20px; }
+.program pre, .files pre { background: var(--sheet); box-shadow: 0 0 0 1px var(--line); border-radius: 6px; padding: 18px 22px; }
+.band { background: var(--tint); margin-top: clamp(72px, 9vw, 116px); padding-block: clamp(64px, 8vw, 104px); }
+.band :not(pre) > code { background: var(--line); }
+
+/* The same numbers, divided among one, two and four threads. */
+.lanes { margin: 34px 0 0; font: 16px/1.3 var(--head); }
+.lanes figcaption { color: var(--ink-2); margin-bottom: 18px; max-width: 26em; }
+.lane-group { display: grid; grid-template-columns: 78px minmax(0, 1fr) 104px; gap: 14px; align-items: center; padding-block: 9px; }
+.tracks { display: grid; gap: 4px; }
+.tracks i { position: relative; height: 9px; border-radius: 5px; background: var(--tint); overflow: hidden; }
+.tracks b { position: absolute; inset: 0; border-radius: 5px; background: var(--accent); transform: translateX(calc((var(--part) - 1) * 100%)); }
+.took { color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.lanes .timed .took { color: var(--ink); font-weight: 700; }
+.lanes .armed b, .lanes .waiting b { transform: translateX(-101%); }
+.lanes .drawn b { transition: transform calc(var(--part) * 1.8s) linear; }
+.lanes .timed b { transition: transform 0.4s cubic-bezier(0.2, 0.7, 0.2, 1); }
+.lanes .working b { transform: translateX(-75%); animation: working 1s linear infinite; }
+@keyframes working { from { transform: translateX(-100%) scaleX(0.25); } to { transform: translateX(100%) scaleX(0.25); } }
 
 /* A program with the marks of its proofreader. */
 .home .prose { columns: 2; column-gap: calc(var(--w) * 0.06); max-width: 1010px; margin-bottom: 36px; }
@@ -58,9 +117,10 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
 .files { display: grid; grid-template-columns: 1fr 1.25fr; gap: 24px 32px; margin-block: 32px; }
 .files figure { margin: 0; min-width: 0; }
 .files figcaption { font: 16px/1.25 var(--head); color: var(--ink-2); margin-bottom: 8px; }
-.files .main { grid-column: 2; grid-row: 1 / span 2; }
+.files .main { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-direction: column; }
+.files .main pre:first-of-type { flex: 1; }
 .files .main pre:first-of-type { border-radius: 6px 6px 0 0; }
-.files .main .terminal { background: var(--seed); border-radius: 0 0 6px 6px; }
+.files .main .terminal { box-shadow: none; background: var(--seed); border-radius: 0 0 6px 6px; }
 
 /* Lychee against the best of the others: to the right ahead, to the left behind. */
 .chart { border-collapse: collapse; width: 100%; font: 16px/1.3 var(--head); }
@@ -75,6 +135,14 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
 .chart .scale { position: relative; width: 50%; }
 .chart .scale::before { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--ink-3); }
 .chart i { position: absolute; top: calc(50% - 7px); height: 13px; left: calc(50% + 1px); background: var(--ahead); border-radius: 0 2px 2px 0; }
+/* Tenfold is the end of the scale; the lines stand at two and five times. */
+.chart tbody .scale { background: linear-gradient(var(--line), var(--line)) 65.05% 0 / 1px 100% no-repeat, linear-gradient(var(--line), var(--line)) 84.95% 0 / 1px 100% no-repeat; }
+.chart thead .scale span { position: absolute; bottom: 8px; left: calc(50% + var(--at) * 50%); translate: -50% 0; }
+.chart thead .scale .less { left: auto; right: calc(50% + 12px); translate: none; }
+.chart i { transform-origin: left; }
+.chart .behind i { transform-origin: right; }
+.chart .armed i { transform: scaleX(0); }
+.chart .drawn i { transition: transform 0.7s cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--n, 0) * 60ms); }
 .chart .behind i { left: auto; right: 50%; background: var(--behind); border-radius: 2px 0 0 2px; }
 .chart .level i { display: none; }
 .chart small { display: none; }
@@ -94,30 +162,30 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
 .commands { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 14px 36px; align-items: center; margin-top: 32px; }
 .commands h3 { font-size: 19px; }
 .commands pre { display: flex; align-items: center; justify-content: space-between; gap: 16px; background: var(--seed); color: var(--on-seed); border-radius: 6px; padding: 8px 8px 8px 20px; min-height: 56px; overflow: hidden; }
-.commands pre code { overflow-x: auto; padding-block: 8px; scrollbar-width: thin; }
-.commands .words code { white-space: pre-wrap; }
+.commands pre code { white-space: pre-wrap; overflow-wrap: anywhere; padding-block: 8px; }
 .commands button { flex: none; border-color: transparent; color: var(--on-seed-2); }
 .commands button:hover { color: var(--on-seed); }
 .after { margin: 28px 0 0; }
 
 @media (min-width: 1024px) and (max-width: 1180px) {
+  .hero-text { font-size: 17.5px; line-height: 1.52; padding-bottom: calc(var(--fruit) * 0.12 + 92px); }
+  .home h1 { margin-bottom: 22px; }
   .home .split pre, .home .files pre, .runner .editor, .runner pre { font-size: 13px; }
   .split { grid-template-columns: 32fr 62fr; column-gap: 5%; }
   .flip { grid-template-columns: 62fr 32fr; }
 }
 @media (max-width: 1023px) {
-  .home h1 { font-size: clamp(42px, 10.6vw, 92px); margin-bottom: 26px; }
+  .home h1 { font-size: clamp(42px, 10.6vw, 88px); margin-bottom: 26px; }
   .hero .wrap, .split, .flip { grid-template-columns: minmax(0, 1fr); }
-  .hero-text { position: relative; padding-bottom: 116px; }
+  /* On a phone the fruit is larger than the screen: its sides lie outside, the program does not. */
+  .hero { --fruit: clamp(580px, 82vw, 680px); }
+  .hero-text { padding-bottom: 36px; }
   .hero-text p { max-width: 34em; }
-  .tear.wide { display: none; }
-  .tear.small, .hero-text::before { display: block; content: ""; position: absolute; z-index: -1; left: calc(-1 * var(--pad)); width: 100vw; translate: none; }
-  .tear.small { top: auto; bottom: 0; height: clamp(90px, 13vw, 130px); }
-  .hero-text::before { inset-block: -600px calc(clamp(90px, 13vw, 130px) - 1px); background: var(--open); }
+  .fruit { width: var(--fruit); margin: 0; justify-self: center; margin-inline: calc((var(--w) - var(--fruit)) / 2); }
   .split { row-gap: 32px; }
   .flip .runner { order: 0; }
   .files { grid-template-columns: minmax(0, 1fr); }
-  .files .main { grid-column: auto; grid-row: auto; }
+  .files .main { grid-column: auto; grid-row: auto; display: block; }
   .home .prose { columns: auto; }
   .chart tbody th { width: 27%; }
   .chart .scale { width: 42%; }
@@ -125,6 +193,8 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
   .note { padding: 0 0 8px calc(var(--in, 0) * 2ch + 2ch); }
 }
 @media (max-width: 700px) {
+  .fruit-said { left: calc(50% - min(var(--w), 340px) / 2 + 10px); width: min(var(--w), 340px); }
+  .fruit-code { left: 30%; }
   .proof-sheet { font-size: 14.5px; padding-block: 16px; }
   .line { padding-inline: 16px; }
   .line > code { padding-left: calc(var(--in, 0) * 2ch + 2ch); }
@@ -135,11 +205,18 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
   .home pre, .runner .editor { tab-size: 2; }
   .runner-head > span { display: none; }
   .runner-head a { margin-right: auto; }
-  .chart .against { display: none; }
-  .chart small { display: block; font-size: 14px; color: var(--ink-2); }
-  .chart tbody th { width: auto; }
-  .chart .scale { width: 34%; }
-  .chart .said { padding-left: 10px; width: auto; }
+  /* The name and the verdict stand in one line, and the bar has the whole width below them. */
+  .chart, .chart :is(thead, tbody) { display: block; }
+  .chart tr { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 16px; }
+  .chart .group th { grid-column: 1 / -1; }
+  .chart thead :is(td:first-child, .said), .chart .against { display: none; }
+  .chart tbody th { width: auto; padding-bottom: 2px; }
+  .chart tbody :is(.ahead, .behind, .level) + tr th { padding-top: 11px; }
+  .chart small { display: inline; font-size: 15px; color: var(--ink-2); margin-left: 8px; }
+  .chart .said { grid-area: 1 / 2; width: auto; padding: 0 0 2px; align-self: end; }
+  .chart .scale { grid-row: 2; grid-column: 1 / -1; width: 100%; height: 15px; padding: 0; }
+  .chart thead .scale { height: 24px; }
+  .chart thead .scale span { bottom: 2px; }
   .commands { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .commands pre + h3 { margin-top: 16px; }
 }

@@ -458,7 +458,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | files | 70 | Files, directories and programs, as the generator of the site uses them |
 | frame | 100 | The site as it is built, and the frame that all of its pages have in common |
 | highlight | 170 | Colors Lychee source when the site is built, with the classes that static/lychee.js gives in the editor, so that a page is readable without JavaScript and ... |
-| home | 150 | The home page |
+| home | 180 | The home page |
 | markdown/blocks | 540 | The blocks of a Markdown text: paragraphs, headings, lists, quotes, code, HTML and tables |
 | markdown/inline | 560 | What stands inside a paragraph: emphasis, code, links, pictures and HTML |
 | markdown/markdown | 180 | Markdown to HTML: CommonMark with the tables of GitHub. import "markdown" |

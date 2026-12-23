@@ -30,7 +30,7 @@ perf/              ●─────●
 1. **Names** are short and in English, with hyphens: `perf/loop-copies`, `fix/sort-by-byte`.
 2. **A branch does one thing.** A repair found on the way gets a `fix/` of its own, so that it can go out without the rest.
 3. **Into `develop`** goes what has its tests, its page and its line under `Unreleased` in [CHANGELOG.md](../CHANGELOG.md). It is merged with a commit of its own (`git merge --no-ff`), whose message says what is new.
-4. **Into `main`** goes only a commit of `release/` or `hotfix/` on which every job of CI passed, and exactly that commit gets the tag `vX.Y.Z`.
+4. **Into `main`** goes only a commit of `release/` or `hotfix/` on which every job of CI passed, and exactly that commit gets the tag `vX.Y.Z`. One exception: when `develop` differs from `main` in nothing but the website, documents and the skill, it may go to `main` between releases, without a tag, after CI passed.
 5. **Numbers:** new things raise the second number, repairs alone the third. Before 1.0 a version may change the language; the notes say so first.
 6. **After a release** `develop` takes `main` in, and `tools/seed.json` names the new release, which builds the compiler from then on.
 7. **Nothing is rewritten** on `main` and `develop`: no forced pushes.
