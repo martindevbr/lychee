@@ -187,7 +187,7 @@ def build(site):
 <h2>Ahead in {tally["ahead"]}, level in {tally["level"]}, behind in {tally["behind"]}</h2>
 <div class="prose">
 <p>Each row sets Lychee against the best other language or library measured for that task. A bar to the right is Lychee ahead, a bar to the left is Lychee behind, and less than 10% either way is level.</p>
-<p>Lychee does best where a program allocates. On Linux, C and Rust win most rows. The figure that matters most to the project is one it has not reached: with a small model, a whole session costs <a href="docs/measurements-models.html#whole-sessions-of-a-model">1.5 to 2 times</a> as much as in Python.</p>
+<p>Lychee does best where a program allocates. Against C and Rust it is about level in all, and the programs are small. The figure that matters most to the project is one it has not reached: with a small model, a whole session costs <a href="docs/measurements-models.html#whole-sessions-of-a-model">1.5 to 2 times</a> as much as in Python.</p>
 </div>
 <table class="chart">
 <thead><tr><td></td><th class="against" scope="col">Against</th><td class="scale"></td><th class="said" scope="col">Lychee is</th></tr></thead>
@@ -202,7 +202,7 @@ def build(site):
 <p>Version {site.version} is an early base. It has seen the programs of its own repository and of the model trials, and few others. The <a href="docs/limits.html">limits</a> are written down in full.</p>
 </div>
 <dl>
-<div><dt>Run on a Mac or on ARM</dt><dd>It makes x86-64 executables for Windows and Linux, WebAssembly, and programs for two ESP32 chips.</dd></div>
+<div><dt>Run on a Mac</dt><dd>It makes executables for Windows on x86-64 and for Linux on x86-64 and ARM64, WebAssembly, and programs for two ESP32 chips.</dd></div>
 <div><dt>Free a cycle</dt><dd>Memory is counted by reference. Two values that point at each other stay allocated, so programs link by index.</dd></div>
 <div><dt>Return two values</dt><dd>There are no tuples. On ten math problems, the solutions are 11% longer than in Python.</dd></div>
 <div><dt>Vouch for its cryptography</dt><dd>TLS and the ciphers are written in Lychee and pass the published test vectors. Nobody outside the project has audited them.</dd></div>

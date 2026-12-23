@@ -1,6 +1,6 @@
 # Security review
 
-What was checked in the parts of Lychee that meet hostile input or hold secrets, how, what was found, and what was not checked. The work was done in December 2026, after version 0.12, by the project itself. **It is not an audit by an outside party, and the cryptography and TLS remain unaudited.** A review by the authors of a program finds the mistakes they can imagine.
+What was checked in the parts of Lychee that meet hostile input or hold secrets, how, what was found, and what was not checked. The work was done in December 2026, from version 0.12 on, by the project itself; "new" in the tables means new in 0.14. **It is not an audit by an outside party, and the cryptography and TLS remain unaudited.** A review by the authors of a program finds the mistakes they can imagine.
 
 Every check below is a program in this repository that anyone can run again. The continuous integration runs a short form of each.
 
@@ -8,8 +8,8 @@ Every check below is a program in this repository that anyone can run again. The
 |---|---|---|
 | Raw memory in the standard library | `LYCHEE_INTERP=check` on every file of `tests/` | all suites, on Linux |
 | The checking mode itself | `tests/tools/memory_check.py` | 28 planted bugs, all caught |
-| Machine code routines | `tests/tools/stub_bounds.py` | 18 routines, each buffer against a closed page |
-| Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 20 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
+| Machine code routines | `tests/tools/stub_bounds.py` | 37 routines, each buffer against a closed page |
+| Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 31 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
 | TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
 | Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 181 cases, one rule each |
 | Constant time | `tests/tools/constant_time.py` | 16 uses of secrets, 11 planted leaks |
@@ -165,6 +165,19 @@ The checking mode ran `tests/net.lych` and `net_check.py` whole but for its spee
 | Cut after every byte, 600 damaged conversations | an error or the right answer; no answer went to another question |
 
 The checking mode ran `tests/postgres.lych` and `pg_check.py --check` whole, with a real server.
+
+## The database: std/db
+
+A database is where a fault does the most harm, and here there were some. **Version 0.26.0, the first in which threads share a database, could damage it**: after a write that `db_snapshot` rightly refused, a program that went on gave its turn back with old values, and later commits could overwrite others. The tests of that version had not let a program go on after such an error. 0.26.1 repaired it the same day. Looking for more of the kind, 0.27.1 repaired what happened when the system itself refuses something; one of those faults, commits lost when the log could not be read after a crash, was older than 0.26.
+
+| What | How it is tested now |
+|---|---|
+| A crash or a power cut at any moment | `db_power.py` loses any part of what was not synced; `db_threads.py --kill` ends a program with several threads |
+| Threads beside each other | `db_threads.py`: random schedules, each state compared with a model, and protections taken out to see that this is found |
+| An error of the system, or in the program, at each step | `db_threads.py --errors`: the n-th call fails, for each n, and the threads go on |
+| A damaged file | refused with an error that names it; `db_check` says what is wrong in one |
+
+Not tested: disks that say a sync is done when it is not.
 
 ## Language models: std/ai
 

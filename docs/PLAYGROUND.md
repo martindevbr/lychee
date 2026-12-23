@@ -25,7 +25,7 @@ This page is also about the interpreter of the compiler ([compiler/interp/interp
 
 ## Speed
 
-Milliseconds from the press of Run to the end, compilation included, in Edge on the same laptop; "before" is the page that interpreted every program:
+Milliseconds from the press of Run to the end, compilation included, in Edge on a laptop, measured with 0.14 and, for the programs with threads, 0.15; "before" is the page that interpreted every program:
 
 | Program | Before | Now |
 |---|---|---|

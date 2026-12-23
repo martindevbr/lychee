@@ -29,7 +29,7 @@ lychee run main.lych
 
 ## Building from source
 
-You need Windows 10 or 11, or Linux, on x86-64, and Python 3. The compiler is written in Lychee, so a compiler builds it: `--download` takes the release pinned in `tools/seed.json` and checks its SHA-256. Without that option a `lychee` on your `PATH` is used, or the one named with `--seed`.
+You need Windows 10 or 11, or Linux, on x86-64, and Python 3. The compiler for ARM64 is made there too: `lychee build --target linux-arm64 compiler/lyc.lych`. The compiler is written in Lychee, so a compiler builds it: `--download` takes the release pinned in `tools/seed.json` and checks its SHA-256. Without that option a `lychee` on your `PATH` is used, or the one named with `--seed`.
 
 ```
 git clone https://github.com/martindevbr/lychee
@@ -46,6 +46,7 @@ lychee run examples/hello.lych      compile and run
 lychee test tests/core.lych         run the test blocks of a file
 lychee build examples/site.lych     write examples/site.exe
 lychee check file.lych              report errors only
+lychee profile file.lych            which lines take the time (Windows, and Linux on x86-64)
 lychee summary file.lych            public signatures without bodies (also a package or std module)
 lychee add github.com/u/repo@v1.0  download a package and pin it in lychee.mod and lychee.lock
 lychee get                         download the packages lychee.lock pins; builds never use the network
@@ -59,7 +60,7 @@ lychee new api myapi               start a project: site, api, cli or worker
 lychee upgrade                     replace lychee with the latest release
 ```
 
-`--target` right after the command chooses another system: `windows`, `linux`, `wasm`, `esp32c3` or `esp32s3`. Add `--json` there to get diagnostics as JSON lines. Where the fix is mechanical, each line also carries the edit to apply; the format is in [REFERENCE.md](REFERENCE.md#json-diagnostics).
+`--target` right after the command chooses another system: `windows`, `linux`, `linux-arm64`, `wasm`, `esp32c3` or `esp32s3`. Add `--json` there to get diagnostics as JSON lines. Where the fix is mechanical, each line also carries the edit to apply; the format is in [REFERENCE.md](REFERENCE.md#json-diagnostics).
 
 ## Editors
 
