@@ -429,6 +429,10 @@ fn ov_enter(l OvLoop) {
 	i := ir.reg(l.at)
 	loop := l.head
 	insts := make([]ir.Inst, 0)
+	if !small_end(f, l.end) {
+		ov_unless(f, insts, depth, ir.Inst{op: ir.IR_BR, sub: ir.CC_GE, d: -1, a: i, b: l.end, x: loop})
+		insts = []
+	}
 	left := reg(f)
 	append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: left, a: l.end, b: i})
 	ov_unless(f, insts, depth, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ir.reg(left), b: OV_LEAST, x: loop})
@@ -490,6 +494,21 @@ fn ov_enter(l OvLoop) {
 		append(insts, ir.Inst{op: ir.IR_JMP, d: -1, x: loop})
 	}
 	append(f.blocks, ir.Block{insts: insts, depth: depth, cold: false})
+}
+
+// Whether end - i is right for every i that may be below `end`, and negative for every other: so it
+// is for a length. The end of 2..n may be the smallest int, and the difference is large then.
+fn small_end(f ir.Func, end int) bool {
+	if !ir.is_reg(end) { return end >= 0 && end < 1 << 48 }
+	written := false
+	for b in f.blocks {
+		for i in b.insts {
+			if i.d != ir.num(end) && ir.err(i) != ir.num(end) { continue }
+			if i.op != ir.IR_LOAD || i.sub != ir.IS_LEN { return false }
+			written = true
+		}
+	}
+	return written
 }
 
 // Ends a block with a branch to the loop as it was written; the other way leads on.

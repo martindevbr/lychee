@@ -259,3 +259,35 @@ test "the smallest, the largest and a count" {
 	assert widest([7]) == [7, 7, 1]
 	assert most(9223372036854775803, 4) == 9223372036854775807
 }
+
+// The end of these loops may lie far below their start: no turn, also with vectors and with the
+// routine for sums.
+fn ones(a []float, n int) {
+	if n > len(a) { return }
+	i := 2
+	while i < n {
+		a[i] = 1.0
+		i += 1
+	}
+}
+
+fn sum_until(xs []int, n int) int {
+	if n > len(xs) { return -1 }
+	t := 0
+	i := 2
+	while i < n {
+		t += xs[i]
+		i += 1
+	}
+	return t
+}
+
+test "a loop that ends below its start" {
+	least := -9223372036854775807 - 1
+	for n in [least, least + 1, least + 2, -5, 0, 2] {
+		a := make([]float, 20)
+		ones(a, n)
+		assert a == make([]float, 20) && sum_until(make([]int, 100, 3), n) == 0
+	}
+	assert sum_until(make([]int, 100, 3), 100) == 294
+}
