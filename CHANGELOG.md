@@ -8,7 +8,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 **Please update if a program of yours sorts by a byte, such as the first letter of a text.**
 
-- **`sort_by` with a key of one byte works.** `sort_by(names, n => n[0])` left short lists in a wrong order without a word and wrote behind the end of its own memory for longer ones, which usually ended the program. At least all versions from 0.25 to 0.29.2 do that. Keys of other types were not affected.
+- **`sort_by` with a key of one byte works.** `sort_by(names, n => n[0])` left short lists in a wrong order without a word and wrote behind the end of its own memory for longer ones, which usually ended the program. Every version that we tried does that, from 0.12 to 0.29.2. Keys of other types were not affected.
 - **A `catch` whose block ends with another `catch` that gives no value is an error (E023).** `v := f() catch e { g() catch e2 { println(e2) } }` was accepted, and `v` was whatever the machine had there.
 - `sort_by` with a key that is a float takes about a third of the time (40 instead of 110 ms for a million structs) and puts nan at the end; before, a nan could leave the list unsorted. A key function that changes the list while it is sorted cannot damage memory.
 - `sort` takes a `[]byte`. `a() or b() or c` works where the first two may fail and give booleans or optionals, and `Good("a")` fits where an `Outcome[?str, int]` is expected.
