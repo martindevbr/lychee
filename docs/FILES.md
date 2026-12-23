@@ -106,7 +106,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower/lower | 150 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
-| lower/state | 240 | What the lowering works on: constants, the state of a function, static objects |
+| lower/state | 250 | What the lowering works on: constants, the state of a function, static objects |
 | lower/stmt | 420 | Lowers statements |
 | lower/table | 50 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
 | lsp_tests | 140 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
@@ -124,17 +124,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/hoist | 330 | Pass: work moved out of loops; the loops of a function, and the lists that it makes itself |
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
-| opt/opt | 360 | Passes over the intermediate form |
+| opt/opt | 380 | Passes over the intermediate form |
 | opt/ranges | 330 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
 | opt/reuse | 350 | Pass: values already at hand |
 | opt/select | 230 | Pass: values chosen without a jump |
+| opt/states | 400 | Pass: a copy of a loop for each state of a flag that its turns hand on |
 | opt/strength | 330 | Passes: strength reduction, address folding and local rewrites |
+| opt/strides | 260 | Pass: addresses that a loop steps instead of adding them up in each turn |
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/values | 520 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 520 | Pass: loops over lists, two or four turns at a time |
-| opt_make | 60 | Instructions and functions of the intermediate form in short, for opt_tests.lych and opt_vec_tests.lych |
+| opt_loops_tests | 110 | Tests of the passes that change the shape of loops: opt/states.lych and opt/strides.lych |
+| opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_tests | 520 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 250 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |

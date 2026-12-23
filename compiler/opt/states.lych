@@ -1,0 +1,399 @@
+// Pass: a copy of a loop for each state of a flag that its turns hand on.
+//
+// A scanner carries what it is in the middle of from turn to turn: `inside`, `quoted`, `state`. The
+// loop writes constants to it and tests it. Every way through a turn that ends with a known value
+// goes on in a copy of the loop where that value is a fact and its tests are gone:
+//
+//     for i in 0..len(s) {                               outside a word        inside a word
+//         if s[i] == ' ' { inside = false }              blank: stay           blank: go left
+//         else if !inside { inside = true; n += 1 }      else: n += 1, go right     else: stay
+//     }
+//
+// A copy has only the blocks that can be reached in its state, and none where the value is not asked
+// for again before it is written: those go on in the loop as it was. Nothing moves and no instruction
+// is made on a way that did not have it, so every check stays where it was. This runs late, since a
+// loop for each state is no longer one that the other passes for loops know.
+
+import "../ir"
+
+// Values that are told apart.
+const _VALUES = 4
+// Instructions that the copies may add to a function, and those of a loop that is looked at.
+const _GROWTH = 80
+// The same for a loop that calls something in some turns, where a test is less of the whole.
+const _GROWTH_CALLS = 12
+const _LONGEST = 160
+// Instructions of a block that is copied in place of a jump to it.
+const _TAIL = 3
+// And in all, for a function.
+const _TAILS = 9
+// Blocks looked back at for the value before a loop.
+const _BACK = 6
+
+struct Flag {
+	f ir.Func
+	v int
+	inside []bool
+	// it holds 0 and 1 only, so that what is not one is the other
+	binary bool
+	// the value of each state; state 0 stands for a value that is not known
+	values []int
+	// whether the value at the start of a block is asked for
+	asked []bool
+}
+
+fn states(f ir.Func, paths Paths) bool {
+	if !_has_flag(f) { return false }
+	changed := false
+	room := _GROWTH
+	tried := make([]int, 0)
+	while true {
+		ls := loops_on(f, paths) or return changed
+		some := false
+		for l in ls.all {
+			for v in _flags(f, l, tried) {
+				append(tried, v)
+				grown := _split(f, l, ls.preds, v, room)
+				if grown < 0 { continue }
+				room -= grown
+				some = true
+				break
+			}
+			if some { break }
+		}
+		if !some { break }
+		changed = true
+		paths.known = false
+		cleanup(f)
+	}
+	if changed { _drop_unread(f) }
+	return changed
+}
+
+// Removes what a copy computes and does not need. dce does not see it, since another copy does
+// read that register.
+fn _drop_unread(f ir.Func) {
+	for blk in f.blocks {
+		if blk.depth == 0 || blk.cold { continue }
+		k := len(blk.insts) - 2
+		while k >= 0 {
+			i := blk.insts[k]
+			if ir.pure(i) && _unread_after(f, blk, k, i.d) { remove(blk.insts, k) }
+			k -= 1
+		}
+	}
+}
+
+// True when nothing reads what register v holds after instruction k of a block.
+fn _unread_after(f ir.Func, blk ir.Block, k int, v int) bool {
+	for i in blk.insts[k + 1..] {
+		if reads(i, ir.reg(v)) { return false }
+		if i.d == v || ir.err(i) == v { return true }
+	}
+	ways := make([]int, 0)
+	ir.succs(op_last(blk), ways)
+	return all(ways, b => _unread(f, b, v))
+}
+
+// Whether a loop may have what this pass looks for; most functions have not, and this is quick.
+fn _has_flag(f ir.Func) bool {
+	set := make([]bool, f.nv)
+	some := false
+	for blk in f.blocks {
+		if blk.depth == 0 { continue }
+		for i in blk.insts {
+			if i.d >= 0 && _sets(i) {
+				set[i.d] = true
+				some = true
+			}
+		}
+	}
+	return some && any(f.blocks, b => b.depth > 0 && !b.cold && any(b.insts, i => _tests_value(i) && set[ir.num(i.a)]))
+}
+
+// Whether i gives a register a constant, or the other value of a flag.
+fn _sets(i ir.Inst) bool {
+	return (i.op == ir.IR_MOV && !ir.is_reg(i.a)) || _flips(i)
+}
+
+// Whether i compares a register with a constant.
+fn _tests_value(i ir.Inst) bool {
+	return (i.op == ir.IR_BR || (i.op == ir.IR_BIN && i.sub == ir.IB_SET)) && ir.is_reg(i.a) && !ir.is_reg(i.b)
+}
+
+// The registers that a loop writes constants to and compares with constants.
+fn _flags(f ir.Func, l Loop, tried []int) []int {
+	out := make([]int, 0)
+	size := 0
+	for b, blk in f.blocks {
+		if !l.inside[b] { continue }
+		size += len(blk.insts)
+		if size > _LONGEST { return out }
+		for i in blk.insts {
+			if i.op == ir.IR_CALL && i.sub < 0 { return [] }
+			if _tests_value(i) && !blk.cold && !contains(out, ir.num(i.a)) && !contains(tried, ir.num(i.a)) { append(out, ir.num(i.a)) }
+		}
+	}
+	return filter(out, v => _set_in(f, l, v))
+}
+
+fn _set_in(f ir.Func, l Loop, v int) bool {
+	for b, blk in f.blocks {
+		if l.inside[b] && any(blk.insts, i => i.d == v && _sets(i)) { return true }
+	}
+	return false
+}
+
+// v = !v
+fn _flips(i ir.Inst) bool {
+	return i.op == ir.IR_UN && i.sub == ir.IU_NOT && i.a == ir.reg(i.d)
+}
+
+// Whether every write of v gives 0 or 1.
+fn _binary(f ir.Func, v int) bool {
+	if contains(f.params, v) { return false }
+	for b in f.blocks {
+		for i in b.insts {
+			if ir.err(i) == v { return false }
+			if i.d != v { continue }
+			fits := (i.op == ir.IR_MOV && (i.a == 0 || i.a == 1)) || (i.op == ir.IR_BIN && (i.sub == ir.IB_SET || i.sub == ir.IB_FSET)) || _flips(i)
+			if !fits { return false }
+		}
+	}
+	return true
+}
+
+// The number of the state for a value, 0 when there are too many.
+fn _state(g Flag, value int) int {
+	for k, x in g.values {
+		if k > 0 && x == value { return k }
+	}
+	if len(g.values) > _VALUES { return 0 }
+	append(g.values, value)
+	return len(g.values) - 1
+}
+
+fn _writes_flag(g Flag, i ir.Inst) bool {
+	return i.d == g.v || ir.err(i) == g.v
+}
+
+// Whether i compares the flag with a constant.
+fn _compares(g Flag, i ir.Inst) bool {
+	return _tests_value(i) && i.a == ir.reg(g.v)
+}
+
+// The state after instruction i in state s.
+fn _after(g Flag, i ir.Inst, s int) int {
+	if !_writes_flag(g, i) { return s }
+	if i.op == ir.IR_MOV && !ir.is_reg(i.a) { return _state(g, i.a) }
+	if s == 0 { return 0 }
+	if _flips(i) { return _state(g, g.values[s] ^ 1) }
+	if _compares(g, i) { return _state(g, _outcome(g, i, s)) }
+	return 0
+}
+
+// What a comparison of the flag gives in state s, 0 or 1.
+fn _outcome(g Flag, i ir.Inst, s int) int {
+	if ir.eval(i.x, g.values[s], i.b) { return 1 }
+	return 0
+}
+
+// The state on the way from a block that ends with `last` in state s to block `to`.
+fn _along(g Flag, last ir.Inst, s int, to int) int {
+	if s != 0 || last.op != ir.IR_BR || last.x == last.y || !_compares(g, last) { return s }
+	if last.sub > ir.CC_NE { return 0 }
+	if (last.sub == ir.CC_EQ) == (to == last.x) { return _state(g, last.b) }
+	if g.binary && (last.b == 0 || last.b == 1) { return _state(g, 1 - last.b) }
+	return 0
+}
+
+// Finds the blocks of the loop at whose start the value is asked for: compared before it is
+// written, on some way that stays in the loop.
+fn _find_asked(g Flag) {
+	blocks := g.f.blocks
+	written := make([]bool, len(blocks))
+	for b, blk in blocks {
+		if !g.inside[b] { continue }
+		for i in blk.insts {
+			if _compares(g, i) { g.asked[b] = true }
+			if g.asked[b] || (_writes_flag(g, i) && !_flips(i)) {
+				written[b] = true
+				break
+			}
+		}
+	}
+	changed := true
+	while changed {
+		changed = false
+		for k in 0..len(blocks) {
+			b := len(blocks) - 1 - k
+			if !g.inside[b] || written[b] || g.asked[b] { continue }
+			last := op_last(blocks[b])
+			if last.op == ir.IR_RET { continue }
+			if g.asked[last.x] || (last.op == ir.IR_BR && g.asked[last.y]) {
+				g.asked[b] = true
+				changed = true
+			}
+		}
+	}
+}
+
+// The state at the end of block p, outside of the loop, on the way to block `to`.
+fn _entering(g Flag, preds [][]int, p int, to int) int {
+	for _ in 0.._BACK {
+		insts := g.f.blocks[p].insts
+		k := len(insts) - 1
+		s := _along(g, insts[k], 0, to)
+		if s != 0 { return s }
+		while k >= 0 {
+			if _writes_flag(g, insts[k]) { return _after(g, insts[k], 0) }
+			k -= 1
+		}
+		if len(preds[p]) != 1 || p == 0 { return 0 }
+		to = p
+		p = preds[p][0]
+	}
+	return 0
+}
+
+// The block and the state that follow, as state * number of blocks + block.
+fn _next(g Flag, last ir.Inst, s int, to int) int {
+	if !g.asked[to] { return to }
+	return _along(g, last, s, to) * len(g.asked) + to
+}
+
+// Splits loop l by the values of register v. Gives how many instructions that adds, or -1 when it
+// did nothing.
+fn _split(f ir.Func, l Loop, preds [][]int, v int, room int) int {
+	n := len(f.blocks)
+	g := Flag{f: f, v: v, inside: l.inside, binary: _binary(f, v), values: [0], asked: make([]bool, n)}
+	_find_asked(g)
+	if !g.asked[l.head] { return -1 }
+	// What is reached: places are states and blocks, as in _next.
+	reached := make([]bool, n * (_VALUES + 1))
+	work := make([]int, 0)
+	for p in preds[l.head] {
+		if l.inside[p] { continue }
+		append(work, _entering(g, preds, p, l.head) * n + l.head)
+	}
+	size := 0
+	for b in 0..n {
+		if !l.inside[b] { continue }
+		size += len(f.blocks[b].insts)
+		if !f.blocks[b].cold && any(f.blocks[b].insts, i => i.op == ir.IR_CALL) { room = min(room, _GROWTH_CALLS) }
+	}
+	grown := -size
+	gone := 0
+	// the state from which a block of the loop itself was reached first
+	from := make([]int, n)
+	while len(work) > 0 {
+		at := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if reached[at] { continue }
+		reached[at] = true
+		blk := f.blocks[at % n]
+		s := at / n
+		grown += len(blk.insts)
+		if grown > room { return -1 }
+		for i in blk.insts {
+			if s != 0 && !blk.cold && _compares(g, i) { gone += 1 }
+			s = _after(g, i, s)
+		}
+		last := op_last(blk)
+		for to in _targets(g, last, s) {
+			if !l.inside[to] { continue }
+			next := _next(g, last, s, to)
+			if next < n && !reached[next] && !g.asked[next] && from[next] == 0 { from[next] = max(at / n, _along(g, last, s, to)) }
+			append(work, next)
+		}
+	}
+	if gone == 0 { return -1 }
+	// The copies stand where the loop begins, those of a state together, and with them the blocks
+	// that all of them share.
+	first := 0
+	while !l.inside[first] { first += 1 }
+	order := make([]int, 0)
+	for b in 0..first { append(order, b) }
+	to := make([]int, len(reached), -1)
+	for at in n..len(reached) {
+		if from[at % n] == at / n { append(order, at % n) }
+		if !reached[at] { continue }
+		to[at] = len(f.blocks)
+		append(order, to[at])
+		append(f.blocks, ir.Block{insts: map(f.blocks[at % n].insts, i => copy_inst(i, 0)), depth: f.blocks[at % n].depth, cold: f.blocks[at % n].cold})
+	}
+	for b in first..n {
+		if from[b] == 0 { append(order, b) }
+	}
+	for b in 0..n {
+		if l.inside[b] {
+			to[b] = b
+			continue
+		}
+		last := op_last(f.blocks[b])
+		if last.op != ir.IR_JMP && last.op != ir.IR_BR { continue }
+		x := last.x
+		y := last.y
+		if x == l.head { x = _entering(g, preds, b, l.head) * n + x }
+		if last.op == ir.IR_BR && y == l.head { y = _entering(g, preds, b, l.head) * n + y }
+		if x >= n { last.x = to[x] }
+		if y >= n && last.op == ir.IR_BR { last.y = to[y] }
+	}
+	for at in 0..len(reached) {
+		if reached[at] { _settle(g, f.blocks[to[at]], at / n, to) }
+	}
+	reorder(f, order)
+	return max(grown, 0)
+}
+
+// Where a block that ends with `last` in state s goes.
+fn _targets(g Flag, last ir.Inst, s int) []int {
+	if last.op == ir.IR_JMP { return [last.x] }
+	if last.op != ir.IR_BR { return [] }
+	if s != 0 && _compares(g, last) {
+		if ir.eval(last.sub, g.values[s], last.b) { return [last.x] }
+		return [last.y]
+	}
+	return [last.x, last.y]
+}
+
+// Leaves out the comparisons that state s settles in a block, and leads its ways to the copies.
+fn _settle(g Flag, blk ir.Block, s int, to []int) {
+	for i in blk.insts {
+		next := _after(g, i, s)
+		if i.op == ir.IR_BIN && s != 0 && _compares(g, i) { to_mov(i, _outcome(g, i, s)) }
+		if s != 0 && next != 0 && i.d == g.v { to_mov(i, g.values[next]) }
+		s = next
+	}
+	last := op_last(blk)
+	ways := _targets(g, last, s)
+	if len(ways) == 0 { return }
+	x := ways[0]
+	if g.inside[x] { x = to[_next(g, last, s, x)] }
+	if len(ways) == 1 {
+		to_jmp(last, x)
+		return
+	}
+	y := ways[1]
+	if g.inside[y] { y = to[_next(g, last, s, y)] }
+	last.x = x
+	last.y = y
+}
+
+// A jump to a short block that ends a turn becomes that block: a way through a loop then takes one
+// jump, back to its start. This comes after all passes that look for the one end of a loop.
+fn tails(f ir.Func) bool {
+	changed := false
+	room := _TAILS
+	for b, blk in f.blocks {
+		last := op_last(blk)
+		if blk.depth == 0 || blk.cold || last.op != ir.IR_JMP || last.x == b + 1 { continue }
+		to := f.blocks[last.x]
+		if to.depth != blk.depth || len(to.insts) > min(_TAIL, room) || op_last(to).op != ir.IR_BR || last.x == b { continue }
+		remove(blk.insts, len(blk.insts) - 1)
+		for i in to.insts { append(blk.insts, copy_inst(i, 0)) }
+		room -= len(to.insts)
+		changed = true
+	}
+	return changed
+}

@@ -39,6 +39,10 @@ struct Opts {
 	thread bool
 	// a second copy of inner loops, without the checks that one look before the loop settles
 	guards bool
+	// a copy of a loop for each state of a flag that its turns hand on
+	states bool
+	// addresses that a loop steps instead of adding them up
+	strides bool
 	// smaller, larger and counted values without a jump
 	select bool
 	// sums of lists with vectors, by the routine at index sum_run; -1 for a target without it
@@ -57,7 +61,7 @@ struct Opts {
 }
 
 fn op_all(on bool) Opts {
-	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, select: on, sums: on, vectors: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
+	return Opts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, thread: on, guards: on, states: on, strides: on, select: on, sums: on, vectors: false, floats: false, ints: false, sum_run: -1, fma: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -80,6 +84,8 @@ fn opts(text str) Opts {
 		if n == "reuse" { o.reuse = false }
 		if n == "thread" { o.thread = false }
 		if n == "guards" { o.guards = false }
+		if n == "states" { o.states = false }
+		if n == "strides" { o.strides = false }
 		if n == "select" { o.select = false }
 		if n == "sums" { o.sums = false }
 		if n == "vectors" { o.vectors = false }
@@ -145,18 +151,24 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.
-	if o.sum_run < 0 && !o.vectors && !o.floats { return }
+	if o.sum_run < 0 && !o.vectors && !o.floats && !o.states && !o.strides { return }
 	for of in funcs {
 		if f := of {
 			if !any(f.blocks, b => b.depth > 0) { continue }
 			changed := o.sum_run >= 0 && sums(f, o.sum_run)
 			if o.vectors && vectors(f) { changed = true }
+			paths := Paths{}
+			if o.strides && strides(f, paths) { changed = true }
+			split := o.states && states(f, paths)
+			if split { changed = true }
 			if changed {
+				paths.known = false
 				propagate(f, o.consts, o.copies)
 				dce(f)
 				cleanup(f)
 			}
-			if o.floats { hold(f, o.ints) }
+			if split && tails(f) { cleanup(f) }
+			if o.floats { hold(f, o.ints, paths) }
 		}
 	}
 }
