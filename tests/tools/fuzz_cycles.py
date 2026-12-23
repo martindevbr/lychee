@@ -28,6 +28,7 @@ LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt"
 TEST = os.path.join(ROOT, "tests", "cycles_random.lych")
 PLAIN = os.path.join(ROOT, "tests", "cycles.lych")
 SEARCH = "prelude_cycles_search.lych"
+GROUPS = "prelude_cycles_groups.lych"
 FIRST = "prelude_cycles.lych"
 
 # References in a step; whether the cheap test may end a search early; whether there are searches, or
@@ -81,6 +82,8 @@ def variant(base, name, pace, plant=None):
         path = os.path.join(std, file)
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
+        if file == SEARCH and old not in text:
+            return edit(GROUPS, old, new, places)
         if text.count(old) != places:
             sys.exit(f"{file} has {text.count(old)} places with: {old}")
         with open(path, "w", encoding="utf-8", newline="") as f:

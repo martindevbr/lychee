@@ -53,7 +53,6 @@ CLAIMS = [
     (LIMITS, "A literal cannot call itself", NO, "f := fn(n int) int { return f(n) }"),
     (LIMITS, "a function that is never called is checked only in its signature", YES, 'fn f[T](x T) T { return x.nothing }\ntest "x" { }'),
     (LIMITS, "There are no interfaces", NO, "interface A { }"),
-    (LIMITS, "The compiler still refuses the plainest cycles (E030)", NO, "struct N { next ?N }\nfn main() {\n a := N{}\n b := N{next: a}\n a.next = b\n}"),
     (LIMITS, "a function literal that captures values cannot go to another thread", NO, "n := 1\n spawn(() => println(n))"),
     (LIMITS, "`make(chan T)` takes any number of values", YES, "c := make(chan int)\n for i in 0..1000 { send(c, i) }"),
     (LIMITS, "`make(chan T, n)` makes `send` wait instead", YES, "c := make(chan int, 2)\n send(c, 1)\n d := make(chan int)\n assert select(d, c, 10) == 1\n assert error_of(recv(d, 5)) == \"timeout\""),
