@@ -17,18 +17,27 @@ fn masks(table []int, counts []int, tys []int) {
 	for w in words { append(table, w) }
 }
 
+// Begins the descriptor of a type; n counts the structs and then the enums. In a program whose
+// types can form cycles, the word before it is 1 for a type that can be part of one.
+fn _mark(cx Cx, table []int, n int) {
+	if cx.cycles {
+		if cx.cyclic_ids[n] { append(table, 1) } else { append(table, 0) }
+	}
+	table[FIRST_TID + n] = len(table)
+}
+
 // Type table read by `__free`: an index by type id, then one descriptor per type. Struct:
 // [2][masks]. Enum: [3][index of the masks of each variant's payload].
 fn type_table(cx Cx) []int {
 	prog := cx.prog
 	table := make([]int, FIRST_TID + len(prog.structs) + len(prog.enums))
 	for i, s in prog.structs {
-		table[FIRST_TID + i] = len(table)
+		_mark(cx, table, i)
 		append(table, 2)
 		masks(table, cx.counts, s.ftys)
 	}
 	for i, e in prog.enums {
-		table[FIRST_TID + len(prog.structs) + i] = len(table)
+		_mark(cx, table, len(prog.structs) + i)
 		append(table, 3)
 		at := len(table)
 		for _ in e.vtys { append(table, 0) }

@@ -1,0 +1,691 @@
+// Core library: frees values that refer to each other, in programs whose types allow it.
+//
+// Counts free everything but cycles: objects that keep each other alive when nothing else refers
+// to them. The compiler knows which types can be part of one (compiler/lower/cycles.lych). When it
+// finds none, __cycles() is false and nothing of this file is in the program. Otherwise:
+//
+// Suspects. A cycle can only be left behind by a reference that goes away while others stay. So a
+// count that goes down, and not to zero, puts an object of such a type on a list, once.
+//
+// The search. When the list is long, or the program has grown, the references inside everything
+// that the suspects reach are counted, in a table beside the objects. An object with more
+// references than were found has one from outside: a local, a global, an object that was not
+// reached. It is alive, and so is all that it refers to. What is left is garbage. (Christopher
+// 1984; Lins 1992; Bacon and Rajan 2001. They count down in the objects, which takes the whole
+// search in one go.)
+//
+// In small steps. The search runs a few thousand references at a time, when more suspects come,
+// and the program goes on in between. So what it found may be out of date, and the last step
+// counts once more, in one go, only what seems to be garbage: an object is freed when each of its
+// references was seen in others that are freed with it. That alone decides, and it is why no
+// mistake before it can free what is alive. This step takes time for what it frees, as freeing a
+// large tree does.
+//
+// Freeing. The references between the objects of a cycle are taken out first. Then each is freed
+// as always, by __free, once, and lets go of what it refers to outside.
+//
+// Bit 31 of the count says that this file knows an object: it is on the list or in the table. When
+// its last reference goes, its parts are let go at once, and its block stays until the list or the
+// table is done with it. A count of zero with that bit is such a block.
+
+const __KNOWN = 2147483648
+const __COUNT = 2147483647
+const __UNKNOWN = -2147483649
+
+// The state of a thread: words of a raw block, whose address is in __cyc_state.
+//   +0 the list of suspects, +24 the list that the running search began with, +48 the objects
+//   whose references are still to be looked at, +72 what seems to be garbage, +96 the known
+//   objects whose last reference went: each an address, how many it holds, and the room
+//   +120 the suspects at which something is to be done, +128 the same for __live
+//   +136 1 while no search may run   +144 the step of the search: 0 none, 1 count, 2 find what is
+//   alive, 3 sort   +152 how far the list at +24 was read
+//   +160 the table of regions, +168 its places - 1, +176 the regions in it
+//   +184 the region looked at last and +192 its page   +200 the block that pages are cut from,
+//   +208 the pages left in it   +216 the place of a walk through the regions and +224 in a page
+//   +232 the objects in the table   +240 the memory asked for since the last search
+//   +248 1 while the objects at +96 are taken apart   +256 the objects that the last search had
+const __SUSPECTS = 1024
+const __STEP = 4096
+
+// The entry of an object in the table: the references found in the lower half, and
+const __CY_IN = 4294967296
+// something from outside refers to it
+const __CY_ALIVE = 8589934592
+// it lost a reference since it is in the table
+const __CY_TOUCHED = 17179869184
+// it is on the list of suspects too
+const __CY_LISTED = 34359738368
+// and the bits 3 and 4 of its address from bit 40 on.
+
+// Whether some type of the program can form cycles. The compiler puts the answer here.
+fn __cycles() bool {
+	return false
+}
+
+// The word of the thread that has the address of the state: a class of blocks that does not exist
+// has a free place in the lists of the heap.
+fn __cyc_state() int {
+	if __free_lists == 0 { return 0 }
+	return __ld(__free_lists)
+}
+
+fn __cyc_keep(s int) {
+	__st(__free_lists, s)
+}
+
+fn __cyc_start() int {
+	s := __raw(264)
+	__st(s + 120, __SUSPECTS)
+	__st(s + 128, __live + 16384)
+	__cyc_keep(s)
+	return s
+}
+
+// ---- references that go away ----
+
+// Lets go of a reference to an object whose type can be part of a cycle; 0 is none.
+fn __let_go(p int) {
+	if p == 0 { return }
+	h := __ld(p - 8) - 1
+	__st(p - 8, h)
+	n := h & 4294967295
+	if n == 0 {
+		__free(p)
+	} else if n & __KNOWN != 0 {
+		__cyc_known(p, n)
+	} else if (h >> 56) & 255 != 0 {
+		__suspect(p)
+	}
+}
+
+// The same for any object.
+fn __let_go_any(p int) {
+	if p == 0 { return }
+	h := __ld(p - 8) - 1
+	__st(p - 8, h)
+	n := h & 4294967295
+	if n == 0 {
+		__free(p)
+	} else if n & __KNOWN != 0 {
+		__cyc_known(p, n)
+	} else if __cyc_may(p) {
+		__suspect(p)
+	}
+}
+
+// Whether an object can be part of a cycle, by its type. Lists of references have no type of their
+// own: one whose first elements are texts or lists of plain values cannot.
+fn __cyc_may(p int) bool {
+	if __ldb(p - 1) == 0 { return false }
+	t := __tid(p)
+	if t >= 4 { return __ld(__types + __ld(__types + t * 8) * 8 - 8) != 0 }
+	if t == 0 || t == 3 { return false }
+	n := __ld(p)
+	buf := __ld(p + 16)
+	if t == 2 {
+		if __ld(p + 56) == 0 { return false }
+		n = __ld(p + 64)
+	}
+	for k in 0..min(n, 8) {
+		q := __ld(buf + k * 8)
+		if q == 0 || __ldb(q - 1) == 0 { continue }
+		u := __tid(q)
+		if u >= 4 { return __ld(__types + __ld(__types + u * 8) * 8 - 8) != 0 }
+		return u == 1 || u == 2
+	}
+	return n > 8
+}
+
+fn __suspect(p int) {
+	__st(p - 8, __ld(p - 8) | __KNOWN)
+	s := __cyc_state()
+	if s == 0 { s = __cyc_start() }
+	__cyc_push(s, p)
+	if (__ld(s + 8) >= __ld(s + 120) || __live >= __ld(s + 128)) && __ld(s + 136) == 0 { __cyc_turn(s) }
+}
+
+// A known object lost a reference; n is its count.
+fn __cyc_known(p int, n int) {
+	s := __cyc_state()
+	if n == __KNOWN {
+		__cyc_push(s + 96, p)
+		if __ld(s + 248) != 0 { return }
+		// Not one inside the other: a chain of such objects may be long.
+		busy := __ld(s + 136)
+		__st(s + 136, 1)
+		__st(s + 248, 1)
+		while __ld(s + 104) > 0 { __cyc_empty(s, __cyc_pop(s + 96)) }
+		__st(s + 248, 0)
+		__st(s + 136, busy)
+		return
+	}
+	// Without a search it is on the list.
+	if __ld(s + 144) == 0 { return }
+	e := __cyc_entry(s, p)
+	if e == 0 || __ld(e) == 0 { return }
+	if __ld(e) & __CY_LISTED == 0 { __cyc_push(s, p) }
+	__st(e, __ld(e) | __CY_TOUCHED | __CY_LISTED)
+}
+
+// Lets go of all that an object without references refers to, and leaves its block.
+fn __cyc_empty(s int, p int) {
+	t := __tid(p)
+	c := __ldb(p - 1)
+	__cyc_each(s, p, 0, __cyc_len(p), __CY_DROP)
+	if t == 1 {
+		buf := __ld(p + 16)
+		if buf != p + 24 { __rawfree(buf) }
+	} else if t == 2 {
+		if __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }
+		__release(__ld(p + 8))
+		__release(__ld(p + 16))
+		__release(__ld(p + 24))
+	}
+	__st(p - 8, __KNOWN | (c << 56))
+	__live = __live - 1
+}
+
+// Gives the block of such an object back.
+fn __cyc_give(p int) {
+	__live = __live + 1
+	__st(p - 8, (__ldb(p - 1) << 56) | 1)
+	__release(p)
+}
+
+fn __cyc_dead(p int) bool {
+	return __ld(p - 8) & 4294967295 == __KNOWN
+}
+
+// ---- lists of addresses ----
+
+fn __cyc_push(a int, v int) {
+	n := __ld(a + 8)
+	if n == __ld(a + 16) { __cyc_room(a, n) }
+	__st(__ld(a) + n * 8, v)
+	__st(a + 8, n + 1)
+}
+
+fn __cyc_room(a int, n int) {
+	old := __ld(a)
+	if old == 0 || __ldb(old - 1) != __LARGE_CLASS || !__large_more(old, n * 16) {
+		to := __raw_unset(max(n * 16, 504))
+		if old != 0 {
+			__copy(to, old, n * 8)
+			__rawfree(old)
+		}
+		__st(a, to)
+	}
+	__st(a + 16, max(n * 2, 63))
+}
+
+fn __cyc_pop(a int) int {
+	n := __ld(a + 8) - 1
+	__st(a + 8, n)
+	return __ld(__ld(a) + n * 8)
+}
+
+// Empties a list, and gives back what a long one took.
+fn __cyc_clear(a int) {
+	__st(a + 8, 0)
+	if __ld(a + 16) > 65536 {
+		__rawfree(__ld(a))
+		__st(a, 0)
+		__st(a + 16, 0)
+	}
+}
+
+// ---- the table ----
+
+// Each region of memory, of 128 places where an object may start, has a page with an entry for
+// each of them. The regions are found by a table with open addressing: number + 1, page.
+
+// Two objects are never closer than 2 to this many bytes.
+fn __cyc_grain() int {
+	return 5
+}
+
+// Address of the entry of an object, or 0 when its region has no page. An entry of 0: not in the
+// table.
+fn __cyc_entry(s int, p int) int {
+	r := (p >> (__cyc_grain() + 7)) + 1
+	at := ((p >> __cyc_grain()) & 127) * 8
+	if __ld(s + 184) == r { return __ld(s + 192) + at }
+	mask := __ld(s + 168)
+	i := (__wmul(r, -7046029254386353131) >> 32) & mask
+	while true {
+		q := __ld(s + 160) + i * 16
+		if __ld(q) == r {
+			__st(s + 184, r)
+			__st(s + 192, __ld(q + 8))
+			return __ld(q + 8) + at
+		}
+		if __ld(q) == 0 { return 0 }
+		i = (i + 1) & mask
+	}
+	return 0
+}
+
+// The same, with a page made where there is none.
+fn __cyc_make(s int, p int) int {
+	e := __cyc_entry(s, p)
+	if e != 0 { return e }
+	if __ld(s + 176) * 2 >= __ld(s + 168) { __cyc_regions(s) }
+	left := __ld(s + 208)
+	if left == 0 {
+		b := __raw_unset(7176)
+		__st(b, __ld(s + 200))
+		__st(s + 200, b)
+		left = 7
+	}
+	__st(s + 208, left - 1)
+	page := __ld(s + 200) + left * 1024 - 1016
+	__fill(page, 1024, 0)
+	__cyc_region(__ld(s + 160), __ld(s + 168), (p >> (__cyc_grain() + 7)) + 1, page)
+	__st(s + 176, __ld(s + 176) + 1)
+	return __cyc_entry(s, p)
+}
+
+fn __cyc_region(tab int, mask int, r int, page int) {
+	i := (__wmul(r, -7046029254386353131) >> 32) & mask
+	while __ld(tab + i * 16) != 0 { i = (i + 1) & mask }
+	__st(tab + i * 16, r)
+	__st(tab + i * 16 + 8, page)
+}
+
+// Makes the table of regions, or one of twice the size.
+fn __cyc_regions(s int) {
+	old := __ld(s + 160)
+	n := __ld(s + 168) + 1
+	if old == 0 { n = 32 }
+	tab := __raw(n * 32)
+	if old != 0 {
+		for i in 0..n {
+			if __ld(old + i * 16) != 0 { __cyc_region(tab, n * 2 - 1, __ld(old + i * 16), __ld(old + i * 16 + 8)) }
+		}
+		__rawfree(old)
+	}
+	__st(s + 160, tab)
+	__st(s + 168, n * 2 - 1)
+}
+
+// Empties the table. One block of pages stays for the next search.
+fn __cyc_reset(s int) {
+	b := __ld(s + 200)
+	if b != 0 {
+		while __ld(b) != 0 {
+			next := __ld(b)
+			__rawfree(b)
+			b = next
+		}
+		__st(s + 200, b)
+		__st(s + 208, 7)
+	}
+	if __ld(s + 168) > 1024 {
+		__rawfree(__ld(s + 160))
+		__st(s + 160, 0)
+		__st(s + 168, 0)
+	} else if __ld(s + 160) != 0 {
+		__fill(__ld(s + 160), (__ld(s + 168) + 1) * 16, 0)
+	}
+	__st(s + 176, 0)
+	__st(s + 184, 0)
+	__st(s + 232, 0)
+}
+
+// Puts an object that is not in the table into it.
+fn __cyc_enter(s int, p int, e int, bits int) {
+	__st(e, __CY_IN | bits | (((p >> 3) & 3) << 40))
+	__st(p - 8, __ld(p - 8) | __KNOWN)
+	__st(s + 232, __ld(s + 232) + 1)
+	__cyc_push(s + 48, p)
+}
+
+// The next object of a walk through the table, or 0 at its end.
+fn __cyc_next(s int) int {
+	while __ld(s + 216) <= __ld(s + 168) {
+		q := __ld(s + 160) + __ld(s + 216) * 16
+		if __ld(q) != 0 {
+			page := __ld(q + 8)
+			for i in __ld(s + 224)..128 {
+				e := __ld(page + i * 8)
+				if e != 0 {
+					__st(s + 224, i + 1)
+					return (((__ld(q) - 1) * 128 + i) << __cyc_grain()) + ((e >> 40) & 3) * 8
+				}
+			}
+			__st(s + 224, 0)
+		}
+		__st(s + 216, __ld(s + 216) + 1)
+	}
+	__st(s + 216, 0)
+	return 0
+}
+
+// ---- the references inside an object ----
+
+// What __cyc_edge does with one: count it, and enter the object; mark the object as alive; count
+// it when the object is in the table; take it out when the object is garbage; let go of it.
+const __CY_COUNT = 0
+const __CY_REACH = 1
+const __CY_AGAIN = 2
+const __CY_CUT = 3
+const __CY_DROP = 4
+
+fn __cyc_edge(s int, slot int, q int, what int) {
+	if what == __CY_DROP {
+		__st(slot, 0)
+		__let_go_any(q)
+		return
+	}
+	if what == __CY_COUNT {
+		h := __ld(q - 8)
+		e := 0
+		if h & __KNOWN != 0 { e = __cyc_entry(s, q) }
+		if e == 0 || __ld(e) == 0 {
+			if !__cyc_may(q) { return }
+			e = __cyc_make(s, q)
+			bits := 0
+			// On the list that the search began with, or on the other: __cyc_take finds out.
+			if h & __KNOWN != 0 { bits = __CY_LISTED }
+			__cyc_enter(s, q, e, bits)
+		}
+		__st(e, __ld(e) + 1)
+		return
+	}
+	if __ld(q - 8) & __KNOWN == 0 { return }
+	e := __cyc_entry(s, q)
+	if e == 0 || __ld(e) == 0 { return }
+	if what == __CY_AGAIN {
+		__st(e, __ld(e) + 1)
+	} else if __ld(e) & __CY_ALIVE == 0 {
+		if what == __CY_CUT {
+			__st(slot, 0)
+		} else {
+			__st(e, __ld(e) | __CY_ALIVE)
+			__cyc_push(s + 48, q)
+		}
+	}
+}
+
+// How many places a list or a map has; 0 for a struct, which is looked at in one go.
+fn __cyc_len(p int) int {
+	t := __tid(p)
+	if t == 1 { return __ld(p) }
+	if t == 2 && __ld(p + 56) != 0 { return __ld(p + 64) }
+	return 0
+}
+
+// Goes through the references of an object, those of a list or a map from one place to another.
+fn __cyc_each(s int, p int, from int, to int, what int) {
+	t := __tid(p)
+	if t < 4 {
+		if t == 0 || t == 3 { return }
+		buf := __ld(p + 16)
+		for k in from..to {
+			q := __ld(buf + k * 8)
+			if q != 0 { __cyc_edge(s, buf + k * 8, q, what) }
+		}
+		return
+	}
+	// As in __free_parts.
+	d := __types + __ld(__types + t * 8) * 8
+	f := p
+	if __ld(d) == 3 {
+		d = __types + __ld(d + 8 + __ld(p) * 8) * 8
+		f = p + 8
+	} else {
+		d = d + 8
+	}
+	for w in 0..__ld(d) {
+		mask := __ld(d + 8 + w * 8)
+		g := f + w * 512
+		while mask != 0 {
+			if mask & 1 == 1 {
+				q := __ld(g)
+				if q != 0 { __cyc_edge(s, g, q, what) }
+			}
+			mask = (mask >> 1) & 9223372036854775807
+			g += 8
+		}
+	}
+}
+
+// ---- the search ----
+
+// Something is to be done: begin a search, or go on with it.
+fn __cyc_turn(s int) {
+	__st(s + 136, 1)
+	if __ld(s + 144) == 0 {
+		__cyc_sweep(s)
+		// Mostly objects that are gone by now: the list has room again.
+		if __ld(s + 8) * 2 < __ld(s + 120) && __live < __ld(s + 128) {
+			__st(s + 136, 0)
+			return
+		}
+		__cyc_begin(s)
+	}
+	__cyc_work(s, __STEP)
+	if __ld(s + 144) != 0 {
+		// A search that lasts goes on after 64 more suspects.
+		__st(s + 120, __ld(s + 8) + 64)
+		__st(s + 128, __live + 2048)
+	}
+	__st(s + 136, 0)
+}
+
+// Frees all cycles that there are, in one go: before somebody counts objects.
+fn __cyc_all() {
+	s := __cyc_state()
+	if s == 0 || __ld(s + 136) != 0 { return }
+	__st(s + 136, 1)
+	while true {
+		while __ld(s + 144) != 0 { __cyc_work(s, 1 << 40) }
+		__cyc_sweep(s)
+		if __ld(s + 8) == 0 { break }
+		__cyc_begin(s)
+	}
+	__st(s + 136, 0)
+}
+
+// The heap got n bytes from the system. A search looks at what there is after as many bytes as
+// the objects of the last one had, more or less, so that few large ones do not wait for many
+// suspects.
+fn __cyc_grown(n int) {
+	s := __cyc_state()
+	if s == 0 { return }
+	all := __ld(s + 240) + n
+	__st(s + 240, all)
+	if all > max(8388608, __ld(s + 256) * 64) { __st(s + 128, 0) }
+}
+
+// Takes the objects that are gone out of the list of suspects.
+fn __cyc_sweep(s int) {
+	list := __ld(s)
+	left := 0
+	for k in 0..__ld(s + 8) {
+		p := __ld(list + k * 8)
+		if __cyc_dead(p) {
+			__cyc_give(p)
+		} else {
+			__st(list + left * 8, p)
+			left += 1
+		}
+	}
+	__st(s + 8, left)
+}
+
+fn __cyc_begin(s int) {
+	// The two lists change places.
+	for k in 0..3 {
+		a := __ld(s + k * 8)
+		__st(s + k * 8, __ld(s + 24 + k * 8))
+		__st(s + 24 + k * 8, a)
+	}
+	if __ld(s + 160) == 0 { __cyc_regions(s) }
+	__st(s + 152, 0)
+	__st(s + 216, 0)
+	__st(s + 224, 0)
+	__st(s + 240, 0)
+	__st(s + 144, 1)
+}
+
+// Looks at a part of the references of the object that waits last; how many.
+fn __cyc_some(s int, what int) int {
+	p := __cyc_pop(s + 48)
+	from := 0
+	if p & 1 != 0 {
+		from = p >> 1
+		p = __cyc_pop(s + 48)
+	}
+	if __cyc_dead(p) { return 1 }
+	n := __cyc_len(p)
+	to := min(n, from + 256)
+	if to < n {
+		__cyc_push(s + 48, p)
+		__cyc_push(s + 48, to * 2 + 1)
+	}
+	__cyc_each(s, p, from, to, what)
+	return max(to - from, 0) + 3
+}
+
+// Does about n references of the search.
+fn __cyc_work(s int, n int) {
+	while n > 0 {
+		step := __ld(s + 144)
+		if __ld(s + 56) > 0 {
+			n -= __cyc_some(s, step - 1)
+		} else if step == 1 {
+			n -= 1
+			k := __ld(s + 152)
+			if k == __ld(s + 32) {
+				__cyc_clear(s + 24)
+				__st(s + 144, 2)
+			} else {
+				__st(s + 152, k + 1)
+				__cyc_take(s, __ld(__ld(s + 24) + k * 8))
+			}
+		} else {
+			n -= 1
+			p := __cyc_next(s)
+			if p == 0 {
+				if step == 3 {
+					__cyc_end(s)
+					return
+				}
+				__st(s + 144, 3)
+			} else if step == 2 {
+				e := __cyc_entry(s, p)
+				w := __ld(e)
+				if w & __CY_ALIVE == 0 && !__cyc_dead(p) && (w & __CY_TOUCHED != 0 || w & 4294967295 != __ld(p - 8) & __COUNT) {
+					__st(e, w | __CY_ALIVE)
+					__cyc_push(s + 48, p)
+				}
+			} else {
+				__cyc_sort(s, p)
+			}
+		}
+	}
+}
+
+// Enters a suspect into the table.
+fn __cyc_take(s int, p int) {
+	e := __cyc_entry(s, p)
+	if e != 0 && __ld(e) != 0 {
+		// It was met on the way, and is on the other list only if it lost a reference since.
+		if __ld(e) & __CY_TOUCHED != 0 && !__cyc_dead(p) {
+			__cyc_push(s, p)
+		} else {
+			__st(e, __ld(e) & (-1 ^ __CY_LISTED))
+		}
+		return
+	}
+	if __cyc_dead(p) {
+		__cyc_give(p)
+		return
+	}
+	__cyc_enter(s, p, __cyc_make(s, p), 0)
+}
+
+// Lets go of an object that is alive or gone; what is left seems to be garbage.
+fn __cyc_sort(s int, p int) {
+	e := __cyc_entry(s, p)
+	w := __ld(e)
+	if __cyc_dead(p) {
+		__st(e, 0)
+		if w & __CY_LISTED == 0 { __cyc_give(p) }
+	} else if w & __CY_ALIVE != 0 {
+		__st(e, 0)
+		if w & __CY_LISTED == 0 { __st(p - 8, __ld(p - 8) & __UNKNOWN) }
+	} else {
+		__cyc_push(s + 72, p)
+	}
+}
+
+// Goes through all references of an object.
+fn __cyc_whole(s int, p int, what int) {
+	__cyc_each(s, p, 0, __cyc_len(p), what)
+}
+
+// The last step, in one go. The table has nothing but what seems to be garbage. The references
+// among these objects are counted again: what has another one is alive, with all it refers to.
+fn __cyc_end(s int) {
+	list := __ld(s + 72)
+	n := __ld(s + 80)
+	for k in 0..n {
+		p := __ld(list + k * 8)
+		e := __cyc_entry(s, p)
+		if __cyc_dead(p) {
+			// Gone since it was sorted.
+			if __ld(e) & __CY_LISTED == 0 { __cyc_give(p) }
+			__st(e, 0)
+			__st(list + k * 8, 0)
+		} else {
+			__st(e, __ld(e) & (__CY_IN | __CY_LISTED))
+		}
+	}
+	for k in 0..n {
+		p := __ld(list + k * 8)
+		if p != 0 { __cyc_whole(s, p, __CY_AGAIN) }
+	}
+	for k in 0..n {
+		p := __ld(list + k * 8)
+		if p == 0 { continue }
+		e := __cyc_entry(s, p)
+		if __ld(e) & __CY_ALIVE != 0 || __ld(e) & 4294967295 == __ld(p - 8) & __COUNT { continue }
+		__st(e, __ld(e) | __CY_ALIVE)
+		__cyc_push(s + 48, p)
+		while __ld(s + 56) > 0 { __cyc_whole(s, __cyc_pop(s + 48), __CY_REACH) }
+	}
+	for k in 0..n {
+		p := __ld(list + k * 8)
+		if p == 0 { continue }
+		e := __cyc_entry(s, p)
+		if __ld(e) & __CY_ALIVE == 0 {
+			__cyc_whole(s, p, __CY_CUT)
+		} else {
+			if __ld(e) & __CY_LISTED == 0 { __st(p - 8, __ld(p - 8) & __UNKNOWN) }
+			__st(list + k * 8, 0)
+		}
+	}
+	for k in 0..n {
+		p := __ld(list + k * 8)
+		if p == 0 { continue }
+		e := __cyc_entry(s, p)
+		listed := __ld(e) & __CY_LISTED != 0
+		__st(e, 0)
+		if listed {
+			__st(p - 8, (__ld(p - 8) & -4294967296) | __KNOWN)
+			__cyc_empty(s, p)
+		} else {
+			__st(p - 8, __ld(p - 8) & -4294967296)
+			__free(p)
+		}
+	}
+	__cyc_clear(s + 72)
+	__cyc_clear(s + 48)
+	__st(s + 256, __ld(s + 232))
+	__st(s + 120, max(__SUSPECTS, __ld(s + 232)))
+	__st(s + 128, max(__live * 2, __live + 16384))
+	__cyc_reset(s)
+	__st(s + 144, 0)
+}

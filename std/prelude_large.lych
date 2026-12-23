@@ -64,14 +64,14 @@ fn __large(n int) int {
 		__st(m + 24, have)
 		__st(m + 32, at)
 		__st(m + 40, size)
+		if __cycles() { __cyc_grown(have) }
 	}
 	__st(m + 16, need)
 	__memcheck = __memcheck | 2
 	return m + 56
 }
 
-// Memory comes in the steps of the heap, but at least 2 MB at once: on Linux that is one page,
-// where the first use of 512 small ones would stop the program as often.
+// Memory comes in the steps of the heap, but at least 2 MB: one page of Linux in place of 512 small ones.
 fn __large_pages(need int) int {
 	return __os_chunk_round(max(need, 2097152))
 }

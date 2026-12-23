@@ -88,7 +88,7 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n${deep}\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
 	// Objects still alive after every test has returned were never released, in this thread or
 	// in the threads the tests started.
-	push(src, "\tleaked := __live + __thread_leaks()\n\tif leaked != 0 { println(\"leaked: \${leaked} objects\") }\n")
+	push(src, "\tleaked := live_objects() + __thread_leaks()\n\tif leaked != 0 { println(\"leaked: \${leaked} objects\") }\n")
 	push(src, "\tprintln(\"tests: \${${chosen} - failed} passed, \${failed} failed\")\n")
 	if o.coverage { push(src, "\t__cover_done()\n") }
 	push(src, "\tif failed > 0 { exit(1) }\n\texit(0)\n}\n")

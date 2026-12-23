@@ -154,6 +154,17 @@ fn lw_const(l Lower, v int) int {
 
 // ---- reference counts ----
 
+// In the field x of a release: the object can be part of a cycle, by its type; or it may be of any
+// type. After the passes, let_go makes a call of it.
+const LET_GO = 1
+const LET_GO_ANY = 2
+
+// Notes that register v holds a value of type ty.
+fn typed(l Lower, v int, ty int) int {
+	if l.cx.cycles && ir.is_reg(v) && l.cx.cyclic[ty] { l.cyclic[ir.num(v)] = true }
+	return v
+}
+
 // Adds a reference; `kind` is COUNTED or NULLABLE.
 fn retain(l Lower, v int, kind int) {
 	emit(l, ir.Inst{op: ir.IR_RETAIN, sub: kind - COUNTED, d: -1, a: v})
@@ -161,7 +172,36 @@ fn retain(l Lower, v int, kind int) {
 
 // Drops a reference. Releases always tolerate zero, as stored words may be empty.
 fn release(l Lower, v int) {
+	if l.cx.cycles && ir.is_reg(v) {
+		n := ir.num(v)
+		if (n < len(l.slot_types) && l.cx.cyclic[l.slot_types[n]]) || has(l.cyclic, n) {
+			emit(l, ir.Inst{op: ir.IR_RELEASE, sub: 1, d: -1, a: v, x: LET_GO})
+			return
+		}
+	}
 	emit(l, ir.Inst{op: ir.IR_RELEASE, sub: 1, d: -1, a: v})
+}
+
+// Makes calls of the releases that may leave a cycle behind. Until now the passes could see that
+// such a release and the retain before it cancel out.
+fn let_go(cx Cx, funcs []?ir.Func) {
+	if !cx.cycles { return }
+	to := [0, cx.index["__let_go"], cx.index["__let_go_any"]]
+	for of in funcs {
+		if f := of {
+			for b in f.blocks {
+				for i in b.insts {
+					if i.op != ir.IR_RELEASE || i.x == 0 { continue }
+					i.op = ir.IR_CALL
+					i.sub = 0
+					i.y = -1
+					i.args = [i.a]
+					i.x = to[i.x]
+					i.a = 0
+				}
+			}
+		}
+	}
 }
 
 // Registers an owned temporary so that an early exit releases it. Returns the mark to restore.
