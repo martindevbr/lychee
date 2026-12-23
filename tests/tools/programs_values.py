@@ -60,6 +60,8 @@ class Scope:
         self.pkg, self.fn = pkg, fn
         self.vars, self.frozen, self.mult, self.fall = [], set(), 1, fn.fall
         self.svc, self.quiet, self.pure = None, False, False
+        # Whether break and continue have a loop to act on.
+        self.loop = False
         # The type that a return gives here; none in a function without one.
         self.ret = None
 
@@ -67,7 +69,7 @@ class Scope:
         s = Scope(self.pkg, self.fn)
         s.vars, s.frozen, s.mult = list(self.vars), set(self.frozen), self.mult * mult
         s.fall = self.fall if fall is None else fall
-        s.svc, s.quiet, s.pure, s.ret = self.svc, self.quiet, self.pure, self.ret
+        s.svc, s.quiet, s.pure, s.ret, s.loop = self.svc, self.quiet, self.pure, self.ret, self.loop
         return s
 
 
@@ -82,6 +84,8 @@ class Values:
         self.renews = set()
         # Variables that a function literal took: they cannot be assigned any more.
         self.captured = set()
+        # Whether floats may be nan or infinite, other names for packages, and packages of two files.
+        self.wild, self.alias, self.halves = False, {}, set()
 
     # ---- names and types ----
 
@@ -93,7 +97,12 @@ class Values:
         return other in (pkg, "kit") or (pkg == "main" and other != "main") or (pkg == "right" and other == "left" and self.right_left)
 
     def q(self, pkg, other, name):
-        return name if other in (pkg, "kit") else other + "." + name
+        """The name of something of another file, written in this one. What kit.lych has, main.lych
+        may know under two names."""
+        a = self.alias.get((pkg, other))
+        if other == pkg or other == "kit" and (not a or self.r.randrange(2)):
+            return name
+        return (a or other) + "." + name
 
     def use(self, sc, module):
         self.uses.setdefault(sc.pkg, set()).add("std/" + module)
@@ -124,8 +133,8 @@ class Values:
         if k < 9 and own:
             return r.choice(own)
         if k == 9:
-            n, count = r.choice([("Duo", 2), ("Box", 1)])
-            return ("n", "kit", n, tuple(self.type(pkg, d - 1, opt=n == "Duo") for _ in range(count)))
+            n, count = r.choice([("Duo", 2), ("Box", 1), ("Either", 2)])
+            return ("n", "kit", n, tuple(self.type(pkg, d - 1, opt=n == "Duo" or n == "Either" and i == 0) for i in range(count)))
         if k == 10 and opt:
             return ("opt", self.type(pkg, d - 1, opt=False))
         if k == 11:
@@ -143,7 +152,8 @@ class Values:
         return [(n, self.subst(f, t[3])) for n, f in self.structs[t[1], t[2]]["fields"]]
 
     def variants(self, t):
-        return self.enums[t[1], t[2]]["variants"]
+        vs = self.enums[t[1], t[2]]["variants"]
+        return [(v, [self.subst(a, t[3]) for a in ts]) for v, ts in vs] if t[3] else vs
 
     def is_struct(self, t):
         return t[0] == "n" and (t[1], t[2]) in self.structs
@@ -181,6 +191,8 @@ class Values:
             return "fn(%s) %s { return %s }" % (", ".join("p%d %s" % (i, self.ty(a, pkg)) for i, a in enumerate(t[1])), self.ty(t[2], pkg), self.zero(t[2], pkg, True))
         if self.is_struct(t):
             return "%s{%s}" % (self.ty(t, pkg), ", ".join("%s: %s" % (n, self.zero(f, pkg, True)) for n, f in self.fields(t)))
+        if t[3] and not known:
+            return "%s[%s]()" % (self.q(pkg, "kit", "nope"), ", ".join(self.ty(a, pkg) for a in t[3]))
         # Every enum has a variant without values.
         return self.q(pkg, t[1], next(v for v, ts in self.variants(t) if not ts))
 
@@ -225,6 +237,8 @@ class Values:
             for i, (n, f) in enumerate(self.fields(t)):
                 parts += [", " if i else "", n + ": ", self.ex(f, d - 1, self.without(sc, t, f), True)]
             return X(t, parts + ["}"], z)
+        if t[3]:
+            return self.either(t, d, sc, known)
         v, ts = r.choice(self.variants(t))
         if d <= 0 or not ts:
             return X(t, [z if ts else self.q(pkg, t[1], v)], z)
@@ -243,7 +257,7 @@ class Values:
         """The scope of a function value. It may be called while a list that it could change is
         gone through, so it changes nothing."""
         s = sc.inner(8, fall=False)
-        s.quiet = s.pure = True
+        s.quiet, s.pure, s.loop = True, True, False
         return s
 
     def closure(self, t, d, sc, typed=True):
@@ -276,7 +290,7 @@ class Values:
         return out
 
     def may_call(self, f, sc):
-        if f.svc and f.svc != sc.svc or not self.sees(sc.pkg, f.pkg) or f.mut & sc.frozen or f.mut and sc.pure:
+        if f.name[0] == "_" and f.pkg != sc.pkg or f.svc and f.svc != sc.svc or not self.sees(sc.pkg, f.pkg) or f.mut & sc.frozen or f.mut and sc.pure:
             return False
         if f.cost * sc.mult + sc.fn.cost >= self.LIMIT:
             return False
@@ -438,6 +452,8 @@ class Values:
 
     def float(self, d, sc):
         r, e = self.r, lambda t=FLOAT: self.ex(t, d - 1, sc)
+        if self.wild and r.randrange(3) == 0:
+            return X(FLOAT, self.wild_float(d, sc), "1.5")
         k = r.randrange(9)
         if k < 3:
             p = [e(), " %s " % r.choice("+-*"), e()]
@@ -454,7 +470,7 @@ class Values:
             p = r.choice([lambda: ["sin(", e(), ")"], lambda: ["fma(", e(), ", ", e(), ", ", e(), ")"], lambda: ["exp(-abs(", e(), "))"]])()
         else:
             return self.lit(FLOAT, d, sc, False)
-        return X(FLOAT, ["tame("] + p + [")"], "1.5")
+        return X(FLOAT, ["(" if self.wild and r.randrange(2) else "tame("] + p + [")"], "1.5")
 
     def str(self, d, sc):
         r, e = self.r, lambda t=STR: self.ex(t, d - 1, sc)
@@ -472,7 +488,7 @@ class Values:
         elif k == 7:
             p = ["repeat(", e(), ", %d)" % r.randrange(3)]
         elif k == 8:
-            p = ["fmt(tame(", e(FLOAT), "), %d)" % r.randrange(6)]
+            p = ["fmt((" if self.wild else "fmt(tame(", e(FLOAT), "), %d)" % r.randrange(6)]
         elif k == 9:
             p = ["pad_%s(" % r.choice(["left", "right"]), e(), ", %d)" % r.randrange(12)]
         elif k == 10:
