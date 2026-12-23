@@ -10,12 +10,30 @@ fn __profile_write(s int) {
 	__syscall(1, __ld(s + 8), s + 4096, __ld(s + 4096) * 8, 0, 0, 0)
 }
 
-// The end of the stack that sp is in, or as far as a sample looks.
+// The end of the stack that sp is in, or as far as a sample looks; sp itself, so that nothing is
+// read, when the stack is not known. A thread that just started still has the globals of the one
+// that started it, and with them the wrong stack.
 fn __profile_top(s int, sp int) int {
+	from := __sp0 - __PROFILE_MAIN
 	top := __sp0
-	if __me != 0 { top = __ld(__me + 88) + __ld(__me + 96) }
+	if __me != 0 {
+		from = __ld(__me + 88)
+		top = from + __ld(__me + 96)
+	}
+	if sp < from || sp >= top { return sp }
 	return min(top, sp + __PROFILE_STACK)
 }
+
+// Called at the end of a thread, before it gives its memory back, the stack for signals too:
+// from here on none may come. (rt_sigprocmask, SIG_BLOCK, SIGPROF)
+fn __profile_leave() {
+	__st(__scratch(), 67108864)
+	__syscall(14, 0, __scratch(), 0, 8, 0, 0)
+}
+
+// How far below its start the stack of the first thread is taken for its own. Those of others are
+// further away: the system leaves 128 MB free at least.
+const __PROFILE_MAIN = 67108864
 
 // SIGPROF for each millisecond of processor time, or each tick of the kernel where that is
 // longer. It reaches a thread that is running.

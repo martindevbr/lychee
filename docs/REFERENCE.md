@@ -978,7 +978,7 @@ while true {
 `import "std/db"` (an embedded database in one file, crash safe; details in docs/modules/db.md):
 
 ```
-db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time
+db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time, any thread of it
 db_close(db Db)                        writes everything, removes the log
 db_compact(db Db) !                    gives the space of deleted data back at once; it also happens by itself when most of the file is free
 db_put(db Db, key str, value str) !    keys up to 999 bytes, values of any length; any bytes
@@ -988,6 +988,7 @@ db_scan(db Db, from str, to str, limit int) []DbItem     from <= key < to in byt
 db_prefix(db Db, prefix str, limit int) []DbItem        struct DbItem { key str, value str }
 db_begin(db Db)    db_commit(db Db) !    db_rollback(db Db)     group changes; they nest, the outer commit writes
 db_transaction(db, () => { ... return x }) !T     the same as one call: rolls back when a step fails
+db_snapshot(db, () => { ... return x }) !T        threads share one Db (spawn copies it); all reads in here see one state
 
 db_fields(pairs []str) map[str]str                  db_fields(["title", t, "user", u])
 db_insert(db Db, table str, row T) !int   row: map[str]str or a struct; returns the new id (1, 2, 3...) and sets row["id"]
@@ -1240,7 +1241,7 @@ profile of log.lych: ran 0.23 s, of the processor 0.22 s in the program and 0.00
 - `--memory` counts the objects that are made (texts, lists, structs, maps) instead of the time. A program makes few of them where it is fast.
 - `--for 10` stops a program that does not end by itself, such as a server, after ten seconds. Ctrl+C does the same.
 - Only the time of the processor counts, in all threads: a program that waits for the network or the disk shows in the first line, where "ran" is much more than the rest. The lines are those of the optimized program, so a line may get a part of its neighbour's time.
-- On Linux the counters of the kernel take the samples, and nothing is added to the program. Where the system forbids them (`kernel.perf_event_paranoid` above 2, most containers) a timer inside the program does it, some 250 times a second; with `LYCHEE_PERF=0` too. On Windows a thread inside the program does it, without the rights of an administrator. The report says which one it was.
+- On Linux the counters of the kernel take the samples, and nothing is added to the program. Where the system forbids them (`kernel.perf_event_paranoid` above 2, most containers) a timer inside the program does it, some 250 times a second; with `LYCHEE_PERF=0` too. On Windows a thread inside the program does it, without the rights of an administrator. The report says which one it was. The counters start anew in each thread, so threads that end within a millisecond are not in their samples; the timer sees them.
 - It works for programs on Windows and on Linux with x86-64, each on its own system. Programs that yours starts are left out, unless they are the same file.
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.

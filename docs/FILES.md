@@ -91,12 +91,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 390 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 160 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
-| load/load | 580 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load/load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 310 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 230 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/target | 110 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/std_files | 240 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/target | 120 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 320 | Lowers calls and intrinsics |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
@@ -166,7 +166,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | syntax/ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 280 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
-| syntax/lexer | 590 | Source text to tokens |
+| syntax/lexer | 600 | Source text to tokens |
 | syntax/parser | 480 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 460 | Parser of expressions and calls |
 | syntax/parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
@@ -247,15 +247,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
-| db | 350 | Embedded database in one file, with a write-ahead log |
-| db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
+| db | 380 | Embedded database in one file, with a write-ahead log |
+| db_aside | 300 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
+| db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
-| db_log | 320 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
-| db_rows | 200 | Part of std/db: rows to bytes and back |
+| db_log | 340 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_rows | 240 | Part of std/db: rows to bytes and back |
+| db_share | 510 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
-| db_tables | 590 | Part of std/db: tables, indexes and queries |
+| db_tables | 570 | Part of std/db: tables, indexes and queries |
 | db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
@@ -270,11 +272,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http | 420 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
-| http_conn | 550 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
+| http_conn | 560 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_seats | 240 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
-| http_serve | 550 | Part of std/http: http_serve, its workers and the event loop |
+| http_serve | 560 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
@@ -326,18 +328,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_linux | 410 | Operating system layer for Linux x86-64 |
+| os_linux | 420 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 160 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_files | 390 | Operating system layer for Linux: files |
 | os_linux_net | 560 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
-| os_linux_profile | 50 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
+| os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
-| os_wasm | 450 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 460 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
-| os_windows | 450 | Operating system layer for Windows |
-| os_windows_files | 440 | Operating system layer for Windows: files |
+| os_windows | 460 | Operating system layer for Windows |
+| os_windows_files | 450 | Operating system layer for Windows: files |
 | os_windows_net | 400 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 80 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
@@ -356,8 +358,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
-| prelude_heap | 400 | Core library: the heap |
-| prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
+| prelude_heap | 420 | Core library: the heap |
+| prelude_large | 200 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 420 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
@@ -365,7 +367,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 600 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 290 | Core library: recover points and stack traces |
+| prelude_trace | 300 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 450 | Regular expressions without backtracking blowup |

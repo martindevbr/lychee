@@ -266,7 +266,7 @@ fn __utf8(p int, n int) bool {
 	i := 0
 	while i < n {
 		// Eight bytes of ASCII at a time: the high bit of each is 0.
-		while i + 8 <= n && (__ld(p + i) & -9187201950435737472) == 0 { i += 8 }
+		while __words_anywhere() && i + 8 <= n && (__ld(p + i) & -9187201950435737472) == 0 { i += 8 }
 		if i >= n { return true }
 		c := __ldb(p + i)
 		i += 1

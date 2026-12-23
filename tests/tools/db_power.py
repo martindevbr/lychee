@@ -55,6 +55,71 @@ fn main() ! {
 }
 '''
 
+# The same transactions, written by several threads while others read (--threads). A commit may have
+# been made whose mark is not there yet, at most one for each thread.
+WRITER_THREADS = '''import "std/db"
+
+struct Job {
+	db Db
+	upto int
+	reads bool
+}
+
+fn write(db Db, upto int) !int {
+	db_begin(db)
+	n := parse_int(db_get(db, "n") or "0")? + 1
+	if n > upto {
+		db_rollback(db)
+		return 0
+	}
+	db_put(db, "n", str(n))?
+	for k in 0..(n * 7) % 5 + 1 { db_put(db, "k${n}-${k}", repeat("${n};", (n * 131) % 2500))? }
+	if n > 12 { for k in 0..5 { db_delete(db, "k${n - 12}-${k}")? } }
+	if n % 9 == 4 { db_put(db, "big", repeat("${n}.", 150000 - n % 2 * 100000))? }
+	if n % 9 == 5 { db_delete(db, "big")? }
+	db_commit(db)?
+	if __os_mark(n) { }
+	if n % 18 == 15 { db_compact(db)? }
+	return n
+}
+
+fn work_all(j Job) ! {
+	if !j.reads {
+		while write(j.db, j.upto)? != 0 { }
+		return
+	}
+	while true {
+		n := db_snapshot(j.db, () => {
+			n := parse_int(db_get(j.db, "n") or "0")?
+			for k in 0..(n * 7) % 5 + 1 {
+				if n > 0 && db_get(j.db, "k${n}-${k}") != repeat("${n};", (n * 131) % 2500) { fail "state ${n} is not whole" }
+			}
+			return n
+		})?
+		if n >= j.upto { break }
+	}
+}
+
+fn work(j Job) {
+	work_all(j) catch e {
+		println(e)
+		exit(1)
+	}
+}
+
+fn main() ! {
+	path := args()[0]
+	threads := parse_int(args()[1])?
+	for round in 0..6 {
+		db := db_open(path)?
+		ts := make([]int, 0)
+		for i in 0..threads * 2 { append(ts, spawn(work, Job{db: db, upto: round * 9 + 9, reads: i % 2 == 1})) }
+		for t in ts { wait(t) }
+		if round % 2 == 0 { db_close(db) } else { __os_leave(db.fd, db.wal) }
+	}
+}
+'''
+
 CHECKER = '''import "std/db"
 
 fn check(path str, moment int) !str {
@@ -105,8 +170,11 @@ global __tr int
 fn __note_op(kind int, h int, off int, p int, n int) {
 	if __tr == 0 {
 		name := env("DB_TRACE") or "trace"
-		__tr = __os_open(name, 1)
+		__tr = __os_open(name, 2)
 	}
+	// Threads write their lines one after the other.
+	lock := __proc_block() + 3000
+	__os_lock(lock)
 	head := make([]int, 4)
 	head[0] = kind
 	head[1] = h
@@ -114,6 +182,7 @@ fn __note_op(kind int, h int, off int, p int, n int) {
 	head[3] = n
 	__os_put(__tr, __buf(__addr(head)), 32)
 	if n > 0 { __os_put(__tr, p, n) }
+	__os_unlock(lock)
 }
 fn __os_mark(n int) bool {
 	__note_op(6, 0, n, 0, 0)
@@ -158,7 +227,7 @@ fn __os_sync_dir(path str) {
 '''
 
 
-def build(tmp):
+def build(tmp, threads):
     """The writer with the traced std, and the checker with the real one."""
     # The compiler reads std/ from the directory in LYCHEE_STD.
     lyc = os.path.join(tmp, "lyc" + EXE)
@@ -189,7 +258,7 @@ def build(tmp):
     # Test functions of the traced system layer, under names a program may use.
     s += '\nfn db_mark(n int) { __os_mark(n) }\nfn db_leave(db Db) { __os_leave(db.fd, db.wal) }\n'
     open(p, "w", encoding="utf-8", newline="\n").write(s)
-    writer = WRITER.replace("if __os_mark(n) { }", "db_mark(n)").replace("__os_leave(db.fd, db.wal)", "db_leave(db)")
+    writer = (WRITER_THREADS if threads else WRITER).replace("if __os_mark(n) { }", "db_mark(n)").replace("__os_leave(db.fd, db.wal)", "db_leave(db)")
     open(os.path.join(tmp, "writer.lych"), "w", newline="\n").write(writer)
     open(os.path.join(tmp, "checker.lych"), "w", newline="\n").write(CHECKER)
     subprocess.run([lyc, "build", "writer.lych", "-o", "writer" + EXE], cwd=tmp, env=dict(os.environ, LYCHEE_STD=os.path.join(tmp, "std")), check=True, stdout=subprocess.DEVNULL)
@@ -259,12 +328,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--moments", type=int, default=400)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--threads", type=int, default=0, help="so many threads write, and as many read")
     ap.add_argument("--keep", action="store_true", help="keeps the directory of a wrong state")
     a = ap.parse_args()
     rnd = random.Random(a.seed)
     tmp = tempfile.mkdtemp()
-    build(tmp)
-    subprocess.run([os.path.join(tmp, "writer" + EXE), "p.db"], cwd=tmp, check=True, env=dict(os.environ, DB_TRACE="trace"))
+    build(tmp, a.threads)
+    subprocess.run([os.path.join(tmp, "writer" + EXE), "p.db", str(a.threads)], cwd=tmp, check=True, env=dict(os.environ, DB_TRACE="trace"))
     ops = read_trace(os.path.join(tmp, "trace"))
     commits = [i for i, o in enumerate(ops) if o[0] == 6]
     logs = sum(1 for o in ops if o[0] == 3)
@@ -299,7 +369,7 @@ def main():
                 if name in names:
                     unsure.setdefault(name, []).append(names.pop(name))
             elif kind == 6:
-                done = off
+                done = max(done, off)
             else:
                 unsure.clear()
         for name in ("p.db", "p.db-wal"):
@@ -321,7 +391,7 @@ def main():
         checker.stdin.write("s.db\n")
         checker.stdin.flush()
         said = checker.stdout.readline().strip()
-        if said not in (str(done), str(done + 1)):
+        if said not in [str(done + i) for i in range(max(a.threads, 1) + 1)]:
             wrong += 1
             print("moment %d of %d, %d commits done: %s" % (moment, len(ops), done, said))
             # A database that did not open well is still open there.

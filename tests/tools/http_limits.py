@@ -227,6 +227,12 @@ def going_away():
     clean("end")
 
 
+def junk():
+    """The whole boundary with something else behind it, by chance or not, is a boundary."""
+    got = ask("POST", "/up", b"--" + B.encode() + b'\r\nContent-Disposition: form-data; name="f"; filename="x"\r\n\r\nabc\r\n--' + B.encode() + b"junk" * 50, MULTI)
+    check("a 400 says why", got[0] == 400 and got[1] == b"bad request: bad multipart boundary line\n", got)
+
+
 def limits():
     # Too large is said before the body is sent, and arrives although the body follows.
     for path, ctype, n, status in [("/up", MULTI, 2000 * 1048576 + 1, 413), ("/up/small", MULTI, 5001, 413), ("/up/small/x", "a/b", 5001, 413), ("/len", "a/b", 16777217, 413), ("/raw", "text/plain", 16777217, 413), ("/upper", "a/b", 16777217, 413)]:
@@ -306,7 +312,9 @@ def cpu(p):
 
 def memory(p, mb, many):
     before = rss(p)[0]
-    piece = b"\r\n--" + B.encode()[:-1] + os.urandom((1 << 20) - 15)
+    # Never the last letter of the boundary behind the others: random bytes had it one time in 256,
+    # and then it is a boundary with junk behind it, which gets a 400.
+    piece = b"\r\n--" + B.encode()[:-1] + b"Y" + os.urandom((1 << 20) - 16)
     tail = b"\r\n--" + B.encode() + b"--\r\n"
     first = part("f", b"", "big")[:-2]
     res = []
@@ -326,7 +334,7 @@ def memory(p, mb, many):
     [x.join() for x in ts]
     dt = time.time() - t
     peak = rss(p)[1]
-    check("%d uploads of %d MB" % (many, mb), res == ["title=|f:big:application/octet-stream:%d:true" % (mb * len(piece))] * many, res[:2])
+    check("%d uploads of %d MB" % (many, mb), res == ["title=|f:big:application/octet-stream:%d:true" % (mb * len(piece))] * many, res)
     check("memory of large uploads", peak - before < 40, "%.1f MB before, %.1f at most" % (before, peak))
     print("%d uploads of %d MB at once: %.0f MB/s, memory %.1f MB before, %.1f at most" % (many, mb, many * mb / dt, before, peak), flush=True)
     clean("large uploads")
@@ -495,18 +503,51 @@ def greedy(p):
     [s.close() for s in b + c]
 
 
+def lost():
+    """How the system itself carries connections now: 300 to a listener of this program, one after
+    the other, each accepted at once. A slow one is a packet that was lost and sent again."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        s.listen(50)
+        slow, t0 = 0, time.time()
+        for n in range(300):
+            t = time.time()
+            try:
+                c = socket.create_connection(s.getsockname(), 5)
+                s.accept()[0].close()
+                c.close()
+            except OSError:
+                pass
+            slow += time.time() - t > 0.25
+            if time.time() - t0 > 20:
+                break
+    return "of %d connections without the server %d were slow" % (n + 1, slow)
+
+
 def wave(p):
-    """What a thousand connections leave behind."""
+    """What a thousand connections leave behind. Promised is that each is answered; how soon also
+    depends on the system, so the time is printed and has a wide limit."""
     before = rss(p)[0]
-    cs = []
+    cs, where, done = [], "connecting", 0
+    t0 = t1 = t2 = time.time()
     try:
         for _ in range(1000):
-            cs.append(connect())
+            s = socket.create_connection(("127.0.0.1", PORT), 60)
+            s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            cs.append(tls_wrap.wrap(s))
+        t1, where = time.time(), "sending"
         for s in cs:
             s.sendall(head("GET", "/", None))
-        check("1000 connections", all(answer(s.makefile("rb"))[0] == 200 for s in cs))
+        where = "waiting for answers"
+        for s in cs:
+            if answer(s.makefile("rb"))[0] != 200:
+                break
+            done += 1
+        t2 = time.time()
+        check("1000 connections", done == 1000, "%d answered with 200" % done)
+        print("1000 connections: open in %.1f s, answered in %.1f s more" % (t1 - t0, t2 - t1), flush=True)
     except OSError as e:
-        check("1000 connections", False, e)
+        check("1000 connections", False, "%r after %.1f s while %s: %d were open, %d answered; %s" % (e, time.time() - t0, where, len(cs), done, lost()))
     [s.close() for s in cs]
     ok = until(lambda: rss(p)[0] - before < 150)
     check("memory after a wave of connections", ok, "%.0f MB before, %.0f after" % (before, rss(p)[0]))
@@ -583,6 +624,7 @@ def main():
                     os.remove(mine)
                 uploads(mode)
                 going_away()
+                junk()
                 limits()
                 announced(p)
                 memory(p, a.mb, 4)

@@ -39,3 +39,10 @@ test "parts of texts, and split at one byte" {
 	assert split("a${chr(200)}b${chr(255)}", chr(200)) == ["a", "b${chr(255)}"]
 	assert split("", ",") == [""] && split("abcdefg", "g") == ["abcdef", ""]
 }
+
+test "quotes and brackets inside texts inside texts" {
+	s := "a\"}"
+	assert "${"${"k\"q"}"}" == "k\"q"
+	assert "${"${"}"}"}|${"<${"{"}>"}" == "}|<{>"
+	assert "${s[1] == '"'} ${s[2] == '}'} ${s[0] == '\''}" == "true true false"
+}

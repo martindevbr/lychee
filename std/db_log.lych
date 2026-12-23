@@ -1,8 +1,9 @@
 // Part of std/db: transactions, the write-ahead log and recovery.
 
 fn __db_begin(db Db) {
-	__db_check(db)
+	__db_mine(db)
 	if db.depth == 0 {
+		__db_take(db)
 		__db_trim(db)
 		db.snap = [db.root, db.npages, db.free, db.nfree]
 	} else {
@@ -17,7 +18,13 @@ fn __db_end(db Db) ! {
 		__db_apply(db)
 	}
 	db.depth -= 1
-	if db.depth == 0 { __db_commit(db)? }
+	if db.depth == 0 {
+		__db_commit(db) catch e {
+			__db_leave(db)
+			fail e
+		}
+		__db_leave(db)
+	}
 }
 
 fn __db_wal_header(db Db) ! {
@@ -53,6 +60,23 @@ fn __db_log_ahead(db Db, end int) {
 
 // Writes the changed pages: first a log record, synced, then the main file.
 fn __db_commit(db Db) ! {
+	// Another thread may have found a damaged page.
+	if __get_shared(db.share + __DB_S_OPEN) == 0 {
+		__db_drop(db)
+		__db_die(db, "database closed in the middle of a transaction")
+	}
+	phase := db.share + __DB_S_PHASE
+	__st(phase, 1)
+	__db_write(db) catch e {
+		__db_tell(db)
+		__st(phase, 0)
+		fail e
+	}
+	__db_tell(db)
+	__st(phase, 0)
+}
+
+fn __db_write(db Db) ! {
 	if len(db.sums) > 0 { __db_commit_spilled(db)? } else { __db_commit_whole(db)? }
 	if db.walsize > __DB_LOG_LIMIT {
 		__db_checkpoint(db)?
@@ -104,17 +128,19 @@ fn __db_commit_whole(db Db) ! {
 	off += at
 	if ok { __db_log_ahead(db, off) }
 	if !ok || !__os_sync_data(db.wal) {
-		db_rollback(db)
+		__db_drop(db)
 		fail "db: cannot write the log of ${db.path}"
 	}
 	db.walsize = off
+	for p in db.npages..db.snap[1] { append(pages, p) }
+	__db_publish(db, pages)
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
 	__db_encode_meta(db, b)
 	if !__os_pwrite(db.fd, b, 4096, 0) { ok = false }
 	// A record that fits in the buffer has the images still there, behind the place that each goes to.
 	kept := total * 4104 + 48 <= room
 	k := 0
-	while k < len(pages) {
+	while k < len(pages) && pages[k] < db.npages {
 		start := pages[k]
 		run := 0
 		while k < len(pages) && run < chunk && pages[k] == start + run {
@@ -131,13 +157,12 @@ fn __db_commit_whole(db Db) ! {
 	db.dirty = make([]int, 0)
 	db.snap = [db.root, db.npages, db.free, db.nfree]
 	__db_trim(db)
+	if ok { __db_published(db, pages) }
 	// The pages are in the log, which replays them on the next open.
 	if !ok {
 		// The frames may now differ from the file. The log holds the changes: close
 		// without touching it, so that the next db_open replays it.
-		__os_close(db.fd)
-		__os_close(db.wal)
-		db.open = false
+		__db_shut(db)
 		fail "db: cannot write ${db.path}; the database is closed and db_open replays its log"
 	}
 }
@@ -164,13 +189,6 @@ fn __db_next_epoch(db Db) ! {
 		__db_shut(db)
 		fail e
 	}
-}
-
-// Closes the files and leaves the log as it is.
-fn __db_shut(db Db) {
-	__os_close(db.fd)
-	__os_close(db.wal)
-	db.open = false
 }
 
 // The epoch of the main file: -1 when it is empty, -2 when its first page is damaged, 0 when

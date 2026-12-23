@@ -396,6 +396,9 @@ fn __os_unpages(p int, size int) {
 	__virtual_free(p, 0, 32768)
 }
 
+// The most addresses that the program may have, or 0 when nobody has set a limit.
+fn __os_addresses() int { return 0 }
+
 // Addresses without memory, or 0. __os_commit makes pages of them usable and zero; __os_drop
 // gives the memory of usable pages back, which are then zero again. Both work on whole pages.
 fn __os_reserve(size int) int {
@@ -410,7 +413,7 @@ fn __os_huge(p int, size int) { }
 
 fn __os_drop(p int, size int) bool {
 	if __virtual_free(p, size, 16384) & 0xFFFFFFFF == 0 { return false }
-	if !__os_commit(p, size) { __os_exit(4) }
+	if !__os_commit(p, size) { __no_memory(size) }
 	return true
 }
 

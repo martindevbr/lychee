@@ -4,7 +4,7 @@
 // ends, the job runs again. So the work of a job must be safe to repeat, and job.id, which is
 // the same at every try, is there to recognize it.
 //
-// A Db belongs to one thread, the owner, and a job may take long. So the owner keeps the
+// A job may take long, and one transaction at a time can be open. So one thread, the owner, keeps the
 // queue, and each job runs on a thread of its own, without the Db:
 //
 //     fn work(job Job) !str { ... }                  on another thread; returns what it found out
@@ -76,7 +76,7 @@ const __JOB_DAY = 86400
 
 // Adds a job, to run as soon as it can. `kind` names what to do and `data` is any value, which
 // job_data reads back. In a transaction of the program the job is kept or dropped with the rest.
-// On the thread of the Db. Returns the id of the job.
+// On any thread that has a copy of the Db. Returns the id of the job.
 fn job_add[T](db Db, kind str, data T) !int {
 	now := unix_time()
 	return __job_put(db, kind, json_encode(data), now, now)
@@ -162,15 +162,23 @@ fn __jobs_key() str {
 	return "ijobs\x00at\x00\x01"
 }
 
+// The first entry of that index, if there is one.
+fn __jobs_next(j Jobs) []DbItem {
+	__db_in(j.db)
+	first := __db_range(j.db, __jobs_key(), __db_after(__jobs_key()), false, 1)
+	__db_out(j.db)
+	return first
+}
+
 // When the first waiting job is due, or -1.
 fn __jobs_first(j Jobs) int {
-	first := __db_range(j.db, __jobs_key(), __db_after(__jobs_key()), false, 1)
+	first := __jobs_next(j)
 	if len(first) == 0 { return -1 }
 	return max(__db_unbe64(first[0].key, len(__jobs_key())) ^ (1 << 63), 0)
 }
 
 fn __job_start(j Jobs) ! {
-	first := __db_range(j.db, __jobs_key(), __db_after(__jobs_key()), false, 1)[0]
+	first := __jobs_next(j)[0]
 	id := __db_unbe64(first.key, len(first.key) - 8)
 	row := db_row(j.db, "jobs", id) or make(map[str]str)
 	job := __job_of(row)

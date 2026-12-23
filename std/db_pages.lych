@@ -151,20 +151,8 @@ fn __db_upper(keys []str, k str) int {
 // http_serve that ends one request and not the program, so the database is closed first, with
 // what was not committed dropped: nothing more is written to a damaged file.
 fn __db_die(db Db, what str) {
-	if db.open {
-		db.open = false
-		__os_close(db.fd)
-		__os_close(db.wal)
-	}
+	__db_shut(db)
 	__trap("db: ${what} in ${db.path}", "std/db")
-}
-
-fn __db_check(db Db) {
-	if !db.open { __db_die(db, "database used after db_close") }
-	// A copy in another thread has its own cache of the same file: the two would overwrite
-	// each other's pages.
-	// The files stay open, for the thread that owns them.
-	if db.owner != __free_lists { __trap("db: a Db works only in the thread that opened it: open it there and let the others ask over a channel, or serve with web_serve, which runs the handler on one thread, in ${db.path}", "std/db") }
 }
 
 // ---- the frame cache ----
@@ -185,7 +173,7 @@ fn __db_frame(db Db, p int) int {
 	}
 	if p <= 0 || p >= db.npages { __db_die(db, "page ${p} out of range") }
 	f := len(db.fpage)
-	most := __DB_FRAMES
+	most := db.most
 	// A transaction that has pages in the log has few decoded: their memory is for images.
 	if len(db.sums) > 0 { most = max(most, db.room / 2) }
 	if f < most {
@@ -209,6 +197,8 @@ fn __db_frame(db Db, p int) int {
 		got = __os_pread(db.wal, a, 4096, db.walsize + 40 + db.slots[p] * 4104)
 	} else {
 		got = __os_pread(db.fd, a, 4096, p * 4096)
+		// Without the turn others may be writing the file.
+		if db.turns == 0 && __db_from_aside(db, p, a) { got = 4096 }
 	}
 	if got != 4096 { __db_die(db, "cannot read page ${p}") }
 	while len(db.fslot) <= p { append(db.fslot, 0) }
@@ -220,7 +210,7 @@ fn __db_frame(db Db, p int) int {
 
 // Back to the usual size after such a transaction.
 fn __db_frames_shrink(db Db) {
-	if len(db.fpage) <= __DB_FRAMES { return }
+	if len(db.fpage) <= db.most { return }
 	db.fblocks = make([][]byte, 0)
 	db.fpage = make([]int, 0)
 	db.fslot = make([]int, 0)

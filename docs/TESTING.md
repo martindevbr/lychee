@@ -18,3 +18,15 @@ check cancel 17              only for runs started from your worktree
 - A new file in `tests/` is found by itself. A new kind of test is a step in [check.json](../check.json), not in `ci.yml`; its `reads` has to name every file that it needs, since it gets no others ([README](../tools/check/README.md)). A task that fails only here, because a file is not there, lacks one in `reads`. When `interpreter.sh` changes, bring its steps there up to date; the run says so.
 - Connections to 127.0.0.1 that take 1, 3 or 7 seconds on the Windows PC are not ours: on 22 December 2026 a program in Python alone (one thread accepts, sends a byte and closes; the other connects 150 times) needed 1,000 to 7,000 ms for 7 of its connections, and 300 to 8,000 for 76 in a later run, where the others take 1 ms. Those are the times after which Windows repeats a lost SYN (1, 2, 4 s), and 300 ms is that for data.
   It comes and goes: minutes later the same program had none, and so did the tests. The cause is not known. Run that program first when a network test is slow or says "cannot connect" there; Linux did not show it.
+
+## Random programs
+
+`tests/tools/fuzz_loops.py`, `fuzz_refs.py`, `fuzz_floats.py` and the others look at one thing each. `fuzz_programs.py` writes whole programs that mix them: several files, two packages with the same names, enums, generics, errors, function values, JSON and other modules, and in every second program threads. Each runs natively, without the optimizer, without one pass, as `lychee run` builds it, as WebAssembly, on both chips when it has no threads, and on Linux in the checking interpreter and for ARM64: all must print the same, and nothing may leak.
+
+```
+python tests/tools/fuzz_programs.py --seconds 600 --all     as many as fit, from a seed of its own
+python tests/tools/fuzz_programs.py --seed 4711 --programs 1   that one again
+python tests/tools/fuzz_programs.py --plant                 errors put in on purpose, and how many programs find each
+```
+
+A program that fails is made small first, in `target/fuzz_programs/SEED/`: usually 20 lines that `lychee test main.lych` runs. After a change of the compiler, some minutes of it are worth more than most suites; the CI runs the same programs every time. What the language gains goes into `programs_gen.py` (statements, definitions, threads) or `programs_values.py` (expressions).

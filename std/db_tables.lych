@@ -25,8 +25,10 @@ fn __db_insert(db Db, table str, row map[str]str) !int {
 
 // The row with this id, with its "id" field, or none.
 fn db_row(db Db, table str, id int) ?map[str]str {
-	__db_check(db)
-	return __db_get_row(db, table, id)
+	__db_in(db)
+	row := __db_get_row(db, table, id)
+	__db_out(db)
+	return row
 }
 
 // Sets the given fields of a row and keeps the others. Returns false when there is no
@@ -429,7 +431,13 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 // A field with db_index, or "id", reads only the matching rows; any other field reads all.
 // With `join`, `group` or `sum`: std/db_group.
 fn db_select(db Db, q Query) []map[str]str {
-	__db_check(db)
+	__db_in(db)
+	rows := __db_select(db, q)
+	__db_out(db)
+	return rows
+}
+
+fn __db_select(db Db, q Query) []map[str]str {
 	if __db_is_wide(q) { return __db_select_wide(db, q) }
 	scan := __db_find_rows(db, q, true)
 	if scan.direct { return __db_ordered(scan.rows, "", false, q.offset, q.limit) }
@@ -446,7 +454,13 @@ fn db_select(db Db, q Query) []map[str]str {
 // Number of rows that pass the test of the query, after offset and limit. The rows are
 // counted where they lie: none is decoded or sorted.
 fn db_count(db Db, q Query) int {
-	__db_check(db)
+	__db_in(db)
+	n := __db_count(db, q)
+	__db_out(db)
+	return n
+}
+
+fn __db_count(db Db, q Query) int {
 	if __db_is_wide(q) { return len(__db_select_wide(db, q)) }
 	q = __db_lead(db, q)
 	skip := max(q.offset, 0)
@@ -473,23 +487,6 @@ fn db_remove_rows(db Db, q Query) !int {
 	return len(rows)
 }
 
-fn __db_quote(buf []byte, s str) {
-	append(buf, '"')
-	for c in s {
-		if c == '"' || c == '\\' {
-			append(buf, '\\')
-			append(buf, c)
-		} else if c < 32 {
-			push(buf, "\\u00")
-			append(buf, "0123456789abcdef"[c >> 4])
-			append(buf, "0123456789abcdef"[c & 15])
-		} else {
-			append(buf, c)
-		}
-	}
-	append(buf, '"')
-}
-
 // The rows of a query as structs: `posts := db_select_as[Post](db, q)?`. Fields are read
 // from the row fields of the same name; numbers and bools from their text. Fields the
 // row does not have are zero.
@@ -499,8 +496,9 @@ fn db_select_as[T](db Db, q Query) ![]T {
 		for row in db_select(db, q) { append(out, __db_struct[T](row)?) }
 		return out
 	}
-	__db_check(db)
+	__db_in(db)
 	found := __db_find_rows(db, q, false).found
+	__db_out(db)
 	fields := __row_names[T]()
 	row := __row_of(__as_str(found.text), len(fields), true)
 	places := make([]int, 0)
@@ -516,8 +514,10 @@ fn db_select_as[T](db Db, q Query) ![]T {
 
 // The row with this id as a struct, or none.
 fn db_row_as[T](db Db, table str, id int) !?T {
-	__db_check(db)
-	if s := __db_find(db, __db_rkey(table, id)) {
+	__db_in(db)
+	got := __db_find(db, __db_rkey(table, id))
+	__db_out(db)
+	if s := got {
 		text := make([]byte, 0)
 		__json_put_int(text, id)
 		n := len(text)
@@ -566,25 +566,4 @@ fn __db_from_row[T](row map[str]str) !T {
 	}
 	append(buf, '}')
 	return __json_decode_loose[T](__as_str(buf))
-}
-
-// Rows as a JSON array of objects. Every value is a JSON string, the id too.
-fn db_json(rows []map[str]str) str {
-	buf := make([]byte, 0)
-	append(buf, '[')
-	for i, r in rows {
-		if i > 0 { append(buf, ',') }
-		append(buf, '{')
-		first := true
-		for k, v in r {
-			if !first { append(buf, ',') }
-			first = false
-			__db_quote(buf, k)
-			append(buf, ':')
-			__db_quote(buf, v)
-		}
-		append(buf, '}')
-	}
-	append(buf, ']')
-	return __as_str(buf)
 }

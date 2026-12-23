@@ -1,5 +1,6 @@
 // Crash test of std/db, driven by db_crash.sh, which kills the writer at random moments.
-//   db_crash write <path>   commits transactions until it is killed
+//   db_crash write <path> [threads]   commits transactions until it is killed; with threads, so
+//                           many more threads commit too, and as many read and check
 //   db_crash check <path>   prints "ok" when the database holds exactly the state after its
 //                           last complete transaction, or fails
 import "std/db"
@@ -14,23 +15,37 @@ fn name(i int) str {
 	return "k${pad_left(str(i), 9)}"
 }
 
-fn main() ! {
-	a := args()
-	db := db_open(a[1])?
-	n := parse_int(db_get(db, "n") or "0")?
-	if a[0] == "write" {
-		db_index(db, "t", "mod")?
-		while true {
-			n += 1
-			db_begin(db)
-			db_put(db, "n", str(n))?
-			db_put(db, name(n), body(n))?
-			if n > 50 { db_delete(db, name(n - 50))? }
-			db_insert(db, "t", db_fields(["n", str(n), "mod", str(n % 7)]))?
-			if n > 50 { db_remove_rows(db, Query{table: "t", where: "n", eq: str(n - 50)})? }
-			db_commit(db)?
-		}
+// Transaction n, whichever thread comes to it.
+fn write(db Db) ! {
+	while true {
+		db_begin(db)
+		n := parse_int(db_get(db, "n") or "0")? + 1
+		db_put(db, "n", str(n))?
+		db_put(db, name(n), body(n))?
+		if n > 50 { db_delete(db, name(n - 50))? }
+		db_insert(db, "t", db_fields(["n", str(n), "mod", str(n % 7)]))?
+		if n > 50 { db_remove_rows(db, Query{table: "t", where: "n", eq: str(n - 50)})? }
+		db_commit(db)?
 	}
+}
+
+// Holds one state after the other and looks whether each is whole.
+fn read(db Db) ! {
+	while true {
+		db_snapshot(db, () => check(db))?
+	}
+}
+
+fn stop(e str) {
+	println("FAILED while running: ${e}")
+	exit(3)
+}
+
+fn writer(db Db) { write(db) catch e { stop(e) } }
+fn reader(db Db) { read(db) catch e { stop(e) } }
+
+fn check(db Db) !int {
+	n := parse_int(db_get(db, "n") or "0")?
 	want := min(n, 50)
 	items := db_prefix(db, "k", 0)
 	if len(items) != want { fail "n=${n}: ${len(items)} keys, want ${want}" }
@@ -43,6 +58,21 @@ fn main() ! {
 	by_index := 0
 	for m in 0..7 { by_index += db_count(db, Query{table: "t", where: "mod", eq: str(m)}) }
 	if by_index != want { fail "n=${n}: the index finds ${by_index} rows, want ${want}" }
+	return n
+}
+
+fn main() ! {
+	a := args()
+	db := db_open(a[1])?
+	if a[0] == "write" {
+		db_index(db, "t", "mod")?
+		if len(a) > 2 {
+			for i in 0..parse_int(a[2])? { spawn(reader, db) }
+			for i in 0..parse_int(a[2])? { spawn(writer, db) }
+		}
+		write(db)?
+	}
+	n := check(db)?
 	println("ok n=${n} pages=${db.npages}")
 	db_close(db)
 }
