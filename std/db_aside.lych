@@ -5,7 +5,7 @@
 // the database as it was at the start. It waits for nobody, and nobody waits for it.
 // Inside a transaction, which has that already, it only runs f.
 fn db_snapshot[T](db Db, f fn() !T) !T {
-	__db_in(db)
+	__db_stay(db)
 	depth := db.depth
 	v := f() catch e {
 		__db_snapped(db, depth)
@@ -18,7 +18,7 @@ fn db_snapshot[T](db Db, f fn() !T) !T {
 fn __db_snapped(db Db, depth int) bool {
 	same := db.depth == depth
 	if !same && depth == 0 { db_rollback(db) }
-	if db.open { __db_out(db) }
+	if db.open { __db_go(db) }
 	return same
 }
 
@@ -245,6 +245,7 @@ fn __db_share_new(db Db) {
 	__st(s + __DB_S_MANY, 0)
 	__st(s + __DB_S_PHASE, 0)
 	__st(s + __DB_S_ALONE, 0)
+	__st(s + __DB_S_KEPT, 0)
 	__st(s + __DB_S_TICKET, 0)
 	__st(s + __DB_S_CALLED, 0)
 	__st(s + __DB_S_POS, 0)
@@ -266,8 +267,8 @@ fn __db_share_first(db Db) {
 }
 
 // Closes the files, when no thread reads any more. Whoever calls has the turn, or is the only
-// one who knows the database. When a reader does not end the files stay open: its next read must not
-// go to another file that has the same number by then.
+// one who knows the database. When a reader does not end within 10 seconds the files stay open, because its next
+// read must not go to another file that has the same number by then, and it closes them when it ends.
 fn __db_close_files(s int, wipe str) bool {
 	__db_lock(s)
 	fd := __ld(s + __DB_S_FD)
@@ -278,6 +279,8 @@ fn __db_close_files(s int, wipe str) bool {
 	__xchg(s + __DB_S_DOOR, 1)
 	__db_unlock(s)
 	end := time_ms() + 10000
+	// Somebody has waited already.
+	if __ld(s + __DB_S_KEPT) != 0 { end = 0 }
 	quiet := false
 	while true {
 		__db_lock(s)
@@ -287,15 +290,21 @@ fn __db_close_files(s int, wipe str) bool {
 		if quiet || time_ms() >= end { break }
 		sleep(1)
 	}
-	__st(s + __DB_S_FD, -1)
-	if quiet {
-		// The database is locked for others as long as fd is open.
-		__os_close(__ld(s + __DB_S_WAL))
-		if wipe != "" { __os_delete(wipe) }
-		__os_close(fd)
+	if !quiet {
+		__db_lock(s)
+		__st(s + __DB_S_KEPT, 1)
+		__xchg(s + __DB_S_DOOR, 0)
+		__db_unlock(s)
+		__os_wake_all(s + __DB_S_COND)
+		return false
 	}
+	__st(s + __DB_S_FD, -1)
+	// The database is locked for others as long as fd is open.
+	__os_close(__ld(s + __DB_S_WAL))
+	if wipe != "" { __os_delete(wipe) }
+	__os_close(fd)
 	__db_lock(s)
-	if quiet && __ld(s + __DB_S_MANY) != 0 {
+	if __ld(s + __DB_S_MANY) != 0 {
 		__sfree(__ld(s + __DB_S_RING))
 		__sfree(__ld(s + __DB_S_HEADS))
 		c := __ld(s + __DB_S_CHUNKS)
@@ -314,7 +323,7 @@ fn __db_close_files(s int, wipe str) bool {
 	__xchg(s + __DB_S_DOOR, 0)
 	__db_unlock(s)
 	__os_wake_all(s + __DB_S_COND)
-	return quiet
+	return true
 }
 
 // Keeps the shared block of a closed database for the next one. It never goes back to the
@@ -325,4 +334,45 @@ fn __db_share_old(s int) {
 	__st(s + __DB_S_NEXT, __ld(p + __DB_BLOCKS))
 	__st(p + __DB_BLOCKS, s)
 	__os_unlock(p)
+}
+
+// This thread closes the files, and holds a state of the same database itself: in a db_snapshot that
+// has written. It would wait for itself; and what it reads next finds that the database is over.
+fn __db_lose_states(s int) {
+	h := __db_held
+	if h == 0 { return }
+	i := 0
+	while i < __ld(h) {
+		at := h + 16 + i * 32
+		slot := __ld(at + 8)
+		if __ld(at) == s && slot != 0 {
+			__set_shared(slot, 0)
+			__st(h, __ld(h) - 1)
+			__move(at, at + 32, (__ld(h) - i) * 32)
+			__db_drops += 1
+		} else { i += 1 }
+	}
+}
+
+// Closes the database for every thread and leaves the log as it is. The files are closed when the turn is given
+// back: by this thread, by the one that has it, or here when nobody has it.
+fn __db_shut(db Db) {
+	if !db.open { return }
+	__db_deep()
+	db.open = false
+	s := db.share
+	__db_out(db)
+	if db.pins > 0 {
+		__db_let_go(db.pin)
+		__set_shared(db.slot_at, 0)
+		db.pins = 0
+	}
+	__set_shared(s + __DB_S_OPEN, 0)
+	if db.turns == 0 { __db_close_if_free(s) }
+}
+
+// Closes the files of a database that is over, unless a thread has the turn: that one does it.
+fn __db_close_if_free(s int) {
+	if __ld(s + __DB_S_OPEN) != 0 { return }
+	if __cas(s + __DB_S_TURN, 0, 1) == 0 { __db_give_turn(s, "") }
 }

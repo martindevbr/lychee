@@ -169,10 +169,10 @@ fn __os_dir(path str) ?[]str {
 // descriptor, or -1.
 fn __os_open_excl(path str) int {
 	// O_RDWR | O_CREAT | O_CLOEXEC
-	fd := __syscall(2, __buf(__addr(path)), 524354, 420, 0, 0, 0)
+	fd := __ok(__syscall(2, __buf(__addr(path)), 524354, 420, 0, 0, 0))
 	if fd < 0 { return -1 }
 	// LOCK_EX | LOCK_NB
-	if __syscall(73, fd, 6, 0, 0, 0, 0) != 0 {
+	if __ok(__syscall(73, fd, 6, 0, 0, 0, 0)) != 0 {
 		__os_close(fd)
 		return -1
 	}
