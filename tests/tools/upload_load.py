@@ -135,6 +135,7 @@ def main():
     p.add_argument("--kb", type=int, default=3000)
     p.add_argument("--cpus", type=int, default=0)
     p.add_argument("--busy", type=int, default=0)
+    p.add_argument("--addresses", type=int, default=0, help="Linux: the server may have so many MB of addresses")
     p.add_argument("--seed", type=int, default=int(time.time()))
     a = p.parse_args()
     exe = ".exe" if NT else ""
@@ -148,8 +149,9 @@ def main():
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         said = os.path.join(tmp, "err")
+        limit = ["sh", "-c", 'ulimit -v %d; exec "$@"' % (a.addresses * 1024), "sh"] if a.addresses else []
         with open(said, "wb") as err:
-            proc = subprocess.Popen([server, str(port), "0"], cwd=tmp, env=dict(os.environ, LYCHEE_HOST="127.0.0.1", **extra), stdout=subprocess.DEVNULL, stderr=err)
+            proc = subprocess.Popen(limit + [server, str(port), "0"], cwd=tmp, env=dict(os.environ, LYCHEE_HOST="127.0.0.1", **extra), stdout=subprocess.DEVNULL, stderr=err)
         others = [multiprocessing.Process(target=compute, daemon=True) for _ in range(a.busy)]
         for o in others:
             o.start()

@@ -12,6 +12,22 @@ fn is_count(xs []int, n int) bool {
 	return true
 }
 
+// Started again by the tests at the end of this file, under a limit of addresses.
+test "child: a dozen lists, or more than there is" {
+	a := args()
+	if len(a) == 1 && a[0] == "dozen" {
+		kept := make([][]byte, 0)
+		for i in 0..12 { append(kept, make([]byte, 3000000, byte(i))) }
+		println(len(kept), kept[11][2999999])
+		exit(0)
+	}
+	if len(a) == 1 && a[0] == "hungry" {
+		print("before ")
+		println(len(make([]byte, 5000000000, 1)))
+		exit(0)
+	}
+}
+
 test "two lists that grow in turns" {
 	xs := make([]int, 0)
 	ys := make([]float, 0)
@@ -125,4 +141,15 @@ test "nothing is lost" {
 		assert xs[0] == 80000 * k - 1 && ys[7] == "7"
 	}
 	assert live_objects() == before
+}
+
+// Runs this program again with at most `kb` of addresses. None where that cannot be done.
+fn limited(kb int, word str) !?RunResult {
+	// The interpreter needs more for itself.
+	if !starts_with(exe_path(), "/") || env("LYCHEE_INTERP") != none { return none }
+	return run("ulimit -v ${kb}; exec \"${exe_path()}\" ${word}")?
+}
+
+test "few addresses are no reason to end" {
+	if r := limited(400000, "dozen")? { assert r.code == 0 && r.out == "12 11\n" }
 }
