@@ -47,7 +47,9 @@ fn mail_send(m Mailer, mail Mail) !str {
 	send(m.conf, conf)
 	out := __mail_out(mail, conf.dkim)?
 	if conf.dir != "" {
-		__mail_keep(conf.dir, mail, out.data)?
+		text := out.data
+		if out.sign != "" { text = out.sign + text }
+		__mail_keep(conf.dir, mail, text)?
 		return out.id
 	}
 	if c := __mail_rested(m) {

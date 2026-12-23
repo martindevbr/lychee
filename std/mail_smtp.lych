@@ -292,11 +292,12 @@ fn __mail_deliver(c MailConn, m MailOut) ! {
 	c.begun = false
 	host := c.net.host
 	size := ""
+	n := len(m.sign) + len(m.data)
 	for x in c.can {
 		if x == "SIZE" || starts_with(x, "SIZE ") {
-			size = " SIZE=${len(m.data)}"
+			size = " SIZE=${n}"
 			most := parse_int(x[min(5, len(x))..]) or 0
-			if most > 0 && len(m.data) > most { fail __mail_bad("the message has ${len(m.data)} bytes, and ${host} takes ${most} at most") }
+			if most > 0 && n > most { fail __mail_bad("the message has ${n} bytes, and ${host} takes ${most} at most") }
 		}
 	}
 	r := __mail_ask(c, "MAIL FROM:<${m.from}>${size}")?
@@ -329,6 +330,7 @@ fn __mail_deliver(c MailConn, m MailOut) ! {
 		__mail_undo(c, "${host} refused the message: ${__mail_said(c, r)}", r.code < 500)?
 	}
 	net_timeout(c.net, c.limit) catch e { __mail_broken(c, e, true)? }
+	net_write(c.net, m.sign) catch e { __mail_broken(c, e, true)? }
 	net_write(c.net, __mail_dots(m.data)) catch e { __mail_broken(c, e, true)? }
 	net_write(c.net, ".\r\n") catch e { __mail_broken(c, e, true)? }
 	// The server may look at the message for a while, and a second try would make it two.

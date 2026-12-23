@@ -265,11 +265,11 @@ fn __mail_text(out []byte, kind str, given str) {
 }
 
 fn __mail_base64(out []byte, data str) {
-	text := base64_encode(bytes(data))
 	at := 0
-	while at < len(text) {
-		end := min(at + 76, len(text))
-		push(out, text[at..end])
+	while at < len(data) {
+		// 57 bytes are the 76 characters of a line.
+		end := min(at + 57, len(data))
+		push(out, base64_encode(bytes(data[at..end])))
 		push(out, "\r\n")
 		at = end
 	}

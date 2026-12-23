@@ -41,6 +41,8 @@ struct MailOut {
 	id str
 	from str
 	to []str
+	// The header DKIM-Signature, or "", and the rest.
+	sign str
 	data str
 }
 
@@ -89,19 +91,19 @@ fn __mail_out(m Mail, key ?MailKey) !MailOut {
 	__mail_header(head, "Subject", m.subject)
 	push(head, "Date: ${date}\r\nMessage-ID: ${id}\r\nMIME-Version: 1.0\r\n")
 	push(head, str(more))
-	// The first headers of the part are the last ones of the message.
-	part := make([]byte, 0)
-	__mail_parts(part, m)?
-	all_text := str(part)
-	if !ends_with(all_text, "\r\n") { all_text = all_text + "\r\n" }
-	cut := find(all_text, "\r\n\r\n") + 2
-	push(head, all_text[..cut])
-	text := str(head)
-	out := make([]byte, 0)
-	if k := key { push(out, __mail_sign(k, domain, text, all_text[cut + 2..], unix_time())?) }
-	push(out, text)
-	push(out, all_text[cut..])
-	return MailOut{id: id, from: from.address, to: all, data: str(out)}
+	// The first headers of the part are the last ones of the message. All goes into one buffer,
+	// which becomes the text without a copy: files may be large.
+	start := len(head)
+	__mail_parts(head, m)?
+	n := len(head)
+	if head[n - 2] != '\r' || head[n - 1] != '\n' { push(head, "\r\n") }
+	text := __as_str(head)
+	out := MailOut{id: id, from: from.address, to: all, data: text}
+	if k := key {
+		cut := find_from(text, "\r\n\r\n", start) + 2
+		out.sign = __mail_sign(k, domain, text[..cut], text[cut + 2..], unix_time())?
+	}
+	return out
 }
 
 fn __mail_all(what str, list []str) ![]MailPerson {

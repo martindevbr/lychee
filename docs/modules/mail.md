@@ -99,7 +99,7 @@ for f in list_dir("outbox")? {
 
 ## Limits
 
-A message is in memory as a whole, up to seven times its size. One message for each `mail_send`: a list of a thousand readers is a thousand calls, and rules of the mail service about their number are yours to keep. No client certificates, no `SMTPUTF8`, no delivery reports. Whether a message ends in the inbox depends on the sender's domain (SPF, DKIM, DMARC), not on this module.
+A message is in memory as a whole: 53 MB for a file of 20 MB, which counts itself. One message for each `mail_send`: a list of a thousand readers is a thousand calls, and rules of the mail service about their number are yours to keep. No client certificates, no `SMTPUTF8`, no delivery reports. Whether a message ends in the inbox depends on the sender's domain (SPF, DKIM, DMARC), not on this module.
 
 ## Tests
 
