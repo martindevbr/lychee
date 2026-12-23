@@ -57,7 +57,7 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 
 ## What it does to the machine
 
-It writes only in HOME and, in WSL, in `~/.lychee-check`. It ends only processes that it started and what those started; they end with the runner, however that ends ([std/proc](../../docs/modules/proc.md)). A task may not have more memory than twice what it needed before, or 4 GB: a job object holds all its processes to that on Windows, `RLIMIT_DATA` each of them on Linux, where the runner also watches their sum. On Linux it may not have more than 250 processes either. The tool uses no network and no special rights.
+It writes only in HOME and, in WSL, in `~/.lychee-check`. It ends only processes that it started and what those started; they end with the runner, however that ends ([std/proc](../../docs/modules/proc.md)). A task may not have more memory than twice what it needed before, or 4 GB: a job object holds all its processes to that on Windows, `RLIMIT_DATA` each of them on Linux, where the runner also watches their sum. On Linux it may not have more than 1000 processes either. The tool uses no network and no special rights.
 
 ## The files
 
