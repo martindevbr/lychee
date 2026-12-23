@@ -2,16 +2,17 @@
 branch from before that move over it.
 
     python tools/repackage.py --plan [-v]      packages, what uses what, names that change or stay
-    python tools/repackage.py --move           rewrites this tree (commit the result alone)
+    python tools/repackage.py --move           two commits: the files in directories, the names
     python tools/repackage.py --bring          on a branch from before the move: see below
 
 --move writes tools/repackage.json, the table of the files and names, which --bring reads. A
 branch is brought over in three steps, each with git alone when nothing conflicts:
 
-    git merge MOVE^                            the last commit before the move; settle conflicts
+    git merge MOVE~2                           the last commit before the move; settle conflicts
     python tools/repackage.py --bring MOVE     commits the same move of this tree as a merge
     git merge main
 
+MOVE is the second of the two commits.
 Names are found as words: every global name of the compiler was unique when this was written, and
 --move stops when one is not. Delete this file and its table when no branch from before is left.
 """
@@ -50,15 +51,18 @@ PACKAGES = {
     "chip_sim": ("rv_decode rv_sim rv_sim_bus xt_decode xt_sim", "rm_ rd_ xd_ xr_", "Rv Rm Rd Xd Xr", ""),
     "interp": ("interp interp_call interp_check interp_code interp_files interp_host interp_run interp_secret interp_shadow interp_state", "vm_ vs_", "Vm", "VM_"),
     "server": ("lsp lsp_check lsp_complete lsp_names lsp_refs lsp_show lsp_text json mcp doc summary", "ls_ js_ mc_ do_ sm_", "Ls Mc Do Sm", "LS_"),
-    "commands": ("commands lyc_chip lyc_run lyc_test lyc_wasm cover_report fmt new size_map test_options upgrade", "lyc_ cr_ fm_ nw_ mp_ to_ up_", "Lyc Cr Fm To", ""),
+    "commands": ("commands lyc_chip lyc_run lyc_test lyc_wasm cover_report fmt new size_map test_options upgrade", "lyc_ fm_ nw_ mp_ to_ up_", "Lyc Fm To", ""),
 }
 # A file loses the first part of its name when that is the package. These have another prefix than
 # their package, or another name after it.
 FILES = {"rv": "riscv", "arm": "arm64", "xt": "xtensa", "opt_vec_ops": "vectors", "rv_sim": "riscv", "rv_sim_bus": "riscv_bus", "rv_decode": "riscv_decode", "xt_sim": "xtensa", "xt_decode": "xtensa_decode"}
 SHORT = {"riscv": "rv_", "arm64": "arm_", "arm64_sim": "arm_", "xtensa": "xt_", "commands": "lyc_"}
 KEEP_FILES = {"syntax", "server", "chip_sim"}
+# Files that one of a package embeds from beside itself.
+TEXTS = {"test_cover.txt": "commands", "test_depth.txt": "commands", "test_run.txt": "commands"}
+# commands/cover_report keeps its prefix cr_: its text goes into the programs of `test --coverage`.
 # Words that no function may be called after.
-WORDS = set("main embed error_of add push_back length size count to_string toString to_str string includes contains_key has_key fn struct enum const import if else for while return match in true false none break continue fail catch or extern test global spawn select as int float byte bool str map chan make len append print println has remove push delete keys sort copy min max abs close send recv".split())
+WORDS = set("main embed error_of add push_back length size count to_string toString to_str string includes contains_key has_key fn struct enum const import if else for while return match in true false none break continue fail catch or extern test global spawn select as and not null nil let var val auto assert sqrt eprintln int float byte bool str map chan make len append print println has remove push delete keys sort copy min max abs close send recv".split())
 # What names files and definitions of the compiler, and in it the records of what was, which stay.
 PLACES = ["docs", "tests", "tools", "site", "std", "examples", "editors", ".github", "check.json", "AGENTS.md", "README.md", "SKILLS"]
 RECORDS = ("tools/repackage", "tests/recorded", "docs/trials", "docs/bench", "docs/PORT.md", "docs/PACKAGES.md", "docs/FILES.md", "docs/MEASUREMENTS.md", "docs/measurements", "docs/RESEARCH.md", "docs/research", "docs/problems", "docs/todo")
@@ -323,14 +327,30 @@ class Plan:
         name, file = p.new_file[f]
         return "compiler/%s%s.lych" % (name + "/" if name else "", file)
 
-    def move(p):
+    def relative(p, f):
+        """The file as it is, in its new place: imports and embedded files by the paths from there."""
+        here = os.path.dirname(p.path(f))
+        up = lambda path: os.path.relpath(path, here).replace("\\", "/")
+        s = re.sub(r'^import "(?:[^"]*compiler/)?(\w+)\.lych"', lambda m: 'import "%s"' % up(p.path(m[1])) if m[1] in p.package else m[0], p.src[f], flags=re.M)
+        return s if f in p.outside or not p.package[f] else s.replace('embed("../', 'embed("../../')
+
+    def move(p, commit=False):
+        """With `commit` in two steps, so that git sees each file move: first the places, with
+        nothing changed but paths, which builds, and then the names."""
         new = {p.path(f): p.rewrite(f) for f in p.src}
         if p.errors:
             sys.exit("\n".join(p.errors))
         for f in p.src:
+            text = p.relative(f)
             if f not in p.outside:
-                git("rm", "-q", "--cached", "compiler/%s.lych" % f)
-                os.remove(os.path.join(ROOT, "compiler", f + ".lych"))
+                os.makedirs(os.path.dirname(os.path.join(ROOT, p.path(f))), exist_ok=True)
+                git("mv", "-k", "compiler/%s.lych" % f, p.path(f))
+            write(p.path(f), text)
+        for x in TEXTS:
+            if os.path.exists(os.path.join(ROOT, "compiler", x)):
+                git("mv", "compiler/" + x, "compiler/%s/%s" % (TEXTS[x], x))
+        if commit:
+            git("commit", "-q", "-a", "-m", "The files of compiler/ in directories, by what they are for\n\nNothing changes but places and the paths of imports. Written by tools/repackage.py.")
         for path, text in new.items():
             write(path, text)
         p.mentions()
@@ -400,7 +420,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--move", action="store_true")
-    ap.add_argument("--bring", metavar="MOVE", help="the commit that made the move")
+    ap.add_argument("--bring", metavar="MOVE", help="the commit that gave the new names")
     ap.add_argument("-v", action="store_true", help="with --plan: the names that stay")
     a = ap.parse_args()
     if a.plan:
@@ -413,12 +433,13 @@ def main():
         sys.exit("commit first")
     if a.move:
         p = Plan()
-        p.move()
+        p.move(commit=True)
         write(TABLE, json.dumps({"files": p.new_file, "names": p.names}, indent=0) + "\n")
         git("add", "-A", "compiler", *PLACES)
+        git("commit", "-q", "-m", "The directories of compiler/ are packages, and names lose the prefixes that say so\n\nWritten by tools/repackage.py; tools/repackage.json has the names of before.")
     if a.bring:
-        if subprocess.run(["git", "merge-base", "--is-ancestor", a.bring + "^", "HEAD"], cwd=ROOT).returncode != 0:
-            sys.exit("merge %s^ first" % a.bring)
+        if subprocess.run(["git", "merge-base", "--is-ancestor", a.bring + "~2", "HEAD"], cwd=ROOT).returncode != 0:
+            sys.exit("merge %s~2 first" % a.bring)
         p = Plan(json.loads(git("show", a.bring + ":" + TABLE)))
         p.move()
         git("add", "-A", "compiler", *PLACES)
