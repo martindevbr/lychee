@@ -471,7 +471,9 @@ def many_std(tmp, broken, tight=False, errors=False):
     db_threads.change(std, "web", "fn __web_beside() bool { return false }", "fn __web_beside() bool { return true }")
     if errors:
         # So many errors as here do not come in a year: the site does not wait for long between them.
-        db_threads.change(std, "db_again", "const __DB_BACK_MOST = 60000", "const __DB_BACK_MOST = %d" % (60000 if errors == "refuse" else 40))
+        if errors != "refuse":
+            db_threads.change(std, "db_again", "const __DB_BACK_LEAST = 1000", "const __DB_BACK_LEAST = 20")
+            db_threads.change(std, "db_again", "const __DB_BACK_MOST = 60000", "const __DB_BACK_MOST = 40")
     if not errors:
         db_threads.change(std, "db", "fn db_ask_to_stop()", "fn db_walked() str { return \"\" }\nfn db_ask_to_stop()")
     # The thread that writes gives over to a new one after a few runtime errors.

@@ -12,6 +12,7 @@
 
 // Words of the process block: a lock, the list, when the last try was, and how long the next one waits.
 const __DB_BACK = 2432
+const __DB_BACK_LEAST = 1000
 const __DB_BACK_MOST = 60000
 
 struct DbBack {
@@ -98,7 +99,7 @@ fn __db_back_locked(db Db, p int) int {
 	last := __ld(p + 16)
 	wait := __ld(p + 24)
 	if last != 0 && now - last < wait { return 1 }
-	if last == 0 || now - last > 2 * __DB_BACK_MOST { wait = 0 } else { wait = min(max(wait * 2, 1000), __DB_BACK_MOST) }
+	if last == 0 || now - last > 2 * __DB_BACK_MOST { wait = 0 } else { wait = min(max(wait * 2, __DB_BACK_LEAST), __DB_BACK_MOST) }
 	b := DbBack{path: db.path}
 	mine := __db_here
 	broken := __try(__db_back_open, b)
@@ -114,7 +115,7 @@ fn __db_back_locked(db Db, p int) int {
 		__db_come_in(db)
 		return 0
 	}
-	wait = max(wait, 1000)
+	wait = max(wait, __DB_BACK_LEAST)
 	__st(p + 24, wait)
 	__eprint("web_serve: ${db.path} was closed by an error of the system, and cannot be opened: ${trim(b.why)}. Requests get 503; the next try is in ${wait / 1000} s\n")
 	return 1
