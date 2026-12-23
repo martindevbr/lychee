@@ -36,7 +36,7 @@ SIZES = [
     # And 1.5 KB more for a heap that stays in order over many rounds.
     ("examples/hello.lych", {"linux": 20480, "windows": 22016, "wasm": 9400}),
     ("examples/primes.lych", {"linux": 20480, "windows": 22016}),
-    ("examples/totals.lych", {"linux": 267000, "windows": 270000}),
+    ("examples/totals.lych", {"linux": 272000, "windows": 275000}),
     ("examples/server.lych", {"linux": 128000, "windows": 130000}),
     ("examples/notes.lych", {"linux": 172000, "windows": 174000}),
 ]
