@@ -55,6 +55,13 @@ test "enums of two packages with the same variants" {
 	assert n == 3
 }
 
+test "enums of two packages with the same variants, to JSON and back" {
+	assert json_encode([stock.Big(2), stock.Small]) == "[{\"Big\":2},\"Small\"]"
+	assert json_encode(orders.Big) == "\"Big\""
+	assert json_decode[orders.Size]("\"Big\"")? == orders.Big
+	assert json_decode[stock.Size]("{\"Big\":7}")? == stock.Big(7)
+}
+
 test "packages that import each other" {
 	o := orders.Order{item: stock.Item{name: "tea", left: 3}, n: 2}
 	assert orders.take(o) == 1 && o.take() == -1
