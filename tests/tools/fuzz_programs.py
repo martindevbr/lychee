@@ -264,6 +264,8 @@ def fuzz(a, lychee, seeds, ways, quiet=False):
             DIGEST.update(want.encode())
         for w in use:
             per[w] += 1
+        if ran % 1000 == 0 and not quiet:
+            print(f"{ran} programs, {len(failed)} failed", flush=True)
         if bad:
             failed.append((seed, bad[1]))
             if not quiet:
@@ -288,7 +290,7 @@ PLANTS = [
     ("the last use of a local counts as sure inside a loop", "compiler/lower/borrow.lych", "w.maybe == 0 && home + 1 == len(w.path)", "w.maybe == 0"),
     ("the last use of a local counts as sure after ||", "compiler/lower/borrow.lych", 'if op == "&&" || op == "||" { maybe(w, b) } else { bw_expr(w, b) }', "bw_expr(w, b)"),
     ("a value that the block of a catch assigns to is read after it", "compiler/lower/keep.lych", "return s >= 0 && l.assigned[s] && tree.changes(after, s)", "return false"),
-    ("a way past a test is found by a value written since", "compiler/opt/thread.lych", "if i.op != ir.IR_MOV { return v }", "if i.op != ir.IR_MOV { k -= 1\n\t\t\t\tcontinue }"),
+    ("a way past a test takes the wrong side", "compiler/opt/thread.lych", "if (last.sub == ir.CC_NE) == (last.x == b) { return 1 }", "if last.x == b { return 1 }"),
     ("a list that grows by a reference does not count it", "std/prelude_lists.lych", "\t__inc(v)\n\t__st(__ld(xs + 16) + n * 8, v)", "\t__st(__ld(xs + 16) + n * 8, v)"),
     ("what a list lets go of when it removes stays counted", "std/prelude_lists.lych", "\t__st(xs, n - 1)\n\t__dec(old)\n", "\t__st(xs, n - 1)\n"),
     ("a map that squeezes out its holes loses the last entry", "std/prelude_maps.lych", "if e != 0 { __st(to + (e & 4294967295) * 8 - 8, 1) }", "if e != 0 && (e & 4294967295 < used || used < 8) { __st(to + (e & 4294967295) * 8 - 8, 1) }"),
