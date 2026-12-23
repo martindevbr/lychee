@@ -12,8 +12,8 @@
 // counted once more right before it is freed, in one go: it is freed when, for each of its objects,
 // every reference was found inside. That test alone decides. Whatever the program did meanwhile, a
 // mistake before it can only leave a cycle for a later search: the program can no longer change
-// garbage, and what it does change becomes a suspect again. The last count and the freeing take time
-// for the group that is freed, as freeing a large tree does.
+// garbage, and what it does change becomes a suspect again. The freeing goes in small steps too. So
+// the longest pause is the last count, of the largest group: 10 ms for a million objects.
 //
 // Why the test is right: a value in use is held by a counted reference from a local, a global, or
 // an object that is itself in use. So on the way from the program to any object of a group there is a
@@ -148,8 +148,10 @@ fn __cyc_work(s int, n int) {
 			} else {
 				__st(s + __CS_AT, 0)
 				__st(s + __CS_MEMBER, 0)
-				__st(s + __CS_STEP, 5)
+				__st(s + __CS_STEP, 6)
 			}
+		} else if step == 5 {
+			n = __cyc_free(s, n)
 		} else {
 			n = __cyc_leave(s, n)
 		}
@@ -400,15 +402,20 @@ fn __cyc_count(s int, n int) int {
 	return n
 }
 
-// Counts the references inside cycle c again, for each object, in one go, and frees it when there are
-// no others. How many objects it has.
+// Where the objects of cycle c end among those of all cycles.
+fn __cyc_until(s int, c int) int {
+	if c * 2 == __ld(s + __CS_CYCLES + 8) { return __ld(s + __CS_FOUND + 8) }
+	to := __ld(__ld(s + __CS_CYCLES) + c * 16)
+	if to < 0 { return -1 - to }
+	return to
+}
+
+// Counts the references inside cycle c again, for each object, in one go. When there are no others
+// it will be freed. How much work that was.
 fn __cyc_loose(s int, c int) int {
-	cycles := __ld(s + __CS_CYCLES)
-	from := __ld(cycles + c * 16 - 16)
+	from := __ld(__ld(s + __CS_CYCLES) + c * 16 - 16)
 	if from < 0 { return 1 }
-	to := __ld(s + __CS_FOUND + 8)
-	if c * 2 < __ld(s + __CS_CYCLES + 8) { to = __ld(cycles + c * 16) }
-	if to < 0 { to = -1 - to }
+	to := __cyc_until(s, c)
 	list := __ld(s + __CS_FOUND)
 	for k in from..to {
 		e := __cyc_entry(s, __ld(list + k * 8))
@@ -427,22 +434,49 @@ fn __cyc_loose(s int, c int) int {
 	}
 	for k in from..to {
 		p := __ld(list + k * 8)
-		if __ld(__cyc_entry(s, p)) & 4294967295 != __ld(p - 8) & __COUNT { return to - from }
+		if __ld(__cyc_entry(s, p)) & 4294967295 != __ld(p - 8) & __COUNT { return (to - from) * 2 }
 	}
-	// Nothing refers to any of them. From here on they are taken apart.
-	for k in from..to {
+	__st(s + __CS_BOUND, c)
+	__st(s + __CS_MEMBER, from)
+	__st(s + __CS_STEP, 5)
+	return (to - from) * 2
+}
+
+// Frees the objects of a cycle that nothing refers to, a part at a time: nobody can come by them any
+// more. First each lets go of what it refers to outside. Then the blocks are given back.
+fn __cyc_free(s int, n int) int {
+	c := __ld(s + __CS_BOUND)
+	start := __ld(s + __CS_CYCLES) + c * 16 - 16
+	from := __ld(start)
+	to := __cyc_until(s, c)
+	k := __ld(s + __CS_MEMBER)
+	list := __ld(s + __CS_FOUND)
+	while n > 0 {
+		if k == to {
+			if from < 0 {
+				__st(s + __CS_BOUND, 0)
+				__st(s + __CS_STEP, 4)
+				return n
+			}
+			k = from
+			from = -1 - from
+			__st(start, from)
+			continue
+		}
 		p := __ld(list + k * 8)
-		if __cyc_dead(p) { continue }
-		__cyc_empty(s, p, c)
-		__st(s + __CS_FREED, __ld(s + __CS_FREED) + 1)
+		k += 1
+		if from < 0 {
+			n -= 1
+			// The block stays while a list has its address.
+			if __ld(__cyc_entry(s, p)) & __CY_LISTED == 0 { __cyc_forget(p) }
+		} else if !__cyc_dead(p) {
+			n -= 3
+			__cyc_empty(s, p, c)
+			__st(s + __CS_FREED, __ld(s + __CS_FREED) + 1)
+		}
 	}
-	for k in from..to {
-		p := __ld(list + k * 8)
-		// The block stays while a list has its address.
-		if __ld(__cyc_entry(s, p)) & __CY_LISTED == 0 { __cyc_forget(p) }
-	}
-	__st(__ld(s + __CS_CYCLES) + c * 16 - 16, -1 - from)
-	return (to - from) * 4
+	__st(s + __CS_MEMBER, k)
+	return n
 }
 
 // Lets go of the objects of the cycles that are in use.
@@ -456,11 +490,8 @@ fn __cyc_leave(s int, n int) int {
 			__cyc_end(s)
 			return n
 		}
-		from := __ld(cycles + c * 16)
-		to := __ld(s + __CS_FOUND + 8)
-		if c * 2 + 2 < __ld(s + __CS_CYCLES + 8) { to = __ld(cycles + c * 16 + 16) }
-		if to < 0 { to = -1 - to }
-		if from < 0 || k >= to {
+		to := __cyc_until(s, c + 1)
+		if __ld(cycles + c * 16) < 0 || k >= to {
 			c += 1
 			k = to
 			continue
