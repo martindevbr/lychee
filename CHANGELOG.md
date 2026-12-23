@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.33.0
+
 - **Loops over `[]byte`, texts and `[]bool` use AVX2 or SSE2:** counting, searching, comparing, sums, changing case, replacing, copying, filling. A turn may have conditions, `break` and `return`; every stop and message stays where it was, and nothing is read behind the end of a list. Counting a byte takes 0.01 ns instead of 0.32, the words of a text 0.02 instead of 0.36. A loop of fewer than some 30 turns can take a few nanoseconds more. `LYCHEE_OPT=bytes` turns the new pass off.
 - Running sums are a quarter faster, and the product of matrices no longer depends on where its code lies.
 
