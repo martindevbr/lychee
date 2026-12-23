@@ -66,6 +66,9 @@ struct Vec {
 	bases int
 	scalars int
 	gathers bool
+	// It may go on by two groups at a time and stop earlier for that: it is the only program of its
+	// loop, or an element that is looked at again changes nothing for any of them.
+	twice bool
 }
 
 // The place (the field sub) of the call that stands for a program; c is its number in f.vecs.
@@ -117,6 +120,11 @@ fn plain(s int) int {
 
 fn wide(ops []VecOp) bool {
 	return any(ops, o => o.op >= VP_GREATER && o.op <= VP_COUNT)
+}
+
+// Whether a program does nothing but look at lists for the smallest, the largest or a count of ints.
+fn only_looks(ops []VecOp) bool {
+	return !any(ops, o => o.op == VP_STORE || o.op == VP_CHECK || o.op == VP_RAMP || o.op == VP_FRAMP || o.op >= VP_FLEAST)
 }
 
 fn checks(ops []VecOp) bool {

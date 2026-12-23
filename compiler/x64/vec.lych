@@ -26,6 +26,8 @@ struct Run {
 	bases []int
 	// bytes pushed since the frame was made
 	shift int
+	// bytes that loads look ahead, for the second of two groups in one turn
+	ahead int
 }
 
 fn words(v ir.Vec) int {
@@ -153,7 +155,8 @@ fn op38(r Run, op int, d int, x int, y int) {
 
 // d = y where the lanes of the mask are ones, else x.
 fn xv_choose(r Run, d int, x int, y int, mask int) {
-	vex(r.e.a, true, 3, 0x4B, d, x, -1, y)
+	// vpblendvb: the form for ints. That for floats costs a cycle on the way there and one back.
+	vex(r.e.a, true, 3, 0x4C, d, x, -1, y)
 	xm_b(r.e.a, 192 | ((d & 7) << 3) | (y & 7))
 	xm_b(r.e.a, mask << 4)
 }
@@ -174,11 +177,17 @@ fn shift(r Run, ext int, d int, x int, n int) {
 // Every lane of d = the machine register r11.
 fn spread(r Run, d int) {
 	a := r.e.a
-	movq_xr(a, d, S1)
 	if r.wide {
-		// vbroadcastsd
-		op38(r, 0x19, d, 0, d)
+		// vmovq and vpbroadcastq. The old form of the first costs the processor some hundred cycles
+		// once the upper half of any register is in use, as after a first constant.
+		native.hex(a.code, "C4")
+		xm_b(a, ((d >> 3 ^ 1) << 7) | 0x40 | ((S1 >> 3 ^ 1) << 5) | 1)
+		xm_b(a, 0xF9)
+		xm_b(a, 0x6E)
+		xm_b(a, 192 | ((d & 7) << 3) | (S1 & 7))
+		op38(r, 0x59, d, 0, d)
 	} else {
+		movq_xr(a, d, S1)
 		// unpcklpd
 		sse(a, 0x66, 0x14, d, d)
 	}
@@ -198,7 +207,12 @@ fn fill(r Run, d int, v int) {
 fn xv_count(r Run, d int, float bool) {
 	a := r.e.a
 	for k in 0..r.lanes {
-		if float {
+		if float && r.wide {
+			// vcvtsi2sd xmm0, xmm0, r11 and vmovq [slot], xmm0: see spread.
+			native.hex(a.code, "C4C1FB2AC3")
+			native.hex(a.code, "C5F9D6")
+			address(a, 0, back.RA_RSP, -1, 1, xv_slot(r, k))
+		} else if float {
 			xm_b(a, 0xF2)
 			xm_rr(a, 1, 0x0F2A, 0, S1)
 			store_x(a, 0, back.RA_RSP, -1, 1, xv_slot(r, k))
@@ -236,25 +250,49 @@ fn program(r Run) {
 	}
 	if regs[n] != 0 { fill(r, regs[n], r.lanes) }
 	if regs[n + 1] != 0 { fill(r, regs[n + 1], [0x4000000000000000, 0x4010000000000000][r.lanes / 4]) }
-	// A group starts at i when i <= n - lanes.
+	// Two groups in each turn, the second with a register of its own for what it gathers: each step
+	// of a gathering waits for the one before.
+	second := _second(r)
+	step := r.lanes
+	if second > 0 {
+		step *= 2
+		for k, o in ops {
+			if o.op == ir.VP_COUNT { fill(r, second, 0) } else if o.op >= ir.VP_LEAST { xv_copy(r, second, regs[k]) }
+		}
+	}
+	// A turn starts at i when i <= n - step.
 	end := xv_slot(r, XV_END)
 	checks := ir.checks(ops)
 	load(a, S1, back.RA_RSP, end)
-	alu_i(a, 5, S1, r.lanes - 1)
+	alu_i(a, 5, S1, step - 1)
 	if checks { store(a, back.RA_RSP, end, S1) }
 	again := native.label(a)
 	out := native.label(a)
 	align_loop(a)
 	native.bind(a, again)
 	for k, o in ops { turn(r, o, regs[k], out) }
+	if second > 0 {
+		r.ahead = 8 * r.lanes
+		for k, o in ops {
+			d := regs[k]
+			if o.op >= ir.VP_LEAST { d = second }
+			turn(r, o, d, out)
+		}
+		r.ahead = 0
+	}
 	for k, o in ops {
 		if o.op == ir.VP_RAMP { xv_op(r, 0xD4, regs[k], regs[k], regs[n]) }
 		if o.op == ir.VP_FRAMP { xv_op(r, 0x58, regs[k], regs[k], regs[n + 1]) }
 	}
-	alu_i(a, 0, S0, r.lanes)
+	alu_i(a, 0, S0, step)
 	if checks { xm_rm(a, 1, 0x3B, S0, back.RA_RSP, -1, 1, end) } else { alu(a, 0x39, S0, S1) }
 	jcc(a, ir.CC_LT, again)
 	native.bind(a, out)
+	if second > 0 {
+		for k, o in ops {
+			if o.op == ir.VP_COUNT { xv_op(r, 0xD4, regs[k], regs[k], second) } else if o.op >= ir.VP_LEAST { _join(r, o.op, regs[k], second) }
+		}
+	}
 	for k, o in ops {
 		if o.op >= ir.VP_LEAST { xv_rm(r, 0x11, regs[k], back.RA_RSP, -1, 1, xv_slot(r, 0)) }
 	}
@@ -263,6 +301,22 @@ fn program(r Run) {
 	for o in ops {
 		if o.op >= ir.VP_LEAST { gather(r, o.op, gathered) }
 	}
+}
+
+// A register for a second gathering, or 0.
+fn _second(r Run) int {
+	if !r.wide || !r.v.twice { return 0 }
+	used := 0
+	for k in r.regs { used = used | (1 << k) }
+	x := 15
+	while x > 0 && (used >> x) & 1 != 0 { x -= 1 }
+	return x
+}
+
+// d = the smaller of d and x in each lane, or the larger.
+fn _join(r Run, op int, d int, x int) {
+	if op == ir.VP_LEAST { op38(r, 0x37, 0, d, x) } else { op38(r, 0x37, 0, x, d) }
+	xv_choose(r, d, d, x, 0)
 }
 
 fn turn(r Run, o ir.VecOp, d int, out int) {
@@ -274,7 +328,7 @@ fn turn(r Run, o ir.VecOp, d int, out int) {
 	if len(rs) > 0 { x = r.regs[rs[0]] }
 	if len(rs) > 1 { y = r.regs[rs[1]] }
 	if op == ir.VP_LOAD {
-		xv_rm(r, 0x10, d, r.bases[o.a], S0, 8, o.b)
+		xv_rm(r, 0x10, d, r.bases[o.a], S0, 8, o.b + r.ahead)
 	} else if op == ir.VP_STORE {
 		xv_rm(r, 0x11, x, r.bases[o.a], S0, 8, o.b)
 	} else if op >= ir.VP_FADD && op <= ir.VP_FDIV {
@@ -316,12 +370,8 @@ fn turn(r Run, o ir.VecOp, d int, out int) {
 		if to != x { xv_rr(r, 0x28, to, 0, x) }
 		xm_fma(a, true, to, y, z)
 		if to != d { xv_rr(r, 0x28, d, 0, to) }
-	} else if op == ir.VP_LEAST {
-		op38(r, 0x37, 0, d, x)
-		xv_choose(r, d, d, x, 0)
-	} else if op == ir.VP_MOST {
-		op38(r, 0x37, 0, x, d)
-		xv_choose(r, d, d, x, 0)
+	} else if op == ir.VP_LEAST || op == ir.VP_MOST {
+		_join(r, op, d, x)
 	} else if op == ir.VP_COUNT {
 		// Ones are -1.
 		xv_op(r, 0xFB, d, d, x)
