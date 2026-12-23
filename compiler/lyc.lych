@@ -127,6 +127,16 @@ struct LycJob {
 	tests ?ToOptions
 	// what the files of one command share
 	kept map[str]LdParse
+	// The work for the only program of a command stays in memory until the process ends, which
+	// gives it back at once: freeing every node of it took a tenth of the time.
+	last ?LycHeld
+}
+
+struct LycHeld {
+	loaded []PxLoaded
+	checked []LwCx
+	made []BkProg
+	code []XmGen
 }
 
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
@@ -134,6 +144,7 @@ struct LycJob {
 fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 	mode := job.mode
 	r := px_load_kept(path, mode, lyc_std(), job.kept)
+	if h := job.last { append(h.loaded, r) }
 	lyc_step(clock, "load")
 	diags := r.diags
 	if len(diags) == 0 {
@@ -149,7 +160,7 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 		out := px_check(r.prog)
 		lyc_step(clock, "check")
 		diags = out.diags
-		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept}, clock) }
+		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last}, clock) }
 		if len(diags) == 0 {
 			if o := job.tests {
 				if o.coverage { to_cover(r.prog, out.prog) }
@@ -159,6 +170,7 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 			cx := lw_new(out.prog)
 			if mode & LD_LINUX != 0 { diags = lyc_linux_diags(cx) }
 			if mode & (LD_WASM + LD_CHIP) != 0 { diags = tg_missing(cx, tg_of(mode)) }
+			if h := job.last { append(h.checked, cx) }
 			if len(diags) == 0 { return cx }
 		}
 	}
@@ -188,6 +200,10 @@ fn lyc_compile(path str, job LycJob) ?[]byte {
 		p := bk_optimize(cx, funcs, linux)
 		lyc_step(clock, "opt")
 		g := xm_generate(p, false)
+		if h := job.last {
+			append(h.made, p)
+			append(h.code, g)
+		}
 		lyc_step(clock, "alloc and emit")
 		var bytes []byte = []
 		if linux { bytes = el_build(g.out) } else { bytes = pe_build(g.out) }
@@ -395,7 +411,9 @@ fn lyc_build(o LycArgs) int {
 		return 1
 	}
 	if o.chip { return lyc_chip(path, lyc_job(o, LD_BUILD), out, []) }
-	if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) {
+	job := lyc_job(o, LD_BUILD)
+	job.last = LycHeld{}
+	if bytes := lyc_compile(path, job) {
 		if o.wasm {
 			lyc_write_wasm(bytes, out) catch e {
 				lyc_error(e)
@@ -410,7 +428,8 @@ fn lyc_build(o LycArgs) int {
 		}
 		if o.linux { lyc_make_executable(out) }
 		println("${replace(out, "\\", "/")} (${len(bytes)} bytes)")
-		return 0
+		// Not by returning, which would free what `job` holds.
+		exit(0)
 	}
 	return 1
 }
@@ -500,7 +519,9 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "run" {
 		if o.chip { return lyc_chip(path, lyc_job(o, LD_BUILD), "", o.rest[1..]) }
 		if lyc_interpreted(o) { return lyc_interpret(path, lyc_job(o, LD_BUILD), o.rest[1..]) }
-		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_bytes(o, bytes, o.rest[1..], make(map[str]str), path) }
+		job := lyc_job(o, LD_BUILD)
+		job.last = LycHeld{}
+		if bytes := lyc_compile(path, job) { exit(lyc_run_bytes(o, bytes, o.rest[1..], make(map[str]str), path)) }
 		return 1
 	}
 	// A program that the interpreter runs has started itself again: these are its arguments.
