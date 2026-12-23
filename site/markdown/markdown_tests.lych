@@ -1,0 +1,73 @@
+// Markdown to HTML: one case for each rule that a document of ours uses or that went wrong
+// once, text of strangers, and texts that would take for ever if a search began again.
+
+// The HTML with the HTML of the text let through.
+fn shown(text str) str {
+	return trim(page(text, Options{html: true}).html)
+}
+
+test "headings" {
+	assert shown("## A *b* ##\n\nC\n===\n\n#no") == "<h2 id=\"a-b\">A <em>b</em></h2>\n<h1 id=\"c\">C</h1>\n<p>#no</p>"
+	p := page("# X\n\n## Same\n\n## Same", Options{})
+	assert map(p.headings, h => h.id) == ["x", "same", "same_1"]
+	assert anchor("`std/db`: what's 1.5 – é_x") == "stddb-whats-15--é_x"
+}
+
+test "lists" {
+	assert shown("text:\n- a\n- b\n  c") == "<p>text:</p>\n<ul>\n<li>a</li>\n<li>b\nc</li>\n</ul>"
+	assert shown("in 1990\n1990. no list") == "<p>in 1990\n1990. no list</p>"
+	assert shown("- a\n  - b\n- c") == "<ul>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n<li>c</li>\n</ul>"
+	assert shown("3. a\n\n   ```\n   x\n    y\n   ```") == "<ol start=\"3\">\n<li>\n<p>a</p>\n<pre><code>x\n y\n</code></pre>\n</li>\n</ol>"
+	assert shown("- a\n\n- b") == "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>"
+}
+
+test "code, quotes, rules and HTML" {
+	assert shown("```lychee x\nif a < b { }\n\n```\nafter") == "<pre><code class=\"language-lychee\">if a &lt; b { }\n\n</code></pre>\n<p>after</p>"
+	assert shown("    a\n\n    b\n\nc") == "<pre><code>a\n\nb\n</code></pre>\n<p>c</p>"
+	assert shown("> a\nb\n>\n> c\n\n---") == "<blockquote>\n<p>a\nb</p>\n<p>c</p>\n</blockquote>\n<hr />"
+	assert shown("<!-- a\n\nb -->\n*c*") == "<!-- a\n\nb -->\n<p><em>c</em></p>"
+	assert shown("<div>\n*a*\n\n*b*") == "<div>\n*a*\n<p><em>b</em></p>"
+}
+
+test "tables" {
+	assert shown("| a | b |\n|---|--:|\n| `x \\| y` | 1 |\n| 2") == "<table>\n<thead>\n<tr>\n<th>a</th>\n<th style=\"text-align: right;\">b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>x | y</code></td>\n<td style=\"text-align: right;\">1</td>\n</tr>\n<tr>\n<td>2</td>\n<td style=\"text-align: right;\"></td>\n</tr>\n</tbody>\n</table>"
+	assert shown("a | b\n---") == "<h2 id=\"a--b\">a | b</h2>"
+}
+
+test "emphasis and code in a line" {
+	assert shown("**a *b* c** snake_case_x _d_ ***e***") == "<p><strong>a <em>b</em> c</strong> snake_case_x <em>d</em> <em><strong>e</strong></em></p>"
+	assert shown("2 * 3 * 4 and *a") == "<p>2 * 3 * 4 and *a</p>"
+	assert shown("`` a`b `` `*c*` `d") == "<p><code>a`b</code> <code>*c*</code> `d</p>"
+	assert shown("a\\*b\\c &copy; & <x>  \nd\\\ne") == "<p>a*b\\c &copy; &amp; <x><br />\nd<br />\ne</p>"
+}
+
+test "links and pictures" {
+	assert shown("[a *b*](c_d_e \"t\") ![x *y*](p.png)") == "<p><a href=\"c_d_e\" title=\"t\">a <em>b</em></a> <img alt=\"x y\" src=\"p.png\" /></p>"
+	assert shown("[A][x], [x], [no] <https://a.b/?c&d>\n\n[X]: /u(v) 't'") == "<p><a href=\"/u(v)\" title=\"t\">A</a>, <a href=\"/u(v)\" title=\"t\">x</a>, [no] <a href=\"https://a.b/?c&amp;d\">https://a.b/?c&amp;d</a></p>"
+	assert shown("[a [b](c) d](e)") == "<p>[a <a href=\"c\">b</a> d](e)</p>"
+	o := Options{link: (url, picture) => url + if_else(picture, "?p", "?l")}
+	assert trim(page("[a](b) ![c](d)", o).html) == "<p><a href=\"b?l\">a</a> <img alt=\"c\" src=\"d?p\" /></p>"
+}
+
+test "text of strangers" {
+	assert trim(html("<script>x</script> a<b>")) == "<p>&lt;script&gt;x&lt;/script&gt; a&lt;b&gt;</p>"
+	for bad in ["[a](javascript:x)", "[a](JAVA&#83;cript:x)", "<javascript:x>", "[a](vbscript:x)", "![a](data:x)"] {
+		assert contains(html(bad), "\"#blocked\"")
+	}
+	assert contains(html("[a](javascript&colon;x)"), "&amp;colon;")
+	assert !contains(html("[a](<x\" onclick=\"y> \"\\\" z\")"), "\" onclick")
+	assert !contains(html("```a\"b\n```"), "a\"b")
+}
+
+test "no text takes for ever" {
+	n := 50000
+	for s in ["[", "![", "[a](", "[a](<b", "`a``b", "*a ", "**a *b ", "a**b", "<!-- ", "<?", "<a x=\"", "[a][", "&", "> ", "- ", "a\n-\n", "|a", "- a\n"] {
+		assert len(html(repeat(s, n))) > 0
+	}
+	assert len(html(repeat("*", n) + "a" + repeat("*", n))) > n
+	assert len(html("[a]: " + repeat("u", n) + "\n\n" + repeat("[a]", n))) < 10 * n
+	assert len(html(repeat("|a", 2000) + "\n" + repeat("|-", 2000) + "\n" + repeat("|\n", n))) < 200 * n
+	half := make([]str, 0)
+	for i in 1..600 { append(half, repeat("`", i)) }
+	assert len(html(join(half, " "))) > n
+}

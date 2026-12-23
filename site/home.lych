@@ -1,0 +1,152 @@
+// The home page. Every program on it is a file of site/home/, and what the page says about a
+// program (errors, edits, output, size) comes from the compiler while the page is built.
+
+import "std/fs"
+import "std/json"
+import "std/math"
+import "std/template"
+import "files.lych"
+import "frame.lych"
+import "highlight.lych"
+import "markdown"
+
+const NUMBERS = ["no", "one", "two", "three", "four", "five", "six"]
+
+// A mistake as `lychee check --json` says it.
+struct Mistake { line int  message str  fix str  edits []Edit }
+
+struct Edit { col int  end_col int  text str }
+
+struct Note { message str  fix str }
+
+struct Line { wrong bool  depth int  code str  notes []Note }
+
+// The rows of the table are written by docs/charts/make_charts.py, with docs/charts/summary.svg.
+struct Group { title str  rows []Row }
+
+struct Board { groups []Group }
+
+// ratio is above 1 when Lychee is ahead by that factor.
+struct Row { name str  against str  ratio float  verdict str  said str  width ?str }
+
+struct Runner { label str  link str  code str  printed str }
+
+// A program with the compiler's own edits marked in it, how many mistakes it had, and what it
+// prints after them.
+struct Corrected { html str  mistakes int  output str }
+
+struct Proof { lines []Line }
+
+// The places of templates/home.html.
+struct Home {
+	inventory str
+	threads str
+	mistakes str
+	proof str
+	proof_output str
+	guestbook str
+	guestbook_lines int
+	guestbook_size int
+	shop_item str
+	shop_take str
+	shop_main str
+	shop_output str
+	ahead int
+	level int
+	behind int
+	board str
+	version str
+}
+
+fn build_home(site Site) ! {
+	dir := "${site.work}/home"
+	copy_dir("site/home", dir)?
+	h := Home{version: site.version}
+	call([site.lychee, "check", "threads.lych"], dir, 0)?
+	h.inventory = runner("hero.lych", "inventory.lych", output(site, dir, "hero.lych")?)?
+	h.threads = runner("threads.lych", "primes.lych", "Run it to see the times of your machine.")?
+	proof := correct(site, dir, "mistakes.lych", true)?
+	h.proof = proof.html
+	h.proof_output = proof.output
+	h.mistakes = NUMBERS[proof.mistakes]
+	call([site.lychee, "build", "guestbook.lych", "-o", "guestbook.exe"], dir, 0)?
+	h.guestbook_size = round(float(file_size("${dir}/guestbook.exe")?) / 1000)
+	guestbook := source("guestbook.lych")?
+	h.guestbook = highlight(guestbook)
+	h.guestbook_lines = len(lines(guestbook))
+	h.shop_item = highlight(source("shop/stock/item.lych")?)
+	h.shop_take = highlight(source("shop/stock/take.lych")?)
+	h.shop_main = highlight(source("shop/main.lych")?)
+	h.shop_output = output(site, dir, "shop/main.lych")?
+	board := Board{groups: json_decode[[]Group](read_file("docs/charts/summary.json")?)?}
+	for group in board.groups {
+		for row in group.rows {
+			if row.verdict == "ahead" { h.ahead += 1 } else if row.verdict == "level" { h.level += 1 } else { h.behind += 1 }
+			row.width = fmt(min(abs(log10(row.ratio)), 1.0) * 50, 1)
+		}
+	}
+	h.board = markdown.trim_lines(template_render(embed("templates/board.html"), board)?)
+	look := Sheet{path: "index.html", title: "Lychee: a language for AI agents to write", nav: "home", sheets: ["home.css"], scripts: ["home.js"], body_class: "home"}
+	write_page(site, look, template_render(embed("templates/home.html"), h)?)?
+}
+
+fn source(name str) !str {
+	return markdown.trim_lines(read_file("site/home/${name}")?)
+}
+
+fn output(site Site, dir str, name str) !str {
+	return markdown.trim_lines(call([site.lychee, "run", name], dir, 0)?.out)
+}
+
+// A program with a Run button. Without JavaScript it is the program and what it printed.
+fn runner(name str, label str, printed str) !str {
+	code := source(name)?
+	r := Runner{label: label, link: play_link("", code + "\n"), code: highlight(code), printed: printed}
+	return markdown.trim_lines(template_render(embed("templates/runner.html"), r)?)
+}
+
+// Applies the edits of the compiler to a program of site/home/. notes: its messages too.
+fn correct(site Site, dir str, name str, notes bool) !Corrected {
+	said := make([]Mistake, 0)
+	for line in lines(call([site.lychee, "check", "--json", name], dir, 1)?.err) {
+		if starts_with(line, "{") { append(said, json_decode[Mistake](line)?) }
+	}
+	fixed := make([]str, 0)
+	proof := Proof{}
+	for i, line in lines(source(name)?) {
+		here := filter(said, m => m.line == i + 1)
+		edits := make([]Edit, 0)
+		for m in here {
+			for e in m.edits { append(edits, e) }
+		}
+		sort_by(edits, e => e.col)
+		at := 0
+		marked := ""
+		clean := ""
+		for e in edits {
+			marked += markdown.escape(line[at..e.col - 1])
+			if e.end_col > e.col { marked += "<del>${markdown.escape(line[e.col - 1..e.end_col - 1])}</del>" }
+			marked += "<ins>${markdown.escape(e.text)}</ins>"
+			clean += line[at..e.col - 1] + e.text
+			at = e.end_col - 1
+		}
+		append(fixed, clean + line[at..])
+		row := Line{wrong: len(here) > 0, code: highlight(line)}
+		if row.wrong { row.code = marked + markdown.escape(line[at..]) }
+		while starts_with(line[row.depth..], "\t") { row.depth += 1 }
+		row.code = trim(row.code)
+		if row.code == "" { row.code = " " }
+		for m in here { if notes { append(row.notes, Note{message: upper(m.message[..1]) + m.message[1..], fix: first_fix(m.fix)}) } }
+		append(proof.lines, row)
+	}
+	write_file("${dir}/${name}", join(fixed, "\n") + "\n")?
+	html := markdown.trim_lines(template_render(embed("templates/proof.html"), proof)?)
+	return Corrected{html: html, mistakes: len(said), output: output(site, dir, name)?}
+}
+
+// The first of several remedies; the page shows the edit that goes with it.
+fn first_fix(text str) str {
+	first := split(text, ", ")[0]
+	if !ends_with(first, "?") { first += "." }
+	return markdown.line(first)
+}

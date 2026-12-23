@@ -1,0 +1,555 @@
+// What stands inside a paragraph: emphasis, code, links, pictures and HTML.
+//
+// The text becomes a list of pieces. Where emphasis and links begin and end is decided later
+// than their signs are read, so those pieces are changed afterwards, never moved. Each search
+// that could go over the text again and again has a limit or remembers that it failed.
+
+struct _Ref { url str  title str }
+
+struct _Piece {
+	html str
+	alt str // the same in the description of a picture
+	picture int // 1 begins a picture, 2 ends one
+	run ?_Run
+}
+
+// Signs of emphasis in a row, * or _. Those that are left over stay as text.
+struct _Run {
+	sign byte
+	left int
+	size int
+	opens bool
+	closes bool
+	begun []int // the emphasis that begins here, from inside out: 1 is em, 2 strong
+	ended []int
+	before int // the runs still in question are a chain
+	after int
+}
+
+struct _Bracket { piece int  picture bool  run int  at int  followed bool }
+
+struct _Inline {
+	r _Render
+	s str
+	i int
+	pieces []_Piece
+	runs []_Run
+	last int // the end of the chain
+	brackets []_Bracket
+	no_link int // the [ before this place of the list cannot begin a link
+	ticks ?map[int]int // where the last row of so many backquotes stands
+	missing []str // ends of HTML that are nowhere in the rest
+}
+
+fn _inline(r _Render, text str) {
+	push(r.out, _inline_text(r, text))
+}
+
+fn _inline_text(r _Render, text str) str {
+	p := _Inline{r: r, s: text, runs: [_Run{after: -1}]}
+	from := 0
+	s := text
+	while p.i < len(s) {
+		c := s[p.i]
+		if c != '\n' && c != '`' && c != '*' && c != '_' && c != '[' && c != ']' && c != '!' && c != '<' && c != '&' && c != '\\' {
+			p.i += 1
+			continue
+		}
+		if c == '\n' {
+			_line_break(p, from)
+		} else {
+			if p.i > from { _text(p, s[from..p.i]) }
+			_sign(p, c)
+		}
+		from = p.i
+	}
+	if from < len(s) { _text(p, s[from..]) }
+	_emphasis(p, 0)
+	return _write(p.pieces)
+}
+
+fn _text(p _Inline, s str) {
+	html := escape_text(s)
+	append(p.pieces, _Piece{html: html, alt: html})
+}
+
+fn _line_break(p _Inline, from int) {
+	end := p.i
+	while end > from && p.s[end - 1] == ' ' { end -= 1 }
+	if end > from { _text(p, p.s[from..end]) }
+	append(p.pieces, _Piece{html: if_else(p.i - end >= 2, "<br />\n", "\n"), alt: "\n"})
+	p.i += 1
+	while p.i < len(p.s) && (p.s[p.i] == ' ' || p.s[p.i] == '\t') { p.i += 1 }
+}
+
+// Reads what a sign begins; a sign without a meaning is text.
+fn _sign(p _Inline, c byte) {
+	s := p.s
+	start := p.i
+	if c == '\\' {
+		p.i += 1
+		if p.i < len(s) && s[p.i] == '\n' {
+			append(p.pieces, _Piece{html: "<br />", alt: ""})
+			return
+		}
+		if p.i < len(s) && _is_mark(s[p.i]) {
+			p.i += 1
+			start += 1
+		}
+	} else if c == '`' {
+		if _code_span(p) { return }
+	} else if c == '*' || c == '_' {
+		_delimiter(p, c)
+		return
+	} else if c == '[' || (c == '!' && start + 1 < len(s) && s[start + 1] == '[') {
+		p.i += if_int(c == '[', 1, 2)
+		if len(p.brackets) > 0 { p.brackets[len(p.brackets) - 1].followed = true }
+		append(p.brackets, _Bracket{piece: len(p.pieces), picture: c == '!', run: p.last, at: p.i})
+	} else if c == ']' {
+		p.i += 1
+		if _link_ends(p) { return }
+	} else if c == '<' {
+		if _angle(p) { return }
+		p.i += 1
+	} else if c == '&' {
+		n := _entity_size(s, start)
+		if n > 0 {
+			p.i += n
+			append(p.pieces, _Piece{html: s[start..p.i], alt: s[start..p.i]})
+			return
+		}
+		p.i += 1
+	} else {
+		p.i += 1
+	}
+	_text(p, s[start..p.i])
+}
+
+// Code between rows of as many backquotes. A row without its partner is text, whole.
+fn _code_span(p _Inline) bool {
+	s := p.s
+	start := p.i
+	n := run_of(s, start)
+	p.i += n
+	if p.ticks == none { p.ticks = _last_ticks(s, start) }
+	last := -1
+	if ticks := p.ticks { last = ticks[n] or -1 }
+	k := p.i
+	while k <= last {
+		k = find_from(s, "`", k)
+		size := run_of(s, k)
+		if size == n {
+			code := replace(s[p.i..k], "\n", " ")
+			if len(code) > 2 && code[0] == ' ' && code[len(code) - 1] == ' ' && trim(code) != "" { code = code[1..len(code) - 1] }
+			html := escape_text(code)
+			append(p.pieces, _Piece{html: "<code>${html}</code>", alt: html})
+			p.i = k + n
+			return true
+		}
+		k += size
+	}
+	return false
+}
+
+// For each length of a row of backquotes, where the last one stands.
+fn _last_ticks(s str, from int) map[int]int {
+	found := make(map[int]int)
+	k := find_from(s, "`", from)
+	while k >= 0 {
+		size := run_of(s, k)
+		found[size] = k
+		k = find_from(s, "`", k + size)
+	}
+	return found
+}
+
+// ---- emphasis ----
+
+fn _delimiter(p _Inline, c byte) {
+	n := run_of(p.s, p.i)
+	before := SPACE
+	after := SPACE
+	if p.i > 0 { before = _class_before(p.s, p.i) }
+	if p.i + n < len(p.s) { after = _char_class(p.s, p.i + n) }
+	left := after != SPACE && !(after == PUNCTUATION && before == OTHER)
+	right := before != SPACE && !(before == PUNCTUATION && after == OTHER)
+	run := _Run{sign: c, left: n, size: n, opens: left, closes: right, before: p.last, after: -1}
+	if c == '_' {
+		run.opens = left && (!right || before == PUNCTUATION)
+		run.closes = right && (!left || after == PUNCTUATION)
+	}
+	append(p.pieces, _Piece{run: run})
+	p.i += n
+	if run.opens || run.closes {
+		p.runs[p.last].after = len(p.runs)
+		p.last = len(p.runs)
+		append(p.runs, run)
+	}
+}
+
+// Pairs the runs after the run `floor` and takes them from the chain.
+fn _emphasis(p _Inline, floor int) {
+	// For each sign, length and kind of a run, where the search for its beginning may stop.
+	bottom := make([]int, 12, floor)
+	at := p.runs[floor].after
+	while at >= 0 {
+		b := p.runs[at]
+		if !b.closes {
+			at = b.after
+			continue
+		}
+		key := if_int(b.sign == '_', 6, 0) + if_int(b.opens, 3, 0) + b.size % 3
+		k := b.before
+		found := false
+		while k != floor && k != bottom[key] {
+			a := p.runs[k]
+			odd := (b.opens || a.closes) && b.size % 3 != 0 && (a.size + b.size) % 3 == 0
+			if a.sign == b.sign && a.opens && !odd {
+				found = true
+				break
+			}
+			k = a.before
+		}
+		if !found {
+			bottom[key] = b.before
+			next := b.after
+			if !b.opens { _unchain(p, at) }
+			at = next
+			continue
+		}
+		a := p.runs[k]
+		n := if_int(a.left >= 2 && b.left >= 2, 2, 1)
+		a.left -= n
+		b.left -= n
+		append(a.begun, n)
+		append(b.ended, n)
+		a.after = at
+		b.before = k
+		if a.left == 0 { _unchain(p, k) }
+		if b.left == 0 {
+			at = b.after
+			_unchain(p, _index_before(p, b, at))
+		}
+	}
+	p.last = floor
+	p.runs[floor].after = -1
+}
+
+fn _index_before(p _Inline, b _Run, next int) int {
+	return p.runs[b.before].after
+}
+
+fn _unchain(p _Inline, k int) {
+	run := p.runs[k]
+	p.runs[run.before].after = run.after
+	if run.after >= 0 { p.runs[run.after].before = run.before }
+}
+
+fn _write(pieces []_Piece) str {
+	out := make([]byte, 0)
+	deep := 0
+	for x in pieces {
+		if x.picture == 1 {
+			if deep == 0 { push(out, "<img alt=\"") }
+			deep += 1
+		} else if x.picture == 2 {
+			deep -= 1
+			if deep == 0 { push(out, x.html) }
+		} else if run := x.run {
+			if deep == 0 {
+				for n in run.ended { push(out, if_else(n == 1, "</em>", "</strong>")) }
+			}
+			for _ in 0..run.left { append(out, run.sign) }
+			if deep == 0 {
+				for k in 0..len(run.begun) { push(out, if_else(run.begun[len(run.begun) - 1 - k] == 1, "<em>", "<strong>")) }
+			}
+		} else if deep > 0 {
+			push(out, replace(x.alt, "\"", "&quot;"))
+		} else {
+			push(out, x.html)
+		}
+	}
+	return str(out)
+}
+
+// ---- links ----
+
+struct _Target { url str  title str  end int }
+
+// A ] ends the link or picture that the last [ began, when an address follows or is known.
+fn _link_ends(p _Inline) bool {
+	if len(p.brackets) == 0 { return false }
+	b := pop(p.brackets)
+	closed := !b.picture && len(p.brackets) < p.no_link
+	p.no_link = min(p.no_link, len(p.brackets))
+	if closed { return false }
+	t := _target(p, b) or return false
+	p.i = t.end
+	title := if_else(t.title == "", "", " title=\"${escape(t.title)}\"")
+	url := _address(p.r.o, t.url, b.picture)
+	first := p.pieces[b.piece]
+	_emphasis(p, b.run)
+	if b.picture {
+		first.picture = 1
+		append(p.pieces, _Piece{picture: 2, html: "\" src=\"${url}\"${title} />"})
+	} else {
+		first.html = "<a href=\"${url}\"${title}>"
+		first.alt = ""
+		append(p.pieces, _Piece{html: "</a>"})
+		p.no_link = len(p.brackets) // no link in a link
+	}
+	return true
+}
+
+fn _target(p _Inline, b _Bracket) ?_Target {
+	s := p.s
+	if p.i < len(s) && s[p.i] == '(' {
+		if t := _inline_target(s, p.i + 1) { return t }
+	}
+	label := _label(s, p.i)
+	end := p.i
+	name := ""
+	if label > 2 {
+		name = s[p.i + 1..p.i + label - 1]
+		end += label
+	} else {
+		if b.followed || p.i - b.at > 1000 { return none }
+		name = s[b.at..p.i - 1]
+		end += max(label, 0)
+	}
+	ref := p.r.refs[_label_key(name)] or return none
+	p.r.room -= len(ref.url) + len(ref.title)
+	if p.r.room < 0 { return none }
+	return _Target{url: ref.url, title: ref.title, end: end}
+}
+
+// (address "title"), from behind the parenthesis.
+fn _inline_target(s str, from int) ?_Target {
+	i := _after_spaces(s, from)
+	url := _destination(s, i) or return none
+	i = _after_spaces(s, url.end)
+	title := ""
+	if i > url.end {
+		if t := _title_text(s, i) {
+			title = t.url
+			i = _after_spaces(s, t.end)
+		}
+	}
+	if i >= len(s) || s[i] != ')' { return none }
+	return _Target{url: url.url, title: title, end: i + 1}
+}
+
+// The address at i: between < and >, or up to a space with its parentheses in pairs.
+fn _destination(s str, i int) ?_Target {
+	k := i
+	if k < len(s) && s[k] == '<' {
+		k += 1
+		while k < len(s) && s[k] != '>' {
+			if s[k] == '\n' || s[k] == '<' { return none }
+			k += if_int(s[k] == '\\' && k + 1 < len(s) && s[k + 1] != '\n', 2, 1)
+		}
+		if k >= len(s) { return none }
+		return _Target{url: unescape(s[i + 1..k]), end: k + 1}
+	}
+	deep := 0
+	while k < len(s) && s[k] > ' ' && s[k] != 127 {
+		if s[k] == '\\' && k + 1 < len(s) && _is_mark(s[k + 1]) { k += 1 } else if s[k] == '(' {
+			deep += 1
+			if deep > 32 { return none }
+		} else if s[k] == ')' {
+			if deep == 0 { break }
+			deep -= 1
+		}
+		k += 1
+	}
+	if deep > 0 { return none }
+	return _Target{url: unescape(s[i..k]), end: k}
+}
+
+// "title", 'title' or (title) at i; the text is in `url`.
+fn _title_text(s str, i int) ?_Target {
+	if i >= len(s) || (s[i] != '"' && s[i] != '\'' && s[i] != '(') { return none }
+	last := s[i]
+	if last == '(' { last = ')' }
+	k := i + 1
+	while k < len(s) && s[k] != last {
+		if s[k] == '(' && last == ')' { return none }
+		k += if_int(s[k] == '\\' && k + 1 < len(s), 2, 1)
+	}
+	if k >= len(s) { return none }
+	return _Target{url: unescape(s[i + 1..k]), end: k + 1}
+}
+
+// The length of the [label] at i with its brackets, or 0.
+fn _label(s str, i int) int {
+	if i >= len(s) || s[i] != '[' { return 0 }
+	k := i + 1
+	while k < len(s) && k - i <= 1000 && s[k] != ']' {
+		if s[k] == '[' { return 0 }
+		k += if_int(s[k] == '\\', 2, 1)
+	}
+	if k >= len(s) || s[k] != ']' { return 0 }
+	return k + 1 - i
+}
+
+// Labels are the same whatever their capitals and spaces.
+fn _label_key(s str) str {
+	out := make([]byte, 0)
+	for c in trim(s) {
+		if !is_space(c) { append(out, c) } else if out[len(out) - 1] != ' ' { append(out, ' ') }
+	}
+	return lower(str(out))
+}
+
+// Takes the definitions, [label]: address "title", from the beginning of a paragraph and
+// returns the rest.
+fn _take_refs(refs map[str]_Ref, text str) str {
+	at := 0
+	while at < len(text) && text[at] == '[' {
+		n := _label(text, at)
+		if n < 3 || at + n >= len(text) || text[at + n] != ':' { break }
+		key := _label_key(text[at + 1..at + n - 1])
+		from := _after_spaces(text, at + n + 1)
+		url := _destination(text, from) or break
+		if key == "" || url.end == from { break }
+		end := _line_end(text, url.end)
+		title := ""
+		i := _after_spaces(text, url.end)
+		if i > url.end {
+			if t := _title_text(text, i) {
+				if _line_end(text, t.end) >= 0 {
+					title = t.url
+					end = _line_end(text, t.end)
+				}
+			}
+		}
+		if end < 0 { break }
+		if !has(refs, key) { refs[key] = _Ref{url: url.url, title: title} }
+		at = _after_spaces(text, end)
+	}
+	return text[at..]
+}
+
+// The place behind the line break when only spaces are left in the line, or -1.
+fn _line_end(s str, i int) int {
+	k := i
+	while k < len(s) && (s[k] == ' ' || s[k] == '\t') { k += 1 }
+	if k == len(s) { return k }
+	if s[k] == '\n' { return k + 1 }
+	return -1
+}
+
+fn _address(o Options, url str, picture bool) str {
+	to := url
+	if own := o.link { to = own(url, picture) }
+	if !o.html && !_is_safe(to) { return "#blocked" }
+	out := make([]byte, 0)
+	for i, c in to {
+		if is_letter(c) || is_digit(c) || contains(";/?:@=+$,-_.!~*()#", chr(c)) {
+			append(out, c)
+		} else if c == '%' && i + 2 < len(to) && _is_hex(to[i + 1]) && _is_hex(to[i + 2]) {
+			append(out, c)
+		} else if c == '&' {
+			push(out, "&amp;")
+		} else if c == '\'' {
+			push(out, "&#39;")
+		} else {
+			append(out, '%')
+			append(out, "0123456789ABCDEF"[c / 16])
+			append(out, "0123456789ABCDEF"[c % 16])
+		}
+	}
+	return str(out)
+}
+
+// Whether an address has no scheme, or one that runs nothing.
+fn _is_safe(url str) bool {
+	scheme := make([]byte, 0)
+	for c in url {
+		if c == '/' || c == '?' || c == '#' { return true }
+		if c == ':' { return contains([]str{"http", "https", "mailto", "tel", "ftp"}, lower(str(scheme))) }
+		if c > ' ' { append(scheme, c) }
+	}
+	return true
+}
+
+// ---- signs between < and > ----
+
+fn _angle(p _Inline) bool {
+	s := p.s
+	start := p.i
+	end := _autolink_end(s, start)
+	if end > 0 {
+		text := s[start + 1..end - 1]
+		mail := !contains(text, ":") || (contains(text, "@") && !_has_scheme(text))
+		url := _address(p.r.o, if_else(mail, "mailto:", "") + text, false)
+		shown := escape_text(text)
+		append(p.pieces, _Piece{html: "<a href=\"${url}\">${shown}</a>", alt: shown})
+		p.i = end
+		return true
+	}
+	if !p.r.o.html { return false }
+	end = tag_end(s, start)
+	if end < 0 { end = _other_end(p, start) }
+	if end < 0 { return false }
+	append(p.pieces, _Piece{html: s[start..end]})
+	p.i = end
+	return true
+}
+
+fn _has_scheme(s str) bool {
+	k := 0
+	while k < len(s) && k < 33 && (is_letter(s[k]) || (k > 0 && (is_digit(s[k]) || s[k] == '+' || s[k] == '.' || s[k] == '-'))) { k += 1 }
+	return k >= 2 && k <= 32 && k < len(s) && s[k] == ':'
+}
+
+fn _autolink_end(s str, i int) int {
+	end := i + 1
+	while end < len(s) && s[end] > ' ' && s[end] != '<' && s[end] != '>' { end += 1 }
+	if end >= len(s) || s[end] != '>' { return -1 }
+	text := s[i + 1..end]
+	if _has_scheme(text) || _is_mail(text) { return end + 1 }
+	return -1
+}
+
+fn _is_mail(s str) bool {
+	at := find(s, "@")
+	if at < 1 || contains(s, "\\") { return false }
+	for c in s[..at] {
+		if !is_letter(c) && !is_digit(c) && !contains(".!#$%&'*+/=?^_`{|}~-", chr(c)) { return false }
+	}
+	for part in split(s[at + 1..], ".") {
+		if part == "" || len(part) > 63 || part[0] == '-' || part[len(part) - 1] == '-' { return false }
+		for c in part {
+			if !is_letter(c) && !is_digit(c) && c != '-' { return false }
+		}
+	}
+	return true
+}
+
+// Comments, <? ?>, <!NAME > and <![CDATA[ ]]>.
+fn _other_end(p _Inline, i int) int {
+	s := p.s
+	rest := s[i..min(i + 9, len(s))]
+	stop := ""
+	from := i + 2
+	if starts_with(rest, "<!--") {
+		if starts_with(rest, "<!-->") { return i + 5 }
+		if starts_with(rest, "<!--->") { return i + 6 }
+		stop = "-->"
+		from = i + 4
+	} else if starts_with(rest, "<?") {
+		stop = "?>"
+	} else if starts_with(rest, "<![CDATA[") {
+		stop = "]]>"
+	} else if len(rest) > 2 && rest[1] == '!' && is_letter(rest[2]) {
+		stop = ">"
+	}
+	if stop == "" || contains(p.missing, stop) { return -1 }
+	end := find_from(s, stop, from)
+	if end < 0 {
+		append(p.missing, stop)
+		return -1
+	}
+	return end + len(stop)
+}

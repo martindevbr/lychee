@@ -1,0 +1,10 @@
+<div class="shelf{{^has_contents}} bare{{/has_contents}}"><button type="button" class="open-menu" popovertarget="menu"><span class="visually-hidden">All pages, now: </span>{{name}}</button>{{#has_contents}}<button type="button" popovertarget="toc">On this page</button>{{/has_contents}}</div>
+<div class="docs">
+<nav class="menu" id="menu" popover aria-label="Documentation">{{#groups}}<details{{#open}} open{{/open}}><summary>{{name}}</summary><ul>{{#items}}<li><a href="{{slug}}.html"{{#here}} aria-current="page"{{/here}}>{{title}}</a>{{#has_parts}}<ul>{{#parts}}<li><a href="{{slug}}.html"{{#here}} aria-current="page"{{/here}}>{{title}}</a></li>{{/parts}}</ul>{{/has_parts}}</li>{{/items}}</ul></details>{{/groups}}</nav>
+<main id="main" class="doc">
+{{#parent}}<p class="parent"><a href="{{parent.slug}}.html">{{parent.title}}</a></p>
+{{/parent}}{{{text}}}<nav class="pager" aria-label="Next and previous page">{{#before}}<a class="prev" rel="prev" href="{{before.slug}}.html"><span>Previous</span> {{before.title}}</a>{{/before}}{{#after}}<a class="next" rel="next" href="{{after.slug}}.html"><span>Next</span> {{after.title}}</a>{{/after}}</nav>
+<p class="source">Written in <a href="{{github}}/blob/main/{{source}}">{{source}}</a></p>
+</main>
+{{#has_contents}}<nav class="toc" id="toc" popover aria-labelledby="toc-title"><h2 id="toc-title">On this page</h2><ul>{{#contents}}<li><a href="#{{id}}">{{title}}</a>{{#has_below}}<ul>{{#below}}<li><a href="#{{id}}">{{title}}</a></li>{{/below}}</ul>{{/has_below}}</li>{{/contents}}</ul></nav>{{/has_contents}}
+</div>

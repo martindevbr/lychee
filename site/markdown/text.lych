@@ -1,0 +1,256 @@
+// The signs of a text: escapes, entities, tags of HTML, and which signs are letters, spaces
+// and punctuation.
+
+enum Class { OTHER, SPACE, PUNCTUATION }
+
+// Text as HTML shows it, also between the quotes of an attribute.
+fn escape(s str) str {
+	return replace(escape_text(s), "\"", "&quot;")
+}
+
+// Text as HTML shows it outside of tags.
+fn escape_text(s str) str {
+	return replace(replace(replace(s, "&", "&amp;"), "<", "&lt;"), ">", "&gt;")
+}
+
+// The text of a piece of HTML, without its tags.
+fn plain(html str) str {
+	out := make([]byte, 0)
+	i := 0
+	while i < len(html) {
+		at := find_from(html, "<", i)
+		end := -1
+		if at >= 0 { end = find_from(html, ">", at) }
+		if end < 0 { break }
+		push(out, html[i..at])
+		i = end + 1
+	}
+	push(out, html[i..])
+	return decode(str(out))
+}
+
+// Names and what they stand for, in turn.
+const _ENTITIES = ["amp", "&", "lt", "<", "gt", ">", "quot", "\"", "apos", "'", "nbsp", "\xc2\xa0", "copy", "©", "reg", "®", "trade", "™", "hellip", "…", "mdash", "—", "ndash", "–", "lsquo", "‘", "rsquo", "’", "ldquo", "“", "rdquo", "”", "laquo", "«", "raquo", "»", "middot", "·", "bull", "•", "times", "×", "deg", "°", "larr", "←", "rarr", "→", "euro", "€", "sect", "§", "auml", "ä", "ouml", "ö", "uuml", "ü", "szlig", "ß", "eacute", "é"]
+
+// Text with its entities replaced: the numbers and the common names.
+fn decode(s str) str {
+	if !contains(s, "&") { return s }
+	out := make([]byte, 0)
+	i := 0
+	while i < len(s) {
+		n := 0
+		if s[i] == '&' { n = _entity_size(s, i) }
+		if n == 0 {
+			append(out, s[i])
+			i += 1
+			continue
+		}
+		push(out, _entity(s[i + 1..i + n - 1]) or s[i..i + n])
+		i += n
+	}
+	return str(out)
+}
+
+fn _entity(name str) ?str {
+	if name[0] != '#' {
+		for i, known in _ENTITIES {
+			if i % 2 == 0 && known == name { return _ENTITIES[i + 1] }
+		}
+		return none
+	}
+	code := 0
+	hex := name[1] == 'x' || name[1] == 'X'
+	for c in lower(name[if_int(hex, 2, 1)..]) {
+		if hex {
+			code = code * 16 + if_int(is_digit(c), c - '0', c - 'a' + 10)
+		} else {
+			code = code * 10 + c - '0'
+		}
+	}
+	if code == 0 || code > 0x10ffff || (code >= 0xd800 && code < 0xe000) { return "\xef\xbf\xbd" }
+	return _utf8(code)
+}
+
+fn _utf8(c int) str {
+	b := make([]byte, 0)
+	if c < 0x80 {
+		append(b, byte(c))
+	} else if c < 0x800 {
+		append(b, byte(0xc0 | c >> 6))
+		append(b, byte(0x80 | c & 63))
+	} else {
+		if c < 0x10000 {
+			append(b, byte(0xe0 | c >> 12))
+		} else {
+			append(b, byte(0xf0 | c >> 18))
+			append(b, byte(0x80 | (c >> 12) & 63))
+		}
+		append(b, byte(0x80 | (c >> 6) & 63))
+		append(b, byte(0x80 | c & 63))
+	}
+	return str(b)
+}
+
+// The length of the entity at i, such as &amp; or &#8211;, or 0.
+fn _entity_size(s str, i int) int {
+	k := i + 1
+	if k < len(s) && s[k] == '#' {
+		k += 1
+		hex := k < len(s) && (s[k] == 'x' || s[k] == 'X')
+		if hex { k += 1 }
+		from := k
+		while k < len(s) && k - from < 8 && (is_digit(s[k]) || (hex && _is_hex(s[k]))) { k += 1 }
+		if k == from || k - from > if_int(hex, 6, 7) { return 0 }
+	} else {
+		from := k
+		while k < len(s) && k - from < 33 && (is_letter(s[k]) || (k > from && is_digit(s[k]))) { k += 1 }
+		if k - from < 2 { return 0 }
+	}
+	if k == len(s) || s[k] != ';' { return 0 }
+	return k + 1 - i
+}
+
+fn _is_hex(c byte) bool {
+	return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+fn _is_mark(c byte) bool {
+	return (c >= '!' && c <= '/') || (c >= ':' && c <= '@') || (c >= '[' && c <= '`') || (c >= '{' && c <= '~')
+}
+
+// Text without the backslashes before punctuation, and with its entities replaced.
+fn unescape(s str) str {
+	if !contains(s, "\\") { return decode(s) }
+	out := make([]byte, 0)
+	from := 0
+	i := 0
+	while i < len(s) {
+		if s[i] == '\\' && i + 1 < len(s) && _is_mark(s[i + 1]) {
+			push(out, decode(s[from..i]))
+			append(out, s[i + 1])
+			i += 2
+			from = i
+		} else {
+			i += 1
+		}
+	}
+	push(out, decode(s[from..]))
+	return str(out)
+}
+
+// ---- signs ----
+
+// Text without the line breaks at its end.
+fn trim_lines(s str) str {
+	end := len(s)
+	while end > 0 && s[end - 1] == '\n' { end -= 1 }
+	return s[..end]
+}
+
+fn trim_end(s str) str {
+	end := len(s)
+	while end > 0 && is_space(s[end - 1]) { end -= 1 }
+	return s[..end]
+}
+
+// How many bytes the sign at i has; 1 for a byte that begins none.
+fn _char_size(s str, i int) int {
+	c := s[i]
+	n := 1
+	if c >= 0xf0 { n = 4 } else if c >= 0xe0 { n = 3 } else if c >= 0xc0 { n = 2 }
+	if i + n > len(s) { return 1 }
+	return n
+}
+
+fn _code_at(s str, i int) int {
+	n := _char_size(s, i)
+	if n == 1 { return s[i] }
+	code := s[i] & if_int(n == 2, 31, if_int(n == 3, 15, 7))
+	for k in 1..n { code = code << 6 | s[i + k] & 63 }
+	return code
+}
+
+// Letters and numbers are OTHER. Beyond ASCII whole ranges are taken together: the signs of
+// Latin-1, the general punctuation, arrows, mathematics, shapes, pictures, and those of Asia.
+fn _char_class(s str, i int) Class {
+	c := _code_at(s, i)
+	if c < 128 {
+		if is_space(s[i]) || c == 12 { return SPACE }
+		if _is_mark(s[i]) { return PUNCTUATION }
+		return OTHER
+	}
+	if c == 0xa0 || c == 0x1680 || (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 || c == 0x202f || c == 0x205f || c == 0x3000 { return SPACE }
+	latin := c < 0xc0 && !(c == 0xaa || c == 0xb2 || c == 0xb3 || c == 0xb5 || c == 0xb9 || c == 0xba || (c >= 0xbc && c <= 0xbe))
+	if latin || c == 0xd7 || c == 0xf7 || (c >= 0x2010 && c <= 0x206f) || (c >= 0x20a0 && c <= 0x20cf) { return PUNCTUATION }
+	if (c >= 0x2190 && c <= 0x245f) || (c >= 0x2500 && c <= 0x2775) || (c >= 0x2794 && c <= 0x2bff) || (c >= 0x3001 && c <= 0x3003) { return PUNCTUATION }
+	if (c >= 0x3008 && c <= 0x3020) || (c >= 0xfe10 && c <= 0xfe6b) || (c >= 0xff01 && c <= 0xff0f) || (c >= 0x1f300 && c <= 0x1faff) { return PUNCTUATION }
+	return OTHER
+}
+
+// The sign before place i.
+fn _class_before(s str, i int) Class {
+	k := i - 1
+	while k > 0 && s[k] & 0xc0 == 0x80 && i - k < 4 { k -= 1 }
+	return _char_class(s, k)
+}
+
+// ---- tags ----
+
+// Where the tag of HTML at i ends, or -1 when there is none: <a href="x">, </a>, <br/>.
+fn tag_end(s str, i int) int {
+	k := i + 1
+	closing := k < len(s) && s[k] == '/'
+	if closing { k += 1 }
+	if k >= len(s) || !is_letter(s[k]) { return -1 }
+	while k < len(s) && (is_letter(s[k]) || is_digit(s[k]) || s[k] == '-') { k += 1 }
+	if closing {
+		k = _after_spaces(s, k)
+		if k < len(s) && s[k] == '>' { return k + 1 }
+		return -1
+	}
+	while true {
+		next := _after_spaces(s, k)
+		if next >= len(s) { return -1 }
+		if s[next] == '>' { return next + 1 }
+		if s[next] == '/' {
+			if next + 1 < len(s) && s[next + 1] == '>' { return next + 2 }
+			return -1
+		}
+		if next == k || !(is_letter(s[next]) || s[next] == '_' || s[next] == ':') { return -1 }
+		k = next
+		while k < len(s) && (is_letter(s[k]) || is_digit(s[k]) || contains("_.:-", chr(s[k]))) { k += 1 }
+		equal := _after_spaces(s, k)
+		if equal < len(s) && s[equal] == '=' {
+			k = _value_end(s, _after_spaces(s, equal + 1))
+			if k < 0 { return -1 }
+		}
+	}
+	return -1
+}
+
+fn _value_end(s str, i int) int {
+	if i >= len(s) { return -1 }
+	if s[i] == '"' || s[i] == '\'' {
+		end := find_from(s, chr(s[i]), i + 1)
+		if end < 0 { return -1 }
+		return end + 1
+	}
+	k := i
+	while k < len(s) && !is_space(s[k]) && !contains("\"'=<>`", chr(s[k])) { k += 1 }
+	if k == i { return -1 }
+	return k
+}
+
+fn _after_spaces(s str, i int) int {
+	k := i
+	while k < len(s) && is_space(s[k]) { k += 1 }
+	return k
+}
+
+test "signs" {
+	assert decode("a &lt; b &#8211; &unknown; &") == "a < b – &unknown; &"
+	assert plain("<b>x</b> &amp; <i>y") == "x & y"
+	assert unescape("\\*a\\b") == "*a\\b"
+	assert tag_end("<a href='x>' b=c />d", 0) == 19
+	assert tag_end("<a href='x", 0) == -1
+}

@@ -1,0 +1,175 @@
+// Markdown to HTML: CommonMark with the tables of GitHub. import "markdown"
+//
+// The text is read once, line by line, into blocks (blocks.lych), and the text of each block
+// once, sign by sign (inline.lych), so the time grows with the length of the text whatever is
+// in it. What a page wants otherwise than usual, it says with functions in Options.
+
+struct Options {
+	// Lets HTML in the text through. Without it HTML is shown as text, and an address with a
+	// scheme such as javascript: becomes #blocked: for text written by strangers.
+	html bool
+	// The address to write for one in the text; image is true for a picture.
+	link ?fn(str, bool) str
+	// The HTML of a block of code: its language ("" when it names none) and its text.
+	code ?fn(str, str) str
+	// The HTML of a heading.
+	heading ?fn(Heading) str
+}
+
+// A heading: id is its anchor, html what stands in it.
+struct Heading { level int  id str  html str }
+
+struct Page { html str  headings []Heading }
+
+// The HTML of a text of which nothing is known: no HTML of its own and no unsafe links.
+fn html(text str) str {
+	return page(text, Options{}).html
+}
+
+// The HTML of a text and the list of its headings.
+fn page(text str, options Options) Page {
+	refs := make(map[str]_Ref)
+	doc := _read_blocks(text, refs, options.html)
+	r := _Render{out: make([]byte, 0), refs: refs, o: options, ids: make(map[str]int), room: max(100000, len(text))}
+	_render_all(r, doc.kids, false)
+	return Page{html: str(r.out), headings: r.headings}
+}
+
+// The HTML of one line of text, without a paragraph around it.
+fn line(text str) str {
+	return _inline_text(_Render{out: make([]byte, 0), refs: make(map[str]_Ref), o: Options{}}, trim(text))
+}
+
+// The anchor of a heading as GitHub makes it: lower case, spaces as dashes, no punctuation.
+fn anchor(title str) str {
+	out := make([]byte, 0)
+	s := lower(trim(title))
+	i := 0
+	while i < len(s) {
+		n := _char_size(s, i)
+		if s[i] == ' ' {
+			append(out, '-')
+		} else if s[i] == '-' || s[i] == '_' || is_letter(s[i]) || is_digit(s[i]) || (n > 1 && _char_class(s, i) == OTHER) {
+			push(out, s[i..i + n])
+		}
+		i += n
+	}
+	return str(out)
+}
+
+// ---- blocks to HTML ----
+
+struct _Render {
+	out []byte
+	refs map[str]_Ref
+	o Options
+	// The anchors, each with the number to try when it comes again.
+	ids map[str]int
+	headings []Heading
+	// What references may still add to the page: a long address used often stops there.
+	room int
+}
+
+fn _render_all(r _Render, blocks []_Block, tight bool) {
+	for b in blocks { _render(r, b, tight) }
+}
+
+// A block and a line break after it. tight: paragraphs are without <p>, as in a list whose
+// items have no empty lines between them.
+fn _render(r _Render, b _Block, tight bool) {
+	match b.kind {
+		Paragraph {
+			if tight {
+				_inline(r, b.text)
+				return
+			}
+			push(r.out, "<p>")
+			_inline(r, b.text)
+			push(r.out, "</p>")
+		}
+		Title { _heading(r, b) }
+		Rule { push(r.out, "<hr />") }
+		Code { push(r.out, _code(r, b)) }
+		Html { push(r.out, b.text) }
+		Quote {
+			push(r.out, "<blockquote>\n")
+			_render_all(r, b.kids, false)
+			push(r.out, "</blockquote>")
+		}
+		Listing {
+			tag := if_else(b.ordered, "ol", "ul")
+			push(r.out, "<${tag}")
+			if b.ordered && b.start != 1 { push(r.out, " start=\"${b.start}\"") }
+			push(r.out, ">\n")
+			for item in b.kids { _item(r, item, !b.loose) }
+			push(r.out, "</${tag}>")
+		}
+		Table { _table(r, b) }
+		else { _render_all(r, b.kids, tight) }
+	}
+	append(r.out, '\n')
+}
+
+fn _item(r _Render, item _Block, tight bool) {
+	push(r.out, "<li>")
+	for i, b in item.kids {
+		if !(tight && b.kind == Paragraph) {
+			if i == 0 || (tight && item.kids[i - 1].kind == Paragraph) { append(r.out, '\n') }
+		}
+		_render(r, b, tight)
+	}
+	push(r.out, "</li>\n")
+}
+
+fn _heading(r _Render, b _Block) {
+	inner := _inline_text(r, b.text)
+	id := anchor(plain(inner))
+	if n := r.ids[id] {
+		k := n
+		while has(r.ids, "${id}_${k}") { k += 1 }
+		r.ids[id] = k + 1
+		id = "${id}_${k}"
+	}
+	r.ids[id] = 1
+	h := Heading{level: b.level, id: id, html: inner}
+	append(r.headings, h)
+	if own := r.o.heading {
+		push(r.out, own(h))
+	} else {
+		push(r.out, "<h${h.level} id=\"${escape(id)}\">${inner}</h${h.level}>")
+	}
+}
+
+fn _code(r _Render, b _Block) str {
+	if own := r.o.code { return own(b.info, b.text) }
+	class := if_else(b.info == "", "", " class=\"language-${escape(b.info)}\"")
+	return "<pre><code${class}>${escape(b.text)}</code></pre>"
+}
+
+fn _table(r _Render, b _Block) {
+	push(r.out, "<table>\n<thead>\n")
+	for i, row in b.rows {
+		if i == 1 { push(r.out, "<tbody>\n") }
+		tag := if_else(i == 0, "th", "td")
+		push(r.out, "<tr>\n")
+		for k, side in b.sides {
+			style := if_else(side == "", "", " style=\"text-align: ${side};\"")
+			push(r.out, "<${tag}${style}>")
+			if k < len(row) { _inline(r, row[k]) }
+			push(r.out, "</${tag}>\n")
+		}
+		push(r.out, "</tr>\n")
+		if i == 0 { push(r.out, "</thead>\n") }
+	}
+	if len(b.rows) > 1 { push(r.out, "</tbody>\n") }
+	push(r.out, "</table>")
+}
+
+fn if_else(yes bool, a str, b str) str {
+	if yes { return a }
+	return b
+}
+
+test "blocks" {
+	assert html("# A `b`\n\ntext\nmore\n\n- x\n- y\n\n1. a\n\n2. b\n") == "<h1 id=\"a-b\">A <code>b</code></h1>\n<p>text\nmore</p>\n<ul>\n<li>x</li>\n<li>y</li>\n</ul>\n<ol>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ol>\n"
+}
