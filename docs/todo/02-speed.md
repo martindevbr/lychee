@@ -1,6 +1,6 @@
 # 2. Speed
 
-Where it stands: [the scoreboard](../MEASUREMENTS.md#scoreboard), measured with 0.20 on a quiet machine.
+Where it stands: [the scoreboard](../MEASUREMENTS.md#scoreboard), measured with 0.29.2 on a quiet machine.
 
 ## 2.1 Loops: what is left (P3, M)
 
