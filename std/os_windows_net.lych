@@ -147,22 +147,19 @@ fn __os_resolve(host str, port int) [][]byte {
 // A TCP connection to the address, or -1 when it is refused or fails, -2 after timeout_ms.
 fn __os_connect(addr []byte, timeout_ms int) int {
 	fam := addr[0] | (addr[1] << 8)
+	if fam == 2 && addr[4] == 127 {
+		since := time_ms()
+		s := __connect_here(addr, min(timeout_ms, 1000))
+		// A refusal takes half a second. After a whole one nobody has answered: a busy machine loses
+		// packets even here, and then the caller's limit counts.
+		if s != -1 || timeout_ms <= 1000 || time_ms() - since < 900 { return s }
+	}
 	s := __socket(fam, 1, 6)
 	if s == -1 { return -1 }
 	mode := make([]int, 1)
 	mode[0] = 1
-	// FIONBIO: connect without blocking, then wait for it with a limit. A connection to
-	// this machine (127.x.x.x) is made blocking: it cannot hang, and waiting for it with
-	// select often costs a timer tick of 15 ms on Windows.
-	if fam != 2 || addr[4] != 127 {
-		__ioctlsocket(s, 2147772030, mode)
-	} else {
-		// TCP_MAXRTMS bounds the retries of the handshake, which Windows repeats even on
-		// a refusal.
-		lim := make([]int, 1)
-		lim[0] = min(timeout_ms, 1000)
-		__setsockopt(s, 6, 14, lim, 4)
-	}
+	// FIONBIO: connect without blocking, then wait for it with a limit.
+	__ioctlsocket(s, 2147772030, mode)
 	r := __connect(s, addr, len(addr))
 	if r != 0 {
 		w := make([]int, 65)
@@ -191,10 +188,35 @@ fn __os_connect(addr []byte, timeout_ms int) int {
 	}
 	mode[0] = 0
 	__ioctlsocket(s, 2147772030, mode)
-	// TCP_NODELAY: a request leaves at once instead of waiting for more data.
+	__no_delay(s)
+	return s
+}
+
+// TCP_NODELAY: a request leaves at once instead of waiting for more data.
+fn __no_delay(s int) {
 	one := make([]int, 1)
 	one[0] = 1
 	__setsockopt(s, 6, 1, one, 4)
+}
+
+// The same for a connection to this machine (127.x.x.x), which is made blocking: it cannot hang, and waiting for it
+// with select often costs a timer tick of 15 ms on Windows.
+fn __connect_here(addr []byte, ms int) int {
+	s := __socket(2, 1, 6)
+	if s == -1 { return -1 }
+	// TCP_MAXRTMS bounds the retries of the handshake, which Windows repeats even on a refusal.
+	lim := make([]int, 1)
+	lim[0] = ms
+	__setsockopt(s, 6, 14, lim, 4)
+	if __connect(s, addr, len(addr)) != 0 {
+		__closesocket(s)
+		return -1
+	}
+	// It would hold for the whole connection, and end it when a busy machine has to repeat a packet for
+	// so long. TCP_MAXRT is the same limit in seconds, and only that one takes the 0 of the system back.
+	lim[0] = 0
+	__setsockopt(s, 6, 5, lim, 4)
+	__no_delay(s)
 	return s
 }
 
