@@ -25,7 +25,7 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | Allocation (building trees) | 0.038 s | 0.92 s | 0.25 s | 6.6 times faster than Rust, 1.7 times faster than Go |
 | Text and maps | 0.046 s | 0.29 s | 0.16 s | 3.4 times faster than Rust, 2.5 times faster than Go; on Linux level with C |
 | JSON into structs, 5.3 MB | 0.010 s | 0.134 s (json + dataclasses) | not measured | 13 times faster than Python, 7 times faster than the Json tree |
-| Closures and generics (filter, map, fold, sort by key) | 0.070 s | 2.2 s | 0.066 s | 1.05 times the Rust time on Windows, 0.89 on Linux ([0.73 without pauses](#idle)) |
+| Closures and generics (filter, map, fold, sort by key) | 0.070 s | 2.2 s | 0.066 s | 1.05 times the Rust time on Windows, 0.89 on Linux ([0.73 without pauses](#a-pause-before-a-program)) |
 | HTTP server, 64 keep-alive connections, Windows, on a laptop (i5-12450HX) | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run; [the ceiling of a desktop](measurements/http-server.md) |
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
 | CPU-parallel (primes, 12 threads) | 0.21 s | 9.8 s (processes) | 0.21 s | level with Rust on both systems |
@@ -74,7 +74,9 @@ The model figures come from eleven sessions of one model (Claude Haiku) on six t
 
 Measured with 0.29.2 on 23 December 2026. Against Rust, Lychee is ahead in all rows but three: `pipeline` on Windows, 5% behind, and `parallel`, level on both systems. Against C on Linux it is ahead on allocation (1.2 times gcc) and level, within 10%, on start-up, calls and arithmetic (4% behind gcc) and text (3% ahead). It is far ahead of C on `pipeline` only because the C program sorts with `qsort`, which calls a function for each comparison; Rust is the fair neighbour there.
 
-<a id="idle"></a>**A pause before a program costs Lychee time on this Linux.** `pipeline` takes 57 ms when it runs at once after another program and 69 to 72 ms after a pause of two seconds, as here, where Python runs before it; 0.20 to 0.29.2 build equally fast programs. Rust (76 ms) and C take the same time in both cases. Lychee takes its memory in pages of 2 MB. The likely reason is that WSL 2 gives such free pages back to Windows while nothing runs, and has to ask for them again; small pages stay. We have not measured a Linux without a virtual machine. The table has the slower figure.
+### A pause before a program
+
+On this Linux it costs Lychee time. `pipeline` takes 57 ms when it runs at once after another program and 69 to 72 ms after a pause of two seconds, as here, where Python runs before it; 0.20 to 0.29.2 build equally fast programs. Rust (76 ms) and C take the same time in both cases. Lychee takes its memory in pages of 2 MB. The likely reason is that WSL 2 gives such free pages back to Windows while nothing runs, and has to ask for them again; small pages stay. We have not measured a Linux without a virtual machine. The table has the slower figure.
 
 ### Charts
 
