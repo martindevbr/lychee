@@ -4,6 +4,15 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.27.1
+
+Repairs in `std/db` for the rare moments when the system refuses something. Please update if a program of yours keeps data.
+
+- **`db_check(db)`** gives one line for each thing that is wrong in a database, and `[]` when it is sound. If several threads shared a database under 0.26.0 and wrote inside `db_snapshot`, run it once: `for line in db_check(db) { println(line) }`. A commit that was lost without leaving a trace cannot be seen this way. A damaged file is repaired by copying what can be read into a new database.
+- When the disk refuses to take the main file, the database closes and keeps its log. Before, the program went on, and data could be lost later.
+- A commit that failed and could not be cut from the log can no longer come back after a crash.
+- An error inside `std/db`, or the end of the stack, no longer leaves other threads waiting.
+
 ## 0.27.0
 
 Servers on Windows that take a crowd at once, programs that say when memory is short, and faults that whole random programs found.
