@@ -34,3 +34,21 @@ fn reveal(text str) str {
 fn _peek[T](x T) T {
 	return x
 }
+
+enum Outcome[A, B] {
+	Good(A)
+	Bad(B)
+	Vague
+}
+
+fn try_all[A, B](xs []A, f fn(A) !B) []Outcome[B, str] {
+	out := make([]Outcome[B, str], 0)
+	for x in xs {
+		v := f(x) catch e {
+			append(out, Bad(e))
+			continue
+		}
+		append(out, Good(v))
+	}
+	return out
+}

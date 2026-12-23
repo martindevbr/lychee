@@ -329,6 +329,39 @@ fn empty_map(args []U) bool {
 	}
 }
 
+// A type parameter that is ?T in the type of the place and T by a value: the value goes into the
+// optional, as everywhere.
+fn fill_opts(c Ck, more map[str]int, b map[str]int) {
+	for n, t in more {
+		if tree.tt_is_opt(c.tt, t) && has(b, n) && (b[n] == c.tt.a[t] || b[n] == tree.TY_NONE) { b[n] = t }
+	}
+}
+
+// Expressions for which the type of the place counts, even where they have one of their own: as
+// `Good("a")` for an Outcome[?str, int].
+fn by_place(c Ck, u U) bool {
+	match u.k {
+		UStruct(n, _, _, targs) { return len(targs) == 0 && has(c.gstructs, resolve(c, n)) }
+		UCall(n, _) {
+			vn := resolve(c, n)
+			if var_type(c, n) < 0 && has(c.variants, vn) && has(c.genums, c.variants[vn].en) { return true }
+		}
+		UMethod(o, n, _) {
+			match o.k {
+				UIdent(a) {
+					vn := member_of(c, a, n)
+					if var_type(c, a) < 0 && has(c.variants, vn) && has(c.genums, c.variants[vn].en) { return true }
+				}
+				else { }
+			}
+		}
+		UNone { return true }
+		UList(items) { return any(items, i => by_place(c, i)) }
+		else { }
+	}
+	return deferrable(c, u)
+}
+
 // Expressions that take their type from where they are used: function literals, the
 // variants without values of generic enums, and lists of them. In a call they are checked
 // after the other arguments, with the parameter type as the expected type.
@@ -337,10 +370,7 @@ fn deferrable(c Ck, u U) bool {
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return true }
 		UIdent(n) {
 			if var_type(c, n) >= 0 { return false }
-			vn := resolve(c, n)
-			if !has(c.variants, vn) { return false }
-			v := c.variants[vn]
-			return len(v.tys) == 0 && has(c.genums, v.en)
+			return open_variant(c, resolve(c, n), true)
 		}
 		UList(items) {
 			for i in items {
@@ -353,7 +383,13 @@ fn deferrable(c Ck, u U) bool {
 		// `Maybe.Nothing` is `Nothing`.
 		UField(o, n) {
 			match o.k {
-				UIdent(en) { return var_type(c, en) < 0 && has(c.genums, resolve(c, en)) && deferrable(c, U{k: UIdent(n), pos: u.pos}) }
+				UIdent(en) {
+					if var_type(c, en) >= 0 { return false }
+					// `csv.Nothing`, of a file imported as csv.
+					iname := member_of(c, en, n)
+					if iname != "" { return open_variant(c, iname, true) }
+					return has(c.genums, resolve(c, en)) && deferrable(c, U{k: UIdent(n), pos: u.pos})
+				}
 				else { return false }
 			}
 		}
@@ -361,25 +397,41 @@ fn deferrable(c Ck, u U) bool {
 			// `{}` takes its types from where it is used.
 			if n == "__map_of" { return empty_map(args) }
 			// A variant such as `Ok(1)` of `enum Result[T, E]`, whose values do not tell E.
-			vn := resolve(c, n)
-			if var_type(c, n) < 0 && has(c.variants, vn) && has(c.genums, c.variants[vn].en) {
-				v := c.variants[vn]
-				return any(c.genums[v.en].tparams, t => !any(v.tys, ty => mentions(c.tt, ty, t)))
+			return var_type(c, n) < 0 && open_call(c, resolve(c, n))
+		}
+		UMethod(o, n, args) {
+			match o.k {
+				UIdent(a) { return var_type(c, a) < 0 && open_call(c, member_of(c, a, n)) }
+				else { return false }
 			}
-			// A generic function whose result has a type parameter that no parameter has.
-			g := resolve(c, n)
-			if var_type(c, n) >= 0 || !has(c.gfuncs, g) { return false }
-			for t in c.gfuncs[g].tparams {
-				found := false
-				for p in c.g_ptys[g] {
-					if mentions(c.tt, p, t) { found = true }
-				}
-				if !found { return true }
-			}
-			return false
 		}
 		else { return false }
 	}
+}
+
+// Whether the variant with this inner name leaves a type parameter of its enum open.
+fn open_variant(c Ck, name str, bare bool) bool {
+	if !has(c.variants, name) { return false }
+	v := c.variants[name]
+	if !has(c.genums, v.en) || (bare && len(v.tys) > 0) { return false }
+	return any(c.genums[v.en].tparams, t => !any(v.tys, ty => mentions(c.tt, ty, t)))
+}
+
+// The same for a call of a variant, or of a generic function whose result has a type parameter that
+// no parameter has.
+fn open_call(c Ck, name str) bool {
+	if open_variant(c, name, false) { return true }
+	if !has(c.gfuncs, name) { return false }
+	return any(c.gfuncs[name].tparams, t => !any(c.g_ptys[name], p => mentions(c.tt, p, t)))
+}
+
+// The inner name of `a.name` where a names a file and that has this name, or "".
+fn member_of(c Ck, a str, name str) str {
+	g := alias_file(c, a)
+	if g < 0 || g >= len(c.m.exports) { return "" }
+	found := c.m.exports[g][name] or []
+	if len(found) != 1 { return "" }
+	return found[0]
 }
 
 // True when type t mentions the type parameter n.

@@ -465,7 +465,7 @@ filter(xs []T, keep fn(T) bool) []T      the elements for which keep is true
 fold(xs []T, init A, f fn(A, T) A) A     f(f(init, xs[0]), xs[1]) and so on
 any(xs []T, f fn(T) bool) bool           all(xs []T, f fn(T) bool) bool
 sum(xs []int) int
-sort_by(xs []T, key fn(T) K)             sorts in place by a key (int, float or str), stable
+sort_by(xs []T, key fn(T) K)             sorts in place by a key (int, float, byte or str), stable; nan last
 sort(xs []T, before fn(T, T) bool)       sorts in place, stable
 ```
 
@@ -600,7 +600,7 @@ The exact rules. `tests/numbers.lych` holds one test for each, and `tests/tools/
 
 The compiler removes an overflow check where it can prove the result fits (see [Integer overflow](#integer-overflow)), and for a left side that is never negative it divides by a power of two with one shift.
 
-**float** is a 64-bit IEEE 754 number. `+ - * /` round to the nearest float; dividing by zero gives `inf`, `-inf` or `nan` and never stops the program. Comparisons with `nan` are false, except `!=`, which is true. `-0.0 == 0.0`.
+**float** is a 64-bit IEEE 754 number. `+ - * /` round to the nearest float; dividing by zero gives `inf`, `-inf` or `nan` and never stops the program. Comparisons with `nan` are false, except `!=`, which is true. A list, map, struct or enum with a `nan` inside equals no other one, but it does equal itself: `xs == xs`. `-0.0 == 0.0`.
 
 | Operation | Result |
 |---|---|

@@ -105,3 +105,23 @@ test "typed JSON and type arguments through an alias" {
 	assert s.level == 2
 	assert json_encode([s]) == "[{\"level\":2}]"
 }
+
+fn outcome(s str) !ty.Outcome[int, str] {
+	if s == "" { fail "empty" }
+	return ty.Good(parse_int(s)?)
+}
+
+test "variants of a generic enum of another file take their type from the place" {
+	c := make(chan ty.Outcome[int, str])
+	send(c, ty.Vague)
+	send(c, ty.Bad("b"))
+	send(c, ty.Good(3))
+	assert recv(c)? == ty.Vague && recv(c)? == ty.Bad("b") && ty.Good(3) == recv(c)?
+	a := outcome("") catch e { ty.Vague }
+	b := outcome("") catch e { ty.Bad(e) }
+	d := outcome("") or ty.Good(4)
+	assert [a, b, d, ty.Vague] == [ty.Vague, ty.Bad("empty"), ty.Good(4), a]
+	assert ty.try_all(["5", "x"], outcome) == [ty.Good(outcome("5")?), ty.Bad("not a number: 'x'")]
+	n := parse_int("x") catch e { len(ty.none_of[int]()) }
+	assert n == 0
+}
