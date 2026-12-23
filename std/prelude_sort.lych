@@ -262,116 +262,80 @@ fn sum[T](xs []T) T {
 	return s
 }
 
+// Makes ints of the n floats at ka that sort like them, both zeros as one and nan behind all.
+fn __float_keys(ka int, n int) {
+	for i in 0..n {
+		k := __ld(ka + i * 8)
+		// Without its sign, a nan is above infinity.
+		if k & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 { k = 0x7FFFFFFFFFFFFFFF }
+		if k < 0 { k = __wsub(1 << 63, k) }
+		__st(ka + i * 8, k)
+	}
+}
+
+// Sorts the n words at ka as ints, and moves the n words at pa with them. Equal keys keep their order.
+fn __sort_keys(ka int, pa int, n int) {
+	i := 1
+	while i < n && __ld(ka + i * 8 - 8) <= __ld(ka + i * 8) { i += 1 }
+	if i >= n { return }
+	if n >= 100 {
+		__radix(ka, pa, n)
+		return
+	}
+	while i < n {
+		k := __ld(ka + i * 8)
+		w := __ld(pa + i * 8)
+		j := i
+		while j > 0 && __ld(ka + j * 8 - 8) > k {
+			__st(ka + j * 8, __ld(ka + j * 8 - 8))
+			__st(pa + j * 8, __ld(pa + j * 8 - 8))
+			j -= 1
+		}
+		__st(ka + j * 8, k)
+		__st(pa + j * 8, w)
+		i += 1
+	}
+}
+
 // Sorts in place by a key of each element (int, float or str), keeping the order of equal keys.
+// nan goes to the end. The function must not change the list.
 fn sort_by[T, K](xs []T, key fn(T) K) {
 	n := len(xs)
 	if n < 2 { return }
 	ks := make([]K, 0)
 	for x in xs { append(ks, key(x)) }
-	// Each key moves with a word of payload: the element itself, or its position in a list of
-	// bytes. Both lists of keys always hold the same keys, and the payload words are a copy
-	// of the elements, so words move without counting.
-	alt := ks[..]
-	ka := __ld(__addr(ks) + 16)
-	kb := __ld(__addr(alt) + 16)
+	// Everything below counts on n elements and n keys.
+	if len(ks) != n || len(xs) != n { __trap("the key function changed the length of the list", "sort_by") }
+	i := 1
+	while i < n && ks[i - 1] <= ks[i] { i += 1 }
+	if i == n { return }
+	// Each key is a word, and moves with a word of payload: the element itself, or its position in
+	// a list of bytes. The payload words are a copy of the elements, so words move without counting.
+	ka := __raw(n * 8)
 	pa := __raw(n * 8)
-	pb := __raw(n * 8)
+	from := __ld(__addr(ks) + 16)
+	if __wide(ks) == 0 {
+		for i in 0..n { __st(ka + i * 8, __ldb(from + i)) }
+	} else {
+		__copy(ka, from, n * 8)
+		if __ints(ks) == 0 && __tid(__addr(ks)) == 0 { __float_keys(ka, n) }
+	}
 	xb := __ld(__addr(xs) + 16)
 	if __wide(xs) == 1 {
 		__copy(pa, xb, n * 8)
 	} else {
-		for i in 0..n { __st(__word(pa, i), i) }
+		for i in 0..n { __st(pa + i * 8, i) }
 	}
-	lo := 0
-	sorted := false
-	if __ints(ks) == 1 && n >= 100 {
-		__radix(ka, pa, n)
-		lo = n
-		sorted = true
-	}
-	// Texts, the only keys that are references.
-	if __ints(ks) == 0 && __tid(__addr(ks)) == 1 {
-		__sort_texts(ka, pa, n)
-		lo = n
-		sorted = true
-	}
-	while lo < n {
-		hi := min(lo + 16, n)
-		for i in lo..hi {
-			v := ks[i]
-			w := __ld(__word(ka, i))
-			pw := __ld(__word(pa, i))
-			j := i
-			while j > lo && v < ks[j - 1] {
-				__st(__word(ka, j), __ld(__word(ka, j - 1)))
-				__st(__word(pa, j), __ld(__word(pa, j - 1)))
-				j -= 1
-			}
-			__st(__word(ka, j), w)
-			__st(__word(pa, j), pw)
-		}
-		lo = hi
-	}
-	src := ks
-	dst := alt
-	width := 16
-	if sorted { width = n }
-	while width < n {
-		lo = 0
-		while lo < n {
-			mid := min(lo + width, n)
-			hi := min(lo + 2 * width, n)
-			a := lo
-			b := mid
-			k := lo
-			// Two runs already in order are copied as they are.
-			if mid < hi && !(src[mid] < src[mid - 1]) {
-				__copy(__word(kb, lo), __word(ka, lo), (hi - lo) * 8)
-				__copy(__word(pb, lo), __word(pa, lo), (hi - lo) * 8)
-				lo = hi
-				continue
-			}
-			while a < mid && b < hi {
-				if src[b] < src[a] {
-					__st(__word(kb, k), __ld(__word(ka, b)))
-					__st(__word(pb, k), __ld(__word(pa, b)))
-					b += 1
-				} else {
-					__st(__word(kb, k), __ld(__word(ka, a)))
-					__st(__word(pb, k), __ld(__word(pa, a)))
-					a += 1
-				}
-				k += 1
-			}
-			if a < mid {
-				__copy(__word(kb, k), __word(ka, a), (mid - a) * 8)
-				__copy(__word(pb, k), __word(pa, a), (mid - a) * 8)
-			}
-			if b < hi {
-				__copy(__word(kb, k), __word(ka, b), (hi - b) * 8)
-				__copy(__word(pb, k), __word(pa, b), (hi - b) * 8)
-			}
-			lo = hi
-		}
-		swap := src
-		src = dst
-		dst = swap
-		t := ka
-		ka = kb
-		kb = t
-		t = pa
-		pa = pb
-		pb = t
-		width = width * 2
-	}
+	// Texts are the only keys that are references.
+	if __tid(__addr(ks)) == 1 { __sort_texts(ka, pa, n) } else { __sort_keys(ka, pa, n) }
 	if __wide(xs) == 1 {
 		__copy(xb, pa, n * 8)
 	} else {
 		old := xs[..]
-		for i in 0..n { xs[i] = old[__ld(__word(pa, i))] }
+		for i in 0..n { xs[i] = old[__ld(pa + i * 8)] }
 	}
+	__rawfree(ka)
 	__rawfree(pa)
-	__rawfree(pb)
 }
 
 // sort(xs, before) for one element type and one function: a merge sort with before called
@@ -439,7 +403,15 @@ fn __msort[T](xs []T, before fn(T, T) bool) {
 		eb = t
 		width = width * 2
 	}
-	__copy(__ld(__addr(xs) + 16), ea, n * 8)
+	if len(xs) != n { return }
+	// The words change places instead of being copied: should before have put others into xs,
+	// then src lets go of those.
+	xb := __ld(__addr(xs) + 16)
+	for i in 0..n {
+		w := __ld(xb + i * 8)
+		__st(xb + i * 8, __ld(ea + i * 8))
+		__st(ea + i * 8, w)
+	}
 }
 
 // The same for elements of one byte, by index.
