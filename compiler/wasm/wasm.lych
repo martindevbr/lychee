@@ -61,6 +61,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	roots := [entry, cx.index["flush"]]
 	if !threads { back.texts(p, roots) }
 	opt.run_noted(p.funcs, o, p.copies)
+	lower.let_go(cx, p.funcs)
 	if !threads {
 		back.keep(p, roots, o)
 		back.calm(p)

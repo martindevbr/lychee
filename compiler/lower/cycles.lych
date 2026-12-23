@@ -9,7 +9,7 @@
 // local, so what is put into it cannot lead back to it (_Seen). That is how a tree is put together
 // by a parser, and what takes most programs out.
 //
-// Without a type that is left, `__cycles()` is false in the library (std/prelude_cycles.lych), and
+// Without a type that is left, `__cyclic()` is false in the library (std/prelude_cycles.lych), and
 // the program is the same, byte for byte, as if there were no collector. With one, the release of a
 // value of these types goes through __let_go, and the type table marks them.
 //
@@ -467,7 +467,7 @@ fn _without_stmt(x int, s tree.TS) {
 		TsIf(c, _, els) {
 			match c.k {
 				TeCall(name, _) {
-					if name == "__cycles" { s.k = tree.TsIf(tree.TE{k: tree.TeBool(false), ty: tree.TY_BOOL, pos: c.pos}, [], els) }
+					if name == "__cyclic" { s.k = tree.TsIf(tree.TE{k: tree.TeBool(false), ty: tree.TY_BOOL, pos: c.pos}, [], els) }
 				}
 				else { }
 			}

@@ -3,7 +3,7 @@
 //
 // Counts free everything but cycles: objects that keep each other alive when nothing else refers
 // to them. The compiler knows which types can be part of one (compiler/lower/cycles.lych). When it
-// finds none, __cycles() is false and nothing of this file or of prelude_cycles_search is in the
+// finds none, __cyclic() is false and nothing of this file or of prelude_cycles_search is in the
 // program.
 //
 // A cycle can only be left behind by a reference that goes away while others stay. So a count that
@@ -71,7 +71,7 @@ const __CS_NOTED = 352
 const __CS_SIZE = 360
 
 // Whether some type of the program can form cycles. The compiler puts the answer here.
-fn __cycles() bool {
+fn __cyclic() bool {
 	return false
 }
 
@@ -100,19 +100,26 @@ fn __cyc_start() int {
 	return s
 }
 
+// A thread ends, and the tests count what is left.
+fn __cleanup_cycles() {
+	if __cyclic() && __memcheck & 1 != 0 { __cyc_all() }
+}
+
 // ---- references that go away ----
 
-// Lets go of a reference to an object whose type can be part of a cycle; 0 is none.
+// Lets go of a reference to an object whose type can be part of a cycle; 0 is none. Static objects
+// have no class, and on a chip no count that could be written.
 fn __let_go(p int) {
 	if p == 0 { return }
-	h := __ld(p - 8) - 1
-	__st(p - 8, h)
-	n := h & 4294967295
+	h := __ld(p - 8)
+	if h >> 56 == 0 { return }
+	__st(p - 8, h - 1)
+	n := (h - 1) & 4294967295
 	if n == 0 {
 		__free(p)
 	} else if n & __KNOWN != 0 {
 		__cyc_known(p, n)
-	} else if (h >> 56) & 255 != 0 && __cyc_leads(p) {
+	} else if __cyc_leads(p) {
 		__suspect(p)
 	}
 }
@@ -120,9 +127,10 @@ fn __let_go(p int) {
 // The same for any object.
 fn __let_go_any(p int) {
 	if p == 0 { return }
-	h := __ld(p - 8) - 1
-	__st(p - 8, h)
-	n := h & 4294967295
+	h := __ld(p - 8)
+	if h >> 56 == 0 { return }
+	__st(p - 8, h - 1)
+	n := (h - 1) & 4294967295
 	if n == 0 {
 		__free(p)
 	} else if n & __KNOWN != 0 {
@@ -132,12 +140,12 @@ fn __let_go_any(p int) {
 	}
 }
 
-// Whether an object can be part of a cycle, by its type. Lists of references have no type of their
+// Whether an object can be part of a cycle, by its type: the word before the descriptor of the type
+// says it (compiler/lower/table.lych). Lists of references have no type of their
 // own: one whose first elements are texts or lists of plain values cannot.
 fn __cyc_may(p int) bool {
-	if __ldb(p - 1) == 0 { return false }
 	t := __tid(p)
-	if t >= 4 { return __cyc_type(t) != 0 }
+	if t >= 4 { return __ld(__types + __ld(__types + t * 8) * 8 - 8) != 0 }
 	if t == 0 || t == 3 { return false }
 	buf := __ld(p + 16)
 	n := __cyc_len(p)
@@ -145,16 +153,10 @@ fn __cyc_may(p int) bool {
 		q := __ld(buf + k * 8)
 		if q == 0 || __ldb(q - 1) == 0 { continue }
 		u := __tid(q)
-		if u >= 4 { return __cyc_type(u) != 0 }
+		if u >= 4 { return __ld(__types + __ld(__types + u * 8) * 8 - 8) != 0 }
 		return u == 1 || u == 2
 	}
 	return n > 8
-}
-
-// For a struct or an enum the index of its description for searches (compiler/lower/table.lych),
-// or 0.
-fn __cyc_type(t int) int {
-	return __ld(__types + __ld(__types + t * 8) * 8 - 8)
 }
 
 // How many places for references a list or a map has; 0 for others.
