@@ -124,12 +124,13 @@ fn __free_held(p int, t int) {
 		return
 	}
 	__deep += 1
-	__free_holder(p, t)
-	while __deep == 1 && __deeper != 0 {
+	// One call in the loop, and not one before it: the compiler puts the function here.
+	while true {
+		__free_holder(p, t)
+		if __deep != 1 || __deeper == 0 { break }
 		p = __deeper
 		t = __tid(p)
 		if t == 1 { __deeper = __ld(p + 8) } else { __deeper = __ld(p + 32) }
-		__free_holder(p, t)
 	}
 	__deep -= 1
 }
