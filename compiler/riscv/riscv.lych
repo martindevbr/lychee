@@ -92,7 +92,11 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	p.keep = reached(p)
 	if lower.on() {
 		p.facts = make([]?back.Facts, len(p.funcs))
-		while back.globals(p, o) || back.unmade(p, o) { p.keep = reached(p) }
+		// The generator calls more of these than the forms name (needs).
+		for i, name in cx.names {
+			if starts_with(name, "__chip_") && p.keep[i] && !contains(roots, i) { append(roots, i) }
+		}
+		while back.globals(p, roots, o) || back.unmade(p, o) { p.keep = reached(p) }
 		p.facts = []
 	}
 	return p
