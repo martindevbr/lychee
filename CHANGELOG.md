@@ -4,6 +4,11 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.23.0
+
+Sign-in with other providers and passkeys, pages in half the time, and lighter gzip.
+
+- **Pages of `std/template` and `std/web` render in half the time:** values go to them directly and not through JSON. A site with sessions and a database gives 24% more pages per second. `read_line` and `split` take about a third less time on a large log.
 - **New module `std/oauth`:** sign in with an OpenID provider or GitHub, and passkeys. Tested against false providers and the virtual device of a browser, not yet against a real provider.
 - **gzip, zlib and zip pack in a third to almost half less time,** with files as large as zlib's for logs and text, smaller for JSON and 3% larger for programs.
 

@@ -349,11 +349,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_heap | 400 | Core library: the heap |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
-| prelude_maps | 400 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 410 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 530 | Core library: map, filter, fold and sorting |
 | prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
-| prelude_text | 610 | Core library: functions over texts, and small ones over numbers and lists |
+| prelude_text | 600 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 290 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
