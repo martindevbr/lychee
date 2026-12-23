@@ -194,6 +194,7 @@ fn lead(e Emit, b int) int {
 fn emit(g native.Gen, f ir.Func, al back.Alloc, info native.Info) Emit {
 	n := len(f.blocks)
 	a := native.asm()
+	a.start = len(g.out.code)
 	e := Emit{g: g, f: f, al: al, info: info, a: a, tails: make(map[int]int), traps: make(map[int]int)}
 	// Frame: outgoing arguments at the bottom, then the stack slots of spilled values.
 	e.out_area = 8 * info.out_words
