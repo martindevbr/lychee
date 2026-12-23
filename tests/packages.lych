@@ -16,8 +16,6 @@ test "functions, types and constants of a package" {
 	i := stock.Item{name: "tea", left: 8}
 	assert stock.take(i, 2)? == 6
 	assert i.take(1)? == 5
-	assert i.pop() == 4 && [1, 2].pop() == 2 && pop([3]) == 3
-	i.left = 5
 	assert first(1) == 2
 	assert stock.LIMIT == 10
 	assert !stock.is_low(i)
@@ -88,4 +86,9 @@ test "a package does not take words of the language away" {
 	assert error_of(stock.take(stock.Item{}, 1)) == "only 0 left"
 	assert words.add(1, 2) == 3 && words.length(4) == 4 && words.error_of(5) == 5 && words.embed(6) == 6
 	assert words.sum_of_all() == 18
+}
+
+test "a method named like a function of the library" {
+	p := words.pile(5)
+	assert p.pop() == 4 && words.pop(p) == 3 && [1, 2].pop() == 2 && pop([3]) == 3
 }

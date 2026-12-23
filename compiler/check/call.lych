@@ -400,6 +400,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		} else {
 			cands := make([]str, 0)
 			for k in keys(c.sigs) {
+				// So short that much is near it, and `check --fix` would write what changes a list.
+				if k == "pop" && distance(name, k) > 1 { continue }
 				if !starts_with(k, "__") && find(k, "[") < 0 { append(cands, plain(k)) }
 			}
 			s := nearest(name, seen_names(c, cands))
