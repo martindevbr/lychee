@@ -172,8 +172,8 @@ fn __page_wait(page int, c int) {
 // The end of freeing something with many parts. After 64 pages, about 1 MB, the blocks in
 // __free_lists go to their pages too: those that were freed one by one meanwhile would keep many
 // pages from being wholly free.
-fn __many_end(before int) {
-	__memcheck = before
+fn __many_end() {
+	__memcheck = __memcheck & -5
 	if __waits < 64 { return }
 	for c in 2..__PAGED + 1 {
 		b := __ld(__free_lists + c * 8)
@@ -194,7 +194,13 @@ fn __quick() bool {
 }
 
 fn __many() bool {
-	return __memcheck & 5 == 4
+	return __pages() && __memcheck & 5 == 4
+}
+
+// Whether the heap has pages. Not on a chip, whose heap is another one, and not as WebAssembly,
+// where programs are small and their size counts for more.
+fn __pages() bool {
+	return true
 }
 
 // The class of a block for n bytes of payload.
@@ -254,7 +260,7 @@ fn __block(n int) int {
 		__st(b, c << 56)
 		return b + 1
 	}
-	if c <= __PAGED {
+	if __pages() && c <= __PAGED {
 		b = __page_block(c)
 		__st(b & -2, c << 56)
 		return b
@@ -410,7 +416,7 @@ fn __rawfree_seen(p int) {
 		return
 	}
 	if __memcheck & 1 != 0 { __fill(p - 8, __class_size(c), 221) }
-	if __memcheck & 4 != 0 && c <= __PAGED {
+	if __pages() && __memcheck & 4 != 0 && c <= __PAGED {
 		__page_give(p - 8, c)
 		return
 	}
@@ -508,10 +514,13 @@ fn __free_more(p int, t int) {
 // Drops the n references at buf. Short texts that nobody else holds take a short way: the count
 // of a new object is 1, and class 4 leaves out static objects, whose count is high.
 fn __free_items(buf int, n int) {
-	before := __memcheck
-	if n > 32 && __heap > __ORDERED { __memcheck = before | 4 }
+	many := false
+	if __pages() && n > 32 && __heap > __ORDERED && __memcheck & 4 == 0 {
+		many = true
+		__memcheck = __memcheck | 4
+	}
 	quick := __quick()
-	many := __many()
+	ordered := __many()
 	for k in 0..n {
 		q := __ld(buf + k * 8)
 		if q == 0 { continue }
@@ -521,7 +530,7 @@ fn __free_items(buf int, n int) {
 				__st(q - 8, __ld(l + 32))
 				__st(l + 32, q - 8)
 				__live = __live - 1
-			} else if many {
+			} else if ordered {
 				__page_give(q - 8, 4)
 				__live = __live - 1
 			} else {
@@ -531,7 +540,7 @@ fn __free_items(buf int, n int) {
 			__dec(q)
 		}
 	}
-	if __memcheck != before { __many_end(before) }
+	if many { __many_end() }
 }
 
 // A struct, an enum value or a function value whose last reference is gone: type ids from 4 on.
@@ -541,12 +550,15 @@ fn __free_items(buf int, n int) {
 // is not released yet: its first word is how many there are, the next ones are their addresses,
 // and in place of its count and type stands the address of the object that waited before it.
 fn __free_parts(p int, t int) {
-	before := __memcheck
+	many := false
 	turns := 0
 	waiting := 0
 	while true {
 		turns += 1
-		if turns == 32 && __heap > __ORDERED { __memcheck = before | 4 }
+		if __pages() && turns == 32 && __heap > __ORDERED && __memcheck & 4 == 0 {
+			many = true
+			__memcheck = __memcheck | 4
+		}
 		c := __ldb(p - 1)
 		next := 0
 		if c == 0 {
@@ -608,7 +620,7 @@ fn __free_parts(p int, t int) {
 		p = next
 		if p == 0 {
 			if waiting == 0 {
-				if __memcheck != before { __many_end(before) }
+				if many { __many_end() }
 				return
 			}
 			n := __ld(waiting)
