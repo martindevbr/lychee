@@ -44,8 +44,7 @@ fn sums(f ir.Func, routine int) bool {
 				if last.op == ir.IR_BR && last.y == l.head { last.y = look }
 			}
 			enter(f, l, routine)
-			append(order, look)
-			append(order, look + 1)
+			for k in look..len(f.blocks) { append(order, k) }
 		}
 		append(order, b)
 	}
@@ -56,6 +55,7 @@ fn sums(f ir.Func, routine int) bool {
 fn enter(f ir.Func, l OsLoop, routine int) {
 	depth := f.blocks[l.head].depth - 1
 	// left = n - i; if left < 48, the loop
+	if !small_end(f, l.end) { append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_GE, d: -1, a: ir.reg(l.at), b: l.end, x: l.head, y: len(f.blocks) + 1}], depth: depth}) }
 	left := reg(f)
 	look := ir.Block{insts: [], depth: depth, cold: false}
 	append(look.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: left, a: l.end, b: ir.reg(l.at)})
