@@ -14,6 +14,7 @@
 
 2. CLAIMS: a sentence of a page, and a program that shows it to be true. When the program gives
    another answer, the page is behind; when the sentence is gone, its line here goes too.
+   MESSAGES: the same for the messages of the compiler that the skill explains.
 3. SIZES: numbers on a page that the compiler can give, within 10%.
 4. The pages of docs/modules/ name every public function of their module.
 5. Links between the documents, and their `#sections`, lead somewhere.
@@ -29,12 +30,15 @@ import check_tutorial as tutorial
 
 ROOT = tutorial.ROOT
 LYCHEE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else tutorial.LYCHEE
+os.environ["LYCHEE"] = LYCHEE  # for a claim about what `lychee run` does
 failures = []
 count = 0
 
-LIMITS, SKILL, TOUR, REF = "docs/LIMITS.md", "SKILLS/lychee/limits.md", "docs/TOUR.md", "docs/REFERENCE.md"
+LIMITS, SKILL, START, BUGS = "docs/LIMITS.md", "SKILLS/lychee/limits.md", "SKILLS/lychee/SKILL.md", "SKILLS/lychee/debugging.md"
+PORT, CLI, WEB, TOUR, REF = "SKILLS/lychee/porting.md", "SKILLS/lychee/cli.md", "SKILLS/lychee/websites.md", "docs/TOUR.md", "docs/REFERENCE.md"
 NO = "refused"      # the program must not compile
 YES = "passes"      # it must, and its tests must pass; without a test it is the body of one
+STOPS = "stops"     # it must, and running it ends with code 2; without `main` it is the body of one
 
 CLAIMS = [
     (LIMITS, "macOS and Windows on ARM are missing", NO, "--target macos"),
@@ -74,6 +78,41 @@ CLAIMS = [
     (SKILL, "operator overloading", NO, "struct A { }\nfn main() { println(A{} + A{}) }"),
     (SKILL, "exceptions", NO, "try { } catch e { }"),
     (SKILL, "threads with channels and `select`", YES, "c := make(chan int)\n assert select(c, 0) == -1"),
+    (START, "There are no ternaries", NO, "x := true ? 1 : 2"),
+    (START, "tuples", NO, "x := (1, 2)"),
+    (START, "default arguments, globals", NO, "var n = 0\nfn main() { }"),
+    (START, "methods inside structs", NO, "struct A {\n x int\n fn f() int { return 1 }\n}"),
+    (START, "(`x.f()` calls the function `f(x)`)", YES, 'struct A { x int }\nfn f(a A) int { return a.x }\ntest "x" { assert A{x: 3}.f() == 3 }'),
+    (START, "`if` and `match` give no value", NO, "x := if true { 1 } else { 2 }"),
+    (START, "`match` takes enums only", NO, 'match "a" { "a" { } else { } }'),
+    (START, "(without n, no step)", YES, "n := 0\n for i in 0..3 { n += i }\n assert n == 3"),
+    (START, "`if v := m[k] { } else { }` for a key or any `?T`", YES, 'm := {"a": 1}\n if v := m["b"] { assert v == 9 } else { assert true }'),
+    (START, "`or return z`, `or continue`, `or fail \"message\"`", YES, 'm := {"a": 1}\n for k in ["a", "b"] {\n  v := m[k] or continue\n  assert v == 1\n }\n x := m["a"] or fail "no"\n assert x == 1'),
+    (START, "It takes in all that follows", YES, 'm := {"a": 1}\n n := m["a"] or 0 + 5\n assert n == 1 && (m["a"] or 0) + 5 == 6'),
+    (START, "`m[k]` without the key", STOPS, 'm := {"a": 1}\n println(m["b"])'),
+    (START, "also in `m[k] += 1`", STOPS, 'm := {"a": 1}\n m["b"] += 1'),
+    (START, "`append(m[k], v)`", STOPS, 'm := {"a": [1]}\n append(m["b"], 1)'),
+    (START, "so no `xs[-1]`", STOPS, "xs := [1]\n println(xs[-1])"),
+    (START, "`s[..min(9, len(s))]`", STOPS, 's := "abc"\n println(s[..9])'),
+    (START, "int overflow", STOPS, "x := 9223372036854775807\n println(x + len(args()) + 1)"),
+    (START, "division by zero", STOPS, "println(1 / len(args()))"),
+    (START, "`b := a` shares, `a[..]` copies a list", YES, "a := [1]\n b := a\n c := a[..]\n append(b, 2)\n assert a == [1, 2] && c == [1]"),
+    (START, "holds the same row n times", YES, "g := make([][]int, 2, make([]int, 2, 0))\n g[0][0] = 1\n assert g[1][0] == 1"),
+    (START, "`s[i]` and `for c in s` give bytes", YES, 's := "ab"\n for c in s { assert c == s[0] || c == \'b\' }\n assert "${s[0]}" == "97" && chr(s[0]) == "a"'),
+    (START, "the order is that of insertion", YES, 'assert keys({"b": 1, "a": 2}) == ["b", "a"]'),
+    (START, "Keys are str or int", NO, "m := make(map[float]int)"),
+    (START, "`7 / 2` is 3", YES, "assert 7 / 2 == 3 && 7 / 2.0 == 3.5"),
+    (START, "`fmt(x, 2)` rounds to text", YES, 'assert fmt(2.345678, 2) == "2.35" && "n" + 5 + true == "n5true"'),
+    (START, "A function literal copies outer variables", NO, "n := 0\n f := () => { n += 1 }"),
+    (START, "has to give the fields that are structs or enums", NO, "struct A { x int }\nstruct B { a A }\nfn main() { println(B{}) }"),
+    (START, "Variants of all enums", NO, "enum A { X }\nenum B { X }\nfn main() { }"),
+    (CLI, "and gives 1", YES, 'import "std/fs"\ntest "x" {\n write_file("claim.lych", "fn main() ! { fail \\"boom\\" }")?\n r := run([env("LYCHEE") or "", "run", "claim.lych"])?\n assert r.code == 1 && starts_with(r.err, "error: boom")\n delete_file("claim.lych")?\n}'),
+    (CLI, "makes one level and fails when it is there", YES, 'import "std/fs"\ntest "x" {\n make_dir("claimed")?\n assert is_dir("claimed") && error_of(make_dir("claimed")) != none && error_of(make_dir("claims/a/b")) != none\n delete_dir("claimed")?\n}'),
+    (PORT, "sorting is stable", YES, "xs := [[1, 2], [0, 2], [2, 1]]\n sort_by(xs, x => x[1])\n assert xs == [[2, 1], [1, 2], [0, 2]]"),
+    (PORT, "is never negative", YES, 'import "std/math"\ntest "x" { assert mod(-7, 3) == 2 && wrapping_mul(9223372036854775807, 2) == -2 }'),
+    (BUGS, "keeps empty pieces", YES, 'assert split("a  b", " ") == ["a", "", "b"] && split("", ",") == [""]'),
+    (BUGS, "`parse_int(\" 5\")` fails", YES, 'assert error_of(parse_int(" 5")) != none && parse_int(trim(" 5"))? == 5'),
+    (WEB, "`w.no_csrf = [\"/api/\"]`", YES, 'import "std/web"\ntest "x" {\n w := Web{key: bytes(repeat("k", 32)), no_csrf: ["/api/"]}\n assert web(Request{method: "POST", path: "/api/x"}, w).stop == none\n assert web(Request{method: "POST", path: "/x"}, w).stop != none\n}'),
     (REF, "`==` and `!=` compare any two values of the same type by content", YES, "assert [1, 2] == [1, 2] && {\"a\": 1} != {\"a\": 2}"),
     (REF, "write the smallest one as `0x8000000000000000`", YES, "assert 0x8000000000000000 < -9223372036854775807"),
     (REF, "write the smallest one as `0x8000000000000000`", NO, "x := -9223372036854775808"),
@@ -92,6 +131,7 @@ SIZES = [
     ("docs/EMBEDDED.md", r"`examples/chip/console.lych`, a map and parsing \| ([\d,]+) \|", "esp32c3", "examples/chip/console.lych"),
     ("docs/EMBEDDED.md", r"`examples/hello.lych` takes ([\d,]+) bytes", "esp32s3", "examples/hello.lych"),
     ("docs/EMBEDDED.md", r"`examples/chip/console.lych` ([\d,]+)\.", "esp32s3", "examples/chip/console.lych"),
+    ("SKILLS/README.md", r"about ([\d,]+) tokens", "tokens", START),
 ] + [(p, r"about ([\d,]+) tokens", "tokens", "SPEC.md") for p in ("README.md", "docs/WHY.md", "llms.txt", "site/home.py")]
 
 
@@ -181,12 +221,50 @@ def check_claim(cwd, page, words, kind, code):
     elif not re.search(r"^(fn main|test)", rest, re.M):
         rest += "\nfn main() { }\n"
     save(cwd, rest)
+    if kind == STOPS:
+        if "fn main" not in rest:
+            rest = re.sub(r'^test "claim"', "fn main()", rest)
+            save(cwd, rest)
+        status, out = lychee(cwd, "run", "demo.lych")
+        return expect(where, status == 2 and out.startswith("trap: "), "it does not stop:\n%s\n%s" % (code, out))
     command = "test" if kind == YES and "test \"" in rest else "check"
     status, out = lychee(cwd, command, *target.split(), "demo.lych")
     if kind == YES:
         expect(where, status == 0, "this fails now:\n%s\n%s" % (code, out))
     else:
         expect(where, status == 1 or status == 2 and target, "this works now, so the page is behind:\n" + code)
+
+
+# Each message in the table of debugging.md that has no useful `fix:`, and a program that gets it.
+MESSAGES = {
+    "cannot compare byte with str": 's := "a"\n assert s[0] == "a"',
+    "left operand of '+': expected int, got []int": "xs := [1] + [2]",
+    "expected ']', found keyword 'for'": "xs := [x for x in [1]]",
+    "expected ')', found string": 'println(f"a")',
+    "unexpected number 1 after statement": "x := true ? 1 : 2",
+    "expected a name, found number 1": "match 1 { 1 { } else { } }",
+    "expected ')', found '='": "fn f(a int = 3) { }",
+    "expected a name, found '('": "struct P { x int }\nfn (p P) f() { }",
+    "unexpected '{' after statement": "try { } catch e { }",
+    "expected an expression, found '.'": "xs := [1]\n  .map(x => x)",
+    "expected '{', found end of line": "if true\n  && true { }",
+    "unexpected character '#'": "x := 1 # one",
+    "the name 'Add' is already used": "struct Add { x int }\nenum E { Add(Add) }",
+    "'?' needs a fallible function around it": "fn f() int { return parse_int(\"1\")? }",
+    "cannot infer U for 'map'": "map([1], x => println(x))",
+    "unknown function 'sha256_hex'": 'println(sha256_hex("a"))',
+}
+
+
+def check_messages(cwd):
+    said = re.findall(r"^\| `([^`]+)`", read(BUGS), re.M)
+    expect(BUGS, set(said) == set(MESSAGES), "its table and MESSAGES in check_docs.py differ: %s" % (set(said) ^ set(MESSAGES)))
+    for message, code in MESSAGES.items():
+        if not re.match(r"(fn|struct|enum) ", code):
+            code = 'test "claim" {\n %s\n}\n' % code
+        save(cwd, code)
+        out = lychee(cwd, "check", "demo.lych")[1]
+        expect("%s, %s" % (BUGS, message), message in out, "the compiler says now:\n" + out)
 
 
 def check_sizes(cwd):
@@ -250,6 +328,7 @@ def main():
             check_page(cwd, page)
         for claim in CLAIMS:
             check_claim(cwd, *claim)
+        check_messages(cwd)
         check_sizes(cwd)
     check_modules()
     check_links()
