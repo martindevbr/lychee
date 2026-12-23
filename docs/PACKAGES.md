@@ -1,6 +1,6 @@
 # Packages: a directory as a namespace
 
-The design of `import "shop/stock"`; the rules for users are in [REFERENCE.md](REFERENCE.md#directories-as-packages). It answers two problems. A large program in Lychee has one namespace per group of files that import each other, so every name of the compiler carries a prefix (`ck_error`, `LS_FUNC`). And each file lists the files it uses, about 350 import lines in `compiler/`, although nearly all of them say "the files beside me".
+The design of `import "shop/stock"`; the rules for users are in [REFERENCE.md](REFERENCE.md#directories-as-packages). It answers two problems. A large program in Lychee has one namespace per group of files that import each other, so every name of the compiler carried a prefix (`ck_error`, `LS_FUNC`). And each file lists the files it uses, about 350 import lines in `compiler/` at that time, although nearly all of them say "the files beside me".
 
 ## Rules
 
@@ -44,32 +44,29 @@ Also not taken: paths from the project's root (they need a root, and single prog
 
 ## The compiler's own files
 
-A plan. `tools/seed.json` pins 0.15.0, the first release that knows packages, so all of `compiler/` may use them. Each package uses only those above it in this list.
+`compiler/` was one directory of 150 files whose names started with what they were part of, and it is the first large program that uses packages: 20 of them, since the release after 0.21. [ARCHITECTURE.md](ARCHITECTURE.md#how-the-compiler-is-layered) lists them in their order, each using only those before it, and `compiler/layers_tests.lych` fails when that changes. The programs, and the tests, which look into several packages, stay in `compiler/` itself.
 
-| Package | Files | Uses |
-|---|---|---|
-| `paths` | paths, encoding, the name a path gives a package | |
-| `syntax` | lexer, ast, parser*, printer, fixes | paths |
-| `tree` | types and the typed tree: tast, tast_walk | |
-| `check` | check* | paths, syntax, tree |
-| `load` | load*, std_files, target, pkg, summary | paths, syntax, tree, check |
-| `ir` | ir | |
-| `lower` | lower*, borrow | tree, ir |
-| `opt` | opt*, regalloc, back | ir, lower |
-| `x64` | x64*, crypto_code, pe, elf | tree, ir, lower, opt |
-| `interp` | interp* | paths, ir, lower, opt, x64 |
-| `wasm` | wasm* | tree, check, ir, lower, opt, x64 |
-| `riscv` | rv* | tree, check, ir, lower, opt, x64 |
-| `arm64` | arm* | the same |
-| `server` | lsp*, mcp, json, doc: what answers questions about a program | paths, syntax, tree, check, load |
+**Before the move**, small changes by hand took the circles out: what a target lacks is asked after lowering (`lower/missing`); what x86-64 and ARM64 share left the files of x86-64 (`native`); the table of types and the header of static objects, which every generator and the interpreter write, are in `lower/table`; the commands are a package and `lyc.lych` only its `main`. Then `python tools/repackage.py --move` made two commits: the files in their directories with nothing changed but the paths of imports, so that git follows them, and then the names. `--bring` takes a branch from before over both; its first lines say how.
 
-In `compiler/` itself stay the programs (`lyc`, `stage1`, `playground`, `fmt`), the commands and the tests, which are main files or test several packages. So `compiler/*_tests.lych` keeps its paths.
-
-**Names.** Of 2,300 global names about 1,390 lose their prefix: `ck_member_type` is `member_type` in its package and `check.member_type` outside. These stay:
+**Names.** 1,854 of 3,470 global names lost a prefix: `ck_member_type` is `member_type` in its package and `check.member_type` outside. These stay:
 
 - the prefixes that tell groups apart inside a package: the variants `Ex` `St` `Te` `Ts` `U` `Ty`, the constants `TK_` `TY_` `IR_` `IB_` `CC_` and the like, `te_` for making typed nodes, `tt_` for the table of types;
-- some 280 names whose short form is taken: by a word of the language or the library (`px_match`, `op_swap`), by a second name of the package (`cv_expr` beside `ck_expr`), or by a local variable where it is used (`ck_body`).
+- 117 names whose short form is a word of the language or the library (`px_match`, `op_swap`), 210 that a second name of the package would get as well (`cv_expr` beside `ck_expr`), and 117 that are the name of a local variable where they are used (`ck_body`).
 
-Tried on a copy with the ARM64 back end and the commands `fmt` and `doc` merged, by 0.15.0: about 2% fewer tokens, no cycles, the same compile time within the noise. Before and after, the compiler has the same lowered functions, one by one, but for positions and the numbers of texts and types; its optimized code differs in places, since the order of functions decides what is inlined first. The programs it writes are the same bytes.
+**What it gave.** The programs that the compiler writes are the same bytes. For the compiler itself, with the same compiler before and after:
 
-**The commits.** First the small changes by hand: a file `missing.lych` for the check of what a target lacks, which made `load` use `lower`; the name of a package moves to `paths`; local variables called `ir`, `check` and `syntax` get other names. Then one commit made by `python tools/repackage.py --move` and nothing else. Then the documents and the tools that look for files, with a check in `tools/repo_map.py` that the packages have no cycles. `--bring` takes a branch from before over the move; its first lines say how.
+| | Before | After |
+|---|---|---|
+| its source, without tables | 612,528 tokens | 602,192 |
+| import lines in it | 6,004 tokens | 1,988 |
+| a file and all files that define what it uses, the middle one of 166 and of 172 | 20,282 tokens | 19,292 |
+| the same for the instructions of ARM64 | 44,972 tokens | 38,544 |
+| instructions to check it, to build it | 1,062 and 3,908 million | 1,050 and 3,900 million |
+| memory to check it, to build it | 121 and 199 MB | 111 and 189 MB |
+
+**What was awkward**, as wishes for the language and its messages:
+
+1. **Constants of another package are long.** A generator reads `if op == ir.IR_BIN && i.sub == ir.IB_FMA`: 3,200 of the 8,100 qualified names are constants, and the group prefix has to stay, because `ir.BIN` and `ir.ADD` do not say of what. A `match` over an enum needs neither. What is missing is a cheap way to give a set of numbers the same comfort.
+2. **Nothing says that packages are layers.** The compiler has a test of its own for it. A line in `lychee.mod`, or an option of `check`, could do it for every program.
+3. **One missing import in a directory of separate programs gives a wall of errors.** `lychee check` of a file reads it again with the files beside it when a name is missing. In the old `compiler/` that ended in more than forty messages about private names defined twice, and none about the name. The first error should win when the second reading fails.
+4. **A private name belongs to the package.** Four pairs of files each had a `_name` of their own, and one of each pair had to change.

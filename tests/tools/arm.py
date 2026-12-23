@@ -52,7 +52,7 @@ def simulator():
     """The simulator, built again when its source is newer."""
     if HERE:
         return []
-    sources = glob.glob(os.path.join(ROOT, "compiler", "arm_*.lych")) + [LYCHEE]
+    sources = glob.glob(os.path.join(ROOT, "compiler", "arm64_sim", "*.lych")) + [LYCHEE]
     if not os.path.exists(SIM) or any(os.path.getmtime(f) > os.path.getmtime(SIM) for f in sources):
         r = subprocess.run([LYCHEE, "build", "--target", "linux", "compiler/arm_run.lych", "-o", SIM + ".new"], cwd=ROOT, capture_output=True)
         if r.returncode:
@@ -324,10 +324,10 @@ COND = "eq ne hs lo mi pl vs vc hi ls ge lt gt le al nv".split()
 
 
 def names():
-    """The kinds of instructions of arm_decode.lych and arm_vector.lych by number."""
+    """The kinds of instructions of compiler/arm64_sim/decode.lych and vector.lych by number."""
     text = ""
-    for part in ("arm_decode.lych", "arm_vector.lych"):
-        with open(os.path.join(ROOT, "compiler", part), encoding="utf-8") as f:
+    for part in ("decode.lych", "vector.lych"):
+        with open(os.path.join(ROOT, "compiler", "arm64_sim", part), encoding="utf-8") as f:
             text += f.read()
     return {int(n): k.lower() for k, n in re.findall(r"^const AD_(\w+) = (\d+)", text, re.M)}
 

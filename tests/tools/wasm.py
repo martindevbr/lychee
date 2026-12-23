@@ -44,7 +44,7 @@ def lyc(sources="compiler", out=LYC):
     if os.environ.get("LYC") and out == LYC:
         return os.environ["LYC"]
     std = os.path.join(ROOT, sources, "..", "std")
-    files = glob.glob(os.path.join(ROOT, sources, "*.lych")) + glob.glob(os.path.join(std, "*"))
+    files = glob.glob(os.path.join(ROOT, sources, "**", "*.lych"), recursive=True) + glob.glob(os.path.join(std, "*"))
     if not os.path.exists(out) or any(os.path.getmtime(f) > os.path.getmtime(out) for f in files):
         r = subprocess.run([LYCHEE, "build", f"{sources}/lyc.lych", "-o", out], cwd=ROOT, capture_output=True, text=True)
         if r.returncode:

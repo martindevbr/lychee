@@ -8,7 +8,7 @@ It was ported from a compiler in Rust, which built the releases up to 0.14. [POR
 python tools/build.py                            the compiler, to target/release/lychee
 lychee test compiler/tests.lych                  tests of the front end (from the repository root)
 lychee test compiler/check_tests.lych            of the checker; also ir_tests, opt_tests, pkg_tests,
-                                                 lsp_tests, wasm_tests and rv_tests
+                                                 lsp_tests, wasm_tests, rv_tests, layers_tests
 lychee fmt compiler std tests                    puts the files in the canonical form below
 python tests/tools/fmt_check.py                  that `fmt` changes no program: spoils the layout of the
                                                  repository, formats it, and compares the executables
@@ -55,7 +55,7 @@ After a change of a message or an answer: `--record`, then read the diff.
 
 ## Names
 
-All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `bw_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end, `pk_`, `fx_`, `sm_`, `nw_`, `mc_` and `up_` in the commands), types with `Px`, `Ir`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
+The directories of `compiler/` are packages; [ARCHITECTURE.md](ARCHITECTURE.md#how-the-compiler-is-layered) lists them, and [PACKAGES.md](PACKAGES.md#the-compilers-own-files) says how the names lost their prefixes. The variants of enums keep one per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
 ## Canonical form
 
@@ -120,7 +120,7 @@ Two hooks in the compiler serve `lychee lsp`, and both cost a normal build one t
 
 | File | What it does |
 |---|---|
-| `lsp` | messages, documents, and the answers put together |
+| `server/lsp` | messages, documents, and the answers put together |
 | `server/lsp_check` | one check of a document, which errors to show, and the tables for the queries |
 | `server/lsp_names` | what the name at a place refers to |
 | `server/lsp_refs` | definition, references, the places to rename |
@@ -128,7 +128,7 @@ Two hooks in the compiler serve `lychee lsp`, and both cost a normal build one t
 | `server/lsp_complete` | completion and signature help |
 | `server/lsp_text` | positions in UTF-16 units, addresses of files |
 | `check/record` | what a check records |
-| `json` | JSON for `lsp` and `mcp` |
+| `server/json` | JSON for `lsp` and `mcp` |
 
 The parse of every file is kept between two checks of a document and used again while its text is the same: after an edit only the edited file is lexed and parsed. Bodies of library functions are not checked, except for generic functions, whose errors belong to the call. A failure inside the server ends it, since a program in Lychee cannot catch its own; editors start it again.
 
@@ -138,7 +138,7 @@ The parse of every file is kept between two checks of a document and used again 
 
 | File | What it does |
 |---|---|
-| `interp` | the memory at the start, the threads and their turns |
+| `interp/interp` | the memory at the start, the threads and their turns |
 | `interp/code` | a function as a list of words: numbers of operations, registers, constants, places to jump to |
 | `interp/run` | the loop that runs them |
 | `interp/call` | calls, what the interpreter answers itself, runtime errors, traces |

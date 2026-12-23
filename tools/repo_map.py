@@ -36,10 +36,10 @@ def tables(root):
     out = []
     for d in DIRS:
         rows = ["| `%s/` | Lines | What it is |" % d, "|---|---|---|"]
-        for p in sorted((root / d).glob("*.lych")):
+        for p in sorted((root / d).rglob("*.lych")):
             text = p.read_text(encoding="utf-8")
             # Tens, so that a small edit does not change the map.
-            rows.append("| %s | %d | %s |" % (p.stem, round(text.count("\n"), -1), describe(text).replace("|", "\\|")))
+            rows.append("| %s | %d | %s |" % (p.relative_to(root / d).with_suffix("").as_posix(), round(text.count("\n"), -1), describe(text).replace("|", "\\|")))
         out.append("\n".join(rows))
     return "\n\n".join(out)
 
@@ -84,7 +84,7 @@ def main():
         write(root)
         return 0
     failed = 0
-    names = lambda t: re.findall(r"^\| (\w+) \| \d+ \| (.*) \|$", t, re.M)
+    names = lambda t: re.findall(r"^\| ([\w/]+) \| \d+ \| (.*) \|$", t, re.M)
     old, new = page(root)
     if names(old) != names(new):
         print("docs/FILES.md is out of date: run python tools/repo_map.py")
@@ -94,7 +94,7 @@ def main():
         print("the list of items in TODO.md is out of date: run python tools/repo_map.py")
         failed = 1
     for d in DIRS:
-        for p in sorted((root / d).glob("*.lych")):
+        for p in sorted((root / d).rglob("*.lych")):
             n = p.read_text(encoding="utf-8").count("\n")
             if n > LIMIT and p.relative_to(root).as_posix() not in WHOLE:
                 print("%s has %d lines, over the limit of %d: split it by responsibility (docs/ARCHITECTURE.md)" % (p.relative_to(root).as_posix(), n, LIMIT))

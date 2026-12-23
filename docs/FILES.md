@@ -6,189 +6,196 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| arm | 290 | Intermediate form to ARM64 machine code, for Linux |
-| arm_asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
-| arm_chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
-| arm_crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
+| arm64/arm64 | 280 | Intermediate form to ARM64 machine code, for Linux |
+| arm64/asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
+| arm64/chacha | 180 | ARM64 machine code for ChaCha20 with vectors, and for Poly1305 with numbers of 64 bits |
+| arm64/crypto | 440 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
+| arm64/emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
+| arm64/func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
+| arm64/inst | 470 | Instructions of the intermediate form as ARM64 instructions |
+| arm64/numbers | 320 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
+| arm64/stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
+| arm64/sys | 80 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
+| arm64/vec | 290 | Programs for vectors (ir/vectors.lych) as ARM64 machine code, two lanes at a time |
+| arm64/x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of numbers.lych |
+| arm64_sim/decode | 420 | Decodes ARM64 instructions, for the simulator |
+| arm64_sim/host | 470 | A simulator of ARM64 programs: system calls, threads and signals |
+| arm64_sim/memory | 280 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
+| arm64_sim/sim | 510 | A simulator of ARM64 programs for Linux on another processor: the instructions |
+| arm64_sim/start | 170 | A simulator of ARM64 programs: loads one, and runs its threads in turns until it ends |
+| arm64_sim/vector | 520 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
 | arm_crypto_tests | 160 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
-| arm_decode | 420 | Decodes ARM64 instructions, for the simulator |
-| arm_emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
-| arm_func | 300 | An ARM64 function as a whole: its frame, the code out of line, calls |
-| arm_host | 480 | A simulator of ARM64 programs: system calls, threads and signals |
-| arm_inst | 480 | Instructions of the intermediate form as ARM64 instructions |
-| arm_memory | 280 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
-| arm_numbers | 330 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
 | arm_numbers_tests | 220 | Tests of the ARM64 machine code for long numbers against std/big, most of all where a carry is rare: numbers full of ones or zeros, and those next to the ... |
-| arm_run | 80 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
-| arm_sim | 510 | A simulator of ARM64 programs for Linux on another processor: the instructions |
-| arm_start | 170 | A simulator of ARM64 programs: loads one, and runs its threads in turns until it ends |
-| arm_stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
-| arm_sys | 80 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
+| arm_run | 70 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
-| arm_vec | 290 | Programs for vectors (opt_vec_ops.lych) as ARM64 machine code, two lanes at a time |
-| arm_vec_tests | 270 | Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared with a plain reading of opt_vec_ops.lych, element by ... |
-| arm_vector | 520 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
-| arm_x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of arm_numbers.lych |
-| ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
-| back_parts | 490 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
-| back_texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
-| borrow | 430 | Which references need no count of their own |
-| check | 440 | Name resolution and type checking |
-| check_assign | 200 | Checks assignments and the forms that change a value in place |
-| check_call | 400 | Checks calls: the builtins, methods of other languages, and plain functions |
+| arm_vec_tests | 260 | Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared with a plain reading of ir/vectors.lych, element by ... |
+| back/back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
+| back/parts | 470 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back/regalloc | 430 | Register allocation by linear scan over live ranges |
+| back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
+| back/texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
+| check/assign | 200 | Checks assignments and the forms that change a value in place |
+| check/call | 390 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/check | 430 | Name resolution and type checking |
+| check/expr | 550 | Checks expressions: names, literals, indexing, error handling |
+| check/generic | 560 | Checks function literals and calls of generic functions, variants and structs |
+| check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check/match | 280 | Checks `match` and `assert`, with the text that a failed assert shows |
+| check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
+| check/ops | 290 | Checks `make`, fields, struct literals and operators |
+| check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
+| check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
+| check/scope | 320 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
+| check/state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
+| check/stmt | 440 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/threads | 200 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
+| check/tree | 320 | The parser's tree to the untyped tree that the checker reads |
+| check/types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
+| check/values | 470 | Typed nodes, and conversions between types |
 | check_cases | 740 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
-| check_expr | 560 | Checks expressions: names, literals, indexing, error handling |
-| check_generic | 570 | Checks function literals and calls of generic functions, variants and structs |
-| check_json | 570 | Calls with type arguments written, and the JSON and database conversions made for each type |
-| check_match | 290 | Checks `match` and `assert`, with the text that a failed assert shows |
-| check_names | 400 | Which definition a name means in a file, private names, and `did you mean` |
-| check_ops | 300 | Checks `make`, fields, struct literals and operators |
-| check_record | 250 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
-| check_schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
-| check_scope | 330 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
-| check_state | 380 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check_stmt | 440 | Checks statements: blocks, conditions and loops, and which of them end a function |
-| check_tests | 300 | Tests of the type checker written in Lychee |
-| check_threads | 210 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
-| check_tree | 320 | The parser's tree to the untyped tree that the checker reads |
-| check_types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
-| check_values | 470 | Typed nodes, and conversions between types |
-| cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 1030 | Written by tools/gen_stubs.py; do not edit |
-| doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
-| elf | 130 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
-| fixes | 290 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
-| fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
-| interp | 200 | Runs a program without machine code, by interpreting its optimized form |
-| interp_call | 340 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
-| interp_check | 250 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
-| interp_code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
-| interp_files | 420 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
-| interp_host | 370 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
-| interp_run | 460 | Part of interp: runs the instructions of the current thread |
-| interp_secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
-| interp_shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
-| interp_state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
+| check_tests | 310 | Tests of the type checker written in Lychee |
+| chip_sim/riscv | 380 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
+| chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
+| chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
+| chip_sim/xtensa | 350 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
+| chip_sim/xtensa_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
+| commands/chip | 90 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
+| commands/commands | 530 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
+| commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
+| commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
+| commands/run | 120 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
+| commands/size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
+| commands/test | 90 | Part of the commands: `test` and `check`, for one file or directory or for several |
+| commands/test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
+| commands/upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
+| commands/wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
+| interp/call | 340 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
+| interp/check | 240 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
+| interp/code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
+| interp/files | 420 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
+| interp/host | 360 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
+| interp/interp | 200 | Runs a program without machine code, by interpreting its optimized form |
+| interp/run | 450 | Part of interp: runs the instructions of the current thread |
+| interp/secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
+| interp/shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
+| interp/state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ir | 400 | The intermediate form between the typed tree and machine code |
-| ir_tests | 380 | Tests of the back end written in Lychee, from the lowering to the executable files |
-| json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
-| lexer | 540 | Source text to tokens |
-| load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
-| load_dir | 180 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
-| load_names | 310 | The names each file sees: private names, clashes, `import as` |
-| load_parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
-| lower | 150 | Typed tree to intermediate form |
-| lower_call | 320 | Lowers calls and intrinsics |
-| lower_emit | 280 | Writes blocks and instructions, and the reference counting of values |
-| lower_expr | 430 | Lowers expressions |
-| lower_facts | 360 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
-| lower_fields | 200 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
-| lower_keep | 170 | References that a function may borrow, because something else keeps them alive |
-| lower_state | 230 | What the lowering works on: constants, the state of a function, static objects |
-| lower_stmt | 420 | Lowers statements |
-| lsp | 390 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
-| lsp_check | 230 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
-| lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
-| lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
-| lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
-| lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
+| ir/ir | 400 | The intermediate form between the typed tree and machine code |
+| ir/vectors | 230 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
+| ir_tests | 390 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
+| load/dir | 160 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
+| load/load | 580 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load/names | 310 | The names each file sees: private names, clashes, `import as` |
+| load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
+| load/pkg | 600 | Packages: libraries kept in git repositories |
+| load/std_files | 220 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/target | 100 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| lower/borrow | 430 | Which references need no count of their own |
+| lower/call | 320 | Lowers calls and intrinsics |
+| lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
+| lower/expr | 420 | Lowers expressions |
+| lower/facts | 360 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
+| lower/fields | 200 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
+| lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
+| lower/lower | 140 | Typed tree to intermediate form |
+| lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
+| lower/state | 240 | What the lowering works on: constants, the state of a function, static objects |
+| lower/stmt | 420 | Lowers statements |
+| lower/table | 50 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
 | lsp_tests | 140 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
-| lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 550 | The Lychee compiler written in Lychee |
-| lyc_chip | 90 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| lyc_run | 120 | Part of lyc: the files of programs that were just compiled: written for `build`, and run from a temporary one |
-| lyc_test | 90 | Part of lyc: `test` and `check`, for one file or directory or for several |
-| lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
-| mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
-| new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 340 | Passes over the intermediate form |
-| opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
-| opt_fold | 450 | Passes: constants and copies, and dead code |
-| opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
-| opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
-| opt_hold | 70 | Pass: float constants of a loop, in registers |
-| opt_inline | 170 | Pass: inlining |
+| lyc | 20 | The Lychee compiler written in Lychee |
+| native/bytes | 100 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |
+| native/elf | 130 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
+| native/func | 90 | A function in machine code, for x86-64 and ARM64: where an operand can be, the code placed after the body, and what an emitter has to know before it starts |
+| native/native | 150 | A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take |
+| native/pe | 270 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
+| native/trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
+| opt/flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
+| opt/fold | 450 | Passes: constants and copies, and dead code |
+| opt/guards | 540 | Pass: one look before a loop in place of a check in every turn |
+| opt/guards_copy | 150 | Part of the pass guards: writes the copy of the loop and the look before it |
+| opt/hold | 70 | Pass: float constants of a loop, in registers |
+| opt/inline | 170 | Pass: inlining |
+| opt/opt | 330 | Passes over the intermediate form |
+| opt/ranges | 220 | Pass: overflow and bounds checks that the values prove unnecessary |
+| opt/rc | 90 | Pass: reference counts that cancel out |
+| opt/reuse | 520 | Passes: values already at hand, and work moved out of loops |
+| opt/select | 230 | Pass: values chosen without a jump |
+| opt/strength | 320 | Passes: strength reduction, address folding and local rewrites |
+| opt/sums | 110 | Pass: sums of lists, many numbers at a time |
+| opt/values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt/vec | 520 | Pass: loops over lists, two or four turns at a time |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for opt_tests.lych and opt_vec_tests.lych |
-| opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
-| opt_rc | 90 | Pass: reference counts that cancel out |
-| opt_reuse | 520 | Passes: values already at hand, and work moved out of loops |
-| opt_select | 230 | Pass: values chosen without a jump |
-| opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
-| opt_sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt_tests | 350 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
-| opt_values | 400 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
-| opt_vec | 530 | Pass: loops over lists, two or four turns at a time |
-| opt_vec_ops | 230 | Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes them, x64_vec.lych writes them out |
 | opt_vec_tests | 230 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
-| parser | 480 | Tokens to syntax tree, or error messages with fix hints |
-| parser_expr | 460 | Parser of expressions and calls |
-| parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
-| parser_stmt | 300 | Parser of statements and blocks |
-| parser_tokens | 310 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
-| paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
-| pe | 280 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
-| pkg | 600 | Packages: libraries kept in git repositories |
-| pkg_tests | 150 | Tests of packages and of the versions that `upgrade` compares |
+| paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
+| pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
-| printer | 500 | Syntax tree back to canonical Lychee source |
-| printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
-| regalloc | 430 | Register allocation by linear scan over live ranges |
-| regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
-| rv | 410 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
-| rv_alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
-| rv_arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
-| rv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
-| rv_elf | 80 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |
-| rv_emit | 410 | Machine code of one RISC-V function: frame, moves around calls, and jumps of the right size |
-| rv_enc | 210 | Encodes instructions of RV32IMC: 4 bytes, or 2 where the compressed set has the same instruction |
-| rv_flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
-| rv_lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
-| rv_range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
-| rv_select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
-| rv_sim | 390 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
-| rv_sim_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
-| rv_stubs | 320 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
+| riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
+| riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
+| riscv/elf | 70 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |
+| riscv/emit | 410 | Machine code of one RISC-V function: frame, moves around calls, and jumps of the right size |
+| riscv/enc | 200 | Encodes instructions of RV32IMC: 4 bytes, or 2 where the compressed set has the same instruction |
+| riscv/flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
+| riscv/lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
+| riscv/range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
+| riscv/riscv | 400 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| riscv/select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
+| riscv/stubs | 320 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
+| riscv/trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
-| rv_trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
-| size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
+| server/doc | 160 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
+| server/json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
+| server/lsp | 390 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
+| server/lsp_check | 230 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
+| server/lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
+| server/lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
+| server/lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
+| server/lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
+| server/lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
+| server/mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
+| server/summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 220 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
-| target | 190 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
-| tast | 540 | The typed, lowered program that check.lych produces for the code generator |
-| tast_walk | 160 | Walks over the typed tree |
-| test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
+| syntax/ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| syntax/fixes | 280 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
+| syntax/lexer | 560 | Source text to tokens |
+| syntax/parser | 480 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/parser_expr | 460 | Parser of expressions and calls |
+| syntax/parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| syntax/parser_stmt | 290 | Parser of statements and blocks |
+| syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
+| syntax/printer | 500 | Syntax tree back to canonical Lychee source |
+| syntax/printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 80 | Tests of the commands fmt and doc and of the options of test |
-| upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
-| wasm | 550 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
-| wasm_cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
-| wasm_code | 160 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
-| wasm_emit | 390 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
-| wasm_func | 330 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
-| wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
-| wasm_loops | 170 | Loops of functions that run once, as functions of their own |
-| wasm_tests | 380 | Tests of the WebAssembly back end |
-| wasm_waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 490 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
-| x64_arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
-| x64_asm | 410 | Encoding of x86-64 instructions, labels and jumps |
-| x64_func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
-| x64_inst | 390 | Instructions of the intermediate form to machine code |
-| x64_operands | 450 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
-| x64_trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
-| x64_vec | 380 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
-| xt | 300 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
-| xt_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
-| xt_emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
-| xt_enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
-| xt_image | 40 | The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory |
-| xt_legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
-| xt_sim | 350 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xt_decode.lych), its memories, and the devices of rv_sim.lych |
-| xt_stubs | 260 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
+| tree/tast | 540 | The typed, lowered program that check/check.lych produces for the code generator |
+| tree/tast_walk | 160 | Walks over the typed tree |
+| wasm/cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
+| wasm/code | 160 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
+| wasm/emit | 390 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
+| wasm/func | 320 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
+| wasm/inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
+| wasm/loops | 170 | Loops of functions that run once, as functions of their own |
+| wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
+| wasm/wasm | 550 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
+| wasm_tests | 390 | Tests of the WebAssembly back end |
+| x64/arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
+| x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
+| x64/crypto_code | 1030 | Written by tools/gen_stubs.py; do not edit |
+| x64/func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64/inst | 380 | Instructions of the intermediate form to machine code |
+| x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64/vec | 380 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
+| x64/x64 | 270 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | xt_tests | 400 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
+| xtensa/emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
+| xtensa/enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
+| xtensa/image | 40 | The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory |
+| xtensa/legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
+| xtensa/stubs | 260 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
+| xtensa/xtensa | 290 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 
 | `std/` | Lines | What it is |
 |---|---|---|
@@ -378,7 +385,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_client | 310 | Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446) |
 | tls_linux | 350 | TLS 1.3 client for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the state of a connection, records and data |
 | tls_trust | 100 | Part of std/tls: authorities that a program names itself for a host (net_trust of std/net) |
-| tls_wasm | 20 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
+| tls_wasm | 20 | std/tls for WebAssembly, which has no sockets (compiler/load/target.lych). std/http_client needs these names to compile; a program that reaches them is ... |
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
 | tls_windows_shared | 260 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | url | 240 | URLs, percent-encoding and query strings |
