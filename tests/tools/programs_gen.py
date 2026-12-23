@@ -359,7 +359,9 @@ class Gen(More):
             s = sc.inner()
             names = [self.new() if r.randrange(5) else "_" for _ in ts]
             # Further variants of the arm, which give the names that all of them can give.
-            group = [(v, ts)] + [some.pop() for _ in range(min(len(some), r.choice([0, 0, 0, 1, 2])))]
+            n = min(len(some), r.choice([0, 0, 0, 1, 2]))
+            some.sort(key=lambda x: sorted(map(str, x[1])) == sorted(map(str, ts)))
+            group = [(v, ts)] + [some.pop() for _ in range(n)]
             shared = [(n, a) for n, a in zip(names, ts) if n != "_"]
             for _, us in group[1:]:
                 left = list(us)
@@ -430,6 +432,10 @@ class Gen(More):
             ts = [self.type(pkg, 1) for _ in range(r.choice([0, 1, 1, 2, 3]))]
             if r.randrange(4) == 0:
                 ts.append(r.choice([me, ("list", me), ("opt", me)]))
+            # Often with the values of the one before in another order, which an arm for both can name.
+            if i and vs[-1][1] and r.randrange(2):
+                ts = list(vs[-1][1])
+                r.shuffle(ts)
             vs.append((names.pop(), ts))
         r.shuffle(vs)
         self.enums[pkg, name] = {"variants": vs}

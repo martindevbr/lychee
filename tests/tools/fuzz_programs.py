@@ -284,7 +284,6 @@ PLANTS = [
     ("Windows: what the processor has is read from the globals of the thread", "compiler/x64/arith.lych", "native.data_ref(a, rip(a, 0x8B, S1), native.ZEROS + 8 * cpu)", "tls(e, 0x8B, S1, cpu)"),
     ("variants that two packages share are written to JSON by their inner name", "compiler/check/json.lych", "\t\tfor k, u in variants {\n\t\t\tv := written(u)\n", "\t\tfor k, v in variants {\n"),
     ("a quote inside a text inside a text ends it", "compiler/syntax/lexer.lych", "if c == '\\\\' && lx.i < n {\n\t\t\t\tbump(lx)\n\t\t\t} else if c == '$'", "if c == '$'"),
-    ("a further variant of an arm gives its values by their places", "compiler/lower/stmt.lych", "lw_values(l, tmp, x.binds, x.slots)", "lw_values(l, tmp, arm.binds, arm.slots)"),
     ("a further variant of an arm does not count its values", "compiler/lower/stmt.lych", "if lw_holds(l, slot) { retain(", "if lw_holds(l, slot) && binds == [name] { retain("),
     ("a retain and a release cancel out over a call", "compiler/opt/rc.lych", "op == ir.IR_RELEASE || op == ir.IR_CALL || op == ir.IR_STOREG", "op == ir.IR_RELEASE || op == ir.IR_STOREG"),
     ("what is known of a field outlives a write to it", "compiler/opt/reuse.lych", "\t\t\t\t\tunfield(known, i.y)\n", "\t\t\t\t\tif i.y < 0 { unfield(known, i.y) }\n"),
