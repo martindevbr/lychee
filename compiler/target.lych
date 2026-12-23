@@ -24,9 +24,13 @@ struct PxTarget {
 	// files of std/: the system layer, and what std/tls stands for
 	layer []str
 	tls str
-	// The layer's functions with this prefix take the place of the prelude's: __chip_trap that
-	// of __trap, __chip_flush that of flush. "" for none.
+	// The layer's functions with this prefix take the place of others: __chip_trap that of __trap,
+	// __chip_flush that of flush. "" for none. `replaces` names those that do, without the
+	// prefix; any other is the layer's own, whatever the library calls its functions. A name
+	// must stand on both sides with the same parameters (ld_replace), or nothing compiles; one
+	// with a `*` behind it has others.
 	prefix str
+	replaces str
 	// std/js can be imported, std/chip can be imported
 	js bool
 	chip bool
@@ -35,18 +39,37 @@ struct PxTarget {
 	lacks []PxLack
 }
 
+const _WASM = "cas stop_word trace trap_place xadd xchg"
+
+const _CHIP = "alloc_as cas cat7 cat_put chunk class class_size eprint find_byte find_ends flush free free_items
+hash_seed main_failed map_slot_s memeq move new32 new48 part pk8 print quick raw raw_unset rawfree
+read_all read_bytes read_line salloc sfree spread stop_word str_hash text text7 texteq trap un8 xadd
+xchg"
+
+const _ARM = "cpu_crypto fault_text os_fault* os_poll_ctl os_poll_wait os_syscall page_size poll st_mode"
+
+// The functions __thr_NAME of std/os_wasm_threads.lych, which take their places only in programs
+// with threads (ww_threads).
+const TG_THREADS = "chan_close chan_drop chan_hold chan_new chan_recv chan_recv_ms chan_send os_cpus os_sleep os_stdin
+sel_wait spawn thread_leaks wait"
+
+// The names of one of these lists.
+fn tg_names(list str) []str {
+	return split(replace(list, "\n", " "), " ")
+}
+
 // With LD_LINUX of load.lych: for ARM64 instead of x86-64.
 const LD_ARM = 512
 
 // The target of a mode of px_load (LD_LINUX, LD_WASM, LD_CHIP, LD_S3 of load.lych, LD_ARM).
 fn tg_of(mode int) PxTarget {
-	if mode & LD_ARM != 0 { return PxTarget{name: "linux-arm64", system: "Linux on ARM64", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64"], tls: "tls_linux", prefix: "__arm_", js: false, dlls: false, lacks: []} }
+	if mode & LD_ARM != 0 { return PxTarget{name: "linux-arm64", system: "Linux on ARM64", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64"], tls: "tls_linux", prefix: "__arm_", replaces: _ARM, js: false, dlls: false, lacks: []} }
 	if mode & 32 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
 		s3 := mode & 256 != 0
 		name := "esp32c3"
 		if s3 { name = "esp32s3" }
-		return PxTarget{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: ["os_chip", "os_chip_${name[5..]}", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks"], tls: "tls_wasm", prefix: "__chip_", js: false, chip: true, dlls: false, lacks: [
+		return PxTarget{name: name, system: "the ${upper(name[..5])}-${upper(name[5..])}", layer: ["os_chip", "os_chip_${name[5..]}", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks"], tls: "tls_wasm", prefix: "__chip_", replaces: _CHIP, js: false, chip: true, dlls: false, lacks: [
 			PxLack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, ${native}", funcs: ["__os_thread"]},
 			PxLack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			PxLack{what: "the memory of a machine", fix: "use a size that fits the chip, ${native}", funcs: ["__os_memory_now"]},
@@ -59,7 +82,7 @@ fn tg_of(mode int) PxTarget {
 	}
 	if mode & 8 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
-		return PxTarget{name: "wasm", system: "WebAssembly", layer: ["os_wasm", "os_wasm_files", "os_wasm_threads"], tls: "tls_wasm", prefix: "__wasm_", js: true, dlls: false, lacks: [
+		return PxTarget{name: "wasm", system: "WebAssembly", layer: ["os_wasm", "os_wasm_files", "os_wasm_threads"], tls: "tls_wasm", prefix: "__wasm_", replaces: _WASM, js: true, dlls: false, lacks: [
 			PxLack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_proc_start", "__os_proc_wait", "__os_proc_use", "__os_proc_stop", "__os_proc_born"]},
 			PxLack{what: "the memory of a machine", fix: "use a size that a page can have, ${native}", funcs: ["__os_memory_now"]},
 			PxLack{what: "locks between programs", fix: "write the file from one place only, ${native}", funcs: ["__os_file_lock"]},
