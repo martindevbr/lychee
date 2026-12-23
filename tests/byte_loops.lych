@@ -1,0 +1,191 @@
+// Loops over bytes, texts and flags: with vectors (compiler/opt/bytes.lych) they give what a loop
+// gives that asks for each byte through a function, for every length from 0 to 100 and from places
+// that are no multiple of 16. tests/tools/fuzz_bytes.py writes random ones.
+
+struct Marks { on []bool  text str }
+
+fn count(s str, c byte) int {
+	n := 0
+	for i in 0..len(s) {
+		if s[i] == c { n += 1 }
+	}
+	return n
+}
+
+fn blanks(xs []byte) int {
+	n := 0
+	for x in xs {
+		if x == ' ' || x == '\t' || x == '\n' || x == '\r' { n += 1 }
+	}
+	return n
+}
+
+fn words(s str) int {
+	n := 0
+	inside := false
+	for i in 0..len(s) {
+		if s[i] == ' ' {
+			inside = false
+		} else if !inside {
+			inside = true
+			n += 1
+		}
+	}
+	return n
+}
+
+fn first(s str, from int, c byte) int {
+	i := from
+	while i < len(s) && s[i] != c { i += 1 }
+	return i
+}
+
+fn any_on(m Marks) bool {
+	for f in m.on {
+		if f { return true }
+	}
+	return false
+}
+
+fn total(xs []byte, start int) int {
+	t := start
+	for x in xs { t += int(x) }
+	return t
+}
+
+fn upper_to(xs []byte, out []byte) {
+	for i in 0..len(xs) {
+		c := xs[i]
+		if c >= 'a' && c <= 'z' { out[i] = byte(c - 32) } else { out[i] = c }
+	}
+}
+
+fn cover(xs []byte, from byte, to byte) {
+	for i in 0..len(xs) {
+		if xs[i] == from { xs[i] = to }
+	}
+}
+
+fn ends(xs []byte) []int {
+	low := 1000
+	high := -1
+	for x in xs {
+		if x != 'x' {
+			low = min(low, int(x))
+			high = max(high, int(x))
+		}
+	}
+	return [low, high]
+}
+
+// The last byte before the first '#', and how many there were.
+fn before(xs []byte) []int {
+	last := 0
+	n := 0
+	for x in xs {
+		if x == '#' { break }
+		last = int(x)
+		n += 1
+	}
+	return [last, n]
+}
+
+fn shifted(xs []byte, by int) {
+	for i in by..len(xs) { xs[i] = xs[i - by] }
+}
+
+fn sample(n int, k int) []byte {
+	out := make([]byte, n)
+	for i in 0..n { out[i] = "ab x \tz#\x80\xFF"[(i * i + k * 7 + i / 3) % 10] }
+	return out
+}
+
+fn at(xs []byte, i int) int {
+	return int(xs[i])
+}
+
+test "every length gives what single bytes give" {
+	for n in 0..101 {
+		xs := sample(n, n % 5)
+		s := str(xs)
+		want := [0, 0, 0, 0, 0]
+		low := 1000
+		high := -1
+		up := make([]byte, 0)
+		covered := make([]byte, 0)
+		for i in 0..n {
+			c := at(xs, i)
+			if c == 97 { want[0] += 1 }
+			if contains([32, 9, 10, 13], c) { want[1] += 1 }
+			if c != 32 && (i == 0 || at(xs, i - 1) == 32) { want[2] += 1 }
+			want[3] += c
+			if c != 120 {
+				low = min(low, c)
+				high = max(high, c)
+			}
+			if c >= 97 && c <= 122 { append(up, byte(c - 32)) } else { append(up, byte(c)) }
+			if c == 32 { append(covered, '_') } else { append(covered, byte(c)) }
+		}
+		assert count(s, 'a') == want[0] && blanks(xs) == want[1] && words(s) == want[2]
+		assert total(xs, 5) == want[3] + 5 && ends(xs) == [low, high]
+		out := make([]byte, n)
+		upper_to(xs, out)
+		assert out == up
+		cover(xs, ' ', '_')
+		assert xs == covered
+	}
+}
+
+test "an early end is found at its place" {
+	for n in 0..101 {
+		for at in [0, 1, 14, 15, 16, 17, 31, 32, 33, 47, 48, 63, 64, 65, n - 1, n] {
+			if at < 0 || at > n { continue }
+			xs := make([]byte, n, 'q')
+			if at < n { xs[at] = '#' }
+			s := str(xs)
+			assert first(s, 0, '#') == at && first(s, at, '#') == at
+			marks := Marks{on: make([]bool, n), text: s}
+			assert !any_on(marks)
+			if at < n { marks.on[at] = true }
+			assert any_on(marks) == (at < n)
+			want := 0
+			if at > 0 { want = 'q' }
+			assert before(xs) == [want, at]
+		}
+	}
+}
+
+test "a turn that reads what one before wrote" {
+	for by in [1, 2, 15, 16, 31, 32, 33, 40] {
+		xs := sample(100, by)
+		want := xs[..]
+		for i in 0..100 {
+			if i >= by { want[i] = want[i % by] }
+		}
+		shifted(xs, by)
+		assert xs == want
+	}
+}
+
+fn sum_past(xs []byte, n int) int {
+	t := 0
+	for i in 0..n { t += int(xs[i]) }
+	return t
+}
+
+fn copy_past(xs []byte, out []byte) int {
+	for i in 0..len(xs) { out[i] = xs[i] }
+	return 0
+}
+
+struct Pair { xs []byte  out []byte }
+
+test "a checked index and a full sum stop where they did" {
+	xs := make([]byte, 80, 2)
+	out := make([]byte, 50)
+	assert find(__try(p => copy_past(p.xs, p.out), Pair{xs: xs, out: out}), "index out of bounds") >= 0
+	assert out == make([]byte, 50, 2)
+	assert find(__try(p => sum_past(p.xs, 81), Pair{xs: xs, out: out}), "index out of bounds") >= 0
+	assert find(__try(p => total(p.xs, 9223372036854775807 - 100), Pair{xs: xs, out: out}), "integer overflow") >= 0
+	assert total(xs, 9223372036854775807 - 160) == 9223372036854775807
+}

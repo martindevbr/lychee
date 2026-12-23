@@ -1,0 +1,218 @@
+// The way into a program for vectors over bytes (bytes.lych): what is asked before it, and what
+// follows it. Every question that has the wrong answer leads to the loop as it was written.
+//
+// A loop that may end early often does so after a few turns: a word, a run of blanks. Then the
+// vectors would cost more than the turns. So such a loop makes its first turns as it was written,
+// up to b in place of its end:
+//
+//     b = min(i + 16, end)
+//     loop: if i < b { ... turn ...; goto loop }
+//     if i < end { vectors; b = end; goto loop }
+
+import "../ir"
+
+// Turns that a loop with an early end makes before the vectors.
+const BY_FIRST = 16
+// Fewer turns than this go through the loop alone.
+const BY_LEAST = 16
+// Every index, length and end that is added to something is below this.
+const BY_FAR = 0x2000000000000000
+
+struct ByWayIn {
+	l ByLoop
+	insts []ir.Inst
+	depth int
+	// where a wrong answer leads
+	loop int
+}
+
+fn by_put(w ByWayIn, sub int, a int, b int) int {
+	d := reg(w.l.f)
+	append(w.insts, ir.Inst{op: ir.IR_BIN, sub: sub, d: d, a: a, b: b})
+	return ir.reg(d)
+}
+
+// Leads to the loop when a cc b holds.
+fn by_unless(w ByWayIn, cc int, a int, b int) {
+	if !ir.is_reg(a) && !ir.is_reg(b) && !ir.eval(cc, a, b) { return }
+	ov_unless(w.l.f, w.insts, w.depth, ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: w.loop})
+	w.insts = []
+}
+
+fn by_block(w ByWayIn, last ir.Inst) {
+	append(w.insts, last)
+	append(w.l.f.blocks, ir.Block{insts: w.insts, depth: w.depth})
+	w.insts = []
+}
+
+// Whether the loop makes its first turns without vectors: it may end early, or its turns look at the
+// one before.
+fn by_later(l ByLoop) bool {
+	return l.stop != by_never() || len(l.hands) > 0
+}
+
+// Adds the blocks before the loop. The first n blocks are those of the function before this pass.
+fn by_enter(l ByLoop, n int) {
+	f := l.f
+	depth := f.blocks[l.head].depth - 1
+	i := ir.reg(l.at)
+	w := ByWayIn{l: l, depth: depth, loop: l.head}
+	asks := op_last(f.blocks[l.tested])
+	first := len(f.blocks)
+	for k in 0..len(f.blocks) {
+		if k < n && l.inside[k] { continue }
+		last := op_last(f.blocks[k])
+		if (last.op == ir.IR_JMP || last.op == ir.IR_BR) && last.x == l.head { last.x = first }
+		if last.op == ir.IR_BR && last.y == l.head { last.y = first }
+	}
+	back := ir.Inst{op: ir.IR_JMP, d: -1, x: l.head}
+	if l.after { back = ir.Inst{op: ir.IR_BR, sub: asks.sub, d: -1, a: i, b: l.end, x: l.head, y: asks.y} }
+	if by_later(l) {
+		b := reg(f)
+		near := by_put(w, ir.IB_ADD, i, BY_FIRST)
+		append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_MIN, d: b, a: near, b: l.end})
+		by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: l.head})
+		// The loop with its first end reached.
+		asks.b = ir.reg(b)
+		by_block(w, ir.Inst{op: ir.IR_BR, sub: asks.sub, d: -1, a: i, b: l.end, x: len(f.blocks) + 2, y: asks.y})
+		asks.y = len(f.blocks) - 1
+		// From here on it has its own end.
+		w.loop = len(f.blocks)
+		append(w.insts, ir.Inst{op: ir.IR_MOV, d: b, a: l.end})
+		by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: l.head})
+		back.x = w.loop
+	}
+	if !small_end(f, l.end) { by_unless(w, ir.CC_GE, i, l.end) }
+	by_unless(w, ir.CC_LT, by_put(w, ir.IB_SUB, l.end, i), BY_LEAST)
+	for x in l.early { append(w.insts, x) }
+	for x in l.never { by_unless(w, x.sub, x.a, x.b) }
+	for k, r in l.seconds { append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: l.ahead[k], a: ir.reg(r), b: i}) }
+	least := by_put(w, ir.IB_ADD, i, l.first_c)
+	by_unless(w, ir.CC_UGT, least, BY_FAR)
+	for p in l.place_sums {
+		x := by_put(w, ir.IB_ADD, i, p)
+		if l.first_c != 0 { x = by_put(w, ir.IB_ADD, x, l.first_c) }
+		by_unless(w, ir.CC_UGT, x, BY_FAR)
+	}
+	for r in l.reds {
+		if contains(l.bounded, r) { by_unless(w, ir.CC_GT, ir.reg(r), 1 << 62) }
+	}
+	end := by_end(l, w)
+	if end != l.end { by_unless(w, ir.CC_LT, by_put(w, ir.IB_SUB, end, i), BY_LEAST) }
+	parts := make([][]ir.VecOp, 0)
+	for r in 0..max(len(l.reds), 1) { append(parts, by_part(l, r)) }
+	scalars := make([]int, 0)
+	for k, s in l.scalars {
+		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k && o.c == 1)) { by_unless(w, ir.CC_UGT, s, 255) }
+	}
+	for k, s in l.scalars {
+		x := 0
+		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k)) { x = by_put(w, ir.IB_MUL, by_put(w, ir.IB_AND, s, 255), 0x0101010101010101) }
+		append(scalars, x)
+	}
+	places := make([]int, 0)
+	for b in l.bases {
+		x := b.list
+		if b.inv != 0 { x = by_put(w, ir.IB_ADD, b.inv, b.list) }
+		append(places, x)
+	}
+	w.insts = ov_apart(f, l.refs, w.loop, w.insts, places, depth)
+	to := -1
+	for r, ops in parts {
+		args := [i, end]
+		for p in places { append(args, p) }
+		for s in scalars { append(args, s) }
+		out := -1
+		if r < len(l.reds) {
+			out = l.reds[r]
+			if k := by_set(l, r) {
+				out = reg(f)
+				append(args, 0)
+			} else {
+				append(args, ir.reg(out))
+			}
+		}
+		d := reg(f)
+		finds := out < 0 && !l.stores
+		append(f.vecs, ir.Vec{ops: ops, bases: len(l.bases), scalars: len(l.scalars), gathers: out >= 0, bytes: true, finds: finds})
+		append(w.insts, ir.Inst{op: ir.IR_CALL, sub: ir.OP_VECTOR, d: d, x: -1, y: out, c: len(f.vecs) - 1, args: args})
+		if to < 0 { to = d }
+		if k := by_set(l, r) {
+			next := len(f.blocks) + 1
+			by_block(w, ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(out), b: 0, x: next + 1, y: next})
+			append(w.insts, ir.Inst{op: ir.IR_MOV, d: l.reds[r], a: l.sets[k + 1]})
+			by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: next + 1})
+		}
+	}
+	append(w.insts, ir.Inst{op: ir.IR_MOV, d: l.at, a: ir.reg(to)})
+	for k, r in l.seconds { append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: r, a: i, b: ir.reg(l.ahead[k])}) }
+	for k, r in l.hands {
+		x := l.hand_nodes[k]
+		v := 0
+		if l.flags[k] == 1 {
+			v = by_put(w, ir.IB_AND, by_alone(l, w, places, x >> 1), 1)
+			if x & 1 == 1 { v = by_put(w, ir.IB_XOR, v, 1) }
+		} else {
+			v = by_alone(l, w, places, x)
+		}
+		append(w.insts, ir.Inst{op: ir.IR_MOV, d: r, a: v})
+	}
+	by_block(w, back)
+}
+
+// Node n of a turn for one lane, the last one that the vectors did: a byte.
+fn by_alone(l ByLoop, w ByWayIn, places []int, n int) int {
+	o := l.turn[n]
+	op := o.op
+	if op == ir.VP_CONST { return o.a & 255 }
+	if op == ir.VP_SCALAR { return by_put(w, ir.IB_AND, l.scalars[o.a], 255) }
+	if op == ir.VP_LOAD {
+		d := reg(l.f)
+		append(w.insts, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_B1, d: d, a: places[o.a], b: ir.reg(l.at), x: 1, y: o.b - 1})
+		return ir.reg(d)
+	}
+	a := by_alone(l, w, places, o.a)
+	if op == ir.VP_SHL { return by_put(w, ir.IB_SHL, a, o.b) }
+	if op == ir.VP_SHR { return by_put(w, ir.IB_SHR, a, o.b) }
+	b := by_alone(l, w, places, o.b)
+	if op == ir.VP_ANDN { return by_put(w, ir.IB_AND, by_put(w, ir.IB_XOR, a, 255), b) }
+	if op == ir.VP_EQUAL8 {
+		d := reg(l.f)
+		append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SET, d: d, a: a, b: b, x: ir.CC_EQ})
+		return by_put(w, ir.IB_MUL, ir.reg(d), 255)
+	}
+	if op == ir.VP_MIN8 { return by_put(w, ir.IB_MIN, a, b) }
+	if op == ir.VP_MAX8 { return by_put(w, ir.IB_MAX, a, b) }
+	if op == ir.VP_ADD8 { return by_put(w, ir.IB_AND, by_put(w, ir.IB_ADD, a, b), 255) }
+	if op == ir.VP_SUB8 { return by_put(w, ir.IB_AND, by_put(w, ir.IB_SUB, a, b), 255) }
+	if op == ir.VP_OR { return by_put(w, ir.IB_OR, a, b) }
+	if op == ir.VP_XOR { return by_put(w, ir.IB_XOR, a, b) }
+	return by_put(w, ir.IB_AND, a, b)
+}
+
+// Where in l.sets the gathered value r stands, when it is a flag that becomes a constant.
+fn by_set(l ByLoop, r int) ?int {
+	k := 0
+	while k < len(l.sets) {
+		if l.sets[k] == r { return k }
+		k += 2
+	}
+	return none
+}
+
+// The end of the turns in which every index of the loop is below its limit. i is not below 0 here and
+// below l.end, so no difference to i goes wrong.
+fn by_end(l ByLoop, w ByWayIn) int {
+	end := l.end
+	for x in l.limits {
+		if x.lim == l.end && x.inv == 0 && x.c == 0 { continue }
+		lim := x.lim
+		if !x.length && !small_end(l.f, lim) { lim = by_put(w, ir.IB_MAX, by_put(w, ir.IB_MIN, lim, BY_FAR), 0) }
+		if x.inv != 0 { lim = by_put(w, ir.IB_SUB, lim, x.inv) }
+		if x.c != 0 { lim = by_put(w, ir.IB_ADD, lim, -x.c) }
+		end = by_put(w, ir.IB_MIN, lim, end)
+	}
+	if l.sums_index { end = by_put(w, ir.IB_MIN, end, BY_FAR) }
+	if l.tail { end = by_put(w, ir.IB_ADD, end, -1) }
+	return end
+}

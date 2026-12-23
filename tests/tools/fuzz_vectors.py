@@ -5,7 +5,9 @@
 Each case is a function with one loop over lists of floats and ints that reads and writes near
 element i, gathers a smallest, a largest or a count, and sometimes leaves the lists. It is called
 with lists of many lengths, with the same list in several places, and with numbers at the limits:
-NaN, infinities, -0.0, the ends of int. The program is built three times: as usual, with
+NaN, infinities, -0.0, the ends of int. One list has several names: another parameter, a field of a
+struct, a row of a list of lists. Half of the loops gather several values beside a store that they may
+read, 1 to 9 places before or behind, and some start and end at the limits of int. The program is built three times: as usual, with
 LYCHEE_OPT=avx (only what every processor has) and with LYCHEE_OPT=vectors (none). What they
 print, the bits of all lists and the error that stopped a call, must be equal. --interp runs it in
 the interpreter as well. The tool also counts how many loops became vectors.
@@ -25,6 +27,15 @@ FLOATS, INTS = ["a", "b", "c"], ["x", "y", "z"]
 class Gen:
     def __init__(self, rng):
         self.r = rng
+        # How often a list is reached by another name than its parameter.
+        self.other = rng.choice([0, 0, 0.3, 0.6])
+
+    def list(self, names):
+        """A list by one of its names."""
+        v = self.r.choice(names)
+        if self.r.random() >= self.other:
+            return v
+        return self.r.choice(["h.%s" % v, "%s[%d]" % ("fg" if names is FLOATS else "ig", names.index(v))])
 
     def index(self):
         r = self.r
@@ -32,7 +43,7 @@ class Gen:
         if k < 6:
             return "i"
         if k < 9:
-            o = r.choice([1, 1, 2, 3, 4, 5, 8])
+            o = r.choice([1, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9])
             return "i %s %d" % (r.choice("+-"), o)
         return "m + i"
 
@@ -40,7 +51,7 @@ class Gen:
         r = self.r
         k = r.randint(0, 12)
         if d == 0 or k < 3:
-            return r.choice(["%s[%s]" % (r.choice(FLOATS), self.index())] * 4 + ["k", "0.5", "2.0", "float(i)", "-1.25e10"])
+            return r.choice(["%s[%s]" % (self.list(FLOATS), self.index())] * 4 + ["k", "0.5", "2.0", "float(i)", "-1.25e10"])
         if k < 9:
             return "(%s %s %s)" % (self.f(d - 1), r.choice("++--**/"), self.f(d - 1))
         if k == 9:
@@ -55,7 +66,7 @@ class Gen:
         r = self.r
         k = r.randint(0, 13)
         if d == 0 or k < 3:
-            return r.choice(["%s[%s]" % (r.choice(INTS), self.index())] * 4 + ["m", "7", "-3", "i", "1000000007"])
+            return r.choice(["%s[%s]" % (self.list(INTS), self.index())] * 4 + ["m", "7", "-3", "i", "1000000007"])
         a, b = self.n(d - 1), self.n(d - 1)
         if k < 8:
             return "(%s %s %s)" % (a, r.choice("++-&|^"), b)
@@ -69,37 +80,67 @@ class Gen:
             return "%s(%s, %s)" % (r.choice(["min", "max"]), a, b)
         return a
 
+    def gathering(self):
+        """Several gathered values and a store, in any order, most of them of the same few places."""
+        r = self.r
+        body = []
+        places = ["%s[%s]" % (self.list(INTS), self.index()) for _ in range(2)] + ["%s[i]" % self.list(INTS)]
+        for v in r.sample(["lo", "hi", "count", "least", "most"], r.choice([2, 2, 3])):
+            e = r.choice(places)
+            if v == "count":
+                body.append("if %s %s %s { count += 1 }" % (e, r.choice(["<", ">", "==", "!="]), r.choice(["m", "5", "0"])))
+            else:
+                op = "<" if v in ("lo", "least") else ">"
+                body.append("if %s %s %s { %s = %s }" % (e, op, v, v, e))
+        for _ in range(r.choice([1, 1, 1, 2])):
+            to = r.choice(places + ["%s[i]" % self.list(INTS)])
+            body.append("%s = %s" % (to, r.choice(["5", "m", "i", self.n(1), "%s ^ 3" % r.choice(places)])))
+        r.shuffle(body)
+        return body
+
     def function(self, k):
         r = self.r
         body = []
-        for _ in range(r.choice([1, 1, 1, 2, 2, 3])):
+        several = r.random() < 0.5
+        if several:
+            body = self.gathering()
+        for _ in range(0) if several else range(r.choice([1, 1, 1, 2, 2, 3])):
             t = r.randint(0, 9)
             if t < 4:
-                body.append("%s[%s] = %s" % (r.choice(FLOATS), self.index(), self.f(r.randint(1, 3))))
+                body.append("%s[%s] = %s" % (self.list(FLOATS), self.index(), self.f(r.randint(1, 3))))
             elif t < 5:
-                body.append("%s[%s] += %s" % (r.choice(FLOATS), "i", self.f(2)))
+                body.append("%s[%s] += %s" % (self.list(FLOATS), "i", self.f(2)))
             elif t < 7:
-                body.append("%s[%s] = %s" % (r.choice(INTS), self.index(), self.n(r.randint(1, 2))))
+                body.append("%s[%s] = %s" % (self.list(INTS), self.index(), self.n(r.randint(1, 2))))
             elif t == 7 and r.random() < 0.5:
-                e = r.choice(["%s[i]", "abs(%s[i])", "%s[i] * k"]) % r.choice(FLOATS)
+                e = r.choice(["%s[i]", "abs(%s[i])", "%s[i] * k"]) % self.list(FLOATS)
                 body.append(r.choice(["if %s > fhi { fhi = %s }" % (e, e), "if %s < flo { flo = %s }" % (e, e), "fhi = max(fhi, %s)" % e, "flo = min(flo, %s)" % e, "fhi = max(%s, fhi)" % e]))
             elif t < 8:
                 v, op = r.choice([("lo", "<"), ("hi", ">")])
-                e = "%s[i]" % r.choice(INTS)
+                e = "%s[i]" % self.list(INTS)
                 body.append("if %s %s %s { %s = %s }" % (e, op, v, v, e))
             elif t < 9:
-                body.append("if %s[i] %s %s { count += 1 }" % (r.choice(INTS), r.choice(["<", "<=", ">", ">=", "==", "!="]), r.choice(["m", "0", "5", INTS[0] + "[i]"])))
+                body.append("if %s[i] %s %s { count += 1 }" % (self.list(INTS), r.choice(["<", "<=", ">", ">=", "==", "!="]), r.choice(["m", "0", "5", INTS[0] + "[i]"])))
             else:
-                body.append("total += %s[i]" % r.choice(INTS))
+                body.append("total += %s[i]" % self.list(INTS))
         lo = r.choice(["0", "0", "1", "5", "m"])
         hi = r.choice(["n", "n", "n - 5", "len(a)", "len(a) - 8", "n + 1"])
-        lines = ["fn f%d(a []float, b []float, c []float, x []int, y []int, z []int, k float, m int, n int, out []int) {" % k,
-                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
-        if r.random() < 0.2:
+        look = []
+        if r.random() < 0.25:
+            # Any start and end, and one look that settles the checks of every list.
+            lo, hi = "from", "to"
+            if r.random() < 0.6:
+                body = [re.sub(r"\[i [+-] \d\]", "[i]", b) for b in body[:2]]
+            used = sorted(set(re.findall(r"(\w+(?:\.\w|\[\d\])?)\[(?=i|m)", " ".join(body))))
+            look = ["\tif %s || from < %d { return }" % (" || ".join("to > len(%s)" % x for x in used + ["a"]), r.choice([0, 1, 9]))]
+        lines = ["fn f%d(a []float, b []float, c []float, x []int, y []int, z []int, k float, m int, n int, out []int, h Call, fg [][]float, ig [][]int, from int, to int) {" % k,
+                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
+        lines += look
+        if r.random() < (0.6 if look else 0.2):
             lines += ["\ti := %s" % lo, "\twhile i < %s {" % hi] + ["\t\t" + b for b in body] + ["\t\ti += 1", "\t}"]
         else:
             lines += ["\tfor i in %s..%s {" % (lo, hi)] + ["\t\t" + b for b in body] + ["\t}"]
-        return "\n".join(lines + ["\tappend(out, lo)", "\tappend(out, hi)", "\tappend(out, count)", "\tappend(out, total)", "\tappend(out, bits(flo))", "\tappend(out, bits(fhi))", "}"])
+        return "\n".join(lines + ["\tappend(out, lo)", "\tappend(out, hi)", "\tappend(out, count)", "\tappend(out, total)", "\tappend(out, least)", "\tappend(out, most)", "\tappend(out, bits(flo))", "\tappend(out, bits(fhi))", "}"])
 
 
 HEAD = '''import "std/math"
@@ -107,6 +148,8 @@ HEAD = '''import "std/math"
 struct Call {
 	which int
 	n int
+	from int
+	to int
 	same int
 	seed int
 	out []int
@@ -183,14 +226,16 @@ fn show(c Call, failed str) {
 
 def program(rng, cases):
     fs = [Gen(rng).function(k) for k in range(cases)]
-    calls = "\n".join("\tif c.which == %d { f%d(c.a, c.b, c.c, c.x, c.y, c.z, 1.5, %d, c.n, c.out) }" % (k, k, rng.choice([0, 1, 2, 3])) for k in range(cases))
+    calls = "\n".join("\tif c.which == %d { f%d(c.a, c.b, c.c, c.x, c.y, c.z, 1.5, %d, c.n, c.out, c, [c.a, c.b, c.c], [c.x, c.y, c.z], c.from, c.to) }" % (k, k, rng.choice([0, 1, 2, 3])) for k in range(cases))
     return HEAD + "\n" + "\n\n".join(fs) + "\n\nfn one(c Call) int {\n" + calls + "\n\treturn 0\n}\n" + '''
 fn main() {
+	least := -9223372036854775807 - 1
 	for which in 0..%d {
 		for n in [0, 1, 7, 8, 9, 11, 13, 16, 17, 23, 40, 129] {
 			for same in 0..8 {
-				if same > 0 && n %% 4 != which %% 4 { continue }
-				c := Call{which: which, n: n, same: same, seed: which * 1000 + n * 10 + same}
+				if same > 0 && n < 11 { continue }
+				seed := which * 1000 + n * 10 + same
+				c := Call{which: which, n: n, same: same, seed: seed, from: [0, 1, 9, 12, 9223372036854775807, least, 4][seed %% 7], to: [n, n, n - 1, least, least + 1, least + 9, -1, 0][(seed / 7 + same) %% 8]}
 				fill(c)
 				failed := __try(one, c)
 				show(c, failed)
@@ -226,13 +271,13 @@ def main():
             ways.append(("", {"LYCHEE_INTERP": "1"}))
         for opt, extra in ways:
             env = {**os.environ, "LYCHEE_OPT": opt, **extra}
-            r = subprocess.run([a.lychee, "run", path], capture_output=True, text=True, errors="replace", env=env)
+            r = subprocess.run([os.path.abspath(a.lychee), "run", path], capture_output=True, text=True, errors="replace", env=env)
             if r.returncode:
                 sys.exit("%s with LYCHEE_OPT=%s ended with %d\n%s" % (path, opt, r.returncode, (r.stdout + r.stderr)[-1500:]))
             outs.append(r.stdout.splitlines())
         if a.wasm:
             js = os.path.join(work, "v.wasm")
-            subprocess.run([a.lychee, "build", "--target", "wasm", path, "-o", js], check=True, capture_output=True)
+            subprocess.run([os.path.abspath(a.lychee), "build", "--target", "wasm", path, "-o", js], check=True, capture_output=True)
             r = subprocess.run([os.environ.get("NODE", "node"), js[:-5] + ".js"], capture_output=True, text=True, errors="replace")
             ways.append(("wasm", {}))
             outs.append(r.stdout.splitlines())
@@ -248,7 +293,7 @@ def main():
                     sys.exit("%s ended with %d\n%s" % (name, code, out[-1500:]))
                 ways.append((name, {}))
                 outs.append(out.splitlines())
-        code = subprocess.run([a.lychee, "code", path], capture_output=True, text=True, errors="replace").stdout
+        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace").stdout
         vectors += len(re.findall(r"^    vectors \d+:", code, re.M))
         calls += len(outs[0])
         stopped += sum(not l.endswith(" -") for l in outs[0])

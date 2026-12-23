@@ -1,0 +1,237 @@
+// What a group of turns over bytes leaves behind (bytes.lych): the values that it gathers, those
+// that the next turn or the code behind the loop reads, and whether the program fits.
+
+import "../ir"
+
+// ---- after a turn ----
+
+// Takes the registers at the end of a turn to what a group leaves behind.
+fn by_ends(l ByLoop, regs map[int]ByValue) bool {
+	m := l.m
+	at := regs[l.at]
+	if at.kind != BY_INDEX || at.a != 0 || at.c != 1 { return false }
+	if !l.stores { by_stops(l) }
+	inside := make(map[int]int)
+	uses := make([]int, 0)
+	for b, in_it in l.inside {
+		if !in_it { continue }
+		for i in l.f.blocks[b].insts { ir.uses(i, uses) }
+	}
+	for v in uses { inside[v] = (inside[v] or 0) + 1 }
+	all := use_counts(l.f)
+	for r in l.written {
+		v := regs[r]
+		if r == l.at || (v.kind == BY_CARRY && v.a == r) { continue }
+		if contains(l.seconds, r) {
+			if v.kind != BY_INDEX || v.a != ir.reg(l.ahead[by_find(l.seconds, r)]) || v.c != 1 { return false }
+			continue
+		}
+		// Not read behind the loop: a value of one turn, or of the turn before (by_back).
+		if all[r] == (inside[r] or 0) || by_unused(l, r) { continue }
+		if v.kind == BY_SUM && v.a == r {
+			append(l.reds, r)
+			append(l.red_ops, ir.VecOp{op: ir.VP_SUM8, a: by_const(m, 0), b: v.b})
+			continue
+		}
+		if v.kind == BY_FOLD && v.a == r {
+			// The vectors begin with 0, or 255 for the smallest, which counts when no lane had a value.
+			if v.hi == 1 || l.stop != by_never() {
+				if v.c == ir.VP_MOST8 { append(l.never, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ir.reg(r), b: 0}) }
+				if v.c == ir.VP_LEAST8 { append(l.never, ir.Inst{op: ir.IR_BR, sub: ir.CC_GT, d: -1, a: ir.reg(r), b: 255}) }
+			}
+			append(l.reds, r)
+			append(l.red_ops, ir.VecOp{op: v.c, b: v.b})
+			continue
+		}
+		if v.kind == BY_MASK && contains(m.prevs, r) {
+			n := by_latched(l, r, v.a)
+			if n < 0 { return false }
+			if n > 0 { continue }
+		}
+		if v.kind == BY_NOTHING || v.kind == BY_CARRY || v.kind == BY_SUM || v.kind == BY_FOLD { return false }
+		if l.stop == by_never() {
+			// Its last turn is one of the loop as it was written.
+			l.tail = true
+			continue
+		}
+		// The turn that ends the loop may leave before it writes this one.
+		x := by_exact(l, v) or return false
+		if l.stores || by_earlier(ir.program(), m.p.ops, x.a) < 0 { return false }
+		by_hand(l, r, x.a, 0)
+	}
+	if len(l.refs) == 0 || (!l.stores && len(l.reds) == 0 && l.stop == by_never()) { return false }
+	if l.stores && len(l.reds) > 1 && !ov_near(l.bases, l.refs) { return false }
+	return by_back(l, regs) && ov_order(l.refs) && (l.stop == by_never() || by_lists(l))
+}
+
+// Whether no way out of the loop leads to something that reads register r. The loop that guards left
+// behind its copy uses the same registers, but writes them first.
+fn by_unused(l ByLoop, r int) bool {
+	ways := make([]int, 0)
+	for b, inside in l.inside {
+		if inside { ir.succs(op_last(l.f.blocks[b]), ways) }
+	}
+	return all(ways, b => l.inside[b] || _unread(l.f, b, r))
+}
+
+// 1 when flag r becomes a constant in the lanes of a mask and else stays as it was, 0 when its
+// value at the end of a turn has nothing to do with that before, -1 for anything else.
+fn by_latched(l ByLoop, r int, mask int) int {
+	m := l.m
+	p := ir.ov_op(m.p, ir.VP_PREV, r, 0, 0)
+	t := by_truth(m, mask) or return -1
+	flag := m.truth[p] or return -1
+	// The table where the flag was 1, and where it was 0, each spread over all cases.
+	width := 1
+	while by_table(width) != flag { width *= 2 }
+	yes := t & flag
+	yes = yes | ((yes >> width) & (flag ^ -1))
+	no := t & (flag ^ -1)
+	no = no | (no << width)
+	if yes == no { return 0 }
+	to := 0
+	when := 0
+	if yes == -1 {
+		to = 1
+		when = no
+	} else if no == 0 {
+		when = yes ^ -1
+	} else {
+		return -1
+	}
+	n := m.known[when] or return -1
+	append(l.reds, r)
+	append(l.red_ops, ir.VecOp{op: ir.VP_OR8, b: by_ones(m, n)})
+	append(l.sets, len(l.reds) - 1)
+	append(l.sets, to)
+	return 1
+}
+
+// Whether every list is one whose elements the program reached by its length, and no raw memory of
+// the library: behind an early end there may be nothing.
+fn by_lists(l ByLoop) bool {
+	for b in l.bases {
+		if any(l.early, e => e.sub == ir.IS_BUF && ir.reg(e.d) == b.list) { continue }
+		found := false
+		for blk in l.f.blocks {
+			for i in blk.insts {
+				if i.d != ir.num(b.list) && ir.err(i) != ir.num(b.list) { continue }
+				if i.op != ir.IR_LOAD || i.sub != ir.IS_BUF { return false }
+				found = true
+			}
+		}
+		if !found { return false }
+	}
+	return true
+}
+
+// ---- how the turn before ended ----
+
+// Replaces what the program reads of the turn before by the same operations one place earlier.
+fn by_back(l ByLoop, regs map[int]ByValue) bool {
+	m := l.m
+	old := m.p.ops
+	keep := make([]bool, len(old))
+	for o in l.red_ops {
+		keep[o.b] = true
+		if o.op == ir.VP_SUM8 { keep[o.a] = true }
+	}
+	k := len(old) - 1
+	found := false
+	while k >= 0 {
+		o := old[k]
+		if o.op == ir.VP_STORE || o.op == ir.VP_STOP { keep[k] = true }
+		if keep[k] {
+			for r in ir.ov_reads(o) { keep[r] = true }
+			if o.op == ir.VP_PREV || o.op == ir.VP_PREV8 { found = true }
+		}
+		k -= 1
+	}
+	l.turn = old
+	if !found { return true }
+	if l.stores { return false }
+	p := ir.program()
+	to := make([]int, len(old), -1)
+	for k, o in old {
+		if !keep[k] { continue }
+		if o.op == ir.VP_PREV || o.op == ir.VP_PREV8 {
+			v := regs[o.a]
+			n := -1
+			if o.op == ir.VP_PREV {
+				if v.kind != BY_MASK { return false }
+				by_hand(l, o.a, v.a, 1)
+				n = by_earlier(p, old, v.a >> 1)
+				if n >= 0 && v.a & 1 == 1 { n = ir.ov_op(p, ir.VP_XOR, n, ir.ov_const(p, -1), 0) }
+			} else {
+				x := by_exact(l, v) or return false
+				by_hand(l, o.a, x.a, 0)
+				n = by_earlier(p, m.p.ops, x.a)
+			}
+			if n < 0 { return false }
+			to[k] = n
+			continue
+		}
+		to[k] = by_again(p, o, to)
+	}
+	for o in l.red_ops {
+		o.b = to[o.b]
+		if o.op == ir.VP_SUM8 { o.a = to[o.a] }
+	}
+	m.p = p
+	l.first_c -= 1
+	return true
+}
+
+// Register r is to have node n, or where flag is 1 that mask, of the last turn of the vectors.
+fn by_hand(l ByLoop, r int, n int, flag int) {
+	append(l.hands, r)
+	append(l.hand_nodes, n)
+	append(l.flags, flag)
+}
+
+// Operation o with the numbers that its operands have in another program.
+fn by_again(p ir.Program, o ir.VecOp, to []int) int {
+	rs := ir.ov_reads(o)
+	a := o.a
+	b := o.b
+	if len(rs) > 0 { a = to[o.a] }
+	if len(rs) > 1 { b = to[o.b] }
+	if o.op == ir.VP_LOAD {
+		for k, x in p.ops {
+			if x == o { return k }
+		}
+	}
+	return ir.ov_op(p, o.op, a, b, o.c)
+}
+
+// Node n for the turn before, in the new program, or -1.
+fn by_earlier(p ir.Program, ops []ir.VecOp, n int) int {
+	o := ops[n]
+	if o.op == ir.VP_PREV || o.op == ir.VP_PREV8 { return -1 }
+	if o.op == ir.VP_LOAD { return by_again(p, ir.VecOp{op: o.op, a: o.a, b: o.b - 1}, []) }
+	to := make(map[int]int)
+	for r in ir.ov_reads(o) {
+		x := by_earlier(p, ops, r)
+		if x < 0 { return -1 }
+		to[r] = x
+	}
+	return ir.ov_op(p, o.op, to[o.a] or o.a, to[o.b] or o.b, o.c)
+}
+
+// ---- its size ----
+
+// The loop when its values fit in the registers.
+fn by_fits(l ByLoop) ?ByLoop {
+	if len(l.bases) > OV_BASES || len(l.limits) > 6 || len(l.reds) > 4 { return none }
+	for r in 0..max(len(l.reds), 1) {
+		if len(ir.registers(by_part(l, r))) == 0 { return none }
+	}
+	return l
+}
+
+// The program with the gathered value r alone; what is stored goes with the last one.
+fn by_part(l ByLoop, r int) []ir.VecOp {
+	ops := l.m.p.ops[..]
+	if r < len(l.red_ops) { append(ops, l.red_ops[r]) }
+	return ir.needed(ops, r >= len(l.red_ops) - 1)
+}

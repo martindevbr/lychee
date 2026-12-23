@@ -93,7 +93,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 400 | The intermediate form between the typed tree and machine code |
-| ir/vectors | 240 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
+| ir/vectors | 260 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
 | ir_tests | 390 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 160 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
@@ -124,6 +124,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | native/native | 180 | A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take |
 | native/pe | 270 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
 | native/trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
+| opt/bytes | 510 | Pass: loops over bytes and flags, 16 or 32 turns at a time |
+| opt/bytes_ends | 240 | What a group of turns over bytes leaves behind (bytes.lych): the values that it gathers, those that the next turn or the code behind the loop reads, and ... |
+| opt/bytes_enter | 220 | The way into a program for vectors over bytes (bytes.lych): what is asked before it, and what follows it |
+| opt/bytes_values | 550 | What a register holds in a loop over bytes (bytes.lych): bytes, conditions as masks, places, and what is gathered; and the operations on them |
 | opt/flow | 200 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt/fold | 480 | Passes: constants and copies, and dead code |
 | opt/guards | 550 | Pass: one look before a loop in place of a check in every turn |
@@ -131,7 +135,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/hoist | 330 | Pass: work moved out of loops; the loops of a function, and the lists that it makes itself |
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
-| opt/opt | 380 | Passes over the intermediate form |
+| opt/opt | 390 | Passes over the intermediate form |
 | opt/ranges | 330 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
 | opt/reuse | 350 | Pass: values already at hand |
@@ -143,7 +147,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/unroll | 150 | Pass: four turns of a short loop at a time |
 | opt/values | 520 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
-| opt/vec | 540 | Pass: loops over lists, two or four turns at a time |
+| opt/vec | 560 | Pass: loops over lists, two or four turns at a time |
+| opt_bytes_tests | 100 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
 | opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_tests | 520 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
@@ -209,8 +214,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
-| x64/shrink | 130 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
-| x64/vec | 430 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
+| x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
+| x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
+| x64/vec_bytes | 130 | Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with SSE2 for what is left, or for all where the processor has ... |
 | x64/x64 | 270 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | xt_tests | 400 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 | xtensa/emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |

@@ -35,21 +35,43 @@ const VP_FMIN = 19
 const VP_FMAX = 20
 // ones where a is NaN
 const VP_NAN = 21
+// For lanes of one byte: the bits of b where a has none; sums; ones where a == b; the smaller and
+// the larger one, without a sign
+const VP_ANDN = 22
+const VP_ADD8 = 23
+const VP_SUB8 = 24
+const VP_EQUAL8 = 25
+const VP_MIN8 = 26
+const VP_MAX8 = 27
+// leaves the vectors before this group when a lane of a has its highest bit set, or when b is 1 and
+// one has it not
+const VP_STOP = 28
 // These need AVX2. All ones where a > b, and where a == b.
-const VP_GREATER = 22
-const VP_EQUAL = 23
-const VP_MIN = 24
-const VP_MAX = 25
+const VP_GREATER = 29
+const VP_EQUAL = 30
+const VP_MIN = 31
+const VP_MAX = 32
 // a * b + c, rounded once
-const VP_FMA = 26
+const VP_FMA = 33
 // Gather node b over all turns: the smallest, the largest, how many lanes are all ones.
-const VP_LEAST = 27
-const VP_MOST = 28
-const VP_COUNT = 29
+const VP_LEAST = 34
+const VP_MOST = 35
+const VP_COUNT = 36
 // The smallest and the largest float t, as VP_FMIN(b, t) and VP_FMAX(b, t) or, when a is 1, with
 // t first. A result of zero is given up, since its sign depends on the order.
-const VP_FLEAST = 30
-const VP_FMOST = 31
+const VP_FLEAST = 37
+const VP_FMOST = 38
+// Bytes: their sum (a is a node of zeros), the largest one, the smallest one when b is what
+// lacks to 255, and all of them with `or` and `xor`.
+const VP_SUM8 = 39
+const VP_MOST8 = 40
+const VP_LEAST8 = 41
+const VP_OR8 = 42
+const VP_XOR8 = 43
+// Only while opt/bytes.lych makes a program: what register a had at the end of the turn before, as
+// a mask and as a byte.
+const VP_PREV = 44
+const VP_PREV8 = 45
 
 struct VecOp {
 	op int
@@ -69,6 +91,11 @@ struct Vec {
 	// It may go on by two groups at a time and stop earlier for that: it is the only program of its
 	// loop, or an element that is looked at again changes nothing for any of them.
 	twice bool
+	// Lanes of one byte, 16 or 32 of them, in place of lanes of 8 bytes; then constants and scalars
+	// hold a byte eight times.
+	bytes bool
+	// It changes nothing and only looks where to stop: it returns the very turn that a VP_STOP found.
+	finds bool
 }
 
 // The place (the field sub) of the call that stands for a program; c is its number in f.vecs.
@@ -85,7 +112,7 @@ fn program() Program {
 // Adds an operation, or finds the same one. What reads or changes memory is never the same.
 fn ov_op(p Program, op int, a int, b int, c int) int {
 	x := VecOp{op: op, a: a, b: b, c: c}
-	if op != VP_LOAD && op != VP_STORE && op != VP_CHECK {
+	if op != VP_LOAD && op != VP_STORE && op != VP_CHECK && op != VP_STOP {
 		for k, o in p.ops {
 			if o == x { return k }
 		}
@@ -137,8 +164,10 @@ fn ov_reads(o VecOp) []int {
 	if op == VP_STORE { return [o.c] }
 	// The register of the first one is where the result is best made.
 	if op == VP_FMA { return [o.c, o.a, o.b] }
+	if op == VP_SUM8 { return [o.b, o.a] }
+	if op >= VP_PREV { return [] }
 	if op >= VP_LEAST { return [o.b] }
-	if op == VP_FSQRT || op == VP_SHL || op == VP_SHR || op == VP_CHECK || op == VP_NAN { return [o.a] }
+	if op == VP_FSQRT || op == VP_STOP || op == VP_SHL || op == VP_SHR || op == VP_CHECK || op == VP_NAN { return [o.a] }
 	if op < VP_STORE { return [] }
 	return [o.a, o.b]
 }
@@ -149,7 +178,7 @@ fn needed(ops []VecOp, stores bool) []VecOp {
 	k := len(ops) - 1
 	while k >= 0 {
 		o := ops[k]
-		if (stores && (o.op == VP_STORE || o.op == VP_CHECK)) || o.op >= VP_LEAST { keep[k] = true }
+		if (stores && (o.op == VP_STORE || o.op == VP_CHECK)) || o.op == VP_STOP || (o.op >= VP_LEAST && o.op < VP_PREV) { keep[k] = true }
 		if keep[k] {
 			for r in ov_reads(o) { keep[r] = true }
 		}
@@ -166,6 +195,7 @@ fn needed(ops []VecOp, stores bool) []VecOp {
 			n.c = number[o.c]
 		} else if o.op >= VP_LEAST {
 			n.b = number[o.b]
+			if o.op == VP_SUM8 { n.a = number[o.a] }
 		} else if len(rs) > 0 {
 			n.a = number[o.a]
 			if len(rs) > 1 { n.b = number[o.b] }
@@ -211,7 +241,7 @@ fn registers(ops []VecOp) []int {
 		for r in reads {
 			if last[r] == k && !pinned(ops[r].op) { used[regs[r]] = false }
 		}
-		if o.op == VP_STORE || o.op == VP_CHECK || last[k] < 0 { continue }
+		if o.op == VP_STORE || o.op == VP_CHECK || o.op == VP_STOP || last[k] < 0 { continue }
 		// The register of the first operand saves a copy.
 		at := 0
 		if len(reads) > 0 && !pinned(ops[reads[0]].op) && last[reads[0]] == k { at = regs[reads[0]] }
@@ -228,7 +258,7 @@ fn registers(ops []VecOp) []int {
 }
 
 fn ov_text(v Vec) str {
-	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "greater", "equal", "min", "max", "fma", "least", "most", "count", "fleast", "fmost"]
+	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "andn", "add8", "sub8", "equal8", "min8", "max8", "stop", "greater", "equal", "min", "max", "fma", "least", "most", "count", "fleast", "fmost", "sum8", "most8", "least8", "or8", "xor8", "prev", "prev8"]
 	parts := make([]str, 0)
 	for k, o in v.ops { append(parts, "${k} = ${names[o.op]} ${o.a} ${o.b} ${o.c}") }
 	return join(parts, "; ")

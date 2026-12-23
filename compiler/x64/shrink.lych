@@ -79,14 +79,18 @@ fn shrink(a native.Asm, short []bool) {
 			a.aligns[p] = w
 			r = from + room_to(a.start + from, 64)
 			// Processors take their instructions from 32 bytes at a time and from one line of 64:
-			// a loop that fits into a line is not spread over two.
+			// a loop that fits into a line is not spread over two. A longer one, outside of the runtime
+			// and with none inside, starts with a line: the
+			// product of matrices with four turns at a time took 0.42 ns instead of 0.30 from the middle.
 			n := room_to(a.start + w, 32)
 			size := ends[p] - r
 			for j in k..len(a.jump_at) {
 				if a.jump_at[j] >= ends[p] { break }
 				if short[j] { size -= 3 + int(code[a.jump_at[j] - 1] != 0xE9) }
 			}
-			if size > 0 && size <= 64 && (a.start + w + n) % 64 + size > 64 { n += 32 }
+			most := 192
+			if a.small || p + 1 < len(a.aligns) && a.aligns[p + 1] < ends[p] { most = 64 }
+			if size > 0 && size <= most && (a.start + w + n) % 64 + min(size, 64) > 64 { n += 32 }
 			nops(code, w, n)
 			w += n
 			_add(m, r, w, p)

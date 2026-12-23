@@ -199,7 +199,8 @@ fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bo
 			if i.d >= 0 { written[i.d] = true }
 			if i.op == ir.IR_CALL && i.y >= 0 { written[i.y] = true }
 			m := -1
-			if !lists.none_made { m = changed_list(lists, i) }
+			// A store to an element changes no length.
+			if !lists.none_made && !(i.op == ir.IR_STORE && element(i, buf)) { m = changed_list(lists, i) }
 			if m < 0 { stale = stale | changes(i, buf) } else if !contains(grown, m) { append(grown, m) }
 		}
 		last := op_last(blk)
@@ -222,7 +223,7 @@ fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bo
 			k := 0
 			while k < len(blk.insts) {
 				i := blk.insts[k]
-				loads := (always || _there(f.blocks[before], moved, i)) && i.b == 0 && class(i.sub) & (stale | REST) == 0 && !element(i, buf) && ir.is_reg(i.a) && all(grown, m => apart(lists, ndef, idom, ir.num(i.a), m))
+				loads := (always || _there(f.blocks[before], moved, lists, i)) && i.b == 0 && class(i.sub) & (stale | REST) == 0 && !element(i, buf) && ir.is_reg(i.a) && all(grown, m => apart(lists, ndef, idom, ir.num(i.a), m))
 				if movable(i, loads) && ndef[i.d] == 1 && !op_in(written, i.a) && !op_in(written, i.b) && !op_in(written, i.c) {
 					written[i.d] = false
 					append(moved, i)
@@ -244,9 +245,10 @@ fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bo
 }
 
 // Whether i reads the length or the element address of a list that something read on the way into the
-// loop: then the list is there, even when no turn comes to i.
-fn _there(before ir.Block, moved []ir.Inst, i ir.Inst) bool {
+// loop, or of one that this function made: then the list is there, even when no turn comes to i.
+fn _there(before ir.Block, moved []ir.Inst, lists Lists, i ir.Inst) bool {
 	if i.op != ir.IR_LOAD || i.b != 0 || (i.sub != ir.IS_LEN && i.sub != ir.IS_BUF) { return false }
+	if !lists.none_made && ir.is_reg(i.a) && lists.of[ir.num(i.a)] == ir.num(i.a) { return true }
 	reads_it := (m ir.Inst) => m.op == ir.IR_LOAD && m.a == i.a && m.b == 0 && (m.sub == ir.IS_LEN || m.sub == ir.IS_BUF)
 	return any(moved, reads_it) || any(before.insts, reads_it)
 }
