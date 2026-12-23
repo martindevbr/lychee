@@ -220,7 +220,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip | 100 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
 | complex | 10 | The complex number that std/linalg and std/solve return |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
-| compress_deflate | 480 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
+| compress_deflate | 540 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
 | compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
 | compress_huffman | 100 | Part of std/compress: Huffman codes for the numbers that deflate has to write |
 | compress_inflate | 430 | Part of std/compress: unpacking deflate (RFC 1951) in pieces of any size |
