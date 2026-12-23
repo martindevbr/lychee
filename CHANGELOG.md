@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `lychee profile` could stop a program with many threads on Linux where the counters of the kernel are forbidden, as in most containers. Repaired.
 - **The threads of a program share a `std/db` database:** open it once and pass the `Db` on. Reads do not wait for writers, and `db_snapshot` gives several reads one state. The format of the file is the same, and so is what a single thread writes.
 - `lychee check` takes an eighth to a quarter less work, and builds about a twentieth less. Names in zip files and texts in spreadsheets are checked for UTF-8 by the full rules.
 
