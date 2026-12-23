@@ -27,13 +27,14 @@ fn lw_new(prog PxTProg) LwCx {
 		n := trim(p)
 		if n == "borrow" || n == "0" || n == "none" { borrow = false }
 	}
-	cx := LwCx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), counts: [], bytes: [], statics: lw_statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1}
+	cx := LwCx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), counts: [], bytes: [], statics: lw_statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1}
 	for i, f in prog.funcs {
 		cx.index[f.name] = i
 		append(cx.names, f.name)
 	}
 	cx.alloc = [cx.index["__new32"], cx.index["__new48"], cx.index["__alloc_as"]]
 	cx.main_failed = cx.index["__main_failed"] or -1
+	cx.trap = cx.index["__trap"] or -1
 	cx.putm = cx.index["__putm"] or -1
 	lw_flag(cx, LF_MUTATOR, ["__put8", "__putr", "__putm", "__put1", "__del8", "__delr", "__del1", "__append8", "__appendr", "__append1", "__remove8", "__remover", "__remove1", "__grow", "__grow8", "__grow1", "__pushs", "push"])
 	lw_flag(cx, LF_DROPS, ["__delr", "__remover"])

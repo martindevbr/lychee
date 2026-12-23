@@ -152,6 +152,7 @@ fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 	if o.sum_run < 0 && !o.vectors && !o.floats { return }
 	for of in funcs {
 		if f := of {
+			if !any(f.blocks, b => b.depth > 0) { continue }
 			changed := o.sum_run >= 0 && op_sums(f, o.sum_run)
 			if o.vectors && op_vectors(f) { changed = true }
 			if changed {
@@ -227,10 +228,10 @@ fn op_optimize(f IrFunc, o OpOpts, funcs []?IrFunc, inlinable []bool, copies OpC
 fn op_simplify(f IrFunc, o OpOpts) {
 	op_cleanup(f)
 	for _ in 0..4 {
-		changed := op_propagate(f, o.consts, o.copies)
-		if o.dce && op_dce(f) { changed = true }
-		if !changed { break }
-		op_cleanup(f)
+		found := op_propagated(f, o.consts, o.copies)
+		if !(o.dce && op_dce(f)) && found == 0 { break }
+		// Joined blocks show copies to each other.
+		if !op_cleanup(f) && found < 2 { break }
 	}
 	if o.reuse {
 		if op_reuse(f) {

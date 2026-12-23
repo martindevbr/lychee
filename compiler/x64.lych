@@ -401,16 +401,11 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 		xm_le(size, nglobals * 8, 4)
 		return "B8 ${xm_hex_text(size)} C3"
 	}
-	// The sum of blocks of 32 words (opt_sums.lych): r10 their address, rdx how many are left,
-	// rax the total; returns the new rax and rdx. With B = 2^55 it adds x + B for each x of a
-	// block and collects the bits of those with `por`: a bit above 2^56 in them means that some
-	// x is not between -B and B, and the block is left alone, as when rax + 2^62 is below 0.
-	if name == "__sum_run" {
-		return "51b90100000048c1e13766480f6ee9660f6ced4989cb49c1e3074901c30f88b70000004883ea200f8ca9000000660fefc0660fefc9660fefd2660fefdb4d8d9a00010000f3410f6f22660fd4e5660febd4660fd4c4f3410f6f6210660fd4e5660febdc660fd4ccf3410f6f6220660fd4e5660febd4660fd4c4f3410f6f6230660fd4e5660febdc660fd4cc4983c2404d39da75b0660febd3660f6fda660f6ddb660febd366490f7ed349c1eb387527660fd4c1660f6fc8660f6dc9660fd4c166490f7ec34c01d84989cb49c1e3054c29d8e93dffffff4883c22059c3"
-	}
 	// Searching and changing the case of texts (std/prelude_text.lych), from tools/gen_stubs.py.
 	if name == "__pair_run" { return XC_PAIR_RUN }
 	if name == "__case_run" { return XC_CASE_RUN }
+	// opt_sums.lych; the assembly is in tools/gen_stubs.py.
+	if name == "__sum_run" { return XC_SUM_RUN }
 	// mov rax, rdx; xchg [rcx], rax
 	if name == "__xchg" { return "4889D0 488701 C3" }
 	// mov rax, rdx; lock cmpxchg [rcx], r8: returns the value found

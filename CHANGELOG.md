@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **JSON into structs** takes about a third less time than in 0.17, writing it about half.
+- Sums of `[]int` and `numbers`-like code are faster: many numbers are added at a time, with AVX2 where the processor has it.
+- Searching long texts and changing their case takes 16 bytes at a time.
+- On ARM64, ChaCha20-Poly1305 runs in machine code, `fma` is one instruction, and loops over lists use vectors.
 - **Programs that run for long stay fast:** memory of small things is given back in order, so building and freeing 100 MB of structures eight times takes half the work. Trees cost 10 to 20% more, and a program that frees memory is 1.5 KB larger.
 - The compiler does less for each program: checking a small one takes a fifth less work, building it a tenth. `std/regex` is twice as fast on lines of a log.
 - On ARM64, key exchange and signatures (X25519, P-256, P-384, RSA) run in machine code: 12 to 37 times fewer instructions for X25519 and P-256.

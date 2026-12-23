@@ -93,7 +93,9 @@ fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	op_run(p.funcs, o)
 	p.keep = rv_reached(p)
 	if bp_on() {
+		p.facts = make([]?BkFacts, len(p.funcs))
 		while bp_globals(p, o) || bp_unmade(p, o) { p.keep = rv_reached(p) }
+		p.facts = []
 	}
 	bp_layouts(p)
 	return p

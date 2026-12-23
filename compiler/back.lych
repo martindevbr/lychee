@@ -28,6 +28,8 @@ struct BkProg {
 	calm bool
 	// which function first led to each one that is kept, or -1
 	by []int
+	// what bk_known found, per function, or empty while the passes still change every function
+	facts []?BkFacts
 }
 
 const BK_COPY = 0
@@ -87,56 +89,123 @@ fn bk_helper(p BkProg, i IrInst) int {
 	return -1
 }
 
-fn bk_work(p BkProg, work []int, f int, from int) {
-	if p.by[f] < 0 { p.by[f] = from }
-	append(work, f)
+// What a function refers to, for the passes that look at the whole program (back_parts.lych). They
+// go round several times, and few functions change in between.
+struct BkFacts {
+	// functions, each once, in the order in which the code names them
+	refs []int
+	// the same for calls and addresses of functions in the code, as often as they stand there
+	calls []int
+	// globals read; written; written with anything but 0
+	reads []int
+	writes []int
+	sets []int
+	// contains a system call
+	system bool
+}
+
+fn _once(xs []int, x int) {
+	if x >= 0 && !contains(xs, x) { append(xs, x) }
+}
+
+// The functions that code needs without naming them.
+struct BkNames {
+	trap int
+	free int
+	note int
+	cpu int
+	fma int
+}
+
+fn bk_names(cx LwCx) BkNames {
+	note := -1
+	if (env("LYCHEE_OVF") or "") == "log" { note = cx.index["__ovf_note"] or -1 }
+	// A chip has a function of its own for the traps in the code.
+	return BkNames{trap: cx.index["__trap_at"] or cx.index["__trap"], free: cx.index["__free"], note: note, cpu: cx.index["__cpu_crypto"] or -1, fma: cx.index["__fma_soft"] or -1}
+}
+
+fn bk_facts(p BkProg, names BkNames, f IrFunc) BkFacts {
+	cx := p.cx
+	t := BkFacts{}
+	traps := false
+	frees := false
+	for b in f.blocks {
+		for i in b.insts {
+			op := i.op
+			if p.plain_vectors && ((op == IR_CALL && i.sub == OP_VECTOR) || (op == IR_BIN && i.sub == IB_FMA)) {
+				// Machine code of its own: no other function.
+			} else if op == IR_CALL && i.sub < 0 {
+				_once(t.refs, i.x)
+				if i.x >= 0 { append(t.calls, i.x) }
+				_once(t.refs, names.cpu)
+			} else if op == IR_CALL || op == IR_FNADDR {
+				_once(t.refs, i.x)
+				if i.x >= 0 { append(t.calls, i.x) }
+			} else if op == IR_STATIC {
+				if cx.statics.kinds[i.x] == LS_FUNC { _once(t.refs, cx.statics.nums[i.x]) }
+			} else if op == IR_TRAP {
+				traps = true
+			} else if op == IR_RELEASE {
+				frees = true
+			} else if op == IR_LOADG {
+				_once(t.reads, i.x)
+			} else if op == IR_STOREG {
+				_once(t.writes, i.x)
+				if i.a != 0 { _once(t.sets, i.x) }
+			} else if op == IR_SYSCALL {
+				t.system = true
+			} else if op == IR_BIN {
+				if i.sub == IB_FMA {
+					_once(t.refs, names.cpu)
+					_once(t.refs, names.fma)
+				} else if op_checked(i) {
+					traps = true
+					_once(t.refs, names.note)
+				}
+			}
+			if len(p.helpers) > 0 { _once(t.refs, bk_helper(p, i)) }
+		}
+	}
+	if traps { _once(t.refs, names.trap) }
+	if frees { _once(t.refs, names.free) }
+	return t
+}
+
+// The facts about function n, from before when they are still there.
+fn bk_known(p BkProg, n int, f IrFunc) BkFacts {
+	if len(p.facts) == 0 { return bk_facts(p, bk_names(p.cx), f) }
+	if t := p.facts[n] { return t }
+	t := bk_facts(p, bk_names(p.cx), f)
+	p.facts[n] = t
+	return t
+}
+
+// A pass changed function n.
+fn bk_changed(p BkProg, n int) {
+	if len(p.facts) > 0 { p.facts[n] = none }
 }
 
 // Inlining leaves some functions without callers: marks the ones that are still reached.
 fn bk_reached(p BkProg, roots []int) []bool {
-	cx := p.cx
 	keep := make([]bool, len(p.funcs))
 	p.by = make([]int, len(p.funcs), -1)
 	work := roots[..]
-	// A chip has a function of its own for the traps in the code.
-	trap := cx.index["__trap_at"] or cx.index["__trap"]
-	free := cx.index["__free"]
-	note := -1
-	if (env("LYCHEE_OVF") or "") == "log" { note = cx.index["__ovf_note"] or -1 }
+	names := bk_names(p.cx)
+	kept := len(p.facts) > 0
 	while len(work) > 0 {
 		n := work[len(work) - 1]
 		remove(work, len(work) - 1)
 		if keep[n] { continue }
 		keep[n] = true
 		if f := p.funcs[n] {
-			for b in f.blocks {
-				for i in b.insts {
-					op := i.op
-					to := -1
-					if p.plain_vectors && ((op == IR_CALL && i.sub == OP_VECTOR) || (op == IR_BIN && i.sub == IB_FMA)) {
-						// No other function.
-					} else if op == IR_CALL && i.sub == OP_VECTOR {
-						to = cx.index["__cpu_crypto"] or -1
-					} else if op == IR_BIN && i.sub == IB_FMA {
-						ask := cx.index["__cpu_crypto"] or -1
-						if ask >= 0 && !keep[ask] { bk_work(p, work, ask, n) }
-						to = cx.index["__fma_soft"] or -1
-					} else if op == IR_CALL || op == IR_FNADDR {
-						to = i.x
-					} else if op == IR_STATIC {
-						if cx.statics.kinds[i.x] == LS_FUNC { to = cx.statics.nums[i.x] }
-					} else if op == IR_TRAP {
-						to = trap
-					} else if op == IR_RELEASE {
-						to = free
-					} else if op_checked(i) {
-						to = trap
-						if note >= 0 && !keep[note] { bk_work(p, work, note, n) }
-					}
-					if to >= 0 && !keep[to] { bk_work(p, work, to, n) }
-					helper := bk_helper(p, i)
-					if helper >= 0 && !keep[helper] { bk_work(p, work, helper, n) }
-				}
+			var t ?BkFacts = none
+			if kept { t = p.facts[n] }
+			facts := t or bk_facts(p, names, f)
+			if kept { p.facts[n] = facts }
+			for to in facts.refs {
+				if keep[to] { continue }
+				if p.by[to] < 0 { p.by[to] = n }
+				append(work, to)
 			}
 		}
 	}

@@ -205,6 +205,9 @@ fn ra_hints(s RaScan, i IrInst) {
 		s.hint_v[i.d] = u
 		if s.hint_v[u] < 0 { s.hint_v[u] = i.d }
 	} else if op == IR_BIN || op == IR_UN {
+		// Where a division leaves its results.
+		if op == IR_BIN && i.sub == IB_REM { ra_wish(s, ir_reg(i.d), RA_RDX) }
+		if op == IR_BIN && i.sub == IB_DIV { ra_wish(s, ir_reg(i.d), RA_RAX) }
 		if ir_is_reg(i.a) {
 			u := ir_num(i.a)
 			if s.hint_op[i.d] < 0 { s.hint_op[i.d] = u }

@@ -286,6 +286,7 @@ fn xe_inst_call(e XmEmit, i IrInst) {
 			xe_move(e, RA_RAX, args[2])
 		}
 		xe_pmove(e)
+		if e.g.cpu_bits >= 0 { xe_cpu(e, e.g.cpu_bits) } else { xm_mov_i(a, XM_S1, 0) }
 		xe_call(e, i.x)
 		if i.d >= 0 { xe_result(e, i.d, RA_RAX) }
 		if i.y >= 0 { xe_result(e, i.y, RA_RDX) }

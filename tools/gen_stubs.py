@@ -1,4 +1,5 @@
-"""Writes compiler/crypto_code.lych: the machine code of the primitives of std/crypto and std/linalg.
+"""Writes compiler/crypto_code.lych: the machine code of the primitives of std/crypto and
+std/linalg, and of the sum of a list.
 
     python tools/gen_stubs.py             write them
     python tools/gen_stubs.py --check     only say whether the code written there is this one
@@ -1927,6 +1928,207 @@ routine("case_run", "(out, in, n, first) -> n & -16 bytes copied, with bit 32 of
     sbb rdx, rdx
     and edx, 1
     or rax, rdx
+
+# A sum of ints that stops nowhere: see "Sums" in docs/BACKEND.md. 2^55 is added to each number, so
+# that one of 2^55 or more, or less than -2^55, shows in the bits from 56 up. The numbers further on
+# are asked for early: what the processor fetches ahead by itself ends with each page.
+routine("sum_run", "(r10 = numbers, rdx = count, rax = sum so far, r11 = __cpu) -> rax the sum with the numbers taken, rdx how many are left; keeps all but r10 and r11", """
+    push rcx
+    mov ecx, 1
+    shl rcx, 55
+    test r11d, 4
+    jz 4f
+    sub rdx, 64
+    jl 3f
+    vmovq xmm5, rcx
+    vpbroadcastq ymm5, xmm5
+1:  mov r11, rcx
+    shl r11, 7
+    add r11, rax
+    js 2f
+    vpxor xmm0, xmm0, xmm0
+    vpxor xmm1, xmm1, xmm1
+    vpxor xmm2, xmm2, xmm2
+    vpxor xmm3, xmm3, xmm3
+    vpaddq ymm4, ymm5, [r10 + 0]
+    vpaddq ymm6, ymm5, [r10 + 32]
+    vpor ymm2, ymm2, ymm4
+    vpaddq ymm0, ymm0, ymm4
+    vpor ymm3, ymm3, ymm6
+    vpaddq ymm1, ymm1, ymm6
+    prefetcht0 [r10 + 1024]
+    vpaddq ymm4, ymm5, [r10 + 64]
+    vpaddq ymm6, ymm5, [r10 + 96]
+    vpor ymm2, ymm2, ymm4
+    vpaddq ymm0, ymm0, ymm4
+    vpor ymm3, ymm3, ymm6
+    vpaddq ymm1, ymm1, ymm6
+    prefetcht0 [r10 + 1088]
+    vpaddq ymm4, ymm5, [r10 + 128]
+    vpaddq ymm6, ymm5, [r10 + 160]
+    vpor ymm2, ymm2, ymm4
+    vpaddq ymm0, ymm0, ymm4
+    vpor ymm3, ymm3, ymm6
+    vpaddq ymm1, ymm1, ymm6
+    prefetcht0 [r10 + 1152]
+    vpaddq ymm4, ymm5, [r10 + 192]
+    vpaddq ymm6, ymm5, [r10 + 224]
+    vpor ymm2, ymm2, ymm4
+    vpaddq ymm0, ymm0, ymm4
+    vpor ymm3, ymm3, ymm6
+    vpaddq ymm1, ymm1, ymm6
+    prefetcht0 [r10 + 1216]
+    vpaddq ymm4, ymm5, [r10 + 256]
+    vpaddq ymm6, ymm5, [r10 + 288]
+    vpor ymm2, ymm2, ymm4
+    vpaddq ymm0, ymm0, ymm4
+    vpor ymm3, ymm3, ymm6
+    vpaddq ymm1, ymm1, ymm6
+    prefetcht0 [r10 + 1280]
+    vpaddq ymm4, ymm5, [r10 + 320]
+    vpaddq ymm6, ymm5, [r10 + 352]
+    vpor ymm2, ymm2, ymm4
+    vpaddq ymm0, ymm0, ymm4
+    vpor ymm3, ymm3, ymm6
+    vpaddq ymm1, ymm1, ymm6
+    prefetcht0 [r10 + 1344]
+    vpaddq ymm4, ymm5, [r10 + 384]
+    vpaddq ymm6, ymm5, [r10 + 416]
+    vpor ymm2, ymm2, ymm4
+    vpaddq ymm0, ymm0, ymm4
+    vpor ymm3, ymm3, ymm6
+    vpaddq ymm1, ymm1, ymm6
+    prefetcht0 [r10 + 1408]
+    vpaddq ymm4, ymm5, [r10 + 448]
+    vpaddq ymm6, ymm5, [r10 + 480]
+    vpor ymm2, ymm2, ymm4
+    vpaddq ymm0, ymm0, ymm4
+    vpor ymm3, ymm3, ymm6
+    vpaddq ymm1, ymm1, ymm6
+    prefetcht0 [r10 + 1472]
+    vpor ymm2, ymm2, ymm3
+    vextracti128 xmm3, ymm2, 1
+    vpor xmm2, xmm2, xmm3
+    vpunpckhqdq xmm3, xmm2, xmm2
+    vpor xmm2, xmm2, xmm3
+    vmovq r11, xmm2
+    shr r11, 56
+    jne 2f
+    vpaddq ymm0, ymm0, ymm1
+    vextracti128 xmm1, ymm0, 1
+    vpaddq xmm0, xmm0, xmm1
+    vpunpckhqdq xmm1, xmm0, xmm0
+    vpaddq xmm0, xmm0, xmm1
+    vmovq r11, xmm0
+    add rax, r11
+    mov r11, rcx
+    shl r11, 6
+    sub rax, r11
+    add r10, 512
+    sub rdx, 64
+    jge 1b
+2:  vzeroupper
+3:  add rdx, 64
+4:  movq xmm5, rcx
+    punpcklqdq xmm5, xmm5
+5:  mov r11, rcx
+    shl r11, 7
+    add r11, rax
+    js 7f
+    sub rdx, 32
+    jl 6f
+    pxor xmm0, xmm0
+    pxor xmm1, xmm1
+    pxor xmm2, xmm2
+    pxor xmm3, xmm3
+    movdqu xmm4, [r10 + 0]
+    paddq xmm4, xmm5
+    por xmm2, xmm4
+    paddq xmm0, xmm4
+    movdqu xmm4, [r10 + 16]
+    paddq xmm4, xmm5
+    por xmm3, xmm4
+    paddq xmm1, xmm4
+    movdqu xmm4, [r10 + 32]
+    paddq xmm4, xmm5
+    por xmm2, xmm4
+    paddq xmm0, xmm4
+    movdqu xmm4, [r10 + 48]
+    paddq xmm4, xmm5
+    por xmm3, xmm4
+    paddq xmm1, xmm4
+    prefetcht0 [r10 + 1024]
+    movdqu xmm4, [r10 + 64]
+    paddq xmm4, xmm5
+    por xmm2, xmm4
+    paddq xmm0, xmm4
+    movdqu xmm4, [r10 + 80]
+    paddq xmm4, xmm5
+    por xmm3, xmm4
+    paddq xmm1, xmm4
+    movdqu xmm4, [r10 + 96]
+    paddq xmm4, xmm5
+    por xmm2, xmm4
+    paddq xmm0, xmm4
+    movdqu xmm4, [r10 + 112]
+    paddq xmm4, xmm5
+    por xmm3, xmm4
+    paddq xmm1, xmm4
+    prefetcht0 [r10 + 1088]
+    movdqu xmm4, [r10 + 128]
+    paddq xmm4, xmm5
+    por xmm2, xmm4
+    paddq xmm0, xmm4
+    movdqu xmm4, [r10 + 144]
+    paddq xmm4, xmm5
+    por xmm3, xmm4
+    paddq xmm1, xmm4
+    movdqu xmm4, [r10 + 160]
+    paddq xmm4, xmm5
+    por xmm2, xmm4
+    paddq xmm0, xmm4
+    movdqu xmm4, [r10 + 176]
+    paddq xmm4, xmm5
+    por xmm3, xmm4
+    paddq xmm1, xmm4
+    prefetcht0 [r10 + 1152]
+    movdqu xmm4, [r10 + 192]
+    paddq xmm4, xmm5
+    por xmm2, xmm4
+    paddq xmm0, xmm4
+    movdqu xmm4, [r10 + 208]
+    paddq xmm4, xmm5
+    por xmm3, xmm4
+    paddq xmm1, xmm4
+    movdqu xmm4, [r10 + 224]
+    paddq xmm4, xmm5
+    por xmm2, xmm4
+    paddq xmm0, xmm4
+    movdqu xmm4, [r10 + 240]
+    paddq xmm4, xmm5
+    por xmm3, xmm4
+    paddq xmm1, xmm4
+    prefetcht0 [r10 + 1216]
+    por xmm2, xmm3
+    movdqa xmm3, xmm2
+    punpckhqdq xmm3, xmm3
+    por xmm2, xmm3
+    movq r11, xmm2
+    shr r11, 56
+    jne 6f
+    paddq xmm0, xmm1
+    movdqa xmm1, xmm0
+    punpckhqdq xmm1, xmm1
+    paddq xmm0, xmm1
+    movq r11, xmm0
+    add rax, r11
+    mov r11, rcx
+    shl r11, 5
+    sub rax, r11
+    add r10, 256
+    jmp 5b
+6:  add rdx, 32
+7:  pop rcx
     ret
 """)
 
