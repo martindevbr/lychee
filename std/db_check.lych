@@ -1,0 +1,150 @@
+// Part of std/db: whether a file is sound.
+
+struct DbCheck {
+	db Db
+	// 1 for each page that was seen.
+	seen []byte
+	wrong []str
+}
+
+// Reads the whole database and says what is wrong in it, one line for each thing; an empty list when it is
+// sound. Every page has to be in the tree or free, and only once, the keys in order, and each row has to be
+// in the indexes of its table, and nothing else in them. Others wait with their writes meanwhile. When a
+// page cannot be read at all the database is closed, as always.
+//
+//	for line in db_check(db) { println(line) }
+fn db_check(db Db) []str {
+	c := DbCheck{db: db, seen: make([]byte, 0), wrong: make([]str, 0)}
+	broken := __try(__db_check_all, c)
+	if broken != "" { append(c.wrong, split(trim(broken), "\n")[0]) }
+	return c.wrong
+}
+
+// A damaged file can have the same mistake a million times.
+fn __db_wrong(c DbCheck, what str) {
+	if len(c.wrong) < 100 { append(c.wrong, what) }
+}
+
+fn __db_check_all(c DbCheck) int {
+	db := c.db
+	__db_mine(db)
+	if db.depth > 0 { __trap("db_check inside a transaction", "std/db") }
+	__db_take(db)
+	c.seen = make([]byte, db.npages)
+	c.seen[0] = 1
+	__db_check_page(c, db.root, "", "", 0)
+	free := 0
+	p := db.free
+	while p != 0 {
+		if !__db_check_one(c, p, "the list of free pages") { break }
+		n := __db_view(db, p)
+		if n.kind != 4 {
+			__db_wrong(c, "page ${p} is in the list of free pages and holds data")
+			break
+		}
+		p = n.next
+		free += 1
+	}
+	if db.nfree >= 0 && db.nfree != free { __db_wrong(c, "${free} pages are free, and the file says ${db.nfree}") }
+	lost := 0
+	for x in c.seen {
+		if x == 0 { lost += 1 }
+	}
+	if lost > 0 { __db_wrong(c, "${lost} pages are neither in use nor free") }
+	// The tables only when the tree is sound: what a damaged one says about them is of no use.
+	if len(c.wrong) == 0 { __db_check_tables(c) }
+	__db_leave(db)
+	return 0
+}
+
+// Notes a page; false when it cannot be or was there already.
+fn __db_check_one(c DbCheck, p int, from str) bool {
+	if p <= 0 || p >= len(c.seen) {
+		__db_wrong(c, "${from} leads to page ${p}, which the file does not have")
+		return false
+	}
+	if c.seen[p] != 0 {
+		__db_wrong(c, "page ${p} is used twice, the second time by ${from}")
+		return false
+	}
+	c.seen[p] = 1
+	return true
+}
+
+// Page p and all below it, whose keys are from lo to before hi ("" for no end).
+fn __db_check_page(c DbCheck, p int, lo str, hi str, depth int) {
+	if !__db_check_one(c, p, "the tree") { return }
+	db := c.db
+	n := __db_view(db, p)
+	if n.kind > 2 || depth > __DB_DEPTH {
+		__db_wrong(c, "page ${p} is in the tree and is no page of it")
+		return
+	}
+	for i, k in n.keys {
+		if k < lo || (hi != "" && k >= hi) || (i > 0 && n.keys[i - 1] >= k) {
+			__db_wrong(c, "page ${p} has a key in the wrong place")
+			return
+		}
+	}
+	if n.kind == 2 {
+		for i, kid in n.kids {
+			a := lo
+			b := hi
+			if i > 0 { a = n.keys[i - 1] }
+			if i < len(n.keys) { b = n.keys[i] }
+			__db_check_page(c, kid, a, b, depth + 1)
+		}
+		return
+	}
+	for o in n.ovf {
+		q := o >> 32
+		left := o & 4294967295
+		while q != 0 {
+			if !__db_check_one(c, q, "a long value of page ${p}") { return }
+			x := __db_view(db, q)
+			if x.kind != 3 || len(x.data) == 0 {
+				__db_wrong(c, "page ${q} is not the part of a long value that page ${p} takes it for")
+				return
+			}
+			left -= len(x.data)
+			q = x.next
+		}
+		if left != 0 { __db_wrong(c, "a long value of page ${p} has another length") }
+	}
+}
+
+fn __db_check_tables(c DbCheck) {
+	db := c.db
+	for t in __db_range(db, "midx\0", __db_after("midx\0"), false, 0) {
+		table := t.key[5..]
+		fields := filter(split(t.value, "\0"), f => f != "")
+		pre := "r${table}\0"
+		rows := 0
+		from := pre
+		while true {
+			items := __db_range(db, from, __db_after(pre), false, 1000)
+			for it in items {
+				rows += 1
+				id := __db_unbe64(it.key, len(it.key) - 8)
+				row := __db_dec_row(db, id, it.value)
+				for f in fields {
+					if __db_find(db, __db_ikey(table, f, row[f] or "", id)) == none { __db_wrong(c, "row ${id} of ${table} is missing in the index on ${f}") }
+				}
+			}
+			if len(items) < 1000 { break }
+			from = items[999].key + "\0"
+		}
+		for f in fields {
+			entries := 0
+			ip := "i${table}\0${f}\0"
+			at := ip
+			while true {
+				items := __db_range(db, at, __db_after(ip), false, 1000)
+				entries += len(items)
+				if len(items) < 1000 { break }
+				at = items[999].key + "\0"
+			}
+			if entries != rows { __db_wrong(c, "the index on ${f} of ${table} has ${entries} entries for ${rows} rows") }
+		}
+	}
+}

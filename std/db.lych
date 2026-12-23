@@ -49,6 +49,7 @@ import "std/db_tree"
 import "std/db_log"
 import "std/db_spill"
 import "std/db_compact"
+import "std/db_check"
 import "std/db_group"
 import "std/db_rows"
 import "std/db_found"
@@ -294,7 +295,7 @@ fn __db_drop(db Db) {
 		}
 	}
 	__db_unspill(db)
-	if db.open { __os_truncate(db.wal, db.walsize) }
+	if db.open && !__db_cut_log(db.wal, db.walsize) { __db_shut(db) }
 	db.walroom = db.walsize
 	db.root = db.snap[0]
 	db.npages = db.snap[1]
