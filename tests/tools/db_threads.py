@@ -326,6 +326,18 @@ fn work_all(j Job) !int {
 			// Another copy in the same thread.
 			send(j.back, db)
 			j.db = recv(j.back)?
+		} else if what < 92 {
+			// A write that rests on an old state is refused, and leaves nothing behind.
+			k := [0]
+			why := db_broken(() => {
+				db_snapshot(db, () => {
+					k[0] = number(db)
+					sleep(next(r, 3))
+					db_put(db, "n", str(k[0])) catch e { }
+					return true
+				}) catch e { false }
+			})
+			if why != "" && find(why, "may rest on old data") < 0 && find(why, "changed too much") < 0 { fail why }
 		} else if what < 93 {
 			db_compact(db)?
 		} else if what < 94 {
