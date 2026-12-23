@@ -1,15 +1,37 @@
+<script>
+// The opening is played once in a visit, and only where motion is welcome. home.js plays it;
+// if that file does not come, the finished page stands after four seconds.
+(function (c) {
+  try { if (sessionStorage.peeled) return; } catch (e) {}
+  if (!matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+  c.add("opening");
+  window.lycheeOpens = setTimeout(function () { c.remove("opening"); }, 4000);
+})(document.documentElement.classList);
+</script>
 <main id="main">
 <section class="hero">
-<svg class="tear wide" viewBox="0 0 2600 1000" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H2600V452C2420 372 2230 318 2000 318C1530 318 1236 372 1187 962C1112 838 980 776 806 776C520 776 250 842 0 930Z"/></svg>
 <div class="wrap">
-<h1>A language for AI agents to&nbsp;write</h1>
 <div class="hero-text">
-<svg class="tear small" viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0H1000V34C900 22 800 16 690 16C520 16 420 40 392 100C340 58 250 38 150 38C90 38 40 46 0 58Z"/></svg>
+<h1>A language for AI agents to&nbsp;write</h1>
 <p>Lychee is a small compiled language. A model that has never seen it reads a specification of about 2,600 tokens and writes working programs. For each mistake, the compiler names the change to make.</p>
 <p>It is for people who let a coding agent build their tools and servers, and want one small executable at the end.</p>
 <p class="actions"><a class="button" href="#install">Install</a> <a href="docs/tour.html">Tour of the language</a></p>
 </div>
-{{{inventory}}}
+<div class="fruit">
+<div class="fruit-round">
+{{{fruit_flesh}}}
+<div class="fruit-code">{{{hero_program}}}</div>
+{{{fruit_rind}}}
+<div class="fruit-said">
+<div><b>lychee run total.lych</b></div>
+<div class="err">{{hero_error}}</div>
+<div class="fix">fix: {{hero_fix}}</div>
+<div><b>lychee run total.lych</b></div>
+<div>{{hero_output}}</div>
+</div>
+</div>
+<p class="fruit-acts"><button type="button" class="replay" hidden>Play again</button><a href="{{hero_link}}">Open in the playground</a></p>
+</div>
 </div>
 </section>
 
@@ -26,19 +48,36 @@
 
 <section class="wrap split">
 <div>
+<h2>A function that can fail says so</h2>
+<p>A <code>!</code> before the return type marks a function that can fail, and the compiler refuses any call that ignores the error. The caller passes it up with <code>?</code>, falls back to a value with <code>or</code>, or handles it with <code>catch</code>.</p>
+<p>Two of these three lines are bad. Change one and run the program again: it is compiled in your browser.</p>
+</div>
+{{{inventory}}}
+</section>
+
+<section class="band">
+<div class="wrap split">
+<div>
 <h2>A whole website in {{guestbook_lines}} lines</h2>
 <p>This guestbook has a page, a form and a database. What the program does not mention is there too: <code>std/web</code> puts a token in the form and refuses a post without it, the template escapes what visitors write, and the database survives a crash.</p>
 <p><code>lychee build</code> makes one executable of {{guestbook_size}}&nbsp;KB with all of it inside. There is nothing to install beside it.</p>
 <p><a href="docs/tutorial.html">Tutorial: a shared shopping list</a><br><a href="docs/modules-web.html">std/web</a></p>
 </div>
 <div class="program tall"><pre><code>{{{guestbook}}}</code></pre></div>
+</div>
 </section>
 
 <section class="wrap split flip">
 <div>
 <h2>Threads that share nothing</h2>
 <p>A value sent to another thread arrives as a copy, so two threads can never write to the same memory, and there are no data races to look for.</p>
-<p>In this page each thread is a worker of your browser. Run the program and compare the times.</p>
+<p>This program counts primes with one thread, then divides the same numbers among two and among four. In this page each thread is a worker of your browser.</p>
+<figure class="lanes" id="lanes" aria-labelledby="lanes-title">
+<figcaption id="lanes-title">How the numbers are divided. Run the program to see the times of your machine.</figcaption>
+<div class="lane-group" data-threads="1" style="--part:1"><span class="who">1 thread</span><div class="tracks"><i><b></b></i></div><span class="took">all of them</span></div>
+<div class="lane-group" data-threads="2" style="--part:.5"><span class="who">2 threads</span><div class="tracks"><i><b></b></i><i><b></b></i></div><span class="took">half each</span></div>
+<div class="lane-group" data-threads="4" style="--part:.25"><span class="who">4 threads</span><div class="tracks"><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i></div><span class="took">a quarter each</span></div>
+</figure>
 </div>
 {{{threads}}}
 </section>
@@ -63,7 +102,7 @@
 <p>Lychee does best where a program allocates. Against C and Rust it is about level in all, and the programs are small. The figure that matters most to the project is one it has not reached: with a small model, a whole session costs <a href="docs/measurements-models.html#whole-sessions-of-a-model">1.5 to 2 times</a> as much as in Python.</p>
 </div>
 <table class="chart">
-<thead><tr><td></td><th class="against" scope="col">Against</th><td class="scale"></td><th class="said" scope="col">Lychee is</th></tr></thead>
+<thead><tr><td></td><th class="against" scope="col">Against</th><td class="scale" aria-hidden="true"><span class="less">behind</span><span style="--at:.301">2×</span><span style="--at:.699">5×</span></td><th class="said" scope="col">Lychee is</th></tr></thead>
 {{{board}}}
 </table>
 <p class="after"><a href="docs/measurements.html#scoreboard">Every number, with its method and limits</a></p>

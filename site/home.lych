@@ -35,10 +35,20 @@ struct Runner { label str  link str  code str  printed str }
 // prints after them.
 struct Corrected { html str  mistakes int  output str }
 
+// What the compiler says about a program with one mistake.
+struct Refusal { error str  fix str }
+
 struct Proof { lines []Line }
 
 // The places of templates/home.html.
 struct Home {
+	fruit_flesh str
+	fruit_rind str
+	hero_program str
+	hero_error str
+	hero_fix str
+	hero_output str
+	hero_link str
 	inventory str
 	threads str
 	mistakes str
@@ -63,6 +73,16 @@ fn build_home(site Site) ! {
 	copy_dir("site/home", dir)?
 	h := Home{version: site.version}
 	call([site.lychee, "check", "threads.lych"], dir, 0)?
+	h.fruit_flesh = embed("templates/fruit-flesh.html")
+	h.fruit_rind = embed("templates/fruit-rind.html")
+	h.hero_link = play_link("", source("total.lych")? + "\n")
+	// First as it is written, since correct() changes the file.
+	refusal := refused(site, dir, "total.lych")?
+	h.hero_error = refusal.error
+	h.hero_fix = refusal.fix
+	total := correct(site, dir, "total.lych", false)?
+	h.hero_program = total.html
+	h.hero_output = total.output
 	h.inventory = runner("hero.lych", "inventory.lych", output(site, dir, "hero.lych")?)?
 	h.threads = runner("threads.lych", "primes.lych", "Run it to see the times of your machine.")?
 	proof := correct(site, dir, "mistakes.lych", true)?
@@ -96,6 +116,15 @@ fn source(name str) !str {
 
 fn output(site Site, dir str, name str) !str {
 	return markdown.trim_lines(call([site.lychee, "run", name], dir, 0)?.out)
+}
+
+// The error as `lychee run` prints it, and the first of its remedies.
+fn refused(site Site, dir str, name str) !Refusal {
+	said := split(lines(call([site.lychee, "run", name], dir, 1)?.err)[0], " | fix: ")
+	remedies := split(said[1], ", ")
+	fix := remedies[0]
+	if len(remedies) > 1 { fix += ", …" }
+	return Refusal{error: said[0], fix: fix}
 }
 
 // A program with a Run button. Without JavaScript it is the program and what it printed.

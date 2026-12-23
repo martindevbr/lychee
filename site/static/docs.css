@@ -9,8 +9,10 @@
 .doc li { margin-bottom: 0.42em; }
 .doc li > :is(p, ul, ol) { margin-block: 0.4em; }
 .doc ::marker { color: var(--ink-3); }
-.doc h1 { font-size: clamp(34px, 4.6vw, 48px); letter-spacing: -0.024em; line-height: 1.05; margin-bottom: 0.6em; }
-.doc h2 { font-size: 28px; margin: 2.1em 0 0.6em; }
+.doc h1 { font-size: clamp(38px, 5vw, 58px); letter-spacing: -0.03em; line-height: 1; margin-bottom: 0.5em; }
+/* The first paragraph says what the page is. */
+.doc h1 + p { font-size: 21px; line-height: 1.5; max-width: 33em; margin-bottom: 1.3em; }
+.doc h2 { font-size: 31px; letter-spacing: -0.02em; margin: 2.3em 0 0.6em; }
 .doc h3 { font-size: 21.5px; line-height: 1.25; margin: 1.9em 0 0.5em; }
 .doc h4 { font-size: 18.5px; line-height: 1.3; margin: 1.6em 0 0.4em; }
 .doc :is(h2, h3, h4) { scroll-margin-top: 28px; }
@@ -25,8 +27,12 @@
 .doc blockquote { margin: 1.4em 0; padding-left: 1.2em; border-left: 3px solid var(--accent); }
 .doc img { display: block; margin-block: 1.4em; }
 
-.doc pre { background: var(--tint); border-radius: 6px; padding: 14px 18px; font-size: 14px; margin-block: 1.2em 1.4em; }
-.program { margin-block: 1.2em 1.4em; }
+.doc pre { background: var(--sheet); box-shadow: inset 0 0 0 1px var(--line); border-radius: 6px; padding: 17px 20px; font-size: 14px; line-height: 1.65; margin-block: 1.4em 1.7em; }
+.program { position: relative; margin-block: 1.4em 1.7em; }
+/* Copy stands over the corner of the code, and only while the pointer or the keyboard is there. */
+.program > button { position: absolute; z-index: 1; top: 7px; right: 7px; min-height: 32px; padding: 5px 11px; font-size: 15px; color: var(--ink-2); background: var(--sheet); opacity: 0; }
+.program:hover > button, .program > button:focus-visible { opacity: 1; }
+@media (hover: none) { .program > button { display: none; } }
 .doc .program pre { margin: 0; }
 .try { display: inline-block; font: 16px/1.3 var(--head); padding-block: 8px; }
 
@@ -41,7 +47,7 @@
 .doc .group td { padding-top: 24px; }
 
 .doc .parent { font: 17px/1.3 var(--head); margin-bottom: 12px; }
-.pager { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 72px; font: 700 19px/1.25 var(--head); }
+.pager { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; margin-top: 84px; padding-top: 18px; border-top: 1px solid var(--line); font: 700 19px/1.25 var(--head); }
 .pager a { text-decoration: none; padding-block: 8px; }
 .pager a:hover { text-decoration: underline; text-decoration-thickness: 2px; }
 .pager span { display: block; font-weight: 400; font-size: 16px; color: var(--ink-2); margin-bottom: 3px; }
@@ -107,13 +113,26 @@
 
 /* ---- the list of all documents ---- */
 
-.library { width: var(--w); margin-inline: auto; padding-block: 40px 64px; }
-.library h1 { font-size: clamp(38px, 5.4vw, 64px); letter-spacing: -0.026em; }
-.library .lead { font-size: 21px; max-width: 33em; margin: 22px 0 0; }
-.library section { display: grid; grid-template-columns: 33fr 52fr; column-gap: calc(var(--w) * 0.12); margin-top: 64px; }
-.library h2 { font-size: 28px; }
-.library ul { list-style: none; margin: 0; padding: 0; }
-.library li { padding-bottom: 16px; line-height: 1.45; }
-.library li a { font: 700 20px/1.3 var(--head); }
-.library li span { display: block; color: var(--ink-2); }
-@media (max-width: 899px) { .library section { grid-template-columns: minmax(0, 1fr); row-gap: 18px; margin-top: 48px; } }
+.library { width: var(--w); margin-inline: auto; padding-block: 48px 72px; }
+.library h1 { font-size: clamp(42px, 6.4vw, 84px); letter-spacing: -0.034em; line-height: 1; }
+.library .lead { font-size: 22px; line-height: 1.5; max-width: 34em; margin: 28px 0 0; }
+.library section { display: grid; grid-template-columns: 22fr 78fr; column-gap: 32px; margin-top: 60px; border-top: 1px solid var(--line); padding-top: 24px; }
+.library h2 { font-size: 24px; line-height: 1.2; }
+.library ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 24px 48px; }
+.library li { line-height: 1.42; font-size: 17.5px; min-width: 0; }
+.library li a { font: 700 20px/1.3 var(--head); text-decoration-color: transparent; }
+.library li a:hover { text-decoration-color: currentColor; }
+.library li span { display: block; color: var(--ink-2); margin-top: 3px; }
+@media (max-width: 899px) { .library section { grid-template-columns: minmax(0, 1fr); row-gap: 20px; margin-top: 48px; } }
+@media (max-width: 599px) { .library ul { grid-template-columns: minmax(0, 1fr); } }
+
+@media (prefers-reduced-motion: no-preference) {
+  .menu { view-transition-name: menu; }
+  .menu summary::after { transition: rotate 0.16s; }
+  .program > button { transition: opacity 0.12s; }
+  @supports (interpolate-size: allow-keywords) {
+    .menu details { interpolate-size: allow-keywords; }
+    .menu details::details-content { height: 0; overflow: clip; transition: height 0.18s ease-out, content-visibility 0.18s allow-discrete; }
+    .menu details[open]::details-content { height: auto; }
+  }
+}
