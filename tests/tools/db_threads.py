@@ -1058,7 +1058,7 @@ JITTER = [
     ("db_log", r"^(\t+)if !__os_pwrite\(db\.fd, b.*$", True, True),
     ("db_log", r"^(\t+)__db_published\(.*$|^\tif ok \{ __db_published.*$", True, True),
     ("db_spill", r"^(\t+)\} else if !ok \|\| !__os_pwrite.*$", False, True),
-    ("db_spill", r"^(\t+)__db_published\(.*$", True, True),
+    ("db_spill", r"^(\t+)__db_published\(.*$|^\tif ok \{ __db_published.*$", True, True),
     ("db_aside", r"^(\t+)if __ldb\(a\) != 4 .*$", True, True),
     ("db_aside", r"^(\t+)if __xadd\(s \+ __DB_S_ASIDE, 0\) != 0 \{$", True, False),
     ("db_aside", r"^(\t+)if !many \{ return \}$", True, False),

@@ -4,6 +4,14 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.29.2
+
+**Please update if a program of yours keeps data in `std/db`.**
+
+- **A program that is killed, opened again, and then loses its power keeps its commits.** `db_open` took what it read for safe, but after a program was killed the system may show data that is not on the disk yet, and after a write that the disk refused it never will be. A power failure shortly after such an opening could then lose commits that had returned, or leave a file that did not open. In simulated rows of such accidents 0.29.0 went wrong in 12 of 300; now 0 of 2,500. It takes both accidents, one soon after the other, so it is rare; it concerns programs with one thread too, and older versions have it as well. `db_open` now writes the log anew and syncs it before it builds on it, which takes 1 to 5 ms more.
+- A commit that was refused because the disk failed cannot come back later.
+- Windows: a connection to the same machine is no longer given up when one packet has to be repeated for a second.
+
 ## 0.29.1
 
 **Please update if a program of yours gives a `std/db` database to the handlers of `http_serve`.** Sites with `web_serve` and programs with one thread are not affected.
