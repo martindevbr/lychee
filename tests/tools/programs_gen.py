@@ -33,7 +33,7 @@ class Gen(Values):
     def stmt(self, sc, out):
         r = self.r
         sc.fn.cost += sc.mult
-        k = r.randrange(30)
+        k = r.randrange(32)
         if k < 6 or not sc.vars:
             t, v = self.type(sc.pkg, 2), self.new()
             if t[0] == "opt" or r.randrange(5) == 0:
@@ -93,8 +93,29 @@ class Gen(Values):
                 s.vars.append((err, STR, False))
                 out.append(St(blocks=[([v + " := "] + c + [" catch %s {" % err], [self.show(sc, X(STR, [err], '"z"'))] + self.block(s, r.randrange(3)) + [St(["(", self.ex(f.ret, 1, s, True), ")"])])]))
                 sc.vars.append((v, f.ret, True))
-        else:
+        elif k < 30:
             self.back(sc, out)
+        else:
+            self.over(sc, out)
+
+    def over(self, sc, out):
+        """What a field had is in use after a call that may have given it another value."""
+        r = self.r
+        fs = [(f, i, v) for f in self.funcs if f.mut and self.may_call(f, sc) for i, (_, t) in enumerate(f.params)
+              for v, vt, _ in sc.vars if vt == t and self.is_struct(t) and any(("field", ft) in f.mut for _, ft in self.fields(t))]
+        if not fs:
+            return
+        f, i, v = r.choice(fs)
+        c = self.called(f, sc, 1, {i: X(f.params[i][1], [v], self.zero(f.params[i][1], sc.pkg))})
+        z = X(f.ret, c, self.zero(f.ret, sc.pkg)) if not f.fall else X(f.ret, ["("] + c + [" or ", self.ex(f.ret, 0, sc, True), ")"], self.zero(f.ret, sc.pkg))
+        olds = [(self.new(), "%s.%s" % (v, n), ft) for n, ft in self.fields(f.params[i][1]) if ft[0] not in ("fn", "opt")]
+        out += [St(["%s := %s" % (o, p)]) for o, p, _ in olds]
+        x = self.new()
+        out.append(St(["var %s %s = " % (x, self.ty(f.ret, sc.pkg)), z]))
+        if not sc.quiet and sc.fn.lines + sc.mult < 50:
+            out += [self.show(sc, X(BOOL, ["%s == %s" % (o, p)], "true")) for o, p, _ in olds]
+            out += [self.show(sc, X(ft, [o], self.zero(ft, sc.pkg))) for o, _, ft in olds]
+        sc.vars += [(o, ft, True) for o, _, ft in olds] + [(x, f.ret, True)]
 
     def literal(self, v, t, sc, out):
         """A function value with statements in it."""

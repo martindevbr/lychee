@@ -280,12 +280,12 @@ class Values:
             return False
         return not f.lines or (not sc.quiet and sc.fn.lines + f.lines * sc.mult < 60)
 
-    def called(self, f, sc, d):
-        """The parts of a call, without what handles its error."""
+    def called(self, f, sc, d, given=None):
+        """The parts of a call, without what handles its error. `given` has arguments by their place."""
         sc.fn.cost += f.cost * sc.mult
         sc.fn.lines += f.lines * sc.mult
         sc.fn.mut |= f.mut
-        args = [self.ex(a, d - 1, sc, True) for _, a in f.params]
+        args = [(given or {}).get(i) or self.ex(a, d - 1, sc, True) for i, (_, a) in enumerate(f.params)]
         if f.rec:
             args[0] = X(INT, [str(self.r.randrange(4))], "1")
         first = f.params[0][1] if f.params else INT
