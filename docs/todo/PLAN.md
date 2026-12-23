@@ -78,8 +78,6 @@ Measured on Linux on a machine that was not quiet; the shares are firmer than th
 |---|---|---|
 | Loading and checking the library in every build, run and test | 49 of 87 million instructions for hello | a third of a hello build |
 | gzip packing | 1.6 to 2.2 times the cycles of Go's default, whose files are 2 to 13% larger; about level at equal sizes | little without larger files |
-| `read_line` and `split` over a large log | 1.35 times Go's time | a quarter |
-| Page data goes to a template as JSON text | 15% of the server's own processor time | 8% of a request |
 | `==` and printing of structs look the type up by text | 19% of one large suite | most of it |
 | Two `fstat` for each small file | 22% of the system calls | little |
 
