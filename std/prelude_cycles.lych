@@ -164,70 +164,40 @@ fn __cyc_len(p int) int {
 	return 0
 }
 
-// The first place of an object from `at` on with a reference that could lead around a cycle, or -1.
-// The places of a struct are its words. A long stretch of a list without any ends early, at a
-// place that has none.
-fn __cyc_next(p int, at int) int {
+// Where the places of a struct or an enum are that can lead around a cycle: how many, then the
+// distance of each. 0 for a list or a map, whose places are its elements.
+fn __cyc_places(p int) int {
 	t := __tid(p)
-	if t < 4 {
-		n := __cyc_len(p)
-		buf := __ld(p + 16)
-		far := at + 1024
-		while at < n {
-			q := __ld(buf + at * 8)
-			if at == far || (q != 0 && __ldb(q - 1) != 0) { return at }
-			at += 1
-		}
-		return -1
-	}
-	d := __types + __cyc_type(t) * 8
-	from := 0
-	if __ld(__types + __ld(__types + t * 8) * 8) == 3 {
-		d = __types + __ld(d + __ld(p) * 8) * 8
-		from = 1
-	}
-	// The masks as in __free_parts, for the words from `from` on.
-	at = max(at, from)
-	w := (at - from) >> 6
-	while w < __ld(d) {
-		mask := __ld(d + 8 + w * 8) >> ((at - from) & 63)
-		if (at - from) & 63 != 0 { mask = mask & ((1 << (64 - ((at - from) & 63))) - 1) }
-		while mask != 0 {
-			if mask & 1 == 1 {
-				q := __ld(p + at * 8)
-				if q != 0 && __ldb(q - 1) != 0 { return at }
-			}
-			mask = (mask >> 1) & 9223372036854775807
-			at += 1
-		}
-		w += 1
-		at = from + w * 64
-	}
-	return -1
+	if t < 4 { return 0 }
+	at := __ld(__types + t * 8) * 8
+	d := __types + __ld(__types + at - 8) * 8
+	if __ld(__types + at) == 3 { return __types + __ld(d + __ld(p) * 8) * 8 }
+	return d
+}
+
+// How many places an object has, and the address of place k; d is what __cyc_places says.
+fn __cyc_many(p int, d int) int {
+	if d != 0 { return __ld(d) }
+	return __cyc_len(p)
+}
+
+fn __cyc_slot(p int, d int, k int) int {
+	if d != 0 { return p + __ld(d + 8 + k * 8) }
+	return __ld(p + 16) + k * 8
 }
 
 // Whether an object refers to anything that could lead back to it. What does not is no part of a
 // cycle now, and before it is left behind in one it loses a reference again. So the leaves of a
 // tree are never suspects.
 fn __cyc_leads(p int) bool {
-	at := __cyc_next(p, 0)
-	while at >= 0 {
-		if at >= 8 && __tid(p) < 4 { return true }
-		q := __cyc_at(p, at)
-		if __tid(q) >= 4 || __cyc_len(q) != 0 { return true }
-		at = __cyc_next(p, at + 1)
+	d := __cyc_places(p)
+	n := __cyc_many(p, d)
+	if d == 0 && n > 8 { return true }
+	for k in 0..n {
+		q := __ld(__cyc_slot(p, d, k))
+		if q != 0 && __ldb(q - 1) != 0 && (__tid(q) >= 4 || __cyc_len(q) != 0) { return true }
 	}
 	return false
-}
-
-// The address of a place, and what it refers to.
-fn __cyc_slot(p int, at int) int {
-	if __tid(p) < 4 { return __ld(p + 16) + at * 8 }
-	return p + at * 8
-}
-
-fn __cyc_at(p int, at int) int {
-	return __ld(__cyc_slot(p, at))
 }
 
 fn __suspect(p int) {
@@ -248,7 +218,7 @@ fn __cyc_known(p int, n int) {
 		busy := __ld(s + __CS_BUSY)
 		__st(s + __CS_BUSY, 1)
 		__st(s + __CS_EMPTYING, 1)
-		while __ld(s + __CS_DEAD + 8) > 0 { __cyc_empty(__cyc_pop(s + __CS_DEAD)) }
+		while __ld(s + __CS_DEAD + 8) > 0 { __cyc_empty(s, __cyc_pop(s + __CS_DEAD), 0) }
 		__st(s + __CS_EMPTYING, 0)
 		__st(s + __CS_BUSY, busy)
 		return
@@ -259,13 +229,14 @@ fn __cyc_known(p int, n int) {
 	if e == 0 { return }
 	w := __ld(e)
 	if w == 0 { return }
-	__st(e, w | __CY_TOUCHED)
-	if w & __CY_DONE != 0 { return }
-	if w & __CY_LISTED == 0 {
-		__cyc_push(s + __CS_LIST, p)
-		__st(e, w | __CY_LISTED)
-	}
 	c := (w >> 40) & __CY_MOST
+	// What the table says of a cycle that was freed is about objects that were here before.
+	if c != 0 && __ld(__ld(s + __CS_CYCLES) + c * 16 - 16) < 0 { return }
+	if w & (__CY_DONE | __CY_LISTED) == 0 {
+		__cyc_push(s + __CS_LIST, p)
+		w = w | __CY_LISTED
+	}
+	__st(e, w | __CY_TOUCHED)
 	if c != 0 {
 		at := __ld(s + __CS_CYCLES) + c * 16 - 8
 		left := __ld(at) - 1
@@ -278,10 +249,10 @@ fn __cyc_dead(p int) bool {
 	return __ld(p - 8) & 4294967295 == __KNOWN
 }
 
-// Lets go of all that an object without references refers to, and leaves its block.
-fn __cyc_empty(p int) {
+// Lets go of all that an object without references refers to, but for what belongs to cycle c, and
+// leaves its block.
+fn __cyc_empty(s int, p int, c int) {
 	t := __tid(p)
-	c := __ldb(p - 1)
 	if t >= 4 {
 		// As in __free_parts.
 		d := __types + __ld(__types + t * 8) * 8 + 8
@@ -294,24 +265,37 @@ fn __cyc_empty(p int) {
 			mask := __ld(d + 8 + w * 8)
 			g := f + w * 512
 			while mask != 0 {
-				if mask & 1 == 1 { __let_go_any(__ld(g)) }
+				if mask & 1 == 1 { __cyc_drop(s, __ld(g), c) }
 				mask = (mask >> 1) & 9223372036854775807
 				g += 8
 			}
 		}
 	} else if t == 1 {
 		buf := __ld(p + 16)
-		__free_items(buf, __ld(p))
+		for k in 0..__ld(p) { __cyc_drop(s, __ld(buf + k * 8), c) }
 		if buf != p + 24 { __rawfree(buf) }
 	} else if t == 2 {
 		if __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }
-		if __ld(p + 56) != 0 { __free_items(__ld(p + 16), __ld(p + 64)) }
+		if __ld(p + 56) != 0 {
+			for k in 0..__ld(p + 64) { __cyc_drop(s, __ld(__ld(p + 16) + k * 8), c) }
+		}
 		__release(__ld(p + 8))
 		__release(__ld(p + 16))
 		__release(__ld(p + 24))
 	}
-	__st(p - 8, __KNOWN | (c << 56))
+	__st(p - 8, __KNOWN | (__ldb(p - 1) << 56))
 	__live = __live - 1
+}
+
+// Lets go of a reference unless it is one inside cycle c. Such an object may be gone already: only
+// the table is asked.
+fn __cyc_drop(s int, q int, c int) {
+	if q == 0 { return }
+	if c != 0 {
+		e := __cyc_entry(s, q)
+		if e != 0 && (__ld(e) >> 40) & __CY_MOST == c { return }
+	}
+	__let_go_any(q)
 }
 
 // Nobody has the address of an object here any more: it is unknown again, and the block of a dead

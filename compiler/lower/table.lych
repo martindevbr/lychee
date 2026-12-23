@@ -23,42 +23,54 @@ fn type_table(cx Cx) []int {
 	prog := cx.prog
 	table := make([]int, FIRST_TID + len(prog.structs) + len(prog.enums))
 	for i, s in prog.structs {
-		_cycle_masks(cx, table, i, [s.ftys])
+		_cycle_places(cx, table, i, [s.ftys])
 		append(table, 2)
 		masks(table, cx.counts, s.ftys)
 	}
 	for i, e in prog.enums {
-		_cycle_masks(cx, table, len(prog.structs) + i, e.vtys)
+		_cycle_places(cx, table, len(prog.structs) + i, e.vtys)
 		append(table, 3)
-		_variants(table, cx.counts, e.vtys)
+		at := len(table)
+		for _ in e.vtys { append(table, 0) }
+		for v, tys in e.vtys {
+			table[at + v] = len(table)
+			masks(table, cx.counts, tys)
+		}
 	}
 	return table
 }
 
-fn _variants(table []int, counts []int, vtys [][]int) {
-	at := len(table)
-	for _ in vtys { append(table, 0) }
-	for v, tys in vtys {
-		table[at + v] = len(table)
-		masks(table, counts, tys)
-	}
-}
-
 // Begins the descriptor of struct or enum n. In a program whose types can form cycles
 // (cycles.lych) the word before it is 0 for a type that cannot be part of one. For others it is the
-// index of a second description: the masks of a struct, or the indexes for an enum, with only
-// those fields that can lead on around a cycle.
-fn _cycle_masks(cx Cx, table []int, n int, tys [][]int) {
+// index of what a search needs: how many words of the object can lead on around a cycle, and the
+// distance of each from its start in bytes; for an enum the index of that for each variant.
+fn _cycle_places(cx Cx, table []int, n int, tys [][]int) {
 	if cx.cycles {
 		at := 0
 		if cx.cyclic_ids[n] {
 			at = len(table)
-			can := map(cx.cyclic, c => int(c))
-			if n < len(cx.prog.structs) { masks(table, can, tys[0]) } else { _variants(table, can, tys) }
+			if n < len(cx.prog.structs) {
+				_places(cx, table, tys[0], 0)
+			} else {
+				for _ in tys { append(table, 0) }
+				for v, ts in tys {
+					table[at + v] = len(table)
+					_places(cx, table, ts, 8)
+				}
+			}
 		}
 		append(table, at)
 	}
 	table[FIRST_TID + n] = len(table)
+}
+
+fn _places(cx Cx, table []int, tys []int, from int) {
+	at := len(table)
+	append(table, 0)
+	for i, t in tys {
+		if cx.cyclic[t] { append(table, from + i * 8) }
+	}
+	table[at] = len(table) - at - 1
 }
 
 fn xm_global(prog tree.TProg, name str) int {

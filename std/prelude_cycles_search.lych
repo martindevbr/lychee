@@ -21,9 +21,9 @@
 // what was found inside. This holds too while the library moves the elements of a list about, since
 // that list is in use.
 //
-// Freeing. The references inside the group are taken out first. Then each object is freed as always,
-// by __free, once, and lets go of what it refers to outside. A group that hung on it alone loses its
-// last reference from outside that way, and is freed next.
+// Freeing. Each object of the group lets go of what it refers to outside, once, in the order in which
+// they were found, and the blocks go back when all have done so. A group that hung on this one alone
+// loses its last reference from outside that way, and is freed next.
 
 // References that one turn looks at.
 const __STEP = 4096
@@ -213,14 +213,14 @@ fn __cyc_follow(s int, n int) int {
 		top := __ld(s + __CS_WAY) + __ld(s + __CS_WAY + 8) * 8 - 16
 		p := __ld(top)
 		w := __ld(top + 8)
-		at := -1
-		if !__cyc_dead(p) { at = __cyc_next(p, w >> 32) }
-		if at < 0 {
+		at := w >> 32
+		d := __cyc_places(p)
+		if __cyc_dead(p) || at >= __cyc_many(p, d) {
 			if __cyc_back(s, p, w) { return n }
 			continue
 		}
-		__st(top + 8, (w & 4294967295) | ((at + 1) << 32))
-		q := __cyc_at(p, at)
+		__st(top + 8, w + 4294967296)
+		q := __ld(__cyc_slot(p, d, at))
 		if q == p {
 			__st(top + 8, __ld(top + 8) | __CW_SELF)
 			continue
@@ -376,17 +376,24 @@ fn __cyc_count(s int, n int) int {
 			__st(s + __CS_STEP, 1)
 			return n
 		}
-		n -= 1
 		p := __ld(__ld(s + __CS_FOUND) + k * 8)
-		if at == 0 && !__cyc_dead(p) { __st(left, __ld(left) + (__ld(p - 8) & __COUNT)) }
-		if !__cyc_dead(p) { at = __cyc_next(p, at) } else { at = -1 }
-		if at < 0 {
+		if at == 0 { __st(left, __ld(left) + (__ld(p - 8) & __COUNT)) }
+		d := __cyc_places(p)
+		all := 0
+		if !__cyc_dead(p) { all = __cyc_many(p, d) }
+		to := min(all, at + n)
+		inside := 0
+		for i in at..to {
+			if __cyc_of(s, __ld(__cyc_slot(p, d, i))) == c { inside += 1 }
+		}
+		__st(left, __ld(left) - inside)
+		n -= max(to - at, 0) + 1
+		if to >= all {
 			k += 1
 			at = 0
-			continue
+		} else {
+			at = to
 		}
-		if __cyc_of(s, __cyc_at(p, at)) == c { __st(left, __ld(left) - 1) }
-		at += 1
 	}
 	__st(s + __CS_MEMBER, k)
 	__st(s + __CS_PLACE, at)
@@ -410,49 +417,31 @@ fn __cyc_loose(s int, c int) int {
 	for k in from..to {
 		p := __ld(list + k * 8)
 		if __cyc_dead(p) { continue }
-		at := __cyc_next(p, 0)
-		while at >= 0 {
-			q := __cyc_at(p, at)
-			if __cyc_of(s, q) == c {
-				e := __cyc_entry(s, q)
-				__st(e, __ld(e) + 1)
-			}
-			at = __cyc_next(p, at + 1)
+		d := __cyc_places(p)
+		for i in 0..__cyc_many(p, d) {
+			q := __ld(__cyc_slot(p, d, i))
+			if q == 0 { continue }
+			e := __cyc_entry(s, q)
+			if e != 0 && (__ld(e) >> 40) & __CY_MOST == c { __st(e, __ld(e) + 1) }
 		}
 	}
 	for k in from..to {
 		p := __ld(list + k * 8)
 		if __ld(__cyc_entry(s, p)) & 4294967295 != __ld(p - 8) & __COUNT { return to - from }
 	}
-	__st(cycles + c * 16 - 16, -1 - from)
+	// Nothing refers to any of them. From here on they are taken apart.
 	for k in from..to {
 		p := __ld(list + k * 8)
 		if __cyc_dead(p) { continue }
-		at := __cyc_next(p, 0)
-		while at >= 0 {
-			if __cyc_of(s, __cyc_at(p, at)) == c { __st(__cyc_slot(p, at), 0) }
-			at = __cyc_next(p, at + 1)
-		}
+		__cyc_empty(s, p, c)
+		__st(s + __CS_FREED, __ld(s + __CS_FREED) + 1)
 	}
 	for k in from..to {
 		p := __ld(list + k * 8)
-		e := __cyc_entry(s, p)
-		listed := __ld(e) & __CY_LISTED != 0
-		__st(e, __CY_DONE)
-		if __cyc_dead(p) {
-			if !listed { __cyc_forget(p) }
-			continue
-		}
-		__st(s + __CS_FREED, __ld(s + __CS_FREED) + 1)
-		if listed {
-			// A list has its address: the block stays.
-			__st(p - 8, (__ld(p - 8) & -4294967296) | __KNOWN)
-			__cyc_empty(p)
-		} else {
-			__st(p - 8, __ld(p - 8) & -4294967296)
-			__free(p)
-		}
+		// The block stays while a list has its address.
+		if __ld(__cyc_entry(s, p)) & __CY_LISTED == 0 { __cyc_forget(p) }
 	}
+	__st(__ld(s + __CS_CYCLES) + c * 16 - 16, -1 - from)
 	return (to - from) * 4
 }
 

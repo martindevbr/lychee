@@ -34,13 +34,13 @@ PLANTED = [
     ("one reference too few is enough", SEARCH, "& 4294967295 != __ld(p - 8) & __COUNT { return to - from }", "& 4294967295 < (__ld(p - 8) & __COUNT) - 1 { return to - from }"),
     ("only the first object is looked at", SEARCH, "	for k in from..to {\n		p := __ld(list + k * 8)\n		if __ld(__cyc_entry", "	for k in from..from + 1 {\n		p := __ld(list + k * 8)\n		if __ld(__cyc_entry"),
     ("the way is not written down between turns", SEARCH, "> __ld(s + __CS_NOTED) { __cyc_note(s) }", "< 0 { __cyc_note(s) }"),
-    ("references inside stay when it is freed", SEARCH, "{ __st(__cyc_slot(p, at), 0) }", "{ __st(s + __CS_PLACE, 0) }"),
-    ("a block on a list is given back", SEARCH, "		if listed {\n", "		if listed && __ld(p) < 0 {\n"),
-    ("a lost reference during a search is forgotten", FIRST, "	if w & __CY_LISTED == 0 {\n		__cyc_push(s + __CS_LIST, p)", "	if w & __CY_LISTED == 0 {\n		__cyc_push(s + __CS_LIST, p)\n		__st(s + __CS_LIST + 8, __ld(s + __CS_LIST + 8) - 1)"),
+    ("references inside are let go when it is freed", SEARCH, "__cyc_empty(s, p, c)", "__cyc_empty(s, p, 0)"),
+    ("a block on a list is given back", SEARCH, "		if __ld(__cyc_entry(s, p)) & __CY_LISTED == 0 { __cyc_forget(p) }\n", "		__cyc_forget(p)\n"),
+    ("a lost reference during a search is forgotten", FIRST, "	if w & (__CY_DONE | __CY_LISTED) == 0 {\n		__cyc_push(s + __CS_LIST, p)", "	if w & (__CY_DONE | __CY_LISTED) == 0 {\n		__cyc_push(s + __CS_LIST, p)\n		__st(s + __CS_LIST + 8, __ld(s + __CS_LIST + 8) - 1)"),
     ("a suspect met on the way is dropped", SEARCH, "if w & __CY_TOUCHED != 0 && !__cyc_dead(p) {", "if w & __CY_TOUCHED != 0 && __cyc_dead(p) {"),
     ("an object that leads to itself is no cycle", SEARCH, "if w & __CW_SELF != 0 || __cyc_part", "if __cyc_part"),
     ("the elements of maps are not seen", FIRST, "if t == 2 && __ld(p + 56) != 0 { return __ld(p + 64) }", "if t == 9 { return 0 }"),
-    ("dead objects keep what they had", FIRST, "				if mask & 1 == 1 { __let_go_any(__ld(g)) }\n", ""),
+    ("dead objects keep what they had", FIRST, "				if mask & 1 == 1 { __cyc_drop(s, __ld(g), c) }\n", ""),
 ]
 
 
