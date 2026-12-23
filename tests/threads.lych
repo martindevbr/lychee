@@ -518,3 +518,33 @@ test "many threads on one channel, waiting in every way, lose nothing and nobody
 		}
 	}
 }
+
+// ---- a list of constants that all threads read ----
+
+const TABLE = [["one", "two"], ["three"]]
+
+fn table_reader(out chan int, n int) {
+	total := 0
+	for i in 0..n {
+		row := TABLE[i % 2]
+		for w in row { total += len(w) }
+		if contains(TABLE[0], "two") { total += 1 }
+		kept := TABLE[0][1]
+		if kept == "two" { total += 1 }
+	}
+	send(out, total)
+}
+
+fn table_grower(rows [][]str, out chan int) {
+	append(rows[0], "more")
+	send(out, len(rows[0]))
+}
+
+test "threads read one list of constants, and change only copies" {
+	out := make(chan int)
+	for _ in 0..4 { spawn(table_reader, out, 20000) }
+	for _ in 0..4 { assert recv(out, 20000)? == 150000 }
+	for _ in 0..3 { spawn(table_grower, TABLE, out) }
+	for _ in 0..3 { assert recv(out, 20000)? == 3 }
+	assert len(TABLE[0]) == 2
+}

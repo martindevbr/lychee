@@ -460,6 +460,18 @@ test "pop gives the last element of any type" {
 	assert pop(fs)(3) == 21 && pop(fs)(3) == 4
 }
 
+// What was read before it left the list is in use after: another text may lie where it was.
+fn last_and_more(xs []str) str {
+	a := xs[len(xs) - 1]
+	pop(xs)
+	b := ["other ${len(xs)}", "more ${len(xs)}"]
+	return "${a} ${b[0]}"
+}
+
+test "an element that pop drops is still in use" {
+	assert last_and_more(["x", "last ${len("abc")}"]) == "last 3 other 1"
+}
+
 test "what pop took off is freed when nobody holds it" {
 	before := live_objects()
 	for i in 0..3 {

@@ -185,6 +185,27 @@ class Gen(More):
         r = self.r
         if sc.pure:
             return
+        tables = [(self.q(sc.pkg, p, n), t) for p, n, t in self.consts if t[0] == "list" and self.sees(sc.pkg, p)]
+        if tables and r.randrange(6) == 0:
+            # A function changes what it takes for its own list, or one inside it.
+            p, t = r.choice(tables)
+            if t[1][0] == "list" and r.randrange(3):
+                if r.randrange(2):
+                    v = self.new()
+                    out.append(St(blocks=[(["for %s in %s {" % (v, p)], [St(["append(%s, " % v, self.ex(t[1][1], 1, sc), ")"])])]))
+                    return
+                p, t = p + "[0]", t[1]
+            v = self.new()
+            how = r.randrange(3)
+            if how == 0:
+                out.append(St(["%s := emptied(%s)" % (v, p)]))
+                sc.vars.append((v, t, True))
+            elif how == 1:
+                out.append(St(["refill(%s, " % p, self.ex(t[1], 1, sc), ")"]))
+            else:
+                out.append(St(["%s := moved(%s, " % (v, p), self.ex(t[1], 1, sc), ", 0)"]))
+                sc.vars.append((v, STR, True))
+            return
         spots = []
         for n, t, _ in sc.vars:
             if t[0] in ("list", "map"):
@@ -239,7 +260,10 @@ class Gen(More):
         elif k == 3 and r.randrange(2):
             # The last element, which may be the only one that holds it.
             v = self.new()
-            if r.randrange(3) == 0:
+            if r.randrange(3) == 0 and not sc.quiet and sc.fn.lines + sc.mult < 40:
+                # Read before it goes, and used when it is gone.
+                out.append(St(blocks=[(["if len(%s) > 1 {" % p], [St(["%s := %s[len(%s) - 1]" % (v, p, p)]), St(["pop(%s)" % p]), St(['others := map([1, 2, 3, 4], i => ["other ${i}"])']), St(["if len(others) == 4 { others = [] }"]), self.show(sc, X(t[1], [v], self.zero(t[1], sc.pkg)))])]))
+            elif r.randrange(3) == 0:
                 out.append(St(["%s := emptied(%s)" % (v, p)]))
                 sc.vars.append((v, t, True))
             else:
@@ -572,7 +596,8 @@ class Gen(More):
             if k is not None:
                 ask = next(f for f in self.funcs if f.svc == k + 1)
                 call = "q := Svc%d{ins: make(chan %s), outs: make(chan %s)}\nt := spawn(serve%d, q)\n%s\nclose(q.ins)\nwait(t)" % (k, self.ty(ask.params[0][1], "main"), self.ty(ask.ret, "main"), k, call)
-            defs.append(St(blocks=[(["fn case%d() {" % c], [St([call])])]))
+            tables = ", ".join(["%d" % c] + [self.q("main", p, n) for p, n, t in self.consts if t[0] == "list"])
+            defs.append(St(blocks=[(["fn case%d() {" % c], [St([call]), St(["println(%s)" % tables])])]))
         self.files["main"] += defs
         self.cases = [St(["case%d()" % c]) for c in range(cases)]
 

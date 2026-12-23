@@ -293,6 +293,8 @@ PLANTS = [
     ("a way past a test takes the wrong side", "compiler/opt/thread.lych", "if (last.sub == ir.CC_NE) == (last.x == b) { return 1 }", "if last.x == b { return 1 }"),
     ("a list that grows by a reference does not count it", "std/prelude_lists.lych", "\t__inc(v)\n\t__st(__ld(xs + 16) + n * 8, v)", "\t__st(__ld(xs + 16) + n * 8, v)"),
     ("what a list lets go of when it removes stays counted", "std/prelude_lists.lych", "\t__st(xs, n - 1)\n\t__dec(old)\n", "\t__st(xs, n - 1)\n"),
+    ("constants: a list that a function changes is the one of all uses", "compiler/lower/tables.lych", "\treturn r[k]\n", "\treturn true\n"),
+    ("constants: the lists inside one are changed in a loop over it", "compiler/lower/tables.lych", "if _fixed(w.cx, w.slots[slots[1]]) || w.keep[slots[1]] { _read(w, list) }", "_read(w, list)"),
     ("a map that squeezes out its holes loses the last entry", "std/prelude_maps.lych", "if e != 0 { __st(to + (e & 4294967295) * 8 - 8, 1) }", "if e != 0 && (e & 4294967295 < used || used < 8) { __st(to + (e & 4294967295) * 8 - 8, 1) }"),
     ("a value taken out of a message is not let go", "std/prelude_copies.lych", "if vr == 1 { __dec(val) }", ""),
     ("a closed channel answers before it is empty", "std/prelude_channels.lych", "\twhile __ld(core + 24) == 0 {\n\t\tif __ld(core + 40) != 0 {\n\t\t\t__os_unlock(core)\n\t\t\tfail \"channel closed\"\n\t\t}\n\t\t__chan_wait(core, core + 8, core + 48, -1)", "\twhile __ld(core + 24) == 0 || __ld(core + 40) != 0 {\n\t\tif __ld(core + 40) != 0 {\n\t\t\t__os_unlock(core)\n\t\t\tfail \"channel closed\"\n\t\t}\n\t\t__chan_wait(core, core + 8, core + 48, -1)"),
@@ -310,6 +312,7 @@ PLANTS = [
 ]
 # These are seen on Linux only.
 PLANTS_ARM = [
+    ("if v := m[k]: the value is read when the map is gone", "compiler/lower/stmt.lych", "\t\t\t\t\tif lends(l, args) {", "\t\t\t\t\tif lends(l, []) {"),
     ("ARM64: the ninth argument is read one word away", "compiler/arm64/func.lych", "from := e.frame + 8 * (k - 8)", "from := e.frame + 8 * (k - 7)"),
     ("ARM64: a value over a call is in a register that calls change", "compiler/arm64/asm.lych", "if i.op == ir.IR_CALL { return AR_CALLER_SAVED }", "if i.op == ir.IR_CALL { return 255 }"),
     ("ARM64: moves in a circle lose a value", "compiler/arm64/emit.lych", "{ e.from_val[j] = AR_S1 }", "{ e.from_val[j] = AR_S0 }"),
