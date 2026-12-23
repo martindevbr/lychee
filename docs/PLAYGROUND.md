@@ -104,4 +104,4 @@ node tests/tools/play.mjs _site
 | `files.js` | files in memory, as calls of WASI |
 | `loader.js` | [std/os_wasm_threads.js](../std/os_wasm_threads.js) and [std/os_wasm.js](../std/os_wasm.js), which run any program made with `--target wasm` |
 
-The site itself, documentation included, is made by `site/build.py` from the Markdown files of the repository and the programs of `site/home/`, and published to GitHub Pages by `.github/workflows/pages.yml` on every push to `main`.
+The site itself, documentation included, is made by `site/build.py` from the Markdown files of the repository, the templates of `site/templates/` and the programs of `site/home/`, and published to GitHub Pages by `.github/workflows/pages.yml` on every push to `main`.

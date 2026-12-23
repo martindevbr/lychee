@@ -11,6 +11,7 @@ compiler/playground.lych to WebAssembly.
     contents.py   the list of pages and examples
     documents.py  the documentation and the index of its search
     home.py       the home page, with the programs of home/
+    templates/    the markup of the home page, of its fruit and of 404.html, with places written {{name}}
     highlight.py  the colours of Lychee code
     palettes/     the colors: one file each, and PALETTE below names the one in use
     fonts.py      made the files of static/fonts/; not part of a build
@@ -93,6 +94,7 @@ class Site:
 <link rel="icon" type="image/svg+xml" href="{root}img/favicon.svg">
 <link rel="preload" href="{root}static/fonts/head-bold.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="{root}static/fonts/text.woff2" as="font" type="font/woff2" crossorigin>
+<style>@view-transition {{ navigation: auto; }} @media (prefers-reduced-motion: reduce) {{ @view-transition {{ navigation: none; }} }}</style>
 {early}{styles}</head>
 <body class="{body_class}">
 <a class="skip" href="#main">Skip to content</a>
@@ -158,7 +160,7 @@ class Site:
                   description="Write and run Lychee in the browser: the real compiler, built for WebAssembly.")
 
     def not_found(self):
-        body = """<main id="main" class="wrap lost"><h1>There is no page here</h1><p>It may have moved: the <a href="/lychee/docs/">documentation</a> lists every page.</p></main>"""
+        body = home.fill("404.html")
         self.page("404.html", "Not found · Lychee", body, root="/lychee/", nav="")
 
     # ---- files ----

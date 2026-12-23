@@ -22,6 +22,9 @@ TEXT = [
     ("on-open", "open"),
     ("on-open-button", "open-button open-button-deep"),
     ("on-close", "close"),
+    ("flesh-ink flesh-kw flesh-str flesh-quiet", "flesh"),
+    ("on-seed on-seed-2", "skin scale tip"),
+    ("on-seed-alert", "skin scale tip"),
     ("on-seed on-seed-2 on-seed-alert", "seed"),
 ]
 # Shapes that carry a meaning: 3.

@@ -1,0 +1,138 @@
+<script>
+// The opening is played once in a visit, and only where motion is welcome. home.js plays it;
+// if that file does not come, the finished page stands after four seconds.
+(function (c) {
+  try { if (sessionStorage.peeled) return; } catch (e) {}
+  if (!matchMedia("(prefers-reduced-motion: no-preference)").matches) return;
+  c.add("opening");
+  window.lycheeOpens = setTimeout(function () { c.remove("opening"); }, 4000);
+})(document.documentElement.classList);
+</script>
+<main id="main">
+<section class="hero">
+<div class="wrap">
+<div class="hero-text">
+<h1>A language for AI agents to&nbsp;write</h1>
+<p>Lychee is a small compiled language. A model that has never seen it reads a specification of about 2,600 tokens and writes working programs. For each mistake, the compiler names the change to make.</p>
+<p>It is for people who let a coding agent build their tools and servers, and want one small executable at the end.</p>
+<p class="actions"><a class="button" href="#install">Install</a> <a href="docs/tour.html">Tour of the language</a></p>
+</div>
+<div class="fruit">
+<div class="fruit-round">
+{{fruit_flesh}}
+<div class="fruit-code">{{hero_program}}</div>
+{{fruit_rind}}
+<div class="fruit-said">
+<div><b>lychee run total.lych</b></div>
+<div class="err">{{hero_error}}</div>
+<div class="fix">fix: {{hero_fix}}</div>
+<div><b>lychee run total.lych</b></div>
+<div>{{hero_output}}</div>
+</div>
+</div>
+<p class="fruit-acts"><button type="button" class="replay" hidden>Play again</button><a href="{{hero_link}}">Open in the playground</a></p>
+</div>
+</div>
+</section>
+
+<section class="wrap proof">
+<h2>The compiler corrects the program</h2>
+<div class="prose">
+<p>A model writes Lychee with habits from Python, Go and JavaScript. Many of those forms are accepted. For the others, the error says what to write, and <code>lychee check --json</code> gives the edit itself, ready to apply.</p>
+<p>Here is a program with {{mistakes}} mistakes. The marks in red are the compiler’s own edits.</p>
+</div>
+<div class="proof-sheet">{{proof}}</div>
+<pre class="terminal"><code><b>lychee run bill.lych</b>
+{{proof_output}}</code></pre>
+</section>
+
+<section class="wrap split">
+<div>
+<h2>A function that can fail says so</h2>
+<p>A <code>!</code> before the return type marks a function that can fail, and the compiler refuses any call that ignores the error. The caller passes it up with <code>?</code>, falls back to a value with <code>or</code>, or handles it with <code>catch</code>.</p>
+<p>Two of these three lines are bad. Change one and run the program again: it is compiled in your browser.</p>
+</div>
+{{inventory}}
+</section>
+
+<section class="band">
+<div class="wrap split">
+<div>
+<h2>A whole website in {{guestbook_lines}} lines</h2>
+<p>This guestbook has a page, a form and a database. What the program does not mention is there too: <code>std/web</code> puts a token in the form and refuses a post without it, the template escapes what visitors write, and the database survives a crash.</p>
+<p><code>lychee build</code> makes one executable of {{guestbook_size}}&nbsp;KB with all of it inside. There is nothing to install beside it.</p>
+<p><a href="docs/tutorial.html">Tutorial: a shared shopping list</a><br><a href="docs/modules-web.html">std/web</a></p>
+</div>
+<div class="program tall"><pre><code>{{guestbook}}</code></pre></div>
+</div>
+</section>
+
+<section class="wrap split flip">
+<div>
+<h2>Threads that share nothing</h2>
+<p>A value sent to another thread arrives as a copy, so two threads can never write to the same memory, and there are no data races to look for.</p>
+<p>This program counts primes with one thread, then divides the same numbers among two and among four. In this page each thread is a worker of your browser.</p>
+<figure class="lanes" id="lanes" aria-labelledby="lanes-title">
+<figcaption id="lanes-title">How the numbers are divided. Run the program to see the times of your machine.</figcaption>
+<div class="lane-group" data-threads="1" style="--part:1"><span class="who">1 thread</span><div class="tracks"><i><b></b></i></div><span class="took">all of them</span></div>
+<div class="lane-group" data-threads="2" style="--part:.5"><span class="who">2 threads</span><div class="tracks"><i><b></b></i><i><b></b></i></div><span class="took">half each</span></div>
+<div class="lane-group" data-threads="4" style="--part:.25"><span class="who">4 threads</span><div class="tracks"><i><b></b></i><i><b></b></i><i><b></b></i><i><b></b></i></div><span class="took">a quarter each</span></div>
+</figure>
+</div>
+{{threads}}
+</section>
+
+<section class="wrap packages">
+<h2>A directory is a package</h2>
+<p>The files of a directory see each other’s names, and other files reach them through its name. There is no package line and no list of exports; a name that starts with <code>_</code> stays inside.</p>
+<div class="files">
+<figure><figcaption>stock/item.lych</figcaption><pre><code>{{shop_item}}</code></pre></figure>
+<figure><figcaption>stock/take.lych</figcaption><pre><code>{{shop_take}}</code></pre></figure>
+<figure class="main"><figcaption>main.lych</figcaption><pre><code>{{shop_main}}</code></pre>
+<pre class="terminal"><code><b>lychee run main.lych</b>
+{{shop_output}}</code></pre></figure>
+</div>
+<p>A package can also be a git repository. <code>lychee add github.com/user/repo@v1.2.0</code> pins its commit and its hash, and a build never uses the network. <a href="docs/reference.html#packages-from-git">Packages from git</a></p>
+</section>
+
+<section class="wrap board" id="scoreboard">
+<h2>Ahead in {{ahead}}, level in {{level}}, behind in {{behind}}</h2>
+<div class="prose">
+<p>Each row sets Lychee against the best other language or library measured for that task. A bar to the right is Lychee ahead, a bar to the left is Lychee behind, and less than 10% either way is level.</p>
+<p>Lychee does best where a program allocates. Against C and Rust it is about level in all, and the programs are small. The figure that matters most to the project is one it has not reached: with a small model, a whole session costs <a href="docs/measurements-models.html#whole-sessions-of-a-model">1.5 to 2 times</a> as much as in Python.</p>
+</div>
+<table class="chart">
+<thead><tr><td></td><th class="against" scope="col">Against</th><td class="scale" aria-hidden="true"><span class="less">behind</span><span style="--at:.301">2×</span><span style="--at:.699">5×</span></td><th class="said" scope="col">Lychee is</th></tr></thead>
+{{board}}
+</table>
+<p class="after"><a href="docs/measurements.html#scoreboard">Every number, with its method and limits</a></p>
+</section>
+
+<section class="wrap split limits">
+<div>
+<h2>What it cannot do</h2>
+<p>Version {{version}} is an early base. It has seen the programs of its own repository and of the model trials, and few others. The <a href="docs/limits.html">limits</a> are written down in full.</p>
+</div>
+<dl>
+<div><dt>Run on a Mac</dt><dd>It makes executables for Windows on x86-64 and for Linux on x86-64 and ARM64, WebAssembly, and programs for two ESP32 chips.</dd></div>
+<div><dt>Free a cycle</dt><dd>Memory is counted by reference. Two values that point at each other stay allocated, so programs link by index.</dd></div>
+<div><dt>Return two values</dt><dd>There are no tuples. On ten math problems, the solutions are 11% longer than in Python.</dd></div>
+<div><dt>Vouch for its cryptography</dt><dd>TLS and the ciphers are written in Lychee and pass the published test vectors. Nobody outside the project has audited them.</dd></div>
+</dl>
+</section>
+</main>
+
+<section class="rind" id="install" aria-labelledby="install-title">
+<div class="wrap">
+<h2 id="install-title">Install</h2>
+<div class="commands">
+<h3>Windows</h3>
+<pre class="copy"><code>irm https://raw.githubusercontent.com/martindevbr/lychee/main/install.ps1 | iex</code></pre>
+<h3>Linux</h3>
+<pre class="copy"><code>curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh</code></pre>
+<h3>Then tell your agent</h3>
+<pre class="copy words"><code>Run `lychee spec` and read it. Write the program in Lychee, then use `lychee test` and `lychee run` until it works. Apply the "fix:" text of each error.</code></pre>
+</div>
+<p class="after">Both scripts check the SHA-256 of the release. <a href="docs/install.html">Other ways to install</a>, <a href="docs/ai-agents.html">setting up an agent</a>, <a href="docs/editors.html">editors</a>.</p>
+</div>
+</section>
