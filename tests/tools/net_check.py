@@ -260,7 +260,15 @@ class Cutter:
                 c.sendall(b)
                 left -= len(b)
                 self.sent += len(b)
-            self.whole.append(left > 0)
+            # Whether nothing was held back: the server closed, or it has no more to say.
+            whole = left > 0
+            if not whole:
+                up.settimeout(0.5)
+                try:
+                    whole = not up.recv(1)
+                except socket.timeout:
+                    whole = True
+            self.whole.append(whole)
             c.shutdown(socket.SHUT_WR)
             t.join(5)
             up.close()
@@ -290,12 +298,12 @@ def tls_cut():
     words[7] = k.l.port
     out, _ = say("times", n, *words, timeout=900)
     rows = [out[i:i + 7] for i in range(0, len(out), 7)]
-    # One that was cut may pass only when the cut was behind the last byte. SChannel resumes
-    # sessions, whose handshake is shorter, so that is not always at the same number.
+    # One may pass only when the cut was behind the last byte. That is not always at the same number:
+    # the signature of the server has 70 to 72 bytes, and SChannel resumes sessions.
     passed = sum(1 for r, w in zip(rows, k.whole) if r[5].startswith("all ") and not w)
     good = [r for r in rows if r[5].startswith("all ")]
     bad = [r for r in rows if not r[5].startswith("all ")]
-    check("TLS cut at every byte: no short answer passes for whole", len(rows) == n and good and all(r[4:6] == ["line hello", "all " + digest(b"x" * 50)] for r in good) and passed <= 2, (passed, len(rows), n, len(good), [r for r in good if r[4] != "line hello"][:3]))
+    check("TLS cut at every byte: no short answer passes for whole", len(rows) == n and good and all(r[4:6] == ["line hello", "all " + digest(b"x" * 50)] for r in good) and passed == 0, (passed, len(rows), n, len(good), [r for r in good if r[4] != "line hello"][:3]))
     check("TLS cut at every byte: errors", all(r[5].startswith("error: ") and "exit" not in r[5] for r in bad), bad[-3:])
     print("TLS: cut after each of %d bytes, %d whole" % (total, len(good)))
     s.close()
