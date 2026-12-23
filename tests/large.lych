@@ -153,3 +153,7 @@ fn limited(kb int, word str) !?RunResult {
 test "few addresses are no reason to end" {
 	if r := limited(400000, "dozen")? { assert r.code == 0 && r.out == "12 11\n" }
 }
+
+test "a program that gets no memory says so" {
+	if r := limited(400000, "hungry")? { assert r.code == 4 && r.out == "before " && starts_with(r.err, "out of memory, MB asked for: 0") && ends_with(r.err, "\n") }
+}
