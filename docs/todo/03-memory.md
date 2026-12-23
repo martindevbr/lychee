@@ -2,7 +2,7 @@
 
 ## 3.1 The reference counts that are left (P3, M)
 
-**In short:** most are gone since 0.14: borrowed locals, lent arguments, moves at the last use (`compiler/borrow.lych`). Left are values from maps and globals, fields that the same function may assign, and calls through function values.
+**In short:** most are gone since 0.14: borrowed locals, lent arguments, moves at the last use (`compiler/lower/borrow.lych`). Left are values from maps and globals, fields that the same function may assign, and calls through function values.
 
 `pipeline` got only about 1% faster from the last step, so this waits until a program shows that counts cost it something. The research is in [RESEARCH.md](../RESEARCH.md).
 

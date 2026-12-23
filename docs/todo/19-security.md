@@ -41,7 +41,7 @@ The items below are what is still missing.
 
 **In short:** a program, or a package inside it, should only be able to do what it was allowed to do.
 
-**Underneath:** the compiler already follows which functions a program reaches, and refuses those that the target lacks (E051, `tg_missing` in `compiler/target.lych`). The same walk can say what each package reaches: network, files, other programs, raw memory. Capslock does this for Go as a separate tool ([its page](https://github.com/google/capslock)).
+**Underneath:** the compiler already follows which functions a program reaches, and refuses those that the target lacks (E051, `tg_missing` in `compiler/load/target.lych`). The same walk can say what each package reaches: network, files, other programs, raw memory. Capslock does this for Go as a separate tool ([its page](https://github.com/google/capslock)).
 - **First step (M):** `lychee build` can print what the program and each package can do, `lychee.lock` keeps it, and a new version of a package that can do more is an error until someone accepts it.
 - **Later:** the system enforces it too: seccomp on Linux, a restricted token on Windows.
 

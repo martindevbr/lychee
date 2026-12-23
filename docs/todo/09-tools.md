@@ -14,7 +14,7 @@
 
 ## 9.5 Language server: formatting and workspace search (P3, M)
 
-**In short:** the editor cannot format code or search symbols across the project. Give the server the formatter of `compiler/fmt.lych`, index the files of a project, and recheck only what changed.
+**In short:** the editor cannot format code or search symbols across the project. Give the server the formatter of `compiler/commands/fmt.lych`, index the files of a project, and recheck only what changed.
 
 ## 9.6 Tests that do not hold an agent for half an hour (P1, M)
 
