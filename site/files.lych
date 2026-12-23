@@ -1,0 +1,66 @@
+// Files, directories and programs, as the generator of the site uses them.
+
+import "std/fs"
+
+fn copy_file(from str, to str) ! {
+	write_file(to, read_file(from)?)?
+}
+
+// Makes a directory and those above it, where they are missing.
+fn make_dirs(path str) ! {
+	if path == "" || is_dir(path) { return }
+	parts := split(path, "/")
+	if len(parts) > 1 { make_dirs(join(parts[..len(parts) - 1], "/"))? }
+	make_dir(path)?
+}
+
+fn copy_dir(from str, to str) ! {
+	make_dirs(to)?
+	for name in list_dir(from)? {
+		if is_dir("${from}/${name}") { copy_dir("${from}/${name}", "${to}/${name}")? } else { copy_file("${from}/${name}", "${to}/${name}")? }
+	}
+}
+
+// Deletes a directory with all that is in it. That there is none is no error.
+fn remove_dir(path str) ! {
+	if !is_dir(path) { return }
+	for name in list_dir(path)? {
+		if is_dir("${path}/${name}") { remove_dir("${path}/${name}")? } else { delete_file("${path}/${name}")? }
+	}
+	delete_dir(path)?
+}
+
+// Writes a file and makes the directories above it.
+fn put_file(path str, data str) ! {
+	parts := split(path, "/")
+	make_dirs(join(parts[..len(parts) - 1], "/"))?
+	write_file(path, data)?
+}
+
+// The names in a directory that end in `ending`, without it, in order.
+fn names_in(path str, ending str) ![]str {
+	found := filter(list_dir(path)?, n => ends_with(n, ending))
+	return map(found, n => n[..len(n) - len(ending)])
+}
+
+// A path without its `.` and `..`; one that leads out of the directory begins with "..".
+fn plain_path(path str) str {
+	out := make([]str, 0)
+	for part in split(path, "/") {
+		if part == "" || part == "." { continue }
+		if part == ".." && len(out) > 0 && out[len(out) - 1] != ".." { pop(out) } else { append(out, part) }
+	}
+	return join(out, "/")
+}
+
+// Runs a program in a directory; it has to end with `code`.
+fn call(cmd []str, dir str, code int) !RunResult {
+	r := run(cmd, RunOptions{dir: dir})?
+	if r.code != code { fail "${join(cmd, " ")}\n${r.out}${r.err}" }
+	return r
+}
+
+test "plain_path" {
+	assert plain_path("docs/../a/./b") == "a/b"
+	assert plain_path("docs/../../b") == "../b"
+}

@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **The website is built by a Lychee program**, `lychee run site/build.lych`, with a Markdown reader of its own, in half the time of the Python program that it replaces: about 3 seconds for 116 pages.
 - The skill for agents (`SKILLS/lychee`) is written anew: one page that is enough for a small program, and a page for each larger subject. What an agent reads before a typical task went down by 9 to 40%. CI compiles and runs every example in it.
 
 ## 0.31.0

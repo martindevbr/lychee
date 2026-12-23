@@ -90,11 +90,11 @@ A program whose first line is `// raw memory: LYCHEE_INTERP=check` may use the i
 
 ```
 python tools/build.py
-python site/build.py
+lychee run site/build.lych
 node tests/tools/play.mjs _site
 ```
 
-`site/build.py` builds the module `compiler.wasm` from [compiler/playground.lych](../compiler/playground.lych). The last command opens the built page in a browser without a window and runs every example, and endless loops with Stop, also in a thread.
+`site/build.lych` builds the module `compiler.wasm` from [compiler/playground.lych](../compiler/playground.lych). The last command opens the built page in a browser without a window and runs every example, and endless loops with Stop, also in a thread.
 
 | File of `site/static/` | What it does |
 |---|---|
@@ -104,4 +104,4 @@ node tests/tools/play.mjs _site
 | `files.js` | files in memory, as calls of WASI |
 | `loader.js` | [std/os_wasm_threads.js](../std/os_wasm_threads.js) and [std/os_wasm.js](../std/os_wasm.js), which run any program made with `--target wasm` |
 
-The site itself, documentation included, is made by `site/build.py` from the Markdown files of the repository and the programs of `site/home/`, and published to GitHub Pages by `.github/workflows/pages.yml` on every push to `main`.
+The site itself, documentation included, is made by `site/build.lych`, a program in Lychee, from the Markdown files of the repository, the templates of `site/templates/` and the programs of `site/home/`, and published to GitHub Pages by `.github/workflows/pages.yml` on every push to `main`.

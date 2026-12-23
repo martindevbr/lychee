@@ -25,14 +25,9 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the compiler from the pinned release
         run: python3 tools/build.py --download
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       # Builds the compiler of the playground too: lychee builds it as WebAssembly.
       - name: Build the site
-        run: |
-          pip install markdown==3.7
-          python site/build.py --lychee target/release/lychee --out _site
+        run: target/release/lychee run site/build.lych --lychee target/release/lychee --out _site
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

@@ -1,0 +1,170 @@
+// Colors Lychee source when the site is built, with the classes that static/lychee.js gives in
+// the editor, so that a page is readable without JavaScript and nothing changes after it loads.
+
+import "std/regex"
+import "markdown"
+
+const KEYWORDS = ["fn", "struct", "enum", "match", "extern", "import", "const", "global", "test", "if", "else", "while", "for", "in", "return", "break", "continue", "fail", "catch", "or", "var", "as", "assert"]
+const TYPES = ["int", "float", "byte", "bool", "str", "chan", "map", "i32", "ptr"]
+
+struct Colors {
+	s str
+	i int
+	out []byte
+	before str // the word before, while nothing but spaces and ( [ follows it
+	depth []int // of the braces inside each open ${...}
+}
+
+fn highlight(source str) str {
+	p := Colors{s: source, out: make([]byte, 0)}
+	while p.i < len(p.s) { token(p) }
+	return str(p.out)
+}
+
+fn span(p Colors, class str, text str) {
+	push(p.out, "<span class=\"t-${class}\">${markdown.escape_text(text)}</span>")
+}
+
+fn is_word(c byte) bool {
+	return is_letter(c) || is_digit(c) || c == '_'
+}
+
+fn token(p Colors) {
+	s := p.s
+	start := p.i
+	c := s[start]
+	two := s[start..min(start + 2, len(s))]
+	if two == "//" {
+		while p.i < len(s) && s[p.i] != '\n' { p.i += 1 }
+		span(p, "com", s[start..p.i])
+	} else if c == '"' {
+		p.i += 1
+		span(p, "str", "\"")
+		in_text(p)
+	} else if c == '\'' && char_end(s, start) > 0 {
+		p.i = char_end(s, start)
+		span(p, "str", s[start..p.i])
+	} else if is_digit(c) {
+		p.i = number_end(s, start)
+		span(p, "num", s[start..p.i])
+	} else if is_word(c) {
+		while p.i < len(s) && is_word(s[p.i]) { p.i += 1 }
+		word(p, s[start..p.i])
+	} else if two == "!=" || two == ":=" || two == "=>" {
+		p.i += 2
+		span(p, "op", two)
+	} else if c == '?' || c == '!' {
+		p.i += 1
+		span(p, "prop", chr(c))
+	} else {
+		p.i += 1
+		sign(p, c)
+	}
+}
+
+fn word(p Colors, w str) {
+	called := p.i < len(p.s) && p.s[p.i] == '('
+	class := ""
+	if contains(KEYWORDS, w) {
+		class = "kw"
+	} else if w == "true" || w == "false" || w == "none" {
+		class = "const"
+	} else if contains(TYPES, w) && !called {
+		class = "type"
+	} else if p.before == "fn" || p.before == "struct" || p.before == "enum" {
+		class = "def"
+	} else if w[0] >= 'A' && w[0] <= 'Z' {
+		class = "type"
+	} else if called {
+		class = "call"
+	}
+	if class == "" { push(p.out, w) } else { span(p, class, w) }
+	p.before = w
+}
+
+fn sign(p Colors, c byte) {
+	if len(p.depth) > 0 && (c == '{' || c == '}') {
+		last := len(p.depth) - 1
+		if c == '}' && p.depth[last] == 0 {
+			pop(p.depth)
+			span(p, "punc", "}")
+			in_text(p)
+			return
+		}
+		if c == '{' { p.depth[last] += 1 } else { p.depth[last] -= 1 }
+	}
+	if !contains(" \t\n([", chr(c)) { p.before = "" }
+	if c == '<' || c == '>' || c == '&' { push(p.out, markdown.escape_text(chr(c))) } else { append(p.out, c) }
+}
+
+// The rest of a text, up to its quote or to a ${.
+fn in_text(p Colors) {
+	s := p.s
+	from := p.i
+	while p.i < len(s) {
+		c := s[p.i]
+		if c == '"' {
+			p.i += 1
+			span(p, "str", s[from..p.i])
+			return
+		}
+		if c == '\\' && p.i + 1 < len(s) {
+			if p.i > from { span(p, "str", s[from..p.i]) }
+			span(p, "esc", s[p.i..p.i + 2])
+			p.i += 2
+			from = p.i
+		} else if c == '$' && p.i + 1 < len(s) && s[p.i + 1] == '{' {
+			if p.i > from { span(p, "str", s[from..p.i]) }
+			span(p, "punc", "\${")
+			append(p.depth, 0)
+			p.i += 2
+			return
+		} else {
+			p.i += 1
+		}
+	}
+	if p.i > from { span(p, "str", s[from..]) }
+}
+
+// Where the sign in quotes at i ends, such as 'a' or '\n', or -1.
+fn char_end(s str, i int) int {
+	k := i + 1
+	if k < len(s) && s[k] == '\\' { k += 1 }
+	k += 1
+	while k < len(s) && s[k] & 0xc0 == 0x80 { k += 1 }
+	if k >= len(s) || s[k] != '\'' || s[i + 1] == '\'' || s[i + 1] == '\n' { return -1 }
+	return k + 1
+}
+
+fn number_end(s str, i int) int {
+	k := i
+	if s[i] == '0' && i + 2 < len(s) && lower(chr(s[i + 1])) == "x" {
+		k += 2
+		while k < len(s) && (is_digit(s[k]) || s[k] == '_' || contains("abcdef", lower(chr(s[k])))) { k += 1 }
+		return k
+	}
+	k = digits_end(s, k)
+	if k + 1 < len(s) && s[k] == '.' && is_digit(s[k + 1]) { k = digits_end(s, k + 1) }
+	if k < len(s) && (s[k] == 'e' || s[k] == 'E') {
+		e := k + 1
+		if e < len(s) && (s[e] == '+' || s[e] == '-') { e += 1 }
+		if e < len(s) && is_digit(s[e]) { k = digits_end(s, e) }
+	}
+	return k
+}
+
+fn digits_end(s str, i int) int {
+	k := i
+	while k < len(s) && (is_digit(s[k]) || s[k] == '_') { k += 1 }
+	return k
+}
+
+// Whether a block of code without a language is Lychee, and not a command or its output.
+fn looks_like_lychee(text str) !bool {
+	re := regex_compile("(^|\n)\\s*(fn |struct |enum |import \"|test \"|\\w+ := )|(^|\\W)fn\\s*\\(")?
+	return regex_match(re, text)
+}
+
+test "highlight" {
+	assert highlight("x := \"a\${f(1)}\"") == "x <span class=\"t-op\">:=</span> <span class=\"t-str\">\"</span><span class=\"t-str\">a</span><span class=\"t-punc\">\${</span><span class=\"t-call\">f</span>(<span class=\"t-num\">1</span>)<span class=\"t-punc\">}</span><span class=\"t-str\">\"</span>"
+}

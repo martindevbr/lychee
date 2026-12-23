@@ -1,0 +1,239 @@
+// The documentation: Markdown files of the repository as pages, with the menu and the contents
+// of each page.
+
+import "std/fs"
+import "std/regex"
+import "std/template"
+import "contents.lych"
+import "files.lych"
+import "frame.lych"
+import "highlight.lych"
+import "search.lych"
+import "markdown"
+
+// One file of the documentation; parent is the document whose section it is.
+struct Doc { slug str  src str  title str  summary str  parent ?Mention }
+
+// What another page says of a document.
+struct Mention { slug str  title str }
+
+struct Entry { slug str  title str  summary str  here bool  has_parts bool  parts []Entry }
+
+struct Menu { id str  name str  open bool  items []Entry }
+
+struct Section { id str  title str  has_below bool  below []Section }
+
+struct DocPage {
+	name str
+	groups []Menu
+	parent ?Mention
+	text str
+	before ?Mention
+	after ?Mention
+	github str
+	source str
+	has_contents bool
+	contents []Section
+}
+
+struct Library { groups []Menu }
+
+fn all_docs() ![]Doc {
+	out := make([]Doc, 0)
+	for g in groups() {
+		for d in g.documents {
+			append(out, Doc{slug: d.slug, src: d.src, title: d.title, summary: d.summary})
+			dir := parts_of(d.src)
+			if dir == "" { continue }
+			for name in names_in(dir, ".md")? {
+				src := "${dir}/${name}.md"
+				first := lines(read_file(src)?)[0]
+				title := trim(replace(first, "# ", ""))
+				append(out, Doc{slug: "${d.slug}-${name}", src: src, title: title, summary: "${d.title}: ${title}.", parent: Mention{slug: d.slug, title: d.title}})
+			}
+		}
+	}
+	return out
+}
+
+fn mention(d Doc) ?Mention {
+	return Mention{slug: d.slug, title: d.title}
+}
+
+fn build_documents(site Site) ! {
+	docs := all_docs()?
+	slugs := make(map[str]str)
+	for d in docs { slugs[d.src] = d.slug }
+	index := Index{}
+	for i, d in docs {
+		p := markdown.page(read_file(d.src)?, markdown.Options{
+			html: true,
+			link: (url, picture) => doc_link(site, slugs, d.src, url, picture),
+			code: (lang, text) => doc_code(site, lang, text),
+			heading: h => doc_heading(h),
+		})
+		text := tables(p.html)
+		title := d.title
+		for h in p.headings {
+			if h.level == 1 {
+				title = trim(markdown.plain(h.html))
+				break
+			}
+		}
+		collect(index, d.slug, title, text)
+		page := DocPage{name: d.title, groups: menu(docs, d), parent: d.parent, text: text, github: GITHUB, source: d.src, contents: contents_of(p.headings)}
+		page.has_contents = len(page.contents) > 1
+		if i > 0 { page.before = mention(docs[i - 1]) }
+		if i + 1 < len(docs) { page.after = mention(docs[i + 1]) }
+		look := Sheet{path: "docs/${d.slug}.html", title: "${title} · Lychee", description: replace(d.summary, "`", ""), root: "../", nav: "docs", sheets: ["docs.css"], scripts: ["docs.js"], body_class: "docs-page"}
+		write_page(site, look, template_render(embed("templates/document.html"), page)?)?
+	}
+	library(site)?
+	write_file("${site.out}/static/search.json", index_json(index))?
+}
+
+// ---- what a document has otherwise than plain Markdown ----
+
+fn doc_heading(h markdown.Heading) str {
+	link := ""
+	if h.level > 1 { link = "<a class=\"anchor\" href=\"#${h.id}\" title=\"Link to this section\">#</a>" }
+	return "<h${h.level} id=\"${h.id}\">${h.html}${link}</h${h.level}>"
+}
+
+// The address on the site for a link in the document src: another page, a picture that is
+// copied, or a file on GitHub.
+fn doc_link(site Site, slugs map[str]str, src str, url str, picture bool) str {
+	if starts_with(url, "#") || starts_with(url, "//") || find(url, ":") > 0 && find(url, ":") < 10 { return url }
+	cut := find(url, "#")
+	path := url
+	place := ""
+	if cut >= 0 {
+		path = url[..cut]
+		place = url[cut..]
+	}
+	target := plain_path("${src}/../${path}")
+	if starts_with(target, "..") { return url }
+	if !picture && has(slugs, target) { return "${slugs[target]}.html${place}" }
+	if target == "README.md" {
+		if place == "" { place = "#readme" }
+		return GITHUB + place
+	}
+	if picture && file_exists(target) {
+		put_file("${site.out}/repo/${target}", read_file(target) or "") catch e { stop("${src}: ${e}") }
+		return "../repo/${target}"
+	}
+	kind := "blob"
+	if is_dir(target) { kind = "tree" }
+	return "${GITHUB}/${kind}/main/${target}${place}"
+}
+
+// Ends the program: a function given to the Markdown reader cannot fail.
+fn stop(why str) {
+	eprintln("error: ${why}")
+	exit(1)
+}
+
+fn doc_code(site Site, lang str, text str) str {
+	code := markdown.trim_lines(text)
+	if lang != "lychee" && (lang != "" || !(looks_like_lychee(code) or false)) {
+		return "<pre><code>${markdown.escape_text(code)}</code></pre>"
+	}
+	link := ""
+	if runs_in_browser(site, code) or false { link = "<a class=\"try\" href=\"${play_link("../", code + "\n")}\">Open in the playground</a>" }
+	return "<div class=\"program\"><pre><code>${highlight(code)}</code></pre>${link}</div>"
+}
+
+// Whether a piece of code is a whole program without what a browser does not have.
+fn runs_in_browser(site Site, code str) !bool {
+	if !contains("\n" + code, "\nfn main()") { return false }
+	lacks := regex_compile("std/(http|web|ws|js|chip)(\\W|$)|(^|\\W)extern(\\W|$)|(^|\\W)(run|start|run_input)\\(")?
+	if regex_match(lacks, code) { return false }
+	write_file("${site.work}/main.lych", code + "\n")?
+	return run([site.lychee, "check", "main.lych"], RunOptions{dir: site.work})?.code == 0
+}
+
+// Tables may scroll on their own, and a row that only names a group, like
+// "| **Speed** | | | |", takes the whole width.
+fn tables(html str) str {
+	out := make([]byte, 0)
+	i := 0
+	while true {
+		at := find_from(html, "<tr>\n<td>", i)
+		if at < 0 { break }
+		push(out, html[i..at])
+		i = find_from(html, "</tr>", at) + len("</tr>")
+		cells := split(html[at + len("<tr>\n")..i - len("\n</tr>")], "\n")
+		empty := len(filter(cells, c => c == "<td></td>"))
+		if empty >= 2 && empty == len(cells) - 1 && cells[0] != "<td></td>" {
+			push(out, "<tr class=\"group\"><td colspan=\"${len(cells)}\">${cells[0][4..]}</tr>")
+		} else {
+			push(out, html[at..i])
+		}
+	}
+	push(out, html[i..])
+	return replace(replace(str(out), "<table>", "<div class=\"table\"><table>"), "</table>", "</table></div>")
+}
+
+// ---- menu and contents ----
+
+// The sections of a page: the headings of the second level, with those of the third below.
+fn contents_of(headings []markdown.Heading) []Section {
+	out := make([]Section, 0)
+	under := false
+	for h in headings {
+		s := Section{id: h.id, title: trim(markdown.plain(h.html))}
+		if h.level == 3 && under {
+			above := out[len(out) - 1]
+			above.has_below = true
+			append(above.below, s)
+		} else if h.level == 2 || h.level == 3 {
+			append(out, s)
+			under = h.level == 2
+		}
+	}
+	return out
+}
+
+// All documents, with only the group of the current page open, and the parts of a document
+// only where the reader is in it.
+fn menu(docs []Doc, now Doc) []Menu {
+	top := now.slug
+	if p := now.parent { top = p.slug }
+	out := make([]Menu, 0)
+	for g in groups() {
+		m := Menu{name: g.name}
+		for d in g.documents {
+			e := Entry{slug: d.slug, title: d.title, here: d.slug == now.slug}
+			if d.slug == top {
+				m.open = true
+				for part in docs {
+					if p := part.parent {
+						if p.slug == top { append(e.parts, Entry{slug: part.slug, title: part.title, here: part.slug == now.slug}) }
+					}
+				}
+				e.has_parts = len(e.parts) > 0
+			}
+			append(m.items, e)
+		}
+		append(out, m)
+	}
+	return out
+}
+
+// The page that lists all documents.
+fn library(site Site) ! {
+	page := Library{}
+	for g in groups() {
+		m := Menu{id: markdown.anchor(g.name), name: g.name}
+		for d in g.documents { append(m.items, Entry{slug: d.slug, title: d.title, summary: markdown.line(d.summary)}) }
+		append(page.groups, m)
+	}
+	look := Sheet{path: "docs/index.html", title: "Documentation · Lychee", root: "../", nav: "docs", sheets: ["docs.css"]}
+	write_page(site, look, template_render(embed("templates/documents.html"), page)?)?
+}
+
+test "tables" {
+	row := "<tr>\n<td><b>a</b></td>\n<td></td>\n<td></td>\n</tr>"
+	assert tables(row) == "<tr class=\"group\"><td colspan=\"3\"><b>a</b></td></tr>"
+	assert tables("<tr>\n<td>a</td>\n<td></td>\n</tr>") == "<tr>\n<td>a</td>\n<td></td>\n</tr>"
+}
