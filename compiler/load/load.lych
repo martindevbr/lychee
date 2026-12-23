@@ -336,6 +336,10 @@ fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
 	if has(l.dirs, key) { return import_package(l, full, path, from, pos, aliased) }
 	source := paths.source_path(full)
 	id := ld_key(source)
+	if id == ld_key(from) && is_dir(full) {
+		diag(l, from, pos, "E002", "\"${path}\" is this file itself, and not the directory of the same name", "rename the file or the directory: a file goes before a directory")
+		return -2
+	}
 	if has(l.user_ids, id) { return l.user_ids[id] }
 	open := false
 	if ide := l.ide { open = has(ide.open, id) }

@@ -1,0 +1,332 @@
+// Formulas: read into a tree, written out again, moved to another place.
+
+// row and col count from 0; abs_row and abs_col for the $ before them.
+struct Ref {
+	row int
+	col int
+	abs_row bool
+	abs_col bool
+}
+
+enum Node {
+	Lit(Value)
+	Cell(Ref)
+	Range(Ref, Ref)
+	Neg(Node)
+	Percent(Node)
+	Op(str, Node, Node)
+	Call(str, []Node)
+	// a reference to what was deleted
+	Lost
+}
+
+const MAX_COL = 702
+const MAX_ROW = 100000
+
+enum Token {
+	TNum(float)
+	TText(str)
+	TName(str)
+	TRef(Ref)
+	TOp(str)
+	TEnd
+}
+
+struct Parser {
+	src str
+	at int
+	tok Token
+	depth int
+}
+
+fn col_name(col int) str {
+	if col >= 26 { return chr(byte('A' + col / 26 - 1)) + chr(byte('A' + col % 26)) }
+	return chr(byte('A' + col))
+}
+
+fn ref_text(r Ref) str {
+	s := ""
+	if r.abs_col { s = "$" }
+	s += col_name(r.col)
+	if r.abs_row { s += "$" }
+	return s + str(r.row + 1)
+}
+
+// "B7" or "$B$7", or none when s is something else.
+fn read_ref(s str) ?Ref {
+	r := Ref{}
+	i := 0
+	if i < len(s) && s[i] == '$' {
+		r.abs_col = true
+		i += 1
+	}
+	start := i
+	col := 0
+	while i < len(s) && is_letter(s[i]) && i - start < 3 {
+		col = col * 26 + int(upper(s[i..i + 1])[0]) - 'A' + 1
+		i += 1
+	}
+	if i == start || col > MAX_COL { return none }
+	r.col = col - 1
+	if i < len(s) && s[i] == '$' {
+		r.abs_row = true
+		i += 1
+	}
+	if !is_digits(s[i..]) || s[i] == '0' || len(s) - i > 6 { return none }
+	r.row = (parse_int(s[i..]) or 0) - 1
+	if r.row >= MAX_ROW { return none }
+	return r
+}
+
+fn word_byte(c byte) bool { return is_letter(c) || is_digit(c) || c == '$' || c == '_' || c == '.' }
+
+fn next_token(p Parser) ! {
+	s := p.src
+	while p.at < len(s) && is_space(s[p.at]) { p.at += 1 }
+	if p.at == len(s) {
+		p.tok = TEnd
+		return
+	}
+	start := p.at
+	c := s[p.at]
+	if is_digit(c) || c == '.' {
+		while p.at < len(s) && (is_digit(s[p.at]) || s[p.at] == '.') { p.at += 1 }
+		if p.at < len(s) && (s[p.at] == 'e' || s[p.at] == 'E') {
+			p.at += 1
+			if p.at < len(s) && (s[p.at] == '+' || s[p.at] == '-') { p.at += 1 }
+			while p.at < len(s) && is_digit(s[p.at]) { p.at += 1 }
+		}
+		p.tok = TNum(parse_float(s[start..p.at])?)
+	} else if c == '"' {
+		out := make([]byte, 0)
+		p.at += 1
+		while true {
+			if p.at >= len(s) { fail "text without its closing quote" }
+			if s[p.at] == '"' {
+				p.at += 1
+				if p.at >= len(s) || s[p.at] != '"' { break }
+			}
+			append(out, s[p.at])
+			p.at += 1
+		}
+		p.tok = TText(str(out))
+	} else if is_letter(c) || c == '$' || c == '_' {
+		while p.at < len(s) && word_byte(s[p.at]) { p.at += 1 }
+		w := s[start..p.at]
+		p.tok = TName(upper(w))
+		if r := read_ref(w) {
+			if p.at >= len(s) || s[p.at] != '(' { p.tok = TRef(r) }
+		}
+	} else if c == '#' {
+		for e in ERRORS {
+			if starts_with(s[start..], e) { p.at = start + len(e) }
+		}
+		if p.at == start { fail "unexpected #" }
+		p.tok = TName(s[start..p.at])
+	} else {
+		two := s[p.at..min(p.at + 2, len(s))]
+		n := 1
+		if contains(["<=", ">=", "<>"], two) { n = 2 }
+		p.at += n
+		p.tok = TOp(s[start..p.at])
+	}
+}
+
+fn is_op(p Parser, op str) bool { return p.tok == TOp(op) }
+
+fn eat(p Parser, op str) !bool {
+	if !is_op(p, op) { return false }
+	next_token(p)?
+	return true
+}
+
+fn want(p Parser, op str) ! {
+	if !eat(p, op)? { fail "expected ${op} at ${p.at}" }
+}
+
+const LEVELS = [["=", "<>", "<", ">", "<=", ">="], ["&"], ["+", "-"], ["*", "/"], ["^"]]
+
+// The text after the "=".
+fn parse_formula(src str) !Node {
+	p := Parser{src: src, tok: TEnd}
+	next_token(p)?
+	n := binary(p, 0)?
+	if p.tok != TEnd { fail "unexpected ${token_text(p.tok)}" }
+	return n
+}
+
+fn token_text(t Token) str {
+	match t {
+		TNum(x) { return show_number(x) }
+		TText(s) { return "\"${s}\"" }
+		TName(s) { return s }
+		TRef(r) { return ref_text(r) }
+		TOp(s) { return s }
+		TEnd { return "end" }
+	}
+}
+
+fn binary(p Parser, level int) !Node {
+	if level == len(LEVELS) { return unary(p)? }
+	p.depth += 1
+	if p.depth > 500 { fail "too deep" }
+	left := binary(p, level + 1)?
+	while true {
+		op := ""
+		match p.tok {
+			TOp(s) { op = s }
+			else { }
+		}
+		if !contains(LEVELS[level], op) { break }
+		next_token(p)?
+		left = Op(op, left, binary(p, level + 1)?)
+	}
+	p.depth -= 1
+	return left
+}
+
+fn unary(p Parser) !Node {
+	if eat(p, "-")? { return Neg(unary(p)?) }
+	if eat(p, "+")? { return unary(p)? }
+	n := primary(p)?
+	while eat(p, "%")? { n = Percent(n) }
+	return n
+}
+
+fn primary(p Parser) !Node {
+	t := p.tok
+	next_token(p)?
+	match t {
+		TNum(x) { return Lit(Num(x)) }
+		TText(s) { return Lit(Text(s)) }
+		TRef(a) {
+			if !eat(p, ":")? { return Cell(a) }
+			match p.tok {
+				TRef(b) {
+					next_token(p)?
+					return Range(a, b)
+				}
+				else { fail "a range needs a cell after the :" }
+			}
+		}
+		TName(name) {
+			if name == "TRUE" { return Lit(Truth(true)) }
+			if name == "FALSE" { return Lit(Truth(false)) }
+			if name == REF { return Lost }
+			if name[0] == '#' { return Lit(Bad(name)) }
+			want(p, "(")?
+			args := make([]Node, 0)
+			if eat(p, ")")? { return Call(name, args) }
+			while true {
+				append(args, binary(p, 0)?)
+				if eat(p, ")")? { break }
+				want(p, ",")?
+			}
+			return Call(name, args)
+		}
+		TOp(op) {
+			if op != "(" { fail "unexpected ${op}" }
+			n := binary(p, 0)?
+			want(p, ")")?
+			return n
+		}
+		TEnd { fail "the formula ends too early" }
+	}
+}
+
+fn level_of(op str) int {
+	for i, ops in LEVELS {
+		if contains(ops, op) { return i }
+	}
+	return len(LEVELS)
+}
+
+// The formula as text, with no more parentheses than it needs.
+fn write_node(n Node, level int) str {
+	match n {
+		Lit(v) {
+			match v {
+				Text(s) { return "\"" + replace(s, "\"", "\"\"") + "\"" }
+				else { return show(v) }
+			}
+		}
+		Cell(r) { return ref_text(r) }
+		Range(a, b) { return ref_text(a) + ":" + ref_text(b) }
+		Neg(x) { return "-" + write_node(x, len(LEVELS)) }
+		Percent(x) {
+			match x {
+				Neg(_) { return "(${write_node(x, 0)})%" }
+				else { return write_node(x, len(LEVELS)) + "%" }
+			}
+		}
+		Op(op, a, b) {
+			l := level_of(op)
+			s := write_node(a, l) + op + write_node(b, l + 1)
+			if l < level { return "(${s})" }
+			return s
+		}
+		Call(name, args) { return "${name}(${join(map(args, a => write_node(a, 0)), ",")})" }
+		Lost { return REF }
+	}
+}
+
+// Every reference changed by f; one for which f gives none is lost.
+fn change_refs(n Node, f fn(Ref) ?Ref, range fn(Ref, Ref) ?Node) Node {
+	match n {
+		Cell(r) {
+			if to := f(r) { return Cell(to) }
+			return Lost
+		}
+		Range(a, b) { return range(a, b) or Lost }
+		Neg(x) { return Neg(change_refs(x, f, range)) }
+		Percent(x) { return Percent(change_refs(x, f, range)) }
+		Op(op, a, b) { return Op(op, change_refs(a, f, range), change_refs(b, f, range)) }
+		Call(name, args) { return Call(name, map(args, a => change_refs(a, f, range))) }
+		else { return n }
+	}
+}
+
+// The formula as it is when its cell is copied by so many rows and columns.
+fn moved(n Node, rows int, cols int) Node {
+	shift := (r Ref) => moved_ref(r, rows, cols)
+	return change_refs(n, shift, (a, b) => {
+		x := moved_ref(a, rows, cols) or return none
+		y := moved_ref(b, rows, cols) or return none
+		return Range(x, y)
+	})
+}
+
+fn moved_ref(r Ref, rows int, cols int) ?Ref {
+	to := Ref{row: r.row, col: r.col, abs_row: r.abs_row, abs_col: r.abs_col}
+	if !r.abs_row { to.row += rows }
+	if !r.abs_col { to.col += cols }
+	if to.row < 0 || to.col < 0 || to.row >= MAX_ROW || to.col >= MAX_COL { return none }
+	return to
+}
+
+// The formula after n rows came in before row `at`, or, with n below 0, -n rows went from there on.
+fn respaced(n Node, at int, by int) Node {
+	return change_refs(n, r => respaced_ref(r, at, by), (a, b) => {
+		lo := min(a.row, b.row)
+		hi := max(a.row, b.row)
+		if by < 0 && lo >= at && hi < at - by { return none }
+		first := with_row(a, lo)
+		last := with_row(b, hi)
+		if by >= 0 {
+			if lo >= at { first.row += by }
+			if hi >= at { last.row += by }
+		} else {
+			if lo >= at { first.row = max(at, lo + by) }
+			if hi >= at { last.row = max(at - 1, hi + by) }
+		}
+		return Range(first, last)
+	})
+}
+
+fn with_row(r Ref, row int) Ref { return Ref{row: row, col: r.col, abs_row: r.abs_row, abs_col: r.abs_col} }
+
+fn respaced_ref(r Ref, at int, by int) ?Ref {
+	if r.row < at { return r }
+	if by < 0 && r.row < at - by { return none }
+	return with_row(r, r.row + by)
+}

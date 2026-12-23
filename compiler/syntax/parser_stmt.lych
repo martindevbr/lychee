@@ -1,7 +1,11 @@
 // Parser of statements and blocks.
 
 fn block(p Parser) !Block {
-	if !at_sym(p, '{') { fail px_fail(p, "expected '{', found ${px_describe(tok(p))}", "blocks always use braces") }
+	if !at_sym(p, '{') {
+		fix := "blocks always use braces"
+		if is_kw(p, "or") { fix = "put parentheses around it: `for x in (m[k] or []) { }`" }
+		fail px_fail(p, "expected '{', found ${px_describe(tok(p))}", fix)
+	}
 	open := next(p).line
 	saved := p.no_struct
 	p.no_struct = false

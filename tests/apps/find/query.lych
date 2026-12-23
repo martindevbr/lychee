@@ -1,0 +1,203 @@
+// Questions: words that must all be there, "words in a row", a OR b, -not this, begin*, ( ).
+
+import "std/math"
+
+enum Query {
+	Word(str)
+	Begin(str)
+	Row([]str)
+	All([]Query)
+	Any([]Query)
+	Not(Query)
+}
+
+struct Reader {
+	parts []str
+	at int
+}
+
+// Brackets, quoted texts and words, each a text of its own; a quoted one keeps its first quote.
+fn parts_of(q str) ![]str {
+	out := make([]str, 0)
+	i := 0
+	while i < len(q) {
+		c := q[i]
+		if is_space(c) {
+			i += 1
+		} else if c == '(' || c == ')' {
+			append(out, q[i..i + 1])
+			i += 1
+		} else if c == '-' && i + 1 < len(q) && !is_space(q[i + 1]) {
+			append(out, "-")
+			i += 1
+		} else if c == '"' {
+			end := find_from(q, "\"", i + 1)
+			if end < 0 { fail "a quote is not closed" }
+			append(out, q[i..end])
+			i = end + 1
+		} else {
+			start := i
+			while i < len(q) && !is_space(q[i]) && !contains("()\"", chr(q[i])) { i += 1 }
+			append(out, q[start..i])
+		}
+	}
+	return out
+}
+
+fn parse_query(q str) !Query {
+	r := Reader{parts: parts_of(q)?}
+	if len(r.parts) == 0 { fail "nothing to look for" }
+	x := either(r, 0)?
+	if r.at < len(r.parts) { fail "unexpected ${r.parts[r.at]}" }
+	return x
+}
+
+fn next_is(r Reader, s str) bool { return r.at < len(r.parts) && r.parts[r.at] == s }
+
+fn either(r Reader, depth int) !Query {
+	if depth > 50 { fail "too many brackets" }
+	xs := [every(r, depth)?]
+	while next_is(r, "OR") {
+		r.at += 1
+		append(xs, every(r, depth)?)
+	}
+	if len(xs) == 1 { return xs[0] }
+	return Any(xs)
+}
+
+fn every(r Reader, depth int) !Query {
+	xs := make([]Query, 0)
+	while r.at < len(r.parts) && !next_is(r, "OR") && !next_is(r, ")") {
+		no := next_is(r, "-")
+		if no { r.at += 1 }
+		x := single(r, depth) or continue
+		if no { append(xs, Not(x)) } else { append(xs, x) }
+	}
+	if len(xs) == 0 { fail "a part of the question is empty" }
+	if all(xs, x => is_not(x)) { fail "only what must not be there" }
+	if len(xs) == 1 { return xs[0] }
+	return All(xs)
+}
+
+fn is_not(q Query) bool {
+	match q {
+		Not(_) { return true }
+		else { return false }
+	}
+}
+
+fn single(r Reader, depth int) !Query {
+	if r.at >= len(r.parts) { fail "something is missing at the end" }
+	p := r.parts[r.at]
+	r.at += 1
+	if p == "(" {
+		x := either(r, depth + 1)?
+		if !next_is(r, ")") { fail "a bracket is not closed" }
+		r.at += 1
+		return x
+	}
+	if p[0] != '"' && ends_with(p, "*") && len(p) > 1 { return Begin(lower(p[..len(p) - 1])) }
+	ws := words_of(p)
+	if len(ws) == 0 { fail "'${p}' has no word" }
+	if len(ws) == 1 { return Word(ws[0]) }
+	return Row(ws)
+}
+
+// Documents with what they are worth.
+fn weigh(x Index, q Query) map[int]float {
+	match q {
+		Word(w) { return weights(x, x.words[w] or []) }
+		Begin(p) {
+			out := make(map[int]float)
+			for w, hits in x.words {
+				if starts_with(w, p) { add_all(out, weights(x, hits)) }
+			}
+			return out
+		}
+		Row(ws) { return weights(x, in_a_row(x, ws)) }
+		Any(qs) {
+			out := make(map[int]float)
+			for one in qs { add_all(out, weigh(x, one)) }
+			return out
+		}
+		All(qs) {
+			var out ?map[int]float = none
+			for one in filter(qs, y => !is_not(y)) {
+				m := weigh(x, one)
+				so_far := out or {}
+				if out == none {
+					out = m
+					continue
+				}
+				both := make(map[int]float)
+				for d, v in so_far {
+					if has(m, d) { both[d] = v + m[d] }
+				}
+				out = both
+			}
+			left := out or {}
+			for one in qs {
+				match one {
+					Not(y) { for d in keys(weigh(x, y)) { delete(left, d) } }
+					else { }
+				}
+			}
+			return left
+		}
+		Not(_) { return {} }
+	}
+}
+
+fn add_all(to map[int]float, from map[int]float) {
+	for d, v in from { to[d] = (to[d] or 0) + v }
+}
+
+// BM25: a word counts more the rarer it is, the more often it is there, and the shorter the text.
+fn weights(x Index, hits []Hit) map[int]float {
+	out := make(map[int]float)
+	n := float(len(x.docs))
+	df := float(len(hits))
+	idf := ln(1 + (n - df + 0.5) / (df + 0.5))
+	average := x.total / n
+	for h in hits {
+		tf := float(len(h.places))
+		out[h.doc] = idf * tf * 2.2 / (tf + 1.2 * (0.25 + 0.75 * x.docs[h.doc].size / average))
+	}
+	return out
+}
+
+// Where the words follow each other: hits with the place of the first one.
+fn in_a_row(x Index, ws []str) []Hit {
+	so_far := x.words[ws[0]] or return []
+	for i in 1..len(ws) {
+		next := make(map[int][]int)
+		for h in (x.words[ws[i]] or []) { next[h.doc] = h.places }
+		kept := make([]Hit, 0)
+		for h in so_far {
+			places := next[h.doc] or continue
+			firsts := filter(h.places, p => is_in(places, p + i))
+			if len(firsts) > 0 { append(kept, Hit{doc: h.doc, places: firsts}) }
+		}
+		so_far = kept
+	}
+	return so_far
+}
+
+fn is_in(sorted []int, v int) bool {
+	i := bisect(sorted, v)
+	return i < len(sorted) && sorted[i] == v || i > 0 && sorted[i - 1] == v
+}
+
+struct Answer {
+	name str
+	score float
+}
+
+// The best answers first; of equal ones the document that came first.
+fn search(x Index, q str, most int) ![]Answer {
+	found := weigh(x, parse_query(q)?)
+	docs := keys(found)
+	sort_ints(docs)
+	sort_by(docs, d => -found[d])
+	return map(docs[..min(most, len(docs))], d => Answer{name: x.docs[d].name, score: found[d]})
+}

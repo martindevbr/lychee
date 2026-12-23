@@ -133,7 +133,9 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			if tree.tt_is_opt(tt, e.ty) {
 				inner = tt.a[e.ty]
 			} else if e.ty != tree.TY_ERR {
-				error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${show(c, e.ty)}", "use a plain `if condition { }`")
+				fix := "use a plain `if condition { }`"
+				if is_lookup(e) { fix = "a lookup gives the value itself and stops without the key: `if has(m, k) { ${name} := m[k] ... }`, or `${name} := m[k] or ...`" }
+				error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${show(c, e.ty)}", fix)
 			}
 			ck_push(c)
 			box := box_of(inner)

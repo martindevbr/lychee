@@ -1,0 +1,374 @@
+// Reads a program of the small language into a tree.
+//
+//	let total = 0
+//	fn add(a, b) { return a + b }
+//	for x in [1, 2, 3] { total = add(total, x) }
+//	print("total", total)
+
+enum Tok {
+	TInt(int)
+	TNum(float)
+	TStr(str)
+	TName(str)
+	TWord(str)
+	TOp(str)
+	TEnd
+}
+
+struct Token {
+	tok Tok
+	line int
+}
+
+enum Ex {
+	Const(Val)
+	Name(str)
+	Unary(str, Expr)
+	Binary(str, Expr, Expr)
+	// && and ||, which may leave out the right side
+	Both(str, Expr, Expr)
+	Call(Expr, []Expr)
+	Index(Expr, Expr)
+	ListOf([]Expr)
+	MapOf([]Expr, []Expr)
+	Func(FnDef)
+}
+
+struct Expr {
+	ex Ex
+	line int
+}
+
+struct FnDef {
+	name str
+	params []str
+	body []Stmt
+}
+
+enum St {
+	Let(str, Expr)
+	Set(Expr, Expr)
+	Do(Expr)
+	If(Expr, []Stmt, []Stmt)
+	While(Expr, []Stmt)
+	For(str, Expr, []Stmt)
+	Return(?Expr)
+	Break
+	Continue
+}
+
+struct Stmt {
+	st St
+	line int
+}
+
+const WORDS = ["let", "fn", "if", "else", "while", "for", "in", "return", "break", "continue", "true", "false", "nil"]
+const PAIRS = ["==", "!=", "<=", ">=", "&&", "||"]
+
+fn scan(src str) ![]Token {
+	out := make([]Token, 0)
+	i := 0
+	line := 1
+	n := len(src)
+	while i < n {
+		c := src[i]
+		start := i
+		if c == '\n' { line += 1 }
+		if is_space(c) {
+			i += 1
+			continue
+		}
+		if c == '#' {
+			while i < n && src[i] != '\n' { i += 1 }
+			continue
+		}
+		t := TEnd
+		if is_digit(c) {
+			while i < n && is_digit(src[i]) { i += 1 }
+			if i + 1 < n && src[i] == '.' && is_digit(src[i + 1]) {
+				i += 1
+				while i < n && is_digit(src[i]) { i += 1 }
+				t = TNum(parse_float(src[start..i])?)
+			} else {
+				t = TInt(parse_int(src[start..i]) catch e { fail "line ${line}: ${e}" })
+			}
+		} else if is_letter(c) || c == '_' {
+			while i < n && (is_letter(src[i]) || is_digit(src[i]) || src[i] == '_') { i += 1 }
+			w := src[start..i]
+			t = TName(w)
+			if contains(WORDS, w) { t = TWord(w) }
+		} else if c == '"' {
+			buf := make([]byte, 0)
+			i += 1
+			while i < n && src[i] != '"' {
+				b := src[i]
+				if b == '\n' { fail "line ${line}: text without its closing quote" }
+				if b == '\\' && i + 1 < n {
+					i += 1
+					b = src[i]
+					if b == 'n' { b = '\n' }
+					if b == 't' { b = '\t' }
+				}
+				append(buf, b)
+				i += 1
+			}
+			if i == n { fail "line ${line}: text without its closing quote" }
+			i += 1
+			t = TStr(str(buf))
+		} else {
+			i += 1
+			if i < n && contains(PAIRS, src[start..i + 1]) { i += 1 }
+			op := src[start..i]
+			if len(op) == 1 && !contains("+-*/%<>=!()[]{},:.", op) { fail "line ${line}: unexpected '${op}'" }
+			t = TOp(op)
+		}
+		append(out, Token{tok: t, line: line})
+	}
+	append(out, Token{tok: TEnd, line: line})
+	return out
+}
+
+struct Reader {
+	toks []Token
+	at int
+	depth int
+}
+
+fn line_of(r Reader) int { return r.toks[r.at].line }
+
+fn unexpected(r Reader, wanted str) !Expr {
+	seen := "end of the program"
+	match r.toks[r.at].tok {
+		TInt(n) { seen = str(n) }
+		TNum(x) { seen = str(x) }
+		TStr(s) { seen = "\"${s}\"" }
+		TName(s) { seen = s }
+		TWord(s) { seen = s }
+		TOp(s) { seen = s }
+		TEnd { }
+	}
+	fail "line ${line_of(r)}: expected ${wanted}, found ${seen}"
+}
+
+fn take(r Reader, t Tok) bool {
+	if r.toks[r.at].tok != t { return false }
+	r.at += 1
+	return true
+}
+
+fn need(r Reader, op str) ! {
+	if !take(r, TOp(op)) { unexpected(r, "'${op}'")? }
+}
+
+fn need_name(r Reader) !str {
+	match r.toks[r.at].tok {
+		TName(s) {
+			r.at += 1
+			return s
+		}
+		else {
+			unexpected(r, "a name")?
+			return ""
+		}
+	}
+}
+
+fn parse(src str) ![]Stmt {
+	r := Reader{toks: scan(src)?}
+	out := make([]Stmt, 0)
+	while !take(r, TEnd) { append(out, statement(r)?) }
+	return out
+}
+
+fn block(r Reader) ![]Stmt {
+	need(r, "{")?
+	r.depth += 1
+	if r.depth > 100 { fail "line ${line_of(r)}: blocks nested too deep" }
+	out := make([]Stmt, 0)
+	while !take(r, TOp("}")) { append(out, statement(r)?) }
+	r.depth -= 1
+	return out
+}
+
+fn statement(r Reader) !Stmt {
+	line := line_of(r)
+	return Stmt{st: statement_kind(r)?, line: line}
+}
+
+fn statement_kind(r Reader) !St {
+	if take(r, TWord("let")) {
+		name := need_name(r)?
+		need(r, "=")?
+		return Let(name, expression(r)?)
+	}
+	if r.toks[r.at].tok == TWord("fn") {
+		match r.toks[r.at + 1].tok {
+			TName(name) {
+				line := line_of(r)
+				r.at += 2
+				return Let(name, Expr{ex: Func(function(r, name)?), line: line})
+			}
+			else { }
+		}
+	}
+	if take(r, TWord("if")) {
+		cond := expression(r)?
+		yes := block(r)?
+		no := make([]Stmt, 0)
+		if take(r, TWord("else")) {
+			if r.toks[r.at].tok == TWord("if") { append(no, statement(r)?) } else { no = block(r)? }
+		}
+		return If(cond, yes, no)
+	}
+	if take(r, TWord("while")) {
+		cond := expression(r)?
+		return While(cond, block(r)?)
+	}
+	if take(r, TWord("for")) {
+		name := need_name(r)?
+		if !take(r, TWord("in")) { unexpected(r, "'in'")? }
+		over := expression(r)?
+		return For(name, over, block(r)?)
+	}
+	if take(r, TWord("return")) {
+		// Without a value when the block ends or the line does.
+		if r.toks[r.at].tok == TOp("}") || line_of(r) != r.toks[r.at - 1].line { return Return(none) }
+		return Return(expression(r)?)
+	}
+	if take(r, TWord("break")) { return Break }
+	if take(r, TWord("continue")) { return Continue }
+	e := expression(r)?
+	if take(r, TOp("=")) {
+		match e.ex {
+			Name(_) { }
+			Index(_, _) { }
+			else { fail "line ${e.line}: only a name or an element can be assigned to" }
+		}
+		return Set(e, expression(r)?)
+	}
+	return Do(e)
+}
+
+fn function(r Reader, name str) !FnDef {
+	need(r, "(")?
+	params := make([]str, 0)
+	while !take(r, TOp(")")) {
+		if len(params) > 0 { need(r, ",")? }
+		append(params, need_name(r)?)
+	}
+	return FnDef{name: name, params: params, body: block(r)?}
+}
+
+const LEVELS = [["||"], ["&&"], ["==", "!="], ["<", "<=", ">", ">="], ["+", "-"], ["*", "/", "%"]]
+
+fn expression(r Reader) !Expr {
+	r.depth += 1
+	if r.depth > 200 { fail "line ${line_of(r)}: an expression nested too deep" }
+	e := level(r, 0, LEVELS)?
+	r.depth -= 1
+	return e
+}
+
+fn level(r Reader, k int, levels [][]str) !Expr {
+	if k == len(levels) { return unary(r)? }
+	left := level(r, k + 1, levels)?
+	while true {
+		op := ""
+		match r.toks[r.at].tok {
+			TOp(s) { op = s }
+			else { }
+		}
+		if !contains(levels[k], op) { return left }
+		line := line_of(r)
+		r.at += 1
+		right := level(r, k + 1, levels)?
+		if k < 2 { left = Expr{ex: Both(op, left, right), line: line} } else { left = Expr{ex: Binary(op, left, right), line: line} }
+	}
+	return left
+}
+
+fn unary(r Reader) !Expr {
+	line := line_of(r)
+	for op in ["-", "!"] {
+		if take(r, TOp(op)) {
+			r.depth += 1
+			if r.depth > 200 { fail "line ${line}: an expression nested too deep" }
+			x := unary(r)?
+			r.depth -= 1
+			return Expr{ex: Unary(op, x), line: line}
+		}
+	}
+	e := primary(r)?
+	while true {
+		line = line_of(r)
+		// A bracket on a new line begins a statement of its own.
+		if line != r.toks[r.at - 1].line { return e }
+		if take(r, TOp("(")) {
+			e = Expr{ex: Call(e, items(r, ")")?), line: line}
+		} else if take(r, TOp("[")) {
+			e = Expr{ex: Index(e, expression(r)?), line: line}
+			need(r, "]")?
+		} else if take(r, TOp(".")) {
+			e = Expr{ex: Index(e, Expr{ex: Const(S(need_name(r)?)), line: line}), line: line}
+		} else {
+			return e
+		}
+	}
+	return e
+}
+
+fn items(r Reader, end str) ![]Expr {
+	out := make([]Expr, 0)
+	while !take(r, TOp(end)) {
+		if len(out) > 0 { need(r, ",")? }
+		append(out, expression(r)?)
+	}
+	return out
+}
+
+fn primary(r Reader) !Expr {
+	t := r.toks[r.at]
+	r.at += 1
+	v := Nil
+	match t.tok {
+		TInt(n) { v = I(n) }
+		TNum(x) { v = F(x) }
+		TStr(s) { v = S(s) }
+		TName(s) { return Expr{ex: Name(s), line: t.line} }
+		TWord(w) {
+			if w == "fn" { return Expr{ex: Func(function(r, "function")?), line: t.line} }
+			if w == "true" || w == "false" {
+				v = B(w == "true")
+			} else if w != "nil" {
+				r.at -= 1
+				return unexpected(r, "a value")?
+			}
+		}
+		TOp(op) {
+			if op == "(" {
+				inner := expression(r)?
+				need(r, ")")?
+				return inner
+			}
+			if op == "[" { return Expr{ex: ListOf(items(r, "]")?), line: t.line} }
+			if op == "{" {
+				ks := make([]Expr, 0)
+				vs := make([]Expr, 0)
+				while !take(r, TOp("}")) {
+					if len(ks) > 0 { need(r, ",")? }
+					append(ks, expression(r)?)
+					need(r, ":")?
+					append(vs, expression(r)?)
+				}
+				return Expr{ex: MapOf(ks, vs), line: t.line}
+			}
+			r.at -= 1
+			return unexpected(r, "a value")?
+		}
+		TEnd {
+			r.at -= 1
+			return unexpected(r, "a value")?
+		}
+	}
+	return Expr{ex: Const(v), line: t.line}
+}

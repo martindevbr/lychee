@@ -14,10 +14,11 @@ statement or a definition, with the blocks inside it.
 """
 import re
 
-from programs_values import BOOL, BYTE, FLOAT, FUNCS, INT, STR, St, TYPES, VARIANTS, X, Func, Scope, Values, render, text_of
+from programs_more import KIT, More
+from programs_values import BOOL, BYTE, FLOAT, FUNCS, INT, STR, St, TYPES, VARIANTS, X, Func, Scope, render, text_of
 
 
-class Gen(Values):
+class Gen(More):
     # ---- statements ----
 
     def show(self, sc, what=None):
@@ -33,7 +34,7 @@ class Gen(Values):
     def stmt(self, sc, out):
         r = self.r
         sc.fn.cost += sc.mult
-        k = r.randrange(32)
+        k = r.randrange(39)
         if k < 6 or not sc.vars:
             t, v = self.type(sc.pkg, 2), self.new()
             if t[0] == "opt" or r.randrange(5) == 0:
@@ -97,8 +98,16 @@ class Gen(Values):
                 sc.vars.append((v, f.ret, True))
         elif k < 30:
             self.back(sc, out)
-        else:
+        elif k < 32:
             self.over(sc, out)
+        elif k < 35:
+            self.risky(sc, out)
+        elif k < 37:
+            self.leave(sc, out)
+        elif k == 37:
+            self.holder(sc, out)
+        elif sc.mult < 40:
+            self.channels(sc, out)
 
     def late(self, sc, out):
         """An argument whose variable gets another value while the next argument is computed."""
@@ -238,6 +247,8 @@ class Gen(Values):
     def loop(self, sc, out):
         r = self.r
         k, n = r.randrange(6), r.randrange(1, 4)
+        within, sc = sc, sc.inner()
+        sc.loop = True
         ups = [(v, t) for v, t, _ in sc.vars if self.is_struct(t) and self.structs[t[1], t[2]].get("rec")]
         if k == 5 and ups:
             # Up a tree, by an optional that ends the loop.
@@ -282,7 +293,7 @@ class Gen(Values):
                 for a, b in (("@", v), ("#", str(c)), ("X", x), ("Y", y), ("T", t), ("I", i)):
                     line = line.replace(a, b)
                 out.append(St([line]))
-            sc.vars += [(v, ("list", FLOAT), True), (t, FLOAT, True)]
+            within.vars += [(v, ("list", FLOAT), True), (t, FLOAT, True)]
 
     def jump(self, sc):
         if self.r.randrange(4):
@@ -291,7 +302,7 @@ class Gen(Values):
 
     def match(self, sc, out):
         r = self.r
-        es = [t for t in self.named(sc.pkg) if self.is_enum(t)]
+        es = [t for t in self.named(sc.pkg) if self.is_enum(t)] + [t for _, t, _ in sc.vars if self.is_enum(t) and t[3]]
         if not es:
             return
         t = r.choice(es)
@@ -319,7 +330,8 @@ class Gen(Values):
         v = self.new()
         out.append(St(["%s := json_decode[%s](json_encode(%s)) or %s" % (v, self.ty(t, sc.pkg), n, n)]))
         if not sc.quiet:
-            out.append(St(['if %s != %s { println("WRONG", %s, %s) }' % (v, n, v, n)]))
+            # nan is no nan, and comes back as none where that is possible.
+            out.append(St([('if json_encode(%s) != json_encode(%s)' if self.wild else 'if %s != %s') % (v, n) + ' { println("WRONG", %s, %s) }' % (v, n)]))
         sc.vars.append((v, t, True))
 
     # ---- definitions ----
@@ -447,14 +459,16 @@ class Gen(Values):
 
     def program(self):
         r = self.r
-        self.right_left = r.randrange(2) == 0
+        self.right_left, self.wild = r.randrange(2) == 0, r.randrange(3) == 0
+        self.choose_names()
+        self.enums["kit", "Either"] = {"variants": [("Good", [("p", 0)]), ("Bad", [("p", 1)]), ("Both", [("p", 0), ("list", ("p", 1))]), ("Nope", [])], "params": 2}
         self.structs["kit", "Duo"] = {"fields": [("a", ("p", 0)), ("b", ("p", 1))], "params": 2}
         self.structs["kit", "Box"] = {"fields": [("all", ("list", ("p", 0))), ("last", ("opt", ("p", 0)))], "params": 1}
         self.uses["kit"] = {"std/regex"}
         self.files["kit"] = [St([t]) for t in (
             "struct Duo[A, B] {\n\ta A\n\tb B\n}", "struct Box[T] {\n\tall []T\n\tlast ?T\n}",
-            "fn cut(s str) str { return s[..min(len(s), 80)] }",
-            "fn tame(x float) float { return min(max(x, -1000000.0), 1000000.0) }",
+            *KIT, "fn cut(s str) str { return s[..min(len(s), 80)] }",
+            "fn tame(x float) float {\n\tif !(x > -1000000.0) { return -1000000.0 }\n\treturn min(x, 1000000.0)\n}",
             "fn at[T](xs []T, i int, d T) T {\n\tif len(xs) == 0 { return d }\n\treturn xs[abs(i % len(xs))]\n}",
             "fn refill[T](xs []T, v T) {\n\twhile len(xs) > 0 { remove(xs, len(xs) - 1) }\n\tappend(xs, v)\n}",
             "fn kept[T](x T, n int) str {\n\tif n > 0 { return kept(x, n - 1) }\n\treturn cut(str(x))\n}",
@@ -485,7 +499,7 @@ class Gen(Values):
                 defs += self.struct(pkg, types[2]) if r.randrange(2) else [self.enum(pkg, types[2], vs)]
             if r.randrange(3) == 0:
                 defs += self.tree(pkg, "Limb", funcs[8])
-            self.files[pkg] += defs + [self.func(pkg, n) for n in funcs[:3]]
+            self.files[pkg] += defs + [self.func(pkg, r.choice(["", "", "_"]) + n) for n in funcs[:3]]
         defs = [*self.struct("main", types[3]), self.enum("main", types[4], ["Red", "Green", "Blue", "Grey", "Teal", "Pink"])]
         if r.randrange(2):
             defs += self.tree("main", types[5], funcs[9])
@@ -501,6 +515,8 @@ class Gen(Values):
             body = self.block(sc, r.randrange(4, 9))
             if self.threads and r.randrange(3) == 0:
                 body += self.farm(sc, defs, c)
+            if self.threads and r.randrange(3) == 0:
+                body += self.relay(sc, defs, c)
             if self.threads and r.randrange(12) == 0:
                 self.large(body)
             body += self.block(sc, r.randrange(1, 5))
@@ -521,14 +537,20 @@ def sources(gen):
     calls = []
     render(gen.cases, 1, calls)
     for name, defs in gen.files.items():
+        up = "" if name in ("kit", "main") else "../"
         lines = ['import "%s"' % u for u in sorted(gen.uses.get(name, ()))]
-        if name == "main":
-            lines += ['import "kit.lych"', 'import "left"', 'import "right"']
-        elif name != "kit":
-            lines += ['import "../kit.lych"'] + (['import "../left"'] if name == "right" and gen.right_left else [])
+        lines += ['import "%skit.lych"' % up] if name != "kit" else []
+        for other in ["left", "right"] if name == "main" else ["left"] if name == "right" and gen.right_left else []:
+            a = gen.alias.get((name, other))
+            lines.append('import "%s%s"' % (up, other) + (" as " + a if a else ""))
+        if (name, "kit") in gen.alias:
+            lines.append('import "%skit.lych" as %s' % (up, gen.alias[name, "kit"]))
         lines.append("")
-        render(defs, 0, lines)
-        if name == "main":
-            lines += ["fn main() {"] + calls + ["}", 'test "all" {'] + calls + ["}"]
-        out[name + ".lych" if name in ("kit", "main") else "%s/%s.lych" % (name, name)] = "\n".join(lines) + "\n"
+        # A package may be two files, which know each other's names.
+        for file, part in [(name, defs[::2]), ("more", defs[1::2])] if name in gen.halves else [(name, defs)]:
+            text = lines[:]
+            render(part, 0, text)
+            if name == "main":
+                text += ["fn main() {"] + calls + ["}", 'test "all" {'] + calls + ["}"]
+            out[name + ".lych" if name in ("kit", "main") else "%s/%s.lych" % (name, file)] = "\n".join(text) + "\n"
     return out

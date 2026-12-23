@@ -1,0 +1,323 @@
+// The cells, what depends on what, and the order of computing.
+
+struct CellData {
+	// as typed; "" for a formula, which is written from its tree
+	raw str
+	formula ?Node
+	value Value
+	// the places of other cells that this formula reads
+	reads []int
+}
+
+struct Sheet {
+	cells map[int]CellData
+	// for each place, the formulas that read it
+	readers map[int]map[int]bool
+	funcs map[str]Arity
+	undo []Step
+	// how many formulas were computed, for the tests
+	computed int
+}
+
+// What undoes one command: every changed place with its text from before.
+struct Step {
+	places []int
+	texts []str
+}
+
+fn new_sheet() Sheet {
+	return Sheet{cells: make(map[int]CellData), readers: make(map[int]map[int]bool), funcs: arities()}
+}
+
+fn place(row int, col int) int { return row * MAX_COL + col }
+fn place_ref(p int) Ref { return Ref{row: p / MAX_COL, col: p % MAX_COL} }
+fn place_text(p int) str { return ref_text(place_ref(p)) }
+
+fn value_at(s Sheet, p int) Value {
+	c := s.cells[p] or return Empty
+	return c.value
+}
+
+// What is written in a cell, as a person would type it.
+fn text_at(s Sheet, p int) str {
+	c := s.cells[p] or return ""
+	if f := c.formula { return "=" + write_node(f, 0) }
+	return c.raw
+}
+
+struct Box {
+	top int
+	left int
+	bottom int
+	right int
+}
+
+fn box(a Ref, b Ref) Box { return Box{top: min(a.row, b.row), left: min(a.col, b.col), bottom: max(a.row, b.row), right: max(a.col, b.col)} }
+
+const MAX_AREA = 100000
+
+fn collect(n Node, out map[int]bool) ! {
+	match n {
+		Cell(r) { out[place(r.row, r.col)] = true }
+		Range(a, b) {
+			x := box(a, b)
+			if (x.bottom - x.top + 1) * (x.right - x.left + 1) > MAX_AREA { fail "a range of more than ${MAX_AREA} cells" }
+			for row in x.top..x.bottom + 1 {
+				for col in x.left..x.right + 1 { out[place(row, col)] = true }
+			}
+		}
+		Neg(x) { collect(x, out)? }
+		Percent(x) { collect(x, out)? }
+		Op(_, a, b) {
+			collect(a, out)?
+			collect(b, out)?
+		}
+		Call(_, args) {
+			for a in args { collect(a, out)? }
+		}
+		else { }
+	}
+}
+
+fn forget(s Sheet, p int) {
+	c := s.cells[p] or return
+	for r in c.reads {
+		m := s.readers[r] or continue
+		delete(m, p)
+		if len(m) == 0 { delete(s.readers, r) }
+	}
+	delete(s.cells, p)
+}
+
+// Puts a text into a cell without computing anything.
+fn put(s Sheet, p int, text str) ! {
+	if starts_with(text, "=") && len(text) > 1 {
+		put_formula(s, p, parse_formula(text[1..])?)?
+		return
+	}
+	forget(s, p)
+	if text == "" { return }
+	s.cells[p] = CellData{raw: text, value: read_value(text)}
+}
+
+fn put_formula(s Sheet, p int, n Node) ! {
+	reads := make(map[int]bool)
+	collect(n, reads)?
+	forget(s, p)
+	s.cells[p] = CellData{formula: n, value: Num(0), reads: keys(reads)}
+	for r in keys(reads) {
+		if !has(s.readers, r) { s.readers[r] = make(map[int]bool) }
+		s.readers[r][p] = true
+	}
+}
+
+// Everything that has to be computed again when these places changed, each after what it reads.
+// Kahn's method: what is left over is in a circle, or behind one.
+fn recompute(s Sheet, changed []int) {
+	todo := make(map[int]int)
+	queue := changed[..]
+	at := 0
+	for p in changed { todo[p] = 0 }
+	while at < len(queue) {
+		p := queue[at]
+		at += 1
+		m := s.readers[p] or continue
+		for r in keys(m) {
+			if !has(todo, r) {
+				todo[r] = 0
+				append(queue, r)
+			}
+			todo[r] += 1
+		}
+	}
+	ready := filter(queue, p => todo[p] == 0)
+	at = 0
+	while at < len(ready) {
+		p := ready[at]
+		at += 1
+		compute(s, p)
+		m := s.readers[p] or continue
+		for r in keys(m) {
+			todo[r] -= 1
+			if todo[r] == 0 { append(ready, r) }
+		}
+	}
+	if len(ready) == len(queue) { return }
+	for p in queue {
+		c := s.cells[p] or continue
+		if todo[p] > 0 { c.value = Bad(CYCLE) }
+	}
+}
+
+fn compute(s Sheet, p int) {
+	c := s.cells[p] or return
+	f := c.formula or return
+	s.computed += 1
+	v := eval(s, f) catch e { Bad(e) }
+	match v {
+		Empty { c.value = Num(0) }
+		Area(_, _) { c.value = Bad(VALUE) }
+		Num(x) {
+			c.value = v
+			if x != x || abs(x) > 1e300 { c.value = Bad(NUM) }
+		}
+		else { c.value = v }
+	}
+}
+
+fn eval(s Sheet, n Node) !Value {
+	match n {
+		Lit(v) { return checked(v)? }
+		Cell(r) { return checked(value_at(s, place(r.row, r.col)))? }
+		Range(a, b) {
+			x := box(a, b)
+			vs := make([]Value, 0)
+			for row in x.top..x.bottom + 1 {
+				for col in x.left..x.right + 1 { append(vs, value_at(s, place(row, col))) }
+			}
+			return Area(x.right - x.left + 1, vs)
+		}
+		Neg(x) { return Num(0 - to_num(eval(s, x)?)?) }
+		Percent(x) { return Num(to_num(eval(s, x)?)? / 100) }
+		Op(op, a, b) { return operate(op, eval(s, a)?, eval(s, b)?)? }
+		Call(name, args) { return call(s, name, args)? }
+		Lost { fail REF }
+	}
+}
+
+fn checked(v Value) !Value {
+	match v {
+		Bad(e) { fail e }
+		else { return v }
+	}
+}
+
+fn operate(op str, a Value, b Value) !Value {
+	if op == "&" { return Text(to_text(a)? + to_text(b)?) }
+	if contains(LEVELS[0], op) { return Truth(holds(op, compare(a, b)?)) }
+	x := to_num(a)?
+	y := to_num(b)?
+	if op == "+" { return Num(x + y) }
+	if op == "-" { return Num(x - y) }
+	if op == "*" { return Num(x * y) }
+	if op == "/" {
+		if y == 0 { fail DIV }
+		return Num(x / y)
+	}
+	return power(x, y)?
+}
+
+fn call(s Sheet, name str, args []Node) !Value {
+	if name == "IF" {
+		if len(args) < 2 || len(args) > 3 { fail VALUE }
+		if to_truth(eval(s, args[0])?)? { return eval(s, args[1])? }
+		if len(args) == 3 { return eval(s, args[2])? }
+		return Truth(false)
+	}
+	if name == "IFERROR" {
+		if len(args) != 2 { fail VALUE }
+		return eval(s, args[0]) or eval(s, args[1])?
+	}
+	if name == "AND" || name == "OR" {
+		if len(args) == 0 { fail VALUE }
+		for a in args {
+			for v in flat([eval(s, a)?]) {
+				if v != Empty && to_truth(v)? == (name == "OR") { return Truth(name == "OR") }
+			}
+		}
+		return Truth(name == "AND")
+	}
+	n := s.funcs[name] or fail_arity(NAME)?
+	if len(args) < n.least || len(args) > n.most { fail VALUE }
+	vals := make([]Value, 0)
+	for a in args {
+		v := eval(s, a) catch e {
+			if name != "ISERROR" { fail e }
+			(Bad(e))
+		}
+		append(vals, v)
+	}
+	return call_function(name, vals)?
+}
+
+fn fail_arity(e str) !Arity { fail e }
+
+// ---- commands ----
+
+// Changes cells to new texts as one step that can be undone.
+fn change(s Sheet, places []int, texts []str) ! {
+	// All are read first, so that a mistake in one changes nothing.
+	for t in texts {
+		if len(t) > 1 && t[0] == '=' { parse_formula(t[1..])? }
+	}
+	old := map(places, p => text_at(s, p))
+	for i, p in places { put(s, p, texts[i])? }
+	recompute(s, places)
+	append(s.undo, Step{places: places, texts: old})
+}
+
+fn undo(s Sheet) bool {
+	if len(s.undo) == 0 { return false }
+	last := s.undo[len(s.undo) - 1]
+	remove(s.undo, len(s.undo) - 1)
+	for i, p in last.places { put(s, p, last.texts[i]) or continue }
+	recompute(s, last.places)
+	return true
+}
+
+fn copy_cell(s Sheet, from int, to Box) ! {
+	places := make([]int, 0)
+	texts := make([]str, 0)
+	at := place_ref(from)
+	for row in to.top..to.bottom + 1 {
+		for col in to.left..to.right + 1 {
+			append(places, place(row, col))
+			if f := (s.cells[from] or CellData{value: Empty}).formula {
+				append(texts, "=" + write_node(moved(f, row - at.row, col - at.col), 0))
+			} else {
+				append(texts, text_at(s, from))
+			}
+		}
+	}
+	change(s, places, texts)?
+}
+
+// Rows come in before `at` (by above 0) or go away from there on (by below 0).
+fn change_rows(s Sheet, at int, by int) ! {
+	new := make(map[int]str)
+	for p, c in s.cells {
+		row := p / MAX_COL
+		if by < 0 && row >= at && row < at - by { continue }
+		if row >= at { row += by }
+		if row >= MAX_ROW { fail "no room" }
+		to := place(row, p % MAX_COL)
+		if f := c.formula {
+			new[to] = "=" + write_node(respaced(f, at, by), 0)
+		} else {
+			new[to] = c.raw
+		}
+	}
+	places := make([]int, 0)
+	texts := make([]str, 0)
+	for p in keys(s.cells) {
+		if !has(new, p) {
+			append(places, p)
+			append(texts, "")
+		}
+	}
+	for p, t in new {
+		append(places, p)
+		append(texts, t)
+	}
+	change(s, places, texts)?
+}
+
+// The smallest box from A1 that holds every cell.
+fn extent(s Sheet) Box {
+	b := Box{bottom: -1, right: -1}
+	for p in keys(s.cells) {
+		b.bottom = max(b.bottom, p / MAX_COL)
+		b.right = max(b.right, p % MAX_COL)
+	}
+	return b
+}

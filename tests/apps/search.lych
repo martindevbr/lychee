@@ -1,0 +1,167 @@
+// Full-text search over the files of a directory.
+//
+//	lychee run tests/apps/search.lych make docs docs.idx
+//	lychee run tests/apps/search.lych find docs.idx 'chip OR "web assembly" -token*'
+//
+// tests/apps/check_apps.py compares it with a search written in Python.
+
+import "std/args"
+import "std/fs"
+import "find"
+
+enum Cmd {
+	Make(str, str)
+	Find(str, str)
+	// texts as lines "name<tab>text", an empty line, then a question on each line
+	Batch
+}
+
+fn main() ! {
+	match args_as[Cmd]("search make DIR INDEX | search find INDEX QUESTION | search batch") {
+		Make(dir, path) {
+			texts := make([]find.Text, 0)
+			collect(dir, texts)?
+			x := find.new_index()
+			find.add_texts(x, texts, cpus())?
+			find.save(x, path)?
+			println("${len(x.docs)} files, ${x.total} words, ${len(x.words)} of them different")
+		}
+		Find(path, q) {
+			for a in find.search(find.open(path)?, q, 10)? { println(fmt(a.score, 3), a.name) }
+		}
+		Batch { batch(lines(read_all()))? }
+	}
+}
+
+// All files below a directory that hold text.
+fn collect(dir str, out []find.Text) ! {
+	for name in list_dir(dir)? {
+		path := dir + "/" + name
+		if error_of(list_dir(path)) == none {
+			collect(path, out)?
+			continue
+		}
+		text := read_file(path)?
+		if !contains(text, "\0") { append(out, find.Text{name: path, text: text}) }
+	}
+}
+
+fn batch(input []str) ! {
+	x := find.new_index()
+	at := 0
+	// In several rounds, as an index grows that is in use.
+	while at < len(input) && input[at] != "" {
+		texts := make([]find.Text, 0)
+		while at < len(input) && input[at] != "" && len(texts) < 7 {
+			tab := split(input[at], "\t")
+			append(texts, find.Text{name: tab[0], text: tab[1]})
+			at += 1
+		}
+		find.add_texts(x, texts, 1 + at % 4)?
+		x = find.unpacked(find.packed(x))?
+	}
+	for q in input[at + 1..] {
+		answers := find.search(x, q, 5) catch e {
+			println("error")
+			continue
+		}
+		println(join(map(answers, a => "${a.name} ${fmt(a.score, 6)}"), " "))
+	}
+}
+
+const TEXTS = [
+	"The quick brown fox jumps over the lazy dog",
+	"Foxes are quick; dogs are lazy. A dog sleeps.",
+	"Boxes, buses and glasses: plurals of box, bus and glass",
+	"Stories of a brown bear and a brown fox",
+	"",
+	"História em português: ação, coração",
+]
+
+fn sample(threads int) !find.Index {
+	x := find.new_index()
+	find.add_texts(x, map(TEXTS, t => find.Text{name: t[..min(9, len(t))], text: t}), threads)?
+	return x
+}
+
+fn names(x find.Index, q str) str { return join(map(find.search(x, q, 10) or [], a => a.name), "|") }
+
+test "words" {
+	assert find.words_of("The Foxes' stories, 2nd: bus-class IS us") == ["the", "fox", "story", "2nd", "bus", "class", "is", "us"]
+	assert find.words_of("Ação!ÉTÉ") == ["ação", "été"] && len(find.words_of(" ,. ")) == 0
+}
+
+test "questions" {
+	x := sample(3)?
+	assert names(x, "bear") == "Stories o" && names(x, "nothing") == ""
+	assert names(x, "quick dogs") == "Foxes are|The quick"
+	assert names(x, "\"brown fox\"") == "The quick|Stories o" && names(x, "\"fox brown\"") == ""
+	assert names(x, "brown -bear") == "The quick" && names(x, "(bear OR buses) -box") == "Stories o"
+	assert names(x, "cor* OR gla*") == "Boxes, bu|História" && names(x, "CORAÇÃO") == "História"
+	assert names(x, "quick-brown") == "The quick"
+	for q in ["", "-fox", "(fox", "fox)", "\"fox", "fox OR", "OR", "()", "...", repeat("(", 80) + "x"] {
+		assert error_of(find.search(x, q, 10)) != none
+	}
+}
+
+test "any number of threads makes the same index" {
+	one := find.packed(sample(1)?)
+	for n in 2..9 { assert find.packed(sample(n)?) == one }
+	assert find.packed(find.unpacked(one)?) == one
+}
+
+test "a damaged index is refused" {
+	good := find.packed(sample(2)?)
+	for i in 0..len(good) {
+		assert error_of(find.unpacked(good[..i])) != none
+		assert error_of(find.unpacked(good[..i] + "~" + good[i..])) != none
+	}
+	// Without the checksum in the way, the reader itself must hold.
+	body := good[22..]
+	kept := 0
+	for i in 0..len(body) {
+		for b in [0, 1, 127, 128, 255] {
+			broken := bytes(body)
+			broken[i] = byte(b)
+			if error_of(find.read_body(str(broken))) == none { kept += 1 }
+		}
+	}
+	assert kept > 0 && kept < len(body) * 5
+}
+
+fn client(s find.Service, id int, out chan str) {
+	for i in 0..20 {
+		q := ["bear", "quick dogs", "(", "newest"][(id + i) % 4]
+		got := find.ask(s, q, 20000) catch e {
+			send(out, "error: ${e}")
+			continue
+		}
+		send(out, "${q}: ${len(got)}")
+	}
+}
+
+test "many ask one index while it grows" {
+	s := find.new_service()
+	server := spawn(find.serve, s, find.packed(sample(2)?))
+	send(s.texts, [find.Text{name: "new", text: "the newest text"}])
+	out := make(chan str)
+	clients := map([0, 1, 2, 3, 4], i => spawn(client, s, i, out))
+	for c in clients { wait(c) }
+	seen := make(map[str]int)
+	for _ in 0..100 {
+		r := recv(out, 0)?
+		seen[r] = (seen[r] or 0) + 1
+	}
+	assert (seen["bear: 1"] or 0) == 25 && (seen["quick dogs: 2"] or 0) == 25 && (seen["newest: 1"] or 0) == 25 && len(seen) == 4
+	send(s.stop, true)
+	wait(server)
+	assert error_of(find.ask(s, "bear", 5)) == "timeout"
+}
+
+test "the file" {
+	path := "${env("TEMP") or "/tmp"}/lychee-search-${unix_time()}-${random(1000000)}.idx"
+	find.save(sample(2)?, path)?
+	assert names(find.open(path)?, "fox") == names(sample(1)?, "fox")
+	delete_file(path)?
+	assert error_of(find.open(path)) != none
+}

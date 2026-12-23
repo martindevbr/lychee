@@ -1,0 +1,146 @@
+// The functions that every program has.
+
+import "std/math"
+
+fn arg_list(name str, v Val) ![]Val {
+	match v {
+		L(xs) { return xs }
+		else { fail "${name} needs a list, got ${kind(v)}" }
+	}
+}
+
+fn arg_int(name str, v Val) !int {
+	match v {
+		I(n) { return n }
+		else { fail "${name} needs an int, got ${kind(v)}" }
+	}
+}
+
+fn arg_str(name str, v Val) !str {
+	match v {
+		S(s) { return s }
+		else { fail "${name} needs a str, got ${kind(v)}" }
+	}
+}
+
+fn arg_float(name str, v Val) !float {
+	if x := to_float(v) { return x }
+	fail "${name} needs a number, got ${kind(v)}"
+}
+
+fn native(m Machine, name str, args []Val) !Val {
+	if name == "print" {
+		append(m.out, join(map(args, a => text(a, false, 0)), " "))
+		return Nil
+	}
+	want := {"push": 2, "has": 2, "join": 2, "split": 2, "range": 2, "slice": 3}[name] or 1
+	if len(args) != want { fail "${name} takes ${want} arguments, got ${len(args)}" }
+	a := args[0]
+	if name == "len" {
+		match a {
+			S(s) { return I(len(s)) }
+			L(xs) { return I(len(xs)) }
+			M(t) { return I(len(t.texts) + len(t.ints)) }
+			else { fail "${kind(a)} has no length" }
+		}
+	}
+	if name == "push" {
+		append(arg_list(name, a)?, args[1])
+		return a
+	}
+	if name == "pop" {
+		xs := arg_list(name, a)?
+		if len(xs) == 0 { fail "pop of an empty list" }
+		x := xs[len(xs) - 1]
+		remove(xs, len(xs) - 1)
+		return x
+	}
+	if name == "str" { return S(text(a, false, 0)) }
+	if name == "type" { return S(kind(a)) }
+	if name == "int" {
+		match a {
+			F(x) {
+				if x != x || abs(x) > 9e18 { fail "${x} does not fit in an int" }
+				return I(int(x))
+			}
+			S(s) { return I(parse_int(s)?) }
+			B(b) { return I(int(b)) }
+			else { return I(arg_int(name, a)?) }
+		}
+	}
+	if name == "float" {
+		match a {
+			S(s) { return F(parse_float(s)?) }
+			else { return F(arg_float(name, a)?) }
+		}
+	}
+	if name == "keys" {
+		match a {
+			M(t) {
+				out := map(keys(t.texts), k => S(k))
+				for k in keys(t.ints) { append(out, I(k)) }
+				return L(out)
+			}
+			else { fail "keys needs a map, got ${kind(a)}" }
+		}
+	}
+	if name == "has" {
+		match a {
+			M(t) {
+				match args[1] {
+					S(s) { return B(has(t.texts, s)) }
+					I(n) { return B(has(t.ints, n)) }
+					else { return B(false) }
+				}
+			}
+			L(xs) { return B(any(xs, x => same(x, args[1]))) }
+			else { fail "has needs a map or a list, got ${kind(a)}" }
+		}
+	}
+	if name == "range" {
+		lo := arg_int(name, a)?
+		hi := arg_int(name, args[1])?
+		if hi > lo + 10000000 { fail "a range of too many" }
+		out := make([]Val, 0)
+		for i in lo..hi { append(out, I(i)) }
+		return L(out)
+	}
+	if name == "sort" {
+		xs := arg_list(name, a)?[..]
+		// Whatever cannot be compared is found before anything is sorted.
+		for i in 1..len(xs) { before(xs[i - 1], xs[i])? }
+		sort(xs, (x, y) => before(x, y) or false)
+		return L(xs)
+	}
+	if name == "join" { return S(join(map(arg_list(name, a)?, x => text(x, false, 0)), arg_str(name, args[1])?)) }
+	if name == "split" { return L(map(split(arg_str(name, a)?, arg_str(name, args[1])?), s => S(s))) }
+	if name == "abs" {
+		match a {
+			I(n) { return I(max(n, wrapping_sub(0, n))) }
+			else { return F(abs(arg_float(name, a)?)) }
+		}
+	}
+	if name == "sqrt" { return F(sqrt(arg_float(name, a)?)) }
+	if name == "chr" { return S(chr(byte(arg_int(name, a)?))) }
+	if name == "ord" {
+		s := arg_str(name, a)?
+		if s == "" { fail "ord of an empty text" }
+		return I(int(s[0]))
+	}
+	return cut(a, arg_int(name, args[1])?, arg_int(name, args[2])?)?
+}
+
+// slice(x, lo, hi), with bounds outside of x moved into it.
+fn cut(v Val, lo int, hi int) !Val {
+	match v {
+		S(s) {
+			from := clamp(lo, 0, len(s))
+			return S(s[from..clamp(hi, from, len(s))])
+		}
+		else {
+			xs := arg_list("slice", v)?
+			from := clamp(lo, 0, len(xs))
+			return L(xs[from..clamp(hi, from, len(xs))])
+		}
+	}
+}
