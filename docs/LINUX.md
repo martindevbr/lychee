@@ -77,6 +77,8 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - No macOS.
 - `read_file` asks the system for the file size first, as on Windows. Files that report size 0 but have content, such as those under `/proc`, read as empty.
 - Ctrl+C and SIGTERM end the program without flushing buffered output, unless it has called `stopping()`, which `http_serve` does. Output to a terminal is flushed at every line, so this matters only for redirected output.
+- Addresses are not memory: a list of 3 MB reserves 192 MB of them, so that it can grow in place, and `VmPeak` (`VIRT` in top) is then large while `RES` is what is used. Containers count what is used, and so does `vm.overcommit_memory=2`, where reserved pages without access are free. Only `ulimit -v` counts addresses, and under it much less is reserved.
+- A program that the system gives no memory ends with exit code 4 and `out of memory, MB asked for: 0000514` on standard error.
 - Memory comes from `mmap`, 1 MB at a time until the heap has 4 MB, and then by a quarter of what it has, at addresses that are multiples of 2 MB and with `madvise(MADV_HUGEPAGE)`. It is not returned to the system before the thread that owns it ends; blocks above 512 KB have pages of their own and are. [BACKEND.md](BACKEND.md#where-linux-and-short-texts-lost-time) has the reason. A kernel without huge pages, or set to `never`, gives ordinary ones.
 - The stack of the main thread is the 8 MB the system gives by default. Going over it stops the program with `trap: stack overflow` and the calls.
 - Tested in WSL 2 (Parrot) and on the Ubuntu of the continuous integration, whose `linux` job builds the compiler and runs the suites natively.

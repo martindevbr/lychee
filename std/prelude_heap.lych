@@ -15,6 +15,31 @@ fn __chunk(n int) int {
 	return __hend
 }
 
+global __starved int
+
+// Ends the program after the system has refused n bytes, and says how many MB that is. It takes
+// no memory: the digits and the end of the line are put together in a word, which goes over the
+// lists of free blocks, since nobody needs them any more.
+fn __no_memory(n int) {
+	// A second time would be from here.
+	if __starved == 0 {
+		__starved = __free_lists
+		__eprint("out of memory, MB asked for: ")
+		// Seven digits: more would mean more memory than there is anywhere.
+		n = n >> 20
+		w := 10
+		for i in 0..7 {
+			w = (w << 8) | (n % 10) | 48
+			n = n / 10
+		}
+		if __starved != 0 {
+			__st(__starved, w)
+			__os_write(2, __starved, 8)
+		}
+	}
+	__os_exit(4)
+}
+
 // Goes on in a new chunk, or gives the address of one that n bytes have for themselves.
 fn __chunk_new(n int) int {
 	size := __hsize
@@ -22,7 +47,7 @@ fn __chunk_new(n int) int {
 	own := n > size >> 1
 	if own { size = __os_chunk_round(n + 32) }
 	p := __os_chunk(size)
-	if p == 0 { __os_exit(4) }
+	if p == 0 { __no_memory(size) }
 	__heap = __heap + size
 	__st(p, __chunks)
 	__st(p + 8, size)

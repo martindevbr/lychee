@@ -61,7 +61,7 @@ const __SHELF = 64
 fn __proc_block() int {
 	if __proc == 0 {
 		__proc = __os_pages(65536)
-		if __proc == 0 { __os_exit(4) }
+		if __proc == 0 { __no_memory(65536) }
 	}
 	return __proc
 }
@@ -115,7 +115,7 @@ fn __stake(p int, c int, size int) int {
 	if __ld(p + 16) + size > __ld(p + 24) {
 		want := max(size, 1048576)
 		q := __os_pages(want)
-		if q == 0 { __os_exit(4) }
+		if q == 0 { __no_memory(want) }
 		__st(p + 16, q)
 		__st(p + 24, q + want)
 	}

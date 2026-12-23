@@ -81,7 +81,7 @@ fn __seats_new(n int, room int) int {
 	all := __salloc(__SEATS + n * __SEAT)
 	size := 2 * room + 8192
 	table := __os_pages(size * __PLACE)
-	if table == 0 { __os_exit(4) }
+	if table == 0 { __no_memory(size * __PLACE) }
 	__st(all, n)
 	__st(all + 8, table)
 	__st(all + 16, size)
