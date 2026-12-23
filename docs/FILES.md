@@ -220,7 +220,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_gcm | 310 | Part of std/crypto: AES-GCM |
 | crypto_password | 220 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
 | crypto_rsa | 110 | Part of std/crypto: RSA signature checks |
-| crypto_rsa_sign | 240 | Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time |
+| crypto_rsa_sign | 230 | Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time |
 | crypto_sha512 | 110 | Part of std/crypto: SHA-512 and SHA-384 |
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 150 | Part of std/crypto: X25519 |
