@@ -519,6 +519,25 @@ test "regex frees its memory" {
 	assert live_objects() == before
 }
 
+// What stays with a pattern has a limit, and goes with the pattern.
+test "the memory that a pattern keeps" {
+	before := live_objects()
+	for i in 0..300 {
+		r := re("(\\w+)=(${i}|x)(;|$)")
+		assert len(regex_find_all(r, "a=${i};b=x;c=y;")) == 2
+		assert regex_match(r, "k=x")
+	}
+	assert live_objects() == before
+	// Many threads over a long match: the notes about its groups are let go.
+	r := re("(([ab]{1,400})*)c")
+	if m := regex_find(r, repeat("abba", 250) + "c") { assert len(m.groups[0]) == 1000 } else { assert false }
+	assert r.trace == none
+	assert first(r, "abc") == "abc" && r.trace != none
+	// A program of many instructions keeps nothing.
+	large := re("(?:[a-z]{20}[0-9]){200}")
+	assert !regex_match(large, repeat("a", 100)) && large.run == none
+}
+
 fn first(r Regex, text str) str {
 	if m := regex_find(r, text) { return m.text }
 	return "none"
