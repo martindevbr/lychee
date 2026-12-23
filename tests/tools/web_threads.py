@@ -374,7 +374,30 @@ fn main() ! {
 		println("WRONG two databases that end at once: ${time_ms() - from} ms")
 		bad += 1
 	}
+	for i in 0..4 { db_set_word(i, 0) }
+	last := db_open("${path}-last")?
+	spawn(reads_and_breaks, last)
+	while db_word(0) == 0 { sleep(0) }
+	db_as_request(() => { db_end(last) })
+	db_set_word(1, 1)
+	while db_word(2) == 0 { sleep(1) }
+	db_open("${path}-last") catch e {
+		println("WRONG the last reader ended with an error: ${e}")
+		bad += 1
+		last
+	}
 	println("rules, ${bad} wrong")
+}
+
+fn reads_and_breaks(db Db) {
+	db_as_request(() => {
+		db_get(db, "a")
+		db_set_word(0, 1)
+		while db_word(1) == 0 { sleep(0) }
+		zero := db_word(1) - 1
+		db_set_word(3, 1 / zero)
+	})
+	db_set_word(2, 1)
 }
 
 // Reads both databases, and then the disk fails for the first, while another request does the same the other way round.
@@ -660,7 +683,7 @@ def one(tmp, exe, seed, ops, clients, kill=False):
                 time.sleep(0.05)
         if kill:
             # In the middle of the work. What was answered with 200 has to be there.
-            timer = threading.Timer(random.Random(seed).uniform(0.1, 2.5), p.kill)
+            timer = threading.Timer(random.Random(seed).uniform(*((0.8, 3.5) if os.name == "nt" else (0.1, 2.5))), p.kill)
             timer.start()
             run.go(lambda: run.guard(None))
             timer.cancel()
