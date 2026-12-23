@@ -9,7 +9,7 @@ What already holds in user code:
 - **No data races.** Threads share nothing.
 - **No silent overflow.** `+ - *` on ints are checked.
 - **No SQL injection in `std/db`.** It has no query language.
-- **Escaping in templates.** `std/template` escapes each value for its place in the HTML.
+- **Escaping in templates.** `std/template` escapes each value for its place in the HTML, and the compiler refuses a wrong constant template.
 - **Hardened executables.** They mark the stack and data as not executable (NX).
 
 The items below are what is still missing.
@@ -29,13 +29,6 @@ The items below are what is still missing.
 **In short:** the code is new and written from scratch. The project reviewed it itself: constant time, hostile input, the rules of RFC 5280 and RFC 8446, one by one, in the [security review](../SECURITY-REVIEW.md). Nobody else has.
 
 **What is missing:** the audit, which the owner has to order. Until then it is documented as not audited. What the project can do before it: run outside suites of known TLS attacks and test vectors (Wycheproof), once the owner allows the download.
-
-## 19.7 Denial of service (P2, S)
-
-**In short:** an attacker should not be able to stop a server with cheap requests. Sizes, silent and slow clients, connections per address, prepared map keys and costly password hashes are covered.
-
-**What is missing:**
-- Cycles in long-running servers (item 3.2).
 
 ## 19.8 Capabilities and least privilege (P2, L)
 
@@ -57,4 +50,4 @@ It is the same machinery as item 20.2, so build it once.
 
 ## 19.11 Measuring safety without loss (P2, S)
 
-**In short:** the goal is safety with no loss of speed. The overflow checks cost 0 to 1% on four benchmarks and 3 to 4% on calls and arithmetic. Bounds checks and reference counts are not measured apart. Do it with item 2.7, on the same quiet machine.
+**In short:** the goal is safety with no loss of speed. The overflow checks cost 0 to 1% on four benchmarks and 3 to 4% on calls and arithmetic. Bounds checks and reference counts are not measured apart. It needs a quiet machine.

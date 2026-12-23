@@ -6,14 +6,6 @@ What to build next, in which order and why, is in [LIBRARIES.md](../LIBRARIES.md
 
 **In short:** strings are bytes. `upper` and `lower` know Greek, Cyrillic and letters with accents. There is no iteration over characters, no normalization and no sorting by the rules of a language.
 
-## 7.2 Logs and metrics (P2, S)
+## 7.4 Sign-in with a real provider (P2, S)
 
-**In short:** `std/log`, number 5 of the list. A server today has only `eprintln`.
-
-## 7.3 Work for later: a queue and a clock (P2, S)
-
-**In short:** `std/jobs`, number 8 of the list.
-
-## 7.4 Sign in with others, and passkeys (P2, M)
-
-**In short:** `std/oauth`, number 7 of the list.
+**In short:** `std/oauth` and passkeys were tested against false providers and the virtual device of a browser only. Missing: a run with Google, GitHub or a company's provider, for which somebody has to have an account and a site, and the conformance suite of the OpenID Foundation.
