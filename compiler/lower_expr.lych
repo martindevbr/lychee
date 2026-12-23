@@ -105,10 +105,11 @@ fn lw_expr(l LwLower, e PxTE) int {
 			if i < 0 { return lw_intrinsic(l, i, args, e.pos) }
 			return lw_call(l, i, args, -1, none)
 		}
-		TeField(obj, _, idx) {
+		TeField(obj, name, idx) {
 			o := lw_eval_ref(l, obj)
 			fresh := l.fresh
 			x := lw_note(l, lw_load(l, o, 8 * idx, lw_field_size(l.cx, e.ty)), e.ty)
+			lw_unset(l, name, x, e)
 			kind := l.cx.counts[e.ty]
 			if kind != LW_PLAIN { lw_retain(l, x, kind) }
 			if fresh { lw_release(l, o) }

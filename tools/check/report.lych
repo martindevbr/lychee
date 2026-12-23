@@ -14,6 +14,7 @@ struct State {
 	tasks int
 	left_out []str
 	gone []str
+	lacking []str
 	ok int
 	// Not run: their files, or what is made of them, are those of a run that passed.
 	unreached int
@@ -57,6 +58,7 @@ fn judge(system str, plan ?Plan, out str) State {
 		st.tasks = len(p.tasks)
 		st.left_out = p.left_out
 		st.gone = p.gone or []
+		st.lacking = p.lacking or []
 		for t in p.tasks {
 			r := results[t] or Result{}
 			if r.state == "ok" { st.ok += 1 } else if r.state == "unreached" { st.unreached += 1 } else if r.state == "same" { st.same += 1 } else if r.state == "" { append(st.lost, t) }
@@ -185,6 +187,7 @@ fn report(s Sys, home str, run Run, from map[str]int, full bool) int {
 			for n in st.notes {
 				if n.state == "again" { println("  ${n.task} was killed (${n.note}) and tried again alone") } else { println("  note: ${n.note}") }
 			}
+			if len(st.lacking) > 0 { println("  NOT TESTED HERE, since this machine lacks what it needs: ${join(st.lacking, ", ")}") }
 			if len(st.gone) > 0 { println("  GONE since the last run from this directory, so not tested: ${_some(st.gone, 20)}") }
 			if len(st.left_out) > 0 { println("  NOT run, because it was not asked for: ${_groups(st.left_out)}") }
 		}

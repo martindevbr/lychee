@@ -1,0 +1,233 @@
+// Part of std/ai: messages and tools, and the text of a request in both forms.
+
+import "std/json"
+
+// One message of a conversation.
+struct AiMessage {
+	// "user", "assistant" for the model, or "tool" for the result of a call.
+	role str
+	text str
+	// What the model asked for.
+	calls []AiCall
+	// Of a result: the id of its call, and whether it is an error.
+	id str
+	failed bool
+	// A type and base64: "image/png;base64,...".
+	picture str
+	// The answer as the provider gave it, where it has parts that must go back unchanged, such as
+	// thoughts with a signature: a JSON list for /messages, an object for /chat/completions.
+	raw str
+}
+
+// A call of a tool that the model asks for.
+struct AiCall {
+	id str
+	name str
+	// The arguments, a JSON object.
+	input str
+	// Fields that the provider wants back with the call, as JSON.
+	raw str
+}
+
+// A function for the model, made by ai_tool. read gives its arguments as they were understood.
+struct AiTool {
+	name str
+	about str
+	schema str
+	read fn(str) !str
+	run fn(str) !str
+}
+
+fn __ai_error(what str, code str) str {
+	return "ai: ${what} (${code})"
+}
+
+fn __ai_tools_ok(tools []AiTool) ! {
+	for i, t in tools {
+		ok := t.name != "" && len(t.name) <= 64 && all(bytes(t.name), c => is_letter(c) || is_digit(c) || c == '_' || c == '-')
+		if !ok { fail __ai_error("the name of a tool has 1 to 64 letters, digits, _ and -, not ${json_quote(t.name)}", "request") }
+		if !starts_with(t.schema, "{\"type\":\"object\"") { fail __ai_error("the function of the tool ${t.name} must take a struct", "request") }
+		if any(tools[..i], x => x.name == t.name) { fail __ai_error("two tools are named ${t.name}", "request") }
+	}
+}
+
+// A JSON string that is UTF-8 whatever s holds: a tool may have read any file.
+fn __ai_quote(s str) str {
+	if __ai_utf8(s, 0) == len(s) { return json_quote(s) }
+	out := make([]byte, 0)
+	at := 0
+	while at < len(s) {
+		end := __ai_utf8(s, at)
+		push(out, s[at..end])
+		if end < len(s) { push(out, "\xef\xbf\xbd") }
+		at = end + 1
+	}
+	return json_quote(str(out))
+}
+
+// Where the UTF-8 that begins at `at` ends.
+fn __ai_utf8(s str, at int) int {
+	n := len(s)
+	while at < n {
+		c := int(s[at])
+		if c < 128 {
+			at += 1
+			continue
+		}
+		more := 1
+		if c >= 0xE0 { more = 2 }
+		if c >= 0xF0 { more = 3 }
+		if c < 0xC2 || c > 0xF4 || at + more >= n { return at }
+		second := int(s[at + 1])
+		if (c == 0xE0 && second < 0xA0) || (c == 0xED && second > 0x9F) || (c == 0xF0 && second < 0x90) || (c == 0xF4 && second > 0x8F) { return at }
+		for k in 1..more + 1 {
+			if (int(s[at + k]) & 192) != 128 { return at }
+		}
+		at += more + 1
+	}
+	return n
+}
+
+// The body of a request. schema is that of the wanted answer, or "".
+fn __ai_body(messages bool, model str, system str, chat []AiMessage, tools []AiTool, schema str, most int, extra str) !str {
+	f := make(map[str]str)
+	f["model"] = __ai_quote(model)
+	if most > 0 { f["max_tokens"] = str(most) }
+	f["stream"] = "true"
+	if messages {
+		if system != "" { f["system"] = __ai_quote(system) }
+		if len(tools) > 0 { f["tools"] = "[${join(map(tools, t => "{\"name\":\"${t.name}\",\"description\":${__ai_quote(t.about)},\"input_schema\":${t.schema}}"), ",")}]" }
+		f["messages"] = __ai_messages(chat)
+		if schema != "" { f["output_config"] = "{\"format\":{\"type\":\"json_schema\",\"schema\":${schema}}}" }
+	} else {
+		// Without it the tokens would not be told.
+		f["stream_options"] = "{\"include_usage\":true}"
+		if len(tools) > 0 { f["tools"] = "[${join(map(tools, t => "{\"type\":\"function\",\"function\":{\"name\":\"${t.name}\",\"description\":${__ai_quote(t.about)},\"parameters\":${t.schema}}}"), ",")}]" }
+		f["messages"] = __ai_completions(system, chat)
+		if schema != "" { f["response_format"] = "{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"answer\",\"strict\":true,\"schema\":${schema}}}" }
+	}
+	__ai_extra(f, extra)?
+	out := make([]byte, 0)
+	for k, v in f {
+		if len(out) > 0 { push(out, ",") }
+		push(out, json_quote(k))
+		push(out, ":")
+		push(out, v)
+	}
+	return "{${str(out)}}"
+}
+
+// Puts the fields of the program over ours. Where both are objects, the inner fields are joined.
+fn __ai_extra(f map[str]str, extra str) ! {
+	if trim(extra) == "" { return }
+	j := json_parse(extra) catch e { fail __ai_error("extra is not JSON: ${e}", "request") }
+	match j {
+		JObj(more) {
+			for k, v in more {
+				if v == JNull {
+					delete(f, k)
+					continue
+				}
+				f[k] = __ai_joined(f[k] or "", v)
+			}
+		}
+		else { fail __ai_error("extra must be a JSON object, such as {\"temperature\": 0}", "request") }
+	}
+}
+
+fn __ai_joined(ours str, theirs Json) str {
+	match theirs {
+		JObj(more) {
+			if starts_with(ours, "{") {
+				both := json_parse(ours) or JNull
+				match both {
+					JObj(all) {
+						for k, v in more { all[k] = v }
+						return json_text(both)
+					}
+					else { }
+				}
+			}
+		}
+		else { }
+	}
+	return json_text(theirs)
+}
+
+// The messages for /messages: turns that alternate, the results of calls at the start of one.
+fn __ai_messages(chat []AiMessage) str {
+	out := make([]str, 0)
+	parts := make([]str, 0)
+	for a in chat {
+		if a.role == "assistant" {
+			if len(parts) > 0 { append(out, "{\"role\":\"user\",\"content\":[${join(parts, ",")}]}") }
+			parts = []
+			content := a.raw
+			if !starts_with(content, "[") {
+				blocks := make([]str, 0)
+				if a.text != "" { append(blocks, "{\"type\":\"text\",\"text\":${__ai_quote(a.text)}}") }
+				for c in a.calls { append(blocks, "{\"type\":\"tool_use\",\"id\":${__ai_quote(c.id)},\"name\":${__ai_quote(c.name)},\"input\":${c.input}}") }
+				content = "[${join(blocks, ",")}]"
+			}
+			append(out, "{\"role\":\"assistant\",\"content\":${content}}")
+		} else if a.role == "tool" {
+			failed := ""
+			if a.failed { failed = ",\"is_error\":true" }
+			append(parts, "{\"type\":\"tool_result\",\"tool_use_id\":${__ai_quote(a.id)},\"content\":${__ai_quote(a.text)}${failed}}")
+		} else if a.picture != "" {
+			at := find(a.picture, ";base64,")
+			append(parts, "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"${a.picture[..at]}\",\"data\":\"${a.picture[at + 8..]}\"}}")
+		} else {
+			append(parts, "{\"type\":\"text\",\"text\":${__ai_quote(a.text)}}")
+		}
+	}
+	if len(parts) > 0 { append(out, "{\"role\":\"user\",\"content\":[${join(parts, ",")}]}") }
+	return "[${join(out, ",")}]"
+}
+
+// The messages for /chat/completions. Those of the user that follow each other become one, since
+// the templates of many models want turns that alternate.
+fn __ai_completions(system str, chat []AiMessage) str {
+	out := make([]str, 0)
+	if system != "" { append(out, "{\"role\":\"system\",\"content\":${__ai_quote(system)}}") }
+	parts := make([]str, 0)
+	for i, a in chat {
+		if a.role == "assistant" {
+			append(out, __ai_said(a))
+		} else if a.role == "tool" {
+			append(out, "{\"role\":\"tool\",\"tool_call_id\":${__ai_quote(a.id)},\"content\":${__ai_quote(a.text)}}")
+		} else {
+			last := i + 1 == len(chat) || chat[i + 1].role != "user"
+			if last && len(parts) == 0 && a.picture == "" {
+				append(out, "{\"role\":\"user\",\"content\":${__ai_quote(a.text)}}")
+				continue
+			}
+			if a.picture != "" {
+				append(parts, "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:${a.picture}\"}}")
+			} else {
+				append(parts, "{\"type\":\"text\",\"text\":${__ai_quote(a.text)}}")
+			}
+			if last {
+				append(out, "{\"role\":\"user\",\"content\":[${join(parts, ",")}]}")
+				parts = []
+			}
+		}
+	}
+	return "[${join(out, ",")}]"
+}
+
+fn __ai_said(a AiMessage) str {
+	if len(a.calls) == 0 { return "{\"role\":\"assistant\",\"content\":${__ai_quote(a.text)}}" }
+	content := "null"
+	if a.text != "" { content = __ai_quote(a.text) }
+	calls := make([]str, 0)
+	for c in a.calls {
+		more := ""
+		if c.raw != "" { more = ",\"extra_content\":${c.raw}" }
+		append(calls, "{\"id\":${__ai_quote(c.id)},\"type\":\"function\",\"function\":{\"name\":${__ai_quote(c.name)},\"arguments\":${__ai_quote(c.input)}}${more}}")
+	}
+	more := ""
+	// Thoughts that go back with the calls they led to: "{...}" without its first bracket.
+	if len(a.raw) > 2 && a.raw[0] == '{' { more = ",${a.raw[1..len(a.raw) - 1]}" }
+	return "{\"role\":\"assistant\",\"content\":${content},\"tool_calls\":[${join(calls, ",")}]${more}}"
+}
