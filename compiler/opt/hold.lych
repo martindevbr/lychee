@@ -11,9 +11,9 @@ import "../ir"
 const OH_MOST = 6
 
 // `ints` for a target where they are worth it.
-fn hold(f ir.Func, ints bool) bool {
+fn hold(f ir.Func, ints bool, paths Paths) bool {
 	if !any(f.blocks, b => b.depth > 0 && any(b.insts, i => takes(i) || (ints && _large(i)))) { return false }
-	ls := op_loops(f) or Loops{preds: [], idom: [], all: []}
+	ls := loops_on(f, paths) or Loops{preds: [], idom: [], all: []}
 	changed := false
 	for l in ls.all {
 		if f.blocks[l.head].depth == 0 || f.blocks[l.head].cold { continue }

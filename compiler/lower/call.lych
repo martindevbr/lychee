@@ -165,7 +165,7 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	i.args = vals
 	// What makes objects writes only where nothing was.
 	if idx >= 0 {
-		if idx == cx.trap || contains(cx.alloc, idx) { i.b = ir.IR_QUIET }
+		if idx == cx.trap || cx.flags[idx] & LF_FRESH != 0 || contains(cx.alloc, idx) { i.b = ir.IR_QUIET }
 		if cx.flags[idx] & LF_MAKES != 0 { i.b = ir.IR_QUIET | ir.IR_NEW_LIST }
 		if contains(cx.grow, idx) { i.b = ir.IR_GROWS }
 	}

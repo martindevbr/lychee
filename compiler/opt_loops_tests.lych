@@ -1,0 +1,157 @@
+// Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych
+// and opt/unroll.lych.
+
+import "opt_make.lych"
+import "ir"
+import "opt"
+
+// A loop over the bytes of v0 (length v2) with a flag v3, as in counting words:
+// v3 = 0; v4 = 0; n = v5 = 0; while v4 < v2 { v6 = [v0 + v4]; if v6 == 32 { v3 = 0 } else if v3 == 0 { v3 = 1; n += 1 }; v4 += 1 }
+fn _scanner(first int) ir.Func {
+	byte_at := ir.Inst{op: ir.IR_LOAD, sub: ir.IS_B1, d: 6, a: ot_reg(0), b: ot_reg(4), x: 1}
+	f := ot_func([0, 2, 7], 9, [[ot_mov(3, first), ot_mov(4, 0), ot_mov(5, 0), ot_jmp(6)], [byte_at, ot_br(ir.CC_EQ, ot_reg(6), 32, 2, 3)], [ot_mov(3, 0), ot_jmp(5)], [ot_br(ir.CC_NE, ot_reg(3), 0, 5, 4)], [ot_mov(3, 1), ot_bin(ir.IB_ADDO, 5, ot_reg(5), 1), ot_jmp(5)], [ot_bin(ir.IB_ADD, 4, ot_reg(4), 1), ot_jmp(6)], [ot_br(ir.CC_LT, ot_reg(4), ot_reg(2), 1, 7)], [ot_ret(ot_reg(5))]])
+	for b in 1..7 { f.blocks[b].depth = 1 }
+	return f
+}
+
+fn _asks(f ir.Func, v int) int {
+	n := 0
+	for b in f.blocks { n += len(filter(b.insts, i => i.op == ir.IR_BR && i.a == ot_reg(v))) }
+	return n
+}
+
+test "a loop has a copy for each state of a flag" {
+	f := _scanner(0)
+	assert opt.states(f, opt.Paths{})
+	// Two loads, one for each state, and nothing asks for the flag.
+	assert _asks(f, 3) == 0
+	assert sum(map(f.blocks, b => len(filter(b.insts, i => i.op == ir.IR_LOAD)))) == 2
+	assert sum(map(f.blocks, b => len(filter(b.insts, i => i.op == ir.IR_BIN && i.sub == ir.IB_ADDO)))) == 1
+	// A first value that nobody knows: the loop as it was is the way in, and asks.
+	g := _scanner(ot_reg(7))
+	assert opt.states(g, opt.Paths{}) && _asks(g, 3) == 1
+	// Another value of a register that may hold any number says only that it is not that one.
+	h := _scanner(ot_reg(7))
+	h.blocks[3].insts[0].b = 5
+	assert !opt.states(h, opt.Paths{}) || _asks(h, 3) >= 1
+	// What the loop does not write is no state.
+	k := _scanner(0)
+	k.blocks[2].insts[0].d = 8
+	k.blocks[4].insts[0].d = 8
+	assert !opt.states(k, opt.Paths{})
+	// Too long.
+	m := _scanner(0)
+	long := make([]ir.Inst, 0)
+	for _ in 0..200 { append(long, ot_bin(ir.IB_ADDO, 8, ot_reg(8), 1)) }
+	for i in m.blocks[1].insts { append(long, i) }
+	m.blocks[1].insts = long
+	assert !opt.states(m, opt.Paths{})
+}
+
+test "a jump to a test that ends a turn becomes the test" {
+	f := _scanner(0)
+	// What follows a jump anyway, the way into a loop, and a block that goes on elsewhere stay.
+	assert !opt.tails(f)
+	g := ot_func([0], 2, [[ot_jmp(1)], [ot_br(ir.CC_EQ, ot_reg(0), 0, 2, 3)], [ot_bin(ir.IB_ADD, 0, ot_reg(0), 1), ot_jmp(1)], [ot_ret(0)]])
+	g.blocks[1].depth = 1
+	g.blocks[2].depth = 1
+	assert opt.tails(g) && opt.op_last(g.blocks[2]).op == ir.IR_BR && opt.op_last(g.blocks[0]).op == ir.IR_JMP
+}
+
+// while v3 < v2 { v5 = v1 + v3; v6 = [v0 + v5 * 8]; v7 = v4 + v1; v8 = [v0 + v7 * 8]; v9 += v6 + v8; v3 += 1; v4 += v2 }
+fn _summing() ir.Func {
+	at := (d int, v int) => ir.Inst{op: ir.IR_LOAD, sub: ir.IS_Q8, d: d, a: ot_reg(0), b: ot_reg(v), x: 8}
+	f := ot_func([0, 1, 2], 11, [[ot_mov(3, 0), ot_mov(4, 0), ot_mov(9, 0), ot_br(ir.CC_LT, 0, ot_reg(2), 1, 3)], [ot_jmp(2)], [ot_bin(ir.IB_ADD, 5, ot_reg(1), ot_reg(3)), at(6, 5), ot_bin(ir.IB_ADD, 7, ot_reg(4), ot_reg(1)), at(8, 7), ot_bin(ir.IB_ADD, 10, ot_reg(6), ot_reg(8)), ot_bin(ir.IB_ADD, 9, ot_reg(9), ot_reg(10)), ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_bin(ir.IB_ADD, 4, ot_reg(4), ot_reg(2)), ot_br(ir.CC_LT, ot_reg(3), ot_reg(2), 2, 3)], [ot_ret(ot_reg(9))]])
+	f.blocks[2].depth = 1
+	return f
+}
+
+test "a loop steps an address instead of adding it up" {
+	f := _summing()
+	assert opt.strides(f, opt.Paths{})
+	body := f.blocks[2].insts
+	// Both sums are gone, one index is the counter and the other one is part of the address.
+	assert len(body) == 7
+	loads := filter(body, i => i.op == ir.IR_LOAD)
+	assert loads[0].b == ot_reg(3) && loads[0].x == 8 && loads[0].a != ot_reg(0)
+	assert loads[1].b == 0 && any(body, i => i.op == ir.IR_BIN && ot_reg(i.d) == loads[1].a && i.a == loads[1].a)
+	// A sum that something else reads stays, and so does one that stops when it overflows.
+	g := _summing()
+	g.blocks[2].insts[4].b = ot_reg(5)
+	assert opt.strides(g, opt.Paths{}) && len(filter(g.blocks[2].insts, i => i.d == 5 || i.d == 7)) == 1
+	c := _summing()
+	c.blocks[2].insts[2].sub = ir.IB_ADDO
+	assert opt.strides(c, opt.Paths{}) && len(filter(c.blocks[2].insts, i => i.d == 5 || i.d == 7)) == 1
+	// What changes was written between the sum and the load.
+	h := _summing()
+	h.blocks[2].insts[4] = h.blocks[2].insts[1]
+	h.blocks[2].insts[1] = ot_bin(ir.IB_ADD, 3, ot_reg(3), 1)
+	h.blocks[2].insts[6] = ot_bin(ir.IB_ADD, 9, ot_reg(9), 1)
+	opt.strides(h, opt.Paths{})
+	assert any(h.blocks[2].insts, i => i.d == 5 && i.op == ir.IR_BIN)
+	// The list is another one in each turn.
+	k := _summing()
+	k.blocks[2].insts[5].d = 0
+	assert !opt.strides(k, opt.Paths{})
+	// An index that is read after the loop, or that takes two steps, stays an index.
+	m := _summing()
+	m.blocks[3].insts[0].a = ot_reg(4)
+	assert opt.strides(m, opt.Paths{}) && any(m.blocks[2].insts, i => i.d == 4)
+	n := _summing()
+	n.blocks[2].insts[4] = ot_bin(ir.IB_ADD, 4, ot_reg(4), 1)
+	assert opt.strides(n, opt.Paths{}) && len(filter(n.blocks[2].insts, i => i.d == 4)) == 2
+	// The sum is written at another place too.
+	o := _summing()
+	o.blocks[0].insts[2] = ot_mov(5, 0)
+	assert opt.strides(o, opt.Paths{}) && any(o.blocks[2].insts, i => i.d == 5)
+}
+
+test "four turns of a short loop at a time" {
+	f := _summing()
+	opt.strides(f, opt.Paths{})
+	turn := len(f.blocks[2].insts) - 2
+	assert opt.unroll(f)
+	// In front: is the list long enough, are four turns left, the turns, and is something left.
+	long := filter(f.blocks, b => len(b.insts) > 2 * turn)
+	assert len(long) == 1 && len(long[0].insts) == 4 * turn + 2
+	// The counter is only an index, so it counts once, and the copies add to the address.
+	loads := filter(long[0].insts, i => i.op == ir.IR_LOAD && i.b == ot_reg(3))
+	assert map(loads, i => i.y) == [0, 8, 16, 24]
+	assert len(filter(long[0].insts, i => i.d == 3)) == 1
+	// The counter is a number of the sum too: it counts in each copy.
+	g := _summing()
+	opt.strides(g, opt.Paths{})
+	for i in g.blocks[2].insts {
+		if i.d == 10 { i.b = ot_reg(3) }
+	}
+	assert opt.unroll(g)
+	assert any(g.blocks, b => len(filter(b.insts, i => i.d == 3 && i.op == ir.IR_BIN && i.b == 1)) == 4)
+	// A product that waits for the one before, a call, another step and an end that moves.
+	for bad in [ot_bin(ir.IB_MUL, 9, ot_reg(9), ot_reg(6)), ot_call(10, []), ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_bin(ir.IB_ADD, 2, ot_reg(2), -1)] {
+		h := _summing()
+		opt.strides(h, opt.Paths{})
+		h.blocks[2].insts[2] = bad
+		assert !opt.unroll(h)
+	}
+	// The counter counts before it is an index.
+	c := _summing()
+	opt.strides(c, opt.Paths{})
+	body := c.blocks[2].insts
+	at := 0
+	while body[at].d != 3 { at += 1 }
+	step := body[at]
+	remove(body, at)
+	c.blocks[2].insts = [step]
+	for i in body { append(c.blocks[2].insts, i) }
+	assert opt.unroll(c)
+	late := filter(c.blocks, b => len(b.insts) > 2 * turn)[0]
+	assert map(filter(late.insts, i => i.op == ir.IR_LOAD && i.b == ot_reg(3)), i => i.y) == [8, 16, 24, 32]
+	// An address that would not fit into the instruction.
+	k := _summing()
+	opt.strides(k, opt.Paths{})
+	for i in k.blocks[2].insts {
+		if i.op == ir.IR_LOAD && i.b == ot_reg(3) { i.y = 2147483640 }
+	}
+	assert opt.unroll(k)
+	assert !any(k.blocks, b => any(b.insts, i => i.op == ir.IR_LOAD && i.y > 2147483647))
+}

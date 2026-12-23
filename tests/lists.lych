@@ -399,6 +399,30 @@ test "a call in a loop that changes the list" {
 	assert s.count == 2 * (1 + 2 + 3 + 4 + 5) && len(s.items) == 5
 }
 
+fn _cuts(s str, xs []int, bytes []byte) str {
+	out := make([]str, 0)
+	i := 0
+	// Texts and lists are made in each turn, which changes none of the lengths read here; what
+	// changes them is said by name.
+	while i < len(s) && len(xs) > 1 {
+		part := s[i..min(i + 2, len(s))]
+		append(out, "${part}${len(xs)}:${xs[len(xs) - 1]}")
+		front := xs[..len(xs) - 1]
+		if s[i] == 'x' { remove(xs, len(xs) - 1) } else if s[i] == 'y' { append(xs, len(front)) } else if s[i] == 'z' { xs = front }
+		push(bytes, part)
+		if bytes[len(bytes) - 1] == 'q' { s = s[..len(s) - 1] }
+		i += 1
+	}
+	return "${join(out, " ")} ${len(bytes)} ${len(s)}"
+}
+
+test "lengths over calls that make texts and lists" {
+	xs := [5, 6, 7, 8, 9]
+	bytes := make([]byte, 0)
+	assert _cuts("ayxzxbqcdq", xs, bytes) == "ay5:9 yx5:9 xz6:4 zx5:9 xb4:8 bq3:7 qc3:7 cd3:7 d3:7 17 9"
+	assert xs == [5, 6, 7, 8, 9]
+}
+
 // ---- pop ----
 
 enum Leaf {

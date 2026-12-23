@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- Loops that carry a flag or a small state from turn to turn (scanners, parsers, tokenizers) get a copy for each state and no longer ask for it: counting words takes 0.39 ns per byte instead of 0.64, a text with escapes less than half of what it took.
+- Products of matrices written with `i * n + j` step their addresses and take four turns at a time, with every overflow check: 0.42 ns per step instead of 0.59.
+- Loops that cut or join texts read the length of a list once.
 - Clearer messages for `if v := m[k]`, for `or fail`, for `for x in a or b` without parentheses, and for a file that imports itself in place of the directory of the same name.
 - Three applications in `tests/apps` (a spreadsheet, a scripting language, a text search with threads), each compared with a second version in Python.
 - The random programs now use `select`, `recv` with a time limit, imports with `as`, packages of two files, `nan` and infinity, generic enums, and errors through function values.
