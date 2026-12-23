@@ -128,3 +128,8 @@ test "fields named like keywords" {
 	assert contains(_hover(a, 7, 12), "for str") && contains(_hover(a, 6, 12), "in int") && contains(_hover(a, 2, 2), "in int")
 	if f := ls_resolve(a, LD_MAIN_FILE, 7, 12) { assert len(ls_references(a, f.sym)) == 3 } else { assert false }
 }
+
+test "the main file follows the files of the core library" {
+	assert len(ld_base(tg_of(0))) == LD_MAIN_FILE
+	assert len(ld_base(tg_of(LD_LINUX))) == LD_MAIN_FILE
+}
