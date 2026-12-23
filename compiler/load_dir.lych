@@ -104,7 +104,7 @@ fn ld_package(l PxLoader, dir str, tests bool) int {
 
 // Loads the package that an import names, as ld_import does, and leaves its name in l.named.
 fn ld_import_package(l PxLoader, dir str, path str, from str, pos int, aliased bool) int {
-	name := ld_package_name(path)
+	name := px_package_name(path)
 	if name == "" {
 		if !aliased {
 			ld_diag(l, from, pos, "E002", "the directory of \"${path}\" has no name that Lychee can use", "give it one: `import \"${path}\" as ${px_alias_for(path)}`")
@@ -127,19 +127,6 @@ fn ld_beside_main(l PxLoader, path str, tests bool) {
 	dir := px_dir(path)
 	if dir == "" { dir = "." }
 	ld_package(l, dir, tests)
-}
-
-// The name that a package gets from its path, or "" when its last part is no name.
-fn ld_package_name(path str) str {
-	parts := filter(split(replace(path, "\\", "/"), "/"), s => s != "")
-	if len(parts) == 0 { return "" }
-	last := parts[len(parts) - 1]
-	if last == "" || (last[0] >= '0' && last[0] <= '9') { return "" }
-	for c in last {
-		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return "" }
-	}
-	if has(px_keywords(), last) || contains(["int", "float", "byte", "bool", "str", "map", "chan", "ptr", "make", "_"], last) { return "" }
-	return last
 }
 
 // Whether a file given alone needs the files beside it: it has no `main`, and an error in it is

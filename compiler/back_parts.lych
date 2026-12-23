@@ -25,14 +25,6 @@ import "tast.lych"
 // Bytes of the stack that a program without the handler for faults may use at most.
 const BP_STACK = 4096
 
-fn bp_on() bool {
-	for p in split(env("LYCHEE_OPT") or "", ",") {
-		n := trim(p)
-		if n == "parts" || n == "0" || n == "none" { return false }
-	}
-	return true
-}
-
 fn bp_global(cx LwCx, name str) int {
 	for i, n in cx.prog.global_names {
 		if n == name { return i }

@@ -226,3 +226,13 @@ fn lw_static_func(s LwStatics, f int) int {
 fn lw_pack(file int, line int) int {
 	return ((file & 4095) << 20) | min(line, 1048575)
 }
+
+// Whether the parts of the library that a program does not need are left out: LYCHEE_OPT=parts
+// keeps them.
+fn bp_on() bool {
+	for p in split(env("LYCHEE_OPT") or "", ",") {
+		n := trim(p)
+		if n == "parts" || n == "0" || n == "none" { return false }
+	}
+	return true
+}

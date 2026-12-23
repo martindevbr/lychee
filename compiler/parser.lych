@@ -7,7 +7,6 @@
 
 import "ast.lych"
 import "lexer.lych"
-import "load_dir.lych"
 import "parser_expr.lych"
 import "parser_stmt.lych"
 import "parser_tokens.lych"
@@ -204,7 +203,7 @@ fn px_settle_methods(p PxParser, unit PxUnit) {
 		match it.k {
 			ItFn(f) { fns[f.name] = true }
 			ItImport(path, alias) {
-				if alias != "" { aliases[alias] = true } else { aliases[ld_package_name(path)] = true }
+				if alias != "" { aliases[alias] = true } else { aliases[px_package_name(path)] = true }
 			}
 			ItStruct(name, tps, ms, tail) {
 				for m in ms {
