@@ -497,6 +497,8 @@ test "a compiled pattern can be reused" {
 
 test "regex frees its memory" {
 	r := re("(\\w+)@(\\w+)\\.(?:com|org)")
+	// The first search leaves its working memory with the pattern, for the next ones.
+	regex_find(r, "a@b.org")
 	before := live_objects()
 	for i in 0..100 {
 		text := "mail bob${i}@example.com and amy@site.org, nobody@nowhere.net"
@@ -515,4 +517,44 @@ test "regex frees its memory" {
 		assert !regex_match(p, repeat("a", 30))
 	}
 	assert live_objects() == before
+}
+
+// What stays with a pattern has a limit, and goes with the pattern.
+test "the memory that a pattern keeps" {
+	before := live_objects()
+	for i in 0..300 {
+		r := re("(\\w+)=(${i}|x)(;|$)")
+		assert len(regex_find_all(r, "a=${i};b=x;c=y;")) == 2
+		assert regex_match(r, "k=x")
+	}
+	assert live_objects() == before
+	// Many threads over a long match: the notes about its groups are let go.
+	r := re("(([ab]{1,400})*)c")
+	if m := regex_find(r, repeat("abba", 250) + "c") { assert len(m.groups[0]) == 1000 } else { assert false }
+	assert r.trace == none
+	assert first(r, "abc") == "abc" && r.trace != none
+	// A program of many instructions keeps nothing.
+	large := re("(?:[a-z]{20}[0-9]){200}")
+	assert !regex_match(large, repeat("a", 100)) && large.run == none
+}
+
+fn first(r Regex, text str) str {
+	if m := regex_find(r, text) { return m.text }
+	return "none"
+}
+
+// Every match has a text in it that is looked for first; it may stand far from the start.
+test "a text that every match must have" {
+	r := re("[a-z]{1,3}=(\\d+)px")
+	assert first(r, "px abcd=12px") == "bcd=12px"
+	assert regex_find(r, "a=1 b=2 px") == none
+	assert len(regex_find_all(r, "a=1px b=2 c=3px ddd=4px")) == 3
+	assert first(re("\\w+@site"), "x@place, some.one@site") == "one@site"
+	assert first(re("(ab)+c"), "ab abababc") == "abababc"
+	assert regex_find(re("(ab)+c"), "ab ababa") == none
+	assert first(re("(?:x|yy)?end"), "yend") == "end"
+	assert regex_match(re("^a.*end$"), "a - end") && !regex_match(re("^a.*end$"), "b a - end")
+	assert first(re("(foo|foobar)baz"), "foofoobarbaz") == "foobarbaz"
+	assert first(re("a{2}b{0}cc"), "aacaacc") == "aacc"
+	assert regex_replace(re("(\\d+) kg"), "1 g, 2 kg, 33 kg", "$1") == "1 g, 2, 33"
 }

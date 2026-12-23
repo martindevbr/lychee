@@ -21,13 +21,13 @@ struct Regex {
 	first []bool
 	// True when a match can only start at the start of the text.
 	anchored bool
-	// The only byte that a match can start with, or -1.
-	only int
+	// The only byte that a match can start with, or "".
+	only str
 	// A text that every match has in it, or "", and how many bytes of the match can stand before
 	// it at most, -1 for any number.
 	need str
 	lead int
-	// The working memory of the last search, for the next one.
+	// The working memory of the last search, for the next one: 1.5 MB at most (__RX_KEPT).
 	run ?RxRun
 	trace ?RxTrace
 }
@@ -252,15 +252,15 @@ fn regex_compile(pattern str) !Regex {
 	first := make([]bool, 256)
 	if __rx_start(pr, p.classes, true, first) & 1 != 0 { first = make([]bool, 0) }
 	anchored := __rx_start(pr, p.classes, false, make([]bool, 256)) == 0
-	only := -1
+	only := ""
 	starts := 0
 	for c, ok in first {
 		if ok {
-			only = c
+			only = str([byte(c)])
 			starts += 1
 		}
 	}
-	if starts != 1 { only = -1 }
+	if starts != 1 { only = "" }
 	nd := RxNeed{text: make([]byte, 0)}
 	__rx_need(nd, node)
 	__rx_need_end(nd)

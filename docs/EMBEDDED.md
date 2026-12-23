@@ -152,7 +152,7 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
             up to 0x3FCF8000, or 0x3FD00000 with .ram
 ```
 
-`examples/hello.lych` takes 10,064 bytes, `examples/chip/console.lych` 36,928. A program that only prints constant texts takes 2,080: the first kilobyte lies before the place where the boot code looks for its mark, and the code for exceptions has to stand 640 bytes above a multiple of 1024. As a `.ram` file it is 1,056.
+`examples/hello.lych` takes 11,184 bytes, `examples/chip/console.lych` 36,928. A program that only prints constant texts takes 2,080: the first kilobyte lies before the place where the boot code looks for its mark, and the code for exceptions has to stand 640 bytes above a multiple of 1024. As a `.ram` file it is 1,056.
 
 ### How it is tested
 

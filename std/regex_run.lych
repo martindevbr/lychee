@@ -6,7 +6,9 @@
 // the next match starts there at once, with a lower priority than the threads before it.
 // If one of those matches later on, it wins, and what was found after it is dropped.
 
-// Working memory of a program up to this many instructions stays with the pattern.
+// Working memory of a program up to this many instructions stays with the pattern, and so do up
+// to 16 times as many notes about the groups of a match: a long match in a text of strangers
+// needs more, which goes when the search is over.
 const __RX_KEPT = 4096
 
 // `spans` is false for regex_match, which only asks whether there is a match.
@@ -83,8 +85,9 @@ fn __rx_skip(re Regex, run RxRun, text str, p int) int {
 			}
 			if re.lead >= 0 { p = max(p, run.needed - re.lead) }
 		}
-		if re.only >= 0 {
-			p = __find_byte(__buf(__addr(text)), p, n, re.only)
+		if re.only != "" {
+			p = find_from(text, re.only, p)
+			if p < 0 { return n }
 		} else {
 			while p < n && !first[text[p]] { p += 1 }
 		}
@@ -464,5 +467,6 @@ fn __rx_slots(re Regex, tr RxTrace, text str, start int, end int) []int {
 		__rx_block(re, tr, text, p0, p)
 	}
 	__rx_way(re, tr, n, start, 0, tr.pcs[i], slots)
+	if len(tr.pcs) > 16 * __RX_KEPT { re.trace = none }
 	return slots
 }
