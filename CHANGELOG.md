@@ -6,9 +6,11 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## 0.32.2
 
-**Please update: this repairs a memory fault.**
+**Please update: this repairs a memory fault and wrong results of loops.**
 
 - **A loop over a list that begins above 0 and whose end is close to the smallest int makes no turn.** With vectors it could write or read behind the list, although the program was right: `i := 2`, `while i < n { a[i] = 1.0; i += 1 }` with an `n` of about -9223372036854775807. A program that takes such an end from outside could be made to crash or worse. It is in all versions from 0.19 to 0.32.1.
+- **A loop that gathers two values or more, such as the smallest and the largest, and also stores into a list that it reads by another name (or eight places back) gives the right result.** It saw the list as it was before the loop, without a message. Seen in 0.25 to 0.32.1; a loop that gathers one value was right.
+- The compiler no longer stops with "integer overflow" for an index to which the smallest int is added.
 
 ## 0.32.1
 
