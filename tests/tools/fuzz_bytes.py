@@ -10,6 +10,11 @@ memory, behind which nothing can be read: a program that looks further stops wit
 is an error here. With --plant N a fault is written into the lists' contents of one way, to see
 that a difference is found.
 
+A third of the loops is about what a program for vectors may forget, because it does not need it itself:
+checked operations whose result nobody reads, sums that nobody reads and that overflow at any lane,
+bytes of the last turn and of the one before it that are read behind the loop, and flags that compare
+with the turn before; several of them in one loop.
+
     usual   as it is       avx    with what every x86-64 processor has     none   without any pass
     alone   no other pass for loops     off    without this pass; the others are compared with it
     check   the interpreter that checks memory     wasm   WebAssembly in node     arm   Linux on ARM64
@@ -40,6 +45,7 @@ class Gen:
         self.two = rng.random() < 0.2
         # Loops as people write them: one or two short statements that nearly always become vectors.
         self.plain = rng.random() < 0.45
+        self.owed = rng.random() < 0.35
 
     def index(self, store=False):
         r = self.r
@@ -149,8 +155,47 @@ class Gen:
             out.insert(r.choice([0, len(out)]), "n0 += int(%s[%s])" % (r.choice("abc"), base))
         return out
 
+    def debts(self):
+        """Statements whose effect shows only in a stop, or in a value behind the loop."""
+        r = self.r
+        x = self.item
+        out = []
+        for _ in range(r.choice([1, 2, 2, 3])):
+            k = r.randint(0, 13)
+            if k < 3:
+                out.append("u = big %s int(%s)" % (r.choice("+-"), x()))
+            elif k == 3:
+                out.append(r.choice(["u = int(%s) - int(%s)" % (x(), x()), "u = c0 + int(%s)" % x()]))
+            elif k < 6:
+                out.append("t += %s" % r.choice(["1", "int(%s)" % x(), "int(%s)" % x()]))
+            elif k == 6:
+                out.append("if %s { t += int(%s) }" % (self.cond(0), x()))
+            elif k == 7:
+                out.append("f0 = %s %s %s" % (x(), r.choice(["==", "!=", "<", ">="]), r.choice(["last", "last2"])))
+            elif k == 8:
+                out.append("if %s == %s { f1 = false } else { f1 = true }" % (x(), r.choice(["last", "last2"])))
+            elif k == 9:
+                out.append("if %s { f0 = false } else if !f0 { f0 = true }" % self.cond(0))
+            elif k == 10:
+                out.append("if %s != last { n0 += 1 }" % x())
+            elif k == 11:
+                out.append("n1 += int(%s)" % x())
+            elif k == 12:
+                out.append("if %s == k { n0 += 1 }" % x())
+            else:
+                out += ["u = big - int(%s)" % x(), "%s[%s] = byte(u & 255)" % (r.choice("abc"), self.index(True))]
+        if self.exits and r.random() < 0.3:
+            out.insert(r.randint(0, len(out)), "if %s { %s }" % (self.cond(0), r.choice(["break", "return i"])))
+        if r.random() < 0.4:
+            out.append("last2 = last")
+        if r.random() < 0.7:
+            out.append("last = %s" % x())
+        return out
+
     def body(self, d):
         out = []
+        if d == 2 and self.owed:
+            return self.debts()
         if d == 2 and self.r.random() < 0.15:
             return self.moving()
         for _ in range(self.r.choice([1, 1, 1, 2, 2, 3]) if not self.plain else self.r.choice([1, 1, 2])):
@@ -159,11 +204,12 @@ class Gen:
 
     def function(self, k):
         r = self.r
-        self.names = ["last"] if r.random() < 0.3 else []
+        self.names = ["last"] if r.random() < 0.3 and not self.owed else []
         self.hand = r.random() < 0.4
         lines = ["fn f%d(a []byte, b []byte, c []byte, p []bool, q []bool, s str, k byte, c0 int, big int, m int, n int, out []int) int {" % k,
                  "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "300", "100", "-5"]), "\thi := %s" % r.choice(["-1", "-9", "0", "300"]),
-                 "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tv := 0", "\tj := m"]
+                 "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tv := 0", "\tj := m",
+                 "\tlast2 := byte(%d)" % r.choice([0, 32, 97]), "\tu := 0", "\tt := %s" % r.choice(["0", "9223372036854775807 - %d" % r.randint(0, 9000), "big"])]
         lo, hi = ("0", "n - m") if self.far else ("m", "n")
         hi = r.choice([hi] * 5 + [hi + " + 1", hi + " - 1", "min(len(a), %s)" % hi, "min(%s, big)" % hi])
         body = self.body(2)
@@ -178,7 +224,7 @@ class Gen:
             lines += ["\ti := %s" % lo, "\twhile %s {" % head] + ["\t\t" + b for b in body + ["i += 1"]] + ["\t}", "\tappend(out, i)"]
         else:
             lines += ["\tfor i in %s..%s {" % (lo, hi)] + ["\t\t" + b for b in body] + ["\t}"]
-        return "\n".join(lines + ["\tfor v in [n0, n1, lo, hi, mix, int(last), j] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"])
+        return "\n".join(lines + ["\tfor v in [n0, n1, lo, hi, mix, int(last), int(last2), j] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"])
 
 
 HEAD = '''// So large a list has pages of its own; this one uses all of them, up to the last byte but one.
@@ -265,7 +311,7 @@ fn main() {
 		text := str(a)
 		for turns in 0..101 {
 			seed := %d + which * 1000 + turns
-			c := Call{which: which, a: a, b: b, c: d, p: p, q: q, s: text, k: "a z\\x80"[seed %% 4], big: [97, 3, -5, 9223372036854775807, -9223372036854775807, 353][seed %% 6], m: SIZE - turns, n: SIZE}
+			c := Call{which: which, a: a, b: b, c: d, p: p, q: q, s: text, k: "a z\\x80"[seed %% 4], big: [97, 3, -5, 9223372036854775807, -9223372036854775807, 353, 9223372036854775807 - 200, -9223372036854775807 + 110][seed %% 8], m: SIZE - turns, n: SIZE}
 			// Now and then the same list twice, and an end before that of the list.
 			if seed %% 3 == 1 { c.b = a }
 			if seed %% 4 == 0 { c.c = c.b }

@@ -97,13 +97,17 @@ fn by_enter(l ByLoop, n int) {
 	for r in l.reds {
 		if contains(l.bounded, r) { by_unless(w, ir.CC_GT, ir.reg(r), 1 << 62) }
 	}
+	// Also a sum that nobody reads stops when it goes over.
+	for r in l.bounded {
+		if !contains(l.reds, r) { by_unless(w, ir.CC_GT, ir.reg(r), 1 << 62) }
+	}
 	end := by_end(l, w)
 	if end != l.end { by_unless(w, ir.CC_LT, by_put(w, ir.IB_SUB, end, i), BY_LEAST) }
 	parts := make([][]ir.VecOp, 0)
 	for r in 0..max(len(l.reds), 1) { append(parts, by_part(l, r)) }
 	scalars := make([]int, 0)
 	for k, s in l.scalars {
-		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k && o.c == 1)) { by_unless(w, ir.CC_UGT, s, 255) }
+		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k && o.c == 1)) || contains(l.small, k) { by_unless(w, ir.CC_UGT, s, 255) }
 	}
 	for k, s in l.scalars {
 		x := 0

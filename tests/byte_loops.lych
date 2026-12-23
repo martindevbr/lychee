@@ -189,3 +189,98 @@ test "a checked index and a full sum stop where they did" {
 	assert find(__try(p => total(p.xs, 9223372036854775807 - 100), Pair{xs: xs, out: out}), "integer overflow") >= 0
 	assert total(xs, 9223372036854775807 - 160) == 9223372036854775807
 }
+
+// ---- what the vectors do not need, and the loop does ----
+
+fn differs_at_end(xs []byte) bool {
+	last := byte(9)
+	f := false
+	n := 0
+	for i in 0..len(xs) {
+		n += int(xs[i])
+		if xs[i] == last { f = false } else { f = true }
+		last = xs[i]
+	}
+	return f && n > 0
+}
+
+fn last_two(xs []byte, k byte) []int {
+	a := byte(1)
+	b := byte(2)
+	n := 0
+	for x in xs {
+		if x == k { n += 1 }
+		a = b
+		b = x
+	}
+	return [n, int(a), int(b)]
+}
+
+fn inside_at_end(xs []byte) bool {
+	inside := false
+	n := 0
+	for x in xs {
+		n += int(x)
+		if x == ' ' { inside = false } else if !inside { inside = true }
+	}
+	return inside && n > 0
+}
+
+struct Debt {
+	xs []byte
+	out []byte
+	k int
+}
+
+// 0: the low byte of a difference is stored; 1 and 2: nobody reads the result
+fn take(d Debt) int {
+	n := 0
+	if d.k == 0 {
+		least := -9223372036854775807 + 100
+		for i in 0..len(d.xs) {
+			v := least - int(d.xs[i])
+			d.out[i] = byte(v & 255)
+		}
+	} else if d.k == 1 {
+		most := 9223372036854775807 - 100
+		v := 0
+		for x in d.xs {
+			v = most + int(x)
+			if x == 7 { n += 1 }
+		}
+	} else {
+		t := 9223372036854775807 - 7 * len(d.xs) - 100
+		for x in d.xs {
+			t += int(x)
+			if x == 7 { n += 1 }
+		}
+	}
+	return n
+}
+
+test "how the last turns ended, where only the code behind the loop asks" {
+	for n in 2..101 {
+		xs := make([]byte, n, 7)
+		assert !differs_at_end(xs) && last_two(xs, 7) == [n, 7, 7] && inside_at_end(xs)
+		xs[n - 2] = ' '
+		assert differs_at_end(xs) && last_two(xs, 7) == [n - 1, 32, 7] && inside_at_end(xs)
+		xs[n - 1] = ' '
+		assert !differs_at_end(xs) && !inside_at_end(xs)
+	}
+}
+
+test "an overflow stops at every lane, whoever reads the result" {
+	for n in [1, 16, 17, 33, 48, 70] {
+		for k in 0..3 {
+			d := Debt{xs: make([]byte, n, 7), out: make([]byte, n, 1), k: k}
+			assert __try(take, d) == ""
+			for at in 0..n {
+				d.xs = make([]byte, n, 7)
+				d.xs[at] = 200
+				d.out = make([]byte, n, 1)
+				assert find(__try(take, d), "integer overflow") >= 0
+				if k == 0 { assert d.out[at..] == make([]byte, n - at, 1) }
+			}
+		}
+	}
+}
