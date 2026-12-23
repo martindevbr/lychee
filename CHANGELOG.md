@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- The skill for agents (`SKILLS/lychee`) is written anew: one page that is enough for a small program, and a page for each larger subject. What an agent reads before a typical task went down by 9 to 40%. CI compiles and runs every example in it.
+
 ## 0.31.0
 
 - **Sites use all processors.** `web_serve` answers requests beside each other when its handler changes nothing but databases, with the answers that one after the other would give. The compiler decides it; other sites stay on one thread as before. A handler may start again, once, when another request changed what it had read and it has done nothing outside yet. After that the answer is 503. On such a site a runtime error in a handler answers 500 instead of ending the program.
