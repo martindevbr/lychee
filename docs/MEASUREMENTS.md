@@ -29,7 +29,7 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | HTTP server, 64 keep-alive connections, Windows, on a laptop (i5-12450HX) | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run; [the ceiling of a desktop](measurements/http-server.md) |
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
 | CPU-parallel (primes, 12 threads) | 0.21 s | 9.3 s (processes) | 0.21 s | level with Rust on both systems |
-| Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
+| Build of a small program, Windows, with 0.21 | 16 to 21 ms | none | 0.4 s | the whole process, by [build_time.py](bench/build_time.py); 11 ms on Linux for hello |
 | Hello world executable, Windows | 1.024 KB, the floor of the format in its normal form | none | 130 KB | 23 KB in 0.17; [how the others were built](measurements/size.md) |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
 | **Numbers** | | | | |
@@ -46,7 +46,7 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | **Database** (std/db against SQLite called from Python) | | | | |
 | 100,000 inserts in one transaction | 0.095 s | 0.30 s | not measured | 3.1 times faster |
 | 100,000 point reads | 0.039 s | 0.30 s | not measured | 7 times faster, but Python's cost per call is included |
-| Commits per second, each synced to disk | 1,630 | 2,020 (WAL), 445 (default) | not measured | **1.24 times slower than SQLite's WAL mode** |
+| Commits per second, each synced to disk, with 0.21 | 2,010 | 2,020 (WAL), 445 (default) | not measured | level with SQLite's WAL mode; 0.20 was 1.24 times slower |
 | Rows with an indexed field, inserted in one transaction | 0.143 s | 0.161 s | not measured | 1.13 times faster |
 | **Reach** | | | | |
 | Systems | Windows, Linux, WebAssembly, two ESP32 chips | many | many | behind |

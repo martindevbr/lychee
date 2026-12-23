@@ -1457,7 +1457,7 @@ t.lych:3:11 E012 index: expected int, got str | fix: convert with `parse_int(s)?
 t.lych:4:11 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:5:9 E011 unknown function 'total' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:13:8 E014 unknown type 'chan' | fix: define `struct chan { ... }`
-t.lych:14:12 E012 value passed to the thread: expected chan chan, got chan int
+t.lych:14:3 E012 spawn needs a function that captures nothing, and this function literal captures values | fix: pass them as arguments instead: `spawn(f, a, b)`
 === 1 "test \"an index may hold `or`\" {\n\tm := make(map[int]str)\n\tm[parse_int(\"4\") or 0] = \"four\"\n\tm[parse_int(\"x\") or 0] = \"zero\"\n\tassert m[parse_int(\"4\") or 9] == \"four\" && m[0] == \"zero\"\n\txs := [1, 2, 3, 4]\n\tassert xs[parse_int(\"1\") or 0..parse_int(\"?\") or 3] == [2, 3]\n}\n\ntest \"clamp on ints and floats\" {\n\tassert clamp(5, 0, 3) == 3 && clamp(-5, 0, 3) == 0 && clamp(7, 0, 9) / 2 == 3\n\tassert clamp(2.5, 0, 1) == 1 && clamp(0.25, 0, 1) == 0.25 && clamp(-1, 0.5, 1) && 0.5\n}\n\n"
 t.lych:11:9 E011 unknown function 'clamp' | fix: add `import "std/math"`
 t.lych:11:32 E011 unknown function 'clamp' | fix: add `import "std/math"`

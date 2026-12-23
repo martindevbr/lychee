@@ -1,4 +1,5 @@
-// Part of lyc: runs a program that was just compiled, from a temporary file
+// Part of lyc: the files of programs that were just compiled: written for `build`, and run from a
+// temporary one
 
 import "std/fs"
 import "load.lych"
@@ -14,6 +15,22 @@ fn lyc_wsl_path(p str) str {
 
 fn lyc_make_executable(path str) {
 	chmod(path, 493) catch e { }
+}
+
+// Writes the executable of `build`. On Windows it is made beside its place and then put there:
+// nobody finds a half written one, and one that is there already is not opened, for which the
+// system first looks through its contents, which are not wanted any more. Where that cannot be,
+// it is written over.
+fn lyc_write_program(out str, data str) ! {
+	if os_name() == "windows" {
+		new := "${out}.${random(1000000000)}.new"
+		put := true
+		write_file(new, data) catch e { put = false }
+		if put { move_file(new, out) catch e { put = false } }
+		if put { return }
+		delete_file(new) catch e { }
+	}
+	write_file(out, data)?
 }
 
 // A number for a text, the same in every run.

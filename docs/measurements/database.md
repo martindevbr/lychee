@@ -10,13 +10,13 @@ With 0.20 on 22 December 2026, on a desktop with a Ryzen 5 5600GT and nothing el
 | Point reads | 39 | 295 | 298 |
 | Full scan | 12 | 48 | 43 |
 | 1,000 scans of 100 keys | 12 | 35 | 35 |
-| 1,000 inserts, one commit each | 614 | 496 | 2,248 |
+| 1,000 inserts, one commit each | 498 (0.21; 614 with 0.20) | 494 | 2,248 |
 | Indexed rows, one transaction | 143 | 169 | 161 |
 | 1,000 indexed queries, 100 rows | 65 | 75 | 75 |
 | 10,000 rows read by id | 7 | 30 | 30 |
 | Query on a field without index | 5 | 3 | 4 |
 
-SQLite in WAL mode is ahead where each insert is synced on its own; the last row takes too little time to tell them apart. Every other row includes what Python spends on each call. Before, on the laptop:
+Where each insert is synced on its own the two are level since 0.21, which keeps the place of its log and syncs it with `fdatasync` on Linux (medians of 15 runs in turns); the last row takes too little time to tell them apart. Every other row includes what Python spends on each call. Before, on the laptop:
 
 | 100,000 keys or rows | std/db | SQLite, WAL | SQLite, default journal |
 |---|---|---|---|

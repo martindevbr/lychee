@@ -4,6 +4,12 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.21.0
+
+CSV files of any size in a few megabytes, commits level with SQLite, and small programs built in 16 ms on Windows.
+
+- The compiler does a fifth less work for a small program and a third less when it checks a large one. On Windows `lychee build` over an existing program no longer waits for the old file: the new one is written beside it and put in its place in one step.
+- A function literal that captures values is an error of the compiler, with the fix, when it is given to `http_serve`, `ws_accept` or `jobs_new`, and `spawn` refuses one that is held in a variable. Before, the program stopped when it started. `fn(chan int)` is accepted as a type.
 - `std/db`: a commit on its own takes about a sixth less time on Linux, level with SQLite in WAL mode.
 - Very small and very large floats are written 8 to 15 times faster.
 - **`std/csv` reads row by row:** `csv_open`, `csv_from`, `csv_row`, and `csv_row_as` for structs. The totals of a 100 MB file take 4 MB of memory instead of 1,303, and half the time.

@@ -126,10 +126,19 @@ struct PxSig {
 	tparams []str
 }
 
+// The names of the locals that can be seen, in the order they were declared, their slots, and
+// how many there were when each open block began. A function has a few of them, which are
+// looked through faster than a table for each block is made.
+struct CkLocals {
+	names []str
+	slots []int
+	marks []int
+}
+
 // The state of a function being checked. A function literal is checked in a frame of its
 // own while the frames of the functions around it wait in PxCk.outer.
 struct PxFrame {
-	scopes []map[str]int
+	scopes CkLocals
 	nslots int
 	ret int
 	fallible bool
@@ -151,6 +160,8 @@ struct PxFrame {
 	cap_vals []PxTE
 	captured []int
 	touched []int
+	// slots of variables made with a function literal that captures values
+	closures []int
 	infer_ret bool
 	self_name str
 }
@@ -197,7 +208,7 @@ struct PxCk {
 	trusted []bool
 	// the file of the code being checked
 	file int
-	scopes []map[str]int
+	scopes CkLocals
 	nslots int
 	ret int
 	fallible bool
@@ -218,6 +229,8 @@ struct PxCk {
 	has_defs bool
 	// slots of the lists that a statement such as `append(xs, v)` changes
 	touched []int
+	// slots of variables made with a function literal that captures values
+	closures []int
 	// while an instance of a standard library function is checked for a program: the place
 	// of the program's call (-1 for none) and the function's name; errors point there
 	redirect_pos int
@@ -227,6 +240,10 @@ struct PxCk {
 	tenv map[str]int
 	// parameters of an instance bound to a known function, by slot
 	known map[int]str
+	// for a definition without type parameters
+	no_params map[str]int
+	// the trees that the bodies were read to
+	trees [][]PxUS
 	env int
 	env_name str
 	cap_names []str
@@ -293,6 +310,8 @@ struct PxNames {
 struct PxCheckOut {
 	prog PxTProg
 	diags []PxDiag
+	// what checked it: a command for one program ends without freeing that
+	by ?PxCk
 }
 
 fn ck_builtins() []str {
@@ -356,5 +375,5 @@ fn ck_upper(s str) bool {
 }
 
 fn ck_new(prog PxProgram) PxCk {
-	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), nevers: make(map[str]bool), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), rec: ck_record_new(), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, packages: prog.packages, programs: prog.programs, package_of: prog.package_of, std_names: make(map[str]bool), type_files: make(map[str]int)}}
+	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), nevers: make(map[str]bool), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: CkLocals{marks: [0]}, slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), no_params: make(map[str]int), trees: [], env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), closures: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), rec: ck_record_new(), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, packages: prog.packages, programs: prog.programs, package_of: prog.package_of, std_names: make(map[str]bool), type_files: make(map[str]int)}}
 }

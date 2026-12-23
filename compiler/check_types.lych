@@ -46,10 +46,11 @@ fn ck_type(c PxCk, t PxType) int {
 
 // Binds every type parameter of a generic definition to the poison type, so that its types
 // can be checked once for the names they use. The definition's own name stands for itself.
-fn ck_poison(name str, tparams []str) map[str]int {
+fn ck_poison(c PxCk, name str, tparams []str) map[str]int {
+	if len(tparams) == 0 { return c.no_params }
 	env := make(map[str]int)
 	for t in tparams { env[t] = TY_ERR }
-	if len(tparams) > 0 && name != "" { env[name] = TY_ERR }
+	if name != "" { env[name] = TY_ERR }
 	return env
 }
 
@@ -64,7 +65,7 @@ fn ck_subst_with(c PxCk, t int, env map[str]int, pos int) int {
 	k := tt.kind[t]
 	if k == TYK_NAMED {
 		n := tt.name[t]
-		if has(env, n) { return env[n] }
+		if len(env) > 0 && has(env, n) { return env[n] }
 		tps := make([]str, 0)
 		is_gen := false
 		if has(c.gstructs, n) {

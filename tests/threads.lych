@@ -211,15 +211,17 @@ test "function literals that capture nothing cross threads" {
 	assert recv(out)? == 7
 }
 
-// Started again as `lychee-test capture`: a literal that captures a value, reached through
-// a variable, so only the running program can refuse it.
+fn sender(k int) fn(chan int) {
+	return c => { send(c, k) }
+}
+
+// Started again as `lychee-test capture`: a literal that captures a value and comes from a
+// function, so only the running program can refuse it.
 test "child: a capturing literal sent to a thread" {
 	a := args()
 	if len(a) == 1 && a[0] == "capture" {
-		k := 2
 		out := make(chan int)
-		f := (c chan int) => { send(c, k) }
-		spawn(f, out)
+		spawn(sender(2), out)
 		exit(0)
 	}
 }

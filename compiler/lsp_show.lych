@@ -305,7 +305,7 @@ fn ls_diag(a LsCheck, x LsDiag) str {
 // The text of a string token, with `${...}` for the code in it.
 fn ls_str_text(t PxTok) str {
 	out := ""
-	for p in t.parts {
+	for p in (t.parts or []) {
 		if p.code { out += "\${...}" } else { out += px_lossy(px_unescape(p.raw)) }
 	}
 	return out

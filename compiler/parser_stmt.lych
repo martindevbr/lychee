@@ -7,11 +7,11 @@ import "parser_expr.lych"
 import "parser_tokens.lych"
 
 fn px_block(p PxParser) !PxBlock {
-	if !px_is_sym(p, "{") { fail px_fail(p, "expected '{', found ${px_describe(px_tok(p))}", "blocks always use braces") }
+	if !px_at_sym(p, '{') { fail px_fail(p, "expected '{', found ${px_describe(px_tok(p))}", "blocks always use braces") }
 	open := px_next(p).line
 	saved := p.no_struct
 	p.no_struct = false
-	b := PxBlock{stmts: make([]PxStmt, 0), inline: true, open: "", tail: []}
+	b := PxBlock{stmts: make([]PxStmt, 0), inline: true, open: "", tail: p.no_lines}
 	if len(p.pending) > 0 && !p.pending[0].own_line {
 		b.open = p.pending[0].text
 		remove(p.pending, 0)
@@ -19,7 +19,7 @@ fn px_block(p PxParser) !PxBlock {
 	}
 	while true {
 		if px_skip_nl(p) > 0 { b.inline = false }
-		if px_is_sym(p, "}") {
+		if px_at_sym(p, '}') {
 			b.tail = px_take_tail(p, len(b.stmts) == 0)
 			px_next(p)
 			break
@@ -41,7 +41,7 @@ fn px_block(p PxParser) !PxBlock {
 		s.trail = px_take_trail(p)
 		if len(lead) > 0 || s.trail != "" { b.inline = false }
 		append(b.stmts, s)
-		if !(px_kind(p) == TK_NL || px_is_sym(p, ";") || px_is_sym(p, "}")) { px_skip_stmt(p, px_fail(p, "unexpected ${px_describe(px_tok(p))} after statement", px_after_fix(p)))? }
+		if !(px_kind(p) == TK_NL || px_at_sym(p, ';') || px_at_sym(p, '}')) { px_skip_stmt(p, px_fail(p, "unexpected ${px_describe(px_tok(p))} after statement", px_after_fix(p)))? }
 	}
 	if len(b.tail) > 0 { b.inline = false }
 	if len(b.stmts) == 0 && len(b.tail) == 0 && b.open == "" { b.inline = true }
@@ -57,8 +57,8 @@ fn px_skip_stmt(p PxParser, e str) ! {
 	p.no_struct = false
 	depth := 0
 	while px_kind(p) != TK_EOF && !px_at_item(p) {
-		if px_is_sym(p, "{") { depth += 1 }
-		if px_is_sym(p, "}") {
+		if px_at_sym(p, '{') { depth += 1 }
+		if px_at_sym(p, '}') {
 			if depth == 0 { return }
 			depth -= 1
 		}
@@ -81,7 +81,7 @@ fn px_cond(p PxParser) !PxExpr {
 fn px_stmt(p PxParser) !PxStmt {
 	t := px_tok(p)
 	k := px_stmt_kind(p)?
-	return PxStmt{id: px_id(p, t), k: k, lead: [], trail: ""}
+	return PxStmt{id: px_id(p, t), k: k, lead: p.no_lines, trail: ""}
 }
 
 // After `return`: true when no value follows. As in `f(x or return, y)`, a bracket or a comma
@@ -112,8 +112,8 @@ fn px_stmt_kind(p PxParser) !PxSk {
 	if px_eat_kw(p, "assert") { return StAssert(px_expr(p)?) }
 	if px_eat_kw(p, "var") {
 		name := px_ident(p)?
-		if px_eat_sym(p, "=") || px_eat_sym(p, ":=") { return StLet(name, none, px_expr(p)?) }
-		px_eat_sym(p, ":")
+		if px_eat_at(p, '=') || px_eat_sym(p, ":=") { return StLet(name, none, px_expr(p)?) }
+		px_eat_at(p, ':')
 		t := px_type(p)?
 		px_expect_sym(p, "=")?
 		return StLet(name, t, px_expr(p)?)
@@ -129,17 +129,17 @@ fn px_stmt_kind(p PxParser) !PxSk {
 		if px_is_ident(p, "mut") && px_peek_at(p, 1).kind == TK_IDENT { px_next(p) }
 		name := px_ident(p)?
 		var annot ?PxType = none
-		if px_eat_sym(p, ":") { annot = px_type(p)? }
-		if !px_eat_sym(p, "=") { px_expect_sym(p, ":=")? }
+		if px_eat_at(p, ':') { annot = px_type(p)? }
+		if !px_eat_at(p, '=') { px_expect_sym(p, ":=")? }
 		return StLet(name, annot, px_expr(p)?)
 	}
 	if px_is_ident(p, "elif") || px_is_ident(p, "elsif") { fail px_fail(p, "unknown keyword", "write `else if`") }
 	if px_is_ident(p, "switch") {
 		n := px_peek_at(p, 1)
-		if !(px_tok_is_sym(n, "=") || px_tok_is_sym(n, ":=") || px_tok_is_sym(n, "(")) { fail px_fail(p, "there is no switch", "use `match value { Variant { } else { } }` for enums, or `if / else if` for other types") }
+		if !(n.sym == '=' || px_tok_is_sym(n, ":=") || n.sym == '(') { fail px_fail(p, "there is no switch", "use `match value { Variant { } else { } }` for enums, or `if / else if` for other types") }
 	}
 	if px_is_kw(p, "else") { fail px_fail(p, "`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block") }
-	if px_is_sym(p, "{") { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
+	if px_at_sym(p, '{') { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
 	e := px_expr(p)?
 	if px_eat_sym(p, ":=") {
 		// Parentheses around the name are dropped.
@@ -165,7 +165,7 @@ fn px_stmt_kind(p PxParser) !PxSk {
 		}
 		fail px_fail_at(p, start.line, start.col, "left side of `:=` must be a new variable name", "use `=` to assign to a field or element")
 	}
-	if px_eat_sym(p, "=") { return StAssign(e, px_expr(p)?) }
+	if px_eat_at(p, '=') { return StAssign(e, px_expr(p)?) }
 	t := px_tok(p)
 	if t.kind == TK_SYM && (t.text == "+=" || t.text == "-=" || t.text == "*=" || t.text == "/=" || t.text == "%=") {
 		px_next(p)
@@ -176,7 +176,7 @@ fn px_stmt_kind(p PxParser) !PxSk {
 		one := px_node(p, start, ExInt(1, "1"))
 		return StOpAssign(t.text[0..1], e, one)
 	}
-	if px_is_sym(p, ":") { fail px_fail(p, "unexpected ':'", "typed declaration is `var name <type> = value`; untyped is `name := value`") }
+	if px_at_sym(p, ':') { fail px_fail(p, "unexpected ':'", "typed declaration is `var name <type> = value`; untyped is `name := value`") }
 	return StExpr(e)
 }
 
@@ -217,7 +217,7 @@ fn px_match(p PxParser) !PxSk {
 	tail := make([]str, 0)
 	while true {
 		px_skip_members(p)
-		if px_is_sym(p, "}") {
+		if px_at_sym(p, '}') {
 			tail = px_take_tail(p, len(arms) == 0)
 			px_next(p)
 			break
@@ -235,16 +235,16 @@ fn px_match(p PxParser) !PxSk {
 		if px_is_ident(p, "case") || px_is_ident(p, "_") { fail px_fail(p, "arms are written `Variant(x) { ... }`", "remove `case`; the catch-all arm is `else { ... }`") }
 		variant := px_ident(p)?
 		// `csv.Add(x)`: the variant of an enum of a file imported with `as`, kept as written.
-		if px_eat_sym(p, ".") { variant = "${variant}.${px_ident(p)?}" }
+		if px_eat_at(p, '.') { variant = "${variant}.${px_ident(p)?}" }
 		binds := make([]str, 0)
-		if px_eat_sym(p, "(") {
-			while !px_is_sym(p, ")") {
+		if px_eat_at(p, '(') {
+			while !px_at_sym(p, ')') {
 				append(binds, px_ident(p)?)
-				if !px_eat_sym(p, ",") { break }
+				if !px_eat_at(p, ',') { break }
 			}
 			px_expect_sym(p, ")")?
 		}
-		if px_is_sym(p, "=") || px_is_sym(p, "->") || px_is_sym(p, "=>") || px_is_sym(p, ":") { fail px_fail(p, "no arrow or colon after the pattern", "write `${variant} { ... }`") }
+		if px_at_sym(p, '=') || px_is_sym(p, "->") || px_is_sym(p, "=>") || px_at_sym(p, ':') { fail px_fail(p, "no arrow or colon after the pattern", "write `${variant} { ... }`") }
 		body := px_block(p)?
 		append(arms, PxArm{id: px_id(p, t), is_else: false, variant: variant, binds: binds, body: body, lead: lead, trail: px_take_trail(p)})
 	}
@@ -256,21 +256,21 @@ fn px_is_range(t PxTok) bool {
 }
 
 fn px_for(p PxParser) !PxSk {
-	if px_is_sym(p, "(") { fail px_fail(p, "C-style for loops do not exist", "write `for i in 0..n { }` or `while cond { }`") }
+	if px_at_sym(p, '(') { fail px_fail(p, "C-style for loops do not exist", "write `for i in 0..n { }` or `while cond { }`") }
 	// `for { }` and `for cond { }` are accepted as `while` loops.
-	if px_is_sym(p, "{") {
+	if px_at_sym(p, '{') {
 		yes := px_node(p, px_tok(p), ExBool(true))
 		return StWhile("", yes, px_block(p)?)
 	}
 	n := px_peek_at(p, 1)
-	if !(px_kind(p) == TK_IDENT && ((n.kind == TK_KW && n.text == "in") || px_tok_is_sym(n, ",") || (px_tok_is_sym(n, ":=") && px_is_range(px_peek_at(p, 2))))) {
+	if !(px_kind(p) == TK_IDENT && ((n.kind == TK_KW && n.text == "in") || n.sym == ',' || (px_tok_is_sym(n, ":=") && px_is_range(px_peek_at(p, 2))))) {
 		c := px_cond(p)?
 		return StWhile("", c, px_block(p)?)
 	}
 	first := px_ident(p)?
 	second := ""
 	two := false
-	if px_eat_sym(p, ",") {
+	if px_eat_at(p, ',') {
 		second = px_ident(p)?
 		two = true
 	}

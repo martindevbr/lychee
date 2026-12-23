@@ -134,6 +134,7 @@ struct LycJob {
 
 struct LycHeld {
 	loaded []PxLoaded
+	outs []PxCheckOut
 	checked []LwCx
 	made []BkProg
 	code []XmGen
@@ -158,6 +159,7 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 		}
 		r.prog.errors_only = lyc_std() == "" && ld_errors_only(r.prog, mode)
 		out := px_check(r.prog)
+		if h := job.last { append(h.outs, out) }
 		lyc_step(clock, "check")
 		diags = out.diags
 		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last}, clock) }
@@ -422,7 +424,7 @@ fn lyc_build(o LycArgs) int {
 			println("${replace(out, "\\", "/")} (${len(bytes)} bytes), run by ${replace(lyc_loader_name(out), "\\", "/")}")
 			return 0
 		}
-		write_file(out, str(bytes)) catch e {
+		lyc_write_program(out, str(bytes)) catch e {
 			lyc_error("cannot write ${out}: ${last_error()}")
 			return 1
 		}

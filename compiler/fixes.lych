@@ -30,7 +30,7 @@ fn fx_flatten(toks []PxTok, nested bool, out []PxTok) {
 	for t in toks {
 		if t.kind == TK_COMMENT || (nested && (t.kind == TK_NL || t.kind == TK_EOF)) { continue }
 		append(out, t)
-		for p in t.parts {
+		for p in (t.parts or []) {
 			if p.code { fx_flatten(p.toks, true, out) }
 		}
 	}
