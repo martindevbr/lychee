@@ -169,6 +169,13 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 	if fallible { i.y = lw_new_reg(l) }
 	i.args = vals
 	lw_emit(l, i)
+	if idx >= 0 && idx == cx.trap {
+		// It never returns: a way that ends here leads into no loop and changes nothing for what
+		// follows.
+		at := l.order[len(l.order) - 1]
+		if at > 0 { l.f.blocks[at].cold = true }
+		lw_ret(l, 0, !l.void, 0, l.fallible)
+	}
 	res := 0
 	if i.d >= 0 { res = lw_note(l, ir_reg(i.d), ret) }
 	if ret == TY_I32 { res = lw_un(l, IU_SEXT32, res) }
