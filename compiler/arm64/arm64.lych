@@ -33,6 +33,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	off := split(env("LYCHEE_OPT") or "", ",")
 	o := opt.opts(env("LYCHEE_OPT") or "")
 	o.vectors = o.sums && !contains(off, "vectors")
+	o.bytes = o.sums && !contains(off, "bytes")
 	o.floats = o.sums && !contains(off, "floats")
 	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
 	back.texts(p, [entry])

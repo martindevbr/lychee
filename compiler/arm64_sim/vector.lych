@@ -71,6 +71,33 @@ const AD_DSCVTF = 153
 // one float: n when the condition imm holds, else m; and n * m + a, rounded once
 const AD_FCSEL = 154
 const AD_FMADD = 155
+// ---- 16 lanes of one byte (bytes.lych)
+const AD_BADD = 160
+const AD_BSUB = 161
+const AD_BCMEQ = 162
+// n >= m without a sign; n >= 0 and n < 0 with one
+const AD_BCMHS = 163
+const AD_BCMGE0 = 164
+const AD_BCMLT0 = 165
+const AD_BUMIN = 166
+const AD_BUMAX = 167
+// n and not m; the bits of n where d has ones, else those of m
+const AD_VBIC = 168
+const AD_VBSL = 169
+// the byte imm in every lane
+const AD_BMOVI = 170
+// the sums of neighbors, with a sign and without, in lanes of twice `size` bytes; the same, added to d
+const AD_SADDLP = 171
+const AD_UADDLP = 172
+const AD_SADALP = 173
+const AD_UADALP = 174
+// the larger of neighbors, 4 lanes from n and then m; the largest lane
+const AD_UMAXP = 175
+const AD_UMAXV = 176
+// the sum of both lanes of 64 bits
+const AD_ADDP = 177
+// 8 lanes of 16 bits shifted right by imm, their lower halves in the lower half of d
+const AD_SHRN = 178
 
 // Codes of instructions with three registers, and with two.
 fn _threes() [][]int {
@@ -109,6 +136,7 @@ fn av_decode(w int, i Inst) {
 	if two == 0x4E284800 { i.op = AD_AESE }
 	if two == 0x4E286800 { i.op = AD_AESMC }
 	if two == 0x5E282800 { i.op = AD_SHA256SU0 }
+	ab_decode(w, i)
 	for x in _threes() {
 		if three == x[0] { i.op = x[1] }
 	}
@@ -420,7 +448,9 @@ fn _doubles(t Thread, i Inst) {
 
 fn av_run(s Sim, t Thread, i Inst) {
 	op := i.op
-	if op >= AD_DADD {
+	if op >= AD_BADD {
+		ab_run(t, i)
+	} else if op >= AD_DADD {
 		_doubles(t, i)
 	} else if op >= AD_VSHL {
 		_move(t, i)

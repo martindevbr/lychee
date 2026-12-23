@@ -80,6 +80,9 @@ const AD_BRK = 71
 const AD_NOP = 72
 const AD_DMB = 73
 const AD_CLREX = 74
+// the bits of n in the other order; how many zeros n has before its first one
+const AD_RBIT = 75
+const AD_CLZ = 76
 const AD_FADD = 80
 const AD_FSUB = 81
 const AD_FMUL = 82
@@ -246,6 +249,9 @@ fn _data_reg(w int, i Inst) {
 			if k == 2 { i.op = AD_UDIV }
 			if k == 3 { i.op = AD_SDIV }
 			if k >= 8 && k <= 11 { i.op = AD_LSLV + k - 8 }
+		} else if what == 6 && _bits(w, 30, 29) == 2 && i.rm == 0 {
+			if _bits(w, 15, 10) == 0 { i.op = AD_RBIT }
+			if _bits(w, 15, 10) == 4 { i.op = AD_CLZ }
 		}
 	} else if top == 0x1B {
 		k := _bits(w, 23, 21)
