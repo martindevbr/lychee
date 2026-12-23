@@ -95,20 +95,25 @@ fn less(c Ranges, x int, off int, length int, b int, k int, fuel int) bool {
 //
 // What another write takes may come from v itself, as the middle of a binary search does from its
 // upper end. While that write is looked at, v counts as below the length: the first value that is not
-// would need one before it. All those writes lie on a way from the first of them to the place asked
-// about, and on none of these ways the length is read anew.
+// would need one before it. Only where the length is never read anew after any of the writes: else a
+// value from before could come back by way of another register, past all that is looked at here.
 fn less_shrinks(c Ranges, v int, off int, length int, b int, k int, fuel int) bool {
+	held := true
 	for n in c.def_from[v]..c.def_from[v + 1] {
 		at := c.def_at[n]
 		if at == 0 { return false }
 		db := at >> 32
 		dk := (at & 4294967295) - 1
 		if _shrinks(c, c.blocks[db].insts[dk], at, v) { continue }
+		if final(c, length, db, dk) { continue }
+		held = false
 		// Between the two places nothing may read the length anew.
-		if !final(c, length, db, dk) && !steady(c, length, db, dk, b, k) { return false }
+		if !steady(c, length, db, dk, b, k) { return false }
 	}
-	append(c.held_v, v)
-	append(c.held_off, off)
+	if held {
+		append(c.held_v, v)
+		append(c.held_off, off)
+	}
 	good := true
 	for n in c.def_from[v]..c.def_from[v + 1] {
 		at := c.def_at[n]
@@ -118,8 +123,10 @@ fn less_shrinks(c Ranges, v int, off int, length int, b int, k int, fuel int) bo
 			break
 		}
 	}
-	remove(c.held_v, len(c.held_v) - 1)
-	remove(c.held_off, len(c.held_off) - 1)
+	if held {
+		remove(c.held_v, len(c.held_v) - 1)
+		remove(c.held_off, len(c.held_off) - 1)
+	}
 	return good
 }
 

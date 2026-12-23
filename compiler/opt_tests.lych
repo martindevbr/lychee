@@ -502,9 +502,15 @@ test "a binary search needs no check of its index" {
 	append(g.blocks[2].insts, ot_jmp(4))
 	g.blocks[2].insts[2] = ot_load(5, 0, 0, ir.IS_LEN)
 	assert left(g) == 1
-	// The same search again and again, with a list that is read anew before each: v9 counts.
-	o := _halving(0, ot_reg(5), ir.CC_LT, 2)
-	o.blocks[5].insts = [ot_bin(ir.IB_ADDO, 9, ot_reg(9), 1), ot_br(ir.CC_LT, ot_reg(9), 100, 0, 6)]
-	append(o.blocks, ir.Block{insts: [ot_ret(ot_reg(2))]})
-	assert left(o) == 0
+}
+
+test "a value from before the length was read again comes back by another register" {
+	// while true { v5 = len; v2 = 0; if p { v2 = v1 - 1 }; v1 = v5; if q { v1 = v2 }; v3 = v1 - 1;
+	// if v3 >= 0 { trap if v3 >= v5 } }: v2 may still be from the longer list.
+	check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(3), b: ot_reg(5)}
+	f := ot_func([0, 7, 8], 12, [[ot_mov(1, 0), ot_jmp(1)], [ot_load(5, 0, 0, ir.IS_LEN), ot_mov(2, 0), ot_br(ir.CC_EQ, ot_reg(7), 1, 2, 3)], [ot_bin(ir.IB_ADDO, 4, ot_reg(1), -1), ot_mov(2, ot_reg(4)), ot_jmp(3)], [ot_mov(1, ot_reg(5)), ot_br(ir.CC_EQ, ot_reg(8), 1, 4, 5)], [ot_mov(1, ot_reg(2)), ot_jmp(5)], [ot_bin(ir.IB_ADDO, 3, ot_reg(1), -1), ot_br(ir.CC_GE, ot_reg(3), 0, 6, 7)], [check, ot_jmp(7)], [ot_br(ir.CC_NE, ot_reg(7), 9, 1, 8)], [ot_ret(0)]])
+	// The first write of v1 is another one that is no part of it.
+	f.blocks[0].insts[0] = ot_mov(9, 0)
+	opt.ranges(f)
+	assert _checks(f) == 1
 }
