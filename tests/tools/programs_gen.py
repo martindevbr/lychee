@@ -84,6 +84,8 @@ class Gen(Values):
                 out.append(St(["if (", self.ex(BOOL, 2, sc), ") { return ", self.ex(sc.ret, 1, sc, True), " }"]))
             elif sc.fall:
                 out.append(St(["if (", self.ex(BOOL, 2, sc), ') { fail cut("e ${', self.any_of(sc), '}") }']))
+        elif k == 27 and r.randrange(2):
+            self.late(sc, out)
         elif k == 27:
             fs = [f for f in self.funcs if f.fall and self.may_call(f, sc)]
             if fs and not sc.quiet and sc.fn.lines < 30:
@@ -97,6 +99,25 @@ class Gen(Values):
             self.back(sc, out)
         else:
             self.over(sc, out)
+
+    def late(self, sc, out):
+        """An argument whose variable gets another value while the next argument is computed."""
+        muts = [(n, t) for n, t, m in sc.vars if m and t[0] not in ("fn", "opt") and n not in sc.frozen and n not in self.captured]
+        if not muts:
+            return
+        v, t = self.r.choice(muts)
+        b, s = self.type(sc.pkg, 1, False), sc.inner(fall=False)
+        new, got, value, first = self.ex(t, 2, s, True), self.new(), self.ex(b, 1, s, True), self.ex(b, 1, s)
+        if v in self.captured:
+            return
+        # Every way of running it would be wrong in the same way here, so the program itself looks.
+        old = self.new()
+        out.append(St(["%s := %s" % (old, v)]))
+        out.append(St(blocks=[([got + " := both(%s, odd(" % v, first, ", %d) catch e {" % self.r.randrange(4)], [St([v + " = ", new]), St(["(", value, ")"])])], end="})"))
+        out.append(St(['if !starts_with(%s, kept(%s, 1)) { println("WRONG", %s, %s) }' % (got, old, got, old)]))
+        sc.vars.append((got, STR, True))
+        if not sc.quiet and sc.fn.lines + sc.mult < 50:
+            out.append(self.show(sc, X(STR, [got], '"z"')))
 
     def over(self, sc, out):
         """What a field had is in use after a call that may have given it another value."""
@@ -295,7 +316,7 @@ class Gen(Values):
         v = self.new()
         out.append(St(["%s := json_decode[%s](json_encode(%s)) or %s" % (v, self.ty(t, sc.pkg), n, n)]))
         if not sc.quiet:
-            out.append(self.show(sc, X(BOOL, ["%s == %s" % (v, n)], "true")))
+            out.append(St(['if %s != %s { println("WRONG", %s, %s) }' % (v, n, v, n)]))
         sc.vars.append((v, t, True))
 
     # ---- definitions ----
@@ -315,7 +336,10 @@ class Gen(Values):
         f = Func(pkg, "give_" + name.lower(), [("x", me), ("y", me)], STR)
         f.mut, f.cost = {("field", ft) for _, ft in fs}, 12
         self.funcs.append(f)
-        return St([renew]), St([give]), St(blocks=[(["struct %s {" % name], [St(["%s %s" % (n, self.ty(t, pkg))]) for n, t in fs])])
+        # The last use of y is there only when b is false.
+        once = "fn once_%s(x %s, b bool) bool {\n\ty := %s{%s}\n\treturn b || len([y]) != 1\n}" % (name.lower(), name, name, ", ".join("%s: x.%s" % (n, n) for n, _ in fs))
+        self.funcs.append(Func(pkg, "once_" + name.lower(), [("x", me), ("b", BOOL)], BOOL))
+        return St([renew]), St([give]), St([once]), St(blocks=[(["struct %s {" % name], [St(["%s %s" % (n, self.ty(t, pkg))]) for n, t in fs])])
 
     def enum(self, pkg, name, names):
         r = self.r
@@ -433,6 +457,8 @@ class Gen(Values):
             "fn kept[T](x T, n int) str {\n\tif n > 0 { return kept(x, n - 1) }\n\treturn cut(str(x))\n}",
             "fn grown[T](xs []T, v T, n int) {\n\tif n > 0 { grown(xs, v, n - 1) }\n\tappend(xs, v)\n\treverse(xs)\n}",
             "fn moved[T](xs []T, v T, i int) str {\n\tif i < 0 { return moved(xs, v, -i) }\n\ta := xs[i]\n\tgrown(xs, v, 9)\n\tb := xs[i]\n\treturn kept(a, 1) + kept(b, 1)\n}",
+            "fn odd[T](x T, n int) !T {\n\tif n % 2 == 1 { fail \"odd ${n}\" }\n\treturn x\n}",
+            "fn both[A, B](a A, b B) str { return cut(kept(a, 1) + kept(b, 1)) }",
             "fn pick[T](c bool, a T, b T) T {\n\tif c { return a }\n\treturn b\n}",
             "fn twice[T](x T, f fn(T) T) T { return f(f(x)) }",
             "fn boxed[T](xs []T) Box[T] {\n\tb := Box[T]{all: xs, last: none}\n\tif len(xs) > 0 { b.last = xs[len(xs) - 1] }\n\treturn b\n}",

@@ -108,6 +108,8 @@ def fault(way, got, want):
         return f"{way}: trap: " + re.sub(r"'[^']*'|\d+| in \S+", "_", m.group(1))[:60]
     if code:
         return f"{way}: exit code {code}"
+    if re.search(r"^WRONG", text, re.M):
+        return f"{way}: is wrong by its own account"
     if re.search(r"leaked", text):
         return f"{way}: leaks"
     return "" if want is None or body(got) == body(want) else f"{way}: prints something else"
@@ -345,6 +347,7 @@ def plant(a, ways):
 
 
 def main():
+    sys.stdout.reconfigure(errors="backslashreplace")
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30), help="of the first program; the others follow")
     ap.add_argument("--programs", type=int)

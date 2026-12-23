@@ -26,10 +26,10 @@ class X:
 
 class St:
     """parts for a plain statement; blocks [(head parts, [St])] for one with blocks inside."""
-    __slots__ = ("parts", "blocks")
+    __slots__ = ("parts", "blocks", "end")
 
-    def __init__(self, parts=None, blocks=None):
-        self.parts, self.blocks = parts, blocks
+    def __init__(self, parts=None, blocks=None, end="}"):
+        self.parts, self.blocks, self.end = parts, blocks, end
 
 
 def text_of(parts):
@@ -45,7 +45,7 @@ def render(sts, depth, out):
         for head, body in s.blocks:
             out.append(tab + text_of(head))
             render(body, depth + 1, out)
-        out.append(tab + "}")
+        out.append(tab + s.end)
 
 
 class Func:
