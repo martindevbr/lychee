@@ -49,6 +49,7 @@ db_begin(db Db)              starts a transaction
 db_commit(db Db) !           writes every change since db_begin, all of them or none
 db_rollback(db Db)           drops every change since the outermost db_begin
 db_transaction(db, f) !T     runs f, a fn() !T: commits when it returns, rolls back when it fails
+db_snapshot(db, f) !T        runs f, a fn() !T, whose reads all see one state; for several threads
 ```
 
 `db_transaction` is the one to use when a step in between can fail. After `db_begin`, a `?` that leaves the function skips `db_commit`, and everything written from then on waits for a commit that never comes and is lost when the program ends.
@@ -63,9 +64,27 @@ id := db_transaction(db, () => {
 
 `f` has to return a value, `true` when there is nothing to tell. A `db_transaction` inside another is part of it.
 
-A `Db` works only in the thread that opened it. Used in another one it stops the program (in a handler of `http_serve`, the request) with a message: each copy would have a cache of its own over the same file.
+See [Several threads](#several-threads) for transactions of threads beside each other.
 
 Outside a transaction each change is committed on its own, which means a wait for the disk. Put many changes between `db_begin` and `db_commit` to write them in one go: that is hundreds of times faster. Transactions nest: an inner `db_commit` does nothing, the outer one writes. `db_close` drops a transaction that was never committed. When the log cannot be written, for instance because the disk is full, `db_commit` fails, the transaction is rolled back and the database keeps its state before `db_begin`. Reads inside a transaction see its own changes.
+
+## Several threads
+
+Open the database once and give the `Db` to the threads, as an argument of `spawn`, over a channel or in the state of `http_serve`: each works with a copy that has a cache of its own (up to 4 MB, 16 MB in the thread that opened it) over the same file.
+
+```
+db := db_open("app.db")?
+t := spawn(import_orders, db)                // fn import_orders(db Db) !
+n := db_count(db, Query{table: "orders"})    // waits for nobody
+```
+
+- Reads never wait for writers, nor writers for reads. Each read (`db_get`, `db_select`, ...) sees the state after some commit, whole. To see one state in several reads, put them into `db_snapshot`, or into `db_transaction` when a write depends on them.
+- One transaction at a time: `db_begin`, `db_transaction` and each write outside of them wait for the transaction of another thread, in the order in which they came. So keep slow work out of a transaction. After 10 s of waiting a line goes to stderr.
+- "Read, decide, write" belongs into one `db_transaction`. A write inside `db_snapshot` stops with an error when another thread has written since its start, because it could rest on old data.
+- A thread that ends inside a transaction, or a request that a runtime error ends, drops it. A `?` between `db_begin` and `db_commit` does not: the others wait until this thread commits or rolls back. `db_transaction` has no such gap.
+- `db_close` closes the database for all threads.
+
+While threads read, a commit keeps the pages that it changes in memory as they were, until nobody needs them. That is a sixteenth of the memory of the machine at most (or 64 MB, where that is more). A thread that holds one state while more than that changes gets a runtime error at its next read. A commit that changes more than 64 MB of existing pages waits for the threads that read, 10 s at most, and threads that begin to read wait for it.
 
 ## Tables
 
@@ -151,11 +170,13 @@ Fields left out of a `Query` literal are empty, zero or `none`, so a query names
 
 The file is a B+tree of 4096-byte pages. A commit first appends the images of the changed pages to the log, as one record with a checksum, and waits until the log is on the disk (`FlushFileBuffers` on Windows, `fdatasync` on Linux, as SQLite does: the data and the length of the file, not its times). Then it writes the pages into the main file. When the log passes 4 MB the main file is synced and the log starts over. `db_open` replays every complete record of the log, so after a crash, at any moment, each transaction is either fully there or not at all; a record cut short or damaged is ignored with every record after it. A page image of the main file that a crash left half written is replaced by the log. The log and the main file carry the same number, a random one for each database that goes up each time the log starts over, so a log that a deleted or replaced file left behind is dropped and never mixed into another database. A file that is no database is refused and left as it is, with its log. `tests/tools/db_power.py` checks this by losing, at hundreds of moments of a run, any part of what was not synced yet. Up to 4095 page images (16 MB) are cached in memory and searched in place; the pages a transaction changes stay in memory until it commits, or until they take a quarter of the memory of the machine (or of its container; at least 32,768 pages): then they go to the log, where they count for nothing until the commit adds the head of the record. From then on the changes of the transaction wait in memory, where reads see them, and go into the tree in the order of their keys, many at a time, so that keys in random order do not write the same pages again and again. The entries of indexes wait in memory and are written in order, 20,000 at a time, before anything reads them and at the commit, so that rows in any order change each page of an index only once or twice. `tests/tools/db_model.py` compares random work with a map, on a copy of the library with limits a thousand times smaller, and checks that each page of the file is used exactly once.
 
+With several threads the file is written in the same way. Before a commit writes its pages it copies what they held into shared memory, with the number of the commit. A reader notes the number of the last commit in a slot, reads a page from the file and then looks whether a commit after its own state had put that page aside; if so it takes that copy. Each commit adds the numbers of its pages to a ring, from which every thread learns what to drop from its cache. `tests/tools/db_threads.py` runs random schedules with limits a thousand times smaller and compares every state that a reader sees with a model; `db_power.py --threads 4` and `docs/bench/db_crash.sh` with threads do the same for power failures and killed programs.
+
 Keys of the tables live in the same tree as the keys of `db_put`, under a different first byte, so they never collide. A row is one entry; an index is one entry per row, its key built from the value and the id.
 
 ## Limits
 
-- One program at a time, and one thread: there is no sharing between processes and no locking inside a program.
+- One program at a time: there is no sharing between processes. The threads of a program share a database, one transaction after the other.
 - A transaction of any size works. It may take a quarter of the memory of the machine, or some 700 MB where that is more. Past that it goes on with less: inserting four million random keys took 18 to 25 s with the limit forced down to 32,768 pages, and 11 to 14 s all in memory; deleting nine tenths of them, 47 to 59 s against 12 to 17 s, because each `db_delete` reads a page to say whether the key was there.
 - A program that shares its data with others has to serve it, with `http_serve` for instance.
 - An index keeps the first 400 bytes of a text value. Queries still compare whole values, but rows whose indexed values share their first 400 bytes come out of an index in id order.

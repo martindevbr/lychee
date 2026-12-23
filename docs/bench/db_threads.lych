@@ -1,0 +1,87 @@
+// std/db with several threads: reads beside each other, reads beside a writer, and writers in turn.
+// Run: lychee build docs/bench/db_threads.lych -o db_threads && ./db_threads [dir]
+import "std/db"
+import "std/fs"
+
+const ROWS = 20000
+
+struct Job {
+	db Db
+	until int
+	kind str
+	me int
+	out chan int
+}
+
+// Works until the time is over. A reader looks up keys, or reads the page of a list: 20 rows by an index.
+fn work(j Job) {
+	n := 0
+	while time_ms() < j.until {
+		if j.kind == "get" {
+			for i in 0..100 { if db_get(j.db, "k${(n * 7919 + i * 31) % ROWS}") == none { n -= 1 } }
+			n += 100
+		} else if j.kind == "page" {
+			n += len(db_select(j.db, Query{table: "notes", where: "user", eq: "user${n % 1000}", limit: 20})) / 20
+		} else {
+			db_put(j.db, "w${j.me}-${n % 1000}", "value ${n}") catch e { println(e) }
+			n += 1
+		}
+	}
+	send(j.out, n)
+}
+
+fn run_all(db Db, kinds []str) []int {
+	ms := 2000
+	ts := make([]int, 0)
+	outs := make([]chan int, 0)
+	until := time_ms() + ms + 100
+	for i, k in kinds {
+		append(outs, make(chan int))
+		append(ts, spawn(work, Job{db: db, until: until, kind: k, me: i, out: outs[i]}))
+	}
+	got := map(outs, c => (recv(c) or 0) * 1000 / ms)
+	for t in ts { wait(t) }
+	return got
+}
+
+fn total(xs []int) int {
+	n := 0
+	for x in xs { n += x }
+	return n
+}
+
+fn main() ! {
+	dir := "."
+	if len(args()) > 0 { dir = args()[0] }
+	path := "${dir}/threads.db"
+	delete_file(path) catch e { }
+	db := db_open(path)?
+	db_index(db, "notes", "user")?
+	db_begin(db)
+	for i in 0..ROWS {
+		db_put(db, "k${i}", "value of key number ${i}")?
+		db_insert(db, "notes", db_fields(["user", "user${i % 1000}", "body", "the text of note ${i}"]))?
+	}
+	db_commit(db)?
+	for kind in ["get", "page"] {
+		for n in [1, 2, 4, 8, 12] {
+			alone := total(run_all(db, repeat_list(kind, n, "")))
+			both := run_all(db, repeat_list(kind, n, "put"))
+			println("${pad_right(kind, 5)} ${pad_left(str(n), 2)} threads ${pad_left(str(alone), 9)}/s, beside a writer ${pad_left(str(total(both[..n])), 9)}/s and ${pad_left(str(both[n]), 6)} commits/s")
+		}
+	}
+	for n in [1, 2, 4, 8] {
+		each := run_all(db, repeat_list("put", n, ""))
+		sort_ints(each)
+		println("put   ${pad_left(str(n), 2)} threads ${pad_left(str(total(each)), 9)} commits/s, each ${each[0]} to ${each[n - 1]}")
+	}
+	db_close(db)
+	delete_file(path)?
+}
+
+fn repeat_list(s str, n int, last str) []str {
+	out := make([]str, 0)
+	for i in 0..n { append(out, s) }
+	if last != "" { append(out, last) }
+	return out
+}

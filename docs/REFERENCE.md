@@ -978,7 +978,7 @@ while true {
 `import "std/db"` (an embedded database in one file, crash safe; details in docs/modules/db.md):
 
 ```
-db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time
+db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time, any thread of it
 db_close(db Db)                        writes everything, removes the log
 db_compact(db Db) !                    gives the space of deleted data back at once; it also happens by itself when most of the file is free
 db_put(db Db, key str, value str) !    keys up to 999 bytes, values of any length; any bytes
@@ -988,6 +988,7 @@ db_scan(db Db, from str, to str, limit int) []DbItem     from <= key < to in byt
 db_prefix(db Db, prefix str, limit int) []DbItem        struct DbItem { key str, value str }
 db_begin(db Db)    db_commit(db Db) !    db_rollback(db Db)     group changes; they nest, the outer commit writes
 db_transaction(db, () => { ... return x }) !T     the same as one call: rolls back when a step fails
+db_snapshot(db, () => { ... return x }) !T        threads share one Db (spawn copies it); all reads in here see one state
 
 db_fields(pairs []str) map[str]str                  db_fields(["title", t, "user", u])
 db_insert(db Db, table str, row T) !int   row: map[str]str or a struct; returns the new id (1, 2, 3...) and sets row["id"]

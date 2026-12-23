@@ -8,8 +8,17 @@
 // and the end is cut off. It takes time in line with the size of the file and needs room on the
 // disk for the pages that move. Removing much and committing does it alone in small databases.
 fn db_compact(db Db) ! {
-	__db_check(db)
+	__db_mine(db)
 	if db.depth > 0 { fail "db: db_compact inside a transaction" }
+	__db_take(db)
+	__db_shrink(db) catch e {
+		__db_leave(db)
+		fail e
+	}
+	__db_leave(db)
+}
+
+fn __db_shrink(db Db) ! {
 	__db_begin(db)
 	__db_move_all(db) catch e {
 		db_rollback(db)
@@ -25,7 +34,7 @@ fn db_compact(db Db) ! {
 fn __db_tidy(db Db) {
 	if !db.open || db.depth > 0 || db.free == 0 || db.npages < 64 { return }
 	if db.nfree < 0 { __db_count_free(db) }
-	if db.nfree * 2 > db.npages && db.npages - db.nfree <= __DB_FRAMES { db_compact(db) catch e { } }
+	if db.nfree * 2 > db.npages && db.npages - db.nfree <= __DB_FRAMES { __db_shrink(db) catch e { } }
 }
 
 // The free pages of a file whose first page does not say how many there are.
