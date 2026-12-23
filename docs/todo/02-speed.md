@@ -6,7 +6,9 @@ Where it stands: [the scoreboard](../MEASUREMENTS.md#scoreboard), measured with 
 
 **In short:** loops that count up or down, binary searches and loops that fill a new list keep no index checks that the values settle.
 
-**What is missing:** checked products and sums set the pace of a matrix product written with `i * n + j` (1.6 times gcc). `words of a text` is 1.9 times gcc, which makes a copy of the loop for each state of a flag. Loops that call a function which changes lists read their lengths again. The table is in [BACKEND.md](../BACKEND.md).
+Since 0.30 a loop has a copy for each state of a flag that it carries, and a matrix product written with `i * n + j` steps its addresses.
+
+**What is missing:** `running` (1.3 times gcc) and `sieve` (1.14 times), and the matrix product (1.15 times), whose sums of unknown numbers keep their overflow checks. A flag set to an unknown value, as in `last = is_space(c)`, gets no copies. The speed of the new loops on ARM64 and as WebAssembly has not been measured. The table is in [BACKEND.md](../BACKEND.md).
 
 ## 2.3 Function literals without overhead (P3, M)
 
