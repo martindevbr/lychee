@@ -251,8 +251,11 @@ test "every operation, two lanes at a time" {
 		for k in 8..16 { assert t.d[k] == 5000 + k }
 		for k in 19..30 { assert t.x[k] == 6000 + k }
 	}
-	// Nothing was left out.
-	for op in ir.VP_CONST..ir.VP_FMOST + 1 { assert (seen[op] or 0) > 10 }
+	// Nothing was left out. Lanes of one byte are for x86-64 alone so far.
+	for op in ir.VP_CONST..ir.VP_FMOST + 1 {
+		if op >= ir.VP_ANDN && op <= ir.VP_STOP { continue }
+		assert (seen[op] or 0) > 10
+	}
 }
 
 fn _program_around() !lower.Cx {
