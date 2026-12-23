@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **New module `std/oauth`:** sign in with an OpenID provider or GitHub, and passkeys. Tested against false providers and the virtual device of a browser, not yet against a real provider.
+- **gzip, zlib and zip pack in a third to almost half less time,** with files as large as zlib's for logs and text, smaller for JSON and 3% larger for programs.
+
 ## 0.22.0
 
 Two repairs, one of them of security, and a compiler in packages. Please update if a web program of yours redirects to an address that a visitor can choose, or if two of its packages have types of the same name.
