@@ -895,6 +895,7 @@ print(x) println(x)                 any value; structs, enums, lists and maps pr
 len(x)                              str, list or map
 append(xs, v)                       adds v at the end, in place; xs = append(xs, v) works too
 remove(xs, i)                       removes the item at index i, in place
+pop(xs) T                           removes the last item and gives it; an empty list stops the program
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
 str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions

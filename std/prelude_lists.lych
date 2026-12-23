@@ -423,3 +423,34 @@ fn __append_all[T](xs []T, more []T) []T {
 	for x in more { append(xs, x) }
 	return xs
 }
+
+// Takes the last element off a list, in place, and gives it. An empty list stops the program.
+fn pop[T](xs []T) T {
+	v := xs[len(xs) - 1]
+	remove(xs, len(xs) - 1)
+	return v
+}
+
+// What the compiler calls for pop(xs), with the place for the message. The list hands its
+// reference to the element on.
+fn __pop8(xs int, where str) int {
+	n := __ld(xs) - 1
+	if n < 0 { __trap("index out of bounds", where) }
+	__st(xs, n)
+	return __ld(__ld(xs + 16) + n * 8)
+}
+
+// The same for references: a list that may lose one (compiler/lower/lower.lych).
+fn __popr(xs int, where str) int {
+	return __pop8(xs, where)
+}
+
+fn __pop1(xs int, where str) int {
+	n := __ld(xs) - 1
+	if n < 0 { __trap("index out of bounds", where) }
+	b := __ld(xs + 16) + n
+	v := __ldb(b)
+	__stb(b, 0)
+	__st(xs, n)
+	return v
+}

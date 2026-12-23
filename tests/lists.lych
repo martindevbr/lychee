@@ -398,3 +398,74 @@ test "a call in a loop that changes the list" {
 	assert __try(past_end, s) != ""
 	assert s.count == 2 * (1 + 2 + 3 + 4 + 5) && len(s.items) == 5
 }
+
+// ---- pop ----
+
+enum Leaf {
+	Bare
+	Said(str)
+}
+
+fn top[T](xs []T) T { return pop(xs) }
+
+// The last element goes with the reference that the list had.
+fn take_kids(xs []Node) []Node {
+	return pop(xs).kids
+}
+
+test "pop gives the last element of any type" {
+	a := [1, 2, 3]
+	assert pop(a) == 3 && a == [1, 2] && a.pop() == 2 && len(a) == 1
+	b := ["x", "y${len(a)}"]
+	assert pop(b) == "y1" && pop(b) == "x" && b == []
+	c := bytes("abc")
+	assert pop(c) == 'c' && str(c) == "ab"
+	push(c, "z")
+	assert str(c) == "abz"
+	d := [true, false]
+	assert !pop(d) && pop(d) && len(d) == 0
+	e := [1.5, 2.5]
+	assert pop(e) + pop(e) == 4.0
+	var f []?int = [1, none, 3]
+	assert pop(f) == 3 && pop(f) == none && (pop(f) or 9) == 1
+	g := [Bare, Said("q${len(a)}")]
+	assert pop(g) == Said("q1") && pop(g) == Bare
+	m := {"a": [1, 2]}
+	assert pop(m["a"]) == 2 && m["a"] == [1] && top(m["a"]) == 1 && len(m["a"]) == 0
+	fs := [fn(x int) int { return x + 1 }, fn(x int) int { return x * a[0] * 7 }]
+	assert pop(fs)(3) == 21 && pop(fs)(3) == 4
+}
+
+test "what pop took off is freed when nobody holds it" {
+	before := live_objects()
+	for i in 0..3 {
+		xs := [Node{label: "a${i}", kids: [Node{label: "k${i}"}]}, Node{label: "b${i}"}, Node{label: "c${i}"}]
+		same := xs
+		pop(xs)
+		last := pop(xs)
+		kids := take_kids(xs)
+		assert last.label == "b${i}" && kids[0].label == "k${i}" && len(same) == 0
+		rows := [[1, i], [3]]
+		first := rows[1]
+		append(first, 4)
+		assert pop(rows) == [3, 4] && pop(rows[0]) == i
+		append(rows, first)
+		rows[0] = pop(rows)
+		assert rows == [[3, 4]]
+	}
+	assert live_objects() == before
+}
+
+test "a stack" {
+	stack := [1]
+	n := 0
+	while len(stack) > 0 {
+		v := pop(stack)
+		n += v
+		if v < 1000 {
+			append(stack, v * 2)
+			append(stack, v * 2 + 1)
+		}
+	}
+	assert n == 1999000
+}

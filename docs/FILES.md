@@ -35,11 +35,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | check/assign | 220 | Checks assignments and the forms that change a value in place |
-| check/call | 420 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/call | 440 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/check | 420 | Name resolution and type checking |
 | check/consts | 100 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 440 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 580 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 590 | Checks function literals and calls of generic functions, variants and structs |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/match | 280 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
@@ -366,7 +366,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
 | prelude_heap | 420 | Core library: the heap |
 | prelude_large | 200 | Core library: large blocks of the heap, which grow in place |
-| prelude_lists | 420 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_lists | 460 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 420 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 500 | Core library: map, filter, fold and sorting |

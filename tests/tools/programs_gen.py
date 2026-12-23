@@ -227,6 +227,16 @@ class Gen(More):
             i = r.randrange(2)
             out.append(St(blocks=[(["if len(%s) > %d && len(%s) < 20 {" % (p, i, p)], [
                 self.show(sc, X(STR, ["moved(%s, " % p, self.ex(t[1], 1, sc), ", %d)" % i], '"z"'))])]))
+        elif k == 3 and r.randrange(2):
+            # The last element, which may be the only one that holds it.
+            v = self.new()
+            if r.randrange(3) == 0:
+                out.append(St(["%s := emptied(%s)" % (v, p)]))
+                sc.vars.append((v, t, True))
+            else:
+                out.append(St(["var %s %s = " % (v, self.ty(t[1], sc.pkg)), self.ex(t[1], 1, sc, True)]))
+                out.append(St([r.choice(["if len(%s) > 0 { %s = pop(%s) }" % (p, v, p), "if len(%s) > 1 { pop(%s) }" % (p, p)])]))
+                sc.vars.append((v, t[1], True))
         elif k == 3:
             out.append(St(["if len(%s) > 2 { remove(%s, %d) }" % (p, p, r.randrange(3))]))
         elif k == 4 and r.randrange(2):
@@ -495,6 +505,7 @@ class Gen(More):
             "fn tame(x float) float {\n\tif !(x > -1000000.0) { return -1000000.0 }\n\treturn min(x, 1000000.0)\n}",
             "fn at[T](xs []T, i int, d T) T {\n\tif len(xs) == 0 { return d }\n\treturn xs[abs(i % len(xs))]\n}",
             "fn refill[T](xs []T, v T) {\n\twhile len(xs) > 0 { remove(xs, len(xs) - 1) }\n\tappend(xs, v)\n}",
+            "fn emptied[T](xs []T) []T {\n\tout := make([]T, 0)\n\twhile len(xs) > 0 { append(out, pop(xs)) }\n\treturn out\n}",
             "fn kept[T](x T, n int) str {\n\tif n > 0 { return kept(x, n - 1) }\n\treturn cut(str(x))\n}",
             "fn grown[T](xs []T, v T, n int) {\n\tif n > 0 { grown(xs, v, n - 1) }\n\tappend(xs, v)\n\treverse(xs)\n}",
             "fn moved[T](xs []T, v T, i int) str {\n\tif i < 0 { return moved(xs, v, -i) }\n\ta := xs[i]\n\tgrown(xs, v, 9)\n\tb := xs[i]\n\treturn kept(a, 1) + kept(b, 1)\n}",
