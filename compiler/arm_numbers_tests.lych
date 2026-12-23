@@ -1,0 +1,224 @@
+// Tests of the ARM64 machine code for long numbers against std/big, most of all where a carry is rare: numbers full of ones
+// or zeros, and those next to the modulus.
+
+import "std/big"
+import "std/host"
+import "arm_asm.lych"
+import "arm_memory.lych"
+import "arm_numbers.lych"
+import "arm_sim.lych"
+import "arm_x25519.lych"
+import "x64_asm.lych"
+
+const AZ_BASE = 0x40000000
+const AZ_AT = 32768
+
+struct AzCode {
+	s AxSim
+	t AxThread
+}
+
+fn _load(name str) AzCode {
+	a := xm_asm([])
+	au_stub(a, name)
+	return _ready(a)
+}
+
+fn _ready(a XmAsm) AzCode {
+	assert am_resolve(a)
+	mem := make([]byte, 65536)
+	for k, c in a.code { mem[k] = c }
+	t := AxThread{id: 1, pc: 0, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+	s := AxSim{mem: mem, base: AZ_BASE, low: AZ_BASE, pages: make([]byte, 18, byte(7)), text: AZ_BASE, code: make([]?AdInst, len(a.code) / 4), threads: [t], host: AxHost{handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1}
+	return AzCode{s: s, t: t}
+}
+
+// The address of buffer k, of up to 1024 bytes.
+fn _at(k int) int {
+	return AZ_AT + 1024 * k
+}
+
+fn _run(c AzCode, args int) {
+	for k in 0..args { c.t.x[k] = AZ_BASE + _at(k) }
+	c.t.x[30] = AZ_BASE + 65536
+	c.t.x[32] = AZ_BASE + 60000 & -16
+	c.t.pc = AZ_BASE
+	// Going back to where no code is counts as a fault: that of the run before.
+	c.s.fault = 0
+	ax_run(c.s, c.t, 1000000)
+	assert c.t.pc == AZ_BASE + 65536
+}
+
+fn _put(c AzCode, k int, off int, x Big, words int) {
+	low := big_shl(big(1), 32)
+	for j in 0..2 * words {
+		q := big_divmod(x, low)
+		mem_put32(c.s.mem, _at(k) + off + 4 * j, big_int(q.rem) or 0)
+		x = q.quo
+	}
+}
+
+fn _get(c AzCode, k int, words int) Big {
+	x := big(0)
+	for j in 0..2 * words { x = big_add(big_shl(x, 32), big(mem_get32(c.s.mem, _at(k) + 4 * (2 * words - 1 - j)))) }
+	return x
+}
+
+fn _ones(bits int) Big {
+	return big_sub(big_shl(big(1), bits), big(1))
+}
+
+fn _some(bits int) Big {
+	x := big(0)
+	for _ in 0..bits / 16 { x = big_add(big_shl(x, 16), big(random(65536))) }
+	// Often long runs of ones or zeros inside.
+	if random(2) == 0 {
+		run := _ones(1 + random(bits - 1))
+		if random(2) == 0 { x = big_sub(big_mul(big_div(x, run), run), big(0)) } else { x = big_mod(big_mul(run, big_shl(big(1), random(bits))), big_shl(big(1), bits)) }
+	}
+	return x
+}
+
+fn _modulus(c AzCode, n Big, k int, p256 bool) {
+	// -1/n mod 2^64, each step doubles the bits that are right.
+	word := big_shl(big(1), 64)
+	inv := big_mod(big_neg(big_inv_mod(n, word)), word)
+	_put(c, 3, 0, inv, 1)
+	mem_put64(c.s.mem, _at(3) + 8, k)
+	mem_put64(c.s.mem, _at(3) + 16, int(p256))
+	mem_put64(c.s.mem, _at(3) + 24, AZ_BASE + _at(4))
+	_put(c, 3, 40, n, k)
+}
+
+fn _moduli() ![]Big {
+	p256 := big_parse("115792089210356248762697446949407573530086143415290314195533631308867097853951")?
+	p384 := big_parse("39402006196394479212279040100143613805079739270465446667948293404245721771496870329047266088258938001861606973112319")?
+	out := [p256, p384]
+	for k in [2, 3, 4, 5, 6, 8] {
+		// All ones, just above the half, and any odd one with its highest bit.
+		append(out, _ones(64 * k))
+		append(out, big_add(big_shl(big(1), 64 * k - 1), big(1)))
+		append(out, big_add(big_shl(big_add(big_shl(big_div(_some(64 * k - 32), big(2)), 1), big(1)), 0), big_shl(big(1), 64 * k - 1)))
+	}
+	return out
+}
+
+test "products and sums modulo n" {
+	random_seed(4)
+	mul := _load("__mont_mul")
+	add := _load("__mod_add")
+	sub := _load("__mod_sub")
+	for at, n in _moduli()? {
+		k := (big_bits(n) + 63) / 64
+		if big_int(big_mod(n, big(2)))? == 0 { n = big_add(n, big(1)) }
+		if big_bits(n) > 64 * k { continue }
+		for c in [mul, add, sub] { _modulus(c, n, k, at == 0) }
+		r := big_shl(big(1), 64 * k)
+		edges := [big(0), big(1), big_sub(n, big(1)), big_sub(n, big(2)), big_div(n, big(2)), big_sub(r, n), big_mod(_ones(64), n), big_mod(_ones(64 * k - 64), n)]
+		for _ in 0..12 { append(edges, big_mod(_some(64 * k), n)) }
+		for i, x0 in edges {
+			for j, y0 in edges {
+				if i > 7 && j > 7 && i != j { continue }
+				x := big_mod(x0, n)
+				y := big_mod(y0, n)
+				_put(mul, 1, 0, x, k)
+				_put(mul, 2, 0, y, k)
+				_run(mul, 4)
+				z := _get(mul, 0, k)
+				assert big_less(z, n) && big_sign(big_mod(big_sub(big_mul(z, r), big_mul(x, y)), n)) == 0
+				if k != 4 && k != 6 { continue }
+				for c in [add, sub] {
+					_put(c, 1, 0, x, k)
+					_put(c, 2, 0, y, k)
+					_run(c, 4)
+				}
+				assert big_cmp(_get(add, 0, k), big_mod(big_add(x, y), n)) == 0
+				assert big_cmp(_get(sub, 0, k), big_mod(big_sub(x, y), n)) == 0
+			}
+		}
+	}
+}
+
+// The ladder of RFC 7748 as it stands there.
+fn _ladder(z Big, u Big) Big {
+	p := big_sub(big_shl(big(1), 255), big(19))
+	xs := [big(1), u]
+	zs := [big(0), big(1)]
+	for i in 0..255 {
+		bit := big_int(big_mod(big_shr(z, 254 - i), big(2))) or 0
+		if bit == 1 {
+			swap(xs, 0, 1)
+			swap(zs, 0, 1)
+		}
+		a := big_add(xs[0], zs[0])
+		b := big_sub(xs[0], zs[0])
+		aa := big_mod(big_mul(a, a), p)
+		bb := big_mod(big_mul(b, b), p)
+		e := big_sub(aa, bb)
+		da := big_mul(big_sub(xs[1], zs[1]), a)
+		cb := big_mul(big_add(xs[1], zs[1]), b)
+		s := big_mod(big_add(da, cb), p)
+		d := big_mod(big_sub(da, cb), p)
+		xs[1] = big_mod(big_mul(s, s), p)
+		zs[1] = big_mod(big_mul(u, big_mul(d, d)), p)
+		xs[0] = big_mod(big_mul(aa, bb), p)
+		zs[0] = big_mod(big_mul(e, big_add(aa, big_mul(big(121665), e))), p)
+		if bit == 1 {
+			swap(xs, 0, 1)
+			swap(zs, 0, 1)
+		}
+	}
+	return big_mod(big_mul(xs[0], big_pow_mod(zs[0], big_sub(p, big(2)), p)), p)
+}
+
+test "X25519" {
+	random_seed(6)
+	c := _load("__x25519")
+	p := big_sub(big_shl(big(1), 255), big(19))
+	points := [big(0), big(1), big(9), big_sub(p, big(1)), p, big_add(p, big(1)), _ones(255), _ones(128), big_sub(_ones(255), _ones(64))]
+	for _ in 0..12 { append(points, big_mod(_some(256), big_shl(big(1), 255))) }
+	for i, u in points {
+		z := big_mod(_some(256), big_shl(big(1), 254))
+		if i % 5 == 0 { z = _ones(254) }
+		// As x25519 makes a scalar of any 32 bytes.
+		z = big_add(big_mul(big_div(z, big(8)), big(8)), big_shl(big(1), 254))
+		_put(c, 1, 0, z, 4)
+		_put(c, 2, 0, u, 4)
+		_run(c, 3)
+		assert big_cmp(_get(c, 0, 4), _ladder(z, big_mod(u, p))) == 0
+	}
+}
+
+// Two carries or borrows in one sum need numbers next to 2^256, which no scalar leads to on purpose.
+test "sums of X25519" {
+	r := big_shl(big(1), 256)
+	p := big_sub(big_shl(big(1), 255), big(19))
+	edges := make([]Big, 0)
+	for k in [0, 1, 18, 19, 37, 38, 39, 76] {
+		append(edges, big(k))
+		append(edges, big_sub(r, big(k + 1)))
+		append(edges, big_add(p, big(k)))
+		append(edges, big_sub(p, big(k)))
+	}
+	for minus in [false, true] {
+		a := xm_asm([])
+		au_field_sum(a, 0, 1, 2, minus)
+		am_w(a, 0xD65F03C0)
+		c := _ready(a)
+		c.t.x[26] = 38
+		for x in edges {
+			for y in edges {
+				// The numbers stand at the stack pointer of _run.
+				at := (60000 & -16) - AZ_AT
+				_put(c, 0, at + au_slot(1), x, 4)
+				_put(c, 0, at + au_slot(2), y, 4)
+				_run(c, 0)
+				z := big(0)
+				for j in 0..8 { z = big_add(big_shl(z, 32), big(mem_get32(c.s.mem, AZ_AT + at + au_slot(0) + 28 - 4 * j))) }
+				want := big_add(x, y)
+				if minus { want = big_sub(x, y) }
+				assert big_sign(big_mod(big_sub(z, want), p)) == 0
+			}
+		}
+	}
+}

@@ -33,9 +33,10 @@ SIZES = [
     (HELLO, {"linux": 400, "windows": 1024, "wasm": 400, "esp32c3": 768, "esp32s3": 2100}),
     # 22 December 2026: 1.4 KB more for joining texts and freeing memory faster (0e78493).
     # A loop with numbers and texts; a list and an index that may fail; files, JSON, web pages.
-    ("examples/hello.lych", {"linux": 19000, "windows": 20480, "wasm": 9400}),
-    ("examples/primes.lych", {"linux": 19000, "windows": 20480}),
-    ("examples/totals.lych", {"linux": 265000, "windows": 270000}),
+    # And 1.5 KB more for a heap that stays in order over many rounds.
+    ("examples/hello.lych", {"linux": 20480, "windows": 22016, "wasm": 10400}),
+    ("examples/primes.lych", {"linux": 20480, "windows": 22016}),
+    ("examples/totals.lych", {"linux": 267000, "windows": 270000}),
     ("examples/server.lych", {"linux": 128000, "windows": 130000}),
     ("examples/notes.lych", {"linux": 172000, "windows": 174000}),
 ]

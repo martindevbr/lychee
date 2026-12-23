@@ -922,8 +922,9 @@ routine("chacha20_poly1305", "(args): args = [state of ChaCha20, src, dst, group
 
 # ---- modular arithmetic on numbers of k 64-bit limbs, for the signature checks. m points to
 # [-1/n mod 2^64, k, 1 when n is the prime of P-256 or 0, scratch of 2k + 2 words, 0, n...].
-# The results are below n when the operands are. No branch depends on the value of a number,
-# but for the last subtraction of the general product.
+# The results are below n when the operands are. No branch and no address depends on the value of
+# a number: the last subtraction, whether it is needed or not, is always done and chosen from
+# with conditional moves. The primes of RSA keys go through the general product.
 N = 40  # offset of n in m
 
 
@@ -1046,10 +1047,17 @@ routine("mont_mul", "(o, a, b, m): o = a * b / 2^(64k) mod n, for k of 2 and mor
     jnz 8b
     mov rax, [r13 + r12 * 8]
     sbb rax, 0
-    jnc 9f
-    mov rsi, r13
-    mov rcx, r12
-    rep movsq
+    # All ones when the product was below n already: it is taken back, with the same steps.
+    sbb r11, r11
+    xor ecx, ecx
+8:  mov rax, [rdi + rcx * 8]
+    mov rdx, [r13 + rcx * 8]
+    test r11, r11
+    cmovnz rax, rdx
+    mov [rdi + rcx * 8], rax
+    inc rcx
+    cmp rcx, r12
+    jb 8b
 9:  pop rcx
 {POP}
     ret

@@ -6,24 +6,27 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| arm | 280 | Intermediate form to ARM64 machine code, for Linux |
+| arm | 290 | Intermediate form to ARM64 machine code, for Linux |
 | arm_asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm_crypto | 430 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
-| arm_crypto_tests | 120 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
+| arm_crypto_tests | 160 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
 | arm_decode | 420 | Decodes ARM64 instructions, for the simulator |
 | arm_emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
 | arm_func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
 | arm_host | 480 | A simulator of ARM64 programs: system calls, threads and signals |
 | arm_inst | 460 | Instructions of the intermediate form as ARM64 instructions |
 | arm_memory | 280 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
+| arm_numbers | 330 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
+| arm_numbers_tests | 220 | Tests of the ARM64 machine code for long numbers against std/big, most of all where a carry is rare: numbers full of ones or zeros, and those next to the ... |
 | arm_run | 80 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
-| arm_sim | 490 | A simulator of ARM64 programs for Linux on another processor: the instructions |
+| arm_sim | 510 | A simulator of ARM64 programs for Linux on another processor: the instructions |
 | arm_start | 170 | A simulator of ARM64 programs: loads one, and runs its threads in turns until it ends |
 | arm_stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm_sys | 80 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vector | 340 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
-| ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| arm_x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of arm_numbers.lych |
+| ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 190 | From the lowered program to the homes of its registers: what comes before machine code |
 | back_parts | 500 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back_texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
@@ -67,7 +70,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir | 400 | The intermediate form between the typed tree and machine code |
 | ir_tests | 380 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
-| lexer | 510 | Source text to tokens |
+| lexer | 530 | Source text to tokens |
 | load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load_dir | 180 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load_names | 310 | The names each file sees: private names, clashes, `import as` |
@@ -89,7 +92,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 130 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 520 | The Lychee compiler written in Lychee |
+| lyc | 540 | The Lychee compiler written in Lychee |
 | lyc_chip | 90 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | lyc_run | 110 | Part of lyc: runs a program that was just compiled, from a temporary file |
 | lyc_test | 90 | Part of lyc: `test` and `check`, for one file or directory or for several |
@@ -113,7 +116,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_values | 400 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt_vec | 530 | Pass: loops over lists, two or four turns at a time |
 | opt_vec_ops | 230 | Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes them, x64_vec.lych writes them out |
-| parser | 470 | Tokens to syntax tree, or error messages with fix hints |
+| parser | 460 | Tokens to syntax tree, or error messages with fix hints |
 | parser_expr | 470 | Parser of expressions and calls |
 | parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | parser_stmt | 300 | Parser of statements and blocks |
@@ -204,7 +207,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip | 100 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
 | complex | 10 | The complex number that std/linalg and std/solve return |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
-| compress_deflate | 420 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
+| compress_deflate | 480 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
 | compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
 | compress_huffman | 100 | Part of std/compress: Huffman codes for the numbers that deflate has to write |
 | compress_inflate | 430 | Part of std/compress: unpacking deflate (RFC 1951) in pieces of any size |
@@ -217,7 +220,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_gcm | 310 | Part of std/crypto: AES-GCM |
 | crypto_password | 220 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
 | crypto_rsa | 110 | Part of std/crypto: RSA signature checks |
-| crypto_rsa_sign | 210 | Part of std/crypto: making RSA signatures (PSS), in constant time |
+| crypto_rsa_sign | 230 | Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time |
 | crypto_sha512 | 110 | Part of std/crypto: SHA-512 and SHA-384 |
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 150 | Part of std/crypto: X25519 |
@@ -275,6 +278,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | linalg_waves | 180 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | log | 380 | Log lines with a level and fields, counters and times |
 | log_metrics | 250 | Part of std/log: counters and times, given out as text for Prometheus |
+| mail | 130 | Sending mail through a mail server |
+| mail_dkim | 100 | Part of std/mail: signing a message for a domain (DKIM, RFC 6376), with rsa-sha256 |
+| mail_form | 260 | Part of std/mail: a message as a struct becomes the text that travels (RFC 5322 and MIME) |
+| mail_smtp | 380 | Part of std/mail: the address of a mail server, and the conversation with it (SMTP, RFC 5321; submission, RFC 6409 and 8314) |
+| mail_text | 310 | Part of std/mail: the text of a message in the forms that mail can carry: addresses, header lines, quoted-printable and base64 |
 | math | 510 | Floating point math in pure Lychee |
 | math_fma | 160 | Part of std/math: a * b + c rounded once |
 | math_int | 150 | Part of std/math: functions over ints |
@@ -290,7 +298,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_lacks | 70 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
-| os_chip_text | 140 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
+| os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 410 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 160 | Operating system layer for Linux on ARM64: what differs from x86-64 |
@@ -312,7 +320,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 540 | Lychee runtime and core library |
+| prelude | 730 | Lychee runtime and core library |
 | prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
@@ -328,9 +336,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 290 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
-| regex | 350 | Regular expressions without backtracking blowup |
+| regex | 450 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |
-| regex_run | 430 | Part of std/regex: runs a compiled pattern over a text |
+| regex_run | 470 | Part of std/regex: runs a compiled pattern over a text |
 | solve | 430 | Equations, integrals, differential equations, minima, splines, curve fitting |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_fit | 390 | Part of std/solve: fitting a formula to data, minima with bounds, integrals over areas |

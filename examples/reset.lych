@@ -1,0 +1,286 @@
+// Accounts whose password can be set anew by mail: std/web, std/db and std/mail.
+// Run: lychee run examples/reset.lych [port]   then open http://localhost:8075
+// Test: lychee test examples/reset.lych
+//
+// Without MAIL_URL the messages go into the directory "outbox", so nothing is sent while you try
+// it. On a server: MAIL_URL=smtp://user:password@smtp.example.com SITE_URL=https://example.com
+//
+// What matters in such a page, and is easy to forget:
+// - The answer is the same, and as fast, whether there is such an account or not.
+// - The link holds 32 random bytes; the database has only their hash, so a copy of it opens nothing.
+// - A link works once and for an hour. Opening it changes nothing, since programs that check mail
+//   open links too. A new password ends all links and all sessions of the account.
+// - The address in the link comes from a setting, never from the Host header of the request.
+import "std/web"
+import "std/http"
+import "std/db"
+import "std/crypto"
+import "std/encoding"
+import "std/mail"
+import "std/template"
+import "std/fs"
+import "std/json"
+
+const HOUR = 3600
+
+const PAGE = "<!doctype html>
+<html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width\"><title>{{title}}</title>
+<style>body { font: 1rem system-ui; max-width: 24rem; margin: 3rem auto; padding: 0 1rem } input, button { font: inherit; width: 100%; box-sizing: border-box; padding: .5rem; margin: .3rem 0 }</style></head><body>
+<h1>{{title}}</h1>
+{{#note}}<p>{{note}}</p>{{/note}}
+{{#action}}<form method=\"post\" action=\"{{action}}\">
+{{#email}}<input name=\"email\" type=\"email\" placeholder=\"e-mail\" required autocomplete=\"username\">{{/email}}
+{{#password}}<input name=\"password\" type=\"password\" placeholder=\"password\" required autocomplete=\"{{password}}\">{{/password}}
+<button>{{title}}</button></form>{{/action}}
+<p><a href=\"/\">Home</a> · <a href=\"/signup\">Sign up</a> · <a href=\"/login\">Log in</a> · <a href=\"/forgot\">Forgot password</a></p>
+</body></html>"
+
+const LETTER = "<p>Hello,</p>
+<p>somebody asked for a new password for your account. <a href=\"{{link}}\">Choose one here</a>, within an hour.</p>
+<p>If it was not you, do nothing: your password stays as it is.</p>"
+
+struct App {
+	web Web
+	db Db
+	// Messages for the thread that sends them: a mail server may take seconds.
+	box chan Mail
+	site str
+	from str
+}
+
+struct Page {
+	title str
+	note str
+	action str
+	email str
+	// "current-password" or "new-password", "" for no field.
+	password str
+}
+
+// Sends what comes, again after a while when the error is one that passes. A message that must
+// not get lost when the program ends belongs into std/jobs; here the visitor asks again.
+fn postman(m Mailer, box chan Mail) {
+	for mail in box {
+		for try in 1..5 {
+			mail_send(m, mail) catch e {
+				eprintln(e)
+				if !mail_again(e) || stopping() { break }
+				sleep(try * try * 2000)
+				continue
+			}
+			break
+		}
+	}
+	mail_close(m)
+}
+
+fn secret_id(token str) str {
+	return hex_encode(sha256(bytes(token)))
+}
+
+fn user_by(db Db, email str) ?map[str]str {
+	for u in db_select(db, Query{table: "users", where: "email", eq: email, limit: 1}) { return u }
+	return none
+}
+
+// The account of a link that is known and not too old.
+fn user_of(db Db, token str) ?map[str]str {
+	for r in db_select(db, Query{table: "resets", where: "secret", eq: secret_id(token), limit: 1}) {
+		if unix_time() < (parse_int(r["until"] or "") or 0) { return db_row(db, "users", parse_int(r["user"] or "") or 0) }
+	}
+	return none
+}
+
+fn forgot(a App, email str) ! {
+	u := user_by(a.db, email) or make(map[str]str)
+	if len(u) == 0 { return }
+	now := unix_time()
+	open := 0
+	for r in db_select(a.db, Query{table: "resets", where: "user", eq: u["id"]}) {
+		if now >= parse_int(r["until"])? { db_remove(a.db, "resets", parse_int(r["id"])?)? } else { open += 1 }
+	}
+	// Nobody fills the mailbox of somebody else.
+	if open >= 3 { return }
+	token := base64url_encode(random_bytes(32))
+	db_insert(a.db, "resets", {"user": u["id"], "secret": secret_id(token), "until": str(now + HOUR)})?
+	link := "${a.site}/reset/${token}"
+	send(a.box, Mail{
+		from: a.from,
+		to: [email],
+		subject: "Your new password",
+		text: "Hello,\n\nsomebody asked for a new password for your account. Choose one here, within an hour:\n\n${link}\n\nIf it was not you, do nothing: your password stays as it is.\n",
+		html: template_render(LETTER, {"link": link})?,
+		headers: {"Auto-Submitted": "auto-generated"},
+	})
+}
+
+// The new password, the end of all links and of all sessions are one change.
+fn change(db Db, user int, password str) !int {
+	return db_transaction(db, () => {
+		for r in db_select(db, Query{table: "resets", where: "user", eq: str(user)}) { db_remove(db, "resets", parse_int(r["id"])?)? }
+		round := (parse_int((db_row(db, "users", user) or make(map[str]str))["round"] or "") or 0) + 1
+		db_update(db, "users", user, {"password": password_hash(password), "round": str(round)})?
+		return round
+	})?
+}
+
+fn enter(c Ctx, id str, round str) Response {
+	web_login(c, id)
+	c.session["round"] = round
+	return web_redirect(c, "/")
+}
+
+fn weak(password str) bool {
+	return len(password) < 10 || len(password) > 1000
+}
+
+fn handle(req Request, a App) !Response {
+	c := web(req, a.web)
+	if r := c.stop { return r }
+	email := mail_address(lower(trim(c.form["email"] or ""))) or ""
+	password := c.form["password"] or ""
+	new := Page{title: "Sign up", action: "/signup", email: "1", password: "new-password"}
+	login := Page{title: "Log in", action: "/login", email: "1", password: "current-password"}
+	lost := Page{title: "Forgot password", action: "/forgot", email: "1"}
+
+	if route(c, "GET", "/") {
+		u := db_row(a.db, "users", parse_int(c.session["user"] or "") or 0) or make(map[str]str)
+		note := "You are not logged in."
+		// A session from before the last change of the password is worth nothing.
+		if len(u) > 0 && u["round"] == (c.session["round"] or "") { note = "You are logged in as ${u["email"]}." }
+		return web_page(c, PAGE, Page{title: "Accounts", note: note})
+	}
+	if route(c, "GET", "/signup") { return web_page(c, PAGE, new) }
+	if route(c, "GET", "/login") { return web_page(c, PAGE, login) }
+	if route(c, "GET", "/forgot") { return web_page(c, PAGE, lost) }
+	if c.method == "POST" && web_limit(c, c.path[..min(len(c.path), 7)], 20, 600) { return web_text(c, 429, "too many attempts; wait ten minutes") }
+	if route(c, "POST", "/signup") {
+		new.note = "An address and a password of 10 characters or more, please."
+		if email == "" || weak(password) { return web_page(c, PAGE, new) }
+		new.note = "There is an account with this address."
+		if user_by(a.db, email) != none { return web_page(c, PAGE, new) }
+		id := db_insert(a.db, "users", {"email": email, "password": password_hash(password), "round": "1"})?
+		return enter(c, str(id), "1")
+	}
+	if route(c, "POST", "/login") {
+		u := user_by(a.db, email) or {"password": "$scrypt$ln=15,r=8,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}
+		// Checked also without an account, so that both take the same time.
+		if password_check(password, u["password"]) && has(u, "id") { return enter(c, u["id"], u["round"]) }
+		login.note = "Wrong address or password."
+		return web_page(c, PAGE, login)
+	}
+	if route(c, "POST", "/forgot") {
+		if email != "" { forgot(a, email)? }
+		return web_page(c, PAGE, Page{title: "Look into your mailbox", note: "If there is an account with this address, a link is on its way. It works for an hour."})
+	}
+	if route(c, "GET", "/reset/:token") || route(c, "POST", "/reset/:token") {
+		u := user_of(a.db, c.params["token"]) or make(map[str]str)
+		if len(u) == 0 { return web_page(c, PAGE, Page{title: "This link is used or too old", note: "Ask for a new one under Forgot password."}) }
+		form := Page{title: "Choose a password", action: c.path, password: "new-password"}
+		if c.method != "POST" { return web_page(c, PAGE, form) }
+		form.note = "10 characters or more, please."
+		if weak(password) { return web_page(c, PAGE, form) }
+		return enter(c, u["id"], str(change(a.db, parse_int(u["id"])?, password)?))
+	}
+	return web_text(c, 404, "not found")
+}
+
+fn tables(path str) !Db {
+	db := db_open(path)?
+	db_index(db, "users", "email")?
+	db_index(db, "resets", "secret")?
+	db_index(db, "resets", "user")?
+	return db
+}
+
+fn main() ! {
+	port := 8075
+	if len(args()) > 0 { port = parse_int(args()[0])? }
+	m := mail_open(env("MAIL_URL") or "dir:outbox")?
+	a := App{web: web_setup()?, db: tables("accounts.db")?, box: make(chan Mail), site: env("SITE_URL") or "http://localhost:${port}", from: env("MAIL_FROM") or "Accounts <accounts@example.com>"}
+	a.web.https = starts_with(a.site, "https://")
+	t := spawn(postman, m, a.box)
+	println("accounts on ${a.site}")
+	web_serve(port, handle, a)?
+	close(a.box)
+	wait(t)
+	db_close(a.db)
+}
+
+// ---- tests ----
+
+// One visitor: requests with the cookies of the answers before.
+struct Visitor {
+	app App
+	cookie str
+}
+
+fn go(v Visitor, method str, path str, form map[str]str) !Response {
+	r := handle(Request{method: method, path: path, body: query_text(form), headers: {"cookie": v.cookie, "content-type": "application/x-www-form-urlencoded"}}, v.app)?
+	for name, value in r.headers {
+		if starts_with(lower(name), "set-cookie") { v.cookie = split(split(value, "\n")[0], ";")[0] }
+	}
+	return r
+}
+
+fn home(v Visitor) !str {
+	return go(v, "GET", "/", make(map[str]str))?.body
+}
+
+// The messages in a directory of std/mail, in the order in which they were sent.
+fn outbox(dir str) ![]Mail {
+	out := make([]Mail, 0)
+	if !is_dir(dir) { return out }
+	for f in list_dir(dir)? {
+		if ends_with(f, ".json") { append(out, json_decode[Mail](read_file("${dir}/${f}")?)?) }
+	}
+	return out
+}
+
+test "a password is set anew by a link that works once" {
+	at := "${exe_path()}-reset"
+	db := tables(at + ".db")?
+	box := make(chan Mail)
+	t := spawn(postman, mail_open("dir:${at}-outbox")?, box)
+	a := App{web: Web{key: random_bytes(32), no_csrf: ["/"]}, db: db, box: box, site: "https://example.com", from: "Accounts <accounts@example.com>"}
+	ann := Visitor{app: a}
+	other := Visitor{app: a}
+	assert go(ann, "POST", "/signup", {"email": "Ann@Example.org", "password": "first password"})?.status == 303
+	assert contains(home(ann)?, "logged in as ann@example.org")
+
+	// The same answer for an address that nobody has; no message, and three at most for one.
+	known := go(other, "POST", "/forgot", {"email": "ann@example.org"})?.body
+	assert go(other, "POST", "/forgot", {"email": "bob@example.org"})?.body == known
+	for i in 0..4 { go(other, "POST", "/forgot", {"email": "ann@example.org"})? }
+	close(box)
+	wait(t)
+	mails := outbox(at + "-outbox")?
+	assert len(mails) == 3 && mails[0].to == ["ann@example.org"]
+
+	start := find(mails[0].text, "https://example.com/reset/")
+	link := split(mails[0].text[start..], "\n")[0]
+	path := link[len("https://example.com")..]
+	assert contains(mails[0].html, link) && db_count(db, Query{table: "resets", where: "secret", eq: path[7..]}) == 0
+	// To look at the page, twice, uses nothing up, and neither does a password that is too short.
+	for i in 0..2 { assert contains(go(other, "GET", path, make(map[str]str))?.body, "Choose a password") }
+	assert contains(go(other, "POST", path, {"password": "short"})?.body, "10 characters")
+	assert go(other, "POST", path, {"password": "second password"})?.status == 303
+	assert contains(home(other)?, "logged in as ann@example.org")
+	// The old session is over, the link is used, and so are the other ones.
+	assert contains(home(ann)?, "not logged in")
+	assert contains(go(ann, "POST", path, {"password": "third password"})?.body, "used or too old")
+	assert db_count(db, Query{table: "resets"}) == 0
+	assert contains(go(ann, "POST", "/login", {"email": "ann@example.org", "password": "first password"})?.body, "Wrong")
+	assert go(ann, "POST", "/login", {"email": "ann@example.org", "password": "second password"})?.status == 303
+
+	// A link ends by itself.
+	id := db_insert(db, "resets", {"user": "1", "secret": secret_id("abc"), "until": str(unix_time() + 60)})?
+	assert user_of(db, "abc") != none
+	db_update(db, "resets", id, {"until": str(unix_time())})?
+	assert user_of(db, "abc") == none
+
+	db_close(db)
+	delete_file(at + ".db")?
+	for f in list_dir(at + "-outbox")? { delete_file("${at}-outbox/${f}")? }
+	delete_dir(at + "-outbox")?
+}
