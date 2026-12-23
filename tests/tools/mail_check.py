@@ -279,7 +279,7 @@ def cut():
         r = c.send()
         check("a message after the server ended the connection", "id" in r, (i, r))
         s.say = right_
-        t = s.talks[-1]
+        t = s.last
         if i % 3 == 0:
             t.c.sendall(b"421 idle too long\r\n")
         if i % 3 == 2:

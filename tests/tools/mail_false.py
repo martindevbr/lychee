@@ -103,6 +103,7 @@ class Smtp:
                 data, self.buf = b"".join(parts)[:-3], b""
                 check("a dot is doubled", not re.search(rb"(^|\r\n)\.[^.]", data), data[:200])
                 s.got.append((sender, to, re.sub(rb"(^|\r\n)\.\.", rb"\1.", data)))
+                s.last = self
                 self.put("dot", b"250 kept\r\n")
                 sender, to = None, []
             elif word == b"RSET":
@@ -135,7 +136,7 @@ class Server:
         self.tls, self.first, self.offers, self.at_once = tls or first, first, offers, at_once
         self.context = N.context(cert) if self.tls else None
         self.say = say or (lambda talk, place, answer: answer)
-        self.got, self.signed, self.quits, self.talks, self.errors = [], 0, 0, [], []
+        self.got, self.signed, self.quits, self.talks, self.errors, self.last = [], 0, 0, [], [], None
         self.s = socket.socket()
         self.s.bind(("127.0.0.1", 0))
         self.s.listen(64)
