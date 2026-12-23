@@ -8,7 +8,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 **Please update: this repairs a memory fault.**
 
-- **A loop over a list that begins above 0 and whose end is close to the smallest int makes no turn.** With vectors it could write or read behind the list, although the program was right: `i := 2`, `while i < n { a[i] = 1.0; i += 1 }` with an `n` of about -9223372036854775807. A program that takes such an end from outside could be made to crash or worse. It is in all versions from 0.20 to 0.32.1.
+- **A loop over a list that begins above 0 and whose end is close to the smallest int makes no turn.** With vectors it could write or read behind the list, although the program was right: `i := 2`, `while i < n { a[i] = 1.0; i += 1 }` with an `n` of about -9223372036854775807. A program that takes such an end from outside could be made to crash or worse. It is in all versions from 0.19 to 0.32.1.
 
 ## 0.32.1
 
