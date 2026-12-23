@@ -1,0 +1,100 @@
+// Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in.
+
+struct XmAsm {
+	code []byte
+	// offset of each label, once bound
+	labels []int
+	// jumps: offset of the displacement, label, and whether it has one byte
+	jump_at []int
+	jump_to []int
+	jump_short []bool
+	// Which jumps, in order of emission, may use the two-byte form. Empty on the first pass.
+	short []bool
+	// places to fill in: with the offset of data, an import slot, or a function
+	data_at []int
+	data_to []int
+	iat_at []int
+	iat_to []int
+	call_at []int
+	call_to []int
+	// offsets where padding to a 32-byte boundary was inserted before a loop
+	aligns []int
+	// calls: offset of the return address, packed source place, and words pushed below the
+	// frame at that call (by a release stub)
+	site_ret []int
+	site_place []int
+	site_extra []int
+	// the sites that report an error, by their number: __trap finds its place by them
+	site_traps []int
+	// the prologue: offset after each instruction that moves rsp, and the bytes between rsp
+	// and the return address from there on
+	bound_at []int
+	bound_depth []int
+}
+
+fn xm_asm(short []bool) XmAsm {
+	return XmAsm{short: short}
+}
+
+// Appends the low `n` bytes of v, the lowest first.
+fn xm_le(out []byte, v int, n int) {
+	for _ in 0..n {
+		append(out, byte(v & 255))
+		v = v >> 8
+	}
+}
+
+// Writes the low `n` bytes of v at a place that exists.
+fn xm_put(out []byte, at int, v int, n int) {
+	for k in 0..n {
+		out[at + k] = byte(v & 255)
+		v = v >> 8
+	}
+}
+
+fn xm_label(a XmAsm) int {
+	append(a.labels, -1)
+	return len(a.labels) - 1
+}
+
+fn xm_bind(a XmAsm, l int) {
+	a.labels[l] = len(a.code)
+}
+
+// Appends bytes written in hexadecimal; spaces and line breaks between them are skipped.
+fn xm_hex(out []byte, text str) {
+	high := -1
+	for c in text {
+		v := -1
+		if c >= '0' && c <= '9' {
+			v = c - '0'
+		} else if c >= 'a' && c <= 'f' {
+			v = c - 'a' + 10
+		} else if c >= 'A' && c <= 'F' {
+			v = c - 'A' + 10
+		}
+		if v < 0 { continue }
+		if high < 0 {
+			high = v
+		} else {
+			append(out, byte(high * 16 + v))
+			high = -1
+		}
+	}
+}
+
+fn xm_hex_text(code []byte) str {
+	digits := "0123456789abcdef"
+	out := make([]byte, 0)
+	for k, c in code {
+		if k > 0 { append(out, ' ') }
+		append(out, digits[c >> 4])
+		append(out, digits[c & 15])
+	}
+	return str(out)
+}
+
+fn xm_data_ref(a XmAsm, at int, off int) {
+	append(a.data_at, at)
+	append(a.data_to, off)
+}

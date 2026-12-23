@@ -16,218 +16,26 @@ import "back_parts.lych"
 import "crypto_code.lych"
 import "ir.lych"
 import "lower_state.lych"
+import "lower_table.lych"
+import "native.lych"
+import "native_bytes.lych"
+import "native_func.lych"
+import "native_trace.lych"
 import "opt.lych"
 import "opt_flow.lych"
 import "regalloc.lych"
 import "tast.lych"
 import "x64_asm.lych"
 import "x64_func.lych"
-import "x64_operands.lych"
-import "x64_trace.lych"
-
-// Count of a static object: large enough never to reach zero.
-const XM_IMMORTAL = 0x40000000
-
-// What a fixup of the code points to: an offset in the data section, or the import address
-// table slot of the n-th imported function.
-const XF_DATA = 0
-const XF_IAT = 1
-// an offset in the constants, or in the memory that starts as zeros
-const XF_CONST = 2
-const XF_ZERO = 3
-
-// Added to an offset where only one number can be given, to say which of the two it is in.
-const XM_CONSTS = 0x10000000000
-const XM_ZEROS = 0x20000000000
-
-// The program as the file writers take it.
-struct XmOutput {
-	code []byte
-	data []byte
-	// what nothing writes: tables, and texts that only the system reads
-	consts []byte
-	// bytes of memory that start as zeros and are not in the file
-	zeros int
-	// four bytes of the code to fill in with a distance: where, XF_ kind, and what to
-	fix_at []int
-	fix_kind []int
-	fix_to []int
-	// Words of the data section that hold the address of another place in it, as offsets:
-	// where the word is, and where it points. The file writers fill them in.
-	data_at []int
-	data_to []int
-	// Words of the data section that hold the address of code: where the word is, and the
-	// offset of the code. The static objects of named functions used as values.
-	code_at []int
-	code_to []int
-	// imported functions: DLL and symbol
-	dlls []str
-	syms []str
-	// whether the library declares it, not the program
-	trusted []bool
-}
+import "x64_vec.lych"
 
 // ---- program ----
-
-// What the stack trace table says about one function: its index, code range, bytes between
-// its rsp and its return address in the body; the call sites and the prologue are in asm.
-struct XmFrame {
-	func int
-	start int
-	end int
-	depth int
-	asm XmAsm
-}
-
-struct XmGen {
-	p BkProg
-	out XmOutput
-	// import slot of each function, or -1
-	import_of []int
-	fn_off []int
-	// calls to fill in: where in the code, and which function
-	call_at []int
-	call_to []int
-	// data words that hold the address of a function, and which function
-	fn_at []int
-	fn_to []int
-	// data offset of each static object that some emitted instruction uses, or -1
-	static_off []int
-	trap int
-	free int
-	// static string "integer overflow", the message of the checked operations
-	ovf_msg int
-	// LYCHEE_OVF=log: an overflow prints its place and the program goes on with the wrapped
-	// result, to find every place in a program that relies on wrapping; the function that
-	// prints, or -1
-	ovf_log int
-	// the global __cpu_bits, or -1
-	cpu_bits int
-	// whether functions may return ahead of their prologue
-	early bool
-	frames []XmFrame
-	// machine code of each kept function, when it is wanted as text
-	listing []str
-	// bytes of the table of types and of the one for stack traces
-	types int
-	trace int
-}
-
-fn xm_align_data(g XmGen) {
-	while len(g.out.data) % 8 != 0 { append(g.out.data, 0) }
-}
-
-// Adds finished code to the program and turns its local references into program ones.
-fn xm_append(g XmGen, a XmAsm) {
-	base := len(g.out.code)
-	for k, at in a.data_at {
-		to := a.data_to[k]
-		if to >= XM_ZEROS { xm_fix(g, base + at, XF_ZERO, to - XM_ZEROS) } else if to >= XM_CONSTS { xm_fix(g, base + at, XF_CONST, to - XM_CONSTS) } else { xm_fix(g, base + at, XF_DATA, to) }
-	}
-	for k, at in a.iat_at { xm_fix(g, base + at, XF_IAT, a.iat_to[k]) }
-	for k, at in a.call_at {
-		append(g.call_at, base + at)
-		append(g.call_to, a.call_to[k])
-	}
-	push(g.out.code, str(a.code))
-}
-
-fn xm_fix(g XmGen, at int, kind int, to int) {
-	append(g.out.fix_at, at)
-	append(g.out.fix_kind, kind)
-	append(g.out.fix_to, to)
-}
-
-// Places a static object in the data section on first use: a header that is never freed,
-// then the payload. Returns the offset of the payload.
-fn xm_static_at(g XmGen, id int) int {
-	if g.static_off[id] >= 0 { return g.static_off[id] }
-	st := g.p.cx.statics
-	data := g.out.data
-	if st.kinds[id] == LS_BYTES {
-		// Two bytes at a time for a console of Windows.
-		if len(g.out.consts) % 2 == 1 { append(g.out.consts, 0) }
-		g.static_off[id] = XM_CONSTS + len(g.out.consts)
-		push(g.out.consts, st.texts[id])
-		return g.static_off[id]
-	}
-	xm_align_data(g)
-	xm_le(data, 0, 8)
-	xm_le(data, XM_IMMORTAL, 8)
-	off := len(data)
-	if st.kinds[id] == LS_STR {
-		// Length, capacity, the address of the bytes, then the bytes themselves.
-		s := st.texts[id]
-		xm_le(data, len(s), 8)
-		xm_le(data, len(s), 8)
-		append(g.out.data_at, off + 16)
-		append(g.out.data_to, off + 24)
-		xm_le(data, 0, 8)
-		push(data, s)
-		append(data, 0)
-	} else if st.kinds[id] == LS_TAG {
-		xm_le(data, st.nums[id], 8)
-	} else {
-		append(g.fn_at, off)
-		append(g.fn_to, st.nums[id])
-		xm_le(data, 0, 8)
-	}
-	g.static_off[id] = off
-	return off
-}
-
-// The words of a mask, [n][n words]: bit j of word w is set when field 64 * w + j is counted.
-fn xm_masks(table []int, counts []int, tys []int) {
-	words := [0]
-	for j, t in tys {
-		if len(words) <= j / 64 { append(words, 0) }
-		if counts[t] != LW_PLAIN { words[j / 64] = words[j / 64] | (1 << (j % 64)) }
-	}
-	while len(words) > 1 && words[len(words) - 1] == 0 { remove(words, len(words) - 1) }
-	append(table, len(words))
-	for w in words { append(table, w) }
-}
-
-// Type table read by `__free`: an index by type id, then one descriptor per type. Struct:
-// [2][masks]. Enum: [3][index of the masks of each variant's payload].
-fn xm_type_table(cx LwCx) []int {
-	prog := cx.prog
-	table := make([]int, LW_FIRST_TID + len(prog.structs) + len(prog.enums))
-	for i, s in prog.structs {
-		table[LW_FIRST_TID + i] = len(table)
-		append(table, 2)
-		xm_masks(table, cx.counts, s.ftys)
-	}
-	for i, e in prog.enums {
-		table[LW_FIRST_TID + len(prog.structs) + i] = len(table)
-		append(table, 3)
-		at := len(table)
-		for _ in e.vtys { append(table, 0) }
-		for v, tys in e.vtys {
-			table[at + v] = len(table)
-			xm_masks(table, cx.counts, tys)
-		}
-	}
-	return table
-}
 
 // What the processor has, or -1 when the program may not look: LYCHEE_OPT=avx builds one that
 // uses what every processor has.
 fn xm_cpu_bits(prog PxTProg) int {
 	if contains(split(env("LYCHEE_OPT") or "", ","), "avx") { return -1 }
 	return xm_global(prog, "__cpu_bits")
-}
-
-fn xm_global(prog PxTProg, name str) int {
-	for i, n in prog.global_names {
-		if n == name { return i }
-	}
-	return -1
-}
-
-fn xm_data_ref(a XmAsm, at int, off int) {
-	append(a.data_at, at)
-	append(a.data_to, off)
 }
 
 fn xm_call_ref(a XmAsm, f int) {
@@ -332,10 +140,6 @@ fn xm_generate(p BkProg, listing bool) XmGen {
 	return g
 }
 
-fn xm_zeros(out []byte, n int) {
-	for _ in 0..n { append(out, 0) }
-}
-
 // Emits one function: twice, the second time with the jumps that turned out to be short.
 fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
 	al := ra_allocate(f)
@@ -355,7 +159,7 @@ fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
 	}
 	start := len(code)
 	g.fn_off[i] = start
-	info := xm_info(g, f)
+	info := xm_info(g, f, XV_BASES + 1)
 	e := xm_emit(g, f, al, info, [])
 	short := xm_short_jumps(e.a)
 	if op_any(short) { e = xm_emit(g, f, al, info, short) }
@@ -367,17 +171,6 @@ fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
 	xm_resolve(a)
 	if listing { append(g.listing, xm_hex_text(a.code)) }
 	xm_append(g, a)
-}
-
-fn xm_hex_text(code []byte) str {
-	digits := "0123456789abcdef"
-	out := make([]byte, 0)
-	for k, c in code {
-		if k > 0 { append(out, ' ') }
-		append(out, digits[c >> 4])
-		append(out, digits[c & 15])
-	}
-	return str(out)
 }
 
 // Machine code, in hexadecimal, of the primitives that Lychee cannot express: the globals

@@ -1,5 +1,6 @@
 // Encoding of x86-64 instructions, labels and jumps.
 
+import "native_bytes.lych"
 import "opt_fold.lych"
 
 // Scratch registers of the emitter.
@@ -10,60 +11,8 @@ const XM_S1 = 11
 
 // ---- assembler ----
 
-struct XmAsm {
-	code []byte
-	// offset of each label, once bound
-	labels []int
-	// jumps: offset of the displacement, label, and whether it has one byte
-	jump_at []int
-	jump_to []int
-	jump_short []bool
-	// Which jumps, in order of emission, may use the two-byte form. Empty on the first pass.
-	short []bool
-	// places to fill in: with the offset of data, an import slot, or a function
-	data_at []int
-	data_to []int
-	iat_at []int
-	iat_to []int
-	call_at []int
-	call_to []int
-	// offsets where padding to a 32-byte boundary was inserted before a loop
-	aligns []int
-	// calls: offset of the return address, packed source place, and words pushed below the
-	// frame at that call (by a release stub)
-	site_ret []int
-	site_place []int
-	site_extra []int
-	// the sites that report an error, by their number: __trap finds its place by them
-	site_traps []int
-	// the prologue: offset after each instruction that moves rsp, and the bytes between rsp
-	// and the return address from there on
-	bound_at []int
-	bound_depth []int
-}
-
-fn xm_asm(short []bool) XmAsm {
-	return XmAsm{short: short}
-}
-
 fn xm_b(a XmAsm, v int) {
 	append(a.code, byte(v & 255))
-}
-
-// Appends the low `n` bytes of v, the lowest first.
-fn xm_le(out []byte, v int, n int) {
-	for _ in 0..n {
-		append(out, byte(v & 255))
-		v = v >> 8
-	}
-}
-
-// Writes the low `n` bytes of v at a place that exists.
-fn xm_put(out []byte, at int, v int, n int) {
-	for k in 0..n {
-		out[at + k] = byte(v & 255)
-		v = v >> 8
-	}
 }
 
 fn xm_d32(a XmAsm, v int) {
@@ -291,15 +240,6 @@ fn xm_store_x(a XmAsm, x int, base int, idx int, scale int, disp int) {
 	xm_rm(a, 0, 0x0F11, x, base, idx, scale, disp)
 }
 
-fn xm_label(a XmAsm) int {
-	append(a.labels, -1)
-	return len(a.labels) - 1
-}
-
-fn xm_bind(a XmAsm, l int) {
-	a.labels[l] = len(a.code)
-}
-
 // The code of a condition in jcc and setcc.
 fn xm_cc(cc int) int {
 	return "\x04\x05\x0C\x0E\x0F\x0D\x02\x06\x07\x03"[cc]
@@ -381,28 +321,6 @@ fn xm_resolve(a XmAsm) {
 			xm_put(a.code, at, rel, 1)
 		} else {
 			xm_put(a.code, at, rel, 4)
-		}
-	}
-}
-
-// Appends bytes written in hexadecimal; spaces and line breaks between them are skipped.
-fn xm_hex(out []byte, text str) {
-	high := -1
-	for c in text {
-		v := -1
-		if c >= '0' && c <= '9' {
-			v = c - '0'
-		} else if c >= 'a' && c <= 'f' {
-			v = c - 'a' + 10
-		} else if c >= 'A' && c <= 'F' {
-			v = c - 'A' + 10
-		}
-		if v < 0 { continue }
-		if high < 0 {
-			high = v
-		} else {
-			append(out, byte(high * 16 + v))
-			high = -1
 		}
 	}
 }

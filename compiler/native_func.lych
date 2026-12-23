@@ -1,0 +1,91 @@
+// A function in machine code, for x86-64 and ARM64: where an operand can be, the code placed after the body, and what an emitter has to know before it starts.
+
+import "ir.lych"
+import "native.lych"
+import "opt_flow.lych"
+import "opt_fold.lych"
+import "opt_reuse.lych"
+import "opt_vec_ops.lych"
+
+// Where an operand is: in a machine register, at an offset from rsp, in an xmm register, or
+// nowhere because it is a constant.
+const XS_REG = 0
+const XS_SLOT = 1
+const XS_XMM = 2
+const XS_IMM = 3
+
+// Code placed after the function.
+// frees the object in `reg`, keeping the caller-saved registers in `saved`
+const XT_RELEASE = 0
+// stops the program
+const XT_TRAP = 1
+// the message and the place of several copies of a check, and the jump to __trap
+const XT_TAIL = 4
+// asks what the processor has, before vectors; `reg` is how many words were pushed
+const XT_CPU = 5
+// computes a * b + c without the instruction: xmm0 = the function for it (reg, saved, xmm0),
+// where reg and saved are float registers and -1 for saved means r11
+const XT_FMA = 6
+// LYCHEE_OVF=log: reports an overflow and goes back
+const XT_NOTE = 2
+// the 64-bit divide of rax by `reg`, for operands that do not fit in 32 bits
+const XT_DIVIDE = 3
+
+struct XmStub {
+	kind int
+	entry int
+	back int
+	reg int
+	saved int
+	msg int
+	place int
+}
+
+// What both passes over a function need to know about it.
+struct XmInfo {
+	// number of reads and writes of each register
+	nuse []int
+	ndef []int
+	// jumps into each block
+	preds []int
+	loop_head []bool
+	calls bool
+	// words at the bottom of the frame for outgoing arguments
+	out_words int
+}
+
+// `own` is how many words at the bottom of the frame a program for vectors takes for itself.
+fn xm_info(g XmGen, f IrFunc, own int) XmInfo {
+	n := len(f.blocks)
+	q := XmInfo{nuse: op_use_counts(f), ndef: op_def_counts(f), preds: make([]int, n), loop_head: make([]bool, n)}
+	for bi, b in f.blocks {
+		for i in b.insts {
+			op := i.op
+			if op == IR_CALL && i.sub == OP_VECTOR {
+				// It may call __cpu_crypto, and keeps values at the bottom of the frame.
+				q.calls = true
+				q.out_words = max(q.out_words, own + f.vecs[i.c].bases + f.vecs[i.c].scalars)
+			} else if op == IR_CALL && i.sub == OP_LEAF {
+				// It may call __cpu_crypto too.
+				q.calls = true
+			} else if op == IR_CALL && i.sub >= 0 {
+				q.calls = true
+				count := 0
+				if args := i.args { count = len(args) }
+				if count > 4 || (i.x >= 0 && g.import_of[i.x] >= 0) { q.out_words = max(q.out_words, max(count, 4)) }
+			} else if op == IR_RELEASE || op == IR_TRAP || op_checked(i) || (op == IR_BIN && i.sub == IB_FMA) {
+				q.calls = true
+			}
+		}
+		last := op_last(b)
+		for k in 0..2 {
+			t := op_succ(last, k)
+			if t < 0 { continue }
+			q.preds[t] += 1
+			// The first block of each loop, the target of a jump from further down. Cold blocks
+			// stand at the end and jump back into the middle.
+			if t <= bi && f.blocks[t].depth > 0 && !f.blocks[t].cold && !b.cold { q.loop_head[t] = true }
+		}
+	}
+	return q
+}
