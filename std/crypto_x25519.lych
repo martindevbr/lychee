@@ -79,7 +79,11 @@ fn x25519(scalar []byte, point []byte) []byte {
 	u := point[..32]
 	u[31] = byte(u[31] & 127)
 	out := make([]byte, 32)
-	__x25519(__cr_p(out), __cr_p(z), __cr_p(u))
+	if __cpu() & 256 != 0 {
+		__x25519_adx(__cr_p(out), __cr_p(z), __cr_p(u))
+	} else {
+		__x25519(__cr_p(out), __cr_p(z), __cr_p(u))
+	}
 	__fill(__cr_p(z), 32, 0)
 	return out
 }
@@ -143,7 +147,143 @@ fn __x25519(out int, z int, u int) {
 
 // The public value of a 32-byte private scalar.
 fn x25519_base(scalar []byte) []byte {
+	if t := __x_base() {
+		// 64 digits from -8 to 8 in place of 0 to 15: what is 8 or more leaves 16 to the next one.
+		e := make([]byte, 64)
+		c := 0
+		for i in 0..64 {
+			d := int(scalar[i >> 1])
+			if i == 0 { d = d & 248 }
+			if i == 63 { d = (d & 127) | 64 }
+			d = ((d >> (4 * (i & 1))) & 15) + c
+			// The highest digit is 4 to 7 and stays.
+			c = 0
+			if i < 63 { c = (d + 8) >> 4 }
+			e[i] = byte((d - 16 * c) & 255)
+		}
+		out := make([]byte, 32)
+		__x25519_base_hw(__cr_p(out), __cr_p(e), t)
+		__fill(__cr_p(e), 64, 0)
+		return out
+	}
 	g := make([]byte, 32)
 	g[0] = 9
 	return x25519(scalar, g)
+}
+
+// ---- the multiples of the base point ----
+
+// Machine code for processors with mulx, adcx and adox (__cpu() & 256).
+fn __x25519_adx(out int, z int, u int) { }
+fn __x25519_base_hw(out int, digits int, table int) { }
+fn __fe_mul_hw(o int, a int, b int) { }
+fn __fe_add_hw(o int, a int, b int) { }
+fn __fe_sub_hw(o int, a int, b int) { }
+
+// How many public values this thread has made without the table.
+global __x_bases int
+
+// The table for __x25519_base_hw, or none where the plain way is taken: without the
+// instructions, and for the first ones of a program, which may be all that it makes. The table
+// costs about as much as five of them. It is made once, and kept in shared memory at +2288 of
+// the process block: for each i below 32 the multiples 1 to 8 of 256^i times the base point, as
+// y + x, y - x and 2dxy.
+fn __x_base() ?int {
+	if __cpu() & 256 == 0 { return none }
+	slot := __proc_block() + 2288
+	if __ld(slot) != 0 { return __ld(slot) }
+	__x_bases += 1
+	if __x_bases <= 4 { return none }
+	t := __x_table()
+	if __cas(slot, 0, t) != 0 { __sfree(t) }
+	return __ld(slot)
+}
+
+// A number modulo 2^255 - 19 from hex.
+fn __fe_hex(s str) []int {
+	return __bn(__cr_hex_bytes(s), 4)
+}
+
+fn __x_table() int {
+	room := make([]int, 4 * (4 * 256 + 16))
+	ps := __wp(room)
+	tmp := ps + 256 * 128
+	d2n := __fe_hex("2406d9dc56dffce7198e80f2eef3d13000e0149a8283b156ebd69b9426b2f159")
+	d2 := __wp(d2n)
+	// The base point: X, Y, Z = 1 and T = XY.
+	x := __fe_hex("216936d3cd6e53fec0a4e231fdd6dc5c692cc7609525a7b2c9562d608f25d51a")
+	y := __fe_hex("6666666666666666666666666666666666666666666666666666666666666658")
+	p := make([]int, 16)
+	pp := __wp(p)
+	__copy(pp, __wp(x), 32)
+	__copy(pp + 32, __wp(y), 32)
+	p[8] = 1
+	__fe_mul_hw(pp + 96, pp, pp + 32)
+	for i in 0..32 {
+		row := ps + i * 1024
+		__copy(row, pp, 128)
+		for j in 1..8 { __ed_add(row + j * 128, row + (j - 1) * 128, pp, d2, tmp) }
+		// 256 times the point is 32 times the last one.
+		__copy(pp, row + 896, 128)
+		for j in 0..5 { __ed_add(pp, pp, pp, d2, tmp) }
+	}
+	// One inversion for all: products of the first Z, then from the last point back.
+	pre := make([]int, 256 * 4)
+	rp := __wp(pre)
+	__copy(rp, ps + 64, 32)
+	for i in 1..256 { __fe_mul_hw(rp + i * 32, rp + i * 32 - 32, ps + i * 128 + 64) }
+	inv := make([]int, 4)
+	ip := __wp(inv)
+	last := rp + 255 * 32
+	__copy(ip, last, 32)
+	// To the power p - 2: all ones but for the bits 2 and 4.
+	k := 253
+	while k >= 0 {
+		__fe_mul_hw(ip, ip, ip)
+		if k != 2 && k != 4 { __fe_mul_hw(ip, ip, last) }
+		k -= 1
+	}
+	t := __salloc(256 * 96)
+	i := 255
+	while i >= 0 {
+		q := ps + i * 128
+		if i > 0 { __fe_mul_hw(tmp, ip, rp + i * 32 - 32) } else { __copy(tmp, ip, 32) }
+		__fe_mul_hw(ip, ip, q + 64)
+		__fe_mul_hw(q, q, tmp)
+		__fe_mul_hw(q + 32, q + 32, tmp)
+		o := t + i * 96
+		__fe_add_hw(o, q + 32, q)
+		__fe_sub_hw(o + 32, q + 32, q)
+		__fe_mul_hw(o + 64, q, q + 32)
+		__fe_mul_hw(o + 64, o + 64, d2)
+		i -= 1
+	}
+	return t
+}
+
+// o = a + b for points as X, Y, Z and T with x = X/Z, y = Y/Z and xy = T/Z, for any two points
+// (Hisil, Wong, Carter and Dawson, 2008). o may be a or b; r is room for 8 numbers.
+fn __ed_add(o int, a int, b int, d2 int, r int) {
+	__fe_sub_hw(r, a + 32, a)
+	__fe_sub_hw(r + 32, b + 32, b)
+	__fe_mul_hw(r, r, r + 32)
+	__fe_add_hw(r + 32, a + 32, a)
+	__fe_add_hw(r + 64, b + 32, b)
+	__fe_mul_hw(r + 32, r + 32, r + 64)
+	__fe_mul_hw(r + 64, a + 96, b + 96)
+	__fe_mul_hw(r + 64, r + 64, d2)
+	__fe_mul_hw(r + 96, a + 64, b + 64)
+	__fe_add_hw(r + 96, r + 96, r + 96)
+	e := r + 128
+	f := r + 160
+	g := r + 192
+	h := r + 224
+	__fe_sub_hw(e, r + 32, r)
+	__fe_sub_hw(f, r + 96, r + 64)
+	__fe_add_hw(g, r + 96, r + 64)
+	__fe_add_hw(h, r + 32, r)
+	__fe_mul_hw(o, e, f)
+	__fe_mul_hw(o + 32, g, h)
+	__fe_mul_hw(o + 64, f, g)
+	__fe_mul_hw(o + 96, e, h)
 }

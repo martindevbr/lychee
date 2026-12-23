@@ -96,8 +96,8 @@ fn __w_same(p int, q int, k int) bool {
 // Arithmetic modulo an odd n of k words in Montgomery form, R = 2^(64k). The time of
 // __mont_mul, __mod_add and __mod_sub depends on k and not on the numbers. What it needs sits at one address m, in
 // 5k + 7 words:
-//   -1/n modulo 2^64, k, 1 for the prime of P-256 (whose products take a shorter way), the
-//   address of the scratch room, 0
+//   -1/n modulo 2^64, k, 1 for the prime of P-256 (whose products take a shorter way) and 2 more
+//   for a processor with mulx, adcx and adox, the address of the scratch room, 0
 //   n (at __m_n), R mod n, which is 1 in the form (__m_one), and R^2 mod n, to enter the
 //   form (__m_rr)
 //   scratch room for a product, 2k + 2 words
@@ -131,7 +131,7 @@ fn __mont(m int, n []int) {
 	for i in 0..6 { x = __wmul(x, __wsub(2, __wmul(n[0], x))) }
 	__st(m, __wsub(0, x))
 	__st(m + 8, k)
-	__st(m + 16, 0)
+	__st(m + 16, (__cpu() >> 7) & 2)
 	__st(m + 24, m + (5 + 3 * k) * 8)
 	__st(m + 32, 0)
 	__copy(__m_n(m), __wp(n), k * 8)

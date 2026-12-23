@@ -33,7 +33,7 @@ def routine(name, doc, text):
     DOC[name] = doc
 
 
-routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the system), 8 always, 32 AVX2 and FMA, 64 VAES and VPCLMULQDQ with AVX2, 128 BMI2 with AVX2", """
+routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the system), 8 always, 32 AVX2 and FMA, 64 VAES and VPCLMULQDQ with AVX2, 128 BMI2 with AVX2, 256 ADX with those", """
     push rbx
     xor eax, eax
     cpuid
@@ -80,6 +80,9 @@ routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the 
     bt ebx, 8
     jnc 5f
     or r8d, 128
+    bt ebx, 19
+    jnc 5f
+    or r8d, 256
 5:  and ecx, 0x600
     cmp ecx, 0x600
     jne 4f
@@ -920,7 +923,8 @@ routine("chacha20_poly1305", "(args): args = [state of ChaCha20, src, dst, group
 
 
 # ---- modular arithmetic on numbers of k 64-bit limbs, for the signature checks. m points to
-# [-1/n mod 2^64, k, 1 when n is the prime of P-256 or 0, scratch of 2k + 2 words, 0, n...].
+# [-1/n mod 2^64, k, 1 when n is the prime of P-256 + 2 when the processor has mulx, adcx and
+# adox, scratch of 2k + 2 words, 0, n...].
 # The results are below n when the operands are. No branch and no address depends on the value of
 # a number: the last subtraction, whether it is needed or not, is always done and chosen from
 # with conditional moves. The primes of RSA keys go through the general product.
@@ -953,6 +957,95 @@ def mont(k, p256=False):
     return nl.join(o)
 
 
+def adx_row(t, a, zero):
+    """t[0..k+1] += rdx * the k words at a(j): the low halves of the products along one chain of
+    carries (adox), the high ones along the other (adcx). t[k + 1] is 0 before."""
+    k = len(t) - 2
+    o = [f"    xor {zero}d, {zero}d" if zero[1].isdigit() else f"    xor e{zero[1:]}, e{zero[1:]}"]
+    for j in range(k):
+        o += [f"    mulx rbx, rax, {a(j)}", f"    adox {t[j]}, rax", f"    adcx {t[j + 1]}, rbx"]
+    return o + [f"    adox {t[k]}, {zero}", f"    adcx {t[k + 1]}, {zero}", f"    adox {t[k + 1]}, {zero}"]
+
+
+def p256_step(t, top=f"[rcx + {N + 24}]"):
+    """t[0..3] and what comes out above them: t += t[0] p, for the prime of P-256."""
+    return [f"    mov rdx, {t[0]}", f"    mov rax, {t[0]}", f"    mov rbx, {t[0]}", "    shl rax, 32", "    shr rbx, 32", f"    mulx rbp, rdx, {top}",
+            f"    add {t[1]}, rax", f"    adc {t[2]}, rbx", f"    adc {t[3]}, rdx"]
+
+
+def mont_adx(p256):
+    """As mont(4), with mulx, adcx and adox."""
+    t = [f"r{8 + i}" for i in range(6)]
+    o = [f"    xor {r}d, {r}d" for r in t]
+    for i in range(4):
+        o += [f"    mov rdx, [rdi + {8 * i}]"] + adx_row(t, lambda j: f"[rsi + {8 * j}]", "r14")
+        if p256:
+            o += p256_step(t) + [f"    adc {t[4]}, rbp", f"    adc {t[5]}, 0", f"    xor {t[0]}d, {t[0]}d"]
+        else:
+            o += [f"    mov rdx, {t[0]}", "    imul rdx, [rcx]"] + adx_row(t, lambda j: f"[rcx + {N + 8 * j}]", "r14")
+        t = t[1:] + t[:1]
+    return nl.join(o + ["    mov rdx, [rsp]"] + reduce_once(t[:4], t[4], "rdx", "rcx"))
+
+
+# The square of the 4 words at rsi in r8 to r15: each product of two different words once, doubled.
+square4 = """    mov rdx, [rsi]
+    mulx r10, r9, [rsi + 8]
+    mulx r11, rax, [rsi + 16]
+    add r10, rax
+    mulx r12, rax, [rsi + 24]
+    adc r11, rax
+    adc r12, 0
+    mov rdx, [rsi + 8]
+    xor r13d, r13d
+    mulx rbx, rax, [rsi + 16]
+    add r11, rax
+    adc r12, rbx
+    adc r13, 0
+    mulx rbx, rax, [rsi + 24]
+    add r12, rax
+    adc r13, rbx
+    mov rdx, [rsi + 16]
+    mov r14d, 0
+    adc r14, 0
+    mulx rbx, rax, [rsi + 24]
+    add r13, rax
+    adc r14, rbx
+    xor r15d, r15d
+    add r9, r9
+    adc r10, r10
+    adc r11, r11
+    adc r12, r12
+    adc r13, r13
+    adc r14, r14
+    adc r15, r15
+    mov rdx, [rsi]
+    mulx rbx, r8, rdx
+    add r9, rbx
+    mov rdx, [rsi + 8]
+    mulx rbx, rax, rdx
+    adc r10, rax
+    adc r11, rbx
+    mov rdx, [rsi + 16]
+    mulx rbx, rax, rdx
+    adc r12, rax
+    adc r13, rbx
+    mov rdx, [rsi + 24]
+    mulx rbx, rax, rdx
+    adc r14, rax
+    adc r15, rbx"""
+
+
+def p256_square():
+    """a^2 / 2^256 mod the prime of P-256: the lower half reduced word by word, then the upper one added."""
+    t = ["r8", "r9", "r10", "r11"]
+    o = [square4]
+    for i in range(4):
+        o += p256_step(t) + ["    adc rbp, 0", f"    mov {t[0]}, rbp"]
+        t = t[1:] + t[:1]
+    o += [f"    {'adc' if j else 'add'} r{8 + j}, r{12 + j}" for j in range(4)] + ["    mov r12d, 0", "    adc r12, 0", "    mov rdx, [rsp]"]
+    return nl.join(o + reduce_once(["r8", "r9", "r10", "r11"], "r12", "rdx", "rcx"))
+
+
 def reduce_once(t, top, out, m):
     """out = t - n when that is not negative, else t; top is the word above t."""
     o = [f"    mov [{out} + {8 * j}], {r}" for j, r in enumerate(t)]
@@ -970,8 +1063,25 @@ routine("mont_mul", "(o, a, b, m): o = a * b / 2^(64k) mod n, for k of 2 and mor
     mov rax, [rcx + 8]
     cmp rax, 4
     jne 2f
-    cmp qword ptr [rcx + 16], 0
-    je 1f
+    # Which of the shapes it is depends on the modulus and the processor, and whether a is b on
+    # the addresses, not on the numbers.
+    mov eax, [rcx + 16]
+    test eax, 2
+    jz 10f
+    test eax, 1
+    jz 11f
+    cmp rsi, rdi
+    je 12f
+{mont_adx(True)}
+    jmp 9f
+12:
+{p256_square()}
+    jmp 9f
+11:
+{mont_adx(False)}
+    jmp 9f
+10: test eax, 1
+    jz 1f
 {mont(4, True)}
     jmp 9f
 1:
@@ -1063,6 +1173,266 @@ routine("mont_mul", "(o, a, b, m): o = a * b / 2^(64k) mod n, for k of 2 and mor
 """)
 
 
+# ---- whole steps on P-256, with mulx, adcx and adox. The numbers are in Montgomery form, below
+# the prime, in the stack frame; 80 multiplies those at rsi and rdi and 81 squares the one at
+# rsi, with the result in rax, rbx, rdx and rbp.
+def pf(names):
+    """The places of numbers in the frame, and the size of all."""
+    return {n: 32 * i for i, n in enumerate(names.split())}, 32 * len(names.split())
+
+
+def pf_out(o):
+    return "".join(f"{nl}    mov [rsp + {PF[o] + 8 * j}], {r}" for j, r in enumerate(("rax", "rbx", "rdx", "rbp")))
+
+
+def pf_mul(o, a, b):
+    if a == b:
+        return f"    lea rsi, [rsp + {PF[a]}]{nl}    call 81f" + pf_out(o)
+    return f"    lea rsi, [rsp + {PF[a]}]{nl}    lea rdi, [rsp + {PF[b]}]{nl}    call 80f" + pf_out(o)
+
+
+# r8 to r11 with r12 above them, less p when that is not negative.
+pf_cut = ["    mov rax, r8", "    mov rbx, r9", "    mov rdx, r10", "    mov rbp, r11", "    sub rax, -1", "    sbb rbx, [rip + 92f]", "    sbb rdx, 0", "    sbb rbp, [rip + 93f]", "    sbb r12, 0",
+          "    cmovc rax, r8", "    cmovc rbx, r9", "    cmovc rdx, r10", "    cmovc rbp, r11"]
+
+
+def pf_add(o, a, b):
+    return nl.join([f"    mov r{8 + j}, [rsp + {PF[a] + 8 * j}]" for j in range(4)] + [f"    {'adc' if j else 'add'} r{8 + j}, [rsp + {PF[b] + 8 * j}]" for j in range(4)] + ["    mov r12d, 0", "    adc r12, 0"] + pf_cut) + pf_out(o)
+
+
+def pf_sub(o, a, b):
+    t = [f"    mov r{8 + j}, [rsp + {PF[a] + 8 * j}]" for j in range(4)] + [f"    {'sbb' if j else 'sub'} r{8 + j}, [rsp + {PF[b] + 8 * j}]" for j in range(4)]
+    t += ["    sbb rax, rax", "    mov ebx, eax", "    mov rdx, [rip + 93f]", "    and rdx, rax", "    add r8, rax", "    adc r9, rbx", "    adc r10, 0", "    adc r11, rdx"]
+    return nl.join(t + [f"    mov [rsp + {PF[o] + 8 * j}], r{8 + j}" for j in range(4)])
+
+
+def pf_steps(text):
+    """One operation in each line: o = a * b, o = a + b or o = a - b."""
+    out = []
+    for line in text.strip().split("\n"):
+        o, _, a, op, b = line.split()
+        out.append({"*": pf_mul, "+": pf_add, "-": pf_sub}[op](o, a, b))
+    return nl.join(out)
+
+
+def pf_copy(to, at, n):
+    return nl.join(f"    vmovdqu ymm0, [{at} + {32 * j}]{nl}    vmovdqu [{to} + {32 * j}], ymm0" for j in range(n))
+
+
+def pf_calls():
+    t = [f"r{8 + i}" for i in range(6)]
+    o = ["80:"] + [f"    xor {r}d, {r}d" for r in t]
+    for i in range(4):
+        o += [f"    mov rdx, [rdi + {8 * i}]"] + adx_row(t, lambda j: f"[rsi + {8 * j}]", "r14") + p256_step(t, "[rip + 93f]") + [f"    adc {t[4]}, rbp", f"    adc {t[5]}, 0", f"    xor {t[0]}d, {t[0]}d"]
+        t = t[1:] + t[:1]
+    # The number is in r12, r13, r8 and r9 now, with r10 above it.
+    move = dict(r8="r12", r9="r13", r10="r8", r11="r9", r12="r10")
+    o += [re.sub(r"\br(8|9|10|11|12)\b", lambda m: move[m.group(0)], x) for x in pf_cut] + ["    ret", "81:", square4]
+    t = ["r8", "r9", "r10", "r11"]
+    for i in range(4):
+        o += p256_step(t, "[rip + 93f]") + ["    adc rbp, 0", f"    mov {t[0]}, rbp"]
+        t = t[1:] + t[:1]
+    o += [f"    {'adc' if j else 'add'} r{8 + j}, r{12 + j}" for j in range(4)] + ["    mov r12d, 0", "    adc r12, 0"] + pf_cut + ["    ret"]
+    return nl.join(o + [".balign 8", "92: .quad 0xffffffff", "93: .quad 0xffffffff00000001"])
+
+
+def pf_leave(size):
+    """Clears the frame."""
+    return f"""    mov rdi, rsp
+    mov ecx, {size // 8}
+    xor eax, eax
+    rep stosq
+    vzeroall
+    add rsp, {size}
+{POP}
+    ret"""
+
+
+# As __ec_double and __ec_add of std/crypto_ecdsa, which say what the letters are.
+PF, SIZE = pf("x y z delta gamma beta alpha u")
+routine("p256_double", "(o, a, n): o = 2^n a for a point of P-256 as X, Y and Z (Jacobian), n of 1 and more; o may be a", f"""
+{PUSH}
+    sub rsp, {SIZE + 16}
+    mov [rsp + {SIZE}], rcx
+    mov [rsp + {SIZE + 8}], r8
+{pf_copy("rsp", "rdx", 3)}
+1:
+{pf_steps("""
+delta = z * z
+gamma = y * y
+beta = x * gamma
+u = x - delta
+alpha = x + delta
+u = u * alpha
+alpha = u + u
+alpha = alpha + u
+u = y + z
+u = u * u
+u = u - gamma
+z = u - delta
+beta = beta + beta
+beta = beta + beta
+u = alpha * alpha
+u = u - beta
+x = u - beta
+u = beta - x
+u = u * alpha
+gamma = gamma + gamma
+gamma = gamma * gamma
+gamma = gamma + gamma
+y = u - gamma
+""")}
+    dec qword ptr [rsp + {SIZE + 8}]
+    jnz 1b
+    mov rcx, [rsp + {SIZE}]
+{pf_copy("rcx", "rsp", 3)}
+{pf_leave(SIZE + 16)}
+{pf_calls()}
+""")
+
+PF, SIZE = pf("x1 y1 z1 x2 y2 z2 aa bb u1 h s1 r hh v w zero")
+routine("p256_add", "(o, a, b, 1 for a - b) -> 1: o = a + b for points as above, neither at infinity, or 0 and nothing when their x is the same; o may be a. For public points", f"""
+{PUSH}
+    sub rsp, {SIZE + 16}
+    mov [rsp + {SIZE}], rcx
+{pf_copy("rsp", "rdx", 3)}
+{pf_copy("rsp + 96", "r8", 3)}
+    test r9, r9
+    jz 1f
+    vpxor ymm0, ymm0, ymm0
+    vmovdqu [rsp + {PF["zero"]}], ymm0
+{pf_sub("y2", "zero", "y2")}
+1:
+{pf_steps("""
+aa = z1 * z1
+bb = z2 * z2
+u1 = x1 * bb
+h = x2 * aa
+bb = bb * z2
+s1 = y1 * bb
+aa = aa * z1
+r = y2 * aa
+h = h - u1
+r = r - s1
+""")}
+    mov rax, [rsp + {PF["h"]}]
+    or rax, [rsp + {PF["h"] + 8}]
+    or rax, [rsp + {PF["h"] + 16}]
+    or rax, [rsp + {PF["h"] + 24}]
+    jz 2f
+{pf_steps("""
+w = z1 * z2
+z1 = w * h
+hh = h * h
+v = u1 * hh
+h = h * hh
+w = r * r
+w = w - h
+w = w - v
+x1 = w - v
+v = v - x1
+v = v * r
+s1 = s1 * h
+y1 = v - s1
+""")}
+    mov rcx, [rsp + {SIZE}]
+{pf_copy("rcx", "rsp", 3)}
+    mov eax, 1
+2:  vzeroupper
+    add rsp, {SIZE + 16}
+{POP}
+    ret
+{pf_calls()}
+""")
+
+# The scalar times the base point, as __ec_base of std/crypto_sign: complete formulas, and every
+# entry of a row is read. ymm15 holds the digit.
+PF, SIZE = pf("x1 y1 z1 x2 y2 x3 y3 z3 t0 t1 t2 t3 t4 b")
+pick = ["    vpxor ymm0, ymm0, ymm0", "    vpxor ymm1, ymm1, ymm1", "    vpcmpeqd ymm4, ymm4, ymm4", "    vpsrld ymm4, ymm4, 31", "    vmovdqa ymm5, ymm4"]
+for j in range(15):
+    pick += ["    vpcmpeqd ymm3, ymm15, ymm5", "    vpaddd ymm5, ymm5, ymm4", f"    vpand ymm2, ymm3, [rax + {64 * j}]", "    vpor ymm0, ymm0, ymm2", f"    vpand ymm2, ymm3, [rax + {64 * j + 32}]", "    vpor ymm1, ymm1, ymm2"]
+routine("p256_base", "(o, scalar of 32 bytes, table of __comb, b of the curve): o = the scalar times the base point, as X, Y and Z with x = X/Z", f"""
+{PUSH}
+    sub rsp, {SIZE + 32}
+    mov [rsp + {SIZE}], rcx
+    mov [rsp + {SIZE + 8}], rdx
+    mov [rsp + {SIZE + 16}], r8
+    mov qword ptr [rsp + {SIZE + 24}], 0
+    vpxor ymm0, ymm0, ymm0
+    vmovdqu [rsp + {PF["x1"]}], ymm0
+    vmovdqu [rsp + {PF["z1"]}], ymm0
+    vmovdqu ymm0, [rip + 91f]
+    vmovdqu [rsp + {PF["y1"]}], ymm0
+{pf_copy(f"rsp + {PF['b']}", "r9", 1)}
+1:  mov rcx, [rsp + {SIZE + 24}]
+    mov rdx, [rsp + {SIZE + 8}]
+    mov eax, ecx
+    shr eax, 1
+    movzx edx, byte ptr [rdx + rax]
+    and ecx, 1
+    shl ecx, 2
+    shr edx, cl
+    and edx, 15
+    vmovd xmm15, edx
+    vpbroadcastd ymm15, xmm15
+    imul rax, [rsp + {SIZE + 24}], 960
+    add rax, [rsp + {SIZE + 16}]
+{nl.join(pick)}
+    vmovdqu [rsp + {PF["x2"]}], ymm0
+    vmovdqu [rsp + {PF["y2"]}], ymm1
+{pf_steps("""
+t0 = x1 * x2
+t1 = y1 * y2
+t3 = x2 + y2
+t4 = x1 + y1
+t3 = t3 * t4
+t4 = t0 + t1
+t3 = t3 - t4
+t4 = y2 * z1
+t4 = t4 + y1
+y3 = x2 * z1
+y3 = y3 + x1
+z3 = b * z1
+x3 = y3 - z3
+z3 = x3 + x3
+x3 = x3 + z3
+z3 = t1 - x3
+x3 = t1 + x3
+y3 = b * y3
+t1 = z1 + z1
+t2 = t1 + z1
+y3 = y3 - t2
+y3 = y3 - t0
+t1 = y3 + y3
+y3 = t1 + y3
+t1 = t0 + t0
+t0 = t1 + t0
+t0 = t0 - t2
+t1 = t4 * y3
+t2 = t0 * y3
+y3 = x3 * z3
+y3 = y3 + t2
+x3 = t3 * x3
+x3 = x3 - t1
+z3 = t4 * z3
+t1 = t3 * t0
+z3 = z3 + t1
+""")}
+    # What came out for a digit of 0, which is no point, is dropped.
+    vpxor ymm3, ymm3, ymm3
+    vpcmpeqd ymm3, ymm3, ymm15
+{nl.join(f"    vmovdqu ymm0, [rsp + {PF[n + '3']}]{nl}    vpblendvb ymm0, ymm0, [rsp + {PF[n + '1']}], ymm3{nl}    vmovdqu [rsp + {PF[n + '1']}], ymm0" for n in "xyz")}
+    inc qword ptr [rsp + {SIZE + 24}]
+    test qword ptr [rsp + {SIZE + 24}], 64
+    jz 1b
+    mov rcx, [rsp + {SIZE}]
+{pf_copy("rcx", "rsp", 3)}
+{pf_leave(SIZE + 32)}
+{pf_calls()}
+91: .quad 1, 0xffffffff00000000, 0xffffffffffffffff, 0xfffffffe
+""")
+
+
 def add_or_sub(k, sub):
     r = ["r10", "r11", "rax", "rbx", "rsi", "rdx"] if k == 6 else ["r10", "r11", "rax", "rdx"]
     o = [f"    push {x}" for x in r if x in ("rbx", "rsi")]
@@ -1102,8 +1472,14 @@ FE_END = 32 * len(FE)  # then the scalar's address, the bit number, the last swa
 FRAME = FE_END + 40
 
 
+# Whether the routine being written has mulx, adcx and adox, and a square at 83.
+FE_ADX = False
+
+
 def fe_mul(o, a, b=None):
     r = [f"    lea rdi, [rsp + {FE[o]}]", f"    lea rsi, [rsp + {FE[a]}]"]
+    if FE_ADX and a == b:
+        return nl.join(r + ["    call 83f"])
     return nl.join(r + ([f"    lea rcx, [rsp + {FE[b]}]", "    call 80f"] if b else ["    call 81f"]))
 
 
@@ -1164,54 +1540,50 @@ fe_small = nl.join(["    mov ebx, 121666", "    xor ebp, ebp"] + [f"    mov rax,
 # rbp units of 2^256 come back as 38 each; if that carries out, what is left is tiny.
 fe_fold = nl.join(["    imul rbp, rbp, 38", "    add r8, rbp", "    adc r9, 0", "    adc r10, 0", "    adc r11, 0", "    sbb rax, rax", "    and eax, 38", "    add r8, rax"]
                   + [f"    mov [rdi + {8 * j}], r{8 + j}" for j in range(4)] + ["    ret"])
-routine("x25519", "(out, scalar, u): the clamped scalar times the point u, 32 bytes each, the top bit of u clear", f"""
-{PUSH}
-    sub rsp, {FRAME}
-    mov [rsp + {FE_END + 24}], rcx
-    mov [rsp + {FE_END}], rdx
-    xor eax, eax
-    mov [rsp + {FE_END + 16}], rax
-    mov qword ptr [rsp + {FE_END + 8}], 254
-{nl.join(f"    mov [rsp + {FE[n] + 8 * j}], rax" for n in ("x2", "z2", "z3") for j in range(4))}
-    inc eax
-    mov [rsp + {FE["x2"]}], rax
-    mov [rsp + {FE["z3"]}], rax
-{nl.join(f"    mov rax, [r8 + {8 * j}]{nl}    mov [rsp + {FE['x1'] + 8 * j}], rax{nl}    mov [rsp + {FE['x3'] + 8 * j}], rax" for j in range(4))}
-1:  mov rcx, [rsp + {FE_END + 8}]
-    mov rdx, [rsp + {FE_END}]
-    mov eax, ecx
-    shr eax, 3
-    movzx edx, byte ptr [rdx + rax]
-    and ecx, 7
-    shr edx, cl
-    and edx, 1
-    mov eax, edx
-    xor eax, [rsp + {FE_END + 16}]
-    mov [rsp + {FE_END + 16}], rdx
-{fe_swap}
-{fe_sum("a", "x2", "z2", "+")}
-{fe_sum("b", "x2", "z2", "-")}
-{fe_sum("c", "x3", "z3", "+")}
-{fe_sum("d", "x3", "z3", "-")}
-{fe_mul("d", "d", "a")}
-{fe_mul("c", "c", "b")}
-{fe_mul("a", "a", "a")}
-{fe_mul("b", "b", "b")}
-{fe_mul("x2", "a", "b")}
-{fe_sum("e", "a", "b", "-")}
-{fe_mul("f", "e")}
-{fe_sum("f", "f", "b", "+")}
-{fe_mul("z2", "e", "f")}
-{fe_sum("x3", "d", "c", "+")}
-{fe_mul("x3", "x3", "x3")}
-{fe_sum("z3", "d", "c", "-")}
-{fe_mul("z3", "z3", "z3")}
-{fe_mul("z3", "z3", "x1")}
-    dec qword ptr [rsp + {FE_END + 8}]
-    jns 1b
-    mov eax, [rsp + {FE_END + 16}]
-{fe_swap}
-{fe_mul("a", "z2", "z2")}
+def fe_rows_adx():
+    """r8 to r11 = the product of the numbers at rsi and rcx, with units of 2^256 in rbp."""
+    o = ["    mov rdx, [rcx]", "    mulx r9, r8, [rsi]", "    mulx r10, rax, [rsi + 8]", "    add r9, rax", "    mulx r11, rax, [rsi + 16]", "    adc r10, rax", "    mulx r12, rax, [rsi + 24]", "    adc r11, rax", "    adc r12, 0"]
+    for i in range(1, 4):
+        o += ["    xor ebp, ebp", f"    mov rdx, [rcx + {8 * i}]"]
+        for j in range(4):
+            hi = f"r{9 + i + j}" if j == 3 else "rbx"
+            o += [f"    mulx {hi}, rax, [rsi + {8 * j}]", f"    adox r{8 + i + j}, rax"] + ([] if j == 3 else [f"    adcx r{9 + i + j}, rbx"])
+        o += [f"    adcx r{12 + i}, rbp", f"    adox r{12 + i}, rbp"]
+    return nl.join(o)
+
+
+# r8 to r15, a number of 512 bits, with 38 for 2^256.
+fe_wrap_adx = nl.join(["    mov edx, 38", "    xor ebp, ebp"] + [x for j in range(4) for x in (f"    mulx rbx, rax, r{12 + j}", f"    adox r{8 + j}, rax") + ((f"    adcx r{9 + j}, rbx",) if j < 3 else ())]
+                      + ["    adcx rbx, rbp", "    adox rbx, rbp", "    mov rbp, rbx"])
+
+
+def fe_calls():
+    """What the calls of fe_mul go to."""
+    if not FE_ADX:
+        return f"""80:
+{fe_rows()}
+82:
+{fe_fold}
+81:
+{fe_small}
+    jmp 82b"""
+    return f"""80:
+{fe_rows_adx()}
+84:
+{fe_wrap_adx}
+82:
+{fe_fold}
+83:
+{square4}
+    jmp 84b
+81:
+{fe_small}
+    jmp 82b"""
+
+
+def fe_end(frame):
+    """(z2)^(p - 2) * x2 in its smallest form to the address at rsp + FE_END + 24, and out."""
+    return f"""{fe_mul("a", "z2", "z2")}
 {fe_sqr_n("b", "a", 2)}
 {fe_mul("b", "b", "z2")}
 {fe_mul("a", "a", "b")}
@@ -1260,22 +1632,169 @@ routine("x25519", "(out, scalar, u): the clamped scalar times the point u, 32 by
     mov rdi, [rsp + {FE_END + 24}]
 {nl.join(f"    mov [rdi + {8 * j}], r{8 + j}" for j in range(4))}
     mov rdi, rsp
-    mov ecx, {FRAME // 8}
+    mov ecx, {frame // 8}
     xor eax, eax
     rep stosq
     pxor xmm1, xmm1
     pxor xmm2, xmm2
     pxor xmm3, xmm3
-    add rsp, {FRAME}
+    add rsp, {frame}
 {POP}
     ret
-80:
-{fe_rows()}
-82:
-{fe_fold}
-81:
-{fe_small}
-    jmp 82b
+{fe_calls()}
+"""
+
+
+def ladder():
+    return f"""
+{PUSH}
+    sub rsp, {FRAME}
+    mov [rsp + {FE_END + 24}], rcx
+    mov [rsp + {FE_END}], rdx
+    xor eax, eax
+    mov [rsp + {FE_END + 16}], rax
+    mov qword ptr [rsp + {FE_END + 8}], 254
+{nl.join(f"    mov [rsp + {FE[n] + 8 * j}], rax" for n in ("x2", "z2", "z3") for j in range(4))}
+    inc eax
+    mov [rsp + {FE["x2"]}], rax
+    mov [rsp + {FE["z3"]}], rax
+{nl.join(f"    mov rax, [r8 + {8 * j}]{nl}    mov [rsp + {FE['x1'] + 8 * j}], rax{nl}    mov [rsp + {FE['x3'] + 8 * j}], rax" for j in range(4))}
+1:  mov rcx, [rsp + {FE_END + 8}]
+    mov rdx, [rsp + {FE_END}]
+    mov eax, ecx
+    shr eax, 3
+    movzx edx, byte ptr [rdx + rax]
+    and ecx, 7
+    shr edx, cl
+    and edx, 1
+    mov eax, edx
+    xor eax, [rsp + {FE_END + 16}]
+    mov [rsp + {FE_END + 16}], rdx
+{fe_swap}
+{fe_sum("a", "x2", "z2", "+")}
+{fe_sum("b", "x2", "z2", "-")}
+{fe_sum("c", "x3", "z3", "+")}
+{fe_sum("d", "x3", "z3", "-")}
+{fe_mul("d", "d", "a")}
+{fe_mul("c", "c", "b")}
+{fe_mul("a", "a", "a")}
+{fe_mul("b", "b", "b")}
+{fe_mul("x2", "a", "b")}
+{fe_sum("e", "a", "b", "-")}
+{fe_mul("f", "e")}
+{fe_sum("f", "f", "b", "+")}
+{fe_mul("z2", "e", "f")}
+{fe_sum("x3", "d", "c", "+")}
+{fe_mul("x3", "x3", "x3")}
+{fe_sum("z3", "d", "c", "-")}
+{fe_mul("z3", "z3", "z3")}
+{fe_mul("z3", "z3", "x1")}
+    dec qword ptr [rsp + {FE_END + 8}]
+    jns 1b
+    mov eax, [rsp + {FE_END + 16}]
+{fe_swap}
+{fe_end(FRAME)}"""
+
+
+routine("x25519", "(out, scalar, u): the clamped scalar times the point u, 32 bytes each, the top bit of u clear", ladder())
+FE_ADX = True
+routine("x25519_adx", "the same with mulx, adcx and adox", ladder())
+
+# The scalar times the base point, on the Edwards form of the curve, where the table of
+# std/crypto_x25519 has the multiples 1 to 8 of 256^i times the point for i below 32. With
+# digits of four bits from -8 to 8, the ones at odd places are added up first, the sum is
+# multiplied by 16, and the others are added. The addition formulas (Hisil, Wong, Carter and
+# Dawson, 2008, for a = -1, with y + x, y - x and 2dxy of the second point ready) hold for every
+# pair of points. Each digit reads all 8 entries of its row, and its sign works by masks.
+FE = {n: 32 * i for i, n in enumerate(("x2", "z2", "X", "Y", "Z", "T", "a", "b", "c", "d", "e", "f", "g", "h", "yp", "ym", "td", "mask"))}
+FE_END = 32 * len(FE)  # then the digit, the counter of fe_sqr_n, the digits, the result, the table
+BASE_FRAME = FE_END + 48
+
+
+def base_add():
+    """(X, Y, Z, T) += the entry of the digit rax."""
+    o = ["    mov rcx, [rsp + %d]" % (FE_END + 16), "    movsx ecx, byte ptr [rcx + rax]", "    mov ebx, ecx", "    sar ebx, 31", "    xor ecx, ebx", "    sub ecx, ebx",
+         "    shr eax, 1", "    imul eax, eax, 768", "    add rax, [rsp + %d]" % (FE_END + 32),
+         "    vmovd xmm8, ecx", "    vpbroadcastd ymm8, xmm8", "    vmovd xmm9, ebx", "    vpbroadcastd ymm9, xmm9",
+         "    vpcmpeqd ymm10, ymm10, ymm10", "    vpsrld ymm10, ymm10, 31", "    vmovdqa ymm11, ymm10",
+         # 0 is the neutral point: y + x = y - x = 1 and 2dxy = 0.
+         "    vpxor ymm2, ymm2, ymm2", "    vpcmpeqd ymm3, ymm8, ymm2", "    vpand ymm0, ymm3, [rip + 90f]", "    vmovdqa ymm1, ymm0"]
+    for j in range(8):
+        o += ["    vpcmpeqd ymm3, ymm8, ymm11", "    vpaddd ymm11, ymm11, ymm10"]
+        o += [f"    vpand ymm{4 + i}, ymm3, [rax + {96 * j + 32 * i}]{nl}    vpor ymm{i}, ymm{i}, ymm{4 + i}" for i in range(3)]
+    # The negative of a point has y + x and y - x changed over, and the other sign of 2dxy.
+    o += ["    vpxor ymm3, ymm0, ymm1", "    vpand ymm3, ymm3, ymm9", "    vpxor ymm0, ymm0, ymm3", "    vpxor ymm1, ymm1, ymm3"]
+    o += [f"    vmovdqu [rsp + {FE[n]}], ymm{r}" for n, r in (("yp", 0), ("ym", 1), ("td", 2), ("mask", 9))]
+    o += [fe_sum("a", "Y", "X", "-"), fe_mul("a", "a", "ym"), fe_sum("b", "Y", "X", "+"), fe_mul("b", "b", "yp"), fe_mul("c", "T", "td"), fe_sum("d", "Z", "Z", "+"),
+          fe_sum("e", "b", "a", "-"), fe_sum("f", "d", "c", "-"), fe_sum("g", "d", "c", "+"), fe_sum("h", "b", "a", "+"),
+          # That sign changes f and g over.
+          f"    vmovdqu ymm0, [rsp + {FE['f']}]", f"    vmovdqu ymm1, [rsp + {FE['g']}]", "    vpxor ymm2, ymm0, ymm1", f"    vpand ymm2, ymm2, [rsp + {FE['mask']}]", "    vpxor ymm0, ymm0, ymm2", "    vpxor ymm1, ymm1, ymm2",
+          f"    vmovdqu [rsp + {FE['f']}], ymm0", f"    vmovdqu [rsp + {FE['g']}], ymm1",
+          fe_mul("X", "e", "f"), fe_mul("Y", "g", "h"), fe_mul("Z", "f", "g"), fe_mul("T", "e", "h")]
+    return nl.join(o)
+
+
+routine("x25519_base", "(out, digits, table): the scalar with 64 digits of a byte each, from -8 to 8, times the base point, 32 bytes", f"""
+{PUSH}
+    sub rsp, {BASE_FRAME}
+    mov [rsp + {FE_END + 24}], rcx
+    mov [rsp + {FE_END + 16}], rdx
+    mov [rsp + {FE_END + 32}], r8
+    xor eax, eax
+{nl.join(f"    mov [rsp + {FE[n] + 8 * j}], rax" for n in ("X", "Y", "Z", "T") for j in range(4))}
+    inc eax
+    mov [rsp + {FE["Y"]}], rax
+    mov [rsp + {FE["Z"]}], rax
+    mov qword ptr [rsp + {FE_END}], 1
+1:  mov rax, [rsp + {FE_END}]
+{base_add()}
+    add qword ptr [rsp + {FE_END}], 2
+    test qword ptr [rsp + {FE_END}], 64
+    jz 1b
+    test qword ptr [rsp + {FE_END}], 1
+    jz 4f
+    mov qword ptr [rsp + {FE_END}], 4
+3:
+{fe_mul("a", "X", "X")}
+{fe_mul("b", "Y", "Y")}
+{fe_mul("c", "Z", "Z")}
+{fe_sum("c", "c", "c", "+")}
+{fe_sum("e", "X", "Y", "+")}
+{fe_mul("e", "e", "e")}
+{fe_sum("h", "a", "b", "+")}
+{fe_sum("e", "h", "e", "-")}
+{fe_sum("g", "a", "b", "-")}
+{fe_sum("f", "c", "g", "+")}
+{fe_mul("X", "e", "f")}
+{fe_mul("Y", "g", "h")}
+{fe_mul("Z", "f", "g")}
+{fe_mul("T", "e", "h")}
+    dec qword ptr [rsp + {FE_END}]
+    jnz 3b
+    jmp 1b
+4:
+{fe_sum("x2", "Z", "Y", "+")}
+{fe_sum("z2", "Z", "Y", "-")}
+    vzeroall
+{fe_end(BASE_FRAME)}90: .quad 1, 0, 0, 0
+""")
+
+# The three operations alone, for making that table.
+FE = {"o": 0, "a": 32, "b": 64}
+FE_END = 96
+for name, doc, op in (("fe_mul", "a * b", fe_mul("o", "a", "b")), ("fe_add", "a + b", fe_sum("o", "a", "b", "+")), ("fe_sub", "a - b", fe_sum("o", "a", "b", "-"))):
+    routine(name, f"(o, a, b): o = {doc} modulo 2^255 - 19, each any number of 32 bytes", f"""
+{PUSH}
+    sub rsp, 104
+    mov [rsp + 96], rcx
+{nl.join(f"    mov rax, [{r} + {8 * j}]{nl}    mov [rsp + {at + 8 * j}], rax" for r, at in (("rdx", 32), ("r8", 64)) for j in range(4))}
+{op}
+    mov rcx, [rsp + 96]
+{nl.join(f"    mov rax, [rsp + {8 * j}]{nl}    mov [rcx + {8 * j}], rax" for j in range(4))}
+    add rsp, 104
+{POP}
+    ret
+{fe_calls() if name == "fe_mul" else ""}
 """)
 
 # ---- SHA-512
