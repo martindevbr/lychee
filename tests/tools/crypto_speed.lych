@@ -31,6 +31,14 @@ fn main() ! {
 	best("aes-128-gcm, 64 bytes, MB/s", 64, 1000, () => { aes_gcm_seal(key[..16], nonce, aad, msg[..64]) })
 	best("chacha20-poly1305, MB/s", 16384, 20, () => { chacha20_poly1305_seal(key, nonce, aad, msg) })
 	best("x25519, thousands a second", 1000, 1, () => { x25519(key, key) })
+	hash := sha256(msg)
+	private := key[..]
+	private[0] = byte(1)
+	public := ecdsa_public("P-256", private)?
+	sig := ecdsa_sign("P-256", private, hash)?
+	best("p-256 key exchange, thousands", 1000, 1, () => { ecdh("P-256", private, public) catch e { [] } })
+	best("p-256 sign, thousands", 1000, 1, () => { ecdsa_sign("P-256", private, hash) catch e { [] } })
+	best("p-256 verify, thousands", 1000, 1, () => { ecdsa_verify("P-256", public, hash, sig) })
 	a := mat(map(make([]int, 200), (_ int) => map(random_bytes(200), b => float(b))))
 	best("matrix product, GFLOPS", 16000, 1, () => { matmul(a, a) })
 }

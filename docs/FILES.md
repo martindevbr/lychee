@@ -6,23 +6,26 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| arm | 280 | Intermediate form to ARM64 machine code, for Linux |
+| arm | 290 | Intermediate form to ARM64 machine code, for Linux |
 | arm_asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
 | arm_crypto | 430 | ARM64 machine code for std/crypto and std/hash with the instructions for AES, for products of polynomials and for SHA-256 |
-| arm_crypto_tests | 120 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
+| arm_crypto_tests | 160 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
 | arm_decode | 420 | Decodes ARM64 instructions, for the simulator |
 | arm_emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
 | arm_func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
 | arm_host | 480 | A simulator of ARM64 programs: system calls, threads and signals |
 | arm_inst | 460 | Instructions of the intermediate form as ARM64 instructions |
 | arm_memory | 280 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
+| arm_numbers | 330 | ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus |
+| arm_numbers_tests | 220 | Tests of the ARM64 machine code for long numbers against std/big, most of all where a carry is rare: numbers full of ones or zeros, and those next to the ... |
 | arm_run | 80 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
-| arm_sim | 490 | A simulator of ARM64 programs for Linux on another processor: the instructions |
+| arm_sim | 510 | A simulator of ARM64 programs for Linux on another processor: the instructions |
 | arm_start | 170 | A simulator of ARM64 programs: loads one, and runs its threads in turns until it ends |
 | arm_stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm_sys | 80 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vector | 340 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
+| arm_x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of arm_numbers.lych |
 | ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 190 | From the lowered program to the homes of its registers: what comes before machine code |
 | back_parts | 500 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |

@@ -7,7 +7,8 @@ with what Python computes. Run the scripts from the repository root:
     python tests/tools/diff_time.py --seed 1
 
 Every script takes --seed (default 1, so runs are repeatable), --cases to
-scale the number of random cases, and --lychee for the compiler path. They
+scale the number of random cases, and --lychee for the compiler path. With LYCHDIFF_ARM=1 in the
+environment, on Linux, the programs are for ARM64 and run in the simulator. They
 print a summary and exit with status 1 when any case differs.
 """
 import argparse
@@ -81,7 +82,16 @@ def run_lychee(lychee, name, source, lines, timeout=1800):
         f.write(source)
     with open(data, "w", encoding="latin-1", newline="\n") as f:
         f.write("\n".join(lines))
-    r = subprocess.run([lychee, "run", prog, data], capture_output=True, timeout=timeout)
+    cmd = [lychee, "run", prog, data]
+    if os.environ.get("LYCHDIFF_ARM"):
+        # A program for ARM64 in the simulator (compiler/arm_run.lych); arm.py builds that.
+        import arm
+        exe = os.path.join(WORK, name + ".arm")
+        err = arm.build(prog, exe, "linux-arm64")
+        if err:
+            raise SystemExit(err)
+        cmd = [*arm.simulator(), exe, data]
+    r = subprocess.run(cmd, capture_output=True, timeout=timeout)
     out = r.stdout.decode("latin-1").replace("\r\n", "\n")
     if r.returncode != 0:
         sys.stdout.write(out[-2000:])

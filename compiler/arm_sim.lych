@@ -173,12 +173,31 @@ fn _two(s AxSim, t AxThread, i AdInst) int {
 		if i.imm == 0 { return b }
 		return _low((_shifted(b, 64 | i.imm, i.size)) | (a << (i.size * 8 - i.imm)), i.size)
 	}
+	if op == AD_ADC { return _with_carry(t, a, b, i.imm) }
 	// csel and its kin
 	if _holds(t, i.imm) { return a }
 	if op == AD_CSEL { return b }
 	if op == AD_CSINC { return wrapping_add(b, 1) }
 	if op == AD_CSINV { return b ^ -1 }
 	return wrapping_sub(0, b)
+}
+
+// AddWithCarry of the manual: a subtraction adds the other number with its bits turned.
+fn _with_carry(t AxThread, a int, b int, how int) int {
+	if how >= 2 { b = b ^ -1 }
+	r := wrapping_add(a, b)
+	over := _below(r, a)
+	if t.c {
+		r = wrapping_add(r, 1)
+		if r == 0 { over = true }
+	}
+	if how & 1 == 1 {
+		t.c = over
+		t.v = (a ^ r) & (b ^ r) < 0
+		t.n = r < 0
+		t.z = r == 0
+	}
+	return r
 }
 
 fn _logic_flags(t AxThread, r int, size int) int {
