@@ -1,0 +1,185 @@
+// The values of the small language.
+
+enum Val {
+	Nil
+	B(bool)
+	I(int)
+	F(float)
+	S(str)
+	L([]Val)
+	M(Table)
+	C(Closure)
+	N(int)
+}
+
+// A map with texts and ints as keys, kept apart: "1" is not 1.
+struct Table {
+	texts map[str]Val
+	ints map[int]Val
+}
+
+struct Closure {
+	code Code
+	cells []Cell
+}
+
+// A variable that a function took with it; whoever has it sees its changes.
+struct Cell { v Val }
+
+// The code of one function: operations and their arguments, with the line of each.
+struct Code {
+	name str
+	params int
+	slots int
+	ops []int
+	args []int
+	lines []int
+	consts []Val
+	codes []Code
+	// where each captured variable comes from: a cell of the maker (n) or one that it captured (-1 - n)
+	takes []int
+}
+
+const NATIVES = ["print", "len", "push", "pop", "str", "int", "float", "keys", "has", "range", "sort", "join", "split", "type", "abs", "sqrt", "chr", "ord", "slice"]
+
+fn kind(v Val) str {
+	match v {
+		Nil { return "nil" }
+		B(_) { return "bool" }
+		I(_) { return "int" }
+		F(_) { return "float" }
+		S(_) { return "str" }
+		L(_) { return "list" }
+		M(_) { return "map" }
+		else { return "function" }
+	}
+}
+
+fn truth(v Val) bool {
+	match v {
+		Nil { return false }
+		B(b) { return b }
+		else { return true }
+	}
+}
+
+fn text(v Val, inside bool, depth int) str {
+	if depth > 20 { return "..." }
+	match v {
+		Nil { return "nil" }
+		B(b) { return str(b) }
+		I(n) { return str(n) }
+		F(x) { return str(x) }
+		S(s) {
+			if inside { return "\"${s}\"" }
+			return s
+		}
+		L(xs) { return "[${join(map(xs, x => text(x, true, depth + 1)), ", ")}]" }
+		M(t) {
+			parts := make([]str, 0)
+			for k, x in t.texts { append(parts, "\"${k}\": ${text(x, true, depth + 1)}") }
+			for k, x in t.ints { append(parts, "${k}: ${text(x, true, depth + 1)}") }
+			return "{${join(parts, ", ")}}"
+		}
+		C(c) { return "<${c.code.name}>" }
+		N(n) { return "<${NATIVES[n]}>" }
+	}
+}
+
+fn to_float(v Val) ?float {
+	match v {
+		I(n) { return float(n) }
+		F(x) { return x }
+		else { return none }
+	}
+}
+
+fn same(a Val, b Val) bool {
+	if x := to_float(a) {
+		if kind(a) != kind(b) { return x == to_float(b) }
+		return a == b
+	}
+	match a {
+		L(xs) {
+			match b {
+				L(ys) {
+					if len(xs) != len(ys) { return false }
+					for i, x in xs {
+						if !same(x, ys[i]) { return false }
+					}
+					return true
+				}
+				else { return false }
+			}
+		}
+		else { return a == b }
+	}
+}
+
+fn before(a Val, b Val) !bool {
+	match a {
+		S(x) {
+			match b {
+				S(y) { return x < y }
+				else { }
+			}
+		}
+		I(x) {
+			match b {
+				I(y) { return x < y }
+				else { }
+			}
+		}
+		else { }
+	}
+	if x := to_float(a) {
+		if y := to_float(b) { return x < y }
+	}
+	fail "cannot compare ${kind(a)} and ${kind(b)}"
+}
+
+fn get(v Val, k Val) !Val {
+	match v {
+		L(xs) { return xs[position(k, len(xs))?] }
+		S(s) {
+			i := position(k, len(s))?
+			return S(s[i..i + 1])
+		}
+		M(t) {
+			match k {
+				S(s) { return t.texts[s] or missing(k)? }
+				I(n) { return t.ints[n] or missing(k)? }
+				else { fail "a key must be a str or an int, got ${kind(k)}" }
+			}
+		}
+		else { fail "${kind(v)} has no elements" }
+	}
+}
+
+fn missing(k Val) !Val { fail "no key ${text(k, true, 0)}" }
+
+// Places below 0 count from the end.
+fn position(k Val, n int) !int {
+	match k {
+		I(i) {
+			if i < -n || i >= n { fail "index ${i} is outside of ${n} elements" }
+			if i < 0 { return i + n }
+			return i
+		}
+		else { fail "an index must be an int, got ${kind(k)}" }
+	}
+}
+
+fn set(v Val, k Val, x Val) ! {
+	match v {
+		L(xs) { xs[position(k, len(xs))?] = x }
+		M(t) {
+			match k {
+				S(s) { t.texts[s] = x }
+				I(n) { t.ints[n] = x }
+				else { fail "a key must be a str or an int, got ${kind(k)}" }
+			}
+		}
+		else { fail "elements of ${kind(v)} cannot be set" }
+	}
+}

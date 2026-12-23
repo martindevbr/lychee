@@ -1,0 +1,258 @@
+// Runs the code.
+
+struct Frame {
+	code Code
+	cells []Cell
+	locals []Val
+	boxes []Cell
+	at int
+}
+
+struct Machine {
+	stack []Val
+	frames []Frame
+	globals []Val
+	names map[str]int
+	out []str
+	// how many operations it may still do
+	left int
+}
+
+fn new_machine(steps int) Machine { return Machine{names: make(map[str]int), left: steps} }
+
+// Runs a program; what it printed is in m.out, also when it fails.
+fn run_program(m Machine, src str) ! {
+	code := compile(parse(src)?, m.names)?
+	while len(m.globals) < len(m.names) { append(m.globals, Nil) }
+	m.stack = []
+	m.frames = [new_frame(Closure{code: code})]
+	run_frames(m) catch e {
+		where := make([]str, 0)
+		for i in 0..min(len(m.frames), 5) {
+			f := m.frames[len(m.frames) - 1 - i]
+			append(where, "${f.code.name}:${f.code.lines[f.at - 1]}")
+		}
+		m.frames = []
+		m.stack = []
+		fail "${e} at ${join(where, " < ")}"
+	}
+}
+
+fn new_frame(c Closure) Frame {
+	f := Frame{code: c.code, cells: c.cells}
+	for i in 0..c.code.slots { append(f.locals, Nil) }
+	return f
+}
+
+fn pop_val(m Machine) Val {
+	n := len(m.stack) - 1
+	v := m.stack[n]
+	remove(m.stack, n)
+	return v
+}
+
+// Takes the values from place n on off the stack.
+fn cut_stack(m Machine, n int) []Val {
+	vs := m.stack[n..]
+	while len(m.stack) > n { remove(m.stack, len(m.stack) - 1) }
+	return vs
+}
+
+// The cell of a slot; those of a frame are made when the first one is needed.
+fn cell_at(f Frame, slot int) Cell {
+	while len(f.boxes) <= slot { append(f.boxes, Cell{v: Nil}) }
+	return f.boxes[slot]
+}
+
+fn run_frames(m Machine) ! {
+	f := m.frames[len(m.frames) - 1]
+	while true {
+		op := f.code.ops[f.at]
+		arg := f.code.args[f.at]
+		f.at += 1
+		m.left -= 1
+		if m.left < 0 { fail "the program took too many steps" }
+		if op == OP_CONST {
+			append(m.stack, f.code.consts[arg])
+		} else if op == OP_LOCAL {
+			append(m.stack, f.locals[arg])
+		} else if op == OP_SETLOCAL {
+			f.locals[arg] = pop_val(m)
+		} else if op >= OP_BINARY {
+			b := pop_val(m)
+			a := pop_val(m)
+			append(m.stack, binary(op - OP_BINARY, a, b)?)
+		} else if op == OP_JUMP {
+			f.at = arg
+		} else if op == OP_JUMPNOT {
+			if !truth(pop_val(m)) { f.at = arg }
+		} else if op == OP_GLOBAL {
+			append(m.stack, m.globals[arg])
+		} else if op == OP_SETGLOBAL {
+			m.globals[arg] = pop_val(m)
+		} else if op == OP_INDEX {
+			k := pop_val(m)
+			append(m.stack, get(pop_val(m), k)?)
+		} else if op == OP_SETINDEX {
+			x := pop_val(m)
+			k := pop_val(m)
+			set(pop_val(m), k, x)?
+		} else if op == OP_CALL {
+			args := cut_stack(m, len(m.stack) - arg)
+			callee := pop_val(m)
+			match callee {
+				C(c) {
+					if c.code.params != arg { fail "${c.code.name} takes ${c.code.params} arguments, got ${arg}" }
+					if len(m.frames) >= 2000 { fail "calls nested too deep" }
+					f = new_frame(c)
+					for i, a in args { f.locals[i] = a }
+					append(m.frames, f)
+				}
+				N(n) { append(m.stack, native(m, NATIVES[n], args)?) }
+				else { fail "${kind(callee)} cannot be called" }
+			}
+		} else if op == OP_RETURN {
+			remove(m.frames, len(m.frames) - 1)
+			if len(m.frames) == 0 { return }
+			f = m.frames[len(m.frames) - 1]
+		} else if op == OP_NEXT {
+			i := 0
+			match f.locals[arg + 1] {
+				I(n) { i = n }
+				else { }
+			}
+			f.locals[arg + 1] = I(i + 1)
+			x := element(f.locals[arg], i)?
+			if v := x { append(m.stack, v) }
+			append(m.stack, B(x != none))
+		} else if op == OP_AND || op == OP_OR {
+			if truth(m.stack[len(m.stack) - 1]) == (op == OP_OR) { f.at = arg } else { pop_val(m) }
+		} else if op == OP_POP {
+			pop_val(m)
+		} else if op == OP_LIST {
+			append(m.stack, L(cut_stack(m, len(m.stack) - arg)))
+		} else if op == OP_MAP {
+			t := M(Table{texts: make(map[str]Val), ints: make(map[int]Val)})
+			vs := cut_stack(m, len(m.stack) - 2 * arg)
+			for i in 0..arg { set(t, vs[2 * i], vs[2 * i + 1])? }
+			append(m.stack, t)
+		} else if op == OP_CELL {
+			append(m.stack, cell_at(f, arg).v)
+		} else if op == OP_SETCELL {
+			cell_at(f, arg).v = pop_val(m)
+		} else if op == OP_NEWCELL {
+			// A new one each time: every turn of a loop has a variable of its own.
+			cell_at(f, arg)
+			f.boxes[arg] = Cell{v: pop_val(m)}
+		} else if op == OP_TAKEN {
+			append(m.stack, f.cells[arg].v)
+		} else if op == OP_SETTAKEN {
+			f.cells[arg].v = pop_val(m)
+		} else if op == OP_CLOSURE {
+			c := f.code.codes[arg]
+			cells := make([]Cell, 0)
+			for t in c.takes {
+				if t >= 0 { append(cells, cell_at(f, t)) } else { append(cells, f.cells[-1 - t]) }
+			}
+			append(m.stack, C(Closure{code: c, cells: cells}))
+		} else if op == OP_NEG {
+			match pop_val(m) {
+				I(n) { append(m.stack, I(wrapping_sub(0, n))) }
+				F(x) { append(m.stack, F(-x)) }
+				else { fail "only numbers have a minus" }
+			}
+		} else if op == OP_NOT {
+			append(m.stack, B(!truth(pop_val(m))))
+		} else {
+			fail "unknown operation ${op}"
+		}
+	}
+}
+
+// Element i of what a for goes through, or none behind the last.
+fn element(v Val, i int) !?Val {
+	match v {
+		L(xs) {
+			if i < len(xs) { return xs[i] }
+			return none
+		}
+		S(s) {
+			if i < len(s) { return S(s[i..i + 1]) }
+			return none
+		}
+		else { fail "cannot go through ${kind(v)}" }
+	}
+}
+
+fn binary(op int, a Val, b Val) !Val {
+	match a {
+		I(x) {
+			match b {
+				I(y) { return whole(op, x, y)? }
+				else { }
+			}
+		}
+		S(x) {
+			match b {
+				S(y) {
+					if op == 0 { return S(x + y) }
+				}
+				else { }
+			}
+		}
+		L(xs) {
+			match b {
+				L(ys) {
+					if op == 0 {
+						out := xs[..]
+						for y in ys { append(out, y) }
+						return L(out)
+					}
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+	if op == 5 { return B(same(a, b)) }
+	if op == 6 { return B(!same(a, b)) }
+	if op == 7 { return B(before(a, b)?) }
+	if op == 8 { return B(!before(b, a)?) }
+	if op == 9 { return B(before(b, a)?) }
+	if op == 10 { return B(!before(a, b)?) }
+	x := to_float(a) or wrong(op, a, b)?
+	y := to_float(b) or wrong(op, a, b)?
+	if op == 0 { return F(x + y) }
+	if op == 1 { return F(x - y) }
+	if op == 2 { return F(x * y) }
+	if y == 0 { fail "division by zero" }
+	if op == 3 { return F(x / y) }
+	if abs(x / y) > 1e15 { fail "the numbers are too far apart for %" }
+	return F(x - y * floor(x / y))
+}
+
+fn wrong(op int, a Val, b Val) !float { fail "cannot compute ${kind(a)} ${BINARY[op]} ${kind(b)}" }
+
+fn whole(op int, x int, y int) !Val {
+	if op == 0 { return I(wrapping_add(x, y)) }
+	if op == 1 { return I(wrapping_sub(x, y)) }
+	if op == 2 { return I(wrapping_mul(x, y)) }
+	if op == 3 || op == 4 {
+		if y == 0 { fail "division by zero" }
+		if y == -1 {
+			if op == 4 { return I(0) }
+			return I(wrapping_sub(0, x))
+		}
+		// Rounded down, so that the remainder has the sign of y.
+		q := x / y
+		if x % y != 0 && (x < 0) != (y < 0) { q -= 1 }
+		if op == 3 { return I(q) }
+		return I(x - q * y)
+	}
+	if op == 5 { return B(x == y) }
+	if op == 6 { return B(x != y) }
+	if op == 7 { return B(x < y) }
+	if op == 8 { return B(x <= y) }
+	if op == 9 { return B(x > y) }
+	return B(x >= y)
+}

@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import calc_model
+import script_model
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
@@ -43,6 +44,22 @@ def calc(lychee, d, seeds):
     print(f"calc: {answers} answers the same as those of the model")
 
 
+def script(lychee, d, seeds):
+    exe, lines, stops = build(lychee, "script", d), 0, 0
+    for seed in seeds:
+        mini, py = script_model.Gen(seed).program()
+        want = script_model.expected(py)
+        got = run(exe, mini).split("\n")[:-1]
+        if got and got[-1].startswith("error: "):
+            got[-1] = got[-1].rsplit(" at ", 1)[0]
+            stops += 1
+        if got != want:
+            k = next((k for k, (a, b) in enumerate(zip(got, want)) if a != b), min(len(got), len(want)))
+            sys.exit(f"script, seed {seed}: line {k + 1} DIFFERENT: {got[k:k + 1]}, Python says {want[k:k + 1]}\n{mini}")
+        lines += len(got)
+    print(f"script: {len(seeds)} programs print the same as in Python ({lines} lines, {stops} end with an error)")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=1)
@@ -50,7 +67,8 @@ def main():
     ap.add_argument("lychee")
     a = ap.parse_args()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-        calc(os.path.abspath(a.lychee), d, range(a.seed, a.seed + a.cases))
+        for check in (calc, script):
+            check(os.path.abspath(a.lychee), d, range(a.seed, a.seed + a.cases))
 
 
 if __name__ == "__main__":

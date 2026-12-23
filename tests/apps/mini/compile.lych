@@ -1,0 +1,396 @@
+// From the tree to the code of the machine.
+
+const OP_CONST = 0
+const OP_LOCAL = 1
+const OP_SETLOCAL = 2
+const OP_CELL = 3
+const OP_SETCELL = 4
+const OP_NEWCELL = 5
+const OP_TAKEN = 6
+const OP_SETTAKEN = 7
+const OP_GLOBAL = 8
+const OP_SETGLOBAL = 9
+const OP_POP = 10
+const OP_JUMP = 11
+const OP_JUMPNOT = 12
+const OP_AND = 13
+const OP_OR = 14
+const OP_CALL = 15
+const OP_RETURN = 16
+const OP_LIST = 17
+const OP_MAP = 18
+const OP_INDEX = 19
+const OP_SETINDEX = 20
+const OP_CLOSURE = 21
+const OP_NEG = 22
+const OP_NOT = 23
+const OP_NEXT = 24
+// 30 and on: the operators in the order of BINARY
+const OP_BINARY = 30
+const BINARY = ["+", "-", "*", "/", "%", "==", "!=", "<", "<=", ">", ">="]
+
+struct Var {
+	name str
+	slot int
+	// taken by an inner function: it lives in a cell
+	cell bool
+}
+
+struct Loop {
+	breaks []int
+	continues []int
+}
+
+struct Maker {
+	code Code
+	outer ?Maker
+	scopes [][]Var
+	loops []Loop
+	// names of the outer functions that this one takes, in the order of code.takes
+	taken []str
+	// the names that inner functions use, found before anything is made
+	inner map[str]bool
+	globals map[str]int
+	line int
+}
+
+fn compile(body []Stmt, globals map[str]int) !Code { return make_code("main", [], body, none, globals)? }
+
+fn make_code(name str, params []str, body []Stmt, outer ?Maker, globals map[str]int) !Code {
+	m := Maker{code: Code{name: name, params: len(params)}, outer: outer, globals: globals}
+	m.inner = make(map[str]bool)
+	inner_names(body, false, m.inner)
+	append(m.scopes, [])
+	for p in params {
+		v := declare(m, p)
+		if v.cell {
+			emit(m, OP_LOCAL, v.slot)
+			emit(m, OP_NEWCELL, v.slot)
+		}
+	}
+	statements(m, body)?
+	emit(m, OP_CONST, constant(m, Nil))
+	emit(m, OP_RETURN, 0)
+	return m.code
+}
+
+// Every name that a function inside these statements mentions.
+fn inner_names(body []Stmt, inside bool, out map[str]bool) {
+	for s in body {
+		match s.st {
+			Let(_, e) { names_in(e, inside, out) }
+			Set(a, e) { for x in [a, e] { names_in(x, inside, out) } }
+			Do(e) { names_in(e, inside, out) }
+			If(c, yes, no) {
+				names_in(c, inside, out)
+				inner_names(yes, inside, out)
+				inner_names(no, inside, out)
+			}
+			While(c, b) {
+				names_in(c, inside, out)
+				inner_names(b, inside, out)
+			}
+			For(_, e, b) {
+				names_in(e, inside, out)
+				inner_names(b, inside, out)
+			}
+			Return(v) {
+				if e := v { names_in(e, inside, out) }
+			}
+			else { }
+		}
+	}
+}
+
+fn names_in(e Expr, inside bool, out map[str]bool) {
+	parts := make([]Expr, 0)
+	match e.ex {
+		Name(n) {
+			if inside { out[n] = true }
+		}
+		Unary(_, x) { parts = [x] }
+		Binary(_, a, b) { parts = [a, b] }
+		Both(_, a, b) { parts = [a, b] }
+		Call(f, args) {
+			names_in(f, inside, out)
+			parts = args
+		}
+		Index(a, b) { parts = [a, b] }
+		ListOf(xs) { parts = xs }
+		MapOf(ks, vs) {
+			for k in ks { names_in(k, inside, out) }
+			parts = vs
+		}
+		Func(f) { inner_names(f.body, true, out) }
+		Const(_) { }
+	}
+	for p in parts { names_in(p, inside, out) }
+}
+
+fn emit(m Maker, op int, arg int) int {
+	append(m.code.ops, op)
+	append(m.code.args, arg)
+	append(m.code.lines, m.line)
+	return len(m.code.ops) - 1
+}
+
+fn land(m Maker, at int) { m.code.args[at] = len(m.code.ops) }
+
+fn constant(m Maker, v Val) int {
+	for i, c in m.code.consts {
+		// 0.0 and -0.0 are equal and yet not the same.
+		if c == v && kind(c) != "float" { return i }
+	}
+	append(m.code.consts, v)
+	return len(m.code.consts) - 1
+}
+
+fn declare(m Maker, name str) Var {
+	v := Var{name: name, slot: m.code.slots, cell: has(m.inner, name)}
+	m.code.slots += 1
+	append(m.scopes[len(m.scopes) - 1], v)
+	return v
+}
+
+fn find_var(m Maker, name str) ?Var {
+	for i in 0..len(m.scopes) {
+		vars := m.scopes[len(m.scopes) - 1 - i]
+		for k in 0..len(vars) {
+			v := vars[len(vars) - 1 - k]
+			if v.name == name { return v }
+		}
+	}
+	return none
+}
+
+// The place among the taken variables of m, or none when no outer function has the name.
+fn find_taken(m Maker, name str) ?int {
+	for i, t in m.taken {
+		if t == name { return i }
+	}
+	outer := m.outer or return none
+	from := 0
+	if v := find_var(outer, name) {
+		from = v.slot
+	} else {
+		k := find_taken(outer, name) or return none
+		from = -1 - k
+	}
+	append(m.taken, name)
+	append(m.code.takes, from)
+	return len(m.taken) - 1
+}
+
+fn in_scope(m Maker, body []Stmt) ! {
+	append(m.scopes, [])
+	statements(m, body)?
+	remove(m.scopes, len(m.scopes) - 1)
+}
+
+fn statements(m Maker, body []Stmt) ! {
+	for s in body { statement_code(m, s)? }
+}
+
+// Whether a name declared here is seen everywhere.
+fn is_global(m Maker) bool { return m.outer == none && len(m.scopes) == 1 }
+
+fn statement_code(m Maker, s Stmt) ! {
+	m.line = s.line
+	match s.st {
+		Let(name, e) {
+			if is_global(m) {
+				// Known before its value is made, so that a function can call itself.
+				if !has(m.globals, name) { m.globals[name] = len(m.globals) }
+				value(m, e)?
+				emit(m, OP_SETGLOBAL, m.globals[name])
+				return
+			}
+			value(m, e)?
+			bind(m, declare(m, name))
+		}
+		Set(target, e) {
+			match target.ex {
+				Name(name) {
+					value(m, e)?
+					store(m, name)?
+				}
+				Index(a, i) {
+					value(m, a)?
+					value(m, i)?
+					value(m, e)?
+					m.line = s.line
+					emit(m, OP_SETINDEX, 0)
+				}
+				else { }
+			}
+		}
+		Do(e) {
+			value(m, e)?
+			emit(m, OP_POP, 0)
+		}
+		If(c, yes, no) {
+			value(m, c)?
+			skip := emit(m, OP_JUMPNOT, 0)
+			in_scope(m, yes)?
+			if len(no) > 0 {
+				end := emit(m, OP_JUMP, 0)
+				land(m, skip)
+				in_scope(m, no)?
+				land(m, end)
+			} else {
+				land(m, skip)
+			}
+		}
+		While(c, body) {
+			start := len(m.code.ops)
+			value(m, c)?
+			out := emit(m, OP_JUMPNOT, 0)
+			loop_body(m, body, start)?
+			land(m, out)
+			end_loop(m)
+		}
+		For(name, e, body) {
+			// Two hidden variables side by side: what is gone through, and how far.
+			append(m.scopes, [])
+			value(m, e)?
+			over := declare(m, " over")
+			at := declare(m, " at")
+			emit(m, OP_SETLOCAL, over.slot)
+			emit(m, OP_CONST, constant(m, I(0)))
+			emit(m, OP_SETLOCAL, at.slot)
+			start := len(m.code.ops)
+			emit(m, OP_NEXT, over.slot)
+			out := emit(m, OP_JUMPNOT, 0)
+			append(m.scopes, [])
+			bind(m, declare(m, name))
+			loop_body(m, body, start)?
+			remove(m.scopes, len(m.scopes) - 1)
+			land(m, out)
+			end_loop(m)
+			remove(m.scopes, len(m.scopes) - 1)
+		}
+		Return(v) {
+			if e := v { value(m, e)? } else { emit(m, OP_CONST, constant(m, Nil)) }
+			emit(m, OP_RETURN, 0)
+		}
+		Break {
+			if len(m.loops) == 0 { fail "line ${s.line}: break outside of a loop" }
+			append(m.loops[len(m.loops) - 1].breaks, emit(m, OP_JUMP, 0))
+		}
+		Continue {
+			if len(m.loops) == 0 { fail "line ${s.line}: continue outside of a loop" }
+			append(m.loops[len(m.loops) - 1].continues, emit(m, OP_JUMP, 0))
+		}
+	}
+}
+
+// One of two operations: for a variable in a slot, or for one in a cell.
+fn emit_var(m Maker, v Var, plain int, boxed int) {
+	op := plain
+	if v.cell { op = boxed }
+	emit(m, op, v.slot)
+}
+
+fn bind(m Maker, v Var) { emit_var(m, v, OP_SETLOCAL, OP_NEWCELL) }
+
+fn loop_body(m Maker, body []Stmt, start int) ! {
+	append(m.loops, Loop{})
+	in_scope(m, body)?
+	for c in m.loops[len(m.loops) - 1].continues { m.code.args[c] = start }
+	emit(m, OP_JUMP, start)
+}
+
+fn end_loop(m Maker) {
+	for b in m.loops[len(m.loops) - 1].breaks { land(m, b) }
+	remove(m.loops, len(m.loops) - 1)
+}
+
+fn store(m Maker, name str) ! {
+	if v := find_var(m, name) {
+		emit_var(m, v, OP_SETLOCAL, OP_SETCELL)
+	} else if k := find_taken(m, name) {
+		emit(m, OP_SETTAKEN, k)
+	} else if has(m.globals, name) {
+		emit(m, OP_SETGLOBAL, m.globals[name])
+	} else {
+		fail "line ${m.line}: '${name}' is not declared"
+	}
+}
+
+fn load(m Maker, name str) ! {
+	if v := find_var(m, name) {
+		emit_var(m, v, OP_LOCAL, OP_CELL)
+	} else if k := find_taken(m, name) {
+		emit(m, OP_TAKEN, k)
+	} else if has(m.globals, name) {
+		emit(m, OP_GLOBAL, m.globals[name])
+	} else {
+		for i, n in NATIVES {
+			if n == name {
+				emit(m, OP_CONST, constant(m, N(i)))
+				return
+			}
+		}
+		fail "line ${m.line}: '${name}' is not declared"
+	}
+}
+
+// The code that leaves the value of e on the stack.
+fn value(m Maker, e Expr) ! {
+	match e.ex {
+		Const(v) { emit(m, OP_CONST, constant(m, v)) }
+		Name(name) {
+			m.line = e.line
+			load(m, name)?
+		}
+		Unary(op, x) {
+			value(m, x)?
+			m.line = e.line
+			if op == "!" { emit(m, OP_NOT, 0) } else { emit(m, OP_NEG, 0) }
+		}
+		Binary(op, a, b) {
+			value(m, a)?
+			value(m, b)?
+			m.line = e.line
+			for i, o in BINARY {
+				if o == op { emit(m, OP_BINARY + i, 0) }
+			}
+		}
+		Both(op, a, b) {
+			value(m, a)?
+			kind := OP_AND
+			if op == "||" { kind = OP_OR }
+			skip := emit(m, kind, 0)
+			value(m, b)?
+			land(m, skip)
+		}
+		Call(f, args) {
+			value(m, f)?
+			for a in args { value(m, a)? }
+			m.line = e.line
+			emit(m, OP_CALL, len(args))
+		}
+		Index(a, i) {
+			value(m, a)?
+			value(m, i)?
+			m.line = e.line
+			emit(m, OP_INDEX, 0)
+		}
+		ListOf(xs) {
+			for x in xs { value(m, x)? }
+			emit(m, OP_LIST, len(xs))
+		}
+		MapOf(ks, vs) {
+			for i, k in ks {
+				value(m, k)?
+				value(m, vs[i])?
+			}
+			m.line = e.line
+			emit(m, OP_MAP, len(ks))
+		}
+		Func(f) {
+			append(m.code.codes, make_code(f.name, f.params, f.body, m, m.globals)?)
+			emit(m, OP_CLOSURE, len(m.code.codes) - 1)
+		}
+	}
+}

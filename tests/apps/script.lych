@@ -1,0 +1,133 @@
+// A small scripting language: read, compiled for a machine with a stack, and run.
+//
+//	lychee run tests/apps/script.lych program.mini
+//
+// Without a file it reads the program from standard input. tests/apps/check_apps.py runs random
+// programs here and, translated, in Python.
+
+import "std/fs"
+import "mini"
+
+fn main() ! {
+	src := ""
+	if len(args()) > 0 { src = read_file(args()[0])? } else { src = read_all() }
+	m := mini.new_machine(1000000000)
+	e := error_of(mini.run_program(m, src))
+	for line in m.out { println(line) }
+	if message := e { println("error: ${message}") }
+}
+
+// What a program prints, and its error as the last line.
+fn output(src str) str {
+	m := mini.new_machine(2000000)
+	e := error_of(mini.run_program(m, src))
+	if message := e { append(m.out, "error: " + message) }
+	return join(m.out, "\n")
+}
+
+test "arithmetic, order of operators, and texts" {
+	assert output("print(1 + 2 * 3 - 4, (1 + 2) * 3, 7 / 2, -7 / 2, -7 % 3, 7 % -3)") == "3 9 3 -4 2 -2"
+	assert output("print(7 / 2.0, 1 == 1.0, 2 < 2.5, 0.1 + 0.2, 1 < 2 == true)") == "3.5 true true 0.30000000000000004 true"
+	assert output("print(\"a\" + \"b\", \"x\" < \"y\", [1, \"q\", nil] + [2.5], !nil)") == "ab true [1, \"q\", nil, 2.5] true"
+	assert output("print(1 || 2, nil || \"d\", nil && boom(), false && 1)") == "error: line 1: 'boom' is not declared"
+	assert output("print(1 || 2, nil || \"d\", nil && 1 / 0, 3 && 4)") == "1 d nil 4"
+}
+
+test "functions, recursion and loops" {
+	assert output("
+fn fib(n) { if n < 2 { return n } return fib(n - 1) + fib(n - 2) }
+print(fib(20))
+fn sieve(n) {
+	let out = []
+	let bad = {}
+	for i in range(2, n) {
+		if has(bad, i) { continue }
+		push(out, i)
+		let k = i * i
+		while k < n { bad[k] = true k = k + i }
+	}
+	return out
+}
+print(sieve(50))
+let n = 0
+while true { n = n + 1 if n == 7 { break } }
+print(n)") == "6765\n[2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47]\n7"
+}
+
+test "functions keep the variables that they took" {
+	assert output("
+fn counter(start) {
+	let n = start
+	return {\"up\": fn() { n = n + 1 return n }, \"get\": fn() { return n }}
+}
+let a = counter(10)
+let b = counter(100)
+a.up() a.up() b.up()
+print(a.get(), b.get())
+let fs = []
+for i in [1, 2, 3] { push(fs, fn(x) { return x * i }) }
+print(fs[0](10), fs[1](10), fs[2](10))
+fn add(a) { return fn(b) { return fn(c) { a = a + 1 return a + b + c } } }
+let f = add(1)(10)
+print(f(100), f(100))") == "12 101\n10 20 30\n112 113"
+}
+
+test "lists and maps are shared" {
+	assert output("
+let a = [1, 2, 3]
+let b = a
+push(b, 4)
+a[-1] = 40
+print(a, len(b), pop(a), a)
+let m = {\"x\": 1, 2: \"two\"}
+m.y = [m.x]
+m[2] = 3
+print(m, keys(m), has(m, \"x\"), has(m, \"z\"))
+print(sort([3, 1.5, 2]), sort(split(\"b,a,c\", \",\")), slice(\"hello\", 1, 3), slice(a, 1, 99))") == "[1, 2, 3] 4 40 [1, 2, 3]
+{\"x\": 1, \"y\": [1], 2: 3} [\"x\", \"y\", 2] true false
+[1.5, 2, 3] [\"a\", \"b\", \"c\"] el [2, 3]"
+}
+
+test "the eight queens" {
+	assert output("
+let count = 0
+fn free(at, row, col) {
+	for r in range(0, row) {
+		if at[r] == col || abs(at[r] - col) == row - r { return false }
+	}
+	return true
+}
+fn place(at, row, n) {
+	if row == n { count = count + 1 return }
+	for col in range(0, n) {
+		if free(at, row, col) { at[row] = col place(at, row + 1, n) }
+	}
+}
+place([0, 0, 0, 0, 0, 0], 0, 6)
+print(count)") == "4"
+}
+
+test "errors say where" {
+	assert output("fn f(x) {\n\treturn x / 0\n}\nprint(1)\nf(2)") == "1\nerror: division by zero at f:2 < main:5"
+	assert output("let a = [1]\na[1] = 2") == "error: index 1 is outside of 1 elements at main:2"
+	assert output("let x = 1\nx()") == "error: int cannot be called at main:2"
+	assert output("print(1 +)") == "error: line 1: expected a value, found )"
+	assert output("let s = \"abc") == "error: line 1: text without its closing quote"
+	assert output("break") == "error: line 1: break outside of a loop"
+	assert output("x = 1") == "error: line 1: 'x' is not declared"
+	assert output("fn f(a) { return a }\nf()") == "error: f takes 1 arguments, got 0 at main:2"
+	assert output("while true { }") == "error: the program took too many steps at main:1"
+	assert starts_with(output("fn f(n) { return f(n + 1) }\nf(0)"), "error: calls nested too deep at f:1 < f:1")
+	assert output(repeat("(", 3000)) == "error: line 1: an expression nested too deep"
+	assert output(repeat("-", 3000) + "1") == "error: line 1: an expression nested too deep"
+	assert output("print({}.x)") == "error: no key \"x\" at main:1"
+	assert output("print([1] < [2])") == "error: cannot compare list and list at main:1"
+}
+
+test "one machine runs several programs" {
+	m := mini.new_machine(1000)
+	mini.run_program(m, "let a = 1 fn next() { a = a + 1 return a }")?
+	assert error_of(mini.run_program(m, "nothing()")) == "line 1: 'nothing' is not declared"
+	mini.run_program(m, "print(next(), next())")?
+	assert m.out == ["2 3"]
+}
