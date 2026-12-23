@@ -96,7 +96,7 @@ class RsaKey:
                 p = rnd.getrandbits(size // 2) | 1 | 3 << (size // 2 - 2)
                 if p % e != 1 and is_prime(p, rnd):
                     return p
-        p, q = prime(), prime()
+        self.p, self.q = p, q = prime(), prime()
         self.n, self.e, self.size = p * q, e, size // 8
         self.d = pow(e, -1, (p - 1) * (q - 1))
 

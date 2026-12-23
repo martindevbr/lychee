@@ -1,8 +1,7 @@
-// Part of std/crypto: making RSA signatures (PSS), in constant time.
+// Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time.
 
-// The primes are handled as numbers of one word more than they need. The result of a Montgomery
-// product is then below the modulus from the start, but for a chance of 1 in 2^64, so the last
-// step of __mont_mul, the one that branches, always goes the same way.
+// The primes are handled as numbers of one word more than they need, so that both halves of a
+// message are below the modulus (__rsa_enter).
 // Exponents are read four bits at a time, and every entry of the table for each. Preparing a key
 // (rsa_key) is not in constant time; it happens once, when the program loads it.
 
@@ -207,5 +206,29 @@ fn rsa_pss_sign(key RsaKey, hash str, digest []byte) ![]byte {
 	sig := __rsa_private(key, em)
 	// A fault of the machine in one half would give the key away (Boneh, DeMillo and Lipton).
 	if !rsa_pss_verify(key.n, key.e, hash, digest, sig) { fail "the RSA signature came out wrong" }
+	return sig
+}
+
+// Signs a digest with RSA as in PKCS #1 v1.5, which DKIM and older protocols ask for; new ones
+// use rsa_pss_sign. hash is "sha256", "sha384" or "sha512". rsa_verify checks it.
+fn rsa_sign(key RsaKey, hash str, digest []byte) ![]byte {
+	if key.k == 0 { fail "rsa_sign: prepare the key with rsa_key" }
+	hl := len(digest)
+	if len(__hash_by(hash, [])) != hl { fail "rsa_sign: the digest is not one of ${hash}" }
+	size := len(key.n)
+	// 0, 1, bytes of 255, 0, then the name of the hash and the digest in DER.
+	var info []byte = [0x30, 0x31, 0x30, 13, 6, 9, 0x60, 0x86, 0x48, 1, 0x65, 3, 4, 2, 1, 5, 0, 4, 32]
+	if hl > 32 {
+		info[1] = byte(hl + 17)
+		info[14] = byte(hl / 16 - 1)
+		info[18] = byte(hl)
+	}
+	em := make([]byte, size - len(info) - hl, 255)
+	em[0] = 0
+	em[1] = 1
+	em[len(em) - 1] = 0
+	sig := __rsa_private(key, __cr_cat(__cr_cat(em, info), digest))
+	// As above: a wrong signature would give the key away.
+	if !rsa_verify(key.n, key.e, hash, digest, sig) { fail "the RSA signature came out wrong" }
 	return sig
 }

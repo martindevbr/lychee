@@ -26,7 +26,21 @@ The programs without a library write with a system call of their own in assemble
 | Go, without the tables for debuggers | 1,652,224 | as above; 1,480,192 with `os.Stdout.WriteString` |
 | Go | 2,494,464 | `go build` |
 
-1,024 bytes on Windows is the floor of the format in its normal form: 512 bytes of headers and one block of 512. Smaller files exist that lay the headers over each other or give a smaller alignment; nothing here does that.
+1,024 bytes on Windows is the floor of the format in its normal form: 512 bytes of headers and one block of 512.
+
+### Below 1,024 bytes on Windows
+
+Two unusual forms were tried on one Windows 11 (10.0.26300) with [windows_forms.py](../bench/windows_forms.py). Neither is in the compiler.
+
+| Form | Bytes | Pages of the running process | Random address | Signing |
+|---|---|---|---|---|
+| normal | 1,024 | headers read; code read, run; globals read, write | yes | yes |
+| last block not filled up to 512 | 988 | the same | yes | yes |
+| sections and file aligned to 16 bytes | 864 (856 with 4) | **one page for all: read, write, run** | yes | yes |
+
+- **Low alignment costs a protection.** Permissions exist for whole pages. With less than a page between the parts, Windows maps the file as one piece, and code, constants and headers can all be written and run, whatever the section asks for. So it is not used.
+- **The unfilled block costs no protection there, and is not used either.** The documentation of the format asks that the size of a section in the file is a multiple of the alignment of the file. Windows accepted another size here, but nothing says that every version does, or that other tools do. 36 bytes are not worth that.
+- Defender found nothing in any of these forms. Signed with a certificate made for the trial, the forms verified up to the unknown issuer, a changed byte was noticed and the signed files ran; a signed file has more than 2,000 bytes in any form. A file that ends early while its header still says 512 runs, but cannot be signed.
 
 | Other targets | Now | 0.17 |
 |---|---|---|
@@ -57,16 +71,36 @@ A command that counts lines in the files of its arguments takes 21 KB for Linux.
 
 ## Time to start
 
-From starting the process to its end, output to nothing, 400 runs in turns on Linux and 150 on Windows; the machine was busy with tests (load 14), so only differences of a half mean something.
+Linux, `docs/bench/hello.lych`: from before the start of the process to after its end, output to nothing, one core of a Ryzen 5 5600GT in WSL 2, 3,000 runs in turns, two rounds. No test ran, but other work used 37 to 94% of the machine; the least of the runs is the steadier number, and the medians are those of the two rounds. Microseconds.
 
-| | Least | Median |
+| Program | Started by `fork`: least | median | By `vfork`: least | median |
+|---|---|---|---|---|
+| none: the child ends without `exec` | 119 | 131, 168 | 26 | 32, 44 |
+| one that only ends | 165 | 179, 226 | 75 | 92, 124 |
+| **Lychee** | **163** | **176, 222** | **71** | **88, 120** |
+| Lychee 0.17 | 180 | 195, 245 | 88 | 110, 148 |
+| C without libc, position independent | 167 | 180, 226 | 75 | 93, 126 |
+| C, libc inside | 295 | 322, 441 | 206 | 261, 356 |
+| C with the system's libc, gcc | 422 | 462, 632 | 323 | 418, 563 |
+| C with the system's libc, clang | 417 | 454, 581 | 324 | 404, 542 |
+
+Of the 163, some 120 are the copy of the starter by `fork` and the end of the child, and some 45 `exec`, loading and taking down a new program. What the program itself does cannot be told from nothing: it is as fast as one that only ends. 0.17 took about 17 more, for its heap, its buffer and the handler for faults.
+
+**What [compare.py](../bench/compare.py) shows is mostly Python.** It starts programs with `subprocess.Popen` and a function that runs in the child, and that alone takes about a millisecond:
+
+| Program, started as `compare.py` does | Least | Median of two rounds |
 |---|---|---|
-| Linux: Lychee 0.17 | 166 us | 519 us |
-| Linux: Lychee now | 141 us | 433 us |
-| Linux: C without libc, position independent | 144 us | 468 us |
-| Linux: C, libc inside | 362 us | 783 us |
-| Linux: C with the libc of the system | 473 us | 970 us |
-| Linux: Rust for size | 693 us | 1,290 us |
-| Windows: Lychee 0.17 | 6.65 ms | 8.37 ms |
-| Windows: Lychee now | 6.53 ms | 8.56 ms |
-| Windows: Rust for size | 8.68 ms | 10.59 ms |
+| one that only ends | 908 | 1,297, 1,102 |
+| **Lychee** | 932 | 1,297, 1,105 |
+| Lychee 0.17 | 946 | 1,310, 1,114 |
+| C with the system's libc, gcc | 1,226 | 1,670, 1,475 |
+
+So its published 1.3 ms for `hello` cannot go below 0.5 ms with any program: the one that does nothing takes as long. Measured with a starter in C ([start_time.c](../bench/start_time.c)), Lychee starts and ends in 0.16 to 0.22 ms. The script itself said 1.9 and 1.4 ms in these rounds, against 2.5 and 1.8 for gcc.
+
+Windows, 150 runs in turns started from Python, on a machine busy with tests; before the faster texts of 0.19:
+
+| Program | Least | Median |
+|---|---|---|
+| Lychee 0.17 | 6.65 ms | 8.37 ms |
+| Lychee | 6.53 ms | 8.56 ms |
+| Rust for size | 8.68 ms | 10.59 ms |

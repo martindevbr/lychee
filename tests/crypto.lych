@@ -348,12 +348,15 @@ test "rsa signatures" {
 			assert len(sig) == 256 && rsa_pss_verify(key.n, key.e, hash, d, sig)
 			// The salt is new each time.
 			assert rsa_pss_sign(key, hash, d)? != sig
+			old := rsa_sign(key, hash, d)?
+			assert rsa_verify(key.n, key.e, hash, d, old) && rsa_sign(key, hash, d)? == old
 			d[0] = byte(d[0] ^ 1)
-			assert !rsa_pss_verify(key.n, key.e, hash, d, sig)
+			assert !rsa_pss_verify(key.n, key.e, hash, d, sig) && !rsa_verify(key.n, key.e, hash, d, old)
 		}
 	}
 	assert (error_of(rsa_pss_sign(key, "sha384", sha256([]))) or "") == "rsa_pss_sign: the digest is not one of sha384"
 	assert (error_of(rsa_pss_sign(RsaKey{}, "sha256", sha256([]))) or "") != ""
+	assert error_of(rsa_sign(key, "sha384", sha256([]))) != none && error_of(rsa_sign(RsaKey{}, "sha256", sha256([]))) != none
 	// Any number changed is noticed when the key is loaded.
 	for i in 0..7 {
 		parts := [key.n[..], key.e[..], key.p[..], key.q[..], key.dp[..], key.dq[..], key.qi[..]]

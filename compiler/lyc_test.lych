@@ -59,6 +59,7 @@ fn lyc_each(o LycArgs) int {
 		job := lyc_job(o, mode)
 		job.many = many
 		job.kept = kept
+		if !many { job.last = LycHeld{} }
 		job.tests = options
 		code := 1
 		if o.cmd == "test" {
@@ -67,7 +68,8 @@ fn lyc_each(o LycArgs) int {
 			println("ok")
 			code = 0
 		}
-		if !many { return code }
+		// Not by returning, which would free what `job` holds.
+		if !many && cover == "" { exit(code) }
 		if t := options {
 			if t.missed {
 				println("no such test")

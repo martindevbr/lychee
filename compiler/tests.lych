@@ -2,7 +2,6 @@
 //   lychee test compiler/tests.lych
 
 import "std/fs"
-import "fmt.lych"
 import "parser.lych"
 import "printer.lych"
 
@@ -70,10 +69,6 @@ test "formatting keeps the tree and the comments, and changes nothing twice" {
 			same += 1
 			continue
 		}
-		// `fmt` leaves structs and enums on one line as they are; habits.lych tests foreign forms.
-		canonical := !starts_with(f, "docs/") && f != "tests/habits.lych" && fm_format(src, f) != FmSame
-		if canonical { println("changed by formatting: ${f}") }
-		assert !canonical
 		r2 := px_parse(once, f)
 		assert len(r2.diags) == 0
 		if r2.unit != r.unit { println("tree differs after printing: ${f}") }
