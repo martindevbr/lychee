@@ -282,6 +282,37 @@ fn xe_stub(e XmEmit, s XmStub) {
 		reverse(regs)
 		for r in regs { xm_pop(a, r) }
 		xm_jmp(a, s.back)
+	} else if s.kind == XT_CPU {
+		regs := ra_caller_order()
+		// r10 too: the arguments of __sum_run may be in place already.
+		append(regs, XM_S0)
+		for r in regs { xm_push(a, r) }
+		xe_call(e, e.g.p.cx.index["__cpu_crypto"])
+		xe_site(e, 0, len(regs))
+		// or rax, 16: known, as in __cpu
+		xm_alu_i(a, 1, RA_RAX, 16)
+		xm_mov(a, XM_S1, RA_RAX)
+		xm_data_ref(a, xm_rip(a, 0x89, XM_S1), XM_ZEROS + 8 * e.g.cpu_bits)
+		reverse(regs)
+		for r in regs { xm_pop(a, r) }
+		xm_jmp(a, s.back)
+	} else if s.kind == XT_FMA {
+		// Every register the function may use, and a word for the result.
+		regs := ra_caller_order()
+		for r in regs { xm_push(a, r) }
+		xm_alu_i(a, 5, RA_RSP, 136)
+		for x in 1..16 { xm_store_x(a, x, RA_RSP, -1, 1, 8 * x) }
+		xm_movq_rx(a, RA_RCX, s.reg)
+		if s.saved >= 0 { xm_movq_rx(a, RA_RDX, s.saved) } else { xm_mov(a, RA_RDX, XM_S1) }
+		xm_movq_rx(a, RA_R8, 0)
+		xe_call(e, e.g.p.cx.index["__fma_soft"])
+		xe_site(e, 0, len(regs) + 17)
+		xm_movq_xr(a, 0, RA_RAX)
+		for x in 1..16 { xm_load_x(a, x, RA_RSP, -1, 1, 8 * x) }
+		xm_alu_i(a, 0, RA_RSP, 136)
+		reverse(regs)
+		for r in regs { xm_pop(a, r) }
+		xm_jmp(a, s.back)
 	} else if s.kind == XT_NOTE {
 		regs := [RA_RAX, RA_RCX, RA_RDX, RA_R8, RA_R9, RA_R10, RA_R11]
 		for r in regs { xm_push(a, r) }
@@ -299,10 +330,13 @@ fn xe_stub(e XmEmit, s XmStub) {
 		xm_rr(a, 1, 0xF7, 7, s.reg)
 		xm_jmp(a, s.back)
 	} else {
-		// As called from the stub, whichever way it goes: a tail leaves the return address.
+		// As called from the stub, whichever way it goes: a tail leaves the return address. The
+		// place is not given: __trap finds it in the table for stack traces by that address.
 		if s.kind == XT_TAIL || e.uses[s.reg] == 1 {
 			xe_static_addr(e, RA_RCX, s.msg)
-			xe_static_addr(e, RA_RDX, ir_place(s.place))
+			// xor edx, edx
+			xm_b(a, 0x31)
+			xm_b(a, 0xD2)
 		}
 		if s.kind == XT_TAIL {
 			xm_b(a, 0xE9)
@@ -312,6 +346,7 @@ fn xe_stub(e XmEmit, s XmStub) {
 			return
 		}
 		if e.uses[s.reg] == 1 { xe_call(e, e.g.trap) } else { xm_calls(a, s.back) }
+		append(a.site_traps, len(a.site_ret))
 		xe_site(e, (e.g.p.cx.statics.place_pos[ir_place(s.place)] or 0) | (ir_copy(s.place) << 32), 0)
 	}
 }

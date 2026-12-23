@@ -3,8 +3,34 @@
  "http_server": {
   "source": "docs/MEASUREMENTS.md, Threads and the HTTP server",
   "systems": {
-   "Windows 11": {"Lychee": [176000, 244000], "Rust (std threads)": [134000, 213000], "Python 3.13": [16000, 16000]},
-   "Linux (WSL 2)": {"Lychee": [81000, 92000], "Rust (std threads)": [75000, 81000], "Python 3.13": [1400, 1400]}
+   "Windows 11": {
+    "Lychee": [
+     176000,
+     244000
+    ],
+    "Rust (std threads)": [
+     134000,
+     213000
+    ],
+    "Python 3.13": [
+     16000,
+     16000
+    ]
+   },
+   "Linux (WSL 2)": {
+    "Lychee": [
+     81000,
+     92000
+    ],
+    "Rust (std threads)": [
+     75000,
+     81000
+    ],
+    "Python 3.13": [
+     1400,
+     1400
+    ]
+   }
   },
   "notes": [
    "12th Gen Intel Core i5-12450HX laptop; server pinned to 4 logical processors, load generator (docs/bench/http/load.rs) to the other 8.",
@@ -15,32 +41,105 @@
  "database": {
   "source": "docs/MEASUREMENTS.md, Database",
   "rows": {
-   "Insert in one transaction": [309, 1539, 1278],
-   "Point reads": [113, 1704, 1501],
-   "Full scan": [40, 133, 122],
-   "1,000 scans of 100 keys": [31, 118, 126],
-   "1,000 inserts, one commit each": [986, 887, 3107],
-   "Indexed rows, one transaction": [582, 479, 361],
-   "1,000 indexed queries, 100 rows": [167, 213, 193],
-   "10,000 rows read by id": [19, 149, 150],
-   "Query on a field without index": [10, 11, 9]
+   "Insert in one transaction": [
+    95,
+    325,
+    298
+   ],
+   "Point reads": [
+    39,
+    295,
+    298
+   ],
+   "Full scan": [
+    12,
+    48,
+    43
+   ],
+   "1,000 scans of 100 keys": [
+    12,
+    35,
+    35
+   ],
+   "1,000 inserts, one commit each": [
+    614,
+    496,
+    2248
+   ],
+   "Indexed rows, one transaction": [
+    143,
+    169,
+    161
+   ],
+   "1,000 indexed queries, 100 rows": [
+    65,
+    75,
+    75
+   ],
+   "10,000 rows read by id": [
+    7,
+    30,
+    30
+   ],
+   "Query on a field without index": [
+    5,
+    3,
+    4
+   ]
   },
   "row_format": "[std/db ms, SQLite WAL ms, SQLite default journal ms]",
   "notes": [
-   "12th Gen Intel Core i5-12450HX laptop, Windows 11, SQLite 3.50.4 through Python 3.13's sqlite3; medians of three runs on a busy machine.",
+   "AMD Ryzen 5 5600GT desktop, Linux (WSL 2), Lychee 0.20, SQLite 3.46.1 through Python 3.13's sqlite3; medians of five runs in turns, nothing else running.",
    "Every SQLite call pays about 2.7 us of Python, which dominates point reads; SQLite called from C would be closer. No such comparison was made.",
    "Both sides sync the disk at every commit. Sources: docs/bench/db.lych and docs/bench/db_sqlite.py."
   ]
  },
  "summary_extra": [
-  ["HTTP server, Windows (requests/s)", 1.090, "vs Rust: 212k-223k against 196k-203k"],
-  ["HTTP GET on a kept connection", 0.883, "vs Rust: 60 us against 53 us"],
-  ["HTTPS handshake, Linux", 1.52, "vs Python+OpenSSL: 0.88 ms against 1.34 ms"],
-  ["ChaCha20-Poly1305, Linux", 0.652, "vs OpenSSL: 1,950 against 2,990 MB/s"],
-  ["AES-128-GCM, Linux", 0.594, "vs OpenSSL: 3,230 against 5,440 MB/s"],
-  ["Database: 100,000 inserts", 4.98, "vs SQLite WAL: 309 against 1,539 ms"],
-  ["Database: indexed rows insert", 0.823, "vs SQLite WAL: 582 against 479 ms"],
-  ["Hello world executable size", 5.6, "vs Rust: 23 KB (0.17) against 130 KB"]
+  [
+   "HTTP server, Windows (requests/s)",
+   1.09,
+   "vs Rust: 212k-223k against 196k-203k"
+  ],
+  [
+   "HTTP GET on a kept connection",
+   0.947,
+   "vs Rust: 56.6 us against 53.6 us, Linux"
+  ],
+  [
+   "HTTPS handshake, Linux",
+   1.63,
+   "vs Python+OpenSSL: 0.78 ms against 1.27 ms"
+  ],
+  [
+   "ChaCha20-Poly1305, Linux",
+   1.26,
+   "vs OpenSSL: 3,801 against 3,009 MB/s"
+  ],
+  [
+   "AES-128-GCM, Linux",
+   1.57,
+   "vs OpenSSL: 9,175 against 5,850 MB/s"
+  ],
+  [
+   "Database: 100,000 inserts",
+   3.14,
+   "vs SQLite: 95 against 298 ms"
+  ],
+  [
+   "Database: indexed rows insert",
+   1.13,
+   "vs SQLite: 143 against 161 ms"
+  ],
+  [
+   "Database: single commits",
+   0.808,
+   "vs SQLite WAL: 614 against 496 ms for 1,000"
+  ],
+  [
+   "Hello world executable size",
+   1.8,
+   "vs C without libc: 342 against 616 bytes"
+  ]
  ],
- "summary_extra_source": "docs/MEASUREMENTS.md, Scoreboard and sections (HTTP: the 0.10 session where both servers ran one after the other; ratios are of the midpoints of the ranges)"
+ "summary_extra_source": "docs/MEASUREMENTS.md, Scoreboard and sections (HTTP server: a session on a laptop with 0.10, where both servers ran one after the other; the others with 0.20 on 22 December 2026)"
 }

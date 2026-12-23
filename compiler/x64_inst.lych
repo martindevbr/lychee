@@ -8,6 +8,7 @@ import "x64_arith.lych"
 import "x64_asm.lych"
 import "x64_func.lych"
 import "x64_operands.lych"
+import "x64_vec.lych"
 
 // Emits one instruction. pos is its position in the intervals, next the block placed after
 // this one, or -1.
@@ -47,6 +48,22 @@ fn xe_inst(e XmEmit, i IrInst, pos int, next int) {
 		}
 		x := e.leads[i.x]
 		y := e.leads[i.y]
+		if i.b == OP_MIN && i.sub <= CC_NE && e.pending == none {
+			// Only the lowest int less 1 overflows: jo and jno, and no constant of ten bytes.
+			xm_alu_i(a, 7, xe_src(e, i.a, XM_S0), 1)
+			if i.sub == CC_NE {
+				t := x
+				x = y
+				y = t
+			}
+			if x == next {
+				xm_jump(a, 0x0F81, 0x71, e.blocks[y])
+			} else {
+				xm_jump(a, 0x0F80, 0x70, e.blocks[x])
+				if y != next { xm_jmp(a, e.blocks[y]) }
+			}
+			return
+		}
 		xe_cmp(e, i.a, i.b)
 		if y == next {
 			xm_jcc(a, i.sub, e.blocks[x])
@@ -257,6 +274,10 @@ fn xe_inst_store(e XmEmit, i IrInst) {
 
 fn xe_inst_call(e XmEmit, i IrInst) {
 	a := e.a
+	if i.sub == OP_VECTOR {
+		xe_vector(e, i)
+		return
+	}
 	if i.sub < 0 {
 		// A routine of the compiler's own (opt_sums.lych).
 		if args := i.args {
@@ -265,6 +286,7 @@ fn xe_inst_call(e XmEmit, i IrInst) {
 			xe_move(e, RA_RAX, args[2])
 		}
 		xe_pmove(e)
+		if e.g.cpu_bits >= 0 { xe_cpu(e, e.g.cpu_bits) } else { xm_mov_i(a, XM_S1, 0) }
 		xe_call(e, i.x)
 		if i.d >= 0 { xe_result(e, i.d, RA_RAX) }
 		if i.y >= 0 { xe_result(e, i.y, RA_RDX) }
@@ -330,16 +352,18 @@ fn xe_float_branch(e XmEmit, i IrInst, yes int, no int, next int) {
 }
 
 // The label of the stub that stops the program with this message and place, shared by every
-// check of the function that has both and belongs to the same copy.
+// check of the function that has both and belongs to the same copy. All stubs with one message
+// share the code that loads it.
 fn xe_trap_entry(e XmEmit, msg int, place int) int {
-	tail := e.tails[(msg << 32) | ir_place(place)] or -1
+	tail := e.tails[msg] or -1
 	if tail < 0 {
 		tail = len(e.uses)
-		e.tails[(msg << 32) | ir_place(place)] = tail
+		e.tails[msg] = tail
 		append(e.uses, 0)
 		append(e.tail_at, xm_label(e.a))
 	}
-	key := (place - ir_place(place)) | tail
+	key := (ir_copy(place) << 39) | (ir_place(place) << 15) | tail
+	assert ir_copy(place) < 1 << 24 && ir_place(place) < 1 << 24 && tail < 1 << 15
 	if has(e.traps, key) { return e.traps[key] }
 	e.uses[tail] += 1
 	if e.uses[tail] == 2 { append(e.stubs, XmStub{kind: XT_TAIL, entry: e.tail_at[tail], msg: msg, place: place}) }

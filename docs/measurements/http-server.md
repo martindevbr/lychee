@@ -2,6 +2,8 @@
 
 **HTTP throughput.** The same small server (`/` answers `hello`) in Lychee ([server.lych](../bench/http/server.lych), `http_serve`), Rust with the standard library only ([server.rs](../bench/http/server.rs), a pool of 128 threads accepting on one socket, built with `rustc -C opt-level=3`) and Python ([server.py](../bench/http/server.py), `ThreadingHTTPServer`). The load generator is written in Rust with the standard library ([load.rs](../bench/http/load.rs)): 64 keep-alive connections, one request in flight on each, 10 seconds after one second of warm-up. Server pinned to logical processors 0 to 3 (two performance cores with hyper-threading), load generator to 4 to 11, with [run.py](../bench/http/run.py) on Windows and [run_linux.sh](../bench/http/run_linux.sh) under WSL 2. Go, Java and Node were not measured with this load generator.
 
+The figures of this table come from the laptop with an i5-12450HX that the project was measured on at first, not from the Ryzen desktop of most other pages.
+
 | Server | Windows 11 | Linux (WSL 2) |
 |---|---|---|
 | Lychee | 176,000 to 244,000 requests/s, p50 latency 32 to 46 us | 81,000 to 92,000 requests/s |
@@ -9,6 +11,17 @@
 | Python 3.13 | 16,000, p50 2.5 ms | 1,400 |
 
 Each figure is the range of two to four runs of 10 seconds; in every pair of runs taken one after the other, Lychee was ahead of Rust, by 5 to 30%. The machine is a laptop whose speed varies with temperature, so the ranges are wide. Both servers are limited by the system calls of the loopback connection more than by their own code: with the server on two processors instead of four, both fall by half. Under WSL 2 the load generator is the limit (the server used 2.5 of its 4 processors), so the Linux figures understate both servers. Lychee answers with one `send` per response and parses the request in place; the Rust server reads lines through a `BufReader`, which is the plain way to write it, not the fastest possible.
+
+**The ceiling on Windows.** Could a server answer 500,000 requests/s in this test? [ceiling.py](../bench/http/ceiling.py) asks the same load program to measure servers that do nothing but receive and send an answer that is ready ([bare.rs](../bench/http/bare.rs)). Ryzen 5 5600GT (6 cores, 12 threads), 22 December 2026, while other programs kept much of the machine busy; medians of three rounds:
+
+| Requests/s | Server on processors 0 to 3, load on 4 to 11 | Both on all 12 |
+|---|---|---|
+| Lychee, `http_serve` | 79,000 | 106,000 |
+| Bare, a blocking thread for each connection | 83,000 | 116,000 |
+| Bare, an I/O completion port with 4 threads | 84,000 | 68,000 |
+| Bare, registered I/O (RIO), 4 threads that never sleep | 84,000 | 69,000 |
+
+On this machine no: Lychee is at 92 to 95% of the best server that does nothing, and neither completion ports nor registered I/O move the limit. About nine tenths of the processor time on both sides is spent in Windows, on the loopback connection. The load program alone takes some 45 us of a processor for each request, so 500,000 of them would need 22 processors for the load before any server had answered. With less beside it the same machine gave 110,000 to 130,000 for Lychee and for Rust. Only another method would give more: several requests at once on each connection, or a load from other machines.
 
 **CPU-parallel work.** Counting the primes below 10 million by trial division, split over threads ([parallel.lych](../bench/parallel.lych), [parallel.rs](../bench/parallel.rs), timed by [par_time.py](../bench/par_time.py), high priority, up to 8 threads on the performance cores, median of 5 runs):
 

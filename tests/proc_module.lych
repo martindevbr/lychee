@@ -1,0 +1,556 @@
+// std/proc: programs that are started, watched and ended, in every way that they and their starters end.
+
+import "std/fs"
+import "std/json"
+import "std/proc"
+
+const MB = 1048576
+
+fn checked() bool {
+	return env("LYCHEE_INTERP") != none
+}
+
+fn on_windows() bool {
+	return os_name() == "windows"
+}
+
+// Milliseconds within which something surely has happened on a busy machine.
+const LONG = 60000
+
+fn me(words []str) []str {
+	all := [exe_path()]
+	for w in words { append(all, w) }
+	return all
+}
+
+// Waits until a file is there and whole: its writer puts a line break at the end.
+fn told(path str) str {
+	end := time_ms() + LONG
+	while time_ms() < end {
+		text := ""
+		if file_exists(path) { text = read_file(path) or "" }
+		if ends_with(text, "\n") { return trim(text) }
+		sleep(5)
+	}
+	return "nothing came"
+}
+
+fn overflow(n int) int {
+	return overflow(n + 1) + n
+}
+
+// The other side: the tests start this program again with these arguments. An error must end the
+// child as well, or it goes on with the tests and starts children of its own.
+test "child process" {
+	if len(args()) == 0 { return }
+	child(args()) catch e {
+		eprintln("child: ${e}")
+		exit(1)
+	}
+	exit(0)
+}
+
+fn child(a []str) ! {
+	what := a[0]
+	if what == "exit" { exit(parse_int(a[1])?) }
+	if what == "sleep" { sleep(parse_int(a[1])?) }
+	if what == "trap" {
+		xs := [1]
+		println(xs[len(a)])
+	}
+	if what == "overflow" { println(overflow(0)) }
+	if what == "say" {
+		println("${full_path(".")?}|${env("LYCHEE_PROC_TEST") or "none"}|${env("PATH") != none}|${len(read_all())}")
+		eprintln("to errors")
+	}
+	if what == "words" { println(json_encode(a[1..])) }
+	if what == "use" {
+		xs := make([]int, 0)
+		for i in 0..60 * MB / 8 { append(xs, i) }
+		end := time_ms() + 300
+		n := 0
+		while time_ms() < end { n += len(str(n)) }
+		write_file(a[1], "${len(xs)}\n")?
+		sleep(LONG)
+	}
+	// Asked to end, it does so in its own way, or does not listen.
+	if what == "polite" || what == "deaf" {
+		stopping()
+		write_file(a[1], "ready\n")?
+		while what == "deaf" || !stopping() { sleep(10) }
+		exit(40)
+	}
+	// Starts another one in a session of its own, says which, and stays.
+	if what == "parent" {
+		p := proc_start(me(["sleep", str(2 * LONG)]), RunOptions{detached: a[2] == "detached", dir: a[3]})?
+		replace_file(a[1], json_encode(p) + "\n")?
+		if len(a) > 4 { exit(0) }
+		sleep(LONG)
+	}
+	if what == "lock" {
+		lock_file(a[1], 0)?
+		write_file(a[2], "locked\n")?
+		sleep(LONG)
+	}
+	if what == "flood" { while true { println("again and again") } }
+	// Its output goes to a pipe that nobody reads.
+	if what == "full" {
+		p := proc_start(me(["flood"]), RunOptions{})?
+		early := proc_wait(p, 700)
+		t := time_ms()
+		proc_stop(p, 0)
+		write_file(a[1], "${early} ${proc_wait(p, 0)} ${time_ms() - t < 10000}\n")?
+	}
+	if what == "not reading" { told(a[1]) }
+	if what == "handles" { println(len(list_dir("/proc/self/fd")?)) }
+}
+
+struct Place {
+	dir str
+}
+
+fn place(name str) !Place {
+	make_dir("target") catch e { }
+	dir := "target/proc ${name} ${proc_id()} é日"
+	make_dir(dir)?
+	return Place{dir: dir}
+}
+
+fn gone(p Place) ! {
+	for f in list_dir(p.dir)? { delete_file("${p.dir}/${f}")? }
+	delete_dir(p.dir)?
+}
+
+fn ends(id int, born int, ms int) bool {
+	end := time_ms() + ms
+	while proc_born(id) == born {
+		if time_ms() > end { return false }
+		sleep(10)
+	}
+	return true
+}
+
+test "directory, variables, file and arguments" {
+	at := place("dir's")?
+	out := "${at.dir}/out put.txt"
+	write_file(out, repeat("old", 1000))?
+	o := RunOptions{dir: at.dir, output: out, env: {"LYCHEE_PROC_TEST": "a = é"}}
+	p := proc_start(me(["say"]), o)?
+	assert p.id > 0 && p.born != 0
+	assert proc_wait(p, LONG) == 0
+	assert proc_wait(p, 0) == 0
+	assert proc_born(p.id) != p.born
+	got := replace(read_file(out)?, "\r", "")
+	assert got == "${full_path(at.dir)?}|a = é|true|0\nto errors\n"
+	words := ["a b", "", "ç日本", "say \"hi\"", "end\\", "a b\\", "x\\\"y", "%PATH%", "$HOME", "a&b|c>d", "'q'", "^", "*"]
+	line := me(["words"])
+	for w in words { append(line, w) }
+	p = proc_start(line, RunOptions{output: out})?
+	assert proc_wait(p, -1) == 0
+	assert json_decode[[]str](read_file(out)?)? == words
+	// run takes the same.
+	r := run(me(["say"]), RunOptions{dir: at.dir, output: out, input: "12345"})?
+	assert r.code == 0 && r.out == "" && r.err == ""
+	assert replace(read_file(out)?, "\r", "") == "${full_path(at.dir)?}|none|true|5\nto errors\n"
+	r = run(me(["say"]), RunOptions{dir: at.dir})?
+	assert starts_with(r.out, "${full_path(at.dir)?}|") && trim(r.err) == "to errors"
+	r = run("echo hello", RunOptions{output: out, shared: true})?
+	assert trim(read_file(out)?) == "hello" && r.out == ""
+	// Much input for a program that reads none of it.
+	r = run(me(["exit", "3"]), RunOptions{output: out, input: repeat("x", 3 * MB)})?
+	assert r.code == 3
+	gone(at)?
+}
+
+fn refusal(cmd []str, o RunOptions) str {
+	p := proc_start(cmd, o) catch e { return e }
+	proc_stop(p, 0)
+	return "it was started"
+}
+
+test "errors of a start" {
+	assert starts_with(refusal(["no-such-program-here"], RunOptions{}), "cannot run no-such-program-here: ")
+	assert ends_with(refusal(["no-such-program-here"], RunOptions{detached: true}), "(os error 2)")
+	assert starts_with(refusal(me(["exit", "0"]), RunOptions{dir: "no such dir"}), "cannot run ${exe_path()} in no such dir: ")
+	assert starts_with(refusal(me(["exit", "0"]), RunOptions{output: "no such dir/x"}), "cannot create no such dir/x: ")
+	assert starts_with(refusal(me(["exit", "0"]), RunOptions{timeout: 5}), "proc_start takes no input, shared, timeout or keep: ")
+	assert contains(refusal(["a", "b\0c"], RunOptions{}), "zero byte")
+	assert contains(refusal(["a"], RunOptions{dir: "b\0c"}), "zero byte")
+	msg := ""
+	run(me(["exit", "0"]), RunOptions{detached: true}) catch e { msg = e }
+	assert contains(msg, "proc_start")
+	run(me(["exit", "0"]), RunOptions{dir: "no such dir"}) catch e { msg = e }
+	assert starts_with(msg, "cannot run ${exe_path()} in no such dir: ")
+	run("echo x", RunOptions{output: "no such dir/x"}) catch e { msg = e }
+	assert starts_with(msg, "cannot create no such dir/x: ")
+}
+
+test "every way to end" {
+	at := place("ends")?
+	o := RunOptions{output: "${at.dir}/log"}
+	for code in [0, 7, 255] { assert proc_wait(proc_start(me(["exit", str(code)]), o)?, LONG) == code }
+	assert proc_wait(proc_start(me(["trap"]), o)?, LONG) == 2
+	assert contains(read_file("${at.dir}/log")?, "index")
+	if !checked() { assert proc_wait(proc_start(me(["overflow"]), o)?, LONG) == 2 }
+	// Ended by somebody else.
+	p := proc_start(me(["sleep", str(LONG)]), o)?
+	assert proc_wait(p, 0) == none && proc_wait(p, 50) == none
+	if on_windows() {
+		run(["taskkill", "/F", "/PID", str(p.id)])?
+		assert proc_wait(p, LONG) == 1
+	} else {
+		run(["kill", "-TERM", str(p.id)])?
+		assert proc_wait(p, LONG) == -15
+	}
+	p = proc_start(me(["sleep", str(LONG)]), o)?
+	proc_stop(p, 0)
+	assert proc_wait(p, 0) == -9
+	proc_stop(p, 0)
+	proc_stop(p, 100)
+	gone(at)?
+}
+
+test "asked to end" {
+	at := place("asked")?
+	ready := "${at.dir}/ready"
+	p := proc_start(me(["polite", ready]), RunOptions{})?
+	assert told(ready) == "ready"
+	t := time_ms()
+	proc_stop(p, LONG)
+	assert proc_wait(p, 0) == 40 && time_ms() - t < LONG
+	delete_file(ready)?
+	p = proc_start(me(["deaf", ready]), RunOptions{})?
+	assert told(ready) == "ready"
+	t = time_ms()
+	proc_stop(p, 300)
+	assert proc_wait(p, 0) == -9 && time_ms() - t >= 300 && time_ms() - t < LONG
+	gone(at)?
+}
+
+test "what a program started ends with it" {
+	at := place("family")?
+	word := "${at.dir}/child"
+	// In a session of its own, and detached from its parent.
+	for how in ["bound", "detached"] {
+		p := proc_start(me(["parent", word, how, ""]), RunOptions{})?
+		child := json_decode[Proc](told(word))?
+		assert proc_born(child.id) == child.born
+		proc_stop(p, 0)
+		assert proc_born(child.id) != child.born
+		delete_file(word)?
+		// And when it ends by itself.
+		p = proc_start(me(["parent", word, how, "", "leave"]), RunOptions{})?
+		assert proc_wait(p, LONG) == 0
+		child = json_decode[Proc](told(word))?
+		assert ends(child.id, child.born, 5000)
+		delete_file(word)?
+	}
+	gone(at)?
+}
+
+// Ends one process and nothing else, with no time for it to do anything.
+fn strike(id int) ! {
+	if on_windows() { run(["taskkill", "/F", "/PID", str(id)])? } else { run(["kill", "-KILL", str(id)])? }
+}
+
+test "when the program that started them dies" {
+	at := place("orphans")?
+	word := "${at.dir}/child"
+	for how in ["bound", "detached"] {
+		// Not by proc_start, which would end what is left.
+		q := start(me(["parent", word, how, at.dir]))?
+		child := json_decode[Proc](told(word))?
+		assert proc_born(child.id) == child.born
+		strike(parent_of(child, q)?)?
+		if how == "bound" {
+			assert ends(child.id, child.born, 10000)
+		} else {
+			assert !ends(child.id, child.born, 700)
+			// Another program than the one that started it asks and ends it.
+			assert proc_wait(child, 0) == none
+			assert proc_use(child).memory > 0
+			proc_stop(child, 0)
+			assert proc_born(child.id) != child.born
+			assert proc_wait(child, 0) == -1
+		}
+		wait_proc(q)
+		delete_file(word)?
+	}
+	gone(at)?
+}
+
+// The process id of what `start` started: on Linux its number is that.
+fn parent_of(child Proc, q int) !int {
+	if !on_windows() { return q }
+	r := run(["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Process -Filter 'ProcessId=${child.id}').ParentProcessId"])?
+	return parse_int(trim(r.out))
+}
+
+test "an id that was given out again" {
+	p := proc_start(me(["sleep", str(LONG)]), RunOptions{})?
+	assert proc_born(p.id) == p.born && proc_born(p.id) == p.born
+	assert proc_born(proc_id()) != 0 && proc_born(proc_id()) != p.born
+	assert proc_born(0) == 0 && proc_born(-5) == 0 && proc_born(4194000) == 0
+	// What was known of an earlier process with the same id, by a program that is no more.
+	old := Proc{id: p.id, born: p.born - 1, state: p.state[..]}
+	old.state[1] -= 1
+	old.state[2] = 1
+	old.state[3] -= 1 << 22
+	assert proc_wait(old, 0) == -1 && proc_use(old).memory == 0
+	proc_stop(old, 0)
+	proc_stop(old, 100)
+	assert proc_wait(p, 100) == none
+	proc_stop(p, 0)
+	assert proc_wait(p, 0) == -9
+}
+
+test "memory and time that they use" {
+	if checked() { return }
+	at := place("use")?
+	p := proc_start(me(["use", "${at.dir}/done"]), RunOptions{})?
+	told("${at.dir}/done")
+	u := proc_use(p)
+	assert u.memory > 55 * MB && u.memory < 400 * MB
+	assert u.peak >= u.memory && u.cpu_ms >= 30 && u.cpu_ms < LONG
+	proc_stop(p, 0)
+	after := proc_use(p)
+	assert after.memory == 0 && after.peak >= u.peak && after.cpu_ms >= u.cpu_ms
+	// A shell that starts it: what counts is the sum.
+	delete_file("${at.dir}/done")?
+	p = proc_start(["${exe_path()}", "parent", "${at.dir}/child", "bound", ""], RunOptions{})?
+	told("${at.dir}/child")
+	assert proc_use(p).memory > 0
+	proc_stop(p, 0)
+	total := memory_total()
+	assert total > 100 * MB && memory_free() > 0 && memory_free() < total
+	gone(at)?
+}
+
+test "a limit of memory" {
+	if checked() { return }
+	at := place("limit")?
+	log := "${at.dir}/log"
+	p := proc_start(me(["use", "${at.dir}/done"]), RunOptions{memory: 30 * MB, output: log})?
+	code := proc_wait(p, LONG) or 0
+	assert code != 0 && !file_exists("${at.dir}/done")
+	r := run(me(["use", "${at.dir}/done"]), RunOptions{memory: 30 * MB, timeout: LONG})?
+	assert r.code != 0 && !r.timed_out && !file_exists("${at.dir}/done")
+	p = proc_start(me(["use", "${at.dir}/done"]), RunOptions{memory: 1000 * MB, output: log})?
+	assert told("${at.dir}/done") != "nothing came"
+	proc_stop(p, 0)
+	gone(at)?
+}
+
+// Handles or descriptors that this program has open.
+fn open_ones() !int {
+	if !on_windows() { return len(list_dir("/proc/self/fd")?) }
+	return parse_int(trim(run(["powershell", "-NoProfile", "-Command", "(Get-Process -Id ${proc_id()}).HandleCount"])?.out))
+}
+
+test "hundreds at once, and nothing left of them" {
+	many := 300
+	if checked() { many = 12 }
+	at := place("many")?
+	proc_wait(proc_start(me(["exit", "0"]), RunOptions{output: "${at.dir}/log"})?, -1)
+	before := open_ones()?
+	ps := make([]Proc, 0)
+	for i in 0..many {
+		o := RunOptions{output: "${at.dir}/${i}", detached: i % 10 == 9}
+		if i % 3 == 0 { append(ps, proc_start(me(["exit", str(i % 100)]), o)?) } else { append(ps, proc_start(me(["sleep", str(LONG)]), o)?) }
+	}
+	for i, p in ps {
+		if i % 3 == 0 { assert proc_wait(p, LONG) == i % 100 } else { proc_stop(p, 0) }
+		assert proc_born(p.id) != p.born
+	}
+	// Those that cannot be started leave nothing either.
+	for _ in 0..20 {
+		refusal(["no-such-program-here"], RunOptions{output: "${at.dir}/0"})
+		refusal(["no-such-program-here"], RunOptions{detached: true})
+		refusal(me(["exit", "0"]), RunOptions{dir: "no such dir"})
+	}
+	after := open_ones()?
+	if on_windows() { assert after < before + 20 } else { assert after == before }
+	if !on_windows() {
+		// No process waits to be asked how it ended.
+		for d in list_dir("/proc")? {
+			if !is_digits(d) { continue }
+			s := read_file("/proc/${d}/stat") or ""
+			assert !contains(s, ") Z ${proc_id()} ")
+		}
+	}
+	gone(at)?
+}
+
+struct Work {
+	file str
+	done chan int
+}
+
+fn keep_starting(w Work) {
+	// Long ones, while others run short ones and wait for the end of their output.
+	for _ in 0..5 {
+		p := proc_start(me(["sleep", str(LONG)]), RunOptions{output: w.file}) catch e {
+			println("a start failed: ${e}")
+			send(w.done, -1)
+			continue
+		}
+		send(w.done, p.id)
+	}
+}
+
+fn keep_running(w Work) {
+	worst := 0
+	for _ in 0..8 {
+		t := time_ms()
+		run(me(["exit", "0"]), RunOptions{input: "x"}) catch e { t = -LONG }
+		worst = max(worst, time_ms() - t)
+	}
+	send(w.done, worst)
+}
+
+test "no handle of another one, and no end with the thread that started it" {
+	at := place("handles")?
+	started := make(chan int)
+	ran := make(chan int)
+	a := spawn(keep_starting, Work{file: "${at.dir}/log", done: started})
+	for _ in 0..3 { spawn(keep_running, Work{file: "", done: ran}) }
+	ids := make([]int, 0)
+	for _ in 0..5 { append(ids, recv(started)?) }
+	for _ in 0..3 { assert recv(ran)? < LONG * 2 / 3 }
+	wait(a)
+	sleep(100)
+	for id in ids { assert id > 0 && proc_born(id) != 0 }
+	for id in ids { strike(id)? }
+	for id in ids { while proc_born(id) != 0 { sleep(5) } }
+	if !on_windows() && !checked() {
+		lock := lock_file("${at.dir}/lock", 0)?
+		assert proc_wait(proc_start(me(["handles"]), RunOptions{output: "${at.dir}/n"})?, LONG) == 0
+		// The three standard ones, and that of the listing.
+		assert trim(read_file("${at.dir}/n")?) == "4"
+		unlock_file(lock)
+	}
+	gone(at)?
+}
+
+test "a full pipe" {
+	at := place("full")?
+	done := "${at.dir}/done"
+	line := "\"${exe_path()}\" full \"${done}\" | \"${exe_path()}\" \"not reading\" \"${done}\""
+	r := run(line, RunOptions{timeout: LONG})?
+	assert !r.timed_out
+	assert told(done) == "none -9 true"
+	gone(at)?
+}
+
+test "a lock between programs" {
+	at := place("lock")?
+	file := "${at.dir}/the lock"
+	p := proc_start(me(["lock", file, "${at.dir}/done"]), RunOptions{})?
+	assert told("${at.dir}/done") == "locked"
+	msg := ""
+	lock_file(file, 100) catch e {
+		msg = e
+		0
+	}
+	assert msg == "${file} is locked by another program"
+	// It is gone with its holder, however that ends.
+	strike(p.id)?
+	lock := lock_file(file, LONG)?
+	assert proc_wait(p, LONG) != none
+	lock_file(file, 0) catch e {
+		msg = "twice: ${e}"
+		0
+	}
+	assert msg == "twice: ${file} is locked by another program"
+	unlock_file(lock)
+	unlock_file(lock_file(file, 0)?)
+	lock_file("no such dir/x", 0) catch e {
+		msg = e
+		0
+	}
+	assert starts_with(msg, "cannot open no such dir/x: ")
+	gone(at)?
+}
+
+test "size and time of a file" {
+	at := place("info")?
+	file := "${at.dir}/a"
+	before := unix_time() * 1000
+	write_file(file, "12345")?
+	first := file_time(file)?
+	assert file_size(file)? == 5 && first >= before - 2000 && first < before + LONG
+	sleep(30)
+	append_file(file, "6")?
+	assert file_size(file)? == 6 && file_time(file)? > first
+	assert file_time(at.dir)? >= before - 2000
+	msg := ""
+	file_time("${at.dir}/b") catch e {
+		msg = e
+		0
+	}
+	assert starts_with(msg, "cannot find ${at.dir}/b: ")
+	gone(at)?
+}
+
+struct Pages {
+	file str
+	stop str
+	bad chan int
+}
+
+fn read_pages(p Pages) {
+	bad := 0
+	n := 0
+	while !file_exists(p.stop) {
+		text := read_file(p.file) catch e {
+			bad += 1
+			""
+		}
+		n += 1
+		if text != "" && text != repeat(text[..1], 50000) { bad += 1 }
+	}
+	if n < 3 { bad = -1 }
+	send(p.bad, bad)
+}
+
+test "a file that is replaced is never half there" {
+	at := place("replace")?
+	file := "${at.dir}/page"
+	replace_file(file, repeat("0", 50000))?
+	bad := make(chan int)
+	for _ in 0..2 { spawn(read_pages, Pages{file: file, stop: "${at.dir}/stop", bad: bad}) }
+	rounds := 60
+	if checked() { rounds = 6 }
+	for i in 0..rounds {
+		replace_file(file, repeat(str(i % 10), 50000))?
+		sleep(1)
+	}
+	sleep(100)
+	write_file("${at.dir}/stop", "")?
+	for _ in 0..2 { assert recv(bad)? == 0 }
+	assert list_dir(at.dir)? == ["page", "stop"]
+	if !on_windows() {
+		// The permissions stay, and so does a link.
+		chmod(file, 384)?
+		mode := run(["stat", "-c", "%a %F", file])?.out
+		run(["ln", "-s", "page", "${at.dir}/link"])?
+		replace_file("${at.dir}/link", "new")?
+		assert read_file(file)? == "new"
+		assert run(["stat", "-c", "%a %F", file])?.out == mode
+		assert trim(run(["stat", "-c", "%F", "${at.dir}/link"])?.out) == "symbolic link"
+	}
+	msg := ""
+	replace_file("no such dir/x", "x") catch e { msg = e }
+	assert starts_with(msg, "cannot create no such dir/x.")
+	gone(at)?
+}
+
+test "files that say that they are empty" {
+	if on_windows() { return }
+	assert contains(read_file("/proc/meminfo")?, "MemTotal:")
+	assert len(read_file("/proc/self/environ")?) > 0
+	assert read_file("/dev/null")? == ""
+	write_file("target/empty ${proc_id()}", "")?
+	assert read_file("target/empty ${proc_id()}")? == ""
+	delete_file("target/empty ${proc_id()}")?
+}

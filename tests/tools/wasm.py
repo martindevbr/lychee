@@ -4,7 +4,8 @@
                                                   the network nor other programs, the examples of
                                                   the site and the benchmarks: the same output and
                                                   exit code as the native program
-    python tests/tools/wasm.py tests/core.lych    these files only
+    python tests/tools/wasm.py tests/core.lych    these files only, without the check of the whole
+                                                  library that --library makes alone
     python tests/tools/wasm.py --graphs 300       random graphs of blocks, most with loops that
                                                   have several entries (compiler/wasm_tests.lych)
     python tests/tools/wasm.py --plant            breaks the generator in several ways, one at a
@@ -269,9 +270,21 @@ def plant(cases, part, plants, flag, suites_differ, own):
     sys.exit(1 if missed else 0)
 
 
+def check_library():
+    # Programs check only the library functions they reach: here all of them, for this target.
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "all.lych")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(f'import "std/{m}"\n' for m in ("http ws web db js solve linalg math time encoding hash csv regex template url crypto heap deque json fs").split()))
+        r = subprocess.run([lyc(), "check", "--target", "wasm", path], cwd=ROOT, capture_output=True, text=True, env={**ENV, "LYCHEE_CHECK": "all"})
+        if r.returncode:
+            sys.exit("the library does not check for WebAssembly:\n" + r.stderr[:3000])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="*")
+    ap.add_argument("--library", action="store_true", help="only check the whole library for this target")
     ap.add_argument("--graphs", type=int, default=0)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--plant", nargs="?", const="", metavar="TEXT", help="all the errors, or those with TEXT in their name")
@@ -282,14 +295,10 @@ def main():
     if a.plant is not None:
         plant(a.cases, a.plant, PLANTS, "--wasm", lambda: check_all(programs()[:1] + suites(), quiet=True), ENV)
     lyc()
-    # Programs check only the library functions they reach: here all of them, for this target.
-    with tempfile.TemporaryDirectory() as d:
-        path = os.path.join(d, "all.lych")
-        with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write("".join(f'import "std/{m}"\n' for m in ("http ws web db js solve linalg math time encoding hash csv regex template url crypto heap deque json fs").split()))
-        r = subprocess.run([lyc(), "check", "--target", "wasm", path], cwd=ROOT, capture_output=True, text=True, env={**ENV, "LYCHEE_CHECK": "all"})
-        if r.returncode:
-            sys.exit("the library does not check for WebAssembly:\n" + r.stderr[:3000])
+    if a.library or not a.files:
+        check_library()
+    if a.library:
+        return
     bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
     print(f"{bad} different" if bad else "all the same")
     sys.exit(1 if bad else 0)

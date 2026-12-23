@@ -181,6 +181,23 @@ fn __os_mtime(h int) int {
 	return __ld(v + 48) / 1000000000
 }
 
+// The size in bytes and the time of the last change, in milliseconds since 1970, of a file or
+// directory; [] when there is none.
+fn __os_file_info(path str) []int {
+	fd := __wasm_open(path, 0, __WASM_READ, 0)
+	if fd < 0 { return [] }
+	v := __scratch()
+	r := __wasi_filestat(fd, v)
+	out := [__ld(v + 32), __ld(v + 48) / 1000000]
+	__os_close(fd)
+	if r != 0 { return [] }
+	return out
+}
+
+fn __os_file_lock(path str) int { return -1 }
+fn __os_file_unlock(h int) { }
+fn __os_same_mode(from str, to str) { }
+
 // WASI has no permissions of files.
 fn __os_private(path str) { }
 
@@ -221,7 +238,7 @@ fn __os_full(path str) str {
 
 // Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
 fn __os_read(h int, p int, n int) int {
-	v := __iovec(p, min(n, 1073741824))
+	v := __iovec(__scratch(), p, min(n, 1073741824))
 	if __wasi_read(h, v, 1, v + 8) != 0 { return 0 }
 	return __ld(v + 8)
 }
@@ -359,7 +376,7 @@ fn __os_open_excl(path str) int {
 fn __os_pread(h int, p int, n int, off int) int {
 	done := 0
 	while done < n {
-		v := __iovec(p + done, n - done)
+		v := __iovec(__scratch(), p + done, n - done)
 		if __wasi_pread(h, v, 1, off + done, v + 8) != 0 { return done }
 		k := __ld(v + 8)
 		if k == 0 { return done }
@@ -372,7 +389,7 @@ fn __os_pread(h int, p int, n int, off int) int {
 fn __os_pwrite(h int, p int, n int, off int) bool {
 	done := 0
 	while done < n {
-		v := __iovec(p + done, n - done)
+		v := __iovec(__scratch(), p + done, n - done)
 		if __wasi_pwrite(h, v, 1, off + done, v + 8) != 0 { return false }
 		k := __ld(v + 8)
 		if k == 0 { return false }

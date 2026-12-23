@@ -14,4 +14,6 @@ reg_read(addr int) int            a register of 32 bits, read once
 reg_write(addr int, v int)        writes the low 32 bits of v, once
 ```
 
+I2C and SPI for sensors and displays are in [std/bus](bus.md).
+
 The light is often at pin 48 or 38 of an ESP32-S3 and at pin 8 of an ESP32-C3. The pins that have another job on a board are for its papers to say.

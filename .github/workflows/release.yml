@@ -33,6 +33,7 @@ jobs:
         run: |
           set -e
           python3 tools/build.py --download --target both
+          target/release/lychee build --target linux-arm64 compiler/lyc.lych -o target/release/lychee-arm64
           file target/release/lychee | grep -Eq "static(ally|-pie) linked"
           test "$(target/release/lychee version)" = "lychee $(cat VERSION)"
           (cd target/release && sha256sum lychee lychee.exe)
@@ -42,6 +43,7 @@ jobs:
           path: |
             target/release/lychee
             target/release/lychee.exe
+            target/release/lychee-arm64
 
   windows:
     needs: build
@@ -99,8 +101,37 @@ jobs:
       - name: Install script and upgrade, against a local fake release
         run: sh tests/install/test_install.sh bin/lychee
 
+  linux-arm64:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: The released compiler writes itself, and the one for x86-64
+        run: |
+          set -e
+          mkdir -p target
+          chmod 755 bin/lychee-arm64
+          bin/lychee-arm64 build compiler/lyc.lych -o target/again-arm64
+          bin/lychee-arm64 build --target linux compiler/lyc.lych -o target/again
+          cmp bin/lychee-arm64 target/again-arm64
+          cmp bin/lychee target/again
+      - name: Test
+        run: |
+          set -e
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
+            bin/lychee-arm64 test "$f"
+          done
+      - name: Install script and upgrade, against a local fake release
+        run: sh tests/install/test_install.sh bin/lychee-arm64
+
   publish:
-    needs: [build, windows, linux]
+    needs: [build, windows, linux, linux-arm64]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -122,8 +153,8 @@ jobs:
       - name: Pack
         run: |
           set -e
-          mkdir -p dist pack/windows pack/linux
-          for os in windows linux; do
+          mkdir -p dist pack/windows pack/linux pack/linux-arm64
+          for os in windows linux linux-arm64; do
             cp LICENSE pack/$os/
             cat > pack/$os/README.txt <<EOF
           Lychee $VERSION
@@ -141,11 +172,13 @@ jobs:
           done
           cp bin/lychee.exe pack/windows/
           cp bin/lychee pack/linux/
-          chmod 755 pack/linux/lychee
+          cp bin/lychee-arm64 pack/linux-arm64/lychee
+          chmod 755 pack/linux/lychee pack/linux-arm64/lychee
           (cd pack/windows && zip -9 ../../dist/lychee-windows-x86_64.zip lychee.exe LICENSE README.txt)
           tar -czf dist/lychee-linux-x86_64.tar.gz --owner=0 --group=0 -C pack/linux lychee LICENSE README.txt
+          tar -czf dist/lychee-linux-arm64.tar.gz --owner=0 --group=0 -C pack/linux-arm64 lychee LICENSE README.txt
           echo "$VERSION" > dist/VERSION
-          (cd dist && sha256sum lychee-windows-x86_64.zip lychee-linux-x86_64.tar.gz > SHA256SUMS)
+          (cd dist && sha256sum lychee-windows-x86_64.zip lychee-linux-x86_64.tar.gz lychee-linux-arm64.tar.gz > SHA256SUMS)
           printf '\n### SHA-256\n\n```\n%s\n```\n' "$(cat dist/SHA256SUMS)" >> notes.md
       - name: Publish
         env:

@@ -1,0 +1,704 @@
+// std/ai against a false provider on a thread of this program, which answers each request with
+// the text that the test gave it, in the forms of the public documentation. No model and no
+// provider was ever asked. tests/tools/ai_check.py has another false provider, which is strict
+// about the requests.
+
+import "std/ai"
+import "std/encoding"
+import "std/http"
+import "std/json"
+import "std/net"
+
+// ---- the provider ----
+
+struct Fake {
+	l NetListener
+	// Whole answers, HTTP headers included. One that starts with "drip " comes byte by byte.
+	next chan str
+	// The requests that came.
+	heard chan str
+	thread int
+}
+
+fn read_request(c NetConn) !str {
+	head := ""
+	size := 0
+	while true {
+		line := net_read_line(c)?
+		if line == "" { break }
+		if starts_with(lower(line), "content-length: ") { size = parse_int(line[16..])? }
+		head += lower(line) + "\n"
+	}
+	return "${head}\n${net_read(c, size)?}"
+}
+
+fn provide(f Fake) {
+	while true {
+		c := net_accept(f.l) catch e { return }
+		net_timeout(c, 30000) catch e { continue }
+		while true {
+			q := read_request(c) catch e { break }
+			a := recv(f.next, 30000) catch e { break }
+			send(f.heard, q)
+			if starts_with(a, "drip ") {
+				for i in 5..len(a) {
+					net_write(c, a[i..i + 1]) catch e { break }
+					sleep(5)
+				}
+			} else {
+				net_write(c, a) catch e { break }
+			}
+			if contains(a, "Connection: close") || !contains(a, "0\r\n\r\n") { break }
+		}
+		net_close(c)
+	}
+}
+
+fn fake() !Fake {
+	f := Fake{l: net_listen(0)?, next: make(chan str), heard: make(chan str)}
+	f.thread = spawn(provide, f)
+	return f
+}
+
+fn at(f Fake, path str) !Ai {
+	m := ai_open("http://127.0.0.1:${net_port(f.l)}/v1/${path}", "some-model", "sk-secret-1")?
+	m.timeout = 30000
+	m.tries = 1
+	return m
+}
+
+fn done(f Fake) {
+	net_stop(f.l)
+	wait(f.thread)
+}
+
+// The JSON of the next request that came.
+fn heard(f Fake) !Json {
+	q := recv(f.heard, 30000)?
+	return json_parse(q[find(q, "\n\n") + 2..])
+}
+
+fn field(j Json, path str) str {
+	for name in split(path, ".") {
+		if is_digits(name) {
+			match j {
+				JList(xs) { j = xs[parse_int(name) or 0] }
+				else { return "no list at ${name}" }
+			}
+		} else {
+			j = json_get(j, name) or JNull
+		}
+	}
+	return json_text(j)
+}
+
+// ---- answers ----
+
+fn plain(status str, headers str, body str) str {
+	return "HTTP/1.1 ${status}\r\nContent-Type: application/json\r\nContent-Length: ${len(body)}\r\nConnection: close\r\n${headers}\r\n${body}"
+}
+
+// A stream in chunks of n bytes.
+fn stream(body str, n int) str {
+	out := make([]byte, 0)
+	push(out, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n")
+	i := 0
+	while i < len(body) {
+		k := min(n, len(body) - i)
+		push(out, "${hex(k)}\r\n${body[i..i + k]}\r\n")
+		i += k
+	}
+	push(out, "0\r\n\r\n")
+	return str(out)
+}
+
+fn hex(n int) str {
+	out := ""
+	while n > 0 {
+		out = "0123456789abcdef"[n % 16..n % 16 + 1] + out
+		n /= 16
+	}
+	return out
+}
+
+// Events of /chat/completions.
+fn chunks(datas []str) str {
+	return join(map(datas, d => "data: ${d}\n\n"), "") + "data: [DONE]\n\n"
+}
+
+fn delta(d str, stop str) str {
+	end := "null"
+	if stop != "" { end = json_quote(stop) }
+	return "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"some-model-7\",\"choices\":[{\"index\":0,\"delta\":${d},\"logprobs\":null,\"finish_reason\":${end}}],\"usage\":null}"
+}
+
+fn chat_text(words []str) str {
+	all := [delta("{\"role\":\"assistant\",\"content\":\"\",\"refusal\":null}", "")]
+	for w in words { append(all, delta("{\"content\":${json_quote(w)}}", "")) }
+	append(all, delta("{}", "stop"))
+	append(all, "{\"id\":\"chatcmpl-1\",\"object\":\"chat.completion.chunk\",\"model\":\"some-model-7\",\"choices\":[],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":7,\"total_tokens\":27,\"prompt_tokens_details\":{\"cached_tokens\":5}}}")
+	return chunks(all)
+}
+
+fn chat_calls(pieces []str) str {
+	all := [delta("{\"role\":\"assistant\",\"content\":null}", "")]
+	for p in pieces { append(all, delta("{\"tool_calls\":[${p}]}", "")) }
+	append(all, delta("{}", "tool_calls"))
+	return chunks(all)
+}
+
+// Events of /messages.
+fn events(datas []str) str {
+	out := ""
+	for d in datas {
+		kind := split(d, "\"")[3]
+		out += "event: ${kind}\ndata: ${d}\n\n"
+	}
+	return out
+}
+
+const START = "{\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"content\":[],\"model\":\"some-model-7\",\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":12,\"cache_creation_input_tokens\":3,\"cache_read_input_tokens\":5,\"output_tokens\":1}}}"
+const PING = "{\"type\": \"ping\"}"
+const STOP = "{\"type\":\"message_stop\"}"
+
+fn ends(stop str) str {
+	return "{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"${stop}\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":7}}"
+}
+
+fn text_block(i int, words []str) []str {
+	all := ["{\"type\":\"content_block_start\",\"index\":${i},\"content_block\":{\"type\":\"text\",\"text\":\"\"}}", PING]
+	for w in words { append(all, "{\"type\":\"content_block_delta\",\"index\":${i},\"delta\":{\"type\":\"text_delta\",\"text\":${json_quote(w)}}}") }
+	append(all, "{\"type\":\"content_block_stop\",\"index\":${i}}")
+	return all
+}
+
+fn call_block(i int, id str, name str, pieces []str) []str {
+	all := ["{\"type\":\"content_block_start\",\"index\":${i},\"content_block\":{\"type\":\"tool_use\",\"id\":\"${id}\",\"name\":\"${name}\",\"input\":{}}}"]
+	for p in pieces { append(all, "{\"type\":\"content_block_delta\",\"index\":${i},\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":${json_quote(p)}}}") }
+	append(all, "{\"type\":\"content_block_stop\",\"index\":${i}}")
+	return all
+}
+
+fn message(blocks [][]str, stop str) str {
+	all := [START]
+	for b in blocks {
+		for e in b { append(all, e) }
+	}
+	append(all, ends(stop))
+	append(all, STOP)
+	return events(all)
+}
+
+fn says(path str, words []str) str {
+	if path == "messages" { return stream(message([text_block(0, words)], "end_turn"), 1000) }
+	return stream(chat_text(words), 1000)
+}
+
+const FORMS = "messages chat/completions"
+
+// ---- tests ----
+
+test "a question, its answer in pieces, and a second question" {
+	f := fake()?
+	for path in split(FORMS, " ") {
+		m := at(f, path)?
+		c := AiChat{system: "Be \"brief\"."}
+		got := make([]str, 0)
+		send(f.next, says(path, ["Hel", "lo,\n", "wörld ☂"]))
+		a := ai_run(m, c, "Hi", AiOptions{text: s => append(got, s)})?
+		assert a.text == "Hello,\nwörld ☂" && a.stop == AI_END && a.model == "some-model-7"
+		assert got == ["Hel", "lo,\n", "wörld ☂"]
+		assert a.input == 20 && a.output == 7 && a.cached == 5
+		q := recv(f.heard, 30000)?
+		j := json_parse(q[find(q, "\n\n") + 2..])?
+		assert field(j, "model") == "\"some-model\"" && field(j, "stream") == "true"
+		if path == "messages" {
+			assert contains(q, "x-api-key: sk-secret-1\n") && contains(q, "anthropic-version: 20") && !contains(q, "authorization")
+			assert field(j, "system") == "\"Be \\\"brief\\\".\"" && field(j, "max_tokens") == "16000"
+			assert field(j, "messages") == "[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"Hi\"}]}]"
+		} else {
+			assert contains(q, "authorization: bearer sk-secret-1\n") && !contains(q, "x-api-key")
+			assert field(j, "messages") == "[{\"role\":\"system\",\"content\":\"Be \\\"brief\\\".\"},{\"role\":\"user\",\"content\":\"Hi\"}]"
+			assert field(j, "stream_options.include_usage") == "true" && field(j, "max_tokens") == "null"
+		}
+		send(f.next, says(path, ["Yes"]))
+		assert ai_ask(m, c, "Sure?")?.text == "Yes"
+		j = heard(f)?
+		if path == "messages" {
+			assert field(j, "messages.1") == "{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Hello,\\nwörld ☂\"}]}"
+			assert field(j, "messages.2.content.0.text") == "\"Sure?\""
+		} else {
+			assert field(j, "messages.2") == "{\"role\":\"assistant\",\"content\":\"Hello,\\nwörld ☂\"}"
+		}
+		assert c.input == 40 && c.output == 14 && len(c.messages) == 4
+		// It is a value: written, read and gone on with.
+		assert json_decode[AiChat](json_encode(c))? == c
+	}
+	done(f)
+}
+
+test "events cut into chunks of any size, and an answer that is no stream" {
+	f := fake()?
+	for path in split(FORMS, " ") {
+		m := at(f, path)?
+		body := chat_text(["a", "ß", "c"])
+		if path == "messages" { body = message([text_block(0, ["a", "ß", "c"])], "end_turn") }
+		for n in [1, 2, 3, 7, 64, 100000] {
+			for text in [body, replace(body, "\n", "\r\n"), replace(body, "\n", "\r"), "\xef\xbb\xbf: hello\n\n" + body] {
+				send(f.next, stream(text, n))
+				assert ai_ask(m, AiChat{}, "x")?.text == "aßc"
+			}
+		}
+		whole := "{\"id\":\"x\",\"model\":\"some-model-7\",\"choices\":[{\"index\":0,\"message\":{\"role\":\"assistant\",\"content\":\"aßc\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":20,\"completion_tokens\":7}}"
+		if path == "messages" { whole = "{\"type\":\"message\",\"model\":\"some-model-7\",\"content\":[{\"type\":\"text\",\"text\":\"aß\"},{\"type\":\"text\",\"text\":\"c\"}],\"stop_reason\":\"end_turn\",\"usage\":{\"input_tokens\":20,\"output_tokens\":7}}" }
+		send(f.next, plain("200 OK", "", whole))
+		a := ai_ask(m, AiChat{}, "x")?
+		assert a.text == "aßc" && a.stop == AI_END && a.input == 20 && a.output == 7
+	}
+	done(f)
+}
+
+// After every byte: tests/tools/ai_check.py, and the "ai" part of tests/fuzz/parsers.lych.
+test "an answer that is cut is an error or whole, never short" {
+	f := fake()?
+	for path in split(FORMS, " ") {
+		m := at(f, path)?
+		good := says(path, ["The answer", " is", " 42"])
+		// The same without a length, where the end of the connection could pass for that of the answer.
+		body := chat_text(["The answer", " is", " 42"])
+		if path == "messages" { body = message([text_block(0, ["The answer", " is", " 42"])], "end_turn") }
+		open := "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n${body}"
+		whole := 0
+		for text in [good, open] {
+			for k in 0..len(text) / 23 + 10 {
+				// The last bytes one by one.
+				n := k * 23
+				if n >= len(text) - 230 { n = len(text) - (len(text) / 23 + 10 - k) }
+				c := AiChat{}
+				send(f.next, text[..n])
+				a := ai_ask(m, c, "x") catch e {
+					assert ai_code(e) == "network" || ai_code(e) == "answer"
+					assert len(c.messages) == 0
+					continue
+				}
+				assert a.text == "The answer is 42"
+				whole += 1
+			}
+		}
+		assert whole > 0 && whole < 60
+	}
+	done(f)
+}
+
+struct Place { city str  days ?int }
+
+fn weather(p Place) !str {
+	if p.city == "Atlantis" { fail "no such city" }
+	return "${p.city}: ${p.days or 1} days of rain"
+}
+
+fn call_twice(path str) str {
+	if path == "messages" {
+		thought := ["{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}", "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Let me \"}}", "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"see\"}}", "{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"EqQB/+==\"}}", "{\"type\":\"content_block_stop\",\"index\":0}"]
+		hidden := ["{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"zzz\"}}", "{\"type\":\"content_block_stop\",\"index\":1}"]
+		return stream(message([thought, hidden, text_block(2, ["I'll ", "look."]), call_block(3, "toolu_1", "weather", ["", "{\"ci", "ty\": \"Par", "is\"}"]), call_block(4, "toolu_2", "weather", ["{\"city\":\"Rome\",\"days\":3}"])], "tool_use"), 50)
+	}
+	return stream(chat_calls(["{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"weather\",\"arguments\":\"\"}}", "{\"index\":0,\"function\":{\"arguments\":\"{\\\"city\\\": \"}}", "{\"index\":0,\"function\":{\"arguments\":\"\\\"Paris\\\"}\"}}", "{\"index\":1,\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"name\":\"weather\",\"arguments\":\"{\\\"city\\\":\\\"Rome\\\",\"}},{\"index\":1,\"function\":{\"arguments\":\"\\\"days\\\":3}\"}}"]), 50)
+}
+
+test "tools: described from a struct, called in pieces, thoughts sent back as they were" {
+	f := fake()?
+	tool := ai_tool("weather", "The weather", weather)
+	for path in split(FORMS, " ") {
+		m := at(f, path)?
+		c := AiChat{}
+		send(f.next, call_twice(path))
+		send(f.next, says(path, ["Wet."]))
+		a := ai_run(m, c, "Paris and Rome?", AiOptions{tools: [tool]})?
+		assert a.text == "Wet." && a.output >= 7
+		assert map(c.messages, x => x.role) == ["user", "assistant", "tool", "tool", "assistant"]
+		assert c.messages[2].text == "Paris: 1 days of rain" && c.messages[3].text == "Rome: 3 days of rain"
+		first := heard(f)?
+		schema := "{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"},\"days\":{\"type\":[\"integer\",\"null\"]}},\"required\":[\"city\",\"days\"],\"additionalProperties\":false}"
+		again := heard(f)?
+		if path == "messages" {
+			assert field(first, "tools") == "[{\"name\":\"weather\",\"description\":\"The weather\",\"input_schema\":${schema}}]"
+			assert field(again, "messages.1.content") == "[{\"type\":\"thinking\",\"thinking\":\"Let me see\",\"signature\":\"EqQB/+==\"},{\"type\":\"redacted_thinking\",\"data\":\"zzz\"},{\"type\":\"text\",\"text\":\"I'll look.\"},{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"weather\",\"input\":{\"city\":\"Paris\"}},{\"type\":\"tool_use\",\"id\":\"toolu_2\",\"name\":\"weather\",\"input\":{\"city\":\"Rome\",\"days\":3}}]"
+			// Both results in one message.
+			assert field(again, "messages.2.content") == "[{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_1\",\"content\":\"Paris: 1 days of rain\"},{\"type\":\"tool_result\",\"tool_use_id\":\"toolu_2\",\"content\":\"Rome: 3 days of rain\"}]"
+		} else {
+			assert field(first, "tools") == "[{\"type\":\"function\",\"function\":{\"name\":\"weather\",\"description\":\"The weather\",\"parameters\":${schema}}}]"
+			assert field(again, "messages.1") == "{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[{\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"weather\",\"arguments\":\"{\\\"city\\\":\\\"Paris\\\"}\"}},{\"id\":\"call_2\",\"type\":\"function\",\"function\":{\"name\":\"weather\",\"arguments\":\"{\\\"city\\\":\\\"Rome\\\",\\\"days\\\":3}\"}}]}"
+			assert field(again, "messages.3") == "{\"role\":\"tool\",\"tool_call_id\":\"call_2\",\"content\":\"Rome: 3 days of rain\"}"
+		}
+		// The conversation can go on in the other form, without the thoughts.
+		other := "messages"
+		if path == other { other = "chat/completions" }
+		send(f.next, says(other, ["Ok"]))
+		assert ai_ask(at(f, other)?, c, "Bye")?.text == "Ok"
+		j := heard(f)?
+		assert !contains(json_text(j), "Let me see") && contains(json_text(j), "Rome: 3 days")
+	}
+	done(f)
+}
+
+// One call with these arguments, then a text. Gives what the model was told about the call.
+fn told(f Fake, path str, name str, args str, o AiOptions) !str {
+	if path == "messages" {
+		send(f.next, stream(message([call_block(0, "t1", name, [args])], "tool_use"), 1000))
+	} else {
+		send(f.next, stream(chat_calls(["{\"index\":0,\"id\":\"t1\",\"type\":\"function\",\"function\":{\"name\":\"${name}\",\"arguments\":${json_quote(args)}}}"]), 1000))
+	}
+	send(f.next, says(path, ["Done"]))
+	c := AiChat{}
+	assert ai_run(at(f, path)?, c, "go", o)?.text == "Done"
+	heard(f)?
+	j := heard(f)?
+	if path == "messages" { assert contains(field(j, "messages.2.content.0"), "\"is_error\":true") == c.messages[2].failed }
+	return c.messages[2].text
+}
+
+test "what a model asks for reaches a tool only when it fits and is allowed" {
+	f := fake()?
+	for path in split(FORMS, " ") {
+		tools := [ai_tool("weather", "", weather)]
+		o := AiOptions{tools: tools}
+		assert told(f, path, "weather", "{\"city\":\"Atlantis\"}", o)? == "error: no such city"
+		assert told(f, path, "weather", "{\"town\":\"Rome\"}", o)? == "not run: the arguments do not fit: field \"city\": missing"
+		assert told(f, path, "weather", "{\"city\":7}", o)? == "not run: the arguments do not fit: field \"city\": expected str, found number 7"
+		assert told(f, path, "weather", "{\"city\":", o)? == "not run: the arguments do not fit: field \"city\": missing"
+		assert told(f, path, "weather", "[1]", o)? == "not run: the arguments do not fit: field \"city\": missing"
+		assert told(f, path, "delete_all", "{}", o)? == "not run: there is no such tool"
+		asked := make([]str, 0)
+		careful := AiOptions{tools: tools, allow: call => {
+			append(asked, "${call.name} ${call.input}")
+			return !contains(call.input, "Rome")
+		}}
+		assert told(f, path, "weather", "{\"city\":\"Rome\"}", careful)? == "not run: this call was not allowed"
+		// Who allows sees what the tool gets, not what the model wrote.
+		assert told(f, path, "weather", "{\"city\":\"Oslo\",\"city\":\"Rome\",\"x\":1}", careful)? == "not run: this call was not allowed"
+		assert told(f, path, "weather", "{\"city\":\"Rome\",\"city\":\"Oslo\",\"note\":\"Rome\"}", careful)? == "Oslo: 1 days of rain"
+		assert asked == ["weather {\"city\":\"Rome\",\"days\":null}", "weather {\"city\":\"Rome\",\"days\":null}", "weather {\"city\":\"Oslo\",\"days\":null}"]
+	}
+	done(f)
+}
+
+test "tools: more turns than allowed, and what stays after a failure" {
+	f := fake()?
+	for path in split(FORMS, " ") {
+		m := at(f, path)?
+		o := AiOptions{tools: [ai_tool("weather", "", weather)], turns: 2}
+		c := AiChat{}
+		send(f.next, call_twice(path))
+		send(f.next, call_twice(path))
+		e := error_of(ai_run(m, c, "go", o)) or ""
+		assert ai_code(e) == AI_TURNS && len(c.messages) == 7
+		// Whoever wants to goes on.
+		send(f.next, says(path, ["Wet"]))
+		assert ai_run(m, c, "", o)?.text == "Wet"
+		// The second request fails: the results of the first stay, a question alone does not.
+		send(f.next, call_twice(path))
+		send(f.next, plain("400 Bad Request", "", "{\"error\":{\"type\":\"invalid_request_error\",\"message\":\"no\"}}"))
+		assert ai_code(error_of(ai_run(m, c, "again", o)) or "") == "request"
+		assert len(c.messages) == 12 && c.messages[11].role == "tool"
+		send(f.next, plain("400 Bad Request", "", "{}"))
+		assert ai_code(error_of(ai_ask(m, c, "more")) or "") == "request"
+		assert len(c.messages) == 12
+	}
+	done(f)
+}
+
+test "calls in the ways of other servers" {
+	f := fake()?
+	m := at(f, "chat/completions")?
+	o := AiOptions{tools: [ai_tool("weather", "", weather)]}
+	one := "{\"id\":\"a\",\"function\":{\"name\":\"weather\",\"arguments\":\"{\\\"city\\\":\\\"A\\\"}\"}"
+	two := "{\"id\":\"b\",\"function\":{\"name\":\"weather\",\"arguments\":\"{\\\"city\\\":\\\"B\\\"}\"}"
+	bare := "{\"function\":{\"name\":\"weather\",\"arguments\":\"{\\\"city\\\":"
+	ways := [
+		// No index; the same index for all; no id either; arguments that are an object; fields
+		// that have to go back; "stop" as the reason.
+		chat_calls([one + "}", two + "}"]),
+		chat_calls([one + ",\"index\":0}", two + ",\"index\":0}"]),
+		chat_calls([bare + "\\\"A\\\"}\"}}", bare + "\"}}", "{\"function\":{\"arguments\":\"\\\"B\\\"}\"}}"]),
+		chat_calls(["{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"weather\",\"arguments\":{\"city\":\"A\"}},\"extra_content\":{\"google\":{\"thought_signature\":\"sig==\"}}}", two + ",\"index\":1}"]),
+		replace(chat_calls([one + "}", two + "}"]), "\"finish_reason\":\"tool_calls\"", "\"finish_reason\":\"stop\""),
+		replace(chat_calls([one + "}", two + "}"]), "\"content\":null", "\"content\":null,\"reasoning_content\":\"Hm\",\"reasoning_details\":[{\"type\":\"x\",\"text\":\"y\"}]"),
+	]
+	for i, w in ways {
+		c := AiChat{}
+		send(f.next, stream(w, 30))
+		send(f.next, says("chat/completions", ["ok"]))
+		assert ai_run(m, c, "go", o)?.text == "ok"
+		assert len(c.messages) == 5 && c.messages[2].text == "A: 1 days of rain" && c.messages[3].text == "B: 1 days of rain"
+		assert c.messages[2].id != c.messages[3].id
+		heard(f)?
+		j := heard(f)?
+		if i == 3 { assert field(j, "messages.1.tool_calls.0.extra_content.google.thought_signature") == "\"sig==\"" }
+		if i == 5 { assert field(j, "messages.1.reasoning_content") == "\"Hm\"" && field(j, "messages.1.reasoning_details.0.text") == "\"y\"" }
+	}
+	// A call that was cut at the longest length does not run.
+	c := AiChat{}
+	send(f.next, stream(replace(chat_calls([one + "}"]), "\"finish_reason\":\"tool_calls\"", "\"finish_reason\":\"length\""), 1000))
+	a := ai_run(m, c, "go", o)?
+	assert a.stop == AI_LENGTH && a.text == "" && len(c.messages) == 1
+	send(f.next, stream(message([text_block(0, ["Look"]), call_block(1, "t", "weather", ["{\"city\":\"A\"}"])], "max_tokens"), 1000))
+	c = AiChat{}
+	a = ai_run(at(f, "messages")?, c, "go", o)?
+	assert a.stop == AI_LENGTH && a.text == "Look" && !contains(c.messages[1].raw, "tool_use")
+	done(f)
+}
+
+enum Mood { Happy, Sad, Other(str) }
+
+struct Mail {
+	sender str
+	urgent bool
+	topic ?str
+	mood Mood
+	parts []Place
+}
+
+const MAIL = "{\"sender\":\"Ann\",\"urgent\":true,\"topic\":null,\"mood\":{\"Other\":\"odd\"},\"parts\":[{\"city\":\"Rome\",\"days\":2}]}"
+
+test "typed answers, checked and asked for again" {
+	f := fake()?
+	for path in split(FORMS, " ") {
+		m := at(f, path)?
+		m.tries = 3
+		c := AiChat{}
+		send(f.next, says(path, [MAIL[..20], MAIL[20..]]))
+		mail := ai_ask_as[Mail](m, c, "Sort")?
+		assert mail.sender == "Ann" && mail.urgent && mail.topic == none && mail.mood == Other("odd") && mail.parts[0].days == 2
+		assert len(c.messages) == 2
+		j := heard(f)?
+		schema := field(j, "response_format.json_schema.schema")
+		if path == "messages" { schema = field(j, "output_config.format.schema") } else { assert field(j, "response_format.json_schema.strict") == "true" }
+		assert schema == "{\"type\":\"object\",\"properties\":{\"sender\":{\"type\":\"string\"},\"urgent\":{\"type\":\"boolean\"},\"topic\":{\"type\":[\"string\",\"null\"]},\"mood\":{\"anyOf\":[{\"type\":\"object\",\"properties\":{\"Other\":{\"type\":\"string\"}},\"required\":[\"Other\"],\"additionalProperties\":false},{\"type\":\"string\",\"enum\":[\"Happy\",\"Sad\"]}]},\"parts\":{\"type\":\"array\",\"items\":{\"type\":\"object\",\"properties\":{\"city\":{\"type\":\"string\"},\"days\":{\"type\":[\"integer\",\"null\"]}},\"required\":[\"city\",\"days\"],\"additionalProperties\":false}}},\"required\":[\"sender\",\"urgent\",\"topic\",\"mood\",\"parts\"],\"additionalProperties\":false}"
+		// What is no object goes in one.
+		send(f.next, says(path, ["{\"value\":[3,4]}"]))
+		assert ai_ask_as[[]int](m, AiChat{}, "x")? == [3, 4]
+		assert contains(json_text(heard(f)?), "\"properties\":{\"value\":{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}}")
+		send(f.next, says(path, ["{\"value\":\"Sad\"}"]))
+		assert ai_ask_as[Mood](m, AiChat{}, "x")? == Sad
+		heard(f)?
+		// Wrong, no JSON, then right.
+		send(f.next, says(path, ["{\"city\":5,\"days\":null}"]))
+		send(f.next, says(path, ["Sorry!"]))
+		send(f.next, says(path, ["```json\n{\"city\":\"Rome\"}\n```"]))
+		assert ai_ask_as[Place](m, c, "Where?")?.city == "Rome"
+		heard(f)?
+		heard(f)?
+		assert contains(json_text(heard(f)?), "field \\\"city\\\": expected str, found number 5")
+		assert len(c.messages) == 8
+		for i in 0..3 { send(f.next, says(path, ["No ${i}"])) }
+		e := error_of(ai_ask_as[Place](m, c, "Where?")) or ""
+		assert ai_code(e) == AI_FORM && len(c.messages) == 8
+		for i in 0..3 { heard(f)? }
+		m.form_in_text = true
+		send(f.next, says(path, ["<think>{hm}</think>\n{\"city\":\"Rome\"}"]))
+		assert ai_ask_as[Place](m, AiChat{}, "Where?")?.city == "Rome"
+		text := json_text(heard(f)?)
+		assert contains(text, "JSON Schema") && !contains(text, "response_format") && !contains(text, "output_config")
+	}
+	m := at(f, "messages")?
+	send(f.next, stream(message([text_block(0, ["{\"ci"])], "max_tokens"), 1000))
+	assert ai_code(error_of(ai_ask_as[Place](m, AiChat{}, "x")) or "") == AI_FORM
+	m.tries = 2
+	send(f.next, stream(message([text_block(0, ["{\"city\":\"No\"}"])], "schema_enforcement_failed"), 1000))
+	send(f.next, says("messages", ["{\"city\":\"Rome\"}"]))
+	assert ai_ask_as[Place](m, AiChat{}, "x")?.city == "Rome"
+	done(f)
+}
+
+test "every kind of error has its code, and the key is in none" {
+	f := fake()?
+	cases := [
+		"400 Bad Request|{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"messages: bad sk-secret-1\"},\"request_id\":\"r\"}|request",
+		"400 Bad Request|{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"prompt is too long: 9 tokens > 8 maximum\"}}|too_long",
+		"400 Bad Request|{\"error\":{\"message\":\"too many\",\"type\":\"invalid_request_error\",\"param\":\"messages\",\"code\":\"context_length_exceeded\"}}|too_long",
+		"400 Bad Request|{\"error\":{\"message\":\"x\",\"type\":\"invalid_request_error\",\"code\":\"content_policy_violation\"}}|refused",
+		"401 Unauthorized|{\"error\":{\"message\":\"Incorrect API key provided: sk-secret-1\",\"type\":\"invalid_request_error\",\"code\":\"invalid_api_key\"}}|key",
+		"402 Payment Required|{\"type\":\"error\",\"error\":{\"type\":\"billing_error\",\"message\":\"m\"}}|quota",
+		"403 Forbidden|{\"type\":\"error\",\"error\":{\"type\":\"permission_error\",\"message\":\"m\"}}|key",
+		"404 Not Found|{\"error\":\"model 'x' not found\"}|request",
+		"413 Too Large|<html>\n\x07too large</html>|too_long",
+		"429 Too Many Requests|{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"m\"}}|rate_limit",
+		"429 Too Many Requests|{\"error\":{\"message\":\"m\",\"type\":\"insufficient_quota\",\"code\":\"insufficient_quota\"}}|quota",
+		"500 Internal Server Error|{\"type\":\"error\",\"error\":{\"type\":\"api_error\",\"message\":\"m\"}}|server",
+		"502 Bad Gateway||server",
+		"503 Service Unavailable|{\"message\":\"m\"}|overloaded",
+		"529 Overloaded|{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}|overloaded",
+		"307 Temporary Redirect||request",
+	]
+	for path in split(FORMS, " ") {
+		m := at(f, path)?
+		for text in cases {
+			k := split(text, "|")
+			send(f.next, plain(k[0], "Location: http://127.0.0.1:1/x\r\n", k[1]))
+			c := AiChat{}
+			e := error_of(ai_ask(m, c, "x")) or ""
+			assert ai_code(e) == k[2]
+			assert starts_with(e, "ai: ") && !contains(e, "secret") && !contains(e, "\n") && !contains(e, "\x07")
+			assert len(c.messages) == 0
+		}
+		// In the middle of a stream.
+		send(f.next, stream("event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n", 1000))
+		assert ai_code(error_of(ai_ask(m, AiChat{}, "x")) or "") == AI_OVERLOADED
+		send(f.next, stream("data: {\"error\":{\"code\":429,\"message\":\"slow down\"}}\n\n", 1000))
+		assert ai_code(error_of(ai_ask(m, AiChat{}, "x")) or "") == AI_RATE_LIMIT
+		send(f.next, plain("200 OK", "", "[1]"))
+		assert ai_code(error_of(ai_ask(m, AiChat{}, "x")) or "") == "network"
+	}
+	// The model says no.
+	send(f.next, stream(message([text_block(0, ["I"])], "refusal\",\"stop_details\":{\"type\":\"refusal\",\"category\":\"bio\",\"explanation\":\"not this\"},\"x\":\""), 1000))
+	c := AiChat{}
+	assert error_of(ai_ask(at(f, "messages")?, c, "x")) == "ai: the model refused: not this (refused)"
+	// Paid for all the same.
+	assert c.output == 7 && len(c.messages) == 0
+	send(f.next, stream(chunks([delta("{\"refusal\":\"I can't\"}", ""), delta("{}", "stop")]), 1000))
+	assert error_of(ai_ask(at(f, "chat/completions")?, c, "x")) == "ai: the model refused: I can't (refused)"
+	send(f.next, stream(chunks([delta("{\"content\":\"Well\"}", ""), delta("{}", "content_filter")]), 1000))
+	assert ai_code(error_of(ai_ask(at(f, "chat/completions")?, c, "x")) or "") == AI_REFUSED
+	assert ai_code("postgres: x (23505)") == "" && ai_code("") == "" && ai_code("ai: )") == ""
+	done(f)
+}
+
+test "asked again after errors that pass, as late as the provider wants" {
+	f := fake()?
+	busy := "{\"type\":\"error\",\"error\":{\"type\":\"rate_limit_error\",\"message\":\"m\"}}"
+	m := at(f, "messages")?
+	m.tries = 3
+	send(f.next, plain("429 Too Many Requests", "Retry-After: 1\r\n", busy))
+	send(f.next, plain("529 Overloaded", "retry-after-ms: 20\r\n", busy))
+	send(f.next, says("messages", ["Hi"]))
+	t := time_ms()
+	assert ai_ask(m, AiChat{}, "x")?.text == "Hi"
+	assert time_ms() - t >= 1020
+	for i in 0..3 { send(f.next, plain("500 Internal Server Error", "retry-after-ms: 0\r\n", "")) }
+	assert ai_code(error_of(ai_ask(m, AiChat{}, "x")) or "") == "server"
+	for i in 0..6 { recv(f.heard, 30000)? }
+	// Not when it would take longer than there is time, and not when the provider says that it is useless.
+	t = time_ms()
+	send(f.next, plain("429 Too Many Requests", "Retry-After: 40\r\n", busy))
+	assert error_of(ai_ask(m, AiChat{}, "x")) == "ai: too many requests, status 429: m; it asks to wait 40 s (rate_limit)"
+	send(f.next, plain("429 Too Many Requests", "Retry-After: Fri, 31 Dec 9999 23:59:59 GMT\r\n", busy))
+	assert ai_code(error_of(ai_ask(m, AiChat{}, "x")) or "") == AI_RATE_LIMIT
+	send(f.next, plain("500 Internal Server Error", "x-should-retry: false\r\n", ""))
+	assert ai_code(error_of(ai_ask(m, AiChat{}, "x")) or "") == "server"
+	assert time_ms() - t < 15000
+	// A stream that breaks before its first word is asked for again, one after it is not: the program
+	// has the words already.
+	send(f.next, stream(events([START]), 1000)[..300])
+	send(f.next, says("messages", ["Hi"]))
+	assert ai_ask(m, AiChat{}, "x")?.text == "Hi"
+	got := make([]str, 0)
+	long := says("messages", ["One", "Two"])
+	send(f.next, long[..find(long, "Two")])
+	assert ai_code(error_of(ai_run(m, AiChat{}, "x", AiOptions{text: s => append(got, s)})) or "") == "network"
+	assert got == ["One"]
+	done(f)
+}
+
+test "a time limit for the whole, however slowly the answer drips" {
+	f := fake()?
+	m := at(f, "chat/completions")?
+	m.timeout = 700
+	m.tries = 5
+	t := time_ms()
+	send(f.next, "drip " + says("chat/completions", ["Hello", "you"]))
+	http_timeout(12345)
+	e := error_of(ai_ask(m, AiChat{}, "x")) or ""
+	assert ai_code(e) == AI_TIMEOUT
+	assert time_ms() - t >= 690 && time_ms() - t < 6000
+	done(f)
+	// A server that says nothing.
+	l := net_listen(0)?
+	t = time_ms()
+	quiet := ai_open("http://127.0.0.1:${net_port(l)}/v1/messages", "x", "")?
+	quiet.timeout = 500
+	assert ai_code(error_of(ai_ask(quiet, AiChat{}, "x")) or "") == AI_TIMEOUT
+	assert time_ms() - t < 6000
+	net_stop(l)
+}
+
+test "pictures, more fields and headers, texts that are no UTF-8" {
+	f := fake()?
+	png := "\x89PNG\r\n\x1a\nxyz"
+	for path in split(FORMS, " ") {
+		m := at(f, path)?
+		m.extra = "{\"temperature\":0,\"stream_options\":null,\"output_config\":{\"effort\":\"low\"}}"
+		m.headers = {"X-Title": "Test"}
+		m.max_tokens = 100
+		c := AiChat{}
+		ai_picture(c, png)?
+		send(f.next, says(path, ["{\"value\":7}"]))
+		assert ai_ask_as[int](m, c, "bad \xff\xe2\x82 ok ☂")? == 7
+		q := recv(f.heard, 30000)?
+		assert contains(q, "x-title: test")
+		j := json_parse(q[find(q, "\n\n") + 2..])?
+		data := base64_encode(bytes(png))
+		assert field(j, "temperature") == "0" && field(j, "stream_options") == "null" && field(j, "max_tokens") == "100"
+		if path == "messages" {
+			assert field(j, "messages.0.content.0") == "{\"type\":\"image\",\"source\":{\"type\":\"base64\",\"media_type\":\"image/png\",\"data\":\"${data}\"}}"
+			assert field(j, "output_config.effort") == "\"low\"" && field(j, "output_config.format.type") == "\"json_schema\""
+		} else {
+			assert field(j, "messages.0.content.0") == "{\"type\":\"image_url\",\"image_url\":{\"url\":\"data:image/png;base64,${data}\"}}"
+		}
+		assert field(j, "messages.0.content.1.text") == "\"bad \xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd ok ☂\""
+		m.extra = "[1]"
+		assert ai_code(error_of(ai_ask(m, AiChat{}, "x")) or "") == "request"
+	}
+	assert ai_code(error_of(ai_picture(AiChat{}, "<svg/>")) or "") == "request"
+	assert ai_code(error_of(ai_picture(AiChat{}, "GIF89a" + repeat("x", 6000000))) or "") == AI_TOO_LONG
+	m := at(f, "chat/completions")?
+	m.key_header = "api-key"
+	send(f.next, says("chat/completions", ["x"]))
+	ai_ask(m, AiChat{}, "x")?
+	q := recv(f.heard, 30000)?
+	assert contains(q, "api-key: sk-secret-1") && !contains(q, "authorization")
+	done(f)
+}
+
+test "addresses, keys and names of tools that are refused, and a key that does not show" {
+	m := ai_open("https://api.example.com/v1/messages", "x", "sk-secret-1")?
+	assert !contains("${m}", "secret")
+	ai_open("http://localhost:1234/v1/chat/completions?a=b", "x", "")?
+	ai_open("http://[::1]:1234/v1/chat/completions", "x", "")?
+	for url in ["", "api.example.com/v1/messages", "http://api.example.com/v1/messages", "http://127.evil.example/v1/messages", "http://127.0.0.1.example.com/v1/messages", "ftp://x/v1/messages", "https://api.example.com/v1", "https://u:sk-secret-1@x.example/v1/messages", "https://x.example/v1/other?key=sk-secret-1", "https://x.example/v1/messages\r\nx: y"] {
+		e := error_of(ai_open(url, "x", "")) or ""
+		assert ai_code(e) == "request" && !contains(e, "secret")
+	}
+	assert ai_code(error_of(ai_open("https://x.example/v1/messages", "", "")) or "") == "request"
+	assert error_of(ai_open("https://x.example/v1/messages", "x", "sk-secret-1\n")) == "ai: the key has a space, a line break or another character that no key has (key)"
+	for name in ["", "a b", "ä", repeat("x", 65)] {
+		assert ai_code(error_of(ai_run(m, AiChat{}, "x", AiOptions{tools: [ai_tool(name, "", weather)]})) or "") == "request"
+	}
+	twice := [ai_tool("a", "", weather), ai_tool("a", "", weather)]
+	assert ai_code(error_of(ai_run(m, AiChat{}, "x", AiOptions{tools: twice})) or "") == "request"
+	assert ends_with(error_of(ai_run(m, AiChat{}, "x", AiOptions{tools: [ai_tool("a", "", (n int) => str(n))]})) or "", "must take a struct (request)")
+	assert ai_code(error_of(ai_ask(m, AiChat{}, "")) or "") == "request"
+	m.headers = {"x": "a\r\nb"}
+	assert ai_code(error_of(ai_ask(m, AiChat{}, "x")) or "") == "request"
+}
+
+fn ask_from(m Ai, out chan str) {
+	a := ai_ask(m, AiChat{}, "x") catch e {
+		send(out, e)
+		return
+	}
+	send(out, a.text)
+}
+
+test "copies in other threads" {
+	f := fake()?
+	m := at(f, "messages")?
+	out := make(chan str)
+	ts := map([1, 2, 3], i => spawn(ask_from, m, out))
+	for i in 0..3 { send(f.next, says("messages", ["Hi"])) }
+	for t in ts {
+		assert recv(out, 30000)? == "Hi"
+	}
+	for t in ts { wait(t) }
+	done(f)
+}

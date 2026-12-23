@@ -36,6 +36,7 @@ fn op_to_mov(i IrInst, v int) {
 	i.sub = 0
 	i.a = v
 	i.b = 0
+	i.c = 0
 	i.x = 0
 	i.y = 0
 }
@@ -68,8 +69,11 @@ fn op_resolve(fwd []int, b int) int {
 
 // Skips over empty blocks, drops unreachable ones, joins a block to its only predecessor,
 // and moves cold blocks to the end.
-fn op_cleanup(f IrFunc) {
-	while op_cleanup_once(f) { }
+// True when there was something to do.
+fn op_cleanup(f IrFunc) bool {
+	changed := false
+	while op_cleanup_once(f) { changed = true }
+	return changed
 }
 
 fn op_cleanup_once(f IrFunc) bool {

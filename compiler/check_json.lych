@@ -5,6 +5,7 @@ import "check_call.lych"
 import "check_expr.lych"
 import "check_generic.lych"
 import "check_names.lych"
+import "check_schema.lych"
 import "check_scope.lych"
 import "check_state.lych"
 import "check_tree.lych"
@@ -83,6 +84,18 @@ fn ck_gen_call(c PxCk, name str, ptargs []PxType, us []PxU, pos int, fok bool, e
 		t := targs[0]
 		if tt_has_err(tt, t) || !ck_json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(ck_json_fn(c, t, true, pos), args, t, pos)
+	}
+	if name == "__json_schema" && len(targs) == 1 && ck_trusted(c) {
+		if tt_has_err(tt, targs[0]) || !ck_json_check(c, targs[0], pos) { return ck_bad(pos) }
+		return ck_schema(c, targs[0], pos)
+	}
+	if (name == "__row_dec" || name == "__row_names") && len(targs) == 1 && ck_trusted(c) {
+		args := ck_list(c, us)
+		t := targs[0]
+		// Where T cannot be read, __json_dec[T] beside this call reports it.
+		if tt_has_err(tt, t) || ck_json_bad(c, t, make([]str, 0)) != none { return ck_bad(pos) }
+		if name == "__row_names" { return te_call(ck_row_names(c, t), args, tt_list(tt, TY_STR), pos) }
+		return te_call(ck_row_dec(c, t), args, t, pos)
 	}
 	if name == "__db_struct" && len(targs) == 1 && ck_trusted(c) {
 		args := ck_list(c, us)
@@ -275,6 +288,7 @@ fn ck_json_gen(c PxCk, n str, dec bool) str {
 		ptys = [tt_named(tt, "JsonReader")]
 		ret = ty
 	}
+	// Known before its source is made, which may need it again.
 	c.sigs[name] = PxSig{pnames: pnames, ptys: ptys, ret: ret, fallible: dec, ext: false, tparams: []}
 	src := ""
 	if has(c.structs, n) {
@@ -284,6 +298,14 @@ fn ck_json_gen(c PxCk, n str, dec bool) str {
 		i := c.enums[n]
 		src = ck_json_enum_src(c, n, c.e_names[i], c.e_tys[i], dec)
 	}
+	ck_json_add(c, name, src, ty)
+	return name
+}
+
+// Parses the source of the function `name`, declared in c.sigs, as a file of its own, and queues
+// it for checking like an instance.
+fn ck_json_add(c PxCk, name str, src str, ty int) {
+	sig := c.sigs[name]
 	file := len(c.files)
 	append(c.files, "<json>")
 	append(c.trusted, true)
@@ -295,13 +317,77 @@ fn ck_json_gen(c PxCk, n str, dec bool) str {
 				body := PxBlock{stmts: [], inline: true, open: "", tail: []}
 				if b := f.body { body = b }
 				pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
-				tmpl := PxPFunc{name: name, tparams: [], params: pnames, ptys: [], ret: TyVoid, fallible: dec, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name}
-				append(c.pending, PxPending{name: name, tmpl: tmpl, ptys: ptys, ret: ret, tenv: make(map[str]int), known: make(map[int]str), depth: c.depth + 1, ret_text: ck_show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file})
+				tmpl := PxPFunc{name: name, tparams: [], params: sig.pnames, ptys: [], ret: TyVoid, fallible: sig.fallible, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name}
+				append(c.pending, PxPending{name: name, tmpl: tmpl, ptys: sig.ptys, ret: sig.ret, tenv: make(map[str]int), known: make(map[int]str), depth: c.depth + 1, ret_text: ck_show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file})
 			}
 			else { }
 		}
 	}
+}
+
+// ---- rows ----
+
+// The fields of T when it is a struct, for the rows of std/json_rows.
+fn ck_row_struct(c PxCk, t int) int {
+	tt := c.tt
+	if tt_is_named(tt, t) && has(c.structs, tt.name[t]) { return c.structs[tt.name[t]] }
+	return -1
+}
+
+// __row_names[T]: the names of the fields of struct T, and nothing for any other type.
+fn ck_row_names(c PxCk, t int) str {
+	name := "__row_names[${ck_show(c, t)}]"
+	if has(c.sigs, name) { return name }
+	c.sigs[name] = PxSig{pnames: [], ptys: [], ret: tt_list(c.tt, TY_STR), fallible: false, ext: false, tparams: []}
+	names := make([]str, 0)
+	i := ck_row_struct(c, t)
+	if i >= 0 {
+		for f in c.s_fields[i] { append(names, "\"${f}\"") }
+	}
+	ck_json_add(c, name, "fn __gen() []str {\n\treturn [${join(names, ", ")}]\n}\n", tt_list(c.tt, TY_STR))
 	return name
+}
+
+// __row_dec[T]: reads struct T from a row whose values are in the order of its fields. It fails,
+// without a message, when there is anything to complain about.
+fn ck_row_dec(c PxCk, t int) str {
+	tt := c.tt
+	ty := ck_show(c, t)
+	name := "__row_dec[${ty}]"
+	if has(c.sigs, name) { return name }
+	c.sigs[name] = PxSig{pnames: ["r"], ptys: [tt_named(tt, "__Row")], ret: t, fallible: true, ext: false, tparams: []}
+	s := make([]byte, 0)
+	push(s, "fn __gen(r __Row) !${ty} {\n")
+	i := ck_row_struct(c, t)
+	if i < 0 {
+		push(s, "\tfail \"\"\n}\n")
+		ck_json_add(c, name, str(s), t)
+		return name
+	}
+	vals := make([]str, 0)
+	for k, ft in c.s_ftys[i] {
+		if tt_is_opt(tt, ft) {
+			e := tt.a[ft]
+			push(s, "\tvar f${k} ?${ck_show(c, e)} = none\n\tif __row_has(r, ${k}, ${e == TY_INT || e == TY_FLOAT || e == TY_BOOL || e == TY_BYTE}) { f${k} = ${ck_row_value(c, e, k)} }\n")
+		} else {
+			push(s, "\tf${k} := ${ck_row_value(c, ft, k)}\n")
+		}
+		append(vals, "${c.s_fields[i][k]}: f${k}")
+	}
+	push(s, "\tif r.bad { fail \"\" }\n\treturn ${ty}{${join(vals, ", ")}}\n}\n")
+	ck_json_add(c, name, str(s), t)
+	return name
+}
+
+// The expression that reads value k of a row as type t.
+fn ck_row_value(c PxCk, t int, k int) str {
+	if t == TY_INT { return "__row_int(r, ${k})" }
+	if t == TY_FLOAT { return "__row_float(r, ${k})" }
+	if t == TY_BOOL { return "__row_bool(r, ${k})" }
+	if t == TY_BYTE { return "__row_byte(r, ${k})" }
+	if t == TY_STR { return "__row_str(r, ${k})" }
+	nested := tt_is_list(c.tt, t) || tt_is_map(c.tt, t) || ck_row_struct(c, t) >= 0
+	return "__row_json[${ck_show(c, t)}](r, ${k}, ${nested})?"
 }
 
 // A local holding the value of a field until the struct is built: zero, empty or none.
@@ -332,6 +418,21 @@ fn ck_json_zero(c PxCk, name str, t int) str {
 	return "\tvar ${name} ${ts} = ${v}\n"
 }
 
+// The names of fields as __json_field reads them, for a text in the source: for each the length of
+// the name with its quotes and the number of the field, in two bytes each, and the name in quotes.
+// Zeros follow the last one.
+fn ck_json_names(fields []str) str {
+	s := make([]byte, 0)
+	for i, f in fields {
+		for v in [len(f) + 2, i] {
+			for b in [v & 255, v >> 8] { push(s, "\\x${"0123456789abcdef"[b >> 4..(b >> 4) + 1]}${"0123456789abcdef"[b & 15..(b & 15) + 1]}") }
+		}
+		push(s, "\\\"${f}\\\"")
+	}
+	for i in 0..12 { push(s, "\\x00") }
+	return str(s)
+}
+
 // Source of __json_enc[S] or __json_dec[S] for struct S. Decoding reads the fields into
 // locals in any order, skips unknown keys, and builds the struct at the end.
 fn ck_json_struct_src(c PxCk, n str, fields []str, ftys []int, dec bool) str {
@@ -354,21 +455,25 @@ fn ck_json_struct_src(c PxCk, n str, fields []str, ftys []int, dec bool) str {
 		push(s, ck_json_zero(c, "f${i}", t))
 		if !tt_is_named(tt, t) && !tt_is_opt(tt, t) { push(s, "\ts${i} := false\n") }
 	}
-	push(s, "\t__json_open(r, '{', \"an object\")?\n\tif !__json_empty(r, '}') {\n\t\twhile true {\n\t\t\t__json_key(r)?\n")
+	push(s, "\t__json_open(r, '{', \"an object\")?\n")
+	if len(fields) == 0 {
+		push(s, "\tif !__json_empty(r, '}') {\n\t\twhile true {\n\t\t\t__json_key(r)?\n")
+	} else {
+		push(s, "\tk := -1\n\twhile true {\n\t\t\tk = __json_field(r, \"${ck_json_names(fields)}\", k)?\n\t\t\ti := k >> 32\n")
+	}
 	for i, f in fields {
 		t := ftys[i]
 		kw := " else if"
 		if i == 0 { kw = "\t\t\tif" }
-		push(s, "${kw} __json_key_is(r, \"${f}\") {\n\t\t\t\tf${i} = __json_dec[${ck_show(c, t)}](r) catch e { fail __json_at(\".${f}\", e) }\n")
+		push(s, "${kw} i == ${i} {\n\t\t\t\tf${i} = __json_dec[${ck_show(c, t)}](r) catch e { fail __json_at(\".${f}\", e) }\n")
 		if !tt_is_named(tt, t) && !tt_is_opt(tt, t) { push(s, "\t\t\t\ts${i} = true\n") }
 		push(s, "\t\t\t}")
 	}
 	if len(fields) == 0 {
-		push(s, "\t\t\t__json_skip(r)?\n")
+		push(s, "\t\t\t__json_skip(r)?\n\t\t\tif !__json_next(r, '}')? { break }\n\t\t}\n\t}\n")
 	} else {
-		push(s, " else {\n\t\t\t\t__json_skip(r)?\n\t\t\t}\n")
+		push(s, " else if i == -1 {\n\t\t\t\t__json_skip(r)?\n\t\t\t} else {\n\t\t\t\tbreak\n\t\t\t}\n\t}\n")
 	}
-	push(s, "\t\t\tif !__json_next(r, '}')? { break }\n\t\t}\n\t}\n")
 	for i, f in fields {
 		t := ftys[i]
 		if tt_is_named(tt, t) {

@@ -1,0 +1,230 @@
+// Part of std/sparse: linear systems by steps that come closer to the solution, each of which
+// costs little more than a product with the matrix.
+
+// What both methods check; a x = b with x = 0 for b = 0 needs no steps.
+fn __sp_system(a Csr, b []float, rtol float, who str) ! {
+	__sp_ok(a, who)
+	if a.rows != a.cols { fail "${who}: a is ${__sp_size(a)}; it must be square" }
+	if len(b) != a.rows { fail "${who}: a is ${__sp_size(a)} and b has ${len(b)} numbers; it needs one per row of a" }
+	if !(rtol > 0.0) || rtol >= 1.0 { fail "${who}: rtol is ${rtol}; it must be between 0 and 1, such as 1e-10" }
+	for i, v in b {
+		if v - v != 0.0 { fail "${who}: b[${i}] is ${v}; every number must be finite" }
+	}
+	for k, v in a.data {
+		if v - v != 0.0 { fail "${who}: data[${k}] of a is ${v}; every number must be finite" }
+	}
+}
+
+// An approximation of a that is quick to solve with: l u with zeros wherever a has them, from
+// Gaussian elimination that forgets the rest (ILU(0)). f holds l below the diagonal, whose ones
+// are not stored, and u from there on.
+struct __SpNear {
+	f Csr
+	diag []int
+}
+
+// none when a pivot is zero or, for one that must be positive, not above it.
+fn __sp_near(a Csr, positive bool) ?__SpNear {
+	n := a.rows
+	f := Csr{rows: n, cols: n, indptr: a.indptr, indices: a.indices, data: a.data[..]}
+	diag := make([]int, n, -1)
+	where := make([]int, n, -1)
+	for i in 0..n {
+		size := 0.0
+		for k in f.indptr[i]..f.indptr[i + 1] {
+			where[f.indices[k]] = k
+			size = max(size, abs(f.data[k]))
+			if f.indices[k] == i { diag[i] = k }
+		}
+		if diag[i] < 0 { return none }
+		for k in f.indptr[i]..diag[i] {
+			j := f.indices[k]
+			q := f.data[k] / f.data[diag[j]]
+			f.data[k] = q
+			for p in diag[j] + 1..f.indptr[j + 1] {
+				to := where[f.indices[p]]
+				if to >= 0 { f.data[to] -= q * f.data[p] }
+			}
+		}
+		for k in f.indptr[i]..f.indptr[i + 1] { where[f.indices[k]] = -1 }
+		pivot := f.data[diag[i]]
+		if !(abs(pivot) > 1e-8 * size) || (positive && pivot < 0.0) || pivot - pivot != 0.0 { return none }
+	}
+	return __SpNear{f: f, diag: diag}
+}
+
+// The diagonal of a alone, for the matrices that have no such factors.
+fn __sp_plain(a Csr) __SpNear {
+	n := a.rows
+	f := Csr{rows: n, cols: n, indptr: make([]int, n + 1), indices: make([]int, n), data: make([]float, n, 1)}
+	diag := make([]int, n)
+	for i in 0..n {
+		f.indptr[i + 1] = i + 1
+		f.indices[i] = i
+		diag[i] = i
+		size := 0.0
+		for k in a.indptr[i]..a.indptr[i + 1] {
+			size = max(size, abs(a.data[k]))
+			if a.indices[k] == i { f.data[i] = a.data[k] }
+		}
+		if !(abs(f.data[i]) > 1e-8 * size) { f.data[i] = max(size, 1e-300) }
+	}
+	return __SpNear{f: f, diag: diag}
+}
+
+// z becomes the solution of l u z = r.
+fn __sp_apply(p __SpNear, r []float, z []float) {
+	f := p.f
+	n := f.rows
+	for i in 0..n {
+		s := r[i]
+		for k in f.indptr[i]..p.diag[i] { s -= f.data[k] * z[f.indices[k]] }
+		z[i] = s
+	}
+	i := n - 1
+	while i >= 0 {
+		s := z[i]
+		for k in p.diag[i] + 1..f.indptr[i + 1] { s -= f.data[k] * z[f.indices[k]] }
+		z[i] = s / f.data[p.diag[i]]
+		i -= 1
+	}
+}
+
+// r = b - a x, and its length.
+fn __sp_left(a Csr, b []float, x []float, r []float) float {
+	__sp_mul(a, x, r)
+	for i, v in b { r[i] = v - r[i] }
+	return norm(r)
+}
+
+// The x with a x = b for a symmetric a that is positive definite, as networks, meshes and least
+// squares give: conjugate gradient. It ends when norm(b - a x) <= rtol * norm(b).
+fn cg(a Csr, b []float, rtol float) ![]float {
+	__sp_system(a, b, rtol, "cg")?
+	t := sp_transpose(a)
+	big := __la_max(a.data)
+	if t.indptr != a.indptr || t.indices != a.indices || !(__la_max(vec_sub(t.data, a.data)) <= 1e-10 * big) {
+		fail "cg: a is not symmetric; use gmres"
+	}
+	n := a.rows
+	x := make([]float, n)
+	r := b[..]
+	goal := rtol * norm(b)
+	size := norm(b)
+	if size == 0.0 { return x }
+	m := __sp_near(a, true) or __sp_plain(a)
+	z := make([]float, n)
+	q := make([]float, n)
+	most := 10 * n + 100
+	step := 0
+	while true {
+		// A start, or a new one when rounding has let the r of the steps drift from b - a x.
+		before := size
+		__sp_apply(m, r, z)
+		p := z[..]
+		rz := dot(r, z)
+		while size > goal {
+			step += 1
+			if step > most { fail "cg: after ${most} steps the residual is ${__sp_left(a, b, x, r) / norm(b)} of b; a may be nearly singular: use a larger rtol, or spsolve" }
+			__sp_mul(a, p, q)
+			pq := dot(p, q)
+			if !(pq > 0.0) || !(rz > 0.0) { fail "cg: a is not positive definite; use gmres" }
+			by := rz / pq
+			__sp_add(x, p, by)
+			__sp_add(r, q, -by)
+			size = norm(r)
+			__sp_apply(m, r, z)
+			next := dot(r, z)
+			for i, v in z { p[i] = v + next / rz * p[i] }
+			rz = next
+		}
+		size = __sp_left(a, b, x, r)
+		if size <= goal { return x }
+		if size > before / 2.0 { fail "cg: rounding keeps the residual at ${size / norm(b)} of b; use an rtol above that, or spsolve" }
+	}
+	return x
+}
+
+// y += s x
+fn __sp_add(y []float, x []float, s float) {
+	__la_axpy(__la_p(y), __la_p(x), len(x), s)
+}
+
+// How many steps gmres makes before it starts again from where it is: it keeps a vector for each.
+const __SP_KEEP = 50
+
+// The x with a x = b for any square a that is not singular: GMRES, starting again every 50 steps.
+// It ends when norm(b - a x) <= rtol * norm(b).
+fn gmres(a Csr, b []float, rtol float) ![]float {
+	__sp_system(a, b, rtol, "gmres")?
+	n := a.rows
+	x := make([]float, n)
+	r := b[..]
+	all := norm(b)
+	goal := rtol * all
+	size := all
+	if size == 0.0 { return x }
+	m := __sp_near(a, false) or __sp_plain(a)
+	k := min(__SP_KEEP, n)
+	z := make([]float, n)
+	// The vectors as rows, and the small least squares problem kept triangular by rotations.
+	v := zeros(k + 1, n)
+	vp := __la_p(v.data)
+	h := zeros(k + 1, k)
+	c := make([]float, k)
+	s := make([]float, k)
+	slow := 0
+	for round in 0..10 * n / k + 20 {
+		for i, w in r { v.data[i] = w / size }
+		g := make([]float, k + 1)
+		g[0] = size
+		used := 0
+		for j in 0..k {
+			__sp_apply(m, v.data[j * n..(j + 1) * n], z)
+			w := make([]float, n)
+			__sp_mul(a, z, w)
+			first := norm(w)
+			for pass in 0..2 {
+				for i in 0..j + 1 {
+					d := __la_dot(vp + i * n * 8, __la_p(w), n)
+					if pass == 0 { h.data[i * k + j] = d } else { h.data[i * k + j] += d }
+					__la_axpy(__la_p(w), vp + i * n * 8, n, -d)
+				}
+			}
+			down := norm(w)
+			for i in 0..j {
+				t := c[i] * h.data[i * k + j] + s[i] * h.data[(i + 1) * k + j]
+				h.data[(i + 1) * k + j] = c[i] * h.data[(i + 1) * k + j] - s[i] * h.data[i * k + j]
+				h.data[i * k + j] = t
+			}
+			d := __la_hyp(h.data[j * k + j], down)
+			if !(d > 0.0) || d - d != 0.0 { break }
+			c[j] = h.data[j * k + j] / d
+			s[j] = down / d
+			h.data[j * k + j] = d
+			g[j + 1] = -s[j] * g[j]
+			g[j] = c[j] * g[j]
+			used = j + 1
+			if abs(g[j + 1]) <= goal || down <= 1e-14 * first { break }
+			for i in 0..n { v.data[(j + 1) * n + i] = w[i] / down }
+		}
+		// x += the preconditioned combination of the vectors that leaves the least.
+		i := used - 1
+		while i >= 0 {
+			t := g[i]
+			for q in i + 1..used { t -= h.data[i * k + q] * g[q] }
+			g[i] = t / h.data[i * k + i]
+			i -= 1
+		}
+		sum := make([]float, n)
+		for q in 0..used { __la_axpy(__la_p(sum), vp + q * n * 8, n, g[q]) }
+		__sp_apply(m, sum, z)
+		__sp_add(x, z, 1.0)
+		before := size
+		size = __sp_left(a, b, x, r)
+		if size <= goal { return x }
+		if !(size <= 0.99 * before) { slow += 1 } else { slow = 0 }
+		if slow == 3 || size - size != 0.0 { break }
+	}
+	fail "gmres: the residual stays at ${size / all} of b; use a larger rtol, or spsolve, which also tells whether a is singular"
+}

@@ -206,14 +206,14 @@ fn main() {
 	__syscall(228, 1, p, 0, 0, 0, 0)
 }
 """, ["write of", "after the end of a block of 15 bytes"]),
-    # __tail and __piece may read the whole word around the bytes they are given, and nothing else.
+    # __tail and __tail_up may read the whole word around the bytes they are given, and nothing else.
     ("right masked reads", """
 fn main() {
 	p := __raw(13)
 	for i in 0..13 { __stb(p + i, i + 1) }
-	println(__tail(p + 8, 5) == 0x0D0C0B0A09, __piece(p + 6, 7) == 0x0D0C0B0A090807, __piece(p + 12, 1) == 13)
+	println(__tail(p + 8, 5) == 0x0D0C0B0A09, __tail_up(p + 8, 5) == 0x0D0C0B0A09 << 24, __tail(p, 7) == 0x07060504030201)
 	s := "constant"
-	println(__piece(__buf(__addr(s)) + 5, 3), upper("abc") == "ABC", "${s[6..]}x")
+	println(__tail(__buf(__addr(s)), 3), upper("abc") == "ABC", "${s[6..]}x")
 }
 """, None),
     ("a masked read of a byte too many", """
@@ -222,16 +222,16 @@ fn main() {
 	println(__tail(p + 8, 6))
 }
 """, ["read of 6 bytes", "byte 5 is not allowed", "0 bytes after the end of a block of 13 bytes"]),
-    ("a piece that ends a byte too late", """
+    ("a masked read at the top of a word of a byte too many", """
 fn main() {
 	p := __raw(13)
-	println(__piece(p + 7, 7))
+	println(__tail_up(p + 8, 6))
 }
-""", ["read of 7 bytes", "byte 6 is not allowed", "0 bytes after the end of a block of 13 bytes"]),
-    ("a piece that starts before its block", """
+""", ["read of 6 bytes", "byte 5 is not allowed", "0 bytes after the end of a block of 13 bytes"]),
+    ("a masked read before its block", """
 fn main() {
 	p := __raw(13)
-	println(__piece(p - 1, 3))
+	println(__tail(p - 8, 3))
 }
 """, ["read of 3 bytes", "the header of a block"]),
     ("the last bytes of a text from a place that is not a multiple of 8", """
@@ -250,14 +250,14 @@ fn main() {
 fn main() {
 	p := __raw(13)
 	__rawfree(p)
-	println(__piece(p + 9, 2))
+	println(__tail_up(p + 8, 2))
 }
 """, ["read of 2 bytes", "a freed block of 13 bytes"]),
-    ("a piece that ends after a literal and its zero", """
+    ("a masked read behind a literal and its zero", """
 fn main() {
 	s := "abc"
-	println(__piece(__buf(__addr(s)), 4))
-	println(__piece(__buf(__addr(s)), 5))
+	println(__tail(__buf(__addr(s)), 4))
+	println(__tail(__buf(__addr(s)), 5))
 }
 """, ["read of 5 bytes", "byte 4 is not allowed"]),
     ("a masked read of what the masked word would hold, done by hand", """

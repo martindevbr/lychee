@@ -2,6 +2,22 @@
 
 `std/db` was measured against SQLite 3.50.4 driven by Python 3.13's `sqlite3` module, on the same laptop and disk. Both sides wait for the disk on every commit (SQLite with `synchronous=FULL`). SQLite uses its default page cache of 2 MB and std/db its cache of 16 MB; SQLite reads run inside one transaction so that its cache stays valid between statements. The programs are [docs/bench/db.lych](../bench/db.lych) and [docs/bench/db_sqlite.py](../bench/db_sqlite.py). Keys are 10 bytes in a scrambled order, values about 25 bytes. Times are medians of three runs, in milliseconds; the machine was busy with other work and single runs varied by up to a factor of three.
 
+With 0.20 on 22 December 2026, on a desktop with a Ryzen 5 5600GT and nothing else running, Linux (WSL 2), SQLite 3.46.1, medians of five runs in turns, in milliseconds:
+
+| 100,000 keys or rows | std/db | SQLite, WAL | SQLite, default journal |
+|---|---|---|---|
+| Insert in one transaction | 95 | 325 | 298 |
+| Point reads | 39 | 295 | 298 |
+| Full scan | 12 | 48 | 43 |
+| 1,000 scans of 100 keys | 12 | 35 | 35 |
+| 1,000 inserts, one commit each | 614 | 496 | 2,248 |
+| Indexed rows, one transaction | 143 | 169 | 161 |
+| 1,000 indexed queries, 100 rows | 65 | 75 | 75 |
+| 10,000 rows read by id | 7 | 30 | 30 |
+| Query on a field without index | 5 | 3 | 4 |
+
+SQLite in WAL mode is ahead where each insert is synced on its own; the last row takes too little time to tell them apart. Every other row includes what Python spends on each call. Before, on the laptop:
+
 | 100,000 keys or rows | std/db | SQLite, WAL | SQLite, default journal |
 |---|---|---|---|
 | Insert in one transaction | 309 | 1,539 | 1,278 |
@@ -15,6 +31,20 @@
 | Query on a field without an index | 10 | 11 | 9 |
 
 The rows with an indexed field were measured again after 0.14, when the entries of an index began to be written in order (medians of three runs on a desktop, 100,000 rows): 245 ms, against 343 ms with 0.14 and 326 ms with SQLite in WAL mode.
+
+After 0.18 rows are read into structs without a map and without JSON in between, and the log grows ahead of its records, so that most syncs find a file that has not grown. The machine was in use by others (load 6 to 12), so where it is given the cycles of the program say more than the time:
+
+| Linux, desktop, medians in turns | 0.17 | after 0.18 | SQLite 3.46, WAL |
+|---|---|---|---|
+| 1,000 inserts, one commit each, in a small database | 2,818 ms | 1,249 ms | |
+| the same at the end of db.lych | 2,553 ms | 1,795 ms | 500 to 740 ms |
+| 100,000 rows with an indexed field in one transaction | 191 ms | 175 ms | 210 ms |
+| 100,000 keys in one transaction | 148 ms | 111 ms | 400 ms |
+| 100,000 rows as structs, 5 times (million cycles) | 5,685 | 843 | |
+| 100,000 queries for 3 rows through an index, as structs | 6,740 | 2,360 | |
+| 100,000 rows ordered by a field, the first 20, 5 times | 4,015 | 1,065 | |
+
+A commit for each insert is where SQLite is still about twice as fast or more. A page of `web_serve` that reads three rows through an index costs the server 65,000 cycles, of which an empty page takes 30,000, and 60 to 75 microseconds of the system for sockets and for waking threads; with 0.17 it was 111,000 cycles.
 
 With a million keys (one run each, WAL for SQLite): inserting in one transaction took 2.8 s against 26.6 s, point reads 8.2 s against 22.5 s, the indexed table insert 7.1 s against 21.5 s, 1,000 indexed queries of 1,000 rows 3.6 s against 9.2 s, and the query without an index 0.34 s against 0.12 s.
 

@@ -1,0 +1,82 @@
+// Programs that are started without waiting for them: how they are doing, what they use, and an end
+// that reaches all they started. import "std/proc"
+//
+// The system does its part in std/os_windows_proc.lych and std/os_linux_proc.lych. `run` waits for
+// a program, collects its output and needs no import.
+
+// A program that was started. JSON takes it, so that another program can ask about it, or
+// end it, as well. Use it in one thread.
+struct Proc {
+	// Its process id, and when it started: see proc_born.
+	id int
+	born int
+	// What the system layer knows about it.
+	state []int
+}
+
+// What a program and all that it started use: memory now and at most, in bytes, and processor time.
+struct ProcUse {
+	memory int
+	peak int
+	cpu_ms int
+}
+
+// Starts a program with exactly these arguments, and no shell. Of RunOptions it takes dir, env,
+// output, memory and detached. Without output its outputs are those of this program; its input is
+// empty. It ends with this program, however that comes, unless it is detached.
+fn proc_start(cmd []str, o RunOptions) !Proc {
+	if o.input != "" || o.shared || o.timeout != 0 || o.keep != 0 {
+		fail "proc_start takes no input, shared, timeout or keep: use run, or proc_wait(p, ms) and proc_stop(p, 0) for a time limit"
+	}
+	__run_args_ok(cmd)?
+	__run_env_ok(o)?
+	if find(o.dir, "\0") >= 0 || find(o.output, "\0") >= 0 { fail "cannot run ${cmd[0]}: a path has a zero byte" }
+	flush()
+	p := __os_proc_start(cmd, __run_vars(o), o)
+	if len(p) == 0 { fail __not_run(cmd, cmd[0], o.dir) }
+	if len(p) == 1 { fail "cannot create ${o.output}: ${__os_error()}" }
+	return Proc{id: p[0], born: p[1], state: p}
+}
+
+// The exit code, or none while it runs after ms milliseconds: 0 only asks, -1 waits for as long as it
+// takes. The code is minus the number of the signal that ended it, on both systems -9 after
+// proc_stop, and -1 when another program started it. What it has left running is ended with it,
+// unless it is detached.
+fn proc_wait(p Proc, ms int) ?int {
+	if __os_proc_wait(p.state, ms) { return p.state[7] }
+	return none
+}
+
+// Also after its end; then memory is 0.
+fn proc_use(p Proc) ProcUse {
+	now := __os_proc_use(p.state)
+	return ProcUse{memory: now, peak: p.state[8], cpu_ms: p.state[9]}
+}
+
+// Ends a program and all that it started, and returns when they are gone. With ms above 0 the
+// program is asked first and has that long to end by itself, as `stopping()` sees it.
+fn proc_stop(p Proc, ms int) {
+	__os_proc_stop(p.state, ms)
+}
+
+// When the process with this id started, 0 when there is none. Ids are used again: a process is
+// still the same one while this number is. It is for comparing only.
+fn proc_born(id int) int {
+	if id <= 0 { return 0 }
+	return __os_proc_born(id)
+}
+
+// The process id of this program.
+fn proc_id() int {
+	return __os_pid()
+}
+
+// Memory of the machine in bytes, or the part that the container may use.
+fn memory_total() int {
+	return __os_memory_now()[0]
+}
+
+// The part of it that programs can still get.
+fn memory_free() int {
+	return __os_memory_now()[1]
+}

@@ -179,7 +179,7 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one
+    --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one
 file 
 === version
 exit code 0
@@ -213,7 +213,7 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one
+    --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one
 file 
 === --help
 exit code 0
@@ -237,7 +237,7 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one
+    --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one
 file 
 === nothing
 exit code 1
@@ -261,7 +261,7 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one
+    --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one
 file 
 === (no arguments)
 exit code 0
@@ -285,12 +285,12 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one
+    --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one
 file 
 === spec
 exit code 0
 stdout
-  # Lychee Lang 0.17
+  # Lychee Lang 0.20
   (more)
 file 
 === spec full
@@ -302,13 +302,14 @@ file
 === spec all
 exit code 0
 stdout
-  # Lychee Lang 0.17
+  # Lychee Lang 0.20
   (more)
 file 
 === spec x
 exit code 1
 stderr
-  lychee: no module 'x'; sections: threads, packages, json, time, big, decimal, csv, args, compress, zip, xlsx, regex, http, db, web, ws, net, math, heap, deque, linalg, solve, also `all` and `full`
+  lychee: no module 'x'; sections: threads, packages, json, time, big, decimal, proc, csv, args, compress, zip, xlsx, bus, regex, http, db, postgres, ai, mail, web, ws, log, jobs, net, math, heap, deque
+  (more)
 file 
 === spec http
 exit code 0
@@ -331,12 +332,14 @@ file
 === spec heap x
 exit code 1
 stderr
-  lychee: no module 'x'; sections: threads, packages, json, time, big, decimal, csv, args, compress, zip, xlsx, regex, http, db, web, ws, net, math, heap, deque, linalg, solve, also `all` and `full`
+  lychee: no module 'x'; sections: threads, packages, json, time, big, decimal, proc, csv, args, compress, zip, xlsx, bus, regex, http, db, postgres, ai, mail, web, ws, log, jobs, net, math, heap, deque
+  (more)
 file 
 === spec full http
 exit code 1
 stderr
-  lychee: no module 'full'; sections: threads, packages, json, time, big, decimal, csv, args, compress, zip, xlsx, regex, http, db, web, ws, net, math, heap, deque, linalg, solve, also `all` and `full`
+  lychee: no module 'full'; sections: threads, packages, json, time, big, decimal, proc, csv, args, compress, zip, xlsx, bus, regex, http, db, postgres, ai, mail, web, ws, log, jobs, net, math, heap, de
+  (more)
 file 
 === spec std/std/ws fs solve
 exit code 0
@@ -347,13 +350,14 @@ file
 === spec http_client
 exit code 1
 stderr
-  lychee: no module 'http_client'; sections: threads, packages, json, time, big, decimal, csv, args, compress, zip, xlsx, regex, http, db, web, ws, net, math, heap, deque, linalg, solve, also `all` and 
+  lychee: no module 'http_client'; sections: threads, packages, json, time, big, decimal, proc, csv, args, compress, zip, xlsx, bus, regex, http, db, postgres, ai, mail, web, ws, log, jobs, net, math, h
   (more)
 file 
 === spec 
 exit code 1
 stderr
-  lychee: no module ''; sections: threads, packages, json, time, big, decimal, csv, args, compress, zip, xlsx, regex, http, db, web, ws, net, math, heap, deque, linalg, solve, also `all` and `full`
+  lychee: no module ''; sections: threads, packages, json, time, big, decimal, proc, csv, args, compress, zip, xlsx, bus, regex, http, db, postgres, ai, mail, web, ws, log, jobs, net, math, heap, deque,
+  (more)
 file 
 === summary core
 exit code 0
@@ -400,7 +404,7 @@ file
 === summary std/json
 exit code 0
 stdout
-  struct JsonReader { text str, at int, depth int, ks int, ke int, key str, loose bool, blank bool }
+  struct JsonReader { text str, at int, depth int, ks int, ke int, key str, loose bool, quoted bool, blank bool }
   (more)
 file 
 === summary std/math
@@ -436,7 +440,7 @@ file
 === summary std/regex
 exit code 0
 stdout
-  struct Regex { pattern str, ops []int, xs []int, ys []int, classes [][]bool, groups int, first []bool, anchored bool }
+  struct Regex { pattern str, ops []int, xs []int, ys []int, classes [][]bool, groups int, first []bool, anchored bool, only str, need str, lead int, run ?RxRun, trace ?RxTrace }
   (more)
 file 
 === summary std/template
@@ -458,6 +462,12 @@ stdout
   (more)
 file 
 === summary std/db
+exit code 0
+stdout
+  import "std/json"
+  (more)
+file 
+=== summary std/ai
 exit code 0
 stdout
   import "std/json"
@@ -490,10 +500,34 @@ file
 === summary std/linalg
 exit code 0
 stdout
-  struct Mat { rows int, cols int, data []float }
+  import "std/complex"
+  (more)
+file 
+=== summary std/sparse
+exit code 0
+stdout
+  import "std/linalg"
   (more)
 file 
 === summary std/solve
+exit code 0
+stdout
+  import "std/math"
+  (more)
+file 
+=== summary std/special
+exit code 0
+stdout
+  import "std/math"
+  (more)
+file 
+=== summary std/stats
+exit code 0
+stdout
+  import "std/math"
+  (more)
+file 
+=== summary std/fourier
 exit code 0
 stdout
   import "std/math"
@@ -521,6 +555,30 @@ file
 exit code 0
 stdout
   import "std/tls_trust"
+  (more)
+file 
+=== summary std/log
+exit code 0
+stdout
+  import "std/json"
+  (more)
+file 
+=== summary std/jobs
+exit code 0
+stdout
+  import "std/db"
+  (more)
+file 
+=== summary std/postgres
+exit code 0
+stdout
+  import "std/json"
+  (more)
+file 
+=== summary std/mail
+exit code 0
+stdout
+  import "std/encoding"
   (more)
 file 
 === summary std/tls
@@ -612,7 +670,7 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one
+    --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one
 file 
 === new
 exit code 1
@@ -747,12 +805,12 @@ stderr
     upgrade [--force]           replace this lychee with the latest release
   options, right after the command:
     --json                      diagnostics as JSON lines
-    --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one
+    --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one
 file 
 === check --target mac main.lych
 exit code 1
 stderr
-  lychee: unknown target 'mac'; use `--target windows`, `--target linux`, `--target wasm`, `--target esp32c3` or `--target esp32s3`
+  lychee: unknown target 'mac'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target esp32c3` or `--target esp32s3`
 file 
 === check --target=linux names.lych
 exit code 0
@@ -1753,7 +1811,7 @@ stdout
 === mcp: answer 10
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.17\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.20\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
   (more)
 === mcp: answer 11
 exit code 0
@@ -1767,22 +1825,22 @@ stdout
 === mcp: answer 13
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"no module 'x'; sections: threads, packages, json, time, big, decimal, csv, args, compress, zip, xlsx, regex, http, db, web, ws, net,
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"no module 'x'; sections: threads, packages, json, time, big, decimal, proc, csv, args, compress, zip, xlsx, bus, regex, http, db, po
   (more)
 === mcp: answer 14
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.17\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.20\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
   (more)
 === mcp: answer 15
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.17\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.20\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
   (more)
 === mcp: answer 16
 exit code 0
 stdout
-  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"struct JsonReader { text str, at int, depth int, ks int, ke int, key str, loose bool, blank bool }\nenum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }\nfn json_parse(text str) !Json\nfn json_text(j Json) str\nfn json_quote(s str) str\nfn json_get(j Json, key str) ?Json\nfn json_encode[T](v T) str\nfn json_decode[T](text str) !T\nfn form_decode[T](text str) !T\n"}],"isError":false}}
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"struct JsonReader { text str, at int, depth int, ks int, ke int, key str, loose bool, quoted bool, blank bool }\nenum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }\nfn json_parse(text str) !Json\nfn json_text(j Json) str\nfn json_quote(s str) str\nfn json_get(j Json, key str) ?Json\nfn json_encode[T](v T) str\nfn json_decode[T](text str) !T\nfn form_decode[T](text str) !T\n"}],"isError":false}}
 === mcp: answer 17
 exit code 0
 stdout

@@ -5,6 +5,7 @@
 
 import "std/fs"
 import "load.lych"
+import "target.lych"
 import "wasm.lych"
 
 fn wt_front(src str, mode int) !LwCx {
@@ -214,6 +215,12 @@ test "what WebAssembly lacks is an error in the user's file" {
 	assert starts_with(texts[1], "test.lych:6:7 E051 'http_get' needs sockets")
 	// The same program is fine for a system that has them.
 	assert len(tg_missing(cx, tg_of(LD_LINUX))) == 0
+	cx = wt_front("import \"std/fs\"\nimport \"std/proc\"\nfn main() ! {\n\tp := proc_start([\"x\"], RunOptions{})?\n\tproc_stop(p, 0)\n\tprintln(proc_wait(p, 0), proc_use(p), proc_born(1))\n\tprintln(memory_free())\n\tlock_file(\"x\", 0)?\n\treplace_file(\"x\", str(file_size(\"x\")?))?\n}\n", LD_BUILD + LD_WASM)?
+	texts = map(tg_missing(cx, tg_of(LD_WASM)), d => px_diag_text(d))
+	assert len(texts) == 7
+	assert starts_with(texts[0], "test.lych:4:7 E051 'proc_start' needs other programs")
+	assert starts_with(texts[5], "test.lych:7:10 E051 'memory_free' needs the memory of a machine")
+	assert starts_with(texts[6], "test.lych:8:2 E051 'lock_file' needs locks between programs, which a program for WebAssembly does not have | fix: ")
 }
 
 test "JavaScript, now and later" {
@@ -357,4 +364,20 @@ fn main() {
 ")?
 	r = wt_run(still) catch e { e }
 	assert contains(r, "trap: every thread is waiting for another one (deadlock)")
+}
+
+// The functions of a layer that take the place of others are listed in target.lych: a list that does
+// not fit the library must not go unnoticed, and the name of a helper means nothing.
+test "what a system layer replaces fits the library" {
+	for mode in [LD_WASM, LD_CHIP, LD_CHIP + LD_S3, LD_LINUX + LD_ARM] { assert len(ld_start("std", mode).diags) == 0 }
+	l := ld_start("std", LD_WASM)
+	names := map(l.prog.funcs, f => f.name)
+	// The heap has a __block, and the threads have a __thr_block of their own.
+	assert contains(names, "__block") && contains(names, "__thr_block")
+	ld_replace(l, "__thr_", "sel_wait block", false)
+	assert len(l.diags) == 1 && contains(l.diags[0].msg, "__thr_block has other parameters")
+	ld_replace(l, "__thr_", "no_such_name", false)
+	assert contains(l.diags[1].msg, "the library has no __thr_no_such_name")
+	ld_replace(l, "__thr_", "answer", false)
+	assert contains(l.diags[2].msg, "for __thr_answer to replace")
 }

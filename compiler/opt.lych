@@ -9,6 +9,7 @@ import "ir.lych"
 import "opt_flow.lych"
 import "opt_fold.lych"
 import "opt_guards.lych"
+import "opt_hold.lych"
 import "opt_inline.lych"
 import "opt_ranges.lych"
 import "opt_rc.lych"
@@ -16,6 +17,7 @@ import "opt_reuse.lych"
 import "opt_select.lych"
 import "opt_strength.lych"
 import "opt_sums.lych"
+import "opt_vec.lych"
 
 const OP_MIN = 0x8000000000000000
 const OP_MAX = 9223372036854775807
@@ -51,13 +53,19 @@ struct OpOpts {
 	select bool
 	// sums of lists with vectors, by the routine at index sum_run; -1 for a target without it
 	sums bool
+	// loops over lists with vectors, for a target that has them
+	vectors bool
+	// float constants of loops in registers, and the smaller and the larger float without a jump
+	floats bool
 	sum_run int
+	// the function that IB_FMA stands for, or -1
+	fma int
 	// how deep a function that calls itself is expanded into itself; less where room is short
 	rounds int
 }
 
 fn op_all(on bool) OpOpts {
-	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, sum_run: -1, rounds: 3}
+	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, sum_run: -1, fma: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -81,6 +89,8 @@ fn op_opts(text str) OpOpts {
 		if n == "guards" { o.guards = false }
 		if n == "select" { o.select = false }
 		if n == "sums" { o.sums = false }
+		if n == "vectors" { o.vectors = false }
+		if n == "floats" { o.floats = false }
 	}
 	return o
 }
@@ -118,6 +128,7 @@ fn op_run(funcs []?IrFunc, o OpOpts) {
 
 // The same, and fills in which copies were made.
 fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
+	if o.fma >= 0 { op_fma(funcs, o.fma) }
 	inlinable := make([]bool, len(funcs))
 	for i in op_postorder(funcs) {
 		if f := funcs[i] {
@@ -138,13 +149,41 @@ fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.
-	if o.sum_run < 0 { return }
+	if o.sum_run < 0 && !o.vectors && !o.floats { return }
 	for of in funcs {
 		if f := of {
-			if !op_sums(f, o.sum_run) { continue }
-			op_propagate(f, o.consts, o.copies)
-			op_dce(f)
-			op_cleanup(f)
+			if !any(f.blocks, b => b.depth > 0) { continue }
+			changed := o.sum_run >= 0 && op_sums(f, o.sum_run)
+			if o.vectors && op_vectors(f) { changed = true }
+			if changed {
+				op_propagate(f, o.consts, o.copies)
+				op_dce(f)
+				op_cleanup(f)
+			}
+			if o.floats { op_hold(f) }
+		}
+	}
+}
+
+// Makes one operation of each call of the function that computes a * b + c, so that a loop with it
+// counts as one without calls.
+fn op_fma(funcs []?IrFunc, routine int) {
+	for of in funcs {
+		if f := of {
+			for b in f.blocks {
+				for i in b.insts {
+					if i.op != IR_CALL || i.x != routine || i.d < 0 { continue }
+					args := i.args or []
+					i.op = IR_BIN
+					i.sub = IB_FMA
+					i.a = args[0]
+					i.b = args[1]
+					i.c = args[2]
+					i.x = 0
+					i.y = 0
+					i.args = none
+				}
+			}
 		}
 	}
 }
@@ -189,10 +228,10 @@ fn op_optimize(f IrFunc, o OpOpts, funcs []?IrFunc, inlinable []bool, copies OpC
 fn op_simplify(f IrFunc, o OpOpts) {
 	op_cleanup(f)
 	for _ in 0..4 {
-		changed := op_propagate(f, o.consts, o.copies)
-		if o.dce && op_dce(f) { changed = true }
-		if !changed { break }
-		op_cleanup(f)
+		found := op_propagated(f, o.consts, o.copies)
+		if !(o.dce && op_dce(f)) && found == 0 { break }
+		// Joined blocks show copies to each other.
+		if !op_cleanup(f) && found < 2 { break }
 	}
 	if o.reuse {
 		if op_reuse(f) {
@@ -218,7 +257,7 @@ fn op_simplify(f IrFunc, o OpOpts) {
 		op_fuse(f)
 	}
 	// After op_forward, which leaves one instruction of `n += 1`.
-	if o.select { op_select(f) }
+	if o.select { op_select(f, o.floats) }
 	if o.dce { op_dce(f) }
 	op_cleanup(f)
 }

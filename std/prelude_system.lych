@@ -185,6 +185,16 @@ struct RunOptions {
 	// Bytes of each output that are kept, the first three quarters and the last, with a line
 	// between them that says how many were left out; 0 keeps all.
 	keep int
+	// The directory it runs in; "" is that of this program. The paths of the program itself and of
+	// output are still meant from here.
+	dir str
+	// A file that both its outputs are written to, new each time, in place of collecting them.
+	output str
+	// The most memory it may have, in bytes; 0 for no limit. On Windows it and all it starts have
+	// that much together, on Linux each of them.
+	memory int
+	// Only for proc_start of std/proc: it goes on when this program ends.
+	detached bool
 }
 
 // Runs a program and waits for it. run(["git", "log", name]) starts the program with exactly
@@ -198,9 +208,7 @@ fn run(cmd str) !RunResult {
 
 fn __run_with(cmd str, o RunOptions) !RunResult {
 	__run_env_ok(o)?
-	r := __run_as(__os_shell(cmd), o)
-	if r == none { fail "cannot run ${cmd}" }
-	x := r or RunResult{}
+	x := __run_as(__os_shell(cmd), cmd, o)?
 	x.code = __os_shell_code(x.code)
 	return x
 }
@@ -212,9 +220,7 @@ fn __run_list(args []str) !RunResult {
 fn __run_list_with(args []str, o RunOptions) !RunResult {
 	__run_args_ok(args)?
 	__run_env_ok(o)?
-	r := __run_as(args, o)
-	if r == none { fail "cannot run ${args[0]}: ${__os_error()}" }
-	return r or RunResult{}
+	return __run_as(args, args[0], o)
 }
 
 // The text of an argument ends at a zero byte for every program, which would then see another
@@ -233,16 +239,31 @@ fn __run_env_ok(o RunOptions) ! {
 	}
 }
 
-// None when the program cannot be started.
-fn __run_as(argv []str, o RunOptions) ?RunResult {
-	flush()
+// Why a program could not be started. For a line of the shell only that it could not, unless
+// the directory may be the reason.
+fn __not_run(argv []str, name str, dir str) str {
+	why := __os_error()
+	if dir != "" { return "cannot run ${name} in ${dir}: ${why}" }
+	if argv[0] != name { return "cannot run ${name}" }
+	return "cannot run ${name}: ${why}"
+}
+
+fn __run_vars(o RunOptions) []str {
 	env := make([]str, 0)
 	for k, v in o.env { append(env, "${k}=${v}") }
+	return env
+}
+
+fn __run_as(argv []str, name str, o RunOptions) !RunResult {
+	if o.detached { fail "run waits for ${name}: start a detached program with proc_start of std/proc" }
+	if find(o.dir, "\0") >= 0 || find(o.output, "\0") >= 0 { fail "cannot run ${name}: a path has a zero byte" }
+	flush()
 	out := make([]byte, 0)
 	err := make([]byte, 0)
 	st := [0, 0, 0]
-	code := __os_run(argv, env, o.input, out, err, o.timeout, o.keep, o.shared, st)
-	if st[2] == 1 { return none }
+	code := __os_run(argv, __run_vars(o), o, out, err, st)
+	if st[2] == 1 { fail __not_run(argv, name, o.dir) }
+	if st[2] == 3 { fail "cannot create ${o.output}: ${__os_error()}" }
 	return RunResult{code: code, out: __left_out(out, o.keep, st[0]), err: __left_out(err, o.keep, st[1]), timed_out: st[2] == 2}
 }
 

@@ -1,11 +1,13 @@
 // Tests of the core: lychee test tools/check/check_test.lych
 
 import "std/fs"
+import "std/proc"
 import "files.lych"
 import "queue.lych"
 import "plan.lych"
 import "report.lych"
-import "runner.lych"
+import "side.lych"
+import "task.lych"
 import "sys.lych"
 
 test "patterns" {
@@ -51,42 +53,76 @@ fn lease(mem int, cores int) Lease {
 	return Lease{task: "t", mem: mem, load: cores * 100, now: mem}
 }
 
+// A machine with ten processors for tasks, of which `busy` percent of one are in use.
+fn look(free int, busy int, now int) Look {
+	return Look{free: free, cpus: 10, busy: busy, now: now}
+}
+
 test "the budget" {
 	me := entry("1", "linux", [], none, 0)
 	small := lease(1000, 1)
-	assert refusal(me, [], small, 14000, 10, 100) == ""
+	now := look(14000, 900, 100)
+	assert refusal(me, [], small, now) == ""
 	// Two thirds of 15000 MB for one system.
 	other := entry("2", "linux", [lease(9500, 1)], none, 0)
-	assert refusal(me, [other], small, 14000, 10, 100) == "memory"
+	assert refusal(me, [other], small, now) == "memory"
 	other.leases = [lease(8000, 1)]
-	assert refusal(me, [other], small, 14000, 10, 100) == ""
-	assert refusal(me, [other], small, 1500, 10, 100) == "memory in use by others"
+	assert refusal(me, [other], small, now) == ""
+	assert refusal(me, [other], small, look(1500, 900, 100)) == "memory in use by others"
 	// The rest of what was set aside is counted, although it is not used yet.
 	other.leases[0].now = 0
-	assert refusal(me, [other], small, 9000, 10, 100) == "memory in use by others"
-	other.leases = [lease(100, 10)]
-	assert refusal(me, [other], small, 14000, 10, 100) == "processors"
+	assert refusal(me, [other], small, look(9000, 900, 100)) == "memory in use by others"
 	// The same on the other system: the processors are the same ones, the memory is another.
 	other = entry("2", "windows", [lease(9500, 1)], none, 0)
 	other.total = 32000
-	assert refusal(me, [other], small, 14000, 10, 100) == ""
+	assert refusal(me, [other], small, now) == ""
+}
+
+test "processors go by what the machine shows, memory does not" {
+	me := entry("1", "linux", [lease(100, 1)], none, 0)
+	other := entry("2", "linux", [lease(100, 8)], none, 0)
+	assert refusal(me, [other], lease(100, 1), look(14000, 900, 100)) == ""
+	// Full, by whatever; when that is not the tests themselves, they get their half.
+	other.leases = [lease(100, 3)]
+	assert refusal(me, [other], lease(100, 1), look(14000, 1200, 100)) == ""
+	other.leases = [lease(100, 8)]
+	assert refusal(me, [other], lease(100, 1), look(14000, 1150, 100)) == "processors"
+	other.leases = [lease(100, 14)]
+	assert refusal(me, [other], lease(100, 1), look(14000, 900, 100)) == "processors"
+	// What was set aside is not in use.
+	assert refusal(me, [other], lease(100, 1), look(14000, 300, 100)) == ""
+	assert refusal(me, [other], lease(9900, 1), look(14000, 0, 1000)) == "memory"
 }
 
 test "a task larger than the budget runs when nothing else does" {
 	me := entry("1", "linux", [], none, 0)
-	assert refusal(me, [], lease(12000, 1), 14000, 10, 100) == ""
+	assert refusal(me, [], lease(12000, 1), look(14000, 0, 100)) == ""
 	me.leases = [lease(10, 1)]
-	assert refusal(me, [], lease(12000, 1), 14000, 10, 100) == "memory"
+	assert refusal(me, [], lease(12000, 1), look(14000, 0, 100)) == "memory"
 }
 
-test "runs take turns, and who waits long is not passed" {
+test "memory is kept for who waits for it, from what would take it" {
+	me := entry("1", "linux", [lease(3000, 1)], none, 0)
+	other := entry("2", "linux", [], lease(9000, 1), 90)
+	assert refusal(me, [other], lease(5000, 1), look(14000, 700, 95)) == ""
+	assert refusal(me, [other], lease(5000, 1), look(14000, 700, 200)) == "memory kept for run 2"
+	assert refusal(me, [other], lease(500, 1), look(14000, 700, 200)) == ""
+}
+
+test "who has more running lets others go first, when they can" {
 	me := entry("1", "linux", [lease(100, 1), lease(100, 1)], none, 0)
 	other := entry("2", "linux", [], lease(100, 1), 90)
-	assert refusal(me, [other], lease(100, 1), 14000, 10, 100) == "the turn of run 2"
-	me.leases = []
-	other.want = lease(9900, 1)
-	assert refusal(me, [other], lease(500, 1), 14000, 10, 95) == ""
-	assert refusal(me, [other], lease(500, 1), 14000, 10, 200) == "memory kept for run 2"
+	now := look(14000, 900, 100)
+	assert courtesy(me, [other], now) == "the turn of run 2"
+	assert courtesy(other, [me], now) == ""
+	// Nor does one that has nothing running wait for another, on this system or the other: runs
+	// 88 and 90 did, each for the other.
+	assert courtesy(entry("90", "windows", [], lease(100, 1), 50), [other], now) == ""
+	other.want = lease(11000, 1)
+	assert courtesy(me, [other], now) == ""
+	other.want = lease(100, 15)
+	me.leases = [lease(100, 6)]
+	assert courtesy(me, [other], look(14000, 1150, 100)) == ""
 }
 
 test "a run of a few tasks goes before one of many" {
@@ -94,22 +130,156 @@ test "a run of a few tasks goes before one of many" {
 	long.left = 900
 	short := entry("2", "linux", [], lease(100, 1), 90)
 	short.left = 20
-	assert refusal(long, [short], lease(100, 1), 14000, 10, 100) == "run 2 is short and goes first"
+	assert courtesy(long, [short], look(14000, 900, 100)) == "run 2 is short and goes first"
 	long.leases = []
 	long.since = 1
 	long.want = lease(9000, 1)
-	assert refusal(short, [long], lease(2000, 1), 14000, 10, 100) == ""
+	assert courtesy(short, [long], look(14000, 900, 100)) == ""
+}
+
+// 22 December 2026, 16:49: one task ran, four runs waited, 3 of 12 processors were in use and
+// 14 GB of memory were free.
+test "one task with a wrong number does not hold up everybody" {
+	wrong := Past{mem: 175, ms: 121580, load: 4672, bad: true, best: 2040}
+	need := need_of(Task{name: "interp:acme_renew"}, wrong)
+	assert need.load <= cpus() * 100 / 3
+	need.load = 600
+	need.now = 170
+	one := entry("84", "linux", [need], lease(300, 2), 100)
+	waiting := entry("88", "linux", [], Lease{task: "fuzz_check-more", mem: 670, load: 390}, 60)
+	third := entry("89", "linux", [], lease(2840, 1), 110)
+	fourth := entry("87", "windows", [lease(232, 1), lease(232, 1), lease(232, 1)], none, 0)
+	fourth.total = 32000
+	idle := look(14000, 300, 120)
+	// The large one itself, and small ones beside it.
+	assert refusal(waiting, [one, third, fourth], waiting.want or lease(0, 0), idle) == ""
+	assert refusal(third, [one, waiting, fourth], lease(2840, 1), idle) == ""
+	assert refusal(one, [waiting, third, fourth], lease(300, 2), idle) == ""
+	// Even with everything set aside by mistake, an idle machine starts what has waited 20 s.
+	one.leases = [lease(170, 40)]
+	busy := look(14000, 499, 131)
+	assert refusal(third, [one, waiting, fourth], lease(2840, 6), look(14000, 900, 120)) == "processors"
+	assert refusal(third, [one, waiting, fourth], lease(2840, 6), busy) == ""
+}
+
+struct Sim {
+	entry Entry
+	needs []Lease
+	// How long each task takes, in seconds, by its name; and when those that run end.
+	yielding int
+	started int
+	ends []int
+}
+
+// A queue made by chance: runners on both systems with tasks of every size, whose numbers for the
+// processors are far too high, that ask in any order, second by second, until all is done.
+// Returns what went wrong, or "".
+fn simulate(seed int) str {
+	random_seed(seed)
+	runners := make([]Sim, 0)
+	for k in 0..1 + random(9) {
+		system := "linux"
+		total := 15000
+		if random(2) == 0 {
+			system = "windows"
+			total = 32000
+		}
+		needs := make([]Lease, 0)
+		for j in 0..1 + random(12) {
+			mem := [100, 300, 700, 2500, 2900, 5000, 12000][random(7)]
+			append(needs, Lease{task: "${j}", mem: mem, now: mem * random(100) / 100, load: [50, 100, 100, 150, 300, 400, 400][random(7)]})
+		}
+		append(runners, Sim{entry: Entry{run: str(k), system: system, total: total}, needs: needs})
+	}
+	idle := 0
+	for now in 1000..40000 {
+		for r in runners {
+			n := len(r.ends)
+			for i in 0..n {
+				at := n - 1 - i
+				if r.ends[at] <= now {
+					remove(r.ends, at)
+					remove(r.entry.leases, at)
+				}
+			}
+			r.entry.left = 60 * len(r.needs) + 20 * len(r.ends)
+			if len(r.needs) == 0 { r.entry.since = 0 }
+		}
+		if all(runners, r => len(r.needs) + len(r.ends) == 0) { return "" }
+		// What really runs needs one processor at most; the system sees that and not the numbers.
+		order := map(runners, r => random(1000))
+		for x in 0..len(runners) {
+			i := 0
+			for j in 1..len(order) { if order[j] > order[i] { i = j } }
+			order[i] = -1
+			r := runners[i]
+			while len(r.needs) > 0 {
+				running := sum(map(runners, q => len(q.ends)))
+				here := filter(runners, q => q.entry.system == r.entry.system)
+				m := Look{free: r.entry.total * 9 / 10 - sum(map(here, q => sum(map(q.entry.leases, l => l.now)))), cpus: 10, busy: min(running * 80, 1200), now: now}
+				if now - r.started < 3 { m.busy = max(m.busy, 700) }
+				others := make([]Entry, 0)
+				for j, q in runners { if j != i { append(others, q.entry) } }
+				p := pick(r.entry, r.needs, others, m, r.yielding)
+				if p.at < 0 {
+					if starts_with(p.why, "the turn") || starts_with(p.why, "run ") { r.yielding += 1 } else { r.yielding = 0 }
+					break
+				}
+				append(r.entry.leases, r.needs[p.at])
+				append(r.ends, now + 1 + random([3, 30, 200][random(3)]))
+				remove(r.needs, p.at)
+				r.entry.since = 0
+				r.entry.want = none
+				r.yielding = 0
+				r.started = now
+			}
+		}
+		for system in ["windows", "linux"] {
+			here := filter(runners, r => r.entry.system == system)
+			if len(here) == 0 { continue }
+			waits := any(here, r => len(r.needs) > 0)
+			if waits && all(here, r => len(r.ends) == 0) { return "seed ${seed}, second ${now}: tasks wait on ${system} and nothing runs there" }
+			used := sum(map(here, r => sum(map(r.entry.leases, l => l.mem))))
+			if used > budget(here[0].entry.total) && sum(map(here, r => len(r.ends))) > 1 { return "seed ${seed}, second ${now}: ${used} MB set aside on ${system}" }
+		}
+		// Small tasks do not wait while there is memory and the machine is idle.
+		running := sum(map(runners, r => len(r.ends)))
+		small := false
+		everywhere := sum(map(runners, r => sum(map(r.entry.leases, l => l.mem))))
+		for r in runners {
+			here := filter(runners, q => q.entry.system == r.entry.system)
+			used := sum(map(here, q => sum(map(q.entry.leases, l => l.mem))))
+			if any(r.needs, l => l.mem <= 300) && used + 300 <= budget(r.entry.total) / 2 && everywhere + 300 <= 10000 { small = true }
+		}
+		if small && running <= 3 { idle += 1 } else { idle = 0 }
+		if idle > 25 { return "seed ${seed}, second ${now}: small tasks wait for ${idle} s, ${running} run" }
+	}
+	return "seed ${seed}: it does not end"
+}
+
+test "whatever the queue, something runs while a task waits, and it ends" {
+	n := parse_int(env("CHECK_CASES") or "300") or 300
+	for seed in 0..n { assert simulate(seed) == "" }
 }
 
 test "how a program ended" {
 	t := Task{name: "t", must: ["0 failed"], never: ["leaked"]}
-	assert verdict(t, [], 0, "3 passed, 0 failed", 0) == ""
-	assert verdict(t, [], 0, "", 0) == "the output lacks \"0 failed\""
-	assert verdict(t, [], 0, "0 failed, leaked 2", 0) == "the output has \"leaked\""
-	assert verdict(t, [], 1, "0 failed", 0) == "exit code 1"
-	for code in [-9, 137] { assert starts_with(verdict(t, [], code, "", 0), "killed: ") }
-	assert starts_with(verdict(t, [], 1, "", 1), "killed: ")
-	assert verdict(t, ["SIGKILL"], 1, "a child died with SIGKILL", 0) == "killed: SIGKILL"
+	p := with_step(Step{name: "s", cmd: ["x"]})
+	p.killed = ["SIGKILL"]
+	p.blocked = ["os error 225"]
+	assert verdict(t, p, 1, "cannot run t.exe: (os error 225)", 0) == "blocked: os error 225"
+	assert verdict(t, p, 0, "3 passed, 0 failed", 0) == ""
+	assert verdict(t, p, 0, "", 0) == "the output lacks \"0 failed\""
+	assert verdict(t, p, 0, "0 failed, leaked 2", 0) == "the output has \"leaked\""
+	assert verdict(t, p, 1, "0 failed", 0) == "exit code 1"
+	for code in [-9, 137] { assert starts_with(verdict(t, p, code, "", 0), "killed: ") }
+	assert starts_with(verdict(t, p, 1, "", 1), "killed: ")
+	assert verdict(t, p, 1, "a child died with SIGKILL", 0) == "killed: SIGKILL"
+}
+
+test "signs of chance are looked for where they mean something" {
+	assert has_chance("fn random(", "fn random(v0) {", "") && !has_chance("fn random(", "", "fn random(")
+	assert has_chance("file: unix_time(", "", "t := unix_time()") && !has_chance("file: unix_time(", "call unix_time()", "")
 }
 
 test "what is not known counts as large" {
@@ -123,4 +293,161 @@ test "the lines of a log that matter" {
 	assert excerpt(log, ["FAIL"]) == "    FAIL x: 1 is not 2\n    after"
 	assert excerpt("1\n2\n3\n4\n5\n6\n", ["FAIL"]) == "    2\n    3\n    4\n    5\n    6"
 	assert excerpt("", ["FAIL"]) == ""
+}
+
+// A directory with files for the tests of reach.lych.
+fn sample(d str) !Files {
+	for x in ["lib", "tests"] { make_dirs("${d}/${x}") }
+	list := make([]str, 0)
+	texts := {"tests/a.lych": "import \"../lib/one.lych\"\nx := embed(\"data.txt\")\n", "tests/data.txt": "1", "lib/one.lych": "// import \"none.lych\"\nimport \"two\"\n", "lib/two.lych": "", "lib/three.lych": "", "tests/b.lych": "import \"../lib/gone.lych\"\n"}
+	for k, v in texts {
+		write_file("${d}/${k}", v)?
+		append(list, "100644 blob ${repeat("a", 40)}\t${k}")
+	}
+	write_file("${d}/list", join(list, "\n"))?
+	return load_files("${d}/list", d, [Follow{files: "*.lych", marks: ["import \""], ends: "\"", tries: ["{dir}/{x}", "{dir}/{x}.lych"]}, Follow{files: "tests/*", marks: ["*embed(\""], ends: "\"", tries: ["{dir}/{x}"]}])
+}
+
+test "what a file leads to" {
+	d := "check-test-${random(1000000)}/runs/1"
+	f := sample(d)?
+	got := expand_files(f, ["tests/a.lych+"])
+	sort_strs(got)
+	assert got == ["lib/one.lych", "lib/two.lych", "tests/a.lych", "tests/data.txt"]
+	assert len(expand_files(f, ["lib/*", "-*three*"])) == 2
+	// What cannot be followed may be anything.
+	assert len(expand_files(f, ["tests/b.lych+"])) == 6
+	wipe(d)
+	delete_dir(parent(d))?
+	delete_dir(parent(parent(d)))?
+}
+
+test "the sum of a task has all that decides its result" {
+	d := "check-test-${random(1000000)}/runs/1"
+	f := sample(d)?
+	t := Task{name: "t", what: ["cmd"]}
+	names := ["lib/one.lych", "tests/a.lych"]
+	key := key_of("tool 1", t, f, names)
+	assert key == key_of("tool 1", t, f, ["tests/a.lych", "lib/one.lych"])
+	assert key != key_of("tool 2", t, f, names) && key != key_of("tool 1", t, f, names[..1])
+	assert key != key_of("tool 1", Task{name: "t", what: ["cmd -x"]}, f, names)
+	f.sums["lib/one.lych"] = "another"
+	assert key != key_of("tool 1", t, f, names)
+	make_dirs("${d}/made")
+	write_file("${d}/made/t", "program")?
+	made := made_key("tool 1", t, f, names, "${d}/made")?
+	assert made == made_key("tool 1", t, f, names, "${d}/made")?
+	write_file("${d}/made/t", "programme")?
+	assert made != made_key("tool 1", t, f, names, "${d}/made")?
+	wipe(d)
+	delete_dir(parent(d))?
+	delete_dir(parent(parent(d)))?
+}
+
+test "only a result for every task of the plan is a success" {
+	plan := Plan{tasks: ["a", "b", "c"]}
+	line := (task str, state str) => json_encode(Result{task: task, state: state}) + "\n"
+	three := line("a", "ok") + line("b", "unreached") + line("c", "same")
+	assert exit_code([judge("x", plan, three + line("", "end"))]) == 0
+	assert exit_code([judge("x", plan, three)]) == 3
+	// Run 51: two results were lost, and the runner said that it was done.
+	st := judge("x", plan, line("a", "ok") + line("", "end"))
+	assert st.lost == ["b", "c"] && exit_code([st]) == 1
+	assert exit_code([judge("x", plan, line("a", "ok") + "{\"task\":\"b\",\"sta\n" + line("c", "ok") + line("", "end"))]) == 1
+	// A result of a task that nobody planned does not stand in for another.
+	assert exit_code([judge("x", plan, line("a", "ok") + line("a", "ok") + line("d", "ok") + line("", "end"))]) == 1
+	assert exit_code([judge("x", plan, three + line("d", "failed") + line("", "end"))]) == 1
+	assert exit_code([judge("x", none, line("", "end"))]) == 1
+	assert exit_code([judge("x", Plan{}, line("", "end"))]) == 1
+	// Blocked is not passed, and not failed either.
+	kept := judge("x", plan, line("a", "ok") + line("b", "blocked") + line("c", "ok") + line("", "end"))
+	assert kept.blocked == ["b"] && len(kept.bad) == 0 && len(kept.lost) == 0 && exit_code([kept]) == 1
+	// Two sides, one of which has nothing of that name.
+	assert exit_code([judge("x", plan, three + line("", "end")), judge("y", Plan{}, line("", "end"))]) == 0
+}
+
+struct Reading {
+	path str
+	stop chan int
+}
+
+// Has the file open again and again, as everybody does who waits for a run.
+fn read_on(r Reading) {
+	while select(r.stop, 0) < 0 { read_file(r.path) catch e { } }
+}
+
+test "no line is lost while others read the file" {
+	d := "check-test-${random(1000000)}"
+	make_dirs(d)
+	path := "${d}/out.txt"
+	write_file(path, "")?
+	r := Reading{path: path, stop: make(chan int)}
+	readers := map([1, 2, 3], k => spawn(read_on, r))
+	plain := 0
+	for k in 0..300 {
+		append_file(path, "") catch e { plain += 1 }
+		assert put_file(path, "${k}\n", true, 20000)
+	}
+	close(r.stop)
+	for t in readers { wait(t) }
+	assert len(lines(read_file(path)?)) == 300
+	// What this is about: on Windows plain writing fails now and then here.
+	println("of 300 plain writes ${plain} failed")
+	delete_file(path)?
+	delete_dir(d)?
+}
+
+test "a step that finds no file is an error" {
+	d := "check-test-${random(1000000)}/runs/1"
+	make_dirs("${d}/tests")
+	write_file("${d}/tests/a.txt", "")?
+	s := Sys{name: "none", spawn: (a, b, c, e, f) => no_proc(), detach: nothing, poll: q => 0, usage: q => [], stop: q => { }, born: q => 0, pid: () => 0, memory: () => [0, 0], ticks: () => [0, 0], ooms: () => 0, written: q => 0}
+	assert len(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], cmd: ["x"]}), "", d, [])?) == 1
+	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x"]}), "", d, [])) != none
+	twice := with_step(Step{name: "n", cmd: ["x"]})
+	append(twice.steps, twice.steps[0])
+	assert error_of(expand(s, twice, "", d, [])) == "two steps have the name n"
+	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x", "{files}"]}), "", d, [])) != none
+	assert error_of(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], but: ["a"], cmd: ["x"]}), "", d, [])) != none
+	wipe(d)
+	delete_dir(parent(d))?
+	delete_dir(parent(parent(d)))?
+}
+
+fn no_proc() !Proc { fail "none" }
+
+fn nothing(cmd []str) ! { }
+
+fn with_step(step Step) Project {
+	return Project{name: "p", words: make(map[str]map[str]str), steps: [step]}
+}
+
+test "seconds of a system" {
+	slow := {"a": 5, "b": 7, "b (windows)": 90}
+	assert slow_on(slow, "windows") == {"a": 5, "b": 90} && slow_on(slow, "linux") == {"a": 5, "b": 7}
+}
+
+test "parts have every task once" {
+	tasks := map([1, 2, 3, 4, 5, 6, 7], k => Task{name: str(k)})
+	// The two long ones are apart.
+	assert !any(part_of(tasks, "1/3", {"2": 9, "5": 8})?, t => t.name == "5") && any(part_of(tasks, "1/3", {"2": 9, "5": 8})?, t => t.name == "2")
+	names := make([]str, 0)
+	for k in 1..4 { for t in part_of(tasks, "${k}/3", {"2": 9, "5": 8})? { append(names, t.name) } }
+	sort_strs(names)
+	assert names == ["1", "2", "3", "4", "5", "6", "7"]
+	for bad in ["0/3", "4/3", "1", "a/b"] { assert error_of(part_of(tasks, bad, make(map[str]int))) != none }
+}
+
+test "a quiet machine is for one, and ends by itself" {
+	d := "check-test-${random(1000000)}"
+	make_dirs("${d}/queue")
+	now := unix_time()
+	assert quiet_of(d).who == ""
+	assert take_quiet(d, "a", now + 60) && quiet_of(d).who == "a"
+	assert !take_quiet(d, "b", now + 60) && quiet_of(d).who == "a"
+	assert take_quiet(d, "a", 0) && quiet_of(d).who == ""
+	assert take_quiet(d, "b", now + 60) && quiet_of(d).who == "b"
+	for x in ["quiet", "turn"] { delete_file("${d}/queue/${x}")? }
+	delete_dir("${d}/queue")?
+	delete_dir(d)?
 }

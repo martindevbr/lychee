@@ -1,0 +1,129 @@
+// Part of std/fourier: windows, power spectra and filters.
+
+// What welch finds: power[k] is the power for each unit of frequency around freqs[k].
+struct Psd {
+	freqs []float
+	power []float
+}
+
+// a - b cos(2 pi i / m) + c cos(4 pi i / m) for i from 0 to n - 1
+fn __fo_window(n int, m int, a float, b float, c float) []float {
+	if n == 1 { return [1.0] }
+	out := make([]float, max(n, 0))
+	for i in 0..len(out) {
+		// From the nearer end, so that both halves are the same.
+		t := 2.0 * PI * float(min(i, m - i)) / float(m)
+		out[i] = a - b * cos(t) + c * cos(2.0 * t)
+	}
+	return out
+}
+
+// The window of Hann: n weights that rise from 0 to 1 and fall again.
+fn hann(n int) []float {
+	return __fo_window(n, n - 1, 0.5, 0.5, 0.0)
+}
+
+fn hamming(n int) []float {
+	return __fo_window(n, n - 1, 0.54, 0.46, 0.0)
+}
+
+fn blackman(n int) []float {
+	return __fo_window(n, n - 1, 0.42, 0.5, 0.08)
+}
+
+// The power spectrum of xs, measured fs times a second: the mean over pieces of nperseg
+// numbers that overlap by half, each less its mean and under a window of Hann. More numbers a
+// piece tell frequencies better apart, more pieces make less noise. The sum of power times
+// the step of freqs is about the variance of xs.
+fn welch(xs []float, fs float, nperseg int) !Psd {
+	if nperseg < 2 || nperseg > len(xs) { fail "welch: nperseg is ${nperseg} and there are ${len(xs)} numbers; it goes from 2 to their count" }
+	if !(fs > 0.0) || fs - fs != 0.0 { fail "welch: fs is ${fs}; it is the number of samples per second" }
+	return __fo_spectrum(xs, fs, __fo_window(nperseg, nperseg, 0.5, 0.5, 0.0), nperseg - nperseg / 2)?
+}
+
+// The power spectrum of all of xs at once, less its mean, without a window: as sharp as it
+// gets, and noisy.
+fn periodogram(xs []float, fs float) !Psd {
+	if len(xs) < 2 { fail "periodogram: ${len(xs)} numbers; it needs 2 or more" }
+	if !(fs > 0.0) || fs - fs != 0.0 { fail "periodogram: fs is ${fs}; it is the number of samples per second" }
+	return __fo_spectrum(xs, fs, make([]float, len(xs), 1.0), len(xs))?
+}
+
+fn __fo_spectrum(xs []float, fs float, window []float, step int) !Psd {
+	for i, x in xs {
+		if x - x != 0.0 { fail "the spectrum: number ${i} is ${x}; fill what is missing first" }
+	}
+	n := len(window)
+	h := n / 2
+	power := make([]float, h + 1)
+	weight := 0.0
+	for w in window { weight += w * w }
+	half := n
+	if n % 2 == 0 { half = h }
+	plan := __fo_plan(half)
+	roots := __fo_roots(n)
+	pieces := 0
+	at := 0
+	while at + n <= len(xs) {
+		part := xs[at..at + n]
+		mean := sum(part) / float(n)
+		for i, w in window { part[i] = (part[i] - mean) * w }
+		s := Spectrum{}
+		if n % 2 == 0 {
+			s = __fo_real(plan, roots, part)
+		} else {
+			all := __fo_join(part, make([]float, n), n)
+			__fo_run(plan, all)
+			s = __fo_split(all, h + 1, 1.0)
+		}
+		for k in 0..h + 1 { power[k] += s.re[k] * s.re[k] + s.im[k] * s.im[k] }
+		pieces += 1
+		at += step
+	}
+	for k in 0..h + 1 {
+		// Each frequency stands for the one below 0 too, except the first and the last.
+		twice := 2.0
+		if k == 0 || 2 * k == n { twice = 1.0 }
+		power[k] *= twice / (fs * weight * float(pieces))
+	}
+	return Psd{freqs: rfftfreq(n, 1.0 / fs), power: power}
+}
+
+// ---- filters
+
+// The filter b[0] x[i] + b[1] x[i - 1] + ... - a[1] y[i - 1] - a[2] y[i - 2] ..., over a[0].
+// With a = [1] it is a weighted mean of the last numbers.
+fn lfilter(b []float, a []float, xs []float) ![]float {
+	if len(b) == 0 || len(a) == 0 || a[0] == 0.0 { fail "lfilter: b and a need a number each, and a[0] must not be 0" }
+	n := max(len(a), len(b))
+	p := make([]float, n)
+	q := make([]float, n)
+	for i, x in b { p[i] = x / a[0] }
+	for i, x in a { q[i] = x / a[0] }
+	kept := make([]float, n)
+	out := make([]float, len(xs))
+	for i, x in xs {
+		y := p[0] * x + kept[0]
+		for j in 1..n { kept[j - 1] = kept[j] + p[j] * x - q[j] * y }
+		out[i] = y
+	}
+	return out
+}
+
+// The weights of a filter that lets frequencies below cutoff pass, for lfilter(w, [1], xs) or
+// convolve: numtaps weights that add up to 1, with a window of Hamming. fs is the number of
+// samples per second; the result comes (numtaps - 1) / 2 samples late.
+fn firwin(numtaps int, cutoff float, fs float) ![]float {
+	if numtaps < 1 { fail "firwin: numtaps is ${numtaps}; it needs 1 or more, and an odd number is best" }
+	if !(cutoff > 0.0 && cutoff < fs / 2.0) { fail "firwin: cutoff is ${cutoff}; it lies between 0 and fs / 2 = ${fs / 2.0}" }
+	c := 2.0 * cutoff / fs
+	out := hamming(numtaps)
+	total := 0.0
+	for i, w in out {
+		t := PI * c * (float(i) - float(numtaps - 1) / 2.0)
+		if t != 0.0 { out[i] = w * sin(t) / t }
+		total += out[i]
+	}
+	for i, w in out { out[i] = w / total }
+	return out
+}

@@ -56,6 +56,30 @@ fn __env_list(env []str) []int {
 	return out
 }
 
+// Sets a variable of this program's environment, which the programs it starts inherit: in a copy
+// of what the kernel left on the stack, with the pairs behind the variables.
+fn __os_setenv(name str, value str) {
+	words := __env_list(["${name}=${value}"])
+	argc := __ld(__sp0)
+	p := __sp0 + 16 + argc * 8
+	while __ld(p) != 0 { p += 8 }
+	p += 8
+	n := 0
+	// The kinds of those pairs are small. The interpreter has none there.
+	while __ld(p + n * 16) > 0 && __ld(p + n * 16) < 256 { n += 1 }
+	// In pages of its own: std/proc starts programs from a process that has given its heap back.
+	text := "${name}=${value}\0"
+	size := (argc + len(words) + 2 * n + 4) * 8
+	b := __os_pages((size + len(text) + 4095) & -4096)
+	if b == 0 { return }
+	__copy(b, __sp0, (argc + 2) * 8)
+	__copy(b + (argc + 2) * 8, __buf(__addr(words)), len(words) * 8)
+	__copy(b + (argc + 2 + len(words)) * 8, p, n * 16)
+	__copy(b + size, __buf(__addr(text)), len(text))
+	__st(b + (argc + 2) * 8, b + size)
+	__sp0 = b
+}
+
 // The files that a program's name may stand for: itself, or one in each directory of PATH,
 // leaving out those that depend on the current directory.
 fn __candidates(name str) []str {
@@ -67,6 +91,45 @@ fn __candidates(name str) []str {
 	return out
 }
 
+// The path of a program that starts in another directory: a relative one is meant from the
+// directory of this program, on Windows too.
+fn __from_here(name str, dir str) str {
+	if dir == "" || !contains(name, "/") || name[0] == '/' { return name }
+	link := "/proc/self/cwd"
+	buf := make([]byte, 4096)
+	n := __syscall(89, __buf(__addr(link)), __buf(__addr(buf)), 4095, 0, 0, 0)
+	if n <= 0 { return name }
+	return "${str(buf)[..n]}/${name}"
+}
+
+// In the child of a fork: goes to a directory ("" stays) and limits the memory (0 does not). If
+// there is no such directory, it writes why to the pipe and ends.
+fn __child_place(dir str, memory int, fault int) {
+	if dir != "" {
+		r := __syscall(80, __buf(__addr(dir)), 0, 0, 0, 0, 0)
+		if r != 0 { __child_fails(0 - r, fault) }
+	}
+	if memory <= 0 { return }
+	// prlimit64 with RLIMIT_DATA: what the process may write to. Addresses that are only set
+	// aside are free.
+	limit := [memory, memory]
+	__syscall(302, 0, 2, __buf(__addr(limit)), 0, 0, 0)
+	// Should the machine run out, the system ends this one before others (0 is usual, 1000 most).
+	path := "/proc/self/oom_score_adj"
+	fd := __syscall(2, __buf(__addr(path)), 1, 0, 0, 0, 0)
+	if fd >= 0 {
+		text := "500"
+		__syscall(1, fd, __buf(__addr(text)), 3, 0, 0, 0)
+		__os_close(fd)
+	}
+}
+
+fn __child_fails(why int, fault int) {
+	__st(__scratch(), why)
+	__syscall(1, fault, __scratch(), 8, 0, 0, 0)
+	__syscall(60, 127, 0, 0, 0, 0, 0)
+}
+
 // Becomes the first of the programs at paths that can run, in the child of a fork. If none can,
 // it writes why to the pipe and ends.
 fn __exec(paths []int, args []int, envp int, fault int) {
@@ -75,9 +138,7 @@ fn __exec(paths []int, args []int, envp int, fault int) {
 		r := 0 - __syscall(59, paths[k], __buf(__addr(args)), envp, 0, 0, 0)
 		if r != 2 && r != 20 { why = r }
 	}
-	__st(__scratch(), why)
-	__syscall(1, fault, __scratch(), 8, 0, 0, 0)
-	__syscall(60, 127, 0, 0, 0, 0, 0)
+	__child_fails(why, fault)
 }
 
 // Whether the program of the child pid is not running: the fork failed, or __exec said why.
@@ -108,28 +169,45 @@ fn __wait_pid(pid int) int {
 	return __exit_status(st[0] & 0xFFFFFFFF)
 }
 
-// Runs a program and waits for it. With `shared` it uses the standard input and outputs of
-// this one; otherwise input is its standard input and its two outputs are collected. ms is a
-// time limit, 0 for none. With `keep`, each output keeps that many bytes (see __cut). st gets
-// the bytes left out of each output, and 1 when the program cannot be started or 2 when it
-// was stopped at the limit. Returns the exit code, or minus the signal that ended it.
-fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, keep int, shared bool, st []int) int {
+// Runs a program and waits for it, as `o` says; env is made of its variables. out and err get
+// its outputs when they are collected (see __cut for o.keep). st gets the bytes left out of each
+// output, and 1 when the program cannot be started, 2 when it was stopped at the time limit,
+// 3 when the file for its outputs cannot be made. Returns the exit code, or minus the signal
+// that ended it.
+fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int {
+	input := o.input
+	ms := o.timeout
+	keep := o.keep
+	shared := o.shared
+	filed := o.output != ""
+	file := -1
+	if filed {
+		// O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
+		file = __ok(__syscall(2, __buf(__addr(o.output)), 524865, 420, 0, 0, 0))
+		if file < 0 {
+			st[2] = 3
+			return -1
+		}
+	}
 	pin := [-1, -1]
 	pout := [-1, -1]
 	perr := [-1, -1]
 	if !shared {
 		pin = __pipe()
-		pout = __pipe()
-		perr = __pipe()
+		if !filed {
+			pout = __pipe()
+			perr = __pipe()
+		}
 	}
 	// The child writes here why it cannot run the program; running it closes the pipe.
 	fault := __pipe()
 	if len(pin) == 0 || len(pout) == 0 || len(perr) == 0 || len(fault) == 0 {
+		if filed { __os_close(file) }
 		st[2] = 1
 		return -1
 	}
 	args := __addresses(argv)
-	files := __candidates(argv[0])
+	files := __candidates(__from_here(argv[0], o.dir))
 	paths := __addresses(files)
 	envp := __env_list(env)
 	// Its own process group, to stop what it started as well at the limit.
@@ -142,8 +220,14 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 			__syscall(33, pout[1], 1, 0, 0, 0, 0)
 			__syscall(33, perr[1], 2, 0, 0, 0, 0)
 		}
+		if filed {
+			__syscall(33, file, 1, 0, 0, 0, 0)
+			__syscall(33, file, 2, 0, 0, 0, 0)
+		}
+		__child_place(o.dir, o.memory, fault[1])
 		__exec(paths, args, __buf(__addr(envp)), fault[1])
 	}
+	if filed { __os_close(file) }
 	if !shared {
 		__os_close(pin[0])
 		__os_close(pout[1])
@@ -170,11 +254,11 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 			}
 		}
 	} else {
-		// A program that stops reading its input must not end this one with SIGPIPE.
-		act := make([]int, 4)
-		old := make([]int, 4)
-		act[0] = 1
-		__syscall(13, 13, __buf(__addr(act)), __buf(__addr(old)), 8, 0, 0)
+		// A program that stops reading its input must not end this one with SIGPIPE: it is
+		// blocked in this thread, whatever others do meanwhile.
+		pipe := [4096]
+		old := [0]
+		__syscall(14, 0, __buf(__addr(pipe)), __buf(__addr(old)), 8, 0, 0)
 		win := pin[1]
 		__syscall(72, win, 4, 2049, 0, 0, 0)
 		done := 0
@@ -186,12 +270,12 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 		rerr := perr[0]
 		fds := make([]int, 3)
 		pfd := __buf(__addr(fds))
-		while rout >= 0 || rerr >= 0 {
+		while rout >= 0 || rerr >= 0 || (filed && win >= 0) {
 			// struct pollfd: descriptor, then the events (POLLIN 1, POLLOUT 4) in the upper half.
 			fds[0] = (rout & 0xFFFFFFFF) | (1 << 32)
 			fds[1] = (rerr & 0xFFFFFFFF) | (1 << 32)
 			fds[2] = (win & 0xFFFFFFFF) | (4 << 32)
-			k := __syscall(7, pfd, 3, 50, 0, 0, 0)
+			k := __poll(pfd, 3, 50)
 			if ms > 0 && __os_ticks() > end {
 				st[2] = 2
 				break
@@ -232,7 +316,10 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 		if win >= 0 { __os_close(win) }
 		if rout >= 0 { __os_close(rout) }
 		if rerr >= 0 { __os_close(rerr) }
-		__syscall(13, 13, __buf(__addr(old)), 0, 8, 0, 0)
+		// One that came is taken away before it is let through again: rt_sigtimedwait, at once.
+		at_once := [0, 0]
+		if old[0] & 4096 == 0 { __syscall(128, __buf(__addr(pipe)), 0, __buf(__addr(at_once)), 8, 0, 0) }
+		__syscall(14, 2, __buf(__addr(old)), 0, 8, 0, 0)
 		if keep > 0 {
 			st[0] += __cut(out, keep, keep)
 			st[1] += __cut(err, keep, keep)

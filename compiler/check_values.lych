@@ -25,21 +25,66 @@ fn te_bad() PxTE {
 	return PxTE{k: TeInt(0), ty: TY_ERR, pos: 0}
 }
 
-// A chain of joins becomes one call of up to four parts: "${a} ${b}" is __concat3(a, " ", b).
+// A chain of joins becomes one call of up to seven parts, texts and ints: "${name}: ${n}" is
+// __cat3(4, name, ": ", n), where bit 2 says that part 2 is an int.
 fn te_concat(a PxTE, b PxTE, pos int) PxTE {
-	match a.k {
-		TeCall(n, args) {
-			if (n == "__concat" || n == "__concat3") && len(args) < 4 {
-				more := args[..]
-				append(more, b)
-				name := "__concat4"
-				if len(more) == 3 { name = "__concat3" }
-				return te_call(name, more, TY_STR, pos)
-			}
+	parts := _parts(a)
+	if len(parts) > 6 { parts = [a] }
+	append(parts, b)
+	ints := 0
+	args := make([]PxTE, 0)
+	for i, p in parts {
+		n := _int_of(p)
+		if v := n {
+			ints = ints | (1 << i)
+			append(args, v)
+		} else {
+			append(args, p)
 		}
-		else { }
 	}
-	return te_call("__concat", [a, b], TY_STR, pos)
+	if len(parts) == 2 && ints == 0 { return te_call("__concat", args, TY_STR, pos) }
+	size := 7
+	if len(parts) < 4 { size = 3 }
+	while len(args) < size { append(args, te_int(0, pos)) }
+	all := [te_int(ints, pos)]
+	for x in args { append(all, x) }
+	return te_call("__cat${size}", all, TY_STR, pos)
+}
+
+// The parts of a join that is one call, as texts, or the value itself.
+fn _parts(e PxTE) []PxTE {
+	match e.k {
+		TeCall(n, args) {
+			if n == "__concat" { return args[..] }
+			if n != "__cat3" && n != "__cat7" { return [e] }
+			ints := 0
+			match args[0].k {
+				TeInt(v) { ints = v }
+				else { }
+			}
+			out := make([]PxTE, 0)
+			for i in 1..len(args) {
+				if (ints >> (i - 1)) & 1 == 1 {
+					append(out, te_call("__itoa", [args[i]], TY_STR, args[i].pos))
+				} else if args[i].ty == TY_STR {
+					append(out, args[i])
+				}
+			}
+			return out
+		}
+		else { return [e] }
+	}
+}
+
+// The int that a text is made of, as `str` of an int is.
+fn _int_of(e PxTE) ?PxTE {
+	match e.k {
+		TeCall(n, args) {
+			if n == "__itoa" { return args[0] }
+			return none
+		}
+		else { return none }
+	}
 }
 
 // One join as its own call: println of several values and the messages of assertions.
@@ -91,6 +136,31 @@ fn ck_assignable(c PxCk, from PxTE, to int) bool {
 	return false
 }
 
+// The function whose call e is, as programs write it, or "".
+fn ck_called(e PxTE) str {
+	match e.k {
+		TeCall(n, _) {
+			if starts_with(n, "__msort") || n == "__sort_by" { return "sort" }
+			if n == "__map_del" { return "delete" }
+			if n == "__chan_send" { return "send" }
+			if n == "__chan_close" { return "close" }
+			if n == "__println" || n == "__print" || n == "__eprintln" || n == "__wait" { return n[2..] }
+			if starts_with(n, "__") { return "" }
+			return px_plain(n)
+		}
+		else { return "" }
+	}
+}
+
+// What to do when the call e, which returns nothing, stands where a value is needed.
+fn ck_nothing_fix(e PxTE) str {
+	name := ck_called(e)
+	if name == "" { return "the call returns nothing; do not use it as a value" }
+	if contains(["sort", "sort_ints", "sort_strs", "sort_by", "reverse", "swap"], name) { return "it changes the list itself: write `${name}(...)` on a line of its own, then use the list" }
+	if name == "delete" { return "it changes the map itself: write `delete(m, key)` on a line of its own, then use the map" }
+	return "call it on a line of its own; to use a result, '${name}' has to return one"
+}
+
 // Reports a mismatch with the most likely repair.
 fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
 	got := e.ty
@@ -128,7 +198,7 @@ fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
 	} else if got == TY_STR && tt_is_list(tt, want) && tt.a[want] == TY_BYTE {
 		fix = "convert with `bytes(x)`"
 	} else if got == TY_VOID {
-		fix = "the call returns nothing; do not use it as a value"
+		fix = ck_nothing_fix(e)
 	}
 	ck_error(c, e.pos, "E012", "${what}: expected ${ck_show(c, want)}, got ${ck_show(c, got)}", fix)
 }
@@ -381,6 +451,12 @@ fn ck_to_str(c PxCk, e PxTE) PxTE {
 	if tt_is_list(tt, t) || tt_is_map(tt, t) || tt_is_opt(tt, t) || tt_is_named(tt, t) || tt_is_chan(tt, t) {
 		// Any other value prints through a runtime walk guided by a type descriptor.
 		return te_call("__show", [e, te_str(ck_desc(c, t), pos), te_int(0, pos), te_str(ck_defs(c), pos)], TY_STR, pos)
+	}
+	if t == TY_VOID {
+		msg := "cannot convert nothing to str"
+		if ck_called(e) != "" { msg = "'${ck_called(e)}' returns nothing: there is no value to convert to str" }
+		ck_error(c, pos, "E012", msg, ck_nothing_fix(e))
+		return te_str("", pos)
 	}
 	ck_error(c, pos, "E012", "cannot convert ${ck_show(c, t)} to str", "only int, float, byte, bool, str and []byte convert to str")
 	return te_str("", pos)

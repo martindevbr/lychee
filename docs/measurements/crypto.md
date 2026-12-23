@@ -18,6 +18,19 @@ On Windows, against Node's https module (OpenSSL 3, one process per processor), 
 
 On Windows https goes through SChannel, the system's TLS, and costs what it costs any program there. On Linux it goes through the TLS 1.3 client written in Lychee, measured against `openssl s_server` on the same machine (WSL 2) with [docs/bench/tls_bench.sh](../bench/tls_bench.sh). Python uses OpenSSL with its assembly code.
 
+With 0.20 on 22 December 2026, a desktop with a Ryzen 5 5600GT and nothing else running, medians of five rounds of 200 requests or one download, the server held to X25519 so that both clients do the same key exchange:
+
+| Linux, `openssl s_server` | Lychee | Python 3.13 (OpenSSL 3.5) |
+|---|---|---|
+| New connection and TLS 1.3 handshake per request, P-256 server key | 0.78 ms | 1.27 ms |
+| The same with an RSA 2048 server key | 1.25 ms | 1.7 to 1.8 ms |
+| 20 MB download, ChaCha20-Poly1305 | 502 to 545 MB/s | 417 to 433 MB/s |
+| 20 MB download, AES-128-GCM | 561 to 615 MB/s | 467 MB/s |
+
+More than half of the 0.78 ms is the server. With a server in Lychee ([https/own.sh](../bench/https/own.sh)) a request on a new connection takes **0.49 ms**, the median of nine rounds of 1,000 between 0.478 and 0.503; the kernel counted one connection opened for each request, and nothing is remembered between them.
+
+Before, on 21 December:
+
 | Linux, local server | Lychee before | Lychee | Python 3.13 (OpenSSL 3.5) |
 |---|---|---|---|
 | New connection and TLS 1.3 handshake per request, P-256 server key | 5.6 ms | 0.95 ms | 1.5 ms |
@@ -46,6 +59,8 @@ The primitives alone ([crypto.lych](../bench/crypto.lych), [crypto.py](../bench/
 ### The two ciphers, 22 December 2026
 
 [ciphers.py](../bench/ciphers.py) encrypts messages of 16 KB with 13 bytes of additional data for 25 ms at a time, in turns with the same loop over OpenSSL 3.5.9, each held to one processor. OpenSSL has its key set up once and writes to one buffer; Lychee sets up the key and makes a new list for each message. These are 200 turns of each on Windows while eight other jobs used the machine, so the median says how it goes when the core is shared and the best turn how it goes alone. With less beside it, a run of 24 turns gave medians of 3,520 against 2,780 for ChaCha20-Poly1305 and 8,110 against 5,280 for AES-128-GCM.
+
+Measured again with 0.20 on a machine with nothing else running, the medians are 3,801 MB/s for ChaCha20-Poly1305 against 3,009 for OpenSSL, and 9,175 for AES-128-GCM against 5,850 (Linux; Windows within 1%). The table is from a busy machine:
 
 | MB/s (10^6 bytes) | Lychee 0.15 | Lychee now | OpenSSL |
 |---|---|---|---|

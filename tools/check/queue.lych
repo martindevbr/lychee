@@ -17,7 +17,6 @@ struct Lease {
 	// Percent of a processor.
 	load int
 	now int
-	proc ?Proc
 }
 
 struct Entry {
@@ -32,6 +31,8 @@ struct Entry {
 	// 0 when it waits for nothing.
 	want ?Lease
 	why ?str
+	// What its system has in use of the processors, in percent of one.
+	busy ?int
 	// Seconds of work that it has left, and more when some of it is not known.
 	left ?int
 	since int
@@ -47,19 +48,11 @@ fn entry_path(home str, e Entry) str {
 }
 
 fn publish(home str, e Entry) {
-	write_file(entry_path(home, e), json_encode(e)) catch x { }
+	put_file(entry_path(home, e), json_encode(e), false, 2000)
 }
 
-// Ends what a runner of this system that is gone left running.
-fn reap(s Sys, e Entry) {
-	for l in e.leases {
-		// Windows did it already, with the job; a handle means nothing here.
-		if p := l.proc { if p.job == 0 { s.stop(p) } }
-	}
-}
-
-// The runners that are alive, without `mine`. The files of dead ones are removed; what they left
-// running on this system is ended.
+// The runners that are alive, without `mine`. The files of dead ones are removed; what they ran
+// ended with them.
 fn entries(s Sys, home str, mine Entry) []Entry {
 	out := make([]Entry, 0)
 	clock := s.written(entry_path(home, mine))
@@ -78,7 +71,6 @@ fn entries(s Sys, home str, mine Entry) []Entry {
 		dead := clock - s.written(path) > SILENT
 		if e.system == s.name {
 			dead = s.born(e.pid) != e.born
-			if dead { reap(s, e) }
 		}
 		if dead { delete_file(path) catch x { } } else { append(out, e) }
 	}
@@ -86,7 +78,7 @@ fn entries(s Sys, home str, mine Entry) []Entry {
 }
 
 fn _short(a Entry, b Entry) bool {
-	return (a.left or 0) * 4 < (b.left or 0)
+	return a.run != b.run && (a.left or 0) <= 120 && (a.left or 0) * 4 < (b.left or 0)
 }
 
 // Who has the processors and the memory, for a run that waits.
@@ -109,39 +101,157 @@ fn budget(total int) int {
 	return total * 2 / 3
 }
 
-// Why a task that needs `need` cannot start now, or "". `free` is the memory that the system
-// has available, `cpus` how many processors tasks may use together.
-fn refusal(mine Entry, others []Entry, need Lease, free int, cpus int, now int) str {
-	here := filter(others, e => e.system == mine.system)
-	append(here, mine)
-	used := sum(map(here, e => _mem(e)))
-	running := sum(map(here, e => len(e.leases)))
-	everywhere := sum(map(others, e => _mem(e))) + _mem(mine)
-	load := sum(map(others, e => _load(e))) + _load(mine)
-	largest := mine.total
-	for e in others { largest = max(largest, e.total) }
-	for e in others {
-		want := e.want or Lease{}
-		if e.since == 0 { continue }
-		// A run of a few tasks goes before one of many, which goes on when the short one has what it
-		// needs.
-		if _short(mine, e) { continue }
-		if _short(e, mine) { return "run ${e.run} is short and goes first" }
-		older := e.since < mine.since || mine.since == 0
-		// Whoever has more running lets the others go first.
-		if _load(mine) > 0 && _load(e) + want.load <= _load(mine) { return "the turn of run ${e.run}" }
-		if older && now - e.since > PATIENCE && e.system == mine.system && used + need.mem + want.mem > budget(mine.total) {
-			return "memory kept for run ${e.run}"
-		}
-	}
+// The machine at this moment, as a runner sees it.
+struct Look {
+	// Memory that its system has available, in MB.
+	free int
+	// How many processors tasks may use together, and what is in use, in percent of one: by
+	// whatever runs, as the systems count it; all of them for some seconds after a start, whose
+	// work does not show yet.
+	cpus int
+	busy int
+	now int
+}
+
+// After this many seconds a task that waits starts on an idle machine, whatever else speaks
+// against it but memory.
+const IDLE = 20
+// Seconds for which a runner lets others pass.
+const COURTESY = 6
+
+fn _used(all []Entry, system str) int {
+	return sum(map(filter(all, e => e.system == system), e => _mem(e)))
+}
+
+// Whether the processors allow this much more. The numbers of the tasks are guesses, so what the
+// machine shows counts too: while a good part of it is idle anything may start, and when it is
+// full, with other programs too, nothing more does: tests with short times fail then for no fault. But
+// programs outside of the queue do not keep the tests from more than half of the machine.
+fn _room(all []Entry, load int, m Look) bool {
+	if m.busy <= m.cpus * 60 { return true }
+	taken := sum(map(all, e => _load(e))) + load
+	return taken <= m.cpus * 100 && (m.busy < m.cpus * 110 || taken <= m.cpus * 60)
+}
+
+// Whether a runner that waits could start what it wants now, or something smaller for the
+// processors. Nobody has to wait for one who cannot.
+fn _could(all []Entry, e Entry, m Look) bool {
+	if want := e.want { return e.since > 0 && _used(all, e.system) + want.mem <= budget(e.total) && _room(all, min(want.load, 100), m) }
+	return false
+}
+
+// Why a task that needs `need` cannot start now, or "": first memory, where there is no
+// excuse, then processors.
+fn refusal(mine Entry, others []Entry, need Lease, m Look) str {
+	all := others[..]
+	append(all, mine)
+	here := filter(all, e => e.system == mine.system)
+	used := _used(all, mine.system)
+	everywhere := sum(map(all, e => _mem(e)))
+	largest := max_of(map(all, e => e.total))
 	// One task may always run, however large: it would wait for ever.
-	if running == 0 && load < cpus * 100 && (free == 0 || free > need.mem || everywhere == 0) { return "" }
+	if sum(map(here, e => len(e.leases))) == 0 && (m.free == 0 || m.free > need.mem || everywhere == 0) { return "" }
 	if used + need.mem > budget(mine.total) || everywhere + need.mem > budget(largest) { return "memory" }
-	if load + need.load > cpus * 100 { return "processors" }
 	// What was set aside and is not in use yet will be.
 	coming := sum(map(here, e => sum(map(e.leases, l => max(l.mem - l.now, 0)))))
-	if free - coming - need.mem < mine.total / 16 { return "memory in use by others" }
+	if m.free - coming - need.mem < mine.total / 16 { return "memory in use by others" }
+	if waited(mine, m.now) >= IDLE && m.busy < m.cpus * 50 { return "" }
+	if !_room(all, need.load, m) { return "processors" }
+	for e in others {
+		older := e.since > 0 && (e.since < mine.since || mine.since == 0)
+		if !older || m.now - e.since <= PATIENCE || e.system != mine.system { continue }
+		// Only what waits for memory gets memory kept, and only from what would take it.
+		if want := e.want {
+			if used + want.mem > budget(mine.total) && need.mem * 4 > want.mem { return "memory kept for run ${e.run}" }
+		}
+	}
 	return ""
+}
+
+fn waited(e Entry, now int) int {
+	if e.since == 0 { return 0 }
+	return now - e.since
+}
+
+// Who should go first although there is room, or "". It is a courtesy: a runner that has
+// waited for it some seconds goes on.
+fn courtesy(mine Entry, others []Entry, m Look) str {
+	all := others[..]
+	append(all, mine)
+	// Whoever has nothing running owes nothing: so two runners never wait for each other.
+	if len(mine.leases) == 0 { return "" }
+	for e in others {
+		if e.system != mine.system || !_could(all, e, m) { continue }
+		// A run of a few tasks goes before one of many.
+		if _short(mine, e) { continue }
+		if _short(e, mine) { return "run ${e.run} is short and goes first" }
+		if _load(e) + 100 <= _load(mine) { return "the turn of run ${e.run}" }
+	}
+	return ""
+}
+
+struct Pick {
+	// Place in the list of needs, -1 when none may start now, with the reason of the first.
+	at int
+	why str
+	// It waited long while the machine was idle.
+	late bool
+}
+
+// The first of the tasks of a runner that may start now. What it waits for is noted in `mine`,
+// for the others; `yielding` is for how many seconds it has let others pass.
+fn pick(mine Entry, needs []Lease, others []Entry, m Look, yielding int) Pick {
+	first := ""
+	most := 1 << 40
+	for k, need in needs {
+		if need.mem > most { continue }
+		why := refusal(mine, others, need, m)
+		if why == "" {
+			why = courtesy(mine, others, m)
+			if why == "" || yielding >= COURTESY {
+				return Pick{at: k, why: first, late: waited(mine, m.now) >= IDLE && m.busy < m.cpus * 50}
+			}
+		}
+		if first == "" { first = why }
+		if mine.since == 0 {
+			mine.since = m.now
+			mine.want = need
+		}
+		// A task that has waited long for memory is passed only by much smaller ones.
+		if k == 0 && starts_with(why, "memory") && waited(mine, m.now) > PATIENCE { most = need.mem / 4 }
+	}
+	return Pick{at: -1, why: first}
+}
+
+// ---- a quiet machine ----
+
+// Somebody measures: until then no task starts. While the last ones end, whoever asks puts the
+// time a minute ahead again and again, so that it passes when they go away.
+struct Quiet {
+	who str
+	until int
+}
+
+fn quiet_path(home str) str {
+	return "${home}/queue/quiet"
+}
+
+// Who has the machine now, "" for nobody.
+fn quiet_of(home str) Quiet {
+	if !file_exists(quiet_path(home)) { return Quiet{} }
+	q := read_json(quiet_path(home), Quiet{})
+	if q.until <= unix_time() { return Quiet{} }
+	return q
+}
+
+// Takes the machine for `who` until then, or keeps it; false when somebody else has it.
+fn take_quiet(home str, who str, until int) bool {
+	got := [false]
+	with_lock(home, () => {
+		q := quiet_of(home)
+		if q.who == "" || q.who == who { got[0] = put_file(quiet_path(home), json_encode(Quiet{who: who, until: until}), false, 1000) }
+	})
+	return got[0]
 }
 
 // Processors for tasks: all of a small machine, some left over on a large one.

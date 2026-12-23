@@ -1,0 +1,420 @@
+// Operating system layer for Linux: programs that std/proc starts, watches and ends.
+//
+// Between this program and one that it starts stands a keeper: a copy of this process, with
+// almost none of its memory, that does nothing but wait. It is the parent of the started program and,
+// as a subreaper, becomes that of everything the program leaves behind, also of what made a session
+// of its own. So it knows exactly what belongs to the program, can end that without a doubt
+// about process ids, which the system gives out again, and learns of the end of this program,
+// however it comes: the socket between the two closes.
+//
+// The state of a program, []int: +0 its id and +1 when it started, +2 who started it (when this
+// process started), +3 the keeper (when it started, times 2^22, and its id), +4 the socket, +5
+// 1 for a detached one, +6 1 once it has ended, +7 its exit code, +8 the most memory seen in
+// bytes, +9 the processor time in milliseconds.
+
+// ---- what /proc knows ----
+
+// The fields of /proc/ID/stat after the name, so field N of proc(5) is at N - 3; [] for no process.
+fn __proc_stat(id str) []str {
+	// O_RDONLY | O_CLOEXEC
+	path := "/proc/${id}/stat"
+	fd := __syscall(2, __buf(__addr(path)), 524288, 0, 0, 0, 0)
+	if fd < 0 { return [] }
+	buf := make([]byte, 0)
+	while __read_into(fd, buf, 1024) > 0 { }
+	__os_close(fd)
+	// The name is in parentheses and may have some itself.
+	k := len(buf) - 1
+	while k >= 0 && buf[k] != ')' { k -= 1 }
+	if k < 0 { return [] }
+	f := split(trim(str(buf[k + 1..])), " ")
+	if len(f) < 22 { return [] }
+	return f
+}
+
+fn __stat_number(f []str, k int) int {
+	return parse_int(f[k]) or 0
+}
+
+// When a process started, in hundredths of a second since the system did; 0 for none. One that
+// ended and only waits for its parent to ask (Z, X) is none.
+fn __os_proc_born(id int) int {
+	f := __proc_stat(str(id))
+	if len(f) == 0 || f[0] == "Z" || f[0] == "X" { return 0 }
+	return __stat_number(f, 19)
+}
+
+// The processes that come from the one with this id, and it as the first, each with the bytes of memory it
+// uses and the processor time in ms of it and of those of its children that were waited for.
+fn __proc_tree(root int) [][]int {
+	all := make([][]int, 0)
+	parents := make([]int, 0)
+	for name in (__os_dir("/proc") or []) {
+		if name[0] < '0' || name[0] > '9' { continue }
+		f := __proc_stat(name)
+		if len(f) == 0 { continue }
+		cpu := 0
+		for k in 11..15 { cpu += __stat_number(f, k) }
+		append(all, [parse_int(name) or 0, __stat_number(f, 21) * __page_size(), cpu * 10])
+		append(parents, __stat_number(f, 1))
+	}
+	out := make([][]int, 0)
+	inside := make(map[int]bool)
+	for p in all {
+		if p[0] == root {
+			append(out, p)
+			inside[root] = true
+		}
+	}
+	found := len(out) > 0
+	while found {
+		found = false
+		for k, p in all {
+			if has(inside, parents[k]) && !has(inside, p[0]) {
+				inside[p[0]] = true
+				append(out, p)
+				found = true
+			}
+		}
+	}
+	return out
+}
+
+// Sends SIGKILL to what comes from a process, not to it. Returns how many there were.
+fn __proc_kill_tree(root int) int {
+	tree := __proc_tree(root)
+	for p in tree {
+		if p[0] != root { __syscall(62, p[0], 9, 0, 0, 0, 0) }
+	}
+	return max(len(tree) - 1, 0)
+}
+
+// ---- the keeper ----
+
+// Closes every descriptor from `least` on but one. Those that other code of the program opened
+// for itself must not live on in a keeper or in what is started.
+fn __close_others(least int, but int) {
+	for name in (__os_dir("/proc/self/fd") or []) {
+		fd := parse_int(name) or 0
+		if fd >= least && fd != but { __os_close(fd) }
+	}
+}
+
+// The same descriptor under a number that is no standard one.
+fn __above_two(fd int) int {
+	if fd < 0 || fd > 2 { return fd }
+	// F_DUPFD_CLOEXEC
+	other := __syscall(72, fd, 1030, 3, 0, 0, 0)
+	__os_close(fd)
+	return other
+}
+
+fn __copy_texts(xs []str) []str {
+	out := make([]str, 0)
+	for x in xs { append(out, str(bytes(x))) }
+	return out
+}
+
+// Goes on in the child of a fork as a new thread would, with an empty heap, and gives the old one
+// back. Without that a keeper would hold a copy of all that this program changes later, and
+// the memory of this program would count for the one it starts. (The heaps of other threads
+// stay: nothing here knows them.)
+fn __keeper(argv []str, files []str, env []str, dir str, memory int, stays bool, fds []int) {
+	chunks := __chunks
+	larges := __larges
+	__chunks = 0
+	__hp = 0
+	__hend = 0
+	__heap = 0
+	__hsize = 65536
+	__free_lists = 0
+	__bump = 0
+	__bump_end = 0
+	__larges = 0
+	__spares = 0
+	__spare = 0
+	__scr = 0
+	__ob = 0
+	__on = 0
+	__ib = 0
+	__ip = 0
+	__ie = 0
+	__groups = 0
+	__keep(chunks, larges, __copy_texts(argv), __copy_texts(files), __copy_texts(env), str(bytes(dir)), memory, stays, fds[0], fds[1], fds[2], fds[3])
+}
+
+// Nothing that this one has points into the old heap.
+fn __keep(chunks int, larges int, argv []str, files []str, env []str, dir str, memory int, stays bool, sock int, fault int, input int, output int) {
+	while chunks != 0 {
+		next := __ld(chunks)
+		__os_unpages(chunks, __ld(chunks + 8))
+		chunks = next
+	}
+	while larges != 0 {
+		next := __ld(larges)
+		__os_unpages(__ld(larges + 32), __ld(larges + 40))
+		larges = next
+	}
+	// A session of its own: what ends the group of this program does not end the keeper first.
+	__syscall(112, 0, 0, 0, 0, 0, 0)
+	// PR_SET_CHILD_SUBREAPER
+	__syscall(157, 36, 1, 0, 0, 0, 0)
+	// The end of a child is told, also when whoever started this program had asked for silence.
+	act := make([]int, 4)
+	__syscall(13, 17, __buf(__addr(act)), 0, 8, 0, 0)
+	args := __addresses(argv)
+	paths := __addresses(files)
+	envp := __env_list(env)
+	me := __os_pid()
+	id := __syscall(57, 0, 0, 0, 0, 0, 0)
+	if id == 0 {
+		__syscall(112, 0, 0, 0, 0, 0, 0)
+		if !stays {
+			// It ends when the keeper does, should somebody end that one: PR_SET_PDEATHSIG, SIGKILL.
+			__syscall(157, 1, 9, 0, 0, 0, 0)
+			if __syscall(110, 0, 0, 0, 0, 0, 0) != me { __syscall(60, 127, 0, 0, 0, 0, 0) }
+		}
+		__syscall(33, input, 0, 0, 0, 0, 0)
+		if output >= 0 {
+			__syscall(33, output, 1, 0, 0, 0, 0)
+			__syscall(33, output, 2, 0, 0, 0, 0)
+		}
+		__close_others(3, fault)
+		__child_place(dir, memory, fault)
+		__exec(paths, args, __buf(__addr(envp)), fault)
+	}
+	__close_others(0, sock)
+	born := 0
+	if id > 0 {
+		f := __proc_stat(str(id))
+		if len(f) > 0 { born = __stat_number(f, 19) }
+	}
+	__proc_tell(sock, [id, born, (__os_proc_born(me) << 22) | me])
+	if id > 0 { __keep_watch(sock, id, me, stays) }
+	__syscall(231, 0, 0, 0, 0, 0, 0)
+}
+
+// Sends numbers to the other end of the socket, which may be gone (MSG_NOSIGNAL).
+fn __proc_tell(sock int, xs []int) {
+	__syscall(44, sock, __buf(__addr(xs)), len(xs) * 8, 16384, 0, 0)
+}
+
+// Takes note of children that ended; ended[0] is 1 and ended[1] the exit code once `id` is one
+// of them. False when there are no more children.
+fn __keep_reap(id int, ended []int) bool {
+	st := make([]int, 1)
+	while true {
+		// WNOHANG
+		r := __syscall(61, -1, __buf(__addr(st)), 1, 0, 0, 0)
+		if r == id {
+			ended[0] = 1
+			ended[1] = __exit_status(st[0] & 0xFFFFFFFF)
+		}
+		if r <= 0 { return r == 0 }
+	}
+}
+
+// Ends every process below the keeper, also those that are started meanwhile.
+fn __keep_end(me int, id int, ended []int) {
+	while __keep_reap(id, ended) {
+		__proc_kill_tree(me)
+		__os_sleep(2)
+	}
+}
+
+fn __keep_watch(sock int, id int, me int, stays bool) {
+	// Signals meant for the program, as at the end of a service, must not end it first. (SIG_IGN)
+	act := [1, 0, 0, 0]
+	for s in [1, 2, 3, 10, 12, 15] { __syscall(13, s, __buf(__addr(act)), 0, 8, 0, 0) }
+	// The end of a child, SIGCHLD, is read from a descriptor: rt_sigprocmask, then signalfd4 with
+	// SFD_CLOEXEC | SFD_NONBLOCK.
+	mask := [1 << 16]
+	__syscall(14, 0, __buf(__addr(mask)), 0, 8, 0, 0)
+	ends := __syscall(289, -1, __buf(__addr(mask)), 8, 526336, 0, 0)
+	limit := -1
+	if ends < 0 { limit = 20 }
+	info := make([]byte, 128)
+	command := [0]
+	ended := [0, 0]
+	fds := [0, 0]
+	while true {
+		more := __keep_reap(id, ended)
+		if ended[0] == 1 && sock >= 0 {
+			// What it left running ends with it, unless it was started to stay.
+			if !stays { __keep_end(me, id, ended) }
+			// getrusage(RUSAGE_CHILDREN): seconds and microseconds, twice, then kilobytes.
+			u := make([]int, 18)
+			__syscall(98, -1, __buf(__addr(u)), 0, 0, 0, 0)
+			__proc_tell(sock, [ended[1], u[4] * 1024, (u[0] + u[2]) * 1000 + (u[1] + u[3]) / 1000])
+			__os_close(sock)
+			sock = -1
+			if !stays { return }
+		}
+		if sock < 0 && !more { return }
+		// struct pollfd: descriptor, then POLLIN in the upper half; a negative one is skipped.
+		fds[0] = (sock & 0xFFFFFFFF) | (1 << 32)
+		fds[1] = (ends & 0xFFFFFFFF) | (1 << 32)
+		__poll(__buf(__addr(fds)), 2, limit)
+		if ends >= 0 && (fds[1] >> 48) & 0xFFFF != 0 { __syscall(0, ends, __buf(__addr(info)), 128, 0, 0, 0) }
+		if sock < 0 || (fds[0] >> 48) & 0xFFFF == 0 { continue }
+		n := __syscall(0, sock, __buf(__addr(command)), 8, 0, 0, 0)
+		if n == 8 && command[0] == 15 {
+			// Its group, as a terminal does. It is ours to wait for, so the id is still its own.
+			__syscall(62, 0 - id, 15, 0, 0, 0, 0)
+		} else if n == 8 {
+			__keep_end(me, id, ended)
+		} else if n != -4 {
+			// The program that started it is gone.
+			if !stays { __keep_end(me, id, ended) }
+			__os_close(sock)
+			sock = -1
+			if !stays { return }
+		}
+	}
+}
+
+// ---- the side of the program ----
+
+// Starts a program. Returns its state, [] when it cannot be started, or [0] when the file for its
+// outputs cannot be made, with the reason for __os_error.
+fn __os_proc_start(argv []str, env []str, o RunOptions) []int {
+	// O_RDWR | O_CLOEXEC; O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
+	nothing := "/dev/null"
+	input := __above_two(__ok(__syscall(2, __buf(__addr(nothing)), 524290, 0, 0, 0, 0)))
+	if input < 0 { return [] }
+	output := -1
+	if o.output != "" {
+		output = __above_two(__ok(__syscall(2, __buf(__addr(o.output)), 524865, 420, 0, 0, 0)))
+		if output < 0 {
+			__os_close(input)
+			return [0]
+		}
+	} else if o.detached {
+		output = input
+	}
+	fault := __pipe()
+	pair := make([]int, 1)
+	// AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC
+	made := len(fault) == 2 && __ok(__syscall(53, 1, 524293, 0, __buf(__addr(pair)), 0, 0)) == 0
+	pid := -1
+	ours := __above_two(pair[0] & 0xFFFFFFFF)
+	theirs := pair[0] >> 32
+	if made {
+		files := __candidates(__from_here(argv[0], o.dir))
+		theirs = __above_two(theirs)
+		fault[1] = __above_two(fault[1])
+		fds := [theirs, fault[1], input, output]
+		pid = __ok(__syscall(57, 0, 0, 0, 0, 0, 0))
+		if pid == 0 {
+			// One more in between, which ends at once, so that nobody has to wait for the keeper.
+			if o.detached && __syscall(57, 0, 0, 0, 0, 0, 0) != 0 { __syscall(60, 0, 0, 0, 0, 0, 0) }
+			__keeper(argv, files, env, o.dir, o.memory, o.detached, fds)
+		}
+		__os_close(theirs)
+	}
+	__os_close(input)
+	if output >= 0 && output != input { __os_close(output) }
+	if len(fault) == 0 { return [] }
+	__os_close(fault[1])
+	p := [0, 0, __os_proc_born(__os_pid()), 0, ours, 0, 0, 0, 0, 0]
+	if o.detached { p[5] = 1 }
+	good := false
+	if pid > 0 {
+		first := [-11, 0, 0]
+		__os_read(ours, __buf(__addr(first)), 24)
+		if first[0] < 0 { __ok(first[0]) } else { good = __os_read(fault[0], __scratch(), 8) != 8 }
+		if first[0] > 0 && !good { __oserr = __ld(__scratch()) }
+		p[0] = first[0]
+		p[1] = first[1]
+		p[3] = first[2]
+	}
+	__os_close(fault[0])
+	if made && !good { __os_close(ours) }
+	if pid > 0 && (!good || o.detached) { __wait_pid(pid) }
+	if !good { return [] }
+	return p
+}
+
+fn __proc_ours(p []int) bool {
+	return p[2] == __os_proc_born(__os_pid())
+}
+
+// Whether it has ended, after at most ms milliseconds, or without a limit when ms is negative.
+fn __os_proc_wait(p []int, ms int) bool {
+	if p[6] == 1 { return true }
+	end := __os_ticks() + ms
+	if !__proc_ours(p) {
+		// Only its own parent is told the exit code.
+		p[7] = -1
+		while __os_proc_born(p[0]) == p[1] {
+			if ms >= 0 && __os_ticks() >= end { return false }
+			__os_sleep(10)
+		}
+		return true
+	}
+	fd := [0]
+	while true {
+		fd[0] = p[4] | (1 << 32)
+		left := -1
+		if ms >= 0 { left = min(max(end - __os_ticks(), 0), 1000000000) }
+		r := __poll(__buf(__addr(fd)), 1, left)
+		if r > 0 { break }
+		if ms >= 0 && __os_ticks() >= end { return false }
+	}
+	// Without a word when somebody ended the keeper, and the program with it.
+	last := [-9, 0, 0]
+	__os_read(p[4], __buf(__addr(last)), 24)
+	__os_close(p[4])
+	if p[5] == 0 { __wait_pid(p[3] & 4194303) }
+	p[6] = 1
+	p[7] = last[0]
+	p[8] = max(p[8], last[1])
+	p[9] = max(p[9], last[2])
+	return true
+}
+
+// The bytes of memory that it and what it started use now; brings +8 and +9 up to date.
+fn __os_proc_use(p []int) int {
+	if p[6] == 1 && p[5] == 0 { return 0 }
+	keeper := p[3] & 4194303
+	if __os_proc_born(keeper) != p[3] >> 22 { return 0 }
+	now := 0
+	cpu := 0
+	for x in __proc_tree(keeper) {
+		if x[0] != keeper { now += x[1] }
+		cpu += x[2]
+	}
+	p[8] = max(p[8], now)
+	p[9] = max(p[9], cpu)
+	return now
+}
+
+// Ends it and all that it started. With ms above 0 it is first asked to end (SIGTERM) and has
+// that long to do so.
+fn __os_proc_stop(p []int, ms int) {
+	if p[6] == 0 && __proc_ours(p) {
+		if ms > 0 {
+			__proc_tell(p[4], [15])
+			if __os_proc_wait(p, ms) { return }
+		}
+		__proc_tell(p[4], [9])
+		__os_proc_wait(p, 5000)
+		return
+	}
+	// Started by another program, or a detached one that has ended and left others running: the
+	// keeper, as long as it is there, is above all of them.
+	keeper := p[3] & 4194303
+	end := __os_ticks() + ms
+	if ms > 0 && __os_proc_born(p[0]) == p[1] {
+		__syscall(62, 0 - p[0], 15, 0, 0, 0, 0)
+		while __os_proc_born(p[0]) == p[1] && __os_ticks() < end { __os_sleep(10) }
+	}
+	end = __os_ticks() + 5000
+	while __os_proc_born(keeper) == p[3] >> 22 && __os_ticks() < end {
+		__proc_kill_tree(keeper)
+		__os_sleep(5)
+	}
+}
+
+// The unit of the memory in __proc_stat; std/os_linux_arm64.lych has another one.
+fn __page_size() int { return 4096 }

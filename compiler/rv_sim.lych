@@ -9,6 +9,7 @@
 // that wants to know when its stack is full has to watch for it, with a trigger.
 
 import "rv_decode.lych"
+import "rv_sim_bus.lych"
 
 const RM_RAM = 0x3FC80000
 const RM_DROM = 0x3C000000
@@ -47,6 +48,8 @@ struct RvMachine {
 	// address >> bits that the trigger watches for writes, or -1
 	guard int
 	guard_bits int
+	// what hangs on the pins
+	bus RmBus
 }
 
 fn rm_new(image []byte, ram int) RvMachine {
@@ -58,7 +61,7 @@ fn rm_new(image []byte, ram int) RvMachine {
 		}
 		append(words, w)
 	}
-	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: make(map[int]int), devices: make(map[int]int), low_sp: 1 << 40, noise: 12345, guard: -1}
+	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: make(map[int]int), devices: make(map[int]int), low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new()}
 	return m
 }
 
@@ -94,7 +97,9 @@ fn rm_device_read(m RvMachine, addr int) int {
 		return m.noise ^ (m.noise >> 15)
 	}
 	// The pins: what the program drives; a pin that is an input reads high.
-	if addr == 0x6000403C { return (m.levels | ((m.devices[0x60004020] or 0) ^ 0x3FFFFF)) & 0x3FFFFF }
+	if addr == 0x6000403C { return (m.levels | ((m.devices[0x60004020] or 0) ^ 0x3FFFFF)) & 0x3FFFFF & (rb_low(m.bus) ^ 0x3FFFFF) }
+	// The SPI controller is always done.
+	if addr == 0x60024000 { return 0 }
 	return m.devices[addr] or 0
 }
 
@@ -117,6 +122,11 @@ fn rm_device_write(m RvMachine, addr int, v int) {
 	if addr == 0x60004024 { m.devices[0x60004020] = (m.devices[0x60004020] or 0) | v }
 	if addr == 0x60004028 { m.devices[0x60004020] = (m.devices[0x60004020] or 0) & (v ^ 0xFFFFFFFF) }
 	m.devices[addr] = v
+	if addr >= 0x60004004 && addr <= 0x60004028 { rb_wires(m.bus, (m.devices[0x60004020] or 0) & (m.levels ^ 0x3FFFFF)) }
+	if addr == 0x60024000 && v & (1 << 24) != 0 {
+		// The bytes stay in the registers: what comes in is what went out.
+		for k in 0..((m.devices[0x6002401C] or 0) + 1) / 8 { append(m.bus.sent, byte(((m.devices[0x60024098 + (k & -4)] or 0) >> ((k & 3) * 8)) & 255)) }
+	}
 }
 
 // The word that holds an address, or -1 when there is no memory to read.

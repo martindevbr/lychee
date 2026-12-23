@@ -1,0 +1,165 @@
+// Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that
+// neither its path nor the places it reads depend on keys and data, that it stays inside its
+// buffers, and that it changes only the registers that it may.
+
+import "std/host"
+import "arm_asm.lych"
+import "arm_crypto.lych"
+import "arm_memory.lych"
+import "arm_numbers.lych"
+import "arm_sim.lych"
+import "x64_asm.lych"
+
+const AY_BASE = 0x40000000
+// Each buffer has a page of its own, with pages between them that nobody may touch.
+const AY_PAGE = 4096
+
+struct AyBuffer {
+	size int
+	write bool
+	secret bool
+	// numbers that the buffer starts with; below zero, the address of a buffer as in the arguments
+	head []int
+}
+
+struct AyRun {
+	path int
+	mem []byte
+}
+
+fn _place(k int, size int, at_end bool) int {
+	at := 65536 + k * 2 * AY_PAGE
+	if at_end { at += AY_PAGE - size }
+	return at
+}
+
+// Runs a routine with the buffers at the start or at the end of their pages. In args, -1 stands for
+// the address of the first buffer, -2 for that of the second; with `packed` x0 points to a list
+// of them.
+fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed int) AyRun {
+	a := xm_asm([])
+	consts := make([]byte, 0)
+	if au_is(name) { au_stub(a, name) } else { aq_stub(a, name, consts) }
+	assert am_resolve(a)
+	mem := make([]byte, 262144)
+	table := 32768
+	for k, c in consts { mem[table + k] = c }
+	for at in a.data_at { am_put_address(a.code, at, AY_BASE + at, AY_BASE + table) }
+	for k, c in a.code { mem[k] = c }
+	t := AxThread{id: 1, pc: AY_BASE, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+	s := AxSim{mem: mem, base: AY_BASE, low: AY_BASE, pages: make([]byte, 66), text: AY_BASE, code: make([]?AdInst, len(a.code) / 4), threads: [t], host: AxHost{hwcap: 91, handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1, follows: true}
+	for k in 0..8 { s.pages[k] = byte(AX_READ | AX_EXEC) }
+	if len(consts) > 0 { s.pages[table / AY_PAGE] = byte(AX_READ) }
+	random_seed(seed)
+	places := make([]int, 0)
+	for k, b in buffers {
+		at := _place(k, b.size, at_end)
+		how := AX_READ
+		if b.write { how = how | AX_WRITE }
+		s.pages[at / AY_PAGE] = byte(how)
+		for j in 0..b.size {
+			if b.secret { mem[at + j] = byte(random(256)) } else { mem[at + j] = byte(j * 5 + k) }
+		}
+		append(places, AY_BASE + at)
+		for j, v in b.head { mem_put64(mem, at + 8 * j, v) }
+	}
+	for k, b in buffers {
+		for j, v in b.head {
+			if v < 0 && v > -9 { mem_put64(mem, _place(k, b.size, at_end) + 8 * j, places[-v - 1]) }
+		}
+	}
+	list := map(args, v => v)
+	for k, v in args {
+		if v < 0 { list[k] = places[-v - 1] }
+	}
+	if packed {
+		at := _place(len(buffers), 8 * len(list), at_end)
+		s.pages[at / AY_PAGE] = byte(AX_READ)
+		for k, v in list { mem_put64(mem, at + 8 * k, v) }
+		list = [AY_BASE + at]
+	}
+	for k in 0..32 {
+		t.x[k] = 1000 + k
+		t.d[k] = 2000 + k
+	}
+	t.x[31] = 0
+	t.x[32] = AY_BASE + 248 * 1024
+	for k in 60..62 { s.pages[k] = byte(AX_READ | AX_WRITE) }
+	for k, v in list { t.x[k] = v }
+	t.x[30] = AY_BASE + 200000
+	why := ax_run(s, t, 1000000)
+	// Back at the caller, where no code is.
+	if t.pc != AY_BASE + 200000 { println("${name}: stopped by ${why} at ${t.pc - AY_BASE}, address ${s.fault - AY_BASE}") }
+	assert t.pc == AY_BASE + 200000
+	for k in 18..30 { assert t.x[k] == 1000 + k }
+	for k in 8..16 { assert t.d[k] == 2000 + k }
+	return AyRun{path: s.path, mem: mem}
+}
+
+fn _all(name str, buffers []AyBuffer, args []int, packed bool) {
+	for at_end in [false, true] {
+		one := _run(name, buffers, args, packed, at_end, 1)
+		for seed in 2..5 { assert _run(name, buffers, args, packed, at_end, seed).path == one.path }
+	}
+}
+
+fn _in(size int) AyBuffer {
+	return AyBuffer{size: size, write: false, secret: true}
+}
+
+fn _out(size int) AyBuffer {
+	return AyBuffer{size: size, write: true, secret: true}
+}
+
+test "keys of AES-GCM: one path, inside the buffers" {
+	for size in [16, 32] { _all("__gcm_key_hw", [_in(size), _out(304)], [-1, size / 4 + 6, -2], false) }
+}
+
+test "AES in counter mode: one path, inside the buffers" {
+	for rounds in [10, 14] {
+		for n in [1, 2, 7, 8, 9, 16, 23] { _all("__aes_ctr_hw", [_in(16 * (rounds + 1)), _in(16), _in(16 * n), _out(16 * n)], [-1, rounds, -2, -3, -4, n], true) }
+	}
+}
+
+test "GHASH: one path, inside the buffers" {
+	for n in [0, 1, 3, 4, 5, 8, 11] { _all("__ghash_hw", [_out(16), _in(64), _in(16 * n)], [-1, -2, -3, n], false) }
+}
+
+test "SHA-256: one path, inside the buffers" {
+	for n in [0, 1, 2, 5] { _all("__sha256_hw", [_out(32), _in(64 * n)], [-1, -2, n], false) }
+}
+
+// [-1/n mod 2^64, words, the prime of P-256, the address of the fourth buffer, 0, n...]
+fn _modulus(k int, p256 bool) AyBuffer {
+	head := [0x1234567 * 2 + 1, k, 0, -5, 0]
+	if p256 { head[2] = 1 }
+	return AyBuffer{size: 40 + 8 * k, write: false, secret: true, head: head}
+}
+
+test "products modulo n: one path, inside the buffers" {
+	for k in [2, 3, 4, 5, 6, 7, 16, 32] {
+		for p256 in [false, true] {
+			if p256 && k != 4 { continue }
+			_all("__mont_mul", [_out(8 * k), _in(8 * k), _in(8 * k), _modulus(k, p256), _out(8 * (2 * k + 2))], [-1, -2, -3, -4], false)
+		}
+	}
+}
+
+test "sums modulo n: one path, inside the buffers" {
+	for k in [4, 6] {
+		for name in ["__mod_add", "__mod_sub"] { _all(name, [_out(8 * k), _in(8 * k), _in(8 * k), _modulus(k, false), _out(8)], [-1, -2, -3, -4], false) }
+	}
+}
+
+test "X25519: one path, inside the buffers" {
+	_all("__x25519", [_out(32), _in(32), _in(32)], [-1, -2, -3], false)
+}
+
+test "ChaCha20: one path, inside the buffers" {
+	for n in [0, 1, 3] { _all("__chacha_hw", [_in(64), _in(512 * n), _out(512 * n)], [-1, -2, -3, n], false) }
+}
+
+test "Poly1305: one path, inside the buffers" {
+	for n in [0, 1, 2, 9] { _all("__poly_hw", [_out(40), _in(16 * n)], [-1, -2, n, 1], false) }
+	for n in [0, 1, 4] { _all("__poly_wide_hw", [_out(40), _in(64 + 128 * n)], [-1, -2, n], false) }
+}

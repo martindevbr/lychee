@@ -199,6 +199,7 @@ def main():
             ("public", ["a", "one", "last", "zeros"], True),
             ("ecdh", ["a", "one", "last", "zeros"], True),
             ("x25519", ["a", "one", "last", "zeros"], True),
+            ("x25519 base", ["a", "one", "last", "zeros"], True),
             ("hmac", ["a", "one"], True),
             ("aes", ["a", "one", "last"], True),
             ("chacha", ["a", "one", "last"], True),

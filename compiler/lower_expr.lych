@@ -105,17 +105,18 @@ fn lw_expr(l LwLower, e PxTE) int {
 			if i < 0 { return lw_intrinsic(l, i, args, e.pos) }
 			return lw_call(l, i, args, -1, none)
 		}
-		TeField(obj, _, idx) {
+		TeField(obj, name, idx) {
 			o := lw_eval_ref(l, obj)
 			fresh := l.fresh
 			x := lw_note(l, lw_load(l, o, 8 * idx, lw_field_size(l.cx, e.ty)), e.ty)
+			lw_unset(l, name, x, e)
 			kind := l.cx.counts[e.ty]
 			if kind != LW_PLAIN { lw_retain(l, x, kind) }
 			if fresh { lw_release(l, o) }
 			return x
 		}
 		TeIndex(obj, idx) {
-			o := lw_eval_ref(l, obj)
+			o := lw_operand_ref(l, obj, [idx])
 			fresh := l.fresh
 			mark := len(l.temps)
 			if fresh { lw_hold(l, o) }
@@ -202,6 +203,11 @@ fn lw_expr(l LwLower, e PxTE) int {
 			return lw_map_or(l, slot, other, l.cx.counts[e.ty], e.pos)
 		}
 		TeCatch(inner, _, slot, body) { return lw_catch(l, inner, slot, body, e.ty) }
+		TeLeave(s) {
+			lw_stmt(l, s)
+			// Never reached.
+			return 0
+		}
 		TeFuncRef(name) { return lw_static_addr(l, lw_static_func(l.cx.statics, l.cx.index[name])) }
 		TeClosure(name, envname, vals) {
 			// The environment: the address of the code, then the captured values.
@@ -363,7 +369,7 @@ fn lw_binary(l LwLower, op str, x PxTE, y PxTE, pos int) int {
 		if fresh { lw_release(l, o) }
 		return res
 	}
-	a := lw_expr(l, x)
+	a := lw_operand(l, x, [y])
 	b := lw_expr(l, y)
 	if x.ty == TY_FLOAT {
 		// Floats travel as bit patterns in ordinary registers.

@@ -1,0 +1,76 @@
+// Hashes and ciphers for every length around the sizes that the machine code works in, for arm.py: the output is the same
+// on every processor, with instructions for them and without.
+
+import "std/crypto"
+import "std/encoding"
+import "std/hash"
+
+fn noise(n int, seed int) []byte {
+	out := make([]byte, 0)
+	x := seed * 40503 + 12345
+	for _ in 0..n {
+		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+		append(out, byte((x >> 16) & 255))
+	}
+	return out
+}
+
+// Not a hash of std/hash that the processor has instructions for.
+fn mark(b []byte) int {
+	h := 7
+	for c in b { h = (h * 1000003 + int(c)) & 0xFFFFFFFFFF }
+	return h
+}
+
+fn main() ! {
+	lens := make([]int, 0)
+	for i in 0..300 { append(lens, i) }
+	for n in [511, 512, 513, 1024, 4095, 16384, 16401] { append(lens, n) }
+
+	all := 0
+	for n in lens {
+		all = (all * 31 + mark(sha256(noise(n, n)))) & 0xFFFFFFFFFF
+		if n % 50 == 0 { println("sha256 ${n}: ${hex_encode(sha256(noise(n, n)))}") }
+	}
+	println("sha256, all lengths: ${all}")
+
+	for size in [16, 32] {
+		all = 0
+		for n in lens {
+			key := noise(size, n + size)
+			nonce := noise(12, n * 3)
+			aad := noise(n % 37, n + 5)
+			text := noise(n, n + 9)
+			sealed := aes_gcm_seal(key, nonce, aad, text)
+			all = (all * 31 + mark(sealed)) & 0xFFFFFFFFFF
+			if n % 75 == 0 { println("aes-${size * 8} ${n}: ${hex_encode(sealed[max(0, len(sealed) - 24)..])}") }
+			assert aes_gcm_open(key, nonce, aad, sealed)? == text
+			at := n * 7 % len(sealed)
+			sealed[at] = byte(int(sealed[at]) ^ 1 << (n % 8))
+			changed := aes_gcm_open(key, nonce, aad, sealed) catch e { bytes(e) }
+			assert str(changed) == "message authentication failed"
+		}
+		println("aes-${size * 8}, all lengths: ${all}")
+	}
+
+	all = 0
+	for n in lens {
+		key := noise(32, n + 77)
+		nonce := noise(12, n * 5)
+		aad := noise(n % 41, n + 6)
+		text := noise(n, n + 11)
+		sealed := chacha20_poly1305_seal(key, nonce, aad, text)
+		all = (all * 31 + mark(sealed) + mark(chacha20(key, nonce, n * 1000003 & 0xFFFFFFFF, text)) + mark(poly1305(key, text))) & 0xFFFFFFFFFF
+		if n % 75 == 0 { println("chacha20-poly1305 ${n}: ${hex_encode(sealed[max(0, len(sealed) - 24)..])}") }
+		assert chacha20_poly1305_open(key, nonce, aad, sealed)? == text
+		at := n * 7 % len(sealed)
+		sealed[at] = byte(int(sealed[at]) ^ 1 << (n % 8))
+		changed := chacha20_poly1305_open(key, nonce, aad, sealed) catch e { bytes(e) }
+		assert str(changed) == "message authentication failed"
+	}
+	println("chacha20-poly1305, all lengths: ${all}")
+	// The counter goes over 2^32 inside a group of blocks, and the hash is at its largest.
+	ones := make([]byte, 1100, byte(255))
+	println("over the end of the counter: ${mark(chacha20(noise(32, 1), noise(12, 2), 0xFFFFFFFE, ones))}")
+	for n in [16, 64, 320, 1100] { println("hash of ones ${n}: ${hex_encode(poly1305(ones[..32], ones[..n]))}") }
+}

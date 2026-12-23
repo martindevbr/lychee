@@ -1,0 +1,488 @@
+// Part of std/fourier: the transform itself, on addresses.
+//
+// Numbers lie in pairs, real and imaginary part. A plan holds the factors of the length and
+// the roots of unity for each of them. Each pass takes one factor out and writes to the other
+// of two buffers (Stockham), so nothing has to be put in order at the end. A length with a
+// large prime factor becomes a convolution of a length without one (Bluestein).
+
+struct __FoPlan {
+	n int
+	factors []int
+	// The roots of all passes, one pass after the other.
+	roots []float
+	work []float
+	// For Bluestein's method: the plan of the longer length, the chirp and its transform.
+	long ?__FoPlan
+	chirp []float
+	other []float
+}
+
+fn __fo_p(xs []float) int {
+	return __buf(__addr(xs))
+}
+
+fn __fo_ints(xs []int) int {
+	return __buf(__addr(xs))
+}
+
+fn __fo_at(p int) float {
+	return __as_float(__ld(p))
+}
+
+fn __fo_set(p int, x float) {
+	__st(p, __float_bits(x))
+}
+
+// The roots of unity exp(-2 pi i k / n), from two short tables: k = a * 2^bits + b.
+struct __FoRoots {
+	n int
+	bits int
+	// cos and sin for whole steps of size, and cos - 1 and sin for the steps of 1.
+	far []float
+	close []float
+}
+
+// exp(-2 pi i k / n) for k from 0 to n - 1 into out[0] and out[1]. The angle is brought into
+// the first eighth of the circle first, where sin and cos have all their digits.
+fn __fo_root(k int, n int, less float, out int) {
+	x := 8 * k
+	a := x
+	if a >= 4 * n { a = 8 * n - a }
+	// Now from 0 to half a turn, 4n.
+	flip := a > 2 * n
+	if flip { a = 4 * n - a }
+	turn := a > n
+	if turn { a = 2 * n - a }
+	t := PI * float(a) / float(4 * n)
+	s := sin(t)
+	c := cos(t)
+	if turn {
+		u := s
+		s = c
+		c = u
+	}
+	if flip { c = -c }
+	if x < 4 * n { s = -s }
+	if less == 1.0 && !turn && !flip {
+		h := sin(t / 2.0)
+		c = -2.0 * h * h
+	} else {
+		c -= less
+	}
+	__fo_set(out, c)
+	__fo_set(out + 8, s)
+}
+
+fn __fo_roots(n int) __FoRoots {
+	bits := 0
+	while 1 << (2 * bits) < n { bits += 1 }
+	size := 1 << bits
+	r := __FoRoots{n: n, bits: bits, far: make([]float, 2 * (n / size + 1)), close: make([]float, 2 * size)}
+	for i in 0..n / size + 1 {
+		if i * size < n { __fo_root(i * size, n, 0.0, __fo_p(r.far) + 16 * i) }
+	}
+	for i in 0..size {
+		if i < n { __fo_root(i, n, 1.0, __fo_p(r.close) + 16 * i) }
+	}
+	return r
+}
+
+// The root for k into p.
+fn __fo_take(far int, close int, bits int, k int, p int) {
+	a := far + 16 * (k >> bits)
+	b := close + 16 * (k & ((1 << bits) - 1))
+	ar := __fo_at(a)
+	ai := __fo_at(a + 8)
+	br := __fo_at(b)
+	bi := __fo_at(b + 8)
+	__fo_set(p, ar + (ar * br - ai * bi))
+	__fo_set(p + 8, ai + (ar * bi + ai * br))
+}
+
+// The plan for transforms of n pairs, n of 1 or more.
+fn __fo_plan(n int) __FoPlan {
+	plan := __FoPlan{n: n}
+	left := n
+	while left % 4 == 0 {
+		append(plan.factors, 4)
+		left /= 4
+	}
+	f := 2
+	cost := 0
+	while left > 1 {
+		if f * f > left { f = left }
+		while left % f == 0 {
+			append(plan.factors, f)
+			if f > 5 { cost += f }
+			left /= f
+		}
+		f += 1
+	}
+	if cost > 60 && n > 60 {
+		__fo_bluestein(plan)
+		return plan
+	}
+	roots := __fo_roots(n)
+	far := __fo_p(roots.far)
+	close := __fo_p(roots.close)
+	total := 0
+	rest := n
+	for r in plan.factors {
+		rest /= r
+		total += (r - 1) * rest
+		if r > 5 { total += r }
+	}
+	plan.roots = make([]float, 2 * total)
+	plan.work = make([]float, 2 * n)
+	p := __fo_p(plan.roots)
+	done := 1
+	for r in plan.factors {
+		if r > 5 {
+			for j in 0..r {
+				__fo_take(far, close, roots.bits, n / r * j, p)
+				p += 16
+			}
+		}
+		rest = n / done / r
+		for i in 0..rest {
+			for j in 1..r {
+				__fo_take(far, close, roots.bits, j * i * done, p)
+				p += 16
+			}
+		}
+		done *= r
+	}
+	return plan
+}
+
+// The transform of the n pairs of xs, in place.
+fn __fo_run(plan __FoPlan, xs []float) {
+	if plan.n < 2 { return }
+	if long := plan.long {
+		__fo_convolved(plan, long, xs)
+		return
+	}
+	from := __fo_p(xs)
+	to := __fo_p(plan.work)
+	roots := __fo_p(plan.roots)
+	done := 1
+	for r in plan.factors {
+		rest := plan.n / done / r
+		if r == 4 {
+			__fo_pass4(from, to, rest, done, roots)
+		} else if r == 2 {
+			__fo_pass2(from, to, rest, done, roots)
+		} else if r == 3 {
+			__fo_pass3(from, to, rest, done, roots)
+		} else if r == 5 {
+			__fo_pass5(from, to, rest, done, roots)
+		} else {
+			__fo_pass_any(from, to, rest, done, r, roots)
+			roots += 16 * r
+		}
+		roots += 16 * (r - 1) * rest
+		done *= r
+		t := from
+		from = to
+		to = t
+	}
+	if from != __fo_p(xs) { __copy(to, from, plan.n * 16) }
+}
+
+// x (re, im) times the root at w, to p.
+fn __fo_put(p int, re float, im float, w int) {
+	c := __fo_at(w)
+	s := __fo_at(w + 8)
+	__fo_set(p, re * c - im * s)
+	__fo_set(p + 8, re * s + im * c)
+}
+
+// Element (i, j, k) of the input is at i + rest * (j + r * k), and (i, k, j) of the output
+// at i + rest * (k + done * j).
+fn __fo_pass2(from int, to int, rest int, done int, roots int) {
+	a := rest * 16
+	b := a * done
+	for k in 0..done {
+		x := from + k * 2 * a
+		y := to + k * a
+		w := roots
+		for i in 0..rest {
+			ar := __fo_at(x)
+			ai := __fo_at(x + 8)
+			br := __fo_at(x + a)
+			bi := __fo_at(x + a + 8)
+			__fo_set(y, ar + br)
+			__fo_set(y + 8, ai + bi)
+			__fo_put(y + b, ar - br, ai - bi, w)
+			x += 16
+			y += 16
+			w += 16
+		}
+	}
+}
+
+fn __fo_pass3(from int, to int, rest int, done int, roots int) {
+	a := rest * 16
+	b := a * done
+	for k in 0..done {
+		x := from + k * 3 * a
+		y := to + k * a
+		w := roots
+		for i in 0..rest {
+			ar := __fo_at(x)
+			ai := __fo_at(x + 8)
+			br := __fo_at(x + a)
+			bi := __fo_at(x + a + 8)
+			cr := __fo_at(x + 2 * a)
+			ci := __fo_at(x + 2 * a + 8)
+			sr := br + cr
+			si := bi + ci
+			dr := 0.8660254037844386 * (bi - ci)
+			di := 0.8660254037844386 * (cr - br)
+			__fo_set(y, ar + sr)
+			__fo_set(y + 8, ai + si)
+			ar -= 0.5 * sr
+			ai -= 0.5 * si
+			__fo_put(y + b, ar + dr, ai + di, w)
+			__fo_put(y + 2 * b, ar - dr, ai - di, w + 16)
+			x += 16
+			y += 16
+			w += 32
+		}
+	}
+}
+
+// Machine code (tools/gen_stubs.py) takes the place of this. It makes the operations of
+// __fo_pass4 in the same order, so the results have the same bits.
+fn __fft4_hw(args int) { }
+
+fn __fo_pass4(from int, to int, rest int, done int, roots int) {
+	a := rest * 16
+	b := a * done
+	fast := __cpu() & 32 != 0
+	first := 0
+	args := [from, 16, a, to, b, roots, 48, rest & -2]
+	p := __fo_ints(args)
+	if fast && rest == 1 && done > 1 {
+		// The last pass: the groups lie one behind the other and share their roots.
+		first = done & -2
+		args[1] = 64
+		args[6] = 0
+		args[7] = first
+		__fft4_hw(p)
+	}
+	for k in first..done {
+		x := from + k * 4 * a
+		y := to + k * a
+		w := roots
+		start := 0
+		if fast && rest > 1 {
+			args[0] = x
+			args[3] = y
+			__fft4_hw(p)
+			start = rest & -2
+			x += start * 16
+			y += start * 16
+			w += start * 48
+		}
+		for i in start..rest {
+			ar := __fo_at(x)
+			ai := __fo_at(x + 8)
+			x2 := x + 2 * a
+			cr := __fo_at(x2)
+			ci := __fo_at(x2 + 8)
+			sr := ar + cr
+			si := ai + ci
+			dr := ar - cr
+			di := ai - ci
+			br := __fo_at(x + a)
+			bi := __fo_at(x + a + 8)
+			er := __fo_at(x2 + a)
+			ei := __fo_at(x2 + a + 8)
+			tr := br + er
+			ti := bi + ei
+			// The difference times -i.
+			ur := bi - ei
+			ui := er - br
+			__fo_set(y, sr + tr)
+			__fo_set(y + 8, si + ti)
+			y2 := y + 2 * b
+			__fo_put(y2, sr - tr, si - ti, w + 16)
+			__fo_put(y + b, dr + ur, di + ui, w)
+			__fo_put(y2 + b, dr - ur, di - ui, w + 32)
+			x += 16
+			y += 16
+			w += 48
+		}
+	}
+}
+
+fn __fo_pass5(from int, to int, rest int, done int, roots int) {
+	a := rest * 16
+	b := a * done
+	for k in 0..done {
+		x := from + k * 5 * a
+		y := to + k * a
+		w := roots
+		for i in 0..rest {
+			x2 := x + 2 * a
+			ar := __fo_at(x)
+			ai := __fo_at(x + 8)
+			br := __fo_at(x + a) + __fo_at(x2 + 2 * a)
+			bi := __fo_at(x + a + 8) + __fo_at(x2 + 2 * a + 8)
+			er := __fo_at(x + a) - __fo_at(x2 + 2 * a)
+			ei := __fo_at(x + a + 8) - __fo_at(x2 + 2 * a + 8)
+			cr := __fo_at(x2) + __fo_at(x2 + a)
+			ci := __fo_at(x2 + 8) + __fo_at(x2 + a + 8)
+			dr := __fo_at(x2) - __fo_at(x2 + a)
+			di := __fo_at(x2 + 8) - __fo_at(x2 + a + 8)
+			__fo_set(y, ar + br + cr)
+			__fo_set(y + 8, ai + bi + ci)
+			pr := ar + 0.30901699437494745 * br - 0.8090169943749475 * cr
+			pi := ai + 0.30901699437494745 * bi - 0.8090169943749475 * ci
+			qr := 0.9510565162951535 * ei + 0.5877852522924731 * di
+			qi := -(0.9510565162951535 * er + 0.5877852522924731 * dr)
+			__fo_put(y + b, pr + qr, pi + qi, w)
+			__fo_put(y + 4 * b, pr - qr, pi - qi, w + 48)
+			pr = ar - 0.8090169943749475 * br + 0.30901699437494745 * cr
+			pi = ai - 0.8090169943749475 * bi + 0.30901699437494745 * ci
+			qr = 0.5877852522924731 * ei - 0.9510565162951535 * di
+			qi = -(0.5877852522924731 * er - 0.9510565162951535 * dr)
+			__fo_put(y + 2 * b, pr + qr, pi + qi, w + 16)
+			__fo_put(y + 3 * b, pr - qr, pi - qi, w + 32)
+			x += 16
+			y += 16
+			w += 64
+		}
+	}
+}
+
+// A pass for any odd r: r * r / 2 products for each group of r. The first r roots are those
+// of r itself.
+fn __fo_pass_any(from int, to int, rest int, done int, r int, roots int) {
+	a := rest * 16
+	b := a * done
+	half := (r - 1) / 2
+	pairs := make([]float, 4 * half)
+	t := __fo_p(pairs)
+	for k in 0..done {
+		for i in 0..rest {
+			x := from + k * r * a + i * 16
+			y := to + k * a + i * 16
+			w := roots + 16 * r + i * (r - 1) * 16
+			ar := __fo_at(x)
+			ai := __fo_at(x + 8)
+			sr := ar
+			si := ai
+			for j in 1..half + 1 {
+				p := x + j * a
+				q := x + (r - j) * a
+				u := t + (j - 1) * 32
+				ur := __fo_at(p) + __fo_at(q)
+				ui := __fo_at(p + 8) + __fo_at(q + 8)
+				__fo_set(u, ur)
+				__fo_set(u + 8, ui)
+				__fo_set(u + 16, __fo_at(p) - __fo_at(q))
+				__fo_set(u + 24, __fo_at(p + 8) - __fo_at(q + 8))
+				sr += ur
+				si += ui
+			}
+			__fo_set(y, sr)
+			__fo_set(y + 8, si)
+			for m in 1..half + 1 {
+				pr := ar
+				pi := ai
+				qr := 0.0
+				qi := 0.0
+				at := 0
+				for j in 0..half {
+					at += m
+					if at >= r { at -= r }
+					c := __fo_at(roots + at * 16)
+					s := __fo_at(roots + at * 16 + 8)
+					u := t + j * 32
+					pr += c * __fo_at(u)
+					pi += c * __fo_at(u + 8)
+					qr -= s * __fo_at(u + 24)
+					qi += s * __fo_at(u + 16)
+				}
+				__fo_put(y + m * b, pr + qr, pi + qi, w + (m - 1) * 16)
+				__fo_put(y + (r - m) * b, pr - qr, pi - qi, w + (r - m - 1) * 16)
+			}
+		}
+	}
+}
+
+// ---- any length
+
+// The next length, n or more, that has only the factors 2, 3 and 5.
+fn __fo_good(n int) int {
+	best := 1
+	while best < n { best *= 2 }
+	p5 := 1
+	while p5 < best {
+		p35 := p5
+		while p35 < best {
+			x := p35
+			while x < n { x *= 2 }
+			best = min(best, x)
+			p35 *= 3
+		}
+		p5 *= 5
+	}
+	return best
+}
+
+// With j k = (j^2 + k^2 - (k - j)^2) / 2 the transform is a convolution with a chirp.
+fn __fo_bluestein(plan __FoPlan) {
+	n := plan.n
+	m := __fo_good(2 * n - 1)
+	roots := __fo_roots(2 * n)
+	far := __fo_p(roots.far)
+	close := __fo_p(roots.close)
+	plan.chirp = make([]float, 2 * n)
+	plan.other = make([]float, 2 * m)
+	plan.work = make([]float, 2 * m)
+	chirp := __fo_p(plan.chirp)
+	other := __fo_p(plan.other)
+	at := 0
+	for k in 0..n {
+		p := chirp + 16 * k
+		__fo_take(far, close, roots.bits, at, p)
+		// k^2 modulo 2n
+		at = (at + 2 * k + 1) % (2 * n)
+		re := __fo_at(p) / float(m)
+		im := -__fo_at(p + 8) / float(m)
+		__fo_set(other + 16 * k, re)
+		__fo_set(other + 16 * k + 8, im)
+		if k > 0 {
+			__fo_set(other + 16 * (m - k), re)
+			__fo_set(other + 16 * (m - k) + 8, im)
+		}
+	}
+	long := __fo_plan(m)
+	__fo_run(long, plan.other)
+	plan.long = long
+}
+
+fn __fo_convolved(plan __FoPlan, long __FoPlan, xs []float) {
+	x := __fo_p(xs)
+	y := __fo_p(plan.work)
+	c := __fo_p(plan.chirp)
+	b := __fo_p(plan.other)
+	for i in 0..plan.n { __fo_put(y + 16 * i, __fo_at(x + 16 * i), __fo_at(x + 16 * i + 8), c + 16 * i) }
+	__fill(y + 16 * plan.n, 16 * (long.n - plan.n), 0)
+	__fo_run(long, plan.work)
+	// The product with real and imaginary part exchanged: a transform of it goes back.
+	for i in 0..long.n {
+		p := y + 16 * i
+		re := __fo_at(p)
+		im := __fo_at(p + 8)
+		br := __fo_at(b + 16 * i)
+		bi := __fo_at(b + 16 * i + 8)
+		__fo_set(p, re * bi + im * br)
+		__fo_set(p + 8, re * br - im * bi)
+	}
+	__fo_run(long, plan.work)
+	for i in 0..plan.n { __fo_put(x + 16 * i, __fo_at(y + 16 * i + 8), __fo_at(y + 16 * i), c + 16 * i) }
+}

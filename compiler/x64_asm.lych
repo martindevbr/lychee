@@ -34,6 +34,8 @@ struct XmAsm {
 	site_ret []int
 	site_place []int
 	site_extra []int
+	// the sites that report an error, by their number: __trap finds its place by them
+	site_traps []int
 	// the prologue: offset after each instruction that moves rsp, and the bytes between rsp
 	// and the return address from there on
 	bound_at []int
@@ -110,6 +112,11 @@ fn xm_rm(a XmAsm, w int, op int, reg int, base int, idx int, scale int, disp int
 fn xm_rmf(a XmAsm, w int, force bool, op int, reg int, base int, idx int, scale int, disp int) {
 	xm_rex(a, w, reg, max(idx, 0), base, force)
 	xm_op(a, op)
+	xm_address(a, reg, base, idx, scale, disp)
+}
+
+// The bytes after an opcode that name a register and the place [base + idx * scale + disp].
+fn xm_address(a XmAsm, reg int, base int, idx int, scale int, disp int) {
 	low := base & 7
 	md := 2
 	if disp == 0 && low != 5 {
@@ -233,9 +240,43 @@ fn xm_sse(a XmAsm, prefix int, op int, x int, y int) {
 	xm_rr(a, 0, 0x0F00 | op, x, y)
 }
 
+// The start of an instruction for vectors in the VEX form: `wide` for 256 bits, `map` 1 to 3 for
+// opcodes after 0F, 0F38 and 0F3A, always with the prefix 66 and W = 0. v is the second operand,
+// 0 when the instruction has none; idx is -1 for none, and rm the last operand or its base.
+fn xm_vex(a XmAsm, wide bool, map int, op int, reg int, v int, idx int, rm int) {
+	r := (reg >> 3) ^ 1
+	x := (max(idx, 0) >> 3) ^ 1
+	b := (rm >> 3) ^ 1
+	low := ((v ^ 15) << 3) | 1
+	if wide { low = low | 4 }
+	if map == 1 && x == 1 && b == 1 {
+		xm_b(a, 0xC5)
+		xm_b(a, (r << 7) | low)
+	} else {
+		xm_b(a, 0xC4)
+		xm_b(a, (r << 7) | (x << 6) | (b << 5) | map)
+		xm_b(a, low)
+	}
+	xm_b(a, op)
+}
+
 // movaps between xmm registers.
 fn xm_movaps(a XmAsm, d int, s int) {
 	if d != s { xm_rr(a, 0, 0x0F28, d, s) }
+}
+
+// vfmadd231: d += x * y, rounded once, for four lanes or for one; with y < 0 it is the word at rsp.
+fn xm_fma(a XmAsm, wide bool, d int, x int, y int) {
+	op := 0xB9
+	if wide { op = 0xB8 }
+	// rsp is 4
+	rm := y
+	if y < 0 { rm = 4 }
+	xm_vex(a, wide, 2, op, d, x, -1, rm)
+	// W = 1: numbers of 64 bits.
+	at := len(a.code) - 2
+	a.code[at] = byte(int(a.code[at]) | 128)
+	if y < 0 { xm_address(a, d, 4, -1, 1, 0) } else { xm_b(a, 192 | ((d & 7) << 3) | (y & 7)) }
 }
 
 // movsd xmm, [base + idx * scale + disp]

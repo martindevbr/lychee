@@ -92,7 +92,7 @@ fn ru_saved() []int {
 }
 
 // The first instructions: registers, memory, the watchdogs, then the program.
-fn ru_start(board [][]int, entry int) RvStub {
+fn ru_start(board [][]int, entry int, types bool) RvStub {
 	s := ru_new(0)
 	// No interrupts.
 	ru_csr_set(s, 0x300, 0)
@@ -133,8 +133,10 @@ fn ru_start(board [][]int, entry int) RvStub {
 		}
 		ru_store(s, 10, 0, 11)
 	}
-	ru_address(s, 10, RA_TYPES)
-	append(s.code, RvInst{op: RV_SG, b: 10, x: -1})
+	if types {
+		ru_address(s, 10, RA_TYPES)
+		append(s.code, RvInst{op: RV_SG, b: 10, x: -1})
+	}
 	ru_call(s, entry)
 	ru_li(s, 10, 0)
 	ru_halt(s)
@@ -150,9 +152,13 @@ fn ru_halt(s RvStub) {
 }
 
 // The processor comes here on an exception. Nothing goes on after the report, so the stack for
-// it is the end of the heap.
-fn ru_exception(report int) RvStub {
+// it is the end of the heap. In a program that cannot fault it only stops.
+fn ru_exception(report int, calm bool) RvStub {
 	s := ru_new(0)
+	if calm {
+		ru_halt(s)
+		return s
+	}
 	ru_csr_get(s, 10, 0x342)
 	ru_csr_get(s, 11, 0x343)
 	ru_op(s, RV_MV, 12, 2, 0)

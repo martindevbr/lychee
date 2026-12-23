@@ -7,6 +7,7 @@
 //   lychee opt <file>         the optimized form of every function that is kept
 //   lychee homes <file>       that and the home of every register
 //   lychee code <file>        that and the machine code
+//   lychee map <file>         what the bytes of the executable are, and who needs them
 // Options, right after the command: --target windows|linux, and for the forms --test, for the
 // program that runs the file's tests.
 // LYCHEE_TIME=1 reports where the time goes, on standard error. LYCHEE_OPT and LYCHEE_OVF
@@ -17,7 +18,9 @@ import "load.lych"
 import "pe.lych"
 import "doc.lych"
 import "elf.lych"
+import "arm.lych"
 import "lyc_chip.lych"
+import "lyc_run.lych"
 import "lyc_test.lych"
 import "lyc_wasm.lych"
 import "fixes.lych"
@@ -26,6 +29,7 @@ import "interp.lych"
 import "lsp.lych"
 import "mcp.lych"
 import "new.lych"
+import "size_map.lych"
 import "summary.lych"
 import "test_options.lych"
 import "upgrade.lych"
@@ -50,7 +54,7 @@ fn lyc_usage() str {
   upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
   --json                      diagnostics as JSON lines
-  --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one"
+  --target windows|linux|linux-arm64|wasm|esp32c3|esp32s3  the system; default: this one"
 }
 
 // ---- where things are ----
@@ -121,13 +125,26 @@ struct LycJob {
 	many bool
 	// for `test`
 	tests ?ToOptions
+	// what the files of one command share
+	kept map[str]LdParse
+	// The work for the only program of a command stays in memory until the process ends, which
+	// gives it back at once: freeing every node of it took a tenth of the time.
+	last ?LycHeld
+}
+
+struct LycHeld {
+	loaded []PxLoaded
+	checked []LwCx
+	made []BkProg
+	code []XmGen
 }
 
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
 // its errors on standard error and returns none when it has any.
 fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 	mode := job.mode
-	r := px_load(path, mode, lyc_std())
+	r := px_load_kept(path, mode, lyc_std(), job.kept)
+	if h := job.last { append(h.loaded, r) }
 	lyc_step(clock, "load")
 	diags := r.diags
 	if len(diags) == 0 {
@@ -139,19 +156,21 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 				return none
 			}
 		}
+		r.prog.errors_only = lyc_std() == "" && ld_errors_only(r.prog, mode)
 		out := px_check(r.prog)
 		lyc_step(clock, "check")
 		diags = out.diags
-		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many, tests: job.tests}, clock) }
+		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last}, clock) }
 		if len(diags) == 0 {
 			if o := job.tests {
 				if o.coverage { to_cover(r.prog, out.prog) }
 			}
-			// A check for Windows has nothing left to find.
-			if mode == LD_CHECK || mode == LD_CHECK + LD_PACKAGE { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
+			// A check has nothing left to find, unless something may be missing on the target.
+			if r.prog.errors_only || mode == LD_CHECK || mode == LD_CHECK + LD_PACKAGE { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
 			cx := lw_new(out.prog)
 			if mode & LD_LINUX != 0 { diags = lyc_linux_diags(cx) }
 			if mode & (LD_WASM + LD_CHIP) != 0 { diags = tg_missing(cx, tg_of(mode)) }
+			if h := job.last { append(h.checked, cx) }
 			if len(diags) == 0 { return cx }
 		}
 	}
@@ -173,9 +192,18 @@ fn lyc_compile(path str, job LycJob) ?[]byte {
 			lyc_report_time(clock)
 			return module
 		}
+		if job.mode & LD_ARM != 0 {
+			g := am_generate(am_prepare(cx, funcs), false)
+			lyc_step(clock, "opt, alloc and emit")
+			return am_build(g.out)
+		}
 		p := bk_optimize(cx, funcs, linux)
 		lyc_step(clock, "opt")
 		g := xm_generate(p, false)
+		if h := job.last {
+			append(h.made, p)
+			append(h.code, g)
+		}
 		lyc_step(clock, "alloc and emit")
 		var bytes []byte = []
 		if linux { bytes = el_build(g.out) } else { bytes = pe_build(g.out) }
@@ -238,6 +266,10 @@ fn lyc_form(what str, path str, mode int) bool {
 		if what == "ir" {
 			print(lw_text(cx, funcs))
 		} else {
+			if what == "map" && mode & LD_CHIP != 0 {
+				print(mp_image(lyc_chip_image(cx, funcs, [], "")))
+				return true
+			}
 			if mode & LD_CHIP != 0 {
 				p := rv_prepare(cx, funcs)
 				if what == "opt" { print(bk_text(p, make([]?RaAlloc, len(funcs)), [])) } else if lyc_xtensa(cx) {
@@ -249,14 +281,31 @@ fn lyc_form(what str, path str, mode int) bool {
 			}
 			if mode & LD_WASM != 0 {
 				if what != "opt" {
-					lyc_error("a program for WebAssembly has no homes and no machine code; use `ir` or `opt`")
+					lyc_error("a program for WebAssembly has no homes, no machine code and no map; use `ir` or `opt`")
 					return false
 				}
 				print(bk_text(wm_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), []))
 				return true
 			}
+			if mode & LD_ARM != 0 {
+				p := am_prepare(cx, funcs)
+				if what == "map" {
+					print(mp_text(am_generate(p, false), am_build))
+					return true
+				}
+				listing := make([]str, 0)
+				if what == "code" { listing = am_generate(p, true).listing }
+				print(bk_text(p, make([]?RaAlloc, len(funcs)), listing))
+				return true
+			}
 			p := bk_optimize(cx, funcs, mode & LD_LINUX != 0)
 			lyc_step(clock, "opt")
+			if what == "map" {
+				build := pe_build
+				if mode & LD_LINUX != 0 { build = el_build }
+				print(mp_text(xm_generate(p, false), build))
+				return true
+			}
 			homes := make([]?RaAlloc, len(funcs))
 			if what != "opt" { homes = bk_allocate(p) }
 			lyc_step(clock, "alloc")
@@ -271,77 +320,6 @@ fn lyc_form(what str, path str, mode int) bool {
 	return false
 }
 
-// ---- running ----
-
-// Path of a Windows file as the Linux side of WSL sees it: C:\x\y becomes /mnt/c/x/y.
-fn lyc_wsl_path(p str) str {
-	s := replace(p, "\\", "/")
-	if len(s) > 2 && s[1] == ':' && s[2] == '/' { return "/mnt/${lower(s[..1])}${s[2..]}" }
-	return s
-}
-
-fn lyc_make_executable(path str) {
-	chmod(path, 493) catch e { }
-}
-
-// A number for a path, the same in every run.
-fn lyc_path_hash(path str) int {
-	h := 1469598103934665603
-	for c in ld_key(path) { h = wrapping_mul(h ^ c, 1099511628211) }
-	return h & 9223372036854775807
-}
-
-// Writes the program to a temporary file, runs it and returns its exit code. A Linux program
-// on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
-// parrot). `vars` are for its environment, and `stable` is the source file of `lychee run`, or "".
-fn lyc_run_exe(bytes []byte, args []str, linux bool, vars map[str]str, stable str) int {
-	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
-	keep := env("LYCHEE_EXE") or ""
-	if keep != "" {
-		write_file(keep, str(bytes)) catch e { return 1 }
-		return 0
-	}
-	here := os_name() == "windows"
-	if !linux && !here {
-		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
-		return 1
-	}
-	ext := ".exe"
-	if linux { ext = "" }
-	exe := "${px_temp_name("lychee")}${ext}"
-	data := str(bytes)
-	written := false
-	// `run` of one source file always uses the same path, so the Windows firewall asks about
-	// a server once and remembers the answer. A second run at the same time finds the file in
-	// use and takes the other name.
-	if stable != "" {
-		fixed := px_join(px_temp_dir(), "lychee-run-${lyc_path_hash(stable)}${ext}")
-		written = true
-		write_file(fixed, data) catch e { written = false }
-		if written { exe = fixed }
-	}
-	if !written {
-		write_file(exe, data) catch e {
-			lyc_error("cannot write ${exe}: ${last_error()}")
-			return 1
-		}
-	}
-	lyc_make_executable(exe)
-	line := [exe]
-	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", lyc_wsl_path(exe)] }
-	for a in args { append(line, a) }
-	code := 1
-	r := run(line, RunOptions{env: vars, shared: true}) catch e {
-		lyc_error(e)
-		RunResult{code: 1}
-	}
-	code = r.code
-	// A program that a signal ended has no exit code of its own.
-	if !here && code < 0 { code = 1 }
-	delete_file(exe) catch e { }
-	return code
-}
-
 // ---- the command line ----
 
 struct LycArgs {
@@ -349,6 +327,7 @@ struct LycArgs {
 	linux bool
 	wasm bool
 	chip bool
+	arm bool
 	// that chip is the ESP32-S3
 	s3 bool
 	json bool
@@ -360,7 +339,7 @@ struct LycArgs {
 // Options stand right after the command: after the file, a word belongs to the program run.
 fn lyc_args() LycArgs {
 	all := args()
-	o := LycArgs{linux: os_name() == "linux"}
+	o := LycArgs{linux: os_name() == "linux", arm: tg_on_arm()}
 	// `--json` may stand before or after the command, and before `--target`.
 	k := 1
 	if len(all) > 0 && all[0] == "--json" { k += 1 }
@@ -374,11 +353,12 @@ fn lyc_args() LycArgs {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" && value != "wasm" && value != "esp32c3" && value != "esp32s3" {
-			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target wasm`, `--target esp32c3` or `--target esp32s3`")
+		if value != "windows" && value != "linux" && value != "linux-arm64" && value != "wasm" && value != "esp32c3" && value != "esp32s3" {
+			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target linux-arm64`, `--target wasm`, `--target esp32c3` or `--target esp32s3`")
 			exit(1)
 		}
-		o.linux = value == "linux"
+		o.arm = value == "linux-arm64"
+		o.linux = value == "linux" || o.arm
 		o.wasm = value == "wasm"
 		o.chip = starts_with(value, "esp32")
 		o.s3 = value == "esp32s3"
@@ -393,7 +373,7 @@ fn lyc_args() LycArgs {
 	if len(all) == 0 { return o }
 	o.cmd = all[0]
 	o.rest = all[1..]
-	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code"], o.cmd) {
+	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code", "map"], o.cmd) {
 		o.tests = true
 		o.rest = o.rest[1..]
 	}
@@ -403,6 +383,7 @@ fn lyc_args() LycArgs {
 // The job of a command with its options.
 fn lyc_job(o LycArgs, mode int) LycJob {
 	if o.linux { mode += LD_LINUX }
+	if o.arm { mode += LD_ARM }
 	if o.wasm { mode += LD_WASM }
 	if o.chip { mode += LD_CHIP }
 	if o.s3 { mode += LD_S3 }
@@ -430,7 +411,9 @@ fn lyc_build(o LycArgs) int {
 		return 1
 	}
 	if o.chip { return lyc_chip(path, lyc_job(o, LD_BUILD), out, []) }
-	if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) {
+	job := lyc_job(o, LD_BUILD)
+	job.last = LycHeld{}
+	if bytes := lyc_compile(path, job) {
 		if o.wasm {
 			lyc_write_wasm(bytes, out) catch e {
 				lyc_error(e)
@@ -445,7 +428,8 @@ fn lyc_build(o LycArgs) int {
 		}
 		if o.linux { lyc_make_executable(out) }
 		println("${replace(out, "\\", "/")} (${len(bytes)} bytes)")
-		return 0
+		// Not by returning, which would free what `job` holds.
+		exit(0)
 	}
 	return 1
 }
@@ -467,7 +451,9 @@ fn lyc_interpret(path str, job LycJob, args []str) int {
 		// LYCHEE_SELF: what follows the file are arguments, for `test` too.
 		what := "run"
 		if job.mode & 3 == LD_TEST { what = "test" }
-		again = "env \"LYCHEE_SELF=$0\" ${lyc_shell_quote(exe_path())} ${what} ${lyc_shell_quote(path)}"
+		// By its full path in a program that was started in another directory.
+		rel := lyc_shell_quote(path)
+		again = "env \"LYCHEE_SELF=$0\" ${lyc_shell_quote(exe_path())} ${what} \"\$(if [ -e ${rel} ]; then echo ${rel}; else echo ${lyc_shell_quote(full_path(path) or path)}; fi)\""
 	}
 	if cx := lyc_front(path, job, lyc_clock()) { return vm_run(cx, lw_program(cx), args, again) }
 	return 1
@@ -478,8 +464,8 @@ fn lyc_shell_quote(s str) str {
 }
 
 // Runs what lyc_compile made, as lyc_run_exe does.
-fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, vars map[str]str, stable str) int {
-	if !o.wasm { return lyc_run_exe(bytes, args, o.linux, vars, stable) }
+fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, vars map[str]str, source str) int {
+	if !o.wasm { return lyc_run_exe(bytes, args, o.linux, vars, source) }
 	return lyc_run_wasm(bytes, args) catch e {
 		lyc_error(e)
 		return 1
@@ -518,7 +504,7 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }
-	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code"], o.cmd) {
+	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${lyc_usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1
@@ -533,11 +519,17 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "run" {
 		if o.chip { return lyc_chip(path, lyc_job(o, LD_BUILD), "", o.rest[1..]) }
 		if lyc_interpreted(o) { return lyc_interpret(path, lyc_job(o, LD_BUILD), o.rest[1..]) }
-		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_bytes(o, bytes, o.rest[1..], make(map[str]str), path) }
+		job := lyc_job(o, LD_BUILD)
+		job.last = LycHeld{}
+		if bytes := lyc_compile(path, job) { exit(lyc_run_bytes(o, bytes, o.rest[1..], make(map[str]str), path)) }
 		return 1
 	}
 	// A program that the interpreter runs has started itself again: these are its arguments.
-	if o.cmd == "test" && lyc_interpreted(o) && env("LYCHEE_SELF") != none { return lyc_interpret(path, lyc_job(o, LD_TEST), o.rest[1..]) }
+	if o.cmd == "test" && lyc_interpreted(o) && env("LYCHEE_SELF") != none {
+		job := lyc_job(o, LD_TEST)
+		job.tests = ToOptions{}
+		return lyc_interpret(path, job, o.rest[1..])
+	}
 	if o.cmd == "test" || o.cmd == "check" { return lyc_each(o) }
 	ok := false
 	mode := LD_BUILD

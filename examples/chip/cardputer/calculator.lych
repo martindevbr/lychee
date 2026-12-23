@@ -1,0 +1,345 @@
+// A calculator that stays on an M5Stack Cardputer: formulas with names and functions of your
+// own, and curves.
+//
+//   lychee build --target esp32s3 examples/chip/cardputer/calculator.lych -o calc.bin
+//   esptool write-flash 0x0 calc.bin
+//
+// Type a formula and press Enter. `f(x) = x^2 - 2` keeps a function, `plot f(x)` or
+// `plot sin(x), 0, 10` draws one, `help` says the rest. Fn with the arrows moves in the line and
+// brings back what was typed.
+
+import "std/chip"
+import "std/math"
+import "screen.lych"
+import "keys.lych"
+import "formula.lych"
+
+// Letters are 12 by 16 dots: 20 in a row, 8 rows, of which the last one is for typing.
+const ACROSS = 20
+const ROWS = 7
+
+struct Row {
+	text str
+	colour int
+}
+
+struct Calc {
+	screen Screen
+	keys Keys
+	desk Desk
+	rows []Row
+	typed []str
+	// what is being typed, the place in it, and how far back in what was typed
+	now str
+	at int
+	back int
+}
+
+const PAPER = 0x0841
+const INK = 0xFFFF
+const DIM = 0x8C71
+const GOOD = 0x87F0
+const BAD = 0xFB4D
+const LINE = 0xFE60
+
+// ---- the list ----
+
+// Cuts a text into rows of 20, at a space where there is one.
+fn wrap(text str) []str {
+	out := make([]str, 0)
+	while len(text) > ACROSS {
+		cut := ACROSS
+		for k in 8..ACROSS + 1 { if text[k] == ' ' { cut = k } }
+		append(out, text[..cut])
+		text = trim(text[cut..])
+	}
+	append(out, text)
+	return out
+}
+
+fn say(c Calc, text str, colour int, right bool) {
+	for part in wrap(text) {
+		if right { part = pad_left(part, ACROSS) }
+		append(c.rows, Row{text: part, colour: colour})
+	}
+	while len(c.rows) > ROWS { remove(c.rows, 0) }
+}
+
+fn show_list(c Calc) ! {
+	s := c.screen
+	box(s, 0, 0, WIDTH, HEIGHT, PAPER)
+	for k, r in c.rows { write(s, 1, 1 + k * 16, r.text, r.colour, 2) }
+	y := 1 + ROWS * 16
+	box(s, 0, y - 1, WIDTH, HEIGHT - y + 1, 0x18E6)
+	// A long line shows the part around the place where one types.
+	from := max(0, c.at - ACROSS + 2)
+	shown := c.now[from..min(len(c.now), from + ACROSS - 1)]
+	write(s, 1, y + 3, shown, LINE, 2)
+	box(s, (c.at - from) * 12 - 1, y + 1, 2, 18, INK)
+	screen_show(s)?
+}
+
+// ---- curves ----
+
+struct View {
+	node Node
+	from float
+	to float
+	title str
+}
+
+// The value at x, or a number that is none where the formula has no value.
+fn sample(d Desk, n Node, x float) float {
+	return value(d, n, "x", x, 0) catch e { return 0.0 / 0.0 }
+}
+
+fn show_plot(c Calc, v View) ! {
+	s := c.screen
+	ys := make([]float, 0)
+	good := make([]float, 0)
+	for k in 0..WIDTH {
+		y := sample(c.desk, v.node, v.from + (v.to - v.from) * float(k) / float(WIDTH - 1))
+		append(ys, y)
+		if !is_nan(y) && !is_inf(y) { append(good, y) }
+	}
+	box(s, 0, 0, WIDTH, HEIGHT, PAPER)
+	if len(good) == 0 {
+		write(s, 6, 50, "no value here", BAD, 2)
+		screen_show(s)?
+		return
+	}
+	sort(good, (a, b) => a < b)
+	lo := good[0]
+	hi := good[len(good) - 1]
+	// A few very large values, as those of tan, must not press the rest flat.
+	low := good[len(good) / 10]
+	high := good[len(good) - 1 - len(good) / 10]
+	if hi - lo > 12.0 * (high - low) && high > low {
+		lo = low - 2.0 * (high - low)
+		hi = high + 2.0 * (high - low)
+	}
+	if hi - lo < 1e-12 * max(abs(hi), 1.0) {
+		lo -= 1.0
+		hi += 1.0
+	}
+	space := (hi - lo) * 0.06
+	lo -= space
+	hi += space
+	row := (y float) => int(clamp_float((hi - y) / (hi - lo), -3.0, 3.0) * float(HEIGHT - 1))
+	if lo < 0.0 && hi > 0.0 { box(s, 0, row(0.0), WIDTH, 1, DIM) }
+	if v.from < 0.0 && v.to > 0.0 { box(s, int(0.0 - v.from / (v.to - v.from) * float(WIDTH - 1)), 0, 1, HEIGHT, DIM) }
+	before := 0
+	joined := false
+	for x, y in ys {
+		if is_nan(y) || is_inf(y) {
+			joined = false
+			continue
+		}
+		at := row(y)
+		top := at
+		size := 1
+		// From one dot to the next, but not over a gap from one end to the other.
+		if joined && !((before < 0 && at > HEIGHT) || (before > HEIGHT && at < 0)) {
+			top = min(before, at)
+			size = abs(before - at) + 1
+		}
+		box(s, x, top, 1, size + 1, GOOD)
+		before = at
+		joined = true
+	}
+	write(s, 2, 2, v.title, LINE, 1)
+	write(s, 2, HEIGHT - 9, show(round_to(v.from)), INK, 1)
+	right := show(round_to(v.to))
+	write(s, WIDTH - 6 * len(right), HEIGHT - 9, right, INK, 1)
+	top := show(round_to(hi - space))
+	write(s, WIDTH - 6 * len(top), 2, top, INK, 1)
+	below := show(round_to(lo + space))
+	write(s, WIDTH - 6 * len(below), HEIGHT - 20, below, INK, 1)
+	screen_show(s)?
+}
+
+fn round_to(x float) float {
+	if x == 0.0 { return x }
+	unit := pow(10.0, float(floor(log10(abs(x)))) - 2.0)
+	return float(round(x / unit)) * unit
+}
+
+// Draws until another key: the arrows move, + and - make it larger and smaller.
+fn plot(c Calc, text str) ! {
+	parts := split(text, ",")
+	if len(parts) != 1 && len(parts) != 3 { fail "plot f(x) or plot f(x), 0, 10" }
+	v := View{node: read_formula(parts[0])?, from: -10.0, to: 10.0, title: trim(parts[0])}
+	if len(parts) == 3 {
+		v.from = value(c.desk, read_formula(parts[1])?, "", 0.0, 0)?
+		v.to = value(c.desk, read_formula(parts[2])?, "", 0.0, 0)?
+		if !(v.to > v.from) { fail "the second end must be larger" }
+	}
+	// Says what is wrong with the formula, unless it only has no value in the middle.
+	value(c.desk, v.node, "x", (v.from + v.to) / 2.0 + 0.001, 0) catch e { if contains(e, "yet") || contains(e, "( )") || contains(e, "ends") { fail e } }
+	while true {
+		show_plot(c, v)?
+		k := wait_key(c)?
+		wide := v.to - v.from
+		if k == LEFT || k == ',' {
+			v.from -= wide / 5.0
+			v.to -= wide / 5.0
+		} else if k == RIGHT || k == '/' {
+			v.from += wide / 5.0
+			v.to += wide / 5.0
+		} else if (k == '+' || k == '=' || k == UP || k == ';') && wide > 1e-6 {
+			v.from += wide / 4.0
+			v.to -= wide / 4.0
+		} else if (k == '-' || k == '_' || k == DOWN || k == '.') && wide < 1e9 {
+			v.from -= wide / 2.0
+			v.to += wide / 2.0
+		} else {
+			return
+		}
+	}
+}
+
+// ---- keys ----
+
+// The name of a key, short enough for its place on the picture.
+fn key_name(c int) str {
+	names := ["", "fn", "sh", "ct", "op", "al", "", "", "<-", "tb", "ok"]
+	if c < len(names) { return names[c] }
+	if c == ' ' { return "sp" }
+	if c == ESC { return "esc" }
+	if c >= UP && c <= RIGHT { return ["up", "dn", "lf", "rt"][c - UP] }
+	return str([byte(c)])
+}
+
+// The whole keyboard: a key is green once it was pressed, and says what it gives with Shift or
+// Fn when one of them was held. Enter twice in a row ends it.
+fn try_keys(c Calc) ! {
+	names := make([]str, 0)
+	for place in 0..56 { append(names, key_name(key_meaning(Keys{bus: c.keys.bus}, place))) }
+	seen := make([]bool, 56)
+	enters := 0
+	last := "press every key"
+	while enters < 2 {
+		s := c.screen
+		box(s, 0, 0, WIDTH, HEIGHT, PAPER)
+		count := 0
+		for place in 0..56 {
+			x := place % 14 * 17 + 1
+			y := place / 14 * 24 + 1
+			colour := DIM
+			if seen[place] {
+				colour = GOOD
+				count += 1
+			}
+			box(s, x, y, 16, 22, colour)
+			box(s, x + 1, y + 1, 14, 20, PAPER)
+			write(s, x + 9 - 3 * len(names[place]), y + 7, names[place], colour, 1)
+		}
+		write(s, 2, 102, last, LINE, 2)
+		write(s, 2, 124, "${count} of 56      Enter twice to end", DIM, 1)
+		screen_show(s)?
+		var e ?Event = none
+		while e == none {
+			sleep(3)
+			e = key_event(c.keys)?
+		}
+		if x := e {
+			if !x.down { continue }
+			seen[x.place] = true
+			meaning := key_meaning(c.keys, x.place)
+			names[x.place] = key_name(meaning)
+			last = "key ${names[x.place]}"
+			println("key at", x.place, names[x.place])
+			if meaning == ENTER { enters += 1 } else { enters = 0 }
+		}
+	}
+}
+
+fn wait_key(c Calc) !int {
+	while true {
+		k := key(c.keys)?
+		if k != 0 { return k }
+		sleep(5)
+	}
+	return 0
+}
+
+fn enter(c Calc) {
+	text := trim(c.now)
+	c.now = ""
+	c.at = 0
+	c.back = 0
+	if text == "" { return }
+	if len(c.typed) == 0 || c.typed[len(c.typed) - 1] != text { append(c.typed, text) }
+	if len(c.typed) > 40 { remove(c.typed, 0) }
+	println("> ${text}")
+	if text == "clear" {
+		c.rows = []
+		return
+	}
+	say(c, text, INK, false)
+	if text == "help" {
+		for t in ["f(x) = x^2 - 2", "plot f(x)", "plot sin(x), 0, 10", "sqrt sin cos tan exp ln log abs", "names  keys  clear"] { say(c, t, DIM, false) }
+		return
+	}
+	if text == "keys" {
+		try_keys(c) catch e { say(c, e, BAD, false) }
+		return
+	}
+	if text == "names" {
+		for n, v in c.desk.values { say(c, "${n} = ${show(v)}", DIM, false) }
+		for n, f in c.desk.functions { say(c, "${n}(${f.of})", DIM, false) }
+		return
+	}
+	if starts_with(text, "plot ") {
+		plot(c, text[5..]) catch e {
+			say(c, e, BAD, false)
+			println(e)
+		}
+		return
+	}
+	out := line(c.desk, text) catch e {
+		println(e)
+		say(c, e, BAD, false)
+		return
+	}
+	println(out)
+	say(c, out, GOOD, true)
+}
+
+fn press(c Calc, k int) {
+	if k == ENTER {
+		enter(c)
+	} else if k == BACK {
+		if c.at > 0 {
+			c.now = c.now[..c.at - 1] + c.now[c.at..]
+			c.at -= 1
+		}
+	} else if k == ESC {
+		c.now = ""
+		c.at = 0
+	} else if k == LEFT {
+		c.at = max(c.at - 1, 0)
+	} else if k == RIGHT {
+		c.at = min(c.at + 1, len(c.now))
+	} else if k == UP || k == DOWN {
+		if k == UP { c.back = min(c.back + 1, len(c.typed)) } else { c.back = max(c.back - 1, 0) }
+		c.now = ""
+		if c.back > 0 { c.now = c.typed[len(c.typed) - c.back] }
+		c.at = len(c.now)
+	} else if k >= 32 && k < 127 && len(c.now) < 200 {
+		c.now = c.now[..c.at] + str([byte(k)]) + c.now[c.at..]
+		c.at += 1
+	}
+}
+
+fn main() ! {
+	c := Calc{screen: screen_open()?, keys: keys_open()?, desk: new_desk(), rows: [], typed: []}
+	say(c, "Lychee calculator", LINE, false)
+	say(c, "try: plot sin(x)/x", DIM, false)
+	say(c, "or:  help", DIM, false)
+	println("ready")
+	while true {
+		show_list(c)?
+		press(c, wait_key(c)?)
+	}
+}

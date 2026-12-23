@@ -64,6 +64,9 @@ const LF_UNKNOWN = 32
 // makes the lists that a local owns (see lw_own_slots)
 const LF_MAKES = 64
 
+// The name of a field in a read that must find it empty (lower_fields.lych).
+const LW_UNSET = "?unset"
+
 // Static objects.
 // a string literal: [len][cap][address of the bytes][bytes][0]
 const LS_STR = 0
@@ -71,6 +74,8 @@ const LS_STR = 0
 const LS_TAG = 1
 // a named function used as a value: one word, the address of its code; num is the function
 const LS_FUNC = 2
+// the bytes of a text and nothing else, for the system to read: no object (back_parts.lych)
+const LS_BYTES = 3
 
 struct LwStatics {
 	kinds []int
@@ -117,6 +122,8 @@ struct LwCx {
 	// __new32, __new48 and __alloc_as
 	alloc []int
 	main_failed int
+	// index of __trap, which never returns, or -1
+	trap int
 	putm int
 }
 
@@ -159,6 +166,8 @@ struct LwLower {
 	addr int
 	// slots whose lists nothing but the local itself can reach
 	alone []bool
+	// slots that an assignment changes
+	assigned []bool
 	// the locals that hold no reference and the uses that hand one on
 	plan BwPlan
 	// integer `+ - *` stop on overflow; off in the internal functions of the standard

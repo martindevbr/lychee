@@ -194,7 +194,7 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 - `headers` of the response has lower-case names. A header that appears more than once has its values joined with `, `. `type` is the `Content-Type` header, `""` when there is none. The same struct is what an `http_serve` handler returns.
 - `http_fetch` takes the method in any case and header names in any case. The client adds `Host`, `User-Agent: lychee`, `Accept: */*` and `Content-Length` unless the map has them. `http_post` sets `Content-Type`.
 - Bodies come with `Content-Length`, chunked transfer encoding, or up to the end of the connection. `HEAD`, 204 and 304 answers have no body. 1xx answers before the real one are skipped.
-- Redirects (301, 302, 303, 307, 308) are followed up to 10 times; then the call fails with `too many redirects`. A 303, and a 301 or 302 answer to a POST, continue as a GET without a body. `Authorization` and `Cookie` are not sent to another host.
+- Redirects (301, 302, 303, 307, 308) are followed up to 10 times; then the call fails with `too many redirects`. A 303, and a 301 or 302 answer to a POST, continue as a GET without a body. When the host, the port or the scheme changes, only these headers of the program go along: `Accept` and `Accept-*`, `Cache-Control`, `Pragma`, `Content-Type`, `-Length`, `-Encoding`, `-Language`, `Range`, `User-Agent`. All others (`Authorization`, `Cookie`, `X-Api-Key`, ...) may hold a secret and stay behind; the body goes along with a 307 or 308.
 - Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. Resolved names are kept for a minute.
 - The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
 - `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
@@ -241,15 +241,23 @@ struct RunOptions {                       every field may be left out
 	shared bool                           it uses this program's input and outputs; nothing is collected
 	timeout int                           milliseconds until it is stopped; 0 for no limit
 	keep int                              bytes of each output that are kept; 0 keeps all
+	dir str                               the directory it runs in; "" is this one
+	output str                            a file for both outputs, in place of collecting them
+	memory int                            the most bytes of memory; 0 for no limit
+	detached bool                         only for proc_start of std/proc
 }
 ```
 
 - At the time limit the program is stopped, with the programs it started when its outputs are collected (on Windows, always), and `timed_out` is true. What it had written by then is in `out` and `err`.
 - With `keep`, a longer output keeps its first three quarters of that many bytes and the last quarter, with the line `[... 1234 bytes left out ...]` between them. An endless program then costs no more memory than that, about 1 MB and what arrives at once.
+- `dir` is for the program: a relative path of the program itself or of `output` is meant from the directory of this one. `output` is made anew each time, and `out` and `err` are then empty.
+- `memory` holds on Windows for the program and all it starts together, on Linux for each process. An allocation past it fails.
 - With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 - For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
 
 `os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`.
+
+To ask how a program is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
 
@@ -473,7 +481,7 @@ On large lists of structs, `sort_by` is several times faster than `sort` with a 
 A program can run functions on several threads at once. Threads share nothing: each one has its own memory, and a value goes from one thread to another only as a copy. Two threads can never change the same list, map or struct, so there are no data races and no locks to write.
 
 ```
-spawn(f, value) int      runs f(value) on a new thread and returns its number; value is copied
+spawn(f, a, b) int       runs f(a, b) on a new thread and returns its number; the values are copied
 spawn(f) int             the same for a function without parameters
 wait(t)                  waits until thread t has finished
 make(chan T) chan T      a channel that carries values of type T
@@ -491,10 +499,10 @@ cpus() int               number of processors the program may use
 ```
 
 - `f` must return nothing. It may be fallible: an error that leaves it is printed as `error in thread: ...` and ends only that thread. To get results back, pass a channel: `spawn(work, Job{lo: 0, hi: 100, out: results})`, then `recv(results)?`.
-- `f` takes at most one parameter. Pass several values in a struct.
+- After `f` comes one value for each of its parameters, checked as in a call of `f`. They travel as one value, as a struct of them would.
 - The copy is deep: lists, maps, structs, enums, optionals and strings inside the value are copied too. Changing the copy never changes the original. Two references to the same list inside one value arrive as two separate lists.
 - A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other.
-- Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as the argument instead.
+- Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as arguments instead.
 - `send` on a closed channel stops the program with a located message.
 - A channel made without a size takes any number of values, so a producer that is much faster than its consumers fills memory: give it a size, `make(chan T, 100)`. A thread that sends to its own full channel waits for ever.
 - `select` takes nothing out: call `recv` on the channel it names. The channels may carry different types. Where several threads receive from the same channel, another may be faster: use `recv(c, 0)` there, which does not wait.
@@ -628,7 +636,7 @@ fn double(n int) int { return n * 2 }
 
 apply(double, 21)                       // 42
 var op fn(int) int = double             // in a variable
-fs[0](5)   adder(3)(4)   (t.op)(1, 2)   // a call of any value that is a function
+fs[0](5)   adder(3)(4)   t.ops[0].run(1, 2)   // a call of any value that is a function
 handlers := [double, square]            // in a list
 struct Route { path str, handler fn(str) str }
 r.handler("x")                          // called through a field
@@ -781,6 +789,8 @@ test "total" {
 | `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, those that are a struct or an enum must be given |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
+A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
+
 Structs, enums, lists, maps and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
 
 String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes: `'\n'`, `'\\'`, `'\''`. Interpolation: `"x=${expr}"` accepts any value.
@@ -792,6 +802,8 @@ Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, log
 Floats support `+ - * /` and comparisons. An int next to a float becomes a float: `x * 2`, `x + n`. `/` on ints rounds toward zero and `%` takes the sign of its left side; [Numbers](#numbers) has every rule.
 
 Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i].field += 1`. Copies of a range: `xs[a..b]`, `s[a..]`, `s[..b]`.
+
+Operands, arguments, the fields of a struct literal and the elements of a list are evaluated from left to right, and each has its value before the next one is evaluated. A map literal evaluates all of its keys first, then all of its values. `&&`, `||` and `or` evaluate the right side only when it is needed. In `place = value`, the parts of the place come first, then the value.
 
 ## Control flow
 
@@ -858,6 +870,8 @@ v := f() or 0                  // use a default value
 v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
 v := f() catch e { -1 }        // or ends with a value of the same type as the call
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
+v := f() or continue           // also break, return and return x: leave when there is no value
+v := f() or g() or 0           // the first that has a value
 ```
 
 `return f()` in a fallible function passes the error of `f` up without needing `?`.
@@ -873,6 +887,7 @@ A `?T` holds a `T` or `none`. Use it with:
 ```
 if v := maybe { use(v) } else { }     // v is the plain T inside the block
 v := maybe or default_value
+line := read_line() or break          // also continue, return and return x; the same for m[k]
 if maybe == none { }
 var cur ?Node = none
 ```
@@ -913,7 +928,7 @@ sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)  
 reverse(xs)   swap(xs, i, j)        in place
 bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()
-spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
+spawn(f, a, b) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
 ```
 
 Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.
@@ -928,6 +943,9 @@ file_exists(path str) bool    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
 full_path(path str) !str      with links and `..` resolved
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
+file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
+replace_file(path str, data str) !     readers find the old contents or the new, never a part
+lock_file(path str, ms int) !int      for this program alone; fails when another has it for longer than ms     unlock_file(lock int)
 last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break
 ```
@@ -1165,6 +1183,7 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 
   A line counts only when every statement on it ran, so `if n < 0 { fail "negative" }` is listed until a test makes it fail. The lines of the tests themselves are not counted, nor is a program that stops before its end. With several files or directories there is one report for all: a statement ran when a test of any of them ran it.
 - `--slow` lists the five slowest tests with their milliseconds.
+- A test may start its own program, with `run([exe_path(), "child"])`: then the first test has to end the child, `if len(args()) > 0 { ...; exit(0) }`, on an error as well (`or`, `catch`, not `?`). A child that goes on runs every test, and that one too. So that this cannot go on without end, a test program that has started itself 5 times stops with exit code 2.
 - `--bench` runs each test again and again and prints the median and the best time of one run: a benchmark is a test, chosen with `--only`. The checks inside it are timed too.
 - `--seed N` repeats the random numbers of a failed test. Every run starts `random()` somewhere else, and a failure of a test that used it ends with the `--seed` to give. So a test with random inputs is a loop:
 

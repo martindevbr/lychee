@@ -50,3 +50,9 @@ Items of the list that are finished, with the version. What an item left open is
 | 19.7 Limits against cheap attacks | sizes, slow clients, connections per address, seeded hashes, regex searches in line with the text | 0.11 to 0.17 |
 | 19.9 Reproducible builds | CI compares the compiler built on both systems, byte by byte | 0.15 |
 | 4.2, 4.5 TCP, TLS and UDP for programs | `std/net`, `wss://` in `ws_connect`, answers in pieces with `http_stream` | 0.17 |
+| 14.1 PostgreSQL | `std/postgres`: a pool, typed rows level with libpq, SCRAM and checked TLS | 0.18 |
+| 14.4 Spreadsheets | `std/xlsx` | 0.18 |
+| 17.3 Documents that are true | `check_docs.py` runs in CI what the pages claim | 0.18 |
+| 18.7 Statistics | `std/stats`, `std/special`, `std/fourier` | 0.18 |
+| Logs, jobs, processes | `std/log`, `std/jobs`, `std/proc` | 0.18 |
+| 20.1 A bus for chips and Linux | `std/bus`, tried on an ESP32-S3 with a screen, a keyboard and a motion sensor | 0.18 |

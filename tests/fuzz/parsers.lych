@@ -26,6 +26,9 @@ import "std/tls"
 import "std/fs"
 import "std/compress"
 import "std/net"
+import "std/postgres"
+import "std/mail"
+import "std/ai"
 import "std/zip"
 import "std/xlsx"
 
@@ -472,6 +475,264 @@ fn t_net(r Rnd) str {
 	net_close(c)
 	__os_sock_close(fds[1])
 	return ""
+}
+
+// Arrays of PostgreSQL become JSON, and database URLs keep their password to themselves.
+fn t_postgres(r Rnd) str {
+	for given in ["{1,NULL,-3}", "{a,\"b,\\\"c\",NULL,\"NULL\"}", "[0:1]={NaN,1.5}", "{{t},{f}}"] {
+		text := mutate(r, given, ["{", "}", ",", "\"", "\\", "NULL", "=", "[1:2]="])
+		// Elements as text; json ones are taken as the server gives them.
+		elem := [16, 17, 23, 25, 701, 1184, 1700][below(r, 7)]
+		out := __pg_list(elem, text) catch e { continue }
+		if elem == 25 || elem == 1700 { json_parse(out) catch e { return "an array that is no JSON: ${json_quote(out)}" } }
+	}
+	url := mutate(r, "postgres://ann%40x:hunter2@db.example.com:5432/shop?sslmode=require&pool=3&require_auth=md5,none", [":", "@", "/", "?", "&", "%", "[", "]", "sslmode=disable", "=", "hunter2"])
+	c := __pg_conf(url) catch e {
+		if find(e, "hunter2") >= 0 { return "a password in an error" }
+		return ""
+	}
+	if !c.tls && find(url, "disable") < 0 { return "no TLS for another machine" }
+	return ""
+}
+
+enum Shade {
+	Pale
+	Mixed(int)
+}
+
+struct Cell {
+	i int
+	f float
+	b bool
+	y byte
+	s str
+	oi ?int
+	of ?float
+	ob ?bool
+	os ?str
+}
+
+struct Tree {
+	i int
+	l []int
+	m map[str]float
+	e Shade
+	c ?Cell
+	j Json
+	oj ?Json
+}
+
+const ROW_VALUES = "0
+-1
+255
+007
+-
+ 7
+123456789012345678
+9223372036854775808
+-9223372036854775808
+1.5
+0.30000000000000004
+1e-400
+.5
++5
+NaN
+true
+TRUE
+off
+null
+[]
+{}
+[1,\"2\",\" 3 \"]
+{\"a\":1.5,\"b\":\"2\"}
+Pale
+{\"Mixed\":4}
+\"[1]\"
+{\"i\":1,\"f\":2,\"b\":true,\"y\":\"3\",\"s\":\"\\u00e9\"}"
+
+// A row read straight into a struct is what the same row gives as JSON, and nothing is refused
+// that JSON takes.
+fn rows_agree[T](r Rnd, names []str, good []str, loose bool) str {
+	text := make([]byte, 0)
+	push(text, "before")
+	cells := __row_names[T]()
+	at := make([]int, len(cells), __ROW_NONE)
+	j := make([]byte, 0)
+	append(j, '{')
+	from := below(r, len(names))
+	for k in 0..len(names) {
+		i := (k + from) % len(names)
+		if below(r, 30) == 0 { continue }
+		if len(j) > 1 { append(j, ',') }
+		__json_quote(j, names[i])
+		append(j, ':')
+		if below(r, 15) == 0 && !loose {
+			push(j, "null")
+			at[i] = __ROW_NULL
+			continue
+		}
+		v := good[i]
+		if below(r, 6) == 0 { v = pick(r, split(ROW_VALUES, "\n")) }
+		if below(r, 12) == 0 { v = mutate(r, v, [" ", "[", "]", "{", "}", "\"", ",", ":", "-", "0", "\\u", "e5"]) }
+		__json_quote(j, v)
+		at[i] = (len(text) << 32) | len(v)
+		push(text, v)
+	}
+	append(j, '}')
+	push(text, "behind")
+	assert cells == names
+	row := __Row{text: str(text), at: at, loose: loose}
+	why := ""
+	fast := make([]T, 0)
+	append(fast, __row_dec[T](row) catch e {
+		why = "no"
+		json_decode_any[T](str(j), loose) catch e { return "" }
+	})
+	slow := json_decode_any[T](str(j), loose) catch e { return "a row is taken that JSON refuses: ${str(j)}: ${e}" }
+	if why != "" { return "a row is refused that JSON takes: ${str(j)}" }
+	if "${fast[0]}" != "${slow}" { return "a row reads as another value: ${str(j)}" }
+	return ""
+}
+
+fn json_decode_any[T](text str, loose bool) !T {
+	if loose { return __json_decode_loose[T](text)? }
+	return __json_decode_row[T](text)?
+}
+
+fn t_rows(r Rnd) str {
+	flat := ["i", "f", "b", "y", "s", "oi", "of", "ob", "os"]
+	why := rows_agree[Cell](r, flat, ["12", "0.1", "true", "7", "x", "-3", "2e3", "false", ""], below(r, 2) == 0)
+	if why != "" { return why }
+	return rows_agree[Tree](r, ["i", "l", "m", "e", "c", "j", "oj"], ["12", "[1, 2]", "{\"a\":1.5}", "Pale", "{\"i\":1,\"f\":2,\"b\":true,\"y\":\"3\",\"s\":\"\"}", "[1]", "x"], false)
+}
+
+// Answers of language models, in pieces that are damaged, moved, doubled and cut.
+fn t_ai(r Rnd) str {
+	messages := below(r, 2) == 0
+	all := [
+		"{\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"One\"},\"finish_reason\":null}],\"usage\":null}",
+		"{\"model\":\"m\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\" tw\\u00f6 \",\"reasoning_content\":\"hm\",\"reasoning_details\":[{\"a\":1}]}}]}",
+		"{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"a\",\"function\":{\"name\":\"f\",\"arguments\":\"\"}}]}}]}",
+		"{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"x\\\":\"}},{\"index\":1,\"id\":\"b\",\"extra_content\":{\"s\":\"t\"},\"function\":{\"name\":\"g\",\"arguments\":{\"y\":2}}}]}}]}",
+		"{\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"1}\"}}]}}]}",
+		"{\"choices\":[{\"delta\":{},\"finish_reason\":\"tool_calls\"}]}",
+		"{\"choices\":[],\"usage\":{\"prompt_tokens\":2e1,\"completion_tokens\":1e300,\"prompt_tokens_details\":{\"cached_tokens\":-1}}}",
+	]
+	if messages {
+		all = [
+			"{\"type\":\"message_start\",\"message\":{\"model\":\"m\",\"content\":[],\"usage\":{\"input_tokens\":12,\"cache_read_input_tokens\":5,\"output_tokens\":1}}}",
+			"{\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Hm\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"Eq==\"}}",
+			"{\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"One\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"citations_delta\",\"citation\":{\"a\":1}}}",
+			"{\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\" tw\\u00f6 \"}}",
+			"{\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"a\",\"name\":\"f\",\"input\":{}}}",
+			"{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"x\\\":\"}}",
+			"{\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"1}\"}}",
+			"{\"type\":\"content_block_stop\",\"index\":2}",
+			"{\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_details\":null},\"usage\":{\"output_tokens\":7}}",
+		]
+	}
+	hurt := below(r, 4) > 0
+	if hurt {
+		at := below(r, len(all))
+		words := ["{", "}", "[", "]", "null", "\"", "1e999", "-1", "\"index\":", "\"error\":{\"message\":\"x\"},", "\\ud800", "\\u0000", "tool_use", "text", "stop", "\xff"]
+		all[at] = mutate(r, all[at], words)
+		if below(r, 3) == 0 { all[at] = "{\"type\":\"${rnd_text(r)}\",\"new\":[${all[below(r, len(all))]}]}" }
+		if below(r, 3) == 0 { swap(all, below(r, len(all)), below(r, len(all))) }
+		if below(r, 3) == 0 { remove(all, below(r, len(all))) }
+	}
+	a := AiReader{messages: messages}
+	text := ""
+	for x in all { text += __ai_feed(a, x, false) catch e { return ai_bad_error(e) } }
+	m := __ai_finish(a) catch e { return ai_bad_error(e) }
+	if !hurt && (m.text != "One twö " || m.calls[0].input != "{\"x\":1}" || (messages && a.input != 17)) { return "the wrong answer: ${m}" }
+	if text != m.text { return "pieces ${json_quote(text)} are not the text ${json_quote(m.text)}" }
+	if a.input < 0 || a.output < 0 || a.cached < 0 { return "tokens below zero" }
+	// What goes back is a request in good form, whatever came.
+	chat := [AiMessage{role: "user", text: "\xffhi"}, m]
+	for c in m.calls {
+		json_decode[map[str]Json](c.input) catch e { return "a call with ${c.input}" }
+		append(chat, AiMessage{role: "tool", id: c.id, text: rnd_text(r)})
+	}
+	for form in [true, false] {
+		body := __ai_body(form, "m", "", chat, [], "", 1, "") catch e { return e }
+		json_parse(body) catch e { return "a request that is no JSON: ${e} ${body}" }
+		if __ai_utf8(__ai_quote(rnd_text(r)), 0) < 0 { return "" }
+	}
+	__ai_json_in(rnd_text(r))
+	url := mutate(r, "https://example.com:443/v1/messages?k=hunter2", ["http:", "//", "@", "localhost", "127.0.0.1", "?", "#", "/chat/completions", "[", "]", ":", "\r\n", " "])
+	place := __ai_address(url) catch e {
+		if find(e, "hunter2") >= 0 { return "a secret in an error" }
+		return ai_bad_error(e)
+	}
+	t := place.target
+	if !t.secure && !__ai_is_near(t.host) { return "plain http to ${t.host}" }
+	return ""
+}
+
+fn rnd_text(r Rnd) str {
+	return mutate(r, "```json\n{\"a\": \"ü☂\"}\n```", ["<think>", "</think>", "\xff", "\xf0\x9f", "\"", "\\", "```", "\x00"])
+}
+
+fn ai_bad_error(e str) str {
+	if ai_code(e) == "" || contains(e, "\n") || len(e) > 700 { return "an error in the wrong form: ${json_quote(e)}" }
+	return ""
+}
+
+// Addresses, URLs and whole messages: whatever goes in, what comes out has only the headers of
+// ours and lines that may be sent.
+fn t_mail(r Rnd) str {
+	odd := ["<", ">", "@", "\"", "\\", ",", "\r\n", "\n", "=?", "?=", " ", "\xff", "\xf0\x9f", ".", "\r\n.\r\n", "\x00", "é", "日本", "From "]
+	who := mutate(r, "Ann \"X\" Lée <ann.lee@mail.example.com>", odd)
+	if a := opt_address(who) {
+		if find(a, "\r") >= 0 || find(a, "\n") >= 0 || find(a, " ") >= 0 || find(a, ">") >= 0 || len(split(a, "@")) != 2 { return "an address that is none: ${json_quote(a)}" }
+	}
+	url := mutate(r, "smtp://ann%40x:hunter2@mail.example.com:587/?auth=login&name=app.example.com&timeout=9", [":", "@", "/", "?", "&", "%", "=", "tls=off", "localhost", "hunter2", "\r\n"])
+	if e := error_of(__mail_conf(url)) {
+		if find(e, "hunter2") >= 0 { return "a password in an error" }
+	}
+	if c := opt_conf(url) {
+		if c.clear && !__mail_near(c.host) { return "no TLS for another machine" }
+	}
+	m := Mail{from: "a@example.com", to: [one_in(r, "Ann \"X\" Lée <ann.lee@mail.example.com>", odd)], subject: one_in(r, "Olá, how are you?", odd), text: mutate(r, "One\r\n.two\nthree = 3 \n", odd), html: mutate(r, "<p>日本</p>", odd)}
+	m.files = [MailFile{name: one_in(r, "a \"b\" ç.pdf", odd), data: mutate(r, "123", odd)}]
+	m.headers = {one_in(r, "X-Thing", [":", " ", "\n", "Bcc"]): one_in(r, "some words, and more", odd)}
+	out := __mail_out(m, none) catch e { return "" }
+	for c in out.data {
+		if c > 126 || c == 0 { return "a byte that mail does not carry" }
+	}
+	for line in split(out.data, "\r\n") {
+		if len(line) > 998 || find(line, "\r") >= 0 || find(line, "\n") >= 0 { return "a line that must not be sent" }
+	}
+	head := split(out.data, "\r\n\r\n")[0]
+	n := 0
+	for line in split(head, "\r\n") {
+		if !starts_with(line, " ") {
+			n += 1
+			if find(line, ": ") < 1 { return "a header line without a name" }
+		}
+	}
+	if n != 8 { return "${n} headers in place of 8" }
+	sent := __mail_dots(out.data)
+	if starts_with(sent, ".") || contains(sent, "\r\n.\r\n") { return "a message that ends early" }
+	return ""
+}
+
+// Changed only at times: one part that is refused hides what the others would do.
+fn one_in(r Rnd, s str, tokens []str) str {
+	if below(r, 4) > 0 { return s }
+	return mutate(r, s, tokens)
+}
+
+fn opt_address(s str) ?str {
+	return mail_address(s) catch e { return none }
+}
+
+fn opt_conf(url str) ?MailConf {
+	return __mail_conf(url) catch e { return none }
 }
 
 fn t_ws(r Rnd) str {
@@ -947,6 +1208,7 @@ fn run_case(c Case) int {
 	r := c.r
 	t := c.target
 	if t == "json" { c.bad = t_json(r) }
+	if t == "rows" { c.bad = t_rows(r) }
 	if t == "form" { c.bad = t_form(r) }
 	if t == "url" { c.bad = t_url(r) }
 	if t == "csv" { c.bad = t_csv(r) }
@@ -962,6 +1224,9 @@ fn run_case(c Case) int {
 	if t == "response" { c.bad = t_response(r) }
 	if t == "pieces" { c.bad = t_pieces(r) }
 	if t == "events" { c.bad = t_events(r) }
+	if t == "mail" { c.bad = t_mail(r) }
+	if t == "postgres" { c.bad = t_postgres(r) }
+	if t == "ai" { c.bad = t_ai(r) }
 	if t == "net" { c.bad = t_net(r) }
 	if t == "ws" { c.bad = t_ws(r) }
 	if t == "pem" { c.bad = t_pem(r, c.pem) }

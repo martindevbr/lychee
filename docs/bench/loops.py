@@ -24,7 +24,7 @@ def build(d):
     subprocess.run([lychee, "build", str(HERE / "loops.lych"), "-o", out[0][1]], check=True, stdout=subprocess.DEVNULL)
     if shutil.which("gcc"):
         out.append(("C (gcc -O2)", d + "/c" + EXE))
-        subprocess.run(["gcc", "-O2", str(HERE / "loops.c"), "-o", out[-1][1]], check=True)
+        subprocess.run(["gcc", "-O2", str(HERE / "loops.c"), "-lm", "-o", out[-1][1]], check=True)
     rustc = shutil.which("rustc") or os.path.expanduser("~/.cargo/bin/rustc")
     if os.path.exists(rustc):
         for name, extra in (("Rust", []), ("Rust, checked", ["-C", "overflow-checks=on"])):

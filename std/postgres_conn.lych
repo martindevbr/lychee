@@ -1,0 +1,343 @@
+// Part of std/postgres: the address of a database, opening a connection, and who is who.
+
+import "std/net"
+import "std/net_conn"
+import "std/fs"
+import "std/url"
+import "std/x509"
+import "std/crypto"
+import "std/encoding"
+import "std/postgres_wire"
+import "std/postgres_md5"
+
+// What a database URL says.
+struct PgConf {
+	host str
+	port int
+	user str
+	password str
+	database str
+	app str
+	tls bool
+	// Ways of proving who we are that the server may ask for.
+	scram bool
+	md5 bool
+	clear bool
+	nothing bool
+	// Refuse a server that does not tie the password to its certificate.
+	bind bool
+	limit int
+	pool int
+}
+
+fn __pg_url_error(what str) str {
+	return "postgres: bad database URL: ${what} (08001)"
+}
+
+// postgres://user:password@host:port/database?sslmode=verify-full&pool=10. No message shows any
+// of its text but the names of settings, since a password may stand at the wrong place.
+fn __pg_conf(url str) !PgConf {
+	c := PgConf{port: 5432, scram: true, nothing: true, limit: 30000, pool: 10}
+	from := find(url, "://")
+	if from < 0 || (url[..from] != "postgres" && url[..from] != "postgresql") { fail __pg_url_error("it must start with postgres://") }
+	rest := url[from + 3..]
+	end := len(rest)
+	for i, x in rest {
+		if x == '/' || x == '?' || x == '#' {
+			end = i
+			break
+		}
+	}
+	at := -1
+	for i in 0..end {
+		if rest[i] == '@' { at = i }
+	}
+	if at >= 0 {
+		who := rest[..at]
+		colon := find(who, ":")
+		if colon >= 0 {
+			c.password = __url_unescape(who[colon + 1..])
+			who = who[..colon]
+		}
+		c.user = __url_unescape(who)
+	}
+	hint := "it is postgres://user:password@host:port/database, with special characters of the password written as %XX"
+	u := url_parse("postgres://" + rest[at + 1..]) catch e { fail __pg_url_error(hint) }
+	if c.user == "" { fail __pg_url_error("no user; ${hint}") }
+	c.host = lower(u.host)
+	if u.port != 0 { c.port = u.port }
+	c.database = c.user
+	if len(u.path) > 1 { c.database = __url_unescape(u.path[1..]) }
+	near := __pg_is_near(c.host)
+	c.tls = !near
+	for k, v in query_parse(u.query) {
+		if k == "sslmode" {
+			if v == "disable" {
+				c.tls = false
+			} else if v == "require" || v == "verify-ca" || v == "verify-full" {
+				c.tls = true
+			} else {
+				fail __pg_url_error("sslmode is disable, or require, verify-ca or verify-full, which all check the certificate; allow and prefer are not there, since anybody on the way can turn TLS off in them")
+			}
+		} else if k == "sslrootcert" {
+			if v != "system" {
+				pem := read_file(v) catch e { fail __pg_url_error("sslrootcert: ${e}") }
+				net_trust(c.host, pem) catch e { fail __pg_url_error("sslrootcert: ${e}") }
+			}
+		} else if k == "channel_binding" {
+			if v != "prefer" && v != "require" { fail __pg_url_error("channel_binding is prefer or require") }
+			c.bind = v == "require"
+		} else if k == "require_auth" {
+			c.scram = false
+			c.nothing = false
+			for way in split(v, ",") {
+				if way == "scram-sha-256" {
+					c.scram = true
+				} else if way == "md5" {
+					c.md5 = true
+				} else if way == "password" {
+					c.clear = true
+				} else if way == "none" {
+					c.nothing = true
+				} else {
+					fail __pg_url_error("require_auth is a list of scram-sha-256, md5, password, none")
+				}
+			}
+		} else if k == "application_name" {
+			c.app = v
+		} else if k == "connect_timeout" {
+			c.limit = 1000 * __pg_count(k, v)?
+		} else if k == "pool" {
+			c.pool = max(__pg_count(k, v)?, 1)
+		} else {
+			// Its name is not shown: behind a ? in a password that was not encoded, it is a part of it.
+			fail __pg_url_error("an unknown setting, or a character of the password that must be written as %XX; the settings are sslmode, sslrootcert, channel_binding, require_auth, application_name, connect_timeout, pool")
+		}
+	}
+	if c.bind && !c.tls { fail __pg_url_error("channel_binding=require needs TLS") }
+	return c
+}
+
+fn __pg_count(name str, v str) !int {
+	if !is_digits(v) || len(v) > 5 { fail __pg_url_error("${name} is a whole number") }
+	return parse_int(v)?
+}
+
+// This machine: what is sent there does not cross a network.
+fn __pg_is_near(host str) bool {
+	if host == "localhost" || host == "[::1]" { return true }
+	parts := split(host, ".")
+	return len(parts) == 4 && parts[0] == "127" && all(parts, p => is_digits(p) && len(p) < 4)
+}
+
+// Opens a connection for an application: TLS, the proof of who we are, and the settings that
+// the form of the answers depends on.
+fn __pg_connect(conf PgConf, limit int) !PgConn {
+	n := net_connect(conf.host, conf.port) catch e { fail "postgres: ${e} (08001)" }
+	p := PgConn{net: n, limit: conf.limit}
+	__pg_enter(conf, p) catch e {
+		__net_end(n)
+		fail e
+	}
+	__pg_settings(p, limit, "set client_encoding to 'UTF8'; set timezone to 'UTC'; set datestyle to 'ISO, MDY'; set intervalstyle to 'postgres'; set bytea_output to 'hex'; set extra_float_digits to 1; ") catch e {
+		__net_end(n)
+		fail e
+	}
+	return p
+}
+
+// Changes settings, and the time for a statement to limit. This itself has the time in p.limit.
+fn __pg_settings(p PgConn, limit int, sql str) ! {
+	a := __pg_simple(p, "${sql}set statement_timeout to ${limit}")?
+	if a.error != "" { fail a.error }
+	// An end that came too early is not the one of these.
+	if a.tag != "SET" || a.ends != len(split(sql, ";")) { __pg_strange(p)? }
+	p.limit = limit
+}
+
+fn __pg_enter(conf PgConf, p PgConn) ! {
+	__pg_begin(p, conf.limit)?
+	if conf.tls {
+		__pg_send(p, bytes("\x00\x00\x00\x08\x04\xd2\x16\x2f"))?
+		__pg_need(p, 1)?
+		said := p.net.buf[p.net.pos]
+		p.net.pos += 1
+		// What the server says without TLS may come from anybody, so an error text is not shown.
+		if said != 'S' { __pg_broken(p, "${conf.host} does not offer TLS; sslmode=disable in the URL sends everything in the clear", "08001")? }
+		name := conf.host
+		net_tls(p.net, name) catch e {
+			more := ""
+			if find(e, "trusted authority") >= 0 { more = "; sslrootcert=FILE in the URL names the authority of the server" }
+			fail "postgres: ${e}${more} (08001)"
+		}
+		__pg_begin(p, conf.limit)?
+	}
+	out := make([]byte, 0)
+	put_u32(out, 0)
+	put_u32(out, 196608)
+	for x in ["user", conf.user, "database", conf.database, "client_encoding", "UTF8"] { __pg_put_text(out, x)? }
+	if conf.app != "" {
+		__pg_put_text(out, "application_name")?
+		__pg_put_text(out, conf.app)?
+	}
+	append(out, 0)
+	__pg_close_message(out, 0)?
+	__pg_send(p, out)?
+	__pg_prove(conf, p)?
+	// ReadyForQuery, after settings and the key for cancelling, which is not used.
+	while true {
+		__pg_next(p, 65536)?
+		if p.kind == 'Z' {
+			__pg_ready(p)?
+			return
+		}
+		if p.kind == 'E' { fail __pg_error(p)? }
+		if p.kind != 'S' && p.kind != 'K' && p.kind != 'N' { __pg_broken(p, "an unexpected message of the server", "08P01")? }
+	}
+}
+
+// ---- who we are ----
+
+// Answers what the server asks until it says yes.
+fn __pg_prove(conf PgConf, p PgConn) ! {
+	proved := false
+	while true {
+		__pg_next(p, 65536)?
+		if p.kind == 'E' { fail __pg_error(p)? }
+		if p.kind == 'N' || p.kind == 'v' { continue }
+		if p.kind != 'R' { __pg_broken(p, "an unexpected message of the server", "08P01")? }
+		way := __pg_int(p, 4)?
+		if way == 0 {
+			if !proved && !conf.nothing { __pg_refuse(p, "it lets us in without asking who we are", "none")? }
+			if !proved && conf.bind { __pg_refuse(p, "it asks for no password, and channel_binding=require is set", "")? }
+			return
+		}
+		if proved { __pg_broken(p, "an unexpected message of the server", "08P01")? }
+		if way == 10 {
+			if !conf.scram { __pg_refuse(p, "it asks for the password by SCRAM", "scram-sha-256")? }
+			__pg_no_password(conf, p)?
+			__pg_scram(conf, p)?
+		} else if way == 5 {
+			if !conf.md5 || conf.bind { __pg_refuse(p, "it asks for the password as an MD5 sum, which can be guessed quickly by who sees it", "md5")? }
+			__pg_no_password(conf, p)?
+			if p.end - p.at != 4 { __pg_broken(p, "an unexpected message of the server", "08P01")? }
+			salt := p.net.buf[p.at..p.end]
+			inner := bytes(__pg_md5(bytes(conf.password + conf.user)))
+			for b in salt { append(inner, b) }
+			__pg_password(p, "md5${__pg_md5(inner)}\x00")?
+		} else if way == 3 {
+			if !conf.clear || conf.bind { __pg_refuse(p, "it asks for the password in the clear", "password")? }
+			__pg_no_password(conf, p)?
+			if find(conf.password, "\x00") >= 0 { __pg_broken(p, "a zero byte in the password", "28P01")? }
+			__pg_password(p, conf.password + "\x00")?
+		} else {
+			__pg_broken(p, "the server asks for a way of signing in that is not supported (number ${way})", "28000")?
+		}
+		proved = true
+	}
+}
+
+fn __pg_refuse(p PgConn, what str, way str) ! {
+	more := ""
+	if way != "" { more = "; require_auth=${way} in the URL allows it" }
+	__pg_broken(p, "the server ${p.net.host} was refused: ${what}${more}", "28000")?
+}
+
+fn __pg_no_password(conf PgConf, p PgConn) ! {
+	if conf.password == "" { __pg_broken(p, "the server asks for a password, and the URL has none", "28P01")? }
+}
+
+fn __pg_password(p PgConn, data str) ! {
+	out := make([]byte, 0)
+	at := __pg_open_message(out, 'p')
+	push(out, data)
+	__pg_close_message(out, at)?
+	__pg_send(p, out)?
+}
+
+// The data for tls-server-end-point (RFC 5929): the hash of the certificate, by the function of
+// its signature, but SHA-256 for the weak ones. A server that signs in another way has none here.
+fn __pg_binding(p PgConn) []byte {
+	if !p.net.secure { return [] }
+	der := __tls_cert(p.net.tls)
+	x := x509_parse(der) catch e { return [] }
+	if ends_with(x.sig_alg, "sha384") { return sha384(der) }
+	if ends_with(x.sig_alg, "sha512") { return sha512(der) }
+	if x.sig_alg == "" { return [] }
+	return sha256(der)
+}
+
+// SCRAM-SHA-256 (RFC 5802, RFC 7677): the password does not leave this machine, and the server
+// has to show that it knows it too. Over TLS the proof is tied to the server's certificate, when
+// the server can do that (SCRAM-SHA-256-PLUS). The password is used as its bytes are: SASLprep
+// would change only some letters outside of ASCII.
+fn __pg_scram(conf PgConf, p PgConn) ! {
+	plain := false
+	plus := false
+	while p.at < p.end && p.net.buf[p.at] != 0 {
+		name := __pg_text(p)?
+		if name == "SCRAM-SHA-256" { plain = true }
+		if name == "SCRAM-SHA-256-PLUS" { plus = true }
+	}
+	cert := __pg_binding(p)
+	bound := plus && len(cert) > 0
+	if conf.bind && !bound { __pg_refuse(p, "it cannot tie the password to its certificate, and channel_binding=require is set", "")? }
+	if !plain && !bound { __pg_broken(p, "the server offers no way of signing in that is supported", "28000")? }
+	// 'n': we cannot bind; 'y': we could, but the server did not offer it, which it notices when
+	// somebody on the way took the offer out.
+	head := "n,,"
+	way := "SCRAM-SHA-256"
+	if len(cert) > 0 { head = "y,," }
+	if bound {
+		head = "p=tls-server-end-point,,"
+		way = "SCRAM-SHA-256-PLUS"
+	}
+	nonce := base64_encode(random_bytes(18))
+	first := "n=,r=${nonce}"
+	out := bytes(way)
+	append(out, 0)
+	put_u32(out, len(head) + len(first))
+	push(out, head)
+	push(out, first)
+	__pg_password(p, str(out))?
+
+	said := __pg_sasl(p, 11)?
+	r := __pg_field(p, said, 0, "r")?
+	salt := base64_decode(__pg_field(p, said, 1, "s")?) or []
+	rounds := parse_int(__pg_field(p, said, 2, "i")?) or 0
+	if !starts_with(r, nonce) || len(r) == len(nonce) || len(salt) == 0 { __pg_broken(p, "the server's part of SCRAM is wrong", "28000")? }
+	// Few rounds make the proof easy to guess from, and many would keep this program busy.
+	if rounds < 4096 || rounds > 2000000 { __pg_broken(p, "the server asks for ${rounds} rounds of SCRAM; 4096 to 2000000 are accepted", "28000")? }
+	salted := pbkdf2_sha256(bytes(conf.password), salt, rounds, 32)
+	key := hmac_sha256(salted, bytes("Client Key"))
+	bind := bytes(head)
+	if bound {
+		for b in cert { append(bind, b) }
+	}
+	last := "c=${base64_encode(bind)},r=${r}"
+	all_said := bytes("${first},${said},${last}")
+	proof := hmac_sha256(sha256(key), all_said)
+	for i in 0..32 { proof[i] = byte(proof[i] ^ key[i]) }
+	__pg_password(p, "${last},p=${base64_encode(proof)}")?
+
+	// Without this answer anybody could play the server.
+	end := __pg_sasl(p, 12)?
+	shown := base64_decode(__pg_field(p, end, 0, "v")?) or []
+	if !same_bytes(shown, hmac_sha256(hmac_sha256(salted, bytes("Server Key")), all_said)) { __pg_broken(p, "the server did not show that it knows the password", "28000")? }
+}
+
+// The text of the next message of SCRAM, of the kind that has to come now.
+fn __pg_sasl(p PgConn, want int) !str {
+	__pg_next(p, 65536)?
+	while p.kind == 'N' { __pg_next(p, 65536)? }
+	if p.kind == 'E' { fail __pg_error(p)? }
+	if p.kind != 'R' || __pg_int(p, 4)? != want { __pg_broken(p, "an unexpected message of the server", "08P01")? }
+	return __as_str(p.net.buf)[p.at..p.end]
+}
+
+// The value of the field at a place of "r=...,s=...,i=...".
+fn __pg_field(p PgConn, text str, i int, name str) !str {
+	parts := split(text, ",")
+	if i >= len(parts) || !starts_with(parts[i], name + "=") { __pg_broken(p, "the server's part of SCRAM is wrong", "28000")? }
+	return parts[i][2..]
+}

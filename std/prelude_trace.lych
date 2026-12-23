@@ -54,7 +54,7 @@ fn __fault_text(what str, sp int, pc int) str {
 		while e < len(t) && t[e] != 10 && t[e] != 32 { e += 1 }
 		name = t[5..e]
 	}
-	return "trap: ${what} in ${name}\n${t}"
+	return __trap_text("trap: ${what} in ", name, t)
 }
 
 // True when pc is an address in the code of the program.
@@ -64,13 +64,13 @@ fn __in_code(pc int) bool {
 
 // A failed `?` or `fail` in main: the error, the place and the calls that led there.
 fn __main_failed(e str) {
-	__eprint("error: ${e}\n${__trace(__sp(), __pc(), false)}")
+	__eprint(__trap_text("error: ", e, __trace(__sp(), __pc(), false)))
 	exit(1)
 }
 
 // ---- stack traces ----
 // When a program stops on an error, __trace lists the calls that led there. It walks the
-// stack with a table the compiler writes into every program (xm_trace_table in compiler/x64.lych):
+// stack with a table the compiler writes into every program (compiler/x64_trace.lych, which describes it):
 // for each function, its code, the bytes between its stack pointer and its return address,
 // and the line of each call. Running code never reads the table.
 
@@ -88,104 +88,129 @@ fn __str_at(p int, n int) str {
 	return __take_str(r)
 }
 
-// The entry of the function whose code holds offset off, or 0.
+// ---- the table ----
+
+fn __tr_word(p int) int {
+	return __ld(p) & 4294967295
+}
+
+// The number at p, with how many bytes it takes in the top byte.
+fn __tr_num(p int) int {
+	v := 0
+	n := 0
+	while true {
+		b := __ldb(p + n)
+		v = v | ((b & 127) << (7 * n))
+		n += 1
+		if b < 128 { break }
+	}
+	return v | (n << 56)
+}
+
+const __TR_VALUE = 72057594037927935
+
+// Reads numbers one after the other: at[0] is the address of the next one.
+fn __tr_next(at []int) int {
+	r := __tr_num(at[0])
+	at[0] = at[0] + (r >> 56)
+	return r & __TR_VALUE
+}
+
+// The address of the entry of the function whose code holds offset off, or 0.
 fn __tr_func(t int, off int) int {
 	lo := 0
-	hi := __ld(t) - 1
+	hi := __tr_word(t) - 1
 	while lo <= hi {
 		mid := (lo + hi) / 2
-		e := t + 16 + mid * 24
-		if off < __ld(e) & 4294967295 {
-			hi = mid - 1
-		} else if off >= __ld(e) >> 32 {
-			lo = mid + 1
-		} else {
-			return e
+		if off < __tr_word(t + 16 + mid * 8) { hi = mid - 1 } else { lo = mid + 1 }
+	}
+	if hi < 0 { return 0 }
+	e := t + 16 + hi * 8
+	if off - __tr_word(e) >= __tr_num(t + __tr_word(e + 4)) & __TR_VALUE { return 0 }
+	return e
+}
+
+fn __tr_text(t int, at int) str {
+	p := t + __tr_word(t + 4) + at
+	n := __tr_num(p)
+	return __str_at(p + (n >> 56), n & __TR_VALUE)
+}
+
+// What the table says about the place at offset off of the code, in out from `to` on: [bytes between rsp
+// and the return address] [name of the function] [file] [line, 0 for not known] [copy it
+// stands in]. With fault it is an instruction that faulted, not the return address of a call:
+// inside the prologue only the steps done so far count. False outside of the program.
+fn __tr_look(t int, off int, fault bool, out []int, to int) bool {
+	e := __tr_func(t, off)
+	if e == 0 { return false }
+	rel := off - __tr_word(e)
+	at := [t + __tr_word(e + 4)]
+	__tr_next(at)
+	depth := __tr_next(at)
+	name := __tr_next(at)
+	code := 0
+	so_far := 0
+	for _ in 0..__tr_next(at) {
+		code += __tr_next(at)
+		by := __tr_next(at)
+		if code <= rel { so_far += by }
+	}
+	line := 0
+	file := 0
+	copy := 0
+	pushed := 0
+	found := false
+	if fault {
+		depth = so_far
+	} else {
+		code = 0
+		for _ in 0..__tr_next(at) {
+			code += __tr_next(at)
+			if code > rel { break }
+			f := __tr_next(at)
+			line += (f >> 3) ^ (0 - (f >> 2 & 1))
+			if f & 1 != 0 {
+				file = __tr_next(at)
+				copy = __tr_next(at)
+			}
+			pushed = 0
+			if f & 2 != 0 { pushed = __tr_next(at) }
+			if code == rel {
+				found = true
+				break
+			}
 		}
 	}
-	return 0
-}
-
-// The address of the site word of the call that returns to offset rel of the function at
-// entry e, or 0.
-fn __tr_site(t int, e int, rel int) int {
-	s := t + (__ld(e + 16) & 4294967295) * 8
-	lo := 0
-	hi := (__ld(s) & 4294967295) - 1
-	while lo <= hi {
-		mid := (lo + hi) / 2
-		w := __ld(s + 8 + mid * 8)
-		at := w & 16777215
-		if rel < at {
-			hi = mid - 1
-		} else if rel > at {
-			lo = mid + 1
-		} else {
-			return s + 8 + mid * 8
-		}
+	if !found {
+		line = 0
+		copy = 0
+		pushed = 0
 	}
-	return 0
+	out[to + 0] = (depth + pushed) * 8
+	out[to + 1] = name
+	out[to + 2] = file
+	out[to + 3] = line
+	out[to + 4] = copy
+	return true
 }
 
-// Bytes between rsp and the return address at offset rel of the function, for a fault:
-// inside the prologue only the instructions done so far count.
-fn __tr_depth(t int, e int, rel int) int {
-	b := t + (__ld(e + 16) >> 32) * 8
-	d := 0
-	for i in 0..__ld(b) {
-		w := __ld(b + 8 + i * 8)
-		if (w >> 32) & 4294967295 <= rel { d = w & 4294967295 }
-	}
-	return d
+// "  at f (file:line)" for the function whose name is at a place of the texts, or "" for a
+// function of the runtime.
+fn __tr_line(t int, name int, file int, line int) str {
+	if name == 0 { return "" }
+	if line == 0 { return "  at ${__tr_text(t, name)}" }
+	where := __tr_text(t, __tr_word(t + __tr_word(t + 12) + file * 4))
+	return "  at ${__tr_text(t, name)} (${where}:${line})"
 }
 
-fn __tr_text(t int, w int) str {
-	p := t + w * 8
-	return __str_at(p + 8, __ld(p))
-}
-
-// The entry of the inlined copy that the site word at address s belongs to, or 0.
-fn __tr_copy(t int, e int, s int) int {
-	sites := t + (__ld(e + 16) & 4294967295) * 8
-	list := __ld(sites) >> 32
-	if s == 0 || list == 0 { return 0 }
-	return __tr_half(t, list + (s - sites - 8) / 8)
-}
-
-// Half word k of the table.
-fn __tr_half(t int, k int) int {
-	return (__ld(t + (__ld(t + 8) >> 32) * 8 + k / 2 * 8) >> (k % 2 * 32)) & 4294967295
-}
-
-// "  at f (file:line)" for the function whose name is at word n of the table and the call of
-// site word w, or "" for a function of the runtime.
-fn __tr_line(t int, name int, w int) str {
-	n := __tr_text(t, name)
-	if starts_with(n, "__lambda") {
-		n = "function literal"
-	} else if starts_with(n, "__test_") {
-		n = "test"
-	} else if starts_with(n, "__") {
-		return ""
-	}
-	b := make([]byte, 0)
-	push(b, "  at ")
-	// Instances of generic functions carry their arguments; a quote marks a renamed function.
-	for c in n {
-		if c == 40 { break }
-		if c != 39 { append(b, c) }
-	}
-	line := (w >> 44) & 1048575
-	files := t + (__ld(t + 8) & 4294967295) * 8
-	f := (w >> 32) & 4095
-	if w >= 0 && line != 0 && f < __ld(files) {
-		push(b, " (")
-		push(b, __tr_text(t, __ld(files + 8 + f * 8)))
-		push(b, ":")
-		push(b, __itoa(line))
-		push(b, ")")
-	}
-	return str(b)
+// "file:line" of the call that led to the function whose stack pointer is sp and that has pc in
+// its code.
+fn __trap_place(sp int, pc int) str {
+	t := __trace_table()
+	at := make([]int, 5)
+	if !__tr_look(t, pc - __code_start(), false, at, 0) { return "?" }
+	if !__tr_look(t, __ld(sp + at[0]) - __code_start(), false, at, 0) || at[3] == 0 { return "?" }
+	return "${__tr_text(t, __tr_word(t + __tr_word(t + 12) + at[2] * 4))}:${at[3]}"
 }
 
 fn __tr_more(out []byte, n int, what str) {
@@ -198,9 +223,9 @@ fn __tr_more(out []byte, n int, what str) {
 // The lines "  at f (file:line)" of the calls that led to the frame whose stack pointer is
 // sp, innermost first. pc is a return address in that frame's function, or with fault, the
 // instruction that faulted, which may sit in the middle of the prologue. Frames of one line
-// that repeat, as in a deep recursion, are counted instead of listed. A frame with the
-// same function and call as the one before reuses its lines, so that the half a million
-// frames of a stack overflow are walked without building a string for each.
+// that repeat, as in a deep recursion, are counted instead of listed. A stack overflow has
+// millions of frames and few places: what the table says about a place is kept for the next
+// frame there, and a frame at the same place as the one before reuses its lines.
 fn __trace(sp int, pc int, fault bool) str {
 	t := __trace_table()
 	base := __code_start()
@@ -209,38 +234,34 @@ fn __trace(sp int, pc int, fault bool) str {
 	same := 0
 	shown := 0
 	hidden := 0
-	first := fault
+	// The places looked up last, and the 5 words that __tr_look tells of each.
+	known := make([]int, 320)
+	places := make([]int, 64)
 	// The lines of the last frame: one, and before it one for each copy it stands in.
 	lines := make([]str, 0)
-	le := 0
-	ls := -1
+	before := 0
 	for k in 0..16777216 {
-		e := __tr_func(t, pc - base)
-		if e == 0 { break }
-		rel := pc - base - (__ld(e) & 4294967295)
-		depth := __ld(e + 8) & 4294967295
-		s := 0
-		if first {
-			depth = __tr_depth(t, e, rel)
-		} else {
-			s = __tr_site(t, e, rel)
-			if s != 0 { depth += ((__ld(s) >> 24) & 255) * 8 }
+		slot := (pc ^ (pc >> 6)) & 63
+		if places[slot] != pc || k == 0 {
+			if !__tr_look(t, pc - base, fault && k == 0, known, slot * 5) { break }
+			places[slot] = pc
+			if fault && k == 0 { places[slot] = 0 }
 		}
-		first = false
-		if e != le || s != ls {
+		at := slot * 5
+		if pc != before || k == 1 {
 			lines = []
-			w := -1
-			if s != 0 { w = __ld(s) }
-			c := __tr_copy(t, e, s)
+			file := known[at + 2]
+			line := known[at + 3]
+			c := known[at + 4]
 			while c != 0 {
-				append(lines, __tr_line(t, __tr_half(t, c + 1), w))
-				at := __tr_half(t, c + 2)
-				w = ((at >> 20) << 32) | ((at & 1048575) << 44)
-				c = __tr_half(t, c)
+				p := [t + __tr_word(t + 8) + c]
+				c = __tr_next(p)
+				append(lines, __tr_line(t, __tr_next(p), file, line))
+				file = __tr_next(p)
+				line = __tr_next(p)
 			}
-			append(lines, __tr_line(t, __ld(e + 8) >> 32, w))
-			le = e
-			ls = s
+			append(lines, __tr_line(t, known[at + 1], file, line))
+			before = pc
 		}
 		for line in lines {
 			if line == "" {
@@ -258,8 +279,8 @@ fn __trace(sp int, pc int, fault bool) str {
 				shown += 1
 			}
 		}
-		pc = __ld(sp + depth)
-		sp = sp + depth + 8
+		pc = __ld(sp + known[at + 0])
+		sp = sp + known[at + 0] + 8
 	}
 	__tr_more(out, same, " more frames of the line above\n")
 	__tr_more(out, hidden, " more frames\n")

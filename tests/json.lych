@@ -337,3 +337,111 @@ test "conversion frees its memory" {
 	}
 	assert live_objects() == before
 }
+
+struct Rule {
+	for str
+	match []str
+	in ?int
+	or bool
+	if fn(int) int
+	fn int
+	enum str
+	struct float
+	type str
+	none bool
+}
+
+test "fields named like keywords" {
+	r := Rule{for: "a", match: ["b"], in: 3, or: true, if: x => x + 1, fn: 7, enum: "e", type: "t"}
+	assert r.for == "a" && r.match[0] == "b" && r.in == 3 && r.or && r.if(1) == 2
+	r.fn += 1
+	x := r.fn
+	y := r.for
+	assert x == 8 && y == "a" && !r.none
+	assert "${r.enum}${r.struct}" == "e0.0"
+	n := (r.in or r.fn)
+	assert n == 3
+}
+
+struct Quoted {
+	for str
+	in []int
+	or ?Quoted
+	fn int
+}
+test "keyword fields in JSON" {
+	q := json_decode[Quoted]("{\"for\": \"x\", \"in\": [1], \"or\": {\"for\": \"y\", \"in\": [], \"fn\": 2}, \"fn\": 1}")?
+	assert q.for == "x" && q.in == [1] && q.fn == 1
+	if o := q.or { assert o.fn == 2 }
+	assert json_encode(q) == "{\"for\":\"x\",\"in\":[1],\"or\":{\"for\":\"y\",\"in\":[],\"or\":null,\"fn\":2},\"fn\":1}"
+}
+
+test "texts of every length with something to escape at every place" {
+	for n in 0..40 {
+		for at in 0..n + 1 {
+			for c in ["\"", "\\", "\n", "\x00", "\x1f", " ", "\x7f", "\x80", "\xff", "!", "#", "[", "]"] {
+				s := "é"[..n % 2] + "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr"[..at] + c + "\x81bcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr"[..n - at]
+				q := json_quote(s)
+				assert json_decode[str](q)? == s
+				assert json_text(json_parse(q)?) == q
+				// Escapes for these alone, one after another.
+				long := 0
+				if c == "\"" || c == "\\" || c == "\n" { long = 1 }
+				if c == "\x00" || c == "\x1f" { long = 5 }
+				assert len(q) == len(s) + 2 + long
+				json_decode[str](q[..len(q) - 1]) catch e {
+					assert contains(e, "unterminated string")
+					continue
+				}
+				assert false
+			}
+		}
+	}
+}
+
+test "numbers one byte at a time" {
+	for x in ["0", "-1", "12.5", "-0.25", "123456789012345678", "1234567890123456789.5", "1e5", "0.1e-3"] {
+		assert json_decode[float](x)? == parse_float(x)?
+		assert json_decode[[]float]("[${x},${x} ]")? == [parse_float(x)?, parse_float(x)?]
+	}
+	for x in ["-", "1.", ".5", "1.5.2", "1-", "1.e5", "+1", "1e", "--1", "1.5-"] {
+		json_decode[float](x) catch e { continue }
+		assert false
+	}
+}
+
+struct Names {
+	a int
+	abcd str
+	abcdefgh int
+	abcdefghijklmn int
+	a_name_of_more_than_sixteen int
+	z ?str
+}
+
+test "keys in any order and form, and a text that ends anywhere" {
+	want := Names{a: 1, abcd: "x", abcdefgh: 2, abcdefghijklmn: 3, a_name_of_more_than_sixteen: 4, z: "y"}
+	text := json_encode(want)
+	assert json_decode[Names](text)? == want
+	assert json_decode[[]Names]("[${text},${text}]")? == [want, want]
+	for cut in 0..len(text) {
+		json_decode[Names](text[..cut]) catch e { continue }
+		assert false
+	}
+	assert json_decode[Names](replace(replace(text, ",", " ,\n\t"), ":", " : "))? == want
+	assert json_decode[Names](replace(text, "\"abcd\"", "\"\\u0061bcd\""))? == want
+	parts := split(text[1..len(text) - 1], ",")
+	reverse(parts)
+	assert json_decode[Names]("{${join(parts, ",")}}")? == want
+	// The last of two, and keys that begin like others.
+	assert json_decode[Names]("{\"a\":7,\"abcde\":0,${text[1..]}")? == want
+	assert json_decode[Names]("{${text[1..len(text) - 1]},\"a\":1,\"\":[{}],\"zz\":0}")? == want
+	wrong := {"{\"a\":1 \"abcd\":\"x\"}": "expected ',' or '}' at position 7", "{,\"a\":1}": "expected a key at position 1", "{\"a\":1,}": "expected a key at position 7", "{\"a\"1}": "expected ':' at position 4", "{\"a\":1,\"abcd\":\"x\"}": "field \"abcdefgh\": missing"}
+	for bad, why in wrong {
+		json_decode[Names](bad) catch e {
+			assert ends_with(e, why)
+			continue
+		}
+		assert false
+	}
+}

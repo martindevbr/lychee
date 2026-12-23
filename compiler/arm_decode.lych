@@ -1,0 +1,424 @@
+// Decodes ARM64 instructions, for the simulator. Written from the manual and not from arm_asm.lych, so that each checks the other.
+//
+// Covers what arm_*.lych emits and some of what surrounds it, not the whole instruction set: the
+// rest is AD_NONE, which stops the simulator.
+
+const AD_NONE = 0
+// d = n + m, d = n - m, with the shift of m; the ones after set the flags
+const AD_ADD = 1
+const AD_SUB = 2
+const AD_ADDS = 3
+const AD_SUBS = 4
+const AD_AND = 5
+const AD_ORR = 6
+const AD_EOR = 7
+const AD_ANDS = 8
+// the second operand is turned around bit by bit
+const AD_BIC = 9
+const AD_ORN = 10
+// with a constant: imm
+const AD_ADDI = 11
+const AD_SUBI = 12
+const AD_ADDSI = 13
+const AD_SUBSI = 14
+const AD_ANDI = 15
+const AD_ORRI = 16
+const AD_EORI = 17
+const AD_ANDSI = 18
+const AD_MOV = 19
+const AD_MOVK = 20
+const AD_ADR = 21
+// d = n * m + a, a - n * m
+const AD_MADD = 22
+const AD_MSUB = 23
+const AD_SMULH = 24
+const AD_UMULH = 25
+const AD_SDIV = 26
+const AD_UDIV = 27
+const AD_LSLV = 28
+const AD_LSRV = 29
+const AD_ASRV = 30
+const AD_RORV = 31
+// a field of n: imm is the rotation, a the last bit
+const AD_SBFM = 32
+const AD_UBFM = 33
+const AD_EXTR = 34
+// the condition is in imm
+const AD_CSEL = 35
+const AD_CSINC = 36
+const AD_CSINV = 37
+const AD_CSNEG = 38
+// d = n + m + carry (imm 0, and 1 with flags), d = n - m - 1 + carry (2, and 3 with flags)
+const AD_ADC = 39
+// memory: size in bytes; mode AM_
+const AD_LDR = 40
+// sign extended to 64 bits
+const AD_LDRS = 41
+const AD_STR = 42
+const AD_LDRD = 43
+const AD_STRD = 44
+const AD_LDP = 45
+const AD_STP = 46
+const AD_LDPD = 47
+const AD_STPD = 48
+const AD_LDAXR = 49
+const AD_STLXR = 50
+const AD_LDAR = 51
+const AD_STLR = 52
+const AD_B = 60
+const AD_BL = 61
+const AD_BCOND = 62
+const AD_CBZ = 63
+const AD_CBNZ = 64
+const AD_TBZ = 65
+const AD_TBNZ = 66
+const AD_BR = 67
+const AD_BLR = 68
+const AD_RET = 69
+const AD_SVC = 70
+const AD_BRK = 71
+const AD_NOP = 72
+const AD_DMB = 73
+const AD_CLREX = 74
+const AD_FADD = 80
+const AD_FSUB = 81
+const AD_FMUL = 82
+const AD_FDIV = 83
+const AD_FCMP = 84
+const AD_FMOV = 85
+const AD_FNEG = 86
+const AD_FABS = 87
+const AD_FSQRT = 88
+const AD_FMOVDX = 89
+const AD_FMOVXD = 90
+const AD_SCVTF = 91
+const AD_FCVTZS = 92
+
+// How the address of a memory access is made.
+// n + imm
+const AN_OFFSET = 0
+// n + imm, which then goes into n
+const AN_PRE = 1
+// n, which then becomes n + imm
+const AN_POST = 2
+// n + m shifted by `shift`
+const AN_INDEX = 3
+
+struct AdInst {
+	op int
+	// registers; 31 is zero and 32 the stack pointer. a is a third source, or the second
+	// register of a pair, or for an exclusive store the one that tells how it went
+	rd int
+	rn int
+	rm int
+	ra int
+	imm int
+	// bytes of an access; for other instructions 8, or 4 for the forms on 32 bits
+	size int
+	// how an address is made (AN_); 1 for adrp, and for the form of add with the stack pointer
+	mode int
+	// kind (0 lsl, 1 lsr, 2 asr, 3 ror) << 6 | count
+	shift int
+}
+
+fn _bits(w int, hi int, lo int) int {
+	return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
+}
+
+fn _signed(v int, n int) int {
+	return (v << (64 - n)) >> (64 - n)
+}
+
+// Register 31 as the stack pointer.
+fn _sp(r int) int {
+	if r == 31 { return 32 }
+	return r
+}
+
+// The constant of a logical instruction from its 13 bits: DecodeBitMasks of the manual.
+fn ad_bitmask(n int, immr int, imms int, size int) int {
+	v := (n << 6) | (imms ^ 63)
+	len_ := 6
+	while len_ > 0 && (v >> len_) & 1 == 0 { len_ -= 1 }
+	esize := 1 << len_
+	s := imms & (esize - 1)
+	r := immr & (esize - 1)
+	// s + 1 ones, turned r to the right inside a piece, then repeated.
+	piece := 0
+	for k in 0..s + 1 {
+		at := (k - r) & (esize - 1)
+		piece = piece | (1 << at)
+	}
+	out := 0
+	at := 0
+	while at < size * 8 {
+		out = out | (piece << at)
+		at += esize
+	}
+	return out
+}
+
+fn _data_imm(w int, i AdInst) {
+	kind := _bits(w, 25, 23)
+	wide := _bits(w, 31, 31) == 1
+	i.size = 4
+	if wide { i.size = 8 }
+	i.rd = _bits(w, 4, 0)
+	i.rn = _bits(w, 9, 5)
+	if kind < 2 {
+		i.op = AD_ADR
+		i.size = 8
+		i.imm = _signed((_bits(w, 23, 5) << 2) | _bits(w, 30, 29), 21)
+		// A page: mode 1.
+		i.mode = _bits(w, 31, 31)
+		if i.mode == 1 { i.imm = i.imm << 12 }
+	} else if kind == 2 {
+		i.op = [AD_ADDI, AD_ADDSI, AD_SUBI, AD_SUBSI][_bits(w, 30, 29)]
+		i.imm = _bits(w, 21, 10)
+		if _bits(w, 22, 22) == 1 { i.imm = i.imm << 12 }
+		i.rn = _sp(i.rn)
+		if _bits(w, 29, 29) == 0 { i.rd = _sp(i.rd) }
+	} else if kind == 4 {
+		i.op = [AD_ANDI, AD_ORRI, AD_EORI, AD_ANDSI][_bits(w, 30, 29)]
+		i.imm = ad_bitmask(_bits(w, 22, 22), _bits(w, 21, 16), _bits(w, 15, 10), i.size)
+		if i.op != AD_ANDSI { i.rd = _sp(i.rd) }
+	} else if kind == 5 {
+		at := 16 * _bits(w, 22, 21)
+		v := _bits(w, 20, 5) << at
+		opc := _bits(w, 30, 29)
+		i.op = AD_MOV
+		i.imm = v
+		if opc == 0 { i.imm = v ^ -1 }
+		if opc == 1 { i.op = AD_NONE }
+		if opc == 3 {
+			i.op = AD_MOVK
+			i.shift = at
+		}
+		if !wide && opc != 3 { i.imm = i.imm & 0xFFFFFFFF }
+	} else if kind == 6 {
+		opc := _bits(w, 30, 29)
+		if opc == 0 { i.op = AD_SBFM }
+		if opc == 2 { i.op = AD_UBFM }
+		i.imm = _bits(w, 21, 16)
+		i.ra = _bits(w, 15, 10)
+	} else if kind == 7 {
+		i.op = AD_EXTR
+		i.rm = _bits(w, 20, 16)
+		i.imm = _bits(w, 15, 10)
+	}
+}
+
+fn _data_reg(w int, i AdInst) {
+	i.size = 4
+	if _bits(w, 31, 31) == 1 { i.size = 8 }
+	i.rd = _bits(w, 4, 0)
+	i.rn = _bits(w, 9, 5)
+	i.rm = _bits(w, 20, 16)
+	i.ra = _bits(w, 14, 10)
+	top := _bits(w, 28, 24)
+	if top == 0x0A {
+		k := _bits(w, 30, 29)
+		i.shift = (_bits(w, 23, 22) << 6) | _bits(w, 15, 10)
+		if _bits(w, 21, 21) == 0 { i.op = [AD_AND, AD_ORR, AD_EOR, AD_ANDS][k] } else if k < 2 { i.op = [AD_BIC, AD_ORN][k] }
+	} else if top == 0x0B {
+		i.op = [AD_ADD, AD_ADDS, AD_SUB, AD_SUBS][_bits(w, 30, 29)]
+		if _bits(w, 21, 21) == 0 {
+			i.shift = (_bits(w, 23, 22) << 6) | _bits(w, 15, 10)
+		} else {
+			// Extended register: only the whole register, shifted by up to 4.
+			if _bits(w, 14, 13) != 3 { i.op = AD_NONE }
+			i.shift = _bits(w, 12, 10)
+			i.mode = 1
+			i.rn = _sp(i.rn)
+			if _bits(w, 29, 29) == 0 { i.rd = _sp(i.rd) }
+		}
+	} else if top == 0x1A {
+		what := _bits(w, 23, 21)
+		if what == 4 {
+			i.imm = _bits(w, 15, 12)
+			k := (_bits(w, 30, 30) << 1) | _bits(w, 10, 10)
+			if _bits(w, 11, 11) == 0 && _bits(w, 29, 29) == 0 { i.op = [AD_CSEL, AD_CSINC, AD_CSINV, AD_CSNEG][k] }
+		} else if what == 0 && _bits(w, 15, 10) == 0 && i.size == 8 {
+			i.op = AD_ADC
+			i.imm = _bits(w, 30, 29)
+		} else if what == 6 && _bits(w, 30, 29) == 0 {
+			k := _bits(w, 15, 10)
+			if k == 2 { i.op = AD_UDIV }
+			if k == 3 { i.op = AD_SDIV }
+			if k >= 8 && k <= 11 { i.op = AD_LSLV + k - 8 }
+		}
+	} else if top == 0x1B {
+		k := _bits(w, 23, 21)
+		sub := _bits(w, 15, 15)
+		if k == 0 {
+			i.op = AD_MADD
+			if sub == 1 { i.op = AD_MSUB }
+		}
+		if k == 2 && sub == 0 { i.op = AD_SMULH }
+		if k == 6 && sub == 0 { i.op = AD_UMULH }
+	}
+}
+
+fn _memory(w int, i AdInst) {
+	i.rd = _bits(w, 4, 0)
+	i.rn = _sp(_bits(w, 9, 5))
+	i.rm = _bits(w, 20, 16)
+	float := _bits(w, 26, 26) == 1
+	group := _bits(w, 29, 27)
+	if group == 5 {
+		// Pairs, of 8 bytes, or of 16 for vectors.
+		wide := _bits(w, 31, 30)
+		if (float && wide == 0) || (!float && wide != 2) || wide == 3 { return }
+		i.size = 8
+		if float && wide == 2 { i.size = 16 }
+		i.ra = _bits(w, 14, 10)
+		i.imm = _signed(_bits(w, 21, 15), 7) * i.size
+		how := _bits(w, 24, 23)
+		if how == 0 { return }
+		i.mode = [0, AN_POST, AN_OFFSET, AN_PRE][how]
+		i.op = AD_STP
+		if _bits(w, 22, 22) == 1 { i.op = AD_LDP }
+		if float { i.op += 2 }
+		// AD_LDPQ and AD_STPQ of arm_vector.lych
+		if i.size == 16 { i.op += 102 - AD_LDPD }
+		return
+	}
+	if group == 1 && !float {
+		// Exclusive, and with order.
+		i.size = 1 << _bits(w, 31, 30)
+		i.ra = i.rm
+		k := _bits(w, 23, 21)
+		order := _bits(w, 15, 15)
+		if order == 0 { return }
+		if k == 0 { i.op = AD_STLXR }
+		if k == 2 { i.op = AD_LDAXR }
+		if k == 4 { i.op = AD_STLR }
+		if k == 6 { i.op = AD_LDAR }
+		return
+	}
+	if group != 7 { return }
+	log := _bits(w, 31, 30)
+	opc := _bits(w, 23, 22)
+	i.size = 1 << log
+	if float {
+		if log == 0 && opc > 1 {
+			// 16 bytes: AD_LDRQ and AD_STRQ of arm_vector.lych
+			log = 4
+			i.size = 16
+			i.op = 101
+			if opc == 3 { i.op = 100 }
+		} else {
+			if log != 3 || opc > 1 { return }
+			i.op = AD_STRD
+			if opc == 1 { i.op = AD_LDRD }
+		}
+	} else if opc == 0 {
+		i.op = AD_STR
+	} else if opc == 1 {
+		i.op = AD_LDR
+	} else if opc == 2 && log < 3 {
+		i.op = AD_LDRS
+	} else {
+		return
+	}
+	if _bits(w, 24, 24) == 1 {
+		i.imm = _bits(w, 21, 10) << log
+	} else if _bits(w, 21, 21) == 0 {
+		i.imm = _signed(_bits(w, 20, 12), 9)
+		i.mode = [AN_OFFSET, AN_POST, AN_OFFSET, AN_PRE][_bits(w, 11, 10)]
+		if _bits(w, 11, 10) == 2 { i.op = AD_NONE }
+	} else {
+		if _bits(w, 11, 10) != 2 || _bits(w, 15, 13) != 3 { i.op = AD_NONE }
+		i.mode = AN_INDEX
+		if _bits(w, 12, 12) == 1 { i.shift = log }
+	}
+}
+
+fn _branch(w int, i AdInst) {
+	if _bits(w, 30, 26) == 5 {
+		i.op = AD_B
+		if _bits(w, 31, 31) == 1 { i.op = AD_BL }
+		i.imm = _signed(_bits(w, 25, 0), 26) * 4
+	} else if _bits(w, 31, 24) == 0x54 && _bits(w, 4, 4) == 0 {
+		i.op = AD_BCOND
+		i.ra = _bits(w, 3, 0)
+		i.imm = _signed(_bits(w, 23, 5), 19) * 4
+	} else if _bits(w, 30, 25) == 0x1A {
+		i.op = AD_CBZ
+		if _bits(w, 24, 24) == 1 { i.op = AD_CBNZ }
+		i.size = 4
+		if _bits(w, 31, 31) == 1 { i.size = 8 }
+		i.rn = _bits(w, 4, 0)
+		i.imm = _signed(_bits(w, 23, 5), 19) * 4
+	} else if _bits(w, 30, 25) == 0x1B {
+		i.op = AD_TBZ
+		if _bits(w, 24, 24) == 1 { i.op = AD_TBNZ }
+		i.rn = _bits(w, 4, 0)
+		i.ra = (_bits(w, 31, 31) << 5) | _bits(w, 23, 19)
+		i.imm = _signed(_bits(w, 18, 5), 14) * 4
+	} else if _bits(w, 31, 25) == 0x6B && _bits(w, 20, 10) == 0x7C0 && _bits(w, 4, 0) == 0 {
+		i.rn = _bits(w, 9, 5)
+		k := _bits(w, 24, 21)
+		if k == 0 { i.op = AD_BR }
+		if k == 1 { i.op = AD_BLR }
+		if k == 2 { i.op = AD_RET }
+	} else if w == 0xD4000001 {
+		i.op = AD_SVC
+	} else if w & 0xFFE0001F == 0xD4200000 {
+		i.op = AD_BRK
+	} else if w & 0xFFFFF01F == 0xD503201F {
+		// Hints: nop, yield and others that change nothing.
+		i.op = AD_NOP
+	} else if w & 0xFFFFF0FF == 0xD50330BF {
+		i.op = AD_DMB
+		i.imm = _bits(w, 11, 8)
+	} else if w & 0xFFFFF0FF == 0xD503305F {
+		i.op = AD_CLREX
+	}
+}
+
+fn _float(w int, i AdInst) {
+	i.rd = _bits(w, 4, 0)
+	i.rn = _bits(w, 9, 5)
+	i.rm = _bits(w, 20, 16)
+	i.size = 8
+	if w & 0xFFFFFC00 == 0x9E670000 {
+		i.op = AD_FMOVDX
+	} else if w & 0xFFFFFC00 == 0x9E660000 {
+		i.op = AD_FMOVXD
+	} else if w & 0xFFFFFC00 == 0x9E620000 {
+		i.op = AD_SCVTF
+	} else if w & 0xFFFFFC00 == 0x9E780000 {
+		i.op = AD_FCVTZS
+	} else if _bits(w, 31, 21) == 0x0F3 {
+		k := _bits(w, 15, 10)
+		if k & 3 == 2 && _bits(w, 15, 14) == 0 {
+			m := _bits(w, 15, 12)
+			if m == 0 { i.op = AD_FMUL }
+			if m == 1 { i.op = AD_FDIV }
+			if m == 2 { i.op = AD_FADD }
+			if m == 3 { i.op = AD_FSUB }
+		} else if k == 8 && i.rd == 0 {
+			i.op = AD_FCMP
+		} else if _bits(w, 14, 10) == 16 && _bits(w, 20, 15) < 4 {
+			i.op = [AD_FMOV, AD_FABS, AD_FNEG, AD_FSQRT][_bits(w, 20, 15)]
+		}
+	}
+}
+
+fn ad_decode(w int) AdInst {
+	i := AdInst{size: 8}
+	k := _bits(w, 28, 25)
+	if k == 8 || k == 9 {
+		_data_imm(w, i)
+	} else if k == 10 || k == 11 {
+		_branch(w, i)
+	} else if k == 4 || k == 6 || k == 12 || k == 14 {
+		_memory(w, i)
+	} else if k == 5 || k == 13 {
+		_data_reg(w, i)
+	} else if k == 15 {
+		_float(w, i)
+	}
+	return i
+}

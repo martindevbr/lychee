@@ -179,19 +179,27 @@ fn vm_checked_native(vm Vm, kind int, args []int, dst int) {
 		if what != "" { vm_stop_bad(vm, what, vs_find(vm.shadow, vm.mem, a - VM_BASE)) }
 		if kind == VN_DROP { _live(vm, th.gb, -1) }
 	} else if kind == VN_TEXT {
-		// One byte more than the text, for the zero after it, and no room beyond that.
+		// One byte more than the text, for the zero after it, and no room beyond that. The bytes
+		// of the text are anything until the caller has written them.
 		p := _make(vm, VK_OBJECT, wrapping_add(a, 25))
+		if a > 0 { mem_fill(vm.mem, p - VM_BASE + 24, a, 0xDD) }
 		vm_put(vm, p, a)
 		vm_put(vm, p + 8, a)
 		vm_put(vm, p + 16, p + 24)
+		vm_give(th, dst, p)
+	} else if kind == VN_RAW_UNSET {
+		p := _make(vm, VK_RAW, a)
+		mem_fill(vm.mem, p - VM_BASE, max(a, 1), 0xDD)
 		vm_give(th, dst, p)
 	} else if kind == VN_ROOM {
 		k := vs_find(vm.shadow, vm.mem, a - VM_BASE)
 		if k < 0 || !vs_live(vm.shadow, k) { vm_stop_bad(vm, "the size of ${vm_hex(a)}, where no live block starts", k) }
 		vm_give(th, dst, vs_size(vm.shadow, k))
-	} else if kind == VN_TAIL || kind == VN_PIECE {
+	} else if kind == VN_TAIL || kind == VN_TAIL_UP {
 		if vm.secrets.on && any(vm.secrets.args, x => x) { vm_stop_bad(vm, "a secret decides the address or the length of a masked read", -1) }
-		vm_give(th, dst, _masked(vm, a, args[1], kind == VN_TAIL))
+		v := _masked(vm, a, args[1])
+		if kind == VN_TAIL_UP { v = v << (64 - args[1] * 8) }
+		vm_give(th, dst, v)
 		// What comes from secret bytes stays secret.
 		if vm.secrets.on && dst >= 0 && vs_secret(vm.shadow, a - VM_BASE, args[1]) { th.secret[vm_top(th, VF_BASE) + dst] = 1 }
 	} else {
@@ -216,15 +224,15 @@ fn vm_checked_native(vm Vm, kind int, args []int, dst int) {
 	}
 }
 
-// `__tail` and `__piece` of the prelude: the n bytes at a, 1 to 7, as a word with zeros above
+// `__tail` of the prelude, and `__tail_up` before it moves them: the n bytes at a, 1 to 7, as a word with zeros above
 // them. A native program reads the whole aligned words that hold them. This looks at the n
 // bytes as at any others, so what lies around them cannot matter, and refuses the rest of
 // those words where it is not of the same block: a header or freed memory. Blocks start at a
 // multiple of 8 and their real size is one (lw_block_size), so a word with one byte of a
 // block has no byte of another.
-fn _masked(vm Vm, a int, n int, aligned bool) int {
+fn _masked(vm Vm, a int, n int) int {
 	if n < 1 || n > 7 { vm_stop_bad(vm, "a masked read of ${n} bytes, where only 1 to 7 are right", -1) }
-	if aligned && a % 8 != 0 { vm_stop_bad(vm, "a masked read at ${vm_hex(a)}, which is not a multiple of 8", -1) }
+	if a % 8 != 0 { vm_stop_bad(vm, "a masked read at ${vm_hex(a)}, which is not a multiple of 8", -1) }
 	i := vm_may(vm, a, n, VU_READ_MANY)
 	vm_check_bad(vm)
 	for k in i & -8..(i + n + 7) & -8 {

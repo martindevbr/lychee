@@ -1,0 +1,335 @@
+// Part of std/json: texts and whole numbers of JSON, eight bytes at a time.
+
+// The first position from i up to n (not included) where the byte at p is a quote, a backslash or,
+// with controls, below 32; n when there is none. In the word of a byte that is found, the bits
+// above the lowest one may be wrong, so only that one counts.
+fn __json_plain(p int, i int, n int, controls bool) int {
+	ones := 72340172838076673
+	low := 0
+	if controls { low = 32 * ones }
+	while __words_anywhere() && i + 8 <= n {
+		x := __ld(p + i)
+		q := x ^ (34 * ones)
+		b := x ^ (92 * ones)
+		hit := ((q - ones) & (q ^ -1)) | ((b - ones) & (b ^ -1))
+		if controls { hit = hit | ((x - low) & (x ^ -1)) }
+		hit = hit & -9187201950435737472
+		if hit != 0 { return i + __first_byte(hit) }
+		i += 8
+	}
+	while i < n {
+		c := __ldb(p + i)
+		if c == '"' || c == '\\' || (controls && c < 32) { return i }
+		i += 1
+	}
+	return n
+}
+
+// Appends the bytes of s from a to before b.
+fn __json_part(out []byte, s str, a int, b int) {
+	if a < 0 || b < a || b > len(s) { __trap("bytes outside of the text", "std/json") }
+	o := __addr(out)
+	n := __ld(o)
+	m := b - a
+	if n + m > __ld(o + 8) { __grow(o, 1, (n + m) * 2) }
+	// Read after the list has grown: s may be made of the same bytes.
+	__copy(__ld(o + 16) + n, __buf(__addr(s)) + a, m)
+	__st(o, n + m)
+}
+
+// The end of the plain part of the text from i on: a quote, a backslash or the end.
+fn __json_run(s str, i int) int {
+	if i < 0 { __trap("bytes outside of the text", "std/json") }
+	return __json_plain(__buf(__addr(s)), i, len(s), false)
+}
+
+// Whether the n bytes at a and at b are the same. Eight bytes may be read at b, and at a when
+// `room` is 8 or more, the bytes that there are from a on.
+fn __json_same(a int, b int, n int, room int) bool {
+	i := 0
+	if __words_anywhere() {
+		while i + 8 <= n {
+			if __ld(a + i) != __ld(b + i) { return false }
+			i += 8
+		}
+		if i == n { return true }
+		if room >= i + 8 { return (__ld(a + i) ^ __ld(b + i)) << (64 - (n - i) * 8) == 0 }
+	}
+	while i < n {
+		if __ldb(a + i) != __ldb(b + i) { return false }
+		i += 1
+	}
+	return true
+}
+
+// Reads the next key of an object and its ':', with the ',' before it, or the '}' that ends the
+// object. names are the fields of a struct, as ck_json_names of compiler/check_json.lych writes
+// them, and `last` is what the call before returned, -1 at first: most texts have the fields in
+// the order of the struct, without spaces, so the one after the last is tried first.
+// Returns the number of the field << 32, -1 << 32 for a key that is none, or -2 << 32 at the end,
+// | where the field after it lies in names.
+fn __json_field(r JsonReader, names str, last int) !int {
+	b := __buf(__addr(names))
+	at := 0
+	from := r.at
+	if last != -1 {
+		at = last & 0xFFFFFFFF
+		from += 1
+	}
+	if __words_anywhere() {
+		text := __addr(r.text)
+		p := __buf(text) + from
+		head := __ld(b + at)
+		n := head & 0xFFFF
+		// With 8 bytes and the ':' behind the name still in the text.
+		if n > 0 && from + max(n, 8) < __ld(text) && (last == -1 || __ldb(p - 1) == ',') && __ldb(p + n) == ':' {
+			q := b + at + 4
+			same := false
+			if n <= 8 {
+				same = (__ld(p) ^ __ld(q)) << (64 - n * 8) == 0
+			} else {
+				same = __ld(p) == __ld(q) && __json_same(p + 8, q + 8, n - 8, __ld(text) - from - 8)
+			}
+			if same {
+				r.at = from + n + 1
+				return (head & 0xFFFF0000) << 16 | (at + 4 + n)
+			}
+		}
+	}
+	return __json_field_any(r, b, at, last == -1)?
+}
+
+// The same for any text that JSON allows.
+fn __json_field_any(r JsonReader, b int, at int, first bool) !int {
+	if first {
+		if __json_empty(r, '}') { return -2 << 32 }
+	} else if !__json_next(r, '}')? {
+		return -2 << 32
+	}
+	__json_key(r)?
+	key := r.key
+	from := 0
+	size := len(key)
+	if r.ks >= 0 {
+		key = r.text
+		from = r.ks
+		size = r.ke - from
+	}
+	p := 0
+	while true {
+		n := __ldb(b + p) | (__ldb(b + p + 1) << 8)
+		if n == 0 { break }
+		if n - 2 == size && __json_same(__buf(__addr(key)) + from, b + p + 5, size, len(key) - from) { return ((__ldb(b + p + 2) | (__ldb(b + p + 3) << 8)) << 32) | (p + 4 + n) }
+		p += 4 + n
+	}
+	return (-1 << 32) | at
+}
+
+// The text that begins at r.at, moving past it, when it stands in quotes right there and has no
+// escapes; 0, and nothing is read, for any other. The result is a new object.
+fn __json_short_text(r JsonReader) int {
+	text := __addr(r.text)
+	at := r.at + 1
+	n := __ld(text)
+	if at >= n { return 0 }
+	p := __buf(text)
+	if __ldb(p + at - 1) != '"' { return 0 }
+	i := at
+	if __words_anywhere() {
+		while i + 8 <= n {
+			x := __ld(p + i)
+			q := x ^ 2459565876494606882
+			b := x ^ 6655295901103053916
+			hit := (((q - 72340172838076673) & (q ^ -1)) | ((b - 72340172838076673) & (b ^ -1))) & -9187201950435737472
+			if hit != 0 {
+				i += __first_byte(hit)
+				if __ldb(p + i) != '"' { return 0 }
+				r.at = i + 1
+				return __part(p, n, at, i - at)
+			}
+			i += 8
+		}
+	}
+	while i < n && __ldb(p + i) != '"' {
+		if __ldb(p + i) == '\\' { return 0 }
+		i += 1
+	}
+	if i >= n { return 0 }
+	r.at = i + 1
+	return __part(p, n, at, i - at)
+}
+
+fn __json_dec_str(r JsonReader) !str {
+	x := __json_short_text(r)
+	if x != 0 { return __take_str(x) }
+	if __json_peek(r) != '"' { fail __json_expected(r, "str") }
+	return __json_string(r)
+}
+
+const __JSON_NO_INT = -9223372036854775807
+
+// The whole number that stands at r.at, moving past it, when it has at most 18 digits;
+// __JSON_NO_INT, and nothing is read, for any other text.
+fn __json_short_int(r JsonReader) int {
+	text := __addr(r.text)
+	p := __buf(text)
+	end := p + __ld(text)
+	p += r.at
+	from := p
+	minus := p < end && __ldb(p) == '-'
+	if minus { p += 1 }
+	first := p
+	v := 0
+	c := 0
+	while p < end {
+		c = __ldb(p)
+		if c < '0' || c > '9' { break }
+		v = v * 10 + c - '0'
+		p += 1
+	}
+	if p == first || p - first > 18 || (p < end && (c == '.' || c | 32 == 'e')) { return __JSON_NO_INT }
+	r.at += p - from
+	if minus { return 0 - v }
+	return v
+}
+
+// The number at r.at, moving past it, when it is one of at most 18 digits without an exponent. NaN,
+// and nothing is read, for every other text.
+fn __json_short(r JsonReader) float {
+	text := __addr(r.text)
+	p := __buf(text)
+	end := p + __ld(text)
+	p += r.at
+	from := p
+	minus := p < end && __ldb(p) == '-'
+	if minus { p += 1 }
+	first := p
+	m := 0
+	c := 0
+	while p < end {
+		c = __ldb(p)
+		if c < '0' || c > '9' { break }
+		m = m * 10 + c - '0'
+		p += 1
+	}
+	digits := p - first
+	if digits == 0 { return 0.0 / 0.0 }
+	exp := 0
+	if p < end && c == '.' {
+		p += 1
+		point := p
+		while p < end {
+			c = __ldb(p)
+			if c < '0' || c > '9' { break }
+			m = m * 10 + c - '0'
+			p += 1
+		}
+		exp = point - p
+		digits -= exp
+		if exp == 0 { return 0.0 / 0.0 }
+	}
+	// Leading zeros count too: such a number goes the long way.
+	if digits > 18 || (p < end && (c == '.' || c | 32 == 'e' || c == '+' || c == '-')) { return 0.0 / 0.0 }
+	x := __short_float(m, exp)
+	if x < 0.0 { return 0.0 / 0.0 }
+	r.at += p - from
+	if minus { return -x }
+	return x
+}
+
+fn __json_quote(buf []byte, s str) []byte {
+	append(buf, '"')
+	n := len(s)
+	i := 0
+	while true {
+		j := __json_plain(__buf(__addr(s)), i, n, true)
+		if j > i { __json_part(buf, s, i, j) }
+		if j >= n { break }
+		c := s[j]
+		if c == '"' || c == '\\' {
+			append(buf, '\\')
+			append(buf, c)
+		} else if c == 10 {
+			append(buf, '\\')
+			append(buf, 'n')
+		} else if c == 13 {
+			append(buf, '\\')
+			append(buf, 'r')
+		} else if c == 9 {
+			append(buf, '\\')
+			append(buf, 't')
+		} else {
+			push(buf, "\\u00")
+			append(buf, "0123456789abcdef"[int(c) >> 4])
+			append(buf, "0123456789abcdef"[int(c) & 15])
+		}
+		i = j + 1
+	}
+	append(buf, '"')
+	return buf
+}
+
+// Appends a whole number.
+fn __json_put_int(buf []byte, v int) {
+	o := __addr(buf)
+	n := __ld(o)
+	if n + 20 > __ld(o + 8) { __grow(o, 1, (n + 20) * 2) }
+	at := __ld(o + 16) + n
+	// As a negative number, which has the larger range.
+	x := v
+	size := 0
+	if v < 0 {
+		__stb(at, '-')
+		size = 1
+	} else {
+		x = 0 - v
+	}
+	size += __json_width(x)
+	__json_digits(at + size, x)
+	__st(o, n + size)
+}
+
+// Appends m / 10^d, for m > 0 and d from 1 to 31.
+fn __json_put_decimal(buf []byte, m int, d int) {
+	o := __addr(buf)
+	n := __ld(o)
+	if n + 52 > __ld(o + 8) { __grow(o, 1, (n + 52) * 2) }
+	at := __ld(o + 16) + n
+	size := __json_width(0 - m)
+	if size > d {
+		// The digits one place to the right, then those before the point back to theirs.
+		__json_digits(at + 1 + size, 0 - m)
+		for i in 0..size - d { __stb(at + i, __ldb(at + 1 + i)) }
+		__stb(at + size - d, '.')
+		size += 1
+	} else {
+		__stb(at, '0')
+		__stb(at + 1, '.')
+		for i in 0..d - size { __stb(at + 2 + i, '0') }
+		size = d + 2
+		__json_digits(at + size, 0 - m)
+	}
+	__st(o, n + size)
+}
+
+// How many digits x <= 0 has.
+fn __json_width(x int) int {
+	size := 1
+	p := -10
+	while size < 19 && x <= p {
+		p = p * 10
+		size += 1
+	}
+	return size
+}
+
+// Writes the digits of x <= 0 so that they end before the address `end`.
+fn __json_digits(end int, x int) {
+	while x <= -10 {
+		y := x / 10
+		end -= 1
+		__stb(end, 48 + y * 10 - x)
+		x = y
+	}
+	__stb(end - 1, 48 - x)
+}

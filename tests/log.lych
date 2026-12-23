@@ -1,0 +1,259 @@
+// std/log: the form of a line, hostile text, secrets, levels, and numbers for Prometheus.
+// The lines are read from this test program started again as `write WHAT`; the first test turns
+// into it. Run with: lychee test tests/log.lych
+import "std/log"
+import "std/json"
+
+struct User {
+	name str
+	pass_word str
+	age ?int
+	tags []str
+	inner Inner
+}
+
+struct Inner {
+	apiKey str
+	ok bool
+}
+
+struct Line {
+	time str
+	level str
+	msg str
+	request ?str
+	user ?str
+	detail ?str
+	order ?int
+}
+
+const EVIL = "x\n2026-01-01T00:00:00.000Z ERROR fake a=1\r\t\"quoted\" \\ user=root"
+
+fn write(what str) ! {
+	if what == "text" {
+		log_info("started", "")
+		log_info("order paid", {"order": 12, "cents": 1990})
+		log_warn("slow", {"path": "/a b", "empty": "", "name": "Zoë"})
+		log_error("mail failed", "timeout after 3 s")
+		log_debug("not shown", "")
+		log_id("abc-1")
+		log_info("with id", {"n": 1.5})
+	} else if what == "evil" {
+		log_info(EVIL, {"user": EVIL, "a b\n=": "v", "level": "x", "request": "me"})
+		log_info("a=b", "")
+		log_info("", "")
+		log_info("esc ${chr(27)}[31m ${chr(127)} ${chr(194)}${chr(155)} ${chr(226)}${chr(128)}${chr(174)}", "bad ${chr(255)}${chr(195)} end${chr(226)}")
+	} else if what == "json" {
+		log_setup("debug", true)?
+		log_debug("d", {"order": 5})
+		log_info(EVIL, {"user": EVIL, "level": "error", "time": "never", "msg": "other"})
+		log_info("bytes ${chr(255)}", "")
+		log_info("list", [1, 2])
+	} else if what == "secret" {
+		u := User{name: "ann", pass_word: "S3CRET\"}", tags: ["a", "b"], inner: Inner{apiKey: "S3CRET", ok: true}}
+		log_info("struct", u)
+		log_info("map", {"Authorization": "S3CRET", "set-cookie": "S3CRET", "access_token": "S3CRET", "PASSWORD": "S3CRET", "x": "shown"})
+		log_info("deep", json_parse("{\"a\":{\"client-secret\":[\"S3CRET\",{\"S3CRET\":1}],\"b\":\"shown\"},\"tokens\":{\"S3CRET\":\"S3CRET\"}}")?)
+		log_setup("info", true)?
+		log_info("struct", u)
+		log_info("deep", {"a": [{"token": "S3CRET"}, {"b": "shown"}]})
+	} else if what == "levels" {
+		for l in ["debug", "info", "warn", "error", "off"] {
+			log_setup(l, false)?
+			log_debug("d-${l}", "")
+			log_info("i-${l}", "")
+			log_warn("w-${l}", "")
+			log_error("e-${l}", "")
+		}
+	} else if what == "memory" {
+		log_info("first", {"a": "b"})
+		before := live_objects()
+		for i in 0..20 { log_info("again", {"token": EVIL, "a": EVIL}) }
+		println(live_objects() <= before + 1)
+	} else if what == "threads" {
+		ts := map([1, 2, 3, 4], n => spawn(many, n))
+		for t in ts { wait(t) }
+	}
+}
+
+fn many(n int) {
+	log_id("thread-${n}")
+	for i in 0..100 { log_info("m", {"order": "${i}", "user": repeat(str(n), 9000)}) }
+}
+
+fn lines_of(what str) ![]str {
+	r := run([exe_path(), "write", what])?
+	assert r.code == 0
+	assert ends_with(r.err, "\n")
+	return lines(r.err)
+}
+
+// Without the time in front.
+fn rest(line str) str {
+	assert len(line) > 25 && line[23] == 'Z' && line[10] == 'T' && line[19] == '.'
+	return line[25..]
+}
+
+test "this program writes when asked to" {
+	a := args()
+	if len(a) == 2 && a[0] == "write" {
+		write(a[1])?
+		exit(0)
+	}
+}
+
+test "lines for people" {
+	if exe_path() == "" { return }
+	assert map(lines_of("text")?, rest) == [
+		"INFO  started",
+		"INFO  order paid order=12 cents=1990",
+		"WARN  slow path=\"/a b\" empty=\"\" name=\"Zoë\"",
+		"ERROR mail failed detail=\"timeout after 3 s\"",
+		"INFO  with id n=1.5 request=abc-1",
+	]
+}
+
+test "hostile text stays inside its place" {
+	if exe_path() == "" { return }
+	evil := "\"x\\n2026-01-01T00:00:00.000Z ERROR fake a=1\\r\\t\\\"quoted\\\" \\\\ user=root\""
+	assert map(lines_of("evil")?, rest) == [
+		"INFO  ${evil} user=${evil} \"a b\\n=\"=v field_level=x field_request=me",
+		"INFO  \"a=b\"",
+		"INFO  \"\"",
+		"INFO  \"esc \\u001b[31m \\u007f \\u009b \\u202e\" detail=\"bad \\ufffd\\ufffd end\\ufffd\"",
+	]
+}
+
+test "lines for machines" {
+	if exe_path() == "" { return }
+	all := lines_of("json")?
+	assert len(all) == 4
+	a := json_decode[Line](all[0])?
+	assert a.level == "debug" && a.order == 5 && len(a.time) == 24
+	b := json_decode[Line](all[1])?
+	assert b.level == "info" && b.msg == EVIL && b.user == EVIL && b.time != "never"
+	assert contains(all[1], "\"field_level\":\"error\"") && contains(all[1], "\"field_msg\":\"other\"")
+	assert contains(all[2], "bytes \\ufffd")
+	assert ends_with(all[3], ",\"detail\":[1,2]}")
+}
+
+test "secrets are not written" {
+	if exe_path() == "" { return }
+	all := lines_of("secret")?
+	for l in all { assert !contains(l, "S3CRET") }
+	assert rest(all[0]) == "INFO  struct name=ann pass_word=[hidden] age=null tags=[\"a\",\"b\"] inner={\"apiKey\":\"[hidden]\",\"ok\":true}"
+	assert rest(all[1]) == "INFO  map Authorization=[hidden] set-cookie=[hidden] access_token=[hidden] PASSWORD=[hidden] x=shown"
+	assert rest(all[2]) == "INFO  deep a={\"client-secret\":\"[hidden]\",\"b\":\"shown\"} tokens=[hidden]"
+	assert contains(all[3], "\"pass_word\":\"[hidden]\"") && contains(all[3], "\"apiKey\":\"[hidden]\"")
+	assert ends_with(all[4], "\"a\":[{\"token\":\"[hidden]\"},{\"b\":\"shown\"}]}")
+}
+
+test "levels" {
+	if exe_path() == "" { return }
+	assert map(lines_of("levels")?, l => l[31..]) == ["d-debug", "i-debug", "w-debug", "e-debug", "i-info", "w-info", "e-info", "w-warn", "e-warn", "e-error"]
+	assert error_of(log_setup("loud", false)) == "log: unknown level 'loud' (debug, info, warn, error or off)"
+	log_setup("warn", false)?
+	assert log_on("error") && log_on("warn") && !log_on("info") && !log_on("x")
+	log_setup("info", false)?
+}
+
+test "lines of several threads do not mix" {
+	if exe_path() == "" { return }
+	all := lines_of("threads")?
+	assert len(all) == 400
+	next := {"1": 0, "2": 0, "3": 0, "4": 0}
+	for l in all {
+		n := l[len(l) - 1..]
+		assert rest(l) == "INFO  m order=${next[n]} user=${repeat(n, 9000)} request=thread-${n}"
+		next[n] = next[n] + 1
+	}
+}
+
+test "ids of requests" {
+	assert log_id("a.b_C-9") == "a.b_C-9"
+	for bad in ["", "a b", "a\n", "é", repeat("a", 65), "x=1"] {
+		id := log_id(bad)
+		assert id != bad && len(id) == 12
+	}
+	assert log_id("") != log_id("")
+	assert len(log_id(repeat("a", 64))) == 64
+}
+
+struct Way {
+	path str
+	status int
+}
+
+fn count_some(c chan int) {
+	for i in 0..1000 {
+		log_count("threads", {"n": i % 2}, 1)
+		log_time("thread time", "", time_ms())
+	}
+	send(c, 1)
+}
+
+test "counters and times" {
+	log_count("orders", "", 1)
+	log_count("orders", "", 4)
+	log_count("orders_total", {"b": "2", "a": "1"}, 1)
+	log_count("orders_total", {"a": "1", "b": "2"}, 1)
+	log_count("orders", Way{path: "/x\"\\\n${chr(27)}${chr(255)}é", status: 200}, 2)
+	log_count("9 bad-näme", {"le": "x", "a-b": "1", "a_b": "2"}, 1)
+	log_time("wait_seconds", {"kind": "pdf"}, time_ms() - 30)
+	log_time("wait", {"kind": "pdf"}, time_ms() - 2400)
+	log_time("wait", {"kind": "pdf"}, time_ms() - 60000)
+	log_time("wait", {"kind": "pdf"}, time_ms() + 60000)
+	c := make(chan int)
+	for i in 0..4 { spawn(count_some, c) }
+	for i in 0..4 { recv(c)? }
+	text := log_metrics()
+	out := lines(text)
+	assert contains(out, "orders_total 5") && contains(out, "orders_total{a=\"1\",b=\"2\"} 2")
+	bad := chr(239) + chr(191) + chr(189)
+	assert contains(out, "orders_total{path=\"/x\\\"\\\\\\n${bad}${bad}é\",status=\"200\"} 2")
+	assert contains(out, "_9_bad_n__me_total{a_b=\"2\",le_=\"x\"} 1")
+	// As WebAssembly each thread has a memory of its own, and numbers of its own.
+	if os_name() == "wasm" {
+		assert !contains(text, "threads_total") && !contains(text, "thread_time_seconds")
+	} else {
+		assert contains(out, "threads_total{n=\"0\"} 2000") && contains(out, "threads_total{n=\"1\"} 2000")
+		assert contains(out, "thread_time_seconds_count 4000")
+	}
+	assert contains(out, "# TYPE wait_seconds histogram")
+	assert contains(out, "wait_seconds_bucket{kind=\"pdf\",le=\"0.005\"} 1")
+	assert contains(out, "wait_seconds_bucket{kind=\"pdf\",le=\"2.5\"} 3") || contains(out, "wait_seconds_bucket{kind=\"pdf\",le=\"5\"} 3")
+	assert contains(out, "wait_seconds_bucket{kind=\"pdf\",le=\"+Inf\"} 4") && contains(out, "wait_seconds_count{kind=\"pdf\"} 4")
+	assert len(filter(out, l => starts_with(l, "# TYPE orders_total"))) == 1
+	assert ends_with(text, "\n")
+}
+
+test "a limit of series" {
+	for i in 0..10100 { log_count("many", {"visitor": i}, 1) }
+	n := len(filter(lines(log_metrics()), l => starts_with(l, "many_total{")))
+	assert n > 9900 && n <= 10000
+	// The ones that are there go on.
+	log_count("many", {"visitor": 1}, 1)
+	text := log_metrics()
+	assert contains(text, "many_total{visitor=\"1\"} 2\n") && contains(text, "log_refused_total ${10100 - n}\n")
+}
+
+test "memory is given back" {
+	log_setup("off", false)?
+	log_id("x")
+	log_error("warm", {"a": "b"})
+	log_count("warm", {"a": "b"}, 1)
+	before := live_objects()
+	for i in 0..100 {
+		log_error("x", {"a": "b"})
+		log_count("warm", {"a": "b"}, 1)
+		assert log_metrics() != ""
+	}
+	assert live_objects() == before
+	log_setup("info", false)?
+}
+
+test "lines give back their memory" {
+	if exe_path() == "" { return }
+	r := run([exe_path(), "write", "memory"])?
+	assert len(lines(r.err)) == 21 && trim(r.out) == "true"
+}

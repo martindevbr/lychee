@@ -6,6 +6,7 @@ task added as a user would, a program that stops on an error, and one with threa
 Uses Chrome, Chromium or Edge, whichever is found (BROWSER names another), with a profile of
 its own, and a server on 127.0.0.1 only. Without a browser it says so and succeeds.
 """
+import ctypes
 import functools
 import html
 import http.server
@@ -13,6 +14,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -88,17 +90,34 @@ def browser():
     return next((p for p in (shutil.which(n) for n in names if n) if p), None)
 
 
+def _ends_with_us():
+    """In the child, before the browser: the system ends it when this program is gone, however
+    that happened (PR_SET_PDEATHSIG)."""
+    ctypes.CDLL(None).prctl(1, signal.SIGKILL)
+
+
 def page(exe, server, path, d):
     """The text of a page some seconds after it was loaded."""
-    p = subprocess.Popen([exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", f"--user-data-dir={d}", f"http://127.0.0.1:{server.server_address[1]}/{path}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # A group of its own on Linux: a browser is many processes, and none may stay.
+    own = {"start_new_session": True, "preexec_fn": _ends_with_us} if sys.platform.startswith("linux") else {}
+    p = subprocess.Popen([exe, "--headless=new", "--disable-gpu", "--no-first-run", "--no-sandbox", f"--user-data-dir={d}", f"http://127.0.0.1:{server.server_address[1]}/{path}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **own)
     try:
         return server.result.get(timeout=90)
+    except queue.Empty:
+        sys.exit(f"the browser sent nothing back from {path} in 90 seconds")
     finally:
+        if own:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         p.kill()
         p.wait()
 
 
 def main():
+    # Ended by somebody, as by timeout(1): the way out goes through `finally`.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     exe = browser()
     if not exe:
         print("no browser found: nothing tested")

@@ -1,0 +1,506 @@
+// std/postgres against a small server on a thread of this program, which answers each question
+// with the rows that the test gave it. With LYCHEE_PG=postgres://... the last tests use a real
+// server. Types, ways of signing in and hostile servers are in tests/tools/pg_check.py.
+
+import "std/postgres"
+import "std/net"
+import "std/json"
+
+// ---- the server ----
+
+struct Fake {
+	l NetListener
+	// What to answer to the next statement: names and types of the columns, then rows. A type is
+	// a number; a value "\x00" is NULL. An answer that starts with "!" is an error of the server.
+	next chan []str
+	// The SQL and the values that arrived.
+	heard chan str
+}
+
+fn message(out []byte, kind int, body []byte) {
+	append(out, byte(kind))
+	put_u32(out, len(body) + 4)
+	push(out, str(body))
+}
+
+fn read_message(c NetConn) !str {
+	kind := net_read(c, 1)?
+	return kind + net_read(c, get_u32(net_read(c, 4)?, 0) - 4)?
+}
+
+fn say(c NetConn, status int, tag str, times int) ! {
+	out := make([]byte, 0)
+	for i in 0..times { message(out, 'C', bytes(tag + "\x00")) }
+	message(out, 'Z', [byte(status)])
+	net_write(c, out)?
+}
+
+fn talk(f Fake, c NetConn) ! {
+	net_read(c, get_u32(net_read(c, 4)?, 0) - 4)?
+	out := make([]byte, 0)
+	message(out, 'R', [0, 0, 0, 0])
+	message(out, 'Z', bytes("I"))
+	net_write(c, out)?
+	status := 73
+	described := false
+	while true {
+		m := read_message(c)?
+		if m[0] == 'X' { return }
+		if m[0] == 'Q' {
+			sql := m[1..len(m) - 1]
+			if !starts_with(sql, "set ") { send(f.heard, sql) }
+			tag := upper(split(sql, " ")[0])
+			if tag == "BEGIN" { status = 'T' }
+			if tag == "COMMIT" || (tag == "ROLLBACK" && !contains(sql, "savepoint")) {
+				if status == 'E' { tag = "ROLLBACK" }
+				status = 'I'
+			}
+			if tag == "ROLLBACK" && contains(sql, "savepoint") { status = 'T' }
+			say(c, status, tag, len(split(sql, ";")))?
+			continue
+		}
+		if m[0] == 'D' { described = true }
+		if m[0] == 'P' { send(f.heard, m[2..find_from(m, "\x00", 2)]) }
+		if m[0] == 'B' {
+			at := 7
+			for i in 0..get_u16(m, 5) {
+				n := get_u32(m, at)
+				at += 4
+				if n == 0xFFFFFFFF {
+					send(f.heard, "NULL")
+					continue
+				}
+				send(f.heard, "= " + m[at..at + n])
+				at += n
+			}
+		}
+		if m[0] != 'S' { continue }
+		a := recv(f.next)?
+		out = []
+		shown := described
+		described = false
+		message(out, '1', [])
+		if starts_with(a[0], "!") {
+			if status == 'T' { status = 'E' }
+			message(out, 'E', bytes("SERROR\x00C${a[0][1..6]}\x00M${a[0][7..]}\x00DKey (a)=(secret)\x00\x00"))
+			message(out, 'Z', [byte(status)])
+			net_write(c, out)?
+			continue
+		}
+		cols := split(a[0], " ")
+		body := make([]byte, 0)
+		put_u16(body, len(cols))
+		for col in cols {
+			name := split(col, ":")[0]
+			push(body, name + "\x00")
+			put_u32(body, 0)
+			put_u16(body, 0)
+			put_u32(body, parse_int(split(col, ":")[1])?)
+			put_u16(body, 0)
+			put_u32(body, 0)
+			put_u16(body, 0)
+		}
+		message(out, '2', [])
+		if shown { message(out, 'T', body) }
+		i := 1
+		while i < len(a) {
+			body = []
+			put_u16(body, len(cols))
+			for v in a[i..i + len(cols)] {
+				if v == "\x00" {
+					put_u32(body, 0xFFFFFFFF)
+				} else {
+					put_u32(body, len(v))
+					push(body, v)
+				}
+			}
+			message(out, 'D', body)
+			i += len(cols)
+		}
+		net_write(c, out)?
+		say(c, status, "SELECT ${(len(a) - 1) / len(cols)}", 1)?
+	}
+}
+
+fn one_talk(j Fake2) {
+	talk(j.f, j.c) catch e { }
+	net_close(j.c)
+}
+
+struct Fake2 {
+	f Fake
+	c NetConn
+}
+
+fn fake(f Fake) {
+	while true {
+		c := net_accept(f.l) catch e { return }
+		spawn(one_talk, Fake2{f: f, c: c})
+	}
+}
+
+fn start_fake() !Fake {
+	f := Fake{l: net_listen(0)?, next: make(chan []str), heard: make(chan str)}
+	spawn(fake, f)
+	return f
+}
+
+fn url(f Fake) str { return "postgres://u@127.0.0.1:${net_port(f.l)}/d" }
+
+fn heard(f Fake) []str {
+	out := make([]str, 0)
+	while select(f.heard, 0) == 0 { append(out, recv(f.heard) or "") }
+	return out
+}
+
+// ---- without a server ----
+
+test "values for the server" {
+	assert pg_bytes("\x00a\xff") == "\\x0061ff"
+	assert pg_array([1, 2]) == "{\"1\",\"2\"}"
+	assert pg_array(["a\"b", "c\\d", "", "NULL", PG_NULL, "{,}"]) == "{\"a\\\"b\",\"c\\\\d\",\"\",\"NULL\",NULL,\"{,}\"}"
+	xs := make([]str, 0)
+	assert pg_array(xs) == "{}"
+}
+
+test "codes of errors" {
+	assert pg_code("postgres: no (23505)") == PG_UNIQUE
+	assert pg_code("postgres: no (23505) ") == ""
+	assert pg_code("(23505)") == "23505"
+	assert pg_code("no (2350a)") == "" && pg_code("") == "" && pg_code("x)") == ""
+}
+
+test "addresses that are refused, without a word of them" {
+	bad := [
+		"mysql://a:hunter2@h/d",
+		"postgres://a:hunter/2@h/d",
+		"postgres://a:hunter2@h:x/d",
+		"postgres://:hunter2@h/d",
+		"postgres://h/d",
+		"postgres://a:hunter2@h/d?sslmode=prefer",
+		"postgres://a:hunter2@h/d?sslmode=allow",
+		"postgres://a:hunter2@h/d?hunter=2",
+		"postgres://a:hunter2@h/d?pool=many",
+		"postgres://a:hunter2@h/d?require_auth=anything",
+		"postgres://a:hunter2@h/d?sslrootcert=/no/such/file",
+		"postgres://a:hunter2@localhost/d?channel_binding=require",
+	]
+	for b in bad {
+		e := error_of(pg_open(b)) or "(none)"
+		assert starts_with(e, "postgres: bad database URL: ") && pg_code(e) == "08001"
+		assert !contains(e, "hunter2")
+	}
+}
+
+test "child: SQL put together while the program runs" {
+	a := args()
+	if len(a) == 2 && a[0] == "paste" {
+		// Whatever goes wrong here, this program must not run the tests below, which start it.
+		f := start_fake() catch e { exit(7) }
+		db := pg_open(url(f)) catch e { exit(7) }
+		send(f.next, ["n:23", "1"])
+		pg_query(db, "select n from t where a = '${a[1]}'", []) catch e { exit(5) }
+		exit(6)
+	}
+}
+
+test "SQL with values pasted into it stops the program" {
+	r := run([exe_path(), "paste", "x' or true --"])?
+	assert r.code == 2 && contains(r.err, "pass them in the list")
+}
+
+// ---- with the small server ----
+
+struct Note {
+	id int
+	title str
+	done bool
+	price float
+	note ?str
+	tags []str
+	more Extra
+}
+
+struct Extra {
+	a int
+}
+
+const NOTE = "id:20 title:25 done:16 price:1700 note:25 tags:1009 more:3802"
+
+test "rows as maps and as structs" {
+	f := start_fake()?
+	db := pg_open(url(f))?
+	send(f.next, [NOTE, "7", "it's", "t", "1.50", "\x00", "{a,\"b c\"}", "{\"a\": 5}"])
+	rows := pg_query(db, "select * from notes where title = $1 and note = $2", ["it's; drop table notes", PG_NULL])?
+	assert rows == [{"id": "7", "title": "it's", "done": "true", "price": "1.50", "tags": "[\"a\",\"b c\"]", "more": "{\"a\": 5}"}]
+	assert heard(f) == ["select * from notes where title = $1 and note = $2", "= it's; drop table notes", "NULL"]
+	assert json_decode[[]str](rows[0]["tags"])? == ["a", "b c"]
+	send(f.next, [NOTE, "7", "it's", "t", "1.50", "\x00", "{a,\"b c\"}", "{\"a\": 5}"])
+	n := pg_one_as[Note](db, "select * from notes", [])?
+	assert n == Note{id: 7, title: "it's", done: true, price: 1.5, tags: ["a", "b c"], more: Extra{a: 5}}
+	send(f.next, ["n:23"])
+	assert pg_one(db, "select n from t", [])? == none
+	send(f.next, ["n:23", "1", "2"])
+	assert pg_code(error_of(pg_one(db, "select n from t", [])) or "") == "21000"
+	send(f.next, ["t:1184 u:1114 v:1082", "2026-01-05 10:00:00.5+00", "2026-01-05 10:00:00", "2026-01-05", "infinity", "0044-03-15 10:00:00 BC", "-infinity"])
+	rows = pg_query(db, "select t, u, v from t", [])?
+	assert rows[0] == {"t": "2026-01-05T10:00:00.5+00:00", "u": "2026-01-05T10:00:00", "v": "2026-01-05"}
+	assert rows[1] == {"t": "infinity", "u": "0044-03-15 10:00:00 BC", "v": "-infinity"}
+	pg_close(db)
+	assert pg_code(error_of(pg_exec(db, "select 1", [])) or "") == "08003"
+	net_stop(f.l)
+}
+
+test "arrays" {
+	f := start_fake()?
+	db := pg_open(url(f))?
+	send(f.next, ["a:1007 b:1009 c:1022 d:1000 e:1009 f:1016", "{1,NULL,-3}", "{a,\"b,\\\"c\",NULL,\"NULL\"}", "[0:1]={NaN,1.5}", "{{t},{f}}", "{}", "\x00"])
+	r := pg_one(db, "select 1", [])? or make(map[str]str)
+	assert r == {"a": "[1,null,-3]", "b": "[\"a\",\"b,\\\"c\",null,\"NULL\"]", "c": "[\"NaN\",1.5]", "d": "[[true],[false]]", "e": "[]"}
+	for bad in ["", "{", "{1", "{1,", "{1}x", "1", "{\"a", "{\"a\\", "{{{{{{{1}}}}}}}", "[0:1]", "[0:1]=", "{a}{"] {
+		send(f.next, ["a:1009", bad])
+		assert pg_code(error_of(pg_query(db, "select 1", [])) or "") == "22P02"
+	}
+	pg_close(db)
+	net_stop(f.l)
+}
+
+struct Small {
+	id int
+	note str
+}
+
+struct List {
+	id int
+	tags []str
+	role str
+}
+
+test "what does not fit a struct is an error" {
+	f := start_fake()?
+	db := pg_open(url(f))?
+	cases := [
+		["id:23 note:25", "1", "\x00", "found null"],
+		["id:23", "1", "missing"],
+		["id:23 note:25", "\x00", "x", "found null"],
+		["id:25 note:25", "", "x", "expected int"],
+		["id:25 note:25", "1x", "x", "expected int"],
+	]
+	for c in cases {
+		send(f.next, c[..len(c) - 1])
+		e := error_of(pg_query_as[Small](db, "select 1", [])) or "(none)"
+		assert starts_with(e, "postgres: field ") && contains(e, c[len(c) - 1])
+	}
+	// Text that stands for a list cannot bring more fields with it.
+	send(f.next, ["id:23 tags:25 role:25", "1", "[\"a\"], \"role\": \"admin\", \"x\": [1]", "guest"])
+	assert contains(error_of(pg_query_as[List](db, "select 1", [])) or "", "expected a list")
+	send(f.next, ["id:23 tags:25 role:25", "1", "[\"a\"]", "guest"])
+	assert pg_query_as[List](db, "select 1", [])? == [List{id: 1, tags: ["a"], role: "guest"}]
+	send(f.next, ["a:23 a:23", "1", "2"])
+	assert contains(error_of(pg_query(db, "select 1 as a, 2 as a", [])) or "", "two columns have the name a")
+	pg_close(db)
+	net_stop(f.l)
+}
+
+enum Mood {
+	Calm
+	Loud(int)
+}
+
+struct Wide {
+	n int
+	x float
+	ok bool
+	small byte
+	text str
+	on ?int
+	ox ?float
+	ook ?bool
+	otext ?str
+	list []int
+	by map[str]float
+	mood Mood
+	omood ?Mood
+	more Extra
+	omore ?Extra
+	any Json
+}
+
+test "every kind of field, in any order of the columns" {
+	f := start_fake()?
+	db := pg_open(url(f))?
+	cols := "extra:25 any:114 omore:114 more:3802 omood:25 mood:25 by:114 list:1007 otext:25 ook:16 ox:701 on:20 text:25 small:21 ok:16 x:701 n:20"
+	full := ["?", "[1]", "{\"a\": 2, \"z\": [{}]}", " {\"a\": 1}", "Calm", "Calm", "{\"q\": 0.5, \"r\": \"7\"}", "{4,-5}", "", "f", "-1e-3", "-9223372036854775808", "a\"\\\n\xff", "255", "t", "0.30000000000000004", "123456789012345678"]
+	bare := ["\x00", "\x00", "\x00", "{\"a\":\"3\"}", "\x00", "Calm", "{}", "{}", "\x00", "\x00", "\x00", "\x00", "", " 0 ", "f", "12345678901234567890.5", "-0"]
+	send(f.next, [cols])
+	assert pg_query_as[Wide](db, "select 1", [])? == []
+	rows := [cols]
+	for r in [full, bare, full] {
+		for v in r { append(rows, v) }
+	}
+	send(f.next, rows)
+	got := pg_query_as[Wide](db, "select 1", [])?
+	a := Wide{n: 123456789012345678, x: 0.30000000000000004, ok: true, small: 255, text: "a\"\\\n\xff", on: -9223372036854775807 - 1, ox: -0.001, ook: false, otext: "", list: [4, -5], by: {"q": 0.5, "r": 7.0}, mood: Calm, omood: Calm, more: Extra{a: 1}, omore: Extra{a: 2}, any: JStr("[1]")}
+	b := Wide{n: 0, x: 12345678901234567890.5, ok: false, small: 0, text: "", list: [], by: make(map[str]float), mood: Calm, more: Extra{a: 3}, any: JNull}
+	assert got == [a, b, a]
+	// The error is that of the first bad value in the order of the columns.
+	for i, bad in ["", "", "[1]", "{\"a\": 1} {}", "Red", "{\"Loud\": 1}", "[]", "{a}", "", "", "1x", "1.5", "", "256", "maybe", "0x1", "9223372036854775808"] {
+		if bad == "" { continue }
+		wrong := append([cols], full[0])
+		for v in full[1..] { append(wrong, v) }
+		wrong[i + 1] = bad
+		if i < 15 { wrong[17] = "bad too" }
+		send(f.next, wrong)
+		e := error_of(pg_query_as[Wide](db, "select 1", [])) or "(none)"
+		assert starts_with(e, "postgres: field \"${split(split(cols, " ")[i], ":")[0]}") && contains(e, "expected ")
+	}
+	pg_close(db)
+	net_stop(f.l)
+}
+
+struct Fresh {
+	id int
+	name str
+	note ?str
+	ok bool
+	tags []str
+}
+
+test "pg_insert" {
+	f := start_fake()?
+	db := pg_open(url(f))?
+	send(f.next, ["id:23", "41"])
+	assert pg_insert(db, "app.no\"tes", Fresh{name: "x", ok: true, tags: ["a"]})? == 41
+	assert heard(f) == ["insert into \"app\".\"no\"\"tes\" (\"name\", \"ok\", \"tags\") values ($1, $2, $3) returning id", "= x", "= true", "= [\"a\"]"]
+	send(f.next, ["id:23", "42"])
+	assert pg_insert(db, "t", {"id": "42", "note": PG_NULL})? == 42
+	assert heard(f) == ["insert into \"t\" (\"id\", \"note\") values ($1, $2) returning id", "= 42", "NULL"]
+	send(f.next, ["id:23", "43"])
+	assert pg_insert(db, "t", make(map[str]str))? == 43
+	assert heard(f) == ["insert into \"t\" default values returning id"]
+	send(f.next, ["id:2950", "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11"])
+	assert contains(error_of(pg_insert(db, "t", {"a": "b"})) or "", "no whole number")
+	pg_close(db)
+	net_stop(f.l)
+}
+
+test "errors of the server have a code and no values" {
+	f := start_fake()?
+	db := pg_open(url(f))?
+	send(f.next, ["!23505 duplicate key value violates unique constraint \"users_name_key\""])
+	e := error_of(pg_exec(db, "insert into users values ($1)", ["ann"])) or ""
+	assert e == "postgres: duplicate key value violates unique constraint \"users_name_key\" (23505)"
+	assert pg_code(e) == PG_UNIQUE
+	send(f.next, ["n:23", "1"])
+	assert pg_exec(db, "select 1", [])? == 1
+	pg_close(db)
+	net_stop(f.l)
+}
+
+fn take_two(db Pg, f Fake) !int {
+	return pg_transaction(db, () => {
+		send(f.next, ["n:23", "1"])
+		a := pg_exec(db, "select 1", [])?
+		b := pg_transaction(db, () => {
+			send(f.next, ["n:23", "1", "2"])
+			return pg_exec(db, "select 2", [])?
+		})?
+		return a + b
+	})?
+}
+
+test "transactions" {
+	f := start_fake()?
+	db := pg_open(url(f))?
+	assert take_two(db, f)? == 3
+	assert heard(f) == ["begin", "select 1", "savepoint lychee_1", "select 2", "release savepoint lychee_1", "commit"]
+	failed := pg_transaction(db, () => {
+		if len(url(f)) > 0 { fail "no" }
+		return 1
+	}) catch e {
+		assert e == "no"
+		2
+	}
+	assert failed == 2 && heard(f) == ["begin", "rollback"]
+	// An error that the function hides: the server would undo everything and say nothing.
+	hidden := pg_transaction(db, () => {
+		send(f.next, ["!23505 taken"])
+		pg_exec(db, "insert", []) catch e { 0 }
+		return 1
+	}) catch e {
+		assert pg_code(e) == "25P02"
+		2
+	}
+	assert hidden == 2 && heard(f) == ["begin", "insert", "rollback"]
+	// The same in a part of it, whose loss the rest survives.
+	kept := pg_transaction(db, () => {
+		part := pg_transaction(db, () => {
+			send(f.next, ["!23505 taken"])
+			return pg_exec(db, "insert", [])?
+		}) or 7
+		return part
+	})?
+	assert kept == 7 && heard(f) == ["begin", "savepoint lychee_1", "insert", "rollback to savepoint lychee_1; release savepoint lychee_1", "commit"]
+	pg_close(db)
+	net_stop(f.l)
+}
+
+struct Work {
+	db Pg
+	out chan str
+}
+
+fn ask(w Work) {
+	send(w.out, error_of(pg_exec(w.db, "select 1", [])) or "fine")
+}
+
+fn hold(w Work) {
+	pg_transaction(w.db, () => {
+		send(w.out, "in")
+		sleep(300)
+		return true
+	}) catch e { false }
+	send(w.out, "out")
+}
+
+test "a pool of one" {
+	f := start_fake()?
+	db := pg_open(url(f) + "?pool=1")?
+	out := make(chan str)
+	spawn(hold, Work{db: db, out: out})
+	assert recv(out)? == "in"
+	pg_timeout(db, 50)
+	assert pg_code(error_of(pg_exec(db, "select 1", [])) or "") == "53300"
+	pg_timeout(db, 5000)
+	send(f.next, ["n:23", "1"])
+	assert pg_exec(db, "select 1", [])? == 1
+	assert recv(out)? == "out"
+	// Many threads, one connection.
+	for i in 0..8 { send(f.next, ["n:23", "1"]) }
+	for i in 0..8 { spawn(ask, Work{db: db, out: out}) }
+	for i in 0..8 { assert recv(out)? == "fine" }
+	pg_close(db)
+	net_stop(f.l)
+}
+
+// ---- with a real one ----
+
+test "a real server" {
+	if address := env("LYCHEE_PG") {
+		db := pg_open(address)?
+		pg_script(db, "drop table if exists lychee_test; create table lychee_test (id bigserial primary key, name text unique, data bytea, tags text[], at timestamptz default now())")?
+		id := pg_insert(db, "lychee_test", {"name": "a", "data": pg_bytes("\x00\xff"), "tags": pg_array(["x", "y z"])})?
+		r := pg_one(db, "select name, data, tags from lychee_test where id = $1", [str(id)])? or make(map[str]str)
+		assert r == {"name": "a", "data": "\x00\xff", "tags": "[\"x\",\"y z\"]"}
+		assert pg_code(error_of(pg_insert(db, "lychee_test", {"name": "a"})) or "") == PG_UNIQUE
+		rows := make([][]str, 0)
+		for i in 0..5000 { append(rows, ["n${i}"]) }
+		assert pg_exec_many(db, "insert into lychee_test (name) values ($1)", rows)? == 5000
+		// One that does not work takes all of them with it.
+		rows = [["new"], ["n1"], ["newer"]]
+		assert pg_code(error_of(pg_exec_many(db, "insert into lychee_test (name) values ($1)", rows)) or "") == PG_UNIQUE
+		assert pg_query(db, "select count(*) as n from lychee_test", [])? == [{"n": "5001"}]
+		pg_script(db, "drop table lychee_test")?
+		pg_close(db)
+	}
+}

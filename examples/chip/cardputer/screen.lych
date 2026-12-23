@@ -1,0 +1,77 @@
+// The screen of an M5Stack Cardputer: 240 by 135 dots, a controller of the kind ST7789 on SPI.
+//
+// Everything is drawn into a picture in memory; screen_show sends it.
+
+import "std/chip"
+import "std/st7789"
+import "font.lych"
+
+const WIDTH = 240
+const HEIGHT = 135
+
+const _SCK = 36
+const _MOSI = 35
+const _DC = 34
+const _CS = 37
+const _RESET = 33
+const _LIGHT = 38
+
+struct Screen {
+	glass St7789
+	// two bytes a dot, the upper one first
+	dots []byte
+	font []byte
+}
+
+fn rgb(red int, green int, blue int) int { return st7789_colour(red, green, blue) }
+
+fn screen_open() !Screen {
+	pin_set(_LIGHT, false)
+	pin_out(_LIGHT)
+	bus := spi_open(_SCK, _MOSI, -1, _CS, 40000000)?
+	s := Screen{glass: st7789_open(bus, bus_pin(_DC)?, bus_pin(_RESET)?, WIDTH, HEIGHT, 40, 53, true)?, dots: make([]byte, WIDTH * HEIGHT * 2), font: font_columns()}
+	screen_show(s)?
+	pin_set(_LIGHT, true)
+	return s
+}
+
+fn screen_show(s Screen) ! {
+	st7789_draw(s.glass, 0, 0, WIDTH, HEIGHT, s.dots)?
+}
+
+fn dot(s Screen, x int, y int, colour int) {
+	if x < 0 || y < 0 || x >= WIDTH || y >= HEIGHT { return }
+	at := (y * WIDTH + x) * 2
+	s.dots[at] = byte(colour >> 8 & 255)
+	s.dots[at + 1] = byte(colour & 255)
+}
+
+fn box(s Screen, x int, y int, w int, h int, colour int) {
+	hi := byte(colour >> 8 & 255)
+	lo := byte(colour & 255)
+	from := max(x, 0)
+	to := min(x + w, WIDTH)
+	for row in max(y, 0)..min(y + h, HEIGHT) {
+		at := (row * WIDTH + from) * 2
+		for _ in from..to {
+			s.dots[at] = hi
+			s.dots[at + 1] = lo
+			at += 2
+		}
+	}
+}
+
+// Text from x, y on, each dot of a letter `size` dots wide and high; a letter takes 6 by 8.
+fn write(s Screen, x int, y int, text str, colour int, size int) {
+	for c in text {
+		if c >= 32 && c < 127 {
+			for col in 0..5 {
+				bits := int(s.font[(c - 32) * 5 + col])
+				for row in 0..7 {
+					if bits >> row & 1 == 1 { box(s, x + col * size, y + row * size, size, size, colour) }
+				}
+			}
+		}
+		x += 6 * size
+	}
+}

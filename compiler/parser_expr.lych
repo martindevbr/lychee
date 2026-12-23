@@ -12,6 +12,11 @@ fn px_expr(p PxParser) !PxExpr {
 	while true {
 		t := px_tok(p)
 		if px_eat_kw(p, "or") {
+			at := px_tok(p)
+			if px_is_kw(p, "break") || px_is_kw(p, "continue") || px_is_kw(p, "return") {
+				s := px_stmt(p)?
+				return px_node(p, t, ExOr(e, px_node(p, at, ExLeave(s))))
+			}
 			d := px_bin(p, 0)?
 			e = px_node(p, t, ExOr(e, d))
 		} else if px_eat_kw(p, "catch") {

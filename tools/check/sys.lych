@@ -1,38 +1,27 @@
-// What the tool needs from the system. Each main file (main_windows, main_linux) fills it in,
-// because an `extern` of a DLL cannot be in a program for Linux.
+// What the tool needs from the system, on top of std/proc: a table of functions, so that a test
+// can put others in their place.
 
-// A program that was started: with what it starts it is one session (Linux) or job (Windows).
-struct Proc {
-	pid int
-	// Handles, on Windows.
-	process int
-	job int
-	// When it started, so that a process id that was given out again is not taken for it.
-	born int
-	// A variable ("NAME=value") that only this program and what it starts have: by it, on Linux,
-	// those are found that left the session.
-	mark str
-	// What the system says about it after its end, on Linux.
-	peak int
-	cpu int
-}
+import "std/fs"
+import "std/proc"
 
 // Memory in MB, processor time in milliseconds.
 struct Usage {
 	now int
 	peak int
 	cpu int
+	// Processes, on Linux; 0 where the system does not tell.
+	count int
 }
 
 struct Sys {
 	name str
-	// Starts a command in a directory with variables ("NAME=value"), the first of which is its
-	// mark, both outputs in a file, and the most memory it may have, in MB: all its processes
-	// together on Windows, each of them on Linux, where the runner watches the sum.
+	// Starts a command in a directory with variables ("NAME=value"), both outputs in a file, and
+	// the most memory it may have, in MB: all its processes together on Windows, each of them on
+	// Linux, where the runner watches the sum. It ends with this program.
 	spawn fn([]str, str, []str, str, int) !Proc
 	// Starts a command that outlives this program and has no window.
 	detach fn([]str) !
-	// The exit code once it has ended, minus the signal that ended it; -1000 before.
+	// The exit code once it has ended, minus the signal that ended it; RUNNING before.
 	poll fn(Proc) int
 	usage fn([]Proc) []Usage
 	// Ends a program and everything it started, and nothing else.
@@ -42,6 +31,8 @@ struct Sys {
 	pid fn() int
 	// Total and available memory of the system, in MB.
 	memory fn() []int
+	// Time that the processors were busy and that they had, since the start of the system.
+	ticks fn() []int
 	// How often the system ended a process for want of memory, since it started.
 	ooms fn() int
 	// When a file was written, in milliseconds since 1970, 0 when it is not there.
@@ -49,3 +40,108 @@ struct Sys {
 }
 
 const RUNNING = -1000
+const _MB = 1048576
+
+fn _spawn(cmd []str, dir str, vars []str, log str, most int) !Proc {
+	env := make(map[str]str)
+	for v in vars {
+		at := find(v, "=")
+		env[v[..at]] = v[at + 1..]
+	}
+	return proc_start(cmd, RunOptions{dir: dir, env: env, output: log, memory: most * _MB})
+}
+
+fn _detach(cmd []str) ! {
+	// Not in the directory of whoever calls, which could then not be removed on Windows.
+	proc_start(cmd, RunOptions{detached: true, dir: "/"})?
+}
+
+fn _usage(ps []Proc) []Usage {
+	counts := _counts(ps)
+	out := make([]Usage, 0)
+	for i, p in ps {
+		u := proc_use(p)
+		append(out, Usage{now: u.memory / _MB, peak: u.peak / _MB, cpu: u.cpu_ms, count: counts[i]})
+	}
+	return out
+}
+
+// The parent of a process, from /proc/ID/stat; 0 when it has ended.
+fn _parent(id str) int {
+	text := read_file("/proc/${id}/stat") or ""
+	// The name stands in parentheses and may have some itself.
+	at := len(text) - 1
+	while at >= 0 && text[at] != ')' { at -= 1 }
+	if at < 0 { return 0 }
+	return parse_int(split(trim(text[at + 1..]), " ")[1]) or 0
+}
+
+// How many processes each program has, on Linux: std/proc puts one of its own above it, which is
+// the parent of all that the program leaves behind.
+fn _counts(ps []Proc) []int {
+	out := make([]int, len(ps))
+	if os_name() != "linux" || len(ps) == 0 { return out }
+	parents := make(map[int]int)
+	for d in (list_dir("/proc") or []) { if is_digits(d) { parents[parse_int(d) or 0] = _parent(d) } }
+	index := make(map[int]int)
+	for i, p in ps {
+		up := parents[p.id] or 0
+		if up > 0 { index[up] = i }
+	}
+	for id in keys(parents) {
+		at := id
+		// Up to one of ours, or to the first process; a circle cannot be, but a limit costs nothing.
+		for step in 0..1000 {
+			if has(index, at) {
+				if at != id { out[index[at]] += 1 }
+				break
+			}
+			at = parents[at] or 0
+			if at == 0 { break }
+		}
+	}
+	return out
+}
+
+// The first line of /proc/stat: user, nice, system, idle, waiting for a disk, ...
+fn _ticks() []int {
+	f := filter(split(lines(read_file("/proc/stat") or "cpu")[0], " "), x => is_digits(x))
+	if len(f) < 5 { return [0, 0] }
+	n := map(f[..min(len(f), 8)], x => parse_int(x) or 0)
+	all := sum(n)
+	return [all - n[3] - n[4], all]
+}
+
+// A program that could not be started has nothing to end.
+fn _stop(p Proc) {
+	if p.id != 0 { proc_stop(p, 0) }
+}
+
+fn _ooms() int {
+	for l in lines(read_file("/proc/vmstat") or "") {
+		if starts_with(l, "oom_kill ") { return parse_int(l[9..]) or 0 }
+	}
+	return 0
+}
+
+fn _written(path str) int {
+	return file_time(path) or 0
+}
+
+fn this_system() Sys {
+	return Sys{
+		name: os_name(),
+		spawn: _spawn,
+		detach: _detach,
+		poll: p => proc_wait(p, 0) or RUNNING,
+		usage: _usage,
+		stop: _stop,
+		born: proc_born,
+		pid: proc_id,
+		memory: () => [memory_total() / _MB, memory_free() / _MB],
+		// Only for Linux; main_windows has the one for Windows.
+		ticks: _ticks,
+		ooms: _ooms,
+		written: _written,
+	}
+}

@@ -1,0 +1,14 @@
+// N requests, each of which asks the server to close the connection after its answer, so that
+// the next one needs a new handshake. For own.sh: fresh https://localhost:18444/bench 1000
+import "std/http"
+
+fn main() ! {
+	a := args()
+	n := parse_int(a[1])?
+	headers := make(map[str]str)
+	headers["Connection"] = "close"
+	http_fetch("GET", a[0], headers, "")?
+	t := time_ms()
+	for i in 0..n { assert http_fetch("GET", a[0], headers, "")?.status == 200 }
+	println("${n} requests, ${fmt(float(time_ms() - t) / float(n), 3)} ms per request")
+}

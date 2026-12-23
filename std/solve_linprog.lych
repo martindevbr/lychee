@@ -1,0 +1,347 @@
+// Part of std/solve: linear programming.
+
+// What x must meet, for linprog. Each may be left out.
+struct Limits {
+	// a_ub x <= b_ub, a row and a number for each limit
+	a_ub [][]float
+	b_ub []float
+	// a_eq x == b_eq
+	a_eq [][]float
+	b_eq []float
+	// The lowest and the highest value of each x, or [] for 0 and no end. 1.0 / 0.0 is no end.
+	bounds [][]float
+}
+
+struct Optimum {
+	x []float
+	// c . x, the lowest value
+	fun float
+}
+
+// A tableau: m rows for the equations, then the row of costs; n columns, then the right side.
+// All variables are 0 or more. basis[i] is the variable that row i gives.
+struct __SvLp {
+	m int
+	n int
+	a []float
+	basis []int
+	// The equations as they were, to start again from without the rounding of many steps.
+	first []float
+	cost []float
+	// How large the terms are that make up the cost of each variable: rounding is measured
+	// against them.
+	terms []float
+}
+
+// The x with the lowest c . x among those that meet the limits: how much of each product to
+// make, what to mix, whom to send where. For the highest value turn the signs of c around.
+//
+// The simplex method. When it does not get lower for a while it takes the variables in order
+// (Bland's rule), so it cannot go round in circles; at the end the result is computed again
+// from the equations as given.
+fn linprog(c []float, limits Limits) !Optimum {
+	n := len(c)
+	__sv_lp_check(c, limits)?
+	// Each x is low + x', high - x' or x' - x'' with x' of 0 or more.
+	shift := make([]float, n)
+	sign := make([]float, n, 1.0)
+	other := make([]int, n, -1)
+	rows := make([][]float, 0)
+	right := make([]float, 0)
+	cols := n
+	for i, r in limits.a_ub {
+		if limits.b_ub[i] == 1.0 / 0.0 { continue }
+		append(rows, r[..])
+		append(right, limits.b_ub[i])
+	}
+	for j, b in limits.bounds {
+		if b[0] > -1.0 / 0.0 {
+			shift[j] = b[0]
+			if b[1] < 1.0 / 0.0 {
+				r := make([]float, n)
+				r[j] = 1.0
+				append(rows, r)
+				append(right, b[1])
+			}
+		} else if b[1] < 1.0 / 0.0 {
+			shift[j] = b[1]
+			sign[j] = -1.0
+		} else {
+			other[j] = cols
+			cols += 1
+		}
+	}
+	less := len(rows)
+	for i, r in limits.a_eq {
+		append(rows, r[..])
+		append(right, limits.b_eq[i])
+	}
+	m := len(rows)
+	lp := __SvLp{m: m, n: cols + less, a: make([]float, 0), basis: make([]int, m, -1)}
+	w := lp.n + 1
+	lp.first = make([]float, m * w)
+	lp.cost = make([]float, w)
+	for j in 0..n {
+		lp.cost[j] = c[j] * sign[j]
+		if other[j] >= 0 { lp.cost[other[j]] = -c[j] }
+	}
+	for i, r in rows {
+		b := right[i]
+		big := 0.0
+		for j, v in r {
+			b -= v * shift[j]
+			big = max(big, abs(v))
+			lp.first[i * w + j] = v * sign[j]
+			if other[j] >= 0 { lp.first[i * w + other[j]] = -v }
+		}
+		if i < less { lp.first[i * w + cols + i] = 1.0 }
+		lp.first[i * w + lp.n] = b
+		// Rows of one size, by a power of 2, and a right side of 0 or more. The scale of the
+		// spare variable of a row is its own.
+		scale := 1.0
+		while big > 0.0 && big * scale < 1.0 { scale *= 2.0 }
+		while big * scale >= 2.0 { scale /= 2.0 }
+		if b < 0.0 { scale = -scale }
+		for j in 0..w { lp.first[i * w + j] *= scale }
+		if i < less {
+			if b >= 0.0 {
+				lp.first[i * w + cols + i] = 1.0
+				lp.basis[i] = cols + i
+			} else {
+				lp.first[i * w + cols + i] = -1.0
+			}
+		}
+	}
+	__sv_lp_solve(lp)?
+	y := make([]float, lp.n)
+	for i, j in lp.basis {
+		if j < lp.n { y[j] = lp.a[i * __sv_lp_width(lp) + __sv_lp_width(lp) - 1] }
+	}
+	x := make([]float, n)
+	fun := 0.0
+	for j in 0..n {
+		v := y[j]
+		if other[j] >= 0 { v -= y[other[j]] }
+		x[j] = shift[j] + sign[j] * v
+		// Rounding must not leave the bounds.
+		if len(limits.bounds) == 0 { x[j] = max(x[j], 0.0) } else { x[j] = min(max(x[j], limits.bounds[j][0]), limits.bounds[j][1]) }
+		fun += c[j] * x[j]
+	}
+	return Optimum{x: x, fun: fun}
+}
+
+fn __sv_lp_check(c []float, l Limits) ! {
+	n := len(c)
+	if n == 0 { fail "linprog: c is empty; it needs a number for each x" }
+	for j, v in c {
+		if __sv_bad(v) { fail "linprog: c[${j}] is ${v}" }
+	}
+	if len(l.a_ub) != len(l.b_ub) { fail "linprog: a_ub has ${len(l.a_ub)} rows and b_ub ${len(l.b_ub)} numbers; they need the same count" }
+	if len(l.a_eq) != len(l.b_eq) { fail "linprog: a_eq has ${len(l.a_eq)} rows and b_eq ${len(l.b_eq)} numbers; they need the same count" }
+	for i, r in l.a_ub { __sv_lp_row("a_ub", i, r, n)? }
+	for i, r in l.a_eq { __sv_lp_row("a_eq", i, r, n)? }
+	for i, b in l.b_ub {
+		if b != b || b == -1.0 / 0.0 { fail "linprog: b_ub[${i}] is ${b}" }
+	}
+	for i, b in l.b_eq {
+		if __sv_bad(b) { fail "linprog: b_eq[${i}] is ${b}" }
+	}
+	if len(l.bounds) > 0 { __sv_bounds_ok("linprog", l.bounds, n)? }
+}
+
+fn __sv_lp_row(name str, i int, r []float, n int) ! {
+	if len(r) != n { fail "linprog: ${name}[${i}] has ${len(r)} numbers and c has ${n}; it needs one for each x" }
+	for v in r {
+		if __sv_bad(v) { fail "linprog: ${name}[${i}] is ${r}; its numbers must be finite" }
+	}
+}
+
+// Fails unless there is a lowest and a highest value for each of n variables.
+fn __sv_bounds_ok(who str, bounds [][]float, n int) ! {
+	if len(bounds) != n { fail "${who}: there are ${len(bounds)} bounds for ${n} variables; it needs [low, high] for each" }
+	for j, b in bounds {
+		if len(b) != 2 || !(b[0] <= b[1]) || b[0] == 1.0 / 0.0 || b[1] == -1.0 / 0.0 { fail "${who}: bounds[${j}] is ${b}; it needs [low, high] with low not above high" }
+	}
+}
+
+// With m more variables, one for each row that has none of its own to start with.
+fn __sv_lp_width(lp __SvLp) int {
+	return lp.n + lp.m + 1
+}
+
+fn __sv_lp_solve(lp __SvLp) ! {
+	m := lp.m
+	n := lp.n
+	w := __sv_lp_width(lp)
+	extra := make([]float, w)
+	real := make([]float, w)
+	for j in 0..n { real[j] = lp.cost[j] }
+	need := false
+	for i in 0..m {
+		if lp.basis[i] < 0 {
+			lp.basis[i] = n + i
+			extra[n + i] = 1.0
+			need = true
+		}
+	}
+	__sv_lp_fill(lp, extra)?
+	if need {
+		// First only to reach a point that meets the limits: the sum of what is missing.
+		__sv_lp_run(lp, extra, w - 1)?
+		size := 0.0
+		missing := 0.0
+		for i in 0..m {
+			size = max(size, abs(lp.first[i * (n + 1) + n]))
+			if lp.basis[i] >= n { missing += lp.a[i * w + w - 1] }
+		}
+		if missing > 1e-9 * max(1.0, size) { fail "linprog: no x meets all the limits; two or more of them contradict each other" }
+		// Helpers that are still there stand at 0: out, or for good when the row repeats others.
+		for i in 0..m {
+			if lp.basis[i] < n { continue }
+			best := -1
+			for j in 0..n {
+				if abs(lp.a[i * w + j]) > 1e-9 && (best < 0 || abs(lp.a[i * w + j]) > abs(lp.a[i * w + best])) { best = j }
+			}
+			if best >= 0 { __sv_lp_pivot(lp, i, best) }
+		}
+	}
+	__sv_lp_fill(lp, real)?
+	__sv_lp_run(lp, real, n)?
+}
+
+// The tableau of the basis, computed from the equations as they were.
+fn __sv_lp_fill(lp __SvLp, cost []float) ! {
+	m := lp.m
+	n := lp.n
+	w := __sv_lp_width(lp)
+	all := zeros(m, w)
+	b := zeros(m, m)
+	for i in 0..m {
+		for j in 0..n { all.data[i * w + j] = lp.first[i * (n + 1) + j] }
+		all.data[i * w + n + i] = 1.0
+		all.data[i * w + w - 1] = lp.first[i * (n + 1) + n]
+	}
+	simple := true
+	for i, j in lp.basis {
+		for r in 0..m {
+			v := all.data[r * w + j]
+			b.data[r * m + i] = v
+			if v != float(int(r == i)) { simple = false }
+		}
+	}
+	if m > 0 && !simple { all = solve_mat(b, all) catch e { fail "linprog: the numbers of the limits are too different in size; choose units that bring them closer together" } }
+	lp.a = all.data
+	for v in cost { append(lp.a, v) }
+	lp.terms = map(cost, v => abs(v))
+	prices := make([]float, m)
+	for i, j in lp.basis {
+		for r in 0..m { lp.a[r * w + j] = float(int(r == i)) }
+		if lp.a[i * w + w - 1] < 0.0 && lp.a[i * w + w - 1] > -1e-9 { lp.a[i * w + w - 1] = 0.0 }
+	}
+	for i, j in lp.basis {
+		k := lp.a[m * w + j]
+		if k != 0.0 {
+			for q in 0..w { lp.a[m * w + q] -= k * lp.a[i * w + q] }
+			for r in 0..m { prices[r] += abs(k * lp.a[i * w + n + r]) }
+			lp.a[m * w + j] = 0.0
+		}
+	}
+	// The cost of a variable is c less the prices of the rows times its numbers in them. A
+	// price that should be 0 is as wrong as rounding makes the largest one.
+	top := 0.0
+	for p in prices { top = max(top, p) }
+	for i in 0..m {
+		prices[i] = max(prices[i], 1e-3 * top)
+		for j in 0..n { lp.terms[j] += prices[i] * abs(lp.first[i * (n + 1) + j]) }
+		lp.terms[n + i] += prices[i]
+	}
+}
+
+// Steps to the lowest point, taking only the first `count` variables in.
+fn __sv_lp_run(lp __SvLp, cost []float, count int) ! {
+	m := lp.m
+	w := __sv_lp_width(lp)
+	still := 0
+	clean := true
+	since := 0
+	for step in 0..200 * (m + count) + 10000 {
+		low := 0.0
+		enter := -1
+		// The variable that lowers the cost fastest; after many steps in place the first one.
+		for j in 0..count {
+			d := lp.a[m * w + j]
+			if d < low && d < -1e-10 * lp.terms[j] {
+				enter = j
+				if still > m + 20 { break }
+				low = d
+			}
+		}
+		if enter < 0 {
+			if clean { return }
+			// Once more from the equations as they were.
+			__sv_lp_fill(lp, cost)?
+			clean = true
+			since = 0
+			continue
+		}
+		leave := -1
+		best := 1.0 / 0.0
+		for i in 0..m {
+			v := lp.a[i * w + enter]
+			if v <= 1e-11 { continue }
+			ratio := max(lp.a[i * w + w - 1], 0.0) / v
+			if leave < 0 || ratio < best - 1e-12 * abs(best) {
+				best = ratio
+				leave = i
+			} else if ratio <= best + 1e-12 * abs(best) {
+				// Equal: the first variable in place, otherwise the largest divisor.
+				if still > m + 20 {
+					if lp.basis[i] < lp.basis[leave] { leave = i }
+				} else if v > lp.a[leave * w + enter] {
+					leave = i
+				}
+			}
+		}
+		if leave < 0 && !clean {
+			__sv_lp_fill(lp, cost)?
+			clean = true
+			since = 0
+			continue
+		}
+		// What is missing cannot fall below 0.
+		if leave < 0 && count > lp.n { return }
+		if leave < 0 { fail "linprog: c . x goes down without end; a limit is missing" }
+		if best > 1e-12 { still = 0 } else { still += 1 }
+		__sv_lp_pivot(lp, leave, enter)
+		clean = false
+		since += 1
+		if since == 200 {
+			__sv_lp_fill(lp, cost)?
+			since = 0
+		}
+	}
+	fail "linprog: no end after many steps; choose units that bring the numbers closer together"
+}
+
+fn __sv_lp_pivot(lp __SvLp, row int, enter int) {
+	w := __sv_lp_width(lp)
+	p := lp.a[row * w..(row + 1) * w]
+	d := 1.0 / p[enter]
+	for j, v in p { p[j] = v * d }
+	p[enter] = 1.0
+	for i in 0..lp.m + 1 {
+		from := i * w
+		if i == row {
+			for j, v in p { lp.a[from + j] = v }
+			continue
+		}
+		k := lp.a[from + enter]
+		if k == 0.0 { continue }
+		if i == lp.m {
+			for j, v in p { lp.terms[j] += abs(k * v) }
+		}
+		for j, v in p { lp.a[from + j] -= k * v }
+		lp.a[from + enter] = 0.0
+	}
+	lp.basis[row] = enter
+}

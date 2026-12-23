@@ -20,7 +20,7 @@ Every check below is a program in this repository that anyone can run again. The
 
 User code has no pointers and every index is checked. The standard library reaches memory through intrinsics (`__ld`, `__st`, `__copy` and others) that nothing checks in a native program, so a mistake there breaks the promise for everybody.
 
-- **Where it is.** These files of `std/` use raw memory or `extern`: compress, compress_deflate, compress_formats, compress_inflate, compress_sums, crypto, crypto_aes, crypto_bignum, crypto_chacha, crypto_ecdsa, crypto_gcm, crypto_password, crypto_rsa, crypto_rsa_sign, crypto_sha512, crypto_sign, crypto_x25519, db_compact, db_log, db_pages, db_rows, db_spill, db_tables, db_tree, fs, hash, host, http, http_acme, http_client, http_conn, http_gzip, http_serve, http_stream, http_tls, http_upload, js, linalg, linalg_eigen, linalg_loops, linalg_solve, net, net_conn, net_udp, the, zip_read, zip_write system layers os_linux, os_linux_files, os_linux_net, os_linux_run, os_windows, os_windows_files, os_windows_net, os_windows_run, os_wasm and os_wasm_files, os_wasm_threads, prelude, prelude_trace, prelude_lists, prelude_text, prelude_sort, prelude_maps, prelude_show, prelude_system, prelude_threads, prelude_copies, tls13, tls13_records, tls13_handshake, tls_client, tls_linux, tls_trust, tls_windows, tls_windows_shared, ws, ws_send and ws_receive; and of the layer for microcontrollers os_chip, os_chip_c3, os_chip_s3, os_chip_heap, os_chip_math, os_chip_text and os_chip_trap, which the checking mode below does not run (the simulator of the chip stops at addresses outside of memory and at odd ones, not at the end of a block). A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
+- **Where it is.** These files of `std/` use raw memory or `extern`: bus_chip, bus_linux, compress, compress_deflate, compress_formats, compress_inflate, compress_sums, crypto, crypto_aes, crypto_bignum, crypto_chacha, crypto_ecdsa, crypto_gcm, crypto_password, crypto_rsa, crypto_rsa_sign, crypto_sha512, crypto_sign, crypto_x25519, db_compact, db_found, db_log, db_pages, db_rows, db_spill, db_tables, db_tree, fourier, fourier_run, fs, hash, host, http, http_acme, http_client, http_conn, http_gzip, http_serve, http_stream, http_tls, http_upload, js, json_text, linalg, linalg_deflate, linalg_divide, linalg_divide_svd, linalg_eig, linalg_eigen, linalg_expm, linalg_house, linalg_loops, linalg_qr, linalg_schur, linalg_solve, linalg_svd, linalg_waves, log, log_metrics, net, net_conn, net_udp, postgres, postgres_pool, sparse_solve, stats_sums, the, zip_read, zip_write system layers os_linux, os_linux_files, os_linux_net, os_linux_proc, os_linux_run, os_linux_arm64 (only for ARM64, which the checking mode does not run: the simulator of tests/tools/arm.py stops at pages that are not there or protected), os_windows, os_windows_files, os_windows_net, os_windows_proc, os_windows_run, os_wasm and os_wasm_files, os_wasm_threads, prelude, prelude_trace, prelude_lists, prelude_text, prelude_sort, prelude_maps, prelude_show, prelude_system, prelude_threads, prelude_channels, prelude_copies, prelude_format, prelude_heap, tls13, tls13_records, tls13_handshake, tls_client, tls_linux, tls_trust, tls_windows, tls_windows_shared, ws, ws_send and ws_receive; and of the layer for microcontrollers chip_spi, os_chip, os_chip_c3, os_chip_s3, os_chip_heap, os_chip_math, os_chip_text and os_chip_trap, which the checking mode below does not run (the simulator of the chip stops at addresses outside of memory and at odd ones, not at the end of a block). A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
 - **The checking mode.** The interpreter with `LYCHEE_INTERP=check` looks up every load, store, copy, fill, reference count and system call buffer in a map of what may be touched, byte by byte. Blocks have exactly the size asked for, are surrounded by unusable bytes, and stay unusable after they are freed. List literals keep the rounded size that the compiler gives them. The two functions that read whole words around the last bytes of a text are known to it by name and held to the bytes they were asked for. It runs the optimized form of the program, so an index check removed by mistake would show too. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) describes it.
 - **Found by the suites:** nothing in version 0.12. After the header of a block became one word, two places that still read the old size: the list of started threads could be written past its end. **Found by fuzzing under it, and by reading:** a damaged database file could make lookups read past a page, and ciphers read past a key or a nonce that was too short. Both are fixed: every slot, cell, key and value of a page is checked before use, and a wrong length stops the program with a message.
 - **Machine code.** The routines for AES, AES-GCM, GHASH, SHA-2, ChaCha20, Poly1305, X25519, modular arithmetic and matrices do not run in the interpreter. They were run with every buffer placed right before and right after a page that cannot be touched, for 39 lengths. Nothing was found.
@@ -31,6 +31,7 @@ Each case takes a valid input and changes one to eight places: bytes, bits, piec
 
 | Input | Functions | Found |
 |---|---|---|
+| Answers of language models, in pieces | std/ai | nothing |
 | JSON, typed JSON, forms, queries, cookies | std/json, std/url, std/web | nothing |
 | Packed data (gzip, zlib, deflate), whole and in pieces | std/compress | nothing |
 | Zip archives | std/zip | nothing |
@@ -149,6 +150,50 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 
 The checking mode ran `tests/net.lych` and `net_check.py` whole but for its speed and time parts.
 
+## PostgreSQL: std/postgres
+
+| What | State |
+|---|---|
+| Values in SQL | sent beside it, as parameters; SQL that is no literal of the program stops it, unless `pg_raw` says that it is meant. One statement for each call, but for `pg_script` |
+| Signing in | SCRAM-SHA-256, over TLS bound to the certificate when the server can; the proof of the server is required. MD5, clear passwords and servers that ask nothing can be allowed or refused in the URL; the first two are refused by default |
+| TLS | on by default for other machines, the certificate always checked; the modes of libpq that check nothing do not exist. Text that comes before TLS is not shown, and more of it behind the server's yes is refused |
+| The password | in no error message, and not shown when a `Pg` is printed. It stays in memory |
+| Messages of a hostile server | lengths checked against the message, 1 GB at most for an answer, 64 KB each before we are in; 2,000,000 rounds of SCRAM at most; control characters taken out of errors |
+| A connection after an error | used again only when the server has said that it is ready and nothing is left to read |
+| Text of a column for a list or struct field | must be one JSON value, so that it cannot bring further fields |
+| The order of messages | checked: an answer ends only after its statement was parsed, bound and finished, and the settings after each of them. A "ready" that came too early was taken for the end once, and each later answer then went to the next question (found by the damaged conversations on a slow machine). A whole answer that a hostile server adds later, when nothing was asked, is noticed only if it is there before the next question |
+| Cut after every byte, 600 damaged conversations | an error or the right answer; no answer went to another question |
+
+The checking mode ran `tests/postgres.lych` and `pg_check.py --check` whole, with a real server.
+
+## Language models: std/ai
+
+| What | State |
+|---|---|
+| What a model asks for | a tool gets only a struct that was read from the arguments and checked; `allow` sees the arguments as written anew from that struct, so a field given twice or an unknown one hides nothing. No tool exists that the program has not listed |
+| Text that leads the model | cannot be prevented by a library. The page of the module and the example say so and keep the tools to what a stranger might do |
+| The key | in one header, of requests to the address of the program only; not in errors (also when the provider repeats it), not shown when an `Ai` is printed. It stays in memory |
+| Where requests go | redirects are not followed; plain http only to this machine; certificates always checked |
+| Answers of a hostile provider | 64 MB and 256 parts at most, counts outside of their range left out, control characters taken out of errors; a time limit for the whole, however slowly bytes come |
+| Cut after every byte, in both forms | an error, or the whole answer; no call of a cut answer runs |
+
+The parsers of pieces are the target `ai` of `fuzz_parsers.py`; the checking mode ran `tests/ai.lych` whole and `ai_check.py --check`. No real provider was asked.
+
+## Mail: std/mail
+
+| What | State |
+|---|---|
+| Headers and commands from outside | line breaks and control characters in addresses, names, subjects, headers, names and types of files are refused; a command is looked at once more before it is sent |
+| Ends of a message | only CR LF ends a line, whatever the text had, and dots are doubled, so no text ends the message early for any server |
+| Recipients | one address for each text given; `bcc` only in the envelope |
+| TLS | always, with the certificate checked, but for `tls=off` with a server on this machine. No STARTTLS offered, or more words behind its yes: nothing is sent. What the server said before is asked again, and its text not shown |
+| The password | only sent over TLS; in no error, also when the server says it back as it is or in base64; not shown when a `Mailer` is printed |
+| Answers of a hostile server | 2,000 bytes for a line, 100 lines, one time limit for the whole answer however it trickles; control characters taken out of errors |
+| A connection that broke | the message is tried again by itself only when the server had said nothing about it |
+| DKIM | rsa-sha256; `from` and other headers are named once more than they are there, so that none can be added. The signature is checked before it is used, as for PSS |
+
+None of its files uses raw memory. `mail_check.py --check` ran in the checking mode, and `fuzz_parsers.py` has the target `mail`.
+
 ## Certificates by themselves: RFC 8555
 
 `std/http_acme.lych`, behind `http_tls_auto`. Everything that the authority sends is treated as hostile, although it comes over https with a checked certificate. `tests/acme.lych` runs it against an authority of its own (`tests/tools/acme_ca.lych`) that is strict about nonces, signatures, addresses, requests and the order of steps, and that has 30 ways to answer wrongly.
@@ -175,9 +220,10 @@ Under the checking mode a program can mark bytes as secret. The interpreter foll
 - **Clean:** SHA-256, SHA-384, SHA-512, HMAC, HKDF, PBKDF2, ChaCha20, Poly1305, both AEAD ciphers, X25519, the steps of ECDSA signatures and of ECDH that see the key or the nonce, the comparisons `same_bytes` and `same_text`, and the key schedule and records of TLS on both sides.
 - **Changed to get there:** AES without the AES instructions, and its key schedule always, read tables at addresses that depend on the key. AES now runs on bits and GHASH on multiplications. On processors without the AES instructions that takes AES-128-GCM from about 64 to 38 MB/s; with them nothing changes. The last step of Poly1305 had a branch.
 - **ECDSA signatures** take their nonce from the key and the message (RFC 6979), so a weak random generator cannot give the key away. The arithmetic modulo a number had branches in the form that the interpreter runs; it has none now.
-- **RSA signatures** are made by the two primes, one after the other, with exponents read four bits at a time and every table entry read for each. The final step of the general product has a branch; the primes are handled with one word more than they need, which makes that branch go the same way but for a chance of 1 in 2^64. Every signature is checked before it is used, against faults. Loading a key is not in constant time.
+- **RSA signatures** are made by the two primes, one after the other, with exponents read four bits at a time and every table entry read for each. The general product subtracts the modulus at its end always, and chooses with conditional moves; up to 0.18 that was a branch, which went the same way but for a chance of 1 in 2^64, because the primes are handled with one word more than they need. Every signature is checked before it is used, against faults. Loading a key is not in constant time.
 - **Not for secrets:** the checks of RSA and ECDSA signatures, which handle public numbers only. scrypt reads memory by the password, by design (RFC 7914).
 - **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. `ct_trace.py` runs the finished program one instruction at a time and compares the addresses of all instructions and of all memory for different keys: a P-256 signature (about 770,000 addresses), a P-384 signature (2,290,000), the part of an RSA signature that sees the key (with exponents cut to 16 digits), a public key, ECDH on P-256, X25519, HMAC, AES-GCM and ChaCha20-Poly1305 are the same for every key, the smallest and the largest included.
+- **Tables of a base point** (X25519 after the fourth public value of a program, P-256 signatures): each digit of the secret reads every entry of its row and picks one with masks; its sign works by masks too. A digit of 0 costs what any other does.
 - **Tags and texts:** the machine code decrypts and hashes in the same pass, so the text exists before the tag is compared. A message whose tag does not match is wiped and never returned, and a TLS connection ends there.
 - What a processor does below the level of instructions (speculation, power, frequency) was not looked at.
 

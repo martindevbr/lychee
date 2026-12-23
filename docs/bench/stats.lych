@@ -1,0 +1,60 @@
+// std/stats and std/special: nanoseconds per number, or per call. stats.py times the same
+// with NumPy and SciPy.
+import "std/stats"
+
+fn bench(name str, n int, f fn() !float) ! {
+	best := 1e18
+	sum := 0.0
+	for r in 0..7 {
+		t := time_ms()
+		turns := 0
+		while time_ms() - t < 60 {
+			sum += f()?
+			turns += 1
+		}
+		best = min(best, float(time_ms() - t) * 1e6 / float(n * turns))
+	}
+	println("${pad_right(name, 34)}${pad_left(fmt(best, 1), 9)}")
+}
+
+fn each(xs []float, f fn(float) float) float {
+	s := 0.0
+	for x in xs { s += f(x) }
+	return s
+}
+
+fn main() ! {
+	n := 1000000
+	random_seed(1)
+	xs := norm_dist(10, 3)?.rvs(n)
+	ys := map(xs, x => 2 * x + random_float())
+	bench("mean", n, () => mean(xs))?
+	bench("stdev", n, () => stdev(xs))?
+	bench("median", n, () => median(xs))?
+	bench("percentile 99", n, () => percentile(xs, 99))?
+	bench("histogram, 50 bins", n, () => histogram(xs, 50)?.edges[0])?
+	bench("correlation", n, () => correlation(xs, ys))?
+	bench("linregress", n, () => linregress(xs, ys)?.slope)?
+	bench("rankdata", n, () => rankdata(xs)[0])?
+	bench("describe", n, () => describe(xs)?.p25)?
+	part := xs[..10000]
+	us := map(part, x => random_float())
+	z := norm_dist(10, 3)?
+	t := t_dist(7)?
+	g := gamma_dist(3, 3)?
+	b := binom_dist(1000, 0.01)?
+	bench("erf", 10000, () => each(part, x => erf(x - 10)))?
+	bench("gamma", 10000, () => each(part, x => gamma(x)))?
+	bench("lgamma", 10000, () => each(part, x => lgamma(x)))?
+	bench("normal cdf", 10000, () => each(part, x => z.cdf(x)))?
+	bench("normal ppf", 10000, () => each(us, x => z.ppf(x)))?
+	bench("t cdf", 10000, () => each(part, x => t.cdf(x - 10)))?
+	bench("t ppf", 10000, () => each(us, x => t.ppf(x)))?
+	bench("gamma cdf", 10000, () => each(part, x => g.cdf(x)))?
+	bench("gamma ppf", 10000, () => each(us, x => g.ppf(x)))?
+	bench("binomial cdf", 10000, () => each(part, x => b.cdf(x)))?
+	bench("normal random", 10000, () => z.rvs(10000)[0])?
+	bench("gamma random", 10000, () => g.rvs(10000)[0])?
+	bench("binomial random", 10000, () => b.rvs(10000)[0])?
+	bench("poisson random, mu 300", 10000, () => poisson_dist(300)?.rvs(10000)[0])?
+}

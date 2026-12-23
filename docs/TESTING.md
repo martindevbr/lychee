@@ -5,13 +5,16 @@ For agents and people who change this repository on a machine where others test 
 ```
 check start                  everything, on Windows and Linux; or: check start db json --on linux
 check wait 17 --for 300      17 is the number that start printed; returns at the first failure
-check cancel 17
+check cancel 17              only for runs started from your worktree
 ```
 
 `start` takes the files of your worktree as they are, committed or not, and returns at once: go on working. `wait` ends with 0 when all passed, 1 when something failed or was killed, 3 when it is not over yet: call it again. A name is a part of the names of tasks: `interp:db` is `tests/db.lych` in the checking interpreter, `chip:` all programs for the chip. `check plan` lists the tasks of this system.
 
 - Do not start `interpreter.sh`, `chip.py`, `wasm.py` or a loop over the suites by hand: they would not be in the queue, and the memory of WSL is shared.
+- To measure, take the machine first: `check quiet --for 10` returns when no task runs any more, and no new one starts for 10 minutes or until `check quiet --end`. It also says how much of the processors other programs use. Ask for as long as you need and no longer: everybody waits.
 - FAILED is a fault. KILLED is a lack of time or memory, twice: look at what else runs (`check list`) and at the limit in `check.json`.
-- "NOT run" names what was left out. Before a push, `check start` without names. It does not have every step of `.github/workflows/ci.yml` yet: the random programs for WebAssembly and the chip, templates, examples, tutorial, `ws_frames.py`, `http_limits.py`, the installer and the editor client run only there.
+- Name what your change touches; a run without names is everything, and that is for the CI. A suite whose executable and files are those of one that passed, here or in another worktree, is not run again; the first line counts these apart. `--fresh` runs them all the same. "NOT run" names what you did not ask for. The CI runs every task with `--fresh`, shared out among machines with `--part K/N`. Steps with `named` run only by name, and once a day there (`long-tests.yml`): jobs_kill.
 - The compiler is built first, from the released one, once for each state of `compiler/` and `std/`. The tool itself is built with the released compiler too, never with the one under test.
-- A new file in `tests/` is found by itself. A new kind of test is a step in [check.json](../check.json). When `interpreter.sh` changes, bring its steps there up to date; the run says so.
+- A new file in `tests/` is found by itself. A new kind of test is a step in [check.json](../check.json), not in `ci.yml`; its `reads` has to name every file that it needs, since it gets no others ([README](../tools/check/README.md)). A task that fails only here, because a file is not there, lacks one in `reads`. When `interpreter.sh` changes, bring its steps there up to date; the run says so.
+- Connections to 127.0.0.1 that take 1, 3 or 7 seconds on the Windows PC are not ours: on 22 December 2026 a program in Python alone (one thread accepts, sends a byte and closes; the other connects 150 times) needed 1,000 to 7,000 ms for 7 of its connections, and 300 to 8,000 for 76 in a later run, where the others take 1 ms. Those are the times after which Windows repeats a lost SYN (1, 2, 4 s), and 300 ms is that for data.
+  It comes and goes: minutes later the same program had none, and so did the tests. The cause is not known. Run that program first when a network test is slow or says "cannot connect" there; Linux did not show it.

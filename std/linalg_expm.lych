@@ -1,0 +1,41 @@
+// Part of std/linalg: the exponential of a matrix.
+
+// e to the power of a square matrix: 1 + a + a a / 2 + a a a / 6 + ... The solution of the linear
+// differential equation y' = a y is y(t) = matvec(expm(mat_scale(a, t))?, y(0)).
+//
+// Halving and squaring with a quotient of two polynomials of degree 13 (Higham 2005).
+fn expm(a Mat) !Mat {
+	__la_ok(a, "expm")
+	if a.rows != a.cols { fail "expm: a is ${__la_size(a)}; it must be square" }
+	__la_finite(a.data, "expm")?
+	n := a.rows
+	size := 0.0
+	for i in 0..n { size = max(size, sum(map(row(a, i), v => abs(v)))) }
+	halvings := 0
+	part := 1.0
+	while size * part > 5.371920351148152 {
+		part /= 2.0
+		halvings += 1
+	}
+	if halvings > 60 { fail "expm: the numbers of a are too large (a row adds up to ${size})" }
+	x := mat_scale(a, part)
+	x2 := matmul(x, x)
+	x4 := matmul(x2, x2)
+	x6 := matmul(x4, x2)
+	c := [64764752532480000.0, 32382376266240000.0, 7771770303897600.0, 1187353796428800.0, 129060195264000.0, 10559470521600.0, 670442572800.0, 33522128640.0, 1323241920.0, 40840800.0, 960960.0, 16380.0, 182.0, 1.0]
+	one := eye(n)
+	odd := mat_add(matmul(x6, __la_mix([x6, x4, x2], [c[13], c[11], c[9]])), __la_mix([x6, x4, x2, one], [c[7], c[5], c[3], c[1]]))
+	u := matmul(x, odd)
+	v := mat_add(matmul(x6, __la_mix([x6, x4, x2], [c[12], c[10], c[8]])), __la_mix([x6, x4, x2, one], [c[6], c[4], c[2], c[0]]))
+	r := __la_solve_mat(mat_sub(v, u), mat_add(v, u), "expm")?
+	for i in 0..halvings { r = matmul(r, r) }
+	if __la_max(r.data) * 0.0 != 0.0 { fail "expm: the result leaves the range of a float" }
+	return r
+}
+
+// The sum of the matrices, each times its number.
+fn __la_mix(ms []Mat, by []float) Mat {
+	out := zeros(ms[0].rows, ms[0].cols)
+	for i, m in ms { __la_axpy(__la_p(out.data), __la_p(m.data), len(m.data), by[i]) }
+	return out
+}

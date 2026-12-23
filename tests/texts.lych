@@ -1,0 +1,67 @@
+// Texts that are put together, against a slow
+// form that is easy to see right: the library has short ways for short texts, whole words and
+// parts at the end of a word. Run with: lychee test tests/texts.lych
+
+import "std/fs"
+
+fn lcg(x int) int {
+	return (x * 1103515245 + 12345) % 2147483648
+}
+
+// n letters out of the first k from 'a' on, and what the next numbers start from.
+fn letters(seed int, n int, k int) str {
+	b := make([]byte, 0)
+	for _ in 0..n {
+		seed = lcg(seed)
+		append(b, byte(97 + seed / 65536 % k))
+	}
+	return str(b)
+}
+
+fn glued(parts []str) str {
+	b := make([]byte, 0)
+	for p in parts {
+		for c in bytes(p) { append(b, c) }
+	}
+	return str(b)
+}
+
+test "joined texts of every length, with ints among them" {
+	ints := [0, 7, 10, 99, 100, -1, -10, 9999999, 10000000, 1234567890123, 9223372036854775807, -9223372036854775807 - 1]
+	digits := ["0", "7", "10", "99", "100", "-1", "-10", "9999999", "10000000", "1234567890123", "9223372036854775807", "-9223372036854775808"]
+	for n in 0..40 {
+		a := letters(n, n, 26)
+		for m in [0, 1, 2, 6, 7, 8, 9, 15, 16, 17, 31, 32, 33, 300] {
+			b := letters(m + 100, m, 26)
+			i := ints[(n + m) % 12]
+			d := digits[(n + m) % 12]
+			assert a + b == glued([a, b])
+			assert "${a}${i}${b}" == glued([a, d, b])
+			assert "${a} ${b} ${i} ${a}" == glued([a, " ", b, " ", d, " ", a])
+			assert "<${i}${a}${b}${i}|${n}${byte(200)}${a}|${m}>" == glued(["<", d, a, b, d, "|", str(n), "200", a, "|", str(m), ">"])
+			assert len("${b}${i}${a}") == n + m + len(d)
+		}
+	}
+}
+
+test "a joined text is a value of its own" {
+	kept := make([]str, 0)
+	for i in 0..2000 { append(kept, "${i}:${i * 7}/${kept[max(i - 1, 0)..][..min(i, 1)]}") }
+	for i in 0..2000 { assert starts_with(kept[i], "${i}:${i * 7}/") }
+	b := bytes("ab")
+	append(b, 'c')
+	for _ in 0..100 { append(b, 'd') }
+	assert len(b) == 103 && str(b[..4]) == "abcd"
+}
+
+test "a text that grew ends with a zero byte, as the system wants names" {
+	for round in 0..40 {
+		junk := map(["a", "b", "c"], x => repeat(x, 20 + round * 3))
+		assert len(join(junk, "")) == 60 + round * 9
+		junk = []
+		name := join(["target", "texts-test", repeat("n", round), "tmp"], "-")
+		write_file(replace(name, "target-", "target/"), "x")?
+		assert file_exists("target/texts-test-${repeat("n", round)}-tmp")
+		delete_file("target/texts-test-${repeat("n", round)}-tmp")?
+	}
+}

@@ -1,4 +1,4 @@
-# Lychee Lang 0.17
+# Lychee Lang 0.20
 
 A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough.
 
@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -138,7 +138,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 Threads share nothing; values cross between them as deep copies, so there are no data races.
 
 ```
-t := spawn(f, x)       // an int; runs f(x) on a new thread; f returns nothing; x is copied; spawn(f) for fn()
+t := spawn(f, x, y)    // an int; runs f(x, y) on a new thread; f returns nothing; the values are copied
                        // f is a named function or a literal that captures nothing
 wait(t)                // waits for it to end
 c := make(chan int)    // channel; copies of the value inside it keep the same channel
@@ -150,7 +150,7 @@ for v in c { }         // until closed and empty
 cpus()                 // processors
 ```
 
-Return results through a channel passed in `x` (put several values in a struct).
+Return results through a channel that f gets.
 
 Child processes, and an orderly end (no import needed):
 
@@ -228,6 +228,22 @@ dec_of_units(1250, 2)   dec_units(x, 2)?          // 12.5 from 1250 cents and ba
 
 In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JSON number read into a `float` field is exact with `dec(x)` up to 15 digits. In database rows an `int` field of `dec_units(x, 2)?` cents sorts right, text does not.
 
+### std/proc
+
+`import "std/proc"`: programs in the background. They end with this one, and everything they started with them.
+
+```
+p := proc_start(["prog", x], RunOptions{dir: d, env: vars, output: "log.txt", memory: 500 * 1048576})?    // each may be left out
+proc_wait(p, ms) ?int       // exit code, none while it runs; 0 only asks, -1 waits for ever
+proc_use(p).memory          // bytes; also .peak .cpu_ms
+proc_stop(p, 5000)          // asks it to end, then ends it and all it started; 0 at once
+RunOptions{detached: true}  // stays when this program ends
+proc_id()   proc_born(id)   // own id; when a process started, 0 for none: ids are used again
+memory_total()   memory_free()
+```
+
+`run` takes `dir`, `output` and `memory` too. In `std/fs`: `file_size(path)?`, `file_time(path)?` (ms since 1970), `replace_file(path, data)?` (never half written), `l := lock_file(path, ms)?` (between programs), `unlock_file(l)`.
+
 ### std/csv
 
 `import "std/csv"`: `csv_parse(text) ![][]str`, rows of fields, quotes and line breaks handled; `csv_text(rows) str`.
@@ -247,6 +263,10 @@ In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JS
 ### std/xlsx
 
 `import "std/xlsx"`: `xlsx_parse(read_file(path)?)?` gives `[]Sheet{name str, rows [][]str}`, dates as `2026-12-22`; `xlsx_rows[Item](sheets[0])?` structs by the header row. `write_file(path, xlsx_text([xlsx_sheet("Items", items)])?)?`, or from text `Sheet{name: "Sums", rows: rows, widths: [20], formats: ["", "#,##0.00"]}`: numbers and dates by their look.
+
+### std/bus
+
+`b := i2c_open(sda, scl, hz)?` on a chip or `i2c_open_dev("/dev/i2c-1")?`, `i2c_scan(b)?`, `i2c_write(b, addr, bytes)?`, `i2c_read(b, addr, n)?`, `i2c_ask(b, addr, bytes, n)?`; `s := spi_open(sck, mosi, miso, cs, hz)?`, `spi_send(s, bytes)?`, `spi_move(s, bytes)?`. Without the device: `t := tape_read(text)?`, `i2c_replay(t)`, `tape_end(t)?`; the text: `t := tape_new()`, `i2c_record(b, t)`, `tape_text(t)`. Drivers: std/bmi270, std/st7789.
 
 ### std/regex
 
@@ -324,6 +344,45 @@ An error that leaves a handler answers 500 and goes to stderr; so does a runtime
 
 `import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: "done", eq: "false"}`, a second table as `join: "users", on: "user"`, which adds its fields as `users_name`, and `group: "user", sum: "total"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
 
+### std/postgres
+
+```
+import "std/postgres"
+db := pg_open("postgres://user:pw@host/db")?  // a pool
+pg_query(db, "select id from notes where owner = $1", [name])?  // values only as $1; maps, no NULLs
+pg_query_as[Note](db, sql, [])?  pg_one(db, sql, args)? ?map  pg_one_as[Note]
+pg_exec(db, sql, args)? int  pg_insert(db, "notes", note)? id  pg_script(db, SCHEMA)?
+pg_transaction(db, () => { ...; return id })?
+pg_code(e) == PG_UNIQUE
+```
+
+### std/ai
+
+```
+import "std/ai"
+m := ai_open(url, model, key)?  // whole address: .../chat/completions or .../messages; no defaults
+c := AiChat{system: s}  // a conversation
+ai_ask(m, c, text)?.text
+ai_ask_as[Mail](m, c, text)?  // a checked struct
+t := ai_tool("weather", "City weather", weather)  // fn weather(p Place) !str, Place a struct
+ai_run(m, c, text, AiOptions{tools: [t], allow: q => ok(q.name, q.input), text: s => print(s)})?  // each may be left out
+ai_picture(c, bytes)?
+ai_code(e) == AI_RATE_LIMIT
+```
+
+A model may be led by any text it reads: let tools do only what a stranger may.
+
+### std/mail
+
+```
+import "std/mail"
+m := mail_open(env("MAIL_URL") or "dir:outbox")?  // smtp://user:pw@host, smtps://; dir: writes Mail as .json
+mail_send(m, Mail{from: "Shop <a@b.com>", to: [x], subject: s, text: t, html: h})?  // also cc bcc reply_to headers
+	// files: [MailFile{name: "a.pdf", data: d}]
+mail_again(e)      // may a second try work?
+mail_address(s)?   // checked
+```
+
 ### std/web
 
 `import "std/web"` (has std/http, std/db, std/template, std/crypto):
@@ -345,6 +404,24 @@ Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `
 ### std/ws
 
 `import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_connect("wss://...")?` is a client. `ws_messages(ws)` is a channel of messages for `select`. `Response{status: 200, file: path}` sends a file of any size.
+
+### std/log
+
+`import "std/log"`: `log_info("paid", {"order": "${id}"})` (or a struct, or `""`), `log_debug log_warn log_error`; `log_setup("debug", true)?` (level, JSON), `log_id(id)` per thread, `log_count("orders", "", 1)`, `log_time("mail", "", start)` with a `time_ms()`, `log_metrics()` for Prometheus.
+
+### std/jobs
+
+`work` can run twice for a job.
+
+```
+import "std/jobs"
+job_add(db, "mail", m)?
+fn work(job Job) !str { }  // no db; job.kind job_data[Mail](job)?
+fn done(db Db, job Job, out str) ! { }
+j := jobs_new(db, work, done)?
+jobs_daily(j, "tidy", "06:00", zone)?  jobs_every(j, "x", 60)?
+jobs_run(j)?  // jobs_serve(j, chan, on)?
+```
 
 ### std/net
 
@@ -372,8 +449,24 @@ put_u32(buf, v)  get_u32(s, at)
 
 ### std/linalg
 
-`import "std/linalg"`, NumPy's names: `a := mat([[2, 1], [1, 3]])` is a `Mat{rows, cols, data}`, a vector is a `[]float`; `a.get(i, j)`, `a.set(i, j, v)`, `matmul(a, b)`, `matvec(a, x)`, `transpose(a)`, `dot(x, y)`, `norm(x)`, `solve(a, b)?`, `inv(a)?`, `lstsq(a, b)?`.
+`import "std/linalg"`, NumPy's names: `a := mat([[2, 1], [1, 3]])` is a `Mat{rows, cols, data}`, a vector is a `[]float`; `a.get(i, j)`, `a.set(i, j, v)`, `matmul(a, b)`, `matvec(a, x)`, `transpose(a)`, `dot(x, y)`, `norm(x)`, `solve(a, b)?`, `inv(a)?`, `lstsq(a, b)?`. Also `det solve_mat lu qr cholesky eigh eig eigvals svd pinv matrix_rank null_space cond expm lsq_linear`, and `std/sparse`: `lychee doc eig` says what one returns.
+
+### std/sparse
+
+`import "std/sparse"` (has std/linalg), SciPy's names: `a := csr(rows, cols, row, col, data)` from three lists of the same length, `spmv(a, x)`, `cg(a, b, 1e-10)?` for symmetric positive definite, `gmres(a, b, 1e-10)?` for others, `spsolve(a, b)?` direct, `to_sparse(m)`, `to_dense(a)`, `sp_transpose(a)`.
 
 ### std/solve
 
-`import "std/solve"`, SciPy's names: `brentq(f, lo, hi)?`, `fsolve(f, x0)?`, `roots([1, -3, 2])?`, `quad(f, a, b)?`, `minimize(f, x0)?`, `solve_ivp((t, y) => [-y[0]], [0, 5, 10], y0, 1e-6)?` (y at each time).
+`import "std/solve"`, SciPy's names: `brentq(f, lo, hi)? fsolve(f, x0)? quad(f, a, b)? minimize(f, x0)? roots(c)?`, `solve_ivp((t, y) => [-y[0]], [0, 5, 10], y0, 1e-6)?` (y at each time), `linprog(c, Limits{a_ub: rows, b_ub: b})?.x`, `curve_fit((x, p) => p[0] * x, xs, ys, p0)?.popt`, `cubic_spline`.
+
+### std/special
+
+`import "std/special"`, SciPy's names: `erf erfc erfinv gamma lgamma beta(a, b) betaln gammainc(a, x) gammaincc betainc(a, b, x) gammaincinv(a, p) betaincinv(a, b, p)`.
+
+### std/stats
+
+`import "std/stats"`, SciPy's names, on []float or []int: `mean(xs)? median stdev variance percentile(xs, 95)? describe(xs)? correlation(xs, ys)? linregress(xs, ys)?` (`.slope .intercept .stderr .pvalue`), `histogram(xs, 10)?` (`.counts .edges`), `ttest_ind(xs, ys, false)?.pvalue mannwhitneyu`, `mean_ci(xs, 0.95)?.low`. `norm_dist(mu, sigma)?.cdf(x)`, `pdf ppf(p) rvs(n)`, also `t_dist chi2_dist binom_dist poisson_dist`.
+
+### std/fourier
+
+`import "std/fourier"`, NumPy's names on []float: `s := rfft(xs)` (`s.re s.im`), `irfft(s, len(xs))`, `fft(Spectrum{re: a, im: b})`, `ifft`, `magnitude(s)`, `rfftfreq(n, d)`, `convolve(a, b)`, `correlate(a, b)`, `welch(xs, fs, 256)?` (`.freqs .power`), `hann(n)`, `firwin(101, cutoff, fs)?`, `lfilter(b, a, xs)?`.

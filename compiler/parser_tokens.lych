@@ -216,6 +216,14 @@ fn px_ident(p PxParser) !str {
 	fail px_fail(p, "expected a name, found ${px_describe(t)}", "")
 }
 
+// The name of a field, which may be a keyword: JSON of others has fields such as `in` and `for`.
+// `follows` says whether the token after it can come after a name there; if not, a keyword is
+// the error it always was.
+fn px_field_name(p PxParser, follows bool) !str {
+	if px_kind(p) == TK_KW && follows { return px_next(p).text }
+	return px_ident(p)?
+}
+
 // ---- nodes, comments ----
 
 // A new node id at the position of token t.

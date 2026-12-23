@@ -6,12 +6,22 @@
 // the next match starts there at once, with a lower priority than the threads before it.
 // If one of those matches later on, it wins, and what was found after it is dropped.
 
+// Working memory of a program up to this many instructions stays with the pattern, and so do up
+// to 16 times as many notes about the groups of a match: a long match in a text of strangers
+// needs more, which goes when the search is over.
+const __RX_KEPT = 4096
+
 // `spans` is false for regex_match, which only asks whether there is a match.
 fn __rx_run(re Regex, spans bool) RxRun {
 	n := len(re.ops)
+	if run := re.run {
+		if !spans || len(run.starts) == n { return run }
+	}
 	m := 0
 	if spans { m = n }
-	return RxRun{mark: make([]int, n), gen: 0, stack: make([]int, n + 1), pcs: make([]int, n), starts: make([]int, m), befores: make([]int, m), npcs: make([]int, n), nstarts: make([]int, m), nbefores: make([]int, m), hit: false}
+	run := RxRun{mark: make([]int, n), gen: 0, stack: make([]int, n + 1), pcs: make([]int, n), starts: make([]int, m), befores: make([]int, m), npcs: make([]int, n), nstarts: make([]int, m), nbefores: make([]int, m), hit: false}
+	if n <= __RX_KEPT { re.run = run }
+	return run
 }
 
 // Follows the empty moves from `pc0` at text position `pos`, in priority order, and adds
@@ -62,6 +72,30 @@ fn __rx_follow(re Regex, run RxRun, n int, pos int, pcs []int, count int, pc0 in
 	return count
 }
 
+// The first position from p on where a match can start, or the length of the text. The text
+// that every match has in it is looked for first, which is quick.
+fn __rx_skip(re Regex, run RxRun, text str, p int) int {
+	n := len(text)
+	first := re.first
+	while true {
+		if re.need != "" {
+			if run.needed < p {
+				run.needed = find_from(text, re.need, p)
+				if run.needed < 0 { return n }
+			}
+			if re.lead >= 0 { p = max(p, run.needed - re.lead) }
+		}
+		if re.only != "" {
+			p = find_from(text, re.only, p)
+			if p < 0 { return n }
+		} else {
+			while p < n && !first[text[p]] { p += 1 }
+		}
+		if p >= n || re.need == "" || p <= run.needed { return p }
+	}
+	return n
+}
+
 // Writes match number `k` over whatever a dropped path had found from there on.
 fn __rx_put(out []int, k int, start int, end int) {
 	if 2 * k < len(out) {
@@ -95,6 +129,7 @@ fn __rx_search(re Regex, run RxRun, text str, all bool) []int {
 	looking := true
 	count := 0
 	p := 0
+	run.needed = -1
 	run.gen += 1
 	base := run.gen
 	while true {
@@ -103,8 +138,7 @@ fn __rx_search(re Regex, run RxRun, text str, all bool) []int {
 				// No thread is alive: move to the next place where a match can start.
 				if p > 0 && re.anchored { break }
 				if !nullable {
-					q := p
-					while q < n && !first[text[q]] { q += 1 }
+					q := __rx_skip(re, run, text, p)
 					if q >= n { break }
 					if q != p {
 						p = q
@@ -199,13 +233,14 @@ fn __rx_test(re Regex, run RxRun, text str) bool {
 	nullable := len(first) != 256
 	count := 0
 	p := 0
+	run.needed = -1
+	run.hit = false
 	run.gen += 1
 	while true {
 		if count == 0 {
 			if p > 0 && re.anchored { return false }
 			if !nullable {
-				q := p
-				while q < n && !first[text[q]] { q += 1 }
+				q := __rx_skip(re, run, text, p)
 				if q >= n { return false }
 				if q != p {
 					p = q
@@ -258,7 +293,10 @@ fn __rx_test(re Regex, run RxRun, text str) bool {
 
 fn __rx_trace(re Regex) RxTrace {
 	n := len(re.ops)
-	return RxTrace{mark: make([]int, n), gen: 0, stack: make([]int, 2 * n + 2), via: make([]int, n), pcs: make([]int, 0), froms: make([]int, 0), used: 0, at: make([]int, 0)}
+	if tr := re.trace { return tr }
+	tr := RxTrace{mark: make([]int, n), gen: 0, stack: make([]int, 2 * n + 2), via: make([]int, n), pcs: make([]int, 0), froms: make([]int, 0), used: 0, at: make([]int, 0)}
+	if n <= __RX_KEPT { re.trace = tr }
+	return tr
 }
 
 // Adds a thread to the notes.
@@ -429,5 +467,6 @@ fn __rx_slots(re Regex, tr RxTrace, text str, start int, end int) []int {
 		__rx_block(re, tr, text, p0, p)
 	}
 	__rx_way(re, tr, n, start, 0, tr.pcs[i], slots)
+	if len(tr.pcs) > 16 * __RX_KEPT { re.trace = none }
 	return slots
 }

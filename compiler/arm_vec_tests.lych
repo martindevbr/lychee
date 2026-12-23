@@ -1,0 +1,267 @@
+// Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared
+// with a plain reading of opt_vec_ops.lych, element by element.
+
+import "std/host"
+import "std/math"
+import "arm.lych"
+import "arm_asm.lych"
+import "arm_decode.lych"
+import "arm_memory.lych"
+import "arm_sim.lych"
+import "arm_vector.lych"
+import "ir.lych"
+import "load.lych"
+import "lower.lych"
+import "check.lych"
+import "opt_vec_ops.lych"
+import "target.lych"
+
+const AW_BASE = 0x40000000
+// a list of 64 words for each base, with words before and after that nobody may change
+const AW_LISTS = 65536
+const AW_ROOM = 1024
+
+fn _word() int {
+	k := random(12)
+	if k < 4 { return float_bits(float(random(2001) - 1000) / 8.0) }
+	if k == 4 { return [0, 1 << 63, 0x7FF0000000000000, -4503599627370496, 0x7FF8000000000001, 1, -1][random(7)] }
+	if k < 9 { return random(41) - 20 }
+	return random(1 << 40) * random(1 << 22)
+}
+
+// A program that gathers something with `last`, or stores.
+fn _program(last int) OpVec {
+	ops := make([]OpVecOp, 0)
+	for k in 0..3 { append(ops, OpVecOp{op: VP_LOAD, a: k, b: 8 * [0, 0, 1, -1, 2, 40, -40][random(7)]}) }
+	append(ops, OpVecOp{op: VP_SCALAR, a: 0})
+	append(ops, OpVecOp{op: VP_SCALAR, a: 1})
+	append(ops, OpVecOp{op: VP_CONST, a: _word()})
+	if random(3) == 0 { append(ops, OpVecOp{op: VP_RAMP, a: random(9) - 4}) }
+	if random(3) == 0 { append(ops, OpVecOp{op: VP_FRAMP, a: random(9) - 4}) }
+	for _ in 0..1 + random(6) {
+		n := len(ops)
+		op := [VP_FADD, VP_FSUB, VP_FMUL, VP_FDIV, VP_FSQRT, VP_ADD, VP_SUB, VP_AND, VP_OR, VP_XOR, VP_SHL, VP_SHR, VP_FMIN, VP_FMAX, VP_NAN, VP_GREATER, VP_EQUAL, VP_MIN, VP_MAX, VP_FMA][random(20)]
+		b := random(n)
+		if op == VP_SHL || op == VP_SHR { b = 1 + random(63) }
+		append(ops, OpVecOp{op: op, a: random(n), b: b, c: random(n)})
+	}
+	n := len(ops)
+	if random(4) == 0 {
+		// Now and then the sign bit of something is set.
+		append(ops, OpVecOp{op: VP_CHECK, a: n - 1})
+	}
+	if last == VP_COUNT {
+		// Counts lanes that are ones or zeros.
+		append(ops, OpVecOp{op: VP_GREATER, a: random(n), b: random(n)})
+		append(ops, OpVecOp{op: VP_COUNT, b: len(ops) - 1})
+	} else if last >= VP_LEAST {
+		append(ops, OpVecOp{op: last, a: random(2) * int(last >= VP_FLEAST), b: n - 1 - random(3)})
+	}
+	if last == VP_STORE || random(2) == 0 { append(ops, OpVecOp{op: VP_STORE, a: 3, b: 8 * (random(5) - 2), c: n - 1}) }
+	return OpVec{ops: ov_needed(ops, true), bases: 4, scalars: 2, gathers: last >= VP_LEAST}
+}
+
+struct AwState {
+	mem []byte
+	scalars []int
+	total int
+}
+
+fn _less(a int, b int) bool {
+	return float_from_bits(a) < float_from_bits(b)
+}
+
+fn _pick(yes bool, a int, b int) int {
+	if yes { return a }
+	return b
+}
+
+fn _signed(yes bool) int {
+	return _pick(yes, -1, 0)
+}
+
+fn _place(base int, i int, off int) int {
+	return AW_LISTS + AW_ROOM * base + 256 + 8 * i + off
+}
+
+// The value of operation k in turn i, from those before it in v.
+fn _value(s AwState, o OpVecOp, v []int, i int) int {
+	op := o.op
+	if op == VP_CONST { return o.a }
+	if op == VP_SCALAR { return s.scalars[o.a] }
+	if op == VP_RAMP { return i + o.a }
+	if op == VP_FRAMP { return float_bits(float(i + o.a)) }
+	if op == VP_LOAD { return mem_get64(s.mem, _place(o.a, i, o.b)) }
+	a := v[o.a]
+	if op == VP_FSQRT { return _double_root(a) }
+	if op == VP_SHL { return a << o.b }
+	if op == VP_SHR { return (a >> o.b) & ax_ones(64 - o.b) }
+	if op == VP_NAN { return _signed(float_from_bits(a) != float_from_bits(a)) }
+	b := v[o.b]
+	if op == VP_FADD { return ax_float2(AD_FADD, a, b) }
+	if op == VP_FSUB { return ax_float2(AD_FSUB, a, b) }
+	if op == VP_FMUL { return ax_float2(AD_FMUL, a, b) }
+	if op == VP_FDIV { return ax_float2(AD_FDIV, a, b) }
+	if op == VP_FMA { return av_fma(a, b, v[o.c]) }
+	if op == VP_ADD { return wrapping_add(a, b) }
+	if op == VP_SUB { return wrapping_sub(a, b) }
+	if op == VP_AND { return a & b }
+	if op == VP_OR { return a | b }
+	if op == VP_XOR { return a ^ b }
+	if op == VP_FMIN { return _pick(_less(a, b), a, b) }
+	if op == VP_FMAX { return _pick(_less(b, a), a, b) }
+	if op == VP_GREATER { return _signed(a > b) }
+	if op == VP_EQUAL { return _signed(a == b) }
+	if op == VP_MIN { return min(a, b) }
+	assert op == VP_MAX
+	return max(a, b)
+}
+
+fn _double_root(a int) int {
+	x := float_from_bits(a)
+	if x != x { return a | 0x8000000000000 }
+	r := float_bits(sqrt(x))
+	if r & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 { return 0x7FF8000000000000 }
+	return r
+}
+
+// What the program has to do from turn i on, two turns at a time. Returns the new i.
+fn _reference(s AwState, v OpVec, i int, n int) int {
+	start := i
+	before := s.total
+	kind := 0
+	lanes := [s.total, s.total]
+	for o in v.ops {
+		if o.op >= VP_LEAST { kind = o.op }
+	}
+	if kind == VP_COUNT { lanes = [0, 0] }
+	stopped := false
+	while i < n - 1 && !stopped {
+		both := [make([]int, len(v.ops)), make([]int, len(v.ops))]
+		for k, o in v.ops {
+			if o.op == VP_CHECK {
+				if both[0][o.a] < 0 || both[1][o.a] < 0 {
+					stopped = true
+					break
+				}
+				continue
+			}
+			for j in 0..2 {
+				if o.op == VP_STORE {
+					mem_put64(s.mem, _place(o.a, i + j, o.b), both[j][o.c])
+				} else if o.op >= VP_LEAST {
+					x := both[j][o.b]
+					t := lanes[j]
+					if kind == VP_LEAST { t = min(t, x) }
+					if kind == VP_MOST { t = max(t, x) }
+					if kind == VP_COUNT { t = wrapping_sub(t, x) }
+					if kind == VP_FLEAST { t = _pick(o.a == 1, _pick(_less(t, x), t, x), _pick(_less(x, t), x, t)) }
+					if kind == VP_FMOST { t = _pick(o.a == 1, _pick(_less(x, t), t, x), _pick(_less(t, x), x, t)) }
+					lanes[j] = t
+				} else {
+					both[j][k] = _value(s, o, both[j], i + j)
+				}
+			}
+		}
+		if !stopped { i += 2 }
+	}
+	if kind == 0 { return i }
+	x := lanes[0]
+	y := lanes[1]
+	if kind == VP_COUNT { s.total = before + x + y }
+	if kind == VP_LEAST { s.total = min(x, y) }
+	if kind == VP_MOST { s.total = max(x, y) }
+	if kind >= VP_FLEAST {
+		r := _pick(_less(x, y), x, y)
+		if kind == VP_FMOST { r = _pick(_less(y, x), x, y) }
+		// A zero of either sign is given up.
+		if float_from_bits(r) == 0.0 { return start }
+		s.total = r
+	}
+	return i
+}
+
+struct AwCode {
+	cx LwCx
+	index int
+}
+
+// The machine code of a function that is nothing but the call for a program: its parameters are
+// the arguments, it returns the new i, and stores what was gathered at a fifth base.
+fn _compile(cx LwCx, v OpVec) []byte {
+	n := 9
+	args := map(make([]int, 9), (_ int) => 0)
+	for k in 0..9 { args[k] = ir_reg(k) }
+	if !v.gathers { args = args[..8] }
+	insts := [IrInst{op: IR_CALL, sub: OP_VECTOR, d: 10, x: -1, y: _pick(v.gathers, 11, -1), c: 0, args: args}]
+	if v.gathers { append(insts, IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: ir_reg(9), b: 0, c: ir_reg(11), x: 8}) }
+	append(insts, IrInst{op: IR_RET, d: -1, a: ir_reg(10), x: 1})
+	params := make([]int, 0)
+	for k in 0..n + 1 { append(params, k) }
+	f := IrFunc{name: "work", params: params, nv: 12, blocks: [IrBlock{insts: insts}], vecs: [v]}
+	p := am_prepare(cx, lw_program(cx))
+	at := cx.index["work"]
+	p.funcs[at] = f
+	p.keep[at] = true
+	g := am_generate(p, false)
+	return g.out.code[g.fn_off[at]..]
+}
+
+test "every operation, two lanes at a time" {
+	random_seed(17)
+	cx := _program_around()?
+	seen := make(map[int]int)
+	for round in 0..600 {
+		last := [VP_STORE, VP_LEAST, VP_MOST, VP_COUNT, VP_FLEAST, VP_FMOST][round % 6]
+		v := _program(last)
+		if len(ov_registers(v.ops)) == 0 { continue }
+		for o in v.ops { seen[o.op] = (seen[o.op] or 0) + 1 }
+		code := _compile(cx, v)
+		mem := make([]byte, AW_LISTS + 8192)
+		for k in 0..len(mem) / 8 - AW_LISTS / 8 { mem_put64(mem, AW_LISTS + 8 * k, _word()) }
+		start := random(5)
+		n := start + 2 + random(20)
+		w := AwState{mem: mem[..], scalars: [_word(), _word()], total: _word()}
+		if last == VP_COUNT { w.total = random(100) }
+		for k in 0..min(len(code), 16384) { mem[k] = code[k] }
+		t := AxThread{id: 1, pc: AW_BASE, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+		s := AxSim{mem: mem, base: AW_BASE, low: AW_BASE, pages: make([]byte, 20, byte(7)), text: AW_BASE, code: make([]?AdInst, 4096), threads: [t], host: AxHost{hwcap: 3, handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1}
+		sp := AW_BASE + 49152
+		args := [start, n]
+		for k in 0..4 { append(args, AW_BASE + _place(k, 0, 0)) }
+		append(args, w.scalars[0])
+		append(args, w.scalars[1])
+		append(args, w.total)
+		append(args, AW_BASE + 40960)
+		for k, x in args {
+			if k < 8 { t.x[k] = x } else { mem_put64(mem, sp - AW_BASE + 8 * (k - 8), x) }
+		}
+		t.x[32] = sp
+		t.x[30] = AW_BASE + 1 << 30
+		for k in 8..16 { t.d[k] = 5000 + k }
+		for k in 19..30 { t.x[k] = 6000 + k }
+		ax_run(s, t, 100000)
+		what := "round ${round}: ${ov_text(v)}, i ${start}, n ${n}"
+		if t.pc != AW_BASE + 1 << 30 { println(what, t.pc - AW_BASE, s.fault - AW_BASE) }
+		assert t.pc == AW_BASE + 1 << 30
+		i := _reference(w, v, start, n)
+		if t.x[0] != i { println(what) }
+		assert t.x[0] == i
+		if v.gathers {
+			if mem_get64(mem, 40960) != w.total { println(what) }
+			assert mem_get64(mem, 40960) == w.total
+		}
+		if mem[AW_LISTS..] != w.mem[AW_LISTS..] { println(what) }
+		assert mem[AW_LISTS..] == w.mem[AW_LISTS..]
+		for k in 8..16 { assert t.d[k] == 5000 + k }
+		for k in 19..30 { assert t.x[k] == 6000 + k }
+	}
+	// Nothing was left out.
+	for op in VP_CONST..VP_FMOST + 1 { assert (seen[op] or 0) > 10 }
+}
+
+fn _program_around() !LwCx {
+	r := px_load_source("t.lych", "fn work(n int) int { return n }\nfn main() { println(work(len(args()))) }\n", LD_BUILD + LD_LINUX + LD_ARM, "std")
+	if len(r.diags) > 0 { fail px_diag_text(r.diags[0]) }
+	return lw_new(px_check(r.prog).prog)
+}

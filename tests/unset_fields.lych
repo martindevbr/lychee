@@ -1,0 +1,135 @@
+// Fields that a program never sets, or sets in one place only: compiler/lower_fields.lych reads
+// the first ones as "", 0, false or none without looking.
+import "std/json"
+
+struct Never {
+	name str
+	count int
+	on bool
+	more ?str
+	next ?Never
+	used int
+}
+
+struct Decoded {
+	name str
+	count int
+	more ?str
+}
+
+struct Later {
+	a str
+	b int
+	c bool
+	d ?int
+}
+
+struct Sum {
+	n int
+	text str
+}
+
+struct Copied {
+	name str
+	other str
+}
+
+struct Pair[T] {
+	left T
+	label str
+}
+
+struct Sent {
+	text str
+	n int
+	none_of_it str
+}
+
+fn describe(x Never) str {
+	out := "used ${x.used}"
+	if x.name != "" { out += " name ${x.name}" }
+	if len(x.name) > 0 || x.count != 0 { out += " more" }
+	if x.on { out += " on" }
+	if m := x.more { out += m }
+	if n := x.next { out += describe(n) }
+	return out
+}
+
+test "what nobody sets is empty" {
+	x := Never{used: 4}
+	assert describe(x) == "used 4"
+	assert x == Never{used: 4, name: ""}
+	assert "${x}" == "Never{name: \"\", count: 0, on: false, more: none, next: none, used: 4}"
+	assert (x.more or "nothing") == "nothing"
+}
+
+test "a field set by the decoder" {
+	j := json_decode[Decoded]("{\"name\": \"n\", \"count\": 3, \"more\": \"m\"}")?
+	assert j.name == "n" && j.count == 3 && (j.more or "") == "m"
+}
+
+fn set(x Later) {
+	x.a = "a"
+	x.b += 2
+	x.c = !x.c
+	x.d = 5
+}
+
+test "a field set by an assignment, in another function" {
+	x := Later{}
+	assert x.a == "" && x.b == 0 && !x.c && x.d == none
+	set(x)
+	assert x.a == "a" && x.b == 2 && x.c && (x.d or 0) == 5
+}
+
+test "a field set in a block of catch, in a loop, in a literal in a list" {
+	xs := [Sum{}, Sum{}]
+	n := parse_int("x") catch e {
+		xs[1].text = "failed"
+		7
+	}
+	for x in xs { x.n += n }
+	assert xs[0].n == 7 && xs[0].text == "" && xs[1].text == "failed"
+}
+
+fn copy_of(x Copied) Copied { return Copied{name: x.name, other: x.other} }
+
+fn half(n int) ?float {
+	if n > 4 { return float(n) / 2.0 }
+	return none
+}
+
+fn next(n int) ?int {
+	if n > 4 { return n + 1 }
+	return none
+}
+
+test "optional numbers" {
+	if h := half(7) { assert h == 3.5 } else { assert false }
+	assert (next(7) or 0) == 8 && next(1) == none && (half(1) or 0.5) == 0.5
+}
+
+test "copies of a field" {
+	x := copy_of(Copied{name: "n"})
+	assert x.name == "n" && x.other == "" && len(x.other) == 0
+}
+
+test "generic structs and function literals" {
+	p := Pair[str]{left: "l"}
+	q := Pair[int]{left: 3, label: "three"}
+	assert p.label == "" && q.label == "three" && p.left == "l"
+	word := "caught"
+	number := 41
+	f := (n int) => "${word} ${number + n}"
+	assert f(1) == "caught 42"
+}
+
+fn answer(c chan Sent) { send(c, Sent{text: "t", n: 2}) }
+
+test "a struct from another thread" {
+	c := make(chan Sent)
+	t := spawn(answer, c)
+	s := recv(c) or Sent{}
+	wait(t)
+	assert s.text == "t" && s.n == 2 && s.none_of_it == ""
+}

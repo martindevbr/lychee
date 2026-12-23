@@ -4,6 +4,68 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.20.0
+
+Mail, HTTPS connections in half a millisecond, JSON a third faster, and programs that stay as fast after weeks as in the first minute.
+
+- **New HTTPS connections take about a third less time:** key exchange and signatures use the wide multiplications of newer processors, and an X25519 key pair a table that is read whole each time. Programs that use TLS are about 24 KB larger.
+- Floats with an exponent, such as `1.5e-7`, are read from text about 12 times faster.
+- `http_serve` reads requests with a third fewer instructions. On Windows an unchanged program starts again without being written anew.
+- **JSON into structs** takes about a third less time than in 0.17, writing it about half.
+- Sums of `[]int` and `numbers`-like code are faster: many numbers are added at a time, with AVX2 where the processor has it.
+- Searching long texts and changing their case takes 16 bytes at a time.
+- On ARM64, ChaCha20-Poly1305 runs in machine code, `fma` is one instruction, and loops over lists use vectors.
+- **Programs that run for long stay fast:** memory of small things is given back in order, so building and freeing 100 MB of structures eight times takes half the work. A program that frees memory is about 1.5 KB larger.
+- The compiler does less for each program: checking a small one takes a fifth less work, building it a tenth. `std/regex` is twice as fast on lines of a log.
+- On ARM64, key exchange and signatures (X25519, P-256, P-384, RSA) run in machine code: 12 to 37 times fewer instructions for X25519 and P-256.
+- **New module `std/mail`** sends mail: SMTP with TLS always and the certificate checked, text and html, files and pictures, DKIM, and a directory in place of a server for tests. Checked against false servers only, not yet with a real provider. Example: `examples/reset.lych`, passwords set anew by mail.
+- `rsa_sign` in std/crypto makes PKCS #1 v1.5 signatures, for protocols that ask for them.
+
+## 0.19.0
+
+The version of speed: programs that carry only what they use, texts and loops at the pace of C, matrices at that of NumPy, and Linux on ARM64. It also repairs a leak of secrets: please update if your programs send API keys in headers of their own.
+
+- `lychee test` stops a test program that has started itself five times over, with a message, before it can fill the machine. gzip packs with 31% less work.
+- **Security: the http client no longer carries headers such as `X-Api-Key` to another host, port or scheme** when it follows a redirect; before, only `Authorization` and `Cookie` stayed behind.
+- **New module `std/ai`:** language models of any provider or on this machine: conversations, answers in pieces, answers as checked structs, tools with a say of the program, pictures, retries and a time limit for the whole. Tested against false providers of both forms, not yet against real ones.
+- A function literal can stand where an optional function is expected without writing its types.
+- **std/db:** rows go straight into structs, with a seventh of the work and less than half the memory; queries for a few rows through an index and ordered lists take a third or less; single commits take about half the time on Linux. File formats are unchanged, and every commit still waits for the disk.
+- `lychee check` and the language server read only what a program reaches: checking a small program takes a third of the work, and 151 files in one command 1.7 s in place of 12.5. On Windows, `run` and `test` of an unchanged program start several times faster.
+- **Texts and memory:** the `words` benchmark takes about the time of C, building and freeing trees and writing reports less. Repaired: freeing a chain of a million structs no longer overflows the stack.
+- A web server is about half its former size: a field that no code ever sets is read as empty, and what only it needs is left out.
+- **Loops over `[]float` and `[]int` use vectors** where the result stays the same to the last bit: `y[i] += a * x[i]` takes a quarter of the time. AVX2 is chosen when the program runs, SSE2 always works. `fma(a, b, c)` in std/math, which is never used by itself; `floor`, `ceil` and `round` without jumps; loops on Linux are really aligned; a loop that tests for primes is level with Rust's.
+- **Linux on ARM64** (`--target linux-arm64`, and `lychee` itself): the test suites pass on an ARM64 server. Not yet tried on a Raspberry Pi or on kernels with pages of 16 or 64 KB; AES-GCM and SHA-256 use the instructions of the processor where it has them, matrices and the other ciphers do not yet.
+- `minimize_grad` and `curve_fit_grad` take the derivatives from the program and check them. `curve_fit` is about 3 times as fast, `convolve` with few weights 2 to 3 times.
+- Servers and commands are smaller too: checks carry no text for their place, and tables list only what is used. See [size.md](docs/measurements/size.md) for a table next to C, Rust and Go.
+- **JSON, floats and channels:** long texts are written into JSON with a fifth of the work, lists of numbers read with half, nested values written with 44% less. A million floats of 17 digits are read in 97 ms in place of 219. On Linux, 200,000 messages through 12 workers take 119 ms in place of 1,527.
+- **Hello world is 342 bytes on Linux** (it was 21 KB) and 1,024 on Windows, the least that an ordinary executable has there; 357 as WebAssembly. No option is needed and no protection is given up: the start of a program, its handlers and tables are left out where the compiler proves that nothing can reach them. The table for stack traces takes a fifth of the room, so larger programs shrink too: `examples/notes` from 248 to 203 KB, the compiler by a tenth.
+- `lychee map FILE` prints what is in a program and why, byte by byte.
+- **`std/solve`:** stiff differential equations, stopping at an event, linear programming, curve fitting with errors, splines, minima with bounds, double integrals. Unknown names such as `mean`, `erf` and `rfft` say which module has them.
+- **Texts and maps are faster:** the `words` benchmark takes a fifth fewer cycles, and sorting texts or by a text key 40% less time. Repaired: 60,000 int keys that differ only in their highest bits made a map take seconds (now 4 ms). A map holds up to 2^31 entries.
+- **`std/linalg`:** `eig` and `eigvals` for matrices that are not symmetric, `matrix_rank`, `cond`, `pinv`, `null_space`, `expm` and `lsq_linear`. Solving is level with NumPy on one thread; QR, LU, Cholesky and SVD work in blocks, and large products use several threads. `Complex` is in `std/complex`. Changed: `svd` is several times faster, but very small singular values are no longer exact to their own last digit, only relative to the largest, as with LAPACK.
+- `cpus()` on Windows counts only the processors that the program may use.
+- `svd` and `eigh` of large matrices take about as long as NumPy's. `mean`, `stdev` and `correlation` are about twice as fast, with the same bits on every system; `fft` of 1,000 to 65,000 numbers is up to a quarter faster.
+- **New module `std/sparse`:** matrices that are mostly zeros, with SciPy's names: `csr`, `spmv`, `cg`, `gmres`, `spsolve`.
+
+## 0.18.0
+
+Ten new modules: PostgreSQL, spreadsheets, statistics, logs, jobs, processes and devices. And the forms that models try first now simply work.
+
+- **`std/stats`, `std/special`, `std/fourier`:** means, percentiles, regression, histograms, nine distributions with random numbers, tests and confidence intervals; erf, gamma, beta and their incomplete forms; Fourier transforms of any length, convolution, power spectra and filters. All with the names of NumPy and SciPy, and compared with them.
+- PostgreSQL rows into structs take 117 ms in place of 205 for 200,000 rows, level with libpq. Reading floats of up to 18 digits is twice as fast.
+- **New module `std/postgres`:** a client for PostgreSQL with a pool, values always apart from the SQL, rows as maps or structs, transactions, SCRAM and checked TLS.
+- **New module `std/xlsx`:** spreadsheets read as text or structs, and written with widths, formats and a bold header.
+- **New modules `std/log` and `std/jobs`:** log lines as text or JSON with request ids and hidden secrets, counters and times for Prometheus; work for later in a `std/db` table, done at least once, with retries and daily or repeating times.
+- **New module `std/proc`** starts programs in the background, watches and limits them, and ends them with all they started. `run` takes `dir`, `output` and `memory`. `std/fs` has `file_size`, `file_time`, `replace_file` and `lock_file`, and `read_file` reads `/proc`. Fixed: `run` with input in several threads could end a Linux program.
+- **`std/bus`:** I2C and SPI on the ESP32-S3 and Linux, with recordings that take the place of a device; `std/st7789` and `std/bmi270`, drivers for a color screen and a motion sensor (motion needs a file of the maker).
+- What models write now works: `x := f() or break` (also `continue`, `return`, `return x`); `f() or g() or 0` is the first that has a value; a function in a field is called at any depth, `t.ops[0].run(1, 2)`; fields may be named like keywords; `spawn(f, a, b)` takes one value for each parameter; `send(c, Nothing)` takes its type from the channel.
+- Clearer messages for functions that return nothing, and for `str` or `len` used as values.
+- Fixed: a `catch` that assigns to a variable read earlier in the same expression, and a function that could end without a value after `catch e { break }`.
+- `check_docs.py` runs what the documents claim, in CI.
+- `std/chip`: I2C on any two pins, with errors that name the wire or the address, and SPI up to 80 MHz.
+- ESP32-S3: output and input over the chip's own USB port, chosen when the program runs.
+- `examples/chip/cardputer`: a calculator with formulas, functions and curves for the M5Stack Cardputer ADV.
+
 ## 0.17.0
 
 Connections for every protocol, programs for the ESP32-S3, and a repair that servers should have: a text sent by a stranger could keep `regex_find_all` busy for seconds.

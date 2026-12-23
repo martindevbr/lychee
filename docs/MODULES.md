@@ -20,7 +20,12 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/heap](modules/heap.md) | A priority queue: items come out smallest key first. |
 | [std/deque](modules/deque.md) | A queue with two ends: push and pop at the front and at the back. |
 | [std/linalg](modules/linalg.md) | Vectors and matrices of floats. |
+| [std/sparse](modules/sparse.md) | Large matrices that are mostly zeros, and systems with them. |
 | [std/solve](modules/solve.md) | Equations, integrals, differential equations and minima. |
+| [std/solve](modules/solve.md) | Equations, integrals, differential equations, minima, linear programming, splines, curve fitting. |
+| [std/special](modules/special.md) | The error function, gamma, beta and their incomplete forms. |
+| [std/stats](modules/stats.md) | Statistics: means, percentiles, regression, distributions, random numbers, tests. |
+| [std/fourier](modules/fourier.md) | The Fourier transform of any length, convolution, power spectra, filters. |
 | [std/csv](modules/csv.md) | CSV text as rows of fields, following RFC 4180. |
 | [std/compress](modules/compress.md) | gzip, zlib and deflate, whole or in pieces, with a limit on what comes out. |
 | [std/zip](modules/zip.md) | Zip archives: read, unpack, write. |
@@ -30,8 +35,15 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/template](modules/template.md) | A small text template engine for HTML. |
 | [std/url](modules/url.md) | URLs, percent-encoding and query strings. |
 | [std/db](modules/db.md) | Embedded database in one file, with a write-ahead log. |
+| [std/proc](modules/proc.md) | Programs in the background: start, watch, limit, end with all they started. |
+| [std/ai](modules/ai.md) | Language models of any provider: conversations, typed answers, tools, words as they come. |
+| [std/postgres](modules/postgres.md) | A client for PostgreSQL: a pool, rows as maps and structs, transactions. |
+| [std/mail](modules/mail.md) | Sending mail: SMTP with TLS, html, files, DKIM, and a directory for tests. |
 | [std/js](modules/js.md) | JavaScript around a program built with --target wasm: a page, or node. |
+| [std/bus](modules/bus.md) | I2C and SPI on chips and Linux, recordings of them, and drivers: std/bmi270, std/st7789. |
 | [std/chip](modules/chip.md) | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3. |
 | [std/web](modules/web.md) | Websites on top of std/http, safe by default. |
 | [std/ws](modules/ws.md) | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss://. |
+| [std/log](modules/log.md) | Log lines with levels and fields, and counters and times for Prometheus. |
+| [std/jobs](modules/jobs.md) | Work for later in a table of std/db: tried again after failures and restarts, and at set times. |
 | [std/net](modules/net.md) | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own. |

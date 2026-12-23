@@ -1,6 +1,8 @@
 // From the lowered program to the homes of its registers: what comes before
 // machine code.
 
+import "back_parts.lych"
+import "back_texts.lych"
 import "lower.lych"
 import "opt.lych"
 import "opt_inline.lych"
@@ -19,6 +21,15 @@ struct BkProg {
 	// Functions of the system layer that the generator calls for IR_COPY, IR_FILL, IB_MULH and
 	// IB_MULO, in this order (BK_), or empty when it has code for them.
 	helpers []int
+	// The generator has vectors and a * b + c in itself, on every processor: it asks nothing
+	// (__cpu_crypto) and needs no other way (__fma_soft).
+	plain_vectors bool
+	// nothing in the program can fault (bp_guard)
+	calm bool
+	// which function first led to each one that is kept, or -1
+	by []int
+	// what bk_known found, per function, or empty while the passes still change every function
+	facts []?BkFacts
 }
 
 const BK_COPY = 0
@@ -32,9 +43,9 @@ fn bk_is_stub(name str, linux bool) bool {
 	// A generic stub has the same code for every instance.
 	at := find(name, "[")
 	if at >= 0 { name = name[..at] }
-	if contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__cpu_crypto", "__aes_ctr_hw", "__ghash_hw", "__gcm_key_hw", "__gcm_wide_hw", "__poly_wide_hw", "__chacha_poly_hw", "__sha256_hw", "__chacha_hw", "__poly_hw", "__mont_mul", "__mod_add", "__mod_sub", "__x25519", "__sha512_blocks", "__gemm_hw", "__dot_hw", "__axpy_hw", "__rot_hw", "__sum_run"], name) { return true }
+	if contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__cpu_crypto", "__aes_ctr_hw", "__ghash_hw", "__gcm_key_hw", "__gcm_wide_hw", "__poly_wide_hw", "__chacha_poly_hw", "__sha256_hw", "__chacha_hw", "__poly_hw", "__mont_mul", "__mod_add", "__mod_sub", "__p256_double_hw", "__p256_add_hw", "__p256_base_hw", "__x25519", "__x25519_adx", "__x25519_base_hw", "__fe_mul_hw", "__fe_add_hw", "__fe_sub_hw", "__sha512_blocks", "__gemm_hw", "__dot_hw", "__axpy_hw", "__rot_hw", "__rots_hw", "__amax_hw", "__peak_hw", "__over_hw", "__flip_hw", "__both_hw", "__total_hw", "__moment_hw", "__fft4_hw", "__sum_run", "__pair_run", "__case_run"], name) { return true }
 	if linux { return contains(["__sigreturn", "__clone", "__exit_thread"], name) }
-	return contains(["__stack_limit", "__set_stack_limit"], name)
+	return contains(["__stack_limit", "__set_stack_limit", "__sink"], name)
 }
 
 // Optimizes the functions of a lowered program (`lw_program`) in place.
@@ -47,12 +58,20 @@ fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
 	main := cx.index["main"] or -1
 	// A `main` used as a value can be called from anywhere.
 	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
-	o := op_opts(env("LYCHEE_OPT") or "")
-	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
-	op_run_noted(p.funcs, o, p.copies)
 	roots := [entry]
 	if has(cx.index, "__setgb") { append(roots, cx.index["__setgb"]) }
-	p.keep = bk_reached(p, roots)
+	bp_texts(p, roots)
+	off := split(env("LYCHEE_OPT") or "", ",")
+	o := op_opts(env("LYCHEE_OPT") or "")
+	o.vectors = o.sums && !contains(off, "vectors")
+	o.floats = o.sums && !contains(off, "floats")
+	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
+	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
+	op_run_noted(p.funcs, o, p.copies)
+	bp_keep(p, roots, o)
+	bp_layouts(p)
+	// Without globals there is no block of them to set up.
+	if len(roots) > 1 && !bp_uses_globals(p) { p.keep[roots[1]] = false }
 	return p
 }
 
@@ -70,41 +89,123 @@ fn bk_helper(p BkProg, i IrInst) int {
 	return -1
 }
 
-// Inlining leaves some functions without callers: marks the ones that are still reached.
-fn bk_reached(p BkProg, roots []int) []bool {
-	cx := p.cx
-	keep := make([]bool, len(p.funcs))
-	work := roots[..]
-	trap := cx.index["__trap"]
-	free := cx.index["__free"]
+// What a function refers to, for the passes that look at the whole program (back_parts.lych). They
+// go round several times, and few functions change in between.
+struct BkFacts {
+	// functions, each once, in the order in which the code names them
+	refs []int
+	// the same for calls and addresses of functions in the code, as often as they stand there
+	calls []int
+	// globals read; written; written with anything but 0
+	reads []int
+	writes []int
+	sets []int
+	// contains a system call
+	system bool
+}
+
+fn _once(xs []int, x int) {
+	if x >= 0 && !contains(xs, x) { append(xs, x) }
+}
+
+// The functions that code needs without naming them.
+struct BkNames {
+	trap int
+	free int
+	note int
+	cpu int
+	fma int
+}
+
+fn bk_names(cx LwCx) BkNames {
 	note := -1
 	if (env("LYCHEE_OVF") or "") == "log" { note = cx.index["__ovf_note"] or -1 }
+	// A chip has a function of its own for the traps in the code.
+	return BkNames{trap: cx.index["__trap_at"] or cx.index["__trap"], free: cx.index["__free"], note: note, cpu: cx.index["__cpu_crypto"] or -1, fma: cx.index["__fma_soft"] or -1}
+}
+
+fn bk_facts(p BkProg, names BkNames, f IrFunc) BkFacts {
+	cx := p.cx
+	t := BkFacts{}
+	traps := false
+	frees := false
+	for b in f.blocks {
+		for i in b.insts {
+			op := i.op
+			if p.plain_vectors && ((op == IR_CALL && i.sub == OP_VECTOR) || (op == IR_BIN && i.sub == IB_FMA)) {
+				// Machine code of its own: no other function.
+			} else if op == IR_CALL && i.sub < 0 {
+				_once(t.refs, i.x)
+				if i.x >= 0 { append(t.calls, i.x) }
+				_once(t.refs, names.cpu)
+			} else if op == IR_CALL || op == IR_FNADDR {
+				_once(t.refs, i.x)
+				if i.x >= 0 { append(t.calls, i.x) }
+			} else if op == IR_STATIC {
+				if cx.statics.kinds[i.x] == LS_FUNC { _once(t.refs, cx.statics.nums[i.x]) }
+			} else if op == IR_TRAP {
+				traps = true
+			} else if op == IR_RELEASE {
+				frees = true
+			} else if op == IR_LOADG {
+				_once(t.reads, i.x)
+			} else if op == IR_STOREG {
+				_once(t.writes, i.x)
+				if i.a != 0 { _once(t.sets, i.x) }
+			} else if op == IR_SYSCALL {
+				t.system = true
+			} else if op == IR_BIN {
+				if i.sub == IB_FMA {
+					_once(t.refs, names.cpu)
+					_once(t.refs, names.fma)
+				} else if op_checked(i) {
+					traps = true
+					_once(t.refs, names.note)
+				}
+			}
+			if len(p.helpers) > 0 { _once(t.refs, bk_helper(p, i)) }
+		}
+	}
+	if traps { _once(t.refs, names.trap) }
+	if frees { _once(t.refs, names.free) }
+	return t
+}
+
+// The facts about function n, from before when they are still there.
+fn bk_known(p BkProg, n int, f IrFunc) BkFacts {
+	if len(p.facts) == 0 { return bk_facts(p, bk_names(p.cx), f) }
+	if t := p.facts[n] { return t }
+	t := bk_facts(p, bk_names(p.cx), f)
+	p.facts[n] = t
+	return t
+}
+
+// A pass changed function n.
+fn bk_changed(p BkProg, n int) {
+	if len(p.facts) > 0 { p.facts[n] = none }
+}
+
+// Inlining leaves some functions without callers: marks the ones that are still reached.
+fn bk_reached(p BkProg, roots []int) []bool {
+	keep := make([]bool, len(p.funcs))
+	p.by = make([]int, len(p.funcs), -1)
+	work := roots[..]
+	names := bk_names(p.cx)
+	kept := len(p.facts) > 0
 	while len(work) > 0 {
 		n := work[len(work) - 1]
 		remove(work, len(work) - 1)
 		if keep[n] { continue }
 		keep[n] = true
 		if f := p.funcs[n] {
-			for b in f.blocks {
-				for i in b.insts {
-					op := i.op
-					to := -1
-					if op == IR_CALL || op == IR_FNADDR {
-						to = i.x
-					} else if op == IR_STATIC {
-						if cx.statics.kinds[i.x] == LS_FUNC { to = cx.statics.nums[i.x] }
-					} else if op == IR_TRAP {
-						to = trap
-					} else if op == IR_RELEASE {
-						to = free
-					} else if op_checked(i) {
-						to = trap
-						if note >= 0 && !keep[note] { append(work, note) }
-					}
-					if to >= 0 && !keep[to] { append(work, to) }
-					helper := bk_helper(p, i)
-					if helper >= 0 && !keep[helper] { append(work, helper) }
-				}
+			var t ?BkFacts = none
+			if kept { t = p.facts[n] }
+			facts := t or bk_facts(p, names, f)
+			if kept { p.facts[n] = facts }
+			for to in facts.refs {
+				if keep[to] { continue }
+				if p.by[to] < 0 { p.by[to] = n }
+				append(work, to)
 			}
 		}
 	}
@@ -120,6 +221,14 @@ fn bk_allocate(p BkProg) []?RaAlloc {
 		}
 	}
 	return out
+}
+
+// The name as a trace shows it, or "" for a function of the runtime.
+fn bk_shown(name str) str {
+	if starts_with(name, "__lambda") { return "function literal" }
+	if starts_with(name, "__test_") { return "test" }
+	if starts_with(name, "__") { return "" }
+	return replace(split(name, "(")[0], "'", "")
 }
 
 fn bk_homes(a RaAlloc) str {

@@ -1,0 +1,165 @@
+// Operating system layer for Linux on ARM64: what differs from x86-64. The rest is std/os_linux*.lych.
+//
+// The compiler puts the function __arm_NAME in the place of __NAME, and gives the system calls
+// their other numbers (compiler/arm_sys.lych). Here is what has another layout in memory.
+
+// Machine code of the compiler (compiler/arm_stubs.lych): forward copy, and fill.
+fn __arm_copy(d int, s int, n int) { }
+fn __arm_fill(d int, n int, v int) { }
+
+// ---- faults ----
+// The kernel calls the handler with the signal, a siginfo and a ucontext. In the ucontext the
+// machine state starts at 176: the address that faulted, x0 to x30, the stack pointer at 432 and
+// the instruction at 440.
+
+// The return address of the function that faulted, as x30 had it.
+global __arm_link int
+
+fn __arm_os_fault(signal int, info int, uc int) {
+	sp := __ld(uc + 432)
+	pc := __ld(uc + 440)
+	__arm_link = __ld(uc + 424)
+	d := __ld(uc + 176) - sp
+	if d > -65536 && d < 65536 { __fault("stack overflow", sp, pc) }
+	__fault("invalid memory access", sp, pc)
+}
+
+// On this processor a call leaves the return address in x30, and the function stores it. A
+// fault before that, which is what a stack overflow is, has to go on from x30. The table for stack
+// traces has two steps for it: one that says where in the frame it will be, and one that adds
+// nothing to the frame, after which it is there (compiler/arm_func.lych).
+fn __arm_fault_text(what str, sp int, pc int) str {
+	t := __trace_table()
+	off := pc - __code_start()
+	e := __tr_func(t, off)
+	text := ""
+	if e == 0 {
+		// A function without a frame.
+		text = __trace(sp, __arm_link, false)
+	} else {
+		at := [t + __tr_word(e + 4)]
+		__tr_next(at)
+		__tr_next(at)
+		name := __tr_next(at)
+		code := 0
+		words := 0
+		stored := false
+		for _ in 0..__tr_next(at) {
+			code += __tr_next(at)
+			by := __tr_next(at)
+			if code <= off - __tr_word(e) {
+				words += by
+				if by == 0 { stored = true }
+			}
+		}
+		if stored {
+			text = __trace(sp, pc, true)
+		} else {
+			if words != 0 { sp += words * 8 + 8 }
+			text = __tr_line(t, name, 0, 0)
+			if text != "" { text = "${text}\n" }
+			text = "${text}${__trace(sp, __arm_link, false)}"
+		}
+	}
+	name := "?"
+	if starts_with(text, "  at ") {
+		n := 5
+		while n < len(text) && text[n] != 10 && text[n] != 32 { n += 1 }
+		name = text[5..n]
+	}
+	return "trap: ${what} in ${name}\n${text}"
+}
+
+// ---- files ----
+
+// The kernel is built for pages of 4, 16 or 64 KB, and says so.
+fn __arm_page_size() int {
+	n := __arm_told(6)
+	if n > 0 { return n }
+	return 4096
+}
+
+// What the kernel tells a program at its start, in pairs of a kind and a value behind the
+// arguments and the variables on the stack: AT_PAGESZ is 6, AT_HWCAP 16. 0 for what it does not say.
+fn __arm_told(kind int) int {
+	at := __sp0
+	if at == 0 { return 0 }
+	// The count of the arguments, those, a zero; the variables, a zero.
+	at += 8 * (__ld(at) + 2)
+	while __ld(at) != 0 { at += 8 }
+	at += 8
+	while __ld(at) != 0 {
+		if __ld(at) == kind { return __ld(at + 8) }
+		at += 16
+	}
+	return 0
+}
+
+// ---- the processor ----
+
+// For __cpu in std/prelude_threads.lych: 1 with the instructions for AES and for products of
+// polynomials, 2 with those for SHA-256; without a word from the kernel there are none. 4 and 8
+// are ChaCha20 and Poly1305, which need what every ARM64 processor has.
+fn __arm_cpu_crypto() int {
+	has := __arm_told(16)
+	out := 12
+	// HWCAP_AES and HWCAP_PMULL, HWCAP_SHA2
+	if has & 24 == 24 { out = out | 1 }
+	if has & 64 != 0 { out = out | 2 }
+	return out
+}
+
+fn __arm_st_mode(st int) int {
+	return __ld(st + 16)
+}
+
+// ---- waiting for descriptors ----
+
+// ppoll takes the time as seconds and nanoseconds.
+fn __arm_poll(fds int, n int, ms int) int {
+	at := 0
+	if ms >= 0 {
+		// Its own place: callers keep their records in the scratch block.
+		at = __scratch() + 240
+		__st(at, ms / 1000)
+		__st(at + 8, ms % 1000 * 1000000)
+	}
+	return __syscall(271, fds, n, at, 0, 8, 0)
+}
+
+// Here struct epoll_event has 16 bytes: the events, 4 unused bytes, the data.
+fn __arm_os_poll_ctl(p int, op int, fd int, events int) {
+	ev := __scratch()
+	__st(ev, events)
+	__st(ev + 8, fd)
+	__syscall(233, p, op, fd, ev, 0, 0)
+}
+
+// The records become pairs (socket, flags) in place.
+fn __arm_os_poll_wait(p int, ev int, max int, ms int) int {
+	n := __syscall(281, p, ev, max, ms, 0, 8)
+	if n < 0 { return 0 }
+	for i in 0..n {
+		at := ev + i * 16
+		e := __ld(at) & 4294967295
+		fd := __ld(at + 8)
+		f := 0
+		// EPOLLIN EPOLLERR EPOLLHUP EPOLLRDHUP
+		if e & 8217 != 0 { f = 1 }
+		if e & 4 != 0 { f = f | 2 }
+		__st(at, fd)
+		__st(at + 8, f)
+	}
+	return n
+}
+
+// std/host gives numbers of x86-64. Here are the calls that std/bus makes; the interpreter would
+// need many more, and a call with a structure in it would need that changed too.
+fn __arm_os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+	if n == 0 { return __syscall(0, a, b, c, 0, 0, 0) }
+	if n == 1 { return __syscall(1, a, b, c, 0, 0, 0) }
+	if n == 2 { return __syscall(2, a, b, c, 0, 0, 0) }
+	if n == 3 { return __syscall(3, a, 0, 0, 0, 0, 0) }
+	if n == 16 { return __syscall(16, a, b, c, 0, 0, 0) }
+	return -38
+}

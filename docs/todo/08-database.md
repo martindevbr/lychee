@@ -6,6 +6,7 @@
 
 ## 8.3 What is still slow or missing (P3, S)
 
+- Single commits take 1,249 ms for 1,000, SQLite 500 to 700, on a busy machine.
 - `db_delete` in a transaction past the limit reads a page for each key: 47 to 59 s for 3.6 million random keys, against 12 to 17 s under the limit.
-- A million random keys in one transaction look 5 to 20% slower than in 0.15.0; the reason is not known. The comparison with SQLite is part of item 2.7.
 - Outer joins, more than one join in a query, indexes over several fields.
+- Beside the database: floats with an exponent are read in 2 microseconds each, writing floats takes 2.7 times the work of serde_json; `std/csv` could read into structs as `std/db` does.

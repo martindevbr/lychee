@@ -1,0 +1,321 @@
+// Part of std/stats: distributions, their densities, their parts and the inverse.
+
+// A distribution, made by norm_dist and the others, which check the parameters.
+struct Dist {
+	name str
+	a float
+	b float
+}
+
+// The bell curve around mu with the standard deviation sigma: norm_dist(0, 1)?.
+fn norm_dist(mu float, sigma float) !Dist {
+	if __st_off(mu) || !(sigma > 0.0) || __st_off(sigma) { fail "norm_dist: mu is ${mu} and sigma ${sigma}; mu must be finite and sigma above 0" }
+	return Dist{name: "norm", a: mu, b: sigma}
+}
+
+fn __st_off(x float) bool {
+	return x - x != 0.0
+}
+
+// Fails unless each of the parameters is finite and above 0.
+fn __st_above(who str, a float, b float) ! {
+	if !(a > 0.0 && b > 0.0) || __st_off(a + b) { fail "${who}: the parameters are ${a} and ${b}; they must be above 0 and finite" }
+}
+
+// Student's t with df degrees of freedom, which need not be whole.
+fn t_dist(df float) !Dist {
+	if !(df > 0.0) || __st_off(df) { fail "t_dist: df is ${df}; it must be above 0 and finite" }
+	return Dist{name: "t", a: df, b: 1.0}
+}
+
+// The sum of df squares of standard normal numbers.
+fn chi2_dist(df float) !Dist {
+	if !(df > 0.0) || __st_off(df) { fail "chi2_dist: df is ${df}; it must be above 0 and finite" }
+	return Dist{name: "gamma", a: df / 2.0, b: 2.0}
+}
+
+// The quotient of two variances with df1 and df2 degrees of freedom.
+fn f_dist(df1 float, df2 float) !Dist {
+	__st_above("f_dist", df1, df2)?
+	return Dist{name: "f", a: df1, b: df2}
+}
+
+// The gamma distribution with shape a: its mean is a * scale.
+fn gamma_dist(a float, scale float) !Dist {
+	__st_above("gamma_dist", a, scale)?
+	return Dist{name: "gamma", a: a, b: scale}
+}
+
+// Times between events that come at random, scale apart on average (1 / the rate).
+fn expon_dist(scale float) !Dist {
+	if !(scale > 0.0) || __st_off(scale) { fail "expon_dist: scale is ${scale}; it must be above 0 and finite. It is the mean, 1 / the rate" }
+	return Dist{name: "gamma", a: 1.0, b: scale}
+}
+
+// The beta distribution, from 0 to 1.
+fn beta_dist(a float, b float) !Dist {
+	__st_above("beta_dist", a, b)?
+	return Dist{name: "beta", a: a, b: b}
+}
+
+// How often something of probability p happens in n tries.
+fn binom_dist(n int, p float) !Dist {
+	if n < 0 || n > 1000000000000000 || !(p >= 0.0 && p <= 1.0) { fail "binom_dist: n is ${n} and p is ${p}; n goes from 0 to 1e15 and p from 0 to 1" }
+	return Dist{name: "binom", a: float(n), b: p}
+}
+
+// How many events come where mu are expected.
+fn poisson_dist(mu float) !Dist {
+	if !(mu >= 0.0 && mu <= 1e15) { fail "poisson_dist: mu is ${mu}; it goes from 0 to 1e15" }
+	return Dist{name: "poisson", a: mu, b: 1.0}
+}
+
+fn __st_counts(d Dist) bool {
+	return d.name == "binom" || d.name == "poisson"
+}
+
+// The density at x; for binom_dist and poisson_dist the probability of exactly x.
+fn pdf(d Dist, x float) float {
+	if x != x { return x }
+	if __st_counts(d) {
+		if x < 0.0 || x > 1e18 || !__sf_whole(x) { return 0.0 }
+		return __st_count_pdf(d, x)
+	}
+	if d.name == "norm" {
+		z := (x - d.a) / d.b
+		if abs(z) > 40.0 { return 0.0 }
+		top := __sf_top(z)
+		return exp(-0.5 * top * top) * exp(-0.5 * (z - top) * (z + top)) / (__SF_SQRT_2PI * d.b)
+	}
+	if d.name == "t" {
+		if is_inf(x) { return 0.0 }
+		front := 1.0 / (sqrt(d.a) * beta(d.a / 2.0, 0.5))
+		if abs(x) > 1e150 { return front * exp(-(d.a + 1.0) * (ln(abs(x)) - 0.5 * ln(d.a))) }
+		return front * exp(-(d.a + 1.0) / 2.0 * __sf_log1p(x * x / d.a))
+	}
+	if x < 0.0 || (d.name == "beta" && x > 1.0) || is_inf(x) { return 0.0 }
+	if d.name == "gamma" {
+		if x == 0.0 { return __st_corner(d.a, 1.0 / d.b) }
+		return __sf_gamma_front(d.a, x / d.b) / x
+	}
+	if d.name == "beta" {
+		if x == 0.0 { return __st_corner(d.a, d.b) }
+		if x == 1.0 { return __st_corner(d.b, d.a) }
+		return __st_beta_at(d.a, d.b, x, 1.0 - x) / (x * (1.0 - x))
+	}
+	if x == 0.0 { return __st_corner(d.a / 2.0, 1.0) }
+	low := d.a * x
+	return __st_beta_at(d.a / 2.0, d.b / 2.0, low / (low + d.b), d.b / (low + d.b)) / x
+}
+
+// The density where the range ends: it goes to infinity, to at, or to 0.
+fn __st_corner(a float, at float) float {
+	if a < 1.0 { return __sf_inf() }
+	if a == 1.0 { return at }
+	return 0.0
+}
+
+fn __st_beta_at(a float, b float, x float, y float) float {
+	if x == 0.0 || y == 0.0 { return 0.0 }
+	off := a - (a + b) * x
+	if x > y { off = (a + b) * y - b }
+	return __sf_beta_front(a, b, x, y, off)
+}
+
+// The probability of the whole number k, 0 or more.
+fn __st_count_pdf(d Dist, k float) float {
+	if d.name == "poisson" {
+		if k == 0.0 { return exp(-d.a) }
+		if d.a == 0.0 { return 0.0 }
+		return __sf_gamma_front(k, d.a) / k
+	}
+	n := d.a
+	p := d.b
+	if k > n { return 0.0 }
+	if p == 0.0 || p == 1.0 {
+		if k == n * p { return 1.0 }
+		return 0.0
+	}
+	if k == 0.0 { return exp(n * __sf_log1p(-p)) }
+	if k == n { return pow(p, n) }
+	return __st_beta_at(k, n - k, p, 1.0 - p) * (n / k / (n - k))
+}
+
+// The name of SciPy for the probability of a count: the same as pdf.
+fn pmf(d Dist, k float) float {
+	return pdf(d, k)
+}
+
+// Below (low) and above (high) x. Counts: up to x, and above it.
+fn __st_parts(d Dist, x float, out __SfParts) {
+	if d.name == "t" {
+		tail := __st_t_both(x, d.a) / 2.0
+		out.low = tail
+		out.high = 1.0 - tail
+		if x > 0.0 {
+			out.low = 1.0 - tail
+			out.high = tail
+		}
+	} else if x < 0.0 {
+		out.low = 0.0
+		out.high = 1.0
+	} else if d.name == "gamma" {
+		__sf_gamma_parts(d.a, x / d.b, out)
+	} else if d.name == "beta" {
+		__sf_beta_parts(d.a, d.b, min(x, 1.0), max(1.0 - x, 0.0), out)
+	} else if d.name == "f" {
+		low := d.a * x
+		if is_inf(low) { low = 1e300 }
+		__sf_beta_parts(d.a / 2.0, d.b / 2.0, low / (low + d.b), d.b / (low + d.b), out)
+	} else {
+		k := x
+		if x < 1e18 { k = float(floor(x)) }
+		if d.name == "poisson" {
+			__sf_gamma_parts(k + 1.0, d.a, out)
+		} else if k >= d.a {
+			out.low = 0.0
+			out.high = 1.0
+		} else {
+			__sf_beta_parts(k + 1.0, d.a - k, d.b, 1.0 - d.b, out)
+		}
+		// These are the chances to reach k + 1.
+		t := out.low
+		out.low = out.high
+		out.high = t
+	}
+}
+
+// The part of the standard normal distribution below z.
+fn __st_normal_low(z float) float {
+	x := -z * 0.7071067811865476
+	if x < 1.0 || x > 28.0 { return 0.5 * erfc(x) }
+	// What the product lost: erfc changes by 2 x times that.
+	h := __sf_top(x)
+	off := (((-z - h * 1.4142135381698608) - h * 2.420323420895794e-08) - (x - h) * 1.4142135623730951) * 0.7071067811865476
+	return 0.5 * erfc(x) * (1.0 - 2.0 * x * off)
+}
+
+// The chance of a t further from 0 than this one, on both sides.
+fn __st_t_both(t float, df float) float {
+	if is_inf(t) || abs(t) > 1e150 { t = 1e150 }
+	out := __SfParts{}
+	s := t * t
+	x := df / (df + s)
+	y := s / (df + s)
+	__sf_beta_parts(df / 2.0, 0.5, x, y, out)
+	return out.low
+}
+
+// The probability of x or less.
+fn cdf(d Dist, x float) float {
+	if x != x { return x }
+	if d.name == "norm" { return __st_normal_low((x - d.a) / d.b) }
+	out := __SfParts{}
+	__st_parts(d, x, out)
+	return out.low
+}
+
+// The probability of more than x: 1 - cdf(d, x), exact to the last digits where it is tiny.
+fn sf(d Dist, x float) float {
+	if x != x { return x }
+	if d.name == "norm" { return __st_normal_low((d.a - x) / d.b) }
+	out := __SfParts{}
+	__st_parts(d, x, out)
+	return out.high
+}
+
+// The inverse of cdf: the x with the part p below it, norm_dist(0, 1)?.ppf(0.975) is 1.96.
+// For counts the smallest one whose cdf reaches p. p outside 0 to 1 stops the program.
+fn ppf(d Dist, p float) float {
+	if !(p >= 0.0 && p <= 1.0) { __trap("ppf: p is ${p}; it is a probability, from 0 to 1", "std/stats") }
+	if d.name == "norm" { return d.a + d.b * __st_normal_ppf(p) }
+	if d.name == "t" {
+		if p == 0.5 { return 0.0 }
+		x := __st_t_far(2.0 * min(p, 1.0 - p), d.a)
+		if p < 0.5 { return -x }
+		return x
+	}
+	if d.name == "gamma" { return d.b * __sf_inverse(d.a, 0.0, p, 1.0 - p) }
+	if d.name == "beta" { return betaincinv(d.a, d.b, p) }
+	if d.name == "f" { return __sf_inverse(d.a / 2.0, d.b / 2.0, p, 1.0 - p) * (d.b / d.a) }
+	return __st_count_ppf(d, p)
+}
+
+fn __st_normal_ppf(p float) float {
+	q := p - 0.5
+	if abs(q) <= 0.425 { return __sf_normal_mid(q) }
+	if q < 0.0 { return __sf_normal_tail(p) }
+	return -__sf_normal_tail(1.0 - p)
+}
+
+// The t above 0 with __st_t_both(t, df) = both.
+fn __st_t_far(both float, df float) float {
+	// With t^2 / df = y / x, x is beta distributed with df / 2 and 1 / 2.
+	if both <= 0.0 { return __sf_inf() }
+	if df < 1.0 || both >= 1.0 { return sqrt(df * __sf_inverse(0.5, df / 2.0, 1.0 - both, both)) }
+	return sqrt(df * __sf_inverse_from(0.5, df / 2.0, 1.0 - both, both, ln(__st_t_guess(both, df))))
+}
+
+// t^2 / n with about 6 digits (Hill, algorithm 396).
+fn __st_t_guess(both float, n float) float {
+	a := 1.0 / (n - 0.5)
+	b := 48.0 / (a * a)
+	c := ((20700.0 * a / b - 98.0) * a - 16.0) * a + 96.36
+	d := ((94.5 / (b + c) - 3.0) / b + 1.0) * sqrt(a * PI / 2.0) * n
+	y := pow(d * both, 2.0 / n)
+	if y > 0.05 + a {
+		x := __st_normal_ppf(both / 2.0)
+		y = x * x
+		if n < 5.0 { c += 0.3 * (n - 4.5) * (x + 0.6) }
+		c = (((0.05 * d * x - 5.0) * x - 7.0) * x - 2.0) * x + b + c
+		y = (((((0.4 * y + 6.3) * y + 36.0) * y + 94.5) / c - y - 3.0) / b + 1.0) * x
+		y = expm1(a * y * y)
+	} else {
+		y = ((1.0 / (((n + 6.0) / (n * y) - 0.089 * d - 0.822) * (n + 2.0) * 3.0) + 0.5 / (n + 4.0)) * y - 1.0) * (n + 1.0) / (n + 2.0) + 1.0 / y
+	}
+	if y > 1e-300 { return y }
+	return 1e-300
+}
+
+fn __st_count_ppf(d Dist, p float) float {
+	top := __sf_inf()
+	mean := d.a
+	sd := sqrt(d.a)
+	if d.name == "binom" {
+		top = d.a
+		mean = d.a * d.b
+		sd = sqrt(mean * (1.0 - d.b))
+	}
+	if p == 1.0 || p == 0.0 {
+		if p == 0.0 || top == 0.0 { return 0.0 }
+		if d.a == 0.0 || d.b == 0.0 { return 0.0 }
+		return top
+	}
+	// A first guess, then steps that double until p lies between low and high.
+	guess := clamp_float(mean + sd * __st_normal_ppf(p), 0.0, min(top, 1e17))
+	guess = float(floor(guess))
+	step := max(1.0, float(floor(sd / 16.0)))
+	low := guess
+	high := guess
+	if cdf(d, guess) >= p {
+		while low >= 0.0 && cdf(d, low) >= p {
+			high = low
+			low -= step
+			step *= 2.0
+		}
+		low = max(low, -1.0)
+	} else {
+		while high < top && cdf(d, high) < p {
+			low = high
+			high += step
+			step *= 2.0
+			if high > 1e17 { break }
+		}
+		high = min(high, top)
+	}
+	while high - low > 1.0 {
+		mid := float(floor((low + high) / 2.0))
+		if cdf(d, mid) >= p { high = mid } else { low = mid }
+	}
+	return high
+}

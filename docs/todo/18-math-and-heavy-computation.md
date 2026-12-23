@@ -8,23 +8,19 @@
 
 **What is missing:** fused multiply-add, `floor`, `ceil` and `round` as one instruction, float registers that survive calls, constants kept in registers inside loops. Vectors are item 2.4.
 
-## 18.2 Larger matrices (P3, M)
+## 18.2 Larger matrices (P3, S)
 
-**In short:** the product is level with NumPy on one thread. The larger decompositions are 2 to 10 times slower.
+**In short:** level with NumPy on one thread for most of it, and `std/sparse` exists.
 
-**What is missing:** a faster SVD and blocked QR, eigenvalues of matrices that are not symmetric, sparse matrices with conjugate gradient.
+**What is missing:** `eig` of 1,000 rows (1.5 times NumPy's time), `cholesky` and `eigvals` of 100 rows, a comparison on all threads on a quiet machine, products of two sparse matrices, and `cg`, `spsolve` and `csr` (1.7, 2 and 5 times SciPy's time).
 
-## 18.3 Stiff equations and linear programming (P3, M)
+## 18.3 Equations: what is left (P3, S)
 
-**In short:** `std/solve` lacks an implicit method for stiff differential equations, linear programming with simplex, and splines.
+**In short:** whole-number variables and sparse tables in `linprog`; `curve_fit` takes three times SciPy's time.
 
-## 18.4 Automatic differentiation (P3, M)
+## 18.4 Exact derivatives (P3, M)
 
-**In short:** exact derivatives of a function written in normal code. In doubt: it serves optimizers and machine learning, which people will not leave Python for.
-
-## 18.7 Statistics (P2, S)
-
-**In short:** what reports and dashboards need and models write by hand today: mean, median, percentiles, deviation, correlation, linear regression, histograms, and random numbers of a normal, Poisson and binomial distribution. Checked against Python's `statistics` and the reference data of NIST. A Fourier transform of floats goes into the same module if it stays small.
+**In short:** a trial ([derivatives.lych](../bench/derivatives.lych)) made `minimize` 2 to 4 times as fast with exact derivatives, and a hundred times as precise. First `minimize` and `curve_fit` should take a derivative that the program gives, as `newton` does. Then `gradient(f, x)`, where the compiler writes the derivative of a named function, as it writes the reader for `json_decode[T]`: some 500 to 800 lines, a guess.
 
 ## 18.8 Parallel loops (P3, M)
 

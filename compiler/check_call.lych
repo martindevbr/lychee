@@ -70,13 +70,50 @@ fn ck_embed(c PxCk, args []PxTE, pos int) PxTE {
 	}
 }
 
+// `spawn(f, a, b)`: the values travel in a struct made for this call, to a function that calls
+// f with its fields.
+fn ck_spawn_many(c PxCk, f PxTE, vals []PxTE, pos int) PxTE {
+	tt := c.tt
+	id := c.nlambda
+	c.nlambda += 1
+	args := "__args${id}"
+	name := "__spawn${id}"
+	fields := ["f"]
+	ftys := [f.ty]
+	for k, v in vals {
+		append(fields, "a${k}")
+		append(ftys, tt.params[f.ty][k])
+	}
+	c.structs[args] = len(c.s_fields)
+	append(c.s_fields, fields)
+	append(c.s_ftys, ftys)
+	c.has_defs = false
+	append(c.new_structs, PxTStruct{name: args, fields: fields, ftys: ftys, file: c.file, pos: pos})
+	st := tt_named(tt, args)
+	given := te_at(TeLocal(0), st, pos)
+	parts := make([]PxTE, 0)
+	for k in 0..len(fields) { append(parts, te_at(TeField(given, fields[k], k), ftys[k], pos)) }
+	call := te_at(TeCallValue(parts[0], parts[1..]), TY_VOID, pos)
+	fallible := tt.fallible[f.ty]
+	if fallible { call = te_at(TeTry(call), TY_VOID, pos) }
+	c.sigs[name] = PxSig{pnames: ["v"], ptys: [st], ret: TY_VOID, fallible: fallible, ext: false, tparams: []}
+	append(c.new_funcs, PxTFunc{name: name, params: ["v"], ptys: [st], ret: TY_VOID, fallible: fallible, body: [PxTS{k: TsExpr(call), pos: pos}], file: c.file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name, nslots: 1, slot_types: [st], assigned: []})
+	all := [f]
+	for v in vals { append(all, v) }
+	idx := make([]int, 0)
+	for k in 0..len(fields) { append(idx, k) }
+	kind := 5
+	if fallible { kind = 7 }
+	return te_call("__spawn", [te_at(TeFuncRef(name), tt_fn(tt, [st], TY_VOID, fallible), pos), te_at(TeStruct(args, fields, idx, all), st, pos), te_int(kind, pos), te_str(ck_desc(c, st), pos), te_at(TeLayouts(ck_copy_defs(c, st)), TY_STR, pos)], TY_INT, pos)
+}
+
 // `spawn(f, value)`, `wait(t)`, `send(c, value)`, `recv(c)`, `select(a, b)` and `close(c)`. The values cross
 // to another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
 fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 	tt := c.tt
 	if name == "spawn" {
-		if len(args) == 0 || len(args) > 2 {
-			ck_error(c, pos, "E013", "spawn takes a function and at most one value, got ${len(args)} argument(s)", "usage: spawn(f, value); put several values in a struct")
+		if len(args) == 0 {
+			ck_error(c, pos, "E013", "spawn takes a function and the values to call it with", "usage: spawn(f, a, b) runs f(a, b) on a new thread")
 			return ck_bad(pos)
 		}
 		f := args[0]
@@ -84,7 +121,7 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 		// The captured values live in this thread's heap.
 		match f.k {
 			TeClosure(n, env, vals) {
-				ck_error(c, pos, "E012", "spawn needs a function that captures nothing, and this function literal captures values", "pass them as the argument instead: `spawn(f, value)`, with a struct for several values")
+				ck_error(c, pos, "E012", "spawn needs a function that captures nothing, and this function literal captures values", "pass them as arguments instead: `spawn(f, a, b)`")
 				return ck_bad(pos)
 			}
 			else { }
@@ -101,15 +138,20 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 			return ck_bad(pos)
 		}
 		ps := tt.params[f.ty]
-		if len(ps) != len(args) - 1 || len(ps) > 1 {
-			fix := "write `spawn(f, value)`"
-			if len(ps) > 1 {
-				fix = "give the function one parameter, a struct that holds the values"
-			} else if len(ps) == 0 {
-				fix = "write `spawn(f)` for a function without parameters"
-			}
+		if len(ps) != len(args) - 1 {
+			fix := "write one value for each of its parameters after the function"
+			if len(ps) == 0 { fix = "write `spawn(f)` for a function without parameters" }
 			ck_error(c, pos, "E013", "spawn passes ${len(args) - 1} value(s), but the function takes ${len(ps)}", fix)
 			return ck_bad(pos)
+		}
+		if len(ps) > 1 {
+			vals := make([]PxTE, 0)
+			for k, p in ps {
+				v := ck_lit_to_float(c, args[k + 1], p)
+				ck_want(c, v, p, "value ${k + 1} passed to the thread")
+				append(vals, v)
+			}
+			return ck_spawn_many(c, f, vals, pos)
 		}
 		kind := 0
 		if tt.fallible[f.ty] { kind = 2 }
@@ -237,6 +279,8 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 	} else if n == 2 && (name == "contains" || name == "includes" || name == "has") && tt_is_list(tt, first) && !known {
 		v := ck_lit_to_float(c, args[1], tt.a[first])
 		ck_want(c, v, tt.a[first], "value to look for")
+		// The most common kind, without what compares values of any type.
+		if tt.a[first] == TY_STR { return te_call("__has_text", [args[0], v], TY_BOOL, pos) }
 		d := te_str(ck_desc(c, first), pos)
 		defs := te_str(ck_defs(c), pos)
 		return te_call("__list_has", [args[0], v, d, defs], TY_BOOL, pos)
@@ -293,7 +337,11 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 	if name == "len" {
 		if !ck_arity(c, name, args, 1, "len(str_or_slice)", pos) { return ck_bad(pos) }
 		a := args[0]
-		if !(a.ty == TY_STR || tt_is_list(tt, a.ty) || tt_is_map(tt, a.ty) || a.ty == TY_ERR) { ck_error(c, pos, "E012", "len needs a str, list or map, got ${ck_show(c, a.ty)}", "") }
+		if !(a.ty == TY_STR || tt_is_list(tt, a.ty) || tt_is_map(tt, a.ty) || a.ty == TY_ERR) {
+			fix := ""
+			if a.ty == TY_VOID { fix = ck_nothing_fix(a) }
+			ck_error(c, pos, "E012", "len needs a str, list or map, got ${ck_show(c, a.ty)}", fix)
+		}
 		return te_at(TeLen(a), TY_INT, pos)
 	}
 	if name == "append" {
@@ -460,8 +508,18 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)"
 		} else if contains(["solve", "matmul", "matvec", "transpose", "det", "inv", "inverse", "lstsq", "cholesky", "eigh", "svd", "zeros", "eye"], name) {
 			fix = "add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?"
-		} else if contains(["brentq", "newton", "fsolve", "roots", "quad", "solve_ivp", "odeint", "minimize", "minimize_scalar"], name) {
-			fix = "add `import \"std/solve\"`, which has brentq newton fsolve roots quad solve_ivp minimize minimize_scalar"
+		} else if contains(["brentq", "newton", "fsolve", "roots", "quad", "solve_ivp", "odeint", "minimize", "minimize_scalar", "linprog", "curve_fit", "dblquad", "cubic_spline", "pchip", "interp"], name) {
+			fix = "add `import \"std/solve\"`, which has brentq newton fsolve roots quad dblquad solve_ivp solve_ivp_stiff minimize linprog curve_fit cubic_spline"
+		} else if contains(["mean", "average", "median", "variance", "stdev", "pstdev", "std", "percentile", "describe", "histogram", "covariance", "correlation", "corrcoef", "linregress", "rankdata", "ttest_ind", "mannwhitneyu", "chi2_contingency", "norm_dist", "t_dist"], name) && !has(c.sigs, "stdev") {
+			fix = "add `import \"std/stats\"`: mean(xs)?, stdev(xs)?, percentile(xs, 95)?, linregress(xs, ys)?, norm_dist(mu, sigma)?.cdf(x)"
+		} else if name == "quantile" {
+			fix = "use `percentile(xs, 100 * q)?`"
+		} else if contains(["norm_cdf", "norm_pdf", "norm_ppf", "normal_cdf", "normal_pdf", "normalvariate", "gauss"], name) {
+			fix = "import std/stats and use `norm_dist(mu, sigma)?.cdf(x)`, with pdf, ppf and draw in the same way"
+		} else if contains(["erf", "erfc", "erfinv", "gamma", "lgamma", "gammaln", "gammainc", "betainc"], name) && !has(c.sigs, "erf") {
+			fix = "add `import \"std/special\"`, which has erf erfc gamma lgamma beta gammainc betainc"
+		} else if contains(["fft", "ifft", "rfft", "irfft", "rfftfreq", "fftfreq", "convolve", "correlate", "welch", "periodogram", "hann", "hanning"], name) && !has(c.sigs, "rfft") {
+			fix = "add `import \"std/fourier\"`: s := rfft(xs), then s.re, s.im and magnitude(s)"
 		} else if name == "sorted" || name == "sort_by" {
 			fix = "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`"
 		} else if name == "length" || name == "size" || name == "count" {

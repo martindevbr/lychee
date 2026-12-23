@@ -244,6 +244,14 @@ fn lw_trap_if(l LwLower, cc int, a int, b int, msg str, pos int) {
 	lw_emit(l, IrInst{op: IR_TRAP, sub: cc, d: -1, a: a, b: b, x: m, y: w})
 }
 
+// Stops the program when a field that lower_fields.lych takes for unset has the value x after all;
+// only in programs built to check that.
+fn lw_unset(l LwLower, name str, x int, e PxTE) {
+	if name != LW_UNSET { return }
+	if e.ty == TY_STR { x = lw_load(l, x, LW_LEN, IS_LEN) }
+	lw_trap_if(l, CC_NE, x, 0, "a field taken for unset has a value", e.pos)
+}
+
 // `+ - *` on int (IB_ADD, IB_SUB, IB_MUL): checked unless the checks are turned off.
 fn lw_arith(l LwLower, op int, a int, b int, pos int) int {
 	if !l.ovf { return lw_bin(l, op, 0, a, b) }

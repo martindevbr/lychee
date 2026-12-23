@@ -1,0 +1,456 @@
+// Part of std/linalg: singular values, and what is read from them.
+
+// The singular values, largest first, and their vectors, for any size: u is rows x k, vt is
+// k x cols, with k the smaller of rows and cols. For the rank see matrix_rank.
+fn svd(a Mat) !Svd {
+	return __la_svd(a, true, "svd")?
+}
+
+// svd; without vectors u and vt are empty.
+fn __la_svd(a Mat, vectors bool, who str) !Svd {
+	__la_ok(a, who)
+	__la_finite(a.data, who)?
+	if a.rows < a.cols {
+		t := __la_svd(transpose(a), vectors, who)?
+		return Svd{u: transpose(t.vt), s: t.s, vt: transpose(t.u)}
+	}
+	n := a.cols
+	scale := __la_max(a.data)
+	if scale == 0.0 { scale = 1.0 }
+	w := Mat{rows: a.rows, cols: n, data: a.data[..]}
+	for i, v in w.data { w.data[i] = v / scale }
+	q := w
+	if a.rows > n {
+		// The singular values of a are those of its r.
+		f := qr(w)
+		q = f.q
+		w = f.r
+	}
+	d := make([]float, n)
+	e := make([]float, n)
+	left := zeros(n, n)
+	right := zeros(n, n)
+	tau := make([]float, n)
+	tau2 := make([]float, n)
+	__la_bidiagonal(__la_p(w.data), n, d, e, left, tau, right, tau2)
+	order := make([]int, n)
+	for i in 0..n { order[i] = i }
+	if vectors && n > 2 * __LA_DIVIDE {
+		x := zeros(n, n)
+		y := zeros(n + 1, n + 1)
+		__la_conquer_svd(d, e, 0, n, x, y)?
+		sort_by(order, i => -d[i])
+		// The last column and row of y are those of the column that a does not have.
+		u := zeros(n, n)
+		vt := zeros(n, n)
+		for i, o in order {
+			__copy(__la_p(u.data) + i * n * 8, __la_p(x.data) + o * n * 8, n * 8)
+			__copy(__la_p(vt.data) + i * n * 8, __la_p(y.data) + o * (n + 1) * 8, n * 8)
+		}
+		__la_onto(left, tau, 0, u, false)
+		__la_onto(right, tau2, 1, vt, false)
+		u = transpose(u)
+		if a.rows > n { u = matmul(q, u) }
+		return Svd{u: u, s: map(order, o => d[o] * scale), vt: vt}
+	}
+	x := __LaWaves{}
+	y := __LaWaves{}
+	if vectors {
+		x = __la_waves(__la_form(left, tau, 0, n), true)
+		y = __la_waves(__la_form(right, tau2, 1, n), true)
+	}
+	__la_bidiagonal_qr(d, e, x, y, who)?
+	sort_by(order, i => -abs(d[i]))
+	s := map(order, o => abs(d[o]) * scale)
+	if !vectors { return Svd{u: zeros(0, 0), s: s, vt: zeros(0, 0)} }
+	sign := make([]float, n, 1)
+	u := __la_columns(x, order, sign)
+	for i, v in d {
+		if v < 0.0 { sign[i] = -1.0 }
+	}
+	if a.rows > n { u = matmul(q, u) }
+	return Svd{u: u, s: s, vt: transpose(__la_columns(y, order, sign))}
+}
+
+// ---- read from the singular values
+
+// Singular values up to this are zero but for rounding, as NumPy has it.
+fn __la_zero(a Mat, s []float) float {
+	if len(s) == 0 { return 0.0 }
+	return s[0] * __LA_EPS * float(max(a.rows, a.cols))
+}
+
+// How many rows (or columns) of a do not depend on the others.
+fn matrix_rank(a Mat) !int {
+	s := __la_svd(a, false, "matrix_rank")?.s
+	zero := __la_zero(a, s)
+	return len(filter(s, v => v > zero))
+}
+
+// The largest singular value over the smallest: how many times larger a relative error of b can
+// come out in the x of a x = b. Infinite for a singular matrix; 1e16 loses every digit.
+fn cond(a Mat) !float {
+	s := __la_svd(a, false, "cond")?.s
+	if len(s) == 0 { fail "cond: a is ${__la_size(a)}; it needs at least one number" }
+	if s[len(s) - 1] == 0.0 { return 1.0 / 0.0 }
+	return s[0] / s[len(s) - 1]
+}
+
+// The pseudo-inverse of Moore and Penrose, for any matrix: matvec(pinv(a)?, b) is the shortest of
+// the x that bring a x closest to b, also where lstsq fails.
+fn pinv(a Mat) !Mat {
+	f := __la_svd(a, true, "pinv")?
+	zero := __la_zero(a, f.s)
+	for i, v in f.s {
+		for j in 0..a.cols {
+			if v > zero { f.vt.data[i * a.cols + j] /= v } else { f.vt.data[i * a.cols + j] = 0.0 }
+		}
+	}
+	return transpose(matmul(f.u, f.vt))
+}
+
+// The x with a x = 0: orthonormal columns that every such x is a combination of, none when the
+// columns of a do not depend on each other.
+fn null_space(a Mat) !Mat {
+	__la_ok(a, "null_space")
+	n := a.cols
+	// Rows of zeros change nothing and make the svd give all n vectors.
+	w := a
+	if a.rows < n {
+		w = zeros(n, n)
+		for i, v in a.data { w.data[i] = v }
+	}
+	f := __la_svd(w, true, "null_space")?
+	zero := __la_zero(a, f.s)
+	r := len(filter(f.s, v => v > zero))
+	return transpose(Mat{rows: n - r, cols: n, data: f.vt.data[r * n..]})
+}
+
+// Turns the matrix of n rows and columns at a into b = l^T a r with the diagonal d and e above
+// it. The reflections of l and r go to the rows of left (the first with its 1 in column 0) and
+// right (in column 1).
+//
+// Those of a panel are kept apart: the matrix after some of them is
+// a - sum of v y^T + x u^T, and that sum is subtracted once per panel.
+fn __la_bidiagonal(a int, n int, d []float, e []float, left Mat, tau []float, right Mat, tau2 []float) {
+	la := n * 8
+	beta := [0.0]
+	c := make([]float, n)
+	cp := __la_p(c)
+	// Both products at once is the quickest way to one of them too: the other gets zeros.
+	nothing := make([]float, 2 * n)
+	idle := __la_p(nothing)
+	spare := idle + la
+	k0 := 0
+	while k0 < n {
+		nb := min(__LA_NB, n - k0)
+		k1 := k0 + nb
+		// The rows of vx are the v and then the x, those of yu the y and then the u.
+		vx := make([]float, 2 * nb * n)
+		yu := make([]float, 2 * nb * n)
+		vp := __la_p(vx)
+		yp := __la_p(yu)
+		xp := vp + nb * la
+		up := yp + nb * la
+		for j in 0..nb {
+			i := k0 + j
+			o := i * 8
+			m := n - i
+			// Column i as it is now, and the reflection that clears it.
+			for r in i..n { __st(cp + r * 8, __ld(a + r * la + o)) }
+			for l in 0..j {
+				__la_axpy(cp + o, vp + l * la + o, m, -__la_g(yp + l * la + o))
+				__la_axpy(cp + o, xp + l * la + o, m, -__la_g(up + l * la + o))
+			}
+			t := __la_house(cp + o, m, beta)
+			tau[i] = t
+			d[i] = beta[0]
+			v := vp + j * la
+			y := yp + j * la
+			__copy(v + o, cp + o, m * 8)
+			__copy(__la_p(left.data) + i * la + o, cp + o, m * 8)
+			if i == n - 1 { break }
+			o1 := o + 8
+			m1 := m - 1
+			if t != 0.0 {
+				__la_both(m, m1, a + i * la + o1, la, idle, v + o, spare, y + o1)
+				for l in 0..j {
+					vv := __la_dot(vp + l * la + o, v + o, m)
+					xv := __la_dot(xp + l * la + o, v + o, m)
+					__la_axpy(y + o1, yp + l * la + o1, m1, -vv)
+					__la_axpy(y + o1, up + l * la + o1, m1, -xv)
+				}
+				for r in i + 1..n { __la_s(y + r * 8, t * __la_g(y + r * 8)) }
+			}
+			// Row i, and the reflection of the columns that clears it.
+			__copy(cp + o1, a + i * la + o1, m1 * 8)
+			for l in 0..j + 1 { __la_axpy(cp + o1, yp + l * la + o1, m1, -__la_g(vp + l * la + o)) }
+			for l in 0..j { __la_axpy(cp + o1, up + l * la + o1, m1, -__la_g(xp + l * la + o)) }
+			t = __la_house(cp + o1, m1, beta)
+			tau2[i] = t
+			e[i] = beta[0]
+			u := up + j * la
+			x := xp + j * la
+			__copy(u + o1, cp + o1, m1 * 8)
+			__copy(__la_p(right.data) + i * la + o1, cp + o1, m1 * 8)
+			if t != 0.0 {
+				__la_both(m1, m1, a + (i + 1) * la + o1, la, u + o1, idle, x + o1, spare)
+				for l in 0..j + 1 { __la_axpy(x + o1, vp + l * la + o1, m1, -__la_dot(yp + l * la + o1, u + o1, m1)) }
+				for l in 0..j { __la_axpy(x + o1, xp + l * la + o1, m1, -__la_dot(up + l * la + o1, u + o1, m1)) }
+				for r in i + 1..n { __la_s(x + r * 8, t * __la_g(x + r * 8)) }
+			}
+		}
+		if k1 < n {
+			turned := make([]float, 2 * nb * n)
+			tp := __la_p(turned)
+			__la_flip(2 * nb, n, vp, la, tp, 2 * nb * 8)
+			__la_mm(true, n - k1, n - k1, 2 * nb, tp + k1 * 2 * nb * 8, 2 * nb * 8, yp + k1 * 8, la, a + (k1 * n + k1) * 8, la)
+		}
+		k0 = k1
+	}
+}
+
+// The rotation with c f + s g = r and c g - s f = 0; g becomes c, s, r.
+fn __la_rotation(f float, g float, out []float) {
+	if g == 0.0 {
+		out[0] = 1.0
+		out[1] = 0.0
+		out[2] = f
+		return
+	}
+	r := f * f + g * g
+	if r > 1e-280 { r = sqrt(r) } else { r = __la_hyp(f, g) }
+	if f < 0.0 { r = -r }
+	out[0] = f / r
+	out[1] = g / r
+	out[2] = r
+}
+
+// The smaller singular value of ((f, g), (0, h)), as in LAPACK's dlas2.
+fn __la_least(f float, g float, h float) float {
+	low := min(abs(f), abs(h))
+	high := max(abs(f), abs(h))
+	if low == 0.0 { return 0.0 }
+	b := abs(g)
+	p := 1.0 + low / high
+	q := (high - low) / high
+	if b < high {
+		u := (b / high) * (b / high)
+		return low * (2.0 / (sqrt(p * p + u) + sqrt(q * q + u)))
+	}
+	u := high / b
+	if u == 0.0 { return low * high / b }
+	return 2.0 * low * u / (sqrt(1.0 + (p * u) * (p * u)) + sqrt(1.0 + (q * u) * (q * u)))
+}
+
+// The singular values of the bidiagonal matrix d, e: the QR method without forming products, and
+// without a shift where that would cost small values their digits (Demmel and Kahan; dbdsqr of
+// LAPACK). The rows of x and y, the vectors on the left and right, follow.
+fn __la_bidiagonal_qr(d []float, e []float, x __LaWaves, y __LaWaves, who str) ! {
+	n := len(d)
+	if n == 0 { return }
+	tol := 16.0 * __LA_EPS
+	least := abs(d[0])
+	mu := least
+	for i in 1..n {
+		if mu == 0.0 { break }
+		mu = abs(d[i]) * (mu / (mu + abs(e[i - 1])))
+		least = min(least, mu)
+	}
+	tiny := max(tol * (least / sqrt(float(n))), 1e-290)
+	cs := [0.0, 0.0, 0.0]
+	left := 60 * n * n + 100
+	down := true
+	was_lo := -1
+	was_hi := -1
+	hi := n - 1
+	while hi > 0 {
+		// The block that ends at hi and has no zero above its diagonal.
+		lo := hi
+		top := abs(d[hi])
+		while lo > 0 && abs(e[lo - 1]) > tiny {
+			lo -= 1
+			top = max(top, max(abs(d[lo]), abs(e[lo])))
+		}
+		if lo > 0 { e[lo - 1] = 0.0 }
+		if lo == hi {
+			hi -= 1
+			continue
+		}
+		left -= hi - lo
+		if left < 0 { fail "${who}: no convergence" }
+		// From the large end to the small one; the direction stays while the block does.
+		if lo != was_lo || hi != was_hi { down = abs(d[lo]) >= abs(d[hi]) }
+		was_lo = lo
+		was_hi = hi
+		cut := false
+		if down {
+			if abs(e[hi - 1]) <= tol * abs(d[hi]) {
+				e[hi - 1] = 0.0
+				continue
+			}
+			mu = abs(d[lo])
+			least = mu
+			for i in lo..hi {
+				if abs(e[i]) <= tol * mu {
+					e[i] = 0.0
+					cut = true
+					break
+				}
+				mu = abs(d[i + 1]) * (mu / (mu + abs(e[i])))
+				least = min(least, mu)
+			}
+		} else {
+			if abs(e[lo]) <= tol * abs(d[lo]) {
+				e[lo] = 0.0
+				continue
+			}
+			mu = abs(d[hi])
+			least = mu
+			i := hi - 1
+			while i >= lo {
+				if abs(e[i]) <= tol * mu {
+					e[i] = 0.0
+					cut = true
+					break
+				}
+				mu = abs(d[i]) * (mu / (mu + abs(e[i])))
+				least = min(least, mu)
+				i -= 1
+			}
+		}
+		if cut { continue }
+		shift := 0.0
+		if float(n) * tol * (least / top) > __LA_EPS {
+			end := abs(d[lo])
+			if down {
+				shift = __la_least(d[hi - 1], e[hi - 1], d[hi])
+			} else {
+				end = abs(d[hi])
+				shift = __la_least(d[lo], e[lo], d[lo + 1])
+			}
+			if end > 0.0 && (shift / end) * (shift / end) < __LA_EPS { shift = 0.0 }
+		}
+		if down {
+			__la_wave(x, lo, 1)
+			__la_wave(y, lo, 1)
+			__la_down(d, e, lo, hi, shift, x, y, cs)
+			if abs(e[hi - 1]) <= tiny { e[hi - 1] = 0.0 }
+		} else {
+			__la_wave(x, hi, -1)
+			__la_wave(y, hi, -1)
+			__la_up(d, e, lo, hi, shift, x, y, cs)
+			if abs(e[lo]) <= tiny { e[lo] = 0.0 }
+		}
+	}
+}
+
+// One step of the QR method from row lo down to row hi.
+fn __la_down(d []float, e []float, lo int, hi int, shift float, x __LaWaves, y __LaWaves, cs []float) {
+	if shift == 0.0 {
+		c := 1.0
+		c1 := 1.0
+		s1 := 0.0
+		for i in lo..hi {
+			__la_rotation(d[i] * c, e[i], cs)
+			c = cs[0]
+			s := cs[1]
+			r := cs[2]
+			if i > lo { e[i - 1] = s1 * r }
+			__la_rotation(c1 * r, d[i + 1] * s, cs)
+			c1 = cs[0]
+			s1 = cs[1]
+			d[i] = cs[2]
+			__la_push(y, c, -s)
+			__la_push(x, c1, -s1)
+		}
+		h := d[hi] * c
+		d[hi] = h * c1
+		e[hi - 1] = h * s1
+		return
+	}
+	sign := 1.0
+	if d[lo] < 0.0 { sign = -1.0 }
+	f := (abs(d[lo]) - shift) * (sign + shift / d[lo])
+	g := e[lo]
+	for i in lo..hi {
+		__la_rotation(f, g, cs)
+		c := cs[0]
+		s := cs[1]
+		if i > lo { e[i - 1] = cs[2] }
+		f = c * d[i] + s * e[i]
+		e[i] = c * e[i] - s * d[i]
+		g = s * d[i + 1]
+		d[i + 1] = c * d[i + 1]
+		__la_push(y, c, -s)
+		__la_rotation(f, g, cs)
+		c = cs[0]
+		s = cs[1]
+		d[i] = cs[2]
+		f = c * e[i] + s * d[i + 1]
+		d[i + 1] = c * d[i + 1] - s * e[i]
+		if i < hi - 1 {
+			g = s * e[i + 1]
+			e[i + 1] = c * e[i + 1]
+		}
+		__la_push(x, c, -s)
+	}
+	e[hi - 1] = f
+}
+
+// The same from row hi up to row lo.
+fn __la_up(d []float, e []float, lo int, hi int, shift float, x __LaWaves, y __LaWaves, cs []float) {
+	if shift == 0.0 {
+		c := 1.0
+		c1 := 1.0
+		s1 := 0.0
+		i := hi
+		while i > lo {
+			__la_rotation(d[i] * c, e[i - 1], cs)
+			c = cs[0]
+			s := cs[1]
+			r := cs[2]
+			if i < hi { e[i] = s1 * r }
+			__la_rotation(c1 * r, d[i - 1] * s, cs)
+			c1 = cs[0]
+			s1 = cs[1]
+			d[i] = cs[2]
+			__la_push(x, c, -s)
+			__la_push(y, c1, -s1)
+			i -= 1
+		}
+		h := d[lo] * c
+		d[lo] = h * c1
+		e[lo] = h * s1
+		return
+	}
+	sign := 1.0
+	if d[hi] < 0.0 { sign = -1.0 }
+	f := (abs(d[hi]) - shift) * (sign + shift / d[hi])
+	g := e[hi - 1]
+	i := hi
+	while i > lo {
+		__la_rotation(f, g, cs)
+		c := cs[0]
+		s := cs[1]
+		if i < hi { e[i] = cs[2] }
+		f = c * d[i] + s * e[i - 1]
+		e[i - 1] = c * e[i - 1] - s * d[i]
+		g = s * d[i - 1]
+		d[i - 1] = c * d[i - 1]
+		__la_push(x, c, -s)
+		__la_rotation(f, g, cs)
+		c = cs[0]
+		s = cs[1]
+		d[i] = cs[2]
+		f = c * e[i - 1] + s * d[i - 1]
+		d[i - 1] = c * d[i - 1] - s * e[i - 1]
+		if i > lo + 1 {
+			g = s * e[i - 2]
+			e[i - 2] = c * e[i - 2]
+		}
+		__la_push(y, c, -s)
+		i -= 1
+	}
+	e[lo] = f
+}

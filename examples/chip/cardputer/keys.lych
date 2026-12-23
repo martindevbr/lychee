@@ -1,0 +1,116 @@
+// The keys of an M5Stack Cardputer ADV: a controller of the kind TCA8418 on I2C.
+
+import "std/bus"
+
+const _SDA = 8
+const _SCL = 9
+const _CHIP = 0x34
+
+const ENTER = 10
+const BACK = 8
+const TAB = 9
+const ESC = 27
+const UP = 17
+const DOWN = 18
+const LEFT = 19
+const RIGHT = 20
+
+struct Keys {
+	bus I2c
+	// Shift and Fn are held
+	shift bool
+	second bool
+}
+
+fn _set(k Keys, reg int, v int) ! {
+	i2c_write(k.bus, _CHIP, [byte(reg), byte(v)])?
+}
+
+fn keys_open() !Keys {
+	k := Keys{bus: i2c_open(_SDA, _SCL, 400000)?}
+	// Seven rows and eight columns are keys.
+	_set(k, 0x1D, 0x7F)?
+	_set(k, 0x1E, 0xFF)?
+	_set(k, 0x1F, 0)?
+	// Events of keys count, and those that wait are thrown away.
+	_set(k, 0x01, 1)?
+	while i2c_ask(k.bus, _CHIP, [4], 1)?[0] != 0 { }
+	_set(k, 0x02, 0x1F)?
+	return k
+}
+
+const _PLAIN = "`1234567890-=\x08\tqwertyuiop[]\\\x01\x02asdfghjkl;'\n\x03\x04\x05zxcvbnm,./ "
+const _SHIFTED = "~!@#$%^&*()_+\x08\tQWERTYUIOP{}|\x01\x02ASDFGHJKL:\"\n\x03\x04\x05ZXCVBNM<>? "
+
+// What Fn makes of the keys with arrows, and of the one with the wave.
+fn _arrow(c int) int {
+	if c == ';' { return UP }
+	if c == '.' { return DOWN }
+	if c == ',' { return LEFT }
+	if c == '/' { return RIGHT }
+	if c == '`' { return ESC }
+	return c
+}
+
+struct Event {
+	// the place on the keyboard, 14 to a row from the top left, and whether it went down
+	place int
+	down bool
+}
+
+// The next key that went down or up. Shift and Fn are followed on the way.
+fn key_event(k Keys) !?Event {
+	while true {
+		e := int(i2c_ask(k.bus, _CHIP, [4], 1)?[0])
+		if e == 0 { return none }
+		// Bit 7: pressed; the rest counts the places, ten to a row of the controller.
+		place := key_place((e & 127) - 1)
+		if place < 0 { continue }
+		down := e & 128 != 0
+		if _PLAIN[place] == 2 { k.shift = down }
+		if _PLAIN[place] == 1 { k.second = down }
+		return Event{place: place, down: down}
+	}
+	return none
+}
+
+// What a key means now: a character or one of the names above. Fn, Shift, Ctrl, Opt and Alt
+// are 1 to 5.
+fn key_meaning(k Keys, place int) int {
+	c := int(_PLAIN[place])
+	if c < 6 { return c }
+	if k.second { return _arrow(c) }
+	if k.shift { return int(_SHIFTED[place]) }
+	return c
+}
+
+// The next key that was pressed; 0 when none waits. Shift and Fn alone are none.
+fn key(k Keys) !int {
+	while true {
+		e := key_event(k)?
+		if x := e {
+			if x.down && _PLAIN[x.place] > 2 { return key_meaning(k, x.place) }
+		} else {
+			return 0
+		}
+	}
+	return 0
+}
+
+// The place on the keyboard, 14 to a row from the top left, of a place that the controller
+// names; -1 for none. Its rows are pairs of columns here.
+fn key_place(at int) int {
+	if at < 0 || at >= 70 || at % 10 > 7 { return -1 }
+	return at % 10 % 4 * 14 + at / 10 * 2 + at % 10 / 4
+}
+
+test "every place of the keyboard is there once" {
+	seen := make([]bool, len(_PLAIN))
+	for at in 0..80 {
+		p := key_place(at)
+		if p < 0 { continue }
+		assert !seen[p]
+		seen[p] = true
+	}
+	assert all(seen, x => x) && len(_PLAIN) == 56 && len(_SHIFTED) == 56
+}

@@ -172,6 +172,13 @@ fn __os_shell_code(code int) int {
 	return code & 0xFFFFFFFF
 }
 
+extern "kernel32.dll" "SetEnvironmentVariableA" fn __set_variable(name ptr, value ptr) i32
+
+// Sets a variable of this program's environment, which the programs it starts inherit.
+fn __os_setenv(name str, value str) {
+	__set_variable(name, value)
+}
+
 // The environment of this program with the variables of env ("NAME=value") added or
 // replaced, as CreateProcess takes it: UTF-16, each ended by a zero, and one zero more.
 fn __env_block(env []str) []byte {
@@ -198,11 +205,52 @@ fn __env_block(env []str) []byte {
 	return wide
 }
 
-// Starts a program and its arguments, or the shell (see __os_shell), with the given standard
-// handles (0 inherits). Fills pi: process, thread.
-fn __start(argv []str, env []str, sin int, sout int, serr int, flags int, pi []int) bool {
-	si := make([]int, 13)
-	si[0] = 104
+extern "kernel32.dll" "InitializeProcThreadAttributeList" fn __attrs_new(list int, n int, flags int, size ptr) i32
+extern "kernel32.dll" "UpdateProcThreadAttribute" fn __attrs_set(list ptr, flags int, what int, value ptr, size int, old int, got int) i32
+extern "kernel32.dll" "DuplicateHandle" fn __dup_handle(from int, h int, to int, out ptr, access int, inherit int, how int) i32
+
+// A copy of a standard handle of this program (0 input, 1 output, 2 errors) that another
+// program can have, or a handle of NUL when there is none.
+fn __std_copy(k int) int {
+	out := [0]
+	h := GetStdHandle(-10 - k)
+	// DUPLICATE_SAME_ACCESS
+	if h != 0 && h != -1 && __dup_handle(-1, h, -1, out, 0, 1, 2) != 0 { return out[0] }
+	return __file_for_child("NUL", 3)
+}
+
+// Opens a file for reading and writing (how 3, which must exist) or anew for writing (how 2),
+// with a handle that another program can have. -1 when that fails.
+fn __file_for_child(path str, how int) int {
+	sa := [24, 0, 1]
+	access := 0xC0000000
+	if how == 2 { access = 0x40000000 }
+	return __create_file(path, access, 3, __buf(__addr(sa)), how, 128, 0)
+}
+
+// Starts a program and its arguments, or the shell (see __os_shell), in a directory ("" is this
+// one), with the given standard handles: then it has these and no other handle of this
+// program, whatever other threads start at the same moment. sin 0 gives it all that can be
+// inherited. A job that is not 0 has it from the start. Fills pi: process, thread, ids.
+fn __start(argv []str, env []str, dir str, sin int, sout int, serr int, flags int, job int, pi []int) bool {
+	// STARTUPINFOEXW: a list of attributes comes after the 13 words of STARTUPINFOW.
+	si := make([]int, 14)
+	si[0] = 112
+	size := make([]int, 1)
+	__attrs_new(0, 2, 0, size)
+	attrs := make([]byte, size[0])
+	__attrs_new(__buf(__addr(attrs)), 2, 0, size)
+	si[13] = __buf(__addr(attrs))
+	// EXTENDED_STARTUPINFO_PRESENT
+	flags = flags | 0x80000
+	handles := make([]int, 0)
+	for h in [sin, sout, serr] {
+		if h != 0 && !contains(handles, h) { append(handles, h) }
+	}
+	jobs := [job]
+	// PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST
+	if len(handles) > 0 && __attrs_set(attrs, 0, 0x20002, handles, len(handles) * 8, 0, 0) == 0 { return false }
+	if job != 0 && __attrs_set(attrs, 0, 0x2000D, jobs, 8, 0, 0) == 0 { return false }
 	if sin != 0 {
 		// STARTF_USESTDHANDLES in dwFlags, the upper half of the eighth word.
 		si[7] = 256 << 32
@@ -223,7 +271,10 @@ fn __start(argv []str, env []str, sin int, sout int, serr int, flags int, pi []i
 		// CREATE_UNICODE_ENVIRONMENT
 		flags = flags | 1024
 	}
-	return __create_process(__buf(__addr(file)), __buf(__addr(line)), 0, 0, 1, flags, envp, 0, si, pi) != 0
+	place := __wide_text(dir)
+	at := 0
+	if dir != "" { at = __buf(__addr(place)) }
+	return __create_process(__buf(__addr(file)), __buf(__addr(line)), 0, 0, 1, flags, envp, at, si, pi) != 0
 }
 
 // A pipe whose end for this process is not inherited. Returns read and write handles.
@@ -254,12 +305,24 @@ fn __drain(h int, out []byte) int {
 	return k
 }
 
-// Runs a program and waits for it. With `shared` it uses the standard handles of this one;
-// otherwise input is its standard input and its two outputs are collected. ms is a time
-// limit, 0 for none. With `keep`, each output keeps that many bytes (see __cut). st gets the
-// bytes left out of each output, and 1 when the program cannot be started or 2 when it was
-// stopped at the limit. Returns the exit code, a signed 32-bit number.
-fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, keep int, shared bool, st []int) int {
+// Runs a program and waits for it, as `o` says; env is made of its variables. out and err get
+// its outputs when they are collected (see __cut for o.keep). st gets the bytes left out of each
+// output, and 1 when the program cannot be started, 2 when it was stopped at the time limit,
+// 3 when the file for its outputs cannot be made. Returns the exit code, a signed 32-bit number.
+fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int {
+	input := o.input
+	ms := o.timeout
+	keep := o.keep
+	shared := o.shared
+	filed := o.output != ""
+	file := 0
+	if filed {
+		file = __file_for_child(o.output, 2)
+		if file == -1 {
+			st[2] = 3
+			return -1
+		}
+	}
 	pi := make([]int, 3)
 	pin := [0, 0]
 	pout := [0, 0]
@@ -267,9 +330,12 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 	flags := 0
 	if !shared {
 		pin = __pipe(len(input) + 4096, false)
-		pout = __pipe(1048576, true)
-		perr = __pipe(1048576, true)
+		if !filed {
+			pout = __pipe(1048576, true)
+			perr = __pipe(1048576, true)
+		}
 		if len(pin) == 0 || len(pout) == 0 || len(perr) == 0 {
+			if filed { __close_handle(file) }
 			st[2] = 1
 			return -1
 		}
@@ -280,19 +346,32 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 	// a limit, a program that shares the console ends when this one is stopped: a server under
 	// `lychee run` would keep its port.
 	job := 0
-	if ms > 0 || shared {
+	if ms > 0 || shared || o.memory > 0 {
 		flags = flags | 4
 		job = __create_job(0, 0)
-		if ms == 0 {
-			// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
-			info := make([]int, 18)
-			info[2] = 12288
-			__job_limit(job, 9, info, 144)
+		info := make([]int, 18)
+		// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+		if ms == 0 && shared { info[2] = 12288 }
+		if o.memory > 0 {
+			// JOB_OBJECT_LIMIT_JOB_MEMORY, for what it starts too: nothing may leave.
+			info[2] = (info[2] & 8192) | 512
+			info[15] = o.memory
 		}
+		if info[2] != 0 { __job_limit(job, 9, info, 144) }
 	}
-	ok := __start(argv, env, pin[0], pout[1], perr[1], flags, pi)
+	handles := [pin[0], pout[1], perr[1]]
+	if filed {
+		handles[1] = file
+		handles[2] = file
+		if shared { handles[0] = __std_copy(0) }
+	}
+	ok := __start(argv, env, o.dir, handles[0], handles[1], handles[2], flags, 0, pi)
 	why := 0
 	if !ok { why = __last_err() }
+	if filed {
+		__close_handle(file)
+		if shared { __close_handle(handles[0]) }
+	}
 	if !shared {
 		__close_handle(pin[0])
 		__close_handle(pout[1])
@@ -322,8 +401,8 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 	} else {
 		if len(input) > 0 { WriteFile(pin[1], input, len(input), __scratch(), 0) }
 		__close_handle(pin[1])
-		open_out := true
-		open_err := true
+		open_out := !filed
+		open_err := !filed
 		exited := false
 		while open_out || open_err {
 			moved := 0
@@ -379,7 +458,7 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 fn __os_spawn(argv []str) int {
 	pi := make([]int, 3)
 	// CREATE_SUSPENDED until it is in the job.
-	if !__start(argv, [], 0, 0, 0, 4, pi) { return -1 }
+	if !__start(argv, [], "", 0, 0, 0, 4, 0, pi) { return -1 }
 	job := __create_job(0, 0)
 	if job != 0 {
 		// JOBOBJECT_EXTENDED_LIMIT_INFORMATION with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
@@ -407,17 +486,43 @@ fn __os_kill(p int) {
 	job := p >> 32
 	h := p & 0xFFFFFFFF
 	if job != 0 {
-		__job_kill(job, 1)
-		// The processes of the job end one after another: wait until none is left
-		// (ActiveProcesses of JOBOBJECT_BASIC_ACCOUNTING_INFORMATION), not only the shell,
-		// so that what the command started no longer runs when kill returns. 5 seconds at most.
-		info := make([]int, 6)
-		for i in 0..500 {
-			if __job_query(job, 1, info, 48, 0) == 0 || info[5] & 0xFFFFFFFF == 0 { break }
-			__sleep(10)
-		}
+		__job_end(job, 1)
 	}
 	__wait_one(h, 5000)
+}
+
+// Ends the processes of a job. They end one after another: waits until none is left
+// (ActiveProcesses of JOBOBJECT_BASIC_ACCOUNTING_INFORMATION), not only the shell, so that what
+// the command started no longer runs when this returns. 5 seconds at most.
+fn __job_end(job int, code int) {
+	info := make([]int, 6)
+	if __job_query(job, 1, info, 48, 0) == 0 || info[5] & 0xFFFFFFFF == 0 { return }
+	// The job counts one out a moment before the process is over: that is waited for as well.
+	handles := make([]int, 0)
+	for id in __job_ids(job) {
+		h := __open_process(0x100000, 0, id)
+		if h != 0 { append(handles, h) }
+	}
+	__job_kill(job, code)
+	end := __os_ticks() + 5000
+	wait := 0
+	while __job_query(job, 1, info, 48, 0) != 0 && info[5] & 0xFFFFFFFF != 0 && __os_ticks() < end {
+		__sleep(wait)
+		wait = min(wait + 1, 10)
+	}
+	for h in handles {
+		__wait_one(h, max(end - __os_ticks(), 0))
+		__close_handle(h)
+	}
+}
+
+// The ids of the processes of a job, a thousand at most.
+fn __job_ids(job int) []int {
+	// JOBOBJECT_BASIC_PROCESS_ID_LIST: two counts of 4 bytes, then the ids.
+	ids := make([]int, 1001)
+	__job_query(job, 3, ids, 8008, 0)
+	n := min(ids[0] >> 32, 1000)
+	return ids[1..n + 1]
 }
 
 // Path of this program's executable file.

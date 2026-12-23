@@ -1,0 +1,86 @@
+// Maps against lists, and keys chosen to land in one place of the table.
+// Run with: lychee test tests/maps.lych
+
+fn lcg(x int) int {
+	return (x * 1103515245 + 12345) % 2147483648
+}
+
+// n letters out of the first k from 'a' on, and what the next numbers start from.
+fn letters(seed int, n int, k int) str {
+	b := make([]byte, 0)
+	for _ in 0..n {
+		seed = lcg(seed)
+		append(b, byte(97 + seed / 65536 % k))
+	}
+	return str(b)
+}
+
+test "maps of ints that differ in their highest bits only are as quick as others" {
+	started := time_ms()
+	for shift in [0, 16, 32, 48] {
+		m := make(map[int]int)
+		for i in 0..60000 { m[i << shift] = i }
+		assert len(m) == 60000
+		for i in 0..60000 { assert m[i << shift] == i }
+	}
+	// Every key at one place of the table took 5 seconds here.
+	assert time_ms() - started < 3000
+}
+
+test "a map against lists, through growth, deletes and holes" {
+	m := make(map[str]int)
+	ks := make([]str, 0)
+	vs := make([]int, 0)
+	seed := 5
+	for step in 0..6000 {
+		seed = lcg(seed)
+		k := letters(seed, seed / 65536 % 12, 2)
+		at := -1
+		for i, x in ks {
+			if x == k { at = i }
+		}
+		assert has(m, k) == (at >= 0)
+		if seed / 256 % 3 == 0 {
+			delete(m, k)
+			if at >= 0 {
+				remove(ks, at)
+				remove(vs, at)
+			}
+		} else {
+			m[k] = step
+			if at >= 0 {
+				vs[at] = step
+			} else {
+				append(ks, k)
+				append(vs, step)
+			}
+		}
+	}
+	assert keys(m) == ks
+	for i, k in ks { assert m[k] == vs[i] }
+}
+
+test "equal texts from different places are one key, at every length" {
+	line := ""
+	for i in 0..40 { line += chr(97 + i % 26) }
+	m := make(map[str]int)
+	for n in 0..40 {
+		cut := line[..n]
+		built := make([]byte, 0)
+		for k in 0..n { append(built, byte(97 + k % 26)) }
+		piece := split("${line[..n]},rest", ",")[0]
+		for key in [cut, str(built), piece, lower(upper(cut)), " ${cut}"[1..], cut] { m[key] = (m[key] or 0) + 1 }
+		assert len(m) == n + 1 && m[cut] == 6 && has(m, piece)
+	}
+	assert m[""] == 6 && m["a"] == 6 && m["abcdefg"] == 6 && m["abcdefgh"] == 6
+	for n in 0..40 {
+		if n % 2 == 0 { delete(m, line[..n]) }
+	}
+	assert len(m) == 20 && !has(m, "") && m["abc"] == 6 && !has(m, "ab")
+	counts := make(map[str]int)
+	for w in split(upper("a b a c"), " ") { counts[w] = (counts[w] or 0) + 1 }
+	assert str(counts) == "{\"A\": 2, \"B\": 1, \"C\": 1}"
+	// A zero byte at the end makes another key.
+	z := {"a": 1, "a\0": 2, "\0": 3, "": 4}
+	assert len(z) == 4 && z["a" + chr(0)] == 2 && z[chr(0)] == 3 && z[line[..0]] == 4
+}

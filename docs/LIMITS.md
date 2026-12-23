@@ -4,7 +4,7 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 
 ## Systems
 
-- **Computers with x86-64 only.** Executables are made for Windows and Linux. macOS and ARM processors are missing. A page or node runs programs built with `--target wasm`; [WASM.md](WASM.md) says what they lack.
+- **Windows on x86-64, Linux on x86-64 and ARM64.** macOS and Windows on ARM are missing. On ARM64 matrices, and ciphers other than AES-GCM, do not use the special instructions of the processor yet ([ARM64.md](ARM64.md)). A page or node runs programs built with `--target wasm`; [WASM.md](WASM.md) says what they lack.
 - **Two microcontrollers, without radio.** Programs for the ESP32-S3 were tested on a board, on one of its two cores. Those for the ESP32-C3 have only run in a simulator. Wi-Fi, Bluetooth, interrupts, sleep modes, I2C and SPI are missing; see [EMBEDDED.md](EMBEDDED.md).
 - **No C libraries.** `extern` calls functions of a Windows DLL. On Linux there is nothing like it.
 
@@ -14,7 +14,7 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 - **Two number types**, `int` and `float`, of 64 bits, and `byte`. Big integers, fractions and decimals are in std/big and std/decimal, as functions: operators work on int and float only, and `${x}` shows the fields of a `Big`, not its digits.
 - **Function literals copy what they capture.** A captured variable cannot be assigned inside the literal or after it (keep changing state in a struct field or a list). A literal that captures allocates one object each time it is created. A literal cannot call itself.
 - **Generic bodies are checked per use.** The body of a generic function is checked for each set of types it is called with, so a function that is never called is checked only in its signature, and an error can appear when a new type is used. There are no interfaces or declared constraints. Each instance is a copy of the code.
-- **A name that is a keyword** (`match`, `for`, `in`, `or`) cannot be a field. JSON that has such a key needs a field of type `Json` or a map around it.
+- **A map literal evaluates its keys before its values.** `{f(): g(), h(): k()}` calls f, h, g, k. It shows only when they have effects on each other; everything else goes from left to right.
 - **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty. The language server goes further: it skips a broken statement and checks the rest of the function.
 
 ## Memory
@@ -47,11 +47,11 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression but gzip, no proxies, and no cookies kept between requests. A thread makes one request at a time.
 - **https on Linux needs TLS 1.3, with X25519 or P-256.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates, and neither system checks revocation. See [LINUX.md](LINUX.md).
 - **None of the cryptography has been audited** by an outside party. [SECURITY-REVIEW.md](SECURITY-REVIEW.md) says what the project checked itself.
-- **No e-mail, and no clients for other protocols.** The library has HTTP and WebSockets; std/net gives plain connections over TCP, TLS and UDP to build others on.
+- **Few protocols.** The library has HTTP, WebSockets, PostgreSQL, and std/mail sends mail but does not receive any; std/net gives plain connections over TCP, TLS and UDP to build others on.
 
 ## Data
 
-- **The database is for one program at a time**, has no SQL, and one join per query. See [its limits](modules/db.md#limits). There are no clients for PostgreSQL, MySQL, SQLite or Redis.
+- **The database is for one program at a time**, has no SQL, and one join per query. See [its limits](modules/db.md#limits). For a server that several programs share there is a client for PostgreSQL ([std/postgres](modules/postgres.md)); there are none for MySQL, SQLite or Redis.
 - **Database rows as structs** hold only int, float, bool, byte, str and optionals of them. Forms are flat.
 - **Map hashes are seeded, not cryptographic.** The seed differs in each run and comes from the clock and from addresses, and the hash is a multiplication per word. It stops keys prepared in advance; it is not SipHash.
 - **Text is bytes.** `len`, `s[i]` and slices count bytes of UTF-8, not letters, and `is_letter` knows a to z only.

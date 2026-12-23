@@ -1,6 +1,8 @@
 // JSON values, parsing and writing, and typed conversion. import "std/json"
 
 import "std/json_typed"
+import "std/json_rows"
+import "std/json_text"
 
 enum Json {
 	JNull
@@ -20,8 +22,10 @@ struct JsonReader {
 	ks int
 	ke int
 	key str
-	// form and database values: strings stand for numbers and bools, and missing fields are zero
+	// form and database values: missing fields are zero
 	loose bool
+	// the same values, and rows of std/postgres: strings stand for numbers and bools
+	quoted bool
 	// The last number or bool read in loose mode was an empty text.
 	blank bool
 }
@@ -95,18 +99,13 @@ fn __json_string(r JsonReader) !str {
 	text := r.text
 	n := len(text)
 	start := r.at + 1
-	i := start
-	while i < n {
-		c := text[i]
-		if c == '"' {
-			r.at = i + 1
-			return text[start..i]
-		}
-		if c == '\\' { break }
-		i += 1
+	i := __json_run(text, start)
+	if i < n && text[i] == '"' {
+		r.at = i + 1
+		return text[start..i]
 	}
 	out := make([]byte, 0)
-	for k in start..i { append(out, text[k]) }
+	__json_part(out, text, start, i)
 	r.at = i
 	while true {
 		if r.at >= n { fail __json_fail(r, "unterminated string") }
@@ -114,7 +113,9 @@ fn __json_string(r JsonReader) !str {
 		r.at += 1
 		if c == '"' { break }
 		if c != '\\' {
-			append(out, c)
+			i = __json_run(text, r.at)
+			__json_part(out, text, r.at - 1, i)
+			r.at = i
 			continue
 		}
 		if r.at >= n { fail __json_fail(r, "unterminated string") }
@@ -240,31 +241,6 @@ fn json_parse(text str) !Json {
 	return v
 }
 
-fn __json_quote(buf []byte, s str) []byte {
-	append(buf, '"')
-	for c in s {
-		if c == '"' {
-			push(buf, "\\\"")
-		} else if c == '\\' {
-			push(buf, "\\\\")
-		} else if c >= 32 {
-			append(buf, c)
-		} else if c == 10 {
-			push(buf, "\\n")
-		} else if c == 13 {
-			push(buf, "\\r")
-		} else if c == 9 {
-			push(buf, "\\t")
-		} else {
-			push(buf, "\\u00")
-			append(buf, "0123456789abcdef"[int(c) >> 4])
-			append(buf, "0123456789abcdef"[int(c) & 15])
-		}
-	}
-	append(buf, '"')
-	return buf
-}
-
 fn __json_write(buf []byte, j Json) []byte {
 	match j {
 		JNull { push(buf, "null") }
@@ -343,30 +319,43 @@ fn __json_put_float(buf []byte, x float) {
 		append(buf, '-')
 		x = 0.0 - x
 	}
+	if x < 1000000000000000.0 {
+		w := int(x)
+		if float(w) == x {
+			__json_put_int(buf, w)
+			return
+		}
+		short := __float_short(x)
+		if short != 0 {
+			__json_put_decimal(buf, short >> 5, short & 31)
+			return
+		}
+	}
 	// The value is 0.<digits> * 10^k.
-	digits := make([]byte, 0)
-	k := __float_digits(x, digits)
+	list := make([]byte, 0)
+	k := __float_digits(x, list)
+	digits := __as_str(list)
 	n := len(digits)
 	if k > 0 && k <= 21 {
 		if n <= k {
-			push(buf, __as_str(digits))
+			push(buf, digits)
 			for i in n..k { append(buf, '0') }
 		} else {
-			for i in 0..k { append(buf, digits[i]) }
+			__json_part(buf, digits, 0, k)
 			append(buf, '.')
-			for i in k..n { append(buf, digits[i]) }
+			__json_part(buf, digits, k, n)
 		}
 	} else if k <= 0 && k > -6 {
 		push(buf, "0.")
 		for i in k..0 { append(buf, '0') }
-		push(buf, __as_str(digits))
+		push(buf, digits)
 	} else {
 		append(buf, digits[0])
 		if n > 1 {
 			append(buf, '.')
-			for i in 1..n { append(buf, digits[i]) }
+			__json_part(buf, digits, 1, n)
 		}
 		append(buf, 'e')
-		push(buf, __itoa(k - 1))
+		__json_put_int(buf, k - 1)
 	}
 }

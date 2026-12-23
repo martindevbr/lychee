@@ -1,7 +1,9 @@
 // Core library: functions over texts, and small ones over numbers and lists.
 
 fn bytes(s str) []byte {
-	return __as_bytes(__substr(s, 0, len(s), ""))
+	r := make([]byte, len(s))
+	__copy(__buf(__addr(r)), __buf(__addr(s)), len(s))
+	return r
 }
 
 fn chr(b int) str {
@@ -17,7 +19,7 @@ fn __pushs(buf []byte, s str) {
 	n := __ld(b)
 	m := len(s)
 	if n + m > __ld(b + 8) { __grow(b, 1, (n + m) * 2) }
-	__copy(__ld(b + 16) + n, __buf(__addr(s)), m)
+	__move(__ld(b + 16) + n, __buf(__addr(s)), m)
 	__st(b, n + m)
 }
 
@@ -95,10 +97,48 @@ fn bisect[T](xs []T, v T) int {
 	return lo
 }
 
+// The first k below n & -16 where the byte at p + k is the low one of `pair` and the byte at
+// p + off + k the high one, or n & -16. On x86-64 this is machine code that looks at 16 places at
+// once (xm_stub in compiler/x64.lych).
+fn __pair_run(p int, n int, off int, pair int) int {
+	first := (pair & 255) * 72340172838076673
+	last := (pair >> 8) * 72340172838076673
+	n = n & -16
+	i := 0
+	while i < n {
+		z := (__ld(p + i) ^ first) | (__ld(p + off + i) ^ last)
+		hit := ((((z & 9187201950435737471) + 9187201950435737471) | z) ^ -1) & -9187201950435737472
+		if hit != 0 { return i + __first_byte(hit) }
+		i += 8
+	}
+	return n
+}
+
+// Copies n & -16 bytes from p to d in the other case, as __recase8 does, and says how many, plus
+// 1 when one of them is 128 or more. Machine code on x86-64 too.
+fn __case_run(d int, p int, n int, first int) int {
+	n = n & -16
+	i := 0
+	wide := 0
+	while i < n {
+		w := __ld(p + i)
+		wide = wide | w
+		__st(d + i, __recase8(w, first))
+		i += 8
+	}
+	if wide & -9187201950435737472 != 0 { return n + 1 }
+	return n
+}
+
 // The first position from i up to n (not included) where the byte at p is c, or n.
 // Eight bytes are tested at a time: a word with c in every byte is taken off, and a byte
 // that became zero shows in the high bits.
 fn __find_byte(p int, i int, n int, c int) int {
+	if n - i >= 32 {
+		k := i + __pair_run(p + i, n - i, 0, c * 257)
+		if k < i + ((n - i) & -16) { return k }
+		i = k
+	}
 	pat := c * 72340172838076673
 	while i + 8 <= n {
 		x := __ld(p + i) ^ pat
@@ -129,8 +169,9 @@ fn __first_byte(hit int) int {
 
 // Index of the first sub at or after start, or -1. The time is linear in the two lengths.
 // A long sub in a long text is searched from the end of the sub, which lets most of the
-// text be skipped (Horspool); when that wastes more comparisons than the text passed so
-// far, the search goes on with a method that never looks back (Knuth, Morris and Pratt).
+// text be skipped (Horspool), others by their first and last byte; when that wastes more
+// comparisons than the text passed so far, the search goes on with a method that never looks
+// back (Knuth, Morris and Pratt).
 fn find_from(s str, sub str, start int) int {
 	n := len(s)
 	m := len(sub)
@@ -143,30 +184,51 @@ fn find_from(s str, sub str, start int) int {
 }
 
 fn __find(p int, n int, q int, m int, i int) int {
-	c := __ldb(q)
 	if m == 1 {
-		i = __find_byte(p, i, n, c)
+		i = __find_byte(p, i, n, __ldb(q))
 		if i == n { return -1 }
 		return i
 	}
+	if m >= 16 && n - i >= 1024 { return __find_long(p, n, q, m, i) }
+	return __find_ends(p, n, q, m, i)
+}
+
+// The search for a sub of 2 bytes or more by its first and last byte, eight places at a time: a
+// byte of z is zero where both match. When the places that match without being right cost more
+// than the text passed so far, the method that never looks back goes on.
+fn __find_ends(p int, n int, q int, m int, i int) int {
 	stop := n - m + 1
-	last := __ldb(q + m - 1)
-	if n - i < 48 {
-		while i < stop {
-			if __ldb(p + i) == c && __ldb(p + i + m - 1) == last {
-				j := 1
-				while j < m && __ldb(p + i + j) == __ldb(q + j) { j += 1 }
-				if j == m { return i }
-			}
-			i += 1
-		}
-		return -1
+	pair := __ldb(q) | (__ldb(q + m - 1) << 8)
+	hits := 0
+	while stop - i >= 16 {
+		left := (stop - i) & -16
+		k := __pair_run(p + i, left, m - 1, pair)
+		i += k
+		if k == left { break }
+		if m == 2 || __memeq(p + i + 1, q + 1, m - 2) { return i }
+		i += 1
+		hits += 1
+		// Where both bytes match too often, the search of the lines below counts what that costs.
+		if hits > 8 { break }
 	}
-	if m >= 4 { return __find_long(p, n, q, m, i) }
-	while true {
-		i = __find_byte(p, i, stop, c)
-		if i >= stop { return -1 }
-		if __ldb(p + i + m - 1) == last && (m == 2 || __ldb(p + i + 1) == __ldb(q + 1)) { return i }
+	first := __ldb(q) * 72340172838076673
+	last := __ldb(q + m - 1) * 72340172838076673
+	wasted := 0
+	from := i
+	while i + 8 <= stop {
+		z := (__ld(p + i) ^ first) | (__ld(p + i + m - 1) ^ last)
+		hit := ((((z & 9187201950435737471) + 9187201950435737471) | z) ^ -1) & -9187201950435737472
+		while hit != 0 {
+			at := i + __first_byte(hit)
+			if m == 2 || __memeq(p + at + 1, q + 1, m - 2) { return at }
+			hit = hit & (hit - 1)
+			wasted += m
+			if wasted > 8 * (at - from) + 256 { return __find_kmp(p, n, q, m, at + 1) }
+		}
+		i += 8
+	}
+	while i < stop {
+		if __ldb(p + i) == __ldb(q) && __memeq(p + i, q, m) { return i }
 		i += 1
 	}
 	return -1
@@ -253,14 +315,7 @@ fn split(s str, sep str) []str {
 	n := len(s)
 	start := 0
 	if m == 1 {
-		p := __buf(__addr(s))
-		c := sep[0]
-		while true {
-			i := __find_byte(p, start, n, c)
-			if i == n { break }
-			append(out, __substr(s, start, i, ""))
-			start = i + 1
-		}
+		start = __split_byte(out, __buf(__addr(s)), n, sep[0])
 	} else {
 		while true {
 			i := find_from(s, sep, start)
@@ -270,6 +325,36 @@ fn split(s str, sep str) []str {
 		}
 	}
 	return append(out, __substr(s, start, n, ""))
+}
+
+// The pieces of the text of n bytes at p that end at the byte c. The
+// answer is where the last piece, which has no such byte after it, starts. A word is searched
+// once for all the places in it: a byte of x is zero there, and only there adding 127 to its
+// lower seven bits, with the byte itself, leaves the highest bit clear.
+fn __split_byte(out []str, p int, n int, c int) int {
+	pat := c * 72340172838076673
+	start := 0
+	i := 0
+	while i < n {
+		w := 0
+		most := -9187201950435737472
+		if i + 8 <= n {
+			w = __ld(p + i)
+		} else {
+			w = __tail(p + i, n - i)
+			most = most & ((1 << ((n - i) * 8)) - 1)
+		}
+		x := w ^ pat
+		hit := ((((x & 9187201950435737471) + 9187201950435737471) | x) ^ -1) & most
+		while hit != 0 {
+			at := i + __first_byte(hit)
+			append(out, __take_str(__part(p, n, start, at - start)))
+			start = at + 1
+			hit = hit & (hit - 1)
+		}
+		i += 8
+	}
+	return start
 }
 
 // The text of each element with sep between them. The elements may be of any type.
@@ -340,26 +425,42 @@ fn __is_space(c int) bool {
 }
 
 fn trim(s str) str {
+	p := __buf(__addr(s))
 	a := 0
 	b := len(s)
-	while a < b && __is_space(s[a]) { a += 1 }
-	while b > a && __is_space(s[b - 1]) { b -= 1 }
+	while a < b && __is_space(__ldb(p + a)) { a += 1 }
+	while b > a && __is_space(__ldb(p + b - 1)) { b -= 1 }
+	if b - a == len(s) { return s }
 	return s[a..b]
 }
 
 fn replace(s str, old str, new str) str {
-	if len(old) == 0 { return s }
+	m := len(old)
+	if m == 0 { return s }
+	i := find_from(s, old, 0)
+	if i < 0 { return s }
+	n := len(s)
+	p := __buf(__addr(s))
 	buf := make([]byte, 0)
+	__grow(__addr(buf), 1, n + len(new))
 	start := 0
-	while true {
-		i := find_from(s, old, start)
-		if i < 0 { break }
-		buf = push(buf, s[start..i])
-		buf = push(buf, new)
-		start = i + len(old)
+	while i >= 0 {
+		__push_bytes(buf, p + start, i - start)
+		__pushs(buf, new)
+		start = i + m
+		i = find_from(s, old, start)
 	}
-	buf = push(buf, s[start..])
+	__push_bytes(buf, p + start, n - start)
 	return __as_str(buf)
+}
+
+// Appends the n bytes at p, which are not in buf.
+fn __push_bytes(buf []byte, p int, n int) {
+	b := __addr(buf)
+	k := __ld(b)
+	if k + n > __ld(b + 8) { __grow(b, 1, (k + n) * 2) }
+	__move(__ld(b + 16) + k, p, n)
+	__st(b, k + n)
 }
 
 // A copy of s in the other case, for the 26 letters from `first` on: 'a' for upper. Eight
@@ -367,32 +468,45 @@ fn replace(s str, old str, new str) str {
 // and adding 128 - first - 26 does not, and the letters then lose or gain bit 32.
 fn __recase(s str, first int, up bool) str {
 	n := len(s)
+	if n < 8 && n > 0 {
+		w := __tail(__buf(__addr(s)), n)
+		if w & -9187201950435737472 == 0 { return __take_str(__text7(__recase8(w, first), n)) }
+	}
+	return __recase_long(s, first, up)
+}
+
+fn __recase_long(s str, first int, up bool) str {
+	n := len(s)
 	p := __buf(__addr(s))
 	r := __text(n)
 	d := r + 24
-	end := d + __ld(r + 8) + 1
-	lo := (128 - first) * 72340172838076673
-	hi := (102 - first) * 72340172838076673
 	i := 0
 	wide := 0
-	while i < n {
-		w := 0
-		if i + 8 <= n { w = __ld(p + i) } else { w = __tail(p + i, n - i) }
+	if n >= 32 {
+		i = __case_run(d, p, n, first)
+		wide = 0 - (i & 1)
+		i = i & -16
+	}
+	while i + 8 <= n {
+		w := __ld(p + i)
 		wide = wide | w
-		low7 := w & 9187201950435737471
-		hit := ((low7 + lo) ^ (low7 + hi)) & (w ^ -1) & -9187201950435737472
-		w = w ^ (hit >> 2) & 2314885530818453536
-		// The last word has room, with its zeros, whenever the block says so.
-		if d + i + 8 <= end {
-			__st(d + i, w)
-		} else {
-			for k in 0..n - i { __stb(d + i + k, (w >> (k * 8)) & 255) }
-		}
+		__st(d + i, __recase8(w, first))
 		i += 8
+	}
+	if i < n {
+		w := __tail(p + i, n - i)
+		wide = wide | w
+		__put7(d + i, __recase8(w, first), n - i, d + __ld(r + 8) + 1)
 	}
 	t := __take_str(r)
 	if wide & -9187201950435737472 == 0 { return t }
 	return __recase_wide(t, up)
+}
+
+fn __recase8(w int, first int) int {
+	low7 := w & 9187201950435737471
+	hit := (low7 + (128 - first) * 72340172838076673) ^ (low7 + (102 - first) * 72340172838076673)
+	return w ^ ((hit & (w ^ -1) & -9187201950435737472) >> 2) & 2314885530818453536
 }
 
 // The other case of code point c, or c. Letters in Latin (with its accents), Greek, Cyrillic

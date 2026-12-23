@@ -5,23 +5,27 @@ import "std/fs"
 // Raw access to memory stays in a known set of files: the ones that are reviewed and run in the
 // checking mode of the interpreter (docs/SECURITY-REVIEW.md, which names them too). A new file
 // that needs it is added here on purpose, and one that no longer does is taken out.
-const RAW = "compress compress_deflate compress_formats compress_inflate compress_sums
-crypto crypto_aes crypto_bignum crypto_chacha crypto_ecdsa crypto_gcm crypto_password
-crypto_rsa crypto_rsa_sign crypto_sha512 crypto_sign crypto_x25519 db_compact db_log
-db_pages db_rows db_spill db_tables db_tree fs hash host http http_acme http_client
-http_conn http_gzip http_serve http_stream http_tls http_upload js linalg linalg_eigen
-linalg_loops linalg_solve net net_conn net_udp os_chip os_chip_c3 os_chip_heap
-os_chip_math os_chip_s3 os_chip_text os_chip_trap os_linux os_linux_files os_linux_net
+const RAW = "bus_chip bus_linux compress compress_deflate compress_formats compress_inflate
+compress_sums crypto crypto_aes crypto_bignum crypto_chacha crypto_ecdsa crypto_gcm
+crypto_password crypto_rsa crypto_rsa_sign crypto_sha512 crypto_sign crypto_x25519
+db_compact db_found db_log db_pages db_rows db_spill db_tables db_tree fourier
+fourier_run fs hash host http http_acme http_client http_conn http_gzip http_serve
+http_stream http_tls http_upload js json_text linalg linalg_deflate linalg_divide
+linalg_divide_svd linalg_eig linalg_eigen linalg_expm linalg_house linalg_loops
+linalg_qr linalg_schur linalg_solve linalg_svd linalg_waves log log_metrics net net_conn
+net_udp os_chip os_chip_c3 os_chip_heap os_chip_math os_chip_s3 os_chip_text
+os_chip_trap os_linux os_linux_arm64 os_linux_files os_linux_net os_linux_proc
 os_linux_run os_wasm os_wasm_files os_wasm_threads os_windows os_windows_files
-os_windows_net os_windows_run prelude prelude_copies prelude_large prelude_lists
-prelude_maps prelude_show prelude_sort prelude_system prelude_text prelude_threads
-prelude_trace tls13 tls13_handshake tls13_records tls_client tls_linux tls_trust
-tls_windows tls_windows_shared ws ws_receive ws_send zip_read zip_write"
+os_windows_net os_windows_proc os_windows_run postgres postgres_pool prelude
+prelude_channels prelude_copies prelude_format prelude_heap prelude_large prelude_lists prelude_maps
+prelude_show prelude_sort prelude_system prelude_text prelude_threads prelude_trace
+sparse_solve stats_sums tls13 tls13_handshake tls13_records tls_client tls_linux
+tls_trust tls_windows tls_windows_shared ws ws_receive ws_send zip_read zip_write"
 
 // Intrinsics that take or give an address, and functions of the library that do.
 const NAMES = "__ld __st __ldb __stb __copy __fill __addr __syscall __take_str __take_bytes __settid
 __call2 __callf __buf __word __alloc __raw __rawfree __release __salloc __sfree __chunk
-__xchg __cas __xadd __move __memeq __mk __str_at"
+__xchg __cas __xadd __move __memeq __mk __str_at __la_g __la_s __la_p"
 
 fn words(text str) []str {
 	return split(replace(text, "\n", " "), " ")
@@ -50,7 +54,7 @@ fn is_raw(line str, names map[str]bool) bool {
 test "raw memory stays in known files" {
 	names := make(map[str]bool)
 	for n in words(NAMES) { names[n] = true }
-	assert len(names) == 29
+	assert len(names) == 32
 	found := make([]str, 0)
 	for f in list_dir("std")? {
 		if !ends_with(f, ".lych") { continue }
@@ -81,7 +85,7 @@ fn size_of(c int) int {
 	return 64 << (c - 4)
 }
 
-// __tail and __piece of the prelude read whole words of 8 bytes, and the checking mode lets
+// __tail and __tail_up of the prelude read whole words of 8 bytes, and the checking mode lets
 // them, because no block ends inside one.
 test "a block has room for whole words" {
 	sizes := [65528, 65529, 1 << 20, (1 << 30) + 7]
@@ -90,9 +94,37 @@ test "a block has room for whole words" {
 		room := size_of(class_of(n)) - 8
 		assert room % 8 == 0 && room >= (n + 7) / 8 * 8
 	}
-	for f in ["std/prelude.lych", "compiler/lower_expr.lych"] {
+	for f in ["std/prelude_heap.lych", "compiler/lower_expr.lych"] {
 		text := read_file(f)?
 		assert contains(text, "if n <= 56 { return max((n + 23) >> 4, 2) }")
 		assert contains(text, "if c <= 4 { return c << 4 }\n\treturn 64 << (c - 4)")
 	}
+}
+
+// A layer's function takes the place of the library's only if compiler/target.lych names it. One
+// that has the name of another and is not on the list would be left out without a word, so each
+// of those is written down here as meant.
+test "a layer's function that has the name of another replaces it, or is meant to stand alone" {
+	apart := ["__thr_block"]
+	lists := read_file("compiler/target.lych")?
+	names := make(map[str]bool)
+	for f in list_dir("std")? {
+		if !ends_with(f, ".lych") { continue }
+		for l in lines(read_file("std/${f}")?) {
+			if starts_with(l, "fn __") { names[split(split(l[3..], "(")[0], "[")[0]] = true }
+		}
+	}
+	var missing []str = []
+	for p in [["__wasm_", "const _WASM = \""], ["__chip_", "const _CHIP = \""], ["__arm_", "const _ARM = \""], ["__thr_", "const TG_THREADS = \""]] {
+		parts := split(lists, p[1])
+		assert len(parts) == 2
+		known := " ${replace(split(parts[1], "\"")[0], "\n", " ")} "
+		for n in keys(names) {
+			if !starts_with(n, p[0]) || contains(apart, n) { continue }
+			base := n[len(p[0])..]
+			if has(names, "__${base}") && !contains(known, " ${base} ") && !contains(known, " ${base}* ") { append(missing, n) }
+		}
+	}
+	if len(missing) > 0 { println("not in the lists of compiler/target.lych:", missing) }
+	assert len(missing) == 0
 }
