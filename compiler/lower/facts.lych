@@ -10,6 +10,7 @@ struct LwReach {
 
 fn reach_expr(r LwReach, e tree.TE) {
 	name := tree.named(e)
+	if name == "" { return }
 	i := r.index[name] or -1
 	if i >= 0 { append(r.work, i) }
 	// Lowering calls the second where the list takes the reference over.
@@ -28,7 +29,13 @@ fn reachable(cx Cx) []bool {
 		remove(r.work, len(r.work) - 1)
 		if live[i] { continue }
 		live[i] = true
+		if names := cx.named[i] {
+			for n in names { append(r.work, n) }
+			continue
+		}
+		from := len(r.work)
 		tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
+		cx.named[i] = r.work[from..]
 	}
 	return live
 }
@@ -69,7 +76,7 @@ fn fx_stmt(fx Fx, s tree.TS) {
 				TeField(_, _, _) {
 					if fx.cx.counts[target.ty] != PLAIN {
 						key := field(fx.cx.prog.types, target)
-						if key != "" { append(fx.sets, fx.cx.fields[key]) }
+						if key != "" { append(fx.sets, _field_number(fx.cx, key)) }
 					}
 				}
 				else { }
@@ -137,12 +144,22 @@ fn lw_reach(cx Cx, fx Fx) BwReach {
 	return BwReach{drops: fx.drops || fx.unknown || lw_any(fx.calls, cx.drops), sets: sets, ids: cx.fields}
 }
 
+// The number of a field that is written somewhere, a new one the first time.
+fn _field_number(cx Cx, key str) int {
+	n := cx.fields[key] or -1
+	if n < 0 {
+		n = len(cx.fields)
+		cx.fields[key] = n
+	}
+	return n
+}
+
 fn field_stmt(cx Cx, s tree.TS) {
 	match s.k {
 		TsAssign(t, _) {
 			if cx.counts[t.ty] == PLAIN { return }
 			key := field(cx.prog.types, t)
-			if key != "" && !has(cx.fields, key) { cx.fields[key] = len(cx.fields) }
+			if key != "" { _field_number(cx, key) }
 		}
 		else { }
 	}
@@ -154,27 +171,37 @@ fn field_stmt(cx Cx, s tree.TS) {
 // build a result are of that kind.
 fn summarize(cx Cx) {
 	n := len(cx.prog.funcs)
-	for f in cx.prog.funcs { tree.walk(cx, f.body, field_stmt, (c, e) => { }) }
-	words := (len(cx.fields) + 61) / 62
 	calls := make([][]int, 0)
+	// Per function, the fields that it writes itself, or none for any.
+	writes := make([]?[]int, 0)
 	for i, f in cx.prog.funcs {
 		flags := cx.flags[i]
-		sets := make([]int, words)
-		append(cx.sets, sets)
+		own := own_slots(cx, f)
+		append(cx.own, own)
 		if flags & LF_MUTATOR != 0 {
 			append(cx.resizes, true)
 			append(cx.drops, flags & LF_DROPS != 0)
 			append(calls, [])
+			append(writes, [])
+			// Its fields get their numbers here.
+			tree.walk(cx, f.body, field_stmt, (c, e) => { })
 			continue
 		}
-		fx := effects(cx, f.body, own_slots(cx, f), -1)
+		fx := effects(cx, f.body, own, -1)
 		append(cx.resizes, fx.unknown || fx.direct)
 		append(cx.drops, fx.unknown || fx.drops)
 		append(calls, fx.calls)
-		if fx.unknown {
+		if fx.unknown { append(writes, none) } else { append(writes, fx.sets) }
+	}
+	words := (len(cx.fields) + 61) / 62
+	for own in writes {
+		sets := make([]int, words)
+		append(cx.sets, sets)
+		if ks := own {
+			for k in ks { sets[k / 62] = sets[k / 62] | (1 << (k % 62)) }
+		} else {
 			for k in 0..len(cx.fields) { sets[k / 62] = sets[k / 62] | (1 << (k % 62)) }
 		}
-		for k in fx.sets { sets[k / 62] = sets[k / 62] | (1 << (k % 62)) }
 	}
 	changed := true
 	while changed {
@@ -305,10 +332,9 @@ fn alone_expr(w Slots, e tree.TE) {
 // `push` as statements, given to a function that only reads it, and used in any way inside
 // a `return`, after which this activation changes nothing any more.
 //
-// Every
-// use of a local counts 1 and every allowed one takes 1 back.
-fn alone_slots(cx Cx, f tree.TFunc) []bool {
-	alone := own_slots(cx, f)
+// `alone` has the slots that own their lists. Every use of a local counts 1 and every allowed one
+// takes 1 back.
+fn alone_slots(cx Cx, f tree.TFunc, alone []bool) []bool {
 	w := Slots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
 	tree.walk(w, f.body, alone_stmt, alone_expr)
 	for k, n in w.shared {
