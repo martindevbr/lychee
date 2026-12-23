@@ -346,6 +346,11 @@ fn expr_text(pr Pr, e Expr) {
 			list_text(pr, items, lay)
 			push(pr.buf, "]")
 		}
+		ExListOf(ty, items, lay) {
+			w(pr, "[]${type_text(ty)}{")
+			list_text(pr, items, lay)
+			push(pr.buf, "}")
+		}
 		ExMap(ks, vs, lay, types) {
 			if len(types) == 2 { w(pr, "map[${type_text(types[0])}]${type_text(types[1])}") }
 			push(pr.buf, "{")
@@ -449,6 +454,7 @@ fn needs_parens(e Expr) bool {
 		// In `if (Name{}).f() { }` they keep the brace from starting the block.
 		ExStruct(_, _, _, _) { return true }
 		ExMap(_, _, _, _) { return true }
+		ExListOf(_, _, _) { return true }
 		else { return false }
 	}
 }

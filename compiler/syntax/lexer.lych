@@ -500,6 +500,15 @@ fn escape(lx Lexer, c int, line int, col int) !int {
 	if c == 't' { return 9 }
 	if c == 'r' { return 13 }
 	if c == '0' { return 0 }
+	if c == 'x' {
+		// \xNN: one byte given as two hex digits.
+		high := hex(at(lx.src, lx.i))
+		low := hex(at(lx.src, lx.i + 1))
+		if high < 0 || low < 0 { fail lex_fail(lx, line, col, "\\x needs two hex digits", "write a byte as \\x41") }
+		bump(lx)
+		bump(lx)
+		return high * 16 + low
+	}
 	if c == '\\' || c == '"' || c == '\'' || c == '$' { return c }
 	fail lex_fail(lx, line, col, "unknown escape '\\${latin1(c)}'", "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$")
 }
@@ -558,13 +567,6 @@ fn lex_string(lx Lexer, line int, col int) ![]LexPart {
 			if lx.i >= n { fail lex_fail(lx, line, col, "unterminated string", open_fix) }
 			e := int(src[lx.i])
 			bump(lx)
-			if e == 'x' {
-				// \xNN: one byte given as two hex digits.
-				if hex(at(src, lx.i)) < 0 || hex(at(src, lx.i + 1)) < 0 { fail lex_fail(lx, line, col, "\\x needs two hex digits", "write a byte as \\x41") }
-				bump(lx)
-				bump(lx)
-				continue
-			}
 			escape(lx, e, line, col)?
 			continue
 		}

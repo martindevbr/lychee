@@ -182,6 +182,14 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			if has(c.gstructs, name) { return generic_struct_lit(c, name, names, vals, pos, expect) }
 			return struct_lit(c, name, names, vals, pos)
 		}
+		UListOf(elem, items) {
+			t := type_written(c, syntax.TyList(elem), pos)
+			valid_type(c, t, pos, false)
+			c.expect = t
+			e := lit_to_float(c, ck_expr(c, U{k: UList(items), pos: pos}), t)
+			ck_want(c, e, t, "list")
+			return te_at(e.k, t, pos)
+		}
 		UList(items) {
 			if len(items) == 0 { return te_at(tree.TeList([]), tree.TY_EMPTY, pos) }
 			want_elem := -1
@@ -398,6 +406,14 @@ fn or_leave(c Ck, e tree.TE, st US, pos int) tree.TE {
 	return ck_bad(pos)
 }
 
+// True for a comparison, and for `&&` and `||`.
+fn is_condition(u U) bool {
+	match u.k {
+		UBinary(op, _, _) { return cmp_op(op) || op == "&&" || op == "||" }
+		else { return false }
+	}
+}
+
 // `e or dflt`, with e checked.
 fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 	tt := c.tt
@@ -411,6 +427,10 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 		if tree.tt_is_opt(tt, t) { c.expect = tt.a[t] }
 	}
 	d := ck_expr(c, dflt)
+	if d.ty == tree.TY_BOOL && t != tree.TY_BOOL && t != tree.TY_ERR && !(tree.tt_is_opt(tt, t) && tt.a[t] == tree.TY_BOOL) && is_condition(dflt) {
+		error(c, pos, "E012", "`or` takes all of the condition after it as its default", "put parentheses around it: `(value or default) == other`")
+		return ck_bad(pos)
+	}
 	match e.k {
 		TeCall(n, args) {
 			if n == "__map_get" {
@@ -463,6 +483,14 @@ fn try(c Ck, inner U, pos int, expect int) tree.TE {
 		error(c, pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'")
 	} else if !c.fallible {
 		error(c, pos, "E021", "'?' needs a fallible function around it", "mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`")
+	}
+	if c.is_test && is_fallible_call(c, e) {
+		// The error that ends a test says where in the test it came from.
+		ck_push(c)
+		slot := declare(c, "", tree.TY_STR, pos)
+		pop(c)
+		said := te_join(te_at(tree.TeLocal(slot), tree.TY_STR, pos), te_join(te_str(", at ", pos), ck_here(c, pos), pos), pos)
+		return te_at(tree.TeCatch(e, "", slot, [tree.TS{k: tree.TsFail(said), pos: pos}]), t, pos)
 	}
 	return te_at(tree.TeTry(e), t, pos)
 }

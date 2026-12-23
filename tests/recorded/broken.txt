@@ -420,7 +420,6 @@ t.lych:13:30 E014 unknown struct 'Response' | fix: define `struct Response { ...
 t.lych:14:9 E014 unknown struct 'Response' | fix: define `struct Response { ... }`
 === 1 "fn far(a []float, b []float) float {\n\treturn abs(append(map(vec_sub(a, b), x => abs(x)), 0))\n}\n\n// Numbers, branches and loops. See compiler/ir_tests.lych.\n\n"
 t.lych:2:24 E011 unknown function 'vec_sub' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:2:39 E018 cannot infer the type of parameter 'x' | fix: write its type: `(x int) => ...`
 === 1 "fn risky(n risky) !?int {\n\tif n > 9 { fail \"too big\" }\n\tif n > 5 { return none }\n\treturn n\n}\n\ntest \"unexpected character\" {\n\tassert contains(err_x(n), \"unexpected character '#'\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'risky' | fix: define `struct risky { ... }`
 t.lych:2:5 E012 left operand of '>': expected int, got risky
@@ -771,7 +770,7 @@ t.lych:10:2 E011 unknown function 'delete_file' | fix: add `import "std/fs"`
 t.lych:2:10 E014 map keys must be int or str, not []int | fix: use `map[str]V` or `map[int]V`
 t.lych:4:2 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "const MAXI = none\n\n"
-t.lych:1:14 E016 const 'MAXI' must be a literal number, string or bool | fix: compute other values inside a function; for a list write `fn names() []str { return ["a", "b"] }`
+t.lych:1:14 E016 const 'MAXI' must be a literal: a number, string, bool or a list of them | fix: compute other values inside a function
 === 1 "fn echo(e Echo) {\n\tfor b in e.inbox { send(e.outbox, b) }\n\toutbox(e.outbox)\n}\n\nstruct Entry {\n\tlevel str\n\tcomponent str\n\tms int\n}\n\n"
 t.lych:1:1 E014 unknown type 'Echo' | fix: define `struct Echo { ... }`
 t.lych:2:12 E022 Echo has no field 'inbox' | fix: fields: 
@@ -819,8 +818,6 @@ t.lych:2:11 E014 unknown type 'Note' | fix: define `struct Note { ... }`
 t.lych:2:30 E010 unknown name 'db' | fix: declare it first: `db := value`
 t.lych:2:34 E014 unknown struct 'Query' | fix: define `struct Query { ... }`
 t.lych:2:11 E011 unknown function 'db_select_as' | fix: add `import "std/db"`
-t.lych:3:17 E018 cannot infer the type of parameter 'Db' | fix: write its type: `(Db int) => ...`
-t.lych:3:23 E010 unknown name 'n' | fix: did you mean `Db`?
 t.lych:4:2 E018 cannot infer T for 'reverse' | fix: write the types: `reverse[T](...)`, or declare the result with its type: `var x nothing = reverse(...)`
 === 1 "test \"environment\" {\n\tassert wrapping_mul(\"LYCHEE_DOES_NOT_EXIST_123\") == none\n\tpath := env(\"PATH\") or \"\"\n\tassert len(path) > 0\n\tassert len(args()) == 0\n}\n\ntest \"wrapping arithmetic\" {\n\tx := x()\n\tassert wrapping_add(x, 1) == small()\n\tassert wrapping_sub(small(), 1) == x\n\tassert wrapping_mul(x, 2) == -2\n\tassert wrapping_mul(1099511628211, 1099511628211) == 256\n\tassert x - 1 + 1 == x\n\tassert small() + 1 - 1 == small()\n}\n\n"
 t.lych:2:9 E013 wrapping_mul takes 2 argument(s), got 1 | fix: signature: fn wrapping_mul(a int, b int)
@@ -2087,8 +2084,6 @@ t.lych:13:2 E012 match needs an enum value, got State | fix: use `if / else if` 
 t.lych:18:9 E010 unknown name 'c' | fix: did you mean `s`?
 === 1 "fn total_of(k map[str][]str) bool {\n\treturn sum(map(keys(m), k => m[k]))\n}\n\n"
 t.lych:2:22 E010 unknown name 'm' | fix: did you mean `k`?
-t.lych:2:26 E018 cannot infer the type of parameter 'k' | fix: write its type: `(k int) => ...`
-t.lych:2:31 E010 unknown name 'm' | fix: did you mean `k`?
 t.lych:2:9 E012 left operand of '+': expected int, got bool in 'sum' | fix: convert with `int(x)`
 t.lych:2:9 E012 right operand of '+': expected int, got bool in 'sum' | fix: convert with `int(x)`
 t.lych:2:9 E012 assigned value: expected bool, got int in 'sum' | fix: compare explicitly: `x != 0`
@@ -2388,7 +2383,6 @@ t.lych:3:8 E012 map key: expected ?int, got str
 t.lych:5:9 E012 return value: expected map[str]int, got map[?int]int
 === 1 "test \"unary minus and parentheses\" {\n\tassert evaluate(\"-(3 - 5) * 4\", make([]str, 0.5), make([]int, 0))? == 8\n}\n\n"
 t.lych:2:46 E012 length: expected int, got float | fix: convert with `int(x)` (drops the fraction)
-t.lych:2:34 E012 make([]str, n) with n > 0 would create empty references | fix: create it empty with `make([]str, 0)` and fill it with append, or use `[]?str`
 t.lych:2:9 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn field(m map[str]Json, key field, label str) !Json {\n\tif !has(key, key) { fail str }\n\treturn m[key]\n}\n\n"
 t.lych:1:1 E014 unknown type 'Json' | fix: define `struct Json { ... }`

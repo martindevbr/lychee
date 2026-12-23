@@ -26,7 +26,6 @@ fn map_lit(p Parser, t Tok, types []Type) !Expr {
 	while true {
 		while kind(p) == TK_NL || at_sym(p, ',') { next(p) }
 		if at_sym(p, '}') {
-			if len(ks) == 0 { fail px_fail(p, "an empty map needs its types", "write `make(map[str]int)`") }
 			items_close(p, lay)
 			next(p)
 			break
@@ -37,6 +36,44 @@ fn map_lit(p Parser, t Tok, types []Type) !Expr {
 		append(vs, expr(p)?)
 	}
 	return node(p, t, ExMap(ks, vs, lay, types))
+}
+
+// After `[`: true when `]T{` follows.
+fn list_literal_ahead(p Parser) bool {
+	if !at_sym(p, ']') { return false }
+	save := p.i
+	npend := len(p.pending)
+	next(p)
+	ok := type_ok(p) && at_sym(p, '{')
+	p.i = save
+	if len(p.pending) > npend { p.pending = p.pending[0..npend] }
+	return ok
+}
+
+// `[]int{1, 2}` after its `[`. An empty one is `make([]int, 0)`.
+fn list_literal(p Parser, t Tok) !Expr {
+	next(p)
+	ty := type(p)?
+	next(p)
+	saved := p.no_struct
+	p.no_struct = false
+	items := make([]Expr, 0)
+	lay := items_new(p)
+	while true {
+		while kind(p) == TK_NL || at_sym(p, ',') { next(p) }
+		if at_sym(p, '}') { break }
+		item_start(p, lay)
+		append(items, expr(p)?)
+		if !(at_sym(p, ',') || at_sym(p, '}') || kind(p) == TK_NL) { fail px_fail(p, "expected ',' or '}' in a list, found ${px_describe(tok(p))}", "") }
+	}
+	items_close(p, lay)
+	next(p)
+	p.no_struct = saved
+	if len(items) == 0 {
+		zero := node(p, t, ExInt(0, "0"))
+		return node(p, t, ExMake(TyList(ty), zero, none))
+	}
+	return node(p, t, ExListOf(ty, items, lay))
 }
 
 fn struct_lit(p Parser, t Tok, name str, targs []Type) !Expr {

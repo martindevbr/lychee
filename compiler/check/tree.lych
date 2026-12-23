@@ -32,6 +32,8 @@ enum Uk {
 	// parameter names and types, full form, result, fallible, expression body, body
 	ULambda([]str, []?syntax.Type, bool, syntax.Type, bool, bool, []US)
 	UList([]U)
+	// a list with the type of its elements written
+	UListOf(syntax.Type, []U)
 	UUnary(str, U)
 	UBinary(str, U, U)
 	UTry(U)
@@ -198,6 +200,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 			k = ULambda(lam.names, lam.types, lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
 		}
 		ExList(items, lay) { k = UList(cv_list(cv, items)) }
+		ExListOf(t, items, lay) { k = UListOf(t, cv_list(cv, items)) }
 		ExMap(ks, vs, lay, types) {
 			pairs := [U{k: UList(cv_list(cv, ks)), pos: pos}, U{k: UList(cv_list(cv, vs)), pos: pos}]
 			if len(types) == 0 {

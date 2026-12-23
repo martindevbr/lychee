@@ -34,6 +34,12 @@ fn has_call(u U) bool {
 		UMethod(r, n, a) { return true }
 		UField(o, n) { return has_call(o) }
 		UIndex(o, i) { return has_call(o) || has_call(i) }
+		UBinary(op, l, r) { return has_call(l) || has_call(r) }
+		UUnary(op, x) { return has_call(x) }
+		UGenCall(n, t, a) { return true }
+		UTry(x) { return true }
+		UCatch(x, n, b) { return true }
+		UOr(x, d) { return has_call(x) || has_call(d) }
 		else { return false }
 	}
 }
