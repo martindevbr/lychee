@@ -6,6 +6,7 @@ import "std/host"
 import "arm_asm.lych"
 import "arm_crypto.lych"
 import "arm_memory.lych"
+import "arm_numbers.lych"
 import "arm_sim.lych"
 import "x64_asm.lych"
 
@@ -17,6 +18,8 @@ struct AyBuffer {
 	size int
 	write bool
 	secret bool
+	// numbers that the buffer starts with; below zero, the address of a buffer as in the arguments
+	head []int
 }
 
 struct AyRun {
@@ -36,7 +39,7 @@ fn _place(k int, size int, at_end bool) int {
 fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed int) AyRun {
 	a := xm_asm([])
 	consts := make([]byte, 0)
-	aq_stub(a, name, consts)
+	if au_is(name) { au_stub(a, name) } else { aq_stub(a, name, consts) }
 	assert am_resolve(a)
 	mem := make([]byte, 262144)
 	table := 32768
@@ -58,6 +61,12 @@ fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed
 			if b.secret { mem[at + j] = byte(random(256)) } else { mem[at + j] = byte(j * 5 + k) }
 		}
 		append(places, AY_BASE + at)
+		for j, v in b.head { mem_put64(mem, at + 8 * j, v) }
+	}
+	for k, b in buffers {
+		for j, v in b.head {
+			if v < 0 && v > -9 { mem_put64(mem, _place(k, b.size, at_end) + 8 * j, places[-v - 1]) }
+		}
 	}
 	list := map(args, v => v)
 	for k, v in args {
@@ -74,6 +83,8 @@ fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed
 		t.d[k] = 2000 + k
 	}
 	t.x[31] = 0
+	t.x[32] = AY_BASE + 248 * 1024
+	for k in 60..62 { s.pages[k] = byte(AX_READ | AX_WRITE) }
 	for k, v in list { t.x[k] = v }
 	t.x[30] = AY_BASE + 200000
 	why := ax_run(s, t, 1000000)
@@ -116,4 +127,30 @@ test "GHASH: one path, inside the buffers" {
 
 test "SHA-256: one path, inside the buffers" {
 	for n in [0, 1, 2, 5] { _all("__sha256_hw", [_out(32), _in(64 * n)], [-1, -2, n], false) }
+}
+
+// [-1/n mod 2^64, words, the prime of P-256, the address of the fourth buffer, 0, n...]
+fn _modulus(k int, p256 bool) AyBuffer {
+	head := [0x1234567 * 2 + 1, k, 0, -5, 0]
+	if p256 { head[2] = 1 }
+	return AyBuffer{size: 40 + 8 * k, write: false, secret: true, head: head}
+}
+
+test "products modulo n: one path, inside the buffers" {
+	for k in [2, 3, 4, 5, 6, 7, 16, 32] {
+		for p256 in [false, true] {
+			if p256 && k != 4 { continue }
+			_all("__mont_mul", [_out(8 * k), _in(8 * k), _in(8 * k), _modulus(k, p256), _out(8 * (2 * k + 2))], [-1, -2, -3, -4], false)
+		}
+	}
+}
+
+test "sums modulo n: one path, inside the buffers" {
+	for k in [4, 6] {
+		for name in ["__mod_add", "__mod_sub"] { _all(name, [_out(8 * k), _in(8 * k), _in(8 * k), _modulus(k, false), _out(8)], [-1, -2, -3, -4], false) }
+	}
+}
+
+test "X25519: one path, inside the buffers" {
+	_all("__x25519", [_out(32), _in(32), _in(32)], [-1, -2, -3], false)
 }

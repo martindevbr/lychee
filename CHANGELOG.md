@@ -4,6 +4,14 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- On ARM64, key exchange and signatures (X25519, P-256, P-384, RSA) run in machine code: 12 to 37 times fewer instructions for X25519 and P-256.
+- **New module `std/mail`** sends mail: SMTP with TLS always and the certificate checked, text and html, files and pictures, DKIM, and a directory in place of a server for tests. Checked against false servers only, not yet with a real provider. Example: `examples/reset.lych`, passwords set anew by mail.
+- `rsa_sign` in std/crypto makes PKCS #1 v1.5 signatures, for protocols that ask for them.
+
+## 0.19.0
+
+The version of speed: programs that carry only what they use, texts and loops at the pace of C, matrices at that of NumPy, and Linux on ARM64. It also repairs a leak of secrets: please update if your programs send API keys in headers of their own.
+
 - `lychee test` stops a test program that has started itself five times over, with a message, before it can fill the machine. gzip packs with 31% less work.
 - **Security: the http client no longer carries headers such as `X-Api-Key` to another host, port or scheme** when it follows a redirect; before, only `Authorization` and `Cookie` stayed behind.
 - **New module `std/ai`:** language models of any provider or on this machine: conversations, answers in pieces, answers as checked structs, tools with a say of the program, pictures, retries and a time limit for the whole. Tested against false providers of both forms, not yet against real ones.

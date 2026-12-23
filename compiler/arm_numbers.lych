@@ -1,0 +1,326 @@
+// ARM64 machine code for the long numbers of std/crypto: products and sums modulo a prime or an RSA modulus. X25519 is in arm_x25519.lych.
+//
+// The routines have the names, arguments and results of those for x86-64 (tools/gen_stubs.py) and
+// of the bodies in Lychee that they stand for. They need nothing that not every processor has:
+// the two halves of a product of 64 bits, and additions that go on with a carry. No branch and
+// no address depends on the value of a number. A product changes no flags, so the products of a
+// row are made between the additions of one chain.
+
+import "arm_asm.lych"
+import "arm_x25519.lych"
+import "x64_asm.lych"
+
+const AU_ADC = 0x9A000000
+const AU_ADCS = 0xBA000000
+const AU_SBC = 0xDA000000
+const AU_SBCS = 0xFA000000
+const AU_UMULH = 0x9BC07C00
+// the flag C: carry, or no borrow
+const AU_HS = 2
+const AU_LO = 3
+// where the modulus stands behind the address m: [-1/n mod 2^64, words, 1 for the prime of P-256,
+// address of scratch memory, 0, n...]
+const AU_N = 40
+
+fn au_is(name str) bool {
+	return contains(["__mont_mul", "__mod_add", "__mod_sub", "__x25519"], name)
+}
+
+fn au_op(a XmAsm, op int, d int, n int, m int) {
+	am_rrr(a, op, d, n, m, 0)
+}
+
+fn au_return(a XmAsm) {
+	am_w(a, 0xD65F03C0)
+}
+
+// Loads or stores the registers of a number, two by two, from n + off on.
+fn au_words(a XmAsm, load bool, regs []int, n int, off int) {
+	pair := AP_STORE
+	one := AS_X
+	if load {
+		pair = AP_LOAD
+		one = AL_X
+	}
+	k := 0
+	while k + 1 < len(regs) {
+		am_pair(a, pair, regs[k], regs[k + 1], n, off + 8 * k)
+		k += 2
+	}
+	if k < len(regs) { am_mem(a, one, regs[k], n, off + 8 * k) }
+}
+
+// The first operation of a chain sets the flags without looking at them.
+fn au_chain(k int, first int, later int) int {
+	if k == 0 { return first }
+	return later
+}
+
+// ---- products modulo n (Montgomery) ----
+
+// t += src * by, for t of two words more than src. T is a scratch register.
+fn _row(a XmAsm, t []int, src []int, by int, T int) {
+	k := len(src)
+	for j in 0..k {
+		au_op(a, AO_MUL, T, src[j], by)
+		au_op(a, au_chain(j, AO_ADDS, AU_ADCS), t[j], t[j], T)
+	}
+	au_op(a, AU_ADCS, t[k], t[k], AR_ZR)
+	au_op(a, AU_ADC, t[k + 1], t[k + 1], AR_ZR)
+	for j in 0..k {
+		au_op(a, AU_UMULH, T, src[j], by)
+		au_op(a, au_chain(j, AO_ADDS, AU_ADCS), t[j + 1], t[j + 1], T)
+	}
+	au_op(a, AU_ADC, t[k + 1], t[k + 1], AR_ZR)
+}
+
+// Writes t - n to o when that is not negative, else t; top is the word above t. d is room for
+// the difference, and may be n.
+fn _cut(a XmAsm, t []int, top int, n []int, d []int) {
+	for j, r in t { au_op(a, au_chain(j, AO_SUBS, AU_SBCS), d[j], r, n[j]) }
+	au_op(a, AU_SBCS, AR_ZR, top, AR_ZR)
+	for j, r in t { am_csel(a, d[j], r, d[j], AU_LO) }
+	au_words(a, false, d, 0, 0)
+}
+
+fn _turned(t []int) []int {
+	out := t[1..]
+	append(out, t[0])
+	return out
+}
+
+// x0 = o, x1 = a, x2 = b, x3 = m, for a modulus of four words. The number a is in x4 to x7.
+fn _product_4(a XmAsm, p256 bool) {
+	x := [4, 5, 6, 7]
+	n := [8, 9, 10, 11]
+	t := [12, 13, 14, 15, 16, 17]
+	au_words(a, true, x, 1, 0)
+	if !p256 {
+		am_rri(a, AO_SUB, AR_SP, AR_SP, 16)
+		am_mem(a, AS_X, 19, AR_SP, 0)
+		au_words(a, true, n, 3, AU_N)
+	}
+	for r in t { am_mov(a, r, AR_ZR) }
+	for i in 0..4 {
+		am_mem(a, AL_X, 1, 2, 8 * i)
+		if p256 {
+			_row(a, t, x, 1, 8)
+			// -1/p is 1, so the factor q is the lowest word. p is 2^256 - 2^224 + 2^192 + 2^96 - 1:
+			// q * 2^96 goes to the words 1 and 2, and q * (2^64 - 2^32 + 1) to 3 and 4.
+			q := t[0]
+			am_shift_i(a, AO_LSR, 1, q, 32)
+			am_rrr(a, AO_SUBS, 8, q, q, 32)
+			au_op(a, AU_SBC, 9, q, 1)
+			am_rrr(a, AO_ADDS, t[1], t[1], q, 32)
+			au_op(a, AU_ADCS, t[2], t[2], 1)
+			au_op(a, AU_ADCS, t[3], t[3], 8)
+			au_op(a, AU_ADCS, t[4], t[4], 9)
+			au_op(a, AU_ADC, t[5], t[5], AR_ZR)
+			am_mov(a, q, AR_ZR)
+		} else {
+			_row(a, t, x, 1, 19)
+			am_mem(a, AL_X, 1, 3, 0)
+			au_op(a, AO_MUL, 1, 1, t[0])
+			_row(a, t, n, 1, 19)
+		}
+		t = _turned(t)
+	}
+	if p256 { au_words(a, true, n, 3, AU_N) }
+	_cut(a, t[..4], t[4], n, n)
+	if !p256 {
+		am_mem(a, AL_X, 19, AR_SP, 0)
+		am_rri(a, AO_ADD, AR_SP, AR_SP, 16)
+	}
+	au_return(a)
+}
+
+// The same for six words, as P-384 has.
+fn _product_6(a XmAsm) {
+	kept := [19, 20, 21, 22, 23, 24, 25, 26]
+	x := [4, 5, 6, 7, 8, 9]
+	n := [10, 11, 12, 13, 14, 15]
+	t := [16, 17, 19, 20, 21, 22, 23, 24]
+	am_rri(a, AO_SUB, AR_SP, AR_SP, 64)
+	au_words(a, false, kept, AR_SP, 0)
+	au_words(a, true, x, 1, 0)
+	au_words(a, true, n, 3, AU_N)
+	am_mem(a, AL_X, 3, 3, 0)
+	for r in t { am_mov(a, r, AR_ZR) }
+	for i in 0..6 {
+		am_mem(a, AL_X, 1, 2, 8 * i)
+		_row(a, t, x, 1, 25)
+		au_op(a, AO_MUL, 1, 3, t[0])
+		_row(a, t, n, 1, 25)
+		t = _turned(t)
+	}
+	_cut(a, t[..6], t[6], n, n)
+	au_words(a, true, kept, AR_SP, 0)
+	am_rri(a, AO_ADD, AR_SP, AR_SP, 64)
+	au_return(a)
+}
+
+// For any number of words from two on, with the sum in scratch memory. x4 words, x5 the sum, x6 n,
+// x7 -1/n, x8 rows to go.
+fn _product(a XmAsm) {
+	clear := xm_label(a)
+	rows := xm_label(a)
+	add := xm_label(a)
+	cut := xm_label(a)
+	less := xm_label(a)
+	pick := xm_label(a)
+	am_mem(a, AL_X, 5, 3, 24)
+	am_mem(a, AL_X, 7, 3, 0)
+	am_rri(a, AO_ADD, 6, 3, AU_N)
+	am_rri(a, AO_ADD, 12, 4, 2)
+	am_mov(a, 11, 5)
+	xm_bind(a, clear)
+	am_mem_post(a, 0xF8000000, AR_ZR, 11, 8)
+	am_rri(a, AO_SUB, 12, 12, 1)
+	am_cbz(a, 12, true, false, clear)
+	am_mov(a, 8, 4)
+
+	xm_bind(a, rows)
+	// sum += a * b[i]
+	am_mem_post(a, 0xF8400000, 9, 2, 8)
+	am_mov(a, 10, 1)
+	am_mov(a, 11, 5)
+	am_mov(a, 12, 4)
+	am_mov(a, 13, AR_ZR)
+	xm_bind(a, add)
+	am_mem_post(a, 0xF8400000, 14, 10, 8)
+	_step(a)
+	am_mem_post(a, 0xF8000000, 15, 11, 8)
+	am_rri(a, AO_SUB, 12, 12, 1)
+	am_cbz(a, 12, true, false, add)
+	am_pair(a, AP_LOAD, 15, 16, 11, 0)
+	au_op(a, AO_ADDS, 15, 15, 13)
+	au_op(a, AU_ADC, 16, 16, AR_ZR)
+	am_pair(a, AP_STORE, 15, 16, 11, 0)
+
+	// sum = (sum + n * q) / 2^64, with the q that makes the lowest word 0
+	am_mem(a, AL_X, 15, 5, 0)
+	au_op(a, AO_MUL, 9, 15, 7)
+	am_mem(a, AL_X, 14, 6, 0)
+	am_mov(a, 13, AR_ZR)
+	am_mov(a, 11, 5)
+	_step(a)
+	am_rri(a, AO_ADD, 10, 6, 8)
+	am_rri(a, AO_ADD, 11, 5, 8)
+	am_rri(a, AO_SUB, 12, 4, 1)
+	xm_bind(a, cut)
+	am_mem_post(a, 0xF8400000, 14, 10, 8)
+	_step(a)
+	am_mem(a, AS_X, 15, 11, -8)
+	am_rri(a, AO_ADD, 11, 11, 8)
+	am_rri(a, AO_SUB, 12, 12, 1)
+	am_cbz(a, 12, true, false, cut)
+	am_pair(a, AP_LOAD, 15, 16, 11, 0)
+	au_op(a, AO_ADDS, 15, 15, 13)
+	am_mem(a, AS_X, 15, 11, -8)
+	au_op(a, AU_ADC, 16, 16, AR_ZR)
+	am_pair(a, AP_STORE, 16, AR_ZR, 11, 0)
+	am_rri(a, AO_SUB, 8, 8, 1)
+	am_cbz(a, 8, true, false, rows)
+
+	// o = sum - n, then the sum in its place when that was negative. The counters change no flags.
+	am_mov(a, 10, 0)
+	am_mov(a, 11, 5)
+	am_mov(a, 12, 4)
+	au_op(a, AO_SUBS, AR_ZR, AR_ZR, AR_ZR)
+	xm_bind(a, less)
+	am_mem_post(a, 0xF8400000, 14, 11, 8)
+	am_mem_post(a, 0xF8400000, 15, 6, 8)
+	au_op(a, AU_SBCS, 14, 14, 15)
+	am_mem_post(a, 0xF8000000, 14, 10, 8)
+	am_rri(a, AO_SUB, 12, 12, 1)
+	am_cbz(a, 12, true, false, less)
+	am_mem(a, AL_X, 14, 11, 0)
+	au_op(a, AU_SBCS, AR_ZR, 14, AR_ZR)
+	xm_bind(a, pick)
+	am_mem_post(a, 0xF8400000, 14, 5, 8)
+	am_mem(a, AL_X, 15, 0, 0)
+	am_csel(a, 14, 14, 15, AU_LO)
+	am_mem_post(a, 0xF8000000, 14, 0, 8)
+	am_rri(a, AO_SUB, 4, 4, 1)
+	am_cbz(a, 4, true, false, pick)
+	au_return(a)
+}
+
+// x15 = the word at x11 + x14 * x9 + x13, and x13 what goes over.
+fn _step(a XmAsm) {
+	am_mem(a, AL_X, 15, 11, 0)
+	au_op(a, AO_MUL, 16, 14, 9)
+	au_op(a, AU_UMULH, 17, 14, 9)
+	au_op(a, AO_ADDS, 15, 15, 16)
+	au_op(a, AU_ADC, 17, 17, AR_ZR)
+	au_op(a, AO_ADDS, 15, 15, 13)
+	au_op(a, AU_ADC, 13, 17, AR_ZR)
+}
+
+// The number of words and the curve are no secret.
+fn _mont_mul(a XmAsm) {
+	six := xm_label(a)
+	any := xm_label(a)
+	other := xm_label(a)
+	am_mem(a, AL_X, 4, 3, 8)
+	am_rri(a, AO_SUBS, AR_ZR, 4, 4)
+	am_bcond(a, 1, false, six)
+	am_mem(a, AL_X, 5, 3, 16)
+	am_cbz(a, 5, false, false, other)
+	_product_4(a, true)
+	xm_bind(a, other)
+	_product_4(a, false)
+	xm_bind(a, six)
+	am_rri(a, AO_SUBS, AR_ZR, 4, 6)
+	am_bcond(a, 1, false, any)
+	_product_6(a)
+	xm_bind(a, any)
+	_product(a)
+}
+
+// o = a + b or a - b modulo n, for four words or six.
+fn _sum(a XmAsm, minus bool) {
+	six := xm_label(a)
+	am_mem(a, AL_X, 4, 3, 8)
+	am_rri(a, AO_SUBS, AR_ZR, 4, 4)
+	am_bcond(a, 1, false, six)
+	for k in [4, 6] {
+		if k == 6 { xm_bind(a, six) }
+		x := map(make([]int, k), (_ int) => 0)
+		y := x[..]
+		for j in 0..k {
+			x[j] = 4 + j
+			y[j] = 10 + j
+		}
+		au_words(a, true, x, 1, 0)
+		au_words(a, true, y, 2, 0)
+		if minus {
+			for j in 0..k { au_op(a, au_chain(j, AO_SUBS, AU_SBCS), x[j], x[j], y[j]) }
+			// All ones after a borrow: then n is added.
+			au_op(a, AU_SBC, 16, AR_ZR, AR_ZR)
+			for j in 0..k {
+				am_mem(a, AL_X, 17, 3, AU_N + 8 * j)
+				au_op(a, AO_AND, 17, 17, 16)
+				au_op(a, au_chain(j, AO_ADDS, AU_ADCS), x[j], x[j], 17)
+			}
+			au_words(a, false, x, 0, 0)
+		} else {
+			for j in 0..k { au_op(a, au_chain(j, AO_ADDS, AU_ADCS), x[j], x[j], y[j]) }
+			au_op(a, AU_ADC, 16, AR_ZR, AR_ZR)
+			au_words(a, true, y, 3, AU_N)
+			_cut(a, x, 16, y, y)
+		}
+		au_return(a)
+	}
+}
+
+fn au_stub(a XmAsm, name str) {
+	if name == "__mont_mul" {
+		_mont_mul(a)
+	} else if name == "__x25519" {
+		au_x25519(a)
+	} else {
+		assert name == "__mod_add" || name == "__mod_sub"
+		_sum(a, name == "__mod_sub")
+	}
+}

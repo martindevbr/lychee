@@ -2,6 +2,7 @@
 //   lychee test compiler/tests.lych
 
 import "std/fs"
+import "fmt.lych"
 import "parser.lych"
 import "printer.lych"
 
@@ -58,8 +59,7 @@ test "every repository file lexes and parses" {
 }
 
 // A file that comes out as it was shows all of it at once: the same tree, the same comments, and
-// nothing left to change. The others are parsed again. (That files are in the canonical form is
-// what `lychee fmt --check` says, which also knows the structs that stay on one line.)
+// nothing left to change. The others are parsed again.
 test "formatting keeps the tree and the comments, and changes nothing twice" {
 	same := 0
 	for f in pxt_repo_files() {
@@ -70,6 +70,10 @@ test "formatting keeps the tree and the comments, and changes nothing twice" {
 			same += 1
 			continue
 		}
+		// `fmt` leaves structs and enums on one line as they are; habits.lych tests foreign forms.
+		canonical := !starts_with(f, "docs/") && f != "tests/habits.lych" && fm_format(src, f) != FmSame
+		if canonical { println("changed by formatting: ${f}") }
+		assert !canonical
 		r2 := px_parse(once, f)
 		assert len(r2.diags) == 0
 		if r2.unit != r.unit { println("tree differs after printing: ${f}") }
