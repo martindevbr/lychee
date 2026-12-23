@@ -18,6 +18,8 @@ const AR_SP = 31
 const AR_ZR = 31
 const AR_FS0 = 30
 const AR_FS1 = 31
+// the third operand of a * b + c
+const AR_FS2 = 29
 
 // Homes, see RaMachine.
 const AR_FLOAT = 32
@@ -28,13 +30,15 @@ const AR_CALLER_SAVED = 65535
 // Conditions of the processor that no integer comparison of the intermediate form has.
 const AC_MI = 4
 const AC_VS = 6
+// for floats: larger, and neither is NaN
+const AC_GT = 12
 
 // Only calls change x15, and all of them do.
 fn am_machine() RaMachine {
 	callee := am_callee()
 	kept := 0
 	for r in callee { kept = kept | (1 << r) }
-	return RaMachine{allocatable: AR_CALLER_SAVED | kept, caller: [8, 9, 10, 11, 12, 13, 14, 15, 7, 6, 5, 4, 3, 2, 1, 0], callee: callee, args: am_args(), result: 0, error: 1, float_base: AR_FLOAT, stack_base: AR_STACK, floats: 0x3FFFFFFF, floats_kept: 0xFF00, float_mark: 15, clobbers: am_clobbers}
+	return RaMachine{allocatable: AR_CALLER_SAVED | kept, caller: [8, 9, 10, 11, 12, 13, 14, 15, 7, 6, 5, 4, 3, 2, 1, 0], callee: callee, args: am_args(), result: 0, error: 1, float_base: AR_FLOAT, stack_base: AR_STACK, floats: 0x1FFFFFFF, floats_kept: 0xFF00, float_mark: 15, clobbers: am_clobbers}
 }
 
 fn am_callee() []int {
@@ -48,6 +52,8 @@ fn am_args() []int {
 // Copies and fills are calls of short functions that change x0 to x6 only; the kernel keeps
 // all registers but x0.
 fn am_clobbers(i IrInst) int {
+	// A program for vectors: x8 to x15, and all float registers that a call may change.
+	if i.op == IR_CALL && i.sub == OP_VECTOR { return 0xFF00 }
 	if i.op == IR_CALL { return AR_CALLER_SAVED }
 	if i.op == IR_COPY || i.op == IR_FILL { return 127 }
 	if i.op == IR_SYSCALL { return 0x13F }

@@ -328,3 +328,50 @@ test "chains and trees of any depth are freed" {
 	kept = none
 	assert live_objects() == before
 }
+
+struct Held {
+	name str
+	sizes []int
+	more []Held
+	count map[int]str
+}
+
+fn held(seed int, d int) Held {
+	h := Held{name: repeat("${seed % 10}", seed % 700), sizes: [], more: [], count: make(map[int]str)}
+	for i in 0..seed % 40 { append(h.sizes, seed + i) }
+	for i in 0..seed % 9 { h.count[i * seed] = "${seed} ${i}" }
+	if d > 0 { for i in 0..3 + seed % 4 { append(h.more, held(seed * 31 % 10007 + i, d - 1)) } }
+	return h
+}
+
+fn check_held(h Held, seed int, d int) int {
+	assert h.name == repeat("${seed % 10}", seed % 700) && len(h.sizes) == seed % 40
+	for i, x in h.sizes { assert x == seed + i }
+	for i in 0..seed % 9 { assert seed == 0 || h.count[i * seed] == "${seed} ${i}" }
+	n := 1
+	for i, m in h.more { n += check_held(m, seed * 31 % 10007 + i, d - 1) }
+	return n
+}
+
+test "blocks that are used again, round after round, with some that stay" {
+	kept := make([]Held, 0)
+	seeds := make([]int, 0)
+	before := live_objects()
+	n := 0
+	for round in 0..12 {
+		all := make([]Held, 0)
+		for i in 0..40 { append(all, held(round * 100 + i, 3)) }
+		for i, h in all { n += check_held(h, round * 100 + i, 3) }
+		append(kept, all[round * 3])
+		append(seeds, round * 103)
+		if round % 4 == 3 {
+			remove(kept, 0)
+			remove(seeds, 0)
+		}
+		for i, h in kept { n += check_held(h, seeds[i], 3) }
+	}
+	assert n > 50000
+	kept = []
+	seeds = []
+	assert live_objects() == before
+}

@@ -48,6 +48,8 @@ const AD_CSEL = 35
 const AD_CSINC = 36
 const AD_CSINV = 37
 const AD_CSNEG = 38
+// d = n + m + carry (imm 0, and 1 with flags), d = n - m - 1 + carry (2, and 3 with flags)
+const AD_ADC = 39
 // memory: size in bytes; mode AM_
 const AD_LDR = 40
 // sign extended to 64 bits
@@ -236,6 +238,9 @@ fn _data_reg(w int, i AdInst) {
 			i.imm = _bits(w, 15, 12)
 			k := (_bits(w, 30, 30) << 1) | _bits(w, 10, 10)
 			if _bits(w, 11, 11) == 0 && _bits(w, 29, 29) == 0 { i.op = [AD_CSEL, AD_CSINC, AD_CSINV, AD_CSNEG][k] }
+		} else if what == 0 && _bits(w, 15, 10) == 0 && i.size == 8 {
+			i.op = AD_ADC
+			i.imm = _bits(w, 30, 29)
 		} else if what == 6 && _bits(w, 30, 29) == 0 {
 			k := _bits(w, 15, 10)
 			if k == 2 { i.op = AD_UDIV }

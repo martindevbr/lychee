@@ -143,6 +143,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--interp", action="store_true")
     ap.add_argument("--wasm", action="store_true")
+    ap.add_argument("--arm", action="store_true", help="for Linux on ARM64 as well, on the processor or in the simulator")
     args = ap.parse_args()
     where = os.path.join(ROOT, "target", "fuzz_fma")
     os.makedirs(where, exist_ok=True)
@@ -157,6 +158,8 @@ def main():
         runs.append(("the interpreter", {"LYCHEE_INTERP": "1"}, "run"))
     if args.wasm:
         runs.append(("WebAssembly", {}, "wasm"))
+    if args.arm:
+        runs += [("ARM64", {}, "arm"), ("ARM64, no vectors", {"LYCHEE_OPT": "vectors"}, "arm")]
     outs = []
     for name, env, how in runs:
         e = dict(os.environ, **env)
@@ -166,6 +169,13 @@ def main():
             if problem:
                 sys.exit(problem)
             cmd = wasm.command(out)
+        elif how == "arm":
+            import arm
+            out = path[:-5] + ".arm"
+            problem = arm.build(path, out, "linux-arm64", opt=env.get("LYCHEE_OPT", ""))
+            if problem:
+                sys.exit(problem)
+            cmd = [*arm.simulator(), out]
         else:
             cmd = [LYCHEE, "run", path]
         r = subprocess.run(cmd, capture_output=True, text=True, env=e)

@@ -13,9 +13,11 @@ struct Packer {
 	buf []byte
 	base int
 	pos int
-	// The last position of each hash, plus one, and the one before each position.
+	// The last position of each hash of four bytes, plus one, how far back the one before each
+	// position is, in two bytes (0 for none), and the last position of each hash of three bytes.
 	heads []int
-	links []int
+	links []byte
+	threes []int
 	hash_bits int
 	// The block being gathered: bytes, and copies as distance << 16 | length, how often each
 	// code occurs, and where the block begins.
@@ -43,7 +45,7 @@ fn __def_new(kind int, level int, size int) Packer {
 	// Short data gets short tables: clearing them takes longer than packing.
 	k := 15
 	while k > 8 && 1 << (k - 1) >= size { k -= 1 }
-	p := Packer{kind: kind, level: level, out: make([]byte, 0), sum: __inf_sum0(kind), buf: make([]byte, 0), heads: make([]int, 1 << k), links: make([]int, 1 << k), hash_bits: k, items: make([]int, min(__DEF_BLOCK, max(size, 1))), lits: make([]int, 286), dists: make([]int, 30)}
+	p := Packer{kind: kind, level: level, out: make([]byte, 0), sum: __inf_sum0(kind), buf: make([]byte, 0), heads: make([]int, 1 << k), links: make([]byte, (2 << k) + 8), threes: make([]int, 1 << min(k, 12)), hash_bits: k, items: make([]int, min(__DEF_BLOCK, max(size, 1))), lits: make([]int, 286), dists: make([]int, 30)}
 	// gzip: no name, no time, and 255 for an unknown system.
 	if kind == 2 { push(p.out, "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff") }
 	if kind == 1 { push(p.out, "\x78\x9c") }
@@ -96,30 +98,59 @@ fn __def_end(p Packer) {
 	}
 }
 
+// The four bytes at an address with `left` bytes of data from there on, four at least.
+fn __def_four(at int, left int) int {
+	if left >= 8 { return __ld(at) & 0xFFFFFFFF }
+	return __ldb(at) | (__ldb(at + 1) << 8) | (__ldb(at + 2) << 16) | (__ldb(at + 3) << 24)
+}
+
+// Notes a position in the tables. Returns the last one with the same four bytes, perhaps, or -1.
+fn __def_note(heads int, links int, mask int, four int, pos int) int {
+	h := heads + ((((four * 0x9E3779B1) & 0xFFFFFFFF) >> 17) & mask) * 8
+	cand := __ld(h) - 1
+	__st(h, pos + 1)
+	far := pos - cand
+	if cand < 0 || far > 32768 { far = 0 }
+	at := links + (pos & mask) * 2
+	__stb(at, far & 255)
+	__stb(at + 1, far >> 8)
+	return cand
+}
+
 // Gathers bytes and copies for the positions before stop.
 fn __def_run(p Packer, stop int) {
 	data := __buf(__addr(p.buf)) - p.base
 	end := p.base + len(p.buf)
 	heads := __buf(__addr(p.heads))
 	links := __buf(__addr(p.links))
+	threes := __buf(__addr(p.threes))
 	mask := (1 << p.hash_bits) - 1
+	few := len(p.threes) - 1
 	lazy := __DEF_LAZY[p.level]
 	pos := p.pos
 	while pos < stop {
 		n := 0
 		far := 0
-		if pos + 3 <= end {
-			// The place in the table for the next three bytes, and what was there.
-			h := ((((__ldb(data + pos) | (__ldb(data + pos + 1) << 8) | (__ldb(data + pos + 2) << 16)) * 0x9E3779B1) & 0xFFFFFFFF) >> 17) & mask
-			cand := __ld(heads + h * 8) - 1
-			__st(links + (pos & mask) * 8, cand + 1)
-			__st(heads + h * 8, pos + 1)
-			if cand >= 0 && pos - cand <= 32768 && p.held < lazy {
-				found := __def_search(p, data, links, mask, pos, cand, end)
-				n = found & 0xFFFF
-				far = found >> 16
-				// A copy of three from far away takes more room than the bytes.
-				if n == 3 && far > 4096 { n = 0 }
+		if pos + 4 <= end {
+			four := __def_four(data + pos, end - pos)
+			cand := __def_note(heads, links, mask, four, pos)
+			at := threes + (((((four & 0xFFFFFF) * 0x9E3779B1) & 0xFFFFFFFF) >> 20) & few) * 8
+			near := pos + 1 - __ld(at)
+			__st(at, pos + 1)
+			if p.held < lazy {
+				if cand >= 0 && pos - cand <= 32768 {
+					found := __def_search(p, data, links, mask, pos, cand, end)
+					n = found & 0xFFFF
+					far = found >> 16
+				}
+				// A copy of three bytes, unless it is so far away that it takes more room than they.
+				if n == 0 && p.held < 3 && near <= 4096 && near <= pos {
+					there := data + pos - near
+					if __ldb(there) == four & 255 && __ldb(there + 1) == (four >> 8) & 255 && __ldb(there + 2) == (four >> 16) & 255 {
+						n = 3
+						far = near
+					}
+				}
 			}
 		}
 		if p.waiting && p.held >= 3 && n <= p.held {
@@ -129,11 +160,7 @@ fn __def_run(p Packer, stop int) {
 			last := pos - 1 + p.held
 			pos += 1
 			while pos < last {
-				if pos + 3 <= end {
-					h := ((((__ldb(data + pos) | (__ldb(data + pos + 1) << 8) | (__ldb(data + pos + 2) << 16)) * 0x9E3779B1) & 0xFFFFFFFF) >> 17) & mask
-					__st(links + (pos & mask) * 8, __ld(heads + h * 8))
-					__st(heads + h * 8, pos + 1)
-				}
+				if pos + 4 <= end { __def_note(heads, links, mask, __def_four(data + pos, end - pos), pos) }
 				pos += 1
 			}
 			p.waiting = false
@@ -153,9 +180,25 @@ fn __def_run(p Packer, stop int) {
 	p.pos = pos
 }
 
-// The longest copy for pos, distance << 16 | length, among the places with the same hash.
+// For the lowest bit that is set, multiplied and shifted: in which byte it is.
+const __DEF_BYTE = "\x00\x00\x06\x00\x07\x06\x03\x00\x07\x07\x06\x05\x04\x03\x02\x00\x07\x06\x07\x04\x06\x06\x05\x02\x05\x04\x04\x03\x03\x02\x01\x00\x07\x05\x07\x03\x07\x05\x04\x02\x06\x04\x06\x02\x05\x04\x02\x01\x05\x03\x05\x01\x04\x02\x03\x01\x03\x01\x02\x01\x01\x01\x00\x00"
+
+// How many bytes are the same at two addresses, `most` at most.
+fn __def_same(a int, b int, most int) int {
+	n := 0
+	while n + 8 <= most {
+		x := __ld(a + n) ^ __ld(b + n)
+		if x != 0 { return n + __DEF_BYTE[(__wmul(x & __wsub(0, x), 0x03F79D71B4CB0A89) >> 58) & 63] }
+		n += 8
+	}
+	while n < most && __ldb(a + n) == __ldb(b + n) { n += 1 }
+	return n
+}
+
+// The longest copy for pos of four bytes or more, distance << 16 | length, among the places
+// with the same hash.
 fn __def_search(p Packer, data int, links int, mask int, pos int, cand int, end int) int {
-	best := max(p.held, 2)
+	best := max(p.held, 3)
 	far := 0
 	most := min(258, end - pos)
 	look := __DEF_LOOK[p.level] * 4
@@ -164,22 +207,38 @@ fn __def_search(p Packer, data int, links int, mask int, pos int, cand int, end 
 	nice := min(int(__DEF_NICE[p.level]), most)
 	if best >= most { return 0 }
 	here := data + pos
+	reach := min(32768, mask + 1)
+	// The eight bytes that a longer copy must have: those up to the one after the best so far,
+	// or the first ones, of which only as many count.
+	quick := most >= 8
+	from := 0
+	want := 0
+	care := -1
+	if quick {
+		from = max(best - 7, 0)
+		want = __ld(here + from)
+		if best < 7 { care = (1 << (best * 8 + 8)) - 1 }
+	}
 	while look > 0 {
 		there := data + cand
-		if __ldb(there + best) == __ldb(here + best) && __ldb(there) == __ldb(here) && __ldb(there + best - 1) == __ldb(here + best - 1) {
-			n := 0
-			while n + 8 <= most && __ld(there + n) == __ld(here + n) { n += 8 }
-			while n < most && __ldb(there + n) == __ldb(here + n) { n += 1 }
+		if !quick || (__ld(there + from) ^ want) & care == 0 {
+			n := __def_same(there, here, most)
 			if n > best {
 				best = n
 				far = pos - cand
 				if n >= nice { break }
+				if quick {
+					from = max(best - 7, 0)
+					want = __ld(here + from)
+					care = -1
+					if best < 7 { care = (1 << (best * 8 + 8)) - 1 }
+				}
 			}
 		}
-		next := __ld(links + (cand & mask) * 8) - 1
 		// An older position in the same place of the table is no link.
-		if next >= cand || next < 0 || pos - next > min(32768, mask + 1) { break }
-		cand = next
+		step := __ld(links + (cand & mask) * 2) & 0xFFFF
+		cand -= step
+		if step == 0 || cand < 0 || pos - cand > reach { break }
 		look -= 1
 	}
 	if far == 0 { return 0 }

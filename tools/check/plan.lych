@@ -29,7 +29,8 @@ struct Project {
 	// network, the clock, threads or chance have a part in its result. Else such a task always
 	// runs, and only the others are left out.
 	select ?bool
-	// Seconds that the long tasks take, for a machine that has not run them yet.
+	// Seconds that the long tasks take, for a machine that has not run them yet; "NAME (windows)"
+	// where a system differs.
 	slow ?map[str]int
 	// Commands per system that print the versions of the programs that tasks use.
 	versions ?map[str][][]str
@@ -69,6 +70,8 @@ struct Step {
 	// The directory to run in, from the root.
 	dir ?str
 	on ?[]str
+	// True for tasks that only run when somebody names them, since they take too long for all.
+	named ?bool
 	// A command that says with its exit code whether this machine has what the step needs. Where it
 	// has not, the step is left out, and every report says so.
 	when ?[]str
@@ -99,6 +102,7 @@ struct Step {
 
 struct Task {
 	name str
+	named bool
 	// The build: it runs in the copy of all files that the others come from.
 	inside bool
 	cmd []str
@@ -214,6 +218,7 @@ fn expand(s Sys, p Project, home str, tree str, lacking []str) ![]Task {
 			words["file"] = f
 			words["name"] = name
 			t := _task(st, words, _fill_all(st.cmd, words), sets)
+			if has(taken, t.name) && f == "" { fail "two steps have the name ${t.name}" }
 			if has(taken, t.name) { t.name += "@${f}" }
 			taken[t.name] = true
 			append(out, t)
@@ -242,7 +247,7 @@ fn _with_sets(list []str, sets map[str][]str) []str {
 }
 
 fn _task(st Step, words map[str]str, cmd []str, sets map[str][]str) Task {
-	t := Task{name: fill(st.name, words), cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, load: st.load or 0, must: st.must or [], never: st.never or []}
+	t := Task{name: fill(st.name, words), named: st.named or false, cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, load: st.load or 0, must: st.must or [], never: st.never or []}
 	t.file = words["file"] or ""
 	t.what = [t.file, st.dir or "", str(st.cmd), str(st.make), str(st.env), str(st.must), str(st.never)]
 	if r := st.reads { t.reads = _fill_all(_with_sets(r, sets), words) }
@@ -272,6 +277,14 @@ fn part_of(tasks []Task, part str, slow map[str]int) ![]Task {
 		sums[least] += slow[t.name] or 2
 		if least == k - 1 { append(out, t) }
 	}
+	return out
+}
+
+// Seconds for each task on a system.
+fn slow_on(slow map[str]int, system str) map[str]int {
+	out := make(map[str]int)
+	for k, v in slow { if !ends_with(k, ")") { out[k] = v } }
+	for k, v in slow { if ends_with(k, " (${system})") { out[k[..len(k) - len(system) - 3]] = v } }
 	return out
 }
 

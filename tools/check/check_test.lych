@@ -1,6 +1,7 @@
 // Tests of the core: lychee test tools/check/check_test.lych
 
 import "std/fs"
+import "std/proc"
 import "files.lych"
 import "queue.lych"
 import "plan.lych"
@@ -403,6 +404,9 @@ test "a step that finds no file is an error" {
 	s := Sys{name: "none", spawn: (a, b, c, e, f) => no_proc(), detach: nothing, poll: q => 0, usage: q => [], stop: q => { }, born: q => 0, pid: () => 0, memory: () => [0, 0], ticks: () => [0, 0], ooms: () => 0, written: q => 0}
 	assert len(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], cmd: ["x"]}), "", d, [])?) == 1
 	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x"]}), "", d, [])) != none
+	twice := with_step(Step{name: "n", cmd: ["x"]})
+	append(twice.steps, twice.steps[0])
+	assert error_of(expand(s, twice, "", d, [])) == "two steps have the name n"
 	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x", "{files}"]}), "", d, [])) != none
 	assert error_of(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], but: ["a"], cmd: ["x"]}), "", d, [])) != none
 	wipe(d)
@@ -416,6 +420,11 @@ fn nothing(cmd []str) ! { }
 
 fn with_step(step Step) Project {
 	return Project{name: "p", words: make(map[str]map[str]str), steps: [step]}
+}
+
+test "seconds of a system" {
+	slow := {"a": 5, "b": 7, "b (windows)": 90}
+	assert slow_on(slow, "windows") == {"a": 5, "b": 90} && slow_on(slow, "linux") == {"a": 5, "b": 7}
 }
 
 test "parts have every task once" {

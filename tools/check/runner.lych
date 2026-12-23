@@ -93,7 +93,7 @@ fn run_tasks(d Side, tasks []Task) bool {
 	s := d.s
 	waiting := tasks[..]
 	// What failed last time, then what is not known, then the longest.
-	slow := d.project.slow or make(map[str]int)
+	slow := slow_on(d.project.slow or make(map[str]int), d.s.name)
 	sort_by(waiting, t => {
 		p := d.past[t.name] or Past{}
 		if p.bad { return -2000000000 }
@@ -272,8 +272,9 @@ fn _tasks(d Side, lacking []str) ![]Task {
 fn _work(d Side) ! {
 	lacking := make([]str, 0)
 	all := _tasks(d, lacking)?
-	named := filter(all, t => chosen(t.name, d.run.what))
-	mine := part_of(named, d.run.part or "1/1", d.project.slow or make(map[str]int))?
+	everything := len(d.run.what) == 0 || contains(d.run.what, "all")
+	named := filter(all, t => chosen(t.name, d.run.what) && !(everything && t.named))
+	mine := part_of(named, d.run.part or "1/1", slow_on(d.project.slow or make(map[str]int), d.s.name))?
 	// After a runner that died, the rest.
 	done := make([]str, 0)
 	for l in lines(get_file("${d.dir}/out-${d.s.name}.txt")) {
@@ -288,7 +289,7 @@ fn _work(d Side) ! {
 	for t in all { now[t.name] = true }
 	gone := filter(before, n => !has(now, n))
 	put_file(known, json_encode(keys(now)), false, 1000)
-	plan := json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !chosen(t.name, d.run.what)), t => t.name), work: work, gone: gone, lacking: filter(lacking, n => chosen(n, d.run.what))})
+	plan := json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !any(named, n => n.name == t.name)), t => t.name), work: work, gone: gone, lacking: filter(lacking, n => chosen(n, d.run.what))})
 	if !put_file("${d.dir}/plan-${d.s.name}.json", plan, false, 10000) { fail "cannot write the plan" }
 	if b := d.project.build {
 		_build(d, b) catch e {
@@ -340,8 +341,6 @@ fn run_side(s Sys, home str, id str) ! {
 	entry := Entry{run: id, system: s.name, pid: pid, born: s.born(pid), total: s.memory()[0]}
 	d := Side{s: s, written: s.written, gone: (p, b) => s.born(p) != b, home: home, dir: dir, local: local, run: run, project: project, entry: entry}
 	d.past = read_json(past_path(d), make(map[str]Past))
-	before := read_json(entry_path(home, entry), Entry{})
-	if before.pid != 0 && s.born(before.pid) != before.born { reap(s, before) }
 	beat(d)
 	make_dirs(local)
 	put_file("${local}/runner.json", json_encode([pid, entry.born]), false, 1000)

@@ -38,6 +38,7 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 | `words` | what `{word}` stands for in commands, per system. `{home}`, `{tree}` (the copy of the files), `{tmp}` (a directory for this task alone), `{file}` and `{name}` are always there |
 | `build` | done once for each state of the files that it `reads`; what it `makes` is kept |
 | `each`, `list`, `but` | files, or the lines that a command prints; one task for each, without those named in `but` |
+| `named` | true for tasks that only run when somebody names them; the report says that they did not run |
 | `when` | a command that fails where the machine lacks what the step needs; the report names such steps |
 | `on`, `env` | systems; variables |
 | `dir` | the directory to run in, from the root |
@@ -56,8 +57,8 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 
 ## What it does to the machine
 
-It writes only in HOME and, in WSL, in `~/.lychee-check`. It ends only processes that it started, known by their job (Windows) or by their session and a variable of their environment (Linux), with process ids checked against the time they started. A task may not have more memory than twice what it needed before, or 4 GB: a job object holds all its processes to that on Windows, `RLIMIT_DATA` each of them on Linux, where the runner also watches their sum. On Linux it may not have more than 250 processes either. The tool uses no network and no special rights.
+It writes only in HOME and, in WSL, in `~/.lychee-check`. It ends only processes that it started and what those started; they end with the runner, however that ends ([std/proc](../../docs/modules/proc.md)). A task may not have more memory than twice what it needed before, or 4 GB: a job object holds all its processes to that on Windows, `RLIMIT_DATA` each of them on Linux, where the runner also watches their sum. On Linux it may not have more than 250 processes either. The tool uses no network and no special rights.
 
 ## The files
 
-`check.lych` has the commands, `runner` a run on one system, `task` one task, `side` what they share, `wsl` the Linux side of a run on Windows, `queue` the budget, `plan` the project file, `reach` selection, `report` what is printed, `files` paths and the lock, `sys` what is needed from the system and `sys_windows`, `sys_linux` that. `check_test.lych` has the tests.
+`check.lych` has the commands, `runner` a run on one system, `task` one task, `side` what they share, `wsl` the Linux side of a run on Windows, `queue` the budget, `plan` the project file, `reach` selection, `report` what is printed, `files` paths and the lock, `sys` what is needed from the system, by std/proc; the two main files differ in how they ask how busy the processors are. `check_test.lych` has the tests.

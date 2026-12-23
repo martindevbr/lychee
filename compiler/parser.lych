@@ -23,29 +23,24 @@ fn px_parse(src str, file str) PxParsed {
 
 // Lexes and parses a file of the library without the bodies of its functions.
 fn px_parse_outline(src str, file str) PxParsed {
-	lx := px_lex_outline(src, file)
+	words := px_lex_words()
+	lx := px_lex_outline(src, file, words)
 	if len(lx.diags) > 0 { return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: lx.diags} }
 	r := px_parse_tokens(lx.toks, file, false)
 	r.src = src
 	r.unread = lx.unread
+	r.words = words
 	return r
 }
 
 // Parses a body that was left unread. Its nodes get the next ids of the file.
 fn px_parse_body(r PxParsed, u PxUnread, diags []PxDiag) PxBlock {
-	lx := px_lexer_new(r.src[u.start..u.end], u.line, u.col, px_keywords())
+	lx := px_lexer_new(r.src[u.start..u.end], u.line, u.col, r.words or px_lex_words())
 	px_lex_run(lx) catch e {
 		append(diags, PxDiag{file: r.file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
 		return PxBlock{stmts: [], inline: true, open: "", tail: []}
 	}
-	enums := make(map[str]bool)
-	for it in r.unit.items {
-		match it.k {
-			ItEnum(n, _, _, _) { enums[n] = true }
-			else { }
-		}
-	}
-	p := px_parser_new(lx.toks, r.file, r.ids, enums, r.notes)
+	p := px_parser_new(lx.toks, r.file, r.ids, r.enums, r.notes)
 	b := px_block(p) catch e {
 		append(diags, PxDiag{file: r.file, line: p.err_line, col: p.err_col, code: "E001", msg: p.err_msg, fix: p.err_fix})
 		return PxBlock{stmts: [], inline: true, open: "", tail: []}
@@ -69,7 +64,7 @@ fn px_long(t PxTok, file str, what str) PxDiag {
 
 // The first place where the program is nested too deeply, or an expression too long.
 fn px_too_deep(toks []PxTok, file str, outside int) ?PxDiag {
-	elses := make([]int, PX_DEPTH + 2)
+	elses := make([]int, outside + 1)
 	depth := outside
 	run := 0
 	for k, t in toks {
@@ -78,7 +73,7 @@ fn px_too_deep(toks []PxTok, file str, outside int) ?PxDiag {
 			if s == "(" || s == "[" || s == "{" {
 				depth += 1
 				if depth > PX_DEPTH { return px_deep(t, file) }
-				elses[depth] = 0
+				if depth < len(elses) { elses[depth] = 0 } else { append(elses, 0) }
 			} else if s == ")" || s == "]" || s == "}" {
 				depth = max(depth - 1, outside)
 			}
@@ -151,7 +146,7 @@ fn px_parse_tokens(toks []PxTok, file str, recover bool) PxParsed {
 		for d in p.skipped { append(diags, d) }
 		sort(diags, (a, b) => a.line < b.line || (a.line == b.line && a.col < b.col))
 	}
-	return PxParsed{file: file, unit: unit, ids: p.ids, diags: diags, notes: p.notes}
+	return PxParsed{file: file, unit: unit, ids: p.ids, diags: diags, notes: p.notes, enums: p.enums}
 }
 
 // A top-level keyword at the start of a line.

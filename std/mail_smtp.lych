@@ -1,0 +1,380 @@
+// Part of std/mail: the address of a mail server, and the conversation with it (SMTP, RFC 5321;
+// submission, RFC 6409 and 8314).
+
+import "std/encoding"
+import "std/fs"
+import "std/net"
+import "std/net_conn"
+import "std/url"
+import "std/mail_dkim"
+import "std/mail_form"
+import "std/mail_text"
+
+// What the URL says.
+struct MailConf {
+	// Messages go into this directory, not to a server.
+	dir str
+	host str
+	port int
+	// TLS from the start, or after STARTTLS; clear is neither, on this machine only.
+	first bool
+	clear bool
+	user str
+	password str
+	// "xoauth2", "plain", "login", or "" for what the server has of the last two.
+	auth str
+	name str
+	limit int
+	dkim ?MailKey
+}
+
+// An open connection to a server.
+struct MailConn {
+	net NetConn
+	limit int
+	// What the server can do, from its answer to EHLO, in capital letters.
+	can []str
+	// Texts that no message may show.
+	secrets []str
+	// Nothing that the server says without TLS is shown, since anybody may have written it.
+	hush bool
+	// The server has answered since the connection was taken for this message.
+	begun bool
+	// time_ms() of the last use.
+	at int
+}
+
+struct MailReply {
+	code int
+	lines []str
+}
+
+// ---- the URL ----
+
+fn __mail_url(what str) str {
+	return __mail_bad("bad address of the mail server: ${what}")
+}
+
+// smtps://user:password@host, smtp://user:password@host or dir:PATH, each with ?name=value. No
+// error shows any of its text but the names of settings, since a password may stand anywhere.
+fn __mail_conf(url str) !MailConf {
+	c := MailConf{limit: 30000, name: "[127.0.0.1]"}
+	settings := ""
+	if starts_with(url, "dir:") {
+		c.dir = url[4..]
+		q := find(c.dir, "?")
+		if q >= 0 {
+			settings = c.dir[q + 1..]
+			c.dir = c.dir[..q]
+		}
+		if c.dir == "" { fail __mail_url("dir: needs the path of a directory") }
+	} else {
+		c.first = starts_with(url, "smtps://")
+		if !c.first && !starts_with(url, "smtp://") { fail __mail_url("it starts with smtps:// (TLS from the start, port 465), smtp:// (STARTTLS, port 587) or dir: (a directory, for tests)") }
+		rest := url[find(url, "://") + 3..]
+		end := len(rest)
+		for i, x in rest {
+			if x == '/' || x == '?' || x == '#' {
+				end = i
+				break
+			}
+		}
+		at := -1
+		for i in 0..end {
+			if rest[i] == '@' { at = i }
+		}
+		if at >= 0 {
+			who := replace(rest[..at], "+", "%2B")
+			colon := find(who, ":")
+			if colon >= 0 {
+				c.password = __url_unescape(who[colon + 1..])
+				who = who[..colon]
+			}
+			c.user = __url_unescape(who)
+		}
+		hint := "it is smtp://user:password@host:port, with special characters of the password written as %XX"
+		u := url_parse("smtp://" + rest[at + 1..]) catch e { fail __mail_url(hint) }
+		if (u.path != "" && u.path != "/") || u.fragment != "" { fail __mail_url(hint) }
+		c.host = lower(u.host)
+		c.port = u.port
+		if c.port == 0 {
+			c.port = 587
+			if c.first { c.port = 465 }
+		}
+		if (c.user == "") != (c.password == "") { fail __mail_url("it has a user or a password, and not both; ${hint}") }
+		if find(c.user, "\x00") >= 0 || find(c.password, "\x00") >= 0 { fail __mail_url("a zero byte in it") }
+		settings = u.query
+	}
+	pem := ""
+	selector := ""
+	for k, v in query_parse(settings) {
+		if k == "dkim" {
+			pem = read_file(v) catch e { fail __mail_url("dkim: ${e}") }
+		} else if k == "selector" {
+			selector = v
+		} else if c.dir != "" {
+			fail __mail_url("an unknown setting; dir: has dkim and selector")
+		} else if k == "tls" {
+			if v != "off" || c.first { fail __mail_url("tls=off is all that can be set, with smtp://; TLS is on without it") }
+			if !__mail_near(c.host) { fail __mail_url("tls=off is only for a server on this machine, 127.0.0.1 or localhost: the messages and the password would cross the network in the clear") }
+			c.clear = true
+		} else if k == "ca" {
+			own := read_file(v) catch e { fail __mail_url("ca: ${e}") }
+			net_trust(c.host, own) catch e { fail __mail_url("ca: ${e}") }
+		} else if k == "auth" {
+			if v != "plain" && v != "login" && v != "xoauth2" { fail __mail_url("auth is plain, login or xoauth2") }
+			c.auth = v
+		} else if k == "name" {
+			if __mail_wrong("a@${v}") != "" { fail __mail_url("name is the name of this machine, as in app.example.com") }
+			c.name = v
+		} else if k == "timeout" {
+			if !is_digits(v) || len(v) > 4 || v == "0" { fail __mail_url("timeout is a number of seconds") }
+			c.limit = 1000 * parse_int(v)?
+		} else {
+			// Its name is not shown: behind a ? in a password that was not encoded, it is a part of it.
+			fail __mail_url("an unknown setting, or a character of the password that must be written as %XX; the settings are ca, auth, name, timeout, dkim, selector, tls")
+		}
+	}
+	if (pem == "") != (selector == "") { fail __mail_url("dkim=FILE and selector=NAME go together") }
+	if pem != "" { c.dkim = __mail_key(pem, selector) catch e { fail __mail_url("dkim: ${e}") } }
+	return c
+}
+
+// This machine: what is sent there does not cross a network.
+fn __mail_near(host str) bool {
+	if host == "localhost" || host == "[::1]" { return true }
+	parts := split(host, ".")
+	return len(parts) == 4 && parts[0] == "127" && all(parts, p => is_digits(p) && len(p) < 4)
+}
+
+// ---- words and answers ----
+
+// Ends the connection and says why. again: the same message may get through later.
+fn __mail_broken(c MailConn, why str, again bool) ! {
+	net_close(c.net)
+	end := __MAIL_NEVER
+	if again { end = __MAIL_LATER }
+	fail "mail: ${why}${end}"
+}
+
+fn __mail_say(c MailConn, line str) ! {
+	// Every value was checked before; a command that is two is worth a second look.
+	if find(line, "\r") >= 0 || find(line, "\n") >= 0 { __mail_broken(c, "a line break in a command", false)? }
+	net_timeout(c.net, c.limit) catch e { __mail_broken(c, e, true)? }
+	net_write(c.net, line + "\r\n") catch e { __mail_broken(c, e, true)? }
+}
+
+// Reads one answer, in ms at most however it trickles in.
+fn __mail_hear(c MailConn, ms int) !MailReply {
+	until := time_ms() + ms
+	r := MailReply{code: 0}
+	host := c.net.host
+	while true {
+		left := until - time_ms()
+		if left <= 0 { __mail_broken(c, "timed out waiting for ${host}", true)? }
+		net_timeout(c.net, left) catch e { __mail_broken(c, e, true)? }
+		line := net_read_line(c.net) catch e {
+			__mail_broken(c, e, true)?
+			return r
+		}
+		n := len(line)
+		if n < 3 || n > 2000 || !is_digits(line[..3]) || line[0] < '2' || line[0] > '5' || (n > 3 && line[3] != ' ' && line[3] != '-') { __mail_broken(c, "${host} does not speak SMTP", true)? }
+		code := parse_int(line[..3])?
+		if len(r.lines) > 0 && code != r.code { __mail_broken(c, "${host} gave two answers in one", true)? }
+		r.code = code
+		append(r.lines, line[min(4, n)..])
+		if n == 3 || line[3] == ' ' { break }
+		if len(r.lines) >= 100 { __mail_broken(c, "${host} does not end its answer", true)? }
+	}
+	c.begun = true
+	return r
+}
+
+fn __mail_ask(c MailConn, line str) !MailReply {
+	__mail_say(c, line)?
+	return __mail_hear(c, c.limit)
+}
+
+// An answer for an error text: on one line, cut, and without anything that is secret.
+fn __mail_said(c MailConn, r MailReply) str {
+	if c.hush { return str(r.code) }
+	text := __mail_clean(join(r.lines, " "), false)
+	for s in c.secrets {
+		if contains(text, s) { return "${r.code} (its text has the password in it)" }
+	}
+	out := make([]byte, 0)
+	for i, b in text {
+		if len(out) >= 300 && b & 192 != 128 { break }
+		if b < 32 || b == 127 { append(out, ' ') } else { append(out, b) }
+	}
+	return "${r.code} ${trim(str(out))}"
+}
+
+// Ends the connection because of an answer that is not the one needed.
+fn __mail_refused(c MailConn, what str, r MailReply) ! {
+	__mail_broken(c, "${c.net.host} ${what}: ${__mail_said(c, r)}", r.code < 500)?
+}
+
+// ---- opening ----
+
+// Opens a connection: TLS, what the server can do, and who we are.
+fn __mail_connect(conf MailConf) !MailConn {
+	n := __net_open(conf.host, conf.port, conf.limit) catch e { fail "mail: ${e}${__MAIL_LATER}" }
+	c := MailConn{net: __net_share(n), limit: conf.limit, hush: !conf.clear}
+	if conf.first { __mail_secure(c, conf)? }
+	r := __mail_hear(c, conf.limit)?
+	if r.code / 100 != 2 { __mail_refused(c, "takes no mail now", r)? }
+	__mail_hello(c, conf)?
+	if !conf.first && !conf.clear {
+		if !contains(c.can, "STARTTLS") { __mail_broken(c, "${conf.host} does not offer TLS (STARTTLS), and nothing is sent without it; smtps:// is for servers that begin with TLS", false)? }
+		r = __mail_ask(c, "STARTTLS")?
+		if r.code / 100 != 2 { __mail_refused(c, "refused STARTTLS", r)? }
+		// net_tls refuses words that came along with the answer.
+		__mail_secure(c, conf)?
+		// What it said before may be from anybody: it is asked again.
+		__mail_hello(c, conf)?
+	}
+	if conf.user != "" { __mail_login(c, conf)? }
+	return c
+}
+
+fn __mail_secure(c MailConn, conf MailConf) ! {
+	net_timeout(c.net, conf.limit)?
+	net_tls(c.net, conf.host) catch e {
+		more := ""
+		if find(e, "trusted authority") >= 0 { more = "; ca=FILE in the URL names the authority of the server" }
+		__mail_broken(c, e + more, true)?
+	}
+	c.hush = false
+}
+
+fn __mail_hello(c MailConn, conf MailConf) ! {
+	r := __mail_ask(c, "EHLO ${conf.name}")?
+	if r.code / 100 != 2 { __mail_refused(c, "refused EHLO", r)? }
+	c.can = map(r.lines[1..], x => upper(trim(x)))
+}
+
+// Proves who we are, always over TLS unless the server is on this machine and the URL says so.
+fn __mail_login(c MailConn, conf MailConf) ! {
+	ways := make([]str, 0)
+	for x in c.can {
+		if starts_with(x, "AUTH ") { ways = split(x, " ")[1..] }
+	}
+	way := conf.auth
+	if way == "" {
+		way = "plain"
+		if !contains(ways, "PLAIN") { way = "login" }
+	}
+	if !contains(ways, upper(way)) {
+		__mail_broken(c, "${conf.host} does not offer the way of signing in that is wanted (AUTH ${upper(way)}); auth= in the URL is plain, login or xoauth2", false)?
+	}
+	user := base64_encode(bytes(conf.user))
+	password := base64_encode(bytes(conf.password))
+	proof := base64_encode(bytes("\x00${conf.user}\x00${conf.password}"))
+	if way == "xoauth2" { proof = base64_encode(bytes("user=${conf.user}\x01auth=Bearer ${conf.password}\x01\x01")) }
+	c.secrets = [conf.password, password, proof]
+	r := MailReply{code: 0}
+	if way == "login" {
+		r = __mail_ask(c, "AUTH LOGIN")?
+		if r.code / 100 == 3 { r = __mail_ask(c, user)? }
+		if r.code / 100 == 3 { r = __mail_ask(c, password)? }
+	} else {
+		r = __mail_ask(c, "AUTH ${upper(way)} ${proof}")?
+		// XOAUTH2 tells its error in a question, which wants an empty answer.
+		if r.code / 100 == 3 && way == "xoauth2" { r = __mail_ask(c, "")? }
+	}
+	if r.code / 100 != 2 { __mail_refused(c, "did not accept the user and password", r)? }
+}
+
+// ---- one message ----
+
+fn __mail_deliver(c MailConn, m MailOut) ! {
+	c.begun = false
+	host := c.net.host
+	size := ""
+	n := len(m.sign) + len(m.data)
+	for x in c.can {
+		if x == "SIZE" || starts_with(x, "SIZE ") {
+			size = " SIZE=${n}"
+			most := parse_int(x[min(5, len(x))..]) or 0
+			if most > 0 && n > most { fail __mail_bad("the message has ${n} bytes, and ${host} takes ${most} at most") }
+		}
+	}
+	r := __mail_ask(c, "MAIL FROM:<${m.from}>${size}")?
+	if r.code == 421 {
+		// The server was about to end a connection that had rested.
+		c.begun = false
+		__mail_refused(c, "ends the connection", r)?
+	}
+	if r.code / 100 != 2 { __mail_undo(c, "${host} refused the sender ${m.from}: ${__mail_said(c, r)}", r.code < 500)? }
+	// Every recipient is asked for, so that the error can name all that are wrong.
+	wrong := make([]str, 0)
+	again := true
+	for to in m.to {
+		r = __mail_ask(c, "RCPT TO:<${to}>")?
+		if r.code == 421 { __mail_refused(c, "ends the connection", r)? }
+		if r.code / 100 == 2 { continue }
+		append(wrong, "${to}: ${__mail_said(c, r)}")
+		if r.code >= 500 { again = false }
+	}
+	if len(wrong) > 0 {
+		more := ""
+		if len(wrong) > 10 { more = "; and ${len(wrong) - 10} more" }
+		if len(m.to) > len(wrong) { more = "${more}; the message was sent to nobody" }
+		__mail_undo(c, "${host} refused ${join(wrong[..min(10, len(wrong))], "; ")}${more}", again)?
+	}
+	r = __mail_ask(c, "DATA")?
+	if r.code / 100 != 3 {
+		// Were it to wait for a message all the same, RSET would become a part of one.
+		if r.code < 400 { __mail_refused(c, "answered DATA out of turn", r)? }
+		__mail_undo(c, "${host} refused the message: ${__mail_said(c, r)}", r.code < 500)?
+	}
+	net_timeout(c.net, c.limit) catch e { __mail_broken(c, e, true)? }
+	net_write(c.net, m.sign) catch e { __mail_broken(c, e, true)? }
+	net_write(c.net, __mail_dots(m.data)) catch e { __mail_broken(c, e, true)? }
+	net_write(c.net, ".\r\n") catch e { __mail_broken(c, e, true)? }
+	// The server may look at the message for a while, and a second try would make it two.
+	r = __mail_hear(c, c.limit * 4) catch e {
+		why := e[6..len(e) - len(__MAIL_LATER)]
+		__mail_broken(c, "${why}; the message was given away whole, so it may have been sent", true)?
+		return
+	}
+	if r.code / 100 != 2 {
+		if r.code == 421 || r.code < 400 { __mail_refused(c, "refused the message", r)? }
+		__mail_undo(c, "${host} refused the message: ${__mail_said(c, r)}", r.code < 500)?
+	}
+	c.at = time_ms()
+}
+
+// Fails because of an answer, and keeps the connection for the next message when it still works.
+fn __mail_undo(c MailConn, why str, again bool) ! {
+	r := __mail_ask(c, "RSET") catch e { MailReply{code: 0} }
+	if r.code / 100 == 2 { c.at = time_ms() } else { net_close(c.net) }
+	end := __MAIL_NEVER
+	if again { end = __MAIL_LATER }
+	fail "mail: ${why}${end}"
+}
+
+// A line that starts with a dot gets a second one, since a dot alone ends the message.
+fn __mail_dots(data str) str {
+	at := find(data, "\r\n.")
+	if at < 0 && !starts_with(data, ".") { return data }
+	out := make([]byte, 0)
+	if starts_with(data, ".") { append(out, '.') }
+	from := 0
+	while at >= 0 {
+		push(out, data[from..at + 2])
+		append(out, '.')
+		from = at + 2
+		at = find_from(data, "\r\n.", from)
+	}
+	push(out, data[from..])
+	return str(out)
+}
+
+// Ends a connection with a word to the server, and does not wait for what it says.
+fn __mail_leave(c MailConn) {
+	net_timeout(c.net, 1000) catch e { return }
+	net_write(c.net, "QUIT\r\n") catch e { return }
+	net_close(c.net)
+}

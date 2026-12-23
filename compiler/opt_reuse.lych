@@ -290,14 +290,14 @@ fn op_hoist(f IrFunc) bool {
 
 fn op_loops(f IrFunc) ?OpLoops {
 	n := len(f.blocks)
-	preds := op_preds(f)
 	back := false
-	for b, ps in preds {
-		for p in ps {
-			if p >= b { back = true }
-		}
+	for b, blk in f.blocks {
+		last := op_last(blk)
+		if (last.op == IR_JMP || last.op == IR_BR) && last.x <= b { back = true }
+		if last.op == IR_BR && last.y <= b { back = true }
 	}
 	if !back { return none }
+	preds := op_preds(f)
 	idom := op_dominators(f, preds)
 	// Loops by their first block: the blocks from which it can be reached again.
 	loops := make([]OpLoop, 0)

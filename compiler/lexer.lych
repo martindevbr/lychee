@@ -67,7 +67,7 @@ struct PxLexer {
 	line int
 	col int
 	toks []PxTok
-	kws map[str]bool
+	words PxWords
 	// Bracket depth per brace context; newlines end statements only at depth 0.
 	depth []int
 	// Line breaks since the last token, and whether the current line has a token yet.
@@ -107,13 +107,26 @@ fn px_keywords() map[str]bool {
 	return m
 }
 
-fn px_lexer_new(src str, line int, col int, kws map[str]bool) PxLexer {
-	return PxLexer{src: src, i: 0, line: line, col: col, toks: make([]PxTok, 0), kws: kws, depth: [0]}
+// What every lexer looks up, made once for many of them.
+struct PxWords {
+	kws map[str]bool
+	// the text of each symbol of one character, by its byte: tokens share them
+	syms []str
+}
+
+fn px_lex_words() PxWords {
+	w := PxWords{kws: px_keywords(), syms: make([]str, 128, "")}
+	for s in split("+ - : = ! * / % < > & | . ^ ( ) [ ] { } , ; ?", " ") { w.syms[s[0]] = s }
+	return w
+}
+
+fn px_lexer_new(src str, line int, col int, words PxWords) PxLexer {
+	return PxLexer{src: src, i: 0, line: line, col: col, toks: make([]PxTok, 0), words: words, depth: [0]}
 }
 
 // Lexes a whole file. On an error the token list is incomplete and diags holds one entry.
 fn px_lex(src str, file str) PxLexOut {
-	lx := px_lexer_new(src, 1, 1, px_keywords())
+	lx := px_lexer_new(src, 1, 1, px_lex_words())
 	lx.internal = file == "<json>"
 	out := PxLexOut{toks: lx.toks, diags: make([]PxDiag, 0)}
 	px_lex_run(lx) catch e {
@@ -126,8 +139,9 @@ fn px_lex(src str, file str) PxLexOut {
 // Lexes a file of the library and leaves the bodies of its functions unread: their tokens are
 // `{` and `}` only. The library is written in the canonical form, where the body of a
 // function that starts with `fn` in column 1 ends at the first line that starts with `}`.
-fn px_lex_outline(src str, file str) PxLexOut {
-	lx := px_lexer_new(src, 1, 1, px_keywords())
+// Comments are left out.
+fn px_lex_outline(src str, file str, words PxWords) PxLexOut {
+	lx := px_lexer_new(src, 1, 1, words)
 	lx.outline = true
 	lx.unread = []
 	out := PxLexOut{toks: [], diags: [], unread: []}
@@ -170,7 +184,11 @@ fn px_lex_fail(lx PxLexer, line int, col int, msg str, fix str) str {
 fn px_ends_stmt(kind int, text str) bool {
 	if kind == TK_INT || kind == TK_FLOAT || kind == TK_STR || kind == TK_IDENT || kind == TK_CHAR { return true }
 	if kind == TK_KW { return text == "return" || text == "break" || text == "continue" || text == "none" || text == "true" || text == "false" }
-	if kind == TK_SYM { return text == ")" || text == "]" || text == "}" || text == "?" || text == "!" || text == "++" || text == "--" }
+	if kind == TK_SYM {
+		c := text[0]
+		if len(text) == 1 { return c == ')' || c == ']' || c == '}' || c == '?' || c == '!' }
+		return text == "++" || text == "--"
+	}
 	return false
 }
 
@@ -275,6 +293,7 @@ fn px_lex_run(lx PxLexer) ! {
 			start := lx.i
 			while lx.i < n && src[lx.i] != '\n' { lx.i += 1 }
 			lx.col += lx.i - start
+			if lx.outline { continue }
 			px_push(lx, PxTok{kind: TK_COMMENT, text: trim(src[start..lx.i]), line: line, col: col})
 			continue
 		}
@@ -301,7 +320,7 @@ fn px_lex_run(lx PxLexer) ! {
 			word := src[start..lx.i]
 			kind := TK_IDENT
 			// After a dot a keyword is the name of a field: `x.in`.
-			if has(lx.kws, word) && !px_after_dot(lx) { kind = TK_KW }
+			if len(word) <= 8 && has(lx.words.kws, word) && !px_after_dot(lx) { kind = TK_KW }
 			px_push(lx, PxTok{kind: kind, text: word, line: line, col: col})
 			continue
 		}
@@ -336,21 +355,22 @@ fn px_lex_run(lx PxLexer) ! {
 			if c == '~' { fix = "bitwise not is `x ^ -1`" }
 			fail px_lex_fail(lx, line, col, "unexpected character '${px_latin1(c)}'", fix)
 		}
-		s := src[lx.i..lx.i + k]
+		s := lx.words.syms[c]
+		if k == 2 { s = src[lx.i..lx.i + 2] }
 		lx.i += k
 		lx.col += k
 		top := len(lx.depth) - 1
-		if s == "(" || s == "[" {
+		if c == '(' || c == '[' {
 			lx.depth[top] += 1
-		} else if s == ")" || s == "]" {
+		} else if c == ')' || c == ']' {
 			lx.depth[top] -= 1
-		} else if s == "{" {
+		} else if c == '{' {
 			append(lx.depth, 0)
-		} else if s == "}" {
+		} else if c == '}' {
 			if top > 0 { remove(lx.depth, top) }
 		}
 		px_push(lx, PxTok{kind: TK_SYM, text: s, line: line, col: col})
-		if lx.outline && s == "{" && px_at(src, lx.i) == '\n' { px_skip_body(lx, line, col) }
+		if lx.outline && c == '{' && px_at(src, lx.i) == '\n' { px_skip_body(lx, line, col) }
 	}
 	if lx.ends { append(lx.toks, PxTok{kind: TK_NL, text: "", line: lx.line, col: lx.col, end_line: lx.line}) }
 	append(lx.toks, PxTok{kind: TK_EOF, text: "", line: lx.line, col: lx.col, end_line: lx.line})
@@ -493,7 +513,7 @@ fn px_lex_string(lx PxLexer, line int, col int) ![]PxLexPart {
 				}
 			}
 			if raw != "" { append(parts, PxLexPart{code: false, raw: raw}) }
-			sub := px_lexer_new(src[from..lx.i - 1], code_line, code_col, lx.kws)
+			sub := px_lexer_new(src[from..lx.i - 1], code_line, code_col, lx.words)
 			px_lex_run(sub) catch e {
 				lx.err_line = sub.err_line
 				lx.err_col = sub.err_col

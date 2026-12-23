@@ -1,0 +1,239 @@
+// std/mail against a small mail server on a thread of this program, and into a directory. Python
+// reads the messages back, and false servers and certificates are tried, in
+// tests/tools/mail_check.py.
+// Run with: lychee test tests/mail.lych
+import "std/mail"
+import "std/net"
+import "std/fs"
+import "std/json"
+import "std/encoding"
+
+// ---- the server ----
+
+struct Fake {
+	l NetListener
+	// Every command that arrives, and every message as one text.
+	heard chan str
+	// Answers that replace the usual ones: "RCPT TO:<a@b.example>=550 no".
+	odd []str
+}
+
+fn talk(f Fake, c NetConn) ! {
+	net_write(c, "220 fake\r\n")?
+	while true {
+		line := net_read_line(c)?
+		send(f.heard, line)
+		word := split(line, " ")[0]
+		answer := "250 ok"
+		if word == "EHLO" { answer = "250-fake\r\n250-SIZE 100000\r\n250 AUTH LOGIN PLAIN" }
+		if word == "AUTH" { answer = "235 yes" }
+		if word == "DATA" { answer = "354 go" }
+		for o in f.odd {
+			if starts_with(o, line + "=") { answer = o[len(line) + 1..] }
+		}
+		net_write(c, answer + "\r\n")?
+		if word == "QUIT" || starts_with(answer, "421") { return }
+		if answer != "354 go" { continue }
+		buf := make([]byte, 0)
+		while true {
+			x := net_read_line(c)?
+			if x == "." { break }
+			push(buf, x + "\n")
+		}
+		send(f.heard, str(buf))
+		net_write(c, "250 kept\r\n")?
+	}
+}
+
+fn serve(f Fake) {
+	while true {
+		c := net_accept(f.l) catch e { return }
+		talk(f, c) catch e { }
+		net_close(c)
+	}
+}
+
+fn fake(odd []str) !Fake {
+	f := Fake{l: net_listen(0)?, heard: make(chan str), odd: odd}
+	spawn(serve, f)
+	return f
+}
+
+fn url(f Fake) str {
+	return "smtp://ann%40x:p%2Bw@127.0.0.1:${net_port(f.l)}?tls=off"
+}
+
+fn heard(f Fake) []str {
+	out := make([]str, 0)
+	while select(f.heard, 0) == 0 { append(out, recv(f.heard) or "") }
+	return out
+}
+
+fn hello(to []str) Mail {
+	return Mail{from: "Shop <shop@example.com>", to: to, subject: "Hello", text: "One\n.two\n..\n"}
+}
+
+// The value of a header, unfolded.
+fn header(text str, name str) str {
+	for line in split(replace(split(replace(text, "\r\n", "\n"), "\n\n")[0], "\n ", " "), "\n") {
+		if starts_with(line, name + ": ") { return line[len(name) + 2..] }
+	}
+	return ""
+}
+
+// ---- a server ----
+
+test "a message goes out, and the next one over the same connection" {
+	f := fake([])?
+	m := mail_open(url(f))?
+	mail := hello(["Bob <bob@example.org>", "eve@example.org"])
+	mail.bcc = ["zed@example.org", "bob@example.org"]
+	id := mail_send(m, mail)?
+	got := heard(f)
+	assert got[..6] == ["EHLO [127.0.0.1]", "AUTH PLAIN AGFubkB4AHArdw==", got[2], "RCPT TO:<bob@example.org>", "RCPT TO:<eve@example.org>", "RCPT TO:<zed@example.org>"]
+	assert starts_with(got[2], "MAIL FROM:<shop@example.com> SIZE=") && got[6] == "DATA" && len(got) == 8
+	text := got[7]
+	assert header(text, "Message-ID") == id && ends_with(id, "@example.com>")
+	assert header(text, "To") == "Bob <bob@example.org>, eve@example.org"
+	assert !contains(text, "zed") && !contains(lower(text), "bcc")
+	assert ends_with(text, "\n\nOne\n..two\n...\n")
+	mail_send(m, hello(["bob@example.org"]))?
+	assert starts_with(heard(f)[0], "MAIL FROM:")
+	mail_close(m)
+	assert recv(f.heard, 5000)? == "QUIT"
+	net_stop(f.l)
+}
+
+test "refusals say who, why and whether to try again" {
+	f := fake(["RCPT TO:<bob@example.org>=550 5.1.1 no such user", "RCPT TO:<full@example.org>=452 4.2.2 full", "RCPT TO:<bye@example.org>=421 closing"])?
+	m := mail_open(url(f))?
+	e := error_of(mail_send(m, hello(["eve@example.org", "bob@example.org"]))) or ""
+	assert e == "mail: 127.0.0.1 refused bob@example.org: 550 5.1.1 no such user; the message was sent to nobody (do not try again)"
+	assert !mail_again(e)
+	e = error_of(mail_send(m, hello(["full@example.org"]))) or ""
+	assert e == "mail: 127.0.0.1 refused full@example.org: 452 4.2.2 full (try again)" && mail_again(e)
+	assert mail_again(error_of(mail_send(m, hello(["bye@example.org"]))) or "")
+	assert !contains(join(heard(f), "\n"), "DATA")
+	mail_send(m, hello(["eve@example.org"]))?
+	mail_close(m)
+	net_stop(f.l)
+}
+
+test "a server without TLS gets nothing" {
+	f := fake([])?
+	m := mail_open(replace(url(f), "?tls=off", ""))?
+	e := error_of(mail_send(m, hello(["bob@example.org"]))) or ""
+	assert contains(e, "does not offer TLS") && !mail_again(e)
+	assert heard(f) == ["EHLO [127.0.0.1]"]
+	net_stop(f.l)
+	assert mail_again(error_of(mail_send(m, hello(["bob@example.org"]))) or "")
+}
+
+fn many(m Mailer, k int, out chan str) {
+	for i in 0..5 { send(out, error_of(mail_send(m, hello(["u${k}@example.org"]))) or "") }
+}
+
+test "threads share a Mailer, and showing one shows no password" {
+	f := fake([])?
+	// Several conversations at once.
+	for i in 0..3 { spawn(serve, f) }
+	m := mail_open(url(f))?
+	assert !contains("${m}", "p+w")
+	out := make(chan str)
+	for k in 0..4 { spawn(many, m, k, out) }
+	for i in 0..20 { assert recv(out)? == "" }
+	assert len(filter(heard(f), x => x == "DATA")) == 20
+	mail_close(m)
+	net_stop(f.l)
+}
+
+// ---- a directory ----
+
+struct Kept {
+	eml str
+	mail Mail
+}
+
+// Sends into a new directory, and reads what is there.
+fn keep(mail Mail) !Kept {
+	dir := "${exe_path()}-mail"
+	mail_send(mail_open("dir:" + dir)?, mail)?
+	k := Kept{eml: "", mail: Mail{}}
+	for f in list_dir(dir)? {
+		text := read_file("${dir}/${f}")?
+		if ends_with(f, ".eml") { k.eml = text } else { k.mail = json_decode[Mail](text)? }
+		delete_file("${dir}/${f}")?
+	}
+	delete_dir(dir)?
+	return k
+}
+
+test "names, subjects and texts that are not ASCII" {
+	mail := hello(["São João <joao@example.org>", "\"Lee, Ann\" <ann@example.org>", "I <3 mail <m@example.org>"])
+	mail.subject = "Olá"
+	mail.text = "café = good \nend"
+	k := keep(mail)?
+	assert header(k.eml, "Subject") == "=?UTF-8?B?T2zDoQ==?="
+	assert contains(k.eml, "To: =?UTF-8?B?U8OjbyBKb8Ojbw==?=\r\n <joao@example.org>,\r\n \"Lee, Ann\" <ann@example.org>,\r\n \"I <3 mail\" <m@example.org>\r\n")
+	assert ends_with(k.eml, "quoted-printable\r\n\r\ncaf=C3=A9 =3D good=20\r\nend\r\n")
+	assert k.mail == mail
+}
+
+test "html, a picture in it and a file" {
+	mail := hello(["a@example.org"])
+	mail.html = "<img src=\"cid:logo\">"
+	mail.files = [MailFile{name: "a.pdf", data: "123"}, MailFile{name: "ação.png", data: "\x00\xff", id: "logo"}]
+	k := keep(mail)?
+	order := ["multipart/mixed", "multipart/alternative", "text/plain", "multipart/related", "text/html", "image/png", "Content-ID: <logo>", "inline;\r\n filename*=UTF-8''a%C3%A7%C3%A3o.png\r\n\r\nAP8=\r\n", "application/pdf", "attachment;\r\n filename=\"a.pdf\"\r\n\r\nMTIz\r\n"]
+	at := 0
+	for x in order {
+		at = find_from(k.eml, x, at)
+		assert at > 0
+	}
+	assert k.mail.files == [MailFile{name: "a.pdf"}, MailFile{name: "ação.png", id: "logo"}]
+}
+
+test "headers of one's own" {
+	mail := hello(["a@example.org"])
+	mail.headers = {"List-Unsubscribe": "<https://example.com/u>", "message-id": "<1@example.com>"}
+	assert mail_send(mail_open("dir:${exe_path()}-own")?, mail)? == "<1@example.com>"
+	dir := "${exe_path()}-own"
+	for f in list_dir(dir)? {
+		if ends_with(f, ".eml") { assert header(read_file("${dir}/${f}")?, "List-Unsubscribe") == "<https://example.com/u>" }
+		delete_file("${dir}/${f}")?
+	}
+	delete_dir(dir)?
+}
+
+test "nothing becomes a header or a command of its own" {
+	m := mail_open("dir:never")?
+	evil := "x\r\nBcc: eve@example.org"
+	for i in 0..7 {
+		mail := hello(["a@example.org"])
+		if i == 0 { mail.subject = evil }
+		if i == 1 { mail.from = "${evil} <a@example.org>" }
+		if i == 2 { mail.to = ["a@example.org>\r\nDATA"] }
+		if i == 3 { mail.reply_to = "a@example.org\nX: y" }
+		if i == 4 { mail.headers = {"X": evil} }
+		if i == 5 { mail.headers = {"X\r\nY": "z"} }
+		if i == 6 { mail.files = [MailFile{name: evil, data: "1"}] }
+		e := error_of(mail_send(m, mail)) or ""
+		assert starts_with(e, "mail: ") && !mail_again(e) && !contains(e, "\n")
+	}
+	assert !file_exists("never") && !is_dir("never")
+}
+
+test "addresses" {
+	assert mail_address("Ann Lee <Ann.Lee+x@mail.example.com>")? == "Ann.Lee+x@mail.example.com"
+	assert mail_address(" ann@localhost ")? == "ann@localhost"
+	for bad in ["", "ann", "@x.org", "ann@", "ann@x", "a b@x.org", "a@x..org", ".a@x.org", "a@x.org, b@x.org", "a@x.org\n", "<a@x.org", "a@-x.org", "é@x.org", "a@é.org"] {
+		assert error_of(mail_address(bad)) != none
+	}
+}
+
+test "bad URLs, and no password in their errors" {
+	for bad in ["http://x", "smtp://u:hunter2", "smtp://u:hunter2@example.com?tls=off", "smtp://u:hunter2@example.com?hunter2=1", "smtp://u:hun/ter2@example.com", "smtp://u@example.com", "smtps://u:hunter2@localhost?tls=off", "dir:"] {
+		e := error_of(mail_open(bad)) or ""
+		assert starts_with(e, "mail: bad address of the mail server") && !contains(e, "hun")
+	}
+}
