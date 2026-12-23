@@ -21,7 +21,8 @@ fn main() ! {
 	other[0] = 5
 	ecdsa_sign("P-256", other, other)?
 	if what == "sign384" { ecdsa_sign("P-384", sha384([5]), other)? }
-	x25519_base(other)
+	// The fifth one makes the table that the next ones use.
+	for i in 0..6 { x25519_base(other) }
 	// Long enough for the code that does many blocks at once, and for what is left after it.
 	long := make([]byte, 2700)
 	aes_gcm_seal(other[..16], other[..12], [], long)
@@ -41,6 +42,7 @@ fn main() ! {
 	if what == "public" { n = len(ecdsa_public("P-256", key)?) }
 	if what == "ecdh" { n = len(ecdh("P-256", key, point)?) }
 	if what == "x25519" { n = len(x25519(key, other)) }
+	if what == "x25519 base" { n = len(x25519_base(key)) }
 	if what == "hmac" { n = len(hmac_sha256(key, other)) }
 	if what == "aes" { n = len(aes_gcm_seal(key[..16], other[..12], [], long)) }
 	if what == "chacha" { n = len(chacha20_poly1305_seal(key, other[..12], [], long)) }

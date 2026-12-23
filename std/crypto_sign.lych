@@ -57,11 +57,17 @@ fn __comb(curve str) int {
 	return __ld(slot)
 }
 
+fn __p256_base_hw(acc int, n int, tab int, b int) { }
+
 // acc = the scalar of k words at n times the base point, as X, Y and Z with x = X/Z and
 // y = Y/Z. Additions use the complete formulas for a = -3 (Renes, Costello and Batina, 2016,
 // algorithm 5), which have no special cases; a digit of 0 adds a point like the others and
 // its result is dropped with a mask.
 fn __ec_base(c int, tab int, n int, acc int) {
+	if __ec_fast(c) {
+		__p256_base_hw(acc, n, tab, __c_b(c))
+		return
+	}
 	k := __ld(c + 8)
 	s := k * 8
 	room := make([]int, 10 * k)

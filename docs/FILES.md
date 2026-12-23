@@ -54,7 +54,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 470 | Typed nodes, and conversions between types |
 | cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 630 | Written by tools/gen_stubs.py; do not edit |
+| crypto_code | 1030 | Written by tools/gen_stubs.py; do not edit |
 | doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | elf | 130 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 290 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -169,7 +169,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 380 | Tests of the WebAssembly back end |
 | wasm_waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64 | 490 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 410 | Encoding of x86-64 instructions, labels and jumps |
 | x64_func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
@@ -219,14 +219,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_aes | 250 | Part of std/crypto: the AES block cipher, in constant time without its instructions |
 | crypto_bignum | 250 | Part of std/crypto: big numbers and arithmetic modulo a number |
 | crypto_chacha | 480 | Part of std/crypto: ChaCha20 and Poly1305 |
-| crypto_ecdsa | 360 | Part of std/crypto: the curves P-256 and P-384, and ECDSA signature checks |
+| crypto_ecdsa | 380 | Part of std/crypto: the curves P-256 and P-384, and ECDSA signature checks |
 | crypto_gcm | 310 | Part of std/crypto: AES-GCM |
 | crypto_password | 220 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
 | crypto_rsa | 110 | Part of std/crypto: RSA signature checks |
 | crypto_rsa_sign | 230 | Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time |
 | crypto_sha512 | 110 | Part of std/crypto: SHA-512 and SHA-384 |
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
-| crypto_x25519 | 150 | Part of std/crypto: X25519 |
+| crypto_x25519 | 290 | Part of std/crypto: X25519 |
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
 | db | 350 | Embedded database in one file, with a write-ahead log |
 | db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
