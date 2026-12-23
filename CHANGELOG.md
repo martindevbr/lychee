@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **On Linux a slow handler of `http_serve` no longer delays other connections:** another thread takes over meanwhile. Beside 32 requests that wait 200 ms, the slowest fast answer took 66 ms instead of 1,798. `log_metrics` shows connections, threads, live objects, and the paths whose requests leave values behind.
+
 ## 0.23.0
 
 Sign-in with other providers and passkeys, pages in half the time, and lighter gzip.

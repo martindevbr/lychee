@@ -1,0 +1,19 @@
+// The server of slow.py: / answers at once, /slow waits 200 ms as for a database or a model, and
+// /work keeps a processor busy for about 50 ms.
+import "std/http"
+
+fn handle(req Request) Response {
+	if req.path == "/slow" { sleep(200) }
+	if req.path == "/work" {
+		t := time_ms()
+		while time_ms() - t < 50 { }
+	}
+	return Response{status: 200, body: "hello"}
+}
+
+fn main() ! {
+	port := 8080
+	a := args()
+	if len(a) > 0 { port = parse_int(a[0])? }
+	http_serve(port, handle)?
+}

@@ -12,6 +12,9 @@
 // http_serve(port, handler, state) passes each worker its own copy of state, a value of any
 // type, as the second argument of handler(req, state); channels inside it stay shared.
 //
+// A handler that takes long would hold up the other connections of an event loop. So another
+// thread takes the loop over meanwhile, and the first one ends its request (std/http_seats).
+//
 // The thread that called http_serve only watches: when the program is asked to stop
 // (stopping()), the workers stop accepting, finish the requests in progress, close idle
 // connections and end, and http_serve returns, after 10 seconds at most.
@@ -45,6 +48,16 @@ struct HttpWorker {
 	state int
 	d int
 	defs int
+	// Event loops: the seat of this worker, 0 for a thread that looks for one, and the block that they
+	// share (std/http_seats). The number of the last call of the handler, whether the seat is free since
+	// that took too long, and then the connection that was slow.
+	seat int
+	seats int
+	turn int
+	relieved bool
+	slow int
+	// The path of the last request.
+	path str
 }
 
 // One connection: the raw receive buffer with its unread bytes [start, end), where the
@@ -100,6 +113,10 @@ struct HttpServerConn {
 	idle bool
 	// Address of the client.
 	ip str
+	// The place in the table of std/http_seats, 0 without, and whether only this thread can go on
+	// with the connection.
+	place int
+	held bool
 }
 
 // Serves on port, calling handler for each request, until the program is asked to stop. An
@@ -202,6 +219,7 @@ fn __http_start(w HttpWorker) ! {
 	w.ctl = __salloc(32 + slots * 16 + __HTTP_SEATS * 8)
 	__st(w.ctl + 16, room)
 	__st(w.ctl + 24, slots)
+	__st(__proc_block() + 2360, w.ctl)
 	// From here on, Ctrl+C and SIGTERM ask the server to stop instead of ending the program.
 	stopping()
 	// One socket for all workers, unless each opens its own (SO_REUSEPORT).
@@ -214,6 +232,8 @@ fn __http_start(w HttpWorker) ! {
 	if free { w.port = __os_sock_port(first) }
 	shared := !events || !__os_reuseport(first)
 	w.shared = shared
+	// The plain port has the last seat.
+	if __os_events() { w.seats = __seats_new(n + 1, room) }
 	// The plain port that sends everyone to https has a worker or two of its own.
 	plain := -1
 	if to_https != 0 {
@@ -222,7 +242,7 @@ fn __http_start(w HttpWorker) ! {
 			if free { __st(__proc_block() + 2120, -1) }
 			fail e
 		}
-		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(8), ctl: w.ctl, handler: __http_none, handler2: __http_none2}
+		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(8), ctl: w.ctl, handler: __http_none, handler2: __http_none2, seats: w.seats, seat: w.seats + __SEATS + n * __SEAT}
 		more := 1
 		if !events { more = 2 }
 		__st(r.idle, more)
@@ -234,16 +254,19 @@ fn __http_start(w HttpWorker) ! {
 			// The first worker takes the socket opened here; the others open their own.
 			if i == 0 { w.server = first } else { w.server = -1 }
 		}
+		w.seat = w.seats + __SEATS + i * __SEAT
 		spawn(__http_worker, w)
 	}
 	if free { __st(__proc_block() + 2120, w.port) }
+	// As this thread starts more, they look for a free seat.
+	w.seat = 0
 	if w.tls {
 		h := __http_ways()
 		h.auto()
 	}
 	looked := time_ms()
 	while !stopping() {
-		sleep(50)
+		if __os_events() { __seats_look(w) } else { sleep(50) }
 		if w.tls && time_ms() - looked >= __HTTP_CERT_MS {
 			__http_tls(7, 0, 0, 0, 0)
 			looked = time_ms()
@@ -286,14 +309,21 @@ fn __http_worker(w HttpWorker) {
 	if w.state != 0 { state = __unpack_node(w.state, w.d, w.defs) }
 	__xadd(w.ctl, 1)
 	if __os_events() {
-		s := w.server
-		if s == -1 { s = __http_bind(w.port, true) catch e { -1 } }
-		if s == -1 {
-			__eprint("http_serve: cannot open port ${w.port}\n")
-		} else {
-			__http_loop(s, w, state)
+		if w.seat != 0 {
+			s := w.server
+			if s == -1 { s = __http_bind(w.port, true) catch e { -1 } }
+			if s == -1 {
+				__eprint("http_serve: cannot open port ${w.port}\n")
+			} else {
+				__st(w.seat, __os_poll_new())
+				__st(w.seat + 8, s)
+				__os_poll_add(__ld(w.seat), s)
+				__http_loop(w, state)
+			}
 		}
+		while __seat_next(w) { __http_loop(w, state) }
 		__xadd(w.ctl, -1)
+		__http_ended()
 		return
 	}
 	// The slot where this worker shows the connection it waits on between two requests or for
@@ -322,7 +352,7 @@ fn __http_worker(w HttpWorker) {
 		__os_nodelay(c)
 		// A client that sends nothing for this long loses its connection and its worker.
 		__os_sock_timeout(c, __HTTP_READ_MS)
-		cn := __http_conn_new(c, w)
+		cn := __http_conn_new(c, w, 0)
 		cn.slot = slot
 		while true {
 			st := __http_go(cn, w, state)
@@ -366,52 +396,6 @@ fn __http_linger(cn HttpServerConn) {
 	}
 }
 
-// Starts a worker whose record __http_reap frees after its end. False when the system has no
-// thread to give.
-fn __http_spawn(w HttpWorker) bool {
-	__http_reap()
-	__park = 1
-	spawn(__http_worker, w)
-	t := __park
-	__park = 0
-	if __os_thread(t) { return true }
-	__eprint("http_serve: the system cannot start another thread\n")
-	return false
-}
-
-// Called last by a thread started from a parked record (see __park in the prelude): leaves
-// the record in a list of the process block (+2096 lock, +2104 first).
-fn __http_ended() {
-	t := __me
-	if t == 0 || __ld(t + 8) & 8 == 0 { return }
-	p := __proc_block()
-	__os_lock(p + 2096)
-	__st(t + 16, __ld(p + 2104))
-	__st(p + 2104, t)
-	__os_unlock(p + 2096)
-}
-
-// Frees the records of the threads that have ended.
-fn __http_reap() {
-	p := __proc_block()
-	__os_lock(p + 2096)
-	t := __ld(p + 2104)
-	__st(p + 2104, 0)
-	__os_unlock(p + 2096)
-	while t != 0 {
-		next := __ld(t + 16)
-		__os_join(t)
-		__sfree(__ld(t + 24))
-		__sfree(t)
-		t = next
-	}
-}
-
-// Objects left behind by failed requests after which a worker hands over to a new one.
-fn __http_lost_max() int {
-	return 100000
-}
-
 // Blocking workers wait in recv on idle keep-alive connections: close those, which ends the
 // wait, so that the workers notice the stop. The worker then leaves the socket alone.
 fn __http_wake(w HttpWorker) {
@@ -426,10 +410,12 @@ fn __http_wake(w HttpWorker) {
 	}
 }
 
-// The event loop of one worker: its listening socket and all its connections.
-fn __http_loop(server int, w HttpWorker, state int) {
-	poll := __os_poll_new()
-	__os_poll_add(poll, server)
+// The event loop of one worker: the listening socket and all connections of its seat, or, once it
+// has lost the seat, the connections that it could not leave there.
+fn __http_loop(w HttpWorker, state int) {
+	poll := __ld(w.seat)
+	server := __ld(w.seat + 8)
+	w.turn = __ld(w.seat + 56)
 	conns := make(map[int]HttpServerConn)
 	max_ev := 256
 	ev := __raw(max_ev * 16)
@@ -439,56 +425,49 @@ fn __http_loop(server int, w HttpWorker, state int) {
 	while true {
 		flush()
 		n := __os_poll_wait(poll, ev, max_ev, 250)
-		// Connections silent for too long close, as the read timeout does on Windows.
 		now := time_ms()
-		if now - swept >= 1000 {
+		// Once a second connections silent for too long close, as the read timeout does on Windows.
+		due := now - swept >= 1000
+		if due {
 			swept = now
-			silent := make([]int, 0)
-			for fd, cn in conns {
-				if now - cn.last > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) { append(silent, fd) }
-			}
-			for fd in silent {
-				__os_poll_del(poll, fd)
-				__http_conn_free(conns[fd])
-				delete(conns, fd)
-			}
+			if !w.relieved { __seat_sweep(w, conns) }
 		}
 		if !draining && (stopping() || w.lost > __http_lost_max()) {
 			draining = true
-			__os_poll_del(poll, server)
-			if stopping() {
-				if !w.shared { __os_sock_close(server) }
-			} else {
-				// A new worker takes over the socket; this thread's heap goes back with it.
-				w.server = server
-				spawn(__http_worker, w)
+			if !w.relieved {
+				if stopping() {
+					__os_poll_del(poll, server)
+					__seat_sweep(w, conns)
+					if !w.shared { __os_sock_close(server) }
+				} else {
+					// Another thread takes the seat; the heap of this one goes back with its last connection.
+					w.relieved = true
+					__seat_free(w.seats, w.seat)
+					poll = __seat_leave(w, conns, poll, -1)
+				}
 			}
 			n = 0
 		}
-		if draining {
-			// Connections with no request under way close now, and uploads end where they are.
+		if due || draining {
+			// Draining, connections with no request under way close now, and uploads end where they are.
 			idle := make([]int, 0)
 			for fd, cn in conns {
-				if (cn.end == cn.start && !cn.waiting) || cn.load != none || cn.linger > 1 { append(idle, fd) }
+				quiet := now - cn.last
+				if quiet > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) || (w.relieved && !cn.held && quiet >= 1000) || (draining && ((cn.end == cn.start && !cn.waiting) || cn.load != none || cn.linger > 1)) { append(idle, fd) }
 			}
-			for fd in idle {
-				__os_poll_del(poll, fd)
-				__http_conn_free(conns[fd])
-				delete(conns, fd)
-			}
-			if len(conns) == 0 { break }
+			for fd in idle { __seat_drop(w, conns, poll, fd) }
 		}
 		for i in 0..n {
 			fd := __ld(ev + i * 16)
 			flags := __ld(ev + i * 16 + 8)
-			if fd == server {
+			if fd == server && !w.relieved {
 				while true {
 					c := __os_accept_nb(server)
 					// No descriptor left: a moment for some to close, instead of trying in circles.
 					if c == -1 { sleep(5) }
 					if c < 0 { break }
 					__os_nodelay(c)
-					cn := __http_conn_new(c, w)
+					cn := __http_conn_new(c, w, 0)
 					st := 1
 					if !cn.keep { st = __http_send(cn, w, state) }
 					if st == 2 { __http_linger_nb(cn, now) }
@@ -501,12 +480,14 @@ fn __http_loop(server int, w HttpWorker, state int) {
 				}
 				continue
 			}
+			if !w.relieved && !has(conns, fd) { __seat_sweep(w, conns) }
 			if !has(conns, fd) { continue }
 			cn := conns[fd]
 			alive := true
 			if flags & 2 != 0 && cn.waiting {
 				cn.last = now
 				st := __http_send(cn, w, state)
+				poll = __seat_leave(w, conns, poll, fd)
 				if st < 0 { alive = false }
 				if st > 0 {
 					cn.waiting = false
@@ -544,6 +525,7 @@ fn __http_loop(server int, w HttpWorker, state int) {
 				}
 				if alive && cn.linger < 2 {
 					st := __http_go(cn, w, state)
+					poll = __seat_leave(w, conns, poll, fd)
 					if st < 0 { alive = false }
 					if st == 2 { __http_linger_nb(cn, now) }
 					if st == 0 && !cn.waiting {
@@ -553,13 +535,18 @@ fn __http_loop(server int, w HttpWorker, state int) {
 				}
 				dry = true
 			}
-			if !alive {
-				__os_poll_del(poll, fd)
-				delete(conns, fd)
-				if cn.up != 0 { __http_upgrade(cn, w) }
-				__http_conn_free(cn)
+			if alive {
+				__seat_mark(w, cn)
+				if !w.relieved || cn.held { continue }
+				// Back to the seat, unless the next request may be as slow.
+				cn.last = time_ms()
+				if fd == w.slow && cn.last - now >= 5 && __ld(w.seats + 40) < __SEAT_THREADS / 2 { continue }
+			} else {
+				cn.held = true
 			}
+			__seat_drop(w, conns, poll, fd)
 		}
+		if (draining || w.relieved) && len(conns) == 0 { break }
 	}
 	__rawfree(ev)
 	__os_poll_close(poll)

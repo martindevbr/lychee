@@ -1,0 +1,238 @@
+// Part of std/http: the threads of http_serve, which change places when a handler takes long.
+
+// ---- threads of the server ----
+
+// Starts a worker whose record __http_reap frees after its end. False when the system has no
+// thread to give.
+fn __http_spawn(w HttpWorker) bool {
+	__http_reap()
+	__park = 1
+	spawn(__http_worker, w)
+	t := __park
+	__park = 0
+	if __os_thread(t) { return true }
+	__eprint("http_serve: the system cannot start another thread\n")
+	return false
+}
+
+// Called last by a thread started from a parked record (see __park in the prelude): leaves
+// the record in a list of the process block (+2104 first).
+fn __http_ended() {
+	t := __me
+	if __ld(t + 8) & 8 == 0 { return }
+	at := __proc_block() + 2104
+	while true {
+		next := __ld(at)
+		__st(t + 16, next)
+		if __cas(at, next, t) == next { return }
+	}
+}
+
+// Frees the records of the threads that have ended.
+fn __http_reap() {
+	t := __xchg(__proc_block() + 2104, 0)
+	while t != 0 {
+		next := __ld(t + 16)
+		__os_join(t)
+		__sfree(__ld(t + 24))
+		__sfree(t)
+		t = next
+	}
+}
+
+// Objects left behind by failed requests after which a worker hands over to a new one.
+fn __http_lost_max() int {
+	return 100000
+}
+
+// ---- seats: a slow handler does not hold up others ----
+// On Linux each worker sits at an event loop with its connections. When a handler has not
+// returned after 5 to 10 ms, the thread of http_serve declares the seat free, and another thread
+// takes it, one without a seat or a new one: the epoll set, the listening socket and every
+// connection that waits for its next request. The first thread keeps the connection that it
+// answers, and those with half a request, an upload or an answer on the way; each goes back to
+// the seat once it waits again, but the slow one stays while its requests take long, or each of
+// them would stop the seat for these 5 to 10 ms. So requests that wait hold a thread each, up to
+// __SEAT_THREADS, and nothing else.
+//
+// Threads share nothing, so all of this is in one block of shared memory, HttpWorker.seats:
+//   +0 how many seats. +8 the table of connections, by descriptor. +16 how many places it has.
+//   +32 threads that wait for a seat. +40 threads beyond one
+//   for each seat. +48 1 while the thread of http_serve sleeps, and the next call has to wake it.
+//   +56 a lock, for connections that go to and from a seat. +72 counts the wakes of threads
+//   without a seat. +80 1 when handlers may take as long as they like (__http_alone)
+// and from __SEATS on the seats, __SEAT bytes each:
+//   +0 the epoll set. +8 the listening socket. +16 the number of the call of the handler that
+//   runs now, 0 none, -1 when the seat is free, -2 while it is made free. +24 the connection of
+//   that call. +32 the highest descriptor of its connections. +40 the number of the last call at the last look. +48 1 when there may be
+//   connections that no thread at the seat has a record of. +56 the number of the last call.
+// A connection in the table, __PLACE bytes:
+//   +0 0 for none, 1 when it waits for a request and any thread at the seat can go on with it, 2
+//   when one thread has it for itself: then a thread that has left the seat has taken it along,
+//   out of the epoll set. +8 the block of its TLS, or 0. +16 when it was last heard of. +24 its
+//   seat. +32 HttpServerConn.seat.
+
+const __SEATS = 96
+const __SEAT = 64
+const __PLACE = 64
+const __SEAT_THREADS = 512
+
+fn __seats_new(n int, room int) int {
+	all := __salloc(__SEATS + n * __SEAT)
+	size := 2 * room + 8192
+	table := __os_pages(size * __PLACE)
+	if table == 0 { __os_exit(4) }
+	__st(all, n)
+	__st(all + 8, table)
+	__st(all + 16, size)
+	__st(all + 80, __xchg(__proc_block() + 2296, 0))
+	return all
+}
+
+// The next http_serve keeps its threads where they are.
+fn __http_alone() {
+	__st(__proc_block() + 2296, 1)
+}
+
+// What the thread of http_serve does until the program is asked to stop: a call that was there
+// at the last look too loses its seat, and a free seat gets a thread. Then it waits 5 ms, or, when no
+// handler was called since the last look, until one is, but 50 ms at most to see a stop.
+fn __seats_look(w HttpWorker) {
+	all := w.seats
+	busy := false
+	for i in 0..__ld(all) {
+		seat := all + __SEATS + i * __SEAT
+		call := __get_shared(seat + 16)
+		last := __ld(seat + 56)
+		same := last == __ld(seat + 40)
+		__st(seat + 40, last)
+		if call != 0 || !same { busy = true }
+		if call > 0 && same && __ld(all + 32) + __SEAT_THREADS > __ld(all + 40) && __ld(all + 80) == 0 && __cas(seat + 16, call, -2) == call {
+			__st(__ld(all + 8) + __ld(seat + 24) * __PLACE, 2)
+			__seat_free(all, seat)
+			call = -1
+		}
+		if call != -1 { continue }
+		// Woken or new: whoever comes first takes it. If nobody does, the next look tries again.
+		if __ld(all + 32) > 0 {
+			__os_wake(all + 72)
+		} else {
+			__xadd(all + 40, 1)
+			if !__http_spawn(w) { __xadd(all + 40, -1) }
+		}
+	}
+	if busy {
+		sleep(5)
+		return
+	}
+	__st(all + 48, 1)
+	__os_nap(all + 48, 1, 50)
+	__st(all + 48, 0)
+}
+
+// Declares a seat free. The connections that its thread keeps leave the epoll set, which would
+// report them to the next one without end.
+fn __seat_free(all int, seat int) {
+	__os_lock(all + 56)
+	for fd in 0..__ld(seat + 32) + 1 {
+		e := __ld(all + 8) + fd * __PLACE
+		if __ld(e + 24) == seat && __ld(e) == 2 { __os_poll_del(__ld(seat), fd) }
+	}
+	__os_unlock(all + 56)
+	__st(seat + 48, 1)
+	__set_shared(seat + 16, -1)
+}
+
+// Waits for a free seat and takes it. False when the thread should end: it had no luck ten
+// times, in ten seconds at most, or the server stops.
+fn __seat_next(w HttpWorker) bool {
+	all := w.seats
+	turns := 0
+	w.relieved = false
+	w.slow = 0
+	while !stopping() && w.lost <= __http_lost_max() && turns < 10 {
+		turns += 1
+		wakes := __ld(all + 72) & 0xFFFFFFFF
+		for i in 0..__ld(all) {
+			w.seat = all + __SEATS + i * __SEAT
+			if __cas(w.seat + 16, -1, 0) == -1 { return true }
+		}
+		__xadd(all + 32, 1)
+		__os_nap(all + 72, wakes, 1000)
+		__xadd(all + 32, -1)
+	}
+	__xadd(all + 40, -1)
+	return false
+}
+
+// After the handler for a connection: when this thread has lost its seat meanwhile, an epoll set of
+// its own with the connections that stay with it, else the one of the seat.
+fn __seat_leave(w HttpWorker, conns map[int]HttpServerConn, poll int, now int) int {
+	if !w.relieved || w.slow != 0 { return poll }
+	w.slow = now
+	while __get_shared(w.seat + 16) == -2 { __pause() }
+	poll = __os_poll_new()
+	for fd in keys(conns) {
+		cn := conns[fd]
+		if fd == now { cn.held = true }
+		if cn.held {
+			__os_poll_add(poll, fd)
+			if cn.waiting { __os_poll_out(poll, fd, true) }
+		} else {
+			delete(conns, fd)
+			__seat_forget(cn)
+		}
+	}
+	return poll
+}
+
+// Ends the record of a connection that goes on elsewhere.
+fn __seat_forget(cn HttpServerConn) {
+	cn.place = 0
+	cn.fd = -1
+	cn.ctl = 0
+	cn.tls = none
+	__http_conn_free(cn)
+}
+
+// A connection leaves this thread: it closes, or it waits for a request and goes back to the
+// seat that the thread has left.
+fn __seat_drop(w HttpWorker, conns map[int]HttpServerConn, poll int, fd int) {
+	cn := conns[fd]
+	__os_poll_del(poll, fd)
+	delete(conns, fd)
+	if cn.up != 0 { __http_upgrade(cn, w) }
+	if cn.held || !w.relieved || stopping() {
+		__http_conn_free(cn)
+		return
+	}
+	e := cn.place
+	__seat_forget(cn)
+	__os_lock(w.seats + 56)
+	__set_shared(e, 1)
+	__os_poll_add(__ld(w.seat), fd)
+	__os_unlock(w.seats + 56)
+	__set_shared(w.seat + 48, 1)
+}
+
+// Takes the connections at the seat that nobody has a record of.
+fn __seat_sweep(w HttpWorker, conns map[int]HttpServerConn) {
+	if __xchg(w.seat + 48, 0) == 0 { return }
+	for fd in 0..__ld(w.seat + 32) + 1 {
+		e := __ld(w.seats + 8) + fd * __PLACE
+		if __ld(e + 24) == w.seat && __get_shared(e) == 1 && !has(conns, fd) { conns[fd] = __http_conn_new(fd, w, e) }
+	}
+}
+
+// After each event: whether another thread could go on with the connection.
+fn __seat_mark(w HttpWorker, cn HttpServerConn) {
+	// A file on its way and answers held back wait too, and what lingers is not kept.
+	cn.held = cn.end != cn.start || cn.waiting || cn.load != none || !cn.keep
+	if s := cn.tls {
+		// Input that TLS has taken in is answered by now, or the connection waits.
+		if s.step != 3 { cn.held = true }
+		__st(cn.place + 8, s.t)
+	}
+	__st(cn.place + 16, cn.last)
+	if !w.relieved { __set_shared(cn.place, 1 + int(cn.held)) }
+}

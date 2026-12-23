@@ -441,6 +441,14 @@ fn __os_events() bool {
 	return true
 }
 
+// Sleeps while the lower half of the word at p is `was`, until __os_wake(p), for ms at most.
+fn __os_nap(p int, was int, ms int) {
+	tv := __scratch()
+	__st(tv, ms / 1000)
+	__st(tv + 8, ms % 1000 * 1000000)
+	__syscall(202, p, 128, was, tv, 0, 0)
+}
+
 // SO_REUSEPORT: every worker opens its own listening socket on the port.
 fn __os_reuseport(s int) bool {
 	one := __scratch()

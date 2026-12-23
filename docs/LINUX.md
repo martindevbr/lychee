@@ -59,7 +59,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - `write_file` and `append_file` create files with mode 644, and `make_dir` creates directories with mode 755, both reduced by the process umask.
 - `std/http` sets `SO_REUSEADDR` on the listening socket, so a server can be restarted at once on the same port. A client that closes the connection early does not end the server: sending uses `MSG_NOSIGNAL`.
 - Threads are made with the `clone` system call, each with an 8 MB stack mapped by the program and a guard page. The FS base of each thread points at its own copy of the library's globals. `exit()` from any thread ends the whole process (`exit_group`).
-- `http_serve` gives each worker its own listening socket with `SO_REUSEPORT` and an `epoll` loop; Windows uses a thread per connection instead. A handler that takes long therefore delays the other connections of its worker on Linux only.
+- `http_serve` gives each worker its own listening socket with `SO_REUSEPORT` and an `epoll` loop; Windows uses a thread per connection instead. When a handler takes long, another thread takes over the loop of its worker ([http_seats.lych](../std/http_seats.lych)).
 - `cpus()` counts the processors in the affinity mask of the process, so it follows `taskset`.
 - Writing to a closed pipe on standard output ends the program with `SIGPIPE`, as for any Linux command (`prog | head -1`).
 - `time_ms()` reads `CLOCK_MONOTONIC`. On both systems only differences are meaningful.
