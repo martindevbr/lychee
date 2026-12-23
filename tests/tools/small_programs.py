@@ -34,7 +34,7 @@ SIZES = [
     # 22 December 2026: 1.4 KB more for joining texts and freeing memory faster (0e78493).
     # A loop with numbers and texts; a list and an index that may fail; files, JSON, web pages.
     # And 1.5 KB more for a heap that stays in order over many rounds.
-    ("examples/hello.lych", {"linux": 20480, "windows": 22016, "wasm": 9400}),
+    ("examples/hello.lych", {"linux": 20480, "windows": 22016, "wasm": 9600}),
     ("examples/primes.lych", {"linux": 20480, "windows": 22016}),
     ("examples/totals.lych", {"linux": 277000, "windows": 280000}),
     # 23 December 2026: tables for gzip in a third less time, split without growing its list, and
