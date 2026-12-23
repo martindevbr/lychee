@@ -17,32 +17,32 @@ fn parse(src str, file str) Parsed {
 // The same for a file that is only compiled: without its comments, and without how the items of
 // calls and lists are laid out, which is what printing a tree needs.
 fn parse_plain(src str, file str) Parsed {
-	lx := lexer_new(src, 1, 1, lex_words())
+	lx := lexer_new(src, 1, 1)
 	lx.internal = file == "<json>"
 	lx.plain = true
 	lex_run(lx) catch e {
 		d := Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix}
 		return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]}
 	}
-	return parse_as(lx.toks, file, false, true)
+	r := parse_as(lx.toks, file, false, true, shallow(lx))
+	r.toks = [lx.toks]
+	return r
 }
 
 // Lexes and parses a file of the library without the bodies of its functions.
 fn parse_outline(src str, file str) Parsed {
-	words := lex_words()
-	lx := lex_outline(src, file, words)
+	lx := lex_outline(src, file)
 	if len(lx.diags) > 0 { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: lx.diags} }
-	r := parse_as(lx.toks, file, false, true)
+	r := parse_as(lx.toks, file, false, true, lx.shallow)
 	r.src = src
 	r.unread = lx.unread
-	r.words = words
 	r.toks = [lx.toks]
 	return r
 }
 
 // Parses a body that was left unread. Its nodes get the next ids of the file.
 fn parse_body(r Parsed, u Unread, diags []Diag) Block {
-	lx := lexer_new(r.src[u.start..u.end], u.line, u.col, r.words or lex_words())
+	lx := lexer_new(r.src[u.start..u.end], u.line, u.col)
 	lx.plain = true
 	lex_run(lx) catch e {
 		append(diags, Diag{file: r.file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
@@ -103,7 +103,7 @@ fn too_deep(toks []Tok, file str, outside int) ?Diag {
 			while j < len(toks) && toks[j].kind == TK_COMMENT { j += 1 }
 			if j >= len(toks) || !(toks[j].kind == TK_NL || (toks[j].kind == TK_KW && toks[j].text == "else")) { elses[depth] = 0 }
 		} else if t.kind == TK_STR {
-			parts := t.parts or []
+			parts := tok_parts(t)
 			if len(parts) > 2 * CHAIN { return long(t, file, "values in one text") }
 			for p in parts {
 				if p.code {
@@ -120,11 +120,13 @@ fn too_deep(toks []Tok, file str, outside int) ?Diag {
 // Parses a file from its tokens. With `recover`, every item and statement that parsed is kept
 // beside the errors.
 fn parse_tokens(toks []Tok, file str, recover bool) Parsed {
-	return parse_as(toks, file, recover, false)
+	return parse_as(toks, file, recover, false, false)
 }
 
-fn parse_as(toks []Tok, file str, recover bool, plain bool) Parsed {
-	if d := too_deep(toks, file, 0) { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]} }
+fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed {
+	if !shallow {
+		if d := too_deep(toks, file, 0) { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]} }
+	}
 	enums := make(map[str]bool)
 	for k, t in toks {
 		// With `{` or `[` after the name it is not a field called `enum`.
@@ -351,7 +353,7 @@ fn skip_members(p Parser) {
 // A string literal without interpolation, as written between the quotes.
 fn plain_string(p Parser, what str) !str {
 	t := tok(p)
-	parts := t.parts or []
+	parts := tok_parts(t)
 	if len(parts) == 1 && !parts[0].code {
 		next(p)
 		return parts[0].raw

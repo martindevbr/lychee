@@ -1,6 +1,7 @@
 // Tests for the text form of every type and for empty list literals.
 // Run with: lychee test tests/text.lych
 import "std/fs"
+import "std/host"
 
 enum Light {
 	Off
@@ -147,5 +148,75 @@ test "a short text in memory used before ends with a zero byte, as the system wa
 		junk = []
 		name := "tests/text.lych"[..n % 6] + "tests/text.lych"[n % 6..]
 		assert file_exists(name) && file_exists("${name[..5]}/${name[6..]}") && file_exists(lower(upper(name)))
+	}
+}
+
+// The ranges of RFC 3629, one character at a time.
+fn plain_utf8(s str) bool {
+	i := 0
+	while i < len(s) {
+		a := int(s[i])
+		more := 0
+		low := 0x80
+		high := 0xBF
+		if a >= 0x80 {
+			if a < 0xC2 || a > 0xF4 { return false }
+			more = 1
+			if a >= 0xE0 { more = 2 }
+			if a >= 0xF0 { more = 3 }
+			if a == 0xE0 { low = 0xA0 }
+			if a == 0xED { high = 0x9F }
+			if a == 0xF0 { low = 0x90 }
+			if a == 0xF4 { high = 0x8F }
+		}
+		for k in 1..more + 1 {
+			if i + k >= len(s) || s[i + k] < low || s[i + k] > high { return false }
+			low = 0x80
+			high = 0xBF
+		}
+		i += more + 1
+	}
+	return true
+}
+
+test "the check for UTF-8 takes what the standard takes, at every length and offset" {
+	assert host_utf8("") && host_utf8("ação 漢字 😀") && !host_utf8("\xED\xA0\x80") && !host_utf8("\xC0\x80") && !host_utf8("\xF4\x90\x80\x80")
+	// Every first byte with the seconds and thirds at the edges of the ranges, whole and cut off.
+	edges := [0, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xFF]
+	tails := [""]
+	for x in edges {
+		append(tails, chr(byte(x)))
+		for y in edges {
+			append(tails, chr(byte(x)) + chr(byte(y)))
+			append(tails, chr(byte(x)) + chr(byte(y)) + "\x80")
+			append(tails, chr(byte(x)) + chr(byte(y)) + "\xC0")
+		}
+	}
+	good := 0
+	for a in 0..256 {
+		for t in tails {
+			s := chr(byte(a)) + t
+			want := plain_utf8(s)
+			if want { good += 1 }
+			if host_utf8(s) != want { assert bytes(s) == [] }
+		}
+	}
+	assert good > 1000
+	// A character or a wrong byte at each place among ASCII, in texts of each length, so that it
+	// lies in, across and behind the eight bytes that are read at once.
+	pieces := ["é", "漢", "😀", "\x80", "\xC3", "\xE6\xBC", "\xF0\x9F\x98", "\xED\xA0\x80", "\xE0\x80\x80", "\xFF"]
+	for n in 0..35 {
+		for at in 0..n + 1 {
+			for p in pieces {
+				s := repeat("a", at) + p + repeat("b", n - at)
+				if host_utf8(s) != plain_utf8(s) { assert bytes(s) == [] }
+				// The same where the text begins at another address and more text follows.
+				longer := "xyz" + s + "\x80"
+				for from in 0..4 {
+					cut := longer[from..len(longer) - 1]
+					if host_utf8(cut) != plain_utf8(cut) { assert bytes(cut) == [] }
+				}
+			}
+		}
 	}
 }

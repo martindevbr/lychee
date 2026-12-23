@@ -58,7 +58,7 @@ fn __xlsx_named(name str, names map[str]bool) ! {
 	for c in name {
 		if c < 32 || contains("[]:*?/\\", chr(c)) { fail "xlsx: the name of a sheet cannot have [ ] : * ? / or \\: ${name}" }
 	}
-	if !__zip_utf8(name) || __xlsx_letters(name) > 31 { fail "xlsx: the name of a sheet has 31 letters at most: ${name}" }
+	if !__is_utf8(name) || __xlsx_letters(name) > 31 { fail "xlsx: the name of a sheet has 31 letters at most: ${name}" }
 	if name[0] == '\'' || name[len(name) - 1] == '\'' { fail "xlsx: the name of a sheet cannot start or end with ': ${name}" }
 	if has(names, lower(name)) { fail "xlsx: two sheets with the name ${name}" }
 	names[lower(name)] = true
@@ -69,7 +69,7 @@ fn __xlsx_named(name str, names map[str]bool) ! {
 fn __xlsx_page(sheet Sheet, looks XlsxLooks) !str {
 	if len(sheet.rows) > __XLSX_ROWS { fail "more than ${__XLSX_ROWS} rows" }
 	for f in sheet.formats {
-		if len(f) > 255 || !__zip_utf8(f) || any(bytes(f), c => c < 32) { fail "a format that spreadsheets do not take" }
+		if len(f) > 255 || !__is_utf8(f) || any(bytes(f), c => c < 32) { fail "a format that spreadsheets do not take" }
 	}
 	out := make([]byte, 0)
 	push(out, "${__XLSX_HEAD}<worksheet xmlns=\"${__XLSX_MAIN}\">")
@@ -125,7 +125,7 @@ fn __xlsx_cell(out []byte, looks XlsxLooks, cell str, format str, head bool) ! {
 			}
 		}
 	}
-	if !__zip_utf8(cell) { fail "the text is not UTF-8" }
+	if !__is_utf8(cell) { fail "the text is not UTF-8" }
 	if __xlsx_letters(cell) > 32767 { fail "more than 32,767 letters, all that a cell holds" }
 	look := " "
 	if head { look = "b" } else if format == "text" { look = " @" }

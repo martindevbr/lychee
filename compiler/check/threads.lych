@@ -98,7 +98,7 @@ fn thread_builtin(c Ck, name str, args []tree.TE, pos int, fok bool) ?tree.TE {
 			vals := make([]tree.TE, 0)
 			for k, p in ps {
 				v := lit_to_float(c, args[k + 1], p)
-				ck_want(c, v, p, "value ${k + 1} passed to the thread")
+				if v.ty != p { ck_want(c, v, p, "value ${k + 1} passed to the thread") }
 				append(vals, v)
 			}
 			return spawn_many(c, f, vals, pos)

@@ -67,14 +67,14 @@ fn items_new(p Parser) Items {
 
 // True when the current token starts a line after the previous token ended.
 fn line_break(p Parser) bool {
-	return p.i > 0 && tok(p).line > p.toks[p.i - 1].end_line
+	return p.i > 0 && tok(p).line > end_line(p.toks[p.i - 1])
 }
 
 // Gives the comments passed over since the previous item: one at the end of the previous
 // item's line becomes its trail, the others go to out (lines above what comes next).
 fn items_comments(p Parser, it Items, out []str) []str {
 	for c in p.pending {
-		if !c.own_line && len(it.trails) > 0 && it.trails[len(it.trails) - 1] == "" {
+		if !own_line(c) && len(it.trails) > 0 && it.trails[len(it.trails) - 1] == "" {
 			it.trails[len(it.trails) - 1] = c.text
 		} else {
 			append(out, c.text)
@@ -273,10 +273,10 @@ fn take_lead(p Parser, first bool) []str {
 	if p.plain { return p.no_lines }
 	out := make([]str, 0)
 	for c in p.pending {
-		if c.blank && !(first && len(out) == 0) { append(out, "") }
+		if blank(c) && !(first && len(out) == 0) { append(out, "") }
 		append(out, c.text)
 	}
-	if tok(p).blank && !(first && len(out) == 0) { append(out, "") }
+	if blank(tok(p)) && !(first && len(out) == 0) { append(out, "") }
 	if len(p.pending) > 0 { p.pending = [] }
 	return out
 }
@@ -287,7 +287,7 @@ fn take_trail(p Parser) str {
 	n := len(p.pending)
 	if n == 0 { return "" }
 	c := p.pending[n - 1]
-	if c.own_line { return "" }
+	if own_line(c) { return "" }
 	remove(p.pending, n - 1)
 	return c.text
 }
@@ -297,7 +297,7 @@ fn take_tail(p Parser, first bool) []str {
 	if p.plain { return p.no_lines }
 	out := make([]str, 0)
 	for c in p.pending {
-		if c.blank && !(first && len(out) == 0) { append(out, "") }
+		if blank(c) && !(first && len(out) == 0) { append(out, "") }
 		append(out, c.text)
 	}
 	if len(p.pending) > 0 { p.pending = [] }

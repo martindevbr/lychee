@@ -142,8 +142,10 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 	c.m.via_method = false
 	deferred := make([]bool, 0)
 	args := make([]tree.TE, 0)
+	wants := expect_all(c, name)
 	for k, u in us {
-		want := expect_arg(c, name, [], k)
+		want := -1
+		if k < len(wants) { want = wants[k] }
 		if k == 1 && len(us) == 3 && name == "http_serve" { want = expect_arg(c, name, [te_bad(), te_bad(), te_bad()], k) }
 		d := deferrable(c, u) || lifts(c, u, want)
 		append(deferred, d)
@@ -333,7 +335,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	out := make([]tree.TE, 0)
 	for k, a in args {
 		a = lit_to_float(c, a, ptys[k])
-		ck_want(c, a, ptys[k], "argument '${g.params[k]}' of ${name}")
+		if a.ty != ptys[k] { ck_want(c, a, ptys[k], "argument '${g.params[k]}' of ${name}") }
 		if tree.tt_is_fn(c.tt, ptys[k]) { goes_alone(c, gname, k, a) }
 		append(out, a)
 	}
@@ -490,7 +492,7 @@ fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos
 	out := make([]tree.TE, 0)
 	for k, a in args {
 		a = lit_to_float(c, a, ptys[k])
-		ck_want(c, a, ptys[k], "value of variant ${vname}")
+		if a.ty != ptys[k] { ck_want(c, a, ptys[k], "value of variant ${vname}") }
 		append(out, a)
 	}
 	return te_at(tree.TeEnum(v.tag, out), it, pos)

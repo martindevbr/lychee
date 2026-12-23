@@ -29,7 +29,7 @@ fn flatten(toks []Tok, nested bool, out []Tok) {
 	for t in toks {
 		if t.kind == TK_COMMENT || (nested && (t.kind == TK_NL || t.kind == TK_EOF)) { continue }
 		append(out, t)
-		for p in (t.parts or []) {
+		for p in tok_parts(t) {
 			if p.code { flatten(p.toks, true, out) }
 		}
 	}
@@ -50,7 +50,7 @@ fn fx_lex(src str, file str, diags []Diag) []Tok {
 		lines[k] = repeat(" ", len(lines[k]))
 		text = join(lines, "\n")
 	}
-	return [Tok{kind: TK_EOF, line: 1, col: 1, end_line: 1}]
+	return [Tok{kind: TK_EOF, line: 1, col: 1}]
 }
 
 // Makes names of the keywords that name a field, in a struct literal and at the start of a line

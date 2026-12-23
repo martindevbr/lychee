@@ -20,8 +20,9 @@ fn ck_expr(c Ck, u U) tree.TE {
 	c.discard = false
 	expect := c.expect
 	c.expect = -1
-	r := kind(c, u, fok, discard, expect)
-	e := tree.TE{k: r.k, ty: r.ty, pos: u.pos}
+	e := kind(c, u, fok, discard, expect)
+	// What is made here is the node of this place already; one of another place gets its own.
+	if e.pos != u.pos { e = tree.TE{k: e.k, ty: e.ty, pos: u.pos} }
 	if c.recording { note(c, u, e) }
 	return e
 }

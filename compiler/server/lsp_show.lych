@@ -304,7 +304,7 @@ fn diag(a Check, x LsDiag) str {
 // The text of a string token, with `${...}` for the code in it.
 fn str_text(t syntax.Tok) str {
 	out := ""
-	for p in (t.parts or []) {
+	for p in syntax.tok_parts(t) {
 		if p.code { out += "\${...}" } else { out += paths.lossy(check.unescape(p.raw)) }
 	}
 	return out

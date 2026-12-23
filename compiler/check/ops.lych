@@ -129,7 +129,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 		}
 		if at >= 0 {
 			e = lit_to_float(c, e, dtys[at])
-			ck_want(c, e, dtys[at], "field '${fname}'")
+			if e.ty != dtys[at] { ck_want(c, e, dtys[at], "field '${fname}'") }
 			append(idx, at)
 		} else {
 			error(c, e.pos, "E022", "${name} has no field '${fname}'", "fields: ${join(def, ", ")}")
@@ -230,8 +230,8 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 		return te_concat(a, b, pos)
 	}
 	if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" {
-		ck_want(c, l, tree.TY_INT, "left operand of '${op}'")
-		ck_want(c, r, tree.TY_INT, "right operand of '${op}'")
+		if l.ty != tree.TY_INT { ck_want(c, l, tree.TY_INT, "left operand of '${op}'") }
+		if r.ty != tree.TY_INT { ck_want(c, r, tree.TY_INT, "right operand of '${op}'") }
 		return te_at(tree.TeBinary(op, l, r), tree.TY_INT, pos)
 	}
 	if op == "==" || op == "!=" {
@@ -279,11 +279,11 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 		return te_at(tree.TeBinary(op, cmp, te_int(0, pos)), tree.TY_BOOL, pos)
 	}
 	if cmp_op(op) {
-		ck_want(c, l, tree.TY_INT, "left operand of '${op}'")
-		ck_want(c, r, tree.TY_INT, "right operand of '${op}'")
+		if l.ty != tree.TY_INT { ck_want(c, l, tree.TY_INT, "left operand of '${op}'") }
+		if r.ty != tree.TY_INT { ck_want(c, r, tree.TY_INT, "right operand of '${op}'") }
 		return te_at(tree.TeBinary(op, l, r), tree.TY_BOOL, pos)
 	}
-	ck_want(c, l, tree.TY_BOOL, "left operand of '${op}'")
-	ck_want(c, r, tree.TY_BOOL, "right operand of '${op}'")
+	if l.ty != tree.TY_BOOL { ck_want(c, l, tree.TY_BOOL, "left operand of '${op}'") }
+	if r.ty != tree.TY_BOOL { ck_want(c, r, tree.TY_BOOL, "right operand of '${op}'") }
 	return te_at(tree.TeBinary(op, l, r), tree.TY_BOOL, pos)
 }

@@ -43,13 +43,21 @@ fn restore(c Ck, f Frame) {
 
 // The slot of a name in the blocks that are open, the innermost first, or -1.
 fn scope_lookup(scopes Locals, name str) int {
-	names := scopes.names
-	k := len(names) - 1
+	marks := scopes.words
+	word := name_word(name)
+	k := len(marks) - 1
 	while k >= 0 {
-		if names[k] == name { return scopes.slots[k] }
+		if marks[k] == word && scopes.names[k] == name { return scopes.slots[k] }
 		k -= 1
 	}
 	return -1
+}
+
+// A number that tells most names apart: length, first, middle and last byte.
+fn name_word(s str) int {
+	n := len(s)
+	if n == 0 { return 0 }
+	return n << 24 | s[0] | s[n / 2] << 8 | s[n - 1] << 16
 }
 
 fn not_found(pos int) tree.TE {
@@ -252,6 +260,7 @@ fn pop(c Ck) {
 	remove(s.marks, len(s.marks) - 1)
 	while len(s.names) > from {
 		remove(s.names, len(s.names) - 1)
+		remove(s.words, len(s.words) - 1)
 		remove(s.slots, len(s.slots) - 1)
 	}
 }
@@ -270,6 +279,7 @@ fn declare(c Ck, name str, ty int, pos int) int {
 	append(c.slot_names, name)
 	if c.recording { note_decl(c, name, slot, ty, pos) }
 	append(s.names, name)
+	append(s.words, name_word(name))
 	append(s.slots, slot)
 	return slot
 }

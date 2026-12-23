@@ -133,6 +133,10 @@ fn utf8_at(s str, i int) int {
 
 // True when the text is UTF-8 throughout.
 fn is_utf8(s str) bool {
+	// Most files are ASCII throughout, which this loop finds many bytes at a time.
+	all := 0
+	for c in s { all = all | c }
+	if all < 128 { return true }
 	i := 0
 	while i < len(s) {
 		if s[i] < 128 {

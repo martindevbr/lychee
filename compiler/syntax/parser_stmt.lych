@@ -6,7 +6,7 @@ fn block(p Parser) !Block {
 	saved := p.no_struct
 	p.no_struct = false
 	b := Block{stmts: make([]Stmt, 0), inline: true, open: "", tail: p.no_lines}
-	if len(p.pending) > 0 && !p.pending[0].own_line {
+	if len(p.pending) > 0 && !own_line(p.pending[0]) {
 		b.open = p.pending[0].text
 		remove(p.pending, 0)
 		b.inline = false

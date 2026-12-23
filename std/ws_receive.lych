@@ -144,7 +144,7 @@ fn __ws_message(ws Ws, core int, rd int, msg []byte) !int {
 			continue
 		}
 		if b0 < 128 { continue }
-		if op == 1 && !__ws_utf8(__buf(__addr(msg)), len(msg)) { __ws_refuse(core, 1007, "text is not UTF-8")? }
+		if op == 1 && !__utf8(__buf(__addr(msg)), len(msg)) { __ws_refuse(core, 1007, "text is not UTF-8")? }
 		return op
 	}
 }
@@ -167,7 +167,7 @@ fn __ws_control(core int, code int, p int, n int) ! {
 	if n > 1 {
 		c = (__ldb(p) << 8) | __ldb(p + 1)
 		if !__ws_code_ok(c) { __ws_refuse(core, 1002, "bad close code")? }
-		if !__ws_utf8(p + 2, n - 2) { __ws_refuse(core, 1007, "close reason is not UTF-8")? }
+		if !__utf8(p + 2, n - 2) { __ws_refuse(core, 1007, "close reason is not UTF-8")? }
 		if n > 2 { why = " " + __http_str(p + 2, n - 2) }
 	}
 	// Nothing when this side closed first: then this is the answer.
@@ -387,39 +387,4 @@ fn __ws_unmask(p int, n int, key int) {
 		__stb(p + i, __ldb(p + i) ^ ((key >> ((i & 7) * 8)) & 255))
 		i += 1
 	}
-}
-
-// Whether n bytes are UTF-8: no overlong forms, no surrogates, nothing above U+10FFFF.
-fn __ws_utf8(p int, n int) bool {
-	i := 0
-	while i < n {
-		// Eight bytes of ASCII at a time: the high bit of each is 0.
-		while i + 8 <= n && (__ld(p + i) & -9187201950435737472) == 0 { i += 8 }
-		if i >= n { return true }
-		c := __ldb(p + i)
-		i += 1
-		if c < 128 { continue }
-		more := 1
-		lo := 128
-		hi := 191
-		if c < 0xC2 || c > 0xF4 { return false }
-		if c >= 0xF0 {
-			more = 3
-			if c == 0xF0 { lo = 0x90 }
-			if c == 0xF4 { hi = 0x8F }
-		} else if c >= 0xE0 {
-			more = 2
-			if c == 0xE0 { lo = 0xA0 }
-			if c == 0xED { hi = 0x9F }
-		}
-		if i + more > n { return false }
-		for k in 0..more {
-			b := __ldb(p + i)
-			if b < lo || b > hi { return false }
-			lo = 128
-			hi = 191
-			i += 1
-		}
-	}
-	return true
 }

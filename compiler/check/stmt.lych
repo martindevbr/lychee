@@ -58,7 +58,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 				ty = at
 				valid_type(c, ty, pos, false)
 				e = lit_to_float(c, e, ty)
-				ck_want(c, e, ty, "value of '${name}'")
+				if e.ty != ty { ck_want(c, e, ty, "value of '${name}'") }
 			} else if ty == tree.TY_NONE {
 				error(c, pos, "E018", "cannot infer the type of '${name}' from none", "write `var ${name} ?Type = none`")
 				ty = tree.TY_ERR

@@ -421,6 +421,16 @@ fn lift(c Ck, fname str, sig Sig, pos int) tree.TE {
 	return te_at(tree.TeFuncRef(name), tree.tt_fn(c.tt, sig.ptys, sig.ret, true), pos)
 }
 
+// What expect_arg gives for each argument before any is known.
+fn expect_all(c Ck, name str) []int {
+	vt := var_type(c, name)
+	if vt >= 0 && tree.tt_is_fn(c.tt, vt) { return c.tt.params[vt] }
+	if has(c.variants, name) { return c.variants[name].tys }
+	fname := resolve(c, name)
+	if has(c.sigs, fname) { return c.sigs[fname].ptys }
+	return []
+}
+
 // The type that the call of name expects for argument i when the callee is not generic, or -1.
 fn expect_arg(c Ck, name str, args []tree.TE, i int) int {
 	tt := c.tt
