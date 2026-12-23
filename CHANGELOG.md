@@ -4,6 +4,12 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.29.1
+
+**Please update if a program of yours gives a `std/db` database to the handlers of `http_serve`.** Sites with `web_serve` and programs with one thread are not affected.
+
+- When the stack ended, through deep recursion, in the very first use of a shared `Db` by a worker of `http_serve`, that worker read old data from then on, and its writes could take back what others had committed. It now joins at its next use. The fault came with shared databases in 0.26.0. `db_check` cannot find its traces: the file is sound, only the content is older.
+
 ## 0.29.0
 
 Loops that were behind C and Rust, and WebAssembly programs that lose no output.

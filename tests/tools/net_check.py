@@ -290,6 +290,10 @@ def tls_cut():
     k = Cutter(s.port, 1 << 30)
     words[7] = k.l.port
     say("times", 2, *words)
+    # The last bytes are counted when that connection is through.
+    until = time.time() + 20
+    while len(k.whole) < 2 and time.time() < until:
+        time.sleep(0.01)
     total = k.sent
     k.l.close()
     step = 23 if SLOW > 1 else 5 if os.name == "nt" else 1
