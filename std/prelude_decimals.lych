@@ -191,6 +191,8 @@ fn __power_float(m int, exp int, more bool) float {
 	exact := 0
 	step := 1
 	far := abs(k)
+	row := 0
+	if k < 0 { row = 1 }
 	while true {
 		// The product of the lower halves is less than 2 of the last place, and each part that
 		// is cut off less than 1.
@@ -206,45 +208,15 @@ fn __power_float(m int, exp int, more bool) float {
 			off = off << 1
 			e -= 1
 		}
-		while step <= far && far & step == 0 { step = step << 1 }
+		while step <= far && far & step == 0 {
+			step = step << 1
+			row += 2
+		}
 		if step > far { break }
 		exact = 1
-		if step == 1 {
-			p = 5120000000000000000
-			q = -9
-			if k < 0 {
-				p = 8307674973655724205
-				q = -116
-			}
-		} else if step == 2 {
-			p = 5684341886080801486
-			q = 44
-			if k < 0 {
-				p = 7482888383134222941
-				q = -169
-			}
-		} else if step == 4 {
-			p = 7006492321624085354
-			q = 150
-			if k < 0 {
-				p = 6070840288205403346
-				q = -275
-			}
-		} else if step == 8 {
-			p = 5322449800010188399
-			q = 363
-			if k < 0 {
-				p = 7991676288808940112
-				q = -488
-			}
-		} else {
-			p = 6142758149716504390
-			q = 788
-			if k < 0 {
-				p = 6924462078501391516
-				q = -913
-			}
-		}
+		p = __ten_word(row, 0)
+		q = __ten_word(row, 2)
+		row += 2
 		step = step << 1
 	}
 	// The first bit of a float that is neither too large nor one of the smallest.
@@ -254,4 +226,115 @@ fn __power_float(m int, exp int, more bool) float {
 	if off > 400 || (low <= 512 && low + off >= 512) || low + off >= 1536 { return -1.0 }
 	// Half of the last place is added after the first shift: r may be close to 2^63.
 	return __as_float(((top + 1023) << 52) + (((r >> 9) + 1) >> 1) - 4503599627370496)
+}
+
+// ---- the digits of a float by powers of ten ----
+
+// a * b / 2^63 for a and b below 2^63, rounded down.
+fn __high63(a int, b int) int {
+	c := a >> 32
+	d := a & 0xFFFFFFFF
+	e := b >> 32
+	f := b & 0xFFFFFFFF
+	m := c * f + ((d * f >> 32) & 0xFFFFFFFF)
+	n := d * e + (m & 0xFFFFFFFF)
+	return (c * e + (m >> 32) + (n >> 32)) * 2 + ((__wmul(a, b) >> 63) & 1)
+}
+
+// 10^16, 10^32, 10^64, 10^128 and 10^256, each followed by its inverse, in three words h, l and
+// q: the number is (h + l / 2^63) * 2^q, rounded down. The bytes of a literal start at a
+// multiple of 8.
+const __TENS = "\x00\x00\x00\x82\xdf\xe4\x0d\x47\x00\x00\x00\x00\x00\x00\x00\x00\xf7\xff\xff\xff\xff\xff\xff\xff\xad\xf0\x26\x62\x5f\xca\x4a\x73\x6c\x6a\x62\x1e\x9a\xaf\x0b\x53\x8c\xff\xff\xff\xff\xff\xff\xff\xce\x5a\xb8\x15\xd4\xd6\xe2\x4e\x00\x00\x00\x00\x00\x00\x08\x7c\x2c\x00\x00\x00\x00\x00\x00\x00\x5d\xca\x9c\xa2\x56\x8f\xd8\x67\xbc\x52\x60\x69\x3b\x86\xf7\x19\x57\xff\xff\xff\xff\xff\xff\xff\x6a\xd3\xe7\xff\xa4\x0f\x3c\x61\x7e\xc9\xda\x71\xdc\xda\x2f\x4f\x96\x00\x00\x00\x00\x00\x00\x00\xd2\xf4\x9c\xd2\x13\xf5\x3f\x54\x89\xd8\xec\xd1\x35\xe6\xc8\x4f\xed\xfe\xff\xff\xff\xff\xff\xff\x6f\xc6\x74\xc0\xe4\x23\xdd\x49\x4d\x40\xac\x0d\xdb\xcc\x9b\x71\x6b\x01\x00\x00\x00\x00\x00\x00\x50\x72\x5e\x32\x3e\x23\xe8\x6e\xf7\x76\x17\xb4\xfd\x2c\x1f\x2b\x18\xfe\xff\xff\xff\xff\xff\xff\x46\xef\xfc\xce\xfd\x75\x3f\x55\xad\xba\x3f\xe6\x06\xe4\x6e\x77\x14\x03\x00\x00\x00\x00\x00\x00\x9c\x0c\xbd\xb1\x92\xa1\x18\x60\xc2\xd4\xbe\x7f\x55\x44\xa4\x7e\x6f\xfc\xff\xff\xff\xff\xff\xff"
+
+// Word w of row i of that table.
+fn __ten_word(i int, w int) int {
+	return __ld(__buf(__addr(__TENS)) + (i * 3 + w) * 8)
+}
+
+// t times (h + l / 2^63) * 2^q, where t has such a number too, stays in t. Some of the last bits are lost.
+fn __wide_times(t []int, ph int, pl int, pq int) {
+	h := __high63(t[0], ph)
+	l := ((__wmul(t[0], ph) & 0x7FFFFFFFFFFFFFFF) >> 2) + (__high63(t[0], pl) >> 2) + (__high63(t[1], ph) >> 2)
+	h += l >> 61
+	l = (l & 0x1FFFFFFFFFFFFFFF) << 2
+	q := t[2] + pq + 63
+	if h < 4611686018427387904 {
+		h = h * 2 + (l >> 62)
+		l = (l << 1) & 0x7FFFFFFFFFFFFFFF
+		q -= 1
+	}
+	t[0] = h
+	t[1] = l
+	t[2] = q
+}
+
+// What __float_digits does, for x = f * 2^e with f from 2^52 + 1 to 2^53 - 1: 0 and no digits when
+// only the exact way can tell, else its result + 1000.
+//
+// x is taken times a power of ten that leaves 17 digits before the point: n and `part`, 40 bits
+// of what is behind it. Every number nearer to that than `gap`, half the distance to the next
+// float, reads back as x. That is less than 12, so it holds at most one multiple of 100.
+fn __float_near(f int, e int, digits []byte) int {
+	lead := (e + 52) * 1233 >> 12
+	for turn in 0..3 {
+		exp := 16 - lead
+		s := exp & 15
+		k := (exp - s) >> 4
+		h := 1
+		for i in 0..s { h = h * 10 }
+		q := 0
+		while h < 4611686018427387904 {
+			h = h << 1
+			q -= 1
+		}
+		t := [h, 0, q]
+		far := abs(k)
+		for i in 0..5 {
+			if far >> i & 1 == 1 {
+				at := i * 2
+				if k < 0 { at += 1 }
+				__wide_times(t, __ten_word(at, 0), __ten_word(at, 1), __ten_word(at, 2))
+			}
+		}
+		// The gap in the same 40 bits, before t becomes the number.
+		gap := t[0] >> (0 - (t[2] + e + 39))
+		__wide_times(t, f << 10, 0, e - 10)
+		sh := 0 - t[2]
+		n := t[0] >> sh
+		if n >= 100000000000000000 {
+			lead += 1
+			continue
+		}
+		if n < 10000000000000000 {
+			lead -= 1
+			continue
+		}
+		part := ((t[0] & ((1 << sh) - 1)) << (40 - sh)) | (t[1] >> (23 + sh))
+		step := 100
+		cut := 2
+		while step > 0 {
+			over := n % step
+			down := (over << 40) + part
+			up := (step << 40) - down
+			d := min(down, up)
+			if abs(d - gap) < 256 { return 0 }
+			if d < gap {
+				// As far from the one below as from the one above.
+				if abs(up - down) < 256 { return 0 }
+				m := n / step
+				if up < down { m += 1 }
+				while m % 10 == 0 {
+					m = m / 10
+					cut += 1
+				}
+				text := __itoa(m)
+				__pushs(digits, text)
+				return 1000 + len(text) + cut - exp
+			}
+			step = step / 10
+			cut -= 1
+		}
+		return 0
+	}
+	return 0
 }

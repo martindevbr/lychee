@@ -305,7 +305,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 410 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 160 | Operating system layer for Linux on ARM64: what differs from x86-64 |
-| os_linux_files | 380 | Operating system layer for Linux: files |
+| os_linux_files | 390 | Operating system layer for Linux: files |
 | os_linux_net | 560 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
@@ -326,8 +326,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude | 330 | Lychee runtime and core library |
 | prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
-| prelude_decimals | 260 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
-| prelude_floats | 520 | Core library: floats to text and back, exactly |
+| prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
+| prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 260 | Core library: rounding, fmt, repeat and padding |
 | prelude_heap | 400 | Core library: the heap |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
