@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- WebAssembly in node: a program with threads no longer loses output when whoever reads it is slow.
+
 ## 0.28.0
 
 Forms that models write first and that now simply work.
