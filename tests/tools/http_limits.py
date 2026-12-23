@@ -306,7 +306,9 @@ def cpu(p):
 
 def memory(p, mb, many):
     before = rss(p)[0]
-    piece = b"\r\n--" + B.encode()[:-1] + os.urandom((1 << 20) - 15)
+    # Never the last letter of the boundary behind the others: random bytes had it one time in 256,
+    # and then it is a boundary with junk behind it, which gets a 400.
+    piece = b"\r\n--" + B.encode()[:-1] + b"Y" + os.urandom((1 << 20) - 16)
     tail = b"\r\n--" + B.encode() + b"--\r\n"
     first = part("f", b"", "big")[:-2]
     res = []
@@ -326,7 +328,7 @@ def memory(p, mb, many):
     [x.join() for x in ts]
     dt = time.time() - t
     peak = rss(p)[1]
-    check("%d uploads of %d MB" % (many, mb), res == ["title=|f:big:application/octet-stream:%d:true" % (mb * len(piece))] * many, res[:2])
+    check("%d uploads of %d MB" % (many, mb), res == ["title=|f:big:application/octet-stream:%d:true" % (mb * len(piece))] * many, res)
     check("memory of large uploads", peak - before < 40, "%.1f MB before, %.1f at most" % (before, peak))
     print("%d uploads of %d MB at once: %.0f MB/s, memory %.1f MB before, %.1f at most" % (many, mb, many * mb / dt, before, peak), flush=True)
     clean("large uploads")
