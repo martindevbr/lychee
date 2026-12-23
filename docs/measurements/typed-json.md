@@ -9,6 +9,18 @@
 | Tree only | 220 ms | 363 ms (`json.loads`, C code) |
 | Encode | 32 ms | 556 ms (`asdict` and `json.dumps`) |
 
-Floats are read with correct rounding and written with the fewest digits that read back exactly; on 20,000 random doubles over the whole range the output matched Python's `repr`. Rust's serde could not be measured, since the compiler has no crates.
+Floats are read with correct rounding and written with the fewest digits that read back exactly; on 20,000 random doubles over the whole range the output matched Python's `repr`.
+
+After 0.18, beside Go 1.27 `encoding/json` and Rust's serde_json 1.0.154, one core of a desktop in use by others, Linux. Million cycles for 20 rounds, medians of five runs in turns, with serde_json; the last column is the best time of Go for one round:
+
+| | Lychee read, write | serde_json read, write | Go read, write |
+|---|---|---|---|
+| 20,000 orders, 5.3 MB | 2,303, 906 | 2,571, 808 | 94 ms, 37 ms |
+| 50,000 short texts with escapes | 1,093, 502 | 630, 246 | 25 ms, 7 ms |
+| 3,000 texts of 1,800 letters | 269, 239 | 145, 280 | 8 ms, 8 ms |
+| 200,000 whole numbers and 200,000 floats | 1,792, 1,941 | 1,310, 677 | 46 ms, 24 ms |
+| a tree of 131,071 nested structs | 1,883, 438 | 1,427, 467 | 53 ms, 24 ms |
+
+In time, the best of the same runs, Lychee reads all of these faster than Go (orders 22 ms) and writes the orders, the long texts and the tree faster, but the short texts (9 ms) and the numbers (39 ms before floats were written in one piece, a third less work since) more slowly.
 
 In tokens, an API client that fetches issues with nested users, labels and an optional milestone ([api.lych](../tokens/api.lych)) is 338 tokens against 422 with the `Json` tree ([api-0.10.lych](../tokens/api-0.10.lych)), but Python with plain dicts ([api.py](../tokens/api.py)) is 227: Python declares no types and checks nothing, while the Lychee program fails with `field "user.login": missing` when the API does not match. The blog backend with forms and rows as structs is 643 tokens against 621 with maps. The choices behind the API are in [docs/RESEARCH.md](../RESEARCH.md).

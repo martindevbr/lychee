@@ -35,7 +35,7 @@ TARGET = os.environ.get("CHIP_TARGET", "esp32c3")
 ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
 SKIP = wasm.SKIP | {"db", "library", "compress", "zip", "large"}
 # Thousands of millions of instructions, for floats in software: only when named.
-SLOW = {"linalg", "solve", "special", "stats", "fourier"}
+SLOW = {"linalg", "linalg_eig", "linalg_more", "solve", "special", "stats", "fourier"}
 
 # How the error of a program begins that needs more memory than a board has (board.py).
 TIGHT = "NEEDS MORE MEMORY"
@@ -188,7 +188,7 @@ def bench():
 
 # Errors for --plant: what, the file, the text and what takes its place.
 PLANTS = [
-    ("short texts are stored as words that start anywhere", "std/os_chip_text.lych", "\t__move(d, s, n)\n", "\tif n > 0 { __st(d, __tail(s, n)) }\n"),
+    ("short texts are stored as words that start anywhere", "std/os_chip_text.lych", "\t__move(end - n, __ld(x + 16), n)\n", "\t__st(end - 8, __tail_up(__ld(x + 16), n))\n"),
     ("texts get blocks with the headers of a computer", "std/os_chip_text.lych", "fn __chip_text(", "fn __chip_text_("),
     ("the carry of a sum is taken from the wrong operand", "compiler/rv_arith.lych", "rs_op(s, RV_SLTU, r.lo, bl)) }", "rs_op(s, RV_SLTU, al, bl)) }"),
     ("the borrow of a difference is lost", "compiler/rv_arith.lych", "borrow := rs_op(s, RV_SLTU, al, bl)", "borrow := 0"),

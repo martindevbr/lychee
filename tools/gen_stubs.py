@@ -1724,6 +1724,139 @@ routine("both", """(args): four rows of a matrix times a vector, and their sum w
 """)
 
 
+def careful(x):
+    """s and c of four sums, ymm0 and ymm1, += x: Knuth's sum, whose rounding errors go to c."""
+    return f"""    vaddpd ymm4, ymm0, {x}
+    vsubpd ymm5, ymm4, ymm0
+    vsubpd ymm6, ymm4, ymm5
+    vsubpd ymm6, ymm0, ymm6
+    vsubpd {x}, {x}, ymm5
+    vaddpd ymm6, ymm6, {x}
+    vaddpd ymm1, ymm1, ymm6
+    vmovapd ymm0, ymm4"""
+
+
+routine("total", """(x, n, m, out): the sums of x[i] - m in four lanes, i mod 4, and their rounding errors. m is
+/// the bits of a double, n a multiple of 4; out has 4 sums and 4 errors, which it goes on with""", f"""
+    vmovq xmm2, r8
+    vbroadcastsd ymm2, xmm2
+    vmovupd ymm0, [r9]
+    vmovupd ymm1, [r9 + 32]
+    sub rdx, 4
+    jl 2f
+    .p2align 4
+1:  vmovupd ymm3, [rcx]
+    vsubpd ymm3, ymm3, ymm2
+{careful("ymm3")}
+    add rcx, 32
+    sub rdx, 4
+    jge 1b
+2:  vmovupd [r9], ymm0
+    vmovupd [r9 + 32], ymm1
+    vzeroupper
+    ret
+""")
+routine("moment", """(args): the same for (x[i] - mx) * (y[i] - my), and the sums of x[i] - mx after them.
+/// args = [x, y, n, mx, my, out]; out has 4 sums, 4 errors and 4 plain sums""", f"""
+    mov r8, [rcx]
+    mov r9, [rcx + 8]
+    mov rdx, [rcx + 16]
+    vbroadcastsd ymm2, qword ptr [rcx + 24]
+    vbroadcastsd ymm7, qword ptr [rcx + 32]
+    mov rax, [rcx + 40]
+    vmovupd ymm0, [rax]
+    vmovupd ymm1, [rax + 32]
+    vmovupd ymm8, [rax + 64]
+    sub rdx, 4
+    jl 2f
+    .p2align 4
+1:  vmovupd ymm3, [r8]
+    vsubpd ymm3, ymm3, ymm2
+    vaddpd ymm8, ymm8, ymm3
+    vmovupd ymm9, [r9]
+    vsubpd ymm9, ymm9, ymm7
+    vmulpd ymm3, ymm3, ymm9
+{careful("ymm3")}
+    add r8, 32
+    add r9, 32
+    sub rdx, 4
+    jge 1b
+2:  vmovupd [rax], ymm0
+    vmovupd [rax + 32], ymm1
+    vmovupd [rax + 64], ymm8
+    vzeroupper
+    ret
+""")
+
+
+# ---- std/fourier: the same operations as in __fo_pass4, for two numbers at once
+def root(out, x, at, tmp=("ymm12", "ymm13", "ymm14")):
+    """[out] = x times the roots at [rax + at] and [rax + rbp + at]."""
+    c, s, t = tmp
+    return f"""    vmovupd xmm{c[3:]}, [rax + {at}]
+    vinsertf128 {c}, {c}, [rax + rbp + {at}], 1
+    vpermilpd {s}, {c}, 15
+    vmovddup {c}, {c}
+    vpermilpd {t}, {x}, 5
+    vmulpd {c}, {x}, {c}
+    vmulpd {t}, {t}, {s}
+    vaddsubpd {c}, {c}, {t}
+    vmovupd [{out}], {c}"""
+
+
+def pairs(reg, at):
+    return f"""    vmovupd xmm{reg}, [rcx + {at}]
+    vinsertf128 ymm{reg}, ymm{reg}, [r8 + {at}], 1"""
+
+
+routine("fft4", """(args): count groups of four of the pass of a Fourier transform, two at a time.
+/// args = [from, bytes to the next group there, bytes between the four, to, bytes between the
+/// four there, roots, bytes to the next three, count]; count is even and above 0""", f"""
+{PUSH}
+    mov r14, rcx
+    mov rcx, [r14]
+    mov r10, [r14 + 8]
+    mov r11, [r14 + 16]
+    mov rdi, [r14 + 24]
+    mov rbx, [r14 + 32]
+    mov rax, [r14 + 40]
+    mov rbp, [r14 + 48]
+    mov r15, [r14 + 56]
+    lea r9, [r11 + 2*r11]
+    lea rsi, [rbx + 2*rbx]
+    .p2align 4
+1:  lea r8, [rcx + r10]
+{pairs(0, "0")}
+{pairs(1, "r11")}
+{pairs(2, "2*r11")}
+{pairs(3, "r9")}
+    vaddpd ymm4, ymm0, ymm2
+    vsubpd ymm5, ymm0, ymm2
+    vaddpd ymm6, ymm1, ymm3
+    vsubpd ymm7, ymm1, ymm3
+    vsubpd ymm8, ymm3, ymm1
+    vpermilpd ymm7, ymm7, 5
+    vpermilpd ymm8, ymm8, 5
+    vblendpd ymm7, ymm7, ymm8, 10
+    vaddpd ymm0, ymm4, ymm6
+    vmovupd [rdi], ymm0
+    vsubpd ymm1, ymm4, ymm6
+    vaddpd ymm2, ymm5, ymm7
+    vsubpd ymm3, ymm5, ymm7
+{root("rdi + rbx", "ymm2", 0)}
+{root("rdi + 2*rbx", "ymm1", 16)}
+{root("rdi + rsi", "ymm3", 32)}
+    lea rcx, [rcx + 2*r10]
+    lea rax, [rax + 2*rbp]
+    add rdi, 32
+    sub r15, 2
+    jg 1b
+    vzeroupper
+{POP}
+    ret
+""")
+
+
 def assemblers(given):
     """Commands that assemble, in the order they are tried."""
     if given:

@@ -15,6 +15,10 @@ import "x64.lych"
 const EL_PAGE = 0x1000
 const EL_EHDR = 64
 const EL_PHDR = 56
+// Loops are aligned from the start of the code (xm_align_loop), and a page starts at the address
+// 0: so the code of a program that is large enough to have loops worth it starts at a multiple.
+const EL_ALIGN = 32
+const EL_TINY = 512
 // size of the instructions of el_relocate
 const EL_STUB = 39
 
@@ -61,6 +65,7 @@ fn el_build(p XmOutput) []byte {
 	segments := 2
 	if apart || p.zeros > 0 { segments = 3 }
 	text_off := EL_EHDR + segments * EL_PHDR
+	if len(code) > EL_TINY { text_off = (text_off + EL_ALIGN - 1) / EL_ALIGN * EL_ALIGN }
 	// The code, the relocating stub with one 32-bit word per address, then the data.
 	start := text_off + len(code)
 	words := len(p.data_at) + len(p.code_at)

@@ -1,0 +1,41 @@
+// Parts of texts and split, against copies made byte by byte.
+// Run with: lychee test tests/text_parts.lych
+
+fn lcg(x int) int {
+	return (x * 1103515245 + 12345) % 2147483648
+}
+
+// n letters out of the first k from 'a' on, and what the next numbers start from.
+fn letters(seed int, n int, k int) str {
+	b := make([]byte, 0)
+	for _ in 0..n {
+		seed = lcg(seed)
+		append(b, byte(97 + seed / 65536 % k))
+	}
+	return str(b)
+}
+
+test "parts of texts, and split at one byte" {
+	seed := 3
+	for n in 0..60 {
+		s := letters(n, n, 3)
+		for lo in 0..n + 1 {
+			for hi in lo..n + 1 {
+				b := make([]byte, 0)
+				for k in lo..hi { append(b, s[k]) }
+				assert s[lo..hi] == str(b)
+			}
+		}
+		pieces := split(s, "b")
+		assert join(pieces, "b") == s
+		for p in pieces { assert find(p, "b") < 0 }
+		assert len(split(s, "aa")) == len(split(replace(s, "aa", "x"), "x"))
+		seed = lcg(seed)
+	}
+	// The byte before and the byte after the separator in the alphabet, and a zero.
+	assert split("-,-+,+,,", ",") == ["-", "-+", "+", "", ""]
+	assert split("a\0b\0\0", "\0") == ["a", "b", "", ""]
+	assert split("é,ü", ",") == ["é", "ü"]
+	assert split("a${chr(200)}b${chr(255)}", chr(200)) == ["a", "b${chr(255)}"]
+	assert split("", ",") == [""] && split("abcdefg", "g") == ["abcdef", ""]
+}

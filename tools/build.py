@@ -12,6 +12,9 @@ by itself, and nothing of the seed is left in it but its trust. Without --seed t
 $LYCHEE_SEED, `lychee` on the PATH, and target/release/lychee. A seed that cannot build the
 first stage, because it is older than something that part uses, is passed over.
 
+    --quick      one build by target/release/lychee, for work on the compiler: a second or two in
+                 place of ten. The result has your change, but was not itself written by it: the
+                 next one is, and before a commit the build without --quick proves the rest
     --download   also try the release pinned in tools/seed.json, whose archive must have the
                  SHA-256 written there. Nothing is downloaded without this option
     --out PATH   somewhere else than target/release/lychee
@@ -51,12 +54,14 @@ def digest(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def build(compiler, target, out, source=SOURCE):
+def build(compiler, target, out, source=SOURCE, std=None):
     """Why `compiler` cannot build the compiler, or None. The first stage has no commands."""
     env = dict(os.environ)
     # What changes the output of a build has no place here.
     for k in ["LYCHEE_OPT", "LYCHEE_OVF", "LYCHEE_STD", "LYCHEE_IR", "LYCHEE_IR_ONLY"]:
         env.pop(k, None)
+    if std:
+        env["LYCHEE_STD"] = std
     started = time.perf_counter()
     try:
         words = ["build", "--target", target, source, "-o", out]
@@ -161,6 +166,7 @@ def main():
     ap.add_argument("--target", choices=["windows", "linux", "both"], default=HOST)
     ap.add_argument("--out")
     ap.add_argument("--download", action="store_true")
+    ap.add_argument("--quick", action="store_true")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
     targets = ["windows", "linux"] if a.target == "both" else [a.target]
@@ -168,6 +174,14 @@ def main():
         sys.exit("--out takes one target")
     shutil.rmtree(WORK, ignore_errors=True)
     os.makedirs(WORK)
+    if a.quick:
+        for t in targets:
+            built = os.path.join(WORK, "quick-" + name(t))
+            why = build(os.path.abspath(a.seed or os.path.join(RELEASE, name(HOST))), t, built, std="std")
+            if why:
+                sys.exit("--quick needs a compiler that understands this one; build without it: %s" % why)
+            install(built, os.path.abspath(a.out) if a.out else os.path.join(RELEASE, name(t)))
+        return
     compiler = None
     for seed in candidates(a):
         compiler = fixed_point(seed)

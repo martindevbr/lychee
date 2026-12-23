@@ -277,3 +277,54 @@ test "structs and variants with more than 64 fields are freed" {
 	}
 	assert live_objects() == before
 }
+
+struct Link {
+	before ?Link
+	name Item
+	after ?Link
+}
+
+enum Chain {
+	End
+	Step(Item, Chain, int)
+}
+
+test "chains and trees of any depth are freed" {
+	// Each of these ended the program with a stack overflow.
+	before := live_objects()
+	for side in 0..3 {
+		var chain ?Link = none
+		for i in 0..400000 {
+			if side == 0 || (side == 2 && i % 2 == 0) {
+				chain = Link{before: chain, name: Item{name: "a"}}
+			} else {
+				chain = Link{name: Item{name: "b"}, after: chain}
+			}
+		}
+		chain = none
+		assert live_objects() == before
+	}
+	steps := End
+	for i in 0..400000 { steps = Step(Item{name: "c"}, steps, i) }
+	steps = End
+	assert live_objects() == before
+	// What somebody else holds stays, with all that hangs from it.
+	var chain ?Link = none
+	var kept ?Link = none
+	for i in 0..1000 {
+		chain = Link{before: chain, name: Item{name: "${i}"}, after: Link{name: Item{name: "leaf ${i}"}}}
+		if i == 499 { kept = chain }
+	}
+	chain = none
+	n := 0
+	while k := kept {
+		assert k.name.name == "${499 - n}"
+		if leaf := k.after { assert leaf.name.name == "leaf ${499 - n}" }
+		n += 1
+		kept = k.before
+	}
+	assert n == 500
+	chain = none
+	kept = none
+	assert live_objects() == before
+}

@@ -1,0 +1,159 @@
+// Part of std/math: a * b + c rounded once.
+
+// a * b + c as if computed exactly and then rounded once, to the nearest float: the same bits on
+// every system. With processors that have the instruction for it, that is what runs.
+fn fma(a float, b float, c float) float {
+	return __fma_soft(a, b, c)
+}
+
+const __FMA_LOW = 18014398509481983
+
+// n >> s for a number of three parts of 54 bits, when the result fits in one int.
+fn __fma_shift(p0 int, p1 int, p2 int, s int) int {
+	r := s % 54
+	if s < 54 { return p0 >> r | p1 << (54 - r) }
+	if s < 108 { return p1 >> r | p2 << (54 - r) }
+	if s < 162 { return p2 >> r }
+	return 0
+}
+
+// The number of the highest bit of n > 0, below 2^60.
+fn __fma_top(n int) int {
+	t := (__float_bits(float(n)) >> 52) - 1023
+	// float(n) can be rounded up to the next power of two.
+	if n >> t == 0 { return t - 1 }
+	return t
+}
+
+// The compiler for x86-64 puts one instruction in the place of calls to this function, and
+// calls it where the processor has none (IB_FMA in compiler/x64_arith.lych).
+fn __fma_soft(a float, b float, c float) float {
+	if a == 0.0 || b == 0.0 || a - a != 0.0 || b - b != 0.0 { return a * b + c }
+	if c == 0.0 { return a * b }
+	if c - c != 0.0 { return c }
+	// Numbers as whole ones of 53 bits times a power of two.
+	x := __float_bits(a)
+	y := __float_bits(b)
+	z := __float_bits(c)
+	ex := x >> 52 & 2047
+	ey := y >> 52 & 2047
+	ez := z >> 52 & 2047
+	if ex == 0 {
+		x = __float_bits(a * 18014398509481984.0)
+		ex = (x >> 52 & 2047) - 54
+	}
+	if ey == 0 {
+		y = __float_bits(b * 18014398509481984.0)
+		ey = (y >> 52 & 2047) - 54
+	}
+	if ez == 0 {
+		z = __float_bits(c * 18014398509481984.0)
+		ez = (z >> 52 & 2047) - 54
+	}
+	one := 1 << 52
+	mx := x & (one - 1) | one
+	my := y & (one - 1) | one
+	mz := z & (one - 1) | one
+	// The product, in two parts of 54 bits, times 2^e.
+	x1 := mx >> 27
+	x0 := mx & 134217727
+	y1 := my >> 27
+	y0 := my & 134217727
+	mid := x1 * y0 + x0 * y1
+	low := x0 * y0 + ((mid & 134217727) << 27)
+	p0 := low & __FMA_LOW
+	p1 := x1 * y1 + (mid >> 27) + (low >> 54)
+	p2 := 0
+	e := ex + ey - 2150
+	// c moved to the same power, in q. What lies too far below to change more than the side of a
+	// half on which the sum falls becomes the lowest bit.
+	d := ez - 1075 - e
+	if d > 109 {
+		e += d - 109
+		d = 109
+		p0 = 1
+		p1 = 0
+	} else if d < 0 {
+		e -= 54
+		d += 54
+		p2 = p1
+		p1 = p0
+		p0 = 0
+		if d < 0 {
+			d = 0
+			mz = 1
+		}
+	}
+	r := d % 54
+	first := mz << r & __FMA_LOW
+	second := mz >> (54 - r)
+	q0 := 0
+	q1 := 0
+	q2 := 0
+	if d < 54 {
+		q0 = first
+		q1 = second
+	} else if d < 108 {
+		q1 = first
+		q2 = second
+	} else {
+		q2 = first
+	}
+	sign := (x ^ y) & (1 << 63)
+	if (x ^ y ^ z) >= 0 {
+		p0 += q0
+		p1 += q1 + (p0 >> 54)
+		p2 += q2 + (p1 >> 54)
+		p0 = p0 & __FMA_LOW
+		p1 = p1 & __FMA_LOW
+	} else {
+		p0 -= q0
+		p1 -= q1 - (p0 >> 54)
+		p2 -= q2 - (p1 >> 54)
+		p0 = p0 & __FMA_LOW
+		p1 = p1 & __FMA_LOW
+		if p2 < 0 {
+			sign = sign ^ (1 << 63)
+			p0 = -p0
+			p1 = -p1 + (p0 >> 54)
+			p2 = -p2 + (p1 >> 54)
+			p0 = p0 & __FMA_LOW
+			p1 = p1 & __FMA_LOW
+		}
+		if p0 | p1 | p2 == 0 { return 0.0 }
+	}
+	// The highest bit, then the lowest one that the result keeps: no lower than 2^-1074.
+	top := 0
+	if p2 != 0 {
+		top = 108 + __fma_top(p2)
+	} else if p1 != 0 {
+		top = 54 + __fma_top(p1)
+	} else {
+		top = __fma_top(p0)
+	}
+	q := max(top + e - 52, -1074)
+	if q > 971 { return __as_float(sign | 2047 << 52) }
+	s := q - e
+	m := 0
+	if s <= 0 {
+		// Only after most of it was taken away: exact.
+		m = p0 << -s
+	} else {
+		n := __fma_shift(p0, p1, p2, s - 1)
+		m = n >> 1
+		if n & 1 != 0 {
+			k := s - 1
+			below := 0
+			if k >= 108 {
+				below = p0 | p1 | p2 & ((1 << (k - 108)) - 1)
+			} else if k >= 54 {
+				below = p0 | p1 & ((1 << (k - 54)) - 1)
+			} else {
+				below = p0 & ((1 << k) - 1)
+			}
+			if below != 0 || m & 1 != 0 { m += 1 }
+		}
+	}
+	// A mantissa with its highest bit adds 1 to the exponent, and so does one that became 2^53.
+	return __as_float(sign | (m + ((q + 1074) << 52)))
+}

@@ -23,8 +23,9 @@ struct AxThread {
 	id int
 	// x0 to x30, 31 is always zero, 32 the stack pointer, 33 where writes to zero go
 	x []int
-	// d0 to d31 as bits
+	// d0 to d31 as bits, the low halves of v0 to v31, and the high halves
 	d []int
+	hi []int
 	pc int
 	n bool
 	z bool
@@ -71,6 +72,11 @@ struct AxSim {
 	count int
 	rnd int
 	weak bool
+	// a sum of all places that the program ran at and touched, when it is asked for
+	follows bool
+	path int
+	// for AES, once it is needed (arm_vector.lych)
+	sbox []int
 	// the last stores that all threads could see: time, word, value before; and the clock
 	log_t []int
 	log_at []int
@@ -101,6 +107,8 @@ struct AxHost {
 	// a place for structures of this side
 	scratch int
 	limit int
+	// what the processor has, as HWCAP tells it
+	hwcap int
 	// RLIMIT_DATA in bytes (0 for none), the pages that count for it, and the limit of what is
 	// started next
 	data int
@@ -115,9 +123,14 @@ fn ax_random(s AxSim, n int) int {
 
 // ---- memory ----
 
+fn ax_follow(s AxSim, p int) {
+	s.path = wrapping_add(wrapping_mul(s.path, 1000003), p)
+}
+
 // The place of n bytes at address p in mem when they may be used so, or -1 with s.fault set.
 fn ax_place(s AxSim, p int, n int, how int) int {
 	at := p - s.base
+	if s.follows { ax_follow(s, p) }
 	if at < 0 || at + n > len(s.mem) || int(s.pages[(p - s.low) >> AX_PAGE]) & how == 0 || int(s.pages[(p + n - 1 - s.low) >> AX_PAGE]) & how == 0 {
 		s.fault = p
 		return -1

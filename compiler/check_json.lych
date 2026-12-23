@@ -5,6 +5,7 @@ import "check_call.lych"
 import "check_expr.lych"
 import "check_generic.lych"
 import "check_names.lych"
+import "check_schema.lych"
 import "check_scope.lych"
 import "check_state.lych"
 import "check_tree.lych"
@@ -83,6 +84,10 @@ fn ck_gen_call(c PxCk, name str, ptargs []PxType, us []PxU, pos int, fok bool, e
 		t := targs[0]
 		if tt_has_err(tt, t) || !ck_json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(ck_json_fn(c, t, true, pos), args, t, pos)
+	}
+	if name == "__json_schema" && len(targs) == 1 && ck_trusted(c) {
+		if tt_has_err(tt, targs[0]) || !ck_json_check(c, targs[0], pos) { return ck_bad(pos) }
+		return ck_schema(c, targs[0], pos)
 	}
 	if (name == "__row_dec" || name == "__row_names") && len(targs) == 1 && ck_trusted(c) {
 		args := ck_list(c, us)

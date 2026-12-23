@@ -20,6 +20,7 @@ import "std/special"
 import "std/stats_dist"
 import "std/stats_random"
 import "std/stats_tests"
+import "std/stats_sums"
 
 // What describe finds. p25 and p75 are the percentiles; stdev is nan for a single number.
 struct Summary {
@@ -56,6 +57,9 @@ struct Regression {
 // Fails unless there are at least n numbers, all of them finite.
 fn __st_check[T](who str, xs []T, n int) ! {
 	__st_enough(who, len(xs), n)?
+	// The sum of finite numbers is finite, but for some that are close to the largest there is.
+	s := __st_sum(xs, 0.0)
+	if s - s == 0.0 { return }
 	for i, x in xs {
 		v := float(x)
 		if v - v != 0.0 { fail "${who}: number ${i} is ${v}; leave out what is missing first: filter(xs, x => x - x == 0.0)" }
@@ -77,54 +81,6 @@ fn __st_floats[T](xs []T) []float {
 	out := make([]float, len(xs))
 	for i, x in xs { out[i] = float(x) }
 	return out
-}
-
-// The sum of x - m over xs, with the rounding errors added up beside it (Neumaier).
-fn __st_sum[T](xs []T, m float) float {
-	s := 0.0
-	c := 0.0
-	for v in xs {
-		x := float(v) - m
-		t := s + x
-		z := t - s
-		c += (s - (t - z)) + (x - z)
-		s = t
-	}
-	return s + c
-}
-
-// The sum of (x - m)^2, where m is the mean as far as a float can hold it.
-fn __st_squares[T](xs []T, m float) float {
-	s := 0.0
-	c := 0.0
-	off := 0.0
-	for v in xs {
-		d := float(v) - m
-		off += d
-		x := d * d
-		t := s + x
-		z := t - s
-		c += (s - (t - z)) + (x - z)
-		s = t
-	}
-	return s + (c - off * off / float(len(xs)))
-}
-
-// The sum of (x - mx) (y - my).
-fn __st_products(xs []float, ys []float, mx float, my float) float {
-	s := 0.0
-	c := 0.0
-	off := 0.0
-	for i, v in xs {
-		d := v - mx
-		off += d
-		x := d * (ys[i] - my)
-		t := s + x
-		z := t - s
-		c += (s - (t - z)) + (x - z)
-		s = t
-	}
-	return s + (c - off * __st_sum(ys, my) / float(len(xs)))
 }
 
 // ---- one list
@@ -208,6 +164,7 @@ fn __st_percentile(xs []float, q float) float {
 
 fn __st_between(a float, b float, part float) float {
 	if part == 0.0 || a == b { return a }
+	if part == 0.5 { return a / 2.0 + b / 2.0 }
 	if part < 0.5 { return a + (b - a) * part }
 	return b - (b - a) * (1.0 - part)
 }
@@ -334,7 +291,7 @@ fn covariance[A, B](xs []A, ys []B) !float {
 	__st_pair("covariance", len(xs), len(ys), 2)?
 	__st_check("covariance", xs, 2)?
 	__st_check("covariance", ys, 2)?
-	return __st_products(__st_floats(xs), __st_floats(ys), mean(xs)?, mean(ys)?) / float(len(xs) - 1)
+	return __st_products(xs, ys, mean(xs)?, mean(ys)?) / float(len(xs) - 1)
 }
 
 // Pearson's correlation, from -1 to 1.
@@ -351,7 +308,7 @@ fn __st_corr[A, B](who str, xs []A, ys []B) !float {
 	x := __st_squares(xs, mx)
 	y := __st_squares(ys, my)
 	if x <= 0.0 || y <= 0.0 { fail "${who}: all numbers of a list are the same, so nothing can go along with them" }
-	return clamp_float(__st_ratio(__st_products(__st_floats(xs), __st_floats(ys), mx, my), x, y), -1.0, 1.0)
+	return clamp_float(__st_ratio(__st_products(xs, ys, mx, my), x, y), -1.0, 1.0)
 }
 
 // p / sqrt(x y)

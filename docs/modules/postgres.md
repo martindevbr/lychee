@@ -103,14 +103,14 @@ No `COPY` to or from the program, no `LISTEN`, no cursors, no prepared statement
 
 ## Speed
 
-Beside libpq from C, on Linux, both with a server on the same machine; median of 7 runs of [postgres.py](../bench/postgres.py), 22 December 2026, on a machine in use by others.
+Beside libpq from C, on Linux, both with a server on the same machine; median of 7 runs of [postgres.py](../bench/postgres.py), 22 December 2026, on a machine in use by others. The rows as structs were measured again after they stopped going through JSON, in turns with libpq: 117 ms against 116, and 102 ms as maps. The program itself takes 139 million cycles for them, 765 million before.
 
 | | std/postgres | libpq |
 |---|---|---|
 | one row by its key, 5,000 times | 893 ms | 992 ms |
 | the same over TLS | 951 ms | 949 ms |
 | 200,000 rows as maps | 105 ms | 138 ms |
-| 200,000 rows as structs | 244 ms | 142 ms |
+| 200,000 rows as structs | 117 ms | 116 ms |
 | 10,000 inserts in a transaction | 1,430 ms | 1,676 ms |
 | 10,000 inserts with `pg_exec_many` | 40 ms | |
 

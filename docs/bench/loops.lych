@@ -138,6 +138,34 @@ fn insertion(xs []int) int {
 	return xs[0]
 }
 
+// Loops over floats whose turns do not depend on each other.
+
+fn axpy(y []float, a float, x []float) float {
+	for i in 0..len(y) { y[i] += a * x[i] }
+	return y[7]
+}
+
+fn stencil(u []float, v []float, k float) float {
+	for i in 1..len(u) - 1 { v[i] = u[i] + k * (u[i - 1] - 2.0 * u[i] + u[i + 1]) }
+	return v[7]
+}
+
+fn lengths(x []float, y []float, out []float) float {
+	for i in 0..len(x) { out[i] = sqrt(x[i] * x[i] + y[i] * y[i]) }
+	return out[7]
+}
+
+fn matmul_rows(a []float, b []float, c []float, n int) float {
+	for i in 0..n * n { c[i] = 0.0 }
+	for i in 0..n {
+		for k in 0..n {
+			t := a[i * n + k]
+			for j in 0..n { c[i * n + j] += t * b[k * n + j] }
+		}
+	}
+	return c[n + 1]
+}
+
 // The best of nine rounds of about 20 ms, for a function that takes `steps` steps.
 fn bench(name str, steps int, f fn() int) {
 	reps := 1
@@ -196,5 +224,14 @@ fn main() {
 	bench("dot", n, () => int(dot(fs, fs)))
 	bench("add_into", n, () => add_into(up[..], ys))
 	bench("running", n, () => running(xs, ys))
+	gs := map(ys, y => float(y))
+	hs := make([]float, n)
+	fa := map(a, x => float(x))
+	fb := map(b, x => float(x))
+	fc := make([]float, m * m)
+	bench("axpy", n, () => int(axpy(gs, 0.0, fs)))
+	bench("stencil", n, () => int(stencil(fs, hs, 0.25)))
+	bench("lengths", n, () => int(lengths(fs, gs, hs)))
+	bench("matmul_rows", m * m * m, () => int(matmul_rows(fa, fb, fc, m)))
 	bench("insertion", 400 * 100, () => insertion(xs[..400]))
 }

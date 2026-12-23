@@ -1,0 +1,203 @@
+// Fields that no program text ever gives another value than the empty one: a read of them is that value.
+//
+// The options of the library are structs whose fields may be left out: Query of std/db has a
+// join, Response of std/http has a file. In a program that never names such a field, every
+// object has "" or 0 there, and what the library does for it is not needed. This finds those
+// fields in the typed tree of the functions that the program can reach, before they are lowered.
+//
+// The value of a field comes from a struct literal or an assignment. Reading the same field of
+// another object, to copy it, gives nothing new, and neither does the copy of an object for
+// another thread. A struct whose address the library takes, or that comes from anywhere but the
+// program text, is left alone. LYCHEE_OPT=parts turns this off.
+//
+// LYCHEE_OPT=fields checks it: every read stays, and stops the program when the field has another
+// value (lw_unset). LYCHEE_OPT=fields,fields:Name#2 also takes field 2 of the struct Name for
+// unset, right or wrong, to show that the check finds that. tests/tools/unset_fields.py uses both.
+
+import "back_parts.lych"
+import "lower_state.lych"
+import "tast.lych"
+import "tast_walk.lych"
+
+struct LfFields {
+	cx LwCx
+	// by struct and field: may have another value
+	given map[str]bool
+	// structs that something besides the program text can change
+	open map[str]bool
+	changed bool
+	// LYCHEE_OPT=fields, and the field that is taken for unset in any case
+	check bool
+	planted str
+}
+
+fn _struct(x LfFields, t int) str {
+	tt := x.cx.prog.types
+	if tt_is_opt(tt, t) { t = tt.a[t] }
+	if !tt_is_named(tt, t) { return "" }
+	return tt.name[t]
+}
+
+fn _key(name str, field int) str {
+	return "${name}#${field}"
+}
+
+fn _empty(e PxTE) bool {
+	match e.k {
+		TeInt(n) { return n == 0 }
+		TeBool(b) { return !b }
+		TeStr(s) { return s == "" }
+		TeNone { return true }
+		else { return false }
+	}
+}
+
+fn _give(x LfFields, name str, field int, v PxTE) {
+	if name == "" || _empty(v) { return }
+	match v.k {
+		TeField(o, _, f) {
+			if f == field && _struct(x, o.ty) == name { return }
+		}
+		else { }
+	}
+	x.given[_key(name, field)] = true
+}
+
+fn _gives_stmt(x LfFields, s PxTS) {
+	match s.k {
+		TsAssign(t, v) {
+			match t.k {
+				TeField(o, _, f) { _give(x, _struct(x, o.ty), f, v) }
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+fn _open(x LfFields, t int) {
+	name := _struct(x, t)
+	if name != "" { x.open[name] = true }
+}
+
+fn _gives_expr(x LfFields, e PxTE) {
+	match e.k {
+		TeStruct(name, _, idx, vals) {
+			// The box of a ?int or a ?float has another name than its type.
+			if _struct(x, e.ty) != name { x.open[name] = true }
+			for k, v in vals { _give(x, name, idx[k], v) }
+			// One that is left out here has a value from elsewhere, for all this knows.
+			for i, s in x.cx.prog.structs {
+				if s.name != name { continue }
+				for f in 0..len(s.ftys) {
+					if !contains(idx, f) { x.given[_key(name, f)] = true }
+				}
+			}
+		}
+		TeCall(name, args) {
+			i := x.cx.index[name] or -1
+			if i < 0 || x.cx.prog.funcs[i].is_ext {
+				// Something the compiler knows, or a function of the system.
+				_open(x, e.ty)
+				for a in args { _open(x, a.ty) }
+			}
+		}
+		// The captured values are the fields of the environment.
+		TeClosure(_, env, _) { x.open[env] = true }
+		TeCast(v) {
+			if v.ty != e.ty {
+				_open(x, e.ty)
+				_open(x, v.ty)
+			}
+		}
+		TeDataPtr(v) { _open(x, v.ty) }
+		else { }
+	}
+}
+
+// Whether evaluating an expression does nothing but read.
+fn _quiet(e PxTE) bool {
+	match e.k {
+		TeLocal(_) { return true }
+		TeField(o, _, _) { return _quiet(o) }
+		else { return false }
+	}
+}
+
+// Marks the targets of assignments, which are no reads.
+fn _mark(x LfFields, s PxTS) {
+	match s.k {
+		TsAssign(t, _) { t.pos = t.pos | (1 << 62) }
+		else { }
+	}
+}
+
+fn _unmark(x LfFields, s PxTS) {
+	match s.k {
+		TsAssign(t, _) { t.pos = t.pos & ((1 << 62) - 1) }
+		else { }
+	}
+}
+
+fn _replace(x LfFields, e PxTE) {
+	match e.k {
+		TeField(o, _, f) {
+			if e.pos >> 62 != 0 || !_quiet(o) { return }
+			name := _struct(x, o.ty)
+			key := _key(name, f)
+			if name == "" || (key != x.planted && (has(x.open, name) || has(x.given, key))) { return }
+			tt := x.cx.prog.types
+			if x.check {
+				if e.ty == TY_STR || e.ty == TY_INT || e.ty == TY_BOOL || tt_is_opt(tt, e.ty) { e.k = TeField(o, LW_UNSET, f) }
+				return
+			}
+			if e.ty == TY_STR { e.k = TeStr("") } else if e.ty == TY_INT { e.k = TeInt(0) } else if e.ty == TY_BOOL { e.k = TeBool(false) } else if tt_is_opt(tt, e.ty) { e.k = TeNone } else { return }
+			x.changed = true
+		}
+		else { }
+	}
+}
+
+fn _literal(e PxTE) ?str {
+	match e.k {
+		TeStr(s) { return s }
+		else { return none }
+	}
+}
+
+fn _fold(x LfFields, e PxTE) {
+	match e.k {
+		TeLen(v) {
+			if s := _literal(v) { e.k = TeInt(len(s)) }
+		}
+		TeCall(name, args) {
+			if name != "__streq" { return }
+			if a := _literal(args[0]) {
+				if b := _literal(args[1]) { e.k = TeBool(a == b) }
+			}
+		}
+		else { }
+	}
+}
+
+// Replaces the reads in the functions that are marked in `live`.
+fn lf_fields(cx LwCx, live []bool) {
+	if !bp_on() { return }
+	x := LfFields{cx: cx, given: make(map[str]bool), open: make(map[str]bool)}
+	for p in split(env("LYCHEE_OPT") or "", ",") {
+		n := trim(p)
+		if n == "fields" { x.check = true }
+		if starts_with(n, "fields:") { x.planted = n[7..] }
+	}
+	for i, f in cx.prog.funcs {
+		if live[i] { lw_walk(x, f.body, _gives_stmt, _gives_expr) }
+	}
+	for i, f in cx.prog.funcs {
+		if !live[i] { continue }
+		x.changed = false
+		lw_walk(x, f.body, _mark, (c, e) => { })
+		lw_walk(x, f.body, (c, s) => { }, _replace)
+		lw_walk(x, f.body, _unmark, (c, e) => { })
+		if x.changed { lw_walk(x, f.body, (c, s) => { }, _fold) }
+	}
+}

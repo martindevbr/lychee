@@ -4,7 +4,15 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
-- **Linux on ARM64** (`--target linux-arm64`, and `lychee` itself): the test suites pass on an ARM64 server. Not yet tried on a Raspberry Pi or on kernels with pages of 16 or 64 KB; ciphers and matrices do not use the special instructions of the processor yet.
+- **Security: the http client no longer carries headers such as `X-Api-Key` to another host, port or scheme** when it follows a redirect; before, only `Authorization` and `Cookie` stayed behind.
+- **New module `std/ai`:** language models of any provider or on this machine: conversations, answers in pieces, answers as checked structs, tools with a say of the program, pictures, retries and a time limit for the whole. Tested against false providers of both forms, not yet against real ones.
+- A function literal can stand where an optional function is expected without writing its types.
+- **std/db:** rows go straight into structs, with a seventh of the work and less than half the memory; queries for a few rows through an index and ordered lists take a third or less; single commits take about half the time on Linux. File formats are unchanged, and every commit still waits for the disk.
+- `lychee check` and the language server read only what a program reaches: checking a small program takes a third of the work, and 151 files in one command 1.7 s in place of 12.5. On Windows, `run` and `test` of an unchanged program start several times faster.
+- **Texts and memory:** the `words` benchmark takes about the time of C, building and freeing trees and writing reports less. Repaired: freeing a chain of a million structs no longer overflows the stack.
+- A web server is about half its former size: a field that no code ever sets is read as empty, and what only it needs is left out.
+- **Loops over `[]float` and `[]int` use vectors** where the result stays the same to the last bit: `y[i] += a * x[i]` takes a quarter of the time. AVX2 is chosen when the program runs, SSE2 always works. `fma(a, b, c)` in std/math, which is never used by itself; `floor`, `ceil` and `round` without jumps; loops on Linux are really aligned; a loop that tests for primes is level with Rust's.
+- **Linux on ARM64** (`--target linux-arm64`, and `lychee` itself): the test suites pass on an ARM64 server. Not yet tried on a Raspberry Pi or on kernels with pages of 16 or 64 KB; AES-GCM and SHA-256 use the instructions of the processor where it has them, matrices and the other ciphers do not yet.
 - `minimize_grad` and `curve_fit_grad` take the derivatives from the program and check them. `curve_fit` is about 3 times as fast, `convolve` with few weights 2 to 3 times.
 - Servers and commands are smaller too: checks carry no text for their place, and tables list only what is used. See [size.md](docs/measurements/size.md) for a table next to C, Rust and Go.
 - **JSON, floats and channels:** long texts are written into JSON with a fifth of the work, lists of numbers read with half, nested values written with 44% less. A million floats of 17 digits are read in 97 ms in place of 219. On Linux, 200,000 messages through 12 workers take 119 ms in place of 1,527.
@@ -14,6 +22,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 - **Texts and maps are faster:** the `words` benchmark takes a fifth fewer cycles, and sorting texts or by a text key 40% less time. Repaired: 60,000 int keys that differ only in their highest bits made a map take seconds (now 4 ms). A map holds up to 2^31 entries.
 - **`std/linalg`:** `eig` and `eigvals` for matrices that are not symmetric, `matrix_rank`, `cond`, `pinv`, `null_space`, `expm` and `lsq_linear`. Solving is level with NumPy on one thread; QR, LU, Cholesky and SVD work in blocks, and large products use several threads. `Complex` is in `std/complex`. Changed: `svd` is several times faster, but very small singular values are no longer exact to their own last digit, only relative to the largest, as with LAPACK.
 - `cpus()` on Windows counts only the processors that the program may use.
+- `svd` and `eigh` of large matrices take about as long as NumPy's. `mean`, `stdev` and `correlation` are about twice as fast, with the same bits on every system; `fft` of 1,000 to 65,000 numbers is up to a quarter faster.
 - **New module `std/sparse`:** matrices that are mostly zeros, with SciPy's names: `csr`, `spmv`, `cg`, `gmres`, `spsolve`.
 
 ## 0.18.0

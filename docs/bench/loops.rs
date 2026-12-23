@@ -45,6 +45,14 @@ fn search(xs: &[i64], v: i64) -> i64 { let (mut lo, mut hi) = (0, xs.len()); whi
     for i in 1..xs.len() { let v = xs[i]; let mut j = i as i64 - 1; while j >= 0 && xs[j as usize] > v { xs[j as usize + 1] = xs[j as usize]; j -= 1; } xs[(j + 1) as usize] = v; }
     xs[0]
 }
+#[inline(never)] fn axpy(y: &mut [f64], a: f64, x: &[f64]) -> f64 { for i in 0..y.len() { y[i] += a * x[i]; } y[7] }
+#[inline(never)] fn stencil(u: &[f64], v: &mut [f64], k: f64) -> f64 { for i in 1..u.len() - 1 { v[i] = u[i] + k * (u[i - 1] - 2.0 * u[i] + u[i + 1]); } v[7] }
+#[inline(never)] fn lengths(x: &[f64], y: &[f64], out: &mut [f64]) -> f64 { for i in 0..x.len() { out[i] = (x[i] * x[i] + y[i] * y[i]).sqrt(); } out[7] }
+#[inline(never)] fn matmul_rows(a: &[f64], b: &[f64], c: &mut [f64], n: usize) -> f64 {
+    for i in 0..n * n { c[i] = 0.0; }
+    for i in 0..n { for k in 0..n { let t = a[i * n + k]; for j in 0..n { c[i * n + j] += t * b[k * n + j]; } } }
+    c[n + 1]
+}
 fn bench(name: &str, steps: usize, mut f: impl FnMut() -> i64) {
     let mut reps = 1u64;
     let mut keep = 0;
@@ -79,5 +87,14 @@ fn main() {
     bench("dot", n, || dot(black_box(&fs), &fs) as i64);
     bench("add_into", n, || add_into(&mut up.clone(), &ys));
     bench("running", n, || running(&xs, &mut ys));
+    let mut gs: Vec<f64> = ys.iter().map(|x| *x as f64).collect();
+    let mut hs = vec![0f64; n];
+    let fa: Vec<f64> = a.iter().map(|x| *x as f64).collect();
+    let fb: Vec<f64> = b.iter().map(|x| *x as f64).collect();
+    let mut fc = vec![0f64; m * m];
+    bench("axpy", n, || axpy(&mut gs, black_box(0.0), &fs) as i64);
+    bench("stencil", n, || stencil(&fs, &mut hs, black_box(0.25)) as i64);
+    bench("lengths", n, || lengths(&fs, &gs, &mut hs) as i64);
+    bench("matmul_rows", m * m * m, || matmul_rows(&fa, &fb, &mut fc, m) as i64);
     bench("insertion", 400 * 100, || insertion(&mut xs[..400].to_vec()));
 }

@@ -141,6 +141,7 @@ fn _usage(ps []Proc) []Usage {
 		if len(f) < 22 { continue }
 		if !has(index, f[3]) { continue }
 		u := out[index[f[3]]]
+		u.count += 1
 		// Pages of 4 KB; ticks of 10 ms, those of children that ended too.
 		u.now += (parse_int(f[21]) or 0) / 256
 		for k in 11..15 { u.cpu += (parse_int(f[k]) or 0) * 10 }
@@ -186,6 +187,14 @@ fn _written(path str) int {
 	return mem_get64(mem, at + 88) * 1000 + mem_get64(mem, at + 96) / 1000000
 }
 
+// The first line of /proc/stat: user, nice, system, idle, waiting for a disk, ...
+fn _ticks() []int {
+	f := filter(split(lines(_slurp("/proc/stat"))[0], " "), x => is_digits(x))
+	n := map(f[..min(len(f), 8)], x => parse_int(x) or 0)
+	all := sum(n)
+	return [all - n[3] - n[4], all]
+}
+
 fn linux() Sys {
 	return Sys{
 		name: "linux",
@@ -197,6 +206,7 @@ fn linux() Sys {
 		born: _born,
 		pid: () => _call(39, 0, 0, 0),
 		memory: _memory,
+		ticks: _ticks,
 		ooms: () => _field(_slurp("/proc/vmstat"), "\noom_kill "),
 		written: _written,
 	}

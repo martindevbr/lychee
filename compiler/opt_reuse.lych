@@ -70,7 +70,7 @@ fn op_checked(i IrInst) bool {
 fn op_known(known []IrInst, i IrInst) int {
 	any_place := i.op == IR_TRAP || op_checked(i)
 	for k, e in known {
-		if e.a == i.a && e.b == i.b && e.op == i.op && e.sub == i.sub && (any_place || (e.x == i.x && e.y == i.y)) { return k }
+		if e.a == i.a && e.b == i.b && e.c == i.c && e.op == i.op && e.sub == i.sub && (any_place || (e.x == i.x && e.y == i.y)) { return k }
 	}
 	return -1
 }
@@ -81,7 +81,7 @@ fn op_unknow(known []IrInst, d int) {
 	w := 0
 	for k in 0..len(known) {
 		e := known[k]
-		if e.d == d || e.a == v || e.b == v { continue }
+		if e.d == d || e.a == v || e.b == v || e.c == v { continue }
 		if w != k { known[w] = e }
 		w += 1
 	}
@@ -371,7 +371,7 @@ fn op_hoist_loop(f IrFunc, l OpLoop, preds [][]int, idom []int, ndef []int, buf 
 			while k < len(blk.insts) {
 				i := blk.insts[k]
 				loads := always && i.b == 0 && op_class(i.sub) & (stale | OP_REST) == 0 && !op_element(i, buf)
-				if op_movable(i, loads) && ndef[i.d] == 1 && !op_in(written, i.a) && !op_in(written, i.b) {
+				if op_movable(i, loads) && ndef[i.d] == 1 && !op_in(written, i.a) && !op_in(written, i.b) && !op_in(written, i.c) {
 					written[i.d] = false
 					append(moved, i)
 					remove(blk.insts, k)
@@ -399,7 +399,7 @@ fn op_movable(i IrInst, loads bool) bool {
 	if i.op == IR_LOAD { return loads }
 	if i.op == IR_BIN {
 		s := i.sub
-		return s == IB_MUL || s == IB_MULH || (s >= IB_FADD && s <= IB_FDIV)
+		return s == IB_MUL || s == IB_MULH || (s >= IB_FADD && s <= IB_FDIV) || s == IB_FMA
 	}
 	return i.op == IR_UN && (i.sub == IU_I2F || i.sub == IU_SQRT)
 }

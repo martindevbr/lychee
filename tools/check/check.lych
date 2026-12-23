@@ -11,14 +11,19 @@ import "files.lych"
 import "plan.lych"
 import "queue.lych"
 import "runner.lych"
+import "side.lych"
 import "report.lych"
 
-const USAGE = "check start [NAME...] [--on windows|linux|both]   run tasks in the background; prints the number of the run
-                    NAME is a part of the name of tasks, or a pattern with *; none or `all` is all
+const USAGE = "check start [NAME...] [--on windows|linux|both] [--fresh] [--part K/N]   run tasks in the background; prints the number of the run
+                    NAME is a part of the name of tasks, or a pattern with *; none or `all` is all. Results of
+                    earlier runs are taken for what the change cannot reach, but with --fresh
 check wait ID [--for SECONDS]   until a new failure, the end, or the time (240). Exit code: 0 passed,
                     1 something failed or was killed, 3 not over yet
 check status ID [--json]        the same at once, with everything that failed so far
-check cancel ID                 ends what the run started, and only that
+check cancel ID                 ends what the run started, and only that; a run started from another
+                    directory only with --force
+check quiet [--for MINUTES]     waits until no task runs, then keeps the machine free of them for so long
+                    (10, at most 30), for measuring; ends by itself, or with check quiet --end
 check list                      the runs of this machine that are not over, and what they use
 check plan [NAME...]            the names of the tasks, without running them"
 
@@ -47,7 +52,7 @@ fn _snapshot(root str, index str) !str {
 	return _git(root, ["write-tree"], index)?
 }
 
-fn _start_run(s Sys, home str, what []str, systems []str) !Run {
+fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str) !Run {
 	root := slashes(_git(".", ["rev-parse", "--show-toplevel"], "")?)
 	project := load_project("${root}/check.json")?
 	make_dirs("${home}/queue")
@@ -70,6 +75,7 @@ fn _start_run(s Sys, home str, what []str, systems []str) !Run {
 	dir := "${home}/runs/${id}"
 	tree := _snapshot(root, "${dir}/index")?
 	_git(root, ["archive", "--format=tar", "-o", "${dir}/tree.tar", tree], "")?
+	write_file("${dir}/files.txt", _git(root, ["-c", "core.quotepath=off", "ls-tree", "-r", tree], "")? + "\n")?
 	key := ""
 	if b := project.build {
 		cmd := ["ls-tree", tree]
@@ -77,10 +83,24 @@ fn _start_run(s Sys, home str, what []str, systems []str) !Run {
 		key = sha256_hex(join(b.cmd, " ") + _git(root, cmd, "")?)[..20]
 	}
 	copy_file("${root}/check.json", "${dir}/project.json")?
-	run := Run{id: str(id), root: root, tree: tree, key: key, systems: systems, what: what, started: unix_time()}
+	run := Run{id: str(id), root: root, tree: tree, key: key, systems: systems, what: what, started: unix_time(), fresh: fresh, part: part}
 	write_file("${dir}/run.json", json_encode(run))?
-	s.detach([exe_path(), "_run", str(id)])?
+	s.detach([exe_path(), "_run", str(id), home])?
 	return run
+}
+
+// A word to whoever starts many tasks while others wait. How many there are is known from the last
+// run in the same directory.
+fn _warn(s Sys, home str, run Run) {
+	project := read_json("${home}/runs/${run.id}/project.json", Project{})
+	count := 0
+	for x in run.systems {
+		for n in read_json("${home}/tasks-${project.name}-${base(run.root)}-${x}.json", make([]str, 0)) { if chosen(n, run.what) { count += 1 } }
+	}
+	waiting := filter(entries(s, home, Entry{run: run.id, system: s.name}), e => e.since > 0 && e.run != run.id)
+	if len(waiting) > 0 && (count > 60 || (count == 0 && len(run.what) == 0)) {
+		println("note: these are ${max(count, 60)} tasks or more, and ${len(waiting)} other runs wait. Name what your change touches (check cancel ${run.id})")
+	}
 }
 
 fn _load_run(home str, words []str) Run {
@@ -110,7 +130,36 @@ fn _wait(s Sys, home str, run Run, seconds int) int {
 	return code
 }
 
+// Returns once no task runs. Tasks that wait start again when the time is over.
+fn _quiet(s Sys, home str, who str, minutes int) {
+	start := time_ms()
+	told := ""
+	me := Entry{run: "none", system: s.name}
+	while true {
+		if take_quiet(home, who, unix_time() + 60) {
+			busy := filter(entries(s, home, me), e => len(e.leases) > 0)
+			if len(busy) == 0 { break }
+			if told == "" { told = "waiting for ${sum(map(busy, e => len(e.leases)))} tasks to end" }
+		} else if told == "" {
+			told = "${quiet_of(home).who} has the machine; waiting"
+		}
+		if told != "" && told != "said" {
+			println(told)
+			flush()
+			told = "said"
+		}
+		sleep(1000)
+	}
+	take_quiet(home, who, unix_time() + minutes * 60)
+	a := s.ticks()
+	sleep(2000)
+	b := s.ticks()
+	println("quiet for ${minutes} min, after ${(time_ms() - start) / 1000} s. What is not in the queue uses ${(b[0] - a[0]) * 100 / max(b[1] - a[1], 1)}% of the processors. Afterwards: check quiet --end")
+}
+
 fn _list(s Sys, home str) {
+	q := quiet_of(home)
+	if q.who != "" { println("quiet for ${q.who}, ${q.until - unix_time()} s more at most") }
 	for e in entries(s, home, Entry{run: "none", system: s.name}) {
 		println("run ${e.run} (${e.system}): ${len(e.leases)} tasks, ${sum(map(e.leases, l => l.mem))} MB set aside, ${sum(map(e.leases, l => l.load))}% of a processor: ${join(map(e.leases, l => l.task), ", ")}")
 	}
@@ -126,6 +175,11 @@ fn check_main(s Sys) {
 	systems := [s.name]
 	if s.name == "windows" { systems = ["windows", "linux"] }
 	as_json := false
+	fresh := false
+	ending := false
+	force := false
+	given := false
+	part := "1/1"
 	names := make([]str, 0)
 	k := 0
 	while k < len(words) {
@@ -133,12 +187,23 @@ fn check_main(s Sys) {
 		next := ""
 		if k + 1 < len(words) { next = words[k + 1] }
 		if w == "--for" {
-			seconds = parse_int(next) catch e { _die("--for takes seconds") }
+			seconds = parse_int(next) catch e { _die("--for takes a number") }
+			given = true
 			k += 1
 		} else if w == "--on" {
 			if next != "both" { systems = [next] }
 			if !contains(["windows", "linux", "both"], next) || (s.name == "linux" && next != "linux") { _die("--on ${next}: not a system that can be tested from here") }
 			k += 1
+		} else if w == "--part" {
+			part = next
+			part_of([], part, make(map[str]int)) catch e { _die(e) }
+			k += 1
+		} else if w == "--fresh" {
+			fresh = true
+		} else if w == "--force" {
+			force = true
+		} else if w == "--end" {
+			ending = true
 		} else if w == "--json" {
 			as_json = true
 		} else if starts_with(w, "--") {
@@ -149,10 +214,11 @@ fn check_main(s Sys) {
 		k += 1
 	}
 	if command == "start" {
-		run := _start_run(s, home, names, systems) catch e {
+		run := _start_run(s, home, names, systems, fresh, part) catch e {
 			_die(e)
 			return
 		}
+		_warn(s, home, run)
 		println("run ${run.id} started on ${join(systems, " and ")}: check wait ${run.id}")
 	} else if command == "wait" {
 		exit(_wait(s, home, _load_run(home, names), seconds))
@@ -165,8 +231,20 @@ fn check_main(s Sys) {
 		}
 	} else if command == "cancel" {
 		run := _load_run(home, names)
+		here := slashes(_git(".", ["rev-parse", "--show-toplevel"], "") or "")
+		if here != run.root && !force { _die("run ${run.id} was started from ${run.root}, not from here: it is somebody else's. --force cancels it all the same") }
 		write_file("${home}/runs/${run.id}/cancel", "") catch e { _die(e) }
 		exit(_wait(s, home, run, 30))
+	} else if command == "quiet" {
+		who := slashes(full_path(".") or ".")
+		if ending {
+			if !take_quiet(home, who, 0) { _die("${quiet_of(home).who} has the machine, not this directory") }
+			return
+		}
+		minutes := 10
+		if given { minutes = max(1, min(seconds, 30)) }
+		make_dirs("${home}/queue")
+		_quiet(s, home, who, minutes)
 	} else if command == "list" {
 		_list(s, home)
 	} else if command == "plan" {
@@ -178,14 +256,17 @@ fn check_main(s Sys) {
 			_die(e)
 			return
 		}
-		tasks := expand(s, p, home, root) catch e {
+		tasks := expand(s, p, home, root, []) catch e {
 			_die(e)
 			return
 		}
 		for t in tasks { if chosen(t.name, names) { println(t.name) } }
 	} else if command == "_run" {
-		run_side(s, home, names[0]) catch e {
-			append_file("${home}/runs/${names[0]}/out-${s.name}.txt", json_encode(Result{task: "(run)", state: "failed", note: e}) + "\n" + json_encode(Result{state: "end"}) + "\n") catch x { }
+		// From the runner on Windows, which may use another HOME than that of this program.
+		other := names[1..]
+		place := join(other, "")
+		run_side(s, place, names[0]) catch e {
+			put_file("${place}/runs/${names[0]}/out-${s.name}.txt", json_encode(Result{task: "(run)", state: "failed", note: e}) + "\n" + json_encode(Result{state: "end"}) + "\n", true, 60000)
 		}
 	} else {
 		_die(USAGE)

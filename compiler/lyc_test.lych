@@ -48,6 +48,7 @@ fn lyc_each(o LycArgs) int {
 	failed := 0
 	// files without a test that --only names
 	missed := 0
+	kept := make(map[str]LdParse)
 	for f in o.rest {
 		if many {
 			print("${replace(f, "\\", "/")}: ")
@@ -57,6 +58,7 @@ fn lyc_each(o LycArgs) int {
 		if o.cmd == "test" { mode = LD_TEST }
 		job := lyc_job(o, mode)
 		job.many = many
+		job.kept = kept
 		job.tests = options
 		code := 1
 		if o.cmd == "test" {

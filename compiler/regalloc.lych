@@ -103,6 +103,7 @@ fn ra_arg_regs() []int {
 fn ra_clobbers(i IrInst) int {
 	op := i.op
 	// A routine that keeps the registers: rax rdx r10 r11.
+	if op == IR_CALL && i.sub == OP_VECTOR { return 3072 }
 	if op == IR_CALL && i.sub < 0 { return 3077 }
 	if op == IR_CALL { return RA_CALLER_SAVED }
 	if op == IR_BIN {
@@ -137,6 +138,7 @@ fn ra_floats(f IrFunc) []bool {
 				if i.sub != IB_FSET { fl[i.d] = true }
 				ra_mark(fl, i.a)
 				ra_mark(fl, i.b)
+				ra_mark(fl, i.c)
 				any = true
 			} else if i.op == IR_UN {
 				if i.sub == IU_I2F || i.sub == IU_SQRT || i.sub == IU_FNEG { fl[i.d] = true }
@@ -213,11 +215,12 @@ fn ra_hints(s RaScan, i IrInst) {
 			for k, r in s.m.args {
 				if i.sub >= 0 && k < len(args) { ra_wish(s, args[k], r) }
 			}
-			if i.sub < 0 {
+			if i.sub == OP_LEAF {
 				ra_wish(s, args[1], RA_RDX)
 				ra_wish(s, args[2], RA_RAX)
 			}
 		}
+		if i.sub == OP_VECTOR { return }
 		ra_wish(s, i.a, s.m.result)
 		if i.d >= 0 { ra_wish(s, ir_reg(i.d), s.m.result) }
 		if i.y >= 0 { ra_wish(s, ir_reg(i.y), s.m.error) }

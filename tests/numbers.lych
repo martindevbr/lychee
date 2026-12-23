@@ -492,3 +492,128 @@ test "sums in blocks stop where single additions do" {
 	}
 	assert stopped > 300 && stopped < 2700
 }
+
+// Loops that run on several elements at once (compiler/opt_vec.lych); tests/tools/fuzz_vectors.py
+// has the random ones.
+fn largest(xs []float, m float) float {
+	for x in xs {
+		if x > m { m = x }
+	}
+	return m
+}
+
+fn largest_by_max(xs []float, m float) float {
+	for x in xs { m = max(m, x) }
+	return m
+}
+
+test "the largest of many zeros has the sign it had" {
+	for n in [8, 9, 16, 31] {
+		for k in 0..n {
+			xs := make([]float, n, -1.5)
+			xs[k] = 0.0
+			xs[(k + 3) % n] = -0.0
+			first := 1.0 / xs[min(k, (k + 3) % n)]
+			last := 1.0 / xs[max(k, (k + 3) % n)]
+			// > keeps the first zero, max(m, x) takes the last.
+			assert 1.0 / largest(xs, -9.0) == first && 1.0 / largest_by_max(xs, -9.0) == last
+			assert 1.0 / largest(xs, -0.0) < 0.0
+		}
+	}
+	nan := 0.0 / 0.0
+	xs := make([]float, 20, 1.0)
+	xs[11] = nan
+	xs[3] = 7.0
+	assert largest(xs, 0.0) == 7.0 && largest_by_max(xs, 0.0) == 1.0
+}
+
+struct Counting {
+	xs []int
+	from int
+	out []int
+}
+
+fn count_from(c Counting) int {
+	n := c.from
+	for x in c.xs {
+		if x > 2 { n += 1 }
+	}
+	append(c.out, n)
+	return 0
+}
+
+test "a count that does not fit stops" {
+	xs := make([]int, 40, 5)
+	top := 9223372036854775807
+	for room in [0, 1, 7, 8, 39, 40, 41] {
+		c := Counting{xs: xs, from: top - room}
+		failed := __try(count_from, c)
+		if room < 40 { assert failed != "" && c.out == [] } else { assert failed == "" && c.out == [top - room + 40] }
+	}
+}
+
+// More values than there are registers live across the loop, so the addresses of the lists wait
+// in memory.
+fn crowded(a []float, b []float, c []float, d []float, k int) int {
+	x1 := k + 1
+	x2 := k * 3
+	x3 := k ^ 5
+	x4 := k - 9
+	x5 := k * 7
+	x6 := k + 11
+	x7 := k ^ 13
+	x8 := k * 15
+	t := 0
+	for r in 0..3 {
+		for i in 0..len(a) { d[i] = a[i] * b[i] + c[i] }
+		for i in 0..len(a) { a[i] = d[i] - c[i] }
+		t += x1 * r + x2 * x3 + x4 - x5 * x6 + x7 * r - x8
+		x1 += r
+		x3 += x1
+		x5 += x3
+		x7 += x5
+		x8 += x7
+	}
+	return t + x1 + x2 + x3 + x4 + x5 + x6 + x7 + x8
+}
+
+fn crowded_inside(a []int, b []int, c []int, d []int, e []int, k []int) {
+	k1 := k[0]
+	k2 := k[1]
+	k3 := k[2]
+	k4 := k[3]
+	k5 := k[4]
+	k6 := k[5]
+	k7 := k[6]
+	k8 := k[7]
+	k9 := k[8]
+	for i in 0..len(a) { e[i] = ((a[i] ^ k1) & (b[i] ^ k2) ^ k1 ^ k3) | ((c[i] ^ k4) & (d[i] ^ k5) ^ k4 ^ k6) ^ k7 ^ k8 ^ k9 ^ k2 ^ k3 ^ k5 ^ k6 ^ k7 & k8 & k9 }
+}
+
+test "vectors with every register taken" {
+	k := [3, 5, 17, 9, 33, 65, 129, 257, 1023]
+	for n in [5, 8, 23] {
+		rows := make([][]int, 0)
+		for r in 0..5 {
+			row := make([]int, n)
+			for i in 0..n { row[i] = i * 37 + r * 11 }
+			append(rows, row)
+		}
+		crowded_inside(rows[0], rows[1], rows[2], rows[3], rows[4], k)
+		for i in 0..n {
+			one := [0]
+			crowded_inside([rows[0][i]], [rows[1][i]], [rows[2][i]], [rows[3][i]], one, k)
+			assert one[0] == rows[4][i]
+		}
+	}
+	for n in [3, 8, 13, 40] {
+		a := make([]float, n)
+		for i in 0..n { a[i] = float(i) + 0.5 }
+		b := make([]float, n, 2.0)
+		c := make([]float, n, 0.25)
+		d := make([]float, n)
+		want := crowded([], [], [], [], n)
+		assert crowded(a, b, c, d, n) == want
+		for i in 0..n { assert a[i] == (float(i) + 0.5) * 8.0 && d[i] == a[i] + 0.25 }
+	}
+}

@@ -62,7 +62,7 @@ const __HTTP_OPEN = 3
 
 global __http_pool ?[]HttpConn
 global __http_limit int
-// For std/http_acme: the time_ms() when a request must be over, and the most bytes it reads, or 0.
+// For std/http_acme and std/ai: the time_ms() when a request must be over, and the most bytes it reads, or 0.
 global __http_until int
 global __http_most int
 
@@ -92,7 +92,8 @@ fn http_post(url str, ctype str, body str) !Response {
 	return __hc_fetch("POST", url, h, body)
 }
 
-// Any method, with extra request headers. Redirects are followed, up to 10.
+// Any method, with extra request headers. Redirects are followed, up to 10; to another host, port
+// or scheme without the headers that may hold a secret, which are all but the usual harmless ones.
 fn http_fetch(method str, url str, headers map[str]str, body str) !Response {
 	return __hc_fetch(upper(method), url, headers, body)
 }
@@ -216,7 +217,15 @@ fn __cleanup_http() {
 
 // Receives more bytes into c.buf. Returns the count, 0 at the end, negative on failure.
 fn __hc_more(c HttpConn) int {
-	if __http_until != 0 && time_ms() > __http_until { return -2 }
+	if __http_until != 0 {
+		// The wait that begins now may not be longer than what is left.
+		left := __http_until - time_ms()
+		if left <= 0 { return -2 }
+		if c.net.limit == 0 || left < c.net.limit {
+			c.net.limit = left
+			__os_sock_timeout(c.net.sock, left)
+		}
+	}
 	if __http_most != 0 && len(c.net.buf) > __http_most + 65536 { return -1 }
 	return __net_more(c.net, 65536)
 }
@@ -533,6 +542,10 @@ fn __hc_fetch(method str, url str, headers map[str]str, body str) !Response {
 	return __hc_whole(c, hs, c.net.host)
 }
 
+// The headers of a program that follow a redirect to another host, port or scheme. Any other one
+// may hold a secret (Authorization, Cookie, X-Api-Key, and names nobody can know), so it stays.
+const __HTTP_HARMLESS = " accept accept-charset accept-encoding accept-language cache-control content-encoding content-language content-length content-type pragma range user-agent "
+
 // A request and the answer to it after redirects, of which only the headers are read. hs, the
 // headers with names in lower case, loses what may not go to another server.
 fn __hc_follow(method str, url str, hs map[str]str, body str) !HttpConn {
@@ -557,8 +570,9 @@ fn __hc_follow(method str, url str, hs map[str]str, body str) !HttpConn {
 		}
 		next := __hc_parse(__hc_join(t, loc))?
 		if next.host != t.host || next.port != t.port || next.secure != t.secure {
-			delete(hs, "authorization")
-			delete(hs, "cookie")
+			for k in keys(hs) {
+				if !contains(__HTTP_HARMLESS, " ${k} ") { delete(hs, k) }
+			}
 		}
 		t = next
 	}
