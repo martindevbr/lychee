@@ -34,15 +34,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
-| check/assign | 200 | Checks assignments and the forms that change a value in place |
-| check/call | 400 | Checks calls: the builtins, methods of other languages, and plain functions |
-| check/check | 430 | Name resolution and type checking |
-| check/expr | 550 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 560 | Checks function literals and calls of generic functions, variants and structs |
+| check/assign | 220 | Checks assignments and the forms that change a value in place |
+| check/call | 420 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/check | 460 | Name resolution and type checking |
+| check/expr | 580 | Checks expressions: names, literals, indexing, error handling |
+| check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/match | 280 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
-| check/ops | 290 | Checks `make`, fields, struct literals and operators |
+| check/ops | 300 | Checks `make`, fields, struct literals and operators |
 | check/page | 160 | Pages of std/template |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
@@ -52,7 +52,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/stmt | 440 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 200 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 320 | The parser's tree to the untyped tree that the checker reads |
-| check/types | 540 | Types as written to types of the table, and generic types: substitution, instances, unification |
+| check/types | 550 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 440 | Typed nodes, and conversions between types |
 | check_cases | 750 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 310 | Tests of the type checker written in Lychee |
@@ -167,12 +167,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 280 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 600 | Source text to tokens |
-| syntax/parser | 480 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/parser | 490 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 460 | Parser of expressions and calls |
-| syntax/parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
-| syntax/parser_stmt | 290 | Parser of statements and blocks |
+| syntax/parser_literal | 210 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| syntax/parser_stmt | 300 | Parser of statements and blocks |
 | syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
-| syntax/printer | 500 | Syntax tree back to canonical Lychee source |
+| syntax/printer | 510 | Syntax tree back to canonical Lychee source |
 | syntax/printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
@@ -361,7 +361,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
 | prelude_heap | 420 | Core library: the heap |
 | prelude_large | 200 | Core library: large blocks of the heap, which grow in place |
-| prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_lists | 420 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 420 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 530 | Core library: map, filter, fold and sorting |
