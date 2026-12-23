@@ -7,17 +7,17 @@
 // alive as long as what it was read from, and what that was read from, up to a parameter or a
 // local that keeps its value: the root. When nothing the function can reach writes one of the
 // fields on the way or takes an element out of a list, a local that only ever receives such
-// values holds no reference at all (BwPlan.free). The root must live at least as long as the
+// values holds no reference at all (Plan.free). The root must live at least as long as the
 // local.
 //
 // Moving. The last use of a local that owns its value hands the reference on instead of taking
-// another one and dropping its own (BwPlan.moves).
+// another one and dropping its own (Plan.moves).
 //
 // LYCHEE_OPT=borrow turns both off. tests/tools/fuzz_refs.py compares the two.
 
-import "../tree/tast.lych"
+import "../tree"
 
-struct BwPlan {
+struct Plan {
 	// per slot: the local never holds a reference
 	free []bool
 	// uses of a local, by slot and place (bw_key), that take its reference over
@@ -29,14 +29,14 @@ struct BwReach {
 	drops bool
 	// per numbered field: written
 	sets []bool
-	// the fields of the program that some assignment writes, by bw_field, numbered
+	// the fields of the program that some assignment writes, by field, numbered
 	ids map[str]int
 }
 
 // Where a local gets a value from.
-enum BwDef {
+enum Def {
 	// an expression
-	BwFrom(PxTE)
+	BwFrom(tree.TE)
 	// an element of the list in a slot
 	BwElement(int)
 	// a part of the enum value in a slot
@@ -47,8 +47,8 @@ enum BwDef {
 	BwOwn
 }
 
-struct BwScan {
-	defs [][]BwDef
+struct Scan {
+	defs [][]Def
 	written []bool
 	// the part of the function in which the local exists, as a range of `time`
 	lo []int
@@ -69,14 +69,14 @@ struct BwScan {
 	place []int
 	sure []bool
 	// the uses inside the `return` or `fail` being scanned
-	leaving ?BwLeaving
+	leaving ?Leaving
 	// uses per slot and place
 	seen map[int]int
 	// uses that may move whatever comes after them, as bw_key
 	moves []int
 }
 
-struct BwLeaving {
+struct Leaving {
 	times map[int]int
 	place map[int]int
 	sure map[int]bool
@@ -90,17 +90,17 @@ fn bw_key(slot int, pos int) int {
 }
 
 // The struct and field that an expression reads, or "".
-fn bw_field(tt PxTypes, e PxTE) str {
+fn field(tt tree.Types, e tree.TE) str {
 	match e.k {
 		TeField(o, _, i) {
-			if tt_is_named(tt, o.ty) { return "${i} ${tt.name[o.ty]}" }
+			if tree.tt_is_named(tt, o.ty) { return "${i} ${tt.name[o.ty]}" }
 			return ""
 		}
 		else { return "" }
 	}
 }
 
-fn bw_block(w BwScan, body []PxTS) {
+fn bw_block(w Scan, body []tree.TS) {
 	start := w.time
 	w.time += 1
 	append(w.path, 0)
@@ -126,7 +126,7 @@ fn bw_block(w BwScan, body []PxTS) {
 }
 
 // A block with locals of its own that come from outside it, such as a loop variable.
-fn bw_block_with(w BwScan, body []PxTS, slots []int) {
+fn block_with(w Scan, body []tree.TS, slots []int) {
 	start := w.time
 	bw_block(w, body)
 	for s in slots {
@@ -135,19 +135,19 @@ fn bw_block_with(w BwScan, body []PxTS, slots []int) {
 	}
 }
 
-fn bw_maybe(w BwScan, e PxTE) {
+fn maybe(w Scan, e tree.TE) {
 	w.maybe += 1
 	bw_expr(w, e)
 	w.maybe -= 1
 }
 
-fn bw_leave(w BwScan, e PxTE) {
+fn leave(w Scan, e tree.TE) {
 	// Control leaves here, so a use is the last one even inside a branch or a loop.
 	maybe := w.maybe
 	w.maybe = 0
 	// The block of a `catch` inside can hold another way out.
 	outer := w.leaving
-	now := BwLeaving{}
+	now := Leaving{}
 	w.leaving = now
 	bw_expr(w, e)
 	w.maybe = maybe
@@ -157,7 +157,7 @@ fn bw_leave(w BwScan, e PxTE) {
 	}
 }
 
-fn bw_stmt(w BwScan, s PxTS) {
+fn bw_stmt(w Scan, s tree.TS) {
 	match s.k {
 		TsLet(_, e, slot) {
 			append(w.defs[slot], BwFrom(e))
@@ -182,11 +182,11 @@ fn bw_stmt(w BwScan, s PxTS) {
 		TsIfLet(_, slot, e, a, b) {
 			append(w.defs[slot], BwFrom(e))
 			bw_expr(w, e)
-			bw_block_with(w, a, [slot])
+			block_with(w, a, [slot])
 			bw_block(w, b)
 		}
 		TsWhile(c, b) {
-			bw_maybe(w, c)
+			maybe(w, c)
 			bw_block(w, b)
 		}
 		TsForRange(_, _, lo, hi, _, b) {
@@ -198,12 +198,12 @@ fn bw_stmt(w BwScan, s PxTS) {
 			append(w.defs[slots[2]], BwFrom(e))
 			append(w.defs[slots[1]], BwElement(slots[2]))
 			bw_expr(w, e)
-			bw_block_with(w, b, [slots[1], slots[2]])
+			block_with(w, b, [slots[1], slots[2]])
 		}
 		TsReturn(r) {
-			if e := r { bw_leave(w, e) }
+			if e := r { leave(w, e) }
 		}
-		TsFail(e) { bw_leave(w, e) }
+		TsFail(e) { leave(w, e) }
 		TsExpr(e) { bw_expr(w, e) }
 		TsMatch(e, arms, _, els, tmp) {
 			append(w.defs[tmp], BwFrom(e))
@@ -216,7 +216,7 @@ fn bw_stmt(w BwScan, s PxTS) {
 					append(binds, a.slots[i])
 					append(w.defs[a.slots[i]], BwPayload(tmp))
 				}
-				bw_block_with(w, a.body, binds)
+				block_with(w, a.body, binds)
 			}
 			bw_block(w, els)
 			w.time += 1
@@ -228,7 +228,7 @@ fn bw_stmt(w BwScan, s PxTS) {
 	}
 }
 
-fn bw_used(w BwScan, slot int, pos int) {
+fn used(w Scan, slot int, pos int) {
 	key := bw_key(slot, pos)
 	w.seen[key] = (w.seen[key] or 0) + 1
 	if v := w.leaving {
@@ -251,30 +251,30 @@ fn bw_used(w BwScan, slot int, pos int) {
 	w.sure[slot] = w.maybe == 0 && home + 1 == len(w.path)
 }
 
-fn bw_list(w BwScan, xs []PxTE) {
+fn bw_list(w Scan, xs []tree.TE) {
 	for x in xs { bw_expr(w, x) }
 }
 
-fn bw_expr(w BwScan, e PxTE) {
+fn bw_expr(w Scan, e tree.TE) {
 	match e.k {
-		TeLocal(s) { bw_used(w, s, e.pos) }
+		TeLocal(s) { used(w, s, e.pos) }
 		TeBinary(op, a, b) {
 			bw_expr(w, a)
-			if op == "&&" || op == "||" { bw_maybe(w, b) } else { bw_expr(w, b) }
+			if op == "&&" || op == "||" { maybe(w, b) } else { bw_expr(w, b) }
 		}
 		TeOr(a, b, _) {
 			bw_expr(w, a)
-			bw_maybe(w, b)
+			maybe(w, b)
 		}
 		TeMapOr(a, b) {
 			bw_expr(w, a)
-			bw_maybe(w, b)
+			maybe(w, b)
 		}
 		TeCatch(x, _, slot, body) {
 			bw_expr(w, x)
 			append(w.defs[slot], BwOwn)
 			w.maybe += 1
-			bw_block_with(w, body, [slot])
+			block_with(w, body, [slot])
 			w.maybe -= 1
 		}
 		TeLeave(s) { bw_block(w, [s]) }
@@ -302,16 +302,16 @@ fn bw_expr(w BwScan, e PxTE) {
 }
 
 // True when the field that e reads keeps its value.
-fn bw_keeps_field(tt PxTypes, r BwReach, e PxTE) bool {
-	key := bw_field(tt, e)
+fn keeps_field(tt tree.Types, r BwReach, e tree.TE) bool {
+	key := field(tt, e)
 	if key == "" { return false }
 	i := r.ids[key] or -1
 	return i < 0 || !r.sets[i]
 }
 
-struct BwSolve {
-	tt PxTypes
-	scan BwScan
+struct Solve {
+	tt tree.Types
+	scan Scan
 	reach BwReach
 	params int
 	free []bool
@@ -319,49 +319,49 @@ struct BwSolve {
 	roots [][]int
 }
 
-fn bw_root(out []int, r int) {
+fn root(out []int, r int) {
 	if !contains(out, r) { append(out, r) }
 }
 
 // Adds the roots of the value of a slot to `out`; false when nothing keeps it.
-fn bw_slot(v BwSolve, s int, out []int) bool {
+fn slot(v Solve, s int, out []int) bool {
 	if v.free[s] {
 		if len(v.roots[s]) > 0 {
-			for r in v.roots[s][..] { bw_root(out, r) }
+			for r in v.roots[s][..] { root(out, r) }
 		}
 		return true
 	}
 	if v.scan.written[s] { return false }
-	if s >= v.params { bw_root(out, s) }
+	if s >= v.params { root(out, s) }
 	return true
 }
 
-fn bw_value(v BwSolve, e PxTE, out []int) bool {
+fn bw_value(v Solve, e tree.TE, out []int) bool {
 	match e.k {
 		TeNone { return true }
 		TeStr(_) { return true }
 		TeFuncRef(_) { return true }
 		TeEnum(_, args) { return len(args) == 0 }
-		TeLocal(s) { return bw_slot(v, s, out) }
-		TeField(o, _, _) { return bw_keeps_field(v.tt, v.reach, e) && bw_value(v, o, out) }
+		TeLocal(s) { return slot(v, s, out) }
+		TeField(o, _, _) { return keeps_field(v.tt, v.reach, e) && bw_value(v, o, out) }
 		TeIndex(o, _) { return !v.reach.drops && bw_value(v, o, out) }
 		else { return false }
 	}
 }
 
-fn bw_def(v BwSolve, d BwDef, out []int) bool {
+fn def(v Solve, d Def, out []int) bool {
 	match d {
 		BwFrom(e) { return bw_value(v, e, out) }
-		BwElement(s) { return !v.reach.drops && bw_slot(v, s, out) }
-		BwPayload(s) { return bw_slot(v, s, out) }
+		BwElement(s) { return !v.reach.drops && slot(v, s, out) }
+		BwPayload(s) { return slot(v, s, out) }
 		BwCaller { return true }
 		BwOwn { return false }
 	}
 }
 
-fn bw_ok(v BwSolve, s int, scratch []int) bool {
+fn ok(v Solve, s int, scratch []int) bool {
 	for d in v.scan.defs[s] {
-		if !bw_def(v, d, scratch) { return false }
+		if !def(v, d, scratch) { return false }
 	}
 	for r in v.roots[s] {
 		if v.scan.lo[r] > v.scan.lo[s] || v.scan.hi[s] > v.scan.hi[r] { return false }
@@ -369,7 +369,7 @@ fn bw_ok(v BwSolve, s int, scratch []int) bool {
 	return true
 }
 
-fn bw_solve(v BwSolve) {
+fn bw_solve(v Solve) {
 	slots := make([]int, 0)
 	for s, f in v.free {
 		if f { append(slots, s) }
@@ -382,7 +382,7 @@ fn bw_solve(v BwSolve) {
 			changed = false
 			for s in slots {
 				before := len(v.roots[s])
-				for d in v.scan.defs[s] { bw_def(v, d, v.roots[s]) }
+				for d in v.scan.defs[s] { def(v, d, v.roots[s]) }
 				if len(v.roots[s]) != before { changed = true }
 			}
 		}
@@ -390,7 +390,7 @@ fn bw_solve(v BwSolve) {
 		left := make([]int, 0)
 		scratch := make([]int, 0)
 		for s in slots {
-			if bw_ok(v, s, scratch) { append(left, s) } else { append(bad, s) }
+			if ok(v, s, scratch) { append(left, s) } else { append(bad, s) }
 		}
 		if len(bad) == 0 { return }
 		for s in bad { v.free[s] = false }
@@ -399,11 +399,11 @@ fn bw_solve(v BwSolve) {
 	}
 }
 
-fn bw_plan(tt PxTypes, counts []int, f PxTFunc, reach BwReach) BwPlan {
+fn bw_plan(tt tree.Types, counts []int, f tree.TFunc, reach BwReach) Plan {
 	n := max(f.nslots, len(f.params))
-	w := BwScan{defs: [], written: make([]bool, n), lo: make([]int, n), hi: make([]int, n, BW_FOREVER), time: 1, path: [], stmts: 0, maybe: 0, home: make([]int, n, -1), last: make([]int, n, -1), times: make([]int, n), place: make([]int, n), sure: make([]bool, n), leaving: none, seen: make(map[int]int), moves: []}
+	w := Scan{defs: [], written: make([]bool, n), lo: make([]int, n), hi: make([]int, n, BW_FOREVER), time: 1, path: [], stmts: 0, maybe: 0, home: make([]int, n, -1), last: make([]int, n, -1), times: make([]int, n), place: make([]int, n), sure: make([]bool, n), leaving: none, seen: make(map[int]int), moves: []}
 	for s in 0..n {
-		defs := make([]BwDef, 0)
+		defs := make([]Def, 0)
 		if s < len(f.params) { append(defs, BwCaller) }
 		append(w.defs, defs)
 	}
@@ -415,7 +415,7 @@ fn bw_plan(tt PxTypes, counts []int, f PxTFunc, reach BwReach) BwPlan {
 		free[s] = counts[f.slot_types[s]] != 0 && len(w.defs[s]) > 0 && (s >= len(f.params) || w.written[s])
 		append(roots, [])
 	}
-	v := BwSolve{tt: tt, scan: w, reach: reach, params: len(f.params), free: free, roots: roots}
+	v := Solve{tt: tt, scan: w, reach: reach, params: len(f.params), free: free, roots: roots}
 	bw_solve(v)
 	root := make([]bool, n)
 	for rs in v.roots {
@@ -424,7 +424,7 @@ fn bw_plan(tt PxTypes, counts []int, f PxTFunc, reach BwReach) BwPlan {
 	for s in 0..n {
 		if w.last[s] >= 0 && w.times[s] == 1 && w.sure[s] { append(w.moves, bw_key(s, w.place[s])) }
 	}
-	p := BwPlan{free: free, moves: make(map[int]bool)}
+	p := Plan{free: free, moves: make(map[int]bool)}
 	for key in w.moves {
 		s := key >> 48
 		// The place names the use only when no other use shares it.

@@ -73,7 +73,7 @@ test "raw memory stays in known files" {
 }
 
 // The size class of a block for n bytes and the size of a class, as in the prelude and in
-// compiler/lower_expr.lych.
+// compiler/lower/expr.lych.
 fn class_of(n int) int {
 	if n <= 56 { return max((n + 23) >> 4, 2) }
 	c := 5
@@ -95,19 +95,19 @@ test "a block has room for whole words" {
 		room := size_of(class_of(n)) - 8
 		assert room % 8 == 0 && room >= (n + 7) / 8 * 8
 	}
-	for f in ["std/prelude_heap.lych", "compiler/lower_expr.lych"] {
+	for f in ["std/prelude_heap.lych", "compiler/lower/expr.lych"] {
 		text := read_file(f)?
 		assert contains(text, "if n <= 56 { return max((n + 23) >> 4, 2) }")
 		assert contains(text, "if c <= 4 { return c << 4 }\n\treturn 64 << (c - 4)")
 	}
 }
 
-// A layer's function takes the place of the library's only if compiler/target.lych names it. One
+// A layer's function takes the place of the library's only if compiler/load/target.lych names it. One
 // that has the name of another and is not on the list would be left out without a word, so each
 // of those is written down here as meant.
 test "a layer's function that has the name of another replaces it, or is meant to stand alone" {
 	apart := ["__thr_block"]
-	lists := read_file("compiler/target.lych")?
+	lists := read_file("compiler/load/target.lych")?
 	names := make(map[str]bool)
 	for f in list_dir("std")? {
 		if !ends_with(f, ".lych") { continue }
@@ -126,6 +126,6 @@ test "a layer's function that has the name of another replaces it, or is meant t
 			if has(names, "__${base}") && !contains(known, " ${base} ") && !contains(known, " ${base}* ") { append(missing, n) }
 		}
 	}
-	if len(missing) > 0 { println("not in the lists of compiler/target.lych:", missing) }
+	if len(missing) > 0 { println("not in the lists of compiler/load/target.lych:", missing) }
 	assert len(missing) == 0
 }

@@ -14,7 +14,7 @@ from pathlib import Path
 
 LIMIT = 600
 # Long on purpose; docs/ARCHITECTURE.md says why.
-WHOLE = {"compiler/check_cases.lych", "compiler/crypto_code.lych"}
+WHOLE = {"compiler/check_cases.lych", "compiler/x64/crypto_code.lych"}
 DIRS = ["compiler", "std"]
 
 

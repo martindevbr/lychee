@@ -1,7 +1,7 @@
 // Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks.
 // std/os_windows.lych and std/os_linux.lych define the same __os_ functions with the same
 // signatures. What WASI does not have (threads, other programs, sockets) is listed in
-// compiler/target.lych: a program that reaches one of those functions does not compile, so
+// compiler/load/target.lych: a program that reaches one of those functions does not compile, so
 // their bodies here never run.
 //
 // In an `extern` declaration for this target a `ptr` parameter is an i32 (an address, a
@@ -230,7 +230,7 @@ fn __write_with(v int, fd int, p int, n int) int {
 }
 
 // Writes a constant text to standard output for a program that prints nothing else but at its
-// end (compiler/back_parts.lych): n bytes at p, with room for the call at v.
+// end (compiler/back/parts.lych): n bytes at p, with room for the call at v.
 fn __os_say(p int, n int, v int, room int) {
 	__write_with(v, 1, p, n)
 }
@@ -386,7 +386,7 @@ fn __os_cpus() int {
 	return 1
 }
 
-// ---- what this target lacks (compiler/target.lych) ----
+// ---- what this target lacks (compiler/load/target.lych) ----
 
 fn __os_thread(t int) bool { return false }
 fn __os_join(t int) { }

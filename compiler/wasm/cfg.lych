@@ -9,11 +9,12 @@
 // loop of WebAssembly. One change: a block that leaves a loop goes after the loop instead of
 // inside it, so that loops that follow each other do not nest.
 //
-// Lychee source only gives reducible graphs. For any other, wc_reducible first sends the
+// Lychee source only gives reducible graphs. For any other, reducible first sends the
 // jumps into each loop with several entries through one new block that tests a new register;
 // only those jumps pay for it.
 
-import "../opt/opt.lych"
+import "../ir"
+import "../opt"
 
 struct WcShape {
 	// blocks that can be reached, in reverse postorder, and the place of each block in it (-1
@@ -35,20 +36,20 @@ struct WcShape {
 	after [][]int
 }
 
-fn wc_lists(n int) [][]int {
+fn lists(n int) [][]int {
 	out := make([][]int, 0)
 	for _ in 0..n { append(out, make([]int, 0)) }
 	return out
 }
 
-fn wc_succs(f IrFunc, b int) []int {
+fn wc_succs(f ir.Func, b int) []int {
 	out := make([]int, 0)
-	ir_succs(op_last(f.blocks[b]), out)
+	ir.succs(opt.op_last(f.blocks[b]), out)
 	return out
 }
 
 // Reverse postorder from block 0, with a stack of its own.
-fn wc_order(f IrFunc) []int {
+fn order(f ir.Func) []int {
 	n := len(f.blocks)
 	seen := make([]bool, n)
 	post := make([]int, 0)
@@ -79,13 +80,13 @@ fn wc_order(f IrFunc) []int {
 	return post
 }
 
-fn wc_dominates(s WcShape, a int, b int) bool {
+fn dominates(s WcShape, a int, b int) bool {
 	while s.rank[b] > s.rank[a] { b = s.idom[b] }
 	return a == b
 }
 
 // Whether block b belongs to the loop of header h.
-fn wc_in_loop(s WcShape, b int, h int) bool {
+fn in_loop(s WcShape, b int, h int) bool {
 	l := b
 	if !s.header[b] { l = s.loop[b] }
 	while l != -1 {
@@ -97,11 +98,11 @@ fn wc_in_loop(s WcShape, b int, h int) bool {
 
 // The order, the predecessors, the dominators and the headers. False when a loop has more
 // than one entry.
-fn wc_graph(f IrFunc, s WcShape) bool {
+fn graph(f ir.Func, s WcShape) bool {
 	n := len(f.blocks)
-	s.order = wc_order(f)
+	s.order = order(f)
 	s.rank = make([]int, n, -1)
-	s.preds = wc_lists(n)
+	s.preds = lists(n)
 	s.idom = make([]int, n, -1)
 	s.header = make([]bool, n)
 	for k, b in s.order { s.rank[b] = k }
@@ -139,7 +140,7 @@ fn wc_graph(f IrFunc, s WcShape) bool {
 	for b in s.order {
 		for t in wc_succs(f, b) {
 			if s.rank[t] <= s.rank[b] {
-				if !wc_dominates(s, t, b) { return false }
+				if !dominates(s, t, b) { return false }
 				s.header[t] = true
 			}
 		}
@@ -147,13 +148,13 @@ fn wc_graph(f IrFunc, s WcShape) bool {
 	return true
 }
 
-fn wc_shape(f IrFunc) WcShape {
+fn wc_shape(f ir.Func) WcShape {
 	n := len(f.blocks)
 	s := WcShape{}
-	if !wc_graph(f, s) {
-		wc_reducible(f)
+	if !graph(f, s) {
+		reducible(f)
 		n = len(f.blocks)
-		ok := wc_graph(f, s)
+		ok := graph(f, s)
 		assert ok
 	}
 	// Loops, inner ones first: everything that reaches a backward jump without passing the
@@ -173,8 +174,8 @@ fn wc_shape(f IrFunc) WcShape {
 		}
 	}
 	s.labeled = make([]bool, n)
-	s.inside = wc_lists(n)
-	s.after = wc_lists(n)
+	s.inside = lists(n)
+	s.after = lists(n)
 	for b in s.order {
 		if b == 0 { continue }
 		p := s.idom[b]
@@ -182,7 +183,7 @@ fn wc_shape(f IrFunc) WcShape {
 		out := -1
 		l := p
 		if !s.header[p] { l = s.loop[p] }
-		while l != -1 && !wc_in_loop(s, b, l) {
+		while l != -1 && !in_loop(s, b, l) {
 			out = l
 			l = s.loop[l]
 		}
@@ -207,7 +208,7 @@ fn wc_shape(f IrFunc) WcShape {
 
 // The strongly connected parts of the blocks for which `on` holds that can run in circles
 // (Tarjan, with a stack of its own).
-fn wc_circles(f IrFunc, on []bool) [][]int {
+fn circles(f ir.Func, on []bool) [][]int {
 	n := len(f.blocks)
 	num := make([]int, n, -1)
 	low := make([]int, n)
@@ -264,36 +265,36 @@ fn wc_circles(f IrFunc, on []bool) [][]int {
 	return out
 }
 
-fn wc_retarget(i IrInst, from int, to int) {
-	if i.op == IR_JMP || i.op == IR_BR {
+fn retarget(i ir.Inst, from int, to int) {
+	if i.op == ir.IR_JMP || i.op == ir.IR_BR {
 		if i.x == from { i.x = to }
 	}
-	if i.op == IR_BR && i.y == from { i.y = to }
+	if i.op == ir.IR_BR && i.y == from { i.y = to }
 }
 
 // Gives every loop of the function one entry. Each round finds the loops among the blocks
 // that are left, sends the jumps to the entries of one with several through a new block,
 // and then looks inside it, without its entry.
-fn wc_reducible(f IrFunc) {
+fn reducible(f ir.Func) {
 	// Block 0 is entered from outside without a jump: it must not be part of a loop.
 	start := len(f.blocks)
-	append(f.blocks, IrBlock{insts: f.blocks[0].insts, depth: f.blocks[0].depth, cold: false})
-	for b in f.blocks { wc_retarget(op_last(b), 0, start) }
-	f.blocks[0] = IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: start}], depth: 0, cold: false}
+	append(f.blocks, ir.Block{insts: f.blocks[0].insts, depth: f.blocks[0].depth, cold: false})
+	for b in f.blocks { retarget(opt.op_last(b), 0, start) }
+	f.blocks[0] = ir.Block{insts: [ir.Inst{op: ir.IR_JMP, d: -1, x: start}], depth: 0, cold: false}
 	n := len(f.blocks)
 	on := make([]bool, n)
-	for b in wc_order(f) { on[b] = true }
+	for b in order(f) { on[b] = true }
 	work := [on]
 	while len(work) > 0 {
 		on = work[len(work) - 1]
 		remove(work, len(work) - 1)
 		while len(on) < len(f.blocks) { append(on, false) }
-		for part in wc_circles(f, on) {
+		for part in circles(f, on) {
 			mine := make([]bool, len(f.blocks))
 			for b in part { mine[b] = true }
 			entries := make([]int, 0)
 			reached := make([]bool, len(f.blocks))
-			for b in wc_order(f) { reached[b] = true }
+			for b in order(f) { reached[b] = true }
 			for b in 0..len(f.blocks) {
 				if !reached[b] || mine[b] { continue }
 				for t in wc_succs(f, b) {
@@ -315,15 +316,15 @@ fn wc_reducible(f IrFunc) {
 			for inside in [false, true] {
 				for k, t in entries {
 					for b in 0..old {
-						if mine[b] == inside { wc_retarget(op_last(f.blocks[b]), t, len(f.blocks)) }
+						if mine[b] == inside { retarget(opt.op_last(f.blocks[b]), t, len(f.blocks)) }
 					}
-					append(f.blocks, IrBlock{insts: [IrInst{op: IR_MOV, d: sel, a: k}, IrInst{op: IR_JMP, d: -1, x: first}], depth: depth, cold: false})
+					append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_MOV, d: sel, a: k}, ir.Inst{op: ir.IR_JMP, d: -1, x: first}], depth: depth, cold: false})
 				}
 			}
 			for k in 0..len(entries) - 1 {
 				other := first + k + 1
 				if k == len(entries) - 2 { other = entries[k + 1] }
-				append(f.blocks, IrBlock{insts: [IrInst{op: IR_BR, sub: CC_EQ, d: -1, a: ir_reg(sel), b: k, x: entries[k], y: other}], depth: depth, cold: false})
+				append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(sel), b: k, x: entries[k], y: other}], depth: depth, cold: false})
 			}
 			// What is left of the loop without the new entry: the old blocks, and the ones that
 			// set the register for the jumps inside.

@@ -3,45 +3,47 @@
 // The packages come from git repositories made here in a directory of temporary files; without
 // git that test does nothing. The network is not used.
 
-import "load/load.lych"
-import "commands/upgrade.lych"
+import "check"
+import "commands"
+import "load"
+import "paths"
 
 test "lychee.mod and lychee.lock read back as written" {
 	text := "name example.com/me/app\nversion 0.1.0\nlychee 0.10\nrequire github.com/a/csv v1.2.0\nrequire example.com/b/x v0.3.0 from ../x\n"
-	m := pk_parse_manifest(text)?
-	assert m.requires == [PkRequire{path: "github.com/a/csv", version: "v1.2.0"}, PkRequire{path: "example.com/b/x", version: "v0.3.0", from: "../x"}]
-	assert pk_write_manifest(m) == text
+	m := load.parse_manifest(text)?
+	assert m.requires == [load.Require{path: "github.com/a/csv", version: "v1.2.0"}, load.Require{path: "example.com/b/x", version: "v0.3.0", from: "../x"}]
+	assert load.write_manifest(m) == text
 	why := ""
-	pk_parse_manifest("name x\nrequire a\n") catch e {
+	load.parse_manifest("name x\nrequire a\n") catch e {
 		why = e
-		PkManifest{}
+		load.Manifest{}
 	}
 	assert starts_with(why, "line 2: expected `name x`")
 	lock := [
-		PkLocked{path: "z.com/a/b", version: "v1", commit: "c1", hash: "sha256-1", source: "https://git.example/b"},
-		PkLocked{path: "a.com/a/b", version: "v2", commit: "c2", hash: "sha256-2"},
+		load.Locked{path: "z.com/a/b", version: "v1", commit: "c1", hash: "sha256-1", source: "https://git.example/b"},
+		load.Locked{path: "a.com/a/b", version: "v2", commit: "c2", hash: "sha256-2"},
 	]
-	assert pk_parse_lock(pk_write_lock(lock))? == [lock[1], lock[0]]
+	assert load.parse_lock(load.write_lock(lock))? == [lock[1], lock[0]]
 }
 
 test "which imports are packages" {
-	for p in ["github.com/user/repo", "github.com/user/repo/sub/file", "example.com/x"] { assert pk_is_package(p) }
-	for p in ["lib.lych", "../x/lib.lych", "modules/csv", "std/json"] { assert !pk_is_package(p) }
-	assert pk_valid_path("github.com/user/repo")
-	assert !pk_valid_path("github.com/../x") && !pk_valid_path("github.com/-x/y")
-	assert pk_valid_version("v1.2.0") && !pk_valid_version("--upload-pack=x")
-	assert pk_version_cmp("v1.10.0", "v1.9.3") > 0 && pk_version_cmp("v1.0.0", "v1.0.0") == 0
+	for p in ["github.com/user/repo", "github.com/user/repo/sub/file", "example.com/x"] { assert load.is_package(p) }
+	for p in ["lib.lych", "../x/lib.lych", "modules/csv", "std/json"] { assert !load.is_package(p) }
+	assert load.valid_path("github.com/user/repo")
+	assert !load.valid_path("github.com/../x") && !load.valid_path("github.com/-x/y")
+	assert load.valid_version("v1.2.0") && !load.valid_version("--upload-pack=x")
+	assert load.version_cmp("v1.10.0", "v1.9.3") > 0 && load.version_cmp("v1.0.0", "v1.0.0") == 0
 }
 
 test "the sums and the versions of a release" {
 	hex := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 	sums := "aa  other.zip\n${upper(hex)} *lychee-windows-x86_64.zip\n"
-	assert up_sum(sums, "lychee-windows-x86_64.zip") == hex
-	assert up_sum(sums, "other.zip") == "" && up_sum(sums, "missing.zip") == ""
-	assert up_compare(up_numbers("0.10.0")?, up_numbers("0.9.1")?) > 0
-	assert up_compare(up_numbers("v0.10.0")?, up_numbers("0.10.0")?) == 0
-	assert up_compare(up_numbers("0.10")?, up_numbers("0.10.1")?) < 0
-	assert len(up_numbers("<html>") or []) == 0
+	assert commands.up_sum(sums, "lychee-windows-x86_64.zip") == hex
+	assert commands.up_sum(sums, "other.zip") == "" && commands.up_sum(sums, "missing.zip") == ""
+	assert commands.compare(commands.numbers("0.10.0")?, commands.numbers("0.9.1")?) > 0
+	assert commands.compare(commands.numbers("v0.10.0")?, commands.numbers("0.10.0")?) == 0
+	assert commands.compare(commands.numbers("0.10")?, commands.numbers("0.10.1")?) < 0
+	assert len(commands.numbers("<html>") or []) == 0
 }
 
 // ---- packages from local repositories ----
@@ -53,97 +55,97 @@ struct PktWork {
 }
 
 fn _write(path str, text str) ! {
-	px_make_dirs(px_dir(path))?
+	paths.make_dirs(paths.dir(path))?
 	write_file(path, text)?
 }
 
 // Commits files, name and text in turn, to a git repository, and tags the commit.
 fn _commit(dir str, files []str, tag str) ! {
-	if !is_dir(px_join(dir, ".git")) {
-		px_make_dirs(dir)?
-		pk_git(["-C", dir, "init", "-q", "."])?
+	if !is_dir(paths.px_join(dir, ".git")) {
+		paths.make_dirs(dir)?
+		load.git(["-C", dir, "init", "-q", "."])?
 	}
-	for k in 0..len(files) / 2 { _write(px_join(dir, files[2 * k]), files[2 * k + 1])? }
-	pk_git(["-C", dir, "add", "."])?
-	pk_git(["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", tag])?
-	pk_git(["-C", dir, "tag", tag])?
+	for k in 0..len(files) / 2 { _write(paths.px_join(dir, files[2 * k]), files[2 * k + 1])? }
+	load.git(["-C", dir, "add", "."])?
+	load.git(["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", tag])?
+	load.git(["-C", dir, "tag", tag])?
 }
 
 // The diagnostics of a file of the project, or "ok".
 fn _check(w PktWork, file str) !str {
-	path := px_join(w.proj, file)
-	r := px_load_source_in(path, read_file(path)?, LD_CHECK, "", w.cache)
+	path := paths.px_join(w.proj, file)
+	r := load.load_source_in(path, read_file(path)?, load.CHECK, "", w.cache)
 	diags := r.diags
-	if len(diags) == 0 { diags = px_check(r.prog).diags }
+	if len(diags) == 0 { diags = check.check(r.prog).diags }
 	if len(diags) == 0 { return "ok" }
 	return join(map(diags, d => "${d.code} ${d.msg}"), "\n")
 }
 
 // Why `add` fails, or "".
 fn _refused(w PktWork, spec str, from str) str {
-	pk_add(w.proj, spec, from, w.cache) catch e { return e }
+	load.pk_add(w.proj, spec, from, w.cache) catch e { return e }
 	return ""
 }
 
 test "packages from local git repositories" {
-	if !pk_have("git") {
+	if !load.have("git") {
 		println("git is not installed: nothing tested")
 		return
 	}
-	dir := px_temp_name("lychee-pkg-test")
-	w := PktWork{dir: dir, cache: px_join(dir, "cache"), proj: px_join(dir, "proj")}
+	dir := paths.temp_name("lychee-pkg-test")
+	w := PktWork{dir: dir, cache: paths.px_join(dir, "cache"), proj: paths.px_join(dir, "proj")}
 	why := ""
 	_packages(w) catch e { why = e }
-	px_delete_tree(dir)
+	paths.delete_tree(dir)
 	assert why == ""
 }
 
 // Adding, packages of packages, builds from the cache, a changed cache, `get`, a newer version
 // that a package needs, and errors.
 fn _packages(w PktWork) ! {
-	util := px_join(px_join(w.dir, "repos"), "util")
-	csv := px_join(px_join(w.dir, "repos"), "csv")
+	util := paths.px_join(paths.px_join(w.dir, "repos"), "util")
+	csv := paths.px_join(paths.px_join(w.dir, "repos"), "csv")
 	_commit(util, ["lib.lych", "fn shout(s str) str {\n\treturn upper(s) + \"!\"\n}\n"], "v0.1.0")?
 	needs := "name example.com/acme/csv\nversion 1.0.0\nlychee 0.10\nrequire example.com/acme/util v0.1.0 from file://${replace(util, "\\", "/")}\n"
 	lib := "import \"example.com/acme/util\"\n\nfn parse(line str) []str { return split(line, \",\") }\nfn loud(s str) str { return shout(_same(s)) }\nfn _same(s str) str { return s }\n"
 	_commit(csv, ["lib.lych", lib, "extra/more.lych", "fn count(s str) int { return len(s) }\n", "lychee.mod", needs], "v1.0.0")?
-	_write(px_join(w.proj, "main.lych"), "import \"example.com/acme/csv\" as csv\nimport \"example.com/acme/csv/extra/more\"\nfn main() { println(csv.parse(\"a,b\"), csv.loud(\"hi\"), count(\"abc\")) }\n")?
+	_write(paths.px_join(w.proj, "main.lych"), "import \"example.com/acme/csv\" as csv\nimport \"example.com/acme/csv/extra/more\"\nfn main() { println(csv.parse(\"a,b\"), csv.loud(\"hi\"), count(\"abc\")) }\n")?
 
 	assert contains(_check(w, "main.lych")?, "needs a lychee.mod")
-	assert len(pk_add(w.proj, "example.com/acme/csv@v1.0.0", "../repos/csv", w.cache)?) == 2
-	p := pk_load_project(w.proj)?
-	assert p.manifest.requires == [PkRequire{path: "example.com/acme/csv", version: "v1.0.0", from: "../repos/csv"}]
+	assert len(load.pk_add(w.proj, "example.com/acme/csv@v1.0.0", "../repos/csv", w.cache)?) == 2
+	p := load.load_project(w.proj)?
+	assert p.manifest.requires == [load.Require{path: "example.com/acme/csv", version: "v1.0.0", from: "../repos/csv"}]
 	assert len(p.lock) == 2
 	assert all(p.lock, l => len(l.commit) == 40 && starts_with(l.hash, "sha256-"))
 	assert _check(w, "main.lych")? == "ok"
 
 	// Private names of a package stay in it.
-	_write(px_join(w.proj, "bad.lych"), "import \"example.com/acme/csv\"\nfn main() {\n\tx := _same(\"a\")\n\ty := count(\"b\")\n}\n")?
+	_write(paths.px_join(w.proj, "bad.lych"), "import \"example.com/acme/csv\"\nfn main() {\n\tx := _same(\"a\")\n\ty := count(\"b\")\n}\n")?
 	bad := _check(w, "bad.lych")?
 	assert starts_with(bad, "E052 '_same' is private")
 	assert !contains(bad, "shout")
 
 	// The cache is checked against the lock on every build; `get` downloads again what is
 	// changed or missing.
-	changed := px_join(pk_dir(w.cache, "example.com/acme/csv", p.lock[0].commit), "lib.lych")
+	changed := paths.px_join(load.pk_dir(w.cache, "example.com/acme/csv", p.lock[0].commit), "lib.lych")
 	write_file(changed, "${lib}// changed\n")?
 	assert contains(_check(w, "main.lych")?, "does not match lychee.lock")
-	assert len(pk_get(w.proj, w.cache)?) == 1
+	assert len(load.pk_get(w.proj, w.cache)?) == 1
 	assert _check(w, "main.lych")? == "ok"
-	px_delete_tree(pk_dir(w.cache, "example.com/acme/util", p.lock[1].commit))
+	paths.delete_tree(load.pk_dir(w.cache, "example.com/acme/util", p.lock[1].commit))
 	assert contains(_check(w, "main.lych")?, "is not downloaded")
-	assert len(pk_get(w.proj, w.cache)?) == 1
+	assert len(load.pk_get(w.proj, w.cache)?) == 1
 	assert _check(w, "main.lych")? == "ok"
-	assert pk_load_project(w.proj)?.lock == p.lock
+	assert load.load_project(w.proj)?.lock == p.lock
 
 	// A new version of csv that needs a newer util: the lock moves both.
 	_commit(util, ["lib.lych", "fn shout(s str) str {\n\treturn upper(s) + \"!!\"\n}\n"], "v0.2.0")?
 	_commit(csv, ["lychee.mod", replace(needs, "v0.1.0", "v0.2.0")], "v1.1.0")?
-	pk_add(w.proj, "example.com/acme/csv@v1.1.0", "../repos/csv", w.cache)?
-	assert map(pk_load_project(w.proj)?.lock, l => l.version) == ["v1.1.0", "v0.2.0"]
+	load.pk_add(w.proj, "example.com/acme/csv@v1.1.0", "../repos/csv", w.cache)?
+	assert map(load.load_project(w.proj)?.lock, l => l.version) == ["v1.1.0", "v0.2.0"]
 	assert _check(w, "main.lych")? == "ok"
 
-	_write(px_join(w.proj, "other.lych"), "import \"example.com/nobody/thing\"\nfn main() { }\n")?
+	_write(paths.px_join(w.proj, "other.lych"), "import \"example.com/nobody/thing\"\nfn main() { }\n")?
 	assert contains(_check(w, "other.lych")?, "E002 package 'example.com/nobody/thing' is not in lychee.mod")
 	assert starts_with(_refused(w, "example.com/acme/csv", ""), "write the version")
 	assert _refused(w, "example.com/acme/csv@v9.9.9", "../repos/csv") != ""

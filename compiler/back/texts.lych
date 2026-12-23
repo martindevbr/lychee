@@ -1,21 +1,19 @@
 // Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used.
 
-import "back.lych"
-import "parts.lych"
-import "../ir/ir.lych"
-import "../lower/state.lych"
-import "../opt/fold.lych"
-import "../paths/paths.lych"
+import "../ir"
+import "../lower"
+import "../opt"
+import "../paths"
 
 // The longest text written at once: the buffer never held more than 32768 bytes, and a console
 // of Windows gets 16000 units at a time.
-const BP_TEXT = 16000
+const TEXT = 16000
 
-fn _inst(op int, d int, x int) IrInst {
-	return IrInst{op: op, d: d, x: x}
+fn _inst(op int, d int, x int) ir.Inst {
+	return ir.Inst{op: op, d: d, x: x}
 }
-struct BpTexts {
-	p BkProg
+struct Texts {
+	p Prog
 	print int
 	println int
 	exit int
@@ -26,23 +24,23 @@ struct BpTexts {
 }
 
 // The text of static object id, or none for another kind of object.
-fn _text(t BpTexts, id int) ?str {
+fn _text(t Texts, id int) ?str {
 	st := t.p.cx.statics
-	if st.kinds[id] != LS_STR { return none }
+	if st.kinds[id] != lower.LS_STR { return none }
 	return st.texts[id]
 }
 
 // Whether the program is over after block b of function i, from instruction k on: nothing but
 // releases before the call of exit or the return of main.
-fn _ends(t BpTexts, i int, f IrFunc, b int, k int) bool {
+fn _ends(t Texts, i int, f ir.Func, b int, k int) bool {
 	for _ in 0..len(f.blocks) + 1 {
 		insts := f.blocks[b].insts
 		while k < len(insts) {
 			n := insts[k]
-			if n.op == IR_CALL && n.x == t.exit { return true }
-			if n.op == IR_RET { return i == t.main && t.main_ends && (n.y != 1 || n.b == 0) }
-			if n.op == IR_JMP { break }
-			if n.op != IR_RELEASE && n.op != IR_STATIC { return false }
+			if n.op == ir.IR_CALL && n.x == t.exit { return true }
+			if n.op == ir.IR_RET { return i == t.main && t.main_ends && (n.y != 1 || n.b == 0) }
+			if n.op == ir.IR_JMP { break }
+			if n.op != ir.IR_RELEASE && n.op != ir.IR_STATIC { return false }
 			k += 1
 		}
 		if k >= len(insts) { return false }
@@ -52,7 +50,7 @@ fn _ends(t BpTexts, i int, f IrFunc, b int, k int) bool {
 	return false
 }
 
-struct BpChain {
+struct Chain {
 	func int
 	block int
 	// the calls of the chain, by their number in the block
@@ -62,34 +60,34 @@ struct BpChain {
 
 // The calls that print in block b of function i, when they print constants one after the other
 // and end the program; none when some call there does not.
-fn _chain(t BpTexts, i int, f IrFunc, b int) ?BpChain {
+fn _chain(t Texts, i int, f ir.Func, b int) ?Chain {
 	insts := f.blocks[b].insts
-	c := BpChain{func: i, block: b}
+	c := Chain{func: i, block: b}
 	texts := make(map[int]str)
 	last := 0
 	for k, n in insts {
-		if n.op == IR_CALL && n.x == t.exit { break }
-		if n.op == IR_STATIC {
+		if n.op == ir.IR_CALL && n.x == t.exit { break }
+		if n.op == ir.IR_STATIC {
 			texts[n.d] = _text(t, n.x) or ""
 			if _text(t, n.x) == none { delete(texts, n.d) }
 			continue
 		}
-		if n.op == IR_CALL && (n.x == t.print || n.x == t.println) {
+		if n.op == ir.IR_CALL && (n.x == t.print || n.x == t.println) {
 			args := n.args or []
-			if len(args) != 1 || !ir_is_reg(args[0]) || !has(texts, ir_num(args[0])) { return none }
+			if len(args) != 1 || !ir.is_reg(args[0]) || !has(texts, ir.num(args[0])) { return none }
 			append(c.calls, k)
-			c.text = c.text + texts[ir_num(args[0])]
+			c.text = c.text + texts[ir.num(args[0])]
 			if n.x == t.println { c.text = c.text + "\n" }
 			last = k
 			continue
 		}
 		if n.d >= 0 { delete(texts, n.d) }
-		if n.op == IR_CALL && n.y >= 0 { delete(texts, n.y) }
+		if n.op == ir.IR_CALL && n.y >= 0 { delete(texts, n.y) }
 		// Something between two of them, or after them, that is no part of the end.
-		if len(c.calls) > 0 && n.op != IR_RELEASE && n.op != IR_JMP && n.op != IR_RET { return none }
+		if len(c.calls) > 0 && n.op != ir.IR_RELEASE && n.op != ir.IR_JMP && n.op != ir.IR_RET { return none }
 	}
 	if len(c.calls) == 0 { return c }
-	if len(c.text) > BP_TEXT || (c.text != "" && !px_is_utf8(c.text)) || !_ends(t, i, f, b, last + 1) { return none }
+	if len(c.text) > TEXT || (c.text != "" && !paths.is_utf8(c.text)) || !_ends(t, i, f, b, last + 1) { return none }
 	return c
 }
 
@@ -115,17 +113,17 @@ fn _wide(s str) str {
 }
 
 // Runs on the lowered program, before calls are replaced by copies.
-fn bp_texts(p BkProg, roots []int) {
-	if !bp_on() { return }
+fn texts(p Prog, roots []int) {
+	if !lower.on() { return }
 	cx := p.cx
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
-	t := BpTexts{p: p, print: cx.index["__print"] or -1, println: cx.index["__println"] or -1, exit: cx.index["exit"] or -1, entry: entry, main: main}
+	t := Texts{p: p, print: cx.index["__print"] or -1, println: cx.index["__println"] or -1, exit: cx.index["exit"] or -1, entry: entry, main: main}
 	say := cx.index["__os_say"] or -1
 	// The buffer of a program with threads or keepers is not looked into.
 	on := bp_global(cx, "__on")
 	if say < 0 || t.print < 0 || t.println < 0 || t.exit < 0 { return }
-	keep := bk_reached(p, roots)
+	keep := reached(p, roots)
 	if !keep[t.print] && !keep[t.println] { return }
 	calls := 0
 	for i, of in p.funcs {
@@ -133,7 +131,7 @@ fn bp_texts(p BkProg, roots []int) {
 		if f := of {
 			for b in f.blocks {
 				for n in b.insts {
-					if (n.op == IR_CALL || n.op == IR_FNADDR) && n.x == main {
+					if (n.op == ir.IR_CALL || n.op == ir.IR_FNADDR) && n.x == main {
 						calls += 1
 						if i != entry { calls += 1 }
 					}
@@ -142,15 +140,15 @@ fn bp_texts(p BkProg, roots []int) {
 		}
 	}
 	t.main_ends = calls == 1 && main >= 0 && !has(cx.statics.funcs, main)
-	chains := make([]BpChain, 0)
+	chains := make([]Chain, 0)
 	for i, of in p.funcs {
 		if !keep[i] || i == t.print || i == t.println { continue }
 		if f := of {
 			for b in 0..len(f.blocks) {
 				for n in f.blocks[b].insts {
 					// Something else fills the buffer, or prints through a value.
-					if n.op == IR_STOREG && n.x == on && n.a != 0 { return }
-					if n.op == IR_FNADDR && (n.x == t.print || n.x == t.println) { return }
+					if n.op == ir.IR_STOREG && n.x == on && n.a != 0 { return }
+					if n.op == ir.IR_FNADDR && (n.x == t.print || n.x == t.println) { return }
 				}
 				if c := _chain(t, i, f, b) {
 					if len(c.calls) > 0 { append(chains, c) }
@@ -164,31 +162,31 @@ fn bp_texts(p BkProg, roots []int) {
 	for c in chains {
 		if f := p.funcs[c.func] {
 			insts := f.blocks[c.block].insts
-			out := make([]IrInst, 0)
+			out := make([]ir.Inst, 0)
 			for k, n in insts {
 				if !contains(c.calls, k) {
 					append(out, n)
 				} else if k == c.calls[0] && c.text != "" {
-					raw := lw_static(cx.statics, LS_BYTES, c.text, 0)
-					args := [ir_reg(f.nv), len(c.text), 0, 0]
-					append(out, _inst(IR_STATIC, f.nv, raw))
+					raw := lower.static(cx.statics, lower.LS_BYTES, c.text, 0)
+					args := [ir.reg(f.nv), len(c.text), 0, 0]
+					append(out, _inst(ir.IR_STATIC, f.nv, raw))
 					f.nv += 1
 					// The same text for a console of Windows, or for WebAssembly room for the call.
 					wide := ""
 					if has(cx.index, "__con_write") { wide = _wide(c.text) }
 					if has(cx.index, "__wasi_write") { wide = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0" }
 					if wide != "" {
-						append(out, _inst(IR_STATIC, f.nv, lw_static(cx.statics, LS_BYTES, wide, 0)))
-						args[2] = ir_reg(f.nv)
+						append(out, _inst(ir.IR_STATIC, f.nv, lower.static(cx.statics, lower.LS_BYTES, wide, 0)))
+						args[2] = ir.reg(f.nv)
 						args[3] = len(wide) / 2
 						f.nv += 1
 					}
-					append(out, IrInst{op: IR_CALL, sub: n.sub, d: -1, x: say, y: -1, args: args})
+					append(out, ir.Inst{op: ir.IR_CALL, sub: n.sub, d: -1, x: say, y: -1, args: args})
 				}
 			}
 			f.blocks[c.block].insts = out
 			// The texts as objects.
-			op_dce(f)
+			opt.dce(f)
 		}
 	}
 }

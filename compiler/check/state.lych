@@ -1,23 +1,21 @@
 // What the checker works on: the program before checking, the state of the checker, and errors.
 
-import "../syntax/ast.lych"
-import "record.lych"
-import "../syntax/lexer.lych"
-import "../tree/tast.lych"
+import "../syntax"
+import "../tree"
 
 // ---- the program before checking ----
 
-struct PxPFunc {
+struct PFunc {
 	name str
 	tparams []str
 	params []str
-	ptys []PxType
-	ret PxType
+	ptys []syntax.Type
+	ret syntax.Type
 	fallible bool
-	body PxBlock
+	body syntax.Block
 	// a function of the library is parsed when the program reaches it: until then, where
 	// its body is
-	unread ?PxUnread
+	unread ?syntax.Unread
 	file int
 	pos int
 	is_test bool
@@ -27,58 +25,58 @@ struct PxPFunc {
 	sym str
 }
 
-struct PxPStruct {
+struct PStruct {
 	name str
 	tparams []str
 	fields []str
-	ftys []PxType
+	ftys []syntax.Type
 	file int
 	pos int
 }
 
-struct PxPEnum {
+struct PEnum {
 	name str
 	tparams []str
 	variants []str
-	vtys [][]PxType
+	vtys [][]syntax.Type
 	file int
 	pos int
 }
 
-struct PxProgram {
-	funcs []PxPFunc
-	structs []PxPStruct
-	enums []PxPEnum
+struct Program {
+	funcs []PFunc
+	structs []PStruct
+	enums []PEnum
 	const_names []str
-	const_vals []PxExpr
+	const_vals []syntax.Expr
 	const_files []int
 	global_names []str
-	global_tys []PxType
+	global_tys []syntax.Type
 	files []str
 	trusted []bool
 	// per file: positions and notes of its parse
-	parses []PxParsed
-	// per file: the names it sees (see load.lych)
-	scopes []PxScope
+	parses []syntax.Parsed
+	// per file: the names it sees (see load/load.lych)
+	scopes []Scope
 	// per file: its public names and those of the files it imports without `as`
 	exports []map[str][]str
 	// every definition of a user file by the name as written
-	homes map[str][]PxHome
+	homes map[str][]Home
 	// the functions of the library are all read and checked, not only those that are reached
 	check_all bool
 	// only errors are wanted: the functions of the library that the program reaches stay unread,
 	// except the generic ones, whose errors are those of a call
 	errors_only bool
-	packages []PxPackage
+	packages []Package
 	// files in the directories of packages that are no part of them, because they define `main`
-	programs []PxParsed
+	programs []syntax.Parsed
 	// the package of a file, for the files that belong to one
 	package_of map[int]int
 }
 
 // A directory that is imported: its files see each other's names, and the others see them as
 // `name.x`. Links and aliases name it by its first file.
-struct PxPackage {
+struct Package {
 	key str
 	// its path in messages
 	path str
@@ -86,22 +84,22 @@ struct PxPackage {
 }
 
 // The package of a file, or -1.
-fn ck_package(p PxProgram, f int) int {
+fn package(p Program, f int) int {
 	return p.package_of[f] or -1
 }
 
 // The names one file sees. A standard file has none: the standard library shares one
 // namespace.
-struct PxScope {
+struct Scope {
 	user bool
 	// name as written to the internal names it may mean; more than one makes it ambiguous
 	names map[str][]str
 	aliases map[str]int
-	links []PxLink
+	links []Link
 }
 
 // An import of a user file: its index, the path as written and the name after `as` or "".
-struct PxLink {
+struct Link {
 	file int
 	path str
 	alias str
@@ -109,14 +107,14 @@ struct PxLink {
 	package bool
 }
 
-struct PxHome {
+struct Home {
 	file int
 	name str
 }
 
 // ---- checker state ----
 
-struct PxSig {
+struct Sig {
 	pnames []str
 	ptys []int
 	ret int
@@ -129,16 +127,16 @@ struct PxSig {
 // The names of the locals that can be seen, in the order they were declared, their slots, and
 // how many there were when each open block began. A function has a few of them, which are
 // looked through faster than a table for each block is made.
-struct CkLocals {
+struct Locals {
 	names []str
 	slots []int
 	marks []int
 }
 
 // The state of a function being checked. A function literal is checked in a frame of its
-// own while the frames of the functions around it wait in PxCk.outer.
-struct PxFrame {
-	scopes CkLocals
+// own while the frames of the functions around it wait in Ck.outer.
+struct Frame {
+	scopes Locals
 	nslots int
 	ret int
 	fallible bool
@@ -157,7 +155,7 @@ struct PxFrame {
 	env_name str
 	cap_names []str
 	cap_tys []int
-	cap_vals []PxTE
+	cap_vals []tree.TE
 	captured []int
 	touched []int
 	// slots of variables made with a function literal that captures values
@@ -167,9 +165,9 @@ struct PxFrame {
 }
 
 // An instance of a generic function, waiting to be checked.
-struct PxPending {
+struct Pending {
 	name str
-	tmpl PxPFunc
+	tmpl PFunc
 	ptys []int
 	ret int
 	tenv map[str]int
@@ -181,18 +179,18 @@ struct PxPending {
 	site_file int
 }
 
-struct PxVariant {
+struct Variant {
 	en str
 	tag int
 	tys []int
 }
 
-struct PxCk {
-	tt PxTypes
-	diags []PxDiag
+struct Ck {
+	tt tree.Types
+	diags []syntax.Diag
 	// functions such as `fn usage() { eprintln("usage: ..."); exit(2) }`: a call never returns
 	nevers map[str]bool
-	sigs map[str]PxSig
+	sigs map[str]Sig
 	// struct and enum definitions, by name, as indexes into the lists after them
 	structs map[str]int
 	s_fields [][]str
@@ -200,15 +198,15 @@ struct PxCk {
 	enums map[str]int
 	e_names [][]str
 	e_tys [][][]int
-	variants map[str]PxVariant
-	consts map[str]PxTE
+	variants map[str]Variant
+	consts map[str]tree.TE
 	globals map[str]int
 	global_tys []int
 	files []str
 	trusted []bool
 	// the file of the code being checked
 	file int
-	scopes CkLocals
+	scopes Locals
 	nslots int
 	ret int
 	fallible bool
@@ -243,38 +241,38 @@ struct PxCk {
 	// for a definition without type parameters
 	no_params map[str]int
 	// the trees that the bodies were read to
-	trees [][]PxUS
+	trees [][]US
 	env int
 	env_name str
 	cap_names []str
 	cap_tys []int
-	cap_vals []PxTE
+	cap_vals []tree.TE
 	// slots of this function that a function literal has captured
 	captured []int
 	infer_ret bool
 	self_name str
-	outer []PxFrame
+	outer []Frame
 	// the variable that the function literal checked next is bound to
 	binding str
-	gfuncs map[str]PxPFunc
+	gfuncs map[str]PFunc
 	g_ptys map[str][]int
 	g_ret map[str]int
-	gstructs map[str]PxPStruct
+	gstructs map[str]PStruct
 	gs_ftys map[str][]int
-	genums map[str]PxPEnum
+	genums map[str]PEnum
 	ge_vtys map[str][][]int
 	// instance name to its generic name and type arguments
 	inst_gen map[str]str
 	inst_args map[str][]int
-	pending []PxPending
+	pending []Pending
 	// the names each file sees
-	m PxNames
-	new_funcs []PxTFunc
-	new_structs []PxTStruct
-	new_enums []PxTEnum
+	m Names
+	new_funcs []tree.TFunc
+	new_structs []tree.TStruct
+	new_enums []tree.TEnum
 	env_fns map[str]bool
 	// the parse of every file, shared with the program; generated code adds files
-	parses []PxParsed
+	parses []syntax.Parsed
 	// types already found convertible to JSON
 	json_ok map[str]bool
 	nlambda int
@@ -283,19 +281,19 @@ struct PxCk {
 	expect int
 	// what the language server learns from the check; nothing is noted without `recording`
 	recording bool
-	rec CkRecord
+	rec Record
 }
 
-struct PxNames {
-	// set by ck_scoped: 1 after a reported error, 2 for a name of a file not seen here
+struct Names {
+	// set by scoped: 1 after a reported error, 2 for a name of a file not seen here
 	scope_err int
-	// per file: the names a user file sees (see load.lych)
-	fscopes []PxScope
+	// per file: the names a user file sees (see load/load.lych)
+	fscopes []Scope
 	exports []map[str][]str
-	homes map[str][]PxHome
+	homes map[str][]Home
 	// names defined by the standard library
-	packages []PxPackage
-	programs []PxParsed
+	packages []Package
+	programs []syntax.Parsed
 	package_of map[int]int
 	std_names map[str]bool
 	// the file of each struct and enum, by internal name
@@ -307,31 +305,31 @@ struct PxNames {
 	via_method bool
 }
 
-struct PxCheckOut {
-	prog PxTProg
-	diags []PxDiag
+struct CheckOut {
+	prog tree.TProg
+	diags []syntax.Diag
 	// what checked it: a command for one program ends without freeing that
-	by ?PxCk
+	by ?Ck
 }
 
 fn ck_builtins() []str {
 	return ["print", "println", "eprintln", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"]
 }
 
-fn ck_intrinsics() []str {
+fn intrinsics() []str {
 	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__float_bits", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__ints", "__rotl32", "__wadd", "__wsub", "__wmul"]
 }
 
-fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
+fn error(c Ck, pos int, code str, msg str, fix str) {
 	if len(c.diags) >= 20 { return }
 	// Internal names of clashing definitions are shown as written.
-	msg = px_shown(msg)
-	fix = px_shown(fix)
-	d := PxDiag{file: c.files[c.file], line: px_pos_line(pos), col: px_pos_col(pos), code: code, msg: msg, fix: fix}
+	msg = shown(msg)
+	fix = shown(fix)
+	d := syntax.Diag{file: c.files[c.file], line: tree.pos_line(pos), col: tree.pos_col(pos), code: code, msg: msg, fix: fix}
 	if c.redirect_pos >= 0 && c.trusted[c.file] {
 		d.file = c.files[c.redirect_file]
-		d.line = px_pos_line(c.redirect_pos)
-		d.col = px_pos_col(c.redirect_pos)
+		d.line = tree.pos_line(c.redirect_pos)
+		d.col = tree.pos_col(c.redirect_pos)
 		d.msg = "${msg} in '${c.redirect_name}'"
 	}
 	// A node checked twice (the target of `x += v`, the list of a statement `append(xs, v)`)
@@ -344,14 +342,14 @@ fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
 
 // A function name as the program wrote it, without the `'` that marks a program's own
 // version of a library function.
-fn px_plain(name str) str {
+fn plain(name str) str {
 	at := find(name, "[")
 	if at >= 0 { name = name[..at] }
-	return px_written(name)
+	return written(name)
 }
 
 // The name as written of an internal name: no `@k`, no `'`.
-fn px_written(n str) str {
+fn written(n str) str {
 	at := find(n, "@")
 	if at >= 0 { n = n[..at] }
 	while ends_with(n, "'") { n = n[..len(n) - 1] }
@@ -359,13 +357,13 @@ fn px_written(n str) str {
 }
 
 // A text with every `@k` of an internal name left out.
-fn px_shown(s str) str {
+fn shown(s str) str {
 	at := find(s, "@")
 	if at < 0 { return s }
 	k := at + 1
-	if k >= len(s) || s[k] < '0' || s[k] > '9' { return s[..k] + px_shown(s[k..]) }
+	if k >= len(s) || s[k] < '0' || s[k] > '9' { return s[..k] + shown(s[k..]) }
 	while k < len(s) && s[k] >= '0' && s[k] <= '9' { k += 1 }
-	return s[..at] + px_shown(s[k..])
+	return s[..at] + shown(s[k..])
 }
 
 // ---- the whole program ----
@@ -374,6 +372,6 @@ fn ck_upper(s str) bool {
 	return len(s) > 0 && s[0] >= 'A' && s[0] <= 'Z'
 }
 
-fn ck_new(prog PxProgram) PxCk {
-	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), nevers: make(map[str]bool), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: CkLocals{marks: [0]}, slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), no_params: make(map[str]int), trees: [], env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), closures: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), rec: ck_record_new(), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, packages: prog.packages, programs: prog.programs, package_of: prog.package_of, std_names: make(map[str]bool), type_files: make(map[str]int)}}
+fn new(prog Program) Ck {
+	return Ck{tt: tree.tt_new(), diags: make([]syntax.Diag, 0), nevers: make(map[str]bool), sigs: make(map[str]Sig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]Variant), consts: make(map[str]tree.TE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: Locals{marks: [0]}, slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), no_params: make(map[str]int), trees: [], env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]tree.TE, 0), captured: make([]int, 0), touched: make([]int, 0), closures: make([]int, 0), outer: make([]Frame, 0), expect: -1, gfuncs: make(map[str]PFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]Pending, 0), new_funcs: make([]tree.TFunc, 0), new_structs: make([]tree.TStruct, 0), new_enums: make([]tree.TEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), rec: record_new(), m: Names{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, packages: prog.packages, programs: prog.programs, package_of: prog.package_of, std_names: make(map[str]bool), type_files: make(map[str]int)}}
 }

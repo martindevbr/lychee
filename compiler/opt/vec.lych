@@ -1,8 +1,8 @@
 // Pass: loops over lists, two or four turns at a time.
 //
 // A loop that reads and writes elements number i, i + 1, ... and whose turns do not depend on
-// each other becomes a program for vectors (OpVec), which the generator of machine code writes
-// out (x64_vec.lych). It stands before the loop as it was written; that one makes the turns that
+// each other becomes a program for vectors (ir.Vec), which the generator of machine code writes
+// out (x64/vec.lych). It stands before the loop as it was written; that one makes the turns that
 // are left. Every element gets the operations it had, in the same order, so the results are the
 // same to the last bit. Sums of floats stay as they are: another order gives another result.
 //
@@ -10,12 +10,7 @@
 // that would overflow ends the vectors before anything of that group is stored, and the loop
 // that follows stops at the right turn.
 
-import "../ir/ir.lych"
-import "flow.lych"
-import "fold.lych"
-import "guards.lych"
-import "sums.lych"
-import "../ir/vectors.lych"
+import "../ir"
 
 // Fewer turns than this go through the loop alone.
 const OV_LEAST = 8
@@ -53,7 +48,7 @@ struct OvRef {
 }
 
 struct OvLoop {
-	f IrFunc
+	f ir.Func
 	body int
 	head int
 	at int
@@ -61,13 +56,13 @@ struct OvLoop {
 	// how often the body writes each register that it writes
 	written map[int]int
 	values map[int]OvValue
-	p OvProgram
+	p ir.Program
 	bases []OvBase
 	refs []OvRef
 	scalars []int
 	// registers that gather a value over all turns, and the operations that do it
 	reds []int
-	red_ops []OpVecOp
+	red_ops []ir.VecOp
 	// the overflows seen so far, a node or -1, and whether something was stored already
 	over int
 	stored bool
@@ -76,7 +71,7 @@ struct OvLoop {
 }
 
 // Gives every loop that allows it a program for vectors in front.
-fn op_vectors(f IrFunc) bool {
+fn vectors(f ir.Func) bool {
 	n := len(f.blocks)
 	loops := make([]OvLoop, 0)
 	for k in 1..n {
@@ -92,63 +87,63 @@ fn op_vectors(f IrFunc) bool {
 			for k in 0..n {
 				if k == l.body { continue }
 				last := op_last(f.blocks[k])
-				if (last.op == IR_JMP || last.op == IR_BR) && last.x == l.head { last.x = first }
-				if last.op == IR_BR && last.y == l.head { last.y = first }
+				if (last.op == ir.IR_JMP || last.op == ir.IR_BR) && last.x == l.head { last.x = first }
+				if last.op == ir.IR_BR && last.y == l.head { last.y = first }
 			}
 			ov_enter(l)
 			for k in first..len(f.blocks) { append(order, k) }
 		}
 		append(order, b)
 	}
-	og_reorder(f, order)
+	reorder(f, order)
 	return true
 }
 
 // ---- which loops ----
 
-fn ov_loop(f IrFunc, k int) ?OvLoop {
+fn ov_loop(f ir.Func, k int) ?OvLoop {
 	b := f.blocks[k]
 	br := op_last(b)
 	head := k
-	if br.op == IR_JMP {
+	if br.op == ir.IR_JMP {
 		head = br.x
 		if head == 0 || head == k || f.blocks[head].depth != b.depth || len(f.blocks[head].insts) != 1 { return none }
 		br = f.blocks[head].insts[0]
 	}
-	if br.op != IR_BR || (br.sub != CC_LT && br.sub != CC_ULT) || br.x != k || br.y == k || !ir_is_reg(br.a) || len(b.insts) > OV_LONGEST { return none }
-	l := OvLoop{f: f, body: k, head: head, at: ov_counter(b, br.a), end: br.b, written: make(map[int]int), values: make(map[int]OvValue), p: ov_program(), over: -1}
+	if br.op != ir.IR_BR || (br.sub != ir.CC_LT && br.sub != ir.CC_ULT) || br.x != k || br.y == k || !ir.is_reg(br.a) || len(b.insts) > OV_LONGEST { return none }
+	l := OvLoop{f: f, body: k, head: head, at: ov_counter(b, br.a), end: br.b, written: make(map[int]int), values: make(map[int]OvValue), p: ir.program(), over: -1}
 	memory := false
 	for i in b.insts {
-		if i.op == IR_CALL || i.op == IR_TRAP || i.op == IR_RELEASE || i.op == IR_RETAIN { return none }
-		if i.op == IR_LOAD || i.op == IR_STORE { memory = true }
+		if i.op == ir.IR_CALL || i.op == ir.IR_TRAP || i.op == ir.IR_RELEASE || i.op == ir.IR_RETAIN { return none }
+		if i.op == ir.IR_LOAD || i.op == ir.IR_STORE { memory = true }
 		if i.d >= 0 { l.written[i.d] = (l.written[i.d] or 0) + 1 }
 	}
-	if !memory || !has(l.written, l.at) || (ir_is_reg(l.end) && has(l.written, ir_num(l.end))) { return none }
+	if !memory || !has(l.written, l.at) || (ir.is_reg(l.end) && has(l.written, ir.num(l.end))) { return none }
 	l.values[l.at] = OvValue{kind: OV_INDEX}
 	for k in 0..len(b.insts) - 1 {
 		if !ov_step(l, b.insts[k]) { return none }
 	}
 	last := l.values[l.at]
 	next := OvValue{kind: OV_INDEX, c: 1}
-	if last != next || (l.values[ir_num(br.a)] or last) != next || !ov_alone(l) || !ov_order(l) { return none }
+	if last != next || (l.values[ir.num(br.a)] or last) != next || !ov_alone(l) || !ov_order(l) { return none }
 	if len(l.reds) > 0 {
 		if l.over >= 0 && len(l.reds) > 1 { return none }
 		// A float that comes out as zero goes back to the first i, and the others with it. For the
 		// smallest and the largest, turns made again change nothing; a count would be wrong.
-		floats := any(l.red_ops, o => o.op >= VP_FLEAST)
-		if floats && len(l.reds) > 1 && any(l.red_ops, o => o.op == VP_COUNT) { return none }
-		if l.over >= 0 && !l.stored { ov_op(l.p, VP_CHECK, l.over, 0, 0) }
+		floats := any(l.red_ops, o => o.op >= ir.VP_FLEAST)
+		if floats && len(l.reds) > 1 && any(l.red_ops, o => o.op == ir.VP_COUNT) { return none }
+		if l.over >= 0 && !l.stored { ir.ov_op(l.p, ir.VP_CHECK, l.over, 0, 0) }
 	}
 	return ov_fits(l)
 }
 
 // The register that counts the turns, when the test at the end reads v: v itself, or the i of
 // v = i + 1.
-fn ov_counter(b IrBlock, v int) int {
+fn ov_counter(b ir.Block, v int) int {
 	for i in b.insts {
-		if i.d == ir_num(v) && i.op == IR_BIN && i.sub == IB_ADD && ir_is_reg(i.a) && i.b == 1 { return ir_num(i.a) }
+		if i.d == ir.num(v) && i.op == ir.IR_BIN && i.sub == ir.IB_ADD && ir.is_reg(i.a) && i.b == 1 { return ir.num(i.a) }
 	}
-	return ir_num(v)
+	return ir.num(v)
 }
 
 // The loop when its values fit in the registers for floats. With several gathered values each
@@ -156,17 +151,17 @@ fn ov_counter(b IrBlock, v int) int {
 fn ov_fits(l OvLoop) ?OvLoop {
 	if len(l.bases) == 0 || len(l.bases) > OV_BASES { return none }
 	for r in 0..max(len(l.reds), 1) {
-		if len(ov_registers(ov_part(l, r))) == 0 { return none }
+		if len(ir.registers(ov_part(l, r))) == 0 { return none }
 	}
 	return l
 }
 
 // The program with the gathered value r alone; what is stored goes with the last one, after the
 // others have read.
-fn ov_part(l OvLoop, r int) []OpVecOp {
+fn ov_part(l OvLoop, r int) []ir.VecOp {
 	ops := l.p.ops[..]
 	if r < len(l.red_ops) { append(ops, l.red_ops[r]) }
-	return ov_needed(ops, r >= len(l.red_ops) - 1)
+	return ir.needed(ops, r >= len(l.red_ops) - 1)
 }
 
 // True when nothing the body computes is read after the loop, but for i and what it gathers:
@@ -174,10 +169,10 @@ fn ov_part(l OvLoop, r int) []OpVecOp {
 fn ov_alone(l OvLoop) bool {
 	inside := make(map[int]int)
 	uses := make([]int, 0)
-	for i in l.f.blocks[l.body].insts { ir_uses(i, uses) }
-	if l.head != l.body { ir_uses(op_last(l.f.blocks[l.head]), uses) }
+	for i in l.f.blocks[l.body].insts { ir.uses(i, uses) }
+	if l.head != l.body { ir.uses(op_last(l.f.blocks[l.head]), uses) }
 	for v in uses { inside[v] = (inside[v] or 0) + 1 }
-	all := op_use_counts(l.f)
+	all := use_counts(l.f)
 	for v in keys(l.written) {
 		if v == l.at || contains(l.reds, v) { continue }
 		if all[v] != (inside[v] or 0) { return false }
@@ -201,38 +196,38 @@ fn ov_order(l OvLoop) bool {
 
 // ---- one instruction ----
 
-fn ov_step(l OvLoop, i IrInst) bool {
+fn ov_step(l OvLoop, i ir.Inst) bool {
 	op := i.op
-	if op == IR_LOAD {
+	if op == ir.IR_LOAD {
 		at := ov_place(l, i, false)
 		if at < 0 { return false }
-		l.values[i.d] = OvValue{kind: OV_NODE, a: ov_op(l.p, VP_LOAD, l.refs[at].base, l.refs[at].disp, 0)}
+		l.values[i.d] = OvValue{kind: OV_NODE, a: ir.ov_op(l.p, ir.VP_LOAD, l.refs[at].base, l.refs[at].disp, 0)}
 		return true
 	}
-	if op == IR_STORE {
+	if op == ir.IR_STORE {
 		v := ov_node(l, i.c)
 		at := ov_place(l, i, true)
 		if v < 0 || at < 0 { return false }
-		if !l.stored && l.over >= 0 { ov_op(l.p, VP_CHECK, l.over, 0, 0) }
+		if !l.stored && l.over >= 0 { ir.ov_op(l.p, ir.VP_CHECK, l.over, 0, 0) }
 		l.stored = true
-		ov_op(l.p, VP_STORE, l.refs[at].base, l.refs[at].disp, v)
+		ir.ov_op(l.p, ir.VP_STORE, l.refs[at].base, l.refs[at].disp, v)
 		return true
 	}
-	if op == IR_MOV {
+	if op == ir.IR_MOV {
 		v := ov_value(l, i.a) or OvValue{kind: -1}
 		if v.kind < 0 { return false }
 		l.values[i.d] = v
 		return true
 	}
-	if op == IR_UN { return ov_unary(l, i) }
-	if op != IR_BIN { return false }
-	if i.sub == IB_ADD && ov_index(l, i) { return true }
-	if i.sub == IB_FMA {
+	if op == ir.IR_UN { return ov_unary(l, i) }
+	if op != ir.IR_BIN { return false }
+	if i.sub == ir.IB_ADD && ov_index(l, i) { return true }
+	if i.sub == ir.IB_FMA {
 		x := ov_node(l, i.a)
 		y := ov_node(l, i.b)
 		z := ov_node(l, i.c)
 		if x < 0 || y < 0 || z < 0 { return false }
-		l.values[i.d] = OvValue{kind: OV_NODE, a: ov_op(l.p, VP_FMA, x, y, z)}
+		l.values[i.d] = OvValue{kind: OV_NODE, a: ir.ov_op(l.p, ir.VP_FMA, x, y, z)}
 		return true
 	}
 	if ov_gathers(l, i) { return true }
@@ -241,8 +236,8 @@ fn ov_step(l OvLoop, i IrInst) bool {
 
 // What an operand holds, or none for a value that comes from the turn before.
 fn ov_value(l OvLoop, v int) ?OvValue {
-	if ir_is_reg(v) {
-		x := ir_num(v)
+	if ir.is_reg(v) {
+		x := ir.num(v)
 		if has(l.values, x) { return l.values[x] }
 		if has(l.written, x) { return none }
 	}
@@ -253,10 +248,10 @@ fn ov_value(l OvLoop, v int) ?OvValue {
 fn ov_node(l OvLoop, v int) int {
 	if x := ov_value(l, v) {
 		if x.kind == OV_NODE { return x.a }
-		if x.kind == OV_MASK { return ov_op(l.p, VP_AND, x.a, ov_const(l.p, 1), 0) }
+		if x.kind == OV_MASK { return ir.ov_op(l.p, ir.VP_AND, x.a, ir.ov_const(l.p, 1), 0) }
 		if x.kind == OV_INDEX {
 			if x.a != 0 { return -1 }
-			return ov_op(l.p, VP_RAMP, x.c, 0, 0)
+			return ir.ov_op(l.p, ir.VP_RAMP, x.c, 0, 0)
 		}
 		return ov_outside(l, x.a)
 	}
@@ -264,17 +259,17 @@ fn ov_node(l OvLoop, v int) int {
 }
 
 fn ov_outside(l OvLoop, v int) int {
-	if !ir_is_reg(v) { return ov_const(l.p, v) }
+	if !ir.is_reg(v) { return ir.ov_const(l.p, v) }
 	for k, s in l.scalars {
-		if s == v { return ov_op(l.p, VP_SCALAR, k, 0, 0) }
+		if s == v { return ir.ov_op(l.p, ir.VP_SCALAR, k, 0, 0) }
 	}
 	append(l.scalars, v)
-	return ov_op(l.p, VP_SCALAR, len(l.scalars) - 1, 0, 0)
+	return ir.ov_op(l.p, ir.VP_SCALAR, len(l.scalars) - 1, 0, 0)
 }
 
 // The number of the place that a load or store of eight bytes goes to, or -1.
-fn ov_place(l OvLoop, i IrInst, store bool) int {
-	if i.sub != IS_Q8 || i.x != 8 || !ir_is_reg(i.a) || has(l.written, ir_num(i.a)) || !ir_is_reg(i.b) { return -1 }
+fn ov_place(l OvLoop, i ir.Inst, store bool) int {
+	if i.sub != ir.IS_Q8 || i.x != 8 || !ir.is_reg(i.a) || has(l.written, ir.num(i.a)) || !ir.is_reg(i.b) { return -1 }
 	x := ov_value(l, i.b) or OvValue{kind: -1}
 	if x.kind != OV_INDEX { return -1 }
 	base := OvBase{list: i.a, inv: x.a}
@@ -288,7 +283,7 @@ fn ov_place(l OvLoop, i IrInst, store bool) int {
 }
 
 // d = i + c, d = i + inv.
-fn ov_index(l OvLoop, i IrInst) bool {
+fn ov_index(l OvLoop, i ir.Inst) bool {
 	a := ov_value(l, i.a) or OvValue{kind: -1}
 	b := ov_value(l, i.b) or OvValue{kind: -1}
 	if a.kind == OV_OUTSIDE && b.kind == OV_INDEX {
@@ -297,7 +292,7 @@ fn ov_index(l OvLoop, i IrInst) bool {
 		b = t
 	}
 	if a.kind != OV_INDEX || b.kind != OV_OUTSIDE { return false }
-	if !ir_is_reg(b.a) {
+	if !ir.is_reg(b.a) {
 		if abs(b.a) > 1 << 16 || abs(a.c) > 1 << 16 { return false }
 		l.values[i.d] = OvValue{kind: OV_INDEX, a: a.a, c: a.c + b.a}
 		return true
@@ -309,40 +304,40 @@ fn ov_index(l OvLoop, i IrInst) bool {
 
 // t = min(t, x), t = max(t, x) and t = t + (1 where a comparison held), for a t that nothing
 // else in the loop reads.
-fn ov_gathers(l OvLoop, i IrInst) bool {
-	t := ir_reg(i.d)
+fn ov_gathers(l OvLoop, i ir.Inst) bool {
+	t := ir.reg(i.d)
 	x := i.b
 	if i.b == t { x = i.a }
 	if (i.a != t && i.b != t) || i.a == i.b || has(l.values, i.d) || l.written[i.d] != 1 { return false }
 	uses := make([]int, 0)
-	for k in l.f.blocks[l.body].insts { ir_uses(k, uses) }
+	for k in l.f.blocks[l.body].insts { ir.uses(k, uses) }
 	if len(filter(uses, u => u == i.d)) != 1 { return false }
-	v := OpVecOp{op: -1}
-	if i.sub == IB_MIN || i.sub == IB_MAX {
+	v := ir.VecOp{op: -1}
+	if i.sub == ir.IB_MIN || i.sub == ir.IB_MAX {
 		n := ov_node(l, x)
 		if n < 0 { return false }
-		op := VP_LEAST
-		if i.sub == IB_MAX { op = VP_MOST }
-		v = OpVecOp{op: op, b: n}
-	} else if i.sub == IB_FMIN || i.sub == IB_FMAX {
+		op := ir.VP_LEAST
+		if i.sub == ir.IB_MAX { op = ir.VP_MOST }
+		v = ir.VecOp{op: op, b: n}
+	} else if i.sub == ir.IB_FMIN || i.sub == ir.IB_FMAX {
 		n := ov_node(l, x)
 		if n < 0 || l.stored { return false }
-		op := VP_FLEAST
-		if i.sub == IB_FMAX { op = VP_FMOST }
+		op := ir.VP_FLEAST
+		if i.sub == ir.IB_FMAX { op = ir.VP_FMOST }
 		first := 0
 		if i.a == t {
 			// A NaN takes the place of t then, and the next number that of the NaN: such a group is
 			// left to the loop.
 			first = 1
-			nan := ov_op(l.p, VP_NAN, n, 0, 0)
-			if l.over >= 0 { nan = ov_op(l.p, VP_OR, l.over, nan, 0) }
+			nan := ir.ov_op(l.p, ir.VP_NAN, n, 0, 0)
+			if l.over >= 0 { nan = ir.ov_op(l.p, ir.VP_OR, l.over, nan, 0) }
 			l.over = nan
 		}
-		v = OpVecOp{op: op, a: first, b: n}
-	} else if i.sub == IB_ADDO || i.sub == IB_ADD {
+		v = ir.VecOp{op: op, a: first, b: n}
+	} else if i.sub == ir.IB_ADDO || i.sub == ir.IB_ADD {
 		m := ov_value(l, x) or OvValue{kind: -1}
 		if m.kind != OV_MASK { return false }
-		v = OpVecOp{op: VP_COUNT, b: m.a}
+		v = ir.VecOp{op: ir.VP_COUNT, b: m.a}
 	} else {
 		return false
 	}
@@ -352,38 +347,38 @@ fn ov_gathers(l OvLoop, i IrInst) bool {
 	return true
 }
 
-fn ov_unary(l OvLoop, i IrInst) bool {
-	if i.sub == IU_I2F {
+fn ov_unary(l OvLoop, i ir.Inst) bool {
+	if i.sub == ir.IU_I2F {
 		x := ov_value(l, i.a) or OvValue{kind: -1}
 		if x.kind != OV_INDEX || x.a != 0 { return false }
 		l.float_index = true
-		l.values[i.d] = OvValue{kind: OV_NODE, a: ov_op(l.p, VP_FRAMP, x.c, 0, 0)}
+		l.values[i.d] = OvValue{kind: OV_NODE, a: ir.ov_op(l.p, ir.VP_FRAMP, x.c, 0, 0)}
 		return true
 	}
 	a := ov_node(l, i.a)
 	if a < 0 { return false }
 	n := -1
-	if i.sub == IU_SQRT {
-		n = ov_op(l.p, VP_FSQRT, a, 0, 0)
-	} else if i.sub == IU_FNEG {
-		n = ov_op(l.p, VP_XOR, a, ov_const(l.p, 1 << 63), 0)
-	} else if i.sub == IU_NEG {
-		n = ov_op(l.p, VP_SUB, ov_const(l.p, 0), a, 0)
-	} else if i.sub == IU_NOT {
-		n = ov_op(l.p, VP_XOR, a, ov_const(l.p, 1), 0)
+	if i.sub == ir.IU_SQRT {
+		n = ir.ov_op(l.p, ir.VP_FSQRT, a, 0, 0)
+	} else if i.sub == ir.IU_FNEG {
+		n = ir.ov_op(l.p, ir.VP_XOR, a, ir.ov_const(l.p, 1 << 63), 0)
+	} else if i.sub == ir.IU_NEG {
+		n = ir.ov_op(l.p, ir.VP_SUB, ir.ov_const(l.p, 0), a, 0)
+	} else if i.sub == ir.IU_NOT {
+		n = ir.ov_op(l.p, ir.VP_XOR, a, ir.ov_const(l.p, 1), 0)
 	}
 	l.values[i.d] = OvValue{kind: OV_NODE, a: n}
 	return n >= 0
 }
 
-fn ov_binary(l OvLoop, i IrInst) bool {
+fn ov_binary(l OvLoop, i ir.Inst) bool {
 	s := i.sub
 	p := l.p
-	if s == IB_SHL || s == IB_SHR || s == IB_SAR {
-		if ir_is_reg(i.b) { return false }
+	if s == ir.IB_SHL || s == ir.IB_SHR || s == ir.IB_SAR {
+		if ir.is_reg(i.b) { return false }
 		a := ov_node(l, i.a)
 		if a < 0 { return false }
-		l.values[i.d] = OvValue{kind: OV_NODE, a: ov_shift(p, s, a, i.b & 63)}
+		l.values[i.d] = OvValue{kind: OV_NODE, a: ir.shift(p, s, a, i.b & 63)}
 		return true
 	}
 	a := ov_node(l, i.a)
@@ -391,34 +386,34 @@ fn ov_binary(l OvLoop, i IrInst) bool {
 	if a < 0 || b < 0 { return false }
 	kind := OV_NODE
 	n := -1
-	if s == IB_ADDO || s == IB_SUBO {
+	if s == ir.IB_ADDO || s == ir.IB_SUBO {
 		// Nothing may be stored before the last check.
 		if l.stored { return false }
-		if s == IB_ADDO { n = ov_op(p, VP_ADD, a, b, 0) } else { n = ov_op(p, VP_SUB, a, b, 0) }
-		over := ov_op(p, VP_XOR, a, n, 0)
+		if s == ir.IB_ADDO { n = ir.ov_op(p, ir.VP_ADD, a, b, 0) } else { n = ir.ov_op(p, ir.VP_SUB, a, b, 0) }
+		over := ir.ov_op(p, ir.VP_XOR, a, n, 0)
 		other := b
-		if s == IB_SUBO { other = a }
-		first := ov_op(p, VP_XOR, a, b, 0)
-		if s == IB_ADDO { first = ov_op(p, VP_XOR, other, n, 0) }
-		over = ov_op(p, VP_AND, over, first, 0)
-		if l.over >= 0 { over = ov_op(p, VP_OR, l.over, over, 0) }
+		if s == ir.IB_SUBO { other = a }
+		first := ir.ov_op(p, ir.VP_XOR, a, b, 0)
+		if s == ir.IB_ADDO { first = ir.ov_op(p, ir.VP_XOR, other, n, 0) }
+		over = ir.ov_op(p, ir.VP_AND, over, first, 0)
+		if l.over >= 0 { over = ir.ov_op(p, ir.VP_OR, l.over, over, 0) }
 		l.over = over
-	} else if s == IB_SET {
+	} else if s == ir.IB_SET {
 		kind = OV_MASK
-		if i.x == CC_GT || i.x == CC_LE {
-			n = ov_op(p, VP_GREATER, a, b, 0)
-		} else if i.x == CC_LT || i.x == CC_GE {
-			n = ov_op(p, VP_GREATER, b, a, 0)
-		} else if i.x == CC_EQ || i.x == CC_NE {
-			n = ov_op(p, VP_EQUAL, a, b, 0)
+		if i.x == ir.CC_GT || i.x == ir.CC_LE {
+			n = ir.ov_op(p, ir.VP_GREATER, a, b, 0)
+		} else if i.x == ir.CC_LT || i.x == ir.CC_GE {
+			n = ir.ov_op(p, ir.VP_GREATER, b, a, 0)
+		} else if i.x == ir.CC_EQ || i.x == ir.CC_NE {
+			n = ir.ov_op(p, ir.VP_EQUAL, a, b, 0)
 		} else {
 			return false
 		}
-		if i.x == CC_LE || i.x == CC_GE || i.x == CC_NE { n = ov_op(p, VP_XOR, n, ov_const(p, -1), 0) }
+		if i.x == ir.CC_LE || i.x == ir.CC_GE || i.x == ir.CC_NE { n = ir.ov_op(p, ir.VP_XOR, n, ir.ov_const(p, -1), 0) }
 	} else {
-		op := ov_plain(s)
+		op := ir.plain(s)
 		if op < 0 { return false }
-		n = ov_op(p, op, a, b, 0)
+		n = ir.ov_op(p, op, a, b, 0)
 	}
 	l.values[i.d] = OvValue{kind: kind, a: n}
 	return true
@@ -431,23 +426,23 @@ fn ov_binary(l OvLoop, i IrInst) bool {
 fn ov_enter(l OvLoop) {
 	f := l.f
 	depth := f.blocks[l.head].depth - 1
-	i := ir_reg(l.at)
+	i := ir.reg(l.at)
 	loop := l.head
-	insts := make([]IrInst, 0)
-	left := os_reg(f)
-	append(insts, IrInst{op: IR_BIN, sub: IB_SUB, d: left, a: l.end, b: i})
-	ov_unless(f, insts, depth, IrInst{op: IR_BR, sub: CC_LT, d: -1, a: ir_reg(left), b: OV_LEAST, x: loop})
+	insts := make([]ir.Inst, 0)
+	left := reg(f)
+	append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: left, a: l.end, b: i})
+	ov_unless(f, insts, depth, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ir.reg(left), b: OV_LEAST, x: loop})
 	insts = []
 	if l.float_index {
 		// Up to 2^52 every i is a float, and so is each sum of one and a distance.
-		ov_unless(f, insts, depth, IrInst{op: IR_BR, sub: CC_GT, d: -1, a: l.end, b: 1 << 52, x: loop})
+		ov_unless(f, insts, depth, ir.Inst{op: ir.IR_BR, sub: ir.CC_GT, d: -1, a: l.end, b: 1 << 52, x: loop})
 		insts = []
-		ov_unless(f, insts, depth, IrInst{op: IR_BR, sub: CC_LT, d: -1, a: i, b: -(1 << 52), x: loop})
+		ov_unless(f, insts, depth, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: i, b: -(1 << 52), x: loop})
 		insts = []
 	}
 	for k, r in l.reds {
-		if l.red_ops[k].op != VP_COUNT { continue }
-		ov_unless(f, insts, depth, IrInst{op: IR_BR, sub: CC_GT, d: -1, a: ir_reg(r), b: 1 << 62, x: loop})
+		if l.red_ops[k].op != ir.VP_COUNT { continue }
+		ov_unless(f, insts, depth, ir.Inst{op: ir.IR_BR, sub: ir.CC_GT, d: -1, a: ir.reg(r), b: 1 << 62, x: loop})
 		insts = []
 	}
 	places := make([]int, 0)
@@ -456,11 +451,11 @@ fn ov_enter(l OvLoop) {
 			append(places, b.list)
 			continue
 		}
-		t := os_reg(f)
-		p := os_reg(f)
-		append(insts, IrInst{op: IR_BIN, sub: IB_SHL, d: t, a: b.inv, b: 3})
-		append(insts, IrInst{op: IR_BIN, sub: IB_ADD, d: p, a: ir_reg(t), b: b.list})
-		append(places, ir_reg(p))
+		t := reg(f)
+		p := reg(f)
+		append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SHL, d: t, a: b.inv, b: 3})
+		append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: p, a: ir.reg(t), b: b.list})
+		append(places, ir.reg(p))
 	}
 	insts = ov_apart(l, insts, places, depth)
 	from := l.at
@@ -470,40 +465,40 @@ fn ov_enter(l OvLoop) {
 		for s in l.scalars { append(args, s) }
 		out := -1
 		if r < len(l.reds) {
-			append(args, ir_reg(l.reds[r]))
+			append(args, ir.reg(l.reds[r]))
 			out = l.reds[r]
 		}
-		d := os_reg(f)
-		append(f.vecs, OpVec{ops: ov_part(l, r), bases: len(l.bases), scalars: len(l.scalars), gathers: out >= 0})
-		append(insts, IrInst{op: IR_CALL, sub: OP_VECTOR, d: d, x: -1, y: out, c: len(f.vecs) - 1, args: args})
+		d := reg(f)
+		append(f.vecs, ir.Vec{ops: ov_part(l, r), bases: len(l.bases), scalars: len(l.scalars), gathers: out >= 0})
+		append(insts, ir.Inst{op: ir.IR_CALL, sub: ir.OP_VECTOR, d: d, x: -1, y: out, c: len(f.vecs) - 1, args: args})
 		if r > 0 {
-			m := os_reg(f)
-			append(insts, IrInst{op: IR_BIN, sub: IB_MIN, d: m, a: ir_reg(from), b: ir_reg(d)})
+			m := reg(f)
+			append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_MIN, d: m, a: ir.reg(from), b: ir.reg(d)})
 			d = m
 		}
 		from = d
 	}
-	append(insts, IrInst{op: IR_MOV, d: l.at, a: ir_reg(from)})
+	append(insts, ir.Inst{op: ir.IR_MOV, d: l.at, a: ir.reg(from)})
 	if l.head == l.body {
 		// This form does its test after a turn.
 		br := op_last(f.blocks[l.head])
-		append(insts, IrInst{op: IR_BR, sub: br.sub, d: -1, a: i, b: br.b, x: br.x, y: br.y})
+		append(insts, ir.Inst{op: ir.IR_BR, sub: br.sub, d: -1, a: i, b: br.b, x: br.x, y: br.y})
 	} else {
-		append(insts, IrInst{op: IR_JMP, d: -1, x: loop})
+		append(insts, ir.Inst{op: ir.IR_JMP, d: -1, x: loop})
 	}
-	append(f.blocks, IrBlock{insts: insts, depth: depth, cold: false})
+	append(f.blocks, ir.Block{insts: insts, depth: depth, cold: false})
 }
 
 // Ends a block with a branch to the loop as it was written; the other way leads on.
-fn ov_unless(f IrFunc, insts []IrInst, depth int, br IrInst) {
+fn ov_unless(f ir.Func, insts []ir.Inst, depth int, br ir.Inst) {
 	br.y = len(f.blocks) + 1
 	append(insts, br)
-	append(f.blocks, IrBlock{insts: insts, depth: depth, cold: false})
+	append(f.blocks, ir.Block{insts: insts, depth: depth, cold: false})
 }
 
 // For each place that is stored to and each other list: they must start at the same element,
 // or 32 bytes apart or more. Lists are apart as a whole; only raw memory of the library is not.
-fn ov_apart(l OvLoop, insts []IrInst, places []int, depth int) []IrInst {
+fn ov_apart(l OvLoop, insts []ir.Inst, places []int, depth int) []ir.Inst {
 	f := l.f
 	done := make([]int, 0)
 	for s in l.refs {
@@ -512,14 +507,14 @@ fn ov_apart(l OvLoop, insts []IrInst, places []int, depth int) []IrInst {
 			key := (s.base << 32) | (r.base << 24) | ((r.disp - s.disp) & 0xFFFFFF)
 			if r.base == s.base || contains(done, key) { continue }
 			append(done, key)
-			x := os_reg(f)
-			t := os_reg(f)
-			append(insts, IrInst{op: IR_BIN, sub: IB_SUB, d: x, a: places[r.base], b: places[s.base]})
-			append(insts, IrInst{op: IR_BIN, sub: IB_ADD, d: t, a: ir_reg(x), b: r.disp - s.disp + 31})
-			append(insts, IrInst{op: IR_BR, sub: CC_UGT, d: -1, a: ir_reg(t), b: 62, x: len(f.blocks) + 2, y: len(f.blocks) + 1})
-			append(f.blocks, IrBlock{insts: insts, depth: depth, cold: false})
-			insts = [IrInst{op: IR_BR, sub: CC_NE, d: -1, a: ir_reg(x), b: s.disp - r.disp, x: l.head, y: len(f.blocks) + 1}]
-			append(f.blocks, IrBlock{insts: insts, depth: depth, cold: false})
+			x := reg(f)
+			t := reg(f)
+			append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: x, a: places[r.base], b: places[s.base]})
+			append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: t, a: ir.reg(x), b: r.disp - s.disp + 31})
+			append(insts, ir.Inst{op: ir.IR_BR, sub: ir.CC_UGT, d: -1, a: ir.reg(t), b: 62, x: len(f.blocks) + 2, y: len(f.blocks) + 1})
+			append(f.blocks, ir.Block{insts: insts, depth: depth, cold: false})
+			insts = [ir.Inst{op: ir.IR_BR, sub: ir.CC_NE, d: -1, a: ir.reg(x), b: s.disp - r.disp, x: l.head, y: len(f.blocks) + 1}]
+			append(f.blocks, ir.Block{insts: insts, depth: depth, cold: false})
 			insts = []
 		}
 	}

@@ -1,28 +1,17 @@
 // Name resolution and type checking. It reports the diagnostics and produces the
-// typed, lowered program of tast.lych.
+// typed, lowered program of tree/tast.lych.
 //
 // The checker works on a tree of its own, which differs from the
-// tree of parser.lych in a few places: parentheses are not nodes, `-1` is a literal,
+// tree of syntax/parser.lych in a few places: parentheses are not nodes, `-1` is a literal,
 // `x += v` is `x = x + v`, and method syntax, `Shape.Circle(x)` and `Shape.Dot` are kept
 // as written, since what they mean depends on types. So each function body is first
-// converted to that shape (PxU, below) using the parser notes, then checked.
+// converted to that shape (U, below) using the parser notes, then checked.
 
-import "../syntax/ast.lych"
-import "names.lych"
-import "record.lych"
-import "scope.lych"
-import "state.lych"
-import "stmt.lych"
-import "tree.lych"
-import "types.lych"
-import "values.lych"
-import "../syntax/parser.lych"
-import "../syntax/parser_expr.lych"
-import "../tree/tast.lych"
-import "../tree/tast_walk.lych"
+import "../syntax"
+import "../tree"
 
 // Registers or replaces the fields of a struct.
-fn ck_put_struct(c PxCk, name str, fields []str, ftys []int) {
+fn put_struct(c Ck, name str, fields []str, ftys []int) {
 	if has(c.structs, name) {
 		i := c.structs[name]
 		c.s_fields[i] = fields
@@ -34,7 +23,7 @@ fn ck_put_struct(c PxCk, name str, fields []str, ftys []int) {
 	append(c.s_ftys, ftys)
 }
 
-fn ck_put_enum(c PxCk, name str, variants []str, vtys [][]int) {
+fn put_enum(c Ck, name str, variants []str, vtys [][]int) {
 	if has(c.enums, name) {
 		i := c.enums[name]
 		c.e_names[i] = variants
@@ -46,13 +35,13 @@ fn ck_put_enum(c PxCk, name str, variants []str, vtys [][]int) {
 	append(c.e_tys, vtys)
 }
 
-fn px_check(prog PxProgram) PxCheckOut {
-	return ck_program(ck_new(prog), prog)
+fn check(prog Program) CheckOut {
+	return program(new(prog), prog)
 }
 
-fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
+fn program(c Ck, prog Program) CheckOut {
 	tt := c.tt
-	out := PxTProg{types: tt, funcs: make([]PxTFunc, 0), structs: make([]PxTStruct, 0), enums: make([]PxTEnum, 0), const_names: make([]str, 0), const_vals: make([]PxTE, 0), global_names: make([]str, 0), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted}
+	out := tree.TProg{types: tt, funcs: make([]tree.TFunc, 0), structs: make([]tree.TStruct, 0), enums: make([]tree.TEnum, 0), const_names: make([]str, 0), const_vals: make([]tree.TE, 0), global_names: make([]str, 0), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted}
 	// Names of the standard library, and the file of every type.
 	for f in prog.funcs {
 		if prog.trusted[f.file] { c.m.std_names[f.name] = true }
@@ -74,24 +63,24 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	// Types as written in the definitions of user files become internal names.
 	for s in prog.structs {
 		c.file = s.file
-		for k in 0..len(s.ftys) { s.ftys[k] = ck_tr(c, s.ftys[k], s.pos, s.tparams) }
+		for k in 0..len(s.ftys) { s.ftys[k] = tr(c, s.ftys[k], s.pos, s.tparams) }
 	}
 	for e in prog.enums {
 		c.file = e.file
 		for v in 0..len(e.vtys) {
-			for k in 0..len(e.vtys[v]) { e.vtys[v][k] = ck_tr(c, e.vtys[v][k], e.pos, e.tparams) }
+			for k in 0..len(e.vtys[v]) { e.vtys[v][k] = tr(c, e.vtys[v][k], e.pos, e.tparams) }
 		}
 	}
 	for f in prog.funcs {
 		c.file = f.file
-		for k in 0..len(f.ptys) { f.ptys[k] = ck_tr(c, f.ptys[k], f.pos, f.tparams) }
-		f.ret = ck_tr(c, f.ret, f.pos, f.tparams)
+		for k in 0..len(f.ptys) { f.ptys[k] = tr(c, f.ptys[k], f.pos, f.tparams) }
+		f.ret = tr(c, f.ret, f.pos, f.tparams)
 	}
 	for s in prog.structs {
 		c.file = s.file
-		if !px_type_like(s.name) { ck_error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
+		if !syntax.type_like(s.name) { error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
 		ftys := make([]int, 0)
-		for t in s.ftys { append(ftys, ck_type(c, t)) }
+		for t in s.ftys { append(ftys, type(c, t)) }
 		twice := false
 		if len(s.tparams) == 0 {
 			twice = has(c.gstructs, s.name)
@@ -109,15 +98,15 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 				c.gs_ftys[s.name] = ftys
 			}
 		}
-		if twice { ck_error(c, s.pos, "E015", "struct '${s.name}' is defined twice", "remove or rename one definition") }
+		if twice { error(c, s.pos, "E015", "struct '${s.name}' is defined twice", "remove or rename one definition") }
 	}
 	for e in prog.enums {
 		c.file = e.file
-		if !px_type_like(e.name) { ck_error(c, e.pos, "E014", "enum name '${e.name}' must start with an uppercase letter", "capitalize the name") }
+		if !syntax.type_like(e.name) { error(c, e.pos, "E014", "enum name '${e.name}' must start with an uppercase letter", "capitalize the name") }
 		vtys := make([][]int, 0)
 		for tys in e.vtys {
 			ids := make([]int, 0)
-			for t in tys { append(ids, ck_type(c, t)) }
+			for t in tys { append(ids, type(c, t)) }
 			append(vtys, ids)
 		}
 		dup := has(c.structs, e.name) || has(c.gstructs, e.name)
@@ -139,15 +128,15 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 				}
 			}
 		}
-		if dup { ck_error(c, e.pos, "E015", "type '${e.name}' is defined twice", "remove or rename one definition") }
+		if dup { error(c, e.pos, "E015", "type '${e.name}' is defined twice", "remove or rename one definition") }
 		for i, v in e.variants {
-			if !ck_upper(v) { ck_error(c, e.pos, "E014", "variant name '${v}' must start with an uppercase letter", "capitalize the name") }
+			if !ck_upper(v) { error(c, e.pos, "E014", "variant name '${v}' must start with an uppercase letter", "capitalize the name") }
 			vdup := has(c.structs, v) || has(c.gstructs, v)
 			if !vdup {
 				vdup = has(c.variants, v)
-				c.variants[v] = PxVariant{en: e.name, tag: i, tys: vtys[i]}
+				c.variants[v] = Variant{en: e.name, tag: i, tys: vtys[i]}
 			}
-			if vdup { ck_error(c, e.pos, "E015", "the name '${v}' is already used by another variant or struct", "variant names are global; pick a distinct name") }
+			if vdup { error(c, e.pos, "E015", "the name '${v}' is already used by another variant or struct", "variant names are global; pick a distinct name") }
 		}
 	}
 	// Field types are resolved where they are written: a generic type with arguments becomes
@@ -158,14 +147,14 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 		poison := ck_poison(c, s.name, s.tparams)
 		ftys := make([]int, 0)
 		for t in s.ftys {
-			id := ck_subst_with(c, ck_type(c, t), poison, s.pos)
-			ck_valid_type(c, id, s.pos, false)
+			id := subst_with(c, type(c, t), poison, s.pos)
+			valid_type(c, id, s.pos, false)
 			append(ftys, id)
 		}
-		if c.recording { append(c.rec.struct_tys, ck_note_types(c, s.ftys, s.tparams, ftys)) }
+		if c.recording { append(c.rec.struct_tys, note_types(c, s.ftys, s.tparams, ftys)) }
 		if len(s.tparams) == 0 {
-			ck_put_struct(c, s.name, s.fields, ftys)
-			append(out.structs, PxTStruct{name: s.name, fields: s.fields, ftys: ftys, file: s.file, pos: s.pos})
+			put_struct(c, s.name, s.fields, ftys)
+			append(out.structs, tree.TStruct{name: s.name, fields: s.fields, ftys: ftys, file: s.file, pos: s.pos})
 		}
 	}
 	for e in prog.enums {
@@ -175,26 +164,26 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 		for tys in e.vtys {
 			ids := make([]int, 0)
 			for t in tys {
-				id := ck_subst_with(c, ck_type(c, t), poison, e.pos)
-				ck_valid_type(c, id, e.pos, false)
+				id := subst_with(c, type(c, t), poison, e.pos)
+				valid_type(c, id, e.pos, false)
 				append(ids, id)
 			}
 			append(vtys, ids)
-			if c.recording { append(c.rec.variant_tys, ck_note_types(c, tys, e.tparams, ids)) }
+			if c.recording { append(c.rec.variant_tys, note_types(c, tys, e.tparams, ids)) }
 		}
 		if len(e.tparams) == 0 {
 			if !has(c.structs, e.name) {
-				ck_put_enum(c, e.name, e.variants, vtys)
+				put_enum(c, e.name, e.variants, vtys)
 				for i, v in e.variants {
-					if has(c.variants, v) && c.variants[v].en == e.name { c.variants[v] = PxVariant{en: e.name, tag: i, tys: vtys[i]} }
+					if has(c.variants, v) && c.variants[v].en == e.name { c.variants[v] = Variant{en: e.name, tag: i, tys: vtys[i]} }
 				}
 			}
-			append(out.enums, PxTEnum{name: e.name, variants: e.variants, vtys: vtys, file: e.file, pos: e.pos})
+			append(out.enums, tree.TEnum{name: e.name, variants: e.variants, vtys: vtys, file: e.file, pos: e.pos})
 		}
 	}
 	c.has_defs = false
 	for i, name in prog.global_names {
-		t := ck_type(c, prog.global_tys[i])
+		t := type(c, prog.global_tys[i])
 		c.globals[name] = i
 		append(c.global_tys, t)
 		append(out.global_names, name)
@@ -203,15 +192,15 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	for i, name in prog.const_names {
 		f := prog.const_files[i]
 		c.file = f
-		cv := PxConv{ids: prog.parses[f].ids, notes: prog.parses[f].notes}
+		cv := Conv{ids: prog.parses[f].ids, notes: prog.parses[f].notes}
 		u := cv_expr(cv, prog.const_vals[i])
-		v := te_at(TeInt(0), TY_ERR, u.pos)
+		v := te_at(tree.TeInt(0), tree.TY_ERR, u.pos)
 		match u.k {
 			UInt(x) { v = te_int(x, u.pos) }
-			UFloat(x) { v = te_at(TeFloat(x), TY_FLOAT, u.pos) }
+			UFloat(x) { v = te_at(tree.TeFloat(x), tree.TY_FLOAT, u.pos) }
 			UStr(x) { v = te_str(x, u.pos) }
-			UBool(x) { v = te_at(TeBool(x), TY_BOOL, u.pos) }
-			else { ck_error(c, u.pos, "E016", "const '${name}' must be a literal number, string or bool", "compute other values inside a function; for a list write `fn names() []str { return [\"a\", \"b\"] }`") }
+			UBool(x) { v = te_at(tree.TeBool(x), tree.TY_BOOL, u.pos) }
+			else { error(c, u.pos, "E016", "const '${name}' must be a literal number, string or bool", "compute other values inside a function; for a list write `fn names() []str { return [\"a\", \"b\"] }`") }
 		}
 		c.consts[name] = v
 		append(out.const_names, name)
@@ -222,24 +211,24 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	frets := make([]int, 0)
 	for f in prog.funcs {
 		c.file = f.file
-		if !ck_trusted(c) && starts_with(f.name, "__") && !f.is_test { ck_error(c, f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function") }
-		if contains(builtins, px_plain(f.name)) { ck_error(c, f.pos, "E015", "'${f.name}' is a builtin and cannot be redefined", "rename the function") }
+		if !trusted(c) && starts_with(f.name, "__") && !f.is_test { error(c, f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function") }
+		if contains(builtins, plain(f.name)) { error(c, f.pos, "E015", "'${f.name}' is a builtin and cannot be redefined", "rename the function") }
 		// The signature of a generic function keeps its type parameters; any other one is resolved.
 		poison := ck_poison(c, "", f.tparams)
 		ptys := make([]int, 0)
 		raw := make([]int, 0)
 		for t in f.ptys {
-			r := ck_type(c, t)
-			id := ck_subst_with(c, r, poison, f.pos)
-			ck_valid_type(c, id, f.pos, f.is_ext)
+			r := type(c, t)
+			id := subst_with(c, r, poison, f.pos)
+			valid_type(c, id, f.pos, f.is_ext)
 			append(ptys, id)
 			append(raw, r)
 		}
-		rret := ck_type(c, f.ret)
+		rret := type(c, f.ret)
 		ret := rret
-		if ret != TY_VOID {
-			ret = ck_subst_with(c, rret, poison, f.pos)
-			ck_valid_type(c, ret, f.pos, f.is_ext)
+		if ret != tree.TY_VOID {
+			ret = subst_with(c, rret, poison, f.pos)
+			valid_type(c, ret, f.pos, f.is_ext)
 		}
 		if len(f.tparams) > 0 {
 			ptys = raw
@@ -248,8 +237,8 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 		append(fptys, ptys)
 		append(frets, ret)
 		twice := has(c.sigs, f.name)
-		c.sigs[f.name] = PxSig{pnames: f.params, ptys: ptys, ret: ret, fallible: f.fallible, ext: f.is_ext, tparams: f.tparams}
-		if twice { ck_error(c, f.pos, "E015", "function '${px_plain(f.name)}' is defined twice", "remove or rename one definition") }
+		c.sigs[f.name] = Sig{pnames: f.params, ptys: ptys, ret: ret, fallible: f.fallible, ext: f.is_ext, tparams: f.tparams}
+		if twice { error(c, f.pos, "E015", "function '${plain(f.name)}' is defined twice", "remove or rename one definition") }
 		if len(f.tparams) > 0 {
 			c.gfuncs[f.name] = f
 			c.g_ptys[f.name] = ptys
@@ -261,20 +250,20 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 		c.rec.func_rets = frets
 		c.rec.consts = out.const_vals
 	}
-	ck_find_nevers(c, prog.funcs)
+	find_nevers(c, prog.funcs)
 	// The functions of the program are all checked; of the library, the ones that the program
 	// reaches, each when a checked body first names it. LYCHEE_CHECK=all checks every function
 	// of the library, for those who work on it.
 	all := prog.check_all
-	r := CkReach{index: make(map[str]int), wanted: make([]bool, len(prog.funcs)), todo: []}
+	r := Reach{index: make(map[str]int), wanted: make([]bool, len(prog.funcs)), todo: []}
 	for i, f in prog.funcs { r.index[f.name] = i }
 	for i, f in prog.funcs {
-		if all || !prog.trusted[f.file] { ck_reach(r, i) }
+		if all || !prog.trusted[f.file] { reach(r, i) }
 	}
-	for n in lw_roots() { ck_reach(r, r.index[n] or -1) }
-	bodies := make([]?PxTFunc, len(prog.funcs))
+	for n in tree.lw_roots() { reach(r, r.index[n] or -1) }
+	bodies := make([]?tree.TFunc, len(prog.funcs))
 	// Instances of generic functions come in the order they were first called.
-	insts := make([]PxTFunc, 0)
+	insts := make([]tree.TFunc, 0)
 	next := 0
 	lifted := 0
 	while true {
@@ -289,22 +278,22 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 			own := !prog.trusted[f.file] || (!c.recording && prog.files[f.file] == "<entry>")
 			if (c.recording || prog.errors_only) && !all && !own { continue }
 			c.redirect_pos = -1
-			if c.recording { ck_note_func(c, i) }
-			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, ck_show(c, frets[i]))
+			if c.recording { note_func(c, i) }
+			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, show(c, frets[i]))
 			bodies[i] = tf
-			lw_walk(r, tf.body, (x, s) => { }, ck_reach_expr)
+			tree.walk(r, tf.body, (x, s) => { }, reach_expr)
 		} else if lifted < len(c.new_funcs) {
-			lw_walk(r, c.new_funcs[lifted].body, (x, s) => { }, ck_reach_expr)
+			tree.walk(r, c.new_funcs[lifted].body, (x, s) => { }, reach_expr)
 			lifted += 1
 		} else if len(insts) < len(c.pending) {
 			p := c.pending[len(insts)]
 			c.redirect_pos = p.site_pos
 			c.redirect_file = p.site_file
-			c.redirect_name = px_plain(p.name)
-			if c.recording { ck_note_instance(c, p.name, r.index) }
+			c.redirect_name = plain(p.name)
+			if c.recording { note_instance(c, p.name, r.index) }
 			tf := ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text)
 			append(insts, tf)
-			lw_walk(r, tf.body, (x, s) => { }, ck_reach_expr)
+			tree.walk(r, tf.body, (x, s) => { }, reach_expr)
 		} else {
 			break
 		}
@@ -318,60 +307,60 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	for f in c.new_funcs { append(out.funcs, f) }
 	for s in c.new_structs { append(out.structs, s) }
 	for e in c.new_enums { append(out.enums, e) }
-	return PxCheckOut{prog: out, diags: c.diags, by: c}
+	return CheckOut{prog: out, diags: c.diags, by: c}
 }
 
 // The functions of the program that a checked body names, in the order they were met.
-struct CkReach {
+struct Reach {
 	index map[str]int
 	wanted []bool
 	todo []int
 }
 
-fn ck_reach(r CkReach, i int) {
+fn reach(r Reach, i int) {
 	if i < 0 || r.wanted[i] { return }
 	r.wanted[i] = true
 	append(r.todo, i)
 }
 
-fn ck_reach_expr(r CkReach, e PxTE) {
-	n := lw_named(e)
-	if n != "" { ck_reach(r, r.index[n] or -1) }
-	if n == "__putr" { ck_reach(r, r.index["__putm"] or -1) }
+fn reach_expr(r Reach, e tree.TE) {
+	n := tree.named(e)
+	if n != "" { reach(r, r.index[n] or -1) }
+	if n == "__putr" { reach(r, r.index["__putm"] or -1) }
 }
 
 // Parses the body of a function of the library that was left unread.
-fn ck_read_body(c PxCk, f PxPFunc) {
+fn read_body(c Ck, f PFunc) {
 	if u := f.unread {
 		f.unread = none
-		f.body = px_parse_body(c.parses[f.file], u, c.diags)
+		f.body = syntax.parse_body(c.parses[f.file], u, c.diags)
 	}
 }
 
-fn px_has_return(b PxBlock) bool {
+fn has_return(b syntax.Block) bool {
 	for s in b.stmts {
-		if px_stmt_has_return(s) { return true }
+		if stmt_has_return(s) { return true }
 	}
 	return false
 }
 
-fn px_stmt_has_return(s PxStmt) bool {
+fn stmt_has_return(s syntax.Stmt) bool {
 	match s.k {
 		StReturn(v) { return true }
 		StIf(bind, cond, then, els) {
-			if px_has_return(then) { return true }
+			if has_return(then) { return true }
 			match els {
 				ElNone { return false }
-				ElBlock(x) { return px_has_return(x) }
-				ElIf(x) { return px_stmt_has_return(x) }
+				ElBlock(x) { return has_return(x) }
+				ElIf(x) { return stmt_has_return(x) }
 			}
 		}
-		StWhile(bind, cond, body) { return px_has_return(body) }
-		StForRange(n, lo, hi, body) { return px_has_return(body) }
-		StForEach(i, n, coll, body) { return px_has_return(body) }
+		StWhile(bind, cond, body) { return has_return(body) }
+		StForRange(n, lo, hi, body) { return has_return(body) }
+		StForEach(i, n, coll, body) { return has_return(body) }
 		StMatch(subject, arms, tail) {
 			for a in arms {
-				if px_has_return(a.body) { return true }
+				if has_return(a.body) { return true }
 			}
 			return false
 		}
@@ -379,7 +368,7 @@ fn px_stmt_has_return(s PxStmt) bool {
 	}
 }
 
-fn px_is_void(t PxType) bool {
+fn is_void(t syntax.Type) bool {
 	match t {
 		TyVoid { return true }
 		else { return false }
@@ -388,18 +377,18 @@ fn px_is_void(t PxType) bool {
 
 // Collects the functions without a result whose last statement is a call of `exit`, or of
 // another such function, and that hold no `return`.
-fn ck_find_nevers(c PxCk, funcs []PxPFunc) {
+fn find_nevers(c Ck, funcs []PFunc) {
 	while true {
 		found := make([]str, 0)
 		for f in funcs {
-			if len(f.body.stmts) == 0 || !px_is_void(f.ret) || f.fallible || f.is_ext || len(f.tparams) > 0 || has(c.nevers, f.name) || px_has_return(f.body) { continue }
+			if len(f.body.stmts) == 0 || !is_void(f.ret) || f.fallible || f.is_ext || len(f.tparams) > 0 || has(c.nevers, f.name) || has_return(f.body) { continue }
 			match f.body.stmts[len(f.body.stmts) - 1].k {
 				StExpr(e) {
 					match e.k {
 						ExCall(x) {
 							if x.name == "" || x.method || len(x.targs) > 0 || has(c.parses[f.file].notes, e.id) { continue }
 							c.file = f.file
-							to := ck_resolve(c, x.name)
+							to := resolve(c, x.name)
 							if to == "exit" || has(c.nevers, to) { append(found, f.name) }
 						}
 						else { }
@@ -415,26 +404,26 @@ fn ck_find_nevers(c PxCk, funcs []PxPFunc) {
 
 // Checks the body of a function: a plain one, or an instance of a generic one with its type
 // arguments and the parameters bound to a known function.
-fn ck_body(c PxCk, prog PxProgram, f PxPFunc, name str, ptys []int, ret int, tenv map[str]int, known map[int]str, depth int, ret_text str) PxTFunc {
+fn ck_body(c Ck, prog Program, f PFunc, name str, ptys []int, ret int, tenv map[str]int, known map[int]str, depth int, ret_text str) tree.TFunc {
 	c.file = f.file
-	tf := PxTFunc{name: name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
+	tf := tree.TFunc{name: name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
 	if f.is_ext { return tf }
-	fr := ck_frame_new(tenv, known)
+	fr := frame_new(tenv, known)
 	fr.ret = ret
 	fr.fallible = f.fallible
 	fr.is_test = f.is_test
-	ck_restore(c, fr)
+	restore(c, fr)
 	c.outer = []
 	c.depth = depth
-	for k, p in f.params { ck_declare(c, p, ptys[k], f.pos) }
-	ck_read_body(c, f)
-	cv := PxConv{ids: prog.parses[f.file].ids, notes: prog.parses[f.file].notes}
+	for k, p in f.params { declare(c, p, ptys[k], f.pos) }
+	read_body(c, f)
+	cv := Conv{ids: prog.parses[f.file].ids, notes: prog.parses[f.file].notes}
 	block := cv_block(cv, f.body)
 	append(c.trees, block)
-	body := ck_block_noscope(c, block)
-	if ret != TY_VOID && !ck_diverges(c, body) { ck_error(c, f.pos, "E030", "function '${px_plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
-	ck_cycles(c)
-	c.scopes = CkLocals{marks: [0]}
+	body := block_noscope(c, block)
+	if ret != tree.TY_VOID && !diverges(c, body) { error(c, f.pos, "E030", "function '${plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
+	cycles(c)
+	c.scopes = Locals{marks: [0]}
 	tf.body = body
 	tf.nslots = c.nslots
 	tf.slot_types = c.slot_types

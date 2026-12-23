@@ -10,7 +10,7 @@ lychee run --target wasm app.lych a b      builds and runs it in node
 lychee test --target wasm app.lych         runs its test blocks in node
 ```
 
-Nothing else is needed to build: the module is encoded by [compiler/wasm.lych](../compiler/wasm.lych). It needs an engine with multi-value functions, bulk memory and BigInt: Chrome 85, Firefox 79, Safari 15, node 16. Tested here: node 24 on Windows, node 20 on Linux, Edge 159. Not tested: Firefox, Safari, and WASI hosts without JavaScript such as Wasmtime.
+Nothing else is needed to build: the module is encoded by [compiler/wasm/wasm.lych](../compiler/wasm/wasm.lych). It needs an engine with multi-value functions, bulk memory and BigInt: Chrome 85, Firefox 79, Safari 15, node 16. Tested here: node 24 on Windows, node 20 on Linux, Edge 159. Not tested: Firefox, Safari, and WASI hosts without JavaScript such as Wasmtime.
 
 ## What is the same
 
@@ -97,7 +97,7 @@ Less the start, that is 1.2 to 1.7 times native, and 2.4 for `floats.lych`, whos
 
 [docs/BACKEND.md](BACKEND.md#webassembly) describes the generator and what another target would need.
 
-**Waiting.** JavaScript hears nothing from other workers until the program has returned to it. So the compiler finds the functions that may wait, through all calls (`compiler/wasm_waits.lych`), and adds to them the code to leave in the middle, with their registers saved, and to come back: when the answer is there, `main` is called again, and each function jumps to the call where it left. The other functions are as they were. Channels are kept by `std/os_wasm_threads.js`, which goes before the loader.
+**Waiting.** JavaScript hears nothing from other workers until the program has returned to it. So the compiler finds the functions that may wait, through all calls (`compiler/wasm/waits.lych`), and adds to them the code to leave in the middle, with their registers saved, and to come back: when the answer is there, `main` is called again, and each function jumps to the call where it left. The other functions are as they were. Channels are kept by `std/os_wasm_threads.js`, which goes before the loader.
 
 There were other ways. Shared memory (`SharedArrayBuffer`) would make a message ten times cheaper, but a page gets it only with two headers, which GitHub Pages and many other servers cannot send. The stack switching of WebAssembly (JSPI) waits without any code in the program, 0.16 microseconds a time, but not every browser has it:
 

@@ -1,36 +1,34 @@
 // Passes: constants and copies, and dead code.
 
-import "../ir/ir.lych"
-import "opt.lych"
-import "flow.lych"
+import "../ir"
 
 // ---- constant and copy propagation, constant folding ----
 
 // The high 64 bits of the signed 128-bit product.
-fn op_mulh(a int, b int) int {
+fn mulh(a int, b int) int {
 	al := a & 4294967295
 	ah := a >> 32
 	bl := b & 4294967295
 	bh := b >> 32
-	mid := wrapping_add(wrapping_mul(ah, bl), op_shr(wrapping_mul(al, bl), 32))
+	mid := wrapping_add(wrapping_mul(ah, bl), shr(wrapping_mul(al, bl), 32))
 	low := wrapping_add(wrapping_mul(al, bh), mid & 4294967295)
 	return wrapping_add(wrapping_add(wrapping_mul(ah, bh), mid >> 32), low >> 32)
 }
 
 // Logical shift right, by 0 to 63.
-fn op_shr(x int, k int) int {
+fn shr(x int, k int) int {
 	if k == 0 { return x }
 	return (x >> k) & ((-1 << (64 - k)) ^ -1)
 }
 
 // True when the signed product does not fit in 64 bits.
-fn op_mul_over(a int, b int) bool {
+fn mul_over(a int, b int) bool {
 	if a >= -2147483648 && a <= 2147483647 && b >= -2147483648 && b <= 2147483647 { return false }
-	return op_mulh(a, b) != wrapping_mul(a, b) >> 63
+	return mulh(a, b) != wrapping_mul(a, b) >> 63
 }
 
 // The number of zero bits below the lowest one bit; x is not 0.
-fn op_ctz(x int) int {
+fn ctz(x int) int {
 	n := 0
 	if x & 4294967295 == 0 {
 		n = 32
@@ -54,197 +52,197 @@ fn op_ctz(x int) int {
 // The result of a binary operation on constants, or what looks like a register when it is not
 // computed here: a division by zero, a float operation, a checked operation that overflows
 // (it stays, and stops the program), and a result that happens to look like one.
-fn op_eval(op int, cc int, x int, y int) int {
+fn eval(op int, cc int, x int, y int) int {
 	r := 0
-	if op == IB_ADD || op == IB_ADDO {
+	if op == ir.IB_ADD || op == ir.IB_ADDO {
 		r = wrapping_add(x, y)
-		if op == IB_ADDO && (x ^ r) & (y ^ r) < 0 { return ir_reg(op) }
-	} else if op == IB_SUB || op == IB_SUBO {
+		if op == ir.IB_ADDO && (x ^ r) & (y ^ r) < 0 { return ir.reg(op) }
+	} else if op == ir.IB_SUB || op == ir.IB_SUBO {
 		r = wrapping_sub(x, y)
-		if op == IB_SUBO && (x ^ y) & (x ^ r) < 0 { return ir_reg(op) }
-	} else if op == IB_MUL || op == IB_MULO {
+		if op == ir.IB_SUBO && (x ^ y) & (x ^ r) < 0 { return ir.reg(op) }
+	} else if op == ir.IB_MUL || op == ir.IB_MULO {
 		r = wrapping_mul(x, y)
-		if op == IB_MULO && op_mul_over(x, y) { return ir_reg(op) }
-	} else if op == IB_AND {
+		if op == ir.IB_MULO && mul_over(x, y) { return ir.reg(op) }
+	} else if op == ir.IB_AND {
 		r = x & y
-	} else if op == IB_OR {
+	} else if op == ir.IB_OR {
 		r = x | y
-	} else if op == IB_XOR {
+	} else if op == ir.IB_XOR {
 		r = x ^ y
-	} else if op == IB_SHL {
+	} else if op == ir.IB_SHL {
 		r = x << (y & 63)
-	} else if op == IB_SAR {
+	} else if op == ir.IB_SAR {
 		r = x >> (y & 63)
-	} else if op == IB_SHR {
-		r = op_shr(x, y & 63)
-	} else if op == IB_MIN {
+	} else if op == ir.IB_SHR {
+		r = shr(x, y & 63)
+	} else if op == ir.IB_MIN {
 		r = min(x, y)
-	} else if op == IB_MAX {
+	} else if op == ir.IB_MAX {
 		r = max(x, y)
-	} else if op == IB_ROL32 {
+	} else if op == ir.IB_ROL32 {
 		low := x & 4294967295
 		k := y & 31
 		r = ((low << k) | (low >> (32 - k))) & 4294967295
-	} else if op == IB_DIV && y != 0 {
+	} else if op == ir.IB_DIV && y != 0 {
 		// The smallest int divided by -1 wraps around.
 		if y == -1 { r = wrapping_sub(0, x) } else { r = x / y }
-	} else if op == IB_REM && y != 0 {
+	} else if op == ir.IB_REM && y != 0 {
 		if y != -1 { r = x % y }
-	} else if op == IB_MULH {
-		r = op_mulh(x, y)
-	} else if op == IB_SET {
-		if ir_eval(cc, x, y) { r = 1 }
+	} else if op == ir.IB_MULH {
+		r = mulh(x, y)
+	} else if op == ir.IB_SET {
+		if ir.eval(cc, x, y) { r = 1 }
 	} else {
-		return ir_reg(op)
+		return ir.reg(op)
 	}
 	return r
 }
 
-const OP_SAME = 0
-const OP_CHANGED = 1
+const SAME = 0
+const CHANGED = 1
 // the instruction does nothing and can be deleted
-const OP_REMOVE = 2
+const REMOVE = 2
 
 // Simplifies one instruction whose operands are final.
-fn op_fold(i IrInst) int {
+fn op_fold(i ir.Inst) int {
 	op := i.op
-	if op == IR_BIN { return op_fold_bin(i) }
-	if op == IR_LOAD || op == IR_STORE {
-		if !ir_is_reg(i.b) && (i.b != 0 || i.x != 1) && !op_mul_over(i.b, i.x) {
+	if op == ir.IR_BIN { return fold_bin(i) }
+	if op == ir.IR_LOAD || op == ir.IR_STORE {
+		if !ir.is_reg(i.b) && (i.b != 0 || i.x != 1) && !mul_over(i.b, i.x) {
 			m := wrapping_mul(i.b, i.x)
 			disp := wrapping_add(m, i.y)
-			if (m ^ disp) & (i.y ^ disp) >= 0 && op_fits32(disp) {
+			if (m ^ disp) & (i.y ^ disp) >= 0 && fits32(disp) {
 				i.b = 0
 				i.x = 1
 				i.y = disp
-				return OP_CHANGED
+				return CHANGED
 			}
 		}
-		return OP_SAME
+		return SAME
 	}
-	if op == IR_MOV {
-		if ir_is_reg(i.a) && ir_num(i.a) == i.d { return OP_REMOVE }
-		return OP_SAME
+	if op == ir.IR_MOV {
+		if ir.is_reg(i.a) && ir.num(i.a) == i.d { return REMOVE }
+		return SAME
 	}
-	if op == IR_BR || op == IR_TRAP {
-		res := OP_SAME
-		if !ir_is_reg(i.a) {
-			if ir_is_reg(i.b) {
-				i.sub = ir_swap(i.sub)
+	if op == ir.IR_BR || op == ir.IR_TRAP {
+		res := SAME
+		if !ir.is_reg(i.a) {
+			if ir.is_reg(i.b) {
+				i.sub = ir.ir_swap(i.sub)
 				op_swap(i)
-				res = OP_CHANGED
+				res = CHANGED
 			} else {
-				holds := ir_eval(i.sub, i.a, i.b)
-				if op == IR_TRAP {
-					if !holds { return OP_REMOVE }
+				holds := ir.eval(i.sub, i.a, i.b)
+				if op == ir.IR_TRAP {
+					if !holds { return REMOVE }
 				} else {
-					if holds { op_to_jmp(i, i.x) } else { op_to_jmp(i, i.y) }
-					return OP_CHANGED
+					if holds { to_jmp(i, i.x) } else { to_jmp(i, i.y) }
+					return CHANGED
 				}
 			}
 		}
 		return res
 	}
-	if op == IR_RETAIN || op == IR_RELEASE {
-		if i.a == 0 && i.sub == 1 { return OP_REMOVE }
-		return OP_SAME
+	if op == ir.IR_RETAIN || op == ir.IR_RELEASE {
+		if i.a == 0 && i.sub == 1 { return REMOVE }
+		return SAME
 	}
-	if op == IR_UN && !ir_is_reg(i.a) {
+	if op == ir.IR_UN && !ir.is_reg(i.a) {
 		r := 0
-		if i.sub == IU_NEG {
+		if i.sub == ir.IU_NEG {
 			r = wrapping_sub(0, i.a)
-		} else if i.sub == IU_NOT {
+		} else if i.sub == ir.IU_NOT {
 			r = i.a ^ 1
-		} else if i.sub == IU_SEXT32 {
+		} else if i.sub == ir.IU_SEXT32 {
 			r = (i.a << 32) >> 32
 		} else {
-			return OP_SAME
+			return SAME
 		}
-		if ir_is_reg(r) { return OP_SAME }
-		op_to_mov(i, r)
-		return OP_CHANGED
+		if ir.is_reg(r) { return SAME }
+		to_mov(i, r)
+		return CHANGED
 	}
-	return OP_SAME
+	return SAME
 }
 
-fn op_fits32(x int) bool {
+fn fits32(x int) bool {
 	return x >= -2147483648 && x <= 2147483647
 }
 
-fn op_fold_bin(i IrInst) int {
-	res := OP_SAME
+fn fold_bin(i ir.Inst) int {
+	res := SAME
 	op := i.sub
-	if !ir_is_reg(i.a) {
-		if !ir_is_reg(i.b) {
-			r := op_eval(op, i.x, i.a, i.b)
-			if ir_is_reg(r) { return OP_SAME }
-			op_to_mov(i, r)
-			return OP_CHANGED
+	if !ir.is_reg(i.a) {
+		if !ir.is_reg(i.b) {
+			r := eval(op, i.x, i.a, i.b)
+			if ir.is_reg(r) { return SAME }
+			to_mov(i, r)
+			return CHANGED
 		}
 		// Constants go to the right, where the machine takes immediates.
-		if op == IB_ADD || op == IB_MUL || op == IB_AND || op == IB_OR || op == IB_XOR || op == IB_ADDO || op == IB_MULO {
+		if op == ir.IB_ADD || op == ir.IB_MUL || op == ir.IB_AND || op == ir.IB_OR || op == ir.IB_XOR || op == ir.IB_ADDO || op == ir.IB_MULO {
 			op_swap(i)
-			res = OP_CHANGED
-		} else if op == IB_SET {
-			i.x = ir_swap(i.x)
+			res = CHANGED
+		} else if op == ir.IB_SET {
+			i.x = ir.ir_swap(i.x)
 			op_swap(i)
-			res = OP_CHANGED
+			res = CHANGED
 		}
 	}
 	c := i.b
-	if ir_is_reg(c) { return res }
+	if ir.is_reg(c) { return res }
 	if c == 0 {
-		if op == IB_ADD || op == IB_SUB || op == IB_OR || op == IB_XOR || op == IB_SHL || op == IB_SAR || op == IB_SHR || op == IB_ADDO || op == IB_SUBO {
-			op_to_mov(i, i.a)
-			return OP_CHANGED
+		if op == ir.IB_ADD || op == ir.IB_SUB || op == ir.IB_OR || op == ir.IB_XOR || op == ir.IB_SHL || op == ir.IB_SAR || op == ir.IB_SHR || op == ir.IB_ADDO || op == ir.IB_SUBO {
+			to_mov(i, i.a)
+			return CHANGED
 		}
-		if op == IB_MUL || op == IB_AND || op == IB_MULO {
-			op_to_mov(i, 0)
-			return OP_CHANGED
+		if op == ir.IB_MUL || op == ir.IB_AND || op == ir.IB_MULO {
+			to_mov(i, 0)
+			return CHANGED
 		}
 	}
 	if c == 1 {
-		if op == IB_MUL || op == IB_DIV || op == IB_MULO {
-			op_to_mov(i, i.a)
-			return OP_CHANGED
+		if op == ir.IB_MUL || op == ir.IB_DIV || op == ir.IB_MULO {
+			to_mov(i, i.a)
+			return CHANGED
 		}
-		if op == IB_REM {
-			op_to_mov(i, 0)
-			return OP_CHANGED
+		if op == ir.IB_REM {
+			to_mov(i, 0)
+			return CHANGED
 		}
 	}
-	if c == -1 && op == IB_AND {
-		op_to_mov(i, i.a)
-		return OP_CHANGED
+	if c == -1 && op == ir.IB_AND {
+		to_mov(i, i.a)
+		return CHANGED
 	}
-	if (op == IB_SUB || op == IB_SUBO) && c != OP_MIN && !ir_is_reg(-c) {
-		i.sub = op - IB_SUB + IB_ADD
+	if (op == ir.IB_SUB || op == ir.IB_SUBO) && c != MIN && !ir.is_reg(-c) {
+		i.sub = op - ir.IB_SUB + ir.IB_ADD
 		i.b = -c
-		return OP_CHANGED
+		return CHANGED
 	}
 	return res
 }
 
 // How often each register is written; parameters are written once on entry.
-fn op_def_counts(f IrFunc) []int {
+fn def_counts(f ir.Func) []int {
 	n := make([]int, f.nv)
 	for p in f.params { n[p] += 1 }
 	for b in f.blocks {
 		for i in b.insts {
 			if i.d >= 0 { n[i.d] += 1 }
-			if i.op == IR_CALL && i.y >= 0 { n[i.y] += 1 }
+			if i.op == ir.IR_CALL && i.y >= 0 { n[i.y] += 1 }
 		}
 	}
 	return n
 }
 
 fn op_add(n []int, v int, by int) {
-	if !ir_is_reg(v) { return }
-	x := ir_num(v)
+	if !ir.is_reg(v) { return }
+	x := ir.num(v)
 	n[x] += by
 }
 
-fn op_count(n []int, i IrInst, by int) {
+fn op_count(n []int, i ir.Inst, by int) {
 	op_add(n, i.a, by)
 	op_add(n, i.b, by)
 	op_add(n, i.c, by)
@@ -254,7 +252,7 @@ fn op_count(n []int, i IrInst, by int) {
 }
 
 // How often each register is read.
-fn op_use_counts(f IrFunc) []int {
+fn use_counts(f ir.Func) []int {
 	n := make([]int, f.nv)
 	for b in f.blocks {
 		for i in b.insts { op_count(n, i, 1) }
@@ -262,7 +260,7 @@ fn op_use_counts(f IrFunc) []int {
 	return n
 }
 
-struct OpFacts {
+struct Facts {
 	// a register that the function does not have, for "nothing known"
 	none_yet int
 	// per register: the operand it is a copy of everywhere
@@ -282,32 +280,32 @@ struct OpFacts {
 }
 
 // What an operand that is a register stands for, followed for up to 64 steps.
-fn op_follow(c OpFacts, v int) int {
+fn follow(c Facts, v int) int {
 	for _ in 0..64 {
-		x := ir_num(v)
+		x := ir.num(v)
 		next := c.fact[x]
 		if next == c.none_yet { next = c.local[x] }
 		if next == c.none_yet { return v }
 		c.changed = true
 		v = next
-		if !ir_is_reg(v) { return v }
+		if !ir.is_reg(v) { return v }
 	}
 	return v
 }
 
-fn op_forget(c OpFacts, k int) {
+fn forget(c Facts, k int) {
 	op_add(c.sources, c.local[c.keys[k]], -1)
 	c.local[c.keys[k]] = c.none_yet
 }
 
 // Register d is written: what was known of it, or as a copy of it, ends here.
-fn op_written(c OpFacts, d int) {
+fn written(c Facts, d int) {
 	if c.local[d] == c.none_yet && c.sources[d] == 0 { return }
 	w := 0
 	for k in 0..len(c.keys) {
 		x := c.keys[k]
-		if x == d || c.local[x] == ir_reg(d) {
-			op_forget(c, k)
+		if x == d || c.local[x] == ir.reg(d) {
+			forget(c, k)
 		} else {
 			c.keys[w] = x
 			w += 1
@@ -317,34 +315,34 @@ fn op_written(c OpFacts, d int) {
 }
 
 // True for the plain sum of a register and a constant.
-fn op_is_offset(i IrInst) bool {
-	return i.op == IR_BIN && i.sub == IB_ADD && ir_is_reg(i.a) && !ir_is_reg(i.b)
+fn is_offset(i ir.Inst) bool {
+	return i.op == ir.IR_BIN && i.sub == ir.IB_ADD && ir.is_reg(i.a) && !ir.is_reg(i.b)
 }
 
 // Replaces registers by the constant or the register they are a copy of, then folds what
 // became constant. A register written exactly once is known everywhere it is read, because
 // the lowering never reads a register before the write that defines it. A register written
 // several times is followed only inside one block, until it or its source is written again.
-fn op_propagate(f IrFunc, consts bool, copies bool) bool {
-	return op_propagated(f, consts, copies) > 0
+fn propagate(f ir.Func, consts bool, copies bool) bool {
+	return propagated(f, consts, copies) > 0
 }
 
 // The same: 0 when nothing changed, 1 when only operands did, which leaves nothing for a second
 // time as long as the blocks stay as they are, else 2.
-fn op_propagated(f IrFunc, consts bool, copies bool) int {
+fn propagated(f ir.Func, consts bool, copies bool) int {
 	if !consts && !copies { return 0 }
-	ndef := op_def_counts(f)
-	missing := ir_reg(f.nv)
-	c := OpFacts{none_yet: missing, fact: make([]int, f.nv, missing), local: make([]int, f.nv, missing), keys: [], sources: make([]int, f.nv), base: make([]int, f.nv, missing), plus: make([]int, f.nv)}
+	ndef := def_counts(f)
+	missing := ir.reg(f.nv)
+	c := Facts{none_yet: missing, fact: make([]int, f.nv, missing), local: make([]int, f.nv, missing), keys: [], sources: make([]int, f.nv), base: make([]int, f.nv, missing), plus: make([]int, f.nv)}
 	for b in f.blocks {
 		for i in b.insts {
-			if consts && op_is_offset(i) && ndef[i.d] == 1 && ndef[ir_num(i.a)] == 1 {
+			if consts && is_offset(i) && ndef[i.d] == 1 && ndef[ir.num(i.a)] == 1 {
 				c.base[i.d] = i.a
 				c.plus[i.d] = i.b
 			}
-			if i.op != IR_MOV || ndef[i.d] != 1 { continue }
-			if ir_is_reg(i.a) {
-				u := ir_num(i.a)
+			if i.op != ir.IR_MOV || ndef[i.d] != 1 { continue }
+			if ir.is_reg(i.a) {
+				u := ir.num(i.a)
 				if copies && ndef[u] == 1 && u != i.d { c.fact[i.d] = i.a }
 			} else if consts {
 				c.fact[i.d] = i.a
@@ -352,28 +350,28 @@ fn op_propagated(f IrFunc, consts bool, copies bool) int {
 		}
 	}
 	for b in f.blocks {
-		for k in 0..len(c.keys) { op_forget(c, k) }
+		for k in 0..len(c.keys) { forget(c, k) }
 		while len(c.keys) > 0 { remove(c.keys, len(c.keys) - 1) }
 		insts := b.insts
 		w := 0
 		for k in 0..len(insts) {
 			i := insts[k]
-			if ir_is_reg(i.a) { i.a = op_follow(c, i.a) }
-			if ir_is_reg(i.b) { i.b = op_follow(c, i.b) }
-			if ir_is_reg(i.c) { i.c = op_follow(c, i.c) }
+			if ir.is_reg(i.a) { i.a = follow(c, i.a) }
+			if ir.is_reg(i.b) { i.b = follow(c, i.b) }
+			if ir.is_reg(i.c) { i.c = follow(c, i.c) }
 			if args := i.args {
 				for j in 0..len(args) {
-					if ir_is_reg(args[j]) { args[j] = op_follow(c, args[j]) }
+					if ir.is_reg(args[j]) { args[j] = follow(c, args[j]) }
 				}
 			}
 			// A copy of what now is a constant, or a register that is written once.
-			if i.op == IR_MOV && c.fact[i.d] == missing && ndef[i.d] == 1 && (!ir_is_reg(i.a) || (ndef[ir_num(i.a)] == 1 && i.a != ir_reg(i.d))) { c.more = true }
+			if i.op == ir.IR_MOV && c.fact[i.d] == missing && ndef[i.d] == 1 && (!ir.is_reg(i.a) || (ndef[ir.num(i.a)] == 1 && i.a != ir.reg(i.d))) { c.more = true }
 			if consts {
 				// (x + 1) + 2 is x + 3.
-				if op_is_offset(i) && c.base[ir_num(i.a)] != c.none_yet {
-					sum := wrapping_add(i.b, c.plus[ir_num(i.a)])
-					if op_fits32(sum) {
-						i.a = c.base[ir_num(i.a)]
+				if is_offset(i) && c.base[ir.num(i.a)] != c.none_yet {
+					sum := wrapping_add(i.b, c.plus[ir.num(i.a)])
+					if fits32(sum) {
+						i.a = c.base[ir.num(i.a)]
 						i.b = sum
 						c.changed = true
 						c.more = true
@@ -384,20 +382,20 @@ fn op_propagated(f IrFunc, consts bool, copies bool) int {
 					}
 				}
 				r := op_fold(i)
-				if r != OP_SAME {
+				if r != SAME {
 					c.changed = true
 					c.more = true
 				}
-				if r == OP_REMOVE { continue }
+				if r == REMOVE { continue }
 			}
 			if w != k { insts[w] = i }
 			w += 1
 			d := i.d
-			if d >= 0 { op_written(c, d) }
-			if i.op == IR_CALL && i.y >= 0 { op_written(c, i.y) }
-			if i.op == IR_MOV && c.fact[d] == c.none_yet {
-				if ir_is_reg(i.a) {
-					if copies && ir_num(i.a) != d {
+			if d >= 0 { written(c, d) }
+			if i.op == ir.IR_CALL && i.y >= 0 { written(c, i.y) }
+			if i.op == ir.IR_MOV && c.fact[d] == c.none_yet {
+				if ir.is_reg(i.a) {
+					if copies && ir.num(i.a) != d {
 						c.local[d] = i.a
 						op_add(c.sources, i.a, 1)
 						append(c.keys, d)
@@ -408,7 +406,7 @@ fn op_propagated(f IrFunc, consts bool, copies bool) int {
 				}
 			}
 		}
-		op_cut(insts, w)
+		cut(insts, w)
 	}
 	if c.more { return 2 }
 	if c.changed { return 1 }
@@ -418,8 +416,8 @@ fn op_propagated(f IrFunc, consts bool, copies bool) int {
 // ---- dead code elimination ----
 
 // Removes instructions without effects whose result is never read.
-fn op_dce(f IrFunc) bool {
-	uses := op_use_counts(f)
+fn dce(f ir.Func) bool {
+	uses := use_counts(f)
 	changed := false
 	again := true
 	while again {
@@ -432,18 +430,18 @@ fn op_dce(f IrFunc) bool {
 			while k >= 0 {
 				i := insts[k]
 				if i.d >= 0 && uses[i.d] == 0 {
-					if ir_pure(i) {
+					if ir.pure(i) {
 						op_count(uses, i, -1)
 						if len(dead) == 0 { dead = make([]bool, len(insts)) }
 						dead[k] = true
-					} else if i.op == IR_CALL {
+					} else if i.op == ir.IR_CALL {
 						i.d = -1
 					}
 				}
 				k -= 1
 			}
 			if len(dead) > 0 {
-				op_sweep(insts, dead)
+				sweep(insts, dead)
 				again = true
 			}
 			bi -= 1

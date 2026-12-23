@@ -1,24 +1,22 @@
 // Part of lsp: where a symbol is defined and every place it is written, for "go to
 // definition", "find references" and "rename".
 
-import "../check/record.lych"
-import "../syntax/fixes.lych"
-import "lsp_check.lych"
-import "lsp_names.lych"
-import "lsp_text.lych"
+import "../check"
+import "../syntax"
+import "../tree"
 
-fn _spot(file int, t PxTok, name str) LsSpot {
-	return LsSpot{file: file, pos: ls_pos(t), size: len(name)}
+fn _spot(file int, t syntax.Tok, name str) Spot {
+	return Spot{file: file, pos: ls_pos(t), size: len(name)}
 }
 
 // The place of a name at or after a position.
-fn _named(a LsCheck, file int, pos int, name str) ?LsSpot {
-	p := ls_name_after(a, file, pos, name)
+fn _named(a Check, file int, pos int, name str) ?Spot {
+	p := name_after(a, file, pos, name)
 	if p < 0 { return none }
-	return LsSpot{file: file, pos: p, size: len(name)}
+	return Spot{file: file, pos: p, size: len(name)}
 }
 
-fn _member(a LsCheck, file int, def int, name str) ?LsSpot {
+fn _member(a Check, file int, def int, name str) ?Spot {
 	for m in ls_members(a, file, def) {
 		if m.text == name { return _spot(file, m, name) }
 	}
@@ -26,17 +24,17 @@ fn _member(a LsCheck, file int, def int, name str) ?LsSpot {
 }
 
 // Where a symbol is defined.
-fn ls_definition(a LsCheck, s LsSym) ?LsSpot {
+fn definition(a Check, s Sym) ?Spot {
 	t := ls_names(a)
 	prog := a.prog
 	if s.kind == SY_LOCAL {
-		d := ls_local(a, s.index, s.slot) or CkDecl{file: -1}
+		d := local(a, s.index, s.slot) or check.Decl{file: -1}
 		if d.file < 0 { return none }
-		return LsSpot{file: d.file, pos: ls_decl_pos(a, d), size: len(d.name)}
+		return Spot{file: d.file, pos: decl_pos(a, d), size: len(d.name)}
 	}
 	if s.kind == SY_FUNC && has(t.funcs, s.name) {
 		f := prog.funcs[t.funcs[s.name]]
-		return _named(a, f.file, f.pos, px_written(f.name))
+		return _named(a, f.file, f.pos, check.written(f.name))
 	}
 	if s.kind == SY_FIELD && has(t.structs, s.name) {
 		d := prog.structs[t.structs[s.name]]
@@ -44,19 +42,19 @@ fn ls_definition(a LsCheck, s LsSym) ?LsSpot {
 	}
 	if s.kind == SY_VARIANT && has(t.variants, s.name) {
 		e := prog.enums[t.variants[s.name]]
-		return _member(a, e.file, e.pos, px_written(s.name))
+		return _member(a, e.file, e.pos, check.written(s.name))
 	}
 	if s.kind == SY_TYPE && has(t.structs, s.name) {
 		d := prog.structs[t.structs[s.name]]
-		return _named(a, d.file, d.pos, px_written(s.name))
+		return _named(a, d.file, d.pos, check.written(s.name))
 	}
 	if s.kind == SY_TYPE && has(t.enums, s.name) {
 		e := prog.enums[t.enums[s.name]]
-		return _named(a, e.file, e.pos, px_written(s.name))
+		return _named(a, e.file, e.pos, check.written(s.name))
 	}
 	if s.kind == SY_MODULE {
 		for i, f in prog.files {
-			if f == s.name { return LsSpot{file: i, pos: px_pos(1, 1)} }
+			if f == s.name { return Spot{file: i, pos: tree.pos(1, 1)} }
 		}
 	}
 	if s.kind == SY_CONST { return _const(a, s.name) }
@@ -64,59 +62,59 @@ fn ls_definition(a LsCheck, s LsSym) ?LsSpot {
 }
 
 // The name of a top-level `const`.
-fn _const(a LsCheck, name str) ?LsSpot {
-	w := px_written(name)
+fn _const(a Check, name str) ?Spot {
+	w := check.written(name)
 	for i, c in a.prog.const_names {
 		if c != name { continue }
 		toks := ls_toks(a, a.prog.const_files[i])
 		for k in 1..len(toks) {
-			if toks[k].kind == TK_IDENT && toks[k].text == w && toks[k - 1].kind == TK_KW && toks[k - 1].text == "const" && toks[k - 1].col == 1 { return _spot(a.prog.const_files[i], toks[k], w) }
+			if toks[k].kind == syntax.TK_IDENT && toks[k].text == w && toks[k - 1].kind == syntax.TK_KW && toks[k - 1].text == "const" && toks[k - 1].col == 1 { return _spot(a.prog.const_files[i], toks[k], w) }
 		}
 	}
 	return none
 }
 
 // Where the name of a noted expression is written: after the dot for `.name`.
-fn _noted_name(a LsCheck, n CkNote) ?LsSpot {
-	if n.how == CK_EXPR { return none }
-	if n.how == CK_CALL || n.how == CK_STRUCT { return LsSpot{file: n.file, pos: n.pos, size: len(n.name)} }
+fn _noted_name(a Check, n check.Note) ?Spot {
+	if n.how == check.EXPR { return none }
+	if n.how == check.CALL || n.how == check.STRUCT { return Spot{file: n.file, pos: n.pos, size: len(n.name)} }
 	toks := ls_toks(a, n.file)
-	k := fx_index(toks, px_pos_line(n.pos), px_pos_col(n.pos))
+	k := syntax.fx_index(toks, tree.pos_line(n.pos), tree.pos_col(n.pos))
 	if k < 0 { return none }
-	if n.how == CK_FIELD || n.how == CK_METHOD {
+	if n.how == check.FIELD || n.how == check.METHOD {
 		k += 1
-	} else if toks[k].kind != TK_IDENT || toks[k].text != n.name {
+	} else if toks[k].kind != syntax.TK_IDENT || toks[k].text != n.name {
 		// The arm `csv.Num(x)` is noted at `csv`.
-		if k + 1 >= len(toks) || !fx_is(toks[k + 1], ".") { return none }
+		if k + 1 >= len(toks) || !syntax.is(toks[k + 1], ".") { return none }
 		k += 2
 	}
-	if k >= len(toks) || toks[k].kind != TK_IDENT || toks[k].text != n.name { return none }
+	if k >= len(toks) || toks[k].kind != syntax.TK_IDENT || toks[k].text != n.name { return none }
 	return _spot(n.file, toks[k], n.name)
 }
 
-fn _add(out []LsSpot, s ?LsSpot) {
+fn _add(out []Spot, s ?Spot) {
 	if x := s { append(out, x) }
 }
 
 // Every place a symbol is written in the program's own files, its definition included.
-fn ls_references(a LsCheck, s LsSym) []LsSpot {
-	out := make([]LsSpot, 0)
-	_add(out, ls_definition(a, s))
+fn references(a Check, s Sym) []Spot {
+	out := make([]Spot, 0)
+	_add(out, definition(a, s))
 	notes := a.rec.notes
 	if s.kind == SY_LOCAL {
 		for n in notes {
-			if n.to == CK_TO_LOCAL && n.func == s.index && n.index == s.slot { _add(out, _noted_name(a, n)) }
+			if n.to == check.TO_LOCAL && n.func == s.index && n.index == s.slot { _add(out, _noted_name(a, n)) }
 		}
 	} else if s.kind == SY_FUNC {
 		for n in notes {
-			if n.to == CK_TO_FUNC && n.target == s.name { _add(out, _noted_name(a, n)) }
+			if n.to == check.TO_FUNC && n.target == s.name { _add(out, _noted_name(a, n)) }
 		}
 	} else if s.kind == SY_FIELD {
 		for n in notes {
-			if n.to == CK_TO_FIELD && n.target == s.name && _is_field(a, s, n.index) {
+			if n.to == check.TO_FIELD && n.target == s.name && _is_field(a, s, n.index) {
 				_add(out, _noted_name(a, n))
-			} else if n.how == CK_STRUCT && n.name == s.name {
-				for key in ls_literal_keys(a, n.file, n.pos) {
+			} else if n.how == check.STRUCT && n.name == s.name {
+				for key in literal_keys(a, n.file, n.pos) {
 					if key.text == s.member { append(out, _spot(n.file, key, s.member)) }
 				}
 			}
@@ -124,19 +122,19 @@ fn ls_references(a LsCheck, s LsSym) []LsSpot {
 	} else if s.kind == SY_VARIANT {
 		// Uses and match arms both have notes.
 		for n in notes {
-			if n.to == CK_TO_VARIANT && n.target == s.name { _add(out, _noted_name(a, n)) }
+			if n.to == check.TO_VARIANT && n.target == s.name { _add(out, _noted_name(a, n)) }
 		}
 	}
 	if s.kind == SY_VARIANT || s.kind == SY_TYPE || s.kind == SY_CONST { _written(a, s, out) }
 	sort(out, (x, y) => x.file < y.file || (x.file == y.file && x.pos < y.pos))
-	unique := make([]LsSpot, 0)
+	unique := make([]Spot, 0)
 	for x in out {
 		if len(unique) == 0 || unique[len(unique) - 1] != x { append(unique, x) }
 	}
 	return unique
 }
 
-fn _is_field(a LsCheck, s LsSym, index int) bool {
+fn _is_field(a Check, s Sym, index int) bool {
 	t := ls_names(a)
 	if !has(t.structs, s.name) { return false }
 	fields := a.prog.structs[t.structs[s.name]].fields
@@ -145,26 +143,26 @@ fn _is_field(a LsCheck, s LsSym, index int) bool {
 
 // Names of types in declarations are not expressions, and neither is the `Num` of `csv.Num`:
 // these are found as tokens.
-fn _written(a LsCheck, s LsSym, out []LsSpot) {
-	w := px_written(s.name)
+fn _written(a Check, s Sym, out []Spot) {
+	w := check.written(s.name)
 	for file in 0..len(a.srcs) {
-		if !ls_is_user(a, file) { continue }
+		if !is_user(a, file) { continue }
 		toks := ls_toks(a, file)
 		for k, t in toks {
-			if t.kind != TK_IDENT || t.text != w { continue }
-			dot := k > 0 && fx_is(toks[k - 1], ".")
-			if dot && ls_alias_at(a, file, k - 2) < 0 { continue }
+			if t.kind != syntax.TK_IDENT || t.text != w { continue }
+			dot := k > 0 && syntax.is(toks[k - 1], ".")
+			if dot && alias_at(a, file, k - 2) < 0 { continue }
 			if s.kind == SY_VARIANT {
-				if dot && _is(ls_sym_at(a, file, k), s) { append(out, _spot(file, t, w)) }
+				if dot && _is(sym_at(a, file, k), s) { append(out, _spot(file, t, w)) }
 				continue
 			}
-			if any(ls_notes_at(a, file, ls_pos(t)), n => n.to == CK_TO_LOCAL) { continue }
-			if _is(ls_sym_at(a, file, k), s) || _is(ls_def_at(a, file, k), s) { append(out, _spot(file, t, w)) }
+			if any(notes_at(a, file, ls_pos(t)), n => n.to == check.TO_LOCAL) { continue }
+			if _is(sym_at(a, file, k), s) || _is(def_at(a, file, k), s) { append(out, _spot(file, t, w)) }
 		}
 	}
 }
 
-fn _is(found ?LsSym, s LsSym) bool {
+fn _is(found ?Sym, s Sym) bool {
 	if x := found { return x == s }
 	return false
 }

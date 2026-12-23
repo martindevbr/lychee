@@ -1,9 +1,7 @@
-// Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes
-// them, x64_vec.lych writes them out.
+// Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes
+// them, x64/vec.lych writes them out.
 
-import "ir.lych"
-
-// Operations, and the fields of OpVecOp each one uses. a, b and c are the numbers of operations
+// Operations, and the fields of VecOp each one uses. a, b and c are the numbers of operations
 // before this one where nothing else is said. A value has two or four lanes, for the turns i,
 // i + 1 and so on.
 // a constant: the bits a in every lane
@@ -53,7 +51,7 @@ const VP_COUNT = 29
 const VP_FLEAST = 30
 const VP_FMOST = 31
 
-struct OpVecOp {
+struct VecOp {
 	op int
 	a int
 	b int
@@ -63,8 +61,8 @@ struct OpVecOp {
 // One program. The call that stands for it has the arguments i, n, the addresses of the bases,
 // the scalars and the first value of what it gathers. It returns the new i, up to n, and what
 // it gathered; it changes no register but r10, r11 and those for floats.
-struct OpVec {
-	ops []OpVecOp
+struct Vec {
+	ops []VecOp
 	bases int
 	scalars int
 	gathers bool
@@ -73,17 +71,17 @@ struct OpVec {
 // The place (the field sub) of the call that stands for a program; c is its number in f.vecs.
 const OP_VECTOR = -2
 
-struct OvProgram {
-	ops []OpVecOp
+struct Program {
+	ops []VecOp
 }
 
-fn ov_program() OvProgram {
-	return OvProgram{}
+fn program() Program {
+	return Program{}
 }
 
 // Adds an operation, or finds the same one. What reads or changes memory is never the same.
-fn ov_op(p OvProgram, op int, a int, b int, c int) int {
-	x := OpVecOp{op: op, a: a, b: b, c: c}
+fn ov_op(p Program, op int, a int, b int, c int) int {
+	x := VecOp{op: op, a: a, b: b, c: c}
 	if op != VP_LOAD && op != VP_STORE && op != VP_CHECK {
 		for k, o in p.ops {
 			if o == x { return k }
@@ -93,11 +91,11 @@ fn ov_op(p OvProgram, op int, a int, b int, c int) int {
 	return len(p.ops) - 1
 }
 
-fn ov_const(p OvProgram, v int) int {
+fn ov_const(p Program, v int) int {
 	return ov_op(p, VP_CONST, v, 0, 0)
 }
 
-fn ov_shift(p OvProgram, s int, a int, n int) int {
+fn shift(p Program, s int, a int, n int) int {
 	if n == 0 { return a }
 	if s == IB_SHL { return ov_op(p, VP_SHL, a, n, 0) }
 	x := ov_op(p, VP_SHR, a, n, 0)
@@ -108,7 +106,7 @@ fn ov_shift(p OvProgram, s int, a int, n int) int {
 }
 
 // The operation for one of the intermediate form that needs nothing else, or -1.
-fn ov_plain(s int) int {
+fn plain(s int) int {
 	from := [IB_ADD, IB_SUB, IB_AND, IB_OR, IB_XOR, IB_FADD, IB_FSUB, IB_FMUL, IB_FDIV, IB_MIN, IB_MAX, IB_FMIN, IB_FMAX]
 	to := [VP_ADD, VP_SUB, VP_AND, VP_OR, VP_XOR, VP_FADD, VP_FSUB, VP_FMUL, VP_FDIV, VP_MIN, VP_MAX, VP_FMIN, VP_FMAX]
 	for k, x in from {
@@ -117,16 +115,16 @@ fn ov_plain(s int) int {
 	return -1
 }
 
-fn ov_wide(ops []OpVecOp) bool {
+fn wide(ops []VecOp) bool {
 	return any(ops, o => o.op >= VP_GREATER && o.op <= VP_COUNT)
 }
 
-fn ov_checks(ops []OpVecOp) bool {
+fn checks(ops []VecOp) bool {
 	return any(ops, o => o.op == VP_CHECK)
 }
 
 // The operations whose values o reads.
-fn ov_reads(o OpVecOp) []int {
+fn ov_reads(o VecOp) []int {
 	op := o.op
 	if op == VP_STORE { return [o.c] }
 	// The register of the first one is where the result is best made.
@@ -138,7 +136,7 @@ fn ov_reads(o OpVecOp) []int {
 }
 
 // The operations that something needs, numbered anew; without `stores` only for what is gathered.
-fn ov_needed(ops []OpVecOp, stores bool) []OpVecOp {
+fn needed(ops []VecOp, stores bool) []VecOp {
 	keep := make([]bool, len(ops))
 	k := len(ops) - 1
 	while k >= 0 {
@@ -150,11 +148,11 @@ fn ov_needed(ops []OpVecOp, stores bool) []OpVecOp {
 		k -= 1
 	}
 	number := make([]int, len(ops))
-	out := make([]OpVecOp, 0)
+	out := make([]VecOp, 0)
 	for k, o in ops {
 		if !keep[k] { continue }
 		number[k] = len(out)
-		n := OpVecOp{op: o.op, a: o.a, b: o.b, c: o.c}
+		n := VecOp{op: o.op, a: o.a, b: o.b, c: o.c}
 		rs := ov_reads(o)
 		if o.op == VP_STORE {
 			n.c = number[o.c]
@@ -171,14 +169,14 @@ fn ov_needed(ops []OpVecOp, stores bool) []OpVecOp {
 }
 
 // True for a value that stays in its register over all turns.
-fn ov_pinned(op int) bool {
+fn pinned(op int) bool {
 	return op <= VP_FRAMP || op >= VP_LEAST
 }
 
 // The register of each operation, 1 to 15, or 0 for one without a value; [] when they do not
 // fit. 0 is a scratch register. Two more hold what the counts of i grow by in each turn, an int
 // and a float: the last two numbers of the list, 0 when they are not needed.
-fn ov_registers(ops []OpVecOp) []int {
+fn registers(ops []VecOp) []int {
 	regs := make([]int, len(ops) + 2)
 	last := make([]int, len(ops), -1)
 	for k, o in ops {
@@ -186,7 +184,7 @@ fn ov_registers(ops []OpVecOp) []int {
 	}
 	top := 15
 	for k, o in ops {
-		if !ov_pinned(o.op) { continue }
+		if !pinned(o.op) { continue }
 		regs[k] = top
 		top -= 1
 	}
@@ -200,15 +198,15 @@ fn ov_registers(ops []OpVecOp) []int {
 	}
 	used := make([]bool, 16)
 	for k, o in ops {
-		if ov_pinned(o.op) { continue }
+		if pinned(o.op) { continue }
 		reads := ov_reads(o)
 		for r in reads {
-			if last[r] == k && !ov_pinned(ops[r].op) { used[regs[r]] = false }
+			if last[r] == k && !pinned(ops[r].op) { used[regs[r]] = false }
 		}
 		if o.op == VP_STORE || o.op == VP_CHECK || last[k] < 0 { continue }
 		// The register of the first operand saves a copy.
 		at := 0
-		if len(reads) > 0 && !ov_pinned(ops[reads[0]].op) && last[reads[0]] == k { at = regs[reads[0]] }
+		if len(reads) > 0 && !pinned(ops[reads[0]].op) && last[reads[0]] == k { at = regs[reads[0]] }
 		if at == 0 {
 			at = 1
 			while at <= top && used[at] { at += 1 }
@@ -221,7 +219,7 @@ fn ov_registers(ops []OpVecOp) []int {
 	return regs
 }
 
-fn ov_text(v OpVec) str {
+fn ov_text(v Vec) str {
 	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "greater", "equal", "min", "max", "fma", "least", "most", "count", "fleast", "fmost"]
 	parts := make([]str, 0)
 	for k, o in v.ops { append(parts, "${k} = ${names[o.op]} ${o.a} ${o.b} ${o.c}") }

@@ -5,28 +5,27 @@
 // comment must be there. Only positions may differ.
 
 import "std/fs"
-import "../syntax/fixes.lych"
-import "../load/load.lych"
-import "../syntax/parser.lych"
-import "../syntax/printer.lych"
+import "../load"
+import "../paths"
+import "../syntax"
 
 // What became of one text.
-enum FmText {
+enum Text {
 	FmSame
 	FmNew(str)
 	// errors of the parser, or a reason to leave the file alone
-	FmBad([]PxDiag)
+	FmBad([]syntax.Diag)
 }
 
 // A directory inside this many others is left out: links can make a circle.
 const FM_DEPTH = 40
 
-fn fm_comments(src str, name str) []str {
-	return map(filter(px_lex(src, name).toks, t => t.kind == TK_COMMENT), t => t.text)
+fn comments(src str, name str) []str {
+	return map(filter(syntax.px_lex(src, name).toks, t => t.kind == syntax.TK_COMMENT), t => t.text)
 }
 
 // Whether the checker is told the same but for positions.
-fn fm_same_notes(a map[int]PxNote, b map[int]PxNote) bool {
+fn same_notes(a map[int]syntax.Note, b map[int]syntax.Note) bool {
 	if len(a) != len(b) { return false }
 	for id, x in a {
 		if !has(b, id) { return false }
@@ -37,7 +36,7 @@ fn fm_same_notes(a map[int]PxNote, b map[int]PxNote) bool {
 }
 
 // Whether every line of the text ends as on Windows.
-fn fm_crlf(src str) bool {
+fn crlf(src str) bool {
 	seen := false
 	for i, c in src {
 		if c == '\n' {
@@ -49,7 +48,7 @@ fn fm_crlf(src str) bool {
 }
 
 // The structs and enums that are on one line, by node id.
-fn fm_flat(p PxParsed, src str, name str) map[int]bool {
+fn fm_flat(p syntax.Parsed, src str, name str) map[int]bool {
 	at := make(map[int]int)
 	for it in p.unit.items {
 		match it.k {
@@ -64,14 +63,14 @@ fn fm_flat(p PxParsed, src str, name str) map[int]bool {
 	}
 	flat := make(map[int]bool)
 	last := 0
-	toks := px_lex(src, name).toks
+	toks := syntax.px_lex(src, name).toks
 	for k, t in toks {
-		if t.kind == TK_KW && (t.text == "struct" || t.text == "enum") {
+		if t.kind == syntax.TK_KW && (t.text == "struct" || t.text == "enum") {
 			last = t.line
 			continue
 		}
 		// The first closing brace after the keyword: members have none in them.
-		if last > 0 && t.kind == TK_SYM && t.text == "}" {
+		if last > 0 && t.kind == syntax.TK_SYM && t.text == "}" {
 			if t.line == last && has(at, last) { flat[at[last]] = true }
 			last = 0
 		}
@@ -79,20 +78,20 @@ fn fm_flat(p PxParsed, src str, name str) map[int]bool {
 	return flat
 }
 
-fn fm_format(src str, name str) FmText {
-	p := px_parse(src, name)
+fn format(src str, name str) Text {
+	p := syntax.parse(src, name)
 	if len(p.diags) > 0 { return FmBad(p.diags) }
-	out := px_print_written(p, fm_flat(p, src, name))
-	if fm_crlf(src) { out = replace(replace(out, "\r\n", "\n"), "\n", "\r\n") }
+	out := syntax.print_written(p, fm_flat(p, src, name))
+	if crlf(src) { out = replace(replace(out, "\r\n", "\n"), "\n", "\r\n") }
 	if out == src { return FmSame }
-	q := px_parse(out, name)
-	same := len(q.diags) == 0 && q.unit == p.unit && fm_same_notes(q.notes, p.notes) && len(q.ids.lines) == len(p.ids.lines)
+	q := syntax.parse(out, name)
+	same := len(q.diags) == 0 && q.unit == p.unit && same_notes(q.notes, p.notes) && len(q.ids.lines) == len(p.ids.lines)
 	// Comments inside an expression move to its end, so their order may change.
-	a := fm_comments(src, name)
-	b := fm_comments(out, name)
+	a := comments(src, name)
+	b := comments(out, name)
 	sort_strs(a)
 	sort_strs(b)
-	if !same || a != b { return FmBad([PxDiag{file: name, line: 1, col: 1, code: "E002", msg: "left as it is: its canonical layout would not read as the same program", fix: "please report this file at https://github.com/martindevbr/lychee/issues"}]) }
+	if !same || a != b { return FmBad([syntax.Diag{file: name, line: 1, col: 1, code: "E002", msg: "left as it is: its canonical layout would not read as the same program", fix: "please report this file at https://github.com/martindevbr/lychee/issues"}]) }
 	return FmNew(out)
 }
 
@@ -109,13 +108,13 @@ fn fm_files(path str, depth int, out []str) ! {
 	for n in names {
 		if starts_with(n, ".") { continue }
 		p := n
-		if path != "." { p = px_join(path, n) }
+		if path != "." { p = paths.px_join(path, n) }
 		if is_dir(p) { fm_files(p, depth + 1, out)? } else if ends_with(n, ".lych") { append(out, p) }
 	}
 }
 
 // The first line that differs.
-fn fm_first(a str, b str) int {
+fn first(a str, b str) int {
 	xs := split(a, "\n")
 	ys := split(b, "\n")
 	k := 0
@@ -123,22 +122,22 @@ fn fm_first(a str, b str) int {
 	return k + 1
 }
 
-fn fm_report(diags []PxDiag, json bool) {
+fn fm_report(diags []syntax.Diag, json bool) {
 	if json {
-		print_err(fx_json_lines(diags))
+		print_err(syntax.json_lines(diags))
 	} else {
-		for d in diags { print_err("${px_diag_text(d)}\n") }
+		for d in diags { print_err("${syntax.diag_text(d)}\n") }
 	}
 }
 
 // One file of the command. Gives whether it is, or was put, in order; prints what changed.
-fn fm_file(path str, check bool, json bool) bool {
+fn file(path str, check bool, json bool) bool {
 	name := replace(path, "\\", "/")
-	src := ld_read(path) catch e {
-		fm_report([PxDiag{file: name, line: 1, col: 1, code: "E002", msg: "cannot read file: ${e}", fix: ""}], json)
+	src := load.ld_read(path) catch e {
+		fm_report([syntax.Diag{file: name, line: 1, col: 1, code: "E002", msg: "cannot read file: ${e}", fix: ""}], json)
 		return false
 	}
-	match fm_format(src, name) {
+	match format(src, name) {
 		FmSame { return true }
 		FmBad(diags) {
 			fm_report(diags, json)
@@ -146,7 +145,7 @@ fn fm_file(path str, check bool, json bool) bool {
 		}
 		FmNew(text) {
 			if check {
-				println("${name}:${fm_first(src, text)}: not formatted")
+				println("${name}:${first(src, text)}: not formatted")
 				return false
 			}
 			write_file(path, text) catch e {
@@ -172,7 +171,7 @@ fn fm_command(words []str, json bool) int {
 	}
 	if paths == ["-"] {
 		src := read_all()
-		match fm_format(src, "(standard input)") {
+		match format(src, "(standard input)") {
 			FmSame { print(src) }
 			FmNew(text) {
 				if check { return 1 }
@@ -194,7 +193,7 @@ fn fm_command(words []str, json bool) int {
 		}
 	}
 	ok := true
-	for f in files { ok = fm_file(f, check, json) && ok }
+	for f in files { ok = file(f, check, json) && ok }
 	if !ok { return 1 }
 	return 0
 }

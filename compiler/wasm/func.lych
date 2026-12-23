@@ -1,85 +1,81 @@
 // One function in WebAssembly: its blocks as nested code, its locals, and the values that need none.
 
-import "../ir/ir.lych"
-import "cfg.lych"
-import "code.lych"
-import "emit.lych"
-import "inst.lych"
+import "../ir"
 
-fn wx_back(e WmEmit, to int, from int) bool {
+fn back(e Emit, to int, from int) bool {
 	return e.shape.rank[to] <= e.shape.rank[from]
 }
 
 // Whether the jump from a block to another is a branch out of an open block or back to an
 // open loop. Otherwise the other block stands where the jump is.
-fn wx_far(e WmEmit, to int, from int) bool {
-	return e.shape.labeled[to] || wx_back(e, to, from)
+fn far(e Emit, to int, from int) bool {
+	return e.shape.labeled[to] || back(e, to, from)
 }
 
-fn wx_br(e WmEmit, op int, to int, from int) {
+fn br(e Emit, op int, to int, from int) {
 	at := e.end_of[to]
-	if wx_back(e, to, from) { at = e.loop_of[to] }
+	if back(e, to, from) { at = e.loop_of[to] }
 	assert at >= 0 && at < e.open
 	wx_op(e, op)
-	wm_u(e.out, e.open - 1 - at)
+	u(e.out, e.open - 1 - at)
 }
 
-fn wx_goto(e WmEmit, to int, from int, fall int) {
-	if !wx_far(e, to, from) {
-		wx_tree(e, to, fall)
-	} else if to != fall || wx_back(e, to, from) {
-		wx_br(e, 0x0C, to, from)
+fn goto(e Emit, to int, from int, fall int) {
+	if !far(e, to, from) {
+		tree(e, to, fall)
+	} else if to != fall || back(e, to, from) {
+		br(e, 0x0C, to, from)
 	}
 }
 
 // Opens a block (2), a loop (3) or an if (4) without a result.
-fn wx_open(e WmEmit, op int) {
+fn open(e Emit, op int) {
 	wx_op(e, op)
 	wx_op(e, 0x40)
 	e.open += 1
 }
 
-fn wx_close(e WmEmit) {
+fn wx_close(e Emit) {
 	wx_op(e, 0x0B)
 	e.open -= 1
 }
 
 // Opens a block that ends right before each of the IR blocks, the last one first.
-fn wx_open_for(e WmEmit, blocks []int) {
+fn open_for(e Emit, blocks []int) {
 	for k in 0..len(blocks) {
 		t := blocks[len(blocks) - 1 - k]
 		e.end_of[t] = e.open
-		wx_open(e, 0x02)
+		open(e, 0x02)
 	}
 }
 
 // Writes block b and everything it dominates. `fall` is the block that comes right after what
 // is written here, so that a jump to it needs no branch; -1 for none.
-fn wx_tree(e WmEmit, b int, fall int) {
+fn tree(e Emit, b int, fall int) {
 	while true {
 		after := e.shape.after[b]
 		inside := e.shape.inside[b]
 		loop := e.shape.header[b]
-		wx_open_for(e, after)
+		open_for(e, after)
 		out := fall
 		if len(after) > 0 { out = after[0] }
 		if loop {
 			e.loop_of[b] = e.open
-			wx_open(e, 0x03)
+			open(e, 0x03)
 		}
-		wx_open_for(e, inside)
+		open_for(e, inside)
 		first := out
 		if len(inside) > 0 { first = inside[0] }
-		wx_block(e, b, first)
+		block(e, b, first)
 		// The last of all goes on in this activation: a function with a long body would
 		// otherwise need a deep stack here.
 		last := -1
 		for k, t in inside {
 			wx_close(e)
 			if k + 1 < len(inside) {
-				wx_tree(e, t, inside[k + 1])
+				tree(e, t, inside[k + 1])
 			} else if loop || len(after) > 0 {
-				wx_tree(e, t, out)
+				tree(e, t, out)
 			} else {
 				last = t
 			}
@@ -87,22 +83,22 @@ fn wx_tree(e WmEmit, b int, fall int) {
 		if loop { wx_close(e) }
 		for k, t in after {
 			wx_close(e)
-			if k + 1 < len(after) { wx_tree(e, t, after[k + 1]) } else { last = t }
+			if k + 1 < len(after) { tree(e, t, after[k + 1]) } else { last = t }
 		}
 		if last < 0 { return }
 		b = last
 	}
 }
 
-fn wx_block(e WmEmit, b int, fall int) {
+fn block(e Emit, b int, fall int) {
 	insts := e.f.blocks[b].insts
-	for n in 0..len(insts) - 1 { wx_inst(e, insts[n]) }
+	for n in 0..len(insts) - 1 { inst(e, insts[n]) }
 	i := insts[len(insts) - 1]
-	if i.op == IR_JMP {
-		wx_goto(e, i.x, b, fall)
+	if i.op == ir.IR_JMP {
+		goto(e, i.x, b, fall)
 		return
 	}
-	if i.op == IR_RET {
+	if i.op == ir.IR_RET {
 		s := e.g.shapes[e.me]
 		if args := i.args {
 			for k, a in args { wx_val(e, a, s.rets[k]) }
@@ -120,25 +116,25 @@ fn wx_block(e WmEmit, b int, fall int) {
 	no := i.y
 	cc := i.sub
 	if yes == no {
-		wx_goto(e, yes, b, fall)
+		goto(e, yes, b, fall)
 		return
 	}
 	// The side that is a branch goes first, but not the one that needs none.
-	if wx_far(e, no, b) && (!wx_far(e, yes, b) || (yes == fall && !wx_back(e, yes, b))) {
+	if far(e, no, b) && (!far(e, yes, b) || (yes == fall && !back(e, yes, b))) {
 		yes = i.y
 		no = i.x
-		cc = ir_negate(cc)
+		cc = ir.negate(cc)
 	}
 	wx_cond(e, cc, i.a, i.b)
-	if wx_far(e, yes, b) {
-		wx_br(e, 0x0D, yes, b)
-		wx_goto(e, no, b, fall)
+	if far(e, yes, b) {
+		br(e, 0x0D, yes, b)
+		goto(e, no, b, fall)
 		return
 	}
-	wx_open(e, 0x04)
-	wx_tree(e, yes, fall)
+	open(e, 0x04)
+	tree(e, yes, fall)
 	wx_op(e, 0x05)
-	wx_tree(e, no, fall)
+	tree(e, no, fall)
 	wx_close(e)
 }
 
@@ -146,23 +142,23 @@ fn wx_block(e WmEmit, b int, fall int) {
 
 // What an instruction may change, for values read before it and used after it: 1 lengths and
 // element addresses, 2 any other memory, 4 globals.
-fn wx_effect(i IrInst) int {
+fn effect(i ir.Inst) int {
 	op := i.op
-	if op == IR_CALL || op == IR_RELEASE || op == IR_SYSCALL { return 7 }
-	if op == IR_STORE {
-		if i.sub == IS_BUF || i.sub == IS_OBJ || i.sub == IS_REF { return 2 }
+	if op == ir.IR_CALL || op == ir.IR_RELEASE || op == ir.IR_SYSCALL { return 7 }
+	if op == ir.IR_STORE {
+		if i.sub == ir.IS_BUF || i.sub == ir.IS_OBJ || i.sub == ir.IS_REF { return 2 }
 		return 3
 	}
-	if op == IR_COPY || op == IR_FILL { return 3 }
-	if op == IR_RETAIN { return 2 }
-	if op == IR_STOREG { return 4 }
+	if op == ir.IR_COPY || op == ir.IR_FILL { return 3 }
+	if op == ir.IR_RETAIN { return 2 }
+	if op == ir.IR_STOREG { return 4 }
 	return 0
 }
 
 // Finds the registers written once and read once, later in the same block, whose value is the
 // same when it is computed where it is read.
-fn wx_inline(e WmEmit) {
-	reads := wc_lists(e.f.nv)
+fn inline(e Emit) {
+	reads := lists(e.f.nv)
 	needs := make([]int, e.f.nv)
 	param := make([]bool, e.f.nv)
 	for p in e.f.params { param[p] = true }
@@ -170,16 +166,16 @@ fn wx_inline(e WmEmit) {
 		insts := e.f.blocks[k].insts
 		for n, i in insts {
 			d := i.d
-			if d < 0 || !ir_pure(i) || e.defs[d] != 1 || e.uses[d] != 1 || param[d] { continue }
+			if d < 0 || !ir.pure(i) || e.defs[d] != 1 || e.uses[d] != 1 || param[d] { continue }
 			mine := make([]int, 0)
 			need := 0
-			if i.op == IR_LOAD {
+			if i.op == ir.IR_LOAD {
 				need = 2
-				if i.sub == IS_LEN || i.sub == IS_BUF { need = 1 }
+				if i.sub == ir.IS_LEN || i.sub == ir.IS_BUF { need = 1 }
 			}
-			if i.op == IR_LOADG { need = 4 }
+			if i.op == ir.IR_LOADG { need = 4 }
 			ops := make([]int, 0)
-			ir_uses(i, ops)
+			ir.uses(i, ops)
 			for r in ops {
 				if e.inl[r] {
 					need = need | needs[r]
@@ -198,9 +194,9 @@ fn wx_inline(e WmEmit) {
 					needs[d] = need
 					break
 				}
-				if wx_effect(j) & need != 0 { break }
+				if effect(j) & need != 0 { break }
 				if j.d >= 0 && contains(mine, j.d) { break }
-				er := ir_err(j)
+				er := ir.err(j)
 				if er >= 0 && contains(mine, er) { break }
 				if any(wx_outs(e.g, j), v => contains(mine, v)) { break }
 			}
@@ -209,8 +205,8 @@ fn wx_inline(e WmEmit) {
 }
 
 // Whether an instruction reads register d.
-fn wx_reads(i IrInst, d int) bool {
-	v := ir_reg(d)
+fn wx_reads(i ir.Inst, d int) bool {
+	v := ir.reg(d)
 	if i.a == v || i.b == v || i.c == v { return true }
 	if args := i.args { return contains(args, v) }
 	return false
@@ -218,7 +214,7 @@ fn wx_reads(i IrInst, d int) bool {
 
 // ---- a function as a whole ----
 
-fn wx_new(g WmGen, me int, f IrFunc) WmEmit {
+fn wx_new(g Gen, me int, f ir.Func) Emit {
 	shape := wc_shape(f)
 	types := g.shapes[me].types
 	// A function and its loops share one list.
@@ -227,25 +223,25 @@ fn wx_new(g WmGen, me int, f IrFunc) WmEmit {
 	while len(types) < f.nv { append(types, WT_I64) }
 	for t in [WT_I64, WT_I64, WT_I64, WT_I64, WT_I32, WT_I32] { append(types, t) }
 	nb := len(f.blocks)
-	e := WmEmit{g: g, f: f, me: me, shape: shape, types: types, uses: make([]int, f.nv), defs: make([]int, f.nv), inl: make([]bool, f.nv), local: make([]int, f.nv + WX_COUNT, -1), used_temp: make([]bool, WX_COUNT), end_of: make([]int, nb, -1), loop_of: make([]int, nb, -1), traps: make(map[int]int)}
-	nothing := IrInst{d: -1}
+	e := Emit{g: g, f: f, me: me, shape: shape, types: types, uses: make([]int, f.nv), defs: make([]int, f.nv), inl: make([]bool, f.nv), local: make([]int, f.nv + WX_COUNT, -1), used_temp: make([]bool, WX_COUNT), end_of: make([]int, nb, -1), loop_of: make([]int, nb, -1), traps: make(map[int]int)}
+	nothing := ir.Inst{d: -1}
 	for _ in 0..f.nv { append(e.made, nothing) }
 	read := make([]int, 0)
 	for b in shape.order {
 		for i in f.blocks[b].insts {
-			ir_uses(i, read)
+			ir.uses(i, read)
 			// These read both operands twice.
-			if i.op == IR_BIN && (i.sub == IB_MIN || i.sub == IB_MAX) { ir_uses(i, read) }
+			if i.op == ir.IR_BIN && (i.sub == ir.IB_MIN || i.sub == ir.IB_MAX) { ir.uses(i, read) }
 			if i.d >= 0 { e.defs[i.d] += 1 }
-			er := ir_err(i)
+			er := ir.err(i)
 			if er >= 0 { e.defs[er] += 1 }
 			for v in wx_outs(g, i) { e.defs[v] += 1 }
 			key := -1
 			trap := WxTrap{msg: i.x, place: i.y}
-			if i.op == IR_TRAP { key = wx_trap_key(trap.msg, trap.place) }
-			if i.op == IR_BIN && ir_unchecked(i.sub) >= 0 {
+			if i.op == ir.IR_TRAP { key = trap_key(trap.msg, trap.place) }
+			if i.op == ir.IR_BIN && ir.unchecked(i.sub) >= 0 {
 				trap = WxTrap{msg: g.ovf_msg, place: i.x}
-				key = wx_trap_key(trap.msg, trap.place)
+				key = trap_key(trap.msg, trap.place)
 			}
 			if key >= 0 && len(e.trap_list) < WX_FAR_TRAPS && !has(e.traps, key) {
 				e.traps[key] = len(e.trap_list)
@@ -261,7 +257,7 @@ fn wx_new(g WmGen, me int, f IrFunc) WmEmit {
 // first (a local above 127 takes one byte more in every instruction), then the temporaries.
 // Returns the declaration of the locals after the parameters, [count, type] pairs without the
 // temporaries.
-fn wx_locals(e WmEmit, params []int) []int {
+fn locals(e Emit, params []int) []int {
 	f := e.f
 	for k, v in f.params {
 		if e.types[v] == params[k] { e.local[v] = k }
@@ -288,24 +284,24 @@ fn wx_locals(e WmEmit, params []int) []int {
 	return groups
 }
 
-fn wm_function(g WmGen, me int, f IrFunc) {
+fn wm_function(g Gen, me int, f ir.Func) {
 	e := wx_new(g, me, f)
-	wx_inline(e)
+	inline(e)
 	params := wm_params(g.shapes[me])
-	groups := wx_locals(e, params)
+	groups := locals(e, params)
 	// Each trap at the end of the function is the code after a block that holds the rest.
-	for _ in e.trap_list { wx_open(e, 0x02) }
+	for _ in e.trap_list { open(e, 0x02) }
 	for k, v in f.params {
 		// A parameter whose local has another type than the parameter.
 		if e.types[v] == params[k] || e.uses[v] == 0 { continue }
 		wx_op(e, 0x20)
-		wm_u(e.out, k)
+		u(e.out, k)
 		wx_set(e, v, params[k], false)
 	}
-	wx_tree(e, 0, -1)
+	tree(e, 0, -1)
 	for t in e.trap_list {
 		wx_close(e)
-		wx_call_trap(e, t.msg, t.place)
+		call_trap(e, t.msg, t.place)
 	}
 	if len(e.trap_list) == 0 { wx_op(e, 0x00) }
 	wx_op(e, 0x0B)
@@ -317,9 +313,9 @@ fn wm_function(g WmGen, me int, f IrFunc) {
 		append(groups, e.types[f.nv + k])
 	}
 	body := make([]byte, 0)
-	wm_u(body, len(groups) / 2)
+	u(body, len(groups) / 2)
 	for k in 0..len(groups) / 2 {
-		wm_u(body, groups[2 * k])
+		u(body, groups[2 * k])
 		append(body, byte(groups[2 * k + 1]))
 	}
 	for k in 0..len(e.sites) / 2 { e.sites[2 * k] += len(body) }

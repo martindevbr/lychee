@@ -1,45 +1,32 @@
 // RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory.
 //
-//   rv_prepare   the passes of opt.lych, and which functions are left
-//   rv_generate  ranges (rv_range), instructions (rv_select, rv_arith), registers (rv_flow,
-//                rv_alloc), code (rv_emit, rv_enc, rv_stubs) and the image (here, rv_trace)
+//   prepare   the passes of opt/opt.lych, and which functions are left
+//   generate  ranges (range), instructions (select, arith), registers (flow,
+//                alloc), code (emit, enc, stubs) and the image (here, trace)
 //
 // The image: 16 bytes of header, the constants (texts, the type table), the code, the table for
 // stack traces. The chip shows the whole flash memory at two addresses, one for reading and one
 // for running, so no constant is copied to RAM. In RAM come the stack, which grows down to the
 // lowest address and faults there, the globals, and the heap.
 
-import "../back/back.lych"
-import "../back/parts.lych"
-import "../back/texts.lych"
-import "../check/state.lych"
-import "../ir/ir.lych"
-import "../lower/state.lych"
-import "../lower/table.lych"
-import "../opt/opt.lych"
-import "../opt/inline.lych"
-import "alloc.lych"
-import "emit.lych"
-import "enc.lych"
-import "flow.lych"
-import "lir.lych"
-import "range.lych"
-import "select.lych"
-import "stubs.lych"
-import "trace.lych"
+import "../back"
+import "../check"
+import "../ir"
+import "../lower"
+import "../opt"
 
 // The memory of the ESP32-C3, and the image that its boot code starts without a loader
 // ("direct boot"): two magic words, then an instruction.
-const RV_FLASH_DATA = 0x3C000000
-const RV_FLASH_CODE = 0x42000000
-const RV_RAM = 0x3FC80000
+const FLASH_DATA = 0x3C000000
+const FLASH_CODE = 0x42000000
+const RAM = 0x3FC80000
 // The boot code keeps something above.
-const RV_RAM_SIZE = 0x5C000
-const RV_STACK = 16384
-const RV_MAGIC = 0xAEDB041D
-const RV_HEADER = 16
+const RAM_SIZE = 0x5C000
+const STACK = 16384
+const MAGIC = 0xAEDB041D
+const HEADER = 16
 
-struct RvImage {
+struct Image {
 	bytes []byte
 	code_at int
 	code_end int
@@ -60,9 +47,9 @@ struct RvImage {
 	listing []str
 }
 
-struct RvGen {
-	p BkProg
-	// constants, from RV_HEADER of the image on, and the address of the first byte
+struct Gen {
+	p back.Prog
+	// constants, from HEADER of the image on, and the address of the first byte
 	data []byte
 	base int
 	// where the boot code of the ESP32-S3 looks for its own 16 bytes, or 0
@@ -77,20 +64,20 @@ struct RvGen {
 
 // ---- before generation ----
 
-fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
-	p := BkProg{cx: cx, copies: op_copies(false), linux: false, funcs: lowered, keep: [], helpers: []}
-	stubs := ru_names()
+fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
+	p := back.Prog{cx: cx, copies: opt.copies(false), linux: false, funcs: lowered, keep: [], helpers: []}
+	stubs := names()
 	if has(cx.index, "__messages") {
 		append(stubs, "__messages")
 		append(stubs, "__cycles")
 	}
 	for i, name in cx.names {
-		if starts_with(name, "__") && contains(stubs, px_plain(name)) { p.funcs[i] = none }
+		if starts_with(name, "__") && contains(stubs, check.plain(name)) { p.funcs[i] = none }
 	}
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
-	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
-	o := op_opts(env("LYCHEE_OPT") or "")
+	if main >= 0 && !has(cx.statics.funcs, main) { opt.exit_releases(p.funcs, entry, main) }
+	o := opt.opts(env("LYCHEE_OPT") or "")
 	// The chip divides; a multiplication by a reciprocal of 64 bits would take longer.
 	o.divide = false
 	// Memory for code is small there, and a check of 64 bits before a loop is long; there is
@@ -99,65 +86,65 @@ fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	o.rounds = 1
 	o.select = false
 	roots := [entry, cx.index["__chip_exception"]]
-	bp_texts(p, roots)
-	bp_calm(p)
-	op_run(p.funcs, o)
-	p.keep = rv_reached(p)
-	if bp_on() {
-		p.facts = make([]?BkFacts, len(p.funcs))
-		while bp_globals(p, o) || bp_unmade(p, o) { p.keep = rv_reached(p) }
+	back.texts(p, roots)
+	back.calm(p)
+	opt.op_run(p.funcs, o)
+	p.keep = reached(p)
+	if lower.on() {
+		p.facts = make([]?back.Facts, len(p.funcs))
+		while back.globals(p, o) || back.unmade(p, o) { p.keep = reached(p) }
 		p.facts = []
 	}
-	bp_layouts(p)
+	back.bp_layouts(p)
 	return p
 }
 
 // Library functions that an instruction of the program needs.
-fn rv_needs(i IrInst) str {
-	if i.op == IR_COPY { return "__chip_copy" }
-	if i.op == IR_FILL { return "__chip_fill" }
-	if i.op == IR_BIN {
+fn needs(i ir.Inst) str {
+	if i.op == ir.IR_COPY { return "__chip_copy" }
+	if i.op == ir.IR_FILL { return "__chip_fill" }
+	if i.op == ir.IR_BIN {
 		s := i.sub
-		if s == IB_DIV { return "__chip_div" }
-		if s == IB_REM { return "__chip_rem" }
-		if s == IB_MULO { return "__chip_mulo" }
-		if s >= IB_FADD && s <= IB_FDIV { return ["__chip_fadd", "__chip_fsub", "__chip_fmul", "__chip_fdiv"][s - IB_FADD] }
-		if s == IB_FSET {
-			if i.x <= CC_NE { return "__chip_feq" }
-			if i.x == CC_LT || i.x == CC_GT { return "__chip_flt" }
+		if s == ir.IB_DIV { return "__chip_div" }
+		if s == ir.IB_REM { return "__chip_rem" }
+		if s == ir.IB_MULO { return "__chip_mulo" }
+		if s >= ir.IB_FADD && s <= ir.IB_FDIV { return ["__chip_fadd", "__chip_fsub", "__chip_fmul", "__chip_fdiv"][s - ir.IB_FADD] }
+		if s == ir.IB_FSET {
+			if i.x <= ir.CC_NE { return "__chip_feq" }
+			if i.x == ir.CC_LT || i.x == ir.CC_GT { return "__chip_flt" }
 			return "__chip_fle"
 		}
 	}
-	if i.op == IR_UN {
-		if i.sub == IU_I2F { return "__chip_i2f" }
-		if i.sub == IU_F2I { return "__chip_f2i" }
-		if i.sub == IU_SQRT { return "__chip_fsqrt" }
+	if i.op == ir.IR_UN {
+		if i.sub == ir.IU_I2F { return "__chip_i2f" }
+		if i.sub == ir.IU_F2I { return "__chip_f2i" }
+		if i.sub == ir.IU_SQRT { return "__chip_fsqrt" }
 	}
 	return ""
 }
 
 // The functions that take words of 32 bits, whatever the program gives them: addresses, sizes
 // and bytes.
-fn rv_word_calls() []str {
+fn word_calls() []str {
 	return ["__free", "__trap_at", "__chip_exception", "__chip_copy", "__chip_fill"]
 }
 
-fn rv_kept(p BkProg, name str) bool {
+fn kept(p back.Prog, name str) bool {
 	i := p.cx.index[name] or -1
 	return i >= 0 && p.keep[i]
 }
 
 // Machine code that nothing uses, in the place of `s`.
-fn rv_unless(kept bool, s RvStub) RvStub {
+fn unless(kept bool, s Stub) Stub {
 	if kept { return s }
-	return ru_new(0)
+	return new(0)
 }
 
-fn rv_reached(p BkProg) []bool {
+fn reached(p back.Prog) []bool {
 	index := p.cx.index
 	roots := [index["__entry"]]
 	if !p.calm { append(roots, index["__chip_exception"]) }
-	keep := bk_reached(p, roots)
+	keep := back.reached(p, roots)
 	while true {
 		more := roots[..]
 		for i, of in p.funcs {
@@ -165,7 +152,7 @@ fn rv_reached(p BkProg) []bool {
 			if f := of {
 				for b in f.blocks {
 					for k in b.insts {
-						n := rv_needs(k)
+						n := needs(k)
 						if n != "" && !contains(more, index[n]) { append(more, index[n]) }
 					}
 				}
@@ -173,7 +160,7 @@ fn rv_reached(p BkProg) []bool {
 		}
 		if len(more) == len(roots) { return keep }
 		roots = more
-		keep = bk_reached(p, roots)
+		keep = back.reached(p, roots)
 	}
 	return keep
 }
@@ -181,49 +168,49 @@ fn rv_reached(p BkProg) []bool {
 // ---- constants and globals ----
 
 // Makes room for n bytes at a multiple of 8 that do not reach over the hole.
-fn rv_room(g RvGen, n int) {
+fn room(g Gen, n int) {
 	while len(g.data) % 8 != 0 { append(g.data, 0) }
 	if len(g.data) < g.hole + 16 && len(g.data) + n > g.hole {
 		while len(g.data) < g.hole + 16 { append(g.data, 0) }
 	}
 }
 
-fn rv_static(g RvGen, id int) int {
+fn static(g Gen, id int) int {
 	if g.static_at[id] < 0 {
 		st := g.p.cx.statics
-		if st.kinds[id] == LS_BYTES {
-			rv_room(g, len(st.texts[id]))
+		if st.kinds[id] == lower.LS_BYTES {
+			room(g, len(st.texts[id]))
 			g.static_at[id] = g.base + len(g.data)
 			push(g.data, st.texts[id])
 			return g.static_at[id]
 		}
 		size := 16
-		if st.kinds[id] == LS_STR { size = 33 + len(st.texts[id]) }
-		rv_room(g, size)
+		if st.kinds[id] == lower.LS_STR { size = 33 + len(st.texts[id]) }
+		room(g, size)
 		// The header: class 0, which nothing counts or frees.
-		rv_word(g.data, XM_IMMORTAL)
-		rv_word(g.data, 0)
+		word(g.data, lower.IMMORTAL)
+		word(g.data, 0)
 		at := g.base + len(g.data)
-		if st.kinds[id] == LS_STR {
+		if st.kinds[id] == lower.LS_STR {
 			s := st.texts[id]
-			for w in [len(s), 0, len(s), 0, at + 24, 0] { rv_word(g.data, w) }
+			for w in [len(s), 0, len(s), 0, at + 24, 0] { word(g.data, w) }
 			push(g.data, s)
 			append(g.data, 0)
-		} else if st.kinds[id] == LS_TAG {
-			rv_word(g.data, st.nums[id])
-			rv_word(g.data, 0)
+		} else if st.kinds[id] == lower.LS_TAG {
+			word(g.data, st.nums[id])
+			word(g.data, 0)
 		} else {
 			append(g.func_words, len(g.data))
 			append(g.func_words, st.nums[id])
-			rv_word(g.data, 0)
-			rv_word(g.data, 0)
+			word(g.data, 0)
+			word(g.data, 0)
 		}
 		g.static_at[id] = at
 	}
 	return g.static_at[id]
 }
 
-fn rv_global(g RvGen, n int) int {
+fn rv_global(g Gen, n int) int {
 	// -1 is __types, for the start code.
 	if n < 0 {
 		for k, name in g.p.cx.prog.global_names {
@@ -237,7 +224,7 @@ fn rv_global(g RvGen, n int) int {
 	return g.global_at[n]
 }
 
-fn rv_message(g RvGen, id int) int {
+fn message(g Gen, id int) int {
 	for k, m in g.messages {
 		if m == id { return k }
 	}
@@ -246,14 +233,14 @@ fn rv_message(g RvGen, id int) int {
 }
 
 // A size from the environment, for tests that need more than the chip has.
-fn rv_setting(name str, usual int) int {
+fn setting(name str, usual int) int {
 	return parse_int(env(name) or "") or usual
 }
 
 // ---- the program ----
 
 // What the chip needs before the program runs: its watchdogs would restart it.
-fn rv_board() [][]int {
+fn board() [][]int {
 	unlock := 0x50D83AA1
 	return [
 		// the watchdog of the clock that runs in sleep, and the one that watches it
@@ -273,94 +260,94 @@ fn rv_board() [][]int {
 	]
 }
 
-fn rv_functions(p BkProg, h RvHost, out []RvCode, at []int, listing []str, want bool) {
+fn functions(p back.Prog, h Host, out []Code, at []int, listing []str, want bool) {
 	index := p.cx.index
 	open := make([]int, 0)
 	for n in index {
-		if starts_with(n, "__chip_") && !contains(rv_word_calls(), n) { append(open, index[n]) }
+		if starts_with(n, "__chip_") && !contains(word_calls(), n) { append(open, index[n]) }
 	}
-	words := map(rv_word_calls(), n => index[n])
-	r := rr_program(p, open, words)
+	words := map(word_calls(), n => index[n])
+	r := program(p, open, words)
 	sigs := rs_sigs(p, r)
 	for i, name in p.cx.names {
 		if !p.keep[i] { continue }
 		if f := p.funcs[i] {
 			if rf := r.funcs[i] {
 				l := rs_function(p, r, sigs, i, f, rf)
-				rl_optimize(l)
-				al := rv_allocate(l, rv_bank())
-				if want { append(listing, rv_text(l, rv_homes(al))) }
+				optimize(l)
+				al := allocate(l, bank())
+				if want { append(listing, rv_text(l, homes(al))) }
 				at[i] = len(out)
 				append(out, rv_emit(h, l, al))
 			}
 		} else {
 			at[i] = len(out)
-			append(out, ru_emit(h, name, ru_function(px_plain(name))))
+			append(out, ru_emit(h, name, ru_function(check.plain(name))))
 		}
 	}
 }
 
-fn rv_homes(al RvAlloc) []str {
+fn homes(al Alloc) []str {
 	out := make([]str, 0)
 	for v, l in al.loc {
-		if v < 32 { append(out, "x${v}") } else if l >= RV_SLOT { append(out, "[${l - RV_SLOT}]") } else { append(out, "x${l}") }
+		if v < 32 { append(out, "x${v}") } else if l >= SLOT { append(out, "[${l - SLOT}]") } else { append(out, "x${l}") }
 	}
 	return out
 }
 
 // The arguments that args() of the program gives: their number, then each with its length.
-fn rv_arguments(g RvGen, args []str) {
+fn arguments(g Gen, args []str) {
 	size := 4
 	for a in args { size += len(a) + 8 }
-	rv_room(g, size)
-	rv_set_word(g.data, 12, len(g.data))
-	rv_word(g.data, len(args))
+	room(g, size)
+	set_word(g.data, 12, len(g.data))
+	word(g.data, len(args))
 	for a in args {
-		rv_word(g.data, len(a))
+		word(g.data, len(a))
 		push(g.data, a)
 		while len(g.data) % 4 != 0 { append(g.data, 0) }
 	}
 }
 
 // The header, the arguments and the type table, whose offset it returns.
-fn rv_begin(g RvGen, args []str) int {
-	for w in [RV_MAGIC, RV_MAGIC, 0, 0] { rv_word(g.data, w) }
-	if rv_kept(g.p, "__boot_args") { rv_arguments(g, args) }
-	if !bp_reads(g.p, "__types") { return -1 }
-	table := xm_type_table(g.p.cx)
-	rv_room(g, len(table) * 8)
+fn begin(g Gen, args []str) int {
+	for w in [MAGIC, MAGIC, 0, 0] { word(g.data, w) }
+	if kept(g.p, "__boot_args") { arguments(g, args) }
+	if !back.reads(g.p, "__types") { return -1 }
+	table := lower.type_table(g.p.cx)
+	room(g, len(table) * 8)
 	at := len(g.data)
 	for w in table {
-		rv_word(g.data, w)
-		rv_word(g.data, w >> 32)
+		word(g.data, w)
+		word(g.data, w >> 32)
 	}
 	return at
 }
 
-fn rv_generate(p BkProg, args []str, want bool) RvImage {
+fn generate(p back.Prog, args []str, want bool) Image {
 	cx := p.cx
 	// Room for the text of an overflow, which the selection adds.
-	ovf := lw_static_str(cx.statics, "integer overflow")
-	g := RvGen{p: p, data: [], base: RV_FLASH_DATA, hole: 0, static_at: make([]int, len(cx.statics.kinds), -1), global_at: make([]int, len(cx.prog.global_names), -1), globals: 0, messages: [], func_words: []}
+	ovf := lower.static_str(cx.statics, "integer overflow")
+	g := Gen{p: p, data: [], base: FLASH_DATA, hole: 0, static_at: make([]int, len(cx.statics.kinds), -1), global_at: make([]int, len(cx.prog.global_names), -1), globals: 0, messages: [], func_words: []}
 	assert ovf < len(g.static_at)
-	img := RvImage{bytes: [], data_base: RV_FLASH_DATA, code_base: RV_FLASH_CODE}
-	types_at := rv_begin(g, args)
-	h := RvHost{static_addr: n => rv_static(g, n), global_at: n => rv_global(g, n), message: n => rv_message(g, n)}
-	codes := make([]RvCode, 0)
+	img := Image{bytes: [], data_base: FLASH_DATA, code_base: FLASH_CODE}
+	types_at := begin(g, args)
+	h := Host{static_addr: n => static(g, n), global_at: n => rv_global(g, n), message: n => message(g, n)}
+	codes := make([]Code, 0)
 	at := make([]int, len(p.funcs), -1)
-	rv_functions(p, h, codes, at, img.listing, want)
+	functions(p, h, codes, at, img.listing, want)
 	// The code of the machine: the start first.
 	first := len(codes)
-	append(codes, ru_emit(h, "__start", ru_start(rv_board(), cx.index["__entry"], types_at >= 0)))
-	append(codes, ru_emit(h, "__exception", ru_exception(cx.index["__chip_exception"], p.calm)))
+	append(codes, ru_emit(h, "__start", ru_start(board(), cx.index["__entry"], types_at >= 0)))
+	append(codes, ru_emit(h, "__exception", exception(cx.index["__chip_exception"], p.calm)))
 	helpers := [len(codes), len(codes) + 1, len(codes) + 2]
-	append(codes, ru_emit(h, "__retain", rv_unless(rv_kept(p, "__free"), ru_retain())))
-	append(codes, ru_emit(h, "__release", rv_unless(rv_kept(p, "__free"), ru_release(cx.index["__free"]))))
-	append(codes, ru_emit(h, "__trap_code", rv_unless(rv_kept(p, "__trap_at"), ru_trap(cx.index["__trap_at"], RV_FLASH_DATA - RV_FLASH_CODE))))
-	messages := map(g.messages, m => rv_static(g, m))
+	append(codes, ru_emit(h, "__retain", unless(kept(p, "__free"), retain())))
+	append(codes, ru_emit(h, "__release", unless(kept(p, "__free"), release(cx.index["__free"]))))
+	append(codes, ru_emit(h, "__trap_code", unless(kept(p, "__trap_at"), ru_trap(cx.index["__trap_at"], FLASH_DATA - FLASH_CODE))))
+	messages := map(g.messages, m => static(g, m))
 	while len(g.data) % 4 != 0 { append(g.data, 0) }
 	messages_at := len(g.data)
-	for m in messages { rv_word(g.data, m) }
+	for m in messages { word(g.data, m) }
 
 	// Where every function goes. The exception code must be at a multiple of 256.
 	code_at := len(g.data)
@@ -378,14 +365,14 @@ fn rv_generate(p BkProg, args []str, want bool) RvImage {
 	}
 	code_end := pc
 	var trace []byte = []
-	if rv_kept(p, "__trace_table") { trace = rt_table(p, codes, order, starts, code_at, 1) }
+	if kept(p, "__trace_table") { trace = table(p, codes, order, starts, code_at, 1) }
 	trace_at := (code_end + 3) & -4
 
-	img.stack = rv_setting("LYCHEE_STACK", RV_STACK) & -16
+	img.stack = setting("LYCHEE_STACK", STACK) & -16
 	img.globals = g.globals
-	img.heap_lo = (RV_RAM + img.stack + g.globals + 15) & -16
-	img.heap_hi = RV_RAM + rv_setting("LYCHEE_RAM", RV_RAM_SIZE)
-	places := [RV_RAM + img.stack, img.heap_lo, img.heap_hi, RV_FLASH_DATA + types_at, RV_FLASH_DATA, RV_FLASH_CODE + code_at, RV_FLASH_DATA + trace_at, RV_FLASH_DATA + messages_at, RV_FLASH_CODE + starts[first + 1] + 1]
+	img.heap_lo = (RAM + img.stack + g.globals + 15) & -16
+	img.heap_hi = RAM + setting("LYCHEE_RAM", RAM_SIZE)
+	places := [RAM + img.stack, img.heap_lo, img.heap_hi, FLASH_DATA + types_at, FLASH_DATA, FLASH_CODE + code_at, FLASH_DATA + trace_at, FLASH_DATA + messages_at, FLASH_CODE + starts[first + 1] + 1]
 
 	out := img.bytes
 	push(out, str(g.data))
@@ -396,20 +383,20 @@ fn rv_generate(p BkProg, args []str, want bool) RvImage {
 		push(out, str(c.bytes))
 		for x in c.fixes {
 			here := base + x.at
-			if x.kind == RX_CALL { rv_set_word(out, here, rv_jal(1, starts[at[x.to]] - here)) }
-			if x.kind == RX_HELPER { rv_set_word(out, here, rv_jal(RV_LINK, starts[helpers[x.to]] - here)) }
-			if x.kind == RX_FUNC { rv_fill_address(out, here, x.reg, RV_FLASH_CODE + starts[at[x.to]]) }
-			if x.kind == RX_IMAGE { rv_fill_address(out, here, x.reg, places[x.to]) }
+			if x.kind == RX_CALL { set_word(out, here, jal(1, starts[at[x.to]] - here)) }
+			if x.kind == RX_HELPER { set_word(out, here, jal(LINK, starts[helpers[x.to]] - here)) }
+			if x.kind == RX_FUNC { fill_address(out, here, x.reg, FLASH_CODE + starts[at[x.to]]) }
+			if x.kind == RX_IMAGE { fill_address(out, here, x.reg, places[x.to]) }
 		}
 		append(img.starts, base)
 		append(img.sizes, len(c.bytes))
 		append(img.names, c.name)
 	}
-	for k in 0..len(g.func_words) / 2 { rv_set_word(out, g.func_words[2 * k], RV_FLASH_CODE + starts[at[g.func_words[2 * k + 1]]]) }
+	for k in 0..len(g.func_words) / 2 { set_word(out, g.func_words[2 * k], FLASH_CODE + starts[at[g.func_words[2 * k + 1]]]) }
 	while len(out) < trace_at { append(out, 0) }
 	push(out, str(trace))
 	// The instruction at 8 jumps to the start.
-	rv_set_word(out, 8, rv_jal(0, starts[first] - 8))
+	set_word(out, 8, jal(0, starts[first] - 8))
 	img.code_at = code_at
 	img.code_end = code_end
 	img.entry = starts[first]

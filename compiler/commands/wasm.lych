@@ -1,47 +1,47 @@
 // What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node.
 
 import "std/fs"
-import "../ir/ir.lych"
-import "../lower/state.lych"
-import "../paths/paths.lych"
-import "../load/std_files.lych"
-import "../wasm/wasm.lych"
+import "../ir"
+import "../load"
+import "../lower"
+import "../paths"
+import "../wasm"
 
 // The module of a lowered program.
-fn lyc_module(cx LwCx, funcs []?IrFunc) []byte {
-	return wm_generate(wm_prepare(cx, funcs))
+fn lyc_module(cx lower.Cx, funcs []?ir.Func) []byte {
+	return wasm.generate(wasm.prepare(cx, funcs))
 }
 
 // The name of the loader of a module: next to it, with the extension .js.
-fn lyc_loader_name(out str) str {
+fn loader_name(out str) str {
 	if ends_with(out, ".wasm") { return "${out[..len(out) - 5]}.js" }
 	return "${out}.js"
 }
 
 // Whether a module imports what a program with threads needs.
-fn lyc_has_threads(bytes []byte) bool {
+fn has_threads(bytes []byte) bool {
 	return contains(str(bytes), "\x0Elychee_threads")
 }
 
 // Writes a module and its loader. Fails with the reason.
-fn lyc_write_wasm(bytes []byte, out str) ! {
+fn write_wasm(bytes []byte, out str) ! {
 	write_file(out, str(bytes)) catch e { fail "cannot write ${out}: ${last_error()}" }
-	js := lyc_loader_name(out)
-	loader := px_wasm_loader()
-	if lyc_has_threads(bytes) { loader = "${px_wasm_threads()}${loader}" }
+	js := loader_name(out)
+	loader := load.wasm_loader()
+	if has_threads(bytes) { loader = "${load.wasm_threads()}${loader}" }
 	write_file(js, loader) catch e { fail "cannot write ${js}: ${last_error()}" }
 }
 
 // Runs a module with node, from a temporary file, and returns its exit code. The stack is the
 // largest that is safe on every system. LYCHEE_EXE=file writes it there instead.
-fn lyc_run_wasm(bytes []byte, args []str) !int {
+fn run_wasm(bytes []byte, args []str) !int {
 	keep := env("LYCHEE_EXE") or ""
 	if keep != "" {
-		lyc_write_wasm(bytes, keep)?
+		write_wasm(bytes, keep)?
 		return 0
 	}
-	base := px_temp_name("lychee")
-	lyc_write_wasm(bytes, "${base}.wasm")?
+	base := paths.temp_name("lychee")
+	write_wasm(bytes, "${base}.wasm")?
 	line := ["node", "--stack-size=3900", "${base}.js"]
 	for a in args { append(line, a) }
 	r := run(line, RunOptions{shared: true}) catch e { fail "${e}; a WebAssembly program runs in node" }

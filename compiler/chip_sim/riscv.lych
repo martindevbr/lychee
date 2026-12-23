@@ -8,9 +8,6 @@
 // does nothing: so it is on the ESP32-S3, and nobody has tried it on the ESP32-C3. A program
 // that wants to know when its stack is full has to watch for it, with a trigger.
 
-import "riscv_decode.lych"
-import "riscv_bus.lych"
-
 const RM_RAM = 0x3FC80000
 const RM_DROM = 0x3C000000
 const RM_IROM = 0x42000000
@@ -49,7 +46,7 @@ struct RvMachine {
 	guard int
 	guard_bits int
 	// what hangs on the pins
-	bus RmBus
+	bus Bus
 }
 
 fn rm_new(image []byte, ram int) RvMachine {
@@ -67,7 +64,7 @@ fn rm_new(image []byte, ram int) RvMachine {
 
 // ---- memory ----
 
-fn rm_device_read(m RvMachine, addr int) int {
+fn device_read(m RvMachine, addr int) int {
 	if addr == 0x6000001C {
 		// How many bytes wait; the transmitter is always empty. Asked again and again without
 		// writing, the program waits for input.
@@ -103,7 +100,7 @@ fn rm_device_read(m RvMachine, addr int) int {
 	return m.devices[addr] or 0
 }
 
-fn rm_device_write(m RvMachine, addr int, v int) {
+fn device_write(m RvMachine, addr int, v int) {
 	if addr == 0x60000000 {
 		m.polls = 0
 		append(m.out, byte(v & 255))
@@ -135,7 +132,7 @@ fn rm_word(m RvMachine, addr int) int {
 	if at >= 0 {
 		k := at >> 2
 		if k < len(m.ram) { return m.ram[k] }
-		if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 { return rm_device_read(m, addr & -4) }
+		if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 { return device_read(m, addr & -4) }
 		return -1
 	}
 	k := (addr - RM_DROM) >> 2
@@ -211,7 +208,7 @@ fn rm_store(m RvMachine, i RdInst, addr int) {
 		sp := m.x[2]
 		if sp < m.low_sp { m.low_sp = sp }
 	} else if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 && size == 4 {
-		rm_device_write(m, addr, v)
+		device_write(m, addr, v)
 	} else if at >= -65536 && at < 0 {
 		// Lost.
 	} else {
@@ -241,7 +238,7 @@ fn rm_fetch(m RvMachine) ?RdInst {
 	return i
 }
 
-fn rm_divide(op int, a int, b int) int {
+fn divide(op int, a int, b int) int {
 	if op == RD_DIVU {
 		if b == 0 { return 0xFFFFFFFF }
 		return a / b
@@ -291,7 +288,7 @@ fn rm_alu(m RvMachine, i RdInst) int {
 	}
 	if op == RD_MULH { return (_s32(a) * _s32(b)) >> 32 }
 	if op == RD_MULHSU { return (_s32(a) * b) >> 32 }
-	return rm_divide(op, a, b)
+	return divide(op, a, b)
 }
 
 fn int_of(b bool) int {
@@ -310,7 +307,7 @@ fn rm_branch(op int, a int, b int) bool {
 
 // Trigger 0 as the start of a program sets it: writes in machine mode (bits 1 and 6) to a range
 // of addresses (bit 7), whose size is in the lowest bits of tdata2, when tcontrol allows it.
-fn rm_trigger(m RvMachine) {
+fn trigger(m RvMachine) {
 	m.guard = -1
 	on := m.csr[0x7A1] or 0
 	if on & 0xC2 != 0xC2 || (m.csr[0x7A5] or 0) & 8 == 0 { return }
@@ -337,7 +334,7 @@ fn rm_system(m RvMachine, i RdInst) {
 		if how & 3 == 2 { m.csr[n] = old | v }
 		if how & 3 == 3 { m.csr[n] = old & (v ^ 0xFFFFFFFF) }
 		if i.rd != 0 { m.x[i.rd] = old }
-		if n >= 0x7A0 && n <= 0x7A5 { rm_trigger(m) }
+		if n >= 0x7A0 && n <= 0x7A5 { trigger(m) }
 	} else if i.op == RD_MRET {
 		m.pc = m.csr[0x341] or 0
 		return

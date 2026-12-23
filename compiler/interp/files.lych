@@ -5,9 +5,6 @@
 
 import "std/fs"
 import "std/host"
-import "state.lych"
-import "call.lych"
-import "shadow.lych"
 
 const VE_NOENT = -2
 const VE_BADF = -9
@@ -20,7 +17,7 @@ const VE_ISDIR = -21
 const VE_INVAL = -22
 const VE_NOSYS = -38
 
-struct VmFile {
+struct File {
 	data []byte
 	time int
 }
@@ -32,26 +29,26 @@ const VD_DIR = 3
 
 // A descriptor. `at` is the place in the file, the number of a standard one, or 1 for a
 // directory that was listed.
-struct VmOpen {
+struct Open {
 	kind int
 	path str
 	at int
 	append bool
 }
 
-struct VmFiles {
-	files map[str]VmFile
+struct Files {
+	files map[str]File
 	dirs map[str]bool
-	fds []VmOpen
+	fds []Open
 	// paths locked with flock, and the descriptor that holds each
 	locks map[str]int
 	input_done bool
 }
 
-fn vm_files() VmFiles {
-	f := VmFiles{files: make(map[str]VmFile), dirs: make(map[str]bool), fds: make([]VmOpen, 0), locks: make(map[str]int)}
+fn files() Files {
+	f := Files{files: make(map[str]File), dirs: make(map[str]bool), fds: make([]Open, 0), locks: make(map[str]int)}
 	for d in ["/", "/home", "/home/lychee", "/tmp"] { f.dirs[d] = true }
-	for k in 0..3 { append(f.fds, VmOpen{kind: VD_STD, path: "", at: k}) }
+	for k in 0..3 { append(f.fds, Open{kind: VD_STD, path: "", at: k}) }
 	return f
 }
 
@@ -76,7 +73,7 @@ fn _parent(path str) str {
 	return path[..k]
 }
 
-fn _new_fd(f VmFiles, o VmOpen) int {
+fn _new_fd(f Files, o Open) int {
 	for k, x in f.fds {
 		if x.kind == VD_CLOSED {
 			f.fds[k] = o
@@ -87,25 +84,25 @@ fn _new_fd(f VmFiles, o VmOpen) int {
 	return len(f.fds) - 1
 }
 
-fn _fd(vm Vm, fd int) VmOpen {
-	if fd < 0 || fd >= len(vm.files.fds) { return VmOpen{kind: VD_CLOSED, path: ""} }
+fn _fd(vm Vm, fd int) Open {
+	if fd < 0 || fd >= len(vm.files.fds) { return Open{kind: VD_CLOSED, path: ""} }
 	return vm.files.fds[fd]
 }
 
-fn _unlock(f VmFiles, fd int) {
+fn _unlock(f Files, fd int) {
 	for p in keys(f.locks) {
 		if f.locks[p] == fd { delete(f.locks, p) }
 	}
 }
 
 fn _now(vm Vm) int {
-	return vm_clock(vm, 0) / 1000000
+	return clock(vm, 0) / 1000000
 }
 
 // Reads at most n bytes to address p; at a place of the file, or where it stands with -1.
 fn _read(vm Vm, fd int, p int, n int, place int) int {
 	if n < 0 { return VE_INVAL }
-	i := vm_may(vm, p, n, VU_WRITE_MANY)
+	i := may(vm, p, n, VU_WRITE_MANY)
 	if i < 0 { return VE_FAULT }
 	o := _fd(vm, fd)
 	if o.kind == VD_STD && o.at == 0 {
@@ -127,7 +124,7 @@ fn _read(vm Vm, fd int, p int, n int, place int) int {
 }
 
 fn _write(vm Vm, fd int, p int, n int, place int) int {
-	i := vm_may(vm, p, n, VU_READ_MANY)
+	i := may(vm, p, n, VU_READ_MANY)
 	if i < 0 { return VE_FAULT }
 	o := _fd(vm, fd)
 	if o.kind == VD_STD && o.at > 0 {
@@ -154,7 +151,7 @@ fn _write(vm Vm, fd int, p int, n int, place int) int {
 	return n
 }
 
-fn _resize(f VmFile, n int) {
+fn _resize(f File, n int) {
 	while len(f.data) < n { append(f.data, 0) }
 	if len(f.data) > n { f.data = f.data[..n] }
 }
@@ -165,7 +162,7 @@ fn _open(vm Vm, path str, flags int) int {
 	writes := flags & 3 != 0
 	if has(f.dirs, path) {
 		if writes { return VE_ISDIR }
-		return _new_fd(f, VmOpen{kind: VD_DIR, path: path})
+		return _new_fd(f, Open{kind: VD_DIR, path: path})
 	}
 	if flags & 65536 != 0 {
 		if has(f.files, path) { return VE_NOTDIR }
@@ -173,12 +170,12 @@ fn _open(vm Vm, path str, flags int) int {
 	}
 	if has(f.files, path) {
 		if flags & 192 == 192 { return VE_EXIST }
-		if flags & 512 != 0 && writes { f.files[path] = VmFile{data: make([]byte, 0), time: _now(vm)} }
+		if flags & 512 != 0 && writes { f.files[path] = File{data: make([]byte, 0), time: _now(vm)} }
 	} else {
 		if flags & 64 == 0 || !has(f.dirs, _parent(path)) { return VE_NOENT }
-		f.files[path] = VmFile{data: make([]byte, 0), time: _now(vm)}
+		f.files[path] = File{data: make([]byte, 0), time: _now(vm)}
 	}
-	return _new_fd(f, VmOpen{kind: VD_FILE, path: path, append: flags & 1024 != 0})
+	return _new_fd(f, Open{kind: VD_FILE, path: path, append: flags & 1024 != 0})
 }
 
 fn _stat(vm Vm, fd int, p int) int {
@@ -197,7 +194,7 @@ fn _stat(vm Vm, fd int, p int) int {
 		size = len(vm.files.files[o.path].data)
 		time = vm.files.files[o.path].time
 	}
-	i := vm_may(vm, p, 144, VU_WRITE_MANY)
+	i := may(vm, p, 144, VU_WRITE_MANY)
 	if i < 0 { return VE_FAULT }
 	mem_fill(vm.mem, i, 144, 0)
 	mem_put32(vm.mem, i + 24, mode)
@@ -233,7 +230,7 @@ fn _list(vm Vm, fd int, p int, n int) int {
 		mem_copy(out, at + 19, bytes(name), 0, len(name))
 	}
 	if len(out) > n { return VE_INVAL }
-	i := vm_may(vm, p, len(out), VU_WRITE_MANY)
+	i := may(vm, p, len(out), VU_WRITE_MANY)
 	if i < 0 { return VE_FAULT }
 	mem_copy(vm.mem, i, out, 0, len(out))
 	return len(out)
@@ -254,10 +251,10 @@ fn _seek(vm Vm, fd int, off int, whence int) int {
 // Calls on paths: rename, mkdir, rmdir, unlink.
 fn _path_call(vm Vm, n int, a int, b int) int {
 	f := vm.files
-	path := _full(vm_text(vm, a) or "\0")
+	path := _full(text(vm, a) or "\0")
 	if contains(path, "\0") { return VE_FAULT }
 	if n == 82 {
-		to := _full(vm_text(vm, b) or "\0")
+		to := _full(text(vm, b) or "\0")
 		if contains(to, "\0") { return VE_FAULT }
 		if !has(f.files, path) { return VE_NOENT }
 		file := f.files[path]
@@ -292,23 +289,23 @@ fn _flock(vm Vm, fd int, how int) int {
 
 fn _futex(vm Vm, p int, op int, v int, limit int) int {
 	op = op & 127
-	if op == 1 || op == 10 { return vm_wake(vm, p, v) }
+	if op == 1 || op == 10 { return wake(vm, p, v) }
 	if op != 0 && op != 9 { return VE_NOSYS }
-	now := vm_half(vm, p)
+	now := half(vm, p)
 	if now < 0 { return VE_FAULT }
 	if now != v & 0xFFFFFFFF { return VE_AGAIN }
 	th := vm_me(vm)
 	th.until = 0
 	if limit != 0 {
-		if vm_may(vm, limit, 16, VU_READ_MANY) < 0 { return VE_FAULT }
-		th.until = vm_clock(vm, 1) + min(max(vm_word(vm, limit), 0), 1000000000) * 1000000 + vm_word(vm, limit + 8) / 1000 + 1
+		if may(vm, limit, 16, VU_READ_MANY) < 0 { return VE_FAULT }
+		th.until = clock(vm, 1) + min(max(word(vm, limit), 0), 1000000000) * 1000000 + word(vm, limit + 8) / 1000 + 1
 	}
 	th.wait = p
 	return 0
 }
 
 // The answer to a Linux system call: its number and six arguments.
-fn vm_syscall(vm Vm, w []int) int {
+fn syscall(vm Vm, w []int) int {
 	n := w[0]
 	a := w[1]
 	b := w[2]
@@ -318,12 +315,12 @@ fn vm_syscall(vm Vm, w []int) int {
 	if n == 17 { return _read(vm, a, b, c, max(w[4], 0)) }
 	if n == 18 { return _write(vm, a, b, c, max(w[4], 0)) }
 	if n == 2 {
-		if path := vm_text(vm, a) { return _open(vm, path, b) }
+		if path := text(vm, a) { return _open(vm, path, b) }
 		return VE_FAULT
 	}
 	if n == 3 {
 		if _fd(vm, a).kind == VD_CLOSED { return VE_BADF }
-		vm.files.fds[a] = VmOpen{kind: VD_CLOSED, path: ""}
+		vm.files.fds[a] = Open{kind: VD_CLOSED, path: ""}
 		_unlock(vm.files, a)
 		return 0
 	}
@@ -335,8 +332,8 @@ fn vm_syscall(vm Vm, w []int) int {
 		if c == 0 {
 			// Addresses without access, which mprotect makes usable. They come out of the
 			// memory there can be, so half of it stays for what is really used.
-			p := vm_map_again(vm, max(b, 0))
-			if p == 0 && vm.used + max(b, 0) <= VM_MAX_MEM / 2 { p = vm_grow(vm, max(b, 0)) }
+			p := map_again(vm, max(b, 0))
+			if p == 0 && vm.used + max(b, 0) <= MAX_MEM / 2 { p = grow(vm, max(b, 0)) }
 			if p == 0 { return VE_NOMEM }
 			return p
 		}
@@ -346,7 +343,7 @@ fn vm_syscall(vm Vm, w []int) int {
 	}
 	if n == 11 {
 		// munmap: whole regions only, kept for the next mmap of that size
-		vm_unmap(vm, a, max(b, 0))
+		unmap(vm, a, max(b, 0))
 		return 0
 	}
 	if n == 10 {
@@ -358,13 +355,13 @@ fn vm_syscall(vm Vm, w []int) int {
 	if n == 28 {
 		// madvise: MADV_DONTNEED makes the pages zero, any other advice changes nothing
 		b = max(b, 0)
-		if c == 4 && vm_place(vm, a, b) >= 0 { host_clear(vm.mem, a - VM_BASE, b) }
+		if c == 4 && vm_place(vm, a, b) >= 0 { host_clear(vm.mem, a - BASE, b) }
 		return 0
 	}
 	// ioctl: no terminal
 	if n == 16 { return -25 }
 	if n == 35 {
-		vm_sleep(vm_word(vm, a) * 1000000 + vm_word(vm, a + 8) / 1000)
+		vm_sleep(word(vm, a) * 1000000 + word(vm, a + 8) / 1000)
 		return 0
 	}
 	// getpid
@@ -389,7 +386,7 @@ fn vm_syscall(vm Vm, w []int) int {
 	if n == 79 {
 		home := bytes("/home/lychee\0")
 		if b < len(home) { return -34 }
-		i := vm_may(vm, a, len(home), VU_WRITE_MANY)
+		i := may(vm, a, len(home), VU_WRITE_MANY)
 		if i < 0 { return VE_FAULT }
 		mem_copy(vm.mem, i, home, 0, len(home))
 		return len(home)
@@ -400,13 +397,13 @@ fn vm_syscall(vm Vm, w []int) int {
 	if n == 202 { return _futex(vm, a, b, c, w[4]) }
 	if n == 217 { return _list(vm, a, b, c) }
 	if n == 228 {
-		us := vm_clock(vm, a)
+		us := clock(vm, a)
 		if a != 0 { us += 1000000 - vm.started }
-		if !vm_put(vm, b, us / 1000000) || !vm_put(vm, b + 8, us % 1000000 * 1000) { return VE_FAULT }
+		if !put(vm, b, us / 1000000) || !put(vm, b + 8, us % 1000000 * 1000) { return VE_FAULT }
 		return 0
 	}
 	if n == 318 {
-		i := vm_may(vm, a, max(b, 0), VU_WRITE_MANY)
+		i := may(vm, a, max(b, 0), VU_WRITE_MANY)
 		if i < 0 { return VE_FAULT }
 		for k in i..i + max(b, 0) { vm.mem[k] = byte(random(256)) }
 		return max(b, 0)

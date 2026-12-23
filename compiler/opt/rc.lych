@@ -1,22 +1,19 @@
 // Pass: reference counts that cancel out.
 
-import "../ir/ir.lych"
-import "flow.lych"
-import "fold.lych"
-import "reuse.lych"
+import "../ir"
 
 // Removes count operations that cannot matter:
 // - on a static object, which is never freed;
 // - a retain followed in the same block by a release of the same register, when no
 //   instruction in between can run other code, write raw memory or release anything. A
 //   store to an element or a field writes no count.
-fn op_rc(f IrFunc) bool {
-	buf := op_buffers(f)
-	ndef := op_def_counts(f)
+fn rc(f ir.Func) bool {
+	buf := buffers(f)
+	ndef := def_counts(f)
 	fixed := make([]bool, f.nv)
 	for b in f.blocks {
 		for i in b.insts {
-			if i.op == IR_STATIC { fixed[i.d] = ndef[i.d] == 1 }
+			if i.op == ir.IR_STATIC { fixed[i.d] = ndef[i.d] == 1 }
 		}
 	}
 	changed := false
@@ -27,16 +24,16 @@ fn op_rc(f IrFunc) bool {
 		insts := b.insts
 		has_counts := false
 		for i in insts {
-			if i.op == IR_RETAIN || i.op == IR_RELEASE { has_counts = true }
+			if i.op == ir.IR_RETAIN || i.op == ir.IR_RELEASE { has_counts = true }
 		}
 		if !has_counts { continue }
 		dead := make([]bool, len(insts))
-		op_empty(at, regs)
+		empty(at, regs)
 		for k, i in insts {
 			op := i.op
-			if op == IR_RETAIN {
-				if ir_is_reg(i.a) {
-					v := ir_num(i.a)
+			if op == ir.IR_RETAIN {
+				if ir.is_reg(i.a) {
+					v := ir.num(i.a)
 					if fixed[v] {
 						dead[k] = true
 					} else {
@@ -44,8 +41,8 @@ fn op_rc(f IrFunc) bool {
 						append(regs, v)
 					}
 				}
-			} else if op == IR_RELEASE && ir_is_reg(i.a) {
-				v := ir_num(i.a)
+			} else if op == ir.IR_RELEASE && ir.is_reg(i.a) {
+				v := ir.num(i.a)
 				if fixed[v] {
 					dead[k] = true
 				} else {
@@ -57,13 +54,13 @@ fn op_rc(f IrFunc) bool {
 						remove(at, p)
 						remove(regs, p)
 					} else {
-						op_empty(at, regs)
+						empty(at, regs)
 					}
 				}
-			} else if op == IR_STORE {
-				if op_changes(i, buf) == OP_ALL { op_empty(at, regs) }
-			} else if op == IR_RELEASE || op == IR_CALL || op == IR_STOREG || op == IR_COPY || op == IR_FILL || op == IR_SYSCALL {
-				op_empty(at, regs)
+			} else if op == ir.IR_STORE {
+				if changes(i, buf) == ALL { empty(at, regs) }
+			} else if op == ir.IR_RELEASE || op == ir.IR_CALL || op == ir.IR_STOREG || op == ir.IR_COPY || op == ir.IR_FILL || op == ir.IR_SYSCALL {
+				empty(at, regs)
 			}
 			if i.d >= 0 && len(regs) > 0 {
 				p := len(regs) - 1
@@ -77,14 +74,14 @@ fn op_rc(f IrFunc) bool {
 			}
 		}
 		if op_any(dead) {
-			op_sweep(insts, dead)
+			sweep(insts, dead)
 			changed = true
 		}
 	}
 	return changed
 }
 
-fn op_empty(xs []int, ys []int) {
+fn empty(xs []int, ys []int) {
 	while len(xs) > 0 {
 		remove(xs, len(xs) - 1)
 		remove(ys, len(ys) - 1)

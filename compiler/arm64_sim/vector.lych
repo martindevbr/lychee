@@ -1,12 +1,9 @@
 // A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256.
 //
 // Decoding and meaning are from the pseudocode of the manual, and share nothing with
-// arm_crypto.lych, which emits them, or with std/crypto. A register is two ints: t.d has the low
+// arm64/crypto.lych, which emits them, or with std/crypto. A register is two ints: t.d has the low
 // half, t.hi the high one.
 
-import "decode.lych"
-import "memory.lych"
-import "sim.lych"
 import "std/math"
 
 // Memory: 16 bytes, or two times 16.
@@ -86,15 +83,15 @@ fn _twos() [][]int {
 
 // ---- decoding ----
 
-fn _bits(w int, hi int, lo int) int {
+fn _vector_bits(w int, hi int, lo int) int {
 	return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
 }
 
 // The instructions of the group "Advanced SIMD" that are known, or AD_NONE.
-fn av_decode(w int, i AdInst) {
-	i.rd = _bits(w, 4, 0)
-	i.rn = _bits(w, 9, 5)
-	i.rm = _bits(w, 20, 16)
+fn av_decode(w int, i Inst) {
+	i.rd = _vector_bits(w, 4, 0)
+	i.rn = _vector_bits(w, 9, 5)
+	i.rm = _vector_bits(w, 20, 16)
 	i.size = 16
 	three := w & 0xFFE0FC00
 	two := w & 0xFFFFFC00
@@ -121,19 +118,19 @@ fn av_decode(w int, i AdInst) {
 	// 64 to 127 in the field of a shift mean parts of 64 bits.
 	if w & 0xFFC0FC00 == 0x4F405400 {
 		i.op = AD_DSHL
-		i.imm = _bits(w, 21, 16)
+		i.imm = _vector_bits(w, 21, 16)
 	}
 	if w & 0xFFC0FC00 == 0x6F400400 {
 		i.op = AD_DUSHR
-		i.imm = 64 - _bits(w, 21, 16)
+		i.imm = 64 - _vector_bits(w, 21, 16)
 	}
 	if w & 0xFFE00C00 == 0x1E600C00 {
 		i.op = AD_FCSEL
-		i.imm = _bits(w, 15, 12)
+		i.imm = _vector_bits(w, 15, 12)
 	}
 	if w & 0xFFE08000 == 0x1F400000 {
 		i.op = AD_FMADD
-		i.ra = _bits(w, 14, 10)
+		i.ra = _vector_bits(w, 14, 10)
 	}
 	if i.op == AD_FCSEL || i.op == AD_FMADD { return }
 	if two == 0x4D40C800 {
@@ -144,23 +141,23 @@ fn av_decode(w int, i AdInst) {
 	if three == 0x4E000000 { i.op = AD_VTBL }
 	if three & 0xFFBFFFFF == 0x4E802800 { i.op = AD_VTRN1 }
 	if three & 0xFFBFFFFF == 0x4E806800 { i.op = AD_VTRN2 }
-	if i.op == AD_VTRN1 || i.op == AD_VTRN2 { i.size = 4 << _bits(w, 22, 22) }
+	if i.op == AD_VTRN1 || i.op == AD_VTRN2 { i.size = 4 << _vector_bits(w, 22, 22) }
 	// A shift from 32 to 63 in this field means words of 32 bits.
 	if w & 0xFFE0FC00 == 0x4F205400 {
 		i.op = AD_VSHL
-		i.imm = _bits(w, 20, 16)
+		i.imm = _vector_bits(w, 20, 16)
 	}
 	if w & 0xFFE0FC00 == 0x6F204400 {
 		i.op = AD_VSRI
-		i.imm = 32 - _bits(w, 20, 16)
+		i.imm = 32 - _vector_bits(w, 20, 16)
 	}
 	if w & 0xFFE08400 == 0x6E000000 {
 		i.op = AD_VEXT
-		i.imm = _bits(w, 14, 11)
+		i.imm = _vector_bits(w, 14, 11)
 	}
 	if w & 0xFFFFFFE0 == 0x6F00E400 { i.op = AD_VZERO }
 	// The part of a register: the lowest bit that is set tells the size, those above it the place.
-	place := _bits(w, 20, 16)
+	place := _vector_bits(w, 20, 16)
 	log := 0
 	while log < 4 && (place >> log) & 1 == 0 { log += 1 }
 	if log != 2 && log != 3 { return }
@@ -188,7 +185,7 @@ fn _byte(lo int, hi int, k int) int {
 	return (hi >> (8 * (k - 8))) & 255
 }
 
-fn _set(t AxThread, d int, bytes []int) {
+fn _set(t Thread, d int, bytes []int) {
 	lo := 0
 	hi := 0
 	for k in 0..8 {
@@ -199,17 +196,17 @@ fn _set(t AxThread, d int, bytes []int) {
 	t.hi[d] = hi
 }
 
-fn _bytes_of(t AxThread, r int) []int {
+fn _bytes_of(t Thread, r int) []int {
 	out := make([]int, 16)
 	for k in 0..16 { out[k] = _byte(t.d[r], t.hi[r], k) }
 	return out
 }
 
-fn _words(t AxThread, r int) []int {
+fn _words(t Thread, r int) []int {
 	return [t.d[r] & 0xFFFFFFFF, (t.d[r] >> 32) & 0xFFFFFFFF, t.hi[r] & 0xFFFFFFFF, (t.hi[r] >> 32) & 0xFFFFFFFF]
 }
 
-fn _set_words(t AxThread, d int, w []int) {
+fn _set_words(t Thread, d int, w []int) {
 	t.d[d] = (w[0] & 0xFFFFFFFF) | (w[1] << 32)
 	t.hi[d] = (w[2] & 0xFFFFFFFF) | (w[3] << 32)
 }
@@ -228,7 +225,7 @@ fn _times(a int, b int) int {
 }
 
 // The S-box: the inverse, then a turn and sum of its bits.
-fn av_sbox() []int {
+fn sbox() []int {
 	out := make([]int, 256)
 	for x in 0..256 {
 		inv := 0
@@ -242,11 +239,11 @@ fn av_sbox() []int {
 	return out
 }
 
-fn _aes(s AxSim, t AxThread, i AdInst) {
+fn _aes(s Sim, t Thread, i Inst) {
 	n := _bytes_of(t, i.rn)
 	out := make([]int, 16)
 	if i.op == AD_AESE {
-		if len(s.sbox) == 0 { s.sbox = av_sbox() }
+		if len(s.sbox) == 0 { s.sbox = sbox() }
 		d := _bytes_of(t, i.rd)
 		for c in 0..4 {
 			for r in 0..4 {
@@ -268,13 +265,13 @@ fn _aes(s AxSim, t AxThread, i AdInst) {
 
 // ---- polynomials ----
 
-fn _polynomial(t AxThread, d int, a int, b int) {
+fn _polynomial(t Thread, d int, a int, b int) {
 	lo := 0
 	hi := 0
 	for k in 0..64 {
 		if (b >> k) & 1 == 1 {
 			lo = lo ^ (a << k)
-			if k > 0 { hi = hi ^ ((a >> (64 - k)) & ax_ones(k)) }
+			if k > 0 { hi = hi ^ ((a >> (64 - k)) & ones(k)) }
 		}
 	}
 	t.d[d] = lo
@@ -305,7 +302,7 @@ fn _rounds(x []int, y []int, w []int) {
 	}
 }
 
-fn _sha(t AxThread, i AdInst) {
+fn _sha(t Thread, i Inst) {
 	d := _words(t, i.rd)
 	n := _words(t, i.rn)
 	m := _words(t, i.rm)
@@ -333,7 +330,7 @@ fn _sha(t AxThread, i AdInst) {
 
 // ---- moves inside registers ----
 
-fn _move(t AxThread, i AdInst) {
+fn _move(t Thread, i Inst) {
 	op := i.op
 	if op == AD_VSHL || op == AD_VSRI {
 		d := _words(t, i.rd)
@@ -378,7 +375,7 @@ fn _double(op int, imm int, d int, n int, m int) int {
 	if op == AD_DADD { return wrapping_add(n, m) }
 	if op == AD_DSUB { return wrapping_sub(n, m) }
 	if op == AD_DSHL { return n << imm }
-	if op == AD_DUSHR { return (n >> imm) & ax_ones(64 - imm) }
+	if op == AD_DUSHR { return (n >> imm) & ones(64 - imm) }
 	if op == AD_DCMGT { return _ones(n > m) }
 	if op == AD_DCMEQ { return _ones(n == m) }
 	if op == AD_VNOT { return n ^ -1 }
@@ -390,10 +387,10 @@ fn _double(op int, imm int, d int, n int, m int) int {
 	if op == AD_DFCMGT { return _ones(x > y) }
 	if op == AD_DFCMEQ { return _ones(x == y) }
 	if op == AD_DFMLA { return av_fma(n, m, d) }
-	if op == AD_DFADD { return ax_float2(AD_FADD, n, m) }
-	if op == AD_DFSUB { return ax_float2(AD_FSUB, n, m) }
-	if op == AD_DFMUL { return ax_float2(AD_FMUL, n, m) }
-	if op == AD_DFDIV { return ax_float2(AD_FDIV, n, m) }
+	if op == AD_DFADD { return float2(AD_FADD, n, m) }
+	if op == AD_DFSUB { return float2(AD_FSUB, n, m) }
+	if op == AD_DFMUL { return float2(AD_FMUL, n, m) }
+	if op == AD_DFDIV { return float2(AD_FDIV, n, m) }
 	r := float_bits(sqrt(x))
 	if x != x { return n | 0x8000000000000 }
 	if r & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000 { return 0x7FF8000000000000 }
@@ -407,7 +404,7 @@ fn av_fma(a int, b int, c int) int {
 	return float_bits(r)
 }
 
-fn _doubles(t AxThread, i AdInst) {
+fn _doubles(t Thread, i Inst) {
 	if i.op == AD_FMADD {
 		t.d[i.rd] = av_fma(t.d[i.rn], t.d[i.rm], t.d[i.ra])
 		t.hi[i.rd] = 0
@@ -421,7 +418,7 @@ fn _doubles(t AxThread, i AdInst) {
 
 // ---- running ----
 
-fn av_run(s AxSim, t AxThread, i AdInst) {
+fn av_run(s Sim, t Thread, i Inst) {
 	op := i.op
 	if op >= AD_DADD {
 		_doubles(t, i)
@@ -498,9 +495,9 @@ fn av_run(s AxSim, t AxThread, i AdInst) {
 }
 
 // 16 bytes as two loads or stores of 8: the processor promises no more.
-fn av_memory(s AxSim, t AxThread, i AdInst, p int, from int) {
+fn memory(s Sim, t Thread, i Inst, p int, from int) {
 	if i.op == AD_LD1R {
-		v := ax_load(s, t, p, 4, from, 33) & 0xFFFFFFFF
+		v := load(s, t, p, 4, from, 33) & 0xFFFFFFFF
 		if s.fault == 0 { _set_words(t, i.rd, [v, v, v, v]) }
 		return
 	}
@@ -509,15 +506,15 @@ fn av_memory(s AxSim, t AxThread, i AdInst, p int, from int) {
 	if pair { append(regs, i.ra) }
 	how := AX_READ
 	if i.op == AD_STRQ || i.op == AD_STPQ { how = AX_WRITE }
-	if ax_place(s, p, 16 * len(regs), how) < 0 { return }
+	if place(s, p, 16 * len(regs), how) < 0 { return }
 	for k, r in regs {
 		at := p + 16 * k
 		if how == AX_WRITE {
-			ax_store(s, t, at, 8, t.d[r])
-			ax_store(s, t, at + 8, 8, t.hi[r])
+			store(s, t, at, 8, t.d[r])
+			store(s, t, at + 8, 8, t.hi[r])
 		} else {
-			t.d[r] = ax_load(s, t, at, 8, from, 33)
-			t.hi[r] = ax_load(s, t, at + 8, 8, from, 33)
+			t.d[r] = load(s, t, at, 8, from, 33)
+			t.hi[r] = load(s, t, at + 8, 8, from, 33)
 		}
 	}
 }

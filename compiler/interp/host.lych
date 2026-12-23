@@ -7,14 +7,9 @@
 
 import "std/fs"
 import "std/host"
-import "state.lych"
-import "files.lych"
-import "secret.lych"
-import "shadow.lych"
-import "check.lych"
-import "../paths/paths.lych"
+import "../paths"
 
-struct VmHost {
+struct Host {
 	// the shell command that runs this program again, and the script made of it for exe_path
 	again str
 	script str
@@ -24,7 +19,7 @@ struct VmHost {
 }
 
 // The environment of this process, as `name=value`, for a program that meets the real system.
-fn vm_environment() []str {
+fn environment() []str {
 	if os_name() != "linux" { return [] }
 	// A file of /proc has no size to go by, so it is read until nothing comes.
 	fd := host_call(2, [0, 0, 0, 0, 0, 0], bytes("/proc/self/environ\0"), 1)
@@ -36,7 +31,7 @@ fn vm_environment() []str {
 		push(text, str(b[..n]))
 	}
 	host_call(3, [fd, 0, 0, 0, 0, 0], b, 0)
-	return filter(split(px_lossy(str(text)), "\0"), v => v != "")
+	return filter(split(paths.lossy(str(text)), "\0"), v => v != "")
 }
 
 fn vm_host_end(vm Vm) {
@@ -45,26 +40,26 @@ fn vm_host_end(vm Vm) {
 
 // Answers a system call of the current thread into register d. False when it has to wait and
 // must be made again.
-fn vm_system(vm Vm, w []int, d int) bool {
+fn system(vm Vm, w []int, d int) bool {
 	th := vm_me(vm)
 	if !vm.check {
-		vm_give(th, d, vm_syscall(vm, w))
+		give(th, d, syscall(vm, w))
 		return true
 	}
 	if w[0] == VX_MARK_SECRET || w[0] == VX_MARK_PUBLIC {
-		vm_mark_secret(vm, w[1], w[2], w[0] == VX_MARK_SECRET)
+		mark_secret(vm, w[1], w[2], w[0] == VX_MARK_SECRET)
 		return true
 	}
 	r := 0
-	if os_name() == "linux" { r = _real(vm, w) } else { r = vm_syscall(vm, w) }
-	vm_check_bad(vm)
+	if os_name() == "linux" { r = _real(vm, w) } else { r = syscall(vm, w) }
+	check_bad(vm)
 	if r == VH_AGAIN {
 		th.blocked = true
-		if th.since == 0 { th.since = vm_clock(vm, 1) }
+		if th.since == 0 { th.since = clock(vm, 1) }
 		return false
 	}
 	th.since = 0
-	vm_give(th, d, r)
+	give(th, d, r)
 	return true
 }
 
@@ -98,7 +93,7 @@ struct _Call {
 // Turns argument k into the place of `size` bytes. False when the program may not use them.
 fn _pointer(vm Vm, c _Call, k int, size int, how int) bool {
 	if size < 0 { return false }
-	i := vm_may(vm, c.a[k], size, how)
+	i := may(vm, c.a[k], size, how)
 	if i < 0 { return false }
 	c.a[k] = i
 	c.places = c.places | (1 << k)
@@ -106,8 +101,8 @@ fn _pointer(vm Vm, c _Call, k int, size int, how int) bool {
 }
 
 fn _path(vm Vm, c _Call, k int) bool {
-	if vm_text_end(vm, c.a[k]) < 0 { return false }
-	c.a[k] -= VM_BASE
+	if text_end(vm, c.a[k]) < 0 { return false }
+	c.a[k] -= BASE
 	c.places = c.places | (1 << k)
 	return true
 }
@@ -134,7 +129,7 @@ fn _late(vm Vm, ms int) bool {
 	th := vm_me(vm)
 	if ms < 0 { return false }
 	if th.since == 0 { return ms == 0 }
-	return (vm_clock(vm, 1) - th.since) / 1000 >= ms
+	return (clock(vm, 1) - th.since) / 1000 >= ms
 }
 
 // Makes the call when the descriptor is ready, within the limit of its socket.
@@ -145,7 +140,7 @@ fn _patient(vm Vm, c _Call, write bool) int {
 }
 
 fn _millis(vm Vm, p int, unit int) int {
-	return vm_word(vm, p) * 1000 + vm_word(vm, p + 8) / unit
+	return word(vm, p) * 1000 + word(vm, p + 8) / unit
 }
 
 // Makes a system call of the program for real. Every buffer that the system reads or fills is
@@ -156,23 +151,23 @@ fn _real(vm Vm, w []int) int {
 	a := c.a
 	if vm.host.stopped && stopping() {
 		vm.host.stopped = false
-		vm_put(vm, vm.stop_word, 1)
+		put(vm, vm.stop_word, 1)
 	}
 	// Memory, threads and signal stacks belong to the interpreter, and so does the end.
-	if contains([9, 10, 11, 28, 131, 158, 202, 60, 231], n) { return vm_syscall(vm, w) }
+	if contains([9, 10, 11, 28, 131, 158, 202, 60, 231], n) { return syscall(vm, w) }
 	// rt_sigprocmask, of the end of a child alone, which the interpreter has no use for itself.
 	// Who blocks SIGPIPE does it for one thread; here all are one, so it is ignored from then on,
 	// and rt_sigtimedwait finds none.
 	if n == 128 { return VE_AGAIN }
 	if n == 14 {
-		if vm_may(vm, a[1], 8, VU_READ_MANY) < 0 { return VE_FAULT }
-		if vm_word(vm, a[1]) == 4096 {
+		if may(vm, a[1], 8, VU_READ_MANY) < 0 { return VE_FAULT }
+		if word(vm, a[1]) == 4096 {
 			act := make([]byte, 32)
 			act[0] = 1
 			host_call(13, [13, 0, 0, 8, 0, 0], act, 2)
 			return 0
 		}
-		if vm_word(vm, a[1]) != 65536 { return vm_syscall(vm, w) }
+		if word(vm, a[1]) != 65536 { return syscall(vm, w) }
 		if !_pointer(vm, c, 1, 8, VU_READ_MANY) { return VE_FAULT }
 		return _do(vm, c)
 	}
@@ -190,7 +185,7 @@ fn _real(vm Vm, w []int) int {
 		if !_pointer(vm, c, 1, a[2], VU_WRITE_MANY) { return VE_FAULT }
 		// recvfrom of a datagram: the address of the sender, and the size of the room for it
 		if n == 45 && a[4] != 0 {
-			size := max(vm_half(vm, a[5]), 0)
+			size := max(half(vm, a[5]), 0)
 			if !_pointer(vm, c, 4, size, VU_WRITE_MANY) || !_pointer(vm, c, 5, 4, VU_WRITE_MANY) { return VE_FAULT }
 		}
 		return _patient(vm, c, false)
@@ -233,7 +228,7 @@ fn _real(vm Vm, w []int) int {
 	if n == 59 { return _exec(vm, c) }
 	// sched_getaffinity: two processors, so that servers start two workers
 	if n == 204 {
-		vm_put(vm, a[2], 3)
+		put(vm, a[2], 3)
 		return 8
 	}
 	if n == 302 {
@@ -245,18 +240,18 @@ fn _real(vm Vm, w []int) int {
 	// fdatasync, ftruncate, setpgid, getppid, setsid, prctl, epoll_create1
 	if contains([8, 33, 39, 41, 48, 50, 62, 72, 73, 74, 75, 77, 109, 110, 112, 157, 291], n) { return _do(vm, c) }
 	flush()
-	print_err("memory check: system call ${n} is not known to compiler/interp_host.lych\n")
-	exit(VM_BAD_ACCESS)
+	print_err("memory check: system call ${n} is not known to compiler/interp/host.lych\n")
+	exit(BAD_ACCESS)
 }
 
 // rt_sigaction: the stop signals are caught for the program, the rest left alone.
 fn _signal(vm Vm, a []int) int {
-	if a[1] != 0 && vm_may(vm, a[1], 32, VU_READ_MANY) >= 0 && contains([1, 2, 15], a[0]) {
+	if a[1] != 0 && may(vm, a[1], 32, VU_READ_MANY) >= 0 && contains([1, 2, 15], a[0]) {
 		stopping()
 		vm.host.stopped = true
 	}
 	if a[2] != 0 {
-		i := vm_may(vm, a[2], 32, VU_WRITE_MANY)
+		i := may(vm, a[2], 32, VU_WRITE_MANY)
 		if i >= 0 { mem_fill(vm.mem, i, 32, 0) }
 	}
 	return 0
@@ -264,7 +259,7 @@ fn _signal(vm Vm, a []int) int {
 
 // readlink. The executable is the interpreter: exe_path gives a script that runs the program.
 fn _readlink(vm Vm, c _Call) int {
-	if (vm_text(vm, c.a[0]) or "") != "/proc/self/exe" {
+	if (text(vm, c.a[0]) or "") != "/proc/self/exe" {
 		if !_path(vm, c, 0) || !_pointer(vm, c, 1, c.a[2], VU_WRITE_MANY) { return VE_FAULT }
 		return _do(vm, c)
 	}
@@ -274,14 +269,14 @@ fn _readlink(vm Vm, c _Call) int {
 		// A program started by itself has the script of the first, so that both see one path.
 		path = env("LYCHEE_SELF") or ""
 		if path == "" || !file_exists(path) {
-			path = px_join(px_temp_dir(), "lychee-check-${host_call(39, [0, 0, 0, 0, 0, 0], [], 0)}")
+			path = paths.px_join(paths.temp_dir(), "lychee-check-${host_call(39, [0, 0, 0, 0, 0, 0], [], 0)}")
 			write_file(path, "#!/bin/sh\nexec ${h.again} \"$@\"\n") catch e { return VE_NOENT }
 			chmod(path, 493) catch e { return VE_NOENT }
 			h.script = path
 		}
 	}
 	n := min(len(path), max(c.a[2], 0))
-	i := vm_may(vm, c.a[1], n, VU_WRITE_MANY)
+	i := may(vm, c.a[1], n, VU_WRITE_MANY)
 	if i < 0 { return VE_FAULT }
 	mem_copy(vm.mem, i, bytes(path), 0, n)
 	return n
@@ -302,7 +297,7 @@ fn _socket_option(vm Vm, c _Call) int {
 	}
 	k := 1
 	if c.n == 55 { k = 3 }
-	size := max(vm_half(vm, a[k + 1]), 0)
+	size := max(half(vm, a[k + 1]), 0)
 	if !_pointer(vm, c, k, size, VU_WRITE_MANY) || !_pointer(vm, c, k + 1, 4, VU_WRITE_MANY) { return VE_FAULT }
 	return _do(vm, c)
 }
@@ -355,11 +350,11 @@ fn _exec(vm Vm, c _Call) int {
 	for k, list in lists {
 		at := c.a[1 + k]
 		while true {
-			if vm_may(vm, at, 8, VU_READ) < 0 { return VE_FAULT }
-			p := vm_word(vm, at)
+			if may(vm, at, 8, VU_READ) < 0 { return VE_FAULT }
+			p := word(vm, at)
 			if p == 0 { break }
-			if vm_text_end(vm, p) < 0 { return VE_FAULT }
-			append(list, p - VM_BASE)
+			if text_end(vm, p) < 0 { return VE_FAULT }
+			append(list, p - BASE)
 			at += 8
 		}
 	}

@@ -8,14 +8,12 @@
 // operands and compare them with ==. A constant stands for itself; register n is
 // (IR_TAG << 32) + n. Those words are bit patterns of a NaN that no computation gives, but a
 // program may still write one as an int literal: whoever makes a constant from a value of
-// the program asks `ir_is_reg` first (see `lw_const`).
-
-import "vectors.lych"
+// the program asks `is_reg` first (see `lower.lw_const`).
 
 // 0x7FF5A5A5
 const IR_TAG = 2146805157
 
-// Instructions, and the fields of IrInst each one uses. d is the register written, or -1.
+// Instructions, and the fields of Inst each one uses. d is the register written, or -1.
 // a, b and c are operands. A memory operand is a (base) + b (index) * x (scale) + y. Fields
 // that an instruction does not use are 0, so every register in a, b, c or args is read.
 // d = a
@@ -42,7 +40,7 @@ const IR_RETAIN = 9
 // drops a reference to a and frees the object when it was the last one; sub as above
 const IR_RELEASE = 10
 // d (or -1), y the register of the error (or -1) = function x, or the address in a when x
-// is -1, of args; sub is the place of the call (lw_pack), for stack traces, with the copy it
+// is -1, of args; sub is the place of the call (lower.lw_pack), for stack traces, with the copy it
 // stands in above it (ir_copy)
 const IR_CALL = 11
 // The field b of a call that changes nothing the caller can still read, except counts, globals and
@@ -117,7 +115,7 @@ const IB_FSET = 23
 // a when a < b, else b, and a when a > b, else b: also for NaN and for two zeros
 const IB_FMIN = 24
 const IB_FMAX = 25
-// a * b + c, rounded once; made by op_fma, only for x86-64
+// a * b + c, rounded once; made by opt.op_fma, only for x86-64
 const IB_FMA = 26
 
 const IU_NEG = 0
@@ -155,7 +153,7 @@ const IK_ADDRESS = 1
 // a byte or a bool
 const IK_BYTE = 2
 
-struct IrInst {
+struct Inst {
 	op int
 	sub int
 	d int
@@ -167,45 +165,45 @@ struct IrInst {
 	args ?[]int
 }
 
-struct IrBlock {
+struct Block {
 	// the last instruction is the terminator
-	insts []IrInst
+	insts []Inst
 	// loop nesting depth, used to weigh spill decisions
 	depth int
 	// rarely executed: placed after the other blocks
 	cold bool
 }
 
-struct IrFunc {
+struct Func {
 	name str
 	// registers that hold the parameters on entry
 	params []int
 	// blocks in layout order; block 0 is the entry
-	blocks []IrBlock
+	blocks []Block
 	// number of virtual registers
 	nv int
 	// What the types of the program say about registers (IK_), for back ends with registers of
 	// 32 bits. May be shorter than nv; the rest is IK_ANY.
 	kinds []int
-	// the loops that run as programs for vectors (opt_vec.lych); a call with the place OP_VECTOR
+	// the loops that run as programs for vectors (opt/vec.lych); a call with the place OP_VECTOR
 	// stands for one
-	vecs []OpVec
+	vecs []Vec
 }
 
 // Register n as an operand. n >> 32 is 0; it keeps (IR_TAG << 32) from being a constant of the
 // compiler's own code, which no form with these operands can hold as it is.
-fn ir_reg(n int) int {
+fn reg(n int) int {
 	return ((IR_TAG + (n >> 32)) << 32) | n
 }
 
-fn ir_is_reg(v int) bool {
+fn is_reg(v int) bool {
 	return v >> 32 == IR_TAG
 }
 
 // The place of a call, a trap or a checked operation: a position, or the number of a static
 // object. Above it, in the high 32 bits, stands the inlined copy that the instruction belongs
-// to (OpCopies in opt_inline.lych), 0 for the function's own code.
-fn ir_place(v int) int {
+// to (opt.Copies in opt/inline.lych), 0 for the function's own code.
+fn place(v int) int {
 	return v & 4294967295
 }
 
@@ -213,12 +211,12 @@ fn ir_copy(v int) int {
 	return v >> 32
 }
 
-// The register of an operand for which `ir_is_reg` holds.
-fn ir_num(v int) int {
+// The register of an operand for which `is_reg` holds.
+fn num(v int) int {
 	return v & 4294967295
 }
 
-fn ir_negate(cc int) int {
+fn negate(cc int) int {
 	if cc < 2 { return 1 - cc }
 	if cc < 6 { return 7 - cc }
 	return 15 - cc
@@ -231,7 +229,7 @@ fn ir_swap(cc int) int {
 	return cc - 2
 }
 
-fn ir_eval(cc int, a int, b int) bool {
+fn eval(cc int, a int, b int) bool {
 	if cc == CC_EQ { return a == b }
 	if cc == CC_NE { return a != b }
 	if cc >= CC_ULT {
@@ -248,38 +246,38 @@ fn ir_eval(cc int, a int, b int) bool {
 }
 
 // For an operation that stops on overflow, the plain one; -1 for any other.
-fn ir_unchecked(op int) int {
+fn unchecked(op int) int {
 	if op >= IB_ADDO && op <= IB_MULO { return op - IB_ADDO }
 	return -1
 }
 
 // Appends every register the instruction reads to out.
-fn ir_uses(i IrInst, out []int) {
-	if ir_is_reg(i.a) { append(out, ir_num(i.a)) }
-	if ir_is_reg(i.b) { append(out, ir_num(i.b)) }
-	if ir_is_reg(i.c) { append(out, ir_num(i.c)) }
+fn uses(i Inst, out []int) {
+	if is_reg(i.a) { append(out, num(i.a)) }
+	if is_reg(i.b) { append(out, num(i.b)) }
+	if is_reg(i.c) { append(out, num(i.c)) }
 	if args := i.args {
 		for a in args {
-			if ir_is_reg(a) { append(out, ir_num(a)) }
+			if is_reg(a) { append(out, num(a)) }
 		}
 	}
 }
 
 // The error register of a call, or -1. The other register written is i.d, or -1.
-fn ir_err(i IrInst) int {
+fn err(i Inst) int {
 	if i.op == IR_CALL { return i.y }
 	return -1
 }
 
 // True when the instruction can be removed once its result is unused.
-fn ir_pure(i IrInst) bool {
+fn pure(i Inst) bool {
 	op := i.op
-	if op == IR_BIN { return ir_unchecked(i.sub) < 0 }
+	if op == IR_BIN { return unchecked(i.sub) < 0 }
 	return op == IR_MOV || op == IR_UN || op == IR_LOAD || op == IR_LOADG || op == IR_STATIC || op == IR_FNADDR
 }
 
 // Appends the blocks a terminator goes to.
-fn ir_succs(i IrInst, out []int) {
+fn succs(i Inst, out []int) {
 	if i.op == IR_JMP { append(out, i.x) }
 	if i.op == IR_BR {
 		append(out, i.x)
@@ -290,17 +288,17 @@ fn ir_succs(i IrInst, out []int) {
 // ---- text form ----
 
 fn ir_val(v int) str {
-	if ir_is_reg(v) { return "v${ir_num(v)}" }
+	if is_reg(v) { return "v${num(v)}" }
 	return str(v)
 }
 
-fn ir_vals(vs []int) str {
+fn vals(vs []int) str {
 	parts := make([]str, 0)
 	for v in vs { append(parts, ir_val(v)) }
 	return join(parts, ", ")
 }
 
-fn ir_mem(i IrInst) str {
+fn mem(i Inst) str {
 	s := "[${ir_val(i.a)}"
 	if i.b != 0 { s = "${s} + ${ir_val(i.b)}*${i.x}" }
 	if i.y < 0 {
@@ -311,38 +309,38 @@ fn ir_mem(i IrInst) str {
 	return "${s}]"
 }
 
-fn ir_cc_name(cc int) str {
+fn cc_name(cc int) str {
 	return ["Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Ult", "Ule", "Ugt", "Uge"][cc]
 }
 
-fn ir_bin_name(i IrInst) str {
+fn bin_name(i Inst) str {
 	n := ["add", "sub", "mul", "and", "or", "xor", "shl", "sar", "shr", "div", "rem", "mulh", "addo", "subo", "mulo", "rol32", "min", "max", "set", "fadd", "fsub", "fmul", "fdiv", "fset", "fmin", "fmax", "fma"][i.sub]
-	if ir_unchecked(i.sub) >= 0 { return "${n}(${ir_at(i.x)})" }
-	if i.sub == IB_SET || i.sub == IB_FSET { return "${n}(${lower(ir_cc_name(i.x))})" }
+	if unchecked(i.sub) >= 0 { return "${n}(${at(i.x)})" }
+	if i.sub == IB_SET || i.sub == IB_FSET { return "${n}(${lower(cc_name(i.x))})" }
 	return n
 }
 
-fn ir_un_name(op int) str {
+fn un_name(op int) str {
 	return ["neg", "not", "fneg", "i2f", "f2i", "sqrt", "sext32"][op]
 }
 
 // A place, and the copy it belongs to.
-fn ir_at(v int) str {
+fn at(v int) str {
 	if ir_copy(v) == 0 { return str(v) }
-	return "${ir_place(v)} in copy ${ir_copy(v)}"
+	return "${place(v)} in copy ${ir_copy(v)}"
 }
 
 fn ir_size(sz int) str {
 	return ["8", "32", "", " len", " buf", " field", " ref"][sz]
 }
 
-fn ir_text(i IrInst, names []str) str {
+fn ir_text(i Inst, names []str) str {
 	op := i.op
 	if op == IR_MOV { return "v${i.d} = ${ir_val(i.a)}" }
-	if op == IR_BIN { return "v${i.d} = ${ir_bin_name(i)} ${ir_val(i.a)}, ${ir_val(i.b)}" }
-	if op == IR_UN { return "v${i.d} = ${ir_un_name(i.sub)} ${ir_val(i.a)}" }
-	if op == IR_LOAD { return "v${i.d} = load${ir_size(i.sub)} ${ir_mem(i)}" }
-	if op == IR_STORE { return "store${ir_size(i.sub)} ${ir_mem(i)}, ${ir_val(i.c)}" }
+	if op == IR_BIN { return "v${i.d} = ${bin_name(i)} ${ir_val(i.a)}, ${ir_val(i.b)}" }
+	if op == IR_UN { return "v${i.d} = ${un_name(i.sub)} ${ir_val(i.a)}" }
+	if op == IR_LOAD { return "v${i.d} = load${ir_size(i.sub)} ${mem(i)}" }
+	if op == IR_STORE { return "store${ir_size(i.sub)} ${mem(i)}, ${ir_val(i.c)}" }
 	if op == IR_LOADG { return "v${i.d} = global ${i.x}" }
 	if op == IR_STOREG { return "global ${i.x} = ${ir_val(i.a)}" }
 	if op == IR_STATIC { return "v${i.d} = static ${i.x}" }
@@ -361,17 +359,17 @@ fn ir_text(i IrInst, names []str) str {
 			s = "${s}err v${i.y}"
 		}
 		if s != "" { s = "${s} = " }
-		if i.sub == OP_VECTOR { return "${s}vectors ${i.c}(${ir_vals(i.args or [])})" }
+		if i.sub == OP_VECTOR { return "${s}vectors ${i.c}(${vals(i.args or [])})" }
 		target := "(${ir_val(i.a)})"
 		if i.x >= 0 { target = names[i.x] }
-		return "${s}call ${target}(${ir_vals(i.args or [])})"
+		return "${s}call ${target}(${vals(i.args or [])})"
 	}
-	if op == IR_TRAP { return "trap if ${ir_val(i.a)} ${ir_cc_name(i.sub)} ${ir_val(i.b)} (static ${i.x}, ${ir_at(i.y)})" }
-	if op == IR_COPY { return "copy ${ir_vals([i.a, i.b, i.c])}" }
-	if op == IR_FILL { return "fill ${ir_vals([i.a, i.b, i.c])}" }
-	if op == IR_SYSCALL { return "v${i.d} = syscall ${ir_vals(i.args or [])}" }
+	if op == IR_TRAP { return "trap if ${ir_val(i.a)} ${cc_name(i.sub)} ${ir_val(i.b)} (static ${i.x}, ${at(i.y)})" }
+	if op == IR_COPY { return "copy ${vals([i.a, i.b, i.c])}" }
+	if op == IR_FILL { return "fill ${vals([i.a, i.b, i.c])}" }
+	if op == IR_SYSCALL { return "v${i.d} = syscall ${vals(i.args or [])}" }
 	if op == IR_JMP { return "jmp b${i.x}" }
-	if op == IR_BR { return "if ${ir_val(i.a)} ${ir_cc_name(i.sub)} ${ir_val(i.b)} then b${i.x} else b${i.y}" }
+	if op == IR_BR { return "if ${ir_val(i.a)} ${cc_name(i.sub)} ${ir_val(i.b)} then b${i.x} else b${i.y}" }
 	s := "ret"
 	if i.x == 1 { s = "${s} ${ir_val(i.a)}" }
 	if i.y == 1 { s = "${s} err ${ir_val(i.b)}" }
@@ -380,7 +378,7 @@ fn ir_text(i IrInst, names []str) str {
 
 // Writes the text form of a function to out, for debugging and tests. `names` holds the
 // name of every function of the program.
-fn ir_dump(f IrFunc, names []str, out []byte) {
+fn dump(f Func, names []str, out []byte) {
 	ps := make([]str, 0)
 	for p in f.params { append(ps, "v${p}") }
 	push(out, "fn ${f.name}(${join(ps, ", ")}) {\n")

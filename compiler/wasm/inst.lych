@@ -1,68 +1,66 @@
 // Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores.
 
-import "../back/back.lych"
-import "../ir/ir.lych"
-import "../native/bytes.lych"
-import "code.lych"
-import "emit.lych"
+import "../back"
+import "../ir"
+import "../native"
 
 // Records the place of the call that is written next.
-fn wx_site(e WmEmit, place int) {
-	if place & 0xFFFFF == 0 && ir_copy(place) == 0 { return }
+fn site(e Emit, place int) {
+	if place & 0xFFFFF == 0 && ir.ir_copy(place) == 0 { return }
 	append(e.sites, len(e.out))
 	append(e.sites, place)
 }
 
 // Message and place as one number: 20 bits for the message, 22 for the copy, 22 for the place.
-fn wx_trap_key(msg int, place int) int {
-	return (msg << 44) | (ir_copy(place) << 22) | ir_place(place)
+fn trap_key(msg int, place int) int {
+	return (msg << 44) | (ir.ir_copy(place) << 22) | ir.place(place)
 }
 
-fn wx_call_trap(e WmEmit, msg int, place int) {
-	wx_const(e, wm_static(e.g, msg), WT_I64)
-	wx_const(e, wm_static(e.g, ir_place(place)), WT_I64)
-	wx_site(e, (e.g.p.cx.statics.place_pos[ir_place(place)] or 0) | (ir_copy(place) << 32))
+fn call_trap(e Emit, msg int, place int) {
+	wx_const(e, static(e.g, msg), WT_I64)
+	wx_const(e, static(e.g, ir.place(place)), WT_I64)
+	site(e, (e.g.p.cx.statics.place_pos[ir.place(place)] or 0) | (ir.ir_copy(place) << 32))
 	wx_op(e, 0x10)
-	wm_u(e.out, e.g.shapes[e.g.trap].index)
+	u(e.out, e.g.shapes[e.g.trap].index)
 	wx_op(e, 0x00)
 }
 
 // Stops the program with a message when the i32 on the stack is not zero.
-fn wx_trap(e WmEmit, msg int, place int) {
-	k := e.traps[wx_trap_key(msg, place)] or -1
+fn trap(e Emit, msg int, place int) {
+	k := e.traps[trap_key(msg, place)] or -1
 	if k >= 0 {
 		// The block that ends before trap k is the last but k of those opened at the start.
 		wx_op(e, 0x0D)
-		wm_u(e.out, e.open - len(e.trap_list) + k)
+		u(e.out, e.open - len(e.trap_list) + k)
 		return
 	}
 	wx_op(e, 0x04)
 	wx_op(e, 0x40)
-	wx_call_trap(e, msg, place)
+	call_trap(e, msg, place)
 	wx_op(e, 0x0B)
 }
 
 // d = a op b, which stops the program when the result does not fit.
-fn wx_checked(e WmEmit, i IrInst) {
+fn checked(e Emit, i ir.Inst) {
 	op := i.sub
 	a := i.a
 	b := i.b
 	signs := i.y
-	if op != IB_SUBO && (!ir_is_reg(a) || signs == WS_A) {
+	if op != ir.IB_SUBO && (!ir.is_reg(a) || signs == WS_A) {
 		// The constant, or else the operand of known sign, goes second.
 		a = i.b
 		b = i.a
 		signs = WS_B
 	}
-	if op == IB_MULO {
-		wx_checked_mul(e, i, a, b)
+	if op == ir.IB_MULO {
+		checked_mul(e, i, a, b)
 		return
 	}
 	msg := e.g.ovf_msg
-	if op == IB_SUBO && a == 0 {
-		b = wx_hold(e, b, WX_B, -1)
-		wx_cond(e, CC_EQ, b, 1 << 63)
-		wx_trap(e, msg, i.x)
+	if op == ir.IB_SUBO && a == 0 {
+		b = hold(e, b, WX_B, -1)
+		wx_cond(e, ir.CC_EQ, b, 1 << 63)
+		trap(e, msg, i.x)
 		wx_const(e, 0, WT_I64)
 		wx_val(e, b, WT_I64)
 		wx_op(e, 0x7D)
@@ -70,12 +68,12 @@ fn wx_checked(e WmEmit, i IrInst) {
 		return
 	}
 	d := i.d
-	if e.uses[d] == 0 || e.types[d] != WT_I64 { d = wx_temp(e, WX_R) }
-	a = wx_hold(e, a, WX_A, d)
-	if !ir_is_reg(b) && !(op == IB_SUBO && b == 1 << 63) {
+	if e.uses[d] == 0 || e.types[d] != WT_I64 { d = temp(e, WX_R) }
+	a = hold(e, a, WX_A, d)
+	if !ir.is_reg(b) && !(op == ir.IB_SUBO && b == 1 << 63) {
 		// With a constant: the result must lie on the right side of a.
-		up := (b > 0) == (op == IB_ADDO)
-		if op == IB_SUBO { b = -b }
+		up := (b > 0) == (op == ir.IB_ADDO)
+		if op == ir.IB_SUBO { b = -b }
 		wx_val(e, a, WT_I64)
 		wx_const(e, b, WT_I64)
 		wx_op(e, 0x7C)
@@ -86,38 +84,38 @@ fn wx_checked(e WmEmit, i IrInst) {
 		// The same when b is known not to be negative.
 		wx_val(e, a, WT_I64)
 		wx_val(e, b, WT_I64)
-		if op == IB_ADDO { wx_op(e, 0x7C) } else { wx_op(e, 0x7D) }
+		if op == ir.IB_ADDO { wx_op(e, 0x7C) } else { wx_op(e, 0x7D) }
 		wx_set(e, d, WT_I64, true)
 		wx_val(e, a, WT_I64)
-		if op == IB_ADDO { wx_op(e, 0x53) } else { wx_op(e, 0x55) }
+		if op == ir.IB_ADDO { wx_op(e, 0x53) } else { wx_op(e, 0x55) }
 	} else {
-		b = wx_hold(e, b, WX_B, d)
+		b = hold(e, b, WX_B, d)
 		// Out of range when the sign of the result r is wrong: for a sum it differs from the
 		// signs of both a and b, for a difference it differs from that of a, which differs from
 		// that of b.
 		wx_val(e, a, WT_I64)
 		wx_val(e, b, WT_I64)
-		if op == IB_ADDO { wx_op(e, 0x7C) } else { wx_op(e, 0x7D) }
+		if op == ir.IB_ADDO { wx_op(e, 0x7C) } else { wx_op(e, 0x7D) }
 		wx_set(e, d, WT_I64, true)
 		wx_val(e, a, WT_I64)
 		wx_op(e, 0x85)
-		if op == IB_ADDO { wx_val(e, ir_reg(d), WT_I64) } else { wx_val(e, a, WT_I64) }
+		if op == ir.IB_ADDO { wx_val(e, ir.reg(d), WT_I64) } else { wx_val(e, a, WT_I64) }
 		wx_val(e, b, WT_I64)
 		wx_op(e, 0x85)
 		wx_op(e, 0x83)
 		wx_const(e, 0, WT_I64)
 		wx_op(e, 0x53)
 	}
-	wx_trap(e, msg, i.x)
+	trap(e, msg, i.x)
 	if d != i.d && e.uses[i.d] > 0 {
-		wx_val(e, ir_reg(d), WT_I64)
+		wx_val(e, ir.reg(d), WT_I64)
 		wx_set(e, i.d, WT_I64, false)
 	}
 }
 
-fn wx_checked_mul(e WmEmit, i IrInst, a int, b int) {
+fn checked_mul(e Emit, i ir.Inst, a int, b int) {
 	if b == -1 {
-		wx_checked(e, IrInst{op: IR_BIN, sub: IB_SUBO, d: i.d, a: 0, b: a, x: i.x})
+		checked(e, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUBO, d: i.d, a: 0, b: a, x: i.x})
 		return
 	}
 	if b == 0 || b == 1 {
@@ -125,8 +123,8 @@ fn wx_checked_mul(e WmEmit, i IrInst, a int, b int) {
 		wx_set(e, i.d, WT_I64, false)
 		return
 	}
-	a = wx_hold(e, a, WX_A, -1)
-	if !ir_is_reg(b) && b > 1 {
+	a = hold(e, a, WX_A, -1)
+	if !ir.is_reg(b) && b > 1 {
 		// a is not in lo to hi when a - lo is above hi - lo, unsigned.
 		lo := (1 << 63) / b
 		hi := 9223372036854775807 / b
@@ -136,7 +134,7 @@ fn wx_checked_mul(e WmEmit, i IrInst, a int, b int) {
 		wx_const(e, wrapping_sub(hi, lo), WT_I64)
 		wx_op(e, 0x56)
 	} else {
-		b = wx_hold(e, b, WX_B, -1)
+		b = hold(e, b, WX_B, -1)
 		// The product of two numbers from 0 to 2^31 - 1 always fits. A function judges others.
 		wx_val(e, a, WT_I64)
 		wx_val(e, b, WT_I64)
@@ -147,13 +145,13 @@ fn wx_checked_mul(e WmEmit, i IrInst, a int, b int) {
 		wx_op(e, WT_I32)
 		wx_val(e, a, WT_I64)
 		wx_val(e, b, WT_I64)
-		wx_helper(e, BK_MULO)
-		wx_conv(e, WT_I64, WT_I32)
+		helper(e, back.MULO)
+		conv(e, WT_I64, WT_I32)
 		wx_op(e, 0x05)
 		wx_const(e, 0, WT_I32)
 		wx_op(e, 0x0B)
 	}
-	wx_trap(e, e.g.ovf_msg, i.x)
+	trap(e, e.g.ovf_msg, i.x)
 	wx_val(e, a, WT_I64)
 	wx_val(e, b, WT_I64)
 	wx_op(e, 0x7E)
@@ -161,58 +159,58 @@ fn wx_checked_mul(e WmEmit, i IrInst, a int, b int) {
 }
 
 // Adds 1 to the count of the object at a, or takes 1 away and frees the object at 0.
-fn wx_count(e WmEmit, i IrInst) {
-	p := wx_temp(e, WX_P)
+fn wx_count(e Emit, i ir.Inst) {
+	p := temp(e, WX_P)
 	wx_val(e, i.a, WT_I32)
 	if i.sub == 1 {
 		wx_set(e, p, WT_I32, true)
 		wx_op(e, 0x04)
 		wx_op(e, 0x40)
-		wx_val(e, ir_reg(p), WT_I32)
+		wx_val(e, ir.reg(p), WT_I32)
 	}
 	wx_const(e, 8, WT_I32)
 	wx_op(e, 0x6B)
 	wx_set(e, p, WT_I32, true)
-	wx_val(e, ir_reg(p), WT_I32)
-	wx_mem(e, 0x28, 2, 0)
+	wx_val(e, ir.reg(p), WT_I32)
+	mem(e, 0x28, 2, 0)
 	wx_const(e, 1, WT_I32)
-	if i.op == IR_RETAIN {
+	if i.op == ir.IR_RETAIN {
 		wx_op(e, 0x6A)
-		wx_mem(e, 0x36, 2, 0)
+		mem(e, 0x36, 2, 0)
 	} else {
 		wx_op(e, 0x6B)
-		q := wx_temp(e, WX_Q)
+		q := temp(e, WX_Q)
 		wx_set(e, q, WT_I32, true)
-		wx_mem(e, 0x36, 2, 0)
-		wx_val(e, ir_reg(q), WT_I32)
+		mem(e, 0x36, 2, 0)
+		wx_val(e, ir.reg(q), WT_I32)
 		wx_op(e, 0x45)
 		wx_op(e, 0x04)
 		wx_op(e, 0x40)
-		wx_val(e, ir_reg(p), WT_I32)
+		wx_val(e, ir.reg(p), WT_I32)
 		wx_const(e, 8, WT_I32)
 		wx_op(e, 0x6A)
-		wx_conv(e, WT_I32, WT_I64)
+		conv(e, WT_I32, WT_I64)
 		wx_op(e, 0x10)
-		wm_u(e.out, e.g.shapes[e.g.free].index)
+		u(e.out, e.g.shapes[e.g.free].index)
 		wx_op(e, 0x0B)
 	}
 	if i.sub == 1 { wx_op(e, 0x0B) }
 }
 
 // The registers that the call of a loop writes, besides i.d.
-fn wx_outs(g WmGen, i IrInst) []int {
-	if i.op != IR_CALL || i.x < len(g.p.funcs) { return [] }
+fn wx_outs(g Gen, i ir.Inst) []int {
+	if i.op != ir.IR_CALL || i.x < len(g.p.funcs) { return [] }
 	return g.loops[i.x - len(g.p.funcs)].outs
 }
 
-fn wx_call_loop(e WmEmit, i IrInst) {
+fn call_loop(e Emit, i ir.Inst) {
 	s := e.g.shapes[i.x]
 	args := i.args or []
 	for k, a in args { wx_val(e, a, s.params[k]) }
 	append(e.sites, len(e.out))
 	append(e.sites, 0)
 	wx_op(e, 0x10)
-	wm_u(e.out, s.index)
+	u(e.out, s.index)
 	wx_set(e, i.d, WT_I64, false)
 	outs := wx_outs(e.g, i)
 	for k in 0..len(outs) {
@@ -221,9 +219,9 @@ fn wx_call_loop(e WmEmit, i IrInst) {
 	}
 }
 
-fn wx_call(e WmEmit, i IrInst) {
+fn call(e Emit, i ir.Inst) {
 	if i.x >= len(e.g.p.funcs) {
-		wx_call_loop(e, i)
+		call_loop(e, i)
 		return
 	}
 	args := i.args or []
@@ -237,15 +235,15 @@ fn wx_call(e WmEmit, i IrInst) {
 	if i.x >= 0 {
 		// A function called by its name does not read the function value.
 		if s.extra { wx_const(e, 0, WT_I64) }
-		wx_site(e, i.sub)
+		site(e, i.sub)
 		wx_op(e, 0x10)
-		wm_u(e.out, s.index)
+		u(e.out, s.index)
 	} else {
 		wx_val(e, i.a, WT_I32)
-		wx_site(e, i.sub)
+		site(e, i.sub)
 		wx_op(e, 0x11)
-		wm_u(e.out, wm_type(e.g, make([]int, len(args), WT_I64), [WT_I64, WT_I64]))
-		wm_u(e.out, 0)
+		u(e.out, type(e.g, make([]int, len(args), WT_I64), [WT_I64, WT_I64]))
+		u(e.out, 0)
 	}
 	if s.err {
 		if i.y >= 0 { wx_set(e, i.y, WT_I64, false) } else { wx_op(e, 0x1A) }
@@ -261,66 +259,66 @@ fn wx_call(e WmEmit, i IrInst) {
 	}
 }
 
-fn wx_store(e WmEmit, i IrInst) {
-	at := wx_addr(e, i)
-	if i.sub == IS_B1 {
+fn store(e Emit, i ir.Inst) {
+	at := addr(e, i)
+	if i.sub == ir.IS_B1 {
 		wx_val(e, i.c, WT_I32)
-		wx_mem(e, 0x3A, 0, at)
-	} else if i.sub == IS_D4 {
+		mem(e, 0x3A, 0, at)
+	} else if i.sub == ir.IS_D4 {
 		wx_val(e, i.c, WT_I32)
-		wx_mem(e, 0x36, 2, at)
-	} else if ir_is_reg(i.c) && e.types[ir_num(i.c)] == WT_F64 {
+		mem(e, 0x36, 2, at)
+	} else if ir.is_reg(i.c) && e.types[ir.num(i.c)] == WT_F64 {
 		wx_val(e, i.c, WT_F64)
-		wx_mem(e, 0x39, 3, at)
+		mem(e, 0x39, 3, at)
 	} else {
 		wx_val(e, i.c, WT_I64)
-		wx_mem(e, 0x37, 3, at)
+		mem(e, 0x37, 3, at)
 	}
 }
 
-fn wx_copy(e WmEmit, i IrInst) {
-	k := BK_COPY
-	if i.op == IR_FILL { k = BK_FILL }
+fn wx_copy(e Emit, i ir.Inst) {
+	k := back.COPY
+	if i.op == ir.IR_FILL { k = back.FILL }
 	if e.g.p.helpers[k] != e.me {
 		for v in [i.a, i.b, i.c] { wx_val(e, v, WT_I64) }
-		wx_helper(e, k)
+		helper(e, k)
 		return
 	}
 	// Inside the helper itself it is the instruction of the engine.
-	if i.op == IR_COPY {
+	if i.op == ir.IR_COPY {
 		for v in [i.a, i.b, i.c] { wx_val(e, v, WT_I32) }
-		xm_hex(e.out, "FC 0A 00 00")
+		native.hex(e.out, "FC 0A 00 00")
 	} else {
 		for v in [i.a, i.c, i.b] { wx_val(e, v, WT_I32) }
-		xm_hex(e.out, "FC 0B 00")
+		native.hex(e.out, "FC 0B 00")
 	}
 }
 
-fn wx_inst(e WmEmit, i IrInst) {
+fn inst(e Emit, i ir.Inst) {
 	op := i.op
-	if op == IR_BIN && ir_unchecked(i.sub) >= 0 {
-		wx_checked(e, i)
-	} else if ir_pure(i) {
+	if op == ir.IR_BIN && ir.unchecked(i.sub) >= 0 {
+		checked(e, i)
+	} else if ir.pure(i) {
 		if e.inl[i.d] || e.uses[i.d] == 0 { return }
-		wx_set(e, i.d, wx_expr(e, i, e.types[i.d]), false)
-	} else if op == IR_STORE {
-		wx_store(e, i)
-	} else if op == IR_STOREG {
+		wx_set(e, i.d, expr(e, i, e.types[i.d]), false)
+	} else if op == ir.IR_STORE {
+		store(e, i)
+	} else if op == ir.IR_STOREG {
 		wx_val(e, i.a, WT_I64)
 		wx_op(e, 0x24)
-		wm_u(e.out, wm_global(e.g, i.x))
-	} else if op == IR_RETAIN || op == IR_RELEASE {
+		u(e.out, wm_global(e.g, i.x))
+	} else if op == ir.IR_RETAIN || op == ir.IR_RELEASE {
 		wx_count(e, i)
-	} else if op == IR_CALL {
-		wx_call(e, i)
-	} else if op == IR_TRAP {
+	} else if op == ir.IR_CALL {
+		call(e, i)
+	} else if op == ir.IR_TRAP {
 		wx_cond(e, i.sub, i.a, i.b)
-		wx_trap(e, i.x, i.y)
-	} else if op == IR_COPY || op == IR_FILL {
+		trap(e, i.x, i.y)
+	} else if op == ir.IR_COPY || op == ir.IR_FILL {
 		wx_copy(e, i)
 	} else {
 		// A system call of Linux, which no layer of this target makes.
-		assert op == IR_SYSCALL
+		assert op == ir.IR_SYSCALL
 		wx_op(e, 0x00)
 	}
 }

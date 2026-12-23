@@ -1,26 +1,25 @@
 // What the lowering works on: constants, the state of a function, static objects.
 
-import "borrow.lych"
-import "../ir/ir.lych"
-import "../tree/tast.lych"
+import "../ir"
+import "../tree"
 
 // Type ids with a fixed meaning for the runtime's `__free`.
-const LW_REF_LIST = 1
-const LW_FIRST_TID = 4
+const REF_LIST = 1
+const FIRST_TID = 4
 
 // Whether values of a type are reference counted: no; yes; yes, and zero stands for none.
-const LW_PLAIN = 0
-const LW_COUNTED = 1
-const LW_NULLABLE = 2
+const PLAIN = 0
+const COUNTED = 1
+const NULLABLE = 2
 
 // Offsets inside a list or string object: the length, the capacity, the address of the
 // elements, and the place where the elements start when they still sit inside the object.
-const LW_LEN = 0
-const LW_CAP = 8
-const LW_BUF = 16
-const LW_INLINE = 24
+const LEN = 0
+const CAP = 8
+const BUF = 16
+const INLINE = 24
 
-// The intrinsics of the standard library, as they stand in LwCx.index. -1 is no function.
+// The intrinsics of the standard library, as they stand in Cx.index. -1 is no function.
 const LI_LD = -2
 const LI_LDB = -3
 const LI_ST = -4
@@ -61,11 +60,11 @@ const LF_READS = 8
 const LF_PRIVATE = 16
 // calls a function value
 const LF_UNKNOWN = 32
-// makes the lists that a local owns (see lw_own_slots)
+// makes the lists that a local owns (see own_slots)
 const LF_MAKES = 64
 
-// The name of a field in a read that must find it empty (lower_fields.lych).
-const LW_UNSET = "?unset"
+// The name of a field in a read that must find it empty (fields.lych).
+const UNSET = "?unset"
 
 // Static objects.
 // a string literal: [len][cap][address of the bytes][bytes][0]
@@ -74,10 +73,10 @@ const LS_STR = 0
 const LS_TAG = 1
 // a named function used as a value: one word, the address of its code; num is the function
 const LS_FUNC = 2
-// the bytes of a text and nothing else, for the system to read: no object (back_parts.lych)
+// the bytes of a text and nothing else, for the system to read: no object (back/parts.lych)
 const LS_BYTES = 3
 
-struct LwStatics {
+struct Statics {
 	kinds []int
 	texts []str
 	nums []int
@@ -90,8 +89,8 @@ struct LwStatics {
 	place_pos map[int]int
 }
 
-struct LwCx {
-	prog PxTProg
+struct Cx {
+	prog tree.TProg
 	// function name to index in prog.funcs, or an intrinsic
 	index map[str]int
 	names []str
@@ -99,17 +98,17 @@ struct LwCx {
 	flags []int
 	// type id stored in the header of each struct and enum object
 	tids map[str]int
-	// per type of the type table: LW_PLAIN, LW_COUNTED or LW_NULLABLE
+	// per type of the type table: PLAIN, COUNTED or NULLABLE
 	counts []int
 	// per type: a str or a []byte
 	bytes []bool
-	statics LwStatics
+	statics Statics
 	// per function: true when calling it may change the length or the buffer of a list
 	// that existed before the call
 	resizes []bool
 	// per function: may make a list give up an element
 	drops []bool
-	// the fields that some assignment writes (bw_field), numbered, and per function the ones
+	// the fields that some assignment writes (field), numbered, and per function the ones
 	// that a call to it may write, as bits
 	fields map[str]int
 	sets [][]int
@@ -127,7 +126,7 @@ struct LwCx {
 	putm int
 }
 
-struct LwLoop {
+struct Loop {
 	brk int
 	cont int
 	// owned slots above these marks are released by `break` and `continue`
@@ -136,11 +135,11 @@ struct LwLoop {
 	temps_mark int
 }
 
-struct LwLower {
-	cx LwCx
-	f IrFunc
+struct Lower {
+	cx Cx
+	f ir.Func
 	// instructions of the block that receives them
-	out []IrInst
+	out []ir.Inst
 	// true after a terminator: the next instruction opens an unreachable block
 	dead bool
 	// blocks in the order they were placed
@@ -153,23 +152,23 @@ struct LwLower {
 	owned []int
 	// owned temporaries (operands) that are still waiting to be consumed
 	temps []int
-	loops []LwLoop
+	loops []Loop
 	// the value that the only map read in the expression being lowered gives, when `known`
-	// (lw_map_update)
+	// (map_update)
 	given int
 	known bool
 	// error register of the fallible call lowered last, or -1
 	last_err int
-	// second result of lw_eval_ref: the caller must release the value
+	// second result of eval_ref: the caller must release the value
 	fresh bool
-	// second result of lw_call: the address the function returned
+	// second result of call: the address the function returned
 	addr int
 	// slots whose lists nothing but the local itself can reach
 	alone []bool
 	// slots that an assignment changes
 	assigned []bool
 	// the locals that hold no reference and the uses that hand one on
-	plan BwPlan
+	plan Plan
 	// integer `+ - *` stop on overflow; off in the internal functions of the standard
 	// library (`__` names), whose arithmetic is on addresses and sizes of objects that exist
 	ovf bool
@@ -183,39 +182,39 @@ struct LwLower {
 
 // ---- statics ----
 
-fn lw_statics() LwStatics {
-	return LwStatics{strs: make(map[str]int), tags: make(map[int]int), funcs: make(map[int]int), places: make(map[int]int), place_pos: make(map[int]int)}
+fn statics() Statics {
+	return Statics{strs: make(map[str]int), tags: make(map[int]int), funcs: make(map[int]int), places: make(map[int]int), place_pos: make(map[int]int)}
 }
 
-fn lw_static(s LwStatics, kind int, text str, num int) int {
+fn static(s Statics, kind int, text str, num int) int {
 	append(s.kinds, kind)
 	append(s.texts, text)
 	append(s.nums, num)
 	return len(s.kinds) - 1
 }
 
-fn lw_static_str(s LwStatics, text str) int {
+fn static_str(s Statics, text str) int {
 	id := s.strs[text] or -1
 	if id < 0 {
-		id = lw_static(s, LS_STR, text, 0)
+		id = static(s, LS_STR, text, 0)
 		s.strs[text] = id
 	}
 	return id
 }
 
-fn lw_static_tag(s LwStatics, tag int) int {
+fn static_tag(s Statics, tag int) int {
 	id := s.tags[tag] or -1
 	if id < 0 {
-		id = lw_static(s, LS_TAG, "", tag)
+		id = static(s, LS_TAG, "", tag)
 		s.tags[tag] = id
 	}
 	return id
 }
 
-fn lw_static_func(s LwStatics, f int) int {
+fn static_func(s Statics, f int) int {
 	id := s.funcs[f] or -1
 	if id < 0 {
-		id = lw_static(s, LS_FUNC, "", f)
+		id = static(s, LS_FUNC, "", f)
 		s.funcs[f] = id
 	}
 	return id
@@ -229,7 +228,7 @@ fn lw_pack(file int, line int) int {
 
 // Whether the parts of the library that a program does not need are left out: LYCHEE_OPT=parts
 // keeps them.
-fn bp_on() bool {
+fn on() bool {
 	for p in split(env("LYCHEE_OPT") or "", ",") {
 		n := trim(p)
 		if n == "parts" || n == "0" || n == "none" { return false }

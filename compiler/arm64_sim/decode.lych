@@ -1,4 +1,4 @@
-// Decodes ARM64 instructions, for the simulator. Written from the manual and not from arm_asm.lych, so that each checks the other.
+// Decodes ARM64 instructions, for the simulator. Written from the manual and not from arm64/asm.lych, so that each checks the other.
 //
 // Covers what arm_*.lych emits and some of what surrounds it, not the whole instruction set: the
 // rest is AD_NONE, which stops the simulator.
@@ -104,7 +104,7 @@ const AN_POST = 2
 // n + m shifted by `shift`
 const AN_INDEX = 3
 
-struct AdInst {
+struct Inst {
 	op int
 	// registers; 31 is zero and 32 the stack pointer. a is a third source, or the second
 	// register of a pair, or for an exclusive store the one that tells how it went
@@ -136,7 +136,7 @@ fn _sp(r int) int {
 }
 
 // The constant of a logical instruction from its 13 bits: DecodeBitMasks of the manual.
-fn ad_bitmask(n int, immr int, imms int, size int) int {
+fn bitmask(n int, immr int, imms int, size int) int {
 	v := (n << 6) | (imms ^ 63)
 	len_ := 6
 	while len_ > 0 && (v >> len_) & 1 == 0 { len_ -= 1 }
@@ -158,7 +158,7 @@ fn ad_bitmask(n int, immr int, imms int, size int) int {
 	return out
 }
 
-fn _data_imm(w int, i AdInst) {
+fn _data_imm(w int, i Inst) {
 	kind := _bits(w, 25, 23)
 	wide := _bits(w, 31, 31) == 1
 	i.size = 4
@@ -180,7 +180,7 @@ fn _data_imm(w int, i AdInst) {
 		if _bits(w, 29, 29) == 0 { i.rd = _sp(i.rd) }
 	} else if kind == 4 {
 		i.op = [AD_ANDI, AD_ORRI, AD_EORI, AD_ANDSI][_bits(w, 30, 29)]
-		i.imm = ad_bitmask(_bits(w, 22, 22), _bits(w, 21, 16), _bits(w, 15, 10), i.size)
+		i.imm = bitmask(_bits(w, 22, 22), _bits(w, 21, 16), _bits(w, 15, 10), i.size)
 		if i.op != AD_ANDSI { i.rd = _sp(i.rd) }
 	} else if kind == 5 {
 		at := 16 * _bits(w, 22, 21)
@@ -208,7 +208,7 @@ fn _data_imm(w int, i AdInst) {
 	}
 }
 
-fn _data_reg(w int, i AdInst) {
+fn _data_reg(w int, i Inst) {
 	i.size = 4
 	if _bits(w, 31, 31) == 1 { i.size = 8 }
 	i.rd = _bits(w, 4, 0)
@@ -259,7 +259,7 @@ fn _data_reg(w int, i AdInst) {
 	}
 }
 
-fn _memory(w int, i AdInst) {
+fn _memory(w int, i Inst) {
 	i.rd = _bits(w, 4, 0)
 	i.rn = _sp(_bits(w, 9, 5))
 	i.rm = _bits(w, 20, 16)
@@ -279,7 +279,7 @@ fn _memory(w int, i AdInst) {
 		i.op = AD_STP
 		if _bits(w, 22, 22) == 1 { i.op = AD_LDP }
 		if float { i.op += 2 }
-		// AD_LDPQ and AD_STPQ of arm_vector.lych
+		// AD_LDPQ and AD_STPQ of vector.lych
 		if i.size == 16 { i.op += 102 - AD_LDPD }
 		return
 	}
@@ -302,7 +302,7 @@ fn _memory(w int, i AdInst) {
 	i.size = 1 << log
 	if float {
 		if log == 0 && opc > 1 {
-			// 16 bytes: AD_LDRQ and AD_STRQ of arm_vector.lych
+			// 16 bytes: AD_LDRQ and AD_STRQ of vector.lych
 			log = 4
 			i.size = 16
 			i.op = 101
@@ -334,7 +334,7 @@ fn _memory(w int, i AdInst) {
 	}
 }
 
-fn _branch(w int, i AdInst) {
+fn _branch(w int, i Inst) {
 	if _bits(w, 30, 26) == 5 {
 		i.op = AD_B
 		if _bits(w, 31, 31) == 1 { i.op = AD_BL }
@@ -377,7 +377,7 @@ fn _branch(w int, i AdInst) {
 	}
 }
 
-fn _float(w int, i AdInst) {
+fn _float(w int, i Inst) {
 	i.rd = _bits(w, 4, 0)
 	i.rn = _bits(w, 9, 5)
 	i.rm = _bits(w, 20, 16)
@@ -406,8 +406,8 @@ fn _float(w int, i AdInst) {
 	}
 }
 
-fn ad_decode(w int) AdInst {
-	i := AdInst{size: 8}
+fn ad_decode(w int) Inst {
+	i := Inst{size: 8}
 	k := _bits(w, 28, 25)
 	if k == 8 || k == 9 {
 		_data_imm(w, i)

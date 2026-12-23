@@ -2,24 +2,20 @@
 // when a file given alone is read again with the files beside it.
 
 import "std/fs"
-import "../syntax/ast.lych"
-import "../check/state.lych"
-import "../check/types.lych"
-import "../syntax/lexer.lych"
-import "load.lych"
-import "names.lych"
-import "../syntax/parser.lych"
-import "../paths/paths.lych"
+import "../check"
+import "../paths"
+import "../syntax"
+import "../tree"
 
 // A file of a package before it is loaded, or one that is loaded already.
-struct LdMember {
+struct Member {
 	path str
 	id str
 	src str
-	parsed PxParsed
+	parsed syntax.Parsed
 }
 
-fn ld_has_main(p PxParsed) bool {
+fn has_main(p syntax.Parsed) bool {
 	for it in p.unit.items {
 		match it.k {
 			ItFn(f) {
@@ -32,47 +28,47 @@ fn ld_has_main(p PxParsed) bool {
 }
 
 // Whether a file has tests alone, by its name: these are left out when the package is imported.
-fn ld_test_name(name str) bool {
+fn test_name(name str) bool {
 	return ends_with(name, "_test.lych") || ends_with(name, "_tests.lych")
 }
 
 // The names of the source files in a directory, in order.
-fn ld_dir_names(dir str) []str {
+fn dir_names(dir str) []str {
 	names := list_dir(dir) or []
 	return filter(names, n => ends_with(n, ".lych") && !starts_with(n, "."))
 }
 
 // The files of the package in a directory: all but programs, which define `main`, and but tests
 // unless they are asked for.
-fn ld_members(l PxLoader, dir str, tests bool) []LdMember {
-	out := make([]LdMember, 0)
-	for n in ld_dir_names(dir) {
+fn ld_members(l Loader, dir str, tests bool) []Member {
+	out := make([]Member, 0)
+	for n in dir_names(dir) {
 		path := n
-		if dir != "." { path = px_join(dir, n) }
+		if dir != "." { path = paths.px_join(dir, n) }
 		id := ld_key(path)
 		if has(l.user_ids, id) {
 			p := l.prog.parses[l.user_ids[id]]
-			if !ld_has_main(p) { append(out, LdMember{path: path, id: id, parsed: p}) }
+			if !has_main(p) { append(out, Member{path: path, id: id, parsed: p}) }
 			continue
 		}
-		if ld_test_name(n) && !tests { continue }
-		src := ld_open_text(l, id, path) catch e {
-			ld_diag(l, replace(path, "\\", "/"), px_pos(1, 1), "E002", "cannot read file: ${e}", "")
+		if test_name(n) && !tests { continue }
+		src := open_text(l, id, path) catch e {
+			diag(l, replace(path, "\\", "/"), tree.pos(1, 1), "E002", "cannot read file: ${e}", "")
 			continue
 		}
-		p := ld_parse(l, replace(path, "\\", "/"), src, false)
-		if ld_has_main(p) {
+		p := parse(l, replace(path, "\\", "/"), src, false)
+		if has_main(p) {
 			append(l.prog.programs, p)
 			continue
 		}
-		append(out, LdMember{path: path, id: id, src: src, parsed: p})
+		append(out, Member{path: path, id: id, src: src, parsed: p})
 	}
 	return out
 }
 
 // Loads the package in a directory unless it is loaded: the index of its first file, -2 after
 // an error, -3 when it has no files.
-fn ld_package(l PxLoader, dir str, tests bool) int {
+fn package(l Loader, dir str, tests bool) int {
 	key := ld_key(dir)
 	for k, p in l.prog.packages {
 		if p.key == key { return l.prog.packages[k].files[0] }
@@ -83,7 +79,7 @@ fn ld_package(l PxLoader, dir str, tests bool) int {
 	members := ld_members(l, clean, tests)
 	if len(l.diags) > before && l.ide == none { return -2 }
 	if len(members) == 0 { return -3 }
-	p := PxPackage{key: key, path: clean}
+	p := check.Package{key: key, path: clean}
 	append(l.prog.packages, p)
 	nth := len(l.prog.packages) - 1
 	first := l.user_ids[members[0].id] or len(l.prog.files)
@@ -93,7 +89,7 @@ fn ld_package(l PxLoader, dir str, tests bool) int {
 		if !has(l.user_ids, m.id) {
 			l.user_ids[m.id] = len(l.prog.files)
 			append(l.seen, m.id)
-			if !ld_add_parsed(l, replace(m.path, "\\", "/"), m.src, m.parsed, false, px_dir(m.path)) { return -2 }
+			if !add_parsed(l, replace(m.path, "\\", "/"), m.src, m.parsed, false, paths.dir(m.path)) { return -2 }
 		}
 		f := l.user_ids[m.id]
 		l.prog.package_of[f] = nth
@@ -103,18 +99,18 @@ fn ld_package(l PxLoader, dir str, tests bool) int {
 }
 
 // Loads the package that an import names, as ld_import does, and leaves its name in l.named.
-fn ld_import_package(l PxLoader, dir str, path str, from str, pos int, aliased bool) int {
-	name := px_package_name(path)
+fn import_package(l Loader, dir str, path str, from str, pos int, aliased bool) int {
+	name := syntax.package_name(path)
 	if name == "" {
 		if !aliased {
-			ld_diag(l, from, pos, "E002", "the directory of \"${path}\" has no name that Lychee can use", "give it one: `import \"${path}\" as ${px_alias_for(path)}`")
+			diag(l, from, pos, "E002", "the directory of \"${path}\" has no name that Lychee can use", "give it one: `import \"${path}\" as ${check.alias_for(path)}`")
 			return -2
 		}
 		name = "_"
 	}
-	file := ld_package(l, dir, false)
+	file := package(l, dir, false)
 	if file == -3 {
-		ld_diag(l, from, pos, "E002", "the directory '${replace(dir, "\\", "/")}' has no files for a package", "a package is the .lych files of a directory without `main`; tests (*_test.lych) do not count")
+		diag(l, from, pos, "E002", "the directory '${replace(dir, "\\", "/")}' has no files for a package", "a package is the .lych files of a directory without `main`; tests (*_test.lych) do not count")
 		return -2
 	}
 	l.named = name
@@ -122,16 +118,16 @@ fn ld_import_package(l PxLoader, dir str, path str, from str, pos int, aliased b
 }
 
 // Loads the files beside the main file as one package with it, unless that is a program.
-fn ld_beside_main(l PxLoader, path str, tests bool) {
-	if ld_has_main(l.prog.parses[l.main_file]) { return }
-	dir := px_dir(path)
+fn beside_main(l Loader, path str, tests bool) {
+	if has_main(l.prog.parses[l.main_file]) { return }
+	dir := paths.dir(path)
 	if dir == "" { dir = "." }
-	ld_package(l, dir, tests)
+	package(l, dir, tests)
 }
 
 // Whether a file given alone needs the files beside it: it has no `main`, and an error in it is
 // about a name that one of them defines.
-fn ld_needs_package(path str, prog PxProgram, diags []PxDiag) bool {
+fn needs_package(path str, prog check.Program, diags []syntax.Diag) bool {
 	shown := replace(path, "\\", "/")
 	missing := make(map[str]bool)
 	for d in diags {
@@ -145,19 +141,19 @@ fn ld_needs_package(path str, prog PxProgram, diags []PxDiag) bool {
 		if f.name == "main" && prog.files[f.file] == shown { return false }
 	}
 	names := keys(missing)
-	dir := px_dir(path)
+	dir := paths.dir(path)
 	from := dir
 	if from == "" { from = "." }
-	for n in ld_dir_names(from) {
-		other := px_join(dir, n)
+	for n in dir_names(from) {
+		other := paths.px_join(dir, n)
 		if ld_key(other) == ld_key(path) { continue }
 		// Most files do not even have the word, and need no parse.
 		src := read_file(other) or ""
 		if !any(names, m => contains(src, m)) { continue }
-		p := px_parse_outline(src, n)
-		if ld_has_main(p) { continue }
+		p := syntax.parse_outline(src, n)
+		if has_main(p) { continue }
 		for it in p.unit.items {
-			for d in px_defined(it.k) {
+			for d in syntax.defined(it.k) {
 				if has(missing, d) { return true }
 			}
 		}

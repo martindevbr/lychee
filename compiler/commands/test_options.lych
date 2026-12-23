@@ -5,15 +5,12 @@
 // constant, which lies in the data section and so is one for all threads. The table that says
 // which byte is which statement is a text constant too, read when the tests are done.
 
-import "../syntax/ast.lych"
-import "../check/state.lych"
-import "../syntax/lexer.lych"
-import "../load/load.lych"
-import "../syntax/parser.lych"
-import "../tree/tast.lych"
-import "../tree/tast_walk.lych"
+import "../check"
+import "../load"
+import "../syntax"
+import "../tree"
 
-struct ToOptions {
+struct Options {
 	// run only the tests with this text in their names, in upper or lower case; "" for all
 	only str
 	slow bool
@@ -21,13 +18,13 @@ struct ToOptions {
 	coverage bool
 	// where random() starts in each test, or "" for a new place each time
 	seed str
-	// set by to_entry: the program has no test with that name
+	// set by entry: the program has no test with that name
 	missed bool
 }
 
 // Takes the options out of the words after `test`, wherever they stand, and leaves the files.
-fn to_parse(words []str) !ToOptions {
-	o := ToOptions{}
+fn parse(words []str) !Options {
+	o := Options{}
 	k := 0
 	while k < len(words) {
 		w := words[k]
@@ -58,7 +55,7 @@ fn to_parse(words []str) !ToOptions {
 
 // Puts the entry function for these options in the place of the loader's. The tests that are
 // left out are still checked, but not compiled. Fails when none is left.
-fn to_entry(prog PxProgram, o ToOptions) ! {
+fn entry(prog check.Program, o Options) ! {
 	file := len(prog.files) - 1
 	src := make([]byte, 0)
 	names := make([]str, 0)
@@ -71,7 +68,7 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 		append(names, f.test_name)
 		if !contains(lower(f.test_name), lower(o.only)) { continue }
 		chosen += 1
-		push(src, "\t__run_test(t, \"${ld_escape_source(f.test_name)}\", ${f.name})\n")
+		push(src, "\t__run_test(t, \"${load.escape_source(f.test_name)}\", ${f.name})\n")
 	}
 	if chosen == 0 && o.only != "" {
 		o.missed = true
@@ -107,17 +104,17 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 	push(src, guard)
 	// Names of the program and of this code must not meet.
 	if o.coverage { push(src, replace(replace(embed("test_cover.txt") + embed("cover_report.lych"), "cr_", "__cr_"), "CrFile", "__CrFile")) }
-	r := px_parse(str(src), "<entry>")
-	if len(r.diags) > 0 { fail "internal: ${px_diag_text(r.diags[0])}" }
+	r := syntax.parse(str(src), "<entry>")
+	if len(r.diags) > 0 { fail "internal: ${syntax.diag_text(r.diags[0])}" }
 	prog.parses[file] = r
 	prog.funcs = filter(prog.funcs, f => f.file != file)
 	for it in r.unit.items {
-		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
+		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
 			ItFn(f) {
-				if b := f.body { append(prog.funcs, PxPFunc{name: f.name, tparams: f.tparams, params: map(f.params, p => p.name), ptys: map(f.params, p => p.ty), ret: f.ret, fallible: f.fallible, body: b, file: file, pos: pos, sym: f.name}) }
+				if b := f.body { append(prog.funcs, check.PFunc{name: f.name, tparams: f.tparams, params: map(f.params, p => p.name), ptys: map(f.params, p => p.ty), ret: f.ret, fallible: f.fallible, body: b, file: file, pos: pos, sym: f.name}) }
 			}
-			ItStruct(name, tps, ms, _) { append(prog.structs, PxPStruct{name: name, tparams: tps, fields: map(ms, m => m.name), ftys: map(ms, m => m.types[0]), file: file, pos: pos}) }
+			ItStruct(name, tps, ms, _) { append(prog.structs, check.PStruct{name: name, tparams: tps, fields: map(ms, m => m.name), ftys: map(ms, m => m.types[0]), file: file, pos: pos}) }
 			else { }
 		}
 	}
@@ -125,66 +122,66 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 
 // ---- coverage ----
 
-struct ToCover {
+struct Cover {
 	// the function being marked: its file, and the byte of each statement by file and position
 	file int
 	at map[int]int
 	// line of each byte, by file
-	points []ToPoint
+	points []Point
 }
 
-struct ToPoint {
+struct Point {
 	file int
 	pos int
 	bit int
 }
 
-fn to_mark(cv ToCover, body []PxTS) {
+fn mark(cv Cover, body []tree.TS) {
 	old := body[..]
 	while len(body) > 0 { remove(body, len(body) - 1) }
 	for s in old {
 		key := (cv.file << 48) | s.pos
 		if !has(cv.at, key) {
 			cv.at[key] = len(cv.points)
-			append(cv.points, ToPoint{file: cv.file, pos: s.pos, bit: len(cv.points)})
+			append(cv.points, Point{file: cv.file, pos: s.pos, bit: len(cv.points)})
 		}
-		call := PxTE{k: TeCall("__cover_hit", [PxTE{k: TeInt(cv.at[key]), ty: TY_INT, pos: s.pos}]), ty: TY_VOID, pos: s.pos}
-		append(body, PxTS{k: TsExpr(call), pos: s.pos})
+		call := tree.TE{k: tree.TeCall("__cover_hit", [tree.TE{k: tree.TeInt(cv.at[key]), ty: tree.TY_INT, pos: s.pos}]), ty: tree.TY_VOID, pos: s.pos}
+		append(body, tree.TS{k: tree.TsExpr(call), pos: s.pos})
 		append(body, s)
 	}
 }
 
 // Marks the blocks inside a statement; the walk then goes into them.
-fn to_mark_inside(cv ToCover, s PxTS) {
+fn mark_inside(cv Cover, s tree.TS) {
 	match s.k {
 		TsIf(_, a, b) {
-			to_mark(cv, a)
-			to_mark(cv, b)
+			mark(cv, a)
+			mark(cv, b)
 		}
 		TsIfLet(_, _, _, a, b) {
-			to_mark(cv, a)
-			to_mark(cv, b)
+			mark(cv, a)
+			mark(cv, b)
 		}
-		TsWhile(_, b) { to_mark(cv, b) }
-		TsForEach(_, _, _, _, b) { to_mark(cv, b) }
-		TsForRange(_, _, _, _, _, b) { to_mark(cv, b) }
+		TsWhile(_, b) { mark(cv, b) }
+		TsForEach(_, _, _, _, b) { mark(cv, b) }
+		TsForRange(_, _, _, _, _, b) { mark(cv, b) }
 		TsMatch(_, arms, _, els, _) {
-			for a in arms { to_mark(cv, a.body) }
-			to_mark(cv, els)
+			for a in arms { mark(cv, a.body) }
+			mark(cv, els)
 		}
 		else { }
 	}
 }
 
-fn to_mark_catch(cv ToCover, e PxTE) {
+fn mark_catch(cv Cover, e tree.TE) {
 	match e.k {
-		TeCatch(_, _, _, body) { to_mark(cv, body) }
+		TeCatch(_, _, _, body) { mark(cv, body) }
 		else { }
 	}
 }
 
 // The function or test of a file in which a line is, by the order of the text.
-struct ToPart {
+struct Part {
 	name str
 	line int
 	is_test bool
@@ -192,16 +189,16 @@ struct ToPart {
 	body bool
 }
 
-fn to_parts(p PxParsed) []ToPart {
-	out := make([]ToPart, 0)
+fn to_parts(p syntax.Parsed) []Part {
+	out := make([]Part, 0)
 	for it in p.unit.items {
 		line := p.ids.lines[it.id]
 		match it.k {
 			ItFn(f) {
-				if b := f.body { append(out, ToPart{name: f.name, line: line, body: len(b.stmts) > 0}) }
+				if b := f.body { append(out, Part{name: f.name, line: line, body: len(b.stmts) > 0}) }
 			}
-			ItTest(n, _) { append(out, ToPart{name: n, line: line, is_test: true}) }
-			else { append(out, ToPart{line: line}) }
+			ItTest(n, _) { append(out, Part{name: n, line: line, is_test: true}) }
+			else { append(out, Part{line: line}) }
 		}
 	}
 	return out
@@ -209,13 +206,13 @@ fn to_parts(p PxParsed) []ToPart {
 
 // Marks the statements of the program's own files, and writes the table for the report: for
 // each file `F path`, for each function `N name` and then `line:column byte` for its statements.
-fn to_cover(prog PxProgram, out PxTProg) {
-	cv := ToCover{at: make(map[int]int)}
+fn cover(prog check.Program, out tree.TProg) {
+	cv := Cover{at: make(map[int]int)}
 	for f in out.funcs {
 		if out.trusted[f.file] || f.is_ext { continue }
 		cv.file = f.file
-		to_mark(cv, f.body)
-		lw_walk(cv, f.body, (c, s) => to_mark_inside(c, s), (c, e) => to_mark_catch(c, e))
+		mark(cv, f.body)
+		tree.walk(cv, f.body, (c, s) => mark_inside(c, s), (c, e) => mark_catch(c, e))
 	}
 	sort(cv.points, (a, b) => a.file < b.file || (a.file == b.file && a.pos < b.pos))
 	table := make([]byte, 0)
@@ -228,19 +225,19 @@ fn to_cover(prog PxProgram, out PxTProg) {
 			end := 1 << 40
 			if i + 1 < len(parts) { end = parts[i + 1].line }
 			if part.body { push(table, "N ${part.name}\n") }
-			while k < len(cv.points) && cv.points[k].file == file && px_pos_line(cv.points[k].pos) < end {
-				if part.body { push(table, "${px_pos_line(cv.points[k].pos)}:${px_pos_col(cv.points[k].pos)} ${cv.points[k].bit}\n") }
+			while k < len(cv.points) && cv.points[k].file == file && tree.pos_line(cv.points[k].pos) < end {
+				if part.body { push(table, "${tree.pos_line(cv.points[k].pos)}:${tree.pos_col(cv.points[k].pos)} ${cv.points[k].bit}\n") }
 				k += 1
 			}
 		}
 	}
 	for f in out.funcs {
-		if f.name == "__cover_bytes" { to_constant(f, repeat("0", len(cv.points))) }
-		if f.name == "__cover_table" { to_constant(f, str(table)) }
+		if f.name == "__cover_bytes" { constant(f, repeat("0", len(cv.points))) }
+		if f.name == "__cover_table" { constant(f, str(table)) }
 	}
 }
 
 // Makes a function without parameters return a text.
-fn to_constant(f PxTFunc, text str) {
-	f.body[0] = PxTS{k: TsReturn(PxTE{k: TeStr(text), ty: TY_STR, pos: f.pos}), pos: f.pos}
+fn constant(f tree.TFunc, text str) {
+	f.body[0] = tree.TS{k: tree.TsReturn(tree.TE{k: tree.TeStr(text), ty: tree.TY_STR, pos: f.pos}), pos: f.pos}
 }

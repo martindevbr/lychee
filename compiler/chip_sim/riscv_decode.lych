@@ -1,6 +1,6 @@
-// Decodes instructions of RV32IMC, for the simulator. Written from the manual and not from rv_enc.lych, so that each checks the other.
+// Decodes instructions of RV32IMC, for the simulator. Written from the manual and not from riscv/enc.lych, so that each checks the other.
 
-// Kinds of instructions; the order is for the search in rv_sim.lych.
+// Kinds of instructions; the order is for the search in riscv.lych.
 const RD_ADDI = 1
 const RD_ADD = 2
 const RD_LW = 3
@@ -137,7 +137,7 @@ fn _made(op int, rd int, rs1 int, rs2 int, imm int) RdInst {
 }
 
 // A compressed instruction as the full one that it stands for.
-fn rd_half(h int) RdInst {
+fn half(h int) RdInst {
 	none_ := _made(RD_NONE, 0, 0, 0, 0)
 	f3 := _bits(h, 15, 13)
 	full := _bits(h, 11, 7)
@@ -214,5 +214,5 @@ fn rd_half(h int) RdInst {
 // The instruction whose first four bytes are w.
 fn rd_decode(w int) RdInst {
 	if w & 3 == 3 { return rd_word(w) }
-	return rd_half(w & 0xFFFF)
+	return half(w & 0xFFFF)
 }

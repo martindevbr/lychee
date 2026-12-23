@@ -2,14 +2,8 @@
 
 import "std/host"
 import "std/math"
-import "../ir/ir.lych"
-import "state.lych"
-import "code.lych"
-import "shadow.lych"
-import "call.lych"
-import "secret.lych"
-import "host.lych"
-import "../opt/fold.lych"
+import "../ir"
+import "../opt"
 
 // Eight bytes of plain memory in the map of the checking mode, and the header of a block.
 const VR_PLAIN = 0x0101010101010101
@@ -20,9 +14,9 @@ const VR_HEADER = 0x04040404
 fn _load(vm Vm, a int, size int) ?int {
 	how := VU_READ
 	if size == 1 { how = VU_BYTE }
-	i := vm_may(vm, a, size, how)
+	i := may(vm, a, size, how)
 	if i < 0 {
-		vm_fault(vm, "invalid memory access")
+		fault(vm, "invalid memory access")
 		return none
 	}
 	if size == 1 { return int(vm.mem[i]) }
@@ -33,9 +27,9 @@ fn _load(vm Vm, a int, size int) ?int {
 fn _store(vm Vm, a int, size int, v int) {
 	how := VU_WRITE
 	if size == 1 { how = VU_PUT_BYTE }
-	i := vm_may(vm, a, size, how)
+	i := may(vm, a, size, how)
 	if i < 0 {
-		vm_fault(vm, "invalid memory access")
+		fault(vm, "invalid memory access")
 	} else if size == 1 {
 		vm.mem[i] = byte(v)
 	} else if size == 4 {
@@ -47,69 +41,69 @@ fn _store(vm Vm, a int, size int, v int) {
 
 // The operations without a form of their own. Division by zero is looked at before.
 fn _other(op int, cc int, x int, y int) int {
-	if op == IB_DIV {
+	if op == ir.IB_DIV {
 		if y == -1 { return wrapping_sub(0, x) }
 		return x / y
 	}
-	if op == IB_REM {
+	if op == ir.IB_REM {
 		if y == -1 { return 0 }
 		return x % y
 	}
-	if op == IB_MIN { return min(x, y) }
-	if op == IB_MAX { return max(x, y) }
-	if op == IB_MULH { return op_mulh(x, y) }
-	if op == IB_ROL32 {
+	if op == ir.IB_MIN { return min(x, y) }
+	if op == ir.IB_MAX { return max(x, y) }
+	if op == ir.IB_MULH { return opt.mulh(x, y) }
+	if op == ir.IB_ROL32 {
 		low := x & 0xFFFFFFFF
 		return (low << (y & 31) | low >> (32 - (y & 31))) & 0xFFFFFFFF
 	}
 	a := float_from_bits(x)
 	b := float_from_bits(y)
-	if op == IB_FADD { return float_bits(a + b) }
-	if op == IB_FSUB { return float_bits(a - b) }
-	if op == IB_FMUL { return float_bits(a * b) }
-	if op == IB_FDIV { return float_bits(a / b) }
+	if op == ir.IB_FADD { return float_bits(a + b) }
+	if op == ir.IB_FSUB { return float_bits(a - b) }
+	if op == ir.IB_FMUL { return float_bits(a * b) }
+	if op == ir.IB_FDIV { return float_bits(a / b) }
 	yes := false
-	if cc == CC_EQ { yes = a == b }
-	if cc == CC_NE { yes = a != b }
-	if cc == CC_LT { yes = a < b }
-	if cc == CC_LE { yes = a <= b }
-	if cc == CC_GT { yes = a > b }
-	if cc == CC_GE { yes = a >= b }
+	if cc == ir.CC_EQ { yes = a == b }
+	if cc == ir.CC_NE { yes = a != b }
+	if cc == ir.CC_LT { yes = a < b }
+	if cc == ir.CC_LE { yes = a <= b }
+	if cc == ir.CC_GT { yes = a > b }
+	if cc == ir.CC_GE { yes = a >= b }
 	if yes { return 1 }
 	return 0
 }
 
 fn _unary(op int, x int) int {
-	if op == IU_NEG { return wrapping_sub(0, x) }
-	if op == IU_NOT { return x ^ 1 }
-	if op == IU_FNEG { return x ^ (1 << 63) }
-	if op == IU_I2F { return float_bits(float(x)) }
-	if op == IU_SEXT32 { return (x << 32) >> 32 }
+	if op == ir.IU_NEG { return wrapping_sub(0, x) }
+	if op == ir.IU_NOT { return x ^ 1 }
+	if op == ir.IU_FNEG { return x ^ (1 << 63) }
+	if op == ir.IU_I2F { return float_bits(float(x)) }
+	if op == ir.IU_SEXT32 { return (x << 32) >> 32 }
 	a := float_from_bits(x)
-	if op == IU_SQRT { return float_bits(sqrt(a)) }
+	if op == ir.IU_SQRT { return float_bits(sqrt(a)) }
 	// Not a number, and what does not fit, give the smallest int, as the processor does.
 	if !(a >= -9223372036854775808.0 && a < 9223372036854775808.0) { return 1 << 63 }
 	return int(a)
 }
 
 // Runs the current thread until it waits, ends, or has had its turn.
-fn vm_slice(vm Vm) {
+fn slice(vm Vm) {
 	th := vm_me(vm)
 	me := vm.cur
-	budget := VM_SLICE
+	budget := SLICE
 	code := vm.code
 	regs := th.regs
 	mem := vm.mem
 	map := vm.shadow.map
 	check := vm.check
 	follow := vm.secrets.on
-	ip := vm_top(th, VF_IP)
-	b := vm_top(th, VF_BASE)
+	ip := top(th, VF_IP)
+	b := top(th, VF_BASE)
 	while true {
 		budget -= 1
 		if budget <= 0 { break }
 		if follow {
-			vm_set_top(th, VF_IP, ip)
+			set_top(th, VF_IP, ip)
 			vm_follow(vm)
 		}
 		op := code[ip]
@@ -119,14 +113,14 @@ fn vm_slice(vm Vm) {
 		if op < VO_ADD {
 			if op < VO_STORE {
 				if op == VO_LOAD {
-					i := wrapping_add(regs[b + code[ip + 2]], code[ip + 3] - VM_BASE)
+					i := wrapping_add(regs[b + code[ip + 2]], code[ip + 3] - BASE)
 					if i >= 0 && i <= len(mem) - 8 && (!check || mem_get64(map, i) == VR_PLAIN) {
 						regs[b + code[ip + 1]] = mem_get64(mem, i)
 						ip += 4
 						continue
 					}
-					vm_set_top(th, VF_IP, ip + 4)
-					if v := _load(vm, wrapping_add(i, VM_BASE), 8) {
+					set_top(th, VF_IP, ip + 4)
+					if v := _load(vm, wrapping_add(i, BASE), 8) {
 						regs[b + code[ip + 1]] = v
 						ip += 4
 						continue
@@ -141,14 +135,14 @@ fn vm_slice(vm Vm) {
 					ip += 3
 					continue
 				} else {
-					i := wrapping_add(regs[b + code[ip + 2]], code[ip + 3] - VM_BASE)
+					i := wrapping_add(regs[b + code[ip + 2]], code[ip + 3] - BASE)
 					if i >= 0 && i < len(mem) && (!check || map[i] == VS_RW) {
 						regs[b + code[ip + 1]] = int(mem[i])
 						ip += 4
 						continue
 					}
-					vm_set_top(th, VF_IP, ip + 4)
-					if v := _load(vm, wrapping_add(i, VM_BASE), 1) {
+					set_top(th, VF_IP, ip + 4)
+					if v := _load(vm, wrapping_add(i, BASE), 1) {
 						regs[b + code[ip + 1]] = v
 						ip += 4
 						continue
@@ -156,7 +150,7 @@ fn vm_slice(vm Vm) {
 					out = 1
 				}
 			} else if op < VO_LOADX {
-				i := wrapping_add(regs[b + code[ip + 1]], code[ip + 2] - VM_BASE)
+				i := wrapping_add(regs[b + code[ip + 1]], code[ip + 2] - BASE)
 				v := regs[b + code[ip + 3]]
 				if op == VO_STORE {
 					if i >= 0 && i <= len(mem) - 8 && (!check || mem_get64(map, i) == VR_PLAIN) {
@@ -164,23 +158,23 @@ fn vm_slice(vm Vm) {
 						ip += 4
 						continue
 					}
-					vm_set_top(th, VF_IP, ip + 4)
-					_store(vm, wrapping_add(i, VM_BASE), 8, v)
+					set_top(th, VF_IP, ip + 4)
+					_store(vm, wrapping_add(i, BASE), 8, v)
 				} else {
 					if i >= 0 && i < len(mem) && (!check || map[i] == VS_RW) {
 						mem[i] = byte(v)
 						ip += 4
 						continue
 					}
-					vm_set_top(th, VF_IP, ip + 4)
-					_store(vm, wrapping_add(i, VM_BASE), 1, v)
+					set_top(th, VF_IP, ip + 4)
+					_store(vm, wrapping_add(i, BASE), 1, v)
 				}
 				out = 1
 			} else if op < VO_LOAD4 {
 				// With an index: d a index scale offset, or a index scale offset v.
 				k := 1
 				if op < VO_STOREX { k = 2 }
-				i := wrapping_add(wrapping_add(regs[b + code[ip + k]], wrapping_mul(regs[b + code[ip + k + 1]], code[ip + k + 2])), code[ip + k + 3] - VM_BASE)
+				i := wrapping_add(wrapping_add(regs[b + code[ip + k]], wrapping_mul(regs[b + code[ip + k + 1]], code[ip + k + 2])), code[ip + k + 3] - BASE)
 				if op & 1 == 0 {
 					if i >= 0 && i <= len(mem) - 8 && (!check || mem_get64(map, i) == VR_PLAIN) {
 						if k == 2 { regs[b + code[ip + 1]] = mem_get64(mem, i) } else { mem_put64(mem, i, regs[b + code[ip + 5]]) }
@@ -194,8 +188,8 @@ fn vm_slice(vm Vm) {
 				}
 				size := 8
 				if op & 1 == 1 { size = 1 }
-				vm_set_top(th, VF_IP, ip + 6)
-				i = wrapping_add(i, VM_BASE)
+				set_top(th, VF_IP, ip + 6)
+				i = wrapping_add(i, BASE)
 				if k == 1 {
 					_store(vm, i, size, regs[b + code[ip + 5]])
 				} else if v := _load(vm, i, size) {
@@ -205,7 +199,7 @@ fn vm_slice(vm Vm) {
 			} else if op >= VO_LOADG {
 				at := code[ip + 2]
 				if op == VO_STOREG { at = code[ip + 1] }
-				i := th.gb + at - VM_BASE
+				i := th.gb + at - BASE
 				quick := i >= 0 && i <= len(mem) - 8 && (!check || mem_get64(map, i) == VR_PLAIN)
 				if op == VO_LOADG && quick {
 					regs[b + code[ip + 1]] = mem_get64(mem, i)
@@ -217,16 +211,16 @@ fn vm_slice(vm Vm) {
 					ip += 3
 					continue
 				}
-				vm_set_top(th, VF_IP, ip + 3)
+				set_top(th, VF_IP, ip + 3)
 				if op == VO_STOREG {
-					_store(vm, i + VM_BASE, 8, regs[b + code[ip + 2]])
-				} else if v := _load(vm, i + VM_BASE, 8) {
+					_store(vm, i + BASE, 8, regs[b + code[ip + 2]])
+				} else if v := _load(vm, i + BASE, 8) {
 					regs[b + code[ip + 1]] = v
 				}
 				out = 1
 			} else {
 				i := wrapping_add(wrapping_add(regs[b + code[ip + 2]], wrapping_mul(regs[b + code[ip + 3]], code[ip + 4])), code[ip + 5])
-				vm_set_top(th, VF_IP, ip + 6)
+				set_top(th, VF_IP, ip + 6)
 				if op == VO_STORE4 {
 					_store(vm, i, 4, regs[b + code[ip + 1]])
 				} else if v := _load(vm, i, 4) {
@@ -272,21 +266,21 @@ fn vm_slice(vm Vm) {
 					over = ((x ^ y) & (x ^ r)) < 0
 				} else {
 					r = wrapping_mul(x, y)
-					over = op_mul_over(x, y)
+					over = opt.mul_over(x, y)
 				}
 				if !over {
 					regs[b + code[ip + 1]] = r
 					ip += 5
 					continue
 				}
-				vm_set_top(th, VF_IP, ip + 5)
-				vm_trap(vm, vm.ovf_msg, code[ip + 4])
+				set_top(th, VF_IP, ip + 5)
+				trap(vm, vm.ovf_msg, code[ip + 4])
 				out = 1
 			} else if op < VO_BIN {
 				y := code[ip + 3]
 				if op & 1 == 0 { y = regs[b + y] }
 				r := 0
-				if ir_eval(code[ip + 4], regs[b + code[ip + 2]], y) { r = 1 }
+				if ir.eval(code[ip + 4], regs[b + code[ip + 2]], y) { r = 1 }
 				regs[b + code[ip + 1]] = r
 				ip += 5
 				continue
@@ -296,13 +290,13 @@ fn vm_slice(vm Vm) {
 				continue
 			} else {
 				y := regs[b + code[ip + 3]]
-				if y != 0 || (code[ip + 4] != IB_DIV && code[ip + 4] != IB_REM) {
+				if y != 0 || (code[ip + 4] != ir.IB_DIV && code[ip + 4] != ir.IB_REM) {
 					regs[b + code[ip + 1]] = _other(code[ip + 4], code[ip + 5], regs[b + code[ip + 2]], y)
 					ip += 6
 					continue
 				}
-				vm_set_top(th, VF_IP, ip + 6)
-				vm_fault(vm, "division by zero")
+				set_top(th, VF_IP, ip + 6)
+				fault(vm, "division by zero")
 				out = 1
 			}
 		} else if op < VO_JMP {
@@ -321,7 +315,7 @@ fn vm_slice(vm Vm) {
 				}
 			} else {
 				if op == VO_BRU { y = regs[b + y] }
-				yes = ir_eval(code[ip + 5], x, y)
+				yes = ir.eval(code[ip + 5], x, y)
 			}
 			if yes { ip = code[ip + 3] } else { ip = code[ip + 4] }
 			continue
@@ -331,13 +325,13 @@ fn vm_slice(vm Vm) {
 			if op == VO_TRAP { y = regs[b + y] }
 			cc := code[ip + 3]
 			stop := false
-			if cc == CC_UGE && x >= 0 && y >= 0 { stop = x >= y } else { stop = ir_eval(cc, x, y) }
+			if cc == ir.CC_UGE && x >= 0 && y >= 0 { stop = x >= y } else { stop = ir.eval(cc, x, y) }
 			if !stop {
 				ip += 6
 				continue
 			}
-			vm_set_top(th, VF_IP, ip + 6)
-			vm_trap(vm, code[ip + 4], code[ip + 5])
+			set_top(th, VF_IP, ip + 6)
+			trap(vm, code[ip + 4], code[ip + 5])
 			out = 1
 		} else if op == VO_JMP {
 			ip = code[ip + 1]
@@ -345,18 +339,18 @@ fn vm_slice(vm Vm) {
 		} else if op == VO_CALL || op == VO_CALLV {
 			n := code[ip + 5]
 			f := code[ip + 1]
-			if op == VO_CALLV { f = vm_func_at(vm, regs[b + f]) }
+			if op == VO_CALLV { f = func_at(vm, regs[b + f]) }
 			next := ip + 7 + n
-			vm_set_top(th, VF_IP, next)
-			vm_set_top(th, VF_AT, code[ip + 4])
+			set_top(th, VF_IP, next)
+			set_top(th, VF_AT, code[ip + 4])
 			if f < 0 {
-				vm_fault(vm, "invalid memory access")
+				fault(vm, "invalid memory access")
 			} else {
 				if code[ip + 3] >= 0 { regs[b + code[ip + 3]] = 0 }
-				if vm.natives[f] == 0 && vm.starts[f] >= 0 && th.used < VM_MAX_FRAMES * VF_SIZE && !follow {
+				if vm.natives[f] == 0 && vm.starts[f] >= 0 && th.used < MAX_FRAMES * VF_SIZE && !follow {
 					// The common case: a new frame for a function that was decoded.
 					start := vm.starts[f]
-					base := b + vm_top(th, VF_REGS)
+					base := b + top(th, VF_REGS)
 					size := code[start - 1]
 					while len(regs) < base + size { append(regs, 0) }
 					mask := code[ip + 6]
@@ -383,7 +377,7 @@ fn vm_slice(vm Vm) {
 					if k >= 62 || (code[ip + 6] >> k) & 1 == 0 { v = regs[b + v] }
 					append(args, v)
 				}
-				vm_call(vm, f, args, code[ip + 2], code[ip + 3], 0)
+				call(vm, f, args, code[ip + 2], code[ip + 3], 0)
 			}
 			out = 1
 		} else if op == VO_RET {
@@ -402,7 +396,7 @@ fn vm_slice(vm Vm) {
 				th.used = at
 				continue
 			}
-			vm_set_top(th, VF_IP, ip)
+			set_top(th, VF_IP, ip)
 			vm_return(vm, code[ip + 1], code[ip + 2])
 			out = 1
 		} else if op == VO_RETAIN || op == VO_RELEASE {
@@ -411,7 +405,7 @@ fn vm_slice(vm Vm) {
 				ip += 3
 				continue
 			}
-			i := wrapping_sub(p, 8 + VM_BASE)
+			i := wrapping_sub(p, 8 + BASE)
 			if i >= 0 && i + 4 <= len(mem) && (!check || mem_get32(map, i) == VR_HEADER) {
 				c := mem_get32(mem, i) + 1
 				if op == VO_RELEASE { c -= 2 }
@@ -420,25 +414,25 @@ fn vm_slice(vm Vm) {
 					ip += 3
 					continue
 				}
-				vm_set_top(th, VF_IP, ip + 3)
-				vm_set_top(th, VF_AT, 0)
-				vm_call(vm, vm.free, [p], -1, -1, 0)
+				set_top(th, VF_IP, ip + 3)
+				set_top(th, VF_AT, 0)
+				call(vm, vm.free, [p], -1, -1, 0)
 			} else {
-				vm_set_top(th, VF_IP, ip + 3)
+				set_top(th, VF_IP, ip + 3)
 				vm_count(vm, p, op == VO_RELEASE)
 			}
 			out = 1
 		} else if op == VO_COPY || op == VO_FILL {
-			vm_set_top(th, VF_IP, ip + 4)
+			set_top(th, VF_IP, ip + 4)
 			vm_block(vm, op == VO_COPY, regs[b + code[ip + 1]], regs[b + code[ip + 2]], regs[b + code[ip + 3]])
 			out = 1
 		} else {
 			w := make([]int, 0)
 			for k in 0..7 { append(w, regs[b + code[ip + 2 + k]]) }
-			vm_set_top(th, VF_IP, ip + 9)
-			if !vm_system(vm, w, code[ip + 1]) {
+			set_top(th, VF_IP, ip + 9)
+			if !system(vm, w, code[ip + 1]) {
 				// It has to wait: the same call again at the next turn.
-				vm_set_top(th, VF_IP, ip)
+				set_top(th, VF_IP, ip)
 				return
 			}
 			out = 1
@@ -448,9 +442,9 @@ fn vm_slice(vm Vm) {
 			mem = vm.mem
 			map = vm.shadow.map
 			follow = vm.secrets.on
-			ip = vm_top(th, VF_IP)
-			b = vm_top(th, VF_BASE)
+			ip = top(th, VF_IP)
+			b = top(th, VF_BASE)
 		}
 	}
-	vm_set_top(th, VF_IP, ip)
+	set_top(th, VF_IP, ip)
 }

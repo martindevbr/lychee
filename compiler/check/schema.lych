@@ -1,48 +1,44 @@
 // The JSON Schema of a type, for the descriptions of tools and answers in std/ai.
 
-import "../syntax/ast.lych"
-import "state.lych"
-import "tree.lych"
-import "types.lych"
-import "../tree/tast.lych"
+import "../tree"
 
 // __json_schema[T](): a text made here, of what json_decode[T] reads. It keeps to what the
 // services with checked answers take: every field is required, and an optional one may be null.
-fn ck_schema(c PxCk, t int, pos int) PxTE {
+fn schema(c Ck, t int, pos int) tree.TE {
 	out := make([]byte, 0)
-	bad := ck_schema_put(c, t, make([]str, 0), out)
+	bad := schema_put(c, t, make([]str, 0), out)
 	if bad == "" { return te_str(str(out), pos) }
-	ck_error(c, pos, "E012", "cannot describe ${ck_show(c, t)} to a model: ${bad}", "use str, int, float, bool, lists, optionals, enums and structs of these; a map as a list of structs with a key and a value, a tree as a flat list whose items name their parent")
+	error(c, pos, "E012", "cannot describe ${show(c, t)} to a model: ${bad}", "use str, int, float, bool, lists, optionals, enums and structs of these; a map as a list of structs with a key and a value, a tree as a flat list whose items name their parent")
 	return ck_bad(pos)
 }
 
 // Adds the schema of t to out. Returns what cannot be described, "" when all can. open has the
 // structs and enums around it.
-fn ck_schema_put(c PxCk, t int, open []str, out []byte) str {
+fn schema_put(c Ck, t int, open []str, out []byte) str {
 	tt := c.tt
-	plain := ck_schema_plain(t)
+	plain := schema_plain(t)
 	if plain != "" {
 		push(out, "{\"type\":\"${plain}\"}")
 		return ""
 	}
-	if tt_is_list(tt, t) {
+	if tree.tt_is_list(tt, t) {
 		push(out, "{\"type\":\"array\",\"items\":")
-		bad := ck_schema_put(c, tt.a[t], open, out)
+		bad := schema_put(c, tt.a[t], open, out)
 		push(out, "}")
 		return bad
 	}
-	if tt_is_opt(tt, t) {
-		of := ck_schema_plain(tt.a[t])
+	if tree.tt_is_opt(tt, t) {
+		of := schema_plain(tt.a[t])
 		if of != "" {
 			push(out, "{\"type\":[\"${of}\",\"null\"]}")
 			return ""
 		}
 		push(out, "{\"anyOf\":[")
-		bad := ck_schema_put(c, tt.a[t], open, out)
+		bad := schema_put(c, tt.a[t], open, out)
 		push(out, ",{\"type\":\"null\"}]}")
 		return bad
 	}
-	if !tt_is_named(tt, t) || tt.name[t] == "Json" { return "it has ${ck_show(c, t)}, whose keys are not known" }
+	if !tree.tt_is_named(tt, t) || tt.name[t] == "Json" { return "it has ${show(c, t)}, whose keys are not known" }
 	n := tt.name[t]
 	if contains(open, n) { return "${n} contains itself" }
 	inside := open[..]
@@ -53,7 +49,7 @@ fn ck_schema_put(c PxCk, t int, open []str, out []byte) str {
 		for k, f in c.s_fields[i] {
 			if k > 0 { push(out, ",") }
 			push(out, "\"${f}\":")
-			bad := ck_schema_put(c, c.s_ftys[i][k], inside, out)
+			bad := schema_put(c, c.s_ftys[i][k], inside, out)
 			if bad != "" { return bad }
 		}
 		push(out, "},\"required\":[${join(map(c.s_fields[i], f => "\"${f}\""), ",")}],\"additionalProperties\":false}")
@@ -70,7 +66,7 @@ fn ck_schema_put(c PxCk, t int, open []str, out []byte) str {
 		}
 		if len(tys) > 1 { return "variant '${v}' of ${n} holds several values; give it one struct" }
 		part := make([]byte, 0)
-		bad := ck_schema_put(c, tys[0], inside, part)
+		bad := schema_put(c, tys[0], inside, part)
 		if bad != "" { return bad }
 		append(parts, "{\"type\":\"object\",\"properties\":{\"${v}\":${str(part)}},\"required\":[\"${v}\"],\"additionalProperties\":false}")
 	}
@@ -83,10 +79,10 @@ fn ck_schema_put(c PxCk, t int, open []str, out []byte) str {
 	return ""
 }
 
-fn ck_schema_plain(t int) str {
-	if t == TY_INT || t == TY_BYTE { return "integer" }
-	if t == TY_FLOAT { return "number" }
-	if t == TY_BOOL { return "boolean" }
-	if t == TY_STR { return "string" }
+fn schema_plain(t int) str {
+	if t == tree.TY_INT || t == tree.TY_BYTE { return "integer" }
+	if t == tree.TY_FLOAT { return "number" }
+	if t == tree.TY_BOOL { return "boolean" }
+	if t == tree.TY_STR { return "string" }
 	return ""
 }

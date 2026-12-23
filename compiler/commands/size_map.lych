@@ -1,8 +1,8 @@
 // What the bytes of an executable are: the functions with their size and who calls them first, and the tables.
 
-import "../back/back.lych"
-import "../native/native.lych"
-import "../riscv/riscv.lych"
+import "../back"
+import "../native"
+import "../riscv"
 
 fn _row(size int, what str) str {
 	n := "${size}"
@@ -11,7 +11,7 @@ fn _row(size int, what str) str {
 }
 
 // The functions that lead to function f, from the start of the program on.
-fn _chain(p BkProg, f int) str {
+fn _chain(p back.Prog, f int) str {
 	names := make([]str, 0)
 	k := p.by[f]
 	while k >= 0 && len(names) < 40 {
@@ -23,7 +23,7 @@ fn _chain(p BkProg, f int) str {
 }
 
 // The image of a program for a chip.
-fn mp_image(img RvImage) str {
+fn image(img riscv.Image) str {
 	order := make([]int, 0)
 	for k, n in img.sizes {
 		if n > 0 { append(order, k) }
@@ -38,7 +38,7 @@ fn mp_image(img RvImage) str {
 
 // The program for Windows or Linux as `lychee map` prints it: largest first, all in bytes. build
 // makes the file.
-fn mp_text(g XmGen, build fn(XmOutput) []byte) str {
+fn text(g native.Gen, build fn(native.Output) []byte) str {
 	p := g.p
 	sizes := make([]int, len(p.funcs))
 	code := 0

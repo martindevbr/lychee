@@ -1,29 +1,26 @@
 // Writes blocks and instructions, and the reference counting of values.
 
-import "../ir/ir.lych"
-import "expr.lych"
-import "state.lych"
-import "../tree/tast.lych"
-import "../tree/tast_walk.lych"
+import "../ir"
+import "../tree"
 
 // ---- one function ----
 
-fn lw_block_new(l LwLower) int {
-	append(l.f.blocks, IrBlock{insts: [], depth: l.depth, cold: false})
+fn block_new(l Lower) int {
+	append(l.f.blocks, ir.Block{insts: [], depth: l.depth, cold: false})
 	return len(l.f.blocks) - 1
 }
 
 // Continues in block b, falling into it from the current one.
-fn lw_place(l LwLower, b int) {
-	if !l.dead { append(l.out, IrInst{op: IR_JMP, d: -1, x: b}) }
+fn place(l Lower, b int) {
+	if !l.dead { append(l.out, ir.Inst{op: ir.IR_JMP, d: -1, x: b}) }
 	append(l.order, b)
 	l.out = l.f.blocks[b].insts
 	l.dead = false
 }
 
-fn lw_emit(l LwLower, i IrInst) {
+fn emit(l Lower, i ir.Inst) {
 	if l.dead {
-		b := lw_block_new(l)
+		b := block_new(l)
 		append(l.order, b)
 		l.out = l.f.blocks[b].insts
 		l.dead = false
@@ -31,18 +28,18 @@ fn lw_emit(l LwLower, i IrInst) {
 	append(l.out, i)
 }
 
-fn lw_jmp(l LwLower, b int) {
-	lw_emit(l, IrInst{op: IR_JMP, d: -1, x: b})
+fn jmp(l Lower, b int) {
+	emit(l, ir.Inst{op: ir.IR_JMP, d: -1, x: b})
 	l.dead = true
 }
 
-fn lw_br(l LwLower, cc int, a int, b int, t int, e int) {
-	lw_emit(l, IrInst{op: IR_BR, sub: cc, d: -1, a: a, b: b, x: t, y: e})
+fn br(l Lower, cc int, a int, b int, t int, e int) {
+	emit(l, ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: t, y: e})
 	l.dead = true
 }
 
-fn lw_ret(l LwLower, v int, has_v bool, err int, has_err bool) {
-	i := IrInst{op: IR_RET, d: -1}
+fn lw_ret(l Lower, v int, has_v bool, err int, has_err bool) {
+	i := ir.Inst{op: ir.IR_RET, d: -1}
 	if has_v {
 		i.a = v
 		i.x = 1
@@ -51,13 +48,13 @@ fn lw_ret(l LwLower, v int, has_v bool, err int, has_err bool) {
 		i.b = err
 		i.y = 1
 	}
-	lw_emit(l, i)
+	emit(l, i)
 	l.dead = true
 }
 
 // Puts the blocks in placement order, cold ones last, and renumbers the jumps.
-fn lw_finish(l LwLower) IrFunc {
-	blocks := make([]IrBlock, 0)
+fn finish(l Lower) ir.Func {
+	blocks := make([]ir.Block, 0)
 	to := make([]int, len(l.f.blocks))
 	for cold in [false, true] {
 		for b in l.order {
@@ -70,136 +67,136 @@ fn lw_finish(l LwLower) IrFunc {
 	for b in blocks {
 		if len(b.insts) == 0 { continue }
 		last := b.insts[len(b.insts) - 1]
-		if last.op == IR_JMP {
+		if last.op == ir.IR_JMP {
 			last.x = to[last.x]
-		} else if last.op == IR_BR {
+		} else if last.op == ir.IR_BR {
 			last.x = to[last.x]
 			last.y = to[last.y]
 		}
 	}
 	l.f.blocks = blocks
-	for slot, ty in l.slot_types { lw_note(l, ir_reg(slot), ty) }
+	for slot, ty in l.slot_types { note(l, ir.reg(slot), ty) }
 	return l.f
 }
 
 // A new register, by number.
-fn lw_new_reg(l LwLower) int {
+fn new_reg(l Lower) int {
 	l.f.nv += 1
 	return l.f.nv - 1
 }
 
 // Notes in the function that a value has a type of which some back end can make use.
-fn lw_note(l LwLower, v int, ty int) int {
-	if !ir_is_reg(v) { return v }
-	kind := IK_ANY
-	if l.cx.counts[ty] != LW_PLAIN { kind = IK_ADDRESS }
-	if ty == TY_BYTE || ty == TY_BOOL { kind = IK_BYTE }
-	if kind != IK_ANY {
-		while len(l.f.kinds) <= ir_num(v) { append(l.f.kinds, IK_ANY) }
-		l.f.kinds[ir_num(v)] = kind
+fn note(l Lower, v int, ty int) int {
+	if !ir.is_reg(v) { return v }
+	kind := ir.IK_ANY
+	if l.cx.counts[ty] != PLAIN { kind = ir.IK_ADDRESS }
+	if ty == tree.TY_BYTE || ty == tree.TY_BOOL { kind = ir.IK_BYTE }
+	if kind != ir.IK_ANY {
+		while len(l.f.kinds) <= ir.num(v) { append(l.f.kinds, ir.IK_ANY) }
+		l.f.kinds[ir.num(v)] = kind
 	}
 	return v
 }
 
-fn lw_mov(l LwLower, d int, s int) {
-	lw_emit(l, IrInst{op: IR_MOV, d: d, a: s})
+fn mov(l Lower, d int, s int) {
+	emit(l, ir.Inst{op: ir.IR_MOV, d: d, a: s})
 }
 
-fn lw_bin(l LwLower, op int, x int, a int, b int) int {
-	d := lw_new_reg(l)
-	lw_emit(l, IrInst{op: IR_BIN, sub: op, d: d, a: a, b: b, x: x})
-	return ir_reg(d)
+fn bin(l Lower, op int, x int, a int, b int) int {
+	d := new_reg(l)
+	emit(l, ir.Inst{op: ir.IR_BIN, sub: op, d: d, a: a, b: b, x: x})
+	return ir.reg(d)
 }
 
-fn lw_un(l LwLower, op int, a int) int {
-	d := lw_new_reg(l)
-	lw_emit(l, IrInst{op: IR_UN, sub: op, d: d, a: a})
-	return ir_reg(d)
+fn un(l Lower, op int, a int) int {
+	d := new_reg(l)
+	emit(l, ir.Inst{op: ir.IR_UN, sub: op, d: d, a: a})
+	return ir.reg(d)
 }
 
-fn lw_load(l LwLower, base int, disp int, sz int) int {
-	return lw_load_at(l, base, 0, 1, disp, sz)
+fn load(l Lower, base int, disp int, sz int) int {
+	return load_at(l, base, 0, 1, disp, sz)
 }
 
-fn lw_load_at(l LwLower, base int, idx int, scale int, disp int, sz int) int {
-	d := lw_new_reg(l)
-	lw_emit(l, IrInst{op: IR_LOAD, sub: sz, d: d, a: base, b: idx, x: scale, y: disp})
-	return ir_reg(d)
+fn load_at(l Lower, base int, idx int, scale int, disp int, sz int) int {
+	d := new_reg(l)
+	emit(l, ir.Inst{op: ir.IR_LOAD, sub: sz, d: d, a: base, b: idx, x: scale, y: disp})
+	return ir.reg(d)
 }
 
-fn lw_store(l LwLower, base int, disp int, v int, sz int) {
-	lw_store_at(l, base, 0, 1, disp, v, sz)
+fn store(l Lower, base int, disp int, v int, sz int) {
+	store_at(l, base, 0, 1, disp, v, sz)
 }
 
-fn lw_store_at(l LwLower, base int, idx int, scale int, disp int, v int, sz int) {
-	lw_emit(l, IrInst{op: IR_STORE, sub: sz, d: -1, a: base, b: idx, c: v, x: scale, y: disp})
+fn store_at(l Lower, base int, idx int, scale int, disp int, v int, sz int) {
+	emit(l, ir.Inst{op: ir.IR_STORE, sub: sz, d: -1, a: base, b: idx, c: v, x: scale, y: disp})
 }
 
-fn lw_static_addr(l LwLower, id int) int {
-	d := lw_new_reg(l)
-	lw_emit(l, IrInst{op: IR_STATIC, d: d, x: id})
-	return ir_reg(d)
+fn static_addr(l Lower, id int) int {
+	d := new_reg(l)
+	emit(l, ir.Inst{op: ir.IR_STATIC, d: d, x: id})
+	return ir.reg(d)
 }
 
-fn lw_fn_addr(l LwLower, name str) int {
-	d := lw_new_reg(l)
-	lw_emit(l, IrInst{op: IR_FNADDR, d: d, x: l.cx.index[name]})
-	return ir_reg(d)
+fn fn_addr(l Lower, name str) int {
+	d := new_reg(l)
+	emit(l, ir.Inst{op: ir.IR_FNADDR, d: d, x: l.cx.index[name]})
+	return ir.reg(d)
 }
 
-// A constant of the program as an operand. The few that look like a register (see ir.lych)
+// A constant of the program as an operand. The few that look like a register (see ir/ir.lych)
 // are put together at run time.
-fn lw_const(l LwLower, v int) int {
-	if !ir_is_reg(v) { return v }
-	return lw_bin(l, IB_ADD, 0, v - (1 << 32), 1 << 32)
+fn lw_const(l Lower, v int) int {
+	if !ir.is_reg(v) { return v }
+	return bin(l, ir.IB_ADD, 0, v - (1 << 32), 1 << 32)
 }
 
 // ---- reference counts ----
 
-// Adds a reference; `kind` is LW_COUNTED or LW_NULLABLE.
-fn lw_retain(l LwLower, v int, kind int) {
-	lw_emit(l, IrInst{op: IR_RETAIN, sub: kind - LW_COUNTED, d: -1, a: v})
+// Adds a reference; `kind` is COUNTED or NULLABLE.
+fn retain(l Lower, v int, kind int) {
+	emit(l, ir.Inst{op: ir.IR_RETAIN, sub: kind - COUNTED, d: -1, a: v})
 }
 
 // Drops a reference. Releases always tolerate zero, as stored words may be empty.
-fn lw_release(l LwLower, v int) {
-	lw_emit(l, IrInst{op: IR_RELEASE, sub: 1, d: -1, a: v})
+fn release(l Lower, v int) {
+	emit(l, ir.Inst{op: ir.IR_RELEASE, sub: 1, d: -1, a: v})
 }
 
 // Registers an owned temporary so that an early exit releases it. Returns the mark to restore.
-fn lw_hold(l LwLower, v int) int {
+fn hold(l Lower, v int) int {
 	mark := len(l.temps)
-	if ir_is_reg(v) { append(l.temps, v) }
+	if ir.is_reg(v) { append(l.temps, v) }
 	return mark
 }
 
-fn lw_truncate(xs []int, n int) {
+fn truncate(xs []int, n int) {
 	while len(xs) > n { remove(xs, len(xs) - 1) }
 }
 
 // Releases pending temporaries and owned slots above the given marks. State is not changed,
 // because the code after an early exit still needs them on the normal path.
-fn lw_release_range(l LwLower, owned_from int, temps_from int) {
+fn release_range(l Lower, owned_from int, temps_from int) {
 	k := len(l.temps) - 1
 	while k >= temps_from {
-		lw_release(l, l.temps[k])
+		release(l, l.temps[k])
 		k -= 1
 	}
 	k = len(l.owned) - 1
 	while k >= owned_from {
-		lw_release(l, ir_reg(l.owned[k]))
+		release(l, ir.reg(l.owned[k]))
 		k -= 1
 	}
 }
 
 // Ends the ownership of the slots above the mark: releases them and forgets them.
-fn lw_drop_owned(l LwLower, mark int) {
-	lw_release_range(l, mark, len(l.temps))
-	lw_truncate(l.owned, mark)
+fn drop_owned(l Lower, mark int) {
+	release_range(l, mark, len(l.temps))
+	truncate(l.owned, mark)
 }
 
 // Expressions whose value is not an owned reference: locals and static objects.
-fn lw_borrowed(e PxTE) bool {
+fn borrowed(e tree.TE) bool {
 	match e.k {
 		TeLocal(_) { return true }
 		TeStr(_) { return true }
@@ -212,25 +209,25 @@ fn lw_borrowed(e PxTE) bool {
 
 // Evaluates a counted expression. l.fresh becomes true when the result is an owned reference
 // that the caller must release, false when it is borrowed from a local or is a static object.
-fn lw_eval_ref(l LwLower, e PxTE) int {
-	s := lw_local(e)
+fn eval_ref(l Lower, e tree.TE) int {
+	s := tree.local(e)
 	if s >= 0 {
 		l.fresh = false
-		return ir_reg(s)
+		return ir.reg(s)
 	}
 	v := lw_expr(l, e)
-	l.fresh = l.cx.counts[e.ty] != LW_PLAIN && !lw_borrowed(e)
+	l.fresh = l.cx.counts[e.ty] != PLAIN && !borrowed(e)
 	return v
 }
 
 // The static text file:line of a position.
-fn lw_where(l LwLower, pos int) int {
+fn where(l Lower, pos int) int {
 	st := l.cx.statics
-	line := px_pos_line(pos)
+	line := tree.pos_line(pos)
 	key := (l.file << 32) | line
 	id := st.places[key] or -1
 	if id < 0 {
-		id = lw_static_str(st, "${l.cx.prog.files[l.file]}:${line}")
+		id = static_str(st, "${l.cx.prog.files[l.file]}:${line}")
 		st.places[key] = id
 		st.place_pos[id] = lw_pack(l.file, line)
 	}
@@ -238,45 +235,45 @@ fn lw_where(l LwLower, pos int) int {
 }
 
 // Stops the program with a message when the condition holds.
-fn lw_trap_if(l LwLower, cc int, a int, b int, msg str, pos int) {
-	m := lw_static_str(l.cx.statics, msg)
-	w := lw_where(l, pos)
-	lw_emit(l, IrInst{op: IR_TRAP, sub: cc, d: -1, a: a, b: b, x: m, y: w})
+fn trap_if(l Lower, cc int, a int, b int, msg str, pos int) {
+	m := static_str(l.cx.statics, msg)
+	w := where(l, pos)
+	emit(l, ir.Inst{op: ir.IR_TRAP, sub: cc, d: -1, a: a, b: b, x: m, y: w})
 }
 
-// Stops the program when a field that lower_fields.lych takes for unset has the value x after all;
+// Stops the program when a field that fields.lych takes for unset has the value x after all;
 // only in programs built to check that.
-fn lw_unset(l LwLower, name str, x int, e PxTE) {
-	if name != LW_UNSET { return }
-	if e.ty == TY_STR { x = lw_load(l, x, LW_LEN, IS_LEN) }
-	lw_trap_if(l, CC_NE, x, 0, "a field taken for unset has a value", e.pos)
+fn unset(l Lower, name str, x int, e tree.TE) {
+	if name != UNSET { return }
+	if e.ty == tree.TY_STR { x = load(l, x, LEN, ir.IS_LEN) }
+	trap_if(l, ir.CC_NE, x, 0, "a field taken for unset has a value", e.pos)
 }
 
-// `+ - *` on int (IB_ADD, IB_SUB, IB_MUL): checked unless the checks are turned off.
-fn lw_arith(l LwLower, op int, a int, b int, pos int) int {
-	if !l.ovf { return lw_bin(l, op, 0, a, b) }
-	return lw_bin(l, op + IB_ADDO, lw_where(l, pos), a, b)
+// `+ - *` on int (ir.IB_ADD, ir.IB_SUB, ir.IB_MUL): checked unless the checks are turned off.
+fn arith(l Lower, op int, a int, b int, pos int) int {
+	if !l.ovf { return bin(l, op, 0, a, b) }
+	return bin(l, op + ir.IB_ADDO, where(l, pos), a, b)
 }
 
 // In `main`: prints the error with the place and the calls that led there, and exits.
-fn lw_main_failed(l LwLower, err int, pos int) {
-	l.at = lw_pack(l.file, px_pos_line(pos))
-	if l.cx.main_failed >= 0 { lw_emit(l, IrInst{op: IR_CALL, sub: l.at, d: -1, x: l.cx.main_failed, y: -1, args: [err]}) }
+fn main_failed(l Lower, err int, pos int) {
+	l.at = lw_pack(l.file, tree.pos_line(pos))
+	if l.cx.main_failed >= 0 { emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: l.cx.main_failed, y: -1, args: [err]}) }
 }
 
 // Leaves the function with an error.
-fn lw_leave_err(l LwLower, err int) {
-	lw_release_range(l, 0, 0)
+fn leave_err(l Lower, err int) {
+	release_range(l, 0, 0)
 	lw_ret(l, 0, false, err, true)
 }
 
-fn lw_exit_loop(l LwLower, is_break bool) {
+fn exit_loop(l Lower, is_break bool) {
 	lp := l.loops[len(l.loops) - 1]
 	if is_break {
-		lw_release_range(l, lp.break_mark, lp.temps_mark)
-		lw_jmp(l, lp.brk)
+		release_range(l, lp.break_mark, lp.temps_mark)
+		jmp(l, lp.brk)
 	} else {
-		lw_release_range(l, lp.cont_mark, lp.temps_mark)
-		lw_jmp(l, lp.cont)
+		release_range(l, lp.cont_mark, lp.temps_mark)
+		jmp(l, lp.cont)
 	}
 }

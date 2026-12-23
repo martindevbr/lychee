@@ -5,10 +5,9 @@
 // live in the gaps of another. Values that are live across a call can only use callee-saved
 // registers; the others prefer caller-saved ones.
 //
-// What it knows of a processor is an RaMachine: ra_x64 here, am_machine in arm_asm.lych.
+// What it knows of a processor is an Machine: x64 here, arm64.machine in arm64/asm.lych.
 
-import "../ir/ir.lych"
-import "regalloc_live.lych"
+import "../ir"
 
 const RA_RAX = 0
 const RA_RCX = 1
@@ -44,7 +43,7 @@ const RA_STACK = 32
 
 // The registers of a processor, as sets and lists of numbers. Homes: a machine register is its
 // number, float register n is float_base + n, slot n of the frame is stack_base + n.
-struct RaMachine {
+struct Machine {
 	allocatable int
 	// the orders in which registers are given out: those that a call may change, and the others
 	caller []int
@@ -61,15 +60,15 @@ struct RaMachine {
 	// a machine register that is overwritten wherever the other float registers are
 	float_mark int
 	// machine registers that an instruction overwrites besides its results
-	clobbers fn(IrInst) int
+	clobbers fn(ir.Inst) int
 }
 
 // Only calls and system calls change r10.
-fn ra_x64() RaMachine {
-	return RaMachine{allocatable: RA_ALLOCATABLE, caller: ra_caller_order(), callee: ra_callee_order(), args: ra_arg_regs(), result: RA_RAX, error: RA_RDX, float_base: RA_XMM, stack_base: RA_STACK, floats: RA_XMMS, floats_kept: 0, float_mark: RA_R10, clobbers: ra_clobbers}
+fn x64() Machine {
+	return Machine{allocatable: RA_ALLOCATABLE, caller: caller_order(), callee: callee_order(), args: arg_regs(), result: RA_RAX, error: RA_RDX, float_base: RA_XMM, stack_base: RA_STACK, floats: RA_XMMS, floats_kept: 0, float_mark: RA_R10, clobbers: clobbers}
 }
 
-struct RaAlloc {
+struct Alloc {
 	// home of each virtual register
 	loc []int
 	// number of stack slots used by spilled values
@@ -81,70 +80,70 @@ struct RaAlloc {
 	used_x int
 	// the registers that have a range, in order of start
 	order []int
-	ranges RaRanges
+	ranges Ranges
 }
 
 // The order in which the registers a function saves are pushed, and in which they are given out.
-fn ra_callee_order() []int {
+fn callee_order() []int {
 	return [RA_RBX, RA_RSI, RA_RDI, RA_RBP, 12, 13, 14, 15]
 }
 
-fn ra_caller_order() []int {
+fn caller_order() []int {
 	return [RA_RAX, RA_RCX, RA_RDX, RA_R8, RA_R9]
 }
 
 // Argument registers of calls: the first four words, as in the Windows x64 convention.
-fn ra_arg_regs() []int {
+fn arg_regs() []int {
 	return [RA_RCX, RA_RDX, RA_R8, RA_R9]
 }
 
 // Machine registers that an instruction overwrites besides its results. A value that is live
 // across the instruction cannot stay in one of them.
-fn ra_clobbers(i IrInst) int {
+fn clobbers(i ir.Inst) int {
 	op := i.op
 	// A routine that keeps the registers: rax rdx r10 r11.
-	if op == IR_CALL && i.sub == OP_VECTOR { return 3072 }
-	if op == IR_CALL && i.sub < 0 { return 3077 }
-	if op == IR_CALL { return RA_CALLER_SAVED }
-	if op == IR_BIN {
+	if op == ir.IR_CALL && i.sub == ir.OP_VECTOR { return 3072 }
+	if op == ir.IR_CALL && i.sub < 0 { return 3077 }
+	if op == ir.IR_CALL { return RA_CALLER_SAVED }
+	if op == ir.IR_BIN {
 		s := i.sub
 		// rax rdx
-		if s == IB_DIV || s == IB_REM || s == IB_MULH { return 5 }
+		if s == ir.IB_DIV || s == ir.IB_REM || s == ir.IB_MULH { return 5 }
 		// rcx
-		if (s == IB_SHL || s == IB_SAR || s == IB_SHR || s == IB_ROL32) && ir_is_reg(i.b) { return 2 }
+		if (s == ir.IB_SHL || s == ir.IB_SAR || s == ir.IB_SHR || s == ir.IB_ROL32) && ir.is_reg(i.b) { return 2 }
 		return 0
 	}
 	// rdi rsi rcx
-	if op == IR_COPY { return 194 }
+	if op == ir.IR_COPY { return 194 }
 	// rdi rcx rax
-	if op == IR_FILL { return 131 }
+	if op == ir.IR_FILL { return 131 }
 	// the caller-saved ones, rsi and rdi
-	if op == IR_SYSCALL { return RA_CALLER_SAVED | 192 }
+	if op == ir.IR_SYSCALL { return RA_CALLER_SAVED | 192 }
 	return 0
 }
 
-fn ra_mark(fl []bool, v int) {
-	if ir_is_reg(v) { fl[ir_num(v)] = true }
+fn mark(fl []bool, v int) {
+	if ir.is_reg(v) { fl[ir.num(v)] = true }
 }
 
 // Values worth a float register: results and operands of float operations, and copies.
-fn ra_floats(f IrFunc) []bool {
+fn floats(f ir.Func) []bool {
 	fl := make([]bool, f.nv)
 	any := false
-	copies := make([]IrInst, 0)
+	copies := make([]ir.Inst, 0)
 	for b in f.blocks {
 		for i in b.insts {
-			if i.op == IR_BIN && i.sub >= IB_FADD {
-				if i.sub != IB_FSET { fl[i.d] = true }
-				ra_mark(fl, i.a)
-				ra_mark(fl, i.b)
-				ra_mark(fl, i.c)
+			if i.op == ir.IR_BIN && i.sub >= ir.IB_FADD {
+				if i.sub != ir.IB_FSET { fl[i.d] = true }
+				mark(fl, i.a)
+				mark(fl, i.b)
+				mark(fl, i.c)
 				any = true
-			} else if i.op == IR_UN {
-				if i.sub == IU_I2F || i.sub == IU_SQRT || i.sub == IU_FNEG { fl[i.d] = true }
-				if i.sub == IU_F2I || i.sub == IU_SQRT || i.sub == IU_FNEG { ra_mark(fl, i.a) }
+			} else if i.op == ir.IR_UN {
+				if i.sub == ir.IU_I2F || i.sub == ir.IU_SQRT || i.sub == ir.IU_FNEG { fl[i.d] = true }
+				if i.sub == ir.IU_F2I || i.sub == ir.IU_SQRT || i.sub == ir.IU_FNEG { mark(fl, i.a) }
 				any = true
-			} else if i.op == IR_MOV && ir_is_reg(i.a) {
+			} else if i.op == ir.IR_MOV && ir.is_reg(i.a) {
 				append(copies, i)
 			}
 		}
@@ -152,7 +151,7 @@ fn ra_floats(f IrFunc) []bool {
 	if !any { return fl }
 	for _ in 0..2 {
 		for i in copies {
-			s := ir_num(i.a)
+			s := ir.num(i.a)
 			either := fl[i.d] || fl[s]
 			fl[i.d] = either
 			fl[s] = either
@@ -161,10 +160,10 @@ fn ra_floats(f IrFunc) []bool {
 	return fl
 }
 
-struct RaScan {
-	f IrFunc
-	m RaMachine
-	ranges RaRanges
+struct Scan {
+	f ir.Func
+	m Machine
+	ranges Ranges
 	weight []int
 	// per virtual register: a machine register it would like, or -1
 	hint_reg []int
@@ -181,82 +180,82 @@ struct RaScan {
 	slots []int
 }
 
-fn ra_new(f IrFunc, m RaMachine) RaScan {
+fn new(f ir.Func, m Machine) Scan {
 	n := f.nv
-	return RaScan{f: f, m: m, ranges: ra_ranges(f, ra_liveness(f)), weight: make([]int, n), hint_reg: make([]int, n, -1), hint_v: make([]int, n, -1), hint_op: make([]int, n, -1), points: [], masks: [], used: 0, loc: make([]int, n, RA_NOWHERE), slots: []}
+	return Scan{f: f, m: m, ranges: ranges(f, liveness(f)), weight: make([]int, n), hint_reg: make([]int, n, -1), hint_v: make([]int, n, -1), hint_op: make([]int, n, -1), points: [], masks: [], used: 0, loc: make([]int, n, RA_NOWHERE), slots: []}
 }
 
-fn ra_read(s RaScan, v int, w int) {
-	if !ir_is_reg(v) { return }
-	x := ir_num(v)
+fn read(s Scan, v int, w int) {
+	if !ir.is_reg(v) { return }
+	x := ir.num(v)
 	s.weight[x] += w
 }
 
 // The first wish of a register for a machine register counts.
-fn ra_wish(s RaScan, v int, r int) {
-	if ir_is_reg(v) && s.hint_reg[ir_num(v)] < 0 { s.hint_reg[ir_num(v)] = r }
+fn wish(s Scan, v int, r int) {
+	if ir.is_reg(v) && s.hint_reg[ir.num(v)] < 0 { s.hint_reg[ir.num(v)] = r }
 }
 
-fn ra_hints(s RaScan, i IrInst) {
+fn hints(s Scan, i ir.Inst) {
 	op := i.op
-	if op == IR_MOV {
-		if !ir_is_reg(i.a) { return }
-		u := ir_num(i.a)
+	if op == ir.IR_MOV {
+		if !ir.is_reg(i.a) { return }
+		u := ir.num(i.a)
 		s.hint_v[i.d] = u
 		if s.hint_v[u] < 0 { s.hint_v[u] = i.d }
-	} else if op == IR_BIN || op == IR_UN {
+	} else if op == ir.IR_BIN || op == ir.IR_UN {
 		// Where a division leaves its results.
-		if op == IR_BIN && i.sub == IB_REM { ra_wish(s, ir_reg(i.d), RA_RDX) }
-		if op == IR_BIN && i.sub == IB_DIV { ra_wish(s, ir_reg(i.d), RA_RAX) }
-		if ir_is_reg(i.a) {
-			u := ir_num(i.a)
+		if op == ir.IR_BIN && i.sub == ir.IB_REM { wish(s, ir.reg(i.d), RA_RDX) }
+		if op == ir.IR_BIN && i.sub == ir.IB_DIV { wish(s, ir.reg(i.d), RA_RAX) }
+		if ir.is_reg(i.a) {
+			u := ir.num(i.a)
 			if s.hint_op[i.d] < 0 { s.hint_op[i.d] = u }
 			if s.hint_op[u] < 0 { s.hint_op[u] = i.d }
 		}
-	} else if op == IR_CALL {
+	} else if op == ir.IR_CALL {
 		if args := i.args {
 			for k, r in s.m.args {
-				if i.sub >= 0 && k < len(args) { ra_wish(s, args[k], r) }
+				if i.sub >= 0 && k < len(args) { wish(s, args[k], r) }
 			}
-			if i.sub == OP_LEAF {
-				ra_wish(s, args[1], RA_RDX)
-				ra_wish(s, args[2], RA_RAX)
+			if i.sub == ir.OP_LEAF {
+				wish(s, args[1], RA_RDX)
+				wish(s, args[2], RA_RAX)
 			}
 		}
-		if i.sub == OP_VECTOR { return }
-		ra_wish(s, i.a, s.m.result)
-		if i.d >= 0 { ra_wish(s, ir_reg(i.d), s.m.result) }
-		if i.y >= 0 { ra_wish(s, ir_reg(i.y), s.m.error) }
-	} else if op == IR_RET {
-		ra_wish(s, i.a, s.m.result)
-		ra_wish(s, i.b, s.m.error)
+		if i.sub == ir.OP_VECTOR { return }
+		wish(s, i.a, s.m.result)
+		if i.d >= 0 { wish(s, ir.reg(i.d), s.m.result) }
+		if i.y >= 0 { wish(s, ir.reg(i.y), s.m.error) }
+	} else if op == ir.IR_RET {
+		wish(s, i.a, s.m.result)
+		wish(s, i.b, s.m.error)
 	}
 }
 
 // Finds the spill weights, places where fixed registers are overwritten, and hints.
-fn ra_measure(s RaScan) {
+fn measure(s Scan) {
 	index := 0
 	clobbers := s.m.clobbers
 	for blk in s.f.blocks {
 		w := 1 << (3 * min(blk.depth, 8))
 		for i in blk.insts {
-			p := ra_pos(index)
+			p := pos(index)
 			index += 1
-			ra_read(s, i.a, w)
-			ra_read(s, i.b, w)
-			ra_read(s, i.c, w)
+			read(s, i.a, w)
+			read(s, i.b, w)
+			read(s, i.c, w)
 			if args := i.args {
-				for a in args { ra_read(s, a, w) }
+				for a in args { read(s, a, w) }
 			}
 			if i.d >= 0 { s.weight[i.d] += w }
-			if i.op == IR_CALL && i.y >= 0 { s.weight[i.y] += w }
+			if i.op == ir.IR_CALL && i.y >= 0 { s.weight[i.y] += w }
 			c := clobbers(i)
 			if c != 0 {
 				append(s.points, p)
 				append(s.masks, c)
 				s.used = s.used | c
 			}
-			ra_hints(s, i)
+			hints(s, i)
 		}
 	}
 	regs := s.m.args
@@ -266,7 +265,7 @@ fn ra_measure(s RaScan) {
 }
 
 // The registers that v must avoid: those overwritten at a point it is live across.
-fn ra_avoid(s RaScan, v int) int {
+fn ra_avoid(s Scan, v int) int {
 	r := s.ranges
 	all := s.m.allocatable
 	m := 0
@@ -285,7 +284,7 @@ fn ra_avoid(s RaScan, v int) int {
 }
 
 // Gives interval v a stack slot whose last interval has ended, or a new one.
-fn ra_take_slot(s RaScan, v int) int {
+fn take_slot(s Scan, v int) int {
 	for k in 0..len(s.slots) {
 		if s.slots[k] < s.ranges.start[v] {
 			s.slots[k] = s.ranges.end[v]
@@ -296,7 +295,7 @@ fn ra_take_slot(s RaScan, v int) int {
 	return s.m.stack_base + len(s.slots) - 1
 }
 
-fn ra_first(order []int, set int) int {
+fn first(order []int, set int) int {
 	for r in order {
 		if (set >> r) & 1 != 0 { return r }
 	}
@@ -304,7 +303,7 @@ fn ra_first(order []int, set int) int {
 }
 
 // The machine register for v out of a set of free ones, or -1.
-fn ra_pick(s RaScan, v int, allowed int, caller []int, callee []int) int {
+fn pick(s Scan, v int, allowed int, caller []int, callee []int) int {
 	if allowed == 0 { return -1 }
 	h := s.hint_reg[v]
 	if h >= 0 && (allowed >> h) & 1 != 0 { return h }
@@ -314,14 +313,14 @@ fn ra_pick(s RaScan, v int, allowed int, caller []int, callee []int) int {
 		if r >= 0 && r < s.m.float_base && (allowed >> r) & 1 != 0 { return r }
 	}
 	// Caller-saved first, then callee-saved registers the function already saves.
-	r := ra_first(caller, allowed)
-	if r < 0 { r = ra_first(callee, allowed & s.used) }
-	if r < 0 { r = ra_first(callee, allowed) }
+	r := first(caller, allowed)
+	if r < 0 { r = first(callee, allowed & s.used) }
+	if r < 0 { r = first(callee, allowed) }
 	return r
 }
 
 // Takes out of `active`, a list of registers with a home, those that end before position p.
-fn ra_retire(s RaScan, active []int, p int) {
+fn retire(s Scan, active []int, p int) {
 	w := 0
 	for k in 0..len(active) {
 		a := active[k]
@@ -332,13 +331,13 @@ fn ra_retire(s RaScan, active []int, p int) {
 	while len(active) > w { remove(active, len(active) - 1) }
 }
 
-fn ra_allocate(f IrFunc) RaAlloc {
-	return ra_allocate_for(f, ra_x64())
+fn ra_allocate(f ir.Func) Alloc {
+	return allocate_for(f, x64())
 }
 
-fn ra_allocate_for(f IrFunc, m RaMachine) RaAlloc {
-	s := ra_new(f, m)
-	ra_measure(s)
+fn allocate_for(f ir.Func, m Machine) Alloc {
+	s := new(f, m)
+	measure(s)
 	order := make([]int, 0)
 	starts := s.ranges.start
 	ends := s.ranges.end
@@ -347,7 +346,7 @@ fn ra_allocate_for(f IrFunc, m RaMachine) RaAlloc {
 	}
 	sort_by(order, v => (starts[v] << 32) | ends[v])
 
-	fl := ra_floats(f)
+	fl := floats(f)
 	// the registers in xmm registers, and in the others, that have not ended
 	active_x := make([]int, 0)
 	active := make([]int, 0)
@@ -360,10 +359,10 @@ fn ra_allocate_for(f IrFunc, m RaMachine) RaAlloc {
 		can_x := m.floats
 		if (avoid >> m.float_mark) & 1 != 0 { can_x = m.floats_kept }
 		if fl[v] && can_x != 0 {
-			ra_retire(s, active_x, starts[v])
+			retire(s, active_x, starts[v])
 			free := can_x
 			for a in active_x {
-				if (free >> (s.loc[a] - m.float_base)) & 1 != 0 && ra_meet(s.ranges, a, v) { free = free ^ (1 << (s.loc[a] - m.float_base)) }
+				if (free >> (s.loc[a] - m.float_base)) & 1 != 0 && meet(s.ranges, a, v) { free = free ^ (1 << (s.loc[a] - m.float_base)) }
 			}
 			if free != 0 {
 				x := 0
@@ -379,33 +378,33 @@ fn ra_allocate_for(f IrFunc, m RaMachine) RaAlloc {
 				continue
 			}
 		}
-		ra_retire(s, active, starts[v])
+		retire(s, active, starts[v])
 		// What the registers that hold something at the same time as v cost to move away.
 		free := m.allocatable & (avoid ^ -1)
 		permitted := free
 		cost := make([]int, m.float_base)
 		for a in active {
 			r := s.loc[a]
-			if (permitted >> r) & 1 != 0 && ra_meet(s.ranges, a, v) {
+			if (permitted >> r) & 1 != 0 && meet(s.ranges, a, v) {
 				free = free & ((1 << r) ^ -1)
 				cost[r] += s.weight[a]
 			}
 		}
-		r := ra_pick(s, v, free, caller, callee)
+		r := pick(s, v, free, caller, callee)
 		if r < 0 {
 			// No register is free: the cheapest of the candidates goes to the stack.
 			for k in 0..m.float_base {
 				if (permitted >> k) & 1 != 0 && (r < 0 || cost[k] < cost[r]) { r = k }
 			}
 			if r < 0 || cost[r] >= s.weight[v] {
-				s.loc[v] = ra_take_slot(s, v)
+				s.loc[v] = take_slot(s, v)
 				continue
 			}
 			w := 0
 			for k in 0..len(active) {
 				a := active[k]
-				if s.loc[a] == r && ra_meet(s.ranges, a, v) {
-					s.loc[a] = ra_take_slot(s, a)
+				if s.loc[a] == r && meet(s.ranges, a, v) {
+					s.loc[a] = take_slot(s, a)
 				} else {
 					active[w] = a
 					w += 1
@@ -417,11 +416,11 @@ fn ra_allocate_for(f IrFunc, m RaMachine) RaAlloc {
 		s.used = s.used | (1 << r)
 		append(active, v)
 	}
-	return RaAlloc{loc: s.loc, nslots: len(s.slots), used: s.used, used_x: used_x, order: order, ranges: s.ranges}
+	return Alloc{loc: s.loc, nslots: len(s.slots), used: s.used, used_x: used_x, order: order, ranges: s.ranges}
 }
 
 // The home of a register as text.
-fn ra_home(l int) str {
+fn home(l int) str {
 	if l < 0 { return "-" }
 	if l >= RA_STACK { return "[${l - RA_STACK}]" }
 	if l >= RA_XMM { return "xmm${l - RA_XMM}" }

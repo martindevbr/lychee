@@ -2,12 +2,11 @@
 //   lychee test compiler/tools_tests.lych
 
 import "std/fs"
-import "server/doc.lych"
-import "commands/fmt.lych"
-import "commands/test_options.lych"
+import "commands"
+import "server"
 
 fn tlt_format(src str) str {
-	match fm_format(src, "t.lych") {
+	match commands.format(src, "t.lych") {
 		FmSame { return src }
 		FmNew(text) { return text }
 		FmBad(ds) { return "bad: ${ds[0].msg}" }
@@ -40,14 +39,14 @@ test "fmt leaves broken files alone" {
 	write_file("${dir}/bad.lych", "fn  f( {")?
 	write_file("${dir}/good.lych", "fn  f() { }")?
 	write_file("${dir}/.hidden/skip.lych", "fn  f() { }")?
-	assert fm_command(["--check", dir], false) == 1
+	assert commands.fm_command(["--check", dir], false) == 1
 	assert read_file("${dir}/good.lych")? == "fn  f() { }"
-	assert fm_command([dir], false) == 1
+	assert commands.fm_command([dir], false) == 1
 	assert read_file("${dir}/good.lych")? == "fn f() { }\n"
 	assert read_file("${dir}/bad.lych")? == "fn  f( {"
 	assert read_file("${dir}/.hidden/skip.lych")? == "fn  f() { }"
 	delete_file("${dir}/bad.lych")?
-	assert fm_command([dir], false) == 0
+	assert commands.fm_command([dir], false) == 0
 	delete_file("${dir}/good.lych")?
 	delete_file("${dir}/.hidden/skip.lych")?
 	delete_dir("${dir}/.hidden")?
@@ -56,26 +55,26 @@ test "fmt leaves broken files alone" {
 
 test "options of test" {
 	words := ["a.lych", "--only", "two words", "b.lych", "--slow", "--seed", "7"]
-	o := to_parse(words)?
+	o := commands.parse(words)?
 	assert words == ["a.lych", "b.lych"]
 	assert o.only == "two words" && o.slow && !o.bench && !o.coverage && o.seed == "7"
-	assert error_of(to_parse(["--only"])) == "--only needs a value"
-	assert error_of(to_parse(["--seed", "x"])) == "--seed needs a number"
-	assert starts_with(error_of(to_parse(["--fast"])) or "", "unknown option '--fast'")
-	assert error_of(to_parse(["--bench", "--coverage"])) != none
+	assert error_of(commands.parse(["--only"])) == "--only needs a value"
+	assert error_of(commands.parse(["--seed", "x"])) == "--seed needs a number"
+	assert starts_with(error_of(commands.parse(["--fast"])) or "", "unknown option '--fast'")
+	assert error_of(commands.parse(["--bench", "--coverage"])) != none
 }
 
 test "doc finds functions of the library" {
-	text := do_text(["sort_by", "http_serve", "len"])?
+	text := server.do_text(["sort_by", "http_serve", "len"])?
 	assert contains(text, "fn sort_by[T, K](xs []T, key fn(T) K)\n") && contains(text, "import \"std/http\"\n// ") && contains(text, "fn len(")
-	assert contains(do_text(["std/time", "Date"])?, "struct Date { year int  month int")
-	assert error_of(do_text(["sort_bi"])) == "no public name 'sort_bi' in the library; did you mean `sort_by`?"
-	for m in do_modules() { assert len(do_text([m])?) > 50 }
+	assert contains(server.do_text(["std/time", "Date"])?, "struct Date { year int  month int")
+	assert error_of(server.do_text(["sort_bi"])) == "no public name 'sort_bi' in the library; did you mean `sort_by`?"
+	for m in server.do_modules() { assert len(server.do_text([m])?) > 50 }
 }
 
 test "doc takes the comment right above" {
 	path := "${exe_path()}-doc.lych"
 	write_file(path, "// The file.\n\n// Twice n.\nfn twice(n int) int { return n * 2 }\n\nfn _hidden() { }\n\nstruct P {\n\t// left\n\ta int\n\n\tb int\n}\n")?
-	assert do_text([path])? == "// Twice n.\nfn twice(n int) int\n\nstruct P {\n\t// left\n\ta int\n\tb int\n}\n"
+	assert server.do_text([path])? == "// Twice n.\nfn twice(n int) int\n\nstruct P {\n\t// left\n\ta int\n\tb int\n}\n"
 	delete_file(path)?
 }

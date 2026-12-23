@@ -2,30 +2,32 @@
 // the core library.
 
 import "std/fs"
-import "../load/load.lych"
-import "../syntax/printer.lych"
+import "../check"
+import "../load"
+import "../paths"
+import "../syntax"
 
 struct SmState {
 	// the files shown already, by their full path
 	seen []str
-	project ?PkProject
+	project ?load.Project
 	verified []str
 	// only the names of the file itself
 	alone bool
 	// errors, when a file cannot be read or parsed
-	diags []PxDiag
+	diags []syntax.Diag
 }
 
 // A summary, or "" with the errors in s.diags. The summary of a file includes the names it
 // passes on: those of the files it imports without `as`.
-fn sm_summary(s SmState, path str) str {
+fn summary(s SmState, path str) str {
 	// Packages come from the project of the current directory.
-	root := pk_find_root(".")
+	root := load.find_root(".")
 	if root != "" {
-		s.project = pk_load_project(root) catch e { return sm_fail(s, path, e, "") }
+		s.project = load.load_project(root) catch e { return sm_fail(s, path, e, "") }
 	}
-	if pk_is_package(path) && !file_exists(path) && !is_dir(path) {
-		r := pk_resolve(s.project, pk_cache_dir(), path, s.verified)
+	if load.is_package(path) && !file_exists(path) && !is_dir(path) {
+		r := load.resolve(s.project, load.cache_dir(), path, s.verified)
 		if r.file == "" { return sm_fail(s, path, r.msg, r.fix) }
 		return _file_or_dir(s, r.file)
 	}
@@ -37,11 +39,11 @@ fn sm_summary(s SmState, path str) str {
 fn _file_or_dir(s SmState, path str) str {
 	if !is_dir(path) { return sm_file(s, path) }
 	out := make([]byte, 0)
-	for n in ld_dir_names(path) {
-		if ld_test_name(n) { continue }
-		file := px_join(path, n)
-		p := px_parse_outline(ld_read(file) or "", n)
-		if ld_has_main(p) { continue }
+	for n in load.dir_names(path) {
+		if load.test_name(n) { continue }
+		file := paths.px_join(path, n)
+		p := syntax.parse_outline(load.ld_read(file) or "", n)
+		if load.has_main(p) { continue }
 		st := SmState{seen: [""], alone: true}
 		push(out, sm_file(st, file))
 		if len(st.diags) > 0 {
@@ -54,33 +56,33 @@ fn _file_or_dir(s SmState, path str) str {
 }
 
 fn sm_fail(s SmState, path str, msg str, fix str) str {
-	append(s.diags, PxDiag{file: path, line: 1, col: 1, code: "E002", msg: msg, fix: fix})
+	append(s.diags, syntax.Diag{file: path, line: 1, col: 1, code: "E002", msg: msg, fix: fix})
 	return ""
 }
 
 // The source of a standard module with that of its parts, by its import path, or "" for any
 // other path.
-fn sm_std(key str) str {
-	if key == "core" || key == "std/prelude" { return sm_with_parts("prelude", ld_base(tg_of(0))) }
-	names := map(ld_std_hidden(), m => m[4..])
-	if key != "std/tls" && (contains(ld_std_modules(), key) || contains(ld_std_hidden(), key)) { return sm_with_parts(key[4..], names) }
+fn std(key str) str {
+	if key == "core" || key == "std/prelude" { return with_parts("prelude", load.ld_base(load.of(0))) }
+	names := map(load.std_hidden(), m => m[4..])
+	if key != "std/tls" && (contains(load.std_modules(), key) || contains(load.std_hidden(), key)) { return with_parts(key[4..], names) }
 	return ""
 }
 
 // The source of a standard file followed by the parts of it that are in the list.
-fn sm_with_parts(name str, files []str) str {
-	texts := [px_std_source(name)]
+fn with_parts(name str, files []str) str {
+	texts := [load.std_source(name)]
 	for f in files {
-		if starts_with(f, "${name}_") { append(texts, px_std_source(f)) }
+		if starts_with(f, "${name}_") { append(texts, load.std_source(f)) }
 	}
 	return join(texts, "")
 }
 
 // A text as a literal, with its escapes.
-fn sm_quote(s str) str {
+fn quote(s str) str {
 	out := make([]byte, 0)
 	append(out, '"')
-	for c in px_lossy(s) {
+	for c in paths.lossy(s) {
 		if c == '"' || c == '\\' {
 			append(out, '\\')
 			append(out, c)
@@ -106,33 +108,33 @@ fn sm_quote(s str) str {
 	return str(out)
 }
 
-fn sm_const(p PxParsed, e PxExpr) str {
-	u := cv_expr(PxConv{ids: p.ids, notes: p.notes}, e)
+fn sm_const(p syntax.Parsed, e syntax.Expr) str {
+	u := check.cv_expr(check.Conv{ids: p.ids, notes: p.notes}, e)
 	match u.k {
 		UInt(v) { return str(v) }
 		UBool(b) { return str(b) }
-		UStr(t) { return sm_quote(t) }
+		UStr(t) { return quote(t) }
 		else { return "?" }
 	}
 }
 
-fn sm_function(f PxFunc) str {
-	ps := map(f.params, p => "${p.name} ${px_type_text(p.ty)}")
+fn function(f syntax.Func) str {
+	ps := map(f.params, p => "${p.name} ${syntax.type_text(p.ty)}")
 	ext := ""
-	if f.is_extern { ext = "extern \"${px_unescape(f.dll)}\" " }
-	return "${ext}fn ${f.name}${px_tparams_text(f.tparams)}(${join(ps, ", ")})${px_result_text(f.ret, f.fallible)}\n"
+	if f.is_extern { ext = "extern \"${check.unescape(f.dll)}\" " }
+	return "${ext}fn ${f.name}${syntax.tparams_text(f.tparams)}(${join(ps, ", ")})${syntax.result_text(f.ret, f.fallible)}\n"
 }
 
-fn sm_member(m PxMember) str {
+fn member(m syntax.Member) str {
 	if len(m.types) == 0 { return m.name }
-	return "${m.name}(${join(map(m.types, t => px_type_text(t)), ", ")})"
+	return "${m.name}(${join(map(m.types, t => syntax.type_text(t)), ", ")})"
 }
 
 // The file of an import in the file at `path`, or "" for one that cannot be found.
 fn sm_import(s SmState, path str, import_path str) str {
-	if pk_is_package(import_path) { return pk_resolve(s.project, pk_cache_dir(), import_path, s.verified).file }
-	full := px_join(px_dir(path), import_path)
-	file := px_source_path(full)
+	if load.is_package(import_path) { return load.resolve(s.project, load.cache_dir(), import_path, s.verified).file }
+	full := paths.px_join(paths.dir(path), import_path)
+	file := paths.source_path(full)
 	if !file_exists(file) && is_dir(full) { return "" }
 	return file
 }
@@ -142,13 +144,13 @@ fn sm_file(s SmState, path str) str {
 	append(s.seen, full_path(path) or path)
 	key := path
 	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
-	src := sm_std(key)
+	src := std(key)
 	standard := src != ""
 	name := replace(path, "\\", "/")
 	if !standard {
-		src = ld_read(path) catch e { return sm_fail(s, name, "cannot read file: ${e}", "") }
+		src = load.ld_read(path) catch e { return sm_fail(s, name, "cannot read file: ${e}", "") }
 	}
-	p := px_parse(src, name)
+	p := syntax.parse(src, name)
 	if len(p.diags) > 0 {
 		s.diags = p.diags
 		return ""
@@ -158,7 +160,7 @@ fn sm_file(s SmState, path str) str {
 	for it in p.unit.items {
 		match it.k {
 			ItImport(text, alias) {
-				q := px_unescape(text)
+				q := check.unescape(text)
 				if standard && starts_with(q, "${key}_") { continue }
 				if standard || starts_with(q, "std/") {
 					push(out, "import \"${q}\"\n")
@@ -185,7 +187,7 @@ fn sm_file(s SmState, path str) str {
 	for it in p.unit.items {
 		match it.k {
 			ItStruct(n, tps, ms, _) {
-				if !starts_with(n, "_") { push(out, "struct ${n}${px_tparams_text(tps)} { ${join(map(ms, m => "${m.name} ${px_type_text(m.types[0])}"), ", ")} }\n") }
+				if !starts_with(n, "_") { push(out, "struct ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => "${m.name} ${syntax.type_text(m.types[0])}"), ", ")} }\n") }
 			}
 			else { }
 		}
@@ -193,7 +195,7 @@ fn sm_file(s SmState, path str) str {
 	for it in p.unit.items {
 		match it.k {
 			ItEnum(n, tps, ms, _) {
-				if !starts_with(n, "_") { push(out, "enum ${n}${px_tparams_text(tps)} { ${join(map(ms, m => sm_member(m)), ", ")} }\n") }
+				if !starts_with(n, "_") { push(out, "enum ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => member(m)), ", ")} }\n") }
 			}
 			else { }
 		}
@@ -201,10 +203,10 @@ fn sm_file(s SmState, path str) str {
 	for it in p.unit.items {
 		match it.k {
 			ItTest(n, _) {
-				if top { push(out, "test \"${px_unescape(n)}\"\n") }
+				if top { push(out, "test \"${check.unescape(n)}\"\n") }
 			}
 			ItFn(f) {
-				if !starts_with(f.name, "_") && !(standard && f.is_extern) { push(out, sm_function(f)) }
+				if !starts_with(f.name, "_") && !(standard && f.is_extern) { push(out, function(f)) }
 			}
 			else { }
 		}
@@ -215,7 +217,7 @@ fn sm_file(s SmState, path str) str {
 
 // ---- the specification ----
 
-fn sm_trim_end(s str) str {
+fn trim_end(s str) str {
 	n := len(s)
 	while n > 0 && (s[n - 1] == ' ' || (s[n - 1] >= 9 && s[n - 1] <= 13)) { n -= 1 }
 	return s[..n]
@@ -235,7 +237,7 @@ fn sm_spec(words []str) !str {
 		core = spec[..at]
 		modules = spec[at + len(mark)..]
 	}
-	if len(words) == 0 { return sm_trim_end(core) + "\n" }
+	if len(words) == 0 { return trim_end(core) + "\n" }
 	names := make([]str, 0)
 	texts := make([]str, 0)
 	for i, part in split(modules, "\n### ") {
@@ -254,13 +256,13 @@ fn sm_spec(words []str) !str {
 		k := 0
 		while k < len(names) && names[k] != name { k += 1 }
 		if k < len(names) {
-			out += "### ${name}\n${sm_trim_end(texts[k])}\n\n"
-		} else if contains(ld_std_modules(), "std/${name}") {
+			out += "### ${name}\n${trim_end(texts[k])}\n\n"
+		} else if contains(load.std_modules(), "std/${name}") {
 			text := sm_file(SmState{}, "std/${name}")
-			out += "### ${name}\n\n`import \"std/${name}\"`:\n\n```\n${sm_trim_end(text)}\n```\n\n"
+			out += "### ${name}\n\n`import \"std/${name}\"`:\n\n```\n${trim_end(text)}\n```\n\n"
 		} else {
 			fail "no module '${w}'; sections: ${join(names, ", ")}, also `all` and `full`"
 		}
 	}
-	return sm_trim_end(out) + "\n"
+	return trim_end(out) + "\n"
 }

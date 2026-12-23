@@ -1,56 +1,56 @@
 // Instructions and functions of the intermediate form in short, for opt_tests.lych and opt_vec_tests.lych.
 
-import "ir/ir.lych"
+import "ir"
 
 // Register n as an operand. The number comes from a list, so that the operand is no constant of
-// this program: the compiler cannot fold those (see ir_reg).
+// this program: the compiler cannot fold those (see ir.reg).
 fn ot_reg(n int) int {
 	ns := [n]
-	return ir_reg(ns[0])
+	return ir.reg(ns[0])
 }
 
-fn ot_func(params []int, nv int, blocks [][]IrInst) IrFunc {
-	return IrFunc{name: "t", params: params, nv: nv, blocks: map(blocks, insts => IrBlock{insts: insts})}
+fn ot_func(params []int, nv int, blocks [][]ir.Inst) ir.Func {
+	return ir.Func{name: "t", params: params, nv: nv, blocks: map(blocks, insts => ir.Block{insts: insts})}
 }
 
-fn ot_mov(d int, a int) IrInst {
-	return IrInst{op: IR_MOV, d: d, a: a}
+fn ot_mov(d int, a int) ir.Inst {
+	return ir.Inst{op: ir.IR_MOV, d: d, a: a}
 }
 
-fn ot_bin(op int, d int, a int, b int) IrInst {
-	return IrInst{op: IR_BIN, sub: op, d: d, a: a, b: b}
+fn ot_bin(op int, d int, a int, b int) ir.Inst {
+	return ir.Inst{op: ir.IR_BIN, sub: op, d: d, a: a, b: b}
 }
 
-// d = the word, or the byte with IS_B1, at the address in register `base` + disp.
-fn ot_load(d int, base int, disp int, size int) IrInst {
-	return IrInst{op: IR_LOAD, sub: size, d: d, a: ot_reg(base), x: 1, y: disp}
+// d = the word, or the byte with ir.IS_B1, at the address in register `base` + disp.
+fn ot_load(d int, base int, disp int, size int) ir.Inst {
+	return ir.Inst{op: ir.IR_LOAD, sub: size, d: d, a: ot_reg(base), x: 1, y: disp}
 }
 
-fn ot_jmp(to int) IrInst {
-	return IrInst{op: IR_JMP, d: -1, x: to}
+fn ot_jmp(to int) ir.Inst {
+	return ir.Inst{op: ir.IR_JMP, d: -1, x: to}
 }
 
-fn ot_br(cc int, a int, b int, yes int, no int) IrInst {
-	return IrInst{op: IR_BR, sub: cc, d: -1, a: a, b: b, x: yes, y: no}
+fn ot_br(cc int, a int, b int, yes int, no int) ir.Inst {
+	return ir.Inst{op: ir.IR_BR, sub: cc, d: -1, a: a, b: b, x: yes, y: no}
 }
 
-fn ot_ret(a int) IrInst {
-	return IrInst{op: IR_RET, d: -1, a: a, x: 1}
+fn ot_ret(a int) ir.Inst {
+	return ir.Inst{op: ir.IR_RET, d: -1, a: a, x: 1}
 }
 
-fn ot_end() IrInst {
-	return IrInst{op: IR_RET, d: -1}
+fn ot_end() ir.Inst {
+	return ir.Inst{op: ir.IR_RET, d: -1}
 }
 
 // d (or -1) = function 0 of the arguments.
-fn ot_call(d int, args []int) IrInst {
-	return IrInst{op: IR_CALL, d: d, x: 0, y: -1, args: args}
+fn ot_call(d int, args []int) ir.Inst {
+	return ir.Inst{op: ir.IR_CALL, d: d, x: 0, y: -1, args: args}
 }
 
-fn ot_retain(v int) IrInst {
-	return IrInst{op: IR_RETAIN, d: -1, a: ot_reg(v)}
+fn ot_retain(v int) ir.Inst {
+	return ir.Inst{op: ir.IR_RETAIN, d: -1, a: ot_reg(v)}
 }
 
-fn ot_release(v int) IrInst {
-	return IrInst{op: IR_RELEASE, sub: 1, d: -1, a: ot_reg(v)}
+fn ot_release(v int) ir.Inst {
+	return ir.Inst{op: ir.IR_RELEASE, sub: 1, d: -1, a: ot_reg(v)}
 }

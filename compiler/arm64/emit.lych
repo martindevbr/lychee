@@ -1,22 +1,17 @@
 // The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory.
 
-import "asm.lych"
-import "../ir/ir.lych"
-import "../lower/emit.lych"
-import "../native/native.lych"
-import "../native/bytes.lych"
-import "../native/func.lych"
-import "../opt/opt.lych"
-import "../opt/fold.lych"
-import "../back/regalloc.lych"
-import "../back/regalloc_live.lych"
+import "../back"
+import "../ir"
+import "../lower"
+import "../native"
+import "../opt"
 
-struct AeEmit {
-	g XmGen
-	f IrFunc
-	al RaAlloc
-	info XmInfo
-	a XmAsm
+struct Emit {
+	g native.Gen
+	f ir.Func
+	al back.Alloc
+	info native.Info
+	a native.Asm
 	// AR_NEAR, AR_MIDDLE or AR_FAR
 	reach int
 	// Bytes of the frame: outgoing arguments beyond the eighth, spilled values, saved registers
@@ -29,16 +24,16 @@ struct AeEmit {
 	// label of each block, and the block that a jump to it goes to
 	blocks []int
 	leads []int
-	stubs []XmStub
-	// the traps, as in x64_operands.lych
+	stubs []native.Stub
+	// the traps, as in x64/operands.lych
 	tails map[int]int
 	uses []int
 	tail_at []int
 	traps map[int]int
-	// sweep over the intervals, as in x64_operands.lych
+	// sweep over the intervals, as in x64/operands.lych
 	next_iv int
 	across []int
-	// the operand that ae_where looked up: XS_ kind, and register, offset or constant
+	// the operand that where looked up: XS_ kind, and register, offset or constant
 	kind int
 	val int
 	// the memory operand of ae_mem: a register and an offset, or two registers
@@ -53,176 +48,176 @@ struct AeEmit {
 }
 
 // The machine register that is the home of an operand, or -1.
-fn ae_reg_of(e AeEmit, v int) int {
-	if !ir_is_reg(v) { return -1 }
-	l := e.al.loc[ir_num(v)]
+fn reg_of(e Emit, v int) int {
+	if !ir.is_reg(v) { return -1 }
+	l := e.al.loc[ir.num(v)]
 	if l < AR_FLOAT { return l }
 	return -1
 }
 
-fn ae_slot(e AeEmit, l int) int {
+fn ae_slot(e Emit, l int) int {
 	return e.out_area + 8 * (l - AR_STACK)
 }
 
 // Finds an operand, into e.kind and e.val.
-fn ae_where(e AeEmit, v int) {
-	e.kind = XS_IMM
+fn where(e Emit, v int) {
+	e.kind = native.XS_IMM
 	e.val = v
-	if !ir_is_reg(v) { return }
-	l := e.al.loc[ir_num(v)]
+	if !ir.is_reg(v) { return }
+	l := e.al.loc[ir.num(v)]
 	e.val = l
 	if l < 0 {
 		e.val = 0
 	} else if l < AR_FLOAT {
-		e.kind = XS_REG
+		e.kind = native.XS_REG
 	} else if l < AR_STACK {
-		e.kind = XS_XMM
+		e.kind = native.XS_XMM
 		e.val = l - AR_FLOAT
 	} else {
-		e.kind = XS_SLOT
+		e.kind = native.XS_SLOT
 		e.val = ae_slot(e, l)
 	}
 }
 
 // A load or store at an offset from the stack pointer, of any size.
-fn ae_frame_mem(e AeEmit, op int, t int, off int) {
-	if am_fits(op, off) {
+fn frame_mem(e Emit, op int, t int, off int) {
+	if fits(op, off) {
 		am_mem(e.a, op, t, AR_SP, off)
 		return
 	}
-	am_add_off(e.a, AR_S1, AR_SP, off, AR_S1)
+	add_off(e.a, AR_S1, AR_SP, off, AR_S1)
 	am_mem(e.a, op, t, AR_S1, 0)
 }
 
-fn ae_fetch(e AeEmit, r int, kind int, val int) {
-	if kind == XS_REG {
-		am_mov(e.a, r, val)
-	} else if kind == XS_SLOT {
-		ae_frame_mem(e, AL_X, r, val)
-	} else if kind == XS_XMM {
-		am_fmov_xd(e.a, r, val)
+fn fetch(e Emit, r int, kind int, val int) {
+	if kind == native.XS_REG {
+		mov(e.a, r, val)
+	} else if kind == native.XS_SLOT {
+		frame_mem(e, AL_X, r, val)
+	} else if kind == native.XS_XMM {
+		fmov_xd(e.a, r, val)
 	} else {
-		am_mov_i(e.a, r, val)
+		mov_i(e.a, r, val)
 	}
 }
 
-fn ae_into(e AeEmit, r int, v int) {
-	ae_where(e, v)
-	ae_fetch(e, r, e.kind, e.val)
+fn into(e Emit, r int, v int) {
+	where(e, v)
+	fetch(e, r, e.kind, e.val)
 }
 
 // A register holding the operand: its home, or the scratch register after loading it.
-fn ae_src(e AeEmit, v int, scratch int) int {
-	r := ae_reg_of(e, v)
+fn src(e Emit, v int, scratch int) int {
+	r := reg_of(e, v)
 	if r >= 0 { return r }
-	if ir_is_reg(v) && e.al.loc[ir_num(v)] < 0 { return scratch }
-	ae_into(e, scratch, v)
+	if ir.is_reg(v) && e.al.loc[ir.num(v)] < 0 { return scratch }
+	into(e, scratch, v)
 	return scratch
 }
 
 // The same for instructions where register 31 is zero.
-fn ae_src_z(e AeEmit, v int, scratch int) int {
+fn src_z(e Emit, v int, scratch int) int {
 	if v == 0 { return AR_ZR }
-	return ae_src(e, v, scratch)
+	return src(e, v, scratch)
 }
 
 // A float register holding the operand: its home, or the scratch register given.
-fn ae_src_x(e AeEmit, v int, scratch int) int {
-	ae_where(e, v)
-	if e.kind == XS_XMM { return e.val }
-	if e.kind == XS_REG {
-		am_fmov_dx(e.a, scratch, e.val)
-	} else if e.kind == XS_SLOT {
-		ae_frame_mem(e, AL_D, scratch, e.val)
+fn src_x(e Emit, v int, scratch int) int {
+	where(e, v)
+	if e.kind == native.XS_XMM { return e.val }
+	if e.kind == native.XS_REG {
+		fmov_dx(e.a, scratch, e.val)
+	} else if e.kind == native.XS_SLOT {
+		frame_mem(e, AL_D, scratch, e.val)
 	} else if e.val == 0 {
-		am_fmov_dx(e.a, scratch, AR_ZR)
+		fmov_dx(e.a, scratch, AR_ZR)
 	} else {
-		am_mov_i(e.a, AR_S1, e.val)
-		am_fmov_dx(e.a, scratch, AR_S1)
+		mov_i(e.a, AR_S1, e.val)
+		fmov_dx(e.a, scratch, AR_S1)
 	}
 	return scratch
 }
 
 // The register a result is computed in: its home, or the scratch register.
-fn ae_dreg(e AeEmit, d int, scratch int) int {
+fn dreg(e Emit, d int, scratch int) int {
 	l := e.al.loc[d]
 	if l >= 0 && l < AR_FLOAT { return l }
 	return scratch
 }
 
 // Stores a result computed in r when its home is another.
-fn ae_fin(e AeEmit, d int, r int) {
+fn fin(e Emit, d int, r int) {
 	l := e.al.loc[d]
 	if l < 0 { return }
 	if l < AR_FLOAT {
-		am_mov(e.a, l, r)
+		mov(e.a, l, r)
 	} else if l < AR_STACK {
-		am_fmov_dx(e.a, l - AR_FLOAT, r)
+		fmov_dx(e.a, l - AR_FLOAT, r)
 	} else {
-		ae_frame_mem(e, AS_X, r, ae_slot(e, l))
+		frame_mem(e, AS_X, r, ae_slot(e, l))
 	}
 }
 
-fn ae_dreg_x(e AeEmit, d int) int {
+fn dreg_x(e Emit, d int) int {
 	l := e.al.loc[d]
 	if l >= AR_FLOAT && l < AR_STACK { return l - AR_FLOAT }
 	return AR_FS0
 }
 
-fn ae_fin_x(e AeEmit, d int, x int) {
+fn fin_x(e Emit, d int, x int) {
 	l := e.al.loc[d]
 	if l < 0 { return }
 	if l < AR_FLOAT {
-		am_fmov_xd(e.a, l, x)
+		fmov_xd(e.a, l, x)
 	} else if l < AR_STACK {
-		am_fmov(e.a, l - AR_FLOAT, x)
+		fmov(e.a, l - AR_FLOAT, x)
 	} else {
-		ae_frame_mem(e, AS_D, x, ae_slot(e, l))
+		frame_mem(e, AS_D, x, ae_slot(e, l))
 	}
 }
 
 // ---- register writes at once ----
 
-fn ae_move(e AeEmit, r int, v int) {
-	ae_where(e, v)
-	ae_move_from(e, r, e.kind, e.val)
+fn move(e Emit, r int, v int) {
+	where(e, v)
+	move_from(e, r, e.kind, e.val)
 }
 
-fn ae_move_from(e AeEmit, r int, kind int, val int) {
-	if kind == XS_REG && val == r { return }
+fn move_from(e Emit, r int, kind int, val int) {
+	if kind == native.XS_REG && val == r { return }
 	append(e.to, r)
 	append(e.from_kind, kind)
 	append(e.from_val, val)
 }
 
-fn ae_move_drop(e AeEmit, k int) {
+fn move_drop(e Emit, k int) {
 	remove(e.to, k)
 	remove(e.from_kind, k)
 	remove(e.from_val, k)
 }
 
-fn ae_move_waits(e AeEmit, k int) bool {
+fn move_waits(e Emit, k int) bool {
 	r := e.to[k]
 	for j, v in e.from_val {
-		if v == r && j != k && e.from_kind[j] == XS_REG { return true }
+		if v == r && j != k && e.from_kind[j] == native.XS_REG { return true }
 	}
 	return false
 }
 
 // Performs the set of register writes as if all happened at once, and empties it.
-fn ae_pmove(e AeEmit) {
+fn pmove(e Emit) {
 	while len(e.to) > 0 {
 		k := 0
-		while k < len(e.to) && ae_move_waits(e, k) { k += 1 }
+		while k < len(e.to) && move_waits(e, k) { k += 1 }
 		if k < len(e.to) {
-			ae_fetch(e, e.to[k], e.from_kind[k], e.from_val[k])
-			ae_move_drop(e, k)
+			fetch(e, e.to[k], e.from_kind[k], e.from_val[k])
+			move_drop(e, k)
 			continue
 		}
 		// Every target is still needed as a source, so all are in circles: one value waits.
-		am_mov(e.a, AR_S1, e.to[0])
+		mov(e.a, AR_S1, e.to[0])
 		for j in 0..len(e.to) {
-			if e.from_kind[j] == XS_REG && e.from_val[j] == e.to[0] { e.from_val[j] = AR_S1 }
+			if e.from_kind[j] == native.XS_REG && e.from_val[j] == e.to[0] { e.from_val[j] = AR_S1 }
 		}
 	}
 }
@@ -230,29 +225,29 @@ fn ae_pmove(e AeEmit) {
 // ---- operands ----
 
 // The place of a memory access of the form op: into e.base with e.off, or e.idx.
-fn ae_mem(e AeEmit, m IrInst, op int) {
+fn ae_mem(e Emit, m ir.Inst, op int) {
 	off := m.y
 	e.idx = -1
 	e.scaled = false
-	base := ae_src(e, m.a, AR_S0)
-	if !ir_is_reg(m.b) {
+	base := src(e, m.a, AR_S0)
+	if !ir.is_reg(m.b) {
 		off = wrapping_add(off, wrapping_mul(m.b, m.x))
-		if !am_fits(op, off) {
-			am_add_off(e.a, AR_S0, base, off, AR_S1)
+		if !fits(op, off) {
+			add_off(e.a, AR_S0, base, off, AR_S1)
 			base = AR_S0
 			off = 0
 		}
 	} else {
-		idx := ae_src(e, m.b, AR_S1)
-		shift := op_ctz(m.x)
+		idx := src(e, m.b, AR_S1)
+		shift := opt.ctz(m.x)
 		if off == 0 && (shift == 0 || shift == am_log(op)) {
 			e.idx = idx
 			e.scaled = shift != 0
 		} else {
-			am_rrr(e.a, AO_ADD, AR_S0, base, idx, shift)
+			rrr(e.a, AO_ADD, AR_S0, base, idx, shift)
 			base = AR_S0
-			if !am_fits(op, off) {
-				am_add_off(e.a, AR_S0, AR_S0, off, AR_S1)
+			if !fits(op, off) {
+				add_off(e.a, AR_S0, AR_S0, off, AR_S1)
 				off = 0
 			}
 		}
@@ -262,46 +257,46 @@ fn ae_mem(e AeEmit, m IrInst, op int) {
 }
 
 // The load or store of register t at the place of ae_mem.
-fn ae_access(e AeEmit, op int, t int) {
-	if e.idx >= 0 { am_mem_x(e.a, op, t, e.base, e.idx, e.scaled) } else { am_mem(e.a, op, t, e.base, e.off) }
+fn access(e Emit, op int, t int) {
+	if e.idx >= 0 { mem_x(e.a, op, t, e.base, e.idx, e.scaled) } else { am_mem(e.a, op, t, e.base, e.off) }
 }
 
 // Compares two operands, leaving the flags.
-fn ae_cmp(e AeEmit, a int, b int) {
-	n := ae_src(e, a, AR_S0)
-	if !ir_is_reg(b) && am_imm12(b) {
-		am_rri(e.a, AO_SUBS, AR_ZR, n, b)
-	} else if !ir_is_reg(b) && b != OP_MIN && am_imm12(-b) {
-		am_rri(e.a, AO_ADDS, AR_ZR, n, -b)
+fn ae_cmp(e Emit, a int, b int) {
+	n := src(e, a, AR_S0)
+	if !ir.is_reg(b) && imm12(b) {
+		rri(e.a, AO_SUBS, AR_ZR, n, b)
+	} else if !ir.is_reg(b) && b != opt.MIN && imm12(-b) {
+		rri(e.a, AO_ADDS, AR_ZR, n, -b)
 	} else {
-		am_cmp(e.a, n, ae_src(e, b, AR_S1))
+		am_cmp(e.a, n, src(e, b, AR_S1))
 	}
 }
 
 // To the label when a cc b holds.
-fn ae_branch(e AeEmit, cc int, a int, b int, l int) {
+fn branch(e Emit, cc int, a int, b int, l int) {
 	far := e.reach == AR_FAR
-	if b == 0 && ir_is_reg(a) {
-		r := ae_src(e, a, AR_S0)
-		if cc == CC_EQ || cc == CC_ULE {
-			am_cbz(e.a, r, false, far, l)
+	if b == 0 && ir.is_reg(a) {
+		r := src(e, a, AR_S0)
+		if cc == ir.CC_EQ || cc == ir.CC_ULE {
+			cbz(e.a, r, false, far, l)
 			return
 		}
-		if cc == CC_NE || cc == CC_UGT {
-			am_cbz(e.a, r, true, far, l)
+		if cc == ir.CC_NE || cc == ir.CC_UGT {
+			cbz(e.a, r, true, far, l)
 			return
 		}
-		if (cc == CC_LT || cc == CC_GE) && e.reach == AR_NEAR {
-			am_tbz(e.a, r, 63, cc == CC_LT, l)
+		if (cc == ir.CC_LT || cc == ir.CC_GE) && e.reach == AR_NEAR {
+			tbz(e.a, r, 63, cc == ir.CC_LT, l)
 			return
 		}
 	}
 	ae_cmp(e, a, b)
-	am_bcond(e.a, am_cc(cc), far, l)
+	bcond(e.a, am_cc(cc), far, l)
 }
 
 // Caller-saved registers holding a value that is live across the instruction at `pos`.
-fn ae_live_across(e AeEmit, pos int) int {
+fn live_across(e Emit, pos int) int {
 	al := e.al
 	while e.next_iv < len(al.order) {
 		v := al.order[e.next_iv]
@@ -317,8 +312,8 @@ fn ae_live_across(e AeEmit, pos int) int {
 		if al.ranges.end[v] < pos + 2 { continue }
 		e.across[w] = v
 		w += 1
-		if ra_across(al.ranges, v, pos) { set = set | (1 << al.loc[v]) }
+		if back.across(al.ranges, v, pos) { set = set | (1 << al.loc[v]) }
 	}
-	lw_truncate(e.across, w)
+	lower.truncate(e.across, w)
 	return set
 }

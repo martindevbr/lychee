@@ -1,9 +1,7 @@
 // What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data.
 
-import "../back/back.lych"
-import "../lower/state.lych"
-import "../lower/table.lych"
-import "loops.lych"
+import "../back"
+import "../lower"
 
 // Value types.
 const WT_I32 = 0x7F
@@ -21,7 +19,7 @@ struct WmShape {
 	// type of the result, 0 for none, and whether an error follows it
 	val int
 	err bool
-	// the results of a loop (wasm_loops.lych), which has no val and no err
+	// the results of a loop (loops.lych), which has no val and no err
 	rets []int
 	// Reached through the table: every parameter and both results are i64, whatever the
 	// function has, because the type of a call through a value must match exactly. One used as
@@ -35,8 +33,8 @@ struct WmShape {
 	slot int
 }
 
-struct WmGen {
-	p BkProg
+struct Gen {
+	p back.Prog
 	shapes []WmShape
 	// the type section: encoded types and their numbers
 	types map[str]int
@@ -57,14 +55,14 @@ struct WmGen {
 	sites [][]int
 	// loops that are functions of their own; the first one has the number after the last
 	// function of the program
-	loops []WlLoop
+	loops []Loop
 	split bool
 }
 
 // ---- encoding ----
 
 // Unsigned LEB128.
-fn wm_u(out []byte, v int) {
+fn u(out []byte, v int) {
 	while v >= 128 {
 		append(out, byte(v & 127 | 128))
 		v = v >> 7
@@ -81,21 +79,21 @@ fn wm_s(out []byte, v int) {
 	append(out, byte(v & 127))
 }
 
-fn wm_text(out []byte, s str) {
-	wm_u(out, len(s))
+fn text(out []byte, s str) {
+	u(out, len(s))
 	push(out, s)
 }
 
-fn wm_word(out []byte, v int, n int) {
+fn word(out []byte, v int, n int) {
 	for k in 0..n { append(out, byte((v >> (8 * k)) & 255)) }
 }
 
-fn wm_type(g WmGen, params []int, results []int) int {
+fn type(g Gen, params []int, results []int) int {
 	b := make([]byte, 0)
 	append(b, 0x60)
-	wm_u(b, len(params))
+	u(b, len(params))
 	for t in params { append(b, byte(t)) }
-	wm_u(b, len(results))
+	u(b, len(results))
 	for t in results { append(b, byte(t)) }
 	key := str(b)
 	if !has(g.types, key) {
@@ -105,7 +103,7 @@ fn wm_type(g WmGen, params []int, results []int) int {
 	return g.types[key]
 }
 
-fn wm_results(s WmShape) []int {
+fn results(s WmShape) []int {
 	if len(s.rets) > 0 { return s.rets }
 	out := make([]int, 0)
 	if s.val != 0 { append(out, s.val) }
@@ -122,37 +120,37 @@ fn wm_params(s WmShape) []int {
 
 // ---- data ----
 
-// Address of a static object, placed on first use. The layout is that of xm_static_at.
-fn wm_static(g WmGen, id int) int {
+// Address of a static object, placed on first use. The layout is that of native.static_at.
+fn static(g Gen, id int) int {
 	if g.static_at[id] >= 0 { return g.static_at[id] }
 	st := g.p.cx.statics
 	while len(g.data) % 8 != 0 { append(g.data, 0) }
-	if st.kinds[id] == LS_BYTES {
+	if st.kinds[id] == lower.LS_BYTES {
 		g.static_at[id] = WM_BASE + len(g.data)
 		push(g.data, st.texts[id])
 		return g.static_at[id]
 	}
-	wm_word(g.data, 0, 8)
-	wm_word(g.data, XM_IMMORTAL, 8)
+	word(g.data, 0, 8)
+	word(g.data, lower.IMMORTAL, 8)
 	at := WM_BASE + len(g.data)
-	if st.kinds[id] == LS_STR {
+	if st.kinds[id] == lower.LS_STR {
 		s := st.texts[id]
-		wm_word(g.data, len(s), 8)
-		wm_word(g.data, len(s), 8)
-		wm_word(g.data, at + 24, 8)
+		word(g.data, len(s), 8)
+		word(g.data, len(s), 8)
+		word(g.data, at + 24, 8)
 		push(g.data, s)
 		append(g.data, 0)
-	} else if st.kinds[id] == LS_TAG {
-		wm_word(g.data, st.nums[id], 8)
+	} else if st.kinds[id] == lower.LS_TAG {
+		word(g.data, st.nums[id], 8)
 	} else {
-		wm_word(g.data, g.shapes[st.nums[id]].slot, 8)
+		word(g.data, g.shapes[st.nums[id]].slot, 8)
 	}
 	g.static_at[id] = at
 	return at
 }
 
 // The number of a Lychee global in the module.
-fn wm_global(g WmGen, n int) int {
+fn wm_global(g Gen, n int) int {
 	if g.globals[n] < 0 {
 		g.globals[n] = g.nglobals
 		g.nglobals += 1

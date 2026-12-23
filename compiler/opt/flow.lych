@@ -1,26 +1,26 @@
 // Pass: control flow cleanup; and changes to lists of instructions.
 
-import "../ir/ir.lych"
+import "../ir"
 
-fn op_last(b IrBlock) IrInst {
+fn op_last(b ir.Block) ir.Inst {
 	return b.insts[len(b.insts) - 1]
 }
 
 // ---- lists of instructions ----
 
-fn op_cut(insts []IrInst, n int) {
+fn cut(insts []ir.Inst, n int) {
 	while len(insts) > n { remove(insts, len(insts) - 1) }
 }
 
 // Removes the instructions marked in dead.
-fn op_sweep(insts []IrInst, dead []bool) {
+fn sweep(insts []ir.Inst, dead []bool) {
 	w := 0
 	for k in 0..len(insts) {
 		if dead[k] { continue }
 		if w != k { insts[w] = insts[k] }
 		w += 1
 	}
-	op_cut(insts, w)
+	cut(insts, w)
 }
 
 fn op_any(xs []bool) bool {
@@ -31,8 +31,8 @@ fn op_any(xs []bool) bool {
 }
 
 // An instruction turned into `d = v`.
-fn op_to_mov(i IrInst, v int) {
-	i.op = IR_MOV
+fn to_mov(i ir.Inst, v int) {
+	i.op = ir.IR_MOV
 	i.sub = 0
 	i.a = v
 	i.b = 0
@@ -41,8 +41,8 @@ fn op_to_mov(i IrInst, v int) {
 	i.y = 0
 }
 
-fn op_to_jmp(i IrInst, t int) {
-	i.op = IR_JMP
+fn to_jmp(i ir.Inst, t int) {
+	i.op = ir.IR_JMP
 	i.sub = 0
 	i.a = 0
 	i.b = 0
@@ -50,7 +50,7 @@ fn op_to_jmp(i IrInst, t int) {
 	i.y = 0
 }
 
-fn op_swap(i IrInst) {
+fn op_swap(i ir.Inst) {
 	a := i.a
 	i.a = i.b
 	i.b = a
@@ -58,7 +58,7 @@ fn op_swap(i IrInst) {
 
 // ---- control flow cleanup ----
 
-fn op_resolve(fwd []int, b int) int {
+fn resolve(fwd []int, b int) int {
 	k := 0
 	while fwd[b] != b && k < len(fwd) {
 		b = fwd[b]
@@ -70,13 +70,13 @@ fn op_resolve(fwd []int, b int) int {
 // Skips over empty blocks, drops unreachable ones, joins a block to its only predecessor,
 // and moves cold blocks to the end.
 // True when there was something to do.
-fn op_cleanup(f IrFunc) bool {
+fn cleanup(f ir.Func) bool {
 	changed := false
-	while op_cleanup_once(f) { changed = true }
+	while cleanup_once(f) { changed = true }
 	return changed
 }
 
-fn op_cleanup_once(f IrFunc) bool {
+fn cleanup_once(f ir.Func) bool {
 	blocks := f.blocks
 	n := len(blocks)
 	changed := false
@@ -84,30 +84,30 @@ fn op_cleanup_once(f IrFunc) bool {
 	for b, blk in blocks {
 		fwd[b] = b
 		first := blk.insts[0]
-		if first.op == IR_JMP { fwd[b] = first.x }
+		if first.op == ir.IR_JMP { fwd[b] = first.x }
 	}
 	for blk in blocks {
 		last := op_last(blk)
-		if last.op == IR_JMP {
-			t := op_resolve(fwd, last.x)
+		if last.op == ir.IR_JMP {
+			t := resolve(fwd, last.x)
 			if t != last.x {
 				last.x = t
 				changed = true
 			}
-		} else if last.op == IR_BR {
-			t := op_resolve(fwd, last.x)
-			e := op_resolve(fwd, last.y)
+		} else if last.op == ir.IR_BR {
+			t := resolve(fwd, last.x)
+			e := resolve(fwd, last.y)
 			if t != last.x || e != last.y {
 				last.x = t
 				last.y = e
 				changed = true
 			}
-			if !ir_is_reg(last.a) && !ir_is_reg(last.b) {
-				if !ir_eval(last.sub, last.a, last.b) { t = e }
-				op_to_jmp(last, t)
+			if !ir.is_reg(last.a) && !ir.is_reg(last.b) {
+				if !ir.eval(last.sub, last.a, last.b) { t = e }
+				to_jmp(last, t)
 				changed = true
 			} else if t == e {
-				op_to_jmp(last, t)
+				to_jmp(last, t)
 				changed = true
 			}
 		}
@@ -120,14 +120,14 @@ fn op_cleanup_once(f IrFunc) bool {
 	while len(work) > 0 {
 		last := op_last(blocks[work[len(work) - 1]])
 		remove(work, len(work) - 1)
-		if last.op == IR_JMP || last.op == IR_BR {
+		if last.op == ir.IR_JMP || last.op == ir.IR_BR {
 			preds[last.x] += 1
 			if !seen[last.x] {
 				seen[last.x] = true
 				append(work, last.x)
 			}
 		}
-		if last.op == IR_BR {
+		if last.op == ir.IR_BR {
 			preds[last.y] += 1
 			if !seen[last.y] {
 				seen[last.y] = true
@@ -141,7 +141,7 @@ fn op_cleanup_once(f IrFunc) bool {
 		insts := blocks[b].insts
 		while true {
 			last := insts[len(insts) - 1]
-			if last.op != IR_JMP { break }
+			if last.op != ir.IR_JMP { break }
 			t := last.x
 			if t == b || t == 0 || preds[t] != 1 { break }
 			remove(insts, len(insts) - 1)
@@ -157,7 +157,7 @@ fn op_cleanup_once(f IrFunc) bool {
 	}
 	if reorder {
 		to := make([]int, n)
-		order := make([]IrBlock, 0)
+		order := make([]ir.Block, 0)
 		moved := false
 		for cold in [false, true] {
 			for b, blk in blocks {
@@ -170,9 +170,9 @@ fn op_cleanup_once(f IrFunc) bool {
 		if moved || len(order) != n {
 			for blk in order {
 				last := op_last(blk)
-				if last.op == IR_JMP {
+				if last.op == ir.IR_JMP {
 					last.x = to[last.x]
-				} else if last.op == IR_BR {
+				} else if last.op == ir.IR_BR {
 					last.x = to[last.x]
 					last.y = to[last.y]
 				}

@@ -1,15 +1,10 @@
 // Lowers calls and intrinsics.
 
-import "../ir/ir.lych"
-import "emit.lych"
-import "expr.lych"
-import "keep.lych"
-import "state.lych"
-import "../tree/tast.lych"
-import "../tree/tast_walk.lych"
+import "../ir"
+import "../tree"
 
 // The expression whose value an argument lends: the text or list behind a raw address.
-fn lw_lent(a PxTE) PxTE {
+fn lent(a tree.TE) tree.TE {
 	match a.k {
 		TeDataPtr(x) { return x }
 		else { return a }
@@ -18,23 +13,23 @@ fn lw_lent(a PxTE) PxTE {
 
 // How often e reads the place m[k] of a map, for two locals. At least 2 stands for anything
 // that is not arithmetic on locals, constants and that place.
-fn lw_reads_place(e PxTE, m int, k int) int {
+fn reads_place(e tree.TE, m int, k int) int {
 	match e.k {
 		TeInt(_) { return 0 }
 		TeFloat(_) { return 0 }
 		TeBool(_) { return 0 }
 		TeLocal(_) { return 0 }
-		TeUnary(_, x) { return lw_reads_place(x, m, k) }
-		TeBinary(_, a, b) { return lw_reads_place(a, m, k) + lw_reads_place(b, m, k) }
+		TeUnary(_, x) { return reads_place(x, m, k) }
+		TeBinary(_, a, b) { return reads_place(a, m, k) + reads_place(b, m, k) }
 		TeCall(n, xs) {
-			if n == "__i2f" { return lw_reads_place(xs[0], m, k) }
-			if n == "__map_get" && lw_local(xs[0]) == m && lw_local(xs[1]) == k { return 1 }
+			if n == "__i2f" { return reads_place(xs[0], m, k) }
+			if n == "__map_get" && tree.local(xs[0]) == m && tree.local(xs[1]) == k { return 1 }
 			return 2
 		}
 		TeMapOr(slot, d) {
 			match slot.k {
 				TeCall(_, xs) {
-					if lw_local(xs[0]) == m && lw_local(xs[1]) == k && lw_reads_place(d, m, k) == 0 { return 1 }
+					if tree.local(xs[0]) == m && tree.local(xs[1]) == k && reads_place(d, m, k) == 0 { return 1 }
 				}
 				else { }
 			}
@@ -47,30 +42,30 @@ fn lw_reads_place(e PxTE, m int, k int) int {
 // `m[k] = (m[k] or 0) + 1` and `m[k] += x`: finds the key once. When it is there, the new value
 // goes to the address where the old one was read; else the statement runs as written. True
 // when e was such a statement, and has been lowered.
-fn lw_map_update(l LwLower, e PxTE) bool {
+fn map_update(l Lower, e tree.TE) bool {
 	match e.k {
 		TeCall(name, args) {
-			if name != "__map_set" || l.cx.counts[args[2].ty] != LW_PLAIN { return false }
-			m := lw_local(args[0])
-			k := lw_local(args[1])
-			if m < 0 || k < 0 || lw_reads_place(args[2], m, k) != 1 { return false }
-			l.at = lw_pack(l.file, px_pos_line(e.pos))
-			p := lw_new_reg(l)
-			lw_emit(l, IrInst{op: IR_CALL, sub: l.at, d: p, x: l.cx.index["__map_slot"], y: -1, args: [ir_reg(m), ir_reg(k)]})
-			hit := lw_block_new(l)
-			miss := lw_block_new(l)
-			end := lw_block_new(l)
-			lw_br(l, CC_NE, ir_reg(p), 0, hit, miss)
-			lw_place(l, hit)
-			l.given = lw_load(l, ir_reg(p), 0, IS_Q8)
+			if name != "__map_set" || l.cx.counts[args[2].ty] != PLAIN { return false }
+			m := tree.local(args[0])
+			k := tree.local(args[1])
+			if m < 0 || k < 0 || reads_place(args[2], m, k) != 1 { return false }
+			l.at = lw_pack(l.file, tree.pos_line(e.pos))
+			p := new_reg(l)
+			emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: p, x: l.cx.index["__map_slot"], y: -1, args: [ir.reg(m), ir.reg(k)]})
+			hit := block_new(l)
+			miss := block_new(l)
+			end := block_new(l)
+			br(l, ir.CC_NE, ir.reg(p), 0, hit, miss)
+			place(l, hit)
+			l.given = load(l, ir.reg(p), 0, ir.IS_Q8)
 			l.known = true
 			v := lw_expr(l, args[2])
 			l.known = false
-			lw_store(l, ir_reg(p), 0, v, IS_Q8)
-			lw_jmp(l, end)
-			lw_place(l, miss)
+			store(l, ir.reg(p), 0, v, ir.IS_Q8)
+			jmp(l, end)
+			place(l, miss)
 			lw_expr(l, e)
-			lw_place(l, end)
+			place(l, end)
 			return true
 		}
 		else { return false }
@@ -78,47 +73,47 @@ fn lw_map_update(l LwLower, e PxTE) bool {
 }
 
 // True when a call with these arguments lends at least one owned temporary.
-fn lw_lends(l LwLower, args []PxTE) bool {
+fn lends(l Lower, args []tree.TE) bool {
 	for a in args {
-		e := lw_lent(a)
-		if l.cx.counts[e.ty] != LW_PLAIN && !lw_borrowed(e) { return true }
+		e := lent(a)
+		if l.cx.counts[e.ty] != PLAIN && !borrowed(e) { return true }
 	}
 	return false
 }
 
 // True when argument a stays alive during the call without a reference of its own.
-fn lw_lent_to(l LwLower, a PxTE, idx int, args []PxTE) bool {
-	k := lw_keep(l, a, -1)
+fn lent_to(l Lower, a tree.TE, idx int, args []tree.TE) bool {
+	k := keep(l, a, -1)
 	if !k.ok { return false }
 	k.call = true
 	if idx < 0 { k.fx.unknown = true } else { append(k.fx.calls, idx) }
-	lw_walk_list(k, args, lw_keep_stmt, lw_keep_expr)
-	return lw_kept(l, k, a)
+	tree.walk_list(k, args, keep_stmt, keep_expr)
+	return kept(l, k, a)
 }
 
 // Calls function `idx`, or the function value `callee` when idx is -1. Counted arguments are
 // lent to the callee: temporaries stay alive during the call and are released when it
-// returns. With `value` (LW_PLAIN and so on; -1 for none), the function gives the address of
+// returns. With `value` (PLAIN and so on; -1 for none), the function gives the address of
 // a map value: the value is read (zero when the key is absent) before the arguments are
 // released, and l.addr is the address.
-fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
+fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	cx := l.cx
 	tt := cx.prog.types
 	temps_mark := len(l.temps)
 	vals := make([]int, 0)
-	ret := TY_INT
+	ret := tree.TY_INT
 	fallible := false
 	native := false
-	i := IrInst{op: IR_CALL, sub: l.at, d: -1, x: idx, y: -1}
+	i := ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: idx, y: -1}
 	// A function value is an object whose first word is the address of the code. It is passed
 	// as a last, hidden argument: a function literal finds its captured values in it, and
 	// any other function ignores it.
 	fv := 0
 	if f := callee {
-		fv = lw_operand_ref(l, f, args)
-		if l.fresh { lw_hold(l, fv) }
-		i.a = lw_load(l, fv, 0, IS_Q8)
-		if tt_is_fn(tt, f.ty) {
+		fv = operand_ref(l, f, args)
+		if l.fresh { hold(l, fv) }
+		i.a = load(l, fv, 0, ir.IS_Q8)
+		if tree.tt_is_fn(tt, f.ty) {
 			ret = tt.a[f.ty]
 			fallible = tt.fallible[f.ty]
 		}
@@ -131,15 +126,15 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 		native = f.is_ext || f.name == "__clone"
 	}
 	// A new object, or the last use of a local, goes into the list with its reference.
-	gives := cx.borrowing && idx >= 0 && cx.names[idx] == "__putr" && (!lw_borrowed(args[1]) || lw_moves(l, args[1]))
+	gives := cx.borrowing && idx >= 0 && cx.names[idx] == "__putr" && (!borrowed(args[1]) || moves(l, args[1]))
 	if gives { i.x = cx.putm }
 	for k, a in args {
 		if gives && k == 1 {
 			append(vals, lw_expr(l, a))
 			continue
 		}
-		if cx.counts[a.ty] != LW_PLAIN && !lw_borrowed(a) && lw_lent_to(l, a, idx, args) {
-			append(vals, lw_lend(l, a))
+		if cx.counts[a.ty] != PLAIN && !borrowed(a) && lent_to(l, a, idx, args) {
+			append(vals, lend(l, a))
 			continue
 		}
 		v := 0
@@ -147,30 +142,30 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 		match a.k {
 			TeFuncRef(n) {
 				if native {
-					append(vals, lw_fn_addr(l, n))
+					append(vals, fn_addr(l, n))
 					continue
 				}
 			}
 			TeDataPtr(_) { is_ptr = true }
 			else { }
 		}
-		inner := lw_lent(a)
-		if is_ptr || cx.counts[inner.ty] != LW_PLAIN {
-			v = lw_operand_ref(l, inner, args[k + 1..])
-			if l.fresh { lw_hold(l, v) }
+		inner := lent(a)
+		if is_ptr || cx.counts[inner.ty] != PLAIN {
+			v = operand_ref(l, inner, args[k + 1..])
+			if l.fresh { hold(l, v) }
 		} else {
-			v = lw_operand(l, a, args[k + 1..])
+			v = operand(l, a, args[k + 1..])
 		}
-		if is_ptr { v = lw_load(l, v, LW_BUF, IS_Q8) }
+		if is_ptr { v = load(l, v, BUF, ir.IS_Q8) }
 		append(vals, v)
 	}
 	if idx < 0 { append(vals, fv) }
-	if ret != TY_VOID { i.d = lw_new_reg(l) }
-	if fallible { i.y = lw_new_reg(l) }
+	if ret != tree.TY_VOID { i.d = new_reg(l) }
+	if fallible { i.y = new_reg(l) }
 	i.args = vals
 	// What makes objects writes only where nothing was.
-	if idx >= 0 && (idx == cx.trap || contains(cx.alloc, idx)) { i.b = IR_QUIET }
-	lw_emit(l, i)
+	if idx >= 0 && (idx == cx.trap || contains(cx.alloc, idx)) { i.b = ir.IR_QUIET }
+	emit(l, i)
 	if idx >= 0 && idx == cx.trap {
 		// It never returns: a way that ends here leads into no loop and changes nothing for what
 		// follows.
@@ -179,44 +174,44 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 		lw_ret(l, 0, !l.void, 0, l.fallible)
 	}
 	res := 0
-	if i.d >= 0 { res = lw_note(l, ir_reg(i.d), ret) }
-	if ret == TY_I32 { res = lw_un(l, IU_SEXT32, res) }
+	if i.d >= 0 { res = note(l, ir.reg(i.d), ret) }
+	if ret == tree.TY_I32 { res = un(l, ir.IU_SEXT32, res) }
 	addr := res
 	if value >= 0 {
-		r := lw_new_reg(l)
-		lw_mov(l, r, 0)
-		hit := lw_block_new(l)
-		join := lw_block_new(l)
-		lw_br(l, CC_NE, addr, 0, hit, join)
-		lw_place(l, hit)
-		x := lw_load(l, addr, 0, IS_Q8)
-		if value != LW_PLAIN { lw_retain(l, x, value) }
-		lw_mov(l, r, x)
-		lw_place(l, join)
-		res = ir_reg(r)
+		r := new_reg(l)
+		mov(l, r, 0)
+		hit := block_new(l)
+		join := block_new(l)
+		br(l, ir.CC_NE, addr, 0, hit, join)
+		place(l, hit)
+		x := load(l, addr, 0, ir.IS_Q8)
+		if value != PLAIN { retain(l, x, value) }
+		mov(l, r, x)
+		place(l, join)
+		res = ir.reg(r)
 	}
 	// What the arguments left in l.temps are the temporaries lent to this call.
-	for k in temps_mark..len(l.temps) { lw_release(l, l.temps[k]) }
-	lw_truncate(l.temps, temps_mark)
+	for k in temps_mark..len(l.temps) { release(l, l.temps[k]) }
+	truncate(l.temps, temps_mark)
 	l.last_err = i.y
 	l.addr = addr
 	return res
 }
 
 // The error of the fallible call just lowered, as an operand.
-fn lw_take_err(l LwLower) int {
+fn take_err(l Lower) int {
 	e := l.last_err
 	assert e >= 0
 	l.last_err = -1
-	return ir_reg(e)
+	return ir.reg(e)
 }
 
-fn lw_intrinsic(l LwLower, id int, args []PxTE, pos int) int {
+fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 	// First the forms that do not simply evaluate their arguments.
 	if id == LI_ADDR {
 		// The raw address of an object, without taking a reference.
-		v := lw_eval_ref(l, args[0])
-		if l.fresh { lw_release(l, v) }
+		v := eval_ref(l, args[0])
+		if l.fresh { release(l, v) }
 		return v
 	}
 	// 1 when the elements of a list are words, 0 for bytes; known at compile time.
@@ -227,99 +222,99 @@ fn lw_intrinsic(l LwLower, id int, args []PxTE, pos int) int {
 	// 1 when the argument is a list of int; known at compile time.
 	if id == LI_INTS {
 		t := args[0].ty
-		if tt_is_list(l.cx.prog.types, t) && l.cx.prog.types.a[t] == TY_INT { return 1 }
+		if tree.tt_is_list(l.cx.prog.types, t) && l.cx.prog.types.a[t] == tree.TY_INT { return 1 }
 		return 0
 	}
 	if id == LI_SYSCALL {
 		vals := make([]int, 0)
 		for k in 0..7 { append(vals, lw_expr(l, args[k])) }
-		d := lw_new_reg(l)
-		lw_emit(l, IrInst{op: IR_SYSCALL, d: d, args: vals})
-		return ir_reg(d)
+		d := new_reg(l)
+		emit(l, ir.Inst{op: ir.IR_SYSCALL, d: d, args: vals})
+		return ir.reg(d)
 	}
 	a := lw_expr(l, args[0])
 	b := 0
 	if len(args) > 1 { b = lw_expr(l, args[1]) }
 	c := 0
 	if len(args) > 2 { c = lw_expr(l, args[2]) }
-	if id == LI_LD { return lw_load(l, a, 0, IS_Q8) }
-	if id == LI_LDB { return lw_load(l, a, 0, IS_B1) }
+	if id == LI_LD { return load(l, a, 0, ir.IS_Q8) }
+	if id == LI_LDB { return load(l, a, 0, ir.IS_B1) }
 	if id == LI_ST {
-		lw_store(l, a, 0, b, IS_Q8)
+		store(l, a, 0, b, ir.IS_Q8)
 		return 0
 	}
 	if id == LI_STB {
-		lw_store(l, a, 0, b, IS_B1)
+		store(l, a, 0, b, ir.IS_B1)
 		return 0
 	}
 	// Hands over a freshly allocated raw block as a typed object, with its first reference.
 	if id == LI_SAME { return a }
 	// A typed view of the same object. Coming from a raw address, the view takes a reference.
 	if id == LI_VIEW {
-		if l.cx.counts[args[0].ty] != LW_PLAIN { return a }
-		t := lw_new_reg(l)
-		lw_mov(l, t, a)
-		lw_retain(l, ir_reg(t), LW_NULLABLE)
-		return ir_reg(t)
+		if l.cx.counts[args[0].ty] != PLAIN { return a }
+		t := new_reg(l)
+		mov(l, t, a)
+		retain(l, ir.reg(t), NULLABLE)
+		return ir.reg(t)
 	}
 	if id == LI_INC {
-		lw_retain(l, a, LW_NULLABLE)
+		retain(l, a, NULLABLE)
 		return a
 	}
 	if id == LI_DEC {
-		lw_release(l, a)
+		release(l, a)
 		return 0
 	}
-	if id == LI_TID { return lw_bin(l, IB_AND, 0, lw_load(l, a, -4, IS_D4), 0xFFFFFF) }
+	if id == LI_TID { return bin(l, ir.IB_AND, 0, load(l, a, -4, ir.IS_D4), 0xFFFFFF) }
 	if id == LI_SETTID {
 		// Only the ids below 4, of lists and maps, are given to an object that exists.
-		lw_store(l, a, -4, b, IS_B1)
+		store(l, a, -4, b, ir.IS_B1)
 		return 0
 	}
 	if id == LI_FILL {
-		lw_emit(l, IrInst{op: IR_FILL, d: -1, a: a, b: b, c: c})
+		emit(l, ir.Inst{op: ir.IR_FILL, d: -1, a: a, b: b, c: c})
 		return 0
 	}
 	if id == LI_COPY {
-		lw_emit(l, IrInst{op: IR_COPY, d: -1, a: a, b: b, c: c})
+		emit(l, ir.Inst{op: ir.IR_COPY, d: -1, a: a, b: b, c: c})
 		return 0
 	}
 	// Calls a fallible function value with one word argument: __callf(f, a) returns the
 	// error, 0 when there is none.
 	if id == LI_CALLF {
-		code := lw_load(l, a, 0, IS_Q8)
-		e := lw_new_reg(l)
-		lw_emit(l, IrInst{op: IR_CALL, sub: l.at, d: -1, a: code, x: -1, y: e, args: [b, a]})
-		return ir_reg(e)
+		code := load(l, a, 0, ir.IS_Q8)
+		e := new_reg(l)
+		emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, a: code, x: -1, y: e, args: [b, a]})
+		return ir.reg(e)
 	}
 	// Calls a function value with two word arguments: __call2(f, a, b).
 	if id == LI_CALL2 {
-		code := lw_load(l, a, 0, IS_Q8)
-		d := lw_new_reg(l)
-		lw_emit(l, IrInst{op: IR_CALL, sub: l.at, d: d, a: code, x: -1, y: -1, args: [b, c, a]})
-		return ir_reg(d)
+		code := load(l, a, 0, ir.IS_Q8)
+		d := new_reg(l)
+		emit(l, ir.Inst{op: ir.IR_CALL, sub: l.at, d: d, a: code, x: -1, y: -1, args: [b, c, a]})
+		return ir.reg(d)
 	}
 	// Arithmetic that wraps around instead of stopping on overflow.
-	if id == LI_WADD { return lw_bin(l, IB_ADD, 0, a, b) }
-	if id == LI_WSUB { return lw_bin(l, IB_SUB, 0, a, b) }
-	if id == LI_WMUL { return lw_bin(l, IB_MUL, 0, a, b) }
+	if id == LI_WADD { return bin(l, ir.IB_ADD, 0, a, b) }
+	if id == LI_WSUB { return bin(l, ir.IB_SUB, 0, a, b) }
+	if id == LI_WMUL { return bin(l, ir.IB_MUL, 0, a, b) }
 	// Rotation of the low 32 bits: __rotl32(x, n).
-	if id == LI_ROTL32 { return lw_bin(l, IB_ROL32, 0, a, b) }
-	if id == LI_I2F { return lw_un(l, IU_I2F, a) }
-	if id == LI_SQRT { return lw_un(l, IU_SQRT, a) }
+	if id == LI_ROTL32 { return bin(l, ir.IB_ROL32, 0, a, b) }
+	if id == LI_I2F { return un(l, ir.IU_I2F, a) }
+	if id == LI_SQRT { return un(l, ir.IU_SQRT, a) }
 	assert id == LI_F2I
-	r := lw_un(l, IU_F2I, a)
+	r := un(l, ir.IU_F2I, a)
 	// The machine answers the smallest int for NaN and for floats out of range, and for
 	// -2^63 itself, the one float that really converts to it.
 	if l.ovf {
-		rare := lw_block_new(l)
-		end := lw_block_new(l)
-		lw_br(l, CC_EQ, r, 1 << 63, rare, end)
-		lw_place(l, rare)
+		rare := block_new(l)
+		end := block_new(l)
+		br(l, ir.CC_EQ, r, 1 << 63, rare, end)
+		place(l, rare)
 		// the bits of the float -2^63
-		lw_trap_if(l, CC_NE, a, -4332462841530417152, "integer overflow", pos)
-		lw_jmp(l, end)
-		lw_place(l, end)
+		trap_if(l, ir.CC_NE, a, -4332462841530417152, "integer overflow", pos)
+		jmp(l, end)
+		place(l, end)
 	}
 	return r
 }

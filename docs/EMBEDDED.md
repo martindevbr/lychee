@@ -83,7 +83,7 @@ The heap (`std/os_chip_heap.lych`) has blocks in steps of 16 bytes, with their s
 
 Everything about the board comes from the reference manual and from memory of how its boot code works, and only the simulator has seen it:
 
-- **The start.** The image begins with the two words `0xAEDB041D`, which the boot code of chips from revision 1.1 on takes as "run this from the flash memory" (direct boot): no second loader and no partition table. The code after it sets the stack, `gp`, the place for exceptions, and turns off the watchdogs of the timers and of the sleep clock (`rv_board` in `compiler/rv.lych`).
+- **The start.** The image begins with the two words `0xAEDB041D`, which the boot code of chips from revision 1.1 on takes as "run this from the flash memory" (direct boot): no second loader and no partition table. The code after it sets the stack, `gp`, the place for exceptions, and turns off the watchdogs of the timers and of the sleep clock (`riscv.board` in `compiler/riscv/riscv.lych`).
 - **The clock** stays as the boot code leaves it, probably at 40 MHz as on the ESP32-S3, where the chip can do 160.
 - **The serial port** is written on both UART0 and the USB of the chip, with the speed that the boot code has set.
 - **A full stack.** On the ESP32-S3 writing below the RAM does nothing and is no error, and the C3 may be the same. So a trigger of the processor watches the last 128 bytes of the stack, set up as the libraries of the maker do it, and the simulator loses writes below the RAM.
@@ -93,7 +93,7 @@ Everything about the board comes from the reference manual and from memory of ho
 
 ### How it is tested
 
-`compiler/rv_sim.lych` runs an image: the processor with exact exceptions (odd addresses, no memory there, writing to flash, unknown instructions), the RAM, the flash at its two addresses, and the serial port, timer, pins and random numbers as far as the library uses them. It does about 100 million instructions a second. `LYCHEE_SIM=report` prints how many a run took and how much RAM, `LYCHEE_SIM=pins` every change of a pin with its time; `LYCHEE_SIM=1000000` stops the program after that many (`"1000000 report"` does both).
+`compiler/chip_sim/riscv.lych` runs an image: the processor with exact exceptions (odd addresses, no memory there, writing to flash, unknown instructions), the RAM, the flash at its two addresses, and the serial port, timer, pins and random numbers as far as the library uses them. It does about 100 million instructions a second. `LYCHEE_SIM=report` prints how many a run took and how much RAM, `LYCHEE_SIM=pins` every change of a pin with its time; `LYCHEE_SIM=1000000` stops the program after that many (`"1000000 report"` does both).
 
 - `compiler/rv_tests.lych`: 45 encodings known from elsewhere, the decoder against others, the two against each other on 60,000 random instructions, arithmetic at the edges, exceptions, traces, a full heap, the pins, the ELF file.
 - `tests/tools/chip.py`: the suites and examples that need no threads, files or network, and numbers around the limits of 32 bits, compared with native programs. `--plant` breaks the generator and the system layer in two dozen ways, one at a time, and checks that this is noticed.
@@ -156,7 +156,7 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
 
 ### How it is tested
 
-`tests/tools/board.py` builds a program, loads it into RAM through the boot code (`tests/tools/rom_serial.py` speaks its protocol, without esptool), and compares output and exit code with the native program. It only touches the board whose port and MAC address are in `LYCHEE_BOARD`. The suites run there, without the test blocks that need more than the RAM of the chip; the fuzzers have `--board`, and `tests/tools/board/endure.lych` replaces and checks records for minutes. `chip.py --target esp32s3` does the same in the simulator (`compiler/xt_sim.lych`), which is stricter than the chip beside the RAM, and counts instructions, not cycles.
+`tests/tools/board.py` builds a program, loads it into RAM through the boot code (`tests/tools/rom_serial.py` speaks its protocol, without esptool), and compares output and exit code with the native program. It only touches the board whose port and MAC address are in `LYCHEE_BOARD`. The suites run there, without the test blocks that need more than the RAM of the chip; the fuzzers have `--board`, and `tests/tools/board/endure.lych` replaces and checks records for minutes. `chip.py --target esp32s3` does the same in the simulator (`compiler/chip_sim/xtensa.lych`), which is stricter than the chip beside the RAM, and counts instructions, not cycles.
 
 ### What is missing there
 
@@ -203,7 +203,7 @@ So A costs about 65% more instructions than B, and narrowing already saves a fif
 
 RAM is the real price of A: a list of 100 ints takes 800 bytes instead of 400. Bytes are packed already (`[]byte`, `str`), and lists of samples can be kept in them. C is the next step for RAM if programs need it; it changes neither the language nor the results.
 
-**How the narrowing works** (`compiler/rv_range.lych`): the compiler sees the whole program, so it computes the range of every variable, parameter, result and global over all calls, starting from nothing and adding until nothing changes. Addresses, lengths, bytes and bools are known from their types. Everything that stays between -2^31 and 2^32 takes one register.
+**How the narrowing works** (`compiler/riscv/range.lych`): the compiler sees the whole program, so it computes the range of every variable, parameter, result and global over all calls, starting from nothing and adding until nothing changes. Addresses, lengths, bytes and bools are known from their types. Everything that stays between -2^31 and 2^32 takes one register.
 
 **Floats** have 64 bits as well. The chip has no hardware for them, so each operation is a function of `std/os_chip_float.lych`, with the results of a computer, bit for bit.
 

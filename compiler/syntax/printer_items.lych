@@ -1,65 +1,62 @@
 // Part of printer: functions, structs, enums, the other items of a file, and types.
 
-import "ast.lych"
-import "printer.lych"
-
-fn px_item_text(pr PxPr, k PxIk, flat bool) {
+fn item_text(pr Pr, k Ik, flat bool) {
 	match k {
-		ItFn(f) { px_func_text(pr, f) }
+		ItFn(f) { func_text(pr, f) }
 		ItStruct(name, tps, fields, tail) {
-			px_w(pr, "struct ${name}${px_tparams_text(tps)} ")
-			if flat { px_flat_members(pr, fields, true) } else { px_members(pr, fields, tail, true) }
+			w(pr, "struct ${name}${tparams_text(tps)} ")
+			if flat { flat_members(pr, fields, true) } else { members(pr, fields, tail, true) }
 		}
 		ItEnum(name, tps, variants, tail) {
-			px_w(pr, "enum ${name}${px_tparams_text(tps)} ")
-			if flat { px_flat_members(pr, variants, false) } else { px_members(pr, variants, tail, false) }
+			w(pr, "enum ${name}${tparams_text(tps)} ")
+			if flat { flat_members(pr, variants, false) } else { members(pr, variants, tail, false) }
 		}
 		ItImport(path, alias) {
-			px_w(pr, "import \"${path}\"")
-			if alias != "" { px_w(pr, " as ${alias}") }
+			w(pr, "import \"${path}\"")
+			if alias != "" { w(pr, " as ${alias}") }
 		}
 		ItConst(name, e) {
-			px_w(pr, "const ${name} = ")
-			px_expr_text(pr, e)
+			w(pr, "const ${name} = ")
+			expr_text(pr, e)
 		}
-		ItGlobal(name, t) { px_w(pr, "global ${name} ${px_type_text(t)}") }
+		ItGlobal(name, t) { w(pr, "global ${name} ${type_text(t)}") }
 		ItTest(name, body) {
-			px_w(pr, "test \"${name}\" ")
-			px_block_text(pr, body)
+			w(pr, "test \"${name}\" ")
+			block_text(pr, body)
 		}
 	}
 }
 
-fn px_func_text(pr PxPr, f PxFunc) {
+fn func_text(pr Pr, f Func) {
 	if f.is_extern {
-		px_w(pr, "extern \"${f.dll}\" ")
-		if f.sym != "" { px_w(pr, "\"${f.sym}\" ") }
+		w(pr, "extern \"${f.dll}\" ")
+		if f.sym != "" { w(pr, "\"${f.sym}\" ") }
 	}
-	px_w(pr, "fn ${f.name}${px_tparams_text(f.tparams)}(")
+	w(pr, "fn ${f.name}${tparams_text(f.tparams)}(")
 	n := len(f.params)
-	deeper := px_items_open(pr, f.params_lay)
+	deeper := items_open(pr, f.params_lay)
 	for k, prm in f.params {
-		px_item_before(pr, f.params_lay, k)
-		px_w(pr, "${prm.name} ${px_type_text(prm.ty)}")
-		px_item_after(pr, f.params_lay, k, n)
+		item_before(pr, f.params_lay, k)
+		w(pr, "${prm.name} ${type_text(prm.ty)}")
+		item_after(pr, f.params_lay, k, n)
 	}
-	px_items_end(pr, f.params_lay, deeper)
+	items_end(pr, f.params_lay, deeper)
 	push(pr.buf, ")")
-	push(pr.buf, px_result_text(f.ret, f.fallible))
+	push(pr.buf, result_text(f.ret, f.fallible))
 	if b := f.body {
 		push(pr.buf, " ")
-		px_block_text(pr, b)
+		block_text(pr, b)
 	}
 }
 
 // Type parameters: `[T, U]`, or nothing.
-fn px_tparams_text(tps []str) str {
+fn tparams_text(tps []str) str {
 	if len(tps) == 0 { return "" }
 	return "[${join(tps, ", ")}]"
 }
 
 // Struct fields or enum variants, one per line.
-fn px_members(pr PxPr, ms []PxMember, tail []str, fields bool) {
+fn members(pr Pr, ms []Member, tail []str, fields bool) {
 	if len(ms) == 0 && len(tail) == 0 {
 		push(pr.buf, "{ }")
 		return
@@ -68,55 +65,55 @@ fn px_members(pr PxPr, ms []PxMember, tail []str, fields bool) {
 	pr.ind += 1
 	for m in ms {
 		px_lead(pr, m.lead)
-		px_tabs(pr)
-		push(pr.buf, px_member_text(m, fields))
-		px_trail(pr, m.trail)
+		tabs(pr)
+		push(pr.buf, member_text(m, fields))
+		trail(pr, m.trail)
 		push(pr.buf, "\n")
 	}
 	px_lead(pr, tail)
 	pr.ind -= 1
-	px_tabs(pr)
+	tabs(pr)
 	push(pr.buf, "}")
 }
 
 // A field with its type, or a variant with the types of its values.
-fn px_member_text(m PxMember, field bool) str {
-	if field { return "${m.name} ${px_type_text(m.types[0])}" }
+fn member_text(m Member, field bool) str {
+	if field { return "${m.name} ${type_text(m.types[0])}" }
 	if len(m.types) == 0 { return m.name }
-	return "${m.name}(${join(map(m.types, t => px_type_text(t)), ", ")})"
+	return "${m.name}(${join(map(m.types, t => type_text(t)), ", ")})"
 }
 
 // Members on the line of the name: `{ a int  b str }`, `{ Dot, Circle(float) }`.
-fn px_flat_members(pr PxPr, ms []PxMember, fields bool) {
+fn flat_members(pr Pr, ms []Member, fields bool) {
 	between := ", "
 	if fields { between = "  " }
-	px_w(pr, "{ ${join(map(ms, m => px_member_text(m, fields)), between)} }")
+	w(pr, "{ ${join(map(ms, m => member_text(m, fields)), between)} }")
 }
 
-fn px_type_text(t PxType) str {
+fn type_text(t Type) str {
 	match t {
 		TyName(n) { return n }
-		TyList(e) { return "[]${px_type_text(e)}" }
-		TyOpt(e) { return "?${px_type_text(e)}" }
-		TyMap(k, v) { return "map[${px_type_text(k)}]${px_type_text(v)}" }
-		TyChan(e) { return "chan ${px_type_text(e)}" }
+		TyList(e) { return "[]${type_text(e)}" }
+		TyOpt(e) { return "?${type_text(e)}" }
+		TyMap(k, v) { return "map[${type_text(k)}]${type_text(v)}" }
+		TyChan(e) { return "chan ${type_text(e)}" }
 		TyFn(ps, r, fallible) {
 			ts := make([]str, 0)
-			for t2 in ps { append(ts, px_type_text(t2)) }
-			return "fn(${join(ts, ", ")})${px_result_text(r, fallible)}"
+			for t2 in ps { append(ts, type_text(t2)) }
+			return "fn(${join(ts, ", ")})${result_text(r, fallible)}"
 		}
 		TyVoid { return "" }
 		TyGen(n, args) {
 			ts := make([]str, 0)
-			for a in args { append(ts, px_type_text(a)) }
+			for a in args { append(ts, type_text(a)) }
 			return "${n}[${join(ts, ", ")}]"
 		}
 	}
 }
 
 // The result after a parameter list: " int", " !int", " !" or "".
-fn px_result_text(r PxType, fallible bool) str {
-	if fallible { return " !${px_type_text(r)}" }
+fn result_text(r Type, fallible bool) str {
+	if fallible { return " !${type_text(r)}" }
 	if r == TyVoid { return "" }
-	return " ${px_type_text(r)}"
+	return " ${type_text(r)}"
 }

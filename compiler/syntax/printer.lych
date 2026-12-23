@@ -1,63 +1,60 @@
 // Syntax tree back to canonical Lychee source. The rules are listed in docs/SELFHOST.md.
 // Printing a tree and parsing the text again gives an equal tree.
 
-import "ast.lych"
-import "printer_items.lych"
-
-struct PxPr {
+struct Pr {
 	buf []byte
 	// indentation, in tabs, of the line being written
 	ind int
 	// how calls and names were written that the parser rewrote, by node id: these are printed
 	// that way
-	notes map[int]PxNote
+	notes map[int]Note
 	// the structs and enums, by node id, that were written on one line and stay on it
 	flat map[int]bool
 }
 
 // The canonical text, where `x.f(a)` is `f(x, a)` and `Shape.Dot` is `Dot`.
-fn px_print(u PxUnit) str {
-	return px_print_with(PxPr{}, u)
+fn px_print(u Unit) str {
+	return print_with(Pr{}, u)
 }
 
 // The canonical text of a file with those two forms as they were written: which function
 // `x.f(a)` calls can depend on the type of x, and here there are no types. A struct or enum
 // that `flat` has stays on one line.
-fn px_print_written(p PxParsed, flat map[int]bool) str {
-	return px_print_with(PxPr{notes: p.notes, flat: flat}, p.unit)
+fn print_written(p Parsed, flat map[int]bool) str {
+	return print_with(Pr{notes: p.notes, flat: flat}, p.unit)
 }
 
-fn px_print_with(pr PxPr, u PxUnit) str {
+fn print_with(pr Pr, u Unit) str {
 	for it in u.items {
 		px_lead(pr, it.lead)
-		px_item_text(pr, it.k, has(pr.flat, it.id))
-		px_trail(pr, it.trail)
+		item_text(pr, it.k, has(pr.flat, it.id))
+		trail(pr, it.trail)
 		push(pr.buf, "\n")
 	}
 	px_lead(pr, u.tail)
 	return str(pr.buf)
 }
 
-fn px_w(pr PxPr, s str) {
+fn w(pr Pr, s str) {
 	push(pr.buf, s)
 }
 
-fn px_tabs(pr PxPr) {
+fn tabs(pr Pr) {
 	for k in 0..pr.ind { append(pr.buf, '\t') }
 }
 
 // Comment lines above a node; "" stands for a blank line.
-fn px_lead(pr PxPr, lead []str) {
+fn px_lead(pr Pr, lead []str) {
 	for c in lead {
 		if c != "" {
-			px_tabs(pr)
+			tabs(pr)
 			push(pr.buf, c)
 		}
 		push(pr.buf, "\n")
 	}
 }
 
-fn px_trail(pr PxPr, c str) {
+fn trail(pr Pr, c str) {
 	if c != "" {
 		push(pr.buf, " ")
 		push(pr.buf, c)
@@ -71,41 +68,41 @@ fn px_trail(pr PxPr, c str) {
 // last is followed by a comma, and the last one too when the bracket starts a line.
 
 // Returns whether the items are indented one level deeper.
-fn px_items_open(pr PxPr, lay PxItems) bool {
+fn items_open(pr Pr, lay Items) bool {
 	deeper := lay.close_nl || contains(lay.breaks, true)
 	if deeper { pr.ind += 1 }
 	return deeper
 }
 
-fn px_item_before(pr PxPr, lay PxItems, k int) {
+fn item_before(pr Pr, lay Items, k int) {
 	if lay.breaks[k] {
 		push(pr.buf, "\n")
 		px_lead(pr, lay.leads[k])
-		px_tabs(pr)
+		tabs(pr)
 	} else if k > 0 {
 		push(pr.buf, " ")
 	}
 }
 
-fn px_item_after(pr PxPr, lay PxItems, k int, n int) {
+fn item_after(pr Pr, lay Items, k int, n int) {
 	if k < n - 1 || lay.close_nl { push(pr.buf, ",") }
-	px_trail(pr, lay.trails[k])
+	trail(pr, lay.trails[k])
 }
 
-fn px_items_end(pr PxPr, lay PxItems, deeper bool) {
+fn items_end(pr Pr, lay Items, deeper bool) {
 	if lay.close_nl {
 		push(pr.buf, "\n")
 		px_lead(pr, lay.tail)
 	}
 	if deeper { pr.ind -= 1 }
-	if lay.close_nl { px_tabs(pr) }
+	if lay.close_nl { tabs(pr) }
 }
 
 // ---- statements ----
 
 // A block, starting at the current position; its closing brace goes on a line
 // indented like the line that opened it.
-fn px_block_text(pr PxPr, b PxBlock) {
+fn block_text(pr Pr, b Block) {
 	if b.inline {
 		if len(b.stmts) == 0 {
 			push(pr.buf, "{ }")
@@ -114,132 +111,132 @@ fn px_block_text(pr PxPr, b PxBlock) {
 		push(pr.buf, "{ ")
 		for k, s in b.stmts {
 			if k > 0 { push(pr.buf, "; ") }
-			px_stmt_text(pr, s.k)
+			stmt_text(pr, s.k)
 		}
 		push(pr.buf, " }")
 		return
 	}
 	push(pr.buf, "{")
-	px_trail(pr, b.open)
+	trail(pr, b.open)
 	push(pr.buf, "\n")
 	pr.ind += 1
 	for s in b.stmts {
 		px_lead(pr, s.lead)
-		px_tabs(pr)
-		px_stmt_text(pr, s.k)
-		px_trail(pr, s.trail)
+		tabs(pr)
+		stmt_text(pr, s.k)
+		trail(pr, s.trail)
 		push(pr.buf, "\n")
 	}
 	px_lead(pr, b.tail)
 	pr.ind -= 1
-	px_tabs(pr)
+	tabs(pr)
 	push(pr.buf, "}")
 }
 
-fn px_stmt_text(pr PxPr, k PxSk) {
+fn stmt_text(pr Pr, k Sk) {
 	match k {
 		StLet(name, t, e) {
 			if ty := t {
-				px_w(pr, "var ${name} ${px_type_text(ty)} = ")
+				w(pr, "var ${name} ${type_text(ty)} = ")
 			} else {
-				px_w(pr, "${name} := ")
+				w(pr, "${name} := ")
 			}
-			px_expr_text(pr, e)
+			expr_text(pr, e)
 		}
 		StAssign(a, b) {
-			px_expr_text(pr, a)
+			expr_text(pr, a)
 			push(pr.buf, " = ")
-			px_expr_text(pr, b)
+			expr_text(pr, b)
 		}
 		StOpAssign(op, a, b) {
-			px_expr_text(pr, a)
-			px_w(pr, " ${op}= ")
-			px_expr_text(pr, b)
+			expr_text(pr, a)
+			w(pr, " ${op}= ")
+			expr_text(pr, b)
 		}
-		StExpr(e) { px_expr_text(pr, e) }
-		StIf(bind, c, then, els) { px_if_text(pr, bind, c, then, els) }
+		StExpr(e) { expr_text(pr, e) }
+		StIf(bind, c, then, els) { if_text(pr, bind, c, then, els) }
 		StWhile(bind, c, body) {
 			push(pr.buf, "while ")
-			if bind != "" { px_w(pr, "${bind} := ") }
-			px_expr_text(pr, c)
+			if bind != "" { w(pr, "${bind} := ") }
+			expr_text(pr, c)
 			push(pr.buf, " ")
-			px_block_text(pr, body)
+			block_text(pr, body)
 		}
 		StForRange(name, lo, hi, body) {
-			px_w(pr, "for ${name} in ")
-			px_expr_text(pr, lo)
+			w(pr, "for ${name} in ")
+			expr_text(pr, lo)
 			push(pr.buf, "..")
-			px_expr_text(pr, hi)
+			expr_text(pr, hi)
 			push(pr.buf, " ")
-			px_block_text(pr, body)
+			block_text(pr, body)
 		}
 		StForEach(idx, name, coll, body) {
 			push(pr.buf, "for ")
-			if idx != "" { px_w(pr, "${idx}, ") }
-			px_w(pr, "${name} in ")
-			px_expr_text(pr, coll)
+			if idx != "" { w(pr, "${idx}, ") }
+			w(pr, "${name} in ")
+			expr_text(pr, coll)
 			push(pr.buf, " ")
-			px_block_text(pr, body)
+			block_text(pr, body)
 		}
 		StMatch(subject, arms, tail) {
 			push(pr.buf, "match ")
-			px_expr_text(pr, subject)
+			expr_text(pr, subject)
 			push(pr.buf, " {\n")
 			pr.ind += 1
 			for a in arms {
 				px_lead(pr, a.lead)
-				px_tabs(pr)
+				tabs(pr)
 				if a.is_else {
 					push(pr.buf, "else")
 				} else {
 					push(pr.buf, a.variant)
-					if len(a.binds) > 0 { px_w(pr, "(${join(a.binds, ", ")})") }
+					if len(a.binds) > 0 { w(pr, "(${join(a.binds, ", ")})") }
 				}
 				push(pr.buf, " ")
-				px_block_text(pr, a.body)
-				px_trail(pr, a.trail)
+				block_text(pr, a.body)
+				trail(pr, a.trail)
 				push(pr.buf, "\n")
 			}
 			px_lead(pr, tail)
 			pr.ind -= 1
-			px_tabs(pr)
+			tabs(pr)
 			push(pr.buf, "}")
 		}
 		StReturn(v) {
 			push(pr.buf, "return")
 			if e := v {
 				push(pr.buf, " ")
-				px_expr_text(pr, e)
+				expr_text(pr, e)
 			}
 		}
 		StFail(e) {
 			push(pr.buf, "fail ")
-			px_expr_text(pr, e)
+			expr_text(pr, e)
 		}
 		StBreak { push(pr.buf, "break") }
 		StContinue { push(pr.buf, "continue") }
 		StAssert(e) {
 			push(pr.buf, "assert ")
-			px_expr_text(pr, e)
+			expr_text(pr, e)
 		}
 	}
 }
 
-fn px_if_text(pr PxPr, bind str, c PxExpr, then PxBlock, els PxElse) {
+fn if_text(pr Pr, bind str, c Expr, then Block, els Else) {
 	push(pr.buf, "if ")
-	if bind != "" { px_w(pr, "${bind} := ") }
-	px_expr_text(pr, c)
+	if bind != "" { w(pr, "${bind} := ") }
+	expr_text(pr, c)
 	push(pr.buf, " ")
-	px_block_text(pr, then)
+	block_text(pr, then)
 	match els {
 		ElNone { }
 		ElBlock(b) {
 			push(pr.buf, " else ")
-			px_block_text(pr, b)
+			block_text(pr, b)
 		}
 		ElIf(s) {
 			push(pr.buf, " else ")
-			px_stmt_text(pr, s.k)
+			stmt_text(pr, s.k)
 		}
 	}
 }
@@ -248,9 +245,9 @@ fn px_if_text(pr PxPr, bind str, c PxExpr, then PxBlock, els PxElse) {
 
 // Expressions keep the parentheses that were written, so the tree shape needs no
 // precedence rules to print.
-fn px_expr_text(pr PxPr, e PxExpr) {
+fn expr_text(pr Pr, e Expr) {
 	if has(pr.notes, e.id) {
-		px_noted_text(pr, e, pr.notes[e.id])
+		noted_text(pr, e, pr.notes[e.id])
 		return
 	}
 	match e.k {
@@ -263,7 +260,7 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 					PtLit(raw) { push(pr.buf, raw) }
 					PtCode(x, notes) {
 						push(pr.buf, "\${")
-						px_expr_text(pr, x)
+						expr_text(pr, x)
 						for k, c in notes {
 							if k == 0 {
 								push(pr.buf, " ")
@@ -291,77 +288,77 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 			if c.method {
 				// A call through a function stored in a field: `x.f(a)`.
 				// Without a name, a call of the value itself: `fs[0](a)`.
-				px_expr_text(pr, c.args[0])
-				if c.name != "" { px_w(pr, ".${c.name}") }
-				px_w(pr, "(")
-				px_list_text(pr, c.args[1..], px_lay_rest(c.lay))
+				expr_text(pr, c.args[0])
+				if c.name != "" { w(pr, ".${c.name}") }
+				w(pr, "(")
+				list_text(pr, c.args[1..], lay_rest(c.lay))
 			} else {
-				px_w(pr, c.name)
+				w(pr, c.name)
 				if len(c.targs) > 0 {
 					ts := make([]str, 0)
-					for a in c.targs { append(ts, px_type_text(a)) }
-					px_w(pr, "[${join(ts, ", ")}]")
+					for a in c.targs { append(ts, type_text(a)) }
+					w(pr, "[${join(ts, ", ")}]")
 				}
-				px_w(pr, "(")
-				px_list_text(pr, c.args, c.lay)
+				w(pr, "(")
+				list_text(pr, c.args, c.lay)
 			}
 			push(pr.buf, ")")
 		}
 		ExField(x, name) {
-			px_expr_text(pr, x)
-			px_w(pr, ".${name}")
+			expr_text(pr, x)
+			w(pr, ".${name}")
 		}
 		ExIndex(x, i) {
-			px_expr_text(pr, x)
+			expr_text(pr, x)
 			push(pr.buf, "[")
-			px_expr_text(pr, i)
+			expr_text(pr, i)
 			push(pr.buf, "]")
 		}
 		ExSlice(x, lo, hi) {
-			px_expr_text(pr, x)
+			expr_text(pr, x)
 			push(pr.buf, "[")
-			if l := lo { px_expr_text(pr, l) }
+			if l := lo { expr_text(pr, l) }
 			push(pr.buf, "..")
-			if h := hi { px_expr_text(pr, h) }
+			if h := hi { expr_text(pr, h) }
 			push(pr.buf, "]")
 		}
 		ExStruct(name, fields, lay, targs) {
-			px_w(pr, name)
+			w(pr, name)
 			if len(targs) > 0 {
 				ts := make([]str, 0)
-				for a in targs { append(ts, px_type_text(a)) }
-				px_w(pr, "[${join(ts, ", ")}]")
+				for a in targs { append(ts, type_text(a)) }
+				w(pr, "[${join(ts, ", ")}]")
 			}
 			push(pr.buf, "{")
 			n := len(fields)
-			deeper := px_items_open(pr, lay)
+			deeper := items_open(pr, lay)
 			for k, f in fields {
-				px_item_before(pr, lay, k)
-				px_w(pr, "${f.name}: ")
-				px_expr_text(pr, f.value)
-				px_item_after(pr, lay, k, n)
+				item_before(pr, lay, k)
+				w(pr, "${f.name}: ")
+				expr_text(pr, f.value)
+				item_after(pr, lay, k, n)
 			}
-			px_items_end(pr, lay, deeper)
+			items_end(pr, lay, deeper)
 			push(pr.buf, "}")
 		}
 		ExList(items, lay) {
 			push(pr.buf, "[")
-			px_list_text(pr, items, lay)
+			list_text(pr, items, lay)
 			push(pr.buf, "]")
 		}
 		ExMap(ks, vs, lay, types) {
-			if len(types) == 2 { px_w(pr, "map[${px_type_text(types[0])}]${px_type_text(types[1])}") }
+			if len(types) == 2 { w(pr, "map[${type_text(types[0])}]${type_text(types[1])}") }
 			push(pr.buf, "{")
 			n := len(ks)
-			deeper := px_items_open(pr, lay)
+			deeper := items_open(pr, lay)
 			for k, x in ks {
-				px_item_before(pr, lay, k)
-				px_expr_text(pr, x)
+				item_before(pr, lay, k)
+				expr_text(pr, x)
 				push(pr.buf, ": ")
-				px_expr_text(pr, vs[k])
-				px_item_after(pr, lay, k, n)
+				expr_text(pr, vs[k])
+				item_after(pr, lay, k, n)
 			}
-			px_items_end(pr, lay, deeper)
+			items_end(pr, lay, deeper)
 			push(pr.buf, "}")
 		}
 		ExUnary(op, x) {
@@ -375,73 +372,73 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 					else { }
 				}
 			}
-			px_expr_text(pr, x)
+			expr_text(pr, x)
 		}
 		ExBinary(op, a, b) {
-			px_expr_text(pr, a)
-			px_w(pr, " ${op} ")
-			px_expr_text(pr, b)
+			expr_text(pr, a)
+			w(pr, " ${op} ")
+			expr_text(pr, b)
 		}
 		ExTry(x) {
-			px_expr_text(pr, x)
+			expr_text(pr, x)
 			push(pr.buf, "?")
 		}
 		ExOr(a, b) {
-			px_expr_text(pr, a)
+			expr_text(pr, a)
 			push(pr.buf, " or ")
-			px_expr_text(pr, b)
+			expr_text(pr, b)
 		}
-		ExLeave(s) { px_stmt_text(pr, s.k) }
+		ExLeave(s) { stmt_text(pr, s.k) }
 		ExCatch(x, name, body) {
-			px_expr_text(pr, x)
-			px_w(pr, " catch ${name} ")
-			px_block_text(pr, body)
+			expr_text(pr, x)
+			w(pr, " catch ${name} ")
+			block_text(pr, body)
 		}
 		ExMake(t, n, fill) {
-			px_w(pr, "make(${px_type_text(t)}")
+			w(pr, "make(${type_text(t)}")
 			if x := n {
 				push(pr.buf, ", ")
-				px_expr_text(pr, x)
+				expr_text(pr, x)
 			}
 			if x := fill {
 				push(pr.buf, ", ")
-				px_expr_text(pr, x)
+				expr_text(pr, x)
 			}
 			push(pr.buf, ")")
 		}
 		ExParen(x) {
 			push(pr.buf, "(")
-			px_expr_text(pr, x)
+			expr_text(pr, x)
 			push(pr.buf, ")")
 		}
-		ExLambda(lam) { px_lambda_text(pr, lam) }
+		ExLambda(lam) { lambda_text(pr, lam) }
 	}
 }
 
 // A call or a name that the parser rewrote, as it was written.
-fn px_noted_text(pr PxPr, e PxExpr, note PxNote) {
+fn noted_text(pr Pr, e Expr, note Note) {
 	match e.k {
 		ExCall(c) {
 			if note.kind == 2 {
-				px_w(pr, "${note.recv}.${note.name}(")
-				px_list_text(pr, c.args, c.lay)
+				w(pr, "${note.recv}.${note.name}(")
+				list_text(pr, c.args, c.lay)
 			} else {
 				// The parser drops the parentheses around `(a + b).f()`.
-				around := px_needs_parens(c.args[0])
+				around := needs_parens(c.args[0])
 				if around { push(pr.buf, "(") }
-				px_expr_text(pr, c.args[0])
+				expr_text(pr, c.args[0])
 				if around { push(pr.buf, ")") }
-				px_w(pr, ".${note.name}(")
-				px_list_text(pr, c.args[1..], px_lay_rest(c.lay))
+				w(pr, ".${note.name}(")
+				list_text(pr, c.args[1..], lay_rest(c.lay))
 			}
 			push(pr.buf, ")")
 		}
-		else { px_w(pr, "${note.recv}.${note.name}") }
+		else { w(pr, "${note.recv}.${note.name}") }
 	}
 }
 
 // Whether `x.f()` needs parentheses around x.
-fn px_needs_parens(e PxExpr) bool {
+fn needs_parens(e Expr) bool {
 	match e.k {
 		ExFloat(_) { return true }
 		ExUnary(_, _) { return true }
@@ -457,49 +454,49 @@ fn px_needs_parens(e PxExpr) bool {
 }
 
 // The layout of the arguments after the first one.
-fn px_lay_rest(lay PxItems) PxItems {
-	return PxItems{breaks: lay.breaks[1..], leads: lay.leads[1..], trails: lay.trails[1..], tail: lay.tail, close_nl: lay.close_nl}
+fn lay_rest(lay Items) Items {
+	return Items{breaks: lay.breaks[1..], leads: lay.leads[1..], trails: lay.trails[1..], tail: lay.tail, close_nl: lay.close_nl}
 }
 
 // A function literal: `fn(a int) int { }` when written with its types, otherwise the arrow
 // form, `x => x * 2` or `(a, b int) => { ... }`.
-fn px_lambda_text(pr PxPr, lam PxLambda) {
+fn lambda_text(pr Pr, lam Lambda) {
 	ps := make([]str, 0)
 	for k, n in lam.names {
 		if t := lam.types[k] {
-			append(ps, "${n} ${px_type_text(t)}")
+			append(ps, "${n} ${type_text(t)}")
 		} else {
 			append(ps, n)
 		}
 	}
 	if lam.full {
-		px_w(pr, "fn(${join(ps, ", ")})${px_result_text(lam.ret, lam.fallible)} ")
-		px_block_text(pr, lam.body)
+		w(pr, "fn(${join(ps, ", ")})${result_text(lam.ret, lam.fallible)} ")
+		block_text(pr, lam.body)
 		return
 	}
 	if len(lam.names) == 1 && lam.types[0] == none {
-		px_w(pr, "${lam.names[0]} => ")
+		w(pr, "${lam.names[0]} => ")
 	} else {
-		px_w(pr, "(${join(ps, ", ")}) => ")
+		w(pr, "(${join(ps, ", ")}) => ")
 	}
 	if lam.expr_body {
 		match lam.body.stmts[0].k {
-			StExpr(e) { px_expr_text(pr, e) }
+			StExpr(e) { expr_text(pr, e) }
 			else { }
 		}
 	} else {
-		px_block_text(pr, lam.body)
+		block_text(pr, lam.body)
 	}
 }
 
 // Arguments or list items, between brackets the caller writes.
-fn px_list_text(pr PxPr, items []PxExpr, lay PxItems) {
+fn list_text(pr Pr, items []Expr, lay Items) {
 	n := len(items)
-	deeper := px_items_open(pr, lay)
+	deeper := items_open(pr, lay)
 	for k, x in items {
-		px_item_before(pr, lay, k)
-		px_expr_text(pr, x)
-		px_item_after(pr, lay, k, n)
+		item_before(pr, lay, k)
+		expr_text(pr, x)
+		item_after(pr, lay, k, n)
 	}
-	px_items_end(pr, lay, deeper)
+	items_end(pr, lay, deeper)
 }

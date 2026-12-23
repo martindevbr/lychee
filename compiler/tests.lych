@@ -2,8 +2,7 @@
 //   lychee test compiler/tests.lych
 
 import "std/fs"
-import "syntax/parser.lych"
-import "syntax/printer.lych"
+import "syntax"
 
 // Collects the .lych files under dir into w.files.
 struct PxtWalk {
@@ -30,15 +29,15 @@ fn pxt_repo_files() []str {
 }
 
 fn pxt_format(src str, file str) str {
-	r := px_parse(src, file)
-	if len(r.diags) > 0 { return "error: ${px_diag_text(r.diags[0])}" }
-	return px_print(r.unit)
+	r := syntax.parse(src, file)
+	if len(r.diags) > 0 { return "error: ${syntax.diag_text(r.diags[0])}" }
+	return syntax.px_print(r.unit)
 }
 
 fn pxt_comments(src str) int {
 	n := 0
-	for t in px_lex(src, "c.lych").toks {
-		if t.kind == TK_COMMENT { n += 1 }
+	for t in syntax.px_lex(src, "c.lych").toks {
+		if t.kind == syntax.TK_COMMENT { n += 1 }
 	}
 	return n
 }
@@ -48,10 +47,10 @@ test "every repository file lexes and parses" {
 	assert len(files) >= 35
 	for f in files {
 		src := read_file(f)?
-		lx := px_lex(src, f)
+		lx := syntax.px_lex(src, f)
 		assert len(lx.diags) == 0
-		r := px_parse(src, f)
-		for d in r.diags { println(px_diag_text(d)) }
+		r := syntax.parse(src, f)
+		for d in r.diags { println(syntax.diag_text(d)) }
 		assert len(r.diags) == 0
 		assert len(r.unit.items) > 0
 	}
@@ -63,26 +62,26 @@ test "formatting keeps the tree and the comments, and changes nothing twice" {
 	same := 0
 	for f in pxt_repo_files() {
 		src := read_file(f)?
-		r := px_parse(src, f)
-		once := px_print(r.unit)
+		r := syntax.parse(src, f)
+		once := syntax.px_print(r.unit)
 		if once == src {
 			same += 1
 			continue
 		}
-		r2 := px_parse(once, f)
+		r2 := syntax.parse(once, f)
 		assert len(r2.diags) == 0
 		if r2.unit != r.unit { println("tree differs after printing: ${f}") }
 		assert r2.unit == r.unit
 		assert len(r2.ids.lines) == len(r.ids.lines)
-		if px_print(r2.unit) != once { println("not idempotent: ${f}") }
-		assert px_print(r2.unit) == once
+		if syntax.px_print(r2.unit) != once { println("not idempotent: ${f}") }
+		assert syntax.px_print(r2.unit) == once
 		assert pxt_comments(once) == pxt_comments(src)
 	}
 	assert same > 200
 }
 
 test "the front end formats itself unchanged" {
-	for f in ["compiler/lexer.lych", "compiler/ast.lych", "compiler/parser.lych", "compiler/printer.lych", "compiler/fmt.lych", "compiler/tests.lych"] {
+	for f in ["compiler/syntax/lexer.lych", "compiler/syntax/ast.lych", "compiler/syntax/parser.lych", "compiler/syntax/printer.lych", "compiler/commands/fmt.lych", "compiler/tests.lych"] {
 		src := read_file(f)?
 		assert pxt_format(src, f) == src
 	}
@@ -95,7 +94,7 @@ test "foreign forms become canonical" {
 	if got != want { println(got) }
 	assert got == want
 	// The canonical text parses to the same tree as the foreign one.
-	assert px_parse(want, "f.lych").unit == px_parse(src, "f.lych").unit
+	assert syntax.parse(want, "f.lych").unit == syntax.parse(src, "f.lych").unit
 }
 
 test "a function of the file keeps its method-call name" {
@@ -111,7 +110,7 @@ test "function types and calls through fields" {
 	if got != want { println(got) }
 	assert got == want
 	assert pxt_format(want, "f.lych") == want
-	assert px_parse(want, "f.lych").unit == px_parse(src, "f.lych").unit
+	assert syntax.parse(want, "f.lych").unit == syntax.parse(src, "f.lych").unit
 }
 
 test "layout rules" {
@@ -129,14 +128,14 @@ test "literals keep their spelling" {
 }
 
 test "lexer: newline rule, comments, interpolation" {
-	lx := px_lex("x := f(a,\n\tb) // note\n\n// own\ny := \"v=\${x}!\"\n", "f.lych")
+	lx := syntax.px_lex("x := f(a,\n\tb) // note\n\n// own\ny := \"v=\${x}!\"\n", "f.lych")
 	kinds := make([]str, 0)
 	for t in lx.toks {
-		if t.kind == TK_NL {
+		if t.kind == syntax.TK_NL {
 			append(kinds, "NL")
-		} else if t.kind == TK_EOF {
+		} else if t.kind == syntax.TK_EOF {
 			append(kinds, "EOF")
-		} else if t.kind == TK_STR {
+		} else if t.kind == syntax.TK_STR {
 			append(kinds, "STR")
 		} else {
 			append(kinds, t.text)
@@ -153,7 +152,7 @@ test "lexer: newline rule, comments, interpolation" {
 }
 
 test "node ids give positions" {
-	r := px_parse("fn f() {\n\tx := a + b\n}\n", "f.lych")
+	r := syntax.parse("fn f() {\n\tx := a + b\n}\n", "f.lych")
 	match r.unit.items[0].k {
 		ItFn(f) {
 			if b := f.body {
@@ -320,9 +319,9 @@ test "syntax errors give the recorded diagnostics" {
 	texts := pxt_error_texts()
 	assert len(srcs) == len(texts)
 	for k, src in srcs {
-		r := px_parse(src, "t.lych")
+		r := syntax.parse(src, "t.lych")
 		got := make([]str, 0)
-		for d in r.diags { append(got, px_diag_text(d)) }
+		for d in r.diags { append(got, syntax.diag_text(d)) }
 		if join(got, "\n") != texts[k] { println("case ${k}: ${join(got, "\n")}") }
 		assert join(got, "\n") == texts[k]
 	}
@@ -331,7 +330,7 @@ test "syntax errors give the recorded diagnostics" {
 test "at most ten syntax errors" {
 	src := ""
 	for k in 0..12 { src = "${src}fn f${k}() {\n\tx := )\n}\n" }
-	r := px_parse(src, "t.lych")
+	r := syntax.parse(src, "t.lych")
 	assert len(r.diags) == 10
 	assert r.diags[9].line == 29
 }
@@ -349,9 +348,9 @@ test "parsing a large file frees its memory" {
 	src := pxt_prelude()?
 	before := live_objects()
 	for k in 0..3 {
-		r := px_parse(src, "std/prelude.lych")
+		r := syntax.parse(src, "std/prelude.lych")
 		assert len(r.unit.items) > 50
-		text := px_print(r.unit)
+		text := syntax.px_print(r.unit)
 		assert len(text) == len(src)
 	}
 	assert live_objects() == before
@@ -363,5 +362,5 @@ test "parsing a large file frees its memory" {
 }
 
 fn pxt_diag_count(src str) int {
-	return len(px_parse(src, "t.lych").diags)
+	return len(syntax.parse(src, "t.lych").diags)
 }

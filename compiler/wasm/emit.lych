@@ -1,7 +1,8 @@
 // Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects.
 
-import "code.lych"
-import "cfg.lych"
+import "../back"
+import "../ir"
+import "../opt"
 
 // A trap that several checks jump to: its message and its place, with the copy above it.
 struct WxTrap {
@@ -9,9 +10,9 @@ struct WxTrap {
 	place int
 }
 
-struct WmEmit {
-	g WmGen
-	f IrFunc
+struct Emit {
+	g Gen
+	f ir.Func
 	// the function in the program
 	me int
 	shape WcShape
@@ -23,7 +24,7 @@ struct WmEmit {
 	defs []int
 	// Registers whose value is computed where it is read, which is once, and how.
 	inl []bool
-	made []IrInst
+	made []ir.Inst
 	// local of each register; after them come the temporaries of the emitter
 	local []int
 	used_temp []bool
@@ -54,16 +55,16 @@ const WS_B = 2
 // Most traps of a function that sit at its end instead of where the check is.
 const WX_FAR_TRAPS = 200
 
-fn wx_temp(e WmEmit, k int) int {
+fn temp(e Emit, k int) int {
 	e.used_temp[k] = true
 	return e.f.nv + k
 }
 
-fn wx_op(e WmEmit, op int) {
+fn wx_op(e Emit, op int) {
 	append(e.out, byte(op))
 }
 
-fn wx_conv(e WmEmit, from int, to int) {
+fn conv(e Emit, from int, to int) {
 	if from == to { return }
 	if from == WT_F64 {
 		// i64.reinterpret_f64
@@ -79,10 +80,10 @@ fn wx_conv(e WmEmit, from int, to int) {
 	if from == WT_I64 && to == WT_I32 { wx_op(e, 0xA7) }
 }
 
-fn wx_const(e WmEmit, v int, want int) {
+fn wx_const(e Emit, v int, want int) {
 	if want == WT_F64 {
 		wx_op(e, 0x44)
-		wm_word(e.out, v, 8)
+		word(e.out, v, 8)
 	} else if want == WT_I32 {
 		wx_op(e, 0x41)
 		wm_s(e.out, (v << 32) >> 32)
@@ -93,66 +94,66 @@ fn wx_const(e WmEmit, v int, want int) {
 }
 
 // Pushes an operand as a value of type want.
-fn wx_val(e WmEmit, v int, want int) {
-	if !ir_is_reg(v) {
+fn wx_val(e Emit, v int, want int) {
+	if !ir.is_reg(v) {
 		wx_const(e, v, want)
 		return
 	}
-	r := ir_num(v)
+	r := ir.num(v)
 	if r < e.f.nv && e.inl[r] {
-		wx_conv(e, wx_expr(e, e.made[r], want), want)
+		conv(e, expr(e, e.made[r], want), want)
 		return
 	}
 	wx_op(e, 0x20)
-	wm_u(e.out, e.local[r])
-	wx_conv(e, e.types[r], want)
+	u(e.out, e.local[r])
+	conv(e, e.types[r], want)
 }
 
 // Pops a value of type have into register d. With keep it stays on the stack as well, in the
 // type of the register.
-fn wx_set(e WmEmit, d int, have int, keep bool) {
+fn wx_set(e Emit, d int, have int, keep bool) {
 	if d < e.f.nv && e.uses[d] == 0 && !keep {
 		wx_op(e, 0x1A)
 		return
 	}
-	wx_conv(e, have, e.types[d])
+	conv(e, have, e.types[d])
 	if keep { wx_op(e, 0x22) } else { wx_op(e, 0x21) }
-	wm_u(e.out, e.local[d])
+	u(e.out, e.local[d])
 }
 
 // An i64 operand that can be pushed several times, also after register d was written: v
 // itself, or temporary k, which receives its value now.
-fn wx_hold(e WmEmit, v int, k int, d int) int {
-	if !ir_is_reg(v) { return v }
-	r := ir_num(v)
+fn hold(e Emit, v int, k int, d int) int {
+	if !ir.is_reg(v) { return v }
+	r := ir.num(v)
 	if r >= e.f.nv || (!e.inl[r] && r != d && e.types[r] == WT_I64) { return v }
 	wx_val(e, v, WT_I64)
-	t := wx_temp(e, k)
+	t := temp(e, k)
 	wx_set(e, t, WT_I64, false)
-	return ir_reg(t)
+	return ir.reg(t)
 }
 
 // Calls one of p.helpers.
-fn wx_helper(e WmEmit, k int) {
+fn helper(e Emit, k int) {
 	wx_op(e, 0x10)
-	wm_u(e.out, e.g.shapes[e.g.p.helpers[k]].index)
+	u(e.out, e.g.shapes[e.g.p.helpers[k]].index)
 }
 
 // Pushes the address of a memory operand as an i32 and returns the constant that goes into
 // the instruction.
-fn wx_addr(e WmEmit, i IrInst) int {
+fn addr(e Emit, i ir.Inst) int {
 	disp := i.y
 	parts := 0
-	if ir_is_reg(i.a) {
+	if ir.is_reg(i.a) {
 		wx_val(e, i.a, WT_I32)
 		parts += 1
 	} else {
 		disp += i.a
 	}
-	if ir_is_reg(i.b) {
+	if ir.is_reg(i.b) {
 		wx_val(e, i.b, WT_I32)
 		if i.x > 1 {
-			wx_const(e, op_ctz(i.x), WT_I32)
+			wx_const(e, opt.ctz(i.x), WT_I32)
 			wx_op(e, 0x74)
 		}
 		if parts > 0 { wx_op(e, 0x6A) }
@@ -171,45 +172,45 @@ fn wx_addr(e WmEmit, i IrInst) int {
 }
 
 // A memory instruction with its alignment hint and constant.
-fn wx_mem(e WmEmit, op int, align int, disp int) {
+fn mem(e Emit, op int, align int, disp int) {
 	wx_op(e, op)
-	wm_u(e.out, align)
-	wm_u(e.out, disp)
+	u(e.out, align)
+	u(e.out, disp)
 }
 
 // An inlined value from 0 to 2^31 - 1: its i32 form is the same number.
-fn wx_small(e WmEmit, v int) bool {
-	if !ir_is_reg(v) || ir_num(v) >= e.f.nv || !e.inl[ir_num(v)] { return false }
-	i := e.made[ir_num(v)]
-	if i.op == IR_BIN {
-		if i.sub == IB_SET || i.sub == IB_FSET { return true }
-		return i.sub == IB_AND && !ir_is_reg(i.b) && i.b >= 0 && i.b < 2147483648
+fn small(e Emit, v int) bool {
+	if !ir.is_reg(v) || ir.num(v) >= e.f.nv || !e.inl[ir.num(v)] { return false }
+	i := e.made[ir.num(v)]
+	if i.op == ir.IR_BIN {
+		if i.sub == ir.IB_SET || i.sub == ir.IB_FSET { return true }
+		return i.sub == ir.IB_AND && !ir.is_reg(i.b) && i.b >= 0 && i.b < 2147483648
 	}
-	return i.op == IR_LOAD && i.sub == IS_B1
+	return i.op == ir.IR_LOAD && i.sub == ir.IS_B1
 }
 
 // Pushes an i32 for a test: 0 when a cc b does not hold, and any other number when it does.
-fn wx_cond(e WmEmit, cc int, a int, b int) { wx_compare(e, cc, a, b, false) }
+fn wx_cond(e Emit, cc int, a int, b int) { compare(e, cc, a, b, false) }
 
 // The same; with one, what is pushed when a cc b holds is 1, as a value of type bool needs.
-fn wx_compare(e WmEmit, cc int, a int, b int, one bool) {
+fn compare(e Emit, cc int, a int, b int, one bool) {
 	if b == 0 && cc < 2 {
-		if wx_small(e, a) {
-			i := e.made[ir_num(a)]
-			if cc == CC_EQ && i.op == IR_BIN && i.sub == IB_SET {
-				wx_compare(e, ir_negate(i.x), i.a, i.b, one)
+		if small(e, a) {
+			i := e.made[ir.num(a)]
+			if cc == ir.CC_EQ && i.op == ir.IR_BIN && i.sub == ir.IB_SET {
+				compare(e, ir.negate(i.x), i.a, i.b, one)
 				return
 			}
 			wx_val(e, a, WT_I32)
-			if cc == CC_EQ {
+			if cc == ir.CC_EQ {
 				wx_op(e, 0x45)
-			} else if one && !(i.op == IR_BIN && (i.sub == IB_SET || i.sub == IB_FSET)) {
+			} else if one && !(i.op == ir.IR_BIN && (i.sub == ir.IB_SET || i.sub == ir.IB_FSET)) {
 				wx_const(e, 0, WT_I32)
 				wx_op(e, 0x47)
 			}
 			return
 		}
-		if cc == CC_EQ {
+		if cc == ir.CC_EQ {
 			wx_val(e, a, WT_I64)
 			wx_op(e, 0x50)
 			return
@@ -221,109 +222,109 @@ fn wx_compare(e WmEmit, cc int, a int, b int, one bool) {
 }
 
 // The i64 instruction of a plain operation on ints. The i32 one is 18 lower.
-fn wx_int_op(op int) int {
-	if op <= IB_MUL { return 0x7C + op }
-	if op == IB_DIV { return 0x7F }
-	if op == IB_REM { return 0x81 }
-	if op <= IB_XOR { return 0x83 + op - IB_AND }
-	assert op <= IB_SHR
-	return 0x86 + op - IB_SHL
+fn int_op(op int) int {
+	if op <= ir.IB_MUL { return 0x7C + op }
+	if op == ir.IB_DIV { return 0x7F }
+	if op == ir.IB_REM { return 0x81 }
+	if op <= ir.IB_XOR { return 0x83 + op - ir.IB_AND }
+	assert op <= ir.IB_SHR
+	return 0x86 + op - ir.IB_SHL
 }
 
 // Pushes the result of an instruction without effects and returns its type. want is what the
 // caller needs; the result may still have another type.
-fn wx_expr(e WmEmit, i IrInst, want int) int {
+fn expr(e Emit, i ir.Inst, want int) int {
 	op := i.op
-	if op == IR_MOV {
+	if op == ir.IR_MOV {
 		wx_val(e, i.a, want)
 		return want
 	}
-	if op == IR_BIN { return wx_bin(e, i, want) }
-	if op == IR_UN { return wx_un(e, i, want) }
-	if op == IR_LOAD { return wx_load(e, i, want) }
-	if op == IR_LOADG {
+	if op == ir.IR_BIN { return bin(e, i, want) }
+	if op == ir.IR_UN { return un(e, i, want) }
+	if op == ir.IR_LOAD { return load(e, i, want) }
+	if op == ir.IR_LOADG {
 		wx_op(e, 0x23)
-		wm_u(e.out, wm_global(e.g, i.x))
+		u(e.out, wm_global(e.g, i.x))
 		return WT_I64
 	}
-	if op == IR_STATIC {
-		wx_const(e, wm_static(e.g, i.x), want)
+	if op == ir.IR_STATIC {
+		wx_const(e, static(e.g, i.x), want)
 		return want
 	}
-	assert op == IR_FNADDR
+	assert op == ir.IR_FNADDR
 	wx_const(e, e.g.shapes[i.x].slot, want)
 	return want
 }
 
-fn wx_load(e WmEmit, i IrInst, want int) int {
-	at := wx_addr(e, i)
-	if i.sub == IS_B1 {
+fn load(e Emit, i ir.Inst, want int) int {
+	at := addr(e, i)
+	if i.sub == ir.IS_B1 {
 		if want == WT_I32 {
-			wx_mem(e, 0x2D, 0, at)
+			mem(e, 0x2D, 0, at)
 			return WT_I32
 		}
-		wx_mem(e, 0x31, 0, at)
+		mem(e, 0x31, 0, at)
 		return WT_I64
 	}
 	if want == WT_I32 {
 		// The low half is enough.
-		wx_mem(e, 0x28, 2, at)
+		mem(e, 0x28, 2, at)
 		return WT_I32
 	}
-	if i.sub == IS_D4 {
-		wx_mem(e, 0x34, 2, at)
+	if i.sub == ir.IS_D4 {
+		mem(e, 0x34, 2, at)
 		return WT_I64
 	}
 	if want == WT_F64 {
-		wx_mem(e, 0x2B, 3, at)
+		mem(e, 0x2B, 3, at)
 		return WT_F64
 	}
-	wx_mem(e, 0x29, 3, at)
+	mem(e, 0x29, 3, at)
 	return WT_I64
 }
 
-fn wx_bin(e WmEmit, i IrInst, want int) int {
+fn bin(e Emit, i ir.Inst, want int) int {
 	op := i.sub
-	if op == IB_SET {
-		wx_compare(e, i.x, i.a, i.b, true)
+	if op == ir.IB_SET {
+		compare(e, i.x, i.a, i.b, true)
 		return WT_I32
 	}
-	if op >= IB_FADD {
+	if op >= ir.IB_FADD {
 		wx_val(e, i.a, WT_F64)
 		wx_val(e, i.b, WT_F64)
-		if op == IB_FSET {
+		if op == ir.IB_FSET {
 			wx_op(e, [0x61, 0x62, 0x63, 0x65, 0x64, 0x66][i.x])
 			return WT_I32
 		}
-		wx_op(e, 0xA0 + op - IB_FADD)
+		wx_op(e, 0xA0 + op - ir.IB_FADD)
 		return WT_F64
 	}
-	if op == IB_MIN || op == IB_MAX {
+	if op == ir.IB_MIN || op == ir.IB_MAX {
 		for _ in 0..2 {
 			wx_val(e, i.a, WT_I64)
 			wx_val(e, i.b, WT_I64)
 		}
 		// The first value when the comparison holds.
-		if op == IB_MIN { wx_op(e, 0x53) } else { wx_op(e, 0x55) }
+		if op == ir.IB_MIN { wx_op(e, 0x53) } else { wx_op(e, 0x55) }
 		wx_op(e, 0x1B)
 		return WT_I64
 	}
-	if op == IB_ROL32 {
+	if op == ir.IB_ROL32 {
 		wx_val(e, i.a, WT_I32)
 		wx_val(e, i.b, WT_I32)
 		wx_op(e, 0x77)
 		return WT_I32
 	}
-	if op == IB_MULH {
+	if op == ir.IB_MULH {
 		wx_val(e, i.a, WT_I64)
 		wx_val(e, i.b, WT_I64)
-		wx_helper(e, BK_MULH)
+		helper(e, back.MULH)
 		return WT_I64
 	}
 	// The low 32 bits of these depend on the low 32 bits of the operands alone.
-	low := op <= IB_XOR || (op == IB_SHL && !ir_is_reg(i.b) && i.b >= 0 && i.b < 32)
+	low := op <= ir.IB_XOR || (op == ir.IB_SHL && !ir.is_reg(i.b) && i.b >= 0 && i.b < 32)
 	t := WT_I64
-	code := wx_int_op(op)
+	code := int_op(op)
 	if low && want == WT_I32 {
 		t = WT_I32
 		code -= 18
@@ -334,15 +335,15 @@ fn wx_bin(e WmEmit, i IrInst, want int) int {
 	return t
 }
 
-fn wx_un(e WmEmit, i IrInst, want int) int {
+fn un(e Emit, i ir.Inst, want int) int {
 	op := i.sub
-	if op == IU_NEG {
+	if op == ir.IU_NEG {
 		wx_const(e, 0, WT_I64)
 		wx_val(e, i.a, WT_I64)
 		wx_op(e, 0x7D)
 		return WT_I64
 	}
-	if op == IU_NOT {
+	if op == ir.IU_NOT {
 		if want == WT_I32 {
 			wx_val(e, i.a, WT_I32)
 			wx_const(e, 1, WT_I32)
@@ -354,24 +355,24 @@ fn wx_un(e WmEmit, i IrInst, want int) int {
 		wx_op(e, 0x85)
 		return WT_I64
 	}
-	if op == IU_FNEG || op == IU_SQRT {
+	if op == ir.IU_FNEG || op == ir.IU_SQRT {
 		wx_val(e, i.a, WT_F64)
-		if op == IU_FNEG { wx_op(e, 0x9A) } else { wx_op(e, 0x9F) }
+		if op == ir.IU_FNEG { wx_op(e, 0x9A) } else { wx_op(e, 0x9F) }
 		return WT_F64
 	}
-	if op == IU_I2F {
+	if op == ir.IU_I2F {
 		wx_val(e, i.a, WT_I64)
 		wx_op(e, 0xB9)
 		return WT_F64
 	}
-	if op == IU_SEXT32 {
+	if op == ir.IU_SEXT32 {
 		wx_val(e, i.a, WT_I64)
 		wx_op(e, 0xC4)
 		return WT_I64
 	}
 	// To int, by the instruction that traps when |x| < 2^63 does not hold; then the result is
 	// the smallest int, as the x86-64 instruction gives, also for NaN.
-	t := wx_temp(e, WX_CONV)
+	t := temp(e, WX_CONV)
 	wx_val(e, i.a, WT_I64)
 	wx_set(e, t, WT_I64, true)
 	wx_op(e, 0xBF)
@@ -380,7 +381,7 @@ fn wx_un(e WmEmit, i IrInst, want int) int {
 	wx_op(e, 0x63)
 	wx_op(e, 0x04)
 	wx_op(e, WT_I64)
-	wx_val(e, ir_reg(t), WT_F64)
+	wx_val(e, ir.reg(t), WT_F64)
 	wx_op(e, 0xB0)
 	wx_op(e, 0x05)
 	wx_const(e, 1 << 63, WT_I64)

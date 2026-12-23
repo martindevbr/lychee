@@ -16,9 +16,9 @@ const TK_EOF = 8
 const TK_COMMENT = 9
 const TK_CHAR = 10
 
-const PX_INT_MAX = 9223372036854775807
+const INT_MAX = 9223372036854775807
 
-struct PxTok {
+struct Tok {
 	kind int
 	// Identifier, keyword or symbol text; number and character literals as written;
 	// a comment from `//` to the end of the line, without trailing spaces.
@@ -32,7 +32,7 @@ struct PxTok {
 	// Line of the last character: differs from line for a string that spans lines.
 	end_line int
 	// Pieces of a string literal, none for every other token.
-	parts ?[]PxLexPart
+	parts ?[]LexPart
 	// For a comment: nothing else precedes it on its line.
 	own_line bool
 	// At least one empty line separates this token from the previous one.
@@ -41,14 +41,14 @@ struct PxTok {
 
 // One piece of a string literal: literal text exactly as written (escapes kept), or the
 // tokens of a `${ }` interpolation.
-struct PxLexPart {
+struct LexPart {
 	code bool
 	raw str
-	toks []PxTok
+	toks []Tok
 }
 
 // A compiler diagnostic: `file:line:col CODE message | fix: hint`.
-struct PxDiag {
+struct Diag {
 	file str
 	line int
 	col int
@@ -57,19 +57,19 @@ struct PxDiag {
 	fix str
 }
 
-fn px_diag_text(d PxDiag) str {
+fn diag_text(d Diag) str {
 	s := "${d.file}:${d.line}:${d.col} ${d.code} ${d.msg}"
 	if d.fix != "" { s = "${s} | fix: ${d.fix}" }
 	return s
 }
 
-struct PxLexer {
+struct Lexer {
 	src str
 	i int
 	line int
 	col int
-	toks []PxTok
-	words PxWords
+	toks []Tok
+	words Words
 	// Bracket depth per brace context; newlines end statements only at depth 0.
 	depth []int
 	// Line breaks since the last token, and whether the current line has a token yet.
@@ -87,54 +87,54 @@ struct PxLexer {
 	outline bool
 	// Leave comments out.
 	plain bool
-	unread []PxUnread
+	unread []Unread
 }
 
 // The text of a function body left unread: the line of its `fn`, the column of its `{` on
 // that line, and its range in the file.
-struct PxUnread {
+struct Unread {
 	line int
 	col int
 	start int
 	end int
 }
 
-struct PxLexOut {
-	toks []PxTok
-	diags []PxDiag
-	unread []PxUnread
+struct LexOut {
+	toks []Tok
+	diags []Diag
+	unread []Unread
 }
 
-fn px_keywords() map[str]bool {
+fn keywords() map[str]bool {
 	m := make(map[str]bool)
 	for k in split("fn struct enum match extern import const global test if else while for in return fail break continue assert var true false none catch or", " ") { m[k] = true }
 	return m
 }
 
 // What every lexer looks up, made once for many of them.
-struct PxWords {
+struct Words {
 	kws map[str]bool
 	// the text of each symbol of one character, by its byte: tokens share them
 	syms []str
 }
 
-fn px_lex_words() PxWords {
-	w := PxWords{kws: px_keywords(), syms: make([]str, 128, "")}
+fn lex_words() Words {
+	w := Words{kws: keywords(), syms: make([]str, 128, "")}
 	for s in split("+ - : = ! * / % < > & | . ^ ( ) [ ] { } , ; ?", " ") { w.syms[s[0]] = s }
 	return w
 }
 
-fn px_lexer_new(src str, line int, col int, words PxWords) PxLexer {
-	return PxLexer{src: src, i: 0, line: line, col: col, toks: make([]PxTok, 0), words: words, depth: [0]}
+fn lexer_new(src str, line int, col int, words Words) Lexer {
+	return Lexer{src: src, i: 0, line: line, col: col, toks: make([]Tok, 0), words: words, depth: [0]}
 }
 
 // Lexes a whole file. On an error the token list is incomplete and diags holds one entry.
-fn px_lex(src str, file str) PxLexOut {
-	lx := px_lexer_new(src, 1, 1, px_lex_words())
+fn px_lex(src str, file str) LexOut {
+	lx := lexer_new(src, 1, 1, lex_words())
 	lx.internal = file == "<json>"
-	out := PxLexOut{toks: lx.toks, diags: make([]PxDiag, 0)}
-	px_lex_run(lx) catch e {
-		append(out.diags, PxDiag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
+	out := LexOut{toks: lx.toks, diags: make([]Diag, 0)}
+	lex_run(lx) catch e {
+		append(out.diags, Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
 	}
 	out.toks = lx.toks
 	return out
@@ -144,14 +144,14 @@ fn px_lex(src str, file str) PxLexOut {
 // `{` and `}` only. The library is written in the canonical form, where the body of a
 // function that starts with `fn` in column 1 ends at the first line that starts with `}`.
 // Comments are left out.
-fn px_lex_outline(src str, file str, words PxWords) PxLexOut {
-	lx := px_lexer_new(src, 1, 1, words)
+fn lex_outline(src str, file str, words Words) LexOut {
+	lx := lexer_new(src, 1, 1, words)
 	lx.outline = true
 	lx.plain = true
 	lx.unread = []
-	out := PxLexOut{toks: [], diags: [], unread: []}
-	px_lex_run(lx) catch e {
-		append(out.diags, PxDiag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
+	out := LexOut{toks: [], diags: [], unread: []}
+	lex_run(lx) catch e {
+		append(out.diags, Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
 	}
 	out.toks = lx.toks
 	out.unread = lx.unread
@@ -159,11 +159,11 @@ fn px_lex_outline(src str, file str, words PxWords) PxLexOut {
 }
 
 // After the `{` at the end of a line that starts with `fn`: skips to the `}` in column 1.
-fn px_skip_body(lx PxLexer, line int, col int) {
+fn skip_body(lx Lexer, line int, col int) {
 	src := lx.src
 	open := lx.i - 1
 	head := open + 1 - col
-	if px_at(src, head) != 'f' || px_at(src, head + 1) != 'n' || px_at(src, head + 2) != ' ' { return }
+	if at(src, head) != 'f' || at(src, head + 1) != 'n' || at(src, head + 2) != ' ' { return }
 	n := len(src)
 	while lx.i < n {
 		c := src[lx.i]
@@ -171,14 +171,14 @@ fn px_skip_body(lx PxLexer, line int, col int) {
 		if c == '\n' {
 			lx.line += 1
 			lx.col = 1
-			if px_at(src, lx.i) == '}' { break }
+			if at(src, lx.i) == '}' { break }
 		}
 	}
-	append(lx.unread, PxUnread{line: line, col: col, start: open, end: min(lx.i + 1, n)})
+	append(lx.unread, Unread{line: line, col: col, start: open, end: min(lx.i + 1, n)})
 }
 
-// Records an error and returns its message, for `fail px_lex_fail(...)`.
-fn px_lex_fail(lx PxLexer, line int, col int, msg str, fix str) str {
+// Records an error and returns its message, for `fail lex_fail(...)`.
+fn lex_fail(lx Lexer, line int, col int, msg str, fix str) str {
 	lx.err_line = line
 	lx.err_col = col
 	lx.err_msg = msg
@@ -186,7 +186,7 @@ fn px_lex_fail(lx PxLexer, line int, col int, msg str, fix str) str {
 	return msg
 }
 
-fn px_ends_stmt(kind int, text str) bool {
+fn ends_stmt(kind int, text str) bool {
 	if kind == TK_INT || kind == TK_FLOAT || kind == TK_STR || kind == TK_IDENT || kind == TK_CHAR { return true }
 	if kind == TK_KW { return text == "return" || text == "break" || text == "continue" || text == "none" || text == "true" || text == "false" }
 	if kind == TK_SYM {
@@ -197,20 +197,20 @@ fn px_ends_stmt(kind int, text str) bool {
 	return false
 }
 
-fn px_push(lx PxLexer, t PxTok) {
+fn px_push(lx Lexer, t Tok) {
 	t.blank = lx.nls >= 2
 	t.end_line = lx.line
 	if t.kind == TK_COMMENT {
 		t.own_line = !lx.line_used
 	} else {
-		lx.ends = px_ends_stmt(t.kind, t.text)
+		lx.ends = ends_stmt(t.kind, t.text)
 	}
 	lx.nls = 0
 	lx.line_used = true
 	append(lx.toks, t)
 }
 
-fn px_bump(lx PxLexer) {
+fn bump(lx Lexer) {
 	if lx.src[lx.i] == '\n' {
 		lx.line += 1
 		lx.col = 1
@@ -224,11 +224,11 @@ fn px_is_digit(c int) bool {
 	return c >= '0' && c <= '9'
 }
 
-fn px_is_ident_start(c int) bool {
+fn is_ident_start(c int) bool {
 	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
 }
 
-fn px_hex(c int) int {
+fn hex(c int) int {
 	if c >= '0' && c <= '9' { return c - '0' }
 	if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
 	if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
@@ -236,19 +236,19 @@ fn px_hex(c int) int {
 }
 
 // A byte as the character of the same number, UTF-8 encoded.
-fn px_latin1(c int) str {
+fn latin1(c int) str {
 	if c < 128 { return chr(c) }
 	return str([byte(192 | (c >> 6)), byte(128 | (c & 63))])
 }
 
 // Byte at i, or 0 past the end.
-fn px_at(s str, i int) int {
+fn at(s str, i int) int {
 	if i < len(s) { return s[i] }
 	return 0
 }
 
 // Length of the symbol starting with c, d: 2, 1, or 0 when c starts no symbol.
-fn px_sym_len(c int, d int) int {
+fn sym_len(c int, d int) int {
 	if c == '+' {
 		if d == '+' || d == '=' { return 2 }
 		return 1
@@ -276,13 +276,13 @@ fn px_sym_len(c int, d int) int {
 
 // True when the last token is a dot on this line. On another line the name after the dot is
 // still to be written, and a statement follows.
-fn px_after_dot(lx PxLexer) bool {
+fn after_dot(lx Lexer) bool {
 	if len(lx.toks) == 0 { return false }
 	t := lx.toks[len(lx.toks) - 1]
 	return t.kind == TK_SYM && t.text == "." && t.line == lx.line
 }
 
-fn px_lex_run(lx PxLexer) ! {
+fn lex_run(lx Lexer) ! {
 	src := lx.src
 	n := len(src)
 	while lx.i < n {
@@ -294,12 +294,12 @@ fn px_lex_run(lx PxLexer) ! {
 		}
 		line := lx.line
 		col := lx.col
-		if c == '/' && px_at(src, lx.i + 1) == '/' {
+		if c == '/' && at(src, lx.i + 1) == '/' {
 			start := lx.i
 			while lx.i < n && src[lx.i] != '\n' { lx.i += 1 }
 			lx.col += lx.i - start
 			if lx.plain { continue }
-			px_push(lx, PxTok{kind: TK_COMMENT, text: trim(src[start..lx.i]), line: line, col: col})
+			px_push(lx, Tok{kind: TK_COMMENT, text: trim(src[start..lx.i]), line: line, col: col})
 			continue
 		}
 		if c == '\n' {
@@ -309,62 +309,62 @@ fn px_lex_run(lx PxLexer) ! {
 			lx.nls += 1
 			lx.line_used = false
 			if lx.depth[len(lx.depth) - 1] == 0 && lx.ends {
-				append(lx.toks, PxTok{kind: TK_NL, text: "", line: line, col: col, end_line: line})
+				append(lx.toks, Tok{kind: TK_NL, text: "", line: line, col: col, end_line: line})
 				lx.ends = false
 			}
 			continue
 		}
 		if px_is_digit(c) {
-			px_lex_number(lx, line, col)?
+			lex_number(lx, line, col)?
 			continue
 		}
-		if px_is_ident_start(c) {
+		if is_ident_start(c) {
 			start := lx.i
-			while lx.i < n && (px_is_ident_start(src[lx.i]) || px_is_digit(src[lx.i]) || (lx.internal && src[lx.i] == '@' && lx.i + 1 < n && px_is_digit(src[lx.i + 1]))) { lx.i += 1 }
+			while lx.i < n && (is_ident_start(src[lx.i]) || px_is_digit(src[lx.i]) || (lx.internal && src[lx.i] == '@' && lx.i + 1 < n && px_is_digit(src[lx.i + 1]))) { lx.i += 1 }
 			lx.col += lx.i - start
 			word := src[start..lx.i]
 			kind := TK_IDENT
 			// After a dot a keyword is the name of a field: `x.in`.
-			if len(word) <= 8 && has(lx.words.kws, word) && !px_after_dot(lx) { kind = TK_KW }
-			px_push(lx, PxTok{kind: kind, text: word, line: line, col: col})
+			if len(word) <= 8 && has(lx.words.kws, word) && !after_dot(lx) { kind = TK_KW }
+			px_push(lx, Tok{kind: kind, text: word, line: line, col: col})
 			continue
 		}
 		if c == '"' {
-			px_bump(lx)
-			parts := px_lex_string(lx, line, col)?
-			px_push(lx, PxTok{kind: TK_STR, text: "", line: line, col: col, parts: parts})
+			bump(lx)
+			parts := lex_string(lx, line, col)?
+			px_push(lx, Tok{kind: TK_STR, text: "", line: line, col: col, parts: parts})
 			continue
 		}
 		if c == '\'' {
 			start := lx.i
-			px_bump(lx)
+			bump(lx)
 			bad_fix := "write one byte between single quotes: 'a', '\\n', '\\\\' for a backslash, '\\'' for a quote"
-			if lx.i + 1 >= n { fail px_lex_fail(lx, line, col, "malformed character literal", bad_fix) }
+			if lx.i + 1 >= n { fail lex_fail(lx, line, col, "malformed character literal", bad_fix) }
 			v := int(src[lx.i])
-			px_bump(lx)
+			bump(lx)
 			if v == '\\' {
 				e := int(src[lx.i])
-				px_bump(lx)
-				v = px_escape(lx, e, line, col)?
+				bump(lx)
+				v = escape(lx, e, line, col)?
 			}
-			if lx.i >= n { fail px_lex_fail(lx, line, col, "malformed character literal", bad_fix) }
+			if lx.i >= n { fail lex_fail(lx, line, col, "malformed character literal", bad_fix) }
 			q := src[lx.i]
-			px_bump(lx)
-			if q != '\'' { fail px_lex_fail(lx, line, col, "malformed character literal", bad_fix) }
-			px_push(lx, PxTok{kind: TK_CHAR, text: src[start..lx.i], val: v, line: line, col: col})
+			bump(lx)
+			if q != '\'' { fail lex_fail(lx, line, col, "malformed character literal", bad_fix) }
+			px_push(lx, Tok{kind: TK_CHAR, text: src[start..lx.i], val: v, line: line, col: col})
 			continue
 		}
-		k := px_sym_len(c, px_at(src, lx.i + 1))
+		k := sym_len(c, at(src, lx.i + 1))
 		if k == 0 {
 			fix := ""
 			if c == '~' { fix = "bitwise not is `x ^ -1`" }
-			fail px_lex_fail(lx, line, col, "unexpected character '${px_latin1(c)}'", fix)
+			fail lex_fail(lx, line, col, "unexpected character '${latin1(c)}'", fix)
 		}
 		s := lx.words.syms[c]
 		sym := int(c)
 		if k == 2 {
 			s = src[lx.i..lx.i + 2]
-			sym += px_at(src, lx.i + 1) * 256
+			sym += at(src, lx.i + 1) * 256
 		}
 		lx.i += k
 		lx.col += k
@@ -378,34 +378,34 @@ fn px_lex_run(lx PxLexer) ! {
 		} else if c == '}' {
 			if top > 0 { remove(lx.depth, top) }
 		}
-		px_push(lx, PxTok{kind: TK_SYM, text: s, sym: sym, line: line, col: col})
-		if lx.outline && c == '{' && px_at(src, lx.i) == '\n' { px_skip_body(lx, line, col) }
+		px_push(lx, Tok{kind: TK_SYM, text: s, sym: sym, line: line, col: col})
+		if lx.outline && c == '{' && at(src, lx.i) == '\n' { skip_body(lx, line, col) }
 	}
-	if lx.ends { append(lx.toks, PxTok{kind: TK_NL, text: "", line: lx.line, col: lx.col, end_line: lx.line}) }
-	append(lx.toks, PxTok{kind: TK_EOF, text: "", line: lx.line, col: lx.col, end_line: lx.line})
+	if lx.ends { append(lx.toks, Tok{kind: TK_NL, text: "", line: lx.line, col: lx.col, end_line: lx.line}) }
+	append(lx.toks, Tok{kind: TK_EOF, text: "", line: lx.line, col: lx.col, end_line: lx.line})
 }
 
-fn px_lex_number(lx PxLexer, line int, col int) ! {
+fn lex_number(lx Lexer, line int, col int) ! {
 	src := lx.src
 	n := len(src)
 	start := lx.i
-	if src[lx.i] == '0' && (px_at(src, lx.i + 1) == 'x' || px_at(src, lx.i + 1) == 'X') {
+	if src[lx.i] == '0' && (at(src, lx.i + 1) == 'x' || at(src, lx.i + 1) == 'X') {
 		lx.i += 2
 		u := 0
 		digits := 0
-		while lx.i < n && (px_hex(src[lx.i]) >= 0 || src[lx.i] == '_') {
+		while lx.i < n && (hex(src[lx.i]) >= 0 || src[lx.i] == '_') {
 			c := src[lx.i]
 			lx.i += 1
 			if c == '_' { continue }
 			digits += 1
 			if digits > 16 {
 				lx.col += lx.i - start
-				fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "the largest int is 9223372036854775807; write the smallest as 0x8000000000000000")
+				fail lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "the largest int is 9223372036854775807; write the smallest as 0x8000000000000000")
 			}
-			u = wrapping_add(wrapping_mul(u, 16), px_hex(c))
+			u = wrapping_add(wrapping_mul(u, 16), hex(c))
 		}
 		lx.col += lx.i - start
-		px_push(lx, PxTok{kind: TK_INT, text: src[start..lx.i], val: u, line: line, col: col})
+		px_push(lx, Tok{kind: TK_INT, text: src[start..lx.i], val: u, line: line, col: col})
 		return
 	}
 	v := 0
@@ -416,89 +416,89 @@ fn px_lex_number(lx PxLexer, line int, col int) ! {
 		if c == '_' { continue }
 		d := c - '0'
 		if v > 922337203685477580 || (v == 922337203685477580 && d > 7) {
-			v = PX_INT_MAX
+			v = INT_MAX
 			over = true
 		} else {
 			v = v * 10 + d
 		}
 	}
 	// A fraction needs a digit after the dot, so that `0..n` stays a range.
-	fraction := px_at(src, lx.i) == '.' && px_is_digit(px_at(src, lx.i + 1))
-	if fraction || px_exponent_at(src, lx.i) {
+	fraction := at(src, lx.i) == '.' && px_is_digit(at(src, lx.i + 1))
+	if fraction || exponent_at(src, lx.i) {
 		if fraction {
 			lx.i += 1
 			while lx.i < n && px_is_digit(src[lx.i]) { lx.i += 1 }
 		}
-		if px_exponent_at(src, lx.i) {
+		if exponent_at(src, lx.i) {
 			lx.i += 2
 			while lx.i < n && px_is_digit(src[lx.i]) { lx.i += 1 }
 		}
 		lx.col += lx.i - start
-		if (parse_float(replace(src[start..lx.i], "_", "")) or 0.0) > 1.7976931348623157e308 { fail px_lex_fail(lx, line, col, "float literal is too large", "the largest float is about 1.8e308; `parse_float(\"inf\")` gives infinity") }
-		px_push(lx, PxTok{kind: TK_FLOAT, text: src[start..lx.i], line: line, col: col})
+		if (parse_float(replace(src[start..lx.i], "_", "")) or 0.0) > 1.7976931348623157e308 { fail lex_fail(lx, line, col, "float literal is too large", "the largest float is about 1.8e308; `parse_float(\"inf\")` gives infinity") }
+		px_push(lx, Tok{kind: TK_FLOAT, text: src[start..lx.i], line: line, col: col})
 		return
 	}
 	lx.col += lx.i - start
 	text := src[start..lx.i]
-	if over { fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "the largest int is 9223372036854775807; write the smallest as 0x8000000000000000") }
-	px_push(lx, PxTok{kind: TK_INT, text: text, val: v, line: line, col: col})
+	if over { fail lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "the largest int is 9223372036854775807; write the smallest as 0x8000000000000000") }
+	px_push(lx, Tok{kind: TK_INT, text: text, val: v, line: line, col: col})
 }
 
-fn px_exponent_at(s str, k int) bool {
-	c := px_at(s, k)
+fn exponent_at(s str, k int) bool {
+	c := at(s, k)
 	if c != 'e' && c != 'E' { return false }
-	d := px_at(s, k + 1)
+	d := at(s, k + 1)
 	if px_is_digit(d) { return true }
-	return (d == '-' || d == '+') && px_is_digit(px_at(s, k + 2))
+	return (d == '-' || d == '+') && px_is_digit(at(s, k + 2))
 }
 
 // The byte an escape stands for.
-fn px_escape(lx PxLexer, c int, line int, col int) !int {
+fn escape(lx Lexer, c int, line int, col int) !int {
 	if c == 'n' { return 10 }
 	if c == 't' { return 9 }
 	if c == 'r' { return 13 }
 	if c == '0' { return 0 }
 	if c == '\\' || c == '"' || c == '\'' || c == '$' { return c }
-	fail px_lex_fail(lx, line, col, "unknown escape '\\${px_latin1(c)}'", "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$")
+	fail lex_fail(lx, line, col, "unknown escape '\\${latin1(c)}'", "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$")
 }
 
 // Reads a string body after the opening quote. `${expr}` becomes a code part.
-fn px_lex_string(lx PxLexer, line int, col int) ![]PxLexPart {
+fn lex_string(lx Lexer, line int, col int) ![]LexPart {
 	src := lx.src
 	n := len(src)
-	parts := make([]PxLexPart, 0)
+	parts := make([]LexPart, 0)
 	start := lx.i
 	open_fix := "close the string with \""
 	while true {
-		if lx.i >= n { fail px_lex_fail(lx, line, col, "unterminated string", open_fix) }
+		if lx.i >= n { fail lex_fail(lx, line, col, "unterminated string", open_fix) }
 		c := src[lx.i]
-		px_bump(lx)
+		bump(lx)
 		if c == '"' { break }
 		if c == '\\' {
-			if lx.i >= n { fail px_lex_fail(lx, line, col, "unterminated string", open_fix) }
+			if lx.i >= n { fail lex_fail(lx, line, col, "unterminated string", open_fix) }
 			e := int(src[lx.i])
-			px_bump(lx)
+			bump(lx)
 			if e == 'x' {
 				// \xNN: one byte given as two hex digits.
-				if px_hex(px_at(src, lx.i)) < 0 || px_hex(px_at(src, lx.i + 1)) < 0 { fail px_lex_fail(lx, line, col, "\\x needs two hex digits", "write a byte as \\x41") }
-				px_bump(lx)
-				px_bump(lx)
+				if hex(at(src, lx.i)) < 0 || hex(at(src, lx.i + 1)) < 0 { fail lex_fail(lx, line, col, "\\x needs two hex digits", "write a byte as \\x41") }
+				bump(lx)
+				bump(lx)
 				continue
 			}
-			px_escape(lx, e, line, col)?
+			escape(lx, e, line, col)?
 			continue
 		}
-		if c == '$' && px_at(src, lx.i) == '{' {
+		if c == '$' && at(src, lx.i) == '{' {
 			raw := src[start..lx.i - 1]
-			px_bump(lx)
+			bump(lx)
 			code_line := lx.line
 			code_col := lx.col
 			from := lx.i
 			depth := 1
 			while depth > 0 {
-				if lx.i >= n { fail px_lex_fail(lx, line, col, "unterminated string", open_fix) }
+				if lx.i >= n { fail lex_fail(lx, line, col, "unterminated string", open_fix) }
 				d := src[lx.i]
-				px_bump(lx)
+				bump(lx)
 				if d == '{' {
 					depth += 1
 				} else if d == '}' {
@@ -506,43 +506,43 @@ fn px_lex_string(lx PxLexer, line int, col int) ![]PxLexPart {
 				} else if d == '"' {
 					// Skip a nested string literal inside the expression.
 					while true {
-						if lx.i >= n { fail px_lex_fail(lx, line, col, "unterminated string", open_fix) }
+						if lx.i >= n { fail lex_fail(lx, line, col, "unterminated string", open_fix) }
 						q := src[lx.i]
-						px_bump(lx)
+						bump(lx)
 						if q == '\\' && lx.i < n {
-							px_bump(lx)
+							bump(lx)
 						} else if q == '"' {
 							break
 						} else if q == '\n' {
 							// `"unclosed ${"`: the quote meant to close the text opened another,
 							// and every quote after it would be misread.
-							fail px_lex_fail(lx, code_line, code_col - 2, "this `\${` has no `}`", "for the characters themselves write `\\\${`")
+							fail lex_fail(lx, code_line, code_col - 2, "this `\${` has no `}`", "for the characters themselves write `\\\${`")
 						}
 					}
 				}
 			}
-			if raw != "" { append(parts, PxLexPart{code: false, raw: raw}) }
-			sub := px_lexer_new(src[from..lx.i - 1], code_line, code_col, lx.words)
+			if raw != "" { append(parts, LexPart{code: false, raw: raw}) }
+			sub := lexer_new(src[from..lx.i - 1], code_line, code_col, lx.words)
 			sub.plain = lx.plain
-			px_lex_run(sub) catch e {
+			lex_run(sub) catch e {
 				lx.err_line = sub.err_line
 				lx.err_col = sub.err_col
 				lx.err_fix = sub.err_fix
 				lx.err_msg = sub.err_msg
 				fail e
 			}
-			append(parts, PxLexPart{code: true, toks: sub.toks})
+			append(parts, LexPart{code: true, toks: sub.toks})
 			start = lx.i
 			continue
 		}
 	}
 	raw := src[start..lx.i - 1]
-	if raw != "" || len(parts) == 0 { append(parts, PxLexPart{code: false, raw: raw}) }
+	if raw != "" || len(parts) == 0 { append(parts, LexPart{code: false, raw: raw}) }
 	return parts
 }
 
 // The name that a package gets from its path, or "" when its last part is no name.
-fn px_package_name(path str) str {
+fn package_name(path str) str {
 	parts := filter(split(replace(path, "\\", "/"), "/"), s => s != "")
 	if len(parts) == 0 { return "" }
 	last := parts[len(parts) - 1]
@@ -550,6 +550,6 @@ fn px_package_name(path str) str {
 	for c in last {
 		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') { return "" }
 	}
-	if has(px_keywords(), last) || contains(["int", "float", "byte", "bool", "str", "map", "chan", "ptr", "make", "_"], last) { return "" }
+	if has(keywords(), last) || contains(["int", "float", "byte", "bool", "str", "map", "chan", "ptr", "make", "_"], last) { return "" }
 	return last
 }

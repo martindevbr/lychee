@@ -9,7 +9,7 @@ a program takes. Each case marks a key or a message and uses it. The last ones d
 purpose, or use code that is documented as not safe for secrets, and have to be caught.
 
 What runs is the Lychee code of each function, after the optimizer. The machine code routines
-of compiler/crypto_code.lych are not covered: their few branches are loops over public lengths.
+of compiler/x64/crypto_code.lych are not covered: their few branches are loops over public lengths.
 """
 
 import os

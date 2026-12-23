@@ -1,24 +1,22 @@
 // A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take.
 
-import "../back/back.lych"
-import "../lower/state.lych"
-import "../lower/table.lych"
-import "bytes.lych"
+import "../back"
+import "../lower"
 
 // What a fixup of the code points to: an offset in the data section, or the import address
 // table slot of the n-th imported function.
-const XF_DATA = 0
-const XF_IAT = 1
+const DATA = 0
+const IAT = 1
 // an offset in the constants, or in the memory that starts as zeros
-const XF_CONST = 2
-const XF_ZERO = 3
+const CONST = 2
+const ZERO = 3
 
 // Added to an offset where only one number can be given, to say which of the two it is in.
-const XM_CONSTS = 0x10000000000
-const XM_ZEROS = 0x20000000000
+const CONSTS = 0x10000000000
+const ZEROS = 0x20000000000
 
 // The program as the file writers take it.
-struct XmOutput {
+struct Output {
 	code []byte
 	data []byte
 	// what nothing writes: tables, and texts that only the system reads
@@ -46,17 +44,17 @@ struct XmOutput {
 
 // What the stack trace table says about one function: its index, code range, bytes between
 // its rsp and its return address in the body; the call sites and the prologue are in asm.
-struct XmFrame {
+struct Frame {
 	func int
 	start int
 	end int
 	depth int
-	asm XmAsm
+	asm Asm
 }
 
-struct XmGen {
-	p BkProg
-	out XmOutput
+struct Gen {
+	p back.Prog
+	out Output
 	// import slot of each function, or -1
 	import_of []int
 	fn_off []int
@@ -80,7 +78,7 @@ struct XmGen {
 	cpu_bits int
 	// whether functions may return ahead of their prologue
 	early bool
-	frames []XmFrame
+	frames []Frame
 	// machine code of each kept function, when it is wanted as text
 	listing []str
 	// bytes of the table of types and of the one for stack traces
@@ -88,18 +86,18 @@ struct XmGen {
 	trace int
 }
 
-fn xm_align_data(g XmGen) {
+fn align_data(g Gen) {
 	while len(g.out.data) % 8 != 0 { append(g.out.data, 0) }
 }
 
 // Adds finished code to the program and turns its local references into program ones.
-fn xm_append(g XmGen, a XmAsm) {
+fn xm_append(g Gen, a Asm) {
 	base := len(g.out.code)
 	for k, at in a.data_at {
 		to := a.data_to[k]
-		if to >= XM_ZEROS { xm_fix(g, base + at, XF_ZERO, to - XM_ZEROS) } else if to >= XM_CONSTS { xm_fix(g, base + at, XF_CONST, to - XM_CONSTS) } else { xm_fix(g, base + at, XF_DATA, to) }
+		if to >= ZEROS { fix(g, base + at, ZERO, to - ZEROS) } else if to >= CONSTS { fix(g, base + at, CONST, to - CONSTS) } else { fix(g, base + at, DATA, to) }
 	}
-	for k, at in a.iat_at { xm_fix(g, base + at, XF_IAT, a.iat_to[k]) }
+	for k, at in a.iat_at { fix(g, base + at, IAT, a.iat_to[k]) }
 	for k, at in a.call_at {
 		append(g.call_at, base + at)
 		append(g.call_to, a.call_to[k])
@@ -107,7 +105,7 @@ fn xm_append(g XmGen, a XmAsm) {
 	push(g.out.code, str(a.code))
 }
 
-fn xm_fix(g XmGen, at int, kind int, to int) {
+fn fix(g Gen, at int, kind int, to int) {
 	append(g.out.fix_at, at)
 	append(g.out.fix_kind, kind)
 	append(g.out.fix_to, to)
@@ -115,37 +113,37 @@ fn xm_fix(g XmGen, at int, kind int, to int) {
 
 // Places a static object in the data section on first use: a header that is never freed,
 // then the payload. Returns the offset of the payload.
-fn xm_static_at(g XmGen, id int) int {
+fn static_at(g Gen, id int) int {
 	if g.static_off[id] >= 0 { return g.static_off[id] }
 	st := g.p.cx.statics
 	data := g.out.data
-	if st.kinds[id] == LS_BYTES {
+	if st.kinds[id] == lower.LS_BYTES {
 		// Two bytes at a time for a console of Windows.
 		if len(g.out.consts) % 2 == 1 { append(g.out.consts, 0) }
-		g.static_off[id] = XM_CONSTS + len(g.out.consts)
+		g.static_off[id] = CONSTS + len(g.out.consts)
 		push(g.out.consts, st.texts[id])
 		return g.static_off[id]
 	}
-	xm_align_data(g)
-	xm_le(data, 0, 8)
-	xm_le(data, XM_IMMORTAL, 8)
+	align_data(g)
+	le(data, 0, 8)
+	le(data, lower.IMMORTAL, 8)
 	off := len(data)
-	if st.kinds[id] == LS_STR {
+	if st.kinds[id] == lower.LS_STR {
 		// Length, capacity, the address of the bytes, then the bytes themselves.
 		s := st.texts[id]
-		xm_le(data, len(s), 8)
-		xm_le(data, len(s), 8)
+		le(data, len(s), 8)
+		le(data, len(s), 8)
 		append(g.out.data_at, off + 16)
 		append(g.out.data_to, off + 24)
-		xm_le(data, 0, 8)
+		le(data, 0, 8)
 		push(data, s)
 		append(data, 0)
-	} else if st.kinds[id] == LS_TAG {
-		xm_le(data, st.nums[id], 8)
+	} else if st.kinds[id] == lower.LS_TAG {
+		le(data, st.nums[id], 8)
 	} else {
 		append(g.fn_at, off)
 		append(g.fn_to, st.nums[id])
-		xm_le(data, 0, 8)
+		le(data, 0, 8)
 	}
 	g.static_off[id] = off
 	return off

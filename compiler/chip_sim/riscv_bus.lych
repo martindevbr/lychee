@@ -3,7 +3,7 @@
 // The I2C device sees only the levels of the two wires, as a real one does. A number written
 // first says which register comes next, and each byte after it goes one register further.
 
-struct RmBus {
+struct Bus {
 	// the wires as the chip leaves them: true is let go
 	scl bool
 	sda bool
@@ -30,25 +30,25 @@ const RB_SDA = 8
 const RB_SCL = 9
 const RB_ADDRESS = 0x50
 
-fn rb_new() RmBus {
-	return RmBus{scl: true, sda: true, regs: make([]int, 256)}
+fn rb_new() Bus {
+	return Bus{scl: true, sda: true, regs: make([]int, 256)}
 }
 
 // The pins that the device holds low.
-fn rb_low(b RmBus) int {
+fn rb_low(b Bus) int {
 	low := 0
 	if b.pulls || b.stuck_sda > 0 { low = 1 << RB_SDA }
 	if b.stuck_scl { low = low | 1 << RB_SCL }
 	return low
 }
 
-fn _give(b RmBus) {
+fn _give(b Bus) {
 	b.bits = b.regs[b.reg]
 	b.pulls = b.bits & 128 == 0
 	b.count = 1
 }
 
-fn _fall(b RmBus) {
+fn _fall(b Bus) {
 	if b.stuck_sda > 0 { b.stuck_sda -= 1 }
 	if b.phase == 3 {
 		if b.count < 8 {
@@ -97,7 +97,7 @@ fn _fall(b RmBus) {
 }
 
 // The chip has changed what its pins do: `driven` are those it holds low.
-fn rb_wires(b RmBus, driven int) {
+fn rb_wires(b Bus, driven int) {
 	scl := driven >> RB_SCL & 1 == 0
 	sda := driven >> RB_SDA & 1 == 0
 	if scl && b.scl && sda != b.sda && !b.pulls {

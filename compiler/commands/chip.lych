@@ -1,41 +1,41 @@
 // What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator.
 
 import "std/fs"
-import "../riscv/riscv.lych"
-import "../riscv/elf.lych"
-import "../chip_sim/riscv.lych"
-import "../xtensa/xtensa.lych"
-import "../chip_sim/xtensa.lych"
+import "../chip_sim"
+import "../ir"
+import "../lower"
+import "../riscv"
+import "../xtensa"
 
 // Whether the program is for the ESP32-S3, by what its system layer has.
-fn lyc_xtensa(cx LwCx) bool {
+fn xtensa(cx lower.Cx) bool {
 	return has(cx.index, "__messages")
 }
 
 // The image of a lowered program, with arguments for args(). `out` is the file it goes to: for
 // the ESP32-S3 a name that ends in .ram asks for the image for RAM.
-fn lyc_chip_image(cx LwCx, funcs []?IrFunc, args []str, out str) RvImage {
-	p := rv_prepare(cx, funcs)
-	if lyc_xtensa(cx) { return xt_generate(p, args, false, ends_with(out, ".ram")) }
-	return rv_generate(p, args, false)
+fn chip_image(cx lower.Cx, funcs []?ir.Func, args []str, out str) riscv.Image {
+	p := riscv.prepare(cx, funcs)
+	if xtensa(cx) { return xtensa.generate(p, args, false, ends_with(out, ".ram")) }
+	return riscv.generate(p, args, false)
 }
 
 // The bytes of the file that `build` writes: an ELF file when its name ends in .elf, the file
 // for the boot code of the ESP32-S3 when it ends in .ram, else the image as it goes into the
 // flash memory from address 0.
-fn lyc_chip_file(img RvImage, out str) []byte {
-	if ends_with(out, ".ram") { return xi_image([XiPart{addr: img.data_base, bytes: img.bytes}], img.code_base + img.entry) }
-	if ends_with(out, ".elf") { return rv_elf(img) }
+fn chip_file(img riscv.Image, out str) []byte {
+	if ends_with(out, ".ram") { return xtensa.image([xtensa.Part{addr: img.data_base, bytes: img.bytes}], img.code_base + img.entry) }
+	if ends_with(out, ".elf") { return riscv.elf(img) }
 	return img.bytes
 }
 
 // The most bytes of code: how far a call reaches.
-fn lyc_chip_code(cx LwCx) int {
-	if lyc_xtensa(cx) { return 524288 }
+fn chip_code(cx lower.Cx) int {
+	if xtensa(cx) { return 524288 }
 	return 1048575
 }
 
-fn lyc_chip_report(img RvImage, out str) str {
+fn chip_report(img riscv.Image, out str) str {
 	memory := "flash"
 	if ends_with(out, ".ram") { memory = "RAM for the program" }
 	return "${replace(out, "\\", "/")} (${len(img.bytes)} bytes of ${memory}; RAM: ${img.globals} for globals, ${img.stack} for the stack, ${img.heap_hi - img.heap_lo} for the heap)"
@@ -44,33 +44,33 @@ fn lyc_chip_report(img RvImage, out str) str {
 // Runs an image in the simulator and returns its exit code. With LYCHEE_SIM=report, prints on
 // standard error what it took; a number is the most instructions to run, "1000 report"
 // both; with LYCHEE_SIM=pins, prints every change of a pin.
-fn lyc_simulate(img RvImage) int {
+fn simulate(img riscv.Image) int {
 	mode := env("LYCHEE_SIM") or ""
 	limit := parse_int(split(mode, " ")[0]) or 1 << 60
-	base := RM_RAM
-	step := rm_run
+	base := chip_sim.RM_RAM
+	step := chip_sim.rm_run
 	result := 10
-	var m ?RvMachine = none
+	var m ?chip_sim.RvMachine = none
 	if img.xtensa {
-		base = XR_RAM
+		base = chip_sim.XR_RAM
 		result = 2
-		r := lyc_xtensa_machine(img)
+		r := xtensa_machine(img)
 		m = r.m
-		step = (_m RvMachine, n int) => xr_run(r, n)
+		step = (_m chip_sim.RvMachine, n int) => chip_sim.xr_run(r, n)
 	}
-	m = m or rm_new(img.bytes, img.heap_hi - RM_RAM)
-	if x := m { return lyc_simulated(img, x, step, mode, limit, base, result) }
+	m = m or chip_sim.rm_new(img.bytes, img.heap_hi - chip_sim.RM_RAM)
+	if x := m { return simulated(img, x, step, mode, limit, base, result) }
 	return 1
 }
 
 // The processor of an ESP32-S3 where its boot code starts an image.
-fn lyc_xtensa_machine(img RvImage) XrMachine {
+fn xtensa_machine(img riscv.Image) chip_sim.XrMachine {
 	start := img.code_base + img.entry
-	if img.data_base < XR_RAM { start = img.code_base + XT_HOLE + 8 }
-	return xr_new(img.bytes, img.data_base, img.code_base, start, img.heap_hi - XR_RAM)
+	if img.data_base < chip_sim.XR_RAM { start = img.code_base + xtensa.HOLE + 8 }
+	return chip_sim.xr_new(img.bytes, img.data_base, img.code_base, start, img.heap_hi - chip_sim.XR_RAM)
 }
 
-fn lyc_simulated(img RvImage, m RvMachine, step fn(RvMachine, int) bool, mode str, limit int, base int, result int) int {
+fn simulated(img riscv.Image, m chip_sim.RvMachine, step fn(chip_sim.RvMachine, int) bool, mode str, limit int, base int, result int) int {
 	m.watch = mode == "pins"
 	while !m.stopped && m.count < limit {
 		step(m, min(2000000, limit - m.count))

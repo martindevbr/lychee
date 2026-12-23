@@ -5,10 +5,9 @@
 // of the running thread, x30 the return address, 31 the stack pointer or zero, as the
 // instruction says. d30 and d31 are scratch, d8 to d15 are kept by calls.
 
-import "../ir/ir.lych"
-import "../native/bytes.lych"
-import "../ir/vectors.lych"
-import "../back/regalloc.lych"
+import "../back"
+import "../ir"
+import "../native"
 
 const AR_S0 = 16
 const AR_S1 = 17
@@ -21,7 +20,7 @@ const AR_FS1 = 31
 // the third operand of a * b + c
 const AR_FS2 = 29
 
-// Homes, see RaMachine.
+// Homes, see back.Machine.
 const AR_FLOAT = 32
 const AR_STACK = 64
 // what a call may change: x0 to x15
@@ -34,11 +33,11 @@ const AC_VS = 6
 const AC_GT = 12
 
 // Only calls change x15, and all of them do.
-fn am_machine() RaMachine {
+fn machine() back.Machine {
 	callee := am_callee()
 	kept := 0
 	for r in callee { kept = kept | (1 << r) }
-	return RaMachine{allocatable: AR_CALLER_SAVED | kept, caller: [8, 9, 10, 11, 12, 13, 14, 15, 7, 6, 5, 4, 3, 2, 1, 0], callee: callee, args: am_args(), result: 0, error: 1, float_base: AR_FLOAT, stack_base: AR_STACK, floats: 0x1FFFFFFF, floats_kept: 0xFF00, float_mark: 15, clobbers: am_clobbers}
+	return back.Machine{allocatable: AR_CALLER_SAVED | kept, caller: [8, 9, 10, 11, 12, 13, 14, 15, 7, 6, 5, 4, 3, 2, 1, 0], callee: callee, args: am_args(), result: 0, error: 1, float_base: AR_FLOAT, stack_base: AR_STACK, floats: 0x1FFFFFFF, floats_kept: 0xFF00, float_mark: 15, clobbers: clobbers}
 }
 
 fn am_callee() []int {
@@ -51,12 +50,12 @@ fn am_args() []int {
 
 // Copies and fills are calls of short functions that change x0 to x6 only; the kernel keeps
 // all registers but x0.
-fn am_clobbers(i IrInst) int {
+fn clobbers(i ir.Inst) int {
 	// A program for vectors: x8 to x15, and all float registers that a call may change.
-	if i.op == IR_CALL && i.sub == OP_VECTOR { return 0xFF00 }
-	if i.op == IR_CALL { return AR_CALLER_SAVED }
-	if i.op == IR_COPY || i.op == IR_FILL { return 127 }
-	if i.op == IR_SYSCALL { return 0x13F }
+	if i.op == ir.IR_CALL && i.sub == ir.OP_VECTOR { return 0xFF00 }
+	if i.op == ir.IR_CALL { return AR_CALLER_SAVED }
+	if i.op == ir.IR_COPY || i.op == ir.IR_FILL { return 127 }
+	if i.op == ir.IR_SYSCALL { return 0x13F }
 	return 0
 }
 
@@ -65,11 +64,11 @@ fn am_cc(cc int) int {
 	return "\x00\x01\x0B\x0D\x0C\x0A\x03\x09\x08\x02"[cc]
 }
 
-fn am_w(a XmAsm, v int) {
-	xm_le(a.code, v, 4)
+fn w(a native.Asm, v int) {
+	native.le(a.code, v, 4)
 }
 
-fn am_word(code []byte, at int) int {
+fn word(code []byte, at int) int {
 	return int(code[at]) | (int(code[at + 1]) << 8) | (int(code[at + 2]) << 16) | (int(code[at + 3]) << 24)
 }
 
@@ -95,70 +94,70 @@ const AO_FMUL = 0x1E600800
 const AO_FDIV = 0x1E601800
 
 // d = n op m; the logical and arithmetic ones take m shifted to the left by `shift`.
-fn am_rrr(a XmAsm, op int, d int, n int, m int, shift int) {
-	am_w(a, op | (m << 16) | (shift << 10) | (n << 5) | d)
+fn rrr(a native.Asm, op int, d int, n int, m int, shift int) {
+	w(a, op | (m << 16) | (shift << 10) | (n << 5) | d)
 }
 
 // d = r - n * m
-fn am_msub(a XmAsm, d int, n int, m int, r int) {
-	am_w(a, 0x9B008000 | (m << 16) | (r << 10) | (n << 5) | d)
+fn msub(a native.Asm, d int, n int, m int, r int) {
+	w(a, 0x9B008000 | (m << 16) | (r << 10) | (n << 5) | d)
 }
 
-fn am_mov(a XmAsm, d int, s int) {
-	if d != s { am_w(a, 0xAA0003E0 | (s << 16) | d) }
+fn mov(a native.Asm, d int, s int) {
+	if d != s { w(a, 0xAA0003E0 | (s << 16) | d) }
 }
 
 // To or from the stack pointer.
-fn am_mov_sp(a XmAsm, d int, s int) {
-	am_w(a, 0x91000000 | (s << 5) | d)
+fn mov_sp(a native.Asm, d int, s int) {
+	w(a, 0x91000000 | (s << 5) | d)
 }
 
-fn am_cmp(a XmAsm, n int, m int) {
-	am_rrr(a, AO_SUBS, AR_ZR, n, m, 0)
+fn am_cmp(a native.Asm, n int, m int) {
+	rrr(a, AO_SUBS, AR_ZR, n, m, 0)
 }
 
 // d = n when the condition holds, else m.
-fn am_csel(a XmAsm, d int, n int, m int, cond int) {
-	am_w(a, 0x9A800000 | (m << 16) | (cond << 12) | (n << 5) | d)
+fn csel(a native.Asm, d int, n int, m int, cond int) {
+	w(a, 0x9A800000 | (m << 16) | (cond << 12) | (n << 5) | d)
 }
 
 // d = 1 when the condition holds, else 0.
-fn am_cset(a XmAsm, d int, cond int) {
-	am_w(a, 0x9A9F07E0 | ((cond ^ 1) << 12) | d)
+fn cset(a native.Asm, d int, cond int) {
+	w(a, 0x9A9F07E0 | ((cond ^ 1) << 12) | d)
 }
 
 // Shifts by a constant from 1 to 63.
-fn am_shift_i(a XmAsm, op int, d int, n int, by int) {
+fn shift_i(a native.Asm, op int, d int, n int, by int) {
 	if op == AO_LSL {
-		am_w(a, 0xD3400000 | (((64 - by) & 63) << 16) | ((63 - by) << 10) | (n << 5) | d)
+		w(a, 0xD3400000 | (((64 - by) & 63) << 16) | ((63 - by) << 10) | (n << 5) | d)
 	} else if op == AO_LSR {
-		am_w(a, 0xD340FC00 | (by << 16) | (n << 5) | d)
+		w(a, 0xD340FC00 | (by << 16) | (n << 5) | d)
 	} else {
-		am_w(a, 0x9340FC00 | (by << 16) | (n << 5) | d)
+		w(a, 0x9340FC00 | (by << 16) | (n << 5) | d)
 	}
 }
 
 // ---- constants ----
 
 // Whether add and sub take the constant: 12 bits, or 12 bits followed by 12 zeros.
-fn am_imm12(v int) bool {
+fn imm12(v int) bool {
 	return v >= 0 && (v < 4096 || (v < 16777216 && v & 4095 == 0))
 }
 
 // d = n + v or n - v (AO_ADD, AO_SUB, AO_ADDS, AO_SUBS) for such a constant. Here 31 is the stack pointer.
-fn am_rri(a XmAsm, op int, d int, n int, v int) {
+fn rri(a native.Asm, op int, d int, n int, v int) {
 	shift := 0
 	if v > 4095 {
 		shift = 1
 		v = v >> 12
 	}
 	// 0x8B.. becomes 0x91.., and so on for the others.
-	am_w(a, (op & 0xE0000000) | 0x11000000 | (shift << 22) | (v << 10) | (n << 5) | d)
+	w(a, (op & 0xE0000000) | 0x11000000 | (shift << 22) | (v << 10) | (n << 5) | d)
 }
 
 // The 13 bits by which and, orr and eor name a constant, or -1: it has to be a run of ones,
 // turned around, in pieces of 2, 4, 8, 16, 32 or 64 bits that repeat.
-fn am_bitmask(v int) int {
+fn bitmask(v int) int {
 	if v == 0 || v == -1 { return -1 }
 	size := 64
 	while size > 2 {
@@ -197,16 +196,16 @@ fn am_bitmask(v int) int {
 	return (wide << 12) | (((size - start) % size) << 6) | ((-size * 2) & 63) | (n - 1)
 }
 
-// d = n op v for AO_AND, AO_ORR, AO_EOR and the 13 bits of am_bitmask.
-fn am_logic_i(a XmAsm, op int, d int, n int, bits int) {
-	am_w(a, ((op & 0x60000000) | 0x92000000) | (bits << 10) | (n << 5) | d)
+// d = n op v for AO_AND, AO_ORR, AO_EOR and the 13 bits of bitmask.
+fn logic_i(a native.Asm, op int, d int, n int, bits int) {
+	w(a, ((op & 0x60000000) | 0x92000000) | (bits << 10) | (n << 5) | d)
 }
 
-fn am_mov_i(a XmAsm, d int, v int) {
+fn mov_i(a native.Asm, d int, v int) {
 	if v == 0 || v == -1 {
 		op := 0xD2800000
 		if v == -1 { op = 0x92800000 }
-		am_w(a, op | d)
+		w(a, op | d)
 		return
 	}
 	ones := 0
@@ -216,9 +215,9 @@ fn am_mov_i(a XmAsm, d int, v int) {
 		if h == 0 { zeros += 1 }
 		if h == 0xFFFF { ones += 1 }
 	}
-	bits := am_bitmask(v)
+	bits := bitmask(v)
 	if bits >= 0 && zeros < 3 && ones < 3 {
-		am_logic_i(a, AO_ORR, d, AR_ZR, bits)
+		logic_i(a, AO_ORR, d, AR_ZR, bits)
 		return
 	}
 	// movz clears the rest and movn sets it; movk fills in what differs.
@@ -229,11 +228,11 @@ fn am_mov_i(a XmAsm, d int, v int) {
 		h := (v >> (16 * k)) & 0xFFFF
 		if h == rest && !(first && k == 3) { continue }
 		if !first {
-			am_w(a, 0xF2800000 | (k << 21) | (h << 5) | d)
+			w(a, 0xF2800000 | (k << 21) | (h << 5) | d)
 		} else if rest == 0 {
-			am_w(a, 0xD2800000 | (k << 21) | (h << 5) | d)
+			w(a, 0xD2800000 | (k << 21) | (h << 5) | d)
 		} else {
-			am_w(a, 0x92800000 | (k << 21) | ((h ^ 0xFFFF) << 5) | d)
+			w(a, 0x92800000 | (k << 21) | ((h ^ 0xFFFF) << 5) | d)
 		}
 		first = false
 	}
@@ -259,33 +258,33 @@ fn am_log(op int) int {
 }
 
 // Whether the instruction takes the offset by itself.
-fn am_fits(op int, off int) bool {
+fn fits(op int, off int) bool {
 	if off >= -256 && off < 256 { return true }
 	log := am_log(op)
 	return off >= 0 && off & ((1 << log) - 1) == 0 && off >> log < 4096
 }
 
 // t and the memory at n + off.
-fn am_mem(a XmAsm, op int, t int, n int, off int) {
+fn am_mem(a native.Asm, op int, t int, n int, off int) {
 	log := am_log(op)
 	if off >= 0 && off & ((1 << log) - 1) == 0 && off >> log < 4096 {
-		am_w(a, op | 0x01000000 | ((off >> log) << 10) | (n << 5) | t)
+		w(a, op | 0x01000000 | ((off >> log) << 10) | (n << 5) | t)
 	} else {
 		assert off >= -256 && off < 256
-		am_w(a, op | ((off & 511) << 12) | (n << 5) | t)
+		w(a, op | ((off & 511) << 12) | (n << 5) | t)
 	}
 }
 
 // t and the memory at n + m, m shifted by the size of the access when `scaled`.
-fn am_mem_x(a XmAsm, op int, t int, n int, m int, scaled bool) {
+fn mem_x(a native.Asm, op int, t int, n int, m int, scaled bool) {
 	s := 0
 	if scaled { s = 1 << 12 }
-	am_w(a, op | 0x00206800 | s | (m << 16) | (n << 5) | t)
+	w(a, op | 0x00206800 | s | (m << 16) | (n << 5) | t)
 }
 
 // The same after which n grows by off.
-fn am_mem_post(a XmAsm, op int, t int, n int, off int) {
-	am_w(a, op | 0x400 | ((off & 511) << 12) | (n << 5) | t)
+fn mem_post(a native.Asm, op int, t int, n int, off int) {
+	w(a, op | 0x400 | ((off & 511) << 12) | (n << 5) | t)
 }
 
 // Two registers and the 16 bytes at n + off, a multiple of 8 from -512 to 504. AP_: load or
@@ -295,45 +294,45 @@ const AP_STORE = 0xA9000000
 const AP_LOAD_D = 0x6D400000
 const AP_STORE_D = 0x6D000000
 
-fn am_pair(a XmAsm, op int, t int, u int, n int, off int) {
-	am_w(a, op | (((off >> 3) & 127) << 15) | (u << 10) | (n << 5) | t)
+fn am_pair(a native.Asm, op int, t int, u int, n int, off int) {
+	w(a, op | (((off >> 3) & 127) << 15) | (u << 10) | (n << 5) | t)
 }
 
-fn am_pair_post(a XmAsm, op int, t int, u int, n int, off int) {
-	am_w(a, (op ^ 0x01800000) | (((off >> 3) & 127) << 15) | (u << 10) | (n << 5) | t)
+fn pair_post(a native.Asm, op int, t int, u int, n int, off int) {
+	w(a, (op ^ 0x01800000) | (((off >> 3) & 127) << 15) | (u << 10) | (n << 5) | t)
 }
 
 // d = n + off, any offset, with scratch register `by` for a large one.
-fn am_add_off(a XmAsm, d int, n int, off int, by int) {
+fn add_off(a native.Asm, d int, n int, off int, by int) {
 	if off == 0 && d != AR_SP && n != AR_SP {
-		am_mov(a, d, n)
-	} else if am_imm12(off) {
-		am_rri(a, AO_ADD, d, n, off)
-	} else if am_imm12(-off) {
-		am_rri(a, AO_SUB, d, n, -off)
+		mov(a, d, n)
+	} else if imm12(off) {
+		rri(a, AO_ADD, d, n, off)
+	} else if imm12(-off) {
+		rri(a, AO_SUB, d, n, -off)
 	} else {
-		am_mov_i(a, by, off)
+		mov_i(a, by, off)
 		// The form with an extended register, where 31 is the stack pointer.
-		am_w(a, 0x8B206000 | (by << 16) | (n << 5) | d)
+		w(a, 0x8B206000 | (by << 16) | (n << 5) | d)
 	}
 }
 
 // ---- floats ----
 
-fn am_fmov(a XmAsm, d int, s int) {
-	if d != s { am_w(a, 0x1E604000 | (s << 5) | d) }
+fn fmov(a native.Asm, d int, s int) {
+	if d != s { w(a, 0x1E604000 | (s << 5) | d) }
 }
 
-fn am_fmov_dx(a XmAsm, d int, r int) {
-	am_w(a, 0x9E670000 | (r << 5) | d)
+fn fmov_dx(a native.Asm, d int, r int) {
+	w(a, 0x9E670000 | (r << 5) | d)
 }
 
-fn am_fmov_xd(a XmAsm, r int, d int) {
-	am_w(a, 0x9E660000 | (d << 5) | r)
+fn fmov_xd(a native.Asm, r int, d int) {
+	w(a, 0x9E660000 | (d << 5) | r)
 }
 
-fn am_fcmp(a XmAsm, n int, m int) {
-	am_w(a, 0x1E602000 | (m << 16) | (n << 5))
+fn fcmp(a native.Asm, n int, m int) {
+	w(a, 0x1E602000 | (m << 16) | (n << 5))
 }
 
 // ---- jumps ----
@@ -344,57 +343,57 @@ const AR_NEAR = 0
 const AR_MIDDLE = 1
 const AR_FAR = 2
 
-fn am_ref(a XmAsm, l int) {
+fn ref(a native.Asm, l int) {
 	append(a.jump_at, len(a.code))
 	append(a.jump_to, l)
 }
 
-fn am_b(a XmAsm, l int) {
-	am_ref(a, l)
-	am_w(a, 0x14000000)
+fn b(a native.Asm, l int) {
+	ref(a, l)
+	w(a, 0x14000000)
 }
 
 // A call of a label in the same function.
-fn am_bl(a XmAsm, l int) {
-	am_ref(a, l)
-	am_w(a, 0x94000000)
+fn bl(a native.Asm, l int) {
+	ref(a, l)
+	w(a, 0x94000000)
 }
 
 // A jump with a condition: op with 0 for its distance, and what gives the opposite of it.
-fn am_if(a XmAsm, op int, opposite int, far bool, l int) {
+fn am_if(a native.Asm, op int, opposite int, far bool, l int) {
 	if far {
-		am_w(a, (op ^ opposite) | (2 << 5))
-		am_b(a, l)
+		w(a, (op ^ opposite) | (2 << 5))
+		b(a, l)
 		return
 	}
-	am_ref(a, l)
-	am_w(a, op)
+	ref(a, l)
+	w(a, op)
 }
 
-fn am_bcond(a XmAsm, cond int, far bool, l int) {
+fn bcond(a native.Asm, cond int, far bool, l int) {
 	am_if(a, 0x54000000 | cond, 1, far, l)
 }
 
 // To l when r is 0, or with not0 when it is not.
-fn am_cbz(a XmAsm, r int, not0 bool, far bool, l int) {
+fn cbz(a native.Asm, r int, not0 bool, far bool, l int) {
 	op := 0xB4000000
 	if not0 { op = 0xB5000000 }
 	am_if(a, op | r, 1 << 24, far, l)
 }
 
 // To l when bit k of r is 0, or with `set` when it is 1.
-fn am_tbz(a XmAsm, r int, k int, set bool, l int) {
+fn tbz(a native.Asm, r int, k int, set bool, l int) {
 	op := 0x36000000
 	if set { op = 0x37000000 }
-	am_ref(a, l)
-	am_w(a, op | ((k >> 5) << 31) | ((k & 31) << 19) | r)
+	ref(a, l)
+	w(a, op | ((k >> 5) << 31) | ((k & 31) << 19) | r)
 }
 
 // Fills in the distances of the jumps. False when one does not reach.
-fn am_resolve(a XmAsm) bool {
+fn resolve(a native.Asm) bool {
 	for k, at in a.jump_at {
 		d := (a.labels[a.jump_to[k]] - at) >> 2
-		w := am_word(a.code, at)
+		w := word(a.code, at)
 		if (w >> 26) & 31 == 5 {
 			w = w | (d & 0x3FFFFFF)
 		} else if (w >> 25) & 63 == 0x1B {
@@ -404,21 +403,21 @@ fn am_resolve(a XmAsm) bool {
 			if d < -262144 || d > 262143 { return false }
 			w = w | ((d & 0x7FFFF) << 5)
 		}
-		xm_put(a.code, at, w, 4)
+		native.put(a.code, at, w, 4)
 	}
 	return true
 }
 
 // The two instructions that give register r an address up to 4 GB away: adrp and add. They are
-// filled in when places are known (am_put_address).
-fn am_address(a XmAsm, r int) {
-	am_w(a, 0x90000000 | r)
-	am_w(a, 0x91000000 | (r << 5) | r)
+// filled in when places are known (put_address).
+fn address(a native.Asm, r int) {
+	w(a, 0x90000000 | r)
+	w(a, 0x91000000 | (r << 5) | r)
 }
 
 // Fills them in, for code that will be at `from` and an address `to`.
-fn am_put_address(code []byte, at int, from int, to int) {
+fn put_address(code []byte, at int, from int, to int) {
 	pages := (to >> 12) - (from >> 12)
-	xm_put(code, at, am_word(code, at) & 0x9F00001F | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5), 4)
-	xm_put(code, at + 4, am_word(code, at + 4) & 0xFFC003FF | ((to & 4095) << 10), 4)
+	native.put(code, at, word(code, at) & 0x9F00001F | ((pages & 3) << 29) | (((pages >> 2) & 0x7FFFF) << 5), 4)
+	native.put(code, at + 4, word(code, at + 4) & 0xFFC003FF | ((to & 4095) << 10), 4)
 }

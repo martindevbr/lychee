@@ -22,7 +22,7 @@ const VS_HEAD = 4
 const VS_CLASS = 5
 // the low byte of the type id, which may also be written alone (`__settid`)
 const VS_TYPE = 6
-// set on a byte that holds a secret, next to its state (interp_secret)
+// set on a byte that holds a secret, next to its state (secret)
 const VS_SECRET = 128
 
 // Ways to use bytes.
@@ -51,17 +51,17 @@ const VS_CHECKED = 127
 const VS_LARGE = 65536
 
 // What is known of a block, for a report.
-struct VmBlock {
+struct Block {
 	at int
 	size int
 	kind int
 	live bool
-	// numbers of call stacks (vs_stack)
+	// numbers of call stacks (stack)
 	made int
 	freed int
 }
 
-// Three words for each block in VmShadow.table, which is the most there is of anything next
+// Three words for each block in Shadow.table, which is the most there is of anything next
 // to the memory itself: a suite can have four million blocks.
 //   0  its place / 8, and from bit 32 on its size, 0 once its memory is free again
 //   8  the call stacks that made it and, from bit 32 on, that freed it
@@ -72,7 +72,7 @@ const VS_RECORD = 24
 const VS_LIVE = 4
 const VS_LOW = 0xFFFFFFFF
 
-struct VmShadow {
+struct Shadow {
 	map []byte
 	// Every block, from number 1 on, and how many numbers are taken. The number of a block
 	// stands in the unusable bytes before its header, so finding a block by its address is one
@@ -99,24 +99,24 @@ struct VmShadow {
 	bad_use int
 }
 
-fn vs_new(size int) VmShadow {
-	return VmShadow{map: make([]byte, size), table: make([]byte, 0), count: 1, stacks: [0, 0, 0], slots: make([]int, 256), bins: make([]int, 320)}
+fn new(size int) Shadow {
+	return Shadow{map: make([]byte, size), table: make([]byte, 0), count: 1, stacks: [0, 0, 0], slots: make([]int, 256), bins: make([]int, 320)}
 }
 
-fn vs_maker(kind int) str {
+fn maker(kind int) str {
 	return ["__alloc", "__raw", "__salloc", "__chunk"][kind]
 }
 
-fn vs_freer(kind int) str {
+fn freer(kind int) str {
 	return ["__release", "__rawfree", "__sfree", "the end of a thread"][kind]
 }
 
-fn vs_mark(s VmShadow, i int, n int, state int) {
+fn vs_mark(s Shadow, i int, n int, state int) {
 	mem_fill(s.map, i, n, state)
 }
 
 // The header of the block at place i: one word, whose last byte is the size class.
-fn vs_head(s VmShadow, i int) {
+fn vs_head(s Shadow, i int) {
 	mem_put64(s.map, i - 8, 0x0504040604040404)
 }
 
@@ -136,7 +136,7 @@ fn _allowed(state int, how int) bool {
 }
 
 // Whether the n bytes from place i on, inside the memory, may be used this way.
-fn vs_allows(s VmShadow, i int, n int, how int) bool {
+fn allows(s Shadow, i int, n int, how int) bool {
 	// Eight at a time while they are plain memory.
 	while n >= 8 && mem_get64(s.map, i) == 0x0101010101010101 {
 		i += 8
@@ -148,7 +148,7 @@ fn vs_allows(s VmShadow, i int, n int, how int) bool {
 	return true
 }
 
-fn vs_secret(s VmShadow, i int, n int) bool {
+fn secret(s Shadow, i int, n int) bool {
 	if i < 0 || n < 0 || i > len(s.map) - n { return false }
 	for k in i..i + n {
 		if s.map[k] >= VS_SECRET { return true }
@@ -156,7 +156,7 @@ fn vs_secret(s VmShadow, i int, n int) bool {
 	return false
 }
 
-fn vs_set_secret(s VmShadow, i int, n int, on bool) {
+fn set_secret(s Shadow, i int, n int, on bool) {
 	if i < 0 || n < 0 || i > len(s.map) - n { return }
 	for k in i..i + n {
 		if on { s.map[k] = byte(s.map[k] | VS_SECRET) } else { s.map[k] = byte(s.map[k] & 127) }
@@ -175,7 +175,7 @@ fn vs_total(n int) int {
 }
 
 // The place of such a size in s.bins.
-fn _bin(total int) int {
+fn _shadow_bin(total int) int {
 	if total <= 1024 { return total >> 4 }
 	at := 56
 	step := 128
@@ -192,7 +192,7 @@ fn _hash(a int, b int, c int) int {
 }
 
 // The number of a call stack, given as three words.
-fn vs_stack(s VmShadow, a int, b int, c int) int {
+fn stack(s Shadow, a int, b int, c int) int {
 	mask := len(s.slots) - 1
 	at := _hash(a, b, c) & mask
 	while s.slots[at] != 0 {
@@ -218,7 +218,7 @@ fn vs_stack(s VmShadow, a int, b int, c int) int {
 }
 
 // The functions of a call stack, plus 1, the innermost first.
-fn vs_stack_of(s VmShadow, n int) []int {
+fn stack_of(s Shadow, n int) []int {
 	out := make([]int, 0)
 	for k in 0..6 {
 		f := (s.stacks[n * 3 + k / 2] >> (k % 2 * 32)) & VS_LOW
@@ -227,32 +227,32 @@ fn vs_stack_of(s VmShadow, n int) []int {
 	return out
 }
 
-fn _low(s VmShadow, k int, word int) int {
+fn _low(s Shadow, k int, word int) int {
 	return mem_get64(s.table, k * VS_RECORD + word) & VS_LOW
 }
 
-fn _high(s VmShadow, k int, word int) int {
+fn _high(s Shadow, k int, word int) int {
 	return (mem_get64(s.table, k * VS_RECORD + word) >> 32) & VS_LOW
 }
 
-fn _set_low(s VmShadow, k int, word int, v int) {
+fn _set_low(s Shadow, k int, word int, v int) {
 	mem_put64(s.table, k * VS_RECORD + word, _high(s, k, word) << 32 | v)
 }
 
-fn _set_high(s VmShadow, k int, word int, v int) {
+fn _set_high(s Shadow, k int, word int, v int) {
 	mem_put64(s.table, k * VS_RECORD + word, v << 32 | _low(s, k, word))
 }
 
 // A new block of n bytes, in memory that was free or at place i when that is not 0; its
 // number, or 0 when there is no free memory for it.
-fn vs_enter(s VmShadow, i int, n int, kind int, owner int, made int) int {
+fn enter(s Shadow, i int, n int, kind int, owner int, made int) int {
 	k := 0
 	if i == 0 {
-		bin := _bin(vs_total(n))
+		bin := _shadow_bin(vs_total(n))
 		k = s.bins[bin]
 		if k == 0 { return 0 }
 		s.bins[bin] = _high(s, k, 16)
-		i = vs_at(s, k)
+		i = at(s, k)
 	} else {
 		k = s.count
 		s.count += 1
@@ -271,33 +271,33 @@ fn vs_enter(s VmShadow, i int, n int, kind int, owner int, made int) int {
 	return k
 }
 
-fn vs_at(s VmShadow, k int) int {
+fn at(s Shadow, k int) int {
 	return _low(s, k, 0) << 3
 }
 
-fn vs_size(s VmShadow, k int) int {
+fn vs_size(s Shadow, k int) int {
 	return _high(s, k, 0)
 }
 
-fn vs_kind(s VmShadow, k int) int {
+fn vs_kind(s Shadow, k int) int {
 	return _low(s, k, 16) & 3
 }
 
-fn vs_live(s VmShadow, k int) bool {
+fn live(s Shadow, k int) bool {
 	return _low(s, k, 16) & VS_LIVE != 0
 }
 
 // Whether block k is a live one of the thread with these globals.
-fn vs_is_of(s VmShadow, k int, owner int) bool {
+fn is_of(s Shadow, k int, owner int) bool {
 	return vs_size(s, k) > 0 && _low(s, k, 16) & -4 == (owner & 0xFFFFFFF8) | VS_LIVE
 }
 
-fn vs_block(s VmShadow, k int) VmBlock {
-	return VmBlock{at: vs_at(s, k), size: vs_size(s, k), kind: vs_kind(s, k), live: vs_live(s, k), made: _low(s, k, 8), freed: _high(s, k, 8)}
+fn vs_block(s Shadow, k int) Block {
+	return Block{at: at(s, k), size: vs_size(s, k), kind: vs_kind(s, k), live: live(s, k), made: _low(s, k, 8), freed: _high(s, k, 8)}
 }
 
 // Block k was freed: puts it at the end of those that wait, and lets the oldest go.
-fn vs_retire(s VmShadow, mem []byte, k int, freed int) {
+fn retire(s Shadow, mem []byte, k int, freed int) {
 	_set_low(s, k, 16, _low(s, k, 16) ^ VS_LIVE)
 	_set_high(s, k, 16, 0)
 	_set_high(s, k, 8, freed)
@@ -313,31 +313,31 @@ fn vs_retire(s VmShadow, mem []byte, k int, freed int) {
 		_set_high(s, old, 0, 0)
 		if total >= VS_LARGE {
 			// Zero is also the state of a byte that cannot be used.
-			host_clear(mem, vs_at(s, old) - 16, total)
-			host_clear(s.map, vs_at(s, old) - 16, total)
+			host_clear(mem, at(s, old) - 16, total)
+			host_clear(s.map, at(s, old) - 16, total)
 		}
-		_set_high(s, old, 16, s.bins[_bin(total)])
-		s.bins[_bin(total)] = old
+		_set_high(s, old, 16, s.bins[_shadow_bin(total)])
+		s.bins[_shadow_bin(total)] = old
 	}
 }
 
 // The number of the block that starts at place i of the memory, or -1.
-fn vs_find(s VmShadow, mem []byte, i int) int {
+fn vs_find(s Shadow, mem []byte, i int) int {
 	if i < 16 || i > len(mem) { return -1 }
 	k := mem_get64(mem, i - 16)
-	if k < 1 || k >= s.count || vs_at(s, k) != i || vs_size(s, k) == 0 { return -1 }
+	if k < 1 || k >= s.count || at(s, k) != i || vs_size(s, k) == 0 { return -1 }
 	return k
 }
 
 // The block nearest to place a, at most 256 bytes away, or -1; a live one before a freed one.
-fn vs_nearest(s VmShadow, a int) int {
+fn nearest(s Shadow, a int) int {
 	best := -1
 	best_d := 257
 	for k in 1..s.count {
 		if vs_size(s, k) == 0 { continue }
 		b := vs_block(s, k)
 		d := _distance(b, a)
-		if d < best_d || (d == best_d && b.live && !vs_live(s, best)) {
+		if d < best_d || (d == best_d && b.live && !live(s, best)) {
 			best = k
 			best_d = d
 		}
@@ -346,15 +346,15 @@ fn vs_nearest(s VmShadow, a int) int {
 }
 
 // How far place a is outside a block, or -1 inside.
-fn _distance(b VmBlock, a int) int {
+fn _distance(b Block, a int) int {
 	if a < b.at { return b.at - a }
 	if a >= b.at + b.size { return a - b.at - b.size }
 	return -1
 }
 
 // Where place a is, in words, from its nearest block.
-fn vs_describe(s VmShadow, a int) str {
-	k := vs_nearest(s, a)
+fn vs_describe(s Shadow, a int) str {
+	k := nearest(s, a)
 	if k < 0 { return "no block is near that address" }
 	b := vs_block(s, k)
 	state := "a freed block"
@@ -362,5 +362,5 @@ fn vs_describe(s VmShadow, a int) str {
 	d := _distance(b, a)
 	where := "${d} bytes after the end of ${state} of ${b.size} bytes"
 	if d < 0 { where = "at byte ${a - b.at} of ${state} of ${b.size} bytes" } else if a < b.at { where = "${d} bytes before ${state} of ${b.size} bytes" }
-	return "${where} from ${vs_maker(b.kind)}"
+	return "${where} from ${maker(b.kind)}"
 }

@@ -59,7 +59,7 @@ All names share one namespace with the standard library and with each other, so 
 
 ## Canonical form
 
-`lychee fmt` prints this form with two exceptions, because it has no types and must not change a program: `x.f(a)` and `Shape.Dot` stay as they were written, and a struct or enum on one line stays on it. `px_print`, which the tests use, rewrites both.
+`lychee fmt` prints this form with two exceptions, because it has no types and must not change a program: `x.f(a)` and `Shape.Dot` stay as they were written, and a struct or enum on one line stays on it. `syntax.px_print`, which the tests use, rewrites both.
 
 The printer writes the canonical form of a tree. Printing a tree and parsing the text gives an equal tree, and formatting twice gives the same text as formatting once. The repository's own files in `std/`, `examples/` and `tests/` (except `tests/habits.lych`, which tests foreign forms) and the files of `compiler/` come out unchanged.
 
@@ -115,19 +115,19 @@ It gives a `str` because `bytes(...)` turns that into a list, and it takes only 
 
 Two hooks in the compiler serve `lychee lsp`, and both cost a normal build one test of a flag:
 
-- **Going on after errors.** The parser notes a broken statement and continues at the next one of the same block (`recover`, `px_skip_stmt`), the lexer blanks out a line that does not lex (`fx_lex`), and the loader collects errors instead of stopping and takes the text of open documents (`LdIde`).
-- **Recording.** With `c.recording` the checker notes every declaration and every expression of the program, with how it was written, its type and what it refers to (`check_record.lych`). Functions stay as written: a generic function has the notes of its first instance, and a function literal those of its place.
+- **Going on after errors.** The parser notes a broken statement and continues at the next one of the same block (`recover`, `syntax.skip_stmt`), the lexer blanks out a line that does not lex (`syntax.fx_lex`), and the loader collects errors instead of stopping and takes the text of open documents (`load.Ide`).
+- **Recording.** With `c.recording` the checker notes every declaration and every expression of the program, with how it was written, its type and what it refers to (`check/record.lych`). Functions stay as written: a generic function has the notes of its first instance, and a function literal those of its place.
 
 | File | What it does |
 |---|---|
 | `lsp` | messages, documents, and the answers put together |
-| `lsp_check` | one check of a document, which errors to show, and the tables for the queries |
-| `lsp_names` | what the name at a place refers to |
-| `lsp_refs` | definition, references, the places to rename |
-| `lsp_show` | hover, labels of functions, diagnostics, outline |
-| `lsp_complete` | completion and signature help |
-| `lsp_text` | positions in UTF-16 units, addresses of files |
-| `check_record` | what a check records |
+| `server/lsp_check` | one check of a document, which errors to show, and the tables for the queries |
+| `server/lsp_names` | what the name at a place refers to |
+| `server/lsp_refs` | definition, references, the places to rename |
+| `server/lsp_show` | hover, labels of functions, diagnostics, outline |
+| `server/lsp_complete` | completion and signature help |
+| `server/lsp_text` | positions in UTF-16 units, addresses of files |
+| `check/record` | what a check records |
 | `json` | JSON for `lsp` and `mcp` |
 
 The parse of every file is kept between two checks of a document and used again while its text is the same: after an edit only the edited file is lexed and parsed. Bodies of library functions are not checked, except for generic functions, whose errors belong to the call. A failure inside the server ends it, since a program in Lychee cannot catch its own; editors start it again.
@@ -139,13 +139,13 @@ The parse of every file is kept between two checks of a document and used again 
 | File | What it does |
 |---|---|
 | `interp` | the memory at the start, the threads and their turns |
-| `interp_code` | a function as a list of words: numbers of operations, registers, constants, places to jump to |
-| `interp_run` | the loop that runs them |
-| `interp_call` | calls, what the interpreter answers itself, runtime errors, traces |
-| `interp_state` | threads, frames, memory |
-| `interp_shadow`, `interp_check` | what each byte may be used for; the allocator of the checking mode and its reports |
-| `interp_secret` | follows secrets |
-| `interp_files`, `interp_host` | the system: files in memory, or the real one on Linux |
+| `interp/code` | a function as a list of words: numbers of operations, registers, constants, places to jump to |
+| `interp/run` | the loop that runs them |
+| `interp/call` | calls, what the interpreter answers itself, runtime errors, traces |
+| `interp/state` | threads, frames, memory |
+| `interp/shadow`, `interp/check` | what each byte may be used for; the allocator of the checking mode and its reports |
+| `interp/secret` | follows secrets |
+| `interp/files`, `interp/host` | the system: files in memory, or the real one on Linux |
 | `std/host` | words in a list of bytes, and system calls; hidden, and the only part that uses raw memory |
 
 Registers of all frames of a thread stand in one list, operations with a constant on the right have a form of their own, and the look at the map takes eight bytes at once when they are plain memory. The number of a block stands in the unusable bytes in front of it, so finding a block is one look. What is known of it, for the reports, takes 24 bytes in one table, and each call stack that made or freed blocks is kept once: a suite can have four million blocks. The memory, its map and that table are lists that grow in place (`host_bytes`): addresses for all that they may become are set aside at the start. A list that grows by moving leaves copies behind that take as much as itself. Freed blocks of 64 KB and more give their pages back after they have waited.

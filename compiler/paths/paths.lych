@@ -4,7 +4,7 @@
 import "std/fs"
 
 // The directory part of a path, "" when there is none.
-fn px_dir(path str) str {
+fn dir(path str) str {
 	k := len(path) - 1
 	while k >= 0 {
 		if path[k] == '/' || path[k] == '\\' { return path[..k] }
@@ -13,7 +13,7 @@ fn px_dir(path str) str {
 	return ""
 }
 
-fn px_absolute(p str) bool {
+fn absolute(p str) bool {
 	if starts_with(p, "/") || starts_with(p, "\\") { return true }
 	return len(p) >= 2 && p[1] == ':'
 }
@@ -23,7 +23,7 @@ fn px_join(a str, b str) str {
 	// On Windows `/x` is on the drive of a.
 	rooted := os_name() == "windows" && len(a) >= 2 && a[1] == ':' && len(b) > 0 && (b[0] == '/' || b[0] == '\\') && !(len(b) > 1 && (b[1] == '/' || b[1] == '\\'))
 	if rooted { return a[..2] + b }
-	if a == "" || px_absolute(b) { return b }
+	if a == "" || absolute(b) { return b }
 	last := a[len(a) - 1]
 	if last == '/' || (last == '\\' && os_name() == "windows") { return a + b }
 	if os_name() == "windows" { return "${a}\\${b}" }
@@ -32,14 +32,14 @@ fn px_join(a str, b str) str {
 
 // The last part of a path.
 fn px_base(path str) str {
-	d := px_dir(path)
+	d := dir(path)
 	if len(d) < len(path) && (path[len(d)] == '/' || path[len(d)] == '\\') { return path[len(d) + 1..] }
 	return path
 }
 
 // The path of an import, with `.lych` added when its last part has no extension. A dot at the
 // start of a name makes none.
-fn px_source_path(path str) str {
+fn source_path(path str) str {
 	p := path
 	while len(p) > 1 && (p[len(p) - 1] == '/' || p[len(p) - 1] == '\\') { p = p[..len(p) - 1] }
 	base := px_base(p)
@@ -51,10 +51,10 @@ fn px_source_path(path str) str {
 }
 
 // Creates a directory and the ones above it that are missing. Fails with the system's reason.
-fn px_make_dirs(path str) ! {
+fn make_dirs(path str) ! {
 	if path == "" || is_dir(path) { return }
-	up := px_dir(path)
-	if up != path { px_make_dirs(up)? }
+	up := dir(path)
+	if up != path { make_dirs(up)? }
 	make_dir(path) catch e {
 		why := last_error()
 		if !is_dir(path) { fail why }
@@ -62,13 +62,13 @@ fn px_make_dirs(path str) ! {
 }
 
 // Removes a directory with everything in it. Links are removed, not followed.
-fn px_delete_tree(path str) {
+fn delete_tree(path str) {
 	if !is_dir(path) { return }
 	names := list_dir(path) catch e { return }
 	for n in names {
 		p := px_join(path, n)
 		if is_dir(p) {
-			px_delete_tree(p)
+			delete_tree(p)
 		} else {
 			delete_file(p) catch e {
 				// Git makes its files read-only, which keeps them on Windows; there a link to a
@@ -81,14 +81,14 @@ fn px_delete_tree(path str) {
 	delete_dir(path) catch e { }
 }
 
-fn px_temp_dir() str {
+fn temp_dir() str {
 	if os_name() == "windows" { return env("TEMP") or (env("TMP") or ".") }
 	return env("TMPDIR") or "/tmp"
 }
 
 // A name in the directory of temporary files that nothing has yet.
-fn px_temp_name(what str) str {
-	return px_join(px_temp_dir(), "${what}-${unix_time()}-${random(1000000000)}")
+fn temp_name(what str) str {
+	return px_join(temp_dir(), "${what}-${unix_time()}-${random(1000000000)}")
 }
 
 // The lines of a text without their line breaks; a break at the end starts no line.
@@ -99,13 +99,13 @@ fn px_lines(text str) []str {
 }
 
 // The words of a line, split at spaces and tabs.
-fn px_words(line str) []str {
+fn words(line str) []str {
 	return filter(split(replace(trim(line), "\t", " "), " "), w => w != "")
 }
 
 // The length of the UTF-8 character at position i of s. When the bytes there are none, minus
 // the number of them that begin like one, at least 1.
-fn px_utf8_at(s str, i int) int {
+fn utf8_at(s str, i int) int {
 	a := int(s[i])
 	if a < 128 { return 1 }
 	n := 0
@@ -132,14 +132,14 @@ fn px_utf8_at(s str, i int) int {
 }
 
 // True when the text is UTF-8 throughout.
-fn px_is_utf8(s str) bool {
+fn is_utf8(s str) bool {
 	i := 0
 	while i < len(s) {
 		if s[i] < 128 {
 			i += 1
 			continue
 		}
-		n := px_utf8_at(s, i)
+		n := utf8_at(s, i)
 		if n < 0 { return false }
 		i += n
 	}
@@ -147,12 +147,12 @@ fn px_is_utf8(s str) bool {
 }
 
 // The text with everything that is not UTF-8 replaced by U+FFFD.
-fn px_lossy(s str) str {
-	if px_is_utf8(s) { return s }
+fn lossy(s str) str {
+	if is_utf8(s) { return s }
 	out := make([]byte, 0)
 	i := 0
 	while i < len(s) {
-		n := px_utf8_at(s, i)
+		n := utf8_at(s, i)
 		if n < 0 {
 			push(out, "\xEF\xBF\xBD")
 			n = -n
@@ -165,6 +165,6 @@ fn px_lossy(s str) str {
 }
 
 // The version of the compiler, from the file that names it.
-fn px_version() str {
+fn version() str {
 	return trim(embed("../../VERSION"))
 }

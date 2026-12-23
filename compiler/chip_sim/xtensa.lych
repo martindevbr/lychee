@@ -1,12 +1,9 @@
-// A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xt_decode.lych), its memories, and the devices of rv_sim.lych.
+// A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych.
 //
 // It counts instructions, not cycles. What the chip does with bad addresses was tried on one:
 // a word may start anywhere, the pages around 0 are an exception, and next to the RAM a read
 // gives 0 and a write does nothing. Here that is an exception too, so that tests find it. The
 // two watched addresses (DBREAK) work, because they are how a full stack is noticed.
-
-import "xtensa_decode.lych"
-import "riscv.lych"
 
 const XR_RAM = 0x3FC88000
 const XR_ROM = 0x3C000000
@@ -77,8 +74,8 @@ fn _word(m RvMachine, addr int) int {
 // The devices that are elsewhere than on the ESP32-C3.
 fn _device(m RvMachine, addr int) int {
 	if addr == 0x60038004 { return 0 }
-	if addr == 0x6003507C { return rm_device_read(m, 0x600260B0) }
-	return rm_device_read(m, addr)
+	if addr == 0x6003507C { return device_read(m, 0x600260B0) }
+	return device_read(m, addr)
 }
 
 fn xr_load(r XrMachine, i XdInst) {
@@ -146,12 +143,12 @@ fn _device_write(m RvMachine, addr int, v int) {
 			if v & (1 << p) != 0 { append(m.pins, "${32 + p}=${int_of(addr == 0x60004014)} at ${(m.count / 10 + m.extra) / 16000} ms") }
 		}
 	}
-	rm_device_write(m, addr, v)
+	device_write(m, addr, v)
 }
 
 // ---- instructions ----
 
-fn _s32(v int) int {
+fn _xtensa_s32(v int) int {
 	return (v << 32) >> 32
 }
 
@@ -171,8 +168,8 @@ fn _quotient(r XrMachine, op int, a int, b int) int {
 	}
 	if op == XD_QUOU { return a / b }
 	if op == XD_REMU { return a % b }
-	if op == XD_QUOS { return _s32(a) / _s32(b) }
-	return _s32(a) % _s32(b)
+	if op == XD_QUOS { return _xtensa_s32(a) / _xtensa_s32(b) }
+	return _xtensa_s32(a) % _xtensa_s32(b)
 }
 
 // The result of an instruction that computes one.
@@ -190,19 +187,19 @@ fn xr_alu(r XrMachine, i XdInst) int {
 	if op == XD_NEG { return 0 - b }
 	if op == XD_SLLI { return a << i.imm }
 	if op == XD_SRLI { return a >> i.imm }
-	if op == XD_SRAI { return _s32(a) >> i.imm }
+	if op == XD_SRAI { return _xtensa_s32(a) >> i.imm }
 	if op == XD_EXTUI { return (a >> i.imm) & ((1 << i.b) - 1) }
 	// SAR can be 32 after a shift to the left by 0.
 	if op == XD_SLL { return a << (32 - r.sar) }
 	if op == XD_SRL { return b >> r.sar }
-	if op == XD_SRA { return _s32(b) >> r.sar }
+	if op == XD_SRA { return _xtensa_s32(b) >> r.sar }
 	if op == XD_SRC {
 		if r.sar == 32 { return a }
 		return (b >> r.sar) | (a << (32 - r.sar))
 	}
 	if op == XD_MULL { return wrapping_mul(a, b) }
 	if op == XD_MULUH { return ((a >> 16) * b + (((a & 0xFFFF) * b) >> 16)) >> 16 }
-	if op == XD_MULSH { return (_s32(a) * _s32(b)) >> 32 }
+	if op == XD_MULSH { return (_xtensa_s32(a) * _xtensa_s32(b)) >> 32 }
 	if op == XD_MINU { return min(a, b) }
 	if op == XD_NSAU { return _clz(a) }
 	if op == XD_MOVEQZ || op == XD_MOVNEZ {
@@ -217,21 +214,21 @@ fn xr_branch(op int, a int, b int, c int) bool {
 	if op == XD_BNE { return a != b }
 	if op == XD_BLTU { return a < b }
 	if op == XD_BGEU { return a >= b }
-	if op == XD_BLT { return _s32(a) < _s32(b) }
-	if op == XD_BGE { return _s32(a) >= _s32(b) }
+	if op == XD_BLT { return _xtensa_s32(a) < _xtensa_s32(b) }
+	if op == XD_BGE { return _xtensa_s32(a) >= _xtensa_s32(b) }
 	if op == XD_BNONE { return a & b == 0 }
 	if op == XD_BANY { return a & b != 0 }
-	if op == XD_BEQC { return _s32(a) == c }
-	if op == XD_BNEC { return _s32(a) != c }
-	if op == XD_BLTC { return _s32(a) < c }
-	if op == XD_BGEC { return _s32(a) >= c }
+	if op == XD_BEQC { return _xtensa_s32(a) == c }
+	if op == XD_BNEC { return _xtensa_s32(a) != c }
+	if op == XD_BLTC { return _xtensa_s32(a) < c }
+	if op == XD_BGEC { return _xtensa_s32(a) >= c }
 	if op == XD_BLTUC { return a < c }
 	if op == XD_BBC { return (a >> c) & 1 == 0 }
 	if op == XD_BBS { return (a >> c) & 1 == 1 }
 	return a >= c
 }
 
-fn xr_jump(r XrMachine, i XdInst) {
+fn jump(r XrMachine, i XdInst) {
 	m := r.m
 	op := i.op
 	if op == XD_CALL0 || op == XD_CALLX0 {
@@ -292,7 +289,7 @@ fn xr_fetch(r XrMachine) XdInst {
 	return i
 }
 
-fn xr_literal(r XrMachine, i XdInst) {
+fn literal(r XrMachine, i XdInst) {
 	// Constants are read where the code runs.
 	at := ((r.m.pc + 3) & -4) + i.imm - r.base
 	if at < 0 || at + 4 > len(r.bytes) {
@@ -334,9 +331,9 @@ fn xr_run(r XrMachine, limit int) bool {
 		} else if op == XD_J {
 			m.pc += i.imm
 		} else if op > XD_J && op <= XD_RET {
-			xr_jump(r, i)
+			jump(r, i)
 		} else if op == XD_L32R {
-			xr_literal(r, i)
+			literal(r, i)
 		} else if op >= XD_SSR && op <= XD_SSAI {
 			if op == XD_SSR { r.sar = m.x[i.a] & 31 }
 			if op == XD_SSL { r.sar = 32 - (m.x[i.a] & 31) }

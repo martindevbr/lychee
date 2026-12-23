@@ -2,31 +2,22 @@
 //
 // `LYCHEE_INTERP=1` makes `run` and `test` do this, and the playground does it for programs
 // that WebAssembly cannot run, such as those with threads. `LYCHEE_INTERP=check` also looks
-// up every access to memory in a map of what the program may touch (interp_shadow) and stops
+// up every access to memory in a map of what the program may touch (shadow) and stops
 // at the first one outside a live block; docs/PLAYGROUND.md describes it.
 //
 // The program sees a Linux process: the library is that of the Linux target, and its system
-// calls are answered here (interp_files) or, in the checking mode on Linux, by the real
-// system (interp_host). The runtime in the prelude runs unchanged. Threads take turns,
+// calls are answered here (files) or, in the checking mode on Linux, by the real
+// system (host). The runtime in the prelude runs unchanged. Threads take turns,
 // switched every few thousand instructions and at every wait.
 
 import "std/fs"
 import "std/host"
-import "call.lych"
-import "files.lych"
-import "host.lych"
-import "run.lych"
-import "secret.lych"
-import "shadow.lych"
-import "state.lych"
-import "../ir/ir.lych"
-import "../lower/state.lych"
-import "../lower/table.lych"
-import "../opt/opt.lych"
-import "../opt/inline.lych"
+import "../ir"
+import "../lower"
+import "../opt"
 
 // The memory at the start, with the places that the program may only read.
-struct VmImage {
+struct Image {
 	data []byte
 	types int
 	types_end int
@@ -42,29 +33,29 @@ fn _word(data []byte, v int) {
 	for k in 0..8 { append(data, byte(v >> (8 * k))) }
 }
 
-fn _image(cx LwCx, args []str, vars []str) VmImage {
-	im := VmImage{data: make([]byte, len(cx.prog.global_names) * 8)}
+fn _image(cx lower.Cx, args []str, vars []str) Image {
+	im := Image{data: make([]byte, len(cx.prog.global_names) * 8)}
 	data := im.data
 	im.types = len(data)
-	for w in xm_type_table(cx) { _word(data, w) }
+	for w in lower.type_table(cx) { _word(data, w) }
 	im.types_end = len(data)
 	st := cx.statics
 	for id in 0..len(st.kinds) {
 		while len(data) % 8 != 0 { append(data, 0) }
 		_word(data, 0)
-		_word(data, VM_IMMORTAL)
+		_word(data, IMMORTAL)
 		append(im.from, len(data))
-		if st.kinds[id] == LS_STR {
+		if st.kinds[id] == lower.LS_STR {
 			s := st.texts[id]
 			_word(data, len(s))
 			_word(data, len(s))
-			_word(data, VM_BASE + len(data) + 8)
+			_word(data, BASE + len(data) + 8)
 			push(data, s)
 			append(data, 0)
-		} else if st.kinds[id] == LS_TAG {
+		} else if st.kinds[id] == lower.LS_TAG {
 			_word(data, st.nums[id])
 		} else {
-			_word(data, VM_CODE + 16 * st.nums[id])
+			_word(data, CODE + 16 * st.nums[id])
 		}
 		append(im.to, len(data))
 	}
@@ -74,7 +65,7 @@ fn _image(cx LwCx, args []str, vars []str) VmImage {
 	_word(data, 0)
 	// argc, argv, a zero, the environment, a zero; then the texts.
 	im.args = len(data)
-	at := VM_BASE + len(data) + 8 * (len(args) + len(vars) + 3)
+	at := BASE + len(data) + 8 * (len(args) + len(vars) + 3)
 	_word(data, len(args))
 	texts := make([]byte, 0)
 	for list in [args, vars] {
@@ -87,48 +78,48 @@ fn _image(cx LwCx, args []str, vars []str) VmImage {
 	}
 	push(data, str(texts))
 	for g in 0..len(cx.prog.global_names) {
-		if cx.prog.global_names[g] == "__types" { mem_put64(data, g * 8, VM_BASE + im.types) }
-		if cx.prog.global_names[g] == "__sp0" { mem_put64(data, g * 8, VM_BASE + im.args) }
+		if cx.prog.global_names[g] == "__types" { mem_put64(data, g * 8, BASE + im.types) }
+		if cx.prog.global_names[g] == "__sp0" { mem_put64(data, g * 8, BASE + im.args) }
 	}
 	return im
 }
 
 // Runs a lowered program and gives its exit code. `again` turns the checking mode on: it is the
 // shell command that runs the same program in it.
-fn vm_run(cx LwCx, lowered []?IrFunc, args []str, again str) int {
+fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	check := again != ""
-	natives := map(cx.prog.funcs, f => vm_native_of(f.name, check))
+	natives := map(cx.prog.funcs, f => native_of(f.name, check))
 	for i in 0..len(lowered) {
 		if natives[i] != 0 { lowered[i] = none }
 	}
-	ovf := lw_static_str(cx.statics, "integer overflow")
+	ovf := lower.static_str(cx.statics, "integer overflow")
 	main := cx.index["main"] or -1
-	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(lowered, cx.index["__entry"], main) }
-	copies := op_copies(true)
-	op_run_noted(lowered, op_opts(env("LYCHEE_OPT") or ""), copies)
+	if main >= 0 && !has(cx.statics.funcs, main) { opt.exit_releases(lowered, cx.index["__entry"], main) }
+	copies := opt.copies(true)
+	opt.run_noted(lowered, opt.opts(env("LYCHEE_OPT") or ""), copies)
 	words := ["main"]
 	for a in args { append(words, a) }
 	vars := make([]str, 0)
-	if check { vars = vm_environment() }
+	if check { vars = environment() }
 	im := _image(cx, words, vars)
 	size := 4194304
 	while size < len(im.data) { size = size * 2 }
-	most := VM_MAX_MEM
-	if check { most = VM_MAX_MEM_CHECK }
+	most := MAX_MEM
+	if check { most = MAX_MEM_CHECK }
 	vm := Vm{
 		cx: cx, copies: copies, funcs: lowered, natives: natives, code: make([]int, 0), starts: make([]int, 0),
-		statics: map(im.from, x => VM_BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: make([]VmThread, 0), next_tid: 2,
-		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: VM_BASE + im.stop_word,
-		nglobals: len(cx.prog.global_names), live_count: max(xm_global(cx.prog, "__live"), 0), free_lists: max(xm_global(cx.prog, "__free_lists"), 0),
-		free_at: make([]int, 0), free_size: make([]int, 0), files: vm_files(), check: check, shadow: vs_new(0),
-		host: VmHost{again: again, limits: make(map[str]int)}, secrets: VmSecrets{args: [], insts: make([]IrInst, 0), at: make([]int, 0)},
+		statics: map(im.from, x => BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: make([]Thread, 0), next_tid: 2,
+		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: BASE + im.stop_word,
+		nglobals: len(cx.prog.global_names), live_count: max(lower.xm_global(cx.prog, "__live"), 0), free_lists: max(lower.xm_global(cx.prog, "__free_lists"), 0),
+		free_at: make([]int, 0), free_size: make([]int, 0), files: files(), check: check, shadow: new(0),
+		host: Host{again: again, limits: make(map[str]int)}, secrets: Secrets{args: [], insts: make([]ir.Inst, 0), at: make([]int, 0)},
 	}
 	mem_copy(vm.mem, 0, im.data, 0, len(im.data))
 	for _ in lowered { append(vm.starts, -1) }
 	if check { _protect(vm, im, size) }
-	vm.started = vm_clock(vm, 1)
-	append(vm.threads, vm_thread(VM_BASE, 0))
-	vm_call(vm, cx.index["__entry"], [], -1, -1, 0)
+	vm.started = clock(vm, 1)
+	append(vm.threads, thread(BASE, 0))
+	call(vm, cx.index["__entry"], [], -1, -1, 0)
 	_schedule(vm)
 	vm_host_end(vm)
 	for b in [vm.mem, vm.shadow.map, vm.shadow.table] { host_end(b) }
@@ -136,10 +127,10 @@ fn vm_run(cx LwCx, lowered []?IrFunc, args []str, again str) int {
 }
 
 // What of the image may be written, and what only read.
-fn _protect(vm Vm, im VmImage, size int) {
-	s := vs_new(0)
-	s.map = host_more(host_bytes(VM_MAX_MEM_CHECK), size)
-	s.table = host_bytes(VM_MAX_MEM_CHECK / 48 * VS_RECORD)
+fn _protect(vm Vm, im Image, size int) {
+	s := new(0)
+	s.map = host_more(host_bytes(MAX_MEM_CHECK), size)
+	s.table = host_bytes(MAX_MEM_CHECK / 48 * VS_RECORD)
 	vm.shadow = s
 	vs_mark(s, 0, im.types, VS_RW)
 	vs_mark(s, im.types, im.types_end - im.types, VS_RO)
@@ -160,7 +151,7 @@ fn _schedule(vm Vm) {
 		for t in vm.threads {
 			if t.until > 0 && (first == 0 || t.until < first) { first = t.until }
 		}
-		if first > 0 && first <= vm_clock(vm, 1) {
+		if first > 0 && first <= clock(vm, 1) {
 			for t in vm.threads {
 				if t.until == first {
 					t.wait = -1
@@ -180,7 +171,7 @@ fn _schedule(vm Vm) {
 		if !found {
 			if all(vm.threads, t => t.done) { return }
 			if first > 0 {
-				vm_sleep(first - vm_clock(vm, 1))
+				vm_sleep(first - clock(vm, 1))
 				continue
 			}
 			flush()
@@ -189,7 +180,7 @@ fn _schedule(vm Vm) {
 			return
 		}
 		me := vm_me(vm)
-		vm_slice(vm)
+		slice(vm)
 		if vm.ended { return }
 		if me.blocked { idle += 1 } else { idle = 0 }
 		me.blocked = false

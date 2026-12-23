@@ -1,18 +1,15 @@
 // Facts about the program that the lowering needs: reachable functions, what each may change,
 // slots that own their value.
 
-import "borrow.lych"
-import "state.lych"
-import "../tree/tast.lych"
-import "../tree/tast_walk.lych"
+import "../tree"
 
 struct LwReach {
 	index map[str]int
 	work []int
 }
 
-fn lw_reach_expr(r LwReach, e PxTE) {
-	name := lw_named(e)
+fn reach_expr(r LwReach, e tree.TE) {
+	name := tree.named(e)
 	i := r.index[name] or -1
 	if i >= 0 { append(r.work, i) }
 	// Lowering calls the second where the list takes the reference over.
@@ -20,10 +17,10 @@ fn lw_reach_expr(r LwReach, e PxTE) {
 }
 
 // Marks the functions the program can reach from its entry point.
-fn lw_reachable(cx LwCx) []bool {
+fn reachable(cx Cx) []bool {
 	live := make([]bool, len(cx.prog.funcs))
 	r := LwReach{index: cx.index, work: []}
-	for n in lw_roots() {
+	for n in tree.lw_roots() {
 		if has(cx.index, n) { append(r.work, cx.index[n]) }
 	}
 	while len(r.work) > 0 {
@@ -31,14 +28,14 @@ fn lw_reachable(cx LwCx) []bool {
 		remove(r.work, len(r.work) - 1)
 		if live[i] { continue }
 		live[i] = true
-		lw_walk(r, cx.prog.funcs[i].body, (c, s) => { }, lw_reach_expr)
+		tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
 	}
 	return live
 }
 
 // What a piece of code does that matters for the lists it did not create itself.
-struct LwFx {
-	cx LwCx
+struct Fx {
+	cx Cx
 	// locals that only ever hold lists that this activation of the function created: a
 	// mutator applied to one of them cannot touch a list that a loop of another function is
 	// walking. Empty for none; the local `walked` does not count as one.
@@ -57,21 +54,21 @@ struct LwFx {
 	calls []int
 }
 
-fn lw_fx_own(fx LwFx, e PxTE) bool {
-	s := lw_local(e)
+fn fx_own(fx Fx, e tree.TE) bool {
+	s := tree.local(e)
 	return s >= 0 && s < len(fx.own) && s != fx.walked && fx.own[s]
 }
 
-fn lw_fx_stmt(fx LwFx, s PxTS) {
+fn fx_stmt(fx Fx, s tree.TS) {
 	match s.k {
 		TsAssign(target, _) {
 			match target.k {
 				TeIndex(list, _) {
-					if fx.cx.counts[target.ty] != LW_PLAIN && !lw_fx_own(fx, list) { fx.drops = true }
+					if fx.cx.counts[target.ty] != PLAIN && !fx_own(fx, list) { fx.drops = true }
 				}
 				TeField(_, _, _) {
-					if fx.cx.counts[target.ty] != LW_PLAIN {
-						key := bw_field(fx.cx.prog.types, target)
+					if fx.cx.counts[target.ty] != PLAIN {
+						key := field(fx.cx.prog.types, target)
 						if key != "" { append(fx.sets, fx.cx.fields[key]) }
 					}
 				}
@@ -82,7 +79,7 @@ fn lw_fx_stmt(fx LwFx, s PxTS) {
 	}
 }
 
-fn lw_fx_expr(fx LwFx, e PxTE) {
+fn fx_expr(fx Fx, e tree.TE) {
 	match e.k {
 		TeCall(name, args) {
 			i := fx.cx.index[name] or -1
@@ -92,7 +89,7 @@ fn lw_fx_expr(fx LwFx, e PxTE) {
 			}
 			flags := fx.cx.flags[i]
 			if flags & LF_MUTATOR != 0 {
-				if len(args) == 0 || !lw_fx_own(fx, args[0]) {
+				if len(args) == 0 || !fx_own(fx, args[0]) {
 					fx.direct = true
 					if flags & LF_DROPS != 0 { fx.drops = true }
 				}
@@ -108,9 +105,9 @@ fn lw_fx_expr(fx LwFx, e PxTE) {
 }
 
 // Collects the effects of a body.
-fn lw_effects(cx LwCx, body []PxTS, own []bool, walked int) LwFx {
-	fx := LwFx{cx: cx, own: own, walked: walked, sets: [], calls: []}
-	lw_walk(fx, body, lw_fx_stmt, lw_fx_expr)
+fn effects(cx Cx, body []tree.TS, own []bool, walked int) Fx {
+	fx := Fx{cx: cx, own: own, walked: walked, sets: [], calls: []}
+	tree.walk(fx, body, fx_stmt, fx_expr)
 	return fx
 }
 
@@ -122,7 +119,7 @@ fn lw_any(calls []int, marked []bool) bool {
 }
 
 // The effects with those of the functions called.
-fn lw_reach(cx LwCx, fx LwFx) BwReach {
+fn lw_reach(cx Cx, fx Fx) BwReach {
 	sets := make([]bool, len(cx.fields), fx.unknown)
 	if !fx.unknown {
 		for s in fx.sets { sets[s] = true }
@@ -140,11 +137,11 @@ fn lw_reach(cx LwCx, fx LwFx) BwReach {
 	return BwReach{drops: fx.drops || fx.unknown || lw_any(fx.calls, cx.drops), sets: sets, ids: cx.fields}
 }
 
-fn lw_field_stmt(cx LwCx, s PxTS) {
+fn field_stmt(cx Cx, s tree.TS) {
 	match s.k {
 		TsAssign(t, _) {
-			if cx.counts[t.ty] == LW_PLAIN { return }
-			key := bw_field(cx.prog.types, t)
+			if cx.counts[t.ty] == PLAIN { return }
+			key := field(cx.prog.types, t)
 			if key != "" && !has(cx.fields, key) { cx.fields[key] = len(cx.fields) }
 		}
 		else { }
@@ -155,9 +152,9 @@ fn lw_field_stmt(cx LwCx, s PxTS) {
 // existed before the call. A function that only appends to lists it created itself does not
 // change the length or the buffer of an existing one: `split`, `join` and most functions that
 // build a result are of that kind.
-fn lw_summarize(cx LwCx) {
+fn summarize(cx Cx) {
 	n := len(cx.prog.funcs)
-	for f in cx.prog.funcs { lw_walk(cx, f.body, lw_field_stmt, (c, e) => { }) }
+	for f in cx.prog.funcs { tree.walk(cx, f.body, field_stmt, (c, e) => { }) }
 	words := (len(cx.fields) + 61) / 62
 	calls := make([][]int, 0)
 	for i, f in cx.prog.funcs {
@@ -170,7 +167,7 @@ fn lw_summarize(cx LwCx) {
 			append(calls, [])
 			continue
 		}
-		fx := lw_effects(cx, f.body, lw_own_slots(cx, f), -1)
+		fx := effects(cx, f.body, own_slots(cx, f), -1)
 		append(cx.resizes, fx.unknown || fx.direct)
 		append(cx.drops, fx.unknown || fx.drops)
 		append(calls, fx.calls)
@@ -204,30 +201,30 @@ fn lw_summarize(cx LwCx) {
 	}
 }
 
-struct LwSlots {
-	cx LwCx
+struct Slots {
+	cx Cx
 	// 0 nothing seen, 1 owns so far, 2 does not
 	state []int
-	// uses that hand the list on, minus those that do not (see lw_alone_slots)
+	// uses that hand the list on, minus those that do not (see alone_slots)
 	shared []int
 	sign int
 }
 
 // True when the value given to a slot is a list that the slot then owns.
-fn lw_fresh(cx LwCx, e PxTE, slot int) bool {
+fn lw_fresh(cx Cx, e tree.TE, slot int) bool {
 	match e.k {
 		TeList(_) { return true }
 		TeCall(name, args) {
 			i := cx.index[name] or -1
 			if i < 0 { return false }
 			if cx.flags[i] & LF_MAKES != 0 { return true }
-			return cx.flags[i] & LF_MUTATOR != 0 && len(args) > 0 && lw_local(args[0]) == slot
+			return cx.flags[i] & LF_MUTATOR != 0 && len(args) > 0 && tree.local(args[0]) == slot
 		}
 		else { return false }
 	}
 }
 
-fn lw_own_stmt(w LwSlots, s PxTS) {
+fn own_stmt(w Slots, s tree.TS) {
 	slot := -1
 	fresh := false
 	match s.k {
@@ -236,7 +233,7 @@ fn lw_own_stmt(w LwSlots, s PxTS) {
 			fresh = lw_fresh(w.cx, e, n)
 		}
 		TsAssign(t, e) {
-			slot = lw_local(t)
+			slot = tree.local(t)
 			if slot >= 0 { fresh = lw_fresh(w.cx, e, slot) }
 		}
 		else { }
@@ -251,30 +248,30 @@ fn lw_own_stmt(w LwSlots, s PxTS) {
 
 // Per slot: true when the local owns its lists, that is, when every value it receives is a
 // new list, or the list it already holds coming back from a mutator. Parameters never do.
-fn lw_own_slots(cx LwCx, f PxTFunc) []bool {
+fn own_slots(cx Cx, f tree.TFunc) []bool {
 	n := max(f.nslots, len(f.params))
-	w := LwSlots{cx: cx, state: make([]int, n), shared: [], sign: 0}
+	w := Slots{cx: cx, state: make([]int, n), shared: [], sign: 0}
 	for k in 0..len(f.params) { w.state[k] = 2 }
-	lw_walk(w, f.body, lw_own_stmt, (c, e) => { })
+	tree.walk(w, f.body, own_stmt, (c, e) => { })
 	own := make([]bool, n)
 	for k, s in w.state { own[k] = s == 1 }
 	return own
 }
 
-fn lw_allow(w LwSlots, e PxTE) {
-	s := lw_local(e)
+fn allow(w Slots, e tree.TE) {
+	s := tree.local(e)
 	if s >= 0 { w.shared[s] -= w.sign }
 }
 
-fn lw_alone_stmt(w LwSlots, s PxTS) {
+fn alone_stmt(w Slots, s tree.TS) {
 	match s.k {
-		TsAssign(t, _) { lw_allow(w, t) }
-		TsForEach(_, _, coll, _, _) { lw_allow(w, coll) }
+		TsAssign(t, _) { allow(w, t) }
+		TsForEach(_, _, coll, _, _) { allow(w, coll) }
 		TsReturn(r) {
 			// Takes back all that the walk counts inside the returned expression.
 			if e := r {
 				w.sign = -w.sign
-				lw_walk_expr(w, e, lw_alone_stmt, lw_alone_expr)
+				tree.walk_expr(w, e, alone_stmt, alone_expr)
 				w.sign = -w.sign
 			}
 		}
@@ -282,19 +279,19 @@ fn lw_alone_stmt(w LwSlots, s PxTS) {
 	}
 }
 
-fn lw_alone_expr(w LwSlots, e PxTE) {
+fn alone_expr(w Slots, e tree.TE) {
 	match e.k {
 		TeLocal(s) { w.shared[s] += w.sign }
-		TeIndex(x, _) { lw_allow(w, x) }
-		TeLen(x) { lw_allow(w, x) }
+		TeIndex(x, _) { allow(w, x) }
+		TeLen(x) { allow(w, x) }
 		TeCall(name, args) {
 			i := w.cx.index[name] or -1
 			if i < 0 { return }
 			flags := w.cx.flags[i]
 			if flags & LF_STMT != 0 {
-				if len(args) > 0 { lw_allow(w, args[0]) }
+				if len(args) > 0 { allow(w, args[0]) }
 			} else if flags & LF_READS != 0 {
-				for a in args { lw_allow(w, a) }
+				for a in args { allow(w, a) }
 			}
 		}
 		else { }
@@ -310,31 +307,31 @@ fn lw_alone_expr(w LwSlots, e PxTE) {
 //
 // Every
 // use of a local counts 1 and every allowed one takes 1 back.
-fn lw_alone_slots(cx LwCx, f PxTFunc) []bool {
-	alone := lw_own_slots(cx, f)
-	w := LwSlots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
-	lw_walk(w, f.body, lw_alone_stmt, lw_alone_expr)
+fn alone_slots(cx Cx, f tree.TFunc) []bool {
+	alone := own_slots(cx, f)
+	w := Slots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
+	tree.walk(w, f.body, alone_stmt, alone_expr)
 	for k, n in w.shared {
 		if n != 0 { alone[k] = false }
 	}
 	return alone
 }
 
-fn lw_hidden_stmt(w LwSlots, s PxTS) {
+fn hidden_stmt(w Slots, s tree.TS) {
 	match s.k {
 		TsForEach(_, _, coll, _, _) {
-			n := lw_local(coll)
+			n := tree.local(coll)
 			if n >= 0 { w.shared[n] = 1 }
 		}
 		else { }
 	}
 }
 
-fn lw_hidden_expr(w LwSlots, e PxTE) {
+fn hidden_expr(w Slots, e tree.TE) {
 	match e.k {
 		TeIndex(o, _) {
-			n := lw_local(o)
-			if n >= 0 && w.cx.counts[e.ty] != LW_PLAIN { w.shared[n] = 1 }
+			n := tree.local(o)
+			if n >= 0 && w.cx.counts[e.ty] != PLAIN { w.shared[n] = 1 }
 		}
 		else { }
 	}
@@ -342,9 +339,9 @@ fn lw_hidden_expr(w LwSlots, e PxTE) {
 
 // Lists that only a local can reach and whose elements no other local receives by reading:
 // what leaves them matters to nobody.
-fn lw_hidden(cx LwCx, f PxTFunc, alone []bool) []bool {
-	w := LwSlots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
-	lw_walk(w, f.body, lw_hidden_stmt, lw_hidden_expr)
+fn lw_hidden(cx Cx, f tree.TFunc, alone []bool) []bool {
+	w := Slots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
+	tree.walk(w, f.body, hidden_stmt, hidden_expr)
 	hidden := alone[..]
 	for k, n in w.shared {
 		if n != 0 { hidden[k] = false }
@@ -352,7 +349,7 @@ fn lw_hidden(cx LwCx, f PxTFunc, alone []bool) []bool {
 	return hidden
 }
 
-fn lw_flag(cx LwCx, bit int, names []str) {
+fn flag(cx Cx, bit int, names []str) {
 	for n in names {
 		i := cx.index[n] or -1
 		if i >= 0 { cx.flags[i] = cx.flags[i] | bit }

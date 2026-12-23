@@ -1,51 +1,49 @@
 // Walks over the typed tree.
 
-import "tast.lych"
-
 // ---- walks over the tree ----
 
 // Calls on_s with every statement and on_e with every expression of a body, outer ones first.
-fn lw_walk[C](c C, body []PxTS, on_s fn(C, PxTS), on_e fn(C, PxTE)) {
+fn walk[C](c C, body []TS, on_s fn(C, TS), on_e fn(C, TE)) {
 	for s in body {
 		on_s(c, s)
 		match s.k {
-			TsLet(_, e, _) { lw_walk_expr(c, e, on_s, on_e) }
-			TsFail(e) { lw_walk_expr(c, e, on_s, on_e) }
-			TsExpr(e) { lw_walk_expr(c, e, on_s, on_e) }
+			TsLet(_, e, _) { walk_expr(c, e, on_s, on_e) }
+			TsFail(e) { walk_expr(c, e, on_s, on_e) }
+			TsExpr(e) { walk_expr(c, e, on_s, on_e) }
 			TsAssign(a, b) {
-				lw_walk_expr(c, a, on_s, on_e)
-				lw_walk_expr(c, b, on_s, on_e)
+				walk_expr(c, a, on_s, on_e)
+				walk_expr(c, b, on_s, on_e)
 			}
 			TsIf(x, a, b) {
-				lw_walk_expr(c, x, on_s, on_e)
-				lw_walk(c, a, on_s, on_e)
-				lw_walk(c, b, on_s, on_e)
+				walk_expr(c, x, on_s, on_e)
+				walk(c, a, on_s, on_e)
+				walk(c, b, on_s, on_e)
 			}
 			TsIfLet(_, _, x, a, b) {
-				lw_walk_expr(c, x, on_s, on_e)
-				lw_walk(c, a, on_s, on_e)
-				lw_walk(c, b, on_s, on_e)
+				walk_expr(c, x, on_s, on_e)
+				walk(c, a, on_s, on_e)
+				walk(c, b, on_s, on_e)
 			}
 			TsWhile(x, b) {
-				lw_walk_expr(c, x, on_s, on_e)
-				lw_walk(c, b, on_s, on_e)
+				walk_expr(c, x, on_s, on_e)
+				walk(c, b, on_s, on_e)
 			}
 			TsForEach(_, _, x, _, b) {
-				lw_walk_expr(c, x, on_s, on_e)
-				lw_walk(c, b, on_s, on_e)
+				walk_expr(c, x, on_s, on_e)
+				walk(c, b, on_s, on_e)
 			}
 			TsForRange(_, _, lo, hi, _, b) {
-				lw_walk_expr(c, lo, on_s, on_e)
-				lw_walk_expr(c, hi, on_s, on_e)
-				lw_walk(c, b, on_s, on_e)
+				walk_expr(c, lo, on_s, on_e)
+				walk_expr(c, hi, on_s, on_e)
+				walk(c, b, on_s, on_e)
 			}
 			TsReturn(r) {
-				if e := r { lw_walk_expr(c, e, on_s, on_e) }
+				if e := r { walk_expr(c, e, on_s, on_e) }
 			}
 			TsMatch(e, arms, _, els, _) {
-				lw_walk_expr(c, e, on_s, on_e)
-				for a in arms { lw_walk(c, a.body, on_s, on_e) }
-				lw_walk(c, els, on_s, on_e)
+				walk_expr(c, e, on_s, on_e)
+				for a in arms { walk(c, a.body, on_s, on_e) }
+				walk(c, els, on_s, on_e)
 			}
 			TsBreak { }
 			TsContinue { }
@@ -53,57 +51,57 @@ fn lw_walk[C](c C, body []PxTS, on_s fn(C, PxTS), on_e fn(C, PxTE)) {
 	}
 }
 
-fn lw_walk_list[C](c C, xs []PxTE, on_s fn(C, PxTS), on_e fn(C, PxTE)) {
-	for x in xs { lw_walk_expr(c, x, on_s, on_e) }
+fn walk_list[C](c C, xs []TE, on_s fn(C, TS), on_e fn(C, TE)) {
+	for x in xs { walk_expr(c, x, on_s, on_e) }
 }
 
-fn lw_walk_expr[C](c C, e PxTE, on_s fn(C, PxTS), on_e fn(C, PxTE)) {
+fn walk_expr[C](c C, e TE, on_s fn(C, TS), on_e fn(C, TE)) {
 	on_e(c, e)
 	match e.k {
 		TeLocal(_) { }
 		TeInt(_) { }
-		TeCall(_, xs) { lw_walk_list(c, xs, on_s, on_e) }
-		TeField(x, _, _) { lw_walk_expr(c, x, on_s, on_e) }
+		TeCall(_, xs) { walk_list(c, xs, on_s, on_e) }
+		TeField(x, _, _) { walk_expr(c, x, on_s, on_e) }
 		TeIndex(a, b) {
-			lw_walk_expr(c, a, on_s, on_e)
-			lw_walk_expr(c, b, on_s, on_e)
+			walk_expr(c, a, on_s, on_e)
+			walk_expr(c, b, on_s, on_e)
 		}
 		TeBinary(_, a, b) {
-			lw_walk_expr(c, a, on_s, on_e)
-			lw_walk_expr(c, b, on_s, on_e)
+			walk_expr(c, a, on_s, on_e)
+			walk_expr(c, b, on_s, on_e)
 		}
 		TeOr(a, b, _) {
-			lw_walk_expr(c, a, on_s, on_e)
-			lw_walk_expr(c, b, on_s, on_e)
+			walk_expr(c, a, on_s, on_e)
+			walk_expr(c, b, on_s, on_e)
 		}
 		TeMapOr(a, b) {
-			lw_walk_expr(c, a, on_s, on_e)
-			lw_walk_expr(c, b, on_s, on_e)
+			walk_expr(c, a, on_s, on_e)
+			walk_expr(c, b, on_s, on_e)
 		}
-		TeUnary(_, x) { lw_walk_expr(c, x, on_s, on_e) }
-		TeTry(x) { lw_walk_expr(c, x, on_s, on_e) }
-		TeLen(x) { lw_walk_expr(c, x, on_s, on_e) }
-		TeCast(x) { lw_walk_expr(c, x, on_s, on_e) }
-		TeDataPtr(x) { lw_walk_expr(c, x, on_s, on_e) }
-		TeList(xs) { lw_walk_list(c, xs, on_s, on_e) }
-		TeEnum(_, xs) { lw_walk_list(c, xs, on_s, on_e) }
-		TeStruct(_, _, _, xs) { lw_walk_list(c, xs, on_s, on_e) }
-		TeClosure(_, _, xs) { lw_walk_list(c, xs, on_s, on_e) }
+		TeUnary(_, x) { walk_expr(c, x, on_s, on_e) }
+		TeTry(x) { walk_expr(c, x, on_s, on_e) }
+		TeLen(x) { walk_expr(c, x, on_s, on_e) }
+		TeCast(x) { walk_expr(c, x, on_s, on_e) }
+		TeDataPtr(x) { walk_expr(c, x, on_s, on_e) }
+		TeList(xs) { walk_list(c, xs, on_s, on_e) }
+		TeEnum(_, xs) { walk_list(c, xs, on_s, on_e) }
+		TeStruct(_, _, _, xs) { walk_list(c, xs, on_s, on_e) }
+		TeClosure(_, _, xs) { walk_list(c, xs, on_s, on_e) }
 		TeCallValue(f, xs) {
-			lw_walk_expr(c, f, on_s, on_e)
-			lw_walk_list(c, xs, on_s, on_e)
+			walk_expr(c, f, on_s, on_e)
+			walk_list(c, xs, on_s, on_e)
 		}
 		TeCatch(x, _, _, body) {
-			lw_walk_expr(c, x, on_s, on_e)
-			lw_walk(c, body, on_s, on_e)
+			walk_expr(c, x, on_s, on_e)
+			walk(c, body, on_s, on_e)
 		}
-		TeLeave(s) { lw_walk(c, [s], on_s, on_e) }
+		TeLeave(s) { walk(c, [s], on_s, on_e) }
 		else { }
 	}
 }
 
 // The slot of a local, or -1 for any other expression.
-fn lw_local(e PxTE) int {
+fn local(e TE) int {
 	match e.k {
 		TeLocal(s) { return s }
 		else { return -1 }
@@ -115,26 +113,26 @@ struct LwAssigns {
 	found bool
 }
 
-fn lw_assigns_stmt(w LwAssigns, s PxTS) {
+fn assigns_stmt(w LwAssigns, s TS) {
 	match s.k {
 		TsAssign(t, _) {
-			if lw_local(t) == w.slot { w.found = true }
+			if local(t) == w.slot { w.found = true }
 		}
 		else { }
 	}
 }
 
 // True when the body assigns to the local.
-fn lw_assigns(body []PxTS, slot int) bool {
+fn assigns(body []TS, slot int) bool {
 	w := LwAssigns{slot: slot}
-	lw_walk(w, body, lw_assigns_stmt, (c, e) => { })
+	walk(w, body, assigns_stmt, (c, e) => { })
 	return w.found
 }
 
 // True when the block of a `catch` in one of these expressions assigns to the local.
-fn lw_changes(xs []PxTE, slot int) bool {
+fn changes(xs []TE, slot int) bool {
 	w := LwAssigns{slot: slot}
-	lw_walk_list(w, xs, lw_assigns_stmt, (c, e) => { })
+	walk_list(w, xs, assigns_stmt, (c, e) => { })
 	return w.found
 }
 
@@ -152,7 +150,7 @@ fn lw_roots() []str {
 
 // The function that an expression names, or "": a call, or a function used as a value, which
 // may be called from anywhere.
-fn lw_named(e PxTE) str {
+fn named(e TE) str {
 	match e.k {
 		TeCall(n, _) { return n }
 		TeFuncRef(n) { return n }

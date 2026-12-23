@@ -5,8 +5,7 @@
 // higher. Any other constant goes into a register of its own first, past those of the
 // function. Blocks become places in the words, statics and functions their addresses.
 
-import "../ir/ir.lych"
-import "state.lych"
+import "../ir"
 
 // d a
 const VO_MOV = 0
@@ -46,11 +45,11 @@ const VO_SUBO = 34
 const VO_MULO = 36
 // d a b cc
 const VO_SET = 38
-// d a b sub cc: every other IR_BIN
+// d a b sub cc: every other ir.IR_BIN
 const VO_BIN = 40
 // d a sub
 const VO_UN = 41
-// a b yes no; one for each CC_ from CC_EQ to CC_GE, then the same with a constant b
+// a b yes no; one for each CC_ from ir.CC_EQ to ir.CC_GE, then the same with a constant b
 const VO_BR = 42
 // a b yes no cc: the unsigned ones
 const VO_BRU = 54
@@ -73,7 +72,7 @@ const VO_FILL = 65
 // d and seven registers
 const VO_SYSCALL = 66
 
-struct VmDecode {
+struct Decode {
 	vm Vm
 	code []int
 	// registers past those of the function, for constants
@@ -85,8 +84,8 @@ struct VmDecode {
 }
 
 // An operand in a register: its number, or a new one that gets the constant.
-fn _reg(d VmDecode, v int) int {
-	if ir_is_reg(v) { return ir_num(v) }
+fn _reg(d Decode, v int) int {
+	if ir.is_reg(v) { return ir.num(v) }
 	r := d.nv + d.extra
 	d.extra += 1
 	d.most = max(d.most, d.extra)
@@ -96,31 +95,31 @@ fn _reg(d VmDecode, v int) int {
 	return r
 }
 
-fn _put(d VmDecode, words []int) {
+fn _put(d Decode, words []int) {
 	for w in words { append(d.code, w) }
 }
 
 // An instruction whose right operand may be a constant: `op`, or `op` + `step` for that.
-fn _pair(d VmDecode, op int, step int, to int, a int, b int) {
+fn _pair(d Decode, op int, step int, to int, a int, b int) {
 	x := _reg(d, a)
 	form := op
-	if ir_is_reg(b) { b = ir_num(b) } else { form += step }
+	if ir.is_reg(b) { b = ir.num(b) } else { form += step }
 	append(d.code, form)
 	if to >= 0 { append(d.code, to) }
 	append(d.code, x)
 	append(d.code, b)
 }
 
-fn _bin(d VmDecode, i IrInst) {
+fn _bin(d Decode, i ir.Inst) {
 	plain := [VO_ADD, VO_SUB, VO_MUL, VO_AND, VO_OR, VO_XOR, VO_SHL, VO_SAR, VO_SHR]
 	if i.sub < len(plain) {
 		b := i.b
-		if i.sub >= IB_SHL && !ir_is_reg(b) { b = b & 63 }
+		if i.sub >= ir.IB_SHL && !ir.is_reg(b) { b = b & 63 }
 		_pair(d, plain[i.sub], 1, i.d, i.a, b)
-	} else if i.sub == IB_ADDO || i.sub == IB_SUBO || i.sub == IB_MULO {
-		_pair(d, VO_ADDO + (i.sub - IB_ADDO) * 2, 1, i.d, i.a, i.b)
+	} else if i.sub == ir.IB_ADDO || i.sub == ir.IB_SUBO || i.sub == ir.IB_MULO {
+		_pair(d, VO_ADDO + (i.sub - ir.IB_ADDO) * 2, 1, i.d, i.a, i.b)
 		append(d.code, i.x)
-	} else if i.sub == IB_SET {
+	} else if i.sub == ir.IB_SET {
 		_pair(d, VO_SET, 1, i.d, i.a, i.b)
 		append(d.code, i.x)
 	} else {
@@ -130,32 +129,32 @@ fn _bin(d VmDecode, i IrInst) {
 	}
 }
 
-fn _memory(d VmDecode, i IrInst) {
+fn _memory(d Decode, i ir.Inst) {
 	a := _reg(d, i.a)
-	load := i.op == IR_LOAD
+	load := i.op == ir.IR_LOAD
 	v := i.d
 	if !load { v = _reg(d, i.c) }
-	if i.sub != IS_D4 && i.b == 0 {
+	if i.sub != ir.IS_D4 && i.b == 0 {
 		if load {
 			_put(d, [VO_LOAD, v, a, i.y])
 		} else {
 			_put(d, [VO_STORE, a, i.y, v])
 		}
-		if i.sub == IS_B1 { d.code[len(d.code) - 4] += 1 }
+		if i.sub == ir.IS_B1 { d.code[len(d.code) - 4] += 1 }
 		return
 	}
 	b := _reg(d, i.b)
-	if i.sub == IS_D4 {
+	if i.sub == ir.IS_D4 {
 		op := VO_STORE4
 		if load { op = VO_LOAD4 }
 		_put(d, [op, v, a, b, i.x, i.y])
 		return
 	}
 	if load { _put(d, [VO_LOADX, v, a, b, i.x, i.y]) } else { _put(d, [VO_STOREX, a, b, i.x, i.y, v]) }
-	if i.sub == IS_B1 { d.code[len(d.code) - 6] += 1 }
+	if i.sub == ir.IS_B1 { d.code[len(d.code) - 6] += 1 }
 }
 
-fn _call(d VmDecode, i IrInst) {
+fn _call(d Decode, i ir.Inst) {
 	args := i.args or []
 	to := i.x
 	op := VO_CALL
@@ -168,8 +167,8 @@ fn _call(d VmDecode, i IrInst) {
 	mask := 0
 	words := make([]int, 0)
 	for k, v in args {
-		if ir_is_reg(v) {
-			append(words, ir_num(v))
+		if ir.is_reg(v) {
+			append(words, ir.num(v))
 		} else if k < 62 {
 			mask = mask | (1 << k)
 			append(words, v)
@@ -181,53 +180,53 @@ fn _call(d VmDecode, i IrInst) {
 	_put(d, words)
 }
 
-fn _inst(d VmDecode, i IrInst) {
+fn _inst(d Decode, i ir.Inst) {
 	vm := d.vm
 	op := i.op
-	if op == IR_MOV {
-		if ir_is_reg(i.a) { _put(d, [VO_MOV, i.d, ir_num(i.a)]) } else { _put(d, [VO_CONST, i.d, i.a]) }
-	} else if op == IR_BIN {
+	if op == ir.IR_MOV {
+		if ir.is_reg(i.a) { _put(d, [VO_MOV, i.d, ir.num(i.a)]) } else { _put(d, [VO_CONST, i.d, i.a]) }
+	} else if op == ir.IR_BIN {
 		_bin(d, i)
-	} else if op == IR_UN {
+	} else if op == ir.IR_UN {
 		a := _reg(d, i.a)
 		_put(d, [VO_UN, i.d, a, i.sub])
-	} else if op == IR_LOAD || op == IR_STORE {
+	} else if op == ir.IR_LOAD || op == ir.IR_STORE {
 		_memory(d, i)
-	} else if op == IR_LOADG {
+	} else if op == ir.IR_LOADG {
 		_put(d, [VO_LOADG, i.d, i.x * 8])
-	} else if op == IR_STOREG {
+	} else if op == ir.IR_STOREG {
 		v := _reg(d, i.a)
 		_put(d, [VO_STOREG, i.x * 8, v])
-	} else if op == IR_STATIC {
+	} else if op == ir.IR_STATIC {
 		_put(d, [VO_CONST, i.d, vm.statics[i.x]])
-	} else if op == IR_FNADDR {
-		_put(d, [VO_CONST, i.d, VM_CODE + 16 * i.x])
-	} else if op == IR_RETAIN || op == IR_RELEASE {
+	} else if op == ir.IR_FNADDR {
+		_put(d, [VO_CONST, i.d, CODE + 16 * i.x])
+	} else if op == ir.IR_RETAIN || op == ir.IR_RELEASE {
 		a := _reg(d, i.a)
-		_put(d, [VO_RETAIN + op - IR_RETAIN, a, i.sub])
-	} else if op == IR_CALL {
+		_put(d, [VO_RETAIN + op - ir.IR_RETAIN, a, i.sub])
+	} else if op == ir.IR_CALL {
 		_call(d, i)
-	} else if op == IR_TRAP {
+	} else if op == ir.IR_TRAP {
 		_pair(d, VO_TRAP, 1, -1, i.a, i.b)
 		_put(d, [i.sub, i.x, i.y])
-	} else if op == IR_COPY || op == IR_FILL {
+	} else if op == ir.IR_COPY || op == ir.IR_FILL {
 		a := _reg(d, i.a)
 		b := _reg(d, i.b)
 		c := _reg(d, i.c)
-		_put(d, [VO_COPY + op - IR_COPY, a, b, c])
-	} else if op == IR_SYSCALL {
+		_put(d, [VO_COPY + op - ir.IR_COPY, a, b, c])
+	} else if op == ir.IR_SYSCALL {
 		regs := make([]int, 0)
 		if args := i.args {
 			for v in args { append(regs, _reg(d, v)) }
 		}
 		_put(d, [VO_SYSCALL, i.d])
 		_put(d, regs)
-	} else if op == IR_JMP {
+	} else if op == ir.IR_JMP {
 		_put(d, [VO_JMP, i.x])
-	} else if op == IR_BR {
-		if i.sub <= CC_GE { _pair(d, VO_BR + i.sub, 6, -1, i.a, i.b) } else { _pair(d, VO_BRU, 1, -1, i.a, i.b) }
+	} else if op == ir.IR_BR {
+		if i.sub <= ir.CC_GE { _pair(d, VO_BR + i.sub, 6, -1, i.a, i.b) } else { _pair(d, VO_BRU, 1, -1, i.a, i.b) }
 		_put(d, [i.x, i.y])
-		if i.sub > CC_GE { append(d.code, i.sub) }
+		if i.sub > ir.CC_GE { append(d.code, i.sub) }
 	} else {
 		v := -1
 		e := -1
@@ -239,12 +238,12 @@ fn _inst(d VmDecode, i IrInst) {
 
 // Adds function f to vm.code. Before its first instruction stand the registers of its
 // parameters, how many there are, and the number of all its registers.
-fn vm_decode(vm Vm, f int) {
-	d := VmDecode{vm: vm, code: vm.code}
-	_function(d, vm.funcs[f] or IrFunc{name: ""}, vm.starts, f)
+fn decode(vm Vm, f int) {
+	d := Decode{vm: vm, code: vm.code}
+	_function(d, vm.funcs[f] or ir.Func{name: ""}, vm.starts, f)
 }
 
-fn _function(d VmDecode, f IrFunc, starts []int, k int) {
+fn _function(d Decode, f ir.Func, starts []int, k int) {
 	d.nv = f.nv
 	_put(d, f.params)
 	append(d.code, len(f.params))
@@ -266,10 +265,10 @@ fn _function(d VmDecode, f IrFunc, starts []int, k int) {
 	append(ends, len(d.code))
 	for k, b in f.blocks {
 		last := b.insts[len(b.insts) - 1]
-		if last.op == IR_JMP { d.code[ends[k] - 1] = at[last.x] }
-		if last.op == IR_BR {
+		if last.op == ir.IR_JMP { d.code[ends[k] - 1] = at[last.x] }
+		if last.op == ir.IR_BR {
 			e := ends[k]
-			if last.sub > CC_GE { e -= 1 }
+			if last.sub > ir.CC_GE { e -= 1 }
 			d.code[e - 2] = at[last.x]
 			d.code[e - 1] = at[last.y]
 		}
@@ -279,8 +278,8 @@ fn _function(d VmDecode, f IrFunc, starts []int, k int) {
 // Where each instruction of function f starts, in the order of its blocks; vm.starts[f] is
 // the first.
 fn vm_starts(vm Vm, f int) []int {
-	d := VmDecode{vm: vm, code: make([]int, 0), starts: make([]int, 0)}
-	_function(d, vm.funcs[f] or IrFunc{name: ""}, make([]int, 1), 0)
+	d := Decode{vm: vm, code: make([]int, 0), starts: make([]int, 0)}
+	_function(d, vm.funcs[f] or ir.Func{name: ""}, make([]int, 1), 0)
 	out := d.starts or []
 	first := out[0]
 	return map(out, x => x - first + vm.starts[f])

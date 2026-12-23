@@ -1,38 +1,35 @@
 // Typed nodes, and conversions between types.
 
-import "names.lych"
-import "state.lych"
-import "types.lych"
-import "../tree/tast.lych"
+import "../tree"
 
-fn te_at(k PxTk, ty int, pos int) PxTE {
-	return PxTE{k: k, ty: ty, pos: pos}
+fn te_at(k tree.Tk, ty int, pos int) tree.TE {
+	return tree.TE{k: k, ty: ty, pos: pos}
 }
 
-fn te_int(v int, pos int) PxTE {
-	return PxTE{k: TeInt(v), ty: TY_INT, pos: pos}
+fn te_int(v int, pos int) tree.TE {
+	return tree.TE{k: tree.TeInt(v), ty: tree.TY_INT, pos: pos}
 }
 
-fn te_str(s str, pos int) PxTE {
-	return PxTE{k: TeStr(s), ty: TY_STR, pos: pos}
+fn te_str(s str, pos int) tree.TE {
+	return tree.TE{k: tree.TeStr(s), ty: tree.TY_STR, pos: pos}
 }
 
-fn te_call(name str, args []PxTE, ty int, pos int) PxTE {
-	return PxTE{k: TeCall(name, args), ty: ty, pos: pos}
+fn te_call(name str, args []tree.TE, ty int, pos int) tree.TE {
+	return tree.TE{k: tree.TeCall(name, args), ty: ty, pos: pos}
 }
 
-fn te_bad() PxTE {
-	return PxTE{k: TeInt(0), ty: TY_ERR, pos: 0}
+fn te_bad() tree.TE {
+	return tree.TE{k: tree.TeInt(0), ty: tree.TY_ERR, pos: 0}
 }
 
 // A chain of joins becomes one call of up to seven parts, texts and ints: "${name}: ${n}" is
 // __cat3(4, name, ": ", n), where bit 2 says that part 2 is an int.
-fn te_concat(a PxTE, b PxTE, pos int) PxTE {
+fn te_concat(a tree.TE, b tree.TE, pos int) tree.TE {
 	parts := _parts(a)
 	if len(parts) > 6 { parts = [a] }
 	append(parts, b)
 	ints := 0
-	args := make([]PxTE, 0)
+	args := make([]tree.TE, 0)
 	for i, p in parts {
 		n := _int_of(p)
 		if v := n {
@@ -42,17 +39,17 @@ fn te_concat(a PxTE, b PxTE, pos int) PxTE {
 			append(args, p)
 		}
 	}
-	if len(parts) == 2 && ints == 0 { return te_call("__concat", args, TY_STR, pos) }
+	if len(parts) == 2 && ints == 0 { return te_call("__concat", args, tree.TY_STR, pos) }
 	size := 7
 	if len(parts) < 4 { size = 3 }
 	while len(args) < size { append(args, te_int(0, pos)) }
 	all := [te_int(ints, pos)]
 	for x in args { append(all, x) }
-	return te_call("__cat${size}", all, TY_STR, pos)
+	return te_call("__cat${size}", all, tree.TY_STR, pos)
 }
 
 // The parts of a join that is one call, as texts, or the value itself.
-fn _parts(e PxTE) []PxTE {
+fn _parts(e tree.TE) []tree.TE {
 	match e.k {
 		TeCall(n, args) {
 			if n == "__concat" { return args[..] }
@@ -62,11 +59,11 @@ fn _parts(e PxTE) []PxTE {
 				TeInt(v) { ints = v }
 				else { }
 			}
-			out := make([]PxTE, 0)
+			out := make([]tree.TE, 0)
 			for i in 1..len(args) {
 				if (ints >> (i - 1)) & 1 == 1 {
-					append(out, te_call("__itoa", [args[i]], TY_STR, args[i].pos))
-				} else if args[i].ty == TY_STR {
+					append(out, te_call("__itoa", [args[i]], tree.TY_STR, args[i].pos))
+				} else if args[i].ty == tree.TY_STR {
 					append(out, args[i])
 				}
 			}
@@ -77,7 +74,7 @@ fn _parts(e PxTE) []PxTE {
 }
 
 // The int that a text is made of, as `str` of an int is.
-fn _int_of(e PxTE) ?PxTE {
+fn _int_of(e tree.TE) ?tree.TE {
 	match e.k {
 		TeCall(n, args) {
 			if n == "__itoa" { return args[0] }
@@ -88,12 +85,12 @@ fn _int_of(e PxTE) ?PxTE {
 }
 
 // One join as its own call: println of several values and the messages of assertions.
-fn te_join(a PxTE, b PxTE, pos int) PxTE {
-	return te_call("__concat", [a, b], TY_STR, pos)
+fn te_join(a tree.TE, b tree.TE, pos int) tree.TE {
+	return te_call("__concat", [a, b], tree.TY_STR, pos)
 }
 
 // The slot of a plain local, or -1.
-fn te_local(e PxTE) int {
+fn te_local(e tree.TE) int {
 	match e.k {
 		TeLocal(slot) { return slot }
 		else { return -1 }
@@ -101,7 +98,7 @@ fn te_local(e PxTE) int {
 }
 
 // The local at the root of a chain of field and element accesses, or -1.
-fn te_base_local(e PxTE) int {
+fn te_base_local(e tree.TE) int {
 	match e.k {
 		TeLocal(slot) { return slot }
 		TeField(o, n, i) { return te_base_local(o) }
@@ -111,33 +108,33 @@ fn te_base_local(e PxTE) int {
 }
 
 // Source location as a string literal, passed to runtime checks.
-fn ck_here(c PxCk, pos int) PxTE {
-	return te_str("${c.files[c.file]}:${px_pos_line(pos)}", pos)
+fn ck_here(c Ck, pos int) tree.TE {
+	return te_str("${c.files[c.file]}:${tree.pos_line(pos)}", pos)
 }
 
-fn ck_assignable(c PxCk, from PxTE, to int) bool {
+fn assignable(c Ck, from tree.TE, to int) bool {
 	f := from.ty
 	tt := c.tt
-	if f == to || f == TY_ERR || to == TY_ERR { return true }
+	if f == to || f == tree.TY_ERR || to == tree.TY_ERR { return true }
 	// An unknown type was already reported; do not pile on.
-	if tt_is_named(tt, to) && !ck_has_type(c, tt.name[to]) { return true }
-	if f == TY_BYTE && to == TY_INT { return true }
-	if f == TY_INT && to == TY_BYTE {
+	if tree.tt_is_named(tt, to) && !has_type(c, tt.name[to]) { return true }
+	if f == tree.TY_BYTE && to == tree.TY_INT { return true }
+	if f == tree.TY_INT && to == tree.TY_BYTE {
 		match from.k {
 			TeInt(v) { return v >= 0 && v <= 255 }
 			else { return false }
 		}
 	}
-	if f == TY_NONE && tt_is_opt(tt, to) { return true }
-	if f == TY_EMPTY && tt_is_list(tt, to) { return true }
-	// A number or bool must be in its box by now (ck_lit_to_float).
-	if tt_is_opt(tt, to) { return f == tt.a[to] && ck_box_of(f) == "" }
-	if to == TY_PTR { return f == TY_INT || f == TY_BYTE || tt_is_ref(tt, f) }
+	if f == tree.TY_NONE && tree.tt_is_opt(tt, to) { return true }
+	if f == tree.TY_EMPTY && tree.tt_is_list(tt, to) { return true }
+	// A number or bool must be in its box by now (lit_to_float).
+	if tree.tt_is_opt(tt, to) { return f == tt.a[to] && box_of(f) == "" }
+	if to == tree.TY_PTR { return f == tree.TY_INT || f == tree.TY_BYTE || tree.tt_is_ref(tt, f) }
 	return false
 }
 
 // The function whose call e is, as programs write it, or "".
-fn ck_called(e PxTE) str {
+fn called(e tree.TE) str {
 	match e.k {
 		TeCall(n, _) {
 			if starts_with(n, "__msort") || n == "__sort_by" { return "sort" }
@@ -146,15 +143,15 @@ fn ck_called(e PxTE) str {
 			if n == "__chan_close" { return "close" }
 			if n == "__println" || n == "__print" || n == "__eprintln" || n == "__wait" { return n[2..] }
 			if starts_with(n, "__") { return "" }
-			return px_plain(n)
+			return plain(n)
 		}
 		else { return "" }
 	}
 }
 
 // What to do when the call e, which returns nothing, stands where a value is needed.
-fn ck_nothing_fix(e PxTE) str {
-	name := ck_called(e)
+fn nothing_fix(e tree.TE) str {
+	name := called(e)
 	if name == "" { return "the call returns nothing; do not use it as a value" }
 	if contains(["sort", "sort_ints", "sort_strs", "sort_by", "reverse", "swap"], name) { return "it changes the list itself: write `${name}(...)` on a line of its own, then use the list" }
 	if name == "delete" { return "it changes the map itself: write `delete(m, key)` on a line of its own, then use the map" }
@@ -162,74 +159,74 @@ fn ck_nothing_fix(e PxTE) str {
 }
 
 // Reports a mismatch with the most likely repair.
-fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
+fn mismatch(c Ck, e tree.TE, want int, what str) {
 	got := e.ty
 	tt := c.tt
 	fix := ""
 	to_text := "convert with `str(x)` or interpolate: \"\${x}\""
-	if (got == TY_INT || got == TY_BYTE || got == TY_BOOL) && want == TY_STR {
+	if (got == tree.TY_INT || got == tree.TY_BYTE || got == tree.TY_BOOL) && want == tree.TY_STR {
 		fix = to_text
-	} else if got == TY_STR && want == TY_INT {
+	} else if got == tree.TY_STR && want == tree.TY_INT {
 		fix = "convert with `parse_int(s)?`"
-	} else if got == TY_INT && want == TY_BYTE {
+	} else if got == tree.TY_INT && want == tree.TY_BYTE {
 		fix = "convert with `byte(x)`"
-	} else if (got == TY_INT || got == TY_BYTE) && want == TY_FLOAT {
+	} else if (got == tree.TY_INT || got == tree.TY_BYTE) && want == tree.TY_FLOAT {
 		fix = "convert with `float(x)`, or write the literal with a decimal point: 2.0"
-	} else if got == TY_FLOAT && want == TY_INT {
+	} else if got == tree.TY_FLOAT && want == tree.TY_INT {
 		fix = "convert with `int(x)` (drops the fraction)"
-	} else if tt_is_list(tt, got) && tt_is_list(tt, want) && tt.a[got] == TY_INT && tt.a[want] == TY_FLOAT {
+	} else if tree.tt_is_list(tt, got) && tree.tt_is_list(tt, want) && tt.a[got] == tree.TY_INT && tt.a[want] == tree.TY_FLOAT {
 		fix = "convert with `map(xs, x => float(x))`"
-	} else if tt_is_list(tt, got) && tt_is_list(tt, want) && tt.a[got] == TY_FLOAT && tt.a[want] == TY_INT {
+	} else if tree.tt_is_list(tt, got) && tree.tt_is_list(tt, want) && tt.a[got] == tree.TY_FLOAT && tt.a[want] == tree.TY_INT {
 		fix = "convert with `map(xs, x => int(x))` (drops the fractions), or make the other list a `[]float`"
-	} else if got == TY_FLOAT && want == TY_STR {
+	} else if got == tree.TY_FLOAT && want == tree.TY_STR {
 		fix = to_text
-	} else if got == TY_STR && want == TY_FLOAT {
+	} else if got == tree.TY_STR && want == tree.TY_FLOAT {
 		fix = "convert with `parse_float(s)?`"
-	} else if tt_is_opt(tt, got) && tt.a[got] == want {
+	} else if tree.tt_is_opt(tt, got) && tt.a[got] == want {
 		fix = "unwrap the optional: `if v := x { ... }` or `x or default`"
-	} else if got == TY_NONE {
-		fix = "only optional types accept none; declare the type as ?${ck_show(c, want)}"
-	} else if got == TY_BOOL && want == TY_INT {
+	} else if got == tree.TY_NONE {
+		fix = "only optional types accept none; declare the type as ?${show(c, want)}"
+	} else if got == tree.TY_BOOL && want == tree.TY_INT {
 		fix = "convert with `int(x)`"
-	} else if got == TY_INT && want == TY_BOOL {
+	} else if got == tree.TY_INT && want == tree.TY_BOOL {
 		fix = "compare explicitly: `x != 0`"
-	} else if tt_is_list(tt, got) && tt.a[got] == TY_BYTE && want == TY_STR {
+	} else if tree.tt_is_list(tt, got) && tt.a[got] == tree.TY_BYTE && want == tree.TY_STR {
 		fix = "convert with `str(x)`"
-	} else if got == TY_STR && tt_is_list(tt, want) && tt.a[want] == TY_BYTE {
+	} else if got == tree.TY_STR && tree.tt_is_list(tt, want) && tt.a[want] == tree.TY_BYTE {
 		fix = "convert with `bytes(x)`"
-	} else if got == TY_VOID {
-		fix = ck_nothing_fix(e)
+	} else if got == tree.TY_VOID {
+		fix = nothing_fix(e)
 	}
-	ck_error(c, e.pos, "E012", "${what}: expected ${ck_show(c, want)}, got ${ck_show(c, got)}", fix)
+	error(c, e.pos, "E012", "${what}: expected ${show(c, want)}, got ${show(c, got)}", fix)
 }
 
-fn ck_want(c PxCk, e PxTE, t int, what str) {
-	if !ck_assignable(c, e, t) { ck_mismatch(c, e, t, what) }
+fn ck_want(c Ck, e tree.TE, t int, what str) {
+	if !assignable(c, e, t) { mismatch(c, e, t, what) }
 }
 
 // t with float in the place of int, for a number or a list of numbers at any depth.
-fn ck_as_floats(tt PxTypes, t int) int {
-	if t == TY_INT || t == TY_BYTE { return TY_FLOAT }
-	if tt_is_list(tt, t) { return tt_list(tt, ck_as_floats(tt, tt.a[t])) }
+fn as_floats(tt tree.Types, t int) int {
+	if t == tree.TY_INT || t == tree.TY_BYTE { return tree.TY_FLOAT }
+	if tree.tt_is_list(tt, t) { return tree.tt_list(tt, as_floats(tt, tt.a[t])) }
 	return t
 }
 
-fn ck_all_fit(tt PxTypes, items []PxTE, to int) bool {
+fn all_fit(tt tree.Types, items []tree.TE, to int) bool {
 	for i in items {
-		if i.ty != TY_EMPTY && !ck_fits_floats(tt, i, to) { return false }
+		if i.ty != tree.TY_EMPTY && !fits_floats(tt, i, to) { return false }
 	}
 	return true
 }
 
-// Whether ck_lit_to_float can give e the type to, a float or a list of floats.
-fn ck_fits_floats(tt PxTypes, e PxTE, to int) bool {
+// Whether lit_to_float can give e the type to, a float or a list of floats.
+fn fits_floats(tt tree.Types, e tree.TE, to int) bool {
 	if e.ty == to { return true }
-	if to == TY_FLOAT { return e.ty == TY_INT || e.ty == TY_BYTE }
-	if !tt_is_list(tt, to) { return false }
+	if to == tree.TY_FLOAT { return e.ty == tree.TY_INT || e.ty == tree.TY_BYTE }
+	if !tree.tt_is_list(tt, to) { return false }
 	match e.k {
 		TeList(items) {
 			for i in items {
-				if !ck_fits_floats(tt, i, tt.a[to]) { return false }
+				if !fits_floats(tt, i, tt.a[to]) { return false }
 			}
 			return true
 		}
@@ -238,77 +235,77 @@ fn ck_fits_floats(tt PxTypes, e PxTE, to int) bool {
 }
 
 // A list of floats, or of lists of floats.
-fn ck_is_float_list(tt PxTypes, t int) bool {
-	return tt_is_list(tt, t) && (tt.a[t] == TY_FLOAT || ck_is_float_list(tt, tt.a[t]))
+fn is_float_list(tt tree.Types, t int) bool {
+	return tree.tt_is_list(tt, t) && (tt.a[t] == tree.TY_FLOAT || is_float_list(tt, tt.a[t]))
 }
 
 // True when every item has type t or is an empty list.
-fn ck_all_of(items []PxTE, t int) bool {
+fn all_of(items []tree.TE, t int) bool {
 	for i in items {
-		if i.ty != t && i.ty != TY_EMPTY { return false }
+		if i.ty != t && i.ty != tree.TY_EMPTY { return false }
 	}
 	return true
 }
 
 // A value adapts to the type expected from it: an int becomes a float, also inside a list
 // literal, and a list of small int literals becomes a list of bytes.
-fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
-	if tt_is_opt(c.tt, to) {
+fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
+	if tree.tt_is_opt(c.tt, to) {
 		t := c.tt.a[to]
-		box := ck_box_of(t)
+		box := box_of(t)
 		if box != "" {
 			// A number or bool goes into a box where its optional is expected.
-			v := ck_lit_to_float(c, e, t)
-			fits := v.ty == t || (v.ty == TY_BYTE && t == TY_INT)
-			if t == TY_BYTE {
+			v := lit_to_float(c, e, t)
+			fits := v.ty == t || (v.ty == tree.TY_BYTE && t == tree.TY_INT)
+			if t == tree.TY_BYTE {
 				match v.k {
 					TeInt(n) { fits = fits || (n >= 0 && n <= 255) }
 					else { }
 				}
 			}
 			if !fits { return v }
-			return PxTE{k: TeStruct(box, ["v"], [0], [v]), ty: to, pos: v.pos}
+			return tree.TE{k: tree.TeStruct(box, ["v"], [0], [v]), ty: to, pos: v.pos}
 		}
 		// `[]` where a ?[]T is expected.
-		if tt_is_list(c.tt, t) && e.ty == TY_EMPTY { return te_at(e.k, t, e.pos) }
-		if tt_is_list(c.tt, t) { return ck_lit_to_float(c, e, t) }
+		if tree.tt_is_list(c.tt, t) && e.ty == tree.TY_EMPTY { return te_at(e.k, t, e.pos) }
+		if tree.tt_is_list(c.tt, t) { return lit_to_float(c, e, t) }
 	}
-	if to == TY_FLOAT {
+	if to == tree.TY_FLOAT {
 		match e.k {
-			TeInt(v) { return PxTE{k: TeFloat("${v}"), ty: TY_FLOAT, pos: e.pos} }
+			TeInt(v) { return tree.TE{k: tree.TeFloat("${v}"), ty: tree.TY_FLOAT, pos: e.pos} }
 			else { }
 		}
-		if e.ty == TY_INT || e.ty == TY_BYTE { return te_call("__i2f", [e], TY_FLOAT, e.pos) }
+		if e.ty == tree.TY_INT || e.ty == tree.TY_BYTE { return te_call("__i2f", [e], tree.TY_FLOAT, e.pos) }
 		return e
 	}
-	if ck_is_float_list(c.tt, to) {
+	if is_float_list(c.tt, to) {
 		match e.k {
 			TeList(items) {
 				t := c.tt.a[to]
-				out := make([]PxTE, 0)
-				for i in items { append(out, ck_lit_to_float(c, i, t)) }
-				if ck_all_of(out, t) { return PxTE{k: TeList(out), ty: to, pos: e.pos} }
+				out := make([]tree.TE, 0)
+				for i in items { append(out, lit_to_float(c, i, t)) }
+				if all_of(out, t) { return tree.TE{k: tree.TeList(out), ty: to, pos: e.pos} }
 			}
 			else { }
 		}
 		return e
 	}
 	// `[[]]` where a [][]int is expected: the empty lists inside have the type of the others.
-	if tt_is_list(c.tt, to) && tt_is_list(c.tt, c.tt.a[to]) && e.ty != to {
+	if tree.tt_is_list(c.tt, to) && tree.tt_is_list(c.tt, c.tt.a[to]) && e.ty != to {
 		match e.k {
 			TeList(items) {
 				t := c.tt.a[to]
-				out := map(items, i => ck_lit_to_float(c, i, t))
-				if ck_all_of(out, t) { return PxTE{k: TeList(out), ty: to, pos: e.pos} }
+				out := map(items, i => lit_to_float(c, i, t))
+				if all_of(out, t) { return tree.TE{k: tree.TeList(out), ty: to, pos: e.pos} }
 			}
 			else { }
 		}
 		return e
 	}
-	if tt_is_list(c.tt, to) && c.tt.a[to] == TY_BYTE {
+	if tree.tt_is_list(c.tt, to) && c.tt.a[to] == tree.TY_BYTE {
 		match e.k {
 			TeList(items) {
-				out := make([]PxTE, 0)
+				out := make([]tree.TE, 0)
 				for i in items {
 					small := false
 					match i.k {
@@ -316,9 +313,9 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 						else { }
 					}
 					if !small { return e }
-					append(out, PxTE{k: i.k, ty: TY_BYTE, pos: i.pos})
+					append(out, tree.TE{k: i.k, ty: tree.TY_BYTE, pos: i.pos})
 				}
-				return PxTE{k: TeList(out), ty: to, pos: e.pos}
+				return tree.TE{k: tree.TeList(out), ty: to, pos: e.pos}
 			}
 			else { }
 		}
@@ -329,42 +326,42 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 // The struct of the prelude that holds the value of an optional number or bool, or "". An
 // optional is a reference or 0, and these values are not references: `?int` is a reference
 // to an `__Int`. Only the checker knows; to the code generator it is a struct like any other.
-fn ck_box_of(t int) str {
-	if t == TY_INT { return "__Int" }
-	if t == TY_FLOAT { return "__Float" }
-	if t == TY_BYTE { return "__Byte" }
-	if t == TY_BOOL { return "__Bool" }
+fn box_of(t int) str {
+	if t == tree.TY_INT { return "__Int" }
+	if t == tree.TY_FLOAT { return "__Float" }
+	if t == tree.TY_BYTE { return "__Byte" }
+	if t == tree.TY_BOOL { return "__Bool" }
 	return ""
 }
 
 // What the reference inside an optional of t points to.
-fn ck_held(c PxCk, t int) int {
-	box := ck_box_of(t)
+fn ck_held(c Ck, t int) int {
+	box := box_of(t)
 	if box == "" { return t }
-	return tt_named(c.tt, box)
+	return tree.tt_named(c.tt, box)
 }
 
 // Type descriptor read by `__show` in the prelude.
-fn ck_desc(c PxCk, t int) str {
+fn desc(c Ck, t int) str {
 	tt := c.tt
-	if t == TY_FLOAT { return "f" }
-	if t == TY_BOOL { return "b" }
-	if t == TY_BYTE { return "y" }
-	if t == TY_STR { return "s" }
+	if t == tree.TY_FLOAT { return "f" }
+	if t == tree.TY_BOOL { return "b" }
+	if t == tree.TY_BYTE { return "y" }
+	if t == tree.TY_STR { return "s" }
 	k := tt.kind[t]
-	if k == TYK_LIST { return "[${ck_desc(c, tt.a[t])}" }
-	if k == TYK_MAP { return "{${ck_desc(c, tt.a[t])}${ck_desc(c, tt.b[t])}" }
-	if k == TYK_OPT { return "?${ck_desc(c, ck_held(c, tt.a[t]))}" }
-	if k == TYK_NAMED { return "@${tt.name[t]};" }
-	if k == TYK_CHAN { return "c" }
-	if k == TYK_FN { return "F" }
+	if k == tree.TYK_LIST { return "[${desc(c, tt.a[t])}" }
+	if k == tree.TYK_MAP { return "{${desc(c, tt.a[t])}${desc(c, tt.b[t])}" }
+	if k == tree.TYK_OPT { return "?${desc(c, ck_held(c, tt.a[t]))}" }
+	if k == tree.TYK_NAMED { return "@${tt.name[t]};" }
+	if k == tree.TYK_CHAN { return "c" }
+	if k == tree.TYK_FN { return "F" }
 	return "i"
 }
 
 // Layout of the structs and enums that a value of type t can contain, for the copies made
 // by `spawn` and `send`: "Name=S<type id>;T,T," or "Name=E<type id>;T,T,|T,|", one per line.
 // The code generator fills in the type ids.
-fn ck_copy_defs(c PxCk, t int) str {
+fn copy_defs(c Ck, t int) str {
 	tt := c.tt
 	seen := make([]str, 0)
 	work := [t]
@@ -374,21 +371,21 @@ fn ck_copy_defs(c PxCk, t int) str {
 		x := work[len(work) - 1]
 		remove(work, len(work) - 1)
 		k := tt.kind[x]
-		if k == TYK_OPT {
+		if k == tree.TYK_OPT {
 			append(work, ck_held(c, tt.a[x]))
-		} else if k == TYK_LIST || k == TYK_CHAN {
+		} else if k == tree.TYK_LIST || k == tree.TYK_CHAN {
 			append(work, tt.a[x])
-		} else if k == TYK_MAP {
+		} else if k == tree.TYK_MAP {
 			append(work, tt.a[x])
 			append(work, tt.b[x])
-		} else if k == TYK_NAMED && !contains(seen, tt.name[x]) {
+		} else if k == tree.TYK_NAMED && !contains(seen, tt.name[x]) {
 			n := tt.name[x]
 			append(seen, n)
 			if has(c.structs, n) {
 				i := c.structs[n]
 				push(out, "${n}=S;")
 				for ft in c.s_ftys[i] {
-					push(out, "${ck_desc(c, ft)},")
+					push(out, "${desc(c, ft)},")
 					append(work, ft)
 				}
 			} else if has(c.enums, n) {
@@ -396,7 +393,7 @@ fn ck_copy_defs(c PxCk, t int) str {
 				push(out, "${n}=E;")
 				for tys in c.e_tys[i] {
 					for vt in tys {
-						push(out, "${ck_desc(c, vt)},")
+						push(out, "${desc(c, vt)},")
 						append(work, vt)
 					}
 					push(out, "|")
@@ -409,7 +406,7 @@ fn ck_copy_defs(c PxCk, t int) str {
 }
 
 // Layout of every struct and enum, one per line, for `__show`.
-fn ck_defs(c PxCk) str {
+fn ck_defs(c Ck) str {
 	if c.has_defs { return c.defs }
 	out := make([]byte, 0)
 	append(out, 10)
@@ -418,7 +415,7 @@ fn ck_defs(c PxCk) str {
 	for n in names {
 		push(out, "${n}=S")
 		i := c.structs[n]
-		for k, f in c.s_fields[i] { push(out, "${f}:${ck_desc(c, c.s_ftys[i][k])},") }
+		for k, f in c.s_fields[i] { push(out, "${f}:${desc(c, c.s_ftys[i][k])},") }
 		append(out, 10)
 	}
 	names = keys(c.enums)
@@ -428,7 +425,7 @@ fn ck_defs(c PxCk) str {
 		i := c.enums[n]
 		for k, v in c.e_names[i] {
 			ds := make([]str, 0)
-			for t in c.e_tys[i][k] { append(ds, ck_desc(c, t)) }
+			for t in c.e_tys[i][k] { append(ds, desc(c, t)) }
 			push(out, "${v}(${join(ds, ",")})|")
 		}
 		append(out, 10)
@@ -439,36 +436,36 @@ fn ck_defs(c PxCk) str {
 }
 
 // Converts a checked expression to str, for print, str() and interpolation.
-fn ck_to_str(c PxCk, e PxTE) PxTE {
+fn ck_to_str(c Ck, e tree.TE) tree.TE {
 	t := e.ty
 	tt := c.tt
 	pos := e.pos
-	if t == TY_STR || t == TY_ERR { return e }
-	if t == TY_INT || t == TY_BYTE { return te_call("__itoa", [e], TY_STR, pos) }
-	if t == TY_BOOL { return te_call("__btoa", [e], TY_STR, pos) }
-	if t == TY_FLOAT { return te_call("__ftoa", [e], TY_STR, pos) }
-	if tt_is_list(tt, t) && tt.a[t] == TY_BYTE { return te_call("__bstr", [e], TY_STR, pos) }
-	if tt_is_list(tt, t) || tt_is_map(tt, t) || tt_is_opt(tt, t) || tt_is_named(tt, t) || tt_is_chan(tt, t) {
+	if t == tree.TY_STR || t == tree.TY_ERR { return e }
+	if t == tree.TY_INT || t == tree.TY_BYTE { return te_call("__itoa", [e], tree.TY_STR, pos) }
+	if t == tree.TY_BOOL { return te_call("__btoa", [e], tree.TY_STR, pos) }
+	if t == tree.TY_FLOAT { return te_call("__ftoa", [e], tree.TY_STR, pos) }
+	if tree.tt_is_list(tt, t) && tt.a[t] == tree.TY_BYTE { return te_call("__bstr", [e], tree.TY_STR, pos) }
+	if tree.tt_is_list(tt, t) || tree.tt_is_map(tt, t) || tree.tt_is_opt(tt, t) || tree.tt_is_named(tt, t) || tree.tt_is_chan(tt, t) {
 		// Any other value prints through a runtime walk guided by a type descriptor.
-		return te_call("__show", [e, te_str(ck_desc(c, t), pos), te_int(0, pos), te_str(ck_defs(c), pos)], TY_STR, pos)
+		return te_call("__show", [e, te_str(desc(c, t), pos), te_int(0, pos), te_str(ck_defs(c), pos)], tree.TY_STR, pos)
 	}
-	if t == TY_VOID {
+	if t == tree.TY_VOID {
 		msg := "cannot convert nothing to str"
-		if ck_called(e) != "" { msg = "'${ck_called(e)}' returns nothing: there is no value to convert to str" }
-		ck_error(c, pos, "E012", msg, ck_nothing_fix(e))
+		if called(e) != "" { msg = "'${called(e)}' returns nothing: there is no value to convert to str" }
+		error(c, pos, "E012", msg, nothing_fix(e))
 		return te_str("", pos)
 	}
-	ck_error(c, pos, "E012", "cannot convert ${ck_show(c, t)} to str", "only int, float, byte, bool, str and []byte convert to str")
+	error(c, pos, "E012", "cannot convert ${show(c, t)} to str", "only int, float, byte, bool, str and []byte convert to str")
 	return te_str("", pos)
 }
 
-fn ck_is_fallible_call(c PxCk, e PxTE) bool {
+fn is_fallible_call(c Ck, e tree.TE) bool {
 	match e.k {
 		TeCall(n, args) {
 			if has(c.sigs, n) { return c.sigs[n].fallible }
 			return false
 		}
-		TeCallValue(f, args) { return tt_is_fn(c.tt, f.ty) && c.tt.fallible[f.ty] }
+		TeCallValue(f, args) { return tree.tt_is_fn(c.tt, f.ty) && c.tt.fallible[f.ty] }
 		else { return false }
 	}
 }

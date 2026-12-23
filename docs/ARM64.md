@@ -38,15 +38,15 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 
 | File | Contents |
 |---|---|
-| `compiler/arm.lych` | the program as a whole, the start of the process, the ELF file |
-| `compiler/arm_func.lych`, `arm_inst.lych`, `arm_emit.lych` | functions, instructions, operands |
-| `compiler/arm_asm.lych` | encoding, constants, jumps, and the registers for the allocator |
-| `compiler/arm_stubs.lych` | the primitives: atomic operations, recover points, thread start, copy and fill |
-| `compiler/arm_crypto.lych` | AES-GCM and SHA-256 with the instructions of the processor |
-| `compiler/arm_numbers.lych`, `arm_x25519.lych` | products and sums modulo a prime or an RSA modulus; X25519 |
-| `compiler/arm_chacha.lych` | ChaCha20 and Poly1305 |
-| `compiler/arm_vec.lych` | loops over lists with vectors |
-| `compiler/arm_sys.lych` | the numbers of the system calls |
+| `compiler/arm64/arm64.lych` | the program as a whole, the start of the process, the ELF file |
+| `compiler/arm64/func.lych`, `arm64/inst.lych`, `arm64/emit.lych` | functions, instructions, operands |
+| `compiler/arm64/asm.lych` | encoding, constants, jumps, and the registers for the allocator |
+| `compiler/arm64/stubs.lych` | the primitives: atomic operations, recover points, thread start, copy and fill |
+| `compiler/arm64/crypto.lych` | AES-GCM and SHA-256 with the instructions of the processor |
+| `compiler/arm64/numbers.lych`, `arm64/x25519.lych` | products and sums modulo a prime or an RSA modulus; X25519 |
+| `compiler/arm64/chacha.lych` | ChaCha20 and Poly1305 |
+| `compiler/arm64/vec.lych` | loops over lists with vectors |
+| `compiler/arm64/sys.lych` | the numbers of the system calls |
 | `std/os_linux_arm64.lych` | the few functions of the system layer that differ |
 
 **Registers.** `x0` to `x7` carry arguments and `x0` and `x1` the result and the error; the ninth argument and the ones after it are on the stack. `x0` to `x15` hold values between calls, `x19` to `x27` and `x29` across them, `d8` to `d15` floats across calls. `x16`, `x17`, `d30` and `d31` are scratch. `x18` is left alone, since some systems use it. `x28` is the address of the globals of the running thread for all its life; the kernel keeps it in signal handlers and in the child of `clone`. A system call for the thread pointer is not needed.
@@ -57,7 +57,7 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 
 **Pages** have 4, 16 or 64 KB, as the kernel was built (16 KB on a Raspberry Pi 5, 64 KB on some servers). The segments of the file are 64 KB apart, and the library gives the system only addresses that it got from it, or that are multiples of 2 MB.
 
-**System calls.** The number goes into `x8`, the arguments into `x0` to `x5`. Linux gave newer processors a shorter list of calls: there is no `open`, `mkdir`, `fork`, `poll` or `epoll_wait`. The library names calls by their numbers on x86-64, and `arm_sys.lych` turns each into the general one that exists (`openat`, `mkdirat`, `clone`), with the arguments that this one wants, at compile time. Where a structure in memory differs (`stat`, `epoll_event`, the context of a signal, the time of `ppoll`), `std/os_linux_arm64.lych` has another function. All numbers were compared with the headers of the kernel.
+**System calls.** The number goes into `x8`, the arguments into `x0` to `x5`. Linux gave newer processors a shorter list of calls: there is no `open`, `mkdir`, `fork`, `poll` or `epoll_wait`. The library names calls by their numbers on x86-64, and `arm64/sys.lych` turns each into the general one that exists (`openat`, `mkdirat`, `clone`), with the arguments that this one wants, at compile time. Where a structure in memory differs (`stat`, `epoll_event`, the context of a signal, the time of `ppoll`), `std/os_linux_arm64.lych` has another function. All numbers were compared with the headers of the kernel.
 
 **Floats to ints.** ARM64 gives the nearest int for a float that does not fit, and 0 for NaN; the generated code turns both into what x86-64 gives, because the library decides by that value.
 
@@ -65,7 +65,7 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 
 **Long numbers.** A product changes no flags on this processor, so the products of a row stand between the additions of one chain of carries. Modulo the prime of P-256 the reduction is shifts and additions; for other moduli it is a second row. No branch depends on a number, not even the last subtraction of an RSA product. X25519 keeps numbers in four words below 2^256, not always in their smallest form. Counted in the simulator, a key exchange takes 276,000 instructions with X25519 and 1.26 million with P-256, a P-256 signature 438,000 and its check 776,000: between 12 and 37 times fewer than the code in Lychee.
 
-**Vectors.** Loops that the pass `opt_vec.lych` finds run two elements at a time. x86-64 asks before each such loop what the processor has; here all of it is always there, comparisons, the smaller and the larger of two and `fma` included, so there is one form and no question. `fma(a, b, c)` is one instruction. `compiler/arm_vec_tests.lych` runs random programs with every operation and compares each element with a plain reading of what the operations mean.
+**Vectors.** Loops that the pass `opt/vec.lych` finds run two elements at a time. x86-64 asks before each such loop what the processor has; here all of it is always there, comparisons, the smaller and the larger of two and `fma` included, so there is one form and no question. `fma(a, b, c)` is one instruction. `compiler/arm_vec_tests.lych` runs random programs with every operation and compares each element with a plain reading of what the operations mean.
 
 ## Order of memory
 

@@ -16,11 +16,12 @@
 // The new function takes the registers that the loop reads as parameters and returns the ones
 // it changes, with a number that says where the loop went: -1 for "call again".
 
-import "../back/back.lych"
-import "cfg.lych"
+import "../back"
+import "../ir"
+import "../lower"
 
-struct WlLoop {
-	f IrFunc
+struct Loop {
+	f ir.Func
 	// the function it was part of
 	parent int
 	// registers of the parent that receive the results before the number
@@ -28,7 +29,7 @@ struct WlLoop {
 }
 
 // The functions that are called from one place, outside of loops, by a function of that kind.
-fn wl_once(p BkProg, entry int) []bool {
+fn wl_once(p back.Prog, entry int) []bool {
 	prog := p.cx.prog
 	n := len(p.funcs)
 	calls := make([]int, n)
@@ -39,10 +40,10 @@ fn wl_once(p BkProg, entry int) []bool {
 				for k in b.insts {
 					to := -1
 					w := 1
-					if k.op == IR_CALL { to = k.x }
-					if k.op == IR_FNADDR || (k.op == IR_STATIC && p.cx.statics.kinds[k.x] == LS_FUNC) {
+					if k.op == ir.IR_CALL { to = k.x }
+					if k.op == ir.IR_FNADDR || (k.op == ir.IR_STATIC && p.cx.statics.kinds[k.x] == lower.LS_FUNC) {
 						to = k.x
-						if k.op == IR_STATIC { to = p.cx.statics.nums[k.x] }
+						if k.op == ir.IR_STATIC { to = p.cx.statics.nums[k.x] }
 						w = 2
 					}
 					if b.depth > 0 { w = 2 }
@@ -60,7 +61,7 @@ fn wl_once(p BkProg, entry int) []bool {
 		if f := p.funcs[i] {
 			for b in f.blocks {
 				for k in b.insts {
-					if k.op == IR_CALL && k.x >= 0 && calls[k.x] == 1 { append(work, k.x) }
+					if k.op == ir.IR_CALL && k.x >= 0 && calls[k.x] == 1 { append(work, k.x) }
 				}
 			}
 		}
@@ -68,7 +69,7 @@ fn wl_once(p BkProg, entry int) []bool {
 	return once
 }
 
-fn wl_has(bits RaBits, b int, v int) bool {
+fn wl_has(bits back.Bits, b int, v int) bool {
 	return (bits.data[b * bits.words + v / 64] >> (v & 63)) & 1 == 1
 }
 
@@ -76,12 +77,12 @@ fn wl_has(bits RaBits, b int, v int) bool {
 // block `around`, or with -1 the outermost ones. `once` says whether the function runs once.
 // Calls stay in their place. `base` is the number that the first of out has as a function in
 // a call.
-fn wl_split(f IrFunc, me int, base int, around int, once bool, out []WlLoop) {
+fn wl_split(f ir.Func, me int, base int, around int, once bool, out []Loop) {
 	s := wc_shape(f)
 	heads := filter(s.order, b => s.header[b] && s.loop[b] == around)
 	if !once { heads = filter(heads, h => any(s.order, b => s.header[b] && s.loop[b] == h)) }
 	if len(heads) == 0 { return }
-	live := ra_liveness(f).into
+	live := back.liveness(f).into
 	turns := f.nv
 	code := f.nv + 1
 	nv := f.nv
@@ -90,16 +91,16 @@ fn wl_split(f IrFunc, me int, base int, around int, once bool, out []WlLoop) {
 	if !once { limit = 8 }
 	if around != -1 { limit = 1 << 62 }
 	for h in heads {
-		mine := filter(s.order, b => wc_in_loop(s, b, h))
+		mine := filter(s.order, b => in_loop(s, b, h))
 		written := make([]bool, nv)
 		read := make([]bool, nv)
 		exits := make([]int, 0)
 		ops := make([]int, 0)
 		for b in mine {
 			for i in f.blocks[b].insts {
-				ir_uses(i, ops)
+				ir.uses(i, ops)
 				if i.d >= 0 { written[i.d] = true }
-				er := ir_err(i)
+				er := ir.err(i)
 				if er >= 0 { written[er] = true }
 			}
 			for t in wc_succs(f, b) {
@@ -122,48 +123,48 @@ fn wl_split(f IrFunc, me int, base int, around int, once bool, out []WlLoop) {
 		for k, b in mine { at[b] = 4 + len(exits) + k }
 		at[h] = 1
 		for k, t in exits { at[t] = 4 + k }
-		body := make([]IrBlock, 0)
+		body := make([]ir.Block, 0)
 		first := 4 + len(exits)
-		append(body, IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: 1}]})
-		append(body, IrBlock{insts: [IrInst{op: IR_BR, sub: CC_EQ, d: -1, a: ir_reg(turns), b: 0, x: 3, y: 2}], depth: 1})
+		append(body, ir.Block{insts: [ir.Inst{op: ir.IR_JMP, d: -1, x: 1}]})
+		append(body, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(turns), b: 0, x: 3, y: 2}], depth: 1})
 		for k, b in mine {
-			if b == h { append(body, IrBlock{insts: [IrInst{op: IR_BIN, sub: IB_SUB, d: turns, a: ir_reg(turns), b: 1}, IrInst{op: IR_JMP, d: -1, x: first + k}], depth: 1}) }
+			if b == h { append(body, ir.Block{insts: [ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: turns, a: ir.reg(turns), b: 1}, ir.Inst{op: ir.IR_JMP, d: -1, x: first + k}], depth: 1}) }
 		}
 		for k in -1..len(exits) {
-			results := map(outs, v => ir_reg(v))
+			results := map(outs, v => ir.reg(v))
 			append(results, k)
-			append(body, IrBlock{insts: [IrInst{op: IR_RET, d: -1, args: results}]})
+			append(body, ir.Block{insts: [ir.Inst{op: ir.IR_RET, d: -1, args: results}]})
 		}
 		for b in mine {
 			insts := f.blocks[b].insts[..]
 			i := insts[len(insts) - 1]
-			insts[len(insts) - 1] = IrInst{op: i.op, sub: i.sub, d: i.d, a: i.a, b: i.b, c: i.c, x: at[i.x], y: 0, args: i.args}
-			if i.op == IR_BR { insts[len(insts) - 1].y = at[i.y] }
-			append(body, IrBlock{insts: insts, depth: f.blocks[b].depth, cold: f.blocks[b].cold})
+			insts[len(insts) - 1] = ir.Inst{op: i.op, sub: i.sub, d: i.d, a: i.a, b: i.b, c: i.c, x: at[i.x], y: 0, args: i.args}
+			if i.op == ir.IR_BR { insts[len(insts) - 1].y = at[i.y] }
+			append(body, ir.Block{insts: insts, depth: f.blocks[b].depth, cold: f.blocks[b].cold})
 		}
-		loop := IrFunc{name: f.name, params: params[..], blocks: body, nv: f.nv}
+		loop := ir.Func{name: f.name, params: params[..], blocks: body, nv: f.nv}
 		append(loop.params, turns)
-		append(out, WlLoop{f: loop, parent: me, outs: outs})
+		append(out, Loop{f: loop, parent: me, outs: outs})
 		number := base + len(out) - 1
 
 		// The parent: h sets the number of turns, then calls until the loop is over.
-		args := map(params, v => ir_reg(v))
-		append(args, ir_reg(turns))
+		args := map(params, v => ir.reg(v))
+		append(args, ir.reg(turns))
 		again := len(f.blocks)
-		f.blocks[h] = IrBlock{insts: [IrInst{op: IR_MOV, d: turns, a: limit}, IrInst{op: IR_JMP, d: -1, x: again}], depth: f.blocks[h].depth}
-		append(f.blocks, IrBlock{insts: [
-			IrInst{op: IR_CALL, d: code, x: number, y: -1, args: args},
-			IrInst{op: IR_BIN, sub: IB_SHL, d: turns, a: ir_reg(turns), b: 1},
-			IrInst{op: IR_BR, sub: CC_EQ, d: -1, a: ir_reg(code), b: -1, x: again, y: again + 1},
+		f.blocks[h] = ir.Block{insts: [ir.Inst{op: ir.IR_MOV, d: turns, a: limit}, ir.Inst{op: ir.IR_JMP, d: -1, x: again}], depth: f.blocks[h].depth}
+		append(f.blocks, ir.Block{insts: [
+			ir.Inst{op: ir.IR_CALL, d: code, x: number, y: -1, args: args},
+			ir.Inst{op: ir.IR_BIN, sub: ir.IB_SHL, d: turns, a: ir.reg(turns), b: 1},
+			ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(code), b: -1, x: again, y: again + 1},
 		], depth: 1})
 		for k, t in exits {
 			next := again + 2 + k
-			i := IrInst{op: IR_BR, sub: CC_EQ, d: -1, a: ir_reg(code), b: k, x: t, y: next}
-			if k == len(exits) - 1 { i = IrInst{op: IR_JMP, d: -1, x: t} }
-			append(f.blocks, IrBlock{insts: [i]})
+			i := ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(code), b: k, x: t, y: next}
+			if k == len(exits) - 1 { i = ir.Inst{op: ir.IR_JMP, d: -1, x: t} }
+			append(f.blocks, ir.Block{insts: [i]})
 		}
 		// A loop without a way out never comes here.
-		if len(exits) == 0 { append(f.blocks, IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: again + 1}]}) }
+		if len(exits) == 0 { append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_JMP, d: -1, x: again + 1}]}) }
 		if around == -1 && once { wl_split(loop, me, base, 1, true, out) }
 	}
 }

@@ -3,37 +3,36 @@
 // The compiler counts lines and columns from 1, and columns in bytes. The protocol counts
 // both from 0, and columns in UTF-16 units.
 
-import "../syntax/fixes.lych"
-import "json.lych"
-import "../paths/paths.lych"
-import "../load/std_files.lych"
-import "../tree/tast.lych"
+import "../load"
+import "../paths"
+import "../syntax"
+import "../tree"
 
 // The text of a file with the places where its lines start.
-struct LsText {
+struct Text {
 	src str
 	starts []int
 }
 
 // A piece of a line: the file by its index in the program, the position, the size in bytes.
-struct LsSpot {
+struct Spot {
 	file int
 	pos int
 	size int
 }
 
-fn ls_text(src str) LsText {
+fn ls_text(src str) Text {
 	starts := [0]
 	at := find(src, "\n")
 	while at >= 0 {
 		append(starts, at + 1)
 		at = find_from(src, "\n", at + 1)
 	}
-	return LsText{src: src, starts: starts}
+	return Text{src: src, starts: starts}
 }
 
 // Line n, counted from 1, without its line break.
-fn ls_line(t LsText, n int) str {
+fn ls_line(t Text, n int) str {
 	k := max(n, 1) - 1
 	if k >= len(t.starts) { return "" }
 	a := t.starts[k]
@@ -58,7 +57,7 @@ fn ls_units(s str, n int) int {
 }
 
 // The byte column, counted from 1, of a protocol position.
-fn ls_col(t LsText, line0 int, ch int) int {
+fn ls_col(t Text, line0 int, ch int) int {
 	l := ls_line(t, line0 + 1)
 	units := 0
 	for k in 0..len(l) {
@@ -70,66 +69,66 @@ fn ls_col(t LsText, line0 int, ch int) int {
 }
 
 // The byte offset in the file of a protocol position.
-fn ls_offset(t LsText, line0 int, ch int) int {
+fn offset(t Text, line0 int, ch int) int {
 	if line0 >= len(t.starts) { return len(t.src) }
 	return min(t.starts[line0] + ls_col(t, line0, ch) - 1, len(t.src))
 }
 
 // A range of the protocol, as JSON.
-fn ls_range_of(l int, c int, l2 int, c2 int) str {
+fn range_of(l int, c int, l2 int, c2 int) str {
 	return "{\"start\":{\"line\":${l},\"character\":${c}},\"end\":{\"line\":${l2},\"character\":${c2}}}"
 }
 
 // The range from a position to another one.
-fn ls_span(t LsText, line int, col int, line2 int, col2 int) str {
-	return ls_range_of(max(line, 1) - 1, ls_units(ls_line(t, line), col - 1), max(line2, 1) - 1, ls_units(ls_line(t, line2), col2 - 1))
+fn span(t Text, line int, col int, line2 int, col2 int) str {
+	return range_of(max(line, 1) - 1, ls_units(ls_line(t, line), col - 1), max(line2, 1) - 1, ls_units(ls_line(t, line2), col2 - 1))
 }
 
 // The range of a piece of a line.
-fn ls_range(t LsText, line int, col int, size int) str {
-	return ls_span(t, line, col, line, col + size)
+fn ls_range(t Text, line int, col int, size int) str {
+	return span(t, line, col, line, col + size)
 }
 
-fn ls_spot_range(t LsText, s LsSpot) str {
-	return ls_range(t, px_pos_line(s.pos), px_pos_col(s.pos), s.size)
+fn spot_range(t Text, s Spot) str {
+	return ls_range(t, tree.pos_line(s.pos), tree.pos_col(s.pos), s.size)
 }
 
 // A change of a file, as JSON.
-fn ls_edit(range str, text str) str {
-	return js_obj(["range", range, "newText", fx_quote(text)])
+fn edit(range str, text str) str {
+	return obj(["range", range, "newText", syntax.quote(text)])
 }
 
 // ---- addresses of files ----
 
 // The path of a `file://` address.
-fn ls_uri_path(uri str) str {
+fn uri_path(uri str) str {
 	s := uri
 	if starts_with(s, "file://") { s = s[7..] }
 	out := make([]byte, 0)
 	i := 0
 	while i < len(s) {
-		if s[i] == '%' && i + 2 < len(s) && px_hex(s[i + 1]) >= 0 && px_hex(s[i + 2]) >= 0 {
-			append(out, byte(px_hex(s[i + 1]) * 16 + px_hex(s[i + 2])))
+		if s[i] == '%' && i + 2 < len(s) && syntax.hex(s[i + 1]) >= 0 && syntax.hex(s[i + 2]) >= 0 {
+			append(out, byte(syntax.hex(s[i + 1]) * 16 + syntax.hex(s[i + 2])))
 			i += 3
 			continue
 		}
 		append(out, s[i])
 		i += 1
 	}
-	path := px_lossy(str(out))
-	if os_name() == "windows" && len(path) >= 3 && path[0] == '/' && px_is_ident_start(path[1]) && path[1] != '_' && path[2] == ':' { return path[1..] }
+	path := paths.lossy(str(out))
+	if os_name() == "windows" && len(path) >= 3 && path[0] == '/' && syntax.is_ident_start(path[1]) && path[1] != '_' && path[2] == ':' { return path[1..] }
 	return path
 }
 
 // The `file://` address of a path.
-fn ls_path_uri(path str) str {
+fn path_uri(path str) str {
 	s := replace(path, "\\", "/")
 	while starts_with(s, "//?/") { s = s[4..] }
 	out := make([]byte, 0)
 	push(out, "file://")
 	if !starts_with(s, "/") { append(out, '/') }
 	for b in s {
-		if px_is_ident_start(b) || px_is_digit(b) || b == '-' || b == '.' || b == '~' || b == '/' || b == ':' {
+		if syntax.is_ident_start(b) || syntax.px_is_digit(b) || b == '-' || b == '.' || b == '~' || b == '/' || b == ':' {
 			append(out, b)
 		} else {
 			hex := "0123456789ABCDEF"
@@ -145,18 +144,18 @@ fn ls_path_uri(path str) str {
 
 // The library inside the compiler is written out to a directory of temporary files when
 // "go to definition" wants to open one of its files.
-fn ls_std_dir() str {
-	return px_join(px_temp_dir(), "lychee-${px_version()}")
+fn std_dir() str {
+	return paths.px_join(paths.temp_dir(), "lychee-${paths.version()}")
 }
 
 // The path of a standard file written out, or "" for no such file.
-fn ls_std_path(name str) str {
+fn std_path(name str) str {
 	if !starts_with(name, "std/") || name == "std/tls" { return "" }
-	src := px_std_source(name[4..])
+	src := load.std_source(name[4..])
 	if src == "" { return "" }
-	path := px_join(ls_std_dir(), "${name}.lych")
+	path := paths.px_join(std_dir(), "${name}.lych")
 	if len(read_file(path) or "") != len(src) {
-		px_make_dirs(px_dir(path)) catch e { return "" }
+		paths.make_dirs(paths.dir(path)) catch e { return "" }
 		write_file(path, src) catch e { return "" }
 	}
 	return path

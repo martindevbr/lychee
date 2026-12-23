@@ -1,60 +1,57 @@
 // Pass: values chosen without a jump.
 
-import "../ir/ir.lych"
-import "flow.lych"
-import "fold.lych"
-import "inline.lych"
+import "../ir"
 
 // `if x < low { low = x }` and `min(a, b)` become one instruction, and so does the count of
 // `if x > limit { n += 1 }`: the condition is 0 or 1, and that is added. A processor guesses
 // each jump, and a wrong guess costs as much as twenty additions.
-fn op_select(f IrFunc, floats bool) bool {
-	nuse := op_use_counts(f)
+fn op_select(f ir.Func, floats bool) bool {
+	nuse := use_counts(f)
 	npred := make([]int, len(f.blocks))
 	for b in f.blocks {
 		last := op_last(b)
-		if last.op == IR_JMP || last.op == IR_BR { npred[last.x] += 1 }
-		if last.op == IR_BR { npred[last.y] += 1 }
+		if last.op == ir.IR_JMP || last.op == ir.IR_BR { npred[last.x] += 1 }
+		if last.op == ir.IR_BR { npred[last.y] += 1 }
 	}
 	changed := false
 	for b, blk in f.blocks {
 		br := op_last(blk)
-		if br.op != IR_BR || br.x == br.y { continue }
-		yes := op_arm(f, br.x, b, npred)
-		no := op_arm(f, br.y, b, npred)
+		if br.op != ir.IR_BR || br.x == br.y { continue }
+		yes := arm(f, br.x, b, npred)
+		no := arm(f, br.y, b, npred)
 		to := -1
-		made := make([]IrInst, 0)
+		made := make([]ir.Inst, 0)
 		drop := 1
 		if floats {
-			to = op_floats(f, blk, op_arm(f, br.x, b, npred), op_arm(f, br.y, b, npred), nuse, made)
+			to = op_floats(f, blk, arm(f, br.x, b, npred), arm(f, br.y, b, npred), nuse, made)
 			if to >= 0 { drop = 2 }
-			if to < 0 { to = op_steps(f, blk, yes, no, made) }
+			if to < 0 { to = steps(f, blk, yes, no, made) }
 		}
 		if y := yes {
 			if n := no {
 				// if x < y { d = x } else { d = y }
 				yi := y.insts[0]
 				ni := n.insts[0]
-				if to < 0 && op_last(y).x == op_last(n).x && yi.op == IR_MOV && ni.op == IR_MOV && yi.d == ni.d {
+				if to < 0 && op_last(y).x == op_last(n).x && yi.op == ir.IR_MOV && ni.op == ir.IR_MOV && yi.d == ni.d {
 					op := -1
-					if yi.a == br.a && ni.a == br.b { op = op_picks(br.sub, true) }
-					if op < 0 && yi.a == br.b && ni.a == br.a { op = op_picks(br.sub, false) }
+					if yi.a == br.a && ni.a == br.b { op = picks(br.sub, true) }
+					if op < 0 && yi.a == br.b && ni.a == br.a { op = picks(br.sub, false) }
 					if op >= 0 {
-						append(made, IrInst{op: IR_BIN, sub: op, d: yi.d, a: br.a, b: br.b})
+						append(made, ir.Inst{op: ir.IR_BIN, sub: op, d: yi.d, a: br.a, b: br.b})
 						to = op_last(y).x
 					}
 				}
 			}
-			if to < 0 && op_last(y).x == br.y && op_one(f, br, y.insts[0], br.sub, true, blk.depth, made) { to = br.y }
+			if to < 0 && op_last(y).x == br.y && one(f, br, y.insts[0], br.sub, true, blk.depth, made) { to = br.y }
 		}
 		if n := no {
-			if to < 0 && op_last(n).x == br.x && op_one(f, br, n.insts[0], ir_negate(br.sub), false, blk.depth, made) { to = br.x }
+			if to < 0 && op_last(n).x == br.x && one(f, br, n.insts[0], ir.negate(br.sub), false, blk.depth, made) { to = br.x }
 		}
 		if to < 0 { continue }
 		f.nv += 1
 		for _ in 0..drop { remove(blk.insts, len(blk.insts) - 1) }
 		for i in made { append(blk.insts, i) }
-		append(blk.insts, IrInst{op: IR_JMP, d: -1, x: to})
+		append(blk.insts, ir.Inst{op: ir.IR_JMP, d: -1, x: to})
 		npred[to] -= 1
 		changed = true
 	}
@@ -63,55 +60,55 @@ fn op_select(f IrFunc, floats bool) bool {
 
 // The same for floats, in a block that ends with `t = x < y; if t`: where both ways lead, with
 // the operations to put in made, or -1. A comparison with <= gives the other one of two zeros.
-fn op_floats(f IrFunc, blk IrBlock, yes ?IrBlock, no ?IrBlock, nuse []int, made []IrInst) int {
+fn op_floats(f ir.Func, blk ir.Block, yes ?ir.Block, no ?ir.Block, nuse []int, made []ir.Inst) int {
 	n := len(blk.insts)
 	br := blk.insts[n - 1]
-	if n < 2 || br.sub > CC_NE || br.b != 0 { return -1 }
+	if n < 2 || br.sub > ir.CC_NE || br.b != 0 { return -1 }
 	cmp := blk.insts[n - 2]
-	if cmp.op != IR_BIN || cmp.sub != IB_FSET || br.a != ir_reg(cmp.d) || nuse[cmp.d] != 1 || (cmp.x != CC_LT && cmp.x != CC_GT) { return -1 }
-	if br.sub == CC_EQ {
+	if cmp.op != ir.IR_BIN || cmp.sub != ir.IB_FSET || br.a != ir.reg(cmp.d) || nuse[cmp.d] != 1 || (cmp.x != ir.CC_LT && cmp.x != ir.CC_GT) { return -1 }
+	if br.sub == ir.CC_EQ {
 		t := yes
 		yes = no
 		no = t
 	}
 	// p < q is the test.
-	p := op_source(blk, cmp.a)
-	q := op_source(blk, cmp.b)
-	if cmp.x == CC_GT {
+	p := source(blk, cmp.a)
+	q := source(blk, cmp.b)
+	if cmp.x == ir.CC_GT {
 		t := p
 		p = q
 		q = t
 	}
 	if y := yes {
 		yi := y.insts[0]
-		v := op_source(blk, yi.a)
-		other := ir_reg(yi.d)
+		v := source(blk, yi.a)
+		other := ir.reg(yi.d)
 		to := op_last(y).x
 		if m := no {
 			// if t { d = v } else { d = other }
 			mi := m.insts[0]
-			if op_last(m).x != to || mi.op != IR_MOV || mi.d != yi.d { return -1 }
-			other = op_source(blk, mi.a)
-			if yi.op == IR_UN && yi.sub == IU_FNEG && v == p && other == p && q == 0 {
+			if op_last(m).x != to || mi.op != ir.IR_MOV || mi.d != yi.d { return -1 }
+			other = source(blk, mi.a)
+			if yi.op == ir.IR_UN && yi.sub == ir.IU_FNEG && v == p && other == p && q == 0 {
 				// abs
 				f.nv += 1
-				append(made, IrInst{op: IR_UN, sub: IU_FNEG, d: f.nv - 1, a: p})
-				append(made, IrInst{op: IR_BIN, sub: IB_FMAX, d: yi.d, a: ir_reg(f.nv - 1), b: p})
+				append(made, ir.Inst{op: ir.IR_UN, sub: ir.IU_FNEG, d: f.nv - 1, a: p})
+				append(made, ir.Inst{op: ir.IR_BIN, sub: ir.IB_FMAX, d: yi.d, a: ir.reg(f.nv - 1), b: p})
 				return to
 			}
 		} else {
 			// The way without a block of its own must lead to the same place.
 			skip := br.y
-			if br.sub == CC_EQ { skip = br.x }
+			if br.sub == ir.CC_EQ { skip = br.x }
 			if skip != to { return -1 }
 		}
-		if yi.op != IR_MOV { return -1 }
+		if yi.op != ir.IR_MOV { return -1 }
 		if v == p && other == q {
-			append(made, IrInst{op: IR_BIN, sub: IB_FMIN, d: yi.d, a: p, b: q})
+			append(made, ir.Inst{op: ir.IR_BIN, sub: ir.IB_FMIN, d: yi.d, a: p, b: q})
 			return to
 		}
 		if v == q && other == p {
-			append(made, IrInst{op: IR_BIN, sub: IB_FMAX, d: yi.d, a: q, b: p})
+			append(made, ir.Inst{op: ir.IR_BIN, sub: ir.IB_FMAX, d: yi.d, a: q, b: p})
 			return to
 		}
 	}
@@ -120,19 +117,19 @@ fn op_floats(f IrFunc, blk IrBlock, yes ?IrBlock, no ?IrBlock, nuse []int, made 
 
 // `if x < y { d = v + 1 } else { d = v }` for floats x and y, as in floor: d = v + t, where t is 0
 // or 1. Which way it goes is seldom a habit of the numbers. Without the else, d is v; that is left
-// alone outside loops, like the count of op_one.
-fn op_steps(f IrFunc, blk IrBlock, yes ?IrBlock, no ?IrBlock, made []IrInst) int {
+// alone outside loops, like the count of one.
+fn steps(f ir.Func, blk ir.Block, yes ?ir.Block, no ?ir.Block, made []ir.Inst) int {
 	n := len(blk.insts)
 	br := blk.insts[n - 1]
-	if n < 2 || br.sub > CC_NE || br.b != 0 { return -1 }
+	if n < 2 || br.sub > ir.CC_NE || br.b != 0 { return -1 }
 	cmp := blk.insts[n - 2]
-	if cmp.op != IR_BIN || cmp.sub != IB_FSET || br.a != ir_reg(cmp.d) { return -1 }
+	if cmp.op != ir.IR_BIN || cmp.sub != ir.IB_FSET || br.a != ir.reg(cmp.d) { return -1 }
 	step := yes
 	stay := no
 	skip := br.y
-	turned := br.sub == CC_EQ
+	turned := br.sub == ir.CC_EQ
 	if y := yes {
-		if y.insts[0].op == IR_MOV {
+		if y.insts[0].op == ir.IR_MOV {
 			step = no
 			stay = yes
 			turned = !turned
@@ -145,20 +142,20 @@ fn op_steps(f IrFunc, blk IrBlock, yes ?IrBlock, no ?IrBlock, made []IrInst) int
 	if s := step {
 		i := s.insts[0]
 		to := op_last(s).x
-		if i.op != IR_BIN || (i.sub != IB_ADD && i.sub != IB_ADDO) || !ir_is_reg(i.a) || (i.b != 1 && i.b != -1) || i.a == br.a { return -1 }
+		if i.op != ir.IR_BIN || (i.sub != ir.IB_ADD && i.sub != ir.IB_ADDO) || !ir.is_reg(i.a) || (i.b != 1 && i.b != -1) || i.a == br.a { return -1 }
 		if t := stay {
 			m := t.insts[0]
-			if m.op != IR_MOV || m.d != i.d || op_source(blk, m.a) != op_source(blk, i.a) || op_last(t).x != to { return -1 }
-		} else if i.a != ir_reg(i.d) || skip != to || blk.depth == 0 {
+			if m.op != ir.IR_MOV || m.d != i.d || source(blk, m.a) != source(blk, i.a) || op_last(t).x != to { return -1 }
+		} else if i.a != ir.reg(i.d) || skip != to || blk.depth == 0 {
 			return -1
 		}
 		by := br.a
 		if turned {
 			f.nv += 1
-			by = ir_reg(f.nv - 1)
-			append(made, IrInst{op: IR_BIN, sub: IB_XOR, d: f.nv - 1, a: br.a, b: 1})
+			by = ir.reg(f.nv - 1)
+			append(made, ir.Inst{op: ir.IR_BIN, sub: ir.IB_XOR, d: f.nv - 1, a: br.a, b: 1})
 		}
-		add := op_copy_inst(i, 0)
+		add := copy_inst(i, 0)
 		if i.b < 0 { add.sub = i.sub + 1 }
 		add.b = by
 		append(made, add)
@@ -168,15 +165,15 @@ fn op_steps(f IrFunc, blk IrBlock, yes ?IrBlock, no ?IrBlock, made []IrInst) int
 }
 
 // What v is a copy of at the end of a block, or v.
-fn op_source(blk IrBlock, v int) int {
-	if !ir_is_reg(v) { return v }
+fn source(blk ir.Block, v int) int {
+	if !ir.is_reg(v) { return v }
 	k := len(blk.insts) - 1
 	while k >= 0 {
 		i := blk.insts[k]
-		if i.d == ir_num(v) {
-			if i.op != IR_MOV { return v }
+		if i.d == ir.num(v) {
+			if i.op != ir.IR_MOV { return v }
 			for j in k + 1..len(blk.insts) {
-				if ir_is_reg(i.a) && (blk.insts[j].d == ir_num(i.a) || ir_err(blk.insts[j]) == ir_num(i.a)) { return v }
+				if ir.is_reg(i.a) && (blk.insts[j].d == ir.num(i.a) || ir.err(blk.insts[j]) == ir.num(i.a)) { return v }
 			}
 			return i.a
 		}
@@ -187,43 +184,43 @@ fn op_source(blk IrBlock, v int) int {
 
 // Block t when only the test at the end of block b leads to it and it has one instruction
 // and a jump.
-fn op_arm(f IrFunc, t int, b int, npred []int) ?IrBlock {
+fn arm(f ir.Func, t int, b int, npred []int) ?ir.Block {
 	blk := f.blocks[t]
-	if npred[t] != 1 || t == b || len(blk.insts) != 2 || op_last(blk).op != IR_JMP { return none }
+	if npred[t] != 1 || t == b || len(blk.insts) != 2 || op_last(blk).op != ir.IR_JMP { return none }
 	return blk
 }
 
 // The operation that gives a when `a cc b` holds, or b then, and the other value otherwise;
 // -1 for a condition without an order.
-fn op_picks(cc int, a bool) int {
-	if cc == CC_LT || cc == CC_LE {
-		if a { return IB_MIN }
-		return IB_MAX
+fn picks(cc int, a bool) int {
+	if cc == ir.CC_LT || cc == ir.CC_LE {
+		if a { return ir.IB_MIN }
+		return ir.IB_MAX
 	}
-	if cc == CC_GT || cc == CC_GE {
-		if a { return IB_MAX }
-		return IB_MIN
+	if cc == ir.CC_GT || cc == ir.CC_GE {
+		if a { return ir.IB_MAX }
+		return ir.IB_MIN
 	}
 	return -1
 }
 
 // What does the same as the test br and instruction i, which runs only when it goes one way;
 // cc is the condition of that way, and yes tells that it is the first one.
-fn op_one(f IrFunc, br IrInst, i IrInst, cc int, yes bool, depth int, made []IrInst) bool {
-	if i.op == IR_MOV {
+fn one(f ir.Func, br ir.Inst, i ir.Inst, cc int, yes bool, depth int, made []ir.Inst) bool {
+	if i.op == ir.IR_MOV {
 		// if x < d { d = x }
-		d := ir_reg(i.d)
+		d := ir.reg(i.d)
 		if !(i.a == br.a && br.b == d) && !(i.a == br.b && br.a == d) { return false }
-		op := op_picks(br.sub, (i.a == br.a) == yes)
+		op := picks(br.sub, (i.a == br.a) == yes)
 		if op < 0 { return false }
-		append(made, IrInst{op: IR_BIN, sub: op, d: i.d, a: br.a, b: br.b})
+		append(made, ir.Inst{op: ir.IR_BIN, sub: op, d: i.d, a: br.a, b: br.b})
 		return true
 	}
-	if i.op != IR_BIN || (i.sub != IB_ADD && i.sub != IB_ADDO) || i.a != ir_reg(i.d) || (i.b != 1 && i.b != -1) || depth == 0 { return false }
-	append(made, IrInst{op: IR_BIN, sub: IB_SET, d: f.nv, a: br.a, b: br.b, x: cc})
-	add := op_copy_inst(i, 0)
+	if i.op != ir.IR_BIN || (i.sub != ir.IB_ADD && i.sub != ir.IB_ADDO) || i.a != ir.reg(i.d) || (i.b != 1 && i.b != -1) || depth == 0 { return false }
+	append(made, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SET, d: f.nv, a: br.a, b: br.b, x: cc})
+	add := copy_inst(i, 0)
 	if i.b < 0 { add.sub = i.sub + 1 }
-	add.b = ir_reg(f.nv)
+	add.b = ir.reg(f.nv)
 	append(made, add)
 	return true
 }

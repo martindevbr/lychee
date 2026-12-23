@@ -2,12 +2,7 @@
 // and stack traces.
 
 import "std/host"
-import "../ir/ir.lych"
-import "state.lych"
-import "code.lych"
-import "shadow.lych"
-import "check.lych"
-import "secret.lych"
+import "../ir"
 
 // Functions without a body for the interpreter: machine code in a native program, or, from
 // VN_NEW on, the allocator, which the checking mode replaces.
@@ -37,7 +32,7 @@ const VN_TAIL_UP = 27
 const VN_ROOM = 28
 const VN_RAW_UNSET = 29
 
-fn vm_native_of(name str, check bool) int {
+fn native_of(name str, check bool) int {
 	if !starts_with(name, "__") { return VN_NONE }
 	if check {
 		k := _index(["__alloc", "__raw", "__salloc", "__chunk"], name)
@@ -68,11 +63,11 @@ fn _index(names []str, name str) int {
 
 // Calls function f in the current thread: a native answers at once, any other function gets a
 // new frame. dst and err are registers of the caller, or -1.
-fn vm_call(vm Vm, f int, args []int, dst int, err int, guard int) {
+fn call(vm Vm, f int, args []int, dst int, err int, guard int) {
 	th := vm_me(vm)
 	kind := vm.natives[f]
 	if kind >= VN_NEW {
-		vm_checked_native(vm, kind, args, dst)
+		checked_native(vm, kind, args, dst)
 		return
 	}
 	if kind != VN_NONE {
@@ -82,19 +77,19 @@ fn vm_call(vm Vm, f int, args []int, dst int, err int, guard int) {
 	if vm.funcs[f] == none {
 		name := vm.cx.prog.funcs[f].name
 		while ends_with(name, "'") { name = name[..len(name) - 1] }
-		m := vm_text_object(vm, "the playground cannot call '${name}' (a function of a system library)")
-		vm_call(vm, vm.trap, [m, vm_text_object(vm, "playground")], -1, -1, 0)
+		m := text_object(vm, "the playground cannot call '${name}' (a function of a system library)")
+		call(vm, vm.trap, [m, text_object(vm, "playground")], -1, -1, 0)
 		return
 	}
 	depth := th.used / VF_SIZE
-	if depth >= VM_MAX_FRAMES && !th.overflow {
+	if depth >= MAX_FRAMES && !th.overflow {
 		th.overflow = true
 		// The function that did not fit is the first line of the trace, as in native programs.
 		_frame(vm, th, f, [], dst, err, guard)
-		vm_fault(vm, "stack overflow")
+		fault(vm, "stack overflow")
 		return
 	}
-	if depth >= VM_MAX_FRAMES + 10000 {
+	if depth >= MAX_FRAMES + 10000 {
 		flush()
 		print_err("trap: stack overflow while reporting a stack overflow\n")
 		exit(2)
@@ -102,16 +97,16 @@ fn vm_call(vm Vm, f int, args []int, dst int, err int, guard int) {
 	_frame(vm, th, f, args, dst, err, guard)
 }
 
-fn _frame(vm Vm, th VmThread, f int, args []int, dst int, err int, guard int) {
-	if vm.starts[f] < 0 { vm_decode(vm, f) }
+fn _frame(vm Vm, th Thread, f int, args []int, dst int, err int, guard int) {
+	if vm.starts[f] < 0 { decode(vm, f) }
 	code := vm.code
 	start := vm.starts[f]
 	size := code[start - 1]
 	n := code[start - 2]
-	base := vm_top(th, VF_BASE) + vm_top(th, VF_REGS)
+	base := top(th, VF_BASE) + top(th, VF_REGS)
 	while len(th.regs) < base + size { append(th.regs, 0) }
 	for k in 0..min(n, len(args)) { th.regs[base + code[start - 2 - n + k]] = args[k] }
-	if vm.secrets.on { vm_secret_frame(vm, th, base, size, map(code[start - 2 - n..start - 2], r => r)) }
+	if vm.secrets.on { secret_frame(vm, th, base, size, map(code[start - 2 - n..start - 2], r => r)) }
 	at := vm_push(th)
 	fr := th.frames
 	fr[at + VF_FUNC] = f
@@ -127,34 +122,34 @@ fn _frame(vm Vm, th VmThread, f int, args []int, dst int, err int, guard int) {
 // the main loop leaves out, the end of a thread and of what `__guard` started.
 fn vm_return(vm Vm, v int, e int) {
 	th := vm_me(vm)
-	base := vm_top(th, VF_BASE)
-	guard := vm_top(th, VF_GUARD)
-	dst := vm_top(th, VF_DST)
-	err := vm_top(th, VF_ERR)
+	base := top(th, VF_BASE)
+	guard := top(th, VF_GUARD)
+	dst := top(th, VF_DST)
+	err := top(th, VF_ERR)
 	th.used -= VF_SIZE
-	if guard != 0 { vm_put(vm, guard + 8, 0) }
+	if guard != 0 { put(vm, guard + 8, 0) }
 	if th.used == 0 {
-		if vm.cur == 0 { vm.ended = true } else { vm_end_thread(vm) }
+		if vm.cur == 0 { vm.ended = true } else { end_thread(vm) }
 		return
 	}
-	if v >= 0 { vm_give(th, dst, th.regs[base + v]) }
-	if e >= 0 { vm_give(th, err, th.regs[base + e]) }
+	if v >= 0 { give(th, dst, th.regs[base + v]) }
+	if e >= 0 { give(th, err, th.regs[base + e]) }
 }
 
-fn vm_end_thread(vm Vm) {
+fn end_thread(vm Vm) {
 	th := vm_me(vm)
 	th.done = true
 	th.frames = make([]int, 0)
 	th.used = 0
 	th.regs = make([]int, 0)
 	if th.ctid != 0 {
-		vm_put_half(vm, th.ctid, 0)
-		vm_wake(vm, th.ctid, len(vm.threads))
+		put_half(vm, th.ctid, 0)
+		wake(vm, th.ctid, len(vm.threads))
 	}
 }
 
 // Wakes at most n threads that sleep on a word; how many.
-fn vm_wake(vm Vm, a int, n int) int {
+fn wake(vm Vm, a int, n int) int {
 	k := 0
 	for t in vm.threads {
 		if k < n && t.wait == a {
@@ -166,7 +161,7 @@ fn vm_wake(vm Vm, a int, n int) int {
 	return k
 }
 
-fn _native(vm Vm, th VmThread, kind int, args []int, dst int, err int) {
+fn _native(vm Vm, th Thread, kind int, args []int, dst int, err int) {
 	a := 0
 	b := 0
 	c := 0
@@ -176,56 +171,56 @@ fn _native(vm Vm, th VmThread, kind int, args []int, dst int, err int) {
 	if kind == VN_SETGB {
 		th.gb = a
 	} else if kind == VN_GSIZE {
-		vm_give(th, dst, vm.nglobals * 8)
+		give(th, dst, vm.nglobals * 8)
 	} else if kind == VN_XCHG || kind == VN_CAS || kind == VN_XADD {
-		if vm_may(vm, a, 8, VU_READ) < 0 {
-			vm_fault(vm, "invalid memory access")
+		if may(vm, a, 8, VU_READ) < 0 {
+			fault(vm, "invalid memory access")
 			return
 		}
-		old := vm_word(vm, a)
-		if kind == VN_XCHG { vm_put(vm, a, b) }
-		if kind == VN_CAS && old == b { vm_put(vm, a, c) }
-		if kind == VN_XADD { vm_put(vm, a, wrapping_add(old, b)) }
-		vm_give(th, dst, old)
+		old := word(vm, a)
+		if kind == VN_XCHG { put(vm, a, b) }
+		if kind == VN_CAS && old == b { put(vm, a, c) }
+		if kind == VN_XADD { put(vm, a, wrapping_add(old, b)) }
+		give(th, dst, old)
 	} else if kind == VN_ZERO {
-		vm_give(th, dst, 0)
+		give(th, dst, 0)
 	} else if kind == VN_STOP_WORD {
-		vm_give(th, dst, vm.stop_word)
+		give(th, dst, vm.stop_word)
 	} else if kind == VN_TRACE {
-		vm_give(th, dst, vm_text_object(vm, vm_trace(vm, false)))
+		give(th, dst, text_object(vm, trace(vm, false)))
 	} else if kind == VN_GUARD {
 		// __guard(rec, f, a): f(a), where f is a function value; the value itself is the hidden
 		// last argument of the call.
 		f := -1
-		if vm_may(vm, b, 8, VU_READ) >= 0 { f = vm_func_at(vm, vm_word(vm, b)) }
-		if f < 0 { vm_fault(vm, "invalid memory access") } else { vm_call(vm, f, [c, b], dst, err, a) }
+		if may(vm, b, 8, VU_READ) >= 0 { f = func_at(vm, word(vm, b)) }
+		if f < 0 { fault(vm, "invalid memory access") } else { call(vm, f, [c, b], dst, err, a) }
 	} else if kind == VN_UNWIND {
 		_unwind(vm, th, a)
 	} else if kind == VN_CLONE {
 		// __clone(flags, stack, ptid, entry): the new thread calls entry([stack]).
-		f := vm_func_at(vm, args[3])
-		if f < 0 || vm_may(vm, b, 8, VU_READ) < 0 {
-			vm_fault(vm, "invalid memory access")
+		f := func_at(vm, args[3])
+		if f < 0 || may(vm, b, 8, VU_READ) < 0 {
+			fault(vm, "invalid memory access")
 			return
 		}
 		tid := vm.next_tid
 		vm.next_tid += 1
-		vm_put_half(vm, c, tid)
-		append(vm.threads, vm_thread(0, c))
+		put_half(vm, c, tid)
+		append(vm.threads, thread(0, c))
 		me := vm.cur
 		vm.cur = len(vm.threads) - 1
-		vm_call(vm, f, [vm_word(vm, b)], -1, -1, 0)
+		call(vm, f, [word(vm, b)], -1, -1, 0)
 		vm.cur = me
-		vm_give(th, dst, tid)
+		give(th, dst, tid)
 	} else if kind == VN_EXIT_THREAD {
-		if vm.check { vm_end_heap(vm, th.gb) }
-		vm_unmap(vm, a, max(b, 0))
-		vm_end_thread(vm)
+		if vm.check { end_heap(vm, th.gb) }
+		unmap(vm, a, max(b, 0))
+		end_thread(vm)
 	}
 }
 
 // Goes back to the frame that `__guard` started with this record, and out of it.
-fn _unwind(vm Vm, th VmThread, rec int) {
+fn _unwind(vm Vm, th Thread, rec int) {
 	at := th.used - VF_SIZE
 	while at >= 0 && th.frames[at + VF_GUARD] != rec { at -= VF_SIZE }
 	if at < 0 { return }
@@ -233,28 +228,28 @@ fn _unwind(vm Vm, th VmThread, rec int) {
 	err := th.frames[at + VF_ERR]
 	th.used = at
 	th.overflow = false
-	vm_give(th, dst, 0)
-	vm_give(th, err, 0)
-	vm_put(vm, rec + 8, 1)
+	give(th, dst, 0)
+	give(th, err, 0)
+	put(vm, rec + 8, 1)
 }
 
 // ---- instructions that seldom run ----
 
 // Takes or drops a reference where the quick way did not work: the header is not one.
 fn vm_count(vm Vm, p int, drop bool) {
-	c := vm_half(vm, p - 8)
+	c := half(vm, p - 8)
 	if c < 0 {
-		vm_fault(vm, "invalid memory access")
+		fault(vm, "invalid memory access")
 		return
 	}
 	if !drop {
-		vm_put_half(vm, p - 8, c + 1)
+		put_half(vm, p - 8, c + 1)
 		return
 	}
-	vm_put_half(vm, p - 8, c - 1)
+	put_half(vm, p - 8, c - 1)
 	if (c - 1) & 0xFFFFFFFF == 0 {
-		vm_set_top(vm_me(vm), VF_AT, 0)
-		vm_call(vm, vm.free, [p], -1, -1, 0)
+		set_top(vm_me(vm), VF_AT, 0)
+		call(vm, vm.free, [p], -1, -1, 0)
 	}
 }
 
@@ -263,14 +258,14 @@ fn vm_block(vm Vm, copy bool, a int, b int, c int) {
 	n := b
 	if copy { n = c }
 	if n <= 0 { return }
-	to := vm_may(vm, a, n, VU_WRITE_MANY)
+	to := may(vm, a, n, VU_WRITE_MANY)
 	if to < 0 {
-		vm_fault(vm, "invalid memory access")
+		fault(vm, "invalid memory access")
 	} else if !copy {
 		mem_fill(vm.mem, to, n, c & 255)
 	} else {
-		from := vm_may(vm, b, n, VU_READ_MANY)
-		if from < 0 { vm_fault(vm, "invalid memory access") } else { mem_copy(vm.mem, to, vm.mem, from, n) }
+		from := may(vm, b, n, VU_READ_MANY)
+		if from < 0 { fault(vm, "invalid memory access") } else { mem_copy(vm.mem, to, vm.mem, from, n) }
 	}
 }
 
@@ -278,22 +273,22 @@ fn vm_block(vm Vm, copy bool, a int, b int, c int) {
 
 // Stops the current thread with a runtime error, `__trap(message, place)`, given by the numbers
 // of their static texts.
-fn vm_trap(vm Vm, msg int, place int) {
-	at := vm.cx.statics.place_pos[ir_place(place)] or 0
-	vm_set_top(vm_me(vm), VF_AT, at | (ir_copy(place) << 32))
-	vm_call(vm, vm.trap, [vm.statics[msg], vm.statics[ir_place(place)]], -1, -1, 0)
+fn trap(vm Vm, msg int, place int) {
+	at := vm.cx.statics.place_pos[ir.place(place)] or 0
+	set_top(vm_me(vm), VF_AT, at | (ir.ir_copy(place) << 32))
+	call(vm, vm.trap, [vm.statics[msg], vm.statics[ir.place(place)]], -1, -1, 0)
 }
 
 // A fault that the processor would raise: `__fault(what, sp, pc)`. In the checking mode one that
 // comes from a refused access ends the program with a report instead.
-fn vm_fault(vm Vm, what str) {
-	if vm.check { vm_check_bad(vm) }
-	vm_call(vm, vm.fault, [vm_text_object(vm, what), 0, 0], -1, -1, 0)
+fn fault(vm Vm, what str) {
+	if vm.check { check_bad(vm) }
+	call(vm, vm.fault, [text_object(vm, what), 0, 0], -1, -1, 0)
 }
 
 // The calls that led to where the current thread is, as `__trace` in the prelude writes them;
 // with `all`, those of the runtime too.
-fn vm_trace(vm Vm, all bool) str {
+fn trace(vm Vm, all bool) str {
 	th := vm_me(vm)
 	out := make([]byte, 0)
 	last := ""
@@ -305,8 +300,8 @@ fn vm_trace(vm Vm, all bool) str {
 	if at >= 0 { pos = th.frames[at + VF_AT] }
 	while at >= 0 {
 		// The copy that the place is in comes first, then the one around it, then the function.
-		copy := ir_copy(pos)
-		shown_at := ir_place(pos)
+		copy := ir.ir_copy(pos)
+		shown_at := ir.place(pos)
 		f := th.frames[at + VF_FUNC]
 		if copy != 0 {
 			f = vm.copies.funcs[copy]

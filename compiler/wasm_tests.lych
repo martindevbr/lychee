@@ -4,34 +4,29 @@
 // tests/tools/wasm.py compares whole programs with native ones.
 
 import "std/fs"
-import "check/check.lych"
-import "ir/ir.lych"
-import "syntax/lexer.lych"
-import "load/load.lych"
-import "lower/lower.lych"
-import "lower/missing.lych"
-import "lower/state.lych"
-import "native/bytes.lych"
-import "opt/inline.lych"
-import "load/target.lych"
-import "wasm/wasm.lych"
-import "wasm/cfg.lych"
-import "wasm/code.lych"
+import "check"
+import "ir"
+import "load"
+import "lower"
+import "native"
+import "opt"
+import "syntax"
+import "wasm"
 
-fn wt_front(src str, mode int) !LwCx {
-	r := px_load_source("test.lych", src, mode, "std")
+fn wt_front(src str, mode int) !lower.Cx {
+	r := load.load_source("test.lych", src, mode, "std")
 	diags := r.diags
 	if len(diags) == 0 {
-		out := px_check(r.prog)
+		out := check.check(r.prog)
 		diags = out.diags
-		if len(diags) == 0 { return lw_new(out.prog) }
+		if len(diags) == 0 { return lower.new(out.prog) }
 	}
-	fail px_diag_text(diags[0])
+	fail syntax.diag_text(diags[0])
 }
 
 fn wt_module(src str) ![]byte {
-	cx := wt_front(src, LD_BUILD + LD_WASM)?
-	return wm_generate(wm_prepare(cx, lw_program(cx)))
+	cx := wt_front(src, load.BUILD + load.WASM)?
+	return wasm.generate(wasm.prepare(cx, lower.program(cx)))
 }
 
 // Whether a module has the code for threads.
@@ -64,71 +59,71 @@ fn wt_run(module []byte) !str {
 const WT_REGS = 4
 const WT_FUEL = 4
 
-fn wt_bin(sub int, d int, a int, b int) IrInst {
-	return IrInst{op: IR_BIN, sub: sub, d: d, a: a, b: b}
+fn wt_bin(sub int, d int, a int, b int) ir.Inst {
+	return ir.Inst{op: ir.IR_BIN, sub: sub, d: d, a: a, b: b}
 }
 
-fn wt_graph(name str) IrFunc {
-	// Not ir_reg(4): a constant cannot look like a register (see ir_reg).
-	reg := map([0, 1, 2, 3, 4], r => ir_reg(r))
+fn wt_graph(name str) ir.Func {
+	// Not ir.reg(4): a constant cannot look like a register (see ir.reg).
+	reg := map([0, 1, 2, 3, 4], r => ir.reg(r))
 	n := 2 + random(11)
-	blocks := make([]IrBlock, 0)
+	blocks := make([]ir.Block, 0)
 	// Block 0 jumps to some node. Node k is block 2k + 1, which counts and computes, and 2k + 2,
 	// which jumps; the last block returns.
 	last := 2 * n + 1
-	append(blocks, IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: 1 + 2 * random(n)}]})
+	append(blocks, ir.Block{insts: [ir.Inst{op: ir.IR_JMP, d: -1, x: 1 + 2 * random(n)}]})
 	for k in 0..n {
-		insts := [wt_bin(IB_SUB, WT_FUEL, reg[WT_FUEL], 1)]
+		insts := [wt_bin(ir.IB_SUB, WT_FUEL, reg[WT_FUEL], 1)]
 		for _ in 0..1 + random(3) {
 			d := random(WT_REGS)
-			append(insts, wt_bin([IB_ADD, IB_MUL, IB_XOR, IB_SUB][random(4)], d, reg[random(WT_REGS)], reg[random(WT_REGS)]))
-			append(insts, wt_bin(IB_ADD, d, reg[d], 2 * k + 1))
+			append(insts, wt_bin([ir.IB_ADD, ir.IB_MUL, ir.IB_XOR, ir.IB_SUB][random(4)], d, reg[random(WT_REGS)], reg[random(WT_REGS)]))
+			append(insts, wt_bin(ir.IB_ADD, d, reg[d], 2 * k + 1))
 		}
-		append(insts, IrInst{op: IR_BR, sub: CC_LT, d: -1, a: reg[WT_FUEL], b: 0, x: last, y: 2 * k + 2})
-		append(blocks, IrBlock{insts: insts})
+		append(insts, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: reg[WT_FUEL], b: 0, x: last, y: 2 * k + 2})
+		append(blocks, ir.Block{insts: insts})
 		to := 1 + 2 * random(n)
 		if random(4) == 0 {
-			append(blocks, IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: to}]})
+			append(blocks, ir.Block{insts: [ir.Inst{op: ir.IR_JMP, d: -1, x: to}]})
 		} else {
 			other := 1 + 2 * random(n)
-			append(blocks, IrBlock{insts: [IrInst{op: IR_BR, sub: random(10), d: -1, a: reg[random(WT_REGS)], b: reg[random(WT_REGS)], x: to, y: other}]})
+			append(blocks, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: random(10), d: -1, a: reg[random(WT_REGS)], b: reg[random(WT_REGS)], x: to, y: other}]})
 		}
 	}
-	insts := make([]IrInst, 0)
-	for r in 1..WT_REGS { append(insts, wt_bin(IB_XOR, 0, reg[0], reg[r])) }
-	append(insts, IrInst{op: IR_RET, d: -1, a: reg[0], x: 1})
-	append(blocks, IrBlock{insts: insts})
+	insts := make([]ir.Inst, 0)
+	for r in 1..WT_REGS { append(insts, wt_bin(ir.IB_XOR, 0, reg[0], reg[r])) }
+	append(insts, ir.Inst{op: ir.IR_RET, d: -1, a: reg[0], x: 1})
+	append(blocks, ir.Block{insts: insts})
 	if random(3) == 0 {
 		// The first block is a node: jumps go to it as well.
-		for b in blocks { wc_retarget(b.insts[len(b.insts) - 1], 1, 0) }
+		for b in blocks { wasm.retarget(b.insts[len(b.insts) - 1], 1, 0) }
 		blocks[0] = blocks[1]
-		blocks[1] = IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: 0}]}
+		blocks[1] = ir.Block{insts: [ir.Inst{op: ir.IR_JMP, d: -1, x: 0}]}
 	}
-	return IrFunc{name: name, params: [0, 1, 2, 3, WT_FUEL], blocks: blocks, nv: WT_FUEL + 1}
+	return ir.Func{name: name, params: [0, 1, 2, 3, WT_FUEL], blocks: blocks, nv: WT_FUEL + 1}
 }
 
 // What the function gives.
-fn wt_eval(f IrFunc, args []int) int {
+fn wt_eval(f ir.Func, args []int) int {
 	regs := args[..]
 	at := 0
 	while true {
 		for i in f.blocks[at].insts {
 			x := i.a
 			y := i.b
-			if ir_is_reg(x) { x = regs[ir_num(x)] }
-			if ir_is_reg(y) { y = regs[ir_num(y)] }
-			if i.op == IR_RET { return x }
-			if i.op == IR_JMP {
+			if ir.is_reg(x) { x = regs[ir.num(x)] }
+			if ir.is_reg(y) { y = regs[ir.num(y)] }
+			if i.op == ir.IR_RET { return x }
+			if i.op == ir.IR_JMP {
 				at = i.x
-			} else if i.op == IR_BR {
-				if ir_eval(i.sub, x, y) { at = i.x } else { at = i.y }
+			} else if i.op == ir.IR_BR {
+				if ir.eval(i.sub, x, y) { at = i.x } else { at = i.y }
 			} else {
 				v := x
-				if i.op == IR_BIN {
-					if i.sub == IB_ADD { v = wrapping_add(x, y) }
-					if i.sub == IB_SUB { v = wrapping_sub(x, y) }
-					if i.sub == IB_MUL { v = wrapping_mul(x, y) }
-					if i.sub == IB_XOR { v = x ^ y }
+				if i.op == ir.IR_BIN {
+					if i.sub == ir.IB_ADD { v = wrapping_add(x, y) }
+					if i.sub == ir.IB_SUB { v = wrapping_sub(x, y) }
+					if i.sub == ir.IB_MUL { v = wrapping_mul(x, y) }
+					if i.sub == ir.IB_XOR { v = x ^ y }
 				}
 				regs[i.d] = v
 			}
@@ -137,19 +132,19 @@ fn wt_eval(f IrFunc, args []int) int {
 	return 0
 }
 
-// Builds a program of n random functions, with and without wasm_loops.lych, and compares what
+// Builds a program of n random functions, with and without wasm/loops.lych, and compares what
 // it prints with wt_eval. Returns how many had a loop with several entries.
 fn wt_graphs(n int) !int {
 	src := make([]byte, 0)
 	push(src, "fn main() {\n")
-	graphs := make([]IrFunc, 0)
+	graphs := make([]ir.Func, 0)
 	want := make([]byte, 0)
 	odd := 0
 	while len(graphs) < n {
 		k := len(graphs)
 		f := wt_graph("g${k}")
 		xs := [random(1000) - 500, random(100), 7, 1, 40 + random(200)]
-		if !wc_graph(op_copy(f), WcShape{}) { odd += 1 }
+		if !wasm.graph(opt.op_copy(f), wasm.WcShape{}) { odd += 1 }
 		append(graphs, f)
 		push(src, "\tprintln(g${k}(${join(xs, ", ")}))\n")
 		push(want, "${wt_eval(f, xs)}\n")
@@ -158,18 +153,18 @@ fn wt_graphs(n int) !int {
 	// Bodies that are not inlined, to be replaced.
 	for k in 0..n { push(src, "fn g${k}(a int, b int, c int, d int, e int) int {\n\tprintln(a)\n\tprintln(b)\n\tprintln(a, b)\n\tprintln(b, a)\n\treturn a\n}\n") }
 	for split in [true, false] {
-		cx := wt_front(str(src), LD_BUILD + LD_WASM)?
-		p := wm_prepare(cx, lw_program(cx))
-		for k, f in graphs { p.funcs[cx.index["g${k}"]] = op_copy(f) }
-		g := wm_new(p, split)
-		got := wt_run(wm_finish(g))?
+		cx := wt_front(str(src), load.BUILD + load.WASM)?
+		p := wasm.prepare(cx, lower.program(cx))
+		for k, f in graphs { p.funcs[cx.index["g${k}"]] = opt.op_copy(f) }
+		g := wasm.wm_new(p, split)
+		got := wt_run(wasm.finish(g))?
 		if got != str(want) {
 			a := split_lines(str(want))
 			b := split_lines(got)
 			for k, line in a {
 				if k >= len(b) || line != b[k] {
 					out := make([]byte, 0)
-					ir_dump(graphs[k], cx.names, out)
+					ir.dump(graphs[k], cx.names, out)
 					fail "graph ${k}, wasm_loops ${split}: expected ${line}\n${out}"
 				}
 			}
@@ -197,13 +192,13 @@ fn main() ! {
 
 test "numbers in LEB128" {
 	b := make([]byte, 0)
-	wm_u(b, 624485)
-	wm_s(b, -123456)
-	wm_s(b, 63)
-	wm_s(b, 64)
-	wm_s(b, -64)
-	wm_s(b, 1 << 63)
-	assert xm_hex_text(b) == "e5 8e 26 c0 bb 78 3f c0 00 40 80 80 80 80 80 80 80 80 80 7f"
+	wasm.u(b, 624485)
+	wasm.wm_s(b, -123456)
+	wasm.wm_s(b, 63)
+	wasm.wm_s(b, 64)
+	wasm.wm_s(b, -64)
+	wasm.wm_s(b, 1 << 63)
+	assert native.hex_text(b) == "e5 8e 26 c0 bb 78 3f c0 00 40 80 80 80 80 80 80 80 80 80 7f"
 }
 
 test "random graphs" {
@@ -218,15 +213,15 @@ test "hello world stays small" {
 }
 
 test "what WebAssembly lacks is an error in the user's file" {
-	cx := wt_front("import \"std/http\"\nfn work(n int) { println(n) }\nfn main() ! {\n\tt := spawn(work, 1)\n\twait(t)\n\tr := http_get(\"http://x\")?\n\tprintln(r.body, run(\"ls\")?.out)\n}\n", LD_BUILD + LD_WASM)?
-	texts := map(tg_missing(cx, tg_of(LD_WASM)), d => px_diag_text(d))
+	cx := wt_front("import \"std/http\"\nfn work(n int) { println(n) }\nfn main() ! {\n\tt := spawn(work, 1)\n\twait(t)\n\tr := http_get(\"http://x\")?\n\tprintln(r.body, run(\"ls\")?.out)\n}\n", load.BUILD + load.WASM)?
+	texts := map(lower.missing(cx, load.of(load.WASM)), d => syntax.diag_text(d))
 	assert len(texts) == 2
 	assert starts_with(texts[0], "test.lych:7:18 E051 'run' needs other programs, which a program for WebAssembly does not have | fix: ")
 	assert starts_with(texts[1], "test.lych:6:7 E051 'http_get' needs sockets")
 	// The same program is fine for a system that has them.
-	assert len(tg_missing(cx, tg_of(LD_LINUX))) == 0
-	cx = wt_front("import \"std/fs\"\nimport \"std/proc\"\nfn main() ! {\n\tp := proc_start([\"x\"], RunOptions{})?\n\tproc_stop(p, 0)\n\tprintln(proc_wait(p, 0), proc_use(p), proc_born(1))\n\tprintln(memory_free())\n\tlock_file(\"x\", 0)?\n\treplace_file(\"x\", str(file_size(\"x\")?))?\n}\n", LD_BUILD + LD_WASM)?
-	texts = map(tg_missing(cx, tg_of(LD_WASM)), d => px_diag_text(d))
+	assert len(lower.missing(cx, load.of(load.LINUX))) == 0
+	cx = wt_front("import \"std/fs\"\nimport \"std/proc\"\nfn main() ! {\n\tp := proc_start([\"x\"], RunOptions{})?\n\tproc_stop(p, 0)\n\tprintln(proc_wait(p, 0), proc_use(p), proc_born(1))\n\tprintln(memory_free())\n\tlock_file(\"x\", 0)?\n\treplace_file(\"x\", str(file_size(\"x\")?))?\n}\n", load.BUILD + load.WASM)?
+	texts = map(lower.missing(cx, load.of(load.WASM)), d => syntax.diag_text(d))
 	assert len(texts) == 7
 	assert starts_with(texts[0], "test.lych:4:7 E051 'proc_start' needs other programs")
 	assert starts_with(texts[5], "test.lych:7:10 E051 'memory_free' needs the memory of a machine")
@@ -376,18 +371,18 @@ fn main() {
 	assert contains(r, "trap: every thread is waiting for another one (deadlock)")
 }
 
-// The functions of a layer that take the place of others are listed in target.lych: a list that does
+// The functions of a layer that take the place of others are listed in load/target.lych: a list that does
 // not fit the library must not go unnoticed, and the name of a helper means nothing.
 test "what a system layer replaces fits the library" {
-	for mode in [LD_WASM, LD_CHIP, LD_CHIP + LD_S3, LD_LINUX + LD_ARM] { assert len(ld_start("std", mode).diags) == 0 }
-	l := ld_start("std", LD_WASM)
+	for mode in [load.WASM, load.CHIP, load.CHIP + load.S3, load.LINUX + load.ARM] { assert len(load.ld_start("std", mode).diags) == 0 }
+	l := load.ld_start("std", load.WASM)
 	names := map(l.prog.funcs, f => f.name)
 	// The heap has a __block, and the threads have a __thr_block of their own.
 	assert contains(names, "__block") && contains(names, "__thr_block")
-	ld_replace(l, "__thr_", "sel_wait block", false)
+	load.ld_replace(l, "__thr_", "sel_wait block", false)
 	assert len(l.diags) == 1 && contains(l.diags[0].msg, "__thr_block has other parameters")
-	ld_replace(l, "__thr_", "no_such_name", false)
+	load.ld_replace(l, "__thr_", "no_such_name", false)
 	assert contains(l.diags[1].msg, "the library has no __thr_no_such_name")
-	ld_replace(l, "__thr_", "answer", false)
+	load.ld_replace(l, "__thr_", "answer", false)
 	assert contains(l.diags[2].msg, "for __thr_answer to replace")
 }

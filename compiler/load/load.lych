@@ -8,41 +8,31 @@
 // the `__` intrinsics and globals.
 
 import "std/fs"
-import "../syntax/ast.lych"
-import "../check/state.lych"
-import "../check/tree.lych"
-import "../syntax/fixes.lych"
-import "../syntax/lexer.lych"
-import "dir.lych"
-import "names.lych"
-import "parse.lych"
-import "../syntax/parser.lych"
-import "../paths/paths.lych"
-import "pkg.lych"
-import "std_files.lych"
-import "target.lych"
-import "../tree/tast.lych"
+import "../check"
+import "../paths"
+import "../syntax"
+import "../tree"
 
-const LD_BUILD = 0
-const LD_TEST = 1
-const LD_CHECK = 2
+const BUILD = 0
+const TEST = 1
+const CHECK = 2
 // added to a mode: the program is for Linux
-const LD_LINUX = 4
+const LINUX = 4
 // the program is for WebAssembly
-const LD_WASM = 8
+const WASM = 8
 // added to a mode: every function of the library is checked, as with LYCHEE_CHECK=all
-const LD_ALL = 16
-// the program is for a chip: the ESP32-C3, or with LD_S3 the ESP32-S3
-const LD_CHIP = 32
+const ALL = 16
+// the program is for a chip: the ESP32-C3, or with S3 the ESP32-S3
+const CHIP = 32
 // the main file may use the raw intrinsics, in the checking mode of the interpreter only
-const LD_RAW = 64
+const RAW = 64
 // the main file is read with the files beside it, as a package
-const LD_PACKAGE = 128
-// added to LD_CHIP: the chip is the ESP32-S3
-const LD_S3 = 256
+const PACKAGE = 128
+// added to CHIP: the chip is the ESP32-S3
+const S3 = 256
 
-struct PxLoader {
-	prog PxProgram
+struct Loader {
+	prog check.Program
 	// standard modules and imported files already loaded
 	seen []str
 	// names of the test blocks, in order
@@ -51,48 +41,48 @@ struct PxLoader {
 	core map[str]bool
 	// directory of the standard library files, or "" for the ones inside this program
 	std_dir str
-	target PxTarget
+	target Target
 	// index of the main file: it follows the files of ld_base
 	main_file int
-	diags []PxDiag
+	diags []syntax.Diag
 	// per file: its imports of user files
-	links [][]PxLink
+	links [][]check.Link
 	// file index of every user file loaded, by its key
 	user_ids map[str]int
 	// directories that an import named, by their key
 	dirs map[str]bool
 	// directory of the main file, where the search for lychee.mod starts
 	main_dir str
-	pkg PxPkg
+	pkg Pkg
 	// the name that the import read last gives a package, or ""
 	named str
 	// set by the language server: errors do not stop loading, and open documents replace files
-	ide ?LdIde
+	ide ?Ide
 	// the parses of library files, by name, for the next program that the same command loads
-	kept map[str]LdParse
+	kept map[str]Parse
 }
 
 // Packages: the project of the main file, read at the first package import, and the cache.
-struct PxPkg {
+struct Pkg {
 	read bool
-	project ?PkProject
+	project ?Project
 	// packages whose hash was checked
 	verified []str
 	// the cache directory, or "" for the one of the environment
 	cache str
 }
 
-struct PxLoaded {
-	prog PxProgram
-	diags []PxDiag
+struct Loaded {
+	prog check.Program
+	diags []syntax.Diag
 }
 
 // Index of the main file in a program for Windows or Linux, which is what the language server
-// reads: it follows the files of ld_base. PxLoader.main_file has it for every target.
-const LD_MAIN_FILE = 21
+// reads: it follows the files of ld_base. Loader.main_file has it for every target.
+const MAIN_FILE = 21
 
 // The files that every program for a system starts with: the prelude and the system layer.
-fn ld_base(t PxTarget) []str {
+fn ld_base(t Target) []str {
 	files := ["prelude", "prelude_channels", "prelude_copies", "prelude_decimals", "prelude_floats", "prelude_format", "prelude_heap", "prelude_large", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
 	for f in t.layer { append(files, f) }
 	return files
@@ -101,32 +91,32 @@ fn ld_base(t PxTarget) []str {
 // Modules that other standard modules import and that `available:` does not list: parts of a
 // module, named module_part, std/host and std/x509. std/tls has one source per target. std/js is only for
 // programs that run inside JavaScript.
-fn ld_std_hidden() []str {
+fn std_hidden() []str {
 	return ["std/http_client", "std/x509", "std/host", "std/tls13", "std/tls", "std/js", "std/chip", "std/http_serve", "std/http_tls", "std/http_conn", "std/http_upload", "std/http_file", "std/web_session", "std/web_answer", "std/ws_send", "std/ws_receive", "std/db_pages", "std/db_tree", "std/db_log", "std/db_rows", "std/db_tables", "std/json_typed", "std/crypto_sha512", "std/crypto_gcm", "std/crypto_chacha", "std/crypto_aes", "std/crypto_x25519", "std/crypto_bignum", "std/crypto_rsa", "std/crypto_ecdsa", "std/crypto_sign", "std/crypto_password", "std/x509_verify", "std/x509_pem", "std/tls13_records", "std/tls13_handshake", "std/template_html", "std/regex_parse", "std/regex_run", "std/math_trig", "std/math_int", "std/linalg_loops", "std/linalg_solve", "std/linalg_eigen", "std/solve_calculus", "std/solve_minima", "std/compress_sums", "std/compress_inflate", "std/compress_huffman", "std/compress_deflate", "std/compress_formats", "std/zip_read", "std/zip_write", "std/http_gzip", "std/big_mul", "std/big_ntt", "std/big_div", "std/big_mod", "std/big_text", "std/big_frac", "std/time_dates", "std/time_text", "std/time_zone", "std/time_zone_data", "std/x509_request", "std/http_acme", "std/crypto_rsa_sign", "std/db_spill", "std/db_compact", "std/db_group", "std/net_conn", "std/net_udp", "std/net_bytes", "std/http_stream", "std/tls_client", "std/tls_trust", "std/tls_windows_shared", "std/chip_i2c", "std/chip_spi", "std/mail_text", "std/mail_form", "std/mail_dkim", "std/mail_smtp", "std/postgres_wire", "std/postgres_conn", "std/postgres_values", "std/postgres_pool", "std/postgres_md5", "std/csv_read", "std/xlsx_read", "std/xlsx_write", "std/xlsx_values", "std/xlsx_xml", "std/bus_wires", "std/bus_tape", "std/log_metrics", "std/jobs_times", "std/special_inc", "std/stats_dist", "std/stats_random", "std/stats_tests", "std/fourier_run", "std/fourier_signal", "std/json_rows", "std/linalg_house", "std/linalg_eig", "std/linalg_schur", "std/linalg_deflate", "std/linalg_qr", "std/linalg_waves", "std/linalg_svd", "std/linalg_expm", "std/complex", "std/linalg_divide", "std/sparse_solve", "std/sparse_direct", "std/solve_stiff", "std/solve_linprog", "std/solve_spline", "std/solve_fit", "std/json_text", "std/math_fma", "std/stats_sums", "std/linalg_divide_svd", "std/db_found", "std/ai_send", "std/ai_read", "std/ai_call"]
 }
 
-fn ld_std_modules() []str {
+fn std_modules() []str {
 	return ["std/http", "std/fs", "std/json", "std/math", "std/time", "std/encoding", "std/hash", "std/csv", "std/regex", "std/template", "std/url", "std/crypto", "std/db", "std/web", "std/ws", "std/heap", "std/deque", "std/linalg", "std/solve", "std/special", "std/stats", "std/fourier", "std/compress", "std/zip", "std/args", "std/big", "std/decimal", "std/net", "std/proc", "std/log", "std/jobs", "std/postgres", "std/mail", "std/ai", "std/xlsx", "std/bus", "std/bmi270", "std/st7789", "std/sparse"]
 }
 
-fn ld_diag(l PxLoader, file str, pos int, code str, msg str, fix str) {
-	append(l.diags, PxDiag{file: file, line: px_pos_line(pos), col: px_pos_col(pos), code: code, msg: msg, fix: fix})
+fn diag(l Loader, file str, pos int, code str, msg str, fix str) {
+	append(l.diags, syntax.Diag{file: file, line: tree.pos_line(pos), col: tree.pos_col(pos), code: code, msg: msg, fix: fix})
 }
 
 // Adds one file. False when it, or a file it imports, has errors (then in l.diags) that stop
 // loading, which none does for the language server.
-fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
-	return ld_add_parsed(l, name, src, ld_parse(l, name, src, trusted), trusted, dir)
+fn ld_add(l Loader, name str, src str, trusted bool, dir str) bool {
+	return add_parsed(l, name, src, parse(l, name, src, trusted), trusted, dir)
 }
 
-fn ld_add_parsed(l PxLoader, name str, src str, r PxParsed, trusted bool, dir str) bool {
+fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir str) bool {
 	if ide := l.ide { append(ide.texts, src) }
 	prog := l.prog
 	file := len(prog.files)
 	append(prog.files, name)
 	append(prog.trusted, trusted)
 	append(prog.parses, r)
-	while len(l.links) <= file { append(l.links, make([]PxLink, 0)) }
+	while len(l.links) <= file { append(l.links, make([]check.Link, 0)) }
 	if len(r.diags) > 0 {
 		for d in r.diags { append(l.diags, d) }
 		if l.ide == none { return false }
@@ -135,35 +125,35 @@ fn ld_add_parsed(l PxLoader, name str, src str, r PxParsed, trusted bool, dir st
 	for it in r.unit.items {
 		match it.k {
 			ItImport(path, alias) {
-				pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
+				pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 				l.named = ""
-				if alias != "" && ld_name_taken(l, file, alias, -1, name, pos) {
+				if alias != "" && name_taken(l, file, alias, -1, name, pos) {
 					if l.ide == none { return false }
 					continue
 				}
-				g := ld_import(l, px_unescape(path), name, pos, dir, alias != "")
+				g := ld_import(l, check.unescape(path), name, pos, dir, alias != "")
 				if g == -2 && l.ide == none { return false }
 				if g < 0 { continue }
 				package := l.named != ""
 				as_name := alias
 				if as_name == "" { as_name = l.named }
-				if alias == "" && package && ld_name_taken(l, file, as_name, g, name, pos) {
+				if alias == "" && package && name_taken(l, file, as_name, g, name, pos) {
 					if l.ide == none { return false }
 					continue
 				}
-				append(l.links[file], PxLink{file: g, path: px_unescape(path), alias: as_name, package: package})
+				append(l.links[file], check.Link{file: g, path: check.unescape(path), alias: as_name, package: package})
 			}
 			ItGlobal(n, t) { has_global = true }
 			else { }
 		}
 	}
 	if !trusted && has_global {
-		ld_diag(l, name, px_pos(1, 1), "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")
+		diag(l, name, tree.pos(1, 1), "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")
 		if l.ide == none { return false }
 	}
 	nth := 0
 	for it in r.unit.items {
-		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
+		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
 			ItFn(f) {
 				fname := f.name
@@ -175,56 +165,56 @@ fn ld_add_parsed(l PxLoader, name str, src str, r PxParsed, trusted bool, dir st
 					fname = "${fname}'"
 				}
 				names := make([]str, 0)
-				tys := make([]PxType, 0)
+				tys := make([]syntax.Type, 0)
 				for p in f.params {
 					append(names, p.name)
 					append(tys, p.ty)
 				}
-				body := PxBlock{stmts: [], inline: true, open: "", tail: []}
+				body := syntax.Block{stmts: [], inline: true, open: "", tail: []}
 				if b := f.body { body = b }
-				var unread ?PxUnread = none
+				var unread ?syntax.Unread = none
 				if nth < len(r.unread) && r.unread[nth].line == r.ids.lines[it.id] {
 					unread = r.unread[nth]
 					nth += 1
 				}
 				sym := f.name
-				if f.sym != "" { sym = px_unescape(f.sym) }
-				append(prog.funcs, PxPFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: px_unescape(f.dll), sym: sym})
+				if f.sym != "" { sym = check.unescape(f.sym) }
+				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: check.unescape(f.dll), sym: sym})
 			}
 			ItTest(tname, body) {
 				fname := "__test_${len(l.tests)}"
-				append(l.tests, px_unescape(tname))
-				append(prog.funcs, PxPFunc{name: fname, tparams: [], params: [], ptys: [], ret: TyVoid, fallible: true, body: body, file: file, pos: pos, is_test: true, test_name: px_unescape(tname), is_ext: false, dll: "", sym: ""})
+				append(l.tests, check.unescape(tname))
+				append(prog.funcs, check.PFunc{name: fname, tparams: [], params: [], ptys: [], ret: syntax.TyVoid, fallible: true, body: body, file: file, pos: pos, is_test: true, test_name: check.unescape(tname), is_ext: false, dll: "", sym: ""})
 			}
 			else { }
 		}
 	}
 	for it in r.unit.items {
-		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
+		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
 			ItStruct(sname, tps, ms, tail) {
 				names := make([]str, 0)
-				tys := make([]PxType, 0)
+				tys := make([]syntax.Type, 0)
 				for m in ms {
 					append(names, m.name)
 					append(tys, m.types[0])
 				}
-				append(prog.structs, PxPStruct{name: sname, tparams: tps, fields: names, ftys: tys, file: file, pos: pos})
+				append(prog.structs, check.PStruct{name: sname, tparams: tps, fields: names, ftys: tys, file: file, pos: pos})
 			}
 			else { }
 		}
 	}
 	for it in r.unit.items {
-		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
+		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
 			ItEnum(ename, tps, ms, tail) {
 				names := make([]str, 0)
-				tys := make([][]PxType, 0)
+				tys := make([][]syntax.Type, 0)
 				for m in ms {
 					append(names, m.name)
 					append(tys, m.types[..])
 				}
-				append(prog.enums, PxPEnum{name: ename, tparams: tps, variants: names, vtys: tys, file: file, pos: pos})
+				append(prog.enums, check.PEnum{name: ename, tparams: tps, variants: names, vtys: tys, file: file, pos: pos})
 			}
 			else { }
 		}
@@ -253,9 +243,9 @@ fn ld_add_parsed(l PxLoader, name str, src str, r PxParsed, trusted bool, dir st
 
 // Whether another import of a file has the name already, which is an error then. The same
 // package may be imported twice.
-fn ld_name_taken(l PxLoader, file int, alias str, g int, name str, pos int) bool {
+fn name_taken(l Loader, file int, alias str, g int, name str, pos int) bool {
 	if !any(l.links[file], o => o.alias == alias && o.file != g) { return false }
-	ld_diag(l, name, pos, "E015", "the name '${alias}' is used for two imports", "give each import its own name after `as`")
+	diag(l, name, pos, "E015", "the name '${alias}' is used for two imports", "give each import its own name after `as`")
 	return true
 }
 
@@ -280,20 +270,20 @@ fn ld_clean(p str) str {
 }
 
 // The source of a standard file, by its name without the extension.
-fn ld_std_text(l PxLoader, name str) !str {
+fn std_text(l Loader, name str) !str {
 	if l.std_dir != "" { return read_file("${l.std_dir}/${name}.lych")? }
-	return px_std_source(name)
+	return std_source(name)
 }
 
 // The text of a source file. Fails with the reason alone.
 fn ld_read(path str) !str {
 	text := read_file(path) catch e { fail last_error() }
-	if !px_is_utf8(text) { fail "stream did not contain valid UTF-8" }
+	if !paths.is_utf8(text) { fail "stream did not contain valid UTF-8" }
 	return text
 }
 
 // The text of a user file: that of the open document, or that on disk.
-fn ld_open_text(l PxLoader, id str, path str) !str {
+fn open_text(l Loader, id str, path str) !str {
 	if ide := l.ide {
 		if has(ide.open, id) { return ide.open[id] }
 	}
@@ -302,30 +292,30 @@ fn ld_open_text(l PxLoader, id str, path str) !str {
 
 // Loads an import unless it is loaded already: the file index of a user file, -1 for a
 // standard module, -2 after an error (then in l.diags).
-fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int {
+fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
 	key := path
 	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
-	mods := ld_std_modules()
+	mods := std_modules()
 	if key == "std/js" && !l.target.js {
-		ld_diag(l, from, pos, "E002", "std/js calls the JavaScript around the program, which a program for ${l.target.system} does not have", "build it for a browser: lychee build --target wasm")
+		diag(l, from, pos, "E002", "std/js calls the JavaScript around the program, which a program for ${l.target.system} does not have", "build it for a browser: lychee build --target wasm")
 		return -2
 	}
 	if key == "std/chip" && !l.target.chip {
-		ld_diag(l, from, pos, "E002", "std/chip has the pins of a microcontroller, which a program for ${l.target.system} does not have", "build it for a chip: lychee build --target esp32c3")
+		diag(l, from, pos, "E002", "std/chip has the pins of a microcontroller, which a program for ${l.target.system} does not have", "build it for a chip: lychee build --target esp32c3")
 		return -2
 	}
-	if contains(mods, key) || contains(ld_std_hidden(), key) {
+	if contains(mods, key) || contains(std_hidden(), key) {
 		if aliased {
-			ld_diag(l, from, pos, "E002", "a standard module cannot be imported with `as`", "write `import \"${key}\"`; standard names are visible in every file")
+			diag(l, from, pos, "E002", "a standard module cannot be imported with `as`", "write `import \"${key}\"`; standard names are visible in every file")
 			return -2
 		}
 		if !contains(l.seen, key) {
 			append(l.seen, key)
 			file := key[4..]
 			if key == "std/tls" { file = l.target.tls }
-			if key == "std/bus_wires" { file = tg_bus(l.target) }
-			src := ld_std_text(l, file) catch e {
-				ld_diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
+			if key == "std/bus_wires" { file = bus(l.target) }
+			src := std_text(l, file) catch e {
+				diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2
 			}
 			if !ld_add(l, key, src, true, "") { return -2 }
@@ -333,35 +323,35 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 		return -1
 	}
 	if starts_with(key, "std/") {
-		ld_diag(l, from, pos, "E002", "unknown standard module '${path}'", "available: ${join(mods, ", ")}")
+		diag(l, from, pos, "E002", "unknown standard module '${path}'", "available: ${join(mods, ", ")}")
 		return -2
 	}
-	full := px_join(dir, path)
-	if pk_is_package(path) {
-		full = ld_package_file(l, path, from, pos)
+	full := paths.px_join(dir, path)
+	if is_package(path) {
+		full = package_file(l, path, from, pos)
 		if full == "" { return -2 }
 	}
 	// Most imports name something that is loaded: no question to the system then.
 	key = ld_key(full)
-	if has(l.dirs, key) { return ld_import_package(l, full, path, from, pos, aliased) }
-	source := px_source_path(full)
+	if has(l.dirs, key) { return import_package(l, full, path, from, pos, aliased) }
+	source := paths.source_path(full)
 	id := ld_key(source)
 	if has(l.user_ids, id) { return l.user_ids[id] }
 	open := false
 	if ide := l.ide { open = has(ide.open, id) }
 	if !open && !file_exists(source) && is_dir(full) {
 		l.dirs[key] = true
-		return ld_import_package(l, full, path, from, pos, aliased)
+		return import_package(l, full, path, from, pos, aliased)
 	}
 	full = source
 	append(l.seen, id)
-	src := ld_open_text(l, id, full) catch e {
-		ld_diag(l, from, pos, "E002", "cannot read '${full}'", "import paths are relative to the importing file")
+	src := open_text(l, id, full) catch e {
+		diag(l, from, pos, "E002", "cannot read '${full}'", "import paths are relative to the importing file")
 		return -2
 	}
 	file := len(l.prog.files)
 	l.user_ids[id] = file
-	if !ld_add(l, replace(full, "\\", "/"), src, false, px_dir(full)) { return -2 }
+	if !ld_add(l, replace(full, "\\", "/"), src, false, paths.dir(full)) { return -2 }
 	l.named = ""
 	return file
 }
@@ -369,33 +359,33 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 // ---- packages from git ----
 
 // The file of a package import, from the cache, checked against lychee.lock; "" after an error.
-fn ld_package_file(l PxLoader, path str, from str, pos int) str {
+fn package_file(l Loader, path str, from str, pos int) str {
 	pk := l.pkg
 	if !pk.read {
 		pk.read = true
-		root := pk_find_root(l.main_dir)
+		root := find_root(l.main_dir)
 		if root != "" {
-			pk.project = pk_load_project(root) catch e {
+			pk.project = load_project(root) catch e {
 				pk.read = false
-				ld_diag(l, from, pos, "E002", e, "fix lychee.mod")
+				diag(l, from, pos, "E002", e, "fix lychee.mod")
 				return ""
 			}
 		}
 	}
-	if pk.cache == "" { pk.cache = pk_cache_dir() }
-	r := pk_resolve(pk.project, pk.cache, path, pk.verified)
-	if r.file == "" { ld_diag(l, from, pos, "E002", r.msg, r.fix) }
+	if pk.cache == "" { pk.cache = cache_dir() }
+	r := resolve(pk.project, pk.cache, path, pk.verified)
+	if r.file == "" { diag(l, from, pos, "E002", r.msg, r.fix) }
 	return r.file
 }
 
-fn ld_escape_source(s str) str {
+fn escape_source(s str) str {
 	return replace(replace(replace(replace(s, "\\", "\\\\"), "\"", "\\\""), "$", "\\$"), "\n", " ")
 }
 
 // The process entry function as Lychee source, and __cleanups, which lets go of the state
 // that libraries keep between calls; "" with l.diags set on an error.
-fn ld_entry(l PxLoader, mode int) str {
-	s := ld_entry_main(l, mode)
+fn ld_entry(l Loader, mode int) str {
+	s := entry_main(l, mode)
 	if s == "" { return "" }
 	s = "${s}fn __cleanups() {\n"
 	for f in l.prog.funcs {
@@ -404,10 +394,10 @@ fn ld_entry(l PxLoader, mode int) str {
 	return "${s}}\n"
 }
 
-fn ld_entry_main(l PxLoader, mode int) str {
-	if mode == LD_TEST {
+fn entry_main(l Loader, mode int) str {
+	if mode == TEST {
 		s := "fn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := 0\n"
-		for i, name in l.tests { s = "${s}\t__test_${i}() catch e {\n\t\tfailed += 1\n\t\tprintln(\"FAIL ${ld_escape_source(name)}: \${e}\")\n\t}\n" }
+		for i, name in l.tests { s = "${s}\t__test_${i}() catch e {\n\t\tfailed += 1\n\t\tprintln(\"FAIL ${escape_source(name)}: \${e}\")\n\t}\n" }
 		// Library state kept between calls is let go before counting.
 		s = "${s}\t__cleanups()\n"
 		// Objects still alive after every test has returned were never released, in this
@@ -418,8 +408,8 @@ fn ld_entry_main(l PxLoader, mode int) str {
 	}
 	for f in l.prog.funcs {
 		if f.name == "main" {
-			if len(f.params) > 0 || f.ret != TyVoid {
-				ld_diag(l, l.prog.files[f.file], f.pos, "E040", "main takes no parameters and returns nothing", "write `fn main() { ... }` or `fn main() ! { ... }`")
+			if len(f.params) > 0 || f.ret != syntax.TyVoid {
+				diag(l, l.prog.files[f.file], f.pos, "E040", "main takes no parameters and returns nothing", "write `fn main() { ... }` or `fn main() ! { ... }`")
 				return ""
 			}
 			if f.fallible { return "fn __entry() {\n\t__os_guard(true)\n\tmain() catch e {\n\t\t__eprint(\"error: \${e}\\n\")\n\t\texit(1)\n\t}\n\texit(0)\n}\n" }
@@ -427,25 +417,25 @@ fn ld_entry_main(l PxLoader, mode int) str {
 		}
 	}
 	// A file of functions for other files to import can be checked without a main.
-	if mode == LD_CHECK { return "fn __entry() {\n\texit(0)\n}\n" }
-	ld_diag(l, l.prog.files[l.main_file], px_pos(1, 1), "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests")
+	if mode == CHECK { return "fn __entry() {\n\texit(0)\n}\n" }
+	diag(l, l.prog.files[l.main_file], tree.pos(1, 1), "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests")
 	return ""
 }
 
 // The loader with the prelude and the operating system layer added.
-fn ld_start(std_dir str, mode int) PxLoader {
-	return ld_start_with(std_dir, mode, none, make(map[str]LdParse))
+fn ld_start(std_dir str, mode int) Loader {
+	return start_with(std_dir, mode, none, make(map[str]Parse))
 }
 
-fn ld_start_with(std_dir str, mode int, ide ?LdIde, kept map[str]LdParse) PxLoader {
-	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome), packages: make([]PxPackage, 0), programs: make([]PxParsed, 0), package_of: make(map[int]int)}
-	prog.check_all = mode & LD_ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: tg_of(mode), diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), dirs: make(map[str]bool), pkg: PxPkg{}, ide: ide, kept: kept}
+fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
+	prog := check.Program{funcs: make([]check.PFunc, 0), structs: make([]check.PStruct, 0), enums: make([]check.PEnum, 0), const_names: make([]str, 0), const_vals: make([]syntax.Expr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]syntax.Type, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]syntax.Parsed, 0), scopes: make([]check.Scope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]check.Home), packages: make([]check.Package, 0), programs: make([]syntax.Parsed, 0), package_of: make(map[int]int)}
+	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
+	l := Loader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: of(mode), diags: make([]syntax.Diag, 0), links: make([][]check.Link, 0), user_ids: make(map[str]int), dirs: make(map[str]bool), pkg: Pkg{}, ide: ide, kept: kept}
 	base := ld_base(l.target)
 	l.main_file = len(base)
 	for name in base {
-		src := ld_std_text(l, name) catch e {
-			ld_diag(l, "std/${name}", px_pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
+		src := std_text(l, name) catch e {
+			diag(l, "std/${name}", tree.pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
 		}
 		if !ld_add(l, "std/${name}", src, true, "") { return l }
@@ -460,11 +450,11 @@ fn ld_start_with(std_dir str, mode int, ide ?LdIde, kept map[str]LdParse) PxLoad
 // `now` false only sees whether that will do. A list that does not fit the library is an error in
 // every program: without one, a function renamed in the library would lose its replacement
 // without a word, and a new one with the name of a helper would get it.
-fn ld_replace(l PxLoader, prefix str, list str, now bool) {
+fn ld_replace(l Loader, prefix str, list str, now bool) {
 	prog := l.prog
 	at := make(map[str]int)
 	for i, f in prog.funcs { at[f.name] = i }
-	for word in tg_names(list) {
+	for word in names(list) {
 		name := replace(word, "*", "")
 		from := at["${prefix}${name}"] or -1
 		to := at["__${name}"] or (at[name] or -1)
@@ -487,7 +477,7 @@ fn ld_replace(l PxLoader, prefix str, list str, now bool) {
 	if !now { return }
 	// The replacement now stands in two places.
 	seen := make(map[str]bool)
-	kept := make([]PxPFunc, 0)
+	kept := make([]check.PFunc, 0)
 	for f in prog.funcs {
 		if !has(seen, f.name) { append(kept, f) }
 		seen[f.name] = true
@@ -495,92 +485,92 @@ fn ld_replace(l PxLoader, prefix str, list str, now bool) {
 	prog.funcs = kept
 }
 
-// A mistake in the library or in compiler/target.lych, not in the program.
-fn _bad_layer(l PxLoader, msg str) {
-	ld_diag(l, "compiler/target.lych", px_pos(1, 1), "E002", "${msg} (target ${l.target.name})", "bring the list of names in compiler/target.lych and the system layer in std/ up to date")
+// A mistake in the library or in compiler/load/target.lych, not in the program.
+fn _bad_layer(l Loader, msg str) {
+	diag(l, "compiler/load/target.lych", tree.pos(1, 1), "E002", "${msg} (target ${l.target.name})", "bring the list of names in compiler/load/target.lych and the system layer in std/ up to date")
 }
 
 // Loads a program for checking or building. std_dir is the directory of the standard
 // library sources, normally "std" from the repository root.
-fn px_load(path str, mode int, std_dir str) PxLoaded {
-	return px_load_kept(path, mode, std_dir, make(map[str]LdParse))
+fn load(path str, mode int, std_dir str) Loaded {
+	return load_kept(path, mode, std_dir, make(map[str]Parse))
 }
 
 // The same for one of several programs, which share the parses of the library in `kept`.
-fn px_load_kept(path str, mode int, std_dir str, kept map[str]LdParse) PxLoaded {
-	l := ld_start_with(std_dir, mode, none, kept)
+fn load_kept(path str, mode int, std_dir str, kept map[str]Parse) Loaded {
+	l := start_with(std_dir, mode, none, kept)
 	prog := l.prog
-	if len(l.diags) > 0 { return PxLoaded{prog: prog, diags: l.diags} }
-	if is_dir(path) { return ld_dir_main(l, path, mode) }
+	if len(l.diags) > 0 { return Loaded{prog: prog, diags: l.diags} }
+	if is_dir(path) { return dir_main(l, path, mode) }
 	src := ld_read(path) catch e {
 		append(prog.files, path)
-		ld_diag(l, path, px_pos(1, 1), "E002", "cannot read file: ${e}", "")
-		return PxLoaded{prog: prog, diags: l.diags}
+		diag(l, path, tree.pos(1, 1), "E002", "cannot read file: ${e}", "")
+		return Loaded{prog: prog, diags: l.diags}
 	}
 	return ld_main(l, path, src, mode)
 }
 
-// Loads a program whose main file has the given text, as px_load does.
-fn px_load_source(path str, src str, mode int, std_dir str) PxLoaded {
+// Loads a program whose main file has the given text, as load does.
+fn load_source(path str, src str, mode int, std_dir str) Loaded {
 	l := ld_start(std_dir, mode)
-	if len(l.diags) > 0 { return PxLoaded{prog: l.prog, diags: l.diags} }
+	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
 	return ld_main(l, path, src, mode)
 }
 
 // Loads a program whose main file has the given text, with packages from the cache directory
-// given, as px_load_source does.
-fn px_load_source_in(path str, src str, mode int, std_dir str, cache str) PxLoaded {
-	return px_load_source_kept(path, src, mode, std_dir, cache, make(map[str]LdParse))
+// given, as load_source does.
+fn load_source_in(path str, src str, mode int, std_dir str, cache str) Loaded {
+	return load_source_kept(path, src, mode, std_dir, cache, make(map[str]Parse))
 }
 
 // The same for one of several programs, which share the parses of the library in `kept`.
-fn px_load_source_kept(path str, src str, mode int, std_dir str, cache str, kept map[str]LdParse) PxLoaded {
-	l := ld_start_with(std_dir, mode, none, kept)
+fn load_source_kept(path str, src str, mode int, std_dir str, cache str, kept map[str]Parse) Loaded {
+	l := start_with(std_dir, mode, none, kept)
 	l.pkg.cache = cache
-	if len(l.diags) > 0 { return PxLoaded{prog: l.prog, diags: l.diags} }
+	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
 	return ld_main(l, path, src, mode)
 }
 
 // Whether a check of the program alone finds every error: the library inside the compiler was
 // checked when that was built. What a target lacks, and the functions of DLLs that Linux does
 // not have, are found among all functions that the program reaches.
-fn ld_errors_only(prog PxProgram, mode int) bool {
-	if mode & (LD_WASM + LD_CHIP + LD_RAW + LD_ALL) != 0 || mode & 3 != LD_CHECK { return false }
-	return mode & LD_LINUX == 0 || !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
+fn errors_only(prog check.Program, mode int) bool {
+	if mode & (WASM + CHIP + RAW + ALL) != 0 || mode & 3 != CHECK { return false }
+	return mode & LINUX == 0 || !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
 }
 
-fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {
+fn ld_main(l Loader, path str, src str, mode int) Loaded {
 	prog := l.prog
-	l.main_dir = px_dir(path)
+	l.main_dir = paths.dir(path)
 	// The main file is known by its path like any other: a file that it imports can import it back.
 	l.user_ids[ld_key(path)] = l.main_file
-	if !ld_add(l, replace(path, "\\", "/"), src, false, px_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
-	if mode & LD_PACKAGE != 0 { ld_beside_main(l, path, false) }
-	return ld_main_rest(l, mode)
+	if !ld_add(l, replace(path, "\\", "/"), src, false, paths.dir(path)) { return Loaded{prog: prog, diags: l.diags} }
+	if mode & PACKAGE != 0 { beside_main(l, path, false) }
+	return main_rest(l, mode)
 }
 
 // A directory given to a command: its package with the tests.
-fn ld_dir_main(l PxLoader, dir str, mode int) PxLoaded {
+fn dir_main(l Loader, dir str, mode int) Loaded {
 	prog := l.prog
 	shown := replace(dir, "\\", "/")
-	if mode & 3 == LD_BUILD {
-		ld_diag(l, shown, px_pos(1, 1), "E002", "'${shown}' is a directory", "give the file that has `main`; `check`, `test` and `summary` take a directory")
-		return PxLoaded{prog: prog, diags: l.diags}
+	if mode & 3 == BUILD {
+		diag(l, shown, tree.pos(1, 1), "E002", "'${shown}' is a directory", "give the file that has `main`; `check`, `test` and `summary` take a directory")
+		return Loaded{prog: prog, diags: l.diags}
 	}
 	l.main_dir = dir
-	if ld_package(l, dir, true) == -3 { ld_diag(l, shown, px_pos(1, 1), "E002", "the directory '${shown}' has no files for a package", "a package is the .lych files of a directory without `main`") }
-	return ld_main_rest(l, mode)
+	if package(l, dir, true) == -3 { diag(l, shown, tree.pos(1, 1), "E002", "the directory '${shown}' has no files for a package", "a package is the .lych files of a directory without `main`") }
+	return main_rest(l, mode)
 }
 
 // What follows once every file but the entry is loaded.
-fn ld_main_rest(l PxLoader, mode int) PxLoaded {
+fn main_rest(l Loader, mode int) Loaded {
 	prog := l.prog
-	if len(l.diags) > 0 { return PxLoaded{prog: prog, diags: l.diags} }
-	ld_finish(l)
-	if len(l.diags) > 0 { return PxLoaded{prog: prog, diags: l.diags} }
-	if mode & LD_RAW != 0 { prog.trusted[l.main_file] = true }
+	if len(l.diags) > 0 { return Loaded{prog: prog, diags: l.diags} }
+	finish(l)
+	if len(l.diags) > 0 { return Loaded{prog: prog, diags: l.diags} }
+	if mode & RAW != 0 { prog.trusted[l.main_file] = true }
 	entry := ld_entry(l, mode & 3)
-	if entry == "" { return PxLoaded{prog: prog, diags: l.diags} }
-	if !ld_add(l, "<entry>", entry, true, "") { return PxLoaded{prog: prog, diags: l.diags} }
-	return PxLoaded{prog: prog, diags: l.diags}
+	if entry == "" { return Loaded{prog: prog, diags: l.diags} }
+	if !ld_add(l, "<entry>", entry, true, "") { return Loaded{prog: prog, diags: l.diags} }
+	return Loaded{prog: prog, diags: l.diags}
 }

@@ -11,36 +11,25 @@
 // r11 never hold a value across instructions: the emitter uses them to load spilled operands
 // and to shuffle registers.
 
-import "../back/back.lych"
-import "../back/parts.lych"
-import "crypto_code.lych"
-import "../ir/ir.lych"
-import "../lower/state.lych"
-import "../lower/table.lych"
-import "../native/native.lych"
-import "../native/bytes.lych"
-import "../native/func.lych"
-import "../native/trace.lych"
-import "../opt/opt.lych"
-import "../opt/flow.lych"
-import "../back/regalloc.lych"
-import "../tree/tast.lych"
-import "asm.lych"
-import "func.lych"
-import "vec.lych"
+import "../back"
+import "../ir"
+import "../lower"
+import "../native"
+import "../opt"
+import "../tree"
 
 // ---- program ----
 
 // What the processor has, or -1 when the program may not look: LYCHEE_OPT=avx builds one that
 // uses what every processor has.
-fn xm_cpu_bits(prog PxTProg) int {
+fn cpu_bits(prog tree.TProg) int {
 	if contains(split(env("LYCHEE_OPT") or "", ","), "avx") { return -1 }
-	return xm_global(prog, "__cpu_bits")
+	return lower.xm_global(prog, "__cpu_bits")
 }
 
-fn xm_call_ref(a XmAsm, f int) {
+fn call_ref(a native.Asm, f int) {
 	xm_b(a, 0xE8)
-	xm_d32(a, 0)
+	d32(a, 0)
 	append(a.call_at, len(a.code) - 4)
 	append(a.call_to, f)
 }
@@ -49,42 +38,42 @@ fn xm_call_ref(a XmAsm, f int) {
 // (`__setgb`), publish the type table (types_off, -1 when nothing reads it), align the stack and enter `__entry`, which never
 // returns. The calls happen before the stack is aligned for Lychee code; neither stub uses
 // the stack.
-fn xm_entry(g XmGen, types_off int) XmAsm {
+fn entry(g native.Gen, types_off int) native.Asm {
 	cx := g.p.cx
-	a := xm_asm([])
-	i := xm_global(cx.prog, "__types")
+	a := native.asm([])
+	i := lower.xm_global(cx.prog, "__types")
 	if types_off >= 0 {
-		xm_data_ref(a, xm_rip(a, 0x8D, RA_RAX), XM_CONSTS + types_off)
-		xm_data_ref(a, xm_rip(a, 0x89, RA_RAX), XM_ZEROS + 8 * i)
+		native.data_ref(a, rip(a, 0x8D, back.RA_RAX), native.CONSTS + types_off)
+		native.data_ref(a, rip(a, 0x89, back.RA_RAX), native.ZEROS + 8 * i)
 	}
 	// A Linux process starts with argc, argv and envp at rsp, which is a multiple of 16
 	// there. Keep that address for the library, then match the alignment of a Windows entry.
-	i = xm_global(cx.prog, "__sp0")
+	i = lower.xm_global(cx.prog, "__sp0")
 	if g.p.linux && i >= 0 {
-		if bp_reads(g.p, "__sp0") { xm_data_ref(a, xm_rip(a, 0x89, RA_RSP), XM_ZEROS + 8 * i) }
-		xm_alu_i(a, 5, RA_RSP, 8)
+		if back.reads(g.p, "__sp0") { native.data_ref(a, rip(a, 0x89, back.RA_RSP), native.ZEROS + 8 * i) }
+		alu_i(a, 5, back.RA_RSP, 8)
 	}
-	xm_alu_i(a, 5, RA_RSP, 0x28)
+	alu_i(a, 5, back.RA_RSP, 0x28)
 	setgb := cx.index["__setgb"] or -1
 	if setgb >= 0 && g.p.keep[setgb] {
-		xm_data_ref(a, xm_rip(a, 0x8D, RA_RCX), XM_ZEROS)
-		xm_call_ref(a, setgb)
+		native.data_ref(a, rip(a, 0x8D, back.RA_RCX), native.ZEROS)
+		call_ref(a, setgb)
 	}
-	xm_call_ref(a, cx.index["__entry"])
+	call_ref(a, cx.index["__entry"])
 	xm_b(a, 0xCC)
 	return a
 }
 
-// Machine code of a whole program, optimized by `bk_optimize`. With `listing`, g.listing
+// Machine code of a whole program, optimized by `back.optimize`. With `listing`, g.listing
 // gets the code of each function as text, in the order of the functions.
-fn xm_generate(p BkProg, listing bool) XmGen {
+fn generate(p back.Prog, listing bool) native.Gen {
 	cx := p.cx
 	prog := cx.prog
 	n := len(prog.funcs)
-	out := XmOutput{}
+	out := native.Output{}
 	log := -1
 	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
-	g := XmGen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lw_static_str(cx.statics, "integer overflow"), ovf_log: log, early: op_opts(env("LYCHEE_OPT") or "").early, cpu_bits: xm_cpu_bits(prog)}
+	g := native.Gen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log, early: opt.opts(env("LYCHEE_OPT") or "").early, cpu_bits: cpu_bits(prog)}
 	g.static_off = make([]int, len(cx.statics.kinds), -1)
 	for i, f in prog.funcs {
 		if p.keep[i] && f.is_ext {
@@ -96,43 +85,43 @@ fn xm_generate(p BkProg, listing bool) XmGen {
 	}
 	// The globals block of the main thread starts the zeroed memory; each thread made by
 	// `spawn` gets one of the same size.
-	if bp_uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
+	if back.uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
 	types_off := -1
-	if bp_reads(p, "__types") {
+	if back.reads(p, "__types") {
 		types_off = 0
-		for w in xm_type_table(cx) { xm_le(out.consts, w, 8) }
+		for w in lower.type_table(cx) { native.le(out.consts, w, 8) }
 		g.types = len(out.consts)
 	}
-	xm_append(g, xm_entry(g, types_off))
+	native.xm_append(g, entry(g, types_off))
 
 	table_at := -1
 	stop_at := -1
 	sink_at := -1
 	for i, f in prog.funcs {
-		if !p.keep[i] || !bk_is_stub(f.name, p.linux) { continue }
+		if !p.keep[i] || !back.is_stub(f.name, p.linux) { continue }
 		at := len(out.code)
 		g.fn_off[i] = at
-		xm_hex(out.code, xm_stub(f.name, len(prog.global_names), p.linux))
+		native.hex(out.code, xm_stub(f.name, len(prog.global_names), p.linux))
 		// lea rax, [rip - (offset + 7)]: the start of the code.
-		if f.name == "__code_start" { xm_put(out.code, at + 3, -(at + 7), 4) }
+		if f.name == "__code_start" { native.put(out.code, at + 3, -(at + 7), 4) }
 		if f.name == "__trace_table" { table_at = at + 3 }
 		if f.name == "__stop_word" { stop_at = at + 3 }
 		if f.name == "__sink" { sink_at = at + 3 }
 	}
 	for i in 0..n {
 		if !p.keep[i] { continue }
-		if f := p.funcs[i] { xm_function(g, i, f, listing) }
+		if f := p.funcs[i] { function(g, i, f, listing) }
 	}
-	for k, at in g.call_at { xm_put(out.code, at, g.fn_off[g.call_to[k]] - (at + 4), 4) }
+	for k, at in g.call_at { native.put(out.code, at, g.fn_off[g.call_to[k]] - (at + 4), 4) }
 	if stop_at >= 0 {
-		xm_fix(g, stop_at, XF_ZERO, out.zeros)
+		native.fix(g, stop_at, native.ZERO, out.zeros)
 		out.zeros += 16
 	}
 	if sink_at >= 0 {
-		xm_fix(g, sink_at, XF_ZERO, out.zeros)
+		native.fix(g, sink_at, native.ZERO, out.zeros)
 		out.zeros += 8
 	}
-	if table_at >= 0 { xm_fix(g, table_at, XF_CONST, xm_trace_table(g)) }
+	if table_at >= 0 { native.fix(g, table_at, native.CONST, native.trace_table(g)) }
 	for k, at in g.fn_at {
 		append(out.code_at, at)
 		append(out.code_to, g.fn_off[g.fn_to[k]])
@@ -141,8 +130,8 @@ fn xm_generate(p BkProg, listing bool) XmGen {
 }
 
 // Emits one function: twice, the second time with the jumps that turned out to be short.
-fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
-	al := ra_allocate(f)
+fn function(g native.Gen, i int, f ir.Func, listing bool) {
+	al := back.ra_allocate(f)
 	code := g.out.code
 	// Loops are aligned from the start of their function, so that must be aligned as well. A
 	// function that calls itself is a loop of another kind: fib takes a tenth longer from most
@@ -151,7 +140,7 @@ fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
 	for b in f.blocks {
 		if b.depth > 0 && !b.cold { loops = true }
 		for n in b.insts {
-			if n.op == IR_CALL && n.x == i { loops = true }
+			if n.op == ir.IR_CALL && n.x == i { loops = true }
 		}
 	}
 	if loops {
@@ -159,24 +148,24 @@ fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
 	}
 	start := len(code)
 	g.fn_off[i] = start
-	info := xm_info(g, f, XV_BASES + 1)
-	e := xm_emit(g, f, al, info, [])
-	short := xm_short_jumps(e.a)
-	if op_any(short) { e = xm_emit(g, f, al, info, short) }
+	info := native.info(g, f, XV_BASES + 1)
+	e := emit(g, f, al, info, [])
+	short := short_jumps(e.a)
+	if opt.op_any(short) { e = emit(g, f, al, info, short) }
 	a := e.a
 	// A function can end with a call that never returns, the report of an error. Its return
 	// address must still lie inside the function, or the stack trace takes it for the next.
 	if contains(a.site_ret, len(a.code)) { xm_b(a, 0xCC) }
-	append(g.frames, XmFrame{func: i, start: start, end: start + len(a.code), depth: 8 * len(e.pushed) + e.frame, asm: a})
-	xm_resolve(a)
-	if listing { append(g.listing, xm_hex_text(a.code)) }
-	xm_append(g, a)
+	append(g.frames, native.Frame{func: i, start: start, end: start + len(a.code), depth: 8 * len(e.pushed) + e.frame, asm: a})
+	resolve(a)
+	if listing { append(g.listing, native.hex_text(a.code)) }
+	native.xm_append(g, a)
 }
 
 // Machine code, in hexadecimal, of the primitives that Lychee cannot express: the globals
 // block of a thread, atomic operations and the Linux thread start. They follow the Lychee
 // calling convention (arguments in rcx, rdx, r8, r9, result in rax) and change no
-// callee-saved register. The names are those of `bk_is_stub`.
+// callee-saved register. The names are those of `back.is_stub`.
 fn xm_stub(name str, nglobals int, linux bool) str {
 	// A generic stub has the same code for every instance.
 	at := find(name, "[")
@@ -191,13 +180,13 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 	// mov eax, size of the globals block
 	if name == "__gsize" {
 		size := make([]byte, 0)
-		xm_le(size, nglobals * 8, 4)
-		return "B8 ${xm_hex_text(size)} C3"
+		native.le(size, nglobals * 8, 4)
+		return "B8 ${native.hex_text(size)} C3"
 	}
 	// Searching and changing the case of texts (std/prelude_text.lych), from tools/gen_stubs.py.
 	if name == "__pair_run" { return XC_PAIR_RUN }
 	if name == "__case_run" { return XC_CASE_RUN }
-	// opt_sums.lych; the assembly is in tools/gen_stubs.py.
+	// opt/sums.lych; the assembly is in tools/gen_stubs.py.
 	if name == "__sum_run" { return XC_SUM_RUN }
 	// mov rax, rdx; xchg [rcx], rax
 	if name == "__xchg" { return "4889D0 488701 C3" }
@@ -226,7 +215,7 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 	// The return address of this call, an address in the caller: mov rax, [rsp]
 	if name == "__pc" { return "488B0424 C3" }
 	// lea rax, [rip + ...]: the start of the code, the stack trace table, the word of `stopping`
-	// and the word for what nobody reads, filled in by `xm_generate`.
+	// and the word for what nobody reads, filled in by `generate`.
 	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" || name == "__sink" { return "488D05 00000000 C3" }
 	// Linux clone(flags, stack, ptid, ctid, tls). The new thread starts on the given stack,
 	// whose first word is the thread record, and calls the entry function (r9) with it; that

@@ -9,10 +9,10 @@
 
 import "std/fs"
 import "std/hash"
-import "../paths/paths.lych"
-import "../load/target.lych"
+import "../load"
+import "../paths"
 
-fn up_windows() bool {
+fn windows() bool {
 	return os_name() == "windows"
 }
 
@@ -27,13 +27,13 @@ fn up_command(args []str) int {
 		print_err("lychee: unknown option '${a}' for upgrade; usage: lychee upgrade [--force]\n")
 		return 1
 	}
-	dir := px_temp_name("lychee-upgrade")
+	dir := paths.temp_name("lychee-upgrade")
 	code := 0
-	msg := up_run(dir, px_version(), force) catch e {
+	msg := up_run(dir, paths.version(), force) catch e {
 		code = 1
 		e
 	}
-	px_delete_tree(dir)
+	paths.delete_tree(dir)
 	if code == 0 { println(msg) } else { print_err("lychee: upgrade failed: ${msg}\n") }
 	return code
 }
@@ -42,33 +42,33 @@ fn up_run(dir str, current str, force bool) !str {
 	base := env("LYCHEE_RELEASE_URL") or "https://github.com/martindevbr/lychee/releases/latest/download"
 	while ends_with(base, "/") { base = base[..len(base) - 1] }
 	asset := "lychee-linux-x86_64.tar.gz"
-	if tg_on_arm() { asset = "lychee-linux-arm64.tar.gz" }
+	if load.on_arm() { asset = "lychee-linux-arm64.tar.gz" }
 	exe := "lychee"
-	if up_windows() {
+	if windows() {
 		asset = "lychee-windows-x86_64.zip"
 		exe = "lychee.exe"
 	}
-	px_make_dirs(dir) catch e { fail "cannot create ${dir}: ${e}" }
-	latest := trim(up_fetch("${base}/VERSION", px_join(dir, "VERSION"))?)
-	new := up_numbers(latest) or []
-	now := up_numbers(current) or []
+	paths.make_dirs(dir) catch e { fail "cannot create ${dir}: ${e}" }
+	latest := trim(fetch("${base}/VERSION", paths.px_join(dir, "VERSION"))?)
+	new := numbers(latest) or []
+	now := numbers(current) or []
 	if len(new) == 0 || len(now) == 0 { fail "${base}/VERSION does not hold a version" }
-	order := up_compare(new, now)
+	order := compare(new, now)
 	if !force && order == 0 { return "lychee ${current} is the latest release" }
 	if !force && order < 0 { return "lychee ${current} is newer than the latest release, ${latest}; nothing to do" }
-	sums := up_fetch("${base}/SHA256SUMS", px_join(dir, "SHA256SUMS"))?
+	sums := fetch("${base}/SHA256SUMS", paths.px_join(dir, "SHA256SUMS"))?
 	want := up_sum(sums, asset)
 	if want == "" { fail "SHA256SUMS has no line for ${asset}" }
-	archive := px_join(dir, asset)
-	up_download("${base}/${asset}", archive)?
+	archive := paths.px_join(dir, asset)
+	download("${base}/${asset}", archive)?
 	data := read_file(archive) catch e { fail "cannot read ${archive}: ${last_error()}" }
 	got := sha256_hex(data)
 	if got != want { fail "${asset} has SHA-256 ${got}, but the release lists ${want}" }
-	unpacked := px_join(dir, "unpacked")
-	up_extract(archive, unpacked)?
-	file := px_join(unpacked, exe)
+	unpacked := paths.px_join(dir, "unpacked")
+	extract(archive, unpacked)?
+	file := paths.px_join(unpacked, exe)
 	r := run([file, "version"]) catch e { fail "cannot run the new ${exe}: ${replace(e, "cannot run ${file}: ", "")}" }
-	shown := trim(px_lossy(r.out))
+	shown := trim(paths.lossy(r.out))
 	if r.code != 0 || !starts_with(shown, "lychee ") { fail "the new ${exe} does not answer `version`" }
 	me := exe_path()
 	up_replace(me, file)?
@@ -76,7 +76,7 @@ fn up_run(dir str, current str, force bool) !str {
 }
 
 // The numbers of a version such as 0.10.0. Fails for any other text.
-fn up_numbers(s str) ![]int {
+fn numbers(s str) ![]int {
 	while starts_with(s, "v") { s = s[1..] }
 	out := make([]int, 0)
 	for p in split(s, ".") {
@@ -87,7 +87,7 @@ fn up_numbers(s str) ![]int {
 }
 
 // Below 0 when a is older than b, 0 when they are the same.
-fn up_compare(a []int, b []int) int {
+fn compare(a []int, b []int) int {
 	for k in 0..min(len(a), len(b)) {
 		if a[k] < b[k] { return -1 }
 		if a[k] > b[k] { return 1 }
@@ -97,8 +97,8 @@ fn up_compare(a []int, b []int) int {
 
 // The sum listed for `name` in a file written by sha256sum, or "".
 fn up_sum(sums str, name str) str {
-	for line in px_lines(sums) {
-		w := px_words(line)
+	for line in paths.px_lines(sums) {
+		w := paths.words(line)
 		if len(w) < 2 || len(w[0]) != 64 { continue }
 		file := w[1]
 		while starts_with(file, "*") { file = file[1..] }
@@ -107,28 +107,28 @@ fn up_sum(sums str, name str) str {
 	return ""
 }
 
-fn up_fetch(url str, to str) !str {
-	up_download(url, to)?
+fn fetch(url str, to str) !str {
+	download(url, to)?
 	return read_file(to) catch e { fail "cannot read ${to}: ${last_error()}" }
 }
 
 // Text for a PowerShell single-quoted string.
-fn up_quote(s str) str {
+fn quote(s str) str {
 	return "'${replace(s, "'", "''")}'"
 }
 
-fn up_powershell(script str) ! {
+fn powershell(script str) ! {
 	r := run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]) catch e { fail "cannot start PowerShell: ${replace(e, "cannot run powershell.exe: ", "")}" }
 	if r.code == 0 { return }
-	for line in px_lines(px_lossy(r.err)) {
+	for line in paths.px_lines(paths.lossy(r.err)) {
 		if trim(line) != "" { fail trim(line) }
 	}
 	fail "PowerShell failed"
 }
 
-fn up_download(url str, to str) ! {
-	if up_windows() {
-		up_powershell("$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing -Uri ${up_quote(url)} -OutFile ${up_quote(to)}") catch e { fail "cannot download ${url}: ${e}" }
+fn download(url str, to str) ! {
+	if windows() {
+		powershell("$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing -Uri ${quote(url)} -OutFile ${quote(to)}") catch e { fail "cannot download ${url}: ${e}" }
 		return
 	}
 	for args in [["curl", "-fsSL", "-o", to, url], ["wget", "-q", "-O", to, url]] {
@@ -144,12 +144,12 @@ fn up_download(url str, to str) ! {
 	fail "neither curl nor wget is installed"
 }
 
-fn up_extract(archive str, to str) ! {
-	if up_windows() {
-		up_powershell("Expand-Archive -LiteralPath ${up_quote(archive)} -DestinationPath ${up_quote(to)} -Force") catch e { fail "cannot unpack ${archive}: ${e}" }
+fn extract(archive str, to str) ! {
+	if windows() {
+		powershell("Expand-Archive -LiteralPath ${quote(archive)} -DestinationPath ${quote(to)} -Force") catch e { fail "cannot unpack ${archive}: ${e}" }
 		return
 	}
-	px_make_dirs(to) catch e { fail "cannot create ${to}: ${e}" }
+	paths.make_dirs(to) catch e { fail "cannot create ${to}: ${e}" }
 	r := run(["tar", "-xzf", archive, "-C", to], RunOptions{shared: true}) catch e { fail "cannot unpack ${archive}" }
 	if r.code != 0 { fail "cannot unpack ${archive}" }
 }
@@ -163,7 +163,7 @@ fn up_copy(from str, to str) ! {
 // file is written next to the old one and renamed over it, which replaces it in one step; the
 // running process keeps the old file until it exits.
 fn up_replace(exe str, new str) ! {
-	if up_windows() {
+	if windows() {
 		old := "${exe}.old.exe"
 		if ends_with(lower(exe), ".exe") { old = "${exe[..len(exe) - 4]}.old.exe" }
 		delete_file(old) catch e { }
@@ -174,7 +174,7 @@ fn up_replace(exe str, new str) ! {
 		}
 		return
 	}
-	tmp := px_join(px_dir(exe), ".lychee-new-${unix_time()}-${random(1000000000)}")
+	tmp := paths.px_join(paths.dir(exe), ".lychee-new-${unix_time()}-${random(1000000000)}")
 	up_copy(new, tmp) catch e { fail "cannot write ${tmp}: ${e}" }
 	chmod(tmp, 493) catch e { }
 	move_file(tmp, exe) catch e {

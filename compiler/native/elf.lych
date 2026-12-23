@@ -10,56 +10,53 @@
 // the data that hold an address (string literals, function values) are corrected by a few
 // instructions that run first, when there are any.
 
-import "native.lych"
-import "bytes.lych"
-
 const EL_PAGE = 0x1000
 const EL_EHDR = 64
 const EL_PHDR = 56
-// Loops are aligned from the start of the code (xm_align_loop), and a page starts at the address
+// Loops are aligned from the start of the code (x64.align_loop), and a page starts at the address
 // 0: so the code of a program that is large enough to have loops worth it starts at a multiple.
 const EL_ALIGN = 32
 const EL_TINY = 512
-// size of the instructions of el_relocate
+// size of the instructions of relocate
 const EL_STUB = 39
 
 // One program header: type, flags, file offset, address, size in the file and in memory, alignment.
-fn el_segment(h []byte, n int, kind int, flags int, off int, addr int, size int, memory int, align int) {
+fn segment(h []byte, n int, kind int, flags int, off int, addr int, size int, memory int, align int) {
 	p := EL_EHDR + n * EL_PHDR
-	xm_put(h, p, kind, 4)
-	xm_put(h, p + 4, flags, 4)
-	xm_put(h, p + 8, off, 8)
-	xm_put(h, p + 16, addr, 8)
-	xm_put(h, p + 24, addr, 8)
-	xm_put(h, p + 32, size, 8)
-	xm_put(h, p + 40, memory, 8)
-	xm_put(h, p + 48, align, 8)
+	put(h, p, kind, 4)
+	put(h, p + 4, flags, 4)
+	put(h, p + 8, off, 8)
+	put(h, p + 16, addr, 8)
+	put(h, p + 24, addr, 8)
+	put(h, p + 32, size, 8)
+	put(h, p + 40, memory, 8)
+	put(h, p + 48, align, 8)
 }
 
 // Appends what runs before the program: adds the address of the image to each of the `count`
 // words listed after it, then jumps to the first byte of the code. `at` is the file offset of
 // this stub, which is also its address in the image. It leaves the stack as the kernel made it.
-fn el_relocate(s []byte, at int, entry int, count int) {
+fn relocate(s []byte, at int, entry int, count int) {
 	// lea rdi, [rip + image]
-	xm_hex(s, "488D3D")
-	xm_le(s, -(at + 7), 4)
+	hex(s, "488D3D")
+	le(s, -(at + 7), 4)
 	// lea rsi, [rip + words]
-	xm_hex(s, "488D35")
-	xm_le(s, EL_STUB - 14, 4)
+	hex(s, "488D35")
+	le(s, EL_STUB - 14, 4)
 	// mov ecx, count; jrcxz done
-	xm_hex(s, "B9")
-	xm_le(s, count, 4)
-	xm_hex(s, "E30D")
+	hex(s, "B9")
+	le(s, count, 4)
+	hex(s, "E30D")
 	// next: mov eax, [rsi]; add [rdi + rax], rdi; add rsi, 4; loop next; nop
-	xm_hex(s, "8B06 48013C07 4883C604 E2F4 90")
+	hex(s, "8B06 48013C07 4883C604 E2F4 90")
 	// done: jmp entry
-	xm_hex(s, "E9")
-	xm_le(s, entry - (at + EL_STUB), 4)
+	hex(s, "E9")
+	le(s, entry - (at + EL_STUB), 4)
 }
 
 // The bytes of the executable. Uses up the code and data of p, which has no imports: the
 // driver reports those for this target before it gets here.
-fn el_build(p XmOutput) []byte {
+fn el_build(p Output) []byte {
 	code := p.code
 	data := p.data
 	apart := len(data) > 0
@@ -81,19 +78,19 @@ fn el_build(p XmOutput) []byte {
 	}
 	zero_off := data_off + len(data) + len(p.consts)
 	zero_addr := (zero_off + EL_PAGE + 7) / 8 * 8
-	for k, at in p.data_at { xm_put(data, at, data_addr + p.data_to[k], 8) }
-	for k, at in p.code_at { xm_put(data, at, text_off + p.code_to[k], 8) }
+	for k, at in p.data_at { put(data, at, data_addr + p.data_to[k], 8) }
+	for k, at in p.code_at { put(data, at, text_off + p.code_to[k], 8) }
 	for k, at in p.fix_at {
-		assert p.fix_kind[k] != XF_IAT
+		assert p.fix_kind[k] != IAT
 		base := [data_addr, 0, const_addr, zero_addr][p.fix_kind[k]]
-		xm_put(code, at, base + p.fix_to[k] - (text_off + at + 4), 4)
+		put(code, at, base + p.fix_to[k] - (text_off + at + 4), 4)
 	}
 	entry := text_off
 	if words > 0 {
 		entry = start
-		el_relocate(code, start, text_off, words)
-		for at in p.data_at { xm_le(code, data_addr + at, 4) }
-		for at in p.code_at { xm_le(code, data_addr + at, 4) }
+		relocate(code, start, text_off, words)
+		for at in p.data_at { le(code, data_addr + at, 4) }
+		for at in p.code_at { le(code, data_addr + at, 4) }
 	}
 	if len(data) + len(p.consts) > 0 {
 		while len(code) < data_off - text_off { append(code, 0xCC) }
@@ -103,30 +100,30 @@ fn el_build(p XmOutput) []byte {
 	// 64-bit, little endian, version 1, System V.
 	for k, c in "\x7FELF\x02\x01\x01" { h[k] = c }
 	// Position independent (ET_DYN) for x86-64.
-	xm_put(h, 16, 3, 2)
-	xm_put(h, 18, 0x3E, 2)
-	xm_put(h, 20, 1, 4)
-	xm_put(h, 24, entry, 8)
-	xm_put(h, 32, EL_EHDR, 8)
-	xm_put(h, 52, EL_EHDR, 2)
-	xm_put(h, 54, EL_PHDR, 2)
-	xm_put(h, 56, segments, 2)
-	xm_put(h, 58, 64, 2)
+	put(h, 16, 3, 2)
+	put(h, 18, 0x3E, 2)
+	put(h, 20, 1, 4)
+	put(h, 24, entry, 8)
+	put(h, 32, EL_EHDR, 8)
+	put(h, 52, EL_EHDR, 2)
+	put(h, 54, EL_PHDR, 2)
+	put(h, 56, segments, 2)
+	put(h, 58, 64, 2)
 	push(h, str(code))
 	push(h, str(data))
 	push(h, str(p.consts))
 	// Loaded segments: read+execute from the start of the file, then read+write.
 	text_end := len(h)
 	if apart { text_end = data_off }
-	el_segment(h, 0, 1, 5, 0, 0, text_end, text_end, EL_PAGE)
+	segment(h, 0, 1, 5, 0, 0, text_end, text_end, EL_PAGE)
 	if apart {
-		el_segment(h, 1, 1, 6, data_off, data_addr, len(h) - data_off, zero_addr + p.zeros - data_addr, EL_PAGE)
+		segment(h, 1, 1, 6, data_off, data_addr, len(h) - data_off, zero_addr + p.zeros - data_addr, EL_PAGE)
 	} else if segments == 3 {
 		// Only memory: it takes nothing from the file.
 		at := zero_addr & (EL_PAGE - 1)
-		el_segment(h, 1, 1, 6, at, zero_addr, 0, p.zeros, EL_PAGE)
+		segment(h, 1, 1, 6, at, zero_addr, 0, p.zeros, EL_PAGE)
 	}
 	// PT_GNU_STACK: the stack is not executable.
-	el_segment(h, segments - 1, 0x6474E551, 6, 0, 0, 0, 0, 16)
+	segment(h, segments - 1, 0x6474E551, 6, 0, 0, 0, 0, 16)
 	return h
 }

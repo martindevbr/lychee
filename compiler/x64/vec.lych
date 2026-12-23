@@ -1,14 +1,9 @@
-// Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and
+// Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and
 // with SSE2, which every processor has, two. Which one runs is decided once, before the loop.
 
-import "../ir/ir.lych"
-import "../native/bytes.lych"
-import "../ir/vectors.lych"
-import "../back/regalloc.lych"
-import "arith.lych"
-import "asm.lych"
-import "inst.lych"
-import "operands.lych"
+import "../back"
+import "../ir"
+import "../native"
 
 // Words at the bottom of the frame while a program runs: four for a vector, n or where the
 // groups end, the first i, the addresses of the bases, the scalars, and what is gathered.
@@ -20,9 +15,9 @@ const XV_BASES = 6
 const XV_AVX2 = 4
 const XV_FMA = 32
 
-struct XvRun {
-	e XmEmit
-	v OpVec
+struct Run {
+	e Emit
+	v ir.Vec
 	wide bool
 	// lanes in a vector
 	lanes int
@@ -33,46 +28,46 @@ struct XvRun {
 	shift int
 }
 
-fn xv_words(v OpVec) int {
+fn words(v ir.Vec) int {
 	return XV_BASES + v.bases + v.scalars + 1
 }
 
-fn xv_slot(r XvRun, k int) int {
+fn xv_slot(r Run, k int) int {
 	return r.shift + 8 * k
 }
 
-fn xe_vector(e XmEmit, i IrInst) {
+fn vector(e Emit, i ir.Inst) {
 	a := e.a
 	v := e.f.vecs[i.c]
 	args := i.args or []
 	// Everything but i goes to the frame first: homes may be float registers, which the program
 	// uses for itself.
 	for k in 1..len(args) {
-		r := xe_src(e, args[k], XM_S1)
+		r := src(e, args[k], S1)
 		at := XV_END
 		if k > 1 { at = XV_BASES + k - 2 }
-		xm_store(a, RA_RSP, 8 * at, r)
+		store(a, back.RA_RSP, 8 * at, r)
 	}
-	done := xm_label(a)
-	narrow := xm_label(a)
-	needs := ov_wide(v.ops)
+	done := native.label(a)
+	narrow := native.label(a)
+	needs := ir.wide(v.ops)
 	cpu := e.g.cpu_bits
 	if cpu >= 0 {
 		xe_cpu(e, cpu)
 	}
-	xe_into(e, XM_S0, args[0])
-	if v.gathers { xm_store(a, RA_RSP, 8 * XV_FROM, XM_S0) }
-	run := XvRun{e: e, v: v, wide: true, lanes: 4, regs: ov_registers(v.ops)}
+	into(e, S0, args[0])
+	if v.gathers { store(a, back.RA_RSP, 8 * XV_FROM, S0) }
+	run := Run{e: e, v: v, wide: true, lanes: 4, regs: ir.registers(v.ops)}
 	// A base whose home is no machine register borrows one.
 	taken := make([]int, 0)
-	for k in 0..v.bases { append(taken, xe_reg_of(e, args[2 + k])) }
+	for k in 0..v.bases { append(taken, reg_of(e, args[2 + k])) }
 	borrowed := make([]int, 0)
 	for k in 0..v.bases {
 		r := taken[k]
 		if r < 0 {
-			r = RA_RAX
-			while r == RA_RSP || contains(taken, r) { r += 1 }
-			if r == XM_S0 || r == XM_S1 { r = 12 }
+			r = back.RA_RAX
+			while r == back.RA_RSP || contains(taken, r) { r += 1 }
+			if r == S0 || r == S1 { r = 12 }
 			while contains(taken, r) { r += 1 }
 			append(taken, r)
 			append(borrowed, r)
@@ -82,62 +77,62 @@ fn xe_vector(e XmEmit, i IrInst) {
 		append(run.bases, r)
 	}
 	for k in 0..v.bases {
-		if contains(borrowed, run.bases[k]) { xm_load(a, run.bases[k], RA_RSP, xv_slot(run, XV_BASES + k)) }
+		if contains(borrowed, run.bases[k]) { load(a, run.bases[k], back.RA_RSP, xv_slot(run, XV_BASES + k)) }
 	}
 	if cpu >= 0 {
 		// test r11d, 4
-		xm_rr(a, 0, 0xF7, 0, XM_S1)
-		if any(v.ops, o => o.op == VP_FMA) { xm_d32(a, XV_FMA) } else { xm_d32(a, XV_AVX2) }
-		xm_jcc(a, CC_EQ, narrow)
-		xv_program(run)
-		if !needs { xm_jmp(a, done) }
+		xm_rr(a, 0, 0xF7, 0, S1)
+		if any(v.ops, o => o.op == ir.VP_FMA) { d32(a, XV_FMA) } else { d32(a, XV_AVX2) }
+		jcc(a, ir.CC_EQ, narrow)
+		program(run)
+		if !needs { jmp(a, done) }
 	}
-	xm_bind(a, narrow)
+	native.bind(a, narrow)
 	if !needs {
 		run.wide = false
 		run.lanes = 2
-		xv_program(run)
+		program(run)
 	}
-	xm_bind(a, done)
-	if v.gathers { xm_load(a, XM_S1, RA_RSP, xv_slot(run, xv_words(v) - 1)) }
+	native.bind(a, done)
+	if v.gathers { load(a, S1, back.RA_RSP, xv_slot(run, words(v) - 1)) }
 	reverse(borrowed)
-	for r in borrowed { xm_pop(a, r) }
-	if i.d >= 0 { xe_result(e, i.d, XM_S0) }
-	if i.y >= 0 { xe_result(e, i.y, XM_S1) }
-	xe_pmove(e)
+	for r in borrowed { pop(a, r) }
+	if i.d >= 0 { result(e, i.d, S0) }
+	if i.y >= 0 { result(e, i.y, S1) }
+	pmove(e)
 }
 
 // ---- instructions ----
 
 // reg = v op rm, with an opcode of the map 0F; in the narrow form v is reg.
-fn xv_rr(r XvRun, op int, reg int, v int, rm int) {
+fn xv_rr(r Run, op int, reg int, v int, rm int) {
 	a := r.e.a
 	if r.wide {
-		xm_vex(a, true, 1, op, reg, v, -1, rm)
+		vex(a, true, 1, op, reg, v, -1, rm)
 		xm_b(a, 192 | ((reg & 7) << 3) | (rm & 7))
 	} else {
-		xm_sse(a, 0x66, op, reg, rm)
+		sse(a, 0x66, op, reg, rm)
 	}
 }
 
 // The same with a place in memory.
-fn xv_rm(r XvRun, op int, reg int, base int, idx int, scale int, disp int) {
+fn xv_rm(r Run, op int, reg int, base int, idx int, scale int, disp int) {
 	a := r.e.a
 	if r.wide {
-		xm_vex(a, true, 1, op, reg, 0, idx, base)
-		xm_address(a, reg, base, idx, scale, disp)
+		vex(a, true, 1, op, reg, 0, idx, base)
+		address(a, reg, base, idx, scale, disp)
 	} else {
 		xm_b(a, 0x66)
 		xm_rm(a, 0, 0x0F00 | op, reg, base, idx, scale, disp)
 	}
 }
 
-fn xv_copy(r XvRun, d int, s int) {
+fn xv_copy(r Run, d int, s int) {
 	if d != s { xv_rr(r, 0x28, d, 0, s) }
 }
 
 // d = x op y.
-fn xv_op(r XvRun, op int, d int, x int, y int) {
+fn xv_op(r Run, op int, d int, x int, y int) {
 	if r.wide {
 		xv_rr(r, op, d, x, y)
 	} else if d == y && d != x {
@@ -151,169 +146,169 @@ fn xv_op(r XvRun, op int, d int, x int, y int) {
 }
 
 // An operation of the map 0F38, which only the wide form has.
-fn xv_op38(r XvRun, op int, d int, x int, y int) {
-	xm_vex(r.e.a, true, 2, op, d, x, -1, y)
+fn op38(r Run, op int, d int, x int, y int) {
+	vex(r.e.a, true, 2, op, d, x, -1, y)
 	xm_b(r.e.a, 192 | ((d & 7) << 3) | (y & 7))
 }
 
 // d = y where the lanes of the mask are ones, else x.
-fn xv_choose(r XvRun, d int, x int, y int, mask int) {
-	xm_vex(r.e.a, true, 3, 0x4B, d, x, -1, y)
+fn xv_choose(r Run, d int, x int, y int, mask int) {
+	vex(r.e.a, true, 3, 0x4B, d, x, -1, y)
 	xm_b(r.e.a, 192 | ((d & 7) << 3) | (y & 7))
 	xm_b(r.e.a, mask << 4)
 }
 
 // d = x shifted by n bits; ext is 6 to the left and 2 to the right.
-fn xv_shift(r XvRun, ext int, d int, x int, n int) {
+fn shift(r Run, ext int, d int, x int, n int) {
 	a := r.e.a
 	if r.wide {
-		xm_vex(a, true, 1, 0x73, ext, d, -1, x)
+		vex(a, true, 1, 0x73, ext, d, -1, x)
 		xm_b(a, 192 | (ext << 3) | (x & 7))
 	} else {
 		xv_copy(r, d, x)
-		xm_sse(a, 0x66, 0x73, ext, d)
+		sse(a, 0x66, 0x73, ext, d)
 	}
 	xm_b(a, n)
 }
 
 // Every lane of d = the machine register r11.
-fn xv_spread(r XvRun, d int) {
+fn spread(r Run, d int) {
 	a := r.e.a
-	xm_movq_xr(a, d, XM_S1)
+	movq_xr(a, d, S1)
 	if r.wide {
 		// vbroadcastsd
-		xv_op38(r, 0x19, d, 0, d)
+		op38(r, 0x19, d, 0, d)
 	} else {
 		// unpcklpd
-		xm_sse(a, 0x66, 0x14, d, d)
+		sse(a, 0x66, 0x14, d, d)
 	}
 }
 
 // Every lane of d = the word v.
-fn xv_fill(r XvRun, d int, v int) {
+fn fill(r Run, d int, v int) {
 	if v == 0 {
 		xv_op(r, 0xEF, d, d, d)
 		return
 	}
-	xm_mov_i(r.e.a, XM_S1, v)
-	xv_spread(r, d)
+	mov_i(r.e.a, S1, v)
+	spread(r, d)
 }
 
 // d = the word r11 + k in lane k, or that as a float.
-fn xv_count(r XvRun, d int, float bool) {
+fn xv_count(r Run, d int, float bool) {
 	a := r.e.a
 	for k in 0..r.lanes {
 		if float {
 			xm_b(a, 0xF2)
-			xm_rr(a, 1, 0x0F2A, 0, XM_S1)
-			xm_store_x(a, 0, RA_RSP, -1, 1, xv_slot(r, k))
+			xm_rr(a, 1, 0x0F2A, 0, S1)
+			store_x(a, 0, back.RA_RSP, -1, 1, xv_slot(r, k))
 		} else {
-			xm_store(a, RA_RSP, xv_slot(r, k), XM_S1)
+			store(a, back.RA_RSP, xv_slot(r, k), S1)
 		}
-		xm_add_i(a, XM_S1, 1)
+		add_i(a, S1, 1)
 	}
-	xv_rm(r, 0x10, d, RA_RSP, -1, 1, xv_slot(r, 0))
+	xv_rm(r, 0x10, d, back.RA_RSP, -1, 1, xv_slot(r, 0))
 }
 
 // ---- the program ----
 
-fn xv_program(r XvRun) {
+fn program(r Run) {
 	a := r.e.a
 	ops := r.v.ops
 	regs := r.regs
 	n := len(ops)
-	gathered := xv_slot(r, xv_words(r.v) - 1)
+	gathered := xv_slot(r, words(r.v) - 1)
 	for k, o in ops {
-		if o.op == VP_CONST {
-			xv_fill(r, regs[k], o.a)
-		} else if o.op == VP_SCALAR {
-			xm_load(a, XM_S1, RA_RSP, xv_slot(r, XV_BASES + r.v.bases + o.a))
-			xv_spread(r, regs[k])
-		} else if o.op == VP_RAMP || o.op == VP_FRAMP {
-			xm_rm(a, 1, 0x8D, XM_S1, XM_S0, -1, 1, o.a)
-			xv_count(r, regs[k], o.op == VP_FRAMP)
-		} else if o.op >= VP_LEAST && o.op != VP_COUNT {
-			xm_load(a, XM_S1, RA_RSP, gathered)
-			xv_spread(r, regs[k])
-		} else if o.op == VP_COUNT {
-			xv_fill(r, regs[k], 0)
+		if o.op == ir.VP_CONST {
+			fill(r, regs[k], o.a)
+		} else if o.op == ir.VP_SCALAR {
+			load(a, S1, back.RA_RSP, xv_slot(r, XV_BASES + r.v.bases + o.a))
+			spread(r, regs[k])
+		} else if o.op == ir.VP_RAMP || o.op == ir.VP_FRAMP {
+			xm_rm(a, 1, 0x8D, S1, S0, -1, 1, o.a)
+			xv_count(r, regs[k], o.op == ir.VP_FRAMP)
+		} else if o.op >= ir.VP_LEAST && o.op != ir.VP_COUNT {
+			load(a, S1, back.RA_RSP, gathered)
+			spread(r, regs[k])
+		} else if o.op == ir.VP_COUNT {
+			fill(r, regs[k], 0)
 		}
 	}
-	if regs[n] != 0 { xv_fill(r, regs[n], r.lanes) }
-	if regs[n + 1] != 0 { xv_fill(r, regs[n + 1], [0x4000000000000000, 0x4010000000000000][r.lanes / 4]) }
+	if regs[n] != 0 { fill(r, regs[n], r.lanes) }
+	if regs[n + 1] != 0 { fill(r, regs[n + 1], [0x4000000000000000, 0x4010000000000000][r.lanes / 4]) }
 	// A group starts at i when i <= n - lanes.
 	end := xv_slot(r, XV_END)
-	checks := ov_checks(ops)
-	xm_load(a, XM_S1, RA_RSP, end)
-	xm_alu_i(a, 5, XM_S1, r.lanes - 1)
-	if checks { xm_store(a, RA_RSP, end, XM_S1) }
-	again := xm_label(a)
-	out := xm_label(a)
-	xm_align_loop(a)
-	xm_bind(a, again)
-	for k, o in ops { xv_turn(r, o, regs[k], out) }
+	checks := ir.checks(ops)
+	load(a, S1, back.RA_RSP, end)
+	alu_i(a, 5, S1, r.lanes - 1)
+	if checks { store(a, back.RA_RSP, end, S1) }
+	again := native.label(a)
+	out := native.label(a)
+	align_loop(a)
+	native.bind(a, again)
+	for k, o in ops { turn(r, o, regs[k], out) }
 	for k, o in ops {
-		if o.op == VP_RAMP { xv_op(r, 0xD4, regs[k], regs[k], regs[n]) }
-		if o.op == VP_FRAMP { xv_op(r, 0x58, regs[k], regs[k], regs[n + 1]) }
+		if o.op == ir.VP_RAMP { xv_op(r, 0xD4, regs[k], regs[k], regs[n]) }
+		if o.op == ir.VP_FRAMP { xv_op(r, 0x58, regs[k], regs[k], regs[n + 1]) }
 	}
-	xm_alu_i(a, 0, XM_S0, r.lanes)
-	if checks { xm_rm(a, 1, 0x3B, XM_S0, RA_RSP, -1, 1, end) } else { xm_alu(a, 0x39, XM_S0, XM_S1) }
-	xm_jcc(a, CC_LT, again)
-	xm_bind(a, out)
+	alu_i(a, 0, S0, r.lanes)
+	if checks { xm_rm(a, 1, 0x3B, S0, back.RA_RSP, -1, 1, end) } else { alu(a, 0x39, S0, S1) }
+	jcc(a, ir.CC_LT, again)
+	native.bind(a, out)
 	for k, o in ops {
-		if o.op >= VP_LEAST { xv_rm(r, 0x11, regs[k], RA_RSP, -1, 1, xv_slot(r, 0)) }
+		if o.op >= ir.VP_LEAST { xv_rm(r, 0x11, regs[k], back.RA_RSP, -1, 1, xv_slot(r, 0)) }
 	}
 	// vzeroupper: the code around uses the old form of these registers.
-	if r.wide { xm_hex(a.code, "C5F877") }
+	if r.wide { native.hex(a.code, "C5F877") }
 	for o in ops {
-		if o.op >= VP_LEAST { xv_gather(r, o.op, gathered) }
+		if o.op >= ir.VP_LEAST { gather(r, o.op, gathered) }
 	}
 }
 
-fn xv_turn(r XvRun, o OpVecOp, d int, out int) {
+fn turn(r Run, o ir.VecOp, d int, out int) {
 	a := r.e.a
 	op := o.op
 	x := 0
 	y := 0
-	rs := ov_reads(o)
+	rs := ir.ov_reads(o)
 	if len(rs) > 0 { x = r.regs[rs[0]] }
 	if len(rs) > 1 { y = r.regs[rs[1]] }
-	if op == VP_LOAD {
-		xv_rm(r, 0x10, d, r.bases[o.a], XM_S0, 8, o.b)
-	} else if op == VP_STORE {
-		xv_rm(r, 0x11, x, r.bases[o.a], XM_S0, 8, o.b)
-	} else if op >= VP_FADD && op <= VP_FDIV {
-		xv_op(r, [0x58, 0x5C, 0x59, 0x5E][op - VP_FADD], d, x, y)
-	} else if op == VP_FSQRT {
+	if op == ir.VP_LOAD {
+		xv_rm(r, 0x10, d, r.bases[o.a], S0, 8, o.b)
+	} else if op == ir.VP_STORE {
+		xv_rm(r, 0x11, x, r.bases[o.a], S0, 8, o.b)
+	} else if op >= ir.VP_FADD && op <= ir.VP_FDIV {
+		xv_op(r, [0x58, 0x5C, 0x59, 0x5E][op - ir.VP_FADD], d, x, y)
+	} else if op == ir.VP_FSQRT {
 		xv_rr(r, 0x51, d, 0, x)
-	} else if op >= VP_ADD && op <= VP_XOR {
-		xv_op(r, [0xD4, 0xFB, 0xDB, 0xEB, 0xEF][op - VP_ADD], d, x, y)
-	} else if op == VP_SHL {
-		xv_shift(r, 6, d, x, o.b)
-	} else if op == VP_SHR {
-		xv_shift(r, 2, d, x, o.b)
-	} else if op == VP_FMIN || op == VP_FMAX {
-		xv_op(r, 0x5D + (op - VP_FMIN) * 2, d, x, y)
-	} else if op == VP_NAN {
+	} else if op >= ir.VP_ADD && op <= ir.VP_XOR {
+		xv_op(r, [0xD4, 0xFB, 0xDB, 0xEB, 0xEF][op - ir.VP_ADD], d, x, y)
+	} else if op == ir.VP_SHL {
+		shift(r, 6, d, x, o.b)
+	} else if op == ir.VP_SHR {
+		shift(r, 2, d, x, o.b)
+	} else if op == ir.VP_FMIN || op == ir.VP_FMAX {
+		xv_op(r, 0x5D + (op - ir.VP_FMIN) * 2, d, x, y)
+	} else if op == ir.VP_NAN {
 		// cmpunordpd
 		xv_op(r, 0xC2, d, x, x)
 		xm_b(a, 3)
-	} else if op >= VP_FLEAST {
-		code := 0x5D + (op - VP_FLEAST) * 2
+	} else if op >= ir.VP_FLEAST {
+		code := 0x5D + (op - ir.VP_FLEAST) * 2
 		if o.a == 1 { xv_op(r, code, d, d, x) } else { xv_op(r, code, d, x, d) }
-	} else if op == VP_CHECK {
+	} else if op == ir.VP_CHECK {
 		// movmskpd r11d, x
-		xv_rr(r, 0x50, XM_S1, 0, x)
-		xm_rr(a, 0, 0x85, XM_S1, XM_S1)
-		xm_jcc(a, CC_NE, out)
-	} else if op == VP_GREATER {
-		xv_op38(r, 0x37, d, x, y)
-	} else if op == VP_EQUAL {
-		xv_op38(r, 0x29, d, x, y)
-	} else if op == VP_MIN || op == VP_MAX {
-		xv_op38(r, 0x37, 0, x, y)
-		if op == VP_MIN { xv_choose(r, d, x, y, 0) } else { xv_choose(r, d, y, x, 0) }
-	} else if op == VP_FMA {
+		xv_rr(r, 0x50, S1, 0, x)
+		xm_rr(a, 0, 0x85, S1, S1)
+		jcc(a, ir.CC_NE, out)
+	} else if op == ir.VP_GREATER {
+		op38(r, 0x37, d, x, y)
+	} else if op == ir.VP_EQUAL {
+		op38(r, 0x29, d, x, y)
+	} else if op == ir.VP_MIN || op == ir.VP_MAX {
+		op38(r, 0x37, 0, x, y)
+		if op == ir.VP_MIN { xv_choose(r, d, x, y, 0) } else { xv_choose(r, d, y, x, 0) }
+	} else if op == ir.VP_FMA {
 		// x is c here; vfmadd231pd adds to the register it writes.
 		z := r.regs[rs[2]]
 		to := d
@@ -321,61 +316,61 @@ fn xv_turn(r XvRun, o OpVecOp, d int, out int) {
 		if to != x { xv_rr(r, 0x28, to, 0, x) }
 		xm_fma(a, true, to, y, z)
 		if to != d { xv_rr(r, 0x28, d, 0, to) }
-	} else if op == VP_LEAST {
-		xv_op38(r, 0x37, 0, d, x)
+	} else if op == ir.VP_LEAST {
+		op38(r, 0x37, 0, d, x)
 		xv_choose(r, d, d, x, 0)
-	} else if op == VP_MOST {
-		xv_op38(r, 0x37, 0, x, d)
+	} else if op == ir.VP_MOST {
+		op38(r, 0x37, 0, x, d)
 		xv_choose(r, d, d, x, 0)
-	} else if op == VP_COUNT {
+	} else if op == ir.VP_COUNT {
 		// Ones are -1.
 		xv_op(r, 0xFB, d, d, x)
 	}
 }
 
 // Puts what the lanes gathered, in the first words of the frame, together in the word at `to`.
-fn xv_gather(r XvRun, op int, to int) {
+fn gather(r Run, op int, to int) {
 	a := r.e.a
-	if op >= VP_FLEAST {
+	if op >= ir.VP_FLEAST {
 		code := 0x0F5D
-		if op == VP_FMOST { code = 0x0F5F }
-		xm_load_x(a, 0, RA_RSP, -1, 1, xv_slot(r, 0))
+		if op == ir.VP_FMOST { code = 0x0F5F }
+		load_x(a, 0, back.RA_RSP, -1, 1, xv_slot(r, 0))
 		for k in 1..r.lanes {
 			xm_b(a, 0xF2)
-			xm_rm(a, 0, code, 0, RA_RSP, -1, 1, xv_slot(r, k))
+			xm_rm(a, 0, code, 0, back.RA_RSP, -1, 1, xv_slot(r, k))
 		}
-		xm_movq_rx(a, XM_S1, 0)
+		movq_rx(a, S1, 0)
 		// Zero, of either sign: back to the first i, with t as it was.
-		zero := xm_label(a)
-		after := xm_label(a)
-		xm_alu(a, 0x01, XM_S1, XM_S1)
-		xm_jcc(a, CC_EQ, zero)
-		xm_store_x(a, 0, RA_RSP, -1, 1, to)
-		xm_jmp(a, after)
-		xm_bind(a, zero)
-		xm_load(a, XM_S0, RA_RSP, xv_slot(r, XV_FROM))
-		xm_bind(a, after)
+		zero := native.label(a)
+		after := native.label(a)
+		alu(a, 0x01, S1, S1)
+		jcc(a, ir.CC_EQ, zero)
+		store_x(a, 0, back.RA_RSP, -1, 1, to)
+		jmp(a, after)
+		native.bind(a, zero)
+		load(a, S0, back.RA_RSP, xv_slot(r, XV_FROM))
+		native.bind(a, after)
 		return
 	}
 	first := 0
-	if op == VP_COUNT {
-		xm_load(a, XM_S1, RA_RSP, to)
+	if op == ir.VP_COUNT {
+		load(a, S1, back.RA_RSP, to)
 	} else {
-		xm_load(a, XM_S1, RA_RSP, xv_slot(r, 0))
+		load(a, S1, back.RA_RSP, xv_slot(r, 0))
 		first = 1
 	}
 	for k in first..r.lanes {
 		at := xv_slot(r, k)
-		if op == VP_COUNT {
+		if op == ir.VP_COUNT {
 			// add r11, [at]
-			xm_rm(a, 1, 0x03, XM_S1, RA_RSP, -1, 1, at)
+			xm_rm(a, 1, 0x03, S1, back.RA_RSP, -1, 1, at)
 			continue
 		}
 		// cmp r11, [at]; cmovg or cmovl r11, [at]
-		xm_rm(a, 1, 0x3B, XM_S1, RA_RSP, -1, 1, at)
+		xm_rm(a, 1, 0x3B, S1, back.RA_RSP, -1, 1, at)
 		cc := 0x0F4F
-		if op == VP_MOST { cc = 0x0F4C }
-		xm_rm(a, 1, cc, XM_S1, RA_RSP, -1, 1, at)
+		if op == ir.VP_MOST { cc = 0x0F4C }
+		xm_rm(a, 1, cc, S1, back.RA_RSP, -1, 1, at)
 	}
-	xm_store(a, RA_RSP, to, XM_S1)
+	store(a, back.RA_RSP, to, S1)
 }

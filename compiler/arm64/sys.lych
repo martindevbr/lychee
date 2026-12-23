@@ -4,7 +4,7 @@
 // general one is there. A call that is missing is made of the general one with more arguments. What
 // needs another structure in memory is a function of std/os_linux_arm64.lych instead.
 
-import "../ir/ir.lych"
+import "../ir"
 
 // How the arguments change. The path is relative to the current directory: AT_FDCWD.
 const AS_SAME = 0
@@ -23,7 +23,7 @@ const AS_OPEN = 6
 const AS_FDCWD = -100
 
 // x86-64 number, ARM64 number, AS_
-fn as_table() [][]int {
+fn table() [][]int {
 	return [
 		[0, 63, 0], [1, 64, 0], [2, 56, 6], [3, 57, 0], [4, 79, 1], [5, 80, 0], [6, 79, 4], [8, 62, 0], [9, 222, 0], [10, 226, 0], [11, 215, 0],
 		[13, 134, 0], [14, 135, 0], [16, 29, 0], [17, 67, 0], [18, 68, 0], [28, 233, 0], [33, 24, 0], [35, 101, 0], [39, 172, 0], [41, 198, 0], [42, 203, 0],
@@ -37,22 +37,22 @@ fn as_table() [][]int {
 }
 
 // O_DIRECTORY and O_NOFOLLOW are 0x10000 and 0x20000 on x86-64, 0x4000 and 0x8000 here.
-fn as_open_flags(v int) int {
+fn open_flags(v int) int {
 	return (v & (0x30000 ^ -1)) | ((v & 0x30000) >> 2)
 }
 
-fn _translate(i IrInst, map_ map[int][]int) {
+fn _translate(i ir.Inst, map_ map[int][]int) {
 	args := i.args or []
-	assert len(args) == 7 && !ir_is_reg(args[0])
+	assert len(args) == 7 && !ir.is_reg(args[0])
 	row := map_[args[0]] or []
 	if len(row) == 0 {
-		println("internal: system call ${args[0]} has no number for ARM64 (compiler/arm_sys.lych)")
+		println("internal: system call ${args[0]} has no number for ARM64 (compiler/arm64/sys.lych)")
 		exit(3)
 	}
 	a := args[1..]
 	how := row[2]
 	if how == AS_AT || how == AS_RMDIR || how == AS_LSTAT || how == AS_OPEN {
-		if how == AS_OPEN && !ir_is_reg(a[1]) { a[1] = as_open_flags(a[1]) }
+		if how == AS_OPEN && !ir.is_reg(a[1]) { a[1] = open_flags(a[1]) }
 		if how == AS_RMDIR { a[1] = 0x200 }
 		if how == AS_LSTAT { a[2] = 0x100 }
 		a = [AS_FDCWD, a[0], a[1], a[2], a[3], a[4]]
@@ -64,15 +64,15 @@ fn _translate(i IrInst, map_ map[int][]int) {
 	i.args = [row[1], a[0], a[1], a[2], a[3], a[4], a[5]]
 }
 
-fn as_translate(funcs []?IrFunc, keep []bool) {
+fn translate(funcs []?ir.Func, keep []bool) {
 	rows := make(map[int][]int)
-	for r in as_table() { rows[r[0]] = r }
+	for r in table() { rows[r[0]] = r }
 	for k, of in funcs {
 		if !keep[k] { continue }
 		if f := of {
 			for b in f.blocks {
 				for i in b.insts {
-					if i.op == IR_SYSCALL { _translate(i, rows) }
+					if i.op == ir.IR_SYSCALL { _translate(i, rows) }
 				}
 			}
 		}

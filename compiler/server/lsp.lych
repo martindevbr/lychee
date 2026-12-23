@@ -8,35 +8,31 @@
 
 import "std/fs"
 import "std/json"
-import "../syntax/fixes.lych"
-import "json.lych"
-import "../load/load.lych"
-import "lsp_check.lych"
-import "lsp_complete.lych"
-import "lsp_names.lych"
-import "lsp_refs.lych"
-import "lsp_show.lych"
-import "lsp_text.lych"
+import "../check"
+import "../load"
+import "../paths"
+import "../syntax"
+import "../tree"
 
-struct LsDoc {
+struct Doc {
 	uri str
 	path str
 	// what the loader knows the file by
 	key str
 	text str
-	check ?LsCheck
-	parses map[str]LdParse
+	check ?Check
+	parses map[str]load.Parse
 	dirty bool
 }
 
-struct LsServer {
-	docs []LsDoc
+struct Server {
+	docs []Doc
 	std_dir str
 	shutdown bool
 	// the exit code, once the client has said `exit`
 	exit int
 	snippets bool
-	std_funcs []LsStdFunc
+	std_funcs []StdFunc
 	// the code of the error that a handler fails with
 	code int
 }
@@ -49,7 +45,7 @@ fn _send(body str) {
 }
 
 fn _notify(method str, params str) {
-	_send(js_obj(["jsonrpc", "\"2.0\"", "method", fx_quote(method), "params", params]))
+	_send(obj(["jsonrpc", "\"2.0\"", "method", syntax.quote(method), "params", params]))
 }
 
 // Reads messages on a thread of its own, so that the server can see what has arrived while
@@ -72,14 +68,14 @@ fn _read(out chan str) {
 			close(out)
 			return
 		}
-		send(out, px_lossy(str(body)))
+		send(out, paths.lossy(str(body)))
 	}
 }
 
 // Runs the server until the client sends `exit` or closes standard input. Returns the exit
 // code. `std_dir` is the directory of the library, or "" for the one inside the compiler.
 fn ls_run(std_dir str) int {
-	s := LsServer{docs: make([]LsDoc, 0), std_dir: std_dir, exit: -1, snippets: true, std_funcs: make([]LsStdFunc, 0)}
+	s := Server{docs: make([]Doc, 0), std_dir: std_dir, exit: -1, snippets: true, std_funcs: make([]StdFunc, 0)}
 	input := make(chan str)
 	spawn(_read, input)
 	while true {
@@ -100,7 +96,7 @@ fn ls_run(std_dir str) int {
 	return 1
 }
 
-fn _handle(s LsServer, text str) {
+fn _handle(s Server, text str) {
 	m := json_parse(text) catch e {
 		print_err("lychee lsp: bad message: ${e}\n")
 		return
@@ -111,35 +107,35 @@ fn _handle(s LsServer, text str) {
 	kind := "result"
 	answer := _answer(s, method, js_get(m, "params")) catch e {
 		kind = "error"
-		js_obj(["code", str(s.code), "message", fx_quote(e)])
+		obj(["code", str(s.code), "message", syntax.quote(e)])
 	}
 	id := json_text(js_get(m, "id"))
-	if id != "null" { _send(js_obj(["jsonrpc", "\"2.0\"", "id", id, kind, answer])) }
+	if id != "null" { _send(obj(["jsonrpc", "\"2.0\"", "id", id, kind, answer])) }
 }
 
 fn _capabilities() str {
 	yes := "true"
-	sync := js_obj(["openClose", yes, "change", "2", "save", js_obj(["includeText", "false"])])
-	features := js_obj([
+	sync := obj(["openClose", yes, "change", "2", "save", obj(["includeText", "false"])])
+	features := obj([
 		"positionEncoding", "\"utf-16\"",
 		"textDocumentSync", sync,
 		"hoverProvider", yes,
 		"definitionProvider", yes,
 		"referencesProvider", yes,
-		"renameProvider", js_obj(["prepareProvider", yes]),
+		"renameProvider", obj(["prepareProvider", yes]),
 		"documentSymbolProvider", yes,
-		"completionProvider", js_obj(["triggerCharacters", "[\".\",\"\\\"\"]"]),
-		"signatureHelpProvider", js_obj(["triggerCharacters", "[\"(\",\",\"]"]),
-		"codeActionProvider", js_obj(["codeActionKinds", "[\"quickfix\"]"]),
+		"completionProvider", obj(["triggerCharacters", "[\".\",\"\\\"\"]"]),
+		"signatureHelpProvider", obj(["triggerCharacters", "[\"(\",\",\"]"]),
+		"codeActionProvider", obj(["codeActionKinds", "[\"quickfix\"]"]),
 	])
-	return js_obj(["capabilities", features, "serverInfo", js_obj(["name", "\"lychee\"", "version", fx_quote(px_version())])])
+	return obj(["capabilities", features, "serverInfo", obj(["name", "\"lychee\"", "version", syntax.quote(paths.version())])])
 }
 
 // The answer to a message, as JSON; for a notification it is not sent.
-fn _answer(s LsServer, method str, p Json) !str {
-	uri := js_text(js_at(p, "textDocument.uri")) or ""
+fn _answer(s Server, method str, p Json) !str {
+	uri := js_text(at(p, "textDocument.uri")) or ""
 	if method == "initialize" {
-		match js_at(p, "initializationOptions.snippets") {
+		match at(p, "initializationOptions.snippets") {
 			JBool(b) { s.snippets = b }
 			else { }
 		}
@@ -158,9 +154,9 @@ fn _answer(s LsServer, method str, p Json) !str {
 	what := ""
 	if starts_with(method, "textDocument/") { what = method[13..] }
 	if what == "didOpen" {
-		_open(s, uri, js_text(js_at(p, "textDocument.text")) or "")
+		_open(s, uri, js_text(at(p, "textDocument.text")) or "")
 	} else if what == "didChange" {
-		_change(s, uri, js_items(js_get(p, "contentChanges")))
+		_change(s, uri, items(js_get(p, "contentChanges")))
 	} else if what == "didClose" {
 		_close(s, uri)
 	} else if what == "didSave" {
@@ -178,7 +174,7 @@ fn _answer(s LsServer, method str, p Json) !str {
 
 // ---- documents ----
 
-fn _document(s LsServer, uri str) ?LsDoc {
+fn _document(s Server, uri str) ?Doc {
 	for d in s.docs {
 		if d.uri == uri { return d }
 	}
@@ -186,7 +182,7 @@ fn _document(s LsServer, uri str) ?LsDoc {
 }
 
 // Marks a document for checking, with every open document that imports it.
-fn _changed(s LsServer, d LsDoc) {
+fn _changed(s Server, d Doc) {
 	d.dirty = true
 	for o in s.docs {
 		if a := o.check {
@@ -195,15 +191,15 @@ fn _changed(s LsServer, d LsDoc) {
 	}
 }
 
-fn _open(s LsServer, uri str, text str) {
-	path := ls_uri_path(uri)
+fn _open(s Server, uri str, text str) {
+	path := uri_path(uri)
 	s.docs = filter(s.docs, o => o.uri != uri)
-	d := LsDoc{uri: uri, path: path, key: ld_key(path), text: text, parses: make(map[str]LdParse)}
+	d := Doc{uri: uri, path: path, key: load.ld_key(path), text: text, parses: make(map[str]load.Parse)}
 	append(s.docs, d)
 	_changed(s, d)
 }
 
-fn _change(s LsServer, uri str, changes []Json) {
+fn _change(s Server, uri str, changes []Json) {
 	if d := _document(s, uri) {
 		for c in changes {
 			new := js_text(js_get(c, "text")) or ""
@@ -211,8 +207,8 @@ fn _change(s LsServer, uri str, changes []Json) {
 				JNull { d.text = new }
 				else {
 					t := ls_text(d.text)
-					a := ls_offset(t, js_count(js_at(c, "range.start.line")), js_count(js_at(c, "range.start.character")))
-					b := max(a, ls_offset(t, js_count(js_at(c, "range.end.line")), js_count(js_at(c, "range.end.character"))))
+					a := offset(t, js_count(at(c, "range.start.line")), js_count(at(c, "range.start.character")))
+					b := max(a, offset(t, js_count(at(c, "range.end.line")), js_count(at(c, "range.end.character"))))
 					d.text = d.text[..a] + new + d.text[b..]
 				}
 			}
@@ -221,19 +217,19 @@ fn _change(s LsServer, uri str, changes []Json) {
 	}
 }
 
-fn _close(s LsServer, uri str) {
+fn _close(s Server, uri str) {
 	if d := _document(s, uri) {
 		_changed(s, d)
 		s.docs = filter(s.docs, o => o.uri != uri)
-		_notify("textDocument/publishDiagnostics", js_obj(["uri", fx_quote(uri), "diagnostics", "[]"]))
+		_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(uri), "diagnostics", "[]"]))
 	}
 }
 
 // Checks a document and sends its diagnostics.
-fn _check(s LsServer, d LsDoc) {
+fn _check(s Server, d Doc) {
 	d.dirty = false
 	// The copies of the standard library opened from "go to definition" are not checked.
-	if starts_with(d.key, "${ld_key(ls_std_dir())}/") { return }
+	if starts_with(d.key, "${load.ld_key(std_dir())}/") { return }
 	open := make(map[str]str)
 	for o in s.docs {
 		if o.uri != d.uri { open[o.key] = o.text }
@@ -242,125 +238,125 @@ fn _check(s LsServer, d LsDoc) {
 	// Once a document was read with its package it stays there.
 	package := false
 	if c := d.check { package = c.package }
-	a := ls_check(d.path, d.text, open, d.parses, s.std_dir, package)
+	a := check(d.path, d.text, open, d.parses, s.std_dir, package)
 	d.check = a
 	if (env("LYCHEE_TIME") or "") != "" { print_err("lychee lsp: checked ${d.path} in ${time_ms() - started} ms\n") }
-	_notify("textDocument/publishDiagnostics", js_obj(["uri", fx_quote(d.uri), "diagnostics", js_list(map(a.diags, x => ls_diag(a, x)))]))
+	_notify("textDocument/publishDiagnostics", obj(["uri", syntax.quote(d.uri), "diagnostics", list(map(a.diags, x => diag(a, x)))]))
 }
 
 // ---- queries ----
 
 // The address of a path: that of the open document, if it is one.
-fn _path_uri(s LsServer, path str) str {
-	key := ld_key(path)
+fn _path_uri(s Server, path str) str {
+	key := load.ld_key(path)
 	for d in s.docs {
 		if d.key == key { return d.uri }
 	}
-	return ls_path_uri(path)
+	return path_uri(path)
 }
 
-fn _file_uri(s LsServer, d LsDoc, a LsCheck, file int) str {
-	if file == LD_MAIN_FILE { return d.uri }
+fn _file_uri(s Server, d Doc, a Check, file int) str {
+	if file == load.MAIN_FILE { return d.uri }
 	name := a.prog.files[file]
-	if !ls_is_user(a, file) {
-		path := ls_std_path(name)
-		if path != "" { return ls_path_uri(path) }
+	if !is_user(a, file) {
+		path := std_path(name)
+		if path != "" { return path_uri(path) }
 	}
 	return _path_uri(s, name)
 }
 
-fn _location(s LsServer, d LsDoc, a LsCheck, x LsSpot) str {
-	return js_obj(["uri", fx_quote(_file_uri(s, d, a, x.file)), "range", ls_spot_range(ls_file_text(a, x.file), x)])
+fn _location(s Server, d Doc, a Check, x Spot) str {
+	return obj(["uri", syntax.quote(_file_uri(s, d, a, x.file)), "range", spot_range(file_text(a, x.file), x)])
 }
 
 // The answer to a question about a place of a checked document.
-fn _query(s LsServer, d LsDoc, a LsCheck, what str, p Json) !str {
-	t := ls_file_text(a, LD_MAIN_FILE)
-	line0 := js_count(js_at(p, "position.line"))
-	ch := js_count(js_at(p, "position.character"))
-	if what == "documentSymbol" { return js_list(ls_outline(a)) }
-	if what == "codeAction" { return _actions(d, a, js_count(js_at(p, "range.start.line")), js_count(js_at(p, "range.end.line"))) }
-	if what == "signatureHelp" { return ls_signature(a, line0, ch) }
+fn _query(s Server, d Doc, a Check, what str, p Json) !str {
+	t := file_text(a, load.MAIN_FILE)
+	line0 := js_count(at(p, "position.line"))
+	ch := js_count(at(p, "position.character"))
+	if what == "documentSymbol" { return list(outline(a)) }
+	if what == "codeAction" { return _actions(d, a, js_count(at(p, "range.start.line")), js_count(at(p, "range.end.line"))) }
+	if what == "signatureHelp" { return signature(a, line0, ch) }
 	if what == "completion" {
-		if len(s.std_funcs) == 0 { s.std_funcs = ls_std_funcs() }
-		return js_obj(["isIncomplete", "false", "items", js_list(ls_complete(a, line0, ch, s.snippets, s.std_funcs))])
+		if len(s.std_funcs) == 0 { s.std_funcs = std_funcs() }
+		return obj(["isIncomplete", "false", "items", list(complete(a, line0, ch, s.snippets, s.std_funcs))])
 	}
-	f := ls_resolve(a, LD_MAIN_FILE, line0 + 1, ls_col(t, line0, ch)) or LsFound{sym: LsSym{}, spot: LsSpot{}}
+	f := resolve(a, load.MAIN_FILE, line0 + 1, ls_col(t, line0, ch)) or Found{sym: Sym{}, spot: Spot{}}
 	sym := f.sym
 	if sym.kind == 0 {
 		if what == "rename" { fail "nothing to rename here" }
 		return "null"
 	}
 	if what == "hover" {
-		if page := ls_hover(a, sym, px_dir(d.path)) { return js_obj(["contents", js_obj(["kind", "\"markdown\"", "value", fx_quote(px_shown(page))]), "range", ls_spot_range(t, f.spot)]) }
+		if page := hover(a, sym, paths.dir(d.path)) { return obj(["contents", obj(["kind", "\"markdown\"", "value", syntax.quote(check.shown(page))]), "range", spot_range(t, f.spot)]) }
 		return "null"
 	}
 	if what == "definition" {
 		if sym.kind == SY_MODULE { return _module(s, d, sym.name) }
-		if x := ls_definition(a, sym) { return _location(s, d, a, x) }
+		if x := definition(a, sym) { return _location(s, d, a, x) }
 		return "null"
 	}
 	if what == "references" {
-		refs := ls_references(a, sym)
-		match js_at(p, "context.includeDeclaration") {
+		refs := references(a, sym)
+		match at(p, "context.includeDeclaration") {
 			JBool(b) {
-				def := ls_definition(a, sym) or LsSpot{file: -1}
+				def := definition(a, sym) or Spot{file: -1}
 				if !b { refs = filter(refs, x => x != def) }
 			}
 			else { }
 		}
-		return js_list(map(refs, x => _location(s, d, a, x)))
+		return list(map(refs, x => _location(s, d, a, x)))
 	}
 	_renameable(a, sym)?
 	if what == "prepareRename" {
-		from := px_pos_col(f.spot.pos) - 1
-		name := ls_line(t, px_pos_line(f.spot.pos))[from..from + f.spot.size]
-		return js_obj(["range", ls_spot_range(t, f.spot), "placeholder", fx_quote(name)])
+		from := tree.pos_col(f.spot.pos) - 1
+		name := ls_line(t, tree.pos_line(f.spot.pos))[from..from + f.spot.size]
+		return obj(["range", spot_range(t, f.spot), "placeholder", syntax.quote(name)])
 	}
 	return _rename(s, d, a, sym, js_text(js_get(p, "newName")) or "")?
 }
 
 // Where the module of an import is.
-fn _module(s LsServer, d LsDoc, path str) str {
+fn _module(s Server, d Doc, path str) str {
 	target := ""
 	if starts_with(path, "std/") {
 		key := path
 		while ends_with(key, ".lych") { key = key[..len(key) - 5] }
-		target = ls_std_path(key)
-	} else if pk_is_package(path) {
-		target = ls_package_file(px_dir(d.path), path)
+		target = std_path(key)
+	} else if load.is_package(path) {
+		target = package_file(paths.dir(d.path), path)
 	} else {
-		target = ls_import_file(px_dir(d.path), path)
+		target = import_file(paths.dir(d.path), path)
 	}
 	// A package opens at its first file.
 	if is_dir(target) {
-		names := filter(ld_dir_names(target), n => !ld_test_name(n))
+		names := filter(load.dir_names(target), n => !load.test_name(n))
 		if len(names) == 0 { return "null" }
-		target = px_join(target, names[0])
+		target = paths.px_join(target, names[0])
 	}
 	if target == "" { return "null" }
-	return js_obj(["uri", fx_quote(_path_uri(s, target)), "range", ls_range_of(0, 0, 0, 0)])
+	return obj(["uri", syntax.quote(_path_uri(s, target)), "range", range_of(0, 0, 0, 0)])
 }
 
 // Fails when a symbol cannot be renamed.
-fn _renameable(a LsCheck, sym LsSym) ! {
+fn _renameable(a Check, sym Sym) ! {
 	if sym.kind < SY_LOCAL || sym.kind > SY_CONST { fail "only names defined in the program can be renamed" }
-	def := ls_definition(a, sym) or LsSpot{file: -1}
+	def := definition(a, sym) or Spot{file: -1}
 	if def.file < 0 { fail "the definition of this name was not found" }
-	if !ls_is_user(a, def.file) { fail "names of the standard library cannot be renamed" }
+	if !is_user(a, def.file) { fail "names of the standard library cannot be renamed" }
 }
 
-fn _rename(s LsServer, d LsDoc, a LsCheck, sym LsSym, new str) !str {
-	valid := new != "" && px_is_ident_start(new[0]) && !contains(ls_keywords(), new)
+fn _rename(s Server, d Doc, a Check, sym Sym, new str) !str {
+	valid := new != "" && syntax.is_ident_start(new[0]) && !contains(keywords(), new)
 	for c in new {
-		if !px_is_ident_start(c) && !px_is_digit(c) { valid = false }
+		if !syntax.is_ident_start(c) && !syntax.px_is_digit(c) { valid = false }
 	}
 	if !valid { fail "'${new}' is not a valid name" }
-	if (sym.kind == SY_TYPE || sym.kind == SY_VARIANT) && !px_type_like(new) { fail "struct, enum and variant names start with an uppercase letter" }
-	refs := ls_references(a, sym)
+	if (sym.kind == SY_TYPE || sym.kind == SY_VARIANT) && !syntax.type_like(new) { fail "struct, enum and variant names start with an uppercase letter" }
+	refs := references(a, sym)
 	// A name starting with `_` is seen only in its own file.
 	if starts_with(new, "_") && sym.kind != SY_LOCAL && sym.kind != SY_FIELD {
-		if def := ls_definition(a, sym) {
+		if def := definition(a, sym) {
 			if any(refs, r => r.file != def.file) { fail "'${new}' would be private to its file, but other files use it" }
 		}
 	}
@@ -368,26 +364,26 @@ fn _rename(s LsServer, d LsDoc, a LsCheck, sym LsSym, new str) !str {
 	for r in refs {
 		u := _file_uri(s, d, a, r.file)
 		if !has(changes, u) { changes[u] = make([]str, 0) }
-		append(changes[u], ls_edit(ls_spot_range(ls_file_text(a, r.file), r), new))
+		append(changes[u], edit(spot_range(file_text(a, r.file), r), new))
 	}
 	members := make([]str, 0)
 	for u, edits in changes {
 		append(members, u)
-		append(members, js_list(edits))
+		append(members, list(edits))
 	}
-	return js_obj(["changes", js_obj(members)])
+	return obj(["changes", obj(members)])
 }
 
 // The mechanical fixes of the diagnostics between two lines.
-fn _actions(d LsDoc, a LsCheck, from int, to int) str {
+fn _actions(d Doc, a Check, from int, to int) str {
 	out := make([]str, 0)
-	t := ls_file_text(a, LD_MAIN_FILE)
+	t := file_text(a, load.MAIN_FILE)
 	for x in a.diags {
-		if x.file != LD_MAIN_FILE || x.d.line < from + 1 || x.d.line > to + 1 { continue }
-		q := fx_quick(ls_file(a, LD_MAIN_FILE), x.d)
+		if x.file != load.MAIN_FILE || x.d.line < from + 1 || x.d.line > to + 1 { continue }
+		q := syntax.quick(ls_file(a, load.MAIN_FILE), x.d)
 		if q.title == "" { continue }
-		edits := map(q.edits, e => ls_edit(ls_range(t, e.line, e.col, e.size), e.text))
-		append(out, js_obj(["title", fx_quote(q.title), "kind", "\"quickfix\"", "isPreferred", "true", "diagnostics", js_list([ls_diag(a, x)]), "edit", js_obj(["changes", js_obj([d.uri, js_list(edits)])])]))
+		edits := map(q.edits, e => edit(ls_range(t, e.line, e.col, e.size), e.text))
+		append(out, obj(["title", syntax.quote(q.title), "kind", "\"quickfix\"", "isPreferred", "true", "diagnostics", list([diag(a, x)]), "edit", obj(["changes", obj([d.uri, list(edits)])])]))
 	}
-	return js_list(out)
+	return list(out)
 }

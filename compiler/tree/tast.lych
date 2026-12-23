@@ -1,6 +1,6 @@
-// The typed, lowered program that check.lych produces for the code generator.
+// The typed, lowered program that check/check.lych produces for the code generator.
 //
-// Types are interned in a table (PxTypes) and named by their index, so that comparing two
+// Types are interned in a table (Types) and named by their index, so that comparing two
 // types is comparing two ints. Expressions carry their type and their position, packed as
 // line << 24 | col; a function knows its file. Names are resolved: locals are slots,
 // globals are indexes, struct fields and enum variants carry their index, and the sugar
@@ -41,7 +41,7 @@ const TYK_VAR = 7
 // a channel; a is the element
 const TYK_CHAN = 8
 
-struct PxTypes {
+struct Types {
 	kind []int
 	// element of a list or optional, key of a map, result of a function
 	a []int
@@ -53,13 +53,13 @@ struct PxTypes {
 	index map[str]int
 }
 
-fn tt_new() PxTypes {
-	tt := PxTypes{kind: make([]int, 0), a: make([]int, 0), b: make([]int, 0), fallible: make([]bool, 0), params: make([][]int, 0), name: make([]str, 0), index: make(map[str]int)}
+fn tt_new() Types {
+	tt := Types{kind: make([]int, 0), a: make([]int, 0), b: make([]int, 0), fallible: make([]bool, 0), params: make([][]int, 0), name: make([]str, 0), index: make(map[str]int)}
 	for n in ["int", "float", "byte", "bool", "str", "nothing", "ptr", "i32", "none", "[]", "?"] { tt_add(tt, n, TYK_BASE, 0, 0, false, make([]int, 0), n) }
 	return tt
 }
 
-fn tt_add(tt PxTypes, key str, kind int, a int, b int, fallible bool, params []int, name str) int {
+fn tt_add(tt Types, key str, kind int, a int, b int, fallible bool, params []int, name str) int {
 	if has(tt.index, key) { return tt.index[key] }
 	id := len(tt.kind)
 	append(tt.kind, kind)
@@ -72,44 +72,44 @@ fn tt_add(tt PxTypes, key str, kind int, a int, b int, fallible bool, params []i
 	return id
 }
 
-fn tt_list(tt PxTypes, e int) int {
+fn tt_list(tt Types, e int) int {
 	return tt_add(tt, "L${e}", TYK_LIST, e, 0, false, make([]int, 0), "")
 }
 
-fn tt_opt(tt PxTypes, e int) int {
+fn tt_opt(tt Types, e int) int {
 	return tt_add(tt, "O${e}", TYK_OPT, e, 0, false, make([]int, 0), "")
 }
 
-fn tt_map(tt PxTypes, k int, v int) int {
+fn tt_map(tt Types, k int, v int) int {
 	return tt_add(tt, "M${k},${v}", TYK_MAP, k, v, false, make([]int, 0), "")
 }
 
-fn tt_fn(tt PxTypes, ps []int, r int, fallible bool) int {
+fn tt_fn(tt Types, ps []int, r int, fallible bool) int {
 	key := "F${fallible}${r}"
 	for p in ps { key = "${key},${p}" }
 	return tt_add(tt, key, TYK_FN, r, 0, fallible, ps, "")
 }
 
-fn tt_chan(tt PxTypes, e int) int {
+fn tt_chan(tt Types, e int) int {
 	return tt_add(tt, "C${e}", TYK_CHAN, e, 0, false, make([]int, 0), "")
 }
 
-fn tt_named(tt PxTypes, n str) int {
+fn tt_named(tt Types, n str) int {
 	return tt_add(tt, "S${n}", TYK_NAMED, 0, 0, false, make([]int, 0), n)
 }
 
-fn tt_gen(tt PxTypes, n str, args []int) int {
+fn tt_gen(tt Types, n str, args []int) int {
 	key := "G${n}"
 	for a in args { key = "${key},${a}" }
 	return tt_add(tt, key, TYK_GEN, 0, 0, false, args, n)
 }
 
-fn tt_var(tt PxTypes, n str) int {
+fn tt_var(tt Types, n str) int {
 	return tt_add(tt, "V${n}", TYK_VAR, 0, 0, false, make([]int, 0), n)
 }
 
 // True when the type mentions a parameter that is not determined yet.
-fn tt_has_var(tt PxTypes, t int) bool {
+fn tt_has_var(tt Types, t int) bool {
 	k := tt.kind[t]
 	if k == TYK_VAR { return true }
 	if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN { return tt_has_var(tt, tt.a[t]) }
@@ -124,7 +124,7 @@ fn tt_has_var(tt PxTypes, t int) bool {
 }
 
 // True when the type contains the poison type of an earlier error.
-fn tt_has_err(tt PxTypes, t int) bool {
+fn tt_has_err(tt Types, t int) bool {
 	if t == TY_ERR { return true }
 	k := tt.kind[t]
 	if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN { return tt_has_err(tt, tt.a[t]) }
@@ -139,7 +139,7 @@ fn tt_has_err(tt PxTypes, t int) bool {
 }
 
 // The type as messages show it.
-fn tt_show(tt PxTypes, t int) str {
+fn tt_show(tt Types, t int) str {
 	k := tt.kind[t]
 	if k == TYK_BASE || k == TYK_NAMED || k == TYK_VAR { return tt.name[t] }
 	if k == TYK_GEN {
@@ -163,12 +163,12 @@ fn tt_show(tt PxTypes, t int) str {
 }
 
 // Values stored as a pointer to heap data.
-fn tt_is_ref(tt PxTypes, t int) bool {
+fn tt_is_ref(tt Types, t int) bool {
 	k := tt.kind[t]
 	return t == TY_STR || k == TYK_LIST || k == TYK_NAMED || k == TYK_MAP || k == TYK_FN || k == TYK_CHAN
 }
 
-fn tt_is_chan(tt PxTypes, t int) bool {
+fn tt_is_chan(tt Types, t int) bool {
 	return tt.kind[t] == TYK_CHAN
 }
 
@@ -178,28 +178,28 @@ fn tt_is_small(t int) bool {
 	return t == TY_BYTE || t == TY_BOOL
 }
 
-fn tt_is_list(tt PxTypes, t int) bool {
+fn tt_is_list(tt Types, t int) bool {
 	return tt.kind[t] == TYK_LIST
 }
 
-fn tt_is_opt(tt PxTypes, t int) bool {
+fn tt_is_opt(tt Types, t int) bool {
 	return tt.kind[t] == TYK_OPT
 }
 
-fn tt_is_map(tt PxTypes, t int) bool {
+fn tt_is_map(tt Types, t int) bool {
 	return tt.kind[t] == TYK_MAP
 }
 
-fn tt_is_fn(tt PxTypes, t int) bool {
+fn tt_is_fn(tt Types, t int) bool {
 	return tt.kind[t] == TYK_FN
 }
 
-fn tt_is_named(tt PxTypes, t int) bool {
+fn tt_is_named(tt Types, t int) bool {
 	return tt.kind[t] == TYK_NAMED
 }
 
 // Reference counted values, and optionals of them.
-fn tt_counted(tt PxTypes, t int) bool {
+fn tt_counted(tt Types, t int) bool {
 	return tt_is_ref(tt, t) || tt_is_opt(tt, t)
 }
 
@@ -209,14 +209,14 @@ fn tt_intlike(t int) bool {
 
 // ---- typed tree ----
 
-struct PxTE {
-	k PxTk
+struct TE {
+	k Tk
 	ty int
 	// line << 24 | col
 	pos int
 }
 
-enum PxTk {
+enum Tk {
 	TeInt(int)
 	// decimal text of the value, as written without '_', or an int's digits
 	TeFloat(str)
@@ -228,81 +228,81 @@ enum PxTk {
 	TeNone
 	TeLocal(int)
 	TeGlobal(int)
-	TeCall(str, []PxTE)
+	TeCall(str, []TE)
 	// a named function as a value
 	TeFuncRef(str)
 	// a function literal that captures values: the lifted function, its environment
 	// struct, and the captured values
-	TeClosure(str, str, []PxTE)
-	TeCallValue(PxTE, []PxTE)
+	TeClosure(str, str, []TE)
+	TeCallValue(TE, []TE)
 	// object, field name, field index
-	TeField(PxTE, str, int)
-	TeIndex(PxTE, PxTE)
+	TeField(TE, str, int)
+	TeIndex(TE, TE)
 	// struct name, then per field its name, index and value
-	TeStruct(str, []str, []int, []PxTE)
-	TeList([]PxTE)
-	TeUnary(str, PxTE)
-	TeBinary(str, PxTE, PxTE)
-	TeTry(PxTE)
+	TeStruct(str, []str, []int, []TE)
+	TeList([]TE)
+	TeUnary(str, TE)
+	TeBinary(str, TE, TE)
+	TeTry(TE)
 	// call, error name, its slot, block
-	TeCatch(PxTE, str, int, []PxTS)
+	TeCatch(TE, str, int, []TS)
 	// value, default, whether the value is a fallible call
-	TeOr(PxTE, PxTE, bool)
+	TeOr(TE, TE, bool)
 	// the default of `value or break`: a statement that leaves, so it has no value
-	TeLeave(PxTS)
+	TeLeave(TS)
 	// variant tag and payload
-	TeEnum(int, []PxTE)
+	TeEnum(int, []TE)
 	// `m[k] or default`: a call giving the address of the value or 0, and the default
-	TeMapOr(PxTE, PxTE)
-	TeLen(PxTE)
-	TeCast(PxTE)
+	TeMapOr(TE, TE)
+	TeLen(TE)
+	TeCast(TE)
 	// address of the first element of a str or list, for extern calls
-	TeDataPtr(PxTE)
+	TeDataPtr(TE)
 }
 
-struct PxTS {
-	k PxTsk
+struct TS {
+	k Tsk
 	pos int
 }
 
-enum PxTsk {
+enum Tsk {
 	// name, value, slot
-	TsLet(str, PxTE, int)
-	TsAssign(PxTE, PxTE)
-	TsIf(PxTE, []PxTS, []PxTS)
+	TsLet(str, TE, int)
+	TsAssign(TE, TE)
+	TsIf(TE, []TS, []TS)
 	// name, slot, optional value, then, else
-	TsIfLet(str, int, PxTE, []PxTS, []PxTS)
-	TsWhile(PxTE, []PxTS)
+	TsIfLet(str, int, TE, []TS, []TS)
+	TsWhile(TE, []TS)
 	// name, slot, lo, hi, slot of the cached upper bound, body
-	TsForRange(str, int, PxTE, PxTE, int, []PxTS)
+	TsForRange(str, int, TE, TE, int, []TS)
 	// index name or "", element name, collection, slots [index, element, collection], body
-	TsForEach(str, str, PxTE, []int, []PxTS)
-	TsReturn(?PxTE)
-	TsFail(PxTE)
+	TsForEach(str, str, TE, []int, []TS)
+	TsReturn(?TE)
+	TsFail(TE)
 	TsBreak
 	TsContinue
-	TsExpr(PxTE)
+	TsExpr(TE)
 	// subject, arms, whether there is an else arm, its body, slot holding the subject
-	TsMatch(PxTE, []PxTArm, bool, []PxTS, int)
+	TsMatch(TE, []TArm, bool, []TS, int)
 }
 
-struct PxTArm {
+struct TArm {
 	variant str
 	tag int
 	// names bound to the payload and their slots; `_` ignores a value
 	binds []str
 	slots []int
-	body []PxTS
+	body []TS
 	pos int
 }
 
-struct PxTFunc {
+struct TFunc {
 	name str
 	params []str
 	ptys []int
 	ret int
 	fallible bool
-	body []PxTS
+	body []TS
 	file int
 	pos int
 	is_test bool
@@ -318,7 +318,7 @@ struct PxTFunc {
 	assigned []int
 }
 
-struct PxTStruct {
+struct TStruct {
 	name str
 	fields []str
 	ftys []int
@@ -326,7 +326,7 @@ struct PxTStruct {
 	pos int
 }
 
-struct PxTEnum {
+struct TEnum {
 	name str
 	variants []str
 	vtys [][]int
@@ -334,40 +334,40 @@ struct PxTEnum {
 	pos int
 }
 
-struct PxTProg {
-	types PxTypes
-	funcs []PxTFunc
-	structs []PxTStruct
-	enums []PxTEnum
+struct TProg {
+	types Types
+	funcs []TFunc
+	structs []TStruct
+	enums []TEnum
 	const_names []str
-	const_vals []PxTE
+	const_vals []TE
 	global_names []str
 	global_tys []int
 	files []str
 	trusted []bool
 }
 
-fn px_pos(line int, col int) int {
+fn pos(line int, col int) int {
 	return (line << 24) | col
 }
 
-fn px_pos_line(pos int) int {
+fn pos_line(pos int) int {
 	return pos >> 24
 }
 
-fn px_pos_col(pos int) int {
+fn pos_col(pos int) int {
 	return pos & 16777215
 }
 
 // ---- text form, for `lyc dump` and tests ----
 
-struct PxDump {
-	tt PxTypes
+struct Dump {
+	tt Types
 	lines []str
 }
 
 // A string as a literal with escapes.
-fn px_quote(s str) str {
+fn quote(s str) str {
 	out := make([]byte, 0)
 	append(out, '"')
 	for c in s {
@@ -391,20 +391,20 @@ fn px_quote(s str) str {
 	return str(out)
 }
 
-fn te_list_text(d PxDump, es []PxTE) str {
+fn te_list_text(d Dump, es []TE) str {
 	parts := make([]str, 0)
 	for e in es { append(parts, te_text(d, e)) }
 	return join(parts, " ")
 }
 
 // One expression on one line: (head children...):type
-fn te_text(d PxDump, e PxTE) str {
+fn te_text(d Dump, e TE) str {
 	s := ""
 	match e.k {
 		TeInt(v) { s = "${v}" }
 		TeFloat(v) { s = "${v}f" }
-		TeStr(v) { s = px_quote(v) }
-		TeLayouts(v) { s = px_quote(v) }
+		TeStr(v) { s = quote(v) }
+		TeLayouts(v) { s = quote(v) }
 		TeBool(v) { s = "${v}" }
 		TeNone { s = "none" }
 		TeLocal(slot) { s = "$${slot}" }
@@ -429,7 +429,7 @@ fn te_text(d PxDump, e PxTE) str {
 		TeBinary(op, l, r) { s = "(${op} ${te_text(d, l)} ${te_text(d, r)})" }
 		TeTry(x) { s = "(try ${te_text(d, x)})" }
 		TeCatch(x, n, slot, body) {
-			inner := PxDump{tt: d.tt, lines: make([]str, 0)}
+			inner := Dump{tt: d.tt, lines: make([]str, 0)}
 			for st in body { ts_dump(inner, st, "") }
 			s = "(catch ${te_text(d, x)} ${n}=$${slot} {${join(inner.lines, "; ")}})"
 		}
@@ -438,7 +438,7 @@ fn te_text(d PxDump, e PxTE) str {
 			if fallible { s = "(or! ${te_text(d, x)} ${te_text(d, y)})" }
 		}
 		TeLeave(st) {
-			inner := PxDump{tt: d.tt, lines: make([]str, 0)}
+			inner := Dump{tt: d.tt, lines: make([]str, 0)}
 			ts_dump(inner, st, "")
 			s = "(leave {${join(inner.lines, "; ")}})"
 		}
@@ -455,12 +455,12 @@ fn te_text(d PxDump, e PxTE) str {
 	return "${s}:${tt_show(d.tt, e.ty)}"
 }
 
-fn ts_block(d PxDump, body []PxTS, ind str) {
+fn ts_block(d Dump, body []TS, ind str) {
 	for st in body { ts_dump(d, st, "${ind}\t") }
 }
 
-fn ts_dump(d PxDump, s PxTS, ind str) {
-	at := "${px_pos_line(s.pos)}:${px_pos_col(s.pos)}"
+fn ts_dump(d Dump, s TS, ind str) {
+	at := "${pos_line(s.pos)}:${pos_col(s.pos)}"
 	match s.k {
 		TsLet(n, e, slot) { append(d.lines, "${ind}let ${n}=$${slot} ${te_text(d, e)}  @${at}") }
 		TsAssign(t, e) { append(d.lines, "${ind}set ${te_text(d, t)} ${te_text(d, e)}  @${at}") }
@@ -520,12 +520,12 @@ fn ts_dump(d PxDump, s PxTS, ind str) {
 }
 
 // The text form of one function.
-fn px_dump_func(tt PxTypes, f PxTFunc) str {
-	d := PxDump{tt: tt, lines: make([]str, 0)}
+fn dump_func(tt Types, f TFunc) str {
+	d := Dump{tt: tt, lines: make([]str, 0)}
 	ps := make([]str, 0)
 	for k, p in f.params { append(ps, "${p} ${tt_show(tt, f.ptys[k])}") }
 	head := "fn ${f.name}(${join(ps, ", ")})"
-	if f.is_test { head = "test ${px_quote(f.test_name)} as ${f.name}" }
+	if f.is_test { head = "test ${quote(f.test_name)} as ${f.name}" }
 	if f.fallible { head = "${head} !" }
 	if f.ret != TY_VOID { head = "${head} ${tt_show(tt, f.ret)}" }
 	st := make([]str, 0)

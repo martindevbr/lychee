@@ -1,26 +1,21 @@
-// Part of the pass opt_guards: writes the copy of the loop and the look before it.
+// Part of the pass guards: writes the copy of the loop and the look before it.
 
-import "../ir/ir.lych"
-import "flow.lych"
-import "fold.lych"
-import "guards.lych"
-import "inline.lych"
-import "reuse.lych"
+import "../ir"
 
-fn og_known(g OpGuard, v int) bool {
-	if !ir_is_reg(v) { return op_small_const(v) }
+fn og_known(g Guard, v int) bool {
+	if !ir.is_reg(v) { return small_const(v) }
 	return contains(g.smalls, v)
 }
 
-fn og_rename(i IrInst, name []int) {
-	if ir_is_reg(i.a) && ir_num(i.a) < len(name) { i.a = ir_reg(name[ir_num(i.a)]) }
-	if ir_is_reg(i.b) && ir_num(i.b) < len(name) { i.b = ir_reg(name[ir_num(i.b)]) }
-	if ir_is_reg(i.c) && ir_num(i.c) < len(name) { i.c = ir_reg(name[ir_num(i.c)]) }
+fn rename(i ir.Inst, name []int) {
+	if ir.is_reg(i.a) && ir.num(i.a) < len(name) { i.a = ir.reg(name[ir.num(i.a)]) }
+	if ir.is_reg(i.b) && ir.num(i.b) < len(name) { i.b = ir.reg(name[ir.num(i.b)]) }
+	if ir.is_reg(i.c) && ir.num(i.c) < len(name) { i.c = ir.reg(name[ir.num(i.c)]) }
 	if i.d >= 0 && i.d < len(name) { i.d = name[i.d] }
 }
 
 // A new name in the copy for each register that only this loop uses.
-fn og_names(g OpGuard, o OpLoop, body []int) []int {
+fn names(g Guard, o Loop, body []int) []int {
 	f := g.f
 	name := make([]int, f.nv)
 	for v in 0..f.nv { name[v] = v }
@@ -30,22 +25,22 @@ fn og_names(g OpGuard, o OpLoop, body []int) []int {
 		if b < len(o.inside) && o.inside[b] { continue }
 		for i in blk.insts {
 			while len(uses) > 0 { remove(uses, len(uses) - 1) }
-			ir_uses(i, uses)
+			ir.uses(i, uses)
 			for u in uses { outside[u] = true }
 		}
 	}
 	for b in body {
 		for i in f.blocks[b].insts {
-			if i.d >= 0 && g.ndef[i.d] == 1 && !outside[i.d] { name[i.d] = og_new_reg(g) }
+			if i.d >= 0 && g.ndef[i.d] == 1 && !outside[i.d] { name[i.d] = new_reg(g) }
 		}
 	}
 	return name
 }
 
 // Writes the copy of the loop and the look before it, and puts both ahead of the loop.
-fn og_build(g OpGuard, o OpLoop, body []int, before int, latch int, grows int, after [][]int) {
+fn build(g Guard, o Loop, body []int, before int, latch int, grows int, after [][]int) {
 	f := g.f
-	name := og_names(g, o, body)
+	name := names(g, o, body)
 	// k and what the forms are made of are small, so that no operation on them overflows.
 	counted := og_known(g, g.bound) && og_known(g, g.step) && og_known(g, g.first)
 	start := len(f.blocks)
@@ -54,75 +49,75 @@ fn og_build(g OpGuard, o OpLoop, body []int, before int, latch int, grows int, a
 	// what k is multiplied by, and the register of that running sum
 	sums := make([]int, 0)
 	sum_of := make([]int, 0)
-	copy := make([]IrBlock, 0)
+	copy := make([]ir.Block, 0)
 	for b in body {
-		insts := make([]IrInst, 0)
+		insts := make([]ir.Inst, 0)
 		for n, old in f.blocks[b].insts {
 			left := false
 			for s in g.gone {
 				if s.b == b && s.k == n { left = true }
 			}
 			if left { continue }
-			i := op_copy_inst(old, 0)
-			if i.op == IR_BIN {
+			i := copy_inst(old, 0)
+			if i.op == ir.IR_BIN {
 				fits := b == latch && n == grows && counted
 				by := 0
 				for e in g.forms {
 					if e.v != i.d { continue }
 					form := e.form
 					fits = (form.a == 0 || (counted && og_known(g, form.a))) && (form.b == 0 || og_known(g, form.b))
-					if ir_is_reg(form.a) && form.b == 0 && form.c == 0 { by = form.a }
+					if ir.is_reg(form.a) && form.b == 0 && form.c == 0 { by = form.a }
 					break
 				}
 				for w in g.waiting {
 					if w.v == i.d { fits = false }
 				}
-				if fits && ir_unchecked(i.sub) >= 0 {
-					i.sub = ir_unchecked(i.sub)
+				if fits && ir.unchecked(i.sub) >= 0 {
+					i.sub = ir.unchecked(i.sub)
 					i.x = 0
 				}
-				if by != 0 && i.sub == IB_MUL {
+				if by != 0 && i.sub == ir.IB_MUL {
 					at := 0
 					while at < len(sums) && sums[at] != by { at += 1 }
 					if at == len(sums) {
 						append(sums, by)
-						append(sum_of, og_new_reg(g))
+						append(sum_of, new_reg(g))
 					}
-					op_to_mov(i, ir_reg(sum_of[at]))
+					to_mov(i, ir.reg(sum_of[at]))
 				}
 			}
-			og_rename(i, name)
-			if i.op == IR_JMP || i.op == IR_BR {
+			rename(i, name)
+			if i.op == ir.IR_JMP || i.op == ir.IR_BR {
 				if o.inside[i.x] { i.x = to[i.x] }
-				if i.op == IR_BR && o.inside[i.y] { i.y = to[i.y] }
+				if i.op == ir.IR_BR && o.inside[i.y] { i.y = to[i.y] }
 			}
 			append(insts, i)
 		}
-		append(copy, IrBlock{insts: insts, depth: f.blocks[b].depth, cold: f.blocks[b].cold})
+		append(copy, ir.Block{insts: insts, depth: f.blocks[b].depth, cold: f.blocks[b].cold})
 	}
-	og_test_smalls(g)
+	test_smalls(g)
 	for n, a in sums {
 		s := sum_of[n]
-		append(g.steps, IrInst{op: IR_BIN, sub: IB_MUL, d: s, a: g.first, b: a})
-		by := og_calc(g, IB_MUL, a, g.step)
+		append(g.steps, ir.Inst{op: ir.IR_BIN, sub: ir.IB_MUL, d: s, a: g.first, b: a})
+		by := calc(g, ir.IB_MUL, a, g.step)
 		insts := copy[to[latch] - start].insts
 		last := insts[len(insts) - 1]
 		remove(insts, len(insts) - 1)
-		append(insts, IrInst{op: IR_BIN, sub: IB_ADD, d: s, a: ir_reg(s), b: by})
+		append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: s, a: ir.reg(s), b: by})
 		append(insts, last)
 	}
 	for b in copy { append(f.blocks, b) }
 	// The steps, a block for each condition.
 	looks := len(f.blocks)
 	depth := f.blocks[before].depth
-	cur := make([]IrInst, 0)
+	cur := make([]ir.Inst, 0)
 	for i in g.steps {
-		og_rename(i, name)
+		rename(i, name)
 		append(cur, i)
-		if i.op == IR_BR {
+		if i.op == ir.IR_BR {
 			i.x = len(f.blocks) + 1
 			i.y = o.head
-			append(f.blocks, IrBlock{insts: cur, depth: depth, cold: false})
+			append(f.blocks, ir.Block{insts: cur, depth: depth, cold: false})
 			cur = []
 		}
 	}
@@ -130,8 +125,8 @@ fn og_build(g OpGuard, o OpLoop, body []int, before int, latch int, grows int, a
 	head := f.blocks[o.head].insts
 	enter := to[o.head]
 	if len(head) == 1 { enter = to[head[0].x] }
-	append(cur, IrInst{op: IR_JMP, d: -1, x: enter})
-	append(f.blocks, IrBlock{insts: cur, depth: depth, cold: false})
+	append(cur, ir.Inst{op: ir.IR_JMP, d: -1, x: enter})
+	append(f.blocks, ir.Block{insts: cur, depth: depth, cold: false})
 	op_last(f.blocks[before]).x = looks
 	// The original loop, behind the copy. Its depth tells that it has one, and lets the copy
 	// have the registers.
@@ -141,15 +136,15 @@ fn og_build(g OpGuard, o OpLoop, body []int, before int, latch int, grows int, a
 }
 
 // Puts the blocks in this order.
-fn og_reorder(f IrFunc, order []int) {
+fn reorder(f ir.Func, order []int) {
 	to := make([]int, len(f.blocks))
 	for n, b in order { to[b] = n }
-	blocks := make([]IrBlock, 0)
+	blocks := make([]ir.Block, 0)
 	for b in order { append(blocks, f.blocks[b]) }
 	for b in blocks {
 		last := op_last(b)
-		if last.op == IR_JMP || last.op == IR_BR { last.x = to[last.x] }
-		if last.op == IR_BR { last.y = to[last.y] }
+		if last.op == ir.IR_JMP || last.op == ir.IR_BR { last.x = to[last.x] }
+		if last.op == ir.IR_BR { last.y = to[last.y] }
 	}
 	f.blocks = blocks
 }

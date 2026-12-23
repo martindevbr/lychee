@@ -1,6 +1,6 @@
 // Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in.
 
-struct XmAsm {
+struct Asm {
 	code []byte
 	// offset of each label, once bound
 	labels []int
@@ -32,12 +32,12 @@ struct XmAsm {
 	bound_depth []int
 }
 
-fn xm_asm(short []bool) XmAsm {
-	return XmAsm{short: short}
+fn asm(short []bool) Asm {
+	return Asm{short: short}
 }
 
 // Appends the low `n` bytes of v, the lowest first.
-fn xm_le(out []byte, v int, n int) {
+fn le(out []byte, v int, n int) {
 	for _ in 0..n {
 		append(out, byte(v & 255))
 		v = v >> 8
@@ -45,24 +45,24 @@ fn xm_le(out []byte, v int, n int) {
 }
 
 // Writes the low `n` bytes of v at a place that exists.
-fn xm_put(out []byte, at int, v int, n int) {
+fn put(out []byte, at int, v int, n int) {
 	for k in 0..n {
 		out[at + k] = byte(v & 255)
 		v = v >> 8
 	}
 }
 
-fn xm_label(a XmAsm) int {
+fn label(a Asm) int {
 	append(a.labels, -1)
 	return len(a.labels) - 1
 }
 
-fn xm_bind(a XmAsm, l int) {
+fn bind(a Asm, l int) {
 	a.labels[l] = len(a.code)
 }
 
 // Appends bytes written in hexadecimal; spaces and line breaks between them are skipped.
-fn xm_hex(out []byte, text str) {
+fn hex(out []byte, text str) {
 	high := -1
 	for c in text {
 		v := -1
@@ -83,7 +83,7 @@ fn xm_hex(out []byte, text str) {
 	}
 }
 
-fn xm_hex_text(code []byte) str {
+fn hex_text(code []byte) str {
 	digits := "0123456789abcdef"
 	out := make([]byte, 0)
 	for k, c in code {
@@ -94,7 +94,7 @@ fn xm_hex_text(code []byte) str {
 	return str(out)
 }
 
-fn xm_data_ref(a XmAsm, at int, off int) {
+fn data_ref(a Asm, at int, off int) {
 	append(a.data_at, at)
 	append(a.data_to, off)
 }
