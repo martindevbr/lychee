@@ -18,6 +18,10 @@ target/release/lychee fmt compiler std    the layout that CI asks for
 
 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says which files to open for a change, and [AGENTS.md](AGENTS.md) which checks go with it. Pull requests run all of them on Windows and Linux.
 
+## Branches
+
+Start from `develop` and open the pull request to it: `feature/NAME`, `perf/NAME`, `fix/NAME`, `docs/NAME`, `site/NAME` or `infra/NAME`, one purpose each. `main` is always the latest release. [docs/BRANCHES.md](docs/BRANCHES.md) has the whole of it.
+
 ## What a change needs
 
 - **A repair:** a test that fails without it.
