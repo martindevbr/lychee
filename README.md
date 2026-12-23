@@ -18,7 +18,7 @@ Lychee is a small compiled language designed to be written by AI coding agents. 
 
 Each row sets Lychee against the best other language or library measured for that task: blue where Lychee is ahead, orange where it is behind, gray within 10%. The speed rows were measured just before version 0.14 on one desktop (AMD Ryzen 5 5600GT). How each number was taken, and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
-**Status: version 0.19, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/measurements/models.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
+**Status: version 0.20, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/measurements/models.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
 
 ## A program
 

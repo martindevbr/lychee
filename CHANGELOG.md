@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.20.0
+
+Mail, HTTPS connections in half a millisecond, JSON a third faster, and programs that stay as fast after weeks as in the first minute.
+
 - **New HTTPS connections take about a third less time:** key exchange and signatures use the wide multiplications of newer processors, and an X25519 key pair a table that is read whole each time. Programs that use TLS are about 24 KB larger.
 - Floats with an exponent, such as `1.5e-7`, are read from text about 12 times faster.
 - `http_serve` reads requests with a third fewer instructions. On Windows an unchanged program starts again without being written anew.
