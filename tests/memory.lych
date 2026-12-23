@@ -375,3 +375,69 @@ test "blocks that are used again, round after round, with some that stay" {
 	seeds = []
 	assert live_objects() == before
 }
+
+// ---- chains that are nested through something else than a field ----
+
+struct Nest {
+	id int
+	kids []Nest
+	by map[str]Nest
+	maybe ?[]Nest
+	way Way
+}
+
+enum Way {
+	Last
+	Through([]Way)
+	Named(map[int]Way, str)
+	Both(Nest, []Way)
+}
+
+fn nested(kind int, inner Nest) Nest {
+	n := Nest{id: inner.id + 1, by: make(map[str]Nest), way: Last}
+	if kind == 0 { append(n.kids, inner) }
+	if kind == 1 { n.by["in"] = inner }
+	if kind == 2 { n.maybe = [inner] }
+	if kind == 3 { n.way = Both(inner, [Last]) }
+	return n
+}
+
+test "chains through lists, maps, optionals and enums need no stack when they are freed" {
+	deep := 200000
+	if os_name() == "chip" { deep = 2000 }
+	before := live_objects()
+	for kind in 0..5 {
+		n := Nest{by: make(map[str]Nest), way: Last}
+		for i in 0..deep {
+			// The last one mixes all of them.
+			if kind == 4 { n = nested(i % 4, n) } else { n = nested(kind, n) }
+		}
+		assert n.id == deep
+		n = Nest{by: make(map[str]Nest), way: Last}
+	}
+	w := Last
+	for i in 0..deep { w = Through([w]) }
+	for i in 0..deep { w = Named({i: w}, "a${i}") }
+	w = Last
+	f := () => 0
+	for i in 0..deep {
+		fs := [f]
+		f = () => len(fs)
+	}
+	assert f() == 1
+	f = () => 0
+	assert live_objects() == before
+	// What is freed in between, and wide ones, are whole.
+	for round in 0..3 {
+		all := make([]Nest, 0)
+		for i in 0..300 {
+			n := Nest{id: i, by: make(map[str]Nest), way: Last}
+			for d in 0..40 { n = nested(d % 4, n) }
+			append(all, n)
+		}
+		kept := all[7]
+		all = []
+		assert kept.id == 47
+	}
+	assert live_objects() == before
+}
