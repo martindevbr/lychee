@@ -1,5 +1,6 @@
 // Runs the playground of a built site in a browser without a window: every example with Run, a
-// check with errors, tests, endless loops with Stop, also in a thread, and what it costs to load.
+// check with errors, tests, endless loops with Stop, also in a thread, connections that stop, a
+// browser that starts no workers for threads, and what it costs to load.
 //
 //   node tests/tools/play.mjs _site [--json file] [--compare file] [--slow] [--program file]
 //
@@ -37,11 +38,37 @@ function browser() {
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".png": "image/png" };
 const packed = new Map();
 let sent = 0;
+// Pages below a path /fault-NAME/ get what a bad connection or browser gives.
+const FAULTS = {
+  // The first answer stops in the middle, without an error.
+  "compiler": { stops: "compiler.wasm" },
+  "worker": { stops: "worker.js" },
+  "loader": { stops: "loader.js" },
+  // One request fails, as when no connection is made.
+  "worker-fails": { fails: "worker.js" },
+  "loader-fails": { fails: "loader.js" },
+  "compiler-fails": { fails: "compiler.wasm" },
+  "loader-gone": { missing: "loader.js" },
+  "no-threads": { change: ["worker.js", (s) => `globalThis.Worker = class { postMessage() {} terminate() {} };\n${s}`] },
+};
+const stopped = new Set();
 const server = http.createServer((req, res) => {
-  let file = path.join(site, decodeURIComponent(new URL(req.url, "http://x").pathname));
+  const [, fault, where] = /^(?:\/fault-([a-z-]+))?(\/.*)$/.exec(decodeURIComponent(new URL(req.url, "http://x").pathname));
+  let file = path.join(site, where);
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) file = path.join(file, "index.html");
   if (!file.startsWith(site) || !fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
   if (!packed.has(file)) packed.set(file, gzipSync(fs.readFileSync(file)));
+  const wrong = FAULTS[fault] || {}, name = path.basename(file);
+  if (wrong.missing === name) { res.writeHead(404); res.end(); return; }
+  if (wrong.fails === name && !stopped.has(fault)) { stopped.add(fault); req.socket.destroy(); return; }
+  if (wrong.stops === name && !stopped.has(fault)) {
+    stopped.add(fault);
+    const all = packed.get(file);
+    res.writeHead(200, { "content-type": TYPES[path.extname(file)], "content-encoding": "gzip", "content-length": all.length, "cache-control": "max-age=600" });
+    res.write(all.subarray(0, all.length >> 1));
+    return;
+  }
+  if (wrong.change?.[0] === name) { res.writeHead(200, { "content-type": TYPES[".js"] }); res.end(wrong.change[1](fs.readFileSync(file, "utf8"))); return; }
   res.writeHead(200, { "content-type": TYPES[path.extname(file)] || "application/octet-stream", "content-encoding": "gzip", "cache-control": "max-age=600" });
   res.end(packed.get(file));
   sent += packed.get(file).length;
@@ -197,6 +224,19 @@ async function main() {
         }
       });
     }
+    // All at once: each waits for seconds.
+    await Promise.all(Object.keys(FAULTS).map((fault) => visit(`fault-${fault}/play/?example=threads`, async (page) => {
+      const r = await page.run("run", 100000);
+      times[`fault ${fault}`] = r.ms;
+      say(`fault ${fault}`);
+      const want = {
+        "compiler": /exit 0$/, "worker": /exit 0$/, "loader": /exit 0$/,
+        "worker-fails": /exit 0$/, "loader-fails": /exit 0$/, "compiler-fails": /exit 0$/,
+        "loader-gone": /cannot start the playground: [^]*exit -1$/,
+        "no-threads": /error: a thread cannot run: its worker does not start\n[^]*exit 1$/,
+      }[fault];
+      if (!want.test(r.text)) problems.push(`fault ${fault}: ${r.text}`);
+    })));
     if (program) await visit("play/", async (page) => {
       await page.js(`(() => { const t = document.querySelector('#editor textarea'); t.value = ${JSON.stringify(fs.readFileSync(program, "utf8"))}; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
       const r = await page.run("run", 100000);
@@ -210,6 +250,7 @@ async function main() {
     if (child.exitCode === null) child.kill();
     for (const b of burners) b.kill();
     server.close();
+    server.closeAllConnections();
   }
   if (jsonFile) fs.writeFileSync(jsonFile, JSON.stringify(results, null, 1));
   const { load: _load, times: _times, ...texts } = results;

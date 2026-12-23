@@ -291,10 +291,55 @@ def check_library():
             sys.exit("the library does not check for WebAssembly:\n" + r.stderr[:3000])
 
 
+THREAD = """fn work(c chan int) { send(c, 41) }
+fn main() {
+	c := make(chan int)
+	spawn(work, c)
+	println((recv(c) or 0) + 1)
+}
+"""
+
+
+def check_threads():
+    """A thread that cannot start ends the program with a message; nothing waits for ever."""
+    start = "const instance = await WebAssembly.instantiate("
+    silent = "new (class { on() {} postMessage() {} terminate() {} ref() {} unref() {} })("
+    cases = [
+        ("as it is", [], 0, "42\n", ""),
+        ("no memory for a thread", [(start, 'if (own.crew) throw new Error("no memory"); ' + start)], 1, "", "error: a thread cannot run: no memory\n"),
+        ("no memory, in turns", [(start, 'if (own.crew) throw new Error("no memory"); ' + start), ("own.threads ?? ", "0 * ")], 1, "", "error: a thread cannot run: no memory\n"),
+        ("a worker that never starts", [("new node.Worker(", silent), ("let left = 30;", "let left = 2;")], 1, "", "error: a thread cannot run: its worker does not start\n"),
+        ("a worker that starts late", [("post({ op: \"here\" });", "setTimeout(() => post({ op: \"here\" }), 1500);")], 0, "42\n", ""),
+    ]
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "thread.lych")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(THREAD)
+        err = build(path, os.path.join(d, "thread.wasm"))
+        if err:
+            sys.exit(err)
+        with open(os.path.join(d, "thread.js"), encoding="utf-8") as f:
+            loader = f.read()
+        for name, changes, code, out, said in cases:
+            text = loader
+            for a, b in changes:
+                if a not in text:
+                    sys.exit(f"{name}: the loader has no {a}")
+                text = text.replace(a, b)
+            with open(os.path.join(d, "thread.js"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(text)
+            try:
+                r = subprocess.run([NODE, os.path.join(d, "thread.js")], capture_output=True, text=True, timeout=60)
+            except subprocess.TimeoutExpired:
+                sys.exit(f"{name}: the program never ends")
+            if (r.returncode, r.stdout, r.stderr) != (code, out, said):
+                sys.exit(f"{name}: exit {r.returncode}\n{r.stdout}{r.stderr[:2000]}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="*")
-    ap.add_argument("--library", action="store_true", help="only check the whole library for this target")
+    ap.add_argument("--library", action="store_true", help="only check the whole library for this target, and what a thread that cannot start does")
     ap.add_argument("--graphs", type=int, default=0)
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--plant", nargs="?", const="", metavar="TEXT", help="all the errors, or those with TEXT in their name")
@@ -307,6 +352,7 @@ def main():
     lyc()
     if a.library or not a.files:
         check_library()
+        check_threads()
     if a.library:
         return
     bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
