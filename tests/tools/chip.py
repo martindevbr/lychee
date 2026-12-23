@@ -248,6 +248,10 @@ def main():
     if a.bench:
         return bench()
     if a.plant is not None:
+        # A broken compiler can take memory without end; with a limit that is an error like others.
+        if os.name != "nt":
+            import resource
+            resource.setrlimit(resource.RLIMIT_AS, (4 << 30, 4 << 30))
         # A program that never ends stops here.
         os.environ["LYCHEE_SIM"] = ENV["LYCHEE_SIM"] = str(4 * 10 ** 9)
         # These take longer than that, or most of the time.
