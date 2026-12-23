@@ -1,0 +1,28 @@
+// Totals by city and month of a file made by csv_file.py, one row in memory at a time; csv.go is
+// the same in Go.
+import "std/csv"
+
+struct Sale { date str  city str  quantity int  price float }
+struct Sum { rows int  quantity int  total float }
+
+fn main() ! {
+	cities := make(map[str]Sum)
+	months := make(map[str]float)
+	c := csv_open(args()[0])?
+	while r := csv_row_as[Sale](c)? {
+		v := r.price * r.quantity
+		if !has(cities, r.city) { cities[r.city] = Sum{} }
+		s := cities[r.city]
+		s.rows += 1
+		s.quantity += r.quantity
+		s.total += v
+		m := r.date[..7]
+		months[m] = (months[m] or 0.0) + v
+	}
+	names := keys(cities)
+	sort_strs(names)
+	for n in names { println("${n} ${cities[n].rows} ${cities[n].quantity} ${fmt(cities[n].total, 2)}") }
+	ms := keys(months)
+	sort_strs(ms)
+	for m in ms { println(m, fmt(months[m], 2)) }
+}

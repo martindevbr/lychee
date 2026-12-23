@@ -6,6 +6,7 @@
 //	items := xlsx_rows[Item](sheets[0])?                       // the first row names the columns
 //	write_file("out.xlsx", xlsx_text([xlsx_sheet("Items", items)])?)?
 
+import "std/csv_read"
 import "std/json"
 import "std/xlsx_read"
 import "std/xlsx_values"
@@ -53,7 +54,7 @@ fn xlsx_rows[T](sheet Sheet) ![]T {
 	fields := make([]XlsxField, 0)
 	columns := make([]int, 0)
 	for f in __xlsx_fields(json_encode(zero))? {
-		at := __xlsx_column(names, f.name)
+		at := __csv_column(names, f.name)
 		if at < 0 {
 			if f.kind == 'n' { continue }
 			fail "xlsx: ${sheet.name} has no column ${f.name}, only ${join(filter(names, x => x != ""), ", ")}"
@@ -141,27 +142,6 @@ fn __xlsx_fields(text str) ![]XlsxField {
 		if !__json_next(r, '}')? { return out }
 	}
 	return out
-}
-
-// The column with the name of a field, or -1: exactly that name, or else one that differs in
-// capital letters, spaces and signs.
-fn __xlsx_column(names []str, field str) int {
-	for i, n in names {
-		if n == field { return i }
-	}
-	want := __xlsx_bare(field)
-	for i, n in names {
-		if __xlsx_bare(n) == want { return i }
-	}
-	return -1
-}
-
-fn __xlsx_bare(s str) str {
-	out := make([]byte, 0)
-	for c in lower(s) {
-		if is_letter(c) || is_digit(c) || c >= 128 { append(out, c) }
-	}
-	return str(out)
 }
 
 fn __xlsx_blank(row []str) bool {

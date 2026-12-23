@@ -246,7 +246,7 @@ memory_total()   memory_free()
 
 ### std/csv
 
-`import "std/csv"`: `csv_parse(text) ![][]str`, rows of fields, quotes and line breaks handled; `csv_text(rows) str`.
+`import "std/csv"`: `csv_parse(text) ![][]str`, rows of fields, quotes and line breaks handled; `csv_text(rows) str`. Row by row: `c := csv_open(path)?` or `csv_from(() => http_piece(s)?)`, `while row := csv_row(c)? { }`, structs with `csv_row_as[Item](c)?`.
 
 ### std/args
 
