@@ -277,6 +277,7 @@ test "child: a worker whose stack ends in its first use of the database" {
 test "a runtime error in the first use of a Db by a thread leaves a copy that joins later" {
 	if exe_path() == "" { return }
 	r := run("\"${exe_path()}\" first-use")?
+	if r.code != 0 { println("the child ended with ${r.code}: ${r.out} ${r.err}") }
 	assert r.code == 0 && contains(r.out, "all right")
 	cleanup("${exe_path()}-first.db")
 }
