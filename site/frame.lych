@@ -1,0 +1,103 @@
+// The site as it is built, and the frame that all of its pages have in common.
+
+import "std/compress"
+import "std/encoding"
+import "std/fs"
+import "std/hash"
+import "std/template"
+import "files.lych"
+
+const GITHUB = "https://github.com/martindevbr/lychee"
+
+struct Site {
+	out str // the directory it is written to
+	work str // one for files that are needed only meanwhile
+	lychee str // the compiler
+	version str
+	stamps map[str]str
+	pages int
+}
+
+// What a page says about itself. root is the way from it to the root of the site.
+struct Sheet {
+	path str
+	title str
+	description str
+	root str
+	nav str // which entry of the menu at the top it is under
+	sheets []str
+	scripts []str
+	body_class str
+	bare bool // without a footer
+}
+
+struct Link { href str  label str  current bool }
+
+struct Frame {
+	title str
+	description str
+	root str
+	home str
+	body_class str
+	early bool
+	logo str
+	links []Link
+	sheets []str
+	scripts []str
+	body str
+	footer bool
+	version str
+}
+
+fn write_page(site Site, p Sheet, body str) ! {
+	links := [
+		Link{href: p.root + "docs/", label: "Docs", current: p.nav == "docs"},
+		Link{href: p.root + "play/", label: "Playground", current: p.nav == "play"},
+		Link{href: GITHUB, label: "GitHub"},
+	]
+	f := Frame{
+		title: p.title,
+		description: p.description,
+		root: p.root,
+		home: p.root,
+		body_class: p.body_class,
+		// The editors of these pages are in the first view.
+		early: p.nav == "home" || p.nav == "play",
+		links: links,
+		body: body,
+		footer: !p.bare,
+		version: site.version,
+	}
+	if p.description == "" { f.description = "Lychee is a small compiled language designed to be written by AI coding agents. Try it in the browser." }
+	if p.root == "" { f.home = "./" }
+	if p.nav == "home" { f.logo = home_logo()? }
+	append(f.sheets, stamped(site, "style.css")?)
+	for name in p.sheets { append(f.sheets, stamped(site, name)?) }
+	append(f.scripts, stamped(site, "search.js")?)
+	for name in p.scripts { append(f.scripts, stamped(site, name)?) }
+	put_file("${site.out}/${p.path}", template_render(embed("templates/page.html"), f)?)?
+	site.pages += 1
+}
+
+// The name of a static file with a mark that changes with its content.
+fn stamped(site Site, name str) !str {
+	if !has(site.stamps, name) { site.stamps[name] = sha256_hex(read_file("${site.out}/static/${name}")?)[..8] }
+	return "${name}?${site.stamps[name]}"
+}
+
+// The lockup in the opening of the home page, with the colors of the palette. On a colored
+// field the mark is in one color and its flesh is a hole (assets/README.md).
+fn home_logo() !str {
+	s := read_file("assets/lockup-light.svg")?
+	s = replace(s, "fill=\"#FFF1EA\"", "class=\"flesh-of\"")
+	s = replace(s, "fill=\"#D92B4B\"", "class=\"rind-of\"")
+	s = replace(s, "fill=\"#1F1B19\"", "class=\"name-of\"")
+	title := find(s, "<title>")
+	if title >= 0 { s = s[..title] + s[find(s, "</title>") + len("</title>")..] }
+	return replace(replace(s, "\n", ""), "width=\"460\" height=\"128\"", "class=\"logo\" width=\"129\" height=\"36\"")
+}
+
+// The address that opens the playground with this program (static/lychee.js reads it).
+fn play_link(root str, code str) str {
+	return "${root}play/#code=z${base64url_encode(bytes(deflate(code)))}"
+}

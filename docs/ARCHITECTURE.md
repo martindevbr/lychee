@@ -10,7 +10,8 @@ Which file to open for what. Read this page and then only the files it names: ev
 | `std/` | the standard library, in Lychee. The compiler carries it inside |
 | `tests/` | one test file per subject, run with `lychee test`; `tests/tools/` compares compilers, or one with `tests/recorded/`, and fuzzes; `tests/lsp`, `tests/mcp`, `tests/install` test those commands |
 | `docs/` | one document per subject; `docs/bench`, `docs/tokens`, `docs/problems` and `docs/trials` hold the programs that the measurements ran |
-| `site/`, `editors/`, `templates/`, `examples/` | the website, the editor extensions, the projects of `lychee new`, example programs |
+| `site/` | the website, and the program in Lychee that builds it: `lychee run site/build.lych` |
+| `editors/`, `templates/`, `examples/` | the editor extensions, the projects of `lychee new`, example programs |
 | `SPEC.md`, `docs/REFERENCE.md` | what `lychee spec` and `lychee spec full` print: both are part of the compiler |
 
 ## What to open for a change
@@ -85,4 +86,4 @@ Files that are long on purpose:
 
 ## Files
 
-Every file of `compiler/` and `std/`, its length and what it is for, is a line of [FILES.md](FILES.md). Search it instead of reading it: `grep '^| check/' docs/FILES.md` lists the parts of the checker.
+Every file of `compiler/`, `std/` and the generator of the site, its length and what it is for, is a line of [FILES.md](FILES.md). Search it instead of reading it: `grep '^| check/' docs/FILES.md` lists the parts of the checker.

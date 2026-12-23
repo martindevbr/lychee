@@ -1,0 +1,538 @@
+// The blocks of a Markdown text: paragraphs, headings, lists, quotes, code, HTML and tables.
+// The method is that of the CommonMark specification: each line first goes on with the blocks
+// that are open, then opens new ones, and what is left is text.
+
+enum _Kind { Document, Quote, Listing, Item, Paragraph, Title, Rule, Code, Html, Table }
+
+struct _Block {
+	kind _Kind
+	kids []_Block
+	// The lines while the block is open, then its text.
+	lines []str
+	text str
+	first int
+	last int
+	level int // of a heading
+	info str // of code: its language
+	fence str // of code between fences: the fence; "" for indented code
+	inset int // spaces before the fence, or how far the text of an item stands in
+	html int // which of the seven kinds of HTML
+	mark byte // of a list: - + * . or )
+	ordered bool
+	start int
+	loose bool
+	sides []str // of a table: "", "left", "right" or "center" for each column
+	rows [][]str
+}
+
+// How deep blocks may stand in each other: deeper signs are text.
+const _DEEPEST = 100
+
+// Cells that the rows of a table may leave out, in all: each is written as an empty one.
+const _MOST_EMPTY = 500000
+
+struct _Reader {
+	s str // the line
+	at int // where its unread rest begins
+	col int // the same as a column, with tabs
+	in_tab bool // a part of the tab at `at` is read
+	next int // the first sign that is not a space
+	next_col int
+	indent int
+	blank bool
+	number int
+	open []_Block // the document, a block in it, one in that...
+	matched int // so many of them go on in this line
+	refs map[str]_Ref
+	empty int // cells left out so far
+	html bool // whether HTML is more than text
+}
+
+fn _read_blocks(text str, refs map[str]_Ref, html bool) _Block {
+	doc := _Block{kind: Document}
+	r := _Reader{open: [doc], refs: refs, html: html}
+	i := 0
+	while i < len(text) {
+		end := i
+		while end < len(text) && text[end] != '\n' && text[end] != '\r' { end += 1 }
+		r.s = text[i..end]
+		r.number += 1
+		_line(r)
+		i = end + 1
+		if end + 1 < len(text) && text[end] == '\r' && text[end + 1] == '\n' { i += 1 }
+	}
+	while len(r.open) > 0 { _close(r, r.number) }
+	return doc
+}
+
+fn _tip(r _Reader) _Block {
+	return r.open[len(r.open) - 1]
+}
+
+fn _line(r _Reader) {
+	r.at = 0
+	r.col = 0
+	r.in_tab = false
+	r.matched = 1
+	while r.matched < len(r.open) {
+		_look(r)
+		b := r.open[r.matched]
+		if b.kind == Code && b.fence != "" && _fence_ends(r, b) {
+			while len(r.open) > r.matched { _close(r, r.number) }
+			return
+		}
+		if !_goes_on(r, b) { break }
+		r.matched += 1
+	}
+	_look(r)
+	all := r.matched == len(r.open)
+	at := r.open[r.matched - 1]
+	while (at.kind != Code && at.kind != Html) && _starts(r, at) {
+		_look(r)
+		at = _tip(r)
+		all = true
+		if at.kind == Title || at.kind == Rule || at.kind == Table || (at.kind == Code && at.fence != "") { return }
+	}
+	if !all && !r.blank && _tip(r).kind == Paragraph {
+		_add_line(r, _tip(r)) // a paragraph goes on without the signs of its blocks
+		return
+	}
+	_close_unmatched(r)
+	at = _tip(r)
+	if at.kind == Paragraph || at.kind == Code || at.kind == Html {
+		if at.kind == Paragraph { _skip_spaces(r) }
+		_add_line(r, at)
+		if at.kind == Html && at.html <= 5 && _html_ends(at.html, r.s[r.at..]) { _close(r, r.number) }
+	} else if at.kind == Table {
+		_row(r, at)
+	} else if !r.blank {
+		p := _open(r, Paragraph)
+		_skip_spaces(r)
+		_add_line(r, p)
+	}
+}
+
+// ---- the place in the line ----
+
+// Finds the next sign that is not a space.
+fn _look(r _Reader) {
+	i := r.at
+	col := r.col
+	while i < len(r.s) && (r.s[i] == ' ' || r.s[i] == '\t') {
+		if r.s[i] == ' ' { col += 1 } else { col += 4 - col % 4 }
+		i += 1
+	}
+	r.blank = i == len(r.s)
+	r.next = i
+	r.next_col = col
+	r.indent = col - r.col
+}
+
+fn _skip_spaces(r _Reader) {
+	r.at = r.next
+	r.col = r.next_col
+	r.in_tab = false
+}
+
+// Goes on by n columns; a tab may be read in part.
+fn _skip(r _Reader, n int) {
+	left := n
+	while left > 0 && r.at < len(r.s) {
+		if r.s[r.at] == '\t' {
+			width := 4 - r.col % 4
+			r.in_tab = width > left
+			step := min(left, width)
+			r.col += step
+			if !r.in_tab { r.at += 1 }
+			left -= step
+		} else {
+			r.in_tab = false
+			r.at += 1
+			r.col += 1
+			left -= 1
+		}
+	}
+}
+
+fn _space_at(r _Reader) bool {
+	return r.at < len(r.s) && (r.s[r.at] == ' ' || r.s[r.at] == '\t')
+}
+
+// ---- open blocks ----
+
+fn _holds(outer _Kind, inner _Kind) bool {
+	if outer == Listing { return inner == Item }
+	return inner != Item && (outer == Document || outer == Quote || outer == Item)
+}
+
+fn _open(r _Reader, kind _Kind) _Block {
+	_close_unmatched(r)
+	while !_holds(_tip(r).kind, kind) { _close(r, r.number - 1) }
+	b := _Block{kind: kind, first: r.number}
+	append(_tip(r).kids, b)
+	append(r.open, b)
+	r.matched = len(r.open)
+	return b
+}
+
+fn _close_unmatched(r _Reader) {
+	while len(r.open) > r.matched { _close(r, r.number - 1) }
+}
+
+// Ends the innermost block; `line` is its last one.
+fn _close(r _Reader, line int) {
+	b := pop(r.open)
+	r.matched = min(r.matched, len(r.open))
+	b.last = line
+	match b.kind {
+		Paragraph {
+			b.text = _take_refs(r.refs, trim_end(join(b.lines, "\n")))
+			if b.text == "" { pop(_tip(r).kids) }
+		}
+		Code {
+			if b.fence == "" {
+				while trim(b.lines[len(b.lines) - 1]) == "" { pop(b.lines) }
+				b.last = b.first + len(b.lines) - 1
+			}
+			append(b.lines, "")
+			b.text = join(b.lines, "\n")
+		}
+		Html { b.text = trim_end(join(b.lines, "\n")) }
+		Item { b.last = if_int(len(b.kids) > 0, _last_kid(b), b.first) }
+		Listing {
+			b.last = _last_kid(b)
+			b.loose = _is_loose(b)
+		}
+		else { }
+	}
+	b.lines = []
+}
+
+fn _last_kid(b _Block) int {
+	if len(b.kids) == 0 { return b.first }
+	return b.kids[len(b.kids) - 1].last
+}
+
+fn if_int(yes bool, a int, b int) int {
+	if yes { return a }
+	return b
+}
+
+// A list is loose when an empty line stands between its items or between the blocks of one.
+fn _is_loose(list _Block) bool {
+	for i, item in list.kids {
+		if i > 0 && item.first > list.kids[i - 1].last + 1 { return true }
+		for k, b in item.kids {
+			if k > 0 && b.first > item.kids[k - 1].last + 1 { return true }
+		}
+	}
+	return false
+}
+
+fn _add_line(r _Reader, b _Block) {
+	if r.in_tab {
+		append(b.lines, repeat(" ", 4 - r.col % 4) + r.s[r.at + 1..])
+	} else {
+		append(b.lines, r.s[r.at..])
+	}
+}
+
+// Whether an open block goes on in this line; takes its signs from the line.
+fn _goes_on(r _Reader, b _Block) bool {
+	match b.kind {
+		Quote {
+			if r.indent > 3 || r.blank || r.s[r.next] != '>' { return false }
+			_quote_sign(r)
+		}
+		Item {
+			if r.blank {
+				if len(b.kids) == 0 { return false }
+				_skip_spaces(r)
+			} else if r.indent >= b.inset {
+				_skip(r, b.inset)
+			} else {
+				return false
+			}
+		}
+		Code {
+			if b.fence != "" {
+				_skip(r, min(b.inset, r.indent))
+			} else if r.indent >= 4 {
+				_skip(r, 4)
+			} else if r.blank {
+				_skip_spaces(r)
+			} else {
+				return false
+			}
+		}
+		Html { return !(r.blank && b.html >= 6) }
+		Paragraph { return !r.blank }
+		Table { return !r.blank }
+		Title { return false }
+		Rule { return false }
+		else { }
+	}
+	return true
+}
+
+fn _quote_sign(r _Reader) {
+	_skip_spaces(r)
+	_skip(r, 1)
+	if _space_at(r) { _skip(r, 1) }
+}
+
+fn _fence_ends(r _Reader, b _Block) bool {
+	if r.blank || r.indent > 3 || r.s[r.next] != b.fence[0] { return false }
+	n := run_of(r.s, r.next)
+	return n >= len(b.fence) && trim(r.s[r.next + n..]) == ""
+}
+
+// How many times the sign at i is repeated.
+fn run_of(s str, i int) int {
+	k := i
+	while k < len(s) && s[k] == s[i] { k += 1 }
+	return k - i
+}
+
+// ---- what a line can begin ----
+
+// Opens the block that begins here, if one does. `at` is the innermost block of this line.
+fn _starts(r _Reader, at _Block) bool {
+	if r.blank { return false }
+	if r.indent >= 4 {
+		if _tip(r).kind == Paragraph { return false }
+		_open(r, Code)
+		_skip(r, 4)
+		return true
+	}
+	c := r.s[r.next]
+	rest := r.s[r.next..]
+	deep := len(r.open) >= _DEEPEST
+	if c == '>' && !deep {
+		_open(r, Quote)
+		_quote_sign(r)
+		return true
+	}
+	if c == '#' && _title(r, rest) { return true }
+	if (c == '`' || c == '~') && _fence(r, rest) { return true }
+	if c == '<' && r.html {
+		kind := _html_kind(rest)
+		if kind > 0 && (kind < 7 || (at.kind != Paragraph && !(r.matched < len(r.open) && _tip(r).kind == Paragraph))) {
+			b := _open(r, Html)
+			b.html = kind
+			return true
+		}
+	}
+	if at.kind == Paragraph && r.matched == len(r.open) {
+		if _table_starts(r, at, rest) { return true }
+		if (c == '=' || c == '-') && _underline(r, at, rest, c) { return true }
+	}
+	if _is_rule(rest) {
+		_open(r, Rule)
+		return true
+	}
+	return !deep && _list_item(r, at, rest)
+}
+
+// # to ######, then a space or the end.
+fn _title(r _Reader, rest str) bool {
+	n := run_of(rest, 0)
+	if n > 6 || (n < len(rest) && rest[n] != ' ' && rest[n] != '\t') { return false }
+	b := _open(r, Title)
+	b.level = n
+	text := trim(rest[n..])
+	end := len(text)
+	while end > 0 && text[end - 1] == '#' { end -= 1 }
+	if end == 0 {
+		text = ""
+	} else if end < len(text) && (text[end - 1] == ' ' || text[end - 1] == '\t') {
+		text = trim(text[..end])
+	}
+	b.text = text
+	return true
+}
+
+fn _fence(r _Reader, rest str) bool {
+	n := run_of(rest, 0)
+	info := trim(rest[n..])
+	if n < 3 || (rest[0] == '`' && contains(info, "`")) { return false }
+	inset := r.indent
+	b := _open(r, Code)
+	b.fence = rest[..n]
+	b.inset = inset
+	word := 0
+	while word < len(info) && !is_space(info[word]) { word += 1 }
+	b.info = unescape(info[..word])
+	return true
+}
+
+// A line of = or - under a paragraph makes it a heading.
+fn _underline(r _Reader, p _Block, rest str, c byte) bool {
+	if trim(rest[run_of(rest, 0)..]) != "" { return false }
+	text := _take_refs(r.refs, trim_end(join(p.lines, "\n")))
+	if text == "" { return false }
+	p.kind = Title
+	p.level = if_int(c == '=', 1, 2)
+	p.text = text
+	p.lines = []
+	return true
+}
+
+fn _is_rule(rest str) bool {
+	c := rest[0]
+	if c != '-' && c != '*' && c != '_' { return false }
+	n := 0
+	for x in rest {
+		if x == c { n += 1 } else if x != ' ' && x != '\t' { return false }
+	}
+	return n >= 3
+}
+
+fn _list_item(r _Reader, at _Block, rest str) bool {
+	digits := 0
+	while digits < len(rest) && is_digit(rest[digits]) { digits += 1 }
+	if digits > 9 || digits == len(rest) { return false }
+	mark := rest[digits]
+	if digits == 0 {
+		if mark != '-' && mark != '+' && mark != '*' { return false }
+	} else if mark != '.' && mark != ')' {
+		return false
+	}
+	size := digits + 1
+	if size < len(rest) && rest[size] != ' ' && rest[size] != '\t' { return false }
+	start := parse_int(rest[..digits]) or 0
+	if at.kind == Paragraph && r.matched == len(r.open) {
+		// In the middle of a paragraph only a list that begins with 1 and has text begins one.
+		if trim(rest[size..]) == "" || (digits > 0 && start != 1) { return false }
+	}
+	inset := r.indent
+	_close_unmatched(r)
+	while _tip(r).kind == Paragraph { _close(r, r.number - 1) }
+	list := _tip(r)
+	if list.kind != Listing || list.mark != mark || list.ordered != (digits > 0) {
+		list = _open(r, Listing)
+		list.mark = mark
+		list.ordered = digits > 0
+		list.start = start
+	}
+	item := _open(r, Item)
+	_skip_spaces(r)
+	_skip(r, size)
+	_look(r)
+	if r.blank || r.indent > 4 {
+		item.inset = inset + size + 1
+		if _space_at(r) { _skip(r, 1) }
+	} else {
+		item.inset = inset + size + r.indent
+		_skip_spaces(r)
+	}
+	return true
+}
+
+// ---- HTML ----
+
+const _HTML_BLOCKS = " address article aside base basefont blockquote body caption center col colgroup dd details dialog dir div dl dt fieldset figcaption figure footer form frame frameset h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu menuitem nav noframes ol optgroup option p param search section summary table tbody td tfoot th thead title tr track ul "
+
+// Which of the seven kinds of HTML block of CommonMark a line begins, or 0.
+fn _html_kind(s str) int {
+	if starts_with(s, "<!--") { return 2 }
+	if starts_with(s, "<?") { return 3 }
+	if starts_with(s, "<![CDATA[") { return 5 }
+	if len(s) > 2 && s[1] == '!' && is_letter(s[2]) { return 4 }
+	i := 1
+	closing := len(s) > 1 && s[1] == '/'
+	if closing { i = 2 }
+	start := i
+	while i < len(s) && (is_letter(s[i]) || is_digit(s[i])) { i += 1 }
+	name := lower(s[start..i])
+	if name == "" { return 0 }
+	ended := i == len(s) || s[i] == ' ' || s[i] == '\t' || s[i] == '>'
+	if !closing && ended && (name == "pre" || name == "script" || name == "style" || name == "textarea") { return 1 }
+	if (ended || starts_with(s[i..], "/>")) && contains(_HTML_BLOCKS, " ${name} ") { return 6 }
+	end := tag_end(s, 0)
+	if end > 0 && trim(s[end..]) == "" { return 7 }
+	return 0
+}
+
+fn _html_ends(kind int, s str) bool {
+	if kind == 1 {
+		low := lower(s)
+		return contains(low, "</pre>") || contains(low, "</script>") || contains(low, "</style>") || contains(low, "</textarea>")
+	}
+	return contains(s, ["-->", "?>", ">", "]]>"][kind - 2])
+}
+
+// ---- tables ----
+
+// A row of dashes under a line with as many cells begins a table; that line is its head.
+fn _table_starts(r _Reader, p _Block, rest str) bool {
+	for c in rest {
+		if c != '|' && c != '-' && c != ':' && c != ' ' && c != '\t' { return false }
+	}
+	head := p.lines[len(p.lines) - 1]
+	if !contains(head, "|") { return false }
+	sides := make([]str, 0)
+	for cell in _cells(rest) {
+		dashes := trim(cell)
+		left := starts_with(dashes, ":")
+		right := len(dashes) > 1 && ends_with(dashes, ":")
+		if left { dashes = dashes[1..] }
+		if right { dashes = dashes[..len(dashes) - 1] }
+		if dashes == "" || run_of(dashes, 0) != len(dashes) || dashes[0] != '-' { return false }
+		side := ""
+		if left && right { side = "center" } else if left { side = "left" } else if right { side = "right" }
+		append(sides, side)
+	}
+	cells := _cells(head)
+	if len(cells) != len(sides) || !(len(sides) > 1 || contains(rest, "|")) { return false }
+	pop(p.lines)
+	if len(p.lines) == 0 {
+		// Nothing of the paragraph is left.
+		pop(r.open)
+		pop(_tip(r).kids)
+		r.matched = len(r.open)
+	}
+	t := _open(r, Table)
+	t.first = r.number - 1
+	t.sides = sides
+	append(t.rows, cells)
+	return true
+}
+
+fn _row(r _Reader, t _Block) {
+	cells := _cells(r.s[r.next..])
+	r.empty += max(0, len(t.sides) - len(cells))
+	if r.empty > _MOST_EMPTY {
+		_close(r, r.number - 1)
+		p := _open(r, Paragraph)
+		_skip_spaces(r)
+		_add_line(r, p)
+		return
+	}
+	append(t.rows, cells)
+}
+
+// The cells of a row. A | that belongs to a cell is written \|, also in code.
+fn _cells(line str) []str {
+	s := trim(line)
+	i := 0
+	if starts_with(s, "|") { i = 1 }
+	out := make([]str, 0)
+	cell := make([]byte, 0)
+	while i < len(s) {
+		if s[i] == '\\' && i + 1 < len(s) && s[i + 1] == '|' {
+			append(cell, '|')
+			i += 2
+			continue
+		}
+		if s[i] == '|' {
+			append(out, trim(str(cell)))
+			cell = []
+		} else {
+			append(cell, s[i])
+		}
+		i += 1
+	}
+	if len(cell) > 0 || len(s) == 0 { append(out, trim(str(cell))) }
+	return out
+}

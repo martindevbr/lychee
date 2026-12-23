@@ -26,6 +26,10 @@
 
 **In short:** nothing warns when a new version of a package removes or changes a public function. Compare the summaries of the two versions when `lychee add` changes one.
 
+## 6.8 Messages that lead to the repair (P2, S)
+
+**In short:** some usual slips get a message without a useful `fix:`: `[1] + [2]`, `s[0] == "a"`, `c ? 1 : 2`, `match 1 { }`, `f(a int = 3)`, `fn (p P) f()`, a list comprehension, `0..=2`, `#` comments, backticks, a line that starts with `.map(...)`. A function used without its import (`sha256_hex`) does not name the module. `lychee doc` does not know `contains`, `spawn`, `wait`, `send`, `recv`, `close`, `select`, `pin_out` and `rgb_led`. `make([][]int, n, row)` puts the same row in n times without a warning.
+
 ## 6.7 Better error recovery in the compiler (P3, M)
 
 **In short:** the compiler reports one syntax error per function. The language server already recovers better; using that in normal compiles would save a model round trips.

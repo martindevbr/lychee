@@ -5,6 +5,7 @@ Lychee is a compiled language. This repository has its compiler (`compiler/`), i
 1. Read [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): it says which files to open for a change. Every file of `compiler/` and `std/` is short enough to be read whole; the tests and the documents marked there are not: search them.
 2. To write Lychee, read what `lychee spec` prints (`SPEC.md`).
 3. The compiler builds itself, so `compiler/` may only use what the release pinned in `tools/seed.json` understands. A new form of the language is used there after the next release.
+4. Work on a branch of its own from `develop`, never on `main`: [docs/BRANCHES.md](docs/BRANCHES.md).
 
 Tests run in the background through one queue for the machine, `check start` and `check wait`: [docs/TESTING.md](docs/TESTING.md). By hand, from the root of the repository:
 

@@ -1,0 +1,173 @@
+// The index of the search over the documentation, which static/search.js reads.
+
+import "std/json"
+import "markdown"
+
+// The words of a section; page is a place in the list of pages.
+struct Part { page int  anchor str  heading str  start str }
+
+struct Index {
+	slugs []str
+	titles []str
+	parts []Part
+	words map[str]map[int]int // for each word, how often each section says it
+}
+
+// How much of the text of a section the search shows.
+const SHOWN = 110
+
+// Keeps the text of each section of a page.
+fn collect(index Index, slug str, title str, html str) {
+	from := 0
+	while from < len(html) {
+		to := section_from(html, from + 1)
+		section(index, slug, title, html[from..to])
+		from = to
+	}
+}
+
+// Where the next heading of the second or third level begins, or the end.
+fn section_from(html str, from int) int {
+	i := find_from(html, "<h", from)
+	while i >= 0 {
+		if starts_with(html[i..min(i + 4, len(html))], "<h2 ") || starts_with(html[i..min(i + 4, len(html))], "<h3 ") { return i }
+		i = find_from(html, "<h", i + 1)
+	}
+	return len(html)
+}
+
+fn section(index Index, slug str, title str, html str) {
+	anchor := ""
+	heading := ""
+	rest := html
+	is_section := starts_with(html, "<h2 id=\"") || starts_with(html, "<h3 id=\"")
+	if is_section {
+		id := find(html, "\">")
+		anchor = html[len("<h2 id=\"")..id]
+		heading = trim(markdown.plain(html[id + 2..find(html, "<a class=\"anchor\"")]))
+		rest = html[find(html, "</h${html[2..3]}>") + 5..]
+	} else if starts_with(html, "<h1") {
+		rest = html[find(html, "</h1>") + 5..]
+	}
+	text := words_of(rest)
+	if !is_section && text == "" { return }
+	if len(index.slugs) == 0 || index.slugs[len(index.slugs) - 1] != slug {
+		append(index.slugs, slug)
+		append(index.titles, title)
+	}
+	number := len(index.parts)
+	append(index.parts, Part{page: len(index.slugs) - 1, anchor: anchor, heading: heading, start: beginning(text)})
+	add_words(index, number, lower("${heading} ${text}"))
+}
+
+// The text of a piece of HTML with one space between words, without the links to the playground.
+fn words_of(html str) str {
+	out := make([]byte, 0)
+	i := 0
+	while i < len(html) {
+		at := find_from(html, "<", i)
+		if at < 0 { at = len(html) }
+		push(out, html[i..at])
+		if at == len(html) { break }
+		end := find_from(html, ">", at) + 1
+		tag := html[at..end]
+		if tag[..min(14, len(tag))] == "<a class=\"try\"" {
+			end = find_from(html, "</a>", at) + 4
+			append(out, ' ')
+		} else if contains(["</p>", "</li>", "</td>", "</th>", "</pre>", "</h4>", "</h5>", "</h6>"], tag) {
+			append(out, ' ')
+		}
+		i = end
+	}
+	// No-break, thin and narrow spaces are spaces too.
+	text := markdown.decode(str(out))
+	for wide in ["\xc2\xa0", "\xe2\x80\x89", "\xe2\x80\xaf"] { text = replace(text, wide, " ") }
+	return join(filter(split(replace(replace(text, "\n", " "), "\t", " "), " "), w => w != ""), " ")
+}
+
+// The first characters of a text, up to the end of a word.
+fn beginning(text str) str {
+	n := 0
+	for i, c in text {
+		if c & 0xc0 == 0x80 { continue }
+		if n == SHOWN {
+			end := i - 1
+			while end > 0 && text[end] != ' ' { end -= 1 }
+			if end == 0 { end = i }
+			return text[..end]
+		}
+		n += 1
+	}
+	return text
+}
+
+fn add_words(index Index, number int, text str) {
+	i := 0
+	while i < len(text) {
+		from := i
+		while i < len(text) && i - from < 24 && (is_letter(text[i]) || is_digit(text[i]) || text[i] == '_') { i += 1 }
+		if i - from >= 2 {
+			word := text[from..i]
+			add_word(index, number, word)
+			// A name such as json_decode is found by its parts too.
+			if contains(word, "_") {
+				done := [word]
+				for part in split(word, "_") {
+					if len(part) > 1 && !contains(done, part) {
+						append(done, part)
+						add_word(index, number, part)
+					}
+				}
+			}
+		}
+		if i == from { i += 1 }
+	}
+}
+
+fn add_word(index Index, number int, word str) {
+	if !has(index.words, word) { index.words[word] = make(map[int]int) }
+	of := index.words[word]
+	of[number] = (of[number] or 0) + 1
+}
+
+// The pages, the sections with the start of their text, and for each word the sections that
+// have it, as steps from one to the next. A word in more than a third of them finds nothing.
+fn index_json(index Index) str {
+	pages := make([]str, 0)
+	for i, slug in index.slugs { append(pages, json_encode([slug, index.titles[i]])) }
+	sections := make([]str, 0)
+	for p in index.parts {
+		// The page makes the anchor from the heading, except where it is another one.
+		anchor := "0"
+		if p.anchor != markdown.anchor(p.heading) { anchor = json_quote(p.anchor) }
+		append(sections, "[${p.page},${anchor},${json_quote(p.heading)},${json_quote(p.start)}]")
+	}
+	words := keys(index.words)
+	sort_strs(words)
+	kept := make([]str, 0)
+	places := make([]str, 0)
+	for w in words {
+		of := index.words[w]
+		if 3 * len(of) > len(index.parts) || !any(bytes(w), c => is_letter(c)) { continue }
+		at := 0
+		steps := make([]str, 0)
+		for s, times in of {
+			// A dot marks the sections that say the word often.
+			step := str(s - at)
+			if times > 2 { step += "." }
+			append(steps, step)
+			at = s
+		}
+		append(kept, w)
+		append(places, join(steps, " "))
+	}
+	return "{\"pages\":[${join(pages, ",")}],\"sections\":[${join(sections, ",")}],\"words\":${json_quote(join(kept, " "))},\"in\":${json_encode(places)}}"
+}
+
+test "search" {
+	assert words_of("<p>a <b>b</b></p>\n<li>c&nbsp;d</li>") == "a b c d"
+	i := Index{}
+	collect(i, "x", "X", "<h1 id=\"x\">X</h1>\n<p>foo_bar</p><h2 id=\"y\">Y<a class=\"anchor\" href=\"#y\">#</a></h2><p>one two</p>")
+	assert keys(i.words) == ["foo_bar", "foo", "bar", "one", "two"]
+	assert i.parts[1] == Part{page: 0, anchor: "y", heading: "Y", start: "one two"}
+}

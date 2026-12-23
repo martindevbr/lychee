@@ -1,0 +1,86 @@
+// What is on the site: the pages of the documentation and the examples of the playground.
+
+// A group of documents in the menu.
+struct Group { name str  documents []Document }
+
+// slug is its address, src its file, title its name in the menu.
+struct Document { slug str  src str  title str  summary str }
+
+fn groups() []Group {
+	return [
+		Group{name: "The language", documents: [
+			Document{slug: "tour", src: "docs/TOUR.md", title: "Tour", summary: "The language in five minutes, with the errors the compiler gives."},
+			Document{slug: "spec", src: "SPEC.md", title: "Specification", summary: "The whole language on one page, as a model reads it: `lychee spec`."},
+			Document{slug: "reference", src: "docs/REFERENCE.md", title: "Reference", summary: "The long form: every rule, builtin and module with examples, `lychee spec full`."},
+			Document{slug: "modules", src: "docs/MODULES.md", title: "Standard modules", summary: "The library: http, web, ws, db, json, time, csv, zip, crypto, math and the rest."},
+		]},
+		Group{name: "Using it", documents: [
+			Document{slug: "tutorial", src: "docs/TUTORIAL.md", title: "Tutorial", summary: "A shared shopping list, step by step: accounts, a database, a live page and photos."},
+			Document{slug: "install", src: "docs/INSTALL.md", title: "Installing", summary: "Releases, building from source, the commands and the editors."},
+			Document{slug: "ai-agents", src: "docs/AI-AGENTS.md", title: "With an AI agent", summary: "What to tell a coding agent, and the compiler as tools: `lychee mcp`."},
+			Document{slug: "status", src: "docs/STATUS.md", title: "What works today", summary: "Each area, its state and the test file that covers it."},
+			Document{slug: "limits", src: "docs/LIMITS.md", title: "Limits", summary: "What Lychee does not do, or does slowly."},
+			Document{slug: "playground", src: "docs/PLAYGROUND.md", title: "The playground", summary: "How the browser runs Lychee, and what it cannot do."},
+			Document{slug: "editors", src: "editors/README.md", title: "Editors", summary: "VS Code, Vim, Neovim and any editor that speaks the language server protocol."},
+			Document{slug: "wasm", src: "docs/WASM.md", title: "WebAssembly", summary: "Programs for the browser and for node: what works, JavaScript, size and speed."},
+			Document{slug: "linux", src: "docs/LINUX.md", title: "The Linux target", summary: "Static executables with system calls only: what differs from Windows."},
+			Document{slug: "arm64", src: "docs/ARM64.md", title: "Linux on ARM64", summary: "Servers and small boards: what works, how it was tested, what is missing."},
+		]},
+		Group{name: "Inside the compiler", documents: [
+			Document{slug: "how-it-works", src: "docs/HOW-IT-WORKS.md", title: "How it works", summary: "The stages of the compiler and facts about the programs it writes."},
+			Document{slug: "architecture", src: "docs/ARCHITECTURE.md", title: "Repository map", summary: "Which file to open for what, and the rules for new files."},
+			Document{slug: "files", src: "docs/FILES.md", title: "Files", summary: "Every file of the compiler and the library, and what it is for."},
+			Document{slug: "backend", src: "docs/BACKEND.md", title: "Code generator", summary: "Intermediate form, passes, register allocation, x86-64."},
+			Document{slug: "security", src: "docs/SECURITY-REVIEW.md", title: "Security review", summary: "What was checked in the parts that meet hostile input, what was found, and what was not checked."},
+			Document{slug: "selfhost", src: "docs/SELFHOST.md", title: "Compiler in Lychee", summary: "How the compiler builds itself, is compared, and is released."},
+			Document{slug: "port", src: "docs/PORT.md", title: "The port from Rust", summary: "How the compiler came to be written in Lychee, and what that showed."},
+			Document{slug: "embedded", src: "docs/EMBEDDED.md", title: "Microcontrollers", summary: "Programs for the ESP32-S3 and ESP32-C3, what they cost, and the plan."},
+		]},
+		Group{name: "Research", documents: [
+			Document{slug: "why", src: "docs/WHY.md", title: "Why another language", summary: "What changes when the author of the code is a model."},
+			Document{slug: "ai-study", src: "docs/AI-STUDY.md", title: "How models write code", summary: "What decided the design: how models read and write programs."},
+			Document{slug: "research", src: "docs/RESEARCH.md", title: "Literature reviews", summary: "Code generation, memory management and models, with the decisions taken."},
+			Document{slug: "measurements", src: "docs/MEASUREMENTS.md", title: "Measurements", summary: "Every measured number: speed, tokens, network, database, with method and limits."},
+			Document{slug: "trials", src: "docs/trials/README.md", title: "Model trials", summary: "The same tasks written by a model in Lychee and in Python."},
+			Document{slug: "problems", src: "docs/problems/README.md", title: "Ten problems", summary: "Math and logic problems in Lychee and Python, measured."},
+		]},
+		Group{name: "Project", documents: [
+			Document{slug: "changelog", src: "CHANGELOG.md", title: "Changelog", summary: "What each version added."},
+			Document{slug: "roadmap", src: "TODO.md", title: "Roadmap", summary: "Everything still missing, explained item by item."},
+		]},
+	]
+}
+
+// Documents whose sections are files of a directory: each file is a page too, shown in the
+// menu below its document.
+fn parts_of(src str) str {
+	if src == "docs/MODULES.md" { return "docs/modules" }
+	if src == "docs/MEASUREMENTS.md" { return "docs/measurements" }
+	if src == "docs/RESEARCH.md" { return "docs/research" }
+	if src == "TODO.md" { return "docs/todo" }
+	return ""
+}
+
+// The names of the examples of the playground, by their files in site/examples/.
+fn example_title(id str) str {
+	titles := {
+		"hello": "Hello and recursion",
+		"errors": "Errors and optionals",
+		"shapes": "Enums and match",
+		"closures": "Function literals, generics",
+		"tests": "Test blocks (press Test)",
+		"json": "Typed JSON",
+		"threads": "Threads and channels",
+		"files": "Files, in memory",
+		"trap": "A runtime error",
+		"mistakes": "Other languages' habits (Check)",
+		"input": "Standard input",
+	}
+	return titles[id] or id
+}
+
+// What an example gets on its standard input.
+fn example_input(id str) str {
+	if id == "input" { return "the quick brown fox\njumps over the lazy dog\nthe dog sleeps\n" }
+	return ""
+}

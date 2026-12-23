@@ -1,4 +1,4 @@
-# Files of the compiler and the library
+# Files of the compiler, the library and the website
 
 One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTURE.md) says how they are layered and which to open for a change.
 
@@ -443,5 +443,22 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | zip | 100 | Zip archives: reading, unpacking and writing them |
 | zip_read | 280 | Part of std/zip: reading an archive and unpacking it |
 | zip_write | 160 | Part of std/zip: writing an archive |
+
+| `site/` | Lines | What it is |
+|---|---|---|
+| build | 120 | Builds the website of Lychee: the home page, the playground and the documentation, all from files of this repository |
+| contents | 90 | What is on the site: the pages of the documentation and the examples of the playground |
+| documents | 240 | The documentation: Markdown files of the repository as pages, with the menu and the contents of each page |
+| files | 70 | Files, directories and programs, as the generator of the site uses them |
+| frame | 100 | The site as it is built, and the frame that all of its pages have in common |
+| highlight | 170 | Colors Lychee source when the site is built, with the classes that static/lychee.js gives in the editor, so that a page is readable without JavaScript and ... |
+| home | 150 | The home page |
+| markdown/blocks | 540 | The blocks of a Markdown text: paragraphs, headings, lists, quotes, code, HTML and tables |
+| markdown/inline | 560 | What stands inside a paragraph: emphasis, code, links, pictures and HTML |
+| markdown/markdown | 180 | Markdown to HTML: CommonMark with the tables of GitHub. import "markdown" |
+| markdown/markdown_tests | 70 | Markdown to HTML: one case for each rule that a document of ours uses or that went wrong once, text of strangers, and texts that would take for ever if a ... |
+| markdown/text | 260 | The signs of a text: escapes, entities, tags of HTML, and which signs are letters, spaces and punctuation |
+| palettes | 110 | Reads a palette of the site and refuses one that is incomplete or hard to read |
+| search | 170 | The index of the search over the documentation, which static/search.js reads |
 
 <!-- end of map -->

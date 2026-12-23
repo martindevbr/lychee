@@ -21,4 +21,4 @@ A project made with `lychee new` already has this instruction in `AGENTS.md`, a 
 
 ## The skill
 
-[SKILLS/lychee](../SKILLS/lychee) is a skill in the open Agent Skills format: the shortest way of working, what goes wrong, and tested patterns for tools, servers and websites. [SKILLS/README.md](../SKILLS/README.md) says how to install it. With it in the prompt, a session of Claude Haiku cost 21% less ([trials](trials/README.md)).
+[SKILLS/lychee](../SKILLS/lychee) is a skill in the open Agent Skills format: one page that is enough for small programs, and tested patterns for tools, data, services, websites, threads, numbers and chips, read when a task needs them. [SKILLS/README.md](../SKILLS/README.md) says how to install it. With the skill of version 0.12 in the prompt, a session of Claude Haiku cost 21% less; the present one was not measured with a model ([trials](trials/README.md)).

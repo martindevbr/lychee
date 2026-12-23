@@ -1,0 +1,120 @@
+// Builds the website of Lychee: the home page, the playground and the documentation, all from
+// files of this repository. From its root:
+//
+//     lychee run site/build.lych [--lychee path/to/lychee] [--out _site]
+//
+// It compiles the programs of the home page, so that every error, output and size shown there
+// is real, and builds the compiler of the playground: compiler/lyc.lych, which then compiles
+// compiler/playground.lych to WebAssembly.
+//
+//     contents.lych   the list of pages and examples
+//     documents.lych  the documentation; search.lych the index of its search
+//     home.lych       the home page, with the programs of home/
+//     frame.lych      what all pages have in common
+//     templates/      the HTML of the pages
+//     markdown/       Markdown to HTML
+//     highlight.lych  the colors of Lychee code
+//     palettes/       the colors: one file each, and PALETTE below names the one in use
+
+import "std/args"
+import "std/compress"
+import "std/fs"
+import "std/json"
+import "std/template"
+import "contents.lych"
+import "documents.lych"
+import "files.lych"
+import "frame.lych"
+import "home.lych"
+import "palettes.lych"
+
+// The colors of the site: the name of a file in palettes/.
+const PALETTE = "night"
+
+struct Wishes { lychee ?str  out ?str  palette ?str }
+
+struct Example { id str  title str  code str  stdin str }
+
+struct Playground { compiler_size int  examples str }
+
+fn main() ! {
+	w := args_as[Wishes]("build [--lychee FILE] [--out DIR] [--palette NAME]")
+	if !file_exists("site/build.lych") { fail "start this in the root of the repository" }
+	exe := w.lychee or "target/release/lychee"
+	if !file_exists(exe) && file_exists(exe + ".exe") { exe += ".exe" }
+	if !file_exists(exe) { fail "no lychee executable at ${exe}: name one with --lychee" }
+	out := replace(w.out or "_site", "\\", "/")
+	site := Site{out: out, work: out + "-work", lychee: full_path(exe)?, version: trim(read_file("VERSION")?)}
+	why := error_of(build(site, w.palette or PALETTE))
+	remove_dir(site.work)?
+	if e := why { fail e }
+	println("built ${site.pages} pages into ${out}")
+}
+
+fn build(site Site, palette str) ! {
+	// Only what this program wrote before is deleted: --out may name a directory by mistake.
+	if is_dir(site.out) && len(list_dir(site.out)?) > 0 && !file_exists("${site.out}/.nojekyll") {
+		fail "${site.out} has files that are not of a site: name an empty directory with --out"
+	}
+	remove_dir(site.out)?
+	remove_dir(site.work)?
+	make_dirs(site.work)?
+	copy_dir("site/static", "${site.out}/static")?
+	colors := read_palette("site/palettes/${palette}.css")?
+	write_file("${site.out}/static/style.css", colors + "\n" + read_file("site/static/style.css")?)?
+	for name in ["favicon.ico", "favicon.svg", "lockup-light.svg", "lockup-dark.svg", "social.png"] {
+		put_file("${site.out}/img/${name}", read_file("assets/${name}")?)?
+	}
+	write_file("${site.out}/.nojekyll", "")?
+	// The slowest part, and it needs nothing of the others.
+	compiled := make(chan str)
+	spawn(build_compiler, site.lychee, site.work, compiled)
+	build_home(site)?
+	build_documents(site)?
+	why := recv(compiled)?
+	if why != "" { fail why }
+	playground(site)?
+	write_page(site, Sheet{path: "404.html", title: "Not found · Lychee", root: "/lychee/"}, embed("templates/404.html"))?
+}
+
+// The compiler of the playground: lychee builds lyc, which builds it for WebAssembly, on a
+// thread of its own. Sends "" or what went wrong.
+fn build_compiler(lychee str, work str, done chan str) {
+	send(done, error_of(compile(lychee, work)) or "")
+}
+
+fn compile(lychee str, work str) ! {
+	lyc := "${work}/lyc.exe"
+	call([lychee, "build", "compiler/lyc.lych", "-o", lyc], "", 0)?
+	call([lyc, "build", "--target", "wasm", "compiler/playground.lych", "-o", "${work}/compiler.wasm"], "", 0)?
+}
+
+fn playground(site Site) ! {
+	wasm := read_file("${site.work}/compiler.wasm")?
+	write_file("${site.out}/static/compiler.wasm", wasm)?
+	// As `lychee build --target wasm` writes it for a program with threads.
+	write_file("${site.out}/static/loader.js", read_file("std/os_wasm_threads.js")? + read_file("std/os_wasm.js")?)?
+	examples := make([]Example, 0)
+	for file in names_in("site/examples", ".lych")? {
+		// 01-hello: the number gives the order.
+		id := file[find(file, "-") + 1..]
+		append(examples, Example{id: id, title: example_title(id), code: read_file("site/examples/${file}.lych")?, stdin: example_input(id)})
+	}
+	p := Playground{
+		// What a visitor downloads: the server compresses it.
+		compiler_size: round(float(len(gzip(wasm))) / 10000) * 10,
+		examples: replace(json_encode(examples), "</", "<\\/"),
+	}
+	look := Sheet{
+		path: "play/index.html",
+		title: "Playground · Lychee",
+		description: "Write and run Lychee in the browser: the real compiler, built for WebAssembly.",
+		root: "../",
+		nav: "play",
+		sheets: ["play.css"],
+		scripts: ["play.js"],
+		body_class: "play",
+		bare: true,
+	}
+	write_page(site, look, template_render(embed("templates/play.html"), p)?)?
+}

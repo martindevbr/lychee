@@ -70,6 +70,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 6.4 Compile-time evaluation and fixed-size arrays (P3, M)
 - 6.5 Typed data: nested forms and rows (P3, S)
 - 6.6 Interfaces that stay the same between versions of a library (P3, M)
+- 6.8 Messages that lead to the repair (P2, S)
 - 6.7 Better error recovery in the compiler (P3, M)
 
 ### [7. Standard library](docs/todo/07-standard-library.md)

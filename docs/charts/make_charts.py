@@ -466,6 +466,20 @@ def summary_chart(win, lin, counts, m, out):
     (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8", newline="\n")
 
 
+def summary_data(win, lin, counts, m, out):
+    """The rows of the summary chart as data, for the table on the home page of the site
+    (site/home.lych)."""
+    groups = []
+    for title, rows in summary_rows(win, lin, counts, m):
+        said = []
+        for name, against, r, up, down in rows:
+            v = verdict(r)
+            words = "level" if v == "level" else f"{times(max(r, 1 / r)).replace('x', '×')} {up if r > 1 else down}"
+            said.append({"name": name, "against": against, "ratio": r, "verdict": v, "said": words})
+        groups.append({"title": title, "rows": said})
+    (HERE / out).write_text(json.dumps(groups, indent=1, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
+
+
 def main():
     win, lin = load("windows.json"), load("linux.json")
     results = [("Windows 11", win), ("Linux (WSL 2)", lin)]
@@ -481,6 +495,7 @@ def main():
     db_chart(m, "database.svg")
     counts = json.loads((ROOT / "docs" / "tokens" / "counts.json").read_text())
     summary_chart(win, lin, counts, m, "summary.svg")
+    summary_data(win, lin, counts, m, "summary.json")
     print("wrote", ", ".join(sorted(p.name for p in HERE.glob("*.svg"))))
 
 

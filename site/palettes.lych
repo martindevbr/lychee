@@ -1,0 +1,112 @@
+// Reads a palette of the site and refuses one that is incomplete or hard to read.
+// `lychee test site/palettes.lych` checks every file of site/palettes/.
+//
+// A palette is one CSS file with all colors of the site, for light and for dark. PALETTE in
+// build.lych names the one in use.
+
+import "std/fs"
+import "std/math"
+import "std/regex"
+import "files.lych"
+
+// Texts, the grounds they stand on, and the least contrast between them.
+struct Pairs { texts str  grounds str  least float }
+
+// 4.5 is WCAG AA for text, 3 that for shapes that carry a meaning.
+fn pairs() []Pairs {
+	return [
+		Pairs{texts: "ink ink-2 ink-3 link", grounds: "page sheet tint", least: 4.5},
+		Pairs{texts: "alert", grounds: "sheet", least: 4.5},
+		Pairs{texts: "ahead-said", grounds: "page", least: 4.5},
+		Pairs{texts: "ink", grounds: "mark", least: 4.5},
+		Pairs{texts: "t-kw t-str t-num t-com t-type t-op", grounds: "sheet tint", least: 4.5},
+		Pairs{texts: "on-accent", grounds: "accent accent-deep", least: 4.5},
+		Pairs{texts: "on-open", grounds: "open", least: 4.5},
+		Pairs{texts: "on-open-button", grounds: "open-button open-button-deep", least: 4.5},
+		Pairs{texts: "on-close", grounds: "close", least: 4.5},
+		Pairs{texts: "on-seed on-seed-2 on-seed-alert", grounds: "seed", least: 4.5},
+		Pairs{texts: "flesh-ink flesh-kw flesh-str flesh-quiet", grounds: "flesh", least: 4.5},
+		Pairs{texts: "on-seed on-seed-2 on-seed-alert", grounds: "skin scale tip", least: 4.5},
+		Pairs{texts: "ahead behind", grounds: "page", least: 3},
+		Pairs{texts: "accent", grounds: "page", least: 3},
+	]
+}
+
+fn luminance(color str) !float {
+	if len(color) != 7 || color[0] != '#' { fail "${color} is not a color like #1f1b19" }
+	sum := 0.0
+	for i, weight in [0.2126, 0.7152, 0.0722] {
+		c := float(hex_byte(color[1 + 2 * i..3 + 2 * i])?) / 255
+		if c <= 0.04045 { c = c / 12.92 } else { c = pow((c + 0.055) / 1.055, 2.4) }
+		sum += weight * c
+	}
+	return sum
+}
+
+fn hex_byte(s str) !int {
+	n := 0
+	for c in lower(s) {
+		digit := find("0123456789abcdef", chr(c))
+		if digit < 0 { fail "${s} is not a number in hex" }
+		n = n * 16 + digit
+	}
+	return n
+}
+
+fn contrast(a str, b str) !float {
+	x := luminance(a)?
+	y := luminance(b)?
+	return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+}
+
+// The variables of each :root { } of a palette: the first is the light theme, the second the dark.
+fn themes(css str) ![]map[str]str {
+	block := regex_compile(":root \\{([^}]*)\\}")?
+	variable := regex_compile("--([\\w-]+): ([^;]+);")?
+	found := make([]map[str]str, 0)
+	for m in regex_find_all(block, css) {
+		colors := make(map[str]str)
+		for v in regex_find_all(variable, m.groups[0]) { colors[v.groups[0]] = v.groups[1] }
+		append(found, colors)
+	}
+	if len(found) != 2 { fail "a palette has two blocks :root { }, for light and for dark" }
+	return found
+}
+
+fn problems(css str) ![]str {
+	found := make([]str, 0)
+	both := themes(css)?
+	for i, colors in both {
+		for name in keys(colors) {
+			if !has(both[1 - i], name) { append(found, "--${name} is in one theme only") }
+		}
+	}
+	for i, colors in both {
+		theme := ["light", "dark"][i]
+		for p in pairs() {
+			for text in split(p.texts, " ") {
+				for ground in split(p.grounds, " ") {
+					if !has(colors, text) || !has(colors, ground) {
+						append(found, "${theme}: --${text} or --${ground} is missing")
+						continue
+					}
+					is := contrast(colors[text], colors[ground])?
+					if is < p.least { append(found, "${theme}: --${text} on --${ground} is ${fmt(is, 2)}, less than ${p.least}") }
+				}
+			}
+		}
+	}
+	return found
+}
+
+fn read_palette(path str) !str {
+	css := read_file(path)?
+	found := problems(css)?
+	if len(found) > 0 { fail "the palette ${path}:\n${join(found, "\n")}" }
+	return css
+}
+
+test "every palette is complete and readable" {
+	for name in names_in("site/palettes", ".css")? { read_palette("site/palettes/${name}.css")? }
+	assert len(problems(replace(read_file("site/palettes/night.css")?, "--ink:", "--ink-9:"))?) > 0
+}

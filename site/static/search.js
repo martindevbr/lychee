@@ -1,4 +1,4 @@
-// The search over the documentation. Its index, search.json (made by site/documents.py), is
+// The search over the documentation. Its index, search.json (made by site/search.lych), is
 // loaded when the search is first opened.
 const ROOT = document.documentElement.dataset.root || "./";
 const MOST = 30;
@@ -8,7 +8,7 @@ const button = document.querySelector(".find");
 let dialog, input, list, index, chosen = -1;
 
 const esc = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-// The anchors of site/documents.py.
+// The anchors of site/markdown/markdown.lych.
 const slug = (s) => s.trim().toLowerCase().replace(/[^\p{L}\p{N}_\- ]/gu, "").replace(/ /g, "-");
 
 async function load() {
