@@ -1,6 +1,7 @@
 """Several threads on one std/db, compared with a model under many random schedules.
 
     python tests/tools/db_threads.py [--seeds 20] [--first 1] [--commits 400] [--threads 6] [--break NAME]
+    python tests/tools/db_threads.py --join [--break NAME]
 
 Transaction number k writes changes that only k decides, whichever thread it falls to, and k itself
 under the key "n". So a reader that finds n = k in one state of the database knows everything
@@ -12,6 +13,9 @@ channels, compactions, and closing and opening.
 It runs on a copy of std/ whose limits are tiny (as db_model.py), and which stops for random
 moments between the steps that threads could disturb: before and after each page read or written,
 each word shared. --break takes one of these protections out, to see that the test finds it.
+--join leaves nothing to chance: one thread commits and another uses its copy of the Db for the first time.
+At the first of those moments one of them is held until the other is through or waits for it, then
+in another run at the second, and so on, for both.
 Needs target/release/lychee.
 """
 import argparse
@@ -35,7 +39,30 @@ LIMITS = {
 HELP = '''
 // ---- added by tests/tools/db_threads.py ----
 global __jit_s int
+// For --join: how many of those moments this thread has passed, at which it is held (0: at none).
+global __jit_n int
+global __jit_at int
+fn db_hold_at(n int) {
+	__jit_n = 0
+	__jit_at = n
+	__set_shared(__proc_block() + 3000, 1)
+}
+fn db_word(i int) int { return __get_shared(__proc_block() + 3008 + i * 8) }
+fn db_set_word(i int, v int) { __set_shared(__proc_block() + 3008 + i * 8, v) }
+fn db_passed() int { return __jit_n }
+fn __jit_step() {
+	__jit_n += 1
+	if __jit_n != __jit_at { return }
+	// The other thread begins, and this one goes on when it is done or has waited for a while.
+	db_set_word(0, 1)
+	end := time_ms() + 40
+	while db_word(1) == 0 && time_ms() < end { __os_sleep(1) }
+}
 fn __jit() {
+	if __ld(__proc_block() + 3000) != 0 {
+		__jit_step()
+		return
+	}
 	__jit_s = __wadd(__wmul(__jit_s, 6364136223846793005), 1442695040888963407 + __me)
 	n := (__jit_s >> 33) & 255
 	if n < 2 { __os_sleep(1) } else if n < 12 { __os_sleep(0) } else if n < 40 {
@@ -80,8 +107,9 @@ BREAKS = {
     "recheck": ("db_share", "__get_shared(s + __DB_S_NOW) != now || ", ""),
     "turn": ("db_share", "\t__db_take_turn(db, s)\n", ""),
     "undo": ("db_share", "\tif h == 0 { return }\n\twhile", "\tif h != 0 { return }\n\twhile"),
-    "zero": ("db_share", "if now != 0 && __cas", "if __cas"),
+    "zero": ("db_share", "if now != 0 && __cas", "if now != -1 && __cas"),
     "alone": ("db_aside", "if !many { __st(s + __DB_S_ALONE, 1) }", ""),
+    "alone-wait": ("db_share", "if __ld(s + __DB_S_ALONE) != 0 {", "if false {"),
 }
 
 PROGRAM = '''import "std/db"
@@ -360,6 +388,154 @@ fn main() ! {
 }
 '''
 
+# One thread commits, another joins. The changed keys lie in pages apart, so that a commit writes
+# them one after the other.
+JOIN = '''import "std/db"
+
+const KEYS = 400
+
+struct Job {
+	db Db
+	many int
+	// Whether this one is held, and at which moment.
+	at int
+	out chan str
+}
+
+fn put_all(db Db, v int, many int) ! {
+	db_begin(db)
+	for i in 0..KEYS {
+		if v == 0 || (i % 40 < 3 && i / 40 < many) { db_put(db, "k${pad_left(str(i), 4)}", repeat("${v},", 100))? }
+	}
+	db_commit(db)?
+}
+
+fn look(db Db, many int) !str {
+	return db_snapshot(db, () => {
+		seen := ""
+		for i in 0..KEYS {
+			v := db_get(db, "k${pad_left(str(i), 4)}") or "none"
+			if i % 40 < 3 && i / 40 < many {
+				if seen == "" { seen = v }
+				if v != seen { fail "key ${i} is of another state" }
+			} else if v != repeat("0,", 100) { fail "key ${i} is damaged" }
+		}
+		return seen[..find(seen, ",")]
+	})?
+}
+
+fn joins(j Job) {
+	if j.at > 0 { db_hold_at(j.at) } else {
+		db_hold_at(0)
+		while db_word(0) == 0 { sleep(0) }
+	}
+	said := look(j.db, j.many) catch e { "wrong: ${e}" }
+	// Again: now the last state, whatever it held before.
+	db_set_word(1, 1)
+	while db_word(2) == 0 { sleep(0) }
+	last := look(j.db, j.many) catch e { "wrong: ${e}" }
+	send(j.out, "${said} ${last} ${db_passed()}")
+}
+
+// One run: the moments that the thread which is held has passed.
+fn once(path str, many int, commit_held bool, at int) !int {
+	db := db_open(path)?
+	put_all(db, 0, many)?
+	for i in 0..3 { db_set_word(i, 0) }
+	out := make(chan str)
+	j := Job{db: db, many: many, out: out}
+	if !commit_held { j.at = at }
+	t := spawn(joins, j)
+	if commit_held { db_hold_at(at) } else {
+		db_hold_at(0)
+		while db_word(0) == 0 && db_word(1) == 0 { sleep(0) }
+	}
+	put_all(db, 1, many)?
+	passed := db_passed()
+	db_set_word(0, 1)
+	if !commit_held { db_set_word(1, 1) }
+	db_set_word(2, 1)
+	said := split(recv(out)?, " ")
+	wait(t)
+	if len(said) != 3 || (said[0] != "0" && said[0] != "1") || said[1] != "1" { fail "${many} pages, commit held ${commit_held}, at ${at}: ${join(said, " ")}" }
+	why := db_verify_now(db)
+	if why != "" { fail why }
+	db_close(db)
+	if commit_held { return passed }
+	return parse_int(said[2])?
+}
+
+// A thread that has read before: it takes a state while the first use of another copy is held, and
+// reads on when that one is through and two commits have come.
+fn reads_on(j Job) {
+	db_hold_at(0)
+	n := look(j.db, j.many) catch e { "wrong: ${e}" }
+	db_set_word(3, 1)
+	while db_word(0) == 0 { sleep(0) }
+	said := db_snapshot(j.db, () => {
+		first := db_get(j.db, "k${pad_left("0", 4)}") or "none"
+		db_set_word(1, 1)
+		while db_word(2) == 0 { sleep(0) }
+		later := look(j.db, j.many)?
+		if later != "0" || !starts_with(first, "0") { fail "its state has changed from ${n} ${first[..1]} to ${later}" }
+		return n
+	}) catch e { "wrong: ${e}" }
+	send(j.out, said)
+}
+
+fn uses_first(j Job) {
+	db_hold_at(j.at)
+	said := look(j.db, j.many) catch e { "wrong: ${e}" }
+	passed := db_passed()
+	db_set_word(0, 1)
+	send(j.out, "${said} ${passed}")
+}
+
+fn beside(path str, at int) !int {
+	db := db_open(path)?
+	put_all(db, 0, 10)?
+	for i in 0..4 { db_set_word(i, 0) }
+	a := make(chan str)
+	b := make(chan str)
+	t := spawn(reads_on, Job{db: db, many: 10, out: a})
+	while db_word(3) == 0 { sleep(0) }
+	u := spawn(uses_first, Job{db: db, many: 10, at: at, out: b})
+	said := split(recv(b)?, " ")
+	while db_word(1) == 0 { sleep(0) }
+	db_hold_at(0)
+	put_all(db, 1, 4)?
+	put_all(db, 2, 10)?
+	db_set_word(2, 1)
+	other := recv(a)?
+	wait(t)
+	wait(u)
+	if len(said) != 2 || said[0] != "0" || other != "0" { fail "a reader beside a first use held at ${at}: ${join(said, " ")}, ${other}" }
+	db_close(db)
+	return parse_int(said[1])?
+}
+
+fn main() ! {
+	runs := 0
+	at := 1
+	while beside(args()[0], at)? >= at {
+		at += 1
+		runs += 1
+	}
+	for many in [1, 4, 10] {
+		for commit_held in [true, false] {
+			at := 1
+			while true {
+				passed := once(args()[0], many, commit_held, at)?
+				runs += 1
+				if passed < at { break }
+				at += 1
+			}
+		}
+	}
+	println("ok, ${runs} moments")
+}
+'''
+
 JITTER = [
     ("db_pages", r"^(\t+)got = __os_pread\(db\.fd.*$", True, True),
     ("db_log", r"^(\t+)if !__os_pwrite\(db\.fd, b.*$", True, True),
@@ -369,9 +545,11 @@ JITTER = [
     ("db_aside", r"^(\t+)if __ldb\(a\) != 4 .*$", True, True),
     ("db_aside", r"^(\t+)if __xadd\(s \+ __DB_S_ASIDE, 0\) != 0 \{$", True, False),
     ("db_aside", r"^(\t+)if !many \{ return \}$", True, False),
-    ("db_share", r"^(\t+)if now != 0 && __cas\(slot, 0, now\) == 0 \{$", True, True),
+    ("db_share", r"^(\t+)if now != -?\d && __cas\(slot, 0, now\) == 0 \{$", True, True),
     ("db_share", r"^(\t+)__db_take_turn\(db, s\)$", True, True),
     ("db_share", r"^(\t+)__set_shared\(db\.slot_at, 0\)$", True, True),
+    ("db_share", r"^(\t+)if db\.open \{ __db_join_in\(db\) \}$", True, True),
+    ("db_share", r"^(\t+)__st\(s \+ __DB_S_RING, __salloc.*$", True, True),
 ]
 
 
@@ -379,7 +557,7 @@ JITTER = [
 TIGHT = [("n <= 16384 || n <= __os_memory() / 65536", "n <= 12"), ("__db_empty(db, s, 10000)", "__db_empty(db, s, 2)"), ("max(n * 2, 256)", "max(n * 2, 10)")]
 
 
-def threads_std(tmp, broken, tight):
+def threads_std(tmp, broken, tight, slots):
     std = db_model.small_std(tmp)
     texts = {}
     for name in ("db", "db_share", "db_aside", "db_pages", "db_log", "db_spill"):
@@ -388,6 +566,7 @@ def threads_std(tmp, broken, tight):
         for c, n in limits.items():
             texts[name], k = re.subn(r"const %s = \d+" % c, "const %s = %d" % (c, n), texts[name])
             assert k == 1, c
+    texts["db_share"] = texts["db_share"].replace("const __DB_SLOTS = 3", "const __DB_SLOTS = %d" % slots)
     for a, b in TIGHT if tight else []:
         assert texts["db_aside"].count(a) == 1, a
         texts["db_aside"] = texts["db_aside"].replace(a, b)
@@ -414,17 +593,20 @@ def main():
     ap.add_argument("--threads", type=int, default=6)
     ap.add_argument("--break", dest="broken", choices=sorted(BREAKS))
     ap.add_argument("--tight", action="store_true", help="readers often lose their state")
+    ap.add_argument("--join", action="store_true", help="a first use held at each step of a commit, and the other way round")
     ap.add_argument("--keep", action="store_true", help="keeps the directory")
     a = ap.parse_args()
     tmp = tempfile.mkdtemp()
-    env = dict(os.environ, LYCHEE_STD=threads_std(tmp, a.broken, a.tight))
+    env = dict(os.environ, LYCHEE_STD=threads_std(tmp, a.broken, a.tight, 1 if a.join else 3))
     src = os.path.join(tmp, "threads.lych")
-    open(src, "w", newline="\n").write(PROGRAM)
+    open(src, "w", newline="\n").write(JOIN if a.join else PROGRAM)
     exe = os.path.join(tmp, "threads" + EXE)
     check = env.get("LYCHEE_INTERP")
     if not check:
         subprocess.run([LYCHEE, "build", src, "-o", exe], env=env, check=True, stdout=subprocess.DEVNULL)
     bad = 0
+    if a.join:
+        a.seeds, a.commits, a.threads = 1, 2, 1
     for seed in range(a.first, a.first + a.seeds):
         for f in ("m.db", "m.db-wal"):
             if os.path.exists(os.path.join(tmp, f)):
