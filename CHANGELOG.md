@@ -4,7 +4,12 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
-- **Pages of `std/template` and `std/web` render in half the time:** values go to them directly and not through JSON. A site with sessions and a database gives 24% more pages per second. `read_line` and `split` take about a third less time on a large log.
+## 0.24.0
+
+Servers that stay quick beside slow requests, and wrong page templates found by the compiler.
+
+- **A wrong constant template is an error of the compiler,** with its line: a tag or section that is not closed, and, when the values are a struct, a name that is nowhere in it. A program with such a template that it never rendered compiled before and does not now.
+- Pages render in a third fewer instructions, since a template is read once per thread. Printing and comparing structs takes a third of the work.
 - **On Linux a slow handler of `http_serve` no longer delays other connections:** another thread takes over meanwhile. Beside 32 requests that wait 200 ms, the slowest fast answer took 52 ms instead of 1,399. `log_metrics` shows connections, threads, live objects, and the paths whose requests leave values behind.
 
 ## 0.23.0
