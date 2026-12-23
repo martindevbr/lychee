@@ -30,8 +30,8 @@ FIRST = "prelude_cycles.lych"
 PACES = [(1, 1, 1), (2, 3, 1), (5, 7, 2), (16, 40, 3), (3, 200, 1), (64, 1000, 5), (4096, 4096, 64)]
 
 PLANTED = [
-    ("the last count is not looked at", SEARCH, "& 4294967295 != __ld(p - 8) & __COUNT { return to - from }", "& 4294967295 == 4294967295 { return to - from }"),
-    ("one reference too few is enough", SEARCH, "& 4294967295 != __ld(p - 8) & __COUNT { return to - from }", "& 4294967295 < (__ld(p - 8) & __COUNT) - 1 { return to - from }"),
+    ("the last count is not looked at", SEARCH, "& 4294967295 != __ld(p - 8) & __COUNT { return (to - from) * 2 }", "& 4294967295 == 4294967295 { return 1 }"),
+    ("one reference too few is enough", SEARCH, "& 4294967295 != __ld(p - 8) & __COUNT { return (to - from) * 2 }", "& 4294967295 < (__ld(p - 8) & __COUNT) - 1 { return 1 }"),
     ("only the first object is looked at", SEARCH, "	for k in from..to {\n		p := __ld(list + k * 8)\n		if __ld(__cyc_entry", "	for k in from..from + 1 {\n		p := __ld(list + k * 8)\n		if __ld(__cyc_entry"),
     ("the way is not written down between turns", SEARCH, "> __ld(s + __CS_NOTED) { __cyc_note(s) }", "< 0 { __cyc_note(s) }"),
     ("references inside are let go when it is freed", SEARCH, "__cyc_empty(s, p, c)", "__cyc_empty(s, p, 0)"),
