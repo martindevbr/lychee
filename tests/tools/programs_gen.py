@@ -199,7 +199,10 @@ class Gen(Values):
             if v:
                 sc.vars.append((v, t[1], True))
         elif t[0] == "map":
-            if k < 4:
+            if k == 0:
+                # Many entries come and go: the map makes room, and grows.
+                out.append(St(["churn_%s(%s, " % (t[1], p), self.ex(t[2], 1, sc), ", %d)" % r.choice([5, 13, 40, 90])]))
+            elif k < 4:
                 out.append(St(["if len(%s) < 20 { %s[" % (p, p), self.ex((t[1],), 1, sc), "] = ", self.ex(t[2], 2, sc, True), " }"]))
             else:
                 out.append(St(["delete(%s, " % p, self.ex((t[1],), 1, sc), ")"]))
@@ -459,6 +462,8 @@ class Gen(Values):
             "fn moved[T](xs []T, v T, i int) str {\n\tif i < 0 { return moved(xs, v, -i) }\n\ta := xs[i]\n\tgrown(xs, v, 9)\n\tb := xs[i]\n\treturn kept(a, 1) + kept(b, 1)\n}",
             "fn odd[T](x T, n int) !T {\n\tif n % 2 == 1 { fail \"odd ${n}\" }\n\treturn x\n}",
             "fn both[A, B](a A, b B) str { return cut(kept(a, 1) + kept(b, 1)) }",
+            "fn churn_int[T](m map[int]T, v T, n int) {\n\tfor i in 0..n {\n\t\tm[i * 5 % 23] = v\n\t\tif i % 3 > 0 { delete(m, i * 7 % 23) }\n\t}\n}",
+            "fn churn_str[T](m map[str]T, v T, n int) {\n\tfor i in 0..n {\n\t\tm[\"key ${i * 5 % 23}\"] = v\n\t\tif i % 3 > 0 { delete(m, \"key ${i * 7 % 23}\") }\n\t}\n}",
             "fn pick[T](c bool, a T, b T) T {\n\tif c { return a }\n\treturn b\n}",
             "fn twice[T](x T, f fn(T) T) T { return f(f(x)) }",
             "fn boxed[T](xs []T) Box[T] {\n\tb := Box[T]{all: xs, last: none}\n\tif len(xs) > 0 { b.last = xs[len(xs) - 1] }\n\treturn b\n}",
