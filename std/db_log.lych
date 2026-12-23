@@ -100,7 +100,7 @@ fn __db_commit_whole(db Db) ! {
 	ok = ok && __os_pwrite(db.wal, b, at, off)
 	off += at
 	if ok { __db_log_ahead(db, off) }
-	if !ok || !__os_sync(db.wal) {
+	if !ok || !__os_sync_data(db.wal) {
 		db_rollback(db)
 		fail "db: cannot write the log of ${db.path}"
 	}
