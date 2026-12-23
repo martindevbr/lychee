@@ -68,7 +68,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 380 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 510 | Source text to tokens |
-| load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load_dir | 180 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load_names | 310 | The names each file sees: private names, clashes, `import as` |
 | load_parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
@@ -147,11 +147,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | std_files | 220 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
-| target | 160 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| target | 190 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 160 | Walks over the typed tree |
-| test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
-| tests | 400 | Tests of the Lychee front end written in Lychee |
+| test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
+| tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 80 | Tests of the commands fmt and doc and of the options of test |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | wasm | 550 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
@@ -161,7 +161,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_func | 330 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
-| wasm_tests | 370 | Tests of the WebAssembly back end |
+| wasm_tests | 380 | Tests of the WebAssembly back end |
 | wasm_waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
@@ -297,7 +297,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_files | 380 | Operating system layer for Linux: files |
 | os_linux_net | 560 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
-| os_linux_run | 380 | Operating system layer for Linux: running other programs |
+| os_linux_run | 400 | Operating system layer for Linux: running other programs |
 | os_wasm | 450 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
@@ -312,7 +312,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 530 | Lychee runtime and core library |
+| prelude | 540 | Lychee runtime and core library |
 | prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |

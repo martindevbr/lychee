@@ -172,6 +172,13 @@ fn __os_shell_code(code int) int {
 	return code & 0xFFFFFFFF
 }
 
+extern "kernel32.dll" "SetEnvironmentVariableA" fn __set_variable(name ptr, value ptr) i32
+
+// Sets a variable of this program's environment, which the programs it starts inherit.
+fn __os_setenv(name str, value str) {
+	__set_variable(name, value)
+}
+
 // The environment of this program with the variables of env ("NAME=value") added or
 // replaced, as CreateProcess takes it: UTF-16, each ended by a zero, and one zero more.
 fn __env_block(env []str) []byte {

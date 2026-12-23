@@ -177,7 +177,10 @@ def main():
     if a.quick:
         for t in targets:
             built = os.path.join(WORK, "quick-" + name(t))
-            why = build(os.path.abspath(a.seed or os.path.join(RELEASE, name(HOST))), t, built, std="std")
+            # With the library of this tree; a compiler from before a new module does not know its
+            # name, and uses the library that it has inside.
+            one = os.path.abspath(a.seed or os.path.join(RELEASE, name(HOST)))
+            why = build(one, t, built, std="std") and build(one, t, built)
             if why:
                 sys.exit("--quick needs a compiler that understands this one; build without it: %s" % why)
             install(built, os.path.abspath(a.out) if a.out else os.path.join(RELEASE, name(t)))

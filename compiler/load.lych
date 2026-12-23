@@ -450,32 +450,54 @@ fn ld_start_with(std_dir str, mode int, ide ?LdIde, kept map[str]LdParse) PxLoad
 		}
 		if !ld_add(l, "std/${name}", src, true, "") { return l }
 	}
-	if l.target.prefix != "" { ld_replace(prog, l.target.prefix) }
+	if l.target.prefix != "" { ld_replace(l, l.target.prefix, l.target.replaces, true) }
+	// Only looked at here: they take their places later, if at all.
+	if l.target.name == "wasm" { ld_replace(l, "__thr_", TG_THREADS, false) }
 	return l
 }
 
-// Puts the functions of a system layer whose names start with the prefix in the place of the
-// prelude's functions of that name; the others keep theirs.
-fn ld_replace(prog PxProgram, prefix str) {
+// Puts the functions of a system layer that the list names in the place of the prelude's, or with
+// `now` false only sees whether that will do. A list that does not fit the library is an error in
+// every program: without one, a function renamed in the library would lose its replacement
+// without a word, and a new one with the name of a helper would get it.
+fn ld_replace(l PxLoader, prefix str, list str, now bool) {
+	prog := l.prog
 	at := make(map[str]int)
 	for i, f in prog.funcs { at[f.name] = i }
-	kept := make([]PxPFunc, 0)
-	for f in prog.funcs {
-		if starts_with(f.name, prefix) {
-			name := f.name[len(prefix)..]
-			to := at["__${name}"] or (at[name] or -1)
-			if to >= 0 {
-				f.name = prog.funcs[to].name
-				prog.funcs[to] = f
-			}
+	for word in tg_names(list) {
+		name := replace(word, "*", "")
+		from := at["${prefix}${name}"] or -1
+		to := at["__${name}"] or (at[name] or -1)
+		if from < 0 || to < 0 {
+			missing := "${prefix}${name}"
+			if from >= 0 { missing = "a function `__${name}` or `${name}` for ${missing} to replace" }
+			_bad_layer(l, "the library has no ${missing}")
+			continue
+		}
+		f := prog.funcs[from]
+		old := prog.funcs[to]
+		if word == name && (f.ptys != old.ptys || f.ret != old.ret || f.fallible != old.fallible || len(f.tparams) != len(old.tparams)) {
+			_bad_layer(l, "${f.name} has other parameters or another result than ${old.name}, which it replaces")
+		}
+		if now {
+			f.name = old.name
+			prog.funcs[to] = f
 		}
 	}
+	if !now { return }
+	// The replacement now stands in two places.
 	seen := make(map[str]bool)
+	kept := make([]PxPFunc, 0)
 	for f in prog.funcs {
 		if !has(seen, f.name) { append(kept, f) }
 		seen[f.name] = true
 	}
 	prog.funcs = kept
+}
+
+// A mistake in the library or in compiler/target.lych, not in the program.
+fn _bad_layer(l PxLoader, msg str) {
+	ld_diag(l, "compiler/target.lych", px_pos(1, 1), "E002", "${msg} (target ${l.target.name})", "bring the list of names in compiler/target.lych and the system layer in std/ up to date")
 }
 
 // Loads a program for checking or building. std_dir is the directory of the standard

@@ -81,7 +81,14 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 		fail "no test has \"${o.only}\" in its name; there are ${join(map(names[..min(20, len(names))], n => "\"${n}\""), ", ")}${more}"
 	}
 	if o.slow { push(src, "\t__run_slowest(t)\n") }
-	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
+	guard := ""
+	// Where programs can start others.
+	deep := ""
+	if any(prog.funcs, f => f.name == "__os_setenv") {
+		deep = "\t__test_depth()\n"
+		guard = embed("test_depth.txt")
+	}
+	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n${deep}\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
 	// Objects still alive after every test has returned were never released, in this thread or
 	// in the threads the tests started.
 	push(src, "\tleaked := __live + __thread_leaks()\n\tif leaked != 0 { println(\"leaked: \${leaked} objects\") }\n")
@@ -94,9 +101,10 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 	}
 	push(src, "}\n")
 	// What only a benchmark needs is not compiled into other tests.
-	run := embed("test_run.txt")
-	if !o.bench { run = replace(run, "	if ok { __run_timed(name, f, ms) }\n", "") }
-	push(src, run)
+	timed := embed("test_run.txt")
+	if !o.bench { timed = replace(timed, "	if ok { __run_timed(name, f, ms) }\n", "") }
+	push(src, timed)
+	push(src, guard)
 	// Names of the program and of this code must not meet.
 	if o.coverage { push(src, replace(replace(embed("test_cover.txt") + embed("cover_report.lych"), "cr_", "__cr_"), "CrFile", "__CrFile")) }
 	r := px_parse(str(src), "<entry>")

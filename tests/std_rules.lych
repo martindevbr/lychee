@@ -100,3 +100,31 @@ test "a block has room for whole words" {
 		assert contains(text, "if c <= 4 { return c << 4 }\n\treturn 64 << (c - 4)")
 	}
 }
+
+// A layer's function takes the place of the library's only if compiler/target.lych names it. One
+// that has the name of another and is not on the list would be left out without a word, so each
+// of those is written down here as meant.
+test "a layer's function that has the name of another replaces it, or is meant to stand alone" {
+	apart := ["__thr_block"]
+	lists := read_file("compiler/target.lych")?
+	names := make(map[str]bool)
+	for f in list_dir("std")? {
+		if !ends_with(f, ".lych") { continue }
+		for l in lines(read_file("std/${f}")?) {
+			if starts_with(l, "fn __") { names[split(split(l[3..], "(")[0], "[")[0]] = true }
+		}
+	}
+	var missing []str = []
+	for p in [["__wasm_", "const _WASM = \""], ["__chip_", "const _CHIP = \""], ["__arm_", "const _ARM = \""], ["__thr_", "const TG_THREADS = \""]] {
+		parts := split(lists, p[1])
+		assert len(parts) == 2
+		known := " ${replace(split(parts[1], "\"")[0], "\n", " ")} "
+		for n in keys(names) {
+			if !starts_with(n, p[0]) || contains(apart, n) { continue }
+			base := n[len(p[0])..]
+			if has(names, "__${base}") && !contains(known, " ${base} ") && !contains(known, " ${base}* ") { append(missing, n) }
+		}
+	}
+	if len(missing) > 0 { println("not in the lists of compiler/target.lych:", missing) }
+	assert len(missing) == 0
+}
