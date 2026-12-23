@@ -15,6 +15,25 @@ fn block_noscope(c Ck, body []US) []tree.TS {
 	return out
 }
 
+// The block of a catch, which may end with a value of type t.
+fn value_block(c Ck, body []US, t int) []tree.TS {
+	out := make([]tree.TS, 0)
+	for i, s in body {
+		match s.k {
+			UsExpr(u) {
+				if i == len(body) - 1 {
+					if deferrable(c, u) { c.expect = t }
+					append(out, tree.TS{k: tree.TsExpr(ck_expr(c, u)), pos: s.pos})
+					continue
+				}
+			}
+			else { }
+		}
+		append(out, ck_stmt(c, s))
+	}
+	return out
+}
+
 fn ck_cond(c Ck, u U) tree.TE {
 	e := ck_expr(c, u)
 	ck_want(c, e, tree.TY_BOOL, "condition")

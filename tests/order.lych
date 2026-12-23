@@ -29,6 +29,30 @@ test "the first of several that has a value" {
 	assert x == "f3"
 }
 
+fn above(x int, least int) !bool {
+	if x < 0 { fail "below zero" }
+	return x > least
+}
+fn maybe(x int) !?float {
+	if x < 0 { fail "below zero" }
+	if x == 0 { return none }
+	return x * 0.5
+}
+
+test "the first that has a value, of booleans and optionals that may fail" {
+	assert above(-1, 1) or above(3, 1) or false
+	assert !(above(-1, 1) or above(1, 1) or true)
+	assert above(-1, 1) or above(-1, 1) or true
+	m := {"a": false}
+	assert (m["x"] or above(2, 1) or false) && !(m["a"] or above(2, 1) or true)
+	var a ?float = maybe(-1) or maybe(3) or 7.5
+	assert a == 1.5
+	a = maybe(-1) or maybe(-1) or 7.5
+	assert a == 7.5
+	a = maybe(0) or maybe(3) or 7.5
+	assert a == none
+}
+
 fn first_even(xs []int) int {
 	for x in xs {
 		h := half(x) or continue

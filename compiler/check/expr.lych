@@ -262,6 +262,12 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			return te_at(tree.TeUnary(op, e), t, pos)
 		}
 		UBinary(op, l, r) {
+			if (op == "==" || op == "!=") && deferrable(c, l) && !deferrable(c, r) {
+				// `Nope == x`: the right side has the type.
+				re := ck_expr(c, r)
+				c.expect = re.ty
+				return binary(c, op, ck_expr(c, l), re, pos)
+			}
 			le := ck_expr(c, l)
 			optionals := false
 			if tree.tt_is_list(tt, le.ty) && tree.tt_is_opt(tt, tt.a[le.ty]) {
@@ -282,7 +288,8 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			if t != tree.TY_ERR && !is_fallible_call(c, e) { error(c, pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block") }
 			ck_push(c)
 			slot := declare(c, name, tree.TY_STR, pos)
-			b := block_noscope(c, body)
+			b := make([]tree.TS, 0)
+			if discard || t == tree.TY_VOID { b = block_noscope(c, body) } else { b = value_block(c, body, t) }
 			pop(c)
 			// The block may finish with an expression of the call's type, which becomes the value.
 			yields := false
@@ -318,158 +325,6 @@ fn has_fn_field(c Ck, t int, name str) bool {
 		if f == name { return tree.tt_is_fn(tt, c.s_ftys[i][k]) }
 	}
 	return false
-}
-
-// `a or b or c`, which the parser reads as `(a or b) or c`. That is right for booleans and where
-// `a or b` is an optional. Where it is a plain value only `a or (b or c)` can be meant: the
-// first of them that has a value.
-fn ck_or(c Ck, u U, expect int) tree.TE {
-	// The operands after the first, and the places of the `or` before them, last first.
-	after := make([]U, 0)
-	nodes := make([]U, 0)
-	first := u
-	while true {
-		match first.k {
-			UOr(l, r) {
-				append(after, r)
-				append(nodes, first)
-				first = l
-			}
-			else { break }
-		}
-	}
-	c.fok = true
-	c.expect = expect
-	e := ck_expr(c, first)
-	i := len(after) - 1
-	while i >= 0 {
-		d := after[i]
-		pos := nodes[i].pos
-		if i > 0 && or_settles(c, e) {
-			for k in 0..i {
-				j := i - 1 - k
-				d = U{k: UOr(d, after[j]), pos: nodes[j].pos}
-			}
-			return or_one(c, e, d, pos)
-		}
-		e = or_one(c, e, d, pos)
-		if i > 0 && c.recording { note(c, nodes[i], e) }
-		i -= 1
-	}
-	return e
-}
-
-// True when `e or x` is a value that needs no further `or`, whatever x is.
-fn or_settles(c Ck, e tree.TE) bool {
-	tt := c.tt
-	t := e.ty
-	if !is_lookup(e) && !is_fallible_call(c, e) {
-		if !tree.tt_is_opt(tt, t) { return false }
-		t = tt.a[t]
-	}
-	return t != tree.TY_VOID && t != tree.TY_BOOL && t != tree.TY_ERR && !tree.tt_is_opt(tt, t)
-}
-
-fn is_lookup(e tree.TE) bool {
-	match e.k {
-		TeCall(n, _) { return n == "__map_get" }
-		else { return false }
-	}
-}
-
-// `e or break`, also with continue and return: e is an optional, a map lookup or a fallible call.
-fn or_leave(c Ck, e tree.TE, st US, pos int) tree.TE {
-	t := e.ty
-	if is_fallible_call(c, e) {
-		ck_push(c)
-		slot := declare(c, "", tree.TY_STR, pos)
-		pop(c)
-		return te_at(tree.TeCatch(e, "", slot, [ck_stmt(c, st)]), t, pos)
-	}
-	leave := te_at(tree.TeLeave(ck_stmt(c, st)), t, pos)
-	match e.k {
-		TeCall(n, args) {
-			if n == "__map_get" { return te_at(tree.TeMapOr(te_call("__map_slot", [args[0], args[1]], tree.TY_INT, pos), leave), t, pos) }
-		}
-		else { }
-	}
-	if tree.tt_is_opt(c.tt, t) {
-		of := c.tt.a[t]
-		held := ck_held(c, of)
-		value := te_at(tree.TeOr(e, leave, false), held, pos)
-		if held != of { return te_at(tree.TeField(value, "v", 0), of, pos) }
-		return value
-	}
-	fix := "this value is always there: leave the `or` out"
-	if t == tree.TY_BOOL { fix = "test the condition with `if`" }
-	if t != tree.TY_ERR { error(c, pos, "E020", "`or` before a statement needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", fix) }
-	return ck_bad(pos)
-}
-
-// True for a comparison, and for `&&` and `||`.
-fn is_condition(u U) bool {
-	match u.k {
-		UBinary(op, _, _) { return cmp_op(op) || op == "&&" || op == "||" }
-		else { return false }
-	}
-}
-
-// `e or dflt`, with e checked.
-fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
-	tt := c.tt
-	t := e.ty
-	match dflt.k {
-		ULeave(st) { return or_leave(c, e, st, pos) }
-		else { }
-	}
-	if deferrable(c, dflt) {
-		c.expect = t
-		if tree.tt_is_opt(tt, t) { c.expect = tt.a[t] }
-	}
-	d := ck_expr(c, dflt)
-	if d.ty == tree.TY_BOOL && t != tree.TY_BOOL && t != tree.TY_ERR && !(tree.tt_is_opt(tt, t) && tt.a[t] == tree.TY_BOOL) && is_condition(dflt) {
-		error(c, pos, "E012", "`or` takes all of the condition after it as its default", "put parentheses around it: `(value or default) == other`")
-		return ck_bad(pos)
-	}
-	match e.k {
-		TeCall(n, args) {
-			if n == "__map_get" {
-				d = lit_to_float(c, d, t)
-				ck_want(c, d, t, "default value")
-				slot := te_call("__map_slot", [args[0], args[1]], tree.TY_INT, pos)
-				return te_at(tree.TeMapOr(slot, d), t, pos)
-			}
-		}
-		else { }
-	}
-	if is_fallible_call(c, e) {
-		if t == tree.TY_VOID {
-			error(c, pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing")
-		} else {
-			d = lit_to_float(c, d, t)
-			ck_want(c, d, t, "default value")
-		}
-		return te_at(tree.TeOr(e, d, true), t, pos)
-	}
-	if tree.tt_is_opt(tt, t) {
-		d = lit_to_float(c, d, tt.a[t])
-		ck_want(c, d, tt.a[t], "default value")
-		if box_of(tt.a[t]) != "" {
-			// The default goes into a box too, and the value is read from either.
-			d = lit_to_float(c, d, t)
-			either := te_at(tree.TeOr(e, d, false), ck_held(c, tt.a[t]), pos)
-			return te_at(tree.TeField(either, "v", 0), tt.a[t], pos)
-		}
-		return te_at(tree.TeOr(e, d, false), tt.a[t], pos)
-	}
-	if t == tree.TY_ERR { return te_at(tree.TeOr(e, d, false), tree.TY_ERR, pos) }
-	if t == tree.TY_BOOL {
-		// `a or b` between booleans is `a || b`.
-		ck_want(c, d, tree.TY_BOOL, "right operand of 'or'")
-		return te_at(tree.TeBinary("||", e, d), tree.TY_BOOL, pos)
-	}
-	error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", "for booleans use `||`")
-	return te_at(tree.TeOr(e, d, false), t, pos)
 }
 
 fn try(c Ck, inner U, pos int, expect int) tree.TE {
