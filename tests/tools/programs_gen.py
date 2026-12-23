@@ -189,6 +189,11 @@ class Gen(Values):
             v = self.new()
             out.append(St([v + " := ", self.ex(t[1], 2, sc)]))
             out.append(St(["if len(%s) > 0 { %s[%d %% len(%s)] = %s }" % (p, p, r.randrange(9), p, v)]))
+        elif k == 3 and not sc.quiet and sc.fn.lines + sc.mult < 40:
+            # The same element before and after a call that moves the list to another place.
+            i = r.randrange(2)
+            out.append(St(blocks=[(["if len(%s) > %d && len(%s) < 20 {" % (p, i, p)], [
+                self.show(sc, X(STR, ["moved(%s, " % p, self.ex(t[1], 1, sc), ", %d)" % i], '"z"'))])]))
         elif k == 3:
             out.append(St(["if len(%s) > 2 { remove(%s, %d) }" % (p, p, r.randrange(3))]))
         elif k == 4 and r.randrange(2):
@@ -426,6 +431,8 @@ class Gen(Values):
             "fn at[T](xs []T, i int, d T) T {\n\tif len(xs) == 0 { return d }\n\treturn xs[abs(i % len(xs))]\n}",
             "fn refill[T](xs []T, v T) {\n\twhile len(xs) > 0 { remove(xs, len(xs) - 1) }\n\tappend(xs, v)\n}",
             "fn kept[T](x T, n int) str {\n\tif n > 0 { return kept(x, n - 1) }\n\treturn cut(str(x))\n}",
+            "fn grown[T](xs []T, v T, n int) {\n\tif n > 0 { grown(xs, v, n - 1) }\n\tappend(xs, v)\n\treverse(xs)\n}",
+            "fn moved[T](xs []T, v T, i int) str {\n\tif i < 0 { return moved(xs, v, -i) }\n\ta := xs[i]\n\tgrown(xs, v, 9)\n\tb := xs[i]\n\treturn kept(a, 1) + kept(b, 1)\n}",
             "fn pick[T](c bool, a T, b T) T {\n\tif c { return a }\n\treturn b\n}",
             "fn twice[T](x T, f fn(T) T) T { return f(f(x)) }",
             "fn boxed[T](xs []T) Box[T] {\n\tb := Box[T]{all: xs, last: none}\n\tif len(xs) > 0 { b.last = xs[len(xs) - 1] }\n\treturn b\n}",
