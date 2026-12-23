@@ -67,7 +67,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 380 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 510 | Source text to tokens |
-| load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load_dir | 180 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load_names | 310 | The names each file sees: private names, clashes, `import as` |
 | load_parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
@@ -146,7 +146,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | std_files | 210 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
-| target | 160 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| target | 190 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 160 | Walks over the typed tree |
 | test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
@@ -160,7 +160,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_func | 330 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
-| wasm_tests | 370 | Tests of the WebAssembly back end |
+| wasm_tests | 380 | Tests of the WebAssembly back end |
 | wasm_waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 360 | Machine code of arithmetic: checked, integer, division, floats |

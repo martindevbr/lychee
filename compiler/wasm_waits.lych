@@ -18,6 +18,7 @@
 // that are entered at such a call one entry again.
 
 import "back.lych"
+import "target.lych"
 import "wasm_cfg.lych"
 
 struct WwProg {
@@ -37,11 +38,13 @@ fn ww_threads(p BkProg, entry int) bool {
 	index := p.cx.index
 	spawn := index["__spawn"] or -1
 	if spawn < 0 || !has(index, "__thr_spawn") || !bk_reached(p, [entry])[spawn] { return false }
-	for i, name in p.cx.names {
-		if !starts_with(name, "__thr_") { continue }
-		to := index["__${name[6..]}"] or -1
-		if to < 0 { continue }
-		if f := p.funcs[i] { p.funcs[to] = op_copy(f) }
+	// By name, and not by prefix: __thr_block has nothing to do with __block of the heap.
+	for name in tg_names(TG_THREADS) {
+		from := index["__thr_${name}"] or -1
+		to := index["__${name}"] or -1
+		// A program that does not use one of them does not have it here.
+		if from < 0 || to < 0 { continue }
+		if f := p.funcs[from] { p.funcs[to] = op_copy(f) }
 	}
 	return true
 }
