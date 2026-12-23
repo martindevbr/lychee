@@ -242,7 +242,7 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Empty blocks.** A block of copies between registers that got the same home, and a jump, is not emitted: jumps to it go where it leads.
 
-**Jumps.** A function is written once, with four bytes of distance in every jump. Then the jumps whose target lies at most 120 bytes away get the form with one byte (`compiler/x64/shrink.lych`): the code behind them moves up in place, the padding before loops is fitted again, and every offset that was noted moves along. Code only gets shorter that way, so the chosen jumps still reach. Until 0.23 the function was written a second time instead, which cost 4% of all instructions of a build.
+**Jumps.** A function is written once, with four bytes of distance in every jump. Then the jumps whose target lies at most 120 bytes away get the form with one byte (`compiler/x64/shrink.lych`): the code behind them moves up in place, the padding before loops is fitted again, and every offset that was noted moves along. Code only gets shorter that way, so the chosen jumps still reach. Writing the function a second time instead, as it was done before, costs 4% of all instructions of a build.
 
 **Reachability.** After inlining, only functions that are still called, or used as a value, are emitted.
 
