@@ -2,13 +2,13 @@
 
 The order and the reasons are in [LIBRARIES.md](../LIBRARIES.md).
 
-## 14.2 Mail (P2, S)
+## 14.2 Mail with a real provider (P2, S)
 
-**In short:** sign-up, password reset and reports need SMTP. Number 4 of the list; needs item 4.5.
+**In short:** `std/mail` was tested against false servers only. Missing: messages sent through a real service, and a look at whether they arrive and are not taken for spam (DKIM, SPF). It needs an account and a domain name.
 
-## 14.3 Models as a service (P2, M)
+## 14.3 Language models with a real provider (P2, S)
 
-**In short:** calling a language model, with tools and with words as they come, the same for several providers. Number 3 of the list; needs item 4.5.
+**In short:** `std/ai` speaks both forms of request, tested against false providers that also answer wrongly. Missing: one run against a paid service of each form, and one against a model on this machine.
 
 ## 14.4 PDF (P3, M)
 

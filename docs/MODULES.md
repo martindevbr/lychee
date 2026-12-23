@@ -21,12 +21,11 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/deque](modules/deque.md) | A queue with two ends: push and pop at the front and at the back. |
 | [std/linalg](modules/linalg.md) | Vectors and matrices of floats. |
 | [std/sparse](modules/sparse.md) | Large matrices that are mostly zeros, and systems with them. |
-| [std/solve](modules/solve.md) | Equations, integrals, differential equations and minima. |
 | [std/solve](modules/solve.md) | Equations, integrals, differential equations, minima, linear programming, splines, curve fitting. |
 | [std/special](modules/special.md) | The error function, gamma, beta and their incomplete forms. |
 | [std/stats](modules/stats.md) | Statistics: means, percentiles, regression, distributions, random numbers, tests. |
 | [std/fourier](modules/fourier.md) | The Fourier transform of any length, convolution, power spectra, filters. |
-| [std/csv](modules/csv.md) | CSV text as rows of fields, following RFC 4180. |
+| [std/csv](modules/csv.md) | CSV text as rows of fields, following RFC 4180, whole or row by row. |
 | [std/compress](modules/compress.md) | gzip, zlib and deflate, whole or in pieces, with a limit on what comes out. |
 | [std/zip](modules/zip.md) | Zip archives: read, unpack, write. |
 | [std/xlsx](modules/xlsx.md) | Spreadsheets (.xlsx): read as text or structs, written with widths and formats. |

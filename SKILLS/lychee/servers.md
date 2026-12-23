@@ -6,7 +6,8 @@ Which one:
 |---|---|
 | State in memory or a database, moderate traffic | `web_serve(port, handle, state)` of std/web: one thread runs the handler, so `state` is an ordinary shared struct and may hold a `Db` |
 | No state, or much computation per request | `http_serve(port, handle)`: the handler runs on every processor |
-| Both | `http_serve`, and one thread that has the state and is asked through a channel |
+| A database and many requests | `http_serve(port, handle, db)`: all threads share the `Db` |
+| State in memory and much computation | `http_serve`, and one thread that has the state and is asked through a channel |
 
 With `http_serve(port, handle, state)` every worker gets its own copy of `state`: a map changed in the handler is changed for that worker only. This is the usual silent bug.
 
@@ -62,54 +63,33 @@ One round of real requests, in one command: `LYCHEE_HOST=127.0.0.1 lychee run ma
 
 ## A database behind `http_serve`
 
+Open it once and pass it as the state. Reads do not wait for writers. "Read, decide, write" belongs into one `db_transaction`, or another thread comes between.
+
 ```lychee
 import "std/http"
 import "std/db"
 import "std/fs"
 
-struct Ask {
-	id int               // 0 adds text, another number reads it
-	text str
-	reply chan Response
-}
-
-fn answer(db Db, a Ask) !Response {
-	if a.id == 0 { return Response{status: 201, body: str(db_insert(db, "notes", db_fields(["text", a.text]))?)} }
-	if row := db_row(db, "notes", a.id) { return Response{status: 200, body: row["text"]} }
+fn handle(req Request, db Db) !Response {
+	if req.method == "POST" {
+		return Response{status: 201, body: str(db_insert(db, "notes", {"text": req.body})?)}
+	}
+	if row := db_row(db, "notes", parse_int(req.path[1..]) or 0) { return Response{status: 200, body: row["text"]} }
 	return Response{status: 404, body: "not found"}
 }
 
-fn store(asks chan Ask) {        // the one thread that has the database
-	db := db_open("notes.db") catch e {
-		eprintln(e)
-		exit(1)
-	}
-	for a in asks { send(a.reply, answer(db, a) catch e { Response{status: 500, body: e} }) }
-	db_close(db)
-}
-
-fn handle(req Request, asks chan Ask) Response {
-	a := Ask{id: parse_int(req.path[1..]) or 0, text: req.body, reply: make(chan Response)}
-	send(asks, a)
-	return recv(a.reply) or Response{status: 503}
-}
-
 fn main() ! {
-	asks := make(chan Ask)
-	t := spawn(store, asks)
-	http_serve(8080, handle, asks)?
-	close(asks)                  // after Ctrl+C: finish the writes
-	wait(t)
+	db := db_open("notes.db")?
+	http_serve(8080, handle, db)?
+	db_close(db)                 // after Ctrl+C
 }
 
-test "store" {
-	asks := make(chan Ask)
-	t := spawn(store, asks)
-	assert handle(Request{path: "/", body: "hi"}, asks).body == "1"
-	assert handle(Request{path: "/1"}, asks).body == "hi"
-	close(asks)
-	wait(t)
-	delete_file("notes.db")?
+test "notes" {
+	db := db_open("skill-notes.db")?
+	assert handle(Request{method: "POST", path: "/", body: "hi"}, db)?.body == "1"
+	assert handle(Request{method: "GET", path: "/1"}, db)?.body == "hi"
+	db_close(db)
+	delete_file("skill-notes.db")?
 }
 ```
 

@@ -10,15 +10,15 @@ source.lych
    |  check         names and types; lowers interpolation, string operators and builtins to calls
    |  lower         typed tree to an intermediate form with explicit reference counting (ir)
    |  opt           constant and copy propagation, dead code, inlining, strength reduction,
-   |                removal of redundant count operations
+   |                loops with vectors, removal of redundant count operations
    |  regalloc      linear scan register allocation
-   |  x64           machine code for x86-64 (wasm, rv and xt for the other targets)
+   |  x64           machine code for x86-64 (arm64, wasm, riscv and xtensa for the other targets)
    |  pe, elf       write the executable for Windows or Linux
    v
 program.exe
 ```
 
-It also writes WebAssembly modules ([WASM.md](WASM.md)) and programs for two microcontrollers ([EMBEDDED.md](EMBEDDED.md)). Compiled to WebAssembly itself, it is what the [playground](https://martindevbr.github.io/lychee/play/) runs. `LYCHEE_INTERP=1 lychee run` interprets the optimized intermediate form instead of writing machine code, which is how each access to memory can be checked; see [PLAYGROUND.md](PLAYGROUND.md).
+It also writes programs for Linux on ARM64 ([ARM64.md](ARM64.md)), WebAssembly modules ([WASM.md](WASM.md)), and programs for two microcontrollers ([EMBEDDED.md](EMBEDDED.md)). Compiled to WebAssembly itself, it is what the [playground](https://martindevbr.github.io/lychee/play/) runs. `LYCHEE_INTERP=1 lychee run` interprets the optimized intermediate form instead of writing machine code, which is how each access to memory can be checked; see [PLAYGROUND.md](PLAYGROUND.md).
 
 ## Facts about the generated programs
 

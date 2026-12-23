@@ -12,7 +12,7 @@
 
 **[Try it in the browser](https://martindevbr.github.io/lychee/play/)** · [Website and documentation](https://martindevbr.github.io/lychee/)
 
-Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 2,500 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables, and WebAssembly, by itself: no LLVM, no C compiler, no linker, no C runtime.
+Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 2,600 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables, and WebAssembly, by itself: no LLVM, no C compiler, no linker, no C runtime.
 
 ![Where Lychee stands](docs/charts/summary.svg)
 
@@ -80,6 +80,7 @@ lychee new site mysite     start a project: site, api, cli or worker
 lychee run main.lych       compile and run
 lychee test main.lych      run the test blocks
 lychee check main.lych     report errors only
+lychee profile main.lych   which lines take the time
 lychee build main.lych     write the executable
 lychee spec                print the specification
 ```
@@ -95,7 +96,7 @@ To use it with a coding agent, tell the agent: "Run `lychee spec` and read it. W
 | set up an editor or an agent | [Editors](editors/README.md), [AI agents](docs/AI-AGENTS.md) |
 | know what to expect | [What works and the roadmap](docs/STATUS.md), [limits](docs/LIMITS.md), [measurements](docs/MEASUREMENTS.md), [changelog](CHANGELOG.md), [what is missing](TODO.md) |
 | know the reasons | [Why another language](docs/WHY.md), [how models write code](docs/AI-STUDY.md), [research notes](docs/RESEARCH.md), [model trials](docs/trials/README.md) |
-| know the systems it runs on | [Linux](docs/LINUX.md), [WebAssembly](docs/WASM.md), [the browser playground](docs/PLAYGROUND.md), [microcontrollers](docs/EMBEDDED.md) |
+| know the systems it runs on | [Linux](docs/LINUX.md), [Linux on ARM64](docs/ARM64.md), [WebAssembly](docs/WASM.md), [the browser playground](docs/PLAYGROUND.md), [microcontrollers](docs/EMBEDDED.md) |
 | understand or change the compiler | [How it works](docs/HOW-IT-WORKS.md), [repository map](docs/ARCHITECTURE.md), [code generator](docs/BACKEND.md), [the compiler in Lychee](docs/SELFHOST.md), [contributing](CONTRIBUTING.md) |
 
 The compiler, in `compiler/`, is written in Lychee and builds itself. The standard library in `std/` is written in Lychee. GitHub does not know `.lych` yet, so its language bar leaves that code out.

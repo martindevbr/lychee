@@ -2,11 +2,11 @@
 
 **Goal:** one language for every place code runs: microcontrollers, phones, browsers, desktops and servers. The same source builds for each target, and the compiler says which features a target lacks.
 
-Today: Windows and Linux on x86-64, WebAssembly, and the ESP32-C3 in a simulator. In branches not merged when this was written: Linux on ARM64 (`agente-wasm`), tested in a simulator, and the ESP32-S3 (`agente-esp32s3`), tested on a board.
+Today: Windows on x86-64, Linux on x86-64 and ARM64, WebAssembly, the ESP32-S3, tested on two boards, and the ESP32-C3 in a simulator.
 
-## 10.1 ARM64 on real processors (P2, S)
+## 10.1 ARM64: what is left (P2, S)
 
-**In short:** what the branch leaves open: a run on hardware (a CI machine with ARM64 is enough to start), pages of 16 and 64 KB, the checking mode of the interpreter, and speed: the atomic instructions of ARMv8.1, AES, SHA-256 and NEON for std/crypto and std/linalg. A server on ARM64 without the AES instructions is slow at https.
+**In short:** the suites pass on an ARM64 server of GitHub in CI, and releases have `lychee` for it. Missing: a run on a Raspberry Pi and with pages of 16 and 64 KB, the time that programs take, `lychee profile`, the checking mode of the interpreter, and speed: the atomic instructions of ARMv8.1, vectors for std/linalg and std/fourier, SHA-512. The list is in [ARM64.md](../ARM64.md#what-is-missing).
 
 Other instruction sets (RISC-V of 64 bits, ARM Thumb-2 for the many Cortex-M boards) come when somebody has the hardware and a use for them. Thumb-2 is the most useful of them.
 
