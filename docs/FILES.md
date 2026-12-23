@@ -323,12 +323,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 730 | Lychee runtime and core library |
+| prelude | 330 | Lychee runtime and core library |
 | prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 500 | Core library: floats to text and back, exactly |
 | prelude_format | 260 | Core library: rounding, fmt, repeat and padding |
+| prelude_heap | 400 | Core library: the heap |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 400 | Core library: maps, an insertion-ordered hash table |
