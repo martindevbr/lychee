@@ -161,7 +161,7 @@ const LET_GO_ANY = 2
 
 // Notes that register v holds a value of type ty.
 fn typed(l Lower, v int, ty int) int {
-	if l.cx.cycles && ir.is_reg(v) && l.cx.cyclic[ty] { l.cyclic[ir.num(v)] = true }
+	if l.cx.cycles && ir.is_reg(v) && l.cx.asks[ty] { l.cyclic[ir.num(v)] = true }
 	return v
 }
 
@@ -174,7 +174,7 @@ fn retain(l Lower, v int, kind int) {
 fn release(l Lower, v int) {
 	if l.cx.cycles && ir.is_reg(v) {
 		n := ir.num(v)
-		if (n < len(l.slot_types) && l.cx.cyclic[l.slot_types[n]]) || has(l.cyclic, n) {
+		if (n < len(l.slot_types) && l.cx.asks[l.slot_types[n]]) || has(l.cyclic, n) {
 			emit(l, ir.Inst{op: ir.IR_RELEASE, sub: 1, d: -1, a: v, x: LET_GO})
 			return
 		}

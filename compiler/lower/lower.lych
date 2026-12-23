@@ -21,7 +21,7 @@ fn new(prog tree.TProg) Cx {
 		n := trim(p)
 		if n == "borrow" || n == "0" || n == "none" { borrow = false }
 	}
-	cx := Cx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: [], cyclic: [], cyclic_ids: []}
+	cx := Cx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: [], cyclic: [], asks: [], cyclic_ids: []}
 	for i, f in prog.funcs {
 		cx.index[f.name] = i
 		append(cx.names, f.name)

@@ -414,6 +414,16 @@ fn _seen_block(w _Seen, body []tree.TS) {
 
 // ---- the answer ----
 
+// Whether the type can be part of a cycle, or is one of lists or maps of such.
+fn _holds(cx Cx, t int) bool {
+	tt := cx.prog.types
+	while !cx.cyclic[t] {
+		k := tt.kind[t]
+		if k == tree.TYK_LIST || k == tree.TYK_OPT { t = tt.a[t] } else if k == tree.TYK_MAP { t = tt.b[t] } else { return false }
+	}
+	return true
+}
+
 // Fills cx.cyclic from the functions marked in `live`.
 fn find_cycles(cx Cx, live []bool) {
 	n := len(cx.prog.types.kind)
@@ -451,6 +461,9 @@ fn find_cycles(cx Cx, live []bool) {
 		cx.cycles = true
 		if tree.tt_is_named(x.tt, t) { cx.cyclic_ids[cx.tids[x.tt.name[t]] - FIRST_TID] = true }
 	}
+	// The library knows a list or a map only by its elements (__cyc_may), so one that holds such values
+	// may be on its list of suspects as well, whatever holds it. Its releases have to ask too.
+	for t in 0..n { append(cx.asks, _holds(cx, t)) }
 	for i, _ in cx.prog.structs {
 		if found[x.part[n + i]] { cx.cyclic_ids[i] = true }
 	}

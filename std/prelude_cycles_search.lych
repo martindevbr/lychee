@@ -105,14 +105,16 @@ fn __cyc_grown(n int) {
 
 // Takes the objects that are gone out of the list of suspects.
 fn __cyc_sweep(s int) {
-	list := __ld(s + __CS_LIST)
 	left := 0
-	for k in 0..__ld(s + __CS_LIST + 8) {
-		p := __ld(list + k * 8)
+	k := 0
+	// What a dead one lets go of may be added to the list meanwhile.
+	while k < __ld(s + __CS_LIST + 8) {
+		p := __ld(__ld(s + __CS_LIST) + k * 8)
+		k += 1
 		if __cyc_dead(p) {
 			__cyc_forget(p)
 		} else {
-			__st(list + left * 8, p)
+			__st(__ld(s + __CS_LIST) + left * 8, p)
 			left += 1
 		}
 	}

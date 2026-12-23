@@ -302,9 +302,11 @@ fn __cyc_drop(s int, q int, c int) {
 }
 
 // Nobody has the address of an object here any more: it is unknown again, and the block of a dead
-// one is given back.
+// one is given back. One that still has its type was let go by code that knew from its type that it
+// is in no cycle, and did not ask here: a list of texts that __cyc_may could not tell.
 fn __cyc_forget(p int) {
 	if __cyc_dead(p) {
+		if __tid(p) != 0 { __cyc_empty(__cyc_state(), p, 0) }
 		__live = __live + 1
 		__st(p - 8, (__ldb(p - 1) << 56) | 1)
 		__release(p)

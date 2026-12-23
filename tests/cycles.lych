@@ -312,3 +312,50 @@ test "cycles of threads" {
 	for _ in ids { assert recv(c)? == 30 * 499500 }
 	for id in ids { wait(id) }
 }
+
+struct Shelf {
+	rows [][]Node
+	by_name map[str]Node
+}
+
+test "lists and maps outside of any cycle that hold what can be in one" {
+	before := live_objects()
+	for round in 0..40 {
+		l := numbers(20)
+		row := make([]Node, 0)
+		if n := l.first { append(row, n) }
+		s := Shelf{rows: [], by_name: make(map[str]Node)}
+		for i in 0..200 {
+			append(s.rows, row)
+			s.by_name["n${i % 7}"] = row[0]
+		}
+		kept := row[..]
+		s.rows = []
+		assert len(kept) == 1 && len(s.by_name) == 7
+	}
+	assert live_objects() == before
+}
+
+struct Words {
+	all []str
+	more ?Words
+}
+
+fn set_more(a Words, b Words) { a.more = b }
+
+test "a long list of constant texts beside cycles" {
+	before := live_objects()
+	for i in 0..200 {
+		ws := make([]str, 0)
+		for k in 0..12 { append(ws, "constant") }
+		append(ws, "made ${i}")
+		all := make([][]str, 0)
+		for k in 0..5 { append(all, ws) }
+		w := Words{all: []}
+		set_more(w, w)
+		remove(all, 0)
+		all = []
+		assert len(ws) == 13
+	}
+	assert live_objects() == before
+}
