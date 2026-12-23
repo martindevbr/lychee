@@ -6,19 +6,21 @@
 
 import "std/fs"
 import "std/host"
-import "load.lych"
-import "interp.lych"
-import "lower_expr.lych"
+import "check"
+import "interp"
+import "load"
+import "lower"
+import "syntax"
 
-fn _run(src str, check bool) !int {
-	r := px_load_source("t.lych", src, LD_BUILD + LD_LINUX, "")
+fn _run(src str, checking bool) !int {
+	r := load.load_source("t.lych", src, load.BUILD + load.LINUX, "")
 	assert len(r.diags) == 0
-	out := px_check(r.prog)
-	if len(out.diags) > 0 { fail px_diag_text(out.diags[0]) }
-	cx := lw_new(out.prog)
+	out := check.check(r.prog)
+	if len(out.diags) > 0 { fail syntax.diag_text(out.diags[0]) }
+	cx := lower.new(out.prog)
 	again := ""
-	if check { again = "true" }
-	return vm_run(cx, lw_program(cx), ["a", "bc"], again)
+	if checking { again = "true" }
+	return interp.vm_run(cx, lower.program(cx), ["a", "bc"], again)
 }
 
 test "programs run, with and without the checks" {
@@ -49,28 +51,28 @@ test "files in memory" {
 }
 
 test "what each byte may be used for" {
-	s := vs_new(256)
-	vs_head(s, 64)
-	vs_mark(s, 64, 20, VS_RW)
-	assert vs_allows(s, 64, 20, VU_WRITE_MANY) && !vs_allows(s, 64, 21, VU_READ_MANY)
+	s := interp.new(256)
+	interp.vs_head(s, 64)
+	interp.vs_mark(s, 64, 20, interp.VS_RW)
+	assert interp.allows(s, 64, 20, interp.VU_WRITE_MANY) && !interp.allows(s, 64, 21, interp.VU_READ_MANY)
 	// The header: one word or half of one, never as part of something longer.
-	assert vs_allows(s, 56, 8, VU_READ) && vs_allows(s, 56, 4, VU_WRITE) && !vs_allows(s, 56, 16, VU_READ_MANY)
-	assert vs_allows(s, 63, 1, VU_BYTE) && !vs_allows(s, 62, 1, VU_BYTE)
-	assert vs_allows(s, 60, 1, VU_PUT_BYTE) && !vs_allows(s, 63, 1, VU_PUT_BYTE)
-	assert !vs_allows(s, 55, 1, VU_READ)
-	vs_mark(s, 64, 20, VS_RO)
-	assert vs_allows(s, 64, 8, VU_READ) && !vs_allows(s, 64, 8, VU_WRITE)
-	vs_set_secret(s, 70, 2, true)
-	assert vs_secret(s, 64, 8) && !vs_secret(s, 64, 6) && vs_allows(s, 64, 8, VU_READ)
-	vs_set_secret(s, 64, 20, false)
-	assert !vs_secret(s, 64, 20)
+	assert interp.allows(s, 56, 8, interp.VU_READ) && interp.allows(s, 56, 4, interp.VU_WRITE) && !interp.allows(s, 56, 16, interp.VU_READ_MANY)
+	assert interp.allows(s, 63, 1, interp.VU_BYTE) && !interp.allows(s, 62, 1, interp.VU_BYTE)
+	assert interp.allows(s, 60, 1, interp.VU_PUT_BYTE) && !interp.allows(s, 63, 1, interp.VU_PUT_BYTE)
+	assert !interp.allows(s, 55, 1, interp.VU_READ)
+	interp.vs_mark(s, 64, 20, interp.VS_RO)
+	assert interp.allows(s, 64, 8, interp.VU_READ) && !interp.allows(s, 64, 8, interp.VU_WRITE)
+	interp.set_secret(s, 70, 2, true)
+	assert interp.secret(s, 64, 8) && !interp.secret(s, 64, 6) && interp.allows(s, 64, 8, interp.VU_READ)
+	interp.set_secret(s, 64, 20, false)
+	assert !interp.secret(s, 64, 20)
 }
 
 test "a word with one byte of a block has no byte of another" {
 	// `__tail` and `__tail_up` of the prelude read whole words, which is right as long as every
 	// block has a multiple of 8 bytes.
-	for c in 1..40 { assert lw_block_size(c) % 8 == 0 }
-	for n in 1..200 { assert vs_total(n) % 16 == 0 && vs_total(n) >= n + 32 }
+	for c in 1..40 { assert lower.block_size(c) % 8 == 0 }
+	for n in 1..200 { assert interp.vs_total(n) % 16 == 0 && interp.vs_total(n) >= n + 32 }
 }
 
 test "a list that grows in place" {
@@ -99,57 +101,57 @@ test "a list that grows in place" {
 }
 
 test "blocks wait before their memory is used again" {
-	s := vs_new(0)
+	s := interp.new(0)
 	mem := make([]byte, 64)
-	a := vs_enter(s, 160, 100, VK_RAW, 4096, 5)
-	b := vs_enter(s, 320, 3000000, VK_OBJECT, 0, 6)
-	assert vs_block(s, a) == VmBlock{at: 160, size: 100, kind: VK_RAW, live: true, made: 5, freed: 0}
-	assert vs_is_of(s, a, 4096) && !vs_is_of(s, b, 4096) && vs_is_of(s, b, 0)
-	assert vs_nearest(s, 270) == a && vs_nearest(s, 400) == b && vs_nearest(s, 4000000) == -1
+	a := interp.enter(s, 160, 100, interp.VK_RAW, 4096, 5)
+	b := interp.enter(s, 320, 3000000, interp.VK_OBJECT, 0, 6)
+	assert interp.vs_block(s, a) == interp.Block{at: 160, size: 100, kind: interp.VK_RAW, live: true, made: 5, freed: 0}
+	assert interp.is_of(s, a, 4096) && !interp.is_of(s, b, 4096) && interp.is_of(s, b, 0)
+	assert interp.nearest(s, 270) == a && interp.nearest(s, 400) == b && interp.nearest(s, 4000000) == -1
 	mem_put64(mem, 16, a)
-	assert vs_find(s, mem, 32) == -1
+	assert interp.vs_find(s, mem, 32) == -1
 	s.map = make([]byte, 8000000)
 	mem = make([]byte, 8000000)
 	mem_put64(mem, 144, a)
-	assert vs_find(s, mem, 160) == a
-	vs_retire(s, mem, a, 7)
-	assert !vs_live(s, a) && vs_block(s, a).freed == 7 && !vs_is_of(s, a, 4096)
-	assert vs_enter(s, 0, 100, VK_RAW, 0, 1) == 0
+	assert interp.vs_find(s, mem, 160) == a
+	interp.retire(s, mem, a, 7)
+	assert !interp.live(s, a) && interp.vs_block(s, a).freed == 7 && !interp.is_of(s, a, 4096)
+	assert interp.enter(s, 0, 100, interp.VK_RAW, 0, 1) == 0
 	// Large ones push it out; its number and its place come back with another block.
-	for k in 0..40 { vs_retire(s, mem, vs_enter(s, 4000000 + 16 * k, 3000000, VK_RAW, 0, 1), 2) }
-	assert vs_size(s, a) == 0 && vs_find(s, mem, 160) == -1
-	assert vs_enter(s, 0, 97, VK_RAW, 0, 9) == a
+	for k in 0..40 { interp.retire(s, mem, interp.enter(s, 4000000 + 16 * k, 3000000, interp.VK_RAW, 0, 1), 2) }
+	assert interp.vs_size(s, a) == 0 && interp.vs_find(s, mem, 160) == -1
+	assert interp.enter(s, 0, 97, interp.VK_RAW, 0, 9) == a
 	// The next size finds nothing, and the same one every block that went, once.
-	assert vs_enter(s, 0, 3200000, VK_RAW, 0, 1) == 0 && vs_enter(s, 0, 2700000, VK_RAW, 0, 1) == 0
+	assert interp.enter(s, 0, 3200000, interp.VK_RAW, 0, 1) == 0 && interp.enter(s, 0, 2700000, interp.VK_RAW, 0, 1) == 0
 	back := make([]int, 0)
 	while true {
-		k := vs_enter(s, 0, 3000000, VK_RAW, 0, 1)
+		k := interp.enter(s, 0, 3000000, interp.VK_RAW, 0, 1)
 		if k == 0 { break }
 		assert !contains(back, k)
 		append(back, k)
 	}
 	assert len(back) == 18
-	assert vs_at(s, a) == 160 && vs_size(s, a) == 97 && vs_live(s, a) && vs_block(s, a).freed == 0
+	assert interp.at(s, a) == 160 && interp.vs_size(s, a) == 97 && interp.live(s, a) && interp.vs_block(s, a).freed == 0
 }
 
 test "call stacks have one number each" {
-	s := vs_new(0)
+	s := interp.new(0)
 	seen := make([]int, 0)
-	for k in 1..2000 { append(seen, vs_stack(s, k | (k + 1) << 32, k % 7, 0)) }
+	for k in 1..2000 { append(seen, interp.stack(s, k | (k + 1) << 32, k % 7, 0)) }
 	for k in 1..2000 {
-		assert vs_stack(s, k | (k + 1) << 32, k % 7, 0) == seen[k - 1] && seen[k - 1] == k
+		assert interp.stack(s, k | (k + 1) << 32, k % 7, 0) == seen[k - 1] && seen[k - 1] == k
 	}
 	// Alike but for one word, enough of them to share places of the table.
-	for k in 1..500 { append(seen, vs_stack(s, 5, k * k * k, 0)) }
-	for k in 1..500 { append(seen, vs_stack(s, 5, 7, k)) }
+	for k in 1..500 { append(seen, interp.stack(s, 5, k * k * k, 0)) }
+	for k in 1..500 { append(seen, interp.stack(s, 5, 7, k)) }
 	for k in 1..2997 { assert seen[k] == seen[k - 1] + 1 }
-	assert vs_stack(s, 5, 1, 0) != vs_stack(s, 5, 8, 0) && vs_stack(s, 5, 1, 1) != vs_stack(s, 5, 1, 0)
-	assert vs_stack_of(s, 8) == [8, 9, 1] && vs_stack_of(s, 0) == []
+	assert interp.stack(s, 5, 1, 0) != interp.stack(s, 5, 8, 0) && interp.stack(s, 5, 1, 1) != interp.stack(s, 5, 1, 0)
+	assert interp.stack_of(s, 8) == [8, 9, 1] && interp.stack_of(s, 0) == []
 }
 
 test "the sizes that blocks take" {
 	for n in 1..200000 {
-		t := vs_total(n)
+		t := interp.vs_total(n)
 		assert t % 16 == 0 && t >= n + 32 && t <= n + 48 + n / 8
 	}
 }

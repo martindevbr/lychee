@@ -448,12 +448,12 @@ fn lits() int {
     check(c.wait_until(mu, lambda ds: len(ds) == 1 and ds[0]["code"] == "E011"), "incremental changes are applied")
 
     # Speed on a large file: the checker written in Lychee, with its imports.
-    big_path = os.path.join(ROOT, "compiler", "check.lych")
+    big_path = os.path.join(ROOT, "compiler", "check", "check.lych")
     big = open(big_path, encoding="utf-8").read().replace("\r\n", "\n")
     bu = uri(big_path)
     c.notify("textDocument/didOpen", {"textDocument": {"uri": bu, "languageId": "lychee", "version": 1, "text": big}})
     diags, _ = c.wait_diags(bu)
-    check(diags == [], "compiler/check.lych has no diagnostics")
+    check(diags == [], "compiler/check/check.lych has no diagnostics")
     times = []
     for k in range(10):
         edited = big + "\n// edit %d\n" % k
@@ -462,7 +462,7 @@ fn lits() int {
         times.append(t)
     times.sort()
     lines = big.count("\n") + 1
-    print("     recheck of compiler/check.lych (%d lines, and its imports): median %.1f ms, best %.1f ms" % (lines, times[5] * 1000, times[0] * 1000))
+    print("     recheck of compiler/check/check.lych (%d lines, and its imports): median %.1f ms, best %.1f ms" % (lines, times[5] * 1000, times[0] * 1000))
     t0 = time.perf_counter()
     for _ in range(20):
         c.request("textDocument/hover", {"textDocument": {"uri": bu}, "position": at(big, "fn ", 3, 2)})

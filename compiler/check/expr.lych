@@ -1,0 +1,551 @@
+// Checks expressions: names, literals, indexing, error handling.
+
+import "../syntax"
+import "../tree"
+
+fn ck_list(c Ck, us []U) []tree.TE {
+	out := make([]tree.TE, 0)
+	for u in us { append(out, ck_expr(c, u)) }
+	return out
+}
+
+fn ck_expr(c Ck, u U) tree.TE {
+	match u.k {
+		UDone(e) { return e }
+		else { }
+	}
+	fok := c.fok
+	c.fok = false
+	discard := c.discard
+	c.discard = false
+	expect := c.expect
+	c.expect = -1
+	r := kind(c, u, fok, discard, expect)
+	e := tree.TE{k: r.k, ty: r.ty, pos: u.pos}
+	if c.recording { note(c, u, e) }
+	return e
+}
+
+fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
+	pos := u.pos
+	tt := c.tt
+	match u.k {
+		UInt(v) { return te_int(v, pos) }
+		UFloat(t) { return te_at(tree.TeFloat(t), tree.TY_FLOAT, pos) }
+		UStr(s) { return te_str(s, pos) }
+		UBool(b) { return te_at(tree.TeBool(b), tree.TY_BOOL, pos) }
+		UNone { return te_at(tree.TeNone, tree.TY_NONE, pos) }
+		UInterp(parts) {
+			acc := te_bad()
+			for i, p in parts {
+				s := ck_to_str(c, ck_expr(c, p))
+				if i == 0 {
+					acc = s
+				} else {
+					acc = te_concat(acc, s, pos)
+				}
+			}
+			return te_at(acc.k, tree.TY_STR, pos)
+		}
+		UIdent(name) { return ident(c, name, pos, expect) }
+		UCall(name, args) {
+			if name == "__map_of" && !trusted(c) { return map_lit(c, [], args, pos, expect) }
+			if name == "error_of" && var_type(c, name) < 0 && resolve(c, name) == name && !has(c.sigs, name) { return ck_error_of(c, args, pos) }
+			return call_u(c, name, args, pos, fok, expect)
+		}
+		UGenCall(name, targs, args) {
+			if name == "__map_of" && !trusted(c) { return map_lit(c, map(targs, t => type_written(c, t, pos)), args, pos, expect) }
+			return gen_call(c, name, targs, args, pos, fok, expect)
+		}
+		ULambda(names, types, full, ret, fallible, expr_body, body) { return lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
+		UMethod(recv, name, args) {
+			if name == "" {
+				// `fs[0](x)`, `f(x)(y)`: a call of the function that the value is.
+				callee := ck_expr(c, recv)
+				ps := make([]int, 0)
+				if tree.tt_is_fn(tt, callee.ty) {
+					ps = tt.params[callee.ty]
+				} else if callee.ty != tree.TY_ERR {
+					error(c, pos, "E012", "cannot call a value of type ${show(c, callee.ty)}", "only functions can be called")
+				}
+				vals := make([]tree.TE, 0)
+				for k, a in args {
+					if deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
+					append(vals, ck_expr(c, a))
+				}
+				return call_value(c, callee, vals, pos, fok)
+			}
+			// `csv.parse(x)` calls a function of the file imported as csv; `Enum.Variant(x)`
+			// is the variant; anything else is `name(recv, args...)`.
+			rn := ""
+			match recv.k {
+				UIdent(n) { rn = n }
+				else { }
+			}
+			if rn != "" && var_type(c, rn) < 0 {
+				g := alias_file(c, rn)
+				if g >= 0 {
+					iname := ck_member(c, rn, g, name, pos)
+					if iname == "" { return ck_bad(pos) }
+					c.m.qualified = true
+					return call_u(c, iname, args, pos, fok, expect)
+				}
+				en := resolve(c, rn)
+				if has(c.enums, en) || has(c.genums, en) { return call_u(c, name, args, pos, fok, expect) }
+			}
+			// `obj.handler(x)`, `t.ops[0].run(x)`: a function stored in a field.
+			st := -1
+			if rn != "" {
+				st = var_type(c, rn)
+			} else if !deferrable(c, recv) {
+				o := ck_expr(c, recv)
+				st = o.ty
+				recv = U{k: UDone(o), pos: recv.pos}
+			}
+			if has_fn_field(c, st, name) {
+				callee := ck_expr(c, U{k: UField(recv, name), pos: pos})
+				ps := make([]int, 0)
+				if tree.tt_is_fn(tt, callee.ty) { ps = tt.params[callee.ty] }
+				vals := make([]tree.TE, 0)
+				for k, a in args {
+					if deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
+					append(vals, ck_expr(c, a))
+				}
+				return call_value(c, callee, vals, pos, fok)
+			}
+			all := [recv]
+			for a in args { append(all, a) }
+			c.m.via_method = true
+			return call_u(c, name, all, pos, fok, expect)
+		}
+		UMake(ty, n) { return ck_make(c, type_written(c, ty, pos), n, pos) }
+		UField(obj, name) { return field(c, obj, name, pos, fok, discard, expect) }
+		UIndex(obj, idx) {
+			to := ck_expr(c, obj)
+			ti := ck_expr(c, idx)
+			t := to.ty
+			if tree.tt_is_map(tt, t) {
+				ck_want(c, ti, tt.a[t], "map key")
+				return te_call("__map_get", [to, ti, ck_here(c, pos)], tt.b[t], pos)
+			}
+			ck_want(c, ti, tree.TY_INT, "index")
+			et := tree.TY_ERR
+			if t == tree.TY_STR {
+				et = tree.TY_BYTE
+			} else if tree.tt_is_list(tt, t) {
+				et = tt.a[t]
+			} else if t != tree.TY_ERR {
+				error(c, pos, "E012", "cannot index ${show(c, t)}", "only str, lists and maps are indexable")
+			}
+			return te_at(tree.TeIndex(to, ti), et, pos)
+		}
+		URange(obj, lo, hi) {
+			to := ck_expr(c, obj)
+			tl := ck_expr(c, lo)
+			ck_want(c, tl, tree.TY_INT, "range start")
+			th := te_int(syntax.INT_MAX, pos)
+			if h := hi {
+				th = ck_expr(c, h)
+				ck_want(c, th, tree.TY_INT, "range end")
+			}
+			here := ck_here(c, pos)
+			t := to.ty
+			f := "__substr"
+			if t == tree.TY_STR || t == tree.TY_ERR {
+				f = "__substr"
+			} else if tree.tt_is_list(tt, t) {
+				e := tt.a[t]
+				if tree.tt_is_small(e) {
+					f = "__substr"
+				} else if tree.tt_counted(tt, e) {
+					f = "__subslicer"
+				} else {
+					f = "__subslice"
+				}
+			} else {
+				error(c, pos, "E012", "cannot slice ${show(c, t)}", "only str and slices can be sliced")
+			}
+			return te_call(f, [to, tl, th, here], t, pos)
+		}
+		UStruct(name, names, vals, targs) {
+			if len(targs) > 0 {
+				t := type_written(c, syntax.TyGen(name, targs), pos)
+				if tree.tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || !has(c.enums, tt.name[t])) { return struct_lit(c, tt.name[t], names, vals, pos) }
+				if tree.tt_is_named(tt, t) {
+					error(c, pos, "E014", "'${tt.name[t]}' is an enum, not a struct", "write one of its variants")
+				}
+				return ck_bad(pos)
+			}
+			name = type_name(c, name, pos, "struct")
+			if name == "" { return ck_bad(pos) }
+			if has(c.gstructs, name) { return generic_struct_lit(c, name, names, vals, pos, expect) }
+			return struct_lit(c, name, names, vals, pos)
+		}
+		UList(items) {
+			if len(items) == 0 { return te_at(tree.TeList([]), tree.TY_EMPTY, pos) }
+			want_elem := -1
+			if expect >= 0 && tree.tt_is_opt(tt, expect) && tree.tt_is_list(tt, tt.a[expect]) { expect = tt.a[expect] }
+			if expect >= 0 && tree.tt_is_list(tt, expect) { want_elem = tt.a[expect] }
+			// A list that starts with a function literal takes its element type from the
+			// first element that has a type of its own.
+			first := -1
+			pre := te_bad()
+			if want_elem < 0 && deferrable(c, items[0]) {
+				for j, it in items {
+					if first < 0 && !deferrable(c, it) { first = j }
+				}
+				if first >= 0 {
+					pre = ck_expr(c, items[first])
+					want_elem = pre.ty
+				}
+			}
+			elem := tree.TY_ERR
+			out := make([]tree.TE, 0)
+			for i, item in items {
+				// Ints ask nothing of the items after them, which may be floats.
+				if i == 0 || want_elem >= 0 || as_floats(tt, elem) != elem {
+					c.expect = want_elem
+				} else {
+					c.expect = elem
+				}
+				e := pre
+				if first != i { e = ck_expr(c, item) }
+				c.expect = -1
+				if i == 0 && want_elem >= 0 && tree.tt_is_opt(tt, want_elem) {
+					// A list of optionals may start with a plain value or with none.
+					elem = want_elem
+					e = lit_to_float(c, e, elem)
+					ck_want(c, e, elem, "list element")
+				} else if i == 0 {
+					// Where a list of floats is expected, `[1, 2.5]` is one.
+					if want_elem == tree.TY_FLOAT { e = lit_to_float(c, e, tree.TY_FLOAT) }
+					elem = e.ty
+					if elem == tree.TY_NONE || elem == tree.TY_VOID {
+						error(c, e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append")
+						elem = tree.TY_ERR
+					}
+				} else {
+					if elem == tree.TY_EMPTY && tree.tt_is_list(tt, e.ty) {
+						// `[[], [1]]`: the first item that is not empty has the type.
+						elem = e.ty
+					} else if e.ty != elem && want_elem != elem && e.ty == as_floats(tt, elem) && all_fit(tt, out, e.ty) {
+						// One float makes floats of the ints before it: `[1, 2.5]`.
+						elem = e.ty
+						for k, b in out { out[k] = lit_to_float(c, b, elem) }
+					}
+					e = lit_to_float(c, e, elem)
+					ck_want(c, e, elem, "list element")
+				}
+				append(out, e)
+			}
+			return te_at(tree.TeList(out), tree.tt_list(tt, elem), pos)
+		}
+		UUnary(op, x) {
+			e := ck_expr(c, x)
+			if op == "-" && e.ty == tree.TY_FLOAT { return te_at(tree.TeUnary(op, e), tree.TY_FLOAT, pos) }
+			t := tree.TY_BOOL
+			what := "operand of '!'"
+			if op == "-" {
+				t = tree.TY_INT
+				what = "operand of '-'"
+			}
+			ck_want(c, e, t, what)
+			return te_at(tree.TeUnary(op, e), t, pos)
+		}
+		UBinary(op, l, r) {
+			le := ck_expr(c, l)
+			optionals := false
+			if tree.tt_is_list(tt, le.ty) && tree.tt_is_opt(tt, tt.a[le.ty]) {
+				match r.k {
+					UList(items) { optionals = true }
+					else { }
+				}
+			}
+			if optionals || deferrable(c, r) { c.expect = le.ty }
+			return binary(c, op, le, ck_expr(c, r), pos)
+		}
+		UTry(inner) { return try(c, inner, pos, expect) }
+		UCatch(inner, name, body) {
+			c.fok = true
+			c.expect = expect
+			e := ck_expr(c, inner)
+			t := e.ty
+			if t != tree.TY_ERR && !is_fallible_call(c, e) { error(c, pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block") }
+			ck_push(c)
+			slot := declare(c, name, tree.TY_STR, pos)
+			b := block_noscope(c, body)
+			pop(c)
+			// The block may finish with an expression of the call's type, which becomes the value.
+			yields := false
+			if len(b) > 0 {
+				last := b[len(b) - 1]
+				match last.k {
+					TsExpr(v) {
+						w := lit_to_float(c, v, t)
+						b[len(b) - 1] = tree.TS{k: tree.TsExpr(w), pos: last.pos}
+						yields = w.ty != tree.TY_VOID && assignable(c, w, t)
+					}
+					else { }
+				}
+			}
+			if t != tree.TY_VOID && t != tree.TY_ERR && !discard && !yields && !diverges(c, b) { error(c, pos, "E023", "this catch block must end with a value of type ${show(c, t)}, or leave with return, fail, break, continue or exit(code)", "for a plain fallback write `call() or default`; to test the message, `assert error_of(call()) == \"...\"`") }
+			return te_at(tree.TeCatch(e, name, slot, b), t, pos)
+		}
+		UOr(_, _) { return ck_or(c, u, expect) }
+		ULeave(_) {
+			error(c, pos, "E019", "break, continue and return give no value", "write them as statements, or after `or`: `x := f() or return`")
+			return ck_bad(pos)
+		}
+		UDone(e) { return e }
+	}
+}
+
+// True when type t is a struct with a field of this name that holds a function.
+fn has_fn_field(c Ck, t int, name str) bool {
+	tt := c.tt
+	if t < 0 || !tree.tt_is_named(tt, t) || !has(c.structs, tt.name[t]) { return false }
+	i := c.structs[tt.name[t]]
+	for k, f in c.s_fields[i] {
+		if f == name { return tree.tt_is_fn(tt, c.s_ftys[i][k]) }
+	}
+	return false
+}
+
+// `a or b or c`, which the parser reads as `(a or b) or c`. That is right for booleans and where
+// `a or b` is an optional. Where it is a plain value only `a or (b or c)` can be meant: the
+// first of them that has a value.
+fn ck_or(c Ck, u U, expect int) tree.TE {
+	// The operands after the first, and the places of the `or` before them, last first.
+	after := make([]U, 0)
+	nodes := make([]U, 0)
+	first := u
+	while true {
+		match first.k {
+			UOr(l, r) {
+				append(after, r)
+				append(nodes, first)
+				first = l
+			}
+			else { break }
+		}
+	}
+	c.fok = true
+	c.expect = expect
+	e := ck_expr(c, first)
+	i := len(after) - 1
+	while i >= 0 {
+		d := after[i]
+		pos := nodes[i].pos
+		if i > 0 && or_settles(c, e) {
+			for k in 0..i {
+				j := i - 1 - k
+				d = U{k: UOr(d, after[j]), pos: nodes[j].pos}
+			}
+			return or_one(c, e, d, pos)
+		}
+		e = or_one(c, e, d, pos)
+		if i > 0 && c.recording { note(c, nodes[i], e) }
+		i -= 1
+	}
+	return e
+}
+
+// True when `e or x` is a value that needs no further `or`, whatever x is.
+fn or_settles(c Ck, e tree.TE) bool {
+	tt := c.tt
+	t := e.ty
+	if !is_lookup(e) && !is_fallible_call(c, e) {
+		if !tree.tt_is_opt(tt, t) { return false }
+		t = tt.a[t]
+	}
+	return t != tree.TY_VOID && t != tree.TY_BOOL && t != tree.TY_ERR && !tree.tt_is_opt(tt, t)
+}
+
+fn is_lookup(e tree.TE) bool {
+	match e.k {
+		TeCall(n, _) { return n == "__map_get" }
+		else { return false }
+	}
+}
+
+// `e or break`, also with continue and return: e is an optional, a map lookup or a fallible call.
+fn or_leave(c Ck, e tree.TE, st US, pos int) tree.TE {
+	t := e.ty
+	if is_fallible_call(c, e) {
+		ck_push(c)
+		slot := declare(c, "", tree.TY_STR, pos)
+		pop(c)
+		return te_at(tree.TeCatch(e, "", slot, [ck_stmt(c, st)]), t, pos)
+	}
+	leave := te_at(tree.TeLeave(ck_stmt(c, st)), t, pos)
+	match e.k {
+		TeCall(n, args) {
+			if n == "__map_get" { return te_at(tree.TeMapOr(te_call("__map_slot", [args[0], args[1]], tree.TY_INT, pos), leave), t, pos) }
+		}
+		else { }
+	}
+	if tree.tt_is_opt(c.tt, t) {
+		of := c.tt.a[t]
+		held := ck_held(c, of)
+		value := te_at(tree.TeOr(e, leave, false), held, pos)
+		if held != of { return te_at(tree.TeField(value, "v", 0), of, pos) }
+		return value
+	}
+	fix := "this value is always there: leave the `or` out"
+	if t == tree.TY_BOOL { fix = "test the condition with `if`" }
+	if t != tree.TY_ERR { error(c, pos, "E020", "`or` before a statement needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", fix) }
+	return ck_bad(pos)
+}
+
+// `e or dflt`, with e checked.
+fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
+	tt := c.tt
+	t := e.ty
+	match dflt.k {
+		ULeave(st) { return or_leave(c, e, st, pos) }
+		else { }
+	}
+	if deferrable(c, dflt) {
+		c.expect = t
+		if tree.tt_is_opt(tt, t) { c.expect = tt.a[t] }
+	}
+	d := ck_expr(c, dflt)
+	match e.k {
+		TeCall(n, args) {
+			if n == "__map_get" {
+				d = lit_to_float(c, d, t)
+				ck_want(c, d, t, "default value")
+				slot := te_call("__map_slot", [args[0], args[1]], tree.TY_INT, pos)
+				return te_at(tree.TeMapOr(slot, d), t, pos)
+			}
+		}
+		else { }
+	}
+	if is_fallible_call(c, e) {
+		if t == tree.TY_VOID {
+			error(c, pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing")
+		} else {
+			d = lit_to_float(c, d, t)
+			ck_want(c, d, t, "default value")
+		}
+		return te_at(tree.TeOr(e, d, true), t, pos)
+	}
+	if tree.tt_is_opt(tt, t) {
+		d = lit_to_float(c, d, tt.a[t])
+		ck_want(c, d, tt.a[t], "default value")
+		if box_of(tt.a[t]) != "" {
+			// The default goes into a box too, and the value is read from either.
+			d = lit_to_float(c, d, t)
+			either := te_at(tree.TeOr(e, d, false), ck_held(c, tt.a[t]), pos)
+			return te_at(tree.TeField(either, "v", 0), tt.a[t], pos)
+		}
+		return te_at(tree.TeOr(e, d, false), tt.a[t], pos)
+	}
+	if t == tree.TY_ERR { return te_at(tree.TeOr(e, d, false), tree.TY_ERR, pos) }
+	if t == tree.TY_BOOL {
+		// `a or b` between booleans is `a || b`.
+		ck_want(c, d, tree.TY_BOOL, "right operand of 'or'")
+		return te_at(tree.TeBinary("||", e, d), tree.TY_BOOL, pos)
+	}
+	error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", "for booleans use `||`")
+	return te_at(tree.TeOr(e, d, false), t, pos)
+}
+
+fn try(c Ck, inner U, pos int, expect int) tree.TE {
+	c.fok = true
+	c.expect = expect
+	e := ck_expr(c, inner)
+	t := e.ty
+	if tree.tt_is_opt(c.tt, t) && !is_fallible_call(c, e) {
+		error(c, pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`")
+	} else if t != tree.TY_ERR && !is_fallible_call(c, e) {
+		error(c, pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'")
+	} else if !c.fallible {
+		error(c, pos, "E021", "'?' needs a fallible function around it", "mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`")
+	}
+	return te_at(tree.TeTry(e), t, pos)
+}
+
+// A function literal that calls a built-in function, or "" for any other name.
+fn builtin_literal(name str) str {
+	if contains(["str", "int", "float", "byte", "len", "sqrt", "keys", "print", "println", "eprintln", "recv", "close", "wait"], name) { return "x => ${name}(x)" }
+	if contains(["append", "remove", "has", "delete", "sort", "send"], name) { return "(a, b) => ${name}(a, b)" }
+	return ""
+}
+
+fn ident(c Ck, name str, pos int, expect int) tree.TE {
+	qualified := c.m.qualified
+	c.m.qualified = false
+	if !qualified {
+		found := lookup_var(c, name, pos)
+		if found.ty >= 0 { return found }
+	}
+	iname := name
+	if !qualified {
+		iname = scoped(c, name, pos)
+		if c.m.scope_err == 1 { return te_at(tree.TeInt(0), tree.TY_ERR, pos) }
+		if c.m.scope_err == 2 {
+			error(c, pos, "E010", "unknown name '${name}'", hidden_fix(c, name))
+			return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+		}
+	}
+	if has(c.consts, iname) {
+		v := c.consts[iname]
+		return te_at(v.k, v.ty, pos)
+	}
+	if has(c.globals, name) {
+		i := c.globals[name]
+		return te_at(tree.TeGlobal(i), c.global_tys[i], pos)
+	}
+	if has(c.variants, iname) {
+		v := c.variants[iname]
+		if len(v.tys) == 0 && has(c.genums, v.en) {
+			// A variant without values of a generic enum takes its type arguments from where it is used.
+			inst := expected_inst(c, expect, v.en)
+			if inst != "" { return te_at(tree.TeEnum(v.tag, []), tree.tt_named(c.tt, inst), pos) }
+			error(c, pos, "E018", "cannot infer the type of '${name}'", "give it a type: `var x ${v.en}[${join(c.genums[v.en].tparams, ", ")}] = ${name}`")
+			return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+		}
+		if len(v.tys) == 0 { return te_at(tree.TeEnum(v.tag, []), tree.tt_named(c.tt, v.en), pos) }
+		shape := make([]str, 0)
+		for t in v.tys { append(shape, show(c, t)) }
+		error(c, pos, "E013", "variant '${name}' carries ${len(v.tys)} value(s)", "write `${name}(${join(shape, ", ")})` with values of those types")
+		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+	}
+	// A function named without a call is a value of its function type.
+	fname := iname
+	if has(c.sigs, fname) {
+		sig := c.sigs[fname]
+		if !sig.ext && (!starts_with(fname, "__") || trusted(c)) && len(sig.tparams) > 0 { return generic_ref(c, fname, pos, expect) }
+		if !sig.ext && (!starts_with(fname, "__") || trusted(c)) {
+			if lifts_name(c, name, expect) { return lift(c, fname, sig, pos) }
+			ret := sig.ret
+			if ret == tree.TY_I32 { ret = tree.TY_INT }
+			return te_at(tree.TeFuncRef(fname), tree.tt_fn(c.tt, sig.ptys, ret, sig.fallible), pos)
+		}
+	}
+	names := visible_names(c)
+	for k in seen_names(c, keys(c.consts)) { append(names, k) }
+	fix := missing_package(c, name)
+	if fix != "" {
+		// A package of the program that this file does not import.
+	} else if is_self_name(c, name) {
+		fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
+	} else if name == "None" || name == "nullptr" || name == "undefined" {
+		fix = "the empty optional is `none`"
+	} else if has(c.sigs, iname) {
+		fix = "'${name}' is a function; call it: `${name}(...)`"
+	} else if builtin_literal(name) != "" {
+		error(c, pos, "E010", "'${name}' is built into the language and is no value by itself", "write a function literal: `${builtin_literal(name)}`")
+		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+	} else {
+		s := nearest(name, names)
+		if s != "" {
+			fix = "did you mean `${s}`?"
+		} else {
+			fix = "declare it first: `${name} := value`"
+		}
+	}
+	unknown(c, pos, "E010", "name", name, fix)
+	return te_at(tree.TeInt(0), tree.TY_ERR, pos)
+}

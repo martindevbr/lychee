@@ -40,7 +40,7 @@ global __hsize int
 // A str and a []byte have the same layout: __as_str and __as_bytes only change the type.
 //
 // Only __put, __del, __pushs and __grow below change the length or the buffer of a list
-// that already exists. The compiler relies on it (LF_MUTATOR in compiler/lower.lych) to keep the
+// that already exists. The compiler relies on it (lower.LF_MUTATOR in compiler/lower/lower.lych) to keep the
 // length and the buffer of a `for` loop in registers when the body can reach none of them.
 
 // Address of word i of the block at p.
@@ -109,7 +109,7 @@ fn __free_more(p int, t int) {
 		__release(vals)
 		__release(__ld(p + 24))
 	} else {
-		// Left out of a program that makes no object with type id 3 (compiler/back_parts.lych).
+		// Left out of a program that makes no object with type id 3 (compiler/back/parts.lych).
 		__chan_drop(__ld(p))
 	}
 	__release(p)
@@ -168,7 +168,7 @@ fn __free_parts(p int, t int) {
 		if c == 0 {
 			__free_static(p)
 		} else {
-			// The masks of the counted fields (see compiler/x64.lych): [n][n words of 64 fields].
+			// The masks of the counted fields (see compiler/x64/x64.lych): [n][n words of 64 fields].
 			d := __types + __ld(__types + t * 8) * 8
 			f := p
 			if __ld(d) == 3 {

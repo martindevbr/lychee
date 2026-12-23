@@ -133,7 +133,7 @@ class Board:
         self.p.reset_input_buffer()
 
     def load(self, image):
-        """Puts the parts of an image (compiler/xt_image.lych) into RAM and starts it."""
+        """Puts the parts of an image (compiler/xtensa/image.lych) into RAM and starts it."""
         assert image[0] == 0xE9
         entry, = struct.unpack_from("<I", image, 4)
         at = 24

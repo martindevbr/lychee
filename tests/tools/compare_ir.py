@@ -273,7 +273,7 @@ def main():
         else:
             files = a.files
             if not files:
-                for x in ["docs/bench", "examples", "tests", "tests/ir", "compiler"]:
+                for x in ["docs/bench", "examples", "tests", "tests/ir", "compiler", "compiler/*"]:
                     files += sorted(p.replace("\\", "/") for p in glob.glob(x + "/*.lych", root_dir=ROOT))
             work = list(jobs(files))
         for opt in opts:

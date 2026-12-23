@@ -1,0 +1,258 @@
+// Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych.
+//
+// Written as instructions of riscv/lir.lych on machine registers (a0 is 16) with the helpers of
+// riscv/stubs.lych, whose places of the image (RA_) they share.
+
+import "../riscv"
+
+// The RAM for data, from its first address on the stack.
+const RAM = 0x3FC88000
+
+fn sr_set(s riscv.Stub, sr int, reg int) {
+	riscv.raw(s, 0x130000 | (sr << 8) | ((reg & 15) << 4))
+}
+
+fn sr_get(s riscv.Stub, reg int, sr int) {
+	riscv.raw(s, 0x030000 | (sr << 8) | ((reg & 15) << 4))
+}
+
+fn xs_mov(s riscv.Stub, d int, a int) {
+	riscv.ru_op(s, riscv.MV, d, a, 0)
+}
+
+fn xs_branch(s riscv.Stub, op int, a int, imm int, l int) {
+	append(s.code, riscv.Inst{op: op, a: a, imm: imm, x: l})
+}
+
+fn ret(s riscv.Stub) {
+	riscv.raw(s, XA_RET)
+}
+
+// The first instructions: registers, memory, the watchdogs, the clock, then the program.
+// `types` is the place of the global __types, or -1.
+fn xs_start(board [][]int, entry int, stop int, types int) riscv.Stub {
+	s := riscv.new(0)
+	// No interrupts, no window of registers, no loop that the boot code left behind.
+	riscv.ru_li(s, 2, 0)
+	sr_set(s, XA_INTENABLE, 2)
+	sr_set(s, XA_PS, 2)
+	sr_set(s, XA_LCOUNT, 2)
+	riscv.raw(s, XA_RSYNC)
+	riscv.address(s, 3, riscv.RA_DATA)
+	riscv.address(s, 1, riscv.RA_STACK_END)
+	riscv.address(s, 4, riscv.RA_EXCEPTION)
+	sr_set(s, XA_VECBASE, 4)
+	// Writes to the last 128 bytes of the stack, 64 for each of the two watches.
+	riscv.ru_li(s, 4, RAM)
+	sr_set(s, XA_DBREAKA, 4)
+	riscv.ru_imm(s, riscv.ADDI, 4, 4, 64)
+	sr_set(s, XA_DBREAKA + 1, 4)
+	riscv.ru_li(s, 4, 1 << 31)
+	sr_set(s, XA_DBREAKC, 4)
+	sr_set(s, XA_DBREAKC + 1, 4)
+	riscv.raw(s, XA_RSYNC)
+	// [address, value], [address, bits to clear, bits to set], and [address, bits] with what
+	// follows only when one of the bits is set
+	label := 2
+	for w in board {
+		riscv.ru_li(s, 4, w[0])
+		if len(w) == 4 {
+			riscv.ru_imm(s, riscv.LWV, 5, 4, 0)
+			riscv.ru_li(s, 6, w[1])
+			riscv.ru_branch(s, riscv.XT_BNONE, 5, 6, label)
+			continue
+		}
+		if len(w) == 3 {
+			riscv.ru_imm(s, riscv.LWV, 5, 4, 0)
+			riscv.ru_li(s, 6, w[1] ^ -1)
+			riscv.ru_op(s, riscv.AND, 5, 5, 6)
+			riscv.ru_li(s, 6, w[2])
+			riscv.ru_op(s, riscv.OR, 5, 5, 6)
+		} else {
+			riscv.ru_li(s, 5, w[1])
+		}
+		append(s.code, riscv.Inst{op: riscv.SW, a: 4, b: 5, x: 1})
+	}
+	riscv.ru_label(s, label)
+	// Globals are 0.
+	xs_mov(s, 4, 3)
+	riscv.address(s, 5, riscv.RA_GLOBALS_END)
+	riscv.ru_label(s, 0)
+	riscv.ru_branch(s, riscv.BGEU, 4, 5, 1)
+	riscv.ru_store(s, 4, 0, 2)
+	riscv.ru_imm(s, riscv.ADDI, 4, 4, 4)
+	append(s.code, riscv.Inst{op: riscv.J, x: 0})
+	riscv.ru_label(s, 1)
+	if types >= 0 {
+		riscv.address(s, 4, riscv.RA_TYPES)
+		riscv.ru_store(s, 3, types, 4)
+	}
+	riscv.ru_call(s, entry)
+	riscv.ru_li(s, 2, 0)
+	riscv.ru_call(s, stop)
+	return s
+}
+
+fn halt(s riscv.Stub) {
+	riscv.ru_label(s, 9)
+	// waiti 0: nothing wakes it.
+	riscv.raw(s, XA_WAITI)
+	append(s.code, riscv.Inst{op: riscv.J, x: 9})
+}
+
+// The processor comes here on an exception, also on `syscall`, the end of a trap. Nothing goes
+// on after the report, so the stack for it is the end of the heap.
+fn exception(report int, calm bool) riscv.Stub {
+	return xs_report(report, calm, XA_EXCCAUSE, XA_EPC1)
+}
+
+// It comes here when the program writes to a watched address: the end of the stack.
+fn watch(report int, calm bool) riscv.Stub {
+	return xs_report(report, calm, 0, XA_EPC6)
+}
+
+// `cause` is the register of the cause, or 0 for a full stack. A program that
+// cannot fault (calm) only stops here.
+fn xs_report(report int, calm bool, cause int, epc int) riscv.Stub {
+	s := riscv.new(0)
+	if calm {
+		halt(s)
+		return s
+	}
+	if cause != 0 { sr_get(s, 2, cause) } else { riscv.ru_li(s, 2, 64) }
+	sr_get(s, 3, XA_EXCVADDR)
+	xs_mov(s, 4, 1)
+	sr_get(s, 5, epc)
+	xs_mov(s, 6, A0)
+	riscv.address(s, 1, riscv.RA_HEAP_END)
+	riscv.ru_li(s, 7, 0)
+	sr_set(s, XA_PS, 7)
+	riscv.raw(s, XA_RSYNC)
+	riscv.ru_call(s, report)
+	return s
+}
+
+// The short helpers, called with the object in a8; they change a0, a8 and a9 only. Objects are
+// at and above the globals; below are 0 and the constants, which are not counted.
+fn retain() riscv.Stub {
+	s := riscv.new(0)
+	riscv.address(s, 9, riscv.RA_DATA)
+	riscv.ru_branch(s, riscv.BLTU, 8, 9, 0)
+	riscv.ru_imm(s, riscv.ADDI, 8, 8, -8)
+	riscv.ru_load(s, 9, 8, 0)
+	riscv.ru_imm(s, riscv.ADDI, 9, 9, 1)
+	riscv.ru_store(s, 8, 0, 9)
+	riscv.ru_label(s, 0)
+	ret(s)
+	return s
+}
+
+fn release(free int) riscv.Stub {
+	s := riscv.new(48)
+	riscv.address(s, 9, riscv.RA_DATA)
+	riscv.ru_branch(s, riscv.BLTU, 8, 9, 0)
+	riscv.ru_imm(s, riscv.ADDI, 8, 8, -8)
+	riscv.ru_load(s, 9, 8, 0)
+	riscv.ru_imm(s, riscv.ADDI, 9, 9, -1)
+	riscv.ru_store(s, 8, 0, 9)
+	xs_branch(s, riscv.XT_BEQC, 9, 0, 1)
+	riscv.ru_label(s, 0)
+	ret(s)
+	riscv.ru_label(s, 1)
+	// Everything that a call may change is kept for the caller, which knows of no call here.
+	regs := [2, 3, 4, 5, 6, 7, 10, 11]
+	riscv.ru_imm(s, riscv.ADDI, 1, 1, -48)
+	riscv.ru_store(s, 1, 44, A0)
+	for k, r in regs { riscv.ru_store(s, 1, 4 * k, r) }
+	riscv.ru_imm(s, riscv.ADDI, 2, 8, 8)
+	riscv.ru_call(s, free)
+	for k, r in regs { riscv.ru_load(s, r, 1, 4 * k) }
+	riscv.ru_load(s, A0, 1, 44)
+	riscv.ru_imm(s, riscv.ADDI, 1, 1, 48)
+	ret(s)
+	return s
+}
+
+// __guard(rec, f, a) and __unwind(rec), as in x64/x64.lych: the first saves what a function must
+// keep and calls f(a), the second comes back to it from anywhere deeper.
+fn guard() riscv.Stub {
+	s := riscv.new(32)
+	riscv.ru_imm(s, riscv.ADDI, 1, 1, -32)
+	riscv.ru_store(s, 1, 28, A0)
+	for k in 0..4 { riscv.ru_store(s, 1, 8 + 4 * k, 12 + k) }
+	riscv.ru_store(s, 1, 4, 2)
+	riscv.ru_store(s, 2, 0, 1)
+	riscv.ru_load(s, 8, 4, 0)
+	xs_mov(s, 2, 6)
+	xs_mov(s, 3, 7)
+	riscv.raw(s, callx0(8))
+	riscv.ru_load(s, 8, 1, 4)
+	riscv.ru_li(s, 9, 0)
+	riscv.ru_store(s, 8, 8, 9)
+	riscv.ru_store(s, 8, 12, 9)
+	riscv.ru_load(s, A0, 1, 28)
+	riscv.ru_imm(s, riscv.ADDI, 1, 1, 32)
+	ret(s)
+	return s
+}
+
+fn unwind() riscv.Stub {
+	s := riscv.new(0)
+	riscv.ru_load(s, 1, 2, 0)
+	riscv.ru_li(s, 9, 1)
+	riscv.ru_store(s, 2, 8, 9)
+	riscv.ru_li(s, 9, 0)
+	riscv.ru_store(s, 2, 12, 9)
+	for k in 0..4 { riscv.ru_load(s, 12 + k, 1, 8 + 4 * k) }
+	riscv.ru_load(s, A0, 1, 28)
+	riscv.ru_imm(s, riscv.ADDI, 1, 1, 32)
+	riscv.ru_li(s, 2, 0)
+	riscv.ru_li(s, 3, 0)
+	ret(s)
+	return s
+}
+
+fn xs_names() []str {
+	names := riscv.names()
+	append(names, "__messages")
+	append(names, "__cycles")
+	return names
+}
+
+fn function(name str) riscv.Stub {
+	if name == "__guard" { return guard() }
+	if name == "__unwind" { return unwind() }
+	s := riscv.new(0)
+	if name == "__halt" {
+		halt(s)
+		return s
+	}
+	if name == "__sp" { xs_mov(s, 2, 1) }
+	if name == "__pc" { xs_mov(s, 2, A0) }
+	if name == "__cycles" { sr_get(s, 2, XA_CCOUNT) }
+	places := ["__heap_lo", "__heap_hi", "__code_start", "__trace_table", "__messages"]
+	for k, n in places {
+		if n == name { riscv.address(s, 2, [riscv.RA_GLOBALS_END, riscv.RA_HEAP_END, riscv.RA_CODE, riscv.RA_TRACE, riscv.RA_MESSAGES][k]) }
+	}
+	if name == "__boot_args" {
+		// The word at 12 of the image has their offset.
+		riscv.address(s, 3, riscv.RA_IMAGE)
+		riscv.ru_load(s, 2, 3, 12)
+		riscv.ru_op(s, riscv.ADD, 2, 2, 3)
+	}
+	ret(s)
+	return s
+}
+
+fn xs_emit(h riscv.Host, name str, s riscv.Stub) riscv.Code {
+	e := riscv.Emit{h: h, loc: [], al: riscv.Alloc{bank: xt_bank()}, frame: s.frame, out: [], label_at: make([]int, 10), label_after: make([]int, 10), lits: []}
+	k := 0
+	for n in 0..len(s.code) + 1 {
+		while k < len(s.marks) && s.marks[k].at == n {
+			lit(e, s.marks[k].reg, 2, s.marks[k].to)
+			k += 1
+		}
+		if n < len(s.code) { inst(e, s.code[n]) }
+	}
+	return riscv.finish(e, name, xt_size, put_jump)
+}

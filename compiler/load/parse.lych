@@ -1,0 +1,56 @@
+// Part of load: the parse of each file, which one command or the language server keeps for the
+// next program
+
+import "../syntax"
+
+struct Ide {
+	// text of the documents that are open, by their key
+	open map[str]str
+	// text of every loaded file, by file index
+	texts []str
+	// the parse of every file of the check before, by name: most files are the same again
+	parses map[str]Parse
+}
+
+struct Parse {
+	src str
+	parsed syntax.Parsed
+}
+
+// The text of a standard file is read without the bodies of its functions.
+fn parse(l Loader, name str, src str, trusted bool) syntax.Parsed {
+	if ide := l.ide { return parse_again(ide, name, src, trusted) }
+	if !trusted || name == "<entry>" || l.prog.check_all { return syntax.parse_plain(src, name) }
+	if !has(l.kept, name) || l.kept[name].src != src { l.kept[name] = Parse{src: src, parsed: syntax.parse_outline(src, name)} }
+	return fresh(l.kept[name].parsed)
+}
+
+// The parse of a file for the language server, which goes on after errors. The one of the
+// check before is used when the text is the same.
+fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
+	if name == "<entry>" { return syntax.parse(src, name) }
+	r := syntax.Parsed{file: name, unit: syntax.Unit{}, ids: syntax.Ids{}}
+	if has(ide.parses, name) && ide.parses[name].src == src {
+		r = ide.parses[name].parsed
+	} else {
+		if trusted {
+			r = syntax.parse_outline(src, name)
+		} else {
+			lexed := make([]syntax.Diag, 0)
+			r = syntax.parse_tokens(syntax.fx_lex(src, name, lexed), name, true)
+			for d in r.diags { append(lexed, d) }
+			r.diags = lexed
+		}
+		ide.parses[name] = Parse{src: src, parsed: r}
+	}
+	return fresh(r)
+}
+
+// A parse to work on. Reading a body that was left out adds its nodes: to a copy, so that the
+// next check starts from the same place.
+fn fresh(r syntax.Parsed) syntax.Parsed {
+	if len(r.unread) == 0 { return r }
+	notes := make(map[int]syntax.Note)
+	for k, v in r.notes { notes[k] = v }
+	return syntax.Parsed{file: r.file, unit: r.unit, ids: syntax.Ids{lines: r.ids.lines[..], cols: r.ids.cols[..]}, diags: r.diags, notes: notes, src: r.src, unread: r.unread, enums: r.enums, words: r.words}
+}

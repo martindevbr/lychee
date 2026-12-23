@@ -1,6 +1,6 @@
 """What small programs leave out: python tests/tools/small_programs.py [lychee] [--old PATH] [--fuzz N] [--seed N]
 
-compiler/back_parts.lych leaves parts of the runtime out where the compiler proves that a program
+compiler/back/parts.lych leaves parts of the runtime out where the compiler proves that a program
 cannot need them. LYCHEE_OPT=parts keeps them. This compares the two programs, or with --old
 those of another compiler with the new ones:
 

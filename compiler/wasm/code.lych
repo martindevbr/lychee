@@ -1,0 +1,159 @@
+// What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data.
+
+import "../back"
+import "../lower"
+
+// Value types.
+const WT_I32 = 0x7F
+const WT_I64 = 0x7E
+const WT_F64 = 0x7C
+
+// Where static data starts. A memory instruction adds a constant of up to this size to an
+// address without wrapping around: base + index * scale is then never negative, even when the
+// constant makes up for a negative index.
+const WM_BASE = 4096
+
+// How a function looks from outside.
+struct WmShape {
+	params []int
+	// type of the result, 0 for none, and whether an error follows it
+	val int
+	err bool
+	// the results of a loop (loops.lych), which has no val and no err
+	rets []int
+	// Reached through the table: every parameter and both results are i64, whatever the
+	// function has, because the type of a call through a value must match exactly. One used as
+	// a value also takes the function value itself as a last parameter.
+	tabled bool
+	extra bool
+	// type of each virtual register, for functions with a body
+	types []int
+	// number in the module and in the table, or -1
+	index int
+	slot int
+}
+
+struct Gen {
+	p back.Prog
+	shapes []WmShape
+	// the type section: encoded types and their numbers
+	types map[str]int
+	type_list []str
+	data []byte
+	// address of each static object, or -1
+	static_at []int
+	// number of each Lychee global in the module, or -1
+	globals []int
+	nglobals int
+	ovf_msg int
+	trap int
+	free int
+	// a tag for __unwind is needed
+	tag bool
+	// code of each function, and the calls in it: offset in the function, packed place
+	bodies []str
+	sites [][]int
+	// loops that are functions of their own; the first one has the number after the last
+	// function of the program
+	loops []Loop
+	split bool
+}
+
+// ---- encoding ----
+
+// Unsigned LEB128.
+fn u(out []byte, v int) {
+	while v >= 128 {
+		append(out, byte(v & 127 | 128))
+		v = v >> 7
+	}
+	append(out, byte(v))
+}
+
+// Signed LEB128.
+fn wm_s(out []byte, v int) {
+	while v < -64 || v > 63 {
+		append(out, byte(v & 127 | 128))
+		v = v >> 7
+	}
+	append(out, byte(v & 127))
+}
+
+fn text(out []byte, s str) {
+	u(out, len(s))
+	push(out, s)
+}
+
+fn word(out []byte, v int, n int) {
+	for k in 0..n { append(out, byte((v >> (8 * k)) & 255)) }
+}
+
+fn type(g Gen, params []int, results []int) int {
+	b := make([]byte, 0)
+	append(b, 0x60)
+	u(b, len(params))
+	for t in params { append(b, byte(t)) }
+	u(b, len(results))
+	for t in results { append(b, byte(t)) }
+	key := str(b)
+	if !has(g.types, key) {
+		g.types[key] = len(g.type_list)
+		append(g.type_list, key)
+	}
+	return g.types[key]
+}
+
+fn results(s WmShape) []int {
+	if len(s.rets) > 0 { return s.rets }
+	out := make([]int, 0)
+	if s.val != 0 { append(out, s.val) }
+	if s.err { append(out, WT_I64) }
+	return out
+}
+
+// The parameters of the function in the module.
+fn wm_params(s WmShape) []int {
+	out := s.params[..]
+	if s.extra { append(out, WT_I64) }
+	return out
+}
+
+// ---- data ----
+
+// Address of a static object, placed on first use. The layout is that of native.static_at.
+fn static(g Gen, id int) int {
+	if g.static_at[id] >= 0 { return g.static_at[id] }
+	st := g.p.cx.statics
+	while len(g.data) % 8 != 0 { append(g.data, 0) }
+	if st.kinds[id] == lower.LS_BYTES {
+		g.static_at[id] = WM_BASE + len(g.data)
+		push(g.data, st.texts[id])
+		return g.static_at[id]
+	}
+	word(g.data, 0, 8)
+	word(g.data, lower.IMMORTAL, 8)
+	at := WM_BASE + len(g.data)
+	if st.kinds[id] == lower.LS_STR {
+		s := st.texts[id]
+		word(g.data, len(s), 8)
+		word(g.data, len(s), 8)
+		word(g.data, at + 24, 8)
+		push(g.data, s)
+		append(g.data, 0)
+	} else if st.kinds[id] == lower.LS_TAG {
+		word(g.data, st.nums[id], 8)
+	} else {
+		word(g.data, g.shapes[st.nums[id]].slot, 8)
+	}
+	g.static_at[id] = at
+	return at
+}
+
+// The number of a Lychee global in the module.
+fn wm_global(g Gen, n int) int {
+	if g.globals[n] < 0 {
+		g.globals[n] = g.nglobals
+		g.nglobals += 1
+	}
+	return g.globals[n]
+}

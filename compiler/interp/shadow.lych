@@ -1,0 +1,366 @@
+// Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's
+// memory may be used for.
+//
+// The standard library reaches memory through raw intrinsics (`__ld`, `__st`, `__copy` and
+// others), and nothing in a native program checks those. Here every access is looked up in a
+// map with one state per byte before it happens. The allocator of the prelude is replaced: a
+// block has exactly the bytes that were asked for, unusable bytes around it, and once freed
+// it stays unusable for a long time. So an access one byte outside a block, or into a block
+// that was given back, stops the program with a report instead of reading a neighbour.
+
+import "std/host"
+
+// States of a byte.
+const VS_NONE = 0
+const VS_RW = 1
+// literals, type tables, arguments
+const VS_RO = 2
+const VS_FREED = 3
+// the count and the type id in front of a block: single words only
+const VS_HEAD = 4
+// the last byte of that word, the size class, which may also be read alone
+const VS_CLASS = 5
+// the low byte of the type id, which may also be written alone (`__settid`)
+const VS_TYPE = 6
+// set on a byte that holds a secret, next to its state (secret)
+const VS_SECRET = 128
+
+// Ways to use bytes.
+const VU_READ = 0
+const VU_WRITE = 1
+const VU_BYTE = 2
+const VU_PUT_BYTE = 3
+// any number of bytes: never a header
+const VU_READ_MANY = 4
+const VU_WRITE_MANY = 5
+
+// Kinds of blocks, by what makes and what frees them.
+const VK_OBJECT = 0
+const VK_RAW = 1
+const VK_SHARED = 2
+// lives as long as its thread
+const VK_CHUNK = 3
+
+// Bytes of freed blocks that are kept unusable before the oldest one is used again.
+const VS_QUARANTINE = 0x4000000
+
+// The size class in the header of a block here: not 0, which is that of static objects.
+const VS_CHECKED = 127
+
+// From this size on the memory of a block that is free again goes back to the system.
+const VS_LARGE = 65536
+
+// What is known of a block, for a report.
+struct Block {
+	at int
+	size int
+	kind int
+	live bool
+	// numbers of call stacks (stack)
+	made int
+	freed int
+}
+
+// Three words for each block in Shadow.table, which is the most there is of anything next
+// to the memory itself: a suite can have four million blocks.
+//   0  its place / 8, and from bit 32 on its size, 0 once its memory is free again
+//   8  the call stacks that made it and, from bit 32 on, that freed it
+//  16  the address of the globals of the thread that made it, 0 for shared memory; its kind
+//      in the bits 0 and 1; whether it is live in bit 2; from bit 32 on the number of the
+//      next block that waits, or is free
+const VS_RECORD = 24
+const VS_LIVE = 4
+const VS_LOW = 0xFFFFFFFF
+
+struct Shadow {
+	map []byte
+	// Every block, from number 1 on, and how many numbers are taken. The number of a block
+	// stands in the unusable bytes before its header, so finding a block by its address is one
+	// look.
+	table []byte
+	count int
+	// The innermost six functions of each call stack that made or freed a block, plus 1, two in
+	// a word; and a table with open addressing that finds one of them.
+	stacks []int
+	slots []int
+	// freed blocks, the oldest and the newest, and their total size
+	first int
+	last int
+	held int
+	// for each size that blocks take, the first one whose memory is ready to be used again
+	bins []int
+	// rest of the region that new blocks are cut from, never used before
+	next int
+	end int
+	// the access that was refused
+	bad bool
+	bad_at int
+	bad_size int
+	bad_use int
+}
+
+fn new(size int) Shadow {
+	return Shadow{map: make([]byte, size), table: make([]byte, 0), count: 1, stacks: [0, 0, 0], slots: make([]int, 256), bins: make([]int, 320)}
+}
+
+fn maker(kind int) str {
+	return ["__alloc", "__raw", "__salloc", "__chunk"][kind]
+}
+
+fn freer(kind int) str {
+	return ["__release", "__rawfree", "__sfree", "the end of a thread"][kind]
+}
+
+fn vs_mark(s Shadow, i int, n int, state int) {
+	mem_fill(s.map, i, n, state)
+}
+
+// The header of the block at place i: one word, whose last byte is the size class.
+fn vs_head(s Shadow, i int) {
+	mem_put64(s.map, i - 8, 0x0504040604040404)
+}
+
+fn _writes(how int) bool {
+	return how == VU_WRITE || how == VU_PUT_BYTE || how == VU_WRITE_MANY
+}
+
+fn _allowed(state int, how int) bool {
+	state = state & 127
+	if state == VS_RW { return true }
+	if state == VS_RO { return !_writes(how) }
+	word := how == VU_READ || how == VU_WRITE
+	if state == VS_HEAD { return word }
+	if state == VS_CLASS { return word || how == VU_BYTE }
+	if state == VS_TYPE { return word || how == VU_PUT_BYTE }
+	return false
+}
+
+// Whether the n bytes from place i on, inside the memory, may be used this way.
+fn allows(s Shadow, i int, n int, how int) bool {
+	// Eight at a time while they are plain memory.
+	while n >= 8 && mem_get64(s.map, i) == 0x0101010101010101 {
+		i += 8
+		n -= 8
+	}
+	for k in i..i + n {
+		if !_allowed(s.map[k], how) { return false }
+	}
+	return true
+}
+
+fn secret(s Shadow, i int, n int) bool {
+	if i < 0 || n < 0 || i > len(s.map) - n { return false }
+	for k in i..i + n {
+		if s.map[k] >= VS_SECRET { return true }
+	}
+	return false
+}
+
+fn set_secret(s Shadow, i int, n int, on bool) {
+	if i < 0 || n < 0 || i > len(s.map) - n { return }
+	for k in i..i + n {
+		if on { s.map[k] = byte(s.map[k] | VS_SECRET) } else { s.map[k] = byte(s.map[k] & 127) }
+	}
+}
+
+// Bytes that a block of n takes: 16 with the header at their end, the block, and at least 16
+// that cannot be used. Above 1,024 there are eight sizes up to each power of two, so that the
+// memory of one block fits another that is nearly as large; the rest cannot be used either.
+fn vs_total(n int) int {
+	t := ((31 + n) & -16) + 16
+	if t <= 1024 { return t }
+	step := 128
+	while t > step * 16 { step = step * 2 }
+	return (t + step - 1) & -step
+}
+
+// The place of such a size in s.bins.
+fn _shadow_bin(total int) int {
+	if total <= 1024 { return total >> 4 }
+	at := 56
+	step := 128
+	while total > step * 16 {
+		step = step * 2
+		at += 8
+	}
+	return at + total / step
+}
+
+fn _hash(a int, b int, c int) int {
+	m := 0x9E3779B97F4A7C15
+	return wrapping_mul(wrapping_add(wrapping_mul(wrapping_add(wrapping_mul(a, m), b), m), c), m) >> 32
+}
+
+// The number of a call stack, given as three words.
+fn stack(s Shadow, a int, b int, c int) int {
+	mask := len(s.slots) - 1
+	at := _hash(a, b, c) & mask
+	while s.slots[at] != 0 {
+		k := s.slots[at] * 3
+		if s.stacks[k] == a && s.stacks[k + 1] == b && s.stacks[k + 2] == c { return s.slots[at] }
+		at = (at + 1) & mask
+	}
+	n := len(s.stacks) / 3
+	append(s.stacks, a)
+	append(s.stacks, b)
+	append(s.stacks, c)
+	s.slots[at] = n
+	if n * 2 > mask {
+		old := s.slots
+		s.slots = make([]int, len(old) * 2)
+		for k in 1..n + 1 {
+			to := _hash(s.stacks[k * 3], s.stacks[k * 3 + 1], s.stacks[k * 3 + 2]) & (len(s.slots) - 1)
+			while s.slots[to] != 0 { to = (to + 1) & (len(s.slots) - 1) }
+			s.slots[to] = k
+		}
+	}
+	return n
+}
+
+// The functions of a call stack, plus 1, the innermost first.
+fn stack_of(s Shadow, n int) []int {
+	out := make([]int, 0)
+	for k in 0..6 {
+		f := (s.stacks[n * 3 + k / 2] >> (k % 2 * 32)) & VS_LOW
+		if f != 0 { append(out, f) }
+	}
+	return out
+}
+
+fn _low(s Shadow, k int, word int) int {
+	return mem_get64(s.table, k * VS_RECORD + word) & VS_LOW
+}
+
+fn _high(s Shadow, k int, word int) int {
+	return (mem_get64(s.table, k * VS_RECORD + word) >> 32) & VS_LOW
+}
+
+fn _set_low(s Shadow, k int, word int, v int) {
+	mem_put64(s.table, k * VS_RECORD + word, _high(s, k, word) << 32 | v)
+}
+
+fn _set_high(s Shadow, k int, word int, v int) {
+	mem_put64(s.table, k * VS_RECORD + word, v << 32 | _low(s, k, word))
+}
+
+// A new block of n bytes, in memory that was free or at place i when that is not 0; its
+// number, or 0 when there is no free memory for it.
+fn enter(s Shadow, i int, n int, kind int, owner int, made int) int {
+	k := 0
+	if i == 0 {
+		bin := _shadow_bin(vs_total(n))
+		k = s.bins[bin]
+		if k == 0 { return 0 }
+		s.bins[bin] = _high(s, k, 16)
+		i = at(s, k)
+	} else {
+		k = s.count
+		s.count += 1
+		size := s.count * VS_RECORD
+		if size > len(s.table) {
+			s.table = host_more(s.table, max(size, len(s.table) / 4 * 5 + 98304))
+			if size > len(s.table) {
+				s.count -= 1
+				return 0
+			}
+		}
+	}
+	mem_put64(s.table, k * VS_RECORD, n << 32 | i >> 3)
+	mem_put64(s.table, k * VS_RECORD + 8, made)
+	mem_put64(s.table, k * VS_RECORD + 16, (owner & 0xFFFFFFF8) | kind | VS_LIVE)
+	return k
+}
+
+fn at(s Shadow, k int) int {
+	return _low(s, k, 0) << 3
+}
+
+fn vs_size(s Shadow, k int) int {
+	return _high(s, k, 0)
+}
+
+fn vs_kind(s Shadow, k int) int {
+	return _low(s, k, 16) & 3
+}
+
+fn live(s Shadow, k int) bool {
+	return _low(s, k, 16) & VS_LIVE != 0
+}
+
+// Whether block k is a live one of the thread with these globals.
+fn is_of(s Shadow, k int, owner int) bool {
+	return vs_size(s, k) > 0 && _low(s, k, 16) & -4 == (owner & 0xFFFFFFF8) | VS_LIVE
+}
+
+fn vs_block(s Shadow, k int) Block {
+	return Block{at: at(s, k), size: vs_size(s, k), kind: vs_kind(s, k), live: live(s, k), made: _low(s, k, 8), freed: _high(s, k, 8)}
+}
+
+// Block k was freed: puts it at the end of those that wait, and lets the oldest go.
+fn retire(s Shadow, mem []byte, k int, freed int) {
+	_set_low(s, k, 16, _low(s, k, 16) ^ VS_LIVE)
+	_set_high(s, k, 16, 0)
+	_set_high(s, k, 8, freed)
+	if s.first == 0 { s.first = k } else { _set_high(s, s.last, 16, k) }
+	s.last = k
+	s.held += vs_size(s, k) + 32
+	while s.held > VS_QUARANTINE {
+		old := s.first
+		size := vs_size(s, old)
+		s.first = _high(s, old, 16)
+		s.held -= size + 32
+		total := vs_total(size)
+		_set_high(s, old, 0, 0)
+		if total >= VS_LARGE {
+			// Zero is also the state of a byte that cannot be used.
+			host_clear(mem, at(s, old) - 16, total)
+			host_clear(s.map, at(s, old) - 16, total)
+		}
+		_set_high(s, old, 16, s.bins[_shadow_bin(total)])
+		s.bins[_shadow_bin(total)] = old
+	}
+}
+
+// The number of the block that starts at place i of the memory, or -1.
+fn vs_find(s Shadow, mem []byte, i int) int {
+	if i < 16 || i > len(mem) { return -1 }
+	k := mem_get64(mem, i - 16)
+	if k < 1 || k >= s.count || at(s, k) != i || vs_size(s, k) == 0 { return -1 }
+	return k
+}
+
+// The block nearest to place a, at most 256 bytes away, or -1; a live one before a freed one.
+fn nearest(s Shadow, a int) int {
+	best := -1
+	best_d := 257
+	for k in 1..s.count {
+		if vs_size(s, k) == 0 { continue }
+		b := vs_block(s, k)
+		d := _distance(b, a)
+		if d < best_d || (d == best_d && b.live && !live(s, best)) {
+			best = k
+			best_d = d
+		}
+	}
+	return best
+}
+
+// How far place a is outside a block, or -1 inside.
+fn _distance(b Block, a int) int {
+	if a < b.at { return b.at - a }
+	if a >= b.at + b.size { return a - b.at - b.size }
+	return -1
+}
+
+// Where place a is, in words, from its nearest block.
+fn vs_describe(s Shadow, a int) str {
+	k := nearest(s, a)
+	if k < 0 { return "no block is near that address" }
+	b := vs_block(s, k)
+	state := "a freed block"
+	if b.live { state = "a block" }
+	d := _distance(b, a)
+	where := "${d} bytes after the end of ${state} of ${b.size} bytes"
+	if d < 0 { where = "at byte ${a - b.at} of ${state} of ${b.size} bytes" } else if a < b.at { where = "${d} bytes before ${state} of ${b.size} bytes" }
+	return "${where} from ${maker(b.kind)}"
+}

@@ -1,0 +1,404 @@
+// RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory.
+//
+//   prepare   the passes of opt/opt.lych, and which functions are left
+//   generate  ranges (range), instructions (select, arith), registers (flow,
+//                alloc), code (emit, enc, stubs) and the image (here, trace)
+//
+// The image: 16 bytes of header, the constants (texts, the type table), the code, the table for
+// stack traces. The chip shows the whole flash memory at two addresses, one for reading and one
+// for running, so no constant is copied to RAM. In RAM come the stack, which grows down to the
+// lowest address and faults there, the globals, and the heap.
+
+import "../back"
+import "../check"
+import "../ir"
+import "../lower"
+import "../opt"
+
+// The memory of the ESP32-C3, and the image that its boot code starts without a loader
+// ("direct boot"): two magic words, then an instruction.
+const FLASH_DATA = 0x3C000000
+const FLASH_CODE = 0x42000000
+const RAM = 0x3FC80000
+// The boot code keeps something above.
+const RAM_SIZE = 0x5C000
+const STACK = 16384
+const MAGIC = 0xAEDB041D
+const HEADER = 16
+
+struct Image {
+	bytes []byte
+	code_at int
+	code_end int
+	entry int
+	// bytes of RAM for globals, and where the heap starts and ends
+	globals int
+	heap_lo int
+	heap_hi int
+	stack int
+	// the addresses of the first byte, for reading and for running
+	data_base int
+	code_base int
+	xtensa bool
+	// offset in the image, size and name of each function, for a report
+	starts []int
+	sizes []int
+	names []str
+	listing []str
+}
+
+struct Gen {
+	p back.Prog
+	// constants, from HEADER of the image on, and the address of the first byte
+	data []byte
+	base int
+	// where the boot code of the ESP32-S3 looks for its own 16 bytes, or 0
+	hole int
+	static_at []int
+	global_at []int
+	globals int
+	messages []int
+	// words of the constants that hold the address of a function: offset, function
+	func_words []int
+}
+
+// ---- before generation ----
+
+fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
+	p := back.Prog{cx: cx, copies: opt.copies(false), linux: false, funcs: lowered, keep: [], helpers: []}
+	stubs := names()
+	if has(cx.index, "__messages") {
+		append(stubs, "__messages")
+		append(stubs, "__cycles")
+	}
+	for i, name in cx.names {
+		if starts_with(name, "__") && contains(stubs, check.plain(name)) { p.funcs[i] = none }
+	}
+	entry := cx.index["__entry"]
+	main := cx.index["main"] or -1
+	if main >= 0 && !has(cx.statics.funcs, main) { opt.exit_releases(p.funcs, entry, main) }
+	o := opt.opts(env("LYCHEE_OPT") or "")
+	// The chip divides; a multiplication by a reciprocal of 64 bits would take longer.
+	o.divide = false
+	// Memory for code is small there, and a check of 64 bits before a loop is long; there is
+	// no instruction for the smaller of two values.
+	o.guards = false
+	o.rounds = 1
+	o.select = false
+	roots := [entry, cx.index["__chip_exception"]]
+	back.texts(p, roots)
+	back.calm(p)
+	opt.op_run(p.funcs, o)
+	p.keep = reached(p)
+	if lower.on() {
+		p.facts = make([]?back.Facts, len(p.funcs))
+		while back.globals(p, o) || back.unmade(p, o) { p.keep = reached(p) }
+		p.facts = []
+	}
+	back.bp_layouts(p)
+	return p
+}
+
+// Library functions that an instruction of the program needs.
+fn needs(i ir.Inst) str {
+	if i.op == ir.IR_COPY { return "__chip_copy" }
+	if i.op == ir.IR_FILL { return "__chip_fill" }
+	if i.op == ir.IR_BIN {
+		s := i.sub
+		if s == ir.IB_DIV { return "__chip_div" }
+		if s == ir.IB_REM { return "__chip_rem" }
+		if s == ir.IB_MULO { return "__chip_mulo" }
+		if s >= ir.IB_FADD && s <= ir.IB_FDIV { return ["__chip_fadd", "__chip_fsub", "__chip_fmul", "__chip_fdiv"][s - ir.IB_FADD] }
+		if s == ir.IB_FSET {
+			if i.x <= ir.CC_NE { return "__chip_feq" }
+			if i.x == ir.CC_LT || i.x == ir.CC_GT { return "__chip_flt" }
+			return "__chip_fle"
+		}
+	}
+	if i.op == ir.IR_UN {
+		if i.sub == ir.IU_I2F { return "__chip_i2f" }
+		if i.sub == ir.IU_F2I { return "__chip_f2i" }
+		if i.sub == ir.IU_SQRT { return "__chip_fsqrt" }
+	}
+	return ""
+}
+
+// The functions that take words of 32 bits, whatever the program gives them: addresses, sizes
+// and bytes.
+fn word_calls() []str {
+	return ["__free", "__trap_at", "__chip_exception", "__chip_copy", "__chip_fill"]
+}
+
+fn kept(p back.Prog, name str) bool {
+	i := p.cx.index[name] or -1
+	return i >= 0 && p.keep[i]
+}
+
+// Machine code that nothing uses, in the place of `s`.
+fn unless(kept bool, s Stub) Stub {
+	if kept { return s }
+	return new(0)
+}
+
+fn reached(p back.Prog) []bool {
+	index := p.cx.index
+	roots := [index["__entry"]]
+	if !p.calm { append(roots, index["__chip_exception"]) }
+	keep := back.reached(p, roots)
+	while true {
+		more := roots[..]
+		for i, of in p.funcs {
+			if !keep[i] { continue }
+			if f := of {
+				for b in f.blocks {
+					for k in b.insts {
+						n := needs(k)
+						if n != "" && !contains(more, index[n]) { append(more, index[n]) }
+					}
+				}
+			}
+		}
+		if len(more) == len(roots) { return keep }
+		roots = more
+		keep = back.reached(p, roots)
+	}
+	return keep
+}
+
+// ---- constants and globals ----
+
+// Makes room for n bytes at a multiple of 8 that do not reach over the hole.
+fn room(g Gen, n int) {
+	while len(g.data) % 8 != 0 { append(g.data, 0) }
+	if len(g.data) < g.hole + 16 && len(g.data) + n > g.hole {
+		while len(g.data) < g.hole + 16 { append(g.data, 0) }
+	}
+}
+
+fn static(g Gen, id int) int {
+	if g.static_at[id] < 0 {
+		st := g.p.cx.statics
+		if st.kinds[id] == lower.LS_BYTES {
+			room(g, len(st.texts[id]))
+			g.static_at[id] = g.base + len(g.data)
+			push(g.data, st.texts[id])
+			return g.static_at[id]
+		}
+		size := 16
+		if st.kinds[id] == lower.LS_STR { size = 33 + len(st.texts[id]) }
+		room(g, size)
+		// The header: class 0, which nothing counts or frees.
+		word(g.data, lower.IMMORTAL)
+		word(g.data, 0)
+		at := g.base + len(g.data)
+		if st.kinds[id] == lower.LS_STR {
+			s := st.texts[id]
+			for w in [len(s), 0, len(s), 0, at + 24, 0] { word(g.data, w) }
+			push(g.data, s)
+			append(g.data, 0)
+		} else if st.kinds[id] == lower.LS_TAG {
+			word(g.data, st.nums[id])
+			word(g.data, 0)
+		} else {
+			append(g.func_words, len(g.data))
+			append(g.func_words, st.nums[id])
+			word(g.data, 0)
+			word(g.data, 0)
+		}
+		g.static_at[id] = at
+	}
+	return g.static_at[id]
+}
+
+fn rv_global(g Gen, n int) int {
+	// -1 is __types, for the start code.
+	if n < 0 {
+		for k, name in g.p.cx.prog.global_names {
+			if name == "__types" { n = k }
+		}
+	}
+	if g.global_at[n] < 0 {
+		g.global_at[n] = g.globals
+		g.globals += 8
+	}
+	return g.global_at[n]
+}
+
+fn message(g Gen, id int) int {
+	for k, m in g.messages {
+		if m == id { return k }
+	}
+	append(g.messages, id)
+	return len(g.messages) - 1
+}
+
+// A size from the environment, for tests that need more than the chip has.
+fn setting(name str, usual int) int {
+	return parse_int(env(name) or "") or usual
+}
+
+// ---- the program ----
+
+// What the chip needs before the program runs: its watchdogs would restart it.
+fn board() [][]int {
+	unlock := 0x50D83AA1
+	return [
+		// the watchdog of the clock that runs in sleep, and the one that watches it
+		[0x600080A8, unlock],
+		[0x60008090, 0],
+		[0x600080A8, 0],
+		[0x600080B0, 0x8F1D312A],
+		[0x600080AC, 0, 1 << 31],
+		[0x600080B0, 0],
+		// the watchdogs of the two groups of timers
+		[0x6001F064, unlock],
+		[0x6001F048, 0],
+		[0x6001F064, 0],
+		[0x60020064, unlock],
+		[0x60020048, 0],
+		[0x60020064, 0],
+	]
+}
+
+fn functions(p back.Prog, h Host, out []Code, at []int, listing []str, want bool) {
+	index := p.cx.index
+	open := make([]int, 0)
+	for n in index {
+		if starts_with(n, "__chip_") && !contains(word_calls(), n) { append(open, index[n]) }
+	}
+	words := map(word_calls(), n => index[n])
+	r := program(p, open, words)
+	sigs := rs_sigs(p, r)
+	for i, name in p.cx.names {
+		if !p.keep[i] { continue }
+		if f := p.funcs[i] {
+			if rf := r.funcs[i] {
+				l := rs_function(p, r, sigs, i, f, rf)
+				optimize(l)
+				al := allocate(l, bank())
+				if want { append(listing, rv_text(l, homes(al))) }
+				at[i] = len(out)
+				append(out, rv_emit(h, l, al))
+			}
+		} else {
+			at[i] = len(out)
+			append(out, ru_emit(h, name, ru_function(check.plain(name))))
+		}
+	}
+}
+
+fn homes(al Alloc) []str {
+	out := make([]str, 0)
+	for v, l in al.loc {
+		if v < 32 { append(out, "x${v}") } else if l >= SLOT { append(out, "[${l - SLOT}]") } else { append(out, "x${l}") }
+	}
+	return out
+}
+
+// The arguments that args() of the program gives: their number, then each with its length.
+fn arguments(g Gen, args []str) {
+	size := 4
+	for a in args { size += len(a) + 8 }
+	room(g, size)
+	set_word(g.data, 12, len(g.data))
+	word(g.data, len(args))
+	for a in args {
+		word(g.data, len(a))
+		push(g.data, a)
+		while len(g.data) % 4 != 0 { append(g.data, 0) }
+	}
+}
+
+// The header, the arguments and the type table, whose offset it returns.
+fn begin(g Gen, args []str) int {
+	for w in [MAGIC, MAGIC, 0, 0] { word(g.data, w) }
+	if kept(g.p, "__boot_args") { arguments(g, args) }
+	if !back.reads(g.p, "__types") { return -1 }
+	table := lower.type_table(g.p.cx)
+	room(g, len(table) * 8)
+	at := len(g.data)
+	for w in table {
+		word(g.data, w)
+		word(g.data, w >> 32)
+	}
+	return at
+}
+
+fn generate(p back.Prog, args []str, want bool) Image {
+	cx := p.cx
+	// Room for the text of an overflow, which the selection adds.
+	ovf := lower.static_str(cx.statics, "integer overflow")
+	g := Gen{p: p, data: [], base: FLASH_DATA, hole: 0, static_at: make([]int, len(cx.statics.kinds), -1), global_at: make([]int, len(cx.prog.global_names), -1), globals: 0, messages: [], func_words: []}
+	assert ovf < len(g.static_at)
+	img := Image{bytes: [], data_base: FLASH_DATA, code_base: FLASH_CODE}
+	types_at := begin(g, args)
+	h := Host{static_addr: n => static(g, n), global_at: n => rv_global(g, n), message: n => message(g, n)}
+	codes := make([]Code, 0)
+	at := make([]int, len(p.funcs), -1)
+	functions(p, h, codes, at, img.listing, want)
+	// The code of the machine: the start first.
+	first := len(codes)
+	append(codes, ru_emit(h, "__start", ru_start(board(), cx.index["__entry"], types_at >= 0)))
+	append(codes, ru_emit(h, "__exception", exception(cx.index["__chip_exception"], p.calm)))
+	helpers := [len(codes), len(codes) + 1, len(codes) + 2]
+	append(codes, ru_emit(h, "__retain", unless(kept(p, "__free"), retain())))
+	append(codes, ru_emit(h, "__release", unless(kept(p, "__free"), release(cx.index["__free"]))))
+	append(codes, ru_emit(h, "__trap_code", unless(kept(p, "__trap_at"), ru_trap(cx.index["__trap_at"], FLASH_DATA - FLASH_CODE))))
+	messages := map(g.messages, m => static(g, m))
+	while len(g.data) % 4 != 0 { append(g.data, 0) }
+	messages_at := len(g.data)
+	for m in messages { word(g.data, m) }
+
+	// Where every function goes. The exception code must be at a multiple of 256.
+	code_at := len(g.data)
+	starts := make([]int, len(codes))
+	pc := code_at
+	order := [first + 1]
+	for k in 0..len(codes) {
+		if k != first + 1 { append(order, k) }
+	}
+	pc = (pc + 255) & -256
+	code_at = pc
+	for k in order {
+		starts[k] = pc
+		pc += len(codes[k].bytes)
+	}
+	code_end := pc
+	var trace []byte = []
+	if kept(p, "__trace_table") { trace = table(p, codes, order, starts, code_at, 1) }
+	trace_at := (code_end + 3) & -4
+
+	img.stack = setting("LYCHEE_STACK", STACK) & -16
+	img.globals = g.globals
+	img.heap_lo = (RAM + img.stack + g.globals + 15) & -16
+	img.heap_hi = RAM + setting("LYCHEE_RAM", RAM_SIZE)
+	places := [RAM + img.stack, img.heap_lo, img.heap_hi, FLASH_DATA + types_at, FLASH_DATA, FLASH_CODE + code_at, FLASH_DATA + trace_at, FLASH_DATA + messages_at, FLASH_CODE + starts[first + 1] + 1]
+
+	out := img.bytes
+	push(out, str(g.data))
+	while len(out) < code_at { append(out, 0) }
+	for k in order {
+		c := codes[k]
+		base := len(out)
+		push(out, str(c.bytes))
+		for x in c.fixes {
+			here := base + x.at
+			if x.kind == RX_CALL { set_word(out, here, jal(1, starts[at[x.to]] - here)) }
+			if x.kind == RX_HELPER { set_word(out, here, jal(LINK, starts[helpers[x.to]] - here)) }
+			if x.kind == RX_FUNC { fill_address(out, here, x.reg, FLASH_CODE + starts[at[x.to]]) }
+			if x.kind == RX_IMAGE { fill_address(out, here, x.reg, places[x.to]) }
+		}
+		append(img.starts, base)
+		append(img.sizes, len(c.bytes))
+		append(img.names, c.name)
+	}
+	for k in 0..len(g.func_words) / 2 { set_word(out, g.func_words[2 * k], FLASH_CODE + starts[at[g.func_words[2 * k + 1]]]) }
+	while len(out) < trace_at { append(out, 0) }
+	push(out, str(trace))
+	// The instruction at 8 jumps to the start.
+	set_word(out, 8, jal(0, starts[first] - 8))
+	img.code_at = code_at
+	img.code_end = code_end
+	img.entry = starts[first]
+	return img
+}

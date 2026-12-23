@@ -1,0 +1,171 @@
+// Pass: inlining.
+
+import "../ir"
+
+// The copies made of functions, for stack traces: they show the calls that a copy replaced.
+// Copy k is of function funcs[k], for the call at ats[k], a position with the copy that the
+// call itself belongs to above it (ir.place, ir.ir_copy). Copy 0 is no copy.
+struct Copies {
+	// false when nobody asks: then every instruction belongs to copy 0
+	on bool
+	funcs []int
+	ats []int
+}
+
+fn copies(on bool) Copies {
+	return Copies{on: on, funcs: [-1], ats: [0]}
+}
+
+// The copies of one body: those that it holds become copies inside this one.
+struct Into {
+	all Copies
+	// this copy
+	own int
+	// the numbers of the copies in the body, and their numbers here
+	old []int
+	new []int
+}
+
+// True for a function that stack traces leave out.
+fn unseen(name str) bool {
+	return starts_with(name, "__") && !starts_with(name, "__lambda") && !starts_with(name, "__test_")
+}
+
+fn op_into(all Copies, call ir.Inst, caller str, callee str) Into {
+	if !all.on { return Into{all: all} }
+	// Between two functions of the runtime there is nothing to show.
+	if unseen(caller) && unseen(callee) { return Into{all: all, own: ir.ir_copy(call.sub)} }
+	append(all.funcs, call.x)
+	append(all.ats, call.sub)
+	return Into{all: all, own: len(all.funcs) - 1}
+}
+
+// The place v of an instruction of the body, in the copy.
+fn place_in(into Into, v int) int {
+	if !into.all.on { return v }
+	k := ir.ir_copy(v)
+	if k == 0 { return ir.place(v) | (into.own << 32) }
+	for j, o in into.old {
+		if o == k { return ir.place(v) | (into.new[j] << 32) }
+	}
+	at := place_in(into, into.all.ats[k])
+	append(into.all.funcs, into.all.funcs[k])
+	append(into.all.ats, at)
+	append(into.old, k)
+	append(into.new, len(into.all.funcs) - 1)
+	return ir.place(v) | ((len(into.all.funcs) - 1) << 32)
+}
+
+fn moved(v int, by int) int {
+	if ir.is_reg(v) { return v + by }
+	return v
+}
+
+// A copy of an instruction with `by` added to its registers.
+fn copy_inst(i ir.Inst, by int) ir.Inst {
+	j := ir.Inst{op: i.op, sub: i.sub, d: i.d, a: moved(i.a, by), b: moved(i.b, by), c: moved(i.c, by), x: i.x, y: i.y}
+	if j.d >= 0 { j.d += by }
+	if j.op == ir.IR_CALL && j.y >= 0 { j.y += by }
+	if args := i.args {
+		vs := make([]int, len(args))
+		for k, a in args { vs[k] = moved(a, by) }
+		j.args = vs
+	}
+	return j
+}
+
+fn op_copy(f ir.Func) ir.Func {
+	blocks := make([]ir.Block, 0)
+	for b in f.blocks {
+		insts := make([]ir.Inst, 0)
+		for i in b.insts { append(insts, copy_inst(i, 0)) }
+		append(blocks, ir.Block{insts: insts, depth: b.depth, cold: b.cold})
+	}
+	return ir.Func{name: f.name, params: f.params[..], blocks: blocks, nv: f.nv, kinds: f.kinds[..]}
+}
+
+fn wanted(i ir.Inst, inlinable []bool) bool {
+	return i.op == ir.IR_CALL && i.x >= 0 && inlinable[i.x]
+}
+
+// Replaces calls to small finished functions by a copy of their body. The callee's registers
+// are renumbered above the caller's, its parameters become copies of the arguments, and each
+// of its returns becomes a copy into the call's results and a jump to the code after the call.
+fn inline(f ir.Func, funcs []?ir.Func, inlinable []bool, copies Copies) bool {
+	found := false
+	for b in f.blocks {
+		for i in b.insts {
+			if wanted(i, inlinable) { found = true }
+		}
+	}
+	if !found { return false }
+	out := make([]ir.Block, 0)
+	first := make([]int, 0)
+	// New blocks whose terminator still names blocks of the old numbering.
+	tails := make([]int, 0)
+	for b in f.blocks {
+		append(first, len(out))
+		cur := ir.Block{insts: [], depth: b.depth, cold: b.cold}
+		for i in b.insts {
+			if !wanted(i, inlinable) {
+				append(cur.insts, i)
+				continue
+			}
+			if callee := funcs[i.x] {
+				base := f.nv
+				f.nv += callee.nv
+				if len(callee.kinds) > 0 {
+					while len(f.kinds) < base { append(f.kinds, ir.IK_ANY) }
+					for k in callee.kinds { append(f.kinds, k) }
+				}
+				if args := i.args {
+					for k, p in callee.params {
+						if k < len(args) { append(cur.insts, ir.Inst{op: ir.IR_MOV, d: p + base, a: args[k]}) }
+					}
+				}
+				entry := len(out) + 1
+				after := entry + len(callee.blocks)
+				append(cur.insts, ir.Inst{op: ir.IR_JMP, d: -1, x: entry})
+				append(out, cur)
+				into := op_into(copies, i, f.name, callee.name)
+				for cb in callee.blocks { append(out, inline_block(cb, b, i, base, entry, after, into)) }
+				cur = ir.Block{insts: [], depth: b.depth, cold: b.cold}
+			}
+		}
+		append(tails, len(out))
+		append(out, cur)
+	}
+	for k in tails {
+		last := op_last(out[k])
+		if last.op == ir.IR_JMP {
+			last.x = first[last.x]
+		} else if last.op == ir.IR_BR {
+			last.x = first[last.x]
+			last.y = first[last.y]
+		}
+	}
+	f.blocks = out
+	return true
+}
+
+// A block of a callee as it stands in the caller, in place of `call` in block b.
+fn inline_block(cb ir.Block, b ir.Block, call ir.Inst, base int, entry int, after int, into Into) ir.Block {
+	insts := make([]ir.Inst, 0)
+	for i in cb.insts {
+		if i.op == ir.IR_RET {
+			// A value that the return lacks is 0 there.
+			if call.d >= 0 { append(insts, ir.Inst{op: ir.IR_MOV, d: call.d, a: moved(i.a, base)}) }
+			if call.y >= 0 { append(insts, ir.Inst{op: ir.IR_MOV, d: call.y, a: moved(i.b, base)}) }
+			append(insts, ir.Inst{op: ir.IR_JMP, d: -1, x: after})
+			continue
+		}
+		j := copy_inst(i, base)
+		if j.op == ir.IR_CALL && j.sub >= 0 { j.sub = place_in(into, j.sub) }
+		if j.op == ir.IR_TRAP { j.y = place_in(into, j.y) }
+		if checked(j) { j.x = place_in(into, j.x) }
+		if j.op == ir.IR_JMP || j.op == ir.IR_BR { j.x += entry }
+		if j.op == ir.IR_BR { j.y += entry }
+		append(insts, j)
+	}
+	return ir.Block{insts: insts, depth: cb.depth + b.depth, cold: cb.cold || b.cold}
+}

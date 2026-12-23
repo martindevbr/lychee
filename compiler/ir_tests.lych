@@ -6,21 +6,26 @@
 // without an argument compares every function of every program of the repository.
 
 import "std/fs"
-import "arm.lych"
-import "load.lych"
-import "pe.lych"
-import "target.lych"
-import "elf.lych"
+import "arm64"
+import "back"
+import "check"
+import "ir"
+import "load"
+import "lower"
+import "native"
+import "opt"
+import "syntax"
+import "x64"
 
 // Lowers a program, or stops the test with its diagnostics.
-fn irt_lower(r PxLoaded) !LwCx {
+fn irt_lower(r load.Loaded) !lower.Cx {
 	diags := r.diags
 	if len(diags) == 0 {
-		out := px_check(r.prog)
+		out := check.check(r.prog)
 		diags = out.diags
-		if len(diags) == 0 { return lw_new(out.prog) }
+		if len(diags) == 0 { return lower.new(out.prog) }
 	}
-	fail px_diag_text(diags[0])
+	fail syntax.diag_text(diags[0])
 }
 
 // The number of a static object by its first use in the function.
@@ -31,35 +36,35 @@ fn irt_number(ids map[int]int, id int) int {
 
 // The text form with the static objects numbered by their first use, because the real numbers
 // change with every edit of the standard library.
-fn irt_text(f IrFunc, names []str) str {
+fn irt_text(f ir.Func, names []str) str {
 	ids := make(map[int]int)
 	for b in f.blocks {
 		for i in b.insts {
-			if i.op == IR_STATIC || i.op == IR_TRAP || (i.op == IR_BIN && ir_unchecked(i.sub) >= 0) { i.x = irt_number(ids, ir_place(i.x)) }
-			if i.op == IR_TRAP { i.y = irt_number(ids, ir_place(i.y)) }
+			if i.op == ir.IR_STATIC || i.op == ir.IR_TRAP || (i.op == ir.IR_BIN && ir.unchecked(i.sub) >= 0) { i.x = irt_number(ids, ir.place(i.x)) }
+			if i.op == ir.IR_TRAP { i.y = irt_number(ids, ir.place(i.y)) }
 		}
 	}
 	out := make([]byte, 0)
-	ir_dump(f, names, out)
+	ir.dump(f, names, out)
 	return str(out)
 }
 
 // The functions of a program by their first line, which has the name and the parameters:
 // lowered, or optimized with the homes of the registers.
 fn irt_program(path str, optimize bool) !map[str]str {
-	cx := irt_lower(px_load(path, LD_BUILD, "std"))?
-	funcs := lw_program(cx)
-	homes := make([]?RaAlloc, len(funcs))
+	cx := irt_lower(load.load(path, load.BUILD, "std"))?
+	funcs := lower.program(cx)
+	homes := make([]?back.Alloc, len(funcs))
 	if optimize {
-		p := bk_optimize(cx, funcs, false)
+		p := back.optimize(cx, funcs, false)
 		funcs = p.funcs
-		homes = bk_allocate(p)
+		homes = back.bk_allocate(p)
 	}
 	got := make(map[str]str)
 	for i, of in funcs {
 		if f := of {
 			text := irt_text(f, cx.names)
-			if a := homes[i] { text = "${text}\n${bk_homes(a)}" }
+			if a := homes[i] { text = "${text}\n${back.bk_homes(a)}" }
 			got[text[..find(text, "\n")]] = trim(text)
 		}
 	}
@@ -95,10 +100,10 @@ test "the functions of tests/ir are optimized and get homes as recorded" {
 	irt_compare(".opt")?
 }
 
-fn irt_source(src str) !IrFunc {
-	cx := irt_lower(px_load_source("t.lych", src, LD_BUILD, "std"))?
+fn irt_source(src str) !ir.Func {
+	cx := irt_lower(load.load_source("t.lych", src, load.BUILD, "std"))?
 	for i, f in cx.prog.funcs {
-		if f.name == "f" { return lw_func(cx, i) }
+		if f.name == "f" { return lower.func(cx, i) }
 	}
 	fail "no function f"
 }
@@ -107,82 +112,82 @@ test "a constant that looks like a register is put together" {
 	// 0x7FF5A5A500000007
 	f := irt_source("fn f() int { return 9220457940199145479 }\nfn main() { println(f()) }\n")?
 	i := f.blocks[0].insts[0]
-	assert i.op == IR_BIN && i.sub == IB_ADD
-	assert !ir_is_reg(i.a) && !ir_is_reg(i.b)
+	assert i.op == ir.IR_BIN && i.sub == ir.IB_ADD
+	assert !ir.is_reg(i.a) && !ir.is_reg(i.b)
 	// The number comes from a list, so that it is not a constant of this program either.
 	seven := [7]
-	assert i.a + i.b == ir_reg(seven[0])
+	assert i.a + i.b == ir.reg(seven[0])
 	g := irt_source("fn f() float { return -0.0 }\nfn main() { println(f()) }\n")?
 	assert g.blocks[0].insts[0].a == 1 << 63
 }
 
 test "conditions" {
-	for cc in CC_EQ..CC_UGE + 1 {
-		assert ir_negate(ir_negate(cc)) == cc
-		assert ir_swap(ir_swap(cc)) == cc
+	for cc in ir.CC_EQ..ir.CC_UGE + 1 {
+		assert ir.negate(ir.negate(cc)) == cc
+		assert ir.ir_swap(ir.ir_swap(cc)) == cc
 		for a in [-2, -1, 0, 1, 1 << 63] {
 			for b in [-2, -1, 0, 1, 1 << 63] {
-				assert ir_eval(cc, a, b) != ir_eval(ir_negate(cc), a, b)
-				assert ir_eval(cc, a, b) == ir_eval(ir_swap(cc), b, a)
+				assert ir.eval(cc, a, b) != ir.eval(ir.negate(cc), a, b)
+				assert ir.eval(cc, a, b) == ir.eval(ir.ir_swap(cc), b, a)
 			}
 		}
 	}
-	assert ir_eval(CC_LT, -1, 1) && ir_eval(CC_UGT, -1, 1) && ir_eval(CC_ULE, 1, 1)
+	assert ir.eval(ir.CC_LT, -1, 1) && ir.eval(ir.CC_UGT, -1, 1) && ir.eval(ir.CC_ULE, 1, 1)
 }
 
 test "what instructions read, write and reach" {
 	regs := [3, 0]
-	v := ir_reg(regs[0])
-	w := ir_reg(regs[1])
+	v := ir.reg(regs[0])
+	w := ir.reg(regs[1])
 	uses := make([]int, 0)
-	ir_uses(IrInst{op: IR_STORE, d: -1, a: v, b: 5, c: w, x: 1}, uses)
-	ir_uses(IrInst{op: IR_CALL, d: 1, a: w, x: -1, y: 2, args: [v, 9]}, uses)
-	ir_uses(IrInst{op: IR_RET, d: -1, b: v, y: 1}, uses)
-	ir_uses(IrInst{op: IR_STATIC, d: 7, x: 3}, uses)
+	ir.uses(ir.Inst{op: ir.IR_STORE, d: -1, a: v, b: 5, c: w, x: 1}, uses)
+	ir.uses(ir.Inst{op: ir.IR_CALL, d: 1, a: w, x: -1, y: 2, args: [v, 9]}, uses)
+	ir.uses(ir.Inst{op: ir.IR_RET, d: -1, b: v, y: 1}, uses)
+	ir.uses(ir.Inst{op: ir.IR_STATIC, d: 7, x: 3}, uses)
 	assert uses == [3, 0, 0, 3, 3]
-	assert ir_err(IrInst{op: IR_CALL, d: -1, x: 4, y: 2}) == 2
-	assert ir_err(IrInst{op: IR_LOAD, d: 1, x: 1, y: 8}) == -1
+	assert ir.err(ir.Inst{op: ir.IR_CALL, d: -1, x: 4, y: 2}) == 2
+	assert ir.err(ir.Inst{op: ir.IR_LOAD, d: 1, x: 1, y: 8}) == -1
 	succs := make([]int, 0)
-	ir_succs(IrInst{op: IR_BR, d: -1, x: 4, y: 5}, succs)
-	ir_succs(IrInst{op: IR_JMP, d: -1, x: 6}, succs)
+	ir.succs(ir.Inst{op: ir.IR_BR, d: -1, x: 4, y: 5}, succs)
+	ir.succs(ir.Inst{op: ir.IR_JMP, d: -1, x: 6}, succs)
 	assert succs == [4, 5, 6]
-	assert ir_pure(IrInst{op: IR_BIN, sub: IB_ADD, d: 1})
-	assert !ir_pure(IrInst{op: IR_BIN, sub: IB_ADDO, d: 1})
-	assert !ir_pure(IrInst{op: IR_RELEASE, d: -1})
+	assert ir.pure(ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: 1})
+	assert !ir.pure(ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADDO, d: 1})
+	assert !ir.pure(ir.Inst{op: ir.IR_RELEASE, d: -1})
 }
 
-// a / b rounded toward zero, by the sequence that op_strength writes for `m`.
-fn irt_by_magic(a int, m OpMagic) int {
-	q := op_mulh(a, m.m)
+// a / b rounded toward zero, by the sequence that opt.strength writes for `m`.
+fn irt_by_magic(a int, m opt.Magic) int {
+	q := opt.mulh(a, m.m)
 	if m.m < 0 { q = wrapping_add(q, a) }
 	q = q >> m.s
-	return q + op_shr(q, 63)
+	return q + opt.shr(q, 63)
 }
 
 test "arithmetic on constants" {
 	big := 9223372036854775807
 	small := 1 << 63
-	assert op_mulh(big, big) == 4611686018427387903
-	assert op_mulh(small, small) == 1 << 62
-	assert op_mulh(small, big) == -4611686018427387904
-	assert op_mulh(-1, 1) == -1 && op_mulh(-1, -1) == 0
-	assert op_mul_over(big, 2) && op_mul_over(small, -1) && !op_mul_over(1 << 31, 1 << 31)
-	assert op_mul_over(1 << 32, 1 << 31) && !op_mul_over(-(1 << 32), 1 << 31)
-	assert op_eval(IB_ROL32, 0, 0x180000001, 1) == 3
-	assert op_eval(IB_ROL32, 0, 0x87654321, 32) == 0x87654321
-	assert op_eval(IB_DIV, 0, small, -1) == small && op_eval(IB_REM, 0, small, -1) == 0
-	assert op_eval(IB_SHR, 0, -1, 60) == 15 && op_eval(IB_SAR, 0, -16, 66) == -4
+	assert opt.mulh(big, big) == 4611686018427387903
+	assert opt.mulh(small, small) == 1 << 62
+	assert opt.mulh(small, big) == -4611686018427387904
+	assert opt.mulh(-1, 1) == -1 && opt.mulh(-1, -1) == 0
+	assert opt.mul_over(big, 2) && opt.mul_over(small, -1) && !opt.mul_over(1 << 31, 1 << 31)
+	assert opt.mul_over(1 << 32, 1 << 31) && !opt.mul_over(-(1 << 32), 1 << 31)
+	assert opt.eval(ir.IB_ROL32, 0, 0x180000001, 1) == 3
+	assert opt.eval(ir.IB_ROL32, 0, 0x87654321, 32) == 0x87654321
+	assert opt.eval(ir.IB_DIV, 0, small, -1) == small && opt.eval(ir.IB_REM, 0, small, -1) == 0
+	assert opt.eval(ir.IB_SHR, 0, -1, 60) == 15 && opt.eval(ir.IB_SAR, 0, -16, 66) == -4
 	// Not computed: overflow, division by zero, floats, and what looks like a register.
-	for op in [IB_ADDO, IB_MULO] { assert ir_is_reg(op_eval(op, 0, big, 2)) }
-	assert ir_is_reg(op_eval(IB_SUBO, 0, small, 1)) && ir_is_reg(op_eval(IB_DIV, 0, 1, 0))
-	assert ir_is_reg(op_eval(IB_FADD, 0, 1, 2)) && ir_is_reg(op_eval(IB_SHL, 0, IR_TAG, 32))
-	for k in 0..64 { assert op_ctz(1 << k) == k && op_ctz(-1 << k) == k }
+	for op in [ir.IB_ADDO, ir.IB_MULO] { assert ir.is_reg(opt.eval(op, 0, big, 2)) }
+	assert ir.is_reg(opt.eval(ir.IB_SUBO, 0, small, 1)) && ir.is_reg(opt.eval(ir.IB_DIV, 0, 1, 0))
+	assert ir.is_reg(opt.eval(ir.IB_FADD, 0, 1, 2)) && ir.is_reg(opt.eval(ir.IB_SHL, 0, ir.IR_TAG, 32))
+	for k in 0..64 { assert opt.ctz(1 << k) == k && opt.ctz(-1 << k) == k }
 	for d in [3, 5, 7, 10, 11, 12, 25, 100, 625, 1000, 3600, 86400, 1000000007, big, big / 3] {
-		m := op_magic(d)
+		m := opt.magic(d)
 		x := 0x1234567812345678
 		for k in 0..300 {
 			x = x ^ (x << 13)
-			x = x ^ op_shr(x, 7)
+			x = x ^ opt.shr(x, 7)
 			x = x ^ (x << 17)
 			for a in [x, x >> 20, x >> 40, k, -k, wrapping_mul(k, d), big - k, small + k] { assert irt_by_magic(a, m) == a / d }
 		}
@@ -190,15 +195,15 @@ test "arithmetic on constants" {
 }
 
 test "passes can be turned off by name" {
-	o := op_opts("rc, ranges")
+	o := opt.opts("rc, ranges")
 	assert !o.rc && !o.ranges && o.dce && o.inline
-	assert op_opts("") == op_all(true) && op_opts("0") == op_all(false)
+	assert opt.opts("") == opt.op_all(true) && opt.opts("0") == opt.op_all(false)
 }
 
 // What is wrong with the homes of a function, or "": walks each block from its end with the set
 // of registers that are live, without the ranges that the allocator worked with.
-fn irt_homes(f IrFunc, a RaAlloc) str {
-	live := ra_liveness(f)
+fn irt_homes(f ir.Func, a back.Alloc) str {
+	live := back.liveness(f)
 	for b, blk in f.blocks {
 		on := make([]bool, f.nv)
 		for v in 0..f.nv { on[v] = (live.out.data[b * live.out.words + v / 64] >> (v % 64)) & 1 == 1 }
@@ -207,23 +212,23 @@ fn irt_homes(f IrFunc, a RaAlloc) str {
 			i := blk.insts[k]
 			holds := make(map[int]int)
 			for v in 0..f.nv {
-				if !on[v] && v != i.d && v != ir_err(i) { continue }
+				if !on[v] && v != i.d && v != ir.err(i) { continue }
 				l := a.loc[v]
 				if l < 0 { return "${f.name} b${b}: v${v} has no home" }
-				if has(holds, l) { return "${f.name} b${b}, ${ir_text(i, [])}: v${v} and v${holds[l]} share ${ra_home(l)}" }
+				if has(holds, l) { return "${f.name} b${b}, ${ir.ir_text(i, [])}: v${v} and v${holds[l]} share ${back.home(l)}" }
 				holds[l] = v
 			}
 			if i.d >= 0 { on[i.d] = false }
-			if ir_err(i) >= 0 { on[ir_err(i)] = false }
+			if ir.err(i) >= 0 { on[ir.err(i)] = false }
 			// Across the instruction: live after it and not written by it.
 			for v in 0..f.nv {
 				if !on[v] { continue }
 				l := a.loc[v]
-				if l < RA_XMM && (ra_clobbers(i) >> l) & 1 == 1 { return "${f.name} b${b}: ${ra_home(l)} of v${v} is lost" }
-				if l >= RA_XMM && l < RA_STACK && (ra_clobbers(i) >> RA_R10) & 1 == 1 { return "${f.name} b${b}: ${ra_home(l)} of v${v} is lost" }
+				if l < back.RA_XMM && (back.clobbers(i) >> l) & 1 == 1 { return "${f.name} b${b}: ${back.home(l)} of v${v} is lost" }
+				if l >= back.RA_XMM && l < back.RA_STACK && (back.clobbers(i) >> back.RA_R10) & 1 == 1 { return "${f.name} b${b}: ${back.home(l)} of v${v} is lost" }
 			}
 			uses := make([]int, 0)
-			ir_uses(i, uses)
+			ir.uses(i, uses)
 			for v in uses { on[v] = true }
 			k -= 1
 		}
@@ -233,10 +238,10 @@ fn irt_homes(f IrFunc, a RaAlloc) str {
 
 test "no two values share a home while both are needed" {
 	for path in ["tests/ir/calls.lych", "tests/collections.lych", "tests/linalg.lych", "tests/crypto.lych"] {
-		cx := irt_lower(px_load(path, LD_TEST, "std"))?
-		p := bk_optimize(cx, lw_program(cx), false)
+		cx := irt_lower(load.load(path, load.TEST, "std"))?
+		p := back.optimize(cx, lower.program(cx), false)
 		n := 0
-		for i, a in bk_allocate(p) {
+		for i, a in back.bk_allocate(p) {
 			if al := a {
 				if f := p.funcs[i] {
 					if f.nv > 600 { continue }
@@ -253,77 +258,77 @@ test "no two values share a home while both are needed" {
 test "the whole back end leaves no objects" {
 	before := live_objects()
 	for linux in [false, true] {
-		mode := LD_BUILD
-		if linux { mode += LD_LINUX }
-		cx := irt_lower(px_load("tests/ir/calls.lych", mode, "std"))?
-		p := bk_optimize(cx, lw_program(cx), linux)
-		assert len(bk_text(p, bk_allocate(p), [])) > 10000
+		mode := load.BUILD
+		if linux { mode += load.LINUX }
+		cx := irt_lower(load.load("tests/ir/calls.lych", mode, "std"))?
+		p := back.optimize(cx, lower.program(cx), linux)
+		assert len(back.text(p, back.bk_allocate(p), [])) > 10000
 	}
 	assert live_objects() == before
 }
 
-fn irt_bytes(f fn(XmAsm)) str {
-	a := xm_asm([])
+fn irt_bytes(f fn(native.Asm)) str {
+	a := native.asm([])
 	f(a)
-	return xm_hex_text(a.code)
+	return native.hex_text(a.code)
 }
 
 test "machine code of single instructions" {
-	assert irt_bytes(a => xm_mov(a, RA_RAX, RA_R9)) == "49 8b c1"
-	assert irt_bytes(a => xm_mov_i(a, RA_R8, 0)) == "45 31 c0"
-	assert irt_bytes(a => xm_mov_i(a, RA_RCX, 4294967295)) == "b9 ff ff ff ff"
-	assert irt_bytes(a => xm_mov_i(a, RA_RCX, -2)) == "48 c7 c1 fe ff ff ff"
-	assert irt_bytes(a => xm_mov_i(a, RA_RBX, 1 << 40)) == "48 bb 00 00 00 00 00 01 00 00"
+	assert irt_bytes(a => x64.mov(a, back.RA_RAX, back.RA_R9)) == "49 8b c1"
+	assert irt_bytes(a => x64.mov_i(a, back.RA_R8, 0)) == "45 31 c0"
+	assert irt_bytes(a => x64.mov_i(a, back.RA_RCX, 4294967295)) == "b9 ff ff ff ff"
+	assert irt_bytes(a => x64.mov_i(a, back.RA_RCX, -2)) == "48 c7 c1 fe ff ff ff"
+	assert irt_bytes(a => x64.mov_i(a, back.RA_RBX, 1 << 40)) == "48 bb 00 00 00 00 00 01 00 00"
 	// rsp and r12 as base need a second byte, rbp and r13 a displacement.
-	assert irt_bytes(a => xm_load(a, RA_RAX, RA_RSP, 8)) == "48 8b 44 24 08"
-	assert irt_bytes(a => xm_load(a, RA_RAX, 13, 0)) == "49 8b 45 00"
-	assert irt_bytes(a => xm_store(a, 12, 300, RA_RDI)) == "49 89 bc 24 2c 01 00 00"
-	assert irt_bytes(a => xm_rm(a, 1, 0x8B, RA_RDX, RA_RCX, RA_R9, 8, 16)) == "4a 8b 54 c9 10"
-	assert irt_bytes(a => xm_alu_i(a, 5, RA_RSP, 0x28)) == "48 83 ec 28"
-	assert irt_bytes(a => xm_alu_i(a, 7, RA_RAX, 1000)) == "48 81 f8 e8 03 00 00"
-	assert irt_bytes(a => xm_rr8(a, 0x0F94, 0, RA_RSI)) == "40 0f 94 c6"
-	assert irt_bytes(a => xm_push(a, 15)) == "41 57"
-	assert irt_bytes(a => xm_sse(a, 0xF2, 0x58, 2, 9)) == "f2 41 0f 58 d1"
+	assert irt_bytes(a => x64.load(a, back.RA_RAX, back.RA_RSP, 8)) == "48 8b 44 24 08"
+	assert irt_bytes(a => x64.load(a, back.RA_RAX, 13, 0)) == "49 8b 45 00"
+	assert irt_bytes(a => x64.store(a, 12, 300, back.RA_RDI)) == "49 89 bc 24 2c 01 00 00"
+	assert irt_bytes(a => x64.xm_rm(a, 1, 0x8B, back.RA_RDX, back.RA_RCX, back.RA_R9, 8, 16)) == "4a 8b 54 c9 10"
+	assert irt_bytes(a => x64.alu_i(a, 5, back.RA_RSP, 0x28)) == "48 83 ec 28"
+	assert irt_bytes(a => x64.alu_i(a, 7, back.RA_RAX, 1000)) == "48 81 f8 e8 03 00 00"
+	assert irt_bytes(a => x64.rr8(a, 0x0F94, 0, back.RA_RSI)) == "40 0f 94 c6"
+	assert irt_bytes(a => x64.xm_push(a, 15)) == "41 57"
+	assert irt_bytes(a => x64.sse(a, 0xF2, 0x58, 2, 9)) == "f2 41 0f 58 d1"
 }
 
 test "jumps get their short form when the target is near" {
-	a := xm_asm([])
-	near := xm_label(a)
-	far := xm_label(a)
-	xm_jcc(a, CC_LT, near)
-	xm_jmp(a, far)
-	xm_bind(a, near)
-	xm_zeros(a.code, 200)
-	xm_bind(a, far)
-	assert xm_short_jumps(a) == [true, false]
-	xm_resolve(a)
-	assert starts_with(xm_hex_text(a.code), "0f 8c 05 00 00 00 e9 c8 00 00 00 00")
-	xm_align_loop(a)
+	a := native.asm([])
+	near := native.label(a)
+	far := native.label(a)
+	x64.jcc(a, ir.CC_LT, near)
+	x64.jmp(a, far)
+	native.bind(a, near)
+	native.xm_zeros(a.code, 200)
+	native.bind(a, far)
+	assert x64.short_jumps(a) == [true, false]
+	x64.resolve(a)
+	assert starts_with(native.hex_text(a.code), "0f 8c 05 00 00 00 e9 c8 00 00 00 00")
+	x64.align_loop(a)
 	assert len(a.code) % 32 == 0
 }
 
 test "relocations are grouped by page" {
 	r := make([]byte, 0)
-	pe_relocations(r, [0x3010, 0x5000, 0x3008, 0x3ff8])
-	assert xm_hex_text(r) == "00 30 00 00 10 00 00 00 08 a0 10 a0 f8 af 00 00 00 50 00 00 0c 00 00 00 00 a0 00 00"
+	native.relocations(r, [0x3010, 0x5000, 0x3008, 0x3ff8])
+	assert native.hex_text(r) == "00 30 00 00 10 00 00 00 08 a0 10 a0 f8 af 00 00 00 50 00 00 0c 00 00 00 00 a0 00 00"
 	r = []
-	pe_relocations(r, [])
-	assert xm_hex_text(r) == "00 10 00 00 0c 00 00 00 00 00 00 00"
+	native.relocations(r, [])
+	assert native.hex_text(r) == "00 10 00 00 0c 00 00 00 00 00 00 00"
 }
 
 // The executable of a program, for Windows or Linux.
 // For the processor that runs the tests.
 fn irt_build(path str, linux bool) ![]byte {
-	mode := LD_BUILD
-	if linux { mode += LD_LINUX }
-	if linux && tg_on_arm() {
-		arm := irt_lower(px_load(path, mode + LD_ARM, "std"))?
-		return am_build(am_generate(am_prepare(arm, lw_program(arm)), false).out)
+	mode := load.BUILD
+	if linux { mode += load.LINUX }
+	if linux && load.on_arm() {
+		arm := irt_lower(load.load(path, mode + load.ARM, "std"))?
+		return arm64.build(arm64.generate(arm64.prepare(arm, lower.program(arm)), false).out)
 	}
-	cx := irt_lower(px_load(path, mode, "std"))?
-	out := xm_generate(bk_optimize(cx, lw_program(cx), linux), false).out
-	if linux { return el_build(out) }
-	return pe_build(out)
+	cx := irt_lower(load.load(path, mode, "std"))?
+	out := x64.generate(back.optimize(cx, lower.program(cx), linux), false).out
+	if linux { return native.el_build(out) }
+	return native.pe_build(out)
 }
 
 test "a program built here runs, and building leaves no objects" {
@@ -347,10 +352,10 @@ test "a program built here runs, and building leaves no objects" {
 test "lowering a large file frees its memory" {
 	before := live_objects()
 	for k in 0..2 {
-		cx := irt_lower(px_load("compiler/parser.lych", LD_CHECK, "std"))?
-		funcs := make([]IrFunc, 0)
+		cx := irt_lower(load.load("compiler/syntax/parser.lych", load.CHECK + load.PACKAGE, "std"))?
+		funcs := make([]ir.Func, 0)
 		for i, f in cx.prog.funcs {
-			if !f.is_ext { append(funcs, lw_func(cx, i)) }
+			if !f.is_ext { append(funcs, lower.func(cx, i)) }
 		}
 		assert len(funcs) > 150
 	}
@@ -362,21 +367,21 @@ test "lowering a large file frees its memory" {
 test "vectors and fused operations read no global of the thread" {
 	src := "import \"std/math\"\nfn f(x []float, y []float) {\n\tfor i in 0..len(y) { y[i] = x[i] * 2.0 }\n}\nfn g(p int, a float, b float) float { return fma(a, b, float(p)) }\nfn main() ! {\n\tn := len(args())\n\tx := make([]float, n)\n\tf(x, x)\n\tprintln(x, g(n, 0.5, 0.25), g(n + 1, 1.5, 0.25), g(n + 2, 1.5, 0.5))\n}\n"
 	for linux in [false, true] {
-		mode := LD_BUILD
-		if linux { mode += LD_LINUX }
-		cx := irt_lower(px_load_source("t.lych", src, mode, "std"))?
-		p := bk_optimize(cx, lw_program(cx), linux)
-		g := xm_generate(p, false)
+		mode := load.BUILD
+		if linux { mode += load.LINUX }
+		cx := irt_lower(load.load_source("t.lych", src, mode, "std"))?
+		p := back.optimize(cx, lower.program(cx), linux)
+		g := x64.generate(p, false)
 		found := 0
 		for fr in g.frames {
 			f := p.funcs[fr.func] or continue
-			special := len(f.vecs) > 0 || any(f.blocks, b => any(b.insts, i => i.op == IR_BIN && i.sub == IB_FMA))
-			if !special || any(f.blocks, b => any(b.insts, i => i.op == IR_LOADG || i.op == IR_STOREG || i.op == IR_RELEASE)) { continue }
+			special := len(f.vecs) > 0 || any(f.blocks, b => any(b.insts, i => i.op == ir.IR_BIN && i.sub == ir.IB_FMA))
+			if !special || any(f.blocks, b => any(b.insts, i => i.op == ir.IR_LOADG || i.op == ir.IR_STOREG || i.op == ir.IR_RELEASE)) { continue }
 			found += 1
-			code := xm_hex_text(fr.asm.code)
+			code := native.hex_text(fr.asm.code)
 			// gs:[0x28] on Windows, fs:[n] on Linux
 			assert !contains(code, "65 4c 8b") && !contains(code, "64 4c 8b") && !contains(code, "64 48 8b")
-			assert contains(map(fr.asm.data_to, to => to >= XM_ZEROS), true)
+			assert contains(map(fr.asm.data_to, to => to >= native.ZEROS), true)
 		}
 		assert found >= 1
 	}

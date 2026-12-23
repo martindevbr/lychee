@@ -1,0 +1,230 @@
+// Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits.
+//
+// An int has 64 bits everywhere, so on such a chip it takes two registers and several
+// instructions for each operation. Most values of a program are small, though: addresses,
+// lengths, bytes, counters up to a constant. This analysis finds the ones that always are.
+//
+// It starts from "no value at all" for every register, parameter, result and global, and adds
+// what each instruction can give, over and over, until nothing changes. A range that keeps
+// growing is widened in steps (widen). At the end every instruction gives a value inside
+// the range noted for its register, whatever order they run in: that is what makes the notes
+// true. The rules for one instruction are those of the pass that removes checks (opt.result).
+
+import "../back"
+import "../ir"
+import "../lower"
+import "../opt"
+
+struct RrFunc {
+	ranges opt.Ranges
+	params []opt.Range
+	// the value and whether there is one
+	ret opt.Range
+	// entered from machine code or through a value: nothing is known of its parameters
+	open bool
+	// one of the second kind
+	tabled bool
+	// takes words of 32 bits from every caller
+	pinned bool
+}
+
+struct Prog {
+	p back.Prog
+	funcs []?RrFunc
+	globals []opt.Range
+	empty opt.Range
+	word opt.Range
+	changed bool
+	// the processor shifts a pair of registers in one instruction (Xtensa)
+	funnel bool
+}
+
+fn is_empty(r opt.Range) bool {
+	return r.lo > r.hi
+}
+
+// The next wider range to try, so that the search ends.
+fn widen(old opt.Range, lo int, hi int) opt.Range {
+	for r in [opt.Range{lo: 0, hi: 1}, opt.Range{lo: 0, hi: 255}, opt.Range{lo: 0, hi: 65535}, opt.Range{lo: 0, hi: 2147483647}, opt.Range{lo: -2147483648, hi: 2147483647}, opt.Range{lo: 0, hi: 4294967295}, opt.Range{lo: 0, hi: opt.MAX}] {
+		if lo >= r.lo && hi <= r.hi { return r }
+	}
+	return opt.Range{lo: opt.MIN, hi: opt.MAX}
+}
+
+// The union of two ranges: exact at first, widened when it grows.
+fn rr_join(old opt.Range, new opt.Range) opt.Range {
+	if is_empty(new) { return old }
+	if is_empty(old) { return new }
+	if new.lo >= old.lo && new.hi <= old.hi { return old }
+	return widen(old, min(old.lo, new.lo), max(old.hi, new.hi))
+}
+
+fn same(a opt.Range, b opt.Range) bool {
+	return a.lo == b.lo && a.hi == b.hi
+}
+
+fn reg(r Prog, f RrFunc, d int, new opt.Range) {
+	old := f.ranges.base[d] or r.empty
+	j := rr_join(old, new)
+	if !same(old, j) {
+		f.ranges.base[d] = j
+		r.changed = true
+	}
+}
+
+// Whether every register the instruction reads has some value already.
+fn ready(r Prog, f RrFunc, i ir.Inst, uses []int) bool {
+	while len(uses) > 0 { remove(uses, len(uses) - 1) }
+	ir.uses(i, uses)
+	for u in uses {
+		if is_empty(f.ranges.base[u] or r.empty) { return false }
+	}
+	return true
+}
+
+// What is known of the result of a call of a function whose code the compiler supplies.
+fn known(r Prog, name str) opt.Range {
+	if contains(["__divu32", "__remu32", "__reg_get", "__word_get", "__messages", "__cycles", "__heap_lo", "__heap_hi", "__boot_args", "__sp", "__pc", "__code_start", "__trace_table"], name) { return r.word }
+	return opt.Range{lo: opt.MIN, hi: opt.MAX}
+}
+
+fn rr_call(r Prog, f RrFunc, i ir.Inst, b int, k int) {
+	args := i.args or []
+	if i.x < 0 {
+		if i.d >= 0 { reg(r, f, i.d, f.ranges.full) }
+	} else if g := r.funcs[i.x] {
+		if !g.open && !g.pinned {
+			for n, a in args {
+				j := rr_join(g.params[n], opt.op_at(f.ranges, a, b, k))
+				if !same(j, g.params[n]) {
+					g.params[n] = j
+					r.changed = true
+				}
+			}
+		}
+		if i.d >= 0 { reg(r, f, i.d, g.ret) }
+	} else if i.d >= 0 {
+		reg(r, f, i.d, known(r, r.p.cx.names[i.x]))
+	}
+	// An error is a text.
+	if i.y >= 0 { reg(r, f, i.y, r.word) }
+}
+
+fn rr_inst(r Prog, f RrFunc, fn_ ir.Func, i ir.Inst, b int, k int) {
+	op := i.op
+	if op == ir.IR_CALL {
+		rr_call(r, f, i, b, k)
+		return
+	}
+	if op == ir.IR_STOREG {
+		r.globals[i.x] = note(r, r.globals[i.x], opt.op_at(f.ranges, i.a, b, k))
+		return
+	}
+	if op == ir.IR_RET {
+		if i.x == 1 { f.ret = note(r, f.ret, opt.op_at(f.ranges, i.a, b, k)) }
+		return
+	}
+	if i.d < 0 { return }
+	kind := ir.IK_ANY
+	if i.d < len(fn_.kinds) { kind = fn_.kinds[i.d] }
+	if op == ir.IR_LOADG {
+		reg(r, f, i.d, r.globals[i.x])
+	} else if op == ir.IR_STATIC || op == ir.IR_FNADDR || (op == ir.IR_LOAD && (i.sub == ir.IS_BUF || i.sub == ir.IS_REF || (i.sub == ir.IS_Q8 && kind == ir.IK_ADDRESS))) {
+		reg(r, f, i.d, r.word)
+	} else if op == ir.IR_LOAD && i.sub == ir.IS_LEN {
+		reg(r, f, i.d, opt.Range{lo: 0, hi: 2147483647})
+	} else if op == ir.IR_LOAD && (i.sub == ir.IS_Q8 || i.sub == ir.IS_OBJ) && kind == ir.IK_BYTE {
+		reg(r, f, i.d, opt.Range{lo: 0, hi: 255})
+	} else if op == ir.IR_UN && (i.sub == ir.IU_F2I || i.sub == ir.IU_I2F || i.sub == ir.IU_SQRT || i.sub == ir.IU_FNEG) {
+		reg(r, f, i.d, f.ranges.full)
+	} else {
+		x := opt.result(f.ranges, i, b, k)
+		// The type says it even when the way there does not.
+		if kind == ir.IK_ADDRESS && (x.lo < 0 || x.hi > 4294967295) { x = r.word }
+		if kind == ir.IK_BYTE && (x.lo < 0 || x.hi > 255) { x = opt.Range{lo: 0, hi: 255} }
+		reg(r, f, i.d, x)
+	}
+}
+
+fn note(r Prog, old opt.Range, new opt.Range) opt.Range {
+	j := rr_join(old, new)
+	if !same(old, j) { r.changed = true }
+	return j
+}
+
+// The ranges of a program. `open` lists the functions that the generator calls with any
+// values, `words` those that machine code calls with words of 32 bits.
+fn program(p back.Prog, open []int, words []int) Prog {
+	empty := opt.Range{lo: opt.MAX, hi: opt.MIN}
+	r := Prog{p: p, funcs: [], globals: make([]opt.Range, 0), empty: empty, word: opt.Range{lo: 0, hi: 4294967295}}
+	// Globals are 0 at the start.
+	for _ in p.cx.prog.global_names { append(r.globals, opt.Range{}) }
+	for i, of in p.funcs {
+		append(r.funcs, none)
+		if !p.keep[i] { continue }
+		if f := of {
+			c := opt.new_ranges(f)
+			for v in 0..f.nv { c.base[v] = empty }
+			params := make([]opt.Range, 0)
+			for _ in f.params { append(params, empty) }
+			r.funcs[i] = RrFunc{ranges: c, params: params, ret: empty, open: contains(open, i)}
+		}
+	}
+	// Functions that are values.
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			for b in f.blocks {
+				for k in b.insts {
+					to := -1
+					if k.op == ir.IR_FNADDR { to = k.x }
+					if k.op == ir.IR_STATIC && p.cx.statics.kinds[k.x] == lower.LS_FUNC { to = p.cx.statics.nums[k.x] }
+					if to >= 0 {
+						if g := r.funcs[to] {
+							g.open = true
+							g.tabled = true
+						}
+					}
+				}
+			}
+		}
+	}
+	for of in r.funcs {
+		if f := of {
+			if f.open {
+				for k in 0..len(f.params) { f.params[k] = f.ranges.full }
+			}
+		}
+	}
+	for i in words {
+		if f := r.funcs[i] {
+			f.pinned = true
+			for k in 0..len(f.params) { f.params[k] = r.word }
+		}
+	}
+	uses := make([]int, 0)
+	r.changed = true
+	while r.changed {
+		r.changed = false
+		for i, of in p.funcs {
+			if f := r.funcs[i] {
+				f.ranges.budget = 200000
+				if form := of {
+					for k, v in form.params {
+						kind := ir.IK_ANY
+						if v < len(form.kinds) { kind = form.kinds[v] }
+						x := f.params[k]
+						if kind == ir.IK_ADDRESS && !is_empty(x) && (x.lo < 0 || x.hi > 4294967295) { x = r.word }
+						reg(r, f, v, x)
+					}
+					for b, blk in form.blocks {
+						for k, inst in blk.insts {
+							if ready(r, f, inst, uses) { rr_inst(r, f, form, inst, b, k) }
+						}
+					}
+				}
+			}
+		}
+	}
+	return r
+}

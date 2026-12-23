@@ -1,0 +1,244 @@
+// ARM64 machine code of the primitives that Lychee cannot express, on Linux. The names are those of back.is_stub.
+//
+// The atomic operations are complete barriers, as those of x86-64 are: the exclusive load
+// takes what is after it, the exclusive store what is before it, and dmb ish lets no later load
+// go before the store. What that leaves open is in docs/ARM64.md, "Order of memory".
+
+import "../native"
+
+// What a stub needs of an address that is known at the end: where its adrp is, and AN_.
+const AN_NONE = 0
+const AN_CODE = 1
+const AN_TRACE = 2
+const AN_STOP = 3
+
+fn is_stub(name str) bool {
+	at := find(name, "[")
+	if at >= 0 { name = name[..at] }
+	return contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__sigreturn", "__clone", "__exit_thread", "__arm_copy", "__arm_fill", "__get_shared", "__set_shared"], name)
+}
+
+const DMB_ISH = 0xD5033BBF
+
+fn an_ret(a native.Asm) {
+	w(a, 0xD65F03C0)
+}
+
+fn svc(a native.Asm, number int) {
+	mov_i(a, 8, number)
+	w(a, 0xD4000001)
+}
+
+// The loop of an atomic operation on [x0]: the old value goes to x3; `new` makes the new one of
+// it in the register it returns.
+fn atomic(a native.Asm, new fn(native.Asm) int) {
+	again := native.label(a)
+	native.bind(a, again)
+	// ldaxr x3, [x0]
+	w(a, 0xC85FFC03)
+	r := new(a)
+	// stlxr w4, r, [x0]; cbnz w4, again
+	w(a, 0xC804FC00 | r)
+	am_if(a, 0x35000004, 1 << 24, false, again)
+	w(a, DMB_ISH)
+	mov(a, 0, 3)
+	an_ret(a)
+}
+
+// The registers that a function keeps, below each other at the stack pointer, 20 words.
+fn an_saves(a native.Asm, load bool) {
+	x := AP_STORE
+	d := AP_STORE_D
+	if load {
+		x = AP_LOAD
+		d = AP_LOAD_D
+	}
+	for k in 0..6 { am_pair(a, x, 19 + 2 * k, 20 + 2 * k, AR_SP, 16 * k) }
+	for k in 0..4 { am_pair(a, d, 8 + 2 * k, 9 + 2 * k, AR_SP, 96 + 16 * k) }
+}
+
+// The end of __guard and __unwind: x9 is the recover point, r what goes into rec[8].
+fn leave(a native.Asm, r int) {
+	am_mem(a, AL_X, 9, AR_SP, 160)
+	am_mem(a, AS_X, r, 9, 8)
+	an_saves(a, true)
+	rri(a, AO_ADD, AR_SP, AR_SP, 176)
+	an_ret(a)
+}
+
+// Forward, as `rep movsb`: x0 to, x1 from, x2 count. Changes x0 to x6.
+fn an_copy(a native.Asm) {
+	bytes := native.label(a)
+	small := native.label(a)
+	big := native.label(a)
+	done := native.label(a)
+	// When the target starts inside the source, each byte has to see the ones copied before.
+	rrr(a, AO_SUB, 3, 0, 1, 0)
+	am_cmp(a, 3, 2)
+	bcond(a, 3, false, bytes)
+	rri(a, AO_SUBS, 2, 2, 32)
+	bcond(a, 3, false, small)
+	native.bind(a, big)
+	pair_post(a, AP_LOAD, 3, 4, 1, 16)
+	pair_post(a, AP_LOAD, 5, 6, 1, 16)
+	pair_post(a, AP_STORE, 3, 4, 0, 16)
+	pair_post(a, AP_STORE, 5, 6, 0, 16)
+	rri(a, AO_SUBS, 2, 2, 32)
+	bcond(a, 2, false, big)
+	// The bits of the count that are left are those of what remains.
+	native.bind(a, small)
+	l16 := native.label(a)
+	tbz(a, 2, 4, false, l16)
+	pair_post(a, AP_LOAD, 3, 4, 1, 16)
+	pair_post(a, AP_STORE, 3, 4, 0, 16)
+	native.bind(a, l16)
+	for k in [3, 2, 1, 0] {
+		skip := native.label(a)
+		tbz(a, 2, k, false, skip)
+		mem_post(a, 0x38400000 | (k << 30), 3, 1, 1 << k)
+		mem_post(a, 0x38000000 | (k << 30), 3, 0, 1 << k)
+		native.bind(a, skip)
+	}
+	an_ret(a)
+	native.bind(a, bytes)
+	cbz(a, 2, false, false, done)
+	mem_post(a, AL_B, 3, 1, 1)
+	mem_post(a, AS_B, 3, 0, 1)
+	rri(a, AO_SUB, 2, 2, 1)
+	b(a, bytes)
+	native.bind(a, done)
+	an_ret(a)
+}
+
+// x0 to, x1 count, x2 the byte.
+fn fill(a native.Asm) {
+	small := native.label(a)
+	big := native.label(a)
+	logic_i(a, AO_AND, 2, 2, bitmask(255))
+	for k in [8, 16, 32] { rrr(a, AO_ORR, 2, 2, 2, k) }
+	rri(a, AO_SUBS, 1, 1, 32)
+	bcond(a, 3, false, small)
+	native.bind(a, big)
+	pair_post(a, AP_STORE, 2, 2, 0, 16)
+	pair_post(a, AP_STORE, 2, 2, 0, 16)
+	rri(a, AO_SUBS, 1, 1, 32)
+	bcond(a, 2, false, big)
+	native.bind(a, small)
+	l16 := native.label(a)
+	tbz(a, 1, 4, false, l16)
+	pair_post(a, AP_STORE, 2, 2, 0, 16)
+	native.bind(a, l16)
+	for k in [3, 2, 1, 0] {
+		skip := native.label(a)
+		tbz(a, 1, k, false, skip)
+		mem_post(a, 0x38000000 | (k << 30), 2, 0, 1 << k)
+		native.bind(a, skip)
+	}
+	an_ret(a)
+}
+
+// Appends the code of a stub. Returns what the two instructions at its start are the address
+// of, for the caller to fill in.
+fn an_stub(a native.Asm, name str, nglobals int) int {
+	at := find(name, "[")
+	if at >= 0 { name = name[..at] }
+	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" {
+		address(a, 0)
+		an_ret(a)
+		if name == "__code_start" { return AN_CODE }
+		if name == "__trace_table" { return AN_TRACE }
+		return AN_STOP
+	}
+	if name == "__setgb" {
+		mov(a, AR_GLOBALS, 0)
+		an_ret(a)
+	} else if name == "__gsize" {
+		mov_i(a, 0, nglobals * 8)
+		an_ret(a)
+	} else if name == "__xchg" {
+		atomic(a, _ => 1)
+	} else if name == "__xadd" {
+		atomic(a, b => {
+			rrr(b, AO_ADD, 5, 3, 1, 0)
+			return 5
+		})
+	} else if name == "__cas" {
+		out := native.label(a)
+		again := native.label(a)
+		native.bind(a, again)
+		w(a, 0xC85FFC03)
+		am_cmp(a, 3, 1)
+		bcond(a, 1, false, out)
+		w(a, 0xC804FC02)
+		am_if(a, 0x35000004, 1 << 24, false, again)
+		native.bind(a, out)
+		w(a, DMB_ISH)
+		mov(a, 0, 3)
+		an_ret(a)
+	} else if name == "__get_shared" {
+		// ldar x0, [x0]
+		w(a, 0xC8DFFC00)
+		an_ret(a)
+	} else if name == "__set_shared" {
+		// stlr x1, [x0]
+		w(a, 0xC89FFC01)
+		an_ret(a)
+	} else if name == "__pause" {
+		// yield
+		w(a, 0xD503203F)
+		an_ret(a)
+	} else if name == "__sp" {
+		mov_sp(a, 0, AR_SP)
+		an_ret(a)
+	} else if name == "__pc" {
+		mov(a, 0, AR_LR)
+		an_ret(a)
+	} else if name == "__guard" {
+		// __guard(rec, f, a): what a function keeps and rec go on the stack, the stack pointer
+		// into rec[0]; then f(a, f). A normal return puts 0 into rec[8], and __unwind(rec) comes
+		// back from anywhere deeper with 1 there and the result 0.
+		rri(a, AO_SUB, AR_SP, AR_SP, 176)
+		an_saves(a, false)
+		am_mem(a, AS_X, 0, AR_SP, 160)
+		mov_sp(a, 9, AR_SP)
+		am_mem(a, AS_X, 9, 0, 0)
+		mov(a, 0, 2)
+		am_mem(a, AL_X, AR_S0, 1, 0)
+		w(a, 0xD63F0000 | (AR_S0 << 5))
+		leave(a, AR_ZR)
+	} else if name == "__unwind" {
+		am_mem(a, AL_X, 9, 0, 0)
+		mov_sp(a, AR_SP, 9)
+		mov_i(a, 10, 1)
+		mov_i(a, 0, 0)
+		leave(a, 10)
+	} else if name == "__sigreturn" {
+		svc(a, 139)
+	} else if name == "__clone" {
+		// __clone(flags, stack, tid, entry). The system takes the place of the thread pointer
+		// before that of the word it clears. The new thread starts on the given stack, whose
+		// first word is its record, and calls the entry function, which never returns.
+		child := native.label(a)
+		mov(a, 9, 3)
+		mov(a, 4, 2)
+		mov_i(a, 3, 0)
+		svc(a, 220)
+		cbz(a, 0, false, false, child)
+		an_ret(a)
+		native.bind(a, child)
+		am_mem(a, AL_X, 0, AR_SP, 0)
+		w(a, 0xD63F0000 | (9 << 5))
+		w(a, 0xD4200000)
+	} else if name == "__exit_thread" {
+		// munmap of the stack of the running thread, then exit: no access to it in between.
+		svc(a, 215)
+		mov_i(a, 0, 0)
+		svc(a, 93)
+	} else if name == "__arm_copy" {
+		an_copy(a)
+	} else {
+		assert name == "__arm_fill"
+		fill(a)
+	}
+	return AN_NONE
+}

@@ -1,0 +1,407 @@
+// Machine code of one RISC-V function: frame, moves around calls, and jumps of the right size.
+
+// Places in the code that need an address from elsewhere.
+// `jal ra` to function to
+const RX_CALL = 0
+// `jal t0` to a short helper: RH_ constants
+const RX_HELPER = 1
+// lui and addi for the address of the code of function to; reg is the register
+const RX_FUNC = 2
+// lui and addi for a place of the image: RA_ constants of stubs.lych
+const RX_IMAGE = 3
+
+const RH_RETAIN = 0
+const RH_RELEASE = 1
+const RH_TRAP = 2
+
+struct Fix {
+	at int
+	kind int
+	to int
+	reg int
+}
+
+struct Code {
+	name str
+	bytes []byte
+	frame int
+	fixes []Fix
+	// offset of the instruction after a call << 32 | packed place
+	sites []int
+	// constants that are loaded from memory (Xtensa)
+	lits []Lit
+}
+
+struct Lit {
+	// 0: the number v; 1: the address of the code of function v; 2: a place of the image
+	kind int
+	v int
+}
+
+// What the code of a function needs from the whole program.
+struct Host {
+	// address of static object n
+	static_addr fn(int) int
+	// offset of global n from gp
+	global_at fn(int) int
+	// number of a message (a static) for the trap helper
+	message fn(int) int
+}
+
+// A branch whose size is not known yet: it stands before byte `at` of the code without branches.
+struct Jump {
+	at int
+	op int
+	a int
+	b int
+	label int
+	size int
+}
+
+struct Emit {
+	h Host
+	loc []int
+	al Alloc
+	frame int
+	out []byte
+	jumps []Jump
+	// per label: the byte it stands before, and how many branches come before it
+	label_at []int
+	label_after []int
+	fixes []Fix
+	// how many branches come before each fix and site
+	fix_after []int
+	sites []int
+	site_after []int
+	lits []Lit
+}
+
+fn home(e Emit, v int) int {
+	if v < 32 { return v }
+	return e.loc[v]
+}
+
+fn rv_op(e Emit, op int, d int, a int, b int, imm int) {
+	put(e.out, op, d, a, b, imm)
+}
+
+fn fix(e Emit, kind int, to int, reg int) {
+	append(e.fixes, Fix{at: len(e.out), kind: kind, to: to, reg: reg})
+	append(e.fix_after, len(e.jumps))
+}
+
+fn jump_to(e Emit, op int, a int, b int, label int) {
+	append(e.jumps, Jump{at: len(e.out), op: op, a: a, b: b, label: label, size: 2})
+}
+
+// ---- the frame ----
+
+fn slot_at(e Emit, home int) int {
+	return 4 * (max(e.al.extra, 0) + home - SLOT)
+}
+
+fn load_frame(e Emit, r int, off int) {
+	if fits(off) {
+		rv_op(e, LW, r, 2, 0, off)
+		return
+	}
+	put_li(e.out, r, off)
+	rv_op(e, ADD, r, r, 2, 0)
+	rv_op(e, LW, r, r, 0, 0)
+}
+
+fn store_frame(e Emit, r int, off int) {
+	if fits(off) {
+		rv_op(e, SW, 0, 2, r, off)
+		return
+	}
+	put_li(e.out, LINK, off)
+	rv_op(e, ADD, LINK, LINK, 2, 0)
+	rv_op(e, SW, 0, LINK, r, 0)
+}
+
+fn fits(v int) bool {
+	return v >= -2048 && v <= 2047
+}
+
+// The register that holds v, which may first come from the frame into scratch.
+fn rv_in(e Emit, v int, scratch int) int {
+	h := home(e, v)
+	if h < 32 { return h }
+	load_frame(e, scratch, slot_at(e, h))
+	return scratch
+}
+
+// The register that receives d, and what stores it when d lives in the frame.
+fn dest(e Emit, d int) int {
+	h := home(e, d)
+	if h >= SLOT || h < 0 { return T5 }
+	return h
+}
+
+fn done(e Emit, d int) {
+	h := home(e, d)
+	if h >= SLOT { store_frame(e, T5, slot_at(e, h)) }
+}
+
+fn saved_list(al Alloc) []int {
+	return filter(al.bank.callee, r => (al.saved >> r) & 1 != 0)
+}
+
+fn frame_size(al Alloc) int {
+	words := max(al.extra, 0) + al.slots
+	for r in saved_list(al) { words += 1 }
+	if words == 0 && !al.calls { return 0 }
+	return (4 * (words + 1) + 15) & -16
+}
+
+// The return address goes to the highest word of the frame, the saved registers below it. The
+// first instruction makes the frame, or its upper part when it is large.
+fn rv_top(e Emit) int {
+	return min(e.frame, 512)
+}
+
+// The start of a program has the last 128 bytes of the stack watched for writes, because
+// writing below the RAM may do nothing. So every 128 bytes that the stack grows are written
+// once: by the return address, and in a large frame by stores without another purpose.
+fn prologue(e Emit) {
+	if e.frame == 0 { return }
+	top := rv_top(e)
+	rv_op(e, ADDI, 2, 2, 0, -top)
+	rv_op(e, SW, 0, 2, 1, top - 4)
+	if e.frame > top {
+		put_li(e.out, T5, top - e.frame)
+		rv_op(e, ADD, 2, 2, T5, 0)
+	}
+	at := e.frame - 4 - 128
+	while at >= 0 {
+		store_frame(e, 1, at)
+		at -= 128
+	}
+	for k, r in saved_list(e.al) { store_frame(e, r, e.frame - 8 - 4 * k) }
+}
+
+fn epilogue(e Emit) {
+	if e.frame != 0 {
+		top := rv_top(e)
+		for k, r in saved_list(e.al) { load_frame(e, r, e.frame - 8 - 4 * k) }
+		if e.frame > top {
+			put_li(e.out, T5, e.frame - top)
+			rv_op(e, ADD, 2, 2, T5, 0)
+		}
+		rv_op(e, LW, 1, 2, 0, top - 4)
+		rv_op(e, ADDI, 2, 2, 0, top)
+	}
+	// ret
+	half(e.out, 0x8082)
+}
+
+// ---- moves ----
+
+// Moves between registers as if all at once.
+fn shuffle(e Emit, dst []int, src []int) {
+	while len(dst) > 0 {
+		done := false
+		for k in 0..len(dst) {
+			if !contains(src, dst[k]) || dst[k] == src[k] {
+				if dst[k] != src[k] { rv_op(e, MV, dst[k], src[k], 0, 0) }
+				remove(dst, k)
+				remove(src, k)
+				done = true
+				break
+			}
+		}
+		if done { continue }
+		// A circle: one value waits in the scratch register.
+		rv_op(e, MV, T6, src[0], 0, 0)
+		src[0] = T6
+	}
+}
+
+// Words into the argument registers, and beyond them to the bottom of the frame.
+fn pass(e Emit, args []int, stack bool) {
+	dst := make([]int, 0)
+	src := make([]int, 0)
+	for k, a in args {
+		if k >= 8 && stack { store_frame(e, rv_in(e, a, T5), 4 * (k - 8)) }
+	}
+	for k, a in args {
+		if k < 8 && home(e, a) < 32 {
+			append(dst, 10 + k)
+			append(src, home(e, a))
+		}
+	}
+	shuffle(e, dst, src)
+	for k, a in args {
+		if k < 8 && home(e, a) >= 32 { load_frame(e, 10 + k, slot_at(e, home(e, a))) }
+	}
+}
+
+// Words from the argument registers, and with `stack` from the frame of the caller, to their homes.
+fn receive(e Emit, rets []int, stack bool) {
+	dst := make([]int, 0)
+	src := make([]int, 0)
+	for k, r in rets {
+		h := home(e, r)
+		if k >= 8 || h < 0 { continue }
+		if h >= 32 {
+			store_frame(e, 10 + k, slot_at(e, h))
+		} else {
+			append(dst, h)
+			append(src, 10 + k)
+		}
+	}
+	shuffle(e, dst, src)
+	for k, r in rets {
+		if k < 8 || !stack || home(e, r) < 0 { continue }
+		load_frame(e, dest(e, r), e.frame + 4 * (k - 8))
+		done(e, r)
+	}
+}
+
+// ---- instructions ----
+
+fn rv_inst(e Emit, i Inst) {
+	op := i.op
+	if op == LABEL {
+		e.label_at[i.x] = len(e.out)
+		e.label_after[i.x] = len(e.jumps)
+	} else if is_branch(op) {
+		a := rv_in(e, i.a, T5)
+		b := rv_in(e, i.b, T6)
+		// The short form compares with x0 on the right.
+		if a == 0 && op <= BNE { jump_to(e, op, b, a, i.x) } else { jump_to(e, op, a, b, i.x) }
+	} else if op == J {
+		jump_to(e, op, 0, 0, i.x)
+	} else if op == SW || op == SB {
+		a := rv_in(e, i.a, T5)
+		rv_op(e, op, 0, a, rv_in(e, i.b, T6), i.imm)
+	} else if op == LI {
+		put_li(e.out, dest(e, i.d), i.imm)
+		done(e, i.d)
+	} else if op == LS {
+		f := e.h.static_addr
+		put_li(e.out, dest(e, i.d), f(i.x))
+		done(e, i.d)
+	} else if op == LF {
+		fix(e, RX_FUNC, i.x, dest(e, i.d))
+		put_address(e.out, dest(e, i.d))
+		done(e, i.d)
+	} else if op == LG || op == SG {
+		f := e.h.global_at
+		off := f(i.x) + i.imm
+		// More than 256 globals do not occur.
+		assert fits(off)
+		if op == SG {
+			rv_op(e, SW, 0, 3, rv_in(e, i.b, T5), off)
+		} else {
+			rv_op(e, LW, dest(e, i.d), 3, 0, off)
+			done(e, i.d)
+		}
+	} else if op == CALL {
+		rv_call(e, i)
+	} else if op == ENTER {
+		prologue(e)
+		receive(e, i.rets, true)
+	} else if op == RET {
+		pass(e, i.args, false)
+		epilogue(e)
+	} else if op == RETAIN || op == RELEASE {
+		a := rv_in(e, i.a, T6)
+		if a != T6 { rv_op(e, MV, T6, a, 0, 0) }
+		fix(e, RX_HELPER, op - RETAIN, 0)
+		word(e.out, 0)
+	} else if op == TRAP {
+		f := e.h.message
+		fix(e, RX_HELPER, RH_TRAP, 0)
+		word(e.out, 0)
+		half(e.out, f(i.x))
+		word(e.out, i.imm)
+	} else if op == RAW {
+		word(e.out, i.imm)
+	} else {
+		a := rv_in(e, i.a, T5)
+		b := 0
+		if reads_b(op) { b = rv_in(e, i.b, T6) }
+		rv_op(e, op, dest(e, i.d), a, b, i.imm)
+		done(e, i.d)
+	}
+}
+
+fn rv_call(e Emit, i Inst) {
+	if i.x < 0 {
+		// The address waits in t0 while the arguments move.
+		a := rv_in(e, i.a, LINK)
+		for k, v in i.args {
+			if k >= 8 { store_frame(e, rv_in(e, v, T5), 4 * (k - 8)) }
+		}
+		if a != LINK { rv_op(e, MV, LINK, a, 0, 0) }
+		pass(e, i.args[..min(8, len(i.args))], false)
+		// c.jalr t0
+		half(e.out, 0x9002 | (LINK << 7))
+	} else {
+		pass(e, i.args, true)
+		fix(e, RX_CALL, i.x, 0)
+		word(e.out, 0)
+	}
+	if i.imm & 0xFFFFF != 0 {
+		append(e.sites, len(e.out) << 32 | i.imm)
+		append(e.site_after, len(e.jumps))
+	}
+	receive(e, i.rets, false)
+}
+
+// ---- jumps ----
+
+// The bytes that a jump over a distance takes, and the jump itself.
+fn any_size(j Jump, off int) int {
+	if j.op == J { return jump_size(off) }
+	return branch_size(j.op, j.a, j.b, off)
+}
+
+fn put_any(out []byte, j Jump, off int) {
+	if j.op == J { put_jump(out, off, j.size) } else { put_branch(out, j.op, j.a, j.b, off, j.size) }
+}
+
+// Finds the sizes of the branches, the smallest first, and puts them into the code.
+fn finish(e Emit, name str, size_of fn(Jump, int) int, put fn([]byte, Jump, int)) Code {
+	n := len(e.jumps)
+	// Bytes of the branches before branch k.
+	before := make([]int, n + 1)
+	grown := true
+	while grown {
+		grown = false
+		for k in 0..n { before[k + 1] = before[k] + e.jumps[k].size }
+		for k, j in e.jumps {
+			off := e.label_at[j.label] + before[e.label_after[j.label]] - j.at - before[k]
+			size := size_of(j, off)
+			if size > j.size {
+				j.size = size
+				grown = true
+			}
+		}
+	}
+	out := make([]byte, 0)
+	at := 0
+	for k, j in e.jumps {
+		while at < j.at {
+			append(out, e.out[at])
+			at += 1
+		}
+		off := e.label_at[j.label] + before[e.label_after[j.label]] - j.at - before[k]
+		put(out, j, off)
+	}
+	while at < len(e.out) {
+		append(out, e.out[at])
+		at += 1
+	}
+	for k, x in e.fixes { x.at += before[e.fix_after[k]] }
+	for k, x in e.sites { e.sites[k] = x + (before[e.site_after[k]] << 32) }
+	return Code{name: name, bytes: out, frame: e.frame, fixes: e.fixes, sites: e.sites, lits: e.lits}
+}
+
+fn rv_emit(h Host, f RvFunc, al Alloc) Code {
+	e := Emit{h: h, loc: al.loc, al: al, frame: frame_size(al), out: [], label_at: make([]int, f.labels), label_after: make([]int, f.labels)}
+	for i in f.code { rv_inst(e, i) }
+	return finish(e, f.name, any_size, put_any)
+}

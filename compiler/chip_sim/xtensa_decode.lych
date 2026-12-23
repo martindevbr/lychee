@@ -1,0 +1,289 @@
+// Decodes instructions of Xtensa LX7, for the simulator. Written from the manual and not from xtensa/enc.lych, so that each checks the other.
+//
+// Only the instructions that xtensa/emit.lych and xtensa/stubs.lych can write: another one is an
+// exception in the simulator, which the chip may know.
+
+// Kinds of instructions, in groups that xtensa.lych tells apart by their number.
+// memory: t and the address s + imm
+const XD_L32I = 1
+const XD_L8UI = 2
+const XD_S32I = 3
+const XD_S8I = 4
+const XD_L32R = 5
+// d = a op b, or a op imm
+const XD_ADD = 10
+const XD_ADDI = 11
+const XD_MOVI = 12
+const XD_OR = 13
+const XD_AND = 14
+const XD_XOR = 15
+const XD_SUB = 16
+const XD_ADDX = 17
+const XD_NEG = 18
+const XD_SLLI = 19
+const XD_SRLI = 20
+const XD_SRAI = 21
+const XD_EXTUI = 22
+const XD_SLL = 23
+const XD_SRL = 24
+const XD_SRA = 25
+const XD_SRC = 26
+const XD_MULL = 27
+const XD_MULUH = 28
+const XD_MULSH = 29
+const XD_QUOU = 30
+const XD_QUOS = 31
+const XD_REMU = 32
+const XD_REMS = 33
+const XD_MINU = 34
+const XD_NSAU = 35
+const XD_MOVEQZ = 36
+const XD_MOVNEZ = 37
+// SAR = s, 32 - s, imm
+const XD_SSR = 40
+const XD_SSL = 41
+const XD_SSAI = 42
+// branches over imm, a against b or the constant in b
+const XD_BEQ = 50
+const XD_BNE = 51
+const XD_BLT = 52
+const XD_BGE = 53
+const XD_BLTU = 54
+const XD_BGEU = 55
+const XD_BNONE = 56
+const XD_BANY = 57
+const XD_BEQC = 58
+const XD_BNEC = 59
+const XD_BLTC = 60
+const XD_BGEC = 61
+const XD_BLTUC = 62
+const XD_BGEUC = 63
+// on bit b of a
+const XD_BBC = 64
+const XD_BBS = 65
+// jumps
+const XD_J = 70
+const XD_JX = 71
+const XD_CALL0 = 72
+const XD_CALLX0 = 73
+const XD_RET = 74
+// the rest
+const XD_RSR = 80
+const XD_WSR = 81
+const XD_SYSCALL = 82
+const XD_WAITI = 83
+// memw, rsync and others without an effect here
+const XD_SYNC = 84
+const XD_NONE = 0
+
+struct XdInst {
+	op int
+	d int
+	a int
+	b int
+	imm int
+	size int
+}
+
+fn _field(w int, hi int, lo int) int {
+	return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
+}
+
+fn _sign(v int, n int) int {
+	return (v << (64 - n)) >> (64 - n)
+}
+
+// The constants of beqi and the like, and of bltui and bgeui.
+fn _b4const(k int, unsigned bool) int {
+	if unsigned && k == 0 { return 32768 }
+	if unsigned && k == 1 { return 65536 }
+	return [-1, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 32, 64, 128, 256][k]
+}
+
+fn _short(w int) XdInst {
+	r := _field(w, 15, 12)
+	s := _field(w, 11, 8)
+	t := _field(w, 7, 4)
+	i := XdInst{size: 2}
+	op0 := w & 15
+	if op0 == 8 || op0 == 9 {
+		i.op = [XD_L32I, XD_S32I][op0 - 8]
+		i.d = t
+		i.a = s
+		i.imm = r * 4
+	} else if op0 == 10 {
+		i.op = XD_ADD
+		i.d = r
+		i.a = s
+		i.b = t
+	} else if op0 == 11 {
+		i.op = XD_ADDI
+		i.d = r
+		i.a = s
+		i.imm = t
+		if t == 0 { i.imm = -1 }
+	} else if op0 == 12 {
+		i.d = s
+		i.a = s
+		if t < 8 {
+			i.op = XD_MOVI
+			i.imm = (t << 4) | r
+			if i.imm >= 96 { i.imm -= 128 }
+		} else {
+			i.op = [XD_BEQC, XD_BNEC][(t >> 2) & 1]
+			i.imm = (((t & 3) << 4) | r) + 4
+		}
+	} else if op0 == 13 && r == 0 {
+		i.op = XD_OR
+		i.d = t
+		i.a = s
+		i.b = s
+	} else if w & 0xFFFF == 0xF00D {
+		i.op = XD_RET
+	}
+	return i
+}
+
+// op0 = 0: arithmetic and system.
+fn _qrst(w int, i XdInst) {
+	op1 := _field(w, 19, 16)
+	op2 := _field(w, 23, 20)
+	r := _field(w, 15, 12)
+	s := _field(w, 11, 8)
+	t := _field(w, 7, 4)
+	i.d = r
+	i.a = s
+	i.b = t
+	if op1 == 0 {
+		if op2 == 0 {
+			if r == 0 && s == 0 && t == 8 { i.op = XD_RET }
+			if r == 0 && t == 10 { i.op = XD_JX }
+			if r == 0 && t == 12 { i.op = XD_CALLX0 }
+			if r == 2 && s == 0 { i.op = XD_SYNC }
+			if r == 5 && s == 0 && t == 0 { i.op = XD_SYSCALL }
+			if r == 7 && t == 0 { i.op = XD_WAITI }
+			return
+		}
+		if op2 == 4 {
+			if r == 0 && t == 0 { i.op = XD_SSR }
+			if r == 1 && t == 0 { i.op = XD_SSL }
+			if r == 4 && t < 2 {
+				i.op = XD_SSAI
+				i.imm = (t << 4) | s
+			}
+			if r == 15 {
+				i.op = XD_NSAU
+				i.d = t
+			}
+			return
+		}
+		if op2 == 6 && s == 0 { i.op = XD_NEG }
+		if op2 >= 1 && op2 <= 3 { i.op = [XD_AND, XD_OR, XD_XOR][op2 - 1] }
+		if op2 == 8 { i.op = XD_ADD }
+		if op2 >= 9 && op2 <= 11 {
+			i.op = XD_ADDX
+			i.imm = op2 - 8
+		}
+		if op2 == 12 { i.op = XD_SUB }
+	} else if op1 == 1 {
+		if op2 <= 1 {
+			i.op = XD_SLLI
+			i.imm = 32 - ((op2 << 4) | t)
+		} else if op2 <= 3 {
+			i.op = XD_SRAI
+			i.a = t
+			i.imm = ((op2 & 1) << 4) | s
+		} else if op2 == 4 {
+			i.op = XD_SRLI
+			i.a = t
+			i.imm = s
+		} else if op2 == 8 {
+			i.op = XD_SRC
+		} else if op2 == 9 && s == 0 {
+			i.op = XD_SRL
+		} else if op2 == 10 && t == 0 {
+			i.op = XD_SLL
+		} else if op2 == 11 && s == 0 {
+			i.op = XD_SRA
+		}
+	} else if op1 == 2 {
+		i.op = [0, 0, 0, 0, 0, 0, 0, 0, XD_MULL, 0, XD_MULUH, XD_MULSH, XD_QUOU, XD_QUOS, XD_REMU, XD_REMS][op2]
+	} else if op1 == 3 {
+		i.op = [XD_RSR, XD_WSR, 0, 0, 0, 0, XD_MINU, 0, XD_MOVEQZ, XD_MOVNEZ, 0, 0, 0, 0, 0, 0][op2]
+		if op2 <= 1 {
+			i.imm = (r << 4) | s
+			i.d = t
+			i.a = t
+		}
+	} else if op1 == 4 || op1 == 5 {
+		i.op = XD_EXTUI
+		i.a = t
+		i.b = op2 + 1
+		i.imm = ((op1 & 1) << 4) | s
+	}
+}
+
+// The instruction whose first bytes are the lowest ones of w.
+fn xd_decode(w int) XdInst {
+	op0 := w & 15
+	if op0 >= 8 { return _short(w) }
+	i := XdInst{size: 3}
+	r := _field(w, 15, 12)
+	s := _field(w, 11, 8)
+	t := _field(w, 7, 4)
+	imm8 := _field(w, 23, 16)
+	if op0 == 0 {
+		_qrst(w, i)
+	} else if op0 == 1 {
+		i.op = XD_L32R
+		i.d = t
+		i.imm = (_field(w, 23, 8) << 2) - 262144
+	} else if op0 == 2 {
+		i.d = t
+		i.a = s
+		i.imm = imm8
+		if r == 0 { i.op = XD_L8UI }
+		if r == 4 { i.op = XD_S8I }
+		if r == 2 || r == 6 {
+			i.op = [XD_L32I, XD_S32I][r >> 2]
+			i.imm = imm8 * 4
+		}
+		if r == 10 {
+			i.op = XD_MOVI
+			i.imm = _sign((s << 8) | imm8, 12)
+		}
+		if r == 12 || r == 13 {
+			i.op = XD_ADDI
+			i.imm = _sign(imm8, 8)
+			if r == 13 { i.imm = i.imm * 256 }
+		}
+	} else if op0 == 5 {
+		if t & 3 == 0 {
+			i.op = XD_CALL0
+			i.imm = _sign(_field(w, 23, 6), 18) * 4 + 4
+		}
+	} else if op0 == 6 {
+		n := t & 3
+		m := t >> 2
+		i.a = s
+		if n == 0 {
+			i.op = XD_J
+			i.imm = _sign(_field(w, 23, 6), 18) + 4
+		} else if n == 1 {
+			i.op = XD_BEQC + m
+			i.imm = _sign(_field(w, 23, 12), 12) + 4
+		} else if n == 2 || m >= 2 {
+			i.op = XD_BEQC + m
+			if n == 3 { i.op += 2 }
+			i.b = _b4const(r, n == 3)
+			i.imm = _sign(imm8, 8) + 4
+		}
+	} else if op0 == 7 {
+		i.op = [XD_BNONE, XD_BEQ, XD_BLT, XD_BLTU, 0, 0, XD_BBC, XD_BBC, XD_BANY, XD_BNE, XD_BGE, XD_BGEU, 0, 0, XD_BBS, XD_BBS][r]
+		i.a = s
+		i.b = t
+		if r & 6 == 6 { i.b = t | ((r & 1) << 4) }
+		i.imm = _sign(imm8, 8) + 4
+	}
+	return i
+}

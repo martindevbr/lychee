@@ -1,4 +1,4 @@
-"""Writes compiler/crypto_code.lych: the machine code of the primitives of std/crypto and
+"""Writes compiler/x64/crypto_code.lych: the machine code of the primitives of std/crypto and
 std/linalg, and of the sum of a list.
 
     python tools/gen_stubs.py             write them
@@ -2704,8 +2704,8 @@ def symbols(obj):
 
 
 def written():
-    """The code in compiler/crypto_code.lych, by routine."""
-    text = (ROOT / "compiler/crypto_code.lych").read_text(encoding="utf-8")
+    """The code in compiler/x64/crypto_code.lych, by routine."""
+    text = (ROOT / "compiler/x64/crypto_code.lych").read_text(encoding="utf-8")
     return {n.lower(): h.replace("\n", "") for n, h in re.findall(r'^const XC_(\w+) = "([0-9a-f\n]+)"', text, re.M)}
 
 
@@ -2731,7 +2731,7 @@ def main():
     out = {n: code[at["s_" + n] : at["e_" + n]].hex() for n in S}
     before = written()
     changed = [n for n in {**before, **out} if before.get(n) != out.get(n)]
-    print("%d routines, %d bytes; %s" % (len(out), sum(map(len, out.values())) // 2, "different from compiler/crypto_code.lych: " + ", ".join(changed) if changed else "the same as in compiler/crypto_code.lych"))
+    print("%d routines, %d bytes; %s" % (len(out), sum(map(len, out.values())) // 2, "different from compiler/x64/crypto_code.lych: " + ", ".join(changed) if changed else "the same as in compiler/x64/crypto_code.lych"))
     if a.check or not changed:
         return 1 if changed else 0
     note = "Written by tools/gen_stubs.py; do not edit. Machine code of the crypto and linear algebra primitives, in hex."
@@ -2739,7 +2739,7 @@ def main():
     ly = [f"// {note}"]
     for n, h in out.items():
         ly += ["", f"// {DOC[n]}", f'const XC_{n.upper()} = "' + "\n".join(h[i:i + 128] for i in range(0, len(h), 128)) + '"']
-    (ROOT / "compiler/crypto_code.lych").write_text("\n".join(ly) + "\n", encoding="utf-8", newline="\n")
+    (ROOT / "compiler/x64/crypto_code.lych").write_text("\n".join(ly) + "\n", encoding="utf-8", newline="\n")
     return 0
 
 

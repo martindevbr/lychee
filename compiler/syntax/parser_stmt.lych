@@ -1,0 +1,291 @@
+// Parser of statements and blocks.
+
+fn block(p Parser) !Block {
+	if !at_sym(p, '{') { fail px_fail(p, "expected '{', found ${px_describe(tok(p))}", "blocks always use braces") }
+	open := next(p).line
+	saved := p.no_struct
+	p.no_struct = false
+	b := Block{stmts: make([]Stmt, 0), inline: true, open: "", tail: p.no_lines}
+	if len(p.pending) > 0 && !p.pending[0].own_line {
+		b.open = p.pending[0].text
+		remove(p.pending, 0)
+		b.inline = false
+	}
+	while true {
+		if skip_nl(p) > 0 { b.inline = false }
+		if at_sym(p, '}') {
+			b.tail = take_tail(p, len(b.stmts) == 0)
+			next(p)
+			break
+		}
+		if kind(p) == TK_EOF { fail px_fail(p, "missing '}'", "") }
+		if p.recover && at_item(p) {
+			// An item at the start of a line ends every block still open.
+			t := tok(p)
+			if !any(p.skipped, d => d.line == t.line && d.col == t.col) { append(p.skipped, Diag{file: p.file, line: t.line, col: t.col, code: "E001", msg: "missing '}'", fix: "close the block that is still open above this line"}) }
+			break
+		}
+		if len(b.stmts) == 0 && tok(p).line != open { b.inline = false }
+		lead := take_lead(p, len(b.stmts) == 0)
+		s := stmt(p) catch e {
+			skip_stmt(p, e)?
+			continue
+		}
+		s.lead = lead
+		s.trail = take_trail(p)
+		if len(lead) > 0 || s.trail != "" { b.inline = false }
+		append(b.stmts, s)
+		if !(kind(p) == TK_NL || at_sym(p, ';') || at_sym(p, '}')) { skip_stmt(p, px_fail(p, "unexpected ${px_describe(tok(p))} after statement", after_fix(p)))? }
+	}
+	if len(b.tail) > 0 { b.inline = false }
+	if len(b.stmts) == 0 && len(b.tail) == 0 && b.open == "" { b.inline = true }
+	p.no_struct = saved
+	return b
+}
+
+// After a broken statement, whose error is recorded in p: without recovery this is the error;
+// with it, the error is noted and parsing goes on at the next statement of the same block.
+fn skip_stmt(p Parser, e str) ! {
+	if !p.recover || kind(p) == TK_EOF { fail e }
+	append(p.skipped, Diag{file: p.file, line: p.err_line, col: p.err_col, code: "E001", msg: p.err_msg, fix: p.err_fix})
+	p.no_struct = false
+	depth := 0
+	while kind(p) != TK_EOF && !at_item(p) {
+		if at_sym(p, '{') { depth += 1 }
+		if at_sym(p, '}') {
+			if depth == 0 { return }
+			depth -= 1
+		}
+		if kind(p) == TK_NL && depth == 0 {
+			next(p)
+			return
+		}
+		next(p)
+	}
+}
+
+fn px_cond(p Parser) !Expr {
+	saved := p.no_struct
+	p.no_struct = true
+	e := expr(p)?
+	p.no_struct = saved
+	return e
+}
+
+fn stmt(p Parser) !Stmt {
+	t := tok(p)
+	k := stmt_kind(p)?
+	return Stmt{id: id(p, t), k: k, lead: p.no_lines, trail: ""}
+}
+
+// After `return`: true when no value follows. As in `f(x or return, y)`, a bracket or a comma
+// can end it, and in a header so does the block.
+fn return_ends(p Parser) bool {
+	t := tok(p)
+	if t.kind == TK_NL || t.kind == TK_EOF { return true }
+	return t.kind == TK_SYM && (contains(["}", ";", ")", "]", ",", ":"], t.text) || (t.text == "{" && p.no_struct))
+}
+
+fn stmt_kind(p Parser) !Sk {
+	start := tok(p)
+	if eat_kw(p, "if") { return px_if(p)? }
+	if eat_kw(p, "while") {
+		bind := px_bind(p)?
+		c := px_cond(p)?
+		return StWhile(bind, c, block(p)?)
+	}
+	if eat_kw(p, "for") { return px_for(p)? }
+	if eat_kw(p, "match") { return px_match(p)? }
+	if eat_kw(p, "return") {
+		if return_ends(p) { return StReturn(none) }
+		return StReturn(expr(p)?)
+	}
+	if eat_kw(p, "fail") { return StFail(expr(p)?) }
+	if eat_kw(p, "break") { return StBreak }
+	if eat_kw(p, "continue") { return StContinue }
+	if eat_kw(p, "assert") { return StAssert(expr(p)?) }
+	if eat_kw(p, "var") {
+		name := ident(p)?
+		if eat_at(p, '=') || eat_sym(p, ":=") { return StLet(name, none, expr(p)?) }
+		eat_at(p, ':')
+		t := type(p)?
+		expect_sym(p, "=")?
+		return StLet(name, t, expr(p)?)
+	}
+	if eat_kw(p, "const") {
+		name := ident(p)?
+		expect_sym(p, "=")?
+		return StLet(name, none, expr(p)?)
+	}
+	// `let x = 1`, `let mut x: int = 1` are accepted as declarations.
+	if (is_ident(p, "let") || is_ident(p, "auto") || is_ident(p, "val")) && peek_at(p, 1).kind == TK_IDENT {
+		next(p)
+		if is_ident(p, "mut") && peek_at(p, 1).kind == TK_IDENT { next(p) }
+		name := ident(p)?
+		var annot ?Type = none
+		if eat_at(p, ':') { annot = type(p)? }
+		if !eat_at(p, '=') { expect_sym(p, ":=")? }
+		return StLet(name, annot, expr(p)?)
+	}
+	if is_ident(p, "elif") || is_ident(p, "elsif") { fail px_fail(p, "unknown keyword", "write `else if`") }
+	if is_ident(p, "switch") {
+		n := peek_at(p, 1)
+		if !(n.sym == '=' || tok_is_sym(n, ":=") || n.sym == '(') { fail px_fail(p, "there is no switch", "use `match value { Variant { } else { } }` for enums, or `if / else if` for other types") }
+	}
+	if is_kw(p, "else") { fail px_fail(p, "`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block") }
+	if at_sym(p, '{') { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
+	e := expr(p)?
+	if eat_sym(p, ":=") {
+		// Parentheses around the name are dropped.
+		inner := e
+		while true {
+			match inner.k {
+				ExParen(x) {
+					drop(p, inner)
+					inner = x
+				}
+				else { break }
+			}
+		}
+		match inner.k {
+			ExIdent(n) {
+				if inner.id != p.qualified {
+					// The name is not an expression node, as in `let x = v`.
+					drop(p, inner)
+					return StLet(n, none, expr(p)?)
+				}
+			}
+			else { }
+		}
+		fail fail_at(p, start.line, start.col, "left side of `:=` must be a new variable name", "use `=` to assign to a field or element")
+	}
+	if eat_at(p, '=') { return StAssign(e, expr(p)?) }
+	t := tok(p)
+	if t.kind == TK_SYM && (t.text == "+=" || t.text == "-=" || t.text == "*=" || t.text == "/=" || t.text == "%=") {
+		next(p)
+		return StOpAssign(t.text[0..1], e, expr(p)?)
+	}
+	if t.kind == TK_SYM && (t.text == "++" || t.text == "--") {
+		next(p)
+		one := node(p, start, ExInt(1, "1"))
+		return StOpAssign(t.text[0..1], e, one)
+	}
+	if at_sym(p, ':') { fail px_fail(p, "unexpected ':'", "typed declaration is `var name <type> = value`; untyped is `name := value`") }
+	return StExpr(e)
+}
+
+// The name of `if x := maybe` and `while x := maybe`, or "".
+fn px_bind(p Parser) !str {
+	if kind(p) != TK_IDENT || !tok_is_sym(peek_at(p, 1), ":=") { return "" }
+	name := ident(p)?
+	next(p)
+	return name
+}
+
+fn px_if(p Parser) !Sk {
+	bind := px_bind(p)?
+	c := px_cond(p)?
+	then := block(p)?
+	// `else` may sit on the line after the closing brace.
+	save := p.i
+	npend := len(p.pending)
+	while kind(p) == TK_NL { next(p) }
+	if eat_kw(p, "else") {
+		if is_kw(p, "if") {
+			t := next(p)
+			inner := px_if(p)?
+			s := Stmt{id: id(p, t), k: inner, lead: [], trail: ""}
+			return StIf(bind, c, then, ElIf(s))
+		}
+		return StIf(bind, c, then, ElBlock(block(p)?))
+	}
+	p.i = save
+	if len(p.pending) > npend { p.pending = p.pending[0..npend] }
+	return StIf(bind, c, then, ElNone)
+}
+
+fn px_match(p Parser) !Sk {
+	subject := px_cond(p)?
+	expect_sym(p, "{")?
+	arms := make([]Arm, 0)
+	tail := make([]str, 0)
+	while true {
+		skip_members(p)
+		if at_sym(p, '}') {
+			tail = take_tail(p, len(arms) == 0)
+			next(p)
+			break
+		}
+		lead := take_lead(p, len(arms) == 0)
+		t := tok(p)
+		if eat_kw(p, "else") {
+			for a in arms {
+				if a.is_else { fail fail_at(p, t.line, t.col, "a match has only one `else` arm", "merge the two `else` blocks into one") }
+			}
+			body := block(p)?
+			append(arms, Arm{id: id(p, t), is_else: true, variant: "", binds: [], body: body, lead: lead, trail: take_trail(p)})
+			continue
+		}
+		if is_ident(p, "case") || is_ident(p, "_") { fail px_fail(p, "arms are written `Variant(x) { ... }`", "remove `case`; the catch-all arm is `else { ... }`") }
+		variant := ident(p)?
+		// `csv.Add(x)`: the variant of an enum of a file imported with `as`, kept as written.
+		if eat_at(p, '.') { variant = "${variant}.${ident(p)?}" }
+		binds := make([]str, 0)
+		if eat_at(p, '(') {
+			while !at_sym(p, ')') {
+				append(binds, ident(p)?)
+				if !eat_at(p, ',') { break }
+			}
+			expect_sym(p, ")")?
+		}
+		if at_sym(p, '=') || is_sym(p, "->") || is_sym(p, "=>") || at_sym(p, ':') { fail px_fail(p, "no arrow or colon after the pattern", "write `${variant} { ... }`") }
+		body := block(p)?
+		append(arms, Arm{id: id(p, t), is_else: false, variant: variant, binds: binds, body: body, lead: lead, trail: take_trail(p)})
+	}
+	return StMatch(subject, arms, tail)
+}
+
+fn is_range(t Tok) bool {
+	return t.kind == TK_IDENT && t.text == "range"
+}
+
+fn px_for(p Parser) !Sk {
+	if at_sym(p, '(') { fail px_fail(p, "C-style for loops do not exist", "write `for i in 0..n { }` or `while cond { }`") }
+	// `for { }` and `for cond { }` are accepted as `while` loops.
+	if at_sym(p, '{') {
+		yes := node(p, tok(p), ExBool(true))
+		return StWhile("", yes, block(p)?)
+	}
+	n := peek_at(p, 1)
+	if !(kind(p) == TK_IDENT && ((n.kind == TK_KW && n.text == "in") || n.sym == ',' || (tok_is_sym(n, ":=") && is_range(peek_at(p, 2))))) {
+		c := px_cond(p)?
+		return StWhile("", c, block(p)?)
+	}
+	first := ident(p)?
+	second := ""
+	two := false
+	if eat_at(p, ',') {
+		second = ident(p)?
+		two = true
+	}
+	// Go's `for i, x := range xs` is accepted. With one name Go gives the index, so that form
+	// is an error with the readings to choose from.
+	if two && is_sym(p, ":=") && is_range(peek_at(p, 1)) {
+		next(p)
+		next(p)
+	} else if !eat_kw(p, "in") { fail px_fail(p, "`for` iterates with 'in'; it does not take a condition", "a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`") }
+	saved := p.no_struct
+	p.no_struct = true
+	a := bin(p, 0)?
+	if eat_sym(p, "..") {
+		b := bin(p, 0)?
+		if two { fail px_fail(p, "a range loop has a single variable", "write `for i in 0..n { }`") }
+		if kind(p) == TK_IDENT && (tok(p).text == "step" || tok(p).text == "by") { fail px_fail(p, "a range goes up by one, without a step", "use `while i < n { ... i += 2 }`, or compute the value: `for k in 0..5 { i := k * 2 }`") }
+		p.no_struct = saved
+		return StForRange(first, a, b, block(p)?)
+	}
+	p.no_struct = saved
+	body := block(p)?
+	if two { return StForEach(first, second, a, body) }
+	return StForEach("", first, a, body)
+}
