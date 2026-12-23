@@ -46,6 +46,7 @@ fn op_changes(i IrInst, buf []bool) int {
 		if op_element(i, buf) { return OP_REST }
 		return OP_ALL
 	}
+	if op == IR_CALL && i.b == IR_QUIET { return OP_REST }
 	if op == IR_CALL || op == IR_COPY || op == IR_FILL || op == IR_SYSCALL { return OP_ALL }
 	if op == IR_RETAIN || op == IR_RELEASE { return OP_REST }
 	return 0
@@ -131,13 +132,60 @@ fn op_unglobal(known []IrInst, g int) {
 	op_cut(known, w)
 }
 
+// Keeps, over a call that changes nothing, the tests of an index that passed, with the length each
+// one read and the address of the elements of that list. Other values are as quick to load or to
+// compute again as to keep in a register that the call leaves alone.
+fn op_past_call(known []IrInst) {
+	lists := make([]int, 0)
+	lengths := make([]int, 0)
+	for e in known {
+		if e.op != IR_LOAD || e.sub != IS_LEN { continue }
+		if any(known, t => t.op == IR_TRAP && t.b == ir_reg(e.d)) {
+			append(lists, e.a)
+			append(lengths, ir_reg(e.d))
+		}
+	}
+	w := 0
+	for k in 0..len(known) {
+		e := known[k]
+		kept := false
+		if e.op == IR_TRAP { kept = contains(lengths, e.b) }
+		if e.op == IR_LOAD { kept = (e.sub == IS_LEN || e.sub == IS_BUF) && contains(lists, e.a) }
+		if !kept { continue }
+		if w != k { known[w] = e }
+		w += 1
+	}
+	op_cut(known, w)
+}
+
+// Marks the calls in f of functions that change nothing.
+fn op_mark_quiet(f IrFunc, quiet []bool) {
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == IR_CALL && i.x >= 0 && i.sub >= 0 && quiet[i.x] { i.b = IR_QUIET }
+		}
+	}
+}
+
+// Whether a finished function changes nothing in the sense of IR_QUIET.
+fn op_is_quiet(f IrFunc) bool {
+	for b in f.blocks {
+		for i in b.insts {
+			op := i.op
+			if op == IR_STORE || op == IR_STOREG || op == IR_COPY || op == IR_FILL || op == IR_SYSCALL { return false }
+			if op == IR_CALL && i.b != IR_QUIET { return false }
+		}
+	}
+	return true
+}
+
 // Values kept for reuse at most.
 const OP_MOST = 48
 
 // Inside a block and the blocks only it leads to: a value computed or loaded before, with
 // nothing in between that could change it, is taken from the register that has it, and a
-// test that already passed is not made again. Calls forget everything, so that no value is
-// kept across one for this alone.
+// test that already passed is not made again. Calls forget everything but
+// what op_past_call keeps, so that no value is kept across one for this alone.
 //
 // What is known is a list of instructions: a trap that did not stop the program, or an
 // instruction whose register still holds its result.
@@ -203,7 +251,9 @@ fn op_reuse(f IrFunc) bool {
 				}
 			}
 			// What this instruction makes stale.
-			if op == IR_CALL || op == IR_SYSCALL {
+			if op == IR_CALL && i.b == IR_QUIET {
+				op_past_call(known)
+			} else if op == IR_CALL || op == IR_SYSCALL {
 				op_cut(known, 0)
 			} else {
 				stale := op_changes(i, buf)

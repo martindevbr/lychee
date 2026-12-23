@@ -301,3 +301,100 @@ test "memory: buffers and loops that grow their list are freed" {
 	}
 	assert live_objects() == before
 }
+
+// Loops keep the length of a list over a call only when the function changes nothing (IR_QUIET in
+// compiler/ir.lych). These change it, on their own, through another function, or not at all.
+struct Shelf {
+	items []int
+	other []int
+	count int
+}
+
+fn shorten(s Shelf, at int) int {
+	if at == 3 { remove(s.items, len(s.items) - 1) }
+	return at
+}
+
+fn shorten_deeper(s Shelf, at int) int {
+	if at > 1000 { return shorten_deeper(s, at - 1) }
+	return shorten(s, at) + 1
+}
+
+// Too long to be copied into the loop.
+fn swap_items(s Shelf, at int) int {
+	if at == 2 { s.items = s.other }
+	t := at
+	for x in s.other { t += x % 2 }
+	for x in s.other { t += x % 5 }
+	if t < 0 { return t }
+	return at
+}
+
+fn only_reads(s Shelf, at int) int {
+	t := 0
+	for x in s.items { t += x }
+	for x in s.other { t += x % 7 }
+	return t + at
+}
+
+fn walk(s Shelf, step fn(Shelf, int) int) int {
+	t := 0
+	i := 0
+	while i < len(s.items) {
+		t += step(s, i) + s.items[i]
+		i += 1
+	}
+	return t * 100 + i
+}
+
+fn walk_shorten(s Shelf) int {
+	t := 0
+	i := 0
+	while i < len(s.items) {
+		t += shorten_deeper(s, i) + s.items[i]
+		i += 1
+	}
+	return t * 100 + i
+}
+
+fn walk_swap(s Shelf) int {
+	t := 0
+	i := 0
+	while i < len(s.items) {
+		before := s.items[i]
+		t += swap_items(s, i) + s.items[i] + before
+		i += 1
+	}
+	return t * 100 + i
+}
+
+fn walk_reads(s Shelf) int {
+	t := 0
+	i := 0
+	while i < len(s.items) {
+		t += only_reads(s, i) + s.items[i]
+		i += 1
+	}
+	return t * 100 + i
+}
+
+fn past_end(s Shelf) int {
+	for i in 0..len(s.items) {
+		first := s.items[i]
+		shorten(s, i)
+		s.count += first + s.items[i]
+	}
+	return 0
+}
+
+test "a call in a loop that changes the list" {
+	new_shelf := () => Shelf{items: [1, 2, 3, 4, 5, 6], other: [10, 20, 30, 40], count: 0}
+	assert walk_shorten(new_shelf()) == walk(new_shelf(), shorten_deeper)
+	assert walk_shorten(new_shelf()) == (15 + 15) * 100 + 5
+	assert walk_swap(new_shelf()) == (6 + (1 + 1) + (2 + 2) + (3 + 30) + (40 + 40)) * 100 + 4
+	assert walk_reads(new_shelf()) == walk(new_shelf(), only_reads)
+	// The last index is there before the call and not after it.
+	s := new_shelf()
+	assert __try(past_end, s) != ""
+	assert s.count == 2 * (1 + 2 + 3 + 4 + 5) && len(s.items) == 5
+}

@@ -269,11 +269,13 @@ fn og_new(f IrFunc, o OpLoop, before int, ndef []int, buf []bool) ?OpGuard {
 		if b >= len(o.inside) { break }
 		if !o.inside[b] { continue }
 		for i in blk.insts {
+			// There is little to win around a call, and the copy of the loop is not made for one.
+			if i.op == IR_CALL { return none }
 			if i.d >= 0 { written[i.d] += 1 }
 			stale = stale | op_changes(i, buf)
 		}
 	}
-	// A call or raw memory may change every list; there is little to win around one.
+	// Raw memory may change every list.
 	if stale & OP_LISTS != 0 { return none }
 	// The test: k < bound, on the way in and after every turn.
 	last := op_last(f.blocks[h])
