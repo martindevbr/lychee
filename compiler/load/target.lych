@@ -62,6 +62,12 @@ const ARM = 512
 const PROFILE = 1024
 const OBJECTS = 2048
 
+// The source of a library file as `lychee profile` needs it: a thread that ends is not asked where
+// it is any more, for it gives its stacks back.
+fn sampled(src str) str {
+	return replace(src, "\n\t// Nothing of this thread's heap is reachable", "\n\t__profile_leave()\n\t// Nothing of this thread's heap is reachable")
+}
+
 // The source of a library file with the objects it makes counted.
 fn counted(src str) str {
 	return replace(src, "\t__live = __live + 1\n", "\t__live = __live + 1\n\t__profile_object()\n")

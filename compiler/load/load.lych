@@ -443,6 +443,11 @@ fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 			return l
 		}
 		if mode & OBJECTS != 0 { src = counted(src) }
+		if mode & PROFILE != 0 && name == "prelude_threads" {
+			more := sampled(src)
+			if more == src { _bad_layer(l, "std/prelude_threads has no end of a thread that lychee profile knows") }
+			src = more
+		}
 		if !ld_add(l, "std/${name}", src, true, "") { return l }
 	}
 	if l.target.prefix != "" { ld_replace(l, l.target.prefix, l.target.replaces, true) }

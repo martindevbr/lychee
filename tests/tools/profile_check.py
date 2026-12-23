@@ -72,6 +72,29 @@ fn main() ! {
 }
 """
 
+# Many threads that live for a moment: a sample may come while one starts or ends. Before the
+# timer knew of that, this program was stopped by it every time.
+SHORT = """fn spin(n int) int {
+	s := 0
+	for i in 0..n { s = (s ^ (i * 7)) % 1000003 }
+	return s
+}
+
+fn small(out chan int) { send(out, spin(2000)) }
+
+fn main() ! {
+	n := 0
+	for _ in 0..1500 {
+		out := make(chan int)
+		ts := make([]int, 0)
+		for _ in 0..4 { append(ts, spawn(small, out)) }
+		for _ in 0..4 { if recv(out)? >= 0 { n += 1 } }
+		for t in ts { wait(t) }
+	}
+	println(n)
+}
+"""
+
 # 100000 objects at one line, 300000 at the other.
 OBJECTS = """struct P { a int  b int }
 
@@ -117,6 +140,12 @@ def profile(name, source, options, args, env):
         return r.returncode, r.stdout, r.stderr
 
 
+def ends(what, code, out, err, want_code, want_out):
+    """The program's own exit code and output, each named when it is wrong."""
+    check(what + ": exit code %r, not %r" % (code, want_code), code == want_code, "output %r\n%s" % (out, err))
+    check(what + ": output %r, not %r" % (out, want_out), out == want_out, err)
+
+
 def share(text, pattern):
     m = re.search(r"^ *([0-9.]+)%  " + pattern, text, re.M)
     return float(m.group(1)) if m else -1.0
@@ -128,14 +157,18 @@ def near(text, pattern, want, by):
 
 def times(what, env):
     code, out, err = profile("known.lych", TIME, [], ["a", "b"], env)
-    check(what + ": the program's own output and code", code == 0 and re.match(r"sum \d+ 2\n$", out), out + err)
+    check(what + ": exit code %r and output %r" % (code, out), code == 0 and re.match(r"sum \d+ 2\n$", out), err)
     check(what + ": heavy", near(err, r"known\.lych:4 in heavy", 75, 8), err)
     check(what + ": light", near(err, r"known\.lych:12 in light", 25, 8), err)
     check(what + ": the way", re.search(r"from often known\.lych:17 < main known\.lych:24 \((5[5-9]|6\d|7[0-7])\.\d% of", err), err)
     check(what + ": functions", near(err, r" *0\.\d%  main  known", 100, 2) and near(err, r" *\d+\.\d%  heavy  known", 75, 8), err)
     check(what + ": short", len(err.split("\n")) < 40, err)
     code, out, err = profile("threads.lych", THREADS, [], [], env)
-    check(what + ": threads", code == 0 and out == "true\n" and near(err, r"threads\.lych:3 in spin", 100, 6), out + err)
+    ends(what + ": threads", code, out, err, 0, "true\n")
+    check(what + ": threads, the line", near(err, r"threads\.lych:3 in spin", 100, 6), err)
+    for _ in range(3):
+        code, out, err = profile("short.lych", SHORT, [], [], env)
+        ends(what + ": short threads", code, out, err, 0, "6000\n")
     if "timer" in err:
         print("%s: by the timer" % what)
 
@@ -144,7 +177,10 @@ times("time", {})
 if not WIN:
     times("timer", {"LYCHEE_PERF": "0"})
 code, out, err = profile("objects.lych", OBJECTS, ["--memory"], [], {})
-check("objects: output and code", code == 7 and out == "300000\n", out + err)
+ends("objects", code, out, err, 7, "300000\n")
+code, out, err = profile("short.lych", SHORT, ["--memory"], [], {})
+ends("objects: short threads", code, out, err, 0, "6000\n")
+code, out, err = profile("objects.lych", OBJECTS, ["--memory"], [], {})
 total = re.search(r"about (\d+) objects", err)
 check("objects: how many", total and 396000 <= int(total.group(1)) <= 401000, err)
 check("objects: points", near(err, r"objects\.lych:12 in points", 75, 1.5), err)
