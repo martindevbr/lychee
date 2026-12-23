@@ -25,7 +25,8 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-OPT = {"usual": "", "avx": "avx", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,sums,vectors,floats", "off": "bytes", "check": "", "wasm": "", "arm": ""}
+# The pass runs only when it is asked for (compiler/back/back.lych).
+OPT = {"usual": "+bytes", "avx": "avx,+bytes", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats,+bytes", "off": "", "check": "+bytes", "wasm": "", "arm": ""}
 FIRST = ["'a'", "'b'", "' '", "0", "9", "10", "32", "48", "57", "97", "122", "127", "128", "200", "255"]
 
 

@@ -4,6 +4,14 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.33.1
+
+**Please leave 0.33.0 at once: some of its programs give wrong results.**
+
+- **Loops over bytes and texts no longer use vectors.** 0.33.0 brought them, and some loops came out wrong without a message: a flag that depends on the byte before, such as `if c[i] == last { f = false } else { f = true }`, could have the wrong value behind the loop, and the overflow of a sum that nobody reads afterwards was not noticed. Such loops are as fast as in 0.32.2 again. The vectors come back when they are proven better.
+- **A loop that looks for the largest or the smallest float and also stores into a list stores once.** When the result was zero it began again and stored everything twice: `m = max(m, x[i])` and `x[i] = x[i] + 1.0` in one loop added 2. In all versions from 0.25 to 0.33.0, maybe older ones.
+- The overflow of a sum of ints that nobody reads, in a loop that does nothing else, ends the program again.
+
 ## 0.33.0
 
 - **Loops over `[]byte`, texts and `[]bool` use AVX2 or SSE2:** counting, searching, comparing, sums, changing case, replacing, copying, filling. A turn may have conditions, `break` and `return`; every stop and message stays where it was, and nothing is read behind the end of a list. Counting a byte takes 0.01 ns instead of 0.32, the words of a text 0.02 instead of 0.36. A loop of fewer than some 30 turns can take a few nanoseconds more. `LYCHEE_OPT=bytes` turns the new pass off.

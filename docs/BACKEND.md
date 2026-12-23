@@ -682,7 +682,7 @@ Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their n
 
 ### Loops over bytes
 
-`compiler/opt/bytes.lych` does for `[]byte`, texts and `[]bool` what the pass above does for words, 32 turns at a time with AVX2 and 16 with SSE2. The program first runs with 32 lanes and then once more with 16, so at most 15 turns are left for the loop. Three things are different.
+**Off since 0.33.1**, because some loops came out wrong in 0.33.0; `LYCHEE_OPT=+bytes` turns it on for its tests. `compiler/opt/bytes.lych` does for `[]byte`, texts and `[]bool` what the pass above does for words, 32 turns at a time with AVX2 and 16 with SSE2. The program first runs with 32 lanes and then once more with 16, so at most 15 turns are left for the loop. Three things are different.
 
 **A turn may have ways.** Each block of the loop has a mask: the lanes that come through it. Where two ways meet, a register has the value of one or the other by such a mask, and a store under a condition writes the old byte back in the other lanes. Up to six comparisons have a place in tables of truth of 64 bits, so that a condition said in two ways is one operation: `c == 32` or not `c == 32` and `c == 9` needs no `and`. `lo <= c && c <= hi` is one subtraction and one comparison.
 

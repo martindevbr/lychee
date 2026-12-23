@@ -333,3 +333,90 @@ fn far_sum(xs []int, first int) int {
 test "an index with the smallest int in it" {
 	assert far_sum(make([]int, 20, 1), -9223372036854775807 - 1) == 20
 }
+
+// Wrong in 0.33.0, with vectors over bytes: what depends on the turn before, and a check in a value
+// that nobody reads.
+fn changed_last(c []byte) bool {
+	last := byte(9)
+	f := false
+	n := 0
+	for i in 0..len(c) {
+		n += int(c[i])
+		if c[i] == last { f = false } else { f = true }
+		last = c[i]
+	}
+	return f && n > 0
+}
+
+fn sevens(a []byte, start int) int {
+	n := 0
+	t := start
+	for i in 0..len(a) {
+		t += int(a[i])
+		if a[i] == 7 { n += 1 }
+	}
+	return n
+}
+
+struct Sevens {
+	xs []byte
+	start int
+}
+
+fn try_sevens(s Sevens) int { return sevens(s.xs, s.start) }
+
+test "bytes: the turn before, and an overflow in a sum that nobody reads" {
+	for n in 2..100 {
+		xs := make([]byte, n, byte(7))
+		assert !changed_last(xs)
+		assert sevens(xs, 0) == n
+		s := Sevens{xs: xs, start: 9223372036854775800}
+		assert contains(__try(try_sevens, s), "integer overflow")
+	}
+}
+
+// Wrong from 0.25 to 0.33.0: the largest float beside a store went back to the first turn when it
+// was zero, and stored everything twice.
+fn grow_and_most(x []float) float {
+	m := -5.0
+	for i in 0..len(x) {
+		m = max(m, x[i])
+		x[i] = x[i] + 1.0
+	}
+	return m
+}
+
+fn shrink_and_least(x []float) float {
+	m := 5.0
+	for i in 0..len(x) {
+		m = min(m, x[i])
+		x[i] = x[i] - 1.0
+	}
+	return m
+}
+
+fn unread_sum(xs []int, ys []int) int {
+	v := 0
+	for i in 0..len(xs) { v = xs[i] + ys[i] }
+	return len(xs)
+}
+
+struct TwoLists {
+	xs []int
+	ys []int
+}
+
+test "floats: the largest beside a store, and an overflow in a sum that nobody reads" {
+	for n in 1..80 {
+		x := make([]float, n)
+		assert grow_and_most(x) == 0.0
+		assert all(x, v => v == 1.0)
+		y := make([]float, n)
+		assert shrink_and_least(y) == 0.0
+		assert all(y, v => v == -1.0)
+		t := TwoLists{xs: make([]int, n, 9223372036854775807), ys: make([]int, n)}
+		assert unread_sum(t.xs, t.ys) == n
+		t.ys[n / 2] = 1
+		assert contains(__try(p => unread_sum(p.xs, p.ys), t), "integer overflow")
+	}
+}
