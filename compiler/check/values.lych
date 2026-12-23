@@ -280,6 +280,18 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 		if e.ty == tree.TY_INT || e.ty == tree.TY_BYTE { return te_call("__i2f", [e], tree.TY_FLOAT, e.pos) }
 		return e
 	}
+	// `[1, 2]` where a []?int is expected.
+	if tree.tt_is_list(c.tt, to) && tree.tt_is_opt(c.tt, c.tt.a[to]) && e.ty != to {
+		match e.k {
+			TeList(items) {
+				t := c.tt.a[to]
+				out := map(items, i => lit_to_float(c, i, t))
+				if all(out, i => assignable(c, i, t)) { return tree.TE{k: tree.TeList(out), ty: to, pos: e.pos} }
+			}
+			else { }
+		}
+		return e
+	}
 	if is_float_list(c.tt, to) {
 		match e.k {
 			TeList(items) {
