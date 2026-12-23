@@ -1,0 +1,510 @@
+// A simulator of ARM64 programs for Linux on another processor: the instructions.
+//
+// arm_memory.lych has its state and its memory, arm_host.lych answers the system calls, and
+// arm_run.lych is the program. The threads take turns, for a random number of instructions each.
+
+import "std/host"
+import "std/math"
+import "decode.lych"
+import "memory.lych"
+import "vector.lych"
+
+// ---- arithmetic ----
+
+fn _low(v int, size int) int {
+	if size == 4 { return v & 0xFFFFFFFF }
+	return v
+}
+
+fn _shifted(v int, shift int, size int) int {
+	n := shift & 63
+	if n == 0 { return _low(v, size) }
+	kind := shift >> 6
+	v = _low(v, size)
+	if kind == 0 { return _low(v << n, size) }
+	if kind == 1 { return (v >> n) & ax_ones(64 - n) }
+	if kind == 2 {
+		if size == 4 { return _low(((v << 32) >> 32) >> n, 4) }
+		return v >> n
+	}
+	return _turn(v, n, size)
+}
+
+fn _turn(v int, n int, size int) int {
+	bits := size * 8
+	n = n % bits
+	if n == 0 { return v }
+	right := (v >> n) & ax_ones(64 - n)
+	return _low(right | (v << (bits - n)), size)
+}
+
+fn _below(a int, b int) bool {
+	return a ^ (1 << 63) < b ^ (1 << 63)
+}
+
+fn _flags(t AxThread, a int, b int, minus bool, size int) int {
+	if size == 4 {
+		a = (a << 32) >> 32
+		b = (b << 32) >> 32
+		r := a + b
+		if minus { r = a - b }
+		low := (r << 32) >> 32
+		t.n = low < 0
+		t.z = low == 0
+		t.v = low != r
+		if minus { t.c = a & 0xFFFFFFFF >= b & 0xFFFFFFFF } else { t.c = (a & 0xFFFFFFFF) + (b & 0xFFFFFFFF) > 0xFFFFFFFF }
+		return low & 0xFFFFFFFF
+	}
+	r := 0
+	if minus {
+		r = wrapping_sub(a, b)
+		t.c = !_below(a, b)
+		t.v = (a ^ b) & (a ^ r) < 0
+	} else {
+		r = wrapping_add(a, b)
+		t.c = _below(r, a)
+		t.v = (a ^ r) & (b ^ r) < 0
+	}
+	t.n = r < 0
+	t.z = r == 0
+	return r
+}
+
+fn ax_holds(t AxThread, cond int) bool {
+	k := cond >> 1
+	r := true
+	if k == 0 { r = t.z }
+	if k == 1 { r = t.c }
+	if k == 2 { r = t.n }
+	if k == 3 { r = t.v }
+	if k == 4 { r = t.c && !t.z }
+	if k == 5 { r = t.n == t.v }
+	if k == 6 { r = t.n == t.v && !t.z }
+	if cond & 1 == 1 && k < 7 { return !r }
+	return r
+}
+
+fn _mulh(a int, b int) int {
+	al := a & 0xFFFFFFFF
+	ah := a >> 32
+	bl := b & 0xFFFFFFFF
+	bh := b >> 32
+	low := wrapping_mul(al, bl)
+	t := wrapping_add(wrapping_mul(ah, bl), (low >> 32) & 0xFFFFFFFF)
+	u := wrapping_add(wrapping_mul(al, bh), t & 0xFFFFFFFF)
+	return wrapping_add(wrapping_mul(ah, bh), wrapping_add(t >> 32, u >> 32))
+}
+
+fn _divide(a int, b int, size int, signed bool) int {
+	if size == 4 {
+		if signed {
+			a = (a << 32) >> 32
+			b = (b << 32) >> 32
+		}
+	} else if !signed {
+		println("simulator: udiv of 64 bits is not here")
+		exit(3)
+	}
+	if b == 0 { return 0 }
+	if b == -1 { return _low(wrapping_sub(0, a), size) }
+	return _low(a / b, size)
+}
+
+// A field of n: sbfm and ubfm of the manual.
+fn _field(i AdInst, v int) int {
+	bits := i.size * 8
+	r := i.imm
+	s := i.ra
+	v = _low(v, i.size)
+	if s >= r {
+		w := s - r + 1
+		out := v >> r
+		if w < 64 { out = (out << (64 - w)) >> (64 - w) }
+		if i.op == AD_UBFM && w < 64 { out = out & ax_ones(w) }
+		return _low(out, i.size)
+	}
+	w := s + 1
+	out := v & ax_ones(w)
+	at := bits - r
+	if i.op == AD_SBFM && (out >> (w - 1)) & 1 == 1 { out = out | (-1 << w) }
+	return _low(out << at, i.size)
+}
+
+fn _two(s AxSim, t AxThread, i AdInst) int {
+	op := i.op
+	a := t.x[i.rn]
+	if op <= AD_ORN {
+		b := _shifted(t.x[i.rm], i.shift, i.size)
+		if op == AD_ADD { return wrapping_add(a, b) }
+		if op == AD_SUB { return wrapping_sub(a, b) }
+		if op == AD_ADDS { return _flags(t, a, b, false, i.size) }
+		if op == AD_SUBS { return _flags(t, a, b, true, i.size) }
+		if op == AD_AND { return a & b }
+		if op == AD_ORR { return a | b }
+		if op == AD_EOR { return a ^ b }
+		if op == AD_BIC { return a & (b ^ -1) }
+		if op == AD_ORN { return a | (b ^ -1) }
+		return _logic_flags(t, _low(a & b, i.size), i.size)
+	}
+	if op == AD_ADDI { return wrapping_add(a, i.imm) }
+	if op == AD_SUBI { return wrapping_sub(a, i.imm) }
+	if op == AD_ADDSI { return _flags(t, a, i.imm, false, i.size) }
+	if op == AD_SUBSI { return _flags(t, a, i.imm, true, i.size) }
+	if op == AD_ANDI { return a & i.imm }
+	if op == AD_ORRI { return a | i.imm }
+	if op == AD_EORI { return a ^ i.imm }
+	if op == AD_ANDSI { return _logic_flags(t, _low(a & i.imm, i.size), i.size) }
+	if op == AD_MOV { return i.imm }
+	if op == AD_MOVK { return (t.x[i.rd] & ((0xFFFF << i.shift) ^ -1)) | i.imm }
+	if op == AD_ADR {
+		if i.mode == 1 { return (t.pc & -4096) + i.imm }
+		return t.pc + i.imm
+	}
+	b := t.x[i.rm]
+	if op == AD_MADD { return wrapping_add(t.x[i.ra], wrapping_mul(a, b)) }
+	if op == AD_MSUB { return wrapping_sub(t.x[i.ra], wrapping_mul(a, b)) }
+	if op == AD_SMULH { return _mulh(a, b) }
+	if op == AD_UMULH { return wrapping_add(_mulh(a, b), wrapping_add((a >> 63) & b, (b >> 63) & a)) }
+	if op == AD_SDIV || op == AD_UDIV { return _divide(a, b, i.size, op == AD_SDIV) }
+	if op >= AD_LSLV && op <= AD_RORV { return _shifted(a, ((op - AD_LSLV) << 6) | (b & (i.size * 8 - 1)), i.size) }
+	if op == AD_SBFM || op == AD_UBFM { return _field(i, a) }
+	if op == AD_EXTR {
+		if i.rn == i.rm { return _turn(_low(a, i.size), i.imm, i.size) }
+		if i.imm == 0 { return b }
+		return _low((_shifted(b, 64 | i.imm, i.size)) | (a << (i.size * 8 - i.imm)), i.size)
+	}
+	if op == AD_ADC { return _with_carry(t, a, b, i.imm) }
+	// csel and its kin
+	if ax_holds(t, i.imm) { return a }
+	if op == AD_CSEL { return b }
+	if op == AD_CSINC { return wrapping_add(b, 1) }
+	if op == AD_CSINV { return b ^ -1 }
+	return wrapping_sub(0, b)
+}
+
+// AddWithCarry of the manual: a subtraction adds the other number with its bits turned.
+fn _with_carry(t AxThread, a int, b int, how int) int {
+	if how >= 2 { b = b ^ -1 }
+	r := wrapping_add(a, b)
+	over := _below(r, a)
+	if t.c {
+		r = wrapping_add(r, 1)
+		if r == 0 { over = true }
+	}
+	if how & 1 == 1 {
+		t.c = over
+		t.v = (a ^ r) & (b ^ r) < 0
+		t.n = r < 0
+		t.z = r == 0
+	}
+	return r
+}
+
+fn _logic_flags(t AxThread, r int, size int) int {
+	t.z = r == 0
+	t.n = r < 0
+	if size == 4 { t.n = r & 0x80000000 != 0 }
+	t.c = false
+	t.v = false
+	return r
+}
+
+// ---- memory instructions ----
+
+fn _access(s AxSim, t AxThread, i AdInst) {
+	op := i.op
+	from := 0
+	if s.weak { from = t.when[i.rn] }
+	base := t.x[i.rn]
+	p := base
+	if i.mode == AN_INDEX {
+		p = wrapping_add(base, t.x[i.rm] << i.shift)
+		if s.weak { from = max(from, t.when[i.rm]) }
+	} else if i.mode != AN_POST {
+		p = wrapping_add(base, i.imm)
+	}
+	if i.rn == 32 && base & 15 != 0 {
+		s.fault = base
+		return
+	}
+	if op >= AD_LDRQ {
+		av_memory(s, t, i, p, from)
+	} else if op == AD_LDR || op == AD_LDRS {
+		v := ax_load(s, t, p, i.size, from, i.rd)
+		if s.fault != 0 { return }
+		if op == AD_LDRS {
+			k := 64 - 8 * i.size
+			v = (v << k) >> k
+		}
+		if i.rd != 31 { t.x[i.rd] = v }
+	} else if op == AD_STR {
+		ax_store(s, t, p, i.size, t.x[i.rd])
+	} else if op == AD_LDRD {
+		v := ax_load(s, t, p, 8, from, 33)
+		if s.fault != 0 { return }
+		t.hi[i.rd] = 0
+		t.d[i.rd] = v
+	} else if op == AD_STRD {
+		ax_store(s, t, p, 8, t.d[i.rd])
+	} else if op == AD_STP || op == AD_STPD {
+		if ax_place(s, p, 16, AX_WRITE) < 0 { return }
+		regs := t.x
+		if op == AD_STPD { regs = t.d }
+		ax_store(s, t, p, 8, regs[i.rd])
+		ax_store(s, t, p + 8, 8, regs[i.ra])
+	} else {
+		if ax_place(s, p, 16, AX_READ) < 0 { return }
+		regs := t.x
+		if op == AD_LDPD { regs = t.d }
+		a := ax_load(s, t, p, 8, from, 33)
+		b := ax_load(s, t, p + 8, 8, from, 33)
+		if op == AD_LDPD || i.rd != 31 { regs[i.rd] = a }
+		if op == AD_LDPD || i.ra != 31 { regs[i.ra] = b }
+		if op == AD_LDPD {
+			t.hi[i.rd] = 0
+			t.hi[i.ra] = 0
+		}
+		if s.weak && op == AD_LDP {
+			t.when[i.rd] = s.clock
+			t.when[i.ra] = s.clock
+		}
+	}
+	if s.fault == 0 && (i.mode == AN_PRE || i.mode == AN_POST) { t.x[i.rn] = wrapping_add(base, i.imm) }
+}
+
+// Exclusive accesses, and those with order. All must be at a multiple of their size.
+fn _ordered(s AxSim, t AxThread, i AdInst) {
+	p := t.x[i.rn]
+	how := AX_READ
+	if i.op == AD_STLR || i.op == AD_STLXR { how = AX_WRITE }
+	at := ax_place(s, p, i.size, how)
+	if at < 0 { return }
+	if p & (i.size - 1) != 0 {
+		s.fault = p
+		return
+	}
+	if i.op == AD_LDAR || i.op == AD_LDAXR {
+		// The newest value: nothing after it may be older. Its own stores before it may still wait.
+		if s.weak && ax_waits(t, at) { ax_drain(s, t) }
+		v := ax_raw_get(s, at, i.size)
+		if i.rd != 31 { t.x[i.rd] = v }
+		if s.weak {
+			t.floor = s.clock
+			t.when[i.rd] = s.clock
+		}
+		if i.op == AD_LDAXR { t.mark = p }
+		return
+	}
+	// Everything before it goes out first.
+	if s.weak { ax_drain(s, t) }
+	if i.op == AD_STLXR {
+		// Sometimes it fails without a reason, as on the processor.
+		if t.mark != p || ax_random(s, 50) == 0 {
+			t.x[i.ra] = 1
+			t.mark = 0
+			return
+		}
+		t.mark = 0
+		if i.ra != 31 { t.x[i.ra] = 0 }
+	}
+	if s.weak { ax_commit(s, t, at, i.size, t.x[i.rd]) } else { ax_raw_put(s, at, i.size, t.x[i.rd]) }
+}
+
+// ---- floats ----
+
+fn _quiet(v int) int {
+	return v | 0x8000000000000
+}
+
+fn _nan(v int) bool {
+	return v & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000
+}
+
+// The result of an operation on two floats; for NaN that of the processor: the first operand
+// that is one, a signaling one before others, and else the positive default.
+fn ax_float2(op int, a int, b int) int {
+	if _nan(a) || _nan(b) {
+		sa := _nan(a) && a & 0x8000000000000 == 0
+		sb := _nan(b) && b & 0x8000000000000 == 0
+		if sa { return _quiet(a) }
+		if sb { return b | 0x8000000000000 }
+		if _nan(a) { return a }
+		return b
+	}
+	x := float_from_bits(a)
+	y := float_from_bits(b)
+	r := 0.0
+	if op == AD_FADD { r = x + y }
+	if op == AD_FSUB { r = x - y }
+	if op == AD_FMUL { r = x * y }
+	if op == AD_FDIV { r = x / y }
+	v := float_bits(r)
+	if _nan(v) { return 0x7FF8000000000000 }
+	return v
+}
+
+fn _floats(t AxThread, i AdInst) {
+	op := i.op
+	if op == AD_FMOVXD {
+		if i.rd != 31 { t.x[i.rd] = t.d[i.rn] }
+		return
+	}
+	if op == AD_FMOVDX {
+		t.hi[i.rd] = 0
+		t.d[i.rd] = t.x[i.rn]
+		return
+	}
+	if op == AD_SCVTF {
+		t.hi[i.rd] = 0
+		t.d[i.rd] = float_bits(float(t.x[i.rn]))
+		return
+	}
+	a := t.d[i.rn]
+	if op == AD_FCVTZS {
+		x := float_from_bits(a)
+		v := 0
+		if _nan(a) { v = 0 } else if x >= 9223372036854775807.0 { v = 9223372036854775807 } else if x <= -9223372036854775808.0 { v = -9223372036854775807 - 1 } else { v = int(x) }
+		if i.rd != 31 { t.x[i.rd] = v }
+		return
+	}
+	if op == AD_FCMP {
+		b := t.d[i.rm]
+		x := float_from_bits(a)
+		y := float_from_bits(b)
+		none_ := _nan(a) || _nan(b)
+		t.n = x < y
+		t.z = x == y
+		t.c = none_ || x >= y
+		t.v = none_
+		return
+	}
+	if op <= AD_FDIV {
+		t.hi[i.rd] = 0
+		t.d[i.rd] = ax_float2(op, a, t.d[i.rm])
+	} else if op == AD_FMOV {
+		t.hi[i.rd] = 0
+		t.d[i.rd] = a
+	} else if op == AD_FNEG {
+		t.hi[i.rd] = 0
+		t.d[i.rd] = a ^ (1 << 63)
+	} else if op == AD_FABS {
+		t.hi[i.rd] = 0
+		t.d[i.rd] = a & 0x7FFFFFFFFFFFFFFF
+	} else if _nan(a) {
+		t.hi[i.rd] = 0
+		t.d[i.rd] = _quiet(a)
+	} else {
+		v := float_bits(sqrt(float_from_bits(a)))
+		if _nan(v) { v = 0x7FF8000000000000 }
+		t.hi[i.rd] = 0
+		t.d[i.rd] = v
+	}
+}
+
+// ---- running ----
+
+fn ax_fetch(s AxSim, pc int) ?AdInst {
+	k := (pc - s.text) >> 2
+	if k >= 0 && k < len(s.code) && pc & 3 == 0 {
+		if i := s.code[k] { return i }
+		at := ax_place(s, pc, 4, AX_EXEC)
+		if at < 0 { return none }
+		w := mem_get32(s.mem, at)
+		i := ad_decode(w)
+		if i.op == AD_NONE {
+			av_decode(w, i)
+			if !av_has(i.op, s.host.hwcap) { i.op = AD_NONE }
+		}
+		s.code[k] = i
+		return i
+	}
+	s.fault = pc
+	return none
+}
+
+// What stopped a thread before its time was over.
+const AE_NOTHING = 0
+const AE_CALL = 1
+const AE_FAULT = 2
+const AE_BAD = 3
+const AE_BREAK = 4
+
+// Runs thread t for up to n instructions. pc is then at the instruction that stopped it, for a
+// system call after it.
+fn ax_run(s AxSim, t AxThread, n int) int {
+	end := s.count + n
+	while s.count < end {
+		s.count += 1
+		if s.weak && len(t.buf_at) > 0 && ax_random(s, 16) == 0 { ax_send_some(s, t) }
+		if s.follows { ax_follow(s, t.pc) }
+		i := ax_fetch(s, t.pc) or AdInst{op: -1}
+		op := i.op
+		if op < 0 { return AE_FAULT }
+		if op == AD_NONE { return AE_BAD }
+		if op < AD_LDR {
+			v := _two(s, t, i)
+			if i.size == 4 { v = v & 0xFFFFFFFF }
+			if i.rd != 31 { t.x[i.rd] = v }
+			if s.weak {
+				w := t.when[i.rn]
+				if op <= AD_ORN || op >= AD_MADD { w = max(w, t.when[i.rm]) }
+				if op == AD_MOV || op == AD_ADR { w = 0 }
+				if i.rd != 31 { t.when[i.rd] = w }
+			}
+			t.pc += 4
+		} else if op < AD_LDAXR || (op >= AD_LDRQ && op <= AD_LD1R) {
+			_access(s, t, i)
+			if s.fault != 0 { return AE_FAULT }
+			t.pc += 4
+		} else if op < AD_B {
+			_ordered(s, t, i)
+			if s.fault != 0 { return AE_FAULT }
+			t.pc += 4
+		} else if op == AD_BCOND {
+			if ax_holds(t, i.ra) { t.pc += i.imm } else { t.pc += 4 }
+		} else if op == AD_CBZ || op == AD_CBNZ {
+			v := t.x[i.rn]
+			if i.size == 4 { v = v & 0xFFFFFFFF }
+			if (v == 0) == (op == AD_CBZ) { t.pc += i.imm } else { t.pc += 4 }
+		} else if op == AD_TBZ || op == AD_TBNZ {
+			if ((t.x[i.rn] >> i.ra) & 1 == 0) == (op == AD_TBZ) { t.pc += i.imm } else { t.pc += 4 }
+		} else if op == AD_B {
+			t.pc += i.imm
+		} else if op == AD_BL {
+			t.x[30] = t.pc + 4
+			t.pc += i.imm
+		} else if op == AD_RET || op == AD_BR {
+			t.pc = t.x[i.rn]
+		} else if op == AD_BLR {
+			to := t.x[i.rn]
+			t.x[30] = t.pc + 4
+			t.pc = to
+		} else if op == AD_SVC {
+			t.pc += 4
+			return AE_CALL
+		} else if op == AD_BRK {
+			return AE_BREAK
+		} else if op == AD_NOP || op == AD_CLREX {
+			if op == AD_CLREX { t.mark = 0 }
+			t.pc += 4
+		} else if op == AD_DMB {
+			if s.weak {
+				ax_drain(s, t)
+				t.floor = s.clock
+			}
+			t.pc += 4
+		} else if op == AD_FCSEL {
+			if ax_holds(t, i.imm) { t.d[i.rd] = t.d[i.rn] } else { t.d[i.rd] = t.d[i.rm] }
+			t.hi[i.rd] = 0
+			t.pc += 4
+		} else if op >= AD_VEOR {
+			av_run(s, t, i)
+			t.pc += 4
+		} else {
+			_floats(t, i)
+			if s.weak && op == AD_FMOVXD { t.when[i.rd] = s.clock }
+			t.pc += 4
+		}
+	}
+	return AE_NOTHING
+}

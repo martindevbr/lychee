@@ -1,0 +1,59 @@
+// Reading and building the JSON messages of `mcp` and `lsp`. Messages are read as values of
+// std/json and built as text, which keeps the order of the members.
+
+import "std/json"
+import "../syntax/fixes.lych"
+
+// The member of an object, or null.
+fn js_get(j Json, key str) Json {
+	return json_get(j, key) or JNull
+}
+
+fn js_text(j Json) ?str {
+	match j {
+		JStr(s) { return s }
+		else { return none }
+	}
+}
+
+fn js_true(j Json) bool {
+	match j {
+		JBool(b) { return b }
+		else { return false }
+	}
+}
+
+// An object from its members: name, value as JSON text, name, value and so on.
+fn js_obj(members []str) str {
+	parts := make([]str, 0)
+	for k in 0..len(members) / 2 { append(parts, "${fx_quote(members[2 * k])}:${members[2 * k + 1]}") }
+	return "{${join(parts, ",")}}"
+}
+
+// A member of a member: `js_at(j, "position.line")`.
+fn js_at(j Json, path str) Json {
+	for key in split(path, ".") { j = js_get(j, key) }
+	return j
+}
+
+// A number that counts something; 0 for anything else.
+fn js_count(j Json) int {
+	match j {
+		JNum(x) {
+			if x >= 0.0 && x < 4294967296.0 { return int(x) }
+			return 0
+		}
+		else { return 0 }
+	}
+}
+
+fn js_items(j Json) []Json {
+	match j {
+		JList(xs) { return xs }
+		else { return [] }
+	}
+}
+
+fn js_list(items []str) str {
+	return "[${join(items, ",")}]"
+}

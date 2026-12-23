@@ -1,0 +1,228 @@
+// Pass: overflow and bounds checks that the values prove unnecessary.
+
+import "../ir/ir.lych"
+import "opt.lych"
+import "flow.lych"
+import "fold.lych"
+import "reuse.lych"
+import "values.lych"
+
+// h + off < l, exactly.
+fn op_sum_below(h int, off int, l int) bool {
+	s := wrapping_add(h, off)
+	if off > 0 && s < h { return false }
+	if off < 0 && s > h { return true }
+	return s < l
+}
+
+// True when x + off < len for the value x has at instruction k of block b. The register
+// `length` is written once, and that write comes before every place looked at, so it means
+// the same value in all of them.
+fn op_less(c OpRanges, x int, off int, length int, b int, k int, fuel int) bool {
+	// The smallest int passes the test: its absolute value does not fit an int.
+	if off > 4294967296 || (off < -4294967296 && off != OP_MIN) || c.budget == 0 || fuel == 0 { return false }
+	c.budget -= 1
+	at := c.def_at[c.def_from[length]]
+	db := at >> 32
+	if db == b {
+		if (at & 4294967295) - 1 >= k { return false }
+	} else if !op_dominates(c.idom, db, b) {
+		return false
+	}
+	if x == ir_reg(length) { return off < 0 }
+	r := op_at(c, x, b, k)
+	l := op_at(c, ir_reg(length), b, k)
+	if op_sum_below(r.hi, off, l.lo) { return true }
+	if !ir_is_reg(x) { return false }
+	v := ir_num(x)
+	// Through the one place that computes it.
+	from := c.def_from[v]
+	if c.def_from[v + 1] == from + 1 && c.def_at[from] != 0 {
+		if op_less_def(c, off, length, c.def_at[from] >> 32, (c.def_at[from] & 4294967295) - 1, fuel) { return true }
+	}
+	// Through the tests on the way here.
+	t := b
+	for _ in 0..32 {
+		insts := c.blocks[t].insts
+		j := len(insts)
+		if t == b { j = k }
+		while j > 0 {
+			j -= 1
+			i := insts[j]
+			if i.op != IR_TRAP || i.sub != CC_UGE || i.a != x || i.b == x { continue }
+			kept := true
+			if t == b {
+				for n in from..c.def_from[v + 1] {
+					d := c.def_at[n] - ((b << 32) | 1)
+					if d > j && d < k { kept = false }
+				}
+			} else {
+				kept = !op_writes(c, v, t) && op_unchanged(c, v, t, b, k)
+			}
+			if kept && op_at(c, i.b, t, j).lo >= 0 && op_less(c, i.b, wrapping_sub(off, 1), length, t, j, fuel - 1) { return true }
+		}
+		if len(c.preds[t]) == 1 {
+			p := c.preds[t][0]
+			last := len(c.blocks[p].insts) - 1
+			br := c.blocks[p].insts[last]
+			if br.op == IR_BR {
+				cc := op_fact(br, t, x)
+				other := br.b
+				if br.a != x { other = br.a }
+				o := off
+				useful := cc == CC_LE || cc == CC_EQ
+				if cc == CC_LT {
+					o = wrapping_sub(off, 1)
+					useful = true
+				} else if cc == CC_ULT || cc == CC_ULE {
+					useful = op_at(c, other, p, last).lo >= 0
+					if cc == CC_ULT { o = wrapping_sub(off, 1) }
+				}
+				if useful && op_unchanged(c, v, t, b, k) && op_less(c, other, o, length, p, last, fuel - 1) { return true }
+			}
+		}
+		if t == 0 || c.idom[t] == t { break }
+		t = c.idom[t]
+	}
+	return false
+}
+
+// The part of `op_less` that goes through instruction k of block b, which computes x.
+fn op_less_def(c OpRanges, off int, length int, b int, k int, fuel int) bool {
+	i := c.blocks[b].insts[k]
+	if i.op == IR_MOV { return op_less(c, i.a, off, length, b, k, fuel - 1) }
+	if i.op != IR_BIN { return false }
+	plain := i.sub
+	checked := ir_unchecked(plain) >= 0
+	if checked { plain = ir_unchecked(plain) }
+	s := op_at(c, i.a, b, k)
+	n := op_at(c, i.b, b, k)
+	konst := n.lo == n.hi
+	next := off
+	if plain == IB_ADD {
+		if !konst { return false }
+		next = wrapping_add(off, n.lo)
+		if op_add_out(off, n.lo, next) != 0 { return false }
+	} else if plain == IB_SUB {
+		if konst {
+			next = wrapping_sub(off, n.lo)
+			if op_sub_out(off, n.lo, next) != 0 { return false }
+		} else if n.lo < 0 {
+			// Only taking away something that is not negative keeps the value below.
+			return false
+		}
+	} else if plain == IB_SAR || plain == IB_SHR || plain == IB_DIV {
+		if s.lo < 0 || !konst || n.lo < 1 || n.lo >= 63 { return false }
+	} else {
+		return false
+	}
+	// A plain operation must not wrap around.
+	if !checked && plain <= IB_SUB {
+		op_bounds(c, plain, s, n)
+		if !op_bounds_fit(c) { return false }
+	}
+	return op_less(c, i.a, next, length, b, k, fuel - 1)
+}
+
+// A division or remainder by a power of two, at least 2: what the range pass can turn into
+// a shift or a mask when the left side is never negative.
+fn op_pow2_div(i IrInst) bool {
+	return i.op == IR_BIN && (i.sub == IB_DIV || i.sub == IB_REM) && !ir_is_reg(i.b) && i.b >= 2 && i.b & (i.b - 1) == 0
+}
+
+fn op_has_checks(f IrFunc) bool {
+	for b in f.blocks {
+		for i in b.insts {
+			if op_pow2_div(i) || i.op == IR_TRAP || op_checked(i) { return true }
+		}
+	}
+	return false
+}
+
+// Turns checked `+ - *` into plain ones where the operands cannot make the result overflow:
+// constants, values that come from bytes, masks, shifts and remainders, loop counters, and
+// values bounded by the test of the loop or `if` they sit under, such as `i + 1` below
+// `while i < n`. A value that is never negative is also divided by a power of two with one
+// shift, and its remainder taken with one mask, instead of the five instructions that round
+// a negative value toward zero. Bounds checks that always pass go away, and so do the tests of
+// a divisor for 0 and for -1 when its range has neither.
+fn op_ranges(f IrFunc) bool {
+	if !op_has_checks(f) { return false }
+	c := op_new_ranges(f)
+	// The changes wait until every instruction is judged.
+	plain := make([]IrInst, 0)
+	shifts := make([]IrInst, 0)
+	inside := make([]int, 0)
+	jumps := make([]IrInst, 0)
+	kept := make([]int, 0)
+	for b, blk in f.blocks {
+		for k, i in blk.insts {
+			if (i.op == IR_BR || i.op == IR_TRAP) && !ir_is_reg(i.b) && i.sub <= CC_GE {
+				v := op_settled(i.sub, op_at(c, i.a, b, k), i.b)
+				if i.op == IR_TRAP {
+					if v == 0 { append(inside, (b << 32) | k) }
+				} else if v >= 0 {
+					append(jumps, i)
+					// Only the way taken is kept, once every instruction is judged.
+					append(kept, v)
+				}
+			} else if i.op == IR_TRAP {
+				if i.sub != CC_UGE || !ir_is_reg(i.b) { continue }
+				n := ir_num(i.b)
+				if c.def_from[n + 1] == c.def_from[n] + 1 && op_at(c, i.a, b, k).lo >= 0 && op_less(c, i.a, 0, n, b, k, 8) { append(inside, (b << 32) | k) }
+			} else if op_pow2_div(i) {
+				if op_at(c, i.a, b, k).lo >= 0 { append(shifts, i) }
+			} else if op_checked(i) {
+				x := op_at(c, i.a, b, k)
+				y := op_at(c, i.b, b, k)
+				op_bounds(c, ir_unchecked(i.sub), x, y)
+				if op_bounds_fit(c) { append(plain, i) }
+			}
+		}
+	}
+	for i in plain {
+		i.sub = ir_unchecked(i.sub)
+		i.x = 0
+	}
+	for i in shifts {
+		if i.sub == IB_DIV {
+			i.sub = IB_SHR
+			i.b = op_ctz(i.b)
+		} else {
+			i.sub = IB_AND
+			i.b -= 1
+		}
+	}
+	for n, i in jumps {
+		if kept[n] == 0 { i.x = i.y }
+		i.op = IR_JMP
+		i.sub = 0
+		i.a = 0
+		i.b = 0
+		i.y = 0
+	}
+	reverse(inside)
+	for at in inside { remove(f.blocks[at >> 32].insts, at & 4294967295) }
+	if len(jumps) > 0 { op_cleanup(f) }
+	return len(plain) > 0 || len(shifts) > 0 || len(inside) > 0 || len(jumps) > 0
+}
+
+// What a signed comparison of a value of range r with a constant gives: 1, 0, or -1 when the
+// range does not settle it.
+fn op_settled(cc int, r OpRange, c int) int {
+	yes := false
+	no := false
+	if cc == CC_EQ || cc == CC_NE {
+		yes = r.lo == r.hi && r.lo == c
+		no = r.hi < c || c < r.lo
+	} else if cc == CC_LT || cc == CC_GE {
+		yes = r.hi < c
+		no = r.lo >= c
+	} else {
+		yes = r.hi <= c
+		no = r.lo > c
+	}
+	if !yes && !no { return -1 }
+	if yes != (cc == CC_NE || cc == CC_GE || cc == CC_GT) { return 1 }
+	return 0
+}

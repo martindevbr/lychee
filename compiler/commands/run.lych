@@ -1,0 +1,124 @@
+// Part of the commands: the files of programs that were just compiled: written for `build`, and run from a
+// temporary one
+
+import "std/fs"
+import "../load/load.lych"
+import "commands.lych"
+import "../paths/paths.lych"
+import "../load/target.lych"
+
+// Path of a Windows file as the Linux side of WSL sees it: C:\x\y becomes /mnt/c/x/y.
+fn lyc_wsl_path(p str) str {
+	s := replace(p, "\\", "/")
+	if len(s) > 2 && s[1] == ':' && s[2] == '/' { return "/mnt/${lower(s[..1])}${s[2..]}" }
+	return s
+}
+
+fn lyc_make_executable(path str) {
+	chmod(path, 493) catch e { }
+}
+
+// Writes the executable of `build`. On Windows it is made beside its place and then put there:
+// nobody finds a half written one, and one that is there already is not opened, for which the
+// system first looks through its contents, which are not wanted any more. Where that cannot be,
+// it is written over.
+fn lyc_write_program(out str, data str) ! {
+	if os_name() == "windows" {
+		new := "${out}.${random(1000000000)}.new"
+		put := true
+		write_file(new, data) catch e { put = false }
+		if put { move_file(new, out) catch e { put = false } }
+		if put { return }
+		delete_file(new) catch e { }
+	}
+	write_file(out, data)?
+}
+
+// A number for a text, the same in every run.
+fn lyc_text_hash(text str) int {
+	h := 1469598103934665603
+	for c in text { h = wrapping_mul(h ^ c, 1099511628211) }
+	return h & 9223372036854775807
+}
+
+// How many executables stay in the directory of temporary files for the next run.
+const RUN_KEPT = 40
+
+// Where the executable of a program for Windows stays for the next run. That of `lychee run`
+// has the path of its source file `source` in its name, since the firewall asks about a server
+// once for each path; that of `lychee test`, where `source` is "", has the content, so that
+// runs of different tests of one file never meet.
+fn lyc_kept_name(source str, data str) str {
+	name := "lychee-test-${lyc_text_hash(data)}.exe"
+	if source != "" { name = "lychee-run-${lyc_text_hash(ld_key(full_path(source) or source))}.exe" }
+	return px_join(px_temp_dir(), name)
+}
+
+// Makes room for one more kept executable: the oldest go.
+fn lyc_drop_exes() {
+	dir := px_temp_dir()
+	names := filter(list_dir(dir) or [], n => (starts_with(n, "lychee-run-") || starts_with(n, "lychee-test-")) && ends_with(n, ".exe"))
+	if len(names) < RUN_KEPT { return }
+	sort_by(names, n => file_time(px_join(dir, n)) or 0)
+	for n in names[..len(names) - RUN_KEPT + 1] { delete_file(px_join(dir, n)) catch e { } }
+}
+
+// Writes the program to a temporary file, runs it and returns its exit code. A Linux program
+// on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
+// parrot). `vars` are for its environment, and `source` is the source file of
+// `lychee run`, or "".
+fn lyc_run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source str) int {
+	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
+	keep := env("LYCHEE_EXE") or ""
+	if keep != "" {
+		write_file(keep, str(bytes)) catch e { return 1 }
+		return 0
+	}
+	here := os_name() == "windows"
+	if linux && bytes[18] == 183 && !tg_on_arm() {
+		lyc_error("a program for ARM64 cannot run on this processor; use `lychee build --target linux-arm64` and copy the file")
+		return 1
+	}
+	if !linux && !here {
+		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
+		return 1
+	}
+	data := str(bytes)
+	exe := px_temp_name("lychee")
+	kept := ""
+	if !linux {
+		exe = "${exe}.exe"
+		kept = lyc_kept_name(source, data)
+	}
+	if kept != "" && (read_file(kept) or "") == data {
+		// A program that did not change is not written again, so Windows does not examine it as
+		// a new one, which takes longer than the compilation. The content decides, not the name.
+		exe = kept
+	} else {
+		write_file(exe, data) catch e {
+			lyc_error("cannot write ${exe}: ${last_error()}")
+			return 1
+		}
+		if kept != "" {
+			if !file_exists(kept) { lyc_drop_exes() }
+			// Whole or not at all, and not while another run has the file in use.
+			moved := true
+			move_file(exe, kept) catch e { moved = false }
+			if moved { exe = kept }
+		}
+	}
+	lyc_make_executable(exe)
+	line := [exe]
+	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", lyc_wsl_path(exe)] }
+	for a in args { append(line, a) }
+	code := 1
+	r := run(line, RunOptions{env: vars, shared: true}) catch e {
+		lyc_error(e)
+		RunResult{code: 1}
+	}
+	code = r.code
+	// A program that a signal ended has no exit code of its own.
+	if !here && code < 0 { code = 1 }
+	if exe != kept { delete_file(exe) catch e { } }
+	return code
+}

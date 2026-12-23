@@ -1,0 +1,287 @@
+// Part of interp: the optimized form of a function as words that are quick to run.
+//
+// An instruction is its number (VO_) and its operands, one word each. Registers are numbers;
+// an operation that often has a constant on its right has a second form for it, one number
+// higher. Any other constant goes into a register of its own first, past those of the
+// function. Blocks become places in the words, statics and functions their addresses.
+
+import "../ir/ir.lych"
+import "state.lych"
+
+// d a
+const VO_MOV = 0
+// d constant
+const VO_CONST = 1
+// d a offset: 8 bytes, or 1 for the byte forms
+const VO_LOAD = 2
+const VO_LOADB = 3
+// a offset v
+const VO_STORE = 4
+const VO_STOREB = 5
+// d a index scale offset
+const VO_LOADX = 6
+const VO_LOADBX = 7
+// a index scale offset v
+const VO_STOREX = 8
+const VO_STOREBX = 9
+// 4 bytes: d or v, a index scale offset
+const VO_LOAD4 = 10
+const VO_STORE4 = 11
+// d global, and global v
+const VO_LOADG = 12
+const VO_STOREG = 13
+// d a b, then the same with a constant b
+const VO_ADD = 14
+const VO_SUB = 16
+const VO_AND = 18
+const VO_OR = 20
+const VO_XOR = 22
+const VO_SHL = 24
+const VO_SAR = 26
+const VO_SHR = 28
+const VO_MUL = 30
+// d a b place: the ones that stop on overflow
+const VO_ADDO = 32
+const VO_SUBO = 34
+const VO_MULO = 36
+// d a b cc
+const VO_SET = 38
+// d a b sub cc: every other IR_BIN
+const VO_BIN = 40
+// d a sub
+const VO_UN = 41
+// a b yes no; one for each CC_ from CC_EQ to CC_GE, then the same with a constant b
+const VO_BR = 42
+// a b yes no cc: the unsigned ones
+const VO_BRU = 54
+const VO_JMP = 56
+// a b cc message place
+const VO_TRAP = 57
+// function, d, err, place, number of arguments, bits of the constant ones, arguments
+const VO_CALL = 59
+// the same with a register that holds the address
+const VO_CALLV = 60
+// a, or -1 for no value; the error in a register, or -1
+const VO_RET = 61
+// a nullable
+const VO_RETAIN = 62
+const VO_RELEASE = 63
+// to from count
+const VO_COPY = 64
+// to count value
+const VO_FILL = 65
+// d and seven registers
+const VO_SYSCALL = 66
+
+struct VmDecode {
+	vm Vm
+	code []int
+	// registers past those of the function, for constants
+	extra int
+	most int
+	nv int
+	// for the secrets: where each instruction starts, in order
+	starts ?[]int
+}
+
+// An operand in a register: its number, or a new one that gets the constant.
+fn _reg(d VmDecode, v int) int {
+	if ir_is_reg(v) { return ir_num(v) }
+	r := d.nv + d.extra
+	d.extra += 1
+	d.most = max(d.most, d.extra)
+	append(d.code, VO_CONST)
+	append(d.code, r)
+	append(d.code, v)
+	return r
+}
+
+fn _put(d VmDecode, words []int) {
+	for w in words { append(d.code, w) }
+}
+
+// An instruction whose right operand may be a constant: `op`, or `op` + `step` for that.
+fn _pair(d VmDecode, op int, step int, to int, a int, b int) {
+	x := _reg(d, a)
+	form := op
+	if ir_is_reg(b) { b = ir_num(b) } else { form += step }
+	append(d.code, form)
+	if to >= 0 { append(d.code, to) }
+	append(d.code, x)
+	append(d.code, b)
+}
+
+fn _bin(d VmDecode, i IrInst) {
+	plain := [VO_ADD, VO_SUB, VO_MUL, VO_AND, VO_OR, VO_XOR, VO_SHL, VO_SAR, VO_SHR]
+	if i.sub < len(plain) {
+		b := i.b
+		if i.sub >= IB_SHL && !ir_is_reg(b) { b = b & 63 }
+		_pair(d, plain[i.sub], 1, i.d, i.a, b)
+	} else if i.sub == IB_ADDO || i.sub == IB_SUBO || i.sub == IB_MULO {
+		_pair(d, VO_ADDO + (i.sub - IB_ADDO) * 2, 1, i.d, i.a, i.b)
+		append(d.code, i.x)
+	} else if i.sub == IB_SET {
+		_pair(d, VO_SET, 1, i.d, i.a, i.b)
+		append(d.code, i.x)
+	} else {
+		a := _reg(d, i.a)
+		b := _reg(d, i.b)
+		_put(d, [VO_BIN, i.d, a, b, i.sub, i.x])
+	}
+}
+
+fn _memory(d VmDecode, i IrInst) {
+	a := _reg(d, i.a)
+	load := i.op == IR_LOAD
+	v := i.d
+	if !load { v = _reg(d, i.c) }
+	if i.sub != IS_D4 && i.b == 0 {
+		if load {
+			_put(d, [VO_LOAD, v, a, i.y])
+		} else {
+			_put(d, [VO_STORE, a, i.y, v])
+		}
+		if i.sub == IS_B1 { d.code[len(d.code) - 4] += 1 }
+		return
+	}
+	b := _reg(d, i.b)
+	if i.sub == IS_D4 {
+		op := VO_STORE4
+		if load { op = VO_LOAD4 }
+		_put(d, [op, v, a, b, i.x, i.y])
+		return
+	}
+	if load { _put(d, [VO_LOADX, v, a, b, i.x, i.y]) } else { _put(d, [VO_STOREX, a, b, i.x, i.y, v]) }
+	if i.sub == IS_B1 { d.code[len(d.code) - 6] += 1 }
+}
+
+fn _call(d VmDecode, i IrInst) {
+	args := i.args or []
+	to := i.x
+	op := VO_CALL
+	if to < 0 {
+		op = VO_CALLV
+		to = _reg(d, i.a)
+	}
+	// The bits say which of the first 62 arguments are constants; one after them, which no
+	// program has, goes through a register.
+	mask := 0
+	words := make([]int, 0)
+	for k, v in args {
+		if ir_is_reg(v) {
+			append(words, ir_num(v))
+		} else if k < 62 {
+			mask = mask | (1 << k)
+			append(words, v)
+		} else {
+			append(words, _reg(d, v))
+		}
+	}
+	_put(d, [op, to, i.d, i.y, i.sub, len(args), mask])
+	_put(d, words)
+}
+
+fn _inst(d VmDecode, i IrInst) {
+	vm := d.vm
+	op := i.op
+	if op == IR_MOV {
+		if ir_is_reg(i.a) { _put(d, [VO_MOV, i.d, ir_num(i.a)]) } else { _put(d, [VO_CONST, i.d, i.a]) }
+	} else if op == IR_BIN {
+		_bin(d, i)
+	} else if op == IR_UN {
+		a := _reg(d, i.a)
+		_put(d, [VO_UN, i.d, a, i.sub])
+	} else if op == IR_LOAD || op == IR_STORE {
+		_memory(d, i)
+	} else if op == IR_LOADG {
+		_put(d, [VO_LOADG, i.d, i.x * 8])
+	} else if op == IR_STOREG {
+		v := _reg(d, i.a)
+		_put(d, [VO_STOREG, i.x * 8, v])
+	} else if op == IR_STATIC {
+		_put(d, [VO_CONST, i.d, vm.statics[i.x]])
+	} else if op == IR_FNADDR {
+		_put(d, [VO_CONST, i.d, VM_CODE + 16 * i.x])
+	} else if op == IR_RETAIN || op == IR_RELEASE {
+		a := _reg(d, i.a)
+		_put(d, [VO_RETAIN + op - IR_RETAIN, a, i.sub])
+	} else if op == IR_CALL {
+		_call(d, i)
+	} else if op == IR_TRAP {
+		_pair(d, VO_TRAP, 1, -1, i.a, i.b)
+		_put(d, [i.sub, i.x, i.y])
+	} else if op == IR_COPY || op == IR_FILL {
+		a := _reg(d, i.a)
+		b := _reg(d, i.b)
+		c := _reg(d, i.c)
+		_put(d, [VO_COPY + op - IR_COPY, a, b, c])
+	} else if op == IR_SYSCALL {
+		regs := make([]int, 0)
+		if args := i.args {
+			for v in args { append(regs, _reg(d, v)) }
+		}
+		_put(d, [VO_SYSCALL, i.d])
+		_put(d, regs)
+	} else if op == IR_JMP {
+		_put(d, [VO_JMP, i.x])
+	} else if op == IR_BR {
+		if i.sub <= CC_GE { _pair(d, VO_BR + i.sub, 6, -1, i.a, i.b) } else { _pair(d, VO_BRU, 1, -1, i.a, i.b) }
+		_put(d, [i.x, i.y])
+		if i.sub > CC_GE { append(d.code, i.sub) }
+	} else {
+		v := -1
+		e := -1
+		if i.x == 1 { v = _reg(d, i.a) }
+		if i.y == 1 { e = _reg(d, i.b) }
+		_put(d, [VO_RET, v, e])
+	}
+}
+
+// Adds function f to vm.code. Before its first instruction stand the registers of its
+// parameters, how many there are, and the number of all its registers.
+fn vm_decode(vm Vm, f int) {
+	d := VmDecode{vm: vm, code: vm.code}
+	_function(d, vm.funcs[f] or IrFunc{name: ""}, vm.starts, f)
+}
+
+fn _function(d VmDecode, f IrFunc, starts []int, k int) {
+	d.nv = f.nv
+	_put(d, f.params)
+	append(d.code, len(f.params))
+	append(d.code, 0)
+	head := len(d.code) - 1
+	starts[k] = len(d.code)
+	at := make([]int, 0)
+	for b in f.blocks {
+		append(at, len(d.code))
+		for i in b.insts {
+			d.extra = 0
+			if s := d.starts { append(s, len(d.code)) }
+			_inst(d, i)
+		}
+	}
+	d.code[head] = f.nv + d.most
+	// Blocks become places.
+	ends := at[1..]
+	append(ends, len(d.code))
+	for k, b in f.blocks {
+		last := b.insts[len(b.insts) - 1]
+		if last.op == IR_JMP { d.code[ends[k] - 1] = at[last.x] }
+		if last.op == IR_BR {
+			e := ends[k]
+			if last.sub > CC_GE { e -= 1 }
+			d.code[e - 2] = at[last.x]
+			d.code[e - 1] = at[last.y]
+		}
+	}
+}
+
+// Where each instruction of function f starts, in the order of its blocks; vm.starts[f] is
+// the first.
+fn vm_starts(vm Vm, f int) []int {
+	d := VmDecode{vm: vm, code: make([]int, 0), starts: make([]int, 0)}
+	_function(d, vm.funcs[f] or IrFunc{name: ""}, make([]int, 1), 0)
+	out := d.starts or []
+	first := out[0]
+	return map(out, x => x - first + vm.starts[f])
+}

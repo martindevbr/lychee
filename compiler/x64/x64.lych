@@ -1,0 +1,281 @@
+// Intermediate form to x86-64 machine code, the same for Windows and Linux.
+//
+// Calling convention between Lychee functions: the first four arguments travel in rcx, rdx,
+// r8 and r9, the rest in the caller's frame at [rsp + 8 * n] as seen by the caller. The
+// result comes back in rax and the error of a fallible function in rdx (zero means success).
+// rbx, rbp, rsi, rdi and r12 to r15 are preserved by the callee. rsp is a multiple of 16 at
+// every call. DLL functions are called the same way, with the 32 bytes of home space the
+// Windows convention asks for.
+//
+// A function addresses its frame from rsp, which does not move after the prologue. r10 and
+// r11 never hold a value across instructions: the emitter uses them to load spilled operands
+// and to shuffle registers.
+
+import "../back/back.lych"
+import "../back/parts.lych"
+import "crypto_code.lych"
+import "../ir/ir.lych"
+import "../lower/state.lych"
+import "../lower/table.lych"
+import "../native/native.lych"
+import "../native/bytes.lych"
+import "../native/func.lych"
+import "../native/trace.lych"
+import "../opt/opt.lych"
+import "../opt/flow.lych"
+import "../back/regalloc.lych"
+import "../tree/tast.lych"
+import "asm.lych"
+import "func.lych"
+import "vec.lych"
+
+// ---- program ----
+
+// What the processor has, or -1 when the program may not look: LYCHEE_OPT=avx builds one that
+// uses what every processor has.
+fn xm_cpu_bits(prog PxTProg) int {
+	if contains(split(env("LYCHEE_OPT") or "", ","), "avx") { return -1 }
+	return xm_global(prog, "__cpu_bits")
+}
+
+fn xm_call_ref(a XmAsm, f int) {
+	xm_b(a, 0xE8)
+	xm_d32(a, 0)
+	append(a.call_at, len(a.code) - 4)
+	append(a.call_to, f)
+}
+
+// Process entry: make the start of the zeroed memory the globals block of the main thread
+// (`__setgb`), publish the type table (types_off, -1 when nothing reads it), align the stack and enter `__entry`, which never
+// returns. The calls happen before the stack is aligned for Lychee code; neither stub uses
+// the stack.
+fn xm_entry(g XmGen, types_off int) XmAsm {
+	cx := g.p.cx
+	a := xm_asm([])
+	i := xm_global(cx.prog, "__types")
+	if types_off >= 0 {
+		xm_data_ref(a, xm_rip(a, 0x8D, RA_RAX), XM_CONSTS + types_off)
+		xm_data_ref(a, xm_rip(a, 0x89, RA_RAX), XM_ZEROS + 8 * i)
+	}
+	// A Linux process starts with argc, argv and envp at rsp, which is a multiple of 16
+	// there. Keep that address for the library, then match the alignment of a Windows entry.
+	i = xm_global(cx.prog, "__sp0")
+	if g.p.linux && i >= 0 {
+		if bp_reads(g.p, "__sp0") { xm_data_ref(a, xm_rip(a, 0x89, RA_RSP), XM_ZEROS + 8 * i) }
+		xm_alu_i(a, 5, RA_RSP, 8)
+	}
+	xm_alu_i(a, 5, RA_RSP, 0x28)
+	setgb := cx.index["__setgb"] or -1
+	if setgb >= 0 && g.p.keep[setgb] {
+		xm_data_ref(a, xm_rip(a, 0x8D, RA_RCX), XM_ZEROS)
+		xm_call_ref(a, setgb)
+	}
+	xm_call_ref(a, cx.index["__entry"])
+	xm_b(a, 0xCC)
+	return a
+}
+
+// Machine code of a whole program, optimized by `bk_optimize`. With `listing`, g.listing
+// gets the code of each function as text, in the order of the functions.
+fn xm_generate(p BkProg, listing bool) XmGen {
+	cx := p.cx
+	prog := cx.prog
+	n := len(prog.funcs)
+	out := XmOutput{}
+	log := -1
+	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
+	g := XmGen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lw_static_str(cx.statics, "integer overflow"), ovf_log: log, early: op_opts(env("LYCHEE_OPT") or "").early, cpu_bits: xm_cpu_bits(prog)}
+	g.static_off = make([]int, len(cx.statics.kinds), -1)
+	for i, f in prog.funcs {
+		if p.keep[i] && f.is_ext {
+			g.import_of[i] = len(out.dlls)
+			append(out.dlls, f.dll)
+			append(out.syms, f.sym)
+			append(out.trusted, prog.trusted[f.file])
+		}
+	}
+	// The globals block of the main thread starts the zeroed memory; each thread made by
+	// `spawn` gets one of the same size.
+	if bp_uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
+	types_off := -1
+	if bp_reads(p, "__types") {
+		types_off = 0
+		for w in xm_type_table(cx) { xm_le(out.consts, w, 8) }
+		g.types = len(out.consts)
+	}
+	xm_append(g, xm_entry(g, types_off))
+
+	table_at := -1
+	stop_at := -1
+	sink_at := -1
+	for i, f in prog.funcs {
+		if !p.keep[i] || !bk_is_stub(f.name, p.linux) { continue }
+		at := len(out.code)
+		g.fn_off[i] = at
+		xm_hex(out.code, xm_stub(f.name, len(prog.global_names), p.linux))
+		// lea rax, [rip - (offset + 7)]: the start of the code.
+		if f.name == "__code_start" { xm_put(out.code, at + 3, -(at + 7), 4) }
+		if f.name == "__trace_table" { table_at = at + 3 }
+		if f.name == "__stop_word" { stop_at = at + 3 }
+		if f.name == "__sink" { sink_at = at + 3 }
+	}
+	for i in 0..n {
+		if !p.keep[i] { continue }
+		if f := p.funcs[i] { xm_function(g, i, f, listing) }
+	}
+	for k, at in g.call_at { xm_put(out.code, at, g.fn_off[g.call_to[k]] - (at + 4), 4) }
+	if stop_at >= 0 {
+		xm_fix(g, stop_at, XF_ZERO, out.zeros)
+		out.zeros += 16
+	}
+	if sink_at >= 0 {
+		xm_fix(g, sink_at, XF_ZERO, out.zeros)
+		out.zeros += 8
+	}
+	if table_at >= 0 { xm_fix(g, table_at, XF_CONST, xm_trace_table(g)) }
+	for k, at in g.fn_at {
+		append(out.code_at, at)
+		append(out.code_to, g.fn_off[g.fn_to[k]])
+	}
+	return g
+}
+
+// Emits one function: twice, the second time with the jumps that turned out to be short.
+fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
+	al := ra_allocate(f)
+	code := g.out.code
+	// Loops are aligned from the start of their function, so that must be aligned as well. A
+	// function that calls itself is a loop of another kind: fib takes a tenth longer from most
+	// other places. The rest are left packed, which keeps small programs small.
+	loops := false
+	for b in f.blocks {
+		if b.depth > 0 && !b.cold { loops = true }
+		for n in b.insts {
+			if n.op == IR_CALL && n.x == i { loops = true }
+		}
+	}
+	if loops {
+		while len(code) % 32 != 0 { append(code, 0xCC) }
+	}
+	start := len(code)
+	g.fn_off[i] = start
+	info := xm_info(g, f, XV_BASES + 1)
+	e := xm_emit(g, f, al, info, [])
+	short := xm_short_jumps(e.a)
+	if op_any(short) { e = xm_emit(g, f, al, info, short) }
+	a := e.a
+	// A function can end with a call that never returns, the report of an error. Its return
+	// address must still lie inside the function, or the stack trace takes it for the next.
+	if contains(a.site_ret, len(a.code)) { xm_b(a, 0xCC) }
+	append(g.frames, XmFrame{func: i, start: start, end: start + len(a.code), depth: 8 * len(e.pushed) + e.frame, asm: a})
+	xm_resolve(a)
+	if listing { append(g.listing, xm_hex_text(a.code)) }
+	xm_append(g, a)
+}
+
+// Machine code, in hexadecimal, of the primitives that Lychee cannot express: the globals
+// block of a thread, atomic operations and the Linux thread start. They follow the Lychee
+// calling convention (arguments in rcx, rdx, r8, r9, result in rax) and change no
+// callee-saved register. The names are those of `bk_is_stub`.
+fn xm_stub(name str, nglobals int, linux bool) str {
+	// A generic stub has the same code for every instance.
+	at := find(name, "[")
+	if at >= 0 { name = name[..at] }
+	pops := "415F 415E 415D 415C 5D 5F 5E 5B C3"
+	if name == "__setgb" {
+		// Makes the block at rcx the globals of the running thread: mov gs:[0x28], rcx
+		if !linux { return "65 48890C25 28000000 C3" }
+		// mov rsi, rcx; mov edi, ARCH_SET_FS; mov eax, arch_prctl; syscall
+		return "4889CE BF02100000 B89E000000 0F05 C3"
+	}
+	// mov eax, size of the globals block
+	if name == "__gsize" {
+		size := make([]byte, 0)
+		xm_le(size, nglobals * 8, 4)
+		return "B8 ${xm_hex_text(size)} C3"
+	}
+	// Searching and changing the case of texts (std/prelude_text.lych), from tools/gen_stubs.py.
+	if name == "__pair_run" { return XC_PAIR_RUN }
+	if name == "__case_run" { return XC_CASE_RUN }
+	// opt_sums.lych; the assembly is in tools/gen_stubs.py.
+	if name == "__sum_run" { return XC_SUM_RUN }
+	// mov rax, rdx; xchg [rcx], rax
+	if name == "__xchg" { return "4889D0 488701 C3" }
+	// mov rax, rdx; lock cmpxchg [rcx], r8: returns the value found
+	if name == "__cas" { return "4889D0 F04C0FB101 C3" }
+	// mov rax, rdx; lock xadd [rcx], rax: returns the value before the addition
+	if name == "__xadd" { return "4889D0 F0480FC101 C3" }
+	// pause
+	if name == "__pause" { return "F390 C3" }
+	// __guard(rec, f, a): saves the callee-saved registers and rec on the stack, the stack
+	// pointer in rec[0], then calls f(a) (f in rdx is the hidden last argument). A normal
+	// return sets rec[8] to 0. __unwind(rec) goes back to that point from anywhere deeper in
+	// the same thread: rec[8] = 1 and the result 0.
+	// push rbx rsi rdi rbp r12 r13 r14 r15 rcx; mov [rcx], rsp; mov rcx, r8; call [rdx];
+	// pop rcx; mov qword [rcx + 8], 0; pop r15 ... rbx
+	if name == "__guard" { return "53 56 57 55 4154 4155 4156 4157 51 488921 4C89C1 FF12 59 48C7410800000000 ${pops}" }
+	// mov rsp, [rcx]; pop rcx; mov qword [rcx + 8], 1; xor eax, eax; pop r15 ... rbx
+	if name == "__unwind" { return "488B21 59 48C7410801000000 31C0 ${pops}" }
+	// The lowest committed address of the thread's stack, StackLimit in the TEB, and setting it.
+	if name == "__stack_limit" { return "65 488B0425 10000000 C3" }
+	if name == "__set_stack_limit" { return "65 48890C25 10000000 C3" }
+	// Linux rt_sigreturn: the return from a signal handler.
+	if name == "__sigreturn" { return "B80F000000 0F05" }
+	// The stack pointer of the caller's body: lea rax, [rsp + 8]
+	if name == "__sp" { return "488D442408 C3" }
+	// The return address of this call, an address in the caller: mov rax, [rsp]
+	if name == "__pc" { return "488B0424 C3" }
+	// lea rax, [rip + ...]: the start of the code, the stack trace table, the word of `stopping`
+	// and the word for what nobody reads, filled in by `xm_generate`.
+	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" || name == "__sink" { return "488D05 00000000 C3" }
+	// Linux clone(flags, stack, ptid, ctid, tls). The new thread starts on the given stack,
+	// whose first word is the thread record, and calls the entry function (r9) with it; that
+	// function never returns.
+	// mov rdi, rcx; mov rsi, rdx; mov rdx, r8; mov r10, r8; xor r8d, r8d; mov eax, 56;
+	// syscall; test rax, rax; jz child; ret; child: mov rcx, [rsp]; call r9; ud2
+	if name == "__clone" { return "4889CF 4889D6 4C89C2 4D89C2 4531C0 B838000000 0F05 4885C0 7401 C3 488B0C24 41FFD1 0F0B" }
+	// Linux: munmap(rcx, rdx), the stack of the running thread, then exit(0). Nothing touches
+	// the stack in between.
+	// mov rdi, rcx; mov rsi, rdx; mov eax, 11; syscall; xor edi, edi; mov eax, 60; syscall; ud2
+	if name == "__exit_thread" { return "4889CF 4889D6 B80B000000 0F05 31FF B83C000000 0F05 0F0B" }
+	// Crypto with the instructions made for it, written by tools/gen_stubs.py. The Lychee side
+	// asks __cpu_crypto first and has code of its own for older processors.
+	if name == "__cpu_crypto" { return XC_CPU_CRYPTO }
+	if name == "__aes_ctr_hw" { return XC_AES_CTR }
+	if name == "__ghash_hw" { return XC_GHASH }
+	if name == "__gcm_key_hw" { return XC_GCM_KEY }
+	if name == "__gcm_wide_hw" { return XC_GCM_WIDE }
+	if name == "__sha256_hw" { return XC_SHA256 }
+	if name == "__chacha_hw" { return XC_CHACHA20 }
+	if name == "__poly_hw" { return XC_POLY1305 }
+	if name == "__poly_wide_hw" { return XC_POLY1305_WIDE }
+	if name == "__chacha_poly_hw" { return XC_CHACHA20_POLY1305 }
+	if name == "__gemm_hw" { return XC_GEMM }
+	if name == "__dot_hw" { return XC_DOT }
+	if name == "__axpy_hw" { return XC_AXPY }
+	if name == "__rot_hw" { return XC_ROT }
+	if name == "__rots_hw" { return XC_ROTS }
+	if name == "__amax_hw" { return XC_AMAX }
+	if name == "__peak_hw" { return XC_PEAK }
+	if name == "__over_hw" { return XC_OVER }
+	if name == "__flip_hw" { return XC_FLIP }
+	if name == "__both_hw" { return XC_BOTH }
+	if name == "__total_hw" { return XC_TOTAL }
+	if name == "__moment_hw" { return XC_MOMENT }
+	if name == "__fft4_hw" { return XC_FFT4 }
+	// The bodies of these in std/crypto are the same operations in Lychee.
+	if name == "__mont_mul" { return XC_MONT_MUL }
+	if name == "__mod_add" { return XC_MOD_ADD }
+	if name == "__mod_sub" { return XC_MOD_SUB }
+	if name == "__p256_double_hw" { return XC_P256_DOUBLE }
+	if name == "__p256_add_hw" { return XC_P256_ADD }
+	if name == "__p256_base_hw" { return XC_P256_BASE }
+	if name == "__x25519" { return XC_X25519 }
+	if name == "__x25519_adx" { return XC_X25519_ADX }
+	if name == "__x25519_base_hw" { return XC_X25519_BASE }
+	if name == "__fe_mul_hw" { return XC_FE_MUL }
+	if name == "__fe_add_hw" { return XC_FE_ADD }
+	if name == "__fe_sub_hw" { return XC_FE_SUB }
+	assert name == "__sha512_blocks"
+	return XC_SHA512
+}

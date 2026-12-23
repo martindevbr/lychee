@@ -1,0 +1,350 @@
+// A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xt_decode.lych), its memories, and the devices of rv_sim.lych.
+//
+// It counts instructions, not cycles. What the chip does with bad addresses was tried on one:
+// a word may start anywhere, the pages around 0 are an exception, and next to the RAM a read
+// gives 0 and a write does nothing. Here that is an exception too, so that tests find it. The
+// two watched addresses (DBREAK) work, because they are how a full stack is noticed.
+
+import "xtensa_decode.lych"
+import "riscv.lych"
+
+const XR_RAM = 0x3FC88000
+const XR_ROM = 0x3C000000
+
+struct XrMachine {
+	// the registers in x, the memories, the devices and what the program printed
+	m RvMachine
+	// the address of the first byte of the image for running
+	base int
+	code []?XdInst
+	bytes []byte
+	sar int
+	epc1 int
+	epc6 int
+	cause int
+	vaddr int
+	vecbase int
+	// addresses watched for writes, and the bits of the control words
+	watch []int
+	ctrl []int
+	other map[int]int
+}
+
+// The image as the boot code leaves it: in the flash memory, or in RAM when data_base is there.
+fn xr_new(image []byte, data_base int, code_base int, start int, ram int) XrMachine {
+	m := rm_new(image, ram)
+	m.x = make([]int, 16, 0xDEADBEEF)
+	m.pc = start
+	if data_base >= XR_RAM {
+		for k, w in m.flash { m.ram[(data_base - XR_RAM) / 4 + k] = w }
+		m.flash = []
+	}
+	bytes := image[..]
+	for _ in 0..4 { append(bytes, 0) }
+	return XrMachine{m: m, base: code_base, code: make([]?XdInst, len(image)), bytes: bytes, other: make(map[int]int), watch: [0, 0], ctrl: [0, 0]}
+}
+
+fn xr_exception(r XrMachine, cause int, addr int) {
+	r.epc1 = r.m.pc
+	r.cause = cause
+	r.vaddr = addr & 0xFFFFFFFF
+	if r.vecbase == 0 {
+		// Before the program has set where exceptions go.
+		push(r.m.out, "simulator: exception ${cause} at address ${addr}, pc ${r.m.pc}\n")
+		r.m.stopped = true
+		r.m.x[2] = 3
+		return
+	}
+	r.m.pc = r.vecbase + 0x300
+}
+
+// ---- memory ----
+
+// The word at a multiple of 4, or -1 when there is no memory.
+fn _word(m RvMachine, addr int) int {
+	at := addr - XR_RAM
+	if at >= 0 {
+		k := at >> 2
+		if k < len(m.ram) { return m.ram[k] }
+		if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 { return _device(m, addr) }
+		return -1
+	}
+	k := (addr - XR_ROM) >> 2
+	if k >= 0 && k < len(m.flash) { return m.flash[k] }
+	return -1
+}
+
+// The devices that are elsewhere than on the ESP32-C3.
+fn _device(m RvMachine, addr int) int {
+	if addr == 0x60038004 { return 0 }
+	if addr == 0x6003507C { return rm_device_read(m, 0x600260B0) }
+	return rm_device_read(m, addr)
+}
+
+fn xr_load(r XrMachine, i XdInst) {
+	m := r.m
+	addr := (m.x[i.a] + i.imm) & 0xFFFFFFFF
+	w := _word(m, addr & -4)
+	if w < 0 {
+		xr_exception(r, 28, addr)
+		return
+	}
+	shift := 8 * (addr & 3)
+	if i.op == XD_L8UI {
+		w = (w >> shift) & 0xFF
+	} else if shift != 0 {
+		next := _word(m, (addr & -4) + 4)
+		if next < 0 {
+			xr_exception(r, 28, addr)
+			return
+		}
+		w = ((w >> shift) | (next << (32 - shift))) & 0xFFFFFFFF
+	}
+	m.x[i.d] = w
+	m.pc += i.size
+}
+
+fn _store_bits(m RvMachine, k int, v int, mask int) {
+	m.ram[k] = (m.ram[k] & (mask ^ 0xFFFFFFFF)) | (v & mask)
+}
+
+fn xr_store(r XrMachine, i XdInst) {
+	m := r.m
+	addr := (m.x[i.a] + i.imm) & 0xFFFFFFFF
+	v := m.x[i.d]
+	k := (addr - XR_RAM) >> 2
+	shift := 8 * (addr & 3)
+	if k >= 0 && (k < len(m.ram) - 1 || (k == len(m.ram) - 1 && (shift == 0 || i.op == XD_S8I))) {
+		if addr & -64 == r.watch[0] || addr & -64 == r.watch[1] {
+			r.epc6 = m.pc
+			m.pc = r.vecbase + 0x280
+			return
+		}
+		if i.op == XD_S8I {
+			_store_bits(m, k, (v & 0xFF) << shift, 0xFF << shift)
+		} else if shift == 0 {
+			m.ram[k] = v
+		} else {
+			_store_bits(m, k, v << shift, (0xFFFFFFFF << shift) & 0xFFFFFFFF)
+			_store_bits(m, k + 1, v >> (32 - shift), 0xFFFFFFFF >> (32 - shift))
+		}
+		if addr > m.top { m.top = addr }
+		if m.x[1] < m.low_sp { m.low_sp = m.x[1] }
+	} else if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 && shift == 0 && i.op == XD_S32I {
+		_device_write(m, addr, v)
+	} else {
+		xr_exception(r, 29, addr)
+		return
+	}
+	m.pc += i.size
+}
+
+// The pins from 32 on, which the ESP32-C3 does not have, are only shown.
+fn _device_write(m RvMachine, addr int, v int) {
+	if (addr == 0x60004014 || addr == 0x60004018) && m.watch {
+		for p in 0..32 {
+			if v & (1 << p) != 0 { append(m.pins, "${32 + p}=${int_of(addr == 0x60004014)} at ${(m.count / 10 + m.extra) / 16000} ms") }
+		}
+	}
+	rm_device_write(m, addr, v)
+}
+
+// ---- instructions ----
+
+fn _s32(v int) int {
+	return (v << 32) >> 32
+}
+
+fn _clz(v int) int {
+	n := 32
+	while v != 0 {
+		v = v >> 1
+		n -= 1
+	}
+	return n
+}
+
+fn _quotient(r XrMachine, op int, a int, b int) int {
+	if b == 0 {
+		xr_exception(r, 6, 0)
+		return -1
+	}
+	if op == XD_QUOU { return a / b }
+	if op == XD_REMU { return a % b }
+	if op == XD_QUOS { return _s32(a) / _s32(b) }
+	return _s32(a) % _s32(b)
+}
+
+// The result of an instruction that computes one.
+fn xr_alu(r XrMachine, i XdInst) int {
+	x := r.m.x
+	op := i.op
+	a := x[i.a]
+	b := x[i.b & 15]
+	if op == XD_ADD { return a + b }
+	if op == XD_OR { return a | b }
+	if op == XD_AND { return a & b }
+	if op == XD_XOR { return a ^ b }
+	if op == XD_SUB { return a - b }
+	if op == XD_ADDX { return (a << i.imm) + b }
+	if op == XD_NEG { return 0 - b }
+	if op == XD_SLLI { return a << i.imm }
+	if op == XD_SRLI { return a >> i.imm }
+	if op == XD_SRAI { return _s32(a) >> i.imm }
+	if op == XD_EXTUI { return (a >> i.imm) & ((1 << i.b) - 1) }
+	// SAR can be 32 after a shift to the left by 0.
+	if op == XD_SLL { return a << (32 - r.sar) }
+	if op == XD_SRL { return b >> r.sar }
+	if op == XD_SRA { return _s32(b) >> r.sar }
+	if op == XD_SRC {
+		if r.sar == 32 { return a }
+		return (b >> r.sar) | (a << (32 - r.sar))
+	}
+	if op == XD_MULL { return wrapping_mul(a, b) }
+	if op == XD_MULUH { return ((a >> 16) * b + (((a & 0xFFFF) * b) >> 16)) >> 16 }
+	if op == XD_MULSH { return (_s32(a) * _s32(b)) >> 32 }
+	if op == XD_MINU { return min(a, b) }
+	if op == XD_NSAU { return _clz(a) }
+	if op == XD_MOVEQZ || op == XD_MOVNEZ {
+		if (b == 0) == (op == XD_MOVEQZ) { return a }
+		return x[i.d]
+	}
+	return _quotient(r, op, a, b)
+}
+
+fn xr_branch(op int, a int, b int, c int) bool {
+	if op == XD_BEQ { return a == b }
+	if op == XD_BNE { return a != b }
+	if op == XD_BLTU { return a < b }
+	if op == XD_BGEU { return a >= b }
+	if op == XD_BLT { return _s32(a) < _s32(b) }
+	if op == XD_BGE { return _s32(a) >= _s32(b) }
+	if op == XD_BNONE { return a & b == 0 }
+	if op == XD_BANY { return a & b != 0 }
+	if op == XD_BEQC { return _s32(a) == c }
+	if op == XD_BNEC { return _s32(a) != c }
+	if op == XD_BLTC { return _s32(a) < c }
+	if op == XD_BGEC { return _s32(a) >= c }
+	if op == XD_BLTUC { return a < c }
+	if op == XD_BBC { return (a >> c) & 1 == 0 }
+	if op == XD_BBS { return (a >> c) & 1 == 1 }
+	return a >= c
+}
+
+fn xr_jump(r XrMachine, i XdInst) {
+	m := r.m
+	op := i.op
+	if op == XD_CALL0 || op == XD_CALLX0 {
+		to := (m.pc & -4) + i.imm
+		if op == XD_CALLX0 { to = m.x[i.a] }
+		m.x[0] = m.pc + 3
+		m.pc = to
+	} else if op == XD_RET {
+		m.pc = m.x[0]
+	} else {
+		m.pc = m.x[i.a]
+	}
+}
+
+fn xr_system(r XrMachine, i XdInst) {
+	m := r.m
+	sr := i.imm
+	if i.op == XD_WAITI {
+		// Without interrupts nothing wakes it: the program is over, its code in a2. The two bytes
+		// that say so to a computer (__stop_chip) are no output.
+		m.stopped = true
+		n := len(m.out)
+		if n > 1 && m.out[n - 2] == 4 { m.out = m.out[..n - 2] }
+	} else if i.op == XD_SYSCALL {
+		xr_exception(r, 1, 0)
+		return
+	} else if i.op == XD_RSR {
+		v := r.other[sr] or 0
+		if sr == 177 { v = r.epc1 }
+		if sr == 182 { v = r.epc6 }
+		if sr == 232 { v = r.cause }
+		if sr == 238 { v = r.vaddr }
+		if sr == 234 { v = m.count }
+		m.x[i.d] = v & 0xFFFFFFFF
+	} else if i.op == XD_WSR {
+		v := m.x[i.a]
+		if sr == 231 { r.vecbase = v }
+		if sr == 160 || sr == 161 { r.ctrl[sr - 160] = v }
+		r.other[sr] = v
+		for k in 0..2 {
+			// Only what the start writes: 64 bytes, watched for writes.
+			if r.ctrl[k] == 1 << 31 { r.watch[k] = r.other[144 + k] or 0 } else { r.watch[k] = 0 }
+		}
+	} else if i.op != XD_SYNC {
+		xr_exception(r, 0, 0)
+		return
+	}
+	m.pc += i.size
+}
+
+fn xr_fetch(r XrMachine) XdInst {
+	at := r.m.pc - r.base
+	if at < 0 || at >= len(r.code) { return XdInst{op: -1} }
+	if i := r.code[at] { return i }
+	b := r.bytes
+	i := xd_decode(int(b[at]) | (int(b[at + 1]) << 8) | (int(b[at + 2]) << 16))
+	r.code[at] = i
+	return i
+}
+
+fn xr_literal(r XrMachine, i XdInst) {
+	// Constants are read where the code runs.
+	at := ((r.m.pc + 3) & -4) + i.imm - r.base
+	if at < 0 || at + 4 > len(r.bytes) {
+		xr_exception(r, 3, at + r.base)
+		return
+	}
+	b := r.bytes
+	r.m.x[i.d] = int(b[at]) | (int(b[at + 1]) << 8) | (int(b[at + 2]) << 16) | (int(b[at + 3]) << 24)
+	r.m.pc += i.size
+}
+
+// Runs until the program stops, or for that many instructions. True when it stopped.
+fn xr_run(r XrMachine, limit int) bool {
+	m := r.m
+	end := m.count + limit
+	while m.count < end && !m.stopped {
+		m.count += 1
+		i := xr_fetch(r)
+		op := i.op
+		if op < 0 {
+			xr_exception(r, 20, m.pc)
+		} else if op <= XD_L8UI && op > 0 {
+			xr_load(r, i)
+		} else if op <= XD_S8I && op > 0 {
+			xr_store(r, i)
+		} else if op >= XD_ADD && op <= XD_MOVNEZ {
+			if op == XD_ADDI {
+				m.x[i.d] = (m.x[i.a] + i.imm) & 0xFFFFFFFF
+			} else if op == XD_MOVI {
+				m.x[i.d] = i.imm & 0xFFFFFFFF
+			} else {
+				v := xr_alu(r, i)
+				if (op == XD_QUOU || op == XD_QUOS || op == XD_REMU || op == XD_REMS) && m.x[i.b] == 0 { continue }
+				m.x[i.d] = v & 0xFFFFFFFF
+			}
+			m.pc += i.size
+		} else if op >= XD_BEQ && op <= XD_BBS {
+			if xr_branch(op, m.x[i.a], m.x[i.b & 15], i.b) { m.pc += i.imm } else { m.pc += i.size }
+		} else if op == XD_J {
+			m.pc += i.imm
+		} else if op > XD_J && op <= XD_RET {
+			xr_jump(r, i)
+		} else if op == XD_L32R {
+			xr_literal(r, i)
+		} else if op >= XD_SSR && op <= XD_SSAI {
+			if op == XD_SSR { r.sar = m.x[i.a] & 31 }
+			if op == XD_SSL { r.sar = 32 - (m.x[i.a] & 31) }
+			if op == XD_SSAI { r.sar = i.imm }
+			m.pc += i.size
+		} else {
+			xr_system(r, i)
+		}
+	}
+	return m.stopped
+}

@@ -1,0 +1,329 @@
+// Locals: scopes and slots, what function literals capture, and which values end up inside
+// others.
+
+import "../syntax/ast.lych"
+import "names.lych"
+import "record.lych"
+import "state.lych"
+import "stmt.lych"
+import "values.lych"
+import "../tree/tast.lych"
+
+// ---- frames of function literals ----
+
+fn ck_frame_new(tenv map[str]int, known map[int]str) PxFrame {
+	return PxFrame{scopes: CkLocals{marks: [0]}, nslots: 0, ret: TY_VOID, fallible: false, loops: 0, is_test: false, slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: tenv, known: known, env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), closures: make([]int, 0), infer_ret: false, self_name: ""}
+}
+
+fn ck_save(c PxCk) PxFrame {
+	return PxFrame{scopes: c.scopes, nslots: c.nslots, ret: c.ret, fallible: c.fallible, loops: c.loops, is_test: c.is_test, slot_types: c.slot_types, assigned: c.assigned, slot_names: c.slot_names, holder: c.holder, held: c.held, edge_pos: c.edge_pos, tenv: c.tenv, known: c.known, env: c.env, env_name: c.env_name, cap_names: c.cap_names, cap_tys: c.cap_tys, cap_vals: c.cap_vals, captured: c.captured, touched: c.touched, closures: c.closures, infer_ret: c.infer_ret, self_name: c.self_name}
+}
+
+fn ck_restore(c PxCk, f PxFrame) {
+	c.scopes = f.scopes
+	c.nslots = f.nslots
+	c.ret = f.ret
+	c.fallible = f.fallible
+	c.loops = f.loops
+	c.is_test = f.is_test
+	c.slot_types = f.slot_types
+	c.assigned = f.assigned
+	c.slot_names = f.slot_names
+	c.holder = f.holder
+	c.held = f.held
+	c.edge_pos = f.edge_pos
+	c.tenv = f.tenv
+	c.known = f.known
+	c.env = f.env
+	c.env_name = f.env_name
+	c.cap_names = f.cap_names
+	c.cap_tys = f.cap_tys
+	c.cap_vals = f.cap_vals
+	c.captured = f.captured
+	c.touched = f.touched
+	c.closures = f.closures
+	c.infer_ret = f.infer_ret
+	c.self_name = f.self_name
+}
+
+// The slot of a name in the blocks that are open, the innermost first, or -1.
+fn ck_scope_lookup(scopes CkLocals, name str) int {
+	names := scopes.names
+	k := len(names) - 1
+	while k >= 0 {
+		if names[k] == name { return scopes.slots[k] }
+		k -= 1
+	}
+	return -1
+}
+
+fn ck_not_found(pos int) PxTE {
+	return PxTE{k: TeNone, ty: -1, pos: pos}
+}
+
+fn ck_env_field(c PxCk, f PxFrame, i int, name str, ty int, pos int) PxTE {
+	obj := te_at(TeLocal(f.env), tt_named(c.tt, f.env_name), pos)
+	return te_at(TeField(obj, name, i), ty, pos)
+}
+
+// Finds a variable for a function literal in frame k or the frames around it. A local of
+// an enclosing function is captured: every literal between it and frame k gets it in its
+// environment, and the expression reads it from there. ty is -1 when the name is not found.
+fn ck_resolve_in(c PxCk, frames []PxFrame, k int, name str, pos int) PxTE {
+	f := frames[k]
+	slot := ck_scope_lookup(f.scopes, name)
+	if slot >= 0 { return te_at(TeLocal(slot), f.slot_types[slot], pos) }
+	if f.env < 0 { return ck_not_found(pos) }
+	for i, n in f.cap_names {
+		if n == name { return ck_env_field(c, f, i + 1, name, f.cap_tys[i], pos) }
+	}
+	if k == 0 { return ck_not_found(pos) }
+	outer := ck_resolve_in(c, frames, k - 1, name, pos)
+	if outer.ty < 0 { return outer }
+	s := te_local(outer)
+	if s >= 0 { append(frames[k - 1].captured, s) }
+	append(f.cap_names, name)
+	append(f.cap_tys, outer.ty)
+	append(f.cap_vals, outer)
+	return ck_env_field(c, f, len(f.cap_names), name, outer.ty, pos)
+}
+
+// The type of a variable visible here: a local, or a local of an enclosing function that a
+// function literal would capture; -1 when there is none. Asking captures nothing.
+fn ck_var_type(c PxCk, name str) int {
+	slot := ck_lookup(c, name)
+	if slot >= 0 { return c.slot_types[slot] }
+	if c.env < 0 { return -1 }
+	for i, n in c.cap_names {
+		if n == name { return c.cap_tys[i] }
+	}
+	k := len(c.outer) - 1
+	while k >= 0 {
+		f := c.outer[k]
+		s := ck_scope_lookup(f.scopes, name)
+		if s >= 0 { return f.slot_types[s] }
+		if f.env < 0 { return -1 }
+		for i, n in f.cap_names {
+			if n == name { return f.cap_tys[i] }
+		}
+		k -= 1
+	}
+	return -1
+}
+
+// A variable as an expression: a local, or a value captured by the function literal.
+// ty is -1 when there is no such variable.
+fn ck_lookup_var(c PxCk, name str, pos int) PxTE {
+	slot := ck_lookup(c, name)
+	if slot >= 0 { return te_at(TeLocal(slot), c.slot_types[slot], pos) }
+	if c.env < 0 || ck_var_type(c, name) < 0 { return ck_not_found(pos) }
+	append(c.outer, ck_save(c))
+	k := len(c.outer) - 1
+	r := ck_resolve_in(c, c.outer, k, name, pos)
+	cur := c.outer[k]
+	remove(c.outer, k)
+	ck_restore(c, cur)
+	return r
+}
+
+// The names of every variable visible here, for "did you mean" hints.
+fn ck_visible_names(c PxCk) []str {
+	names := make([]str, 0)
+	for n in c.scopes.names { append(names, n) }
+	if c.env >= 0 {
+		k := len(c.outer) - 1
+		while k >= 0 {
+			f := c.outer[k]
+			for n in f.scopes.names { append(names, n) }
+			if f.env < 0 { break }
+			k -= 1
+		}
+	}
+	return names
+}
+
+// True when name is the variable that the function literal being checked is bound to.
+fn ck_is_self_name(c PxCk, name str) bool {
+	if c.self_name == name { return true }
+	if c.env < 0 { return false }
+	for f in c.outer {
+		if f.self_name == name { return true }
+	}
+	return false
+}
+
+// ---- generic types ----
+
+// A call through a parameter bound to a known function becomes a direct call.
+fn ck_direct(c PxCk, r PxTE) PxTE {
+	match r.k {
+		TeCallValue(f, args) {
+			s := te_local(f)
+			if s >= 0 && has(c.known, s) {
+				target := c.known[s]
+				out := args[..]
+				if has(c.env_fns, target) { append(out, f) }
+				return te_at(TeCall(target, out), r.ty, r.pos)
+			}
+		}
+		else { }
+	}
+	return r
+}
+
+// The locals whose values end up inside the value of this expression when it is stored.
+fn ck_held_locals(e PxTE) []int {
+	out := make([]int, 0)
+	match e.k {
+		TeLocal(s) { append(out, s) }
+		TeClosure(n, env, vals) {
+			for v in vals {
+				s := te_local(v)
+				if s >= 0 { append(out, s) }
+			}
+		}
+		else { }
+	}
+	return out
+}
+
+// Records that value is stored inside the value of local holder, for the cycle check.
+// A function literal stored inside a value it captures is a cycle at once.
+fn ck_store_edges(c PxCk, holder int, value PxTE, pos int) {
+	if holder < 0 { return }
+	held := ck_held_locals(value)
+	closure := false
+	match value.k {
+		TeClosure(n, env, vals) { closure = true }
+		else { }
+	}
+	if closure && contains(held, holder) {
+		n := c.slot_names[holder]
+		ck_error(c, pos, "E030", "this stores a function literal that captures '${n}' inside '${n}': values in a cycle are never freed", "pass '${n}' to the function as an argument instead of capturing it")
+	}
+	for b in held { ck_edge(c, holder, b, pos) }
+}
+
+// True when the block assigns to the variable name, as written.
+fn px_assigns(b PxBlock, name str) bool {
+	for s in b.stmts {
+		if px_stmt_assigns(s, name) { return true }
+	}
+	return false
+}
+
+fn px_is_name(e PxExpr, name str) bool {
+	match e.k {
+		ExIdent(n) { return n == name }
+		ExParen(x) { return px_is_name(x, name) }
+		else { return false }
+	}
+}
+
+fn px_stmt_assigns(s PxStmt, name str) bool {
+	match s.k {
+		StAssign(t, v) { return px_is_name(t, name) }
+		StOpAssign(op, t, v) { return px_is_name(t, name) }
+		StIf(bind, cond, then, els) {
+			if px_assigns(then, name) { return true }
+			match els {
+				ElNone { return false }
+				ElBlock(x) { return px_assigns(x, name) }
+				ElIf(x) { return px_stmt_assigns(x, name) }
+			}
+		}
+		StWhile(bind, cond, body) { return px_assigns(body, name) }
+		StForRange(n, lo, hi, body) { return px_assigns(body, name) }
+		StForEach(i, n, coll, body) { return px_assigns(body, name) }
+		StMatch(subject, arms, tail) {
+			for a in arms {
+				if px_assigns(a.body, name) { return true }
+			}
+			return false
+		}
+		else { return false }
+	}
+}
+
+// ---- scopes and slots ----
+
+fn ck_push(c PxCk) {
+	append(c.scopes.marks, len(c.scopes.names))
+}
+
+fn ck_pop(c PxCk) {
+	s := c.scopes
+	from := s.marks[len(s.marks) - 1]
+	remove(s.marks, len(s.marks) - 1)
+	while len(s.names) > from {
+		remove(s.names, len(s.names) - 1)
+		remove(s.slots, len(s.slots) - 1)
+	}
+}
+
+fn ck_declare(c PxCk, name str, ty int, pos int) int {
+	s := c.scopes
+	twice := false
+	for k in s.marks[len(s.marks) - 1]..len(s.names) {
+		if s.names[k] == name { twice = true }
+	}
+	if twice { ck_error(c, pos, "E017", "'${name}' is already declared in this block", "use `${name} = value` to assign") }
+	if !ck_trusted(c) && starts_with(name, "__") { ck_error(c, pos, "E050", "names starting with '__' are reserved", "rename the variable") }
+	slot := c.nslots
+	c.nslots += 1
+	append(c.slot_types, ty)
+	append(c.slot_names, name)
+	if c.recording { ck_note_decl(c, name, slot, ty, pos) }
+	append(s.names, name)
+	append(s.slots, slot)
+	return slot
+}
+
+fn ck_fresh(c PxCk) int {
+	c.nslots += 1
+	append(c.slot_types, TY_INT)
+	append(c.slot_names, "")
+	return c.nslots - 1
+}
+
+// The slot of a local name, or -1.
+fn ck_lookup(c PxCk, name str) int {
+	return ck_scope_lookup(c.scopes, name)
+}
+
+// ---- the whole program ----
+
+fn ck_stable(c PxCk, s int) bool {
+	return !contains(c.assigned, s) && !contains(c.touched, s) && tt_counted(c.tt, c.slot_types[s])
+}
+
+// Reference counting cannot free values that refer to each other. Report the cycles that
+// are certain: two locals that are never reassigned, each stored inside the other.
+fn ck_cycles(c PxCk) {
+	hs := make([]int, 0)
+	ds := make([]int, 0)
+	ps := make([]int, 0)
+	for k, a in c.holder {
+		b := c.held[k]
+		if a != b && ck_stable(c, a) && ck_stable(c, b) {
+			append(hs, a)
+			append(ds, b)
+			append(ps, c.edge_pos[k])
+		}
+	}
+	for i, holder in hs {
+		reached := [ds[i]]
+		k := 0
+		while k < len(reached) {
+			for j in 0..i {
+				if hs[j] == reached[k] && !contains(reached, ds[j]) { append(reached, ds[j]) }
+			}
+			k += 1
+		}
+		if contains(reached, holder) {
+			a := c.slot_names[holder]
+			b := c.slot_names[ds[i]]
+			ck_error(c, ps[i], "E030", "this stores '${b}' inside '${a}', but '${a}' is already stored inside '${b}': values in a cycle are never freed", "keep one direction as an index or an id (for example a field `parent_id int`) instead of a reference")
+		}
+	}
+}

@@ -1,0 +1,326 @@
+// Encoding of x86-64 instructions, labels and jumps.
+
+import "../native/bytes.lych"
+import "../opt/fold.lych"
+
+// Scratch registers of the emitter.
+// r10
+const XM_S0 = 10
+// r11
+const XM_S1 = 11
+
+// ---- assembler ----
+
+fn xm_b(a XmAsm, v int) {
+	append(a.code, byte(v & 255))
+}
+
+fn xm_d32(a XmAsm, v int) {
+	xm_le(a.code, v, 4)
+}
+
+fn xm_small(v int) bool {
+	return v >= -128 && v <= 127
+}
+
+// An opcode of one byte, or of two bytes that start with 0F.
+fn xm_op(a XmAsm, op int) {
+	if op > 255 { xm_b(a, op >> 8) }
+	xm_b(a, op)
+}
+
+fn xm_rex(a XmAsm, w int, reg int, idx int, rm int, force bool) {
+	r := (w << 3) | ((reg >> 3) << 2) | ((idx >> 3) << 1) | (rm >> 3)
+	if r != 0 || force { xm_b(a, 64 | r) }
+}
+
+// An instruction with two register operands; w is 1 for 64 bits.
+fn xm_rr(a XmAsm, w int, op int, reg int, rm int) {
+	xm_rex(a, w, reg, 0, rm, false)
+	xm_op(a, op)
+	xm_b(a, 192 | ((reg & 7) << 3) | (rm & 7))
+}
+
+fn xm_needs_rex(r int) bool {
+	return r >= 4 && r < 8
+}
+
+// The same for byte registers, where sil, dil and bpl need a prefix to be named.
+fn xm_rr8(a XmAsm, op int, reg int, rm int) {
+	xm_rex(a, 0, reg, 0, rm, xm_needs_rex(reg) || xm_needs_rex(rm))
+	xm_op(a, op)
+	xm_b(a, 192 | ((reg & 7) << 3) | (rm & 7))
+}
+
+// An instruction with a register and a memory operand [base + idx * scale + disp]; idx is -1
+// for none.
+fn xm_rm(a XmAsm, w int, op int, reg int, base int, idx int, scale int, disp int) {
+	xm_rmf(a, w, false, op, reg, base, idx, scale, disp)
+}
+
+fn xm_rmf(a XmAsm, w int, force bool, op int, reg int, base int, idx int, scale int, disp int) {
+	xm_rex(a, w, reg, max(idx, 0), base, force)
+	xm_op(a, op)
+	xm_address(a, reg, base, idx, scale, disp)
+}
+
+// The bytes after an opcode that name a register and the place [base + idx * scale + disp].
+fn xm_address(a XmAsm, reg int, base int, idx int, scale int, disp int) {
+	low := base & 7
+	md := 2
+	if disp == 0 && low != 5 {
+		md = 0
+	} else if xm_small(disp) {
+		md = 1
+	}
+	if idx >= 0 || low == 4 {
+		xm_b(a, (md << 6) | ((reg & 7) << 3) | 4)
+		if idx >= 0 { xm_b(a, (op_ctz(scale) << 6) | ((idx & 7) << 3) | low) } else { xm_b(a, 32 | low) }
+	} else {
+		xm_b(a, (md << 6) | ((reg & 7) << 3) | low)
+	}
+	if md == 1 { xm_b(a, disp) }
+	if md == 2 { xm_d32(a, disp) }
+}
+
+// An instruction with a register and an operand relative to rip. Returns the offset of the
+// displacement, which must be the last four bytes of the instruction.
+fn xm_rip(a XmAsm, op int, reg int) int {
+	xm_rex(a, 1, reg, 0, 0, false)
+	xm_b(a, op)
+	xm_b(a, ((reg & 7) << 3) | 5)
+	xm_d32(a, 0)
+	return len(a.code) - 4
+}
+
+fn xm_mov(a XmAsm, d int, s int) {
+	if d != s { xm_rr(a, 1, 0x8B, d, s) }
+}
+
+fn xm_load(a XmAsm, d int, base int, disp int) {
+	xm_rm(a, 1, 0x8B, d, base, -1, 1, disp)
+}
+
+fn xm_store(a XmAsm, base int, disp int, s int) {
+	xm_rm(a, 1, 0x89, s, base, -1, 1, disp)
+}
+
+fn xm_mov_i(a XmAsm, d int, v int) {
+	if v == 0 {
+		xm_rr(a, 0, 0x31, d, d)
+	} else if v > 0 && v <= 4294967295 {
+		xm_rex(a, 0, 0, 0, d, false)
+		xm_b(a, 0xB8 | (d & 7))
+		xm_d32(a, v)
+	} else if op_fits32(v) {
+		xm_rex(a, 1, 0, 0, d, false)
+		xm_b(a, 0xC7)
+		xm_b(a, 0xC0 | (d & 7))
+		xm_d32(a, v)
+	} else {
+		xm_rex(a, 1, 0, 0, d, false)
+		xm_b(a, 0xB8 | (d & 7))
+		xm_le(a.code, v, 8)
+	}
+}
+
+// `op d, s` for add (01), or (09), and (21), sub (29), xor (31), cmp (39), test (85).
+fn xm_alu(a XmAsm, op int, d int, s int) {
+	xm_rr(a, 1, op, s, d)
+}
+
+// `op d, imm` by extension digit: add 0, or 1, and 4, sub 5, xor 6, cmp 7.
+fn xm_alu_i(a XmAsm, ext int, d int, v int) {
+	xm_rex(a, 1, 0, 0, d, false)
+	if xm_small(v) {
+		xm_b(a, 0x83)
+		xm_b(a, 0xC0 | (ext << 3) | (d & 7))
+		xm_b(a, v)
+	} else {
+		xm_b(a, 0x81)
+		xm_b(a, 0xC0 | (ext << 3) | (d & 7))
+		xm_d32(a, v)
+	}
+}
+
+fn xm_add_i(a XmAsm, d int, v int) {
+	if v == 1 {
+		xm_rr(a, 1, 0xFF, 0, d)
+	} else if v == -1 {
+		xm_rr(a, 1, 0xFF, 1, d)
+	} else if v != 0 {
+		xm_alu_i(a, 0, d, v)
+	}
+}
+
+// Shift by a constant, by extension digit: shl 4, shr 5, sar 7.
+fn xm_shift_i(a XmAsm, ext int, d int, n int) {
+	if n != 0 {
+		xm_rr(a, 1, 0xC1, ext, d)
+		xm_b(a, n)
+	}
+}
+
+fn xm_push(a XmAsm, r int) {
+	xm_rex(a, 0, 0, 0, r, false)
+	xm_b(a, 0x50 | (r & 7))
+}
+
+fn xm_pop(a XmAsm, r int) {
+	xm_rex(a, 0, 0, 0, r, false)
+	xm_b(a, 0x58 | (r & 7))
+}
+
+// movq xmm, r64
+fn xm_movq_xr(a XmAsm, x int, r int) {
+	xm_b(a, 0x66)
+	xm_rr(a, 1, 0x0F6E, x, r)
+}
+
+// movq r64, xmm
+fn xm_movq_rx(a XmAsm, r int, x int) {
+	xm_b(a, 0x66)
+	xm_rr(a, 1, 0x0F7E, x, r)
+}
+
+// A scalar double instruction between xmm registers.
+fn xm_sse(a XmAsm, prefix int, op int, x int, y int) {
+	xm_b(a, prefix)
+	xm_rr(a, 0, 0x0F00 | op, x, y)
+}
+
+// The start of an instruction for vectors in the VEX form: `wide` for 256 bits, `map` 1 to 3 for
+// opcodes after 0F, 0F38 and 0F3A, always with the prefix 66 and W = 0. v is the second operand,
+// 0 when the instruction has none; idx is -1 for none, and rm the last operand or its base.
+fn xm_vex(a XmAsm, wide bool, map int, op int, reg int, v int, idx int, rm int) {
+	r := (reg >> 3) ^ 1
+	x := (max(idx, 0) >> 3) ^ 1
+	b := (rm >> 3) ^ 1
+	low := ((v ^ 15) << 3) | 1
+	if wide { low = low | 4 }
+	if map == 1 && x == 1 && b == 1 {
+		xm_b(a, 0xC5)
+		xm_b(a, (r << 7) | low)
+	} else {
+		xm_b(a, 0xC4)
+		xm_b(a, (r << 7) | (x << 6) | (b << 5) | map)
+		xm_b(a, low)
+	}
+	xm_b(a, op)
+}
+
+// movaps between xmm registers.
+fn xm_movaps(a XmAsm, d int, s int) {
+	if d != s { xm_rr(a, 0, 0x0F28, d, s) }
+}
+
+// vfmadd231: d += x * y, rounded once, for four lanes or for one; with y < 0 it is the word at rsp.
+fn xm_fma(a XmAsm, wide bool, d int, x int, y int) {
+	op := 0xB9
+	if wide { op = 0xB8 }
+	// rsp is 4
+	rm := y
+	if y < 0 { rm = 4 }
+	xm_vex(a, wide, 2, op, d, x, -1, rm)
+	// W = 1: numbers of 64 bits.
+	at := len(a.code) - 2
+	a.code[at] = byte(int(a.code[at]) | 128)
+	if y < 0 { xm_address(a, d, 4, -1, 1, 0) } else { xm_b(a, 192 | ((d & 7) << 3) | (y & 7)) }
+}
+
+// movsd xmm, [base + idx * scale + disp]
+fn xm_load_x(a XmAsm, x int, base int, idx int, scale int, disp int) {
+	xm_b(a, 0xF2)
+	xm_rm(a, 0, 0x0F10, x, base, idx, scale, disp)
+}
+
+// movsd [base + idx * scale + disp], xmm
+fn xm_store_x(a XmAsm, x int, base int, idx int, scale int, disp int) {
+	xm_b(a, 0xF2)
+	xm_rm(a, 0, 0x0F11, x, base, idx, scale, disp)
+}
+
+// The code of a condition in jcc and setcc.
+fn xm_cc(cc int) int {
+	return "\x04\x05\x0C\x0E\x0F\x0D\x02\x06\x07\x03"[cc]
+}
+
+// A jump by its long opcode of one or two bytes and its short one.
+fn xm_jump(a XmAsm, long int, short_op int, l int) {
+	n := len(a.jump_at)
+	short := n < len(a.short) && a.short[n]
+	if short {
+		xm_b(a, short_op)
+		xm_b(a, 0)
+		append(a.jump_at, len(a.code) - 1)
+	} else {
+		xm_op(a, long)
+		xm_d32(a, 0)
+		append(a.jump_at, len(a.code) - 4)
+	}
+	append(a.jump_to, l)
+	append(a.jump_short, short)
+}
+
+fn xm_jmp(a XmAsm, l int) {
+	xm_jump(a, 0xE9, 0xEB, l)
+}
+
+// A call of a label in the same function. It has no short form.
+fn xm_calls(a XmAsm, l int) {
+	xm_jump(a, 0xE8, 0xE8, l)
+}
+
+fn xm_jcc(a XmAsm, cc int, l int) {
+	c := xm_cc(cc)
+	xm_jump(a, 0x0F80 | c, 0x70 | c, l)
+}
+
+fn xm_distance(a XmAsm, k int) int {
+	size := 4
+	if a.jump_short[k] { size = 1 }
+	return a.labels[a.jump_to[k]] - (a.jump_at[k] + size)
+}
+
+// Jumps that reach their target in one signed byte. Decided on a first pass where every jump
+// is long; the second pass only makes code shorter, so the distances still fit. Padding
+// before a loop can grow on the second pass, so each padding between a jump and its target
+// counts for that much.
+fn xm_short_jumps(a XmAsm) []bool {
+	out := make([]bool, len(a.jump_at))
+	for k, at in a.jump_at {
+		d := abs(xm_distance(a, k))
+		if d > 120 || a.code[at - 1] == 0xE8 { continue }
+		to := a.labels[a.jump_to[k]]
+		for p in a.aligns {
+			if p >= min(at, to) && p <= max(at, to) { d += 31 }
+		}
+		out[k] = d <= 120
+	}
+	return out
+}
+
+// Pads with no-op instructions up to the next multiple of 32 bytes, the unit in which
+// processors fetch decoded instructions: a short loop across two of them can take half as
+// long again.
+fn xm_align_loop(a XmAsm) {
+	append(a.aligns, len(a.code))
+	n := (32 - len(a.code) % 32) % 32
+	while n > 0 {
+		k := min(n, 9)
+		xm_hex(a.code, ["90", "6690", "0F1F00", "0F1F4000", "0F1F440000", "660F1F440000", "0F1F8000000000", "0F1F840000000000", "660F1F840000000000"][k - 1])
+		n -= k
+	}
+}
+
+fn xm_resolve(a XmAsm) {
+	for k, at in a.jump_at {
+		rel := xm_distance(a, k)
+		if a.jump_short[k] {
+			assert xm_small(rel)
+			xm_put(a.code, at, rel, 1)
+		} else {
+			xm_put(a.code, at, rel, 4)
+		}
+	}
+}

@@ -1,0 +1,392 @@
+// Part of lsp: a symbol as text: the labels of functions, the page of a hover, the
+// diagnostics and the outline of a document.
+
+import "std/fs"
+import "../syntax/fixes.lych"
+import "json.lych"
+import "lsp_check.lych"
+import "lsp_names.lych"
+import "lsp_text.lych"
+import "summary.lych"
+
+// `fn name(a int, b str) !T`, with the span of each parameter in UTF-16 units.
+struct LsLabel {
+	text str
+	spans []str
+}
+
+// A function that the checker handles itself, which has no Lychee source to read about it.
+struct LsBuiltin {
+	name str
+	params []str
+	ret str
+	doc str
+}
+
+fn ls_builtins() []LsBuiltin {
+	return [
+		LsBuiltin{name: "print", params: ["values..."], ret: "", doc: "Prints the values separated by spaces, without a line break. Any value prints: structs, enums, lists and maps in literal form."},
+		LsBuiltin{name: "println", params: ["values..."], ret: "", doc: "Prints the values separated by spaces, then a line break. With no values it prints an empty line."},
+		LsBuiltin{name: "eprintln", params: ["values..."], ret: "", doc: "Prints like println, to standard error."},
+		LsBuiltin{name: "error_of", params: ["call"], ret: "?str", doc: "The message of the error of a call, or none when it succeeds: `assert error_of(parse_int(\"x\")) != none`."},
+		LsBuiltin{name: "len", params: ["x"], ret: "int", doc: "Length of a str (in bytes), a list or a map."},
+		LsBuiltin{name: "append", params: ["xs []T", "v T"], ret: "[]T", doc: "Adds `v` at the end of the list. Lists are shared, so `append(xs, v)` as a statement changes `xs` itself."},
+		LsBuiltin{name: "remove", params: ["xs []T", "i int"], ret: "[]T", doc: "Removes the item at index `i`, in place."},
+		LsBuiltin{name: "make", params: ["type", "n int"], ret: "", doc: "`make([]T, n)` is a list of n zero items (n must be 0 when the items are str, lists or structs). `make(map[K]V)` is an empty map."},
+		LsBuiltin{name: "str", params: ["x"], ret: "str", doc: "Text form of any value. A `[]byte` becomes its text."},
+		LsBuiltin{name: "int", params: ["x"], ret: "int", doc: "Converts a byte, a bool or a float (dropping the fraction) to int. Text is read with `parse_int(s)?`."},
+		LsBuiltin{name: "byte", params: ["x int"], ret: "byte", doc: "The lowest 8 bits of an int."},
+		LsBuiltin{name: "float", params: ["x int"], ret: "float", doc: "Converts an int to float. Text is read with `parse_float(s)?`."},
+		LsBuiltin{name: "sqrt", params: ["x float"], ret: "float", doc: "Square root."},
+		LsBuiltin{name: "has", params: ["m map[K]V", "key K"], ret: "bool", doc: "True when the map has the key."},
+		LsBuiltin{name: "delete", params: ["m map[K]V", "key K"], ret: "", doc: "Removes the key from the map."},
+		LsBuiltin{name: "keys", params: ["m map[K]V"], ret: "[]K", doc: "The keys of the map, as a new list."},
+		LsBuiltin{name: "embed", params: ["file str"], ret: "str", doc: "The contents of a file, read when the program is compiled and carried in the executable. The path is plain text in quotes, relative to the source file."},
+		LsBuiltin{name: "sort", params: ["xs []T", "before fn(T, T) bool"], ret: "", doc: "Sorts the list in place, keeping equal items in order. `before(a, b)` is true when `a` goes first."},
+	]
+}
+
+fn ls_builtin(name str) ?LsBuiltin {
+	for b in ls_builtins() {
+		if b.name == name { return b }
+	}
+	return none
+}
+
+fn ls_is_builtin(name str) bool {
+	return ls_builtin(name) != none
+}
+
+// ---- labels ----
+
+// `head(a, b)tail` with the span of each parameter.
+fn ls_label(head str, params []str, tail str) LsLabel {
+	units := ls_units(head, len(head)) + 1
+	spans := make([]str, 0)
+	for p in params {
+		size := ls_units(p, len(p))
+		append(spans, "[${units},${units + size}]")
+		units += size + 2
+	}
+	return LsLabel{text: "${head}(${join(params, ", ")})${tail}", spans: spans}
+}
+
+// What follows the parameters: `int`, `!int`, `!` or nothing.
+fn ls_result(ret str, fallible bool) str {
+	s := ""
+	if fallible { s = " !" }
+	if ret == "" { return s }
+	if fallible { return s + ret }
+	return " ${ret}"
+}
+
+fn ls_type_result(a LsCheck, t int) str {
+	if t == TY_VOID { return "" }
+	return ls_type(a, t)
+}
+
+// The label of a function by its index in the program.
+fn ls_func_label(a LsCheck, i int) LsLabel {
+	f := a.prog.funcs[i]
+	params := make([]str, 0)
+	for k, p in f.params { append(params, "${p} ${ls_type(a, a.rec.func_tys[i][k])}") }
+	return ls_label("fn ${px_written(f.name)}", params, ls_result(ls_type_result(a, a.rec.func_rets[i]), f.fallible))
+}
+
+fn ls_builtin_label(b LsBuiltin) LsLabel {
+	return ls_label("fn ${b.name}", b.params, ls_result(b.ret, false))
+}
+
+// `Circle(float)`, for a variant by its enum and its place in it.
+fn ls_variant_label(a LsCheck, name str, en int, tag int) str {
+	tys := ls_variant_types(a, en, tag)
+	if len(tys) == 0 { return name }
+	return ls_label(name, map(tys, t => ls_type(a, t)), "").text
+}
+
+// The place of a variant in its enum.
+fn ls_tag(a LsCheck, en int, name str) int {
+	for i, v in a.prog.enums[en].variants {
+		if v == name { return i }
+	}
+	return 0
+}
+
+// The type of a field, or "" when the struct has none of that name.
+fn ls_field_type(a LsCheck, struct_name str, field str) str {
+	t := ls_names(a)
+	if !has(t.structs, struct_name) { return "" }
+	i := t.structs[struct_name]
+	for k, f in a.prog.structs[i].fields {
+		if f == field { return ls_type(a, a.rec.struct_tys[i][k]) }
+	}
+	return ""
+}
+
+// ---- hover ----
+
+// The `//` lines right above a line.
+fn ls_doc(a LsCheck, file int, line int) str {
+	t := ls_file_text(a, file)
+	lines := make([]str, 0)
+	while line > 1 {
+		line -= 1
+		s := trim(ls_line(t, line))
+		if !starts_with(s, "//") { break }
+		s = s[2..]
+		if starts_with(s, " ") { s = s[1..] }
+		append(lines, s)
+	}
+	reverse(lines)
+	return join(lines, "\n")
+}
+
+fn _code(s str) str {
+	return "```lychee\n${s}\n```"
+}
+
+fn _with_doc(s str, doc str) str {
+	if doc == "" { return s }
+	return "${s}\n\n${doc}"
+}
+
+// Where a name of the library comes from.
+fn _module(a LsCheck, file int) str {
+	n := a.prog.files[file]
+	if starts_with(n, "std/prelude") || starts_with(n, "std/os_") { return "the core library" }
+	return "`${n}`"
+}
+
+// The page about a symbol, or none. `dir` is the directory of the document.
+fn ls_hover(a LsCheck, s LsSym, dir str) ?str {
+	t := ls_names(a)
+	prog := a.prog
+	if s.kind == SY_LOCAL {
+		d := ls_local(a, s.index, s.slot) or CkDecl{file: -1}
+		if d.file < 0 { return none }
+		page := _code("${d.name} ${ls_type(a, d.ty)}")
+		if s.index < len(prog.funcs) && prog.funcs[s.index].file == d.file && prog.funcs[s.index].pos == d.pos { return "${page}\n\nparameter" }
+		return page
+	}
+	if s.kind == SY_FUNC && has(t.funcs, s.name) {
+		i := t.funcs[s.name]
+		f := prog.funcs[i]
+		page := _with_doc(_code(ls_func_label(a, i).text), ls_doc(a, f.file, px_pos_line(f.pos)))
+		if ls_is_user(a, f.file) { return page }
+		return "${page}\n\nFrom ${_module(a, f.file)}."
+	}
+	if s.kind == SY_FIELD {
+		ty := ls_field_type(a, s.name, s.member)
+		if ty == "" { return none }
+		return _code("${px_written(s.name)}.${s.member} ${ty}")
+	}
+	if s.kind == SY_VARIANT && has(t.variants, s.name) {
+		en := t.variants[s.name]
+		e := prog.enums[en]
+		from := ""
+		// A name of another file of the program may be private.
+		if e.file != LD_MAIN_FILE && ls_is_user(a, e.file) { from = " in `${px_base(prog.files[e.file])}`" }
+		return "${_code(ls_variant_label(a, px_written(s.name), en, ls_tag(a, en, s.name)))}\n\nVariant of enum `${px_written(e.name)}`${from}."
+	}
+	if s.kind == SY_TYPE && has(t.structs, s.name) {
+		i := t.structs[s.name]
+		d := prog.structs[i]
+		body := make([]str, 0)
+		for k, f in d.fields { append(body, "\t${f} ${ls_type(a, a.rec.struct_tys[i][k])}") }
+		return _with_doc(_code("struct ${px_written(s.name)} {\n${join(body, "\n")}\n}"), ls_doc(a, d.file, px_pos_line(d.pos)))
+	}
+	if s.kind == SY_TYPE && has(t.enums, s.name) {
+		i := t.enums[s.name]
+		e := prog.enums[i]
+		body := make([]str, 0)
+		for k, v in e.variants { append(body, "\t${ls_variant_label(a, px_written(v), i, k)}") }
+		return _with_doc(_code("enum ${px_written(s.name)} {\n${join(body, "\n")}\n}"), ls_doc(a, e.file, px_pos_line(e.pos)))
+	}
+	if s.kind == SY_CONST && has(t.consts, s.name) { return _code("const ${px_written(s.name)} = ${_const_text(a.rec.consts[t.consts[s.name]])}") }
+	if s.kind == SY_BUILTIN {
+		if b := ls_builtin(s.name) { return "${_code(ls_builtin_label(b).text)}\n\n${b.doc}\n\nBuilt into the compiler." }
+	}
+	if s.kind == SY_VALUE { return _code(ls_type(a, s.index)) }
+	if s.kind == SY_MODULE { return _module_page(s.name, dir) }
+	return none
+}
+
+fn _const_text(e PxTE) str {
+	if e.ty == TY_ERR { return "?" }
+	match e.k {
+		TeInt(v) { return str(v) }
+		TeBool(b) { return str(b) }
+		TeStr(s) { return sm_quote(s) }
+		TeFloat(s) { return _plain_float(str(parse_float(s) or 0.0)) }
+		else { return "?" }
+	}
+}
+
+// A float without an exponent, and without a point when it is whole.
+fn _plain_float(s str) str {
+	if starts_with(s, "-") { return "-${_plain_float(s[1..])}" }
+	e := find(s, "e")
+	if e < 0 {
+		if ends_with(s, ".0") { return s[..len(s) - 2] }
+		return s
+	}
+	shift := parse_int(s[e + 1..]) or 0
+	digits := replace(s[..e], ".", "")
+	if ends_with(s[..e], ".0") { digits = digits[..len(digits) - 1] }
+	if shift < 0 { return "0.${repeat("0", -shift - 1)}${digits}" }
+	return digits + repeat("0", shift + 1 - len(digits))
+}
+
+// The public names of a module, given by its path as an import in `dir` writes it.
+fn _module_page(path str, dir str) ?str {
+	key := path
+	if !starts_with(path, "std/") {
+		if pk_is_package(path) { key = ls_package_file(dir, path) } else { key = ls_import_file(dir, path) }
+		if key == "" { return none }
+	}
+	st := SmState{}
+	s := sm_summary(st, key)
+	if len(st.diags) > 0 { return none }
+	return _code(sm_trim_end(s))
+}
+
+// The file or directory that an import names in a document in `dir`.
+fn ls_import_file(dir str, path str) str {
+	full := px_join(dir, path)
+	file := px_source_path(full)
+	if !file_exists(file) && is_dir(full) { return full }
+	return file
+}
+
+// The file of a package that a document in `dir` imports, or "".
+fn ls_package_file(dir str, path str) str {
+	root := pk_find_root(dir)
+	if root == "" { return "" }
+	project := pk_load_project(root) catch e { return "" }
+	return pk_resolve(project, pk_cache_dir(), path, []).file
+}
+
+// ---- diagnostics ----
+
+fn ls_diag(a LsCheck, x LsDiag) str {
+	msg := x.d.msg
+	if x.d.fix != "" { msg = "${msg}\nfix: ${x.d.fix}" }
+	t := ls_file_text(a, LD_MAIN_FILE)
+	toks := ls_toks(a, LD_MAIN_FILE)
+	range := ls_range_of(0, 0, 0, 1)
+	if x.file == LD_MAIN_FILE {
+		size := 1
+		k := fx_index(toks, x.d.line, x.d.col)
+		if k >= 0 { size = fx_len(toks[k]) }
+		range = ls_range(t, x.d.line, x.d.col, size)
+	} else {
+		// An error in an imported file shows on the import line of this one.
+		file := a.prog.files[x.file]
+		msg = "${file}:${x.d.line}:${x.d.col}: ${msg}"
+		base := px_base(file)
+		stem := base
+		while ends_with(stem, ".lych") { stem = stem[..len(stem) - 5] }
+		line := 0
+		for k, w in toks {
+			if w.kind != TK_KW || w.text != "import" { continue }
+			path := ""
+			if k + 1 < len(toks) { path = ls_str_text(toks[k + 1]) }
+			if line == 0 { range = ls_range(t, w.line, w.col, 6) }
+			line = w.line
+			if k + 1 < len(toks) && (ends_with(path, stem) || ends_with(path, base)) {
+				range = ls_range(t, w.line, w.col, 6)
+				break
+			}
+		}
+	}
+	return js_obj(["range", range, "severity", "1", "code", fx_quote(x.d.code), "source", "\"lychee\"", "message", fx_quote(msg)])
+}
+
+// The text of a string token, with `${...}` for the code in it.
+fn ls_str_text(t PxTok) str {
+	out := ""
+	for p in (t.parts or []) {
+		if p.code { out += "\${...}" } else { out += px_lossy(px_unescape(p.raw)) }
+	}
+	return out
+}
+
+// ---- the outline ----
+
+fn _symbol(name str, detail str, kind int, range str, sel str, children []str) str {
+	members := ["name", fx_quote(name), "detail", fx_quote(px_shown(detail)), "kind", str(kind), "range", range, "selectionRange", sel]
+	if len(children) > 0 {
+		append(members, "children")
+		append(members, js_list(children))
+	}
+	return js_obj(members)
+}
+
+fn _starts_item(t PxTok) bool {
+	return t.kind == TK_KW && t.col == 1 && contains(["fn", "struct", "enum", "const", "test", "extern"], t.text)
+}
+
+// The definitions of a document, read from its tokens so that they survive errors.
+fn ls_outline(a LsCheck) []str {
+	toks := ls_toks(a, LD_MAIN_FILE)
+	t := ls_file_text(a, LD_MAIN_FILE)
+	starts := make([]int, 0)
+	for i, w in toks {
+		if _starts_item(w) { append(starts, i) }
+	}
+	append(starts, len(toks))
+	out := make([]str, 0)
+	for k in 0..len(starts) - 1 {
+		s := starts[k]
+		e := starts[k + 1] - 1
+		while e > s && (toks[e].kind == TK_NL || toks[e].kind == TK_EOF) { e -= 1 }
+		range := ls_span(t, toks[s].line, toks[s].col, toks[e].line, toks[e].col + fx_len(toks[e]))
+		kw := toks[s].text
+		ni := s + 1
+		if kw == "extern" {
+			ni = s
+			while ni < min(e, s + 4) && !(toks[ni].kind == TK_KW && toks[ni].text == "fn") { ni += 1 }
+			if ni >= min(e, s + 4) { continue }
+			ni += 1
+		}
+		if ni >= len(toks) { continue }
+		w := toks[ni]
+		sel := ls_range(t, w.line, w.col, fx_len(w))
+		if kw == "test" {
+			append(out, _symbol("test \"${ls_str_text(w)}\"", "", 12, range, sel, []))
+			continue
+		}
+		if w.kind != TK_IDENT { continue }
+		if kw == "fn" || kw == "extern" {
+			detail := ""
+			for i, f in a.prog.funcs {
+				if f.file == LD_MAIN_FILE && f.pos == ls_pos(toks[s]) {
+					detail = ls_func_label(a, i).text
+					break
+				}
+			}
+			append(out, _symbol(w.text, detail, 12, range, sel, []))
+		} else if kw == "const" {
+			append(out, _symbol(w.text, "", 14, range, sel, []))
+		} else {
+			append(out, _type_symbol(a, t, toks[s], w, range, sel))
+		}
+	}
+	return out
+}
+
+// A struct with its fields, or an enum with its variants.
+fn _type_symbol(a LsCheck, t LsText, start PxTok, name PxTok, range str, sel str) str {
+	children := make([]str, 0)
+	for m in ls_members(a, LD_MAIN_FILE, ls_pos(start)) {
+		r := ls_range(t, m.line, m.col, len(m.text))
+		if start.text == "struct" {
+			append(children, _symbol(m.text, ls_field_type(a, ls_internal(a, LD_MAIN_FILE, name.text), m.text), 8, r, r, []))
+		} else {
+			append(children, _symbol(m.text, "", 22, r, r, []))
+		}
+	}
+	kind := 10
+	if start.text == "struct" { kind = 23 }
+	return _symbol(name.text, "", kind, range, sel, children)
+}

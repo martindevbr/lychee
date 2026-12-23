@@ -1,0 +1,207 @@
+// Encodes instructions of RV32IMC: 4 bytes, or 2 where the compressed set has the same instruction.
+
+import "lir.lych"
+
+fn rv_half(out []byte, v int) {
+	append(out, byte(v & 255))
+	append(out, byte((v >> 8) & 255))
+}
+
+fn rv_word(out []byte, v int) {
+	rv_half(out, v)
+	rv_half(out, v >> 16)
+}
+
+fn rv_set_word(out []byte, at int, v int) {
+	for k in 0..4 { out[at + k] = byte((v >> (8 * k)) & 255) }
+}
+
+// ---- the 4-byte formats ----
+
+fn rv_r(funct7 int, rs2 int, rs1 int, funct3 int, rd int, opcode int) int {
+	return (funct7 << 25) | (rs2 << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+}
+
+fn rv_i(imm int, rs1 int, funct3 int, rd int, opcode int) int {
+	return ((imm & 0xFFF) << 20) | (rs1 << 15) | (funct3 << 12) | (rd << 7) | opcode
+}
+
+fn rv_s(imm int, rs2 int, rs1 int, funct3 int) int {
+	return rv_r((imm >> 5) & 127, rs2, rs1, funct3, imm & 31, 0x23)
+}
+
+fn rv_b(off int, rs2 int, rs1 int, funct3 int) int {
+	return rv_r(((off >> 12) & 1) << 6 | (off >> 5) & 63, rs2, rs1, funct3, (off & 0x1E) | ((off >> 11) & 1), 0x63)
+}
+
+fn rv_jal(rd int, off int) int {
+	return (((off >> 20) & 1) << 31) | (((off >> 1) & 1023) << 21) | (((off >> 11) & 1) << 20) | (off & 0xFF000) | (rd << 7) | 0x6F
+}
+
+fn rv_lui(rd int, upper int) int {
+	return (upper & 0xFFFFF000) | (rd << 7) | 0x37
+}
+
+// The 4-byte form of an instruction on machine registers.
+fn rv_long(op int, d int, a int, b int, imm int) int {
+	if op <= RV_AND {
+		f7 := 0
+		if op == RV_SUB || op == RV_SRA { f7 = 32 }
+		return rv_r(f7, b, a, [0, 0, 1, 2, 3, 4, 5, 5, 6, 7][op], d, 0x33)
+	}
+	if op <= RV_REMU { return rv_r(1, b, a, [0, 1, 3, 4, 5, 6, 7][op - RV_MUL], d, 0x33) }
+	if op <= RV_ANDI { return rv_i(imm, a, [0, 2, 3, 4, 6, 7][op - RV_ADDI], d, 0x13) }
+	if op == RV_SLLI { return rv_i(imm & 31, a, 1, d, 0x13) }
+	if op == RV_SRLI { return rv_i(imm & 31, a, 5, d, 0x13) }
+	if op == RV_SRAI { return rv_i(imm & 31 | 0x400, a, 5, d, 0x13) }
+	if op == RV_LW || op == RV_LWV { return rv_i(imm, a, 2, d, 0x03) }
+	if op == RV_LBU { return rv_i(imm, a, 4, d, 0x03) }
+	if op == RV_SW { return rv_s(imm, b, a, 2) }
+	assert op == RV_SB
+	return rv_s(imm, b, a, 0)
+}
+
+// ---- the 2-byte formats ----
+
+fn rv_small(r int) bool {
+	return r >= 8 && r <= 15
+}
+
+fn rv_ci(funct3 int, imm int, rd int, quadrant int) int {
+	return (funct3 << 13) | (((imm >> 5) & 1) << 12) | (rd << 7) | ((imm & 31) << 2) | quadrant
+}
+
+// The 2-byte form, or 0 when there is none.
+fn rv_short(op int, d int, a int, b int, imm int) int {
+	fits6 := imm >= -32 && imm <= 31
+	if op == RV_ADDI {
+		if d == a && d != 0 && imm != 0 && fits6 { return rv_ci(0, imm, d, 1) }
+		if a == 0 && d != 0 && fits6 { return rv_ci(2, imm, d, 1) }
+		if imm == 0 && d != 0 && a != 0 { return 0x8002 | (d << 7) | (a << 2) }
+		if d == 2 && a == 2 && imm & 15 == 0 && imm != 0 && imm >= -512 && imm <= 496 {
+			return 0x6101 | (((imm >> 9) & 1) << 12) | (((imm >> 4) & 1) << 6) | (((imm >> 6) & 1) << 5) | (((imm >> 7) & 3) << 3) | (((imm >> 5) & 1) << 2)
+		}
+		if a == 2 && rv_small(d) && imm & 3 == 0 && imm > 0 && imm < 1024 {
+			return (((imm >> 4) & 3) << 11) | (((imm >> 6) & 15) << 7) | (((imm >> 2) & 1) << 6) | (((imm >> 3) & 1) << 5) | ((d - 8) << 2)
+		}
+		return 0
+	}
+	if op == RV_ADD && d != 0 {
+		if d == a && b != 0 { return 0x9002 | (d << 7) | (b << 2) }
+		if d == b && a != 0 { return 0x9002 | (d << 7) | (a << 2) }
+		if a == 0 && b != 0 { return 0x8002 | (d << 7) | (b << 2) }
+		if b == 0 && a != 0 { return 0x8002 | (d << 7) | (a << 2) }
+		return 0
+	}
+	if op == RV_SUB || op == RV_XOR || op == RV_OR || op == RV_AND {
+		if op != RV_SUB && d == b && d != a {
+			b = a
+			a = d
+		}
+		if d != a || !rv_small(d) || !rv_small(b) { return 0 }
+		which := 0
+		if op == RV_XOR { which = 1 }
+		if op == RV_OR { which = 2 }
+		if op == RV_AND { which = 3 }
+		return 0x8C01 | ((d - 8) << 7) | (which << 5) | ((b - 8) << 2)
+	}
+	if op == RV_SLLI && d == a && d != 0 && imm > 0 { return rv_ci(0, imm, d, 2) & 0xEFFF }
+	if (op == RV_SRLI || op == RV_SRAI) && d == a && rv_small(d) && imm > 0 {
+		return 0x8001 | ((op - RV_SRLI) << 10) | ((d - 8) << 7) | ((imm & 31) << 2)
+	}
+	if op == RV_ANDI && d == a && rv_small(d) && fits6 {
+		return 0x8801 | (((imm >> 5) & 1) << 12) | ((d - 8) << 7) | ((imm & 31) << 2)
+	}
+	if (op == RV_LW || op == RV_LWV || op == RV_SW) && imm >= 0 && imm & 3 == 0 {
+		store := op == RV_SW
+		r := d
+		if store { r = b }
+		if a == 2 && imm < 256 {
+			if store { return 0xC002 | (((imm >> 2) & 15) << 9) | (((imm >> 6) & 3) << 7) | (r << 2) }
+			if r != 0 { return 0x4002 | (((imm >> 5) & 1) << 12) | (r << 7) | (((imm >> 2) & 7) << 4) | (((imm >> 6) & 3) << 2) }
+		}
+		if rv_small(a) && rv_small(r) && imm < 128 {
+			v := 0x4000
+			if store { v = 0xC000 }
+			return v | (((imm >> 3) & 7) << 10) | ((a - 8) << 7) | (((imm >> 2) & 1) << 6) | (((imm >> 6) & 1) << 5) | ((r - 8) << 2)
+		}
+	}
+	return 0
+}
+
+// Appends an instruction in its shortest form.
+fn rv_put(out []byte, op int, d int, a int, b int, imm int) {
+	if op == RV_MV {
+		op = RV_ADDI
+		imm = 0
+	}
+	c := rv_short(op, d, a, b, imm)
+	if c != 0 { rv_half(out, c) } else { rv_word(out, rv_long(op, d, a, b, imm)) }
+}
+
+// d = v, any 32 bits: one or two instructions.
+fn rv_put_li(out []byte, d int, v int) {
+	v = (v << 32) >> 32
+	if v >= -2048 && v <= 2047 {
+		rv_put(out, RV_ADDI, d, 0, 0, v)
+		return
+	}
+	low := (v << 52) >> 52
+	upper := (v - low) & 0xFFFFFFFF
+	page := (upper >> 12) & 0xFFFFF
+	// c.lui: 6 bits of the page, with a sign.
+	small := (page << 44) >> 44
+	if small >= -32 && small <= 31 && small != 0 && d != 2 { rv_half(out, rv_ci(3, small, d, 1)) } else { rv_word(out, rv_lui(d, upper)) }
+	if low != 0 { rv_put(out, RV_ADDI, d, d, 0, low) }
+}
+
+// The same in 8 bytes always, for an address that is filled in later (rv_fill_address).
+fn rv_put_address(out []byte, d int) {
+	rv_word(out, rv_lui(d, 0))
+	rv_word(out, rv_long(RV_ADDI, d, d, 0, 0))
+}
+
+fn rv_fill_address(out []byte, at int, d int, v int) {
+	low := (v << 52) >> 52
+	rv_set_word(out, at, rv_lui(d, v - low))
+	rv_set_word(out, at + 4, rv_long(RV_ADDI, d, d, 0, low))
+}
+
+// ---- branches ----
+
+// Bytes of a conditional branch over a distance: 2, 4, or 8 with a jump.
+fn rv_branch_size(op int, a int, b int, off int) int {
+	if b == 0 && op <= RV_BNE && rv_small(a) && off >= -256 && off <= 254 { return 2 }
+	if off >= -4096 && off <= 4094 { return 4 }
+	return 8
+}
+
+fn rv_jump_size(off int) int {
+	if off >= -2048 && off <= 2046 { return 2 }
+	return 4
+}
+
+fn rv_cj(off int) int {
+	return 0xA001 | (((off >> 11) & 1) << 12) | (((off >> 4) & 1) << 11) | (((off >> 8) & 3) << 9) | (((off >> 10) & 1) << 8) | (((off >> 6) & 1) << 7) | (((off >> 7) & 1) << 6) | (((off >> 1) & 7) << 3) | (((off >> 5) & 1) << 2)
+}
+
+// A branch or jump of the size given, over off bytes from its start.
+fn rv_put_branch(out []byte, op int, a int, b int, off int, size int) {
+	if size == 2 {
+		v := 0xC001
+		if op == RV_BNE { v = 0xE001 }
+		rv_half(out, v | (((off >> 8) & 1) << 12) | (((off >> 3) & 3) << 10) | ((a - 8) << 7) | (((off >> 6) & 3) << 5) | (((off >> 1) & 3) << 3) | (((off >> 5) & 1) << 2))
+		return
+	}
+	f3 := [0, 1, 4, 5, 6, 7]
+	if size == 4 {
+		rv_word(out, rv_b(off, b, a, f3[op - RV_BEQ]))
+		return
+	}
+	rv_word(out, rv_b(8, b, a, f3[rv_inverse(op) - RV_BEQ]))
+	rv_word(out, rv_jal(0, off - 4))
+}
+
+fn rv_put_jump(out []byte, off int, size int) {
+	if size == 2 { rv_half(out, rv_cj(off)) } else { rv_word(out, rv_jal(0, off)) }
+}

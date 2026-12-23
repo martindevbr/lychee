@@ -1,0 +1,395 @@
+// Which values a register may hold at a place: what its writes allow, narrowed by the tests on
+// the way.
+
+import "../ir/ir.lych"
+import "opt.lych"
+import "flow.lych"
+import "fold.lych"
+import "reuse.lych"
+import "strength.lych"
+
+// The values a register may hold, both ends included. Never changed once made.
+struct OpRange {
+	lo int
+	hi int
+}
+
+struct OpRanges {
+	blocks []IrBlock
+	preds [][]int
+	idom []int
+	// Where register x is written: the entries def_from[x] to def_from[x + 1] of def_at, as
+	// block << 32 | index + 1, in the order of the program; 0 is a parameter.
+	def_from []int
+	def_at []int
+	// range of each register from its writes alone, valid everywhere, once it is known
+	base []?OpRange
+	busy []bool
+	// blocks visited by the path search with this number
+	seen []int
+	search int
+	// work left for the path searches, so that huge functions stay fast to compile
+	budget int
+	// nesting of op_at, kept small for the compiler's own stack
+	depth int
+	full OpRange
+	// The exact bounds that op_bounds found: the low 64 bits, and -1, 0 or 1 when the value
+	// is below, inside or above the 64-bit range.
+	lo int
+	hi int
+	lo_out int
+	hi_out int
+}
+
+// Exact bounds of `a op b` for IB_ADD, IB_SUB and IB_MUL, into c.lo and the rest.
+fn op_bounds(c OpRanges, op int, a OpRange, b OpRange) {
+	if op == IB_MUL {
+		op_bounds_mul(c, a, b)
+		return
+	}
+	bl := b.lo
+	bh := b.hi
+	if op == IB_ADD {
+		c.lo = wrapping_add(a.lo, bl)
+		c.hi = wrapping_add(a.hi, bh)
+		c.lo_out = op_add_out(a.lo, bl, c.lo)
+		c.hi_out = op_add_out(a.hi, bh, c.hi)
+	} else {
+		c.lo = wrapping_sub(a.lo, bh)
+		c.hi = wrapping_sub(a.hi, bl)
+		c.lo_out = op_sub_out(a.lo, bh, c.lo)
+		c.hi_out = op_sub_out(a.hi, bl, c.hi)
+	}
+}
+
+fn op_add_out(a int, b int, r int) int {
+	if (a ^ r) & (b ^ r) >= 0 { return 0 }
+	if a < 0 { return -1 }
+	return 1
+}
+
+fn op_sub_out(a int, b int, r int) int {
+	if (a ^ b) & (a ^ r) >= 0 { return 0 }
+	if a < 0 { return -1 }
+	return 1
+}
+
+fn op_bounds_mul(c OpRanges, a OpRange, b OpRange) {
+	xs := [a.lo, a.lo, a.hi, a.hi]
+	ys := [b.lo, b.hi, b.lo, b.hi]
+	// high words of the lowest and the highest product
+	lh := 0
+	hh := 0
+	for k in 0..4 {
+		h := op_mulh(xs[k], ys[k])
+		l := wrapping_mul(xs[k], ys[k])
+		if k == 0 || h < lh || (h == lh && op_below(l, c.lo)) {
+			lh = h
+			c.lo = l
+		}
+		if k == 0 || h > hh || (h == hh && op_below(c.hi, l)) {
+			hh = h
+			c.hi = l
+		}
+	}
+	c.lo_out = op_mul_out(lh, c.lo)
+	c.hi_out = op_mul_out(hh, c.hi)
+}
+
+fn op_mul_out(h int, l int) int {
+	if h == l >> 63 { return 0 }
+	if h < 0 { return -1 }
+	return 1
+}
+
+// True when both bounds found fit in 64 bits.
+fn op_bounds_fit(c OpRanges) bool {
+	return c.lo_out >= 0 && c.hi_out <= 0
+}
+
+fn op_base(c OpRanges, x int) OpRange {
+	if r := c.base[x] { return r }
+	if c.busy[x] { return c.full }
+	c.busy[x] = true
+	// A register that only grows from its other writes by checked additions of a constant (a
+	// loop counter) keeps the lowest of them as lower bound, and the reverse for one that
+	// only shrinks.
+	up := false
+	down := false
+	some := false
+	lo := OP_MIN
+	hi := OP_MAX
+	for n in c.def_from[x]..c.def_from[x + 1] {
+		at := c.def_at[n]
+		if at == 0 {
+			lo = OP_MIN
+			hi = OP_MAX
+			break
+		}
+		b := at >> 32
+		k := (at & 4294967295) - 1
+		i := c.blocks[b].insts[k]
+		// `t = x + 2; x = t`, as it comes from lowering, is one of them too.
+		step := i
+		if i.op == IR_MOV && ir_is_reg(i.a) {
+			t := c.def_from[ir_num(i.a)]
+			if c.def_from[ir_num(i.a) + 1] == t + 1 && c.def_at[t] != 0 { step = c.blocks[c.def_at[t] >> 32].insts[(c.def_at[t] & 4294967295) - 1] }
+		}
+		if step.op == IR_BIN && step.sub == IB_ADDO && step.a == ir_reg(x) && !ir_is_reg(step.b) {
+			if step.b >= 0 { up = true } else { down = true }
+			continue
+		}
+		one := op_result(c, i, b, k)
+		if some {
+			lo = min(lo, one.lo)
+			hi = max(hi, one.hi)
+		} else {
+			lo = one.lo
+			hi = one.hi
+		}
+		some = true
+	}
+	if up { hi = OP_MAX }
+	if down { lo = OP_MIN }
+	r := op_range(c, lo, hi)
+	c.busy[x] = false
+	c.base[x] = r
+	return r
+}
+
+fn op_range(c OpRanges, lo int, hi int) OpRange {
+	if lo == OP_MIN && hi == OP_MAX { return c.full }
+	return OpRange{lo: lo, hi: hi}
+}
+
+// Range of the result of instruction k of block b from the ranges of its operands there.
+fn op_result(c OpRanges, i IrInst, b int, k int) OpRange {
+	op := i.op
+	if op == IR_MOV { return op_at(c, i.a, b, k) }
+	if op == IR_BIN { return op_result_bin(c, i, b, k) }
+	if op == IR_LOAD {
+		if i.sub == IS_B1 { return OpRange{lo: 0, hi: 255} }
+		if i.sub == IS_LEN { return OpRange{lo: 0, hi: 1 << 48} }
+		if i.sub == IS_D4 { return OpRange{lo: -2147483648, hi: 2147483647} }
+	}
+	if op == IR_UN {
+		if i.sub == IU_SEXT32 { return OpRange{lo: -2147483648, hi: 2147483647} }
+		if i.sub == IU_NOT {
+			a := op_at(c, i.a, b, k)
+			if a.lo >= 0 && a.hi <= 1 { return OpRange{lo: 0, hi: 1} }
+		}
+		if i.sub == IU_NEG {
+			a := op_at(c, i.a, b, k)
+			if a.lo > OP_MIN { return OpRange{lo: -a.hi, hi: -a.lo} }
+		}
+	}
+	return c.full
+}
+
+fn op_result_bin(c OpRanges, i IrInst, b int, k int) OpRange {
+	op := i.sub
+	x := op_at(c, i.a, b, k)
+	y := op_at(c, i.b, b, k)
+	if op <= IB_MUL {
+		op_bounds(c, op, x, y)
+		if op_bounds_fit(c) { return op_range(c, c.lo, c.hi) }
+		return c.full
+	}
+	if op >= IB_ADDO && op <= IB_MULO {
+		// A checked result that would not fit stops the program.
+		op_bounds(c, op - IB_ADDO, x, y)
+		lo := c.lo
+		hi := c.hi
+		if c.lo_out < 0 { lo = OP_MIN }
+		if c.hi_out > 0 { hi = OP_MAX }
+		return op_range(c, lo, hi)
+	}
+	if op == IB_SET || op == IB_FSET { return OpRange{lo: 0, hi: 1} }
+	if op == IB_MIN { return OpRange{lo: min(x.lo, y.lo), hi: min(x.hi, y.hi)} }
+	if op == IB_MAX { return OpRange{lo: max(x.lo, y.lo), hi: max(x.hi, y.hi)} }
+	if op == IB_ROL32 { return OpRange{lo: 0, hi: 4294967295} }
+	if op == IB_AND {
+		if x.lo >= 0 && y.lo >= 0 { return OpRange{lo: 0, hi: min(x.hi, y.hi)} }
+		if x.lo >= 0 { return OpRange{lo: 0, hi: x.hi} }
+		if y.lo >= 0 { return OpRange{lo: 0, hi: y.hi} }
+		return c.full
+	}
+	if op == IB_OR || op == IB_XOR {
+		if x.lo < 0 || y.lo < 0 { return c.full }
+		// All ones below the highest bit that either may have.
+		top := max(x.hi, y.hi)
+		for s in [1, 2, 4, 8, 16, 32] { top = top | (top >> s) }
+		return OpRange{lo: 0, hi: top}
+	}
+	// The rest needs a constant on the right.
+	n := y.lo
+	if n != y.hi { return c.full }
+	if op == IB_SHR && n >= 1 && n <= 63 {
+		if x.lo >= 0 { return OpRange{lo: x.lo >> n, hi: x.hi >> n} }
+		return OpRange{lo: 0, hi: op_shr(-1, n)}
+	}
+	if op == IB_SAR && n >= 0 && n <= 63 { return op_range(c, x.lo >> n, x.hi >> n) }
+	if op == IB_SHL && n >= 0 && n <= 62 {
+		lo := x.lo << n
+		hi := x.hi << n
+		if lo >> n == x.lo && hi >> n == x.hi { return op_range(c, lo, hi) }
+	}
+	if op == IB_DIV && n > 0 { return op_range(c, x.lo / n, x.hi / n) }
+	if op == IB_REM && n != 0 && n != OP_MIN {
+		m := abs(n) - 1
+		if x.lo >= 0 { return OpRange{lo: 0, hi: min(m, x.hi)} }
+		if x.hi <= 0 { return OpRange{lo: -m, hi: 0} }
+		return OpRange{lo: -m, hi: m}
+	}
+	return c.full
+}
+
+fn op_writes(c OpRanges, x int, b int) bool {
+	for n in c.def_from[x]..c.def_from[x + 1] {
+		at := c.def_at[n]
+		if at != 0 && at >> 32 == b { return true }
+	}
+	return false
+}
+
+// True when no write of x lies on a path from the entry of t to instruction k of block b
+// that does not enter t again: the value tested on the edge into t is then still the value
+// read there.
+fn op_unchanged(c OpRanges, x int, t int, b int, k int) bool {
+	from := (b << 32) | 1
+	for n in c.def_from[x]..c.def_from[x + 1] {
+		at := c.def_at[n]
+		if at >= from && at < from + k { return false }
+	}
+	if t == b { return true }
+	c.search += 1
+	work := make([]int, 0)
+	for p in c.preds[b] { append(work, p) }
+	while len(work) > 0 {
+		q := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if c.seen[q] == c.search { continue }
+		c.seen[q] = c.search
+		if c.budget == 0 { return false }
+		c.budget -= 1
+		if op_writes(c, x, q) { return false }
+		if q == t { continue }
+		if q == 0 { return false }
+		for p in c.preds[q] { append(work, p) }
+	}
+	return true
+}
+
+// Range of v where instruction k of block b reads it: what its writes allow, narrowed by
+// the tests on the way there.
+fn op_at(c OpRanges, v int, b int, k int) OpRange {
+	if !ir_is_reg(v) { return OpRange{lo: v, hi: v} }
+	if c.depth > 48 { return c.full }
+	c.depth += 1
+	r := op_narrowed(c, v, b, k)
+	c.depth -= 1
+	return r
+}
+
+// The range of an operand from its writes alone.
+fn op_anywhere(c OpRanges, v int) OpRange {
+	if ir_is_reg(v) { return op_base(c, ir_num(v)) }
+	return OpRange{lo: v, hi: v}
+}
+
+// What the branch that is the only way into block t says of operand v there: the condition
+// that holds for (v, c.other), or -1.
+fn op_fact(br IrInst, t int, v int) int {
+	if br.x == br.y || (br.a != v && br.b != v) { return -1 }
+	cc := br.sub
+	if br.x != t { cc = ir_negate(cc) }
+	if br.a == v { return cc }
+	return ir_swap(cc)
+}
+
+fn op_narrowed(c OpRanges, v int, b int, k int) OpRange {
+	r := op_base(c, ir_num(v))
+	lo := r.lo
+	hi := r.hi
+	t := b
+	for _ in 0..32 {
+		ps := c.preds[t]
+		if len(ps) == 1 {
+			br := op_last(c.blocks[ps[0]])
+			if br.op == IR_BR {
+				cc := op_fact(br, t, v)
+				if cc >= 0 && op_unchanged(c, ir_num(v), t, b, k) {
+					other := br.b
+					if br.a != v { other = br.a }
+					o := op_anywhere(c, other)
+					nlo := OP_MIN
+					nhi := OP_MAX
+					if cc == CC_LT {
+						if o.hi > OP_MIN { nhi = o.hi - 1 }
+					} else if cc == CC_LE {
+						nhi = o.hi
+					} else if cc == CC_GT {
+						if o.lo < OP_MAX { nlo = o.lo + 1 }
+					} else if cc == CC_GE {
+						nlo = o.lo
+					} else if cc == CC_EQ {
+						nlo = o.lo
+						nhi = o.hi
+					} else if cc == CC_ULT {
+						if o.lo >= 0 && o.hi > 0 {
+							nlo = 0
+							nhi = o.hi - 1
+						}
+					} else if cc == CC_ULE && o.lo >= 0 {
+						nlo = 0
+						nhi = o.hi
+					}
+					// An empty meet means the code cannot run: any answer is right.
+					lo = max(lo, nlo)
+					hi = max(min(hi, nhi), lo)
+				}
+			}
+		}
+		if t == 0 || c.idom[t] == t { break }
+		t = c.idom[t]
+	}
+	if lo == r.lo && hi == r.hi { return r }
+	return op_range(c, lo, hi)
+}
+
+// Fills the lists of the places where registers are written.
+fn op_find_defs(c OpRanges, f IrFunc) {
+	from := make([]int, f.nv + 1)
+	counts := op_def_counts(f)
+	total := 0
+	for x, n in counts {
+		from[x] = total
+		total += n
+	}
+	from[f.nv] = total
+	c.def_from = from
+	c.def_at = make([]int, total)
+	next := from[..]
+	for p in f.params { next[p] += 1 }
+	for b, blk in f.blocks {
+		for k, i in blk.insts {
+			at := (b << 32) | (k + 1)
+			if i.d >= 0 {
+				c.def_at[next[i.d]] = at
+				next[i.d] += 1
+			}
+			if i.op == IR_CALL && i.y >= 0 {
+				c.def_at[next[i.y]] = at
+				next[i.y] += 1
+			}
+		}
+	}
+}
+
+// What op_at needs to know about a function.
+fn op_new_ranges(f IrFunc) OpRanges {
+	preds := op_preds(f)
+	c := OpRanges{blocks: f.blocks, preds: preds, idom: op_dominators(f, preds), def_from: [], def_at: [], base: make([]?OpRange, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, full: OpRange{lo: OP_MIN, hi: OP_MAX}}
+	op_find_defs(c, f)
+	return c
+}

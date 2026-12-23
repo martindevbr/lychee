@@ -1,0 +1,211 @@
+// Which virtual registers are live where: per block as sets of bits, and per register as the
+// ranges of positions between its writes and the reads that need them.
+
+import "../ir/ir.lych"
+
+// Position of the instruction with the given index in layout order. Its operands are read
+// at this position and its results are written at the next one.
+fn ra_pos(index int) int {
+	return 2 * index + 2
+}
+
+// Sets of virtual registers, one per block, as rows of 64-bit words.
+struct RaBits {
+	words int
+	data []int
+}
+
+fn ra_bits(rows int, n int) RaBits {
+	words := (n + 63) / 64
+	return RaBits{words: words, data: make([]int, rows * words)}
+}
+
+struct RaLive {
+	// per block: the registers live at its start and at its end
+	into RaBits
+	out RaBits
+}
+
+fn ra_use(uses RaBits, defs RaBits, row int, v int) {
+	if !ir_is_reg(v) { return }
+	x := ir_num(v)
+	at := row + x / 64
+	bit := 1 << (x & 63)
+	if defs.data[at] & bit == 0 { uses.data[at] = uses.data[at] | bit }
+}
+
+fn ra_def(defs RaBits, row int, d int) {
+	at := row + d / 64
+	defs.data[at] = defs.data[at] | (1 << (d & 63))
+}
+
+fn ra_liveness(f IrFunc) RaLive {
+	nb := len(f.blocks)
+	// Registers read before any write in the block, and registers written.
+	uses := ra_bits(nb, f.nv)
+	defs := ra_bits(nb, f.nv)
+	words := uses.words
+	for b, blk in f.blocks {
+		row := b * words
+		for i in blk.insts {
+			ra_use(uses, defs, row, i.a)
+			ra_use(uses, defs, row, i.b)
+			ra_use(uses, defs, row, i.c)
+			if args := i.args {
+				for a in args { ra_use(uses, defs, row, a) }
+			}
+			if i.d >= 0 { ra_def(defs, row, i.d) }
+			if i.op == IR_CALL && i.y >= 0 { ra_def(defs, row, i.y) }
+		}
+	}
+	// What a block reads is live at its start, whatever comes after it.
+	into := uses.data
+	out := make([]int, nb * words)
+	changed := true
+	while changed {
+		changed = false
+		b := nb - 1
+		while b >= 0 {
+			last := f.blocks[b].insts[len(f.blocks[b].insts) - 1]
+			row := b * words
+			if last.op == IR_JMP || last.op == IR_BR {
+				x := last.x * words
+				y := x
+				if last.op == IR_BR { y = last.y * words }
+				for w in 0..words {
+					o := into[x + w] | into[y + w]
+					if o == out[row + w] { continue }
+					out[row + w] = o
+					n := into[row + w] | (o & (defs.data[row + w] ^ -1))
+					if n != into[row + w] {
+						into[row + w] = n
+						changed = true
+					}
+				}
+			}
+			b -= 1
+		}
+	}
+	return RaLive{into: uses, out: RaBits{words: words, data: out}}
+}
+
+// The ranges of every register, each a list in order of position: the first range of register
+// v is number first[v], the one after range r is next[r], -1 ends the list. A range holds its
+// first and its last position. Between two ranges the register has no value that is read.
+struct RaRanges {
+	first []int
+	next []int
+	from []int
+	to []int
+	// per register: the first and the last position of all; `from` of a register without ranges
+	// is RA_NEVER
+	start []int
+	end []int
+}
+
+const RA_NEVER = 4294967295
+
+// Register v holds a value that is read, from one position to another. Called from the last
+// position to the first, so that a range only grows at the front of the list.
+fn ra_cover(r RaRanges, v int, from int, to int) {
+	h := r.first[v]
+	if h >= 0 && to + 1 >= r.from[h] {
+		r.from[h] = min(r.from[h], from)
+		r.to[h] = max(r.to[h], to)
+		return
+	}
+	append(r.next, h)
+	append(r.from, from)
+	append(r.to, to)
+	r.first[v] = len(r.from) - 1
+}
+
+// Register v is written at position p: before it, its value does not matter.
+fn ra_begin(r RaRanges, v int, p int) {
+	h := r.first[v]
+	if h >= 0 && r.from[h] <= p { r.from[h] = p } else { ra_cover(r, v, p, p) }
+}
+
+fn ra_cover_read(r RaRanges, v int, from int, p int) {
+	if ir_is_reg(v) { ra_cover(r, ir_num(v), from, p) }
+}
+
+fn ra_ranges(f IrFunc, live RaLive) RaRanges {
+	r := RaRanges{first: make([]int, f.nv, -1), start: make([]int, f.nv, RA_NEVER), end: make([]int, f.nv)}
+	index := 0
+	for b in f.blocks { index += len(b.insts) }
+	b := len(f.blocks) - 1
+	while b >= 0 {
+		insts := f.blocks[b].insts
+		index -= len(insts)
+		from := ra_pos(index)
+		to := ra_pos(index + len(insts) - 1) + 1
+		for w in 0..live.out.words {
+			x := live.out.data[b * live.out.words + w]
+			v := w * 64
+			while x != 0 {
+				// Bytes without a register are skipped as a whole.
+				while x & 255 == 0 {
+					x = (x >> 8) & 72057594037927935
+					v += 8
+				}
+				if x & 1 != 0 { ra_cover(r, v, from, to) }
+				x = (x >> 1) & 9223372036854775807
+				v += 1
+			}
+		}
+		k := len(insts) - 1
+		while k >= 0 {
+			i := insts[k]
+			p := ra_pos(index + k)
+			if i.d >= 0 { ra_begin(r, i.d, p + 1) }
+			if i.op == IR_CALL && i.y >= 0 { ra_begin(r, i.y, p + 1) }
+			ra_cover_read(r, i.a, from, p)
+			ra_cover_read(r, i.b, from, p)
+			ra_cover_read(r, i.c, from, p)
+			if args := i.args {
+				for a in args { ra_cover_read(r, a, from, p) }
+			}
+			k -= 1
+		}
+		b -= 1
+	}
+	// Parameters are written on entry, before the first instruction.
+	for p in f.params {
+		h := r.first[p]
+		if h >= 0 && r.from[h] == ra_pos(0) { r.from[h] = 1 }
+	}
+	for v in 0..f.nv {
+		h := r.first[v]
+		if h < 0 { continue }
+		r.start[v] = r.from[h]
+		while h >= 0 {
+			r.end[v] = r.to[h]
+			h = r.next[h]
+		}
+	}
+	return r
+}
+
+// True when registers v and u hold values at the same time.
+fn ra_meet(r RaRanges, v int, u int) bool {
+	a := r.first[v]
+	b := r.first[u]
+	while a >= 0 && b >= 0 {
+		if r.to[a] < r.from[b] {
+			a = r.next[a]
+		} else if r.to[b] < r.from[a] {
+			b = r.next[b]
+		} else {
+			return true
+		}
+	}
+	return false
+}
+
+// True when register v holds a value from before the instruction at p to after it.
+fn ra_across(r RaRanges, v int, p int) bool {
+	h := r.first[v]
+	while h >= 0 && r.to[h] < p + 2 { h = r.next[h] }
+	return h >= 0 && r.from[h] <= p
+}

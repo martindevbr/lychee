@@ -1,0 +1,75 @@
+// The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory.
+
+import "enc.lych"
+import "riscv.lych"
+
+fn re_name(out []byte, names []byte, s str) {
+	rv_word(out, len(names))
+	push(names, s)
+	append(names, 0)
+}
+
+// Two segments, the constants at their address for reading and the code at its address for
+// running, and a table of functions.
+fn rv_elf(img RvImage) []byte {
+	n := len(img.bytes)
+	symbols := make([]byte, 16)
+	strings := [byte(0)]
+	for k, name in img.names {
+		re_name(symbols, strings, name)
+		rv_word(symbols, img.code_base + img.starts[k])
+		rv_word(symbols, img.sizes[k])
+		// a global function in section 2
+		rv_half(symbols, 0x12)
+		rv_half(symbols, 2)
+	}
+	names := [byte(0)]
+	head := 52 + 3 * 32
+	parts := [[0, img.code_at], [img.code_at, img.code_end], [img.code_end, n]]
+	out := make([]byte, 0)
+	push(out, "\x7fELF\x01\x01\x01")
+	for _ in 0..9 { append(out, 0) }
+	// An executable for RISC-V or Xtensa.
+	rv_half(out, 2)
+	if img.xtensa { rv_half(out, 94) } else { rv_half(out, 243) }
+	rv_word(out, 1)
+	rv_word(out, img.code_base + img.entry)
+	rv_word(out, 52)
+	sections_at := (head + n + len(symbols) + len(strings) + 200 + 3) & -4
+	rv_word(out, sections_at)
+	// compressed instructions, and the same for Xtensa
+	if img.xtensa { rv_word(out, 0x300) } else { rv_word(out, 1) }
+	for h in [52, 32, 3, 40, 7, 6] { rv_half(out, h) }
+	for k, p in parts {
+		base := img.data_base
+		flags := 4
+		if k == 1 {
+			base = img.code_base
+			flags = 5
+		}
+		for w in [1, head + p[0], base + p[0], p[0], p[1] - p[0], p[1] - p[0], flags, 4] { rv_word(out, w) }
+	}
+	push(out, str(img.bytes))
+	symbols_at := len(out)
+	push(out, str(symbols))
+	strings_at := len(out)
+	push(out, str(strings))
+	table := make([]byte, 40)
+	sections := [
+		[1, 2, img.data_base, head, img.code_at, 0, 0, 4, 0],
+		[1, 6, img.code_base + img.code_at, head + img.code_at, img.code_end - img.code_at, 0, 0, 4, 0],
+		[1, 2, img.data_base + img.code_end, head + img.code_end, n - img.code_end, 0, 0, 1, 0],
+		[2, 0, 0, symbols_at, len(symbols), 5, 1, 4, 16],
+		[3, 0, 0, strings_at, len(strings), 0, 0, 1, 0],
+		[3, 0, 0, len(out), 0, 0, 0, 1, 0],
+	]
+	for k, s in sections {
+		re_name(table, names, [".rodata", ".text", ".trace", ".symtab", ".strtab", ".shstrtab"][k])
+		if k == 5 { s[4] = len(names) }
+		for v in s { rv_word(table, v) }
+	}
+	push(out, str(names))
+	while len(out) < sections_at { append(out, 0) }
+	push(out, str(table))
+	return out
+}

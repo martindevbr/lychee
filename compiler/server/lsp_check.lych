@@ -1,0 +1,233 @@
+// Part of lsp: one check of a document with everything it imports, and the tables that the
+// queries read.
+
+import "../check/check.lych"
+import "../check/record.lych"
+import "../syntax/fixes.lych"
+import "../load/load.lych"
+import "../load/dir.lych"
+import "lsp_text.lych"
+
+// A diagnostic and the file it is in, by its index in the program.
+struct LsDiag {
+	file int
+	d PxDiag
+}
+
+struct LsCheck {
+	prog PxProgram
+	tt PxTypes
+	rec CkRecord
+	// errors of every loaded file
+	diags []LsDiag
+	// the text of every file
+	srcs []str
+	// what was loaded: standard modules and the keys of the imported files
+	deps []str
+	// made when a query first asks for them
+	texts map[int]LsText
+	files map[int]FxFile
+	names ?LsNames
+	// the document was read with the files beside it, as a package
+	package bool
+}
+
+// The definitions of the program by their internal names, as indexes into its lists, and the
+// notes of the checker by their place.
+struct LsNames {
+	funcs map[str]int
+	structs map[str]int
+	enums map[str]int
+	// the enum of a variant, and the first type list of an enum in CkRecord.variant_tys
+	variants map[str]int
+	enum_from []int
+	consts map[str]int
+	// first and next note at a place (see _place)
+	first map[int]int
+	next []int
+}
+
+// Documents are checked for the system that the server runs on.
+fn ls_mode() int {
+	if os_name() == "linux" { return LD_CHECK + LD_LINUX }
+	return LD_CHECK
+}
+
+// Checks a document. `open` holds the text of the other open documents by their key, and
+// `parses` what the check before left for this one. A document that needs the files beside it
+// is read with them, and at once when it was so before.
+fn ls_check(path str, text str, open map[str]str, parses map[str]LdParse, std_dir str, package bool) LsCheck {
+	a := ls_check_as(path, text, open, parses, std_dir, package)
+	if !package && ld_needs_package(path, a.prog, map(a.diags, d => d.d)) { return ls_check_as(path, text, open, parses, std_dir, true) }
+	return a
+}
+
+fn ls_check_as(path str, text str, open map[str]str, parses map[str]LdParse, std_dir str, package bool) LsCheck {
+	ide := LdIde{open: open, texts: make([]str, 0), parses: parses}
+	l := ld_start_with(std_dir, ls_mode(), ide, make(map[str]LdParse))
+	l.main_dir = px_dir(path)
+	l.user_ids[ld_key(path)] = LD_MAIN_FILE
+	ld_add(l, replace(path, "\\", "/"), text, false, px_dir(path))
+	if package { ld_beside_main(l, path, false) }
+	ld_finish(l)
+	entry := ld_entry(l, LD_CHECK)
+	// The entry also defines __cleanups, which the prelude calls.
+	if entry == "" { entry = "fn __cleanups() {\n}\n" }
+	ld_add(l, "<entry>", entry, true, "")
+	started := time_ms()
+	c := ck_check_recorded(l.prog)
+	if (env("LYCHEE_TIME") or "") != "" { print_err("lychee lsp: check ${time_ms() - started} ms, ${len(c.rec.notes)} notes\n") }
+	a := LsCheck{prog: l.prog, tt: c.tt, rec: c.rec, srcs: ide.texts, deps: l.seen, package: package, texts: make(map[int]LsText), files: make(map[int]FxFile)}
+	a.diags = _shown_diags(a, l.diags, c.diags)
+	return a
+}
+
+// The start of the function that a position is in, or -1.
+fn _func_start(a LsCheck, file int, pos int) int {
+	best := -1
+	for f in a.prog.funcs {
+		if f.file == file && f.pos <= pos && f.pos > best { best = f.pos }
+	}
+	return best
+}
+
+// All errors, in order, without those that follow from a syntax error: a statement dropped
+// after one leaves names undeclared and paths without a return, so later errors in that
+// function wait until the syntax is fixed. Uses of a definition that did not parse at all
+// are not reported either.
+fn _shown_diags(a LsCheck, unread []PxDiag, checked []PxDiag) []LsDiag {
+	index := make(map[str]int)
+	for i, f in a.prog.files {
+		if !has(index, f) { index[f] = i }
+	}
+	out := make([]LsDiag, 0)
+	starts := make([]int, 0)
+	for d in unread {
+		file := index[d.file] or LD_MAIN_FILE
+		append(out, LsDiag{file: file, d: d})
+		append(starts, _func_start(a, file, px_pos(d.line, d.col)))
+	}
+	lost := make([]str, 0)
+	if len(unread) > 0 { lost = _lost_names(a) }
+	broken := len(out)
+	for d in checked {
+		file := index[d.file] or LD_MAIN_FILE
+		if any(lost, n => contains(d.msg, n)) { continue }
+		pos := px_pos(d.line, d.col)
+		start := _func_start(a, file, pos)
+		hidden := false
+		for k in 0..broken {
+			b := out[k]
+			if start >= 0 && starts[k] == start && b.file == file && (pos >= px_pos(b.d.line, b.d.col) || pos == start) { hidden = true }
+		}
+		if !hidden { append(out, LsDiag{file: file, d: d}) }
+	}
+	sort(out, (x, y) => x.file < y.file || (x.file == y.file && px_pos(x.d.line, x.d.col) < px_pos(y.d.line, y.d.col)))
+	return out
+}
+
+// The names, in quotes, of the definitions of the program's files that did not parse.
+fn _lost_names(a LsCheck) []str {
+	known := make(map[str]bool)
+	for f in a.prog.funcs { known[px_written(f.name)] = true }
+	for s in a.prog.structs { known[s.name] = true }
+	for e in a.prog.enums { known[e.name] = true }
+	for n in a.prog.const_names { known[n] = true }
+	out := make([]str, 0)
+	for file, src in a.srcs {
+		if a.prog.trusted[file] { continue }
+		toks := filter(fx_lex(src, "", []), t => t.kind != TK_COMMENT)
+		for k in 1..len(toks) {
+			w := toks[k - 1]
+			if w.kind != TK_KW || w.col != 1 || toks[k].kind != TK_IDENT || has(known, toks[k].text) { continue }
+			if w.text == "fn" || w.text == "struct" || w.text == "enum" || w.text == "const" { append(out, "'${toks[k].text}'") }
+		}
+	}
+	return out
+}
+
+// ---- tables ----
+
+// The text of a file; empty for one that is not there, such as generated code.
+fn ls_file_text(a LsCheck, file int) LsText {
+	if !has(a.texts, file) {
+		src := ""
+		if file >= 0 && file < len(a.srcs) { src = a.srcs[file] }
+		a.texts[file] = ls_text(src)
+	}
+	return a.texts[file]
+}
+
+// The tokens of a file, for the quick fixes.
+fn ls_file(a LsCheck, file int) FxFile {
+	if !has(a.files, file) { a.files[file] = fx_file(ls_file_text(a, file).src) }
+	return a.files[file]
+}
+
+// The tokens of a file, those inside the texts too, without comments.
+fn ls_toks(a LsCheck, file int) []PxTok {
+	return ls_file(a, file).toks
+}
+
+fn _place(file int, pos int) int {
+	return (file << 48) | pos
+}
+
+fn ls_names(a LsCheck) LsNames {
+	if n := a.names { return n }
+	n := LsNames{funcs: make(map[str]int), structs: make(map[str]int), enums: make(map[str]int), variants: make(map[str]int), enum_from: make([]int, 0), consts: make(map[str]int), first: make(map[int]int), next: make([]int, len(a.rec.notes))}
+	for i, f in a.prog.funcs {
+		if !f.is_test && !has(n.funcs, f.name) { n.funcs[f.name] = i }
+	}
+	for i, s in a.prog.structs {
+		if !has(n.structs, s.name) { n.structs[s.name] = i }
+	}
+	from := 0
+	for i, e in a.prog.enums {
+		if !has(n.enums, e.name) { n.enums[e.name] = i }
+		for v in e.variants {
+			if !has(n.variants, v) { n.variants[v] = i }
+		}
+		append(n.enum_from, from)
+		from += len(e.variants)
+	}
+	for i, c in a.prog.const_names {
+		if !has(n.consts, c) { n.consts[c] = i }
+	}
+	// From the last note to the first, so that each list is in the order of the notes.
+	i := len(a.rec.notes) - 1
+	while i >= 0 {
+		at := _place(a.rec.notes[i].file, a.rec.notes[i].pos)
+		n.next[i] = n.first[at] or -1
+		n.first[at] = i
+		i -= 1
+	}
+	a.names = n
+	return n
+}
+
+// The notes at a place, in the order the checker made them.
+fn ls_notes_at(a LsCheck, file int, pos int) []CkNote {
+	n := ls_names(a)
+	out := make([]CkNote, 0)
+	i := n.first[_place(file, pos)] or -1
+	while i >= 0 {
+		append(out, a.rec.notes[i])
+		i = n.next[i]
+	}
+	return out
+}
+
+// Files of the program, not of the library.
+fn ls_is_user(a LsCheck, file int) bool {
+	return file >= 0 && file < len(a.prog.trusted) && !a.prog.trusted[file]
+}
+
+// The type lists of the values of an enum's variants start here in CkRecord.variant_tys.
+fn ls_variant_types(a LsCheck, en int, tag int) []int {
+	return a.rec.variant_tys[ls_names(a).enum_from[en] + tag]
+}
+
+fn ls_type(a LsCheck, t int) str {
+	return tt_show(a.tt, t)
+}

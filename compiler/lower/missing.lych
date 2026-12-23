@@ -1,0 +1,88 @@
+// What a program reaches that its target does not have: threads, files, a network.
+
+import "../syntax/lexer.lych"
+import "../check/state.lych"
+import "state.lych"
+import "../load/target.lych"
+import "../tree/tast.lych"
+import "../tree/tast_walk.lych"
+
+// The functions that a function names, in calls and as values, with the places.
+struct TgUses {
+	names []str
+	poss []int
+}
+
+fn tg_expr(u TgUses, e PxTE) {
+	match e.k {
+		TeCall(n, _) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		TeFuncRef(n) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		TeClosure(n, _, _) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		else { }
+	}
+}
+
+// The places of the user's files where the program reaches something the target lacks. For
+// targets with an empty list of lacks nothing is looked at.
+fn tg_missing(cx LwCx, t PxTarget) []PxDiag {
+	diags := make([]PxDiag, 0)
+	if len(t.lacks) == 0 { return diags }
+	prog := cx.prog
+	n := len(prog.funcs)
+	uses := make([]TgUses, 0)
+	for i, f in prog.funcs {
+		u := TgUses{}
+		if cx.live[i] { lw_walk(u, f.body, (c, s) => { }, tg_expr) }
+		append(uses, u)
+	}
+	for i, f in prog.funcs {
+		if !cx.live[i] { continue }
+		if f.is_ext && ends_with(lower(f.dll), ".dll") { append(diags, PxDiag{file: prog.files[f.file], line: px_pos_line(f.pos), col: px_pos_col(f.pos), code: "E051", msg: "extern function '${px_plain(f.name)}' of ${f.dll} cannot be used in a program for ${t.system}", fix: "use the standard library instead, or build with `--target windows`"}) }
+	}
+	for lack in t.lacks {
+		// Library functions that lead to one of lack.funcs through the library alone.
+		bad := make([]bool, n)
+		for f in lack.funcs {
+			i := cx.index[f] or -1
+			if i >= 0 { bad[i] = true }
+		}
+		changed := true
+		while changed {
+			changed = false
+			for i, f in prog.funcs {
+				if bad[i] || !cx.live[i] || !prog.trusted[f.file] { continue }
+				for name in uses[i].names {
+					k := cx.index[name] or -1
+					if k >= 0 && bad[k] {
+						bad[i] = true
+						changed = true
+						break
+					}
+				}
+			}
+		}
+		for i, f in prog.funcs {
+			if !cx.live[i] || prog.trusted[f.file] { continue }
+			for j, name in uses[i].names {
+				k := cx.index[name] or -1
+				if k < 0 || !bad[k] { continue }
+				shown := px_plain(name)
+				if shown == "__spawn" { shown = "spawn" }
+				pos := uses[i].poss[j]
+				if pos == 0 { pos = f.pos }
+				d := PxDiag{file: prog.files[f.file], line: px_pos_line(pos), col: px_pos_col(pos), code: "E051", msg: "'${shown}' needs ${lack.what}, which a program for ${t.system} does not have", fix: lack.fix}
+				if !any(diags, (o PxDiag) => o == d) { append(diags, d) }
+			}
+		}
+	}
+	return diags
+}

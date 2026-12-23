@@ -1,0 +1,403 @@
+// Checks calls: the builtins, methods of other languages, and plain functions.
+
+import "std/fs"
+import "generic.lych"
+import "json.lych"
+import "match.lych"
+import "names.lych"
+import "scope.lych"
+import "state.lych"
+import "threads.lych"
+import "types.lych"
+import "values.lych"
+import "../paths/paths.lych"
+import "../tree/tast.lych"
+
+// A call through a function value. The arguments are already checked.
+fn ck_call_value(c PxCk, callee PxTE, args []PxTE, pos int, fok bool) PxTE {
+	tt := c.tt
+	ft := callee.ty
+	if !tt_is_fn(tt, ft) { return te_at(TeInt(0), TY_ERR, pos) }
+	params := tt.params[ft]
+	if tt.fallible[ft] && !fok { ck_error(c, pos, "E020", "the error of this call is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`") }
+	if len(args) != len(params) {
+		ck_error(c, pos, "E013", "this function takes ${len(params)} argument(s), got ${len(args)}", "its type is ${ck_show(c, ft)}")
+		return te_at(TeInt(0), TY_ERR, pos)
+	}
+	out := make([]PxTE, 0)
+	for k, a in args {
+		a = ck_lit_to_float(c, a, params[k])
+		ck_want(c, a, params[k], "argument")
+		append(out, a)
+	}
+	return te_at(TeCallValue(callee, out), tt.a[ft], pos)
+}
+
+fn ck_arity(c PxCk, name str, args []PxTE, n int, usage str, pos int) bool {
+	if len(args) != n {
+		ck_error(c, pos, "E013", "${name} takes ${n} argument(s), got ${len(args)}", "usage: ${usage}")
+		return false
+	}
+	return true
+}
+
+fn ck_bad(pos int) PxTE {
+	return te_at(TeInt(0), TY_ERR, pos)
+}
+
+// Lowered list operation by element type: 1-byte value, counted reference, or 8-byte value.
+fn ck_list_fn(c PxCk, base str, e int) str {
+	if tt_is_small(e) { return "${base}1" }
+	if tt_counted(c.tt, e) { return "${base}r" }
+	return "${base}8"
+}
+
+// `embed("file")`: the contents of a file as a text of the program.
+fn ck_embed(c PxCk, args []PxTE, pos int) PxTE {
+	if !ck_arity(c, "embed", args, 1, "embed(\"file\")", pos) { return ck_bad(pos) }
+	match args[0].k {
+		TeStr(path) {
+			// Relative to the source file, as an import is.
+			text := read_file(px_join(px_dir(c.files[c.file]), path)) catch e {
+				ck_error(c, pos, "E002", "cannot read '${path}'", "embed paths are relative to the source file")
+				return ck_bad(pos)
+			}
+			return te_at(TeStr(text), TY_STR, pos)
+		}
+		else {
+			ck_error(c, pos, "E012", "embed needs the path as plain text in quotes", "the file is read when the program is compiled: write `embed(\"file.txt\")`")
+			return ck_bad(pos)
+		}
+	}
+}
+
+fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
+	tt := c.tt
+	// A local variable holding a function is called like a function.
+	slot := ck_lookup(c, name)
+	if slot >= 0 && tt_is_fn(tt, c.slot_types[slot]) { return ck_call_value(c, te_at(TeLocal(slot), c.slot_types[slot], pos), args, pos, fok) }
+	// Names carried over from other languages map onto the Lychee builtins.
+	n := len(args)
+	first := -1
+	if n > 0 { first = args[0].ty }
+	known := has(c.sigs, name)
+	if n == 2 && name == "push" && tt_is_list(tt, first) && (tt.a[first] != TY_BYTE || args[1].ty != TY_STR) {
+		name = "append"
+	} else if n == 2 && (name == "add" || name == "push_back") && tt_is_list(tt, first) && !known {
+		name = "append"
+	} else if n == 1 && (name == "length" || name == "size" || name == "count") && (first == TY_STR || tt_is_list(tt, first) || tt_is_map(tt, first)) && !known {
+		name = "len"
+	} else if n == 1 && (name == "to_string" || name == "toString" || name == "to_str" || name == "string") && !known {
+		name = "str"
+	} else if n == 2 && (name == "contains" || name == "includes" || name == "has") && first == TY_STR && !known {
+		ck_want(c, args[1], TY_STR, "text to look for")
+		found := te_call("find", [args[0], args[1]], TY_INT, pos)
+		return te_at(TeBinary(">=", found, te_int(0, pos)), TY_BOOL, pos)
+	} else if n == 2 && (name == "contains" || name == "includes" || name == "contains_key" || name == "has_key") && tt_is_map(tt, first) && !known {
+		name = "has"
+	} else if n == 2 && (name == "contains" || name == "includes" || name == "has") && tt_is_list(tt, first) && !known {
+		v := ck_lit_to_float(c, args[1], tt.a[first])
+		ck_want(c, v, tt.a[first], "value to look for")
+		// The most common kind, without what compares values of any type.
+		if tt.a[first] == TY_STR { return te_call("__has_text", [args[0], v], TY_BOOL, pos) }
+		d := te_str(ck_desc(c, first), pos)
+		defs := te_str(ck_defs(c), pos)
+		return te_call("__list_has", [args[0], v, d, defs], TY_BOOL, pos)
+	}
+	// `run` has forms for a list (a program and its arguments, for no shell) and for options,
+	// functions of their own in the prelude. Messages keep the name that was written.
+	shown := px_plain(name)
+	list := n > 0 && tt_is_list(tt, first) && tt.a[first] == TY_STR
+	form := ""
+	if name == "run" && list && n == 1 { form = "__run_list" }
+	if name == "run" && list && n == 2 { form = "__run_list_with" }
+	if name == "run" && !list && n == 2 { form = "__run_with" }
+	if name == "run_input" && list && n == 2 { form = "__run_input_list" }
+	if name == "start" && list && n == 1 { form = "__start_list" }
+	if form != "" { name = form }
+	// A database row from a struct of plain fields, or from a map[str]str as it is.
+	if name == "__db_row" && n == 1 && ck_trusted(c) {
+		t := args[0].ty
+		if tt_has_err(tt, t) || !ck_db_flat(c, t, pos) { return ck_bad(pos) }
+		if tt_is_map(tt, t) { return args[0] }
+		return te_call(ck_db_generic(c, "__db_row_of", t, pos), args, tt_map(tt, TY_STR, TY_STR), pos)
+	}
+	if name == "__json_enc" && n == 2 && ck_trusted(c) {
+		t := args[1].ty
+		if tt_has_err(tt, t) || !ck_json_check(c, t, pos) { return ck_bad(pos) }
+		return te_call(ck_json_fn(c, t, false, pos), args, TY_VOID, pos)
+	}
+	// Threads and channels. A program may define functions with these names; its own win.
+	if !known || name == "#recv" || (name == "http_serve" && len(args) == 3) {
+		if r := ck_thread_builtin(c, name, args, pos, fok) { return r }
+	}
+	// A program's own function of this name wins here too.
+	if !known && name == "embed" { return ck_embed(c, args, pos) }
+	if name == "print" || name == "println" || name == "eprintln" {
+		// Several values print separated by spaces; none prints an empty line.
+		acc := te_str("", pos)
+		for i, a in args {
+			s := ck_to_str(c, a)
+			if i == 0 {
+				acc = s
+			} else {
+				acc = te_join(te_join(acc, te_str(" ", pos), pos), s, pos)
+			}
+		}
+		f := "__println"
+		if name == "print" { f = "__print" }
+		if name == "eprintln" { f = "__eprintln" }
+		return te_call(f, [acc], TY_VOID, pos)
+	}
+	if name == "str" {
+		if !ck_arity(c, name, args, 1, "str(value)", pos) { return ck_bad(pos) }
+		return te_at(ck_to_str(c, args[0]).k, TY_STR, pos)
+	}
+	if name == "len" {
+		if !ck_arity(c, name, args, 1, "len(str_or_slice)", pos) { return ck_bad(pos) }
+		a := args[0]
+		if !(a.ty == TY_STR || tt_is_list(tt, a.ty) || tt_is_map(tt, a.ty) || a.ty == TY_ERR) {
+			fix := ""
+			if a.ty == TY_VOID { fix = ck_nothing_fix(a) }
+			ck_error(c, pos, "E012", "len needs a str, list or map, got ${ck_show(c, a.ty)}", fix)
+		}
+		return te_at(TeLen(a), TY_INT, pos)
+	}
+	if name == "append" {
+		if !ck_arity(c, name, args, 2, "xs = append(xs, value)", pos) { return ck_bad(pos) }
+		xs := args[0]
+		v := args[1]
+		t := xs.ty
+		if tt_is_list(tt, t) {
+			v = ck_lit_to_float(c, v, tt.a[t])
+			ck_want(c, v, tt.a[t], "appended value")
+			return te_call(ck_list_fn(c, "__append", tt.a[t]), [xs, v], t, pos)
+		}
+		if t == TY_ERR { return ck_bad(pos) }
+		fix := ""
+		if t == TY_STR { fix = "strings are immutable; concatenate with \"\${a}\${b}\" or use a []byte with push" }
+		ck_error(c, pos, "E012", "append needs a slice, got ${ck_show(c, t)}", fix)
+		return ck_bad(pos)
+	}
+	if name == "sort" {
+		if !ck_arity(c, name, args, 2, "sort(list, less)", pos) { return ck_bad(pos) }
+		xs := args[0]
+		f := args[1]
+		ok := false
+		if tt_is_list(tt, xs.ty) && tt_is_fn(tt, f.ty) && !tt.fallible[f.ty] {
+			e := tt.a[xs.ty]
+			ps := tt.params[f.ty]
+			ok = e != TY_BYTE && len(ps) == 2 && ps[0] == e && ps[1] == e && tt.a[f.ty] == TY_BOOL
+		}
+		if !ok && xs.ty != TY_ERR && f.ty != TY_ERR {
+			elem := "T"
+			if tt_is_list(tt, xs.ty) { elem = ck_show(c, tt.a[xs.ty]) }
+			ck_error(c, pos, "E012", "sort needs a list and a function fn(${elem}, ${elem}) bool, got ${ck_show(c, xs.ty)} and ${ck_show(c, f.ty)}", "write `fn before(a ${elem}, b ${elem}) bool { return a.key < b.key }` and call `sort(list, before)`; for plain lists use sort_ints or sort_strs")
+			return ck_bad(pos)
+		}
+		// A merge sort compiled for this element type and this function.
+		if has(c.gfuncs, "__msort") && tt_is_list(tt, xs.ty) && !tt_has_err(tt, f.ty) && !tt_has_err(tt, xs.ty) {
+			tenv := make(map[str]int)
+			tenv[c.gfuncs["__msort"].tparams[0]] = tt.a[xs.ty]
+			inst := ck_instance(c, "__msort", tenv, [xs.ty, f.ty], TY_VOID, ["", ck_known_fn(c, f)], pos)
+			return te_call(inst, [xs, f], TY_VOID, pos)
+		}
+		return te_call("__sort_by", [xs, f], TY_VOID, pos)
+	}
+	if name == "remove" {
+		if !ck_arity(c, name, args, 2, "xs = remove(xs, index)", pos) { return ck_bad(pos) }
+		xs := args[0]
+		i := args[1]
+		ck_want(c, i, TY_INT, "index")
+		t := xs.ty
+		if tt_is_list(tt, t) { return te_call(ck_list_fn(c, "__remove", tt.a[t]), [xs, i, ck_here(c, pos)], t, pos) }
+		if t == TY_ERR { return ck_bad(pos) }
+		fix := ""
+		if tt_is_map(tt, t) { fix = "for a map use `delete(m, key)`" }
+		ck_error(c, pos, "E012", "remove needs a list, got ${ck_show(c, t)}", fix)
+		return ck_bad(pos)
+	}
+	if name == "int" {
+		if !ck_arity(c, name, args, 1, "int(byte_or_bool)", pos) { return ck_bad(pos) }
+		a := args[0]
+		if a.ty == TY_FLOAT { return te_call("__f2i", [a], TY_INT, pos) }
+		if !(a.ty == TY_INT || a.ty == TY_BYTE || a.ty == TY_BOOL || a.ty == TY_ERR) {
+			fix := ""
+			if a.ty == TY_STR { fix = "use `parse_int(s)?`" }
+			ck_error(c, pos, "E012", "int() cannot convert ${ck_show(c, a.ty)}", fix)
+		}
+		return te_at(TeCast(a), TY_INT, pos)
+	}
+	if name == "float" {
+		if !ck_arity(c, name, args, 1, "float(int)", pos) { return ck_bad(pos) }
+		a := args[0]
+		if a.ty == TY_FLOAT { return te_at(a.k, TY_FLOAT, pos) }
+		if a.ty == TY_INT || a.ty == TY_BYTE || a.ty == TY_ERR { return te_call("__i2f", [a], TY_FLOAT, pos) }
+		fix := ""
+		if a.ty == TY_STR { fix = "use `parse_float(s)?`" }
+		ck_error(c, pos, "E012", "float() cannot convert ${ck_show(c, a.ty)}", fix)
+		return te_at(TeFloat("0"), TY_FLOAT, pos)
+	}
+	if name == "sqrt" {
+		if !ck_arity(c, name, args, 1, "sqrt(float)", pos) { return ck_bad(pos) }
+		a := ck_lit_to_float(c, args[0], TY_FLOAT)
+		ck_want(c, a, TY_FLOAT, "argument of sqrt()")
+		return te_call("__sqrt", [a], TY_FLOAT, pos)
+	}
+	if name == "has" || name == "delete" || name == "keys" {
+		k := 2
+		usage := "has(map, key)"
+		if name == "keys" {
+			k = 1
+			usage = "keys(map)"
+		} else if name == "delete" {
+			usage = "delete(map, key)"
+		}
+		if !ck_arity(c, name, args, k, usage, pos) { return ck_bad(pos) }
+		m := args[0]
+		if !tt_is_map(tt, m.ty) {
+			if m.ty == TY_ERR { return ck_bad(pos) }
+			fix := ""
+			if tt_is_list(tt, m.ty) && name == "delete" { fix = "for a list use `xs = remove(xs, index)`" }
+			ck_error(c, pos, "E012", "${name} needs a map, got ${ck_show(c, m.ty)}", fix)
+			return ck_bad(pos)
+		}
+		if k == 2 { ck_want(c, args[1], tt.a[m.ty], "map key") }
+		if name == "has" { return te_call("__map_has", [m, args[1]], TY_BOOL, pos) }
+		if name == "delete" { return te_call("__map_del", [m, args[1]], TY_VOID, pos) }
+		return te_call("__map_keys", [m], tt_list(tt, tt.a[m.ty]), pos)
+	}
+	if name == "byte" {
+		if !ck_arity(c, name, args, 1, "byte(int)", pos) { return ck_bad(pos) }
+		ck_want(c, args[0], TY_INT, "argument of byte()")
+		return te_at(TeBinary("&", args[0], te_int(255, pos)), TY_BYTE, pos)
+	}
+	if has(c.variants, name) {
+		v := c.variants[name]
+		if n != len(v.tys) {
+			shape := make([]str, 0)
+			for t in v.tys { append(shape, ck_show(c, t)) }
+			form := "`${name}(${join(shape, ", ")})`"
+			if len(v.tys) == 0 { form = "`${name}` without parentheses" }
+			ck_error(c, pos, "E013", "variant '${name}' carries ${len(v.tys)} value(s), got ${n}", "write ${form}")
+			return ck_bad(pos)
+		}
+		out := make([]PxTE, 0)
+		for k, a in args {
+			a = ck_lit_to_float(c, a, v.tys[k])
+			ck_want(c, a, v.tys[k], "value of variant ${name}")
+			append(out, a)
+		}
+		return te_at(TeEnum(v.tag, out), tt_named(tt, v.en), pos)
+	}
+	if contains(ck_intrinsics(), name) {
+		if !ck_trusted(c) {
+			ck_error(c, pos, "E050", "'${name}' is reserved for the standard library", "")
+			return ck_bad(pos)
+		}
+		t := TY_VOID
+		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" || name == "__wide" || name == "__ints" || name == "__rotl32" || name == "__wadd" || name == "__wsub" || name == "__wmul" || name == "__float_bits" {
+			t = TY_INT
+		} else if name == "__as_float" {
+			t = TY_FLOAT
+		} else if name == "__as_str" || name == "__take_str" {
+			t = TY_STR
+		} else if name == "__as_bytes" || name == "__take_bytes" {
+			t = tt_list(tt, TY_BYTE)
+		}
+		return te_call(name, args, t, pos)
+	}
+	if !has(c.sigs, name) {
+		fix := ""
+		if name == "printf" || name == "puts" || name == "echo" || name == "console" || name == "log" {
+			fix = "use `println(value)` with interpolation: println(\"x=\${x}\")"
+		} else if name == "string" || name == "to_string" || name == "itoa" || name == "toString" || name == "String" {
+			fix = "use `str(x)`"
+		} else if name == "atoi" || name == "parseInt" || name == "to_int" || name == "parse" {
+			fix = "use `parse_int(s)?`"
+		} else if name == "add" || name == "insert" || name == "push_back" {
+			fix = "use `xs = append(xs, value)`"
+		} else if name == "pop" || name == "erase" || name == "splice" {
+			fix = "use `xs = remove(xs, index)`"
+		} else if name == "contains_key" || name == "has_key" || name == "exists" {
+			fix = "use `has(m, key)`"
+		} else if contains(["pow", "exp", "ln", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "hypot", "cbrt", "gcd", "lcm", "ipow", "isqrt", "pow_mod", "is_prime", "choose", "clamp"], name) {
+			fix = "add `import \"std/math\"`"
+		} else if contains(["heap_push", "heap_pop", "heappush", "heappop"], name) {
+			fix = "add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)"
+		} else if contains(["solve", "matmul", "matvec", "transpose", "det", "inv", "inverse", "lstsq", "cholesky", "eigh", "svd", "zeros", "eye"], name) {
+			fix = "add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?"
+		} else if contains(["brentq", "newton", "fsolve", "roots", "quad", "solve_ivp", "odeint", "minimize", "minimize_scalar", "linprog", "curve_fit", "dblquad", "cubic_spline", "pchip", "interp"], name) {
+			fix = "add `import \"std/solve\"`, which has brentq newton fsolve roots quad dblquad solve_ivp solve_ivp_stiff minimize linprog curve_fit cubic_spline"
+		} else if contains(["mean", "average", "median", "variance", "stdev", "pstdev", "std", "percentile", "describe", "histogram", "covariance", "correlation", "corrcoef", "linregress", "rankdata", "ttest_ind", "mannwhitneyu", "chi2_contingency", "norm_dist", "t_dist"], name) && !has(c.sigs, "stdev") {
+			fix = "add `import \"std/stats\"`: mean(xs)?, stdev(xs)?, percentile(xs, 95)?, linregress(xs, ys)?, norm_dist(mu, sigma)?.cdf(x)"
+		} else if name == "quantile" {
+			fix = "use `percentile(xs, 100 * q)?`"
+		} else if contains(["norm_cdf", "norm_pdf", "norm_ppf", "normal_cdf", "normal_pdf", "normalvariate", "gauss"], name) {
+			fix = "import std/stats and use `norm_dist(mu, sigma)?.cdf(x)`, with pdf, ppf and draw in the same way"
+		} else if contains(["erf", "erfc", "erfinv", "gamma", "lgamma", "gammaln", "gammainc", "betainc"], name) && !has(c.sigs, "erf") {
+			fix = "add `import \"std/special\"`, which has erf erfc gamma lgamma beta gammainc betainc"
+		} else if contains(["fft", "ifft", "rfft", "irfft", "rfftfreq", "fftfreq", "convolve", "correlate", "welch", "periodogram", "hann", "hanning"], name) && !has(c.sigs, "rfft") {
+			fix = "add `import \"std/fourier\"`: s := rfft(xs), then s.re, s.im and magnitude(s)"
+		} else if name == "sorted" || name == "sort_by" {
+			fix = "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`"
+		} else if name == "length" || name == "size" || name == "count" {
+			fix = "use `len(x)`"
+		} else if name == "index_of" || name == "indexOf" {
+			fix = "use `find(s, sub)`, which returns -1 when absent"
+		} else if name == "get" {
+			fix = "read a map with `m[key] or default`"
+		} else if name == "exec" || name == "system" || name == "popen" || name == "subprocess" {
+			fix = "use `run([\"git\", \"log\", name])?`: r.code r.out r.err"
+		} else if name == "panic" || name == "abort" || name == "die" {
+			fix = "use `fail \"message\"` in a fallible function, or `exit(1)`"
+		} else if contains(["read_file", "write_file", "append_file", "file_exists", "delete_file", "move_file", "list_dir", "make_dir", "delete_dir", "print_err"], name) && !has(c.sigs, "read_file") {
+			fix = "add `import \"std/fs\"`"
+		} else if contains(["json_encode", "json_decode", "json_parse", "json_text", "json_get", "json_quote", "form_decode"], name) && !has(c.sigs, "json_quote") {
+			fix = "add `import \"std/json\"`"
+		} else if ck_missing_module(c, name) != "" {
+			fix = "add `import \"${ck_missing_module(c, name)}\"`"
+		} else if ck_is_self_name(c, name) {
+			fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
+		} else if ck_var_type(c, name) >= 0 {
+			fix = "'${name}' is a variable, not a function"
+		} else {
+			cands := make([]str, 0)
+			for k in keys(c.sigs) {
+				if !starts_with(k, "__") && find(k, "[") < 0 { append(cands, px_plain(k)) }
+			}
+			s := px_nearest(name, ck_seen_names(c, cands))
+			if s != "" {
+				fix = "did you mean `${s}`?"
+			} else {
+				fix = "define it with `fn`, or import the module that has it (see `lychee spec`)"
+			}
+		}
+		ck_unknown(c, pos, "E011", "function", name, fix)
+		return ck_bad(pos)
+	}
+	sig := c.sigs[name]
+	if !ck_trusted(c) && form == "" && starts_with(name, "__") { ck_error(c, pos, "E050", "'${name}' is reserved for the standard library", "") }
+	ret := sig.ret
+	if ret == TY_I32 { ret = TY_INT }
+	if sig.fallible && !fok { ck_error(c, pos, "E020", "the error of '${shown}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${shown}(...)?`") }
+	if n != len(sig.ptys) {
+		ps := make([]str, 0)
+		for k, p in sig.pnames { append(ps, "${p} ${ck_show(c, sig.ptys[k])}") }
+		ck_error(c, pos, "E013", "${shown} takes ${len(sig.ptys)} argument(s), got ${n}", "signature: fn ${shown}(${join(ps, ", ")})")
+		return te_call(name, args, ret, pos)
+	}
+	out := make([]PxTE, 0)
+	for k, a in args {
+		pt := sig.ptys[k]
+		a = ck_lit_to_float(c, a, pt)
+		ck_want(c, a, pt, "argument '${sig.pnames[k]}' of ${shown}")
+		if tt_is_fn(tt, pt) { ck_goes_alone(c, name, k, a) }
+		if pt == TY_PTR && (a.ty == TY_STR || tt_is_list(tt, a.ty)) {
+			append(out, te_at(TeDataPtr(a), TY_INT, a.pos))
+		} else {
+			append(out, a)
+		}
+	}
+	return te_call(name, out, ret, pos)
+}

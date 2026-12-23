@@ -1,0 +1,367 @@
+// Part of interp: system calls of the checking mode, which on Linux go to the real system, so
+// that programs with files, sockets and other programs can be checked too.
+//
+// The threads of the program take turns on one thread of the interpreter, so a call that
+// would wait must not: `_ready` says whether it can go ahead, and when it cannot the other
+// threads run and it is tried again.
+
+import "std/fs"
+import "std/host"
+import "state.lych"
+import "files.lych"
+import "secret.lych"
+import "shadow.lych"
+import "check.lych"
+import "../paths/paths.lych"
+
+struct VmHost {
+	// the shell command that runs this program again, and the script made of it for exe_path
+	again str
+	script str
+	// limits set with SO_RCVTIMEO and SO_SNDTIMEO, in milliseconds, by descriptor and direction
+	limits map[str]int
+	stopped bool
+}
+
+// The environment of this process, as `name=value`, for a program that meets the real system.
+fn vm_environment() []str {
+	if os_name() != "linux" { return [] }
+	// A file of /proc has no size to go by, so it is read until nothing comes.
+	fd := host_call(2, [0, 0, 0, 0, 0, 0], bytes("/proc/self/environ\0"), 1)
+	text := make([]byte, 0)
+	b := make([]byte, 65536)
+	while fd >= 0 {
+		n := host_call(0, [fd, 0, len(b), 0, 0, 0], b, 2)
+		if n <= 0 { break }
+		push(text, str(b[..n]))
+	}
+	host_call(3, [fd, 0, 0, 0, 0, 0], b, 0)
+	return filter(split(px_lossy(str(text)), "\0"), v => v != "")
+}
+
+fn vm_host_end(vm Vm) {
+	if vm.host.script != "" { delete_file(vm.host.script) catch e { } }
+}
+
+// Answers a system call of the current thread into register d. False when it has to wait and
+// must be made again.
+fn vm_system(vm Vm, w []int, d int) bool {
+	th := vm_me(vm)
+	if !vm.check {
+		vm_give(th, d, vm_syscall(vm, w))
+		return true
+	}
+	if w[0] == VX_MARK_SECRET || w[0] == VX_MARK_PUBLIC {
+		vm_mark_secret(vm, w[1], w[2], w[0] == VX_MARK_SECRET)
+		return true
+	}
+	r := 0
+	if os_name() == "linux" { r = _real(vm, w) } else { r = vm_syscall(vm, w) }
+	vm_check_bad(vm)
+	if r == VH_AGAIN {
+		th.blocked = true
+		if th.since == 0 { th.since = vm_clock(vm, 1) }
+		return false
+	}
+	th.since = 0
+	vm_give(th, d, r)
+	return true
+}
+
+// The answer of a call that has to wait: no Linux gives it.
+const VH_AGAIN = -1000000
+
+// How the arguments of a call are used, for the calls that need nothing else: the number of
+// the argument that is an address, what gives the number of bytes (an argument, or minus the
+// number itself), and whether they are read (0) or written (1).
+fn _buffer(n int) []int {
+	if n == 17 || n == 217 { return [1, 2, 1] }
+	if n == 18 || n == 42 || n == 49 { return [1, 2, 0] }
+	if n == 5 || n == 98 { return [1, -144, 1] }
+	if n == 289 { return [1, -8, 0] }
+	if n == 16 { return [2, -60, 1] }
+	if n == 233 { return [3, -12, 0] }
+	if n == 293 { return [0, -8, 1] }
+	if n == 53 { return [3, -8, 1] }
+	if n == 79 || n == 318 { return [0, 1, 1] }
+	if n == 228 { return [1, -16, 1] }
+	return []
+}
+
+// One call: its arguments, as places in the memory where `places` has their bit.
+struct _Call {
+	n int
+	a []int
+	places int
+}
+
+// Turns argument k into the place of `size` bytes. False when the program may not use them.
+fn _pointer(vm Vm, c _Call, k int, size int, how int) bool {
+	if size < 0 { return false }
+	i := vm_may(vm, c.a[k], size, how)
+	if i < 0 { return false }
+	c.a[k] = i
+	c.places = c.places | (1 << k)
+	return true
+}
+
+fn _path(vm Vm, c _Call, k int) bool {
+	if vm_text_end(vm, c.a[k]) < 0 { return false }
+	c.a[k] -= VM_BASE
+	c.places = c.places | (1 << k)
+	return true
+}
+
+fn _do(vm Vm, c _Call) int {
+	return host_call(c.n, c.a, vm.mem, c.places)
+}
+
+// Whether a descriptor can be read (or written) without waiting. True for one that does not
+// wait.
+fn _ready(vm Vm, fd int, write bool) bool {
+	// F_GETFL, O_NONBLOCK
+	flags := host_call(72, [fd, 3, 0, 0, 0, 0], vm.mem, 0)
+	if flags < 0 || flags & 2048 != 0 { return true }
+	p := make([]byte, 8)
+	mem_put32(p, 0, fd)
+	p[4] = 1
+	if write { p[4] = 4 }
+	return host_call(7, [0, 1, 0, 0, 0, 0], p, 1) != 0
+}
+
+// Whether the call has waited for as long as it may; -1 is for ever.
+fn _late(vm Vm, ms int) bool {
+	th := vm_me(vm)
+	if ms < 0 { return false }
+	if th.since == 0 { return ms == 0 }
+	return (vm_clock(vm, 1) - th.since) / 1000 >= ms
+}
+
+// Makes the call when the descriptor is ready, within the limit of its socket.
+fn _patient(vm Vm, c _Call, write bool) int {
+	if _ready(vm, c.a[0], write) { return _do(vm, c) }
+	if _late(vm, vm.host.limits["${c.a[0]} ${write}"] or -1) { return VE_AGAIN }
+	return VH_AGAIN
+}
+
+fn _millis(vm Vm, p int, unit int) int {
+	return vm_word(vm, p) * 1000 + vm_word(vm, p + 8) / unit
+}
+
+// Makes a system call of the program for real. Every buffer that the system reads or fills is
+// checked first, and its address in the program becomes the real one.
+fn _real(vm Vm, w []int) int {
+	n := w[0]
+	c := _Call{n: n, a: w[1..], places: 0}
+	a := c.a
+	if vm.host.stopped && stopping() {
+		vm.host.stopped = false
+		vm_put(vm, vm.stop_word, 1)
+	}
+	// Memory, threads and signal stacks belong to the interpreter, and so does the end.
+	if contains([9, 10, 11, 28, 131, 158, 202, 60, 231], n) { return vm_syscall(vm, w) }
+	// rt_sigprocmask, of the end of a child alone, which the interpreter has no use for itself.
+	// Who blocks SIGPIPE does it for one thread; here all are one, so it is ignored from then on,
+	// and rt_sigtimedwait finds none.
+	if n == 128 { return VE_AGAIN }
+	if n == 14 {
+		if vm_may(vm, a[1], 8, VU_READ_MANY) < 0 { return VE_FAULT }
+		if vm_word(vm, a[1]) == 4096 {
+			act := make([]byte, 32)
+			act[0] = 1
+			host_call(13, [13, 0, 0, 8, 0, 0], act, 2)
+			return 0
+		}
+		if vm_word(vm, a[1]) != 65536 { return vm_syscall(vm, w) }
+		if !_pointer(vm, c, 1, 8, VU_READ_MANY) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	buf := _buffer(n)
+	if len(buf) > 0 {
+		size := -buf[1]
+		if buf[1] >= 0 { size = a[buf[1]] }
+		how := VU_READ_MANY
+		if buf[2] == 1 { how = VU_WRITE_MANY }
+		if !_pointer(vm, c, buf[0], size, how) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	// read, recvfrom, write, sendto
+	if n == 0 || n == 45 {
+		if !_pointer(vm, c, 1, a[2], VU_WRITE_MANY) { return VE_FAULT }
+		// recvfrom of a datagram: the address of the sender, and the size of the room for it
+		if n == 45 && a[4] != 0 {
+			size := max(vm_half(vm, a[5]), 0)
+			if !_pointer(vm, c, 4, size, VU_WRITE_MANY) || !_pointer(vm, c, 5, 4, VU_WRITE_MANY) { return VE_FAULT }
+		}
+		return _patient(vm, c, false)
+	}
+	if n == 1 || n == 44 {
+		if !_pointer(vm, c, 1, a[2], VU_READ_MANY) { return VE_FAULT }
+		if n == 44 && a[4] != 0 && !_pointer(vm, c, 4, a[5], VU_READ_MANY) { return VE_FAULT }
+		return _patient(vm, c, true)
+	}
+	// accept, accept4
+	if n == 43 || n == 288 { return _patient(vm, c, false) }
+	// open, chdir, mkdir, rmdir, unlink, chmod, access; rename; stat, lstat
+	if contains([2, 80, 83, 84, 87, 90, 21], n) {
+		if !_path(vm, c, 0) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	if n == 82 {
+		if !_path(vm, c, 0) || !_path(vm, c, 1) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	if n == 4 || n == 6 {
+		if !_path(vm, c, 0) || !_pointer(vm, c, 1, 144, VU_WRITE_MANY) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	if n == 89 { return _readlink(vm, c) }
+	if n == 13 { return _signal(vm, a) }
+	if n == 3 {
+		for d in ["false", "true"] { delete(vm.host.limits, "${a[0]} ${d}") }
+		return _do(vm, c)
+	}
+	if n == 54 || n == 51 || n == 52 || n == 55 { return _socket_option(vm, c) }
+	if n == 7 || n == 232 { return _poll(vm, c) }
+	// nanosleep
+	if n == 35 {
+		if _late(vm, _millis(vm, a[0], 1000000)) { return 0 }
+		return VH_AGAIN
+	}
+	if n == 61 { return _wait(vm, c) }
+	if n == 57 { return _fork(vm, c) }
+	if n == 59 { return _exec(vm, c) }
+	// sched_getaffinity: two processors, so that servers start two workers
+	if n == 204 {
+		vm_put(vm, a[2], 3)
+		return 8
+	}
+	if n == 302 {
+		if a[2] != 0 && !_pointer(vm, c, 2, 16, VU_READ_MANY) { return VE_FAULT }
+		if a[3] != 0 && !_pointer(vm, c, 3, 16, VU_WRITE_MANY) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	// No addresses: lseek, dup2, getpid, socket, shutdown, listen, kill, fcntl, flock, fsync,
+	// fdatasync, ftruncate, setpgid, getppid, setsid, prctl, epoll_create1
+	if contains([8, 33, 39, 41, 48, 50, 62, 72, 73, 74, 75, 77, 109, 110, 112, 157, 291], n) { return _do(vm, c) }
+	flush()
+	print_err("memory check: system call ${n} is not known to compiler/interp_host.lych\n")
+	exit(VM_BAD_ACCESS)
+}
+
+// rt_sigaction: the stop signals are caught for the program, the rest left alone.
+fn _signal(vm Vm, a []int) int {
+	if a[1] != 0 && vm_may(vm, a[1], 32, VU_READ_MANY) >= 0 && contains([1, 2, 15], a[0]) {
+		stopping()
+		vm.host.stopped = true
+	}
+	if a[2] != 0 {
+		i := vm_may(vm, a[2], 32, VU_WRITE_MANY)
+		if i >= 0 { mem_fill(vm.mem, i, 32, 0) }
+	}
+	return 0
+}
+
+// readlink. The executable is the interpreter: exe_path gives a script that runs the program.
+fn _readlink(vm Vm, c _Call) int {
+	if (vm_text(vm, c.a[0]) or "") != "/proc/self/exe" {
+		if !_path(vm, c, 0) || !_pointer(vm, c, 1, c.a[2], VU_WRITE_MANY) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	h := vm.host
+	path := h.script
+	if path == "" {
+		// A program started by itself has the script of the first, so that both see one path.
+		path = env("LYCHEE_SELF") or ""
+		if path == "" || !file_exists(path) {
+			path = px_join(px_temp_dir(), "lychee-check-${host_call(39, [0, 0, 0, 0, 0, 0], [], 0)}")
+			write_file(path, "#!/bin/sh\nexec ${h.again} \"$@\"\n") catch e { return VE_NOENT }
+			chmod(path, 493) catch e { return VE_NOENT }
+			h.script = path
+		}
+	}
+	n := min(len(path), max(c.a[2], 0))
+	i := vm_may(vm, c.a[1], n, VU_WRITE_MANY)
+	if i < 0 { return VE_FAULT }
+	mem_copy(vm.mem, i, bytes(path), 0, n)
+	return n
+}
+
+// setsockopt, getsockname, getpeername, getsockopt. The limits SO_RCVTIMEO and SO_SNDTIMEO are
+// kept here, since no call waits in the system.
+fn _socket_option(vm Vm, c _Call) int {
+	a := c.a
+	if c.n == 54 {
+		if a[1] == 1 && (a[2] == 20 || a[2] == 21) {
+			ms := _millis(vm, a[3], 1000)
+			if ms == 0 { ms = -1 }
+			vm.host.limits["${a[0]} ${a[2] == 21}"] = ms
+		}
+		if !_pointer(vm, c, 3, a[4], VU_READ_MANY) { return VE_FAULT }
+		return _do(vm, c)
+	}
+	k := 1
+	if c.n == 55 { k = 3 }
+	size := max(vm_half(vm, a[k + 1]), 0)
+	if !_pointer(vm, c, k, size, VU_WRITE_MANY) || !_pointer(vm, c, k + 1, 4, VU_WRITE_MANY) { return VE_FAULT }
+	return _do(vm, c)
+}
+
+// poll, epoll_wait
+fn _poll(vm Vm, c _Call) int {
+	a := c.a
+	k := 2
+	good := false
+	if c.n == 7 {
+		good = _pointer(vm, c, 0, a[1] * 8, VU_WRITE_MANY)
+	} else {
+		k = 3
+		good = _pointer(vm, c, 1, a[2] * 12, VU_WRITE_MANY)
+	}
+	if !good { return VE_FAULT }
+	ms := a[k]
+	a[k] = 0
+	r := _do(vm, c)
+	if r != 0 || _late(vm, ms) { return r }
+	return VH_AGAIN
+}
+
+// wait4, with WNOHANG
+fn _wait(vm Vm, c _Call) int {
+	if c.a[1] != 0 && !_pointer(vm, c, 1, 4, VU_WRITE_MANY) { return VE_FAULT }
+	waits := c.a[2] & 1 == 0
+	c.a[2] = c.a[2] | 1
+	r := _do(vm, c)
+	if r == 0 && waits { return VH_AGAIN }
+	return r
+}
+
+// fork: only the thread that calls it goes on in the child.
+fn _fork(vm Vm, c _Call) int {
+	r := _do(vm, c)
+	if r == 0 {
+		vm.host.script = ""
+		for k, t in vm.threads {
+			if k != vm.cur { t.done = true }
+		}
+	}
+	return r
+}
+
+// execve: the two lists of addresses are made again with the real ones.
+fn _exec(vm Vm, c _Call) int {
+	if !_path(vm, c, 0) { return VE_FAULT }
+	lists := [make([]int, 0), make([]int, 0)]
+	for k, list in lists {
+		at := c.a[1 + k]
+		while true {
+			if vm_may(vm, at, 8, VU_READ) < 0 { return VE_FAULT }
+			p := vm_word(vm, at)
+			if p == 0 { break }
+			if vm_text_end(vm, p) < 0 { return VE_FAULT }
+			append(list, p - VM_BASE)
+			at += 8
+		}
+	}
+	return host_exec(vm.mem, c.a[0], lists[0], lists[1])
+}

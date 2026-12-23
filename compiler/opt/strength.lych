@@ -1,0 +1,324 @@
+// Passes: strength reduction, address folding and local rewrites.
+
+import "../ir/ir.lych"
+import "opt.lych"
+import "flow.lych"
+import "fold.lych"
+
+// ---- strength reduction ----
+
+struct OpMagic {
+	m int
+	s int
+}
+
+// Unsigned a < b.
+fn op_below(a int, b int) bool {
+	return (a ^ OP_MIN) < (b ^ OP_MIN)
+}
+
+// Unsigned a / b, for b above 0.
+fn op_udiv(a int, b int) int {
+	if a >= 0 { return a / b }
+	q := (op_shr(a, 1) / b) << 1
+	if !op_below(wrapping_sub(a, wrapping_mul(q, b)), b) { q += 1 }
+	return q
+}
+
+// Multiplier and shift that replace a signed division by d (at least 2): the quotient is
+// the high half of n * m, plus n when m is negative, shifted right by s, plus 1 when that
+// is negative. From Hacker's Delight, chapter 10.
+fn op_magic(d int) OpMagic {
+	// OP_MIN is 2^63 in the unsigned arithmetic of this function.
+	anc := wrapping_sub(OP_MIN, 1) - wrapping_sub(OP_MIN, wrapping_mul(op_udiv(OP_MIN, d), d))
+	p := 63
+	q1 := op_udiv(OP_MIN, anc)
+	r1 := wrapping_sub(OP_MIN, wrapping_mul(q1, anc))
+	q2 := op_udiv(OP_MIN, d)
+	r2 := wrapping_sub(OP_MIN, wrapping_mul(q2, d))
+	while true {
+		p += 1
+		q1 = wrapping_mul(q1, 2)
+		r1 = wrapping_mul(r1, 2)
+		if !op_below(r1, anc) {
+			q1 = wrapping_add(q1, 1)
+			r1 = wrapping_sub(r1, anc)
+		}
+		q2 = wrapping_mul(q2, 2)
+		r2 = wrapping_mul(r2, 2)
+		if !op_below(r2, d) {
+			q2 = wrapping_add(q2, 1)
+			r2 = wrapping_sub(r2, d)
+		}
+		delta := wrapping_sub(d, r2)
+		if !(op_below(q1, delta) || (q1 == delta && r1 == 0)) { break }
+	}
+	return OpMagic{m: wrapping_add(q2, 1), s: p - 64}
+}
+
+struct OpOut {
+	f IrFunc
+	insts []IrInst
+}
+
+// Appends d = a op b. With d == -1 the result goes to a new register. Returns it as an operand.
+fn op_put(o OpOut, op int, d int, a int, b int) int {
+	if d < 0 {
+		d = o.f.nv
+		o.f.nv += 1
+	}
+	append(o.insts, IrInst{op: IR_BIN, sub: op, d: d, a: a, b: b})
+	return ir_reg(d)
+}
+
+// Takes the number of a new register, as an operand.
+fn op_new(o OpOut) int {
+	o.f.nv += 1
+	return ir_reg(o.f.nv - 1)
+}
+
+// Rewrites multiplication by a power of two as a shift, and division and remainder by a
+// constant as shifts, or as a multiplication by a precomputed reciprocal.
+fn op_strength(f IrFunc, divide bool) bool {
+	changed := false
+	for b in f.blocks {
+		found := false
+		for i in b.insts {
+			if op_strong(i, divide) { found = true }
+		}
+		if !found { continue }
+		o := OpOut{f: f, insts: []}
+		for i in b.insts {
+			if !op_strong(i, divide) || !op_reduce(o, i) { append(o.insts, i) } else { changed = true }
+		}
+		b.insts = o.insts
+	}
+	return changed
+}
+
+fn op_strong(i IrInst, divide bool) bool {
+	return i.op == IR_BIN && (i.sub == IB_MUL || (divide && (i.sub == IB_DIV || i.sub == IB_REM))) && !ir_is_reg(i.b) && i.b >= 2
+}
+
+// Appends the cheaper form of one instruction; false when it has none.
+fn op_reduce(o OpOut, i IrInst) bool {
+	c := i.b
+	a := i.a
+	power := c & (c - 1) == 0
+	if i.sub == IB_MUL {
+		if !power { return false }
+		op_put(o, IB_SHL, i.d, a, op_ctz(c))
+		return true
+	}
+	div := i.sub == IB_DIV
+	if power {
+		// Round toward zero: add c - 1 to negative values before shifting.
+		quot := 0
+		if !div { quot = op_new(o) }
+		k := op_ctz(c)
+		sign := op_put(o, IB_SAR, -1, a, 63)
+		bias := op_put(o, IB_SHR, -1, sign, 64 - k)
+		sum := op_put(o, IB_ADD, -1, a, bias)
+		if div {
+			op_put(o, IB_SAR, i.d, sum, k)
+		} else {
+			floor := op_put(o, IB_AND, -1, sum, -c)
+			op_put(o, IB_SUB, i.d, a, floor)
+		}
+		return true
+	}
+	mg := op_magic(c)
+	if ir_is_reg(mg.m) { return false }
+	quot := i.d
+	if !div { quot = ir_num(op_new(o)) }
+	q := op_put(o, IB_MULH, -1, a, mg.m)
+	if mg.m < 0 { q = op_put(o, IB_ADD, -1, q, a) }
+	if mg.s > 0 { q = op_put(o, IB_SAR, -1, q, mg.s) }
+	sign := op_put(o, IB_SHR, -1, q, 63)
+	op_put(o, IB_ADD, quot, q, sign)
+	if !div {
+		back := op_put(o, IB_MUL, -1, ir_reg(quot), c)
+		op_put(o, IB_SUB, i.d, a, back)
+	}
+	return true
+}
+
+// ---- address folding ----
+
+struct OpSums {
+	insts []IrInst
+	block int
+	// version of each register: bumped at every write, so that a remembered sum is used only
+	// while its operands still hold the values it was computed from
+	ver []int
+	// per register: block << 32 | index of the sum, shift or product it holds, or -1, and
+	// the versions of the two operands there
+	at []int
+	va []int
+	vb []int
+}
+
+fn op_version(s OpSums, v int) int {
+	if ir_is_reg(v) { return s.ver[ir_num(v)] }
+	return 0
+}
+
+// The index of the instruction that computed operand v in this block, or -1.
+fn op_sum(s OpSums, v int) int {
+	if !ir_is_reg(v) { return -1 }
+	x := ir_num(v)
+	at := s.at[x]
+	if at < 0 || at >> 32 != s.block { return -1 }
+	k := at & 4294967295
+	i := s.insts[k]
+	if op_version(s, i.a) != s.va[x] || op_version(s, i.b) != s.vb[x] { return -1 }
+	return k
+}
+
+// Moves one computation into the memory operand of m; false when there is none to move.
+fn op_addr_step(s OpSums, m IrInst) bool {
+	k := op_sum(s, m.a)
+	if k >= 0 && s.insts[k].sub == IB_ADD {
+		i := s.insts[k]
+		if ir_is_reg(i.b) {
+			if m.b == 0 {
+				m.a = i.a
+				m.b = i.b
+				m.x = 1
+				return true
+			}
+		} else {
+			disp := wrapping_add(m.y, i.b)
+			if op_fits32(disp) {
+				m.a = i.a
+				m.y = disp
+				return true
+			}
+		}
+	}
+	k = op_sum(s, m.b)
+	if k < 0 { return false }
+	i := s.insts[k]
+	c := i.b
+	if ir_is_reg(c) { return false }
+	if i.sub == IB_SHL {
+		if c < 0 || c > 3 || m.x << c > 8 { return false }
+		m.b = i.a
+		m.x = m.x << c
+		return true
+	}
+	scale := wrapping_mul(c, m.x)
+	if i.sub == IB_MUL {
+		if scale != 1 && scale != 2 && scale != 4 && scale != 8 { return false }
+		m.b = i.a
+		m.x = scale
+		return true
+	}
+	disp := wrapping_add(scale, m.y)
+	if op_mul_over(c, m.x) || !op_fits32(disp) { return false }
+	m.b = i.a
+	m.y = disp
+	return true
+}
+
+// Moves additions and scalings that only compute an address into the memory operand of the
+// load or store that uses it: `t = p + 16; x = load [t]` becomes `x = load [p + 16]`.
+fn op_addr(f IrFunc) bool {
+	s := OpSums{insts: [], ver: make([]int, f.nv), at: make([]int, f.nv, -1), va: make([]int, f.nv), vb: make([]int, f.nv)}
+	changed := false
+	for bi, b in f.blocks {
+		s.insts = b.insts
+		s.block = bi
+		for k, i in b.insts {
+			if i.op == IR_LOAD || i.op == IR_STORE {
+				for _ in 0..8 {
+					if !op_addr_step(s, i) { break }
+					changed = true
+				}
+			}
+			d := i.d
+			if d >= 0 {
+				s.ver[d] += 1
+				s.at[d] = -1
+			}
+			if i.op == IR_CALL && i.y >= 0 {
+				s.ver[i.y] += 1
+				s.at[i.y] = -1
+			}
+			if i.op == IR_BIN && (i.sub == IB_ADD || i.sub == IB_SHL || i.sub == IB_MUL) && i.a != ir_reg(d) && i.b != ir_reg(d) {
+				s.at[d] = (bi << 32) | k
+				s.va[d] = op_version(s, i.a)
+				s.vb[d] = op_version(s, i.b)
+			}
+		}
+	}
+	return changed
+}
+
+// ---- local rewrites ----
+
+fn op_reads(i IrInst, v int) bool {
+	if i.a == v || i.b == v || i.c == v { return true }
+	if args := i.args { return contains(args, v) }
+	return false
+}
+
+// `t = op ...; x = t` becomes `x = op ...` when t has no other use and x is not touched in
+// between. This turns `total = total + x` into one instruction on `total`.
+fn op_forward(f IrFunc) bool {
+	ndef := op_def_counts(f)
+	nuse := op_use_counts(f)
+	changed := false
+	for b in f.blocks {
+		insts := b.insts
+		var dead []bool = []
+		for k, i in insts {
+			if i.op != IR_MOV || !ir_is_reg(i.a) { continue }
+			x := i.d
+			t := ir_num(i.a)
+			if x == t || ndef[t] != 1 || nuse[t] != 1 { continue }
+			j := k - 1
+			while j >= 0 && j >= k - 12 {
+				if len(dead) > 0 && dead[j] {
+					j -= 1
+					continue
+				}
+				p := insts[j]
+				e := ir_err(p)
+				if p.d == t {
+					if e != x {
+						p.d = x
+						if len(dead) == 0 { dead = make([]bool, len(insts)) }
+						dead[k] = true
+						changed = true
+					}
+					break
+				}
+				if p.d == x || e == x || e == t || op_reads(p, ir_reg(x)) { break }
+				j -= 1
+			}
+		}
+		if len(dead) > 0 { op_sweep(insts, dead) }
+	}
+	return changed
+}
+
+// A comparison whose only use is the branch right after it becomes a compare-and-branch.
+fn op_fuse(f IrFunc) bool {
+	nuse := op_use_counts(f)
+	changed := false
+	for b in f.blocks {
+		n := len(b.insts)
+		if n < 2 { continue }
+		s := b.insts[n - 2]
+		br := b.insts[n - 1]
+		if s.op != IR_BIN || s.sub != IB_SET || br.op != IR_BR || br.sub > CC_NE || br.b != 0 { continue }
+		if br.a != ir_reg(s.d) || nuse[s.d] != 1 { continue }
+		if br.sub == CC_NE { br.sub = s.x } else { br.sub = ir_negate(s.x) }
+		br.a = s.a
+		br.b = s.b
+		remove(b.insts, n - 2)
+		changed = true
+	}
+	return changed
+}

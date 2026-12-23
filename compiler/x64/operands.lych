@@ -1,0 +1,366 @@
+// The state of the emitter of a function, and where its values are: registers, stack slots,
+// memory.
+
+import "../ir/ir.lych"
+import "../lower/emit.lych"
+import "../native/native.lych"
+import "../native/bytes.lych"
+import "../native/func.lych"
+import "../opt/fold.lych"
+import "../back/regalloc.lych"
+import "../back/regalloc_live.lych"
+import "asm.lych"
+
+// ---- one function ----
+
+struct XmEmit {
+	g XmGen
+	f IrFunc
+	al RaAlloc
+	info XmInfo
+	a XmAsm
+	// bytes at the bottom of the frame for outgoing arguments
+	out_area int
+	frame int
+	pushed []int
+	// label of each block, and the block that a jump to it goes to
+	blocks []int
+	leads []int
+	stubs []XmStub
+	// The traps: the code that loads the message (XT_TAIL) by message, shared by all with it,
+	// and the labels of the calls that lead there by copy, place and message.
+	tails map[int]int
+	uses []int
+	tail_at []int
+	traps map[int]int
+	// sweep over the intervals, for the registers that are live across a release: the next
+	// interval, and the end and register of those that go on
+	next_iv int
+	across []int
+	// homes that replace the allocator's while the early return is emitted
+	over_v []int
+	over_l []int
+	// a load that the next instruction takes as a memory operand
+	pending ?IrInst
+	// the operand that xe_where looked up: XS_ kind, and register, offset or constant
+	kind int
+	val int
+	// the memory operand that xe_mem put in registers
+	base int
+	idx int
+	scale int
+	disp int
+	// a set of register writes to perform at once
+	to []int
+	from_kind []int
+	from_val []int
+	// the returning block of the early return and the one where the other side continues
+	exit int
+	other int
+}
+
+fn xe_loc(e XmEmit, v int) int {
+	for k, x in e.over_v {
+		if x == v { return e.over_l[k] }
+	}
+	return e.al.loc[v]
+}
+
+// The machine register that is the home of an operand, or -1.
+fn xe_reg_of(e XmEmit, v int) int {
+	if !ir_is_reg(v) { return -1 }
+	l := xe_loc(e, ir_num(v))
+	if l < RA_XMM { return l }
+	return -1
+}
+
+// The offset from rsp of a home on the stack.
+fn xe_slot(e XmEmit, l int) int {
+	return e.out_area + 8 * (l - RA_STACK)
+}
+
+// Finds an operand, into e.kind and e.val.
+fn xe_where(e XmEmit, v int) {
+	e.kind = XS_IMM
+	e.val = v
+	if !ir_is_reg(v) { return }
+	l := xe_loc(e, ir_num(v))
+	e.val = l
+	if l < 0 {
+		e.val = 0
+	} else if l < RA_XMM {
+		e.kind = XS_REG
+	} else if l < RA_STACK {
+		e.kind = XS_XMM
+		e.val = l - RA_XMM
+	} else {
+		e.kind = XS_SLOT
+		e.val = xe_slot(e, l)
+	}
+}
+
+// Moves what xe_where found into a given register.
+fn xe_fetch(e XmEmit, r int, kind int, val int) {
+	if kind == XS_REG {
+		xm_mov(e.a, r, val)
+	} else if kind == XS_SLOT {
+		xm_load(e.a, r, RA_RSP, val)
+	} else if kind == XS_XMM {
+		xm_movq_rx(e.a, r, val)
+	} else {
+		xm_mov_i(e.a, r, val)
+	}
+}
+
+fn xe_into(e XmEmit, r int, v int) {
+	xe_where(e, v)
+	xe_fetch(e, r, e.kind, e.val)
+}
+
+// A register holding the operand: its home, or the scratch register after loading it.
+fn xe_src(e XmEmit, v int, scratch int) int {
+	if ir_is_reg(v) {
+		l := xe_loc(e, ir_num(v))
+		if l < 0 { return scratch }
+		if l < RA_XMM { return l }
+	}
+	xe_into(e, scratch, v)
+	return scratch
+}
+
+// A float register holding the operand: its home, or the scratch register given (0 or 1).
+fn xe_src_x(e XmEmit, v int, scratch int) int {
+	xe_where(e, v)
+	if e.kind == XS_XMM { return e.val }
+	if e.kind == XS_REG {
+		xm_movq_xr(e.a, scratch, e.val)
+	} else if e.kind == XS_SLOT {
+		xm_load_x(e.a, scratch, RA_RSP, -1, 1, e.val)
+	} else if e.val == 0 {
+		xm_rr(e.a, 0, 0x0F57, scratch, scratch)
+	} else {
+		xm_mov_i(e.a, XM_S1, e.val)
+		xm_movq_xr(e.a, scratch, XM_S1)
+	}
+	return scratch
+}
+
+// The register a result is computed in: its home, or the scratch register when that is not a
+// machine register.
+fn xe_dreg(e XmEmit, d int, scratch int) int {
+	l := xe_loc(e, d)
+	if l >= 0 && l < RA_XMM { return l }
+	return scratch
+}
+
+// Stores a result computed in r when its home is another.
+fn xe_fin(e XmEmit, d int, r int) {
+	l := xe_loc(e, d)
+	if l < 0 { return }
+	if l < RA_XMM {
+		xm_mov(e.a, l, r)
+	} else if l < RA_STACK {
+		xm_movq_xr(e.a, l - RA_XMM, r)
+	} else {
+		xm_store(e.a, RA_RSP, xe_slot(e, l), r)
+	}
+}
+
+// The float register a result is computed in: its home, or xmm0.
+fn xe_dreg_x(e XmEmit, d int) int {
+	l := xe_loc(e, d)
+	if l >= RA_XMM && l < RA_STACK { return l - RA_XMM }
+	return 0
+}
+
+// Stores a float result computed in x.
+fn xe_fin_x(e XmEmit, d int, x int) {
+	l := xe_loc(e, d)
+	if l < 0 { return }
+	if l < RA_XMM {
+		xm_movq_rx(e.a, l, x)
+	} else if l < RA_STACK {
+		xm_movaps(e.a, l - RA_XMM, x)
+	} else {
+		xm_store_x(e.a, x, RA_RSP, -1, 1, xe_slot(e, l))
+	}
+}
+
+// ---- register writes at once ----
+
+// Adds the write of operand v to register r to the set.
+fn xe_move(e XmEmit, r int, v int) {
+	xe_where(e, v)
+	xe_move_from(e, r, e.kind, e.val)
+}
+
+fn xe_move_from(e XmEmit, r int, kind int, val int) {
+	if kind == XS_REG && val == r { return }
+	append(e.to, r)
+	append(e.from_kind, kind)
+	append(e.from_val, val)
+}
+
+fn xe_move_drop(e XmEmit, k int) {
+	remove(e.to, k)
+	remove(e.from_kind, k)
+	remove(e.from_val, k)
+}
+
+// True when a write other than k reads the register that k writes.
+fn xe_move_waits(e XmEmit, k int) bool {
+	r := e.to[k]
+	for j, v in e.from_val {
+		if v == r && j != k && e.from_kind[j] == XS_REG { return true }
+	}
+	return false
+}
+
+// Performs the set of register writes as if all happened at once, and empties it.
+fn xe_pmove(e XmEmit) {
+	while len(e.to) > 0 {
+		k := 0
+		while k < len(e.to) && xe_move_waits(e, k) { k += 1 }
+		if k < len(e.to) {
+			xe_fetch(e, e.to[k], e.from_kind[k], e.from_val[k])
+			xe_move_drop(e, k)
+			continue
+		}
+		// Every target is still needed as a source: registers form a cycle. Swap one pair.
+		k = 0
+		while e.from_kind[k] != XS_REG { k += 1 }
+		d := e.to[k]
+		s := e.from_val[k]
+		xe_move_drop(e, k)
+		xm_rr(e.a, 1, 0x87, d, s)
+		j := 0
+		while j < len(e.to) {
+			if e.from_kind[j] == XS_REG {
+				if e.from_val[j] == d {
+					e.from_val[j] = s
+				} else if e.from_val[j] == s {
+					e.from_val[j] = d
+				}
+				if e.from_val[j] == e.to[j] {
+					xe_move_drop(e, j)
+					continue
+				}
+			}
+			j += 1
+		}
+	}
+}
+
+// ---- operands ----
+
+// Operands of a memory access in registers: into e.base, e.idx with e.scale, and e.disp.
+fn xe_mem(e XmEmit, m IrInst) {
+	disp := m.y
+	idx := -1
+	scale := m.x
+	if ir_is_reg(m.b) {
+		idx = xe_src(e, m.b, XM_S1)
+	} else {
+		disp = wrapping_add(disp, wrapping_mul(m.b, m.x))
+	}
+	base := xe_src(e, m.a, XM_S0)
+	if !op_fits32(disp) {
+		xm_mov_i(e.a, XM_S1, disp)
+		idx = XM_S1
+		scale = 1
+		disp = 0
+	}
+	e.base = base
+	e.idx = idx
+	e.scale = scale
+	e.disp = disp
+}
+
+// An instruction with a register and the memory operand of xe_mem.
+fn xe_rm(e XmEmit, w int, op int, reg int) {
+	xm_rm(e.a, w, op, reg, e.base, e.idx, e.scale, e.disp)
+}
+
+// Compares two operands, leaving the flags for a jump or a set.
+fn xe_cmp(e XmEmit, a int, b int) {
+	if m := e.pending {
+		e.pending = none
+		xe_mem(e, m)
+		if b == ir_reg(m.d) {
+			xe_rm(e, 1, 0x3B, xe_reg_of(e, a))
+		} else if ir_is_reg(b) {
+			xe_rm(e, 1, 0x39, xe_reg_of(e, b))
+		} else if xm_small(b) {
+			xe_rm(e, 1, 0x83, 7)
+			xm_b(e.a, b)
+		} else {
+			xe_rm(e, 1, 0x81, 7)
+			xm_d32(e.a, b)
+		}
+		return
+	}
+	ra := xe_src(e, a, XM_S0)
+	if b == 0 {
+		xm_alu(e.a, 0x85, ra, ra)
+	} else if !ir_is_reg(b) && op_fits32(b) {
+		xm_alu_i(e.a, 7, ra, b)
+	} else {
+		xm_alu(e.a, 0x39, ra, xe_src(e, b, XM_S1))
+	}
+}
+
+// Caller-saved registers holding a value that is live across the instruction at `pos`.
+fn xe_live_across(e XmEmit, pos int) int {
+	al := e.al
+	while e.next_iv < len(al.order) {
+		v := al.order[e.next_iv]
+		if al.ranges.start[v] > pos { break }
+		r := xe_loc(e, v)
+		if r >= 0 && r < RA_XMM && (RA_CALLER_SAVED >> r) & 1 != 0 { append(e.across, v) }
+		e.next_iv += 1
+	}
+	w := 0
+	set := 0
+	for k in 0..len(e.across) {
+		v := e.across[k]
+		if al.ranges.end[v] < pos + 2 { continue }
+		e.across[w] = v
+		w += 1
+		if !ra_across(al.ranges, v, pos) { continue }
+		set = set | (1 << xe_loc(e, v))
+	}
+	lw_truncate(e.across, w)
+	return set
+}
+
+// True when the 64-bit load m can become a memory operand of the instruction after it: its
+// register has no other use, and every register involved has a machine register as home.
+fn xe_fusable(e XmEmit, m IrInst, next IrInst) bool {
+	if e.info.nuse[m.d] != 1 || e.info.ndef[m.d] != 1 { return false }
+	t := ir_reg(m.d)
+	if m.a == t || m.b == t { return false }
+	base := xe_reg_of(e, m.a)
+	idx := xe_reg_of(e, m.b)
+	if base < 0 || (idx < 0 && ir_is_reg(m.b)) { return false }
+	if next.op == IR_BIN {
+		s := next.sub
+		subtracts := s == IB_SUB || s == IB_SUBO
+		if !(subtracts || s == IB_ADD || s == IB_AND || s == IB_OR || s == IB_XOR || s == IB_ADDO) { return false }
+		a := next.a
+		if next.b != t {
+			if next.a != t || subtracts { return false }
+			a = next.b
+		}
+		if a == t { return false }
+		ra := xe_reg_of(e, a)
+		rd := xe_reg_of(e, ir_reg(next.d))
+		return ra >= 0 && rd >= 0 && (rd == ra || (rd != base && rd != idx))
+	}
+	if next.op == IR_BR || next.op == IR_TRAP {
+		if next.b == t { return next.a != t && xe_reg_of(e, next.a) >= 0 }
+		if next.a != t { return false }
+		if !ir_is_reg(next.b) { return op_fits32(next.b) }
+		return xe_reg_of(e, next.b) >= 0
+	}
+	return false
+}

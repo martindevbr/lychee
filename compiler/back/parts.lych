@@ -1,0 +1,484 @@
+// Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals.
+//
+// Leaving a function out is the work of bk_reached. The passes here take away the references to a
+// part that the program provably cannot need, and then nothing reaches it:
+//   bp_texts    in back_texts.lych: constant texts are written without the buffer and the heap
+//   bp_globals  a global that nobody sets to anything but 0 is 0, and one that nobody reads needs
+//               no writing: the work at the end of a program for what it never started goes
+//   bp_unmade   what lets go of a channel goes where nothing makes one, and the count of objects
+//               where nothing asks for it
+//   bp_layouts  the text that describes the types for printing and comparing has only those that
+//               the program prints or compares
+//   bp_ends     nothing follows the call that ends the program
+//   bp_guard    the handler for faults goes when nothing in the program can fault
+// docs/BACKEND.md, "Parts of the runtime", has the reasons. LYCHEE_OPT=parts turns them off.
+
+import "back.lych"
+import "../ir/ir.lych"
+import "../lower/state.lych"
+import "../opt/opt.lych"
+import "../opt/flow.lych"
+import "../opt/fold.lych"
+import "../opt/inline.lych"
+import "../tree/tast.lych"
+
+// Bytes of the stack that a program without the handler for faults may use at most.
+const BP_STACK = 4096
+
+fn bp_global(cx LwCx, name str) int {
+	for i, n in cx.prog.global_names {
+		if n == name { return i }
+	}
+	return -1
+}
+
+// ---- globals ----
+
+// Globals that something besides the functions of the program sets or reads.
+fn _outside(name str) bool {
+	return name == "__types" || name == "__sp0" || starts_with(name, "__thr_")
+}
+
+// Uses the facts about globals once. True when a function changed.
+fn bp_globals(p BkProg, o OpOpts) bool {
+	names := p.cx.prog.global_names
+	set := map(names, n => _outside(n))
+	read := map(names, n => _outside(n))
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			t := bk_known(p, i, f)
+			for g in t.sets { set[g] = true }
+			for g in t.reads { read[g] = true }
+		}
+	}
+	return _sweep(p, o, t => any(t.reads, g => !set[g]) || any(t.writes, g => !read[g] || !set[g]), n => {
+		if n.op == IR_LOADG && !set[n.x] {
+			op_to_mov(n, 0)
+			return false
+		}
+		return n.op == IR_STOREG && (!read[n.x] || !set[n.x])
+	})
+}
+
+// Goes through the kept functions whose facts ask for it and drops the instructions for which
+// `drop` is true; it may change others. True when there was such a function.
+fn _sweep(p BkProg, o OpOpts, asks fn(BkFacts) bool, drop fn(IrInst) bool) bool {
+	some := false
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			if !asks(bk_known(p, i, f)) { continue }
+			for b in f.blocks {
+				dead := map(b.insts, drop)
+				if op_any(dead) { op_sweep(b.insts, dead) }
+			}
+			op_simplify(f, o)
+			bk_changed(p, i)
+			some = true
+		}
+	}
+	return some
+}
+
+// Whether a kept function makes a channel: an object with type id 3 (__free in std/prelude.lych).
+fn _channels(p BkProg, alloc int) bool {
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			if !contains(bk_known(p, i, f).calls, alloc) { continue }
+			for b in f.blocks {
+				for n in b.insts {
+					if (n.op != IR_CALL && n.op != IR_FNADDR) || n.x != alloc { continue }
+					args := n.args or [0, 3]
+					if args[1] == 3 { return true }
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Whether every read of global g only serves to write it again, plus or minus something.
+fn _only_counted(p BkProg, g int) bool {
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			if !contains(bk_known(p, i, f).reads, g) { continue }
+			defs := op_def_counts(f)
+			uses := op_use_counts(f)
+			for b in f.blocks {
+				for k, n in b.insts {
+					if n.op != IR_LOADG || n.x != g { continue }
+					if defs[n.d] != 1 || uses[n.d] != 1 { return false }
+					// The sum, then the write, both in this block.
+					sum := -1
+					done := false
+					for j in k + 1..len(b.insts) {
+						m := b.insts[j]
+						if sum < 0 && m.op == IR_BIN && m.sub <= IB_SUB && (m.a == ir_reg(n.d) || m.b == ir_reg(n.d)) {
+							sum = m.d
+						} else if sum >= 0 && m.op == IR_STOREG && m.x == g && m.a == ir_reg(sum) {
+							done = defs[sum] == 1 && uses[sum] == 1
+							break
+						}
+					}
+					if !done { return false }
+				}
+			}
+		}
+	}
+	return true
+}
+
+// Takes out what serves only things that the program never makes or never asks for. True when a
+// function changed.
+fn bp_unmade(p BkProg, o OpOpts) bool {
+	cx := p.cx
+	drop := cx.index["__chan_drop"] or -1
+	if drop >= 0 && (!p.keep[drop] || _channels(p, cx.index["__alloc_as"])) { drop = -1 }
+	live := bp_global(cx, "__live")
+	if live >= 0 && !_only_counted(p, live) { live = -1 }
+	if drop < 0 && live < 0 { return false }
+	return _sweep(p, o, t => contains(t.calls, drop) || contains(t.writes, live), n => (drop >= 0 && n.op == IR_CALL && n.x == drop) || (n.op == IR_STOREG && n.x == live))
+}
+
+// ---- layouts ----
+
+// The names of types in a text of descriptors: `@Name;`.
+fn _named(text str, out map[str]bool, work []str) {
+	i := find(text, "@")
+	while i >= 0 {
+		// The number behind a name that is defined more than once, of the type or the variant that
+		// the line is about: nothing is named here.
+		if i + 1 < len(text) && text[i + 1] >= '0' && text[i + 1] <= '9' {
+			i = find_from(text, "@", i + 1)
+			continue
+		}
+		end := find_from(text, ";", i)
+		if end < 0 { return }
+		// The name can end in such a number.
+		name := text[i + 1..end]
+		if !has(out, name) {
+			out[name] = true
+			append(work, name)
+		}
+		i = find_from(text, "@", end)
+	}
+}
+
+// Leaves out of the layouts that __show, __eq and __list_has read (ck_defs) the types that no
+// descriptor in a kept function names, directly or through the fields of another.
+fn bp_layouts(p BkProg) {
+	if !bp_on() { return }
+	cx := p.cx
+	readers := filter(map(["__show", "__eq", "__list_has"], n => cx.index[n] or -1), i => i >= 0)
+	st := cx.statics
+	layouts := make(map[int]bool)
+	texts := make(map[int]bool)
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			statics := make(map[int]int)
+			for b in f.blocks {
+				for n in b.insts {
+					if n.op == IR_STATIC && st.kinds[n.x] == LS_STR {
+						texts[n.x] = true
+						statics[n.d] = n.x
+					}
+				}
+			}
+			if contains(readers, i) { continue }
+			for b in f.blocks {
+				for n in b.insts {
+					if n.op != IR_CALL || !contains(readers, n.x) { continue }
+					args := n.args or []
+					last := args[len(args) - 1]
+					// Not a constant here: then nobody knows what is read.
+					if !ir_is_reg(last) || !has(statics, ir_num(last)) { return }
+					layouts[statics[ir_num(last)]] = true
+				}
+			}
+		}
+	}
+	named := make(map[str]bool)
+	work := make([]str, 0)
+	for id in texts {
+		if !has(layouts, id) { _named(st.texts[id], named, work) }
+	}
+	for id in layouts {
+		lines := make(map[str]str)
+		for line in split(st.texts[id], "\n") {
+			at := find(line, "=")
+			if at > 0 { lines[line[..at]] = line }
+		}
+		mine := make(map[str]bool)
+		for n in named { mine[n] = true }
+		left := work[..]
+		while len(left) > 0 {
+			n := left[len(left) - 1]
+			remove(left, len(left) - 1)
+			if has(lines, n) { _named(lines[n], mine, left) }
+		}
+		out := "\n"
+		for line in split(st.texts[id], "\n") {
+			at := find(line, "=")
+			if at > 0 && has(mine, line[..at]) { out = "${out}${line}\n" }
+		}
+		st.texts[id] = out
+	}
+}
+
+// ---- the end ----
+
+// Whether the program is over after an instruction. `ends` has the functions that end it.
+fn _over(ends []int, i IrInst) bool {
+	if i.op == IR_CALL { return i.x >= 0 && contains(ends, i.x) }
+	if i.op != IR_SYSCALL { return false }
+	args := i.args or [0]
+	return args[0] == 231
+}
+
+// Drops what follows the end of the program in a block. True when a function changed.
+fn bp_ends(p BkProg, o OpOpts) bool {
+	some := false
+	ends := filter(map(["exit", "__os_exit", "ExitProcess", "__wasi_exit", "__stop_chip", "__halt"], n => p.cx.index[n] or -1), i => i >= 0)
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			t := bk_known(p, i, f)
+			if !t.system && !any(ends, e => contains(t.calls, e)) { continue }
+			// What a return of this function gives.
+			value := 0
+			error := 0
+			for b in f.blocks {
+				last := op_last(b)
+				if last.op == IR_RET {
+					value = max(value, last.x)
+					error = max(error, last.y)
+				}
+			}
+			changed := false
+			for b in f.blocks {
+				for k, n in b.insts {
+					if (n.op == IR_CALL || n.op == IR_SYSCALL) && _over(ends, n) && (k + 2 < len(b.insts) || (k + 1 < len(b.insts) && op_last(b).op != IR_RET)) {
+						op_cut(b.insts, k + 1)
+						append(b.insts, IrInst{op: IR_RET, d: -1, x: value, y: error})
+						changed = true
+						break
+					}
+				}
+			}
+			if changed {
+				op_simplify(f, o)
+				bk_changed(p, i)
+				some = true
+			}
+		}
+	}
+	return some
+}
+
+// ---- faults ----
+
+// Whether an access is to the bytes of a constant, at a place known now.
+fn _inside(cx LwCx, f IrFunc, n IrInst) bool {
+	if !ir_is_reg(n.a) || ir_is_reg(n.b) || n.b != 0 || n.y < 0 { return false }
+	var at ?IrInst = none
+	count := 0
+	for p in f.params {
+		if p == ir_num(n.a) { return false }
+	}
+	for b in f.blocks {
+		for i in b.insts {
+			if i.d == ir_num(n.a) || (i.op == IR_CALL && i.y == ir_num(n.a)) {
+				count += 1
+				at = i
+			}
+		}
+	}
+	if i := at { return count == 1 && i.op == IR_STATIC && cx.statics.kinds[i.x] == LS_BYTES && n.y + 8 <= len(cx.statics.texts[i.x]) }
+	return false
+}
+
+// What the library of a chip uses to write to its serial port and to stop: registers of
+// devices at fixed addresses, and the bytes that the caller gives. Every caller is looked at too:
+// one that has them from anything but a constant loads their address, and that counts.
+fn _device(name str) bool {
+	return contains(["__serial_put", "__serial_byte", "__serial_send", "__usb_room", "__timer_ticks", "__halt", "__reg_get", "__reg_set"], name)
+}
+
+// True when function i, or one that it calls, can fault: overflow the stack, or touch memory that
+// does not exist. Anything that is not known to be harmless counts. `state` is 0 for a function
+// not seen yet, 1 while it is looked at, 2 after it; `stack` has the most bytes of stack each
+// takes with those it calls.
+fn _faults(p BkProg, i int, state []int, stack []int) bool {
+	// A circle of calls.
+	if state[i] == 1 { return true }
+	if state[i] == 2 { return false }
+	state[i] = 1
+	cx := p.cx
+	most := 0
+	if cx.prog.funcs[i].is_ext && !cx.prog.trusted[cx.prog.funcs[i].file] { return true }
+	device := has(cx.index, "__serial_byte") && _device(cx.names[i])
+	if f := p.funcs[i] {
+		for b in f.blocks {
+			for n in b.insts {
+				if op_checked(n) || bk_helper(p, n) >= 0 { return true }
+				if n.op == IR_CALL {
+					if n.x < 0 || _faults(p, n.x, state, stack) { return true }
+					most = max(most, stack[n.x])
+				} else if n.op == IR_BIN {
+					// A division that is left has a divisor other than 0 and -1, but let it count.
+					if (n.sub == IB_DIV || n.sub == IB_REM) && !device { return true }
+				} else if (n.op == IR_LOAD && device) || ((n.op == IR_LOAD || n.op == IR_STORE) && _inside(cx, f, n)) {
+					// The bytes that the caller gives; or room that the compiler made, at a place
+					// in it that it knows.
+				} else if n.op == IR_SYSCALL {
+					// Writing and ending; others can change the memory of the program.
+					args := n.args or [0]
+					if args[0] != 1 && args[0] != 231 { return true }
+				} else if !contains([IR_MOV, IR_UN, IR_LOADG, IR_STOREG, IR_JMP, IR_BR, IR_RET], n.op) {
+					// The address of a text for the system is no access; other objects are for reading.
+					if n.op != IR_STATIC || cx.statics.kinds[n.x] != LS_BYTES { return true }
+				}
+			}
+		}
+		// Every register in the frame, the registers saved, room for arguments, the return address.
+		stack[i] = most + 8 * f.nv + 256
+	} else if !device && !contains(["__sink", "GetStdHandle", "GetFileType", "WriteFile", "__con_mode", "__con_write", "ExitProcess", "__wasi_write", "__wasi_exit"], cx.names[i]) {
+		// Machine code, or a function of the system that may do anything.
+		return true
+	}
+	state[i] = 2
+	return stack[i] > BP_STACK
+}
+
+// Takes the call that sets up the handler for faults out of the entry when nothing can fault.
+fn bp_guard(p BkProg) bool {
+	entry := p.cx.index["__entry"]
+	guard := p.cx.index["__os_guard"] or -1
+	if f := p.funcs[entry] {
+		insts := f.blocks[0].insts
+		if guard < 0 || len(insts) == 0 || insts[0].op != IR_CALL || insts[0].x != guard { return false }
+		call := insts[0]
+		remove(insts, 0)
+		n := len(p.funcs)
+		if !_faults(p, entry, make([]int, n), make([]int, n)) {
+			p.calm = true
+			bk_changed(p, entry)
+			return true
+		}
+		all := [call]
+		for i in insts { append(all, i) }
+		f.blocks[0].insts = all
+	}
+	return false
+}
+
+// Finds out whether a program for a target without such a call can fault.
+fn bp_calm(p BkProg) {
+	n := len(p.funcs)
+	p.calm = bp_on() && !_faults(p, p.cx.index["__entry"], make([]int, n), make([]int, n))
+}
+
+// ---- the entry ----
+
+// Whether a function asks where it was called from, and so has to be called.
+fn _asks(p BkProg, f IrFunc) bool {
+	for b in f.blocks {
+		if any(b.insts, n => n.op == IR_CALL && n.x >= 0 && contains(["__sp", "__pc"], p.cx.names[n.x])) { return true }
+	}
+	return false
+}
+
+// Puts the functions that only the entry calls, and once, in the place of the call: those of the
+// library, and those of a program that needs no stack traces. True when there was one.
+fn bp_entry(p BkProg, o OpOpts) bool {
+	entry := p.cx.index["__entry"]
+	guard := p.cx.index["__os_guard"] or -1
+	calls := make([]int, len(p.funcs))
+	mine := make([]bool, len(p.funcs))
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			for to in bk_known(p, i, f).calls { calls[to] += 1 }
+			if i != entry { continue }
+			for b in f.blocks {
+				for n in b.insts {
+					if n.op == IR_CALL && n.x >= 0 { mine[n.x] = true }
+				}
+			}
+		}
+	}
+	any := false
+	for i, of in p.funcs {
+		mine[i] = mine[i] && calls[i] == 1 && of != none && i != guard && (p.calm || p.cx.prog.trusted[p.cx.prog.funcs[i].file]) && !has(p.cx.statics.funcs, i)
+		if f := of {
+			if mine[i] && _asks(p, f) { mine[i] = false }
+		}
+		if mine[i] { any = true }
+	}
+	if !any || !o.inline { return false }
+	if f := p.funcs[entry] {
+		op_inline(f, p.funcs, mine, p.copies)
+		op_simplify(f, o)
+		bk_changed(p, entry)
+	}
+	return true
+}
+
+// ---- together ----
+
+// Which functions are kept, after the passes. The roots are those that the machine code calls.
+fn bp_keep(p BkProg, roots []int, o OpOpts) {
+	p.facts = make([]?BkFacts, len(p.funcs))
+	_parts(p, roots, o)
+	p.facts = []
+}
+
+fn _parts(p BkProg, roots []int, o OpOpts) {
+	p.keep = bk_reached(p, roots)
+	if !bp_on() { return }
+	for _ in 0..8 {
+		changed := bp_globals(p, o)
+		if bp_unmade(p, o) || bp_ends(p, o) { changed = true }
+		if bp_guard(p) || bp_entry(p, o) { changed = true }
+		if !changed { break }
+		p.keep = bk_reached(p, roots)
+	}
+}
+
+// Whether a kept function reads the global.
+fn bp_reads(p BkProg, name str) bool {
+	g := bp_global(p.cx, name)
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			for b in f.blocks {
+				if any(b.insts, n => n.op == IR_LOADG && n.x == g) { return true }
+			}
+		}
+	}
+	return false
+}
+
+// Whether a kept function uses the block of globals.
+fn bp_uses_globals(p BkProg) bool {
+	if !bp_on() { return true }
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			for b in f.blocks {
+				for n in b.insts {
+					if n.op == IR_LOADG || n.op == IR_STOREG { return true }
+					// The word with what the processor has (xe_cpu).
+					if !p.plain_vectors && ((n.op == IR_CALL && n.sub < 0) || (n.op == IR_BIN && n.sub == IB_FMA)) { return true }
+				}
+			}
+		} else if p.cx.names[i] == "__gsize" {
+			return true
+		}
+	}
+	return false
+}

@@ -1,0 +1,114 @@
+// Pass: sums of lists, many numbers at a time.
+//
+// `for x in xs { total += x }` stops at the first number where the sum so far does not fit.
+// The routine __sum_run (xm_stub) adds blocks of 32 numbers with vectors, as long as the sum
+// is below 2^62 in size and every number of the block below 2^55: then no sum on the way can
+// overflow, in whatever order. It stops before the first block where that is not so, and the
+// loop as it was written goes on from there, with its check for each number.
+
+import "../ir/ir.lych"
+import "flow.lych"
+import "guards.lych"
+
+// Fewer numbers than this go through the loop alone.
+const OP_SUM_LEAST = 48
+
+// A loop of this form: `body` is x = load [p + i*8 + c]; t = t + x, checked; i = i + 1, and
+// `head` is `if i < n` that goes on to the body. Both may be one block.
+struct OsLoop {
+	body int
+	head int
+	load IrInst
+	// t, i and n
+	total int
+	at int
+	end int
+}
+
+// `routine` is the index of __sum_run.
+fn op_sums(f IrFunc, routine int) bool {
+	n := len(f.blocks)
+	loops := make([]OsLoop, 0)
+	for k in 1..n {
+		if l := os_loop(f, k) { append(loops, l) }
+	}
+	if len(loops) == 0 { return false }
+	order := make([]int, 0)
+	for b in 0..n {
+		for l in loops {
+			if min(l.body, l.head) != b { continue }
+			// Every way into the loop goes through two new blocks first.
+			look := len(f.blocks)
+			for k in 0..n {
+				if k == l.body { continue }
+				last := op_last(f.blocks[k])
+				if (last.op == IR_JMP || last.op == IR_BR) && last.x == l.head { last.x = look }
+				if last.op == IR_BR && last.y == l.head { last.y = look }
+			}
+			os_enter(f, l, routine)
+			append(order, look)
+			append(order, look + 1)
+		}
+		append(order, b)
+	}
+	og_reorder(f, order)
+	return true
+}
+
+fn os_enter(f IrFunc, l OsLoop, routine int) {
+	depth := f.blocks[l.head].depth - 1
+	// left = n - i; if left < 48, the loop
+	left := os_reg(f)
+	look := IrBlock{insts: [], depth: depth, cold: false}
+	append(look.insts, IrInst{op: IR_BIN, sub: IB_SUB, d: left, a: l.end, b: ir_reg(l.at)})
+	append(look.insts, IrInst{op: IR_BR, sub: CC_LT, d: -1, a: ir_reg(left), b: OP_SUM_LEAST, x: l.head, y: len(f.blocks) + 1})
+	// t, rest = __sum_run(p + 8 i + c, left, t); i = n - rest
+	p := os_reg(f)
+	q := os_reg(f)
+	rest := os_reg(f)
+	go := IrBlock{insts: [], depth: depth, cold: false}
+	append(go.insts, IrInst{op: IR_BIN, sub: IB_SHL, d: p, a: ir_reg(l.at), b: 3})
+	append(go.insts, IrInst{op: IR_BIN, sub: IB_ADD, d: q, a: ir_reg(p), b: l.load.a})
+	if l.load.y != 0 { append(go.insts, IrInst{op: IR_BIN, sub: IB_ADD, d: q, a: ir_reg(q), b: l.load.y}) }
+	append(go.insts, IrInst{op: IR_CALL, sub: OP_LEAF, d: l.total, x: routine, y: rest, args: [ir_reg(q), ir_reg(left), ir_reg(l.total)]})
+	append(go.insts, IrInst{op: IR_BIN, sub: IB_SUB, d: l.at, a: l.end, b: ir_reg(rest)})
+	if l.head == l.body {
+		// This form does its test after a turn.
+		br := op_last(f.blocks[l.head])
+		append(go.insts, IrInst{op: IR_BR, sub: br.sub, d: -1, a: br.a, b: br.b, x: br.x, y: br.y})
+	} else {
+		append(go.insts, IrInst{op: IR_JMP, d: -1, x: l.head})
+	}
+	append(f.blocks, look)
+	append(f.blocks, go)
+}
+
+fn os_reg(f IrFunc) int {
+	f.nv += 1
+	return f.nv - 1
+}
+
+// The loop whose body is block k, when it has that form.
+fn os_loop(f IrFunc, k int) ?OsLoop {
+	b := f.blocks[k]
+	if b.depth == 0 || b.cold || len(b.insts) != 4 { return none }
+	load := b.insts[0]
+	add := b.insts[1]
+	up := b.insts[2]
+	br := b.insts[3]
+	head := k
+	if br.op == IR_JMP {
+		head = br.x
+		if head == 0 || f.blocks[head].depth != b.depth || len(f.blocks[head].insts) != 1 { return none }
+		br = f.blocks[head].insts[0]
+	}
+	if load.op != IR_LOAD || load.sub != IS_Q8 || load.x != 8 || !ir_is_reg(load.a) || !ir_is_reg(load.b) { return none }
+	if add.op != IR_BIN || add.sub != IB_ADDO || up.op != IR_BIN || up.sub != IB_ADD || br.op != IR_BR { return none }
+	x := ir_reg(load.d)
+	t := ir_reg(add.d)
+	i := ir_reg(up.d)
+	if !((add.a == t && add.b == x) || (add.a == x && add.b == t)) || x == t || i == x || i == t { return none }
+	if up.a != i || up.b != 1 || load.b != i || load.a == x || load.a == t || load.a == i { return none }
+	if (br.sub != CC_LT && br.sub != CC_ULT) || br.a != i || br.x != k || br.y == k || br.b == x || br.b == t || br.b == i { return none }
+	return OsLoop{body: k, head: head, load: load, total: add.d, at: up.d, end: br.b}
+}

@@ -1,0 +1,434 @@
+// Which references need no count of their own.
+//
+// A local that owns its value holds a reference: one count up when it receives the value, one
+// down at the end of its block. Two things make that unnecessary.
+//
+// Borrowing. A value read from a field, an element, another local or the payload of an enum is
+// alive as long as what it was read from, and what that was read from, up to a parameter or a
+// local that keeps its value: the root. When nothing the function can reach writes one of the
+// fields on the way or takes an element out of a list, a local that only ever receives such
+// values holds no reference at all (BwPlan.free). The root must live at least as long as the
+// local.
+//
+// Moving. The last use of a local that owns its value hands the reference on instead of taking
+// another one and dropping its own (BwPlan.moves).
+//
+// LYCHEE_OPT=borrow turns both off. tests/tools/fuzz_refs.py compares the two.
+
+import "../tree/tast.lych"
+
+struct BwPlan {
+	// per slot: the local never holds a reference
+	free []bool
+	// uses of a local, by slot and place (bw_key), that take its reference over
+	moves map[int]bool
+}
+
+// What the function can do to the values its locals are read from.
+struct BwReach {
+	drops bool
+	// per numbered field: written
+	sets []bool
+	// the fields of the program that some assignment writes, by bw_field, numbered
+	ids map[str]int
+}
+
+// Where a local gets a value from.
+enum BwDef {
+	// an expression
+	BwFrom(PxTE)
+	// an element of the list in a slot
+	BwElement(int)
+	// a part of the enum value in a slot
+	BwPayload(int)
+	// the caller, which keeps the value during the call
+	BwCaller
+	// a reference that the local has to drop
+	BwOwn
+}
+
+struct BwScan {
+	defs [][]BwDef
+	written []bool
+	// the part of the function in which the local exists, as a range of `time`
+	lo []int
+	hi []int
+	time int
+	// the blocks around the current place, each with the number of its current statement
+	path []int
+	stmts int
+	// greater than 0 where evaluation may be skipped or repeated
+	maybe int
+	// depth in `path` of the block that declares a `:=` local, or -1
+	home []int
+	// the last use of each local: its statement or -1, how often that statement uses the
+	// local, the place, and whether it is evaluated exactly once when the statement runs, in
+	// the block that declares the local
+	last []int
+	times []int
+	place []int
+	sure []bool
+	// the uses inside the `return` or `fail` being scanned
+	leaving ?BwLeaving
+	// uses per slot and place
+	seen map[int]int
+	// uses that may move whatever comes after them, as bw_key
+	moves []int
+}
+
+struct BwLeaving {
+	times map[int]int
+	place map[int]int
+	sure map[int]bool
+}
+
+const BW_FOREVER = 1152921504606846976
+
+// A use of a local by its slot and place. Lines and columns take 48 bits.
+fn bw_key(slot int, pos int) int {
+	return (slot << 48) ^ pos
+}
+
+// The struct and field that an expression reads, or "".
+fn bw_field(tt PxTypes, e PxTE) str {
+	match e.k {
+		TeField(o, _, i) {
+			if tt_is_named(tt, o.ty) { return "${i} ${tt.name[o.ty]}" }
+			return ""
+		}
+		else { return "" }
+	}
+}
+
+fn bw_block(w BwScan, body []PxTS) {
+	start := w.time
+	w.time += 1
+	append(w.path, 0)
+	declared := make([]int, 0)
+	for s in body {
+		w.stmts += 1
+		w.path[len(w.path) - 1] = w.stmts
+		match s.k {
+			TsLet(_, _, slot) {
+				append(declared, slot)
+				w.home[slot] = len(w.path) - 1
+			}
+			else { }
+		}
+		bw_stmt(w, s)
+	}
+	remove(w.path, len(w.path) - 1)
+	w.time += 1
+	for d in declared {
+		w.lo[d] = start
+		w.hi[d] = w.time
+	}
+}
+
+// A block with locals of its own that come from outside it, such as a loop variable.
+fn bw_block_with(w BwScan, body []PxTS, slots []int) {
+	start := w.time
+	bw_block(w, body)
+	for s in slots {
+		w.lo[s] = start
+		w.hi[s] = w.time
+	}
+}
+
+fn bw_maybe(w BwScan, e PxTE) {
+	w.maybe += 1
+	bw_expr(w, e)
+	w.maybe -= 1
+}
+
+fn bw_leave(w BwScan, e PxTE) {
+	// Control leaves here, so a use is the last one even inside a branch or a loop.
+	maybe := w.maybe
+	w.maybe = 0
+	// The block of a `catch` inside can hold another way out.
+	outer := w.leaving
+	now := BwLeaving{}
+	w.leaving = now
+	bw_expr(w, e)
+	w.maybe = maybe
+	w.leaving = outer
+	for slot, n in now.times {
+		if n == 1 && now.sure[slot] { append(w.moves, bw_key(slot, now.place[slot])) }
+	}
+}
+
+fn bw_stmt(w BwScan, s PxTS) {
+	match s.k {
+		TsLet(_, e, slot) {
+			append(w.defs[slot], BwFrom(e))
+			bw_expr(w, e)
+		}
+		TsAssign(t, e) {
+			match t.k {
+				TeLocal(slot) {
+					w.written[slot] = true
+					append(w.defs[slot], BwFrom(e))
+				}
+				else { }
+			}
+			bw_expr(w, t)
+			bw_expr(w, e)
+		}
+		TsIf(c, a, b) {
+			bw_expr(w, c)
+			bw_block(w, a)
+			bw_block(w, b)
+		}
+		TsIfLet(_, slot, e, a, b) {
+			append(w.defs[slot], BwFrom(e))
+			bw_expr(w, e)
+			bw_block_with(w, a, [slot])
+			bw_block(w, b)
+		}
+		TsWhile(c, b) {
+			bw_maybe(w, c)
+			bw_block(w, b)
+		}
+		TsForRange(_, _, lo, hi, _, b) {
+			bw_expr(w, lo)
+			bw_expr(w, hi)
+			bw_block(w, b)
+		}
+		TsForEach(_, _, e, slots, b) {
+			append(w.defs[slots[2]], BwFrom(e))
+			append(w.defs[slots[1]], BwElement(slots[2]))
+			bw_expr(w, e)
+			bw_block_with(w, b, [slots[1], slots[2]])
+		}
+		TsReturn(r) {
+			if e := r { bw_leave(w, e) }
+		}
+		TsFail(e) { bw_leave(w, e) }
+		TsExpr(e) { bw_expr(w, e) }
+		TsMatch(e, arms, _, els, tmp) {
+			append(w.defs[tmp], BwFrom(e))
+			bw_expr(w, e)
+			start := w.time
+			for a in arms {
+				binds := make([]int, 0)
+				for i, name in a.binds {
+					if name == "_" { continue }
+					append(binds, a.slots[i])
+					append(w.defs[a.slots[i]], BwPayload(tmp))
+				}
+				bw_block_with(w, a.body, binds)
+			}
+			bw_block(w, els)
+			w.time += 1
+			w.lo[tmp] = start
+			w.hi[tmp] = w.time
+		}
+		TsBreak { }
+		TsContinue { }
+	}
+}
+
+fn bw_used(w BwScan, slot int, pos int) {
+	key := bw_key(slot, pos)
+	w.seen[key] = (w.seen[key] or 0) + 1
+	if v := w.leaving {
+		if !has(v.times, slot) {
+			v.times[slot] = 0
+			v.place[slot] = pos
+			v.sure[slot] = w.maybe == 0
+		}
+		v.times[slot] = v.times[slot] + 1
+	}
+	home := w.home[slot]
+	if home < 0 { return }
+	if w.last[slot] == w.path[home] {
+		w.times[slot] += 1
+		return
+	}
+	w.last[slot] = w.path[home]
+	w.times[slot] = 1
+	w.place[slot] = pos
+	w.sure[slot] = w.maybe == 0 && home + 1 == len(w.path)
+}
+
+fn bw_list(w BwScan, xs []PxTE) {
+	for x in xs { bw_expr(w, x) }
+}
+
+fn bw_expr(w BwScan, e PxTE) {
+	match e.k {
+		TeLocal(s) { bw_used(w, s, e.pos) }
+		TeBinary(op, a, b) {
+			bw_expr(w, a)
+			if op == "&&" || op == "||" { bw_maybe(w, b) } else { bw_expr(w, b) }
+		}
+		TeOr(a, b, _) {
+			bw_expr(w, a)
+			bw_maybe(w, b)
+		}
+		TeMapOr(a, b) {
+			bw_expr(w, a)
+			bw_maybe(w, b)
+		}
+		TeCatch(x, _, slot, body) {
+			bw_expr(w, x)
+			append(w.defs[slot], BwOwn)
+			w.maybe += 1
+			bw_block_with(w, body, [slot])
+			w.maybe -= 1
+		}
+		TeLeave(s) { bw_block(w, [s]) }
+		TeCall(_, xs) { bw_list(w, xs) }
+		TeList(xs) { bw_list(w, xs) }
+		TeEnum(_, xs) { bw_list(w, xs) }
+		TeClosure(_, _, xs) { bw_list(w, xs) }
+		TeStruct(_, _, _, xs) { bw_list(w, xs) }
+		TeCallValue(x, args) {
+			bw_expr(w, x)
+			bw_list(w, args)
+		}
+		TeField(x, _, _) { bw_expr(w, x) }
+		TeUnary(_, x) { bw_expr(w, x) }
+		TeTry(x) { bw_expr(w, x) }
+		TeLen(x) { bw_expr(w, x) }
+		TeCast(x) { bw_expr(w, x) }
+		TeDataPtr(x) { bw_expr(w, x) }
+		TeIndex(a, b) {
+			bw_expr(w, a)
+			bw_expr(w, b)
+		}
+		else { }
+	}
+}
+
+// True when the field that e reads keeps its value.
+fn bw_keeps_field(tt PxTypes, r BwReach, e PxTE) bool {
+	key := bw_field(tt, e)
+	if key == "" { return false }
+	i := r.ids[key] or -1
+	return i < 0 || !r.sets[i]
+}
+
+struct BwSolve {
+	tt PxTypes
+	scan BwScan
+	reach BwReach
+	params int
+	free []bool
+	// per free slot: the locals that keep its values alive
+	roots [][]int
+}
+
+fn bw_root(out []int, r int) {
+	if !contains(out, r) { append(out, r) }
+}
+
+// Adds the roots of the value of a slot to `out`; false when nothing keeps it.
+fn bw_slot(v BwSolve, s int, out []int) bool {
+	if v.free[s] {
+		if len(v.roots[s]) > 0 {
+			for r in v.roots[s][..] { bw_root(out, r) }
+		}
+		return true
+	}
+	if v.scan.written[s] { return false }
+	if s >= v.params { bw_root(out, s) }
+	return true
+}
+
+fn bw_value(v BwSolve, e PxTE, out []int) bool {
+	match e.k {
+		TeNone { return true }
+		TeStr(_) { return true }
+		TeFuncRef(_) { return true }
+		TeEnum(_, args) { return len(args) == 0 }
+		TeLocal(s) { return bw_slot(v, s, out) }
+		TeField(o, _, _) { return bw_keeps_field(v.tt, v.reach, e) && bw_value(v, o, out) }
+		TeIndex(o, _) { return !v.reach.drops && bw_value(v, o, out) }
+		else { return false }
+	}
+}
+
+fn bw_def(v BwSolve, d BwDef, out []int) bool {
+	match d {
+		BwFrom(e) { return bw_value(v, e, out) }
+		BwElement(s) { return !v.reach.drops && bw_slot(v, s, out) }
+		BwPayload(s) { return bw_slot(v, s, out) }
+		BwCaller { return true }
+		BwOwn { return false }
+	}
+}
+
+fn bw_ok(v BwSolve, s int, scratch []int) bool {
+	for d in v.scan.defs[s] {
+		if !bw_def(v, d, scratch) { return false }
+	}
+	for r in v.roots[s] {
+		if v.scan.lo[r] > v.scan.lo[s] || v.scan.hi[s] > v.scan.hi[r] { return false }
+	}
+	return true
+}
+
+fn bw_solve(v BwSolve) {
+	slots := make([]int, 0)
+	for s, f in v.free {
+		if f { append(slots, s) }
+	}
+	while len(slots) > 0 {
+		// The roots of the slots taken as free, then the slots whose values have none, or one
+		// that ends before they do.
+		changed := true
+		while changed {
+			changed = false
+			for s in slots {
+				before := len(v.roots[s])
+				for d in v.scan.defs[s] { bw_def(v, d, v.roots[s]) }
+				if len(v.roots[s]) != before { changed = true }
+			}
+		}
+		bad := make([]int, 0)
+		left := make([]int, 0)
+		scratch := make([]int, 0)
+		for s in slots {
+			if bw_ok(v, s, scratch) { append(left, s) } else { append(bad, s) }
+		}
+		if len(bad) == 0 { return }
+		for s in bad { v.free[s] = false }
+		for s in slots { v.roots[s] = [] }
+		slots = left
+	}
+}
+
+fn bw_plan(tt PxTypes, counts []int, f PxTFunc, reach BwReach) BwPlan {
+	n := max(f.nslots, len(f.params))
+	w := BwScan{defs: [], written: make([]bool, n), lo: make([]int, n), hi: make([]int, n, BW_FOREVER), time: 1, path: [], stmts: 0, maybe: 0, home: make([]int, n, -1), last: make([]int, n, -1), times: make([]int, n), place: make([]int, n), sure: make([]bool, n), leaving: none, seen: make(map[int]int), moves: []}
+	for s in 0..n {
+		defs := make([]BwDef, 0)
+		if s < len(f.params) { append(defs, BwCaller) }
+		append(w.defs, defs)
+	}
+	bw_block(w, f.body)
+	free := make([]bool, n)
+	roots := make([][]int, 0)
+	for s in 0..n {
+		// An unassigned parameter is borrowed already.
+		free[s] = counts[f.slot_types[s]] != 0 && len(w.defs[s]) > 0 && (s >= len(f.params) || w.written[s])
+		append(roots, [])
+	}
+	v := BwSolve{tt: tt, scan: w, reach: reach, params: len(f.params), free: free, roots: roots}
+	bw_solve(v)
+	root := make([]bool, n)
+	for rs in v.roots {
+		for r in rs { root[r] = true }
+	}
+	for s in 0..n {
+		if w.last[s] >= 0 && w.times[s] == 1 && w.sure[s] { append(w.moves, bw_key(s, w.place[s])) }
+	}
+	p := BwPlan{free: free, moves: make(map[int]bool)}
+	for key in w.moves {
+		s := key >> 48
+		// The place names the use only when no other use shares it.
+		if counts[f.slot_types[s]] != 0 && !free[s] && !root[s] && w.seen[key] == 1 { p.moves[key] = true }
+	}
+	return p
+}

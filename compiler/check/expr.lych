@@ -1,0 +1,564 @@
+// Checks expressions: names, literals, indexing, error handling.
+
+import "../syntax/ast.lych"
+import "call.lych"
+import "generic.lych"
+import "json.lych"
+import "names.lych"
+import "ops.lych"
+import "record.lych"
+import "scope.lych"
+import "state.lych"
+import "stmt.lych"
+import "tree.lych"
+import "types.lych"
+import "values.lych"
+import "../syntax/lexer.lych"
+import "../tree/tast.lych"
+
+fn ck_list(c PxCk, us []PxU) []PxTE {
+	out := make([]PxTE, 0)
+	for u in us { append(out, ck_expr(c, u)) }
+	return out
+}
+
+fn ck_expr(c PxCk, u PxU) PxTE {
+	match u.k {
+		UDone(e) { return e }
+		else { }
+	}
+	fok := c.fok
+	c.fok = false
+	discard := c.discard
+	c.discard = false
+	expect := c.expect
+	c.expect = -1
+	r := ck_kind(c, u, fok, discard, expect)
+	e := PxTE{k: r.k, ty: r.ty, pos: u.pos}
+	if c.recording { ck_note(c, u, e) }
+	return e
+}
+
+fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
+	pos := u.pos
+	tt := c.tt
+	match u.k {
+		UInt(v) { return te_int(v, pos) }
+		UFloat(t) { return te_at(TeFloat(t), TY_FLOAT, pos) }
+		UStr(s) { return te_str(s, pos) }
+		UBool(b) { return te_at(TeBool(b), TY_BOOL, pos) }
+		UNone { return te_at(TeNone, TY_NONE, pos) }
+		UInterp(parts) {
+			acc := te_bad()
+			for i, p in parts {
+				s := ck_to_str(c, ck_expr(c, p))
+				if i == 0 {
+					acc = s
+				} else {
+					acc = te_concat(acc, s, pos)
+				}
+			}
+			return te_at(acc.k, TY_STR, pos)
+		}
+		UIdent(name) { return ck_ident(c, name, pos, expect) }
+		UCall(name, args) {
+			if name == "__map_of" && !ck_trusted(c) { return ck_map_lit(c, [], args, pos, expect) }
+			if name == "error_of" && ck_var_type(c, name) < 0 && ck_resolve(c, name) == name && !has(c.sigs, name) { return ck_error_of(c, args, pos) }
+			return ck_call_u(c, name, args, pos, fok, expect)
+		}
+		UGenCall(name, targs, args) {
+			if name == "__map_of" && !ck_trusted(c) { return ck_map_lit(c, map(targs, t => ck_type_written(c, t, pos)), args, pos, expect) }
+			return ck_gen_call(c, name, targs, args, pos, fok, expect)
+		}
+		ULambda(names, types, full, ret, fallible, expr_body, body) { return ck_lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
+		UMethod(recv, name, args) {
+			if name == "" {
+				// `fs[0](x)`, `f(x)(y)`: a call of the function that the value is.
+				callee := ck_expr(c, recv)
+				ps := make([]int, 0)
+				if tt_is_fn(tt, callee.ty) {
+					ps = tt.params[callee.ty]
+				} else if callee.ty != TY_ERR {
+					ck_error(c, pos, "E012", "cannot call a value of type ${ck_show(c, callee.ty)}", "only functions can be called")
+				}
+				vals := make([]PxTE, 0)
+				for k, a in args {
+					if ck_deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
+					append(vals, ck_expr(c, a))
+				}
+				return ck_call_value(c, callee, vals, pos, fok)
+			}
+			// `csv.parse(x)` calls a function of the file imported as csv; `Enum.Variant(x)`
+			// is the variant; anything else is `name(recv, args...)`.
+			rn := ""
+			match recv.k {
+				UIdent(n) { rn = n }
+				else { }
+			}
+			if rn != "" && ck_var_type(c, rn) < 0 {
+				g := ck_alias_file(c, rn)
+				if g >= 0 {
+					iname := ck_member(c, rn, g, name, pos)
+					if iname == "" { return ck_bad(pos) }
+					c.m.qualified = true
+					return ck_call_u(c, iname, args, pos, fok, expect)
+				}
+				en := ck_resolve(c, rn)
+				if has(c.enums, en) || has(c.genums, en) { return ck_call_u(c, name, args, pos, fok, expect) }
+			}
+			// `obj.handler(x)`, `t.ops[0].run(x)`: a function stored in a field.
+			st := -1
+			if rn != "" {
+				st = ck_var_type(c, rn)
+			} else if !ck_deferrable(c, recv) {
+				o := ck_expr(c, recv)
+				st = o.ty
+				recv = PxU{k: UDone(o), pos: recv.pos}
+			}
+			if ck_has_fn_field(c, st, name) {
+				callee := ck_expr(c, PxU{k: UField(recv, name), pos: pos})
+				ps := make([]int, 0)
+				if tt_is_fn(tt, callee.ty) { ps = tt.params[callee.ty] }
+				vals := make([]PxTE, 0)
+				for k, a in args {
+					if ck_deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
+					append(vals, ck_expr(c, a))
+				}
+				return ck_call_value(c, callee, vals, pos, fok)
+			}
+			all := [recv]
+			for a in args { append(all, a) }
+			c.m.via_method = true
+			return ck_call_u(c, name, all, pos, fok, expect)
+		}
+		UMake(ty, n) { return ck_make(c, ck_type_written(c, ty, pos), n, pos) }
+		UField(obj, name) { return ck_field(c, obj, name, pos, fok, discard, expect) }
+		UIndex(obj, idx) {
+			to := ck_expr(c, obj)
+			ti := ck_expr(c, idx)
+			t := to.ty
+			if tt_is_map(tt, t) {
+				ck_want(c, ti, tt.a[t], "map key")
+				return te_call("__map_get", [to, ti, ck_here(c, pos)], tt.b[t], pos)
+			}
+			ck_want(c, ti, TY_INT, "index")
+			et := TY_ERR
+			if t == TY_STR {
+				et = TY_BYTE
+			} else if tt_is_list(tt, t) {
+				et = tt.a[t]
+			} else if t != TY_ERR {
+				ck_error(c, pos, "E012", "cannot index ${ck_show(c, t)}", "only str, lists and maps are indexable")
+			}
+			return te_at(TeIndex(to, ti), et, pos)
+		}
+		URange(obj, lo, hi) {
+			to := ck_expr(c, obj)
+			tl := ck_expr(c, lo)
+			ck_want(c, tl, TY_INT, "range start")
+			th := te_int(PX_INT_MAX, pos)
+			if h := hi {
+				th = ck_expr(c, h)
+				ck_want(c, th, TY_INT, "range end")
+			}
+			here := ck_here(c, pos)
+			t := to.ty
+			f := "__substr"
+			if t == TY_STR || t == TY_ERR {
+				f = "__substr"
+			} else if tt_is_list(tt, t) {
+				e := tt.a[t]
+				if tt_is_small(e) {
+					f = "__substr"
+				} else if tt_counted(tt, e) {
+					f = "__subslicer"
+				} else {
+					f = "__subslice"
+				}
+			} else {
+				ck_error(c, pos, "E012", "cannot slice ${ck_show(c, t)}", "only str and slices can be sliced")
+			}
+			return te_call(f, [to, tl, th, here], t, pos)
+		}
+		UStruct(name, names, vals, targs) {
+			if len(targs) > 0 {
+				t := ck_type_written(c, TyGen(name, targs), pos)
+				if tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || !has(c.enums, tt.name[t])) { return ck_struct_lit(c, tt.name[t], names, vals, pos) }
+				if tt_is_named(tt, t) {
+					ck_error(c, pos, "E014", "'${tt.name[t]}' is an enum, not a struct", "write one of its variants")
+				}
+				return ck_bad(pos)
+			}
+			name = ck_type_name(c, name, pos, "struct")
+			if name == "" { return ck_bad(pos) }
+			if has(c.gstructs, name) { return ck_generic_struct_lit(c, name, names, vals, pos, expect) }
+			return ck_struct_lit(c, name, names, vals, pos)
+		}
+		UList(items) {
+			if len(items) == 0 { return te_at(TeList([]), TY_EMPTY, pos) }
+			want_elem := -1
+			if expect >= 0 && tt_is_opt(tt, expect) && tt_is_list(tt, tt.a[expect]) { expect = tt.a[expect] }
+			if expect >= 0 && tt_is_list(tt, expect) { want_elem = tt.a[expect] }
+			// A list that starts with a function literal takes its element type from the
+			// first element that has a type of its own.
+			first := -1
+			pre := te_bad()
+			if want_elem < 0 && ck_deferrable(c, items[0]) {
+				for j, it in items {
+					if first < 0 && !ck_deferrable(c, it) { first = j }
+				}
+				if first >= 0 {
+					pre = ck_expr(c, items[first])
+					want_elem = pre.ty
+				}
+			}
+			elem := TY_ERR
+			out := make([]PxTE, 0)
+			for i, item in items {
+				// Ints ask nothing of the items after them, which may be floats.
+				if i == 0 || want_elem >= 0 || ck_as_floats(tt, elem) != elem {
+					c.expect = want_elem
+				} else {
+					c.expect = elem
+				}
+				e := pre
+				if first != i { e = ck_expr(c, item) }
+				c.expect = -1
+				if i == 0 && want_elem >= 0 && tt_is_opt(tt, want_elem) {
+					// A list of optionals may start with a plain value or with none.
+					elem = want_elem
+					e = ck_lit_to_float(c, e, elem)
+					ck_want(c, e, elem, "list element")
+				} else if i == 0 {
+					// Where a list of floats is expected, `[1, 2.5]` is one.
+					if want_elem == TY_FLOAT { e = ck_lit_to_float(c, e, TY_FLOAT) }
+					elem = e.ty
+					if elem == TY_NONE || elem == TY_VOID {
+						ck_error(c, e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append")
+						elem = TY_ERR
+					}
+				} else {
+					if elem == TY_EMPTY && tt_is_list(tt, e.ty) {
+						// `[[], [1]]`: the first item that is not empty has the type.
+						elem = e.ty
+					} else if e.ty != elem && want_elem != elem && e.ty == ck_as_floats(tt, elem) && ck_all_fit(tt, out, e.ty) {
+						// One float makes floats of the ints before it: `[1, 2.5]`.
+						elem = e.ty
+						for k, b in out { out[k] = ck_lit_to_float(c, b, elem) }
+					}
+					e = ck_lit_to_float(c, e, elem)
+					ck_want(c, e, elem, "list element")
+				}
+				append(out, e)
+			}
+			return te_at(TeList(out), tt_list(tt, elem), pos)
+		}
+		UUnary(op, x) {
+			e := ck_expr(c, x)
+			if op == "-" && e.ty == TY_FLOAT { return te_at(TeUnary(op, e), TY_FLOAT, pos) }
+			t := TY_BOOL
+			what := "operand of '!'"
+			if op == "-" {
+				t = TY_INT
+				what = "operand of '-'"
+			}
+			ck_want(c, e, t, what)
+			return te_at(TeUnary(op, e), t, pos)
+		}
+		UBinary(op, l, r) {
+			le := ck_expr(c, l)
+			optionals := false
+			if tt_is_list(tt, le.ty) && tt_is_opt(tt, tt.a[le.ty]) {
+				match r.k {
+					UList(items) { optionals = true }
+					else { }
+				}
+			}
+			if optionals || ck_deferrable(c, r) { c.expect = le.ty }
+			return ck_binary(c, op, le, ck_expr(c, r), pos)
+		}
+		UTry(inner) { return ck_try(c, inner, pos, expect) }
+		UCatch(inner, name, body) {
+			c.fok = true
+			c.expect = expect
+			e := ck_expr(c, inner)
+			t := e.ty
+			if t != TY_ERR && !ck_is_fallible_call(c, e) { ck_error(c, pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block") }
+			ck_push(c)
+			slot := ck_declare(c, name, TY_STR, pos)
+			b := ck_block_noscope(c, body)
+			ck_pop(c)
+			// The block may finish with an expression of the call's type, which becomes the value.
+			yields := false
+			if len(b) > 0 {
+				last := b[len(b) - 1]
+				match last.k {
+					TsExpr(v) {
+						w := ck_lit_to_float(c, v, t)
+						b[len(b) - 1] = PxTS{k: TsExpr(w), pos: last.pos}
+						yields = w.ty != TY_VOID && ck_assignable(c, w, t)
+					}
+					else { }
+				}
+			}
+			if t != TY_VOID && t != TY_ERR && !discard && !yields && !ck_diverges(c, b) { ck_error(c, pos, "E023", "this catch block must end with a value of type ${ck_show(c, t)}, or leave with return, fail, break, continue or exit(code)", "for a plain fallback write `call() or default`; to test the message, `assert error_of(call()) == \"...\"`") }
+			return te_at(TeCatch(e, name, slot, b), t, pos)
+		}
+		UOr(_, _) { return ck_or(c, u, expect) }
+		ULeave(_) {
+			ck_error(c, pos, "E019", "break, continue and return give no value", "write them as statements, or after `or`: `x := f() or return`")
+			return ck_bad(pos)
+		}
+		UDone(e) { return e }
+	}
+}
+
+// True when type t is a struct with a field of this name that holds a function.
+fn ck_has_fn_field(c PxCk, t int, name str) bool {
+	tt := c.tt
+	if t < 0 || !tt_is_named(tt, t) || !has(c.structs, tt.name[t]) { return false }
+	i := c.structs[tt.name[t]]
+	for k, f in c.s_fields[i] {
+		if f == name { return tt_is_fn(tt, c.s_ftys[i][k]) }
+	}
+	return false
+}
+
+// `a or b or c`, which the parser reads as `(a or b) or c`. That is right for booleans and where
+// `a or b` is an optional. Where it is a plain value only `a or (b or c)` can be meant: the
+// first of them that has a value.
+fn ck_or(c PxCk, u PxU, expect int) PxTE {
+	// The operands after the first, and the places of the `or` before them, last first.
+	after := make([]PxU, 0)
+	nodes := make([]PxU, 0)
+	first := u
+	while true {
+		match first.k {
+			UOr(l, r) {
+				append(after, r)
+				append(nodes, first)
+				first = l
+			}
+			else { break }
+		}
+	}
+	c.fok = true
+	c.expect = expect
+	e := ck_expr(c, first)
+	i := len(after) - 1
+	while i >= 0 {
+		d := after[i]
+		pos := nodes[i].pos
+		if i > 0 && ck_or_settles(c, e) {
+			for k in 0..i {
+				j := i - 1 - k
+				d = PxU{k: UOr(d, after[j]), pos: nodes[j].pos}
+			}
+			return ck_or_one(c, e, d, pos)
+		}
+		e = ck_or_one(c, e, d, pos)
+		if i > 0 && c.recording { ck_note(c, nodes[i], e) }
+		i -= 1
+	}
+	return e
+}
+
+// True when `e or x` is a value that needs no further `or`, whatever x is.
+fn ck_or_settles(c PxCk, e PxTE) bool {
+	tt := c.tt
+	t := e.ty
+	if !ck_is_lookup(e) && !ck_is_fallible_call(c, e) {
+		if !tt_is_opt(tt, t) { return false }
+		t = tt.a[t]
+	}
+	return t != TY_VOID && t != TY_BOOL && t != TY_ERR && !tt_is_opt(tt, t)
+}
+
+fn ck_is_lookup(e PxTE) bool {
+	match e.k {
+		TeCall(n, _) { return n == "__map_get" }
+		else { return false }
+	}
+}
+
+// `e or break`, also with continue and return: e is an optional, a map lookup or a fallible call.
+fn ck_or_leave(c PxCk, e PxTE, st PxUS, pos int) PxTE {
+	t := e.ty
+	if ck_is_fallible_call(c, e) {
+		ck_push(c)
+		slot := ck_declare(c, "", TY_STR, pos)
+		ck_pop(c)
+		return te_at(TeCatch(e, "", slot, [ck_stmt(c, st)]), t, pos)
+	}
+	leave := te_at(TeLeave(ck_stmt(c, st)), t, pos)
+	match e.k {
+		TeCall(n, args) {
+			if n == "__map_get" { return te_at(TeMapOr(te_call("__map_slot", [args[0], args[1]], TY_INT, pos), leave), t, pos) }
+		}
+		else { }
+	}
+	if tt_is_opt(c.tt, t) {
+		of := c.tt.a[t]
+		held := ck_held(c, of)
+		value := te_at(TeOr(e, leave, false), held, pos)
+		if held != of { return te_at(TeField(value, "v", 0), of, pos) }
+		return value
+	}
+	fix := "this value is always there: leave the `or` out"
+	if t == TY_BOOL { fix = "test the condition with `if`" }
+	if t != TY_ERR { ck_error(c, pos, "E020", "`or` before a statement needs an optional, a map lookup or a fallible call on its left, got ${ck_show(c, t)}", fix) }
+	return ck_bad(pos)
+}
+
+// `e or dflt`, with e checked.
+fn ck_or_one(c PxCk, e PxTE, dflt PxU, pos int) PxTE {
+	tt := c.tt
+	t := e.ty
+	match dflt.k {
+		ULeave(st) { return ck_or_leave(c, e, st, pos) }
+		else { }
+	}
+	if ck_deferrable(c, dflt) {
+		c.expect = t
+		if tt_is_opt(tt, t) { c.expect = tt.a[t] }
+	}
+	d := ck_expr(c, dflt)
+	match e.k {
+		TeCall(n, args) {
+			if n == "__map_get" {
+				d = ck_lit_to_float(c, d, t)
+				ck_want(c, d, t, "default value")
+				slot := te_call("__map_slot", [args[0], args[1]], TY_INT, pos)
+				return te_at(TeMapOr(slot, d), t, pos)
+			}
+		}
+		else { }
+	}
+	if ck_is_fallible_call(c, e) {
+		if t == TY_VOID {
+			ck_error(c, pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing")
+		} else {
+			d = ck_lit_to_float(c, d, t)
+			ck_want(c, d, t, "default value")
+		}
+		return te_at(TeOr(e, d, true), t, pos)
+	}
+	if tt_is_opt(tt, t) {
+		d = ck_lit_to_float(c, d, tt.a[t])
+		ck_want(c, d, tt.a[t], "default value")
+		if ck_box_of(tt.a[t]) != "" {
+			// The default goes into a box too, and the value is read from either.
+			d = ck_lit_to_float(c, d, t)
+			either := te_at(TeOr(e, d, false), ck_held(c, tt.a[t]), pos)
+			return te_at(TeField(either, "v", 0), tt.a[t], pos)
+		}
+		return te_at(TeOr(e, d, false), tt.a[t], pos)
+	}
+	if t == TY_ERR { return te_at(TeOr(e, d, false), TY_ERR, pos) }
+	if t == TY_BOOL {
+		// `a or b` between booleans is `a || b`.
+		ck_want(c, d, TY_BOOL, "right operand of 'or'")
+		return te_at(TeBinary("||", e, d), TY_BOOL, pos)
+	}
+	ck_error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${ck_show(c, t)}", "for booleans use `||`")
+	return te_at(TeOr(e, d, false), t, pos)
+}
+
+fn ck_try(c PxCk, inner PxU, pos int, expect int) PxTE {
+	c.fok = true
+	c.expect = expect
+	e := ck_expr(c, inner)
+	t := e.ty
+	if tt_is_opt(c.tt, t) && !ck_is_fallible_call(c, e) {
+		ck_error(c, pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`")
+	} else if t != TY_ERR && !ck_is_fallible_call(c, e) {
+		ck_error(c, pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'")
+	} else if !c.fallible {
+		ck_error(c, pos, "E021", "'?' needs a fallible function around it", "mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`")
+	}
+	return te_at(TeTry(e), t, pos)
+}
+
+// A function literal that calls a built-in function, or "" for any other name.
+fn ck_builtin_literal(name str) str {
+	if contains(["str", "int", "float", "byte", "len", "sqrt", "keys", "print", "println", "eprintln", "recv", "close", "wait"], name) { return "x => ${name}(x)" }
+	if contains(["append", "remove", "has", "delete", "sort", "send"], name) { return "(a, b) => ${name}(a, b)" }
+	return ""
+}
+
+fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
+	qualified := c.m.qualified
+	c.m.qualified = false
+	if !qualified {
+		found := ck_lookup_var(c, name, pos)
+		if found.ty >= 0 { return found }
+	}
+	iname := name
+	if !qualified {
+		iname = ck_scoped(c, name, pos)
+		if c.m.scope_err == 1 { return te_at(TeInt(0), TY_ERR, pos) }
+		if c.m.scope_err == 2 {
+			ck_error(c, pos, "E010", "unknown name '${name}'", ck_hidden_fix(c, name))
+			return te_at(TeInt(0), TY_ERR, pos)
+		}
+	}
+	if has(c.consts, iname) {
+		v := c.consts[iname]
+		return te_at(v.k, v.ty, pos)
+	}
+	if has(c.globals, name) {
+		i := c.globals[name]
+		return te_at(TeGlobal(i), c.global_tys[i], pos)
+	}
+	if has(c.variants, iname) {
+		v := c.variants[iname]
+		if len(v.tys) == 0 && has(c.genums, v.en) {
+			// A variant without values of a generic enum takes its type arguments from where it is used.
+			inst := ck_expected_inst(c, expect, v.en)
+			if inst != "" { return te_at(TeEnum(v.tag, []), tt_named(c.tt, inst), pos) }
+			ck_error(c, pos, "E018", "cannot infer the type of '${name}'", "give it a type: `var x ${v.en}[${join(c.genums[v.en].tparams, ", ")}] = ${name}`")
+			return te_at(TeInt(0), TY_ERR, pos)
+		}
+		if len(v.tys) == 0 { return te_at(TeEnum(v.tag, []), tt_named(c.tt, v.en), pos) }
+		shape := make([]str, 0)
+		for t in v.tys { append(shape, ck_show(c, t)) }
+		ck_error(c, pos, "E013", "variant '${name}' carries ${len(v.tys)} value(s)", "write `${name}(${join(shape, ", ")})` with values of those types")
+		return te_at(TeInt(0), TY_ERR, pos)
+	}
+	// A function named without a call is a value of its function type.
+	fname := iname
+	if has(c.sigs, fname) {
+		sig := c.sigs[fname]
+		if !sig.ext && (!starts_with(fname, "__") || ck_trusted(c)) && len(sig.tparams) > 0 { return ck_generic_ref(c, fname, pos, expect) }
+		if !sig.ext && (!starts_with(fname, "__") || ck_trusted(c)) {
+			if ck_lifts_name(c, name, expect) { return ck_lift(c, fname, sig, pos) }
+			ret := sig.ret
+			if ret == TY_I32 { ret = TY_INT }
+			return te_at(TeFuncRef(fname), tt_fn(c.tt, sig.ptys, ret, sig.fallible), pos)
+		}
+	}
+	names := ck_visible_names(c)
+	for k in ck_seen_names(c, keys(c.consts)) { append(names, k) }
+	fix := ck_missing_package(c, name)
+	if fix != "" {
+		// A package of the program that this file does not import.
+	} else if ck_is_self_name(c, name) {
+		fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
+	} else if name == "None" || name == "nullptr" || name == "undefined" {
+		fix = "the empty optional is `none`"
+	} else if has(c.sigs, iname) {
+		fix = "'${name}' is a function; call it: `${name}(...)`"
+	} else if ck_builtin_literal(name) != "" {
+		ck_error(c, pos, "E010", "'${name}' is built into the language and is no value by itself", "write a function literal: `${ck_builtin_literal(name)}`")
+		return te_at(TeInt(0), TY_ERR, pos)
+	} else {
+		s := px_nearest(name, names)
+		if s != "" {
+			fix = "did you mean `${s}`?"
+		} else {
+			fix = "declare it first: `${name} := value`"
+		}
+	}
+	ck_unknown(c, pos, "E010", "name", name, fix)
+	return te_at(TeInt(0), TY_ERR, pos)
+}
