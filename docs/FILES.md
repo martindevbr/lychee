@@ -249,7 +249,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_log | 340 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_rows | 240 | Part of std/db: rows to bytes and back |
-| db_share | 500 | Part of std/db: one database, several threads |
+| db_share | 510 | Part of std/db: one database, several threads |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 570 | Part of std/db: tables, indexes and queries |
 | db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |

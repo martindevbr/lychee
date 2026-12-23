@@ -35,8 +35,8 @@ LYC = os.path.join(ROOT, "target", "lyc-wasm" + EXE)
 NODE = os.environ.get("NODE") or shutil.which("node") or "node"
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
 # Suites about sockets and other programs: too little is left without them. The files
-# part of process.lych is about the native systems; compiler/wasm_tests.lych has one for this.
-SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "acme", "acme_damage", "acme_renew", "proc", "errors"}
+# part of process.lych is about the native systems, and threads share no memory (db_threads); compiler/wasm_tests.lych has one for this.
+SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "acme", "acme_damage", "acme_renew", "proc", "errors", "db_threads"}
 
 
 def lyc(sources="compiler", out=LYC):

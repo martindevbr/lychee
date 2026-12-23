@@ -76,7 +76,7 @@ BREAKS = {
     "door": ("db_aside", "__xchg(s + __DB_S_DOOR, 1)\n\tmine", "mine"),
     "wait": ("db_aside", "if empty || time_ms() >= end { break }", "break"),
     "lost": ("db_aside", "if __ld(s + __DB_S_LOST) > db.seen { e = 0 }", ""),
-    "sweep": ("db_aside", "states[k] < __ld(e + 16)", "false"),
+    "sweep": ("db_aside", "v >= __ld(e + 24) && v < __ld(e + 16)", "false"),
     "recheck": ("db_share", "__get_shared(s + __DB_S_NOW) != now || ", ""),
     "turn": ("db_share", "\t__db_take_turn(db, s)\n", ""),
     "undo": ("db_share", "\tif h == 0 { return }\n\twhile", "\tif h != 0 { return }\n\twhile"),

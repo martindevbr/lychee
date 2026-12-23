@@ -416,6 +416,11 @@ fn __db_settle(db Db) {
 		return
 	}
 	// A copy that came from another thread, perhaps in the middle of something.
+	if __os_name() == "wasm" && db.me != __db_me {
+		// Threads there are modules with a memory each.
+		db.open = false
+		__trap("db: in WebAssembly a Db works only in the thread that opened it, because threads have no memory in common: let the others ask over a channel, in ${db.path}", "std/db")
+	}
 	__db_belong(db)
 	db.most = __DB_FRAMES_COPY
 	db.seen = 0
@@ -428,7 +433,11 @@ fn __db_settle(db Db) {
 
 // Makes this thread the one that uses this Db.
 fn __db_belong(db Db) {
-	if __db_me == 0 { __db_me = __xadd(__proc_block() + __DB_THREADS, 1) + 1 }
+	if __db_me == 0 {
+		__db_me = __xadd(__proc_block() + __DB_THREADS, 1) + 1
+		// Every module there counts from 1.
+		if __os_name() == "wasm" { __db_me = __db_random_epoch() }
+	}
 	db.me = __db_me
 	db.self = __addr(db)
 }

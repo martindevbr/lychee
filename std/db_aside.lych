@@ -125,11 +125,10 @@ fn __db_states(s int) []int {
 	while b != 0 {
 		for i in 0..__DB_SLOTS {
 			v := __get_shared(b + i * 64)
-			if v != 0 && v >= lost && !contains(out, v) { append(out, v) }
+			if v != 0 && v >= lost { append(out, v) }
 		}
 		b = __ld(b - 8)
 	}
-	sort_ints(out)
 	return out
 }
 
@@ -138,21 +137,21 @@ fn __db_states(s int) []int {
 fn __db_sweep(s int) {
 	states := __db_states(s)
 	n := __ld(s + __DB_S_ASIDE)
-	if len(states) > 0 && states[0] < __ld(s + __DB_S_NOW) {
-		if n < __ld(s + __DB_S_LOOK) { return }
-	} else {
-		states = []
-	}
 	while true {
+		oldest := __ld(s + __DB_S_NOW)
+		for v in states { oldest = min(oldest, v) }
+		// Who holds the last state needs none of them.
+		if oldest == __ld(s + __DB_S_NOW) { states = [] } else if n < __ld(s + __DB_S_LOOK) { return }
+		__st(s + __DB_S_LOOK, 0)
 		heads := __ld(s + __DB_S_HEADS)
 		for i in 0..__DB_HEADS {
 			at := heads + i * 8
 			while __ld(at) != 0 {
 				e := __ld(at)
 				// Needed by a state from the change before to just before this one.
-				k := 0
-				while k < len(states) && states[k] < __ld(e + 24) { k += 1 }
-				if k < len(states) && states[k] < __ld(e + 16) {
+				need := false
+				for v in states { if v >= __ld(e + 24) && v < __ld(e + 16) { need = true } }
+				if need {
 					at = e
 				} else {
 					__st(at, __ld(e))
@@ -164,8 +163,8 @@ fn __db_sweep(s int) {
 		}
 		if len(states) == 0 || n <= 16384 || n <= __os_memory() / 65536 { break }
 		// Too much for one old state: who holds it gets an error when it reads on.
-		__set_shared(s + __DB_S_LOST, states[0] + 1)
-		remove(states, 0)
+		__set_shared(s + __DB_S_LOST, oldest + 1)
+		states = __db_states(s)
 	}
 	__xadd(s + __DB_S_ASIDE, n - __ld(s + __DB_S_ASIDE))
 	__st(s + __DB_S_LOOK, max(n * 2, 256))
