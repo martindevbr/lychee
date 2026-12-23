@@ -1,0 +1,252 @@
+// Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens.
+
+import "std/oauth"
+import "std/oauth_token"
+import "std/http_client"
+import "std/json"
+import "std/url"
+
+// What the threads share. The channel holds it once; who takes it puts it back.
+struct OauthBox {
+	secret str
+	// time_ms() of the last answers, and of the last question for keys before their hour was over.
+	places_at int
+	places ?OauthPlaces
+	keys_at int
+	early_at int
+	keys []OauthKey
+}
+
+// The part of the discovery document that is used.
+struct OauthPlaces {
+	issuer str
+	authorization_endpoint str
+	token_endpoint str
+	jwks_uri str
+	end_session_endpoint ?str
+	token_endpoint_auth_methods_supported ?[]str
+	authorization_response_iss_parameter_supported ?bool
+}
+
+struct OauthGot {
+	access_token ?str
+	token_type ?str
+	expires_in ?float
+	refresh_token ?str
+	id_token ?str
+	error ?str
+}
+
+// How long an answer of the provider may take in all, and be.
+const __OAUTH_MS = 10000
+const __OAUTH_MOST = 524288
+// Addresses and keys are asked for again after an hour. When that fails, the old ones serve for
+// a day.
+const __OAUTH_FRESH = 3600000
+const __OAUTH_OLD = 86400000
+// Keys are asked for early when a token has an unknown one, but not more often than this.
+const __OAUTH_AGAIN = 30000
+
+// https, or http on this machine for trying things out. near: the address may be that kind.
+fn __oauth_address(url str, what str, near_too bool) ! {
+	u := url_parse(url) catch e { fail "oauth: ${what} is no address" }
+	near := u.host == "localhost" || u.host == "127.0.0.1" || u.host == "[::1]"
+	if u.scheme == "https" && u.fragment == "" { return }
+	if u.scheme == "http" && u.fragment == "" && near { return }
+	if near_too { fail "oauth: the provider gave an address without https" }
+	fail "oauth: ${what} must start with https:// (http:// only for this machine)"
+}
+
+fn __oauth_is_near(url str) bool {
+	return starts_with(url, "http://")
+}
+
+// One request: no redirects, a limit on time and length. Answers of any status come back.
+fn __oauth_http(method str, url str, headers map[str]str, body str) !Response {
+	t := __hc_parse(url)?
+	headers["accept"] = "application/json"
+	// Not packed: a small answer could unpack into a huge one.
+	headers["accept-encoding"] = "identity"
+	__hc_check(method, headers)?
+	limit := __http_limit
+	__http_limit = __OAUTH_MS
+	__http_until = time_ms() + __OAUTH_MS
+	__http_most = __OAUTH_MOST
+	failed := ""
+	r := __hc_once(method, t, headers, body) catch e {
+		failed = e
+		Response{}
+	}
+	__http_limit = limit
+	__http_until = 0
+	__http_most = 0
+	if failed != "" { fail "oauth: ${failed}" }
+	return r
+}
+
+fn __oauth_take_box(o Oauth) !OauthBox {
+	return recv(o.box, 3 * __OAUTH_MS) catch e { fail "oauth: the provider does not answer" }
+}
+
+// The addresses of the provider.
+fn __oauth_places(o Oauth) !OauthPlaces {
+	if o.user_url != "" { return OauthPlaces{issuer: o.issuer, authorization_endpoint: o.login_url, token_endpoint: o.token_url} }
+	b := __oauth_take_box(o)?
+	age := time_ms() - b.places_at
+	if p := b.places {
+		if age < __OAUTH_FRESH {
+			send(o.box, b)
+			return p
+		}
+	}
+	error := ""
+	new := __oauth_discover(o) catch e {
+		error = e
+		OauthPlaces{}
+	}
+	if error == "" {
+		b.places = new
+		b.places_at = time_ms()
+	}
+	send(o.box, b)
+	if p := b.places {
+		if error == "" || age < __OAUTH_OLD { return p }
+	}
+	fail error
+}
+
+fn __oauth_discover(o Oauth) !OauthPlaces {
+	root := o.issuer
+	if ends_with(root, "/") { root = root[..len(root) - 1] }
+	r := __oauth_http("GET", root + "/.well-known/openid-configuration", make(map[str]str), "")?
+	if r.status != 200 { fail "oauth: the provider has no discovery document (status ${r.status})" }
+	p := json_decode[OauthPlaces](r.body) catch e { fail "oauth: the discovery document of the provider cannot be read" }
+	if p.issuer != o.issuer { fail "oauth: the provider calls itself another name than ${o.issuer}: use its issuer letter by letter" }
+	for url in [p.authorization_endpoint, p.token_endpoint, p.jwks_uri, p.end_session_endpoint or p.jwks_uri] {
+		__oauth_address(url, "an address of the provider", true)?
+		if __oauth_is_near(url) && !__oauth_is_near(o.issuer) { fail "oauth: the provider gave an address without https" }
+	}
+	return p
+}
+
+// The keys of the provider. again: those at hand did not fit a token, so they may have changed.
+fn __oauth_keys(o Oauth, again bool) ![]OauthKey {
+	at := __oauth_places(o)?
+	b := __oauth_take_box(o)?
+	now := time_ms()
+	age := now - b.keys_at
+	have := len(b.keys) > 0 && age < __OAUTH_OLD
+	due := !have || age >= __OAUTH_FRESH
+	if !due && again && (b.early_at == 0 || now - b.early_at >= __OAUTH_AGAIN) {
+		b.early_at = now
+		due = true
+	}
+	error := ""
+	if due {
+		new := __oauth_fetch_keys(at.jwks_uri) catch e {
+			error = e
+			[]
+		}
+		if error == "" {
+			b.keys = new
+			b.keys_at = time_ms()
+			have = true
+		}
+	}
+	send(o.box, b)
+	if !have { fail error }
+	return b.keys
+}
+
+fn __oauth_fetch_keys(url str) ![]OauthKey {
+	r := __oauth_http("GET", url, make(map[str]str), "")?
+	if r.status != 200 { fail "oauth: the provider does not give its keys (status ${r.status})" }
+	return __oauth_read_keys(r.body)
+}
+
+// Asks for tokens, and says who we are.
+fn __oauth_ask(o Oauth, at OauthPlaces, form map[str]str) !OauthGot {
+	b := __oauth_take_box(o)?
+	secret := b.secret
+	send(o.box, b)
+	h := {"content-type": "application/x-www-form-urlencoded"}
+	ways := at.token_endpoint_auth_methods_supported or ["client_secret_basic"]
+	if secret == "" {
+		form["client_id"] = o.client
+	} else if o.user_url != "" || (!contains(ways, "client_secret_basic") && contains(ways, "client_secret_post")) {
+		form["client_id"] = o.client
+		form["client_secret"] = secret
+	} else {
+		h["authorization"] = "Basic " + base64_encode(bytes("${__oauth_form(o.client)}:${__oauth_form(secret)}"))
+	}
+	r := __oauth_http("POST", at.token_endpoint, h, query_text(form))?
+	got := json_decode[OauthGot](r.body) catch e { fail "oauth: the answer of the provider cannot be read (status ${r.status})" }
+	if e := got.error { fail "oauth: the provider refused: ${__oauth_word(e)}" }
+	if r.status != 200 { fail "oauth: the provider refused (status ${r.status})" }
+	if (got.access_token or "") == "" || lower(got.token_type or "") != "bearer" { fail "oauth: the answer of the provider has no token of a known kind" }
+	return got
+}
+
+// As in a form, where a space is +.
+fn __oauth_form(s str) str {
+	return replace(url_encode(s), "%20", "+")
+}
+
+// A code such as invalid_grant for a message, and nothing else.
+fn __oauth_word(s str) str {
+	if s != "" && len(s) <= 60 && all(bytes(s), c => is_letter(c) || c == '_') { return s }
+	return "an unknown reason"
+}
+
+fn __oauth_take(user OauthUser, got OauthGot) {
+	user.token = got.access_token or ""
+	user.ends = 0
+	if s := got.expires_in {
+		if s > 0 && s < 1e9 { user.ends = unix_time() + int(s) }
+	}
+	// Some providers give a new one each time, others keep the first.
+	if r := got.refresh_token { user.refresh = r }
+}
+
+// ---- providers without OpenID ----
+
+struct OauthMail {
+	email str
+	primary bool
+	verified bool
+}
+
+// Asks the provider who the token belongs to.
+fn __oauth_look(o Oauth, user OauthUser) ! {
+	h := {"authorization": "Bearer " + user.token}
+	r := __oauth_http("GET", o.user_url, h, "")?
+	j := json_parse(r.body) catch e { JNull }
+	if r.status != 200 || j == JNull { fail "oauth: the provider does not say who this is (status ${r.status})" }
+	who := __oauth_text(j, "id")
+	if who == "" { who = __oauth_text(j, "sub") }
+	if n := json_get(j, "id") {
+		match n {
+			JNum(x) {
+				// A number that a float cannot hold would be somebody else's.
+				if x < 1 || x > 9007199254740991 || x != floor(x) { fail "oauth: the provider does not say who this is" }
+				who = str(int(x))
+			}
+			else { }
+		}
+	}
+	if who == "" || len(who) > 255 { fail "oauth: the provider does not say who this is" }
+	user.id = __oauth_id(o, who)
+	user.name = __oauth_text(j, "name")
+	if user.name == "" { user.name = __oauth_text(j, "login") }
+	user.claims = json_text(j)
+	if o.emails_url != "" {
+		m := __oauth_http("GET", o.emails_url, h, "")?
+		// Without the permission for it there is none.
+		if m.status == 200 {
+			mails := json_decode[[]OauthMail](m.body) or []
+			for one in mails {
+				if one.primary && one.verified { user.email = one.email }
+			}
+		}
+	}
+}

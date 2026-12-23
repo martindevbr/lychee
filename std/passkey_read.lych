@@ -1,0 +1,164 @@
+// Part of std/oauth: what an authenticator says: CBOR (RFC 8949), COSE keys (RFC 9053) and its data (WebAuthn 6.1).
+
+import "std/passkey"
+import "std/oauth_token"
+import "std/encoding"
+
+// The authenticator data. id and key are there when a passkey was made.
+struct PasskeyData {
+	site []byte
+	flags int
+	count int
+	id []byte
+	key []byte
+}
+
+fn __passkey_data(b []byte) !PasskeyData {
+	n := len(b)
+	if n < 37 || n > 65536 { fail __PASSKEY_BAD }
+	d := PasskeyData{site: b[..32], flags: b[32], count: __passkey_int(b, 33, 4), id: [], key: []}
+	at := 37
+	if d.flags & 64 != 0 {
+		// 16 bytes for the model of the device, then the credential and its key.
+		if n < 55 { fail __PASSKEY_BAD }
+		size := __passkey_int(b, 53, 2)
+		if size < 1 || size > 1023 || 55 + size > n { fail __PASSKEY_BAD }
+		d.id = b[55..55 + size]
+		at = 55 + size
+		r := Cbor{b: b, at: at}
+		__cbor_skip(r)?
+		d.key = b[at..r.at]
+		at = r.at
+	}
+	if d.flags & 128 != 0 {
+		r := Cbor{b: b, at: at}
+		if at >= n || b[at] >> 5 != 5 { fail __PASSKEY_BAD }
+		__cbor_skip(r)?
+		at = r.at
+	}
+	if at != n { fail __PASSKEY_BAD }
+	return d
+}
+
+fn __passkey_int(b []byte, at int, size int) int {
+	v := 0
+	for i in 0..size { v = (v << 8) | b[at + i] }
+	return v
+}
+
+// The authenticator data out of an attestation object.
+fn __passkey_attested(b []byte) !PasskeyData {
+	r := Cbor{b: b}
+	n := __cbor_head(r, 5)?
+	data := make([]byte, 0)
+	found := 0
+	for i in 0..n {
+		size := __cbor_head(r, 3)?
+		name := str(__cbor_take(r, size)?)
+		if name == "authData" {
+			found += 1
+			data = __cbor_take(r, __cbor_head(r, 2)?)?
+		} else {
+			__cbor_skip(r)?
+		}
+	}
+	if found != 1 || r.at != len(b) { fail __PASSKEY_BAD }
+	return __passkey_data(data)
+}
+
+// ---- keys ----
+
+// A COSE key as the text that is kept: "ES256.x.y" or "RS256.n.e", in base64url.
+fn __passkey_cose(b []byte) !OauthKey {
+	r := Cbor{b: b}
+	n := __cbor_head(r, 5)?
+	nums := make(map[int]int)
+	texts := make(map[int][]byte)
+	for i in 0..n {
+		name := __cbor_int(r)?
+		if has(nums, name) || has(texts, name) || r.at >= len(b) { fail __PASSKEY_BAD }
+		if b[r.at] >> 5 == 2 {
+			texts[name] = __cbor_take(r, __cbor_head(r, 2)?)?
+		} else {
+			nums[name] = __cbor_int(r)?
+		}
+	}
+	if r.at != len(b) { fail __PASSKEY_BAD }
+	kind := nums[1] or 0
+	alg := nums[3] or 0
+	one := texts[-2] or []
+	two := texts[-3] or []
+	if kind == 2 && alg == -7 && (nums[-1] or 0) == 1 {
+		return __passkey_usable(OauthJwk{kty: "EC", crv: "P-256", x: base64url_encode(one), y: base64url_encode(two)})
+	}
+	if kind == 3 && alg == -257 {
+		return __passkey_usable(OauthJwk{kty: "RSA", n: base64url_encode(texts[-1] or []), e: base64url_encode(one)})
+	}
+	fail "passkey: the device uses a kind of key that is not accepted"
+}
+
+fn __passkey_usable(j OauthJwk) !OauthKey {
+	if k := __oauth_key(j) { return k }
+	fail "passkey: the key of the device cannot be used"
+}
+
+fn __passkey_key_text(k OauthKey) str {
+	if k.alg == "ES256" { return "ES256.${base64url_encode(k.n)}" }
+	return "RS256.${base64url_encode(k.n)}.${base64url_encode(k.e)}"
+}
+
+fn __passkey_key_of(text str) !OauthKey {
+	p := split(text, ".")
+	if len(p) == 2 && p[0] == "ES256" { return OauthKey{alg: "ES256", n: base64url_decode(p[1])?} }
+	if len(p) == 3 && p[0] == "RS256" { return OauthKey{alg: "RS256", n: base64url_decode(p[1])?, e: base64url_decode(p[2])?} }
+	fail "passkey: the key that was kept cannot be read"
+}
+
+// ---- CBOR ----
+// Only what authenticators may send (CTAP2 canonical form): definite lengths, no tags.
+
+struct Cbor {
+	b []byte
+	at int
+	depth int
+}
+
+// The number in the head of an item, whose kind has to be `kind`.
+fn __cbor_head(r Cbor, kind int) !int {
+	b := r.b
+	if r.at >= len(b) || b[r.at] >> 5 != kind { fail __PASSKEY_BAD }
+	low := b[r.at] & 31
+	r.at += 1
+	if low < 24 { return low }
+	size := 1 << (low - 24)
+	if low > 27 || r.at + size > len(b) { fail __PASSKEY_BAD }
+	v := __passkey_int(b, r.at, size)
+	r.at += size
+	if v < 0 { fail __PASSKEY_BAD }
+	return v
+}
+
+fn __cbor_take(r Cbor, n int) ![]byte {
+	if n > len(r.b) - r.at { fail __PASSKEY_BAD }
+	r.at += n
+	return r.b[r.at - n..r.at]
+}
+
+fn __cbor_int(r Cbor) !int {
+	if r.at < len(r.b) && r.b[r.at] >> 5 == 1 { return -1 - __cbor_head(r, 1)? }
+	return __cbor_head(r, 0)
+}
+
+fn __cbor_skip(r Cbor) ! {
+	if r.at >= len(r.b) { fail __PASSKEY_BAD }
+	kind := r.b[r.at] >> 5
+	if kind == 6 { fail __PASSKEY_BAD }
+	n := __cbor_head(r, kind)?
+	if kind == 2 || kind == 3 { __cbor_take(r, n)? }
+	if kind == 4 || kind == 5 {
+		r.depth += 1
+		if r.depth > 8 || n > len(r.b) - r.at { fail __PASSKEY_BAD }
+		for i in 0..n * (kind - 3) { __cbor_skip(r)? }
+		r.depth -= 1
+	}
+}

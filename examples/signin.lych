@@ -1,0 +1,114 @@
+// A site with accounts and no passwords: sign in with an OpenID provider or GitHub, and after
+// that with a passkey, the lock of the phone or computer.
+//
+//	SITE=http://localhost:8080 ISSUER=https://accounts.google.com CLIENT_ID=... CLIENT_SECRET=... \
+//		lychee run examples/signin.lych
+//
+// SITE is the address that visitors see, and SITE/back is what to register with the provider.
+// For GitHub, ISSUER is https://github.com. On the way to the public the site needs https.
+import "std/web"
+import "std/oauth"
+
+const PAGE = "<!doctype html>
+<meta charset=\"utf-8\">
+<title>Notes</title>
+<script src=\"/passkey.js\" defer></script>
+{{#name}}
+<h1>Hello {{name}}</h1>
+<p>{{email}}</p>
+<p>{{keys}} passkeys</p>
+<button id=\"add\" data-passkey=\"/passkey/new\" data-send=\"/passkey/add\" data-csrf=\"{{csrf}}\">Add a passkey</button>
+<form method=\"post\" action=\"/logout\"><button>Sign out</button></form>
+{{/name}}
+{{^name}}
+<h1>Welcome</h1>
+<p><a href=\"/login\">Sign in</a></p>
+<button id=\"use\" data-passkey=\"/passkey/ask\" data-send=\"/passkey/login\" data-csrf=\"{{csrf}}\">Use a passkey</button>
+{{/name}}
+<p data-passkey-error></p>"
+
+struct App {
+	web Web
+	db Db
+	provider Oauth
+}
+
+struct User {
+	id int
+	who str
+	name str
+	email str
+}
+
+// The account of somebody who has signed in, made at the first time.
+fn account(db Db, u OauthUser) !int {
+	for row in db_select(db, Query{table: "users", where: "who", eq: u.id}) {
+		id := parse_int(row["id"])?
+		db_update(db, "users", id, {"name": u.name, "email": u.email})?
+		return id
+	}
+	return db_insert(db, "users", {"who": u.id, "name": u.name, "email": u.email})?
+}
+
+fn key_row(db Db, credential str) ?map[str]str {
+	for row in db_select(db, Query{table: "passkeys", where: "credential", eq: credential}) { return row }
+	return none
+}
+
+fn handle(req Request, app App) !Response {
+	c := web(req, app.web)
+	if r := c.stop { return r }
+	db := app.db
+	user := db_row_as[User](db, "users", parse_int(c.session["user"] or "0") or 0)?
+
+	if route(c, "GET", "/") {
+		if u := user {
+			keys := db_count(db, Query{table: "passkeys", where: "user", eq: str(u.id)})
+			return web_page(c, PAGE, {"name": u.name, "email": u.email, "keys": str(keys)})
+		}
+		return web_page(c, PAGE, {"name": ""})
+	}
+	if route(c, "GET", "/login") { return oauth_start(c, app.provider, c.query["next"] or "/") }
+	if route(c, "GET", "/back") {
+		who := oauth_finish(c, app.provider) catch e { return web_text(c, 403, e) }
+		web_login(c, str(account(db, who)?))
+		return web_redirect(c, who.next)
+	}
+	if route(c, "POST", "/logout") { return oauth_logout(c, app.provider, "/") }
+
+	if route(c, "GET", "/passkey.js") { return passkey_script() }
+	if route(c, "POST", "/passkey/ask") { return passkey_options(c, "", "") }
+	if route(c, "POST", "/passkey/login") {
+		p := passkey_check(c, credential => {
+			if row := key_row(db, credential) { return Passkey{credential: row["credential"], user: row["user"], key: row["key"], site: row["site"], count: parse_int(row["count"])?} }
+			return none
+		}) catch e { return web_text(c, 403, e) }
+		if row := key_row(db, p.credential) { db_update(db, "passkeys", parse_int(row["id"])?, {"count": str(p.count)})? }
+		web_login(c, p.user)
+		return web_redirect(c, "/")
+	}
+	// The rest is for those who have signed in.
+	if u := user {
+		if route(c, "POST", "/passkey/new") { return passkey_options(c, str(u.id), u.name) }
+		if route(c, "POST", "/passkey/add") {
+			p := passkey_add(c) catch e { return web_text(c, 403, e) }
+			if key_row(db, p.credential) != none { return web_text(c, 403, "this passkey is here already") }
+			db_insert(db, "passkeys", p)?
+			return web_redirect(c, "/")
+		}
+	}
+	return web_text(c, 404, "not found")
+}
+
+fn main() ! {
+	site := env("SITE") or "http://localhost:8080"
+	provider := oauth_setup(env("ISSUER") or "https://accounts.google.com", env("CLIENT_ID") or "", env("CLIENT_SECRET") or "", site + "/back")?
+	db := db_open(env("DB") or "signin.db")?
+	db_index(db, "users", "who")?
+	db_index(db, "passkeys", "credential")?
+	db_index(db, "passkeys", "user")?
+	w := web_setup()?
+	w.https = starts_with(site, "https://")
+	web_serve(parse_int(env("PORT") or "8080")?, handle, App{web: w, db: db, provider: provider})?
+	db_close(db)
+}

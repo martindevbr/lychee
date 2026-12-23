@@ -1,0 +1,232 @@
+// Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...),
+// GitHub, and passkeys. For sites on std/web. import "std/oauth"
+//
+//	google := oauth_setup("https://accounts.google.com", id, secret, "https://site.example/back")?
+//
+//	if route(c, "GET", "/login") { return oauth_start(c, google, c.query["next"] or "/")? }
+//	if route(c, "GET", "/back") {
+//		user := oauth_finish(c, google) catch e { return web_text(c, 403, e) }
+//		web_login(c, user.id)
+//		return web_redirect(c, user.next)
+//	}
+//
+// The authorization code flow with PKCE, state and nonce. What the provider says about the
+// visitor comes in a token whose signature, issuer, audience, time and nonce are all checked.
+
+import "std/web"
+import "std/oauth_fetch"
+import "std/oauth_token"
+import "std/passkey"
+
+// A provider and what it knows this site by.
+struct Oauth {
+	issuer str
+	client str
+	// Where the provider sends visitors back to, the same as registered there.
+	back str
+	// What is asked for. Add "offline_access" for tokens that can be renewed.
+	scope str
+	// More for the address of the provider's page, such as {"prompt": "select_account"}.
+	params map[str]str
+	// Providers that are no OpenID providers: their addresses, all of them set. The visitor is
+	// then who `user_url` says. emails_url is a list like GitHub's.
+	login_url str
+	token_url str
+	user_url str
+	emails_url str
+	// Inside: the secret and what was fetched, shared by all threads.
+	box chan OauthBox
+}
+
+// Who has signed in.
+struct OauthUser {
+	// Issuer and number of the visitor there: what to keep in a table of users. Never two
+	// people, and never the address of a mailbox, which can change hands.
+	id str
+	// "" unless the provider says that it is checked.
+	email str
+	name str
+	// Everything that the provider says, as JSON.
+	claims str
+	// Where the visitor wanted to go: always a path of this site.
+	next str
+	// For calls of the provider's API: the token, when it ends (0: not said), and what renews it.
+	token str
+	ends int
+	refresh str
+}
+
+// Makes a provider: its issuer (or "https://github.com"), the client id and secret that it gave
+// this site ("" for a client without one), and the address here that visitors come back to. Asks
+// the provider nothing yet, so a site starts without it.
+fn oauth_setup(issuer str, client str, secret str, back str) !Oauth {
+	__oauth_address(issuer, "the issuer", false)?
+	__oauth_address(back, "the address to come back to", false)?
+	if client == "" { fail "oauth: no client id" }
+	o := Oauth{issuer: issuer, client: client, back: back, scope: "openid email profile", params: make(map[str]str), box: make(chan OauthBox)}
+	if issuer == "https://github.com" {
+		o.scope = "read:user user:email"
+		o.login_url = "https://github.com/login/oauth/authorize"
+		o.token_url = "https://github.com/login/oauth/access_token"
+		o.user_url = "https://api.github.com/user"
+		o.emails_url = "https://api.github.com/user/emails"
+	}
+	send(o.box, OauthBox{secret: secret})
+	return o
+}
+
+// Sends the visitor to the provider. next is the path of this site to go to afterwards; an
+// address of another site becomes "/".
+fn oauth_start(c Ctx, o Oauth, next str) !Response {
+	at := __oauth_places(o)?
+	flow := __oauth_remember(c, o, next)
+	q := make(map[str]str)
+	for k, v in o.params { q[k] = v }
+	q["response_type"] = "code"
+	q["client_id"] = o.client
+	q["redirect_uri"] = o.back
+	q["scope"] = o.scope
+	q["state"] = __oauth_part(flow, "state")
+	q["code_challenge"] = base64url_encode(sha256(bytes(__oauth_part(flow, "verifier"))))
+	q["code_challenge_method"] = "S256"
+	if o.user_url == "" { q["nonce"] = __oauth_part(flow, "nonce") }
+	return __oauth_away(c, at.authorization_endpoint, q)
+}
+
+// Reads what the provider sent back with the visitor, gets the tokens for it and checks them.
+// Fails when anything is wrong, or the visitor said no. It does not sign anybody in: call
+// web_login(c, user.id) after it.
+fn oauth_finish(c Ctx, o Oauth) !OauthUser {
+	q := c.query
+	flow := __oauth_recall(c, o, q["state"] or "")?
+	at := __oauth_places(o)?
+	// RFC 9207: a code of another provider is not for this one.
+	if o.user_url == "" {
+		said := q["iss"] or ""
+		if (has(q, "iss") && said != o.issuer) || (said == "" && (at.authorization_response_iss_parameter_supported or false)) { fail "oauth: the answer is of another provider" }
+	}
+	if has(q, "error") {
+		if q["error"] == "access_denied" { fail "oauth: the sign-in was cancelled" }
+		fail "oauth: the provider refused: ${__oauth_word(q["error"])}"
+	}
+	code := q["code"] or ""
+	if code == "" || len(code) > 4096 { fail "oauth: no code in the answer" }
+	form := {"grant_type": "authorization_code", "code": code, "redirect_uri": o.back, "code_verifier": __oauth_part(flow.secret, "verifier")}
+	got := __oauth_ask(o, at, form)?
+	user := OauthUser{next: flow.next}
+	__oauth_take(user, got)
+	if o.user_url != "" {
+		__oauth_look(o, user)?
+	} else {
+		claims := __oauth_claims(o, got.id_token or "", unix_time())?
+		if !same_text(__oauth_text(claims, "nonce"), __oauth_part(flow.secret, "nonce")) { fail "oauth: the token belongs to another sign-in" }
+		__oauth_at_hash(claims, user.token)?
+		__oauth_who(o, user, claims)
+	}
+	return user
+}
+
+// Gets new tokens for a user of oauth_finish whose token has ended, or will soon, and puts them
+// into user. Fails when the provider has ended the access: the visitor has to sign in again.
+fn oauth_refresh(o Oauth, user OauthUser) ! {
+	if user.refresh == "" { fail "oauth: there is nothing to renew with; ask for the scope offline_access" }
+	at := __oauth_places(o)?
+	got := __oauth_ask(o, at, {"grant_type": "refresh_token", "refresh_token": user.refresh})?
+	if t := got.id_token {
+		if o.user_url == "" {
+			claims := __oauth_claims(o, t, unix_time())?
+			if __oauth_id(o, __oauth_text(claims, "sub")) != user.id { fail "oauth: the new token is for somebody else" }
+		}
+	}
+	__oauth_take(user, got)
+}
+
+// Ends the session here, and sends the visitor to the provider's page that ends the one there,
+// if it has such a page. next is the path of this site to come back to; it has to be registered
+// with the provider as a whole address.
+fn oauth_logout(c Ctx, o Oauth, next str) Response {
+	web_logout(c)
+	to := __oauth_path(next)
+	if o.user_url != "" { return web_redirect(c, to) }
+	at := __oauth_places(o) catch e { return web_redirect(c, to) }
+	end := at.end_session_endpoint or ""
+	if end == "" { return web_redirect(c, to) }
+	site := o.back[..find_from(o.back + "/", "/", find(o.back, "://") + 3)]
+	return __oauth_away(c, end, {"client_id": o.client, "post_logout_redirect_uri": site + to})
+}
+
+fn __oauth_away(c Ctx, url str, q map[str]str) Response {
+	mark := "?"
+	if find(url, "?") >= 0 { mark = "&" }
+	return web_done(c, Response{status: 303, headers: {"Location": url + mark + query_text(q)}})
+}
+
+// ---- the way there and back ----
+// What has to be remembered between start and finish is one random secret for each sign-in, in
+// the session, which the visitor cannot read. State, nonce and the verifier of PKCE are made
+// from it, so that knowing one, such as the state in an address, tells nothing of the others.
+
+const __OAUTH_FLOWS = 3
+const __OAUTH_SECONDS = 600
+
+struct OauthFlow {
+	secret str
+	next str
+}
+
+fn __oauth_part(secret str, what str) str {
+	return base64url_encode(hmac_sha256(bytes(secret), bytes(what)))
+}
+
+// Which provider a sign-in was begun with: the answer of one must not pass for another's.
+fn __oauth_tag(o Oauth) str {
+	return base64url_encode(sha256(bytes("${o.issuer}\n${o.client}\n${o.back}"))[..9])
+}
+
+// A path of this site, "/" for anything else. Browsers drop tabs and line breaks from an address
+// and read \ as /, so none of them may be there.
+fn __oauth_path(s str) str {
+	bad := s == "" || s[0] != '/' || len(s) > 300 || (len(s) > 1 && s[1] == '/')
+	if bad || any(bytes(s), c => c <= 32 || c == 127 || c == '\\') { return "/" }
+	return s
+}
+
+fn __oauth_remember(c Ctx, o Oauth, next str) str {
+	secret := base64url_encode(random_bytes(24))
+	list := split(c.session["oauth"] or "", " ")
+	// Several tabs may be on their way; the oldest is forgotten.
+	list = list[max(len(list) - __OAUTH_FLOWS + 1, 0)..]
+	append(list, "${secret}.${unix_time()}.${__oauth_tag(o)}.${url_encode(__oauth_path(next))}")
+	c.session["oauth"] = trim(join(list, " "))
+	return secret
+}
+
+// The sign-in that a state belongs to. It is good once.
+fn __oauth_recall(c Ctx, o Oauth, state str) !OauthFlow {
+	bad := "oauth: this sign-in is not known here, or it took too long; begin again"
+	rest := make([]str, 0)
+	found := OauthFlow{}
+	for one in split(c.session["oauth"] or "", " ") {
+		p := split(one, ".")
+		if len(p) < 4 { continue }
+		if found.secret == "" && len(state) == 43 && same_text(__oauth_part(p[0], "state"), state) {
+			age := unix_time() - (parse_int(p[1]) or 0)
+			if p[2] == __oauth_tag(o) && age >= 0 && age <= __OAUTH_SECONDS { found = OauthFlow{secret: p[0], next: __oauth_path(url_decode(join(p[3..], ".")))} }
+			continue
+		}
+		append(rest, one)
+	}
+	if len(rest) == 0 { delete(c.session, "oauth") } else { c.session["oauth"] = join(rest, " ") }
+	if found.secret == "" { fail bad }
+	// The visitor could send the old cookie again.
+	if __oauth_used(c, state) { fail bad }
+	return found
+}
+
+// Counts a text that is good once, for as long as it could be used. True when it was here before.
+fn __oauth_used(c Ctx, once str) bool {
+	h := hmac_sha256(c.web.key, bytes("once|" + once))
+	tag := 0
+	for i in 0..8 { tag = (tag << 8) | h[i] }
+	return __http_count(tag, time_ms(), (__OAUTH_SECONDS + 60) * 1000) > 1
+}
