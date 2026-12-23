@@ -222,37 +222,56 @@ fn simplify(f ir.Func, o Opts) {
 }
 
 fn _simplify_clean(f ir.Func, o Opts) {
+	rounds_left := true
 	for _ in 0..4 {
 		found := propagated(f, o.consts, o.copies)
-		if !(o.dce && dce(f)) && found == 0 { break }
+		if !(o.dce && dce(f)) && found == 0 {
+			rounds_left = false
+			break
+		}
 		// Joined blocks show copies to each other.
-		if !cleanup(f) && found < 2 { break }
+		if !cleanup(f) && found < 2 {
+			rounds_left = false
+			break
+		}
 	}
+	// Whether a pass changed something since the last one that cleans up.
+	dirty := false
+	paths := Paths{}
 	if o.reuse {
 		if reuse(f) {
 			propagate(f, o.consts, o.copies)
 			dce(f)
+			dirty = true
 		}
-		if hoist(f) && reuse(f) {
+		if hoist_on(f, paths) && reuse(f) {
 			propagate(f, o.consts, o.copies)
 			dce(f)
+			dirty = true
+			paths.known = false
 		}
 	}
-	if o.ranges && ranges(f) && o.consts { propagate(f, o.consts, o.copies) }
-	if o.guards && guards(f) {
+	if o.ranges && find_ranges(f, paths) {
+		if o.consts { propagate(f, o.consts, o.copies) }
+		dirty = true
+		paths.known = false
+	}
+	if o.guards && guards_on(f, paths) {
 		propagate(f, o.consts, o.copies)
 		dce(f)
 		if o.reuse && reuse(f) { propagate(f, o.consts, o.copies) }
+		dirty = true
 	}
-	if o.strength { strength(f, o.divide) }
-	if o.addr { addr(f) }
-	if o.rc { rc(f) }
+	if o.strength && strength(f, o.divide) { dirty = true }
+	if o.addr && addr(f) { dirty = true }
+	if o.rc && rc(f) { dirty = true }
 	if o.peep {
-		forward(f)
-		fuse(f)
+		if forward(f) { dirty = true }
+		if fuse(f) { dirty = true }
 	}
 	// After forward, which leaves one instruction of `n += 1`.
-	if o.select { op_select(f, o.floats) }
+	if o.select && op_select(f, o.floats) { dirty = true }
+	if !dirty && !rounds_left { return }
 	if o.dce { dce(f) }
 	cleanup(f)
 }

@@ -302,16 +302,22 @@ fn first(order []int, set int) int {
 	return -1
 }
 
+// The machine register of u when it is one of a set, or -1.
+fn _near(s Scan, u int, allowed int) int {
+	if u < 0 { return -1 }
+	r := s.loc[u]
+	if r >= 0 && r < s.m.float_base && (allowed >> r) & 1 != 0 { return r }
+	return -1
+}
+
 // The machine register for v out of a set of free ones, or -1.
 fn pick(s Scan, v int, allowed int, caller []int, callee []int) int {
 	if allowed == 0 { return -1 }
 	h := s.hint_reg[v]
 	if h >= 0 && (allowed >> h) & 1 != 0 { return h }
-	for u in [s.hint_v[v], s.hint_op[v]] {
-		if u < 0 { continue }
-		r := s.loc[u]
-		if r >= 0 && r < s.m.float_base && (allowed >> r) & 1 != 0 { return r }
-	}
+	near := _near(s, s.hint_v[v], allowed)
+	if near < 0 { near = _near(s, s.hint_op[v], allowed) }
+	if near >= 0 { return near }
 	// Caller-saved first, then callee-saved registers the function already saves.
 	r := first(caller, allowed)
 	if r < 0 { r = first(callee, allowed & s.used) }
@@ -379,20 +385,21 @@ fn allocate_for(f ir.Func, m Machine) Alloc {
 			}
 		}
 		retire(s, active, starts[v])
-		// What the registers that hold something at the same time as v cost to move away.
 		free := m.allocatable & (avoid ^ -1)
 		permitted := free
-		cost := make([]int, m.float_base)
 		for a in active {
 			r := s.loc[a]
-			if (permitted >> r) & 1 != 0 && meet(s.ranges, a, v) {
-				free = free & ((1 << r) ^ -1)
-				cost[r] += s.weight[a]
-			}
+			if (free >> r) & 1 != 0 && meet(s.ranges, a, v) { free = free & ((1 << r) ^ -1) }
 		}
 		r := pick(s, v, free, caller, callee)
 		if r < 0 {
-			// No register is free: the cheapest of the candidates goes to the stack.
+			// No register is free: the cheapest of the candidates goes to the stack. This is what
+			// the registers that hold something at the same time as v cost to move away.
+			cost := make([]int, m.float_base)
+			for a in active {
+				k := s.loc[a]
+				if (permitted >> k) & 1 != 0 && meet(s.ranges, a, v) { cost[k] += s.weight[a] }
+			}
 			for k in 0..m.float_base {
 				if (permitted >> k) & 1 != 0 && (r < 0 || cost[k] < cost[r]) { r = k }
 			}

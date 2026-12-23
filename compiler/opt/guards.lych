@@ -214,6 +214,10 @@ fn og_plain(g Guard, v int) bool {
 // looked at, so a look fails only where the program is about to stop, or for numbers above
 // 2^31.
 fn guards(f ir.Func) bool {
+	return guards_on(f, Paths{})
+}
+
+fn guards_on(f ir.Func, paths Paths) bool {
 	useful := false
 	for b in f.blocks {
 		if b.depth == 0 { continue }
@@ -226,7 +230,7 @@ fn guards(f ir.Func) bool {
 		if check && !calls { useful = true }
 	}
 	if !useful { return false }
-	if l := op_loops(f) {
+	if l := loops_on(f, paths) {
 		n := len(f.blocks)
 		after := make([][]int, 0)
 		for _ in 0..n { append(after, []) }

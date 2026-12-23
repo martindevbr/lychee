@@ -383,8 +383,12 @@ fn find_defs(c Ranges, f ir.Func) {
 
 // What op_at needs to know about a function.
 fn new_ranges(f ir.Func) Ranges {
-	preds := op_preds(f)
-	c := Ranges{blocks: f.blocks, preds: preds, idom: dominators(f, preds), def_from: [], def_at: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, full: Range{lo: MIN, hi: MAX}}
+	return ranges_on(f, Paths{})
+}
+
+fn ranges_on(f ir.Func, p Paths) Ranges {
+	find_paths(f, p)
+	c := Ranges{blocks: f.blocks, preds: p.preds, idom: p.idom, def_from: [], def_at: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, full: Range{lo: MIN, hi: MAX}}
 	find_defs(c, f)
 	return c
 }

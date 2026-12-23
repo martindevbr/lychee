@@ -145,11 +145,14 @@ fn texts(p Prog, roots []int) {
 		if !keep[i] || i == t.print || i == t.println { continue }
 		if f := of {
 			for b in 0..len(f.blocks) {
+				prints := false
 				for n in f.blocks[b].insts {
+					if n.op == ir.IR_CALL && (n.x == t.print || n.x == t.println) { prints = true }
 					// Something else fills the buffer, or prints through a value.
 					if n.op == ir.IR_STOREG && n.x == on && n.a != 0 { return }
 					if n.op == ir.IR_FNADDR && (n.x == t.print || n.x == t.println) { return }
 				}
+				if !prints { continue }
 				if c := _chain(t, i, f, b) {
 					if len(c.calls) > 0 { append(chains, c) }
 				} else {

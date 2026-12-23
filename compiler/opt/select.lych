@@ -6,7 +6,6 @@ import "../ir"
 // `if x > limit { n += 1 }`: the condition is 0 or 1, and that is added. A processor guesses
 // each jump, and a wrong guess costs as much as twenty additions.
 fn op_select(f ir.Func, floats bool) bool {
-	nuse := use_counts(f)
 	npred := make([]int, len(f.blocks))
 	for b in f.blocks {
 		last := op_last(b)
@@ -14,16 +13,18 @@ fn op_select(f ir.Func, floats bool) bool {
 		if last.op == ir.IR_BR { npred[last.y] += 1 }
 	}
 	changed := false
+	made := make([]ir.Inst, 0)
 	for b, blk in f.blocks {
 		br := op_last(blk)
 		if br.op != ir.IR_BR || br.x == br.y { continue }
 		yes := arm(f, br.x, b, npred)
 		no := arm(f, br.y, b, npred)
+		if yes == none && no == none { continue }
 		to := -1
-		made := make([]ir.Inst, 0)
+		cut(made, 0)
 		drop := 1
 		if floats {
-			to = op_floats(f, blk, arm(f, br.x, b, npred), arm(f, br.y, b, npred), nuse, made)
+			to = op_floats(f, blk, arm(f, br.x, b, npred), arm(f, br.y, b, npred), made)
 			if to >= 0 { drop = 2 }
 			if to < 0 { to = steps(f, blk, yes, no, made) }
 		}
@@ -60,12 +61,12 @@ fn op_select(f ir.Func, floats bool) bool {
 
 // The same for floats, in a block that ends with `t = x < y; if t`: where both ways lead, with
 // the operations to put in made, or -1. A comparison with <= gives the other one of two zeros.
-fn op_floats(f ir.Func, blk ir.Block, yes ?ir.Block, no ?ir.Block, nuse []int, made []ir.Inst) int {
+fn op_floats(f ir.Func, blk ir.Block, yes ?ir.Block, no ?ir.Block, made []ir.Inst) int {
 	n := len(blk.insts)
 	br := blk.insts[n - 1]
 	if n < 2 || br.sub > ir.CC_NE || br.b != 0 { return -1 }
 	cmp := blk.insts[n - 2]
-	if cmp.op != ir.IR_BIN || cmp.sub != ir.IB_FSET || br.a != ir.reg(cmp.d) || nuse[cmp.d] != 1 || (cmp.x != ir.CC_LT && cmp.x != ir.CC_GT) { return -1 }
+	if cmp.op != ir.IR_BIN || cmp.sub != ir.IB_FSET || br.a != ir.reg(cmp.d) || (cmp.x != ir.CC_LT && cmp.x != ir.CC_GT) || use_counts(f)[cmp.d] != 1 { return -1 }
 	if br.sub == ir.CC_EQ {
 		t := yes
 		yes = no

@@ -8,6 +8,7 @@ import "../ir"
 //   instruction in between can run other code, write raw memory or release anything. A
 //   store to an element or a field writes no count.
 fn rc(f ir.Func) bool {
+	if !any(f.blocks, b => any(b.insts, i => i.op == ir.IR_RETAIN || i.op == ir.IR_RELEASE)) { return false }
 	buf := buffers(f)
 	ndef := def_counts(f)
 	fixed := make([]bool, f.nv)
