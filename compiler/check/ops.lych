@@ -26,6 +26,8 @@ fn ck_make(c Ck, t int, un U, pos int) tree.TE {
 		TeInt(v) { zero = v == 0 }
 		else { }
 	}
+	// n empty texts, which nothing can change, so they may be the same one.
+	if elem == tree.TY_STR && !zero { return te_call("__texts", [n, ck_here(c, pos)], t, pos) }
 	if tree.tt_is_ref(tt, elem) && !zero {
 		e := show(c, elem)
 		error(c, pos, "E012", "make([]${e}, n) with n > 0 would create empty references", "create it empty with `make([]${e}, 0)` and fill it with append, or use `[]?${e}`")
@@ -271,7 +273,15 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 			if op == "==" { return te_at(eq.k, tree.TY_BOOL, pos) }
 			return te_at(tree.TeUnary("!", eq), tree.TY_BOOL, pos)
 		}
-		error(c, pos, "E012", "cannot compare ${show(c, lt)} with ${show(c, rt)}", "both sides must have the same type")
+		fix := "both sides must have the same type"
+		match l.k {
+			// `(f() catch e { e }) == "bad x"`
+			TeCatch(_, _, _, _) {
+				if rt == tree.TY_STR { fix = "to test the message of an error write `error_of(f(x)) == \"...\"`" }
+			}
+			else { }
+		}
+		error(c, pos, "E012", "cannot compare ${show(c, lt)} with ${show(c, rt)}", fix)
 		return te_at(tree.TeBinary(op, l, r), tree.TY_BOOL, pos)
 	}
 	if cmp_op(op) && lt == tree.TY_STR && rt == tree.TY_STR {

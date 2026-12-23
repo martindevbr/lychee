@@ -321,6 +321,14 @@ fn expected_inst(c Ck, expect int, en str) str {
 	return ""
 }
 
+// The keys and values of `{}`.
+fn empty_map(args []U) bool {
+	match args[0].k {
+		UList(items) { return len(items) == 0 }
+		else { return false }
+	}
+}
+
 // Expressions that take their type from where they are used: function literals, the
 // variants without values of generic enums, and lists of them. In a call they are checked
 // after the other arguments, with the parameter type as the expected type.
@@ -350,6 +358,8 @@ fn deferrable(c Ck, u U) bool {
 			}
 		}
 		UCall(n, args) {
+			// `{}` takes its types from where it is used.
+			if n == "__map_of" { return empty_map(args) }
 			// A variant such as `Ok(1)` of `enum Result[T, E]`, whose values do not tell E.
 			vn := resolve(c, n)
 			if var_type(c, n) < 0 && has(c.variants, vn) && has(c.genums, c.variants[vn].en) {

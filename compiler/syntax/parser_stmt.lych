@@ -127,6 +127,12 @@ fn stmt_kind(p Parser) !Sk {
 		if !eat_at(p, '=') { expect_sym(p, ":=")? }
 		return StLet(name, annot, expr(p)?)
 	}
+	// `_ = f()?` only runs the call.
+	if is_ident(p, "_") && (peek_at(p, 1).sym == '=' || tok_is_sym(peek_at(p, 1), ":=")) {
+		next(p)
+		next(p)
+		return StExpr(expr(p)?)
+	}
 	if is_ident(p, "elif") || is_ident(p, "elsif") { fail px_fail(p, "unknown keyword", "write `else if`") }
 	if is_ident(p, "switch") {
 		n := peek_at(p, 1)
@@ -185,6 +191,7 @@ fn px_bind(p Parser) !str {
 fn px_if(p Parser) !Sk {
 	bind := px_bind(p)?
 	c := px_cond(p)?
+	if at_sym(p, ';') { fail px_fail(p, "an `if` has one condition", "write `${bind} := ...` on the line above, then `if condition { }`") }
 	then := block(p)?
 	// `else` may sit on the line after the closing brace.
 	save := p.i

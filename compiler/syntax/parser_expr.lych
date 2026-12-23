@@ -360,6 +360,7 @@ fn primary(p Parser) !Expr {
 		expect_sym(p, ")")?
 		return node(p, t, ExParen(e))
 	}
+	if t.sym == '[' && list_literal_ahead(p) { return list_literal(p, t)? }
 	if t.sym == '[' {
 		saved := p.no_struct
 		p.no_struct = false

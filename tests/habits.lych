@@ -230,3 +230,159 @@ test "a variant with the name of its generic enum" {
 	xs.push(Reply.Empty)
 	assert xs[0] == Reply.Empty
 }
+
+const LEVELS = ["DEBUG", "INFO", "WARN"]
+const RATES = [1, 2.5, -3]
+const GRID = [[1, 2], [3, 4]]
+const FLAGS = []bool{true, false}
+
+test "a const that is a list" {
+	assert LEVELS[1] == "INFO" && len(LEVELS) == 3 && contains(LEVELS, "WARN")
+	assert RATES == [1.0, 2.5, -3.0] && GRID[1][0] == 3 && FLAGS == [true, false]
+	n := 0
+	for i, l in LEVELS { n += i * len(l) }
+	assert n == 12 && LEVELS[1..] == ["INFO", "WARN"]
+	// A variable has a list of its own.
+	xs := LEVELS
+	append(xs, "x")
+	ys := GRID
+	ys[0][0] = 9
+	assert len(LEVELS) == 3 && len(xs) == 4 && GRID[0][0] == 1 && ys[0][0] == 9
+}
+
+fn level_at(i int) !str {
+	for k, l in LEVELS {
+		if k == i { return l }
+	}
+	fail "no ${LEVELS[0]} at ${i}"
+}
+
+fn level_of(out chan str) {
+	for i in 0..4 { send(out, level_at(i) or join(LEVELS, "/")) }
+	close(out)
+}
+
+test "a const list in threads and beside errors leaves nothing behind" {
+	before := live_objects()
+	for round in 0..20 {
+		out := make(chan str, 1)
+		t := spawn(level_of, out)
+		got := make([]str, 0)
+		for l in out { append(got, l, "${round}") }
+		wait(t)
+		assert len(got) == 8 && got[6] == "DEBUG/INFO/WARN"
+		assert error_of(level_at(7)) == "no DEBUG at 7"
+	}
+	assert live_objects() == before
+}
+
+fn pair() ([]int) { return []int{1, 2} }
+
+fn first(xs []Point) !([]Point) {
+	if len(xs) == 0 { fail "none" }
+	return []Point{xs[0]}
+}
+
+test "list literals written as in Go" {
+	assert []str{"a", "b"} == ["a", "b"] && pair() == [1, 2]
+	fs := []float{1, 2}
+	assert fs[0] / 2 == 0.5
+	ps := []Point{}
+	append(ps, Point{x: 1}, Point{x: 2, y: 3})
+	assert first(ps)?[0].x == 1 && len(ps) == 2 && error_of(first([])) == "none"
+	n := 0
+	for r in [][]int{
+		[]int{1, 2},
+		[]int{3},
+	} { n += sum(r) }
+	assert n == 6
+	fns := []fn(int) int{x => x + 1, x => x * 2}
+	assert fns[1](4) == 8
+}
+
+struct Counter {
+	n int
+	seen map[str]int
+	held ?[]Point
+}
+
+fn tick(c Counter) int {
+	c.n += 1
+	return c.n - 1
+}
+
+fn total(m map[str]int) int {
+	n := 0
+	for _, v in m { n += v }
+	return n
+}
+
+test "several values for append, all worked out before the first goes in" {
+	xs := [7]
+	append(xs, len(xs), len(xs))
+	assert xs == [7, 1, 1]
+	xs = append(xs, xs[0], xs[1] + 1)
+	assert xs == [7, 1, 1, 7, 2]
+	m := {"a": [1]}
+	append(m["a"], 2, 3, 4)
+	assert m["a"] == [1, 2, 3, 4]
+	fs := [0.5]
+	fs.append(1, 2)
+	assert fs == [0.5, 1.0, 2.0]
+	b := bytes("a")
+	append(b, 'b', 99)
+	assert str(b) == "abc"
+}
+
+test "a call in the target of += runs once" {
+	c := Counter{}
+	xs := [10, 20, 30]
+	xs[tick(c)] += 1
+	xs[tick(c) + 0] *= 2
+	xs[tick(c)]++
+	assert xs == [11, 40, 31] && c.n == 3
+	c.seen["a"] = 0
+	c.seen[lower("A")] += 5
+	c.seen[lower("A")] -= 2
+	assert c.seen == {"a": 3}
+	cs := [c]
+	cs[tick(c) - 3].n += 10
+	assert c.n == 14
+}
+
+test "an empty map that takes its types from where it is used" {
+	assert total({}) == 0 && total({"a": 1}) == 1
+	c := Counter{seen: {}}
+	c.seen = {}
+	c.seen["x"] = 1
+	assert len(c.seen) == 1
+	var m map[int]str = {}
+	assert len(m) == 0
+}
+
+test "a name for a result that nobody needs, bytes by number, empty texts" {
+	c := Counter{}
+	_ = tick(c)
+	_ := tick(c)
+	assert c.n == 2 && '\x41' == 'A' && '\x22' == '"' && int('\xfF') == 255
+	cells := make([]str, tick(c) + 1)
+	cells[1] = "q${c.n}"
+	assert cells == ["", "q3", ""]
+	assert len(make([]str, c.n - 3)) == 0
+}
+
+test "these forms leave nothing behind" {
+	before := live_objects()
+	for i in 0..20 {
+		c := Counter{seen: {}, held: []Point{Point{x: i}}}
+		if held := c.held { append(held, Point{x: 1}, Point{x: 2}) }
+		c.seen["k"] = i
+		c.seen[lower("K")] += total({})
+		_ = first(c.held or [])?
+		_ = error_of(first([]))
+		cells := make([]str, i)
+		for k in 0..i { cells[k] = "${LEVELS[k % 3]} ${GRID[1]}" }
+		assert len(join(cells, "")) >= i
+	}
+	assert live_objects() == before
+}

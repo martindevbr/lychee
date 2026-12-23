@@ -32,12 +32,32 @@ fn act_in_place(c Ck, e tree.TE, pos int) tree.TE {
 	}
 }
 
+// `m[f(x)] += v`: what the calls give is kept in variables, so that they run once:
+// `if true { i := f(x); m[i] = m[i] + v }`.
+fn assign_once(c Ck, target U, op str, value U, pos int) tree.TS {
+	lets := make([]US, 0)
+	keep := (u U, name str) => {
+		if !has_call(u) { return u }
+		append(lets, US{k: UsLet(name, none, u), pos: pos})
+		return U{k: UIdent(name), pos: u.pos}
+	}
+	at := target.k
+	match target.k {
+		UIndex(o, i) { at = UIndex(keep(o, "#of"), keep(i, "#at")) }
+		UField(o, n) { at = UField(keep(o, "#of"), n) }
+		else { }
+	}
+	place := U{k: at, pos: target.pos}
+	append(lets, US{k: UsAssign(place, U{k: UBinary(op, place, value), pos: pos}), pos: pos})
+	return ck_stmt(c, US{k: UsIf(U{k: UBool(true), pos: pos}, lets, []), pos: pos})
+}
+
 fn assign(c Ck, target U, value U, pos int) tree.TS {
 	tt := c.tt
 	if has_call(target) {
 		match value.k {
 			UBinary(op, l, r) {
-				if has_call(l) && l.pos == target.pos { error(c, pos, "E019", "compound assignment target contains a call", "store the call result in a variable first") }
+				if has_call(l) && l.pos == target.pos { return assign_once(c, target, op, r, pos) }
 			}
 			else { }
 		}
@@ -95,6 +115,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 		}
 		UIndex(uo, ui) {
 			obj := ck_expr(c, uo)
+			keeps_const(c, uo, obj, pos)
 			idx := ck_expr(c, ui)
 			ot := obj.ty
 			if late {
@@ -172,7 +193,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 // is not assigned.
 fn same_change(e tree.TE, t tree.TE) bool {
 	match e.k {
-		TeCall(n, a) { return in_place(n) != "" && len(a) > 0 && te_same_place(t, a[0]) }
+		TeCall(n, a) { return (in_place(n) != "" || starts_with(n, "__append_all")) && len(a) > 0 && te_same_place(t, a[0]) }
 		else { return false }
 	}
 }

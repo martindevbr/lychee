@@ -62,6 +62,25 @@ fn ck_embed(c Ck, args []tree.TE, pos int) tree.TE {
 	}
 }
 
+// `append(xs, a, b)`: all values are worked out before the first goes into the list.
+fn append_many(c Ck, args []tree.TE, pos int) tree.TE {
+	xs := args[0]
+	more := make([]tree.TE, 0)
+	for v in args[1..] {
+		match call(c, "append", [xs, v], pos, false).k {
+			TeCall(n, a) {
+				append(more, a[1])
+				store_edges(c, te_base_local(xs), a[1], pos)
+			}
+			else { return ck_bad(pos) }
+		}
+	}
+	s := te_local(xs)
+	if s >= 0 { append(c.touched, s) }
+	us := [U{k: UDone(xs), pos: pos}, U{k: UDone(te_at(tree.TeList(more), xs.ty, pos)), pos: pos}]
+	return generic_call(c, "__append_all", us, [xs, te_at(tree.TeList(more), xs.ty, pos)], [false, false], pos, false, -1, [])
+}
+
 fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	tt := c.tt
 	// A local variable holding a function is called like a function.
@@ -159,6 +178,9 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		}
 		return te_at(tree.TeLen(a), tree.TY_INT, pos)
 	}
+	if name == "append" && n > 2 {
+		return append_many(c, args, pos)
+	}
 	if name == "append" {
 		if !arity(c, name, args, 2, "xs = append(xs, value)", pos) { return ck_bad(pos) }
 		xs := args[0]
@@ -172,6 +194,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		if t == tree.TY_ERR { return ck_bad(pos) }
 		fix := ""
 		if t == tree.TY_STR { fix = "strings are immutable; concatenate with \"\${a}\${b}\" or use a []byte with push" }
+		if tree.tt_is_opt(tt, t) && tree.tt_is_list(tt, tt.a[t]) { fix = "the list may be none: `if xs := value { append(xs, v) } else { value = [v] }`" }
 		error(c, pos, "E012", "append needs a slice, got ${show(c, t)}", fix)
 		return ck_bad(pos)
 	}

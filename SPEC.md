@@ -1,6 +1,6 @@
 # Lychee Lang 0.27
 
-A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough. When one is slow, `lychee profile f.lych a b` runs it and names the lines that take the time, with `--memory` before the file those that make the objects.
+A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough. `lychee profile f.lych a b` names the lines that take the time, `--memory` those that make objects.
 
 Do not draft or verify a program in your head: write the file straight away and run it. The compiler finds every slip at once, each with a `fix:` to apply, so a wrong guess costs one line.
 
@@ -71,7 +71,7 @@ test "lookup" {
 
 ## Where it differs
 
-- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`), multiple return values, or `a, b = b, a`.
+- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`, also of a list), multiple return values, or `a, b = b, a`.
 - `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except one that is a struct or an enum. `{"a": 1, "b": 2}` is a map, an empty one `make(map[str]int)`. There is no `+` on lists and no step in `for`.
 - Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, except cycles of references: link those by index.
 - `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
@@ -88,7 +88,7 @@ A function whose return type starts with `!` (`!int`, or `!` alone) can `fail "m
 
 ```
 v := f()?                    // pass the error up, in a function with `!` or a test
-v := f() or 0                // a default
+v := f() or 0                // a default; also `or break`, `or continue`, `or return x`
 v := f() catch e { return }  // e is the message; the block leaves (return, fail, continue, exit) or ends with a value
 ```
 
@@ -119,7 +119,7 @@ replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)
 contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if absent     find_from(s, sub, start)
 chr(b) str  bytes(s) []byte    push(buf, s) adds text to a []byte, str(buf) at the end: for long texts, where s += t is slow
 time_ms()  unix_time()  sleep(ms)
-embed("file.txt") str    a file read when the program is compiled, relative to the source file
+embed("file.txt") str    read when the program is compiled
 run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err     run("a | b")    a line for the shell
 ```
 
@@ -162,7 +162,7 @@ run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    e
 
 ### packages
 
-`import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
+`import "file.lych"` adds the public names of a file and of the files it imports; files may import each other. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
 
 `import "shop/stock"`, a directory, is a package: its files share their names without imports, and others write `stock.take(x)`, `stock.Item{...}`. `_names` stay in the package. A few files need no packages.
 
