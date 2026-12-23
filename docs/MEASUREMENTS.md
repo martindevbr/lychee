@@ -30,7 +30,7 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
 | CPU-parallel (primes, 12 threads) | 0.21 s | 9.3 s (processes) | 0.21 s | level with Rust on both systems |
 | Build of a small program, Windows, with 0.21 | 16 to 21 ms | none | 0.4 s | the whole process, by [build_time.py](bench/build_time.py); 11 ms on Linux for hello |
-| Hello world executable, Windows | 1.024 KB, the floor of the format in its normal form | none | 130 KB | 23 KB in 0.17; [how the others were built](measurements/size.md) |
+| Hello world executable, Windows | 1,024 bytes, the floor of the format in its normal form | none | 130 KB | 23 KB in 0.17; [how the others were built](measurements/size.md) |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
 | **Numbers** | | | | |
 | Largest error of the math functions, in units of the last place | 0.5 to 0.9; 1.3 for `atan2`, 2.0 for `sinh` and `tanh` | 0.5 to 1 (C library) | 0.5 to 1 | level; it was up to 4, and wrong on large arguments |
@@ -49,11 +49,11 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | Commits per second, each synced to disk, with 0.21 | 2,010 | 2,020 (WAL), 445 (default) | not measured | level with SQLite's WAL mode; 0.20 was 1.24 times slower |
 | Rows with an indexed field, inserted in one transaction | 0.143 s | 0.161 s | not measured | 1.13 times faster |
 | **Reach** | | | | |
-| Systems | Windows, Linux, WebAssembly, two ESP32 chips | many | many | behind |
-| Language tests passing | 411 on each system (386 language and library, 25 of the compiler in Lychee) | | | |
+| Systems | Windows, Linux (x86-64, ARM64), WebAssembly, two ESP32 chips | many | many | behind |
+| Language tests | the numbers of each run are in the [CI](https://github.com/martindevbr/lychee/actions) | | | |
 | Compiler written in Lychee itself | the whole compiler, with its commands and the language server; it builds itself | | | met; each release is built by the one before |
 
-The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one desktop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](measurements/database.md) has the details.
+The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one desktop. The database figures are medians of five runs in turns on the same desktop, Linux; [Database](measurements/database.md) has the details.
 
 **Speed against more languages.** The same five programs in every language available on one desktop, as median times of 21 runs of the whole process on one core (start-up included); the fastest of each row is in bold. Windows has no C compiler here and the Linux side (WSL 2) has no Go, so those cells are empty. [Speed against more languages](measurements/speed.md#speed-against-more-languages) has the method.
 
@@ -84,27 +84,27 @@ How many times better or worse Lychee does than the best other language measured
 
 ![Calls and arithmetic](charts/numbers.svg)
 
-Recursive calls and a loop over a list: Lychee takes 1.1 times the Rust time, and 1.6 times the time of C built by gcc.
+Recursive calls and a loop over a list: Lychee is 1.3 to 1.5 times faster than Rust, and level with C built by gcc.
 
 ![Allocation](charts/trees.svg)
 
-Building and dropping millions of small tree nodes: Lychee is level with C and `malloc`, ahead of Go, and 2.2 to 6 times faster than Rust with `Box`.
+Building and dropping millions of small tree nodes: Lychee is 1.2 times faster than C with `malloc` built by gcc, 1.6 times faster than Go, and 2.3 to 6.6 times faster than Rust with `Box`.
 
 ![Text and maps](charts/words.svg)
 
-Formatting, splitting and counting strings in a hash map: Lychee is ahead of every other language on Windows; on Linux Rust is 1.1 times faster and C 2.1 times.
+Formatting, splitting and counting strings in a hash map: Lychee is ahead of every other language on Windows; on Linux C is 1.07 times faster, a tie.
 
 ![Closures and generics](charts/pipeline.svg)
 
-Filter, map, fold and sort with function literals: Rust is 1.1 to 1.5 times faster than Lychee, which is ahead of C, Go, Java, JavaScript and Python.
+Filter, map, fold and sort with function literals: level with Rust on Windows (4% behind) and 1.4 times faster on Linux; the C program sorts with `qsort`, which costs it most of its time.
 
 ![Start-up](charts/hello.svg)
 
-The time to run a program that prints one line, which every other speed figure includes: on Linux native programs take about a millisecond, Java 27 and Node 86.
+The time to run a program that prints one line, which every other speed figure includes: on Linux native programs take about a millisecond, most of it the script that starts them ([size.md](measurements/size.md#time-to-start)), Java 24 and Node 82.
 
 ![CPU-parallel](charts/parallel.svg)
 
-Counting primes on 1 and 12 threads: with 12, Rust, C and Go are ahead of Lychee, by 1.1 to 1.5 times.
+Counting primes on 1 and 12 threads: with 12, Lychee, Rust and C are level, within 10%.
 
 ![Tokens](charts/tokens.svg)
 
@@ -116,7 +116,7 @@ Requests per second of a small HTTP server: Lychee is ahead of a Rust server wri
 
 ![Database](charts/database.svg)
 
-std/db against SQLite driven from Python: faster on most operations, slower on commits one by one and on inserting indexed rows.
+std/db against SQLite driven from Python: faster on most operations, level on commits one by one.
 
 
 ## Parts
@@ -134,8 +134,9 @@ Each part is a file of `docs/measurements/`; open only the one you need.
 | [Speed, build time and size](measurements/speed.md#speed-build-time-and-size) | Four programs, each also written in Rust and built with `rustc -C opt-level=3`. |
 | [Speed against more languages](measurements/speed.md#speed-against-more-languages) | The four programs above, the primes of CPU-parallel work and a hello world were also written in C, Go, Java, JavaScript and Python, next to the Rust versions, all in docs/bench |
 | [HTTP client](measurements/http-client.md) | A local server (docs/bench/http_server.lych) answers each GET with 1 KB. |
-| [HTTPS and cryptography](measurements/crypto.md) | Ryzen 5 5600GT, 21 December 2026, while other programs used half of the machine or more, so rounds differ by up to a factor of 1.7 and only the direction is certain. |
+| [HTTPS and cryptography](measurements/crypto.md) | The https server against nginx, the client against Python, the ciphers against OpenSSL. |
 | [Numbers and algorithms](measurements/numbers.md) | After 0.11 the numbers and the algorithms of the library were checked against Python and measured. |
 | [Big integers, fractions, decimals and time zones](measurements/exact-numbers.md) | std/big, std/decimal and std/time against Python: differences found, speed, tokens. |
-| [Linear algebra and solvers](measurements/linalg.md) | Without the machine code (as on a processor without FMA) `matmul` of 1000 rows takes 228 ms and `solve` 116 ms. |
-| [Database](measurements/database.md) | With a million keys (one run each, WAL for SQLite) |
+| [Linear algebra and solvers](measurements/linalg.md) | std/linalg and std/solve against NumPy and SciPy: cycles, accuracy, tokens. |
+| [Size of small programs](measurements/size.md) | Hello world and larger programs in bytes, and the time to start, against C, Rust and Go. |
+| [Database](measurements/database.md) | std/db against SQLite, by operation. |

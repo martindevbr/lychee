@@ -6,7 +6,7 @@
 
 **What there is:** damaged programs against recorded answers, random loops, floats and shared lists with and without each pass and on each target, planted errors, the checking mode.
 
-**What is missing:** larger applications. Each library of [the plan](PLAN.md) brings one real program that uses it, kept under `examples/` and run on both systems in CI. Whole random programs that mix features run in every way since 0.27 (`tests/tools/fuzz_programs.py`); they do not yet have `select`, `recv` with a time limit, `import ... as`, NaN and infinity. For everything that keeps data: errors of the system injected at each call, with the program going on afterwards.
+**What is missing:** larger applications. The examples are small, and only the compiler itself is a large program. Whole random programs that mix features run in every way since 0.27 (`tests/tools/fuzz_programs.py`); they do not yet have `select`, `recv` with a time limit, `import ... as`, NaN and infinity. For everything that keeps data: errors of the system injected at each call, with the program going on afterwards.
 
 ## 12.3 Windows thread pointer risk (P3, S)
 

@@ -151,7 +151,7 @@ fn function(g native.Gen, i int, f ir.Func, listing bool) {
 	info := native.info(g, f, XV_BASES + 1)
 	e := emit(g, f, al, info)
 	short := short_jumps(e.a)
-	if opt.op_any(short) { shrink(e.a, short) }
+	if opt.op_any(short) || len(e.a.aligns) > 0 { shrink(e.a, short) }
 	a := e.a
 	// A function can end with a call that never returns, the report of an error. Its return
 	// address must still lie inside the function, or the stack trace takes it for the next.

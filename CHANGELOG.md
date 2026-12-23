@@ -4,6 +4,21 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.29.0
+
+Loops that were behind C and Rust, and WebAssembly programs that lose no output.
+
+- **Loops keep fewer index checks:** those that count down, binary searches, and loops that fill a new list. In our table a binary search takes 25 ns instead of 35 (gcc 30), an insertion sort 0.32 instead of 0.51 a step (gcc 0.36), the smallest and largest of a list 0.13 instead of 0.44 (Rust 0.29).
+- Short loops with vectors start without a wait of some 60 ns: a grid with rows of 12 numbers took 6.9 ns a step and takes 0.9.
+- WebAssembly in node: a program with threads no longer loses output when whoever reads it is slow.
+
+## 0.28.0
+
+Forms that models write first and that now simply work.
+
+- **Forms that models write first now work:** list literals as in Go (`[]int{1, 2}`), constants that are lists, several values for `append`, a call in the target of `+=` (it runs once), `{}` where the types are known from its use, `_ = f()`, `'\x41'`, `make([]str, n)` and a type in parentheses.
+- An error that ends a test says where in the test it came from. Several messages say more plainly what to write.
+
 ## 0.27.1
 
 Repairs in `std/db` for the rare moments when the system refuses something. Please update if a program of yours keeps data.

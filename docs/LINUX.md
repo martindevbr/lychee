@@ -8,7 +8,8 @@ Programs for ARM64 are made with `--target linux-arm64`; [ARM64.md](ARM64.md) ha
 
 - The whole language and the core library, with reference counting and the leak report of `lychee test`.
 - The whole standard library, with the same functions and the same error messages, https included.
-- `run`, `run_input`, `start`, `wait_proc`, `kill` and `exe_path`.
+- `run`, `run_input`, `start`, `wait_proc`, `kill` and `exe_path`, and std/proc.
+- `lychee profile`, on x86-64.
 - `args()`, `read_line()`, `env()`, `time_ms()`, `unix_time()`, `sleep()`, `random()`, `exit()`.
 - Runtime traps with the file and line, and the same exit codes (1 for an error out of `main` or a failed test, 2 for a trap, 4 when the system gives no memory).
 
@@ -70,12 +71,11 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - An end of the connection without `close_notify` is an error, on Windows too: somebody on the way could have cut the answer. It only shows with answers that give no length.
 - `run` and `start` use `fork` and `execve`: through `/bin/sh -c` for a text, directly for a list. Standard output and standard error of `run` are read with `poll`, so neither can fill up and block the command. A started command gets its own process group; `kill` and the end of the program send `SIGKILL` to that group.
 - While `run_input` writes to the command, `SIGPIPE` is ignored, so a command that stops reading does not end the program.
-- `std/db` uses `pread64`, `pwrite64`, `fsync` and `ftruncate`, and takes an exclusive `flock` on the database and its log. On Windows it uses `ReadFile` and `WriteFile` with an offset, `FlushFileBuffers`, `SetEndOfFile` and a `LockFileEx` lock on one byte far past the end of each file. Either lock only keeps a second `db_open` out; other programs can still read the files. After a new database file its directory is synced too.
+- `std/db` uses `pread64`, `pwrite64`, `fdatasync`, `fsync` and `ftruncate`, and takes an exclusive `flock` on the database and its log. On Windows it uses `ReadFile` and `WriteFile` with an offset, `FlushFileBuffers`, `SetEndOfFile` and a `LockFileEx` lock on one byte far past the end of each file. Either lock only keeps a second `db_open` out; other programs can still read the files. After a new database file its directory is synced too.
 
 ## Known limits
 
 - No macOS.
-- `read_file` asks the system for the file size first, as on Windows. Files that report size 0 but have content, such as those under `/proc`, read as empty.
 - Ctrl+C and SIGTERM end the program without flushing buffered output, unless it has called `stopping()`, which `http_serve` does. Output to a terminal is flushed at every line, so this matters only for redirected output.
 - Addresses are not memory: a list of 3 MB reserves 192 MB of them, so that it can grow in place, and `VmPeak` (`VIRT` in top) is then large while `RES` is what is used. Containers count what is used, and so does `vm.overcommit_memory=2`, where reserved pages without access are free. Only `ulimit -v` counts addresses, and under it much less is reserved.
 - A program that the system gives no memory ends with exit code 4 and `out of memory, MB asked for: 0000514` on standard error.

@@ -459,6 +459,9 @@ fn ov_enter(l OvLoop) {
 	}
 	insts = ov_apart(l, insts, places, depth)
 	from := l.at
+	parts := make([][]ir.VecOp, 0)
+	for r in 0..max(len(l.reds), 1) { append(parts, ov_part(l, r)) }
+	twice := len(l.reds) > 0 && all(parts, ops => ir.only_looks(ops)) && (len(parts) == 1 || !any(l.red_ops, o => o.op == ir.VP_COUNT))
 	for r in 0..max(len(l.reds), 1) {
 		args := [i, l.end]
 		for p in places { append(args, p) }
@@ -469,7 +472,7 @@ fn ov_enter(l OvLoop) {
 			out = l.reds[r]
 		}
 		d := reg(f)
-		append(f.vecs, ir.Vec{ops: ov_part(l, r), bases: len(l.bases), scalars: len(l.scalars), gathers: out >= 0})
+		append(f.vecs, ir.Vec{ops: parts[r], bases: len(l.bases), scalars: len(l.scalars), gathers: out >= 0, twice: twice})
 		append(insts, ir.Inst{op: ir.IR_CALL, sub: ir.OP_VECTOR, d: d, x: -1, y: out, c: len(f.vecs) - 1, args: args})
 		if r > 0 {
 			m := reg(f)

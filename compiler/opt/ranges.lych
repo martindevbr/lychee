@@ -25,6 +25,11 @@ fn less(c Ranges, x int, off int, length int, b int, k int, fuel int) bool {
 		return false
 	}
 	if x == ir.reg(length) { return off < 0 }
+	if ir.is_reg(x) {
+		for n, v in c.held_v {
+			if v == ir.num(x) && off <= c.held_off[n] { return true }
+		}
+	}
 	r := op_at(c, x, b, k)
 	l := op_at(c, ir.reg(length), b, k)
 	if sum_below(r.hi, off, l.lo) { return true }
@@ -34,6 +39,8 @@ fn less(c Ranges, x int, off int, length int, b int, k int, fuel int) bool {
 	from := c.def_from[v]
 	if c.def_from[v + 1] == from + 1 && c.def_at[from] != 0 {
 		if less_def(c, off, length, c.def_at[from] >> 32, (c.def_at[from] & 4294967295) - 1, fuel) { return true }
+	} else if less_shrinks(c, v, off, length, b, k, fuel) {
+		return true
 	}
 	// Through the tests on the way here.
 	t := b
@@ -82,6 +89,62 @@ fn less(c Ranges, x int, off int, length int, b int, k int, fuel int) bool {
 	return false
 }
 
+// The same for a register v with several writes: some take a constant away from it, and what each of
+// the others writes is below the length. Then it is below it all the time, like the index of a loop
+// that counts down.
+//
+// What another write takes may come from v itself, as the middle of a binary search does from its
+// upper end. While that write is looked at, v counts as below the length: the first value that is not
+// would need one before it. Only where the length is never read anew after any of the writes: else a
+// value from before could come back by way of another register, past all that is looked at here.
+fn less_shrinks(c Ranges, v int, off int, length int, b int, k int, fuel int) bool {
+	held := true
+	for n in c.def_from[v]..c.def_from[v + 1] {
+		at := c.def_at[n]
+		if at == 0 { return false }
+		db := at >> 32
+		dk := (at & 4294967295) - 1
+		if _shrinks(c, c.blocks[db].insts[dk], at, v) { continue }
+		if final(c, length, db, dk) { continue }
+		held = false
+		// Between the two places nothing may read the length anew.
+		if !steady(c, length, db, dk, b, k) { return false }
+	}
+	if held {
+		append(c.held_v, v)
+		append(c.held_off, off)
+	}
+	good := true
+	for n in c.def_from[v]..c.def_from[v + 1] {
+		at := c.def_at[n]
+		i := c.blocks[at >> 32].insts[(at & 4294967295) - 1]
+		if !_shrinks(c, i, at, v) && !less_def(c, off, length, at >> 32, (at & 4294967295) - 1, fuel) {
+			good = false
+			break
+		}
+	}
+	if held {
+		remove(c.held_v, len(c.held_v) - 1)
+		remove(c.held_off, len(c.held_off) - 1)
+	}
+	return good
+}
+
+// Whether instruction i, at the place `at`, writes v less a constant, without a way to wrap around.
+fn _shrinks(c Ranges, i ir.Inst, at int, v int) bool {
+	sa := step_at(c, i, at)
+	sb := sa >> 32
+	sk := (sa & 4294967295) - 1
+	s := c.blocks[sb].insts[sk]
+	if s.op != ir.IR_BIN || s.a != ir.reg(v) || ir.is_reg(s.b) { return false }
+	op := s.sub
+	if op == ir.IB_ADDO { return s.b < 0 }
+	if op == ir.IB_SUBO { return s.b > 0 }
+	if (op != ir.IB_ADD || s.b >= 0) && (op != ir.IB_SUB || s.b <= 0) { return false }
+	bounds(c, op, op_at(c, s.a, sb, sk), Range{lo: s.b, hi: s.b})
+	return bounds_fit(c)
+}
+
 // The part of `less` that goes through instruction k of block b, which computes x.
 fn less_def(c Ranges, off int, length int, b int, k int, fuel int) bool {
 	i := c.blocks[b].insts[k]
@@ -108,6 +171,7 @@ fn less_def(c Ranges, off int, length int, b int, k int, fuel int) bool {
 		}
 	} else if plain == ir.IB_SAR || plain == ir.IB_SHR || plain == ir.IB_DIV {
 		if s.lo < 0 || !konst || n.lo < 1 || n.lo >= 63 { return false }
+		if off <= 0 && (n.lo == 1) == (plain != ir.IB_DIV) && n.lo <= 2 && less_middle(c, i.a, off, length, b, k, fuel) { return true }
 	} else {
 		return false
 	}
@@ -117,6 +181,46 @@ fn less_def(c Ranges, off int, length int, b int, k int, fuel int) bool {
 		if !bounds_fit(c) { return false }
 	}
 	return less(c, i.a, next, length, b, k, fuel - 1)
+}
+
+// The part of `less` for half of a sum x + y, neither below 0: where the test on the way here says that
+// x < y, half of it is below y, and where it says x <= y, at most y.
+fn less_middle(c Ranges, sum int, off int, length int, b int, k int, fuel int) bool {
+	if !ir.is_reg(sum) { return false }
+	from := c.def_from[ir.num(sum)]
+	if c.def_from[ir.num(sum) + 1] != from + 1 || c.def_at[from] == 0 { return false }
+	sb := c.def_at[from] >> 32
+	sk := (c.def_at[from] & 4294967295) - 1
+	s := c.blocks[sb].insts[sk]
+	if s.op != ir.IR_BIN || s.sub != ir.IB_ADDO && s.sub != ir.IB_ADD || !ir.is_reg(s.a) || !ir.is_reg(s.b) { return false }
+	if op_at(c, s.a, sb, sk).lo < 0 || op_at(c, s.b, sb, sk).lo < 0 { return false }
+	if s.sub == ir.IB_ADD {
+		bounds(c, ir.IB_ADD, op_at(c, s.a, sb, sk), op_at(c, s.b, sb, sk))
+		if !bounds_fit(c) { return false }
+	}
+	// The two as they are at the sum. The one above both is looked for by the test into the block, or
+	// into the ones that it is reached through.
+	t := sb
+	for _ in 0..8 {
+		if len(c.preds[t]) == 1 {
+			p := c.preds[t][0]
+			last := len(c.blocks[p].insts) - 1
+			br := c.blocks[p].insts[last]
+			if br.op == ir.IR_BR && ((br.a == s.a && br.b == s.b) || (br.a == s.b && br.b == s.a)) {
+				cc := fact(br, t, s.a)
+				high := s.b
+				if cc == ir.CC_GT || cc == ir.CC_GE { high = s.a }
+				if cc >= ir.CC_LT && cc <= ir.CC_GE && unchanged(c, ir.num(s.a), t, sb, sk) && unchanged(c, ir.num(s.b), t, sb, sk) {
+					o := off
+					if cc == ir.CC_LT || cc == ir.CC_GT { o = wrapping_sub(off, 1) }
+					if less(c, high, o, length, p, last, fuel - 1) { return true }
+				}
+			}
+		}
+		if t == 0 || c.idom[t] == t { break }
+		t = c.idom[t]
+	}
+	return false
 }
 
 // A division or remainder by a power of two, at least 2: what the range pass can turn into

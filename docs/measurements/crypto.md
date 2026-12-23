@@ -41,7 +41,7 @@ Before, on 21 December:
 
 Desktop with a Ryzen 5 5600GT, 21 December 2026, median of three runs of 200 requests in turns, the server limited to X25519 (`-groups X25519`) so that both clients do the same key exchange: without that, OpenSSL 3.5 adds ML-KEM. The time is that of a whole request and includes the server's part and, for Python, its interpreter, so it does not say that the cryptography is faster than OpenSSL's: the next table does not. "Before" is the version without the work on public keys described below.
 
-The primitives alone ([crypto.lych](../bench/crypto.lych), [crypto.py](../bench/crypto.py)), the first four on 16 KB messages, same machine and day, WSL 2, median of three:
+The primitives alone, as they were before 0.20 ([crypto.lych](../bench/crypto.lych), [crypto.py](../bench/crypto.py)), the first four on 16 KB messages, same machine and day, WSL 2, median of three:
 
 | | Lychee before | Lychee | OpenSSL 3.5 (`openssl speed`) | OpenSSL from Python |
 |---|---|---|---|---|
@@ -79,4 +79,4 @@ A 200 MB file over https on Linux, from the server on one core with two threads 
 
 ### Instructions
 
-The ciphers and hashes use the AES, PCLMULQDQ, SHA and AVX2 instructions, and the public-key part and SHA-512 use plain 64-bit code with `mul` and `adc`, all through machine code made by [tools/gen_stubs.py](../../tools/gen_stubs.py). A check of an ECDSA signature on P-256 takes about 3,700 products of 4 limbs. The code for P-256 and X25519 is still 1.6 to 1.7 times slower than OpenSSL's, which uses the `mulx`, `adcx` and `adox` instructions of newer processors and a large table of the base point; RSA is 4 times slower, as it has no squaring of its own and sets up the modulus for every check.
+The ciphers and hashes use the AES, PCLMULQDQ, SHA and AVX2 instructions, and the public-key part and SHA-512 use plain 64-bit code with `mul` and `adc`, all through machine code made by [tools/gen_stubs.py](../../tools/gen_stubs.py). A check of an ECDSA signature on P-256 takes about 3,700 products of 4 limbs. That is the state of 0.17, in which the code for P-256 and X25519 was 1.6 to 1.7 times slower than OpenSSL's. Since 0.20 it uses the `mulx`, `adcx` and `adox` instructions where the processor has them, and a table of the base point; it was not compared with OpenSSL again, only as a whole handshake (above). RSA is 4 times slower, as it has no squaring of its own and sets up the modulus for every check.

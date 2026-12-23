@@ -183,6 +183,7 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 			}
 		}
 	}
+	if len(us) > 0 && contains(["append", "remove", "push", "sort", "sort_by", "sort_ints", "sort_strs", "reverse", "swap"], name) { keeps_const(c, us[0], args[0], pos) }
 	// Generic functions and the variants of generic enums infer their type arguments.
 	if has(c.gfuncs, name) { return generic_call(c, name, us, args, deferred, pos, fok, expect, []) }
 	if has(c.variants, name) && has(c.genums, c.variants[name].en) { return generic_variant(c, name, us, args, deferred, pos, expect) }
@@ -193,6 +194,29 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 		}
 	}
 	return call(c, name, args, pos, fok)
+}
+
+// An error when u, which is about to be changed, is a list of a const or inside one: every use
+// of a const makes the list anew, so the change would be lost.
+fn keeps_const(c Ck, u U, e tree.TE, pos int) {
+	name := ""
+	match e.k {
+		TeIndex(o, i) {
+			match u.k {
+				UIndex(uo, ui) { keeps_const(c, uo, o, pos) }
+				else { }
+			}
+		}
+		TeList(items) {
+			match u.k {
+				UIdent(n) { name = n }
+				UField(o, n) { name = n }
+				else { }
+			}
+		}
+		else { }
+	}
+	if name != "" { error(c, pos, "E019", "the const '${name}' cannot be changed", "copy it first: `xs := ${name}[..]`") }
 }
 
 // The type parameters still missing from b.
@@ -244,6 +268,10 @@ fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
 		want := expect
 		if tree.tt_is_opt(tt, want) { want = tt.a[want] }
 		if tree.tt_is_map(tt, want) { types = [tt.a[want], tt.b[want]] }
+	}
+	if len(types) == 0 && empty_map(us) {
+		error(c, pos, "E018", "an empty map needs its types", "write `make(map[str]int)`")
+		return ck_bad(pos)
 	}
 	args := make([]tree.TE, 0)
 	for i, u in us {
@@ -311,7 +339,16 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 			c.expect = subst_partial(c, gp[k], b, tps, pos)
 			before := len(c.diags)
 			args[k] = ck_expr(c, u)
-			if len(c.diags) > before { start_from(c, before, gp, args, deferred, tps) }
+			if len(c.diags) > before {
+				// With an argument in error the types that this literal asked for are missing.
+				for j, a in args {
+					if !deferred[j] && a.ty == tree.TY_ERR {
+						while len(c.diags) > before { remove(c.diags, len(c.diags) - 1) }
+						break
+					}
+				}
+				start_from(c, before, gp, args, deferred, tps)
+			}
 			unify(c, gp[k], args[k].ty, tps, b)
 		}
 	}

@@ -164,7 +164,11 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	if fallible { i.y = new_reg(l) }
 	i.args = vals
 	// What makes objects writes only where nothing was.
-	if idx >= 0 && (idx == cx.trap || contains(cx.alloc, idx)) { i.b = ir.IR_QUIET }
+	if idx >= 0 {
+		if idx == cx.trap || contains(cx.alloc, idx) { i.b = ir.IR_QUIET }
+		if cx.flags[idx] & LF_MAKES != 0 { i.b = ir.IR_QUIET | ir.IR_NEW_LIST }
+		if contains(cx.grow, idx) { i.b = ir.IR_GROWS }
+	}
 	emit(l, i)
 	if idx >= 0 && idx == cx.trap {
 		// It never returns: a way that ends here leads into no loop and changes nothing for what

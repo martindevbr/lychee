@@ -220,7 +220,7 @@ Text files up to 4 MB go out packed with gzip to browsers that take it. Pages do
 web_serve(port int, handler fn(Request, T) !Response, state T) !
 ```
 
-Like `http_serve(port, handler, state)`, but the handler runs on the calling thread, one request after the other, and `state` is never copied, so it may hold a `Db`. It returns after Ctrl+C or SIGTERM, as `http_serve` does: close the database after it. The workers of `http_serve` still read and write the connections, so a slow client holds a worker, not the handler. The price is that requests are answered one at a time. It fails when the port cannot be opened.
+Like `http_serve(port, handler, state)`, but the handler runs on the calling thread, one request after the other, and `state` is never copied, so what one request changes in it the next one sees. It returns after Ctrl+C or SIGTERM, as `http_serve` does: close the database after it. The workers of `http_serve` still read and write the connections, so a slow client holds a worker, not the handler. The price is that requests are answered one at a time. It fails when the port cannot be opened.
 
 ```
 struct App {

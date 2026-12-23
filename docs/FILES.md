@@ -34,15 +34,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
-| check/assign | 200 | Checks assignments and the forms that change a value in place |
-| check/call | 400 | Checks calls: the builtins, methods of other languages, and plain functions |
-| check/check | 430 | Name resolution and type checking |
-| check/expr | 550 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 560 | Checks function literals and calls of generic functions, variants and structs |
+| check/assign | 220 | Checks assignments and the forms that change a value in place |
+| check/call | 420 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/check | 460 | Name resolution and type checking |
+| check/expr | 580 | Checks expressions: names, literals, indexing, error handling |
+| check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/match | 280 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
-| check/ops | 290 | Checks `make`, fields, struct literals and operators |
+| check/ops | 300 | Checks `make`, fields, struct literals and operators |
 | check/page | 160 | Pages of std/template |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
@@ -52,7 +52,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/stmt | 440 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 240 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 320 | The parser's tree to the untyped tree that the checker reads |
-| check/types | 540 | Types as written to types of the table, and generic types: substitution, instances, unification |
+| check/types | 550 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 440 | Typed nodes, and conversions between types |
 | check_cases | 750 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 310 | Tests of the type checker written in Lychee |
@@ -87,7 +87,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 400 | The intermediate form between the typed tree and machine code |
-| ir/vectors | 230 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
+| ir/vectors | 240 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
 | ir_tests | 390 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 160 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
@@ -121,20 +121,21 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/fold | 480 | Passes: constants and copies, and dead code |
 | opt/guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt/guards_copy | 150 | Part of the pass guards: writes the copy of the loop and the look before it |
+| opt/hoist | 330 | Pass: work moved out of loops; the loops of a function, and the lists that it makes itself |
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
 | opt/opt | 360 | Passes over the intermediate form |
-| opt/ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
+| opt/ranges | 330 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
-| opt/reuse | 560 | Passes: values already at hand, and work moved out of loops |
+| opt/reuse | 350 | Pass: values already at hand |
 | opt/select | 230 | Pass: values chosen without a jump |
 | opt/strength | 330 | Passes: strength reduction, address folding and local rewrites |
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
-| opt/values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt/values | 520 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 520 | Pass: loops over lists, two or four turns at a time |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for opt_tests.lych and opt_vec_tests.lych |
-| opt_tests | 390 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 520 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 250 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
@@ -166,13 +167,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | syntax/ast | 290 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 280 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
-| syntax/lexer | 600 | Source text to tokens |
-| syntax/parser | 480 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/lexer | 500 | Source text to tokens |
+| syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
+| syntax/parser | 490 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 460 | Parser of expressions and calls |
-| syntax/parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
-| syntax/parser_stmt | 290 | Parser of statements and blocks |
+| syntax/parser_literal | 210 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| syntax/parser_stmt | 300 | Parser of statements and blocks |
 | syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
-| syntax/printer | 500 | Syntax tree back to canonical Lychee source |
+| syntax/printer | 510 | Syntax tree back to canonical Lychee source |
 | syntax/printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
@@ -191,11 +193,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
 | x64/crypto_code | 1030 | Written by tools/gen_stubs.py; do not edit |
-| x64/func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64/func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
-| x64/shrink | 110 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
-| x64/vec | 380 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
+| x64/shrink | 130 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
+| x64/vec | 430 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/x64 | 270 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | xt_tests | 400 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 | xtensa/emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
@@ -363,7 +365,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
 | prelude_heap | 420 | Core library: the heap |
 | prelude_large | 200 | Core library: large blocks of the heap, which grow in place |
-| prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_lists | 420 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 420 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 530 | Core library: map, filter, fold and sorting |

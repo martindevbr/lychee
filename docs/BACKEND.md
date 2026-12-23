@@ -161,8 +161,8 @@ Functions are optimized callees first. Each pass is a function over one `Func`, 
 8. **Overflow checks** (`ranges`), right after constant propagation. For each `AddO SubO MulO` it computes the range of both operands where they are read, and turns the instruction into the plain one when the exact result fits in 64 bits. The range of a register comes from all its writes: constants, byte and 4-byte loads, `Len` loads, `&` with a value that is not negative, shifts by constants, `%` and `/` by constants, comparisons, and the arithmetic of operands with known ranges (a checked result cannot leave the 64-bit range, since it would have stopped the program). A register whose only other write is `x = x + c` (checked, `c` constant) keeps the lowest of its other writes as lower bound: a loop counter. The copy `t = x + c; x = t`, as lowering writes it, counts as one. That is what removes the tests for 0 and -1 from `n % d` under `d = 3; while d * d <= n { ...; d += 2 }`: the primes of `docs/bench/parallel.lych` take what they take in Rust with one thread (1,550 ms and 1,557, before 1,684). Then the tests on the way narrow it: walking up the dominator tree from the use, every block entered from a single branch on `x < y`, `x <= c`, `x > y`, `x >= c`, `x == c` or `x < len` unsigned adds that bound, as long as no write of `x` can reach the use from the start of that block without passing it again (a backward search that stops at the block). `i + 1` under `while i < n`, `n - 1` under `if n > 0`, `i * 8` with `i` below a length, `c - 48` of a byte and `seed * 1103515245` with `seed` a remainder by 2^31 all lose their check. A budget on the searches keeps huge functions fast to compile. The same ranges turn `x / 2^k` and `x % 2^k` into one shift and one mask when `x` is never negative, where the general form needs five instructions to round a negative value toward zero.
 9. **Local rewrites** (`forward`, `fuse`). `t = a + b; x = t` becomes `x = a + b`, which turns `total = total + x` into one instruction on `total`. A comparison whose only use is the branch after it becomes a compare-and-branch.
 10. **Values at hand** (`reuse`), before the overflow checks. In a block, and in the blocks only it leads to, a computed or loaded value is taken from the register that has it, and a bounds check that already passed is dropped. What a store may change depends on the kinds of the two (`changes`): writing an element changes no length, no element address, no field and no reference; writing a reference changes only references; writing a plain field changes that field, by its offset, of any struct, and leaves the value stored at hand; writing raw memory may change all. A global that was read stays at hand until it is written or something is released. A call forgets everything, unless the function is known to write no element, field, length or global (`ir.IR_QUIET`): callees are finished first, so `opt.is_quiet` can tell. Over such a call the tests of an index that passed stay, with the length and the element address they are about, and hoisting treats it like a change of a count. So `t += m[xs[i]] + xs[i]` reads the length of `xs` once. The gain is small: 15% in a loop over a grid with a map, nothing in `words`, `pipeline` or the compiler.
-11. **Hoisting** (`hoist`), right after `reuse`. Lengths, element addresses and fields leave a loop that changes none of their kind, when every turn reads them before the loop can end elsewhere; multiplications and float operations leave it when their operands come from outside. Checked operations stay, since a loop that makes no turn must not stop the program.
-12. **Bounds checks** (`Ranges::below`, in `ranges`). The check of `xs[i]` goes away when `i` is never negative and `i < len` follows from the tests on the way there, through additions and subtractions that cannot wrap. `tests/tools/fuzz_loops.py` compares random programs with and without passes 8 and 10 to 14.
+11. **Hoisting** (`hoist`), right after `reuse`. Lengths, element addresses and fields leave a loop that changes none of their kind, when every turn reads them before the loop can end elsewhere; multiplications and float operations leave it when their operands come from outside. Checked operations stay, since a loop that makes no turn must not stop the program. A list that the function makes itself (`ir.IR_NEW_LIST`) is none that was there before: a loop that only appends to it keeps the lengths and element addresses of the others.
+12. **Bounds checks** (`Ranges::below`, in `ranges`). The check of `xs[i]` goes away when `i` is never negative and `i < len` follows from the tests on the way there, through additions and subtractions that cannot wrap. `tests/tools/fuzz_loops.py` compares random programs with and without passes 8 and 10 to 14. A register that only shrinks from its other writes is below a length when what they write is, so an index that counts down needs no check, unless the length is read anew on the way. The ends of a binary search and its middle depend on each other: while what is written to one of them is looked at, it counts as below the length itself, since the first value that is not would need another one before it. The same way of proof finds the registers that never are below 0 (`find_never_below`), which turns `(lo + hi) / 2` into one shift.
 13. **One look before a loop** (`guards`), after the bounds checks. See [below](#one-look-before-a-loop).
 14. **Values chosen without a jump** (`select`), after the local rewrites, which leave one instruction of `n += 1`. `if x < low { low = x }` and an inlined `min(a, b)` become `Min` or `Max`, which is a comparison and a conditional move. `if x > limit { n += 1 }` in a loop becomes `t = x > limit; n = n + t`, with the overflow check it had. An `if` with an `else`, as in a binary search, keeps its jump; gcc and Rust do the same there.
 
@@ -573,24 +573,23 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 
 `docs/bench/loops.lych` has fourteen loops as people write them, next to the same in C and Rust; `python docs/bench/loops.py` runs them in turns. Nanoseconds per step on Linux, lists of 4,000 numbers that fit in the first cache, one core. "Rust, checked" stops at an overflow as Lychee does (`-C overflow-checks=on`):
 
-| Loop | Before | Now | gcc -O2 | Rust | Rust, checked | What the others do that is not done here |
+| Loop | 0.13 | Now | gcc -O2 | Rust | Rust, checked | What the others do that is not done here |
 |---|---|---|---|---|---|---|
-| sum of a list, two forms | 0.21 | 0.13 | 0.24 | 0.06 | 0.22 | see *Sums* below |
-| smallest and largest | 0.64 | 0.43 | 0.43 | 0.25 | 0.28 | Rust: the same moves, several numbers in each turn |
-| count above a limit | 0.43 | 0.43 | 0.43 | 0.22 | 0.37 | Rust without checks: several numbers in each turn |
-| the same, numbers in no order | 2.73 | 0.43 | 0.43 | 0.23 | 2.71 | with checks, Rust jumps |
-| sieve | 1.88 | 1.80 | 1.27 | 1.73 | 1.75 | `[]bool` took 8 bytes for each element here and 1 there; it takes 1 now, and a sieve to 5 million runs in 0.3 of the time and a sixth of the memory |
-| matrix product, `xs[i * n + j]` | 1.03 | 0.56 | 0.35 | 0.49 | 0.86 | no checks of the product and the sum |
-| binary search | 36 | 36 | 29 | 22 | 24 | all have jumps; what makes the difference was not found |
-| words of a text | 0.61 | 0.61 | 0.34 | 0.42 | 0.48 | Rust: vectors. gcc: the count without a jump |
-| sum of a grid, `g[i][j]` | 0.51 | 0.19 | 0.29 | 0.12 | 0.28 | the same |
-| mean of four neighbors in a grid | 2.15 | 0.71 | 0.65 | 1.40 | 1.33 | |
-| product of two lists of float | 0.64 | 0.64 | 0.65 | 0.65 | 0.65 | |
-| `a[i] = a[i] + b[i]` | 0.61 | 0.47 | 0.40 | 0.27 | 0.41 | Rust without checks uses vectors |
-| running sum into a list | 0.43 | 0.32 | 0.27 | 0.31 | 0.43 | |
-| insertion sort | 0.46 | 0.49 | 0.34 | 0.48 | 0.38 | the loop counts down, so it keeps its checks |
+| sum of a list, two forms | 0.21 | 0.06 | 0.26 | 0.06 | 0.23 | |
+| smallest and largest | 0.64 | 0.13 | 0.45 | 0.29 | 0.29 | |
+| count above a limit | 0.43 | 0.05 | 0.46 | 0.23 | 0.50 | |
+| sieve | 1.88 | 1.48 | 1.33 | 1.56 | 1.82 | |
+| matrix product, `xs[i * n + j]` | 1.03 | 0.59 | 0.37 | 0.54 | 0.90 | no checks of the product and the sum; without the two additions for the addresses the loop takes just as long |
+| binary search | 36 | 25 | 30 | 25 | 25 | |
+| words of a text | 0.61 | 0.67 | 0.36 | 0.44 | 0.53 | Rust: vectors. gcc: a copy of the loop for each state of `inside`, which then needs no test |
+| sum of a grid, `g[i][j]` | 0.51 | 0.17 | 0.30 | 0.08 | 0.29 | Rust: no call for each row |
+| mean of four neighbors in a grid | 2.15 | 0.51 | 0.68 | 1.48 | 1.39 | |
+| product of two lists of float | 0.64 | 0.67 | 0.67 | 0.68 | 0.68 | |
+| `a[i] = a[i] + b[i]` | 0.61 | 0.38 | 0.41 | 0.28 | 0.58 | no check of the sum |
+| running sum into a list | 0.43 | 0.34 | 0.28 | 0.33 | 0.35 | |
+| insertion sort | 0.46 | 0.32 | 0.36 | 0.50 | 0.29 | |
 
-Differences below 10% are the place of the code in memory: the same binary search takes 33 or 36.
+Differences below 10% are the place of the code in memory. A loop of 33 to 64 bytes that lies across two lines of the cache took a quarter longer than within one (`words of a text`: 0.85 and 0.67), so such loops are laid into one line (`compiler/x64/shrink.lych`); others start at a multiple of 32 bytes.
 
 **Tried before anything was built.** Without any bounds check, `matmul` takes 0.81 and `blur` 1.71; reading rows once and running sums were worth as much again. Four additions per turn, written by hand, made the sum slower (0.38): each addition waits for the one before, and the checked sum already takes one per cycle.
 
@@ -620,6 +619,8 @@ gcc also adds the results up in one register, which another order of the sums al
 
 `compiler/opt/vec.lych` looks at the innermost loops that count one index up by 1 and have no jump inside. Each value of a turn is followed as a formula of the index, and the loop becomes a small program of vector operations (`compiler/ir/vectors.lych`) that `compiler/x64/vec.lych` writes out twice, for AVX2 (four elements) and for SSE2 (two). Before the loop come the questions, asked once: are at least 8 turns left, do the lists that are written overlap the others, which instructions does the processor have. The loop as it was written stays behind the vectors and does the turns that are left, so an error stops at the same turn as before.
 
+**Short loops.** What stands before the vectors is written in the new form of the instructions too. With the old form of a single one after the first register was in use in its full width, the processor took some 60 ns before each loop with two constants or more: a row of 12 elements of the four neighbors took 6.9 ns for each, now 0.9. The smallest, the largest and counts go on by two groups at a time, since each step waits for the one before. All programs of one loop have to stop at the same turn for that, or a count would take some turns twice (`twice` in `ir/vectors.lych`).
+
 **The results are the same bits.** Every element gets the operations of its turn, in their order. So a sum or a product of floats over a list is *not* done with vectors: another order of the additions gives another result. `dot` of `std/linalg` has an order of its own, which its documentation gives.
 
 What becomes vectors: loads and stores of `[]float` and `[]int` at the index plus a constant; `+ - * /` and `sqrt`, `min`, `max`, `abs` of floats; `+`, `-` of ints with their overflow check (a group with an overflow is left to the loop, before anything of it is stored), `& | ^` and shifts; the index itself, also as a float; the smallest, the largest and a count of ints, with AVX2 only; the smallest and largest of floats, where a group whose result is a zero or that has a NaN is left to the loop, which knows which zero came first. What does not: bytes and `[]bool`, products of ints, conversions of a list's numbers, `if` that stays a jump, steps other than 1, bodies with calls, fields of structs.
@@ -629,11 +630,11 @@ Nanoseconds per step on Linux, lists of 4,000 numbers, the least of three rounds
 | Loop | Before | AVX2 | SSE2 | gcc -O2 | Rust |
 |---|---:|---:|---:|---:|---:|
 | `y[i] += a * x[i]` | 0.58 | 0.15 | 0.34 | 0.30 | 0.27 |
-| three neighbors with weights | 1.28 | 0.28 | 0.55 | 0.86 | 0.46 |
+| three neighbors with weights | 1.28 | 0.20 | 0.55 | 0.86 | 0.46 |
 | `sqrt(x * x + y * y)` | 1.95 | 0.49 | 1.04 | 2.09 | 1.06 |
 | matrix product by rows | 1.06 | 0.20 | 0.34 | 0.60 | 0.28 |
-| count above a limit | 0.55 | 0.07 | 0.55 | 0.50 | 0.32 |
-| smallest and largest | 0.58 | 0.47 | 0.56 | 0.60 | 0.48 |
+| count above a limit | 0.55 | 0.05 | 0.55 | 0.50 | 0.32 |
+| smallest and largest | 0.58 | 0.13 | 0.56 | 0.60 | 0.48 |
 | `a[i] = a[i] + b[i]`, checked | 0.73 | 0.52 | 0.58 | 0.45 | 0.41 |
 | product of two lists, added up | 0.67 | the same | the same | 0.71 | 0.70 |
 

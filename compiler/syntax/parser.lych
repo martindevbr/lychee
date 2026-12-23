@@ -442,7 +442,15 @@ fn type(p Parser) !Type {
 	if eat_at(p, '?') { return TyOpt(type(p)?) }
 	if at_sym(p, '&') || at_sym(p, '*') { fail px_fail(p, "no pointer or borrow types", "struct, slice and str values are already references; write the plain type") }
 	if at_sym(p, '!') { fail px_fail(p, "'!' is only allowed on a function return type", "write `fn f() !int`") }
-	if at_sym(p, '(') { fail px_fail(p, "expected a type, found ${px_describe(tok(p))}", "a function returns one value: return a struct or a list") }
+	if at_sym(p, '(') {
+		// `([]int)` is `[]int`.
+		open := next(p)
+		if !at_sym(p, ')') {
+			inner := type(p)?
+			if eat_at(p, ')') { return inner }
+		}
+		fail fail_at(p, open.line, open.col, "expected a type, found '('", "a function returns one value: return a struct or a list")
+	}
 	if kind(p) != TK_IDENT { fail px_fail(p, "expected a type, found ${px_describe(tok(p))}", "types: int byte bool str []T ?T StructName") }
 	n := ident(p)?
 	// `csv.Row`: a type of a file imported with `import "..." as csv`.

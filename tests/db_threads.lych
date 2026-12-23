@@ -2,6 +2,7 @@
 // Run with: lychee test tests/db_threads.lych
 import "std/db"
 import "std/fs"
+import "std/http"
 import "std/jobs"
 
 // A database for this run only: the test program has a name of its own.
@@ -231,4 +232,51 @@ test "what stops a program" {
 	assert r.code == 2 && contains(r.err, "database used after db_close")
 	cleanup("${exe_path()}-old.db")
 	cleanup("${exe_path()}-closed.db")
+}
+
+// Uses the database at the bottom of n calls.
+fn far_down(db Db, n int, use bool) int {
+	if n > 0 { return far_down(db, n - 1, use) + 1 }
+	if use { return len(db_get(db, "k") or "") }
+	return 0
+}
+
+fn on_its_copy(req Request, db Db) !Response {
+	part := split(req.path, "/")
+	if part[1] == "get" { return Response{status: 200, body: db_get(db, "k") or "none"} }
+	if part[1] == "put" { db_put(db, "worker", "1")? } else { far_down(db, parse_int(part[2])?, part[1] == "first") }
+	return Response{status: 200, body: "ok"}
+}
+
+test "child: a worker whose stack ends in its first use of the database" {
+	if len(args()) != 1 || args()[0] != "first-use" { return }
+	db := db_open(tmp_db("first"))?
+	db_put(db, "k", "old")?
+	spawn((db Db) => {
+		http_serve(0, on_its_copy, db) catch e { exit(9) }
+	}, db)
+	base := "http://127.0.0.1:${http_port()?}"
+	// One connection, so one worker. How many calls its stack holds:
+	lo := 0
+	hi := 100000000
+	while hi - lo > 1 {
+		mid := (lo + hi) / 2
+		if http_get("${base}/calls/${mid}")?.status == 200 { lo = mid } else { hi = mid }
+	}
+	assert http_get("${base}/first/${lo - 20}")?.status == 500
+	assert http_get("${base}/get")?.body == "old"
+	db_put(db, "k", "new")?
+	// It has to see what others commit, and must not write over it.
+	assert http_get("${base}/get")?.body == "new"
+	assert http_get("${base}/put")?.status == 200
+	assert db_get(db, "k") == "new" && db_get(db, "worker") == "1"
+	println("all right")
+	exit(0)
+}
+
+test "a runtime error in the first use of a Db by a thread leaves a copy that joins later" {
+	if exe_path() == "" { return }
+	r := run("\"${exe_path()}\" first-use")?
+	assert r.code == 0 && contains(r.out, "all right")
+	cleanup("${exe_path()}-first.db")
 }

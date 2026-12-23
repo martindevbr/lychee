@@ -40,4 +40,4 @@ A value that changes by itself is shared: assigning a struct, list or map does n
 - `s[i] == 'a'` is free, `s[i..i + 1] == "a"` allocates a string.
 - `remove(xs, 0)` moves the whole list: use `std/deque` for a queue and `std/heap` for priorities.
 - `sort_by(xs, x => x.key)` is several times faster than `sort` with a comparison.
-- The slow part is found with `time_ms()` around the suspects; there is no profiler. `lychee build` and `lychee run` make the same code, there is no release mode.
+- `lychee profile main.lych args` names the lines that take the time, `--memory` those that make the objects, `--for 10` stops a server (Windows, Linux x86-64). `lychee build` and `lychee run` make the same code, there is no release mode.

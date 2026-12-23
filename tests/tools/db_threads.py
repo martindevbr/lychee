@@ -1233,19 +1233,26 @@ def busy(exe, tmp):
     from ctypes import wintypes
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.CreateFileW.restype = wintypes.HANDLE
-    p = subprocess.Popen([exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     held, rnd = 0, random.Random(1)
-    while p.poll() is None:
-        name = os.path.join(tmp, rnd.choice(["m.db", "m.db-wal"]))
-        # GENERIC_READ, FILE_SHARE_READ and for the log also FILE_SHARE_DELETE, OPEN_EXISTING
-        h = k.CreateFileW(name, 0x80000000, 1 | (4 if name.endswith("wal") else 0), None, 3, 0, None)
-        if h not in (None, wintypes.HANDLE(-1).value):
-            held += 1
-            time.sleep(rnd.uniform(0.001, 0.03))
-            k.CloseHandle(wintypes.HANDLE(h))
-        time.sleep(rnd.uniform(0, 0.004))
-    out, err = p.communicate()
-    print("busy: another program held a file %d times; %s" % (held, (out + err).strip()[-300:]))
+    # A quick machine is through before the file was held often: again, then.
+    for _ in range(20):
+        for name in ("m.db", "m.db-wal"):
+            if os.path.exists(os.path.join(tmp, name)):
+                os.remove(os.path.join(tmp, name))
+        p = subprocess.Popen([exe], cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        while p.poll() is None:
+            name = os.path.join(tmp, rnd.choice(["m.db", "m.db-wal"]))
+            # GENERIC_READ, FILE_SHARE_READ and for the log also FILE_SHARE_DELETE, OPEN_EXISTING
+            h = k.CreateFileW(name, 0x80000000, 1 | (4 if name.endswith("wal") else 0), None, 3, 0, None)
+            if h not in (None, wintypes.HANDLE(-1).value):
+                held += 1
+                time.sleep(rnd.uniform(0.001, 0.03))
+                k.CloseHandle(wintypes.HANDLE(h))
+            time.sleep(rnd.uniform(0, 0.004))
+        out, err = p.communicate()
+        print("busy: another program held a file %d times; %s" % (held, (out + err).strip()[-300:]))
+        if out.strip() != "ok" or held > 5:
+            break
     return 0 if out.strip() == "ok" and held > 5 else 1
 
 
