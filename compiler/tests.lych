@@ -2,6 +2,7 @@
 //   lychee test compiler/tests.lych
 
 import "std/fs"
+import "fmt.lych"
 import "parser.lych"
 import "printer.lych"
 
@@ -69,9 +70,8 @@ test "formatting keeps the tree and the comments, and changes nothing twice" {
 			same += 1
 			continue
 		}
-		// habits.lych tests foreign forms; std/math.lych has two blank lines in a row,
-		// and tests/memory.lych an enum on one line, which `fmt` leaves as it is.
-		canonical := !starts_with(f, "docs/") && !contains(["tests/habits.lych", "std/math.lych", "tests/memory.lych"], f)
+		// `fmt` leaves structs and enums on one line as they are; habits.lych tests foreign forms.
+		canonical := !starts_with(f, "docs/") && f != "tests/habits.lych" && fm_format(src, f) != FmSame
 		if canonical { println("changed by formatting: ${f}") }
 		assert !canonical
 		r2 := px_parse(once, f)
