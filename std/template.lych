@@ -102,59 +102,98 @@ fn __tpl_scan(src str) ![]TplPiece {
 	return out
 }
 
-// The value of a name: the innermost scope that has it wins.
 // A value for a template. kind: 0 a text, 1 a list, 2 a struct or a map, 3 nothing: none,
-// false, 0, an empty text; text is what it prints.
+// false, 0, an empty text; text is what it prints. Every value is what it would be after a way
+// through JSON: a float as JSON writes it, an enum as its name or an object with its values.
 struct TplValue {
 	kind int
 	text str
-	items []TplValue
-	// The fields of a struct: those that are texts, which most are, and the others.
-	texts map[str]str
-	fields map[str]TplValue
+	// Printed from a text and not from a number, a bool or none.
+	quoted bool
+	// The elements of a list, or the values of the fields whose names are beside them.
+	items ?[]TplValue
+	names ?[]str
+	// A map of texts, which belongs to the program and is not changed here, and any other map.
+	texts ?map[str]str
+	fields ?map[str]TplValue
 }
 
-// A value of any type as a template sees it.
-fn __tpl_of[T](v T) !TplValue {
-	r := JsonReader{text: json_encode(v), at: 0}
-	return __tpl_read(r)
+// `__tpl_val(v)` below is a call of the function for the type of v: one of those here, or one
+// that the compiler writes from the fields of a struct or the variants of an enum
+// (compiler/check/page.lych).
+fn __tpl_of[T](v T) TplValue {
+	return __tpl_val(v)
 }
 
 fn __tpl_text(s str) TplValue {
 	kind := 0
 	if s == "" { kind = 3 }
+	return TplValue{kind: kind, text: s, quoted: true}
+}
+
+// A number, a bool or none, as JSON writes it.
+fn __tpl_word(s str) TplValue {
+	if s == "null" { return TplValue{kind: 3} }
+	kind := 0
+	if s == "false" || s == "0" { kind = 3 }
 	return TplValue{kind: kind, text: s}
 }
 
-fn __tpl_read(r JsonReader) !TplValue {
-	c := __json_peek(r)
-	if c == '"' { return __tpl_text(__json_string(r)?) }
-	if c == '{' {
-		out := TplValue{kind: 2}
-		r.at += 1
-		if __json_empty(r, '}') { return out }
-		while true {
-			__json_key(r)?
-			k := __json_key_text(r)
-			if __json_peek(r) == '"' { out.texts[k] = __json_string(r)? } else { out.fields[k] = __tpl_read(r)? }
-			if !__json_next(r, '}')? { return out }
-		}
+fn __tpl_int(v int) TplValue {
+	return __tpl_word(__itoa(v))
+}
+
+fn __tpl_byte(v byte) TplValue {
+	return __tpl_word(__itoa(int(v)))
+}
+
+fn __tpl_float(v float) TplValue {
+	buf := make([]byte, 0)
+	__json_put_float(buf, v)
+	return __tpl_word(str(buf))
+}
+
+fn __tpl_bool(v bool) TplValue {
+	if v { return TplValue{text: "true"} }
+	return TplValue{kind: 3, text: "false"}
+}
+
+fn __tpl_list[E](xs []E) TplValue {
+	items := make([]TplValue, 0)
+	for x in xs { append(items, __tpl_val(x)) }
+	return TplValue{kind: 1, items: items}
+}
+
+fn __tpl_texts(m map[str]str) TplValue {
+	return TplValue{kind: 2, texts: m}
+}
+
+fn __tpl_map[V](m map[str]V) TplValue {
+	fields := make(map[str]TplValue)
+	for k, x in m { fields[k] = __tpl_val(x) }
+	return TplValue{kind: 2, fields: fields}
+}
+
+fn __tpl_imap[V](m map[int]V) TplValue {
+	fields := make(map[str]TplValue)
+	for k, x in m { fields[__itoa(k)] = __tpl_val(x) }
+	return TplValue{kind: 2, fields: fields}
+}
+
+fn __tpl_opt[E](v ?E) TplValue {
+	if x := v { return __tpl_val(x) }
+	return TplValue{kind: 3}
+}
+
+fn __tpl_json(j Json) TplValue {
+	match j {
+		JNull { return TplValue{kind: 3} }
+		JBool(b) { return __tpl_bool(b) }
+		JNum(x) { return __tpl_float(x) }
+		JStr(s) { return __tpl_text(s) }
+		JList(xs) { return __tpl_list(xs) }
+		JObj(m) { return __tpl_map(m) }
 	}
-	if c == '[' {
-		out := TplValue{kind: 1}
-		r.at += 1
-		if __json_empty(r, ']') { return out }
-		while true {
-			append(out.items, __tpl_read(r)?)
-			if !__json_next(r, ']')? { return out }
-		}
-	}
-	at := r.at
-	__json_skip(r)?
-	word := r.text[at..r.at]
-	if word == "null" { return TplValue{kind: 3} }
-	if word == "false" || word == "0" { return TplValue{kind: 3, text: word} }
-	return TplValue{text: word}
 }
 
 // The value of a name: in the innermost element first, then further out. "." is the element
@@ -176,19 +215,28 @@ fn __tpl_lookup(scopes []TplValue, name str) ?TplValue {
 }
 
 fn __tpl_field(v TplValue, name str) ?TplValue {
-	if has(v.texts, name) { return __tpl_text(v.texts[name]) }
-	if has(v.fields, name) { return v.fields[name] }
+	if names := v.names {
+		for i, n in names {
+			if n == name { return (v.items or [])[i] }
+		}
+	}
+	// Before the texts: a list of template_render_list hides a value of its name.
+	if m := v.fields {
+		if has(m, name) { return m[name] }
+	}
+	if m := v.texts {
+		if has(m, name) { return __tpl_text(m[name]) }
+	}
 	return none
 }
 
-// The text to print for a name; none when it is not simply a text of an element around it.
+// The text to print for a name in a map of texts, as in the rows of a database, without a value
+// made for it; none for any other name.
 fn __tpl_plain(scopes []TplValue, name str) ?str {
-	i := len(scopes) - 1
-	while i >= 0 {
-		v := scopes[i]
-		if has(v.texts, name) { return v.texts[name] }
-		if has(v.fields, name) { return none }
-		i -= 1
+	v := scopes[len(scopes) - 1]
+	if v.fields != none { return none }
+	if m := v.texts {
+		if has(m, name) { return m[name] }
 	}
 	return none
 }
@@ -211,11 +259,12 @@ fn __tpl_run(pieces []TplPiece, from int, to int, scopes []TplValue, buf []byte)
 			}
 		} else if pc.kind == 3 || pc.kind == 4 {
 			v := __tpl_lookup(scopes, pc.text) or TplValue{kind: 3}
-			empty := v.kind == 3 || (v.kind == 1 && len(v.items) == 0)
+			items := v.items or []
+			empty := v.kind == 3 || (v.kind == 1 && len(items) == 0)
 			if pc.kind == 4 {
 				if empty { __tpl_run(pieces, i + 1, pc.end, scopes, buf)? }
 			} else if v.kind == 1 {
-				for item in v.items {
+				for item in items {
 					append(scopes, item)
 					__tpl_run(pieces, i + 1, pc.end, scopes, buf)?
 					remove(scopes, len(scopes) - 1)
@@ -231,12 +280,15 @@ fn __tpl_run(pieces []TplPiece, from int, to int, scopes []TplValue, buf []byte)
 	}
 }
 
-fn __tpl_render(source str, values TplValue) !str {
+// `more` has texts that hide the values of their names, or nothing.
+fn __tpl_render(source str, values TplValue, more map[str]str) !str {
 	pieces := __tpl_scan(source)?
 	__tpl_contexts(pieces)
 	if values.kind != 2 { fail "template: the values must be a struct or a map" }
 	buf := make([]byte, 0)
-	__tpl_run(pieces, 0, len(pieces), [values], buf)?
+	scopes := [values]
+	if len(more) > 0 { append(scopes, __tpl_texts(more)) }
+	__tpl_run(pieces, 0, len(pieces), scopes, buf)?
 	return str(buf)
 }
 
@@ -246,21 +298,16 @@ fn __tpl_render(source str, values TplValue) !str {
 // or a name that is in none of the visible scopes: the element of the innermost section,
 // then those around it, then the values.
 fn template_render[T](source str, values T) !str {
-	return __tpl_render(source, __tpl_of(values)?)
+	return __tpl_render(source, __tpl_of(values), make(map[str]str))
 }
 
 // The same with the lists in a map of their own, apart from the values.
 fn template_render_list(source str, values map[str]str, lists map[str][]map[str]str) !str {
-	return __tpl_render(source, __tpl_with_lists(values, lists))
+	return __tpl_render(source, __tpl_with_lists(values, lists), make(map[str]str))
 }
 
 fn __tpl_with_lists(values map[str]str, lists map[str][]map[str]str) TplValue {
-	v := TplValue{kind: 2}
-	for k, x in values { v.texts[k] = x }
-	for k, rows in lists {
-		// A list hides a value of its name.
-		delete(v.texts, k)
-		v.fields[k] = TplValue{kind: 1, items: map(rows, m => TplValue{kind: 2, texts: m})}
-	}
-	return v
+	fields := make(map[str]TplValue)
+	for k, rows in lists { fields[k] = __tpl_list(rows) }
+	return TplValue{kind: 2, texts: values, fields: fields}
 }

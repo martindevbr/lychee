@@ -1,0 +1,69 @@
+// The values of std/template: for each type a function that makes a TplValue of a value, as
+// json.lych does for the text of JSON.
+
+import "../tree"
+
+// The function that makes a TplValue of a value of type t: one of std/template for the basic
+// types, an instance of one of its generic functions for lists, maps and optionals, and a
+// function written here for each struct and enum.
+fn page_fn(c Ck, t int, pos int) str {
+	tt := c.tt
+	if t == tree.TY_FLOAT { return "__tpl_float" }
+	if t == tree.TY_BOOL { return "__tpl_bool" }
+	if t == tree.TY_BYTE { return "__tpl_byte" }
+	if t == tree.TY_STR { return "__tpl_text" }
+	if tree.tt_is_list(tt, t) { return page_generic(c, "list", tt.a[t], t, pos) }
+	if tree.tt_is_map(tt, t) {
+		if tt.a[t] == tree.TY_INT { return page_generic(c, "imap", tt.b[t], t, pos) }
+		if tt.b[t] == tree.TY_STR { return "__tpl_texts" }
+		return page_generic(c, "map", tt.b[t], t, pos)
+	}
+	if tree.tt_is_opt(tt, t) { return page_generic(c, "opt", tt.a[t], t, pos) }
+	if tree.tt_is_named(tt, t) {
+		n := tt.name[t]
+		if n == "Json" && has(c.enums, n) { return "__tpl_json" }
+		if has(c.structs, n) || has(c.enums, n) { return page_gen(c, n) }
+	}
+	// An unknown type is reported already.
+	return "__tpl_int"
+}
+
+fn page_generic(c Ck, kind str, arg int, whole int, pos int) str {
+	gname := "__tpl_${kind}"
+	tenv := make(map[str]int)
+	tenv[c.gfuncs[gname].tparams[0]] = arg
+	return instance(c, gname, tenv, [whole], tree.tt_named(c.tt, "TplValue"), [""], pos)
+}
+
+fn page_gen(c Ck, n str) str {
+	name := "__tpl_val[${n}]"
+	if has(c.sigs, name) { return name }
+	value := tree.tt_named(c.tt, "TplValue")
+	c.sigs[name] = Sig{pnames: ["v"], ptys: [tree.tt_named(c.tt, n)], ret: value, fallible: false, ext: false, tparams: []}
+	s := make([]byte, 0)
+	push(s, "fn __gen(v ${n}) TplValue {\n")
+	if has(c.structs, n) {
+		fields := c.s_fields[c.structs[n]]
+		names := map(fields, f => "\"${f}\"")
+		push(s, "\treturn TplValue{kind: 2, names: [${join(names, ", ")}], items: [${join(map(fields, f => "__tpl_val(v.${f})"), ", ")}]}\n")
+	} else {
+		// "Name", or the name with its value, or with the list of its values.
+		i := c.enums[n]
+		push(s, "\tmatch v {\n")
+		for k, v in c.e_names[i] {
+			binds := make([]str, 0)
+			for j in 0..len(c.e_tys[i][k]) { append(binds, "a${j}") }
+			if len(binds) == 0 {
+				push(s, "\t\t${v} { return __tpl_text(\"${v}\") }\n")
+				continue
+			}
+			vals := join(map(binds, b => "__tpl_val(${b})"), ", ")
+			if len(binds) > 1 { vals = "TplValue{kind: 1, items: [${vals}]}" }
+			push(s, "\t\t${v}(${join(binds, ", ")}) { return TplValue{kind: 2, names: [\"${v}\"], items: [${vals}]} }\n")
+		}
+		push(s, "\t}\n")
+	}
+	push(s, "}\n")
+	json_add(c, name, str(s), value)
+	return name
+}

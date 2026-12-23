@@ -1,4 +1,5 @@
 // std/template. Run with: lychee test tests/template.lych
+import "std/json"
 import "std/template"
 
 fn vals(pairs [][]str) map[str]str {
@@ -242,4 +243,68 @@ test "structs, and lists inside lists" {
 	// Large numbers keep every digit, and texts every byte.
 	assert template_render("{{age}}", Owner{age: 9007199254740993})? == "9007199254740993"
 	assert template_render("{{{name}}}", Owner{name: "\xff\x00\"\\\n"})? == "\xff\x00\"\\\n"
+}
+
+// ---- values of every type ----
+
+enum Seen { Never, Once(str), Twice(int, ?float) }
+
+struct Part {
+	id int
+	name str
+	note ?str
+	seen Seen
+}
+
+struct All {
+	user str
+	empty str
+	none_int ?int
+	some_int ?int
+	zero int
+	price float
+	odd float
+	gone float
+	yes bool
+	no bool
+	flag byte
+	bytes []byte
+	parts []Part
+	part ?Part
+	rows []map[str]str
+	by_name map[str]Part
+	by_id map[int]str
+	counts map[str]int
+	raw Json
+	seen []Seen
+}
+
+// What a page gets of a value is what JSON would have made of it: the same page comes out when
+// the value goes through JSON on the way.
+test "values are as their JSON" {
+	bad := "<b>\"Tom\" & 'Jo'</b>\n\x00\xff{{user}}"
+	p := Part{id: 0, name: bad, seen: Once("</script>")}
+	q := Part{id: 7, name: "", note: bad, seen: Twice(0, 1.5)}
+	v := All{user: bad, some_int: 0, price: 0.1, odd: -0.0, gone: 0.0 / 0.0, yes: true, flag: byte(0), bytes: [byte(0), byte(9)], parts: [p, q], part: q, rows: [{"a": bad, "user": ""}], by_name: {"x": p}, by_id: {3: bad}, counts: {"n": 0, "m": 2}, raw: JObj({"a": JNum(1.0), "b": JStr(bad), "c": JList([JNull, JBool(true)])}), seen: [Never, Once(bad)]}
+	names := split("user empty none_int some_int zero price odd gone yes no flag bytes parts part rows by_name by_id counts raw seen part.name part.seen.Twice raw.b by_name.x.name by_id.3 counts.n missing", " ")
+	again := json_parse(json_encode(v))?
+	filled := 0
+	for n in names {
+		for t in ["{{N}}", "{{{N}}}", "<a href=\"{{N}}\" onclick=\"f('{{N}}')\">", "<i x={{N}}>", "{{url:N}}{{js:N}}{{attr:N}}{{css:N}}{{enc:N}}", "{{#N}}[{{.}}]{{/N}}", "{{#N}}({{name}}{{id}}{{user}}{{a}}){{/N}}{{^N}}no{{/N}}", "{{#N}}{{#seen}}{{Once}}{{/seen}}{{/N}}"] {
+			src := replace(t, "N", n)
+			a := template_render(src, v) catch e { "error: ${e}" }
+			b := template_render(src, again) catch e { "error: ${e}" }
+			if a != b { println(src, a, b) }
+			assert a == b
+			if !starts_with(a, "error: ") { filled += 1 }
+		}
+	}
+	assert filled > 100
+}
+
+test "a map given to a template stays as it is" {
+	m := {"a": "1", "list": "2"}
+	assert template_render("{{a}}{{list}}", m)? == "12"
+	assert template_render_list("{{a}}{{#list}}{{b}}{{/list}}", m, {"list": [{"b": "3"}, {"b": "4"}]})? == "134"
+	assert m == {"a": "1", "list": "2"}
 }

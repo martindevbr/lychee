@@ -35,7 +35,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | check/assign | 200 | Checks assignments and the forms that change a value in place |
-| check/call | 390 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/call | 400 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/check | 430 | Name resolution and type checking |
 | check/expr | 550 | Checks expressions: names, literals, indexing, error handling |
 | check/generic | 560 | Checks function literals and calls of generic functions, variants and structs |
@@ -43,6 +43,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/match | 280 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/ops | 290 | Checks `make`, fields, struct literals and operators |
+| check/page | 70 | The values of std/template: for each type a function that makes a TplValue of a value, as json.lych does for the text of JSON |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
 | check/scope | 320 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
@@ -351,8 +352,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_maps | 400 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 530 | Core library: map, filter, fold and sorting |
-| prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
-| prelude_text | 600 | Core library: functions over texts, and small ones over numbers and lists |
+| prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
+| prelude_text | 610 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 290 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
@@ -377,8 +378,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stats_random | 160 | Part of std/stats: random numbers of the distributions |
 | stats_sums | 100 | Part of std/stats: sums that carry their rounding errors along |
 | stats_tests | 210 | Part of std/stats: tests of hypotheses and confidence intervals |
-| template | 270 | A small text template engine for HTML |
-| template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
+| template | 310 | A small text template engine for HTML |
+| template_html | 360 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
 | time | 200 | Dates and time zones, proleptic Gregorian calendar |
 | time_dates | 80 | Part of std/time: sums, differences and weeks of dates |
 | time_text | 280 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
