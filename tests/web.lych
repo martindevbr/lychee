@@ -81,6 +81,19 @@ struct App {
 }
 
 fn handle_store(req Request, app App) Response {
+	if req.path == "/forget" {
+		db_begin(app.db)
+		db_put(app.db, "forgotten", "1") catch e { }
+		return Response{status: 200, body: "done"}
+	}
+	if req.path == "/count" {
+		n := db_transaction(app.db, () => {
+			n := (parse_int(db_get(app.db, "count") or "0") or 0) + 1
+			db_put(app.db, "count", str(n))?
+			return n
+		}) or 0
+		return Response{status: 200, body: "${n} ${db_get(app.db, "forgotten") or "none"}"}
+	}
 	return handle(req, app.web)
 }
 
@@ -113,14 +126,15 @@ test "server process" {
 			}
 		}
 	}
-	if len(a) == 3 && a[0] == "store" {
+	if len(a) == 3 && (a[0] == "store" || a[0] == "store-many") {
 		spawn(announce, a[2])
 		path := "${a[2]}.db"
 		delete_file(path) catch e { }
 		db := db_open(path)?
 		w := test_web()
 		w.store = db
-		web_serve(0, handle_store, App{web: w, db: db}) catch e { exit(3) }
+		app := App{web: w, db: db}
+		if a[0] == "store" { web_serve(0, handle_store, app) catch e { exit(3) } } else { http_serve(0, handle_store, app) catch e { exit(3) } }
 		exit(0)
 	}
 }
@@ -653,6 +667,18 @@ test "sessions: login, data, logout and tampering" {
 	after := cookie_of(out, "session")
 	assert starts_with(http_fetch("GET", "${s.base}/me", hdrs(["Cookie", after]), "")?.body, "user= ")
 	stop_server(s)
+}
+
+test "a transaction that a handler leaves open is dropped, and others do not wait for it" {
+	for mode in ["store", "store-many"] {
+		s := start_server(mode)?
+		for i in 1..6 {
+			assert http_get("${s.base}/count")?.body == "${i} none"
+			r := http_get("${s.base}/forget")?
+			assert r.status == 500 && r.body == "internal server error\n"
+		}
+		stop_server(s)
+	}
 }
 
 test "sessions in a database, with web_serve" {

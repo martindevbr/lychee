@@ -164,9 +164,9 @@ fn __jobs_key() str {
 
 // The first entry of that index, if there is one.
 fn __jobs_next(j Jobs) []DbItem {
-	__db_in(j.db)
-	first := __db_range(j.db, __jobs_key(), __db_after(__jobs_key()), false, 1)
-	__db_out(j.db)
+	db := __db_in(j.db)
+	first := __db_range(db, __jobs_key(), __db_after(__jobs_key()), false, 1)
+	__db_out(db)
 	return first
 }
 
@@ -250,7 +250,7 @@ fn __job_over(j Jobs, end JobEnd) ! {
 	__log_req = request
 	if broken != "" {
 		// The transaction was still open.
-		if j.db.depth > 0 { db_rollback(j.db) }
+		db_rollback(j.db)
 		d.error = trim(broken)
 	}
 	if d.error != "" { __job_failed(j, end.job, d.error)? }

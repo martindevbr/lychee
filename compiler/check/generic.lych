@@ -102,6 +102,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 	if c.infer_ret { fret = tree.TY_VOID }
 	if fret != tree.TY_VOID && fret != tree.TY_ERR && !diverges(c, b) { error(c, pos, "E030", "this function literal must return ${show(c, fret)} on every path", "end it with `return value`") }
 	cycles(c)
+	if has(c.structs, "Db") && fret == tree.tt_named(tt, "Response") { left_open(c, b) }
 	inner := save(c)
 	k := len(c.outer) - 1
 	cur := c.outer[k]

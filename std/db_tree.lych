@@ -26,6 +26,7 @@ fn __db_look(db Db, k str) ?str {
 	kl := len(k)
 	p := db.root
 	for depth in 0..__DB_DEPTH {
+		if db.track { __db_note(db, p) }
 		if c := __db_cached(db, p) {
 			if c.kind == 2 {
 				p = c.kids[__db_upper(c.keys, k)]
@@ -354,6 +355,7 @@ fn __db_merge(db Db, path []DbNode, idxs []int, n DbNode) {
 // the walk is over: the limit is reached or a key past the range was seen.
 fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem, depth int) bool {
 	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
+	if db.track { __db_note(db, p) }
 	if __db_cached(db, p) == none {
 		a := __db_frame(db, p)
 		if __ldb(a) == 2 {

@@ -82,7 +82,9 @@ fn db_fail_at(kind int, n int) {
 fn db_stack_ends() bool { return __ld(__proc_block() + 3200) == 5 }
 fn db_log_restarted(db Db, main str) bool { return __ld(__buf(__addr(main)) + 48) != db.salt }
 fn db_calls_were() int { return __ld(__proc_block() + 3224) }
-fn db_is_over(db Db) bool { return !db.open || __get_shared(db.share + __DB_S_OPEN) == 0 || __ld(db.share + __DB_S_USE) != db.use }
+fn db_first(db Db) Db { return db.main or db }
+fn db_is_over(db Db) bool { return db_over(db_first(db)) }
+fn db_over(db Db) bool { return !db.open || __get_shared(db.share + __DB_S_OPEN) == 0 || __ld(db.share + __DB_S_USE) != db.use }
 fn __inject(kind int) bool {
 	p := __proc_block() + 3200
 	on := __ld(p)
@@ -123,8 +125,19 @@ fn db_state(db Db) str {
 	return "depth ${db.depth} pins ${db.pins} seen ${db.seen} now ${__ld(s + __DB_S_NOW)} lost ${__ld(s + __DB_S_LOST)} aside ${__ld(s + __DB_S_ASIDE)} root ${db.root} of ${db.npages}, ${__ld(s + __DB_S_META)} of ${__ld(s + __DB_S_META + 8)}"
 }
 // What a thread does that finds a damaged page.
-fn db_end(db Db) { __db_shut(db) }
+fn db_end(db Db) { __db_shut(db_first(db)) }
+// Runs f as a request of std/db_request that is free, and says how it ended.
+fn db_as_request(f fn()) int { return db_as_request_with(false, f) }
+fn db_as_request_with(firm bool, f fn()) int {
+	__db_request(firm)
+	broken := __try(__db_break_call, DbBreak{f: f})
+	end := __db_request_end(false)
+	if broken != "" && end < 4 { __eprint(broken) }
+	return end
+}
+fn db_ask_to_stop() { __st(__stop_word(), 1) }
 fn db_verify_now(db Db) str {
+	db = __db_mine(db)
 	db_begin(db)
 	db.depth -= 1
 	__db_flush(db)
@@ -137,7 +150,7 @@ fn db_verify_now(db Db) str {
 
 # Protections, as (file, text, what is left without it).
 BREAKS = {
-    "aside": ("db_pages", "if db.turns == 0 && __db_from_aside(db, p, a) { got = 4096 }", ""),
+    "aside": ("db_pages", "if __threads != 0 && db.turns == 0 && __db_from_aside(db, p, a) { got = 4096 }", ""),
     "refresh": ("db_share", "__db_drop_page(db, __ld(ring + i % __DB_RING * 8))", "ring = ring"),
     "ring": ("db_share", "pos - db.pos > __DB_RING", "false"),
     "door": ("db_aside", "__xchg(s + __DB_S_DOOR, 1)\n\tmine", "mine"),
@@ -145,8 +158,8 @@ BREAKS = {
     "lost": ("db_aside", "if __ld(s + __DB_S_LOST) > db.seen { e = 0 }", ""),
     "sweep": ("db_aside", "v >= __ld(e + 24) && v < __ld(e + 16)", "false"),
     "recheck": ("db_share", "__get_shared(s + __DB_S_NOW) == db.seen && ", ""),
-    "turn": ("db_share", "\tif !__db_take_turn(db, s) {", "\tif false {"),
-    "undo": ("db_share", "	while h != 0 && __ld(h) > 0 {\n		n := __ld(h) - 1\n", "	while h != h {\n		n := __ld(h) - 1\n"),
+    "turn": ("db_share", "\tif !__db_take_turn(db.path, s, db.use) {", "\tif false {"),
+    "undo": ("db_holds", "	while h != 0 && __ld(h) > 0 {\n		n := __ld(h) - 1\n", "	while h != h {\n		n := __ld(h) - 1\n"),
     "zero": ("db_share", "if db.seen != 0 && __cas", "if db.seen != -1 && __cas"),
     "alone": ("db_aside", "if !many { __st(s + __DB_S_ALONE, 1) }", ""),
     "late": ("db_share", "	if late {\n", "	if false {\n"),
@@ -649,15 +662,17 @@ fn misused(db Db, kind int, c chan Db) str {
 			return 1
 		})?)
 	} else if k == 5 {
-		// Another copy in the same thread, inside a transaction of the first.
-		want = "a transaction open on another copy"
+		// Another copy in the same thread, inside a transaction of the first: it is the same transaction.
+		want = "both go back"
 		send(c, db)
 		why = attempt(() => {
 			other := recv(c)?
 			return db_transaction(db, () => {
 				db_put(db, "k1", "never")?
-				db_put(other, "k1", "never")?
-				return 1
+				if db_get(other, "k1") != "never" { fail "the copy does not see it" }
+				db_put(other, "k1", "never either")?
+				if db_get(db, "k1") != "never either" { fail "the first does not see it" }
+				fail "both go back"
 			})?
 		})
 	} else {
@@ -1063,9 +1078,9 @@ JITTER = [
     ("db_aside", r"^(\t+)if __xadd\(s \+ __DB_S_ASIDE, 0\) != 0 \{$", True, False),
     ("db_aside", r"^(\t+)if !many \{ return \}$", True, False),
     ("db_share", r"^(\t+)if db\.seen != -?\d && __cas\(slot, 0, db\.seen\) == 0 \{$", True, "__jit_only"),
-    ("db_share", r"^(\t+)if !__db_take_turn\(db, s\) \{$", True, False),
+    ("db_share", r"^(\t+)if !__db_take_turn\(db\.path, s, db\.use\) \{$", True, False),
     ("db_share", r"^(\t+)__set_shared\((?:db\.slot_at|slot), 0\)$", "__jit_only", True),
-    ("db_share", r"^(\t+)if db\.open \{ __db_join_in\(db\) \}$", True, True),
+    ("db_share", r"^(\t+)__db_join_in\(db\)$", True, True),
     ("db_share", r"^(\t+)__st\(s \+ __DB_S_RING, __salloc.*$", True, True),
     ("db_share", r"^(\t+)over := __get_shared\(s \+ __DB_S_OPEN\) == 0$", False, True),
 ]
@@ -1082,10 +1097,10 @@ def change(std, name, a, b):
     open(p, "w", encoding="utf-8", newline="\n").write(s.replace(a, b))
 
 
-def threads_std(tmp, broken, tight, slots, errors=False, join=False):
+def threads_std(tmp, broken, tight, slots, errors=False, join=False, web=False):
     std = db_model.small_std(tmp)
     texts = {}
-    for name in ("db", "db_share", "db_aside", "db_pages", "db_log", "db_spill"):
+    for name in ("db", "db_share", "db_holds", "db_aside", "db_pages", "db_log", "db_spill"):
         texts[name] = open(os.path.join(std, name + ".lych"), encoding="utf-8").read()
     for name, limits in LIMITS.items():
         for c, n in limits.items():
@@ -1112,15 +1127,31 @@ def threads_std(tmp, broken, tight, slots, errors=False, join=False):
         assert texts["db_share"].count(a) == 1
         texts["db_share"] = texts["db_share"].replace(a, a + '	if !__in_undo && __inject(4) { __trap("injected", "") }\n')
         # Giving back begins with an empty stack, where nothing goes wrong any more.
-        a = "fn __db_undo(from int) {\n"
-        assert texts["db_share"].count(a) == 1
-        texts["db_share"] = texts["db_share"].replace(a, """fn __db_undo(from int) {
+        a = "fn __db_undo(from int) int {\n"
+        assert texts["db_holds"].count(a) == 1
+        texts["db_holds"] = texts["db_holds"].replace(a, """fn __db_undo(from int) int {
 	__in_undo = true
-	__db_undo0(from)
+	n := __db_undo0(from)
 	__in_undo = false
+	return n
 }
-fn __db_undo0(from int) {
+fn __db_undo0(from int) int {
 """)
+        if web:
+            # The server begins and ends a request at the bottom of the stack, where nothing goes wrong.
+            p = os.path.join(std, "db_request.lych")
+            s = open(p, encoding="utf-8").read()
+            for name, args, use, back in (("__db_request", "firm bool", "firm", ""), ("__db_request_end", "keep bool", "keep", " int")):
+                a = "fn %s(%s)%s {\n" % (name, args, back)
+                assert s.count(a) == 1, a
+                s = s.replace(a, "fn %s(%s)%s {\n	__in_undo = true\n	%s%s0(%s)\n	__in_undo = false\n%s}\nfn %s0(%s)%s {\n" % (name, args, back, "said := " if back else "", name, use, "	return said\n" if back else "", name, args, back))
+            a = "		__db_give_turn(__ld(__proc_block() + __DB_SITE), \"\")\n"
+            assert s.count(a) == 1
+            s = s.replace(a, "		quiet := __in_undo\n		__in_undo = true\n" + a + "		__in_undo = quiet\n")
+            a = "fn __db_group_end(ok bool) bool {\n"
+            assert s.count(a) == 1
+            s = s.replace(a, "fn __db_group_end(ok bool) bool {\n	__in_undo = !ok\n	ok = __db_group_end0(ok)\n	__in_undo = false\n	return ok\n}\nfn __db_group_end0(ok bool) bool {\n")
+            open(p, "w", encoding="utf-8", newline="\n").write(s)
         # After __db_deep there is room for the calls that give back.
         for a in ("	__db_give_turn(db.share, wipe)\n", "	if db.turns == 0 { __db_close_if_free(s) }\n"):
             name = "db_share" if a in texts["db_share"] else "db_aside"
@@ -1141,7 +1172,7 @@ fn __db_undo0(from int) {
     if errors:
         # Nobody reads for ten seconds in these runs: who waits so long waits for itself.
         change(std, "db_aside", "		__st(s + __DB_S_KEPT, 1)\n", "		__st(s + __DB_S_KEPT, 1)\n		__eprint(\"waited 10 s for a reader\\n\")\n")
-        mark_ways(std)
+        mark_ways(std, None, ("db_request", "web_many") if web else ())
     if join:
         change(std, "db_aside", "	end := time_ms() + 10000\n	// Somebody", "	end := time_ms() + 60\n	// Somebody")
     return std
@@ -1258,10 +1289,10 @@ fn __walk(k int) {
     return {ours[int(x)] for x in open(note).read().split()}
 
 
-def mark_ways(std, walk=None):
+def mark_ways(std, walk=None, more=()):
     """Before every way out of the functions that hold something: a note that it was walked."""
     seen = {}
-    for name in ("db", "db_share", "db_aside", "db_log", "db_spill", "db_compact"):
+    for name in ("db", "db_share", "db_holds", "db_aside", "db_log", "db_spill", "db_compact") + more:
         p = os.path.join(std, name + ".lych")
         lines, out, where = open(p, encoding="utf-8").read().split("\n"), [], "?"
         for line in lines:

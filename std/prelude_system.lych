@@ -272,6 +272,7 @@ fn __run_as(argv []str, name str, o RunOptions) !RunResult {
 	out := make([]byte, 0)
 	err := make([]byte, 0)
 	st := [0, 0, 0]
+	if __fx != 0 { __outside() }
 	code := __os_run(argv, __run_vars(o), o, out, err, st)
 	if st[2] == 1 { fail __not_run(argv, name, o.dir) }
 	if st[2] == 3 { fail "cannot create ${o.output}: ${__os_error()}" }
@@ -313,6 +314,7 @@ fn __cut(buf []byte, keep int, most int) int {
 // outputs. Returns a process number for wait_proc and kill. (spawn and wait are for threads.)
 fn start(cmd str) !int {
 	flush()
+	if __fx != 0 { __outside() }
 	p := __os_spawn(__os_shell(cmd))
 	if p == -1 { fail "cannot run ${cmd}" }
 	return p
@@ -321,6 +323,7 @@ fn start(cmd str) !int {
 fn __start_list(args []str) !int {
 	__run_args_ok(args)?
 	flush()
+	if __fx != 0 { __outside() }
 	p := __os_spawn(args)
 	if p == -1 { fail "cannot run ${args[0]}: ${__os_error()}" }
 	return p

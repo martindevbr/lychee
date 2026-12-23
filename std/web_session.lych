@@ -128,9 +128,9 @@ fn __web_session_cookie(c Ctx) str {
 	exp := now + age
 	if db := w.store {
 		if c.old_sid != "" {
-			db_delete(db, "session:" + c.old_sid) catch e { __eprint("web: session store: ${e}\n") }
+			db_delete(db, "session:" + c.old_sid) catch e { __web_store_failed(e) }
 		}
-		db_put(db, "session:" + c.sid, text + "&_exp=${exp}") catch e { __eprint("web: session store: ${e}\n") }
+		db_put(db, "session:" + c.sid, text + "&_exp=${exp}") catch e { __web_store_failed(e) }
 		text = ""
 	}
 	if len(text) > 0 { text = text + "&" }
@@ -138,6 +138,11 @@ fn __web_session_cookie(c Ctx) str {
 	c.saved = __web_session_text(c.session)
 	c.exp = exp
 	return __web_cookie_line(w, Cookie{name: __web_cookie_name(w), value: value, max_age: age})
+}
+
+fn __web_store_failed(e str) {
+	// Not when the request starts again.
+	if __fx < 4 { __eprint("web: session store: ${e}\n") }
 }
 
 // ---- cookies ----

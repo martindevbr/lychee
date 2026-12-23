@@ -26,6 +26,7 @@ fn read_file(path str) !str {
 }
 
 fn write_file(path str, data str) ! {
+	if __fx != 0 { __outside() }
 	h := __os_open(path, 1)
 	if h == -1 { fail "cannot create ${path}" }
 	put := __os_put(h, __buf(__addr(data)), len(data))
@@ -44,6 +45,7 @@ fn replace_file(path str, data str) ! {
 	// Another thread, or a program that crashed, may have the first names.
 	for k in 0..100 {
 		new = "${place}.${__os_pid()}-${k}.new"
+		if __fx != 0 { __outside() }
 		h = __os_create(new)
 		if h != -1 { break }
 	}
@@ -111,11 +113,13 @@ fn file_exists(path str) bool {
 }
 
 fn delete_file(path str) ! {
+	if __fx != 0 { __outside() }
 	if !__os_delete(path) { fail "cannot delete ${path}" }
 }
 
 // Adds data to the end of a file, creating it when missing.
 fn append_file(path str, data str) ! {
+	if __fx != 0 { __outside() }
 	h := __os_open(path, 2)
 	if h == -1 { fail "cannot open ${path}" }
 	put := __os_put(h, __buf(__addr(data)), len(data))
@@ -125,6 +129,7 @@ fn append_file(path str, data str) ! {
 
 // Moves or renames a file, replacing a file that is there.
 fn move_file(from str, to str) ! {
+	if __fx != 0 { __outside() }
 	r := __os_rename(from, to)
 	if r == 0 { return }
 	if r == -1 { fail "cannot move ${from} to ${to}" }
@@ -154,6 +159,7 @@ fn move_file(from str, to str) ! {
 }
 
 fn make_dir(path str) ! {
+	if __fx != 0 { __outside() }
 	if !__os_mkdir(path) { fail "cannot create directory ${path}" }
 }
 
@@ -173,6 +179,7 @@ fn is_dir(path str) bool {
 
 // Removes an empty directory.
 fn delete_dir(path str) ! {
+	if __fx != 0 { __outside() }
 	if !__os_rmdir(path) { fail "cannot delete directory ${path} (is it empty?)" }
 }
 

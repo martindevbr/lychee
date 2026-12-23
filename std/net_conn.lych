@@ -98,6 +98,7 @@ fn __send_raw(sock int, p int, n int) bool {
 			cut = left != __net_span
 			if cut { __os_sock_timeout(sock, max(left, 1)) }
 		}
+		if __fx != 0 { __outside() }
 		k := __os_send(sock, p + sent, m)
 		if cut { __os_sock_timeout(sock, __net_span) }
 		if k <= 0 { return false }
@@ -178,6 +179,7 @@ fn __net_open(host str, port int, limit int) !NetConn {
 			timed = true
 			break
 		}
+		if __fx != 0 { __outside() }
 		sock = __os_connect(a, left)
 		if sock >= 0 { break }
 		if sock == -2 { timed = true }

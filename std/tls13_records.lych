@@ -321,6 +321,7 @@ fn __ts_unqueue(t int) {
 // Sends the output that waits: 1 when none is left, 0 when the socket is full, -1 when the
 // connection is broken.
 fn __ts_flush(t int, fd int) int {
+	if __fx != 0 { __outside() }
 	b := __ld(t + 880)
 	if b == 0 { return 1 }
 	while __ld(t + 896) < __ld(t + 888) {
@@ -375,6 +376,7 @@ fn __ts_send(t int, fd int, p int, n int) int {
 	}
 	sent := 0
 	while sent < have {
+		if __fx != 0 { __outside() }
 		k := __os_send_nb(fd, w + sent, have - sent)
 		if k == -2 {
 			__ts_queue(t, w + sent, have - sent)
