@@ -1,0 +1,179 @@
+// Lists of constants. A use that may change the list or keep it gets a list of its own; the uses
+// that only read share one object (compiler/lower/tables.lych), which no program can notice.
+// Run with: lychee test tests/consts.lych
+
+const WORDS = ["alpha", "beta", "gamma", "", "a text that is longer than a short one"]
+const NUMS = [1, 4, 9, 16, -25, 9223372036854775807]
+const RATES = [0.5, 1.5, 2.25]
+const FLAGS = [true, false, true]
+const GRID = [[1, 2, 3], [4, 5, 6]]
+const NAMES = [["a", "b"], ["c"]]
+const CUBE = [[[1], [2, 3]], [[4, 5, 6]]]
+
+struct Keeper {
+	xs []int
+	grid [][]int
+}
+
+fn total(xs []int) int {
+	n := 0
+	for x in xs { n += x }
+	return n
+}
+
+fn same(xs []int) []int { return xs }
+
+fn grown(xs []int) int {
+	append(xs, 7)
+	return len(xs)
+}
+
+// Changes its argument by way of another local, and of another function.
+fn grown_far(xs []int) int {
+	ys := xs
+	return grown(ys)
+}
+
+fn read_all_of(grid [][]int) int {
+	n := grid[1][2] + total(grid[0])
+	for row in grid { n += len(row) + row[0] }
+	last := grid[len(grid) - 1]
+	return n + last[1]
+}
+
+fn row_of(grid [][]int, i int) []int { return grid[i] }
+
+fn widen(grid [][]int) int {
+	for row in grid { append(row, 0) }
+	return len(grid[0])
+}
+
+fn set_first(xs []int) int {
+	xs[0] = 50
+	return xs[0]
+}
+
+fn down(n int, xs []int) int {
+	if n == 0 { return total(xs) }
+	return down(n - 1, xs) + xs[0]
+}
+
+fn even(n int, xs []int) int {
+	if n == 0 { return len(xs) }
+	return odd(n - 1, xs)
+}
+
+fn odd(n int, xs []int) int {
+	if n == 0 { return grown(xs) }
+	return even(n - 1, xs)
+}
+
+fn swapped(xs []int, ys []int) int {
+	zs := xs
+	xs = ys
+	ys = zs
+	return xs[0] * 10 + ys[0]
+}
+
+test "reading" {
+	for _ in 0..3 {
+		assert contains(WORDS, "gamma") && !contains(WORDS, "delta") && contains(WORDS, "")
+		assert contains(NUMS, -25) && !contains(NUMS, 25)
+		assert total(NUMS[..5]) == 5 && len(NUMS) == 6 && NUMS[5] == 9223372036854775807
+		assert sum(RATES) == 4.25 && RATES[2] == 2.25
+		assert FLAGS[0] && !FLAGS[1] && len(FLAGS) == 3
+		assert NAMES[1][0] == "c" && join(NAMES[0], "-") == "a-b"
+		assert CUBE[0][1][1] == 3 && len(CUBE[1][0]) == 3
+		assert read_all_of(GRID) == 28
+		assert bisect([1, 3, 5], 4) == 2 && max_of(NUMS) == 9223372036854775807
+		assert map(WORDS, w => len(w)) == [5, 4, 5, 0, 38]
+		assert "${GRID} ${NAMES} ${FLAGS}" == "[[1, 2, 3], [4, 5, 6]] [[\"a\", \"b\"], [\"c\"]] [true, false, true]"
+		assert GRID == [[1, 2, 3], [4, 5, 6]] && GRID != [[1, 2, 3]]
+	}
+	seen := ""
+	for i, w in WORDS { seen = seen + "${i}${w}," }
+	assert starts_with(seen, "0alpha,1beta,2gamma,3,4a text")
+}
+
+test "a use that changes the list has its own" {
+	a := NUMS
+	append(a, 3)
+	a[0] = 8
+	assert len(a) == 7 && len(NUMS) == 6 && NUMS[0] == 1
+	b := same(NUMS)
+	b[1] = 0
+	sort_ints(b)
+	assert b[0] == -25 && NUMS[0] == 1 && NUMS[1] == 4
+	assert grown(NUMS) == 7 && grown(NUMS) == 7 && grown_far(NUMS) == 7 && len(NUMS) == 6
+	assert set_first(NUMS) == 50 && NUMS[0] == 1
+	assert even(3, NUMS) == 7 && even(4, NUMS) == 6 && len(NUMS) == 6
+	assert down(3, [1, 2, 3]) == 9 && swapped([1], [2]) == 21
+	f := FLAGS
+	f[1] = true
+	append(f, false)
+	assert f == [true, true, true, false] && !FLAGS[1]
+	w := WORDS[..]
+	w[0] = "x"
+	remove(w, 1)
+	assert WORDS[0] == "alpha" && WORDS[1] == "beta" && len(w) == 4
+}
+
+test "the lists inside" {
+	r := row_of(GRID, 0)
+	append(r, 9)
+	assert len(GRID[0]) == 3 && widen(GRID) == 4 && widen(GRID) == 4 && len(GRID[0]) == 3
+	c := GRID[..]
+	append(c[0], 1)
+	assert c[0] == [1, 2, 3, 1] && GRID[0] == [1, 2, 3]
+	for row in GRID {
+		append(row, 9)
+		assert len(row) == 4
+	}
+	deep := CUBE[0]
+	append(deep[0], 5)
+	assert deep[0] == [1, 5] && CUBE[0][0] == [1]
+	x := GRID[1]
+	x[0] = 0
+	assert GRID[1][0] == 4
+	rows := filter(GRID, g => g[0] > 1)
+	append(rows[0], 7)
+	assert rows == [[4, 5, 6, 7]] && GRID[1] == [4, 5, 6]
+}
+
+test "a use that keeps the list has its own" {
+	k := Keeper{xs: NUMS, grid: GRID}
+	append(k.xs, 1)
+	append(k.grid[0], 1)
+	j := Keeper{xs: NUMS, grid: GRID}
+	assert len(j.xs) == 6 && j.grid == GRID
+	m := {"a": NUMS}
+	append(m["a"], 2)
+	assert len(NUMS) == 6
+	add := () => {
+		ys := NUMS
+		append(ys, 1)
+		return len(ys)
+	}
+	assert add() == 7 && add() == 7
+	var o ?[]int = NUMS
+	if xs := o { append(xs, 1) }
+	assert len(NUMS) == 6
+	many := make([][]int, 0)
+	for _ in 0..3 { append(many, NUMS) }
+	append(many[0], 1)
+	assert len(many[0]) == 7 && len(many[1]) == 6
+	// Elements outlive what they were read from.
+	s := WORDS[4]
+	s = s + "!"
+	assert s == "${WORDS[4]}!"
+}
+
+test "out of range stops as in any list" {
+	i := len(NUMS)
+	assert error_of(at(NUMS, i)) == "no 6" && (at(NUMS, 2) or 0) == 9
+}
+
+fn at(xs []int, i int) !int {
+	if i >= len(xs) { fail "no ${i}" }
+	return xs[i]
+}

@@ -369,6 +369,22 @@ class Gen(More):
         self.enums[pkg, name] = {"variants": vs}
         return St(blocks=[(["enum %s {" % name], [St(["%s%s" % (v, "(%s)" % ", ".join(self.ty(t, pkg) for t in ts) if ts else "")]) for v, ts in vs])])
 
+    def const_list(self, pkg, name):
+        """A const list. Every use of it is a list of its own as far as a program can tell."""
+        r = self.r
+        elem = r.choice([INT, INT, FLOAT, STR, STR, BOOL, BYTE])
+        t = r.choice([("list", elem)] * 2 + [("list", ("list", elem))])
+
+        def lit(t):
+            if t == BYTE:
+                return r.choice(["0", "7", "97", "255"])
+            if t[0] != "list":
+                return text_of([self.lit(t, 0, Scope(pkg, Func(pkg, "", [], INT)), False)])
+            return (self.ty(t, pkg) + "{%s}" if t[1] == BYTE else "[%s]") % ", ".join(lit(t[1]) for _ in range(r.randrange(1, 6)))
+
+        self.consts.append((pkg, name, t))
+        return St(["const %s = " % name, lit(t)])
+
     def tree(self, pkg, name, fn):
         """A struct that refers to itself, with what makes one and what walks through it."""
         t = ("n", pkg, name, ())
@@ -492,6 +508,8 @@ class Gen(More):
                 t = r.choice([INT, FLOAT, STR])
                 self.files[pkg].append(St(["const %s = " % n, self.lit(t, 0, Scope(pkg, Func(pkg, "", [], INT)), False)]))
                 self.consts.append((pkg, n, t))
+            for n in r.sample(["TABLE", "GRID", "WORDS", "DEEP"], 2):
+                self.files[pkg].append(self.const_list(pkg, n))
         for pkg in ("left", "right"):
             vs = r.sample(VARIANTS, len(VARIANTS))
             defs = [*self.struct(pkg, types[0]), self.enum(pkg, types[1], vs)]

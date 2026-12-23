@@ -124,6 +124,9 @@ fn wm_params(s WmShape) []int {
 fn static(g Gen, id int) int {
 	if g.static_at[id] >= 0 { return g.static_at[id] }
 	st := g.p.cx.statics
+	if st.kinds[id] == lower.LS_LIST && st.tables[st.nums[id]].refs {
+		for w in st.tables[st.nums[id]].words { static(g, w) }
+	}
 	while len(g.data) % 8 != 0 { append(g.data, 0) }
 	if st.kinds[id] == lower.LS_BYTES {
 		g.static_at[id] = WM_BASE + len(g.data)
@@ -131,6 +134,18 @@ fn static(g Gen, id int) int {
 		return g.static_at[id]
 	}
 	word(g.data, 0, 8)
+	if st.kinds[id] == lower.LS_LIST {
+		t := st.tables[st.nums[id]]
+		word(g.data, lower.table_header(t), 8)
+		at := WM_BASE + len(g.data)
+		for w in [len(t.words), len(t.words), at + 24] { word(g.data, w, 8) }
+		for w in t.words {
+			if t.refs { w = static(g, w) }
+			word(g.data, w, 8)
+		}
+		g.static_at[id] = at
+		return at
+	}
 	word(g.data, lower.IMMORTAL, 8)
 	at := WM_BASE + len(g.data)
 	if st.kinds[id] == lower.LS_STR {

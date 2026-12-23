@@ -241,6 +241,9 @@ enum Tk {
 	// struct name, then per field its name, index and value
 	TeStruct(str, []str, []int, []TE)
 	TeList([]TE)
+	// a list of constants in a place that only reads it: one object that the program holds from
+	// its start (lower/tables.lych)
+	TeTable([]TE)
 	TeUnary(str, TE)
 	TeBinary(str, TE, TE)
 	TeTry(TE)
@@ -425,6 +428,7 @@ fn te_text(d Dump, e TE) str {
 			s = "${s})"
 		}
 		TeList(items) { s = "(list ${te_list_text(d, items)})" }
+		TeTable(items) { s = "(table ${te_list_text(d, items)})" }
 		TeUnary(op, x) { s = "(${op} ${te_text(d, x)})" }
 		TeBinary(op, l, r) { s = "(${op} ${te_text(d, l)} ${te_text(d, r)})" }
 		TeTry(x) { s = "(try ${te_text(d, x)})" }

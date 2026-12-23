@@ -21,7 +21,7 @@ fn new(prog tree.TProg) Cx {
 		n := trim(p)
 		if n == "borrow" || n == "0" || n == "none" { borrow = false }
 	}
-	cx := Cx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), named: make([]?[]int, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: []}
+	cx := Cx{prog: prog, index: make(map[str]int), names: [], flags: make([]int, len(prog.funcs)), tids: make(map[str]int), named: make([]?[]int, len(prog.funcs)), listed: make([]bool, len(prog.funcs)), reads: make([]?[]bool, len(prog.funcs)), own: [], counts: [], bytes: [], statics: statics(), resizes: [], drops: [], fields: make(map[str]int), sets: [], live: [], ovf: (env("LYCHEE_OVF") or "") != "0", borrowing: borrow, alloc: [], main_failed: -1, putm: -1, trap: -1, grow: []}
 	for i, f in prog.funcs {
 		cx.index[f.name] = i
 		append(cx.names, f.name)
@@ -96,6 +96,7 @@ fn intrinsics(m map[str]int) {
 fn func(cx Cx, k int) ir.Func {
 	f := cx.prog.funcs[k]
 	trusted := cx.prog.trusted[f.file]
+	if cx.listed[k] && cx.borrowing { place_tables(cx, f, k) }
 	alone := alone_slots(cx, f, cx.own[k][..])
 	plan := Plan{free: make([]bool, max(f.nslots, len(f.params))), moves: make(map[int]bool)}
 	if cx.borrowing { plan = bw_plan(cx.prog.types, cx.counts, f, lw_reach(cx, effects(cx, f.body, lw_hidden(cx, f, alone), -1))) }

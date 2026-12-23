@@ -75,11 +75,23 @@ const LS_TAG = 1
 const LS_FUNC = 2
 // the bytes of a text and nothing else, for the system to read: no object (back/parts.lych)
 const LS_BYTES = 3
+// a list of constants that nothing changes: [len][cap][address of the elements][elements], laid
+// out as any other list; num is its place in Statics.tables
+const LS_LIST = 4
+
+struct Table {
+	// the elements are the numbers of static objects, not values
+	refs bool
+	words []int
+}
 
 struct Statics {
 	kinds []int
 	texts []str
 	nums []int
+	tables []Table
+	// the static object of each list, by its elements
+	lists map[str]int
 	strs map[str]int
 	tags map[int]int
 	funcs map[int]int
@@ -100,6 +112,10 @@ struct Cx {
 	tids map[str]int
 	// per function: those that it names, once somebody asked (reachable)
 	named []?[]int
+	// per function: it holds a list of constants, once somebody asked (reachable)
+	listed []bool
+	// per function: the slots whose lists it only reads, once somebody asked (tables.lych)
+	reads []?[]bool
 	// per function: its slots that own their lists (own_slots), from summarize
 	own [][]bool
 	// per type of the type table: PLAIN, COUNTED or NULLABLE
@@ -191,7 +207,7 @@ struct Lower {
 // ---- statics ----
 
 fn statics() Statics {
-	return Statics{strs: make(map[str]int), tags: make(map[int]int), funcs: make(map[int]int), places: make(map[int]int), place_pos: make(map[int]int)}
+	return Statics{lists: make(map[str]int), strs: make(map[str]int), tags: make(map[int]int), funcs: make(map[int]int), places: make(map[int]int), place_pos: make(map[int]int)}
 }
 
 fn static(s Statics, kind int, text str, num int) int {
