@@ -1,0 +1,102 @@
+// Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those
+// of opt_tests.lych: which loops it takes, and what stands before them.
+
+import "opt_make.lych"
+import "ir"
+import "opt"
+
+// for i in 0..n { body } over the bytes at v0 and v1, n in v2, i in v3; the body starts at block 1 and
+// ends with a jump to block 2, where i grows; block 4 is behind the loop and gives v9.
+fn _loop(body [][]ir.Inst, lists bool) ir.Func {
+	blocks := [[ot_mov(3, 0), ot_mov(9, 0), ot_jmp(3)], [], [ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_jmp(3)], [ot_br(ir.CC_LT, ot_reg(3), ot_reg(2), 1, 4)], [ot_ret(ot_reg(9))]]
+	if lists {
+		// The addresses come from lists, not from anywhere.
+		insert := [ot_load(0, 20, 16, ir.IS_BUF), ot_load(1, 21, 16, ir.IS_BUF)]
+		for i in blocks[0] { append(insert, i) }
+		blocks[0] = insert
+	}
+	blocks[1] = body[0]
+	for b in body[1..] { append(blocks, b) }
+	params := [0, 1, 2]
+	if lists { params = [20, 21, 2] }
+	f := ot_func(params, 30, blocks)
+	for k in 1..len(f.blocks) {
+		if k != 4 { f.blocks[k].depth = 1 }
+	}
+	return f
+}
+
+fn _byte(d int, base int, off int) ir.Inst {
+	return ir.Inst{op: ir.IR_LOAD, sub: ir.IS_B1, d: d, a: ot_reg(base), b: ot_reg(3), x: 1, y: off}
+}
+
+fn _put(base int, off int, v int) ir.Inst {
+	return ir.Inst{op: ir.IR_STORE, sub: ir.IS_B1, d: -1, a: ot_reg(base), b: ot_reg(3), x: 1, y: off, c: v}
+}
+
+fn _made(body [][]ir.Inst) bool {
+	return opt.byte_loops(_loop(body, true), opt.Paths{})
+}
+
+fn _ops(f ir.Func) []int {
+	return map(f.vecs[0].ops, o => o.op)
+}
+
+test "conditions, stores and counts" {
+	// if x == 32 { n += 1 }
+	count := _loop([[_byte(4, 0, 0), ot_br(ir.CC_EQ, ot_reg(4), 32, 5, 2)], [ot_bin(ir.IB_ADDO, 9, ot_reg(9), 1), ot_jmp(2)]], false)
+	assert opt.byte_loops(count, opt.Paths{}) && count.vecs[0].bytes && count.vecs[0].gathers && !count.vecs[0].finds
+	assert contains(_ops(count), ir.VP_SUM8) && !contains(_ops(count), ir.VP_STOP)
+	// if x > 90 { out[i] = 7 }: the other bytes are read and written back.
+	some := _loop([[_byte(4, 0, 0), ot_br(ir.CC_GT, ot_reg(4), 90, 5, 2)], [_put(1, 0, 7), ot_jmp(2)]], false)
+	assert opt.byte_loops(some, opt.Paths{}) && len(filter(_ops(some), o => o == ir.VP_LOAD)) == 2
+	// A turn that reads what the one before wrote, and one that is a whole group behind.
+	assert !_made([[_byte(4, 0, -1), _put(0, 0, ot_reg(4)), ot_jmp(2)]])
+	assert !_made([[_byte(4, 0, -31), _put(0, 0, ot_reg(4)), ot_jmp(2)]])
+	assert _made([[_byte(4, 0, -32), _put(0, 0, ot_reg(4)), ot_jmp(2)]])
+	assert _made([[_byte(4, 0, 1), _put(0, 0, ot_reg(4)), ot_jmp(2)]])
+	// A product, a call, and a comparison with the index.
+	assert !_made([[_byte(4, 0, 0), ot_bin(ir.IB_MULO, 5, ot_reg(4), 3), _put(1, 0, ot_reg(5)), ot_jmp(2)]])
+	assert !_made([[_byte(4, 0, 0), ot_call(5, [ot_reg(4)]), _put(1, 0, ot_reg(5)), ot_jmp(2)]])
+	assert !_made([[_byte(4, 0, 0), ot_br(ir.CC_LT, ot_reg(3), 5, 5, 2)], [_put(1, 0, ot_reg(4)), ot_jmp(2)]])
+	// More than 8 bits: x + y is one byte, but not to be compared.
+	assert _made([[_byte(4, 0, 0), _byte(5, 1, 0), ot_bin(ir.IB_ADD, 6, ot_reg(4), ot_reg(5)), _put(1, 0, ot_reg(6)), ot_jmp(2)]])
+	assert !_made([[_byte(4, 0, 0), _byte(5, 1, 0), ot_bin(ir.IB_ADD, 6, ot_reg(4), ot_reg(5)), ot_br(ir.CC_GT, ot_reg(6), 9, 5, 2)], [_put(1, 0, 1), ot_jmp(2)]])
+}
+
+test "a loop with an early end reads lists only, and first makes some turns alone" {
+	// if x == 0 { break }
+	body := () => [[_byte(4, 0, 0), ot_br(ir.CC_EQ, ot_reg(4), 0, 4, 2)]]
+	f := _loop(body(), true)
+	assert opt.byte_loops(f, opt.Paths{}) && f.vecs[0].finds && contains(_ops(f), ir.VP_STOP)
+	assert any(f.blocks[0].insts, i => i.op == ir.IR_JMP) && any(f.blocks[1].insts, i => i.op == ir.IR_BIN && i.sub == ir.IB_MIN)
+	// Raw memory of the library may end right behind the byte that is looked for.
+	assert !opt.byte_loops(_loop(body(), false), opt.Paths{})
+	// Nothing is stored before the last question whether the loop ends.
+	assert !_made([[_byte(4, 0, 0), _put(1, 0, ot_reg(4)), _byte(5, 0, 1), _put(1, 0, ot_reg(5)), ot_br(ir.CC_EQ, ot_reg(4), 0, 4, 2)]])
+}
+
+test "an index that the loop checks ends the vectors before the length" {
+	stop := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(3), b: ot_reg(8), x: 1, y: 1}
+	f := _loop([[_byte(4, 0, 0), stop, _put(1, 0, ot_reg(4)), ot_jmp(2)]], false)
+	assert opt.byte_loops(f, opt.Paths{})
+	assert any(f.blocks, b => b.depth == 0 && any(b.insts, i => i.op == ir.IR_BIN && i.sub == ir.IB_MIN && i.a == ot_reg(8)))
+}
+
+test "a flag that the turn before left is looked up one place earlier" {
+	// v9 counts the turns with x == 32 after one without.
+	body := [[_byte(4, 0, 0), ot_br(ir.CC_EQ, ot_reg(4), 32, 5, 6)], [ot_mov(10, 0), ot_jmp(2)], [ot_br(ir.CC_NE, ot_reg(10), 0, 2, 7)], [ot_mov(10, 1), ot_bin(ir.IB_ADDO, 9, ot_reg(9), 1), ot_jmp(2)]]
+	f := _loop(body, true)
+	append(f.blocks[0].insts, op_last_moved(f))
+	assert opt.byte_loops(f, opt.Paths{})
+	assert map(filter(f.vecs[0].ops, o => o.op == ir.VP_LOAD), o => o.b) == [0, -1] || map(filter(f.vecs[0].ops, o => o.op == ir.VP_LOAD), o => o.b) == [-1, 0]
+}
+
+// Puts v10 = 0 before the jump at the end of the first block, and gives that jump.
+fn op_last_moved(f ir.Func) ir.Inst {
+	insts := f.blocks[0].insts
+	last := opt.op_last(f.blocks[0])
+	remove(insts, len(insts) - 1)
+	append(insts, ot_mov(10, 0))
+	return last
+}

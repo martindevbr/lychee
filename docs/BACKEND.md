@@ -170,11 +170,12 @@ Functions are optimized callees first. Each pass is a function over one `Func`, 
 
 15. **Sums of lists** (`sums`), once every function is finished, on x86-64 only. A loop that is nothing but `t += xs[i]` with a check gets a call to the routine `__sum_run` before it, for 48 numbers or more. See [Ordinary loops](#ordinary-loops).
 16. **Vectors** (`vectors`), after it and also on x86-64 only. A loop whose turns do not depend on each other gets a second form before it that takes two or four elements at a time. See [Loops with vectors](#loops-with-vectors).
+    Loops over bytes, texts and flags have a pass of their own (`bytes`), which also takes conditions and early ends. See [Loops over bytes](#loops-over-bytes).
 17. **Constants at hand** (`floats`), last. Up to six float constants of a loop without calls are put into registers before it. On x86-64, `select` also turns the smaller and the larger of two floats and `abs` into `minsd` and `maxsd`; only comparisons with `<` and `>` allow that, since the instructions return the second operand for a NaN and for two zeros. Ints of more than 32 bits stay in registers as well where the loop leaves some free, on x86-64: loops that look at eight bytes of a text at once have several (22% fewer cycles in `split` of long lines).
 18. **Ways past a test** (`thread`), after the first round of copies and folding, on every target. `if is_space(c)`, with `is_space` as `c == ' ' || c == '\t' || ...`, is a chain of blocks after inlining: each puts 0 or 1 in a register and the next one tests it. Where the way into such a test settles it, by a branch on the same value or by a constant just written, the way leads straight to where the test goes, and what is left is one comparison and one branch for each character. `examples/totals.lych` with 60,000 orders takes 5% fewer cycles, and the compiler checks itself with 3% fewer instructions. The start of a loop is left alone, since the passes for loops look for one way in and one way back. `tests/tools/fuzz_conditions.py` writes programs of such conditions.
 
 19. **Addresses that a loop steps** (`strides`), once every function is finished, not on chips. Where nothing can overflow any more, what is left of `a[i * n + k] * b[k * n + j]` are plain sums of something from outside and something that changes. The first part moves into the address before the loop, and an index that is used for one list only becomes the address itself: `load [b + (kn + j) * 8]; kn += n` turns into `load [s]; s += n * 8`. These sums wrap around as addresses do, so nothing has to be known about the values. A sum with a check is left alone.
-20. **Four turns at a time** (`unroll`), after it, not on chips and not in functions of the runtime. A loop of one block with 5 to 8 instructions that counts up by one gets a form before it with its body four times in a row, for as long as four turns are left; the loop as it was does the rest. The copies keep every check and their order. Where the counter is only an index it counts once, and the copies have 8, 16 and 24 in their addresses. What this saves is the jump back, of which processors take one in a cycle. A loop where each turn waits three cycles or more for the one before (`h = h * 31 + x`, a sum of floats) is left alone, and so is one with a turn of one cycle, since both gain nothing. The checked product of matrices takes 0.42 ns for each step on Linux instead of 0.59 and 0.31 on Windows instead of 0.56 (nobody has looked why they differ), a count of the blanks in a text 0.29 instead of 0.51, a product of two lists of ints 0.26 instead of 0.34. Bodies of up to 12 instructions were tried, and one of them took a sixth longer.
+20. **Four turns at a time** (`unroll`), after it, not on chips and not in functions of the runtime. A loop of one block with 5 to 8 instructions that counts up by one gets a form before it with its body four times in a row, for as long as four turns are left; the loop as it was does the rest. The copies keep every check and their order. Where the counter is only an index it counts once, and the copies have 8, 16 and 24 in their addresses. What this saves is the jump back, of which processors take one in a cycle. A loop where each turn waits three cycles or more for the one before (`h = h * 31 + x`, a sum of floats) is left alone, and so is one with a turn of one cycle, since both gain nothing. The checked product of matrices takes 0.30 ns for each step instead of 0.56 (0.42 when it starts in the middle of a line of the cache, see [Ordinary loops](#ordinary-loops)), a count of the blanks in a text 0.29 instead of 0.51, a product of two lists of ints 0.26 instead of 0.34. Bodies of up to 12 instructions were tried, and one of them took a sixth longer.
 21. **A copy of a loop for each state** (`states`), after it. See [below](#a-copy-of-a-loop-for-each-state).
 
 A call of `__trap` never returns, and lowering ends the way through the function there. A way that led back would count as part of a loop, and the loop would read the length of its list again at every turn.
@@ -463,7 +464,7 @@ b2:
 
 To read the machine code, write the bytes to a file and give it to a disassembler, for example `objdump -D -b binary -mi386:x86-64 -Mintel code.bin`.
 
-`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`, `thread`, `sums`, `vectors`, `strides`, `unroll`, `states`, `floats`; `avx` lets vectors use only the instructions that every x86-64 processor has. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
+`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`, `thread`, `sums`, `vectors`, `bytes`, `strides`, `unroll`, `states`, `floats`; `avx` lets vectors use only the instructions that every x86-64 processor has. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
 
 `LYCHEE_TIME=1` prints the time of each step of a build.
 
@@ -605,18 +606,18 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 | sum of a list, two forms | 0.21 | 0.06 | 0.26 | 0.06 | 0.23 | |
 | smallest and largest | 0.64 | 0.13 | 0.45 | 0.29 | 0.29 | |
 | count above a limit | 0.43 | 0.05 | 0.46 | 0.23 | 0.50 | |
-| sieve | 1.88 | 1.48 | 1.33 | 1.56 | 1.82 | |
-| matrix product, `xs[i * n + j]` | 1.03 | 0.42 | 0.37 | 0.54 | 0.90 | no checks of the product and the sum of the numbers themselves, which nothing proves |
+| sieve | 1.88 | 1.41 | 1.27 | 1.56 | 1.82 | |
+| matrix product, `xs[i * n + j]` | 1.03 | 0.30 | 0.35 | 0.54 | 0.90 | no checks of the product and the sum of the numbers themselves, which nothing proves |
 | binary search | 36 | 25 | 30 | 25 | 25 | |
-| words of a text | 0.61 | 0.36 | 0.36 | 0.44 | 0.53 | |
+| words of a text | 0.61 | 0.02 | 0.34 | 0.44 | 0.53 | |
 | sum of a grid, `g[i][j]` | 0.51 | 0.17 | 0.30 | 0.08 | 0.29 | Rust: no call for each row |
 | mean of four neighbors in a grid | 2.15 | 0.51 | 0.68 | 1.48 | 1.39 | |
 | product of two lists of float | 0.64 | 0.67 | 0.67 | 0.68 | 0.68 | |
 | `a[i] = a[i] + b[i]` | 0.61 | 0.38 | 0.41 | 0.28 | 0.58 | no check of the sum |
-| running sum into a list | 0.43 | 0.34 | 0.28 | 0.33 | 0.35 | |
+| running sum into a list | 0.43 | 0.24 | 0.28 | 0.33 | 0.35 | |
 | insertion sort | 0.46 | 0.32 | 0.36 | 0.50 | 0.29 | |
 
-Differences below 10% are the place of the code in memory. A loop of 33 to 64 bytes that lies across two lines of the cache took a quarter longer than within one (`words of a text`: 0.85 and 0.67), so such loops are laid into one line (`compiler/x64/shrink.lych`); others start at a multiple of 32 bytes.
+Differences below 10% are the place of the code in memory. A loop of 33 to 64 bytes that lies across two lines of the cache took a quarter longer than within one (`words of a text`: 0.85 and 0.67), so such loops are laid into one line (`compiler/x64/shrink.lych`). One of 65 to 192 bytes with no loop inside starts with a line, outside of the runtime, where it would cost every program bytes: the product of matrices, 138 bytes long, took 0.42 or 0.30 ns for each step by where it came to lie. Others start at a multiple of 32 bytes.
 
 **Tried before anything was built.** Without any bounds check, `matmul` takes 0.81 and `blur` 1.71; reading rows once and running sums were worth as much again. Four additions per turn, written by hand, made the sum slower (0.38): each addition waits for the one before, and the checked sum already takes one per cycle.
 
@@ -650,7 +651,7 @@ gcc also adds the results up in one register, which another order of the sums al
 
 **The results are the same bits.** Every element gets the operations of its turn, in their order. So a sum or a product of floats over a list is *not* done with vectors: another order of the additions gives another result. `dot` of `std/linalg` has an order of its own, which its documentation gives.
 
-What becomes vectors: loads and stores of `[]float` and `[]int` at the index plus a constant; `+ - * /` and `sqrt`, `min`, `max`, `abs` of floats; `+`, `-` of ints with their overflow check (a group with an overflow is left to the loop, before anything of it is stored), `& | ^` and shifts; the index itself, also as a float; the smallest, the largest and a count of ints, with AVX2 only; the smallest and largest of floats, where a group whose result is a zero or that has a NaN is left to the loop, which knows which zero came first. What does not: bytes and `[]bool`, products of ints, conversions of a list's numbers, `if` that stays a jump, steps other than 1, bodies with calls, fields of structs.
+What becomes vectors: loads and stores of `[]float` and `[]int` at the index plus a constant; `+ - * /` and `sqrt`, `min`, `max`, `abs` of floats; `+`, `-` of ints with their overflow check (a group with an overflow is left to the loop, before anything of it is stored), `& | ^` and shifts; the index itself, also as a float; the smallest, the largest and a count of ints, with AVX2 only; the smallest and largest of floats, where a group whose result is a zero or that has a NaN is left to the loop, which knows which zero came first. What does not: products of ints, conversions of a list's numbers, `if` that stays a jump, steps other than 1, bodies with calls, fields of structs.
 
 Nanoseconds per step on Linux, lists of 4,000 numbers, the least of three rounds on a machine that was busy with other work, so differences below a fifth mean nothing:
 
@@ -678,6 +679,42 @@ Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their n
 `tests/tools/fuzz_vectors.py` writes random loops, with lists that overlap, numbers near the ends of the range, NaN and both zeros, and compares each with and without the pass, with SSE2 only, in the interpreter and as WebAssembly.
 
 **Other processors.** The program of an `ir.Vec` does not depend on x86. ARM64 needs its own `x64/vec.lych` with two lanes; `FMIN` and `FMAX` must be a comparison and a selection (`fcmgt`, `bsl`), since `fmin` treats NaN and zeros differently. The overflow test is made of `eor` and `and`, which it has.
+
+### Loops over bytes
+
+`compiler/opt/bytes.lych` does for `[]byte`, texts and `[]bool` what the pass above does for words, 32 turns at a time with AVX2 and 16 with SSE2. The program first runs with 32 lanes and then once more with 16, so at most 15 turns are left for the loop. Three things are different.
+
+**A turn may have ways.** Each block of the loop has a mask: the lanes that come through it. Where two ways meet, a register has the value of one or the other by such a mask, and a store under a condition writes the old byte back in the other lanes. Up to six comparisons have a place in tables of truth of 64 bits, so that a condition said in two ways is one operation: `c == 32` or not `c == 32` and `c == 9` needs no `and`. `lo <= c && c <= hi` is one subtraction and one comparison.
+
+**A loop may end early.** `break`, `return`, `&&` in the test of a `while` and a check of an index that stops the program all lead out of the loop. A group with a lane that would leave is not begun: the loop as it was written makes those turns, stops at the right one, with the right message. A loop that only looks for something continues at the very turn that was found. An index with a check (`i < len(out)`) is no lane's business: the vectors end before the shortest list does. So nothing is read behind the end of a list, and a loop with an early end becomes vectors only when its addresses come from lists: raw memory of the library may end right behind a zero.
+
+Such loops often end after a few turns: a word, a run of blanks. Then vectors would cost more than the turns. They make 16 turns as written first (`bytes_enter.lych`), with another end in the same loop, so the only copy is that of the end.
+
+**How the turn before ended.** In `if c == ' ' { inside = false } else if !inside { inside = true; n += 1 }` the flag at the end of a turn is `c != ' '`, whatever it was before; the tables of truth show that. What a turn finds in it is the same operation on the byte one place earlier. A flag that really depends on all turns before, as in quotes, stays a loop with a copy for each state.
+
+What becomes vectors: loads and stores at the index plus a constant or plus something from outside, and at a second index that grows along; `+ - & | ^`, shifts by constants, `min`, `max`, comparisons, conversions with `byte`; sums and counts, `min`, `max`, `|` and `^` over all turns, flags that are set on the way. Values are followed with the range that they can have: a comparison needs all of its 8 bits to be right, a store only the low ones. What does not: products, bytes together with ints or floats in one loop, a list that is filled by `append` or at an index that grows in some turns only, functions of the runtime (names with `__`): their loops see short texts and would be in every program. In `csv.lych` they would give 3% for 4 KB more.
+
+Nanoseconds for each byte on Linux, texts of 4,200 bytes, one processor, on a machine in use (`python docs/bench/loops.py --bytes`):
+
+| Loop | Before | AVX2 | SSE2 | gcc -O2 | gcc -O3, AVX2 |
+|---|---:|---:|---:|---:|---:|
+| count a byte | 0.32 | 0.01 | 0.03 | 0.43 | 0.17 |
+| count blanks, one of four | 0.61 | 0.02 | 0.04 | 0.44 | 0.42 |
+| find a byte | 0.44 | 0.02 | 0.03 | 0.22 | 0.22 |
+| find a quote, a backslash or a control character | 0.44 | 0.02 | 0.04 | 0.55 | 0.66 |
+| the same, 14 bytes away | 0.86 | 0.86 | 0.86 | 0.46 | 0.46 |
+| compare two lists | 0.22 | 0.02 | 0.03 | 0.22 | 0.22 |
+| sum | 0.22 | 0.01 | 0.02 | 0.23 | 0.17 |
+| upper case | 0.64 | 0.02 | 0.03 | 0.46 | 0.02 |
+| replace a byte in place | 0.45 | 0.02 | 0.03 | 0.44 | 0.44 |
+| copy | 0.22 | 0.01 | 0.02 | 0.22 | 0.01 |
+| fill | 0.22 | 0.01 | 0.02 | 0.01 | 0.01 |
+| words of a text | 0.36 | 0.02 | 0.05 | 0.40 | 0.35 |
+| any flag set | 0.22 | 0.02 | 0.03 | 0.22 | 0.22 |
+
+Short texts: up to 15 bytes nothing changes but one or two comparisons (0 to 0.5 ns for each loop); a loop with an early end that comes after 16 to 24 turns takes up to 6 ns longer than before, and from 32 to 40 turns on it is ahead.
+
+`tests/tools/fuzz_bytes.py` writes random loops and runs them with 0 to 100 turns on lists whose last byte is the last but one of their memory, behind which a read is a fault. ARM64 and WebAssembly run the loops as written: the program of a loop does not depend on x86, but only `x64/vec_bytes.lych` writes one out.
 
 ### Structs inside lists: a design that was not built
 
