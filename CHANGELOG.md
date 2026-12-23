@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **A program that ends for want of memory says so,** with the size it asked for. Before, it ended without a word with code 4.
+- Under a limit on addresses (`ulimit -v`) large blocks reserve less room to grow: a server with 40 uploads at once needs 670 MB of addresses instead of up to 3.9 GB.
+- `http_serve` says in the answer what was wrong with a bad request.
+
 ## 0.26.0
 
 A database that all threads of a program share, a lighter `lychee check`, and a repair of the profiler.

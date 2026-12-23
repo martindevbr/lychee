@@ -272,7 +272,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http | 420 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
-| http_conn | 550 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
+| http_conn | 560 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_seats | 240 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
@@ -328,17 +328,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_linux | 410 | Operating system layer for Linux x86-64 |
+| os_linux | 420 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 160 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_files | 390 | Operating system layer for Linux: files |
 | os_linux_net | 560 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
-| os_wasm | 450 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 460 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
-| os_windows | 450 | Operating system layer for Windows |
+| os_windows | 460 | Operating system layer for Windows |
 | os_windows_files | 450 | Operating system layer for Windows: files |
 | os_windows_net | 400 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
@@ -358,8 +358,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
 | prelude_format | 300 | Core library: rounding, fmt, repeat and padding |
-| prelude_heap | 400 | Core library: the heap |
-| prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
+| prelude_heap | 420 | Core library: the heap |
+| prelude_large | 200 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 420 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
