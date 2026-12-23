@@ -1,0 +1,190 @@
+// Loops over bytes and flags, one line per loop: its name and the nanoseconds of one step, the
+// best of several rounds. bytes.c and bytes.rs are the same; `loops.py --bytes` runs them in turns.
+
+fn count_byte(s str, c byte) int {
+	n := 0
+	for i in 0..len(s) {
+		if s[i] == c { n += 1 }
+	}
+	return n
+}
+
+fn count_blank(s str) int {
+	n := 0
+	for c in bytes(s) {
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' { n += 1 }
+	}
+	return n
+}
+
+fn count_digits(xs []byte) int {
+	n := 0
+	for x in xs {
+		if x >= '0' && x <= '9' { n += 1 }
+	}
+	return n
+}
+
+fn find_byte(s str, c byte) int {
+	for i in 0..len(s) {
+		if s[i] == c { return i }
+	}
+	return -1
+}
+
+fn find_quote(s str) int {
+	i := 0
+	while i < len(s) && s[i] != '"' && s[i] != '\\' && s[i] >= 32 { i += 1 }
+	return i
+}
+
+fn is_ascii(s str) bool {
+	for c in bytes(s) {
+		if c >= 128 { return false }
+	}
+	return true
+}
+
+fn same(a []byte, b []byte) bool {
+	if len(a) != len(b) { return false }
+	for i in 0..len(a) {
+		if a[i] != b[i] { return false }
+	}
+	return true
+}
+
+fn sum_bytes(xs []byte) int {
+	t := 0
+	for x in xs { t += int(x) }
+	return t
+}
+
+fn upper_into(xs []byte, out []byte) int {
+	for i in 0..len(xs) {
+		c := xs[i]
+		if c >= 'a' && c <= 'z' { out[i] = byte(c - 32) } else { out[i] = c }
+	}
+	return int(out[3])
+}
+
+fn xor_into(xs []byte, key int) int {
+	for i in 0..len(xs) { xs[i] = byte(int(xs[i]) ^ key) }
+	return int(xs[3])
+}
+
+fn xor_both(a []byte, b []byte, out []byte) int {
+	for i in 0..len(out) { out[i] = byte(int(a[i]) ^ int(b[i])) }
+	return int(out[3])
+}
+
+fn fill_with(xs []byte, v byte) int {
+	for i in 0..len(xs) { xs[i] = v }
+	return int(xs[3])
+}
+
+fn copy_all(xs []byte, out []byte) int {
+	for i in 0..len(xs) { out[i] = xs[i] }
+	return int(out[3])
+}
+
+fn replace_byte(xs []byte, from byte, to byte) int {
+	for i in 0..len(xs) {
+		if xs[i] == from { xs[i] = to }
+	}
+	return int(xs[3])
+}
+
+fn largest(xs []byte) int {
+	m := 0
+	for x in xs { m = max(m, int(x)) }
+	return m
+}
+
+fn count_true(fs []bool) int {
+	n := 0
+	for f in fs {
+		if f { n += 1 }
+	}
+	return n
+}
+
+fn any_true(fs []bool) bool {
+	for f in fs {
+		if f { return true }
+	}
+	return false
+}
+
+fn all_true(fs []bool) bool {
+	for f in fs {
+		if !f { return false }
+	}
+	return true
+}
+
+fn mark(xs []byte, fs []bool) int {
+	for i in 0..len(xs) { fs[i] = xs[i] == ' ' }
+	if fs[4] { return 1 }
+	return 0
+}
+
+// The best of nine rounds of about 20 ms, for a function that takes `steps` steps.
+fn bench(name str, steps int, f fn() int) {
+	reps := 1
+	while true {
+		t := time_ms()
+		for r in 0..reps { f() }
+		if time_ms() - t >= 20 { break }
+		reps *= 2
+	}
+	best := 1e18
+	keep := 0
+	for round in 0..9 {
+		t := time_ms()
+		for r in 0..reps { keep = keep ^ f() }
+		best = min(best, float(time_ms() - t))
+	}
+	println("${name} ${fmt(best * 1e6 / (float(reps) * steps), 3)} ${f()}")
+}
+
+fn flag(b bool) int {
+	if b { return 1 }
+	return 0
+}
+
+fn main() {
+	text := repeat("some words of a text ", 200)
+	n := len(text)
+	xs := make([]byte, n)
+	push_at := 0
+	for c in bytes(text) {
+		xs[push_at] = c
+		push_at += 1
+	}
+	ys := xs[..]
+	out := make([]byte, n)
+	no := make([]bool, n)
+	yes := make([]bool, n, true)
+	some := make([]bool, n)
+	for i in 0..n { some[i] = i % 3 == 0 }
+	bench("count_byte", n, () => count_byte(text, 'o'))
+	bench("count_blank", n, () => count_blank(text))
+	bench("count_digits", n, () => count_digits(xs))
+	bench("find_byte", n, () => find_byte(text, '#'))
+	bench("find_quote", n, () => find_quote(text))
+	bench("find_near", 10, () => find_byte(text, 'a'))
+	bench("is_ascii", n, () => flag(is_ascii(text)))
+	bench("same", n, () => flag(same(xs, ys)))
+	bench("sum_bytes", n, () => sum_bytes(xs))
+	bench("upper_into", n, () => upper_into(xs, out))
+	bench("xor_into", n, () => xor_into(out, 0))
+	bench("xor_both", n, () => xor_both(xs, ys, out))
+	bench("fill_with", n, () => fill_with(out, 7))
+	bench("copy_all", n, () => copy_all(xs, out))
+	bench("replace_byte", n, () => replace_byte(out, '#', '+'))
+	bench("largest", n, () => largest(xs))
+	bench("count_true", n, () => count_true(some))
+	bench("any_true", n, () => flag(any_true(no)))
+	bench("all_true", n, () => flag(all_true(yes)))
+	bench("mark", n, () => mark(xs, no))
+}
