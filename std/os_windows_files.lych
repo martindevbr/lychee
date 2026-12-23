@@ -249,6 +249,10 @@ fn __os_sync(h int) bool {
 	return __flush_file(h) != 0
 }
 
+fn __os_sync_data(h int) bool {
+	return __os_sync(h)
+}
+
 // Sets the length of the file.
 fn __os_truncate(h int, size int) bool {
 	if __seek_ex(h, size, 0, 0) == 0 { return false }

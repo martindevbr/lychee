@@ -133,6 +133,11 @@ fn __os_sync(h int) bool {
 	__note_op(2, h, 0, 0, 0)
 	return ok
 }
+fn __os_sync_data(h int) bool {
+	ok := __os_sync_data0(h)
+	__note_op(8, h, 0, 0, 0)
+	return ok
+}
 fn __os_truncate(h int, size int) bool {
 	__note_op(3, h, size, 0, 0)
 	return __os_truncate0(h, size)
@@ -164,14 +169,15 @@ def build(tmp):
         found = []
         for p in sorted(glob.glob(os.path.join(tmp, "std", osname + "*.lych"))):
             s = open(p, encoding="utf-8").read()
-            for f in ("pwrite", "sync", "truncate", "open_excl", "delete", "sync_dir"):
+            for f in ("pwrite", "sync", "sync_data", "truncate", "open_excl", "delete", "sync_dir"):
                 s, k = re.subn(r"^fn __os_%s\(" % f, "fn __os_%s0(" % f, s, flags=re.M)
                 found += [f] * k
-            s = s.replace("	__os_sync(fd)\n", "	__os_sync0(fd)\n")
+            # Calls inside of the layer are not calls of std/db.
+            s = s.replace("	__os_sync(fd)\n", "	__os_sync0(fd)\n").replace("	return __os_sync(h)\n", "	return __os_sync0(h)\n")
             if os.path.basename(p) == osname + ".lych":
                 s += TRACE
             open(p, "w", encoding="utf-8", newline="\n").write(s)
-        assert sorted(found) == ["delete", "open_excl", "pwrite", "sync", "sync_dir", "truncate"], found
+        assert sorted(found) == ["delete", "open_excl", "pwrite", "sync", "sync_data", "sync_dir", "truncate"], found
     p = os.path.join(tmp, "std", "db.lych")
     s = open(p, encoding="utf-8").read()
     for name, n in (("LOG_LIMIT", 90000), ("DIRTY", 3), ("PENDING", 3)):
@@ -205,15 +211,34 @@ class File:
 
     def __init__(self):
         self.sure = b""
+        # The same without the cuts since the last whole sync, when there were any.
+        self.uncut = None
         self.later = []
 
     def sync(self):
+        self.sure = self.image(None)
+        self.uncut = None
+        self.later = []
+
+    def sync_data(self):
+        """fdatasync: what was written is there, and the file is as long as that needs. A cut before
+        it may still be lost: stricter than ext4, but the standard does not promise more."""
+        cuts = any(data is None and off < len(self.sure) for off, data in self.later)
+        if cuts or self.uncut is not None:
+            b = bytearray(self.sure if self.uncut is None else self.uncut)
+            for off, data in self.later:
+                if data is not None:
+                    b.extend(bytes(max(off + len(data) - len(b), 0)))
+                    b[off:off + len(data)] = data
+            self.uncut = bytes(b)
         self.sure = self.image(None)
         self.later = []
 
     def image(self, rnd):
         """The bytes with all later writes, or with those that chance let through."""
         b = bytearray(self.sure)
+        if rnd is not None and self.uncut is not None and rnd.random() < 0.5:
+            b = bytearray(self.uncut)
         lose = 0 if rnd is None else rnd.choice([0, 0.1, 0.5, 0.9, 1])
         for off, data in self.later:
             if data is None:
@@ -259,6 +284,8 @@ def main():
                 handles[h].later.append((off, data))
             elif kind == 2:
                 handles[h].sync()
+            elif kind == 8:
+                handles[h].sync_data()
             elif kind == 3:
                 handles[h].later.append((off, None))
             elif kind == 4:

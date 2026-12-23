@@ -8,8 +8,9 @@
 // Crash safety: a commit appends one record with the image of every changed page to
 // `path-wal`, waits for the disk (fsync), then writes the pages into the main file. When
 // the log passes 4 MB the main file is synced and the log starts again. Opening a database
-// replays every complete record of the log (zeros may stand behind the last one), so a crash at any point leaves either the old
-// or the new state of each transaction. A record is complete when its checksum matches.
+// replays every complete record of the log, so a crash at any point leaves either the old
+// or the new state of each transaction. A record is complete when its checksum matches. Behind
+// the last one there may be zeros, or records from before the log started again.
 //
 // The log belongs to one state of one file: both carry the same epoch, a random number when
 // the database is made and one more each time the log starts again. The main file is on the

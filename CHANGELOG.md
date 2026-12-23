@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `std/db`: a commit on its own takes about a sixth less time on Linux, level with SQLite in WAL mode.
+- Very small and very large floats are written 8 to 15 times faster.
 - **`std/csv` reads row by row:** `csv_open`, `csv_from`, `csv_row`, and `csv_row_as` for structs. The totals of a 100 MB file take 4 MB of memory instead of 1,303, and half the time.
 
 ## 0.20.0

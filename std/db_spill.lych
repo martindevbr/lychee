@@ -138,7 +138,7 @@ fn __db_commit_spilled(db Db) ! {
 	__st(b + 32, h)
 	__st(b + 40, __DB_END)
 	ok = ok && __os_pwrite(db.wal, b + 32, 16, end) && __os_pwrite(db.wal, b, 32, db.walsize)
-	if !ok || !__os_sync(db.wal) {
+	if !ok || !__os_sync_data(db.wal) {
 		db_rollback(db)
 		fail "db: cannot write the log of ${db.path}"
 	}

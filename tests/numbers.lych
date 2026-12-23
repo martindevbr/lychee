@@ -645,3 +645,35 @@ test "floats with an exponent, at the edges and on the middle between two" {
 		x = y
 	}
 }
+
+test "very small and very large floats have the fewest digits that read back" {
+	same := [
+		"5.0e-324", "1.5e-323", "2.2250738585072014e-308", "2.225073858507201e-308", "1.7976931348623157e308", "8.98846567431158e307",
+		"1.0e-5", "0.0005", "0.015624999999999998", "0.015625", "0.01", "9.999999999999999e22", "1.0e23", "1.2345678901234567e-7",
+		"1.0e15", "1.0000000000000001e16", "1.2345678901234567e19", "6.02214076e23", "6.62607015e-34", "9.5e-9", "2.9802322387695312e-8",
+	]
+	for s in same {
+		x := parse_float(s)?
+		if parse_float(str(x))? != x || (str(x) != s && parse_float(str(x))? != parse_float(s)?) { println(s, x) }
+		assert parse_float(str(x))? == x
+		assert len(str(x)) <= len(s)
+		assert str(-x) == "-" + str(x)
+	}
+	assert str(1e23) == "1.0e23" && str(9.5e-9) == "9.5e-9" && str(5e-324) == "5.0e-324" && str(0.0005) == "0.0005"
+	assert str(1.7976931348623157e308) == "1.7976931348623157e308" && str(1.2345678901234567e-7) == "1.2345678901234566e-7"
+	// Around every power of two: a shorter text would be another float.
+	x := 1.0
+	for k in 0..1000 {
+		x = x * 0.5
+		for y in [x, x * 1.0000000000000002, x * 0.9999999999999999, 1.0 / x * 1.0000000000000002] {
+			s := str(y)
+			assert parse_float(s)? == y
+			mark := find(s, "e")
+			if mark < 0 { continue }
+			digits := replace(s[..mark], ".", "")
+			if len(digits) > 2 && len(digits) < 17 {
+				assert parse_float("${digits[..1]}.${digits[1..len(digits) - 1]}${s[mark..]}")? != y
+			}
+		}
+	}
+}

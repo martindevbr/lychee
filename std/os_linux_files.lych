@@ -240,6 +240,15 @@ fn __os_sync(h int) bool {
 	}
 }
 
+// The same for the data and the length of a file that has grown, but not for its times
+// (fdatasync): when the length has not changed, the file system need not write its own journal.
+fn __os_sync_data(h int) bool {
+	while true {
+		k := __syscall(75, h, 0, 0, 0, 0, 0)
+		if k != -4 { return k == 0 }
+	}
+}
+
 // Sets the length of the file.
 fn __os_truncate(h int, size int) bool {
 	return __syscall(77, h, size, 0, 0, 0, 0) == 0

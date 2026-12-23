@@ -105,6 +105,10 @@ fn __float_digits(x float, digits []byte) int {
 			if float(m) / p == x { return __int_digits(m, digits) - d }
 		}
 	}
+	if be > 0 && f != 4503599627370496 {
+		near := __float_near(f, e, digits)
+		if near != 0 { return near - 1000 }
+	}
 	// x = r/s, and the halfway points to the neighbouring floats are (r - mm)/s and (r + mp)/s.
 	r := __dec_of(f)
 	s := __dec_of(1)
