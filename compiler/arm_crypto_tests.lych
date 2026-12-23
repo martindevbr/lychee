@@ -34,7 +34,7 @@ fn _place(k int, size int, at_end bool) int {
 // the address of the first buffer, -2 for that of the second; with `packed` x0 points to a list
 // of them.
 fn _run(name str, buffers []AyBuffer, args []int, packed bool, at_end bool, seed int) AyRun {
-	a := native.asm([])
+	a := native.asm()
 	consts := make([]byte, 0)
 	if arm64.au_is(name) { arm64.au_stub(a, name) } else { arm64.aq_stub(a, name, consts) }
 	assert arm64.resolve(a)

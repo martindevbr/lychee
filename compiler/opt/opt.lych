@@ -211,13 +211,17 @@ fn exit_releases(funcs []?ir.Func, entry int, main int) {
 
 fn optimize(f ir.Func, o Opts, funcs []?ir.Func, inlinable []bool, copies Copies) {
 	cleanup(f)
-	if o.inline { inline(f, funcs, inlinable, copies) }
-	simplify(f, o)
+	if o.inline && inline(f, funcs, inlinable, copies) { cleanup(f) }
+	_simplify_clean(f, o)
 }
 
 // Every pass except inlining, in order.
 fn simplify(f ir.Func, o Opts) {
 	cleanup(f)
+	_simplify_clean(f, o)
+}
+
+fn _simplify_clean(f ir.Func, o Opts) {
 	for _ in 0..4 {
 		found := propagated(f, o.consts, o.copies)
 		if !(o.dce && dce(f)) && found == 0 { break }

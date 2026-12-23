@@ -10,7 +10,7 @@ import "native"
 import "opt"
 
 test "encodings as llvm-mc gives them" {
-	a := native.asm([])
+	a := native.asm()
 	want := make([]int, 0)
 	// add x3, x4, x5
 	arm64.rrr(a, arm64.AO_ADD, 3, 4, 5, 0)
@@ -244,7 +244,7 @@ test "constants of every kind" {
 		append(values, v)
 	}
 	for v in values {
-		a := native.asm([])
+		a := native.asm()
 		arm64.mov_i(a, 3, v)
 		assert len(a.code) <= 16
 		bits := arm64.bitmask(v)
@@ -274,7 +274,7 @@ test "constants of every kind" {
 test "arithmetic at the edges" {
 	for x in at_edges() {
 		for y in at_edges() {
-			a := native.asm([])
+			a := native.asm()
 			arm64.rrr(a, arm64.AO_SMULH, 2, 0, 1, 0)
 			arm64.rrr(a, arm64.AO_MUL, 3, 0, 1, 0)
 			arm64.rrr(a, arm64.AO_ADDS, 4, 0, 1, 0)
@@ -289,14 +289,14 @@ test "arithmetic at the edges" {
 			for k, cc in [ir.CC_EQ, ir.CC_NE, ir.CC_LT, ir.CC_LE, ir.CC_GT, ir.CC_GE, ir.CC_ULT, ir.CC_ULE, ir.CC_UGT, ir.CC_UGE] { assert (t.x[8 + k] == 1) == ir.eval(cc, x, y) }
 		}
 	}
-	a := native.asm([])
+	a := native.asm()
 	arm64.rrr(a, arm64.AO_SMULH, 2, 0, 1, 0)
 	assert at_run(a, [0x7FFFFFFFFFFFFFFF, 0x7FFFFFFFFFFFFFFF]).x[2] == 0x3FFFFFFFFFFFFFFF
 	assert at_run_mulh(-9223372036854775807 - 1, 2) == -1 && at_run_mulh(-9223372036854775807 - 1, -9223372036854775807 - 1) == 0x4000000000000000
 }
 
 fn at_run_mulh(x int, y int) int {
-	a := native.asm([])
+	a := native.asm()
 	arm64.rrr(a, arm64.AO_SMULH, 2, 0, 1, 0)
 	return at_run(a, [x, y]).x[2]
 }
@@ -305,7 +305,7 @@ test "addresses that may not be used" {
 	// A load behind the end, a store before the start, an exclusive load at an odd place, an
 	// unknown instruction and a jump to nowhere.
 	for k, w in [0xF9400001, 0xF8000001, 0xC85FFC03, 0x00000000, 0xD61F0000] {
-		a := native.asm([])
+		a := native.asm()
 		arm64.w(a, w)
 		s := at_sim(a.code, 1)
 		t := s.threads[0]
@@ -314,7 +314,7 @@ test "addresses that may not be used" {
 		if k == 3 { assert why == arm64_sim.AE_BAD } else { assert why == arm64_sim.AE_FAULT && s.fault == t.x[0] }
 	}
 	// Protection: the first page of data can only be read.
-	a := native.asm([])
+	a := native.asm()
 	arm64.am_mem(a, arm64.AL_X, 1, 0, 0)
 	arm64.am_mem(a, arm64.AS_X, 1, 0, 0)
 	s := at_sim(a.code, 1)
@@ -328,7 +328,7 @@ test "copy and fill of any length, also over themselves" {
 	for round in 0..400 {
 		name := "__arm_copy"
 		if round % 3 == 0 { name = "__arm_fill" }
-		a := native.asm([])
+		a := native.asm()
 		arm64.an_stub(a, name, 0)
 		assert arm64.resolve(a)
 		s := at_sim(a.code, 1)
@@ -366,7 +366,7 @@ test "copy and fill of any length, also over themselves" {
 fn at_litmus(weak bool, one fn(native.Asm), two fn(native.Asm), odd fn(arm64_sim.Thread, arm64_sim.Thread) bool) int {
 	seen := 0
 	for round in 0..1500 {
-		a := native.asm([])
+		a := native.asm()
 		other := native.label(a)
 		// AT_XADD
 		xadd := native.label(a)
@@ -492,7 +492,7 @@ test "order of memory: the atomic operations are barriers" {
 	}
 	assert counts[0] > 100 && counts[1] == 0
 	// Two threads that add to one word lose nothing.
-	a := native.asm([])
+	a := native.asm()
 	arm64.an_stub(a, "__xadd", 0)
 	assert arm64.resolve(a)
 	for round in 0..60 {

@@ -117,13 +117,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | native/native | 150 | A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take |
 | native/pe | 270 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
 | native/trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
-| opt/flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
-| opt/fold | 450 | Passes: constants and copies, and dead code |
+| opt/flow | 200 | Pass: control flow cleanup; and changes to lists of instructions |
+| opt/fold | 480 | Passes: constants and copies, and dead code |
 | opt/guards | 540 | Pass: one look before a loop in place of a check in every turn |
 | opt/guards_copy | 150 | Part of the pass guards: writes the copy of the loop and the look before it |
 | opt/hold | 70 | Pass: float constants of a loop, in registers |
 | opt/inline | 170 | Pass: inlining |
-| opt/opt | 330 | Passes over the intermediate form |
+| opt/opt | 340 | Passes over the intermediate form |
 | opt/ranges | 220 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
 | opt/reuse | 520 | Passes: values already at hand, and work moved out of loops |
@@ -192,6 +192,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64/shrink | 110 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 380 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/x64 | 270 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | xt_tests | 400 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |

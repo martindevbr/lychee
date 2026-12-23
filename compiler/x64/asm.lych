@@ -245,35 +245,27 @@ fn xm_cc(cc int) int {
 	return "\x04\x05\x0C\x0E\x0F\x0D\x02\x06\x07\x03"[cc]
 }
 
-// A jump by its long opcode of one or two bytes and its short one.
-fn jump(a native.Asm, long int, short_op int, l int) {
-	n := len(a.jump_at)
-	short := n < len(a.short) && a.short[n]
-	if short {
-		xm_b(a, short_op)
-		xm_b(a, 0)
-		append(a.jump_at, len(a.code) - 1)
-	} else {
-		xm_op(a, long)
-		d32(a, 0)
-		append(a.jump_at, len(a.code) - 4)
-	}
+// A jump by its opcode of one or two bytes, with a distance of four; shrink writes the short ones.
+fn jump(a native.Asm, long int, l int) {
+	xm_op(a, long)
+	d32(a, 0)
+	append(a.jump_at, len(a.code) - 4)
 	append(a.jump_to, l)
-	append(a.jump_short, short)
+	append(a.jump_short, false)
 }
 
 fn jmp(a native.Asm, l int) {
-	jump(a, 0xE9, 0xEB, l)
+	jump(a, 0xE9, l)
 }
 
 // A call of a label in the same function. It has no short form.
 fn calls(a native.Asm, l int) {
-	jump(a, 0xE8, 0xE8, l)
+	jump(a, 0xE8, l)
 }
 
 fn jcc(a native.Asm, cc int, l int) {
 	c := xm_cc(cc)
-	jump(a, 0x0F80 | c, 0x70 | c, l)
+	jump(a, 0x0F80 | c, l)
 }
 
 fn distance(a native.Asm, k int) int {
@@ -282,10 +274,9 @@ fn distance(a native.Asm, k int) int {
 	return a.labels[a.jump_to[k]] - (a.jump_at[k] + size)
 }
 
-// Jumps that reach their target in one signed byte. Decided on a first pass where every jump
-// is long; the second pass only makes code shorter, so the distances still fit. Padding
-// before a loop can grow on the second pass, so each padding between a jump and its target
-// counts for that much.
+// Jumps that reach their target in one signed byte. Decided while every jump is long; shorter ones
+// only bring the rest nearer, so the distances still fit. Padding before a loop can grow then, so
+// each padding between a jump and its target counts for that much.
 fn short_jumps(a native.Asm) []bool {
 	out := make([]bool, len(a.jump_at))
 	for k, at in a.jump_at {
@@ -306,9 +297,20 @@ fn short_jumps(a native.Asm) []bool {
 fn align_loop(a native.Asm) {
 	append(a.aligns, len(a.code))
 	n := (32 - len(a.code) % 32) % 32
+	at := len(a.code)
+	for _ in 0..n { append(a.code, 0) }
+	nops(a.code, at, n)
+}
+
+// Writes n bytes of instructions that do nothing at a place that exists.
+fn nops(code []byte, at int, n int) {
+	forms := "\x90\x66\x90\x0F\x1F\x00\x0F\x1F\x40\x00\x0F\x1F\x44\x00\x00\x66\x0F\x1F\x44\x00\x00\x0F\x1F\x80\x00\x00\x00\x00\x0F\x1F\x84\x00\x00\x00\x00\x00\x66\x0F\x1F\x84\x00\x00\x00\x00\x00"
 	while n > 0 {
 		k := min(n, 9)
-		native.hex(a.code, ["90", "6690", "0F1F00", "0F1F4000", "0F1F440000", "660F1F440000", "0F1F8000000000", "0F1F840000000000", "660F1F840000000000"][k - 1])
+		// The form of k bytes stands behind those of 1 to k - 1.
+		from := k * (k - 1) / 2
+		for j in 0..k { code[at + j] = forms[from + j] }
+		at += k
 		n -= k
 	}
 }

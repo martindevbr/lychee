@@ -125,9 +125,13 @@ fn bk_facts(p Prog, names Names, f ir.Func) Facts {
 	t := Facts{}
 	traps := false
 	frees := false
+	helps := len(p.helpers) > 0
 	for b in f.blocks {
 		for i in b.insts {
 			op := i.op
+			// Most instructions name nothing.
+			if !helps && op <= ir.IR_STORE && (op != ir.IR_BIN || (i.sub < ir.IB_ADDO || (i.sub > ir.IB_MULO && i.sub != ir.IB_FMA))) { continue }
+			if op == ir.IR_BR || op == ir.IR_JMP || op == ir.IR_RET || op == ir.IR_RETAIN { continue }
 			if p.plain_vectors && ((op == ir.IR_CALL && i.sub == ir.OP_VECTOR) || (op == ir.IR_BIN && i.sub == ir.IB_FMA)) {
 				// Machine code of its own: no other function.
 			} else if op == ir.IR_CALL && i.sub < 0 {
@@ -159,7 +163,7 @@ fn bk_facts(p Prog, names Names, f ir.Func) Facts {
 					_once(t.refs, names.note)
 				}
 			}
-			if len(p.helpers) > 0 { _once(t.refs, helper(p, i)) }
+			if helps { _once(t.refs, helper(p, i)) }
 		}
 	}
 	if traps { _once(t.refs, names.trap) }
