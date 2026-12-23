@@ -84,9 +84,15 @@ fn __http_pace(cn HttpServerConn, n int, now int) {
 // Answers a request that will not be read any further, or a connection, with an error. The
 // connection closes. Returns false, as __http_step does then.
 fn __http_refuse(cn HttpServerConn, status int) bool {
+	why := lower(__http_reason(status))
+	if status == 411 { why = "send a Content-Length: chunked requests are not supported" }
+	return __http_reject(cn, status, why)
+}
+
+// The same with the reason, one line in our words: nothing of the request goes into it.
+fn __http_reject(cn HttpServerConn, status int, why str) bool {
 	__http_load_end(cn)
-	why := lower(__http_reason(status)) + "\n"
-	if status == 411 { why = "send a Content-Length: chunked requests are not supported\n" }
+	why += "\n"
 	push(cn.out, "HTTP/1.1 ${status} ${__http_reason(status)}\r\nContent-Type: text/plain\r\nContent-Length: ${len(why)}\r\nConnection: close\r\n")
 	if status == 503 { push(cn.out, "Retry-After: 5\r\n") }
 	push(cn.out, "\r\n")
@@ -344,6 +350,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			used := __http_load(l, cn, cn.buf + cn.start, n)
 			l.left += n - used
 			cn.start += used
+			if l.status == 400 { return __http_reject(cn, 400, "bad request: ${l.why}") }
 			if l.status > 1 { return __http_refuse(cn, l.status) }
 			if l.status == 0 { return true }
 			cn.load = none
@@ -366,7 +373,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		// characters, which would reach logs and headers.
 		p := cn.start
 		while p < head && __http_tchar(__ldb(b + p)) { p += 1 }
-		if p == cn.start || __ldb(b + p) != 32 { return __http_refuse(cn, 400) }
+		if p == cn.start || __ldb(b + p) != 32 { return __http_reject(cn, 400, "bad request: no method") }
 		method := __http_str(b + cn.start, p - cn.start)
 		p += 1
 		q := p
@@ -375,7 +382,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			if __ldb(b + q) == 63 && mark < 0 { mark = q }
 			q += 1
 		}
-		if q == p || (__ldb(b + q) != 32 && __ldb(b + q) != 13) { return __http_refuse(cn, 400) }
+		if q == p || (__ldb(b + q) != 32 && __ldb(b + q) != 13) { return __http_reject(cn, 400, "bad request: the target is missing or has a control character") }
 		path := ""
 		query := ""
 		if mark >= 0 {
@@ -388,7 +395,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		keep := !(q + 8 < head && __ldb(b + q + 8) == 48 && __ldb(b + q + 7) == 46)
 		cn.old = !keep
 		while q < head && __ldb(b + q) != 13 { q += 1 }
-		if __ldb(b + q + 1) != 10 { return __http_refuse(cn, 400) }
+		if __ldb(b + q + 1) != 10 { return __http_reject(cn, 400, "bad request: the first line does not end with CR and LF") }
 		q += 2
 		headers := make(map[str]str)
 		need := 0
@@ -400,12 +407,12 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			// requests than this one does (RFC 9112, sections 2.2, 5 and 5.1).
 			e := q
 			while __ldb(b + e) != 13 {
-				if __ldb(b + e) == 10 || __ldb(b + e) == 0 { return __http_refuse(cn, 400) }
+				if __ldb(b + e) == 10 || __ldb(b + e) == 0 { return __http_reject(cn, 400, "bad request: a line feed or a zero byte alone in a header") }
 				e += 1
 			}
 			colon := q
 			while colon < e && __http_tchar(__ldb(b + colon)) { colon += 1 }
-			if __ldb(b + e + 1) != 10 || colon == q || colon == e || __ldb(b + colon) != 58 { return __http_refuse(cn, 400) }
+			if __ldb(b + e + 1) != 10 || colon == q || colon == e || __ldb(b + colon) != 58 { return __http_reject(cn, 400, "bad request: a header line without a name and a colon, or a CR alone") }
 			if colon < e {
 				name := __http_lower(b + q, colon - q)
 				v := colon + 1
@@ -417,12 +424,12 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 				if !__http_header_ok(headers, name, value, count) {
 					if name == "transfer-encoding" { return __http_refuse(cn, 411) }
 					if count > __HTTP_MAX_HEADERS { return __http_refuse(cn, 431) }
-					return __http_refuse(cn, 400)
+					return __http_reject(cn, 400, "bad request: two lengths that differ")
 				}
 				if name == "content-length" {
 					// Digits only: another program on the way may read "+5" as something else.
 					need = __http_digits(value)
-					if need < 0 { return __http_refuse(cn, 400) }
+					if need < 0 { return __http_reject(cn, 400, "bad request: the length is no number") }
 				}
 				if name == "connection" {
 					lv := lower(value)

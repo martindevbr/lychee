@@ -4,6 +4,16 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **A program that ends for want of memory says so,** with the size it asked for. Before, it ended without a word with code 4.
+- Under a limit on addresses (`ulimit -v`) large blocks reserve less room to grow: a server with 40 uploads at once needs 670 MB of addresses instead of up to 3.9 GB.
+- `http_serve` says in the answer what was wrong with a bad request.
+
+## 0.26.0
+
+A database that all threads of a program share, a lighter `lychee check`, and a repair of the profiler.
+
+- `lychee profile` could stop a program with many threads on Linux where the counters of the kernel are forbidden, as in most containers. Repaired.
+- **The threads of a program share a `std/db` database:** open it once and pass the `Db` on. Reads do not wait for writers, and `db_snapshot` gives several reads one state. The format of the file is the same, and so is what a single thread writes.
 - `lychee check` takes an eighth to a quarter less work, and builds about a twentieth less. Names in zip files and texts in spreadsheets are checked for UTF-8 by the full rules.
 
 ## 0.25.0

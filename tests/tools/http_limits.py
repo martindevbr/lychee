@@ -227,6 +227,12 @@ def going_away():
     clean("end")
 
 
+def junk():
+    """The whole boundary with something else behind it, by chance or not, is a boundary."""
+    got = ask("POST", "/up", b"--" + B.encode() + b'\r\nContent-Disposition: form-data; name="f"; filename="x"\r\n\r\nabc\r\n--' + B.encode() + b"junk" * 50, MULTI)
+    check("a 400 says why", got[0] == 400 and got[1] == b"bad request: bad multipart boundary line\n", got)
+
+
 def limits():
     # Too large is said before the body is sent, and arrives although the body follows.
     for path, ctype, n, status in [("/up", MULTI, 2000 * 1048576 + 1, 413), ("/up/small", MULTI, 5001, 413), ("/up/small/x", "a/b", 5001, 413), ("/len", "a/b", 16777217, 413), ("/raw", "text/plain", 16777217, 413), ("/upper", "a/b", 16777217, 413)]:
@@ -306,7 +312,9 @@ def cpu(p):
 
 def memory(p, mb, many):
     before = rss(p)[0]
-    piece = b"\r\n--" + B.encode()[:-1] + os.urandom((1 << 20) - 15)
+    # Never the last letter of the boundary behind the others: random bytes had it one time in 256,
+    # and then it is a boundary with junk behind it, which gets a 400.
+    piece = b"\r\n--" + B.encode()[:-1] + b"Y" + os.urandom((1 << 20) - 16)
     tail = b"\r\n--" + B.encode() + b"--\r\n"
     first = part("f", b"", "big")[:-2]
     res = []
@@ -326,7 +334,7 @@ def memory(p, mb, many):
     [x.join() for x in ts]
     dt = time.time() - t
     peak = rss(p)[1]
-    check("%d uploads of %d MB" % (many, mb), res == ["title=|f:big:application/octet-stream:%d:true" % (mb * len(piece))] * many, res[:2])
+    check("%d uploads of %d MB" % (many, mb), res == ["title=|f:big:application/octet-stream:%d:true" % (mb * len(piece))] * many, res)
     check("memory of large uploads", peak - before < 40, "%.1f MB before, %.1f at most" % (before, peak))
     print("%d uploads of %d MB at once: %.0f MB/s, memory %.1f MB before, %.1f at most" % (many, mb, many * mb / dt, before, peak), flush=True)
     clean("large uploads")
@@ -583,6 +591,7 @@ def main():
                     os.remove(mine)
                 uploads(mode)
                 going_away()
+                junk()
                 limits()
                 announced(p)
                 memory(p, a.mb, 4)

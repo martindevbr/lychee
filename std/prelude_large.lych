@@ -36,8 +36,14 @@ fn __large(n int) int {
 	m := __large_again(need)
 	if m == 0 {
 		if need <= __gone { __spare_most = max(__spare_most, need) }
+		// Where somebody has limited the addresses of the program (ulimit -v), a block takes few
+		// more than it needs: 40 lists of 3 MB, one in each thread, would otherwise fill 8 GB of
+		// them. A list that grows then moves each time it is four times as large.
+		more := need * 63
+		most := __os_addresses()
+		if most > 0 { more = min(more, max(most >> 8, need * 3)) }
 		// Pages of 2 MB start at a multiple of that.
-		size := need * 64 + 2097152
+		size := need + more + 2097152
 		at := __os_reserve(size)
 		if at == 0 {
 			size = need + 2097152

@@ -17,6 +17,10 @@ fn handle(req Request, w Web) Response {
 	}
 	c := web(req, w)
 	if r := c.stop { return r }
+	if req.path == "/up/hash" {
+		got := read_file(c.files["f"].path) catch e { return web_text(c, 500, e) }
+		return web_text(c, 200, "${len(got)} ${sha256_hex(got)}")
+	}
 	if req.path == "/up/crash" { return web_text(c, 200, "${1 / len(req.query)}") }
 	if req.path == "/up/slow" { sleep(1500) }
 	if req.path == "/up/back" { return web_done(c, Response{status: 200, type: "x/y", file: c.files["f"].path}) }

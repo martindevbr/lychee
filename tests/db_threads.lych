@@ -1,0 +1,234 @@
+// One database, several threads. tests/tools/db_threads.py compares many random schedules with a model.
+// Run with: lychee test tests/db_threads.lych
+import "std/db"
+import "std/fs"
+import "std/jobs"
+
+// A database for this run only: the test program has a name of its own.
+fn tmp_db(name str) str {
+	path := "${exe_path()}-${name}.db"
+	cleanup(path)
+	return path
+}
+
+fn cleanup(path str) {
+	delete_file(path) catch e { }
+	delete_file("${path}-wal") catch e { }
+}
+
+test "child: another program" {
+	if len(args()) != 2 || args()[0] != "second" { return }
+	db := db_open(args()[1]) catch e {
+		println("refused: ${e}")
+		exit(0)
+	}
+	println("opened ${db_get(db, "a") or "none"}")
+	db_close(db)
+	// So that no other test runs here.
+	exit(0)
+}
+
+struct Work {
+	db Db
+	me int
+	n int
+}
+
+fn count_up(w Work) ! {
+	for i in 0..w.n {
+		db_transaction(w.db, () => {
+			n := parse_int(db_get(w.db, "n") or "0")?
+			db_put(w.db, "n", str(n + 1))?
+			db_insert(w.db, "t", db_fields(["by", str(w.me), "n", str(n + 1)]))?
+			return true
+		})?
+	}
+}
+
+test "threads that write take turns" {
+	db := db_open(tmp_db("turns"))?
+	db_index(db, "t", "by")?
+	ts := make([]int, 0)
+	for i in 0..4 { append(ts, spawn(count_up, Work{db: db, me: i, n: 25})) }
+	count_up(Work{db: db, me: 4, n: 25})?
+	for t in ts { wait(t) }
+	assert db_get(db, "n") == "125" && db_count(db, Query{table: "t"}) == 125
+	for i in 0..5 { assert db_count(db, Query{table: "t", where: "by", eq: str(i)}) == 25 }
+	for i, r in db_select(db, Query{table: "t"}) { assert r["n"] == str(i + 1) && r["id"] == str(i + 1) }
+	db_close(db)
+	assert !file_exists("${db.path}-wal")
+}
+
+struct Pair {
+	db Db
+	go chan int
+	did chan int
+}
+
+fn write_when_told(p Pair) ! {
+	for i in p.go {
+		db_begin(p.db)
+		db_put(p.db, "a", str(i))?
+		db_put(p.db, "b", repeat("${i};", 3000))?
+		for k in 0..200 { db_put(p.db, "k${k}", "${i} ${k}")? }
+		db_commit(p.db)?
+		send(p.did, i)
+	}
+}
+
+test "db_snapshot reads one state while another thread writes" {
+	db := db_open(tmp_db("snapshot"))?
+	p := Pair{db: db, go: make(chan int), did: make(chan int)}
+	t := spawn(write_when_told, p)
+	send(p.go, 1)
+	assert recv(p.did)? == 1
+	seen := db_snapshot(db, () => {
+		a := db_get(db, "a") or ""
+		for i in 2..6 {
+			send(p.go, i)
+			recv(p.did)?
+			assert db_get(db, "a") == "1" && db_get(db, "b") == repeat("1;", 3000)
+		}
+		for it, i in db_prefix(db, "k", 0) { assert starts_with(i.value, "1 ") }
+		return a
+	})?
+	assert seen == "1"
+	// After it the last state counts.
+	assert db_get(db, "a") == "5" && db_get(db, "b") == repeat("5;", 3000)
+	close(p.go)
+	wait(t)
+	db_close(db)
+	cleanup(db.path)
+}
+
+fn adds_job(db Db) ! { job_add(db, "greet", "Ana")? }
+
+test "any thread adds jobs" {
+	db := db_open(tmp_db("jobs"))?
+	j := jobs_new(db, job => job.data, (db, job, out) => { db_put(db, "greeted", out)? })?
+	wait(spawn(adds_job, db))
+	jobs_step(j)?
+	for i in 0..100 {
+		if db_get(db, "greeted") != none { break }
+		sleep(20)
+		jobs_step(j)?
+	}
+	assert db_get(db, "greeted") == "\"Ana\""
+	db_close(db)
+	cleanup(db.path)
+}
+
+fn never_commits(db Db) ! {
+	db_begin(db)
+	db_put(db, "a", "lost")?
+}
+
+test "a transaction of a thread that ends goes back, and its turn with it" {
+	db := db_open(tmp_db("ends"))?
+	db_put(db, "a", "kept")?
+	wait(spawn(never_commits, db))
+	assert db_get(db, "a") == "kept"
+	db_put(db, "b", "1")?
+	db_close(db)
+	again := db_open(db.path)?
+	assert db_get(again, "a") == "kept" && db_get(again, "b") == "1"
+	db_close(again)
+	cleanup(db.path)
+}
+
+test "db_snapshot gives back what f returns, and its error" {
+	db := db_open(tmp_db("error"))?
+	msg := ""
+	db_snapshot(db, () => {
+		if db_get(db, "a") == none { fail "nothing" }
+		return 1
+	}) catch e {
+		msg = e
+		0
+	}
+	assert msg == "nothing"
+	// Inside a transaction, and with a transaction inside.
+	db_transaction(db, () => {
+		db_put(db, "a", "1")?
+		assert db_snapshot(db, () => db_get(db, "a") or "")? == "1"
+		return true
+	})?
+	db_snapshot(db, () => {
+		db_put(db, "a", "2")?
+		assert db_get(db, "a") == "2"
+		return true
+	})?
+	db_snapshot(db, () => {
+		db_begin(db)
+		db_put(db, "a", "3")?
+		return true
+	}) catch e {
+		msg = e
+		false
+	}
+	assert contains(msg, "do not match inside db_snapshot") && db_get(db, "a") == "2"
+	db_close(db)
+	cleanup(db.path)
+}
+
+fn writes_once(db Db) ! { db_put(db, "a", "2")? }
+
+fn reads_once(p Pair) {
+	recv(p.go) or 0
+	println(db_get(p.db, "a") or "none")
+}
+
+test "child: a write that rests on an old state" {
+	if len(args()) != 1 || args()[0] != "old-state" { return }
+	db := db_open(tmp_db("old"))?
+	db_put(db, "a", "1")?
+	db_snapshot(db, () => {
+		a := db_get(db, "a") or ""
+		wait(spawn(writes_once, db))
+		db_put(db, "a", a + "+")?
+		return true
+	})?
+}
+
+test "child: db_close is for all threads" {
+	if len(args()) != 1 || args()[0] != "closed" { return }
+	db := db_open(tmp_db("closed"))?
+	p := Pair{db: db, go: make(chan int), did: make(chan int)}
+	t := spawn(reads_once, p)
+	db_close(db)
+	send(p.go, 1)
+	wait(t)
+}
+
+fn holds(p Pair) ! {
+	db_put(p.db, "a", "1")?
+	send(p.did, 1)
+	recv(p.go) or 0
+}
+
+test "another program is refused as long as one thread has the database, not after it" {
+	if exe_path() == "" { return }
+	db := db_open(tmp_db("programs"))?
+	p := Pair{db: db, go: make(chan int), did: make(chan int)}
+	t := spawn(holds, p)
+	recv(p.did)?
+	assert contains(run("\"${exe_path()}\" second \"${db.path}\"")?.out, "refused: db: cannot open")
+	send(p.go, 1)
+	wait(t)
+	// The thread is over, the database is not.
+	assert contains(run("\"${exe_path()}\" second \"${db.path}\"")?.out, "refused: db: cannot open")
+	db_close(db)
+	assert contains(run("\"${exe_path()}\" second \"${db.path}\"")?.out, "opened 1")
+	cleanup(db.path)
+}
+
+test "what stops a program" {
+	// The interpreter of the playground starts no processes.
+	if exe_path() == "" { return }
+	r := run("\"${exe_path()}\" old-state")?
+	assert r.code == 2 && contains(r.err, "another thread changed the database after this one read it in db_snapshot")
+	r = run("\"${exe_path()}\" closed")?
+	assert r.code == 2 && contains(r.err, "database used after db_close")
+	cleanup("${exe_path()}-old.db")
+	cleanup("${exe_path()}-closed.db")
+}

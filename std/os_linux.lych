@@ -344,6 +344,14 @@ fn __os_unpages(p int, size int) {
 	__syscall(11, p, size, 0, 0, 0, 0)
 }
 
+// The most addresses that the program may have, or 0 when nobody has set a limit.
+fn __os_addresses() int {
+	// prlimit64 with RLIMIT_AS; -1 is none
+	at := __scratch()
+	if __syscall(302, 0, 9, 0, at, 0, 0) != 0 { return 0 }
+	return max(__ld(at), 0)
+}
+
 // Addresses without memory, or 0: mmap without access and with MAP_NORESERVE. __os_commit
 // makes pages of them usable and zero; __os_drop gives the memory of usable pages back, which
 // are then zero again (madvise, MADV_DONTNEED). Both work on whole pages.

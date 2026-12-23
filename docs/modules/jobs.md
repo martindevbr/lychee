@@ -57,7 +57,7 @@ A job runs again when `work` or `done` fails and when the program ends before `d
 
 ## Adding jobs
 
-A job added inside `db_transaction` is kept or dropped with the rest of the transaction: an order without its mail, or a mail without its order, cannot be. A `Db` belongs to one thread, and so does `job_add`. Other threads, such as the handlers of `http_serve`, send a message to the thread that has the database:
+A job added inside `db_transaction` is kept or dropped with the rest of the transaction: an order without its mail, or a mail without its order, cannot be. Any thread that has a copy of the `Db` can add jobs; the thread of `jobs_run` or `jobs_serve` finds them within a second. Or the other threads, such as the handlers of `http_serve`, send a message to the thread that has the database:
 
 ```
 fn owner(inbox chan Ask) ! {
