@@ -314,6 +314,8 @@ fn __digits_float(digits []byte, exp int) float {
 		z := __short_float(m, exp)
 		if z >= 0.0 { return z }
 	}
+	near := __power_float(m, exp + n - k, n > k)
+	if near >= 0.0 { return near }
 	// An estimate, then corrected one step at a time against the exact value.
 	e2 := exp + n - k
 	z := float(m)
@@ -383,7 +385,7 @@ fn __dec_cmp_mid(digits []int, exp int, m int, e int) int {
 	return __dec_cmp(left, right)
 }
 
-// The number text[a..b] when it is the usual kind: at most 18 digits, a point among them or none.
+// The number text[a..b] when it is the usual kind: at most 18 digits, with or without a point and an exponent.
 // -1.0 for every other text.
 fn __float_plain(text str, a int, b int) float {
 	m := 0
@@ -397,16 +399,40 @@ fn __float_plain(text str, a int, b int) float {
 	}
 	if i == a { return -1.0 }
 	if i == b { return float(m) }
-	if text[i] != '.' || i + 1 == b { return -1.0 }
-	i += 1
-	point := i
-	while i < b {
-		d := text[i] - 48
-		if d < 0 || d > 9 || m >= 100000000000000000 { return -1.0 }
-		m = m * 10 + d
+	exp := 0
+	if text[i] == '.' {
 		i += 1
+		point := i
+		while i < b {
+			d := text[i] - 48
+			if d < 0 || d > 9 { break }
+			if m >= 100000000000000000 { return -1.0 }
+			m = m * 10 + d
+			i += 1
+		}
+		if i == point { return -1.0 }
+		exp = point - i
 	}
-	return __short_float(m, point - b)
+	if i < b {
+		if text[i] | 32 != 'e' || i + 1 == b { return -1.0 }
+		i += 1
+		sign := text[i]
+		if sign == '-' || sign == '+' { i += 1 }
+		// More than three digits are too much for a float, or zeros.
+		if i == b || b - i > 3 { return -1.0 }
+		n := 0
+		while i < b {
+			d := text[i] - 48
+			if d < 0 || d > 9 { return -1.0 }
+			n = n * 10 + d
+			i += 1
+		}
+		if sign == '-' { n = 0 - n }
+		exp += n
+	}
+	z := __short_float(m, exp)
+	if z < 0.0 && m > 0 { return __power_float(m, exp, false) }
+	return z
 }
 
 // The number text[a..b] as the nearest float: digits with an optional point and an optional

@@ -315,8 +315,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude | 540 | Lychee runtime and core library |
 | prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
-| prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
-| prelude_floats | 500 | Core library: floats to text and back, exactly |
+| prelude_decimals | 260 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
+| prelude_floats | 520 | Core library: floats to text and back, exactly |
 | prelude_format | 260 | Core library: rounding, fmt, repeat and padding |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |

@@ -617,3 +617,31 @@ test "vectors with every register taken" {
 		for i in 0..n { assert a[i] == (float(i) + 0.5) * 8.0 && d[i] == a[i] + 0.25 }
 	}
 }
+
+test "floats with an exponent, at the edges and on the middle between two" {
+	same := [
+		["5e-324", "4.9406564584124654e-324"], ["2.4703282292062328e-324", "5e-324"], ["2.4703282292062327e-324", "0.0"],
+		["2.2250738585072011e-308", "2.225073858507201e-308"], ["2.2250738585072014E-308", "2.2250738585072014e-308"],
+		["1.7976931348623158e308", "1.7976931348623157e+308"], ["1.7976931348623159e308", "inf"], ["1e309", "inf"], ["1e-400", "0.0"],
+		["9007199254740993e0", "9007199254740992.0"], ["90071992547409930e-1", "9007199254740992.0"], ["9007199254740993.0000000000000001e0", "9007199254740994.0"],
+		["1e23", "9.999999999999999e22"], ["6.62607015e-34", "0.000000000000000000000000000000000662607015"], ["0e999", "0.0"], ["1e0005", "100000.0"],
+		["123456789012345678901234567890e-10", "12345678901234567890.123456789"],
+	]
+	for p in same {
+		if str(parse_float(p[0])?) != str(parse_float(p[1])?) { println(p[0], parse_float(p[0])?, parse_float(p[1])?) }
+		assert parse_float(p[0])? == parse_float(p[1])?
+	}
+	assert str(parse_float("5e-324")?) == "5.0e-324"
+	assert str(parse_float("-6.02214076e23")?) == "-6.02214076e23"
+	for bad in ["1e", "1e+", "e5", "1e5x", "1e 5", ".e1"] {
+		parse_float(bad) catch e { continue }
+		assert false
+	}
+	// Every power of ten in turn, against the one before it.
+	x := 0.0
+	for e in -323..309 {
+		y := parse_float("1e${e}")?
+		assert y > x && parse_float("1000000000000000000e${e - 18}")? == y
+		x = y
+	}
+}

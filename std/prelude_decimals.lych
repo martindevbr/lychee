@@ -156,3 +156,102 @@ fn __dec_text(a []int, out []byte) {
 		i -= 1
 	}
 }
+
+// ---- powers of ten in 63 bits ----
+
+// m * 10^exp as the nearest float, for m from 1 to below 10^18, or -1.0 when only the exact way of
+// __digits_float can tell. With `more` the number has further digits, so m may be up to 1 short.
+//
+// The product is formed in 63 bits, r * 2^e. Nothing here rounds up, and `off` is the most that r
+// may be too small. If the whole stretch from r to r + off rounds to one float, that is the one.
+// With 10 bits below the last one of a float, that fails for some of a hundred numbers.
+fn __power_float(m int, exp int, more bool) float {
+	if exp < -330 || exp > 310 { return -1.0 }
+	e := 0
+	r := m
+	off := 0
+	if more { off = 1 }
+	while r < 4611686018427387904 {
+		r = r << 1
+		off = off << 1
+		e -= 1
+	}
+	// 10^exp is 10^s, exact, times 10^16, 10^32, 10^64, 10^128 and 10^256 or their inverses.
+	s := exp & 15
+	k := (exp - s) >> 4
+	t := 1
+	for i in 0..s { t = t * 10 }
+	// Each power is p * 2^q, with p cut to 63 bits.
+	p := t
+	q := 0
+	while p < 4611686018427387904 {
+		p = p << 1
+		q -= 1
+	}
+	exact := 0
+	step := 1
+	far := abs(k)
+	while true {
+		// The product of the lower halves is less than 2 of the last place, and each part that
+		// is cut off less than 1.
+		a := r >> 32
+		b := r & 0xFFFFFFFF
+		c := p >> 32
+		d := p & 0xFFFFFFFF
+		r = a * c * 2 + (a * d >> 31) + (b * c >> 31)
+		off += exact + 5
+		e += q + 63
+		if r < 4611686018427387904 {
+			r = r << 1
+			off = off << 1
+			e -= 1
+		}
+		while step <= far && far & step == 0 { step = step << 1 }
+		if step > far { break }
+		exact = 1
+		if step == 1 {
+			p = 5120000000000000000
+			q = -9
+			if k < 0 {
+				p = 8307674973655724205
+				q = -116
+			}
+		} else if step == 2 {
+			p = 5684341886080801486
+			q = 44
+			if k < 0 {
+				p = 7482888383134222941
+				q = -169
+			}
+		} else if step == 4 {
+			p = 7006492321624085354
+			q = 150
+			if k < 0 {
+				p = 6070840288205403346
+				q = -275
+			}
+		} else if step == 8 {
+			p = 5322449800010188399
+			q = 363
+			if k < 0 {
+				p = 7991676288808940112
+				q = -488
+			}
+		} else {
+			p = 6142758149716504390
+			q = 788
+			if k < 0 {
+				p = 6924462078501391516
+				q = -913
+			}
+		}
+		step = step << 1
+	}
+	// The first bit of a float that is neither too large nor one of the smallest.
+	top := e + 62
+	if top > 1022 || top < -1021 { return -1.0 }
+	low := r & 1023
+	if off > 400 || (low <= 512 && low + off >= 512) || low + off >= 1536 { return -1.0 }
+	// Half of the last place is added after the first shift: r may be close to 2^63.
+	return __as_float(((top + 1023) << 52) + (((r >> 9) + 1) >> 1) - 4503599627370496)
+}
