@@ -36,14 +36,18 @@ fn _is_code(name str) bool {
 }
 
 fn am_prepare(cx LwCx, lowered []?IrFunc) BkProg {
-	p := BkProg{cx: cx, copies: op_copies(true), linux: true, funcs: lowered, keep: [], helpers: [cx.index["__arm_copy"], cx.index["__arm_fill"], -1, -1]}
+	p := BkProg{cx: cx, copies: op_copies(true), linux: true, plain_vectors: true, funcs: lowered, keep: [], helpers: [cx.index["__arm_copy"], cx.index["__arm_fill"], -1, -1]}
 	for i, f in cx.prog.funcs {
 		if _is_code(f.name) { p.funcs[i] = none }
 	}
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
 	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
+	off := split(env("LYCHEE_OPT") or "", ",")
 	o := op_opts(env("LYCHEE_OPT") or "")
+	o.vectors = o.sums && !contains(off, "vectors")
+	o.floats = o.sums && !contains(off, "floats")
+	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
 	bp_texts(p, [entry])
 	op_run_noted(p.funcs, o, p.copies)
 	bp_keep(p, [entry], o)

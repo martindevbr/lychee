@@ -259,10 +259,12 @@ PLANTS = [
     ("the blocks of the counter go up by two at the end of eight", "compiler/arm_crypto.lych", "\t_counters(a, 8)\n", "\t_counters(a, 8)\n\t_v(a, AQ_ADD, 31, 31, 30)\n"),
     ("the middle of a group of an AES-256 key is left out", "compiler/arm_crypto.lych", "am_rri(a, AO_SUBS, 31, 9, 4)", "am_rri(a, AO_SUBS, 31, 9, 5)"),
     ("SHA-256 mixes in a wrong word", "compiler/arm_crypto.lych", "AQ_SHA256SU1, w, 4 + (k + 2) % 4, 4 + (k + 3) % 4", "AQ_SHA256SU1, w, 4 + (k + 1) % 4, 4 + (k + 3) % 4"),
-    ("a processor without AES is taken for one with it", "std/os_linux_arm64.lych", "if has & 24 == 24 { out = 1 }", "out = 1"),
+    ("a processor without AES is taken for one with it", "std/os_linux_arm64.lych", "if has & 24 == 24 { out = out | 1 }", "out = out | 1"),
     ("a product modulo the prime of P-256 loses the last carry of a row", "compiler/arm_numbers.lych", "au_op(a, AU_ADC, t[5], t[5], AR_ZR)", "au_op(a, AO_ADD, t[5], t[5], AR_ZR)"),
     ("X25519 loses the second borrow of a difference", "compiler/arm_x25519.lych", "am_csel(a, 7, 26, AR_ZR, over)\n\tau_op(a, last", "am_csel(a, 7, AR_ZR, AR_ZR, over)\n\tau_op(a, last"),
     ("X25519 leaves a result between p and 2^255", "compiler/arm_x25519.lych", "am_mov_i(a, 11, 19)", "am_mov_i(a, 11, 18)"),
+    ("vectors: a zero as the smallest float is not given up", "compiler/arm_vec.lych", "am_bcond(a, 1, false, same)", "am_b(a, same)"),
+    ("vectors: an overflow in the second lane is not seen", "compiler/arm_vec.lych", "\t_lane(a, AR_S1, x, 1)\n", "\t_lane(a, AR_S1, x, 0)\n"),
     ("the exclusive store has no barrier after it", "compiler/arm_stubs.lych", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_w(a, DMB_ISH)\n\tam_mov(a, 0, 3)", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_mov(a, 0, 3)"),
     ("a lock is given back before what it protects is written", "std/os_linux.lych", "if __xadd(p, -1) != 1 {", "was := __ld(p)\n\t__st(p, was - 1)\n\tif was != 1 {"),
 ]
@@ -295,7 +297,7 @@ def plant(parts):
         if r.returncode:
             sys.exit(text(r.stderr)[:1500])
         found = []
-        for name in ("arm_tests", "arm_crypto_tests", "arm_numbers_tests"):
+        for name in ("arm_tests", "arm_crypto_tests", "arm_numbers_tests", "arm_vec_tests"):
             if subprocess.run([LYCHEE, "test", f"target/plant-arm/compiler/{name}.lych"], cwd=ROOT, capture_output=True).returncode:
                 found.append(name)
         env = {**ENV, "ARM_LYCHEE": broken, "ARM_LIMIT": os.environ["ARM_LIMIT"], "LYCHEE_SIM": os.environ["ARM_LIMIT"]}
@@ -391,6 +393,20 @@ def reading(op, i, at):
         if imm < 0 or imm % size:
             name = name[:2] + "u" + name[2:] if name[:2] == "ld" else "stu" + name[2:]
         return f"{name} {reg}, [{r(rn, False)}, #{h(imm)}]"
+    if op in ("ldrq", "strq") and mode == 3:
+        return f"{op[:3]} q{rd}, [{r(rn)}, {r(rm)}" + (f", lsl #{shift}]" if shift else "]")
+    if op == "fcsel":
+        return f"fcsel d{rd}, d{rn}, d{rm}, {COND[imm]}"
+    if op == "fmadd":
+        return f"fmadd d{rd}, d{rn}, d{rm}, d{ra}"
+    if op in ("dshl", "dushr"):
+        return f"{op[1:]} v{rd}.2d, v{rn}.2d, #{h(imm)}"
+    if op in ("vnot", "vbit", "vbif"):
+        return f"{op[1:]} v{rd}.16b, v{rn}.16b" + (f", v{rm}.16b" if op != "vnot" else "")
+    if op in ("dfsqrt", "dscvtf"):
+        return f"{op[1:]} v{rd}.2d, v{rn}.2d"
+    if op in ("dadd", "dsub", "dcmgt", "dcmeq", "dfadd", "dfsub", "dfmul", "dfdiv", "dfmla", "dfcmgt", "dfcmeq"):
+        return f"{op[1:]} v{rd}.2d, v{rn}.2d, v{rm}.2d"
     if op in ("ldrq", "strq"):
         name = op[:3] if imm % 16 == 0 and (imm >= 0 or mode) else op[:2].replace("st", "stu").replace("ld", "ldu") + "r"
         return f"{name} q{rd}, " + [f"[{r(rn)}, #{h(imm)}]", f"[{r(rn)}, #{h(imm)}]!", f"[{r(rn)}], #{h(imm)}"][mode]
@@ -406,6 +422,17 @@ def reading(op, i, at):
     if op in ("pmull", "pmull2"):
         part = "1d" if op == "pmull" else "2d"
         return f"{op} v{rd}.1q, v{rn}.{part}, v{rm}.{part}"
+    if op == "ld1r":
+        return f"ld1r {{ v{rd}.4s }}, [{r(rn)}]"
+    if op in ("vshl", "vsri"):
+        return f"{op[1:]} v{rd}.4s, v{rn}.4s, #{h(imm)}"
+    if op == "vrev16":
+        return f"rev32 v{rd}.8h, v{rn}.8h"
+    if op == "vtbl":
+        return f"tbl v{rd}.16b, {{ v{rn}.16b }}, v{rm}.16b"
+    if op in ("vtrn1", "vtrn2"):
+        part = "4s" if w else "2d"
+        return f"{op[1:]} v{rd}.{part}, v{rn}.{part}, v{rm}.{part}"
     if op == "vext":
         return f"ext v{rd}.16b, v{rn}.16b, v{rm}.16b, #{h(imm)}"
     if op == "vzero":
