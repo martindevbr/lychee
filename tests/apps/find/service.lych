@@ -1,0 +1,52 @@
+// One thread has the index, and others ask it.
+
+struct Question {
+	id int
+	text str
+	reply chan Reply
+}
+
+struct Reply {
+	id int
+	answers []Answer
+	error ?str
+}
+
+struct Service {
+	questions chan Question
+	texts chan []Text
+	stop chan bool
+}
+
+fn new_service() Service { return Service{questions: make(chan Question, 100), texts: make(chan []Text), stop: make(chan bool)} }
+
+// Answers until it is told to stop. New texts go before questions, and what was asked before the
+// end is still answered.
+fn serve(s Service, data str) ! {
+	x := unpacked(data)?
+	while true {
+		i := select(s.texts, s.questions, s.stop, 1000)
+		if i == 0 { add_texts(x, recv(s.texts)?, 2)? }
+		if i == 1 { answer(x, recv(s.questions)?) }
+		if i == 2 { break }
+	}
+	while true { answer(x, recv(s.questions, 0) or break) }
+}
+
+fn answer(x Index, q Question) {
+	r := Reply{id: q.id}
+	r.answers = search(x, q.text, 10) catch e {
+		r.error = e
+		([])
+	}
+	send(q.reply, r)
+}
+
+// Asks and waits so many milliseconds at most.
+fn ask(s Service, text str, ms int) ![]Answer {
+	reply := make(chan Reply)
+	send(s.questions, Question{id: 1, text: text, reply: reply})
+	r := recv(reply, ms)?
+	if e := r.error { fail e }
+	return r.answers
+}

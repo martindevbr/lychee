@@ -1,0 +1,244 @@
+// Which word is where: made by several threads, kept in a file.
+
+import "std/fs"
+import "std/hash"
+
+struct Doc {
+	name str
+	// how many words it has
+	size int
+}
+
+// The places of one word in one document, counted in words.
+struct Hit {
+	doc int
+	places []int
+}
+
+struct Index {
+	docs []Doc
+	words map[str][]Hit
+	// all words of all documents together
+	total int
+}
+
+struct Text {
+	name str
+	text str
+}
+
+struct Job {
+	doc int
+	text str
+}
+
+// What one worker has found.
+struct Part {
+	docs []int
+	sizes []int
+	words map[str][]Hit
+}
+
+fn new_index() Index { return Index{words: make(map[str][]Hit)} }
+
+// The words of a text in lower case, each without the ending of a plural. Bytes above 127 belong to words.
+fn words_of(text str) []str {
+	out := make([]str, 0)
+	s := lower(text)
+	start := -1
+	for i in 0..len(s) + 1 {
+		inside := i < len(s) && (is_letter(s[i]) || is_digit(s[i]) || s[i] >= 128)
+		if inside && start < 0 { start = i }
+		if !inside && start >= 0 {
+			append(out, stem(s[start..i]))
+			start = -1
+		}
+	}
+	return out
+}
+
+fn stem(w str) str {
+	n := len(w)
+	if n > 4 && ends_with(w, "ies") { return w[..n - 3] + "y" }
+	if n > 4 && (ends_with(w, "sses") || ends_with(w, "shes") || ends_with(w, "ches") || ends_with(w, "xes")) { return w[..n - 2] }
+	if n > 3 && w[n - 1] == 's' && !contains("su", w[n - 2..n - 1]) { return w[..n - 1] }
+	return w
+}
+
+fn add_text(part Part, doc int, text str) {
+	found := words_of(text)
+	places := make(map[str][]int)
+	for i, w in found {
+		if !has(places, w) { places[w] = [] }
+		append(places[w], i)
+	}
+	for w, ps in places {
+		if !has(part.words, w) { part.words[w] = [] }
+		append(part.words[w], Hit{doc: doc, places: ps})
+	}
+	append(part.docs, doc)
+	append(part.sizes, len(found))
+}
+
+fn work(jobs chan Job, parts chan Part) {
+	part := Part{words: make(map[str][]Hit)}
+	for j in jobs { add_text(part, j.doc, j.text) }
+	send(parts, part)
+}
+
+// Adds texts to an index with so many threads. The result does not depend on how many.
+fn add_texts(x Index, texts []Text, threads int) ! {
+	jobs := make(chan Job, 32)
+	parts := make(chan Part)
+	ids := map(make([]int, max(threads, 1)), _ => spawn(work, jobs, parts))
+	first := len(x.docs)
+	for i, t in texts {
+		append(x.docs, Doc{name: t.name})
+		send(jobs, Job{doc: first + i, text: t.text})
+	}
+	close(jobs)
+	touched := make(map[str]bool)
+	for _ in ids {
+		part := recv(parts)?
+		for i, d in part.docs {
+			x.docs[d].size = part.sizes[i]
+			x.total += part.sizes[i]
+		}
+		for w, hits in part.words {
+			touched[w] = true
+			if !has(x.words, w) { x.words[w] = [] }
+			for h in hits { append(x.words[w], h) }
+		}
+	}
+	for id in ids { wait(id) }
+	for w in keys(touched) { sort_by(x.words[w], h => h.doc) }
+}
+
+// ---- the file ----
+
+const MAGIC = "FIND1\n"
+
+// Seven bits to a byte, the lowest first; the highest bit says that more follow.
+fn put_int(buf []byte, n int) {
+	while n >= 128 {
+		append(buf, byte(n & 127 | 128))
+		n = n >> 7
+	}
+	append(buf, byte(n))
+}
+
+fn put_text(buf []byte, s str) {
+	put_int(buf, len(s))
+	push(buf, s)
+}
+
+fn packed(x Index) str {
+	buf := make([]byte, 0)
+	put_int(buf, len(x.docs))
+	for d in x.docs {
+		put_text(buf, d.name)
+		put_int(buf, d.size)
+	}
+	names := keys(x.words)
+	sort_strs(names)
+	put_int(buf, len(names))
+	last := ""
+	for w in names {
+		// Words in order begin alike: only what is new is written.
+		same := 0
+		while same < min(len(w), len(last)) && w[same] == last[same] { same += 1 }
+		put_int(buf, same)
+		put_text(buf, w[same..])
+		last = w
+		put_int(buf, len(x.words[w]))
+		doc := 0
+		for h in x.words[w] {
+			put_int(buf, h.doc - doc)
+			doc = h.doc
+			put_int(buf, len(h.places))
+			at := 0
+			for p in h.places {
+				put_int(buf, p - at)
+				at = p
+			}
+		}
+	}
+	body := str(buf)
+	return MAGIC + sha256_hex(body)[..16] + body
+}
+
+struct Source {
+	data str
+	at int
+}
+
+fn get_int(s Source) !int {
+	n := 0
+	shift := 0
+	while true {
+		if s.at >= len(s.data) || shift > 42 { fail "the index is damaged" }
+		b := int(s.data[s.at])
+		s.at += 1
+		n = n | (b & 127) << shift
+		shift += 7
+		if b < 128 { break }
+	}
+	return n
+}
+
+// A number of things of which each takes a byte at least.
+fn get_count(s Source) !int {
+	n := get_int(s)?
+	if n > len(s.data) - s.at { fail "the index is damaged" }
+	return n
+}
+
+fn get_text(s Source) !str {
+	n := get_count(s)?
+	s.at += n
+	return s.data[s.at - n..s.at]
+}
+
+fn unpacked(data str) !Index {
+	if !starts_with(data, MAGIC) { fail "this is no index" }
+	body := data[min(len(MAGIC) + 16, len(data))..]
+	if data != MAGIC + sha256_hex(body)[..16] + body { fail "the index is damaged" }
+	return read_body(body)?
+}
+
+fn read_body(body str) !Index {
+	s := Source{data: body}
+	x := new_index()
+	for _ in 0..get_count(s)? {
+		d := Doc{name: get_text(s)?, size: get_int(s)?}
+		append(x.docs, d)
+		x.total += d.size
+	}
+	last := ""
+	for _ in 0..get_count(s)? {
+		same := get_int(s)?
+		if same > len(last) { fail "the index is damaged" }
+		w := last[..same] + get_text(s)?
+		last = w
+		hits := make([]Hit, 0)
+		doc := 0
+		for _ in 0..get_count(s)? {
+			doc += get_int(s)?
+			if doc >= len(x.docs) { fail "the index is damaged" }
+			h := Hit{doc: doc}
+			at := 0
+			for _ in 0..get_count(s)? {
+				at += get_int(s)?
+				append(h.places, at)
+			}
+			append(hits, h)
+		}
+		x.words[w] = hits
+	}
+	if s.at != len(body) { fail "the index is damaged" }
+	return x
+}
+
+fn save(x Index, path str) ! { replace_file(path, packed(x))? }
+
+fn open(path str) !Index { return unpacked(read_file(path)?)? }

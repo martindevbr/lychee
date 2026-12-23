@@ -10,6 +10,7 @@ import tempfile
 
 import calc_model
 import script_model
+import search_model
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
@@ -60,6 +61,20 @@ def script(lychee, d, seeds):
     print(f"script: {len(seeds)} programs print the same as in Python ({lines} lines, {stops} end with an error)")
 
 
+def search(lychee, d, seeds):
+    exe, answers = build(lychee, "search", d), 0
+    for seed in seeds:
+        text, want = search_model.case(seed)
+        got = run(exe, text, "batch").split("\n")[:-1]
+        for (q, w), g in zip(want, got):
+            if not search_model.same(g, w):
+                sys.exit(f"search, seed {seed}: {q} DIFFERENT: {g!r}, the model says {w[:5]}\n{text}")
+        if len(got) != len(want):
+            sys.exit(f"search, seed {seed}: {len(got)} answers DIFFERENT from {len(want)}")
+        answers += len(got)
+    print(f"search: {answers} questions with the same answers as the model")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=1)
@@ -67,7 +82,7 @@ def main():
     ap.add_argument("lychee")
     a = ap.parse_args()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
-        for check in (calc, script):
+        for check in (calc, script, search):
             check(os.path.abspath(a.lychee), d, range(a.seed, a.seed + a.cases))
 
 
