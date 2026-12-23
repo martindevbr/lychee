@@ -54,8 +54,12 @@ fn __web_serve_many[T](port int, handler fn(Request, T) !Response, state T) ! {
 	while worn {
 		// The heap of a thread goes back to the system with it. That of this one stays as it is.
 		said := make(chan bool)
+		__park = 1
 		spawn((a chan WebJob, b fn(Request, T) !Response, c T, d chan bool) => send(d, __web_writer(a, b, c)), jobs, handler, state, said)
-		worn = recv(said) or false
+		t := __park
+		__park = 0
+		// When the system has no thread to give, this one goes on.
+		if __os_thread(t) { worn = recv(said) or false } else { worn = __web_writer(jobs, handler, state) }
 	}
 	e := recv(failed) or ""
 	if e != "" { fail e }
@@ -109,7 +113,7 @@ fn __web_many[T](port int, handler fn(Request, T) !Response, state T, p WebPipe)
 	ask := WebAsk{c: p.jobs}
 	more := WebAsk{c: pool}
 	// Of this server alone, for a program may have several: the rule, the two channels, how many threads have
-	// databases of their own, and 1 when the pool is there.
+	// databases of their own, and the pool: 0 none, 1 when a thread is starting it, 2 when it is there.
 	words := __salloc(40)
 	__st(words, __ld(__addr(rule)))
 	__st(words + 8, __ld(__ld(__addr(ask))))
@@ -275,6 +279,16 @@ fn __cleanup_web() {
 	__web_more = none
 }
 
+// Starts a thread of the pool (as __http_spawn).
+fn __web_pool_more(w HttpWorker) bool {
+	__http_reap()
+	__park = 1
+	spawn(__web_pool, w)
+	t := __park
+	__park = 0
+	return __os_thread(t)
+}
+
 fn __web_pool(w HttpWorker) {
 	w.lost = 0
 	state := __unpack_node(w.state, w.d, w.defs)
@@ -283,22 +297,27 @@ fn __web_pool(w HttpWorker) {
 	c := __web_chan(__ld(w.rule + 16))
 	for job in c {
 		send(job.reply, __http_answer(w, state, job.req))
-		if w.lost > __http_lost_max() {
-			spawn(__web_pool, w)
-			return
-		}
+		if w.lost > __http_lost_max() && __web_pool_more(w) { break }
 	}
+	__http_ended()
 }
 
 // Runs the handler for a request on a worker, or sends it to the thread that writes.
 fn __web_rule(j HttpJob) int {
 	if !__web_owns(j.w.rule) {
-		if __ld(j.w.rule + 32) == 0 && __cas(j.w.rule + 32, 0, 1) == 0 {
-			for i in 0..__web_room() { spawn(__web_pool, j.w) }
+		pool := j.w.rule + 32
+		if __ld(pool) == 0 && __cas(pool, 0, 1) == 0 {
+			n := 0
+			for i in 0..__web_room() { n += int(__web_pool_more(j.w)) }
+			__set_shared(pool, 2 * int(n > 0))
 		}
-		if __web_more == none { __web_more = __web_chan(__ld(j.w.rule + 16)) }
-		j.resp = __web_give(__web_more, j.req, false)
-		return 0
+		if __get_shared(pool) == 2 {
+			if __web_more == none { __web_more = __web_chan(__ld(j.w.rule + 16)) }
+			j.resp = __web_give(__web_more, j.req, false)
+			return 0
+		}
+		// Not yet, or the system has no more threads: this one takes part after all.
+		__web_own = -1
 	}
 	kind := __web_known(j.req)
 	if kind % __WEB_LONELY >= __WEB_SURE || kind >= __WEB_ALWAYS {
