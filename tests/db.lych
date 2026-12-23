@@ -956,6 +956,75 @@ test "db_transaction keeps all or nothing" {
 	cleanup(path)
 }
 
+// Writes bytes over a file at an offset.
+fn patch(path str, at int, with []byte) ! {
+	b := bytes(read_file(path)?)
+	for i, x in with { b[at + i] = x }
+	write_file(path, str(b))?
+}
+
+test "child: db_check of a file that cannot be read" {
+	if len(args()) != 2 || args()[0] != "check-damage" { return }
+	db := db_open(args()[1])?
+	for line in db_check(db) { println("said: ${line}") }
+	exit(0)
+}
+
+test "db_check: a sound database, and what it says about damage" {
+	path := tmp_db("check")
+	db := db_open(path)?
+	assert db_check(db) == []
+	db_index(db, "t", "of")?
+	db_begin(db)
+	for i in 0..300 { db_insert(db, "t", db_fields(["of", "g${i % 7}", "text", repeat("x", 60)]))? }
+	for i in 0..300 { db_put(db, scrambled(i), "value ${i}")? }
+	db_put(db, "long", repeat("y", 20000))?
+	db_commit(db)?
+	for i in 0..200 { db_delete(db, scrambled(i))? }
+	db_put(db, "long", "short")?
+	assert db_check(db) == []
+	pages := db.npages
+	free := db.free
+	db_close(db)
+	assert free > 0
+	whole := read_file(path)?
+	// The first free page says that the root comes after it.
+	patch(path, free * 4096 + 4, [byte(1), 0, 0, 0])?
+	db = db_open(path)?
+	said := db_check(db)
+	assert len(said) >= 1 && contains(join(said, "\n"), "free")
+	db_close(db)
+	// A free page that points nowhere, and a page that is no page: this one closes the database.
+	write_file(path, whole)?
+	patch(path, free * 4096 + 4, [byte(255), 255, 0, 0])?
+	db = db_open(path)?
+	assert contains(join(db_check(db), "\n"), "which the file does not have")
+	db_close(db)
+	write_file(path, whole)?
+	for p in 1..pages { patch(path, p * 4096, [byte(9)])? }
+	// In a program of its own: what a runtime error abandons is not freed. The interpreter of the playground
+	// starts none.
+	if exe_path() != "" { assert contains(run("\"${exe_path()}\" check-damage \"${path}\"")?.out, "said: trap: db: damaged page") }
+	cleanup(path)
+}
+
+test "db_check: an index that lacks a row" {
+	path := tmp_db("check-index")
+	db := db_open(path)?
+	db_index(db, "t", "of")?
+	for i in 0..20 { db_insert(db, "t", db_fields(["of", "abc${i}"]))? }
+	db_close(db)
+	b := read_file(path)?
+	// The value in the index and not the one in the row.
+	at := find(b, "it\x00of\x00\x02abc7")
+	assert at > 0
+	patch(path, at + 10, [byte('9')])?
+	db = db_open(path)?
+	assert contains(join(db_check(db), "\n"), "row 8 of t is missing in the index on of") || contains(join(db_check(db), "\n"), "in the wrong place")
+	db_close(db)
+	cleanup(path)
+}
+
 test "queries with more than one condition" {
 	path := tmp_db("also")
 	db := db_open(path)?

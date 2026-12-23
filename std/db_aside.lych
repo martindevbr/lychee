@@ -1,6 +1,27 @@
 // Part of std/db: pages as they were for readers of an older state, and the shared block of an
 // open database (std/db_share).
 
+// Runs f with one state of the database: whatever others write meanwhile, every read in f sees
+// the database as it was at the start. It waits for nobody, and nobody waits for it.
+// Inside a transaction, which has that already, it only runs f.
+fn db_snapshot[T](db Db, f fn() !T) !T {
+	__db_in(db)
+	depth := db.depth
+	v := f() catch e {
+		__db_snapped(db, depth)
+		fail e
+	}
+	if !__db_snapped(db, depth) { fail "db: db_begin and db_commit do not match inside db_snapshot" }
+	return v
+}
+
+fn __db_snapped(db Db, depth int) bool {
+	same := db.depth == depth
+	if !same && depth == 0 { db_rollback(db) }
+	if db.open { __db_out(db) }
+	return same
+}
+
 // ---- pages put aside ----
 
 // The page p as it was in the state that this thread holds, when it was changed since: from
@@ -9,7 +30,7 @@ fn __db_from_aside(db Db, p int, a int) bool {
 	s := db.share
 	// Adding nothing: what was read from the file was read before this.
 	if __xadd(s + __DB_S_ASIDE, 0) != 0 {
-		__os_lock(s)
+		__db_lock(s)
 		e := __ld(__ld(s + __DB_S_HEADS) + p % __DB_HEADS * 8)
 		best := 0
 		// Pages of a state that is lost may have been let go.
@@ -20,7 +41,7 @@ fn __db_from_aside(db Db, p int, a int) bool {
 			e = __ld(e)
 		}
 		if best != 0 { __copy(a, best + 32, 4096) }
-		__os_unlock(s)
+		__db_unlock(s)
 		if best != 0 { return true }
 	}
 	if __get_shared(s + __DB_S_LOST) > db.seen {
@@ -33,10 +54,10 @@ fn __db_from_aside(db Db, p int, a int) bool {
 // them, and also the pages that the file loses.
 fn __db_publish(db Db, changed []int) {
 	s := db.share
-	__os_lock(s)
+	__db_lock(s)
 	many := __ld(s + __DB_S_MANY) != 0
 	if !many { __st(s + __DB_S_ALONE, 1) }
-	__os_unlock(s)
+	__db_unlock(s)
 	if !many { return }
 	old := db.snap[1]
 	n := 0
@@ -62,7 +83,7 @@ fn __db_publish(db Db, changed []int) {
 }
 
 fn __db_put_aside(s int, p int, a int) {
-	__os_lock(s)
+	__db_lock(s)
 	e := __ld(s + __DB_S_ROOM)
 	if e == 0 {
 		c := __salloc(15 * __DB_OLD + 8)
@@ -87,13 +108,13 @@ fn __db_put_aside(s int, p int, a int) {
 	__st(e, __ld(head))
 	__st(head, e)
 	__xadd(s + __DB_S_ASIDE, 1)
-	__os_unlock(s)
+	__db_unlock(s)
 }
 
 // The pages of a commit are in the file: its state is the one that counts.
 fn __db_published(db Db, changed []int) {
 	s := db.share
-	__os_lock(s)
+	__db_lock(s)
 	now := __ld(s + __DB_S_NOW) + 1
 	__st(s + __DB_S_META, db.root)
 	__st(s + __DB_S_META + 8, db.npages)
@@ -113,7 +134,7 @@ fn __db_published(db Db, changed []int) {
 	__st(s + __DB_S_ALONE, 0)
 	__set_shared(s + __DB_S_DOOR, 0)
 	if __ld(s + __DB_S_ASIDE) != 0 { __db_sweep(s) }
-	__os_unlock(s)
+	__db_unlock(s)
 	if waiting { __os_wake_all(s + __DB_S_COND) }
 }
 
@@ -186,7 +207,7 @@ fn __db_busy(s int, from int, mine int) bool {
 // Waits until no other thread reads, for ms at most, and lets nobody begin until the door opens again.
 // Who still reads after that has lost its state.
 fn __db_empty(db Db, s int, ms int) bool {
-	__os_lock(s)
+	__db_lock(s)
 	__xchg(s + __DB_S_DOOR, 1)
 	mine := 0
 	if db.pins > 0 { mine = db.slot_at }
@@ -195,12 +216,12 @@ fn __db_empty(db Db, s int, ms int) bool {
 	while true {
 		empty = !__db_busy(s, __ld(s + __DB_S_LOST), mine)
 		if empty || time_ms() >= end { break }
-		__os_unlock(s)
+		__db_unlock(s)
 		sleep(1)
-		__os_lock(s)
+		__db_lock(s)
 	}
 	if !empty { __set_shared(s + __DB_S_LOST, __ld(s + __DB_S_NOW) + 1) }
-	__os_unlock(s)
+	__db_unlock(s)
 	return empty
 }
 
@@ -217,17 +238,20 @@ fn __db_share_new(db Db) {
 		s = ((__salloc(__DB_S_BYTES + 64) + 63) | 63) - 63
 		__st(s + __DB_S_NOW, 1)
 	}
-	__os_lock(s)
+	__db_lock(s)
 	__st(s + __DB_S_FD, db.fd)
 	__st(s + __DB_S_WAL, db.wal)
 	__st(s + __DB_S_USE, __ld(s + __DB_S_USE) + 1)
 	__st(s + __DB_S_MANY, 0)
 	__st(s + __DB_S_PHASE, 0)
+	__st(s + __DB_S_ALONE, 0)
+	__st(s + __DB_S_TICKET, 0)
+	__st(s + __DB_S_CALLED, 0)
 	__st(s + __DB_S_POS, 0)
 	__fill(s + __DB_S_META, 56, 0)
 	__set_shared(s + __DB_S_NOW, __ld(s + __DB_S_NOW) + 1)
 	__set_shared(s + __DB_S_OPEN, 1)
-	__os_unlock(s)
+	__db_unlock(s)
 	db.share = s
 	db.use = __ld(s + __DB_S_USE)
 	db.seen = __ld(s + __DB_S_NOW)
@@ -245,21 +269,21 @@ fn __db_share_first(db Db) {
 // one who knows the database. When a reader does not end the files stay open: its next read must not
 // go to another file that has the same number by then.
 fn __db_close_files(s int, wipe str) bool {
-	__os_lock(s)
+	__db_lock(s)
 	fd := __ld(s + __DB_S_FD)
 	if fd == -1 || __ld(s + __DB_S_OPEN) != 0 {
-		__os_unlock(s)
+		__db_unlock(s)
 		return false
 	}
 	__xchg(s + __DB_S_DOOR, 1)
-	__os_unlock(s)
+	__db_unlock(s)
 	end := time_ms() + 10000
 	quiet := false
 	while true {
-		__os_lock(s)
+		__db_lock(s)
 		// Also those that have lost their state: they may be reading the file at this moment.
 		quiet = !__db_busy(s, 0, 0)
-		__os_unlock(s)
+		__db_unlock(s)
 		if quiet || time_ms() >= end { break }
 		sleep(1)
 	}
@@ -270,7 +294,7 @@ fn __db_close_files(s int, wipe str) bool {
 		if wipe != "" { __os_delete(wipe) }
 		__os_close(fd)
 	}
-	__os_lock(s)
+	__db_lock(s)
 	if quiet && __ld(s + __DB_S_MANY) != 0 {
 		__sfree(__ld(s + __DB_S_RING))
 		__sfree(__ld(s + __DB_S_HEADS))
@@ -288,7 +312,7 @@ fn __db_close_files(s int, wipe str) bool {
 	// Copies in other threads may still have the address. The number of uses tells them.
 	__st(s + __DB_S_USE, __ld(s + __DB_S_USE) + 1)
 	__xchg(s + __DB_S_DOOR, 0)
-	__os_unlock(s)
+	__db_unlock(s)
 	__os_wake_all(s + __DB_S_COND)
 	return quiet
 }

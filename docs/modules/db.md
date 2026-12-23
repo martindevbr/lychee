@@ -21,6 +21,7 @@ db_close(db)
 db_open(path str) !Db        opens the file, creating it when missing; replays the log after a crash
 db_close(db Db)              writes everything to the main file, removes the log, closes
 db_compact(db Db) !          makes the file as small as its content allows
+db_check(db Db) []str        reads the whole file and says what is wrong in it, [] when it is sound
 ```
 
 The database is the file at `path` and its log `path-wal`, created next to it. Only one program at a time can have a database open: a second `db_open` of the same file, from any program, fails until the first one closes it. Using a `Db` after `db_close` stops the program. Without `db_close` nothing committed is lost: the next `db_open` replays the log. A file that is not a database makes `db_open` fail with `db: app.db is not a database or its first page is damaged`.
@@ -28,6 +29,15 @@ The database is the file at `path` and its log `path-wal`, created next to it. O
 Pages that deletions leave less than a third full join a neighbour, and pages that become free are used by later writes. The file gets smaller by itself when more than half of its pages are free and at most 16 MB are in use, at a `db_close` or when the log starts over. `db_compact` does it at any time while the program runs, for a file of any size: the last pages move into the free places, in one transaction, and the end of the file is cut off. It takes time in line with the size of the file.
 
 Files of older versions open as they are. A file that this version wrote opens in older versions too once it was closed with `db_close`; before that its log may hold a large transaction, which only this version reads.
+
+`db_check` is for a database that has been through something: a disk that failed, a copy made while a program was writing, or version 0.26.0 (see below). It takes about as long as reading the whole file, and other threads wait with their writes meanwhile.
+
+```
+db := db_open("app.db")?
+for line in db_check(db) { println(line) }      // page 47 is used twice, the second time by the list of free pages
+```
+
+**Version 0.26.0** could damage a database when several threads shared it, one of them wrote inside `db_snapshot` after another had written, and the program went on after the runtime error that this gives, as a server does. `db_check` finds pages that are lost, used twice or wrongly free, and rows that an index lacks. It cannot find a commit that was lost with a whole and sound older state in its place. A damaged file is repaired by copying: read what can be read, with `db_scan` and `db_select`, into a new database.
 
 ## Keys and values
 
