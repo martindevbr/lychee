@@ -379,7 +379,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
-| prelude | 330 | Lychee runtime and core library |
+| prelude | 370 | Lychee runtime and core library |
 | prelude_channels | 340 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |

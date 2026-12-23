@@ -39,7 +39,7 @@ Besides the traps of every program there are `out of memory`, `stack overflow`, 
 
 | | Flash | RAM: globals and heap | RAM: stack used |
 |---|---|---|---|
-| `examples/hello.lych` | 10,504 | 456 | 192 |
+| `examples/hello.lych` | 11,840 | 456 | 192 |
 | `examples/chip/blink.lych` | 10,512 | 48 | 64 |
 | `examples/chip/button.lych` | 11,548 | 360 | 128 |
 | `examples/chip/thermostat.lych`, floats and text | 29,848 | 1,096 | 336 |

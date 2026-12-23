@@ -95,11 +95,52 @@ fn __free_more(p int, t int) {
 		__free_static(p)
 		return
 	}
-	if t < 2 {
+	if t == 0 {
 		buf := __ld(p + 16)
-		if t == 1 { __free_items(buf, __ld(p)) }
 		if buf != p + 24 { __rawfree(buf) }
-	} else if t == 2 {
+	} else if t == 3 {
+		// Left out of a program that makes no object with type id 3 (compiler/back/parts.lych).
+		__chan_drop(__ld(p))
+	} else {
+		__free_held(p, t)
+		return
+	}
+	__release(p)
+}
+
+// How many lists and maps are being freed, one inside the other, and the first of those that wait
+// until that is over, because there were too many.
+global __deep int
+global __deeper int
+const __DEEPEST = 16
+
+// A list or a map of references. What it holds may hold others, a million deep. Each takes a part of
+// the stack, so from some depth on they wait: the word that has the room of a list, or of a map, is
+// not needed any more and has the address of the next.
+fn __free_held(p int, t int) {
+	if __deep == __DEEPEST {
+		if t == 1 { __st(p + 8, __deeper) } else { __st(p + 32, __deeper) }
+		__deeper = p
+		return
+	}
+	__deep += 1
+	// One call in the loop, and not one before it: the compiler puts the function here.
+	while true {
+		__free_holder(p, t)
+		if __deep != 1 || __deeper == 0 { break }
+		p = __deeper
+		t = __tid(p)
+		if t == 1 { __deeper = __ld(p + 8) } else { __deeper = __ld(p + 32) }
+	}
+	__deep -= 1
+}
+
+fn __free_holder(p int, t int) {
+	if t == 1 {
+		buf := __ld(p + 16)
+		__free_items(buf, __ld(p))
+		if buf != p + 24 { __rawfree(buf) }
+	} else {
 		keys := __ld(p + 8)
 		vals := __ld(p + 16)
 		// Holes left by delete hold 0.
@@ -108,9 +149,6 @@ fn __free_more(p int, t int) {
 		__release(keys)
 		__release(vals)
 		__release(__ld(p + 24))
-	} else {
-		// Left out of a program that makes no object with type id 3 (compiler/back/parts.lych).
-		__chan_drop(__ld(p))
 	}
 	__release(p)
 }
