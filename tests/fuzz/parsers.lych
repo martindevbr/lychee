@@ -210,7 +210,28 @@ fn maybe_url(s str) ?Url {
 
 fn t_csv(r Rnd) str {
 	s := mutate(r, pick(r, ["a,b,c\n1,\"two, 2\",3\r\n\"q\"\"uote\",,\n", "x\n\"line\nbreak\",y\n", ",,,\n\"\"\n"]), [",", "\"", "\n", "\r", "\"\"", "\r\n"])
+	// The reader of rows gives the same, however the text is cut.
+	why := error_of(csv_parse(s))
+	left := [s]
+	c := csv_from(() => {
+		if left[0] == "" { return none }
+		k := 1 + below(r, min(len(left[0]), 9))
+		piece := left[0][..k]
+		left[0] = left[0][k..]
+		return piece
+	})
+	one := make([][]str, 0)
+	got := ""
+	while got == "" {
+		row := csv_row(c) catch e {
+			got = e
+			none
+		}
+		append(one, row or break)
+	}
+	if got != (why or "") { return "row by row another error: ${got}" }
 	rows := csv_parse(s) catch e { return "" }
+	if one != rows { return "row by row other rows" }
 	t := csv_text(rows)
 	again := csv_parse(t) catch e { return "the text of rows cannot be read: ${e}" }
 	if again != rows { return "rows change when they are written and read" }

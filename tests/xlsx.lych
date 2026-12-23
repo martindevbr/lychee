@@ -103,8 +103,10 @@ test "damaged and hostile files" {
 		"xl/workbook.xml": "<workbook><sheets>${repeat("<sheet name=\"n\" id=\"a\"/>", 1000)}</sheets></workbook>",
 	}
 	assert contains(error_of(xlsx_parse(made("", many)?)) or "", "needs it twice")
-	// A text cut into many pieces, which would be copied again and again.
-	assert refused("<row><c><v>${repeat("0123456789<!---->", 50000)}</v></c></row>", "in pieces")
+	// A text cut into many pieces takes no longer than one in one piece.
+	start := time_ms()
+	assert cells("<row><c t=\"str\"><v>${repeat("0<!---->", 300000)}</v></c><c t=\"inlineStr\"><is><t>${repeat("0<!---->", 300000)}</t></is></c></row>")? == [[repeat("0", 300000), repeat("0", 300000)]]
+	assert time_ms() - start < 20000
 }
 
 test "rows as structs" {

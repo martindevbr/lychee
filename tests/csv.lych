@@ -1,5 +1,6 @@
 // std/csv. Run with: lychee test tests/csv.lych
 import "std/csv"
+import "std/fs"
 
 fn fails(text str) bool {
 	ok := true
@@ -7,7 +8,7 @@ fn fails(text str) bool {
 	return !ok
 }
 
-fn error_of(text str) str {
+fn parse_error(text str) str {
 	msg := ""
 	csv_parse(text) catch e { msg = e }
 	return msg
@@ -67,9 +68,9 @@ test "parse errors" {
 	assert fails("\"a\" ,b")
 	assert fails("x\"")
 	assert !fails("\"a\"")
-	assert error_of("a,b\nc\"d") == "csv: quote inside unquoted field on line 2"
-	assert error_of("a\n\"never closes\n") == "csv: unterminated quote on line 3"
-	assert error_of("\"a\"x") == "csv: text after closing quote on line 1"
+	assert parse_error("a,b\nc\"d") == "csv: quote inside unquoted field on line 2"
+	assert parse_error("a\n\"never closes\n") == "csv: unterminated quote on line 3"
+	assert parse_error("\"a\"x") == "csv: text after closing quote on line 1"
 }
 
 test "csv text quotes only when needed" {
@@ -114,8 +115,107 @@ test "quoted fields are kept whole, with or without a doubled quote" {
 	assert csv_parse("\"\"\"${long}\"\"\"")? == [["\"${long}\""]]
 	assert csv_parse("\"a\"\"\"\"b\",\"\"\"\",\"\"")? == [["a\"\"b", "\"", ""]]
 	assert csv_parse("p,\"q\"\"\nr\",s\r\nt")? == [["p", "q\"\nr", "s"], ["t"]]
-	assert error_of("a\n\"b\nc\"\"\nd") == "csv: unterminated quote on line 4"
-	assert error_of("\"a\nb\"x") == "csv: text after closing quote on line 2"
+	assert parse_error("a\n\"b\nc\"\"\nd") == "csv: unterminated quote on line 4"
+	assert parse_error("\"a\nb\"x") == "csv: text after closing quote on line 2"
 	assert csv_parse("a,b\r")? == [["a", "b\r"]]
 	assert csv_parse("a\rb,c")? == [["a\rb", "c"]]
+}
+
+// A reader that gets the text in pieces of so many bytes.
+fn pieces(text str, size int) CsvReader {
+	at := [0]
+	return csv_from(() => {
+		a := at[0]
+		if a >= len(text) { return none }
+		at[0] = min(len(text), a + size)
+		return text[a..at[0]]
+	})
+}
+
+fn all_of(c CsvReader) ![][]str {
+	rows := make([][]str, 0)
+	while row := csv_row(c)? { append(rows, row) }
+	return rows
+}
+
+struct Order {
+	id int
+	unit_price float
+	note ?str
+	paid bool
+	extra ?int
+}
+
+test "row by row, cut anywhere" {
+	text := "\xEF\xBB\xBFa,\"two, 2\",3\r\n\"q\"\"uo\r\nte\"\"\",,\n\n\"\",x\r,\r\nlast,"
+	want := [["a", "two, 2", "3"], ["q\"uo\r\nte\"", "", ""], [""], ["", "x\r", ""], ["last", ""]]
+	assert csv_parse(text[3..])? == want
+	for size in 1..len(text) + 1 { assert all_of(pieces(text, size))? == want }
+	assert all_of(pieces("", 1))? == [] && all_of(pieces("\xEF\xBB\xBF", 1))? == []
+	assert all_of(pieces("\xEF\xBB", 1))? == [["\xEF\xBB"]]
+	c := pieces(text, 5)
+	lines := make([]int, 0)
+	while row := csv_row(c)? { append(lines, c.line) }
+	assert lines == [1, 2, 4, 5, 6]
+	assert csv_row(c)? == none
+}
+
+test "row by row from a file" {
+	path := "csv-test-${unix_time()}-${random(1000000)}.csv"
+	rows := map(make([]int, 5000), x => ["${random(1000000)}", repeat("a \"b\",\n", random(9)), repeat("x", random(100))])
+	append(rows, ["1", repeat("long ", 60000), ""])
+	write_file(path, csv_text(rows))?
+	got := all_of(csv_open(path)?)?
+	c := csv_open(path)?
+	first := csv_row(c)?
+	csv_close(c)
+	assert csv_row(c)? == none
+	// Windows deletes no file that is open.
+	delete_file(path)?
+	assert got == rows && first == rows[0]
+	assert error_of(csv_open("no-such.csv")) == "cannot open no-such.csv"
+}
+
+test "rows as structs, one at a time" {
+	text := "Paid,Note,ID,other,Unit price\nyes,\"a \"\"b\"\",\nc\",1,x,2.50\n\nno,,2,y,\nfalse,z\n1,z,3,,1e3,more\n"
+	want := [Order{id: 1, unit_price: 2.5, note: "a \"b\",\nc", paid: true}, Order{id: 2}, Order{note: "z"}, Order{id: 3, unit_price: 1000, note: "z", paid: true}]
+	for size in 1..len(text) + 1 {
+		c := pieces(text, size)
+		got := make([]Order, 0)
+		while o := csv_row_as[Order](c)? { append(got, o) }
+		assert got == want
+	}
+	c := pieces("made by hand\nid,unit_price,paid\n1,\"1,5\",\n2,3,\n9223372036854775808,,\n", 7)
+	assert csv_row(c)? == ["made by hand"]
+	assert error_of(csv_row_as[Order](c)) == "csv: line 3: field \"unit_price\": expected float, found \"1,5\""
+	assert csv_row_as[Order](c)? == Order{id: 2, unit_price: 3}
+	assert starts_with(error_of(csv_row_as[Order](c)) or "", "csv: line 5: field \"id\"")
+	assert csv_row_as[Order](c)? == none
+	assert error_of(csv_row_as[Order](pieces("id,paid\n", 3))) == "csv: no column unit_price, only id, paid"
+	assert csv_row_as[Order](pieces("", 1))? == none
+}
+
+test "what is no CSV, and rows without an end" {
+	for bad in ["a\n\"b\nc\"\"\nd", "\"a\nb\"x", "x\na\"b", "\"a\"\rb", "\"a\"\r"] {
+		why := error_of(csv_parse(bad))
+		assert why != none
+		for size in 1..len(bad) + 1 {
+			c := pieces(bad, size)
+			assert error_of(all_of(c)) == why
+			assert error_of(csv_row(c)) == why
+		}
+	}
+	// A quote that never closes, from a source that never ends.
+	n := [0]
+	c := csv_from(() => {
+		n[0] += 1
+		if n[0] == 1 { return "a\n\"b" }
+		return "xxxxxxxxxx,\n"
+	})
+	c.max = 100000
+	assert csv_row(c)? == ["a"]
+	assert error_of(csv_row(c)) == "csv: the row from line 2 is longer than 100000 bytes; allow more with max"
+	assert n[0] < 10000
+	fails := csv_from(() => { fail "the line is dead" })
+	assert error_of(csv_row(fails)) == "the line is dead"
 }

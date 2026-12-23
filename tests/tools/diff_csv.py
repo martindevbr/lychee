@@ -4,7 +4,7 @@
 
 csv_text is compared with csv.writer (minimal quoting, LF line ends) and its
 output is read back by csv.reader. csv_parse is compared with a strict RFC 4180
-reader written here, and with csv.reader on the texts where the two agree on
+reader written here, csv_row with csv_parse on each text cut at every byte, and with csv.reader on the texts where the two agree on
 what CSV is. Round trips csv_parse(csv_text(rows)) == rows run on random rows
 over an alphabet full of commas, quotes and line breaks.
 
@@ -51,15 +51,53 @@ fn rows_of(text str) [][]str {
 	return rows
 }
 
+// What the reader of rows gives for the text in pieces of `size` bytes, the first of `first`.
+fn by_row(text str, first int, size int) str {
+	at := [0]
+	c := csv_from(() => {
+		a := at[0]
+		if a >= len(text) { return none }
+		at[0] = min(len(text), a + size)
+		if a == 0 { at[0] = min(len(text), first) }
+		return text[a..at[0]]
+	})
+	return all_rows(c)
+}
+
+fn all_rows(c CsvReader) str {
+	rows := make([][]str, 0)
+	while true {
+		r := csv_row(c) catch e { return "E " + e }
+		append(rows, r or break)
+	}
+	return show(rows)
+}
+
 fn main() ! {
+	n := 0
 	for line in split(read_file(args()[0])?, "\n") {
 		p := split(line, " ")
 		if p[0] == "p" {
-			rows := csv_parse(unhex(p[1])) catch e {
-				println("E " + e)
-				continue
+			text := unhex(p[1])
+			got := ""
+			rows := csv_parse(text) catch e {
+				got = "E " + e
+				[]
 			}
-			println(show(rows))
+			if got == "" { got = show(rows) }
+			println(got)
+			// csv_row leaves a byte order mark out (tests/csv.lych).
+			if starts_with(text, "\xef\xbb\xbf") { continue }
+			// Cut once at every byte, into single bytes, and from a file.
+			for k in 1..len(text) + 1 {
+				if by_row(text, k, len(text)) != got { println("DIFFERENT cut at ${k}: ${by_row(text, k, len(text))}") }
+			}
+			if by_row(text, 1, 1) != got { println("DIFFERENT byte by byte: ${by_row(text, 1, 1)}") }
+			n += 1
+			if n % 20 == 0 {
+				write_file(args()[0] + ".csv", text)?
+				if all_rows(csv_open(args()[0] + ".csv")?) != got { println("DIFFERENT from a file") }
+			}
 		} else {
 			rows := rows_of(p[1])
 			text := csv_text(rows)
