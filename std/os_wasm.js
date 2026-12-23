@@ -355,11 +355,23 @@
       try { return fs.readSync(0, b); } catch (e) { if (e.code === "EOF") return 0; throw e; }
     };
 
+    // A pipe that is full takes a part of a text, or nothing: with threads node opens it so.
+    const pause = () => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 2);
+    const toNode = fs => (fd, text) => {
+      let left = encoder.encode(text);
+      while (left.length) {
+        try { left = left.subarray(fs.writeSync(fd, left)); } catch (e) {
+          if (e.code !== "EAGAIN") throw e;
+          pause();
+        }
+      }
+    };
+
     async function inNode() {
       const fs = await import("node:fs");
       // Threads without files: a WASI of node takes a millisecond to make.
       if (own.crew && !uses(own.wasm, "path_open")) {
-        own.write = (fd, text) => fs.writeSync(fd, text);
+        own.write = toNode(fs);
         own.env = process.env;
         own.read = fromNode(fs);
         return inBrowser("");
@@ -384,10 +396,16 @@
       }
       const wasi = new WASI({ version: "preview1", args: [path.basename(file), ...args], env: process.env, preopens });
       if (process.platform === "win32") Object.assign(calls, listing(wasi.wasiImport, fs, Object.values(preopens)));
-      report = s => fs.writeSync(2, s);
+      report = s => toNode(fs)(2, s);
       // Each call goes through a function of JavaScript: called directly from a program, those of
       // node 20 can crash it after a garbage collection.
       const direct = Object.fromEntries(Object.entries(wasi.wasiImport).map(([k, f]) => [k, (...a) => f(...a)]));
+      direct.fd_write = (...a) => {
+        let r;
+        // 6 is EAGAIN
+        while ((r = wasi.wasiImport.fd_write(...a)) === 6) pause();
+        return r;
+      };
       const module = own.wasm instanceof WebAssembly.Module ? own.wasm : await WebAssembly.compile(fs.readFileSync(file));
       info = sections(module);
       own.read = fromNode(fs);
@@ -395,7 +413,7 @@
       const turns = threads(module, () => ({
         most: own.imports ? 0 : cores - 1,
         cores,
-        write: (fd, text) => fs.writeSync(fd, text),
+        write: toNode(fs),
       }));
       const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...direct, ...calls, proc_exit: exit }, lychee: js, ...turns, ...own.imports });
       exports = instance.exports;
