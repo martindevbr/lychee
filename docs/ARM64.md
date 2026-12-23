@@ -10,7 +10,7 @@ The whole language and library: threads and channels, files, `std/db`, `http_ser
 
 `lychee` itself runs there and then builds for ARM64 without `--target`: the compiler knows from the system layer it was built with. `--target linux` always means x86-64. On another processor `lychee run --target linux-arm64` says that the program cannot run; copy the file, or use the simulator (`tests/tools/arm.py`).
 
-It needs nothing beyond ARMv8.0, the first version. Where the kernel says that the processor has the instructions for AES, for products of polynomials and for SHA-256 (all of Graviton and Ampere, and the Raspberry Pi 5), AES-GCM and SHA-256 use them; elsewhere, as on the Raspberry Pi 4, the code in Lychee does the same work. ChaCha20-Poly1305, the key exchange, signatures and `std/linalg` run the versions written in Lychee everywhere, several times slower than the machine code that x86-64 has for them. The atomic instructions of version 8.1 are not used.
+It needs nothing beyond ARMv8.0, the first version. Where the kernel says that the processor has the instructions for AES, for products of polynomials and for SHA-256 (all of Graviton and Ampere, and the Raspberry Pi 5), AES-GCM and SHA-256 use them; elsewhere, as on the Raspberry Pi 4, the code in Lychee does the same work. The long numbers of the key exchange and of signatures (X25519, P-256, P-384, RSA) have machine code that every processor can run. ChaCha20-Poly1305, SHA-384 and SHA-512 and `std/linalg` run the versions written in Lychee everywhere, several times slower than the machine code that x86-64 has for them. The atomic instructions of version 8.1 are not used.
 
 ## Size and speed
 
@@ -43,6 +43,7 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 | `compiler/arm_asm.lych` | encoding, constants, jumps, and the registers for the allocator |
 | `compiler/arm_stubs.lych` | the primitives: atomic operations, recover points, thread start, copy and fill |
 | `compiler/arm_crypto.lych` | AES-GCM and SHA-256 with the instructions of the processor |
+| `compiler/arm_numbers.lych`, `arm_x25519.lych` | products and sums modulo a prime or an RSA modulus; X25519 |
 | `compiler/arm_sys.lych` | the numbers of the system calls |
 | `std/os_linux_arm64.lych` | the few functions of the system layer that differ |
 
@@ -59,6 +60,8 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 **Floats to ints.** ARM64 gives the nearest int for a float that does not fit, and 0 for NaN; the generated code turns both into what x86-64 gives, because the library decides by that value.
 
 **Ciphers.** The routines have the names and arguments of those for x86-64. AES runs on eight blocks at a time; the round keys are made with the instruction for the S-box, so no table is read. For GHASH the bits of each byte are turned around, which makes a block a plain polynomial, and four products share one reduction. `compiler/arm_crypto_tests.lych` runs them in the simulator with different keys and data and compares every address that is run or touched: they must be the same. It also gives each buffer a page of its own, with nothing around it.
+
+**Long numbers.** A product changes no flags on this processor, so the products of a row stand between the additions of one chain of carries. Modulo the prime of P-256 the reduction is shifts and additions; for other moduli it is a second row. No branch depends on a number, not even the last subtraction of an RSA product. X25519 keeps numbers in four words below 2^256, not always in their smallest form. Counted in the simulator, a key exchange takes 276,000 instructions with X25519 and 1.26 million with P-256, a P-256 signature 438,000 and its check 776,000: between 12 and 37 times fewer than the code in Lychee.
 
 ## Order of memory
 
@@ -89,7 +92,8 @@ python3 tests/tools/arm.py --llvm           the code of `lychee` and another pro
 python3 tests/tools/arm.py --plant          errors planted in the generator and the library must be found
 python3 tests/tools/fuzz_loops.py --arm     random programs; also fuzz_floats.py and fuzz_refs.py
 lychee test compiler/arm_tests.lych         encodings, constants, arithmetic, copies, order of memory
-lychee test compiler/arm_crypto_tests.lych  ciphers: one path for all keys, and no step outside of the buffers
+lychee test compiler/arm_crypto_tests.lych  ciphers and long numbers: one path for all keys, no step outside of the buffers
+lychee test compiler/arm_numbers_tests.lych long numbers against std/big, most of all where carries are rare
 python3 tests/tools/arm.py --speed          on ARM64: ciphers and matrices, with the instructions for them and without
 ```
 
@@ -105,6 +109,6 @@ What was run is in the list below. Times are not among it: the simulator says no
 ## What is missing
 
 - **A run with pages of 16 and 64 KB**, on a Raspberry Pi, and measurements of time.
-- **Speed work for the processor**: the atomic instructions of ARMv8.1, which scale better with many cores; NEON for ChaCha20-Poly1305 and `std/linalg`, machine code for the numbers of 256 bits in the key exchange and signatures; `madd`; the return before the prologue that x86-64 has.
+- **Speed work for the processor**: the atomic instructions of ARMv8.1, which scale better with many cores; NEON for ChaCha20-Poly1305 and `std/linalg`; SHA-512 with the instructions of ARMv8.2; `madd`; the return before the prologue that x86-64 has.
 - **The checking mode** of the interpreter (`LYCHEE_INTERP=check`) on ARM64: it makes the system calls of x86-64.
 - **Other systems on ARM64**: macOS and Windows.

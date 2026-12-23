@@ -15,6 +15,7 @@ import "arm_asm.lych"
 import "arm_crypto.lych"
 import "arm_func.lych"
 import "arm_stubs.lych"
+import "arm_numbers.lych"
 import "arm_sys.lych"
 import "back_parts.lych"
 import "back_texts.lych"
@@ -31,7 +32,7 @@ import "x64_asm.lych"
 
 // Whether the machine code of a function comes from the compiler.
 fn _is_code(name str) bool {
-	return an_is_stub(name) || aq_is(name)
+	return an_is_stub(name) || aq_is(name) || au_is(name)
 }
 
 fn am_prepare(cx LwCx, lowered []?IrFunc) BkProg {
@@ -149,7 +150,13 @@ fn am_generate(p BkProg, listing bool) XmGen {
 		g.fn_off[i] = at
 		a := xm_asm([])
 		needs := AN_NONE
-		if aq_is(f.name) { aq_stub(a, f.name, out.consts) } else { needs = an_stub(a, f.name, len(prog.global_names)) }
+		if aq_is(f.name) {
+			aq_stub(a, f.name, out.consts)
+		} else if au_is(f.name) {
+			au_stub(a, f.name)
+		} else {
+			needs = an_stub(a, f.name, len(prog.global_names))
+		}
 		ok := am_resolve(a)
 		assert ok
 		xm_append(g, a)

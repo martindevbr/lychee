@@ -260,6 +260,9 @@ PLANTS = [
     ("the middle of a group of an AES-256 key is left out", "compiler/arm_crypto.lych", "am_rri(a, AO_SUBS, 31, 9, 4)", "am_rri(a, AO_SUBS, 31, 9, 5)"),
     ("SHA-256 mixes in a wrong word", "compiler/arm_crypto.lych", "AQ_SHA256SU1, w, 4 + (k + 2) % 4, 4 + (k + 3) % 4", "AQ_SHA256SU1, w, 4 + (k + 1) % 4, 4 + (k + 3) % 4"),
     ("a processor without AES is taken for one with it", "std/os_linux_arm64.lych", "if has & 24 == 24 { out = 1 }", "out = 1"),
+    ("a product modulo the prime of P-256 loses the last carry of a row", "compiler/arm_numbers.lych", "au_op(a, AU_ADC, t[5], t[5], AR_ZR)", "au_op(a, AO_ADD, t[5], t[5], AR_ZR)"),
+    ("X25519 loses the second borrow of a difference", "compiler/arm_x25519.lych", "am_csel(a, 7, 26, AR_ZR, over)\n\tau_op(a, last", "am_csel(a, 7, AR_ZR, AR_ZR, over)\n\tau_op(a, last"),
+    ("X25519 leaves a result between p and 2^255", "compiler/arm_x25519.lych", "am_mov_i(a, 11, 19)", "am_mov_i(a, 11, 18)"),
     ("the exclusive store has no barrier after it", "compiler/arm_stubs.lych", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_w(a, DMB_ISH)\n\tam_mov(a, 0, 3)", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_mov(a, 0, 3)"),
     ("a lock is given back before what it protects is written", "std/os_linux.lych", "if __xadd(p, -1) != 1 {", "was := __ld(p)\n\t__st(p, was - 1)\n\tif was != 1 {"),
 ]
@@ -292,8 +295,9 @@ def plant(parts):
         if r.returncode:
             sys.exit(text(r.stderr)[:1500])
         found = []
-        if subprocess.run([LYCHEE, "test", "target/plant-arm/compiler/arm_tests.lych"], cwd=ROOT, capture_output=True).returncode:
-            found.append("arm_tests")
+        for name in ("arm_tests", "arm_crypto_tests", "arm_numbers_tests"):
+            if subprocess.run([LYCHEE, "test", f"target/plant-arm/compiler/{name}.lych"], cwd=ROOT, capture_output=True).returncode:
+                found.append(name)
         env = {**ENV, "ARM_LYCHEE": broken, "ARM_LIMIT": os.environ["ARM_LIMIT"], "LYCHEE_SIM": os.environ["ARM_LIMIT"]}
         tools = os.path.join(ROOT, "tests", "tools")
         for name, args in (("loops", ["--cases", "30"]), ("floats", ["--programs", "15"]), ("refs", ["--programs", "8"])):
@@ -367,6 +371,8 @@ def reading(op, i, at):
         return f"{op} {r(rd)}, {r(rn)}, #{h(imm)}, #{h(ra)}"
     if op == "extr":
         return f"extr {r(rd)}, {r(rn)}, {r(rm)}, #{h(imm)}"
+    if op == "adc":
+        return f"{['adc', 'adcs', 'sbc', 'sbcs'][imm]} {r(rd)}, {r(rn)}, {r(rm)}"
     if op in ("csel", "csinc", "csinv", "csneg"):
         return f"{op} {r(rd)}, {r(rn)}, {r(rm)}, {COND[imm]}"
     if op in ("ldr", "ldrs", "str", "ldrd", "strd"):
