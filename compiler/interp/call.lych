@@ -45,7 +45,7 @@ fn native_of(name str, check bool) int {
 	}
 	n := split(name, "[")[0]
 	if contains(["__pause", "__sigreturn", "__stack_limit", "__set_stack_limit"], n) { return VN_NOP }
-	if contains(["__sp", "__pc", "__code_start", "__trace_table"], n) { return VN_ZERO }
+	if contains(["__sp", "__pc", "__code_start", "__trace_table", "__os_noise"], n) { return VN_ZERO }
 	k := _index(["__setgb", "__gsize", "__xchg", "__cas", "__xadd"], n)
 	if k >= 0 { return VN_SETGB + k }
 	k = _index(["__guard", "__unwind", "__stop_word", "__clone", "__exit_thread", "__trace"], n)

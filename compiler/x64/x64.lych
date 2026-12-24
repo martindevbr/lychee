@@ -209,6 +209,10 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 	// The lowest committed address of the thread's stack, StackLimit in the TEB, and setting it.
 	if name == "__stack_limit" { return "65 488B0425 10000000 C3" }
 	if name == "__set_stack_limit" { return "65 48890C25 10000000 C3" }
+	// push rbx; mov eax, 1; cpuid; xor eax, eax; bt ecx, 30; jnc done; mov ecx, 10;
+	// again: rdrand rax; jc done; dec ecx; jnz again; xor eax, eax;
+	// done: mov rcx, rax; rdtsc; shl rdx, 32; or rax, rdx; add rax, rcx; pop rbx; ret
+	if name == "__os_noise" { return "53 B801000000 0FA2 31C0 0FBAE11E 7311 B90A000000 480FC7F0 7206 FFC9 75F6 31C0 4889C1 0F31 48C1E220 4809D0 4801C8 5B C3" }
 	// Linux rt_sigreturn: the return from a signal handler.
 	if name == "__sigreturn" { return "B80F000000 0F05" }
 	// The stack pointer of the caller's body: lea rax, [rsp + 8]

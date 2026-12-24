@@ -317,6 +317,10 @@ fn __os_env(name str) ?str {
 	return str(buf)[..n]
 }
 
+// 64 random bits for __hash_seed: rdrand, where the processor has it, and its count of cycles. The body is
+// a placeholder: the machine code is the compiler's.
+fn __os_noise() int { return 0 }
+
 // ---- secure random bytes, used by std/crypto ----
 
 extern "bcrypt.dll" "BCryptGenRandom" fn __gen_random(alg int, buf int, n int, flags int) i32

@@ -337,6 +337,13 @@ fn __os_sleep(ms int) {
 	__wasi_poll(v, v + 48, 1, v + 88)
 }
 
+// 64 random bits for __hash_seed.
+fn __os_noise() int {
+	p := __scratch()
+	if __wasi_random(p, 8) != 0 { return 0 }
+	return __ld(p)
+}
+
 fn __os_random(p int, n int) bool {
 	done := 0
 	while done < n {

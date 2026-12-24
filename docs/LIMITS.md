@@ -54,7 +54,7 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 
 - **The database is for one program at a time**, has no SQL, no outer join, and one join per query. The threads of the program share it, one transaction after the other. See [its limits](modules/db.md#limits). For a server that several programs share there is a client for PostgreSQL ([std/postgres](modules/postgres.md)); there are none for MySQL, SQLite or Redis.
 - **Database rows as structs** hold only int, float, bool, byte, str and optionals of them. Forms are flat.
-- **Map hashes are seeded, not cryptographic.** The seed differs in each run and comes from the clock and from addresses, and the hash is a multiplication per word. It stops keys prepared in advance; it is not SipHash.
+- **Map hashes are seeded, not cryptographic.** The seed is random (from the kernel on Linux, from `rdrand` and the clock of the processor on Windows), another one in each run and thread, and the hash is a multiplication per word. It stops keys prepared in advance; it is not SipHash.
 - **Text is bytes.** `len`, `s[i]` and slices count bytes of UTF-8, not letters, and `is_letter` knows a to z only.
 
 ## Tools
