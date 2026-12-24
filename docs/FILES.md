@@ -298,7 +298,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
 | db_rows | 240 | Part of std/db: rows to bytes and back |
-| db_share | 590 | Part of std/db: one database, several threads |
+| db_share | 600 | Part of std/db: one database, several threads |
 | db_spill | 190 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 570 | Part of std/db: tables, indexes and queries |
 | db_tree | 420 | Part of std/db: the tree of keys: find, set, split, unset, walk |

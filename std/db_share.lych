@@ -484,6 +484,10 @@ fn __db_all() []Db {
 	return __db_here or make([]Db, 0)
 }
 
+// Whether changes are in memory that no commit has written: those of an open transaction, or of a commit that
+// ended by an error after it had counted the transaction as closed.
+fn __db_left(db Db) bool { return db.depth > 0 || len(db.dirty) > 0 || len(db.sums) > 0 }
+
 fn __db_settle(db Db) {
 	// When the stack ends in the middle of this, nobody would do the rest of it.
 	__db_deep()
@@ -496,7 +500,7 @@ fn __db_settle(db Db) {
 		}
 		if db.turns > 0 && __db_hold_at(db.turn) < 0 {
 			db.turns = 0
-			if db.depth > 0 {
+			if __db_left(db) {
 				__db_reset(db)
 				__db_forget(db)
 				db.root = db.snap[0]
