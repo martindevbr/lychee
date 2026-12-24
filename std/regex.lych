@@ -487,3 +487,13 @@ fn regex_split(re Regex, text str) []str {
 	append(out, text[last..])
 	return out
 }
+
+// A pattern that matches exactly this text, for a part that comes from outside: `regex_compile("^" + regex_escape(name))?`.
+fn regex_escape(text str) str {
+	buf := make([]byte, 0)
+	for i in 0..len(text) {
+		if contains("\\.+*?()|[]{}^$-", text[i..i + 1]) { append(buf, '\\') }
+		append(buf, text[i])
+	}
+	return str(buf)
+}

@@ -88,6 +88,7 @@ fn struct_lit(p Parser, t Tok, name str, targs []Type) !Expr {
 			break
 		}
 		item_start(p, lay)
+		if is_sym(p, "..") { fail px_fail(p, "a struct is not copied with `...`", "write its fields, `${name}{a: old.a, b: 1}`: one that is left out is zero; `old.b = 1` changes the struct itself") }
 		f := field_name(p, peek_at(p, 1).sym == ':')?
 		if !eat_at(p, ':') { fail px_fail(p, "struct fields are written `name: value`", "write `${name}{${f}: value}`") }
 		append(fields, FieldInit{name: f, value: expr(p)?})

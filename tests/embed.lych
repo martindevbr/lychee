@@ -15,3 +15,10 @@ test "the path is relative to the file that has the call" {
 	assert note() == embed("embed/note.txt")
 	assert contains(embed("embed.lych"), "relative to the file")
 }
+
+const NOTE = embed("embed/note.txt")
+const NOTES = ["first", embed("embed/note.txt")]
+
+test "a constant may be the contents of a file" {
+	assert NOTE == embed("embed/note.txt") && NOTES[1] == NOTE && len(NOTES) == 2
+}

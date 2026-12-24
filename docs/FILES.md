@@ -43,7 +43,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/call | 480 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 420 | Name resolution and type checking |
-| check/consts | 100 | Checks the constants of a program: literals, and lists of literals and of other constants |
+| check/consts | 110 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 440 | Checks expressions: names, literals, indexing, error handling |
 | check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
@@ -64,7 +64,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/tree | 340 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 450 | Typed nodes, and conversions between types |
-| check_cases | 910 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 920 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 320 | Tests of the type checker written in Lychee |
 | chip_sim/riscv | 380 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
@@ -208,7 +208,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
 | syntax/parser | 490 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 480 | Parser of expressions and calls |
-| syntax/parser_literal | 210 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| syntax/parser_literal | 220 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | syntax/parser_stmt | 340 | Parser of statements and blocks |
 | syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 520 | Syntax tree back to canonical Lychee source |
@@ -336,7 +336,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json | 360 | JSON values, parsing and writing, and typed conversion |
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
 | json_text | 340 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
-| json_typed | 550 | Part of std/json: json_decode, json_encode and form_decode for any type |
+| json_typed | 580 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
@@ -426,7 +426,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | proc_open | 240 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
-| regex | 490 | Regular expressions without backtracking blowup |
+| regex | 500 | Regular expressions without backtracking blowup |
 | regex_letters | 200 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |
 | regex_parse | 420 | Part of std/regex: the pattern to a tree |
 | regex_run | 570 | Part of std/regex: runs a compiled pattern over a text |

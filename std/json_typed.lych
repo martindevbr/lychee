@@ -15,6 +15,36 @@ fn json_encode[T](v T) str {
 	return __as_str(buf)
 }
 
+// The same without the fields that are none: `{"a":1}` where json_encode gives `{"a":1,"b":null}`. The items of a list stay.
+fn json_encode_some[T](v T) str { return __json_some(json_encode(v)) }
+
+fn __json_some(text str) str {
+	buf := make([]byte, 0)
+	i := 0
+	from := 0
+	while i < len(text) {
+		if text[i] != '"' {
+			i += 1
+			continue
+		}
+		start := i
+		i += 1
+		while text[i] != '"' {
+			if text[i] == '\\' { i += 1 }
+			i += 1
+		}
+		i += 1
+		// Only the name of a field has a colon behind it.
+		if !starts_with(text[i..min(i + 5, len(text))], ":null") { continue }
+		push(buf, text[from..start])
+		i += 5
+		from = i
+		if text[i] == ',' { from += 1 } else if buf[len(buf) - 1] == ',' { pop(buf) }
+	}
+	push(buf, text[from..])
+	return __as_str(buf)
+}
+
 // Reads JSON text as a value of type T: `u := json_decode[User](text)?`. Object keys match
 // field names exactly, unknown keys are skipped, and a missing field fails unless its
 // type is optional. Errors name the field: `field "user.age": expected int, found string`.

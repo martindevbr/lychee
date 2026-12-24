@@ -445,3 +445,14 @@ test "keys in any order and form, and a text that ends anywhere" {
 		assert false
 	}
 }
+
+struct Sparse { a ?int  b str  c ?Sparse  d []?int  e map[str]?str }
+
+test "json_encode_some leaves out what is none" {
+	v := Sparse{a: none, b: "x\"\":null,", c: Sparse{b: "", a: 5}, d: [none, 1], e: {"k": none, "\"q\"": "v", "z": none}}
+	assert json_encode_some(v) == "{\"b\":\"x\\\"\\\":null,\",\"c\":{\"a\":5,\"b\":\"\",\"d\":[],\"e\":{}},\"d\":[null,1],\"e\":{\"\\\"q\\\"\":\"v\"}}"
+	var n ?int = none
+	assert json_encode_some({"a": n}) == "{}" && json_encode_some(n) == "null" && json_encode_some("a\\") == "\"a\\\\\""
+	assert json_encode_some([JNull, JObj({"a": JNull})]) == "[null,{}]"
+	assert json_decode[Sparse](json_encode_some(v))?.b == v.b
+}

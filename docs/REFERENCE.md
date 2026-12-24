@@ -8,6 +8,7 @@ The long description of the language. Sections with a version in their title say
 
 ```
 json_encode(v T) str
+json_encode_some(v T) str               without the fields that are none
 json_decode[T](text str) !T
 form_decode[T](text str) !T          form or query text: name=Ann&age=31
 ```
@@ -274,7 +275,7 @@ kill(server)
 page := embed("page.html")                the contents of the file, as a str
 ```
 
-`embed("path")` is read by the compiler and the text is part of the executable, so the program needs no file beside it. The path is plain text in quotes, relative to the source file that has the call; a file that cannot be read is error E002. The value is a literal like any other: it costs nothing at run time, and any bytes are kept as they are (`bytes(embed("logo.png"))` for a list). Compile again after changing the file. A program's own function named `embed` wins over it.
+A constant may be one too: `const PAGE = embed("page.html")`. `embed("path")` is read by the compiler and the text is part of the executable, so the program needs no file beside it. The path is plain text in quotes, relative to the source file that has the call; a file that cannot be read is error E002. The value is a literal like any other: it costs nothing at run time, and any bytes are kept as they are (`bytes(embed("logo.png"))` for a list). Compile again after changing the file. A program's own function named `embed` wins over it.
 
 ### Cryptography
 
@@ -703,7 +704,7 @@ json_parse(text str) !Json    errors name the position
 json_text(j Json) str         compact text
 json_get(j Json, key str) ?Json
 json_quote(s str) str         a string as a JSON literal
-json_encode(v T) str    json_decode[T](text str) !T    form_decode[T](text str) !T    typed, see the first section
+json_encode(v T) str    json_encode_some(v T) str    json_decode[T](text str) !T    form_decode[T](text str) !T    typed, see the first section
 ```
 
 A program may define a function, a type or a constant with the same name as one of the library, in any of its files. Its own code then calls its version, and the library keeps using the original.
@@ -792,7 +793,7 @@ test "total" {
 ## Rules
 
 - One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
-- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. A `const` is a number, string, bool or a list of them, and a list may name other constants, wherever they stand: `const ALL = [FIRST, 2, 3]`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
+- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. A `const` is a number, string, bool, `embed("file")` or a list of them, and a list may name other constants, wherever they stand: `const ALL = [FIRST, 2, 3]`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
 - Declaration order does not matter. `import` adds the public names of another file; see [Files, imports and packages](#files-imports-and-packages).
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
 - No classes, macros, exceptions, null, pointers or inheritance. Functions are plain: write `f(x)`; `x.f()` is accepted and means the same.

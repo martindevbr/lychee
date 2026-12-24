@@ -438,6 +438,8 @@ fn ckt_cases() []str {
 		"fn main() {\n\tn := len(args())\n\txs := [1, 2]\n\tys := [3]\n\txs += [4, 5]\n}\n",
 		"fn main() {\n\tn := len(args())\n\txs := [1, 2]\n\tys := [3]\n\tappend(xs, [4, 5])\n}\n",
 		"fn main() {\n\tn := len(args())\n\txs := [1, 2]\n\tys := [3]\n\tappend(xs, \"a\"...)\n}\n",
+		"const A = embed(\"nope.txt\")\nconst B = str(5)\nconst C = embed(5)\nconst D = [str(1)]\nstruct P { a int  b int }\nfn main() {\n\tp := P{a: 1}\n\tq := P{...p, b: 2}\n\tr := P{b: 2, ..p}\n}\n",
+		"const A = embed(\"none.txt\")\nconst B = str(5)\nconst C = embed(5)\nconst D = [str(1)]\nfn main() { println(A, B, C, D) }\n",
 	]
 }
 
@@ -878,6 +880,8 @@ fn ckt_expected() []str {
 		"t.lych:5:2 E012 '+' does not join lists | fix: write `append(xs, [4, 5]...)`",
 		"t.lych:5:13 E012 appended value: expected int, got []int | fix: to add all items of a list write `append(xs, ys...)`",
 		"t.lych:5:13 E012 list before `...`: expected []int, got str",
+		"t.lych:8:9 E001 a struct is not copied with `...` | fix: write its fields, `P{a: old.a, b: 1}`: one that is left out is zero; `old.b = 1` changes the struct itself",
+		"t.lych:1:11 E002 cannot read 'none.txt' | fix: embed paths are relative to the source file\nt.lych:2:11 E016 const 'B' must be a literal: a number, string, bool or a list of them | fix: compute other values inside a function\nt.lych:3:11 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:4:11 E016 const 'D' must be a literal: a number, string, bool or a list of them | fix: compute other values inside a function",
 	]
 }
 

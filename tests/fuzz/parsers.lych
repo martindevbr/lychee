@@ -166,7 +166,21 @@ fn t_json(r Rnd) str {
 	json_encode(one)
 	many := json_decode[[]Rec](s) catch e { [] }
 	json_encode(many)
+	some := json_parse(json_encode_some(j)) catch e { return "json_encode_some gives no JSON: ${e}: ${t}" }
+	if json_text(some) != json_text(without_null(j)) { return "json_encode_some leaves out the wrong fields: ${t}" }
 	return ""
+}
+
+fn without_null(j Json) Json {
+	match j {
+		JObj(m) {
+			out := make(map[str]Json)
+			for k, v in m { if v != JNull { out[k] = without_null(v) } }
+			return JObj(out)
+		}
+		JList(xs) { return JList(map(xs, x => without_null(x))) }
+		else { return j }
+	}
 }
 
 struct Signup {
@@ -314,6 +328,8 @@ fn t_regex(r Rnd) str {
 	regex_find_all(re, t)
 	regex_replace(re, t, "<\$1>")
 	regex_split(re, t)
+	itself := regex_compile("^" + regex_escape(p) + "$") catch e { return "" }
+	if !regex_match(itself, p) { return "regex_escape gives another pattern: ${p}" }
 	return ""
 }
 
