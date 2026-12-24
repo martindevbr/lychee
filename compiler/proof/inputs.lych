@@ -390,6 +390,34 @@ fn made_up(s Inputs) ?Machine {
 	return m
 }
 
+// Lets register r begin with a number, unless what is known on the way to the loop says that it cannot.
+fn _begin(s Inputs, r int, to int) {
+	if !any(s.known, k => _depends(s, k.a, r, 0) || _depends(s, k.b, r, 0)) {
+		s.value[r] = to
+		return
+	}
+	value := s.value[..]
+	have := s.have[..]
+	for q in 0..len(s.have) {
+		if !s.chosen[q] { s.have[q] = false }
+	}
+	s.value[r] = to
+	s.have[r] = true
+	good := all(s.known, k => ir.eval(k.cc, _get(s, k.a), _get(s, k.b))) && !s.bad
+	s.bad = false
+	s.value = value
+	s.have = have
+	if good { s.value[r] = to }
+}
+
+// Whether v is computed from register r before the loop.
+fn _depends(s Inputs, v int, r int, depth int) bool {
+	if !ir.is_reg(v) || depth > 12 { return false }
+	if ir.num(v) == r { return true }
+	i := _source(s, ir.num(v)) or return false
+	return _depends(s, i.a, r, depth + 1) || (i.op == ir.IR_BIN && _depends(s, i.b, r, depth + 1))
+}
+
 fn _made(s Inputs, n int) ?Machine {
 	for r in 0..n {
 		s.have[r] = false
@@ -415,6 +443,8 @@ fn _made(s Inputs, n int) ?Machine {
 	if k < 2 { usual = [0, 1, 15, 17, 31, 33, 47, 49][dice(s, 8)] % most }
 	// Whole groups: turns behind the vectors may hide what went wrong in them.
 	if k > 5 { usual = most / 16 * 4 * [1, 2, 2, 3, 3, 4, 4, 4][dice(s, 8)] + dice(s, 2) }
+	// Longer ones for a loop that looks far ahead or begins far behind the start.
+	if dice(s, 8) == 0 { usual = most + dice(s, 2 * most) }
 	if s.pair >= 0 { usual = most / 16 * 4 * (2 + dice(s, 3)) + int(dice(s, 4) == 0) }
 	s.lens = [usual, usual, usual, usual, max(usual - dice(s, 20), 0), dice(s, most)]
 	// Most choices fail at something that is known; then one side of it is chosen again.
@@ -457,24 +487,26 @@ fn _made(s Inputs, n int) ?Machine {
 		for r in s.carried {
 			if dice(s, 2) != 0 && !(s.scene == PS_STARTS && has(s.limits, r)) { continue }
 			limits := s.limits[r] or []
+			to := 0
 			if contains(s.places, r) {
-				s.value[r] = _start(s) + (s.x.first[r] or 0)
+				to = _start(s) + (s.x.first[r] or 0)
 			} else if len(limits) > 0 && dice(s, 4) != 0 {
 				// So that turns lead over what it is compared with, at once or after the 16 that a loop with an
 				// early end makes first.
-				s.value[r] = wrapping_sub(one_of(s, limits), [0, 1, dice(s, 12), 16 + dice(s, 40), 16 + dice(s, 40), dice(s, 200), -1][dice(s, 7)])
+				to = wrapping_sub(one_of(s, limits), [0, 1, dice(s, 12), 16 + dice(s, 40), 16 + dice(s, 40), dice(s, 200), -1][dice(s, 7)])
 			} else if len(s.near) > 0 && dice(s, 2) == 0 {
-				s.value[r] = wrapping_sub(one_of(s, s.near), dice(s, 30))
+				to = wrapping_sub(one_of(s, s.near), dice(s, 30))
 			} else if contains(s.summed, r) && dice(s, 4) == 0 {
-				s.value[r] = _far(s, contains(s.lessened, r))
+				to = _far(s, contains(s.lessened, r))
 			} else {
-				s.value[r] = _int(s)
+				to = _int(s)
 			}
+			_begin(s, r, to)
 		}
 	}
 	if s.pair >= 0 {
 		x := s.starts[s.pair % len(s.starts)]
-		s.value[x[0]] = x[1]
+		_begin(s, x[0], x[1])
 	}
 	size := (s.top + PI_GAP + 7) & -8
 	m := Machine{regs: s.value[..], mem: make([]byte, size), room: make([]int, size), raw: size}
