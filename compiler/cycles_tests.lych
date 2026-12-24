@@ -49,6 +49,10 @@ test "a write into a field, a list or a map" {
 	assert found("${NODE}fn set(x N, y N) { x.next = y }\nfn main() { set(N{}, N{}) }\n")? == "?N N"
 	assert found("struct T {\n\tkids []T\n}\nfn add(t T, k T) { append(t.kids, k) }\nfn main() { add(T{}, T{}) }\n")? == "T []T"
 	assert found("struct T {\n\tby map[str]T\n}\nfn main() {\n\tt := T{by: make(map[str]T)}\n\tu := t\n\tu.by[\"a\"] = t\n}\n")? == "T map[str]T"
+	// The object was given to a function that only builds another one around it, or to a literal in the
+	// turn of a loop before: it is not new to nobody any more.
+	assert found("${NODE}fn wrap(x N) N { return N{next: x} }\nfn main() {\n\tx := N{}\n\ty := wrap(x)\n\tx.next = y\n}\n")? == "?N N"
+	assert found("${NODE}fn main() {\n\tx := N{}\n\to := N{}\n\tfor k in 0..2 {\n\t\tif k == 1 { x.next = o }\n\t\to = N{next: x}\n\t}\n}\n")? == "?N N"
 	assert found("struct P[A] {\n\ta A\n}\nstruct T {\n\tp ?P[T]\n}\nfn main() {\n\tt := T{}\n\tu := t\n\tu.p = P[T]{a: t}\n}\n")? != ""
 }
 

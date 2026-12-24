@@ -198,6 +198,21 @@ class Program:
             n = recursive[0][0]
             out += [f"\tlast := new_{s}(5)", f"\tfor k in 0..3 {{", f"\t\tx := new_{s}(k)", f"\t\tlast.{n} = x", f"\t\tif k == 2 {{ x.{n} = {s.lower()}0 }}", "\t\tlast = x", "\t}", f"\t{s.lower()}0.{n} = last"]
             out += [f"\tturn := {s}{{id: 6{''.join(f', {n}: {self.empty(t)}' for n, t in self.fields[s])}}}", "\tfor k in 0..3 {", f"\t\tif k == 1 {{ turn.{n} = {s.lower()}1 }}", f"\t\tif k == 0 {{ {s.lower()}1.{n} = turn }}", "\t}"]
+        # The same where nothing but the last write shows it: the other way goes through a literal, here or
+        # in a function that builds one.
+        if recursive and r.random() < 0.6:
+            n = recursive[0][0]
+
+            def literal(k, v):
+                return f"{s}{{id: {k}{''.join(f', {m}: {v if m == n else self.empty(t)}' for m, t in self.fields[s])}}}"
+            self.items.append(f"fn wrap_{s}(x {s}) {s} {{ return {literal(8, 'x')} }}")
+            only = r.randrange(3)
+            if only == 0:
+                out = out[:3] + [f"\tm := {literal(7, 'none')}", f"\tw := wrap_{s}(m)", f"\tm.{n} = w"]
+            elif only == 1:
+                out = out[:3] + [f"\tm := {literal(7, 'none')}", f"\tvar o ?{s} = none", "\tfor k in 0..3 {", f"\t\tif k == 1 {{ m.{n} = o }}", f"\t\to = {literal(9, 'm')}", "\t}"]
+            else:
+                out += [f"\tm := {literal(7, 'none')}", f"\tw := wrap_{s}(m)", f"\tm.{n} = w"]
         out += ["\tfor f in all { total += f() }", "\treturn total", "}"]
         return "\n".join(out)
 
