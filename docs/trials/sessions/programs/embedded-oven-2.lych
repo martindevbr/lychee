@@ -1,0 +1,180 @@
+import "std/chip"
+
+// mode: 0 idle, 1 running, 2 fault
+// a due time of -1 means "no event scheduled"
+struct Oven {
+	now int
+	mode int
+	heater bool
+	fan bool
+	alarm bool
+	door_open bool
+	temp int
+	temp_known bool
+	heater_latch bool
+	cooling bool
+	raw int
+	stable int
+	debounce_due int
+	fanoff_due int
+	fault_due int
+}
+
+fn on_off(b bool) str {
+	if b { return "on" }
+	return "off"
+}
+
+fn recompute(o Oven) {
+	heater_new := o.mode == 1 && !o.door_open && o.temp_known && o.heater_latch
+	fan_new := o.mode == 1 || o.cooling
+	alarm_new := o.mode == 2
+	if heater_new != o.heater {
+		o.heater = heater_new
+		pin_set(4, heater_new)
+		println("${o.now} heater ${on_off(heater_new)}")
+	}
+	if fan_new != o.fan {
+		o.fan = fan_new
+		pin_set(5, fan_new)
+		println("${o.now} fan ${on_off(fan_new)}")
+	}
+	if alarm_new != o.alarm {
+		o.alarm = alarm_new
+		pin_set(6, alarm_new)
+		println("${o.now} alarm ${on_off(alarm_new)}")
+	}
+}
+
+// Start the post-running fan cool-down, unless the last temperature is already below 500.
+fn start_cooling(o Oven) {
+	if o.temp_known && o.temp < 500 {
+		o.cooling = false
+		o.fanoff_due = -1
+	} else {
+		o.cooling = true
+		o.fanoff_due = o.now + 60000
+	}
+}
+
+fn enter_fault(o Oven) {
+	was_running := o.mode == 1
+	o.mode = 2
+	o.fault_due = -1
+	if was_running { start_cooling(o) }
+}
+
+// A press that counts toggles the oven.
+fn toggle(o Oven) {
+	if o.mode == 0 {
+		o.mode = 1
+		o.cooling = false
+		o.fanoff_due = -1
+		o.fault_due = o.now + 5000
+	} else if o.mode == 1 {
+		o.mode = 0
+		o.fault_due = -1
+		start_cooling(o)
+	} else {
+		if o.temp_known && o.temp < 2000 {
+			o.mode = 0
+		}
+	}
+}
+
+fn process_debounce(o Oven) {
+	old := o.stable
+	o.stable = o.raw
+	o.debounce_due = -1
+	if old == 0 && o.stable == 1 {
+		toggle(o)
+	}
+}
+
+// Run every scheduled event whose time is at or before `target`, each at its own time.
+fn advance(o Oven, target int) {
+	while true {
+		best := -1
+		kind := -1
+		if o.fault_due >= 0 && o.fault_due <= target {
+			best = o.fault_due
+			kind = 0
+		}
+		if o.fanoff_due >= 0 && o.fanoff_due <= target && (best < 0 || o.fanoff_due < best) {
+			best = o.fanoff_due
+			kind = 1
+		}
+		if o.debounce_due >= 0 && o.debounce_due <= target && (best < 0 || o.debounce_due < best) {
+			best = o.debounce_due
+			kind = 2
+		}
+		if kind < 0 { break }
+		o.now = best
+		if kind == 0 {
+			enter_fault(o)
+		} else if kind == 1 {
+			o.cooling = false
+			o.fanoff_due = -1
+		} else {
+			process_debounce(o)
+		}
+		recompute(o)
+	}
+}
+
+fn main() {
+	pin_out(4)
+	pin_out(5)
+	pin_out(6)
+	o := Oven{now: 0, mode: 0, debounce_due: -1, fanoff_due: -1, fault_due: -1}
+	for line in lines(read_all()) {
+		parts := split(trim(line), " ")
+		w := make([]str, 0)
+		for p in parts {
+			if p != "" { append(w, p) }
+		}
+		if len(w) < 2 { continue }
+		t := parse_int(w[0]) or continue
+		kw := w[1]
+		if (kw == "button" || kw == "door") && len(w) == 3 && (w[2] == "0" || w[2] == "1") {
+			lvl := parse_int(w[2]) or 0
+			advance(o, t)
+			o.now = t
+			if kw == "button" {
+				if lvl != o.raw {
+					o.raw = lvl
+					o.debounce_due = t + 30
+				}
+			} else {
+				o.door_open = lvl == 1
+				recompute(o)
+			}
+		} else if kw == "temp" && len(w) == 3 {
+			x := parse_int(w[2]) or continue
+			advance(o, t)
+			o.now = t
+			o.temp = x
+			o.temp_known = true
+			if x < 1795 {
+				o.heater_latch = true
+			} else if x > 1805 {
+				o.heater_latch = false
+			}
+			if x > 2500 {
+				enter_fault(o)
+			} else if o.mode == 1 {
+				o.fault_due = t + 5000
+			}
+			if o.cooling && x < 500 {
+				o.cooling = false
+				o.fanoff_due = -1
+			}
+			recompute(o)
+		} else if kw == "tick" && len(w) == 2 {
+			advance(o, t)
+			o.now = t
+		} else {
+			continue
+		}
+	}
+}

@@ -325,7 +325,8 @@ struct Args {
 	rest []str
 }
 
-// Options stand right after the command: after the file, a word belongs to the program run.
+// Options stand right after the command: after the file, a word belongs to the program run. No program runs with
+// arguments in build, check and test, so there --target may stand behind the file too.
 fn lyc_args() Args {
 	all := args()
 	o := Args{linux: os_name() == "linux", arm: load.on_arm()}
@@ -333,6 +334,14 @@ fn lyc_args() Args {
 	k := 1
 	if len(all) > 0 && all[0] == "--json" { k += 1 }
 	if len(all) > k && all[k] == "--json" { k += 1 }
+	if k <= len(all) && contains(["build", "check", "test"], all[k - 1]) {
+		for i in k..len(all) {
+			if (all[i] == "--target" || starts_with(all[i], "--target=")) && all[i - 1] != "--only" && all[i - 1] != "-o" {
+				k = i
+				break
+			}
+		}
+	}
 	if k < len(all) && (all[k] == "--target" || starts_with(all[k], "--target=")) {
 		value := ""
 		if all[k] != "--target" {

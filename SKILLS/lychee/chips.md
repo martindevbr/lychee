@@ -28,7 +28,7 @@ fn main() {
 - `println` and `read_line` are the serial port.
 - Without a board: `lychee run --target esp32s3 main.lych` and `lychee test --target esp32s3 main.lych` use a simulator. `LYCHEE_SIM=pins` prints each change of a pin.
 - Onto a board: `lychee build --target esp32s3 main.lych -o app.bin`, then `esptool --port COM4 write-flash 0x0 app.bin`. It replaces what was on the chip, so ask the user first.
-- Sensors and displays over I2C and SPI, on the S3: `lychee spec bus`.
+- All of std/chip: `lychee spec chip`. Sensors and displays over I2C and SPI, on the S3: `lychee spec bus`.
 - Make lists once, before the loop: `make([]float, 8, 0.0)` and an index that goes round. On the C3 a float operation takes hundreds of instructions: count in ints.
 
 ## WebAssembly

@@ -1,0 +1,188 @@
+import "std/chip"
+
+const HEATER = 4
+const FAN = 5
+const ALARM = 6
+
+struct State {
+	// button debounce
+	raw_button int
+	raw_change_time int
+	stable_button int
+	// temperature
+	temp int
+	temp_known bool
+	last_temp_time int
+	// door
+	door_open bool
+	// oven
+	running bool
+	run_start_time int
+	heat_demand bool
+	// cooldown (fan runs on after running ends)
+	cooldown_active bool
+	cooldown_end_time int
+	// fault
+	fault bool
+	// actual pin levels
+	heater_pin bool
+	fan_pin bool
+	alarm_pin bool
+}
+
+fn is_temp(w str) bool {
+	if len(w) == 0 { return false }
+	if w[0] == '-' { return is_digits(w[1..]) }
+	return is_digits(w)
+}
+
+fn fault_deadline(s State) int {
+	base := s.run_start_time
+	if s.temp_known && s.last_temp_time > base {
+		base = s.last_temp_time
+	}
+	return base + 5000
+}
+
+fn update_cooldown(s State) {
+	if s.cooldown_active && s.temp_known && s.temp < 500 {
+		s.cooldown_active = false
+	}
+}
+
+fn apply_pins(s State, now int) {
+	ht := s.running && !s.door_open && s.temp_known && s.heat_demand
+	ft := s.running || s.cooldown_active
+	at := s.fault
+	if ht != s.heater_pin {
+		s.heater_pin = ht
+		pin_set(HEATER, ht)
+		if ht { println("${now} heater on") } else { println("${now} heater off") }
+	}
+	if ft != s.fan_pin {
+		s.fan_pin = ft
+		pin_set(FAN, ft)
+		if ft { println("${now} fan on") } else { println("${now} fan off") }
+	}
+	if at != s.alarm_pin {
+		s.alarm_pin = at
+		pin_set(ALARM, at)
+		if at { println("${now} alarm on") } else { println("${now} alarm off") }
+	}
+}
+
+fn trigger_fault(s State, now int) {
+	if s.fault { return }
+	s.fault = true
+	if s.running {
+		s.running = false
+		s.cooldown_active = true
+		s.cooldown_end_time = now + 60000
+		update_cooldown(s)
+	}
+}
+
+fn handle_press(s State, now int) {
+	if s.fault {
+		if s.temp_known && s.temp < 2000 {
+			s.fault = false
+			// oven becomes idle; running is already false
+		}
+		return
+	}
+	if s.running {
+		s.running = false
+		s.cooldown_active = true
+		s.cooldown_end_time = now + 60000
+		update_cooldown(s)
+	} else {
+		s.running = true
+		s.run_start_time = now
+		s.cooldown_active = false
+	}
+}
+
+// Process every timed event that is due at or before `target`, each at its own time.
+fn advance(s State, target int) {
+	while true {
+		best := -1
+		if s.raw_button != s.stable_button {
+			d := s.raw_change_time + 30
+			if d <= target && (best == -1 || d < best) { best = d }
+		}
+		if s.running && !s.fault {
+			d := fault_deadline(s)
+			if d <= target && (best == -1 || d < best) { best = d }
+		}
+		if s.cooldown_active {
+			d := s.cooldown_end_time
+			if d <= target && (best == -1 || d < best) { best = d }
+		}
+		if best == -1 { break }
+		et := best
+		if s.running && !s.fault && fault_deadline(s) == et {
+			trigger_fault(s, et)
+		}
+		if s.cooldown_active && s.cooldown_end_time == et {
+			s.cooldown_active = false
+		}
+		if s.raw_button != s.stable_button && s.raw_change_time + 30 == et {
+			old := s.stable_button
+			s.stable_button = s.raw_button
+			if old == 0 && s.stable_button == 1 {
+				handle_press(s, et)
+			}
+		}
+		apply_pins(s, et)
+	}
+}
+
+fn main() {
+	pin_out(HEATER)
+	pin_out(FAN)
+	pin_out(ALARM)
+	pin_set(HEATER, false)
+	pin_set(FAN, false)
+	pin_set(ALARM, false)
+
+	s := State{}
+
+	while line := read_line() {
+		w := split(trim(line), " ")
+		if len(w) < 2 { continue }
+		t := parse_int(w[0]) or continue
+		kind := w[1]
+
+		if kind == "tick" && len(w) == 2 {
+			advance(s, t)
+		} else if kind == "button" && len(w) == 3 && (w[2] == "0" || w[2] == "1") {
+			advance(s, t)
+			level := 0
+			if w[2] == "1" { level = 1 }
+			if level != s.raw_button {
+				s.raw_button = level
+				s.raw_change_time = t
+			}
+		} else if kind == "door" && len(w) == 3 && (w[2] == "0" || w[2] == "1") {
+			advance(s, t)
+			s.door_open = w[2] == "1"
+			apply_pins(s, t)
+		} else if kind == "temp" && len(w) == 3 && is_temp(w[2]) {
+			advance(s, t)
+			v := parse_int(w[2]) or continue
+			s.temp = v
+			s.temp_known = true
+			s.last_temp_time = t
+			if v < 1795 {
+				s.heat_demand = true
+			} else if v > 1805 {
+				s.heat_demand = false
+			}
+			if v > 2500 {
+				trigger_fault(s, t)
+			}
+			update_cooldown(s)
+			apply_pins(s, t)
+		}
+	}
+}

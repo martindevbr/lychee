@@ -1,0 +1,168 @@
+fn hexdigit(c byte) ?int {
+	if c >= '0' && c <= '9' { return int(c) - int('0') }
+	if c >= 'a' && c <= 'f' { return int(c) - int('a') + 10 }
+	if c >= 'A' && c <= 'F' { return int(c) - int('A') + 10 }
+	return none
+}
+
+fn parse_hex(s str) ?[]byte {
+	if len(s) % 2 != 0 { return none }
+	out := make([]byte, 0)
+	i := 0
+	while i < len(s) {
+		h := hexdigit(s[i]) or return none
+		l := hexdigit(s[i + 1]) or return none
+		append(out, byte(h * 16 + l))
+		i += 2
+	}
+	return out
+}
+
+const HEXD = "0123456789ABCDEF"
+
+fn tohex(data []byte) str {
+	out := ""
+	for b in data {
+		out = out + chr(HEXD[int(b) >> 4]) + chr(HEXD[int(b) & 15])
+	}
+	return out
+}
+
+fn crc16(data []byte) int {
+	crc := 0xFFFF
+	for b in data {
+		crc = crc ^ int(b)
+		for i in 0..8 {
+			if crc & 1 == 1 {
+				crc = (crc >> 1) ^ 0xA001
+			} else {
+				crc = crc >> 1
+			}
+		}
+	}
+	return crc
+}
+
+fn read16(p []byte, i int) int {
+	return (int(p[i]) << 8) | int(p[i + 1])
+}
+
+fn put16(buf []byte, v int) {
+	append(buf, byte((v >> 8) & 0xFF))
+	append(buf, byte(v & 0xFF))
+}
+
+fn finish(resp []byte) {
+	c := crc16(resp)
+	append(resp, byte(c & 0xFF))
+	append(resp, byte((c >> 8) & 0xFF))
+	println(tohex(resp))
+}
+
+fn err(a int, fc int, code int) {
+	resp := make([]byte, 0)
+	append(resp, byte(a))
+	append(resp, byte((fc + 128) & 0xFF))
+	append(resp, byte(code))
+	finish(resp)
+}
+
+// payload excludes the two CRC bytes; bc is true for broadcast (address 0)
+fn process(regs []int, payload []byte, bc bool) {
+	a := int(payload[0])
+	fc := int(payload[1])
+
+	if fc == 3 {
+		if bc { return }                                   // reads not done on broadcast
+		if len(payload) != 6 {
+			err(a, fc, 3)
+			return
+		}
+		first := read16(payload, 2)
+		count := read16(payload, 4)
+		if count < 1 || count > 125 {
+			err(a, fc, 3)
+			return
+		}
+		if first + count > 32 {
+			err(a, fc, 2)
+			return
+		}
+		resp := make([]byte, 0)
+		append(resp, byte(a))
+		append(resp, byte(fc))
+		append(resp, byte(2 * count))
+		for i in 0..count { put16(resp, regs[first + i]) }
+		finish(resp)
+	} else if fc == 6 {
+		if len(payload) != 6 {
+			if !bc { err(a, fc, 3) }
+			return
+		}
+		reg := read16(payload, 2)
+		value := read16(payload, 4)
+		if reg > 31 {
+			if !bc { err(a, fc, 2) }
+			return
+		}
+		regs[reg] = value
+		if !bc {
+			resp := payload[..]
+			finish(resp)
+		}
+	} else if fc == 16 {
+		if len(payload) < 7 {
+			if !bc { err(a, fc, 3) }
+			return
+		}
+		first := read16(payload, 2)
+		count := read16(payload, 4)
+		byteCount := int(payload[6])
+		valuesLen := len(payload) - 7
+		if count < 1 || count > 123 {
+			if !bc { err(a, fc, 3) }
+			return
+		}
+		if byteCount != 2 * count {
+			if !bc { err(a, fc, 3) }
+			return
+		}
+		if valuesLen != byteCount {
+			if !bc { err(a, fc, 3) }
+			return
+		}
+		if first + count > 32 {
+			if !bc { err(a, fc, 2) }
+			return
+		}
+		for i in 0..count { regs[first + i] = read16(payload, 7 + 2 * i) }
+		if !bc {
+			resp := make([]byte, 0)
+			append(resp, byte(a))
+			append(resp, byte(fc))
+			put16(resp, first)
+			put16(resp, count)
+			finish(resp)
+		}
+	} else {
+		if !bc { err(a, fc, 1) }
+	}
+}
+
+fn main() {
+	regs := make([]int, 32)
+	for i in 0..32 { regs[i] = i * 257 }
+
+	for line in lines(read_all()) {
+		s := trim(line)
+		if s == "end" { break }
+		bytes := parse_hex(s) or continue
+		if len(bytes) < 4 { continue }
+		n := len(bytes)
+		got := int(bytes[n - 2]) | (int(bytes[n - 1]) << 8)
+		if crc16(bytes[..n - 2]) != got { continue }
+		a := int(bytes[0])
+		if a != 17 && a != 0 { continue }
+		process(regs, bytes[..n - 2], a == 0)
+	}
+}
