@@ -508,7 +508,7 @@ cpus() int               number of processors the program may use
 - The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
-- A thread costs a system thread and its own heap (1 MB of address space at first, given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+- A thread costs a system thread and its own heap (about 200 KB together on Windows and less on Linux; given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
 
 ### Errors that the program survives
 
@@ -1069,7 +1069,7 @@ http_pieces(type str, c chan str) Response    an answer whose body is what comes
 http_gone(req Request) chan int          closes when the client has left, or has its whole answer
 ```
 
-`http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
+`http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor (on Windows four, and more as connections come), answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
 
 ```
 fn handle(req Request) !Response {

@@ -1,7 +1,9 @@
 // std/proc: programs that are started, watched and ended, in every way that they and their starters end.
 
 import "std/fs"
+import "std/http"
 import "std/json"
+import "std/net"
 import "std/proc"
 
 const MB = 1048576
@@ -87,6 +89,8 @@ fn child(a []str) ! {
 		if len(a) > 4 { exit(0) }
 		sleep(LONG)
 	}
+	// Each worker makes a page of 2 MB and forgets it.
+	if what == "server" { http_serve(parse_int(a[1])?, (req) => Response{body: repeat("0123456789abcdef", 131072)})? }
 	// Channels that nobody holds any more, with messages in them.
 	if what == "channels" {
 		for i in 0..parse_int(a[1])? { left_behind(i) }
@@ -583,4 +587,39 @@ test "channels that nobody holds take no memory" {
 	assert proc_wait(p, 0) == 0
 	delete_file("target/channels ${proc_id()}.txt") catch e { }
 	if !checked() { assert peak < 60 * MB }
+}
+
+test "a server at rest takes little, also after many clients" {
+	l := net_listen(0)?
+	port := net_port(l)
+	net_stop(l)
+	p := proc_start(me(["server", str(port)]), RunOptions{output: "target/server ${proc_id()}.txt"})?
+	while proc_use(p).memory == 0 || error_of(net_connect("127.0.0.1", port)) != none {
+		assert proc_wait(p, 20) == none
+	}
+	wait_small(p)
+	for turn in 0..2 {
+		cs := make([]NetConn, 0)
+		for _ in 0..20 {
+			c := net_connect("127.0.0.1", port)?
+			net_write(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")?
+			append(cs, c)
+		}
+		for c in cs {
+			assert contains(net_read_line(c)?, " 200 ")
+			net_read(c, 2 * MB)?
+			net_close(c)
+		}
+		wait_small(p)
+	}
+	proc_stop(p, 0)
+	delete_file("target/server ${proc_id()}.txt") catch e { }
+}
+
+// It gives memory back after a second of rest.
+fn wait_small(p Proc) {
+	if checked() { return }
+	t0 := time_ms()
+	while proc_use(p).memory > 8 * MB && time_ms() - t0 < 10000 { sleep(50) }
+	assert proc_use(p).memory <= 8 * MB
 }

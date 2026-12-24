@@ -268,7 +268,7 @@ std/http enforces these for every server, and std/web adds the body limit of `ma
 
 `http_serve` answers a request over a limit (431 for the head and the header lines, 413 for the body) before it reads the rest, and closes the connection. `http_max_conns(n)`, before the server starts, changes the number of open connections. One client address gets at most a quarter of them (at least 8); addresses of a private network or of the machine itself, where a proxy is, are not counted. On Linux the server raises its own limit of open files as far as the system lets it, and never accepts more connections than fit; on Windows each connection takes a thread.
 
-Memory follows what a client sends, not the length it announces. A client that sends requests and takes no answers has its next requests wait after 1 MB of answers, and is closed when it sends more than 1 MB on top. The buffers of large requests, and on Windows the threads of a wave of connections, are given back after it.
+Memory follows what a client sends, not the length it announces. A client that sends requests and takes no answers has its next requests wait after 1 MB of answers, and is closed when it sends more than 1 MB on top. The buffers of large requests, and on Windows the threads of a wave of connections, are given back after a second in which nothing happens: a small server then takes about 3 MB.
 
 Answer headers cannot carry line breaks: a value with `\n` is sent as several header lines with the same name (that is how several `Set-Cookie` go out), CR and NUL are dropped, and characters that may not appear in a header name are removed from it. A HEAD request gets the headers of the GET answer without its body.
 

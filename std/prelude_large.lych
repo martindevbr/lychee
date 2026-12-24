@@ -168,6 +168,10 @@ fn __large_free(p int) {
 		return
 	}
 	__gone = max(__gone, __cyc_gave(have))
+	__large_back(m)
+}
+
+fn __large_back(m int) {
 	next := __ld(m)
 	last := __ld(m + 8)
 	if next != 0 { __st(next + 8, last) }
@@ -183,6 +187,17 @@ fn __large_after() {
 		__spares = __ld(m + 48)
 		__spare = __spare - __ld(m + 24)
 		__large_free(m + 64)
+	}
+}
+
+// Gives back the freed blocks that this thread keeps: a server does so when nothing happens.
+fn __large_rest() {
+	if __cyc_lasts() { return }
+	while __spares != 0 {
+		m := __spares
+		__spares = __ld(m + 48)
+		__spare = __spare - __cyc_gave(__ld(m + 24))
+		__large_back(m)
 	}
 }
 
