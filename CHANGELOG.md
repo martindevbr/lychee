@@ -2,6 +2,10 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+- **Programs with many loops build faster.** The check that compares each loop with vectors against the loop as written does a third less work, and runs on up to four threads beside the rest of the compiler. A program that uses std/linalg builds in 0.09 s instead of 0.20, `lychee test` of one takes 0.12 s instead of 0.21, and the compiler itself builds in 8 to 11% less time. The check tries the same inputs as before, and the programs that come out are the same, byte for byte. `LYCHEE_OPT=threads` turns the threads off.
+
 ## 0.35.0
 
 - **Loops over `[]byte`, texts and `[]bool` use vectors again, on x86-64 (AVX2, SSE2) and now on ARM64 (NEON).** They were wrong in 0.33.0: some loops gave false results without a message, so 0.33.1 and 0.34.0 had them off. Who is still on 0.33.0 should update. `LYCHEE_OPT=bytes` turns them off, should a program of yours seem wrong with them: please report it. What is different now:
