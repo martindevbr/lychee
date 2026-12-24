@@ -70,6 +70,10 @@ struct Inputs {
 	all_same []int
 	next_pair int
 	pair int
+	// The pair is laid over a choice that is known to come to the vectors: for loops whose lists or places have
+	// to fit together.
+	over bool
+	made int
 
 	// how often a choice failed at each of the known things
 	failed []int
@@ -373,12 +377,18 @@ fn made_up(s Inputs) ?Machine {
 	after := s.seed
 	s.pair = -1
 	s.again = false
-	if s.next_pair < pairs(s) {
+	s.over = false
+	s.made += 1
+	if s.next_pair < pairs(s) && (len(s.good) >= 8 || s.made > 150) {
 		// Spread over all of them when there are more.
 		s.pair = (s.next_pair * 7919) % (len(s.starts) * len(s.all_same))
 		s.next_pair += 1
+		s.over = len(s.good) > 0 && _toss(s, 3) != 0
+		if s.over { s.seed = s.good[_toss(s, len(s.good))] }
 		s.began = s.seed
-		return _made(s, n)
+		m := _made(s, n)
+		if s.over { s.seed = after }
+		return m
 	}
 	often := 3
 	if len(s.good) > 3 { often = 8 }
@@ -445,7 +455,7 @@ fn _made(s Inputs, n int) ?Machine {
 	if k > 5 { usual = most / 16 * 4 * [1, 2, 2, 3, 3, 4, 4, 4][dice(s, 8)] + dice(s, 2) }
 	// Longer ones for a loop that looks far ahead or begins far behind the start.
 	if dice(s, 8) == 0 { usual = most + dice(s, 2 * most) }
-	if s.pair >= 0 { usual = most / 16 * 4 * (2 + dice(s, 3)) + int(dice(s, 4) == 0) }
+	if s.pair >= 0 && !s.over { usual = most / 16 * 4 * (2 + dice(s, 3)) + int(dice(s, 4) == 0) }
 	s.lens = [usual, usual, usual, usual, max(usual - dice(s, 20), 0), dice(s, most)]
 	// Most choices fail at something that is known; then one side of it is chosen again.
 	left := 16
@@ -507,6 +517,11 @@ fn _made(s Inputs, n int) ?Machine {
 	if s.pair >= 0 {
 		x := s.starts[s.pair % len(s.starts)]
 		_begin(s, x[0], x[1])
+		for r in 0..n {
+			if !s.over || !s.chosen[r] || !s.used[r] || contains(s.places, r) || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT { continue }
+			k := _toss(s, 9)
+			if k < 3 { _begin(s, r, s.all_same[s.pair / len(s.starts)]) } else if k < 6 { _begin(s, r, _toss(s, 2)) } else if k < 8 { _begin(s, r, _toss(s, 256)) }
+		}
 	}
 	size := (s.top + PI_GAP + 7) & -8
 	m := Machine{regs: s.value[..], mem: make([]byte, size), room: make([]int, size), raw: size}
