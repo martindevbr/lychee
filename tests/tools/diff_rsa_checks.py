@@ -2,6 +2,7 @@
 
     python tests/tools/diff_rsa_checks.py [--seed N] [--cases N] [--cpu BITS]
     python tests/tools/diff_rsa_checks.py --planted          every error of `PLANTED` is seen
+    LYCHDIFF_ARM=1 python3 tests/tools/diff_rsa_checks.py --few --cases 300     for ARM64 (lychdiff.py)
 
 --cpu hides what the processor has, as in diff_crypto.py: 127 hides mulx, adcx and adox, so that
 the plain path of the products is tested.
@@ -260,6 +261,7 @@ def main():
     ap.add_argument("--cpu", type=int, help="hide the processor's instructions but for these bits")
     ap.add_argument("--planted", action="store_true")
     ap.add_argument("--plant", type=int, help="the error of this number (--planted does all, one after the other)")
+    ap.add_argument("--few", action="store_true", help="2048 bits only, and no signature with each bit changed: for a simulator")
     a = ap.parse_args()
     if a.planted:
         unseen = 0
@@ -269,6 +271,7 @@ def main():
             print("%s  %s: %r -> %r: %s" % ("seen" if r.returncode else "NOT SEEN", name, text.strip(), instead.strip(), out[-1][:100]), flush=True)
             unseen += r.returncode == 0
         return unseen > 0
+    few = a.few or a.plant is not None
     library(a.cpu, None if a.plant is None else PLANTED[a.plant])
     rng = random.Random(a.seed)
     rep = lychdiff.Report("RSA, " + ("all instructions" if a.cpu is None else "bits %d of the processor" % a.cpu))
@@ -282,7 +285,7 @@ def main():
         run("s^e mod n", *powers(rng, min(left, 20000)))
         left -= 20000
 
-    sizes = (2048,) if a.plant is not None else (2048, 3072, 4096)
+    sizes = (2048,) if few else (2048, 3072, 4096)
     keys = [(bits, e) + made(bits, e) for bits in sizes for e in (3, 65537)]
     lines, want, flips = [], [], [[], []]
     refused = 0
@@ -325,12 +328,13 @@ def main():
                 lines.append("v %s %s %s %s" % (head, name, dg.hex(), s.hex()))
                 want.append("0")
     run("signatures of `cryptography`, and wrong ones", lines, want)
-    run("every bit of the signature and the digest changed", *flips)
+    if not a.few:
+        run("every bit of the signature and the digest changed", *flips)
 
     # The private power, and signatures made here.
     lines, want, sign = [], [], []
     more = []
-    for bits in (2048, 2064, 3072, 3088, 4080)[:2 if a.plant is not None else 5]:
+    for bits in (2048, 2064, 3072, 3088, 4080)[:2 if few else 5]:
         n, d = rsa_key(bits, 65537, rng)
         more.append((n, d))
     for item in keys + more:

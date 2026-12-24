@@ -77,6 +77,32 @@ What changed:
 
 A 200 MB file over https on Linux, from the server on one core with two threads to four `curl`: the processor time per MB went from about 1,025 to 710 us with AES-128-GCM and from 1,275 to 940 us with ChaCha20-Poly1305 (three rounds in turns). Most of what is left is the system's work on the sockets. The client on Linux now decrypts in place: two downloads of the 200 MB took 353 ms and not 398 (median of nine rounds in turns).
 
+### Public keys, 24 December 2026
+
+[crypto.py](../bench/crypto.py) `--turns` runs one operation for 25 ms at a time, in turns with the same through Python's `cryptography` (OpenSSL 4.0) and with `openssl speed` (3.5.6), all held to one processor, another one every round. These are medians of six rounds on Windows with nothing else running, in microseconds:
+
+| | Lychee 0.35.0 | Lychee now | `cryptography` | `openssl speed` | now / `openssl speed` |
+|---|---|---|---|---|---|
+| RSA 2048, one check | 50.4 | 12.0 | 18.2 | 13.7 | 0.88 |
+| RSA 2048, one check (PSS) | 52.1 | 14.1 | 21.9 | 13.6 | 1.03 |
+| RSA 3072, one check | 112 | 24.2 | 33.6 | 28.6 | 0.85 |
+| RSA 4096, one check | 208 | 41.1 | 55.4 | 49.5 | 0.83 |
+| RSA 2048, one signature | 1,167 | 464 | 484 | 467 | 1.00 |
+| P-256, one check | 51.2 | the same | 51.5 | 48.2 | 1.06 |
+| P-256, one signature | 24.4 | the same | 20.3 | 16.2 | 1.49 |
+| P-384, one check | 260 | the same | 632 | 531 | 0.49 |
+| P-384, one signature | 120 | the same | 754 | 650 | 0.18 |
+| X25519, one product | 31.3 | the same | 27.5 | 25.5 | 1.22 |
+| X25519, a new key | 8.3 | the same | 29.7 | not measured | |
+| SHA-512 of 16 KB | 22.0 | the same | 16.2 | 15.5 | 1.42 |
+| SHA-384 of 1,000 bytes | 1.55 | the same | 1.67 | 1.13 | 1.37 |
+
+`openssl speed` sets up the key once and leaves the padding out, while Lychee does both for each check. Figures of `cryptography` include the call from Python.
+
+New connections with RSA 2048 keys for the root and the server, on Linux (WSL 2), medians of eleven rounds of 1,000 in turns ([https/rsa.sh](../bench/https/rsa.sh)): the client in Lychee against `openssl s_server` takes 1.10 ms and not 1.18, since it checks two signatures; the server in Lychee, with the client in Lychee, takes 0.87 ms for a connection and not 1.63, since it makes one.
+
+What changed: products and squares of numbers of 512 bits, and multiples of that, work on blocks of 8 words with `mulx`, `adcx` and `adox`, and a square makes each product of two different words once (0.57 us for 2048 bits; a product takes 0.71, and took 1.45). A check divides once by the modulus where it made R^2 before, and its last product leaves Montgomery's form by itself, so that a check with the exponent 65537 is one division, 16 squares and one product, in place of some 32 products. The primes of a signature no longer take a word more than they have. Processors without these instructions, ARM64, WebAssembly and the chips, and keys of other lengths keep the product from before. They gain two products of some 32 in a check and the word in a signature: with the instructions hidden, on the same processor while tests ran beside it, a check of 2048 bits went from 52 to 47 us and a signature from about 1.4 to 1.2 ms. P-384 and SHA-512 are the same plain code as before.
+
 ### Instructions
 
-The ciphers and hashes use the AES, PCLMULQDQ, SHA and AVX2 instructions, and the public-key part and SHA-512 use plain 64-bit code with `mul` and `adc`, all through machine code made by [tools/gen_stubs.py](../../tools/gen_stubs.py). A check of an ECDSA signature on P-256 takes about 3,700 products of 4 limbs. That is the state of 0.17, in which the code for P-256 and X25519 was 1.6 to 1.7 times slower than OpenSSL's. Since 0.20 it uses the `mulx`, `adcx` and `adox` instructions where the processor has them, and a table of the base point; it was not compared with OpenSSL again, only as a whole handshake (above). RSA is 4 times slower, as it has no squaring of its own and sets up the modulus for every check.
+The ciphers and hashes use the AES, PCLMULQDQ, SHA and AVX2 instructions, and the public-key part and SHA-512 use plain 64-bit code with `mul` and `adc`, all through machine code made by [tools/gen_stubs.py](../../tools/gen_stubs.py). A check of an ECDSA signature on P-256 takes about 3,700 products of 4 limbs. That is the state of 0.17, in which the code for P-256 and X25519 was 1.6 to 1.7 times slower than OpenSSL's. Since 0.20 it uses the `mulx`, `adcx` and `adox` instructions where the processor has them, and a table of the base point; it was not compared with OpenSSL again, only as a whole handshake (above). RSA was 4 times slower until 24 December 2026: see [below](#public-keys-24-december-2026).
