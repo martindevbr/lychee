@@ -143,7 +143,7 @@ async function main() {
           await page.js("document.getElementById('output').innerHTML = ''");
           const t = Date.now();
           await page.press(id);
-          if (!await page.until("!!document.querySelector('#output .status')", ms)) return { text: "no end", ms: Date.now() - t };
+          if (!await page.until("!!document.querySelector('#output .status:not(.wait)')", ms)) return { text: "no end", ms: Date.now() - t };
           return { text: (await page.js("document.getElementById('output').innerText")).replace(/ · \d+ ms/, ""), ms: Date.now() - t };
         },
         shot: async (file) => fs.writeFileSync(file, Buffer.from((await tools.send("Page.captureScreenshot", {}, sessionId)).data, "base64")),
@@ -181,6 +181,13 @@ async function main() {
         if (id === "mistakes") {
           results["mistakes links"] = await page.js("document.querySelectorAll('#output .diag a[data-line]').length + ' ' + document.querySelectorAll('#output .fix').length");
         }
+        if (id === "mistakes-bill") {
+          // The edits of the compiler, made with one button, and the program runs.
+          await page.run("run");
+          await page.js("document.querySelector('#output [data-fix=all]').click()");
+          await page.until("document.querySelector('#output .status:not(.wait)')?.textContent.startsWith('exit 0')", 10000);
+          results["repaired"] = await page.js("document.getElementById('output').innerText.split('\\n')[0]");
+        }
         if (id === "hello") {
           // An endless loop: the page answers, Stop ends it, and the next run works.
           await page.js("document.querySelector('#editor textarea').focus()");
@@ -190,9 +197,9 @@ async function main() {
           const shown = await page.until("document.getElementById('output').innerText.includes('on')", 60000);
           const t = Date.now();
           const frames = await page.js("new Promise(r => { let n = 0; const t = performance.now(); const f = () => { n++; performance.now() - t < 1000 ? requestAnimationFrame(f) : r(n); }; requestAnimationFrame(f); })");
-          const running = await page.js("!document.querySelector('#output .status') && !document.getElementById('stop').hidden");
+          const running = await page.js("!document.querySelector('#output .status:not(.wait)') && !document.getElementById('stop').hidden");
           await page.press("stop");
-          const stopped = await page.until("document.querySelector('#output .status')?.textContent === 'stopped'", 5000);
+          const stopped = await page.until("document.querySelector('#output .status:not(.wait)')?.textContent === 'stopped'", 5000);
           results["endless loop"] = `${shown ? "output shown" : "no output"}, ${running ? "running" : "not running"}, ${stopped ? "stopped" : "not stopped"}, Run is ${await page.js("document.getElementById('run').disabled") ? "off" : "on"}`;
           times["frames in a second of the endless loop"] = frames;
           say("frames in a second of the endless loop");
@@ -224,6 +231,22 @@ async function main() {
         }
       });
     }
+    // The program of the opening: its mistake, the repair, the result.
+    await visit("", async (page) => {
+      await page.until("!document.querySelector('.own').hidden");
+      await page.js("document.querySelector('.own').click()");
+      await page.until("!!document.querySelector('.fruit-said [data-fix]') && !!document.querySelector('.fruit-said .status:not(.wait)')");
+      await page.js("document.querySelector('.fruit-said [data-fix]').click()");
+      await page.until("document.querySelector('.fruit-said .status:not(.wait)')?.textContent.startsWith('exit 0')", 10000);
+      results["opening repaired"] = await page.js("document.querySelector('.fruit-said').innerText.split('\\n')[0]");
+    });
+    // The search, a program in Lychee, typed into before it is there.
+    await visit("docs/", async (page) => {
+      await page.js("document.querySelector('.find').click(); document.querySelector('.search input').value = 'json_decode'");
+      await page.until("!!document.querySelector('#hits a')", 20000);
+      results["search"] = await page.js("document.querySelectorAll('#hits li').length > 5 && [...document.querySelectorAll('#hits a')].slice(0, 6).some(a => a.hash === '#stdjson') ? 'found' : 'not found'");
+      results["search nothing"] = await page.js("(() => { const i = document.querySelector('.search input'); i.value = 'qqqq'; i.dispatchEvent(new Event('input')); return document.querySelector('.found').textContent; })()");
+    });
     // All at once: each waits for seconds.
     await Promise.all(Object.keys(FAULTS).map((fault) => visit(`fault-${fault}/play/?example=threads`, async (page) => {
       const r = await page.run("run", 100000);
@@ -258,6 +281,7 @@ async function main() {
   if (texts["endless loop"] !== "output shown, running, stopped, Run is on") problems.push(`endless loop: ${texts["endless loop"]}`);
   if (texts["endless thread"] !== "output shown, over after Stop") problems.push(`endless thread: ${texts["endless thread"]}`);
   if (!texts["after Stop"].startsWith("42")) problems.push(`after Stop: ${texts["after Stop"]}`);
+  for (const [k, want] of Object.entries({ "repaired": "with tax: 480", "opening repaired": "50", "search": "found", "search nothing": "Nothing in the documentation has “qqqq”." })) if (texts[k] !== want) problems.push(`${k}: ${texts[k]}`);
   // A site from before ran some programs in an interpreter, and said so.
   if (compareFile) {
     const other = JSON.parse(fs.readFileSync(compareFile, "utf8"));

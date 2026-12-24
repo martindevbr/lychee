@@ -51,10 +51,16 @@ async function run(cmd, source, stdin) {
   const files = new MemoryFiles();
   files.put("main.lych", new TextEncoder().encode(source));
   let said = [];
-  const code = await start(compiler, files, { args: [cmd], write: (fd, s) => said.push([fd, s]) });
+  const code = await start(compiler, files, { args: [cmd, "json"], write: (fd, s) => said.push([fd, s]) });
   const module = files.get("main.wasm");
   if (cmd !== "check" && code === 0 && module) return { code: await start(module, new MemoryFiles(), { stdin, write }) };
-  for (const [fd, s] of said) write(fd, s);
+  // A line for each mistake, with the edits that repair it; anything else is text.
+  const mistakes = [];
+  for (const line of said.map(([, s]) => s).join("").split("\n")) {
+    if (line.startsWith('{"file":')) mistakes.push(JSON.parse(line));
+    else if (line && line !== "ok") write(2, `${line}\n`);
+  }
+  if (mistakes.length) postMessage({ type: "mistakes", mistakes });
   return { code };
 }
 

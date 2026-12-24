@@ -1,0 +1,157 @@
+// The index of the search as a file: site/search.lych writes it when the site is built, and the
+// program in the page (search.lych beside this) reads it. Three parts with an empty line between:
+//
+//     <tab>slug<tab>title                 a page, and below it its sections:
+//     heading<tab>start[<tab>anchor]      the anchor only where the heading does not give it
+//
+//     A0abacusA3k...                      all words in order; the letter says how many signs
+//                                         a word has in common with the one before
+//     !*#                                 for each word the sections that have it, as steps
+
+// The words of a section; page is a place in the list of pages.
+struct Part { page int  anchor str  heading str  start str }
+
+struct Page { slug str  title str }
+
+// steps has a line for each word: which sections have it, and whether they say it often.
+struct Index { pages []Page  parts []Part  words []str  steps []str }
+
+// A section that has a word. often: three times or more.
+struct Place { part int  often bool }
+
+// Only A to Z, as in std lower, whose tables for all alphabets would be a quarter of the program.
+fn small(text str) str {
+	out := bytes(text)
+	for i, c in out {
+		if c >= 'A' && c <= 'Z' { out[i] = byte(c + 32) }
+	}
+	return str(out)
+}
+
+// The anchor of a heading in plain letters; of others the file has the one of markdown.anchor.
+fn plain_anchor(heading str) str {
+	out := make([]byte, 0)
+	for c in small(heading) {
+		if c == ' ' { append(out, '-') } else if c == '-' || c == '_' || is_letter(c) || is_digit(c) { append(out, c) }
+	}
+	return str(out)
+}
+
+// ---- numbers as signs that every text may hold ----
+
+const SPACE = 32
+const LAST = 48 // signs that end a number
+const MORE = 46 // signs that say that more of it follows
+
+fn put_number(out []byte, number int) {
+	n := number
+	while n >= LAST {
+		append(out, byte(SPACE + LAST + n % MORE))
+		n /= MORE
+	}
+	append(out, byte(SPACE + n))
+}
+
+fn steps_of(places []Place) str {
+	out := make([]byte, 0)
+	at := 0
+	for p in places {
+		n := 2 * (p.part - at)
+		if p.often { n += 1 }
+		put_number(out, n)
+		at = p.part
+	}
+	return str(out)
+}
+
+fn places_of(steps str) []Place {
+	out := make([]Place, 0)
+	at := 0
+	n := 0
+	weight := 1
+	for c in steps {
+		k := int(c) - SPACE
+		if k >= LAST {
+			n += (k - LAST) * weight
+			weight *= MORE
+			continue
+		}
+		n += k * weight
+		at += n / 2
+		append(out, Place{part: at, often: n % 2 == 1})
+		n = 0
+		weight = 1
+	}
+	return out
+}
+
+// ---- the file ----
+
+fn write_index(index Index) str {
+	out := make([]byte, 0)
+	page := -1
+	for p in index.parts {
+		if p.page != page {
+			page = p.page
+			push(out, "\t${index.pages[page].slug}\t${index.pages[page].title}\n")
+		}
+		push(out, "${p.heading}\t${p.start}")
+		if p.anchor != "" { push(out, "\t${p.anchor}") }
+		append(out, '\n')
+	}
+	append(out, '\n')
+	before := ""
+	for word in index.words {
+		same := 0
+		while same < 25 && same < min(len(word), len(before)) && word[same] == before[same] { same += 1 }
+		append(out, byte(int('A') + same))
+		push(out, word[same..])
+		before = word
+	}
+	push(out, "\n\n")
+	push(out, join(index.steps, "\n"))
+	return str(out)
+}
+
+fn read_index(text str) Index {
+	index := Index{}
+	halves := split(text, "\n\n")
+	if len(halves) != 3 { return index }
+	for line in split(halves[0], "\n") {
+		cells := split(line, "\t")
+		if len(cells) == 3 && cells[0] == "" && cells[1] != "" {
+			append(index.pages, Page{slug: cells[1], title: cells[2]})
+			continue
+		}
+		p := Part{page: len(index.pages) - 1, heading: cells[0], start: cells[1]}
+		if len(cells) > 2 { p.anchor = cells[2] }
+		append(index.parts, p)
+	}
+	i := 0
+	signs := halves[1]
+	word := ""
+	while i < len(signs) {
+		same := int(signs[i]) - int('A')
+		from := i + 1
+		i = from
+		while i < len(signs) && !(signs[i] >= 'A' && signs[i] <= 'Z') { i += 1 }
+		word = word[..same] + signs[from..i]
+		append(index.words, word)
+	}
+	index.steps = split(halves[2], "\n")
+	return index
+}
+
+test "numbers" {
+	places := [Place{part: 0}, Place{part: 1, often: true}, Place{part: 24}, Place{part: 1000, often: true}, Place{part: 99999}]
+	assert places_of(steps_of(places)) == places
+	for n in 0..10000 { assert places_of(steps_of([Place{part: n}])) == [Place{part: n}] }
+}
+
+test "a file" {
+	i := Index{pages: [Page{slug: "a", title: "A"}, Page{slug: "b", title: "B"}], words: ["ab", "abc", "b", "b2_"], steps: ["!", "\"", " ", "#"]}
+	append(i.parts, Part{start: "text"})
+	append(i.parts, Part{heading: "One", start: "", anchor: "one_1"})
+	append(i.parts, Part{page: 1, heading: "Two", start: "more"})
+	assert read_index(write_index(i)) == i
+}

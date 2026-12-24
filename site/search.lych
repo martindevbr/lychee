@@ -1,27 +1,21 @@
-// The index of the search over the documentation, which static/search.js reads.
+// Makes the index of the search over the documentation, which the program of the search reads in
+// the page (browser/).
 
-import "std/json"
+import "browser/index.lych"
 import "markdown"
 
-// The words of a section; page is a place in the list of pages.
-struct Part { page int  anchor str  heading str  start str }
+// The index while pages are added, and for each word, how often each section says it.
+struct Gathered { index Index  words map[str]map[int]int }
 
-struct Index {
-	slugs []str
-	titles []str
-	parts []Part
-	words map[str]map[int]int // for each word, how often each section says it
-}
-
-// How much of the text of a section the search shows.
-const SHOWN = 110
+// How much of the text of a section the search has: as much as fits into its box.
+const SHOWN = 85
 
 // Keeps the text of each section of a page.
-fn collect(index Index, slug str, title str, html str) {
+fn collect(g Gathered, slug str, title str, html str) {
 	from := 0
 	while from < len(html) {
 		to := section_from(html, from + 1)
-		section(index, slug, title, html[from..to])
+		section(g, slug, title, html[from..to])
 		from = to
 	}
 }
@@ -36,7 +30,7 @@ fn section_from(html str, from int) int {
 	return len(html)
 }
 
-fn section(index Index, slug str, title str, html str) {
+fn section(g Gathered, slug str, title str, html str) {
 	anchor := ""
 	heading := ""
 	rest := html
@@ -51,13 +45,12 @@ fn section(index Index, slug str, title str, html str) {
 	}
 	text := words_of(rest)
 	if !is_section && text == "" { return }
-	if len(index.slugs) == 0 || index.slugs[len(index.slugs) - 1] != slug {
-		append(index.slugs, slug)
-		append(index.titles, title)
-	}
+	index := g.index
+	if len(index.pages) == 0 || index.pages[len(index.pages) - 1].slug != slug { append(index.pages, Page{slug: slug, title: title}) }
 	number := len(index.parts)
-	append(index.parts, Part{page: len(index.slugs) - 1, anchor: anchor, heading: heading, start: beginning(text)})
-	add_words(index, number, lower("${heading} ${text}"))
+	if anchor == plain_anchor(heading) { anchor = "" }
+	append(index.parts, Part{page: len(index.pages) - 1, anchor: anchor, heading: heading, start: beginning(text)})
+	add_words(g, number, lower("${heading} ${text}"))
 }
 
 // The text of a piece of HTML with one space between words, without the links to the playground.
@@ -101,21 +94,21 @@ fn beginning(text str) str {
 	return text
 }
 
-fn add_words(index Index, number int, text str) {
+fn add_words(g Gathered, number int, text str) {
 	i := 0
 	while i < len(text) {
 		from := i
 		while i < len(text) && i - from < 24 && (is_letter(text[i]) || is_digit(text[i]) || text[i] == '_') { i += 1 }
 		if i - from >= 2 {
 			word := text[from..i]
-			add_word(index, number, word)
+			add_word(g, number, word)
 			// A name such as json_decode is found by its parts too.
 			if contains(word, "_") {
 				done := [word]
 				for part in split(word, "_") {
 					if len(part) > 1 && !contains(done, part) {
 						append(done, part)
-						add_word(index, number, part)
+						add_word(g, number, part)
 					}
 				}
 			}
@@ -124,50 +117,32 @@ fn add_words(index Index, number int, text str) {
 	}
 }
 
-fn add_word(index Index, number int, word str) {
-	if !has(index.words, word) { index.words[word] = make(map[int]int) }
-	of := index.words[word]
+fn add_word(g Gathered, number int, word str) {
+	if !has(g.words, word) { g.words[word] = make(map[int]int) }
+	of := g.words[word]
 	of[number] = (of[number] or 0) + 1
 }
 
-// The pages, the sections with the start of their text, and for each word the sections that
-// have it, as steps from one to the next. A word in more than a third of them finds nothing.
-fn index_json(index Index) str {
-	pages := make([]str, 0)
-	for i, slug in index.slugs { append(pages, json_encode([slug, index.titles[i]])) }
-	sections := make([]str, 0)
-	for p in index.parts {
-		// The page makes the anchor from the heading, except where it is another one.
-		anchor := "0"
-		if p.anchor != markdown.anchor(p.heading) { anchor = json_quote(p.anchor) }
-		append(sections, "[${p.page},${anchor},${json_quote(p.heading)},${json_quote(p.start)}]")
-	}
-	words := keys(index.words)
+// The file of the index. A word in more than a third of the sections finds nothing.
+fn index_file(g Gathered) str {
+	index := g.index
+	words := keys(g.words)
 	sort_strs(words)
-	kept := make([]str, 0)
-	places := make([]str, 0)
 	for w in words {
-		of := index.words[w]
+		of := g.words[w]
 		if 3 * len(of) > len(index.parts) || !any(bytes(w), c => is_letter(c)) { continue }
-		at := 0
-		steps := make([]str, 0)
-		for s, times in of {
-			// A dot marks the sections that say the word often.
-			step := str(s - at)
-			if times > 2 { step += "." }
-			append(steps, step)
-			at = s
-		}
-		append(kept, w)
-		append(places, join(steps, " "))
+		places := make([]Place, 0)
+		for part, times in of { append(places, Place{part: part, often: times > 2}) }
+		append(index.words, w)
+		append(index.steps, steps_of(places))
 	}
-	return "{\"pages\":[${join(pages, ",")}],\"sections\":[${join(sections, ",")}],\"words\":${json_quote(join(kept, " "))},\"in\":${json_encode(places)}}"
+	return write_index(index)
 }
 
 test "search" {
 	assert words_of("<p>a <b>b</b></p>\n<li>c&nbsp;d</li>") == "a b c d"
-	i := Index{}
-	collect(i, "x", "X", "<h1 id=\"x\">X</h1>\n<p>foo_bar</p><h2 id=\"y\">Y<a class=\"anchor\" href=\"#y\">#</a></h2><p>one two</p>")
-	assert keys(i.words) == ["foo_bar", "foo", "bar", "one", "two"]
-	assert i.parts[1] == Part{page: 0, anchor: "y", heading: "Y", start: "one two"}
+	g := Gathered{index: Index{}}
+	collect(g, "x", "X", "<h1 id=\"x\">X</h1>\n<p>foo_bar</p><h2 id=\"y\">Y<a class=\"anchor\" href=\"#y\">#</a></h2><p>one two</p>")
+	assert keys(g.words) == ["foo_bar", "foo", "bar", "one", "two"]
+	assert g.index.parts[1] == Part{page: 0, heading: "Y", start: "one two"}
 }

@@ -9,6 +9,8 @@
 //
 //     contents.lych   the list of pages and examples
 //     documents.lych  the documentation; search.lych the index of its search
+//     browser/        the program of that search, which runs in the page
+//     wasm.lych       programs in Lychee as files of the site
 //     home.lych       the home page, with the programs of home/
 //     frame.lych      what all pages have in common
 //     templates/      the HTML of the pages
@@ -27,6 +29,7 @@ import "files.lych"
 import "frame.lych"
 import "home.lych"
 import "palettes.lych"
+import "wasm.lych"
 
 // The colors of the site: the name of a file in palettes/.
 const PALETTE = "night"
@@ -60,6 +63,7 @@ fn build(site Site, palette str) ! {
 	remove_dir(site.work)?
 	make_dirs(site.work)?
 	copy_dir("site/static", "${site.out}/static")?
+	for name in names_in("site/static", ".js")? { write_file("${site.out}/static/${name}.js", without_remarks(read_file("site/static/${name}.js")?))? }
 	colors := read_palette("site/palettes/${palette}.css")?
 	write_file("${site.out}/static/style.css", colors + "\n" + read_file("site/static/style.css")?)?
 	for name in ["favicon.ico", "favicon.svg", "lockup-light.svg", "lockup-dark.svg", "social.png"] {
@@ -69,6 +73,7 @@ fn build(site Site, palette str) ! {
 	// The slowest part, and it needs nothing of the others.
 	compiled := make(chan str)
 	spawn(build_compiler, site.lychee, site.work, compiled)
+	build_search(site)?
 	build_home(site)?
 	build_documents(site)?
 	why := recv(compiled)?
@@ -93,7 +98,7 @@ fn playground(site Site) ! {
 	wasm := read_file("${site.work}/compiler.wasm")?
 	write_file("${site.out}/static/compiler.wasm", wasm)?
 	// As `lychee build --target wasm` writes it for a program with threads.
-	write_file("${site.out}/static/loader.js", read_file("std/os_wasm_threads.js")? + read_file("std/os_wasm.js")?)?
+	write_file("${site.out}/static/loader.js", without_remarks(read_file("std/os_wasm_threads.js")? + read_file("std/os_wasm.js")?))?
 	examples := make([]Example, 0)
 	for file in names_in("site/examples", ".lych")? {
 		// 01-hello: the number gives the order.

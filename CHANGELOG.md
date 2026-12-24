@@ -4,6 +4,19 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **The playground makes the repairs that the compiler names:** each mistake has a button "Apply", and one for all. The program on the home page can be changed and run in place.
+- The search of the website is a Lychee program now, compiled to WebAssembly; its source is in `site/browser`.
+- Tests that let one thing fail at each step of a `db_rollback`, a `db_compact` and a `db_close` (repaired in 0.36.0).
+
+## 0.36.0
+
+**Please update a site that uses std/web with a database: in versions 0.31.0 to 0.35.0 a request could be written twice.** Both ways need a rare error in one very short moment.
+
+- **A group of requests ran again although it was saved.** `web_serve` on many threads commits the writes of several requests together. When a runtime error, such as a page of the database that cannot be read, came after that commit had reached the disk, all its requests were run again. Now a request is run again only when nothing of it can be in the database; when only the disk knows, it gets 500.
+- **Changes of a failed commit could be saved later.** When a handler that calls itself without end ran out of stack in the middle of its last commit, it got 500, but its changes stayed in the memory of the thread, and the next commit there wrote them. Whoever looked, found nothing and asked again had them twice. Now they are dropped with the error.
+- An error in the same short moment of a `db_compact` or `db_close` that only gives pages back left the program with a wrong picture of the file: writes after it could make a file that `db_open` refuses. It was found by review and seen only with an error put there on purpose.
+- **503 now means that nothing of a request was done.** A request that has already committed or sent something and then meets a conflict gets 500, no longer 503 with `Retry-After`, which asked for it to be repeated.
+- When `db_commit` fails and the database had to be closed, the error says that only the next `db_open` shows whether the change was saved.
 - **Programs with many loops build faster.** The check that compares each loop with vectors against the loop as written does a third less work, and runs on up to four threads beside the rest of the compiler. A program that uses std/linalg builds in 0.09 s instead of 0.20, `lychee test` of one takes 0.12 s instead of 0.21, and the compiler itself builds in 8 to 11% less time. The check tries the same inputs as before, and the programs that come out are the same, byte for byte. `LYCHEE_OPT=threads` turns the threads off.
 - **RSA is as fast as OpenSSL's** on processors with mulx, adcx and adox: checking a 2048-bit signature takes 12 us instead of 50, and making one 0.46 ms instead of 1.17. A new connection between a client and an https server in Lychee with an RSA key takes 0.87 ms instead of 1.63. Programs without RSA do not change by a byte. An independent review tried to forge signatures and to make the arithmetic wrong, and found nothing.
 - **`rsa_verify` and `rsa_pss_verify` refuse more when a program calls them itself:** the exponent 1, with which anyone can write a signature, a hash name they do not know (it counted as sha256), and a digest of another length than the hash. Certificates, https and `oauth` were never affected, since they check this before.

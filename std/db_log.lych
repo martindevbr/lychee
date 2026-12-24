@@ -22,14 +22,15 @@ fn __db_end(db Db) ! {
 		__db_flush(db)
 		__db_apply(db)
 	}
-	db.depth -= 1
-	if db.depth == 0 {
-		__db_commit(db) catch e {
-			__db_leave(db)
-			fail e
-		}
-		__db_leave(db)
+	if db.depth > 1 {
+		db.depth -= 1
+		return
 	}
+	__db_commit(db) catch e {
+		__db_leave(db)
+		fail e
+	}
+	__db_leave(db)
 }
 
 fn __db_wal_header(db Db) ! {
@@ -74,6 +75,8 @@ fn __db_commit(db Db) ! {
 	__db_deep()
 	phase := db.share + __DB_S_PHASE
 	__st(phase, 1)
+	// Until here an error finds an open transaction, which is dropped; from here on it closes the database.
+	db.depth = 0
 	__db_write(db) catch e {
 		__db_tell(db)
 		__st(phase, 0)
@@ -87,7 +90,7 @@ fn __db_commit(db Db) ! {
 // record is there may be known only to the disk.
 fn __db_goes(db Db) {
 	if __fx == 1 { __fx = 2 }
-	__db_unsure = 1
+	if __db_fate == __DB_NOTHING { __db_fate = __DB_UNSURE }
 }
 
 fn __db_write(db Db) ! {
@@ -144,11 +147,10 @@ fn __db_commit_whole(db Db) ! {
 	off += at
 	if ok { __db_log_ahead(db, off) }
 	if !ok || !__os_sync_data(db.wal) {
-		__db_refuse(db)
-		fail "db: cannot write the log of ${db.path}"
+		fail __db_refuse(db)
 	}
 	db.walsize = off
-	__db_unsure = 0
+	__db_fate = __DB_STANDS
 	for p in db.npages..db.snap[1] { append(pages, p) }
 	__db_publish(db, pages)
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
@@ -189,12 +191,15 @@ fn __db_cut_log(wal int, size int) bool {
 }
 
 // Forgets a commit that did not reach the disk, or only the cache of the system: it must not be found by the
-// next db_open. When the system does not take that either, nobody goes on with this log.
-fn __db_refuse(db Db) {
+// next db_open. When the system does not take that either, nobody goes on with this log. Returns the error.
+fn __db_refuse(db Db) str {
 	__db_drop(db)
-	// Still open: the record is cut out.
-	if db.open { __db_unsure = 0 }
 	if db.open && !__os_sync(db.wal) { __db_shut(db) }
+	why := "db: cannot write the log of ${db.path}"
+	if !db.open { return "${why}; the database is closed, and only the next db_open shows whether the change was saved" }
+	// The record is cut out, also on the disk.
+	if __db_fate == __DB_UNSURE { __db_fate = __DB_NOTHING }
+	return why
 }
 
 // The main file holds every change: sync it and start the log again.

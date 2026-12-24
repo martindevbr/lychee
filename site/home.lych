@@ -1,6 +1,7 @@
 // The home page. Every program on it is a file of site/home/, and what the page says about a
 // program (errors, edits, output, size) comes from the compiler while the page is built.
 
+import "std/compress"
 import "std/fs"
 import "std/json"
 import "std/math"
@@ -45,6 +46,7 @@ struct Home {
 	fruit_flesh str
 	fruit_rind str
 	hero_program str
+	hero_source str
 	hero_error str
 	hero_fix str
 	hero_output str
@@ -57,6 +59,9 @@ struct Home {
 	guestbook str
 	guestbook_lines int
 	guestbook_size int
+	search_code str
+	search_lines int
+	search_size int
 	shop_item str
 	shop_take str
 	shop_main str
@@ -75,7 +80,8 @@ fn build_home(site Site) ! {
 	call([site.lychee, "check", "threads.lych"], dir, 0)?
 	h.fruit_flesh = embed("templates/fruit-flesh.html")
 	h.fruit_rind = embed("templates/fruit-rind.html")
-	h.hero_link = play_link("", source("total.lych")? + "\n")
+	h.hero_source = source("total.lych")? + "\n"
+	h.hero_link = play_link("", h.hero_source)
 	// First as it is written, since correct() changes the file.
 	refusal := refused(site, dir, "total.lych")?
 	h.hero_error = refusal.error
@@ -94,6 +100,10 @@ fn build_home(site Site) ! {
 	guestbook := source("guestbook.lych")?
 	h.guestbook = highlight(guestbook)
 	h.guestbook_lines = len(lines(guestbook))
+	finder := read_file("site/browser/find.lych")?
+	h.search_code = highlight(function_of(finder, "find_parts"))
+	for name in names_in("site/browser", ".lych")? { h.search_lines += len(lines(read_file("site/browser/${name}.lych")?)) }
+	h.search_size = round(float(len(gzip(read_file("${site.out}/static/search.wasm")?))) / 1000)
 	h.shop_item = highlight(source("shop/stock/item.lych")?)
 	h.shop_take = highlight(source("shop/stock/take.lych")?)
 	h.shop_main = highlight(source("shop/main.lych")?)
@@ -110,6 +120,14 @@ fn build_home(site Site) ! {
 	write_page(site, look, template_render(embed("templates/home.html"), h)?)?
 }
 
+// A function in a file of Lychee, with the remark above it.
+fn function_of(text str, name str) str {
+	at := find(text, "\nfn ${name}(")
+	from := at
+	while from > 0 && starts_with(text[find_last(text[..from], "\n") + 1..], "//") { from = find_last(text[..from], "\n") }
+	return text[from + 1..find_from(text, "\n}\n", at) + 2]
+}
+
 fn source(name str) !str {
 	return markdown.trim_lines(read_file("site/home/${name}")?)
 }
@@ -121,10 +139,7 @@ fn output(site Site, dir str, name str) !str {
 // The error as `lychee run` prints it, and the first of its remedies.
 fn refused(site Site, dir str, name str) !Refusal {
 	said := split(lines(call([site.lychee, "run", name], dir, 1)?.err)[0], " | fix: ")
-	remedies := split(said[1], ", ")
-	fix := remedies[0]
-	if len(remedies) > 1 { fix += ", …" }
-	return Refusal{error: said[0], fix: fix}
+	return Refusal{error: said[0], fix: split(said[1], ", ")[0] + "."}
 }
 
 // A program with a Run button. Without JavaScript it is the program and what it printed.

@@ -14,6 +14,7 @@ struct DbCheck {
 //
 //	for line in db_check(db) { println(line) }
 fn db_check(db Db) []str {
+	if __fx == 3 { __outside() }
 	c := DbCheck{db: db, seen: make([]byte, 0), wrong: make([]str, 0)}
 	broken := __try(__db_check_all, c)
 	if broken != "" { append(c.wrong, split(trim(broken), "\n")[0]) }

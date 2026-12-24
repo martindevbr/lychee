@@ -332,6 +332,20 @@ export class Editor {
     }
   }
 
+  // Makes the edits of the compiler, the last first. It counts columns in bytes.
+  apply(edits) {
+    const at = (line, col) => {
+      const rows = this.value.split("\n");
+      const before = new TextDecoder().decode(new TextEncoder().encode(rows[line - 1]).subarray(0, col - 1));
+      return rows.slice(0, line - 1).reduce((n, row) => n + row.length + 1, before.length);
+    };
+    this.ta.focus({ preventScroll: true });
+    for (const e of [...edits].sort((a, b) => b.line - a.line || b.col - a.col)) {
+      this.ta.setSelectionRange(at(e.line, e.col), at(e.end_line, e.end_col));
+      this.insert(e.text);
+    }
+  }
+
   replaceRange(a, b, text) {
     const ta = this.ta;
     ta.value = ta.value.slice(0, a) + text + ta.value.slice(b);
@@ -441,24 +455,31 @@ export class Runner {
     });
   }
 
-  // cmd: "run", "check" or "test". on(kind, text) receives "out", "err" and finally "exit".
+  // cmd: "run", "check" or "test". on(kind, text) receives "out" and "err", or
+  // "mistakes" with the list of them, and "wait" and "ready" when the compiler is not there yet.
   run(cmd, code, stdin, on) {
     if (this.busy) this.stop();
     const ready = this.start();
     return new Promise((resolve) => {
       const busy = this.busy = { resolve, on };
       const failed = (e) => {
+        clearTimeout(soon);
         if (this.busy !== busy) return;
+        on("ready");
         on("err", `${e.message || e}\n`);
         this.busy = null;
         this.stop();
         resolve({ code: -1, ms: 0 });
       };
       const late = setTimeout(() => { if (this.busy === busy) on("err", "Still loading the compiler.\n"); }, PATIENCE);
+      const soon = setTimeout(() => { if (this.busy === busy) on("wait"); }, 200);
       ready.then((w) => {
+        clearTimeout(soon);
+        if (this.busy === busy) on("ready");
         if (this.busy !== busy) return;
         w.onmessage = ({ data }) => {
           if (data.type === "out" || data.type === "err") on(data.type, data.text);
+          else if (data.type === "mistakes") on(data.type, data.mistakes);
           else if (data.type === "exit") {
             this.busy = null;
             resolve(data);
@@ -485,7 +506,5 @@ export class Runner {
   }
 }
 
-// Diagnostics look like "main.lych:3:5 E012 message | fix: change".
-export const DIAG = /^main\.lych:(\d+):(\d+) (E\d+) (.*?)(?: \| fix: (.*))?$/;
 // Runtime reports name a line as "(main.lych:12)" or "at main.lych:12".
 export const PLACE = /main\.lych:(\d+)/g;

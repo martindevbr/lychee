@@ -16,6 +16,7 @@
   --text: "Lychee Text", "Text Before", Georgia, serif;
   --code: "Lychee Code", ui-monospace, Consolas, "DejaVu Sans Mono", monospace;
   --pad: clamp(20px, 4vw, 48px);
+  --shade: color-mix(in srgb, var(--ink) 13%, transparent);
   --w: min(1240px, 100vw - 2 * var(--pad));
 }
 
@@ -30,10 +31,13 @@ a { color: var(--link); text-decoration-color: var(--link-line); text-decoration
 a:hover { text-decoration-thickness: 2px; }
 ::selection { background: var(--mark); color: var(--ink); }
 :focus-visible { outline: 3px solid var(--link); outline-offset: 3px; border-radius: 2px; }
+/* Places that only a script gives the focus to, such as an output that a reader should hear: nothing to press there. */
+[tabindex="-1"]:focus-visible { outline: none; }
 img { max-width: 100%; height: auto; }
 code, kbd, pre, textarea { font-family: var(--code); font-variant-ligatures: none; }
 code { font-size: 0.84em; }
-:not(pre) > code { line-height: 1; background: var(--tint); padding: 0.1em 0.32em; border-radius: 3px; overflow-wrap: anywhere; }
+:not(pre) > code { line-height: 1; background: var(--tint); padding: 0.1em 0.32em; border-radius: 3px; white-space: nowrap; }
+:not(pre) > code.long { white-space: normal; overflow-wrap: anywhere; }
 pre { margin: 0; font-size: 14.5px; line-height: 1.6; tab-size: 3; overflow-x: auto; }
 pre code { font-size: inherit; }
 kbd { font-size: 0.8em; border: 1px solid var(--line); border-radius: 3px; padding: 0.1em 0.4em; }
@@ -60,10 +64,10 @@ button.primary:hover:not(:disabled), button.run:hover { background: var(--accent
 /* ---- header and footer ---- */
 
 .bar { width: var(--w); height: 72px; margin-inline: auto; display: flex; align-items: center; justify-content: space-between; gap: 16px; font: 17px/1 var(--head); }
-.brand { flex: none; }
+.brand { flex: none; padding-block: 8px; }
 .brand :is(img, svg) { display: block; width: 129px; height: 36px; max-width: none; }
 .bar nav { display: flex; align-items: center; gap: clamp(2px, 1.4vw, 18px); }
-.bar nav a, .find { color: var(--ink); text-decoration: none; padding: 12px 7px; border: 0; font-size: 17px; line-height: 1; }
+.bar nav a, .find { color: var(--ink); text-decoration: none; padding: 14px 7px; border: 0; font-size: 17px; line-height: 1; }
 .bar nav a:hover, .find:hover { text-decoration: underline currentColor; text-decoration-thickness: 2px; text-underline-offset: 7px; }
 .bar nav a[aria-current] { text-decoration: underline; text-decoration-color: var(--accent); text-decoration-thickness: 2px; text-underline-offset: 7px; }
 .find { display: inline-flex; align-items: center; gap: 7px; }
@@ -73,11 +77,12 @@ button.primary:hover:not(:disabled), button.run:hover { background: var(--accent
   .bar { height: 60px; gap: 4px; }
   .brand :is(img, svg) { width: 100px; height: 28px; }
   .bar nav { gap: 0; }
-  .bar nav a, .find { font-size: 15px; padding: 14px 6px; }
-  .bar nav a:last-child { margin-right: -6px; }
+  .bar nav a, .find { font-size: 16px; padding: 14px 5px; }
+  .bar nav a:last-child { margin-right: -5px; }
   .find span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-  .find { padding-inline: 10px; }
+  .find { padding-inline: 14px; }
 }
+@media (max-width: 374px) { :root { --pad: 14px; } .bar { gap: 0; } .find { padding-inline: 11px; } .bar nav a { padding-inline: 4px; } }
 
 footer { padding: 28px 0 40px; font: 16px/1.4 var(--head); color: var(--ink-2); }
 footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 28px; }
@@ -106,6 +111,9 @@ footer a { color: inherit; text-decoration-color: currentColor; padding-block: 4
 .search li[aria-selected="true"] a, .search li a:hover { background: var(--tint); }
 .search li span { color: var(--ink-2); margin-left: 6px; }
 .search li b { font-weight: 700; }
+.search .made { margin: 0; padding: 4px 20px; border-top: 1px solid var(--line); font: 16px/1.35 var(--head); color: var(--ink-2); }
+.made a { display: inline-block; padding-block: 11px; color: inherit; text-decoration-color: currentColor; }
+.search ul:empty ~ .made { border-top: 0; }
 .search small { display: block; font: 15px/1.4 var(--text); color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (min-width: 700px) { .search { margin-top: 9vh; } }
 
@@ -131,12 +139,42 @@ footer a { color: inherit; text-decoration-color: currentColor; padding-block: 4
 .output .diag { margin-bottom: 14px; }
 .output .diag .where { color: var(--on-seed-alert); }
 .output .fix-label { color: var(--on-seed-2); }
+.output .fix { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 4px 16px; }
+.output button { min-height: 32px; padding: 4px 12px; border-color: var(--on-seed-2); color: var(--on-seed); }
+.output button:hover { background: var(--on-seed); color: var(--seed); border-color: var(--on-seed); }
+.output .all { margin-bottom: 8px; }
+.output .wait { display: block; }
 .output .status { margin-top: 6px; }
 .output .status.bad { color: var(--on-seed-alert); }
 .output :focus-visible, .output:focus-visible { outline-color: var(--on-seed-alert); outline-offset: -3px; }
 .terminal { padding: 14px 20px; border-radius: 6px; }
 .terminal b { font-weight: 400; }
 .terminal b::before { content: "$ "; color: var(--on-seed-2); }
+
+/* Code that goes on beyond the edge has a shadow there. */
+.doc pre, .files pre, .program pre, .runner-code > pre, .ed-view { background: linear-gradient(90deg, var(--sheet) 40%, transparent) 0 0 / 36px 100% no-repeat local, linear-gradient(-90deg, var(--sheet) 40%, transparent) 100% 0 / 36px 100% no-repeat local, linear-gradient(90deg, var(--shade), transparent) 0 0 / 12px 100% no-repeat scroll, linear-gradient(-90deg, var(--shade), transparent) 100% 0 / 12px 100% no-repeat scroll, var(--sheet); }
+
+/* Under a finger. */
+@media (max-width: 800px), (pointer: coarse) {
+  button, .button, .tools select, .output button { min-height: 44px; }
+  .output button { padding-inline: 16px; }
+  /* A link that is the first words of a paragraph: the room above and below lies over the lines there. */
+  .doc strong > a:only-child { display: inline-block; padding-block: 11px; margin-block: -11px; }
+  .doc td > a:only-child { display: inline-block; padding-block: 11px; }
+  footer a, footer span { padding-block: 11px; }
+}
+/* On a phone nothing is smaller than 16px, and below that it would zoom into a field. */
+@media (max-width: 700px) {
+  pre, .editor, .output, .terminal { font-size: 16px; line-height: 1.5; }
+  .editor { tab-size: 2; }
+  /* The room at the right stays when a long line is scrolled to its end. */
+  .ed-body > :is(.ed-view, textarea) { width: calc(100% - 14px); padding-right: 0; }
+  .ed-gutter { min-width: 38px; padding-right: 8px; }
+  .search small { font-size: 16px; }
+  .output .fix { display: flex; flex-wrap: wrap; align-items: center; }
+  kbd { font-size: 16px; }
+  :not(pre) > code { font-size: max(0.84em, 16px); }
+}
 
 /* A line that runs along the output while a program works, but not for one that ends at once. */
 :is(.side, .runner) { position: relative; }
