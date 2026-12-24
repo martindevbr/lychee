@@ -548,6 +548,7 @@ def main():
     ap.add_argument("--odd", action="store_true", help="instead: a request of a group closes the database, compacts it, and so on")
     ap.add_argument("--most", type=int, default=2000)
     ap.add_argument("--first", type=int, default=1)
+    ap.add_argument("--every", type=int, default=1, help="only each so many-th step")
     a = ap.parse_args()
     top = tempfile.mkdtemp()
     total = bad = 0
@@ -631,9 +632,9 @@ def main():
                 for mode in a.mode or range(1, 9):
                     done, n = [], 1
                     while n < a.most:
-                        part = list(pool.map(case, [(mode, k, 0, 0) for k in range(n, n + 12)]))
+                        part = list(pool.map(case, [(mode, n + k * a.every, 0, 0) for k in range(12)]))
                         done += part
-                        n += 12
+                        n += 12 * a.every
                         # Until one had fewer steps than that.
                         if any(0 <= c.steps < c.arm[1] for c in part):
                             break

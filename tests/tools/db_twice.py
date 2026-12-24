@@ -114,9 +114,10 @@ fn shrinks(what str) ! {
 		return 1
 	})?
 	jq_arm(2, parse_int(args()[1])?, parse_int(args()[2])?, 0, 0, 0)
-	why := db_broken(() => { if what == "shut" { db_close(db) } else { db_compact(db) catch e { } } })
+	refused := [false]
+	why := db_broken(() => { if what == "shut" { db_close(db) } else { db_compact(db) catch e { refused[0] = true } } })
 	println("STEPS ${jq_off()}")
-	if why == "" && what == "compact" && !db_over_now(db) && db_pages(db) > 100 { say("WRONG it is as large as before") }
+	if why == "" && what == "compact" && !refused[0] && !db_over_now(db) && db_pages(db) > 100 { say("WRONG it is as large as before") }
 	writes_on(db)?
 }
 
