@@ -1,0 +1,13 @@
+import "std/proc"
+import "std/json"
+
+fn running() bool { return proc_id() > 0 && proc_born(proc_id()) != 0 }
+
+fn both(n int) str { return json_encode(made(proc_start(n))) + json_quote("x") }
+
+fn of_library(s str) !str { return json_text(json_parse(s)?) }
+
+test "a file of a package alone" {
+	assert proc_start(1) == 2 && both(1) == "{\"n\":2}qx" && of_library("[1]")? == "[1]"
+	assert Two(3) != JNull
+}

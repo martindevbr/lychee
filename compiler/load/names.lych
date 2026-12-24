@@ -16,8 +16,10 @@ fn note_def(files_of map[str][]int, n str, f int) {
 }
 
 // The internal name of a definition in file f: name@f when several user files define it,
-// except in the main file, and always for what the compiler answers itself.
+// except in the main file, and always for what the compiler answers itself and for a type or a constant that
+// has the name of one of the library, whose code keeps using its own.
 fn rename(l Loader, files_of map[str][]int, n str, f int) str {
+	if has(l.library, n) { return "${n}@${number(l, f)}" }
 	// Without a file, `embed` and `error_of` are the calls that the compiler answers.
 	if n == "embed" || n == "error_of" || (f != l.main_file && (len(files_of[check.written(n)]) > 1 || check.is_foreign(n))) { return "${n}@${number(l, f)}" }
 	return n
@@ -60,6 +62,18 @@ fn finish(l Loader) {
 	prog := l.prog
 	nfiles := len(prog.files)
 	while len(l.links) < nfiles { append(l.links, make([]check.Link, 0)) }
+	// A module of the library that was imported after a file with a function of the same name.
+	for f in prog.funcs {
+		if !f.is_test && user(l, f.file) && has(l.core, f.name) { f.name = "${f.name}'" }
+	}
+	l.library = make(map[str]bool)
+	for s in prog.structs { if !user(l, s.file) { l.library[s.name] = true } }
+	for e in prog.enums {
+		if user(l, e.file) { continue }
+		for v in e.variants { l.library[v] = true }
+		l.library[e.name] = true
+	}
+	for i, n in prog.const_names { if !user(l, prog.const_files[i]) { l.library[n] = true } }
 	files_of := make(map[str][]int)
 	for f in prog.funcs {
 		if !f.is_test && user(l, f.file) { note_def(files_of, f.name, f.file) }

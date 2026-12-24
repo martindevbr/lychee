@@ -6,6 +6,7 @@ import "packages/shop/stock"
 import "packages/orders"
 import "packages/shop/my-box" as box
 import "packages/words"
+import "packages/own"
 
 // Names of this file do not mix with those of a package.
 fn first(n int) int {
@@ -91,4 +92,12 @@ test "a package does not take words of the language away" {
 test "a method named like a function of the library" {
 	p := words.pile(5)
 	assert p.pop() == 4 && words.pop(p) == 3 && [1, 2].pop() == 2 && pop([3]) == 3
+}
+
+test "a package that defines names of the library" {
+	assert own.proc_start(1) == 2 && own.twice(1) == 3 && own.running()
+	assert own.both(4) == "{\"n\":5}qx" && own.of_library("{\"a\": [true]}")? == "{\"a\":[true]}"
+	assert own.made(2) == own.Proc{n: 2} && own.Two(3) != own.JNull && own.PLACE == "own"
+	// std/json of this file is the library's own.
+	assert json_quote("x") == "\"x\""
 }

@@ -706,7 +706,7 @@ json_quote(s str) str         a string as a JSON literal
 json_encode(v T) str    json_decode[T](text str) !T    form_decode[T](text str) !T    typed, see the first section
 ```
 
-A program may define a function with the same name as a library function. Its own code then calls its version, and the library keeps using the original.
+A program may define a function, a type or a constant with the same name as one of the library, in any of its files. Its own code then calls its version, and the library keeps using the original.
 
 ## Memory (0.4)
 
