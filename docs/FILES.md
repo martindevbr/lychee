@@ -294,7 +294,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_holds | 120 | Part of std/db: the list of what a thread holds of the shared databases, turns and slots, so that a runtime error or the end of the thread can give all of ... |
-| db_log | 400 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_log | 410 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_request | 300 | Part of std/db: the requests of a server that run beside each other on one database |
 | db_rows | 240 | Part of std/db: rows to bytes and back |
@@ -460,7 +460,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 390 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
-| web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
+| web_many | 480 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_receive | 390 | Part of std/ws: input, frames and their checks |

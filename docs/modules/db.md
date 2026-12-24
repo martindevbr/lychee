@@ -77,7 +77,7 @@ id := db_transaction(db, () => {
 
 See [Several threads](#several-threads) for transactions of threads beside each other.
 
-Outside a transaction each change is committed on its own, which means a wait for the disk. Put many changes between `db_begin` and `db_commit` to write them in one go: that is hundreds of times faster. Transactions nest: an inner `db_commit` does nothing, the outer one writes. `db_close` drops a transaction that was never committed. When the log cannot be written, for instance because the disk is full, `db_commit` fails, the transaction is rolled back and the database keeps its state before `db_begin`. Reads inside a transaction see its own changes.
+Outside a transaction each change is committed on its own, which means a wait for the disk. Put many changes between `db_begin` and `db_commit` to write them in one go: that is hundreds of times faster. Transactions nest: an inner `db_commit` does nothing, the outer one writes. `db_close` drops a transaction that was never committed. When the log cannot be written, for instance because the disk is full, `db_commit` fails, the transaction is rolled back and the database keeps its state before `db_begin`: it may be tried again. When the disk refuses that too, the error says that the database is closed. Then the change may have been saved or not, as after a runtime error in `db_commit`: look after the next `db_open`, before writing it again. Reads inside a transaction see its own changes.
 
 ## Several threads
 

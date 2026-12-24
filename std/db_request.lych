@@ -8,7 +8,7 @@
 //
 // Starting again is right only while the request has done nothing outside: written the database, sent
 // a message to a thread, a mail or anything over the network, changed a file, started a program.
-// The library notes this in __fx. Such a request gets 503 (std/web_many).
+// The library notes this in __fx. Such a request gets 500 (std/web_many).
 
 import "std/db_again"
 
@@ -91,7 +91,7 @@ fn __db_give_site() {
 }
 
 fn __db_clashed(db Db) str {
-	return "db: another request changed what this one had read in ${db.path}; the server runs it again or answers 503"
+	return "db: another request changed what this one had read in ${db.path}; the server runs it again or answers 500"
 }
 
 fn __db_first_read(db Db) ! {
