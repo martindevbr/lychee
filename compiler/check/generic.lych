@@ -307,6 +307,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	if len(us) != len(gp) {
 		ps := make([]str, 0)
 		for k, p in g.params { append(ps, "${p} ${show(c, gp[k])}") }
+		if gname == "attempt" && attempt_more(c, us, args, pos) { return ck_bad(pos) }
 		error(c, pos, "E013", "${name} takes ${len(gp)} argument(s), got ${len(us)}", "signature: fn ${name}[${join(g.tparams, ", ")}](${join(ps, ", ")})")
 		return ck_bad(pos)
 	}
@@ -345,6 +346,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	missing := ck_missing(tps, b)
 	if len(missing) > 0 {
 		if any_err(c, args) { return ck_bad(pos) }
+		if gname == "attempt" { return attempt_plain(c, args, pos) }
 		for k, a in args {
 			if a.ty == tree.TY_VOID {
 				mismatch(c, a, gp[k], "argument '${g.params[k]}' of ${name}")

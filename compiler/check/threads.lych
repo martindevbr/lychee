@@ -239,3 +239,28 @@ fn thread_builtin(c Ck, name str, args []tree.TE, pos int, fok bool) ?tree.TE {
 	}
 	return te_call("__chan_recv", [ch, te_str(desc(c, t), pos), te_at(tree.TeLayouts(copy_defs(c, t)), tree.TY_STR, pos)], t, pos)
 }
+
+// ---- attempt ----
+
+// `attempt(f)` where f returns nothing, which leaves no type to stand for T.
+fn attempt_plain(c Ck, args []tree.TE, pos int) tree.TE {
+	f := tree.tt_fn(c.tt, [], tree.TY_VOID, true)
+	if !tree.tt_is_fn(c.tt, args[0].ty) || len(c.tt.params[args[0].ty]) > 0 {
+		error(c, args[0].pos, "E012", "attempt needs a function without parameters, got ${show(c, args[0].ty)}", "write a literal around the call: `attempt(() => work(job))`")
+		return ck_bad(pos)
+	}
+	ck_want(c, args[0], f, "argument 'f' of attempt")
+	return te_call("__attempt_plain", args, tree.TY_VOID, pos)
+}
+
+// `attempt(work, job)`, as spawn takes it. False when it is something else.
+fn attempt_more(c Ck, us []U, args []tree.TE, pos int) bool {
+	if len(args) < 2 || !tree.tt_is_fn(c.tt, args[0].ty) { return false }
+	name := "work"
+	match args[0].k {
+		TeFuncRef(n) { name = plain(n) }
+		else { }
+	}
+	error(c, pos, "E013", "attempt takes one function without parameters, got ${len(us)} arguments", "write a literal around the call: `attempt(() => ${name}(...))`")
+	return true
+}

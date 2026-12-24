@@ -46,6 +46,59 @@ fn __try[T](f fn(T) int, a T) str {
 	return e
 }
 
+struct __Attempt[T] {
+	run fn() !T
+	out []T
+	err ?str
+}
+
+// Runs f, and gives a runtime error in it (an index, a division by zero, an overflow, a missing key, a
+// failed assert, a stack overflow) as an error, with the trace: a program, or a thread, goes on where it
+// would have ended. `attempt(() => work(job)) catch e { ... }`. An error of f itself comes as it is.
+fn attempt[T](f fn() !T) !T {
+	a := __Attempt[T]{run: f}
+	var call fn(__Attempt[T]) int = __attempt_run
+	broken := __try(call, a)
+	if broken != "" { fail __attempt_failed(broken) }
+	if e := a.err { fail e }
+	return a.out[0]
+}
+
+// What the abandoned functions held is never freed: no fault of the test that is running.
+fn __attempt_failed(e str) str {
+	if __memcheck & 1 != 0 { __memcheck = __memcheck | 8 }
+	return trim_end(e)
+}
+
+// For a function that returns nothing; the compiler calls it.
+fn __attempt_plain(f fn() !) ! {
+	a := __AttemptPlain{run: f}
+	broken := __try(__attempt_plain_run, a)
+	if broken != "" { fail __attempt_failed(broken) }
+	if e := a.err { fail e }
+}
+
+struct __AttemptPlain {
+	run fn() !
+	err ?str
+}
+
+fn __attempt_plain_run(a __AttemptPlain) int {
+	f := a.run
+	f() catch e { a.err = e }
+	return 0
+}
+
+fn __attempt_run[T](a __Attempt[T]) int {
+	f := a.run
+	v := f() catch e {
+		a.err = e
+		return 0
+	}
+	append(a.out, v)
+	return 0
+}
+
 // Every function of the library that does something outside of this thread asks this first:
 //     if __fx != 0 { __outside() }
 fn __outside() {

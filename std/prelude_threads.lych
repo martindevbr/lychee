@@ -295,7 +295,7 @@ fn __thread_run(t int) {
 	// Idle connections and other library state of this thread.
 	__cleanups()
 	flush()
-	if __memcheck & 1 != 0 && live_objects() != 0 { __xadd(__proc + 32, __live) }
+	if __memcheck & 9 == 1 && live_objects() != 0 { __xadd(__proc + 32, __live) }
 	if __shelf != 0 {
 		for c in 0..__SHELVES { __shelf_clear(c, 0) }
 	}
