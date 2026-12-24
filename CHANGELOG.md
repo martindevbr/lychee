@@ -2,6 +2,21 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.40.0
+
+**Less to write, and JSON is read strictly.**
+
+New:
+
+- **`xs := []` and `m := {}` get their type from the first use:** an `append`, an assignment, an argument, a field or a `return`. Where the first use shows none, the error gives the text to write.
+- `append(xs, ys...)` adds every item of a list.
+- `regex_escape(s)` makes a text safe to put into a pattern, `json_encode_some(v)` leaves out the fields that are `none`, and a constant may take a file: `const PAGE = embed("page.html")`.
+- An `if` in the place of a value, `c ? a : b` and `a if c else b` are answered with the lines to write.
+
+**Changed:** `json_parse` and `json_decode` refuse what is not JSON: numbers such as `01`, raw tabs and line ends in a text, and escapes that JSON does not have. A configuration file with a raw tab in a text was read until now and is an error from now on.
+
+Fixed: the checker ran out of stack on `f() += 1`.
+
 ## 0.39.0
 
 **Servers use far less memory, and answer bit by bit.**
