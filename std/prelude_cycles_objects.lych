@@ -155,12 +155,13 @@ fn __cyc_push(a int, v int) {
 fn __cyc_room(a int, n int) {
 	old := __ld(a)
 	if old == 0 || !__pages() || __ldb(old - 1) != __LARGE_CLASS || !__large_more(old, n * 16) {
+		// Here and below a block is forgotten before it is freed: an error in between only loses it.
 		to := __raw_unset(max(n * 16, 504))
-		if old != 0 {
-			__copy(to, old, n * 8)
-			__rawfree(old)
-		}
+		if old != 0 { __copy(to, old, n * 8) }
 		__st(a, to)
+		__st(a + 16, max(n * 2, 63))
+		if old != 0 { __rawfree(old) }
+		return
 	}
 	__st(a + 16, max(n * 2, 63))
 }
@@ -175,9 +176,10 @@ fn __cyc_pop(a int) int {
 fn __cyc_clear(a int) {
 	__st(a + 8, 0)
 	if __ld(a + 16) > 4096 {
-		__rawfree(__ld(a))
+		old := __ld(a)
 		__st(a, 0)
 		__st(a + 16, 0)
+		__rawfree(old)
 	}
 }
 
@@ -188,10 +190,32 @@ fn __cyc_clear(a int) {
 // are found by their region, of 128 places where an object may start: a table with open addressing
 // has number + 1 of a region and the address of its entries. An entry of 0: nobody referred to the object yet.
 
+// The word of a page at +72 is its number, twice and one more, until there are entries for it, and then
+// their address. The first entries would be for the start of the page, where no block is: the very first
+// has the number of the page.
+
+// The address of the entries of a page, or 0.
+fn __cyc_page_part(page int) int {
+	w := __ld(page + 72)
+	if w & 1 != 0 { return 0 }
+	return w
+}
+
+// The same, made where there are none.
+fn __cyc_page_parts(s int, page int) int {
+	w := __ld(page + 72)
+	if w & 1 == 0 && w != 0 { return w }
+	part := __cyc_part(s, __PAGE >> 2)
+	// 0 for a page that came after the search began.
+	__st(part, w >> 1)
+	__st(page + 72, part)
+	return part
+}
+
 // The entry of an object, or 0 when there is none for its page or its region.
 fn __cyc_entry(s int, p int) int {
 	if __pages() && __ldb(p - 1) <= __PAGED {
-		part := __ld((p & -__PAGE) + 72)
+		part := __cyc_page_part(p & -__PAGE)
 		if part == 0 { return 0 }
 		return part + ((p & (__PAGE - 1)) >> 5) * 8
 	}
@@ -228,8 +252,7 @@ fn __cyc_make(s int, p int) int {
 	e := __cyc_entry(s, p)
 	if e != 0 { return e }
 	if __pages() && __ldb(p - 1) <= __PAGED {
-		__st((p & -__PAGE) + 72, __cyc_part(s, __PAGE >> 2))
-		return __cyc_entry(s, p)
+		return __cyc_page_parts(s, p & -__PAGE) + ((p & (__PAGE - 1)) >> 5) * 8
 	}
 	if __ld(s + __CS_REGIONS) == 0 || __ld(s + __CS_COUNT) * 2 >= __ld(s + __CS_MASK) { __cyc_regions(s) }
 	__cyc_region(__ld(s + __CS_REGIONS), __ld(s + __CS_MASK), (p >> (__cyc_grain() + 7)) + 1, __cyc_part(s, 1024))
@@ -273,10 +296,10 @@ fn __cyc_regions(s int) {
 		for i in 0..n {
 			if __ld(old + i * 16) != 0 { __cyc_region(tab, n * 2 - 1, __ld(old + i * 16), __ld(old + i * 16 + 8)) }
 		}
-		__rawfree(old)
 	}
 	__st(s + __CS_REGIONS, tab)
 	__st(s + __CS_MASK, n * 2 - 1)
+	if old != 0 { __rawfree(old) }
 }
 
 // Forgets all entries.
@@ -285,9 +308,12 @@ fn __cyc_reset(s int) {
 	b := __ld(s + __CS_ROOM)
 	while b != 0 {
 		next := __ld(b)
+		__st(s + __CS_ROOM, next)
 		__rawfree(b)
 		b = next
 	}
-	if __ld(s + __CS_REGIONS) != 0 { __rawfree(__ld(s + __CS_REGIONS)) }
+	regions := __ld(s + __CS_REGIONS)
+	__st(s + __CS_REGIONS, 0)
+	if regions != 0 { __rawfree(regions) }
 	for w in [__CS_ROOM, __CS_LEFT, __CS_REGIONS, __CS_MASK, __CS_COUNT, __CS_REGION, __CS_PART] { __st(s + w, 0) }
 }

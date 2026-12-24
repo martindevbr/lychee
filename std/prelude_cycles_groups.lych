@@ -175,12 +175,15 @@ fn __cyc_free(s int, n int) int {
 				__st(s + __CS_STEP, 4)
 				return n
 			}
+			__st(s + __CS_LIST, from)
 			__st(s + __CS_PLACE, 1)
 			k = from
 			continue
 		}
 		p := __ld(__ld(s + __CS_FOUND) + k * 8)
 		k += 1
+		// Before anything is let go: after an error the search goes on with the next one.
+		__st(s + __CS_LIST, k)
 		if __ld(s + __CS_PLACE) == 0 {
 			n -= 3
 			__cyc_empty(s, p, c)
@@ -195,9 +198,12 @@ fn __cyc_free(s int, n int) int {
 }
 
 // Lets go of all that an object refers to, but for what belongs to its group: by its number c in the
-// table, or with c = 0 by the room of __cyc_try. The block stays, as an object that refers to nothing.
+// table, or with c = 0 by the room of __cyc_try. The block stays, as an object that refers to nothing:
+// it is one before the first part is let go, so that nobody finds it half empty after an error.
 fn __cyc_empty(s int, p int, c int) {
 	t := __tid(p)
+	len := __cyc_len(p)
+	__st(p - 8, (__ldb(p - 1) << 56) | 1)
 	if t >= 4 {
 		// As in __free_parts.
 		d := __types + __ld(__types + t * 8) * 8 + 8
@@ -218,16 +224,15 @@ fn __cyc_empty(s int, p int, c int) {
 	} else if t < 2 {
 		// An empty list may not have got its type yet: then it has 0 elements here.
 		buf := __ld(p + 16)
-		for k in 0..__cyc_len(p) { __cyc_drop(s, __ld(buf + k * 8), c) }
+		for k in 0..len { __cyc_drop(s, __ld(buf + k * 8), c) }
 		if buf != p + 24 { __rawfree(buf) }
 	} else {
 		if __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }
-		for k in 0..__cyc_len(p) { __cyc_drop(s, __ld(__ld(p + 16) + k * 8), c) }
+		for k in 0..len { __cyc_drop(s, __ld(__ld(p + 16) + k * 8), c) }
 		__release(__ld(p + 8))
 		__release(__ld(p + 16))
 		__release(__ld(p + 24))
 	}
-	__st(p - 8, (__ldb(p - 1) << 56) | 1)
 }
 
 fn __cyc_drop(s int, q int, c int) {

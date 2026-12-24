@@ -175,6 +175,7 @@ struct World {
 	ids []int
 	junk []Junk
 	big []int
+	lost int
 }
 
 fn dice(w World, n int) int {
@@ -549,8 +550,20 @@ fn same_count(w World, base int) {
 	}
 	found := live_objects() - base - 6 - 3 * len(w.all)
 	want := expected(w)
+	if env("CYCLES_ERRORS") != none {
+		// Errors in the middle of steps leave a little behind (fuzz_cycles.py --errors).
+		w.lost = max(w.lost, found - want)
+		assert found >= want
+		return
+	}
 	if found != want { println("${found} objects, and ${want} in the model") }
 	assert found == want
+}
+
+fn objects_made(w World) int {
+	n := 0
+	for e in w.all { n += e.own }
+	return n
 }
 
 // Runs a world. Everything that it made is gone at the end.
@@ -573,6 +586,7 @@ fn run_world(seed int, steps int, wide int) int {
 	}
 	most = max(most, verify(w))
 	same_count(w, base)
+	if env("CYCLES_ERRORS") != none { println("${w.lost} of ${objects_made(w)} objects lost by errors") }
 	return most
 }
 
@@ -594,7 +608,7 @@ test "random graphs beside a model" {
 		before := live_objects()
 		most := run_world(seed * 7919, steps, 3 + seed % 13)
 		assert most > 0
-		assert live_objects() == before
+		assert env("CYCLES_ERRORS") != none || live_objects() == before
 	}
 }
 

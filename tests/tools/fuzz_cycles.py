@@ -13,6 +13,10 @@ has. So the graph changes between any two steps. It runs as a test: freed memory
 lost objects are counted. tests/cycles.lych runs as well, with its larger structures. --std tests
 another library, for example one from before a repair.
 
+--errors lets steps end with a runtime error somewhere in the middle, caught as in a server: what the
+step had just taken apart may stay, and the searches after it have to find the rest. There is an error
+for each 1500 operations or so, and less than a quarter may be lost. Without __cyc_caught it crashes.
+
 --check runs it in the checking mode of the interpreter (LYCHEE_INTERP=check, on Linux), where each
 access to a freed block stops the program. A search is done in one go there, since it looks at blocks
 that may be free by now, which that mode does not allow. --planted puts errors into the library, one
@@ -57,6 +61,22 @@ PLANTED = [
 ]
 
 
+ERRORS = False
+FAILS = '''
+fn __fuzz_work(n int) int {
+	__cyc_work(__cyc_state(), n)
+	return 0
+}
+
+fn __fuzz_due(n int) int {
+	__cyc_due(__cyc_state())
+	return 0
+}
+
+fn __fuzz_error() {
+	if __grec != 0 && __cyc_random(__cyc_state(), 1500) == 0 { __trap("planted", "") }
+}
+'''
 BLOCK = '''
 fn __fuzz_block(p int) {
 	page := p & -__PAGE
@@ -69,6 +89,16 @@ fn __fuzz_block(p int) {
 		b += __class_size((__ld(b) >> 56) & 255)
 	}
 	__trap("a search has an address inside of a block", "")
+}
+
+fn __fuzz_entry(e int) int {
+	b := __ld(__cyc_start() + __CS_ROOM)
+	while b != 0 {
+		if e >= b + 8 && e < b + 8 + __cyc_parts() { return e }
+		b = __ld(b)
+	}
+	__trap("a search takes something else for an entry", "")
+	return 0
 }
 
 fn any_page(list int, n int, page int) bool {
@@ -107,6 +137,9 @@ def variant(base, name, pace, plant=None):
     # An address that a search kept from one turn to the next must be that of a block.
     edit(SEARCH, "\ttop := __ld(way + 8)\n", "\ttop := __ld(way + 8)\n\t__fuzz_block(__ld(__ld(way) + top * 8 - 8))\n")
     edit(SEARCH, "\t\t\tp = __ld(__ld(s + __CS_LISTS) + k * 8)\n", "\t\t\tp = __ld(__ld(s + __CS_LISTS) + k * 8)\n\t\t\t__fuzz_block(p)\n")
+    # Whatever is written to as an entry must lie among those of this search.
+    edit(OBJECTS, "\t\treturn part + ((p & (__PAGE - 1)) >> 5) * 8\n", "\t\treturn __fuzz_entry(part + ((p & (__PAGE - 1)) >> 5) * 8)\n")
+    edit(SEARCH, "\treturn part + ((w >> 33) & 511) * 8\n", "\treturn __fuzz_entry(part + ((w >> 33) & 511) * 8)\n")
     with open(os.path.join(std, FIRST), "a", encoding="utf-8", newline="") as f:
         f.write(BLOCK)
     # The next one is due at once.
@@ -122,6 +155,16 @@ def variant(base, name, pace, plant=None):
     for file, head in [("prelude_maps.lych", "fn __map_new(kind int, valref int) int {\n"), ("prelude_lists.lych", "fn __cat3(ints int, a int, b int, c int) str {\n"), ("prelude_lists.lych", "fn __putr(xs int, v int) {\n"), ("prelude_channels.lych", "fn __chan_new(cap int) int {\n"),
                        ("prelude_heap.lych", "fn __new32(head int) int {\n"), ("prelude_heap.lych", "fn __new48(head int) int {\n"), ("prelude_lists.lych", "fn __mk(n int, es int, where str, tid int) int {\n"), ("prelude_heap.lych", "fn __text_any(n int) int {\n")]:
         edit(file, head, head + "\tif __cyclic() { __cyc_start() }\n\t__cyc_point(0)\n")
+    if ERRORS:
+        # Each step runs under a recover point, as the handler of a server does, and now and then it ends with
+        # a runtime error at any of these places.
+        edit(FIRST, "\t\t__cyc_work(s, units)\n", "\t\t__try(__fuzz_work, units)\n")
+        edit(FIRST, "\t\t__cyc_due(s)\n", "\t\t__try(__fuzz_due, 0)\n")
+        with open(os.path.join(std, FIRST), "a", encoding="utf-8", newline="") as f:
+            f.write(FAILS)
+        for file, head in [(SEARCH, "fn __cyc_meet(s int, p int, q int) {\n"), (SEARCH, "fn __cyc_look(s int, p int) {\n"), (GROUPS, "fn __cyc_drop(s int, q int, c int) {\n"), (GROUPS, "fn __cyc_step(s int, p int, e int) {\n"),
+                           (GROUPS, "fn __cyc_group(s int, q int) int {\n"), (OBJECTS, "fn __cyc_push(a int, v int) {\n"), (OBJECTS, "fn __cyc_part(s int, n int) int {\n"), (GROUPS, "fn __cyc_join(s int, p int, c int) {\n"), (GROUPS, "fn __cyc_empty(s int, p int, c int) {\n")]:
+            edit(file, head, head + "\t__fuzz_error()\n")
     if plant:
         edit(*plant)
     return std
@@ -135,7 +178,7 @@ def run(a, std, seed, runs, steps):
     out = once(a, std, seed, runs, steps, TEST)
     # The larger structures would take hours in the interpreter, with a whole search at every stop, or
     # with a stop at every reference.
-    if out or a.check or "large" not in std:
+    if out or a.check or ERRORS or "large" not in std:
         return out
     return once(a, std, seed, runs, steps, PLAIN)
 
@@ -148,6 +191,11 @@ def once(a, std, seed, runs, steps, test):
         r = subprocess.run([a.lychee, "test", *a.option, test], capture_output=True, text=True, env=env, timeout=a.timeout)
     except subprocess.TimeoutExpired:
         return "takes too long"
+    if ERRORS and r.returncode == 0 and " 0 failed" in r.stdout:
+        lost = [l.split() for l in r.stdout.splitlines() if l.endswith("lost by errors")]
+        gone, made = sum(int(l[0]) for l in lost), sum(int(l[2]) for l in lost)
+        print(f"  {gone} of {made} objects lost by errors", flush=True)
+        return "" if made and gone * 4 < made else f"too many: {gone} of {made}"
     if r.returncode == 0 and "leaked" not in r.stdout and " 0 failed" in r.stdout:
         return ""
     return (r.stdout + r.stderr).strip() or f"exit code {r.returncode}"
@@ -163,9 +211,13 @@ def main():
     p.add_argument("--timeout", type=int, default=400)
     p.add_argument("--option", action="append", default=[])
     p.add_argument("--lychee", default=LYCHEE)
+    p.add_argument("--errors", action="store_true", help="runtime errors in the middle of steps")
     p.add_argument("--std", help="another library than std/ here")
     a = p.parse_args()
-    global LIBRARY
+    global LIBRARY, ERRORS
+    ERRORS = a.errors
+    if ERRORS:
+        os.environ["CYCLES_ERRORS"] = "1"
     LIBRARY = os.path.abspath(a.std or LIBRARY)
     a.lychee = os.path.abspath(a.lychee)
     bad = 0

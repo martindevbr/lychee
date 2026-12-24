@@ -66,8 +66,7 @@ const __CS_TRY = 328
 // Bytes that the heap has handed out in whole pages, and at how many a search begins
 const __CS_GIVEN = 1096
 const __CS_SOON = 1104
-// The lowest page, and 1 when the search began with signs of garbage
-const __CS_BASE = 1112
+// 1 when the search began with signs of garbage
 const __CS_SIGN = 1120
 // Bytes handed out when the last part of a search was done
 const __CS_SEEN = 1128
@@ -174,6 +173,28 @@ fn __cyc_pass(n int) {
 		__cyc_due(s)
 		__st(s + __CS_BUSY, 0)
 	}
+}
+
+// A runtime error was caught (__try): the answer is `failed`. When it came in the middle of a step, the
+// rest of that step will never be done. Then what is being freed goes on with the next object: nobody
+// can have come by the others. Any other search is given up, and the next one begins anew. What the step
+// had just taken apart may stay allocated, as what the failed code had does.
+fn __cyc_caught(failed int) int {
+	if __cyclic() && failed != 0 {
+		s := __cyc_state()
+		if s != 0 && __ld(s + __CS_BUSY) != 0 {
+			__st(s + __CS_GROWS, 0)
+			__st(s + __CS_ASKED, 0)
+			if __ld(s + __CS_STEP) != 5 {
+				for w in [__CS_LISTS, __CS_WAY, __CS_OPEN, __CS_FOUND, __CS_GROUPS] { __st(s + w + 8, 0) }
+				__cyc_reset(s)
+				__st(s + __CS_STEP, 0)
+			}
+			if __memcheck & 4 != 0 { __many_end() }
+			__st(s + __CS_BUSY, 0)
+		}
+	}
+	return failed
 }
 
 // Whether the stack has room for a step: when it ends, it ends here, where nothing is half done. A server

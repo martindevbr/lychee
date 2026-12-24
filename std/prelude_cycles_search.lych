@@ -53,9 +53,8 @@ fn __cyc_begin(s int, sign int) {
 	last := __ld(s + __CS_PAGES + 8)
 	__st(s + __CS_LAST, last)
 	__st(s + __CS_APARTS, __ld(s + __CS_APART + 8))
-	base := 1 << 62
-	for k in 0..last { base = min(base, __ld(__ld(s + __CS_PAGES) + k * 8)) }
-	__st(s + __CS_BASE, base)
+	// Each page gets its number, from 1 on, twice and one more: so it is no address of entries.
+	for k in 0..last { __st(__ld(__ld(s + __CS_PAGES) + k * 8) + 72, k * 2 + 3) }
 	__cyc_first(s)
 	__st(s + __CS_STEP, 1)
 }
@@ -184,16 +183,12 @@ fn __cyc_count_page(s int, page int) int {
 			}
 			if q & -__PAGE != last {
 				last = q & -__PAGE
-				part = __ld(last + 72)
-				if part == 0 {
-					part = __cyc_part(s, __PAGE >> 2)
-					__st(last + 72, part)
-				}
+				part = __cyc_page_parts(s, last)
 			}
 			e := part + ((q & (__PAGE - 1)) >> 5) * 8
 			w := __ld(e)
 			if w == 0 {
-				w = __CY_MET | __cyc_own(s, p)
+				w = __CY_MET | __cyc_own(p)
 				met += 1
 				if (g >> 32) & 16777215 < 4 { __cyc_push(s + __CS_LISTS, q) }
 			}
@@ -210,7 +205,7 @@ fn __cyc_meet(s int, p int, q int) {
 	e := __cyc_make(s, q)
 	w := __ld(e)
 	if w == 0 {
-		w = __CY_MET | __cyc_own(s, p)
+		w = __CY_MET | __cyc_own(p)
 		__st(s + __CS_MET, __ld(s + __CS_MET) + 1)
 		if __tid(q) < 4 { __cyc_push(s + __CS_LISTS, q) }
 	}
@@ -219,19 +214,35 @@ fn __cyc_meet(s int, p int, q int) {
 
 // ---- whether it is worth to go on ----
 
-// The upper half of an entry for an object that p refers to: how far p is behind the lowest page, in
-// steps of 8 bytes, or 0 when that does not fit.
-fn __cyc_own(s int, p int) int {
-	far := (p - __ld(s + __CS_BASE)) >> 3
-	if far <= 0 || far > 4294967295 { return 0 }
-	return far << 32
+// The upper half of an entry for an object that p refers to: which block p is, as the number of its page
+// from 1 on and its place there in steps of 16 bytes. 0 stands for not known: for blocks outside of
+// pages, and when there are more pages than numbers (64 GB of them).
+fn __cyc_own(p int) int {
+	if !__pages() || __ldb(p - 1) > __PAGED { return 0 }
+	part := __cyc_page_part(p & -__PAGE)
+	if part == 0 { return __cyc_name(__ld((p & -__PAGE) + 72) >> 1, p) }
+	return __cyc_name(__ld(part), p)
 }
 
-// That p, or 0.
+fn __cyc_name(page int, p int) int {
+	if page <= 0 || page >= 1 << 22 { return 0 }
+	return (page << 42) | (((p & (__PAGE - 1)) >> 4) << 32)
+}
+
+// The entry of the object that is named in the upper half of w, or 0 when it is not known. It is found
+// by the list of pages alone, and lies in the entries of that page, whatever w is.
 fn __cyc_owner(s int, w int) int {
-	far := (w >> 32) & 4294967295
-	if far == 0 { return 0 }
-	return __ld(s + __CS_BASE) + (far << 3)
+	page := (w >> 42) & 4194303
+	if page == 0 || page > __ld(s + __CS_LAST) { return 0 }
+	part := __cyc_page_part(__ld(__ld(s + __CS_PAGES) + (page - 1) * 8))
+	if part == 0 { return 0 }
+	return part + ((w >> 33) & 511) * 8
+}
+
+// The object whose entry that is.
+fn __cyc_owner_at(s int, w int) int {
+	page := (w >> 42) & 4194303
+	return __ld(__ld(s + __CS_PAGES) + (page - 1) * 8) + ((w >> 32) & 1023) * 16 + 8
 }
 
 // Goes from 64 objects picked at random to the first object that refers to each, and on from there,
@@ -252,9 +263,9 @@ fn __cyc_held(s int) bool {
 		}
 		from := __ld(seen + 8)
 		held := false
-		while p != 0 && steps > 0 {
+		e := __cyc_entry(s, p)
+		while steps > 0 {
 			steps -= 1
-			e := __cyc_entry(s, p)
 			w := 0
 			if e != 0 { w = __ld(e) }
 			// A free one, or another one by now, says nothing against it.
@@ -265,7 +276,10 @@ fn __cyc_held(s int) bool {
 			if w & __CY_OPEN != 0 { break }
 			__st(e, w | __CY_OPEN)
 			__cyc_push(seen, e)
-			p = __cyc_owner(s, w)
+			// Whose owner is not known may be garbage.
+			e = __cyc_owner(s, w)
+			if e == 0 { break }
+			p = __cyc_owner_at(s, w)
 		}
 		if held {
 			// Who comes this way again is done.
@@ -325,7 +339,7 @@ fn __cyc_use_page(s int, page int) int {
 	types := __types
 	b := page + 128
 	end := __cyc_page_end(page)
-	part := __ld(page + 72)
+	part := __cyc_page_part(page)
 	work := 16
 	while b < end {
 		h := __ld(b)
@@ -398,7 +412,7 @@ fn __cyc_lead(s int, n int) int {
 			if __pages() && c <= __PAGED {
 				if q & -__PAGE != last {
 					last = q & -__PAGE
-					part = __ld(last + 72)
+					part = __cyc_page_part(last)
 				}
 				if part == 0 { continue }
 				e = part + ((q & (__PAGE - 1)) >> 5) * 8
