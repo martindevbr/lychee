@@ -155,7 +155,6 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 		error(c, pos, "E012", "`or` takes all of the condition after it as its default", "put parentheses around it: `(value or default) == other`")
 		return ck_bad(pos)
 	}
-	if v := _or_optional(c, e, d, pos) { return v }
 	match e.k {
 		TeCall(n, args) {
 			if n == "__map_get" {
@@ -195,38 +194,6 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 	}
 	error(c, pos, "E020", "`or` needs an optional, a map lookup or a fallible call on its left, got ${show(c, t)}", "for booleans use `||`")
 	return te_at(tree.TeOr(e, d, false), t, pos)
-}
-
-// `e or none`, or another optional after the `or`: the value stays an optional. None for every other default.
-fn _or_optional(c Ck, e tree.TE, d tree.TE, pos int) ?tree.TE {
-	tt := c.tt
-	t := e.ty
-	if t == tree.TY_ERR || t == tree.TY_VOID { return none }
-	if tree.tt_is_opt(tt, t) {
-		if d.ty != t || is_fallible_call(c, e) || is_lookup(e) { return none }
-		return te_at(tree.TeOr(e, d, false), t, pos)
-	}
-	if d.ty != tree.TY_NONE && !(tree.tt_is_opt(tt, d.ty) && tt.a[d.ty] == t) { return none }
-	if is_lookup(e) {
-		found := found_in(c, e, t) or return none
-		if d.ty == tree.TY_NONE { return found }
-		return te_at(tree.TeOr(found, d, false), d.ty, pos)
-	}
-	if !is_fallible_call(c, e) { return none }
-	opt := tree.tt_opt(tt, t)
-	if box_of(t) == "" { return te_at(tree.TeOr(e, d, true), opt, pos) }
-	// { #ok := true; #v := e catch # { #ok = false; 0 }; if #ok { #v } else { d } }
-	at := fn(k Uk) U { return U{k: k, pos: pos} }
-	ok := at(UIdent("#ok"))
-	zero := at(UDone(te_at(tree.TeInt(0), t, pos)))
-	failed := [US{k: UsAssign(ok, at(UBool(false))), pos: pos}, US{k: UsExpr(zero), pos: pos}]
-	value := US{k: UsIf(ok, [US{k: UsExpr(at(UIdent("#v"))), pos: pos}], [US{k: UsExpr(at(UDone(d))), pos: pos}]), pos: pos}
-	ck_push(c)
-	body := [ck_stmt(c, US{k: UsLet("#ok", none, at(UBool(true))), pos: pos})]
-	append(body, ck_stmt(c, US{k: UsLet("#v", none, at(UCatch(at(UDone(e)), "#e", failed))), pos: pos}))
-	append(body, tree.TS{k: tree.TsExpr(ck_branch(c, value, opt, pos)), pos: pos})
-	pop(c)
-	return te_at(tree.TeBranch(tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), body, []), pos: pos}), opt, pos)
 }
 
 // `error_of(f(x))` is the message of the error of f(x), or none:

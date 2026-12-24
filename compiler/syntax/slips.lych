@@ -30,7 +30,7 @@ fn slips(src str, diags []Diag) {
 			continue
 		}
 		if s.k < 0 { continue }
-		if _ternary(s) || _comprehension(s) || _default(s) || _receiver(s) || _range(s) || _dots(s) || _switch(s) || _python(s) { continue }
+		if _ternary(s) || _if_value(s) || _comprehension(s) || _default(s) || _receiver(s) || _range(s) || _dots(s) || _switch(s) || _python(s) { continue }
 	}
 }
 
@@ -156,6 +156,25 @@ fn _operand(t Tok) bool {
 	return t.kind == TK_IDENT || t.kind == TK_INT || t.kind == TK_FLOAT || t.kind == TK_CHAR || t.kind == TK_STR || is(t, "(") || is(t, "!")
 }
 
+// The first token of the value that ends before token q: it stands behind what assigns, an open bracket, a comma or a word.
+fn _start(s _Slip, q int) int {
+	from := q
+	depth := 0
+	while from > 0 {
+		t := s.toks[from - 1]
+		if t.line != s.d.line || t.kind == TK_NL { break }
+		if is(t, ")") || is(t, "]") || is(t, "}") { depth += 1 }
+		if is(t, "(") || is(t, "[") || is(t, "{") {
+			if depth == 0 { break }
+			depth -= 1
+		}
+		if depth == 0 && (t.kind == TK_KW && t.text != "true" && t.text != "false" && t.text != "none" || is(t, "=") || is(t, ":=") || is(t, ",") || is(t, ";") || is(t, "=>") || is(t, "+=") || is(t, ":")) { break }
+		if t.kind == TK_STR && _operand(s.toks[from]) { break }
+		from -= 1
+	}
+	return from
+}
+
 // `c ? a : b`
 fn _ternary(s _Slip) bool {
 	line := s.d.line
@@ -172,26 +191,42 @@ fn _ternary(s _Slip) bool {
 			break
 		}
 	}
-	// Where the condition starts: behind what assigns, an open bracket, a comma or a word.
-	from := q
-	depth := 0
-	while from > 0 {
-		t := s.toks[from - 1]
-		if t.line != line || t.kind == TK_NL { break }
-		if is(t, ")") || is(t, "]") || is(t, "}") { depth += 1 }
-		if is(t, "(") || is(t, "[") || is(t, "{") {
-			if depth == 0 { break }
-			depth -= 1
-		}
-		if depth == 0 && (t.kind == TK_KW && t.text != "true" && t.text != "false" && t.text != "none" || is(t, "=") || is(t, ":=") || is(t, ",") || is(t, ";") || is(t, "=>") || is(t, "+=") || is(t, ":")) { break }
-		if t.kind == TK_STR && _operand(s.toks[from]) { break }
-		from -= 1
+	from := _start(s, q)
+	return _choice(s, "there is no `c ? a : b`", _Choice{from: from, end: end, cond: [from, q], a: [q + 1, colon], b: [colon + 1, end]})
+}
+
+// `if c { a } else { b }` in the place of a value, and `a if c else b`.
+fn _if_value(s _Slip) bool {
+	k := s.k
+	msg := "`if` is a statement and gives no value"
+	if !_word(s, k, "if") || k == 0 || s.toks[k - 1].line != s.d.line { return false }
+	open := _until(s, k + 1, t => is(t, "{") || t.kind == TK_KW)
+	if _word(s, open, "else") {
+		from := _start(s, k)
+		if from == k { return false }
+		end := _until(s, open + 1, t => false)
+		return _choice(s, "there is no `a if c else b`", _Choice{from: from, end: end, cond: [k + 1, open], a: [from, k], b: [open + 1, end]})
 	}
-	cond := _text(s, from, q)
-	a := _text(s, q + 1, colon)
-	b := _text(s, colon + 1, end)
-	msg := "there is no `c ? a : b`"
-	if cond == "" || a == "" || b == "" || any(s.toks[q + 1..end], t => is(t, "?")) { return _say(s, msg, "`if` is a statement: declare the variable above, then assign it in the blocks of `if c { } else { }`", []) }
+	if !_sym(s, open, "{") { return false }
+	shut := _until(s, open + 1, t => false)
+	if !_sym(s, shut, "}") || !_word(s, shut + 1, "else") || !_sym(s, shut + 2, "{") { return false }
+	end := _until(s, shut + 3, t => false)
+	if !_sym(s, end, "}") { return false }
+	return _choice(s, msg, _Choice{from: k, end: end + 1, cond: [k + 1, open], a: [open + 1, shut], b: [shut + 3, end]})
+}
+
+// A choice of two values: where it stands and its parts, each as the index of its first token and that behind its last.
+struct _Choice { from int  end int  cond []int  a []int  b []int }
+
+// Says how to write it with statements.
+fn _choice(s _Slip, msg str, c _Choice) bool {
+	line := s.d.line
+	from := c.from
+	end := c.end
+	cond := _text(s, c.cond[0], c.cond[1])
+	a := _text(s, c.a[0], c.a[1])
+	b := _text(s, c.b[0], c.b[1])
+	if cond == "" || a == "" || b == "" || any(s.toks[c.a[0]..end], t => is(t, "?")) { return _say(s, msg, "`if` is a statement: declare the variable above, then assign it in the blocks of `if c { } else { }`", []) }
 	lead := from - 1
 	first := from
 	while first > 0 && s.toks[first - 1].line == line && s.toks[first - 1].kind != TK_NL { first -= 1 }
@@ -216,12 +251,12 @@ fn _ternary(s _Slip) bool {
 	if declares { name = target }
 	start := ""
 	then := ""
-	if _plain(s, colon + 1, end) {
+	if _plain(s, c.b[0], c.b[1]) {
 		start = "${name} := ${b}"
 		then = "if ${cond} { ${name} = ${a} }"
-	} else if _plain(s, q + 1, colon) {
+	} else if _plain(s, c.a[0], c.a[1]) {
 		start = "${name} := ${a}"
-		then = "if ${_not(s, from, q, cond)} { ${name} = ${b} }"
+		then = "if ${_not(s, c.cond[0], c.cond[1], cond)} { ${name} = ${b} }"
 	} else {
 		return _say(s, msg, "`if` is a statement: declare `${name}` above with a value of its type, then `if ${cond} { ${name} = ${a} } else { ${name} = ${b} }`", [])
 	}

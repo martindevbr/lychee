@@ -2051,6 +2051,7 @@ t.lych:4:27 E010 unknown name 'url' | fix: declare it first: `url := value`
 t.lych:4:9 E011 unknown function 'http_fetch' | fix: add `import "std/http"`
 === 1 "test \"for over a channel stops when it is closed\" {\n\tc := make(chan str)\n\tfor w in [\"a\", \"b\", \"c\"] { send(c, w) }\n\tclose(c)\n\tgot := make([]str, 0)\n\tfor w in c { append(got, w) }\n\tassert got == [\"a\", \"b\", \"c\"]\n\tassert (recv(c) or none) == \"none\"\n}\n\nfn state_name(s State) str {\n\tname := \"\"\n\tmatch s {\n\t\tTodo { name = \"todo\" }\n\t\tDoing { name = \"doing\" }\n\t\tDone { name = \"done\" }\n\t}\n\treturn c\n}\n\n"
 t.lych:11:1 E014 unknown type 'State' | fix: define `struct State { ... }`
+t.lych:8:21 E012 default value: expected str, got none | fix: only optional types accept none; declare the type as ?str
 t.lych:18:9 E010 unknown name 'c' | fix: did you mean `s`?
 === 1 "fn total_of(k map[str][]str) bool {\n\treturn sum(map(keys(m), k => m[k]))\n}\n\n"
 t.lych:2:22 E010 unknown name 'm' | fix: did you mean `k`?
