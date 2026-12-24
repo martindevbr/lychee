@@ -192,6 +192,9 @@ fn _real(vm Vm, w []int) int {
 	}
 	if n == 1 || n == 44 {
 		if !_pointer(vm, c, 1, a[2], VU_READ_MANY) { return VE_FAULT }
+		// A pipe that is ready takes 4096 bytes at once; more could wait, and all threads with it. (lseek
+		// answers -29, "no place in it", for a pipe.)
+		if n == 1 && a[2] > 4096 && host_call(8, [a[0], 0, 1, 0, 0, 0], vm.mem, 0) == -29 { a[2] = 4096 }
 		if n == 44 && a[4] != 0 && !_pointer(vm, c, 4, a[5], VU_READ_MANY) { return VE_FAULT }
 		return _patient(vm, c, true)
 	}

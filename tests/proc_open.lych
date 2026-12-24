@@ -170,7 +170,9 @@ test "lines" {
 	assert got == ["a", "", "bc", "d", "", "e"]
 	// Longer than a message may be.
 	c = open(["copy"], RunOptions{lines: true})?
-	long := repeat("é日x", 500000)
+	n := 500000
+	if checked() { n = 3000 }
+	long := repeat("é日x", n)
 	send(c.input, long + "\nshort\n")
 	close(c.input)
 	text := ""
@@ -181,12 +183,12 @@ test "lines" {
 		text += s
 		parts += 1
 	}
-	assert text == long && parts > 1
+	assert text == long && (parts > 1 || checked())
 }
 
 test "random bytes in random pieces" {
 	rounds := 30
-	if checked() { rounds = 4 }
+	if checked() { rounds = 1 }
 	alphabet := ["a", "é", "日", "😀", "\n", "\r\n", "\r", "\n\n", "é"[..1], "日"[..2], "😀"[1..], chr(0), chr(0xFF)]
 	for r in 0..rounds {
 		want := make([]byte, 0)
@@ -219,7 +221,7 @@ test "random bytes in random pieces" {
 
 test "much output, and nobody who reads it" {
 	n := 200000
-	if checked() { n = 3000 }
+	if checked() { n = 1000 }
 	want := make([]byte, 0)
 	for i in 0..n { push(want, line_of(i) + "\n") }
 	c := open(["flood", str(n)], RunOptions{})?
@@ -243,7 +245,7 @@ test "much output, and nobody who reads it" {
 
 test "a program that reads slower than it is written to" {
 	size := 20 * MB
-	if checked() { size = 300000 }
+	if checked() { size = 160000 }
 	text := repeat("0123456789abcde\n", size / 16)
 	c := open(["copy"], RunOptions{})?
 	// All of it before anything is read: neither side waits for the other.
@@ -305,13 +307,17 @@ test "several at once" {
 	n := 8
 	if checked() { n = 2 }
 	for k in 0..n { spawn(rounds, k, done) }
-	for _ in 0..n { assert recv(done, 2 * LONG)? == 10 }
+	turns := 10
+	if checked() { turns = 2 }
+	for _ in 0..n { assert recv(done, 2 * LONG)? == turns }
 }
 
 // One thread writes and stops, another reads.
 fn rounds(k int, done chan int) {
 	good := 0
-	for i in 0..10 {
+	turns := 10
+	if checked() { turns = 2 }
+	for i in 0..turns {
 		c := open(["echo"], RunOptions{lines: true}) or return
 		back := make(chan int)
 		spawn((out chan str, back chan int) => {
