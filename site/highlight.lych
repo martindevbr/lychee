@@ -165,6 +165,12 @@ fn looks_like_lychee(text str) !bool {
 	return regex_match(re, text)
 }
 
+// The same for a list of functions with what they do: `gzip(data str) str`.
+fn looks_like_calls(text str) !bool {
+	re := regex_compile("(^|\n)(\\w+(\\[\\w+\\])?\\([^)\n]*\\) ?[!?\\[\\]\\w]* |struct |enum )")?
+	return regex_match(re, text)
+}
+
 test "highlight" {
 	assert highlight("x := \"a\${f(1)}\"") == "x <span class=\"t-op\">:=</span> <span class=\"t-str\">\"</span><span class=\"t-str\">a</span><span class=\"t-punc\">\${</span><span class=\"t-call\">f</span>(<span class=\"t-num\">1</span>)<span class=\"t-punc\">}</span><span class=\"t-str\">\"</span>"
 }

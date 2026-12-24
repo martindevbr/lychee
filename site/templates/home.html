@@ -14,15 +14,15 @@
 <div class="hero-text">
 <h1>A language for AI agents to&nbsp;write</h1>
 <p>Lychee is a small compiled language. A model that has never seen it reads a specification of about 2,600 tokens and writes working programs. For each mistake, the compiler names the change to make.</p>
-<p>It is for people who let a coding agent build their tools and servers, and want one small executable at the end.</p>
+<p>It is for people who let a coding agent build their tools and servers, and want one small executable for Windows or Linux at the end.</p>
 <p class="actions"><a class="button" href="#install">Install</a> <a href="docs/tour.html">Tour of the language</a></p>
 </div>
 <div class="fruit">
 <div class="fruit-round">
 {{{fruit_flesh}}}
-<div class="fruit-code">{{{hero_program}}}</div>
+<div class="fruit-code" data-source="{{hero_source}}">{{{hero_program}}}</div>
 {{{fruit_rind}}}
-<div class="fruit-said">
+<div class="fruit-said" tabindex="-1">
 <div><b>lychee run total.lych</b></div>
 <div class="err">{{hero_error}}</div>
 <div class="fix">fix: {{hero_fix}}</div>
@@ -30,7 +30,7 @@
 <div>{{hero_output}}</div>
 </div>
 </div>
-<p class="fruit-acts"><button type="button" class="replay" hidden>Play again</button><a href="{{hero_link}}">Open in the playground</a></p>
+<p class="fruit-acts"><button type="button" class="own primary" hidden>Run it yourself</button><button type="button" class="replay" hidden>Play again</button><a href="{{hero_link}}">Open in the playground</a></p>
 </div>
 </div>
 </section>
@@ -61,10 +61,20 @@
 <h2>A whole website in {{guestbook_lines}} lines</h2>
 <p>This guestbook has a page, a form and a database. What the program does not mention is there too: <code>std/web</code> puts a token in the form and refuses a post without it, the template escapes what visitors write, and the database survives a crash.</p>
 <p><code>lychee build</code> makes one executable of {{guestbook_size}}&nbsp;KB with all of it inside. There is nothing to install beside it.</p>
-<p><a href="docs/tutorial.html">Tutorial: a shared shopping list</a><br><a href="docs/modules-web.html">std/web</a></p>
+<p class="ways"><a href="docs/tutorial.html">Tutorial: a shared shopping list</a> <a href="docs/modules-web.html">std/web</a></p>
 </div>
 <div class="program tall"><pre><code>{{{guestbook}}}</code></pre></div>
 </div>
+</section>
+
+<section class="wrap split" id="search-program">
+<div>
+<h2>The search of this site is a Lychee program</h2>
+<p><code>lychee build --target wasm</code> makes programs for the browser. The one that searches the documentation is {{search_size}}&nbsp;KB compressed. It reads the index, ranks the sections and writes the results into the page.</p>
+<p>Here is the part that ranks. The <a href="https://github.com/martindevbr/lychee/tree/main/site/browser">whole program</a> has {{search_lines}} lines, and what makes these pages out of the documents is <a href="https://github.com/martindevbr/lychee/blob/main/site/build.lych">written in Lychee</a> too.</p>
+<p class="ways"><button type="button" class="open-search">Open the search</button> <a href="docs/wasm.html">Lychee as WebAssembly</a></p>
+</div>
+<div class="program tall"><pre><code>{{{search_code}}}</code></pre></div>
 </section>
 
 <section class="wrap split flip">
@@ -92,7 +102,7 @@
 <pre class="terminal"><code><b>lychee run main.lych</b>
 {{shop_output}}</code></pre></figure>
 </div>
-<p>A package can also be a git repository. <code>lychee add github.com/user/repo@v1.2.0</code> pins its commit and its hash, and a build never uses the network. <a href="docs/reference.html#packages-from-git">Packages from git</a></p>
+<p>A package can also be a git repository. <code class="long">lychee add github.com/user/repo@v1.2.0</code> pins its commit and its hash, and a build never uses the network. <a href="docs/reference.html#packages-from-git">Packages from git</a></p>
 </section>
 
 <section class="wrap board" id="scoreboard">

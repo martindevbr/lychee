@@ -161,7 +161,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
-| playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
+| playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
 | proof/facts | 250 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
@@ -480,19 +480,24 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `site/` | Lines | What it is |
 |---|---|---|
+| browser/find | 120 | Which sections of the documentation answer a question, and the marks in their text |
+| browser/index | 160 | The index of the search as a file: site/search.lych writes it when the site is built, and the program in the page (search.lych beside this) reads it |
+| browser/search | 80 | The search of the documentation |
 | build | 120 | Builds the website of Lychee: the home page, the playground and the documentation, all from files of this repository |
 | contents | 90 | What is on the site: the pages of the documentation and the examples of the playground |
-| documents | 240 | The documentation: Markdown files of the repository as pages, with the menu and the contents of each page |
+| documents | 260 | The documentation: Markdown files of the repository as pages, with the menu and the contents of each page |
 | files | 70 | Files, directories and programs, as the generator of the site uses them |
 | frame | 100 | The site as it is built, and the frame that all of its pages have in common |
-| highlight | 170 | Colors Lychee source when the site is built, with the classes that static/lychee.js gives in the editor, so that a page is readable without JavaScript and ... |
-| home | 180 | The home page |
+| highlight | 180 | Colors Lychee source when the site is built, with the classes that static/lychee.js gives in the editor, so that a page is readable without JavaScript and ... |
+| home | 200 | The home page |
 | markdown/blocks | 540 | The blocks of a Markdown text: paragraphs, headings, lists, quotes, code, HTML and tables |
 | markdown/inline | 560 | What stands inside a paragraph: emphasis, code, links, pictures and HTML |
 | markdown/markdown | 180 | Markdown to HTML: CommonMark with the tables of GitHub. import "markdown" |
 | markdown/markdown_tests | 70 | Markdown to HTML: one case for each rule that a document of ours uses or that went wrong once, text of strangers, and texts that would take for ever if a ... |
 | markdown/text | 260 | The signs of a text: escapes, entities, tags of HTML, and which signs are letters, spaces and punctuation |
+| notes | 100 | Blocks of code that explain: a call or a command at the left, what it does at the right |
 | palettes | 110 | Reads a palette of the site and refuses one that is incomplete or hard to read |
-| search | 170 | The index of the search over the documentation, which static/search.js reads |
+| search | 150 | Makes the index of the search over the documentation, which the program of the search reads in the page (browser/) |
+| wasm | 50 | Programs in Lychee as files of the site: what `lychee build --target wasm` writes, without the parts that only an error report needs |
 
 <!-- end of map -->

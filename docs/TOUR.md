@@ -1,8 +1,10 @@
 # The language in five minutes
 
-The complete specification is [SPEC.md](../SPEC.md). This is the short tour.
+This page shows most of the language in short programs. The [specification](../SPEC.md) has all of it.
 
-**Values and types.** `int` (64-bit), `float`, `byte`, `bool`, `str`, lists `[]T`, maps `map[K]V`, optionals `?T`, structs and enums. Locals are declared with `:=` and their type is inferred.
+## Values and types
+
+`int` (64-bit), `float`, `byte`, `bool`, `str`, lists `[]T`, maps `map[K]V`, optionals `?T`, structs and enums. Locals are declared with `:=` and their type is inferred.
 
 ```
 struct Item {
@@ -15,9 +17,13 @@ append(items, Item{name: "gears", qty: 1})
 label := "we have ${len(items)} kinds of item"
 ```
 
-**Control flow.** `if`, `while`, `for x in list`, `for i, x in list`, `for i in 0..n`, `break`, `continue`.
+## Control flow
 
-**Errors are part of the signature.** A `!` before the return type marks a function that can fail. The compiler refuses any call that ignores the error.
+`if`, `while`, `for x in list`, `for i, x in list`, `for i in 0..n`, `break`, `continue`.
+
+## Errors are part of the signature
+
+A `!` before the return type marks a function that can fail. The compiler refuses any call that ignores the error.
 
 ```
 fn parse_item(line str) !Item {
@@ -38,7 +44,9 @@ c := parse_int(text) catch e {         // handle it here
 }
 ```
 
-**No null.** A value that may be absent has type `?T`, and the compiler requires it to be unwrapped before use.
+## No null
+
+A value that may be absent has type `?T`, and the compiler requires it to be unwrapped before use.
 
 ```
 fn find_item(items []Item, name str) ?Item {
@@ -55,7 +63,9 @@ if it := find_item(items, "bolts") { println(it.qty) }
 qty := (find_item(items, "screws") or Item{}).qty
 ```
 
-**Enums carry data and `match` must cover every case.** Forgetting a variant is a compile error that lists the missing ones.
+## Enums carry data, and `match` covers every case
+
+Forgetting a variant is a compile error that lists the missing ones.
 
 ```
 enum Shape {
@@ -73,7 +83,9 @@ fn area(s Shape) float {
 }
 ```
 
-**Maps** keep insertion order, and a missing key is handled with the same `or` used for errors and optionals.
+## Maps
+
+They keep insertion order, and a missing key is handled with the same `or` used for errors and optionals.
 
 <!-- given: text str -->
 ```
@@ -84,7 +96,9 @@ for word in split(text, " ") {
 for word, n in count { println("${word}: ${n}") }
 ```
 
-**Every value has a text form.** `println(x)` and `"${x}"` work on structs, enums, lists, maps and optionals without any formatting code, which keeps debugging output and test messages short.
+## Every value has a text form
+
+`println(x)` and `"${x}"` work on structs, enums, lists, maps and optionals without any formatting code, which keeps debugging output and test messages short.
 
 <!-- given: items []Item, count map[str]int -->
 ```
@@ -92,7 +106,9 @@ println(items)        // [Item{name: "nuts", qty: 4}, Item{name: "bolts", qty: 9
 println(count)        // {"to": 2, "be": 2}
 ```
 
-**Tests live next to the code** and run with `lychee test`.
+## Tests live next to the code
+
+They run with `lychee test`.
 
 ```
 test "parse" {
@@ -101,15 +117,21 @@ test "parse" {
 }
 ```
 
-**Standard modules.** The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers, threads and channels) is always available. `std/fs` reads, writes and lists files. `std/json` converts any value to JSON and back (`json_decode[User](text)?`, `json_encode(v)`), and reads form text into structs. `std/http` has a server (a simple blocking form, and `http_serve`, which answers on every processor with keep-alive), with https if you want it, and a client for http and https. `std/web` adds forms, sessions and templates for websites, `std/ws` WebSockets, `std/net` plain connections, `std/db` a database in one file. There are modules for dates and time zones, CSV, zip and gzip, regular expressions, exact decimals, matrices and more ([the list](MODULES.md)). `run` and `start` run other programs. On Windows, any function of a DLL can be declared and called directly:
+## Standard modules
+
+The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers, threads and channels) is always available. `std/fs` reads, writes and lists files. `std/json` converts any value to JSON and back (`json_decode[User](text)?`, `json_encode(v)`), and reads form text into structs. `std/http` has a server (a simple blocking form, and `http_serve`, which answers on every processor with keep-alive), with https if you want it, and a client for http and https. `std/web` adds forms, sessions and templates for websites, `std/ws` WebSockets, `std/net` plain connections, `std/db` a database in one file. There are modules for dates and time zones, CSV, zip and gzip, regular expressions, exact decimals, matrices and more ([the list](MODULES.md)). `run` and `start` run other programs. On Windows, any function of a DLL can be declared and called directly:
 
 ```
 extern "kernel32.dll" fn Sleep(ms int)
 ```
 
-**Forms from other languages are accepted.** A model writes a new language by analogy with the ones it knows, and every rejected habit costs a full step of an agent session. So the compiler takes `let x = 1`, `fn f(a: int) -> int`, `xs.push(v)`, `s.len()`, `for cond { }`, `x++`, `nil`, `and`/`not`, `"n=" + n` and `Shape.Circle(1.0)` and treats them as their Lychee form. The specification teaches only the canonical form.
+## Forms from other languages are accepted
 
-**Threads share nothing.** `spawn(f, x)` runs `f(x)` on a new thread with a copy of `x`; channels carry copies between threads, and `select` waits for several of them. No value is ever reachable from two threads, so there are no data races and no locks, and reference counting stays cheap.
+A model writes a new language by analogy with the ones it knows, and every rejected habit costs a full step of an agent session. So the compiler takes `let x = 1`, `fn f(a: int) -> int`, `xs.push(v)`, `s.len()`, `for cond { }`, `x++`, `nil`, `and`/`not`, `"n=" + n` and `Shape.Circle(1.0)` and treats them as their Lychee form. The specification teaches only the canonical form.
+
+## Threads share nothing
+
+`spawn(f, x)` runs `f(x)` on a new thread with a copy of `x`; channels carry copies between threads, and `select` waits for several of them. No value is ever reachable from two threads, so there are no data races and no locks, and reference counting stays cheap.
 
 ```
 struct Part {
@@ -135,7 +157,9 @@ fn main() ! {
 
 A web server on every processor is one call, `http_serve(8080, handle)`, where `handle` is a `fn(Request) Response`. See [examples/server.lych](../examples/server.lych).
 
-**Function literals.** A function is a value: passed by its name or written in place, stored in a struct field, a list or a map. The arrow form takes its types from where it is used, and a literal captures the values it uses from around it.
+## Function literals
+
+A function is a value: passed by its name or written in place, stored in a struct field, a list or a map. The arrow form takes its types from where it is used, and a literal captures the values it uses from around it.
 
 <!-- given: items []Item -->
 ```
@@ -146,7 +170,9 @@ sort_by(items, x => x.qty)
 sort(items, (a, b) => a.name < b.name)
 ```
 
-**Generics.** Functions, structs and enums take type parameters, and calls infer them. Each use is compiled for its types, and a generic function that receives a literal is compiled for that literal, so `map(xs, x => x * 2)` runs as a plain loop.
+## Generics
+
+Functions, structs and enums take type parameters, and calls infer them. Each use is compiled for its types, and a generic function that receives a literal is compiled for that literal, so `map(xs, x => x * 2)` runs as a plain loop.
 
 ```
 struct Pair[A, B] {
@@ -164,7 +190,9 @@ enum Tree[T] {
 }
 ```
 
-**Things that do not exist, on purpose:** classes, methods, interfaces, inheritance, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null. Why interfaces were left out is in [RESEARCH.md](RESEARCH.md).
+## Things that do not exist, on purpose
+
+Classes, methods, interfaces, inheritance, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null. Why interfaces were left out is in [RESEARCH.md](RESEARCH.md).
 
 See [examples/site.lych](../examples/site.lych) for a complete guestbook web application in about 80 lines, and [examples/shapes.lych](../examples/shapes.lych) for enums, maps and floats together.
 

@@ -8,6 +8,8 @@ import "contents.lych"
 import "files.lych"
 import "frame.lych"
 import "highlight.lych"
+import "notes.lych"
+import "browser/index.lych"
 import "search.lych"
 import "markdown"
 
@@ -64,7 +66,7 @@ fn build_documents(site Site) ! {
 	docs := all_docs()?
 	slugs := make(map[str]str)
 	for d in docs { slugs[d.src] = d.slug }
-	index := Index{}
+	index := Gathered{index: Index{}}
 	for i, d in docs {
 		p := markdown.page(read_file(d.src)?, markdown.Options{
 			html: true,
@@ -72,7 +74,7 @@ fn build_documents(site Site) ! {
 			code: (lang, text) => doc_code(site, lang, text),
 			heading: h => doc_heading(h),
 		})
-		text := tables(p.html)
+		text := long_code(tables(p.html))
 		title := d.title
 		for h in p.headings {
 			if h.level == 1 {
@@ -89,7 +91,7 @@ fn build_documents(site Site) ! {
 		write_page(site, look, template_render(embed("templates/document.html"), page)?)?
 	}
 	library(site)?
-	write_file("${site.out}/static/search.json", index_json(index))?
+	write_file("${site.out}/static/search.txt", index_file(index))?
 }
 
 // ---- what a document has otherwise than plain Markdown ----
@@ -135,6 +137,9 @@ fn stop(why str) {
 
 fn doc_code(site Site, lang str, text str) str {
 	code := markdown.trim_lines(text)
+	if lang == "" {
+		if html := noted(code, looks_like_calls(code) or false) { return html }
+	}
 	if lang != "lychee" && (lang != "" || !(looks_like_lychee(code) or false)) {
 		return "<pre><code>${markdown.escape_text(code)}</code></pre>"
 	}
@@ -150,6 +155,19 @@ fn runs_in_browser(site Site, code str) !bool {
 	if regex_match(lacks, code) { return false }
 	write_file("${site.work}/main.lych", code + "\n")?
 	return run([site.lychee, "check", "main.lych"], RunOptions{dir: site.work})?.code == 0
+}
+
+// Code in a line of text stays in one piece, except when it is long.
+fn long_code(html str) str {
+	parts := split(html, "<code>")
+	out := make([]byte, 0)
+	push(out, parts[0])
+	for i in 1..len(parts) {
+		long := !ends_with(parts[i - 1], "<pre>") && len(markdown.plain(parts[i][..max(0, find(parts[i], "</code>"))])) > 26
+		if long { push(out, "<code class=\"long\">") } else { push(out, "<code>") }
+		push(out, parts[i])
+	}
+	return str(out)
 }
 
 // Tables may scroll on their own, and a row that only names a group, like
@@ -230,6 +248,11 @@ fn library(site Site) ! {
 	}
 	look := Sheet{path: "docs/index.html", title: "Documentation · Lychee", root: "../", nav: "docs", sheets: ["docs.css"]}
 	write_page(site, look, template_render(embed("templates/documents.html"), page)?)?
+}
+
+test "long code" {
+	assert long_code("<code>a</code> <code>${repeat("b", 27)}</code>") == "<code>a</code> <code class=\"long\">${repeat("b", 27)}</code>"
+	assert long_code("<pre><code>${repeat("b", 27)}</code></pre>") == "<pre><code>${repeat("b", 27)}</code></pre>"
 }
 
 test "tables" {
