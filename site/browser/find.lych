@@ -1,0 +1,117 @@
+// Which sections of the documentation answer a question, and the marks in their text. Apart from
+// search.lych, so that it is tested without a browser.
+
+import "index.lych"
+
+// What a reader looks up comes before measurements, plans and history.
+const FIRST = ["tour", "spec", "reference", "modules", "tutorial", "install", "ai-agents", "limits"]
+
+fn either(first bool, a int, b int) int {
+	if first { return a }
+	return b
+}
+
+// The words of a text: letters, digits and _, two signs or more.
+fn terms(text str) []str {
+	out := make([]str, 0)
+	s := small(text)
+	from := 0
+	for i in 0..len(s) + 1 {
+		if i < len(s) && (is_letter(s[i]) || is_digit(s[i]) || s[i] == '_') { continue }
+		if i - from >= 2 { append(out, s[from..i]) }
+		from = i + 1
+	}
+	return out
+}
+
+// The sections that have every word, the best first. A word may
+// be unfinished.
+fn find_parts(index Index, words []str) []int {
+	points := make([]int, len(index.parts))
+	for i, w in words {
+		best := points_of(index, w)
+		for k, n in best {
+			missing := n == 0 || i > 0 && points[k] == 0
+			points[k] = either(missing, 0, points[k] + n)
+		}
+	}
+	found := make([]int, 0)
+	for k, p in index.parts {
+		if points[k] == 0 { continue }
+		page := index.pages[p.page]
+		weight := either(p.heading == "", 5, 2)
+		for w in words {
+			points[k] += 5 * likeness(p.heading, w)
+			points[k] += weight * likeness(page.title, w)
+		}
+		first := any(FIRST, s => starts_with(page.slug, s))
+		points[k] += either(first, 20, 0)
+		append(found, k)
+	}
+	sort_by(found, k => -points[k])
+	return found
+}
+
+// What each section gets for one word of the question.
+fn points_of(index Index, word str) []int {
+	best := make([]int, len(index.parts))
+	for k, known in index.words {
+		if !starts_with(known, word) { continue }
+		n := either(known == word, 15, 5)
+		for p in places_of(index.steps[k]) {
+			best[p.part] = max(best[p.part], n + either(p.often, 15, 0))
+		}
+	}
+	return best
+}
+
+// 5 when the text has the word, 2 when one of its words only begins with it.
+fn likeness(text str, word str) int {
+	if find(small(text), word) < 0 { return 0 }
+	all := terms(text)
+	if contains(all, word) { return 5 }
+	return either(any(all, t => starts_with(t, word)), 2, 0)
+}
+
+// The text as HTML, with the places marked that have one of the words.
+fn mark(text str, words []str) str {
+	out := make([]byte, 0)
+	low := small(text)
+	done := 0
+	while true {
+		// The next place; of two words there the longer one.
+		at := len(text)
+		size := 0
+		for w in words {
+			k := find_from(low, w, done)
+			if k >= 0 && (k < at || k == at && len(w) > size) {
+				at = k
+				size = len(w)
+			}
+		}
+		push(out, escape(text[done..at]))
+		if size == 0 { return str(out) }
+		push(out, "<mark>${escape(text[at..at + size])}</mark>")
+		done = at + size
+	}
+	return ""
+}
+
+fn escape(text str) str {
+	return replace(replace(replace(replace(text, "&", "&amp;"), "<", "&lt;"), ">", "&gt;"), "\"", "&quot;")
+}
+
+test "terms and marks" {
+	assert terms("Open a json_decode, v2!") == ["open", "json_decode", "v2"]
+	assert mark("The <Map> of maps", ["map"]) == "The &lt;<mark>Map</mark>&gt; of <mark>map</mark>s"
+}
+
+test "the best first" {
+	i := Index{pages: [Page{slug: "files", title: "Files"}, Page{slug: "tour", title: "Tour"}], words: ["map", "mapped"]}
+	i.parts = [Part{heading: "One"}, Part{heading: "Maps"}, Part{page: 1, heading: "Two"}]
+	i.steps = [steps_of([Place{part: 0}, Place{part: 2, often: true}]), steps_of([Place{part: 1}])]
+	assert find_parts(i, ["map"]) == [2, 0, 1]
+	assert find_parts(i, ["mapp"]) == [1]
+	assert find_parts(i, ["map", "mapp"]) == [1]
+	assert find_parts(i, []) == []
+}

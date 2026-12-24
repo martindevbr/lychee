@@ -1,0 +1,75 @@
+// The search of the documentation. This program runs in the page: site/build.lych builds it with
+// `lychee build --target wasm`, and static/search.js loads it when the search is first opened.
+
+import "std/js"
+import "find.lych"
+import "index.lych"
+
+struct Search {
+	root str // the way to the root of the site
+	index Index
+	ready bool
+	query str
+	hits int // how many are shown
+	chosen int
+}
+
+const MOST = 30
+
+fn main() {
+	s := Search{root: js("return document.documentElement.dataset.root", []), index: Index{}}
+	js_on("searchIndex.then(back, () => back(''))", [], text => {
+		s.index = read_index(text)
+		s.ready = true
+		if len(s.index.parts) == 0 { say("The index did not load. Reload the page to try again.") } else { show(s) }
+	})
+	js_on("const i = document.querySelector('.search input'); i.oninput = () => back(i.value); back(i.value)", [], query => {
+		s.query = query
+		show(s)
+	})
+	js_on("document.querySelector('.search input').onkeydown = e => { if (/^(ArrowUp|ArrowDown|Enter)$/.test(e.key)) { e.preventDefault(); back(e.key) } }", [], key => {
+		if s.hits == 0 { return }
+		if key == "Enter" {
+			js("document.getElementById('hit-' + a[0]).firstChild.click()", ["${s.chosen}"])
+		} else if key == "ArrowDown" {
+			choose(s, (s.chosen + 1) % s.hits)
+		} else {
+			choose(s, (s.chosen + s.hits - 1) % s.hits)
+		}
+	})
+}
+
+fn say(text str) {
+	js("document.querySelector('.found').textContent = a[0]", [text])
+}
+
+fn choose(s Search, k int) {
+	s.chosen = k
+	js("for (const li of document.getElementById('hits').children) { const on = li.id === a[0]; li.setAttribute('aria-selected', on); if (on) li.scrollIntoView({ block: 'nearest' }) } document.querySelector('.search input').setAttribute('aria-activedescendant', a[0])", ["hit-${k}"])
+}
+
+fn show(s Search) {
+	if !s.ready { return }
+	words := terms(s.query)
+	found := find_parts(s.index, words)
+	s.hits = min(len(found), MOST)
+	out := make([]byte, 0)
+	for k in 0..s.hits { push(out, item(s, found[k], k, words)) }
+	js("const l = document.getElementById('hits'); l.innerHTML = a[0]; l.scrollTop = 0", [str(out)])
+	if s.hits > 0 || len(words) == 0 { say("") } else { say("Nothing in the documentation has “${trim(s.query)}”.") }
+	if s.hits > 0 { choose(s, 0) } else { js("document.querySelector('.search input').removeAttribute('aria-activedescendant')", []) }
+}
+
+fn item(s Search, part int, k int, words []str) str {
+	p := s.index.parts[part]
+	page := s.index.pages[p.page]
+	address := "${s.root}docs/${page.slug}.html"
+	name := mark(page.title, words)
+	if p.heading != "" {
+		anchor := p.anchor
+		if anchor == "" { anchor = plain_anchor(p.heading) }
+		address += "#" + anchor
+		name = "${mark(p.heading, words)}</b> <span>${escape(page.title)}</span><b>"
+	}
+	return "<li role=\"option\" id=\"hit-${k}\"><a tabindex=\"-1\" href=\"${escape(address)}\"><b>${name}</b><small>${mark(p.start, words)}</small></a></li>"
+}

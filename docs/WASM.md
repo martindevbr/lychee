@@ -71,6 +71,19 @@ js_on("fetch(a[0]).then(r => r.text()).then(back)", ["/tasks"], text => show(app
 
 Before the loader, a page or a worker may set `LYCHEE = { wasm, args, env, stdin, write, exit, imports }`: the address or the bytes of the module, a list, an object, a text, `write(fd, text)` for output (else it goes to the element with the id `output`, or the console), `exit(code)`, and the functions for `extern`. `wasi`, a function of `{ mem, bytes, base }`, returns calls of WASI that take the place of the ones in the loader; `site/static/files.js` is one, for files in memory. With `LYCHEE = { library: true }` the loader runs nothing by itself, and `LYCHEE.start(options)` runs a program, any number of times.
 
+### The search of the website
+
+The [website](https://martindevbr.github.io/lychee/) searches its documentation with a program in Lychee, [site/browser](../site/browser), which took the place of one in JavaScript. A script of 47 lines opens the box and loads the program. What a visitor pays, compressed, and in Edge with a processor slowed four times and a connection of 1.6 Mbit/s (median of 9 visits to each, in turns, on a computer that was busy with other work: compare the columns, not the milliseconds):
+
+| | JavaScript | Lychee |
+|---|---|---|
+| on every page | 2.5 KB | 1.1 KB |
+| when the search is first opened | 122.0 KB | 122.7 KB |
+| from opening it to the first result | 1,061 ms | 1,101 ms |
+| each letter typed | 82 to 100 ms | 72 to 88 ms |
+
+The code is larger, since every program brings the memory and the texts of the language and the loader; the index is smaller, because the program that reads it can unpack it. A small part does not earn that back: the colours of the editor in the playground stay in JavaScript, where they are 1.0 KB and there at once, against 17 KB and 0.7 seconds later in Lychee, although Lychee colours a long program in 3.9 ms and JavaScript in 6.4.
+
 ## Size and speed
 
 Bytes of the module, with function names and the table for traces, against the Windows executable:

@@ -1,0 +1,48 @@
+// Programs in Lychee as files of the site: what `lychee build --target wasm` writes, without the
+// parts that only an error report needs.
+
+import "std/fs"
+import "files.lych"
+import "frame.lych"
+
+// The search: static/search.wasm, and static/run.js, which starts it.
+fn build_search(site Site) ! {
+	call([site.lychee, "build", "--target", "wasm", "site/browser/search.lych", "-o", "${site.work}/search.wasm"], "", 0)?
+	write_file("${site.out}/static/search.wasm", without_lines(read_file("${site.work}/search.wasm")?))?
+	write_file("${site.out}/static/run.js", without_remarks(read_file("std/os_wasm.js")?))?
+}
+
+// A module without its custom section `lychee`, the table of lines for error reports. The names of
+// the functions stay: the loader finds out with them that main is over and js_on goes on.
+fn without_lines(module str) str {
+	out := make([]byte, 0)
+	push(out, module[..8])
+	i := 8
+	while i < len(module) {
+		// The kind, the size in groups of seven bits, and as many bytes.
+		k := i + 1
+		size := 0
+		weight := 1
+		while true {
+			group := int(module[k])
+			size += group % 128 * weight
+			weight *= 128
+			k += 1
+			if group < 128 { break }
+		}
+		if !(module[i] == 0 && starts_with(module[k..], "\x06lychee")) { push(out, module[i..k + size]) }
+		i = k + size
+	}
+	return str(out)
+}
+
+// JavaScript without the lines that are only a remark. The files in the repository have them.
+fn without_remarks(source str) str {
+	return join(filter(lines(source), l => !starts_with(trim(l), "//")), "\n") + "\n"
+}
+
+test "without lines" {
+	head := "\0asm\x01\0\0\0"
+	assert without_lines(head + "\x01\x02ab" + "\0\x09\x06lycheexy" + "\0\x05\x04name" + "\x0a\x81\x01" + repeat("c", 129)) == head + "\x01\x02ab" + "\0\x05\x04name" + "\x0a\x81\x01" + repeat("c", 129)
+	assert without_remarks("// a\nx // b\n  // c\ny") == "x // b\ny\n"
+}
