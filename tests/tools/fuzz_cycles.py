@@ -125,10 +125,15 @@ def variant(base, name, pace, plant=None):
     return std
 
 
+def large(pace):
+    return "_large" if 100 < pace[0] < 1 << 30 else ""
+
+
 def run(a, std, seed, runs, steps):
     out = once(a, std, seed, runs, steps, TEST)
-    # The larger structures would take hours in the interpreter, and with a whole search at every stop.
-    if out or a.check or "whole" in std:
+    # The larger structures would take hours in the interpreter, with a whole search at every stop, or
+    # with a stop at every reference.
+    if out or a.check or "large" not in std:
         return out
     return once(a, std, seed, runs, steps, PLAIN)
 
@@ -167,7 +172,7 @@ def main():
             for k, (what, *plant) in enumerate(PLANTED):
                 found = ""
                 for n, pace in enumerate(([PACES[7], PACES[6]] if 'a few' in what else [PACES[1], PACES[3], PACES[4], PACES[5], PACES[6]])):
-                    std = variant(base, f"p{k}_{n}", pace, plant)
+                    std = variant(base, f"p{k}_{n}{large(pace)}", pace, plant)
                     found = run(a, std, a.seed, a.runs, a.steps)
                     if found:
                         break
@@ -175,7 +180,7 @@ def main():
                 bad += not found
         else:
             for n, pace in enumerate(PACES[6:7] if a.check else PACES):
-                out = run(a, variant(base, f"s{n}{'_whole' if pace[0] > 1 << 30 and pace[2] else ''}", pace), a.seed, a.runs, a.steps)
+                out = run(a, variant(base, f"s{n}{large(pace)}", pace), a.seed, a.runs, a.steps)
                 print(f"{f'steps of {pace[0]}' if pace[2] else 'a few objects'}{', early end' if pace[1] else ''}: {out or f'{a.runs} graphs of {a.steps} steps'}", flush=True)
                 bad += bool(out)
     print("faults:", bad)

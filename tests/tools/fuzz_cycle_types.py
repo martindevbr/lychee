@@ -197,7 +197,7 @@ class Program:
         if recursive:
             n = recursive[0][0]
             out += [f"\tlast := new_{s}(5)", f"\tfor k in 0..3 {{", f"\t\tx := new_{s}(k)", f"\t\tlast.{n} = x", f"\t\tif k == 2 {{ x.{n} = {s.lower()}0 }}", "\t\tlast = x", "\t}", f"\t{s.lower()}0.{n} = last"]
-            out += [f"\tturn := new_{s}(6)", "\tfor k in 0..3 {", f"\t\tif k == 1 {{ turn.{n} = {s.lower()}1 }}", f"\t\tif k == 0 {{ {s.lower()}1.{n} = turn }}", "\t}"]
+            out += [f"\tturn := {s}{{id: 6{''.join(f', {n}: {self.empty(t)}' for n, t in self.fields[s])}}}", "\tfor k in 0..3 {", f"\t\tif k == 1 {{ turn.{n} = {s.lower()}1 }}", f"\t\tif k == 0 {{ {s.lower()}1.{n} = turn }}", "\t}"]
         out += ["\tfor f in all { total += f() }", "\treturn total", "}"]
         return "\n".join(out)
 

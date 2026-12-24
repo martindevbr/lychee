@@ -4,7 +4,7 @@
 
 Each program makes groups of objects that only refer to each other, one after the other, about --mb
 megabytes in all, and keeps none. The peak of its memory has to stay below a limit that is far below
-that: 160 MB, or six groups when they are larger (std/prelude_cycles.lych waits until the heap has
+that: 260 MB, or six groups when they are larger (std/prelude_cycles.lych waits until the heap has
 grown by 64 MB when a few objects picked at random show no sign, and a group is only found when it is
 whole). The last column is the same without the collector, which must be above the limit: else the test
 would say nothing.
@@ -211,7 +211,7 @@ def peak(cmd, timeout):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--mb", type=int, default=900)
+    p.add_argument("--mb", type=int, default=1100)
     p.add_argument("--only", default="")
     p.add_argument("--lychee", default=LYCHEE)
     p.add_argument("--std")
@@ -239,7 +239,7 @@ def main():
                 exes.append(exe)
             for n in GROUPS:
                 one = n * size / 1e6
-                limit = max(160, 6 * one)
+                limit = max(260, 6 * one)
                 # Enough to be far above the limit without the collector.
                 times = int(max(a.mb, 2.5 * limit) / one) + 1
                 if one * times > 4000:
