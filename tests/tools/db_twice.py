@@ -275,7 +275,8 @@ def case(exe, shape, tmp, mode, n, port):
                 def ask(path, first=False):
                     end = time.time() + 5
                     while True:
-                        c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+                        # Windows sends a lost packet to itself again for 19 s before it gives the connection up (docs/TESTING.md).
+                        c = http.client.HTTPConnection("127.0.0.1", port, timeout=60 if os.name == "nt" else 15)
                         try:
                             c.connect()
                         except OSError:
