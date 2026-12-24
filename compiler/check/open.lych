@@ -123,3 +123,19 @@ fn open_captured(c Ck, f Frame, slot int) {
 		}
 	}
 }
+
+// `{}`
+fn no_pairs(u U) bool {
+	match u.k {
+		UCall(n, us) { return n == "__map_of" && empty_map(us) }
+		else { return false }
+	}
+}
+
+// A list that begins with a letter, as in `append(b, 'a')`, holds text.
+fn settle_text(c Ck, e tree.TE, u U) {
+	match u.k {
+		UChar(_) { settle(c, e, tree.tt_list(c.tt, tree.TY_BYTE)) }
+		else { }
+	}
+}
