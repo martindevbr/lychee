@@ -913,6 +913,7 @@ A `?T` holds a `T` or `none`. Use it with:
 ```
 if v := maybe { use(v) } else { }     // v is the plain T inside the block
 if v := m[k] { use(v) }               // the value of a key that is there; one look into the map
+show(m[k])                            // for a parameter ?T, as for a return, field, element or variable of type ?T: none without the key
 v := maybe or default_value
 line := read_line() or break          // also continue, return, return x and fail "message"; the same for m[k]
 if maybe == none { }

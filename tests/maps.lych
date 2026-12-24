@@ -168,3 +168,69 @@ test "while v := m[k]" {
 	}
 	assert turns == 1
 }
+
+struct Looked { a ?str  n ?int }
+enum Found { Both(?str, ?int) }
+fn shown(v ?str) str { return v or "none" }
+fn number(v ?int) int { return v or -1 }
+fn part(v ?float) float { return v or -1.5 }
+fn text_in(m map[str]str, k str) ?str { return m[k] }
+fn number_in(m map[str]int, k str) ?int { return m[k] }
+fn fresh_map() map[str]str { return {"k": "v" + "w"} }
+fn asked(f fn(str) ?int) int { return f("b") or -7 }
+
+// Where an optional is expected, m[k] is one: a missing key is none and stops nobody.
+test "a key looked up where an optional is expected" {
+	m := {"a": "1"}
+	n := {"a": 1}
+	assert shown(m["b"]) == "none" && shown(m["a"]) == "1" && number(n["b"]) == -1 && number(n["a"]) == 1
+	assert part(n["a"]) == 1.0 && part(n["b"]) == -1.5
+	assert text_in(m, "x") == none && text_in(m, "a") == "1" && number_in(n, "x") == none && number_in(n, "a") == 1
+	assert shown(fresh_map()["k"]) == "vw" && shown(fresh_map()["z"]) == "none"
+	s := Looked{a: m["q"], n: n["q"]}
+	assert s.a == none && s.n == none
+	s.a = m["a"]
+	s.n = n["a"]
+	assert s.a == "1" && s.n == 1
+	s.n = n["zz"]
+	assert s.n == none
+	var x ?str = m["b"]
+	assert x == none
+	x = m["a"]
+	assert x == "1"
+	assert Both(m["b"], n["b"]) == Both(none, none) && Both(m["a"], n["a"]) == Both("1", 1)
+	xs := make([]?str, 0)
+	append(xs, m["b"])
+	append(xs, m["a"])
+	assert xs == [none, "1"]
+	var zs []?int = [n["a"], n["b"], 3]
+	assert zs == [1, none, 3]
+	assert asked(k => n[k]) == -7
+	c := make(chan ?str)
+	send(c, m["b"])
+	assert recv(c)? == none
+	// A map of optionals gives its value, and none without the key.
+	o := make(map[str]?str)
+	o["k"] = m["b"]
+	o["l"] = m["a"]
+	assert shown(o["k"]) == "none" && shown(o["l"]) == "1" && shown(o["zz"]) == "none"
+	bools := {1: true}
+	small := {1: byte(7)}
+	var yes ?bool = bools[1]
+	var no ?bool = bools[2]
+	var seven ?byte = small[1]
+	assert yes == true && no == none && seven == byte(7) && number(small[1]) == 7 && number(small[2]) == -1
+}
+
+// Everywhere else a missing key stops the program as before.
+test "a missing key where a value is expected" {
+	n := {"a": 1}
+	m := {"a": "1"}
+	var y ?int = 1
+	var z ?int = none
+	var w ?str = none
+	assert contains(error_of(attempt(() => n["b"] + 1)) or "", "key not found")
+	assert contains(error_of(attempt(() => y == n["b"])) or "", "key not found")
+	assert contains(error_of(attempt(() => z or n["b"])) or "", "key not found")
+	assert contains(error_of(attempt(() => w or m["b"])) or "", "key not found")
+}

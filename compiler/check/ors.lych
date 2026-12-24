@@ -74,6 +74,33 @@ fn is_lookup(e tree.TE) bool {
 	}
 }
 
+// `m[k]` where a ?T is expected: none without the key, as in `if v := m[k]`. None when e is something else.
+fn found_in(c Ck, e tree.TE, t int) ?tree.TE {
+	match e.k {
+		TeCall(n, args) {
+			if n != "__map_get" || e.ty == tree.TY_ERR { return none }
+			// The values of the map are optionals themselves.
+			if tree.tt_is_opt(c.tt, e.ty) {
+				if c.tt.a[e.ty] == t { return if_found(c, e) }
+				return none
+			}
+			if box_of(t) == "" {
+				if e.ty == t { return if_found(c, e) }
+				return none
+			}
+			how := ""
+			if t == tree.TY_FLOAT && (e.ty == tree.TY_INT || e.ty == tree.TY_BYTE) {
+				how = "__found_as_float"
+			} else if e.ty == t || (e.ty == tree.TY_BYTE && t == tree.TY_INT) {
+				how = "__found_${tree.tt_show(c.tt, t)}"
+			}
+			if how == "" { return none }
+			return te_call(how, [args[0], args[1]], tree.tt_opt(c.tt, t), e.pos)
+		}
+		else { return none }
+	}
+}
+
 // `e or break`, also with continue, return and fail: e is an optional, a map lookup or a fallible call.
 fn or_leave(c Ck, e tree.TE, st US, pos int) tree.TE {
 	t := e.ty
@@ -153,7 +180,7 @@ fn or_one(c Ck, e tree.TE, dflt U, pos int) tree.TE {
 		ck_want(c, d, tt.a[t], "default value")
 		if box_of(tt.a[t]) != "" {
 			// The default goes into a box too, and the value is read from either.
-			d = lit_to_float(c, d, t)
+			d = boxed(c, d, t)
 			either := te_at(tree.TeOr(e, d, false), ck_held(c, tt.a[t]), pos)
 			return te_at(tree.TeField(either, "v", 0), tt.a[t], pos)
 		}

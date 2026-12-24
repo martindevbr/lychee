@@ -77,7 +77,7 @@ test "lookup" {
 - `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
 - Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value (`"\${"` is the plain characters), and `+` joins text with anything.
 - `==` compares any two values of the same type by content. `/` on int rounds toward zero. An int goes where a float is expected; back with `int(x)`, `floor(x)`, `ceil(x)`, `round(x)`.
-- A missing key in `m[k]`, an index or slice out of range (`xs[-1]` too), division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
+- A missing key in `m[k]` (none where a `?T` is expected), an index or slice out of range (`xs[-1]` too), division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
 - Functions are values: `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`; the type is `fn(int) int`. A literal copies the outer variables it uses; to change shared state, use a struct or a list.
 - Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(w) | Rect(w, _) { } else { } }`, for enums only.
 - Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. Types are inferred; write them where nothing tells them: `Stack[int]{}`.

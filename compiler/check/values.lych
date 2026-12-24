@@ -239,25 +239,28 @@ fn all_of(items []tree.TE, t int) bool {
 	return true
 }
 
+// A number or bool as the optional to, in the box that it needs; as it is when it does not fit.
+fn boxed(c Ck, e tree.TE, to int) tree.TE {
+	t := c.tt.a[to]
+	v := lit_to_float(c, e, t)
+	fits := v.ty == t || (v.ty == tree.TY_BYTE && t == tree.TY_INT)
+	if t == tree.TY_BYTE {
+		match v.k {
+			TeInt(n) { fits = fits || (n >= 0 && n <= 255) }
+			else { }
+		}
+	}
+	if !fits { return v }
+	return tree.TE{k: tree.TeStruct(box_of(t), ["v"], [0], [v]), ty: to, pos: v.pos}
+}
+
 // A value adapts to the type expected from it: an int becomes a float, also inside a list
 // literal, and a list of small int literals becomes a list of bytes.
 fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 	if tree.tt_is_opt(c.tt, to) {
 		t := c.tt.a[to]
-		box := box_of(t)
-		if box != "" {
-			// A number or bool goes into a box where its optional is expected.
-			v := lit_to_float(c, e, t)
-			fits := v.ty == t || (v.ty == tree.TY_BYTE && t == tree.TY_INT)
-			if t == tree.TY_BYTE {
-				match v.k {
-					TeInt(n) { fits = fits || (n >= 0 && n <= 255) }
-					else { }
-				}
-			}
-			if !fits { return v }
-			return tree.TE{k: tree.TeStruct(box, ["v"], [0], [v]), ty: to, pos: v.pos}
-		}
+		if found := found_in(c, e, t) { return found }
+		if box_of(t) != "" { return boxed(c, e, to) }
 		// `[]` where a ?[]T is expected.
 		if tree.tt_is_list(c.tt, t) && e.ty == tree.TY_EMPTY { return te_at(e.k, t, e.pos) }
 		if tree.tt_is_list(c.tt, t) { return lit_to_float(c, e, t) }

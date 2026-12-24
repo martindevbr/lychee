@@ -238,7 +238,7 @@ fn beside_use(b Beside, e tree.TE) {
 			// The lists and maps of a Web could be changed through such a value.
 			if of == "Db" || (of == "Web" && !contains([tree.TYK_BASE, tree.TYK_OPT], b.c.tt.kind[e.ty])) { beside_no(b, "it uses ${name} of a ${of}") }
 		}
-		TeCall(called, _) { b.looks = contains(["__map_get", "__map_has", "__map_slot", "__map_keys"], called) }
+		TeCall(called, _) { b.looks = contains(["__map_get", "__map_has", "__map_slot", "__map_keys"], called) || starts_with(called, "__found_") }
 		else { b.looks = false }
 	}
 }
