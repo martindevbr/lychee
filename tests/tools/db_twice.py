@@ -6,6 +6,9 @@ The steps and modes are those of web_twice.py. Three threads write transactions,
 done has to be there once, an error without "closed" not at all, and one with it, or a runtime error, at most
 once, whole. "close" closes the database meanwhile, "inside" within db_begin. "jobs" has jobs of std/jobs, whose
 done writes a row: whatever failed, after enough starts of the program each has one. "http" is http_serve.
+"compact" and "shut" make a database smaller whose free pages are all at its end, with db_compact and with db_close: a
+commit that changes no page but the first. "nested" has transactions in others, some of them dropped. After the
+error the same thread writes on, and the program ends without db_close.
 """
 import argparse
 import http.client
@@ -23,7 +26,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import web_twice
 from web_twice import EXE, LYCHEE, ROOT
 
-SHAPES = {"threads": {}, "threads-checkpoint": {"LOG": 4000}, "threads-spill": {"DIRTY": 2, "LOG": 4000}, "close": {}, "close-checkpoint": {"LOG": 4000}, "inside": {}, "jobs": {}, "jobs-checkpoint": {"LOG": 4000}, "http": {"LOG": 20000}}
+SHAPES = {"threads": {}, "threads-checkpoint": {"LOG": 4000}, "threads-spill": {"DIRTY": 2, "LOG": 4000}, "close": {}, "close-checkpoint": {"LOG": 4000}, "inside": {}, "jobs": {}, "jobs-checkpoint": {"LOG": 4000}, "http": {"LOG": 20000}, "compact": {}, "shut": {}, "nested": {}, "nested-spill": {"DIRTY": 2}}
 
 PROGRAM = '''import "std/db"
 import "std/jobs"
@@ -80,6 +83,75 @@ fn writer(t T) {
 	}
 }
 
+// Writes on with the same Db, or with a new one when the error has closed it.
+fn add(db Db, id str) str {
+	return db_broken(() => { db_transaction(db, () => { return row(db, id)? }) catch e { say("WRONG ${id}: ${e}") } })
+}
+
+fn writes_on(first Db) ! {
+	db := first
+	for i in 0..4 {
+		id := "after-${i}"
+		why := add(db, id)
+		if find(why, "used after db_close") >= 0 {
+			db = db_open("plain.db")?
+			why = add(db, id)
+		}
+		if why == "" { say("done ${id}") } else { say("WRONG ${id}: ${split(why, "\\n")[0]}") }
+	}
+	if len(db_prefix(db, "z-", 0)) != 0 { say("WRONG rows that were removed are there") }
+}
+
+fn shrinks(what str) ! {
+	db := db_open("plain.db")?
+	db_transaction(db, () => {
+		row(db, "first")?
+		for i in 0..1500 { db_put(db, "z-${1000 + i}", repeat("z", 300))? }
+		return 1
+	})?
+	db_transaction(db, () => {
+		for i in 0..1500 { db_delete(db, "z-${1000 + i}")? }
+		return 1
+	})?
+	jq_arm(2, parse_int(args()[1])?, parse_int(args()[2])?, 0, 0, 0)
+	why := db_broken(() => { if what == "shut" { db_close(db) } else { db_compact(db) catch e { } } })
+	println("STEPS ${jq_off()}")
+	if why == "" && what == "compact" && !db_over_now(db) && db_pages(db) > 100 { say("WRONG it is as large as before") }
+	writes_on(db)?
+}
+
+fn nests() ! {
+	db := db_open("plain.db")?
+	db_index(db, "log", "op")?
+	db_transaction(db, () => { return row(db, "first")? })?
+	jq_arm(2, parse_int(args()[1])?, parse_int(args()[2])?, 0, 0, 0)
+	for i in 0..4 {
+		id := "nest-${i}"
+		why := db_broken(() => {
+			db_begin(db)
+			db_begin(db)
+			row(db, id) catch e { 0 }
+			// More tables and pages than one, and changes that wait in memory.
+			for k in 0..30 { db_put(db, "n-${id}-${k}", repeat("n", 300)) catch e { } }
+			db_insert(db, "t${i % 2}", db_fields(["of", id])) catch e { 0 }
+			if i % 2 == 0 {
+				db_rollback(db)
+				say("dropped ${id}")
+				return
+			}
+			db_commit(db) catch e { }
+			db_commit(db) catch e {
+				say("error ${id} ${e}")
+				return
+			}
+			say("done ${id}")
+		})
+		if why != "" { say("trap ${id} ${split(why, "\\n")[0]}") }
+	}
+	println("STEPS ${jq_off()}")
+	writes_on(db)?
+}
+
 fn reader(t T) {
 	for i in 0..20 {
 		db_broken(() => {
@@ -99,8 +171,19 @@ fn done(db Db, job Job, out str) ! { row(db, job.data)? }
 
 fn state(db Db) {
 	println("COUNT ${db_get(db, "count") or "0"}")
-	for r in db_select(db, Query{table: "log"}) { println("ROW ${r["op"]} ${r["at"]}") }
+	for r in db_select(db, Query{table: "log"}) {
+		println("ROW ${r["op"]} ${r["at"]}")
+		// The number of a row that was dropped is given again.
+		if r["id"] != r["at"] { println("DAMAGED row ${r["op"]} has the number ${r["id"]}, not ${r["at"]}") }
+	}
 	println("PARTS ${len(db_prefix(db, "p-", 0))}")
+	// Each table counts its rows without a gap, and what a transaction wrote beside its row came with it.
+	for t in ["t0", "t1"] {
+		rows := db_select(db, Query{table: t})
+		for i, r in rows {
+			if r["id"] != str(i + 1) || len(db_prefix(db, "n-${r["of"]}-", 0)) != 30 || db_count(db, Query{table: "log", where: "op", eq: r["of"]}) != 1 { println("DAMAGED a row of ${t}: ${r["id"]} ${r["of"]}") }
+		}
+	}
 	println("JOBS ${db_count(db, Query{table: "jobs"})}")
 	for w in db_check(db) { println("DAMAGED ${w}") }
 }
@@ -113,6 +196,14 @@ fn handle(req Request, db Db) !Response {
 
 fn main() ! {
 	a := args()
+	if a[0] == "compact" || a[0] == "shut" {
+		shrinks(a[0])?
+		return
+	}
+	if starts_with(a[0], "nested") {
+		nests()?
+		return
+	}
 	db := db_open("plain.db")?
 	if a[0] == "state" {
 		state(db)
@@ -159,13 +250,15 @@ fn __jq_call(j JqCall) int {
 	return 0
 }
 struct JqCall { f fn() }
+fn db_over_now(db Db) bool { return __db_is_over(db) }
+fn db_pages(db Db) int { return db.npages }
 fn db_broken(f fn()) str { return __try(__jq_call, JqCall{f: f}) }
 '''
 
 
 def case(exe, shape, tmp, mode, n, port):
     env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
-    wrong, told, steps = [], {}, -1
+    wrong, told, steps, err = [], {}, -1, ""
 
     def start(*args, secs=40):
         try:
@@ -227,6 +320,8 @@ def case(exe, shape, tmp, mode, n, port):
         if shape.startswith("jobs"):
             for _ in range(4):
                 start(shape, -1, 0)
+    if shape not in ("http", "jobs", "jobs-checkpoint") and "error: " in err:
+        wrong.append(err[-300:])
     out, err = start("state")
     rows = re.findall(r"^ROW (\S+) (\d+)$", out, re.M)
     names = [x[0] for x in rows]
@@ -286,7 +381,7 @@ def main():
             with ThreadPoolExecutor(a.jobs) as pool:
                 for mode in a.mode or range(1, 9):
                     done, n = [], 1
-                    while n < 4000:
+                    while n < 8000:
                         part = list(pool.map(one, [(mode, n + k * a.every) for k in range(12)]))
                         done += part
                         n += 12 * a.every
