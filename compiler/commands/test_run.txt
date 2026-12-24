@@ -5,10 +5,36 @@ struct __TestRun {
 	times []int
 	// The file for the name of the running test, or -1.
 	note int
+	// The running test.
+	name str
+	running bool
+}
+
+struct __TestLeaves { f fn(int, __TestRun) int }
+
+// Looks at the exits of this program, unless a test has started it.
+fn __test_watch(t __TestRun) {
+	depth := parse_int(env("LYCHEE_TEST_DEPTH") or "1") or 1
+	if depth > 1 { return }
+	way := __TestLeaves{f: __test_leaves}
+	__leaves = __ld(__addr(way))
+	__leaves_with = __addr(t)
+}
+
+// A test has called exit: the tests after it do not run, so this is no success.
+fn __test_leaves(code int, t __TestRun) int {
+	if !t.running { return code }
+	t.running = false
+	__test_now(t.note, "")
+	__eprint("lychee: the program ended with code ${code} in the test \"${t.name}\"\n")
+	if code == 0 { return 1 }
+	return code
 }
 
 fn __run_test(t __TestRun, name str, f fn() !) {
-	__test_now(t.note, name)
+	__test_now(t.note, "1" + name)
+	t.name = name
+	t.running = true
 	random_seed(t.seed)
 	start := __seed
 	t0 := __os_ticks()
@@ -20,6 +46,7 @@ fn __run_test(t __TestRun, name str, f fn() !) {
 		if __seed != start { again = " (random numbers of --seed ${t.seed})" }
 		println("FAIL ${name}: ${e}${again}")
 	}
+	t.running = false
 	ms := __os_ticks() - t0
 	if ok { __run_timed(name, f, ms) }
 	append(t.names, name)

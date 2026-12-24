@@ -65,7 +65,7 @@ fn entry(prog check.Program, o Options) ! {
 	push(src, "fn __run_tests() int {\n\tt := __TestRun{seed: ")
 	if o.seed == "" { push(src, "__os_ticks() % 1000000") } else { push(src, o.seed) }
 	if system { push(src, ", note: __test_note()") }
-	push(src, "}\n")
+	push(src, "}\n\t__test_watch(t)\n")
 	for f in prog.funcs {
 		if !f.is_test { continue }
 		append(names, f.test_name)
@@ -81,6 +81,7 @@ fn entry(prog check.Program, o Options) ! {
 		fail "no test has \"${o.only}\" in its name; there are ${join(map(names[..min(20, len(names))], n => "\"${n}\""), ", ")}${more}"
 	}
 	if system { push(src, "\t__test_now(t.note, \"\")\n") }
+	push(src, "\t__leaves = 0\n")
 	if o.slow { push(src, "\t__run_slowest(t)\n") }
 	guard := ""
 	deep := ""
@@ -99,7 +100,8 @@ fn entry(prog check.Program, o Options) ! {
 	// What only a benchmark needs is not compiled into other tests.
 	timed := embed("test_run.txt")
 	if !o.bench { timed = replace(timed, "	if ok { __run_timed(name, f, ms) }\n", "") }
-	if !system { timed = replace(timed, "	__test_now(t.note, name)\n", "") }
+	if !system { timed = replace(timed, "	__test_now(t.note, \"\")\n", "") }
+	if !system { timed = replace(timed, "	__test_now(t.note, \"1\" + name)\n", "") }
 	push(src, timed)
 	push(src, guard)
 	// Names of the program and of this code must not meet.

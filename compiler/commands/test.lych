@@ -32,9 +32,9 @@ fn test_file(o Args, path str, job LycJob, cover str) int {
 		code := run_bytes(o, bytes, [], vars, "")
 		name := split(read_file(note) or "", "\n")[0]
 		delete_file(note) catch e { }
-		if name != "" {
+		if starts_with(name, "1") {
 			flush()
-			error("the program ended with ${ended(code)} in the test \"${name}\"")
+			error("the program ended with ${ended(code)} in the test \"${name[1..]}\"")
 			if code == 0 { return 1 }
 		}
 		return code

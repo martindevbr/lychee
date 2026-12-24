@@ -78,7 +78,7 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 	_word(data, 0)
 	// argc, argv, a zero, the environment, a zero; then the texts.
 	im.args = len(data)
-	at := BASE + len(data) + 8 * (len(args) + len(vars) + 3)
+	at := BASE + len(data) + 8 * (len(args) + len(vars) + 5)
 	_word(data, len(args))
 	texts := make([]byte, 0)
 	for list in [args, vars] {
@@ -89,6 +89,9 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 		}
 		_word(data, 0)
 	}
+	// Where Linux has pairs of numbers, a pair of zeros ends them.
+	_word(data, 0)
+	_word(data, 0)
 	push(data, str(texts))
 	for g in 0..len(cx.prog.global_names) {
 		if cx.prog.global_names[g] == "__types" { mem_put64(data, g * 8, BASE + im.types) }

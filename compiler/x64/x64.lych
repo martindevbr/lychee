@@ -97,6 +97,7 @@ fn generate(p back.Prog, listing bool) native.Gen {
 	table_at := -1
 	stop_at := -1
 	sink_at := -1
+	room_at := -1
 	for i, f in prog.funcs {
 		if !p.keep[i] || !back.is_stub(f.name, p.linux) { continue }
 		at := len(out.code)
@@ -107,6 +108,7 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		if f.name == "__trace_table" { table_at = at + 3 }
 		if f.name == "__stop_word" { stop_at = at + 3 }
 		if f.name == "__sink" { sink_at = at + 3 }
+		if f.name == "__watch_room" { room_at = at + 3 }
 	}
 	for i in 0..n {
 		if !p.keep[i] { continue }
@@ -121,6 +123,10 @@ fn generate(p back.Prog, listing bool) native.Gen {
 	if sink_at >= 0 {
 		native.fix(g, sink_at, native.ZERO, out.zeros)
 		out.zeros += 8
+	}
+	if room_at >= 0 {
+		native.fix(g, room_at, native.ZERO, out.zeros)
+		out.zeros += 32
 	}
 	if table_at >= 0 { native.fix(g, table_at, native.CONST, native.trace_table(g)) }
 	for k, at in g.fn_at {
@@ -221,7 +227,7 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 	if name == "__pc" { return "488B0424 C3" }
 	// lea rax, [rip + ...]: the start of the code, the stack trace table, the word of `stopping`
 	// and the word for what nobody reads, filled in by `generate`.
-	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" || name == "__sink" { return "488D05 00000000 C3" }
+	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" || name == "__sink" || name == "__watch_room" { return "488D05 00000000 C3" }
 	// Linux clone(flags, stack, ptid, ctid, tls). The new thread starts on the given stack,
 	// whose first word is the thread record, and calls the entry function (r9) with it; that
 	// function never returns.
