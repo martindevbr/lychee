@@ -128,7 +128,9 @@ fn announce(path str) {
 	move_file("${path}.tmp", path) catch e { }
 }
 
-test "server process" {
+// Started again as a server, the program never comes back from here. Whoever starts one calls this first: with
+// `lychee test --only` the test below, which does it for all others, is not there.
+fn serve_if_asked() ! {
 	a := args()
 	if len(a) >= 2 && a[0] == "serve" {
 		if len(a) == 3 { spawn(announce, a[2]) }
@@ -144,6 +146,10 @@ test "server process" {
 	}
 }
 
+test "server process" {
+	serve_if_asked()?
+}
+
 struct Server {
 	pid int
 	base str
@@ -157,6 +163,7 @@ fn start_server(mode str) !Server {
 // The same, with the server's stderr going to a file when log is not empty, and a word for
 // the shell before the command.
 fn start_logged(mode str, log str, before str) !Server {
+	serve_if_asked()?
 	file := "${exe_path()}-port-${random(1000000000)}"
 	to := ""
 	if log != "" { to = " 2> ${log}" }
@@ -176,6 +183,7 @@ fn start_logged(mode str, log str, before str) !Server {
 // Starts the server on a port chosen by the test, as a program does that is given one, and
 // tries again on another when the port is taken.
 fn start_fixed(mode str) !Server {
+	serve_if_asked()?
 	for attempt in 0..5 {
 		port := 20000 + random(12000)
 		pid := start("\"${exe_path()}\" ${mode} ${port}")?
@@ -373,9 +381,14 @@ test "after stack overflows in the middle of freeing, memory is still freed" {
 	}
 	// No search for cycles follows in such a heap, so once it has grown another worker takes over: of the
 	// 4 million objects of these requests no worker ever has more than a few.
-	most := 0
-	for i in 0..400 { most = max(most, parse_int(logged_get(s, log, "/trees")?.body)?) }
-	assert most < 300000
+	// Not in the checking mode of the interpreter. It hands out the blocks itself, each with a record of
+	// its own, and not from the pages of the heap, so the library never hears that the heap has grown: there no
+	// search begins by itself, and no worker is replaced for it.
+	if env("LYCHEE_INTERP") != "check" {
+		most := 0
+		for i in 0..400 { most = max(most, parse_int(logged_get(s, log, "/trees")?.body)?) }
+		assert most < 300000
+	}
 	stop_server(s)
 	assert len(split(take_log(log)?, "trap: stack overflow")) == 41
 }
