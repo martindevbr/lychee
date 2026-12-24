@@ -39,7 +39,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | beside_tests | 180 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/assign | 190 | Checks assignments and the forms that change a value in place |
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
-| check/branch | 230 | Checks `if` and `match` as values: `x := if c { a } else { b }` |
+| check/branch | 240 | Checks `if` and `match` as values: `x := if c { a } else { b }` |
 | check/call | 450 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 420 | Name resolution and type checking |
@@ -52,7 +52,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/match | 350 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/ops | 300 | Checks `make`, fields, struct literals and operators |
-| check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
+| check/ors | 250 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |

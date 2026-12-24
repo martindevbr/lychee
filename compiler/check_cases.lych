@@ -416,6 +416,7 @@ fn ckt_cases() []str {
 		"enum E { A, B(int) }\nfn v() { }\nfn main() {\n\tn := len(args())\n\te := A\n\tx := n > 1 ? 1 : n > 2 ? 2 : 3\n}\n",
 		"fn f(c bool) int {\n\tif c { 1 } else { 2 }\n}\n\nfn g(c int) int {\n\tc + 1\n}\n\nfn main() {\n\tprintln(f(true), g(2))\n\th := fn(x int) int { if x > 1 { 2 } else { 3 } }\n\tprintln(h(2))\n}\n",
 		"enum E { A, B }\n\nfn f(e E) int {\n\tmatch e {\n\t\tA { 1 }\n\t\tB { 2 }\n\t}\n}\n\nfn g() !int { return 1 }\n\nfn main() {\n\tx := g() catch e {\n\t\tif e == \"a\" { 1 }\n\t}\n\tprintln(x, f(A))\n}\n",
+		"fn num(s str) !int { return parse_int(s)? }\nfn go() ! { }\nfn main() {\n\tvar o ?int = 3\n\ta := num(\"1\") or none\n\tprintln(a + 1)\n\tb := o or none\n\tc := go() or none\n\td := 5 or none\n\tvar e int = num(\"1\") or none\n\tvar f ?str = num(\"1\") or none\n\tm := {\"a\": 1}\n\tg := m[\"a\"] or none + 1\n\th := num(\"1\") or o\n\ti := num(\"1\") or \"x\"\n}\n",
 	]
 }
 
@@ -834,6 +835,7 @@ fn ckt_expected() []str {
 		"t.lych:6:15 E001 there is no `c ? a : b` | fix: write `if c { a } else { b }`, which is a value",
 		"t.lych:1:1 E030 function 'f' must return int on every path | fix: a value is returned with `return`: write `return if ...` at the last `if`\nt.lych:5:1 E030 function 'g' must return int on every path | fix: write `return` before the last expression\nt.lych:11:7 E030 this function literal must return int on every path | fix: a value is returned with `return`: write `return if ...` at the last `if`",
 		"t.lych:3:1 E030 function 'f' must return int on every path | fix: a value is returned with `return`: write `return match ...` at the last `match`\nt.lych:14:3 E023 an `if` that gives a value needs one for the other case too | fix: add `else { ... }` with that value",
+		"t.lych:6:10 E012 left operand of '+': expected int, got ?int | fix: unwrap the optional: `if v := x { ... }` or `x or default`\nt.lych:7:12 E012 default value: expected int, got none | fix: only optional types accept none; declare the type as ?int\nt.lych:8:12 E020 `or` needs a call that returns a value | fix: use `catch e { }` to handle the error of a call that returns nothing\nt.lych:8:2 E012 the right side returns nothing | fix: call it as a statement, without `:=`\nt.lych:9:9 E020 `or` needs an optional, a map lookup or a fallible call on its left, got int | fix: for booleans use `||`\nt.lych:10:23 E012 value of 'e': expected int, got ?int | fix: unwrap the optional: `if v := x { ... }` or `x or default`\nt.lych:11:24 E012 value of 'f': expected ?str, got ?int\nt.lych:13:17 E012 left operand of '+': expected int, got none | fix: only optional types accept none; declare the type as ?int\nt.lych:15:19 E012 default value: expected int, got str | fix: convert with `parse_int(s)?`",
 	]
 }
 

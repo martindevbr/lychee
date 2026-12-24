@@ -221,6 +221,13 @@ fn branch_of(e tree.TE) ?tree.TS {
 // `return e`. Of an `if` or `match` each branch returns by itself, as when it is written out.
 fn returned(e tree.TE, pos int) tree.TS {
 	s := branch_of(e) or return tree.TS{k: tree.TsReturn(e), pos: pos}
+	match s.k {
+		// A block that _or_optional made.
+		TsIf(_, _, b) {
+			if len(b) == 0 { return tree.TS{k: tree.TsReturn(e), pos: pos} }
+		}
+		else { }
+	}
 	return tree.with_end(s, x => {
 		match x.k {
 			TsExpr(v) {

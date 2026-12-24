@@ -918,6 +918,7 @@ v := f() catch e { -1 }        // or ends with a value of the same type as the c
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
 v := f() or continue           // also break, return, return x and fail "message": leave when there is no value
 v := f() or g() or 0           // the first that has a value
+v := f() or none               // a ?T: none when f fails; also after m[k]
 ```
 
 `return f()` in a fallible function passes the error of `f` up without needing `?`.
@@ -935,6 +936,7 @@ if v := maybe { use(v) } else { }     // v is the plain T inside the block
 if v := m[k] { use(v) }               // the value of a key that is there; one look into the map
 show(m[k])                            // for a parameter ?T, as for a return, field, element or variable of type ?T: none without the key
 v := maybe or default_value
+v := maybe or other_maybe             // an optional after the `or` leaves an optional
 line := read_line() or break          // also continue, return, return x and fail "message"; the same for m[k]
 if maybe == none { }
 var cur ?Node = none

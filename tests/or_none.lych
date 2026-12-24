@@ -1,0 +1,56 @@
+// `f() or none`, and an optional after an `or`. Run with: lychee test tests/or_none.lych
+
+struct P { n ?int  s ?str  b ?bool }
+fn num(s str) !int { return parse_int(s)? }
+fn word(s str) !str {
+	if s == "" { fail "empty" }
+	return s + "!"
+}
+fn half(s str) !float { return parse_float(s)? }
+fn yes(s str) !bool {
+	if s == "" { fail "empty" }
+	return s == "y"
+}
+fn maybe(n int) ?int {
+	if n > 2 { return n }
+	return none
+}
+fn list(s str) ![]int { return [num(s)?] }
+
+test "or none" {
+	a := parse_int("12") or none
+	b := parse_int("x") or none
+	assert a == 12 && b == none
+	p := P{n: parse_int("7") or none, s: word("") or none, b: yes("n") or none}
+	assert p == P{n: 7, s: none, b: false}
+	assert (word("a") or none) == "a!"
+	assert (half("2.5") or none) == 2.5
+	if n := num("5") or none { assert n == 5 } else { assert false }
+	xs := map(["1", "z"], s => parse_int(s) or none)
+	assert xs == [1, none]
+	assert (list("1") or none) == [1] && (list("q") or none) == none
+	m := {"a": 1}
+	c := m["a"] or none
+	d := m["b"] or none
+	assert c == 1 && d == none
+	t := {"a": "x"}
+	assert (t["b"] or none) == none
+	e := num("x") or num("4") or none
+	f := num("x") or num("y") or none
+	assert e == 4 && f == none
+}
+
+test "another optional" {
+	a := maybe(1) or maybe(5)
+	b := maybe(1) or maybe(2) or 7
+	assert a == 5 && b == 7
+	m := {"a": 1}
+	c := m["q"] or maybe(3)
+	d := num("x") or maybe(4)
+	e := num("6") or maybe(4)
+	assert c == 3 && d == 4 && e == 6
+	var x ?int = m["q"] or m["a"] or none
+	assert x == 1
+	f := m["q"] or m["r"] or none
+	assert f == none
+}

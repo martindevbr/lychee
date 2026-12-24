@@ -219,6 +219,8 @@ class Values:
         if k == "opt":
             if known and (d < 0 or r.randrange(3) == 0):
                 return X(t, ["none"], z)
+            if d > 0 and r.randrange(5) == 0:
+                return X(t, ["(odd(", self.ex(t[1], d - 1, sc), ", ", self.ex(INT, 0, sc), ") or ", self.ex(t, d - 1, sc, r.randrange(2) == 0) if r.randrange(2) and self.paths(t, sc) else "none", ")"], z)
             return X(t, [self.ex(t[1], d - 1, sc)], z)
         if k == "fn":
             return self.closure(t, d, sc)
