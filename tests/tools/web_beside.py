@@ -96,6 +96,14 @@ def clients(port, n, each, path):
     return out
 
 
+def odd(got):
+    """What is wrong with the answers: a number given twice is a fault of the site, one that is only missing beside an
+    answer that did not come may be one of the network."""
+    nums = [b for s, b in got if s == 200]
+    twice = sorted(set(b for b in nums if nums.count(b) > 1))
+    return "%d answers, given twice: %s, not 200: %s" % (len(got), twice[:5], [x for x in got if x[0] != 200][:5])
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--requests", type=int, default=400)
@@ -150,7 +158,7 @@ def main():
                 # Only the rows of a database keep their numbers.
                 ok = good == may
             wrong += not ok
-            print("%-30s %s: %s, waits took %d ms%s" % (name, "ok" if ok else "WRONG", "every number once" if good else "numbers lost or given twice", took * 1000, "" if ok else "; answers %s" % got[:3]))
+            print("%-30s %s: %s, waits took %d ms%s" % (name, "ok" if ok else "WRONG", "every number once" if good else "numbers lost or given twice", took * 1000, "" if ok else "; " + odd(got)))
             sys.stdout.flush()
             log.close()
     print("%d sites, %d wrong" % (len(SITES), wrong))
