@@ -25,7 +25,8 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-OPT = {"usual": "", "avx": "avx", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,sums,vectors,floats", "off": "bytes", "check": "", "wasm": "", "arm": ""}
+# The pass runs only when it is asked for (compiler/back/back.lych).
+OPT = {"usual": "+bytes", "avx": "avx,+bytes", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats,+bytes", "off": "", "check": "+bytes", "wasm": "", "arm": ""}
 FIRST = ["'a'", "'b'", "' '", "0", "9", "10", "32", "48", "57", "97", "122", "127", "128", "200", "255"]
 
 
@@ -334,7 +335,7 @@ def main():
                 print("%s, %s: ended with %d\n%s" % (path, way, code, out[-900:]))
                 sys.exit(1)
             outs.append(out.splitlines())
-        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace", timeout=300).stdout
+        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": OPT["usual"]}, timeout=300).stdout
         parts = re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S)
         vectors += sum("\n    vectors 0:" in x for x in parts)
         calls += len(outs[0])

@@ -52,7 +52,7 @@ test "which loops become vectors" {
 }
 
 test "what a loop gathers" {
-	f := _turns([_at(4, 0, 0), ot_bin(ir.IB_FMAX, 9, ot_reg(4), ot_reg(9)), _put(1, 0, 4)])
+	f := _turns([_at(4, 0, 0), ot_bin(ir.IB_FMAX, 9, ot_reg(4), ot_reg(9))])
 	assert opt.vectors(f) && len(f.vecs) == 1 && f.vecs[0].gathers
 	// max(m, x) takes a NaN, so such a group is left to the loop.
 	g := _turns([_at(4, 0, 0), ot_bin(ir.IB_FMAX, 9, ot_reg(9), ot_reg(4))])
@@ -63,6 +63,10 @@ test "what a loop gathers" {
 	assert opt.vectors(_turns(count))
 	append(count, ot_bin(ir.IB_FMIN, 10, ot_reg(4), ot_reg(10)))
 	assert !opt.vectors(_turns(count))
+	// A largest float of zero goes back to the first turn, where a store would be made again.
+	assert !opt.vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_FMAX, 9, ot_reg(4), ot_reg(9)), _put(1, 0, 4)]))
+	// A checked sum that nobody reads: without a store or a value to gather no program would ask it.
+	assert !opt.vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_ADDO, 5, ot_reg(4), 3)]))
 	// Two gathered values: what is stored goes with the last program.
 	two := _turns([_at(4, 0, 0), _at(6, 1, 0), ot_bin(ir.IB_MIN, 9, ot_reg(9), ot_reg(4)), ot_bin(ir.IB_MAX, 10, ot_reg(10), ot_reg(6)), _put(1, 0, 4)])
 	assert opt.vectors(two) && len(two.vecs) == 2
