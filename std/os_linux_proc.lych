@@ -277,7 +277,7 @@ fn __keep_watch(sock int, id int, me int, stays bool) {
 
 // Pipes for a program: into near the ends for this one: its input, its output, its errors (-1 when they
 // go to the output). Returns the ends for the program.
-fn __proc_pipes(joined bool, near []int) []int {
+fn __os_proc_pipes(joined bool, near []int) []int {
 	far := make([]int, 0)
 	for k in 0..3 {
 		if k == 2 && joined {
@@ -333,10 +333,17 @@ fn __os_pipe_quiet() {
 	__syscall(14, 0, __buf(__addr(pipe)), 0, 8, 0, 0)
 }
 
-fn __os_pipe_close(fd int) { __os_close(fd) }
+fn __os_pipe_close(fd int) {
+	if fd >= 0 { __os_close(fd) }
+}
+
+// Adds to near what __os_proc_over needs: a copy of our end of the socket (F_DUPFD_CLOEXEC).
+fn __os_proc_follow(p []int, near []int) {
+	append(near, __syscall(72, p[4], 1030, 3, 0, 0, 0))
+}
 
 // Waits until the program has ended: then the keeper closes its end of the socket, after what the
-// program left running. near is the list from __os_proc_start, whose last is a copy of ours.
+// program left running. near is the list of __os_proc_follow.
 fn __os_proc_over(near []int) {
 	fd := [near[3] & 0xFFFFFFFF]
 	while __poll(__buf(__addr(fd)), 1, -1) <= 0 { }
@@ -344,18 +351,12 @@ fn __os_proc_over(near []int) {
 }
 
 // Starts a program. Returns its state, [] when it cannot be started, or [0] when the file for its
-// outputs cannot be made, with the reason for __os_error. A near that is not empty asks for pipes
-// (__proc_pipes); it gets their ends, and what __os_proc_over needs.
-fn __os_proc_start(argv []str, env []str, o RunOptions, near []int) []int {
-	piped := len(near) > 0
-	far := make([]int, 0)
+// outputs cannot be made, with the reason for __os_error. far has its ends of pipes for its input and
+// outputs (__os_proc_pipes), which are closed here, or nothing.
+fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
+	piped := len(far) > 0
 	input := -1
-	if piped {
-		remove(near, 0)
-		far = __proc_pipes(o.joined, near)
-		if len(far) == 0 { return [] }
-		input = far[0]
-	} else {
+	if piped { input = far[0] } else {
 		// O_RDWR | O_CLOEXEC; O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC
 		nothing := "/dev/null"
 		input = __above_two(__ok(__syscall(2, __buf(__addr(nothing)), 524290, 0, 0, 0, 0)))
@@ -403,10 +404,7 @@ fn __os_proc_start(argv []str, env []str, o RunOptions, near []int) []int {
 	__os_close(input)
 	if output >= 0 && output != input { __os_close(output) }
 	if errors >= 0 && errors != output { __os_close(errors) }
-	if len(fault) == 0 {
-		for fd in near { __os_close(fd) }
-		return []
-	}
+	if len(fault) == 0 { return [] }
 	__os_close(fault[1])
 	p := [0, 0, __os_proc_born(__os_pid()), 0, ours, 0, 0, 0, 0, 0]
 	if o.detached { p[5] = 1 }
@@ -423,12 +421,7 @@ fn __os_proc_start(argv []str, env []str, o RunOptions, near []int) []int {
 	__os_close(fault[0])
 	if made && !good { __os_close(ours) }
 	if pid > 0 && (!good || o.detached) { __wait_pid(pid) }
-	if !good {
-		for fd in near { __os_close(fd) }
-		return []
-	}
-	// F_DUPFD_CLOEXEC
-	if piped { append(near, __syscall(72, ours, 1030, 3, 0, 0, 0)) }
+	if !good { return [] }
 	return p
 }
 

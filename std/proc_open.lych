@@ -28,8 +28,15 @@ fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 	if o.output != "" { fail "proc_open gives the output as a channel: use proc_start for a file" }
 	if o.detached { fail "proc_open gives a program that ends with this one: use proc_start with a file for the output" }
 	__proc_reap()
-	near := [0]
-	p := __proc_begin("proc_open", cmd, o, near)?
+	__proc_check("proc_open", cmd, o)?
+	near := make([]int, 0)
+	far := __os_proc_pipes(o.joined, near)
+	if len(far) == 0 { fail "cannot make pipes: ${__os_error()}" }
+	p := __proc_begin(cmd, o, far) catch e {
+		for h in near { __os_pipe_close(h) }
+		fail e
+	}
+	__os_proc_follow(p.state, near)
 	most := __PROC_PIECES
 	if o.lines { most = __PROC_LINES }
 	// Nobody has to receive the errors: any number of them may wait.

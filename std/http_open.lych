@@ -14,6 +14,8 @@ const __HTTP_OPENED = 3288
 
 struct HttpOpened {
 	ask fn(HttpWorker) int
+	// after its end: gives back what the server had
+	end fn(HttpWorker, []int) int
 }
 
 // Opens a server on an address of this machine: "127.0.0.1" for programs on it alone, "0.0.0.0" or "" for
@@ -32,8 +34,9 @@ fn http_open(host str, port int) !int {
 		__os_sock_close(probe)
 	}
 	s := __http_bind(port, __os_events(), at)?
-	way := HttpOpened{ask: __http_asked}
+	way := HttpOpened{ask: __http_asked, end: __http_free}
 	__st(p + __HTTP_OPENED, __ld(__addr(way)))
+	__st(p + __HTTP_OPENED + 8, __ld(__addr(way) + 8))
 	__os_lock(p + __HTTP_SERVERS + 8)
 	r := __ld(p + __HTTP_SERVERS)
 	while r != 0 && __ld(r + 8) != 0 { r = __ld(r) }
@@ -147,7 +150,7 @@ fn http_port() !int {
 
 // ---- the end of a server ----
 
-// Ends the workers, waits for them, and gives back what the server had.
+// Ends the workers and waits for them.
 fn __http_finish(w HttpWorker, first int, plain int, workers []int) {
 	events := __os_events()
 	__set_shared(w.ctl - 16, 1)
@@ -164,11 +167,14 @@ fn __http_finish(w HttpWorker, first int, plain int, workers []int) {
 		__os_sock_close(first)
 		if plain != -1 { __os_sock_close(plain) }
 	}
-	if w.record == 0 { return }
+	if w.record != 0 { __call2(__ld(__proc_block() + __HTTP_OPENED + 8), __addr(w), __addr(workers)) }
+}
+
+// Gives back what a server of http_open had, once nobody is left who knows it.
+fn __http_free(w HttpWorker, workers []int) int {
 	p := __proc_block()
 	__cas(p + 2360, w.ctl, 0)
 	if __get_shared(w.ctl) <= 0 {
-		// Nobody is left who knows this memory.
 		for t in workers { wait(t) }
 		__http_reap()
 		if w.seats != 0 {
@@ -182,6 +188,7 @@ fn __http_finish(w HttpWorker, first int, plain int, workers []int) {
 	__os_lock(p + __HTTP_SERVERS + 8)
 	__st(w.record + 8, 0)
 	__os_unlock(p + __HTTP_SERVERS + 8)
+	return 0
 }
 
 // Blocking workers wait in recv on idle keep-alive connections: close those, which ends the

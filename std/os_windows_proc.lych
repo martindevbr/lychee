@@ -48,7 +48,7 @@ fn __job_name(p []int) str {
 
 // Pipes for a program: into near the ends for this one, which nobody inherits: its input, its output,
 // its errors (0 when they go to the output). Returns the ends for the program.
-fn __proc_pipes(joined bool, near []int) []int {
+fn __os_proc_pipes(joined bool, near []int) []int {
 	far := make([]int, 0)
 	for k in 0..3 {
 		if k == 2 && joined {
@@ -78,16 +78,10 @@ fn __proc_pipes(joined bool, near []int) []int {
 }
 
 // Starts a program. Returns its state, [] when it cannot be started, or [0] when the file for its
-// outputs cannot be made, with the reason for __os_error. A near that is not empty asks for pipes
-// (__proc_pipes); it gets their ends, and what __os_proc_over needs.
-fn __os_proc_start(argv []str, env []str, o RunOptions, near []int) []int {
-	piped := len(near) > 0
-	far := make([]int, 0)
-	if piped {
-		remove(near, 0)
-		far = __proc_pipes(o.joined, near)
-		if len(far) == 0 { return [] }
-	}
+// outputs cannot be made, with the reason for __os_error. far has its ends of pipes for its input and
+// outputs (__os_proc_pipes), which are closed here, or nothing.
+fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
+	piped := len(far) > 0
 	file := 0
 	if o.output != "" {
 		file = __file_for_child(o.output, 2)
@@ -140,9 +134,6 @@ fn __os_proc_start(argv []str, env []str, o RunOptions, near []int) []int {
 	}
 	if !ok {
 		if job != 0 { __close_handle(job) }
-		for h in near {
-			if h != 0 { __close_handle(h) }
-		}
 		__set_last_err(why)
 		return []
 	}
@@ -150,14 +141,6 @@ fn __os_proc_start(argv []str, env []str, o RunOptions, near []int) []int {
 	if o.detached {
 		__dup_handle(-1, job, pi[0], [0], 0, 0, 2)
 		p[5] = 1
-	}
-	if piped {
-		// Handles of its own for the thread that waits for the end.
-		for h in [pi[0], job] {
-			copy := [0]
-			__dup_handle(-1, h, -1, copy, 0, 0, 2)
-			append(near, copy[0])
-		}
 	}
 	p[0] = pi[2] & 0xFFFFFFFF
 	p[1] = __born_of(pi[0])
@@ -194,10 +177,21 @@ fn __os_pipe_write(h int, s str) bool {
 
 fn __os_pipe_quiet() { }
 
-fn __os_pipe_close(h int) { __close_handle(h) }
+fn __os_pipe_close(h int) {
+	if h != 0 { __close_handle(h) }
+}
+
+// Adds to near what __os_proc_over needs: handles of its own for the thread that waits for the end.
+fn __os_proc_follow(p []int, near []int) {
+	for h in [p[4], p[10]] {
+		copy := [0]
+		__dup_handle(-1, h, -1, copy, 0, 0, 2)
+		append(near, copy[0])
+	}
+}
 
 // Waits until the program has ended, and ends what it left running, which would hold its pipes open.
-// near is the list from __os_proc_start.
+// near is the list of __os_proc_follow.
 fn __os_proc_over(near []int) {
 	__wait_one(near[3], -1)
 	__job_end(near[4], -9)

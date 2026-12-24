@@ -72,18 +72,21 @@ fn __attempt_failed(e str) str {
 
 // For a function that returns nothing; the compiler calls it.
 fn __attempt_plain(f fn() !) ! {
-	a := __AttemptPlain{run: f}
-	broken := __try(__attempt_plain_run, a)
+	a := __AttemptPlain[int]{run: f}
+	var call fn(__AttemptPlain[int]) int = __attempt_plain_run
+	broken := __try(call, a)
 	if broken != "" { fail __attempt_failed(broken) }
 	if e := a.err { fail e }
 }
 
-struct __AttemptPlain {
+// With a type parameter, which nothing needs, it stands only in programs that use it.
+struct __AttemptPlain[T] {
 	run fn() !
 	err ?str
+	unused ?T
 }
 
-fn __attempt_plain_run(a __AttemptPlain) int {
+fn __attempt_plain_run[T](a __AttemptPlain[T]) int {
 	f := a.run
 	f() catch e { a.err = e }
 	return 0

@@ -29,11 +29,12 @@ struct ProcUse {
 // empty. It ends with this program, however that comes, unless it is detached.
 fn proc_start(cmd []str, o RunOptions) !Proc {
 	if o.lines { fail "proc_start leaves the output alone: use proc_open for its lines" }
-	return __proc_begin("proc_start", cmd, o, [])
+	__proc_check("proc_start", cmd, o)?
+	return __proc_begin(cmd, o, [])
 }
 
-// For proc_start and proc_open: see __os_proc_start for near.
-fn __proc_begin(name str, cmd []str, o RunOptions, near []int) !Proc {
+// What proc_start and proc_open refuse.
+fn __proc_check(name str, cmd []str, o RunOptions) ! {
 	if o.input != "" || o.shared || o.timeout != 0 || o.keep != 0 {
 		fail "${name} takes no input, shared, timeout or keep: use run, or proc_wait(p, ms) and proc_stop(p, 0) for a time limit"
 	}
@@ -42,7 +43,11 @@ fn __proc_begin(name str, cmd []str, o RunOptions, near []int) !Proc {
 	if find(o.dir, "\0") >= 0 || find(o.output, "\0") >= 0 { fail "cannot run ${cmd[0]}: a path has a zero byte" }
 	flush()
 	if __fx != 0 { __outside() }
-	p := __os_proc_start(cmd, __run_vars(o), o, near)
+}
+
+// Starts it. far has the ends of pipes for its input and outputs, which are closed here however this ends.
+fn __proc_begin(cmd []str, o RunOptions, far []int) !Proc {
+	p := __os_proc_start(cmd, __run_vars(o), o, far)
 	if len(p) == 0 { fail __not_run(cmd, cmd[0], o.dir) }
 	if len(p) == 1 { fail "cannot create ${o.output}: ${__os_error()}" }
 	return Proc{id: p[0], born: p[1], state: p}
