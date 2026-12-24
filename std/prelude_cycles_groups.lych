@@ -43,13 +43,8 @@ fn __cyc_follow(s int, n int) int {
 		p := __ld(top)
 		w := __ld(top + 8)
 		at := w >> 32
-		many := 0
-		d := 0
-		if __ld(p - 8) & 4294967295 != 0 {
-			d = __cyc_places(p)
-			many = __cyc_many(p, d)
-		}
-		if at >= many {
+		d := __cyc_live(p)
+		if at >= __cyc_many(p, d) {
 			n -= __cyc_back(s, p, w)
 			continue
 		}
@@ -142,8 +137,8 @@ fn __cyc_test(s int, c int) int {
 	for k in from..to { __st(__cyc_entry(s, __ld(list + k * 8)), (c << 32) | __CY_DONE) }
 	for k in from..to {
 		p := __ld(list + k * 8)
-		if __ld(p - 8) & 4294967295 == 0 { return k - from + 1 }
-		d := __cyc_places(p)
+		d := __cyc_live(p)
+		if d == 0 { return k - from + 1 }
 		for i in 0..__cyc_many(p, d) {
 			q := __ld(__cyc_slot(p, d, i))
 			if q != 0 && __cyc_group(s, q) == c {
@@ -291,7 +286,7 @@ fn __cyc_try(s int, p int) bool {
 	while k < n {
 		x := __ld(room + k * 16)
 		k += 1
-		d := __cyc_places(x)
+		d := __cyc_live(x)
 		for i in 0..min(__cyc_many(x, d), 64) {
 			q := __ld(__cyc_slot(x, d, i))
 			if q == 0 || __ldb(q - 1) == 0 { continue }
@@ -316,7 +311,7 @@ fn __cyc_try(s int, p int) bool {
 			__st(room + j * 16 + 8, -1)
 			if j == 0 { return false }
 			again = true
-			d := __cyc_places(x)
+			d := __cyc_live(x)
 			for i in 0..min(__cyc_many(x, d), 64) {
 				q := __ld(__cyc_slot(x, d, i))
 				if q == 0 || __ldb(q - 1) == 0 { continue }

@@ -12,9 +12,10 @@
 //
 // The steps go on a part at a time, when the heap takes more memory, and the program changes the
 // objects in between without telling anybody. So all that the search knows may be out of date: an
-// address may even be that of a free block, or of another object by now. It is always that of a block,
-// since no page is cut anew while a search lasts (__page_next). The test alone decides. A mistake
-// before it can only leave a cycle for a later search: the program cannot change garbage.
+// address may even be that of a free block, or of another object by now, and __cyc_live has to say what
+// is there before it is looked at (std/prelude_cycles.lych has the rule). The test alone decides what
+// is freed. A mistake before it can only leave a cycle for a later search: the program cannot change
+// garbage.
 //
 // Why the test is right: a value in use is held by a counted reference from a local, a global, or
 // an object that is itself in use. So on the way from the program to any object of a group there is a
@@ -111,8 +112,9 @@ fn __cyc_count(s int, n int) int {
 		if k < __ld(s + __CS_LISTS + 8) {
 			p := __ld(__ld(s + __CS_LISTS) + k * 8)
 			from := __ld(s + __CS_PLACE)
-			to := __cyc_len(p)
-			if __ld(p - 8) & 4294967295 == 0 { to = 0 }
+			d := __cyc_live(p)
+			to := 0
+			if d == __CY_ITEMS { to = __cyc_len(p) }
 			if to - from > 256 {
 				to = from + 256
 				__st(s + __CS_PLACE, to)
@@ -140,8 +142,8 @@ fn __cyc_count(s int, n int) int {
 		}
 		n -= 4
 		if p == -1 { continue }
-		d := __cyc_places(p)
-		for i in 0..__ld(d) { __cyc_meet(s, p, __ld(p + __ld(d + 8 + i * 8))) }
+		d := __cyc_live(p)
+		for i in 0..__cyc_many(p, d) { __cyc_meet(s, p, __ld(__cyc_slot(p, d, i))) }
 	}
 	return n
 }
@@ -153,7 +155,6 @@ fn __cyc_count_page(s int, page int) int {
 	end := __cyc_page_end(page)
 	met := 0
 	work := 16
-	base := __ld(s + __CS_BASE)
 	// The page that the last reference went to, and its entries.
 	last := 0
 	part := 0
@@ -191,7 +192,7 @@ fn __cyc_count_page(s int, page int) int {
 			e := part + ((q & (__PAGE - 1)) >> 5) * 8
 			w := __ld(e)
 			if w == 0 {
-				w = __CY_MET | (((p - base) >> 5) << 32)
+				w = __CY_MET | __cyc_own(s, p)
 				met += 1
 				if (g >> 32) & 16777215 < 4 { __cyc_push(s + __CS_LISTS, q) }
 			}
@@ -208,7 +209,7 @@ fn __cyc_meet(s int, p int, q int) {
 	e := __cyc_make(s, q)
 	w := __ld(e)
 	if w == 0 {
-		w = __CY_MET | (max((p - __ld(s + __CS_BASE)) >> 5, 0) << 32)
+		w = __CY_MET | __cyc_own(s, p)
 		__st(s + __CS_MET, __ld(s + __CS_MET) + 1)
 		if __tid(q) < 4 { __cyc_push(s + __CS_LISTS, q) }
 	}
@@ -217,12 +218,19 @@ fn __cyc_meet(s int, p int, q int) {
 
 // ---- whether it is worth to go on ----
 
-// The first object that was seen to refer to the one with the entry w, or 0: its distance from the
-// lowest page, in steps of 32 bytes.
+// The upper half of an entry for an object that p refers to: how far p is behind the lowest page, in
+// steps of 8 bytes, or 0 when that does not fit.
+fn __cyc_own(s int, p int) int {
+	far := (p - __ld(s + __CS_BASE)) >> 3
+	if far <= 0 || far > 4294967295 { return 0 }
+	return far << 32
+}
+
+// That p, or 0.
 fn __cyc_owner(s int, w int) int {
 	far := (w >> 32) & 4294967295
 	if far == 0 { return 0 }
-	return __ld(s + __CS_BASE) + (far << 5) + 8
+	return __ld(s + __CS_BASE) + (far << 3)
 }
 
 // Goes from 64 objects picked at random to the first object that refers to each, and on from there,
@@ -240,12 +248,11 @@ fn __cyc_held(s int) bool {
 		held := p == 0
 		while p != 0 && steps > 0 {
 			steps -= 1
-			h := __ld(p - 8)
 			e := __cyc_entry(s, p)
 			w := 0
 			if e != 0 { w = __ld(e) }
 			// A free one, or another one by now, says nothing against it.
-			if w == 0 || w & __CY_USED != 0 || w & __CY_COUNT != h & 4294967295 {
+			if w == 0 || w & __CY_USED != 0 || __cyc_live(p) == 0 || w & __CY_COUNT != __ld(p - 8) & 4294967295 {
 				held = true
 				break
 			}
@@ -347,7 +354,6 @@ fn __cyc_look(s int, p int) {
 // then the place in it, as an odd number, stands on top of it.
 fn __cyc_lead(s int, n int) int {
 	way := s + __CS_WAY
-	types := __types
 	used := 0
 	last := 0
 	part := 0
@@ -365,21 +371,10 @@ fn __cyc_lead(s int, n int) int {
 			top -= 1
 			p = __ld(stack + top * 8)
 		}
-		h := __ld(p - 8)
 		n -= 2
-		if h & 4294967295 == 0 { continue }
-		t := (h >> 32) & 16777215
-		// The words with the references, or for a struct their distances.
-		d := 0
-		to := 0
-		if t >= 4 {
-			at := types + __ld(types + t * 8) * 8
-			d = types + __ld(at - 8) * 8
-			if __ld(at) == 3 { d = types + __ld(d + __ld(p) * 8) * 8 }
-			to = __ld(d)
-		} else {
-			to = __cyc_len(p)
-		}
+		d := __cyc_live(p)
+		if d == 0 { continue }
+		to := __cyc_many(p, d)
 		if to - from > 256 {
 			to = from + 256
 			__st(stack + top * 8, p)
@@ -389,7 +384,7 @@ fn __cyc_lead(s int, n int) int {
 		n -= max(to - from, 0)
 		for i in from..to {
 			q := 0
-			if d != 0 { q = __ld(p + __ld(d + 8 + i * 8)) } else { q = __ld(__ld(p + 16) + i * 8) }
+			if d > __CY_ITEMS { q = __ld(p + __ld(d + 8 + i * 8)) } else { q = __ld(__ld(p + 16) + i * 8) }
 			if q == 0 { continue }
 			c := __ldb(q - 1)
 			if c == 0 { continue }

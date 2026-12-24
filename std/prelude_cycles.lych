@@ -353,36 +353,64 @@ fn __cyc_first(s int) {
 	__st(s + __CS_PLACE, 0)
 }
 
-// ---- the references inside an object ----
+// ---- what may be done with an address ----
 
-// How many places for references a list or a map has; 0 for others.
+// Between two steps of a search the program frees objects and makes others, and nobody tells the
+// search. What it may rely on for an address p that it kept from an earlier step (__CS_LISTS,
+// __CS_WAY, __CS_OPEN, __CS_FOUND, the first owner in an entry):
+//   1  p was that of an object, and is that of a block, of the same class, until the search ends. No
+//      page is cut anew and no large block goes back to the system while __cyc_lasts(). So the header
+//      at p - 8 can be read, and the entry of p can be found (__cyc_entry), which needs the class alone.
+//   2  Nothing else. The block may be free, a raw one, or have an object of any type: a text, a list of
+//      other things, an enum value of a type that is in no cycle, whose tag says nothing about ours.
+// So before anything behind the header is read, __cyc_live has to say what is there now. Its answer
+// is good until the program goes on, or until something is freed. The only addresses that need no
+// question are those of a group that has passed its test (step 5): it is garbage, which the program
+// cannot free or change.
+//
+// What a live object refers to, now, is a live object too: a place is 0 or holds a counted
+// reference. That is so at every point where memory is asked for, and a search runs at no other.
+
+// What is at p: 0 for nothing that could be part of a cycle; __CY_ITEMS for a list or a map of
+// references, whose places are its elements; for a struct, an enum value or a function value the
+// address of its description: how many places it has that can lead around a cycle, then the distance
+// of each. A list does not say what it holds, so it may be one of texts: its elements are live objects
+// all the same, and only lead nowhere.
+fn __cyc_live(p int) int {
+	h := __ld(p - 8)
+	if h & 4294967295 == 0 { return 0 }
+	t := (h >> 32) & 16777215
+	if t < 4 {
+		if t == 1 || t == 2 { return __CY_ITEMS }
+		return 0
+	}
+	at := __types + __ld(__types + t * 8) * 8
+	d := __ld(at - 8)
+	if d == 0 { return 0 }
+	if __ld(at) == 3 { d = __ld(__types + (d + __ld(p)) * 8) }
+	return __types + d * 8
+}
+
+const __CY_ITEMS = 1
+
+// How many places an object has, and the address of place k; d is what __cyc_live says.
+fn __cyc_many(p int, d int) int {
+	if d > __CY_ITEMS { return __ld(d) }
+	if d == 0 { return 0 }
+	return __cyc_len(p)
+}
+
+fn __cyc_slot(p int, d int, k int) int {
+	if d > __CY_ITEMS { return p + __ld(d + 8 + k * 8) }
+	return __ld(p + 16) + k * 8
+}
+
+// How many elements a list or a map of references has.
 fn __cyc_len(p int) int {
 	t := __tid(p)
 	if t == 1 { return __ld(p) }
 	if t == 2 && __ld(p + 56) != 0 { return __ld(p + 64) }
 	return 0
-}
-
-// Where the places of a struct or an enum are that can lead around a cycle: how many, then the
-// distance of each. 0 for a list or a map, whose places are its elements.
-fn __cyc_places(p int) int {
-	t := __tid(p)
-	if t < 4 { return 0 }
-	at := __ld(__types + t * 8) * 8
-	d := __types + __ld(__types + at - 8) * 8
-	if __ld(__types + at) == 3 { return __types + __ld(d + __ld(p) * 8) * 8 }
-	return d
-}
-
-// How many places an object has, and the address of place k; d is what __cyc_places says.
-fn __cyc_many(p int, d int) int {
-	if d != 0 { return __ld(d) }
-	return __cyc_len(p)
-}
-
-fn __cyc_slot(p int, d int, k int) int {
-	if d != 0 { return p + __ld(d + 8 + k * 8) }
-	return __ld(p + 16) + k * 8
 }
 
 // ---- lists of words ----
