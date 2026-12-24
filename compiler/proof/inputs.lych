@@ -8,6 +8,16 @@
 import "std/host"
 import "../ir"
 
+// Each choice looks at one thing more than at the others: numbers of which only the low byte is one that
+// lists have, lists that are one, sums near the ends of the ints, or what turns begin with.
+const PS_WIDE = 1
+const PS_SAME = 2
+const PS_FULL = 3
+const PS_STARTS = 4
+// floats without a positive one, or without a negative one
+const PS_SIGNED = 5
+const PS_COUNT = 8
+
 const PI_INT = 0
 // the address of an object with lists in it, and that of elements whose list nobody knows
 const PI_OBJECT = 1
@@ -46,6 +56,7 @@ struct Inputs {
 	// again with other elements here and there, for loops that seldom go on so far.
 	good []int
 	began int
+	again bool
 	// the numbers for those elements
 	other int
 
@@ -53,6 +64,7 @@ struct Inputs {
 	failed []int
 
 	// ---- one choice ----
+	scene int
 	value []int
 	have []bool
 	busy []bool
@@ -103,7 +115,8 @@ fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 // The instruction that alone gives register r its value before the loop, or none for a root.
 fn _source(s Inputs, r int) ?ir.Inst {
 	x := s.x
-	if x.writes[r] != 1 || x.at_block[r] < 0 { return none }
+	// An address that is computed from something unknown is chosen itself.
+	if x.writes[r] != 1 || x.at_block[r] < 0 || has(s.kinds, r) { return none }
 	i := x.f.blocks[x.at_block[r]].insts[x.at_inst[r]]
 	if i.d != r { return none }
 	if i.op == ir.IR_MOV { return i }
@@ -199,6 +212,12 @@ fn dice(s Inputs, n int) int {
 	return (s.seed >> 8) % n
 }
 
+// Whether something happens: seldom, or mostly when the choice is about it.
+fn _chance(s Inputs, scene int) bool {
+	if s.scene == scene { return dice(s, 5) != 0 }
+	return dice(s, 8) == 0
+}
+
 // The same from the other numbers.
 fn _toss(s Inputs, n int) int {
 	s.other = (s.other * 1103515245 + 12345) & 0x7FFFFFFF
@@ -211,17 +230,27 @@ fn one_of(s Inputs, xs []int) int {
 
 fn _int(s Inputs) int {
 	k := dice(s, 100)
-	if k < 30 { return one_of(s, s.lens) + [0, 0, 0, -1, 1][dice(s, 5)] }
-	if k < 36 { return 0 }
-	if k < 56 { return dice(s, 40) }
+	if k < 42 { return one_of(s, s.lens) + [0, 0, 0, -1, 1][dice(s, 5)] }
+	if k < 60 { return _start(s) }
 	if k < 72 && len(s.near) > 0 { return wrapping_add(one_of(s, s.near), dice(s, 3) - 1) }
-	if k < 86 { return [1, 2, 3, 127, 128, 200, 255, 256, 257, 300, 1000, -1][dice(s, 12)] }
+	if k < 78 && len(s.near) > 0 { return wrapping_add(one_of(s, s.near), [256, -256, 512, 1 << 32][dice(s, 4)]) }
+	if k < 88 { return [1, 2, 3, 127, 128, 200, 255, 256, 257, 300, 1000, -1][dice(s, 12)] }
 	return _far(s)
+}
+
+// Where a loop may begin: mostly near the start of a list.
+fn _start(s Inputs) int {
+	return [0, 0, 1, dice(s, 5), dice(s, 40)][dice(s, 5)]
 }
 
 // Near the ends of the ints.
 fn _far(s Inputs) int {
-	return wrapping_add([1 << 63, 9223372036854775807, 9223372036854775807, 1 << 62, 1 << 40][dice(s, 5)], [0, 0, 1, -1, 100, -100, -1000][dice(s, 7)])
+	in_by := [0, 0, 1, 7, 50, 120, 200, 254, 1000, 6000][dice(s, 10)]
+	if s.scene == PS_FULL && dice(s, 2) == 0 { in_by = 5 + dice(s, 150) }
+	k := dice(s, 20)
+	if k < 9 { return (1 << 63) + in_by }
+	if k < 18 { return 9223372036854775807 - in_by }
+	return [1 << 62, 1 << 40][k - 18] + in_by
 }
 
 fn _float(s Inputs) int {
@@ -234,11 +263,11 @@ fn _float(s Inputs) int {
 fn _array(s Inputs, n int) int {
 	at := s.top + dice(s, 8)
 	if s.size == 8 { at = (s.top + 7) & -8 }
-	if len(s.arrays) > 0 && dice(s, 10) == 0 {
+	if len(s.arrays) > 0 && _chance(s, PS_SAME) {
 		// Now and then it is an earlier one.
-		a := one_of(s, map(s.arrays, x => x[0]))
+		a := one_of(s, map(s.arrays, x => x[0] * int(len(x) == 2)))
 		for x in s.arrays {
-			if x[0] == a && x[1] >= n * s.size { return a }
+			if x[0] == a && len(x) == 2 && x[1] >= n * s.size { return a }
 		}
 	}
 	append(s.arrays, [at, n * s.size])
@@ -249,8 +278,20 @@ fn _array(s Inputs, n int) int {
 fn _choose(s Inputs, r int) int {
 	kind := s.kinds[r] or PI_INT
 	if kind == PI_INT {
+		if contains(s.places, r) && (s.x.writes[r] != 1 || s.x.at_block[r] >= 0 || dice(s, 6) != 0) {
+			// Something before the loop, that is not seen here, may have made sure that a place is one.
+			first := s.x.first[r] or 0
+			if dice(s, 3) == 0 { return max(one_of(s, s.lens), first) }
+			return _start(s) + first
+		}
 		if s.floats && dice(s, 3) == 0 { return _float(s) }
-		if contains(s.summed, r) && dice(s, 3) == 0 { return _far(s) }
+		if contains(s.summed, r) && _chance(s, PS_FULL) { return _far(s) }
+		// More than a byte, with the low byte of something that may stand in a list.
+		if s.size == 1 && s.used[r] && !contains(s.places, r) && _chance(s, PS_WIDE) {
+			low := dice(s, 256)
+			if len(s.near) > 0 && dice(s, 2) == 0 { low = one_of(s, s.near) & 255 }
+			return wrapping_add(low, [256, -256, 512, 1 << 32, 1 << 62][dice(s, 5)])
+		}
 		return _int(s)
 	}
 	if kind == PI_ELEMENTS {
@@ -263,7 +304,7 @@ fn _choose(s Inputs, r int) int {
 	}
 	ys := s.lists[r] or []
 	// Two names of one object.
-	if len(s.fields) > 0 && dice(s, 6) == 0 {
+	if len(s.fields) > 0 && _chance(s, PS_SAME) {
 		for q in keys(s.kinds) {
 			if q != r && s.have[q] && s.kinds[q] == PI_OBJECT && (s.lists[q] or []) == ys { return s.value[q] }
 		}
@@ -328,7 +369,7 @@ fn _get(s Inputs, v int) int {
 fn _such(s Inputs, cc int, b int) int {
 	far := [0, 0, 1, dice(s, 40)][dice(s, 4)]
 	if cc == ir.CC_EQ { return b }
-	if b > 1000 && dice(s, 2) == 0 && ir.eval(cc, 0, b) { return dice(s, 40) }
+	if b > 1000 && dice(s, 4) != 0 && ir.eval(cc, 0, b) { return one_of(s, s.lens) }
 	if cc == ir.CC_NE { return wrapping_add(b, 1 + dice(s, 9)) }
 	if cc == ir.CC_ULT || cc == ir.CC_ULE {
 		if b <= 0 { return 0 }
@@ -366,11 +407,14 @@ fn _force(s Inputs, v int, to int, depth int) bool {
 	if op == ir.IB_ADDO || op == ir.IB_SUBO { op -= ir.IB_ADDO }
 	if op == ir.IB_ADD { return _force(s, i.a, wrapping_sub(to, _get(s, i.b)), depth + 1) || _force(s, i.b, wrapping_sub(to, _get(s, i.a)), depth + 1) }
 	if op == ir.IB_SUB { return _force(s, i.a, wrapping_add(to, _get(s, i.b)), depth + 1) || _force(s, i.b, wrapping_sub(_get(s, i.a), to), depth + 1) }
-	if op == ir.IB_OR || op == ir.IB_MUL  {
+	if op == ir.IB_OR || op == ir.IB_MUL {
 		other := to
 		if op == ir.IB_MUL {
 			to = dice(s, 5)
 			other = dice(s, 24)
+		} else if to >= 0 {
+			// Where a loop begins and where it ends, tested at once.
+			to = min(to, _start(s))
 		}
 		first := _force(s, i.a, to, depth + 1)
 		return _force(s, i.b, other, depth + 1) || first
@@ -394,11 +438,13 @@ fn _force(s Inputs, v int, to int, depth int) bool {
 fn made_up(s Inputs) ?Machine {
 	n := s.x.f.nv
 	after := s.seed
-	again := len(s.good) > 0 && _toss(s, 2) == 0
-	if again { s.seed = s.good[_toss(s, len(s.good))] }
+	often := 3
+	if len(s.good) > 3 { often = 8 }
+	s.again = len(s.good) > 0 && _toss(s, often) == 0
+	if s.again { s.seed = s.good[_toss(s, len(s.good))] }
 	s.began = s.seed
 	m := _made(s, n)
-	if again { s.seed = after }
+	if s.again { s.seed = after }
 	return m
 }
 
@@ -408,6 +454,11 @@ fn _made(s Inputs, n int) ?Machine {
 		s.busy[r] = false
 		s.chosen[r] = false
 	}
+	s.scene = dice(s, PS_COUNT)
+	// The scenes that say nothing are for what the loop has.
+	if s.scene > PS_SIGNED || (s.scene == PS_SIGNED && !s.floats) {
+		if len(s.summed) > 0 && dice(s, 3) != 0 { s.scene = PS_FULL } else { s.scene = 0 }
+	}
 	s.bad = false
 	s.top = PI_GAP
 	s.arrays = []
@@ -415,6 +466,7 @@ fn _made(s Inputs, n int) ?Machine {
 	most := PI_BYTES
 	if s.size == 8 { most = PI_WORDS }
 	usual := dice(s, most)
+	if dice(s, 3) != 0 { usual = most / 4 + dice(s, most - most / 4) }
 	if dice(s, 3) == 0 { usual = [0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 49, 64][dice(s, 12)] % most }
 	s.lens = [usual, usual, usual, usual, max(usual - dice(s, 20), 0), dice(s, most)]
 	// Most choices fail at something that is known; then one side of it is chosen again.
@@ -453,10 +505,19 @@ fn _made(s Inputs, n int) ?Machine {
 	}
 	// What the loop itself changes starts at random at times: a constant before it must not hide
 	// what the new form takes for granted.
-	if dice(s, 2) == 0 {
+	if s.scene == PS_STARTS || dice(s, 4) == 0 {
 		for r in s.carried {
-			if dice(s, 3) != 0 { continue }
-			if contains(s.places, r) { s.value[r] = dice(s, 40) } else if contains(s.summed, r) && dice(s, 3) == 0 { s.value[r] = _far(s) } else { s.value[r] = _int(s) }
+			if dice(s, 2) != 0 { continue }
+			if contains(s.places, r) {
+				s.value[r] = _start(s) + (s.x.first[r] or 0)
+			} else if len(s.near) > 0 && dice(s, 2) == 0 {
+				// So that turns lead over a number that the loop looks at.
+				s.value[r] = wrapping_sub(one_of(s, s.near), dice(s, 30))
+			} else if contains(s.summed, r) && dice(s, 4) == 0 {
+				s.value[r] = _far(s)
+			} else {
+				s.value[r] = _int(s)
+			}
 		}
 	}
 	size := (s.top + PI_GAP + 7) & -8
@@ -481,7 +542,12 @@ fn _contents(s Inputs, m Machine) {
 	for k in 0..3 { append(pool, dice(s, 256)) }
 	for v in s.lens[4..] { append(pool, v) }
 	for r in 0..len(s.value) {
-		if s.have[r] && s.x.writes[r] == 1 && s.value[r] >= -1 && s.value[r] < 1000 { append(pool, s.value[r]) }
+		// What the loop compares its elements with: also a number of which only the low byte is one of them.
+		if s.have[r] && s.used[r] && (s.kinds[r] or PI_INT) == PI_INT && s.value[r] >> 32 != MC_BASE >> 32 {
+			more := 4
+			if s.scene == PS_WIDE { more = 12 }
+			for _ in 0..more { append(pool, s.value[r]) }
+		}
 	}
 	for a in s.arrays {
 		at := a[0]
@@ -491,19 +557,30 @@ fn _contents(s Inputs, m Machine) {
 		if len(a) == 3 && a[2] == 2 { continue }
 		usual := one_of(s, pool)
 		mixed := [1, 3, 40, 200, 200][dice(s, 5)]
+		// A sum goes over at one element and at none of those behind it, which would stop at the same place.
+		spike := s.scene == PS_FULL && dice(s, 4) != 0
+		if spike {
+			usual = dice(s, 4)
+			mixed = [15, 30, 60][dice(s, 3)]
+		}
 		if s.size == 1 {
 			for k in 0..size {
 				v := usual
 				if _toss(s, mixed) == 0 { v = wrapping_add(pool[_toss(s, len(pool))], [0, 0, 0, 1, -1][_toss(s, 5)]) }
+				if spike && v != usual { v = 255 - _toss(s, 60) }
 				m.mem[at + k] = byte(v & 255)
 			}
 		} else {
-			real := s.floats && dice(s, 3) != 0
+			real := s.floats && (dice(s, 3) != 0 || s.scene == PS_SIGNED)
+			sign := dice(s, 2) << 63
 			for k in 0..size / 8 {
 				v := usual
 				if _toss(s, mixed) == 0 { v = wrapping_add(pool[_toss(s, len(pool))], _toss(s, 9) - 4) }
 				if _toss(s, 60) == 0 { v = wrapping_add([1 << 63, 9223372036854775807][_toss(s, 2)], _toss(s, 5) - 2) }
-				if real { v = _float(s) }
+				if real {
+					v = _float(s)
+					if s.scene == PS_SIGNED && !(float_from_bits(v) != float_from_bits(v)) { v = (v & 0x7FFFFFFFFFFFFFFF) | sign }
+				}
 				mem_put64(m.mem, at + 8 * k, v)
 			}
 		}

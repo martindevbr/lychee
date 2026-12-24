@@ -12,8 +12,9 @@
 import "std/host"
 import "../ir"
 
-// Inputs on which the new form has to have done something, and how often to try for them.
-const PR_ENOUGH = 48
+// Inputs of their own that the loop runs on, those on which the new form has to have done something, and how
+// often to try for them.
+const PR_ENOUGH = 160
 const PR_LEAST = 12
 // different choices among them
 const PR_KINDS = 3
@@ -98,7 +99,7 @@ fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loop
 	tried := 0
 	fits := 0
 	runs := 0
-	while tried < PR_TRIES && (used < PR_ENOUGH || len(s.good) < PR_KINDS) {
+	while tried < PR_TRIES && (runs < PR_ENOUGH || used < PR_LEAST || len(s.good) < PR_KINDS) {
 		tried += 1
 		m := made_up(s) or continue
 		fits += 1
@@ -106,7 +107,7 @@ fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loop
 		how := mc_run(m, old, l.head, outs, PR_STEPS)
 		if how == MD_UNKNOWN { return "the loop has something that is not known here" }
 		if how == MD_OUTSIDE || how == MD_ENDLESS { continue }
-		runs += 1
+		if !s.again { runs += 1 }
 		for _ in old.nv..new.nv { append(q.regs, 0x5A5A5A5A5A5A) }
 		start := q.regs[..old.nv]
 		new_how := mc_run(q, new, entry, new_outs, 2 * PR_STEPS)

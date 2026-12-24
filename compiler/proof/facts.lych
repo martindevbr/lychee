@@ -8,11 +8,13 @@ struct Facts {
 	f ir.Func
 	inside []bool
 	head int
-	// for each register how often it is written outside of the loop, parameters included, and the
+	// for each register how often it is written on the ways to the loop, parameters included, and the
 	// block and instruction of the last such place
 	writes []int
 	at_block []int
 	at_inst []int
+	// the least small number that a register gets by itself: `i := 1` before a loop inside of another
+	first map[int]int
 	preds [][]int
 	// the blocks that every way from the start to the head goes through, the head left out
 	before []int
@@ -20,7 +22,7 @@ struct Facts {
 
 fn facts(f ir.Func, inside []bool, head int) Facts {
 	n := len(f.blocks)
-	x := Facts{f: f, inside: inside, head: head, writes: make([]int, f.nv), at_block: make([]int, f.nv, -1), at_inst: make([]int, f.nv, -1)}
+	x := Facts{f: f, inside: inside, head: head, writes: make([]int, f.nv), at_block: make([]int, f.nv, -1), at_inst: make([]int, f.nv, -1), first: make(map[int]int)}
 	for p in f.params { x.writes[p] += 1 }
 	for _ in 0..n { append(x.preds, []) }
 	ways := make([]int, 0)
@@ -28,8 +30,20 @@ fn facts(f ir.Func, inside []bool, head int) Facts {
 		ways = []
 		ir.succs(blk.insts[len(blk.insts) - 1], ways)
 		for w in ways { append(x.preds[w], b) }
-		if inside[b] { continue }
+	}
+	// What cannot lead to the loop says nothing about it, like the copy of a loop that guards left behind it.
+	leads := make([]bool, n)
+	work := filter(x.preds[head], p => !inside[p])
+	while len(work) > 0 {
+		b := pop(work)
+		if leads[b] || inside[b] { continue }
+		leads[b] = true
+		for p in x.preds[b] { append(work, p) }
+	}
+	for b, blk in f.blocks {
+		if !leads[b] { continue }
 		for k, i in blk.insts {
+			if i.op == ir.IR_MOV && !ir.is_reg(i.a) && i.a >= 0 && i.a < 1000 { x.first[i.d] = min(i.a, x.first[i.d] or 1000) }
 			for d in [i.d, ir.err(i)] {
 				if d < 0 { continue }
 				x.writes[d] += 1
