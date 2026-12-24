@@ -1,0 +1,106 @@
+// Asks a site of its own for many pages and says how much memory it takes before and after.
+//
+//     lychee run tests/tools/site_memory.lych REQUESTS [CLIENTS] [state|rows]
+//
+// state: the site counts in its own state, so every request goes to the one thread that has it, over a channel with
+// a channel for the answer in the message. rows: it writes into a database, so requests share commits in a writer.
+// Ends with an error when the memory grew by more than 16 MB after the first tenth, or an answer was lost.
+
+import "std/net"
+import "std/proc"
+import "std/web"
+
+struct App { n int  last str }
+
+struct Rows { db Db }
+
+fn site(port int, kind str) ! {
+	if kind == "rows" {
+		db := db_open("target/site_memory.db")?
+		web_serve(port, rows, Rows{db: db})?
+	} else {
+		web_serve(port, count, App{})?
+	}
+}
+
+fn rows(req Request, app Rows) !Response {
+	db_put(app.db, "last", req.path)?
+	return Response{status: 200, body: db_get(app.db, "last") or ""}
+}
+
+fn count(req Request, app App) !Response {
+	app.n += 1
+	app.last = req.path
+	return Response{status: 200, body: str(app.n)}
+}
+
+// Sends n requests on one connection and gives how many were answered with 200.
+fn ask(port int, n int, done chan int) {
+	good := part(port, n) catch e {
+		println("a client: ${e}")
+		0
+	}
+	send(done, good)
+}
+
+fn part(port int, n int) !int {
+	c := net_connect("127.0.0.1", port)?
+	for i in 0..n {
+		net_write(c, "GET /p${i} HTTP/1.1\r\nHost: x\r\n\r\n")?
+		first := net_read_line(c)?
+		if !contains(first, " 200 ") { fail "answer ${i}: ${first}" }
+		size := 0
+		while true {
+			line := net_read_line(c)?
+			if line == "" { break }
+			if starts_with(lower(line), "content-length:") { size = parse_int(trim(line[15..]))? }
+		}
+		net_read(c, size)?
+	}
+	net_close(c)
+	return n
+}
+
+// All the requests of one turn; how many were answered.
+fn turn(port int, clients int, n int) int {
+	done := make(chan int)
+	for _ in 0..clients { spawn(ask, port, n / clients, done) }
+	good := 0
+	for _ in 0..clients { good += recv(done) or 0 }
+	return good
+}
+
+fn main() ! {
+	a := args()
+	if len(a) == 3 && a[0] == "site" {
+		site(parse_int(a[1])?, a[2])?
+		return
+	}
+	n := 100000
+	if len(a) > 0 { n = parse_int(a[0])? }
+	clients := 32
+	if len(a) > 1 { clients = parse_int(a[1])? }
+	kind := "state"
+	if len(a) > 2 { kind = a[2] }
+	delete_file("target/site_memory.db") catch e { }
+	l := net_listen(0)?
+	port := net_port(l)
+	net_stop(l)
+	p := proc_start([exe_path(), "site", str(port), kind], RunOptions{output: "target/site_memory.txt"})?
+	sleep(700)
+	println("${kind}: ${proc_use(p).memory / 1024} KB before the first request")
+	first := 0
+	lost := 0
+	for k in 1..11 {
+		t0 := time_ms()
+		good := turn(port, clients, n / 10)
+		lost += n / 10 / clients * clients - good
+		now := proc_use(p).memory
+		if k == 1 { first = now }
+		println("${k * n / 10} requests: ${now / 1024} KB, ${good * 1000 / max(time_ms() - t0, 1)} in a second")
+	}
+	last := proc_use(p).memory
+	proc_stop(p, 0)
+	if lost > 0 { fail "${lost} answers lost" }
+	if last > first + 16 * 1024 * 1024 { fail "the memory grew by ${(last - first) / 1024} KB" }
+}

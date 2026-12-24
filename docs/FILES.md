@@ -32,7 +32,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
 | back/back | 290 | From the lowered program to the homes of its registers: what comes before machine code |
-| back/parts | 460 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back/parts | 450 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | back/texts | 200 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
@@ -323,6 +323,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_open | 210 | Part of std/http: servers that are opened before they serve, on an address of their own, and that end alone; and the end of every server |
+| http_pieces | 220 | Part of std/http: answers that come bit by bit, and how a handler learns that its client has left |
 | http_seats | 240 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
 | http_serve | 590 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
@@ -465,7 +466,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 390 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
-| web_many | 480 | Part of std/web: web_serve with a handler that answers many requests at once |
+| web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_receive | 390 | Part of std/ws: input, frames and their checks |

@@ -182,6 +182,7 @@ A database is where a fault does the most harm, and here there were some. **Vers
 | Threads beside each other | `db_threads.py`: random schedules, each state compared with a model, and protections taken out to see that this is found |
 | An error of the system, or in the program, at each step | `db_threads.py --errors`: the n-th call fails, for each n, and the threads go on |
 | Requests of a site beside each other | `web_threads.py`: random requests, each compared with a model that runs them one by one, with kills, errors and a disk that is full or refuses; each protection taken out once. `web_beside.py` and `compiler/beside_tests.lych`: sites that the compiler has to keep on one thread |
+| Who still holds a channel | `channels_poison.py`: a freed channel is filled with a pattern and never used again, and each use looks for it, under the suites and storms with threads; a reference let go of twice is found. `site_memory.lych`: a site after a million requests |
 | A damaged file | refused with an error that names it; `db_check` says what is wrong in one |
 
 Not tested: disks that say a sync is done when it is not.
