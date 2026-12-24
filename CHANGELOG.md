@@ -2,6 +2,23 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.39.0
+
+**Servers use far less memory, and answer bit by bit.**
+
+New:
+
+- **A server at rest takes 3 MB on Windows instead of 17.** Threads come with the connections and end after a second of rest; the memory of a thread begins with 64 KB.
+- **`http_pieces` sends an answer bit by bit,** such as the text of a model while it is written, a long export or events. Who sends never waits for ever: when the client leaves, the server ends or the handler fails, `send` drops what it gets.
+- **`http_gone(req)` is a channel that closes when the client has left,** so that costly work can stop. On Windows it does not see a client that sends its next request and then leaves.
+- **`m[key]` where an optional is expected is one:** `none` without the key, in arguments, returns, fields, elements and assignments. In these places it was a runtime error before.
+- A file of a package may define a type, constant or function whose name a neighbouring file imports from the library.
+- The site and api templates say where they listen.
+
+Know when you update:
+
+- A thread's copy of the state of a server may end with it after a second of rest. Caches in it are only for speed; counters belong into a thread of their own, a database or shared memory, and nobody closes files or connections that the copy opened.
+
 ## 0.38.0
 
 **Update a site or service that runs for a long time: from version 0.19.0 on, channels were never freed.** Each one took its block with it, and the messages still inside. A site whose requests go to one thread lost about 130 bytes for each request (22 MB in 180,000), and a program that made 300,000 channels with a text of 1 KB left in each took 642 MB. It takes 4 MB now, and a site stays level over a million requests. The size of a program that makes channels goes up by about 200 bytes.
