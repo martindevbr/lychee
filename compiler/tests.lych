@@ -122,6 +122,14 @@ test "layout rules" {
 	assert pxt_format(want, "f.lych") == want
 }
 
+// An empty typed list becomes make, which has no place for what stood inside of its brackets and braces.
+test "comments in the brackets of an empty typed list" {
+	src := "fn f() {\n\tps := [  // why\n]Point{ }\n\trs := []int{ // three\n\t}\n\tqs := [ // two\n\t]int{1}\n}\n"
+	want := "fn f() {\n\tps := make([]Point, 0) // why\n\trs := make([]int, 0) // three\n\tqs := []int{\n\t\t// two\n\t\t1}\n}\n"
+	assert pxt_format(src, "f.lych") == want
+	assert pxt_format(want, "f.lych") == want
+}
+
 test "literals keep their spelling" {
 	src := "const A = 0xFF + 1_000 + 'a' + '\\n'\nconst B = 1.5e3\nconst C = \"tab\\t \\\${x} \${a + b} \\\"q\\\"\"\nconst D = - -1\n"
 	assert pxt_format(src, "f.lych") == src

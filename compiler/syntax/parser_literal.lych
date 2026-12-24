@@ -66,7 +66,8 @@ fn list_literal(p Parser, t Tok) !Expr {
 		append(items, expr(p)?)
 		if !(at_sym(p, ',') || at_sym(p, '}') || kind(p) == TK_NL) { fail px_fail(p, "expected ',' or '}' in a list, found ${px_describe(tok(p))}", "") }
 	}
-	items_close(p, lay)
+	// An empty list has no layout to keep comments in: they wait for the end of the statement.
+	if len(items) > 0 { items_close(p, lay) }
 	next(p)
 	p.no_struct = saved
 	if len(items) == 0 {
