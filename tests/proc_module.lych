@@ -87,6 +87,11 @@ fn child(a []str) ! {
 		if len(a) > 4 { exit(0) }
 		sleep(LONG)
 	}
+	// Channels that nobody holds any more, with messages in them.
+	if what == "channels" {
+		for i in 0..parse_int(a[1])? { left_behind(i) }
+		println("made")
+	}
 	if what == "lock" {
 		lock_file(a[1], 0)?
 		write_file(a[2], "locked\n")?
@@ -103,6 +108,18 @@ fn child(a []str) ! {
 	}
 	if what == "not reading" { told(a[1]) }
 	if what == "handles" { println(len(list_dir("/proc/self/fd")?)) }
+}
+
+struct Message { name str  back chan str }
+
+fn left_behind(i int) {
+	c := make(chan Message, 10)
+	back := make(chan str)
+	send(back, repeat("x", 1000))
+	send(c, Message{name: "${i}", back: back})
+	m := recv(c) or return
+	send(m.back, "answer")
+	if i % 1000 == 0 { wait(spawn((c chan str) => { recv(c) or return }, back)) }
 }
 
 struct Place {
@@ -553,4 +570,17 @@ test "files that say that they are empty" {
 	write_file("target/empty ${proc_id()}", "")?
 	assert read_file("target/empty ${proc_id()}")? == ""
 	delete_file("target/empty ${proc_id()}")?
+}
+
+// Until 0.37 a channel was never freed: this took 500 MB.
+test "channels that nobody holds take no memory" {
+	n := 200000
+	if checked() { n = 2000 }
+	p := proc_start(me(["channels", str(n)]), RunOptions{output: "target/channels ${proc_id()}.txt"})?
+	peak := 0
+	while proc_wait(p, 20) == none { peak = max(peak, proc_use(p).memory) }
+	peak = max(peak, proc_use(p).peak)
+	assert proc_wait(p, 0) == 0
+	delete_file("target/channels ${proc_id()}.txt") catch e { }
+	if !checked() { assert peak < 60 * MB }
 }

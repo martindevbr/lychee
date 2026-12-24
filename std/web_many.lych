@@ -118,6 +118,9 @@ fn __web_many[T](port int, handler fn(Request, T) !Response, state T, p WebPipe)
 	__st(words, __ld(__addr(rule)))
 	__st(words + 8, __ld(__ld(__addr(ask))))
 	__st(words + 16, __ld(__ld(__addr(more))))
+	// The words hold them too, for good: a worker that is late when the server ends may still look here.
+	__xadd(__ld(words + 8) + 16, 1)
+	__xadd(__ld(words + 16) + 16, 1)
 	__http_rule = words
 	http_serve(port, handler, state) catch e {
 		send(p.failed, e)

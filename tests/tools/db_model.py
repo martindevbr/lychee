@@ -236,7 +236,7 @@ fn file_size(path str) !int { return len(read_file(path)?) }
 def small_std(tmp):
     """A copy of std/ with tiny limits and the check of the pages."""
     std = os.path.join(tmp, "std")
-    shutil.copytree(os.path.join(ROOT, "std"), std)
+    shutil.copytree(os.environ.get("LYCHEE_STD") or os.path.join(ROOT, "std"), std)
     p = os.path.join(std, "db.lych")
     s = open(p, encoding="utf-8").read()
     for name, n in LIMITS.items():

@@ -145,22 +145,12 @@ fn _sweep(p Prog, o opt.Opts, asks fn(Facts) bool, drop fn(ir.Inst) bool) bool {
 	return some
 }
 
-// Whether a kept function makes a channel: an object with type id 3 (__free in std/prelude.lych).
-fn _channels(p Prog, alloc int) bool {
-	for i, of in p.funcs {
-		if !p.keep[i] { continue }
-		if f := of {
-			if !contains(known(p, i, f).calls, alloc) { continue }
-			for b in f.blocks {
-				for n in b.insts {
-					if (n.op != ir.IR_CALL && n.op != ir.IR_FNADDR) || n.x != alloc { continue }
-					args := n.args or [0, 3]
-					if args[1] == 3 { return true }
-				}
-			}
-		}
-	}
-	return false
+// Whether the program can make a channel: an object with type id 3 (__free in std/prelude.lych). Asked of the program
+// before inlining: the calls that make objects are often expanded in place, and to look for them in the code that is
+// left found none, so that channels were never freed.
+fn _channels(cx lower.Cx) bool {
+	made := cx.index["__chan_new"] or -1
+	return made >= 0 && cx.live[made]
 }
 
 // Whether every read of global g only serves to write it again, plus or minus something.
@@ -200,7 +190,7 @@ fn _only_counted(p Prog, g int) bool {
 fn unmade(p Prog, o opt.Opts) bool {
 	cx := p.cx
 	drop := cx.index["__chan_drop"] or -1
-	if drop >= 0 && (!p.keep[drop] || _channels(p, cx.index["__alloc_as"])) { drop = -1 }
+	if drop >= 0 && (!p.keep[drop] || _channels(cx)) { drop = -1 }
 	live := bp_global(cx, "__live")
 	if live >= 0 && !_only_counted(p, live) { live = -1 }
 	if drop < 0 && live < 0 { return false }

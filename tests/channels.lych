@@ -1,0 +1,152 @@
+// The life of channels: who holds one, what is left in one, and when it goes. tests/tools/channels_poison.py runs this
+// and other tests with a library that never uses a freed channel again and stops at any use of one.
+
+struct Job { n int  back chan int }
+
+struct Ring { name str  next ?Ring  c chan str }
+
+struct Line { inner chan chan int }
+
+fn answer(jobs chan Job) {
+	for j in jobs { send(j.back, j.n * 2) }
+}
+
+test "a channel for each answer" {
+	jobs := make(chan Job)
+	ts := make([]int, 0)
+	for _ in 0..4 { append(ts, spawn(answer, jobs)) }
+	for i in 0..3000 {
+		back := make(chan int, 1)
+		send(jobs, Job{n: i, back: back})
+		assert recv(back)? == i * 2
+	}
+	close(jobs)
+	for t in ts { wait(t) }
+}
+
+test "nobody waits for the answer" {
+	jobs := make(chan Job)
+	t := spawn(answer, jobs)
+	for i in 0..3000 { send(jobs, Job{n: i, back: make(chan int)}) }
+	close(jobs)
+	wait(t)
+}
+
+test "channels inside of messages of channels" {
+	outer := make(chan chan chan int)
+	t := spawn((outer chan chan chan int) => {
+		for middle in outer {
+			for inner in middle { send(inner, 7) }
+		}
+	}, outer)
+	for i in 0..500 {
+		middle := make(chan chan int)
+		inner := make(chan int)
+		send(outer, middle)
+		send(middle, inner)
+		assert recv(inner)? == 7
+		close(middle)
+	}
+	close(outer)
+	wait(t)
+	// Never received: the messages go with the channel.
+	for i in 0..200 {
+		middle := make(chan chan int)
+		for k in 0..3 { send(middle, make(chan int)) }
+	}
+}
+
+test "select on closed, full and forgotten channels" {
+	for i in 0..500 {
+		a := make(chan int)
+		b := make(chan str)
+		assert select(a, b, 0) == -1
+		if i % 3 == 0 { close(a) } else if i % 3 == 1 { send(b, "x") } else { close(b) }
+		k := select(a, b, 1000)
+		assert k == min(i % 3, 1)
+		// The same one twice.
+		assert select(b, b, 0) != 1
+	}
+	c := make(chan int)
+	t := spawn((c chan int) => {
+		for i in 0..200 {
+			other := make(chan int)
+			if select(other, c, 5) == 1 { recv(c) or break }
+		}
+	}, c)
+	for i in 0..100 { send(c, i) }
+	close(c)
+	wait(t)
+}
+
+test "circles through channels" {
+	for i in 0..2000 {
+		a := Ring{name: "a${i}", c: make(chan str)}
+		b := Ring{name: "b${i}", c: a.c, next: a}
+		a.next = b
+		send(a.c, b.name)
+		if i % 2 == 0 { assert recv(b.c)? == "b${i}" }
+	}
+}
+
+fn leaves(c chan str, own bool) {
+	mine := make(chan str)
+	for i in 0..20 { send(mine, "text ${i}") }
+	if own { send(c, "one") }
+	for i in 0..5 { send(c, "left ${i}") }
+}
+
+test "a thread that ends with messages waiting" {
+	for i in 0..300 {
+		c := make(chan str)
+		t := spawn(leaves, c, i % 2 == 0)
+		if i % 3 == 0 { wait(t) }
+		if i % 2 == 0 { assert recv(c)? == "one" }
+		if i % 3 != 0 { wait(t) }
+	}
+}
+
+// Many threads take and let go of the same few channels at the same time.
+fn pass(all []chan int, turns int, done chan int) {
+	for i in 0..turns {
+		some := all[..]
+		c := some[(i * 7) % len(some)]
+		send(c, i)
+		if i % 2 == 0 { recv(c, 0) or 0 }
+		copy := make(chan chan int, 1)
+		send(copy, c)
+		recv(copy) or return
+	}
+	send(done, 1)
+}
+
+test "counted from many threads at once" {
+	turns := 40000
+	if (env("LYCHEE_INTERP") or "") != "" { turns = 60 }
+	all := make([]chan int, 0)
+	for _ in 0..3 { append(all, make(chan int)) }
+	done := make(chan int)
+	for _ in 0..8 { spawn(pass, all, turns, done) }
+	for _ in 0..8 { recv(done)? }
+	for c in all {
+		send(c, -1)
+		while recv(c)? != -1 { }
+		assert select(c, 0) == -1
+	}
+}
+
+test "values that hold channels are copied, printed and compared" {
+	x := Line{inner: make(chan chan int)}
+	out := make(chan Line)
+	send(out, x)
+	y := recv(out)?
+	inner := make(chan int)
+	send(x.inner, inner)
+	send(recv(y.inner)?, 5)
+	assert recv(inner)? == 5
+	list := map([1, 2, 3], n => make(chan int, n))
+	send(list[2], 9)
+	kept := list[2]
+	list = []
+	assert recv(kept)? == 9
+}

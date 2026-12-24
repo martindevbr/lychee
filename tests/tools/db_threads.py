@@ -1283,7 +1283,7 @@ def suite_ways(tmp):
     ours, WAYS_WERE = {}, dict(WAYS)
     WAYS.clear()
     std = os.path.join(tmp, "std-suites")
-    shutil.copytree(os.path.join(ROOT, "std"), std)
+    shutil.copytree(os.environ.get("LYCHEE_STD") or os.path.join(ROOT, "std"), std)
     note = os.path.join(tmp, "walked").replace("\\", "/")
     mark_ways(std, """
 fn __walk(k int) {
