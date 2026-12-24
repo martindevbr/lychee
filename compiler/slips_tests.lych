@@ -89,7 +89,7 @@ test "fixes to do by hand" {
 	cases := [
 		["fn main() {\n\ta := [1]\n\tb := a + [2]\n\tassert b == [1, 2] && a == [1]\n}\n", "fn main() {\n\ta := [1]\n\tb := append(a[..], 2)\n\tassert b == [1, 2] && a == [1]\n}\n"],
 		["fn main() {\n\tassert [1] + [2] == [1, 2]\n}\n", "fn main() {\n\tassert append([1], 2) == [1, 2]\n}\n"],
-		["fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tc := a + b\n\tassert c == [1, 2, 3]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tout := a[..]\n\tfor x in b { append(out, x) }\n\tassert out == [1, 2, 3]\n}\n"],
+		["fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tc := a + b\n\tassert c == [1, 2, 3]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tc := append(a[..], b...)\n\tassert c == [1, 2, 3]\n}\n"],
 		["fn main() {\n\ta := [1]\n\ta += [2]\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tappend(a, 2)\n\tassert a == [1, 2]\n}\n"],
 		["fn main() {\n\ta := [1]\n\tb := [2]\n\ta = a + b\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2]\n\tfor x in b { append(a, x) }\n\tassert a == [1, 2]\n}\n"],
 		["fn main() {\n\ts := \"abc\"\n\tt := \"a\"\n\tassert s[0] == t\n}\n", "fn main() {\n\ts := \"abc\"\n\tt := \"a\"\n\tassert chr(s[0]) == t\n}\n"],
