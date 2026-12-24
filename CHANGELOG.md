@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **A site with several databases comes back sooner after an error of the disk.** Each database now waits for itself before it is opened again. Before, opening one made the next one wait up to a minute longer, with 503 for every request meanwhile.
+- The vectors for loops over bytes, texts and flags are repaired and exist for ARM64 too (NEON). They stay off unless `LYCHEE_OPT=+bytes`, until an independent check has passed them.
+
 ## 0.33.1
 
 **Please leave 0.33.0 at once: some of its programs give wrong results.**
