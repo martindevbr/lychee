@@ -218,6 +218,39 @@ fn branch_of(e tree.TE) ?tree.TS {
 	}
 }
 
+// What `return u` gives in a function that can fail: a call that can fail has its `?`, also at the end of a branch.
+fn passed_up(c Ck, u U, pos int) U {
+	name := ""
+	match u.k {
+		UCall(n, _) { name = resolve(c, n) }
+		UGenCall(n, _, _) { name = callee(c, n) }
+		UBranch(s) { return U{k: UBranch(_ends_up(c, s)), pos: u.pos} }
+		else { return u }
+	}
+	if has(c.sigs, name) && c.sigs[name].fallible { return U{k: UTry(u), pos: pos} }
+	return u
+}
+
+fn _ends_up(c Ck, s US) US {
+	match s.k {
+		UsExpr(u) { return US{k: UsExpr(passed_up(c, u, s.pos)), pos: s.pos} }
+		UsIf(e, a, b) { return US{k: UsIf(e, _block_up(c, a), _block_up(c, b)), pos: s.pos} }
+		UsIfLet(n, e, a, b) { return US{k: UsIfLet(n, e, _block_up(c, a), _block_up(c, b)), pos: s.pos} }
+		UsMatch(e, arms, has_else, els) {
+			ups := map(arms, a => UArm{variant: a.variant, binds: a.binds, also: a.also, body: _block_up(c, a.body), pos: a.pos})
+			return US{k: UsMatch(e, ups, has_else, _block_up(c, els)), pos: s.pos}
+		}
+		else { return s }
+	}
+}
+
+fn _block_up(c Ck, body []US) []US {
+	if len(body) == 0 { return body }
+	out := body[..]
+	out[len(out) - 1] = _ends_up(c, out[len(out) - 1])
+	return out
+}
+
 // `return e`. Of an `if` or `match` each branch returns by itself, as when it is written out.
 fn returned(e tree.TE, pos int) tree.TS {
 	s := branch_of(e) or return tree.TS{k: tree.TsReturn(e), pos: pos}

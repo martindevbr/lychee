@@ -39,7 +39,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | beside_tests | 180 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/assign | 190 | Checks assignments and the forms that change a value in place |
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
-| check/branch | 240 | Checks `if` and `match` as values: `x := if c { a } else { b }` |
+| check/branch | 270 | Checks `if` and `match` as values: `x := if c { a } else { b }` |
 | check/call | 480 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 420 | Name resolution and type checking |
@@ -59,7 +59,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/scope | 260 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 370 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check/stmt | 470 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/stmt | 460 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 270 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 340 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |

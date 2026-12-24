@@ -167,3 +167,33 @@ test "objects" {
 	}
 	assert n == 408
 }
+
+fn number(s str) !int { return parse_int(s) }
+
+fn number_of(kind int, s str) !int {
+	return if kind == 0 { 0 } else if kind == 1 { number(s) } else { 1 }
+}
+
+fn generic_of[T](direct bool, f fn(str) !T, x T, s str) !T { return if direct { own(f, s) } else { x } }
+
+fn own[T](f fn(str) !T, s str) !T { return f(s)? }
+
+test "a branch of a return passes an error on, as `return f()` does" {
+	assert number_of(0, "z")? == 0 && number_of(1, "12")? == 12
+	assert error_of(number_of(1, "z")) == error_of(number("z"))
+	assert generic_of(true, number, 1, "7")? == 7 && generic_of(false, number, 1, "z")? == 1
+	assert error_of(generic_of(true, number, 1, "z")) != none
+}
+
+fn size_of(s Shape, text str) !int {
+	return match s {
+		Dot { number(text) }
+		Circle(r) { if r > 1.0 { number(text) } else { 0 } }
+		else { 1 }
+	}
+}
+
+test "and so does an arm of a match" {
+	assert size_of(Dot, "4")? == 4 && size_of(Circle(2.0), "5")? == 5 && size_of(Circle(0.5), "z")? == 0
+	assert error_of(size_of(Dot, "z")) != none && error_of(size_of(Circle(2.0), "z")) != none
+}

@@ -184,19 +184,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 		UsReturn(ue) {
 			if u := ue {
 				// `return f()` with a fallible f passes the error up, like `return f()?`.
-				if c.fallible {
-					match u.k {
-						UCall(n, args) {
-							fname := resolve(c, n)
-							if has(c.sigs, fname) && c.sigs[fname].fallible { u = U{k: UTry(u), pos: pos} }
-						}
-						UGenCall(n, targs, args) {
-							fname := callee(c, n)
-							if has(c.sigs, fname) && c.sigs[fname].fallible { u = U{k: UTry(u), pos: pos} }
-						}
-						else { }
-					}
-				}
+				if c.fallible { u = passed_up(c, u, pos) }
 				if !c.infer_ret && c.ret != tree.TY_VOID { c.expect = c.ret }
 				e := ck_expr(c, u)
 				if c.infer_ret {
