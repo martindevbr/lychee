@@ -95,7 +95,7 @@ fn _other_match(x str, t int, arms []UArm) str {
 	return "`match` is for enums: write `if ${x} == ${value} { ... } else { ... }`"
 }
 
-fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, tails ?Tails, pos int) tree.TS {
+fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
 	t := e.ty
@@ -128,13 +128,13 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, tails ?Tails, pos i
 			}
 		}
 		also := map(arm.also, x => _also(c, m, arm, tag, slots, x))
-		b := branch_noscope(c, arm.body, tails)
+		b := block_noscope(c, arm.body)
 		pop(c)
 		append(out, tree.TArm{variant: arm.variant, tag: max(tag, 0), binds: arm.binds, slots: slots, also: also, body: b, pos: arm.pos})
 	}
 	eb := make([]tree.TS, 0)
 	if has_else {
-		eb = branch_block(c, els, tails)
+		eb = ck_block(c, els)
 	} else {
 		missing := make([]str, 0)
 		for v in vnames {

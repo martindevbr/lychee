@@ -82,7 +82,7 @@ CLAIMS = [
     (START, "default arguments, globals", NO, "var n = 0\nfn main() { }"),
     (START, "methods inside structs", NO, "struct A {\n x int\n fn f() int { return 1 }\n}"),
     (START, "(`x.f()` calls the function `f(x)`)", YES, 'struct A { x int }\nfn f(a A) int { return a.x }\ntest "x" { assert A{x: 3}.f() == 3 }'),
-    (START, "`if` and `match` give values: `x := if a { 1 } else { 2 }`", YES, "x := if true { 1 } else { 2 }"),
+    (START, "`if` and `match` give no value", NO, "x := if true { 1 } else { 2 }"),
     (START, "`match` takes enums only", NO, 'match "a" { "a" { } else { } }'),
     (START, "(without n, no step)", YES, "n := 0\n for i in 0..3 { n += i }\n assert n == 3"),
     (START, "`if v := m[k] { } else { }` for a key or any `?T`", YES, 'm := {"a": 1}\n if v := m["b"] { assert v == 9 } else { assert true }'),

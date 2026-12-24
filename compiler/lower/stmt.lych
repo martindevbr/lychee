@@ -5,32 +5,9 @@ import "../tree"
 
 // A block owns the locals declared in it and releases them at its end.
 fn lw_block(l Lower, body []tree.TS) {
-	branch(l, body, -1)
-}
-
-// A branch of a statement. One of an `if` or `match` that is a value ends with it, for the register `into`; -1 elsewhere.
-fn branch(l Lower, body []tree.TS, into int) {
 	mark := len(l.owned)
-	stmts(l, body, into)
+	for s in body { lw_stmt(l, s) }
 	drop_owned(l, mark)
-}
-
-fn stmts(l Lower, body []tree.TS, into int) {
-	for i, s in body {
-		if into >= 0 && i == len(body) - 1 {
-			match s.k {
-				TsExpr(e) {
-					if e.ty != tree.TY_VOID {
-						l.at = lw_pack(l.file, tree.pos_line(s.pos))
-						mov(l, into, lw_expr(l, e))
-						return
-					}
-				}
-				else { l.into = into }
-			}
-		}
-		lw_stmt(l, s)
-	}
 }
 
 // The condition of a comparison operator; -1 for any other operator.
@@ -89,8 +66,6 @@ fn loop_pop(l Lower) {
 
 fn lw_stmt(l Lower, s tree.TS) {
 	l.at = lw_pack(l.file, tree.pos_line(s.pos))
-	into := l.into
-	l.into = -1
 	match s.k {
 		TsLet(_, e, slot) { lw_let(l, e, slot) }
 		TsAssign(target, e) { assign(l, target, e, s.pos) }
@@ -100,21 +75,21 @@ fn lw_stmt(l Lower, s tree.TS) {
 			if len(b) == 0 {
 				lw_cond(l, c, then, end)
 				place(l, then)
-				branch(l, a, into)
+				lw_block(l, a)
 			} else {
 				els := block_new(l)
 				lw_cond(l, c, then, els)
 				place(l, then)
-				branch(l, a, into)
+				lw_block(l, a)
 				jmp(l, end)
 				place(l, els)
-				branch(l, b, into)
+				lw_block(l, b)
 			}
 			place(l, end)
 		}
 		TsIfLet(_, slot, e, a, b) {
 			if l.cx.counts[e.ty] == PLAIN {
-				lw_if_found(l, slot, e, a, b, into)
+				lw_if_found(l, slot, e, a, b)
 				return
 			}
 			lent := l.plan.free[slot]
@@ -134,11 +109,11 @@ fn lw_stmt(l Lower, s tree.TS) {
 			mov(l, slot, v)
 			mark := len(l.owned)
 			if !lent { append(l.owned, slot) }
-			branch(l, a, into)
+			lw_block(l, a)
 			drop_owned(l, mark)
 			jmp(l, end)
 			place(l, els)
-			branch(l, b, into)
+			lw_block(l, b)
 			place(l, end)
 		}
 		TsWhile(c, body) {
@@ -207,7 +182,7 @@ fn lw_stmt(l Lower, s tree.TS) {
 			v := lw_expr(l, e)
 			if l.cx.counts[e.ty] != PLAIN { release(l, v) }
 		}
-		TsMatch(e, arms, _, els, tmp) { lw_match(l, e, arms, els, tmp, into) }
+		TsMatch(e, arms, _, els, tmp) { lw_match(l, e, arms, els, tmp) }
 	}
 }
 
@@ -419,7 +394,7 @@ fn lw_values(l Lower, tmp int, binds []str, slots []int) {
 	}
 }
 
-fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int, into int) {
+fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int) {
 	lent := l.plan.free[tmp]
 	if !lent {
 		k := keep(l, e, -1)
@@ -470,19 +445,19 @@ fn lw_match(l Lower, e tree.TE, arms []tree.TArm, els []tree.TS, tmp int, into i
 			slot := arm.slots[i]
 			if name != "_" && lw_holds(l, slot) { append(l.owned, slot) }
 		}
-		stmts(l, arm.body, into)
+		for s in arm.body { lw_stmt(l, s) }
 		drop_owned(l, mark)
 		jmp(l, end)
 		place(l, next)
 	}
-	branch(l, els, into)
+	lw_block(l, els)
 	place(l, end)
 	drop_owned(l, outer)
 }
 
 // `if v := m[k] { } else { }` where the values are no references: tests the address of the value
 // that __map_slot gives.
-fn lw_if_found(l Lower, slot int, e tree.TE, a []tree.TS, b []tree.TS, into int) {
+fn lw_if_found(l Lower, slot int, e tree.TE, a []tree.TS, b []tree.TS) {
 	match e.k {
 		TeMapOr(place_of, _) {
 			match place_of.k {
@@ -503,10 +478,10 @@ fn lw_if_found(l Lower, slot int, e tree.TE, a []tree.TS, b []tree.TS, into int)
 						place(l, then)
 						mov(l, slot, load(l, at, 0, ir.IS_Q8))
 					}
-					branch(l, a, into)
+					lw_block(l, a)
 					jmp(l, end)
 					place(l, els)
-					branch(l, b, into)
+					lw_block(l, b)
 					place(l, end)
 				}
 				else { }

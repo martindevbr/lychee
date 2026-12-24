@@ -1,6 +1,6 @@
 # Skill for AI agents
 
-[lychee/](lychee) teaches an AI agent to write Lychee, in the open [Agent Skills](https://agentskills.io) format: plain Markdown, nothing from one vendor, no tools beyond a shell with `lychee`. The agent sees the description at the start and loads [SKILL.md](lychee/SKILL.md) (about 2,300 tokens) when a task is about Lychee. For a program on text, files and JSON that page takes the place of `lychee spec`; the other files are read when their subject comes up, and `lychee spec NAME`, which always fits the installed version, has the rest.
+[lychee/](lychee) teaches an AI agent to write Lychee, in the open [Agent Skills](https://agentskills.io) format: plain Markdown, nothing from one vendor, no tools beyond a shell with `lychee`. The agent sees the description at the start and loads [SKILL.md](lychee/SKILL.md) (about 2,250 tokens) when a task is about Lychee. For a program on text, files and JSON that page takes the place of `lychee spec`; the other files are read when their subject comes up, and `lychee spec NAME`, which always fits the installed version, has the rest.
 
 ## Install
 

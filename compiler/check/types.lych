@@ -357,7 +357,6 @@ fn by_place(c Ck, u U) bool {
 		}
 		UNone { return true }
 		UList(items) { return any(items, i => by_place(c, i)) }
-		UBranch(s) { return any(given([s]), v => by_place(c, v)) }
 		else { }
 	}
 	return deferrable(c, u)
@@ -373,10 +372,14 @@ fn deferrable(c Ck, u U) bool {
 			if var_type(c, n) >= 0 { return false }
 			return open_variant(c, resolve(c, n), true)
 		}
-		UList(items) { return any(items, i => deferrable(c, i)) }
+		UList(items) {
+			for i in items {
+				if deferrable(c, i) { return true }
+			}
+			return false
+		}
 		UTry(x) { return deferrable(c, x) }
 		UCatch(x, n, b) { return deferrable(c, x) }
-		UBranch(s) { return any(given([s]), v => deferrable(c, v)) }
 		// `Maybe.Nothing` is `Nothing`.
 		UField(o, n) {
 			match o.k {

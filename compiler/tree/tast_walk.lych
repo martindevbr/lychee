@@ -95,28 +95,8 @@ fn walk_expr[C](c C, e TE, on_s fn(C, TS), on_e fn(C, TE)) {
 			walk_expr(c, x, on_s, on_e)
 			walk(c, body, on_s, on_e)
 		}
-		TeLeave(s) | TeBranch(s) { walk(c, [s], on_s, on_e) }
+		TeLeave(s) { walk(c, [s], on_s, on_e) }
 		else { }
-	}
-}
-
-// A block in which the last statement of each way through it is replaced by what f makes of it.
-fn with_ends(body []TS, f fn(TS) TS) []TS {
-	if len(body) == 0 { return body }
-	out := body[..]
-	out[len(out) - 1] = with_end(body[len(body) - 1], f)
-	return out
-}
-
-fn with_end(s TS, f fn(TS) TS) TS {
-	match s.k {
-		TsIf(x, a, b) { return TS{k: TsIf(x, with_ends(a, f), with_ends(b, f)), pos: s.pos} }
-		TsIfLet(n, slot, x, a, b) { return TS{k: TsIfLet(n, slot, x, with_ends(a, f), with_ends(b, f)), pos: s.pos} }
-		TsMatch(x, arms, has_else, els, slot) {
-			out := map(arms, a => TArm{variant: a.variant, tag: a.tag, binds: a.binds, slots: a.slots, also: a.also, body: with_ends(a.body, f), pos: a.pos})
-			return TS{k: TsMatch(x, out, has_else, with_ends(els, f), slot), pos: s.pos}
-		}
-		else { return f(s) }
 	}
 }
 

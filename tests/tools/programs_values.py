@@ -343,8 +343,6 @@ class Values:
             x = self.taken(t, d, sc)
             if x:
                 return x
-        if r.randrange(14) == 0:
-            return self.branches(t, d, sc, known)
         if k in PLAIN:
             return getattr(self, k)(d, sc)
         if k == "list" and r.randrange(12) == 0:
@@ -356,22 +354,6 @@ class Values:
         if k == "map" and t[1] == "str" and t[2][0] == "list" and r.randrange(2):
             return X(t, ["group(", self.ex(t[2], d - 1, sc), ", ", self.closure(("fn", (t[2][1],), STR), d - 1, sc, typed=False), ")"], z)
         return self.lit(t, d, sc, known)
-
-    def branches(self, t, d, sc, known):
-        """`if` as a value. A branch may have a local of its own."""
-        r, z = self.r, self.zero(t, sc.pkg, known)
-        parts = ["(if ", self.ex(BOOL, d - 1, sc), " { "]
-        if r.randrange(2):
-            v, vt = self.new(), r.choice([INT, STR, t if t[0] not in ("opt", "fn") else INT])
-            parts += [v + " := ", self.ex(vt, d - 1, sc), "; "]
-            sc.vars.append((v, vt, False))
-            parts.append(self.ex(t, d - 1, sc, known))
-            sc.vars.pop()
-        else:
-            parts.append(self.ex(t, d - 1, sc, known))
-        if r.randrange(3) == 0:
-            parts += [" } else if ", self.ex(BOOL, d - 1, sc), " { ", self.ex(t, 0, sc, known)]
-        return X(t, parts + [" } else { ", self.ex(t, d - 1, sc, known), " })"], z)
 
     def taken(self, t, d, sc):
         """Out of a container of such values, out of an optional, or from a function value."""

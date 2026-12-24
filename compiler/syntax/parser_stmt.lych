@@ -90,14 +90,6 @@ fn return_ends(p Parser) bool {
 	return t.kind == TK_SYM && (contains(["}", ";", ")", "]", ",", ":"], t.text) || (t.text == "{" && p.no_struct))
 }
 
-// A map literal as the last line of a block that gives a value: `{"a": 1}`.
-fn _starts_map(p Parser) bool {
-	k := 1
-	while peek_at(p, k).kind == TK_NL { k += 1 }
-	t := peek_at(p, k)
-	return t.sym == '}' || contains([TK_STR, TK_INT, TK_IDENT], t.kind) && peek_at(p, k + 1).sym == ':'
-}
-
 fn stmt_kind(p Parser) !Sk {
 	start := tok(p)
 	if eat_kw(p, "if") { return px_if(p)? }
@@ -151,7 +143,7 @@ fn stmt_kind(p Parser) !Sk {
 		if !(n.sym == '=' || tok_is_sym(n, ":=") || n.sym == '(') { fail px_fail(p, "there is no switch", "use `match value { Variant { } else { } }` for enums, or `if / else if` for other types") }
 	}
 	if is_kw(p, "else") { fail px_fail(p, "`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block") }
-	if at_sym(p, '{') && !_starts_map(p) { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
+	if at_sym(p, '{') { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
 	e := expr(p)?
 	if eat_sym(p, ":=") {
 		// Parentheses around the name are dropped.
