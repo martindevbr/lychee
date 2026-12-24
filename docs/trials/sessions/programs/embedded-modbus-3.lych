@@ -1,0 +1,145 @@
+const HEX = "0123456789ABCDEF"
+
+fn hexval(c byte) int {
+	if c >= '0' && c <= '9' { return int(c - '0') }
+	if c >= 'a' && c <= 'f' { return int(c - 'a') + 10 }
+	if c >= 'A' && c <= 'F' { return int(c - 'A') + 10 }
+	return -1
+}
+
+fn parse_hex(s str) ?[]byte {
+	n := len(s)
+	if n % 2 != 0 { return none }
+	out := make([]byte, 0)
+	i := 0
+	while i < n {
+		hi := hexval(s[i])
+		lo := hexval(s[i + 1])
+		if hi < 0 || lo < 0 { return none }
+		append(out, byte(hi * 16 + lo))
+		i += 2
+	}
+	return out
+}
+
+fn to_hex(bs []byte) str {
+	buf := make([]byte, 0)
+	for b in bs {
+		v := int(b)
+		append(buf, HEX[v / 16])
+		append(buf, HEX[v % 16])
+	}
+	return str(buf)
+}
+
+fn crc16(data []byte, n int) int {
+	crc := 0xFFFF
+	for i in 0..n {
+		crc = crc ^ int(data[i])
+		for j in 0..8 {
+			if crc & 1 == 1 {
+				crc = (crc >> 1) ^ 0xA001
+			} else {
+				crc = crc >> 1
+			}
+		}
+	}
+	return crc
+}
+
+fn build(resp []byte) []byte {
+	c := crc16(resp, len(resp))
+	append(resp, byte(c & 0xFF))
+	append(resp, byte((c >> 8) & 0xFF))
+	return resp
+}
+
+fn err_resp(addr int, func int, code int) []byte {
+	return build([byte(addr), byte((func + 128) & 0xFF), byte(code)])
+}
+
+// returns the response frame (with CRC) or none for no answer; mutates regs
+fn process(regs []int, f []byte) ?[]byte {
+	n := len(f)
+	if n < 4 { return none }
+	c := crc16(f, n - 2)
+	if (c & 0xFF) != int(f[n - 2]) || ((c >> 8) & 0xFF) != int(f[n - 1]) { return none }
+	addr := int(f[0])
+	if addr != 17 && addr != 0 { return none }
+	bc := addr == 0
+	func := int(f[1])
+	body := n - 2
+
+	if func == 3 {
+		if bc { return none }                                   // reads not done on broadcast
+		if body != 6 { return err_resp(addr, func, 3) }
+		first := int(f[2]) * 256 + int(f[3])
+		count := int(f[4]) * 256 + int(f[5])
+		if count < 1 || count > 125 { return err_resp(addr, func, 3) }
+		if first + count > 32 { return err_resp(addr, func, 2) }
+		resp := [byte(addr), byte(func), byte(count * 2)]
+		for i in 0..count {
+			v := regs[first + i]
+			append(resp, byte((v >> 8) & 0xFF))
+			append(resp, byte(v & 0xFF))
+		}
+		return build(resp)
+	}
+
+	if func == 6 {
+		if body != 6 {
+			if bc { return none }
+			return err_resp(addr, func, 3)
+		}
+		reg := int(f[2]) * 256 + int(f[3])
+		val := int(f[4]) * 256 + int(f[5])
+		if reg > 31 {
+			if bc { return none }
+			return err_resp(addr, func, 2)
+		}
+		regs[reg] = val
+		if bc { return none }
+		return f                                                // answered with the same frame
+	}
+
+	if func == 16 {
+		if body < 7 {
+			if bc { return none }
+			return err_resp(addr, func, 3)
+		}
+		first := int(f[2]) * 256 + int(f[3])
+		count := int(f[4]) * 256 + int(f[5])
+		nbytes := int(f[6])
+		bad3 := body != 7 + nbytes || count < 1 || count > 123 || nbytes != count * 2
+		if bad3 {
+			if bc { return none }
+			return err_resp(addr, func, 3)
+		}
+		if first + count > 32 {
+			if bc { return none }
+			return err_resp(addr, func, 2)
+		}
+		for i in 0..count {
+			v := int(f[7 + i * 2]) * 256 + int(f[8 + i * 2])
+			regs[first + i] = v
+		}
+		if bc { return none }
+		return build([byte(addr), byte(func), f[2], f[3], f[4], f[5]])
+	}
+
+	if bc { return none }
+	return err_resp(addr, func, 1)                              // any other function
+}
+
+fn main() {
+	regs := make([]int, 32)
+	for i in 0..32 { regs[i] = i * 257 }
+	for line in lines(read_all()) {
+		s := trim(line)
+		if s == "end" { break }
+		f := parse_hex(s) or continue                          // not valid hex: no answer
+		if r := process(regs, f) {
+			println(to_hex(r))
+		}
+	}
+}

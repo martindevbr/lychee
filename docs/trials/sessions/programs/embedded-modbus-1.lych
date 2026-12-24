@@ -1,0 +1,127 @@
+const HEX = "0123456789ABCDEF"
+
+fn hexval(c byte) int {
+	if c >= '0' && c <= '9' { return int(c) - int('0') }
+	if c >= 'a' && c <= 'f' { return int(c) - int('a') + 10 }
+	if c >= 'A' && c <= 'F' { return int(c) - int('A') + 10 }
+	return -1
+}
+
+fn valid_hex(s str) bool {
+	if len(s) == 0 || len(s) % 2 != 0 { return false }
+	for i in 0..len(s) {
+		if hexval(s[i]) < 0 { return false }
+	}
+	return true
+}
+
+fn from_hex(s str) []byte {
+	out := make([]byte, 0)
+	for i in 0..len(s) / 2 {
+		append(out, byte(hexval(s[2 * i]) * 16 + hexval(s[2 * i + 1])))
+	}
+	return out
+}
+
+fn to_hex(b []byte) str {
+	s := ""
+	for x in b {
+		v := int(x)
+		s = s + chr(HEX[v / 16]) + chr(HEX[v % 16])
+	}
+	return s
+}
+
+fn crc(b []byte, start int, stop int) int {
+	c := 0xFFFF
+	for i in start..stop {
+		c = c ^ int(b[i])
+		for k in 0..8 {
+			if c & 1 == 1 {
+				c = (c >> 1) ^ 0xA001
+			} else {
+				c = c >> 1
+			}
+		}
+	}
+	return c
+}
+
+fn reg16(b []byte, i int) int { return int(b[i]) * 256 + int(b[i + 1]) }
+
+fn err(broadcast bool, func int, code int) ?[]byte {
+	if broadcast { return none }
+	return [byte(17), byte(func + 128), byte(code)]
+}
+
+// returns response data bytes without CRC, or none for no answer
+fn handle(regs []int, b []byte) ?[]byte {
+	addr := int(b[0])
+	broadcast := addr == 0
+	func := int(b[1])
+	dlen := len(b) - 2
+
+	if func == 3 {
+		if dlen != 6 { return err(broadcast, func, 3) }
+		first := reg16(b, 2)
+		count := reg16(b, 4)
+		if count < 1 || count > 125 { return err(broadcast, func, 3) }
+		if first + count - 1 > 31 { return err(broadcast, func, 2) }
+		if broadcast { return none }
+		resp := [byte(addr), byte(3), byte(count * 2)]
+		for i in 0..count {
+			v := regs[first + i]
+			append(resp, byte(v / 256))
+			append(resp, byte(v % 256))
+		}
+		return resp
+	} else if func == 6 {
+		if dlen != 6 { return err(broadcast, func, 3) }
+		reg := reg16(b, 2)
+		val := reg16(b, 4)
+		if reg > 31 { return err(broadcast, func, 2) }
+		regs[reg] = val
+		if broadcast { return none }
+		return b[0..dlen]
+	} else if func == 16 {
+		if dlen < 7 { return err(broadcast, func, 3) }
+		first := reg16(b, 2)
+		count := reg16(b, 4)
+		bcount := int(b[6])
+		if count < 1 || count > 123 { return err(broadcast, func, 3) }
+		if bcount != 2 * count { return err(broadcast, func, 3) }
+		if dlen != 7 + bcount { return err(broadcast, func, 3) }
+		if first + count - 1 > 31 { return err(broadcast, func, 2) }
+		for i in 0..count {
+			regs[first + i] = reg16(b, 7 + i * 2)
+		}
+		if broadcast { return none }
+		return [byte(addr), byte(16), byte(first / 256), byte(first % 256), byte(count / 256), byte(count % 256)]
+	} else {
+		return err(broadcast, func, 1)
+	}
+}
+
+fn main() {
+	regs := make([]int, 32, 0)
+	for i in 0..32 { regs[i] = i * 257 }
+
+	for line in lines(read_all()) {
+		l := trim(line)
+		if l == "end" { break }
+		if !valid_hex(l) { continue }
+		b := from_hex(l)
+		if len(b) < 4 { continue }
+		n := len(b)
+		c := crc(b, 0, n - 2)
+		if int(b[n - 2]) != c % 256 || int(b[n - 1]) != c / 256 { continue }
+		addr := int(b[0])
+		if addr != 17 && addr != 0 { continue }
+		if r := handle(regs, b) {
+			rc := crc(r, 0, len(r))
+			append(r, byte(rc % 256))
+			append(r, byte(rc / 256))
+			println(to_hex(r))
+		}
+	}
+}

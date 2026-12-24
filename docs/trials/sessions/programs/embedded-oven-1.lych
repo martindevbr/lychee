@@ -1,0 +1,192 @@
+import "std/chip"
+
+const HEATER = 4
+const FAN = 5
+const ALARM = 6
+
+struct Oven {
+	// actual pin levels (what we have driven / printed)
+	heater bool
+	fan bool
+	alarm bool
+	// button debounce
+	raw int        // current raw level
+	raw_since int  // time raw last changed
+	deb int        // debounced (stable) level
+	btn_due ?int   // when the debounced level will become `raw`
+	// oven state
+	running bool
+	fault bool
+	// temperature
+	temp_known bool
+	temp_val int
+	heat_hyst bool // hysteresis "want heat"
+	// door
+	door_open bool
+	// timers
+	fault_due ?int  // no-temp fault, while running
+	runon_due ?int  // fan run-on deadline
+	runon_active bool
+}
+
+fn onoff(b bool) str {
+	if b { return "on" }
+	return "off"
+}
+
+fn apply(o Oven, now int) {
+	hd := o.running && o.temp_known && !o.door_open && o.heat_hyst
+	fd := o.running || o.runon_active
+	ad := o.fault
+	if hd != o.heater {
+		o.heater = hd
+		pin_set(HEATER, hd)
+		println("${now} heater ${onoff(hd)}")
+	}
+	if fd != o.fan {
+		o.fan = fd
+		pin_set(FAN, fd)
+		println("${now} fan ${onoff(fd)}")
+	}
+	if ad != o.alarm {
+		o.alarm = ad
+		pin_set(ALARM, ad)
+		println("${now} alarm ${onoff(ad)}")
+	}
+}
+
+fn start_runon(o Oven, now int) {
+	o.runon_active = true
+	o.runon_due = now + 60000
+	if o.temp_known && o.temp_val < 500 {
+		o.runon_active = false
+		o.runon_due = none
+	}
+}
+
+fn trigger_fault(o Oven, now int) {
+	if o.fault { return }
+	o.fault = true
+	if o.running {
+		o.running = false
+		o.fault_due = none
+		start_runon(o, now)
+	}
+}
+
+fn press(o Oven, now int) {
+	if o.fault {
+		if o.temp_known && o.temp_val < 2000 {
+			o.fault = false
+		}
+		return
+	}
+	if o.running {
+		o.running = false
+		o.fault_due = none
+		start_runon(o, now)
+	} else {
+		o.running = true
+		o.fault_due = now + 5000
+		o.runon_active = false
+		o.runon_due = none
+	}
+}
+
+fn fire_btn(o Oven, now int) {
+	o.btn_due = none
+	o.deb = o.raw
+	if o.deb == 1 { press(o, now) }
+}
+
+fn advance(o Oven, upto int) {
+	while true {
+		best := -1
+		if d := o.btn_due { if d <= upto && (best < 0 || d < best) { best = d } }
+		if d := o.fault_due { if d <= upto && (best < 0 || d < best) { best = d } }
+		if d := o.runon_due { if d <= upto && (best < 0 || d < best) { best = d } }
+		if best < 0 { break }
+		now := best
+		while true {
+			fired := false
+			if d := o.btn_due {
+				if d == now { fire_btn(o, now); fired = true }
+			}
+			if !fired {
+				if d := o.fault_due {
+					if d == now { trigger_fault(o, now); fired = true }
+				}
+			}
+			if !fired {
+				if d := o.runon_due {
+					if d == now {
+						o.runon_active = false
+						o.runon_due = none
+						fired = true
+					}
+				}
+			}
+			if !fired { break }
+		}
+		apply(o, now)
+	}
+}
+
+fn handle_button(o Oven, now int, lv int) {
+	if lv != o.raw {
+		o.raw = lv
+		o.raw_since = now
+		if o.raw != o.deb {
+			o.btn_due = now + 30
+		} else {
+			o.btn_due = none
+		}
+	}
+}
+
+fn handle_temp(o Oven, now int, x int) {
+	o.temp_known = true
+	o.temp_val = x
+	if x < 1795 {
+		o.heat_hyst = true
+	} else if x > 1805 {
+		o.heat_hyst = false
+	}
+	if o.runon_active && x < 500 {
+		o.runon_active = false
+		o.runon_due = none
+	}
+	if x > 2500 {
+		trigger_fault(o, now)
+	} else if o.running {
+		o.fault_due = now + 5000
+	}
+}
+
+fn main() ! {
+	pin_out(HEATER)
+	pin_out(FAN)
+	pin_out(ALARM)
+	o := Oven{}
+	for line in lines(read_all()) {
+		w := split(trim(line), " ")
+		if len(w) < 2 { continue }
+		t := parse_int(w[0]) or continue
+		advance(o, t)
+		kind := w[1]
+		if kind == "button" && len(w) >= 3 {
+			lv := parse_int(w[2]) or continue
+			if lv == 0 || lv == 1 { handle_button(o, t, lv) }
+		} else if kind == "temp" && len(w) >= 3 {
+			x := parse_int(w[2]) or continue
+			handle_temp(o, t, x)
+			apply(o, t)
+		} else if kind == "door" && len(w) >= 3 {
+			lv := parse_int(w[2]) or continue
+			if lv == 0 || lv == 1 {
+				o.door_open = lv == 1
+				apply(o, t)
+			}
+		}
+	}
+}

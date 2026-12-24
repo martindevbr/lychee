@@ -1,0 +1,123 @@
+import "std/bus"
+
+const ADDR = 0x76
+
+fn u16(lo byte, hi byte) int {
+	return int(lo) | (int(hi) << 8)
+}
+
+fn s16(lo byte, hi byte) int {
+	v := int(lo) | (int(hi) << 8)
+	if v >= 0x8000 { v -= 0x10000 }
+	return v
+}
+
+fn hex2(v int) str {
+	digs := "0123456789ABCDEF"
+	return chr(digs[(v >> 4) & 0xF]) + chr(digs[v & 0xF])
+}
+
+fn temp_str(t int) str {
+	a := abs(t)
+	whole := a / 100
+	frac := a % 100
+	fs := str(frac)
+	if len(fs) < 2 { fs = "0" + fs }
+	pre := ""
+	if t < 0 { pre = "-" }
+	return pre + str(whole) + "." + fs
+}
+
+fn main() ! {
+	input := read_all()
+	nl := find(input, "\n")
+	n := parse_int(trim(input[..nl]))?
+	text := input[nl + 1..]
+
+	t := tape_read(text)?
+	b := i2c_replay(t)
+
+	// chip id: send D0, read 1 byte
+	id := i2c_ask(b, ADDR, [byte(0xD0)], 1) catch e {
+		println("sensor lost after 0")
+		return
+	}
+	if int(id[0]) != 0x58 {
+		println("wrong chip ${hex2(int(id[0]))}")
+		return
+	}
+
+	// calibration: send 88, read 24 bytes
+	cal := i2c_ask(b, ADDR, [byte(0x88)], 24) catch e {
+		println("sensor lost after 0")
+		return
+	}
+	T1 := u16(cal[0], cal[1])
+	T2 := s16(cal[2], cal[3])
+	T3 := s16(cal[4], cal[5])
+	P1 := u16(cal[6], cal[7])
+	P2 := s16(cal[8], cal[9])
+	P3 := s16(cal[10], cal[11])
+	P4 := s16(cal[12], cal[13])
+	P5 := s16(cal[14], cal[15])
+	P6 := s16(cal[16], cal[17])
+	P7 := s16(cal[18], cal[19])
+	P8 := s16(cal[20], cal[21])
+	P9 := s16(cal[22], cal[23])
+
+	// write F4 27
+	i2c_write(b, ADDR, [byte(0xF4), byte(0x27)]) catch e {
+		println("sensor lost after 0")
+		return
+	}
+
+	count := 0
+	for i in 0..n {
+		// poll F3 until bit 3 is 0
+		while true {
+			st := i2c_ask(b, ADDR, [byte(0xF3)], 1) catch e {
+				println("sensor lost after ${count}")
+				return
+			}
+			if (int(st[0]) & 0x08) == 0 { break }
+		}
+
+		// send F7, read 6 raw bytes
+		raw := i2c_ask(b, ADDR, [byte(0xF7)], 6) catch e {
+			println("sensor lost after ${count}")
+			return
+		}
+
+		adc_P := (int(raw[0]) << 12) | (int(raw[1]) << 4) | (int(raw[2]) >> 4)
+		adc_T := (int(raw[3]) << 12) | (int(raw[4]) << 4) | (int(raw[5]) >> 4)
+
+		// temperature, 32-bit formula
+		var1 := (((adc_T >> 3) - (T1 << 1)) * T2) >> 11
+		d := (adc_T >> 4) - T1
+		var2 := (((d * d) >> 12) * T3) >> 14
+		t_fine := var1 + var2
+		temp := (t_fine * 5 + 128) >> 8
+
+		// pressure, 64-bit formula, gives Pa * 256
+		v1 := t_fine - 128000
+		v2 := v1 * v1 * P6
+		v2 = v2 + ((v1 * P5) << 17)
+		v2 = v2 + (P4 << 35)
+		v1 = ((v1 * v1 * P3) >> 8) + ((v1 * P2) << 12)
+		v1 = (((1 << 47) + v1) * P1) >> 33
+
+		var press int = 0
+		if v1 != 0 {
+			var p int = 1048576 - adc_P
+			p = (((p << 31) - v2) * 3125) / v1
+			w1 := (P9 * (p >> 13) * (p >> 13)) >> 25
+			w2 := (P8 * p) >> 19
+			p = ((p + w1 + w2) >> 8) + (P7 << 4)
+			press = p
+		}
+		pa := press / 256
+
+		println("${temp_str(temp)} ${pa}")
+		count += 1
+	}
+}

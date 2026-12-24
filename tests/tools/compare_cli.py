@@ -81,7 +81,7 @@ FIXES = ["fix.lych", "fix2.lych", "fix3.lych", "syntax.lych", "bad8.lych", "none
 CASES = {
     "json": [["check", "--json", f] for f in FIXES] + [["check", f] for f in FIXES[:3]] + [["--json", "check", "fix.lych"], ["build", "--json", "--target", "linux", "fix.lych"], ["test", "--json", "fix2.lych", "fails.lych"], ["summary", "--json", "syntax.lych"], ["check", "fix.lych", "--json"], ["run", "main.lych", "--json"], ["--json"]],
     "version": [["version"], ["--version"], ["help"], ["--help"], ["nothing"], []],
-    "spec": [["spec"], ["spec", "full"], ["spec", "all"], ["spec", "x"], ["spec", "http"], ["spec", "std/http", "db"], ["spec", "json"], ["spec", "heap", "x"], ["spec", "full", "http"], ["spec", "std/std/ws", "fs", "solve"], ["spec", "http_client"], ["spec", ""]],
+    "spec": [["spec"], ["spec", "full"], ["spec", "all"], ["spec", "x"], ["spec", "chip"], ["spec", "http"], ["spec", "std/http", "db"], ["spec", "json"], ["spec", "heap", "x"], ["spec", "full", "http"], ["spec", "std/std/ws", "fs", "solve"], ["spec", "http_client"], ["spec", ""]],
     "summary": [["summary", m] for m in STD + ["main.lych", "names.lych", "sub/more.lych", "syntax.lych", "bad8.lych", "none.lych", "full", "example.com/a/b"]] + [["summary"]],
     "new": [["new"], ["new", "site"], ["new", "zoo", "z"], ["new", "site", "full"], ["new", "site", "lib.lych"]] + [["new", t, "made/%s" % t] for t in ["site", "api", "cli", "worker"]],
     "check": [["check", f] for f in ["main.lych", "syntax.lych", "bad8.lych", "none.lych", "full"]] + [["check", "main.lych", "syntax.lych", "lib.lych"], ["check"], ["check", "--target", "mac", "main.lych"], ["check", "--target=linux", "names.lych"]],
