@@ -9,3 +9,20 @@ fn __test_depth() {
 	}
 	__os_setenv("LYCHEE_TEST_DEPTH", "${n + 1}")
 }
+
+// `lychee test` names a file here, and reads in it which test ran when the program died. Programs that a
+// test starts do not get the name.
+fn __test_note() int {
+	path := env("LYCHEE_TEST_NOTE") or ""
+	if path == "" { return -1 }
+	__os_setenv("LYCHEE_TEST_NOTE", "")
+	return __os_open(path, 1)
+}
+
+fn __test_now(h int, name str) {
+	if h == -1 { return }
+	// What was printed until now comes out, however this test ends.
+	flush()
+	line := name + "\n"
+	__os_pwrite(h, __buf(__addr(line)), len(line), 0)
+}

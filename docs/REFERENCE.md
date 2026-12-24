@@ -1095,6 +1095,7 @@ fn main() {
 - It may do what any function may: make objects, send to channels, call the system again, which may call it again. What it needs beyond its numbers comes from the system (`SetWindowLongPtrW` keeps a number for a window), or from another thread over a channel.
 - **It runs on the thread that called the system**, inside that call. On a thread that the system made (timer queues, `CreateThread`, handlers for the console) it cannot run: the program ends with exit code 2 and says so. Start the thread with `spawn`, and call from there what calls back.
 - **A runtime error inside ends the program**, with its trace, also below the handler of a server: going back over the frames of the system would leave its locks held. The trace ends where the system begins.
+- **A fault inside a DLL** ends the program with exit code 2: what was read or written at which address, in which DLL, and the trace of the calls that led there. A DLL that looks after the fault itself is left to do so. Some ends leave no time for a word, such as a damaged heap (0xC0000374) or `__fastfail` (0xC0000409).
 - For a structure that holds the address of a function (`WNDCLASSEXW`, a table of COM), get it as a number: `EncodePointer` and `DecodePointer` of kernel32.dll, one after the other, give back what they get.
 
 ```

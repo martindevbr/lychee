@@ -1,4 +1,4 @@
-"""What happens to a program when something goes wrong in a function that the system calls.
+"""What happens to a program when something goes wrong in a function that the system calls, or in a DLL.
 
     python tests/tools/callbacks.py [target/release/lychee.exe]
 
@@ -16,8 +16,12 @@ import "std/http"
 
 extern "msvcrt.dll" "qsort" fn qsort(p ptr, n int, size int, f fn(int, int) int)
 extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from int, n int)
+extern "kernel32.dll" "RtlMoveMemory" fn copy_to(to int, from ptr, n int)
 extern "kernel32.dll" "CreateThread" fn thread(a int, b int, f fn(int) int, x int, y int, z int) int
 extern "kernel32.dll" "WaitForSingleObject" fn wait_for(h int, ms int) int
+
+extern "kernel32.dll" "RaiseException" fn raise(code int, flags int, n int, p int)
+extern "kernel32.dll" "lstrlenA" fn length(p int) i32
 
 fn at(p int) int {
 	b := [0]
@@ -64,6 +68,15 @@ fn main() ! {
 	if mode == "stack" { qsort([5, 3, 4], 3, 8, too_deep) }
 	if mode == "exit" { qsort([5, 3, 4], 3, 8, ends) }
 	if mode == "thread" { wait_for(thread(0, 0, alone, 0, 0, 0), -1) }
+	if mode == "read" { println(at(4660)) }
+	if mode == "write" { copy_to(4660, [1], 8) }
+	if mode == "raise" { raise(0xE0001234, 0, 0, 0) }
+	if mode == "spawned" { wait(spawn(() => println(at(4660)))) }
+	if mode == "inside" {
+		qsort([5, 3, 4], 3, 8, (a, b) => at(4660))
+	}
+	// The DLL looks after this one itself.
+	if mode == "handled" { println(length(4660)) }
 	if mode == "server" {
 		spawn(() => {
 			while true {
@@ -89,6 +102,13 @@ WAYS = {
     "stack": (2, "", ["stack overflow in deep", "at too_deep (main.lych:"]),
     "exit": (7, "bye", []),
     "thread": (2, "", ["on a thread of its own"]),
+    # Faults inside a DLL: where, and the call in the program that led there.
+    "read": (2, "", ["reading at 0x1234, in ", ".dll at 0x", "at at (main.lych:", "at main (main.lych:"]),
+    "write": (2, "", ["writing at 0x1234, in ", "at main (main.lych:"]),
+    "raise": (2, "", ["exception 0xe0001234, in ", "at main (main.lych:"]),
+    "spawned": (2, "", ["reading at 0x1234", "at at (main.lych:"]),
+    "inside": (2, "", ["reading at 0x1234", "at function literal (main.lych:"]),
+    "handled": (0, "0\nend", []),
     # No recover point beyond the frames of the system: the program ends, and the server with it.
     "server": (2, "", ["index out of bounds", "at wrong (main.lych:"]),
 }

@@ -3,9 +3,12 @@ struct __TestRun {
 	failed int
 	names []str
 	times []int
+	// The file for the name of the running test, or -1.
+	note int
 }
 
 fn __run_test(t __TestRun, name str, f fn() !) {
+	__test_now(t.note, name)
 	random_seed(t.seed)
 	start := __seed
 	t0 := __os_ticks()

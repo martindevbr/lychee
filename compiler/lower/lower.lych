@@ -60,7 +60,9 @@ fn new(prog tree.TProg) Cx {
 	summarize(cx)
 	cx.live = reachable(cx)
 	for i, f in prog.funcs {
-		if f.is_ext && cx.live[i] && !prog.trusted[f.file] && any(f.ptys, t => tree.tt_is_fn(prog.types, t)) { cx.called = true }
+		if !f.is_ext || !cx.live[i] || prog.trusted[f.file] { continue }
+		cx.outside = true
+		if any(f.ptys, t => tree.tt_is_fn(prog.types, t)) { cx.called = true }
 	}
 	return cx
 }
@@ -99,6 +101,7 @@ fn intrinsics(m map[str]int) {
 	m["__syscall"] = LI_SYSCALL
 	m["__cyclic"] = LI_CYCLES
 	m["__called_back"] = LI_CALLED
+	m["__calls_dlls"] = LI_OUTSIDE
 }
 
 // ---- one function ----

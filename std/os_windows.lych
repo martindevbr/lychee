@@ -48,7 +48,10 @@ fn __scratch() int {
 // runs on the room SetThreadStackGuarantee keeps at the end of each thread's stack.
 
 fn __os_guard(main bool) {
-	if main { __add_veh(1, __os_fault) }
+	if main {
+		__add_veh(1, __os_fault)
+		if __calls_dlls() { __os_watch() }
+	}
 	__st(__scratch(), 65536)
 	__stack_guarantee(__scratch())
 }
@@ -104,6 +107,69 @@ fn __os_fault(p int) int {
 	// STATUS_ACCESS_VIOLATION in the program's own code
 	if code == 3221225477 && __in_code(pc) { __fault("invalid memory access", sp, pc) }
 	return 0
+}
+
+// ---- faults inside a DLL ----
+// Whether the program calls functions of a DLL by itself. The compiler puts the answer here.
+fn __calls_dlls() bool {
+	return false
+}
+
+extern "kernel32.dll" "RtlAddFunctionTable" fn __add_table(table int, count int, base int) int
+extern "kernel32.dll" "K32GetMappedFileNameA" fn __mapped_name(process int, at int, buf ptr, n int) i32
+
+// When a DLL does something forbidden, the system asks the functions on the stack one after the other,
+// from the inside, whether one knows what to do: those of the DLL first. That goes by a table of all
+// functions, in which this program had none, and it ended without a word. Now all of its code stands
+// there as one function whose answer is __os_dll_fault: whoever could have helped has been asked by then.
+fn __os_watch() {
+	// Both have to stand in the image of the program, at an address behind that of the code.
+	room := "................................"
+	info := __buf(__addr(room))
+	base := __code_start() & -65536
+	f := __os_dll_fault
+	// Version 1, with a handler, and no prologue; the handler, as its distance from the base.
+	__st(info, 9 | (__ld(__addr(f)) - base) << 32)
+	__st(info + 8, 0)
+	// First and last byte of the code, and what stands above.
+	__st(info + 16, (__code_start() - base) | (info - base) << 32)
+	__st(info + 24, info - base)
+	__add_table(info + 16, 1, base)
+}
+
+// An EXCEPTION_RECORD, the stack pointer of the function of this program that the search has come to, a
+// CONTEXT, and a DISPATCHER_CONTEXT, whose first word is the place in that function.
+fn __os_dll_fault(record int, sp int, ctx int, search int) int {
+	code := __ld(record) & 4294967295
+	// Only a search; frames are also passed when a DLL leaves several at once.
+	if (__ld(record) >> 32) & 102 != 0 { return 1 }
+	at := __ld(record + 16)
+	what := "exception 0x${__hex_text(code)}"
+	if code == 3221225477 {
+		kind := __ld(record + 32)
+		what = "access to memory that does not exist, "
+		if kind == 0 { what = what + "reading" } else if kind == 1 { what = what + "writing" } else { what = what + "running" }
+		what = "${what} at 0x${__hex_text(__ld(record + 40))}"
+	}
+	name := make([]byte, 1024)
+	n := max(__mapped_name(-1, at, name, 1024), 0)
+	dll := str(name)[..n]
+	dll = dll[find_last(dll, "\\") + 1..]
+	__eprint(__trap_text("trap: ${what}, in ", "${dll} at 0x${__hex_text(at)}, called by this program", __trace(sp, __ld(search), false)))
+	__os_exit(2)
+	return 1
+}
+
+fn __hex_text(v int) str {
+	out := make([]byte, 0)
+	digits := "0123456789abcdef"
+	at := 60
+	while at > 0 && (v >> at) & 15 == 0 { at -= 4 }
+	while at >= 0 {
+		append(out, digits[(v >> at) & 15])
+		at -= 4
+	}
+	return str(out)
 }
 
 // The system has called a function of the program on a thread that the program did not start
