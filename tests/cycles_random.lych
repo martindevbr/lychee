@@ -29,6 +29,111 @@ struct Pair[T] {
 	b ?T
 }
 
+// ---- what has nothing to do with cycles ----
+
+// Values of types that can be in no cycle, in blocks of all sizes. They are made and dropped between any
+// two steps of a search, so they get the blocks of nodes whose addresses it still has. An enum with many
+// variants, because the tag stands where a node has something else.
+enum Junk {
+	J0
+	J1
+	J2
+	J3
+	J4(int)
+	J5(int, int)
+	J6(int, int, int)
+	J7(int, str, int, int)
+	J8(int, int, int, int, int)
+	J9(Slab)
+	J10(Wall)
+	J11(str)
+	J12([]int)
+	J13([]str)
+	J14(map[int]str)
+	J15([][]str)
+	J16([]byte)
+	J17(int, int, int, int, int, int, int, int, int, int)
+	J18(?Slab, []Junky)
+}
+
+struct Junky { a int  b int }
+
+struct Slab {
+	a int
+	b int
+	c int
+	d int
+	e str
+}
+
+// A block of 256 bytes.
+struct Wall {
+	n int
+	a1 int  a2 int  a3 int  a4 int  a5 int  a6 int  a7 int  a8 int
+	b1 str  b2 str  b3 int  b4 int  b5 int  b6 int  b7 int  b8 int
+	c1 int  c2 int  c3 int  c4 int  c5 int  c6 int
+}
+
+fn junk(kind int, n int) Junk {
+	if kind == 0 { return J4(n) }
+	if kind == 1 { return J5(n, n) }
+	if kind == 2 { return J6(n, n, n) }
+	if kind == 3 { return J7(n, "j${n}", n, n) }
+	if kind == 4 { return J8(n, n, n, n, n) }
+	if kind == 5 { return J9(Slab{a: n, d: n, e: "s${n}"}) }
+	if kind == 6 { return J10(Wall{n: n, a1: n, b1: "w${n}", c6: n}) }
+	if kind == 7 { return J11(repeat("t", n % 700)) }
+	if kind == 8 { return J12(make([]int, n % 90, n)) }
+	if kind == 9 { return J13(["a${n}", "b", "c${n}"]) }
+	if kind == 10 { return J14({n: "m${n}"}) }
+	if kind == 11 { return J15([["x${n}"], [], ["y", "z"]]) }
+	if kind == 12 { return J16(bytes("b${n}")) }
+	if kind == 13 { return J17(n, 1, 2, 3, 4, 5, 6, 7, 8, n) }
+	if kind == 14 { return J18(Slab{a: n}, [Junky{a: n, b: n}]) }
+	if n % 4 == 0 { return J3 }
+	return J2
+}
+
+fn is_whole(j Junk) bool {
+	match j {
+		J0 { return false }
+		J1 { return false }
+		J2 { return true }
+		J3 { return true }
+		J4(n) { return n > 0 }
+		J5(a, b) { return a == b }
+		J6(a, b, c) { return a == b && b == c }
+		J7(a, t, b, c) { return t == "j${a}" && a == b && b == c }
+		J8(a, b, c, d, e) { return a == b && b == c && c == d && d == e }
+		J9(x) { return x.a == x.d && x.b == 0 && x.c == 0 && x.e == "s${x.a}" }
+		J10(x) { return x.n == x.a1 && x.n == x.c6 && x.b1 == "w${x.n}" && x.b2 == "" && x.a2 + x.a8 + x.b3 + x.b8 + x.c1 + x.c5 == 0 }
+		J11(t) { return replace(t, "t", "") == "" }
+		J12(xs) { return len(xs) == 0 || (xs[0] % 90 == len(xs) && xs[len(xs) - 1] == xs[0]) }
+		J13(xs) { return len(xs) == 3 && xs[0][1..] == xs[2][1..] && xs[1] == "b" }
+		J14(m) { return len(m) == 1 && m[keys(m)[0]] == "m${keys(m)[0]}" }
+		J15(xs) { return len(xs) == 3 && len(xs[1]) == 0 && xs[2] == ["y", "z"] }
+		J16(b) { return b[0] == 'b' }
+		J17(a, b, c, d, e, f, g, h, i, k) { return a == k && b + c + d + e + f + g + h + i == 36 }
+		J18(x, ys) {
+			if y := x { return len(ys) == 1 && ys[0].a == y.a && ys[0].b == y.a }
+			return false
+		}
+	}
+}
+
+// Drops some of the values and makes others in their place.
+fn clutter(w World) {
+	for _ in 0..1 + dice(w, 6) {
+		at := dice(w, len(w.junk))
+		assert is_whole(w.junk[at])
+		w.junk[at] = junk(dice(w, 16), 1 + dice(w, 100000))
+	}
+	// A list that lies in one block with its elements, up to 40 KB, and now and then one with pages of
+	// its own.
+	if dice(w, 40) == 0 { w.big = make([]int, 100 << dice(w, 6), 7) }
+	if dice(w, 1500) == 0 { w.big = make([]int, 140000, 7) }
+}
+
 // ---- the model ----
 
 // Every object that can refer to others is an entity: what it is, and the entities that it refers
@@ -68,6 +173,8 @@ struct World {
 	// what the program holds on to, and the entity of each
 	held []?Node
 	ids []int
+	junk []Junk
+	big []int
 }
 
 fn dice(w World, n int) int {
@@ -161,6 +268,7 @@ fn shuffle(w World, i int, j int) {
 	w.held[i] = none
 	w.ids[i] = 0
 	litter(1)
+	clutter(w)
 	// Both are held by j now. Then j is let go as well, but for one step along the way.
 	at := b
 	id := bi
@@ -176,6 +284,7 @@ fn shuffle(w World, i int, j int) {
 		if n := w.held[j] { at = n } else { break }
 		assert at.id == id
 		litter(round)
+		clutter(w)
 	}
 }
 
@@ -434,7 +543,11 @@ fn expected(w World) int {
 // What there is besides the `base` objects from before: the model, which has three objects for each
 // entity, its lists and itself, and what it says.
 fn same_count(w World, base int) {
-	found := live_objects() - base - 4 - 3 * len(w.all)
+	for i, j in w.junk {
+		assert is_whole(j)
+		w.junk[i] = J2
+	}
+	found := live_objects() - base - 6 - 3 * len(w.all)
 	want := expected(w)
 	if found != want { println("${found} objects, and ${want} in the model") }
 	assert found == want
@@ -443,7 +556,7 @@ fn same_count(w World, base int) {
 // Runs a world. Everything that it made is gone at the end.
 fn run_world(seed int, steps int, wide int) int {
 	base := live_objects()
-	w := World{seed: seed, all: [], held: [], ids: []}
+	w := World{seed: seed, all: [], held: [], ids: [], junk: make([]Junk, 60, J2), big: []}
 	entity(w, AsList, [], 0)
 	for _ in 0..wide {
 		append(w.held, none)
@@ -452,6 +565,7 @@ fn run_world(seed int, steps int, wide int) int {
 	most := 0
 	for s in 0..steps {
 		step(w)
+		clutter(w)
 		if s % (steps / 8 + 1) == 0 {
 			most = max(most, verify(w))
 			same_count(w, base)

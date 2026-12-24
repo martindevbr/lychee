@@ -160,7 +160,9 @@ class Program:
         out = ["fn rounds(i int) int {", "\tall := make([]fn() int, 0)", "\ttotal := 0"]
         for s in self.structs:
             for k in range(2):
-                out.append(f"\t{s.lower()}{k} := new_{s}({k + 1})")
+                # As a literal it is nobody else's until it is given away.
+                given = "".join(f", {n}: {self.empty(t)}" for n, t in self.fields[s])
+                out.append(f"\t{s.lower()}{k} := " + r.choice([f"new_{s}({k + 1})", f"{s}{{id: {k + 1}{given}}}"]))
         for _ in range(r.randint(3, 14)):
             s = r.choice(self.structs)
             v = f"{s.lower()}{r.randint(0, 1)}"

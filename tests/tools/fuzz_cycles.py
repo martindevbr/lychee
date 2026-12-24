@@ -6,10 +6,12 @@
 tests/cycles_random.lych does one graph after the other and knows which objects must be in use
 (std/prelude_cycles*.lych frees the others). As it is, a search begins when the heap has grown by
 some MB. Here it is built with copies of std/ in which one follows the other, with steps of one or a
-few references, and in which the program stops for them at many more places: wherever it makes a
-map, a channel or a text, or appends an object. So the graph changes between any two steps. It runs
-as a test: freed memory is overwritten, and lost objects are counted. tests/cycles.lych runs as well,
-with its larger structures.
+few references, and in which the program stops for them at many more places: wherever it makes an
+object, a list, a map, a channel or a text, or appends one. Beside the graph it makes and drops values
+of types that are in no cycle, in blocks of all sizes: they get blocks whose addresses the search
+has. So the graph changes between any two steps. It runs as a test: freed memory is overwritten, and
+lost objects are counted. tests/cycles.lych runs as well, with its larger structures. --std tests
+another library, for example one from before a repair.
 
 --check runs it in the checking mode of the interpreter (LYCHEE_INTERP=check, on Linux), where each
 access to a freed block stops the program. A search is done in one go there, since it looks at blocks
@@ -26,6 +28,7 @@ import tempfile
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
 TEST = os.path.join(ROOT, "tests", "cycles_random.lych")
+LIBRARY = os.path.join(ROOT, "std")
 PLAIN = os.path.join(ROOT, "tests", "cycles.lych")
 SEARCH = "prelude_cycles_search.lych"
 GROUPS = "prelude_cycles_groups.lych"
@@ -47,6 +50,8 @@ PLANTED = [
     ("everything counts as in use", SEARCH, "\tif w & __CY_USED != 0 || (w != 0 && w & __CY_COUNT == __ld(p - 8) & 4294967295) { return }\n", "\tif w & __CY_USED != 0 { return }\n"),
     ("what is freed keeps what it had", SEARCH, "\t\t\t\tif mask & 1 == 1 { __cyc_drop(s, __ld(g), c) }\n", ""),
     ("a few objects: one more reference is overlooked", SEARCH, "if c < 0 || c == __ld(x - 8) & 4294967295 { continue }", "if c < 0 || c >= (__ld(x - 8) & 4294967295) - 1 { continue }"),
+    ("a type that is in no cycle is not told apart", FIRST, "\tif d == 0 { return 0 }\n\tif __ld(at) == 3 {", "\tif __ld(at) == 3 {"),
+    ("a free block counts as an object", FIRST, "\tif h & 4294967295 == 0 { return 0 }\n\tt := (h >> 32) & 16777215\n\tif t < 4 {", "\tt := (h >> 32) & 16777215\n\tif t < 4 {"),
     ("pages are cut anew while a search lasts", "prelude_heap.lych", " && !__cyc_lasts() {", " {"),
 ]
 
@@ -76,7 +81,7 @@ fn any_page(list int, n int, page int) bool {
 
 def variant(base, name, pace, plant=None):
     std = os.path.join(base, name)
-    shutil.copytree(os.path.join(ROOT, "std"), std)
+    shutil.copytree(LIBRARY, std)
 
     def edit(file, old, new, places=1):
         path = os.path.join(std, file)
@@ -112,7 +117,8 @@ def variant(base, name, pace, plant=None):
         edit(FIRST, "min(taken + max(__cyc_little(), taken >> 1), __ld(s + __CS_FULL))", "0")
     if not early:
         edit(SEARCH, "\treturn unknown <= 2\n", "\treturn unknown < 0\n")
-    for file, head in [("prelude_maps.lych", "fn __map_new(kind int, valref int) int {\n"), ("prelude_lists.lych", "fn __cat3(ints int, a int, b int, c int) str {\n"), ("prelude_lists.lych", "fn __putr(xs int, v int) {\n"), ("prelude_channels.lych", "fn __chan_new(cap int) int {\n")]:
+    for file, head in [("prelude_maps.lych", "fn __map_new(kind int, valref int) int {\n"), ("prelude_lists.lych", "fn __cat3(ints int, a int, b int, c int) str {\n"), ("prelude_lists.lych", "fn __putr(xs int, v int) {\n"), ("prelude_channels.lych", "fn __chan_new(cap int) int {\n"),
+                       ("prelude_heap.lych", "fn __new32(head int) int {\n"), ("prelude_heap.lych", "fn __new48(head int) int {\n"), ("prelude_lists.lych", "fn __mk(n int, es int, where str, tid int) int {\n"), ("prelude_heap.lych", "fn __text_any(n int) int {\n")]:
         edit(file, head, head + "\tif __cyclic() { __cyc_start() }\n\t__cyc_point(0)\n")
     if plant:
         edit(*plant)
@@ -150,7 +156,10 @@ def main():
     p.add_argument("--timeout", type=int, default=400)
     p.add_argument("--option", action="append", default=[])
     p.add_argument("--lychee", default=LYCHEE)
+    p.add_argument("--std", help="another library than std/ here")
     a = p.parse_args()
+    global LIBRARY
+    LIBRARY = os.path.abspath(a.std or LIBRARY)
     a.lychee = os.path.abspath(a.lychee)
     bad = 0
     with tempfile.TemporaryDirectory() as base:
