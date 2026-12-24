@@ -527,7 +527,7 @@ fn worker(jobs chan Job, out chan str) {
 ```
 
 - `f` takes nothing and returns anything or nothing: write a literal around the call. An error that `f` returns comes as it is; that of a runtime error starts with `trap: ` and has the trace, as the program would have printed it: `split(e, "\n")[0]` is its first line.
-- It covers indexes, slices, missing keys, division by zero, overflow, `assert` and stack overflow. It does not cover `exit`, a lack of memory, a fault inside a DLL, and an error in a function that the system calls, unless `attempt` stands in that function.
+- It covers indexes, slices, missing keys, division by zero, overflow, `assert` and stack overflow (the last not in WebAssembly). It does not cover `exit`, a lack of memory, a fault inside a DLL, and an error in a function that the system calls, unless `attempt` stands in that function.
 - **What others see stays as it was at that moment.** A list or struct that `f` was changing is half changed; channels stay open, and nobody who waits for a message is told: send one in the `catch`. A database transaction is rolled back.
 - What `f` held in memory is not freed before the thread ends. Where many attempts fail, run them on threads that end.
 - Without an error it costs some 50 ns.

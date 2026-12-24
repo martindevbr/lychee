@@ -63,7 +63,8 @@ test "every kind of runtime error" {
 		assert zero() == 1
 	}))), "assert")
 	assert contains(first(error_of(attempt(() => "abc"[2..zero()]))), "slice")
-	if env("LYCHEE_INTERP") == none {
+	// WebAssembly cannot go on after one.
+	if (env("LYCHEE_INTERP") or "") == "" && os_name() != "wasm" {
 		for _ in 0..3 { assert contains(first(error_of(attempt(() => deep(0)))), "stack overflow") }
 	}
 }
