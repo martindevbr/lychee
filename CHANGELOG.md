@@ -7,7 +7,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 **std/regex matches letters now, not bytes: look at your patterns if they or their texts go beyond ASCII.** The [table in its page](docs/modules/regex.md) has each change with an example.
 
 - **`[é]` no longer matches `è`**, which shares a byte with it, and `.`, `é+`, `[^a]`, `\W` and `{n}` count whole letters. Offsets stay bytes.
-- **`\x80` to `\xff` in a pattern is an error** that says what to write instead: `[^\x00-\x7f]` for everything beyond ASCII, the letter itself or `\u{e9}` for a letter. A filter such as `[\x80-\xff]` would otherwise have let most of the world's letters through without a word.
+- **`\x80` to `\xff` in a pattern is an error** that says what to write instead: `[^\x00-\x7f]` for everything beyond ASCII, the letter itself or `\u{e9}` for a letter. A filter such as `[\x80-\xff]` would otherwise have let most of the world's letters through without a word. The same holds for such bytes in the pattern itself, which is what `"[\x80-\xff]"` with single backslashes gives.
 - **New:** `(?i)`, `(?m)`, `(?s)`, `\b`, `\B`, `\u{...}`. Matching stays linear in the text, also for hostile patterns.
 
 Programs that call DLLs with `extern` (the port of a large desktop program found these; released versions have them):

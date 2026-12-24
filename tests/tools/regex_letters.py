@@ -87,7 +87,7 @@ class G:
         try:
             if s.d>5: x=min(x,.55)
             if x<.38: c=s.ch(); return s.lit(c),esc(c),False,False
-            if x<.42: b=r.choice(RAWS); return b"(?:"+bytes([b])+b")","(?:"+esc(chr(RAW+b))+")",False,False
+            if x<.42: return b"[^\\x00-\\u{10ffff}]","[%s-%s]"%(esc(chr(RAW+128)),esc(chr(RAW+255))),False,False
             if x<.45: b=r.choice([0xE9,0x80,0x41,0xC9]); return number(b),esc(chr(b)),False,False
             if x<.49: return b".","(?:.)",False,False
             if x<.65: a,b=s.cls(); return a,b,False,False
@@ -119,8 +119,6 @@ class G:
             elif y<.94:
                 l,h=sorted([r.randint(0x70,255),r.randint(0x70,255)]); a+=number(l)+b"-"+number(h); b+=esc(chr(l))+"-"+esc(chr(h))
             else:
-                w=r.choice(RAWS); a+=bytes([w]); b+=esc(chr(RAW+w))
-                # a raw byte must not join what follows
                 a+=b"a"; b+="a"
         return b"["+(b"^" if neg else b"")+a+b"]","["+("^" if neg else "")+b+"]"
     def rep(s):

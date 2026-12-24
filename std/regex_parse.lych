@@ -54,6 +54,29 @@ fn __rx_simple_escape(e int) int {
 	return -1
 }
 
+fn __rx_byte_err(pos int, x str) str {
+	return __rx_err(pos, "\\x${x} is a byte, and patterns work on letters: write the letter itself or \\u{${x}} for the letter with this number, and [^\\x00-\\x7f] for everything beyond ASCII")
+}
+
+// A byte in the pattern that is no part of a letter is refused like \x80: "[\x80-\xff]" with single
+// backslashes reaches this module as such bytes, and as a class of letters it would find none.
+fn __rx_only_letters(pattern str) ! {
+	at := 0
+	while at < len(pattern) {
+		if pattern[at] < 128 {
+			at += 1
+			continue
+		}
+		l := __rx_letter(pattern, at)
+		if l & 0xFFFFFF >= __RX_RAW {
+			c := int(pattern[at])
+			digits := "0123456789abcdef"
+			fail __rx_byte_err(at, chr(digits[c >> 4]) + chr(digits[c & 15]))
+		}
+		at += l >> 24
+	}
+}
+
 // After "\x": two hex digits, or after "\u" a number in braces. p.at is behind the x or u, pos at the backslash.
 fn __rx_number(p RxParse, pos int, e int) !int {
 	if e == 'x' {
@@ -64,8 +87,7 @@ fn __rx_number(p RxParse, pos int, e int) !int {
 		p.at += 2
 		c := h * 16 + l
 		if c >= 128 {
-			x := p.pat[p.at - 2..p.at]
-			fail __rx_err(pos, "\\x${x} is a byte, and patterns work on letters: write the letter itself or \\u{${x}} for the letter with this number, and [^\\x00-\\x7f] for everything beyond ASCII")
+			fail __rx_byte_err(pos, p.pat[p.at - 2..p.at])
 		}
 		return c
 	}
