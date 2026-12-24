@@ -94,6 +94,8 @@ fn __cyc_state() int {
 }
 
 fn __cyc_keep(s int) {
+	// Somebody may ask before anything was allocated.
+	if __free_lists == 0 { __free_lists = __chunk(512) }
 	__st(__free_lists, s)
 }
 
