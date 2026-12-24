@@ -379,6 +379,11 @@ class Fn:
         return self.bump()
 
     def block(self, inner, n):
+        if self.busy and inner == 0 and self.flav in ('int', 'float') and self.p(.6):
+            # Several values gathered beside a store.
+            made = [self.count(), self.count(), self.store()]
+            self.R.shuffle(made)
+            return made[:n]
         return [self.stmt(inner) for _ in range(n)]
 
     def bound(self):
@@ -599,11 +604,16 @@ fn pick_f(r Rng) float {
 }
 fn mkd(r Rng, n int, mode int) []float {
 	xs := make([]float, 0)
+	zero := float(rnd(r, 1))
 	while len(xs) < n {
 		v := float(rnd(r, 41) - 20) / 4
 		if mode == 1 { v = float(rnd(r, 1000000)) / 1000 }
 		if mode == 3 || (mode == 2 && rnd(r, 30) == 0) { v = pick_f(r) }
 		if mode == 4 { v = 0.0 }
+		// Zeros of both signs, with nothing below them, or nothing above, and at times a NaN.
+		if mode == 5 || mode == 6 { v = [0.0, zero * -1.0, zero * -1.0, 3.0, 1.0, 0.5][rnd(r, 6)] }
+		if mode == 6 { v = 0.0 - v }
+		if mode > 4 && rnd(r, 50) == 0 { v = zero / zero }
 		append(xs, v)
 	}
 	return xs
@@ -636,8 +646,8 @@ fn make_env(seed int, limit bool, uses int) Env {
 	ns := mki(r, near(r, n) * (uses >> 4 & 1), [0, 0, 1, 1, 2, 2, 3, 4][rnd(r, 8)])
 	ms := mki(r, near(r, n) * (uses >> 5 & 1), [0, 0, 1, 1, 2, 2, 3, 4][rnd(r, 8)])
 	if rnd(r, 10) == 0 { ms = ns }
-	ds := mkd(r, near(r, n) * (uses >> 6 & 1), [0, 0, 1, 1, 2, 2, 3, 4][rnd(r, 8)])
-	es := mkd(r, near(r, n) * (uses >> 7 & 1), [0, 0, 1, 1, 2, 2, 3, 4][rnd(r, 8)])
+	ds := mkd(r, near(r, n) * (uses >> 6 & 1), [0, 0, 1, 2, 2, 3, 4, 5, 5, 6, 6][rnd(r, 11)])
+	es := mkd(r, near(r, n) * (uses >> 7 & 1), [0, 0, 1, 2, 2, 3, 4, 5, 5, 6, 6][rnd(r, 11)])
 	if rnd(r, 10) == 0 { es = ds }
 	in_rows := uses >> 8 & 1
 	rows := [mkb(r, near(r, n) * in_rows, rnd(r, 9), c), mkb(r, near(r, n) * in_rows, rnd(r, 9), c), mkb(r, near(r, n) * in_rows, rnd(r, 9), c)]
