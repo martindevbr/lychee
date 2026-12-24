@@ -22,10 +22,6 @@ fn act_in_place(c Ck, e tree.TE, pos int) tree.TE {
 		TeCall(n, a) {
 			form := in_place(n)
 			if form == "" || len(a) == 0 { return e }
-			s := te_local(a[0])
-			if s >= 0 { append(c.touched, s) }
-			// Remember which local ends up stored inside which, for the cycle check.
-			if starts_with(n, "__append") && len(a) == 2 { store_edges(c, te_base_local(a[0]), a[1], pos) }
 			return tree.TE{k: tree.TeCall(form, a), ty: tree.TY_VOID, pos: e.pos}
 		}
 		else { return e }
@@ -134,7 +130,6 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 				ck_want(c, idx, tt.a[ot], "map key")
 				e = lit_to_float(c, e, tt.b[ot])
 				ck_want(c, e, tt.b[ot], "assigned value")
-				store_edges(c, te_base_local(obj), e, pos)
 				return tree.TS{k: tree.TsExpr(te_call("__map_set", [obj, idx, e], tree.TY_VOID, pos)), pos: pos}
 			} else if tree.tt_is_list(tt, ot) {
 				ck_want(c, idx, tree.TY_INT, "index")
@@ -164,28 +159,6 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 	} else {
 		ck_want(c, e, t.ty, "assigned value")
 	}
-	// Remember which local ends up stored inside which, for the cycle check.
-	appended := false
-	stored := e
-	match e.k {
-		TeCall(n, a) {
-			if starts_with(n, "__append") && len(a) == 2 {
-				appended = true
-				stored = a[1]
-			}
-		}
-		else { }
-	}
-	holder := -1
-	match t.k {
-		TeField(o, n, i) { holder = te_base_local(o) }
-		TeIndex(o, i) { holder = te_base_local(o) }
-		TeLocal(slot) {
-			if appended { holder = slot }
-		}
-		else { }
-	}
-	store_edges(c, holder, stored, pos)
 	return tree.TS{k: tree.TsAssign(t, e), pos: pos}
 }
 

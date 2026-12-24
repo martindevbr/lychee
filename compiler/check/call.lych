@@ -68,15 +68,10 @@ fn append_many(c Ck, args []tree.TE, pos int) tree.TE {
 	more := make([]tree.TE, 0)
 	for v in args[1..] {
 		match call(c, "append", [xs, v], pos, false).k {
-			TeCall(n, a) {
-				append(more, a[1])
-				store_edges(c, te_base_local(xs), a[1], pos)
-			}
+			TeCall(n, a) { append(more, a[1]) }
 			else { return ck_bad(pos) }
 		}
 	}
-	s := te_local(xs)
-	if s >= 0 { append(c.touched, s) }
 	us := [U{k: UDone(xs), pos: pos}, U{k: UDone(te_at(tree.TeList(more), xs.ty, pos)), pos: pos}]
 	return generic_call(c, "__append_all", us, [xs, te_at(tree.TeList(more), xs.ty, pos)], [false, false], pos, false, -1, [])
 }
@@ -92,8 +87,6 @@ fn ck_pop(c Ck, xs tree.TE, pos int) tree.TE {
 		error(c, pos, "E012", "pop needs a list, got ${show(c, t)}", fix)
 		return ck_bad(pos)
 	}
-	s := te_local(xs)
-	if s >= 0 { append(c.touched, s) }
 	e := c.tt.a[t]
 	return te_call(list_fn(c, "__pop", e), [xs, ck_here(c, pos)], e, pos)
 }

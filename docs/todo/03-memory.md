@@ -6,17 +6,6 @@
 
 `pipeline` got only about 1% faster from the last step, so this waits until a program shows that counts cost it something. The research is in [RESEARCH.md](../RESEARCH.md).
 
-## 3.2 Cycles (P2, L)
-
-**In short:** two values that point to each other are never freed, so a long-running server can slowly leak. `lychee test` reports them, and `log_metrics` shows the paths of a server whose requests leave values behind.
-
-**Underneath:** reference counting cannot see cycles. There are three options:
-- **(a)** A cycle collector that runs from time to time on suspect objects (trial deletion, as in Python).
-- **(b)** Weak references, written by the programmer.
-- **(c)** Compile-time rules that forbid more cycle patterns.
-
-Option (a) keeps the language simple for models. Its cost is a pause, so it should be measured.
-
 ## 3.3 Structs inside lists (P3, L)
 
 **In short:** every struct is a heap block of its own. Storing structs inside lists would gain about 8 of 75 ms of `pipeline` as it was with 0.14, for structs that no code ever changes, and cost the lead in `filter` and `sort`. Designed in [BACKEND.md](../BACKEND.md), not built. It would also give small vectors for graphics.

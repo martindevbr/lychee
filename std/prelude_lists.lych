@@ -34,7 +34,7 @@ fn __mk_unset(n int) []byte {
 	// Where the machine code of the ciphers is, the heap is the one of prelude.lych.
 	if n >= 1024 && __free_lists != 0 && __cpu() & 8 != 0 { b = __ld(__free_lists + c * 8) }
 	if b == 0 { return make([]byte, n) }
-	__st(__free_lists + c * 8, __ld(b))
+	__st(__free_lists + c * 8, __ld(__free_after(b)))
 	__st(b, 1 | (c << 56))
 	__live = __live + 1
 	__st(b + 8, n)

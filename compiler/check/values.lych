@@ -97,16 +97,6 @@ fn te_local(e tree.TE) int {
 	}
 }
 
-// The local at the root of a chain of field and element accesses, or -1.
-fn te_base_local(e tree.TE) int {
-	match e.k {
-		TeLocal(slot) { return slot }
-		TeField(o, n, i) { return te_base_local(o) }
-		TeIndex(o, i) { return te_base_local(o) }
-		else { return -1 }
-	}
-}
-
 // Source location as a string literal, passed to runtime checks.
 fn ck_here(c Ck, pos int) tree.TE {
 	return te_str("${c.files[c.file]}:${tree.pos_line(pos)}", pos)

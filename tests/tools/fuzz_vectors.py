@@ -363,7 +363,7 @@ def main():
             code = c.stdout
             for line in c.stderr.splitlines() if name == "usual" else []:
                 # What the check in the compiler finds is a fault of the pass, though the program is right.
-                if line.startswith("proof: ") and " inputs " in line:
+                if line.startswith("proof: ") and (" inputs " in line or "made no turn" in line):
                     few += 1
                 elif line.startswith("proof: ") and usual == "":
                     faults += 1

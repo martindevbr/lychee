@@ -4,9 +4,23 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Loops over `[]byte`, texts and `[]bool` use vectors again, on x86-64 (AVX2, SSE2) and now on ARM64 (NEON).** They were wrong in 0.33.0: some loops gave false results without a message, so 0.33.1 and 0.34.0 had them off. `LYCHEE_OPT=bytes` turns them off, should a program of yours seem wrong with them: please report it. What is different now:
+  - Everything that the pass takes for granted stands in one place and is asked before the loop.
+  - The compiler runs every loop that got vectors against the loop as written, on some hundred inputs, among them some made for each way that a condition can go, and leaves it as written when anything differs. That holds for loops over ints and floats too. `LYCHEE_OPT=+proof` prints the loops that were turned down.
+  - Every operation is tested over all pairs of bytes on each kind of processor, and somebody who had no part in it tried to break it, with more than 50 million calls.
+  - Short texts run in the loop as it was written, after one question: up to 48 bytes within about 1 ns of before. A search that ends 16 to 19 bytes away in a long text takes up to 2.5 ns more.
+
+## 0.34.0
+
+- **Values that refer to each other are freed.** Parents and children, graphs, lists linked in both directions and handlers that capture their own object no longer stay in memory for good. A search in small steps finds them when the heap grows; nothing is written for it, and the compiler no longer refuses such code (that part of E030 is gone).
+  - A program whose types cannot form a cycle has no search in it.
+  - Of the others, most programs measured take 0 to 8% longer. The dear case is a linked list of small nodes that grows beyond 64 MB: about twice the time.
+  - 1,000,000 requests that leave 5 objects each in a cycle: 11 MB instead of 617, and 0.6 s instead of 0.2.
+  - The longest pause measured was 20 ms, for one group of a million objects.
+  - What stays: a thread that caught a stack overflow frees no more cycles, and a server replaces that worker once its heap has grown. See [LIMITS](docs/LIMITS.md#memory).
+- **A thread that caught stack overflows while nested lists were being freed goes on freeing lists.** In 0.33.0 and 0.33.1 it stopped after a few of them, and a server that met such errors kept growing.
 - **A site with several databases comes back sooner after an error of the disk.** Each database now waits for itself before it is opened again. Before, opening one made the next one wait up to a minute longer, with 503 for every request meanwhile.
-- **Loops over `[]byte`, texts and `[]bool` use vectors again, on x86-64 (AVX2, SSE2) and now on ARM64 (NEON).** They were wrong in 0.33.0: some loops gave false results without a message, so 0.33.1 had them off. What is different now: everything that the pass takes for granted stands in one place and is asked before the loop; the compiler runs every loop that got vectors against the loop as written, on some hundred inputs, and leaves it as written when anything differs; every operation is tested over all pairs of bytes on each kind of processor; and somebody who had no part in it tried to break it, with 40 million calls. `LYCHEE_OPT=bytes` turns these vectors off, should a program of yours seem wrong with them: please report it. `LYCHEE_OPT=+proof` prints the loops that the check turned down.
-- The same check holds for loops over ints and floats.
+- The vectors for loops over bytes, texts and flags are repaired and exist for ARM64 too (NEON). They stay off unless `LYCHEE_OPT=+bytes`: short texts are still slower with them.
 
 ## 0.33.1
 

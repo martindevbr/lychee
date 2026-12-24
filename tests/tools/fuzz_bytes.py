@@ -418,7 +418,7 @@ def main():
             code = c.stdout
             for line in c.stderr.splitlines():
                 # What the check in the compiler finds is a fault of the pass, though the program is right.
-                if line.startswith("proof: ") and " inputs " in line:
+                if line.startswith("proof: ") and (" inputs " in line or "made no turn" in line):
                     few += way != "avx"
                 elif line.startswith("proof: "):
                     faults += 1

@@ -5,6 +5,7 @@ Items of the list that are finished, with the version. What an item left open is
 | Item | What there is | Since |
 |---|---|---|
 | 1.2 Shrink what a model must read first | `lychee spec` is 2,375 tokens; threads, packages, JSON of unknown shape and each module on demand | 0.14 |
+| 3.2 Cycles | Values that refer to each other are found by a search in small steps ([research](../research/12-cycles.md)). Programs whose types cannot form cycles pay nothing | 0.34 |
 | 4.1 HTTPS server | `http_tls` and `http_to_https` in std/http, TLS 1.3 in std/tls13 | 0.14 |
 | 4.2 WebSocket, cookies, sessions, uploads | std/ws, std/web, uploads to files, Range requests, `web_limit` | 0.14 |
 | 4.6 Package manager | `lychee add`, `lychee get`, `lychee.lock` with commits and hashes | 0.11 |

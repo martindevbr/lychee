@@ -30,7 +30,6 @@ They need accounts, a domain name or money, so the owner starts them. Until then
 | E | C libraries on Linux (13.1) | what will never be written here | `compiler/x64`, `compiler/lower`, `std/os_linux*` | calls of `libc` and of one large library | L | |
 | F | TLS 1.2 client, revocation, IPv6 servers (4.4, 4.1) | old servers, new networks | `std/tls_linux`, `std/x509*`, `std/http*`, `std/os_*_net` | `openssl s_server` with old settings | M | |
 | G | Larger programs (12.1) | faults that small programs do not show | `examples/`, `tests/` | real applications in CI, with errors of the system injected | M | |
-| H | Cycles (3.2) | servers that run for months | `std/prelude*`, `compiler/lower` | the pause, measured; no loss for programs without cycles | L | |
 
 macOS (10.4) comes next if there is a machine to test on. What is left of ARM64 (10.1), tools for people (9.1, 9.5) and everything marked P3 wait until something asks for them.
 

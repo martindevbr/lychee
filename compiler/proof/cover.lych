@@ -196,6 +196,8 @@ struct _Asked {
 	cc int
 	float bool
 	other int
+	// what the other side was made of, when that is the same element
+	same ?_Origin
 	yes bool
 	// both sides of the question were constants, but for the element
 	fixed bool
@@ -249,6 +251,7 @@ fn cv_aim(s Inputs, c Cover, m Machine, k int, limit int) {
 // only the turn `alone`; that turn is left as it is otherwise. Gives how many had it.
 fn _walk(a _Aim, goal int, alone int, often int, limit int) int {
 	m := a.m
+	a.origins = make(map[int]_Origin)
 	a.work = Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw}
 	a.goal = goal
 	a.aimed = false
@@ -265,7 +268,6 @@ fn _walk(a _Aim, goal int, alone int, often int, limit int) int {
 			}
 			turn += 1
 			if often == 0 && turn > alone { break }
-			a.origins = make(map[int]_Origin)
 			a.asked = []
 			a.done = false
 			if often == 0 { a.aimed = turn == alone } else { a.aimed = turn != alone && _toss(a.s, often) == 0 }
@@ -380,8 +382,10 @@ fn _made_from(o _Origin, v int) int {
 
 fn _answer(q _Asked, v int) bool {
 	x := _made_from(q.from, v)
-	if q.float { return mc_binary(ir.IB_FSET, q.cc, x, q.other) != 0 }
-	return ir.eval(q.cc, x, q.other)
+	y := q.other
+	if o := q.same { y = _made_from(o, v) }
+	if q.float { return mc_binary(ir.IB_FSET, q.cc, x, y) != 0 }
+	return ir.eval(q.cc, x, y)
 }
 
 // Whether element v answers q and all of `before` as wanted.
@@ -409,7 +413,13 @@ fn _ask(a _Aim, i ir.Inst, want int) bool {
 		cc = ir.ir_swap(cc)
 	}
 	o := from or return yes
-	q := _Asked{from: o, cc: cc, float: float, other: mc_value(w, other), yes: yes, fixed: !ir.is_reg(other) && all(o.steps, j => j.op == ir.IR_UN || !ir.is_reg(j.a) || !ir.is_reg(j.b))}
+	q := _Asked{from: o, cc: cc, float: float, other: mc_value(w, other), yes: yes, fixed: !ir.is_reg(other)}
+	if p := _origin(a, other) {
+		if p.at == o.at {
+			q.same = p
+			q.fixed = len(o.steps) == 0 && len(p.steps) == 0
+		}
+	}
 	if want >= 0 && yes != (want == 1) {
 		q.yes = want == 1
 		if !_change(a, q) {
@@ -426,7 +436,10 @@ fn _ask(a _Aim, i ir.Inst, want int) bool {
 // Finds an element with which q and all that was asked of it before come out as wanted, and puts it there.
 fn _change(a _Aim, q _Asked) bool {
 	at := q.from.at
-	if a.kept[at] or false { return false }
+	if a.kept[at] or false {
+		if a.s.size == 1 && q.fixed && !a.never && !any(a.c.any_byte, v => _answer(q, v) == q.yes) { a.never = true }
+		return false
+	}
 	before := filter(a.asked, p => p.from.at == at)
 	some := _tries_for(a, q)
 	// The first one that fits, up or down from anywhere: so those at the border of what fits come often.

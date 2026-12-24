@@ -1,0 +1,531 @@
+// Which types of a program can form cycles of references, so that only these pay for finding them.
+//
+// A new object refers to what was there before it. To close a cycle, something has to put a
+// reference into an object that exists already: an assignment to a field or an element, append, or
+// a key of a map. So a type can only be part of a cycle when it reaches itself through a field, an
+// element or a captured value (its component in the graph of the types), and when the program text
+// has such a write between two types of that component. A write into an object that this function
+// has made and that nothing else has seen yet closes nothing either: nobody can hold it but the
+// local, so what is put into it cannot lead back to it (_Seen). That is how a tree is put together
+// by a parser, and what takes most programs out.
+//
+// Without a type that is left, `__cyclic()` is false in the library (std/prelude_cycles.lych), and
+// the program is the same, byte for byte, as if there were no collector (load.number sees to the names). With one, the type table marks
+// these types, and the heap says when it takes memory.
+//
+// LYCHEE_OPT=cycles turns the collector off, and cycles:all lets it look at the values of every type. LYCHEE_CYCLES=1 names the types that are left, and for
+// each group of them the write that was found first.
+
+import "../tree"
+
+// A write that may close a cycle: from the type of the container to that of the value.
+struct _Write {
+	from int
+	to int
+	func int
+}
+
+struct _Cycles {
+	cx Cx
+	tt tree.Types
+	// Per type: those that its values may refer to. After the types of the table come the
+	// environments of function literals, one for each struct of the program.
+	kids [][]int
+	// per struct of the program: its number among the nodes, or -1
+	env []int
+	// the component of each node; none has two nodes with the same number otherwise
+	part []int
+	writes []_Write
+	func int
+	// the function is one of those whose writes close no cycle (_harmless)
+	calm bool
+}
+
+fn _type_kids(x _Cycles, t int) []int {
+	tt := x.tt
+	k := tt.kind[t]
+	if k == tree.TYK_LIST || k == tree.TYK_OPT { return [tt.a[t]] }
+	if k == tree.TYK_MAP { return [tt.b[t]] }
+	if k != tree.TYK_NAMED { return [] }
+	id := (x.cx.tids[tt.name[t]] or 0) - FIRST_TID
+	if id < 0 { return [] }
+	ns := len(x.cx.prog.structs)
+	if id < ns { return x.cx.prog.structs[id].ftys[..] }
+	out := make([]int, 0)
+	for tys in x.cx.prog.enums[id - ns].vtys {
+		for ty in tys { append(out, ty) }
+	}
+	return out
+}
+
+fn _link(x _Cycles, from int, to int) {
+	if !contains(x.kids[from], to) { append(x.kids[from], to) }
+}
+
+// The list or map that a call puts a value into, by the place of the value among its arguments,
+// or 0.
+fn _puts(name str) int {
+	if name == "__putr" || name == "__appendr" { return 1 }
+	if name == "__map_set" { return 2 }
+	return 0
+}
+
+// Functions of the library whose writes close no cycle, which the types do not show: the first two
+// put the elements of a list in another order, the template keeps its scopes in a list, a Db and a
+// plan get another one that is new, and std/ai puts together the pieces of an answer.
+fn _harmless(name str) bool {
+	return contains(["swap", "reverse", "__tpl_run", "__db_settle", "__fo_bluestein", "__ai_block_event", "__ai_chunk", "__ai_finish", "__ai_joined"], split(name, "[")[0])
+}
+
+fn _write(x _Cycles, from int, to int) {
+	if x.calm { return }
+	// Whether the two are in one component is only known when all functions have been walked: what the
+	// values of a function type hold is seen where the literals stand.
+	if x.cx.counts[to] != PLAIN && to != tree.TY_STR { append(x.writes, _Write{from: from, to: to, func: x.func}) }
+}
+
+fn _writes_stmt(x _Cycles, s tree.TS) {
+	match s.k {
+		TsAssign(t, _) {
+			match t.k {
+				TeField(o, _, _) { _write(x, o.ty, t.ty) }
+				TeIndex(o, _) { _write(x, o.ty, t.ty) }
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+fn _writes_expr(x _Cycles, e tree.TE) {
+	match e.k {
+		TeClosure(_, env, _) {
+			n := (x.cx.tids[env] or 0) - FIRST_TID
+			if n >= 0 && n < len(x.env) { _link(x, e.ty, x.env[n]) }
+		}
+		TeCall(name, args) {
+			k := _puts(name)
+			if k > 0 { _write(x, args[0].ty, args[k].ty) }
+		}
+		TeCast(v) {
+			// Between types of functions.
+			if v.ty != e.ty && x.cx.counts[e.ty] != PLAIN && x.cx.counts[v.ty] != PLAIN {
+				_link(x, e.ty, v.ty)
+				_link(x, v.ty, e.ty)
+			}
+		}
+		else { }
+	}
+}
+
+// Numbers the components of the graph (Kosaraju), without calls inside calls.
+fn _parts(kids [][]int) []int {
+	n := len(kids)
+	order := make([]int, 0)
+	next := make([]int, n)
+	back := make([][]int, 0)
+	for _ in 0..n { append(back, []) }
+	stack := make([]int, 0)
+	for root in 0..n {
+		if next[root] > 0 { continue }
+		append(stack, root)
+		next[root] = 1
+		while len(stack) > 0 {
+			v := stack[len(stack) - 1]
+			i := next[v] - 1
+			if i == len(kids[v]) {
+				append(order, pop(stack))
+				continue
+			}
+			next[v] += 1
+			to := kids[v][i]
+			append(back[to], v)
+			if next[to] == 0 {
+				next[to] = 1
+				append(stack, to)
+			}
+		}
+	}
+	part := make([]int, n, -1)
+	k := n - 1
+	while k >= 0 {
+		root := order[k]
+		k -= 1
+		if part[root] >= 0 { continue }
+		append(stack, root)
+		part[root] = root
+		while len(stack) > 0 {
+			for v in back[pop(stack)] {
+				if part[v] < 0 {
+					part[v] = root
+					append(stack, v)
+				}
+			}
+		}
+	}
+	return part
+}
+
+// ---- objects that nobody else has seen ----
+
+// A walk through a function in the order in which it runs. `mine` has the locals whose object this
+// activation made and has given to nothing: no field, element, call, other local or literal.
+struct _Seen {
+	x _Cycles
+	mine []bool
+	// the same where `break` and `continue` have left the innermost loop
+	left []bool
+	// the parts of the graph where a write was found that may close a cycle
+	found []bool
+}
+
+// Whether e makes a new object.
+fn _makes(cx Cx, e tree.TE) bool {
+	match e.k {
+		TeStruct(_, _, _, _) { return true }
+		TeList(_) { return true }
+		TeEnum(_, args) { return len(args) > 0 }
+		TeCall(name, _) {
+			i := cx.index[name] or -1
+			return name == "__map_new" || (i >= 0 && cx.flags[i] & LF_PRIVATE != 0)
+		}
+		else { return false }
+	}
+}
+
+// Whether a value refers to nothing that was there before: an empty one, or a new object made of
+// such values.
+fn _new(cx Cx, e tree.TE) bool {
+	if cx.counts[e.ty] == PLAIN || e.ty == tree.TY_STR { return true }
+	match e.k {
+		TeNone { return true }
+		// A named function holds nothing.
+		TeFuncRef(_) { return true }
+		TeStruct(_, _, _, vals) { return all(vals, v => _new(cx, v)) }
+		TeList(items) { return all(items, v => _new(cx, v)) }
+		TeEnum(_, args) { return all(args, v => _new(cx, v)) }
+		TeCall(name, _) { return name == "__map_new" || name == "__mk" }
+		else { return false }
+	}
+}
+
+// A write of v into the object that `into` gives, once both have been evaluated.
+fn _closes(w _Seen, into tree.TE, v tree.TE) {
+	from := w.x.part[into.ty]
+	if from != w.x.part[v.ty] || w.found[from] || _new(w.x.cx, v) { return }
+	s := tree.local(into)
+	if s >= 0 && w.mine[s] { return }
+	// xs[i] = xs[j]
+	match v.k {
+		TeIndex(o, _) {
+			if s >= 0 && tree.local(o) == s { return }
+		}
+		else { }
+	}
+	if env("LYCHEE_CYCLES") != none { eprintln("write ${w.x.cx.prog.funcs[w.x.func].name} line ${tree.pos_line(v.pos)}: ${tree.tt_show(w.x.tt, into.ty)} <- ${tree.tt_show(w.x.tt, v.ty)}") }
+	w.found[from] = true
+}
+
+// Evaluates an expression whose object is only looked into.
+fn _look(w _Seen, e tree.TE) {
+	if tree.local(e) < 0 { _seen(w, e) }
+}
+
+fn _seen_all(w _Seen, xs []tree.TE) {
+	for x in xs { _seen(w, x) }
+}
+
+// What may or may not run.
+fn _seen_maybe(w _Seen, e tree.TE) {
+	before := w.mine[..]
+	_seen(w, e)
+	_join(w, before)
+}
+
+// A local is nobody else's only where it is on both ways.
+fn _join(w _Seen, other []bool) {
+	for i, m in other { w.mine[i] = w.mine[i] && m }
+}
+
+fn _seen(w _Seen, e tree.TE) {
+	match e.k {
+		TeLocal(s) { w.mine[s] = false }
+		TeField(o, _, _) { _look(w, o) }
+		TeIndex(o, i) {
+			_look(w, o)
+			_seen(w, i)
+		}
+		TeLen(o) { _look(w, o) }
+		TeCall(name, args) {
+			i := w.x.cx.index[name] or -1
+			k := _puts(name)
+			if k > 0 {
+				_look(w, args[0])
+				for a in args[1..] { _seen(w, a) }
+				_closes(w, args[0], args[k])
+				// The value of append(xs, v) is xs, and only lw_fresh knows where that goes.
+				if name == "__appendr" { _seen(w, args[0]) }
+			} else if i >= 0 && w.x.cx.flags[i] & (LF_READS | LF_STMT | LF_PRIVATE) != 0 {
+				for a in args { _look(w, a) }
+			} else {
+				_seen_all(w, args)
+			}
+		}
+		TeCallValue(f, args) {
+			_seen(w, f)
+			_seen_all(w, args)
+		}
+		TeBinary(op, a, b) {
+			_seen(w, a)
+			if op == "&&" || op == "||" { _seen_maybe(w, b) } else { _seen(w, b) }
+		}
+		TeOr(a, b, _) {
+			_seen(w, a)
+			_seen_maybe(w, b)
+		}
+		TeMapOr(a, b) {
+			_seen(w, a)
+			_seen_maybe(w, b)
+		}
+		TeCatch(x, _, _, body) {
+			_seen(w, x)
+			before := w.mine[..]
+			_seen_block(w, body)
+			_join(w, before)
+		}
+		TeLeave(s) { _seen_block(w, [s]) }
+		TeUnary(_, x) { _seen(w, x) }
+		TeTry(x) { _seen(w, x) }
+		TeCast(x) { _seen(w, x) }
+		TeDataPtr(x) { _look(w, x) }
+		TeList(xs) { _seen_all(w, xs) }
+		TeEnum(_, xs) { _seen_all(w, xs) }
+		TeStruct(_, _, _, xs) { _seen_all(w, xs) }
+		TeClosure(_, _, xs) { _seen_all(w, xs) }
+		else { }
+	}
+}
+
+fn _give_local(w _Seen, s int, e tree.TE) {
+	// xs = append(xs, v): the same list comes back.
+	same := lw_fresh(w.x.cx, e, s) && w.mine[s]
+	_seen(w, e)
+	w.mine[s] = same || _makes(w.x.cx, e)
+}
+
+fn _two(w _Seen, a []tree.TS, b []tree.TS) {
+	before := w.mine[..]
+	_seen_block(w, a)
+	after := w.mine
+	w.mine = before
+	_seen_block(w, b)
+	_join(w, after)
+}
+
+// A loop runs with what its own turns left behind: twice shows all of it, since a local is only
+// ever struck out here.
+fn _turns(w _Seen, turn fn()) {
+	outer := w.left
+	for _ in 0..3 {
+		before := w.mine[..]
+		w.left = make([]bool, len(before), true)
+		turn()
+		_join(w, before)
+		_join(w, w.left)
+	}
+	w.left = outer
+}
+
+// The way ends here: what follows runs with nothing of it.
+fn _leave(w _Seen) {
+	w.mine = make([]bool, len(w.mine), true)
+}
+
+fn _seen_block(w _Seen, body []tree.TS) {
+	for s in body {
+		match s.k {
+			TsLet(_, e, slot) { _give_local(w, slot, e) }
+			TsAssign(t, e) {
+				match t.k {
+					TeLocal(slot) { _give_local(w, slot, e) }
+					TeField(o, _, _) {
+						_look(w, o)
+						_seen(w, e)
+						_closes(w, o, e)
+					}
+					TeIndex(o, i) {
+						_look(w, o)
+						_seen(w, i)
+						_seen(w, e)
+						_closes(w, o, e)
+					}
+					else { _seen(w, e) }
+				}
+			}
+			TsIf(c, a, b) {
+				_seen(w, c)
+				_two(w, a, b)
+			}
+			TsIfLet(_, slot, e, a, b) {
+				_seen(w, e)
+				w.mine[slot] = false
+				_two(w, a, b)
+			}
+			TsWhile(c, b) {
+				_turns(w, () => {
+					_seen(w, c)
+					_seen_block(w, b)
+				})
+			}
+			TsForRange(_, _, lo, hi, _, b) {
+				_seen(w, lo)
+				_seen(w, hi)
+				_turns(w, () => _seen_block(w, b))
+			}
+			TsForEach(_, _, e, slots, b) {
+				_look(w, e)
+				_turns(w, () => {
+					w.mine[slots[1]] = false
+					_seen_block(w, b)
+				})
+			}
+			TsReturn(r) {
+				if e := r { _seen(w, e) }
+				_leave(w)
+			}
+			TsFail(e) {
+				_seen(w, e)
+				_leave(w)
+			}
+			TsExpr(e) { _seen(w, e) }
+			TsMatch(e, arms, _, els, _) {
+				_look(w, e)
+				before := w.mine[..]
+				after := w.mine[..]
+				for a in arms {
+					w.mine = before[..]
+					_seen_block(w, a.body)
+					for i, m in w.mine { after[i] = after[i] && m }
+				}
+				w.mine = before
+				_seen_block(w, els)
+				_join(w, after)
+			}
+			TsBreak | TsContinue {
+				for i, m in w.mine { w.left[i] = w.left[i] && m }
+				_leave(w)
+			}
+		}
+	}
+}
+
+// ---- the answer ----
+
+// Fills cx.cyclic from the functions marked in `live`.
+fn find_cycles(cx Cx, live []bool) {
+	n := len(cx.prog.types.kind)
+	cx.cyclic = make([]bool, n)
+	cx.cyclic_ids = make([]bool, len(cx.prog.structs) + len(cx.prog.enums))
+	every := false
+	for p in split(env("LYCHEE_OPT") or "", ",") {
+		if contains(["cycles", "0", "none"], trim(p)) { return }
+		if trim(p) == "cycles:all" { every = true }
+	}
+	x := _Cycles{cx: cx, tt: cx.prog.types, kids: [], env: [], part: [], writes: []}
+	for t in 0..n { append(x.kids, _type_kids(x, t)) }
+	for i, s in cx.prog.structs {
+		append(x.env, n + i)
+		append(x.kids, s.ftys[..])
+	}
+	for i, f in cx.prog.funcs {
+		if !live[i] { continue }
+		x.func = i
+		x.calm = cx.prog.trusted[f.file] && _harmless(f.name)
+		tree.walk(x, f.body, _writes_stmt, _writes_expr)
+	}
+	x.part = _parts(x.kids)
+	found := make([]bool, len(x.kids), every)
+	done := -1
+	for p in x.writes {
+		// Those of one function follow each other.
+		if p.func == done || x.part[p.from] != x.part[p.to] || found[x.part[p.from]] { continue }
+		done = p.func
+		x.func = done
+		f := cx.prog.funcs[done]
+		w := _Seen{x: x, mine: make([]bool, max(f.nslots, len(f.params))), left: [], found: found}
+		_seen_block(w, f.body)
+	}
+	for t in 0..n {
+		cx.cyclic[t] = found[x.part[t]] && t != tree.TY_STR && cx.counts[t] != PLAIN
+		if !cx.cyclic[t] { continue }
+		cx.cycles = true
+		if tree.tt_is_named(x.tt, t) {
+			// 0: a type that the program names and never makes.
+			id := (cx.tids[x.tt.name[t]] or 0) - FIRST_TID
+			if id >= 0 { cx.cyclic_ids[id] = true }
+		}
+	}
+	for i, _ in cx.prog.structs {
+		if found[x.part[n + i]] { cx.cyclic_ids[i] = true }
+	}
+	if env("LYCHEE_CYCLES") != none {
+		for t in 0..n {
+			if cx.cyclic[t] { eprintln("cyclic ${tree.tt_show(cx.prog.types, t)}") }
+		}
+	}
+}
+
+// ---- programs without ----
+
+fn _without_stmt(x int, s tree.TS) {
+	match s.k {
+		TsIf(c, _, els) {
+			match c.k {
+				TeCall(name, _) {
+					if name == "__cyclic" { s.k = tree.TsIf(tree.TE{k: tree.TeBool(false), ty: tree.TY_BOOL, pos: c.pos}, [], els) }
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+// `x && __cyclic()` and the like.
+fn _without_expr(x int, e tree.TE) {
+	match e.k {
+		TeBinary(op, a, _) {
+			if op != "&&" { return }
+			match a.k {
+				TeCall(name, _) {
+					if name == "__cyclic" { e.k = tree.TeBool(false) }
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+// Takes what is only for cycles out of the functions of the library that every program has, so that
+// nothing of the collector is lowered, or optimized, for nothing.
+fn without_cycles(cx Cx, live []bool) {
+	for i, f in cx.prog.funcs {
+		if !live[i] || !starts_with(cx.prog.files[f.file], "std/prelude") { continue }
+		tree.walk(0, f.body, _without_stmt, _without_expr)
+		cx.named[i] = none
+	}
+	// The numbers of the files are in the table for stack traces: as if these were not there.
+	files := make([]str, 0)
+	trusted := make([]bool, 0)
+	to := make([]int, 0)
+	for i, n in cx.prog.files {
+		append(to, len(files))
+		if starts_with(n, "std/prelude_cycles") { continue }
+		append(files, n)
+		append(trusted, cx.prog.trusted[i])
+	}
+	cx.prog.files = files
+	cx.prog.trusted = trusted
+	for f in cx.prog.funcs { f.file = to[f.file] }
+}
