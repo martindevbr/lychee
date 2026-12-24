@@ -181,8 +181,7 @@ fn _get(s Inputs, v int) int {
 		}
 		s.busy[r] = false
 	}
-	s.value[r] = out
-	s.have[r] = true
+	set_value(s, r, out)
 	return out
 }
 
@@ -191,7 +190,7 @@ fn _contents(s Inputs, m Machine) {
 	pool := map(s.near, v => v)
 	for k in 0..3 { append(pool, dice(s, 256)) }
 	for v in s.lens[4..] { append(pool, v) }
-	for r in 0..len(s.value) {
+	for r in s.got {
 		// What the loop compares its elements with: also a number of which only the low byte is one of them.
 		if s.have[r] && s.used[r] && (s.kinds[r] or PI_INT) == PI_INT && s.value[r] >> 32 != MC_BASE >> 32 {
 			more := 4

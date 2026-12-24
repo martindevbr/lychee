@@ -27,6 +27,8 @@ const PI_BYTES = 70
 const PI_WORDS = 40
 const PI_GAP = 24
 // The longest one that a test on the way to the loop may ask for.
+// What a register holds that no instruction gave a value.
+const PI_BLANK = 0x5A5A5A5A5A5A
 const PI_FORCED = 5000
 // Pairs of a number that turns begin with and an element, at most.
 const PI_PAIRS = 260
@@ -100,6 +102,11 @@ struct Inputs {
 	value []int
 	have []bool
 	busy []bool
+	// the registers that have a value now, each once: functions have thousands that nothing here asks for
+	got []int
+	in_got []bool
+	// those that something reads from the loop on
+	alive []int
 	// chosen, and not computed from others
 	chosen []bool
 	bad bool
@@ -114,7 +121,7 @@ struct Inputs {
 
 fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 	n := x.f.nv
-	s := Inputs{x: x, living: living, known: known(x), kinds: make(map[int]int), lists: make(map[int][]int), limits: make(map[int][]int), size: size, floats: floats, seed: 99991, other: 7, value: make([]int, n), have: make([]bool, n), busy: make([]bool, n), chosen: make([]bool, n), used: make([]bool, n), ends: make([]bool, n), fields: make(map[int]int)}
+	s := Inputs{x: x, living: living, known: known(x), kinds: make(map[int]int), lists: make(map[int][]int), limits: make(map[int][]int), size: size, floats: floats, seed: 99991, other: 7, value: make([]int, n, PI_BLANK), have: make([]bool, n), busy: make([]bool, n), in_got: make([]bool, n), chosen: make([]bool, n), used: make([]bool, n), ends: make([]bool, n), fields: make(map[int]int)}
 	for b, blk in x.f.blocks {
 		if !x.inside[b] { continue }
 		for i in blk.insts {
@@ -134,6 +141,9 @@ fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 				append(s.carried, i.d)
 			}
 		}
+	}
+	for r in 0..n {
+		if lives(living, x.head, r) { append(s.alive, r) }
 	}
 	_note_ends(s)
 	_compared(s)
@@ -268,8 +278,7 @@ fn _force(s Inputs, v int, to int, depth int) bool {
 	i := _source(s, r) or ir.Inst{op: -1}
 	if i.op < 0 {
 		if (s.kinds[r] or PI_INT) != PI_INT { return false }
-		s.value[r] = to
-		s.have[r] = true
+		set_value(s, r, to)
 		s.chosen[r] = true
 		return true
 	}
@@ -382,6 +391,22 @@ fn made_up(s Inputs) ?Machine {
 	return m
 }
 
+fn set_value(s Inputs, r int, v int) {
+	s.value[r] = v
+	s.have[r] = true
+	if !s.in_got[r] {
+		s.in_got[r] = true
+		append(s.got, r)
+	}
+}
+
+// What is computed from others is computed anew when it is asked for.
+fn _ask_again(s Inputs) {
+	for r in s.got {
+		if !s.chosen[r] { s.have[r] = false }
+	}
+}
+
 // Lets register r begin with a number, unless what is known on the way to the loop says that it cannot.
 fn _begin(s Inputs, r int, to int) {
 	// What the program knows it may know of the register that this one is a copy of.
@@ -390,19 +415,18 @@ fn _begin(s Inputs, r int, to int) {
 		s.value[r] = to
 		return
 	}
-	value := s.value[..]
-	have := s.have[..]
-	for q in 0..len(s.have) {
-		if !s.chosen[q] { s.have[q] = false }
-	}
-	for q in [r, from] {
-		s.value[q] = to
-		s.have[q] = true
-	}
+	before := s.got[..]
+	value := map(before, q => s.value[q])
+	had := map(before, q => s.have[q])
+	_ask_again(s)
+	for q in [r, from] { set_value(s, q, to) }
 	good := all(s.known, k => ir.eval(k.cc, _get(s, k.a), _get(s, k.b))) && !s.bad
 	s.bad = false
-	s.value = value
-	s.have = have
+	for q in s.got { s.have[q] = false }
+	for k, q in before {
+		s.value[q] = value[k]
+		s.have[q] = had[k]
+	}
 	if good { s.value[r] = to }
 }
 
@@ -415,11 +439,14 @@ fn _depends(s Inputs, v int, r int, depth int) bool {
 }
 
 fn _made(s Inputs, n int) ?Machine {
-	for r in 0..n {
+	for r in s.got {
+		s.value[r] = PI_BLANK
 		s.have[r] = false
 		s.busy[r] = false
 		s.chosen[r] = false
+		s.in_got[r] = false
 	}
+	s.got = []
 	s.scene = dice(s, PS_COUNT)
 	// The scenes that say nothing are for what the loop has.
 	if s.scene > PS_SIGNED || (s.scene == PS_SIGNED && !s.floats) {
@@ -464,13 +491,11 @@ fn _made(s Inputs, n int) ?Machine {
 			s.failed[j - 1] += 1
 			return none
 		}
-		for r in 0..n {
-			if !s.chosen[r] { s.have[r] = false }
-		}
+		_ask_again(s)
 		j = 0
 	}
-	for r in 0..n {
-		if lives(s.living, s.x.head, r) { _get(s, ir.reg(r)) } else if !s.have[r] { s.value[r] = 0x5A5A5A5A5A5A }
+	for r in s.alive {
+		_get(s, ir.reg(r))
 		if s.bad {
 			if s.used[r] {
 				s.strange += 1
@@ -509,7 +534,7 @@ fn _made(s Inputs, n int) ?Machine {
 	if s.pair >= 0 {
 		x := s.starts[s.pair % len(s.starts)]
 		_begin(s, x[0], x[1])
-		for r in 0..n {
+		for r in s.got[..] {
 			if !s.over || !s.chosen[r] || !s.used[r] || contains(s.places, r) || s.ends[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT { continue }
 			k := _toss(s, 9)
 			if k < 3 { _begin(s, r, s.all_same[s.pair / len(s.starts)]) } else if k < 6 { _begin(s, r, _toss(s, 2)) } else if k < 8 { _begin(s, r, _toss(s, 256)) }
