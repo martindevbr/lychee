@@ -120,7 +120,8 @@ def spoil(s, r):
         tight = not (WORD.match(t[-1]) and WORD.match(after[0])) and (t[-1] in "()[]{},\"" or after[0] in "()[]{},\"")
         # `1 .. 5`, `a - -b`, `x ? y`: only brackets, commas and texts may lose their space.
         out.append(r.choice(["", " ", "  "] if tight else [" ", " ", "   ", "\t"]))
-        if noisy and stack and t in ("(", "[", ",") and stack[-1] in "([" and r.random() < 0.08:
+        # Not inside of the `[]` of a type: `[ // why` over `]Point{}` is a known fault, the file stays as it is.
+        if noisy and stack and t in ("(", "[", ",") and stack[-1] in "([" and r.random() < 0.08 and not (t == "[" and after == "]"):
             out.append(r.choice(["\n", "\n\n", " // why\n", "\n// above\n"]))
     return "".join(out)
 

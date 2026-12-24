@@ -323,6 +323,8 @@ def by_design(pattern, lychee_ok, python_ok):
     if python_ok and not lychee_ok:
         if POSSESSIVE.search(pattern):
             return "possessive quantifier"
+        if re.search(r"\(\?[imsaLux-]*[aLux-]", pattern):
+            return "other inline flags"
         if "{," in pattern:
             return "{,n}"
         if re.search(r"\{\d{4,}", pattern):
