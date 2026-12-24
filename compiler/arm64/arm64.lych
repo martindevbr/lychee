@@ -16,6 +16,7 @@ import "../ir"
 import "../lower"
 import "../native"
 import "../opt"
+import "../proof"
 
 // Whether the machine code of a function comes from the compiler.
 fn _is_code(name str) bool {
@@ -37,6 +38,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	o.floats = o.sums && !contains(off, "floats")
 	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
 	back.texts(p, [entry])
+	if o.check.on && !o.check.says && !contains(off, "threads") && cpus() > 1 { o.check.judges = proof.judges(min(cpus() - 1, 4)) }
 	back.plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
 	back.keep(p, [entry], o)

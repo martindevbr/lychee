@@ -1,6 +1,7 @@
 // Throughput of std/crypto on 16 KB messages (the size of a TLS record), in MB/s, and the
 // time of one X25519 exchange and of signature checks.
 //   lychee run docs/bench/crypto.lych
+// With arguments it does one operation on the numbers that crypto.py --turns gives it.
 
 import "std/crypto"
 import "std/hash"
@@ -43,7 +44,45 @@ fn signatures() {
 	each("rsa 2048 check", n, time_ms() - t0)
 }
 
-fn main() {
+// Turns of 25 ms of one operation, for crypto.py --turns: the nanoseconds of one in each turn.
+// The numbers come in hex: a key or modulus, an exponent or name, a digest and a signature.
+fn turns(what []str) ! {
+	op := what[0]
+	name := what[1]
+	x := map(what[2..], h => hex_decode(h) or [])
+	long := make([]byte, 16384)
+	curve := "P-" + name
+	key := RsaKey{}
+	if op == "rsa-sign" { key = rsa_key(RsaKey{n: x[0], e: x[1], p: x[2], q: x[3], dp: x[4], dq: x[5], qi: x[6]})? }
+	for turn in 0..9 {
+		n := 0
+		t := time_ms()
+		while time_ms() == t { n = 0 }
+		t = time_ms()
+		while time_ms() - t < 25 {
+			for i in 0..8 {
+				if op == "rsa" { assert rsa_verify(x[0], x[1], "sha256", x[2], x[3]) }
+				if op == "pss" { assert rsa_pss_verify(x[0], x[1], "sha256", x[2], x[3]) }
+				if op == "rsa-sign" { rsa_pss_sign(key, "sha256", x[7])? }
+				if op == "verify" { assert ecdsa_verify(curve, x[0], x[1], x[2]) }
+				if op == "sign" { ecdsa_sign(curve, x[0], x[1])? }
+				if op == "x25519" { x25519(x[0], x[1]) }
+				if op == "x25519-base" { x25519_base(x[0]) }
+				if op == "sha512" { sha512(long) }
+				if op == "sha384" { sha384(x[0]) }
+			}
+			n += 8
+		}
+		// The first turn warms the processor up.
+		if turn > 0 { println((time_ms() - t) * 1000000 / n) }
+	}
+}
+
+fn main() ! {
+	if len(args()) > 0 {
+		turns(args())?
+		return
+	}
 	msg := random_bytes(16384)
 	key := random_bytes(32)
 	nonce := random_bytes(12)

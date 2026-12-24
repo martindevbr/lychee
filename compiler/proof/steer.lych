@@ -1,0 +1,418 @@
+// Inputs that are made for a way of a condition that seldom comes (cover.lych).
+//
+// Random elements hardly ever hold a '*' with a '/' behind it. So an input is taken through the loop as
+// written, and in some of its turns each condition gets the outcome that leads to the place in question: the
+// element that it looks at is changed to one with which it and all conditions before it in this turn come
+// out as wanted. What the two forms do with such an input is then compared like with any other.
+
+import "../ir"
+
+// Steps that a register made of an element is followed for.
+const CV_CHAIN = 8
+// Turns of an input that are looked at.
+const CV_TURNS = 400
+
+// How a register was made of one element: where that stands, and what was done to it, the last step first.
+struct _Origin {
+	at int
+	// how many steps
+	n int
+	last ?_Made
+}
+
+// One step: the operands are numbers, but for the register 0, which is what came out of the step before.
+struct _Made {
+	prev ?_Made
+	op int
+	sub int
+	a int
+	b int
+	x int
+}
+
+// The answer of each byte to a question, made when the same one comes for the second time: most turns ask what the
+// turn before asked.
+struct Answers {
+	cc int
+	other int
+	last ?_Made
+	of []bool
+}
+
+// What was asked of an element in this turn.
+struct _Asked {
+	from _Origin
+	cc int
+	float bool
+	other int
+	// what the other side was made of, when that is the same element
+	same ?_Origin
+	yes bool
+	// both sides of the question were constants, but for the element
+	fixed bool
+	// the answer of each byte, or nothing
+	bytes []bool
+}
+
+struct _Aim {
+	s Inputs
+	c Cover
+	m Machine
+	// the memory that the run changes
+	work Machine
+	// for each register what it was made of in this turn
+	origins []?_Origin
+	// what was asked in this turn: the first `count` of the list
+	asked []_Asked
+	count int
+	// elements that an earlier turn needs as they are
+	kept []bool
+	// the outcome that turns are to have
+	goal Outcome
+	// the blocks from which a turn may still come to it
+	before []bool
+	// only where a turn comes to that condition by itself
+	loose bool
+	aimed bool
+	done bool
+	// a question that no element answers as wanted, whatever the numbers from outside are
+	never bool
+}
+
+// Changes the memory of m so that some turns have outcome k. The registers stay.
+fn cv_aim(s Inputs, c Cover, m Machine, k int, limit int) {
+	o := c.outcomes[k]
+	o.tries += 1
+	a := _Aim{s: s, c: c, m: m, work: m, origins: make([]?_Origin, c.f.nv), kept: make([]bool, len(m.mem)), goal: o, before: c.before[k]}
+	hits := 0
+	if o.tries <= CV_MANY || (o.tries > c.always && _toss(s, 2) == 0) {
+		// In every turn, or in one of a few.
+		hits = _walk(a, k, -1, [1, 1, 2, 4][_toss(s, 4)], limit)
+	} else {
+		// In a single one. Then all others get the opposite, or another outcome that is the same for all: what one
+		// turn does is not seen when other turns do it too, f = true.
+		x := c.spans[s.began] or [0, 48]
+		groups := (x[1] - x[0]) / 16 + 1
+		alone := [x[1], x[1], x[1], x[1] - 1, x[0], x[0] + 16 * _toss(s, groups), x[0] + _toss(s, 16 * groups)][_toss(s, 7)]
+		if alone >= CV_TURNS { alone = x[0] + _toss(s, 48) }
+		hits = _walk(a, k, alone, 0, limit)
+		a.loose = _toss(s, 2) == 0
+		_walk(a, [k ^ 1, _toss(s, len(c.outcomes))][_toss(s, 2)], alone, 1, limit)
+	}
+	if hits > 0 { o.hit += 1 } else if a.never { o.never += 1 }
+}
+
+// Goes through the loop and changes elements so that turns have the outcome `goal`: one of `often` turns, or for 0
+// only the turn `alone`; that turn is left as it is otherwise. Gives how many had it.
+fn _walk(a _Aim, goal int, alone int, often int, limit int) int {
+	m := a.m
+	for r in a.c.writes { a.origins[r] = none }
+	a.work = Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw}
+	a.goal = a.c.outcomes[goal]
+	a.before = a.c.before[goal]
+	a.aimed = false
+	a.done = false
+	a.count = 0
+	hits := 0
+	b := a.c.head
+	turn := -1
+	while a.work.steps < limit && turn < CV_TURNS && a.c.inside[b] {
+		if b == a.c.head {
+			if a.done { hits += 1 }
+			if a.aimed {
+				for k in 0..a.count { a.kept[a.asked[k].from.at] = true }
+			}
+			turn += 1
+			if often == 0 && turn > alone { break }
+			a.count = 0
+			a.done = false
+			if often == 0 { a.aimed = turn == alone } else { a.aimed = turn != alone && _toss(a.s, often) == 0 }
+		}
+		b = _aim_block(a, b)
+		if b < 0 { break }
+	}
+	return hits
+}
+
+// Runs one block and gives the next one, or -1.
+fn _aim_block(a _Aim, b int) int {
+	w := a.work
+	inside := a.c.inside
+	head := a.c.head
+	goal := a.goal
+	// The place in this block that is to come out as wanted, or -1.
+	here := -1
+	if a.aimed && b == goal.b { here = goal.at }
+	for k, s in a.c.code.blocks[b] {
+		w.steps += 1
+		if s.k == MK_JMP { return s.x }
+		if s.k == MK_BR {
+			want := -1
+			if k == here && !a.done {
+				want = int(goal.yes)
+			} else if a.aimed && !a.loose && !a.done && a.before[b] && b != goal.b {
+				yes := s.x != head && a.before[s.x]
+				no := s.y != head && a.before[s.y]
+				if yes && !no { want = 1 } else if no && !yes { want = 0 } else if _toss(a.s, 2) == 0 { want = _toss(a.s, 2) }
+			} else if inside[s.x] != inside[s.y] {
+				// The turns behind this one are wanted too.
+				want = int(inside[s.x])
+			}
+			yes := _ask(a, s, want)
+			if s.point >= 0 && k == here && yes == goal.yes { a.done = true }
+			if yes { return s.x }
+			return s.y
+		}
+		if s.point >= 0 {
+			want := -1
+			if k == here && !a.done { want = int(goal.yes) }
+			yes := _ask(a, s, want)
+			if want >= 0 && yes == goal.yes { a.done = true }
+		}
+		_follow(a, s)
+		if mc_step(w, s) != MD_LEFT { return -1 }
+	}
+	return -1
+}
+
+// Notes what register s.d is made of, before s runs.
+fn _follow(a _Aim, s Step) {
+	if s.d < 0 { return }
+	a.origins[s.d] = none
+	k := s.k
+	if k <= MK_LOAD4 {
+		n := a.s.size
+		if n == 1 {
+			if k != MK_LOAD1 { return }
+		} else if k != MK_LOAD8 || s.sub != ir.IS_Q8 { return }
+		at := mc_place(a.work, mc_address(a.work.regs, s), n)
+		if at >= 0 { a.origins[s.d] = _Origin{at: at} }
+		return
+	}
+	if k == MK_FMA { return }
+	i := s.i
+	if i.op == ir.IR_MOV {
+		if x := _origin(a, i.a) {
+			if x.n < CV_CHAIN { a.origins[s.d] = x }
+		}
+		return
+	}
+	if i.op == ir.IR_UN {
+		if x := _origin(a, i.a) { _made_of(a, s, x, true) }
+		return
+	}
+	if i.op != ir.IR_BIN { return }
+	y := _origin(a, i.b)
+	if x := _origin(a, i.a) {
+		if y == none || _toss(a.s, 2) != 0 {
+			_made_of(a, s, x, true)
+			return
+		}
+	}
+	if o := y { _made_of(a, s, o, false) }
+}
+
+fn _origin(a _Aim, v int) ?_Origin {
+	if !ir.is_reg(v) { return none }
+	return a.origins[ir.num(v)]
+}
+
+// Register s.d is made of p, the origin of the first operand or else of the second one, with the other operand as
+// it is now.
+fn _made_of(a _Aim, s Step, p _Origin, first bool) {
+	if p.n >= CV_CHAIN { return }
+	i := s.i
+	step := ir.reg(0)
+	j := _Made{prev: p.last, op: i.op, sub: i.sub, a: i.a, b: i.b, x: i.x}
+	if first {
+		j.a = step
+	} else if q := _origin(a, i.a) {
+		if q == p { j.a = step }
+	}
+	if i.op == ir.IR_BIN {
+		if j.a != step || i.a == i.b { j.b = step }
+		if j.b != step { j.b = a.work.regs[s.b] }
+		if j.a != step { j.a = a.work.regs[s.a] }
+	}
+	a.origins[s.d] = _Origin{at: p.at, n: p.n + 1, last: j}
+}
+
+// What becomes of an element v.
+fn _made_from(last ?_Made, v int) int {
+	i := last or return v
+	if i.prev != none { v = _made_from(i.prev, v) }
+	x := i.a
+	y := i.b
+	if x == ir.reg(0) { x = v }
+	if y == ir.reg(0) { y = v }
+	if i.op == ir.IR_UN { return mc_unary(i.sub, x) }
+	s := i.sub
+	if s >= ir.IB_ADDO && s <= ir.IB_MULO { s -= ir.IB_ADDO }
+	return mc_binary(s, i.x, x, y)
+}
+
+// The answers of all bytes to q, asked at s, or nothing when the question is a new one.
+fn _of_bytes(a _Aim, s Step, q _Asked) []bool {
+	if t := s.bytes {
+		if t.cc == q.cc && t.other == q.other && t.last == q.from.last {
+			if len(t.of) == 0 { t.of = map(a.c.any_byte, v => _answer(q, v)) }
+			return t.of
+		}
+	}
+	s.bytes = Answers{cc: q.cc, other: q.other, last: q.from.last}
+	return []
+}
+
+fn _answer(q _Asked, v int) bool {
+	if len(q.bytes) > 0 { return q.bytes[v] }
+	x := _made_from(q.from.last, v)
+	y := q.other
+	if o := q.same { y = _made_from(o.last, v) }
+	if q.float { return mc_binary(ir.IB_FSET, q.cc, x, y) != 0 }
+	return ir.eval(q.cc, x, y)
+}
+
+// Whether element v answers q and all of `before` as wanted.
+fn _suits(q _Asked, before []_Asked, v int) bool {
+	if _answer(q, v) != q.yes { return false }
+	for p in before {
+		if _answer(p, v) != p.yes { return false }
+	}
+	return true
+}
+
+// The place for the next question of this turn: one of a turn before is used again.
+fn _next_asked(a _Aim, from _Origin) _Asked {
+	if a.count == len(a.asked) { append(a.asked, _Asked{from: from}) }
+	q := a.asked[a.count]
+	q.from = from
+	q.same = none
+	q.bytes = []
+	return q
+}
+
+// The outcome of the comparison s, which is changed to `want` (0 or 1) when an element can do it.
+fn _ask(a _Aim, s Step, want int) bool {
+	i := s.i
+	x := a.work.regs[s.a]
+	y := a.work.regs[s.b]
+	float := false
+	cc := i.sub
+	if s.k != MK_BR {
+		float = i.sub >= ir.IB_FADD
+		cc = i.x
+		if i.sub == ir.IB_MIN || i.sub == ir.IB_FMIN { cc = ir.CC_LT }
+		if i.sub == ir.IB_MAX || i.sub == ir.IB_FMAX { cc = ir.CC_GT }
+	}
+	yes := false
+	if !float { yes = ir.eval(cc, x, y) } else { yes = mc_binary(ir.IB_FSET, cc, x, y) != 0 }
+	from := _origin(a, i.a)
+	beside := _origin(a, i.b)
+	if from == none && beside == none { return yes }
+	other := i.b
+	number := y
+	if from == none || (beside != none && _toss(a.s, 2) == 0) {
+		swap := from
+		from = beside
+		beside = swap
+		other = i.a
+		number = x
+		cc = ir.ir_swap(cc)
+	}
+	o := from or return yes
+	q := _next_asked(a, o)
+	q.cc = cc
+	q.float = float
+	q.other = number
+	q.yes = yes
+	q.fixed = !ir.is_reg(other)
+	if p := beside {
+		if p.at == o.at {
+			q.same = p
+			q.fixed = o.n == 0 && p.n == 0
+		}
+	}
+	if want >= 0 && yes != (want == 1) {
+		q.yes = want == 1
+		if _change(a, s, q) { yes = q.yes } else { q.yes = yes }
+	}
+	a.count += 1
+	return yes
+}
+
+// Finds an element with which q, asked at s, and all that was asked of it before come out as wanted, and puts it there.
+fn _change(a _Aim, s Step, q _Asked) bool {
+	at := q.from.at
+	if a.s.size == 1 && q.same == none && !q.float { q.bytes = _of_bytes(a, s, q) }
+	if a.kept[at] {
+		if a.s.size == 1 && q.fixed && !a.never && !any(a.c.any_byte, v => _answer(q, v) == q.yes) { a.never = true }
+		return false
+	}
+	before := make([]_Asked, 0)
+	for k in 0..a.count {
+		if a.asked[k].from.at == at { append(before, a.asked[k]) }
+	}
+	some := _tries_for(a, q)
+	// The first one that fits, up or down from anywhere: so those at the border of what fits come often.
+	n := len(some)
+	k := _toss(a.s, n)
+	by := 1
+	if _toss(a.s, 2) == 1 { by = n - 1 }
+	left := n
+	while left > 0 && !_suits(q, before, some[k]) {
+		k += by
+		if k >= n { k -= n }
+		left -= 1
+	}
+	if left == 0 {
+		if a.s.size == 1 && q.fixed && all(before, p => p.fixed) { a.never = true }
+		return false
+	}
+	v := some[k]
+	if a.s.size == 1 {
+		a.m.mem[at] = byte(v)
+		a.work.mem[at] = byte(v)
+	} else {
+		mem_put64(a.m.mem, at, v)
+		mem_put64(a.work.mem, at, v)
+	}
+	for r in a.c.writes {
+		if o := a.origins[r] {
+			if o.at == at { a.work.regs[r] = _made_from(o.last, v) }
+		}
+	}
+	return true
+}
+
+// What an element may be changed to: any byte, or numbers near those that are asked for.
+fn _tries_for(a _Aim, q _Asked) []int {
+	if a.s.size == 1 { return a.c.any_byte }
+	out := [0, 1, -1, 2, 1 << 63, 9223372036854775807]
+	if a.s.floats {
+		for v in [0.5, -0.5, 1.0, -1.0, 2.5, -7.0, 100.0, 1e300, -1e300] { append(out, float_bits(v)) }
+		append(out, 0x7FF8000000000000)
+		near := float_from_bits(q.other)
+		for by in [1.0, -1.0, 0.25, 50.0, -50.0] { append(out, float_bits(near + by)) }
+	}
+	// The numbers that the element was put together with, in that order.
+	numbers := make([]int, 0)
+	step := q.from.last
+	while j := step {
+		for z in [j.b, j.a] {
+			if !ir.is_reg(z) { append(numbers, z) }
+		}
+		step = j.prev
+	}
+	reverse(numbers)
+	for k in 0..len(a.s.near) + 1 {
+		v := q.other
+		if k > 0 { v = a.s.near[k - 1] }
+		for by in [0, 1, -1, 100, -100] { append(out, wrapping_add(v, by)) }
+		for z in numbers {
+			append(out, wrapping_sub(v, z))
+			append(out, wrapping_add(v, z))
+			append(out, v ^ z)
+		}
+	}
+	return out
+}

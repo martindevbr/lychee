@@ -14,6 +14,7 @@ import "load"
 import "lower"
 import "native"
 import "opt"
+import "proof"
 import "syntax"
 import "x64"
 
@@ -463,4 +464,36 @@ test "a loop over a large block of a fixed size keeps its vectors" {
 		if len(f.vecs) == 0 { println(name) }
 		assert len(f.vecs) == 1
 	}
+}
+
+// The functions of BLOCKS after the passes; `judges` hear of the loops that got vectors.
+fn irt_blocks(judges ?proof.Judges) !str {
+	cx := irt_lower(load.load_source("t.lych", BLOCKS, load.BUILD + load.LINUX, "std"))?
+	funcs := lower.program(cx)
+	o := opt.opts("")
+	o.vectors = true
+	o.bytes = true
+	o.floats = true
+	o.check.judges = judges
+	opt.run_noted(funcs, o, opt.copies(false))
+	out := make([]byte, 0)
+	for of in funcs {
+		if f := of { ir.dump(f, cx.names, out) }
+	}
+	return str(out)
+}
+
+test "a form that threads call wrong is made again, and comes out as without threads" {
+	want := irt_blocks(none)?
+	assert irt_blocks(proof.judges(2))? == want
+	// These call every form wrong, so every function goes back and is made once more.
+	given := make([]proof.Wrong, 0)
+	give := (old ir.Func, new ir.Func, loops []proof.Subject) => {
+		f := opt.op_copy(old)
+		f.vecs = old.vecs[..]
+		append(given, proof.Wrong{n: len(given), old: f})
+		return len(given) - 1
+	}
+	assert irt_blocks(proof.Judges{give: give, hear: () => given})? == want
+	assert len(given) > 10
 }

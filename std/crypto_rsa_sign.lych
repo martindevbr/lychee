@@ -1,7 +1,8 @@
 // Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time.
 
-// The primes are handled as numbers of one word more than they need, so that both halves of a
-// message are below the modulus (__rsa_enter).
+// __rsa_mul takes the same steps for all numbers. It gives the right result, below the prime, when
+// one factor is below it and the other has as many words, which the halves of a message need
+// (__rsa_enter): the product is below 2^(64k) p, so the reduction ends below 2p.
 // Exponents are read four bits at a time, and every entry of the table for each. Preparing a key
 // (rsa_key) is not in constant time; it happens once, when the program loads it.
 
@@ -15,7 +16,7 @@ struct RsaKey {
 	dp []byte
 	dq []byte
 	qi []byte
-	// Words of a prime, one more than it has, and the tables of __mont for both.
+	// Words of a prime, and the tables of __mont for both.
 	k int
 	mp []int
 	mq []int
@@ -30,7 +31,7 @@ fn rsa_key(key RsaKey) !RsaKey {
 		if len(x) != half || x[half - 1] & 1 == 0 || x[0] < 128 { fail "the primes of the key are not half as long as it" }
 	}
 	if len(key.e) == 0 || len(key.e) > 8 || len(key.dp) > half || len(key.dq) > half || len(key.qi) > half { fail "bad RSA key" }
-	key.k = (half + 7) / 8 + 1
+	key.k = (half + 7) / 8
 	key.mp = __rsa_table(key.p, key.k)
 	key.mq = __rsa_table(key.q, key.k)
 	rsa_pss_sign(key, "sha256", make([]byte, 32)) catch e { fail "the numbers of the RSA key do not fit together" }
@@ -40,6 +41,7 @@ fn rsa_key(key RsaKey) !RsaKey {
 fn __rsa_table(p []byte, k int) []int {
 	m := make([]int, __m_words(k))
 	__mont(__wp(m), __bn(p, k))
+	if __rsa_wide(k) { __st(__wp(m) + 16, 4) }
 	return m
 }
 
@@ -76,24 +78,22 @@ fn __rsa_sub(o int, a int, b int, m int) {
 	}
 }
 
-// x mod p in Montgomery form, for x of twice k - 1 words at most: the upper half times 2^(64(k-1))
-// plus the lower one.
+// x mod p in Montgomery form, for x of 2k words at most: the upper half times 2^(64k) plus the
+// lower one.
 fn __rsa_enter(m int, x []int) []int {
 	k := __ld(m + 8)
 	low := make([]int, k)
 	high := make([]int, k)
-	for i in 0..k - 1 {
+	for i in 0..k {
 		low[i] = x[i]
-		if k - 1 + i < len(x) { high[i] = x[k - 1 + i] }
+		if k + i < len(x) { high[i] = x[k + i] }
 	}
-	shift := make([]int, k)
-	shift[k - 1] = 1
-	__mont_mul(__wp(shift), __wp(shift), __m_rr(m), m)
-	__mont_mul(__wp(shift), __wp(shift), __m_rr(m), m)
-	// high R^-1 (2^(64(k-1)) R^2) = high 2^(64(k-1)) R.
-	__mont_mul(__wp(high), __wp(high), __wp(shift), m)
-	__mont_mul(__wp(low), __wp(low), __m_rr(m), m)
+	// A product with R^2 is one with R = 2^(64k), and the form is another factor R.
+	__rsa_mul(__wp(low), __wp(low), __m_rr(m), m)
+	__rsa_mul(__wp(high), __wp(high), __m_rr(m), m)
+	__rsa_mul(__wp(high), __wp(high), __m_rr(m), m)
 	__rsa_add(__wp(low), __wp(low), __wp(high), m)
+	__fill(__wp(high), k * 8, 0)
 	return low
 }
 
@@ -104,23 +104,24 @@ fn __rsa_pow(m int, x []int, d []int) []int {
 	tab := make([]int, 16 * k)
 	tp := __wp(tab)
 	__copy(tp, __m_one(m), s)
-	for i in 1..16 { __mont_mul(tp + i * s, tp + (i - 1) * s, __wp(x), m) }
+	for i in 1..16 { __rsa_mul(tp + i * s, tp + (i - 1) * s, __wp(x), m) }
 	acc := make([]int, k)
 	pick := make([]int, k)
 	ap := __wp(acc)
 	__copy(ap, tp, s)
 	dp := __wp(d)
-	w := 16 * (k - 1) - 1
+	w := 16 * k - 1
 	while w >= 0 {
-		for j in 0..4 { __mont_mul(ap, ap, ap, m) }
+		for j in 0..4 { __rsa_mul(ap, ap, ap, m) }
 		digit := (__ld(dp + (w >> 4) * 8) >> ((w & 15) * 4)) & 15
-		for i in 0..k {
-			v := 0
+		for i in 0..k { pick[i] = 0 }
+		for j in 0..16 {
 			// All ones when j is the digit.
-			for j in 0..16 { v = v | (__ld(tp + (j * k + i) * 8) & (((j ^ digit) - 1) >> 63)) }
-			pick[i] = v
+			mask := ((j ^ digit) - 1) >> 63
+			row := j * k
+			for i in 0..k { pick[i] = pick[i] | (tab[row + i] & mask) }
 		}
-		__mont_mul(ap, ap, __wp(pick), m)
+		__rsa_mul(ap, ap, __wp(pick), m)
 		w -= 1
 	}
 	__fill(tp, 16 * s, 0)
@@ -130,7 +131,7 @@ fn __rsa_pow(m int, x []int, d []int) []int {
 fn __rsa_leave(m int, x []int) {
 	one := make([]int, len(x))
 	one[0] = 1
-	__mont_mul(__wp(x), __wp(x), __wp(one), m)
+	__rsa_mul(__wp(x), __wp(x), __wp(one), m)
 }
 
 // out += a * b, over whole words, for out long enough.
@@ -161,7 +162,7 @@ fn __rsa_muladd(out []int, a []int, b []int) {
 // msg^d mod n for a message of the length of n, by the Chinese remainder theorem.
 fn __rsa_private(key RsaKey, msg []byte) []byte {
 	k := key.k
-	x := __bn(msg, 2 * (k - 1))
+	x := __bn(msg, 2 * k)
 	pt := __rsa_mont(key.mp)
 	qt := __rsa_mont(key.mq)
 	mp := __wp(pt)
@@ -176,11 +177,11 @@ fn __rsa_private(key RsaKey, msg []byte) []byte {
 	__rsa_sub(__wp(h), __wp(m1), __wp(h), mp)
 	qi := __bn(key.qi, k)
 	// h in the form times a plain number leaves the form.
-	__mont_mul(__wp(h), __wp(h), __wp(qi), mp)
+	__rsa_mul(__wp(h), __wp(h), __wp(qi), mp)
 	out := make([]int, 2 * k)
 	__copy(__wp(out), __wp(m2), k * 8)
 	q := __bn(key.q, k)
-	__rsa_muladd(out, h[..k - 1], q[..k - 1])
+	__rsa_muladd(out, h, q)
 	sig := __bn_bytes(out, len(key.n))
 	for secret in [pt, qt, dp, dq, m1, m2, h, qi, q, out] { __fill(__wp(secret), len(secret) * 8, 0) }
 	return sig

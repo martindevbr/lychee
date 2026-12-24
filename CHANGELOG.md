@@ -2,6 +2,12 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+- **Programs with many loops build faster.** The check that compares each loop with vectors against the loop as written does a third less work, and runs on up to four threads beside the rest of the compiler. A program that uses std/linalg builds in 0.09 s instead of 0.20, `lychee test` of one takes 0.12 s instead of 0.21, and the compiler itself builds in 8 to 11% less time. The check tries the same inputs as before, and the programs that come out are the same, byte for byte. `LYCHEE_OPT=threads` turns the threads off.
+- **RSA is as fast as OpenSSL's** on processors with mulx, adcx and adox: checking a 2048-bit signature takes 12 us instead of 50, and making one 0.46 ms instead of 1.17. A new connection between a client and an https server in Lychee with an RSA key takes 0.87 ms instead of 1.63. Programs without RSA do not change by a byte. An independent review tried to forge signatures and to make the arithmetic wrong, and found nothing.
+- **`rsa_verify` and `rsa_pss_verify` refuse more when a program calls them itself:** the exponent 1, with which anyone can write a signature, a hash name they do not know (it counted as sha256), and a digest of another length than the hash. Certificates, https and `oauth` were never affected, since they check this before.
+
 ## 0.35.0
 
 - **Loops over `[]byte`, texts and `[]bool` use vectors again, on x86-64 (AVX2, SSE2) and now on ARM64 (NEON).** They were wrong in 0.33.0: some loops gave false results without a message, so 0.33.1 and 0.34.0 had them off. Who is still on 0.33.0 should update. `LYCHEE_OPT=bytes` turns them off, should a program of yours seem wrong with them: please report it. What is different now:

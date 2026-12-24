@@ -156,8 +156,9 @@ fn __half(p int, j int) int {
 	return (__ld(p + (j >> 1) * 8) >> (32 * (j & 1))) & 0xFFFFFFFF
 }
 
-// Writes a * b / R mod n to o; all are addresses, m from __mont, a and b below n. o may be a or
-// b. Machine code; this body works on halves of 32 bits.
+// Writes a * b / R mod n to o; all are addresses, m from __mont. One of a and b is below n, the other
+// may be any k words: signing with RSA relies on that. o may be a or b. Machine code; this body works
+// on halves of 32 bits.
 fn __mont_mul(o int, a int, b int, m int) {
 	k := __ld(m + 8) * 2
 	np := m + 40

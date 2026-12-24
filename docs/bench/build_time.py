@@ -1,4 +1,4 @@
-"""How long the compiler takes for small programs, on Windows and on Linux.
+"""How long the compiler takes for small programs, a site and a program full of loops, on Windows and Linux.
 
     python docs/bench/build_time.py [--runs N] name=path/to/lychee [name=path ...]
 
@@ -20,7 +20,7 @@ import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-PROGRAMS = ["examples/hello.lych", "docs/bench/numbers.lych", "docs/bench/words.lych"]
+PROGRAMS = ["examples/hello.lych", "docs/bench/numbers.lych", "docs/bench/words.lych", "templates/site/main.lych", "docs/bench/linalg.lych"]
 
 
 def timed(cmd, env=None):
