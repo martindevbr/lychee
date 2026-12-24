@@ -934,7 +934,7 @@ A `?T` holds a `T` or `none`. Use it with:
 ```
 if v := maybe { use(v) } else { }     // v is the plain T inside the block
 if v := m[k] { use(v) }               // the value of a key that is there; one look into the map
-show(m[k])                            // for a parameter ?T, as for a return, field, element or variable of type ?T: none without the key
+show(m[k])                            // for a parameter ?T, as for a return, field, element or variable of type ?T: none without the key (up to 0.38 a missing key stopped the program there)
 v := maybe or default_value
 v := maybe or other_maybe             // an optional after the `or` leaves an optional
 line := read_line() or break          // also continue, return, return x and fail "message"; the same for m[k]
@@ -1140,8 +1140,8 @@ fn handle(req Request) !Response {
 ```
 
 - Each piece goes out as soon as it is there, those that wait together in one go. Send from another thread and close the channel at the end, also after an error. An answer takes no worker while it lasts, but a thread of its own, and its connection closes after it.
-- When the client leaves, or takes nothing for 30 seconds, the rest is received and dropped, so `send` never waits for ever. To stop the work then, look at `http_gone(req)`. When nobody holds the channel any more without having closed it, the connection ends without the mark of a whole answer, so a client can tell.
-- `http_gone` is for handlers that wait or compute for long too: `if select(result, gone) == 1 { fail "the client has left" }`. Call it in the thread of the handler; the channel may go to any other. It closes within about half a second, and in any case when the answer is out. A client that closes only its sending side counts as gone.
+- When the client leaves or takes nothing for 30 seconds, when the server ends, and when the handler fails after `http_pieces`, `send` drops what it gets from then on, so it never waits for ever. To stop the work then, look at `http_gone(req)`. When nobody holds the channel any more without having closed it, the connection ends without the mark of a whole answer, so a client can tell.
+- `http_gone` is for handlers that wait or compute for long too: `if select(result, gone) == 1 { fail "the client has left" }`. Call it in the thread of the handler; the channel may go to any other. It closes within about half a second, and in any case when the answer is out. A client that closes only its sending side counts as gone. On Windows, one that sends its next request ahead and then leaves is not noticed before the answer is sent.
 - The other side of it is `http_stream`, which reads such an answer.
 
 Port 0 asks the system for a free port, which is what a test wants. `http_port() !int` returns it once the server accepts connections, and forgets it, so each server is reported once; it waits 10 seconds at most and fails if no server was started on port 0 or none could open a port. The server runs on a thread of its own, and the test asks for its port before it starts the next server. It works the same with `web_serve`, with a state and with `ws_accept`:

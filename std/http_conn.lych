@@ -266,7 +266,9 @@ fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 		__xadd(w.ctl, -1)
 		__xadd(w.ctl + 8, -1)
 		if cn.seat != 0 { __xadd(cn.seat, -1) }
-		__eprint("http_serve: the system cannot start a thread for a WebSocket\n")
+		__eprint("http_serve: the system cannot start a thread for a WebSocket or an answer in pieces\n")
+		// An answer in pieces; the block of a WebSocket has nothing at this place yet.
+		if __ld(core + 8) != 0 { __call2(__ld(__proc_block() + __HTTP_WATCHED), core, -1) }
 		// The 101 has not gone out yet.
 		no := "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 		if t != 0 {

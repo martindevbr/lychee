@@ -5,7 +5,12 @@
 // goes on with other requests. The block for that has the places of a WebSocket (std/ws) that __http_upgrade
 // fills in: +56 the socket, +112 and +120 unread input, +128 the block of the server, +136 the output so far, +144
 // to +160 while it is parked, +216 the TLS side, +224 the count of its client address. Here also +104 how the body
-// goes out: 1 in chunks, 2 as it is, for HTTP/1.0, 3 not at all, for HEAD; and +208 the watch of http_gone.
+// goes out: 1 in chunks, 2 as it is, for HTTP/1.0, 3 not at all, for HEAD; +208 the watch of http_gone, +0 the channel,
+// and +8 the block of the request (__http_here).
+//
+// Whoever sends to the channel never waits for ever: when an answer is not carried to its end, because the client has
+// left, the server ends, the handler fails after http_pieces or no thread can be started, the channel drops what
+// is sent from then on (__chan_deaf).
 
 struct HttpPieces {
 	core int
@@ -14,13 +19,19 @@ struct HttpPieces {
 
 // The answer whose body is what comes over the channel, sent as soon as it is there, until the channel closes: events
 // (type "text/event-stream"), the words of a model, a long export. Send to c from another thread, and close it at the
-// end; the connection closes then. When the client leaves, what comes is dropped, so nobody waits for ever at a
-// full channel; http_gone tells of it. status and headers may be changed in the Response.
+// end; the connection closes then. When the client leaves or the server ends, what is sent is dropped, so nobody waits for
+// ever at a full channel; http_gone tells of it. status and headers may be changed in the Response.
 fn http_pieces(type str, c chan str) Response {
 	if __fx != 0 { __outside() }
 	__http_reap()
 	core := __salloc(240)
+	__st(core, __ld(__addr(c)))
 	__st(core + 56, -1)
+	if __http_here != 0 && __ld(__http_here) != -1 {
+		__st(core + 8, __http_here)
+		// The worker looks after this one when the handler has returned.
+		if __ld(__http_here + 8) == 0 { __http_look_after(-1) }
+	}
 	__park = 1
 	spawn(__http_carry, HttpPieces{core: core, c: c})
 	__st(core + 160, __park)
@@ -42,13 +53,14 @@ fn __http_carry(p HttpPieces) {
 	__sfree(__ld(core + 112))
 	out := make([]byte, 0)
 	ended := false
-	while true {
+	// Nobody waits for the body of a HEAD request.
+	while alive && mode != 3 {
 		s := recv(p.c, 500) catch e {
 			if e != "timeout" {
 				ended = true
 				break
 			}
-			if alive && __os_peer_gone(fd) { alive = false }
+			if __os_peer_gone(fd) { alive = false }
 			// Nobody is left who could send, or nobody who would wait for the rest.
 			if __ld(c + 16) == 1 || __http_over(ctl) { break }
 			continue
@@ -62,7 +74,7 @@ fn __http_carry(p HttpPieces) {
 			n += len(more)
 		}
 		// A chunk of no bytes would be the end.
-		if !alive || mode == 3 || n == 0 { continue }
+		if n == 0 { continue }
 		if mode == 1 { push(out, "${__http_hex(n)}\r\n") }
 		for x in parts { push(out, x) }
 		if mode == 1 { push(out, "\r\n") }
@@ -70,6 +82,7 @@ fn __http_carry(p HttpPieces) {
 		out = make([]byte, 0)
 		if __http_over(ctl) { break }
 	}
+	if !ended { __chan_deaf(c) }
 	if alive && ended && mode == 1 {
 		last := "0\r\n\r\n"
 		__http_write(core, __buf(__addr(last)), len(last))
@@ -94,6 +107,36 @@ fn __http_carry(p HttpPieces) {
 	if seat != 0 { __xadd(seat, -1) }
 	__xadd(ctl, -1)
 	__http_ended()
+}
+
+// From now on the channel of this core takes every message at once and drops it. Whoever waits to send goes on.
+fn __chan_deaf(core int) {
+	__os_lock(core)
+	__st(core + 40, 2)
+	// Never full.
+	__st(core + 56, 0)
+	if __ld(core + 88) != 0 { __sel_wake(core) }
+	__os_unlock(core)
+	__os_wake_all(core + 8)
+	__os_wake_all(core + 72)
+}
+
+// Lets go of an answer that will not be sent. Its thread was never started, and still has the channel.
+fn __http_pieces_drop(core int) {
+	c := __ld(core)
+	t := __ld(core + 160)
+	watch := __ld(core + 208)
+	if watch != 0 { __http_watch_end(watch) }
+	__chan_deaf(c)
+	__chan_drop(c)
+	__sfree(__ld(t + 16))
+	__sfree(__ld(t + 24))
+	__sfree(t)
+	if __ld(core + 136) != 0 {
+		__sfree(__ld(core + 136))
+		__sfree(__ld(core + 112))
+	}
+	__sfree(core)
 }
 
 fn __http_hex(n int) str {
@@ -129,7 +172,7 @@ fn __http_write(core int, p int, n int) bool {
 
 // ---- a client that has left ----
 // A worker has a block of shared memory for the request that it answers: +0 the socket, +8 the watch of http_gone, 0
-// without. The thread that runs the handler, the worker or that of web_serve, finds it in __http_here.
+// without, -1 without but after http_pieces. The thread that runs the handler, the worker or that of web_serve, finds it in __http_here.
 // A watch: +0 lock, +8 condition, +16 1 once the request is over, +24 who still knows it, +32 the socket, which is only
 // used under the lock while +16 is 0.
 
@@ -140,7 +183,8 @@ struct HttpWatch {
 	gone chan int
 }
 
-// The function that ends a watch, for the worker: it stands at this place of the process block once http_gone is used.
+// The function that looks after a request once its handler has returned (__http_look_over), for the worker: it stands at
+// this place of the process block once http_gone or http_pieces is used.
 const __HTTP_WATCHED = 3304
 
 struct HttpWatched {
@@ -155,14 +199,12 @@ fn http_gone(req Request) chan int {
 	if __http_here == 0 || __ld(__http_here) == -1 { __trap("http_gone: only the thread that runs the handler can ask, while it does", "std/http") }
 	gone := make(chan int)
 	w := __ld(__http_here + 8)
-	if w == 0 {
+	if w == 0 || w == -1 {
 		__http_reap()
 		w = __salloc(48)
 		__st(w + 24, 1)
 		__st(w + 32, __ld(__http_here))
-		__st(__http_here + 8, w)
-		way := HttpWatched{f: __http_watch_over}
-		__st(__proc_block() + __HTTP_WATCHED, __ld(__addr(way)))
+		__http_look_after(w)
 	}
 	__xadd(w + 24, 1)
 	__park = 1
@@ -171,6 +213,13 @@ fn http_gone(req Request) chan int {
 	__park = 0
 	if !__os_thread(t) { __trap("the system cannot start another thread", "std/http") }
 	return gone
+}
+
+// Notes the watch of this request, or -1, so that the worker calls __http_look_over.
+fn __http_look_after(w int) {
+	__st(__http_here + 8, w)
+	way := HttpWatched{f: __http_look_over}
+	__st(__proc_block() + __HTTP_WATCHED, __ld(__addr(way)))
 }
 
 fn __http_watch(x HttpWatch) {
@@ -200,13 +249,37 @@ fn __http_watch_end(w int) {
 }
 
 // After a handler that has asked: its watch goes on with an answer in pieces, whose parked block is that of number id;
-// 0 for another answer.
-fn __http_watch_over(here int, id int) int {
+// 0 for another answer. What it parked besides is never sent, as after an error. With id -1, `here` is the block of an
+// answer for which there was no thread.
+fn __http_look_over(here int, id int) int {
+	if id == -1 {
+		__http_pieces_drop(here)
+		return 0
+	}
 	w := __ld(here + 8)
 	__st(here + 8, 0)
-	if id != 0 && __http_parked_watch(id, w) { return 0 }
-	__http_watch_end(w)
+	if w != -1 && (id == 0 || !__http_parked_watch(id, w)) { __http_watch_end(w) }
+	while true {
+		core := __http_not_given(here, id)
+		if core == 0 { break }
+		__http_pieces_drop(core)
+	}
 	return 0
+}
+
+// Takes one answer in pieces of this request out of the list of the parked ones, except number id, or 0.
+fn __http_not_given(here int, id int) int {
+	p := __proc_block()
+	__os_lock(p + 2048)
+	at := p + 2056
+	core := __ld(at)
+	while core != 0 && (__ld(core + 8) != here || __ld(core + 144) == id) {
+		at = core + 152
+		core = __ld(at)
+	}
+	if core != 0 { __st(at, __ld(core + 152)) }
+	__os_unlock(p + 2048)
+	return core
 }
 
 fn __http_parked_watch(id int, w int) bool {
