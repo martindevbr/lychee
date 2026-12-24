@@ -87,6 +87,9 @@ fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loop
 		if !l.inside[b] { continue }
 		for i in blk.insts {
 			if (i.op == ir.IR_LOAD || i.op == ir.IR_STORE) && i.sub == ir.IS_B1 { size = 1 }
+			// A list that the loop itself looks up, or a field: no input has one, so each turn that comes there would
+			// be left out of the comparison, and with it what goes wrong before.
+			if i.op == ir.IR_LOAD && (i.sub == ir.IS_REF || i.sub == ir.IS_OBJ || i.sub == ir.IS_D4) { return "the loop reads something that is not known here" }
 			if i.op == ir.IR_BIN && i.sub >= ir.IB_FADD { floats = true }
 			if i.op == ir.IR_UN && i.sub >= ir.IU_FNEG && i.sub <= ir.IU_SQRT { floats = true }
 		}

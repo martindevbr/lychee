@@ -42,7 +42,7 @@ fn _plans(s Inputs) {
 	if s.size == 1 {
 		some := 0
 		for r in 0..s.x.f.nv {
-			if !s.used[r] || contains(s.places, r) || s.ends[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT || _inside(s, r) || _is_length(s, ir.reg(r)) || !lives(s.living, s.x.head, r) { continue }
+			if !s.used[r] || contains(s.places, r) || s.ends[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT || _inside(s, r) || _is_length(s, ir.reg(r)) || _is_base(s, r) || !lives(s.living, s.x.head, r) { continue }
 			some += 1
 			if some > 5 { break }
 			for v in [-1, 256, 257, 256, -1, 257, 511, 256] { append(s.plans, [0, r, v]) }
@@ -60,6 +60,14 @@ fn _plans(s Inputs) {
 			break
 		}
 	}
+}
+
+// Whether the loop reads or writes memory at register r.
+fn _is_base(s Inputs, r int) bool {
+	for b, blk in s.x.f.blocks {
+		if s.x.inside[b] && any(blk.insts, i => (i.op == ir.IR_LOAD || i.op == ir.IR_STORE) && i.a == ir.reg(r)) { return true }
+	}
+	return false
 }
 
 // Whether the loop writes register r.
