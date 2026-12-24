@@ -79,7 +79,9 @@ const __CS_APART = 1144
 const __CS_APARTS = 1168
 const __CS_GROWS = 1176
 const __CS_ASKED = 1184
-const __CS_SIZE = 1192
+// Only written (__cyc_deep)
+const __CS_TOUCHED = 1192
+const __CS_SIZE = 1200
 
 // Whether some type of the program can form cycles. The compiler puts the answer here.
 fn __cyclic() bool {
@@ -160,16 +162,27 @@ fn __cyc_pass(n int) {
 	__st(s + __CS_GIVEN, given)
 	if __ld(s + __CS_BUSY) != 0 { return }
 	if __ld(s + __CS_STEP) != 0 {
+		__cyc_deep(s)
 		__st(s + __CS_BUSY, 1)
 		units := max(given - __ld(s + __CS_SEEN), 1024) >> (1 - __ld(s + __CS_SIGN))
 		__st(s + __CS_SEEN, given)
 		__cyc_work(s, units)
 		__st(s + __CS_BUSY, 0)
 	} else if __ld(s + __CS_TAKEN) >= __ld(s + __CS_DUE) || __ld(s + __CS_GIVEN) >= __ld(s + __CS_SOON) {
+		__cyc_deep(s)
 		__st(s + __CS_BUSY, 1)
 		__cyc_due(s)
 		__st(s + __CS_BUSY, 0)
 	}
+}
+
+// Whether the stack has room for a step: when it ends, it ends here, where nothing is half done. A server
+// goes on after a handler that used up its stack, and nobody would do the rest of a step then. The
+// system wants to see each page of the stack in turn.
+fn __cyc_deep(s int) {
+	at := __sp()
+	if at == 0 || !__pages() { return }
+	for i in 1..9 { __st(s + __CS_TOUCHED, __ldb(at - i * 4096)) }
 }
 
 fn __cyc_due(s int) {
@@ -306,6 +319,7 @@ fn __cyc_counted() int {
 fn __cyc_all() {
 	s := __cyc_start()
 	if __ld(s + __CS_BUSY) != 0 { return }
+	__cyc_deep(s)
 	__st(s + __CS_BUSY, 1)
 	while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
 	while true {

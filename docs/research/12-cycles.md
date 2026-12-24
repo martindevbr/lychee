@@ -16,6 +16,8 @@
 
 **Why not suspects.** Lins (1992) and Bacon and Rajan (2001) note each object that loses a reference and keeps others. That took a call for each reference let go of: 48% more time for a search tree that has no cycle, before anything was searched, and twice the time with it. So nothing is noted. A search finds the objects by going through the pages of the heap, and its last step alone decides what is freed: each object of a group must have all its references from inside. This needs no word from the program about what it changes meanwhile.
 
+**An address is only an address.** The search keeps addresses from one step to the next, and in between the block may get an object of any other type. The first version trusted the type, and a program that dropped nodes and made enum values in their place ended with an invalid access. So one function says what is at an address now (`__cyc_live`), and everything asks it. That the block itself is still there is the one thing that is promised.
+
 **When.** Only where the heap takes memory. Each time that it has grown by half, 32 objects picked at random are looked at with their 48 nearest neighbours, which finds small cycles for some 100 microseconds. When some of them are garbage a search of everything follows, and then one for each time that as much memory was handed out as is in use. Without a sign there is one at 64 MB, and again when the heap has doubled, or grown by more each time that nothing was found. Such a search first counts, and then follows 64 objects up to who holds them. When all are held it stops there, after about a third of the work.
 
 **Measured** on 23 December 2026 on a Ryzen 5 5600GT with Windows 11, in use by others. "Without" never frees a cycle.
@@ -41,4 +43,10 @@ The long lists are the dear case: a node of three words is made in 13 ns, so any
 
 The five graphs stay below 64 MB and are never searched. The longest pause was 20 ms, for a group of a million objects, and below 2 ms in the other programs.
 
-**Proof.** [cycles_random.lych](../../tests/cycles_random.lych) builds and cuts graphs of all kinds of values beside a model. `tests/tools/fuzz_cycles.py` runs it with searches that stop after every single reference, in the checking interpreter too, and with planted errors.
+**Proof.**
+
+| What could be wrong | What looks for it |
+|---|---|
+| Something in use is freed, or a cycle stays | [cycles_random.lych](../../tests/cycles_random.lych) builds and cuts graphs beside a model, and makes values of other types in all sizes between them; `tests/tools/fuzz_cycles.py` stops for a search at every object, after every single reference, and plants errors |
+| Memory grows although nothing is lost at the end | `tests/tools/cycles_memory.py`: every size of a block, groups of 2 to a million, with an upper limit |
+| The compiler takes a type for one that cannot | `compiler/cycles_tests.lych` with exact answers, `tests/tools/fuzz_cycle_types.py` with random types: what is left behind was missed |
