@@ -60,3 +60,11 @@ jobs:
             python3 docs/bench/loops.py --bytes before=$B/before after=$B/after "gcc -O2=$B/gcc2" "gcc -O3=$B/gcc3" | tee -a "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
           done
+      - name: Short texts, nanoseconds for a call
+        run: |
+          set -e
+          B=target/bench
+          LYCHEE_OPT=bytes target/release/lychee build docs/bench/short.lych -o $B/short-off
+          LYCHEE_OPT= target/release/lychee build docs/bench/short.lych -o $B/short-on
+          chmod +x $B/short-*
+          python3 docs/bench/short.py off=$B/short-off on=$B/short-on --rounds 9 | tee -a "$GITHUB_STEP_SUMMARY"

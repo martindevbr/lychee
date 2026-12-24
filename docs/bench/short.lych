@@ -1,0 +1,96 @@
+// Loops over bytes by the number of their turns: nanoseconds for one call, for texts of 0 to 256 bytes.
+// Most texts are short, and vectors must not cost there what they save in long ones.
+// `python docs/bench/short.py off=PROGRAM on=PROGRAM` runs two builds of it in turn.
+
+fn count_eq(xs []byte, c byte) int {
+	n := 0
+	for x in xs { if x == c { n += 1 } }
+	return n
+}
+fn digits(xs []byte) int {
+	n := 0
+	for x in xs { if x >= '0' && x <= '9' { n += 1 } }
+	return n
+}
+fn sum(xs []byte) int {
+	n := 0
+	for x in xs { n += int(x) }
+	return n
+}
+fn find_b(xs []byte, c byte) int {
+	for i, x in xs { if x == c { return i } }
+	return -1
+}
+fn quote(s str) int {
+	i := 0
+	while i < len(s) && s[i] != '"' && s[i] != '\\' && s[i] >= 32 { i += 1 }
+	return i
+}
+fn same(a []byte, b []byte) bool {
+	if len(a) != len(b) { return false }
+	for i in 0..len(a) { if a[i] != b[i] { return false } }
+	return true
+}
+fn low(xs []byte) { for i in 0..len(xs) { if xs[i] >= 'A' && xs[i] <= 'Z' { xs[i] = byte(xs[i] + 32) } } }
+fn copy_to(xs []byte, ys []byte) { for i in 0..len(xs) { ys[i] = xs[i] } }
+fn fill(xs []byte, c byte) { for i in 0..len(xs) { xs[i] = c } }
+fn words(xs []byte) int {
+	n := 0
+	inside := false
+	for c in xs {
+		if c == ' ' { inside = false } else if !inside {
+			inside = true
+			n += 1
+		}
+	}
+	return n
+}
+
+struct In {
+	xs []byte
+	ys []byte
+	t str
+	// the same with a long rest behind the end
+	zs []byte
+	u str
+	r int
+	s int
+}
+
+fn run(kind int, v In) {
+	s := 0
+	if kind == 0 { for _ in 0..v.r { s += count_eq(v.xs, 'b') } }
+	if kind == 1 { for _ in 0..v.r { s += digits(v.xs) } }
+	if kind == 2 { for _ in 0..v.r { s += sum(v.xs) } }
+	if kind == 3 { for _ in 0..v.r { s += find_b(v.xs, 'q') } }
+	if kind == 4 { for _ in 0..v.r { s += quote(v.t) } }
+	if kind == 5 { for _ in 0..v.r { if same(v.xs, v.ys) { s += 1 } } }
+	if kind == 6 { for _ in 0..v.r { low(v.xs) } }
+	if kind == 7 { for _ in 0..v.r { copy_to(v.xs, v.ys) } }
+	if kind == 8 { for _ in 0..v.r { fill(v.ys, 'x') } }
+	if kind == 10 { for _ in 0..v.r { s += find_b(v.zs, 'q') } }
+	if kind == 11 { for _ in 0..v.r { s += quote(v.u) } }
+	if kind == 9 { for _ in 0..v.r { s += words(v.xs) } }
+	v.s += s
+}
+
+fn main() {
+	names := ["count", "digits", "sum", "find", "quote", "same", "lower", "copy", "fill", "words", "find-in", "quote-in"]
+	text := "some words of a line 42 and a Few More of them, name=value; "
+	total := 0
+	for n in [0, 1, 4, 8, 12, 16, 24, 31, 32, 40, 48, 64, 96, 128, 256] {
+		for k, name in names {
+			xs := bytes(repeat(text, 6))[..n]
+			zs := bytes(repeat(text, 40))
+			zs[n] = 'q'
+			u := str(xs) + "\"" + repeat(text, 40)
+			v := In{zs: zs, u: u, xs: xs, ys: xs[..], t: str(xs), r: 120000000 / (n + 6), s: 0}
+			t := time_ms()
+			run(k, v)
+			took := float(time_ms() - t)
+			total += v.s
+			println(name, n, fmt(took * 1e6 / float(v.r), 3))
+		}
+	}
+	eprintln(total)
+}
