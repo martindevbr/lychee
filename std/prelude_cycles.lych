@@ -32,7 +32,7 @@ const __CS_GROUPS = 120
 const __CS_TAKEN = 144
 const __CS_DUE = 152
 const __CS_FULL = 160
-// 1 while no search may run
+// 1 while no search may run, __CYC_NEVER when none will any more
 const __CS_BUSY = 168
 // The step of the search (std/prelude_cycles_search.lych), 0 for none, and how far it is: page and
 // block, list and place in it
@@ -175,23 +175,64 @@ fn __cyc_pass(n int) {
 	}
 }
 
-// A runtime error was caught (__try): the answer is `failed`. When it came in the middle of a step, the
-// rest of that step will never be done. Then what is being freed goes on with the next object: nobody
-// can have come by the others. Any other search is given up, and the next one begins anew. What the step
-// had just taken apart may stay allocated, as what the failed code had does.
+// What __CS_BUSY is once this heap may have broken objects.
+const __CYC_NEVER = 2
+
+// The stack is used up, or an access failed, and somebody will catch it: rec, his recover point, is also the
+// answer. Such an error comes at any call at all, so it may leave an object that is freed by half, whose
+// count still says that it is in use and whose places have addresses of blocks that are free. No search
+// may follow those, so this thread searches no more. The mark is set before anything else is done, since
+// the report of the error needs memory. Everything else that stops a program with an error is a check, and
+// those stand where the objects are whole.
+// Without `real` it is one of the others.
+fn __cyc_fault(rec int, real bool) int {
+	if __cyclic() && real && rec != 0 { __cyc_never() }
+	return rec
+}
+
+// The heap of a chip cannot be read any more.
+fn __cyc_damaged(sp int) int {
+	if __cyclic() { __cyc_fault(__grec, true) }
+	return sp
+}
+
+fn __cyc_never() {
+	s := __cyc_start()
+	__st(s + __CS_BUSY, __CYC_NEVER)
+	// Pages are used anew again, and large blocks go back.
+	__st(s + __CS_STEP, 0)
+	taken := __ld(s + __CS_TAKEN)
+	__st(s + __CS_DUE, taken + min(max(__cyc_little(), taken >> 1), __cyc_much()))
+}
+
+// Objects that failed requests may leave behind in a worker of a server before a new one takes over, whose
+// heap is a new one: `most`. Where no search will come any more and the heap has grown since, it is time.
+fn __cyc_worn(most int) int {
+	if __cyclic() {
+		s := __cyc_state()
+		if s != 0 && __ld(s + __CS_BUSY) == __CYC_NEVER && __ld(s + __CS_TAKEN) >= __ld(s + __CS_DUE) { return -1 }
+	}
+	return most
+}
+
+// A runtime error was caught (__try): the answer is `failed`. After __cyc_fault there is nothing to do.
+// Any other one that came in the middle of a step, for want of memory on a chip, ends that search: the next
+// one begins anew. In the middle of freeing there is no such error; if there were, the heap would be as after
+// a fault.
 fn __cyc_caught(failed int) int {
 	if __cyclic() && failed != 0 {
 		s := __cyc_state()
-		if s != 0 && __ld(s + __CS_BUSY) != 0 {
-			__st(s + __CS_GROWS, 0)
-			__st(s + __CS_ASKED, 0)
-			if __ld(s + __CS_STEP) != 5 {
+		if s != 0 && __ld(s + __CS_BUSY) != __CYC_NEVER {
+			if __deep != 0 || __memcheck & 4 != 0 || __ld(s + __CS_STEP) == 5 && __ld(s + __CS_BUSY) != 0 {
+				__cyc_never()
+			} else if __ld(s + __CS_BUSY) != 0 {
+				__st(s + __CS_ASKED, 0)
+				__st(s + __CS_GROWS, 0)
 				for w in [__CS_LISTS, __CS_WAY, __CS_OPEN, __CS_FOUND, __CS_GROUPS] { __st(s + w + 8, 0) }
 				__cyc_reset(s)
 				__st(s + __CS_STEP, 0)
+				__st(s + __CS_BUSY, 0)
 			}
-			if __memcheck & 4 != 0 { __many_end() }
-			__st(s + __CS_BUSY, 0)
 		}
 	}
 	return failed
@@ -276,21 +317,29 @@ fn __cyc_ask(slot int, c int) int {
 fn __cyc_apart(b int) int {
 	if __cyclic() {
 		s := __cyc_start()
-		list := s + __CS_APART
 		if __ld(s + __CS_GROWS) != 0 {
+			// The list itself asked for it.
 			__st(s + __CS_ASKED, b)
 			return b
 		}
-		if __ld(list + 8) + 2 > __ld(list + 16) {
-			__st(s + __CS_GROWS, 1)
-			__cyc_room(list, __ld(list + 8))
-			__st(s + __CS_GROWS, 0)
-			if __ld(s + __CS_ASKED) != 0 { __cyc_push(list, __ld(s + __CS_ASKED)) }
-			__st(s + __CS_ASKED, 0)
-		}
-		__cyc_push(list, b)
+		__st(s + __CS_GROWS, 1)
+		__cyc_note(s, __CS_APART, b)
+		__st(s + __CS_GROWS, 0)
+		asked := __ld(s + __CS_ASKED)
+		__st(s + __CS_ASKED, 0)
+		if asked != 0 { __cyc_note(s, __CS_APART, asked) }
 	}
 	return b
+}
+
+// Puts a page or a block on its list. That may grow, and then it asks the heap for one block: no search
+// runs meanwhile, which would ask for others and look at the list.
+fn __cyc_note(s int, list int, b int) {
+	busy := __ld(s + __CS_BUSY)
+	if busy == __CYC_NEVER { return }
+	__st(s + __CS_BUSY, 1)
+	__cyc_push(s + list, b)
+	__st(s + __CS_BUSY, busy)
 }
 
 // Whether a search is under way.
@@ -309,6 +358,12 @@ fn __cyc_took(n int) int {
 		if s != 0 { __st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + n) }
 	}
 	return n
+}
+
+// A large block got more memory where it is: `more` bytes instead of `have`.
+fn __cyc_grown(more int, have int) int {
+	if __cyclic() { __cyc_again(__cyc_took(more - have)) }
+	return more
 }
 
 fn __cyc_gave(n int) int {

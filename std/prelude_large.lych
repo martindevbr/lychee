@@ -102,7 +102,7 @@ fn __large_again(need int) int {
 	have := __ld(best + 24)
 	if !__large_room(best, need) { return 0 }
 	if before == 0 { __spares = __ld(best + 48) } else { __st(before + 48, __ld(best + 48)) }
-	__spare = __spare - have
+	__spare = __spare - __cyc_again(have)
 	__fill(best + 56, min(have, need) - 56, 0)
 	return best
 }
@@ -114,7 +114,7 @@ fn __large_room(m int, need int) bool {
 	more := __large_pages(need)
 	if m + more > __ld(m + 32) + __ld(m + 40) || !__os_commit(m + have, more - have) { return false }
 	__os_huge(m, more)
-	__st(m + 24, more)
+	__st(m + 24, __cyc_grown(more, have))
 	return true
 }
 
@@ -173,6 +173,17 @@ fn __large_free(p int) {
 	if next != 0 { __st(next + 8, last) }
 	if last != 0 { __st(last, next) } else { __larges = next }
 	__os_unpages(__ld(m + 32), __ld(m + 40))
+}
+
+// A search for cycles is over, during which no block went back (std/prelude_cycles_objects.lych): those that
+// are too many go now.
+fn __large_after() {
+	while __spares != 0 && __spare > max(__spare_most, 67108864) {
+		m := __spares
+		__spares = __ld(m + 48)
+		__spare = __spare - __ld(m + 24)
+		__large_free(m + 64)
+	}
 }
 
 // The elements of the object at p moved elsewhere: gives back, when it is a large one, the pages they were in.

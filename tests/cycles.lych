@@ -178,6 +178,27 @@ test "lists and maps that hold themselves" {
 	assert live_objects() == before
 }
 
+// A map lets go of its keys as well: some are held by it alone, some by others too.
+test "text keys of maps in a cycle" {
+	before := live_objects()
+	kept := map(numbers_to(50), i => "kept ${i}")
+	for i in 0..300 {
+		m := make(map[str]Json)
+		for k in 0..i % 40 { m["key ${k}"] = Num(k) }
+		m[kept[i % 50]] = Num(i)
+		set_json(m, "self ${i}", Obj(m))
+		if i % 3 == 0 { delete(m, "key 1") }
+	}
+	assert live_objects() == before + 51
+	for i, k in kept { assert k == "kept ${i}" }
+}
+
+fn numbers_to(n int) []int {
+	xs := make([]int, 0)
+	for i in 0..n { append(xs, i) }
+	return xs
+}
+
 struct Ring {
 	id int
 	mate ?Ring

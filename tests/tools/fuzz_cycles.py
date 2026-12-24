@@ -14,8 +14,16 @@ lost objects are counted. tests/cycles.lych runs as well, with its larger struct
 another library, for example one from before a repair.
 
 --errors lets steps end with a runtime error somewhere in the middle, caught as in a server: what the
-step had just taken apart may stay, and the searches after it have to find the rest. There is an error
+step had made may stay, and the searches after it have to find the rest. Not in step 5, which frees: no
+error can come there but a fault. There is an error
 for each 1500 operations or so, and less than a quarter may be lost. Without __cyc_caught it crashes.
+
+--faults breaks off ordinary freeing, as a stack overflow does: each time that the last reference to
+something goes away, __free runs under a recover point, and once in each graph, at one of the calls that
+it makes, it ends with a fault. The graphs run on threads of their own, each with its heap. What was
+being freed stays behind, broken, and no search may ever look at it, although each graph goes on for
+thousands of steps with a search due at each. To see that the test would notice, --planted --faults runs it
+with a library that searches on.
 
 --check runs it in the checking mode of the interpreter (LYCHEE_INTERP=check, on Linux), where each
 access to a freed block stops the program. A search is done in one go there, since it looks at blocks
@@ -34,6 +42,7 @@ LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt"
 TEST = os.path.join(ROOT, "tests", "cycles_random.lych")
 LIBRARY = os.path.join(ROOT, "std")
 PLAIN = os.path.join(ROOT, "tests", "cycles.lych")
+LARGE = os.path.join(ROOT, "tests", "large.lych")
 SEARCH = "prelude_cycles_search.lych"
 GROUPS = "prelude_cycles_groups.lych"
 OBJECTS = "prelude_cycles_objects.lych"
@@ -57,11 +66,15 @@ PLANTED = [
     ("a few objects: one more reference is overlooked", SEARCH, "if c < 0 || c == __ld(x - 8) & 4294967295 { continue }", "if c < 0 || c >= (__ld(x - 8) & 4294967295) - 1 { continue }"),
     ("a type that is in no cycle is not told apart", FIRST, "\tif d == 0 { return 0 }\n\tif __ld(at) == 3 {", "\tif __ld(at) == 3 {"),
     ("a free block counts as an object", FIRST, "\tif h & 4294967295 == 0 { return 0 }\n\tt := (h >> 32) & 16777215\n\tif t < 4 {", "\tt := (h >> 32) & 16777215\n\tif t < 4 {"),
+    ("the keys of a map are left behind", GROUPS, "\t\tif __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }\n", ""),
+    ("the keys of a map are let go twice", GROUPS, "\t\tif __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }\n", "\t\tif __ld(p + 48) == 1 { __free_items(__ld(p + 8), __ld(p + 64)) }\n" * 2),
+    ("large blocks go back while a search lasts", "prelude_large.lych", " || __cyc_lasts() {", " {"),
     ("pages are cut anew while a search lasts", "prelude_heap.lych", " && !__cyc_lasts() {", " {"),
 ]
 
 
 ERRORS = False
+FAULTS = False
 FAILS = '''
 fn __fuzz_work(n int) int {
 	__cyc_work(__cyc_state(), n)
@@ -74,10 +87,75 @@ fn __fuzz_due(n int) int {
 }
 
 fn __fuzz_error() {
-	if __grec != 0 && __cyc_random(__cyc_state(), 1500) == 0 { __trap("planted", "") }
+	if __grec != 0 && __ld(__cyc_state() + __CS_STEP) != 5 && __cyc_random(__cyc_state(), 1500) == 0 { __trap("planted", "") }
 }
 '''
+FAULT = '''
+global __fuzz_in int
+global __fuzz_left int
+// 1 where the fault may come while a search frees something, in one graph of four.
+global __fuzz_steps_too int
+// Whether the object that __free_parts takes apart has a count, as all have after the first: afterwards
+// it looks like a live one, so most faults come there.
+global __fuzz_looks bool
+
+// The outermost of the calls that free something.
+fn __free(p int) {
+	if __fuzz_in != 0 || __ld(__cyc_start() + __CS_BUSY) == 1 {
+		__fuzz_free(p)
+		return
+	}
+	if __fuzz_left == 0 {
+		__fuzz_left = 1 + __cyc_random(__cyc_start(), 30000)
+		__fuzz_steps_too = int(__cyc_random(__cyc_start(), 4) == 0)
+	}
+	__fuzz_in = 1
+	__try(__fuzz_freed, p)
+	__fuzz_in = 0
+}
+
+// A step of a search, which frees as well.
+fn __fuzz_step(units int) int {
+	__cyc_work(__cyc_state(), units)
+	return 0
+}
+
+fn __fuzz_steps(units int) {
+	__fuzz_in = __fuzz_steps_too
+	__try(__fuzz_step, units)
+	__fuzz_in = 0
+}
+
+fn __fuzz_freed(p int) int {
+	__fuzz_free(p)
+	return 0
+}
+
+fn __fuzz_fault() {
+	if __fuzz_in == 0 || __grec == 0 || __fuzz_left <= 0 { return }
+	__fuzz_left -= 1
+	if __fuzz_looks { __fuzz_left = max(__fuzz_left - 200, 0) }
+	if __fuzz_left == 0 {
+		__fuzz_left = -1
+		__fault("planted fault", __sp(), __pc())
+	}
+}
+'''
+FREEING = [("prelude.lych", "__free_more(p int, t int)"), ("prelude.lych", "__free_held(p int, t int)"), ("prelude.lych", "__free_holder(p int, t int)"), ("prelude.lych", "__free_items(buf int, n int)"),
+           ("prelude.lych", "__free_parts(p int, t int)"), ("prelude_heap.lych", "__page_give(b int, c int)"), ("prelude_heap.lych", "__many_end()"), ("prelude_heap.lych", "__release(p int)"), ("prelude_heap.lych", "__rawfree(p int)")]
 BLOCK = '''
+// Not an error that a recover point could catch.
+fn __fuzz_stop(what str) {
+	__eprint("trap: ${what}\\n")
+	__os_exit(9)
+}
+
+// What a live object refers to is a live object.
+fn __fuzz_whole(q int) int {
+	if q != 0 && __ldb(q - 1) != 0 && __ld(q - 8) & 4294967295 == 0 { __fuzz_stop("a live object refers to a free block") }
+	return q
+}
+
 fn __fuzz_block(p int) {
 	page := p & -__PAGE
 	list := __ld(__cyc_start() + __CS_PAGES)
@@ -88,7 +166,7 @@ fn __fuzz_block(p int) {
 		if b == p - 8 { return }
 		b += __class_size((__ld(b) >> 56) & 255)
 	}
-	__trap("a search has an address inside of a block", "")
+	__fuzz_stop("a search has an address inside of a block")
 }
 
 fn __fuzz_entry(e int) int {
@@ -97,7 +175,7 @@ fn __fuzz_entry(e int) int {
 		if e >= b + 8 && e < b + 8 + __cyc_parts() { return e }
 		b = __ld(b)
 	}
-	__trap("a search takes something else for an entry", "")
+	__fuzz_stop("a search takes something else for an entry")
 	return 0
 }
 
@@ -137,8 +215,12 @@ def variant(base, name, pace, plant=None):
     # An address that a search kept from one turn to the next must be that of a block.
     edit(SEARCH, "\ttop := __ld(way + 8)\n", "\ttop := __ld(way + 8)\n\t__fuzz_block(__ld(__ld(way) + top * 8 - 8))\n")
     edit(SEARCH, "\t\t\tp = __ld(__ld(s + __CS_LISTS) + k * 8)\n", "\t\t\tp = __ld(__ld(s + __CS_LISTS) + k * 8)\n\t\t\t__fuzz_block(p)\n")
+    # The rule above __cyc_live.
+    edit(SEARCH, "\tif q == 0 || __ldb(q - 1) == 0 { return }\n\te := __cyc_make", "\tif __fuzz_whole(q) == 0 || __ldb(q - 1) == 0 { return }\n\te := __cyc_make")
+    edit(GROUPS, "\tif q == 0 || __ldb(q - 1) == 0 { return 0 }\n", "\tif __fuzz_whole(q) == 0 || __ldb(q - 1) == 0 { return 0 }\n")
+    edit(GROUPS, "if q == 0 || __ldb(q - 1) == 0 { continue }", "if __fuzz_whole(q) == 0 || __ldb(q - 1) == 0 { continue }", 2)
     # Nobody looks into a free block.
-    edit(OBJECTS, "fn __cyc_many(p int, d int) int {\n", "fn __cyc_many(p int, d int) int {\n\tif d != 0 && __ld(p - 8) & 4294967295 == 0 { __trap(\"a search looks into a free block\", \"\") }\n")
+    edit(OBJECTS, "fn __cyc_many(p int, d int) int {\n", "fn __cyc_many(p int, d int) int {\n\tif d != 0 && __ld(p - 8) & 4294967295 == 0 { __fuzz_stop(\"a search looks into a free block\") }\n")
     # Whatever is written to as an entry must lie among those of this search.
     edit(OBJECTS, "\t\treturn part + ((p & (__PAGE - 1)) >> 5) * 8\n", "\t\treturn __fuzz_entry(part + ((p & (__PAGE - 1)) >> 5) * 8)\n")
     edit(SEARCH, "\treturn part + ((w >> 33) & 511) * 8\n", "\treturn __fuzz_entry(part + ((w >> 33) & 511) * 8)\n")
@@ -167,6 +249,14 @@ def variant(base, name, pace, plant=None):
         for file, head in [(SEARCH, "fn __cyc_meet(s int, p int, q int) {\n"), (SEARCH, "fn __cyc_look(s int, p int) {\n"), (GROUPS, "fn __cyc_drop(s int, q int, c int) {\n"), (GROUPS, "fn __cyc_step(s int, p int, e int) {\n"),
                            (GROUPS, "fn __cyc_group(s int, q int) int {\n"), (OBJECTS, "fn __cyc_push(a int, v int) {\n"), (OBJECTS, "fn __cyc_part(s int, n int) int {\n"), (GROUPS, "fn __cyc_join(s int, p int, c int) {\n"), (GROUPS, "fn __cyc_empty(s int, p int, c int) {\n")]:
             edit(file, head, head + "\t__fuzz_error()\n")
+    if FAULTS:
+        edit(FIRST, "\t\t__cyc_work(s, units)\n\t\t__st(s + __CS_BUSY, 0)\n", "\t\t__fuzz_steps(units)\n\t\tif __ld(s + __CS_BUSY) == 1 { __st(s + __CS_BUSY, 0) }\n")
+        edit("prelude.lych", "\t\tturns += 1\n", "\t\tturns += 1\n\t\t__fuzz_looks = __cyc_can(__ld(p - 8))\n")
+        edit("prelude.lych", "fn __free(p int) {\n", "fn __fuzz_free(p int) {\n\t__fuzz_fault()\n")
+        for file, head in FREEING:
+            edit(file, f"fn {head} {{\n", f"fn {head} {{\n\t__fuzz_fault()\n")
+        with open(os.path.join(std, FIRST), "a", encoding="utf-8", newline="") as f:
+            f.write(FAULT)
     if plant:
         edit(*plant)
     return std
@@ -180,9 +270,9 @@ def run(a, std, seed, runs, steps):
     out = once(a, std, seed, runs, steps, TEST)
     # The larger structures would take hours in the interpreter, with a whole search at every stop, or
     # with a stop at every reference.
-    if out or a.check or ERRORS or "large" not in std:
+    if out or a.check or ERRORS or FAULTS or "large" not in std:
         return out
-    return once(a, std, seed, runs, steps, PLAIN)
+    return once(a, std, seed, runs, steps, PLAIN) or once(a, std, seed, runs, steps, LARGE)
 
 
 def once(a, std, seed, runs, steps, test):
@@ -198,6 +288,9 @@ def once(a, std, seed, runs, steps, test):
         gone, made = sum(int(l[0]) for l in lost), sum(int(l[2]) for l in lost)
         print(f"  {gone} of {made} objects lost by errors", flush=True)
         return "" if made and gone * 4 < made else f"too many: {gone} of {made}"
+    # A heap that no search goes through any more keeps its cycles.
+    if FAULTS and "tests: 2 passed, 0 failed" in r.stdout and "trap:" not in r.stdout + r.stderr:
+        return ""
     if r.returncode == 0 and "leaked" not in r.stdout and " 0 failed" in r.stdout:
         return ""
     return (r.stdout + r.stderr).strip() or f"exit code {r.returncode}"
@@ -214,10 +307,15 @@ def main():
     p.add_argument("--option", action="append", default=[])
     p.add_argument("--lychee", default=LYCHEE)
     p.add_argument("--errors", action="store_true", help="runtime errors in the middle of steps")
+    p.add_argument("--faults", action="store_true", help="faults in the middle of ordinary freeing")
     p.add_argument("--std", help="another library than std/ here")
     a = p.parse_args()
-    global LIBRARY, ERRORS
+    global LIBRARY, ERRORS, FAULTS, PLANTED
     ERRORS = a.errors
+    FAULTS = a.faults
+    if FAULTS:
+        os.environ["CYCLES_FAULTS"] = "1"
+        PLANTED = [("searches go on after a fault", FIRST, "\tif __cyclic() && real && rec != 0 { __cyc_never() }\n", "")]
     if ERRORS:
         os.environ["CYCLES_ERRORS"] = "1"
     LIBRARY = os.path.abspath(a.std or LIBRARY)
@@ -238,7 +336,7 @@ def main():
                     found = run(a, std, a.seed, a.runs, a.steps)
                     if found:
                         break
-                print(f"{what}: {'found, ' + found.splitlines()[0][:100] if found else 'NOT FOUND'}", flush=True)
+                print(f"{what}: {'found, ' + min(found.splitlines(), key=lambda l: 'trap' not in l)[:100] if found else 'NOT FOUND'}", flush=True)
                 bad += not found
         else:
             for n, pace in enumerate(PACES[6:7] if a.check else PACES):

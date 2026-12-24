@@ -151,6 +151,24 @@ fn group(n int) {
 	last.next = first
 }
 """),
+    "lists that grow to 20 MB": (20000000, """struct Node {
+	id int
+	next ?Node
+	data []int
+}
+
+fn group(n int) {
+	first := Node{}
+	last := first
+	for i in 0..n {
+		x := Node{id: i}
+		for k in 0..2500000 { append(x.data, k) }
+		last.next = x
+		last = x
+	}
+	last.next = first
+}
+"""),
     "a list of 1.2 MB in the cycle": (1300000, """struct Node {
 	all [][]Node
 	kids []Node

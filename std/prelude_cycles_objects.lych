@@ -17,7 +17,7 @@ fn __cyc_page(page int, used int) int {
 		__cyc_again(__PAGE)
 		if used == 0 {
 			__cyc_took(__PAGE)
-			__cyc_push(s + __CS_PAGES, page)
+			__cyc_note(s, __CS_PAGES, page)
 		}
 	}
 	return 0
@@ -99,7 +99,10 @@ fn __cyc_first(s int) {
 // cannot free or change.
 //
 // What a live object refers to, now, is a live object too: a place is 0 or holds a counted
-// reference. That is so at every point where memory is asked for, and a search runs at no other.
+// reference. That is so at every point where memory is asked for, and a search runs at no other. It is
+// not so once a stack overflow or a failed access was caught: that ends freeing, or anything else, between
+// any two calls, and objects freed by half stay behind. So after one the thread never searches again
+// (__cyc_fault).
 
 // What is at p: 0 for nothing that could be part of a cycle; __CY_ITEMS for a list or a map of
 // references, whose places are its elements; for a struct, an enum value or a function value the

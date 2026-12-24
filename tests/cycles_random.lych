@@ -569,14 +569,18 @@ fn same_count(w World, base int) {
 	}
 	found := live_objects() - base - 6 - 3 * len(w.all)
 	want := expected(w)
-	if env("CYCLES_ERRORS") != none {
-		// Errors in the middle of steps leave a little behind (fuzz_cycles.py --errors).
+	if with_errors() {
+		// Errors leave something behind (fuzz_cycles.py --errors and --faults).
 		w.lost = max(w.lost, found - want)
 		assert found >= want
 		return
 	}
 	if found != want { println("${found} objects, and ${want} in the model") }
 	assert found == want
+}
+
+fn with_errors() bool {
+	return env("CYCLES_ERRORS") != none || env("CYCLES_FAULTS") != none
 }
 
 fn objects_made(w World) int {
@@ -605,7 +609,7 @@ fn run_world(seed int, steps int, wide int) int {
 	}
 	most = max(most, verify(w))
 	same_count(w, base)
-	if env("CYCLES_ERRORS") != none { println("${w.lost} of ${objects_made(w)} objects lost by errors") }
+	if with_errors() { println("${w.lost} of ${objects_made(w)} objects lost by errors") }
 	return most
 }
 
@@ -625,9 +629,17 @@ test "random graphs beside a model" {
 	steps := parse_int(env("CYCLES_STEPS") or "4000") or 4000
 	for seed in seeds() {
 		before := live_objects()
+		if env("CYCLES_FAULTS") != none {
+			// Only the first fault of a heap says something, so each graph has a heap of its own.
+			c := make(chan int)
+			t := spawn((s int, n int, c chan int) => send(c, run_world(s * 7919, n, 3 + s % 13)), seed, steps, c)
+			assert recv(c)? > 0
+			wait(t)
+			continue
+		}
 		most := run_world(seed * 7919, steps, 3 + seed % 13)
 		assert most > 0
-		assert env("CYCLES_ERRORS") != none || live_objects() == before
+		assert with_errors() || live_objects() == before
 	}
 }
 

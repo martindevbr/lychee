@@ -10,6 +10,34 @@ struct App {
 	asks chan chan int
 	// What handlers have kept, as a leak would.
 	kept []str
+	// How deep the last stack overflow of this worker came
+	deep int
+}
+
+struct Tree {
+	id int
+	up ?Tree
+	kids []Tree
+}
+
+fn grow(up ?Tree, d int) Tree {
+	t := Tree{id: d, up: up}
+	if d > 0 { for _ in 0..2 { append(t.kids, grow(t, d - 1)) } }
+	return t
+}
+
+fn nest() [][][][][][]str { return [[[[[["a", "b"]]]]]] }
+
+// Uses up the stack. At the end of it each call frees lists in lists, or a tree in its last part that no
+// parent holds, so the overflow comes in the middle of that.
+fn drop_deep(app App, from int, lists [][][][][][][]str, n int) int {
+	app.deep = n
+	if n >= from {
+		if len(lists) > 0 { pop(lists) }
+		t := Tree{id: n, kids: [Tree{id: 1, kids: [Tree{id: 2, kids: [Tree{id: 3}]}]}]}
+		if t.id < 0 { return 0 }
+	}
+	return drop_deep(app, from, lists, n + 1) + n
 }
 
 // The only thread that holds the count of /count requests.
@@ -61,6 +89,20 @@ fn handle(req Request, app App) Response {
 	if req.path == "/deep" {
 		return Response{status: 200, body: "${sink(1)}"}
 	}
+	if req.path == "/drop" {
+		from := max(app.deep - 30, 1)
+		lists := map(split(repeat(",", 40), ","), _ => nest())
+		return Response{status: 200, body: "${drop_deep(app, from, lists, 0)}"}
+	}
+	if req.path == "/lists" {
+		before := live_objects()
+		for _ in 0..200 { nest() }
+		return Response{status: 200, body: "${live_objects() - before}"}
+	}
+	if req.path == "/trees" {
+		for _ in 0..40 { grow(none, 6) }
+		return Response{status: 200, body: "${live_objects()}"}
+	}
 	if starts_with(req.path, "/keep") { append(app.kept, "${req.query}!") }
 	if req.path == "/metrics" { return Response{status: 200, body: log_metrics()} }
 	if req.path == "/slow" {
@@ -92,7 +134,7 @@ test "server process" {
 		if len(a) == 3 { spawn(announce, a[2]) }
 		asks := make(chan chan int)
 		spawn(counter, asks)
-		http_serve(parse_int(a[1])?, handle, App{asks: asks, kept: []}) catch e { exit(3) }
+		http_serve(parse_int(a[1])?, handle, App{asks: asks, kept: [], deep: 0}) catch e { exit(3) }
 		exit(0)
 	}
 	if len(a) >= 2 && a[0] == "plain" {
@@ -293,8 +335,8 @@ test "a runtime error in a handler answers 500 and the server goes on" {
 	assert n.status == 200 && n.body == "1"
 	stop_server(s)
 	text := take_log(log)?
-	assert find(text, "http_serve: GET /crash: trap: index out of bounds at tests/http_serve.lych:56\n  at handle (tests/http_serve.lych:56)\n") >= 0
-	assert find(text, "http_serve: GET /divide: trap: division by zero at tests/http_serve.lych:59\n") >= 0
+	assert find(text, "http_serve: GET /crash: trap: index out of bounds at tests/http_serve.lych:84\n  at handle (tests/http_serve.lych:84)\n") >= 0
+	assert find(text, "http_serve: GET /divide: trap: division by zero at tests/http_serve.lych:87\n") >= 0
 	assert find(text, "http_serve: GET /deep: trap: stack overflow in sink\n") >= 0
 	assert len(split(text, "http_serve: GET /crash")) == 4
 }
@@ -317,6 +359,25 @@ test "stack overflows in a row on one worker are each reported and recovered" {
 	text := take_log(log)?
 	assert find(text, "no stack left") < 0
 	assert len(split(text, "http_serve: GET /deep: trap: stack overflow in sink\n")) == 6
+}
+
+// Such an overflow left the count of lists that are being freed too high: after three, no list of lists
+// was freed any more.
+test "after stack overflows in the middle of freeing, memory is still freed" {
+	log := "${exe_path()}-lychee-test-http-drop.txt"
+	s := start_logged("serve", log, "")?
+	clean := logged_get(s, log, "/lists")?.body
+	for i in 0..40 {
+		assert logged_get(s, log, "/drop")?.status == 500
+		assert logged_get(s, log, "/lists")?.body == clean
+	}
+	// No search for cycles follows in such a heap, so once it has grown another worker takes over: of the
+	// 4 million objects of these requests no worker ever has more than a few.
+	most := 0
+	for i in 0..400 { most = max(most, parse_int(logged_get(s, log, "/trees")?.body)?) }
+	assert most < 300000
+	stop_server(s)
+	assert len(split(take_log(log)?, "trap: stack overflow")) == 41
 }
 
 // A kept connection used to keep the time limit it was opened with: a request on it waited
