@@ -4,6 +4,7 @@
 // files in memory: site/static/worker.js.
 //   playground check        the diagnostics on standard error, or `ok`
 //   playground run|test     the module, or the diagnostics
+// A second word, `json`, gives the diagnostics as `--json` does, with the edits that repair them.
 // The exit code is 0, or 1 for errors, also when a correct program needs what a page lacks.
 
 import "std/fs"
@@ -14,7 +15,11 @@ import "syntax"
 import "tree"
 import "wasm"
 
-fn pg_report(diags []syntax.Diag) int {
+fn pg_report(diags []syntax.Diag, json bool) int {
+	if json {
+		print_err(syntax.json_lines(diags))
+		return 1
+	}
 	for d in diags { print_err("${syntax.diag_text(d)}\n") }
 	return 1
 }
@@ -39,7 +44,7 @@ fn pg_beyond(cx lower.Cx, t load.Target) []syntax.Diag {
 	return diags
 }
 
-fn pg_main(cmd str) int {
+fn pg_main(cmd str, json bool) int {
 	src := read_file("main.lych") or ""
 	mode := load.BUILD
 	if cmd == "check" { mode = load.CHECK }
@@ -47,16 +52,16 @@ fn pg_main(cmd str) int {
 	mode += load.WASM
 	r := load.load_source("main.lych", src, mode, "")
 	if len(r.diags) == 0 { r.diags = pg_refused(r.prog, src) }
-	if len(r.diags) > 0 { return pg_report(r.diags) }
+	if len(r.diags) > 0 { return pg_report(r.diags, json) }
 	out := check.check(r.prog)
-	if len(out.diags) > 0 { return pg_report(out.diags) }
+	if len(out.diags) > 0 { return pg_report(out.diags, json) }
 	if cmd == "check" {
 		println("ok")
 		return 0
 	}
 	cx := lower.new(out.prog)
 	lacks := pg_beyond(cx, load.of(mode))
-	if len(lacks) > 0 { return pg_report(lacks) }
+	if len(lacks) > 0 { return pg_report(lacks, json) }
 	write_file("main.wasm", str(wasm.generate(wasm.prepare(cx, lower.program(cx))))) catch e {
 		print_err("lychee: ${e}\n")
 		return 1
@@ -68,5 +73,5 @@ fn main() {
 	words := args()
 	cmd := "run"
 	if len(words) > 0 { cmd = words[0] }
-	exit(pg_main(cmd))
+	exit(pg_main(cmd, len(words) > 1 && words[1] == "json"))
 }

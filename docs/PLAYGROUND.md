@@ -8,7 +8,7 @@ This page is also about the interpreter of the compiler ([compiler/interp/interp
 
 ## What runs the same as a native program
 
-- Every diagnostic, with its code and its fix, is that of `lychee check`.
+- Every diagnostic, with its code and its fix, is that of `lychee check`. Where `lychee check --json` gives the edit, the page has a button that makes it and runs the program again.
 - Objects have the same layout in memory as in a native program, so the allocator, the reference counts and the leak report of `lychee test` are the code of the prelude.
 - Runtime errors stop the program with the same report: the message, the line, and the calls that led there. Integer overflow, bounds, division, a missing map key, `assert` and stack overflow are all caught.
 - Threads and channels work, and threads run at the same time, each in a worker of its own ([WASM.md](WASM.md#threads)). In a program that uses `std/fs` as well they take turns, because the files are in the memory of one worker.
@@ -37,7 +37,7 @@ Milliseconds from the press of Run to the end, compilation included, in Edge on 
 
 A small program takes longer than before, because it is optimized and encoded instead of interpreted.
 
-The first visit downloads about 1,120 KB compressed, 1,043 KB of them the compiler, and nothing more is loaded later. The interpreter that threads needed before was another 1,100 KB. In Edge, from the press of Run:
+The first visit downloads about 1,250 KB compressed, 1,170 KB of them the compiler, and nothing more is loaded later. The interpreter that threads needed before was another 1,100 KB. In Edge, from the press of Run:
 
 | Program with threads | In the interpreter | Now |
 |---|---|---|

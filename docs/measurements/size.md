@@ -28,7 +28,7 @@ The programs without a library write with a system call of their own in assemble
 
 1,024 bytes on Windows is the floor of the format in its normal form: 512 bytes of headers and one block of 512.
 
-### Below 1,024 bytes on Windows
+## Below 1,024 bytes on Windows
 
 Two unusual forms were tried on one Windows 11 (10.0.26300) with [windows_forms.py](../bench/windows_forms.py). Neither is in the compiler.
 

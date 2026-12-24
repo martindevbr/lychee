@@ -12,13 +12,13 @@
 
 **[Try it in the browser](https://martindevbr.github.io/lychee/play/)** · [Website and documentation](https://martindevbr.github.io/lychee/)
 
-Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 2,600 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables, and WebAssembly, by itself: no LLVM, no C compiler, no linker, no C runtime.
+Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 2,700 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables, and WebAssembly, by itself: no LLVM, no C compiler, no linker, no C runtime.
 
 ![Where Lychee stands](docs/charts/summary.svg)
 
 Each row sets Lychee against the best other language or library measured for that task: blue where Lychee is ahead, orange where it is behind, gray within 10%. The speed rows were measured with versions 0.20 to 0.29 on one quiet desktop (AMD Ryzen 5 5600GT). They are small programs: across all of them Lychee is about level with C and Rust, not ahead of them in general. How each number was taken, and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
-**Status: version 0.29, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/measurements/models.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
+**Status: version 0.36, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/measurements/models.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
 
 ## A program
 

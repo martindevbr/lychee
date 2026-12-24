@@ -16,7 +16,7 @@
 .hero-text { align-self: start; color: var(--on-open); padding-bottom: calc(var(--fruit) * 0.12 + 92px); }
 .home h1 { font-size: clamp(42px, 5.35vw, 76px); line-height: 0.99; letter-spacing: -0.03em; margin-bottom: 30px; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 24px; padding-top: 12px; font-family: var(--head); font-size: 17px; }
-.actions a { color: var(--on-open); text-decoration-color: currentColor; }
+.actions a { padding-block: 11px; color: var(--on-open); text-decoration-color: currentColor; }
 .actions .button { background: var(--open-button); border-color: var(--open-button); color: var(--on-open-button); font-weight: 700; font-size: 17px; text-decoration: none; padding: 13px 22px; }
 .actions .button:hover { background: var(--open-button-deep); border-color: var(--open-button-deep); }
 
@@ -39,11 +39,22 @@
 .fruit-said { position: absolute; left: 24.5%; width: 58%; top: 70.4%; font-size: 0.9em; line-height: 1.5; color: var(--on-seed); }
 .fruit-said div { width: fit-content; }
 .fruit-said b { font-weight: 400; }
+/* The program of the fruit when it is one to write in. */
+.fruit-code.editor { background: none; font: inherit; overflow: visible; width: 56%; height: 45%; margin: -16px 0 0 -8px; }
+.fruit-code.editor .ed-view { background: none; }
+.fruit-code.editor :is(.ed-view, textarea) { padding-inline: 8px; scrollbar-width: none; }
+.fruit-said.output { background: none; width: calc(60% + 28px); height: calc(23% + 14px); margin: -14px 0 0 -14px; padding: 14px; font: inherit; font-size: 0.9em; line-height: 1.5; scrollbar-width: none; }
+.fruit-said.output .diag { margin-bottom: 0; }
+.fruit-said.output > div { width: auto; }
+.fruit-said.output .fix { display: flex; flex-wrap: wrap; align-items: center; }
+.fruit-said .where { color: inherit; }
+.live .fruit-rind { z-index: 0; }
+.live :is(.fruit-code, .fruit-said) { z-index: 1; }
 .fruit-said b::before { content: "$ "; color: var(--on-seed-2); }
 .fruit-said .err { color: var(--on-seed-alert); }
 .fruit-said .fix { color: var(--on-seed-2); }
-.fruit-acts { display: flex; justify-content: center; align-items: center; gap: 6px 20px; min-height: 60px; font: 16px/1.25 var(--head); max-width: none !important; }
-.fruit-acts a { color: var(--ink-2); text-decoration-color: currentColor; padding-block: 8px; }
+.fruit-acts { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 20px; min-height: 60px; font: 16px/1.25 var(--head); max-width: none !important; }
+.fruit-acts a { color: var(--ink-2); text-decoration-color: currentColor; padding-block: 12px; }
 .replay { min-width: 104px; }
 /* Its place is kept until the opening begins. */
 @media (scripting: enabled) and (prefers-reduced-motion: no-preference) { .replay[hidden] { display: inline-block !important; visibility: hidden; } }
@@ -63,12 +74,12 @@
 .runner { min-width: 0; align-self: start; border-radius: 8px; overflow: hidden; background: var(--sheet); box-shadow: 0 0 0 1px var(--line), 0 24px 48px -28px var(--shadow); }
 .runner-head { display: flex; align-items: center; gap: 6px 18px; min-height: 56px; padding: 8px 8px 8px 20px; font: 16px/1.25 var(--head); }
 .runner-head > span { margin-right: auto; color: var(--ink-2); }
-.runner-head a { color: var(--ink-2); text-decoration-color: currentColor; padding-block: 8px; }
+.runner-head a { color: var(--ink-2); text-decoration-color: currentColor; padding-block: 12px; }
 .runner-head .run { min-width: 72px; }
 .runner-code > pre { padding: 8px 20px 16px; }
 .runner .editor .ed-view, .runner .editor textarea { padding-top: 8px; }
-.runner { --output: 129px; }
-.runner .output { height: 132px; }
+.runner { --output: 0; }
+.runner .output { min-height: 132px; max-height: 300px; }
 .runner .recorded { color: var(--on-seed-2); }
 
 main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
@@ -80,7 +91,10 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
 .split > * { min-width: 0; }
 .flip { grid-template-columns: 52fr 33fr; }
 .flip .runner { order: -1; }
-.program pre, .files pre { background: var(--sheet); box-shadow: 0 0 0 1px var(--line); border-radius: 6px; padding: 18px 22px; }
+.ways { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; font: 17px/1.3 var(--head); }
+.ways a { padding-block: 11px; }
+@media (scripting: none) { .open-search { display: none; } }
+.program pre, .files pre { box-shadow: 0 0 0 1px var(--line); border-radius: 6px; padding: 18px 22px; }
 .band { background: var(--tint); margin-top: clamp(72px, 9vw, 116px); padding-block: clamp(64px, 8vw, 104px); }
 .band :not(pre) > code { background: var(--line); }
 
@@ -178,7 +192,7 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
   .home h1 { font-size: clamp(42px, 10.6vw, 88px); margin-bottom: 26px; }
   .hero .wrap, .split, .flip { grid-template-columns: minmax(0, 1fr); }
   /* On a phone the fruit is larger than the screen: its sides lie outside, the program does not. */
-  .hero { --fruit: clamp(580px, 82vw, 680px); }
+  .hero { --fruit: clamp(660px, 82vw, 680px); }
   .hero-text { padding-bottom: 36px; }
   .hero-text p { max-width: 34em; }
   .fruit { width: var(--fruit); margin: 0; justify-self: center; margin-inline: calc((var(--w) - var(--fruit)) / 2); }
@@ -194,8 +208,14 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
 }
 @media (max-width: 700px) {
   .fruit-said { left: calc(50% - min(var(--w), 340px) / 2 + 10px); width: min(var(--w), 340px); }
-  .fruit-code { left: 30%; }
-  .proof-sheet { font-size: 14.5px; padding-block: 16px; }
+  .fruit-round { font-size: 16px; line-height: 1.5; tab-size: 2; }
+  .fruit-code { left: calc(50% - min(var(--w), 340px) / 2 + 14px); top: 12.5%; }
+  .fruit-code .line > code { padding-left: calc(var(--in, 0) * 2ch); }
+  .fruit-said { font-size: 16px; line-height: 1.38; }
+  .fruit-said.output { width: calc(min(var(--w), 340px) + 8px); font-size: 16px; line-height: 1.38; }
+  .fruit-code.editor { width: min(var(--w), 340px); }
+  .fruit-code.editor .ed-body > * { width: 100%; }
+  .proof-sheet { font-size: 16px; line-height: 1.6; padding-block: 16px; }
   .line { padding-inline: 16px; }
   .line > code { padding-left: calc(var(--in, 0) * 2ch + 2ch); }
   .note { font-size: 16px; }
@@ -205,6 +225,7 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
   .home pre, .runner .editor { tab-size: 2; }
   .runner-head > span { display: none; }
   .runner-head a { margin-right: auto; }
+  .runner .output { font-size: 16px; }
   /* The name and the verdict stand in one line, and the bar has the whole width below them. */
   .chart, .chart :is(thead, tbody) { display: block; }
   .chart tr { display: grid; grid-template-columns: minmax(0, 1fr) max-content; column-gap: 16px; }
@@ -212,7 +233,7 @@ main > .wrap { padding-block: clamp(64px, 9vw, 116px) 0; }
   .chart thead :is(td:first-child, .said), .chart .against { display: none; }
   .chart tbody th { width: auto; padding-bottom: 2px; }
   .chart tbody :is(.ahead, .behind, .level) + tr th { padding-top: 11px; }
-  .chart small { display: inline; font-size: 15px; color: var(--ink-2); margin-left: 8px; }
+  .chart small { display: inline; color: var(--ink-2); margin-left: 8px; font-size: 16px; }
   .chart .said { grid-area: 1 / 2; width: auto; padding: 0 0 2px; align-self: end; }
   .chart .scale { grid-row: 2; grid-column: 1 / -1; width: 100%; height: 15px; padding: 0; }
   .chart thead .scale { height: 24px; }

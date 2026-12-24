@@ -1,0 +1,96 @@
+// Blocks of code that explain: a call or a command at the left, what it does at the right.
+// In the document they are aligned with spaces, and on a narrow screen the right side was cut
+// off. Here each line is a row of two cells, and the words of the right one may wrap.
+
+import "highlight.lych"
+import "markdown"
+
+// The least spaces between the two sides, and how far in a line begins that continues the right one.
+const GAP = 3
+const FAR = 12
+
+struct Row { depth int  left str  right str }
+
+// The rows of such a block, or none when the text is something else: a program, whose remarks
+// begin with //, a drawing, or a table of more columns.
+fn rows_of(text str) ?[]Row {
+	rows := make([]Row, 0)
+	sides := 0
+	wide := 0
+	written := 0
+	for line in split(replace(text, "\t", "   "), "\n") {
+		s := trim(line)
+		if s == "" {
+			append(rows, Row{})
+			continue
+		}
+		written += 1
+		if s[0] == '|' || contains(s, "──") || contains(s, "│") || contains(s, "-->") { return none }
+		depth := find(line, s[..1])
+		at := gap_of(s)
+		if at < 0 && depth >= FAR && len(rows) > 0 && rows[len(rows) - 1].left != "" {
+			last := rows[len(rows) - 1]
+			// Below a long name its first line stands alone.
+			if last.right == "" { sides += 1 } else { last.right += " " }
+			last.right += s
+			written -= 1
+			continue
+		}
+		if at < 0 {
+			append(rows, Row{depth: depth, left: s})
+			continue
+		}
+		right := trim(s[at..])
+		if starts_with(right, "//") { return none }
+		sides += 1
+		if gap_of(right) >= 0 { wide += 1 }
+		append(rows, Row{depth: depth, left: trim(s[..at]), right: right})
+	}
+	if sides < 2 || 10 * sides < 6 * written || 7 * wide > sides { return none }
+	return rows
+}
+
+// Where the first gap of a line begins, or -1.
+fn gap_of(s str) int {
+	return find(s, repeat(" ", GAP))
+}
+
+// The HTML of such a block. lychee: its left side is Lychee, and not a command.
+fn noted(text str, lychee bool) ?str {
+	rows := rows_of(text) or [Row{}][..0]
+	if len(rows) == 0 { return none }
+	out := make([]byte, 0)
+	push(out, "<div class=\"notes\">")
+	for r in rows {
+		if r.left == "" {
+			push(out, "<div class=\"gap\"></div>")
+			continue
+		}
+		left := markdown.escape_text(r.left)
+		if lychee { left = highlight(r.left) }
+		style := ""
+		if r.depth > 0 { style = " style=\"--in:${r.depth}\"" }
+		push(out, "<div${style}><code>${left}</code>")
+		if r.right != "" { push(out, " <span>${quoted(r.right)}</span>") }
+		push(out, "</div>\n")
+	}
+	push(out, "</div>")
+	return str(out)
+}
+
+// Text with the pieces between ` ` as code.
+fn quoted(text str) str {
+	parts := split(markdown.escape_text(text), "`")
+	if len(parts) % 2 == 0 { return join(parts, "`") }
+	out := ""
+	for i, part in parts { if i % 2 == 1 { out += "<code>${part}</code>" } else { out += part } }
+	return out
+}
+
+test "notes" {
+	assert noted("f(x int) int     the `x` & more\n                 of it\ng()     nothing", false) == "<div class=\"notes\"><div><code>f(x int) int</code> <span>the <code>x</code> &amp; more of it</span></div>\n<div><code>g()</code> <span>nothing</span></div>\n</div>"
+	assert noted("f(x int)\n               one\ng()     two", false) == "<div class=\"notes\"><div><code>f(x int)</code> <span>one</span></div>\n<div><code>g()</code> <span>two</span></div>\n</div>"
+	assert noted("a := 1     // one\nb := 2     // two", true) == none
+	assert noted("fn main() {\n\tprintln(1)\n}", true) == none
+	assert noted("a     b     c\nd     e     f", false) == none
+}

@@ -2,6 +2,12 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+- **The playground makes the repairs that the compiler names:** each mistake has a button "Apply", and one for all. The program on the home page can be changed and run in place.
+- The search of the website is a Lychee program now, compiled to WebAssembly; its source is in `site/browser`.
+- Tests that let one thing fail at each step of a `db_rollback`, a `db_compact` and a `db_close` (repaired in 0.36.0).
+
 ## 0.36.0
 
 **Please update a site that uses std/web with a database: in versions 0.31.0 to 0.35.0 a request could be written twice.** Both ways need a rare error in one very short moment.
