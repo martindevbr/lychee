@@ -67,7 +67,7 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 
 **Vectors.** Loops that the pass `opt/vec.lych` finds run two elements at a time. x86-64 asks before each such loop what the processor has; here all of it is always there, comparisons, the smaller and the larger of two and `fma` included, so there is one form and no question. `fma(a, b, c)` is one instruction. `compiler/arm_vec_tests.lych` runs random programs with every operation and compares each element with a plain reading of what the operations mean.
 
-Loops over bytes, texts and flags (`opt/bytes.lych`, asked for with `LYCHEE_OPT=+bytes`) run 32 elements in a turn, in two registers, for as long as there are so many, and then 16. Every value of the second half has a register of its own, 24 to 31 and those that the first half leaves free, so both halves are one group as with AVX2: all loads before all stores. A program with more than 16 operations in a turn, or without enough registers, takes 16 at a time.
+Loops over bytes, texts and flags (`opt/bytes.lych`) run 32 elements in a turn, in two registers, for as long as there are so many, and then 16. Every value of the second half has a register of its own, 24 to 31 and those that the first half leaves free, so both halves are one group as with AVX2: all loads before all stores. A program with more than 16 operations in a turn, or without enough registers, takes 16 at a time.
 
 - **The end of a loop.** x86-64 collects the highest bit of each lane in a word; NEON has no such instruction. `shrn` by 4 leaves 4 bits of each lane in 64, which go to a general register; `rbit`, `clz` and a shift by 2 give the lane. For 32 lanes only the question is asked first (`orr`, `umaxp`, `fmov`, `cbnz`), and the loop with 16 finds the place. By LLVM's tables `shrn` and `umaxp` take 2 to 3 cycles from Cortex-A57 to Neoverse V2, and `umaxv` over 16 lanes 4 to 8.
 - **Fewer instructions than the program has.** `better` writes three things in the way of this processor: `min(x, c) == x` is `cmhs`; a choice by a mask is `bsl`, `bit` or `bif`; and a sum of ones where a mask holds adds the mask itself, whose lanes are -1, with `saddlp` and `sadalp`, and is subtracted at the end.
@@ -106,6 +106,7 @@ python3 tests/tools/fuzz_bytes.py --ways arm   loops over bytes, against the loo
 lychee test compiler/arm_tests.lych         encodings, constants, arithmetic, copies, order of memory
 lychee test compiler/arm_crypto_tests.lych  ciphers and long numbers: one path for all keys, no step outside of the buffers
 lychee test compiler/arm_numbers_tests.lych long numbers against std/big, most of all where carries are rare
+python3 tests/tools/vector_pairs.py LYCHEE --arm   every operation of vectors over all pairs of bytes
 lychee test compiler/arm_vec_tests.lych     vectors: random programs with every operation, on words and on bytes
 python3 tests/tools/arm.py --speed          on ARM64: ciphers and matrices, with the instructions for them and without
 ```

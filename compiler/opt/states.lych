@@ -51,6 +51,8 @@ fn states(f ir.Func, paths Paths) bool {
 		ls := loops_on(f, paths) or return changed
 		some := false
 		for l in ls.all {
+			// A loop that is there for the few turns that a better one does not make has depth 0.
+			if f.blocks[l.head].depth == 0 { continue }
 			for v in _flags(f, l, tried) {
 				append(tried, v)
 				grown := _split(f, l, ls.preds, v, room)
@@ -272,7 +274,10 @@ fn _split(f ir.Func, l Loop, preds [][]int, v int, room int) int {
 	// What is reached: places are states and blocks, as in _next.
 	reached := make([]bool, n * (_VALUES + 1))
 	work := make([]int, 0)
-	for p in preds[l.head] {
+	// The first way in is followed first: blocks that states share stand with the state that came to them first.
+	ways := preds[l.head]
+	for k in 0..len(ways) {
+		p := ways[len(ways) - 1 - k]
 		if l.inside[p] { continue }
 		append(work, _entering(g, preds, p, l.head) * n + l.head)
 	}
@@ -341,6 +346,14 @@ fn _split(f ir.Func, l Loop, preds [][]int, v int, room int) int {
 	}
 	for at in 0..len(reached) {
 		if reached[at] { _settle(g, f.blocks[to[at]], at / n, to) }
+	}
+	// A way back from behind the loop asks its first question itself, and so does a block that is nothing but the
+	// way into it. Else that block had two ways in, and stood alone where it can be the end of a turn.
+	for b in 0..n {
+		last := op_last(f.blocks[b])
+		if l.inside[b] || last.op != ir.IR_JMP || last.x < n || (b < l.head && len(f.blocks[b].insts) > 1) { continue }
+		head := f.blocks[last.x].insts
+		if len(head) == 1 && head[0].op == ir.IR_BR { f.blocks[b].insts[len(f.blocks[b].insts) - 1] = copy_inst(head[0], 0) }
 	}
 	reorder(f, order)
 	return max(grown, 0)

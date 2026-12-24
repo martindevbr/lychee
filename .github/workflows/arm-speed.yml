@@ -1,7 +1,7 @@
 name: Speed on ARM64
 
 # Loops over bytes on a real ARM64 processor, before and after: the same compiler and the same
-# program (docs/bench/bytes.lych), without the pass over bytes and with it (LYCHEE_OPT=+bytes), next
+# program (docs/bench/bytes.lych), without the pass over bytes (LYCHEE_OPT=bytes) and with it, next
 # to gcc. By hand: Actions, Speed on ARM64, Run workflow. That button is there once this file is on
 # the default branch; until then a push to a branch speed/... starts it.
 on:
@@ -43,15 +43,16 @@ jobs:
         run: |
           set -e
           chmod +x target/release/lychee
-          LYCHEE_OPT=+bytes target/release/lychee test tests/byte_loops.lych
-          python3 tests/tools/fuzz_bytes.py --seed 31 --cases 800 --ways usual,alone,none
+          target/release/lychee test tests/byte_loops.lych
+          python3 tests/tools/fuzz_bytes.py --seed 31 --cases 800 --ways usual,raw,alone,none
+          python3 tests/tools/vector_pairs.py target/release/lychee
       - name: Nanoseconds for each byte
         run: |
           set -e
           lscpu | grep -E "Model name|^CPU\(s\)|BogoMIPS|L1d|L2"
           B=target/bench; mkdir -p $B
-          LYCHEE_OPT= target/release/lychee build docs/bench/bytes.lych -o $B/before
-          LYCHEE_OPT=+bytes target/release/lychee build docs/bench/bytes.lych -o $B/after
+          LYCHEE_OPT=bytes target/release/lychee build docs/bench/bytes.lych -o $B/before
+          LYCHEE_OPT= target/release/lychee build docs/bench/bytes.lych -o $B/after
           gcc -O2 docs/bench/bytes.c -lm -o $B/gcc2
           gcc -O3 docs/bench/bytes.c -lm -o $B/gcc3
           chmod +x $B/*
@@ -59,3 +60,11 @@ jobs:
             python3 docs/bench/loops.py --bytes before=$B/before after=$B/after "gcc -O2=$B/gcc2" "gcc -O3=$B/gcc3" | tee -a "$GITHUB_STEP_SUMMARY"
             echo >> "$GITHUB_STEP_SUMMARY"
           done
+      - name: Short texts, nanoseconds for a call
+        run: |
+          set -e
+          B=target/bench
+          LYCHEE_OPT=bytes target/release/lychee build docs/bench/short.lych -o $B/short-off
+          LYCHEE_OPT= target/release/lychee build docs/bench/short.lych -o $B/short-on
+          chmod +x $B/short-*
+          python3 docs/bench/short.py off=$B/short-off on=$B/short-on --rounds 9 | tee -a "$GITHUB_STEP_SUMMARY"

@@ -2,6 +2,15 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.35.0
+
+- **Loops over `[]byte`, texts and `[]bool` use vectors again, on x86-64 (AVX2, SSE2) and now on ARM64 (NEON).** They were wrong in 0.33.0: some loops gave false results without a message, so 0.33.1 and 0.34.0 had them off. Who is still on 0.33.0 should update. `LYCHEE_OPT=bytes` turns them off, should a program of yours seem wrong with them: please report it. What is different now:
+  - Everything that the pass takes for granted stands in one place and is asked before the loop.
+  - The compiler runs every loop that got vectors against the loop as written, on some hundred inputs, among them some made for each way that a condition can go, and leaves it as written when anything differs. That holds for loops over ints and floats too. `LYCHEE_OPT=+proof` prints the loops that were turned down.
+  - Every operation is tested over all pairs of bytes on each kind of processor, and an independent review tried to break the pass on x86-64 with more than 70 million calls. It found no wrong result in this version. On ARM64 the tests of the project ran on real processors and in a simulator.
+  - Short texts run in the loop as it was written, after one question: so few turns take about what they took before, up to 1.3 ns more. A search that ends 16 to 19 bytes away in a long text takes longer: up to 2.6 ns on x86-64, up to 7.6 on ARM64. There, counting the words of 16 to 40 bytes takes up to 3 ns more.
+  - Compiling takes a little longer, since every loop with vectors is checked: the compiler itself about 5 to 10%, a program with 270 such loops 1.5 s instead of 0.8.
+
 ## 0.34.0
 
 - **Values that refer to each other are freed.** Parents and children, graphs, lists linked in both directions and handlers that capture their own object no longer stay in memory for good. A search in small steps finds them when the heap grows; nothing is written for it, and the compiler no longer refuses such code (that part of E030 is gone).

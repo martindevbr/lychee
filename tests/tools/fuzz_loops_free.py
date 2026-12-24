@@ -7,7 +7,9 @@ alone, so that the others are unread), every list, also as a stop left it, and e
            [--cases 150] [--jobs 2] [--minutes M] [--settings NAME,NAME] [--dir target/free]
            [--stop] [--no-reduce] [--source SEED]
 
-Settings: base (as released), bytes (+bytes), sse (avx,+bytes), plain (no vectors at all); each is
+Settings: base (as released), sse (what every x86-64 processor has), words (no vectors over bytes),
+plain (none at all), and raw and rawsse, the first two without the check of each loop in the compiler
+(compiler/proof); each is
 compared with none (LYCHEE_OPT=0). Six times as many functions are made as asked for, and those kept
 in which a vector pass took a loop, with a tenth of the others. A difference is made smaller, and
 written to a file with the lists before the call and what came out. Lists do not end where memory
@@ -27,7 +29,8 @@ LITI = ["0", "1", "2", "3", "-1", "5", "7", "8", "16", "31", "32", "63", "100", 
         "0x7FFFFFFF", "0x80000000", "0xFFFFFFFF", "0x7FFFFFFFFFFFFFFF", "0x8000000000000000", "-256", "-7"]
 LITF = ["0.0", "1.0", "0.5", "-1.0", "2.0", "0.1", "1.0e300", "-0.0", "100.0", "1.0e-300"]
 CMP = ['==', '!=', '<', '<=', '>', '>=']
-SETTINGS = {'none': '0', 'base': '', 'bytes': '+bytes', 'sse': 'avx,+bytes', 'plain': 'vectors,bytes'}
+SETTINGS = {'none': '0', 'base': '', 'words': 'bytes', 'sse': 'avx', 'plain': 'vectors,bytes',
+            'raw': 'proof', 'rawsse': 'avx,proof'}
 
 HELPERS = '''
 fn h_digit(b byte) bool { return b >= '0' && b <= '9' }
@@ -73,6 +76,7 @@ class Fn:
         # The loops that most programs have: one or two statements on element i.
         self.plain = self.simple and rng.random() < 0.8
         self.busy = self.plain and rng.random() < 0.25      # the same with much in a turn
+        self.chain = rng.random() < 0.12
         self.vars = {'int': [], 'byte': [], 'bool': [], 'float': []}
         self.loc = []           # names that can be read: (name, type)
         self.beside = ''        # a second counter that goes along
@@ -341,6 +345,40 @@ class Fn:
         if self.p(.5): cond = f"{self.ex('bool', 1)} && {cond}"
         return ('if', cond, [('s', f"{v} += {self.ch('1', '1', self.leaf('byte'))}")], None)
 
+    def machine(self):
+        """A state of several values, each of which leads on to others."""
+        v = self.var(self.ch('int', 'int', 'byte'))
+        some = self.R.sample(['0', '1', '2', '3', '4', '5'], self.ch(2, 3, 4))
+        chain = None
+        for k in reversed(range(len(some))):
+            to = self.ch(some[(k + 1) % len(some)], self.R.choice(some))
+            go = ('if', self.ex('bool', 1), [('s', f"{v} = {to}")] + ([self.bump()] if self.p(.2) else []), [self.bump()] if self.p(.2) else None)
+            chain = [('if', f"{v} == {some[k]}", [go], chain)]
+        return chain[0]
+
+    def web(self):
+        """Two or three values that go from turn to turn and depend on each other."""
+        t = self.ch('int', 'byte', 'bool', 'int')
+        a, b = self.var(t), self.var(self.ch(t, t, 'int', 'bool'))
+        ta, tb = [next(x for x in self.vars if v in self.vars[x]) for v in (a, b)]
+        lines = []
+        cast = {'int': 'int({})', 'byte': 'byte({})', 'bool': '{}', 'float': 'float({})'}
+        num = lambda v, w: f"int({v})" if w != 'bool' else f"h_pick({v}, {self.usual('int')}, {self.usual('int')})"
+        for x, tx, y, ty in ((a, ta, b, tb), (b, tb, a, ta)):
+            c = self.R.random()
+            if tx == 'bool':
+                e = y if ty == 'bool' else f"{num(y, ty)} {self.R.choice(CMP)} {self.usual('int')}"
+                e = self.ch(e, f"{e} && {self.ex('bool', 1)}", f"{self.ex('bool', 1)} || {e}", self.ex('bool', 1), f"{e} != {x}")
+            elif c < .35: e = cast[tx].format(num(y, ty))
+            elif c < .55: e = self.ex(tx, 1)
+            elif c < .75: e = cast[tx].format(f"{self.ch('min', 'max')}({num(x, tx)}, {num(y, ty)})")
+            else: e = cast[tx].format(f"{num(x, tx)} {self.ch('+', '^', '|', '&', '-')} {num(y, ty)}")
+            one = ('s', f"{x} = {e}")
+            if self.p(.45): one = ('if', self.ch(self.ex('bool', 1), f"{num(y, ty)} {self.R.choice(CMP)} {self.usual('int')}"), [one], None)
+            lines.append(one)
+        if self.p(.3): self.R.shuffle(lines)
+        return ('seq', lines)
+
     def leave(self):
         c = self.R.random()
         return ('s', 'break' if c < .55 else self.stepc + 'continue' if c < .85 else 'RETURN')
@@ -348,6 +386,7 @@ class Fn:
     def stmt(self, inner=0):
         c = self.R.random()
         if c < (.12 if self.plain else .05): return self.state()
+        if c < (.125 if self.plain else .055): return self.machine() if self.p(.5) else self.web()
         if c < (.15 if self.plain else .06): return self.capped()
         if c < (.25 if self.plain else .08): return self.count()
         if c < .30: return self.bump()
@@ -363,7 +402,7 @@ class Fn:
             cond = self.ex('bool', max(1, self.edep()))
             sv = list(self.loc)
             b = [self.leave()] if self.p(.3) else self.block(inner + 1, self.ch(1, 1, 1, 2, 2))
-            if self.p(.1) and b[-1][0] == 's' and b[-1][1].split('\n')[-1] not in ('break', 'continue', 'RETURN'): b.append(self.leave())
+            if self.p(.1) and b and b[-1][0] == 's' and b[-1][1].split('\n')[-1] not in ('break', 'continue', 'RETURN'): b.append(self.leave())
             self.loc = list(sv)
             el = self.block(inner + 1, self.ch(1, 1, 2)) if self.p(.25) else None
             self.loc = sv
@@ -379,6 +418,10 @@ class Fn:
         return self.bump()
 
     def block(self, inner, n):
+        if inner == 0 and self.chain:
+            made = [self.machine() if self.p(.25) else self.web()] + [self.stmt(1) for _ in range(n - 1)]
+            if self.p(.5): made.append(made.pop(0))
+            return made
         if self.busy and inner == 0 and self.flav in ('int', 'float') and self.p(.6):
             # Several values gathered beside a store.
             made = [self.count(), self.count(), self.store()]
@@ -629,6 +672,8 @@ fn make_env(seed int, limit bool, uses int) Env {
 	if w == 3 { n = [0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 96, 97, 128][rnd(r, 18)] }
 	// Counts that leave what a byte holds.
 	if w == 4 && rnd(r, 3) == 0 { n = 250 + rnd(r, 500) }
+	// Bit 10: no loop in a loop, so that a long list does not take long.
+	if uses >> 10 & 1 == 1 && rnd(r, 120) == 0 { n = 65000 + rnd(r, 3000) }
 	c := byte([97, 32, 0, 1, 255, 128, 127, 98, 48, 2][rnd(r, 10)])
 	xs := mkb(r, n, rnd(r, 9), c)
 	ys := mkb(r, near(r, n) * (uses & 1), rnd(r, 9), c)
@@ -660,6 +705,8 @@ fn make_env(seed int, limit bool, uses int) Env {
 	e := [n, n, n, n, n - 1, n + 1, 0, -3, 40, n - 16, rnd(r, n + 1), n + 3][rnd(r, 12)]
 	k := [0, 1, 1, 2, 3, 7, 16, 32, 63, 64, -1, 97, 200, 255, 256, 300, n, n - 1][rnd(r, 18)]
 	if rnd(r, 12) == 0 { k = pick_int(r) }
+	// Counts and sums that go over one of these on the way.
+	if rnd(r, 12) == 0 { k = [65025, 65280, 65535, 0xFFFFFFFF, 0x7FFFFFFF, 1 << 53, 0x7FFFFFFFFFFFFFFF, 1 << 62][rnd(r, 8)] - rnd(r, 400) }
 	if limit {
 		if rnd(r, 2) == 0 {
 			e = 0x7FFFFFFFFFFFFFFF - [0, 0, 1, 2, 15, 16, 31, 32][rnd(r, 8)]
@@ -734,6 +781,14 @@ fn drive(name str, f fn(Env) int, limit bool, cases int, base int, uses int) {
 '''
 
 
+def nested(b, inside=False):
+    for s in b:
+        if s[0] == 'loop' and (inside or nested(s[2], True)): return True
+        if s[0] == 'seq' and nested(s[1], inside): return True
+        if s[0] == 'if' and (nested(s[2], inside) or nested(s[3] or [], inside)): return True
+    return False
+
+
 def source(fs, cases):
     """fs: (name, body, limit, base, returns)"""
     o, m = ['import "std/math"\n' + HELPERS], []
@@ -744,6 +799,7 @@ def source(fs, cases):
             o.append(f"fn r{nm}(e Env) int {{\n\te.res = str({nm}(e))\n\treturn 0\n}}")
             uses = sum(1 << k for k, l in enumerate(LISTS) if f"\t{l} := e.{l.split('.')[0]}\n" in o[-2])
             if 'st.fs' in o[-2]: uses |= 4
+            if not nested(body): uses |= 1024
             m.append(f"\tdrive(\"{nm}\", r{nm}, {'true' if limit else 'false'}, {cases}, {base}, {uses})")
     return '\n'.join(o) + DRIVER + "\nfn main() {\n" + '\n'.join(m) + "\n}\n"
 
@@ -793,11 +849,12 @@ class Runner:
         return [p for p, q in zip(x.split('\n'), y.split('\n')) if p != q] or ([y[-300:]] if x != y else [])
 
     def choose(self, fs, tag):
-        """The functions with a loop that a vector pass took, and a tenth of the others."""
+        """The functions with a loop that a vector pass took, whether or not the check in the compiler left it
+        its vectors, and a tenth of the others."""
         path = os.path.join(self.dir, f"{tag}.lych")
         with open(path, 'w', newline='\n') as f:
             f.write(source(fs, self.cases))
-        r = subprocess.run([self.lychee, 'opt', path], capture_output=True, text=True, errors='replace', env=dict(os.environ, LYCHEE_OPT='+bytes'), timeout=120)
+        r = subprocess.run([self.lychee, 'opt', path], capture_output=True, text=True, errors='replace', env=dict(os.environ, LYCHEE_OPT='proof'), timeout=120)
         took = {x.group(1) for x in re.finditer(r"^fn r?(f\d+)_\d+\(.*?^}", r.stdout, re.M | re.S) if '\n    vectors 0:' in x.group(0)}
         self.took += len(took)
         return [f for k, f in enumerate(fs) if f[0] in took or k % 10 == 0]
@@ -900,7 +957,7 @@ def main():
     ap.add_argument('--cases', type=int, default=150)
     ap.add_argument('--jobs', type=int, default=2)
     ap.add_argument('--minutes', type=float, default=0)
-    ap.add_argument('--settings', default='base,bytes,sse')
+    ap.add_argument('--settings', default='base,sse')
     ap.add_argument('--dir', default=os.path.join('target', 'free'))
     ap.add_argument('--stop', action='store_true', help='stop at the first difference')
     ap.add_argument('--no-reduce', action='store_true')

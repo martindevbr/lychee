@@ -17,9 +17,9 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-# The first ones have loops with vectors over words and, with +bytes, over bytes. `sums` turns off both,
+# The first ones have loops with vectors over words and over bytes. `sums` turns off both,
 # which is why it is named last.
-OFF = ["+bytes", "avx,+bytes", "vectors,+bytes", "", "guards,+bytes", "guards,ranges,+bytes", "strides,unroll,+bytes", "states,+bytes", "sums", "sums,vectors,states,strides"]
+OFF = ["", "avx", "vectors", "bytes", "guards", "guards,ranges", "strides,unroll", "states", "sums", "sums,vectors,states,strides"]
 
 HEAD = '''struct Call {
 	which int

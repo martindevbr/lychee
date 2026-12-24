@@ -103,7 +103,20 @@ class Gen:
         smallest or largest float, whose program may go back to its first turn."""
         r = self.r
         x = lambda names: "%s[%s]" % (self.list(names), r.choice(["i", "i", "i", self.index()]))
-        if r.random() < 0.4:
+        # Said the other way around, so that a NaN takes the place of what was gathered.
+        turned = lambda e: r.choice(["if !(fhi > %s) { fhi = %s }", "if !(flo < %s) { flo = %s }"]) % (e, e)
+        k = r.random()
+        if k < 0.12:
+            # Alone, as most people write it: this one surely gets vectors.
+            e = "%s[i]" % r.choice(FLOATS)
+            return [r.choice(["fhi = max(fhi, %s)", "fhi = max(%s, fhi)", "flo = min(flo, %s)", "flo = min(%s, flo)"]) % e if r.random() < 0.6 else turned(e)]
+        if k < 0.3:
+            # What the last turn leaves for the code behind the loop, and the smallest and largest over a
+            # start on the other side of zero.
+            body = [r.choice(["g = %s" % x(FLOATS), "g = %s" % self.f(1), "e = %s" % x(INTS), "e = %s ^ %s" % (x(INTS), x(INTS)), "fhi = max(fhi, %s)" % x(FLOATS), "flo = min(flo, %s)" % x(FLOATS), turned(x(FLOATS)), turned(x(FLOATS)), "low = max(low, %s)" % x(INTS), "if %s > low { low = %s }" % ((x(INTS),) * 2)]) for _ in range(r.choice([1, 2, 2]))]
+            if r.random() < 0.5:
+                body.append("%s = %s" % (x(FLOATS), self.f(1)))
+        elif k < 0.55:
             body = ["w = %s %s %s" % (x(INTS), r.choice("+-"), x(INTS)) for _ in range(r.choice([1, 1, 2]))]
             if r.random() < 0.4:
                 body.append(r.choice(["w += 1", "if %s > m { count += 1 }" % x(INTS), "%s[i] = 5" % self.list(INTS), "if %s > hi { hi = 3 }" % x(INTS)]))
@@ -119,7 +132,7 @@ class Gen:
         r = self.r
         body = []
         several = r.random() < 0.5
-        owed = r.random() < 0.25
+        owed = r.random() < 0.35
         if owed:
             several = True
             body = self.debts()
@@ -155,13 +168,16 @@ class Gen:
             used = sorted(set(re.findall(r"(\w+(?:\.\w|\[\d\])?)\[(?=i|m)", " ".join(body))))
             look = ["\tif %s || from < %d { return }" % (" || ".join("to > len(%s)" % x for x in used + ["a"]), r.choice([0, 1, 9]))]
         lines = ["fn f%d(a []float, b []float, c []float, x []int, y []int, z []int, k float, m int, n int, out []int, h Call, fg [][]float, ig [][]int, from int, to int) {" % k,
-                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tw := 0", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
+                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tw := 0", "\tg := 0.5", "\te := 7", "\tlow := -9000", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
         lines += look
         if r.random() < (0.6 if look else 0.2):
             lines += ["\ti := %s" % lo, "\twhile i < %s {" % hi] + ["\t\t" + b for b in body] + ["\t\ti += 1", "\t}"]
         else:
             lines += ["\tfor i in %s..%s {" % (lo, hi)] + ["\t\t" + b for b in body] + ["\t}"]
-        return "\n".join(lines + ["\tappend(out, lo)", "\tappend(out, hi)", "\tappend(out, count)", "\tappend(out, total)", "\tappend(out, least)", "\tappend(out, most)", "\tappend(out, bits(flo))", "\tappend(out, bits(fhi))", "}"])
+        if r.random() < 0.2:
+            # In a small function of its own, which comes into this one: the only way to vectors for some.
+            lines += [r.choice(["\tfhi = top(%s, fhi)", "\tflo = low_of(%s, flo)", "\tfhi = top_turned(%s, fhi)"]) % r.choice(FLOATS)]
+        return "\n".join(lines + ["\tappend(out, lo)", "\tappend(out, hi)", "\tappend(out, count)", "\tappend(out, total)", "\tappend(out, least)", "\tappend(out, most)", "\tappend(out, bits(flo))", "\tappend(out, bits(fhi))", "\tappend(out, bits(g))", "\tappend(out, e)", "\tappend(out, low)", "}"])
 
 
 HEAD = '''import "std/math"
@@ -187,12 +203,14 @@ fn next(s int) int {
 }
 
 fn floats(n int, s int) []float {
+	// Many that are odd in some lists: NaN, and zeros of both signs.
+	seldom := [11, 11, 3, 400][s % 4]
 	odd := [0.0, -0.0, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 1e308, 5e-324, -2.5]
 	out := make([]float, n)
 	for i in 0..n {
 		s = next(s)
 		v := s / 7
-		if v % 11 == 0 { out[i] = odd[v / 11 % 8] } else { out[i] = float(v % 2000 - 1000) / 8.0 }
+		if v % seldom == 0 { out[i] = odd[v / 400 % 8] } else { out[i] = float(v % 2000 - 1000) / 8.0 }
 	}
 	return out
 }
@@ -228,6 +246,21 @@ fn fill(c Call) {
 	if c.same & 1 == 1 { c.b = c.a }
 	if c.same & 2 == 2 { c.c = c.b }
 	if c.same & 4 == 4 { c.y = c.x }
+}
+
+fn top(xs []float, m float) float {
+	for i in 0..len(xs) { m = max(m, xs[i]) }
+	return m
+}
+
+fn low_of(xs []float, m float) float {
+	for i in 0..len(xs) { m = min(m, xs[i]) }
+	return m
+}
+
+fn top_turned(xs []float, m float) float {
+	for i in 0..len(xs) { if !(m > xs[i]) { m = xs[i] } }
+	return m
 }
 
 fn bits(x float) int {
@@ -288,7 +321,7 @@ def main():
     a = ap.parse_args()
     work = os.path.join(ROOT, "target", "fuzz_vectors")
     os.makedirs(work, exist_ok=True)
-    bad = calls = stopped = 0
+    bad = calls = stopped = few = faults = 0
     took = {}
     for start in range(0, a.cases, a.batch):
         rng = random.Random(a.seed * 1000003 + start)
@@ -296,7 +329,9 @@ def main():
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(program(rng, min(a.batch, a.cases - start)))
         outs, differs = [], False
-        ways = [("", {}), ("avx", {}), ("vectors", {})]
+        # VPROOF=off: without the check of each loop in the compiler, to test the pass alone.
+        usual = "proof" if os.environ.get("VPROOF") == "off" else ""
+        ways = [(usual, {}), (("avx," + usual).strip(","), {}), ("vectors", {})]
         if a.interp:
             ways.append(("", {"LYCHEE_INTERP": "1"}))
         for opt, extra in ways:
@@ -324,7 +359,16 @@ def main():
                 ways.append((name, {}))
                 outs.append(out.splitlines())
         for name, opt, target in [("usual", "", []), ("avx", "avx", [])] + [("arm64", "", ["--target", "linux-arm64"])] * a.arm:
-            code = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": opt}).stdout
+            c = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": (opt + ",+proof").strip(",")})
+            code = c.stdout
+            for line in c.stderr.splitlines() if name == "usual" else []:
+                # What the check in the compiler finds is a fault of the pass, though the program is right.
+                if line.startswith("proof: ") and (" inputs " in line or "made no turn" in line):
+                    few += 1
+                elif line.startswith("proof: ") and usual == "":
+                    faults += 1
+                    differs = True
+                    print("%s: %s" % (path, line[:400]))
             took[name] = took.get(name, 0) + sum("\n    vectors 0:" in x for x in re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S))
         calls += len(outs[0])
         stopped += sum(not l.endswith(" -") for l in outs[0])
@@ -341,6 +385,10 @@ def main():
         if not a.keep and not differs:
             os.remove(path)
     print("seed %d: %d loops, with vectors %s, %d calls, %d of them stopped with an error: %s" % (a.seed, a.cases, ", ".join("%d %s" % (n, w) for w, n in took.items()), calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    if few or faults:
+        print("the check in the compiler turned down %d loops for want of inputs, and %d as wrong" % (few, faults))
+    if faults:
+        sys.exit(1)
     for way, n in took.items():
         if a.cases >= 200 and n * 8 < a.cases:
             sys.exit("too few with vectors: " + way)

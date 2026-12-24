@@ -1,0 +1,246 @@
+// Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs.
+//
+// A pass that puts another form in front of a loop shows here that it did not go wrong. The form as
+// written and the new one start with the same registers and the same memory, and must
+// leave the loop to the same block with the same registers that something still reads, the same memory,
+// or stop at the same place with the same message. A difference is a fault of the pass, and then the loop
+// stays as it was written: a mistake costs speed and no wrong result.
+//
+// This package uses nothing but the intermediate form, and nothing of the passes. What it finds
+// out about a function (facts.lych) it reads from the instructions itself.
+
+import "std/host"
+import "../ir"
+
+// Inputs of their own that the loop runs on, those on which the new form has to have done something, and how
+// often to try for them; three times that when some have come.
+const PR_ENOUGH = 160
+const PR_WORDS = 110
+const PR_LEAST = 16
+// Different choices among them. A loop that seldom comes to its vectors, because two places in one list must
+// lie apart in a certain way, has shown little when it has shown nothing wrong.
+const PR_KINDS = 16
+const PR_TRIES = 1200
+const PR_STEPS = 6000
+// Steps in all, after which the least number of inputs will do.
+const PR_ALL_STEPS = 400000
+
+// A copy of a function, to compare with later. It shares nothing that a pass changes.
+fn keep(f ir.Func) ir.Func {
+	blocks := make([]ir.Block, 0)
+	for b in f.blocks {
+		insts := map(b.insts, i => ir.Inst{op: i.op, sub: i.sub, d: i.d, a: i.a, b: i.b, c: i.c, x: i.x, y: i.y, args: i.args, at: i.at})
+		append(blocks, ir.Block{insts: insts, depth: b.depth, cold: b.cold})
+	}
+	return ir.Func{name: f.name, params: f.params, blocks: blocks, nv: f.nv, kinds: f.kinds, vecs: f.vecs[..]}
+}
+
+// One loop of the function as it was: its first block, and which blocks belong to it.
+struct Subject {
+	head int
+	inside []bool
+}
+
+// Compares the loops of `old` with those of `new`, whose blocks have the same numbers, with others behind
+// them. For each loop "" or what is wrong.
+fn compare(old ir.Func, new ir.Func, loops []Subject) []str {
+	living := living(old)
+	entries := map(loops, l => _entry(old, new, l))
+	out := make([]str, 0)
+	for k, l in loops { append(out, _loop(old, new, l, living, entries, loops, entries[k])) }
+	return out
+}
+
+fn _last(f ir.Func, b int) ir.Inst {
+	insts := f.blocks[b].insts
+	return insts[len(insts) - 1]
+}
+
+// The block that ways into the loop lead to now, or -1 when they differ.
+fn _entry(old ir.Func, new ir.Func, l Subject) int {
+	found := -1
+	for b in 0..len(old.blocks) {
+		if l.inside[b] { continue }
+		p := _last(old, b)
+		q := _last(new, b)
+		if p.op != q.op { return -1 }
+		for side in 0..2 {
+			from := p.x
+			to := q.x
+			if side == 1 {
+				if p.op != ir.IR_BR { continue }
+				from = p.y
+				to = q.y
+			}
+			if (p.op != ir.IR_BR && p.op != ir.IR_JMP) || from != l.head { continue }
+			if found >= 0 && found != to { return -1 }
+			found = to
+		}
+	}
+	return found
+}
+
+// One loop that is looked at.
+struct _Run {
+	old ir.Func
+	new ir.Func
+	living Living
+	head int
+	// where the new form begins, and where the other loops do
+	entry int
+	entries []int
+	loops []Subject
+	// the blocks behind the loop, in the old and in the new form
+	outs []bool
+	new_outs []bool
+	floats bool
+	cover Cover
+	steps int
+	// inputs that came to the vectors, inputs that ran in the loop, and those of them of their own
+	used int
+	ran int
+	runs int
+}
+
+fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loops []Subject, entry int) str {
+	if entry < 0 { return "its start is not found" }
+	size := 8
+	floats := false
+	for b, blk in old.blocks {
+		if !l.inside[b] { continue }
+		for i in blk.insts {
+			if (i.op == ir.IR_LOAD || i.op == ir.IR_STORE) && i.sub == ir.IS_B1 { size = 1 }
+			// A list that the loop itself looks up, or a field: no input has one, so each turn that comes there would
+			// be left out of the comparison, and with it what goes wrong before.
+			if i.op == ir.IR_LOAD && (i.sub == ir.IS_REF || i.sub == ir.IS_OBJ || i.sub == ir.IS_D4) { return "the loop reads something that is not known here" }
+			if i.op == ir.IR_BIN && i.sub >= ir.IB_FADD { floats = true }
+			if i.op == ir.IR_UN && i.sub >= ir.IU_FNEG && i.sub <= ir.IU_SQRT { floats = true }
+		}
+	}
+	outs := map(l.inside, x => !x)
+	new_outs := make([]bool, len(new.blocks))
+	for b, x in outs { new_outs[b] = x }
+	for k, e in entries {
+		if e >= 0 && e != entry { new_outs[e] = true }
+	}
+	s := inputs(facts(old, l.inside, l.head), living, size, floats)
+	run := (f ir.Func, g ir.Func) => _Run{old: f, new: g, living: living, head: l.head, entry: entry, entries: entries, loops: loops, outs: outs, new_outs: new_outs, floats: floats, cover: cover(f, l.inside, l.head)}
+	if small := smaller(old, new, l.inside, s.known, large_limits(s), starts_of(s), ends_of(s), size) {
+		f := sm_function(small, old)
+		wrong := _tried(run(f, sm_function(small, new)), inputs(facts(f, l.inside, l.head), living, size, floats))
+		// When the smaller numbers leave too few turns for the vectors, the loop runs with the numbers that it has.
+		if find(wrong, " inputs ") < 0 && !starts_with(wrong, CV_NONE) { return wrong }
+	}
+	return _tried(run(old, new), s)
+}
+
+// Compares the two forms on inputs until enough has been seen: "" or what is wrong.
+fn _tried(r _Run, s Inputs) str {
+	// Words take part in less that can go wrong: no value is one of 256.
+	enough := PR_ENOUGH
+	if s.size == 8 { enough = PR_WORDS }
+	tried := 0
+	fits := 0
+	while (tried < PR_TRIES || (len(s.good) > 0 && tried < 3 * PR_TRIES)) && (r.runs < enough + planned(s) || r.used < PR_LEAST || len(s.good) < PR_KINDS) {
+		tried += 1
+		// Long lists that could not be made shorter: then fewer inputs.
+		if r.steps > PR_ALL_STEPS && r.used >= PR_LEAST && len(s.good) >= PR_KINDS { break }
+		m := made_up(s) or continue
+		fits += 1
+		wrong := _compared_on(r, s, m, true)
+		if wrong != "" { return wrong }
+	}
+	if r.used < PR_LEAST || len(s.good) < PR_KINDS { return "of ${tried} inputs ${fits} could come to the loop, ${r.runs} ran in it, ${r.used} came to the new form (${len(s.good)} kinds)${failed_most(s)}" }
+	// Then inputs for each way that a condition can go.
+	while true {
+		k := cv_next(r.cover)
+		if k < 0 { break }
+		m := made_again(s) or continue
+		cv_aim(s, r.cover, m, k, PR_STEPS)
+		wrong := _compared_on(r, s, m, false)
+		if wrong != "" { return wrong }
+	}
+	return cv_missing(r.cover)
+}
+
+// Runs both forms from m: "" or what differs. `other_end` allows another end for a run that stopped.
+fn _compared_on(r _Run, s Inputs, m Machine, other_end bool) str {
+	old := r.old
+	q := Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw, halves: dice(s, 2) == 0}
+	limit := PR_STEPS + 60 * max(max_of(s.lens), s.longest)
+	m.points = r.cover.points
+	how := mc_run(m, old, r.head, r.outs, limit)
+	// Lists cost as well, to be made and compared.
+	r.steps += m.steps + len(m.mem) / 4
+	if other_end && how == MD_STOPPED && end_before(s, m) {
+		// It ran to the end of a list, and what it leaves behind is not seen then. So once more, with an
+		// end that it comes to.
+		for v in s.last_ends { q.regs[v] = s.value[v] }
+		m = Machine{regs: q.regs[..], mem: q.mem[..], room: m.room, raw: m.raw, points: r.cover.points}
+		how = mc_run(m, old, r.head, r.outs, limit)
+		r.steps += m.steps
+	}
+	if how == MD_UNKNOWN { return "the loop has something that is not known here" }
+	if how == MD_OUTSIDE || how == MD_ENDLESS { return "" }
+	r.ran += 1
+	if !s.again { r.runs += 1 }
+	for _ in old.nv..r.new.nv { append(q.regs, 0x5A5A5A5A5A5A) }
+	start := q.regs[..old.nv]
+	new_how := mc_run(q, r.new, r.entry, r.new_outs, 2 * limit)
+	if new_how == MD_UNKNOWN { return "the new form has something that is not known here" }
+	if new_how == MD_OUTSIDE && q.unsure { return "" }
+	if new_how == MD_LEFT {
+		for k, e in r.entries {
+			if q.at == e && e != r.entry { q.at = r.loops[k].head }
+		}
+	}
+	if new_how != how || q.at != m.at || q.what != m.what { return "it ends as ${_end(new_how, q)} and not as ${_end(how, m)}${_told(s, start)}" }
+	at := _differs(q.mem, m.mem, r.floats)
+	if at >= 0 { return "the word at ${at} is ${mem_get64(q.mem, at)} and not ${mem_get64(m.mem, at)}${_told(s, start)}" }
+	if how == MD_LEFT {
+		for v in 0..old.nv {
+			if q.regs[v] == m.regs[v] || !lives(r.living, m.at, v) { continue }
+			if r.floats && _nan(q.regs[v]) && _nan(m.regs[v]) { continue }
+			return "v${v} is ${q.regs[v]} and not ${m.regs[v]}${_told(s, start)}"
+		}
+	}
+	if q.turns > 0 {
+		r.used += 1
+		if !contains(s.good, s.began) { append(s.good, s.began) }
+		cv_note(r.cover, m, q, start, r.ran, s.began)
+	}
+	return ""
+}
+
+// The first word that differs, or -1. The bits of a NaN are nobody's business.
+fn _differs(a []byte, b []byte, floats bool) int {
+	if a == b { return -1 }
+	at := 0
+	while at + 8 <= len(a) {
+		x := mem_get64(a, at)
+		y := mem_get64(b, at)
+		if x != y && !(floats && _nan(x) && _nan(y)) { return at }
+		at += 8
+	}
+	return -1
+}
+
+fn _nan(v int) bool {
+	return v & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000
+}
+
+fn _end(how int, m Machine) str {
+	if how == MD_LEFT { return "a way to b${m.at}" }
+	if how == MD_STOPPED { return "a stop at ${ir.at(m.at)}" }
+	if how == MD_OUTSIDE { return "an access outside of the lists" }
+	return "a loop without end"
+}
+
+// The registers that the loop started with.
+fn _told(s Inputs, start []int) str {
+	parts := make([]str, 0)
+	for r, v in start {
+		if s.have[r] && len(parts) < 24 { append(parts, "v${r} = ${v}") }
+	}
+	return ", from ${join(parts, ", ")}"
+}

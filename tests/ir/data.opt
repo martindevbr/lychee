@@ -446,21 +446,30 @@ b3:
     v64 = 0
     v68 = load len [v9]
     v69 = load buf [v9 + 16]
-    jmp b8
-b4:  ; depth 1
-    v70 = load8 [v69 + v64*1]
-    if v70 Eq 97 then b6 else b5
-b5:  ; depth 1
-    if v70 Eq 101 then b6 else b7
-b6:  ; depth 1
-    v63 = addo(5) v63, 1
-    jmp b7
+    v104 = sub v68, v64
+    if v104 Lt 16 then b11 else b4
+b4:
+    if v64 Ugt 2305843009213693952 then b11 else b5
+b5:
+    if v63 Gt 4611686018427387904 then b11 else b6
+b6:
+    v106, err v63 = vectors 0(v64, v68, v69, v63)
+    v64 = v106
+    jmp b11
 b7:  ; depth 1
-    v64 = add v64, 1
-    jmp b8
+    v70 = load8 [v69 + v64*1]
+    if v70 Eq 97 then b9 else b8
 b8:  ; depth 1
-    if v64 Ult v68 then b4 else b9
-b9:
+    if v70 Eq 101 then b9 else b10
+b9:  ; depth 1
+    v63 = addo(5) v63, 1
+    jmp b10
+b10:  ; depth 1
+    v64 = add v64, 1
+    jmp b11
+b11:  ; depth 1
+    if v64 Ult v68 then b7 else b12
+b12:
     v11 = call __itoa(v63)
     v74 = call __cat3(0, v61, v11, 0)
     release? v61
@@ -517,11 +526,11 @@ b9:
     v41 = call best(v40)
     release? v40
     v42 = v41
-    if v41 Ne 0 then b11 else b10
-b10:
+    if v41 Ne 0 then b14 else b13
+b13:
     v42 = static 10
-    jmp b11
-b11:
+    jmp b14
+b14:
     v92 = call __cat3(0, v89, v42, 0)
     release? v89
     release? v42
@@ -540,8 +549,9 @@ b11:
     release? v100
     call __println(v103)
     ret
+    vectors 0: 0 = const 0 0 0; 1 = load 0 0 0; 2 = const 7016996765293437281 0 0; 3 = equal8 1 2 0; 4 = const 7306357456645743973 0 0; 5 = equal8 1 4 0; 6 = or 3 5 0; 7 = const 72340172838076673 0 0; 8 = and 6 7 0; 9 = sum8 0 8 0
 }
 
-; homes: v1=rbx v3=rax v4=rax v5=rax v53=r9 v55=rdx v56=r8 v6=rsi v58=rsi v7=r8 v61=rdi v9=rax v63=rcx v64=rdx v68=r8 v69=rax v70=r9 v11=rsi v74=rbp v13=r8 v77=rsi v15=rax v16=rdi v80=rbp v18=r8 v83=rsi v21=rax v22=rax v23=rcx v24=rdx v25=rbx v86=rdi v27=rbx v28=rsi v29=rax v30=rax v31=rax v32=rax v33=rax v34=rbx v35=r8 v89=rsi v37=rcx v38=rdx v39=rbx v40=rdi v41=rax v42=rbx v92=rdi v45=r8 v95=rbx v47=rsi v98=r8 v99=r9 v100=rdi v103=rax
+; homes: v1=rbx v3=rax v4=rax v5=rax v53=r9 v55=rdx v56=r8 v6=rsi v58=rsi v7=r8 v61=rdi v9=rax v63=rcx v64=rdx v68=r8 v69=rax v104=r9 v106=rdx v70=r9 v11=rsi v74=rbp v13=r8 v77=rsi v15=rax v16=rdi v80=rbp v18=r8 v83=rsi v21=rax v22=rax v23=rcx v24=rdx v25=rbx v86=rdi v27=rbx v28=rsi v29=rax v30=rax v31=rax v32=rax v33=rax v34=rbx v35=r8 v89=rsi v37=rcx v38=rdx v39=rbx v40=rdi v41=rax v42=rbx v92=rdi v45=r8 v95=rbx v47=rsi v98=r8 v99=r9 v100=rdi v103=rax
 ; stack slots: 0
 

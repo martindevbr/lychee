@@ -1,0 +1,493 @@
+// What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and
+// inputs that are made for a way that seldom comes.
+//
+// Random elements hardly ever hold a '*' with a '/' behind it. So an input is taken through the loop as
+// written, and in some of its turns each condition gets the outcome that leads to the place in question: the
+// element that it looks at is changed to one with which it and all conditions before it in this turn come
+// out as wanted. What the two forms do with such an input is then compared like with any other.
+
+import "../ir"
+
+// In so many inputs each outcome must have come in a turn of the vectors, and so many tries it gets.
+const CV_SEEN = 4
+const CV_TRIES = 60
+// An outcome that so many tries showed to be none, and no try to be one, cannot come: `c > 122` in a turn
+// that goes on for letters only.
+const CV_NEVER = 10
+// So many inputs are made for each outcome, whether it came by itself or not: first some with it in many turns,
+// then some with it in one turn alone, where vectors begin or end.
+const CV_MANY = 2
+const CV_ALWAYS = 12
+// And so many for all outcomes of a loop at least.
+const CV_ALL = 48
+const CV_CHAIN = 8
+const CV_NONE = "the vectors made no turn"
+// Turns of an input that are looked at.
+const CV_TURNS = 400
+
+// An outcome: that instruction `at` of block `b`, a branch or a comparison that gives a number, comes out as
+// `yes` says.
+struct Outcome {
+	b int
+	at int
+	yes bool
+	// It need not come in a turn of the vectors: it leaves the loop, or says which of two numbers is the larger one.
+	free bool
+	// inputs in which the vectors made a turn with it
+	seen int
+	// the last of them
+	last int
+	// tries in which a whole turn had it, and those in which no element at all would do, by constants alone
+	hit int
+	never int
+	tries int
+}
+
+struct Cover {
+	f ir.Func
+	head int
+	inside []bool
+	outcomes []Outcome
+	// for each block and instruction the number of its first outcome, or -1; "no" comes first, then "yes"
+	points [][]int
+	// for each outcome the blocks from which a turn may still come to it
+	before [][]bool
+	// for each choice that came to the vectors, from which turn to which they went
+	spans map[int][]int
+	// how many inputs are made for each outcome
+	always int
+	// 0 to 255
+	any_byte []int
+}
+
+fn cover(f ir.Func, inside []bool, head int) Cover {
+	c := Cover{f: f, head: head, inside: inside, spans: make(map[int][]int)}
+	for v in 0..256 { append(c.any_byte, v) }
+	loaded := _from_elements(f, inside)
+	for b, blk in f.blocks {
+		some := make([]int, 0)
+		if inside[b] {
+			for k, i in blk.insts {
+				some_op := i.op == ir.IR_BIN && (i.sub == ir.IB_SET || i.sub == ir.IB_FSET)
+				which := i.op == ir.IR_BIN && (i.sub == ir.IB_MIN || i.sub == ir.IB_MAX || i.sub == ir.IB_FMIN || i.sub == ir.IB_FMAX)
+				if (i.op != ir.IR_BR || i.x == i.y) && !some_op && !which {
+					append(some, -1)
+					continue
+				}
+				// Nothing to try where no element has a part in it: the end of the turns.
+				leaves := i.op == ir.IR_BR && inside[i.x] != inside[i.y]
+				if (which || leaves) && !_is_of(loaded, i.a) && !_is_of(loaded, i.b) {
+					append(some, -1)
+					continue
+				}
+				append(some, len(c.outcomes))
+				for side in 0..2 {
+					o := Outcome{b: b, at: k, yes: side == 1, last: -1, free: which}
+					if i.op == ir.IR_BR {
+						to := i.y
+						if o.yes { to = i.x }
+						o.free = !inside[to]
+					}
+					append(c.outcomes, o)
+				}
+			}
+		}
+		append(c.points, some)
+	}
+	c.always = max(CV_ALWAYS, CV_ALL / max(len(c.outcomes), 1))
+	for o in c.outcomes { append(c.before, _leading_to(c, o.b)) }
+	return c
+}
+
+// The registers that the loop makes of elements.
+fn _from_elements(f ir.Func, inside []bool) []bool {
+	out := make([]bool, f.nv)
+	for _ in 0..3 {
+		for b, blk in f.blocks {
+			if !inside[b] { continue }
+			for i in blk.insts {
+				if i.op == ir.IR_LOAD || ((i.op == ir.IR_MOV || i.op == ir.IR_BIN || i.op == ir.IR_UN) && (_is_of(out, i.a) || (i.op == ir.IR_BIN && _is_of(out, i.b)))) { out[i.d] = true }
+			}
+		}
+	}
+	return out
+}
+
+fn _is_of(some []bool, v int) bool {
+	return ir.is_reg(v) && some[ir.num(v)]
+}
+
+// The blocks of a turn that may lead to block `to`.
+fn _leading_to(c Cover, to int) []bool {
+	out := make([]bool, len(c.f.blocks))
+	out[to] = true
+	changed := to != c.head
+	while changed {
+		changed = false
+		for b, blk in c.f.blocks {
+			if !c.inside[b] || out[b] { continue }
+			i := blk.insts[len(blk.insts) - 1]
+			for x in [i.x, i.y] {
+				if i.op != ir.IR_BR && (i.op != ir.IR_JMP || x != i.x) { continue }
+				if x == c.head || !out[x] { continue }
+				out[b] = true
+				changed = true
+			}
+		}
+	}
+	return out
+}
+
+// Notes what the loop as written did in the turns that the vectors of the other run made. Both began with `start`.
+fn cv_note(c Cover, old Machine, new Machine, start []int, run int, seed int) {
+	first := 1 << 62
+	last := -1
+	for x in new.spans {
+		if x[0] >= len(start) { continue }
+		first = min(first, wrapping_sub(x[1], start[x[0]]))
+		last = max(last, wrapping_sub(x[2], start[x[0]]))
+	}
+	if last > 0 && last > ((c.spans[seed] or [0, 0])[1]) { c.spans[seed] = [first, last] }
+	for w in old.ways {
+		o := c.outcomes[w & 0xFFFFFF]
+		if o.last == run { continue }
+		turn := w >> 24
+		for s in new.spans {
+			if s[0] >= len(start) { continue }
+			at := wrapping_add(start[s[0]], turn)
+			if at >= s[1] && at < s[2] {
+				o.last = run
+				o.seen += 1
+				break
+			}
+		}
+	}
+}
+
+// The outcome that is to be tried next, or -1 when enough was seen of all.
+fn cv_next(c Cover) int {
+	for k, o in c.outcomes {
+		if o.tries < c.always || (!o.free && o.seen < CV_SEEN && o.tries < CV_TRIES && !(o.hit == 0 && o.never >= CV_NEVER)) { return k }
+	}
+	return -1
+}
+
+// An outcome that never came although it can, in words, or "".
+fn cv_missing(c Cover) str {
+	for o in c.outcomes {
+		if o.free || o.seen > 0 || (o.hit == 0 && o.never >= CV_NEVER) { continue }
+		word := "no"
+		if o.yes { word = "yes" }
+		return "${CV_NONE} in which the condition at v${c.f.blocks[o.b].insts[o.at].d} in b${o.b} said ${word}"
+	}
+	return ""
+}
+
+// ---- inputs for an outcome ----
+
+// How a register was made of one element: where that stands, and what was done to it.
+struct _Origin {
+	at int
+	steps []ir.Inst
+}
+
+// What was asked of an element in this turn.
+struct _Asked {
+	from _Origin
+	cc int
+	float bool
+	other int
+	// what the other side was made of, when that is the same element
+	same ?_Origin
+	yes bool
+	// both sides of the question were constants, but for the element
+	fixed bool
+}
+
+struct _Aim {
+	s Inputs
+	c Cover
+	m Machine
+	// the memory that the run changes
+	work Machine
+	// for each register what it was made of in this turn
+	origins map[int]_Origin
+	asked []_Asked
+	// elements that an earlier turn needs as they are
+	kept map[int]bool
+	// the outcome that turns are to have
+	goal int
+	// only where a turn comes to that condition by itself
+	loose bool
+	aimed bool
+	done bool
+	// a question that no element answers as wanted, whatever the numbers from outside are
+	never bool
+}
+
+// Changes the memory of m so that some turns have outcome k. The registers stay.
+fn cv_aim(s Inputs, c Cover, m Machine, k int, limit int) {
+	o := c.outcomes[k]
+	o.tries += 1
+	a := _Aim{s: s, c: c, m: m, work: m, origins: make(map[int]_Origin), kept: make(map[int]bool), goal: k}
+	hits := 0
+	if o.tries <= CV_MANY || (o.tries > c.always && _toss(s, 2) == 0) {
+		// In every turn, or in one of a few.
+		hits = _walk(a, k, -1, [1, 1, 2, 4][_toss(s, 4)], limit)
+	} else {
+		// In a single one. Then all others get the opposite, or another outcome that is the same for all: what one
+		// turn does is not seen when other turns do it too, f = true.
+		x := c.spans[s.began] or [0, 48]
+		groups := (x[1] - x[0]) / 16 + 1
+		alone := [x[1], x[1], x[1], x[1] - 1, x[0], x[0] + 16 * _toss(s, groups), x[0] + _toss(s, 16 * groups)][_toss(s, 7)]
+		if alone >= CV_TURNS { alone = x[0] + _toss(s, 48) }
+		hits = _walk(a, k, alone, 0, limit)
+		a.loose = _toss(s, 2) == 0
+		_walk(a, [k ^ 1, _toss(s, len(c.outcomes))][_toss(s, 2)], alone, 1, limit)
+	}
+	if hits > 0 { o.hit += 1 } else if a.never { o.never += 1 }
+}
+
+// Goes through the loop and changes elements so that turns have the outcome `goal`: one of `often` turns, or for 0
+// only the turn `alone`; that turn is left as it is otherwise. Gives how many had it.
+fn _walk(a _Aim, goal int, alone int, often int, limit int) int {
+	m := a.m
+	a.origins = make(map[int]_Origin)
+	a.work = Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw}
+	a.goal = goal
+	a.aimed = false
+	a.done = false
+	a.asked = []
+	hits := 0
+	b := a.c.head
+	turn := -1
+	while a.work.steps < limit && turn < CV_TURNS && a.c.inside[b] {
+		if b == a.c.head {
+			if a.done { hits += 1 }
+			if a.aimed {
+				for x in a.asked { a.kept[x.from.at] = true }
+			}
+			turn += 1
+			if often == 0 && turn > alone { break }
+			a.asked = []
+			a.done = false
+			if often == 0 { a.aimed = turn == alone } else { a.aimed = turn != alone && _toss(a.s, often) == 0 }
+		}
+		b = _aim_block(a, b)
+		if b < 0 { break }
+	}
+	return hits
+}
+
+// Runs one block and gives the next one, or -1.
+fn _aim_block(a _Aim, b int) int {
+	w := a.work
+	for k, i in a.c.f.blocks[b].insts {
+		w.steps += 1
+		if i.op == ir.IR_JMP { return i.x }
+		p := a.c.points[b][k]
+		goal := a.c.outcomes[a.goal]
+		if i.op == ir.IR_BR {
+			want := -1
+			if a.aimed && !a.done && b == goal.b && k == goal.at {
+				want = int(goal.yes)
+			} else if a.aimed && !a.loose && !a.done && a.c.before[a.goal][b] && b != goal.b {
+				yes := i.x != a.c.head && a.c.before[a.goal][i.x]
+				no := i.y != a.c.head && a.c.before[a.goal][i.y]
+				if yes && !no { want = 1 } else if no && !yes { want = 0 } else if _toss(a.s, 2) == 0 { want = _toss(a.s, 2) }
+			} else if a.c.inside[i.x] != a.c.inside[i.y] {
+				// The turns behind this one are wanted too.
+				want = int(a.c.inside[i.x])
+			}
+			yes := _ask(a, i, want)
+			if a.aimed && p >= 0 && b == goal.b && k == goal.at && yes == goal.yes { a.done = true }
+			if yes { b = i.x } else { b = i.y }
+			return b
+		}
+		if p >= 0 {
+			want := -1
+			if a.aimed && !a.done && b == goal.b && k == goal.at { want = int(goal.yes) }
+			yes := _ask(a, i, want)
+			if a.aimed && want >= 0 && yes == goal.yes { a.done = true }
+		}
+		_follow(a, i)
+		if mc_one(w, i) != MD_LEFT { return -1 }
+	}
+	return -1
+}
+
+// Notes what register i.d is made of, before i runs.
+fn _follow(a _Aim, i ir.Inst) {
+	if i.d < 0 { return }
+	delete(a.origins, i.d)
+	w := a.work
+	if i.op == ir.IR_LOAD {
+		n := a.s.size
+		if (n == 1) != (i.sub == ir.IS_B1) || (n == 8 && i.sub != ir.IS_Q8) { return }
+		at := mc_place(w, mc_address(w, i), n)
+		if at >= 0 { a.origins[i.d] = _Origin{at: at} }
+		return
+	}
+	if i.op != ir.IR_MOV && i.op != ir.IR_UN && i.op != ir.IR_BIN { return }
+	x := _origin(a, i.a)
+	y := _origin(a, i.b)
+	if i.op != ir.IR_BIN { y = none }
+	if i.op == ir.IR_BIN && i.sub == ir.IB_FMA { return }
+	if x == none || (y != none && _toss(a.s, 2) == 0) { x = y }
+	_made_of(a, i, x)
+}
+
+fn _origin(a _Aim, v int) ?_Origin {
+	if !ir.is_reg(v) || !has(a.origins, ir.num(v)) { return none }
+	return a.origins[ir.num(v)]
+}
+
+// Register i.d is made of origin `from`, with the other operand as it is now.
+fn _made_of(a _Aim, i ir.Inst, from ?_Origin) {
+	p := from or return
+	if len(p.steps) >= CV_CHAIN { return }
+	steps := p.steps[..]
+	if i.op != ir.IR_MOV {
+		j := ir.Inst{op: i.op, sub: i.sub, d: 0, a: i.a, b: i.b, x: i.x}
+		// The operand that comes from the element is the register 0 here.
+		if q := _origin(a, i.a) {
+			if q == p { j.a = ir.reg(0) }
+		}
+		if i.op == ir.IR_BIN {
+			if j.a != ir.reg(0) || i.a == i.b { j.b = ir.reg(0) }
+			if j.b != ir.reg(0) { j.b = mc_value(a.work, i.b) }
+			if j.a != ir.reg(0) { j.a = mc_value(a.work, i.a) }
+		}
+		append(steps, j)
+	}
+	a.origins[i.d] = _Origin{at: p.at, steps: steps}
+}
+
+// What becomes of an element v.
+fn _made_from(o _Origin, v int) int {
+	for i in o.steps {
+		x := i.a
+		y := i.b
+		if x == ir.reg(0) { x = v }
+		if y == ir.reg(0) { y = v }
+		if i.op == ir.IR_UN {
+			v = mc_unary(i.sub, x)
+		} else {
+			s := i.sub
+			if s >= ir.IB_ADDO && s <= ir.IB_MULO { s -= ir.IB_ADDO }
+			v = mc_binary(s, i.x, x, y)
+		}
+	}
+	return v
+}
+
+fn _answer(q _Asked, v int) bool {
+	x := _made_from(q.from, v)
+	y := q.other
+	if o := q.same { y = _made_from(o, v) }
+	if q.float { return mc_binary(ir.IB_FSET, q.cc, x, y) != 0 }
+	return ir.eval(q.cc, x, y)
+}
+
+// Whether element v answers q and all of `before` as wanted.
+fn _suits(q _Asked, before []_Asked, v int) bool {
+	return _answer(q, v) == q.yes && all(before, p => _answer(p, v) == p.yes)
+}
+
+// The outcome of the comparison i, which is changed to `want` (0 or 1) when an element can do it.
+fn _ask(a _Aim, i ir.Inst, want int) bool {
+	w := a.work
+	x := mc_value(w, i.a)
+	y := mc_value(w, i.b)
+	float := i.op == ir.IR_BIN && i.sub >= ir.IB_FADD
+	cc := i.x
+	if i.op == ir.IR_BIN && (i.sub == ir.IB_MIN || i.sub == ir.IB_FMIN) { cc = ir.CC_LT }
+	if i.op == ir.IR_BIN && (i.sub == ir.IB_MAX || i.sub == ir.IB_FMAX) { cc = ir.CC_GT }
+	if i.op == ir.IR_BR { cc = i.sub }
+	yes := false
+	if !float { yes = ir.eval(cc, x, y) } else { yes = mc_binary(ir.IB_FSET, cc, x, y) != 0 }
+	from := _origin(a, i.a)
+	other := i.b
+	if from == none || (_origin(a, i.b) != none && _toss(a.s, 2) == 0) {
+		from = _origin(a, i.b)
+		other = i.a
+		cc = ir.ir_swap(cc)
+	}
+	o := from or return yes
+	q := _Asked{from: o, cc: cc, float: float, other: mc_value(w, other), yes: yes, fixed: !ir.is_reg(other)}
+	if p := _origin(a, other) {
+		if p.at == o.at {
+			q.same = p
+			q.fixed = len(o.steps) == 0 && len(p.steps) == 0
+		}
+	}
+	if want >= 0 && yes != (want == 1) {
+		q.yes = want == 1
+		if !_change(a, q) {
+			q.yes = yes
+			append(a.asked, q)
+			return yes
+		}
+		yes = q.yes
+	}
+	append(a.asked, q)
+	return yes
+}
+
+// Finds an element with which q and all that was asked of it before come out as wanted, and puts it there.
+fn _change(a _Aim, q _Asked) bool {
+	at := q.from.at
+	if a.kept[at] or false {
+		if a.s.size == 1 && q.fixed && !a.never && !any(a.c.any_byte, v => _answer(q, v) == q.yes) { a.never = true }
+		return false
+	}
+	before := filter(a.asked, p => p.from.at == at)
+	some := _tries_for(a, q)
+	// The first one that fits, up or down from anywhere: so those at the border of what fits come often.
+	n := len(some)
+	k := _toss(a.s, n)
+	by := [1, n - 1][_toss(a.s, 2)]
+	left := n
+	while left > 0 && !_suits(q, before, some[k]) {
+		k = (k + by) % n
+		left -= 1
+	}
+	if left == 0 {
+		if a.s.size == 1 && q.fixed && all(before, p => p.fixed) { a.never = true }
+		return false
+	}
+	v := some[k]
+	for m in [a.m, a.work] {
+		if a.s.size == 1 { m.mem[at] = byte(v) } else { mem_put64(m.mem, at, v) }
+	}
+	for r, o in a.origins {
+		if o.at == at { a.work.regs[r] = _made_from(o, v) }
+	}
+	return true
+}
+
+// What an element may be changed to: any byte, or numbers near those that are asked for.
+fn _tries_for(a _Aim, q _Asked) []int {
+	if a.s.size == 1 { return a.c.any_byte }
+	out := [0, 1, -1, 2, 1 << 63, 9223372036854775807]
+	if a.s.floats {
+		for v in [0.5, -0.5, 1.0, -1.0, 2.5, -7.0, 100.0, 1e300, -1e300] { append(out, float_bits(v)) }
+		append(out, 0x7FF8000000000000)
+		near := float_from_bits(q.other)
+		for by in [1.0, -1.0, 0.25, 50.0, -50.0] { append(out, float_bits(near + by)) }
+	}
+	for k in 0..len(a.s.near) + 1 {
+		v := q.other
+		if k > 0 { v = a.s.near[k - 1] }
+		for by in [0, 1, -1, 100, -100] { append(out, wrapping_add(v, by)) }
+		for j in q.from.steps {
+			for z in [j.a, j.b] {
+				if ir.is_reg(z) { continue }
+				append(out, wrapping_sub(v, z))
+				append(out, wrapping_add(v, z))
+				append(out, v ^ z)
+			}
+		}
+	}
+	return out
+}

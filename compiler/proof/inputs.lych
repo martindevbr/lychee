@@ -1,0 +1,589 @@
+// Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych).
+//
+// A register that is written once before the loop gets what that instruction gives: a length and the address
+// of the elements come from the same list, and a sum is the sum of its parts. The others, the roots, are
+// chosen: near the ends of a group, of a byte and of the ints, and near the numbers that the loop
+// compares with. A choice that a test on the way to the loop would have led elsewhere is dropped.
+
+import "../ir"
+
+// Each choice looks at one thing more than at the others: numbers of which only the low byte is one that
+// lists have, lists that are one, sums near the ends of the ints, or what turns begin with.
+const PS_WIDE = 1
+const PS_SAME = 2
+const PS_FULL = 3
+const PS_STARTS = 4
+// floats without a positive one, or without a negative one
+const PS_SIGNED = 5
+const PS_COUNT = 8
+
+const PI_INT = 0
+// the address of an object with lists in it, and that of elements whose list nobody knows
+const PI_OBJECT = 1
+const PI_ELEMENTS = 2
+
+// Elements of a list at most, for bytes and for words; bytes between two lists.
+const PI_BYTES = 70
+const PI_WORDS = 40
+const PI_GAP = 24
+// The longest one that a test on the way to the loop may ask for.
+// What a register holds that no instruction gave a value.
+const PI_BLANK = 0x5A5A5A5A5A5A
+const PI_FORCED = 5000
+// Pairs of a number that turns begin with and an element, at most.
+const PI_PAIRS = 260
+
+struct Inputs {
+	x Facts
+	living Living
+	known []Known
+	// what each root is, and at which distances a list's length stands in an object
+	kinds map[int]int
+	lists map[int][]int
+	// registers that the loop writes and reads before that
+	carried []int
+	// registers that say where in a list something is
+	places []int
+	// registers from outside that places are compared with or put together with: ends, and the like
+	ends []bool
+	// those of them that a choice can set
+	last_ends []int
+	// how far from the start of a list places begin, or how much shorter than it they end
+	aside int
+	// what goes into a checked sum, and the roots of that
+	summed []int
+	lessened []int
+	// constants of the loop
+	near []int
+	// constants that a register of the loop is compared with: elements, and by register what turns carry
+	wanted []int
+	// what the loop does to an element with a number
+	changes []ir.Inst
+	limits map[int][]int
+	used []bool
+	// how often a value that the loop reads had no list or no result
+	strange int
+	// bytes of an element, and whether there are floats
+	size int
+	floats bool
+	seed int
+	// Choices that led to the new form, by the seed they began with, and the one of the last choice. They are taken
+	// again with other elements here and there, for loops that seldom go on so far.
+	good []int
+	began int
+	again bool
+	// the numbers for those elements
+	other int
+	// What turns begin with, by register and number, and elements: every pair of them is tried in turn on whole
+	// groups. `pair` is the next one, or -1 for a choice at random.
+	starts [][]int
+	all_same []int
+	next_pair int
+	pair int
+	// The pair is laid over a choice that is known to come to the vectors: for loops whose lists or places have
+	// to fit together.
+	over bool
+	made int
+	// Other inputs that every loop gets, one after the other. [0, r, v]: register r, from outside, has v.
+	// [1, r, v, e, n]: register r begins with v (or as it does, for -1), and n elements are e.
+	plans [][]int
+	next_plan int
+	plan []int
+	// the length that the program at least has now
+	longest int
+	// whether all elements are one, and which; and whether they are any at all
+	alike bool
+	uniform int
+	any_bytes bool
+
+	// how often a choice failed at each of the known things
+	failed []int
+
+	// ---- one choice ----
+	scene int
+	// a byte that several lists are mostly made of
+	scene_byte int
+	value []int
+	have []bool
+	busy []bool
+	// the registers that have a value now, each once: functions have thousands that nothing here asks for
+	got []int
+	in_got []bool
+	// those that something reads from the loop on
+	alive []int
+	// chosen, and not computed from others
+	chosen []bool
+	bad bool
+	most int
+	lens []int
+	mem []byte
+	top int
+	// address, bytes of each array; the first `raw_from` belong to lists
+	arrays [][]int
+	fields map[int]int
+}
+
+fn inputs(x Facts, living Living, size int, floats bool) Inputs {
+	n := x.f.nv
+	s := Inputs{x: x, living: living, known: known(x), kinds: make(map[int]int), lists: make(map[int][]int), limits: make(map[int][]int), size: size, floats: floats, seed: 99991, other: 7, value: make([]int, n, PI_BLANK), have: make([]bool, n), busy: make([]bool, n), in_got: make([]bool, n), chosen: make([]bool, n), used: make([]bool, n), ends: make([]bool, n), fields: make(map[int]int)}
+	for b, blk in x.f.blocks {
+		if !x.inside[b] { continue }
+		for i in blk.insts {
+			_note(s, i)
+			for v in [i.a, i.b, i.c] {
+				if !ir.is_reg(v) && i.op != ir.IR_JMP && !contains(s.near, v) { append(s.near, v) }
+			}
+		}
+	}
+	s.failed = make([]int, len(s.known))
+	written := make([]bool, n)
+	for b, blk in x.f.blocks {
+		if !x.inside[b] { continue }
+		for i in blk.insts {
+			if i.d >= 0 && !written[i.d] && lives(living, x.head, i.d) {
+				written[i.d] = true
+				append(s.carried, i.d)
+			}
+		}
+	}
+	for r in 0..n {
+		if lives(living, x.head, r) { append(s.alive, r) }
+	}
+	_note_ends(s)
+	for some in [starts_of(s), ends_of(s)] {
+		for v in some {
+			if abs(v) >= 40 && abs(v) <= 1000 { s.aside = max(s.aside, abs(v)) }
+		}
+	}
+	_compared(s)
+	_pairs(s)
+	_plans(s)
+	for k in s.known {
+		for v in [k.a, k.b] {
+			if !ir.is_reg(v) && !contains(s.near, v) { append(s.near, v) }
+			_note_value(s, v, 0)
+		}
+	}
+	return s
+}
+
+// The instruction that alone gives register r its value before the loop, or none for a root.
+fn _source(s Inputs, r int) ?ir.Inst {
+	x := s.x
+	// An address that is computed from something unknown is chosen itself.
+	if x.writes[r] != 1 || x.at_block[r] < 0 || has(s.kinds, r) { return none }
+	i := x.f.blocks[x.at_block[r]].insts[x.at_inst[r]]
+	if i.d != r { return none }
+	if i.op == ir.IR_MOV { return i }
+	if i.op == ir.IR_UN && i.sub <= ir.IU_SEXT32 { return i }
+	if i.op == ir.IR_BIN && i.sub != ir.IB_DIV && i.sub != ir.IB_REM && i.sub != ir.IB_MULH && i.sub != ir.IB_FMA { return i }
+	if i.op == ir.IR_LOAD && (i.sub == ir.IS_LEN || i.sub == ir.IS_BUF) && i.b == 0 && ir.is_reg(i.a) { return i }
+	return none
+}
+
+// What an instruction of the loop says about its operands.
+fn _note(s Inputs, i ir.Inst) {
+	if i.op == ir.IR_LOAD || i.op == ir.IR_STORE {
+		if ir.is_reg(i.b) { _note_place(s, ir.num(i.b), 0) }
+		if i.op == ir.IR_LOAD && (i.sub == ir.IS_LEN || i.sub == ir.IS_BUF) { _object(s, i) } else if ir.is_reg(i.a) && !_elements(s, ir.num(i.a), 0) { s.kinds[_root(s, ir.num(i.a))] = PI_ELEMENTS }
+	}
+	uses := make([]int, 0)
+	ir.uses(i, uses)
+	if i.op == ir.IR_BIN && !ir.pure(i) {
+		if i.sub == ir.IB_SUBO && ir.is_reg(i.a) {
+			append(s.lessened, ir.num(i.a))
+			append(s.lessened, _root(s, ir.num(i.a)))
+		}
+		for r in uses {
+			append(s.summed, r)
+			append(s.summed, _root(s, r))
+		}
+	}
+	for r in uses {
+		s.used[r] = true
+		_note_value(s, ir.reg(r), 0)
+	}
+}
+
+// Register r is a place, and so is what it is made of in the loop.
+fn _note_place(s Inputs, r int, depth int) {
+	if contains(s.places, r) || depth > 8 { return }
+	append(s.places, r)
+	for b, blk in s.x.f.blocks {
+		if !s.x.inside[b] { continue }
+		for i in blk.insts {
+			if i.d != r || (i.op != ir.IR_MOV && i.op != ir.IR_BIN) { continue }
+			for v in [i.a, i.b] {
+				if ir.is_reg(v) { _note_place(s, ir.num(v), depth + 1) }
+			}
+		}
+	}
+}
+
+// The lists that the way to a value looks at.
+fn _note_value(s Inputs, v int, depth int) {
+	if !ir.is_reg(v) || depth > 12 { return }
+	if i := _source(s, ir.num(v)) {
+		if i.op == ir.IR_LOAD {
+			_object(s, i)
+			return
+		}
+		_note_value(s, i.a, depth + 1)
+		if i.op == ir.IR_BIN { _note_value(s, i.b, depth + 1) }
+	}
+}
+
+fn _object(s Inputs, i ir.Inst) {
+	if !ir.is_reg(i.a) { return }
+	r := _root(s, ir.num(i.a))
+	s.kinds[r] = PI_OBJECT
+	at := i.y
+	if i.sub == ir.IS_BUF { at -= 16 }
+	ys := s.lists[r] or []
+	if !contains(ys, at) { append(ys, at) }
+	s.lists[r] = ys
+}
+
+// Where a value comes from through copies.
+fn _root(s Inputs, r int) int {
+	for _ in 0..20 {
+		i := _source(s, r) or return r
+		if i.op != ir.IR_MOV || !ir.is_reg(i.a) { return r }
+		r = ir.num(i.a)
+	}
+	return r
+}
+
+// Whether register r is known for the address of elements, or something added to one.
+fn _elements(s Inputs, r int, depth int) bool {
+	if depth > 12 { return false }
+	i := _source(s, r) or return (s.kinds[r] or PI_INT) == PI_ELEMENTS
+	if i.op == ir.IR_LOAD { return i.sub == ir.IS_BUF }
+	if i.op == ir.IR_MOV { return ir.is_reg(i.a) && _elements(s, ir.num(i.a), depth + 1) }
+	if i.op != ir.IR_BIN || i.sub > ir.IB_SUB { return false }
+	return (ir.is_reg(i.a) && _elements(s, ir.num(i.a), depth + 1)) || (ir.is_reg(i.b) && _elements(s, ir.num(i.b), depth + 1))
+}
+
+// A number for which `it cc b` holds, where there is one.
+fn _such(s Inputs, cc int, b int) int {
+	far := [0, 0, 1, dice(s, 40)][dice(s, 4)]
+	// Turns enough for a loop that asks for many before its vectors.
+	if _toss(s, 5) == 0 { far = 48 + _toss(s, 64) }
+	if cc == ir.CC_EQ { return b }
+	if b > 1000 && dice(s, 4) != 0 && ir.eval(cc, 0, b) { return one_of(s, s.lens) }
+	if cc == ir.CC_NE { return wrapping_add(b, 1 + dice(s, 9)) }
+	if cc == ir.CC_ULT || cc == ir.CC_ULE {
+		if b <= 0 { return 0 }
+		return max(b - far - int(cc == ir.CC_ULT), 0)
+	}
+	if cc == ir.CC_LT { return wrapping_sub(b, 1 + far) }
+	if cc == ir.CC_LE { return wrapping_sub(b, far) }
+	if cc == ir.CC_GT || cc == ir.CC_UGT { return wrapping_add(b, 1 + far) }
+	return wrapping_add(b, far)
+}
+
+// Chooses something on which v depends so that v becomes `to`. False when there is no simple way.
+fn _force(s Inputs, v int, to int, depth int) bool {
+	if !ir.is_reg(v) || depth > 8 { return false }
+	r := ir.num(v)
+	i := _source(s, r) or ir.Inst{op: -1}
+	if i.op < 0 {
+		if (s.kinds[r] or PI_INT) != PI_INT { return false }
+		set_value(s, r, to)
+		s.chosen[r] = true
+		return true
+	}
+	if i.op == ir.IR_MOV { return _force(s, i.a, to, depth + 1) }
+	if i.op == ir.IR_LOAD && i.sub == ir.IS_LEN {
+		at := wrapping_add(wrapping_sub(_get(s, i.a), MC_BASE), i.y)
+		if to < 0 || to > PI_FORCED || !has(s.fields, at) { return false }
+		s.fields[at] = to
+		s.fields[at + 8] = to
+		s.fields[at + 16] = MC_BASE + _array(s, to)
+		return true
+	}
+	if i.op != ir.IR_BIN { return false }
+	op := i.sub
+	if op == ir.IB_ADDO || op == ir.IB_SUBO { op -= ir.IB_ADDO }
+	if op == ir.IB_ADD { return _force(s, i.a, wrapping_sub(to, _get(s, i.b)), depth + 1) || _force(s, i.b, wrapping_sub(to, _get(s, i.a)), depth + 1) }
+	if op == ir.IB_SUB { return _force(s, i.a, wrapping_add(to, _get(s, i.b)), depth + 1) || _force(s, i.b, wrapping_sub(_get(s, i.a), to), depth + 1) }
+	if op == ir.IB_OR || op == ir.IB_MUL {
+		other := to
+		if op == ir.IB_MUL {
+			to = dice(s, 5)
+			other = dice(s, 24)
+		} else if to >= 0 {
+			// Where a loop begins and where it ends, tested at once.
+			to = min(to, _start(s))
+		}
+		first := !(op == ir.IB_OR && _modest(s, i.a)) && _force(s, i.a, to, depth + 1)
+		return !(op == ir.IB_OR && _modest(s, i.b)) && _force(s, i.b, other, depth + 1) || first
+	}
+	if op == ir.IB_SET {
+		cc := i.x
+		if to == 0 { cc = ir.negate(cc) }
+		return _force(s, i.a, _such(s, cc, _get(s, i.b)), depth + 1) || _force(s, i.b, _such(s, ir.ir_swap(cc), _get(s, i.a)), depth + 1)
+	}
+	if op == ir.IB_FSET {
+		for _ in 0..12 {
+			x := _float(s)
+			if mc_binary(op, i.x, x, _get(s, i.b)) == int(to != 0) { return _force(s, i.a, x, depth + 1) }
+		}
+	}
+	if !ir.is_reg(i.b) {
+		by := i.b & 63
+		if op == ir.IB_SAR || op == ir.IB_SHR { return _force(s, i.a, to << by, depth + 1) }
+		if op == ir.IB_SHL { return _force(s, i.a, to >> by, depth + 1) }
+		if op == ir.IB_XOR { return _force(s, i.a, to ^ i.b, depth + 1) }
+	}
+	if op == ir.IB_MIN || op == ir.IB_MAX || op == ir.IB_AND { return _force(s, i.a, to, depth + 1) || _force(s, i.b, to, depth + 1) }
+	return false
+}
+
+// Whether a value is one that a place or a length may have: then something else is to change.
+fn _modest(s Inputs, v int) bool {
+	now := _get(s, v)
+	return now >= 0 && now <= PI_FORCED
+}
+
+fn _is_length(s Inputs, v int) bool {
+	if !ir.is_reg(v) { return false }
+	i := _source(s, ir.num(v)) or return false
+	return i.op == ir.IR_LOAD && i.sub == ir.IS_LEN
+}
+
+// Chooses registers and memory; none when the program could not come to the loop with them.
+fn made_up(s Inputs) ?Machine {
+	n := s.x.f.nv
+	after := s.seed
+	s.pair = -1
+	s.again = false
+	s.over = false
+	s.plan = []
+	s.longest = 0
+	s.alike = false
+	s.any_bytes = false
+	s.made += 1
+	if s.next_plan < len(s.plans) && (len(s.good) >= 16 || s.made > 900) && _toss(s, 2) == 0 {
+		s.plan = s.plans[s.next_plan]
+		s.next_plan += 1
+		if s.plan[0] == 1 {
+			s.alike = true
+			s.uniform = s.plan[3]
+			s.longest = s.plan[4]
+		} else {
+			s.over = len(s.good) > 0
+			if s.over { s.seed = s.good[_toss(s, len(s.good))] }
+			s.any_bytes = _toss(s, 3) != 0
+		}
+		s.began = s.seed
+		m := _made(s, n)
+		if s.over { s.seed = after }
+		return m
+	}
+	if s.next_pair < pairs(s) && (len(s.good) >= 16 || s.made > 900) {
+		// Spread over all of them when there are more.
+		s.pair = (s.next_pair * 7919) % (len(s.starts) * len(s.all_same))
+		s.alike = true
+		s.uniform = s.all_same[s.pair / len(s.starts)]
+		s.next_pair += 1
+		s.over = len(s.good) > 0 && _toss(s, 3) != 0
+		if s.over { s.seed = s.good[_toss(s, len(s.good))] }
+		s.began = s.seed
+		m := _made(s, n)
+		if s.over { s.seed = after }
+		return m
+	}
+	s.again = len(s.good) >= 16 && _toss(s, 8) == 0
+	if s.again { s.seed = s.good[_toss(s, len(s.good))] }
+	s.began = s.seed
+	m := _made(s, n)
+	if s.again { s.seed = after }
+	return m
+}
+
+// A choice that led to the new form, once more.
+fn made_again(s Inputs) ?Machine {
+	after := s.seed
+	s.pair = -1
+	s.again = true
+	s.over = false
+	s.plan = []
+	s.longest = 0
+	s.alike = false
+	s.any_bytes = false
+	s.seed = s.good[_toss(s, len(s.good))]
+	s.began = s.seed
+	m := _made(s, s.x.f.nv)
+	s.seed = after
+	return m
+}
+
+fn set_value(s Inputs, r int, v int) {
+	s.value[r] = v
+	s.have[r] = true
+	if !s.in_got[r] {
+		s.in_got[r] = true
+		append(s.got, r)
+	}
+}
+
+// What is computed from others is computed anew when it is asked for.
+fn _ask_again(s Inputs) {
+	for r in s.got {
+		if !s.chosen[r] { s.have[r] = false }
+	}
+}
+
+// Lets register r begin with a number, unless what is known on the way to the loop says that it cannot.
+fn _begin(s Inputs, r int, to int) {
+	// What the program knows of a place it may know of the register that this one is a copy of. A counter that
+	// begins with the length of a list is one more number.
+	from := r
+	if contains(s.places, r) { from = _root(s, r) }
+	if !any(s.known, k => _depends(s, k.a, r, 0) || _depends(s, k.b, r, 0) || _depends(s, k.a, from, 0) || _depends(s, k.b, from, 0)) {
+		s.value[r] = to
+		return
+	}
+	before := s.got[..]
+	value := map(before, q => s.value[q])
+	had := map(before, q => s.have[q])
+	_ask_again(s)
+	for q in [r, from] { set_value(s, q, to) }
+	good := all(s.known, k => ir.eval(k.cc, _get(s, k.a), _get(s, k.b))) && !s.bad
+	s.bad = false
+	for q in s.got { s.have[q] = false }
+	for k, q in before {
+		s.value[q] = value[k]
+		s.have[q] = had[k]
+	}
+	if good { s.value[r] = to }
+}
+
+// Whether v is computed from register r before the loop.
+fn _depends(s Inputs, v int, r int, depth int) bool {
+	if !ir.is_reg(v) || depth > 12 { return false }
+	if ir.num(v) == r { return true }
+	i := _source(s, ir.num(v)) or return false
+	return _depends(s, i.a, r, depth + 1) || (i.op == ir.IR_BIN && _depends(s, i.b, r, depth + 1))
+}
+
+fn _made(s Inputs, n int) ?Machine {
+	for r in s.got {
+		s.value[r] = PI_BLANK
+		s.have[r] = false
+		s.busy[r] = false
+		s.chosen[r] = false
+		s.in_got[r] = false
+	}
+	s.got = []
+	s.scene = dice(s, PS_COUNT)
+	// The scenes that say nothing are for what the loop has.
+	if s.scene > PS_SIGNED || (s.scene == PS_SIGNED && !s.floats) {
+		s.scene = 0
+		if len(s.summed) > 0 && dice(s, 3) != 0 { s.scene = PS_FULL }
+		if any(s.carried, r => has(s.limits, r)) && dice(s, 2) == 0 { s.scene = PS_STARTS }
+	}
+	s.bad = false
+	s.top = PI_GAP
+	s.arrays = []
+	s.fields = make(map[int]int)
+	most := PI_BYTES
+	if s.size == 8 { most = PI_WORDS }
+	usual := dice(s, most)
+	if dice(s, 4) != 0 { usual = most / 2 + dice(s, most / 2) }
+	k := dice(s, 10)
+	if k < 2 { usual = [0, 1, 15, 17, 31, 33, 47, 49][dice(s, 8)] % most }
+	// Whole groups: turns behind the vectors may hide what went wrong in them.
+	if k > 5 { usual = most / 16 * 4 * [1, 2, 2, 3, 3, 4, 4, 4][dice(s, 8)] + dice(s, 2) }
+	// Longer ones for a loop that looks far ahead or begins far behind the start.
+	if dice(s, 8) == 0 { usual = most + dice(s, 2 * most) }
+	if s.pair >= 0 && !s.over { usual = most / 16 * 4 * (2 + dice(s, 3)) + int(dice(s, 4) == 0) }
+	if s.aside > 0 && _toss(s, 3) != 0 { usual += s.aside }
+	s.lens = [usual, usual, usual, usual, max(usual - dice(s, 20), 0), dice(s, most)]
+	if s.longest > 0 { s.lens = make([]int, 6, s.longest) }
+	// Most choices fail at something that is known; then one side of it is chosen again.
+	left := 16
+	j := 0
+	while j < len(s.known) {
+		k := s.known[j]
+		a := _get(s, k.a)
+		b := _get(s, k.b)
+		if s.bad || left == 0 {
+			s.failed[j] += 1
+			return none
+		}
+		j += 1
+		if ir.eval(k.cc, a, b) { continue }
+		left -= 1
+		// A list grows sooner than what is read from it becomes less.
+		by_length := _is_length(s, k.b) && _force(s, k.b, _such(s, ir.ir_swap(k.cc), a), 0)
+		if !by_length && !_force(s, k.a, _such(s, k.cc, b), 0) && !_force(s, k.b, _such(s, ir.ir_swap(k.cc), a), 0) {
+			s.failed[j - 1] += 1
+			return none
+		}
+		_ask_again(s)
+		j = 0
+	}
+	for r in s.alive {
+		_get(s, ir.reg(r))
+		if s.bad {
+			if s.used[r] {
+				s.strange += 1
+				return none
+			}
+			// Something that only the code behind the loop reads: any value will do.
+			s.bad = false
+		}
+	}
+	// What the loop itself changes starts at random at times: a constant before it must not hide
+	// what the new form takes for granted.
+	if s.scene == PS_STARTS || dice(s, 4) == 0 {
+		for r in s.carried {
+			if dice(s, 2) != 0 && !(s.scene == PS_STARTS && has(s.limits, r)) { continue }
+			limits := s.limits[r] or []
+			to := 0
+			if contains(s.places, r) {
+				to = _start(s) + (s.x.first[r] or 0)
+			} else if len(limits) > 0 && dice(s, 4) != 0 {
+				// So that turns lead over what it is compared with, at once or after the 16 that a loop with an
+				// early end makes first.
+				to = wrapping_sub(one_of(s, limits), [0, 1, dice(s, 12), 16 + dice(s, 40), 16 + dice(s, 40), dice(s, 200), -1][dice(s, 7)])
+			} else if len(s.near) > 0 && dice(s, 2) == 0 {
+				to = wrapping_sub(one_of(s, s.near), dice(s, 30))
+			} else if contains(s.summed, r) && dice(s, 4) == 0 {
+				to = _far(s, contains(s.lessened, r))
+			} else {
+				to = _int(s)
+			}
+			_begin(s, r, to)
+		}
+	}
+	if len(s.plan) > 0 {
+		if s.plan[0] == 0 { _begin(s, s.plan[1], s.plan[2]) } else if s.plan[2] >= 0 { _begin(s, s.plan[1], s.plan[2]) }
+	}
+	if s.pair >= 0 {
+		x := s.starts[s.pair % len(s.starts)]
+		_begin(s, x[0], x[1])
+		for r in s.got[..] {
+			if !s.over || !s.chosen[r] || !s.used[r] || contains(s.places, r) || s.ends[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT { continue }
+			k := _toss(s, 9)
+			if k < 3 { _begin(s, r, s.all_same[s.pair / len(s.starts)]) } else if k < 6 { _begin(s, r, _toss(s, 2)) } else if k < 8 { _begin(s, r, _toss(s, 256)) }
+		}
+	}
+	size := (s.top + PI_GAP + 7) & -8
+	m := Machine{regs: s.value[..], mem: make([]byte, size), room: make([]int, size), raw: size}
+	_contents(s, m)
+	return m
+}
+
+// What most choices failed at, to be read by people.
+fn failed_most(s Inputs) str {
+	best := -1
+	for j, n in s.failed {
+		if n > 0 && (best < 0 || n > s.failed[best]) { best = j }
+	}
+	if best < 0 { return ", ${s.strange} had a value that cannot be" }
+	k := s.known[best]
+	return ", ${s.failed[best]} failed at ${ir.ir_val(k.a)} ${ir.cc_name(k.cc)} ${ir.ir_val(k.b)}"
+}

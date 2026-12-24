@@ -1,20 +1,32 @@
 // The way into a program for vectors over bytes (bytes.lych): what is asked before it, and what
 // follows it. Every question that has the wrong answer leads to the loop as it was written.
 //
-// A loop that may end early often does so after a few turns: a word, a run of blanks. Then the
-// vectors would cost more than the turns. So such a loop makes its first turns as it was written,
-// up to b in place of its end:
+// Most texts are short: names, words, lines. So the first question is whether there are enough turns,
+// and when there are not, the loop runs just as it was written and stands right behind that question.
+// All else is out of the way:
 //
-//     b = min(i + 16, end)
-//     loop: if i < b { ... turn ...; goto loop }
-//     if i < end { vectors; b = end; goto loop }
+//     if end - i < least { goto loop }
+//     vectors
+//     loop: ...
+//
+// A loop that may end early often does so after a few turns, in a long text too: a word, a run of
+// blanks. Then the vectors would cost more than the turns. So a copy of such a loop makes the first turns:
+//
+//     if end - i < least { goto loop }
+//     b = i + first
+//     copy: if i < b { ... turn ...; goto copy }
+//     vectors
+//     loop: ...
 
 import "../ir"
 
-// Turns that a loop with an early end makes before the vectors.
-const BY_FIRST = 16
-// Fewer turns than this go through the loop alone.
+// Fewer turns than this go through the loop alone: when each turn is alone, when a lane may end the loop,
+// and when turns look at the one before.
 const BY_LEAST = 16
+const BY_LEAST_STOP = 32
+const BY_LEAST_HANDS = 48
+// Turns that the copy of a loop makes before the vectors.
+const BY_FIRST = 16
 // Every index, length and end that is added to something is below this.
 const BY_FAR = 0x2000000000000000
 
@@ -67,28 +79,31 @@ fn by_enter(l ByLoop, n int) {
 	}
 	back := ir.Inst{op: ir.IR_JMP, d: -1, x: l.head}
 	if l.after { back = ir.Inst{op: ir.IR_BR, sub: asks.sub, d: -1, a: i, b: l.end, x: l.head, y: asks.y} }
+	if !small_end(f, l.end) { by_unless(w, ir.CC_GE, i, l.end) }
+	least := BY_LEAST
+	if len(l.hands) > 0 { least = BY_LEAST_HANDS }
+	if l.stop != by_never() { least = BY_LEAST_STOP }
+	by_unless(w, ir.CC_LT, by_put(w, ir.IB_SUB, l.end, i), least)
+	l.asked = len(f.blocks)
+	// Such a loop has a copy for each state, and to go around what is here costs it more than its turns do. So
+	// all else stands behind the loop, and as blocks of no loop: their ways back into it are not loops.
+	if len(l.hands) > 0 { w.depth = 0 }
+	if _one_flag(l) { _own_way(l, w, first, depth) }
 	if by_later(l) {
-		b := reg(f)
-		near := by_put(w, ir.IB_ADD, i, BY_FIRST)
-		append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_MIN, d: b, a: near, b: l.end})
-		by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: l.head})
-		// The loop with its first end reached.
-		asks.b = ir.reg(b)
-		by_block(w, ir.Inst{op: ir.IR_BR, sub: asks.sub, d: -1, a: i, b: l.end, x: len(f.blocks) + 2, y: asks.y})
-		asks.y = len(f.blocks) - 1
-		// From here on it has its own end.
-		w.loop = len(f.blocks)
-		append(w.insts, ir.Inst{op: ir.IR_MOV, d: b, a: l.end})
-		by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: l.head})
+		// Without a sign, an i below 0 counts as large, and i + 16 may not be.
+		if asks.sub == ir.CC_ULT { by_unless(w, ir.CC_UGT, i, BY_FAR) }
+		if _one_flag(l) {
+			for r in l.m.claims.flags { by_unless(w, ir.CC_UGT, ir.reg(r), 1) }
+			_by_flag(l, w)
+		}
+		_first_turns(l, w)
 		back.x = w.loop
 	}
-	if !small_end(f, l.end) { by_unless(w, ir.CC_GE, i, l.end) }
-	by_unless(w, ir.CC_LT, by_put(w, ir.IB_SUB, l.end, i), BY_LEAST)
 	for x in l.early { append(w.insts, x) }
 	for x in l.never { by_unless(w, x.sub, x.a, x.b) }
 	for k, r in l.seconds { append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: l.ahead[k], a: ir.reg(r), b: i}) }
-	least := by_put(w, ir.IB_ADD, i, l.first_c)
-	by_unless(w, ir.CC_UGT, least, BY_FAR)
+	low := by_put(w, ir.IB_ADD, i, l.first_c)
+	by_unless(w, ir.CC_UGT, low, BY_FAR)
 	for p in l.place_sums {
 		x := by_put(w, ir.IB_ADD, i, p)
 		if l.first_c != 0 { x = by_put(w, ir.IB_ADD, x, l.first_c) }
@@ -98,13 +113,17 @@ fn by_enter(l ByLoop, n int) {
 	for r in l.reds {
 		if contains(l.bounded, r) { by_unless(w, ir.CC_GT, ir.reg(r), 1 << 62) }
 	}
+	for r in l.m.claims.bytes { by_unless(w, ir.CC_UGT, ir.reg(r), 255) }
+	for r in l.m.claims.flags {
+		if !(_one_flag(l) && r == l.hands[0]) { by_unless(w, ir.CC_UGT, ir.reg(r), 1) }
+	}
 	end := by_end(l, w)
 	if end != l.end { by_unless(w, ir.CC_LT, by_put(w, ir.IB_SUB, end, i), BY_LEAST) }
 	parts := make([][]ir.VecOp, 0)
 	for r in 0..max(len(l.reds), 1) { append(parts, by_part(l, r)) }
 	scalars := make([]int, 0)
 	for k, s in l.scalars {
-		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k && o.c == 1)) || contains(l.small, k) { by_unless(w, ir.CC_UGT, s, 255) }
+		if contains(l.m.claims.small, k) { by_unless(w, ir.CC_UGT, s, 255) }
 	}
 	for k, s in l.scalars {
 		x := 0
@@ -117,7 +136,7 @@ fn by_enter(l ByLoop, n int) {
 		if b.inv != 0 { x = by_put(w, ir.IB_ADD, b.inv, b.list) }
 		append(places, x)
 	}
-	w.insts = ov_apart(f, l.refs, w.loop, w.insts, places, depth)
+	w.insts = ov_apart(f, l.refs, w.loop, w.insts, places, w.depth)
 	to := -1
 	for r, ops in parts {
 		args := [i, end]
@@ -159,6 +178,77 @@ fn by_enter(l ByLoop, n int) {
 		append(w.insts, ir.Inst{op: ir.IR_MOV, d: r, a: v})
 	}
 	by_block(w, back)
+}
+
+// Whether one flag is all that a turn hands to the next.
+fn _one_flag(l ByLoop) bool {
+	return len(l.hands) == 1 && l.flags[0] == 1
+}
+
+// Few turns get to the loop by a block of their own, right behind the question: states.lych gives it the first
+// test of the loop.
+fn _own_way(l ByLoop, w ByWayIn, first int, depth int) {
+	short := len(l.f.blocks) + 1
+	by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: short + 1})
+	by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: w.loop})
+	for b in first..l.asked { op_last(l.f.blocks[b]).x = short }
+	l.f.blocks[short].depth = depth
+	l.short = short
+}
+
+// The way back to the loop once there were turns: one for each value of the flag, which is a constant then. So
+// the copies of the loop for its states (states.lych) need none for a state that is not known. The flag was 0 or
+// 1 before the first turn, and every turn leaves it so.
+fn _by_flag(l ByLoop, w ByWayIn) {
+	r := l.hands[0]
+	at := len(l.f.blocks) + 1
+	by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: at + 3})
+	by_block(w, ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(r), b: 0, x: at + 1, y: at + 2})
+	for v in 0..2 {
+		append(w.insts, ir.Inst{op: ir.IR_MOV, d: r, a: v})
+		by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: l.head})
+	}
+	w.loop = at
+}
+
+// Puts a copy of the loop here that makes BY_FIRST turns. There are more left.
+fn _first_turns(l ByLoop, w ByWayIn) {
+	f := l.f
+	b := by_put(w, ir.IB_ADD, ir.reg(l.at), BY_FIRST)
+	from := len(f.blocks) + 1
+	to := make([]int, 0)
+	next := from
+	for inside in l.inside {
+		if inside {
+			append(to, next)
+			next += 1
+		} else {
+			append(to, len(to))
+		}
+	}
+	by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: to[l.head]})
+	for k, inside in l.inside {
+		if !inside { continue }
+		insts := map(f.blocks[k].insts, i => copy_inst(i, 0))
+		last := insts[len(insts) - 1]
+		if last.op == ir.IR_JMP || last.op == ir.IR_BR { last.x = _behind(to, last.x) }
+		if last.op == ir.IR_BR { last.y = _behind(to, last.y) }
+		if k == l.tested {
+			last.b = b
+			last.y = next
+		}
+		// A loop with a flag gets a copy for each state of it (states.lych). That is for the loop itself, and not
+		// for these few turns.
+		depth := f.blocks[k].depth
+		if len(l.hands) > 0 { depth = 0 }
+		append(f.blocks, ir.Block{insts: insts, depth: depth, cold: f.blocks[k].cold})
+	}
+}
+
+// Where a way out of a copied block leads: ways out of the loop may lead to blocks of other loops' forms.
+fn _behind(to []int, x int) int {
+	if x < len(to) { return to[x] }
+	return x
 }
 
 // Node n of a turn for one lane, the last one that the vectors did: a byte.

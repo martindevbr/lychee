@@ -31,7 +31,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_run | 70 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
-| back/back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
+| back/back | 290 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 460 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
@@ -95,9 +95,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp/state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ir/ir | 400 | The intermediate form between the typed tree and machine code |
+| ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/vectors | 270 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
-| ir_tests | 390 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| ir_tests | 470 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 160 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
@@ -128,10 +128,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | native/native | 180 | A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take |
 | native/pe | 270 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
 | native/trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
-| opt/bytes | 520 | Pass: loops over bytes and flags, 16 or 32 turns at a time |
-| opt/bytes_account | 170 | What a program for vectors over bytes owes the loop that it stands before (bytes.lych), and the check that it pays: every stop and every value is found ... |
-| opt/bytes_ends | 240 | What a group of turns over bytes leaves behind (bytes.lych): the values that it gathers, those that the next turn or the code behind the loop reads, and ... |
-| opt/bytes_enter | 220 | The way into a program for vectors over bytes (bytes.lych): what is asked before it, and what follows it |
+| opt/bytes | 540 | Pass: loops over bytes and flags, 16 or 32 turns at a time |
+| opt/bytes_ends | 220 | What a group of turns over bytes leaves behind (bytes.lych): the values that it gathers, those that the next turn or the code behind the loop reads, and ... |
+| opt/bytes_enter | 310 | The way into a program for vectors over bytes (bytes.lych): what is asked before it, and what follows it |
+| opt/bytes_facts | 220 | All that a program for vectors over bytes takes for granted (bytes.lych), and all that it owes the loop that it stands before |
 | opt/bytes_values | 550 | What a register holds in a loop over bytes (bytes.lych): bytes, conditions as masks, places, and what is gathered; and the operations on them |
 | opt/flow | 200 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt/fold | 480 | Passes: constants and copies, and dead code |
@@ -141,26 +141,37 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
 | opt/opt | 390 | Passes over the intermediate form |
+| opt/proven | 50 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
 | opt/ranges | 330 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
 | opt/reuse | 350 | Pass: values already at hand |
 | opt/select | 230 | Pass: values chosen without a jump |
-| opt/states | 400 | Pass: a copy of a loop for each state of a flag that its turns hand on |
+| opt/states | 410 | Pass: a copy of a loop for each state of a flag that its turns hand on |
 | opt/strength | 330 | Passes: strength reduction, address folding and local rewrites |
 | opt/strides | 260 | Pass: addresses that a loop steps instead of adding them up in each turn |
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
-| opt/unroll | 150 | Pass: four turns of a short loop at a time |
+| opt/unroll | 160 | Pass: four turns of a short loop at a time |
 | opt/values | 520 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
-| opt/vec | 560 | Pass: loops over lists, two or four turns at a time |
-| opt_bytes_tests | 100 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
+| opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
+| opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
 | opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
 | opt_tests | 520 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
-| opt_vec_tests | 250 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
+| opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
+| proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
+| proof/cover | 490 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and inputs that are made for a way that seldom comes |
+| proof/facts | 220 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
+| proof/inputs | 590 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
+| proof/machine | 240 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
+| proof/numbers | 260 | The numbers of made-up inputs (inputs.lych): ints and floats near what matters, lists and their elements |
+| proof/proof | 250 | Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs |
+| proof/smaller | 180 | A loop over a block of 4,096 elements is run with a smaller block: the numbers of both forms that are large become smaller ones in the same way |
+| proof/vectors | 290 | The same machine for a program for vectors (ir/vectors.lych): lane by lane, as its operations are described there, and with nothing of the generators, which ... |
+| proof_tests | 200 | Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in a wrong one, written by hand here, so that no pass ... |
 | riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | riscv/elf | 70 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |

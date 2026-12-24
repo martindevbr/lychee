@@ -1,0 +1,291 @@
+// The same machine for a program for vectors (ir/vectors.lych): lane by lane, as its operations are described
+// there, and with nothing of the generators, which have tests of their own.
+
+import "std/host"
+import "std/math"
+import "../ir"
+
+// The call i of program v: runs it for as long as whole groups are left, and sets its two results.
+fn mv_run(m Machine, v ir.Vec, i ir.Inst) int {
+	args := map(i.args or [], a => mc_value(m, a))
+	at := args[0]
+	total := 0
+	if v.gathers { total = args[2 + v.bases + v.scalars] }
+	lanes := 4
+	if v.bytes { lanes = 32 }
+	least := lanes / 2
+	if m.halves { lanes = least }
+	start := at
+	while lanes >= least {
+		// Over words only one of the two forms runs, and a processor with the lesser one has not all.
+		if !v.bytes && lanes == 2 && !m.halves { break }
+		r := Lanes{m: m, v: v, args: args, n: lanes, at: at, total: total, found: -1}
+		how := MD_LEFT
+		if v.bytes { how = mv_bytes(r) } else { how = mv_words(r, start) }
+		if how != MD_LEFT { return how }
+		if r.at != at { m.turns += 1 }
+		at = r.at
+		total = r.total
+		if r.found >= 0 {
+			if v.finds { at += r.found }
+			// The narrow form looks at the same place once more.
+			if v.finds || lanes == least { break }
+		}
+		lanes = lanes / 2
+	}
+	if at != start {
+		v := i.args or []
+		if ir.is_reg(v[0]) { append(m.spans, [ir.num(v[0]), start, at]) }
+	}
+	if i.d >= 0 { m.regs[i.d] = at }
+	if i.y >= 0 { m.regs[i.y] = total }
+	return MD_LEFT
+}
+
+struct Lanes {
+	m Machine
+	v ir.Vec
+	args []int
+	n int
+	at int
+	total int
+	// the first lane that ends the loop, or -1
+	found int
+}
+
+// The place of the first lane of operation o, or -1.
+fn mv_place(r Lanes, o ir.VecOp, size int) int {
+	m := r.m
+	p := wrapping_add(wrapping_add(r.args[2 + o.a], wrapping_mul(size, r.at)), o.b)
+	at := mc_place(m, p, size * r.n)
+	if at < 0 {
+		// Whether the elements are there, behind an end that the loop might have come to.
+		off := wrapping_sub(p, MC_BASE)
+		if off >= m.raw && off < len(m.mem) { m.unsure = true }
+	}
+	return at
+}
+
+// Whether a whole group is left.
+fn _whole(r Lanes) bool {
+	end := r.args[1]
+	return r.at < end && (wrapping_sub(end, r.at) >= r.n || wrapping_sub(end, r.at) < 0)
+}
+
+fn _ones(yes bool, all int) int {
+	if yes { return all }
+	return 0
+}
+
+fn mv_bytes(r Lanes) int {
+	m := r.m
+	n := r.n
+	ops := r.v.ops
+	vals := make([][]int, 0)
+	for o in ops {
+		xs := make([]int, n)
+		append(vals, xs)
+		if o.op == ir.VP_CONST || o.op == ir.VP_SCALAR {
+			w := o.a
+			if o.op == ir.VP_SCALAR { w = r.args[2 + r.v.bases + o.a] }
+			for j in 0..n { xs[j] = (w >> (8 * (j & 7))) & 255 }
+		}
+	}
+	while _whole(r) {
+		for k, o in ops {
+			op := o.op
+			if op <= ir.VP_SCALAR { continue }
+			if op == ir.VP_LOAD || op == ir.VP_STORE {
+				p := mv_place(r, o, 1)
+				if p < 0 { return MD_OUTSIDE }
+				if op == ir.VP_LOAD {
+					xs := vals[k]
+					for j in 0..n { xs[j] = int(m.mem[p + j]) }
+				} else {
+					for j, x in vals[o.c] { m.mem[p + j] = byte(x) }
+				}
+				continue
+			}
+			if op == ir.VP_STOP {
+				for j, x in vals[o.a] {
+					if (x >= 128) == (o.b == 0) {
+						r.found = j
+						return MD_LEFT
+					}
+				}
+				continue
+			}
+			if op >= ir.VP_LEAST {
+				t := r.total
+				for x in vals[o.b] {
+					if op == ir.VP_SUM8 {
+						t = wrapping_add(t, x)
+					} else if op == ir.VP_COUNT8 {
+						t = wrapping_add(t, x & 1)
+					} else if op == ir.VP_MOST8 {
+						t = max(t, x)
+					} else if op == ir.VP_LEAST8 {
+						t = min(t, 255 - x)
+					} else if op == ir.VP_OR8 {
+						t = t | x
+					} else if op == ir.VP_XOR8 {
+						t = t ^ x
+					} else {
+						return MD_UNKNOWN
+					}
+				}
+				r.total = t
+				continue
+			}
+			a := vals[o.a]
+			out := vals[k]
+			if op == ir.VP_SHL || op == ir.VP_SHR {
+				// Words of 64 bits move, whatever the lanes are.
+				for g in 0..n / 8 {
+					w := 0
+					for j in 0..8 { w = w | (a[8 * g + j] << (8 * j)) }
+					if op == ir.VP_SHL { w = w << o.b } else { w = mc_binary(ir.IB_SHR, 0, w, o.b) }
+					for j in 0..8 { out[8 * g + j] = (w >> (8 * j)) & 255 }
+				}
+				continue
+			}
+			b := vals[o.b]
+			if op == ir.VP_AND {
+				for j in 0..n { out[j] = a[j] & b[j] }
+			} else if op == ir.VP_OR {
+				for j in 0..n { out[j] = a[j] | b[j] }
+			} else if op == ir.VP_XOR {
+				for j in 0..n { out[j] = a[j] ^ b[j] }
+			} else if op == ir.VP_ANDN {
+				for j in 0..n { out[j] = (a[j] ^ 255) & b[j] }
+			} else if op == ir.VP_ADD8 {
+				for j in 0..n { out[j] = (a[j] + b[j]) & 255 }
+			} else if op == ir.VP_SUB8 {
+				for j in 0..n { out[j] = (a[j] - b[j]) & 255 }
+			} else if op == ir.VP_EQUAL8 {
+				for j in 0..n { out[j] = _ones(a[j] == b[j], 255) }
+			} else if op == ir.VP_MIN8 {
+				for j in 0..n { out[j] = min(a[j], b[j]) }
+			} else if op == ir.VP_MAX8 {
+				for j in 0..n { out[j] = max(a[j], b[j]) }
+			} else {
+				return MD_UNKNOWN
+			}
+		}
+		r.at += n
+		m.steps += len(ops)
+	}
+	return MD_LEFT
+}
+
+fn mv_words(r Lanes, start int) int {
+	m := r.m
+	n := r.n
+	ops := r.v.ops
+	gather := -1
+	for k, o in ops {
+		if o.op >= ir.VP_LEAST { gather = k }
+	}
+	before := r.total
+	t := make([]int, n)
+	if gather >= 0 && ops[gather].op != ir.VP_COUNT {
+		for j in 0..n { t[j] = r.total }
+	}
+	vals := make([][]int, 0)
+	for _ in ops { append(vals, make([]int, n)) }
+	more := true
+	while more && _whole(r) {
+		for k, o in ops {
+			if o.op == ir.VP_LOAD || o.op == ir.VP_STORE {
+				p := mv_place(r, o, 8)
+				if p < 0 { return MD_OUTSIDE }
+				for j in 0..n {
+					if o.op == ir.VP_LOAD { vals[k][j] = mem_get64(m.mem, p + 8 * j) } else { mem_put64(m.mem, p + 8 * j, vals[o.c][j]) }
+				}
+			} else if o.op == ir.VP_CHECK {
+				if any(vals[o.a], x => x < 0) {
+					more = false
+					break
+				}
+			} else if o.op >= ir.VP_LEAST {
+				for j in 0..n { t[j] = _gathered(o, t[j], vals[o.b][j]) }
+			} else {
+				for j in 0..n {
+					a := 0
+					b := 0
+					c := 0
+					if o.op > ir.VP_STORE {
+						a = vals[o.a][j]
+						if o.op != ir.VP_FSQRT && o.op != ir.VP_SHL && o.op != ir.VP_SHR && o.op != ir.VP_NAN { b = vals[o.b][j] }
+						if o.op == ir.VP_FMA { c = vals[o.c][j] }
+					}
+					vals[k][j] = _word(r, o, j, a, b, c)
+				}
+			}
+		}
+		if more { r.at += n }
+		m.steps += len(ops)
+	}
+	if gather < 0 { return MD_LEFT }
+	o := ops[gather]
+	if o.op == ir.VP_COUNT {
+		for x in t { r.total = wrapping_add(r.total, x) }
+		return MD_LEFT
+	}
+	r.total = t[0]
+	for x in t[1..] {
+		if o.op == ir.VP_LEAST {
+			r.total = min(r.total, x)
+		} else if o.op == ir.VP_MOST {
+			r.total = max(r.total, x)
+		} else if o.op == ir.VP_FLEAST {
+			r.total = mc_binary(ir.IB_FMIN, 0, r.total, x)
+		} else {
+			r.total = mc_binary(ir.IB_FMAX, 0, r.total, x)
+		}
+	}
+	if o.op >= ir.VP_FLEAST && float_from_bits(r.total) == 0.0 {
+		// The sign depends on the order: given up.
+		r.total = before
+		r.at = start
+	}
+	return MD_LEFT
+}
+
+// One lane of an operation on words.
+fn _word(r Lanes, o ir.VecOp, j int, a int, b int, c int) int {
+	op := o.op
+	if op == ir.VP_CONST { return o.a }
+	if op == ir.VP_SCALAR { return r.args[2 + r.v.bases + o.a] }
+	if op == ir.VP_RAMP { return wrapping_add(r.at + j, o.a) }
+	if op == ir.VP_FRAMP { return float_bits(float(wrapping_add(r.at + j, o.a))) }
+	if op >= ir.VP_FADD && op <= ir.VP_FDIV { return mc_binary(ir.IB_FADD + op - ir.VP_FADD, 0, a, b) }
+	if op == ir.VP_FSQRT { return mc_unary(ir.IU_SQRT, a) }
+	if op == ir.VP_ADD { return wrapping_add(a, b) }
+	if op == ir.VP_SUB { return wrapping_sub(a, b) }
+	if op == ir.VP_AND { return a & b }
+	if op == ir.VP_OR { return a | b }
+	if op == ir.VP_XOR { return a ^ b }
+	if op == ir.VP_SHL { return a << o.b }
+	if op == ir.VP_SHR { return mc_binary(ir.IB_SHR, 0, a, o.b) }
+	if op == ir.VP_FMIN { return mc_binary(ir.IB_FMIN, 0, a, b) }
+	if op == ir.VP_FMAX { return mc_binary(ir.IB_FMAX, 0, a, b) }
+	if op == ir.VP_NAN { return _ones(float_from_bits(a) != float_from_bits(a), -1) }
+	if op == ir.VP_GREATER { return _ones(a > b, -1) }
+	if op == ir.VP_EQUAL { return _ones(a == b, -1) }
+	if op == ir.VP_MIN { return min(a, b) }
+	if op == ir.VP_MAX { return max(a, b) }
+	if op == ir.VP_FMA { return mc_fma(a, b, c) }
+	assert false
+	return 0
+}
+
+fn _gathered(o ir.VecOp, t int, x int) int {
+	if o.op == ir.VP_LEAST { return min(t, x) }
+	if o.op == ir.VP_MOST { return max(t, x) }
+	if o.op == ir.VP_COUNT { return wrapping_sub(t, x) }
+	s := ir.IB_FMIN
+	if o.op == ir.VP_FMOST { s = ir.IB_FMAX }
+	if o.a == 1 { return mc_binary(s, 0, t, x) }
+	return mc_binary(s, 0, x, t)
+}

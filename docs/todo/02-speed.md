@@ -18,9 +18,9 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 
 ## 2.4 Vector instructions (SIMD) (P3, L)
 
-**In short:** loops over `[]float`, `[]int`, `[]byte`, texts and `[]bool` whose turns do not depend on each other use AVX2 or SSE2, and so do sums, counts and the smallest and largest of ints.
+**In short:** loops over `[]float`, `[]int`, `[]byte`, texts and `[]bool` whose turns do not depend on each other use AVX2, SSE2 or NEON, and so do sums, counts and the smallest and largest of ints.
 
-**What is missing:** ARM64 and WebAssembly take these loops one at a time. On x86-64: lists filled by `append` or at an index that grows only in some turns, bytes mixed with ints or floats in one loop, products of ints, fields of structs (the five bodies of `floats`, 1.1 times Rust), and short rows without a call for each. `for c in bytes(s)` copies the text first.
+**What is missing:** WebAssembly takes these loops one at a time. Elsewhere: lists filled by `append` or at an index that grows only in some turns, bytes mixed with ints or floats in one loop, products of ints, fields of structs (the five bodies of `floats`, 1.1 times Rust), and short rows without a call for each. `for c in bytes(s)` copies the text first.
 
 ## 2.5 Faster cryptography (P3, S)
 

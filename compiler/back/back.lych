@@ -61,17 +61,40 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	off := split(env("LYCHEE_OPT") or "", ",")
 	o := opt.opts(env("LYCHEE_OPT") or "")
 	o.vectors = o.sums && !contains(off, "vectors")
-	// Not by itself: some loops came out wrong in 0.33.0. "+bytes" is for its tests.
-	o.bytes = o.sums && contains(off, "+bytes")
+	o.bytes = o.sums && !contains(off, "bytes")
 	o.floats = o.sums && !contains(off, "floats")
 	o.ints = o.floats
 	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
 	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
+	plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
 	keep(p, roots, o)
 	// Without globals there is no block of them to set up.
 	if len(roots) > 1 && !uses_globals(p) { p.keep[roots[1]] = false }
 	return p
+}
+
+// The compiler is compiled by the compiler that it holds. The package that compares each loop with its form
+// for vectors gets none itself, and nothing that it calls does: so a fault of the vectors does not
+// reach what looks for it.
+fn plain_judge(p Prog) {
+	prog := p.cx.prog
+	work := make([]int, 0)
+	for i, d in prog.funcs {
+		if find(replace(prog.files[d.file], "\\", "/"), "compiler/proof/") >= 0 { append(work, i) }
+	}
+	while len(work) > 0 {
+		i := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		f := p.funcs[i] or continue
+		if f.plain { continue }
+		f.plain = true
+		for b in f.blocks {
+			for k in b.insts {
+				if (k.op == ir.IR_CALL || k.op == ir.IR_FNADDR) && k.x >= 0 { append(work, k.x) }
+			}
+		}
+	}
 }
 
 // The function of the system layer that an instruction needs, or -1.

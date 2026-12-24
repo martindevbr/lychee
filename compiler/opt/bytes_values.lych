@@ -53,12 +53,13 @@ struct ByMasks {
 	spans map[int]BySpan
 	// Registers that hold how the turn before ended.
 	prevs []int
+	claims ByClaims
 }
 
 const BY_ATOMS = 6
 
 fn by_masks(p ir.Program) ByMasks {
-	m := ByMasks{p: p, truth: make(map[int]int), known: make(map[int]int), spans: make(map[int]BySpan)}
+	m := ByMasks{p: p, truth: make(map[int]int), known: make(map[int]int), spans: make(map[int]BySpan), claims: ByClaims{}}
 	zero := by_const(m, 0)
 	m.truth[zero] = 0
 	m.known[0] = 2 * zero
@@ -270,11 +271,15 @@ fn by_exact(l ByLoop, v ByValue) ?ByValue {
 	}
 	if v.kind == BY_MASK { return by_byte(by_ones(m, v.a), 0, 1) }
 	if v.kind == BY_CARRY {
-		by_note(m, v.a)
+		by_byte_carried(m, v.a)
 		return by_byte(by_op(m, ir.VP_PREV8, v.a, 0), 0, 255)
 	}
 	if v.kind != BY_OUTSIDE { return none }
-	if ir.is_reg(v.a) { return by_byte(ir.ov_op(m.p, ir.VP_SCALAR, by_scalar(l, v.a), 0, 1), 0, 255) }
+	if ir.is_reg(v.a) {
+		k := by_scalar(l, v.a)
+		by_byte_outside(m, k)
+		return by_byte(by_op(m, ir.VP_SCALAR, k, 0), 0, 255)
+	}
 	if v.a < 0 || v.a > 255 { return none }
 	return by_byte(by_const(m, v.a), v.a, v.a)
 }
@@ -296,17 +301,13 @@ fn by_bits(l ByLoop, v ByValue) int {
 fn by_mask(m ByMasks, v ByValue) ?int {
 	if v.kind == BY_MASK { return v.a }
 	if v.kind == BY_CARRY {
-		by_note(m, v.a)
+		by_flag_carried(m, v.a)
 		return by_atom(m, by_op(m, ir.VP_PREV, v.a, 0))
 	}
 	n := by_number(v) or -1
 	if n == 0 { return by_never() }
 	if n == 1 { return by_always() }
 	return none
-}
-
-fn by_note(m ByMasks, r int) {
-	if !contains(m.prevs, r) { append(m.prevs, r) }
 }
 
 // The mask where a cc b holds, or none.

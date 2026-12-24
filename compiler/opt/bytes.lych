@@ -11,12 +11,13 @@
 // and also those that are not like the others: a group with a lane that leaves the loop is not
 // begun, and neither is one that reaches the end of a list whose index is checked in the loop.
 // So all stops, with their messages, are those of the loop. What a program owes the loop, and the check
-// that nothing is missing, is in bytes_account.lych.
+// that nothing is missing, is in bytes_facts.lych.
 //
 // A flag that says how the turn before ended (`inside = c != ' '`) is what the same operations
 // give for the bytes one place earlier.
 
 import "../ir"
+import "../proof"
 
 // Instructions and blocks of a loop at most.
 const BY_LONGEST = 72
@@ -51,9 +52,7 @@ struct ByLoop {
 	never []ir.Inst
 	// registers that a checked sum adds to, and places i + inv with a check
 	bounded []int
-	// numbers of scalars that a checked operation needs from 0 to 255, whoever reads its result
-	small []int
-	// how many instructions that may stop the program are done with (bytes_account.lych)
+	// how many instructions that may stop the program are done with (bytes_facts.lych)
 	checks int
 	place_sums []int
 	sums_index bool
@@ -86,6 +85,10 @@ struct ByLoop {
 	flags []int
 	turn []ir.VecOp
 	first_c int
+	// the first block behind the question whether there are enough turns
+	asked int
+	// the block between that question and the loop, or 0
+	short int
 }
 
 // Where a way through a turn leads into a block: its mask and the registers then.
@@ -95,17 +98,33 @@ struct ByWay {
 }
 
 // Gives every loop over bytes that allows it a program for vectors in front.
-fn byte_loops(f ir.Func, paths Paths) bool {
+fn byte_loops(f ir.Func, paths Paths, check Check) bool {
 	// The functions of the runtime are in every program and mostly see short texts.
 	if unseen(f.name) || !any(f.blocks, b => b.depth > 0 && !b.cold && any(b.insts, i => i.sub == ir.IS_B1 && (i.op == ir.IR_LOAD || i.op == ir.IR_STORE))) { return false }
-	found := make([]ByLoop, 0)
 	ls := loops_on(f, paths) or return false
-	for k, o in ls.all {
-		// Only the innermost ones.
-		if any(ls.all[..k], p => o.inside[p.head]) { continue }
-		if l := by_loop(f, o, ls) { append(found, l) }
+	// The heads of loops that came out wrong.
+	refused := make([]int, 0)
+	while true {
+		found := make([]ByLoop, 0)
+		for k, o in ls.all {
+			// Only the innermost ones.
+			if contains(refused, o.head) || any(ls.all[..k], p => o.inside[p.head]) { continue }
+			if l := by_loop(f, o, ls) { append(found, l) }
+		}
+		if len(found) == 0 { return false }
+		old := proof.keep(f)
+		order := _byte_forms(f, found)
+		if proven(check, "bytes", old, f, map(found, l => proof.Subject{head: l.head, inside: l.inside}), refused) {
+			reorder(f, order)
+			paths.known = false
+			return true
+		}
 	}
-	if len(found) == 0 { return false }
+	return false
+}
+
+// Puts the programs before their loops; the order in which the blocks are to stand.
+fn _byte_forms(f ir.Func, found []ByLoop) []int {
 	n := len(f.blocks)
 	before := make([][]int, 0)
 	after := make([][]int, 0)
@@ -121,8 +140,7 @@ fn byte_loops(f ir.Func, paths Paths) bool {
 		from := len(f.blocks)
 		by_enter(l, n)
 		for k in from..len(f.blocks) {
-			// What a loop with an early end does after its first turns stands behind it.
-			if k == from || !by_later(l) { append(before[first], k) } else { append(after[last], k) }
+			if k < l.asked || k == l.short || len(l.hands) == 0 { append(before[first], k) } else { append(after[last], k) }
 		}
 	}
 	order := make([]int, 0)
@@ -131,9 +149,7 @@ fn byte_loops(f ir.Func, paths Paths) bool {
 		append(order, b)
 		for k in after[b] { append(order, k) }
 	}
-	reorder(f, order)
-	paths.known = false
-	return true
+	return order
 }
 
 // ---- which loops ----
@@ -163,7 +179,11 @@ fn by_loop(f ir.Func, o Loop, ls Loops) ?ByLoop {
 	if l.at < 0 || !by_test(l) { return none }
 	for _ in l.seconds { append(l.ahead, reg(f)) }
 	regs := make(map[int]ByValue)
-	for r in written { regs[r] = ByValue{kind: BY_CARRY, a: r} }
+	for r in written {
+		// One that every turn writes before it reads it brings nothing along.
+		regs[r] = ByValue{}
+		if by_read(l, r) { regs[r] = ByValue{kind: BY_CARRY, a: r} }
+	}
 	regs[l.at] = ByValue{kind: BY_INDEX}
 	for k, r in l.seconds { regs[r] = ByValue{kind: BY_INDEX, a: ir.reg(l.ahead[k])} }
 	ways := make([][]ByWay, 0)

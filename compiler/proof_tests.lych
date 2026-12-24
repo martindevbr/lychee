@@ -1,0 +1,204 @@
+// Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in
+// a wrong one, written by hand here, so that no pass has a part in it.
+
+import "ir"
+import "opt_make.lych"
+import "proof"
+
+const A = 97
+
+fn _set(d int, cc int, a int, b int) ir.Inst {
+	i := ot_bin(ir.IB_SET, d, a, b)
+	i.x = cc
+	return i
+}
+
+fn _byte(d int, base int, index int) ir.Inst {
+	return ir.Inst{op: ir.IR_LOAD, sub: ir.IS_B1, d: d, a: ot_reg(base), b: ot_reg(index), x: 1}
+}
+
+// How many bytes of the list v0 are 'a': i in v3, the count in v4, from v7 on.
+fn _count() ir.Func {
+	return ot_func([0, 7], 8, [
+		[
+			ir.Inst{op: ir.IR_LOAD, sub: ir.IS_LEN, d: 1, a: ot_reg(0)}, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_BUF, d: 2, a: ot_reg(0), y: 16},
+			ot_mov(3, 0), ot_mov(4, ot_reg(7)), ot_br(ir.CC_LT, 0, ot_reg(1), 1, 2),
+		],
+		[_byte(5, 2, 3), _set(6, ir.CC_EQ, ot_reg(5), A), ot_bin(ir.IB_ADDO, 4, ot_reg(4), ot_reg(6)), ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 2)],
+		[ot_ret(ot_reg(4))],
+	])
+}
+
+// What a pass makes of it: three questions, then the vectors, then the loop. `wrong` plants a fault.
+fn _with_vectors(wrong str) ir.Func {
+	f := proof.keep(_count())
+	f.nv = 10
+	least := 16
+	if wrong == "one group too many" { least = 15 }
+	first := f.blocks[0].insts
+	first[len(first) - 1].x = 3
+	append(f.blocks, ir.Block{insts: [ot_bin(ir.IB_SUB, 8, ot_reg(1), ot_reg(3)), ot_br(ir.CC_LT, ot_reg(8), least, 1, 4)]})
+	full := 1 << 62
+	if wrong == "a full sum" { full = 9223372036854775807 }
+	append(f.blocks, ir.Block{insts: [ot_br(ir.CC_GT, ot_reg(4), full, 1, 5)]})
+	letter := A
+	if wrong == "another letter" { letter += 1 }
+	ops := [
+		ir.VecOp{op: ir.VP_CONST, a: 0}, ir.VecOp{op: ir.VP_LOAD, a: 0, b: 0}, ir.VecOp{op: ir.VP_CONST, a: wrapping_mul(letter, 0x0101010101010101)},
+		ir.VecOp{op: ir.VP_EQUAL8, a: 1, b: 2}, ir.VecOp{op: ir.VP_CONST, a: 0x0101010101010101}, ir.VecOp{op: ir.VP_AND, a: 3, b: 4}, ir.VecOp{op: ir.VP_SUM8, a: 0, b: 5},
+	]
+	if wrong == "the byte before" { ops[1].b = -1 }
+	if wrong == "at most" {
+		ops[3] = ir.VecOp{op: ir.VP_MIN8, a: 1, b: 2}
+		append(ops, ops[6])
+		ops[6] = ir.VecOp{op: ir.VP_SUM8, a: 0, b: 5}
+		remove(ops, 7)
+	}
+	f.vecs = [ir.Vec{ops: ops, bases: 1, scalars: 0, gathers: true, bytes: true}]
+	insts := [ir.Inst{op: ir.IR_CALL, sub: ir.OP_VECTOR, d: 9, x: -1, y: 4, c: 0, args: [ot_reg(3), ot_reg(1), ot_reg(2), ot_reg(4)]}, ot_mov(3, ot_reg(9))]
+	if wrong == "the place stays" { remove(insts, 1) }
+	// The loop does its test after a turn.
+	if wrong == "a turn too many" { append(insts, ot_jmp(1)) } else { append(insts, ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 2)) }
+	append(f.blocks, ir.Block{insts: insts})
+	return f
+}
+
+fn _verdict(old ir.Func, new ir.Func) str {
+	return proof.compare(old, new, [proof.Subject{head: 1, inside: [false, true, false]}])[0]
+}
+
+test "a right form passes, and each fault is found" {
+	assert _verdict(_count(), _with_vectors("")) == ""
+	for wrong in ["another letter", "the byte before", "at most", "the place stays", "a turn too many", "a full sum"] {
+		found := _verdict(_count(), _with_vectors(wrong))
+		if found == "" || find(found, " inputs ") >= 0 { println(wrong, found) }
+		assert found != "" && find(found, " inputs ") < 0
+	}
+	// Vectors for 15 turns do nothing: that is no fault, only useless.
+	assert _verdict(_count(), _with_vectors("one group too many")) == ""
+}
+
+test "a form that no input comes to does not pass" {
+	f := _with_vectors("")
+	f.blocks[4].insts = [ot_jmp(1)]
+	assert find(_verdict(_count(), f), "0 came to the new form") >= 0
+}
+
+// if state == 0 && c == 'a' { state = 1 }, in v7; and a form that takes the state for a flag.
+fn _state(new bool) ir.Func {
+	f := ot_func([0, 7], 8, [
+		[
+			ir.Inst{op: ir.IR_LOAD, sub: ir.IS_LEN, d: 1, a: ot_reg(0)}, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_BUF, d: 2, a: ot_reg(0), y: 16},
+			ot_mov(3, 0), ot_br(ir.CC_LT, 0, ot_reg(1), 1, 2),
+		],
+		[_byte(5, 2, 3), _set(6, ir.CC_EQ, ot_reg(5), A), _set(4, ir.CC_EQ, ot_reg(7), 0), ot_bin(ir.IB_AND, 6, ot_reg(6), ot_reg(4)), ot_bin(ir.IB_OR, 7, ot_reg(7), ot_reg(6)), ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 2)],
+		[ot_ret(ot_reg(7))],
+	])
+	if !new { return f }
+	f.nv = 11
+	first := f.blocks[0].insts
+	first[len(first) - 1].x = 3
+	append(f.blocks, ir.Block{insts: [ot_bin(ir.IB_SUB, 8, ot_reg(1), ot_reg(3)), ot_br(ir.CC_LT, ot_reg(8), 16, 1, 4)]})
+	ops := [
+		ir.VecOp{op: ir.VP_LOAD, a: 0, b: 0}, ir.VecOp{op: ir.VP_CONST, a: wrapping_mul(A, 0x0101010101010101)}, ir.VecOp{op: ir.VP_EQUAL8, a: 0, b: 1},
+		ir.VecOp{op: ir.VP_CONST, a: 0x0101010101010101}, ir.VecOp{op: ir.VP_AND, a: 2, b: 3}, ir.VecOp{op: ir.VP_OR8, b: 4},
+	]
+	f.vecs = [ir.Vec{ops: ops, bases: 1, scalars: 0, gathers: true, bytes: true}]
+	append(f.blocks, ir.Block{insts: [ir.Inst{op: ir.IR_CALL, sub: ir.OP_VECTOR, d: 9, x: -1, y: 7, c: 0, args: [ot_reg(3), ot_reg(1), ot_reg(2), ot_reg(7)]}, ot_mov(3, ot_reg(9)), ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 2)]})
+	return f
+}
+
+test "numbers at the ends of the ints in the loop itself" {
+	for k in [9223372036854775807, -9223372036854775807 - 1, -1, 256] {
+		old := _state(false)
+		old.blocks[1].insts[2].b = k
+		// The count of the bytes 'a' has nothing to do with it: no form is right, but the check has to end.
+		assert _verdict(old, _state(true)) != ""
+	}
+}
+
+test "a register taken for a flag, that nobody asked" {
+	assert starts_with(_verdict(_state(false), _state(true)), "v7 is ")
+	asked := _state(true)
+	asked.blocks[3].insts[1].y = 5
+	append(asked.blocks, ir.Block{insts: [ot_br(ir.CC_UGT, ot_reg(7), 1, 1, 4)]})
+	assert _verdict(_state(false), asked) == ""
+}
+
+// The number 7040, which is whole groups, instead of the length of the list, in both forms.
+fn _fixed(f ir.Func) ir.Func {
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_LOAD && i.sub == ir.IS_LEN { continue }
+			if i.a == ot_reg(1) { i.a = 7040 }
+			if i.b == ot_reg(1) { i.b = 7040 }
+			if args := i.args { i.args = map(args, v => (v ^ (v ^ 7040) * int(v == ot_reg(1)))) }
+		}
+	}
+	// if 7040 <= len { the loop }
+	first := f.blocks[0].insts
+	last := first[len(first) - 1]
+	last.sub = ir.CC_LE
+	last.a = 7040
+	last.b = ot_reg(1)
+	return f
+}
+
+test "a block of a fixed size is run with a smaller one" {
+	assert _verdict(_fixed(_count()), _fixed(_with_vectors(""))) == ""
+	for wrong in ["another letter", "the byte before", "at most", "the place stays", "a turn too many", "a full sum"] {
+		found := _verdict(_fixed(_count()), _fixed(_with_vectors(wrong)))
+		if found == "" || find(found, " inputs ") >= 0 { println(wrong, found) }
+		assert found != "" && find(found, " inputs ") < 0
+	}
+}
+
+// if xs[i] == '*' && xs[i + 1] == '/' { n += 1 }, for i up to the last byte but one: i in v3, n in v4.
+fn _side_by_side(wrong str) ir.Func {
+	f := ot_func([0, 7], 11, [
+		[
+			ir.Inst{op: ir.IR_LOAD, sub: ir.IS_LEN, d: 8, a: ot_reg(0)}, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_BUF, d: 2, a: ot_reg(0), y: 16},
+			ot_bin(ir.IB_SUB, 1, ot_reg(8), 1), ot_mov(3, 0), ot_mov(4, ot_reg(7)), ot_br(ir.CC_LT, 0, ot_reg(1), 1, 2),
+		],
+		[_byte(5, 2, 3), ot_br(ir.CC_EQ, ot_reg(5), 42, 3, 5)],
+		[ot_ret(ot_reg(4))],
+		[_byte(6, 2, 3), ot_br(ir.CC_EQ, ot_reg(6), 47, 4, 5)],
+		[ot_bin(ir.IB_ADDO, 4, ot_reg(4), 1), ot_jmp(5)],
+		[ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 2)],
+	])
+	f.blocks[3].insts[0].y = 1
+	if wrong == "as written" { return f }
+	first := f.blocks[0].insts
+	first[len(first) - 1].x = 6
+	append(f.blocks, ir.Block{insts: [ot_bin(ir.IB_SUB, 9, ot_reg(1), ot_reg(3)), ot_br(ir.CC_LT, ot_reg(9), 16, 1, 7)]})
+	append(f.blocks, ir.Block{insts: [ot_br(ir.CC_GT, ot_reg(4), 1 << 62, 1, 8)]})
+	second := 1
+	if wrong == "the same byte" { second = 0 }
+	ops := [
+		ir.VecOp{op: ir.VP_LOAD, a: 0, b: 0}, ir.VecOp{op: ir.VP_CONST, a: wrapping_mul(42, 0x0101010101010101)}, ir.VecOp{op: ir.VP_EQUAL8, a: 0, b: 1},
+		ir.VecOp{op: ir.VP_LOAD, a: 0, b: second}, ir.VecOp{op: ir.VP_CONST, a: wrapping_mul(47, 0x0101010101010101)}, ir.VecOp{op: ir.VP_EQUAL8, a: 3, b: 4},
+		ir.VecOp{op: ir.VP_AND, a: 2, b: 5}, ir.VecOp{op: ir.VP_CONST, a: 0x0101010101010101}, ir.VecOp{op: ir.VP_AND, a: 6, b: 7}, ir.VecOp{op: ir.VP_SUM8, b: 8},
+	]
+	f.vecs = [ir.Vec{ops: ops, bases: 1, scalars: 0, gathers: true, bytes: true}]
+	insts := [ir.Inst{op: ir.IR_CALL, sub: ir.OP_VECTOR, d: 10, x: -1, y: 4, c: 0, args: [ot_reg(3), ot_reg(1), ot_reg(2), ot_reg(4)]}, ot_mov(3, ot_reg(10))]
+	if wrong == "one turn less" { insts[1] = ot_bin(ir.IB_ADD, 3, ot_reg(10), 1) }
+	append(insts, ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 2))
+	append(f.blocks, ir.Block{insts: insts})
+	return f
+}
+
+test "two bytes side by side, which no list has by chance" {
+	of := (wrong str) => proof.compare(_side_by_side("as written"), _side_by_side(wrong), [proof.Subject{head: 1, inside: [false, true, false, true, true, true]}])[0]
+	assert of("") == ""
+	for wrong in ["the same byte", "one turn less"] { assert starts_with(of(wrong), "v4 is ") }
+}
+
+test "a condition that never comes out one way in the vectors" {
+	// if xs[i] == '*' && i < 0 { n += 1 }: no input can show that this is right in the vectors, so they do not pass.
+	old := _side_by_side("as written")
+	new := _side_by_side("")
+	for f in [old, new] { f.blocks[3].insts = [_byte(6, 2, 3), ot_br(ir.CC_LT, ot_reg(3), 0, 4, 5)] }
+	new.vecs[0].ops[5] = ir.VecOp{op: ir.VP_CONST, a: 0}
+	found := proof.compare(old, new, [proof.Subject{head: 1, inside: [false, true, false, true, true, true]}])[0]
+	assert starts_with(found, "the vectors made no turn")
+}

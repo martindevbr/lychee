@@ -1,0 +1,185 @@
+// A loop over a block of 4,096 elements is run with a smaller block: the numbers of both forms that are large
+// become smaller ones in the same way.
+//
+// Why that says something about the loop as it is. A number is made smaller only where it is compared, added,
+// subtracted, moved or the smaller or larger of two, and in no other place; one that is a factor, a mask or
+// a shift anywhere near leaves all as they are. So i < 4096 and 4096 - i become i < 64 and 64 - i, in the form as
+// written and in the new one. What the pass did it did with the number as it is: its choices, and what
+// it left out because of its size, are in the new form that runs here. The difference is a multiple of 64
+// turns, two groups of the widest vectors, so the first group, the last one and the turns behind it are
+// where they were, and what is missing are groups in the middle, which are like those that run.
+// Numbers near each other (4096, 4095, 4111) stay as far apart as they are, the larger one stays the larger
+// one, and one that a counter is compared with stays above what a byte holds.
+
+import "../ir"
+
+// Numbers from here on are made smaller, up to where lengths of lists end.
+const SM_FROM = 512
+const SM_TO = 2147483646
+// Numbers so near each other belong together.
+const SM_NEAR = 300
+// The new places: for ends, and for what a counter is compared with.
+const SM_END = 64
+const SM_LIMIT = 320
+
+struct Smaller {
+	// from and to, and what is taken away, for each group of numbers in rising order
+	groups [][]int
+	// bytes of an element
+	size int
+}
+
+fn sm_large(v int) bool {
+	return (v >= SM_FROM && v <= SM_TO) || (v <= -SM_FROM && v >= -SM_TO)
+}
+
+// The numbers of a function that may become smaller, or none when one of them is more than a number to
+// compare. `limits` are those that something else than a place is compared with, `starts` those that places
+// begin with, `ends` those that ends are made of. A start that stays as it is must stay below the ends.
+fn smaller(old ir.Func, new ir.Func, inside []bool, known []Known, limits []int, starts []int, ends []int, size int) ?Smaller {
+	found := make([]int, 0)
+	fixed := make([]int, 0)
+	for b, blk in new.blocks {
+		if b < len(inside) && !inside[b] { continue }
+		for i in blk.insts { _sort_out(i, size, found, fixed) }
+	}
+	for b, blk in old.blocks {
+		if !inside[b] { continue }
+		for i in blk.insts { _sort_out(i, size, found, fixed) }
+	}
+	for k in known {
+		for v in [k.a, k.b] {
+			if !ir.is_reg(v) && sm_large(v) { append(found, abs(v)) }
+		}
+	}
+	for v in new.vecs {
+		for o in v.ops {
+			if o.op == ir.VP_LOAD || o.op == ir.VP_STORE {
+				if sm_large(o.b / size) { append(found, abs(o.b / size)) }
+			} else if o.op == ir.VP_CONST && !v.bytes && sm_large(o.a) {
+				append(found, abs(o.a))
+			}
+		}
+	}
+	next := SM_END
+	for v in ends {
+		if sm_large(v) { append(found, abs(v)) }
+	}
+	for v in starts {
+		if sm_large(v) { append(found, abs(v)) } else if v < SM_FROM { next = max(next, v + SM_END) }
+	}
+	if len(found) == 0 { return none }
+	_in_order(found)
+	out := Smaller{size: size}
+	low := found[0]
+	high := low
+	append(found, SM_TO + SM_NEAR + 1)
+	for v in found[1..] {
+		if v - high <= SM_NEAR {
+			high = v
+			continue
+		}
+		if _some_in(limits, low, high) { next = max(next, SM_LIMIT) }
+		// The distance to 64 stays.
+		by := (low - next) / 64 * 64
+		if by > 0 {
+			append(out.groups, [low, high, by])
+			next = high - by + SM_NEAR
+		} else {
+			next = high + SM_NEAR
+		}
+		low = v
+		high = v
+	}
+	if any(fixed, v => sm_number(out, v) != v) { return none }
+	if len(out.groups) == 0 { return none }
+	return out
+}
+
+// Few numbers, so the simplest way will do.
+fn _in_order(xs []int) {
+	for i in 0..len(xs) {
+		k := i
+		while k > 0 && xs[k - 1] > xs[k] {
+			swap(xs, k - 1, k)
+			k -= 1
+		}
+	}
+}
+
+fn _some_in(vs []int, low int, high int) bool {
+	return any(vs, v => abs(v) >= low && abs(v) <= high)
+}
+
+fn _sort_out(i ir.Inst, size int, found []int, fixed []int) {
+	op := i.op
+	if op == ir.IR_LOAD || op == ir.IR_STORE {
+		if sm_large(i.y / size) { append(found, abs(i.y / size)) }
+		if op == ir.IR_STORE && !ir.is_reg(i.c) && sm_large(i.c) { append(found, abs(i.c)) }
+		return
+	}
+	if op == ir.IR_JMP { return }
+	plain := op == ir.IR_MOV || op == ir.IR_BR || op == ir.IR_TRAP || op == ir.IR_CALL
+	if op == ir.IR_BIN {
+		s := i.sub
+		plain = s == ir.IB_ADD || s == ir.IB_SUB || s == ir.IB_ADDO || s == ir.IB_SUBO || s == ir.IB_MIN || s == ir.IB_MAX || s == ir.IB_SET
+	}
+	vs := [i.a, i.b, i.c]
+	if op == ir.IR_CALL { vs = i.args or [] }
+	for v in vs {
+		if ir.is_reg(v) || !sm_large(v) { continue }
+		if plain { append(found, abs(v)) } else { append(fixed, v) }
+	}
+}
+
+// The smaller number for v.
+fn sm_number(s Smaller, v int) int {
+	if !sm_large(v) { return v }
+	for g in s.groups {
+		if abs(v) >= g[0] - SM_NEAR / 2 && abs(v) <= g[1] + SM_NEAR / 2 {
+			if v < 0 { return v + g[2] }
+			return v - g[2]
+		}
+	}
+	return v
+}
+
+// A copy of a function with the smaller numbers.
+fn sm_function(s Smaller, f ir.Func) ir.Func {
+	out := keep(f)
+	for b in out.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_JMP { continue }
+			if i.op == ir.IR_LOAD || i.op == ir.IR_STORE {
+				e := i.y / s.size
+				i.y += (sm_number(s, e) - e) * s.size
+				i.c = _operand(s, i.c)
+				continue
+			}
+			i.a = _operand(s, i.a)
+			i.b = _operand(s, i.b)
+			i.c = _operand(s, i.c)
+			if args := i.args { i.args = map(args, v => _operand(s, v)) }
+		}
+	}
+	for k, v in out.vecs {
+		ops := make([]ir.VecOp, 0)
+		for o in v.ops {
+			n := ir.VecOp{op: o.op, a: o.a, b: o.b, c: o.c}
+			if o.op == ir.VP_LOAD || o.op == ir.VP_STORE {
+				e := o.b / s.size
+				n.b += (sm_number(s, e) - e) * s.size
+			} else if o.op == ir.VP_CONST && !v.bytes {
+				n.a = sm_number(s, o.a)
+			}
+			append(ops, n)
+		}
+		out.vecs[k] = ir.Vec{ops: ops, bases: v.bases, scalars: v.scalars, gathers: v.gathers, twice: v.twice, bytes: v.bytes, finds: v.finds}
+	}
+	return out
+}
+
+fn _operand(s Smaller, v int) int {
+	if ir.is_reg(v) { return v }
+	return sm_number(s, v)
+}

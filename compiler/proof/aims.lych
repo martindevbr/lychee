@@ -1,0 +1,233 @@
+// What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns
+// begin with against every element that matters, bounds that are no byte, and lists long enough for a
+// counter.
+
+import "../ir"
+
+// Makes the list of pairs, for registers that go from turn to turn and are compared with something.
+fn _pairs(s Inputs) {
+	for r in s.carried {
+		if contains(s.places, r) || !has(s.limits, r) { continue }
+		some := [-1, 2, 256, 1 << 63]
+		for k in s.limits[r] {
+			for by in [0, -1, 1, -20, -40] {
+				v := wrapping_add(k, by)
+				if !contains(some, v) { append(some, v) }
+			}
+		}
+		for v in some { append(s.starts, [r, v]) }
+	}
+	low := map(s.wanted, k => k & 255)
+	if s.size == 8 { low = s.wanted[..] }
+	// An element may be changed, stored, read again and only then compared.
+	for v in low[..] {
+		for i in s.changes {
+			v2 := v ^ i.b
+			if i.sub != ir.IB_XOR { v2 = wrapping_sub(v, i.b) }
+			append(low, v2 & 255)
+		}
+		if len(low) > 40 { break }
+	}
+	append(low, 7)
+	for k, v in low {
+		for x in [v, wrapping_sub(v, 1), wrapping_add(v, 1), wrapping_add(v, wrapping_sub(low[(k + 1) % len(low)], v) / 2)] {
+			if len(s.all_same) < 24 && !contains(s.all_same, x) { append(s.all_same, x) }
+		}
+	}
+}
+
+// A number of which only the low byte is one, a sign, and the first ones that no byte is: each value from
+// outside has them in turn. And lists so long that a counter reaches what it is compared with.
+fn _plans(s Inputs) {
+	if s.size == 1 {
+		some := 0
+		for r in 0..s.x.f.nv {
+			if !s.used[r] || contains(s.places, r) || s.ends[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT || _inside(s, r) || _is_length(s, ir.reg(r)) || _is_base(s, r) || !lives(s.living, s.x.head, r) { continue }
+			some += 1
+			if some > 5 { break }
+			for v in [-1, 256, 257, 256, -1, 257, 511, 256] { append(s.plans, [0, r, v]) }
+		}
+	}
+	for r in s.carried {
+		if contains(s.places, r) || !has(s.limits, r) { continue }
+		for k in s.limits[r] {
+			if k <= 40 || k > PI_FORCED { continue }
+			for e in s.all_same {
+				append(s.plans, [1, r, -1, e, k + 70])
+				if k > 256 && k < 800 { append(s.plans, [1, r, 255, e, k - 255 + 70]) }
+			}
+			// One limit of each register: more of them would be long.
+			break
+		}
+	}
+}
+
+// Whether the loop reads or writes memory at register r.
+fn _is_base(s Inputs, r int) bool {
+	for b, blk in s.x.f.blocks {
+		if s.x.inside[b] && any(blk.insts, i => (i.op == ir.IR_LOAD || i.op == ir.IR_STORE) && i.a == ir.reg(r)) { return true }
+	}
+	return false
+}
+
+// Whether the loop writes register r.
+fn _inside(s Inputs, r int) bool {
+	for b, blk in s.x.f.blocks {
+		if s.x.inside[b] && any(blk.insts, i => i.d == r) { return true }
+	}
+	return false
+}
+
+// Large numbers that something else than a place is compared with.
+fn large_limits(s Inputs) []int {
+	out := make([]int, 0)
+	for r, ks in s.limits {
+		if contains(s.places, r) || !contains(s.carried, r) { continue }
+		for k in ks {
+			if sm_large(k) { append(out, k) }
+		}
+	}
+	return out
+}
+
+// The numbers that places begin with, before the loop, or that they are made of there.
+fn starts_of(s Inputs) []int {
+	return _numbers_of(s, s.places[..])
+}
+
+// The numbers that ends are made of: len(xs) - 5000.
+fn ends_of(s Inputs) []int {
+	of := make([]int, 0)
+	for r, yes in s.ends {
+		if yes { append(of, r) }
+	}
+	return _numbers_of(s, of)
+}
+
+// The numbers that go into registers before the loop.
+fn _numbers_of(s Inputs, of []int) []int {
+	out := make([]int, 0)
+	next := 0
+	while next < len(of) && len(of) < 40 {
+		r := of[next]
+		next += 1
+		for b, blk in s.x.f.blocks {
+			if s.x.inside[b] { continue }
+			for i in blk.insts {
+				if i.d != r || (i.op != ir.IR_MOV && i.op != ir.IR_BIN) { continue }
+				if i.op == ir.IR_BIN && i.sub != ir.IB_ADD && i.sub != ir.IB_SUB && i.sub != ir.IB_ADDO && i.sub != ir.IB_SUBO && i.sub != ir.IB_MIN && i.sub != ir.IB_MAX { continue }
+				some := [i.a]
+				if i.op == ir.IR_BIN { append(some, i.b) }
+				for v in some {
+					if !ir.is_reg(v) { append(out, v) } else if !contains(of, ir.num(v)) { append(of, ir.num(v)) }
+				}
+			}
+		}
+	}
+	return out
+}
+
+// How many inputs are not left to chance.
+fn planned(s Inputs) int {
+	return pairs(s) + len(s.plans)
+}
+
+// How many pairs are tried: each three times, or more when there are few.
+fn pairs(s Inputs) int {
+	n := len(s.starts) * len(s.all_same)
+	if n == 0 { return 0 }
+	return min(max(3 * n, 120), PI_PAIRS)
+}
+
+// Finds what the loop compares its elements and its carried registers with.
+fn _compared(s Inputs) {
+	loaded := make([]bool, s.x.f.nv)
+	// What is made of one element and a number: by that instruction.
+	made := make(map[int]ir.Inst)
+	for b, blk in s.x.f.blocks {
+		if !s.x.inside[b] { continue }
+		for i in blk.insts {
+			if i.op == ir.IR_LOAD { loaded[i.d] = true }
+			if s.size == 1 && i.op == ir.IR_BIN && (i.sub == ir.IB_XOR || i.sub == ir.IB_ADD || i.sub == ir.IB_ADDO) && ir.is_reg(i.a) && !ir.is_reg(i.b) && loaded[ir.num(i.a)] && len(s.changes) < 4 { append(s.changes, i) }
+			if (i.op == ir.IR_BIN && i.sub != ir.IB_SET && !ir.is_reg(i.b) || i.op == ir.IR_MOV) && ir.is_reg(i.a) && loaded[ir.num(i.a)] && !loaded[i.d] {
+				loaded[i.d] = true
+				made[i.d] = i
+			}
+		}
+	}
+	for b, blk in s.x.f.blocks {
+		if !s.x.inside[b] { continue }
+		for i in blk.insts {
+			if i.op != ir.IR_BR && i.op != ir.IR_TRAP && !(i.op == ir.IR_BIN && (i.sub == ir.IB_SET || i.sub == ir.IB_MIN || i.sub == ir.IB_MAX)) { continue }
+			for side in 0..2 {
+				v := [i.a, i.b][side]
+				k := [i.b, i.a][side]
+				if !ir.is_reg(v) || ir.is_reg(k) { continue }
+				r := ir.num(v)
+				if !loaded[r] || contains(s.carried, r) {
+					some := s.limits[r] or []
+					append(some, k)
+					s.limits[r] = some
+				}
+				if loaded[r] {
+					for _ in 0..6 {
+						m := made[r] or break
+						r = ir.num(m.a)
+						if m.op == ir.IR_MOV { continue }
+						if m.sub == ir.IB_ADD || m.sub == ir.IB_ADDO { k = wrapping_sub(k, m.b) }
+						if m.sub == ir.IB_SUB || m.sub == ir.IB_SUBO { k = wrapping_add(k, m.b) }
+						if m.sub == ir.IB_XOR { k = k ^ m.b }
+						if m.sub == ir.IB_SHR || m.sub == ir.IB_SAR { k = k << (m.b & 63) }
+					}
+					append(s.wanted, k)
+				}
+			}
+		}
+	}
+}
+
+// Finds the registers from outside that places are compared with.
+fn _note_ends(s Inputs) {
+	// Places, and what the loop makes of them: i + 16.
+	like := make([]bool, s.x.f.nv)
+	for r in s.places { like[r] = true }
+	for _ in 0..3 {
+		for b, blk in s.x.f.blocks {
+			if !s.x.inside[b] { continue }
+			for i in blk.insts {
+				if i.op != ir.IR_MOV && !(i.op == ir.IR_BIN && (i.sub <= ir.IB_SUB || i.sub == ir.IB_ADDO || i.sub == ir.IB_SUBO)) { continue }
+				if (ir.is_reg(i.a) && like[ir.num(i.a)]) || (ir.is_reg(i.b) && like[ir.num(i.b)]) { like[i.d] = true }
+			}
+		}
+	}
+	for b, blk in s.x.f.blocks {
+		if !s.x.inside[b] { continue }
+		for i in blk.insts {
+			if i.op != ir.IR_BR && i.op != ir.IR_TRAP && i.op != ir.IR_BIN { continue }
+			for side in 0..2 {
+				v := [i.a, i.b][side]
+				k := [i.b, i.a][side]
+				if ir.is_reg(v) && ir.is_reg(k) && like[ir.num(k)] { s.ends[ir.num(v)] = true }
+			}
+		}
+	}
+}
+
+// After a run that stopped: gives what places are compared with, where it is a number from outside, the place at
+// which the run stopped, or a few turns before it. False when there is no such number.
+fn end_before(s Inputs, m Machine) bool {
+	if _toss(s, 3) == 0 { return false }
+	at := -1
+	for r in s.carried {
+		if at < 0 && contains(s.places, r) { at = m.regs[r] }
+	}
+	s.last_ends = []
+	if at <= 0 { return false }
+	for r in s.alive {
+		if !s.ends[r] || !s.chosen[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT { continue }
+		before := s.value[r]
+		_begin(s, r, at - [0, 0, 1, _toss(s, 16)][_toss(s, 4)])
+		if s.value[r] != before { append(s.last_ends, r) }
+	}
+	return len(s.last_ends) > 0
+}

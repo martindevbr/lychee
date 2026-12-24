@@ -59,7 +59,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "3d76fb4a631be4b7eb3181642cbd21e072c9d4edf175e3618cea6c704e13f944"
+  ".github/workflows/ci.yml": "19179eb001ed6119f521649e367e600135a273cdb5b9b6c65cb46037a785b77b"
  },
  "blocked": [
   "os error 225",
@@ -337,10 +337,14 @@
   {"name": "fuzz_ends", "on": ["linux"], "secs": 600, "cmd": ["{python}", "tests/tools/fuzz_ends.py", "--seed", "12", "--cases", "160"]},
   {"name": "fuzz_bytes", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_bytes.py", "--seed", "12", "--cases", "400"]},
   {"name": "fuzz_bytes-arm", "on": ["linux"], "secs": 600, "env": ["LYC={tree}/{lychee}", "LYCHEE={tree}/{lychee}"], "vast": true, "cmd": ["{python}", "tests/tools/fuzz_bytes.py", "--seed", "15", "--cases", "200", "--ways", "arm"]},
-  {"name": "byte_loops", "env": ["LYCHEE_OPT=+bytes"], "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "tests/byte_loops.lych"]},
   {"name": "fuzz_bytes-check", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_bytes.py", "--seed", "13", "--cases", "40", "--ways", "usual,check"]},
   {"name": "wasm-bytes", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_bytes.py", "--seed", "14", "--cases", "80", "--ways", "wasm"]},
-  {"name": "fuzz_loops_free", "on": ["linux"], "secs": 600, "must": ["; 0 differences"], "cmd": ["{python}", "tests/tools/fuzz_loops_free.py", "{lychee}", "--seeds", "150", "--settings", "base,plain"]},
+  {"name": "fuzz_loops_free", "on": ["linux"], "secs": 600, "must": ["; 0 differences"], "cmd": ["{python}", "tests/tools/fuzz_loops_free.py", "{lychee}", "--seeds", "150", "--settings", "base,sse,plain"]},
+  {"name": "vector_pairs", "on": ["linux"], "secs": 600, "must": ["all the same"], "cmd": ["{python}", "tests/tools/vector_pairs.py", "{lychee}"]},
+  {"name": "fuzz_seams", "on": ["linux"], "secs": 600, "must": ["all the same"], "cmd": ["{python}", "tests/tools/fuzz_seams.py", "{lychee}"]},
+  {"name": "keeps_vectors", "on": ["linux"], "secs": 600, "must": ["no vectors lost"], "cmd": ["{python}", "tests/tools/keeps_vectors.py", "{lychee}"]},
+  {"name": "vector_pairs-arm", "on": ["linux"], "secs": 900, "vast": true, "env": ["LYC={tree}/{lychee}", "LYCHEE={tree}/{lychee}"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/vector_pairs.py", "{lychee}", "--arm"]},
+  {"name": "fuzz_loops_free-raw", "on": ["linux"], "secs": 600, "must": ["; 0 differences"], "cmd": ["{python}", "tests/tools/fuzz_loops_free.py", "{lychee}", "--start", "501", "--seeds", "150", "--settings", "raw,rawsse"]},
   {"name": "fuzz_loops", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "200"]},
   {"name": "fuzz_states", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_states.py", "--seed", "12", "--cases", "160", "--ways", "off,none,alone,check"]},
   {"name": "fuzz_states-grids", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_states.py", "--seed", "12", "--cases", "160", "--grids", "--ways", "off,none,alone,check"]},
