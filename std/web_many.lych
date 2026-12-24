@@ -127,26 +127,19 @@ fn __web_many[T](port int, handler fn(Request, T) !Response, state T, p WebPipe)
 	close(p.failed)
 }
 
-// The end of a group: its commit stands, nothing of it is there, or only the disk knows.
-const __WEB_STANDS = 1
-const __WEB_NOTHING = 0
-const __WEB_UNSURE = 2
-
-// Ends a group. A commit can end in a runtime error, when a page cannot be read or the database is over: then
-// nothing of it counts, and each request finds that out for itself.
+// Ends a group, and says what became of it: __DB_STANDS, __DB_NOTHING or __DB_UNSURE. A commit can end in a runtime
+// error, when a page cannot be read or the database is over, and that may come before its record is in the log or after it.
 fn __web_commit(ok bool) int {
-	__db_unsure = 0
+	__db_fate = __DB_NOTHING
 	if ok {
 		end := WebEnd{}
 		broken := __try(__web_commit_run, end)
-		if broken == "" && end.ok { return __WEB_STANDS }
+		if broken == "" && end.ok { return __DB_STANDS }
 		if broken != "" { __eprint("web_serve: ${broken}") }
 	}
-	unsure := __db_unsure
-	__db_unsure = 0
+	fate := __db_fate
 	__db_group_end(false)
-	if unsure != 0 { return __WEB_UNSURE }
-	return __WEB_NOTHING
+	return fate
 }
 
 struct WebEnd {
@@ -158,11 +151,11 @@ fn __web_commit_run(end WebEnd) int {
 	return 0
 }
 
-// The answer of a request whose group is over: when nothing of the group is there, it runs alone. When its
-// commit may be in the log, which the next db_open finds out, a second run could write everything twice.
+// The answer of a request whose group is over. Only when certainly nothing of the group is in the database it runs
+// again, alone: otherwise a second run could write everything twice.
 fn __web_answer_of(job WebJob, end int, call fn() !Response) Response {
-	if end == __WEB_STANDS { return job.resp or Response{status: 500} }
-	if end == __WEB_UNSURE { return __http_failed(job.req, "the disk failed in the middle of the commit: whether it was saved shows when the database is open again") }
+	if end == __DB_STANDS { return job.resp or Response{status: 500} }
+	if end == __DB_UNSURE { return __http_failed(job.req, "an error in the middle of the commit: whether it was saved shows when the database is open again") }
 	return __web_one(job, false, call)
 }
 

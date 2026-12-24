@@ -98,8 +98,13 @@ global __db_me int
 global __db_quick int
 // The shared block whose lock this thread holds, or 0.
 global __db_locked int
-// 1 when the last commit of this thread ended without knowing whether its record is in the log.
-global __db_unsure int
+// What became of the last commit of this thread, for who would run it again (std/web_many sets it to nothing before one).
+// From its sync on it stands, whatever comes after that: a runtime error, or the compaction behind it.
+global __db_fate int
+const __DB_NOTHING = 0
+const __DB_STANDS = 1
+// Whether its record is in the log only the disk knows, and the next db_open.
+const __DB_UNSURE = 2
 // The Dbs of this thread, one for each database; what a request does at its first read and at its first
 // write, in a server that runs them beside each other (std/db_request).
 global __db_here ?[]Db

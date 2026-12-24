@@ -272,6 +272,8 @@ fn __db_open_file(path str) int {
 // Closes the database, for every thread that uses it.
 fn db_close(db Db) {
 	if !db.open { return }
+	// Requests before this one, which share its commit, would lose what they wrote.
+	if __fx == 3 { __outside() }
 	if m := db.main {
 		if !m.open { return }
 	}

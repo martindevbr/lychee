@@ -140,12 +140,11 @@ fn __db_commit_spilled(db Db) ! {
 	__st(b + 40, __DB_END)
 	ok = ok && __os_pwrite(db.wal, b + 32, 16, end) && __os_pwrite(db.wal, b, 32, db.walsize)
 	if !ok || !__os_sync_data(db.wal) {
-		__db_refuse(db)
-		fail "db: cannot write the log of ${db.path}"
+		fail __db_refuse(db)
 	}
 	start := db.walsize + 32
 	db.walsize = end + 16
-	__db_unsure = 0
+	__db_fate = __DB_STANDS
 	db.walroom = max(db.walroom, db.walsize)
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
 	changed := make([]int, 0)

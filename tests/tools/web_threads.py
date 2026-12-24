@@ -48,7 +48,7 @@ BREAKS = {
     "open": ("db_request", "{ said = said | 8 }", "{ }"),
     "group": ("web_many", "ok := broken == \"\" && run.failed == \"\" && __db_group_next()", "ok := true"),
     "group-out": ("prelude_trace", "	if __fx >= 3 {\n", "	if __fx >= 4 {\n"),
-    "group-end": ("web_many", "	if end == __WEB_STANDS { return", "	if job.again { return"),
+    "group-end": ("web_many", "	if end == __DB_STANDS { return", "	if job.again { return"),
     "order": ("db_request", "		__db_take_site(db.path)\n		if __db_took", "		if __db_took"),
     "count": ("web", "1 - __db_again", "1"),
     "aside": ("prelude_channels", "			__call2(__gundo, -1, 0)\n", ""),
@@ -61,8 +61,44 @@ BREAKS = {
     "let-go": ("web_many", "fn __web_not_now() Response {\n	__db_group_end(false)\n", "fn __web_not_now() Response {\n"),
     "one-wait": ("db_again", "	if before != 0 {\n", "	if false {\n"),
     "follow": ("db_share", "	while db.main == none && __db_follow(db) { db.main = __db_main_of(db) }\n", ""),
-    "unsure": ("web_many", "	if unsure != 0 {", "	if false {"),
+    "unsure": ("web_many", "	if end == __DB_UNSURE {", "	if false {"),
+    # For --errors 1 --group.
+    "fate": ("db_log", "	__db_fate = __DB_STANDS\n", "	__db_fate = __DB_NOTHING\n"),
 }
+
+# For --group: the thread that writes waits until so many requests are in the group, and then something fails at the
+# n-th place of its commit, and nowhere else. In shared words behind those of db_fail_at: the kind, n, how many
+# requests, and how many such places the commit had.
+GROUP = '''
+fn db_arm(kind int, n int, many int) {
+	p := __proc_block() + 3240
+	__st(p + 8, n)
+	__st(p + 16, many)
+	__st(p + 24, 0)
+	__xchg(p, kind)
+}
+fn db_armed() bool { return __get_shared(__proc_block() + 3240) != 0 }
+fn db_places() int { return __get_shared(__proc_block() + 3264) }
+fn __db_more_come(first int, have int) bool {
+	end := time_ms() + 300
+	while db_armed() && have < __ld(__proc_block() + 3256) && time_ms() < end {
+		if __get_shared(first) != 0 { return true }
+		__os_sleep(1)
+	}
+	return false
+}
+fn __web_commit(ok bool) int {
+	p := __proc_block() + 3240
+	kind := __xchg(p, 0)
+	if kind == 0 { return __web_commit0(ok) }
+	db_fail_at(kind, __ld(p + 8))
+	end := __web_commit0(ok)
+	db_fail_at(0, 0)
+	__eprint("the group ends with ${end}\\n")
+	__set_shared(p + 24, max(db_calls_were(), 1))
+	return end
+}
+'''
 
 SITE = '''import "std/web"
 import "std/db"
@@ -103,6 +139,12 @@ fn handle(req Request, app App) !Response {
 		db_fail_at(parse_int(p[2])?, parse_int(p[3])?)
 		return Response{status: 200, body: str(db_calls_were())}
 	}
+	if starts_with(req.path, "/arm/") {
+		p := split(req.path, "/")
+		db_arm(parse_int(p[2])?, parse_int(p[3])?, parse_int(p[4])?)
+		return Response{status: 200, body: "ok"}
+	}
+	if req.path == "/places" { return Response{status: 200, body: str(db_places())} }
 	if req.path == "/walked" {
 		println("W${db_walked()}")
 		flush()
@@ -148,6 +190,10 @@ fn handle(req Request, app App) !Response {
 	id := c.form["id"] or ""
 	if kind == "limited" {
 		if web_limit(c, "limited-${id}", 1, 600) { return web_text(c, 429, "counted twice") }
+	}
+	if (c.form["close"] or "") == "1" {
+		db_close(app.db)
+		return Response{status: 200, body: "closed"}
 	}
 	got := read_all(app, split(c.form["read"] or "", ","))
 	if kind == "pay" { send(app.paid, id) }
@@ -499,6 +545,8 @@ def many_std(tmp, broken, tight=False, errors=False):
             db_threads.change(std, "db_again", "const __DB_BACK_MOST = 60000", "const __DB_BACK_MOST = 40")
     if not errors:
         db_threads.change(std, "db", "fn db_ask_to_stop()", "fn db_walked() str { return \"\" }\nfn db_ask_to_stop()")
+    db_threads.change(std, "web_many", "fn __web_commit(ok bool) int {\n", "fn __web_commit0(ok bool) int {\n")
+    db_threads.change(std, "web_many", "if ok && __ld(first) != 0 && len(group)", "if ok && (__ld(first) != 0 || __db_more_come(first, len(group))) && len(group)")
     # The thread that writes gives over to a new one after a few runtime errors.
     db_threads.change(std, "http_seats", "	return __cyc_worn(100000)\n", "	return __cyc_worn(2000)\n")
     db_threads.change(std, "web_many", "	while worn {\n", "	while worn {\n		__eprint(\"another thread writes\\n\")\n")
@@ -507,10 +555,10 @@ def many_std(tmp, broken, tight=False, errors=False):
     # The pauses do not count as slow work, and chance decides too who runs a request.
     p = os.path.join(std, "web_many.lych")
     t = open(p, encoding="utf-8").read()
-    for a, b in (("const __WEB_SLOW = 2\n", "const __WEB_SLOW = 100\n"), ("	kind := __web_known(j.req)\n", "	kind := __web_known(j.req)\n	if kind < __WEB_LONELY && random(3) == 0 { kind = 0 }\n")):
+    for a, b in (("const __WEB_SLOW = 2\n", "const __WEB_SLOW = 100\n"), ("	kind := __web_known(j.req)\n", "	kind := __web_known(j.req)\n	if kind < __WEB_LONELY && !db_armed() && random(3) == 0 { kind = 0 }\n")):
         assert t.count(a) == 1, a
         t = t.replace(a, b)
-    open(p, "w", encoding="utf-8", newline="\n").write(t)
+    open(p, "w", encoding="utf-8", newline="\n").write(t + GROUP)
     if broken:
         name, a, b = BREAKS[broken]
         p = os.path.join(std, name + ".lych")
@@ -1018,6 +1066,52 @@ def step_by_step(run, ask):
     return time.time() - begin
 
 
+def group_by_group(run, ask, a):
+    """Groups of requests that share a commit, each with an error at the next place of that commit: of the kinds of
+    db_threads.py, a call of the system, five of them, a runtime error, one under the lock."""
+    # Fewer than the threads of the pool (many_std), each of which waits for the answer to its request.
+    size, places = 4, {}
+
+    def post(op, i, **more):
+        conn = Conn("127.0.0.1", run.port, timeout=60)
+        # Each changes what the one before it wrote.
+        form = urllib.parse.urlencode({"id": op, "read": KEYS[i % 3], "write": KEYS[i % 3] + "," + KEYS[10 + i], "later": "", **more})
+        conn.request("POST", "/do/plain", form, {"Content-Type": "application/x-www-form-urlencoded"})
+        r = conn.getresponse()
+        said = ("plain", r.status, r.read().decode())
+        conn.close()
+        with run.lock:
+            run.sent[op] = said
+    # Until the route is known to write at once.
+    for i in range(40):
+        post("w%d-%d" % (run.part, i), i % size)
+    for kind in (3, 1, 2, 4):
+        n = 1
+        while not run.wrong:
+            ask("/arm/%d/%d/%d" % (kind, n, size))
+            got = together(size, lambda i: post("g%d-%d-%d-%d" % (run.part, kind, n, i), i))
+            had = int(ask("/places"))
+            if got != [None] * size or had == 0:
+                run.wrong.append("group %d of kind %d: %s, %d places" % (n, kind, got, had))
+            if comes_back(ask) != "true":
+                run.wrong.append("group %d of kind %d: the database does not come back" % (n, kind))
+            if had < n:
+                # The commit had fewer places than that: nothing failed.
+                break
+            places[kind] = n
+            n += 1
+    print("  groups of %d requests, and places of their commit at which something failed: %s" % (size, sorted(places.items())))
+    if run.part == a.errors - 1:
+        # Nothing fails (9), but the last request of the group closes the database: the others are answered 200, and are there.
+        ask("/arm/9/1/%d" % size)
+        together(size, lambda i: (time.sleep(0.03 * i), post("close-%d" % i, i, **({"close": "1"} if i == size - 1 else {}))))
+        # The last one itself writes nothing.
+        run.sent.pop("close-%d" % (size - 1))
+        said = [run.sent["close-%d" % i] for i in range(size - 1)]
+        if [x[1] for x in said] != [200] * (size - 1):
+            run.wrong.append("a request of a group closes the database: %s" % said)
+
+
 def hurt(run, ask, tmp, a):
     """Lets the disk refuse everything for some seconds, or fills it, while the clients go on."""
     begin, part = time.time(), 1000 * (run.part + 1)
@@ -1109,12 +1203,17 @@ def errors(tmp, exe, seed, a):
 
     p = start()
     for turn in range(a.errors):
-        kind = 1 + turn % 6
+        kind = a.kind or 1 + turn % 6
         if a.verbose:
             print("  %.1f s: turn %d" % (time.time() - began, turn), file=sys.stderr, flush=True)
         what = "/fail/%d/%d" % (kind, rnd.randrange(1, {1: 400, 2: 400, 3: 900, 4: 300}.get(kind, 2)))
         try:
-            if a.disk:
+            if a.group:
+                what = "groups"
+                run.part = turn
+                group_by_group(run, ask, a)
+                alive = "true"
+            elif a.disk:
                 what = "the disk " + a.disk
                 before = tried()
                 run.part = turn
@@ -1127,7 +1226,7 @@ def errors(tmp, exe, seed, a):
                 ask("/deep-near")
             else:
                 ask(what)
-            if not a.disk:
+            if not a.disk and not a.group:
                 # In the middle of the work of all clients, which goes on after it.
                 run.part = turn
                 run.go(rnd.randrange(3) == 0)
@@ -1171,6 +1270,8 @@ def errors(tmp, exe, seed, a):
         walked.update(int(x) for x in m.split())
     log.seek(0)
     said = log.read()
+    if a.group and set(re.findall("the group ends with (.)", said)) != set("012"):
+        run.wrong.append("not every end of a group was seen")
     if "waited 10 s" in said:
         run.wrong.append("somebody waited 10 s for itself")
     d = subprocess.run([exe, "dump", ",".join(KEYS + OTHER + SETS) + ",again"], cwd=tmp, env=env, capture_output=True, text=True)
@@ -1196,6 +1297,8 @@ def main():
     ap.add_argument("--ways", action="store_true", help="with --errors: which ways out were not walked")
     ap.add_argument("--verbose", action="store_true")
     ap.add_argument("--disk", choices=["refuses", "is full", "breaks"], help="with --errors: each time the disk refuses everything for some seconds, or is full (Linux), or breaks at each step of one request")
+    ap.add_argument("--group", action="store_true", help="with --errors: requests that share a commit, which fails at each of its places")
+    ap.add_argument("--kind", type=int, choices=range(1, 7), help="with --errors: only this kind of error")
     ap.add_argument("--errors", type=int, default=0, help="so many errors in one long run")
     a = ap.parse_args()
     children.end_with_me()
