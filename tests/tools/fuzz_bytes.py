@@ -166,7 +166,7 @@ class Gen:
         x = self.item
         out = []
         for _ in range(r.choice([1, 2, 2, 3])):
-            k = r.randint(0, 26)
+            k = r.randint(0, 30)
             if k < 3:
                 out.append("u = big %s int(%s)" % (r.choice("+-"), x()))
             elif k == 3:
@@ -175,6 +175,13 @@ class Gen:
                 out.append("t += %s" % r.choice(["1", "int(%s)" % x(), "int(%s)" % x()]))
             elif k == 6:
                 out.append("if %s { t += int(%s) }" % (self.cond(0), x()))
+            elif k > 28:
+                # Two or three in a turn: more than a byte holds.
+                n = r.choice(["n0", "n1", "st"])
+                out += ["%s += int(%s)" % (n, x()) for _ in range(r.choice([2, 2, 3]))] if r.random() < 0.6 else ["%s += int(%s) + int(%s)" % (n, x(), x())]
+            elif k > 26:
+                # Only some lanes count, or none, for a start that no byte is.
+                out.append("if %s { %s }" % (self.cond(0), r.choice(["hi = max(hi, int(%s))", "lo = min(lo, int(%s))", "mix = mix | int(%s)", "mix = mix ^ int(%s)"]) % x()))
             elif k > 23:
                 # An int that a byte or a flag could be, and is not: a counter that is compared, a state.
                 n = r.choice(["n0", "n1", "st", "t"])
@@ -225,7 +232,7 @@ class Gen:
         self.names = ["last"] if r.random() < 0.3 and not self.owed else []
         self.hand = r.random() < 0.4
         lines = ["fn f%d(a []byte, b []byte, c []byte, p []bool, q []bool, s str, k byte, c0 int, big int, m int, n int, out []int) int {" % k,
-                 "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "200", "250", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "300", "100", "-5"]), "\thi := %s" % r.choice(["-1", "-9", "0", "300"]),
+                 "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "200", "250", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "300", "100", "-5"]), "\thi := %s" % r.choice(["-1", "-9", "0", "300", "-1000"]),
                  "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tv := 0", "\tj := m",
                  "\tlast2 := byte(%d)" % r.choice([0, 32, 97]), "\tu := 0", "\tst := %s" % r.choice(["0", "0", "1", "2", "3", "256", "-1", "c0", "big", "m & 3"]), "\tt := %s" % r.choice(["0", "9223372036854775807 - %d" % r.randint(0, 9000), "big"])]
         lo, hi = ("0", "n - m") if self.far else ("m", "n")
@@ -271,7 +278,7 @@ fn next(s int) int {
 fn fill(c Call, seed int) {
 	s := next(seed)
 	kind := s / 64 % 4
-	usual := " a0z"[s / 1024 % 4]
+	usual := " a0z\\xFF\\x80"[s / 1024 % 6]
 	from := max(c.m - 40, 0)
 	for xs in [c.a, c.b, c.c] {
 		for i in from..len(xs) {

@@ -103,7 +103,14 @@ class Gen:
         smallest or largest float, whose program may go back to its first turn."""
         r = self.r
         x = lambda names: "%s[%s]" % (self.list(names), r.choice(["i", "i", "i", self.index()]))
-        if r.random() < 0.4:
+        k = r.random()
+        if k < 0.25:
+            # What the last turn leaves for the code behind the loop, and the smallest and largest over a
+            # start on the other side of zero.
+            body = [r.choice(["g = %s" % x(FLOATS), "g = %s" % self.f(1), "e = %s" % x(INTS), "e = %s ^ %s" % (x(INTS), x(INTS)), "fhi = max(fhi, %s)" % x(FLOATS), "flo = min(flo, %s)" % x(FLOATS), "low = max(low, %s)" % x(INTS), "if %s > low { low = %s }" % ((x(INTS),) * 2)]) for _ in range(r.choice([1, 2, 2]))]
+            if r.random() < 0.5:
+                body.append("%s = %s" % (x(FLOATS), self.f(1)))
+        elif k < 0.55:
             body = ["w = %s %s %s" % (x(INTS), r.choice("+-"), x(INTS)) for _ in range(r.choice([1, 1, 2]))]
             if r.random() < 0.4:
                 body.append(r.choice(["w += 1", "if %s > m { count += 1 }" % x(INTS), "%s[i] = 5" % self.list(INTS), "if %s > hi { hi = 3 }" % x(INTS)]))
@@ -155,13 +162,13 @@ class Gen:
             used = sorted(set(re.findall(r"(\w+(?:\.\w|\[\d\])?)\[(?=i|m)", " ".join(body))))
             look = ["\tif %s || from < %d { return }" % (" || ".join("to > len(%s)" % x for x in used + ["a"]), r.choice([0, 1, 9]))]
         lines = ["fn f%d(a []float, b []float, c []float, x []int, y []int, z []int, k float, m int, n int, out []int, h Call, fg [][]float, ig [][]int, from int, to int) {" % k,
-                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tw := 0", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
+                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tw := 0", "\tg := 0.5", "\te := 7", "\tlow := -9000", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
         lines += look
         if r.random() < (0.6 if look else 0.2):
             lines += ["\ti := %s" % lo, "\twhile i < %s {" % hi] + ["\t\t" + b for b in body] + ["\t\ti += 1", "\t}"]
         else:
             lines += ["\tfor i in %s..%s {" % (lo, hi)] + ["\t\t" + b for b in body] + ["\t}"]
-        return "\n".join(lines + ["\tappend(out, lo)", "\tappend(out, hi)", "\tappend(out, count)", "\tappend(out, total)", "\tappend(out, least)", "\tappend(out, most)", "\tappend(out, bits(flo))", "\tappend(out, bits(fhi))", "}"])
+        return "\n".join(lines + ["\tappend(out, lo)", "\tappend(out, hi)", "\tappend(out, count)", "\tappend(out, total)", "\tappend(out, least)", "\tappend(out, most)", "\tappend(out, bits(flo))", "\tappend(out, bits(fhi))", "\tappend(out, bits(g))", "\tappend(out, e)", "\tappend(out, low)", "}"])
 
 
 HEAD = '''import "std/math"
@@ -187,12 +194,14 @@ fn next(s int) int {
 }
 
 fn floats(n int, s int) []float {
+	// Many that are odd in some lists: NaN, and zeros of both signs.
+	seldom := [11, 11, 3, 400][s % 4]
 	odd := [0.0, -0.0, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 1e308, 5e-324, -2.5]
 	out := make([]float, n)
 	for i in 0..n {
 		s = next(s)
 		v := s / 7
-		if v % 11 == 0 { out[i] = odd[v / 11 % 8] } else { out[i] = float(v % 2000 - 1000) / 8.0 }
+		if v % seldom == 0 { out[i] = odd[v / 400 % 8] } else { out[i] = float(v % 2000 - 1000) / 8.0 }
 	}
 	return out
 }

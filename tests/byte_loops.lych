@@ -284,3 +284,70 @@ test "an overflow stops at every lane, whoever reads the result" {
 		}
 	}
 }
+
+// ---- ints that a byte or a flag could be, and are not ----
+
+fn limited(xs []byte) int {
+	n := 0
+	for x in xs { if x == 3 && n < 300 { n += 1 } }
+	return n
+}
+
+fn moved(xs []byte, state int) int {
+	for x in xs { if state == 0 && x == 3 { state = 1 } }
+	return state
+}
+
+fn filled_up(xs []byte) int {
+	t := 0
+	for x in xs { if t < 5000 { t += int(x) } }
+	return t
+}
+
+fn errors_in(xs []byte) int {
+	errors := 0
+	for x in xs { if x > 127 && errors != 260 { errors += 1 } }
+	return errors
+}
+
+fn seen_after(xs []byte, seen int) int {
+	for x in xs { if x == 200 && seen >= 0 { seen += 1 } }
+	return seen
+}
+
+fn marked(xs []byte, out []byte) int {
+	n := 0
+	for i in 0..len(xs) {
+		if xs[i] != 3 && n < 300 {
+			out[i] = 1
+			n += 1
+		}
+	}
+	return n
+}
+
+fn left_one(xs []byte, n int) int {
+	for x in xs { if n == 1 && x == 3 { n = 0 } }
+	return n
+}
+
+fn woken(xs []byte, n int) int {
+	k := 0
+	for x in xs {
+		if n == 0 { n = 1 }
+		if x == 3 { k += 1 }
+	}
+	return n * 1000000 + k
+}
+
+test "a counter that is compared and a state are no bytes" {
+	three := make([]byte, 1000, 3)
+	high := make([]byte, 1000, 200)
+	assert limited(three) == 300 && errors_in(high) == 260 && filled_up(make([]byte, 1000, 100)) == 5000
+	assert map([0, 1, 2, 300, -1], v => moved(three, v)) == [1, 1, 2, 300, -1]
+	assert seen_after(high, -1000) == -1000 && seen_after(high, 0) == 1000
+	assert map([1, 0, 2, 257], v => left_one(three, v)) == [0, 0, 2, 257]
+	assert map([0, 5, 256], v => woken(three, v)) == [1001000, 5001000, 256001000]
+	out := make([]byte, 1000)
+	assert marked(high, out) == 300 && len(filter(out, v => v == 1)) == 300 && out[299] == 1
+}
