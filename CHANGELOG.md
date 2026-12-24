@@ -2,10 +2,17 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
-## Unreleased
+## 0.34.0
 
+- **Values that refer to each other are freed.** Parents and children, graphs, lists linked in both directions and handlers that capture their own object no longer stay in memory for good. A search in small steps finds them when the heap grows; nothing is written for it, and the compiler no longer refuses such code (that part of E030 is gone).
+  - A program whose types cannot form a cycle has no search in it.
+  - Of the others, most programs measured take 0 to 8% longer. The dear case is a linked list of small nodes that grows beyond 64 MB: about twice the time.
+  - 1,000,000 requests that leave 5 objects each in a cycle: 11 MB instead of 617, and 0.6 s instead of 0.2.
+  - The longest pause measured was 20 ms, for one group of a million objects.
+  - What stays: a thread that caught a stack overflow frees no more cycles, and a server replaces that worker once its heap has grown. See [LIMITS](docs/LIMITS.md#memory).
+- **A thread that caught stack overflows while nested lists were being freed goes on freeing lists.** In 0.33.0 and 0.33.1 it stopped after a few of them, and a server that met such errors kept growing.
 - **A site with several databases comes back sooner after an error of the disk.** Each database now waits for itself before it is opened again. Before, opening one made the next one wait up to a minute longer, with 503 for every request meanwhile.
-- The vectors for loops over bytes, texts and flags are repaired and exist for ARM64 too (NEON). They stay off unless `LYCHEE_OPT=+bytes`, until an independent check has passed them.
+- The vectors for loops over bytes, texts and flags are repaired and exist for ARM64 too (NEON). They stay off unless `LYCHEE_OPT=+bytes`: short texts are still slower with them.
 
 ## 0.33.1
 

@@ -1,0 +1,93 @@
+// Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it
+// names, for small programs. Run from the root of the repository: lychee test compiler/cycles_tests.lych
+// tests/tools/fuzz_cycle_types.py does the same with random programs, by what they leave behind.
+
+import "check"
+import "load"
+import "lower"
+import "syntax"
+import "tree"
+
+// The types that can be part of a cycle, in alphabetical order, with a space between them.
+fn found(src str) !str {
+	r := load.load_source("t.lych", src, load.BUILD, "std")
+	diags := r.diags
+	if len(diags) == 0 {
+		out := check.check(r.prog)
+		diags = out.diags
+		if len(diags) == 0 {
+			cx := lower.new(out.prog)
+			names := make([]str, 0)
+			for t, c in cx.cyclic {
+				if c { append(names, replace(tree.tt_show(cx.prog.types, t), " ", "_")) }
+			}
+			sort_strs(names)
+			assert cx.cycles == (len(names) > 0)
+			return join(names, " ")
+		}
+	}
+	fail syntax.diag_text(diags[0])
+}
+
+const NODE = "struct N {\n\tid int\n\tnext ?N\n}\n"
+
+test "none can when nothing is stored into an older object" {
+	assert found("fn main() { println(1) }")? == ""
+	// A tree that is made from its leaves, and a chain.
+	assert found("enum E {\n\tNum(int)\n\tAdd(E, E)\n\tAll([]E)\n}\nfn f(d int) E {\n\tif d == 0 { return Num(1) }\n\txs := make([]E, 0)\n\tfor i in 0..3 { append(xs, f(d - 1)) }\n\tif d % 2 == 0 { return Add(f(d - 1), xs[0]) }\n\treturn All(xs)\n}\nfn main() {\n\tx := f(3)\n\tmatch x { Num(n) { println(n) } else { } }\n}\n")? == ""
+	assert found("${NODE}fn main() {\n\tx := N{}\n\tfor i in 0..9 { x = N{id: i, next: x} }\n\tprintln(x.id)\n}\n")? == ""
+	// Into an object that nobody else has seen yet.
+	assert found("${NODE}fn f(y N) N {\n\tx := N{}\n\tx.next = y\n\treturn x\n}\nfn main() { println(f(N{}).id) }\n")? == ""
+	assert found("${NODE}fn main() {\n\tx := N{}\n\tx.next = none\n\tprintln(x.id)\n}\n")? == ""
+	// Function values that hold nothing of the types they are stored in.
+	assert found("struct B {\n\tn int\n\tcalls []fn() int\n}\nfn on(b B, f fn() int) { append(b.calls, f) }\nfn main() {\n\tb := B{}\n\tk := 3\n\ton(b, () => k)\n\tprintln(b.calls[0]())\n}\n")? == ""
+	assert found("import \"std/json\"\nstruct P { a int  b []P }\nfn main() { println(json_encode(json_decode[P](\"{}\") or P{})) }\n")? == ""
+}
+
+test "a write into a field, a list or a map" {
+	assert found("${NODE}fn main() {\n\tx := N{}\n\ty := N{next: x}\n\tx.next = y\n}\n")? == "?N N"
+	assert found("${NODE}fn set(x N, y N) { x.next = y }\nfn main() { set(N{}, N{}) }\n")? == "?N N"
+	assert found("struct T {\n\tkids []T\n}\nfn add(t T, k T) { append(t.kids, k) }\nfn main() { add(T{}, T{}) }\n")? == "T []T"
+	assert found("struct T {\n\tby map[str]T\n}\nfn main() {\n\tt := T{by: make(map[str]T)}\n\tu := t\n\tu.by[\"a\"] = t\n}\n")? == "T map[str]T"
+	// The object was given to a function that only builds another one around it, or to a literal in the
+	// turn of a loop before: it is not new to nobody any more.
+	assert found("${NODE}fn wrap(x N) N { return N{next: x} }\nfn main() {\n\tx := N{}\n\ty := wrap(x)\n\tx.next = y\n}\n")? == "?N N"
+	assert found("${NODE}fn main() {\n\tx := N{}\n\to := N{}\n\tfor k in 0..2 {\n\t\tif k == 1 { x.next = o }\n\t\to = N{next: x}\n\t}\n}\n")? == "?N N"
+	assert found("struct P[A] {\n\ta A\n}\nstruct T {\n\tp ?P[T]\n}\nfn main() {\n\tt := T{}\n\tu := t\n\tu.p = P[T]{a: t}\n}\n")? != ""
+}
+
+// The parts of a program in every order.
+fn in_all_orders(parts []str) ![]str {
+	if len(parts) < 2 { return [found(join(parts, "\n"))?] }
+	out := make([]str, 0)
+	orders := [parts]
+	for i in 0..len(parts) {
+		next := make([][]str, 0)
+		for o in orders {
+			for k in i..len(parts) {
+				p := o[..]
+				swap(p, i, k)
+				append(next, p)
+			}
+		}
+		orders = next
+	}
+	for o in orders {
+		f := found(join(o, "\n"))?
+		if !contains(out, f) { append(out, f) }
+	}
+	return out
+}
+
+test "what a function value holds is known wherever its literal stands" {
+	button := "struct B {\n\tn int\n\tcalls []fn()\n}"
+	on := "fn on(b B, f fn()) { append(b.calls, f) }"
+	page := "fn page(i int) int {\n\tb := B{}\n\ton(b, () => { b.n += i })\n\tfor h in b.calls { h() }\n\treturn b.n\n}"
+	start := "fn main() { println(page(1)) }"
+	assert in_all_orders([button, on, page, start])? == ["B []fn() fn()"]
+	assert in_all_orders(["struct S {\n\tfs map[str]fn(int) int\n\tn int\n}", "fn reg(s S, k str, f fn(int) int) { s.fs[k] = f }", "fn main() {\n\ts := S{}\n\treg(s, \"a\", x => x + s.n)\n\tprintln(s.fs[\"a\"](2))\n}"])? == ["S fn(int)_int map[str]fn(int)_int"]
+	assert found("fn main() {\n\tl := make([]fn() int, 0)\n\tappend(l, () => len(l))\n}\n")? == "[]fn() int fn() int" || found("fn main() {\n\tl := make([]fn() int, 0)\n\tappend(l, () => len(l))\n}\n")? == "[]fn()_int fn()_int"
+	assert found("fn main() {\n\tm := make(map[str]fn() int)\n\tm[\"a\"] = () => len(m)\n}\n")? == "fn()_int map[str]fn()_int"
+	// Through two calls, and as a part of an enum value.
+	assert in_all_orders(["enum E {\n\tNo\n\tDo(fn() int)\n}", "struct T {\n\tn int\n\te E\n}", "fn put(t T, e E) { t.e = e }", "fn pass(t T, f fn() int) { put(t, Do(f)) }", "fn main() {\n\tt := T{e: No}\n\tpass(t, () => t.n)\n}"])? == ["E T fn()_int"]
+}

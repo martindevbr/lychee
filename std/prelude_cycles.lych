@@ -1,0 +1,416 @@
+// Core library: values that refer to each other: the state of the search for them, and when it runs.
+//
+// Counts free everything but cycles: objects that keep each other alive when nothing else refers
+// to them. The compiler knows which types can be part of one (compiler/lower/cycles.lych). When it
+// finds none, __cyclic() is false and nothing of the four files prelude_cycles* is in the program.
+//
+// Letting go of a reference costs nothing more than in other programs: nobody notes anything. A
+// search finds the objects by going through the pages of the heap. For that a freed block keeps the
+// word with its size, and the link to the next free one stands behind it (__free_link).
+//
+// A search belongs to the place where the heap needs memory that it never used: a program that
+// makes do with what it freed has no garbage that grows. There the heap says how much it takes
+// (__cyc_point). Each time that it has grown by half, and by 4 MB at least, a few objects picked at
+// random are looked at with their neighbours (__cyc_try). When some of them are garbage a search of
+// everything begins. Without such a sign it waits until the heap has grown by 64 MB, or by as much as
+// was in use, and longer each time that it finds little.
+
+// The state of a thread is a raw block. It starts with lists of words, each with an address, a
+// length and the room: the pages of the heap,
+const __CS_PAGES = 0
+// the lists and maps that the search met,
+const __CS_LISTS = 24
+// objects in use whose references are still to be followed, or the way that the search is on: an
+// object, then its place and number,
+const __CS_WAY = 48
+// objects behind the way that are part of a cycle that is not finished,
+const __CS_OPEN = 72
+// the objects of all cycles, one cycle after the other, and where each cycle starts.
+const __CS_FOUND = 96
+const __CS_GROUPS = 120
+// Bytes that the heap has taken; at how many something is to be done; at how many a search begins.
+const __CS_TAKEN = 144
+const __CS_DUE = 152
+const __CS_FULL = 160
+// 1 while no search may run, __CYC_NEVER when none will any more
+const __CS_BUSY = 168
+// The step of the search (std/prelude_cycles_search.lych), 0 for none, and how far it is: page and
+// block, list and place in it
+const __CS_STEP = 176
+const __CS_AT = 184
+const __CS_BLOCK = 192
+const __CS_LIST = 200
+const __CS_PLACE = 208
+// pages that there were when it began
+const __CS_LAST = 216
+// the cycle at hand
+const __CS_GROUP = 224
+// Objects that others refer to, those of them that are in use, and objects freed
+const __CS_MET = 232
+const __CS_USED = 240
+const __CS_FREED = 248
+// How many times longer than usual the next search waits, and a number for picking at random
+const __CS_RARE = 256
+const __CS_SEED = 264
+// The table of regions, its places - 1, the regions in it, the one looked at last and its part
+const __CS_REGIONS = 272
+const __CS_MASK = 280
+const __CS_COUNT = 288
+const __CS_REGION = 296
+const __CS_PART = 304
+// The block that parts of the table are cut from, and the bytes left in it
+const __CS_ROOM = 312
+const __CS_LEFT = 320
+// Room for __cyc_try: up to 48 objects and how many references each has from the others
+const __CS_TRY = 328
+// Bytes that the heap has handed out in whole pages, and at how many a search begins
+const __CS_GIVEN = 1096
+const __CS_SOON = 1104
+// 1 when the search began with signs of garbage
+const __CS_SIGN = 1120
+// Bytes handed out when the last part of a search was done
+const __CS_SEEN = 1128
+// Objects of the program when the search began
+const __CS_LIVE = 1136
+// Blocks that lie in no page, but for the large ones, which hold lists alone; how many there were when
+// the search began; and while that list grows 1, and the block that it asked for
+const __CS_APART = 1144
+const __CS_APARTS = 1168
+const __CS_GROWS = 1176
+const __CS_ASKED = 1184
+// Only written (__cyc_deep)
+const __CS_TOUCHED = 1192
+const __CS_SIZE = 1200
+
+// Whether some type of the program can form cycles. The compiler puts the answer here.
+fn __cyclic() bool {
+	return false
+}
+
+// The word of the thread that has the address of the state: a class of blocks that does not exist
+// has a free place in the lists of the heap.
+fn __cyc_state() int {
+	if __free_lists == 0 { return 0 }
+	return __ld(__free_lists)
+}
+
+fn __cyc_keep(s int) {
+	// Somebody may ask before anything was allocated.
+	if __free_lists == 0 { __free_lists = __chunk(512) }
+	__st(__free_lists, s)
+}
+
+// The growth of the heap that is worth a look, and the one that is worth a search in any case.
+fn __cyc_little() int {
+	return 4194304
+}
+
+fn __cyc_much() int {
+	return 67108864
+}
+
+fn __cyc_start() int {
+	s := __cyc_state()
+	if s != 0 { return s }
+	// Not a block: it is never given back.
+	s = __chunk(__CS_SIZE)
+	__cyc_keep(s)
+	__st(s + __CS_DUE, __cyc_little())
+	__st(s + __CS_FULL, __cyc_much())
+	__st(s + __CS_SOON, 1 << 60)
+	__st(s + __CS_RARE, 1)
+	__st(s + __CS_SEED, 88172645463325252)
+	return s
+}
+
+// ---- free blocks ----
+
+// Where the link of a free block of class c goes, whose header is at b. Where objects can form
+// cycles the header stays, with a count of 0, so that a search can go through a page from block to
+// block, and the link stands behind it. Elsewhere the link takes the place of the header.
+fn __free_link(b int, c int) int {
+	if __cyclic() {
+		__st(b, c << 56)
+		return b + 8
+	}
+	return b
+}
+
+// The place of that link.
+fn __free_after(b int) int {
+	if __cyclic() { return b + 8 }
+	return b
+}
+
+// ---- when ----
+
+// The heap is about to hand out a block of n bytes that has no page, or with 0 to look for another
+// page. The answer is n: all that the heap asks here is written like that, as a value on its way, so
+// that nothing of it is left in other programs. Objects may be freed here, but none that the program can still come by, so for whoever asked
+// for memory nothing changes.
+fn __cyc_point(n int) int {
+	if __cyclic() { __cyc_pass(n) }
+	return n
+}
+
+fn __cyc_pass(n int) {
+	s := __cyc_state()
+	if s == 0 { return }
+	if n <= __LARGE { __cyc_took(n) }
+	given := __ld(s + __CS_GIVEN) + n
+	__st(s + __CS_GIVEN, given)
+	if __ld(s + __CS_BUSY) != 0 { return }
+	if __ld(s + __CS_STEP) != 0 {
+		__cyc_deep(s)
+		__st(s + __CS_BUSY, 1)
+		units := max(given - __ld(s + __CS_SEEN), 1024) >> (1 - __ld(s + __CS_SIGN))
+		__st(s + __CS_SEEN, given)
+		__cyc_work(s, units)
+		__st(s + __CS_BUSY, 0)
+	} else if __ld(s + __CS_TAKEN) >= __ld(s + __CS_DUE) || __ld(s + __CS_GIVEN) >= __ld(s + __CS_SOON) {
+		__cyc_deep(s)
+		__st(s + __CS_BUSY, 1)
+		__cyc_due(s)
+		__st(s + __CS_BUSY, 0)
+	}
+}
+
+// What __CS_BUSY is once this heap may have broken objects.
+const __CYC_NEVER = 2
+
+// The stack is used up, or an access failed, and somebody will catch it: rec, his recover point, is also the
+// answer. Such an error comes at any call at all, so it may leave an object that is freed by half, whose
+// count still says that it is in use and whose places have addresses of blocks that are free. No search
+// may follow those, so this thread searches no more. The mark is set before anything else is done, since
+// the report of the error needs memory. Everything else that stops a program with an error is a check, and
+// those stand where the objects are whole.
+// Without `real` it is one of the others.
+fn __cyc_fault(rec int, real bool) int {
+	if __cyclic() && real && rec != 0 { __cyc_never() }
+	return rec
+}
+
+// The heap of a chip cannot be read any more.
+fn __cyc_damaged(sp int) int {
+	if __cyclic() { __cyc_fault(__grec, true) }
+	return sp
+}
+
+fn __cyc_never() {
+	s := __cyc_start()
+	__st(s + __CS_BUSY, __CYC_NEVER)
+	// Pages are used anew again, and large blocks go back.
+	__st(s + __CS_STEP, 0)
+	taken := __ld(s + __CS_TAKEN)
+	__st(s + __CS_DUE, taken + min(max(__cyc_little(), taken >> 1), __cyc_much()))
+}
+
+// Objects that failed requests may leave behind in a worker of a server before a new one takes over, whose
+// heap is a new one: `most`. Where no search will come any more and the heap has grown since, it is time.
+fn __cyc_worn(most int) int {
+	if __cyclic() {
+		s := __cyc_state()
+		if s != 0 && __ld(s + __CS_BUSY) == __CYC_NEVER && __ld(s + __CS_TAKEN) >= __ld(s + __CS_DUE) { return -1 }
+	}
+	return most
+}
+
+// A runtime error was caught (__try): the answer is `failed`. After __cyc_fault there is nothing to do.
+// Any other one that came in the middle of a step, for want of memory on a chip, ends that search: the next
+// one begins anew. In the middle of freeing, here or in the program, there is no such error; if there were,
+// the heap would be as after a fault.
+fn __cyc_caught(failed int) int {
+	if __cyclic() && failed != 0 {
+		s := __cyc_state()
+		if s == 0 { return failed }
+		step := __ld(s + __CS_STEP)
+		if __ld(s + __CS_BUSY) == 0 {
+			if __deep != 0 || __memcheck & 4 != 0 { __cyc_never() }
+		} else if __ld(s + __CS_BUSY) == 1 {
+			if step == 0 || step == 5 {
+				__cyc_never()
+				return failed
+			}
+			__st(s + __CS_ASKED, 0)
+			__st(s + __CS_GROWS, 0)
+			for w in [__CS_LISTS, __CS_WAY, __CS_OPEN, __CS_FOUND, __CS_GROUPS] { __st(s + w + 8, 0) }
+			__cyc_reset(s)
+			__st(s + __CS_STEP, 0)
+			__st(s + __CS_BUSY, 0)
+		}
+	}
+	return failed
+}
+
+// Whether the stack has room for a step: when it ends, it ends here, where nothing is half done. A server
+// goes on after a handler that used up its stack, and nobody would do the rest of a step then. The
+// system wants to see each page of the stack in turn.
+fn __cyc_deep(s int) {
+	at := __sp()
+	if at == 0 || !__pages() { return }
+	for i in 1..9 { __st(s + __CS_TOUCHED, __ldb(at - i * 4096)) }
+}
+
+fn __cyc_due(s int) {
+	taken := __ld(s + __CS_TAKEN)
+	if taken < __ld(s + __CS_FULL) && __ld(s + __CS_GIVEN) < __ld(s + __CS_SOON) {
+		some := 0
+		for _ in 0..32 {
+			p := __cyc_pick(s)
+			if p != 0 && __cyc_try(s, p) { some += 1 }
+		}
+		if some < 4 {
+			__st(s + __CS_DUE, min(taken + max(__cyc_little(), taken >> 1), __ld(s + __CS_FULL)))
+			return
+		}
+		__cyc_begin(s, 1)
+		return
+	}
+	// Known to pay, by the one before, or only because it is time.
+	if __ld(s + __CS_GIVEN) >= __ld(s + __CS_SOON) { __cyc_begin(s, 1) } else { __cyc_begin(s, 0) }
+}
+
+// When the next search is due. This one freed `freed` of `met` objects. When that is much, the next
+// one is due when as much memory was handed out as was in use: that part of the objects there were at
+// its start which this one found to be, with 64 bytes for each.
+// That is mostly what this one freed, so the heap does not grow. A search goes through all pages, also
+// the free ones that are left from a time with more: a quarter of them has to be worth it.
+fn __cyc_plan(s int, freed int, met int) {
+	taken := __ld(s + __CS_TAKEN)
+	rare := __ld(s + __CS_RARE)
+	__st(s + __CS_DUE, taken + max(__cyc_little(), taken >> 1))
+	if freed * 8 >= met { rare = 1 }
+	if freed > 0 && rare < 4 {
+		// Less than an eighth: twice as long from time to time, and in the end no more.
+		if freed * 8 < met { rare *= 2 }
+		__st(s + __CS_RARE, rare)
+		live := __ld(s + __CS_LIVE) * 64 / max(met, 1) * __ld(s + __CS_USED)
+		__st(s + __CS_SOON, __ld(s + __CS_GIVEN) + max(max(__cyc_little(), live), taken >> 2) * rare)
+		__st(s + __CS_FULL, taken + max(__cyc_much(), taken))
+		return
+	}
+	__st(s + __CS_SOON, 1 << 60)
+	__st(s + __CS_RARE, min(rare * 2, 8))
+	__st(s + __CS_FULL, taken + max(__cyc_much(), taken * rare))
+}
+
+// A page with n free bytes is used again.
+fn __cyc_again(n int) int {
+	if __cyclic() {
+		s := __cyc_state()
+		if s != 0 { __st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + n) }
+	}
+	return n
+}
+
+// The heap looks for a free block of class c at slot. One that lies in no page is handed out again by
+// itself, not with a page (__cyc_again), so it is counted here.
+fn __cyc_ask(slot int, c int) int {
+	if __cyclic() {
+		s := __cyc_state()
+		if c > __PAGED && s != 0 && __ld(slot) != 0 {
+			__st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + __class_size(c))
+			__cyc_pass(0)
+		}
+	}
+	return slot
+}
+
+// The heap made a block of 1 KB or more, whose header is at b. An object with so many fields may be part
+// of a cycle that has no other.
+fn __cyc_apart(b int) int {
+	if __cyclic() {
+		s := __cyc_start()
+		if __ld(s + __CS_GROWS) != 0 {
+			// The list itself asked for it.
+			__st(s + __CS_ASKED, b)
+			return b
+		}
+		__st(s + __CS_GROWS, 1)
+		__cyc_note(s, __CS_APART, b)
+		__st(s + __CS_GROWS, 0)
+		asked := __ld(s + __CS_ASKED)
+		__st(s + __CS_ASKED, 0)
+		if asked != 0 { __cyc_note(s, __CS_APART, asked) }
+	}
+	return b
+}
+
+// Puts a page or a block on its list. That may grow, and then it asks the heap for one block: no search
+// runs meanwhile, which would ask for others and look at the list.
+fn __cyc_note(s int, list int, b int) {
+	busy := __ld(s + __CS_BUSY)
+	if busy == __CYC_NEVER { return }
+	__st(s + __CS_BUSY, 1)
+	__cyc_push(s + list, b)
+	__st(s + __CS_BUSY, busy)
+}
+
+// Whether a search is under way.
+fn __cyc_lasts() bool {
+	if __cyclic() {
+		s := __cyc_state()
+		return s != 0 && __ld(s + __CS_STEP) != 0
+	}
+	return false
+}
+
+// The heap got n bytes from the system, or gave them back.
+fn __cyc_took(n int) int {
+	if __cyclic() {
+		s := __cyc_state()
+		if s != 0 { __st(s + __CS_TAKEN, __ld(s + __CS_TAKEN) + n) }
+	}
+	return n
+}
+
+// A large block got more memory where it is: `more` bytes instead of `have`.
+fn __cyc_grown(more int, have int) int {
+	if __cyclic() { __cyc_again(__cyc_took(more - have)) }
+	return more
+}
+
+fn __cyc_gave(n int) int {
+	if __cyclic() { __cyc_took(-n) }
+	return n
+}
+
+// A raw zeroed block for the shelves of shared memory (std/prelude_threads.lych). The last reference to a
+// channel may ask for them, in the middle of freeing: no search may go through the heap then.
+fn __cyc_quiet(n int) int {
+	if __cyclic() {
+		s := __cyc_start()
+		busy := __ld(s + __CS_BUSY)
+		__st(s + __CS_BUSY, 1)
+		p := __raw(n)
+		__st(s + __CS_BUSY, busy)
+		return p
+	}
+	return __raw(n)
+}
+
+// The number of live objects, once all cycles are freed.
+fn __cyc_counted() int {
+	if __cyclic() { __cyc_all() }
+	return __live
+}
+
+// Frees all cycles that there are, in one go: before somebody counts objects.
+fn __cyc_all() {
+	s := __cyc_start()
+	if __ld(s + __CS_BUSY) != 0 { return }
+	__cyc_deep(s)
+	__st(s + __CS_BUSY, 1)
+	while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
+	while true {
+		__cyc_begin(s, 1)
+		while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
+		if __ld(s + __CS_FREED) == 0 { break }
+	}
+	__st(s + __CS_BUSY, 0)
+}
+
+// A thread ends, and the tests count what is left.
+fn __cleanup_cycles() {
+	if __cyclic() && __memcheck & 1 != 0 { __cyc_all() }
+}

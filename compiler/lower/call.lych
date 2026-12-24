@@ -229,6 +229,10 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		if tree.tt_is_list(l.cx.prog.types, t) && l.cx.prog.types.a[t] == tree.TY_INT { return 1 }
 		return 0
 	}
+	if id == LI_CYCLES {
+		if l.cx.cycles { return 1 }
+		return 0
+	}
 	if id == LI_SYSCALL {
 		vals := make([]int, 0)
 		for k in 0..7 { append(vals, lw_expr(l, args[k])) }

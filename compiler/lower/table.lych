@@ -23,12 +23,12 @@ fn type_table(cx Cx) []int {
 	prog := cx.prog
 	table := make([]int, FIRST_TID + len(prog.structs) + len(prog.enums))
 	for i, s in prog.structs {
-		table[FIRST_TID + i] = len(table)
+		_cycle_places(cx, table, i, [s.ftys])
 		append(table, 2)
 		masks(table, cx.counts, s.ftys)
 	}
 	for i, e in prog.enums {
-		table[FIRST_TID + len(prog.structs) + i] = len(table)
+		_cycle_places(cx, table, len(prog.structs) + i, e.vtys)
 		append(table, 3)
 		at := len(table)
 		for _ in e.vtys { append(table, 0) }
@@ -38,6 +38,39 @@ fn type_table(cx Cx) []int {
 		}
 	}
 	return table
+}
+
+// Begins the descriptor of struct or enum n. In a program whose types can form cycles
+// (cycles.lych) the word before it is 0 for a type that cannot be part of one. For others it is the
+// index of what a search needs: how many words of the object can lead on around a cycle, and the
+// distance of each from its start in bytes; for an enum the index of that for each variant.
+fn _cycle_places(cx Cx, table []int, n int, tys [][]int) {
+	if cx.cycles {
+		at := 0
+		if cx.cyclic_ids[n] {
+			at = len(table)
+			if n < len(cx.prog.structs) {
+				_places(cx, table, tys[0], 0)
+			} else {
+				for _ in tys { append(table, 0) }
+				for v, ts in tys {
+					table[at + v] = len(table)
+					_places(cx, table, ts, 8)
+				}
+			}
+		}
+		append(table, at)
+	}
+	table[FIRST_TID + n] = len(table)
+}
+
+fn _places(cx Cx, table []int, tys []int, from int) {
+	at := len(table)
+	append(table, 0)
+	for i, t in tys {
+		if cx.cyclic[t] { append(table, from + i * 8) }
+	}
+	table[at] = len(table) - at - 1
 }
 
 fn xm_global(prog tree.TProg, name str) int {

@@ -132,6 +132,39 @@ test "threads have large blocks of their own" {
 	assert total == 800006
 }
 
+struct Owner {
+	id int
+	held []?Owner
+	of ?Owner
+}
+
+// Of the large blocks that are free a thread keeps 64 MB; what is more goes back to the system, but not
+// while a search for cycles goes on, which may have the address of the list (std/prelude_cycles_objects.lych).
+test "lists of 69 MB and more are let go in the middle of a search" {
+	before := live_objects()
+	stays := Owner{id: 1}
+	for i in 0..100000 { append(stays.held, Owner{id: i, of: stays}) }
+	for round in 0..24 {
+		a := Owner{id: round, of: stays}
+		// Each longer than the last: one that is asked for again is kept.
+		a.held = make([]?Owner, 8600000 + round * 100000)
+		a.held[round] = a
+		pairs(20000 + round * 7919 % 30000)
+		a.held = []
+		pairs(20000)
+	}
+	stays = Owner{id: 2}
+	assert live_objects() == before + 2
+}
+
+// Leaves garbage behind that only a search finds.
+fn pairs(n int) {
+	for i in 0..n {
+		x := Owner{id: i}
+		x.of = Owner{id: i, of: x}
+	}
+}
+
 test "nothing is lost" {
 	before := live_objects()
 	for k in 1..6 {

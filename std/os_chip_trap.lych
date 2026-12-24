@@ -179,7 +179,7 @@ fn __chip_main_failed(e str) {
 // Stops with the name of the function when there is no place to tell. The heap may be full:
 // what a recover point gets then has no text of its own.
 fn __trap_in(what str, sp int, pc int, ra int, fault bool) {
-	if __grec != 0 {
+	if __cyc_fault(__grec, fault) != 0 {
 		__gerr = "trap\n"
 		if fault { __gerr = "trap: ${what}\n" }
 		__unwind(__grec)

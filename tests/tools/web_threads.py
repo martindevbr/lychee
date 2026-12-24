@@ -500,7 +500,7 @@ def many_std(tmp, broken, tight=False, errors=False):
     if not errors:
         db_threads.change(std, "db", "fn db_ask_to_stop()", "fn db_walked() str { return \"\" }\nfn db_ask_to_stop()")
     # The thread that writes gives over to a new one after a few runtime errors.
-    db_threads.change(std, "http_seats", "	return 100000\n", "	return 2000\n")
+    db_threads.change(std, "http_seats", "	return __cyc_worn(100000)\n", "	return __cyc_worn(2000)\n")
     db_threads.change(std, "web_many", "	while worn {\n", "	while worn {\n		__eprint(\"another thread writes\\n\")\n")
     # Some threads run handlers themselves, the others ask the pool.
     db_threads.change(std, "web_many", "fn __web_room() int { return max(2 * cpus(), 16) }", "fn __web_room() int { return 5 }")

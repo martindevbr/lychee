@@ -31,10 +31,11 @@ fn __try[T](f fn(T) int, a T) str {
 	__grec = rec
 	__guard(rec, f, a)
 	__grec = prev
-	failed := __ld(rec + 8) != 0
+	failed := __cyc_caught(__ld(rec + 8)) != 0
 	id := __ld(rec + 16)
 	__rawfree(rec)
 	if !failed { return "" }
+	__free_ended()
 	if __gso != 0 {
 		__gso = 0
 		__os_restack()
@@ -64,7 +65,7 @@ fn __try_id() int {
 // A stack overflow, or a read or write of memory that does not exist, reported by the
 // system layer (__os_fault) with the stack pointer and the instruction that faulted.
 fn __fault(what str, sp int, pc int) {
-	if __grec != 0 {
+	if __cyc_fault(__grec, true) != 0 {
 		if what == "stack overflow" { __gso = 1 }
 		__gerr = __fault_text(what, sp, pc)
 		__unwind(__grec)
