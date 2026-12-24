@@ -94,6 +94,25 @@ fn __json_utf8(out []byte, cp int) {
 	}
 }
 
+// JSON writes the characters below 32 as escapes.
+fn __json_control(r JsonReader, at int) ! {
+	r.at = at
+	fail __json_fail(r, "a text needs \\n, \\t or \\u00${"0123456789abcdef"[int(r.text[at]) >> 4..][..1]}${"0123456789abcdef"[int(r.text[at]) & 15..][..1]} for the character ${int(r.text[at])}")
+}
+
+// Behind the letter of an escape that JSON does not have.
+fn __json_no_escape(r JsonReader) ! {
+	r.at -= 2
+	fail __json_fail(r, "there is no escape \\${r.text[r.at + 1..r.at + 2]}")
+}
+
+// The number at r.at may not begin with a zero that is followed by a digit.
+fn __json_zero(r JsonReader) ! {
+	i := r.at
+	if __json_is(r, '-') { i += 1 }
+	if i + 1 < len(r.text) && r.text[i] == '0' && is_digit(r.text[i + 1]) { fail __json_fail(r, "bad number ${r.text[r.at..r.at + __json_span(r)]}") }
+}
+
 // The string at r.at, which is a '"'.
 fn __json_string(r JsonReader) !str {
 	text := r.text
@@ -104,6 +123,7 @@ fn __json_string(r JsonReader) !str {
 		r.at = i + 1
 		return text[start..i]
 	}
+	if i < n && text[i] < 32 { __json_control(r, i)? }
 	out := make([]byte, 0)
 	__json_part(out, text, start, i)
 	r.at = i
@@ -113,6 +133,7 @@ fn __json_string(r JsonReader) !str {
 		r.at += 1
 		if c == '"' { break }
 		if c != '\\' {
+			if c < 32 { __json_control(r, r.at - 1)? }
 			i = __json_run(text, r.at)
 			__json_part(out, text, r.at - 1, i)
 			r.at = i
@@ -152,9 +173,9 @@ fn __json_string(r JsonReader) !str {
 				cp = 65533
 			}
 			__json_utf8(out, cp)
-		} else {
+		} else if e == '"' || e == '\\' || e == '/' {
 			append(out, e)
-		}
+		} else { __json_no_escape(r)? }
 	}
 	return str(out)
 }
@@ -225,6 +246,7 @@ fn __json_value(r JsonReader) !Json {
 	if __json_word(r, "true") { return JBool(true) }
 	if __json_word(r, "false") { return JBool(false) }
 	if __json_word(r, "null") { return JNull }
+	__json_zero(r)?
 	start := r.at
 	__json_number_end(r)
 	if r.at == start { fail __json_fail(r, "unexpected character") }
