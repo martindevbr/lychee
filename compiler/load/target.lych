@@ -130,3 +130,9 @@ fn bus(t Target) str {
 fn on_arm() bool {
 	return os_name() == "linux" && host_call(39, [0, 0, 0, 0, 0, 0], make([]byte, 8), 0) == -38
 }
+
+// The prelude for test programs: exit asks a function of commands/test_run.txt, when there is one.
+fn watched(src str) str {
+	head := "fn exit(code int) {\n"
+	return replace(src, head, "global __leaves int\nglobal __leaves_with int\n\n${head}\tif __leaves != 0 { code = __call2(__leaves, code, __leaves_with) }\n")
+}

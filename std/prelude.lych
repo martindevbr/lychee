@@ -330,12 +330,8 @@ fn __eprint(s str) {
 	__os_write(2, __buf(__addr(s)), len(s))
 }
 
-// For lychee test: a function that is asked about an exit inside of a test, and what it gets.
-global __leaves int
-global __leaves_with int
-
+// lychee test adds a line here (load.watched).
 fn exit(code int) {
-	if __leaves != 0 { code = __call2(__leaves, code, __leaves_with) }
 	flush()
 	__os_exit(code)
 }
