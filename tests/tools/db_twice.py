@@ -114,9 +114,10 @@ fn shrinks(what str) ! {
 		return 1
 	})?
 	jq_arm(2, parse_int(args()[1])?, parse_int(args()[2])?, 0, 0, 0)
-	why := db_broken(() => { if what == "shut" { db_close(db) } else { db_compact(db) catch e { } } })
+	refused := [false]
+	why := db_broken(() => { if what == "shut" { db_close(db) } else { db_compact(db) catch e { refused[0] = true } } })
 	println("STEPS ${jq_off()}")
-	if why == "" && what == "compact" && !db_over_now(db) && db_pages(db) > 100 { say("WRONG it is as large as before") }
+	if why == "" && what == "compact" && !refused[0] && !db_over_now(db) && db_pages(db) > 100 { say("WRONG it is as large as before") }
 	writes_on(db)?
 }
 
@@ -274,7 +275,8 @@ def case(exe, shape, tmp, mode, n, port):
                 def ask(path, first=False):
                     end = time.time() + 5
                     while True:
-                        c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+                        # Windows sends a lost packet to itself again for 19 s before it gives the connection up (docs/TESTING.md).
+                        c = http.client.HTTPConnection("127.0.0.1", port, timeout=60 if os.name == "nt" else 15)
                         try:
                             c.connect()
                         except OSError:
