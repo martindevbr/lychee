@@ -103,11 +103,17 @@ class Gen:
         smallest or largest float, whose program may go back to its first turn."""
         r = self.r
         x = lambda names: "%s[%s]" % (self.list(names), r.choice(["i", "i", "i", self.index()]))
+        # Said the other way around, so that a NaN takes the place of what was gathered.
+        turned = lambda e: r.choice(["if !(fhi > %s) { fhi = %s }", "if !(flo < %s) { flo = %s }"]) % (e, e)
         k = r.random()
-        if k < 0.25:
+        if k < 0.12:
+            # Alone, as most people write it: this one surely gets vectors.
+            e = "%s[i]" % r.choice(FLOATS)
+            return [r.choice(["fhi = max(fhi, %s)", "fhi = max(%s, fhi)", "flo = min(flo, %s)", "flo = min(%s, flo)"]) % e if r.random() < 0.6 else turned(e)]
+        if k < 0.3:
             # What the last turn leaves for the code behind the loop, and the smallest and largest over a
             # start on the other side of zero.
-            body = [r.choice(["g = %s" % x(FLOATS), "g = %s" % self.f(1), "e = %s" % x(INTS), "e = %s ^ %s" % (x(INTS), x(INTS)), "fhi = max(fhi, %s)" % x(FLOATS), "flo = min(flo, %s)" % x(FLOATS), "low = max(low, %s)" % x(INTS), "if %s > low { low = %s }" % ((x(INTS),) * 2)]) for _ in range(r.choice([1, 2, 2]))]
+            body = [r.choice(["g = %s" % x(FLOATS), "g = %s" % self.f(1), "e = %s" % x(INTS), "e = %s ^ %s" % (x(INTS), x(INTS)), "fhi = max(fhi, %s)" % x(FLOATS), "flo = min(flo, %s)" % x(FLOATS), turned(x(FLOATS)), turned(x(FLOATS)), "low = max(low, %s)" % x(INTS), "if %s > low { low = %s }" % ((x(INTS),) * 2)]) for _ in range(r.choice([1, 2, 2]))]
             if r.random() < 0.5:
                 body.append("%s = %s" % (x(FLOATS), self.f(1)))
         elif k < 0.55:
@@ -126,7 +132,7 @@ class Gen:
         r = self.r
         body = []
         several = r.random() < 0.5
-        owed = r.random() < 0.25
+        owed = r.random() < 0.35
         if owed:
             several = True
             body = self.debts()
@@ -168,6 +174,9 @@ class Gen:
             lines += ["\ti := %s" % lo, "\twhile i < %s {" % hi] + ["\t\t" + b for b in body] + ["\t\ti += 1", "\t}"]
         else:
             lines += ["\tfor i in %s..%s {" % (lo, hi)] + ["\t\t" + b for b in body] + ["\t}"]
+        if r.random() < 0.2:
+            # In a small function of its own, which comes into this one: the only way to vectors for some.
+            lines += [r.choice(["\tfhi = top(%s, fhi)", "\tflo = low_of(%s, flo)", "\tfhi = top_turned(%s, fhi)"]) % r.choice(FLOATS)]
         return "\n".join(lines + ["\tappend(out, lo)", "\tappend(out, hi)", "\tappend(out, count)", "\tappend(out, total)", "\tappend(out, least)", "\tappend(out, most)", "\tappend(out, bits(flo))", "\tappend(out, bits(fhi))", "\tappend(out, bits(g))", "\tappend(out, e)", "\tappend(out, low)", "}"])
 
 
@@ -237,6 +246,21 @@ fn fill(c Call) {
 	if c.same & 1 == 1 { c.b = c.a }
 	if c.same & 2 == 2 { c.c = c.b }
 	if c.same & 4 == 4 { c.y = c.x }
+}
+
+fn top(xs []float, m float) float {
+	for i in 0..len(xs) { m = max(m, xs[i]) }
+	return m
+}
+
+fn low_of(xs []float, m float) float {
+	for i in 0..len(xs) { m = min(m, xs[i]) }
+	return m
+}
+
+fn top_turned(xs []float, m float) float {
+	for i in 0..len(xs) { if !(m > xs[i]) { m = xs[i] } }
+	return m
 }
 
 fn bits(x float) int {
