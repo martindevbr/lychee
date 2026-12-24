@@ -135,6 +135,14 @@ fn __free_held(p int, t int) {
 	__deep -= 1
 }
 
+// A stack overflow was caught (__try). If it came in the middle of freeing, nobody goes on with that, and
+// the next list must not wait for it, or it would wait for ever.
+fn __free_ended() {
+	__deep = 0
+	__deeper = 0
+	if __memcheck & 4 != 0 { __many_end() }
+}
+
 fn __free_holder(p int, t int) {
 	if t == 1 {
 		buf := __ld(p + 16)
