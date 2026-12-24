@@ -144,7 +144,7 @@ fn _pairs(s Inputs) {
 	if s.size == 8 { low = s.wanted[..] }
 	append(low, 7)
 	for k, v in low {
-		for x in [v, v - 1, v + 1, v + (low[(k + 1) % len(low)] - v) / 2] {
+		for x in [v, wrapping_sub(v, 1), wrapping_add(v, 1), wrapping_add(v, wrapping_sub(low[(k + 1) % len(low)], v) / 2)] {
 			if len(s.all_same) < 16 && !contains(s.all_same, x) { append(s.all_same, x) }
 		}
 	}

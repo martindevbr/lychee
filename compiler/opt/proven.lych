@@ -11,12 +11,28 @@ struct Check {
 	says bool
 }
 
+struct _Job {
+	old ir.Func
+	new ir.Func
+	loops []proof.Subject
+	wrong []str
+}
+
+fn _compared_job(j _Job) int {
+	j.wrong = proof.compare(j.old, j.new, j.loops)
+	return 0
+}
+
 // Whether all loops do in f what they did in `old`. Else f becomes `old` again, and the heads of the wrong ones go
 // to `refused`.
 fn proven(check Check, pass str, old ir.Func, f ir.Func, loops []proof.Subject, refused []int) bool {
 	if !check.on { return true }
+	job := _Job{old: old, new: f, loops: loops}
+	stopped := __try(_compared_job, job)
+	// A fault of the check itself must not end the compiler: then nothing is known of these loops.
+	if stopped != "" { job.wrong = map(loops, _ => "the check stopped: ${stopped}") }
 	good := true
-	for k, wrong in proof.compare(old, f, loops) {
+	for k, wrong in job.wrong {
 		if wrong == "" { continue }
 		if check.says { print_err("proof: ${pass}, ${f.name}, the loop at b${loops[k].head} stays as written: ${wrong}\n") }
 		append(refused, loops[k].head)

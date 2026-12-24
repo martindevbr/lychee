@@ -108,6 +108,15 @@ fn _state(new bool) ir.Func {
 	return f
 }
 
+test "numbers at the ends of the ints in the loop itself" {
+	for k in [9223372036854775807, -9223372036854775807 - 1, -1, 256] {
+		old := _state(false)
+		old.blocks[1].insts[2].b = k
+		// The count of the bytes 'a' has nothing to do with it: no form is right, but the check has to end.
+		assert _verdict(old, _state(true)) != ""
+	}
+}
+
 test "a register taken for a flag, that nobody asked" {
 	assert starts_with(_verdict(_state(false), _state(true)), "v7 is ")
 	asked := _state(true)
