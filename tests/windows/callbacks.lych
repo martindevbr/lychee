@@ -281,3 +281,36 @@ test "in several threads" {
 	for _ in 0..80 { assert recv(out)? == want }
 	for t in ts { wait(t) }
 }
+
+fn grown(b []byte) int {
+	for i in 0..100000 { append(b, byte(7)) }
+	return 4
+}
+
+// The list moves while the arguments after it are worked out: its address has to be the new one.
+test "a list that an argument after it makes longer" {
+	b := make([]byte, 4, byte(0))
+	poke_list(b, [byte(1), byte(2), byte(3), byte(4)], grown(b))
+	assert b[..5] == [byte(1), byte(2), byte(3), byte(4), byte(7)]
+}
+
+extern "kernel32.dll" "RtlMoveMemory" fn poke_list(to ptr, from ptr, n int)
+extern "kernel32.dll" "FlsAlloc" fn local_slot(f fn(int)) i32
+extern "kernel32.dll" "FlsSetValue" fn set_local(slot int, v int) i32
+
+// The system calls this when a thread is over, after its heap has been given back.
+fn thread_over(p int) {
+	m := make(map[str]int)
+	for i in 0..5000 { m["key ${i}"] = i }
+	poke(p, [at(p) + len(m)], 8)
+}
+
+test "a callback while a thread ends" {
+	slot := local_slot(thread_over)
+	p := pages(0, 4096, 12288, 4)
+	for i in 0..20 { wait(spawn((x []int) => {
+		text := repeat("text", 1000)
+		set_local(x[0], x[1] + len(text) - 4000)
+	}, [slot, p])) }
+	assert at(p) == 20 * 5000
+}
