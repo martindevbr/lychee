@@ -335,7 +335,7 @@ def main():
                 print("%s, %s: ended with %d\n%s" % (path, way, code, out[-900:]))
                 sys.exit(1)
             outs.append(out.splitlines())
-        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace", timeout=300).stdout
+        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": OPT["usual"]}, timeout=300).stdout
         parts = re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S)
         vectors += sum("\n    vectors 0:" in x for x in parts)
         calls += len(outs[0])
