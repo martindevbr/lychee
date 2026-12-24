@@ -90,7 +90,7 @@ fn child(a []str) ! {
 		sleep(LONG)
 	}
 	// Each worker makes a page of 2 MB and forgets it.
-	if what == "server" { http_serve(parse_int(a[1])?, (req) => Response{body: repeat("0123456789abcdef", 131072)})? }
+	if what == "server" { http_serve(parse_int(a[1])?, req => Response{body: repeat("0123456789abcdef", 131072)})? }
 	// Channels that nobody holds any more, with messages in them.
 	if what == "channels" {
 		for i in 0..parse_int(a[1])? { left_behind(i) }
