@@ -126,15 +126,18 @@ fn beside_main(l Loader, path str, tests bool) {
 }
 
 // Whether a file given alone needs the files beside it: it has no `main`, and an error in it is
-// about a name that one of them defines.
+// about a name that one of them defines, perhaps instead of the library.
 fn needs_package(path str, prog check.Program, diags []syntax.Diag) bool {
 	shown := replace(path, "\\", "/")
 	missing := make(map[str]bool)
 	for d in diags {
-		if d.file == shown && (d.code == "E010" || d.code == "E011" || d.code == "E014") {
+		if d.file != shown { continue }
+		if d.code == "E010" || d.code == "E011" || d.code == "E014" || d.code == "E020" {
 			parts := split(d.msg, "'")
 			if len(parts) > 1 { missing[parts[1]] = true }
 		}
+		// The library has a function of that name too, which takes something else.
+		if d.code == "E013" { missing[split(d.msg, " ")[0]] = true }
 	}
 	if len(missing) == 0 { return false }
 	for f in prog.funcs {

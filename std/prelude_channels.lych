@@ -87,6 +87,11 @@ fn __chan_new(cap int) int {
 	return w
 }
 
+// Whether the program has __chan_deaf (std/http_pieces). The compiler puts the answer here.
+fn __deafens() bool {
+	return false
+}
+
 fn __chan_send(w int, v int, d str, defs str, where str) {
 	if __fx != 0 { __outside() }
 	core := __ld(w)
@@ -108,6 +113,7 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 	if __ld(core + 40) != 0 {
 		__os_unlock(core)
 		__sfree(node)
+		if __deafens() && __ld(core + 40) == 2 { return }
 		__trap("send on a closed channel", where)
 	}
 	tail := __ld(core + 32)

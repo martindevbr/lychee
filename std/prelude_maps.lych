@@ -233,6 +233,37 @@ fn __map_get(m int, k int, where str) int {
 	return v
 }
 
+// m[k] where an optional number or bool is expected (check.found_in).
+fn __found_int(m int, k int) ?int {
+	p := __map_slot(m, k)
+	if p == 0 { return none }
+	return __ld(p)
+}
+
+fn __found_float(m int, k int) ?float {
+	p := __map_slot(m, k)
+	if p == 0 { return none }
+	return __as_float(__ld(p))
+}
+
+fn __found_as_float(m int, k int) ?float {
+	p := __map_slot(m, k)
+	if p == 0 { return none }
+	return float(__ld(p))
+}
+
+fn __found_bool(m int, k int) ?bool {
+	p := __map_slot(m, k)
+	if p == 0 { return none }
+	return __ld(p) != 0
+}
+
+fn __found_byte(m int, k int) ?byte {
+	p := __map_slot(m, k)
+	if p == 0 { return none }
+	return byte(__ld(p))
+}
+
 fn __map_has(m int, k int) bool {
 	return __map_slot(m, k) != 0
 }

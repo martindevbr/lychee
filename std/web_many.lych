@@ -181,6 +181,7 @@ fn __web_not_now() Response {
 // Runs one request whose commit is that of the group. False when it did something that needs a commit
 // of its own: a message to another thread, a rollback, an error in the middle of it.
 fn __web_in_group(job WebJob, known int, call fn() !Response) bool {
+	__http_here = job.here
 	run := WebRun{call: call, resp: Response{status: 0}}
 	__db_again = int(job.again)
 	__web_begin(true)
@@ -201,6 +202,7 @@ fn __web_in_group(job WebJob, known int, call fn() !Response) bool {
 
 // The thread that writes: answers one request with the turn from the start. more: the next one is there.
 fn __web_one(job WebJob, more bool, call fn() !Response) Response {
+	__http_here = job.here
 	if !__web_ready() { return __web_not_now() }
 	run := WebRun{call: call, resp: Response{status: 0}}
 	__db_again = int(job.again)
@@ -369,7 +371,7 @@ fn __web_chan(core int) chan WebJob {
 fn __web_give(to ?chan WebJob, req Request, again bool) Response {
 	if c := to {
 		reply := make(chan Response, 1)
-		send(c, WebJob{req: req, reply: reply, again: again})
+		send(c, WebJob{req: req, reply: reply, again: again, here: __http_here})
 		return recv(reply) or Response{status: 503, body: "stopping"}
 	}
 	return Response{status: 503, body: "stopping"}

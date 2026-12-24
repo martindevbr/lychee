@@ -192,6 +192,46 @@ fn __http_free(w HttpWorker, workers []int) int {
 	return 0
 }
 
+// Reads and drops what the client still sends, for two seconds at most, after the answer to a
+// request that was not read to its end. Closing with input unread would reset the connection,
+// and the client could lose the answer.
+fn __http_linger(cn HttpServerConn) {
+	__http_bye(cn)
+	__os_sock_timeout(cn.fd, 500)
+	limit := time_ms() + __HTTP_LINGER_MS
+	while time_ms() < limit && !stopping() {
+		if __os_recv(cn.fd, cn.buf, cn.cap) <= 0 { return }
+	}
+}
+
+// ---- a server at rest ----
+
+// How many blocking workers wait for connections when nothing happens. The last of them starts one more
+// before it answers, so a wave finds as many as it needs.
+const __HTTP_WAIT = 4
+
+// The thread of http_serve, 20 times a second in blocking mode: when no connection has come or ended for a second, wakes
+// the workers that wait, once, and those that are too many end.
+fn __http_rest(w HttpWorker, server int) {
+	sleep(50)
+	if __xchg(w.idle + 8, 0) != 0 {
+		__st(w.idle + 16, 20)
+		return
+	}
+	left := __ld(w.idle + 16)
+	if left == 0 { return }
+	__st(w.idle + 16, left - 1)
+	if left == 1 { __os_accept_end(server) }
+}
+
+// A worker that was woken like that: whether it is to end. The others give back what they keep of large blocks.
+fn __http_too_many(w HttpWorker) bool {
+	__large_rest()
+	if __xadd(w.idle, -1) > __HTTP_WAIT { return true }
+	__xadd(w.idle, 1)
+	return false
+}
+
 // Blocking workers wait in recv on idle keep-alive connections: close those, which ends the
 // wait, so that the workers notice the stop. The worker then leaves the socket alone.
 fn __http_wake(w HttpWorker) {

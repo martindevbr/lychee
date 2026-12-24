@@ -508,7 +508,7 @@ cpus() int               number of processors the program may use
 - The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
-- A thread costs a system thread and its own heap (1 MB of address space at first, given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+- A thread costs a system thread and its own heap (about 200 KB together on Windows and less on Linux; given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
 
 ### Errors that the program survives
 
@@ -706,7 +706,7 @@ json_quote(s str) str         a string as a JSON literal
 json_encode(v T) str    json_decode[T](text str) !T    form_decode[T](text str) !T    typed, see the first section
 ```
 
-A program may define a function with the same name as a library function. Its own code then calls its version, and the library keeps using the original.
+A program may define a function, a type or a constant with the same name as one of the library, in any of its files. Its own code then calls its version, and the library keeps using the original.
 
 ## Memory (0.4)
 
@@ -913,6 +913,7 @@ A `?T` holds a `T` or `none`. Use it with:
 ```
 if v := maybe { use(v) } else { }     // v is the plain T inside the block
 if v := m[k] { use(v) }               // the value of a key that is there; one look into the map
+show(m[k])                            // for a parameter ?T, as for a return, field, element or variable of type ?T: none without the key (up to 0.38 a missing key stopped the program there)
 v := maybe or default_value
 line := read_line() or break          // also continue, return, return x and fail "message"; the same for m[k]
 if maybe == none { }
@@ -1064,9 +1065,11 @@ http_serve(port int, handler fn(Request, T) !Response, state T) !
 http_open(host str, port int) !int       opens a server on an address; the number goes in the place of the port
 http_port_of(server int) int             the port it listens on; 0 once it has ended
 http_shutdown(server int)                ends this server alone, from any thread
+http_pieces(type str, c chan str) Response    an answer whose body is what comes over c, until c closes
+http_gone(req Request) chan int          closes when the client has left, or has its whole answer
 ```
 
-`http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
+`http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor (on Windows four, and more as connections come), answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument (a copy may end with its worker after a second of rest: keep caches in it only for speed, counters in a thread, a database or shared memory, and open files and connections outside of it, since nobody closes them); channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
 
 ```
 fn handle(req Request) !Response {
@@ -1095,6 +1098,29 @@ http_shutdown(local)                             // in any thread, or in a handl
 - `http_tls` and `http_to_https` count for the servers opened after them, so a local one opened before them speaks plain http.
 - `http_max_body`, `http_max_conns` and `web_limit` count for all servers of the program. What else differs is in the handlers.
 - The address is an IPv4 address of this machine, or `localhost`.
+
+**Answers bit by bit, and clients that leave.** For events in a page, the words of a model as they come, a long export:
+
+```
+fn work(c chan str, gone chan int) {
+	for i in 1..11 {
+		if select(gone, 1000) == 0 { break }     // a second for each step, or the client has left
+		send(c, "data: step ${i}\n\n")
+	}
+	close(c)
+}
+
+fn handle(req Request) !Response {
+	c := make(chan str, 100)
+	spawn(work, c, http_gone(req))
+	return http_pieces("text/event-stream", c)   // in the page: new EventSource("/events").onmessage
+}
+```
+
+- Each piece goes out as soon as it is there, those that wait together in one go. Send from another thread and close the channel at the end, also after an error. An answer takes no worker while it lasts, but a thread of its own, and its connection closes after it.
+- When the client leaves or takes nothing for 30 seconds, when the server ends, and when the handler fails after `http_pieces`, `send` drops what it gets from then on, so it never waits for ever. To stop the work then, look at `http_gone(req)`. When nobody holds the channel any more without having closed it, the connection ends without the mark of a whole answer, so a client can tell.
+- `http_gone` is for handlers that wait or compute for long too: `if select(result, gone) == 1 { fail "the client has left" }`. Call it in the thread of the handler; the channel may go to any other. It closes within about half a second, and in any case when the answer is out. A client that closes only its sending side counts as gone. On Windows, one that sends its next request ahead and then leaves is not noticed before the answer is sent.
+- The other side of it is `http_stream`, which reads such an answer.
 
 Port 0 asks the system for a free port, which is what a test wants. `http_port() !int` returns it once the server accepts connections, and forgets it, so each server is reported once; it waits 10 seconds at most and fails if no server was started on port 0 or none could open a port. The server runs on a thread of its own, and the test asks for its port before it starts the next server. It works the same with `web_serve`, with a state and with `ws_accept`:
 

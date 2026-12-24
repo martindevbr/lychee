@@ -424,3 +424,13 @@ fn __os_poll_fd(fd int, out bool, ms int) int {
 	if r & 16 != 0 { f = f | 2 }
 	return f
 }
+
+// Whether the other side of a connection has closed it, or its sending side. Takes nothing out. While input waits
+// that is not known, but for the word of TLS that it is over (a record of type 21).
+fn __os_peer_gone(fd int) bool {
+	if __os_poll_fd(fd, false, 0) & 1 == 0 { return false }
+	b := __scratch() + 8
+	// MSG_PEEK
+	k := __recv(fd, b, 1, 2)
+	return k <= 0 || __ldb(b) == 21
+}

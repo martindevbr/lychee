@@ -36,7 +36,7 @@ struct HttpWorker {
 	server int
 	// A connection that a new worker begins with, plus 1; 0 for none (blocking mode).
 	first int
-	// Shared word: number of workers waiting in accept (blocking mode).
+	// Blocking mode, shared: +0 how many workers wait in accept, +8 and +16 for __http_rest.
 	idle int
 	// True when every worker uses the one listening socket in server.
 	shared bool
@@ -69,6 +69,8 @@ struct HttpWorker {
 	// that http_open has made, or 0.
 	host int
 	record int
+	// The block of the request that this worker answers (std/http_pieces).
+	here int
 }
 
 // One connection: the raw receive buffer with its unread bytes [start, end), where the
@@ -116,6 +118,8 @@ struct HttpServerConn {
 	seat int
 	// The WebSocket that takes the connection over (Response.upgrade).
 	up int
+	// How the body of an answer in pieces goes out (std/http_pieces); 0 for a WebSocket.
+	mode int
 	// The TLS side, none for plain http, and HttpWorker.to_https.
 	tls ?TlsServer
 	to_https int
@@ -248,8 +252,11 @@ fn __http_start(w HttpWorker) ! {
 	events := __os_events()
 	port := w.port
 	n := cpus()
-	w.idle = __salloc(8)
-	__st(w.idle, n)
+	// Blocking workers come as connections do.
+	begin := n
+	if !events { begin = min(n, __HTTP_WAIT) }
+	w.idle = __salloc(24)
+	__st(w.idle, begin)
 	most := __ld(__proc_block() + 2088)
 	if most == 0 { most = __os_conns() }
 	room := __os_room(most)
@@ -284,14 +291,14 @@ fn __http_start(w HttpWorker) ! {
 			if free { __st(__proc_block() + 2120, -1) }
 			fail e
 		}
-		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(8), ctl: w.ctl, handler: __http_none, handler2: __http_none2, seats: w.seats, seat: w.seats + __SEATS + n * __SEAT, host: w.host}
+		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(24), ctl: w.ctl, handler: __http_none, handler2: __http_none2, seats: w.seats, seat: w.seats + __SEATS + n * __SEAT, host: w.host}
 		more := 1
 		if !events { more = 2 }
 		__st(r.idle, more)
 		for i in 0..more { append(workers, spawn(__http_worker, r)) }
 	}
 	if shared { w.server = first }
-	for i in 0..n {
+	for i in 0..begin {
 		if !shared {
 			// The first worker takes the socket opened here; the others open their own.
 			if i == 0 { w.server = first } else { w.server = -1 }
@@ -308,7 +315,7 @@ fn __http_start(w HttpWorker) ! {
 	}
 	looked := time_ms()
 	while !stopping() && (w.record == 0 || __get_shared(w.record + 32) == 0) {
-		if __os_events() { __seats_look(w) } else { sleep(50) }
+		if __os_events() { __seats_look(w) } else { __http_rest(w, first) }
 		if w.tls && time_ms() - looked >= __HTTP_CERT_MS {
 			__http_tls(7, 0, 0, 0, 0)
 			looked = time_ms()
@@ -347,6 +354,8 @@ fn __http_worker(w HttpWorker) {
 	state := 0
 	if w.state != 0 { state = __unpack_shared(w.state, w.d, w.defs) }
 	w.lost = 0
+	w.here = __salloc(16)
+	__st(w.here, -1)
 	// Those of __http_spawn are counted already.
 	if __ld(__me + 8) & 8 == 0 { __xadd(w.ctl, 1) }
 	if __os_events() {
@@ -363,6 +372,7 @@ fn __http_worker(w HttpWorker) {
 			}
 		}
 		while __seat_next(w) { __http_loop(w, state) }
+		__sfree(w.here)
 		__xadd(w.ctl, -1)
 		__http_ended()
 		return
@@ -385,9 +395,11 @@ fn __http_worker(w HttpWorker) {
 		if c == -1 {
 			c = __os_accept(w.server)
 			if c == -1 {
-				if __http_over(w.ctl) { break }
+				// At the end of the server, or when it rests.
+				if __http_over(w.ctl) || __http_too_many(w) { break }
 				continue
 			}
+			__st(w.idle + 8, 1)
 			if __xadd(w.idle, -1) == 1 {
 				// The last that waits goes on waiting, and a new worker gets the connection. The other
 				// way round each connection of a wave would wait for the start of one more thread.
@@ -424,27 +436,17 @@ fn __http_worker(w HttpWorker) {
 			if __http_spawn(w) { break }
 			continue
 		}
-		// Workers that a wave of connections needed end after it.
+		// Workers that a wave of connections needed end after it, some at once and the rest when the server rests.
+		__st(w.idle + 8, 1)
 		if __xadd(w.idle, 1) >= spare && !__http_over(w.ctl) {
 			__xadd(w.idle, -1)
 			break
 		}
 	}
 	if slot != 0 { __set_shared(slot + 8, 0) }
+	__sfree(w.here)
 	__xadd(w.ctl, -1)
 	__http_ended()
-}
-
-// Reads and drops what the client still sends, for two seconds at most, after the answer to a
-// request that was not read to its end. Closing with input unread would reset the connection,
-// and the client could lose the answer.
-fn __http_linger(cn HttpServerConn) {
-	__http_bye(cn)
-	__os_sock_timeout(cn.fd, 500)
-	limit := time_ms() + __HTTP_LINGER_MS
-	while time_ms() < limit && !stopping() {
-		if __os_recv(cn.fd, cn.buf, cn.cap) <= 0 { return }
-	}
 }
 
 // The event loop of one worker: the listening socket and all connections of its seat, or, once it
@@ -459,14 +461,17 @@ fn __http_loop(w HttpWorker, state int) {
 	// Draining: no more connections are accepted, the loop ends with the last one.
 	draining := false
 	swept := time_ms()
+	busy := swept
 	while true {
 		flush()
 		n := __os_poll_wait(poll, ev, max_ev, 250)
 		now := time_ms()
+		if n > 0 { busy = now }
 		// Once a second connections silent for too long close, as the read timeout does on Windows.
 		due := now - swept >= 1000
 		if due {
 			swept = now
+			if now - busy >= 1000 { __large_rest() }
 			if !w.relieved { __seat_sweep(w, conns) }
 		}
 		if !draining && (__http_over(w.ctl) || w.lost > __http_lost_max()) {

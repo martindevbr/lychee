@@ -64,8 +64,10 @@ fn main() ! {
 	given := args()
 	if len(given) > 0 { port = parse_int(given[0])? }
 	db := db_open("api.db")?
+	// Other devices in the network can open it too. With LYCHEE_HOST=127.0.0.1 in the environment, only this machine can.
 	server := http_listen(port)?
-	println("API on http://localhost:${port}/items")
+	where := env("LYCHEE_HOST") or "every network"
+	println("API on http://localhost:${port}/items (listens on ${where})")
 	while true {
 		conn := http_accept(server)?
 		req := http_read(conn) catch e { continue }

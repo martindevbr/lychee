@@ -240,10 +240,10 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 	if op == "==" || op == "!=" {
 		// `x == 5` with an optional x compares two boxes.
 		if tree.tt_is_opt(tt, lt) && box_of(tt.a[lt]) != "" && !tree.tt_is_opt(tt, rt) {
-			r = lit_to_float(c, r, lt)
+			r = boxed(c, r, lt)
 			rt = r.ty
 		} else if tree.tt_is_opt(tt, rt) && box_of(tt.a[rt]) != "" && !tree.tt_is_opt(tt, lt) {
-			l = lit_to_float(c, l, rt)
+			l = boxed(c, l, rt)
 			lt = l.ty
 		} else if is_float_list(tt, lt) {
 			r = lit_to_float(c, r, lt)

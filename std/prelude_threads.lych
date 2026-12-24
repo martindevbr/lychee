@@ -34,7 +34,7 @@ fn __cpu() int {
 }
 
 // The process block: +0 lock, +16 and +24 the free space of the current chunk, +32 objects
-// leaked by threads that ended (test runs), +64 one free list per block size.
+// leaked by threads that ended (test runs), +40 how large the next chunk is, +64 one free list per block size.
 global __proc int
 // Records of the threads this thread started and has not waited for yet.
 global __kids int
@@ -118,7 +118,9 @@ fn __stake(p int, c int, size int) int {
 		return b
 	}
 	if __ld(p + 16) + size > __ld(p + 24) {
-		want := max(size, 1048576)
+		// 64 KB, then twice as much each time, up to 1 MB: see __os_chunk_size of Windows.
+		want := max(size, min(max(__ld(p + 40), 65536), 1048576))
+		__st(p + 40, want * 2)
 		q := __os_pages(want)
 		if q == 0 { __no_memory(want) }
 		__st(p + 16, q)
