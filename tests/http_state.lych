@@ -53,3 +53,27 @@ test "a worker that forgets a channel of its state leaves it to the others" {
 test "so does web_serve" {
 	all_right((s int, st State) => { web_serve(s, page, st)? }, make(chan str))?
 }
+
+fn wave(port int) ! {
+	done := make(chan str)
+	for who in 0..24 { spawn(visit, port, who, done) }
+	for _ in 0..120 { assert recv(done, LONG)? == "right" }
+}
+
+// After a second without requests the workers that are too many end, and the next wave starts new ones, which unpack the
+// state again. Each forgets the channel anew, and the program still has it.
+test "workers that come after a rest have the channels of the state too" {
+	first := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int, st State) => { http_serve(s, page, st) catch e { println("failed: ${e}") } }, s, State{first: first})
+	for _ in 0..3 {
+		wave(http_port_of(s))?
+		sleep(2500)
+	}
+	http_shutdown(s)
+	wait(t)
+	send(first, "mine")
+	n := 0
+	while recv(first)? == "a worker" { n += 1 }
+	assert n > 0
+}
