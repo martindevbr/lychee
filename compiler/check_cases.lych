@@ -428,6 +428,7 @@ fn ckt_cases() []str {
 		"fn f(n int) int {\n\tx := match n { 1 { 2 } else { 3 } }\n}\n",
 		"fn f(n int) int {\n\tx := f(1) if n > 1 else 2\n}\n",
 		"fn g(a []int, b []int) { }\nfn main() {\n\tx := []\n\tprintln(x)\n\ty := []\n\tf := () => len(y)\n\tz := {}\n\tif has(z, \"a\") { }\n\tw := []\n\tappend(w, [])\n\tv := []\n\tq := v\n\tappend(v, 1)\n\tu := []\n\tg(u, u)\n\tt := {}\n\tt[\"a\"] = (t[\"a\"] or 0) + 1\n\ts := []\n\tappend(s, 1)\n\tappend(s, \"a\")\n\tr := []\n\tfor i in r { }\n\to := {}\n\tappend(o, 1)\n}\n",
+		"fn main() {\n\tprint_err(\"a\")\n\teprint(\"b\")\n}\n",
 	]
 }
 
@@ -858,6 +859,7 @@ fn ckt_expected() []str {
 		"t.lych:2:7 E001 expected an expression, found keyword 'match' | fix: `if` and `match` are statements: declare the variable first, then assign it inside each branch",
 		"t.lych:2:12 E001 there is no `a if c else b` | fix: write `x := 2` and below it `if n > 1 { x = f(1) }`",
 		"t.lych:4:10 E012 cannot convert [] to str | fix: only int, float, byte, bool, str and []byte convert to str\nt.lych:5:2 E018 the first use of 'y' does not show the type of this [] | fix: write `make([]T, 0)` with the type of its items\nt.lych:7:2 E018 the first use of 'z' does not show the type of this {} | fix: write `make(map[str]T)` with the types of its keys and values\nt.lych:9:2 E018 the first use of 'w' does not show the type of this [] | fix: write `make([]T, 0)` with the type of its items\nt.lych:11:2 E018 the first use of 'v' does not show the type of this [] | fix: write `make([]T, 0)` with the type of its items\nt.lych:14:2 E018 the first use of 'u' does not show the type of this [] | fix: write `make([]T, 0)` with the type of its items\nt.lych:16:2 E018 the first use of 't' does not show the type of this {} | fix: write `make(map[str]T)` with the types of its keys and values\nt.lych:20:12 E012 appended value: expected int, got str | fix: convert with `parse_int(s)?`\nt.lych:21:2 E018 the first use of 'r' does not show the type of this [] | fix: write `make([]T, 0)` with the type of its items\nt.lych:23:2 E018 the first use of 'o' does not show the type of this {} | fix: write `make(map[str]T)` with the types of its keys and values\nt.lych:12:2 E018 the first use of 'q' does not show the type of this [] | fix: write `make([]T, 0)` with the type of its items\nt.lych:3:2 E018 the first use of 'x' does not show the type of this [] | fix: write `make([]T, 0)` with the type of its items",
+		"t.lych:2:2 E011 unknown function 'print_err' | fix: use `eprintln(x)` for standard error\nt.lych:3:2 E011 unknown function 'eprint' | fix: use `eprintln(x)` for standard error",
 	]
 }
 

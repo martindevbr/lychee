@@ -471,8 +471,8 @@ test "what is not JSON is refused, however it is read" {
 	for t in ["0", "-0", "0.5", "10", "[0,1]", "1e05", "\"\\/\\b\\f\\n\\r\\t\\\"\\\\\\u00e9\"", "\"\x7f\"", " [ ] "] {
 		for e in refusals(t) { assert e == "" }
 	}
-	assert error_of(json_decode[Loose]("{\"i\":01}")) == "json: bad number 01 at position 5"
-	assert error_of(json_decode[Loose]("{\"f\":01.5}")) == "json: bad number 01.5 at position 5"
+	assert error_of(json_decode[Loose]("{\"i\":01}")) == "field \"i\": bad number 01 at position 5"
+	assert error_of(json_decode[Loose]("{\"f\":01.5}")) == "field \"f\": bad number 01.5 at position 5"
 	assert error_of(json_parse("[\"a\tb\"]")) == "json: a text needs \\n, \\t or \\u0009 for the character 9 at position 3"
 	assert error_of(json_parse("[\"a\\xb\"]")) == "json: there is no escape \\x at position 3"
 	assert error_of(json_decode[Loose]("{\"s\":\"a\\xb\"}")) != none && error_of(json_decode[Loose]("{\"s\":\"a\nb\"}")) != none

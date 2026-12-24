@@ -378,7 +378,9 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	}
 	if !has(c.sigs, name) {
 		fix := ""
-		if name == "printf" || name == "puts" || name == "echo" || name == "console" || name == "log" {
+		if contains(["print_err", "print_error", "println_err", "eprint", "eputs", "warn"], name) {
+			fix = "use `eprintln(x)` for standard error"
+		} else if name == "printf" || name == "puts" || name == "echo" || name == "console" || name == "log" {
 			fix = "use `println(value)` with interpolation: println(\"x=\${x}\")"
 		} else if name == "string" || name == "to_string" || name == "itoa" || name == "toString" || name == "String" {
 			fix = "use `str(x)`"
