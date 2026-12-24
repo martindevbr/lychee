@@ -50,5 +50,6 @@ The five graphs stay below 64 MB and are never searched. The longest pause was 2
 | What could be wrong | What looks for it |
 |---|---|
 | Something in use is freed, or a cycle stays | [cycles_random.lych](../../tests/cycles_random.lych) builds and cuts graphs beside a model, and makes values of other types in all sizes between them; `tests/tools/fuzz_cycles.py` stops for a search at every object, after every single reference, and plants errors. With `--faults` it breaks off freeing at any call, and checks that no search follows a reference to a free block |
+| A server goes on after an error in the middle of anything | `tests/tools/fuzz_cycle_errors.py`: random programs with random types that catch runtime errors, stack overflows too, beside a model |
 | Memory grows although nothing is lost at the end | `tests/tools/cycles_memory.py`: every size of a block, groups of 2 to a million, with an upper limit |
 | The compiler takes a type for one that cannot | `compiler/cycles_tests.lych` with exact answers, `tests/tools/fuzz_cycle_types.py` with random types: what is left behind was missed |
