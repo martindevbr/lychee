@@ -19,8 +19,15 @@ fn note_def(files_of map[str][]int, n str, f int) {
 // except in the main file, and always for what the compiler answers itself.
 fn rename(l Loader, files_of map[str][]int, n str, f int) str {
 	// Without a file, `embed` and `error_of` are the calls that the compiler answers.
-	if n == "embed" || n == "error_of" || (f != l.main_file && (len(files_of[check.written(n)]) > 1 || check.is_foreign(n))) { return "${n}@${f}" }
+	if n == "embed" || n == "error_of" || (f != l.main_file && (len(files_of[check.written(n)]) > 1 || check.is_foreign(n))) { return "${n}@${number(l, f)}" }
 	return n
+}
+
+// The number of a file in such a name, which stands in the trace table of the program: without the files that
+// lower.without_cycles takes out of most programs, so that these are the same as if there were none.
+fn number(l Loader, f int) int {
+	for name in l.prog.files[..f] { if starts_with(name, "std/prelude_cycles") { f -= 1 } }
+	return f
 }
 
 struct Own {
