@@ -272,6 +272,7 @@ fn __rx_start(pr RxProg, classes [][]bool, ranges []RxClass, bol bool, first []b
 
 // Compiles a pattern. Errors name the position in the pattern.
 fn regex_compile(pattern str) !Regex {
+	__rx_only_letters(pattern)?
 	p := RxParse{pat: pattern}
 	while p.at + 2 < len(pattern) && pattern[p.at] == '(' && pattern[p.at + 1] == '?' && contains("ims", chr(pattern[p.at + 2])) {
 		// (?i) for all of the pattern; (?i:...) is a group.
