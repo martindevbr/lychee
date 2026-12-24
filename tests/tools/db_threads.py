@@ -92,6 +92,8 @@ fn db_fail_at(kind int, n int) {
 fn db_stack_ends() bool { return __ld(__proc_block() + 3200) == 5 }
 fn db_log_restarted(db Db, main str) bool { return __ld(__buf(__addr(main)) + 48) != db.salt }
 fn db_calls_were() int { return __ld(__proc_block() + 3224) }
+// What a thread of a site hears between two requests: 0 when it can go on with this database.
+fn db_back(db Db) int { return __db_back(db_first(db)) }
 fn db_first(db Db) Db { return db.main or db }
 fn db_is_over(db Db) bool { return db_over(db_first(db)) }
 fn db_over(db Db) bool { return !db.open || __get_shared(db.share + __DB_S_OPEN) == 0 || __ld(db.share + __DB_S_USE) != db.use }
