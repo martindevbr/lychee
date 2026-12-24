@@ -273,7 +273,8 @@ def main():
         OFF.update(off="strides,unroll", alone="states,select,thread,sums,vectors,floats,reuse")
     ways = ["all"] + a.ways.split(",")
     print("seed", a.seed, flush=True)
-    done = runs = stopped = split = 0
+    done = runs = stopped = 0
+    split = {}
     with tempfile.TemporaryDirectory() as d:
         while done < a.cases:
             n = 20
@@ -300,8 +301,13 @@ def main():
                     exes.append(([exe], os.environ))
                 if err:
                     sys.exit("the program does not compile (%s): %s" % (way, err[:1500]))
-            with_pass, without = functions(path, ""), functions(path, OFF["off"])
-            split += sum(with_pass[k] != without[k] for k in with_pass)
+            for way in ways:
+                # The interpreter, WebAssembly and ARM64 are other generators; what the pass did there is
+                # what it did for "all", or for the interpreter nothing.
+                if way in ("all", "alone"):
+                    base = OFF.get(way, "")
+                    with_pass, without = functions(path, base), functions(path, ",".join(x for x in (base, OFF["off"]) if x))
+                    split[way] = split.get(way, 0) + sum(with_pass[k] != without[k] for k in with_pass)
             for k in range(n):
                 for t in range(TEXTS + 2):
                     got = []
@@ -317,9 +323,10 @@ def main():
                                 o.write(i.read())
                             sys.exit("DIFFERENT: case %d, text %d, program in %s\n  all: %s\n  %s: %s" % (k, t + (t >= TEXTS) * 2, keep, got[0], way, g))
             done += n
-    print("%d functions, %d runs: the same (%s); %d functions differ by the pass, %d runs stopped with an error" % (done, runs, " ".join(ways), split, stopped))
-    if split * (8 if a.grids else 3) < done:
-        sys.exit("FAIL: the pass changed only %d of %d functions" % (split, done))
+    print("%d functions, %d runs: the same (%s); functions that differ by the pass: %s, %d runs stopped with an error" % (done, runs, " ".join(ways), ", ".join("%d %s" % (n, w) for w, n in split.items()), stopped))
+    for way, n in split.items():
+        if n * (8 if a.grids else 3) < done:
+            sys.exit("FAIL: the pass changed only %d of %d functions (%s)" % (n, done, way))
 
 
 if __name__ == "__main__":

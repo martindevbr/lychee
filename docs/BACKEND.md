@@ -690,6 +690,8 @@ Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their n
 
 Such loops often end after a few turns: a word, a run of blanks. Then vectors would cost more than the turns. They make 16 turns as written first (`bytes_enter.lych`), with another end in the same loop, so the only copy is that of the end.
 
+**What a program owes the loop** is written down in `compiler/opt/bytes_account.lych`, and checked there on the instructions of the loop: every stop, every way out, every store, and every register that a later turn or the code behind the loop reads. 0.33.0 had what the program itself needs, and forgot what only the turns that are left need: `last` in `f = c == last; last = c` when nothing in the vectors reads `f`, and the stop of `big - int(c)` when only its low byte is stored. A loop with anything missing stays as written.
+
 **How the turn before ended.** In `if c == ' ' { inside = false } else if !inside { inside = true; n += 1 }` the flag at the end of a turn is `c != ' '`, whatever it was before; the tables of truth show that. What a turn finds in it is the same operation on the byte one place earlier. A flag that really depends on all turns before, as in quotes, stays a loop with a copy for each state.
 
 What becomes vectors: loads and stores at the index plus a constant or plus something from outside, and at a second index that grows along; `+ - & | ^`, shifts by constants, `min`, `max`, comparisons, conversions with `byte`; sums and counts, `min`, `max`, `|` and `^` over all turns, flags that are set on the way. Values are followed with the range that they can have: a comparison needs all of its 8 bits to be right, a store only the low ones. What does not: products, bytes together with ints or floats in one loop, a list that is filled by `append` or at an index that grows in some turns only, functions of the runtime (names with `__`): their loops see short texts and would be in every program. In `csv.lych` they would give 3% for 4 KB more.
@@ -714,7 +716,9 @@ Nanoseconds for each byte on Linux, texts of 4,200 bytes, one processor, on a ma
 
 Short texts: up to 15 bytes nothing changes but one or two comparisons (0 to 0.5 ns for each loop); a loop with an early end that comes after 16 to 24 turns takes up to 6 ns longer than before, and from 32 to 40 turns on it is ahead.
 
-`tests/tools/fuzz_bytes.py` writes random loops and runs them with 0 to 100 turns on lists whose last byte is the last but one of their memory, behind which a read is a fault. ARM64 and WebAssembly run the loops as written: the program of a loop does not depend on x86, but only `x64/vec_bytes.lych` writes one out.
+`tests/tools/fuzz_bytes.py` writes random loops and runs them with 0 to 100 turns on lists whose last byte is the last but one of their memory, behind which a read is a fault. Nearly half of its loops are about what a program does not need itself: results that nobody reads, and values of the last turns that only the code behind the loop reads. It counts for every way how many loops the pass took; one way once took none, and nobody saw it. ARM64 has the same programs ([ARM64.md](ARM64.md)).
+
+**WebAssembly** runs the loops as written. Its vectors would pay: a loop that counts a byte takes 0.51 ns for each in node 24 and 0.04 with 16 lanes, written by hand, for 53 bytes more. But an engine without them refuses the whole module, also when no such loop ever runs (`WebAssembly.validate` gives false), and a program cannot ask from inside. So it needs either a second module or a choice of whoever builds, and a loader that says so.
 
 ### Structs inside lists: a design that was not built
 

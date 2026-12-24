@@ -1,0 +1,168 @@
+// What a program for vectors over bytes owes the loop that it stands before (bytes.lych), and the check that
+// it pays: every stop and every value is found again, or the loop stays as it was written.
+//
+// After the program the loop goes on at another i, for some turns or none. So the program is right when
+// the loop cannot tell that it did not make those turns itself:
+//
+// 1. Stops. Each instruction of a turn that may stop the program (a trap, a checked operation) either
+//    cannot stop in any lane, which is asked before the vectors when it depends on something from
+//    outside, or its lanes end the group (VP_STOP), and the loop makes that turn. It does not matter
+//    whether anything reads the result: an unread sum stops too.
+// 2. Ways out. A lane that leaves the loop ends the group in every program of the loop, before
+//    anything of the group is stored.
+// 3. Stores. Each one of a turn is in the program.
+// 4. Registers. Each one that the loop writes is read by nobody before it is written again, neither
+//    by the next turn nor behind the loop, or it has the value that the last turn of the vectors gave
+//    it: it counts the turns, it is gathered, it is made again for one lane (`hands`), or no turn
+//    changes it. "The program does not need it" says nothing about the turns that are left.
+//
+// bytes.lych and bytes_ends.lych decide how each is done. by_accounted looks at the instructions of
+// the loop afresh, not at what those thought, and turns the loop down when one is missing.
+
+import "../ir"
+
+// Notes what must hold so that a checked sum or difference does not overflow in any lane; false when
+// nothing here says so.
+fn by_check(l ByLoop, s int, a ByValue, b ByValue) bool {
+	l.checks += 1
+	if a.kind == BY_INDEX || b.kind == BY_INDEX {
+		x := a
+		y := b
+		if x.kind != BY_INDEX {
+			x = b
+			y = a
+		}
+		if y.kind != BY_OUTSIDE || (s == ir.IB_SUBO && (b.kind == BY_INDEX || ir.is_reg(b.a))) { return false }
+		// by_end and by_enter: i and what is added to it stay far below the end of the ints.
+		l.sums_index = true
+		if x.a != 0 { by_place_sum(l, x.a) }
+		if ir.is_reg(y.a) { by_place_sum(l, y.a) }
+		return ir.is_reg(y.a) || within(y.a, 1 << 16)
+	}
+	if a.kind == BY_CARRY || a.kind == BY_SUM || b.kind == BY_CARRY || b.kind == BY_SUM {
+		x := a
+		y := b
+		if x.kind != BY_CARRY && x.kind != BY_SUM {
+			x = b
+			y = a
+		}
+		// It grows by bytes, and there are fewer than 2^53 of them.
+		if s != ir.IB_ADDO || !by_small(l, y) { return false }
+		if !contains(l.bounded, x.a) { append(l.bounded, x.a) }
+		return true
+	}
+	return by_small(l, a) && by_small(l, b)
+}
+
+// Whether the value itself, not only its low bits, is close to a byte; for one from outside that
+// is asked before the vectors.
+fn by_small(l ByLoop, v ByValue) bool {
+	if v.kind == BY_BYTE || v.kind == BY_MASK { return true }
+	if v.kind != BY_OUTSIDE { return false }
+	if !ir.is_reg(v.a) { return within(v.a, 1 << 40) }
+	by_ask(l, by_scalar(l, v.a))
+	return true
+}
+
+// Scalar k has to be from 0 to 255.
+fn by_ask(l ByLoop, k int) {
+	if !contains(l.small, k) { append(l.small, k) }
+}
+
+// The scalars that node n takes for bytes are to be bytes, whether or not a program has the node.
+fn by_ask_all(l ByLoop, n int) {
+	o := l.turn[n]
+	if o.op == ir.VP_SCALAR && o.c == 1 { by_ask(l, o.a) }
+	for r in ir.ov_reads(o) { by_ask_all(l, r) }
+}
+
+// The turns after the vectors are those of the loop, which reads how the turn before them ended even
+// where the program does not. Gives such registers their value too.
+fn by_before(l ByLoop, regs map[int]ByValue) bool {
+	for r in l.m.prevs {
+		v := regs[r]
+		if (v.kind == BY_CARRY && v.a == r) || contains(l.hands, r) || contains(l.reds, r) || !by_read(l, r) { continue }
+		if l.stores { return false }
+		n := 0
+		flag := 0
+		if v.kind == BY_MASK {
+			n = v.a
+			flag = 1
+		} else {
+			x := by_exact(l, v) or return false
+			n = x.a
+		}
+		if by_earlier(ir.program(), l.turn, n >> flag) < 0 { return false }
+		by_hand(l, r, n, flag)
+	}
+	return true
+}
+
+// Whether all that the program owes is there. `order` has the blocks of the loop, and `made` says which
+// of them a lane can come to; regs is what the registers hold at the end of a turn.
+fn by_accounted(l ByLoop, order []int, made []bool, regs map[int]ByValue) bool {
+	stops := 0
+	stores := 0
+	for k, b in order {
+		if !made[k] { continue }
+		for i in l.f.blocks[b].insts {
+			if i.op == ir.IR_TRAP || (i.op == ir.IR_BIN && !ir.pure(i)) { stops += 1 }
+			if i.op == ir.IR_STORE { stores += 1 }
+		}
+	}
+	if stops != l.checks || stores != len(filter(l.refs, r => r.store)) { return false }
+	if l.stop != by_never() {
+		for r in 0..max(len(l.reds), 1) {
+			seen := false
+			for o in by_part(l, r) {
+				if o.op == ir.VP_STORE && !seen { return false }
+				if o.op == ir.VP_STOP { seen = true }
+			}
+			if !seen { return false }
+		}
+	}
+	for r in l.written {
+		v := regs[r]
+		if r == l.at || contains(l.seconds, r) || contains(l.reds, r) || contains(l.hands, r) { continue }
+		if v.kind == BY_CARRY && v.a == r { continue }
+		if by_read(l, r) { return false }
+	}
+	return true
+}
+
+// Whether something reads what register r holds after the vectors.
+fn by_read(l ByLoop, r int) bool {
+	asks := op_last(l.f.blocks[l.tested])
+	inside := make([]int, l.f.nv)
+	for b, in_it in l.inside {
+		if in_it {
+			for i in l.f.blocks[b].insts { op_count(inside, i, 1) }
+		}
+	}
+	behind := use_counts(l.f)[r] != inside[r] && !by_unused(l, r)
+	work := [l.head]
+	// Where the way into the loop has the test, or at least one turn is left.
+	if l.after && !l.tail { append(work, asks.y) }
+	if !l.after && l.tail { work = [asks.x] }
+	seen := make([]int, 0)
+	while len(work) > 0 {
+		b := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if contains(seen, b) { continue }
+		append(seen, b)
+		if !l.inside[b] {
+			if behind { return true }
+			continue
+		}
+		written := false
+		for i in l.f.blocks[b].insts {
+			if reads(i, ir.reg(r)) { return true }
+			if i.d == r {
+				written = true
+				break
+			}
+		}
+		if !written { ir.succs(op_last(l.f.blocks[b]), work) }
+	}
+	return false
+}

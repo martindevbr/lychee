@@ -10,7 +10,8 @@
 // stands before the loop as it was written (bytes_enter.lych), which makes the turns that are left
 // and also those that are not like the others: a group with a lane that leaves the loop is not
 // begun, and neither is one that reaches the end of a list whose index is checked in the loop.
-// So all stops, with their messages, are those of the loop.
+// So all stops, with their messages, are those of the loop. What a program owes the loop, and the check
+// that nothing is missing, is in bytes_account.lych.
 //
 // A flag that says how the turn before ended (`inside = c != ' '`) is what the same operations
 // give for the bytes one place earlier.
@@ -50,6 +51,10 @@ struct ByLoop {
 	never []ir.Inst
 	// registers that a checked sum adds to, and places i + inv with a check
 	bounded []int
+	// numbers of scalars that a checked operation needs from 0 to 255, whoever reads its result
+	small []int
+	// how many instructions that may stop the program are done with (bytes_account.lych)
+	checks int
 	place_sums []int
 	sums_index bool
 	// other registers that every turn adds one to, and for each the register before the loop with
@@ -163,9 +168,11 @@ fn by_loop(f ir.Func, o Loop, ls Loops) ?ByLoop {
 	for k, r in l.seconds { regs[r] = ByValue{kind: BY_INDEX, a: ir.reg(l.ahead[k])} }
 	ways := make([][]ByWay, 0)
 	for _ in order { append(ways, []) }
+	made := make([]bool, len(order))
 	append(ways[0], ByWay{mask: by_always(), regs: regs})
 	for k, b in order {
 		if len(ways[k]) == 0 { continue }
+		made[k] = true
 		w := by_meet(l, ways[k], !any(ways[k + 1..], x => len(x) > 0))
 		insts := f.blocks[b].insts
 		for n in 0..len(insts) - 1 {
@@ -196,7 +203,7 @@ fn by_loop(f ir.Func, o Loop, ls Loops) ?ByLoop {
 			}
 		}
 	}
-	if !by_write(l) || !by_ends(l, regs) { return none }
+	if !by_write(l) || !by_ends(l, regs) || !by_accounted(l, order, made, regs) { return none }
 	return by_fits(l)
 }
 
@@ -481,6 +488,7 @@ fn by_below(l ByLoop, cc int, a ByValue, b ByValue) bool {
 }
 
 fn by_trap(l ByLoop, i ir.Inst, w ByWay) bool {
+	l.checks += 1
 	a := by_value(l, w, i.a)
 	b := by_value(l, w, i.b)
 	if a.kind == BY_INDEX || b.kind == BY_INDEX { return by_below(l, ir.negate(i.sub), a, b) || by_below(l, ir.negate(ir.ir_swap(i.sub)), b, a) }

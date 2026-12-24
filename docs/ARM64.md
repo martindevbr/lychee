@@ -45,7 +45,7 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 | `compiler/arm64/crypto.lych` | AES-GCM and SHA-256 with the instructions of the processor |
 | `compiler/arm64/numbers.lych`, `arm64/x25519.lych` | products and sums modulo a prime or an RSA modulus; X25519 |
 | `compiler/arm64/chacha.lych` | ChaCha20 and Poly1305 |
-| `compiler/arm64/vec.lych` | loops over lists with vectors |
+| `compiler/arm64/vec.lych`, `arm64/vec_bytes.lych` | loops over lists with vectors: words, and bytes |
 | `compiler/arm64/sys.lych` | the numbers of the system calls |
 | `std/os_linux_arm64.lych` | the few functions of the system layer that differ |
 
@@ -66,6 +66,13 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 **Long numbers.** A product changes no flags on this processor, so the products of a row stand between the additions of one chain of carries. Modulo the prime of P-256 the reduction is shifts and additions; for other moduli it is a second row. No branch depends on a number, not even the last subtraction of an RSA product. X25519 keeps numbers in four words below 2^256, not always in their smallest form. Counted in the simulator, a key exchange takes 276,000 instructions with X25519 and 1.26 million with P-256, a P-256 signature 438,000 and its check 776,000: between 12 and 37 times fewer than the code in Lychee.
 
 **Vectors.** Loops that the pass `opt/vec.lych` finds run two elements at a time. x86-64 asks before each such loop what the processor has; here all of it is always there, comparisons, the smaller and the larger of two and `fma` included, so there is one form and no question. `fma(a, b, c)` is one instruction. `compiler/arm_vec_tests.lych` runs random programs with every operation and compares each element with a plain reading of what the operations mean.
+
+Loops over bytes, texts and flags (`opt/bytes.lych`, asked for with `LYCHEE_OPT=+bytes`) run 32 elements in a turn, in two registers, for as long as there are so many, and then 16. Every value of the second half has a register of its own, 24 to 31 and those that the first half leaves free, so both halves are one group as with AVX2: all loads before all stores. A program with more than 16 operations in a turn, or without enough registers, takes 16 at a time.
+
+- **The end of a loop.** x86-64 collects the highest bit of each lane in a word; NEON has no such instruction. `shrn` by 4 leaves 4 bits of each lane in 64, which go to a general register; `rbit`, `clz` and a shift by 2 give the lane. For 32 lanes only the question is asked first (`orr`, `umaxp`, `fmov`, `cbnz`), and the loop with 16 finds the place. By LLVM's tables `shrn` and `umaxp` take 2 to 3 cycles from Cortex-A57 to Neoverse V2, and `umaxv` over 16 lanes 4 to 8.
+- **Fewer instructions than the program has.** `better` writes three things in the way of this processor: `min(x, c) == x` is `cmhs`; a choice by a mask is `bsl`, `bit` or `bif`; and a sum of ones where a mask holds adds the mask itself, whose lanes are -1, with `saddlp` and `sadalp`, and is subtracted at the end.
+
+Speed was not measured here, for there is no such processor: `.github/workflows/arm-speed.yml` prints the table, before and after and next to gcc.
 
 ## Order of memory
 
@@ -95,10 +102,11 @@ python3 tests/tools/arm.py --llvm           the code of `lychee` and another pro
                                             by llvm-objdump
 python3 tests/tools/arm.py --plant          errors planted in the generator and the library must be found
 python3 tests/tools/fuzz_loops.py --arm     random programs; also fuzz_floats.py, fuzz_refs.py, fuzz_vectors.py and fuzz_fma.py
+python3 tests/tools/fuzz_bytes.py --ways arm   loops over bytes, against the loops as written
 lychee test compiler/arm_tests.lych         encodings, constants, arithmetic, copies, order of memory
 lychee test compiler/arm_crypto_tests.lych  ciphers and long numbers: one path for all keys, no step outside of the buffers
 lychee test compiler/arm_numbers_tests.lych long numbers against std/big, most of all where carries are rare
-lychee test compiler/arm_vec_tests.lych     vectors: random programs with every operation
+lychee test compiler/arm_vec_tests.lych     vectors: random programs with every operation, on words and on bytes
 python3 tests/tools/arm.py --speed          on ARM64: ciphers and matrices, with the instructions for them and without
 ```
 
@@ -109,7 +117,7 @@ What was run is in the list below. Times are not among it: the simulator says no
 - The suites of `tests/` give the native output: https, WebSockets, the database and child processes included. The slowest ones ran test by test. Tests that wait for something with a limit of a second or less may fail in the simulator, which is some fifty times slower than a processor.
 - `lychee` for ARM64 compiled itself and the one for x86-64, and both were byte for byte what x86-64 had made.
 - `compiler/tests.lych` and `compiler/check_tests.lych` take too long for the simulator and wait for the CI job.
-- 400,492 instructions of two programs are read the same by llvm-objdump 19 and by the simulator, which was written from the manual and not from the encoder.
+- 585,545 instructions of four programs are read the same by llvm-objdump 19 and by the simulator, which was written from the manual and not from the encoder.
 
 ## What is missing
 

@@ -11,12 +11,15 @@ All ways print the same as the program without any pass, or stop with the same m
 import argparse
 import os
 import random
+import re
 import subprocess
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-OFF = ["", "avx", "vectors", "bytes", "guards", "guards,ranges", "sums", "strides,unroll", "states", "sums,vectors,bytes,states,strides"]
+# The first ones have loops with vectors over words and, with +bytes, over bytes. `sums` turns off both,
+# which is why it is named last.
+OFF = ["+bytes", "avx,+bytes", "vectors,+bytes", "", "guards,+bytes", "guards,ranges,+bytes", "strides,unroll,+bytes", "states,+bytes", "sums", "sums,vectors,states,strides"]
 
 HEAD = '''struct Call {
 	which int
@@ -131,12 +134,16 @@ def main():
     work = os.path.join(ROOT, "target", "fuzz_ends")
     os.makedirs(work, exist_ok=True)
     bad = calls = stopped = 0
+    took = {}
     for start in range(0, a.cases, a.batch):
         r = random.Random(a.seed * 1000003 + start)
         path = os.path.join(work, "e%d-%d.lych" % (a.seed, start))
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(program(r, min(a.batch, a.cases - start)))
         want, differs = None, False
+        for off in OFF[: a.ways]:
+            code = subprocess.run([os.path.abspath(a.lychee), "opt", path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": off}).stdout
+            took[off] = took.get(off, 0) + sum("\n    vectors 0:" in x for x in re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S))
         for off in ["0"] + OFF[: a.ways]:
             try:
                 p = subprocess.run([os.path.abspath(a.lychee), "run", path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": off}, timeout=60)
@@ -158,6 +165,9 @@ def main():
         if not differs:
             os.remove(path)
     print("seed %d: %d loops, %d calls, %d of them stopped with an error: %s" % (a.seed, a.cases, calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    print("loops with vectors: " + ", ".join("%d %s" % (n, w or "usual") for w, n in took.items()))
+    if a.cases >= 200 and any(not n for w, n in took.items() if "sums" not in w):
+        sys.exit("a way without any")
     sys.exit(bad > 0)
 
 

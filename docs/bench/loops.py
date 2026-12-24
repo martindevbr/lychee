@@ -47,7 +47,7 @@ def pin():
 def main():
     with tempfile.TemporaryDirectory() as d:
         named = [a for a in sys.argv[1:] if a != "--bytes"]
-        progs = [tuple(a.split("=", 1)) for a in named] or build(d, "bytes" if "--bytes" in sys.argv else "loops")
+        progs = [tuple(a.rsplit("=", 1)) for a in named] or build(d, "bytes" if "--bytes" in sys.argv else "loops")
         pin()
         best, answers = {}, {}
         for r in range(3):

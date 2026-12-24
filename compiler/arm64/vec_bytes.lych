@@ -1,0 +1,374 @@
+// Programs for vectors over bytes (opt/bytes.lych) as ARM64 machine code: 32 lanes in two registers
+// for as long as there are so many, then 16. Every ARM64 processor has all that they need.
+//
+// x86-64 finds the lane that ends a loop with the highest bits of all lanes in one word. Here `shrn`
+// makes 4 bits of each lane, and the first of those that is set, divided by 4, is the lane. Where only
+// the question matters, for two registers at once, `umaxp` folds them to 8 bytes. Both take 2 cycles
+// where `umaxv` over 16 lanes takes 3 to 6, and the way to a general register is the same.
+
+import "../ir"
+import "../native"
+
+// 16 lanes of one byte
+const AB_ADD = 0x4E208400
+const AB_SUB = 0x6E208400
+const AB_CMEQ = 0x6E208C00
+// ones where n >= m, without a sign
+const AB_CMHS = 0x6E203C00
+const AB_UMIN = 0x6E206C00
+const AB_UMAX = 0x6E206400
+// n and not m
+const AB_BIC = 0x4E601C00
+// where d has ones the bits of n, else those of m
+const AB_BSL = 0x6E601C00
+// ones where n < 0, or n >= 0, with a sign
+const AB_BELOW = 0x4E20A800
+const AB_FROM = 0x6E208800
+// neighbors added up to lanes of twice the size, and added to d; with 0x40000000 less for no sign
+const AB_PAIRS = 0x4E202800
+const AB_PAIRS_ON = 0x4E206800
+const AB_UNSIGNED = 0x20000000
+// the larger of neighbors, in lanes of 32 bits; the largest lane; the sum of two lanes of 64 bits
+const AB_UMAXP = 0x6EA0A400
+const AB_UMAXV = 0x6E30A800
+const AB_ADDP = 0x5EF1B800
+// 8 lanes of 16 bits shifted right by 4, the lower halves
+const AB_SHRN4 = 0x0F0C8400
+const AB_MOVI = 0x4F00E400
+const AB_RBIT = 0xDAC00000
+const AB_CLZ = 0xDAC01000
+
+// Longer programs do not take two groups in a turn: the loop around them costs little then.
+const AB_LONGEST = 16
+
+struct Bytes {
+	e Emit
+	ops []ir.VecOp
+	// the registers of the first 16 lanes, and those of the next 16 or []
+	regs []int
+	twins []int
+	// two groups in this turn
+	two bool
+}
+
+fn byte_program(e Emit, i ir.Inst, v ir.Vec) {
+	a := e.a
+	ops := better(v.ops)
+	numbers := ir.registers(ops)
+	r := Bytes{e: e, ops: ops, regs: map(numbers, n => _reg(n)), twins: _twins(ops, numbers)}
+	gathered := 8 * v.scalars
+	for k, o in ops {
+		if o.op == ir.VP_CONST {
+			// The zeros of a sum are for x86-64.
+			if any(ops, x => (x.op == ir.VP_SUM8 && x.b == k) || (x.op != ir.VP_SUM8 && contains(ir.ov_reads(x), k))) { _same_bytes(a, r.regs[k], o.a) }
+		} else if o.op == ir.VP_SCALAR {
+			frame_mem(e, AL_X, AR_S1, 8 * o.a)
+			_dup(a, r.regs[k], AR_S1)
+		} else if o.op >= ir.VP_LEAST {
+			zero(a, r.regs[k])
+		}
+	}
+	// From here on the bases are the addresses for turn i, and that of the first one stands for i,
+	// which is _BASE - _I; _END is the last one at which a group can start.
+	rrr(a, AO_ADD, _END, _BASE, _END, 0)
+	moves := [_BASE]
+	for k in 1..v.bases {
+		if any(ops, o => (o.op == ir.VP_LOAD || o.op == ir.VP_STORE) && o.a == k) { append(moves, _BASE + k) }
+	}
+	for b in moves { rrr(a, AO_ADD, b, b, _I, 0) }
+	rrr(a, AO_SUB, _I, _BASE, _I, 0)
+	few := native.label(a)
+	out := native.label(a)
+	done := native.label(a)
+	if len(r.twins) > 0 {
+		rri(a, AO_SUB, _END, _END, 32)
+		r.two = true
+		_groups(r, moves, few, few)
+		r.two = false
+		native.bind(a, few)
+		rri(a, AO_ADD, _END, _END, 16)
+	} else {
+		rri(a, AO_SUB, _END, _END, 16)
+	}
+	_groups(r, moves, done, out)
+	if v.finds {
+		b(a, done)
+		native.bind(a, out)
+		// The lowest bit that is set of 4 for each lane.
+		v2(a, AB_RBIT, AR_S0, AR_S0)
+		v2(a, AB_CLZ, AR_S0, AR_S0)
+		rrr(a, AO_ADD | AB_LSR, _BASE, _BASE, AR_S0, 2)
+	} else {
+		native.bind(a, out)
+	}
+	native.bind(a, done)
+	rrr(a, AO_SUB, _I, _BASE, _I, 0)
+	for k, o in ops {
+		if o.op >= ir.VP_LEAST { _bytes_together(e, o.op, r.regs[k], gathered) }
+	}
+	_result(e, i.d, _I)
+	_result(e, i.y, _END)
+	pmove(e)
+}
+
+// The third operand of rrr is shifted to the right.
+const AB_LSR = 0x400000
+
+// The loop over whole groups: to `none_left` when there is none, and to `out` when a lane stops it.
+fn _groups(r Bytes, moves []int, none_left int, out int) {
+	a := r.e.a
+	far := r.e.reach == AR_FAR
+	step := 16
+	if r.two { step = 32 }
+	// Addresses have no sign.
+	am_cmp(a, _BASE, _END)
+	bcond(a, am_cc(ir.CC_UGT), far, none_left)
+	again := native.label(a)
+	native.bind(a, again)
+	for k, o in r.ops { _bytes_turn(r, k, o, out) }
+	for b in moves { rri(a, AO_ADD, b, b, step) }
+	am_cmp(a, _BASE, _END)
+	bcond(a, am_cc(ir.CC_ULE), far, again)
+}
+
+// The same operations in fewer instructions.
+fn better(ops []ir.VecOp) []ir.VecOp {
+	out := make([]ir.VecOp, 0)
+	for o in ops { append(out, _shorter(ops, o)) }
+	out = ir.needed(out, true)
+	if len(ir.registers(out)) == 0 { return ops }
+	return out
+}
+
+fn _shorter(ops []ir.VecOp, o ir.VecOp) ir.VecOp {
+	if o.op == ir.VP_EQUAL8 {
+		// min(x, c) == x, and the like
+		for turn in 0..2 {
+			m := ops[[o.a, o.b][turn]]
+			x := [o.b, o.a][turn]
+			if (m.op != ir.VP_MIN8 && m.op != ir.VP_MAX8) || (m.a != x && m.b != x) { continue }
+			c := m.a
+			if c == x { c = m.b }
+			if m.op == ir.VP_MIN8 { return ir.VecOp{op: ir.VP_ATLEAST8, a: c, b: x} }
+			return ir.VecOp{op: ir.VP_ATLEAST8, a: x, b: c}
+		}
+	}
+	if o.op == ir.VP_OR {
+		x := ops[o.a]
+		y := ops[o.b]
+		if x.op == ir.VP_AND && y.op == ir.VP_ANDN && x.a == y.a { return ir.VecOp{op: ir.VP_SELECT8, a: x.a, b: x.b, c: y.b} }
+	}
+	if o.op == ir.VP_SUM8 {
+		x := ops[o.b]
+		if x.op == ir.VP_AND && ops[x.b] == (ir.VecOp{op: ir.VP_CONST, a: 0x0101010101010101}) && _is_mask(ops, x.a) { return ir.VecOp{op: ir.VP_COUNT8, b: x.a} }
+	}
+	return o
+}
+
+// Whether every lane of node k is all ones or zero.
+fn _is_mask(ops []ir.VecOp, k int) bool {
+	o := ops[k]
+	if o.op == ir.VP_EQUAL8 || o.op == ir.VP_ATLEAST8 { return true }
+	if o.op == ir.VP_CONST { return o.a == 0 || o.a == -1 }
+	if o.op == ir.VP_AND || o.op == ir.VP_OR || o.op == ir.VP_XOR || o.op == ir.VP_ANDN { return _is_mask(ops, o.a) && _is_mask(ops, o.b) }
+	return false
+}
+
+// The registers for a second group, or [] when there are not enough or it does not pay.
+fn _twins(ops []ir.VecOp, numbers []int) []int {
+	free := [24, 25, 26, 27, 28, 29, 30, 31]
+	for n in 1..16 {
+		if !contains(numbers, n) { append(free, _reg(n)) }
+	}
+	other := make(map[int]int)
+	out := make([]int, 0)
+	turns := 0
+	for k, o in ops {
+		n := numbers[k]
+		if ir.pinned(o.op) || n == 0 {
+			append(out, _reg(n))
+			continue
+		}
+		turns += 1
+		if !has(other, n) {
+			if len(other) == len(free) { return [] }
+			other[n] = free[len(other)]
+		}
+		append(out, other[n])
+	}
+	if turns > AB_LONGEST { return [] }
+	return out
+}
+
+// Every lane of d = the byte that v has eight times.
+fn _same_bytes(a native.Asm, d int, v int) {
+	x := v & 255
+	if v == 0 || v != wrapping_mul(x, 0x0101010101010101) {
+		_fill(a, d, v)
+		return
+	}
+	w(a, AB_MOVI | ((x >> 5) << 16) | ((x & 31) << 5) | d)
+}
+
+fn _bytes_turn(r Bytes, k int, o ir.VecOp, out int) {
+	op := o.op
+	a := r.e.a
+	if op <= ir.VP_SCALAR { return }
+	rs := ir.ov_reads(o)
+	if op == ir.VP_LOAD || op == ir.VP_STORE {
+		load := op == ir.VP_LOAD
+		x := k
+		if !load { x = o.c }
+		if !r.two {
+			_bytes_at(a, load, r.regs[x], _BASE + o.a, o.b)
+		} else if o.b % 16 == 0 && o.b >= -1024 && o.b <= 1008 {
+			mem2(a, load, r.regs[x], r.twins[x], _BASE + o.a, o.b)
+		} else {
+			_bytes_at(a, load, r.regs[x], _BASE + o.a, o.b)
+			_bytes_at(a, load, r.twins[x], _BASE + o.a, o.b + 16)
+		}
+		return
+	}
+	if op == ir.VP_STOP {
+		_stop(r, o, out)
+		return
+	}
+	if op >= ir.VP_LEAST {
+		_bytes_gather(r, op, r.regs[k], rs[0])
+		return
+	}
+	_bytes_step(a, o, r.regs[k], map(rs, x => r.regs[x]))
+	if r.two { _bytes_step(a, o, r.twins[k], map(rs, x => r.twins[x])) }
+}
+
+// d = the operation on the registers `from`.
+fn _bytes_step(a native.Asm, o ir.VecOp, d int, from []int) {
+	op := o.op
+	x := from[0]
+	if op == ir.VP_SHL {
+		v2(a, AK_SHL + (o.b << 16), d, x)
+		return
+	}
+	if op == ir.VP_SHR {
+		v2(a, AK_USHR - (o.b << 16), d, x)
+		return
+	}
+	y := from[1]
+	if op == ir.VP_SELECT8 {
+		z := from[2]
+		if d == y && d != x {
+			aq_v(a, AK_BIF, d, z, x)
+		} else if d == z && d != x {
+			aq_v(a, AK_BIT, d, y, x)
+		} else {
+			if d != x { aq_v(a, AQ_ORR, d, x, x) }
+			aq_v(a, AB_BSL, d, y, z)
+		}
+	} else if op == ir.VP_ANDN {
+		aq_v(a, AB_BIC, d, y, x)
+	} else if op >= ir.VP_AND && op <= ir.VP_XOR {
+		aq_v(a, [AK_AND, AQ_ORR, AQ_EOR][op - ir.VP_AND], d, x, y)
+	} else {
+		assert op >= ir.VP_ADD8 && op <= ir.VP_ATLEAST8
+		aq_v(a, [AB_ADD, AB_SUB, AB_CMEQ, AB_UMIN, AB_UMAX, AB_CMHS][op - ir.VP_ADD8], d, x, y)
+	}
+}
+
+// 16 bytes at a register and any distance.
+fn _bytes_at(a native.Asm, load bool, t int, base int, off int) {
+	if off >= 0 && off < 65536 && off % 16 == 0 {
+		aq_mem(a, load, t, base, off)
+		return
+	}
+	if off < -256 || off > 255 {
+		add_off(a, AR_S1, base, off, AR_S0)
+		aq_mem(a, load, t, AR_S1, 0)
+		return
+	}
+	near := AK_STORE_NEAR
+	if load { near = AK_LOAD_NEAR }
+	w(a, near | ((off & 511) << 12) | (base << 5) | t)
+}
+
+// To `out` when a lane has its highest bit, or with o.b not. For one group AR_S0 then has 4 bits
+// for each lane, ones for such a lane.
+fn _stop(r Bytes, o ir.VecOp, out int) {
+	a := r.e.a
+	x := r.regs[o.a]
+	if r.two {
+		if o.b == 1 { aq_v(a, AK_AND, 0, x, r.twins[o.a]) } else { aq_v(a, AQ_ORR, 0, x, r.twins[o.a]) }
+		x = 0
+	}
+	if o.b == 1 {
+		v2(a, AB_FROM, 0, x)
+		x = 0
+	} else if !_is_mask(r.ops, o.a) {
+		v2(a, AB_BELOW, 0, x)
+		x = 0
+	}
+	if r.two { aq_v(a, AB_UMAXP, 0, x, x) } else { v2(a, AB_SHRN4, 0, x) }
+	fmov_xd(a, AR_S0, 0)
+	cbz(a, AR_S0, true, r.e.reach == AR_FAR, out)
+}
+
+// Takes the node k of a turn into d, which gathers.
+fn _bytes_gather(r Bytes, op int, d int, k int) {
+	a := r.e.a
+	x := r.regs[k]
+	if op == ir.VP_SUM8 || op == ir.VP_COUNT8 {
+		// Lanes of 16, 32 and then 64 bits. All ones are -1: a count comes out below 0.
+		signs := AB_UNSIGNED
+		if op == ir.VP_COUNT8 { signs = 0 }
+		v2(a, AB_PAIRS | signs, 0, x)
+		if r.two { v2(a, AB_PAIRS_ON | signs, 0, r.twins[k]) }
+		v2(a, (AB_PAIRS | signs) + 0x400000, 0, 0)
+		v2(a, (AB_PAIRS_ON | signs) + 0x800000, d, 0)
+		return
+	}
+	if r.two {
+		aq_v(a, _byte_fold(op), 0, x, r.twins[k])
+		x = 0
+	}
+	aq_v(a, _byte_fold(op), d, d, x)
+}
+
+fn _byte_fold(op int) int {
+	if op == ir.VP_OR8 { return AQ_ORR }
+	if op == ir.VP_XOR8 { return AQ_EOR }
+	return AB_UMAX
+}
+
+// _END = what the lanes of v gathered together with the word of the frame at `to`.
+fn _bytes_together(e Emit, op int, v int, to int) {
+	a := e.a
+	if op == ir.VP_SUM8 || op == ir.VP_COUNT8 {
+		v2(a, AB_ADDP, v, v)
+		fmov_xd(a, AR_S0, v)
+		frame_mem(e, AL_X, _END, to)
+		if op == ir.VP_SUM8 { rrr(a, AO_ADD, _END, _END, AR_S0, 0) } else { rrr(a, AO_SUB, _END, _END, AR_S0, 0) }
+		return
+	}
+	if op == ir.VP_OR8 || op == ir.VP_XOR8 {
+		how := AO_ORR
+		if op == ir.VP_XOR8 { how = AO_EOR }
+		_lane(a, AR_S0, v, 0)
+		_lane(a, _END, v, 1)
+		rrr(a, how, AR_S0, AR_S0, _END, 0)
+		for n in [32, 16, 8] { rrr(a, how | AB_LSR, AR_S0, AR_S0, AR_S0, n) }
+		logic_i(a, AO_AND, AR_S0, AR_S0, bitmask(255))
+		frame_mem(e, AL_X, _END, to)
+		rrr(a, how, _END, _END, AR_S0, 0)
+		return
+	}
+	v2(a, AB_UMAXV, v, v)
+	// The rest of the register is zero.
+	fmov_xd(a, AR_S0, v)
+	cc := ir.CC_GT
+	if op == ir.VP_LEAST8 {
+		logic_i(a, AO_EOR, AR_S0, AR_S0, bitmask(255))
+		cc = ir.CC_LT
+	}
+	frame_mem(e, AL_X, _END, to)
+	am_cmp(a, _END, AR_S0)
+	csel(a, _END, _END, AR_S0, am_cc(cc))
+}

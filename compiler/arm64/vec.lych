@@ -69,6 +69,10 @@ fn vector(e Emit, i ir.Inst) {
 	move(e, _END, args[1])
 	for k in 0..v.bases { move(e, _BASE + k, args[2 + k]) }
 	pmove(e)
+	if v.bytes {
+		byte_program(e, i, v)
+		return
+	}
 	gathered := 8 * v.scalars
 	if v.gathers { frame_mem(e, AS_X, _I, gathered + 8) }
 
