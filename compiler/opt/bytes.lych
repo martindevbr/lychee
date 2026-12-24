@@ -85,6 +85,10 @@ struct ByLoop {
 	flags []int
 	turn []ir.VecOp
 	first_c int
+	// the first block behind the question whether there are enough turns
+	asked int
+	// the block between that question and the loop, or 0
+	short int
 }
 
 // Where a way through a turn leads into a block: its mask and the registers then.
@@ -136,8 +140,7 @@ fn _byte_forms(f ir.Func, found []ByLoop) []int {
 		from := len(f.blocks)
 		by_enter(l, n)
 		for k in from..len(f.blocks) {
-			// What a loop with an early end does after its first turns stands behind it.
-			if k == from || !by_later(l) { append(before[first], k) } else { append(after[last], k) }
+			if k < l.asked || k == l.short || len(l.hands) == 0 { append(before[first], k) } else { append(after[last], k) }
 		}
 	}
 	order := make([]int, 0)

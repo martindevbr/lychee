@@ -33,6 +33,10 @@ fn mv_run(m Machine, v ir.Vec, i ir.Inst) int {
 		}
 		lanes = lanes / 2
 	}
+	if at != start {
+		v := i.args or []
+		if ir.is_reg(v[0]) { append(m.spans, [ir.num(v[0]), start, at]) }
+	}
 	if i.d >= 0 { m.regs[i.d] = at }
 	if i.y >= 0 { m.regs[i.y] = total }
 	return MD_LEFT

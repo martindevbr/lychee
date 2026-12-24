@@ -69,7 +69,9 @@ test "a loop with an early end reads lists only, and first makes some turns alon
 	body := () => [[_byte(4, 0, 0), ot_br(ir.CC_EQ, ot_reg(4), 0, 4, 2)]]
 	f := _loop(body(), true)
 	assert opt.byte_loops(f, opt.Paths{}, opt.Check{}) && f.vecs[0].finds && contains(_ops(f), ir.VP_STOP)
-	assert any(f.blocks[0].insts, i => i.op == ir.IR_JMP) && any(f.blocks[1].insts, i => i.op == ir.IR_BIN && i.sub == ir.IB_MIN)
+	// The loop stands as it was, a copy makes 16 turns, and short lists are asked for before all else.
+	assert any(f.blocks, b => any(b.insts, i => i.op == ir.IR_BR && i.sub == ir.CC_LT && i.b == 32)) && any(f.blocks, b => any(b.insts, i => i.op == ir.IR_BIN && i.sub == ir.IB_ADD && i.b == 16))
+	assert len(filter(f.blocks, b => any(b.insts, i => i.op == ir.IR_BR && i.sub == ir.CC_EQ && i.b == 0))) == 2
 	// Raw memory of the library may end right behind the byte that is looked for.
 	assert !opt.byte_loops(_loop(body(), false), opt.Paths{}, opt.Check{})
 	// Nothing is stored before the last question whether the loop ends.

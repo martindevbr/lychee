@@ -152,3 +152,53 @@ test "a block of a fixed size is run with a smaller one" {
 		assert found != "" && find(found, " inputs ") < 0
 	}
 }
+
+// if xs[i] == '*' && xs[i + 1] == '/' { n += 1 }, for i up to the last byte but one: i in v3, n in v4.
+fn _side_by_side(wrong str) ir.Func {
+	f := ot_func([0, 7], 11, [
+		[
+			ir.Inst{op: ir.IR_LOAD, sub: ir.IS_LEN, d: 8, a: ot_reg(0)}, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_BUF, d: 2, a: ot_reg(0), y: 16},
+			ot_bin(ir.IB_SUB, 1, ot_reg(8), 1), ot_mov(3, 0), ot_mov(4, ot_reg(7)), ot_br(ir.CC_LT, 0, ot_reg(1), 1, 2),
+		],
+		[_byte(5, 2, 3), ot_br(ir.CC_EQ, ot_reg(5), 42, 3, 5)],
+		[ot_ret(ot_reg(4))],
+		[_byte(6, 2, 3), ot_br(ir.CC_EQ, ot_reg(6), 47, 4, 5)],
+		[ot_bin(ir.IB_ADDO, 4, ot_reg(4), 1), ot_jmp(5)],
+		[ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 2)],
+	])
+	f.blocks[3].insts[0].y = 1
+	if wrong == "as written" { return f }
+	first := f.blocks[0].insts
+	first[len(first) - 1].x = 6
+	append(f.blocks, ir.Block{insts: [ot_bin(ir.IB_SUB, 9, ot_reg(1), ot_reg(3)), ot_br(ir.CC_LT, ot_reg(9), 16, 1, 7)]})
+	append(f.blocks, ir.Block{insts: [ot_br(ir.CC_GT, ot_reg(4), 1 << 62, 1, 8)]})
+	second := 1
+	if wrong == "the same byte" { second = 0 }
+	ops := [
+		ir.VecOp{op: ir.VP_LOAD, a: 0, b: 0}, ir.VecOp{op: ir.VP_CONST, a: wrapping_mul(42, 0x0101010101010101)}, ir.VecOp{op: ir.VP_EQUAL8, a: 0, b: 1},
+		ir.VecOp{op: ir.VP_LOAD, a: 0, b: second}, ir.VecOp{op: ir.VP_CONST, a: wrapping_mul(47, 0x0101010101010101)}, ir.VecOp{op: ir.VP_EQUAL8, a: 3, b: 4},
+		ir.VecOp{op: ir.VP_AND, a: 2, b: 5}, ir.VecOp{op: ir.VP_CONST, a: 0x0101010101010101}, ir.VecOp{op: ir.VP_AND, a: 6, b: 7}, ir.VecOp{op: ir.VP_SUM8, b: 8},
+	]
+	f.vecs = [ir.Vec{ops: ops, bases: 1, scalars: 0, gathers: true, bytes: true}]
+	insts := [ir.Inst{op: ir.IR_CALL, sub: ir.OP_VECTOR, d: 10, x: -1, y: 4, c: 0, args: [ot_reg(3), ot_reg(1), ot_reg(2), ot_reg(4)]}, ot_mov(3, ot_reg(10))]
+	if wrong == "one turn less" { insts[1] = ot_bin(ir.IB_ADD, 3, ot_reg(10), 1) }
+	append(insts, ot_br(ir.CC_LT, ot_reg(3), ot_reg(1), 1, 2))
+	append(f.blocks, ir.Block{insts: insts})
+	return f
+}
+
+test "two bytes side by side, which no list has by chance" {
+	of := (wrong str) => proof.compare(_side_by_side("as written"), _side_by_side(wrong), [proof.Subject{head: 1, inside: [false, true, false, true, true, true]}])[0]
+	assert of("") == ""
+	for wrong in ["the same byte", "one turn less"] { assert starts_with(of(wrong), "v4 is ") }
+}
+
+test "a condition that never comes out one way in the vectors" {
+	// if xs[i] == '*' && i < 0 { n += 1 }: no input can show that this is right in the vectors, so they do not pass.
+	old := _side_by_side("as written")
+	new := _side_by_side("")
+	for f in [old, new] { f.blocks[3].insts = [_byte(6, 2, 3), ot_br(ir.CC_LT, ot_reg(3), 0, 4, 5)] }
+	new.vecs[0].ops[5] = ir.VecOp{op: ir.VP_CONST, a: 0}
+	found := proof.compare(old, new, [proof.Subject{head: 1, inside: [false, true, false, true, true, true]}])[0]
+	assert starts_with(found, "the vectors made no turn")
+}

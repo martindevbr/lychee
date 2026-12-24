@@ -393,6 +393,23 @@ fn made_up(s Inputs) ?Machine {
 	return m
 }
 
+// A choice that led to the new form, once more.
+fn made_again(s Inputs) ?Machine {
+	after := s.seed
+	s.pair = -1
+	s.again = true
+	s.over = false
+	s.plan = []
+	s.longest = 0
+	s.alike = false
+	s.any_bytes = false
+	s.seed = s.good[_toss(s, len(s.good))]
+	s.began = s.seed
+	m := _made(s, s.x.f.nv)
+	s.seed = after
+	return m
+}
+
 fn set_value(s Inputs, r int, v int) {
 	s.value[r] = v
 	s.have[r] = true

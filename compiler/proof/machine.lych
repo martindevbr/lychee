@@ -39,6 +39,12 @@ struct Machine {
 	unsure bool
 	// from this byte of the memory on, lengths are not known
 	raw int
+	// For the loop as written: the number of the first outcome of each condition (cover.lych), and what came out
+	// of them, as turn << 24 | number.
+	points [][]int
+	ways []int
+	// for the new form: the register that counts the turns, and from where to where vectors made them
+	spans [][]int
 }
 
 fn mc_value(m Machine, v int) int {
@@ -56,73 +62,97 @@ fn mc_place(m Machine, p int, n int) int {
 // Runs f from block `b` until a block for which `out` is true.
 fn mc_run(m Machine, f ir.Func, b int, out []bool, limit int) int {
 	regs := m.regs
+	head := b
+	turn := -1
+	noted := len(m.points) > 0
 	while true {
 		if out[b] {
 			m.at = b
 			return MD_LEFT
 		}
-		for i in f.blocks[b].insts {
+		if b == head { turn += 1 }
+		at := b
+		for k, i in f.blocks[at].insts {
 			m.steps += 1
 			if m.steps > limit { return MD_ENDLESS }
 			op := i.op
-			if op == ir.IR_MOV {
-				regs[i.d] = mc_value(m, i.a)
-			} else if op == ir.IR_BIN {
-				x := mc_value(m, i.a)
-				y := mc_value(m, i.b)
-				s := i.sub
-				if s >= ir.IB_ADDO && s <= ir.IB_MULO {
-					if mc_over(s, x, y) {
-						m.at = i.x
-						m.what = MC_OVERFLOW
-						return MD_STOPPED
-					}
-					s -= ir.IB_ADDO
-				}
-				if s == ir.IB_FMA {
-					regs[i.d] = float_bits(fma(float_from_bits(x), float_from_bits(y), float_from_bits(mc_value(m, i.c))))
-					continue
-				}
-				if s == ir.IB_MULH || s == ir.IB_DIV || s == ir.IB_REM { return MD_UNKNOWN }
-				regs[i.d] = mc_binary(s, i.x, x, y)
-			} else if op == ir.IR_LOAD || op == ir.IR_STORE {
-				n := 8
-				if i.sub == ir.IS_B1 { n = 1 }
-				if i.sub == ir.IS_D4 { n = 4 }
-				p := wrapping_add(wrapping_add(mc_value(m, i.a), wrapping_mul(mc_value(m, i.b), i.x)), i.y)
-				at := mc_place(m, p, n)
-				if at < 0 { return MD_OUTSIDE }
-				if op == ir.IR_STORE {
-					v := mc_value(m, i.c)
-					if n == 1 { m.mem[at] = byte(v & 255) } else if n == 4 { mem_put32(m.mem, at, v) } else { mem_put64(m.mem, at, v) }
-				} else if n == 1 {
-					regs[i.d] = int(m.mem[at])
-				} else if n == 4 {
-					regs[i.d] = (mem_get32(m.mem, at) << 32) >> 32
-				} else {
-					regs[i.d] = mem_get64(m.mem, at)
-				}
-			} else if op == ir.IR_UN {
-				regs[i.d] = mc_unary(i.sub, mc_value(m, i.a))
-			} else if op == ir.IR_BR {
-				if ir.eval(i.sub, mc_value(m, i.a), mc_value(m, i.b)) { b = i.x } else { b = i.y }
+			if op == ir.IR_BR {
+				yes := ir.eval(i.sub, mc_value(m, i.a), mc_value(m, i.b))
+				if yes { b = i.x } else { b = i.y }
+				if noted && m.points[at][k] >= 0 { append(m.ways, (turn << 24) | (m.points[at][k] + int(yes))) }
 			} else if op == ir.IR_JMP {
 				b = i.x
-			} else if op == ir.IR_TRAP {
-				if ir.eval(i.sub, mc_value(m, i.a), mc_value(m, i.b)) {
-					m.at = i.y
-					m.what = i.x
-					return MD_STOPPED
-				}
 			} else if op == ir.IR_CALL && i.sub == ir.OP_VECTOR {
 				how := mv_run(m, f.vecs[i.c], i)
 				if how != MD_LEFT { return how }
 			} else {
-				return MD_UNKNOWN
+				how := mc_one(m, i)
+				if how != MD_LEFT { return how }
+				if noted && m.points[at][k] >= 0 { append(m.ways, (turn << 24) | (m.points[at][k] + int(regs[i.d] != 0))) }
 			}
 		}
 	}
 	return MD_UNKNOWN
+}
+
+// The address of a load or store.
+fn mc_address(m Machine, i ir.Inst) int {
+	return wrapping_add(wrapping_add(mc_value(m, i.a), wrapping_mul(mc_value(m, i.b), i.x)), i.y)
+}
+
+// Runs one instruction that leads nowhere else: MD_LEFT when it went well.
+fn mc_one(m Machine, i ir.Inst) int {
+	regs := m.regs
+	op := i.op
+	if op == ir.IR_MOV {
+		regs[i.d] = mc_value(m, i.a)
+	} else if op == ir.IR_BIN {
+		x := mc_value(m, i.a)
+		y := mc_value(m, i.b)
+		s := i.sub
+		if s >= ir.IB_ADDO && s <= ir.IB_MULO {
+			if mc_over(s, x, y) {
+				m.at = i.x
+				m.what = MC_OVERFLOW
+				return MD_STOPPED
+			}
+			s -= ir.IB_ADDO
+		}
+		if s == ir.IB_FMA {
+			regs[i.d] = float_bits(fma(float_from_bits(x), float_from_bits(y), float_from_bits(mc_value(m, i.c))))
+			return MD_LEFT
+		}
+		if s == ir.IB_MULH || s == ir.IB_DIV || s == ir.IB_REM { return MD_UNKNOWN }
+		regs[i.d] = mc_binary(s, i.x, x, y)
+	} else if op == ir.IR_LOAD || op == ir.IR_STORE {
+		n := 8
+		if i.sub == ir.IS_B1 { n = 1 }
+		if i.sub == ir.IS_D4 { n = 4 }
+		p := mc_address(m, i)
+		at := mc_place(m, p, n)
+		if at < 0 { return MD_OUTSIDE }
+		if op == ir.IR_STORE {
+			v := mc_value(m, i.c)
+			if n == 1 { m.mem[at] = byte(v & 255) } else if n == 4 { mem_put32(m.mem, at, v) } else { mem_put64(m.mem, at, v) }
+		} else if n == 1 {
+			regs[i.d] = int(m.mem[at])
+		} else if n == 4 {
+			regs[i.d] = (mem_get32(m.mem, at) << 32) >> 32
+		} else {
+			regs[i.d] = mem_get64(m.mem, at)
+		}
+	} else if op == ir.IR_UN {
+		regs[i.d] = mc_unary(i.sub, mc_value(m, i.a))
+	} else if op == ir.IR_TRAP {
+		if ir.eval(i.sub, mc_value(m, i.a), mc_value(m, i.b)) {
+			m.at = i.y
+			m.what = i.x
+			return MD_STOPPED
+		}
+	} else {
+		return MD_UNKNOWN
+	}
+	return MD_LEFT
 }
 
 // Whether a checked operation stops.

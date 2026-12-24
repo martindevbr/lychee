@@ -80,6 +80,28 @@ fn _entry(old ir.Func, new ir.Func, l Subject) int {
 	return found
 }
 
+// One loop that is looked at.
+struct _Run {
+	old ir.Func
+	new ir.Func
+	living Living
+	head int
+	// where the new form begins, and where the other loops do
+	entry int
+	entries []int
+	loops []Subject
+	// the blocks behind the loop, in the old and in the new form
+	outs []bool
+	new_outs []bool
+	floats bool
+	cover Cover
+	steps int
+	// inputs that came to the vectors, inputs that ran in the loop, and those of them of their own
+	used int
+	ran int
+	runs int
+}
+
 fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loops []Subject, entry int) str {
 	if entry < 0 { return "its start is not found" }
 	size := 8
@@ -107,62 +129,80 @@ fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loop
 		new = sm_function(small, new)
 		s = inputs(facts(old, l.inside, l.head), living, size, floats)
 	}
-	steps := 0
+	r := _Run{old: old, new: new, living: living, head: l.head, entry: entry, entries: entries, loops: loops, outs: outs, new_outs: new_outs, floats: floats, cover: cover(old, l.inside, l.head)}
 	// Words take part in less that can go wrong: no value is one of 256.
 	enough := PR_ENOUGH
 	if size == 8 { enough = PR_WORDS }
-	used := 0
 	tried := 0
 	fits := 0
-	runs := 0
-	while (tried < PR_TRIES || (len(s.good) > 0 && tried < 3 * PR_TRIES)) && (runs < enough + planned(s) || used < PR_LEAST || len(s.good) < PR_KINDS) {
+	while (tried < PR_TRIES || (len(s.good) > 0 && tried < 3 * PR_TRIES)) && (r.runs < enough + planned(s) || r.used < PR_LEAST || len(s.good) < PR_KINDS) {
 		tried += 1
 		// Long lists that could not be made shorter: then fewer inputs.
-		if steps > PR_ALL_STEPS && used >= PR_LEAST && len(s.good) >= PR_KINDS { break }
+		if r.steps > PR_ALL_STEPS && r.used >= PR_LEAST && len(s.good) >= PR_KINDS { break }
 		m := made_up(s) or continue
 		fits += 1
-		q := Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw, halves: dice(s, 2) == 0}
-		limit := PR_STEPS + 60 * max(max_of(s.lens), s.longest)
-		how := mc_run(m, old, l.head, outs, limit)
-		// Lists cost as well, to be made and compared.
-		steps += m.steps + len(m.mem) / 4
-		if how == MD_STOPPED && end_before(s, m) {
-			// It ran to the end of a list, and what it leaves behind is not seen then. So once more, with an
-			// end that it comes to.
-			for r in s.last_ends { q.regs[r] = s.value[r] }
-			m = Machine{regs: q.regs[..], mem: q.mem[..], room: m.room, raw: m.raw}
-			how = mc_run(m, old, l.head, outs, limit)
-			steps += m.steps
-		}
-		if how == MD_UNKNOWN { return "the loop has something that is not known here" }
-		if how == MD_OUTSIDE || how == MD_ENDLESS { continue }
-		if !s.again { runs += 1 }
-		for _ in old.nv..new.nv { append(q.regs, 0x5A5A5A5A5A5A) }
-		start := q.regs[..old.nv]
-		new_how := mc_run(q, new, entry, new_outs, 2 * limit)
-		if new_how == MD_UNKNOWN { return "the new form has something that is not known here" }
-		if new_how == MD_OUTSIDE && q.unsure { continue }
-		if new_how == MD_LEFT {
-			for k, e in entries {
-				if q.at == e && e != entry { q.at = loops[k].head }
-			}
-		}
-		if new_how != how || q.at != m.at || q.what != m.what { return "it ends as ${_end(new_how, q)} and not as ${_end(how, m)}${_told(s, start)}" }
-		at := _differs(q.mem, m.mem, floats)
-		if at >= 0 { return "the word at ${at} is ${mem_get64(q.mem, at)} and not ${mem_get64(m.mem, at)}${_told(s, start)}" }
-		if how == MD_LEFT {
-			for r in 0..old.nv {
-				if q.regs[r] == m.regs[r] || !lives(living, m.at, r) { continue }
-				if floats && _nan(q.regs[r]) && _nan(m.regs[r]) { continue }
-				return "v${r} is ${q.regs[r]} and not ${m.regs[r]}${_told(s, start)}"
-			}
-		}
-		if q.turns > 0 {
-			used += 1
-			if !contains(s.good, s.began) { append(s.good, s.began) }
+		wrong := _compared_on(r, s, m, true)
+		if wrong != "" { return wrong }
+	}
+	if r.used < PR_LEAST || len(s.good) < PR_KINDS { return "of ${tried} inputs ${fits} could come to the loop, ${r.runs} ran in it, ${r.used} came to the new form (${len(s.good)} kinds)${failed_most(s)}" }
+	// Then inputs for each way that a condition can go.
+	while true {
+		k := cv_next(r.cover)
+		if k < 0 { break }
+		m := made_again(s) or continue
+		cv_aim(s, r.cover, m, k, PR_STEPS)
+		wrong := _compared_on(r, s, m, false)
+		if wrong != "" { return wrong }
+	}
+	return cv_missing(r.cover)
+}
+
+// Runs both forms from m: "" or what differs. `other_end` allows another end for a run that stopped.
+fn _compared_on(r _Run, s Inputs, m Machine, other_end bool) str {
+	old := r.old
+	q := Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw, halves: dice(s, 2) == 0}
+	limit := PR_STEPS + 60 * max(max_of(s.lens), s.longest)
+	m.points = r.cover.points
+	how := mc_run(m, old, r.head, r.outs, limit)
+	// Lists cost as well, to be made and compared.
+	r.steps += m.steps + len(m.mem) / 4
+	if other_end && how == MD_STOPPED && end_before(s, m) {
+		// It ran to the end of a list, and what it leaves behind is not seen then. So once more, with an
+		// end that it comes to.
+		for v in s.last_ends { q.regs[v] = s.value[v] }
+		m = Machine{regs: q.regs[..], mem: q.mem[..], room: m.room, raw: m.raw, points: r.cover.points}
+		how = mc_run(m, old, r.head, r.outs, limit)
+		r.steps += m.steps
+	}
+	if how == MD_UNKNOWN { return "the loop has something that is not known here" }
+	if how == MD_OUTSIDE || how == MD_ENDLESS { return "" }
+	r.ran += 1
+	if !s.again { r.runs += 1 }
+	for _ in old.nv..r.new.nv { append(q.regs, 0x5A5A5A5A5A5A) }
+	start := q.regs[..old.nv]
+	new_how := mc_run(q, r.new, r.entry, r.new_outs, 2 * limit)
+	if new_how == MD_UNKNOWN { return "the new form has something that is not known here" }
+	if new_how == MD_OUTSIDE && q.unsure { return "" }
+	if new_how == MD_LEFT {
+		for k, e in r.entries {
+			if q.at == e && e != r.entry { q.at = r.loops[k].head }
 		}
 	}
-	if used < PR_LEAST || len(s.good) < PR_KINDS { return "of ${tried} inputs ${fits} could come to the loop, ${runs} ran in it, ${used} came to the new form (${len(s.good)} kinds)${failed_most(s)}" }
+	if new_how != how || q.at != m.at || q.what != m.what { return "it ends as ${_end(new_how, q)} and not as ${_end(how, m)}${_told(s, start)}" }
+	at := _differs(q.mem, m.mem, r.floats)
+	if at >= 0 { return "the word at ${at} is ${mem_get64(q.mem, at)} and not ${mem_get64(m.mem, at)}${_told(s, start)}" }
+	if how == MD_LEFT {
+		for v in 0..old.nv {
+			if q.regs[v] == m.regs[v] || !lives(r.living, m.at, v) { continue }
+			if r.floats && _nan(q.regs[v]) && _nan(m.regs[v]) { continue }
+			return "v${v} is ${q.regs[v]} and not ${m.regs[v]}${_told(s, start)}"
+		}
+	}
+	if q.turns > 0 {
+		r.used += 1
+		if !contains(s.good, s.began) { append(s.good, s.began) }
+		cv_note(r.cover, m, q, start, r.ran, s.began)
+	}
 	return ""
 }
 
