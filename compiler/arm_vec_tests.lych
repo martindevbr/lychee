@@ -1,5 +1,5 @@
-// Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared
-// with a plain reading of ir/vectors.lych, element by element.
+// Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by
+// the simulator and compared with a plain reading of ir/vectors.lych, element by element.
 
 import "std/host"
 import "std/math"
@@ -251,11 +251,264 @@ test "every operation, two lanes at a time" {
 		for k in 8..16 { assert t.d[k] == 5000 + k }
 		for k in 19..30 { assert t.x[k] == 6000 + k }
 	}
-	// Nothing was left out. Lanes of one byte are for x86-64 alone so far.
+	// Nothing was left out; lanes of one byte have a test of their own.
 	for op in ir.VP_CONST..ir.VP_FMOST + 1 {
-		if op >= ir.VP_ANDN && op <= ir.VP_STOP { continue }
-		assert (seen[op] or 0) > 10
+		if op < ir.VP_ANDN || op > ir.VP_STOP { assert (seen[op] or 0) > 10 }
 	}
+}
+
+// ---- lanes of one byte ----
+
+// Lists of so many bytes for each base, whose last page nobody may touch.
+const AZ_ROOM = 24576
+const AZ_LISTS = 65536
+const AZ_AROUND = 8192
+
+fn _eight(v int) int {
+	return wrapping_mul(v & 255, 0x0101010101010101)
+}
+
+fn _put(ops []ir.VecOp, op int, a int, b int, c int) int {
+	append(ops, ir.VecOp{op: op, a: a, b: b, c: c})
+	return len(ops) - 1
+}
+
+// A mask, made as opt/bytes_values.lych makes them; k is any node.
+fn _mask_of(ops []ir.VecOp, k int) int {
+	c := _put(ops, ir.VP_CONST, _eight([0, 1, 97, 127, 128, 255][random(6)]), 0, 0)
+	if random(3) == 0 { return _put(ops, ir.VP_EQUAL8, k, c, 0) }
+	m := _put(ops, [ir.VP_MIN8, ir.VP_MAX8][random(2)], k, c, 0)
+	x := [k, c][random(2)]
+	if random(2) == 0 { return _put(ops, ir.VP_EQUAL8, m, x, 0) }
+	return _put(ops, ir.VP_EQUAL8, x, m, 0)
+}
+
+// A program over bytes that gathers something with `last`, or stores, or only looks for an end.
+// In a tight one every place is that of the turn.
+fn _byte_program(last int, tight bool) ir.Vec {
+	ops := make([]ir.VecOp, 0)
+	zeros := _put(ops, ir.VP_CONST, 0, 0, 0)
+	ones := _put(ops, ir.VP_CONST, _eight(1), 0, 0)
+	for k in 0..1 + random(3) {
+		at := [0, 0, 0, 1, -1, 16, -16, 32, 255, -256, 240, -300, 1008, 1024, -1024, -1040, 4090, 4096][random(18)]
+		if tight { at = 0 }
+		_put(ops, ir.VP_LOAD, k, at, 0)
+	}
+	// What is stored at base 3 may be read before at the same place, or ahead of it.
+	to := [0, 0, 1, -3, 16, 260, -999][random(7)]
+	if tight { to = 0 }
+	if random(2) == 0 { _put(ops, ir.VP_LOAD, 3, to + [0, random(40)][random(2) * int(!tight)], 0) }
+	_put(ops, ir.VP_SCALAR, 0, 0, 0)
+	if random(2) == 0 { _put(ops, ir.VP_SCALAR, 1, 0, 1) }
+	masks := [_mask_of(ops, 2)]
+	for _ in 0..random(8) {
+		n := len(ops)
+		k := random(17)
+		if k < 9 {
+			_put(ops, [ir.VP_AND, ir.VP_OR, ir.VP_XOR, ir.VP_ANDN, ir.VP_ADD8, ir.VP_SUB8, ir.VP_MIN8, ir.VP_MAX8, ir.VP_SELECT8][k], random(n), random(n), random(n))
+		} else if k == 9 || k == 10 {
+			_put(ops, [ir.VP_SHL, ir.VP_SHR][k - 9], random(n), 1 + random(7), 0)
+		} else if k == 11 {
+			append(masks, _put(ops, ir.VP_ATLEAST8, random(n), random(n), 0))
+		} else if k == 12 {
+			m := masks[random(len(masks))]
+			a := _put(ops, ir.VP_AND, m, random(n), 0)
+			_put(ops, ir.VP_OR, a, _put(ops, ir.VP_ANDN, m, random(n), 0), 0)
+		} else if k == 13 {
+			x := masks[random(len(masks))]
+			append(masks, _put(ops, [ir.VP_AND, ir.VP_OR, ir.VP_XOR, ir.VP_ANDN][random(4)], x, masks[random(len(masks))], 0))
+		} else {
+			append(masks, _mask_of(ops, random(n)))
+		}
+	}
+	n := len(ops) - 1
+	if last == ir.VP_STOP || random(3) == 0 {
+		// Seldom true, so that some groups are done: one lane of a list, or one that is all ones.
+		x := masks[0]
+		flip := 0
+		if random(3) == 0 {
+			x = 2
+		} else if random(3) == 0 {
+			x = _put(ops, ir.VP_XOR, x, _put(ops, ir.VP_CONST, -1, 0, 0), 0)
+			flip = 1
+		}
+		_put(ops, ir.VP_STOP, x, flip, 0)
+	}
+	if last == ir.VP_COUNT8 || (last == ir.VP_SUM8 && random(2) == 0) {
+		m := masks[random(len(masks))]
+		if last == ir.VP_COUNT8 && random(2) == 0 { _put(ops, last, 0, m, 0) } else { _put(ops, ir.VP_SUM8, zeros, _put(ops, ir.VP_AND, m, ones, 0), 0) }
+	} else if last >= ir.VP_LEAST {
+		_put(ops, last, zeros * int(last == ir.VP_SUM8), n, 0)
+	}
+	stores := last == ir.VP_STORE || (last != ir.VP_STOP && random(4) == 0)
+	if stores { _put(ops, ir.VP_STORE, 3, to, n) }
+	gathers := last >= ir.VP_LEAST
+	return ir.Vec{ops: ir.needed(ops, true), bases: 4, scalars: 2, gathers: gathers, bytes: true, finds: !gathers && !stores}
+}
+
+fn _byte_value(op int, a int, b int, c int) int {
+	if op == ir.VP_AND { return a & b }
+	if op == ir.VP_OR { return a | b }
+	if op == ir.VP_XOR { return a ^ b }
+	if op == ir.VP_ANDN { return (a ^ 255) & b }
+	if op == ir.VP_ADD8 { return (a + b) & 255 }
+	if op == ir.VP_SUB8 { return (a - b) & 255 }
+	if op == ir.VP_EQUAL8 { return _pick(a == b, 255, 0) }
+	if op == ir.VP_MIN8 { return min(a, b) }
+	if op == ir.VP_MAX8 { return max(a, b) }
+	if op == ir.VP_ATLEAST8 { return _pick(a >= b, 255, 0) }
+	assert op == ir.VP_SELECT8
+	return (a & b) | ((a ^ 255) & c)
+}
+
+// 16 lanes of operation o, from those before it in v.
+fn _byte_lanes(s AwState, o ir.VecOp, v [][]int, places []int, i int) []int {
+	out := make([]int, 16)
+	op := o.op
+	if op == ir.VP_SHL || op == ir.VP_SHR {
+		// Words of 64 bits move, whatever the lanes are.
+		for half in 0..2 {
+			w := 0
+			for j in 0..8 { w = w | (v[o.a][8 * half + j] << (8 * j)) }
+			if op == ir.VP_SHL { w = w << o.b } else { w = (w >> o.b) & arm64_sim.ones(64 - o.b) }
+			for j in 0..8 { out[8 * half + j] = (w >> (8 * j)) & 255 }
+		}
+		return out
+	}
+	for j in 0..16 {
+		if op == ir.VP_CONST || op == ir.VP_SCALAR {
+			w := o.a
+			if op == ir.VP_SCALAR { w = s.scalars[o.a] }
+			out[j] = (w >> (8 * (j & 7))) & 255
+		} else if op == ir.VP_LOAD {
+			out[j] = int(s.mem[places[o.a] + i + o.b + j])
+		} else {
+			c := 0
+			if op == ir.VP_SELECT8 { c = v[o.c][j] }
+			out[j] = _byte_value(op, v[o.a][j], v[o.b][j], c)
+		}
+	}
+	return out
+}
+
+// What a program over bytes has to do from turn i on, 16 turns at a time. Returns the new i.
+fn _byte_reference(s AwState, v ir.Vec, places []int, i int, n int) int {
+	first := make([]int, 0)
+	for o in v.ops {
+		if o.op == ir.VP_MOST8 { s.total = max(s.total, 0) }
+		if o.op == ir.VP_LEAST8 { s.total = min(s.total, 255) }
+	}
+	while i + 16 <= n {
+		lanes := make([][]int, 0)
+		for o in v.ops {
+			if o.op == ir.VP_STOP {
+				for j, x in lanes[o.a] {
+					if (x >= 128) == (o.b == 0) { append(first, j) }
+				}
+				if len(first) > 0 {
+					if v.finds { return i + first[0] }
+					return i
+				}
+				append(lanes, [])
+			} else if o.op == ir.VP_STORE {
+				for j, x in lanes[o.c] { s.mem[places[o.a] + i + o.b + j] = byte(x) }
+				append(lanes, [])
+			} else if o.op >= ir.VP_LEAST {
+				for x in lanes[o.b] {
+					if o.op == ir.VP_SUM8 { s.total = wrapping_add(s.total, x) }
+					if o.op == ir.VP_COUNT8 { s.total = wrapping_add(s.total, x & 1) }
+					if o.op == ir.VP_MOST8 { s.total = max(s.total, x) }
+					if o.op == ir.VP_LEAST8 { s.total = min(s.total, 255 - x) }
+					if o.op == ir.VP_OR8 { s.total = s.total | x }
+					if o.op == ir.VP_XOR8 { s.total = s.total ^ x }
+				}
+				append(lanes, [])
+			} else {
+				append(lanes, _byte_lanes(s, o, lanes, places, i))
+			}
+		}
+		i += 16
+	}
+	return i
+}
+
+test "every operation on bytes, up to 32 lanes at a time, and nothing behind the end" {
+	random_seed(23)
+	cx := _program_around()?
+	seen := make(map[int]int)
+	short := make(map[int]int)
+	stopped := 0
+	twice := 0
+	for round in 0..1200 {
+		last := [ir.VP_STORE, ir.VP_STOP, ir.VP_SUM8, ir.VP_MOST8, ir.VP_LEAST8, ir.VP_OR8, ir.VP_XOR8, ir.VP_COUNT8][round % 8]
+		tight := round / 8 % 2 == 0
+		v := _byte_program(last, tight)
+		if len(ir.registers(v.ops)) == 0 { continue }
+		for o in v.ops { seen[o.op] = (seen[o.op] or 0) + 1 }
+		for o in arm64.better(v.ops) { short[o.op] = (short[o.op] or 0) + 1 }
+		start := random(40)
+		n := start + 16 + random(100)
+		mem := make([]byte, AZ_LISTS + 4 * AZ_ROOM)
+		usual := random(256)
+		mixed := random(3)
+		for k in AZ_LISTS..len(mem) {
+			mem[k] = byte(usual)
+			if random([1, 30, 60][mixed]) == 0 { mem[k] = byte(random(256)) }
+		}
+		pages := make([]byte, len(mem) / 4096 + 1, byte(7))
+		places := make([]int, 0)
+		for k in 0..4 {
+			at := AZ_LISTS + AZ_ROOM * k
+			if tight {
+				// The last byte of turn n - 1 is the last one of its page.
+				append(places, at + AZ_ROOM - 4096 - n)
+				pages[(at + AZ_ROOM - 4096) / 4096] = byte(0)
+			} else {
+				append(places, at + AZ_AROUND + random(64))
+			}
+		}
+		code := _compile(cx, v)
+		for k in 0..min(len(code), 16384) { mem[k] = code[k] }
+		w := AwState{mem: mem[..], scalars: [_eight(random(256)), _eight(usual)], total: random(600) - 200}
+		t := arm64_sim.Thread{id: 1, pc: AW_BASE, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+		s := arm64_sim.Sim{mem: mem, base: AW_BASE, low: AW_BASE, pages: pages, text: AW_BASE, code: make([]?arm64_sim.Inst, 4096), threads: [t], host: arm64_sim.Host{hwcap: 3, handlers: make(map[int]int), limits: make(map[str]int), path: ""}, log_t: [], log_at: [], log_old: [], rnd: 1}
+		sp := AW_BASE + 49152
+		args := [start, n]
+		for p in places { append(args, AW_BASE + p) }
+		append(args, w.scalars[0])
+		append(args, w.scalars[1])
+		append(args, w.total)
+		append(args, AW_BASE + 40960)
+		for k, x in args {
+			if k < 8 { t.x[k] = x } else { mem_put64(mem, sp - AW_BASE + 8 * (k - 8), x) }
+		}
+		t.x[32] = sp
+		t.x[30] = AW_BASE + 1 << 30
+		for k in 8..16 { t.d[k] = 5000 + k }
+		for k in 19..30 { t.x[k] = 6000 + k }
+		arm64_sim.ax_run(s, t, 100000)
+		what := "round ${round}: ${ir.ov_text(v)}, i ${start}, n ${n}, tight ${tight}"
+		if t.pc != AW_BASE + 1 << 30 { println(what, t.pc - AW_BASE, s.fault - AW_BASE) }
+		assert t.pc == AW_BASE + 1 << 30
+		i := _byte_reference(w, v, places, start, n)
+		if i + 16 <= n { stopped += 1 }
+		if i >= start + 32 { twice += 1 }
+		if t.x[0] != i { println(what) }
+		assert t.x[0] == i
+		if v.gathers {
+			if mem_get64(mem, 40960) != w.total { println(what, mem_get64(mem, 40960), w.total) }
+			assert mem_get64(mem, 40960) == w.total
+		}
+		if mem[AZ_LISTS..] != w.mem[AZ_LISTS..] { println(what) }
+		assert mem[AZ_LISTS..] == w.mem[AZ_LISTS..]
+		for k in 8..16 { assert t.d[k] == 5000 + k }
+		for k in 19..30 { assert t.x[k] == 6000 + k }
+	}
+	for op in [ir.VP_CONST, ir.VP_SCALAR, ir.VP_LOAD, ir.VP_STORE, ir.VP_AND, ir.VP_OR, ir.VP_XOR, ir.VP_SHL, ir.VP_SHR] { assert (seen[op] or 0) > 40 }
+	for op in ir.VP_ANDN..ir.VP_STOP + 1 { assert (seen[op] or 0) > 40 }
+	for op in ir.VP_SUM8..ir.VP_COUNT8 + 1 { assert (seen[op] or 0) > 40 }
+	for op in [ir.VP_ATLEAST8, ir.VP_SELECT8, ir.VP_COUNT8] { assert (short[op] or 0) > (seen[op] or 0) + 20 }
+	assert stopped > 100 && twice > 300
 }
 
 fn _program_around() !lower.Cx {
