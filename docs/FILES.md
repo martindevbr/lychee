@@ -139,7 +139,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
 | opt/opt | 390 | Passes over the intermediate form |
-| opt/proven | 30 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
+| opt/proven | 50 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
 | opt/ranges | 330 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
 | opt/reuse | 350 | Pass: values already at hand |
@@ -161,12 +161,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | proof/facts | 220 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
-| proof/inputs | 440 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
+| proof/inputs | 550 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
 | proof/machine | 200 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
-| proof/numbers | 240 | The numbers of made-up inputs (inputs.lych): ints and floats near what matters, lists and their elements |
+| proof/numbers | 260 | The numbers of made-up inputs (inputs.lych): ints and floats near what matters, lists and their elements |
 | proof/proof | 170 | Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs |
 | proof/vectors | 290 | The same machine for a program for vectors (ir/vectors.lych): lane by lane, as its operations are described there, and with nothing of the generators, which ... |
-| proof_tests | 120 | Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in a wrong one, written by hand here, so that no pass ... |
+| proof_tests | 130 | Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in a wrong one, written by hand here, so that no pass ... |
 | riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | riscv/elf | 70 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |
