@@ -1173,6 +1173,268 @@ routine("mont_mul", "(o, a, b, m): o = a * b / 2^(64k) mod n, for k of 2 and mor
     ret
 """)
 
+# ---- the products of RSA, with mulx, adcx and adox, for k a multiple of 8. The numbers are cut
+# into blocks of 8 words, and K = k / 8. A block of a product waits in r8 to r15 (the window) and
+# turns by a register with each word that is done. The branches count blocks: none depends on a
+# number, nor does any address, so the same code serves checks and signatures.
+def block_row(w, words, first=None):
+    """The window w += rdx * the words, with two chains of carries that start at zero. The lowest
+    register, once done, is stored by `first` and then becomes the highest of the next window."""
+    o = []
+    for j, a in enumerate(words[:-1]):
+        o += [f"    mulx rbx, rax, {a}", f"    adox {w[j]}, rax", f"    adcx {w[j + 1]}, rbx"]
+    o += [first] if first else []
+    return o + [f"    mulx {w[0]}, rax, {words[-1]}", f"    adox {w[7]}, rax", "    mov eax, 0", f"    adcx {w[0]}, rax", f"    adox {w[0]}, rax"]
+
+
+def rsa_blocks():
+    """80: the window and the 8 words at rdi, plus the block at rsi times the one at rbp; the lower
+    half goes to rdi, the upper one stays in the window. With B = 2^512 it fits: (B - 1)^2 +
+    2 (B - 1) = B^2 - 1.
+    81: writes to rbp the 8 factors of n that make the window end in zeros, and adds them times
+    the block of n at rsi; what is above the zeros stays in the window. -1/n is at rbp + 64.
+    82: the 8 words at rdi plus the products of two different words of the block at rsi, each once;
+    the lower half goes to rdi, the upper one stays in the window.
+    They change rax, rbx and rdx."""
+    a = [f"[rsi + {8 * j}]" for j in range(8)]
+    r = lambda c: f"r{8 + c % 8}"
+    o = ["80:"]
+    for i in range(8):
+        w = [r(i + j) for j in range(8)]
+        o += [f"    mov rdx, [rbp + {8 * i}]", "    xor eax, eax", f"    adcx {w[0]}, [rdi + {8 * i}]"] + block_row(w, a, f"    mov [rdi + {8 * i}], {w[0]}")
+    o += ["    ret", "81:"]
+    for i in range(8):
+        w = [r(i + j) for j in range(8)]
+        o += [f"    mov rdx, {w[0]}", "    imul rdx, [rbp + 64]", f"    mov [rbp + {8 * i}], rdx", "    xor eax, eax"] + block_row(w, a)
+    o += ["    ret", "82:"] + [f"    mov {r(j)}, [rdi + {8 * j}]" for j in range(8)]
+    # Word u times the words above it: column c is in r(c), and column u is done.
+    for u in range(7):
+        o += [f"    mov [rdi + {8 * u}], {r(u)}", f"    mov rdx, {a[u]}", "    xor eax, eax"]
+        for v in range(u + 1, 7):
+            o += [f"    mulx rbx, rax, {a[v]}", f"    adox {r(u + v)}, rax", f"    adcx {r(u + v + 1)}, rbx"]
+        o += [f"    mulx {r(u)}, rax, {a[7]}", f"    adox {r(u + 7)}, rax", "    mov eax, 0", f"    adcx {r(u)}, rax", f"    adox {r(u)}, rax"]
+    return nl.join(o + ["    mov [rdi + 56], r15", "    xor r15d, r15d", "    ret"])
+
+
+def each_word(*lines, n=8):
+    return nl.join("    " + x.format(at=8 * j, r=f"r{8 + j}", two=16 * j) for j in range(n) for x in lines)
+
+
+routine("rsa_mul", "(o, a, b, m): as mont_mul, for k a multiple of 8 and a processor with mulx, adcx and adox; b at the address of a makes a square", f"""
+{PUSH}
+    # 0 the factors of n for a block, 64 -1/n, 72 the carry, 80 o, 88 K, 96 n, 104 where the 2k
+    # words of the product are, 112 a, 120 b, 128 a count of blocks
+    sub rsp, 136
+    mov [rsp + 80], rcx
+    mov [rsp + 112], rdx
+    mov [rsp + 120], r8
+    mov rax, [r9]
+    mov [rsp + 64], rax
+    mov rcx, [r9 + 8]
+    shr rcx, 3
+    mov [rsp + 88], rcx
+    lea rax, [r9 + {N}]
+    mov [rsp + 96], rax
+    mov rdi, [r9 + 24]
+    mov [rsp + 104], rdi
+    xor eax, eax
+    mov [rsp + 72], rax
+    mov [rsp + 128], rax
+20:
+{each_word("mov [rdi + {at}], rax")}
+    add rdi, 64
+    dec rcx
+    jnz 20b
+    cmp rdx, r8
+    je 24f
+    # The product: every block of a times every block of b.
+22:
+{each_word("xor {r}, {r}")}
+    mov rbp, [rsp + 128]
+    shl rbp, 6
+    mov rdi, [rsp + 104]
+    add rdi, rbp
+    add rbp, [rsp + 120]
+    mov rsi, [rsp + 112]
+    mov rcx, [rsp + 88]
+23: call 80f
+    add rsi, 64
+    add rdi, 64
+    dec rcx
+    jnz 23b
+{each_word("mov [rdi + {at}], {r}")}
+    mov rax, [rsp + 128]
+    inc rax
+    mov [rsp + 128], rax
+    cmp rax, [rsp + 88]
+    jb 22b
+    jmp 28f
+    # The square: the products of two different words, each once,
+24: mov rbp, [rsp + 128]
+    mov rcx, [rsp + 88]
+    sub rcx, rbp
+    shl rbp, 6
+    mov rdi, [rsp + 104]
+    lea rdi, [rdi + rbp * 2]
+    add rbp, [rsp + 112]
+    mov rsi, rbp
+    call 82f
+    jmp 26f
+25: add rsi, 64
+    call 80f
+26: add rdi, 64
+    dec rcx
+    jnz 25b
+{each_word("mov [rdi + {at}], {r}")}
+    mov rax, [rsp + 128]
+    inc rax
+    mov [rsp + 128], rax
+    cmp rax, [rsp + 88]
+    jb 24b
+    # then twice that (one chain of carries) plus the square of each word (the other).
+    mov rsi, [rsp + 112]
+    mov rdi, [rsp + 104]
+    mov rcx, [rsp + 88]
+    xor eax, eax
+27:
+{each_word("mov rdx, [rsi + {at}]", "mulx rbx, rax, rdx", "mov r8, [rdi + {two}]", "mov r9, [rdi + {two} + 8]", "adcx r8, r8", "adox r8, rax", "adcx r9, r9", "adox r9, rbx", "mov [rdi + {two}], r8", "mov [rdi + {two} + 8], r9")}
+    lea rsi, [rsi + 64]
+    lea rdi, [rdi + 128]
+    lea rcx, [rcx - 1]
+    jrcxz 28f
+    jmp 27b
+    # Montgomery's reduction: a multiple of n makes each block of the lower half zero.
+28: mov rax, [rsp + 88]
+    mov [rsp + 128], rax
+    mov rdi, [rsp + 104]
+    mov rbp, rsp
+29:
+{each_word("mov {r}, [rdi + {at}]")}
+    mov rsi, [rsp + 96]
+    mov rcx, [rsp + 88]
+    call 81f
+    jmp 32f
+31: add rsi, 64
+    call 80f
+32: add rdi, 64
+    dec rcx
+    jnz 31b
+    # The window goes on top, with the carry from there of the block before.
+    mov rax, [rsp + 72]
+    neg rax
+{each_word("adc {r}, [rdi + {at}]", "mov [rdi + {at}], {r}")}
+    setc al
+    movzx eax, al
+    mov [rsp + 72], rax
+    mov rdi, [rsp + 104]
+    add rdi, 64
+    mov [rsp + 104], rdi
+    dec qword ptr [rsp + 128]
+    jnz 29b
+    # The upper half less n goes to o, and is taken back when that is negative.
+    mov rsi, rdi
+    mov rdx, [rsp + 96]
+    mov rdi, [rsp + 80]
+    mov rcx, [rsp + 88]
+    xor ebx, ebx
+33: neg rbx
+{each_word("mov {r}, [rsi + {at}]", "sbb {r}, [rdx + {at}]", "mov [rdi + {at}], {r}")}
+    sbb rbx, rbx
+    neg rbx
+    add rsi, 64
+    add rdx, 64
+    add rdi, 64
+    dec rcx
+    jnz 33b
+    mov rcx, [rsp + 88]
+    # All ones when it was below n already: a borrow and no carry.
+    cmp [rsp + 72], rbx
+    sbb rbx, rbx
+34: sub rsi, 64
+    sub rdi, 64
+    test rbx, rbx
+{each_word("mov {r}, [rdi + {at}]", "cmovnz {r}, [rsi + {at}]", "mov [rdi + {at}], {r}")}
+    dec rcx
+    jnz 34b
+    xor eax, eax
+{each_word("mov [rsp + {at}], rax", n=10)}
+    add rsp, 136
+{POP}
+    ret
+{rsa_blocks()}
+""")
+
+# Long division, for public numbers only: its branches and the time of `div` depend on them. A step
+# makes the highest word of t zero. A digit is the quotient of the two highest words by the
+# highest one of n, which the next word of n corrects (Knuth, volume 2, 4.3.1, algorithm D). It is
+# never too low, and at most one too high: then n is added back. (When the highest word equals that
+# of n, d >= 2^63, the digit is above d 2^64 / (d + 1) - 1, so 2^64 - 1 is one too high at most as well.)
+# To take q n away, q (2^(64k) - n) is added and q is taken from the word above.
+routine("rsa_enter", "(t, c, n, k): the lower k words at t = the 2k words there mod n, when the upper k are below n, k is a multiple of 8, the highest bit of n is set and c = 2^(64k) - n. Not for secrets", f"""
+{PUSH}
+    mov rsi, rdx
+    lea rdi, [rcx + r9 * 8]
+    lea rdi, [rdi + r9 * 8 - 8]
+    mov r10, r9
+    shr r10, 3
+    mov r11, [r8 + r9 * 8 - 8]
+    mov r12, [r8 + r9 * 8 - 16]
+    push r9
+    # rdi is the highest word, which is to become zero; the k words below it change.
+20: mov r13, [rdi]
+    mov r15, -1
+    cmp r13, r11
+    jae 22f
+    mov rdx, r13
+    mov rax, [rdi - 8]
+    div r11
+    mov r15, rax
+    mov r14, rdx
+    mul r12
+    cmp [rdi - 16], rax
+    sbb r14, rdx
+    sbb r15, 0
+22: mov rax, r9
+    neg rax
+    lea rbx, [rdi + rax * 8]
+    mov rbp, rsi
+    mov rcx, r10
+    mov rdx, r15
+    xor r14d, r14d
+23:
+{nl.join(f"    mulx {h}, rax, [rbp + {8 * j}]{nl}    adcx rax, [rbx + {8 * j}]{nl}    adox rax, {g}{nl}    mov [rbx + {8 * j}], rax" for j, (h, g) in enumerate([("r15", "r14"), ("r14", "r15")] * 4))}
+    lea rbp, [rbp + 64]
+    lea rbx, [rbx + 64]
+    lea rcx, [rcx - 1]
+    jrcxz 24f
+    jmp 23b
+24: mov eax, 0
+    adcx r14, rax
+    adox r14, rax
+    add r13, r14
+    sub r13, rdx
+    jz 27f
+    # Too much was taken away.
+    mov rbx, r9
+    neg rbx
+    xor ecx, ecx
+    xor ebp, ebp
+26: mov rax, [r8 + rcx * 8]
+    neg rbp
+    adc [rdi + rbx * 8], rax
+    sbb rbp, rbp
+    neg rbp
+    inc rcx
+    inc rbx
+    jnz 26b
+27: sub rdi, 8
+    dec qword ptr [rsp]
+    jnz 20b
+    pop r9
+{POP}
+    ret
+""")
+
 
 # ---- whole steps on P-256, with mulx, adcx and adox. The numbers are in Montgomery form, below
 # the prime, in the stack frame; 80 multiplies those at rsi and rdi and 81 squares the one at

@@ -6,6 +6,66 @@ fn __hash_by(name str, data []byte) []byte {
 	return sha256(data)
 }
 
+// Whether a signature can be asked about at all: a hash that is known, a digest of its length, and an
+// exponent above 1, since with 1 anyone can write a signature.
+fn __rsa_fits(e []byte, hash str, digest []byte) bool {
+	want := 0
+	if hash == "sha256" { want = 32 }
+	if hash == "sha384" { want = 48 }
+	if hash == "sha512" { want = 64 }
+	if want == 0 || len(digest) != want { return false }
+	for i in 0..len(e) {
+		if e[i] != 0 && (i < len(e) - 1 || e[i] != 1) { return true }
+	}
+	return false
+}
+
+// Machine code for numbers whose words are a multiple of 8, on a processor with mulx, adcx and
+// adox (__cpu() & 256): 4 at +16 of what __mont fills in says so. __rsa_mul_hw takes the same
+// steps for all numbers of a length. __rsa_enter_hw does not, and is for public ones: it leaves in
+// the lower k words at t the 2k words there modulo n; c = 2^(64k) - n, the upper k words are below
+// n, and the highest bit of n is set.
+fn __rsa_mul_hw(o int, a int, b int, m int) { }
+fn __rsa_enter_hw(t int, c int, n int, k int) { }
+
+fn __rsa_wide(k int) bool { return k % 8 == 0 && __cpu() & 256 != 0 }
+
+// As __mont_mul, which it is on other processors and for other lengths; a at the address of b is
+// squared faster.
+fn __rsa_mul(o int, a int, b int, m int) {
+	if __ld(m + 16) & 4 != 0 { __rsa_mul_hw(o, a, b, m) } else { __mont_mul(o, a, b, m) }
+}
+
+// Fills the words at m for the modulus n, as __mont does, and x = s in Montgomery form, for s below
+// n. Not for secrets.
+fn __rsa_begin(m int, n []int, s []int, x []int) {
+	k := len(n)
+	if !__rsa_wide(k) || n[k - 1] >= 0 {
+		__mont(m, n)
+		__mont_mul(__wp(x), __wp(s), __m_rr(m), m)
+		return
+	}
+	// Without 1 and R^2 in the form: a division by n gives x at once. Its numbers, 2k words
+	// and k, are where __mont has the scratch room and the 1.
+	inv := 1
+	for i in 0..6 { inv = __wmul(inv, __wsub(2, __wmul(n[0], inv))) }
+	__st(m, __wsub(0, inv))
+	__st(m + 8, k)
+	__st(m + 16, 4)
+	__st(m + 24, m + (5 + 3 * k) * 8)
+	__st(m + 32, 0)
+	__copy(__m_n(m), __wp(n), k * 8)
+	t := __ld(m + 24)
+	__fill(t, k * 8, 0)
+	__copy(t + k * 8, __wp(s), k * 8)
+	// 2^(64k) - n: the words of n turned round, plus 1; n is odd, so nothing carries.
+	c := __m_one(m)
+	for i in 0..k { __st(c + i * 8, n[i] ^ -1) }
+	__st(c, __ld(c) + 1)
+	__rsa_enter_hw(t, c, __m_n(m), k)
+	__copy(__wp(x), t, k * 8)
+}
+
 // sig^e mod n as bytes of the length of n, or none when sig is out of range.
 fn __rsa_open(n []byte, e []byte, sig []byte) ?[]byte {
 	at := 0
@@ -18,31 +78,41 @@ fn __rsa_open(n []byte, e []byte, sig []byte) ?[]byte {
 	if nn[0] & 1 == 0 { return none }
 	s := __bn(sig, k)
 	if !__bn_less(s, nn) { return none }
+	ee := __bn(e, 1)
+	// s^0 is 1, which is no signature.
+	if ee[0] == 0 { return none }
 	room := make([]int, __m_words(k))
 	m := __wp(room)
-	__mont(m, nn)
 	x := make([]int, k)
-	__mont_mul(__wp(x), __wp(s), __m_rr(m), m)
-	// The exponent is short: one bit at a time.
-	ee := __bn(e, 1)
-	r := make([]int, k)
-	__copy(__wp(r), __m_one(m), k * 8)
-	i := __bn_bits(ee) - 1
+	__rsa_begin(m, nn, s, x)
+	// The exponent is short: one bit at a time, from the second one on. The last factor is s itself and
+	// not s in the form, which takes the result out of the form.
+	r := x[..]
+	rp := __wp(r)
+	i := __bn_bits(ee) - 2
 	while i >= 0 {
-		__mont_mul(__wp(r), __wp(r), __wp(r), m)
-		if (ee[0] >> i) & 1 == 1 { __mont_mul(__wp(r), __wp(r), __wp(x), m) }
+		__rsa_mul(rp, rp, rp, m)
+		if (ee[0] >> i) & 1 == 1 {
+			by := x
+			if i == 0 { by = s }
+			__rsa_mul(rp, rp, __wp(by), m)
+		}
 		i -= 1
 	}
-	// Out of the form: times 1.
-	__fill(__wp(x), k * 8, 0)
-	x[0] = 1
-	__mont_mul(__wp(r), __wp(r), __wp(x), m)
+	if ee[0] & 1 == 0 || ee[0] == 1 {
+		// No such factor: times 1.
+		__fill(__wp(x), k * 8, 0)
+		x[0] = 1
+		__rsa_mul(rp, rp, __wp(x), m)
+	}
 	return __bn_bytes(r, size)
 }
 
 // Checks an RSA PKCS #1 v1.5 signature over a digest made with hash ("sha256", "sha384"
-// or "sha512"). n and e are the big-endian modulus and exponent.
+// or "sha512"). n and e are the big-endian modulus and exponent. False too for another hash, a digest of
+// another length, and the exponent 1.
 fn rsa_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool {
+	if !__rsa_fits(e, hash, digest) { return false }
 	em := __rsa_open(n, e, sig) or []
 	if len(em) == 0 { return false }
 	prefix := "3031300d060960864801650304020105000420"
@@ -84,6 +154,7 @@ fn __mgf1(hash str, seed []byte, n int) []byte {
 
 // Checks an RSA-PSS signature (MGF1 with the same hash, salt as long as the digest).
 fn rsa_pss_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool {
+	if !__rsa_fits(e, hash, digest) { return false }
 	full := __rsa_open(n, e, sig) or []
 	if len(full) == 0 { return false }
 	at := 0

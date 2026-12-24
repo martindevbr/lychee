@@ -228,7 +228,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_tests | 390 | Tests of the WebAssembly back end |
 | x64/arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
-| x64/crypto_code | 1030 | Written by tools/gen_stubs.py; do not edit |
+| x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
@@ -279,8 +279,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_ecdsa | 380 | Part of std/crypto: the curves P-256 and P-384, and ECDSA signature checks |
 | crypto_gcm | 310 | Part of std/crypto: AES-GCM |
 | crypto_password | 220 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
-| crypto_rsa | 110 | Part of std/crypto: RSA signature checks |
-| crypto_rsa_sign | 230 | Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time |
+| crypto_rsa | 180 | Part of std/crypto: RSA signature checks |
+| crypto_rsa_sign | 240 | Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time |
 | crypto_sha512 | 110 | Part of std/crypto: SHA-512 and SHA-384 |
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 290 | Part of std/crypto: X25519 |

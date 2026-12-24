@@ -24,9 +24,9 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 
 ## 2.5 Faster cryptography (P3, S)
 
-**In short:** ChaCha20-Poly1305 and AES-GCM are ahead of OpenSSL on a processor with AVX2 and VAES, and X25519 and P-256 use `mulx`, `adcx` and `adox` since 0.20.
+**In short:** ChaCha20-Poly1305 and AES-GCM are ahead of OpenSSL on a processor with AVX2 and VAES, RSA is level with it and P-384 ahead ([measurements](../measurements/crypto.md)).
 
-**What is missing:** a comparison of X25519 and P-256 with OpenSSL since then; a squaring of its own for the RSA check (4 times slower than OpenSSL); SHA-512 with AVX2.
+**What is missing:** P-256 signatures (1.5 times OpenSSL), X25519 (1.2) and SHA-512 (1.4), each worth less than 10 us in a handshake; squaring of its own for RSA on ARM64.
 
 ## 2.6 Better register allocation and instruction choice (P3, M)
 
