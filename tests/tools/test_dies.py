@@ -47,7 +47,13 @@ def main():
         if r.returncode != 1 or r.stderr or "1 passed, 1 failed" not in r.stdout:
             bad += 1
             print(f"FAIL a test that fails: {r}")
-    print(f"tests that die: {len(WAYS) + 1 - bad} of {len(WAYS) + 1} as they should")
+        with open(os.path.join(d, "t.lych"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('test "" { exit(0) }\n')
+        r = subprocess.run([lychee, "test", "t.lych"], cwd=d, capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:
+            bad += 1
+            print("FAIL a test without a name that ends the program with code 0 counts as passed")
+    print(f"tests that die: {len(WAYS) + 2 - bad} of {len(WAYS) + 2} as they should")
     return bad != 0
 
 

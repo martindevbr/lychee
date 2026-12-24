@@ -651,3 +651,10 @@ test "a text that every match must have" {
 	assert first(re("a{2}b{0}cc"), "aacaacc") == "aacc"
 	assert regex_replace(re("(\\d+) kg"), "1 g, 2 kg, 33 kg", "$1") == "1 g, 2, 33"
 }
+
+test "the edge of a word beside a byte that is no letter" {
+	broken := "B" + str([byte(0x80)])
+	assert regex_match(regex_compile("\\bé")?, broken + "é")
+	assert !regex_match(regex_compile("\\Bé")?, broken + "é")
+	assert !regex_match(regex_compile("\\b$")?, broken)
+}

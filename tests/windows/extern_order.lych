@@ -1,0 +1,66 @@
+// What an `extern` function gets while other arguments of the same call change or drop where it comes from.
+// Run with: lychee test tests/windows/extern_order.lych
+
+// How many bytes at p and q are the same, of n.
+extern "ntdll.dll" "RtlCompareMemory" fn same(p ptr, q ptr, n int) int
+extern "kernel32.dll" "Sleep" fn nap(ms int)
+
+struct Box {
+	items []byte
+	name str
+}
+
+// Writes over what was freed.
+fn churn() int {
+	xs := make([]str, 0)
+	for i in 0..60 { append(xs, repeat("Z", i * 7 % 200 + 1)) }
+	return len(xs) - 55
+}
+
+fn grow(b []byte, n int) int {
+	for i in 0..n { append(b, byte(i & 127)) }
+	return churn()
+}
+
+fn swap(x Box) int {
+	x.items = make([]byte, 9, byte(1))
+	x.name = "other ${len(x.items)}"
+	return churn()
+}
+
+fn drop(m map[str][]byte) int {
+	delete(m, "k")
+	return churn()
+}
+
+fn raw(n int) []byte {
+	out := make([]byte, 0)
+	for i in 0..n { append(out, byte((i * 7 + n) & 255)) }
+	return out
+}
+
+fn text(n int) str { return repeat("ab${n}", 9) }
+
+test "arguments that change the ones before them" {
+	for r in 0..2000 {
+		n := r % 90 + 5
+		b := raw(n)
+		assert same(b, raw(n), grow(b, r % 300)) == 5
+		assert same(text(n), "a" + text(n)[1..], churn()) == 5
+		assert same(raw(n)[1..], raw(n)[1..], churn() - 1) == 4
+		x := Box{items: raw(n), name: text(n)}
+		assert same(x.items, raw(n), swap(x)) == 5
+		x.name = text(n)
+		assert same(x.name, text(n), swap(x)) == 5
+		m := make(map[str][]byte)
+		m["k"] = raw(n)
+		assert same(m["k"] or [], raw(n), drop(m)) == 5
+	}
+}
+
+// The room for what the system is told about the code of a program must not be a text of the program.
+test "a text of 32 points stays what it is" {
+	nap(0)
+	line := "................................"
+	assert len(replace(line, ".", "")) == 0
+}
