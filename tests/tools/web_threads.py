@@ -21,6 +21,7 @@ import os
 import random
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -590,6 +591,18 @@ class Conn(http.client.HTTPConnection):
                 Conn.again += 1
 
 
+def free_port(port):
+    """This port or one after it. On Linux two sites may listen on the same one and then share the connections, so
+    two runs of this test side by side would each get requests of the other."""
+    while True:
+        with socket.socket() as s:
+            try:
+                s.bind(("127.0.0.1", port))
+                return port
+            except OSError:
+                port += 1
+
+
 class Run:
     def __init__(self, port, seed, ops, clients):
         self.port, self.seed, self.ops, self.clients = port, seed, ops, clients
@@ -801,7 +814,7 @@ def one(tmp, exe, seed, ops, clients, kill=False):
     for f in ("site.db", "site.db-wal", "other.db", "other.db-wal"):
         if os.path.exists(os.path.join(tmp, f)):
             os.remove(os.path.join(tmp, f))
-    port = 20000 + (os.getpid() * 7 + seed) % 9000
+    port = free_port(20000 + (os.getpid() * 97 + seed) % 9000)
     env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
     errors = open(os.path.join(tmp, "errors.txt"), "w+", encoding="utf-8", errors="replace")
     p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=errors, text=True, preexec_fn=children.WITH_ME)
@@ -923,7 +936,7 @@ def sites(tmp, env, n):
         subprocess.run([LYCHEE, "build", os.path.join(db_model.ROOT, "examples", source), "-o", exe], env=env, check=True, stdout=subprocess.DEVNULL)
         cwd = os.path.join(tmp, name + "-files")
         os.mkdir(cwd)
-        port = 29000 + os.getpid() % 3000 + len(name)
+        port = free_port(29000 + os.getpid() % 3000 + len(name))
         with open(os.path.join(cwd, "log"), "w+", encoding="utf-8", errors="replace") as log:
             p = subprocess.Popen([exe, str(port)], cwd=cwd, env=dict(env, LYCHEE_HOST="127.0.0.1", SITE="http://127.0.0.1:%d" % port), stdout=log, stderr=log, preexec_fn=children.WITH_ME)
             try:
@@ -1159,7 +1172,7 @@ def errors(tmp, exe, seed, a):
     for f in ("site.db", "site.db-wal", "other.db", "other.db-wal"):
         if os.path.exists(os.path.join(tmp, f)):
             os.remove(os.path.join(tmp, f))
-    port = 20000 + (os.getpid() * 7 + seed) % 9000
+    port = free_port(20000 + (os.getpid() * 97 + seed) % 9000)
     env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
     log = open(os.path.join(tmp, "errors.txt"), "w+", encoding="utf-8", errors="replace")
     out, starts, walked, ends = [], 0, set(), 0
