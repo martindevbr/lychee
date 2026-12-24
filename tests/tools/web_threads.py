@@ -59,6 +59,7 @@ BREAKS = {
     "next-use": ("db_share", "	if __ld(s + __DB_S_USE) != use {\n", "	if false {\n"),
     "over": ("db_share", "	if !quiet && __ld(s + __DB_S_OPEN) != 0 { over = false }\n", ""),
     "let-go": ("web_many", "fn __web_not_now() Response {\n	__db_group_end(false)\n", "fn __web_not_now() Response {\n"),
+    "one-wait": ("db_again", "	if before != 0 {\n", "	if false {\n"),
     "follow": ("db_share", "	while db.main == none && __db_follow(db) { db.main = __db_main_of(db) }\n", ""),
     "unsure": ("web_many", "	if unsure != 0 {", "	if false {"),
 }
@@ -105,6 +106,12 @@ fn handle(req Request, app App) !Response {
 	if req.path == "/walked" {
 		println("W${db_walked()}")
 		flush()
+		return Response{status: 200, body: "ok"}
+	}
+	if req.path == "/end" {
+		// What an error of the disk does to each of the two.
+		db_end(app.db)
+		db_end(app.other)
 		return Response{status: 200, body: "ok"}
 	}
 	if req.path == "/stop" {
@@ -396,6 +403,22 @@ fn main() ! {
 	while db_word(2) == 0 && time_ms() - from < 3000 { sleep(1) }
 	if db_word(2) == 0 {
 		println("WRONG db_open waits for the turn of a database that is over")
+		bad += 1
+	}
+	// The disk closes two databases, three times: each comes back at once, twice, and then waits, whatever the
+	// other one does.
+	one := db_open("${path}-one")?
+	two := db_open("${path}-two")?
+	db_get(one, "a")
+	db_get(two, "a")
+	came := ""
+	for i in 0..3 {
+		db_end(one)
+		db_end(two)
+		came = "${came}${db_back(one)}${db_back(two)}"
+	}
+	if came != "000011" {
+		println("WRONG two databases that come back: ${came}")
 		bad += 1
 	}
 	println("rules, ${bad} wrong")
@@ -1004,6 +1027,8 @@ def hurt(run, ask, tmp, a):
     run.go(False)
     if a.disk == "refuses":
         ask("/fail/7/%d" % (secs * 1000))
+        # Both databases are over, also when the clients would have met the error in one alone.
+        ask("/end")
     else:
         with open(ballast, "wb", 0) as f:
             try:
@@ -1068,7 +1093,9 @@ def errors(tmp, exe, seed, a):
 
     def tried():
         with open(log.name, encoding="utf-8", errors="replace") as f:
-            return f.read().count("was closed by an error of the system")
+            said = f.read()
+        # Each database waits for itself.
+        return max(said.count("web_serve: %s was closed by an error of the system" % x) for x in ("site.db", "other.db"))
 
     def start():
         p = subprocess.Popen([exe, str(port)], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=log, text=True, preexec_fn=children.WITH_ME)
@@ -1095,7 +1122,7 @@ def errors(tmp, exe, seed, a):
                 alive = comes_back(ask, 70)
                 # At once, after 1, 2 and 4 seconds, and the one that finds the disk well again.
                 if a.disk != "breaks" and tried() - before > 6:
-                    run.wrong.append("%d tries to open a database in %d s" % (tried() - before, took))
+                    run.wrong.append("%d tries to open one database in %d s" % (tried() - before, took))
             elif kind in (5, 6):
                 ask("/deep-near")
             else:
@@ -1130,7 +1157,10 @@ def errors(tmp, exe, seed, a):
             run.wrong.insert(0, "in turn %d, %s" % (turn, what if kind < 5 else "the stack ends"))
             break
     try:
-        ask("/stop")
+        if ask("/stop") != "ok" and os.name != "nt":
+            # A site whose database is over answers 503 to this too. The signal shows whether a thread is stuck.
+            run.wrong.append("it did not take /stop")
+            p.terminate()
         out.append(p.communicate(timeout=60)[0])
     except Exception as e:
         p.kill()

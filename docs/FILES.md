@@ -272,7 +272,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
 | db | 430 | Embedded database in one file, with a write-ahead log |
-| db_again | 150 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
+| db_again | 160 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
 | db_aside | 400 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
