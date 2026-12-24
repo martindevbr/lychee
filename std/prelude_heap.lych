@@ -250,7 +250,7 @@ fn __block(n int) int {
 	c := __class(n)
 	if __free_lists == 0 { __free_lists = __chunk(512) }
 	slot := __free_lists + c * 8
-	b := __ld(slot)
+	b := __ld(__cyc_ask(slot, c))
 	if b != 0 {
 		__st(slot, __ld(__free_after(b)))
 		__st(b, c << 56)
@@ -262,7 +262,7 @@ fn __block(n int) int {
 		return b
 	}
 	if __cyc_point(n) > __LARGE { b = __large(n) }
-	if b != 0 { c = __LARGE_CLASS } else { b = __chunk(__class_size(c)) }
+	if b != 0 { c = __LARGE_CLASS } else { b = __cyc_apart(__chunk(__class_size(c))) }
 	__st(b, c << 56)
 	return b
 }

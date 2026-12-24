@@ -242,23 +242,38 @@ fn __cyc_drop(s int, q int, c int) {
 
 // ---- a few objects ----
 
-// An object of a page picked at random, or 0.
-fn __cyc_pick(s int) int {
-	n := __ld(s + __CS_PAGES + 8)
-	if n == 0 { return 0 }
+// A number from 0 to below n, picked at random.
+fn __cyc_random(s int, n int) int {
 	x := __ld(s + __CS_SEED)
 	x = x ^ (x << 13)
 	x = x ^ ((x >> 7) & 144115188075855871)
 	x = x ^ (x << 17)
 	__st(s + __CS_SEED, x)
-	page := __ld(__ld(s + __CS_PAGES) + ((x >> 8) & 1099511627775) % n * 8)
-	end := __cyc_page_end(page)
-	from := page + ((x >> 48) & (__PAGE - 1))
-	b := page + 128
-	while b < end {
-		h := __ld(b)
-		if b >= from && __cyc_can(h) { return b + 8 }
-		b += __class_size((h >> 56) & 255)
+	return ((x >> 8) & 1099511627775) % n
+}
+
+// An object picked at random, in turns from a page and from the blocks outside of them, or 0 when
+// there was none at a few places.
+fn __cyc_pick(s int) int {
+	pages := __ld(s + __CS_PAGES + 8)
+	apart := __ld(s + __CS_APART + 8)
+	for turn in 0..16 {
+		if turn & 1 != 0 {
+			if apart == 0 { continue }
+			b := __ld(__ld(s + __CS_APART) + __cyc_random(s, apart) * 8)
+			if __cyc_can(__ld(b)) { return b + 8 }
+			continue
+		}
+		if pages == 0 { continue }
+		page := __ld(__ld(s + __CS_PAGES) + __cyc_random(s, pages) * 8)
+		end := __cyc_page_end(page)
+		from := page + __cyc_random(s, __PAGE)
+		b := page + 128
+		while b < end {
+			h := __ld(b)
+			if b >= from && __cyc_can(h) { return b + 8 }
+			b += __class_size((h >> 56) & 255)
+		}
 	}
 	return 0
 }

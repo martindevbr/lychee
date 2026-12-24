@@ -95,7 +95,7 @@ def variant(base, name, pace, plant=None):
             f.write(text.replace(old, new))
 
     step, early, whole = pace
-    edit(FIRST, "\t\tunits := min(max(given - __ld(s + __CS_SEEN), 1024) >> (1 - __ld(s + __CS_SIGN)), 32768)\n", f"\t\tunits := {step}\n")
+    edit(FIRST, "\t\tunits := max(given - __ld(s + __CS_SEEN), 1024) >> (1 - __ld(s + __CS_SIGN))\n", f"\t\tunits := {step}\n")
     # With small steps object by object, and what is not one takes no time: the heap is mostly the model.
     if step < 100:
         edit(SEARCH, "if __heap_object(at) == -2 && at <", "if __heap_object(at) == -3 && at <", 2)

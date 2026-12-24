@@ -75,7 +75,13 @@ const __CS_SIGN = 1120
 const __CS_SEEN = 1128
 // Objects of the program when the search began
 const __CS_LIVE = 1136
-const __CS_SIZE = 1144
+// Blocks that lie in no page, but for the large ones, which hold lists alone; how many there were when
+// the search began; and while that list grows 1, and the block that it asked for
+const __CS_APART = 1144
+const __CS_APARTS = 1168
+const __CS_GROWS = 1176
+const __CS_ASKED = 1184
+const __CS_SIZE = 1192
 
 // Whether some type of the program can form cycles. The compiler puts the answer here.
 fn __cyclic() bool {
@@ -105,7 +111,8 @@ fn __cyc_much() int {
 fn __cyc_start() int {
 	s := __cyc_state()
 	if s != 0 { return s }
-	s = __raw(__CS_SIZE)
+	// Not a block: it is never given back.
+	s = __chunk(__CS_SIZE)
 	__cyc_keep(s)
 	__st(s + __CS_DUE, __cyc_little())
 	__st(s + __CS_FULL, __cyc_much())
@@ -154,7 +161,7 @@ fn __cyc_pass(n int) {
 	if __ld(s + __CS_BUSY) != 0 { return }
 	if __ld(s + __CS_STEP) != 0 {
 		__st(s + __CS_BUSY, 1)
-		units := min(max(given - __ld(s + __CS_SEEN), 1024) >> (1 - __ld(s + __CS_SIGN)), 32768)
+		units := max(given - __ld(s + __CS_SEEN), 1024) >> (1 - __ld(s + __CS_SIGN))
 		__st(s + __CS_SEEN, given)
 		__cyc_work(s, units)
 		__st(s + __CS_BUSY, 0)
@@ -215,6 +222,41 @@ fn __cyc_again(n int) int {
 		if s != 0 { __st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + n) }
 	}
 	return n
+}
+
+// The heap looks for a free block of class c at slot. One that lies in no page is handed out again by
+// itself, not with a page (__cyc_again), so it is counted here.
+fn __cyc_ask(slot int, c int) int {
+	if __cyclic() {
+		s := __cyc_state()
+		if c > __PAGED && s != 0 && __ld(slot) != 0 {
+			__st(s + __CS_GIVEN, __ld(s + __CS_GIVEN) + __class_size(c))
+			__cyc_pass(0)
+		}
+	}
+	return slot
+}
+
+// The heap made a block of 1 KB or more, whose header is at b. An object with so many fields may be part
+// of a cycle that has no other.
+fn __cyc_apart(b int) int {
+	if __cyclic() {
+		s := __cyc_start()
+		list := s + __CS_APART
+		if __ld(s + __CS_GROWS) != 0 {
+			__st(s + __CS_ASKED, b)
+			return b
+		}
+		if __ld(list + 8) + 2 > __ld(list + 16) {
+			__st(s + __CS_GROWS, 1)
+			__cyc_room(list, __ld(list + 8))
+			__st(s + __CS_GROWS, 0)
+			if __ld(s + __CS_ASKED) != 0 { __cyc_push(list, __ld(s + __CS_ASKED)) }
+			__st(s + __CS_ASKED, 0)
+		}
+		__cyc_push(list, b)
+	}
+	return b
 }
 
 // Whether a search is under way.
@@ -312,7 +354,14 @@ fn __cyc_walk(s int) int {
 		if p != 0 && __cyc_can(__ld(p - 8)) { return p }
 		return -1
 	}
-	if k >= __ld(s + __CS_LAST) { return 0 }
+	if k >= __ld(s + __CS_LAST) {
+		k -= __ld(s + __CS_LAST)
+		if k >= __ld(s + __CS_APARTS) { return 0 }
+		__st(s + __CS_AT, __ld(s + __CS_AT) + 1)
+		b := __ld(__ld(s + __CS_APART) + k * 8)
+		if __cyc_can(__ld(b)) { return b + 8 }
+		return -1
+	}
 	page := __ld(__ld(s + __CS_PAGES) + k * 8)
 	b := max(__ld(s + __CS_BLOCK), page + 128)
 	end := __cyc_page_end(page)

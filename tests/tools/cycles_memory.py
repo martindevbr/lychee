@@ -4,7 +4,7 @@
 
 Each program makes groups of objects that only refer to each other, one after the other, about --mb
 megabytes in all, and keeps none. The peak of its memory has to stay below a limit that is far below
-that: 260 MB, or six groups when they are larger (std/prelude_cycles.lych waits until the heap has
+that: 200 MB and eight groups (std/prelude_cycles.lych waits until the heap has
 grown by 64 MB when a few objects picked at random show no sign, and a group is only found when it is
 whole). The last column is the same without the collector, which must be above the limit: else the test
 would say nothing.
@@ -76,7 +76,7 @@ fn group(n int) {
 	last.by[-1] = first
 }
 """),
-    "function values": (100, """struct Node {
+    "function values": (180, """struct Node {
 	id int
 	calls []fn() int
 }
@@ -124,10 +124,10 @@ fn group(n int) {
 }
 
 fn group(n int) {
-	first := Node{data: make([]int, 2500)}
+	first := Node{data: make([]int, 2500, 1)}
 	last := first
 	for i in 1..n {
-		x := Node{id: i, data: make([]int, 2500)}
+		x := Node{id: i, data: make([]int, 2500, 1)}
 		last.next = x
 		last = x
 	}
@@ -141,10 +141,10 @@ fn group(n int) {
 }
 
 fn group(n int) {
-	first := Node{data: make([]int, 150000)}
+	first := Node{data: make([]int, 150000, 1)}
 	last := first
 	for i in 1..n {
-		x := Node{id: i, data: make([]int, 150000)}
+		x := Node{id: i, data: make([]int, 150000, 1)}
 		last.next = x
 		last = x
 	}
@@ -239,7 +239,7 @@ def main():
                 exes.append(exe)
             for n in GROUPS:
                 one = n * size / 1e6
-                limit = max(260, 6 * one)
+                limit = 200 + 8 * one
                 # Enough to be far above the limit without the collector.
                 times = int(max(a.mb, 2.5 * limit) / one) + 1
                 if one * times > 4000:

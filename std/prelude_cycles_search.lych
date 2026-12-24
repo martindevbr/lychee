@@ -52,6 +52,7 @@ fn __cyc_begin(s int, sign int) {
 	for w in [__CS_MET, __CS_USED, __CS_FREED] { __st(s + w, 0) }
 	last := __ld(s + __CS_PAGES + 8)
 	__st(s + __CS_LAST, last)
+	__st(s + __CS_APARTS, __ld(s + __CS_APART + 8))
 	base := 1 << 62
 	for k in 0..last { base = min(base, __ld(__ld(s + __CS_PAGES) + k * 8)) }
 	__st(s + __CS_BASE, base)
@@ -244,8 +245,13 @@ fn __cyc_held(s int) bool {
 	seen := s + __CS_OPEN
 	for _ in 0..64 {
 		p := __cyc_pick(s)
+		// Hardly any object at many places says nothing about those that there are.
+		if p == 0 {
+			unknown = 64
+			break
+		}
 		from := __ld(seen + 8)
-		held := p == 0
+		held := false
 		while p != 0 && steps > 0 {
 			steps -= 1
 			e := __cyc_entry(s, p)
