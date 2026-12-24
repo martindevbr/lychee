@@ -395,8 +395,10 @@ class Fn:
         self.stepc = f"{i} += 1\n"
         more, body = f"{i} < len({l})", []
         for _ in range(self.ch(1, 2, 2)):
+            outer, cond = list(self.loc), self.ex('bool', 1)
             inside = self.block(2, self.ch(0, 0, 1)) + [('s', f"{i} += 1")]
-            body.append(('loop', f"while {more} && {self.ex('bool', 1)}", inside))
+            body.append(('loop', f"while {more} && {cond}", inside))
+            self.loc = outer
             body.append(('s', self.ch(f"{v} += 1", f"append(out, {i})", f"{v} = {i} - {v}", f"{v} = max({v}, {i})")))
         body.append(('s', f"{i} += 1"))
         self.loc, self.idx, self.stepc = saved
