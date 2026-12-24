@@ -243,7 +243,6 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | xtensa/legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
 | xtensa/stubs | 260 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | xtensa/xtensa | 290 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
-| zz_loop | 10 | temporary: compiles a program many times, for profiles |
 
 | `std/` | Lines | What it is |
 |---|---|---|
