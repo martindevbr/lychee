@@ -1069,7 +1069,7 @@ http_pieces(type str, c chan str) Response    an answer whose body is what comes
 http_gone(req Request) chan int          closes when the client has left, or has its whole answer
 ```
 
-`http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor (on Windows four, and more as connections come), answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
+`http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor (on Windows four, and more as connections come), answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument (a copy may end with its worker after a second of rest, so keep caches in it only for speed, and counters in a thread, a database or shared memory); channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
 
 ```
 fn handle(req Request) !Response {
