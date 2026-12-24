@@ -10,7 +10,7 @@ memory, behind which nothing can be read: a program that looks further stops wit
 is an error here. With --plant N a fault is written into the lists' contents of one way, to see
 that a difference is found.
 
-A third of the loops is about what a program for vectors may forget, because it does not need it itself:
+Nearly half of the loops are about what a program for vectors may forget, because it does not need it itself:
 checked operations whose result nobody reads, sums that nobody reads and that overflow at any lane,
 bytes of the last turn and of the one before it that are read behind the loop, and flags that compare
 with the turn before; several of them in one loop.
@@ -19,7 +19,8 @@ with the turn before; several of them in one loop.
     alone   no other pass for loops     off    without this pass; the others are compared with it
     check   the interpreter that checks memory     wasm   WebAssembly in node     arm   Linux on ARM64
 
-It counts the loops that became vectors, and fails when they are few.
+For every way it counts the loops that the pass took there, and fails when they are few. The interpreter
+and WebAssembly have no such vectors: they say what the loops as written give.
 """
 import argparse
 import os
@@ -30,7 +31,10 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-OPT = {"usual": "", "avx": "avx", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,sums,vectors,floats", "off": "bytes", "check": "", "wasm": "", "arm": ""}
+# The pass runs only when it is asked for (compiler/back/back.lych), and not without `sums`.
+OPT = {"usual": "+bytes", "avx": "avx,+bytes", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats,+bytes", "off": "", "check": "", "wasm": "", "arm": "+bytes"}
+# These run every loop as it was written, to compare with.
+PLAIN = {"off", "none", "check", "wasm"}
 FIRST = ["'a'", "'b'", "' '", "0", "9", "10", "32", "48", "57", "97", "122", "127", "128", "200", "255"]
 
 
@@ -45,7 +49,7 @@ class Gen:
         self.two = rng.random() < 0.2
         # Loops as people write them: one or two short statements that nearly always become vectors.
         self.plain = rng.random() < 0.45
-        self.owed = rng.random() < 0.35
+        self.owed = rng.random() < 0.45
 
     def index(self, store=False):
         r = self.r
@@ -161,7 +165,7 @@ class Gen:
         x = self.item
         out = []
         for _ in range(r.choice([1, 2, 2, 3])):
-            k = r.randint(0, 13)
+            k = r.randint(0, 16)
             if k < 3:
                 out.append("u = big %s int(%s)" % (r.choice("+-"), x()))
             elif k == 3:
@@ -170,7 +174,7 @@ class Gen:
                 out.append("t += %s" % r.choice(["1", "int(%s)" % x(), "int(%s)" % x()]))
             elif k == 6:
                 out.append("if %s { t += int(%s) }" % (self.cond(0), x()))
-            elif k == 7:
+            elif k == 7 or k > 13:
                 out.append("f0 = %s %s %s" % (x(), r.choice(["==", "!=", "<", ">="]), r.choice(["last", "last2"])))
             elif k == 8:
                 out.append("if %s == %s { f1 = false } else { f1 = true }" % (x(), r.choice(["last", "last2"])))
@@ -349,7 +353,8 @@ def main():
     a = ap.parse_args()
     work = os.path.join(ROOT, "target", "fuzz_bytes")
     os.makedirs(work, exist_ok=True)
-    vectors = bad = calls = stopped = 0
+    bad = calls = stopped = 0
+    took = {}
     for start in range(0, a.cases, a.batch):
         rng = random.Random(a.seed * 1000003 + start)
         path = os.path.join(work, "b%d-%d.lych" % (a.seed, start))
@@ -369,7 +374,7 @@ def main():
             elif way == "arm":
                 import arm
                 exe = os.path.join(work, "b%d.arm" % a.seed)
-                err = arm.build(path, exe, "linux-arm64", opt="")
+                err = arm.build(path, exe, "linux-arm64", opt=OPT["arm"])
                 if err:
                     sys.exit(err)
                 code, out = arm.run([*arm.simulator(), exe])
@@ -380,9 +385,12 @@ def main():
                 print("%s, %s: ended with %d\n%s" % (path, way, code, out[-900:]))
                 sys.exit(1)
             outs.append(out.splitlines())
-        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace", timeout=300).stdout
-        parts = re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S)
-        vectors += sum("\n    vectors 0:" in x for x in parts)
+        for way in ways:
+            if way in PLAIN:
+                continue
+            target = ["--target", "linux-arm64"] if way == "arm" else []
+            code = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", timeout=300, env={**os.environ, "LYCHEE_OPT": OPT[way]}).stdout
+            took[way] = took.get(way, 0) + sum("\n    vectors 0:" in x for x in re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S))
         calls += len(outs[0])
         stopped += sum(not l.endswith(" -") for l in outs[0])
         for k, o in enumerate(outs[1:], 1):
@@ -397,9 +405,10 @@ def main():
                         sys.exit(1)
         if not a.keep and not differs:
             os.remove(path)
-    print("seed %d: %d loops, %d with vectors, %d calls, %d of them stopped with an error: %s" % (a.seed, a.cases, vectors, calls, stopped, "all the same" if not bad else "%d differ" % bad))
-    if a.cases >= 200 and vectors * 8 < a.cases and not set(ways) & {"wasm"}:
-        sys.exit("too few with vectors")
+    print("seed %d: %d loops, with vectors %s, %d calls each way, %d of them stopped with an error: %s" % (a.seed, a.cases, ", ".join("%d %s" % (n, w) for w, n in took.items()) or "none", calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    for way, n in took.items():
+        if a.cases >= 200 and n * 8 < a.cases:
+            sys.exit("too few with vectors: " + way)
     sys.exit(bad > 0)
 
 

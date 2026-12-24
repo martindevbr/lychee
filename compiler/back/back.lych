@@ -61,7 +61,8 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 	off := split(env("LYCHEE_OPT") or "", ",")
 	o := opt.opts(env("LYCHEE_OPT") or "")
 	o.vectors = o.sums && !contains(off, "vectors")
-	o.bytes = o.sums && !contains(off, "bytes")
+	// Not by itself: some loops came out wrong in 0.33.0. "+bytes" is for its tests.
+	o.bytes = o.sums && contains(off, "+bytes")
 	o.floats = o.sums && !contains(off, "floats")
 	o.ints = o.floats
 	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
