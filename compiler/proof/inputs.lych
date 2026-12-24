@@ -28,6 +28,8 @@ const PI_WORDS = 40
 const PI_GAP = 24
 // The longest one that a test on the way to the loop may ask for.
 const PI_FORCED = 1200
+// Pairs of a number that turns begin with and an element, at most.
+const PI_PAIRS = 260
 
 struct Inputs {
 	x Facts
@@ -62,6 +64,12 @@ struct Inputs {
 	again bool
 	// the numbers for those elements
 	other int
+	// What turns begin with, by register and number, and elements: every pair of them is tried in turn on whole
+	// groups. `pair` is the next one, or -1 for a choice at random.
+	starts [][]int
+	all_same []int
+	next_pair int
+	pair int
 
 	// how often a choice failed at each of the known things
 	failed []int
@@ -109,6 +117,7 @@ fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 		}
 	}
 	_compared(s)
+	_pairs(s)
 	for k in s.known {
 		for v in [k.a, k.b] {
 			if !ir.is_reg(v) && !contains(s.near, v) { append(s.near, v) }
@@ -116,6 +125,34 @@ fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 		}
 	}
 	return s
+}
+
+// Makes the list of pairs, for registers that go from turn to turn and are compared with something.
+fn _pairs(s Inputs) {
+	for r in s.carried {
+		if contains(s.places, r) || !has(s.limits, r) { continue }
+		some := [-1, 2, 256]
+		for k in s.limits[r] {
+			for by in [0, -1, 1, -20, -40] {
+				v := wrapping_add(k, by)
+				if !contains(some, v) { append(some, v) }
+			}
+		}
+		for v in some { append(s.starts, [r, v]) }
+	}
+	low := map(s.wanted, k => k & 255)
+	if s.size == 8 { low = s.wanted[..] }
+	append(low, 7)
+	for k, v in low {
+		for x in [v, v - 1, v + 1, v + (low[(k + 1) % len(low)] - v) / 2] {
+			if len(s.all_same) < 16 && !contains(s.all_same, x) { append(s.all_same, x) }
+		}
+	}
+}
+
+// How many pairs are tried, each up to three times.
+fn pairs(s Inputs) int {
+	return min(3 * len(s.starts) * len(s.all_same), PI_PAIRS)
 }
 
 // Finds what the loop compares its elements and its carried registers with.
@@ -142,6 +179,11 @@ fn _compared(s Inputs) {
 				k := [i.b, i.a][side]
 				if !ir.is_reg(v) || ir.is_reg(k) { continue }
 				r := ir.num(v)
+				if !loaded[r] || contains(s.carried, r) {
+					some := s.limits[r] or []
+					append(some, k)
+					s.limits[r] = some
+				}
 				if loaded[r] {
 					for _ in 0..6 {
 						m := made[r] or break
@@ -153,10 +195,6 @@ fn _compared(s Inputs) {
 						if m.sub == ir.IB_SHR || m.sub == ir.IB_SAR { k = k << (m.b & 63) }
 					}
 					append(s.wanted, k)
-				} else {
-					some := s.limits[r] or []
-					append(some, k)
-					s.limits[r] = some
 				}
 			}
 		}
@@ -333,6 +371,15 @@ fn _force(s Inputs, v int, to int, depth int) bool {
 fn made_up(s Inputs) ?Machine {
 	n := s.x.f.nv
 	after := s.seed
+	s.pair = -1
+	s.again = false
+	if s.next_pair < pairs(s) {
+		// Spread over all of them when there are more.
+		s.pair = (s.next_pair * 7919) % (len(s.starts) * len(s.all_same))
+		s.next_pair += 1
+		s.began = s.seed
+		return _made(s, n)
+	}
 	often := 3
 	if len(s.good) > 3 { often = 8 }
 	s.again = len(s.good) > 0 && _toss(s, often) == 0
@@ -368,6 +415,7 @@ fn _made(s Inputs, n int) ?Machine {
 	if k < 2 { usual = [0, 1, 15, 17, 31, 33, 47, 49][dice(s, 8)] % most }
 	// Whole groups: turns behind the vectors may hide what went wrong in them.
 	if k > 5 { usual = most / 16 * 4 * [1, 2, 2, 3, 3, 4, 4, 4][dice(s, 8)] + dice(s, 2) }
+	if s.pair >= 0 { usual = most / 16 * 4 * (2 + dice(s, 3)) + int(dice(s, 4) == 0) }
 	s.lens = [usual, usual, usual, usual, max(usual - dice(s, 20), 0), dice(s, most)]
 	// Most choices fail at something that is known; then one side of it is chosen again.
 	left := 16
@@ -412,8 +460,9 @@ fn _made(s Inputs, n int) ?Machine {
 			if contains(s.places, r) {
 				s.value[r] = _start(s) + (s.x.first[r] or 0)
 			} else if len(limits) > 0 && dice(s, 4) != 0 {
-				// So that turns lead over what it is compared with.
-				s.value[r] = wrapping_sub(one_of(s, limits), [0, 0, 1, dice(s, 12), dice(s, 200), -1][dice(s, 6)])
+				// So that turns lead over what it is compared with, at once or after the 16 that a loop with an
+				// early end makes first.
+				s.value[r] = wrapping_sub(one_of(s, limits), [0, 1, dice(s, 12), 16 + dice(s, 40), 16 + dice(s, 40), dice(s, 200), -1][dice(s, 7)])
 			} else if len(s.near) > 0 && dice(s, 2) == 0 {
 				s.value[r] = wrapping_sub(one_of(s, s.near), dice(s, 30))
 			} else if contains(s.summed, r) && dice(s, 4) == 0 {
@@ -422,6 +471,10 @@ fn _made(s Inputs, n int) ?Machine {
 				s.value[r] = _int(s)
 			}
 		}
+	}
+	if s.pair >= 0 {
+		x := s.starts[s.pair % len(s.starts)]
+		s.value[x[0]] = x[1]
 	}
 	size := (s.top + PI_GAP + 7) & -8
 	m := Machine{regs: s.value[..], mem: make([]byte, size), room: make([]int, size), raw: size}

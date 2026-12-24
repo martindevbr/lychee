@@ -12,7 +12,7 @@ fn dice(s Inputs, n int) int {
 // Whether something happens: seldom, or mostly when the choice is about it.
 fn _chance(s Inputs, scene int) bool {
 	if s.scene == scene { return dice(s, 5) != 0 }
-	return dice(s, 8) == 0
+	return s.pair < 0 && dice(s, 8) == 0
 }
 
 // The same from the other numbers.
@@ -94,6 +94,11 @@ fn _choose(s Inputs, r int) int {
 		}
 		if s.floats && dice(s, 3) == 0 { return _float(s) }
 		if contains(s.summed, r) && _chance(s, PS_FULL) { return _far(s, contains(s.lessened, r)) }
+		if s.pair >= 0 && s.used[r] && !contains(s.places, r) {
+			k := dice(s, 9)
+			if k < 4 { return s.all_same[s.pair / len(s.starts)] }
+			if k < 8 { return dice(s, 256) }
+		}
 		if limits := s.limits[r] {
 			if dice(s, 3) == 0 { return _by_limits(s, limits) }
 		}
@@ -203,6 +208,10 @@ fn _contents(s Inputs, m Machine) {
 		// Lists that agree, but for one place or a few.
 		if dice(s, 5) == 0 { usual = s.scene_byte }
 		mixed := [1, 3, 40, 200, 200][dice(s, 5)]
+		if s.pair >= 0 {
+			usual = s.all_same[s.pair / len(s.starts)]
+			mixed = 1000
+		}
 		// Turns lead over a number when most of them count.
 		if s.scene == PS_STARTS && mixed < 40 { mixed = 60 }
 		// A sum goes over at one element and at none of those behind it, which would stop at the same place.
