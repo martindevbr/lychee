@@ -411,8 +411,10 @@ fn _ask_again(s Inputs) {
 
 // Lets register r begin with a number, unless what is known on the way to the loop says that it cannot.
 fn _begin(s Inputs, r int, to int) {
-	// What the program knows it may know of the register that this one is a copy of.
-	from := _root(s, r)
+	// What the program knows of a place it may know of the register that this one is a copy of. A counter that
+	// begins with the length of a list is one more number.
+	from := r
+	if contains(s.places, r) { from = _root(s, r) }
 	if !any(s.known, k => _depends(s, k.a, r, 0) || _depends(s, k.b, r, 0) || _depends(s, k.a, from, 0) || _depends(s, k.b, from, 0)) {
 		s.value[r] = to
 		return

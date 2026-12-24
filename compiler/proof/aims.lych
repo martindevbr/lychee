@@ -95,9 +95,11 @@ fn planned(s Inputs) int {
 	return pairs(s) + len(s.plans)
 }
 
-// How many pairs are tried, each up to three times.
+// How many pairs are tried: each three times, or more when there are few.
 fn pairs(s Inputs) int {
-	return min(3 * len(s.starts) * len(s.all_same), PI_PAIRS)
+	n := len(s.starts) * len(s.all_same)
+	if n == 0 { return 0 }
+	return min(max(3 * n, 120), PI_PAIRS)
 }
 
 // Finds what the loop compares its elements and its carried registers with.

@@ -160,7 +160,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
-| proof/aims | 190 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
+| proof/aims | 200 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/facts | 220 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
 | proof/inputs | 560 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
 | proof/machine | 200 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
