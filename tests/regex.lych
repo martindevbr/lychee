@@ -1,4 +1,5 @@
 // std/regex. Run with: lychee test tests/regex.lych
+import "std/encoding"
 import "std/regex"
 
 fn re(p str) Regex {
@@ -481,7 +482,13 @@ test "bytes and non-ASCII text" {
 	assert found("\\w+", "año") == "a"
 	assert replaced("é", "été", "e") == "ete"
 	assert found("a\\x00b", "a\0b") == "a\0b"
-	assert found("[\\x80-\\xff]+", "ab" + chr(195) + chr(169) + "cd") == chr(195) + chr(169)
+	// A byte is no letter. 0.36 took these as bytes, and 169 alone would find © now, but not half of é.
+	for bad in ["\\x80", "a\\xe9b", "[\\x80-\\xff]", "[\\x00-\\xff]", "[\\xE9]", "[^\\x80-\\u{ff}]", "(?i)\\xE9"] {
+		e := compile_error(bad)
+		assert contains(e, " is a byte, and patterns work on letters: write the letter itself or \\u{") && contains(e, "[^\\x00-\\x7f]")
+	}
+	assert compile_error("a\\xe9") == "regex: \\xe9 is a byte, and patterns work on letters: write the letter itself or \\u{e9} for the letter with this number, and [^\\x00-\\x7f] for everything beyond ASCII at position 1"
+	assert found("[^\\x00-\\x7f]+", "ab" + "éд漢" + "cd") == "éд漢"
 }
 
 // They were compared byte by byte once, and é and è share the first of theirs.
@@ -507,11 +514,12 @@ test "bytes that are no letters" {
 	// Each is one letter of its own: Latin-1, or a letter cut in the middle.
 	raw := "a" + chr(0xE9) + "b"
 	assert found("a.b", raw) == raw
-	assert found("a\\xe9b", raw) == raw
-	assert found("a\\xe9b", "aéb") == "aéb"
-	assert found("[\\x80-\\xff]", raw) == chr(0xE9)
+	assert found("a\\u{e9}b", "aéb") == "aéb" && !regex_match(re("a\\u{e9}b"), raw)
+	assert found("[^\\x00-\\x7f]", raw) == chr(0xE9)
 	assert !regex_match(re("é"), raw) && !regex_match(re("[é]"), raw)
-	assert !regex_match(re("\\xa9"), "é") && regex_match(re("\\xa9"), "©" + chr(0xA9))
+	assert !regex_match(re("\\u{a9}"), "é") && regex_match(re("\\u{A9}"), "©")
+	// The byte itself in the pattern.
+	assert found("a" + chr(0xE9), raw) == "a" + chr(0xE9)
 	cut := "é"[..1]
 	assert found("..", "x${cut}") == "x" + cut
 	assert texts_of(regex_find_all(re("."), cut + "é" + "é"[1..])) == [cut, "é", "é"[1..]]
@@ -536,6 +544,25 @@ test "any case" {
 	assert found("(?i:a)b", "AB Ab") == "Ab"
 	assert found("(?i)\\x41\\d", "a1") == "a1"
 	assert found("(?i)1_", "1_") == "1_"
+}
+
+test "letters by their number" {
+	assert found("\\u{1F600}", "x😀") == "😀" && found("[\\u{430}-\\u{44f}]+", "Жжук") == "жук"
+	assert found("\\u{41}", "A") == "A" && found("(?i)\\u{c9}", "é") == "é"
+	for bad in ["\\u", "\\u{", "\\u{}", "\\u00e9", "\\u{1234567}", "\\u{xy}", "\\u{41"] { assert contains(compile_error(bad), "needs a number in braces") }
+	assert compile_error("a\\u{110000}") == "regex: \\u{110000} is no letter at position 1"
+	assert compile_error("[\\u{D800}]") == "regex: \\u{D800} is no letter at position 1"
+}
+
+// Classes of many letters are searched by halves, and cases are added once: this took 26 seconds.
+test "a large class many times" {
+	class := make([]byte, 0)
+	for c in 0..1500 { push(class, from_code_points([0x4E00 + 2 * c, 0x400 + c % 80])) }
+	r := re("(?i)[^${str(class)}]{300}z")
+	t := time_ms()
+	assert !regex_match(r, repeat("ш丁é", 700))
+	assert !regex_match(re("(?i)[${str(class)}]{300}z"), repeat("Ш一", 1000))
+	if (env("LYCHEE_INTERP") or "") == "" { assert time_ms() - t < 3000 }
 }
 
 test "edges of words" {

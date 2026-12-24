@@ -7,12 +7,11 @@
 const __RX_RAW = 0x110000
 const __RX_LAST = 0x1100FF
 
-// A class: pairs of the first and the last letter of each range. `not` and `fold` (any case) are for the
-// whole class.
+// A class: pairs of the first and the last letter of each range, in order and apart from each other, and
+// whether it is of all other letters.
 struct RxClass {
 	ranges []int
 	not bool
-	fold bool
 }
 
 // The letter at p, which has a byte of 128 or more there, with the bytes it takes from bit 24 on.
@@ -72,6 +71,8 @@ fn __rx_edge(text str, pos int) bool {
 			c = l & 0xFFFFFF
 			// Bytes that are no part of UTF-8.
 			if at + (l >> 24) != pos { c = __RX_RAW }
+		} else if at + 1 != pos {
+			c = __RX_RAW
 		}
 		before = __rx_in_word(c)
 	}
@@ -101,19 +102,70 @@ fn __rx_cases(c int) []int {
 	return out
 }
 
-fn __rx_in_ranges(ranges []int, c int) bool {
+// The letters beyond ASCII that have another case, each with one other: letter << 32 | other, in order.
+fn __rx_case_pairs() []int {
+	out := make([]int, 0)
+	blocks := [0xB5, 0x250, 0x370, 0x588, 0x1E00, 0x1F00]
 	k := 0
-	while k < len(ranges) {
-		if c >= ranges[k] && c <= ranges[k + 1] { return true }
+	while k < len(blocks) {
+		for c in blocks[k]..blocks[k + 1] {
+			for x in __rx_cases(c) {
+				if x != c { append(out, c << 32 | x) }
+			}
+		}
 		k += 2
 	}
-	return false
+	return out
+}
+
+// The place of the first number in xs, which are in order, that is not below v.
+fn __rx_from(xs []int, v int) int {
+	lo := 0
+	hi := len(xs)
+	while lo < hi {
+		mid := (lo + hi) / 2
+		if xs[mid] < v { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
+// The ranges in order, those that touch as one.
+fn __rx_in_order(ranges []int) []int {
+	keys := make([]int, 0)
+	k := 0
+	while k < len(ranges) {
+		append(keys, ranges[k] << 32 | ranges[k + 1])
+		k += 2
+	}
+	sort_ints(keys)
+	out := make([]int, 0)
+	for key in keys {
+		lo := key >> 32
+		hi := key & 0xFFFFFFFF
+		last := len(out) - 1
+		if last > 0 && lo <= out[last] + 1 {
+			out[last] = max(out[last], hi)
+		} else {
+			append(out, lo)
+			append(out, hi)
+		}
+	}
+	return out
+}
+
+// Whether c is in ranges that are in order, by halves.
+fn __rx_in_ranges(ranges []int, c int) bool {
+	lo := 0
+	hi := len(ranges) / 2
+	while lo < hi {
+		mid := (lo + hi) / 2
+		if ranges[2 * mid + 1] < c { lo = mid + 1 } else { hi = mid }
+	}
+	return 2 * lo < len(ranges) && ranges[2 * lo] <= c
 }
 
 fn __rx_in_class(k RxClass, c int) bool {
-	found := __rx_in_ranges(k.ranges, c)
-	if !found && k.fold { found = any(__rx_cases(c), x => __rx_in_ranges(k.ranges, x)) }
-	return found != k.not
+	return __rx_in_ranges(k.ranges, c) != k.not
 }
 
 // The bytes of a letter.
@@ -130,7 +182,7 @@ fn __rx_class_starts(k RxClass, table []bool, first []bool) {
 	for c in 0..128 {
 		if table[c] { first[c] = true }
 	}
-	if k.not || k.fold {
+	if k.not {
 		for c in 128..256 { first[c] = true }
 		return
 	}
@@ -141,7 +193,7 @@ fn __rx_class_starts(k RxClass, table []bool, first []bool) {
 		i += 2
 		if hi < lo { continue }
 		if hi >= __RX_RAW {
-			for c in max(lo, __RX_RAW)..hi + 1 { first[c & 255] = true }
+			for c in max(lo, __RX_RAW + 128)..hi + 1 { first[c & 255] = true }
 			hi = __RX_RAW - 1
 			if hi < lo { continue }
 		}

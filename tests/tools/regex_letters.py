@@ -70,6 +70,8 @@ SIGNLESS="["+WORD+"]"
 EDGE=f"(?:(?<={SIGNLESS})(?!{SIGNLESS})|(?<!{SIGNLESS})(?={SIGNLESS}))"
 NOEDGE=f"(?!{EDGE})"
 def esc(c): return "\\U%08x"%ord(c) if ord(c)>127 or not c.isalnum() else c
+# From 80 on \\xHH would be a byte, which a pattern refuses.
+def number(b): return b"\\u{%x}"%b if b>127 else b"\\x%02x"%b
 class G:
     def __init__(s,r,nul): s.r=r;s.g=0;s.nul=nul;s.d=0
     def ch(s):
@@ -86,7 +88,7 @@ class G:
             if s.d>5: x=min(x,.55)
             if x<.38: c=s.ch(); return s.lit(c),esc(c),False,False
             if x<.42: b=r.choice(RAWS); return b"(?:"+bytes([b])+b")","(?:"+esc(chr(RAW+b))+")",False,False
-            if x<.45: b=r.choice([0xE9,0x80,0x41,0xC9]); return b"\\x%02x"%b, ("[%s%s]"%(esc(chr(b)),esc(chr(RAW+b))) if b>127 else esc(chr(b))),False,False
+            if x<.45: b=r.choice([0xE9,0x80,0x41,0xC9]); return number(b),esc(chr(b)),False,False
             if x<.49: return b".","(?:.)",False,False
             if x<.65: a,b=s.cls(); return a,b,False,False
             if x<.70:
@@ -115,8 +117,7 @@ class G:
             elif y<.88:
                 k=r.choice("dws"); a+=b"\\"+k.encode(); b+={"d":"0-9","w":"0-9A-Za-z_","s":"\\t-\\r "}[k]
             elif y<.94:
-                l,h=sorted([r.randint(0x70,255),r.randint(0x70,255)]); a+=b"\\x%02x-\\x%02x"%(l,h); b+=esc(chr(l))+"-"+esc(chr(h))
-                if h>127: b+=esc(chr(RAW+max(l,128)))+"-"+esc(chr(RAW+h))
+                l,h=sorted([r.randint(0x70,255),r.randint(0x70,255)]); a+=number(l)+b"-"+number(h); b+=esc(chr(l))+"-"+esc(chr(h))
             else:
                 w=r.choice(RAWS); a+=bytes([w]); b+=esc(chr(RAW+w))
                 # a raw byte must not join what follows

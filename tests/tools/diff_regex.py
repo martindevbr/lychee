@@ -97,8 +97,8 @@ QUANTS = ["*", "+", "?", "*?", "+?", "??", "{0}", "{1}", "{2}", "{0,1}", "{1,2}"
 
 # The letters of the second kind of case. Not k and s, whose other cases in Python (the signs for kelvin and
 # long s) std/regex does not know.
-LETTERS = ["\u00e9", "\u00c9", "\u00e8", "\u00e3", "A", "\u00df", "\u0436", "\u0416", "\u03c3", "\u03a3", "\u03c2", "\u6f22", "\U0001f600", "\u2014", "\u0178", "\u00ff", "\\xe9", "\\xC9"]
-LETTER_CLASSES = ["[\u00e9]", "[^\u00e9]", "[\u00e0-\u00ff]", "[\u00c0-\u00d6x]", "[^\u00e0-\u00ff]", "[a-\u00e9]", "[\u0430-\u044f]", "[\u6f22\U0001f600]", "[^\u0416a]", "[\\xe0-\\xff]", "[\\W\u00e9]", "[^\\W\u00e9]", "[\\w\u00e9]", "[\\D]", "[A-C]"]
+LETTERS = ["\u00e9", "\u00c9", "\u00e8", "\u00e3", "A", "\u00df", "\u0436", "\u0416", "\u03c3", "\u03a3", "\u03c2", "\u6f22", "\U0001f600", "\u2014", "\u0178", "\u00ff", "\\u{e9}", "\\u{C9}"]
+LETTER_CLASSES = ["[\u00e9]", "[^\u00e9]", "[\u00e0-\u00ff]", "[\u00c0-\u00d6x]", "[^\u00e0-\u00ff]", "[a-\u00e9]", "[\u0430-\u044f]", "[\u6f22\U0001f600]", "[^\u0416a]", "[\\u{e0}-\\u{ff}]", "[\\W\u00e9]", "[^\\W\u00e9]", "[\\w\u00e9]", "[\\D]", "[A-C]"]
 FLAGS = ["", "", "", "(?i)", "(?i)", "(?m)", "(?s)", "(?im)", "(?ims)", "(?i)(?m)"]
 LETTER_SOUP = LETTERS + LETTER_CLASSES + ["\\b", "\\B", "(?i:", "(?m:", "(?s:", "(?ms:", "(?i)", ")", ")"]
 
@@ -114,6 +114,11 @@ def written_out(pattern):
         c = pattern[i]
         if c == "\\" and i + 1 < len(pattern):
             e = pattern[i + 1]
+            if e == "u" and pattern[i + 2:i + 3] == "{" and "}" in pattern[i:]:
+                end = pattern.index("}", i)
+                out += "\\U%08x" % int(pattern[i + 3:end], 16)
+                i = end + 1
+                continue
             if e in sets:
                 out += sets[e] if inside else "[" + sets[e] + "]"
             else:

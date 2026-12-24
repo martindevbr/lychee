@@ -22,7 +22,8 @@ abc é .                letters; . is any letter except a newline
 [a-zà-ÿ_]  [^abc]      classes and negated classes; ranges, and \d \w \s \D \W \S inside
 \d \w \s \D \W \S      digits, [A-Za-z0-9_], space \t \n \r \f \v; the capital letters are the opposites
 \b  \B                 the edge of a word; anywhere else
-\n \t \r \f \v \xHH    control characters and a letter by its number, \xe9 for é
+\n \t \r \f \v \xHH    control characters, and an ASCII character by its number: \x41 for A
+\u{e9}                a letter by its number, 1 to 6 hex digits
 \. \\ \( \[ \$ ...     a backslash before any other punctuation gives that character
 ^  $                   start and end of the whole text, with (?m) of each line
 (...)  (?:...)         group with capture, group without capture
@@ -39,12 +40,27 @@ In a class a leading `]` and a leading or trailing `-` are literal, and so is a 
 - `\w`, `\d` and `\s` know ASCII only, as in Go and JavaScript, so that `^\w+$` lets nothing unexpected through. With the letters of Western Europe: `[\wÀ-ÖØ-öø-ÿ]`.
 - `\b` takes every letter beyond ASCII for part of a word, so `\bcaf\b` does not find the start of café, and `\bágua\b` finds água.
 - `(?i)` knows the cases that `lower` and `upper` know: Latin with its accents, Greek, Cyrillic and Armenian. ß stays ß.
-- A byte that is no part of UTF-8 counts as a letter of its own. `.`, `\W` and negated classes match it, and so does its number: `\xe9` matches é and also the single byte E9, `[\x80-\xff]` every such byte.
-- Until 0.36 everything was compared byte by byte: `[é]` also matched è, `.` was one byte of é, and `é+` repeated the last byte only.
+- A byte that is no part of UTF-8 counts as a letter of its own: `.`, `\W`, `\D`, `\S` and negated classes match it, and `[^\x00-\x7f]` finds everything beyond ASCII, such bytes among it.
+- `\x80` to `\xff` are an error, alone, in a class and as the end of a range: they would be bytes, and a pattern has letters. Write the letter itself, `\u{e9}`, or for everything beyond ASCII `[^\x00-\x7f]`.
+
+**Patterns written for 0.36 and before**, which compared bytes, may find something else in a text with letters beyond ASCII:
+
+| Pattern | Text | up to 0.36 | now |
+|---|---|---|---|
+| `[é]` | `è` | matched: they share a byte | no match |
+| `caf.` | `café` | `caf` and half of é | `café` |
+| `^.{4}$` | `café` | no match, 5 bytes | matches, 4 letters |
+| `[^a]` | `é` | half of é | `é` |
+| `\W` | `é` | half of é | `é` |
+| `x*` replaced by `-` | `é` | `-` between the two bytes too | `-é-` |
+| `é+` | `éé` | `é` | `éé` |
+| `[\x80-\xff]` | any | every such byte | an error that says what to write |
+
+Patterns and texts of ASCII give what they gave, and `start` and `end` are bytes as before.
 
 In `regex_replace`, `$0` is the whole match, `$1` to `$9` are groups (nothing when the group does not exist or did not take part) and `$$` is a dollar sign. Every match is replaced, empty ones included: `a*` on `baac` with `-` gives `-b--c-`. `regex_find_all` moves on by one letter after an empty match. `regex_split` returns the text between matches and ignores empty matches.
 
-Compile errors: `regex: missing ) for the group opened at position 3`, `unmatched )`, `nothing to repeat` (a quantifier with nothing before it, after another quantifier, or after `^` or `$`), `missing ]`, `range out of order`, `bad range`, `unknown escape \q`, `trailing backslash`, `\x needs two hex digits`, `unsupported group syntax`, `lookahead is not supported`, `flags belong at the start of the pattern, or in a group as (?i:...)`, `repeat range out of order`, `repeat count too large (limit 1000)`, `groups nested too deeply` (limit 200) and `pattern too large` (limit 100000 instructions, for patterns like `((a{1000}){1000})`). Each ends with `at position N`, counted in bytes from 0.
+Compile errors: `regex: missing ) for the group opened at position 3`, `unmatched )`, `nothing to repeat` (a quantifier with nothing before it, after another quantifier, or after `^` or `$`), `missing ]`, `range out of order`, `bad range`, `unknown escape \q`, `trailing backslash`, `\x needs two hex digits`, `\xe9 is a byte, and patterns work on letters: ...`, `\u needs a number in braces, as \u{e9}`, `\u{110000} is no letter`, `unsupported group syntax`, `lookahead is not supported`, `flags belong at the start of the pattern, or in a group as (?i:...)`, `repeat range out of order`, `repeat count too large (limit 1000)`, `groups nested too deeply` (limit 200) and `pattern too large` (limit 100000 instructions, for patterns like `((a{1000}){1000})`). Each ends with `at position N`, counted in bytes from 0.
 
 **Loops that can match nothing.** When the body of a loop can match the empty text, as in `(a*)*`, `(a|)+` or `(?:a??|b)+`, engines disagree on which of the possible matches to take: Python and Perl leave the loop after an iteration that used no text, JavaScript refuses such an iteration. std/regex cuts the empty iteration off, which gives a match that starts at the leftmost place and is one of the ways the pattern can match there, but its end and its groups can be those of either family or of neither: `(?:[a-c]??)+[^a]` on `acb` gives `acb` as JavaScript does where Python gives `ac`, and `(a*)*` on `b` leaves group 1 without text. Whether there is a match and where it starts are the same everywhere. Write the loop so that its body always uses text when the exact end matters.
 
