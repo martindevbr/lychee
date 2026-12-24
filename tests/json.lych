@@ -445,3 +445,37 @@ test "keys in any order and form, and a text that ends anywhere" {
 		assert false
 	}
 }
+
+struct Sparse { a ?int  b str  c ?Sparse  d []?int  e map[str]?str }
+
+test "json_encode_some leaves out what is none" {
+	v := Sparse{a: none, b: "x\"\":null,", c: Sparse{b: "", a: 5}, d: [none, 1], e: {"k": none, "\"q\"": "v", "z": none}}
+	assert json_encode_some(v) == "{\"b\":\"x\\\"\\\":null,\",\"c\":{\"a\":5,\"b\":\"\",\"d\":[],\"e\":{}},\"d\":[null,1],\"e\":{\"\\\"q\\\"\":\"v\"}}"
+	var n ?int = none
+	assert json_encode_some({"a": n}) == "{}" && json_encode_some(n) == "null" && json_encode_some("a\\") == "\"a\\\\\""
+	assert json_encode_some([JNull, JObj({"a": JNull})]) == "[null,{}]"
+	assert json_decode[Sparse](json_encode_some(v))?.b == v.b
+}
+
+struct Loose { i ?int  s ?str  f ?float }
+
+// What each way of reading says about the text t: "" when it takes it.
+fn refusals(t str) []str {
+	return [error_of(json_parse(t)) or "", error_of(json_decode[Json](t)) or "", error_of(json_decode[Loose]("{\"other\":${t}}")) or ""]
+}
+
+test "what is not JSON is refused, however it is read" {
+	for t in ["01", "-01", "00", "00.5", "[01]", "1.", ".5", "+1", "1e", "\"\t\"", "\"\n\"", "\"long enough for a word\x01\"", "\"\\x\"", "\"long enough \\' for a word\"", "\"\\u12\"", "\"\\u12G4\"", "\"\\\"", "{\"a\t\":1}", "[1,]", "[NaN]"] {
+		for e in refusals(t) { assert e != "" }
+	}
+	for t in ["0", "-0", "0.5", "10", "[0,1]", "1e05", "\"\\/\\b\\f\\n\\r\\t\\\"\\\\\\u00e9\"", "\"\x7f\"", " [ ] "] {
+		for e in refusals(t) { assert e == "" }
+	}
+	assert error_of(json_decode[Loose]("{\"i\":01}")) == "field \"i\": bad number 01 at position 5"
+	assert error_of(json_decode[Loose]("{\"f\":01.5}")) == "field \"f\": bad number 01.5 at position 5"
+	assert error_of(json_parse("[\"a\tb\"]")) == "json: a text needs \\n, \\t or \\u0009 for the character 9 at position 3"
+	assert error_of(json_parse("[\"a\\xb\"]")) == "json: there is no escape \\x at position 3"
+	assert error_of(json_decode[Loose]("{\"s\":\"a\\xb\"}")) != none && error_of(json_decode[Loose]("{\"s\":\"a\nb\"}")) != none
+	// Text of a form is no JSON: a number there may begin with a zero.
+	assert form_decode[Loose]("i=007&f=01.5")?.i == 7
+}

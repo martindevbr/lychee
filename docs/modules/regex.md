@@ -11,6 +11,7 @@ regex_find(re Regex, text str) ?Match   the leftmost match, or none
 regex_find_all(re Regex, text str) []Match
 regex_replace(re Regex, text str, replacement str) str
 regex_split(re Regex, text str) []str
+regex_escape(text str) str              a pattern that matches exactly this text
 ```
 
 `start` and `end` are byte offsets, `text` is `text[start..end]`. `groups[0]` is group 1, and a group that did not take part in the match is "". Groups are numbered by their opening parenthesis.

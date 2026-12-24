@@ -37,10 +37,10 @@ fn __json_part(out []byte, s str, a int, b int) {
 	__st(o, n + m)
 }
 
-// The end of the plain part of the text from i on: a quote, a backslash or the end.
+// The end of the plain part of the text from i on: a quote, a backslash, a character below 32 or the end.
 fn __json_run(s str, i int) int {
 	if i < 0 { __trap("bytes outside of the text", "std/json") }
-	return __json_plain(__buf(__addr(s)), i, len(s), false)
+	return __json_plain(__buf(__addr(s)), i, len(s), true)
 }
 
 // Whether the n bytes at a and at b are the same. Eight bytes may be read at b, and at a when
@@ -140,7 +140,7 @@ fn __json_short_text(r JsonReader) int {
 			x := __ld(p + i)
 			q := x ^ 2459565876494606882
 			b := x ^ 6655295901103053916
-			hit := (((q - 72340172838076673) & (q ^ -1)) | ((b - 72340172838076673) & (b ^ -1))) & -9187201950435737472
+			hit := (((q - 72340172838076673) & (q ^ -1)) | ((b - 72340172838076673) & (b ^ -1)) | ((x - 2314885530818453536) & (x ^ -1))) & -9187201950435737472
 			if hit != 0 {
 				i += __first_byte(hit)
 				if __ldb(p + i) != '"' { return 0 }
@@ -151,7 +151,7 @@ fn __json_short_text(r JsonReader) int {
 		}
 	}
 	while i < n && __ldb(p + i) != '"' {
-		if __ldb(p + i) == '\\' { return 0 }
+		if __ldb(p + i) == '\\' || __ldb(p + i) < 32 { return 0 }
 		i += 1
 	}
 	if i >= n { return 0 }
@@ -187,7 +187,7 @@ fn __json_short_int(r JsonReader) int {
 		v = v * 10 + c - '0'
 		p += 1
 	}
-	if p == first || p - first > 18 || (p < end && (c == '.' || c | 32 == 'e')) { return __JSON_NO_INT }
+	if p == first || p - first > 18 || (p - first > 1 && __ldb(first) == '0') || (p < end && (c == '.' || c | 32 == 'e')) { return __JSON_NO_INT }
 	r.at += p - from
 	if minus { return 0 - v }
 	return v
@@ -213,7 +213,7 @@ fn __json_short(r JsonReader) float {
 		p += 1
 	}
 	digits := p - first
-	if digits == 0 { return 0.0 / 0.0 }
+	if digits == 0 || (digits > 1 && __ldb(first) == '0') { return 0.0 / 0.0 }
 	exp := 0
 	if p < end && c == '.' {
 		p += 1

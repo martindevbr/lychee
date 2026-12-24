@@ -420,6 +420,8 @@ fn __texts(n int, where str) []str {
 
 // append(xs, a, b): adds the elements of more, a list that nobody else has.
 fn __append_all[T](xs []T, more []T) []T {
+	// A list may be added to itself.
+	if __addr(xs) == __addr(more) { more = more[..] }
 	for x in more { append(xs, x) }
 	return xs
 }

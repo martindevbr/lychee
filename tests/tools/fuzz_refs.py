@@ -383,7 +383,7 @@ class Gen:
             use = r.choice([f"{w} := {v}[0]\n{t}remove({v}, 0)\n{t}println({w}.name)",
                             f"for {w} in {v} {{\n{t}\tremove({v}, 0)\n{t}\tprintln({w}.name)\n{t}}}",
                             f"for {w} in {v}[0].kids {{\n{t}\tremove({v}, 0)\n{t}\tprintln({w}.name)\n{t}\tbreak\n{t}}}"])
-            out.append(f"{t}{v} := make([]N, 0)\n{t}append({v}, node(8))\n{t}append({v}[0].kids, node(4))\n{t}append({v}, node(9))\n{t}{use}")
+            out.append(f"{t}{v} := {r.choice(['make([]N, 0)', '[]'])}\n{t}append({v}, node(8))\n{t}append({v}[0].kids, node(4))\n{t}append({v}, node(9))\n{t}{use}")
         elif k == 27:
             # A value from an inner block outlives the local that had it there.
             v, w = self.new("o"), self.new("w")
@@ -419,7 +419,7 @@ class Gen:
             elif k == 2:
                 out.append(f"{t}if len({l}) > 0 {{ {l}[{r.randrange(4)} % len({l})] = {n} }}")
             elif k == 3:
-                out.append(f"{t}grow({l}, {n})")
+                out.append(f"{t}{r.choice([f'grow({l}, {n})', f'grow({l}, {n})', f'if len({l}) < 9 {{ append({l}, {self.lst()}...) }}', f'append({l}, b[..min(1, len(b))]...)'])}")
             elif k == 4:
                 out.append(f"{t}{r.choice(['a = b', 'b = a', 'h.xs = a', 'a = h.xs', 'a = keep(b)', 'b = nodes(4, 3)', f'a = a[..]', 'h.xs = b' if self.captures else f'h = H{{xs: b, last: none, top: {n}}}', 'sort_by(a, x => 0 - x.v)'])}")
             elif k == 5:

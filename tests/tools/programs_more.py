@@ -19,13 +19,13 @@ KIT = [
     "fn good[A, B](x A) Either[A, B] { return Good(x) }",
     "fn bad[A, B](x B) Either[A, B] { return Bad(x) }",
     # Every value for which f does not fail.
-    "fn tries[A, B](xs []A, f fn(A) !B) []B {\n\tout := make([]B, 0)\n\tfor x in xs { append(out, f(x) or continue) }\n\treturn out\n}",
+    "fn tries[A, B](xs []A, f fn(A) !B) []B {\n\tout := []\n\tfor x in xs { append(out, f(x) or continue) }\n\treturn out\n}",
     "fn first_ok[A, B](xs []A, f fn(A) !B) !B {\n\tlast := \"empty\"\n\tfor x in xs {\n\t\tv := f(x) catch e {\n\t\t\tlast = cut(e + last)\n\t\t\tcontinue\n\t\t}\n\t\treturn v\n\t}\n\tfail last\n}",
     "fn sorted_out[A, B](xs []A, f fn(A) !B) []Either[B, str] {\n\tout := make([]Either[B, str], 0)\n\tfor x in xs {\n\t\tv := f(x) catch e {\n\t\t\tappend(out, Bad(e))\n\t\t\tcontinue\n\t\t}\n\t\tappend(out, Good(v))\n\t}\n\treturn out\n}",
     "fn good_of[A, B](e Either[A, B], d A) A {\n\tmatch e {\n\t\tGood(x) { return x }\n\t\tBoth(x, _) { return x }\n\t\telse { return d }\n\t}\n}",
     "fn search[T](xs []T, f fn(T) bool) ?T {\n\tfor x in xs {\n\t\tif f(x) { return x }\n\t}\n\treturn none\n}",
     # All that a channel has, waiting a little at a time.
-    "fn drained[T](c chan T, ms int) []T {\n\tout := make([]T, 0)\n\twhile true {\n\t\tx := recv(c, ms) catch e {\n\t\t\tif e == \"timeout\" && ms > 0 { continue }\n\t\t\treturn out\n\t\t}\n\t\tappend(out, x)\n\t}\n\treturn out\n}",
+    "fn drained[T](c chan T, ms int) []T {\n\tout := []\n\twhile true {\n\t\tx := recv(c, ms) catch e {\n\t\t\tif e == \"timeout\" && ms > 0 { continue }\n\t\t\treturn out\n\t\t}\n\t\tappend(out, x)\n\t}\n\treturn out\n}",
 ]
 
 

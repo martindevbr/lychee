@@ -259,6 +259,7 @@ fn binary(c Ck, op str, l tree.TE, r tree.TE, pos int) tree.TE {
 			return te_at(tree.TeUnary("!", eq), tree.TY_BOOL, pos)
 		}
 		if ok_opt || (tree.tt_intlike(lt) && tree.tt_intlike(rt)) || (lt == tree.TY_BOOL && rt == tree.TY_BOOL) { return te_at(tree.TeBinary(op, l, r), tree.TY_BOOL, pos) }
+		if open_fails(c, l) || open_fails(c, r) { return ck_bad(pos) }
 		if (lt == tree.TY_EMPTY && tree.tt_is_list(tt, rt)) || (rt == tree.TY_EMPTY && tree.tt_is_list(tt, lt)) {
 			list := l
 			if lt == tree.TY_EMPTY { list = r }

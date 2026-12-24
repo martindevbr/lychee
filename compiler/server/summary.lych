@@ -111,7 +111,7 @@ fn quote(s str) str {
 fn sm_const(p syntax.Parsed, e syntax.Expr) str {
 	u := check.cv_expr(check.Conv{ids: p.ids, notes: p.notes}, e)
 	match u.k {
-		UInt(v) { return str(v) }
+		UInt(v) | UChar(v) { return str(v) }
 		UBool(b) { return str(b) }
 		UStr(t) { return quote(t) }
 		else { return "?" }

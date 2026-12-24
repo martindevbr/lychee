@@ -93,6 +93,8 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			at := -1
 			if a := annot { at = type_written(c, a, pos) }
 			c.expect = at
+			is_map := at < 0 && no_pairs(u)
+			if is_map { u = U{k: UList([]), pos: u.pos} }
 			match u.k {
 				ULambda(ns, ts, full, r, fl, eb, body) { c.binding = name }
 				else { }
@@ -108,16 +110,15 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			} else if ty == tree.TY_NONE {
 				error(c, pos, "E018", "cannot infer the type of '${name}' from none", "write `var ${name} ?Type = none`")
 				ty = tree.TY_ERR
-			} else if ty == tree.TY_EMPTY {
-				error(c, pos, "E018", "cannot infer the element type of '${name}' from []", "write `${name} := make([]T, 0)` with the element type, or `var ${name} []T = []`")
-				ty = tree.TY_ERR
 			} else if ty == tree.TY_VOID {
 				fix := "call it as a statement, without `:=`"
 				if called(e) != "" { fix = nothing_fix(e) }
 				error(c, pos, "E012", "the right side returns nothing", fix)
 				ty = tree.TY_ERR
 			}
+			if ty == tree.TY_EMPTY && open_fails(c, e) { ty = tree.TY_ERR }
 			slot := declare(c, name, ty, pos)
+			if ty == tree.TY_EMPTY { open_new(c, name, slot, e, is_map, pos) }
 			match e.k {
 				TeClosure(n, env, vals) { append(c.closures, slot) }
 				else { }
@@ -290,6 +291,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 fn for_each(c Ck, idx str, var_name str, u U, body []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
+	if e.ty == tree.TY_EMPTY { open_fails(c, e) }
 	if tree.tt_is_chan(tt, e.ty) {
 		// `for v in c { body }` receives until the channel is closed and empty:
 		// `if true { ch := c; while true { v := recv(ch) catch e { break }; body } }`.

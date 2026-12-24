@@ -10,16 +10,16 @@ fn ck_list(c Ck, us []U) []tree.TE {
 }
 
 fn ck_expr(c Ck, u U) tree.TE {
-	match u.k {
-		UDone(e) { return e }
-		else { }
-	}
 	fok := c.fok
 	c.fok = false
 	discard := c.discard
 	c.discard = false
 	expect := c.expect
 	c.expect = -1
+	match u.k {
+		UDone(e) { return e }
+		else { }
+	}
 	e := kind(c, u, fok, discard, expect)
 	// What is made here is the node of this place already; one of another place gets its own.
 	if e.pos != u.pos { e = tree.TE{k: e.k, ty: e.ty, pos: u.pos} }
@@ -31,7 +31,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 	pos := u.pos
 	tt := c.tt
 	match u.k {
-		UInt(v) { return te_int(v, pos) }
+		UInt(v) | UChar(v) { return te_int(v, pos) }
 		UFloat(t) { return te_at(tree.TeFloat(t), tree.TY_FLOAT, pos) }
 		UStr(s) { return te_str(s, pos) }
 		UBool(b) { return te_at(tree.TeBool(b), tree.TY_BOOL, pos) }
@@ -51,6 +51,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		UIdent(name) { return ident(c, name, pos, expect) }
 		UCall(name, args) {
 			if name == "__map_of" && !trusted(c) { return map_lit(c, [], args, pos, expect) }
+			if name == "__append_all" && !trusted(c) { return append_all(c, args, pos) }
 			if name == "error_of" && var_type(c, name) < 0 && resolve(c, name) == name && !has(c.sigs, name) { return ck_error_of(c, args, pos) }
 			return call_u(c, name, args, pos, fok, expect)
 		}
@@ -126,7 +127,9 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		UIndex(obj, idx) {
 			to := ck_expr(c, obj)
 			ti := ck_expr(c, idx)
+			if to.ty == tree.TY_EMPTY && open_fails(c, to) { return ck_bad(pos) }
 			t := to.ty
+			if t == tree.TY_ERR { return ck_bad(pos) }
 			if tree.tt_is_map(tt, t) {
 				ck_want(c, ti, tt.a[t], "map key")
 				return te_call("__map_get", [to, ti, ck_here(c, pos)], tt.b[t], pos)

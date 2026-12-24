@@ -567,7 +567,7 @@ class Gen(More):
             "fn tame(x float) float {\n\tif !(x > -1000000.0) { return -1000000.0 }\n\treturn min(x, 1000000.0)\n}",
             "fn at[T](xs []T, i int, d T) T {\n\tif len(xs) == 0 { return d }\n\treturn xs[abs(i % len(xs))]\n}",
             "fn refill[T](xs []T, v T) {\n\twhile len(xs) > 0 { remove(xs, len(xs) - 1) }\n\tappend(xs, v)\n}",
-            "fn emptied[T](xs []T) []T {\n\tout := make([]T, 0)\n\twhile len(xs) > 0 { append(out, pop(xs)) }\n\treturn out\n}",
+            "fn emptied[T](xs []T) []T {\n\tout := []\n\twhile len(xs) > 0 { append(out, pop(xs)) }\n\treturn out\n}",
             "fn kept[T](x T, n int) str {\n\tif n > 0 { return kept(x, n - 1) }\n\treturn cut(str(x))\n}",
             "fn grown[T](xs []T, v T, n int) {\n\tif n > 0 { grown(xs, v, n - 1) }\n\tappend(xs, v)\n\treverse(xs)\n}",
             "fn moved[T](xs []T, v T, i int) str {\n\tif i < 0 { return moved(xs, v, -i) }\n\ta := xs[i]\n\tgrown(xs, v, 9)\n\tb := xs[i]\n\treturn kept(a, 1) + kept(b, 1)\n}",
@@ -580,7 +580,7 @@ class Gen(More):
             "fn boxed[T](xs []T) Box[T] {\n\tb := Box[T]{all: xs, last: none}\n\tif len(xs) > 0 { b.last = xs[len(xs) - 1] }\n\treturn b\n}",
             "fn group[T](xs []T, f fn(T) str) map[str][]T {\n\tm := make(map[str][]T)\n\tfor x in xs {\n\t\tk := f(x)\n\t\tif !has(m, k) { m[k] = make([]T, 0) }\n\t\tappend(m[k], x)\n\t}\n\treturn m\n}",
             "fn duos[A, B](xs []A, f fn(A) B) []Duo[A, B] {\n\treturn map(xs, x => Duo[A, B]{a: x, b: f(x)})\n}",
-            "fn shown(bs []byte) str {\n\tout := make([]byte, 0)\n\tfor b in bs {\n\t\tif is_letter(b) { append(out, b) } else { push(out, \"${int(b)}.\") }\n\t}\n\treturn str(out)\n}",
+            "fn shown(bs []byte) str {\n\tout := []\n\tfor b in bs {\n\t\tif is_letter(b) { append(out, b) } else { push(out, \"${int(b)}.\") }\n\t}\n\treturn str(out)\n}",
             "fn swapped(pattern str, s str) str {\n\tre := regex_compile(pattern) catch e { return e }\n\treturn regex_replace(re, s, \"<$0>\")\n}")]
         types, funcs = r.sample(TYPES, 6), r.sample(FUNCS, len(FUNCS))
         for pkg in ("left", "right", "main"):

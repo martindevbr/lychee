@@ -48,9 +48,17 @@ fn assign_once(c Ck, target U, op str, value U, pos int) tree.TS {
 	return ck_stmt(c, US{k: UsIf(U{k: UBool(true), pos: pos}, lets, []), pos: pos})
 }
 
+// An element or a field: what assign_once can take the calls out of. Anything else is refused below.
+fn _is_place(u U) bool {
+	match u.k {
+		UIndex(_, _) | UField(_, _) { return true }
+		else { return false }
+	}
+}
+
 fn assign(c Ck, target U, value U, pos int) tree.TS {
 	tt := c.tt
-	if has_call(target) {
+	if _is_place(target) && has_call(target) {
 		match value.k {
 			UBinary(op, l, r) {
 				if has_call(l) && l.pos == target.pos { return assign_once(c, target, op, r, pos) }
@@ -83,6 +91,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 				e = ck_expr(c, value)
 				late = false
 			}
+			if t.ty == tree.TY_EMPTY && !settle(c, t, e.ty) { open_fails(c, t) }
 			if same_change(e, t) {
 				ck_want(c, e, t.ty, "assigned value")
 				return tree.TS{k: tree.TsExpr(act_in_place(c, e, pos)), pos: pos}
@@ -114,6 +123,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 			obj := ck_expr(c, uo)
 			keeps_const(c, uo, obj, pos)
 			idx := ck_expr(c, ui)
+			if obj.ty == tree.TY_EMPTY && !settle_pair(c, obj, idx, e) { open_fails(c, obj) }
 			ot := obj.ty
 			if late {
 				c.expect = -1

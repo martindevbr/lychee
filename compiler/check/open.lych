@@ -1,0 +1,141 @@
+// `x := []` and `x := {}`: a variable whose type comes from the first use that shows it.
+//
+// Until then its type is TY_EMPTY and an Open says so. The first use that gives a type settles it, for the uses before it (only
+// `len`) and all that follow. A use that shows none is an error, so that no node keeps a type that is not known.
+
+import "../tree"
+
+struct Open {
+	slot int
+	name str
+	map bool
+	// where its name stands among Locals.names
+	at int
+	pos int
+	done bool
+	// the value of its declaration, and the variable in each `len` so far
+	value tree.TE
+	lens []tree.TE
+	decl ?Decl
+	// the other uses: more than the one that shows the type is one too many
+	loose []tree.TE
+}
+
+fn open_new(c Ck, name str, slot int, value tree.TE, is_map bool, pos int) {
+	o := Open{slot: slot, name: name, map: is_map, at: len(c.scopes.names) - 1, pos: pos, value: value}
+	if c.recording && len(c.rec.decls) > 0 { o.decl = c.rec.decls[len(c.rec.decls) - 1] }
+	append(c.scopes.opens, o)
+}
+
+// The variable that e is, while its type is open.
+fn open_of(c Ck, e tree.TE) ?Open {
+	if e.ty != tree.TY_EMPTY || len(c.scopes.opens) == 0 { return none }
+	match e.k {
+		TeLocal(slot) {
+			for o in c.scopes.opens {
+				if o.slot == slot && !o.done { return o }
+			}
+		}
+		else { }
+	}
+	return none
+}
+
+// Gives the variable that e is the type t, when it is open and t can be its type.
+fn settle(c Ck, e tree.TE, t int) bool {
+	o := open_of(c, e) or return false
+	fits := tree.tt_is_list(c.tt, t)
+	if o.map { fits = tree.tt_is_map(c.tt, t) }
+	if !fits || tree.tt_has_var(c.tt, t) || tree.tt_has_err(c.tt, t) { return false }
+	if len(o.loose) > 1 { return open_fails(c, e) }
+	o.done = true
+	c.slot_types[o.slot] = t
+	if o.map { o.value.k = map_lit(c, [c.tt.a[t], c.tt.b[t]], empty_pair(o.pos), o.pos, -1).k }
+	o.value.ty = t
+	for x in o.lens { x.ty = t }
+	e.ty = t
+	if d := o.decl { d.ty = t }
+	return true
+}
+
+fn empty_pair(pos int) []U { return [U{k: UList([]), pos: pos}, U{k: UList([]), pos: pos}] }
+
+// A list that gets v as an item.
+fn settle_item(c Ck, e tree.TE, v tree.TE) bool { return _shows(v) && settle(c, e, tree.tt_list(c.tt, v.ty)) }
+
+// A map that gets v under the key k.
+fn settle_pair(c Ck, e tree.TE, k tree.TE, v tree.TE) bool {
+	return _shows(v) && (k.ty == tree.TY_INT || k.ty == tree.TY_STR) && settle(c, e, tree.tt_map(c.tt, k.ty, v.ty))
+}
+
+fn _shows(v tree.TE) bool { return !contains([tree.TY_NONE, tree.TY_EMPTY, tree.TY_VOID, tree.TY_ERR, tree.TY_PTR, tree.TY_I32], v.ty) }
+
+// `len(x)` works for any type: the node gets it later.
+fn open_len(c Ck, e tree.TE) bool {
+	o := open_of(c, e) or return false
+	remove(o.loose, len(o.loose) - 1)
+	append(o.lens, e)
+	return true
+}
+
+// A use of an open variable.
+fn open_use(c Ck, e tree.TE) {
+	if o := open_of(c, e) { append(o.loose, e) }
+}
+
+// For a use that can show no type: the one error says so where the variable is declared.
+fn open_fails(c Ck, e tree.TE) bool {
+	o := open_of(c, e) or return false
+	_no_type(c, c.slot_types, o)
+	e.ty = tree.TY_ERR
+	return true
+}
+
+fn _no_type(c Ck, types []int, o Open) {
+	fix := "`make([]T, 0)` with the type of its items"
+	what := "[]"
+	if o.map {
+		fix = "`make(map[str]T)` with the types of its keys and values"
+		what = "{}"
+	}
+	error(c, o.pos, "E018", "the first use of '${o.name}' does not show the type of this ${what}", "write ${fix}")
+	o.done = true
+	types[o.slot] = tree.TY_ERR
+	o.value.ty = tree.TY_ERR
+	for x in o.lens { x.ty = tree.TY_ERR }
+	for x in o.loose { x.ty = tree.TY_ERR }
+}
+
+// The variables from the one at `from` on go out of sight: each must have its type by now.
+fn opens_end(c Ck, from int) {
+	os := c.scopes.opens
+	while len(os) > 0 && os[len(os) - 1].at >= from {
+		if !os[len(os) - 1].done { _no_type(c, c.slot_types, os[len(os) - 1]) }
+		remove(os, len(os) - 1)
+	}
+}
+
+// A function literal that uses the variable in `slot` of the function around it, whose type is open: it takes a copy.
+fn open_captured(c Ck, f Frame, slot int) {
+	for o in f.scopes.opens {
+		if o.slot == slot && !o.done {
+			_no_type(c, f.slot_types, o)
+		}
+	}
+}
+
+// `{}`
+fn no_pairs(u U) bool {
+	match u.k {
+		UCall(n, us) { return n == "__map_of" && empty_map(us) }
+		else { return false }
+	}
+}
+
+// A list that begins with a letter, as in `append(b, 'a')`, holds text.
+fn settle_text(c Ck, e tree.TE, u U) {
+	match u.k {
+		UChar(_) { settle(c, e, tree.tt_list(c.tt, tree.TY_BYTE)) }
+		else { }
+	}
+}

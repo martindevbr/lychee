@@ -1,0 +1,52 @@
+// `append(xs, ys...)`: all items of a list at the end of another. Run with: lychee test tests/append_all.lych
+
+struct Item { name str  more []str }
+
+fn made(n int) []Item { return map(filter([1, 2, 3], x => x <= n), x => Item{name: "i${x}", more: ["m${x}"]}) }
+
+test "values and references" {
+	xs := [1, 2]
+	append(xs, [3, 4]...)
+	assert xs == [1, 2, 3, 4]
+	ys := ["a"]
+	ys.append(split("b,c", ",")...)
+	xs = append(xs, [5]...)
+	push(xs, [6]...)
+	assert ys == ["a", "b", "c"] && xs == [1, 2, 3, 4, 5, 6]
+	items := made(1)
+	append(items, made(3)...)
+	items[1].name = "new"
+	assert join(map(items, i => i.name + i.more[0]), " ") == "i1m1 newm1 i2m2 i3m3"
+	b := bytes("ab")
+	append(b, bytes("cd")...)
+	assert str(b) == "abcd"
+	f := [1.5]
+	append(f, [2, 3]...)
+	assert f == [1.5, 2.0, 3.0]
+	var o []?int = [1]
+	append(o, [none, 2]...)
+	assert o == [1, none, 2]
+}
+
+test "a new list, itself, and nothing" {
+	a := ["x${1}", "y"]
+	b := append(a[..], ["z"]...)
+	assert a == ["x1", "y"] && b == ["x1", "y", "z"]
+	append(a, a...)
+	assert a == ["x1", "y", "x1", "y"]
+	append(a, []...)
+	assert len(a) == 4
+	append(a,
+		b[..0]...,
+	)
+	assert len(a) == 4
+	big := make([]int, 0)
+	for i in 0..1000 { append(big, [i, i + 1]...) }
+	for _ in 0..5 { append(big, big...) }
+	assert len(big) == 64000 && big[63999] == 1000
+	grid := [[1], [2]]
+	append(grid, grid[..1]...)
+	assert grid == [[1], [2], [1]]
+	grid[0][0] = 7
+	assert grid[2][0] == 7
+}

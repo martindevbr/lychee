@@ -39,7 +39,8 @@ SIZES = [
     ("examples/primes.lych", {"linux": 21000, "windows": 22016}),
     # 23 December 2026: 1 KB for loops of the library that have a copy for each state of a flag, and
     # for lengths that stay in registers over calls which make a text.
-    ("examples/totals.lych", {"linux": 278000, "windows": 281000}),
+    # 24 December 2026: 2 KB for JSON that is read strictly, on every way.
+    ("examples/totals.lych", {"linux": 280000, "windows": 283000}),
     # 23 December 2026: tables for gzip in a third less time, split without growing its list, and
     # on Linux 4 KB for handing connections over while a handler is slow.
     ("examples/server.lych", {"linux": 138900, "windows": 137400}),

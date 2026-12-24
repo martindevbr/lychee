@@ -407,6 +407,7 @@ fn ck_body(c Ck, prog Program, f PFunc, name str, ptys []int, ret int, tenv map[
 	block := cv_block(cv, f.body)
 	append(c.trees, block)
 	body := block_noscope(c, block)
+	opens_end(c, 0)
 	if ret != tree.TY_VOID && !diverges(c, body) { error(c, f.pos, "E030", "function '${plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
 	if has(c.structs, "Db") && ret == tree.tt_named(c.tt, "Response") { left_open(c, body) }
 	c.scopes = Locals{marks: [0]}

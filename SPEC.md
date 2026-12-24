@@ -72,7 +72,7 @@ test "lookup" {
 ## Where it differs
 
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`, also of a list), multiple return values, or `a, b = b, a`.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except one that is a struct or an enum. `{"a": 1, "b": 2}` is a map, an empty one `make(map[str]int)`. There is no `+` on lists and no step in `for`.
+- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except one that is a struct or an enum. `{"a": 1, "b": 2}` is a map. `xs := []` and `m := {}` get their type from the first use (`append(xs, v)`, `m[k] = v`); if it shows none: `make([]T, 0)`, `make(map[str]int)`. There is no `+` on lists and no step in `for`.
 - Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, cycles of references too.
 - `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
 - Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value (`"\${"` is the plain characters), and `+` joins text with anything.
@@ -107,7 +107,7 @@ parse_int(s) !int    digits, perhaps after a -     parse_float(s) !float     fmt
 is_digits(s)    one or more digits, nothing else   is_digit(c) is_letter(c) is_space(c)    of a byte
 min(a, b) max(a, b) abs(a)    min_of(xs) max_of(xs) sum(xs)    sqrt(x)    random(n) int    random_float()
 
-append(xs, v)  remove(xs, i)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)     change xs, return nothing
+append(xs, v)  append(xs, ys...)  remove(xs, i)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)     change xs, return nothing
 sort_by(xs, x => x.age)   sort_by(xs, x => [-x.age, x.id])   sort(xs, (a, b) => a.age < b.age)     the same, stable
 make([]T, 0)  make([]T, n, value)  [1, 2]  []  contains(xs, v)  bisect(sorted, v)  pop(xs) T    removes the last and gives it
 map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(xs, f)
@@ -294,7 +294,7 @@ Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `e
 
 ### std/regex
 
-`import "std/regex"`: `re := regex_compile("([a-z]+)=(\\d+)")?`, `regex_match(re, s) bool` (anywhere in s; anchor with `^$`), `regex_find(re, s) ?Match` (`m.text m.start m.end m.groups`), `regex_find_all(re, s) []Match`, `regex_replace(re, s, "$1")`, `regex_split(re, s)`. `(?i)` any case, `(?m)` `^` and `$` per line, `(?s)`, `\b`; classes work on letters (`[à-ÿ]`, `\u{e9}`; `[^\x00-\x7f]` for all beyond ASCII), `\w` is ASCII; no lookahead.
+`import "std/regex"`: `re := regex_compile("([a-z]+)=(\\d+)")?`, `regex_match(re, s) bool` (anywhere in s; anchor with `^$`), `regex_find(re, s) ?Match` (`m.text m.start m.end m.groups`), `regex_find_all(re, s) []Match`, `regex_replace(re, s, "$1")`, `regex_split(re, s)`, `regex_escape(s)`. `(?i)` any case, `(?m)` `^` and `$` per line, `(?s)`, `\b`; classes work on letters (`[à-ÿ]`, `\u{e9}`; `[^\x00-\x7f]` for all beyond ASCII), `\w` is ASCII; no lookahead.
 
 ### std/http
 

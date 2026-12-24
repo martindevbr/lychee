@@ -8,6 +8,7 @@ The long description of the language. Sections with a version in their title say
 
 ```
 json_encode(v T) str
+json_encode_some(v T) str               without the fields that are none
 json_decode[T](text str) !T
 form_decode[T](text str) !T          form or query text: name=Ann&age=31
 ```
@@ -28,7 +29,7 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 | Lychee | JSON |
 |---|---|
 | int, byte, float | number; floats are written with the fewest digits that read back exactly, NaN and infinities as null |
-| bool, str | true/false, string with escapes; `\u` escapes and surrogate pairs are read |
+| bool, str | true/false, string with escapes; `\u` escapes and surrogate pairs are read. A raw line end or tab in a text, any other escape and a number such as `01` are no JSON and refused |
 | `[]T` | array (`[]byte` too) |
 | `map[str]V`, `map[int]V` | object; int keys are written as decimal text |
 | `?T` | null when none; reading accepts null or a missing key |
@@ -274,7 +275,7 @@ kill(server)
 page := embed("page.html")                the contents of the file, as a str
 ```
 
-`embed("path")` is read by the compiler and the text is part of the executable, so the program needs no file beside it. The path is plain text in quotes, relative to the source file that has the call; a file that cannot be read is error E002. The value is a literal like any other: it costs nothing at run time, and any bytes are kept as they are (`bytes(embed("logo.png"))` for a list). Compile again after changing the file. A program's own function named `embed` wins over it.
+A constant may be one too: `const PAGE = embed("page.html")`. `embed("path")` is read by the compiler and the text is part of the executable, so the program needs no file beside it. The path is plain text in quotes, relative to the source file that has the call; a file that cannot be read is error E002. The value is a literal like any other: it costs nothing at run time, and any bytes are kept as they are (`bytes(embed("logo.png"))` for a list). Compile again after changing the file. A program's own function named `embed` wins over it.
 
 ### Cryptography
 
@@ -703,7 +704,7 @@ json_parse(text str) !Json    errors name the position
 json_text(j Json) str         compact text
 json_get(j Json, key str) ?Json
 json_quote(s str) str         a string as a JSON literal
-json_encode(v T) str    json_decode[T](text str) !T    form_decode[T](text str) !T    typed, see the first section
+json_encode(v T) str    json_encode_some(v T) str    json_decode[T](text str) !T    form_decode[T](text str) !T    typed, see the first section
 ```
 
 A program may define a function, a type or a constant with the same name as one of the library, in any of its files. Its own code then calls its version, and the library keeps using the original.
@@ -792,7 +793,7 @@ test "total" {
 ## Rules
 
 - One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
-- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. A `const` is a number, string, bool or a list of them, and a list may name other constants, wherever they stand: `const ALL = [FIRST, 2, 3]`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
+- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. A `const` is a number, string, bool, `embed("file")` or a list of them, and a list may name other constants, wherever they stand: `const ALL = [FIRST, 2, 3]`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
 - Declaration order does not matter. `import` adds the public names of another file; see [Files, imports and packages](#files-imports-and-packages).
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
 - No classes, macros, exceptions, null, pointers or inheritance. Functions are plain: write `f(x)`; `x.f()` is accepted and means the same.
@@ -806,7 +807,7 @@ test "total" {
 | `byte` | 0..255, converts to `int` automatically | `byte(n)` to convert from int |
 | `bool` | | `true` `false` |
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
-| `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
+| `[]T` | growable list | `[1, 2, 3]`, `[]`, `make([]T, n)` |
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
@@ -867,7 +868,7 @@ Several variants share an arm with `|`: `Circle(w) | Rect(w, _) { println(w) }`.
 ## Maps
 
 ```
-m := make(map[str]int)      // empty
+m := make(map[str]int)      // empty; also `m := {}` where the first use shows the types, see below
 m = {"a": 1, "b": 2}        // with pairs; the types come from them, or from where the map goes
 m["a"] = 1
 n := m["a"]                    // stops the program if the key is missing
@@ -878,6 +879,19 @@ delete(m, "a")
 for k, v in m { }              // insertion order; keys only: for k in m { }
 ks := keys(m)                  // []K
 ```
+
+### An empty list or map without its type
+
+```
+out := []                      // []str: the first use shows it
+for w in words { append(out, w) }
+count := {}                    // map[str]int
+count["a"] = 1
+```
+
+A variable that begins as `[]` or `{}` gets its type from its first use in the text of the function: `append(xs, v)`, `append(xs, ys...)`, `push(buf, "text")` (a `[]byte`, as `append(buf, 'a')` is), `contains(xs, v)`, `m[k] = v`, `xs = other`, an argument, a field or a `return` that wants a list or map. `len(xs)` may come before it. From there on the type is fixed, as if it had been written: `append(xs, 1)` makes a `[]int`, which takes no 1.5 later.
+
+Where the first use shows none, the compiler says so (E018) and the type is written: `make([]T, 0)`, `make(map[str]T)`. That is so for a first use that reads (`has(m, k)`, `m[k] or 0`, `for x in xs`), for a function literal that uses the variable before anything else does, and for `append(xs, [])`.
 
 ## Functions and errors
 
@@ -926,6 +940,7 @@ var cur ?Node = none
 print(x) println(x)                 any value; structs, enums, lists and maps print in literal form
 len(x)                              str, list or map
 append(xs, v)                       adds v at the end, in place; xs = append(xs, v) works too
+append(xs, ys...)                   adds every item of the list ys; append(xs[..], ys...) is a new list of both
 remove(xs, i)                       removes the item at index i, in place
 pop(xs) T                           removes the last item and gives it; an empty list stops the program
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
