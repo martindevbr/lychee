@@ -6,7 +6,8 @@ Clients send random requests. Each one that writes says what it had read before 
 and what it wrote, in a row of the table "log", so the rows are the order in which the requests took
 effect. Afterwards they are run again one by one on a map: every request must have read what the map
 holds at its place, every page must show one state of the map, and each request must be there once
-when it was answered with 200 and not at all when it was answered with 503. Some requests send a message to another
+when it was answered with 200 and not at all when it was answered with 503. One that had done something before it
+met a conflict gets 500, and what it had done stays. Some requests send a message to another
 thread first (a payment): never twice. Others end in runtime errors, or leave a transaction open.
 
 It runs on a copy of std/ in which web_serve always answers on all threads, with small
@@ -677,6 +678,8 @@ class Run:
                         # As after an error in the middle: it may be there, but once.
                         self.sent[op] = (kind, 500, "")
                     continue
+                if r.status == 500 and r.getheader("Retry-After"):
+                    self.wrong.append("%s: 500 that asks to be repeated" % op)
                 with self.lock:
                     self.sent[op] = (kind, r.status, body)
                     self.codes[(kind, r.status)] = self.codes.get((kind, r.status), 0) + 1
@@ -749,13 +752,16 @@ def model(run, rows, final, paid_twice, paid, again, injected=False):
                 wrong.append("%s: 503 at once, but it wrote" % op)
             continue
         want = {"crash": 500, "crash-early": 500, "fail": 500, "open": 500}.get(kind, 200)
-        if status == 503 and kind == "twice":
+        if status == 503 and op in ops:
+            wrong.append("%s: 503, but it wrote" % op)
+        # Whether each of these comes from a conflict, one() sees from what the server said.
+        if status == 500 and kind == "twice":
             if op not in ops:
-                wrong.append("%s: 503, and its first part is lost" % op)
+                wrong.append("%s: 500 after a conflict, and its first part is lost" % op)
             continue
-        if status == 503 and kind == "pay":
+        if status == 500 and kind == "pay":
             if op in ops:
-                wrong.append("%s: 503, but it wrote" % op)
+                wrong.append("%s: 500 after a conflict, but it wrote" % op)
         elif status != want:
             wrong.append("%s (%s): %d %s" % (op, kind, status, body[:80]))
         if (op in ops) != (status == 200):
@@ -807,6 +813,8 @@ def after_kill(run, exe, tmp, env):
     for op, (kind, status, body) in run.sent.items():
         if status == 200 and kind != "open" and op not in ops:
             wrong.append("%s was answered 200 and is lost" % op)
+        if status == 503 and op in ops:
+            wrong.append("%s: 503, but it wrote" % op)
     return wrong
 
 
@@ -851,6 +859,11 @@ def one(tmp, exe, seed, ops, clients, kill=False):
         run.wrong.append("the server ended with %s" % p.returncode)
     errors.seek(0)
     said = errors.read()
+    # A request that ends with a conflict: one line, which names its route.
+    conflicts = len(re.findall(r"^web_serve: POST /do/(?:pay|twice): another request changed .* answered 500", said, re.M))
+    ended = sum(kind in ("pay", "twice") and status == 500 for kind, status, _ in run.sent.values())
+    if conflicts != ended:
+        run.wrong.append("%d requests ended with 500, and the server names %d conflicts" % (ended, conflicts))
     twice = re.findall(r"^TWICE (.*)$", out, re.M)
     paid = re.findall(r"^PAID (\d+)$", out, re.M)
     d = subprocess.run([exe, "dump", ",".join(KEYS + OTHER + SETS)], cwd=tmp, env=env, capture_output=True, text=True)
@@ -1359,7 +1372,7 @@ def main():
             run, wrong, said, ends, walked = errors(os.environ.get("SMALL_DISK") or tmp, exe, seed, a)
             told = {}
             for x in said.split("\n"):
-                m = re.search(r"(another thread writes|injected|stack overflow|cannot [a-z]+|database used after|answered 503|transaction of the database open)", x)
+                m = re.search(r"(another thread writes|injected|stack overflow|cannot [a-z]+|database used after|answered 500|transaction of the database open)", x)
                 if m:
                     told[m.group(1)] = told.get(m.group(1), 0) + 1
             print("seed %d: %s, %d errors in %d s, %d requests, %d pages compared, started again %d times, databases opened again %d times; %s" % (seed, "ok" if not wrong else "%d WRONG: %s" % (len(wrong), "; ".join(wrong[:4])[:900]), a.errors, time.time() - t, len(run.sent), len(run.seen), ends, said.count("and is open again"), sorted(told.items())))
@@ -1378,7 +1391,7 @@ def main():
                     break
                 Conn.reset += 1
                 run, wrong, said = one(tmp, exe, seed, a.ops, a.clients, a.kill)
-            again = said.count("answered 503")
+            again = said.count("answered 500")
             if wrong:
                 bad += 1
                 print("seed %d: %d wrong: %s" % (seed, len(wrong), "; ".join(wrong[:4])[:900]))
@@ -1399,7 +1412,7 @@ def main():
                 bad += 1
                 print("seed %d: nothing was tested" % seed)
             elif seed == a.first:
-                print("seed %d: ok, %d requests, %d pages compared, %d answered 503; %s" % (seed, a.ops * a.clients, len(run.seen), again, sorted(run.codes.items())))
+                print("seed %d: ok, %d requests, %d pages compared, %d conflicts answered 500; %s" % (seed, a.ops * a.clients, len(run.seen), again, sorted(run.codes.items())))
             sys.stdout.flush()
     if Conn.again or Conn.reset:
         print("the network of this machine: %d connections were tried again, and %d were reset" % (Conn.again, Conn.reset))

@@ -341,8 +341,9 @@ fn __web_rule(j HttpJob) int {
 	}
 	what := __web_what(j.req)
 	__web_note(what, __WEB_ALWAYS)
-	__eprint("web_serve: ${what}: another request changed what this one had read, after it had already sent or written something. So it did not run again, and answered 503. From now on ${what} waits for its turn at the start; to avoid that, write to the database before the slow or outside work\n")
-	j.resp = Response{status: 503, type: "text/plain; charset=utf-8", body: "busy; try again\n", headers: {"Retry-After": "1"}}
+	__eprint("web_serve: ${what}: another request changed what this one had read, after it had already sent or written something. So it did not run again, and answered 500: what it had done stays. From now on ${what} waits for its turn at the start; to avoid that, write to the database before the slow or outside work\n")
+	// 503 would say that nothing of it was done.
+	j.resp = Response{status: 500, body: "internal server error\n"}
 	return 0
 }
 
