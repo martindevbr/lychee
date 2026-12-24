@@ -63,10 +63,16 @@ fn kept_name(source str, data str) str {
 // Makes room for one more kept executable: the oldest go.
 fn drop_exes() {
 	dir := paths.temp_dir()
-	names := filter(list_dir(dir) or [], n => (starts_with(n, "lychee-run-") || starts_with(n, "lychee-test-")) && ends_with(n, ".exe"))
+	ours := filter(list_dir(dir) or [], n => starts_with(n, "lychee-run-") || starts_with(n, "lychee-test-"))
+	names := filter(ours, n => ends_with(n, ".exe"))
 	if len(names) < RUN_KEPT { return }
 	sort_by(names, n => file_time(paths.px_join(dir, n)) or 0)
 	for n in names[..len(names) - RUN_KEPT + 1] { delete_file(paths.px_join(dir, n)) catch e { } }
+	// What tests have put beside executables that are gone: "${exe_path()}-x.db".
+	for n in ours {
+		at := find(n, ".exe-")
+		if at > 0 && !file_exists(paths.px_join(dir, n[..at + 4])) { delete_file(paths.px_join(dir, n)) catch e { } }
+	}
 }
 
 // Writes the program to a temporary file, runs it and returns its exit code. A Linux program

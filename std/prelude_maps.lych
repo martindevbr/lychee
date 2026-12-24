@@ -12,14 +12,16 @@
 // entries and holes, `len` the entries. The holes are squeezed out before anything walks the
 // arrays and when they fill up.
 
-// Mixed into every hash. It differs from run to run, so nobody can prepare keys that all
-// land in the same place of the table.
+// Mixed into every hash. It is random and differs from run to run and from thread to thread, so nobody
+// can prepare keys that all land in the same place of the table.
 global __hseed int
 // The number that int keys are multiplied by in a new map.
 global __hmul int
 
+// 64 random bits from the system or the processor, each time others: the secret of the maps and the start
+// of random() tell nothing about each other. The time and the addresses are for systems that give none.
 fn __hash_seed() int {
-	x := __wmul(__os_ticks() ^ __hp ^ (__sp() << 20), 6364136223846793005) + unix_time()
+	x := __os_noise() ^ (__wmul(__os_ticks() ^ __hp ^ (__sp() << 20), 6364136223846793005) + unix_time())
 	x = x ^ ((x >> 31) & 8589934591)
 	x = __wmul(x, -7046029254386353131)
 	return x | 1

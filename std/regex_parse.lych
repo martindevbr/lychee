@@ -19,32 +19,28 @@ fn __rx_is_word(c int) bool {
 	return __rx_is_alnum(c) || c == '_'
 }
 
-fn __rx_set_range(set []bool, lo int, hi int) {
-	for c in lo..hi + 1 { set[c] = true }
-}
-
-// Adds \d \w \s (lower case) or their complements (upper case) to a set. False when e is
-// not one of those letters.
-fn __rx_set_escape(set []bool, e int) bool {
+// Adds \d \w \s (lower case) or their complements (upper case) to the ranges of a class. False when e
+// is not one of those letters.
+fn __rx_set_escape(ranges []int, e int) bool {
 	lower := e
 	if e >= 'A' && e <= 'Z' { lower = e + 32 }
 	if lower != 'd' && lower != 'w' && lower != 's' { return false }
-	tmp := make([]bool, 256)
-	if lower == 'd' {
-		__rx_set_range(tmp, '0', '9')
-	} else if lower == 'w' {
-		__rx_set_range(tmp, '0', '9')
-		__rx_set_range(tmp, 'a', 'z')
-		__rx_set_range(tmp, 'A', 'Z')
-		tmp['_'] = true
-	} else {
-		tmp[' '] = true
-		__rx_set_range(tmp, 9, 13)
+	own := [int('0'), int('9')]
+	if lower == 'w' { own = [int('0'), int('9'), int('A'), int('Z'), int('_'), int('_'), int('a'), int('z')] }
+	if lower == 's' { own = [9, 13, 32, 32] }
+	if e != lower {
+		// What lies between them.
+		gaps := [0]
+		k := 0
+		while k < len(own) {
+			append(gaps, own[k] - 1)
+			append(gaps, own[k + 1] + 1)
+			k += 2
+		}
+		append(gaps, __RX_LAST)
+		own = gaps
 	}
-	negate := e != lower
-	for c in 0..256 {
-		if tmp[c] != negate { set[c] = true }
-	}
+	for v in own { append(ranges, v) }
 	return true
 }
 
@@ -58,38 +54,116 @@ fn __rx_simple_escape(e int) int {
 	return -1
 }
 
-// After "\x": two hex digits. p.at is at the first digit.
-fn __rx_hex_escape(p RxParse) !int {
-	if p.at + 2 > len(p.pat) { fail __rx_err(p.at, "\\x needs two hex digits") }
-	h := __rx_hexval(p.pat[p.at])
-	l := __rx_hexval(p.pat[p.at + 1])
-	if h < 0 || l < 0 { fail __rx_err(p.at, "\\x needs two hex digits") }
-	p.at += 2
-	return h * 16 + l
+// After "\x": two hex digits, or after "\u" a number in braces. p.at is behind the x or u, pos at the backslash.
+fn __rx_number(p RxParse, pos int, e int) !int {
+	if e == 'x' {
+		if p.at + 2 > len(p.pat) { fail __rx_err(p.at, "\\x needs two hex digits") }
+		h := __rx_hexval(p.pat[p.at])
+		l := __rx_hexval(p.pat[p.at + 1])
+		if h < 0 || l < 0 { fail __rx_err(p.at, "\\x needs two hex digits") }
+		p.at += 2
+		c := h * 16 + l
+		if c >= 128 {
+			x := p.pat[p.at - 2..p.at]
+			fail __rx_err(pos, "\\x${x} is a byte, and patterns work on letters: write the letter itself or \\u{${x}} for the letter with this number, and [^\\x00-\\x7f] for everything beyond ASCII")
+		}
+		return c
+	}
+	v := 0
+	at := p.at + 1
+	if p.at < len(p.pat) && p.pat[p.at] == '{' {
+		while at < len(p.pat) && at < p.at + 7 && __rx_hexval(p.pat[at]) >= 0 {
+			v = v * 16 + __rx_hexval(p.pat[at])
+			at += 1
+		}
+	}
+	if at == p.at + 1 || at >= len(p.pat) || p.pat[at] != '}' { fail __rx_err(pos, "\\u needs a number in braces, as \\u{e9}") }
+	if v > 0x10FFFF || (v >= 0xD800 && v < 0xE000) { fail __rx_err(pos, "\\u{${p.pat[p.at + 1..at]}} is no letter") }
+	p.at = at + 1
+	return v
 }
 
-fn __rx_new_set(p RxParse, set []bool) RxNode {
-	append(p.classes, set)
+// A class as a node, from ranges in any order: a table for the letters below 256, the ranges for the others.
+fn __rx_new_set(p RxParse, ranges []int, not bool) RxNode {
+	k := RxClass{ranges: __rx_in_order(ranges), not: not}
+	table := make([]bool, 256)
+	for c in 0..256 { table[c] = __rx_in_class(k, c) }
+	append(p.classes, table)
+	append(p.ranges, k)
 	return RxSet(len(p.classes) - 1)
 }
 
-// One item of a class: returns the byte, or -1 when it was a \d \w \s style escape that
-// was added to the set directly. p.at is at the item.
-fn __rx_class_item(p RxParse, set []bool) !int {
-	c := p.pat[p.at]
-	if c != '\\' {
+// Adds the other cases of all letters in the ranges.
+fn __rx_add_cases(p RxParse, ranges []int) {
+	own := __rx_in_order(ranges)
+	k := 0
+	while k < len(own) {
+		lo := own[k]
+		hi := own[k + 1]
+		k += 2
+		for c in lo..min(hi, 'z') + 1 {
+			if __rx_is_alnum(c) && c > '9' {
+				append(ranges, c ^ 32)
+				append(ranges, c ^ 32)
+			}
+		}
+		if hi < 128 { continue }
+		if len(p.pairs) == 0 { p.pairs = __rx_case_pairs() }
+		i := __rx_from(p.pairs, lo << 32)
+		while i < len(p.pairs) && p.pairs[i] >> 32 <= hi {
+			x := p.pairs[i] & 0xFFFFFFFF
+			// Most are in the same range.
+			if x < lo || x > hi {
+				append(ranges, x)
+				append(ranges, x)
+			}
+			i += 1
+		}
+	}
+}
+
+// A letter as a node, in any case under (?i): one class for each letter, however often it comes.
+fn __rx_char(p RxParse, c int) RxNode {
+	if p.fold {
+		if at := p.folded[c] { return RxSet(at) }
+		cases := __rx_cases(c)
+		if len(cases) > 1 {
+			ranges := make([]int, 0)
+			for x in cases {
+				append(ranges, x)
+				append(ranges, x)
+			}
+			p.folded[c] = len(p.classes)
+			return __rx_new_set(p, ranges, false)
+		}
+	}
+	return RxChar(c)
+}
+
+// The letter of the pattern at p.at, which moves behind it.
+fn __rx_take(p RxParse) int {
+	c := int(p.pat[p.at])
+	if c < 128 {
 		p.at += 1
 		return c
 	}
+	l := __rx_letter(p.pat, p.at)
+	p.at += l >> 24
+	return l & 0xFFFFFF
+}
+
+// One item of a class: returns the letter, or -1 when it was a \d \w \s style escape that
+// was added to the ranges directly. p.at is at the item.
+fn __rx_class_item(p RxParse, ranges []int) !int {
+	if p.pat[p.at] != '\\' { return __rx_take(p) }
 	pos := p.at
 	p.at += 1
 	if p.at >= len(p.pat) { fail __rx_err(pos, "trailing backslash") }
-	e := p.pat[p.at]
-	p.at += 1
-	if __rx_set_escape(set, e) { return -1 }
+	e := __rx_take(p)
+	if __rx_set_escape(ranges, e) { return -1 }
 	s := __rx_simple_escape(e)
 	if s >= 0 { return s }
-	if e == 'x' { return __rx_hex_escape(p) }
+	if e == 'x' || e == 'u' { return __rx_number(p, pos, e) }
 	if __rx_is_alnum(e) { fail __rx_err(pos, "unknown escape \\${chr(e)}") }
 	return e
 }
@@ -97,7 +171,7 @@ fn __rx_class_item(p RxParse, set []bool) !int {
 // p.at is just after the '['.
 fn __rx_parse_class(p RxParse, open int) !RxNode {
 	n := len(p.pat)
-	set := make([]bool, 256)
+	ranges := make([]int, 0)
 	negate := false
 	if p.at < n && p.pat[p.at] == '^' {
 		negate = true
@@ -109,39 +183,60 @@ fn __rx_parse_class(p RxParse, open int) !RxNode {
 		c := p.pat[p.at]
 		if c == ']' && !first { break }
 		first = false
-		lo := __rx_class_item(p, set)?
+		lo := __rx_class_item(p, ranges)?
 		if lo < 0 { continue }
 		if p.at + 1 < n && p.pat[p.at] == '-' && p.pat[p.at + 1] != ']' {
 			dash := p.at
 			p.at += 1
-			hi := __rx_class_item(p, set)?
+			hi := __rx_class_item(p, ranges)?
 			if hi < 0 { fail __rx_err(dash, "bad range") }
 			if hi < lo { fail __rx_err(dash, "range out of order") }
-			__rx_set_range(set, lo, hi)
+			append(ranges, lo)
+			append(ranges, hi)
 		} else {
-			set[lo] = true
+			append(ranges, lo)
+			append(ranges, lo)
 		}
 	}
 	p.at += 1
-	if negate {
-		for c in 0..256 { set[c] = !set[c] }
-	}
-	return __rx_new_set(p, set)
+	if p.fold { __rx_add_cases(p, ranges) }
+	return __rx_new_set(p, ranges, negate)
 }
 
 fn __rx_parse_escape(p RxParse) !RxNode {
 	pos := p.at
 	p.at += 1
 	if p.at >= len(p.pat) { fail __rx_err(pos, "trailing backslash") }
-	e := p.pat[p.at]
-	p.at += 1
-	set := make([]bool, 256)
-	if __rx_set_escape(set, e) { return __rx_new_set(p, set) }
+	e := __rx_take(p)
+	if e == 'b' { return RxEdge(true) }
+	if e == 'B' { return RxEdge(false) }
+	ranges := make([]int, 0)
+	if __rx_set_escape(ranges, e) { return __rx_new_set(p, ranges, false) }
 	s := __rx_simple_escape(e)
 	if s >= 0 { return RxChar(s) }
-	if e == 'x' { return RxChar(__rx_hex_escape(p)?) }
+	if e == 'x' || e == 'u' { return __rx_char(p, __rx_number(p, pos, e)?) }
 	if __rx_is_alnum(e) { fail __rx_err(pos, "unknown escape \\${chr(e)}") }
-	return RxChar(e)
+	return __rx_char(p, e)
+}
+
+// After a `(?` that is no `(?:`: the letters of flags up to `:` or `)`. Sets them in p, and returns which of the
+// two it was; p.at is behind it.
+fn __rx_flags(p RxParse) !int {
+	pos := p.at
+	p.at += 1
+	n := len(p.pat)
+	while p.at < n && (p.pat[p.at] == 'i' || p.pat[p.at] == 'm' || p.pat[p.at] == 's') {
+		if p.pat[p.at] == 'i' { p.fold = true }
+		if p.pat[p.at] == 'm' { p.lines = true }
+		if p.pat[p.at] == 's' { p.dots = true }
+		p.at += 1
+	}
+	if p.at > pos + 1 && p.at < n && (p.pat[p.at] == ':' || p.pat[p.at] == ')') {
+		p.at += 1
+		return p.pat[p.at - 1]
+	}
+	if p.at < n && (p.pat[p.at] == '=' || p.pat[p.at] == '!') { fail __rx_err(pos, "lookahead is not supported") }
+	fail __rx_err(pos, "unsupported group syntax")
 }
 
 fn __rx_parse_atom(p RxParse, depth int) !RxNode {
@@ -151,11 +246,16 @@ fn __rx_parse_atom(p RxParse, depth int) !RxNode {
 		if depth >= __RX_MAX_DEPTH { fail __rx_err(pos, "groups nested too deeply") }
 		p.at += 1
 		capture := true
+		fold := p.fold
+		lines := p.lines
+		dots := p.dots
 		if p.at + 1 < len(p.pat) && p.pat[p.at] == '?' && p.pat[p.at + 1] == ':' {
 			capture = false
 			p.at += 2
 		} else if p.at < len(p.pat) && p.pat[p.at] == '?' {
-			fail __rx_err(p.at, "unsupported group syntax")
+			what := p.at
+			capture = false
+			if __rx_flags(p)? == ')' { fail __rx_err(what, "flags belong at the start of the pattern, or in a group as (?i:...)") }
 		}
 		idx := 0
 		if capture {
@@ -165,6 +265,9 @@ fn __rx_parse_atom(p RxParse, depth int) !RxNode {
 		inner := __rx_parse_alt(p, depth + 1)?
 		if p.at >= len(p.pat) || p.pat[p.at] != ')' { fail __rx_err(pos, "missing ) for the group opened") }
 		p.at += 1
+		p.fold = fold
+		p.lines = lines
+		p.dots = dots
 		if capture { return RxGroup(inner, idx) }
 		// (?:^) is a group: unlike a bare ^ it may be repeated, as (^) may.
 		if !__rx_repeatable(inner) { return RxCat([inner]) }
@@ -176,22 +279,21 @@ fn __rx_parse_atom(p RxParse, depth int) !RxNode {
 	}
 	if c == '.' {
 		p.at += 1
-		return RxAny
+		return RxAny(p.dots)
 	}
 	if c == '^' {
 		p.at += 1
-		return RxBol
+		return RxBol(p.lines)
 	}
 	if c == '$' {
 		p.at += 1
-		return RxEol
+		return RxEol(p.lines)
 	}
 	if c == '\\' { return __rx_parse_escape(p) }
 	if c == '*' || c == '+' || c == '?' { fail __rx_err(pos, "nothing to repeat") }
 	// A valid {n} where there is nothing before it, or right after another quantifier.
 	if c == '{' && len(__rx_brace(p)) > 0 { fail __rx_err(pos, "nothing to repeat") }
-	p.at += 1
-	return RxChar(c)
+	return __rx_char(p, __rx_take(p))
 }
 
 // At a '{': the counts of {n}, {n,} or {n,m} as [lo, hi, position after the }], hi being
@@ -226,8 +328,9 @@ fn __rx_brace(p RxParse) []int {
 
 fn __rx_repeatable(node RxNode) bool {
 	match node {
-		RxBol { return false }
-		RxEol { return false }
+		RxBol(_) { return false }
+		RxEol(_) { return false }
+		RxEdge(_) { return false }
 		else { return true }
 	}
 }

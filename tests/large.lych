@@ -179,7 +179,7 @@ test "nothing is lost" {
 // Runs this program again with at most `kb` of addresses. None where that cannot be done.
 fn limited(kb int, word str) !?RunResult {
 	// The interpreter needs more for itself.
-	if !starts_with(exe_path(), "/") || env("LYCHEE_INTERP") != none { return none }
+	if !starts_with(exe_path(), "/") || (env("LYCHEE_INTERP") or "") != "" { return none }
 	return run("ulimit -v ${kb}; exec \"${exe_path()}\" ${word}")?
 }
 

@@ -1067,7 +1067,42 @@ On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all 
 
 The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; `http_max_body(path, bytes)` allows larger bodies below a path. `http_serve` answers a larger request with 413 or 431, one with `Transfer-Encoding` with 411 and one with two different `Content-Length` headers with 400, and closes the connection; [web.md](modules/web.md#limits-of-the-server) has every limit. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
 
-Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data); the return type is `int`, `i32` or nothing.
+Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data), and functions, see below; the return type is `int`, `i32` or nothing.
+
+**Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
+
+```
+extern "msvcrt.dll" "qsort" fn qsort(p ptr, n int, size int, f fn(int, int) int)
+extern "kernel32.dll" "RtlMoveMemory" fn copy_from(to ptr, from int, n int)
+
+fn number_at(p int) int {
+	b := [0]
+	copy_from(b, p, 8)
+	return b[0]
+}
+
+fn by_value(a int, b int) int { return number_at(a) - number_at(b) }
+
+fn main() {
+	xs := [5, 3, 9]
+	qsort(xs, len(xs), 8, by_value)
+	println(xs)
+}
+```
+
+- It takes any number of `int` and returns `int`, `bool` or nothing (E014). A pointer arrives as its address. Of an argument that has 32 bits in C only those are certain: `x & 0xFFFFFFFF`, and for one with a sign `((x & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000`.
+- In the call stands the name of the function, or a literal that captures nothing. A variable, a parameter or a field that holds a function is an error (E012), since it may hold a literal with captured values, which the system cannot call.
+- It may do what any function may: make objects, send to channels, call the system again, which may call it again. What it needs beyond its numbers comes from the system (`SetWindowLongPtrW` keeps a number for a window), or from another thread over a channel.
+- **It runs on the thread that called the system**, inside that call. On a thread that the system made (timer queues, `CreateThread`, handlers for the console) it cannot run: the program ends with exit code 2 and says so. Start the thread with `spawn`, and call from there what calls back.
+- **A runtime error inside ends the program**, with its trace, also below the handler of a server: going back over the frames of the system would leave its locks held. The trace ends where the system begins.
+- **A fault inside a DLL** ends the program with exit code 2: what was read or written at which address, in which DLL, and the trace of the calls that led there. A DLL that looks after the fault itself is left to do so. Some ends leave no time for a word, such as a damaged heap (0xC0000374) or `__fastfail` (0xC0000409).
+- For a structure that holds the address of a function (`WNDCLASSEXW`, a table of COM), get it as a number: `EncodePointer` and `DecodePointer` of kernel32.dll, one after the other, give back what they get.
+
+```
+extern "kernel32.dll" "EncodePointer" fn encoded(f fn(int, int, int, int) int) int
+extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
+address := decoded(encoded(window_proc))        // lpfnWndProc
+```
 
 ## Files, imports and packages
 

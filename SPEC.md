@@ -292,7 +292,7 @@ Firmware for a microcontroller: `lychee build --target esp32s3 main.lych` (or `e
 
 ### std/regex
 
-`import "std/regex"`: `re := regex_compile("([a-z]+)=(\\d+)")?`, `regex_match(re, s) bool` (anywhere in s; anchor with `^$`), `regex_find(re, s) ?Match` (`m.text m.start m.end m.groups`), `regex_find_all(re, s) []Match`, `regex_replace(re, s, "$1")`, `regex_split(re, s)`.
+`import "std/regex"`: `re := regex_compile("([a-z]+)=(\\d+)")?`, `regex_match(re, s) bool` (anywhere in s; anchor with `^$`), `regex_find(re, s) ?Match` (`m.text m.start m.end m.groups`), `regex_find_all(re, s) []Match`, `regex_replace(re, s, "$1")`, `regex_split(re, s)`. `(?i)` any case, `(?m)` `^` and `$` per line, `(?s)`, `\b`; classes work on letters (`[à-ÿ]`, `\u{e9}`; `[^\x00-\x7f]` for all beyond ASCII), `\w` is ASCII; no lookahead.
 
 ### std/http
 

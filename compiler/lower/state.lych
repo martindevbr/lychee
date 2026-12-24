@@ -46,6 +46,8 @@ const LI_SQRT = -24
 const LI_ROTL32 = -25
 const LI_SYSCALL = -26
 const LI_CYCLES = -27
+const LI_CALLED = -28
+const LI_OUTSIDE = -29
 
 // What is known about some functions of the prelude by their name, as bits.
 // changes the length or the buffer of the list it receives as first argument; nothing else
@@ -149,6 +151,10 @@ struct Cx {
 	// __grow, __grow8 and __grow1
 	grow []int
 	putm int
+	// Whether the system may call functions of the program (x64/callback.lych).
+	called bool
+	// Whether the program calls functions of a DLL by itself.
+	outside bool
 	// Whether some type can be part of a cycle of references; per type, whether it can; and the
 	// same per struct and then enum, among them the captured values of literals (cycles.lych).
 	cycles bool

@@ -9,6 +9,16 @@ fn check(path str, job LycJob) bool {
 	return false
 }
 
+// An exit code in words. What Windows ends a program with is written as people look for it.
+fn ended(code int) str {
+	if os_name() == "windows" && (code < 0 || code > 0x7FFFFFFF) {
+		digits := ""
+		for i in 0..8 { digits += chr(bytes("0123456789ABCDEF")[code >> (28 - 4 * i) & 15]) }
+		return "code 0x${digits}"
+	}
+	return "code ${code}"
+}
+
 fn test_file(o Args, path str, job LycJob, cover str) int {
 	if o.chip { return chip(path, job, "", []) }
 	if interpreted(o) { return interpret(path, job, []) }
@@ -17,7 +27,17 @@ fn test_file(o Args, path str, job LycJob, cover str) int {
 		// Test servers listen on this machine only, so the system firewall never asks.
 		if env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 		if cover != "" { vars["LYCHEE_COVER"] = cover }
-		return run_bytes(o, bytes, [], vars, "")
+		note := paths.temp_name("lychee-test")
+		if !o.wasm && (!o.linux || os_name() == "linux") { vars["LYCHEE_TEST_NOTE"] = note }
+		code := run_bytes(o, bytes, [], vars, "")
+		name := split(read_file(note) or "", "\n")[0]
+		delete_file(note) catch e { }
+		if starts_with(name, "1") {
+			flush()
+			error("the program ended with ${ended(code)} in the test \"${name[1..]}\"")
+			if code == 0 { return 1 }
+		}
+		return code
 	}
 	return 1
 }

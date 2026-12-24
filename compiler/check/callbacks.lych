@@ -1,0 +1,41 @@
+// Functions of a program that the system calls: what may be given to an `extern` function.
+
+import "../tree"
+
+// The type of a parameter of an `extern` function. The system passes whole words and knows nothing of
+// texts, optionals, errors and floats, which travel in other registers there.
+fn callback_type(c Ck, t int, pos int) {
+	tt := c.tt
+	if trusted(c) { return }
+	if tree.tt_is_opt(tt, t) && tree.tt_is_fn(tt, tt.a[t]) {
+		error(c, pos, "E014", "an extern function cannot take ${show(c, t)}", "write `${show(c, tt.a[t])}`, and for a call without a function declare it a second time under another name, with an int in that place that gets 0: `extern \"x.dll\" \"Name\" fn other_name(...)`")
+		return
+	}
+	if !tree.tt_is_fn(tt, t) { return }
+	ret := tt.a[t]
+	fine := !tt.fallible[t] && contains([tree.TY_INT, tree.TY_BOOL, tree.TY_VOID], ret)
+	for p in tt.params[t] {
+		if p != tree.TY_INT { fine = false }
+	}
+	if !fine { error(c, pos, "E014", "the system cannot call a ${show(c, t)}", "a function that it calls takes only `int`, a pointer as its address, and returns `int`, `bool` or nothing; handle errors inside it") }
+}
+
+// What a call gives to an `extern` function. The code of a function is what the system calls, so
+// the compiler has to know which one it is: a value that holds one may also hold a literal with captured
+// values, which only code of this program can call.
+fn callback_args(c Ck, shown str, sig Sig, args []tree.TE) {
+	tt := c.tt
+	for k, a in args {
+		if k >= len(sig.ptys) || a.ty == tree.TY_ERR { continue }
+		if sig.ptys[k] == tree.TY_PTR && tree.tt_is_list(tt, a.ty) && tree.tt_is_fn(tt, tt.a[a.ty]) {
+			error(c, a.pos, "E012", "a list of functions holds no addresses that the system could call", "make a []int of them, each address got by giving the function by its name to an extern function: see \"Functions that the system calls\" in `lychee spec full`")
+			continue
+		}
+		if !tree.tt_is_fn(tt, sig.ptys[k]) || a.ty != sig.ptys[k] { continue }
+		match a.k {
+			TeFuncRef(_) { }
+			TeClosure(_, _, _) { error(c, a.pos, "E012", "${shown} gives this function to the system, and it captures values", "use nothing from outside of it: the system passes only numbers, so give it an index or an address") }
+			else { error(c, a.pos, "E012", "${shown} gives this function to the system, and a variable does not say which one it is", "write the name of the function itself in the call, in place of the variable; choose between several with `if`") }
+		}
+	}
+}

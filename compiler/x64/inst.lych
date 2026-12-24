@@ -116,7 +116,7 @@ fn inst(e Emit, i ir.Inst, pos int, next int) {
 	} else if op == ir.IR_FNADDR {
 		rd := dreg(e, i.d, S0)
 		append(a.call_at, rip(a, 0x8D, rd))
-		append(a.call_to, i.x)
+		if i.sub == ir.IF_SYSTEM && !e.g.p.linux { append(a.call_to, way_in(e.g, i.x)) } else { append(a.call_to, i.x) }
 		fin(e, i.d, rd)
 	} else if op == ir.IR_COPY {
 		// rep movsb

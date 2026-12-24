@@ -1,12 +1,13 @@
 // Regular expressions without backtracking blowup. import "std/regex"
 //
 // A pattern is parsed to a tree, compiled to a small program, and run by a Pike style
-// simulation: all threads advance together one byte at a time, kept in priority order, so
+// simulation: all threads advance together one letter at a time, kept in priority order, so
 // the time is at most (text length * program size) and the result is the one a backtracking
 // engine would give (leftmost start, greedy and lazy quantifiers and alternation order
 // respected), except in loops whose body can match nothing, where engines differ among
-// themselves. Byte oriented. See docs/MODULES.md for the syntax.
+// themselves. See docs/modules/regex.md for the syntax.
 
+import "std/regex_letters"
 import "std/regex_parse"
 import "std/regex_run"
 
@@ -15,7 +16,9 @@ struct Regex {
 	ops []int
 	xs []int
 	ys []int
+	// What each class says of the letters below 256, and all of it.
 	classes [][]bool
+	ranges []RxClass
 	groups int
 	// The bytes a match can start with (256 entries), or empty when a match can be empty.
 	first []bool
@@ -43,10 +46,14 @@ struct Match {
 enum RxNode {
 	RxEmpty
 	RxChar(int)
-	RxAny
+	// with true a line break too
+	RxAny(bool)
 	RxSet(int)
-	RxBol
-	RxEol
+	// with true of each line
+	RxBol(bool)
+	RxEol(bool)
+	// \b, or with false \B
+	RxEdge(bool)
 	RxCat([]RxNode)
 	RxAlt(RxNode, RxNode)
 	RxRep(RxNode, int, int, bool)
@@ -58,6 +65,14 @@ struct RxParse {
 	at int
 	groups int
 	classes [][]bool
+	ranges []RxClass
+	// (?i), (?m) and (?s)
+	fold bool
+	lines bool
+	dots bool
+	// __rx_case_pairs once a class needs them, and the classes of single letters in any case.
+	pairs []int
+	folded map[int]int
 }
 
 // The working memory of a search, made once. A thread is an instruction that waits for a
@@ -81,7 +96,8 @@ struct RxRun {
 }
 
 // The working memory for the groups of matches: threads as notes, each an instruction and
-// the thread it came from. `at` has the first note of each position. Internal.
+// the thread it came from. `at` has the first note of each position, `places` the positions
+// when they do not simply count up from `from`. Internal.
 struct RxTrace {
 	mark []int
 	gen int
@@ -91,6 +107,8 @@ struct RxTrace {
 	froms []int
 	used int
 	at []int
+	from int
+	places []int
 }
 
 struct RxProg {
@@ -108,6 +126,11 @@ const __RX_SAVE = 6
 const __RX_BOL = 7
 const __RX_EOL = 8
 const __RX_MATCH = 9
+// Of each line, and the edges of words.
+const __RX_BOL_LINE = 10
+const __RX_EOL_LINE = 11
+const __RX_EDGE = 12
+const __RX_NO_EDGE = 13
 
 const __RX_MAX_REPEAT = 1000
 const __RX_MAX_PROG = 100000
@@ -146,10 +169,21 @@ fn __rx_comp(pr RxProg, node RxNode) ! {
 	match node {
 		RxEmpty { }
 		RxChar(c) { __rx_add(pr, __RX_CHAR, c, 0) }
-		RxAny { __rx_add(pr, __RX_ANY, 0, 0) }
+		RxAny(all) {
+			but := 10
+			if all { but = -1 }
+			__rx_add(pr, __RX_ANY, but, 0)
+		}
 		RxSet(i) { __rx_add(pr, __RX_SET, i, 0) }
-		RxBol { __rx_add(pr, __RX_BOL, 0, 0) }
-		RxEol { __rx_add(pr, __RX_EOL, 0, 0) }
+		RxBol(line) {
+			if line { __rx_add(pr, __RX_BOL_LINE, 0, 0) } else { __rx_add(pr, __RX_BOL, 0, 0) }
+		}
+		RxEol(line) {
+			if line { __rx_add(pr, __RX_EOL_LINE, 0, 0) } else { __rx_add(pr, __RX_EOL, 0, 0) }
+		}
+		RxEdge(yes) {
+			if yes { __rx_add(pr, __RX_EDGE, 0, 0) } else { __rx_add(pr, __RX_NO_EDGE, 0, 0) }
+		}
 		RxCat(items) {
 			for it in items { __rx_comp(pr, it)? }
 		}
@@ -199,8 +233,8 @@ fn __rx_comp(pr RxProg, node RxNode) ! {
 // What the threads that start at instruction 0 wait for, following the empty moves: the
 // bytes they accept go into `first`. Returns 1 when the end of the program is reached
 // without a byte, plus 2 when some byte is waited for. `^` lets a thread pass only when
-// `bol` is set; `$` always does.
-fn __rx_start(pr RxProg, classes [][]bool, bol bool, first []bool) int {
+// `bol` is set; `$`, \b and what looks at lines always do.
+fn __rx_start(pr RxProg, classes [][]bool, ranges []RxClass, bol bool, first []bool) int {
 	seen := make([]bool, len(pr.ops))
 	stack := [0]
 	found := 0
@@ -216,23 +250,20 @@ fn __rx_start(pr RxProg, classes [][]bool, bol bool, first []bool) int {
 		} else if op == __RX_SPLIT {
 			append(stack, pr.xs[pc])
 			append(stack, pr.ys[pc])
-		} else if op == __RX_SAVE || op == __RX_EOL || (op == __RX_BOL && bol) {
+		} else if op == __RX_SAVE || op == __RX_EOL || op > __RX_MATCH || (op == __RX_BOL && bol) {
 			append(stack, pc + 1)
 		} else if op == __RX_MATCH {
 			found = found | 1
 		} else if op != __RX_BOL {
 			found = found | 2
 			if op == __RX_CHAR {
-				first[pr.xs[pc]] = true
+				first[__rx_bytes(pr.xs[pc])[0]] = true
 			} else if op == __RX_ANY {
 				for c in 0..256 {
-					if c != 10 { first[c] = true }
+					if c != pr.xs[pc] { first[c] = true }
 				}
 			} else {
-				set := classes[pr.xs[pc]]
-				for c in 0..256 {
-					if set[c] { first[c] = true }
-				}
+				__rx_class_starts(ranges[pr.xs[pc]], classes[pr.xs[pc]], first)
 			}
 		}
 	}
@@ -241,7 +272,15 @@ fn __rx_start(pr RxProg, classes [][]bool, bol bool, first []bool) int {
 
 // Compiles a pattern. Errors name the position in the pattern.
 fn regex_compile(pattern str) !Regex {
-	p := RxParse{pat: pattern, at: 0, groups: 0, classes: make([][]bool, 0)}
+	p := RxParse{pat: pattern}
+	while p.at + 2 < len(pattern) && pattern[p.at] == '(' && pattern[p.at + 1] == '?' && contains("ims", chr(pattern[p.at + 2])) {
+		// (?i) for all of the pattern; (?i:...) is a group.
+		before := RxParse{pat: pattern, at: p.at, fold: p.fold, lines: p.lines, dots: p.dots}
+		p.at += 1
+		if __rx_flags(p)? == ')' { continue }
+		p = before
+		break
+	}
 	node := __rx_parse_alt(p, 0)?
 	if p.at < len(pattern) { fail __rx_err(p.at, "unmatched )") }
 	pr := RxProg{ops: make([]int, 0), xs: make([]int, 0), ys: make([]int, 0)}
@@ -250,8 +289,8 @@ fn regex_compile(pattern str) !Regex {
 	__rx_add(pr, __RX_SAVE, 1, 0)
 	__rx_add(pr, __RX_MATCH, 0, 0)
 	first := make([]bool, 256)
-	if __rx_start(pr, p.classes, true, first) & 1 != 0 { first = make([]bool, 0) }
-	anchored := __rx_start(pr, p.classes, false, make([]bool, 256)) == 0
+	if __rx_start(pr, p.classes, p.ranges, true, first) & 1 != 0 { first = make([]bool, 0) }
+	anchored := __rx_start(pr, p.classes, p.ranges, false, make([]bool, 256)) == 0
 	only := ""
 	starts := 0
 	for c, ok in first {
@@ -264,7 +303,7 @@ fn regex_compile(pattern str) !Regex {
 	nd := RxNeed{text: make([]byte, 0)}
 	__rx_need(nd, node)
 	__rx_need_end(nd)
-	return Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, groups: p.groups, first: first, anchored: anchored, only: only, need: nd.best, lead: nd.best_lead}
+	return Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, ranges: p.ranges, groups: p.groups, first: first, anchored: anchored, only: only, need: nd.best, lead: nd.best_lead}
 }
 
 // The longest text that every match must have, gathered from left to right.
@@ -288,9 +327,12 @@ fn __rx_need_end(nd RxNeed) {
 fn __rx_need(nd RxNeed, node RxNode) {
 	match node {
 		RxEmpty { }
-		RxBol { }
-		RxEol { }
-		RxChar(c) { append(nd.text, byte(c)) }
+		RxBol(_) { }
+		RxEol(_) { }
+		RxEdge(_) { }
+		RxChar(c) {
+			for b in __rx_bytes(c) { append(nd.text, b) }
+		}
 		RxCat(items) {
 			for it in items { __rx_need(nd, it) }
 		}
@@ -319,9 +361,9 @@ fn __rx_sum(a int, b int) int {
 // The most bytes that a node can match, or -1.
 fn __rx_longest(node RxNode) int {
 	match node {
-		RxChar(_) { return 1 }
-		RxAny { return 1 }
-		RxSet(_) { return 1 }
+		RxChar(c) { return len(__rx_bytes(c)) }
+		RxAny(_) { return 4 }
+		RxSet(_) { return 4 }
 		RxCat(items) { return fold(items, 0, (n, it) => __rx_sum(n, __rx_longest(it))) }
 		RxAlt(a, b) {
 			x := __rx_longest(a)
@@ -371,7 +413,7 @@ fn regex_find(re Regex, text str) ?Match {
 }
 
 // All matches that do not overlap, left to right. After an empty match the search moves
-// on by one byte.
+// on by one letter.
 fn regex_find_all(re Regex, text str) []Match {
 	spans := __rx_search(re, __rx_run(re, true), text, true)
 	out := make([]Match, 0)

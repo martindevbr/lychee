@@ -68,7 +68,7 @@ const OBJECTS = 2048
 fn sampled(name str, src str) str {
 	puts := make([]str, 0)
 	if name == "prelude_threads" {
-		puts = ["\t__proc = __ld(t + 64)\n", "\t__proc = __ld(t + 64)\n\t__profile_enter()\n", "\n\t// Nothing of this thread's heap is reachable", "\n\t__profile_leave()\n\t// Nothing of this thread's heap is reachable"]
+		puts = ["\tkind := __ld(t + 8)\n\targ := 0\n", "\t__profile_enter()\n\tkind := __ld(t + 8)\n\targ := 0\n", "\n\t// Nothing of this thread's heap is reachable", "\n\t__profile_leave()\n\t// Nothing of this thread's heap is reachable"]
 	} else if name == "os_windows" {
 		puts = ["\tExitProcess(code)\n", "\t__profile_end()\n\tExitProcess(code)\n"]
 	}
@@ -129,4 +129,10 @@ fn bus(t Target) str {
 // std/host makes few system calls, and getpid is none of them (std/os_linux_arm64.lych).
 fn on_arm() bool {
 	return os_name() == "linux" && host_call(39, [0, 0, 0, 0, 0, 0], make([]byte, 8), 0) == -38
+}
+
+// The prelude for test programs: exit asks a function of commands/test_run.txt, when there is one.
+fn watched(src str) str {
+	head := "fn exit(code int) {\n"
+	return replace(src, head, "global __leaves int\nglobal __leaves_with int\n\n${head}\tif __leaves != 0 { code = __call2(__leaves, code, __leaves_with) }\n")
 }

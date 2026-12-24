@@ -33,8 +33,9 @@ const IR_LOADG = 5
 const IR_STOREG = 6
 // d = address of static object x
 const IR_STATIC = 7
-// d = address of the code of function x
+// d = address of the code of function x; with sub == IF_SYSTEM one that the system may call
 const IR_FNADDR = 8
+const IF_SYSTEM = 1
 // adds a reference to a; with sub == 1 a zero is skipped
 const IR_RETAIN = 9
 // drops a reference to a and frees the object when it was the last one; sub as above
@@ -353,6 +354,7 @@ fn ir_text(i Inst, names []str) str {
 	if op == IR_LOADG { return "v${i.d} = global ${i.x}" }
 	if op == IR_STOREG { return "global ${i.x} = ${ir_val(i.a)}" }
 	if op == IR_STATIC { return "v${i.d} = static ${i.x}" }
+	if op == IR_FNADDR && i.sub == IF_SYSTEM { return "v${i.d} = fn ${names[i.x]} for the system" }
 	if op == IR_FNADDR { return "v${i.d} = fn ${names[i.x]}" }
 	if op == IR_RETAIN || op == IR_RELEASE {
 		n := "retain"

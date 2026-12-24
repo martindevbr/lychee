@@ -246,7 +246,32 @@ fn __thread_entry(t int) {
 	if __ld(t + 8) & 8 != 0 { __hsize = 65536 }
 	__os_guard(false)
 	__thread_run(t)
+	if __called_back() { __thread_again(t) }
 	__os_thread_end(t)
+}
+
+// Whether the program calls functions of a DLL by itself. The compiler puts the answer here.
+fn __calls_dlls() bool {
+	return false
+}
+
+// Whether the system may call functions of the program. The compiler puts the answer here.
+fn __called_back() bool {
+	return false
+}
+
+// While a thread ends, the system may still call functions of the program on it (FlsAlloc, the end of a
+// window). The heap is gone by then: they get a new one, which stays, 64 KB, when they use it.
+fn __thread_again(t int) {
+	__fill(__ld(t + 24), __gsize(), 0)
+	__me = t
+	__threads = 1
+	__hsize = 65536
+	__types = __ld(t + 32)
+	// Nobody writes out what waits after this: all goes at once.
+	__tty = 2
+	__sp0 = __ld(t + 56)
+	__proc = __ld(t + 64)
 }
 
 fn __thread_run(t int) {
@@ -255,7 +280,6 @@ fn __thread_run(t int) {
 	__tty = __ld(t + 48)
 	__sp0 = __ld(t + 56)
 	__proc = __ld(t + 64)
-	__seed = __wadd(__wmul(t + __os_ticks(), 6364136223846793005), 1442695040888963407)
 	kind := __ld(t + 8)
 	arg := 0
 	if kind & 1 != 0 {

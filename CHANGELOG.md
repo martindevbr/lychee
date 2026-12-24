@@ -2,8 +2,25 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
-## Unreleased
+## 0.37.0
 
+**std/regex matches letters now, not bytes: look at your patterns if they or their texts go beyond ASCII.** The [table in its page](docs/modules/regex.md) has each change with an example.
+
+- **`[é]` no longer matches `è`**, which shares a byte with it, and `.`, `é+`, `[^a]`, `\W` and `{n}` count whole letters. Offsets stay bytes.
+- **`\x80` to `\xff` in a pattern is an error** that says what to write instead: `[^\x00-\x7f]` for everything beyond ASCII, the letter itself or `\u{e9}` for a letter. A filter such as `[\x80-\xff]` would otherwise have let most of the world's letters through without a word.
+- **New:** `(?i)`, `(?m)`, `(?s)`, `\b`, `\B`, `\u{...}`. Matching stays linear in the text, also for hostile patterns.
+
+Programs that call DLLs with `extern` (the port of a large desktop program found these; released versions have them):
+
+- **Functions given to `extern` must be named in the call.** One given through a variable or a field crashed; now it is an error of the compiler (E012), and other types than `int` are E014. The reference has a section on callbacks.
+- **A callback keeps the float registers of its caller,** works while a thread ends, and on a thread that the system made it ends the program with a clear message. A runtime error in a callback ends the program with a trace; below a handler of `http_serve` that ends the server.
+- **`f(b, grow(b))` handed Windows the old, freed block of `b`.** Addresses are taken after all arguments are worked out.
+- **A fault inside a DLL is reported** with the address, the DLL and the line of the program that called it. Before, the program ended without a word.
+
+Other changes:
+
+- **`random()` and the secret that protects maps against prepared keys start from the processor or the system,** no longer from clock and addresses. Secrets were and are made with `random_bytes`.
+- **`lychee test` names the test that was running when a program ended,** and a test that calls `exit(0)` fails. It hid the tests after it.
 - **The playground makes the repairs that the compiler names:** each mistake has a button "Apply", and one for all. The program on the home page can be changed and run in place.
 - The search of the website is a Lychee program now, compiled to WebAssembly; its source is in `site/browser`.
 - Tests that let one thing fail at each step of a `db_rollback`, a `db_compact` and a `db_close` (repaired in 0.36.0).
