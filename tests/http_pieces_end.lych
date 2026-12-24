@@ -1,0 +1,109 @@
+// http_pieces: who sends must not wait for ever when the answer breaks off on the side of the server.
+
+import "std/http"
+
+const LONG = 5000
+
+fn work(c chan str, gone chan int, n int, over chan str) {
+	for _ in 0..n {
+		if select(gone, 0) == 0 { break }
+		send(c, "0123456789")
+	}
+	close(c)
+	send(over, "the sender has ended")
+}
+
+fn page(req Request, over chan str) !Response {
+	c := make(chan str, 5)
+	spawn(work, c, http_gone(req), 1000000, over)
+	r := http_pieces("text/plain", c)
+	if req.path == "/fails" {
+		sleep(50)
+		fail "after http_pieces"
+	}
+	return r
+}
+
+// Looks at nothing, and never ends.
+fn endless(req Request) !Response {
+	c := make(chan str)
+	spawn((c chan str) => {
+		while true {
+			send(c, "data: x\n\n")
+			sleep(1)
+		}
+	}, c)
+	return http_pieces("text/event-stream", c)
+}
+
+test "the sender ends when the server does" {
+	over := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int, over chan str) => { http_serve(s, page, over) catch e { println(e) } }, s, over)
+	x := http_stream("GET", "http://127.0.0.1:${http_port_of(s)}/", {}, "")?
+	http_piece(x)?
+	http_shutdown(s)
+	wait(t)
+	assert recv(over, LONG)? == "the sender has ended"
+	http_stop(x)
+}
+
+test "the sender ends when the handler fails after http_pieces" {
+	over := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int, over chan str) => { http_serve(s, page, over) catch e { println(e) } }, s, over)
+	assert http_get("http://127.0.0.1:${http_port_of(s)}/fails")?.status == 500
+	e := error_of(recv(over, LONG))
+	http_shutdown(s)
+	wait(t)
+	assert e == none
+}
+
+test "a client that has left does not hold up the end of the server" {
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int) => { http_serve(s, endless) catch e { println(e) } }, s)
+	x := http_stream("GET", "http://127.0.0.1:${http_port_of(s)}/", {}, "")?
+	http_piece(x)?
+	http_stop(x)
+	sleep(700)
+	t0 := time_ms()
+	http_shutdown(s)
+	wait(t)
+	assert time_ms() - t0 < 5000
+}
+
+fn two(req Request, over chan str) !Response {
+	first := make(chan str, 2)
+	spawn(work, first, http_gone(req), 1000000, over)
+	http_pieces("text/plain", first)
+	c := make(chan str, 5)
+	send(c, "second")
+	close(c)
+	if req.path == "/stops" { println([1][len(req.path)]) }
+	if req.path == "/other" { return Response{body: "other"} }
+	return http_pieces("text/plain", c)
+}
+
+test "an answer in pieces that the handler does not give is let go of" {
+	over := make(chan str, 10)
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int, over chan str) => { http_serve(s, two, over) catch e { println(e) } }, s, over)
+	at := "http://127.0.0.1:${http_port_of(s)}"
+	assert http_get(at + "/")?.body == "second"
+	assert http_get(at + "/other")?.body == "other"
+	assert http_get(at + "/stops")?.status == 500
+	for _ in 0..3 { assert recv(over, LONG)? == "the sender has ended" }
+	http_shutdown(s)
+	wait(t)
+}
+
+test "a HEAD request waits for no sender, and no sender for it" {
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int) => { http_serve(s, endless) catch e { println(e) } }, s)
+	t0 := time_ms()
+	r := http_fetch("HEAD", "http://127.0.0.1:${http_port_of(s)}/", {}, "")?
+	assert r.status == 200 && r.body == ""
+	http_shutdown(s)
+	wait(t)
+	assert time_ms() - t0 < 5000
+}
