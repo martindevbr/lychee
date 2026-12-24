@@ -4,19 +4,27 @@ import { Editor, Runner, codeLink } from "./lychee.js";
 import { Output, execute } from "./output.js";
 import "./copy.js";
 
+const runner = new Runner("");
+
 for (const host of document.querySelectorAll("[data-program]")) {
   const place = host.querySelector(".runner-code");
   const box = host.querySelector(".output");
   const button = host.querySelector(".run");
   // The editor takes the room that the text had, so nothing moves.
   place.style.height = `${place.offsetHeight}px`;
-  const editor = new Editor(place, place.textContent, { onRun: () => go(), lineNumbers: false });
-  const out = new Output(box, editor);
-  const runner = new Runner("");
+  const lanes = box.closest(".flip") && document.getElementById("lanes");
+  live({ place, box, button, open: host.querySelector(".open"), text: place.textContent, lanes });
+}
+
+// Makes an editor of `place` and lets `button` run what is in it. Gives the function that runs it.
+function live({ place, box, button, open, text, lanes, brief }) {
+  const editor = new Editor(place, text, { onRun: () => go(), lineNumbers: false });
+  const out = new Output(box, editor, { brief });
   let running = false;
-  const lanes = host.querySelector(".output").closest(".flip") && document.getElementById("lanes");
   const go = async () => {
     if (running) return runner.stop();
+    // One worker for all programs of the page: another one that runs is ended first.
+    if (runner.busy) runner.stop();
     running = true;
     button.textContent = "Stop";
     const measured = lanes && measure(lanes, out);
@@ -26,10 +34,11 @@ for (const host of document.querySelectorAll("[data-program]")) {
     button.textContent = "Run";
   };
   button.onclick = go;
-  host.querySelector(".open").onclick = async (e) => {
+  open.onclick = async (e) => {
     e.preventDefault();
     location.href = await codeLink("", editor.value);
   };
+  return go;
 }
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
@@ -94,13 +103,28 @@ function opening() {
     for (const a of parts) if (a.playState !== "finished") go ? a.play() : a.pause();
     button.textContent = go ? "Pause" : "Continue";
   };
+  // The program of the fruit becomes one to write in, with its mistake back in it.
+  const own = fruit.querySelector(".own");
+  own.hidden = false;
+  own.onclick = () => {
+    clearTimeout(window.lycheeOpens);
+    const mine = parts;
+    parts = [];
+    for (const a of mine) a.cancel();
+    page.remove("opening", "playing");
+    button.remove();
+    const place = fruit.querySelector(".fruit-code"), box = fruit.querySelector(".fruit-said");
+    fruit.classList.add("live");
+    box.classList.add("output");
+    live({ place, box, button: own, open: fruit.querySelector(".fruit-acts a"), text: place.dataset.source, brief: true })();
+  };
   if (page.contains("opening")) {
     // On a phone the fruit is further down: it opens when it is reached.
     clearTimeout(window.lycheeOpens);
     new IntersectionObserver((entries, seen) => {
       if (!entries.some((e) => e.isIntersecting)) return;
       seen.disconnect();
-      if (page.contains("opening")) run();
+      if (page.contains("opening") && button.isConnected) run();
     }, { threshold: 0.45 }).observe(fruit);
   } else button.hidden = still.matches;
   still.addEventListener("change", () => {
