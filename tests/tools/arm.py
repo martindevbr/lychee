@@ -265,6 +265,14 @@ PLANTS = [
     ("X25519 leaves a result between p and 2^255", "compiler/arm64/x25519.lych", "mov_i(a, 11, 19)", "mov_i(a, 11, 18)"),
     ("vectors: a zero as the smallest float is not given up", "compiler/arm64/vec.lych", "bcond(a, 1, false, same)", "b(a, same)"),
     ("vectors: an overflow in the second lane is not seen", "compiler/arm64/vec.lych", "\t_lane(a, AR_S1, x, 1)\n", "\t_lane(a, AR_S1, x, 0)\n"),
+    ("bytes: only the first 16 of 32 lanes are asked whether they end the loop", "compiler/arm64/vec_bytes.lych", "aq_v(a, AQ_ORR, 0, x, r.twins[o.a]) }", "aq_v(a, AQ_ORR, 0, x, x) }"),
+    ("bytes: a group begins with fewer than 32 turns left", "compiler/arm64/vec_bytes.lych", "\t\trri(a, AO_SUB, _END, _END, 32)\n", "\t\trri(a, AO_SUB, _END, _END, 31)\n"),
+    ("bytes: the last whole group is left out", "compiler/arm64/vec_bytes.lych", "bcond(a, am_cc(ir.CC_ULE), far, again)", "bcond(a, am_cc(ir.CC_ULT), far, again)"),
+    ("bytes: the lane that ends a loop is counted in twos", "compiler/arm64/vec_bytes.lych", "_BASE, _BASE, AR_S0, 2)", "_BASE, _BASE, AR_S0, 3)"),
+    ("bytes: at most is taken for at least", "compiler/arm64/vec_bytes.lych", "op: ir.VP_ATLEAST8, a: c, b: x}", "op: ir.VP_ATLEAST8, a: x, b: c}"),
+    ("bytes: the second 16 lanes are not in a sum", "compiler/arm64/vec_bytes.lych", "signs, 0, r.twins[k]) }", "signs, 0, x) }"),
+    ("bytes: a choice has its sides turned around", "compiler/arm64/vec_bytes.lych", "aq_v(a, AB_BSL, d, y, z)", "aq_v(a, AB_BSL, d, z, y)"),
+    ("bytes: the smallest byte is the largest", "compiler/arm64/vec_bytes.lych", "cc = ir.CC_LT", "cc = ir.CC_GT"),
     ("the exclusive store has no barrier after it", "compiler/arm64/stubs.lych", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tw(a, DMB_ISH)\n\tmov(a, 0, 3)", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tmov(a, 0, 3)"),
     ("a lock is given back before what it protects is written", "std/os_linux.lych", "if __xadd(p, -1) != 1 {", "was := __ld(p)\n\t__st(p, was - 1)\n\tif was != 1 {"),
 ]
@@ -305,6 +313,8 @@ def plant(parts):
         for name, args in (("loops", ["--cases", "30"]), ("floats", ["--programs", "15"]), ("refs", ["--programs", "8"])):
             if subprocess.run([sys.executable, os.path.join(tools, f"fuzz_{name}.py"), "--arm", "--seed", "12", *args], capture_output=True, env=env).returncode:
                 found.append(name)
+        if subprocess.run([sys.executable, os.path.join(tools, "fuzz_bytes.py"), "--ways", "arm", "--seed", "12", "--cases", "120"], capture_output=True, env=env).returncode:
+            found.append("bytes")
         some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "hash.lych", "library.lych", "proc.lych", "process.lych", "modules.lych", "errors.lych")]
         if check_all(EDGES + TRACES + some, "", True, broken) or check_all(EDGES[2:], "plain", True, broken) or check_all([os.path.join(ROOT, "tests", "threads.lych")], "weak", True, broken):
             found.append("suites")
@@ -410,6 +420,26 @@ def reading(op, i, at):
     if op in ("ldrq", "strq"):
         name = op[:3] if imm % 16 == 0 and (imm >= 0 or mode) else op[:2].replace("st", "stu").replace("ld", "ldu") + "r"
         return f"{name} q{rd}, " + [f"[{r(rn)}, #{h(imm)}]", f"[{r(rn)}, #{h(imm)}]!", f"[{r(rn)}], #{h(imm)}"][mode]
+    if op in ("badd", "bsub", "bcmeq", "bcmhs", "bumin", "bumax", "vbic", "vbsl"):
+        return f"{op[1:]} v{rd}.16b, v{rn}.16b, v{rm}.16b"
+    if op in ("bcmge0", "bcmlt0"):
+        return f"{op[1:5]} v{rd}.16b, v{rn}.16b, #0"
+    if op == "bmovi":
+        return f"movi v{rd}.16b, #{h(imm)}"
+    if op in ("saddlp", "uaddlp", "sadalp", "uadalp"):
+        lanes = ["16b", "8h", "4s", "2d"]
+        k = {1: 0, 2: 1, 4: 2}[size]
+        return f"{op} v{rd}.{lanes[k + 1]}, v{rn}.{lanes[k]}"
+    if op == "umaxp":
+        return f"umaxp v{rd}.4s, v{rn}.4s, v{rm}.4s"
+    if op == "umaxv":
+        return f"umaxv b{rd}, v{rn}.16b"
+    if op == "addp":
+        return f"addp d{rd}, v{rn}.2d"
+    if op == "shrn":
+        return f"shrn v{rd}.8b, v{rn}.8h, #{h(imm)}"
+    if op in ("rbit", "clz"):
+        return f"{op} {r(rd)}, {r(rn)}"
     if op in ("veor", "vorr", "vand", "aese", "aesmc", "vrbit", "vrev32"):
         three = f", v{rm}.16b" if op in ("veor", "vorr", "vand") else ""
         return f"{op.removeprefix('v')} v{rd}.16b, v{rn}.16b{three}"
@@ -554,7 +584,7 @@ def main():
     if a.plant is not None:
         sys.exit(1 if plant(a.plant) else 0)
     if a.llvm:
-        sys.exit(1 if llvm([os.path.abspath(f) for f in a.files] or [os.path.join(ROOT, "compiler", "lyc.lych"), os.path.join(ROOT, "docs", "bench", "floats.lych"), EDGES[2]]) else 0)
+        sys.exit(1 if llvm([os.path.abspath(f) for f in a.files] or [os.path.join(ROOT, "compiler", "lyc.lych"), os.path.join(ROOT, "docs", "bench", "floats.lych"), os.path.join(ROOT, "docs", "bench", "bytes.lych"), EDGES[2]]) else 0)
     mode = f"seed={a.seed}" + (" weak" if a.weak else "")
     bad = check_all([os.path.abspath(f) for f in a.files] or programs() + suites(), mode)
     if not a.files and not HERE:

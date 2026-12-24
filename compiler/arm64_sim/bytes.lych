@@ -1,0 +1,89 @@
+// A simulator of ARM64 programs: the instructions on 16 lanes of one byte, and those that add or fold lanes.
+//
+// Written from the pseudocode of the manual, lane by lane, and shares nothing with
+// arm64/vec_bytes.lych, which emits them.
+
+fn ab_decode(w int, i Inst) {
+	for x in [[0x4E208400, AD_BADD], [0x6E208400, AD_BSUB], [0x6E208C00, AD_BCMEQ], [0x6E203C00, AD_BCMHS], [0x6E206C00, AD_BUMIN], [0x6E206400, AD_BUMAX], [0x4E601C00, AD_VBIC], [0x6E601C00, AD_VBSL], [0x6EA0A400, AD_UMAXP]] {
+		if w & 0xFFE0FC00 == x[0] { i.op = x[1] }
+	}
+	two := w & 0xFFFFFC00
+	if two == 0x6E208800 { i.op = AD_BCMGE0 }
+	if two == 0x4E20A800 { i.op = AD_BCMLT0 }
+	if two == 0x6E30A800 { i.op = AD_UMAXV }
+	if two == 0x5EF1B800 { i.op = AD_ADDP }
+	// The size of the lanes that are added stands in bits 23 and 22, U in bit 29, and whether d is
+	// added too in bit 14.
+	if w & 0xDF3FBC00 == 0x4E202800 && _vector_bits(w, 23, 22) < 3 {
+		i.op = AD_SADDLP + _vector_bits(w, 29, 29) + 2 * _vector_bits(w, 14, 14)
+		i.size = 1 << _vector_bits(w, 23, 22)
+	}
+	// 8 to 15 in the field of the shift mean lanes of 16 bits.
+	if w & 0xFFF8FC00 == 0x0F088400 {
+		i.op = AD_SHRN
+		i.imm = 16 - _vector_bits(w, 19, 16)
+	}
+	if w & 0xFFF8FC00 == 0x4F00E400 {
+		i.op = AD_BMOVI
+		i.imm = (_vector_bits(w, 18, 16) << 5) | _vector_bits(w, 9, 5)
+	}
+}
+
+// Lane k of `size` bytes.
+fn _lane(b []int, k int, size int, signs bool) int {
+	v := 0
+	for j in 0..size { v = v | (b[k * size + j] << (8 * j)) }
+	if signs { return (v << (64 - 8 * size)) >> (64 - 8 * size) }
+	return v
+}
+
+fn _put_lane(b []int, k int, size int, v int) {
+	for j in 0..size { b[k * size + j] = (v >> (8 * j)) & 255 }
+}
+
+fn ab_run(t Thread, i Inst) {
+	op := i.op
+	n := _bytes_of(t, i.rn)
+	m := _bytes_of(t, i.rm)
+	d := _bytes_of(t, i.rd)
+	out := make([]int, 16)
+	if op >= AD_SADDLP && op <= AD_UADALP {
+		signs := op == AD_SADDLP || op == AD_SADALP
+		wide := 2 * i.size
+		for k in 0..16 / wide {
+			sum := _lane(n, 2 * k, i.size, signs) + _lane(n, 2 * k + 1, i.size, signs)
+			if op >= AD_SADALP { sum = wrapping_add(sum, _lane(d, k, wide, false)) }
+			_put_lane(out, k, wide, sum)
+		}
+	} else if op == AD_UMAXP {
+		for k in 0..4 {
+			from := n
+			if k > 1 { from = m }
+			at := 2 * (k & 1)
+			_put_lane(out, k, 4, max(_lane(from, at, 4, false), _lane(from, at + 1, 4, false)))
+		}
+	} else if op == AD_UMAXV {
+		for x in n { out[0] = max(out[0], x) }
+	} else if op == AD_ADDP {
+		_put_lane(out, 0, 8, wrapping_add(t.d[i.rn], t.hi[i.rn]))
+	} else if op == AD_SHRN {
+		for k in 0..8 { out[k] = (_lane(n, k, 2, false) >> i.imm) & 255 }
+	} else {
+		for k in 0..16 { out[k] = _one_byte(op, i.imm, d[k], n[k], m[k]) & 255 }
+	}
+	_set(t, i.rd, out)
+}
+
+fn _one_byte(op int, imm int, d int, n int, m int) int {
+	if op == AD_BADD { return n + m }
+	if op == AD_BSUB { return n - m }
+	if op == AD_BCMEQ { return _ones(n == m) }
+	if op == AD_BCMHS { return _ones(n >= m) }
+	if op == AD_BCMGE0 { return _ones(n < 128) }
+	if op == AD_BCMLT0 { return _ones(n >= 128) }
+	if op == AD_BUMIN { return min(n, m) }
+	if op == AD_BUMAX { return max(n, m) }
+	if op == AD_VBIC { return n & (m ^ -1) }
+	if op == AD_VBSL { return (n & d) | (m & (d ^ -1)) }
+	return imm
+}

@@ -94,6 +94,7 @@ fn by_enter(l ByLoop, n int) {
 		if l.first_c != 0 { x = by_put(w, ir.IB_ADD, x, l.first_c) }
 		by_unless(w, ir.CC_UGT, x, BY_FAR)
 	}
+	// A sum that nobody reads is not among them: by_accounted leaves its loop as it is.
 	for r in l.reds {
 		if contains(l.bounded, r) { by_unless(w, ir.CC_GT, ir.reg(r), 1 << 62) }
 	}
@@ -103,7 +104,7 @@ fn by_enter(l ByLoop, n int) {
 	for r in 0..max(len(l.reds), 1) { append(parts, by_part(l, r)) }
 	scalars := make([]int, 0)
 	for k, s in l.scalars {
-		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k && o.c == 1)) { by_unless(w, ir.CC_UGT, s, 255) }
+		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k && o.c == 1)) || contains(l.small, k) { by_unless(w, ir.CC_UGT, s, 255) }
 	}
 	for k, s in l.scalars {
 		x := 0

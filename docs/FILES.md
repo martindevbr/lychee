@@ -17,18 +17,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm64/stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
 | arm64/sys | 90 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
 | arm64/vec | 290 | Programs for vectors (ir/vectors.lych) as ARM64 machine code, two lanes at a time |
+| arm64/vec_bytes | 370 | Programs for vectors over bytes (opt/bytes.lych) as ARM64 machine code: 32 lanes in two registers for as long as there are so many, then 16 |
 | arm64/x25519 | 340 | ARM64 machine code for X25519 (RFC 7748), with the arithmetic of numbers.lych |
-| arm64_sim/decode | 420 | Decodes ARM64 instructions, for the simulator |
+| arm64_sim/bytes | 90 | A simulator of ARM64 programs: the instructions on 16 lanes of one byte, and those that add or fold lanes |
+| arm64_sim/decode | 430 | Decodes ARM64 instructions, for the simulator |
 | arm64_sim/host | 470 | A simulator of ARM64 programs: system calls, threads and signals |
 | arm64_sim/memory | 280 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
-| arm64_sim/sim | 510 | A simulator of ARM64 programs for Linux on another processor: the instructions |
+| arm64_sim/sim | 520 | A simulator of ARM64 programs for Linux on another processor: the instructions |
 | arm64_sim/start | 170 | A simulator of ARM64 programs: loads one, and runs its threads in turns until it ends |
-| arm64_sim/vector | 520 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
+| arm64_sim/vector | 550 | A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256 |
 | arm_crypto_tests | 160 | Tests of the ARM64 machine code for ciphers and hashes, beside what tests/tools/crypto_edges.lych compares: that neither its path nor the places it reads ... |
 | arm_numbers_tests | 220 | Tests of the ARM64 machine code for long numbers against std/big, most of all where a carry is rare: numbers full of ones or zeros, and those next to the ... |
 | arm_run | 70 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
-| arm_vec_tests | 260 | Tests of vector programs on ARM64: random ones with every operation, run by the simulator and compared with a plain reading of ir/vectors.lych, element by ... |
+| arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
 | back/back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 460 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
@@ -94,7 +96,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 400 | The intermediate form between the typed tree and machine code |
-| ir/vectors | 260 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
+| ir/vectors | 270 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
 | ir_tests | 390 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 160 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
@@ -126,7 +128,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | native/native | 180 | A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take |
 | native/pe | 270 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
 | native/trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
-| opt/bytes | 510 | Pass: loops over bytes and flags, 16 or 32 turns at a time |
+| opt/bytes | 520 | Pass: loops over bytes and flags, 16 or 32 turns at a time |
+| opt/bytes_account | 170 | What a program for vectors over bytes owes the loop that it stands before (bytes.lych), and the check that it pays: every stop and every value is found ... |
 | opt/bytes_ends | 240 | What a group of turns over bytes leaves behind (bytes.lych): the values that it gathers, those that the next turn or the code behind the loop reads, and ... |
 | opt/bytes_enter | 220 | The way into a program for vectors over bytes (bytes.lych): what is asked before it, and what follows it |
 | opt/bytes_values | 550 | What a register holds in a loop over bytes (bytes.lych): bytes, conditions as masks, places, and what is gathered; and the operations on them |
@@ -271,7 +274,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | csv | 120 | CSV text as rows of fields, following RFC 4180 |
 | csv_read | 370 | Part of std/csv: rows read one at a time, from a file or from any source of pieces |
 | db | 430 | Embedded database in one file, with a write-ahead log |
-| db_again | 150 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
+| db_again | 160 | Part of std/db: a database that an error of the system has closed is opened again, for a site that goes on (std/web_many) |
 | db_aside | 400 | Part of std/db: pages as they were for readers of an older state, and the shared block of an open database (std/db_share) |
 | db_check | 150 | Part of std/db: whether a file is sound |
 | db_compact | 170 | Part of std/db: giving free pages back, by moving the last pages of the file into them |

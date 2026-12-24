@@ -10,11 +10,17 @@ memory, behind which nothing can be read: a program that looks further stops wit
 is an error here. With --plant N a fault is written into the lists' contents of one way, to see
 that a difference is found.
 
+Nearly half of the loops are about what a program for vectors may forget, because it does not need it itself:
+checked operations whose result nobody reads, sums that nobody reads and that overflow at any lane,
+bytes of the last turn and of the one before it that are read behind the loop, and flags that compare
+with the turn before; several of them in one loop.
+
     usual   as it is       avx    with what every x86-64 processor has     none   without any pass
     alone   no other pass for loops     off    without this pass; the others are compared with it
     check   the interpreter that checks memory     wasm   WebAssembly in node     arm   Linux on ARM64
 
-It counts the loops that became vectors, and fails when they are few.
+For every way it counts the loops that the pass took there, and fails when they are few. The interpreter
+and WebAssembly have no such vectors: they say what the loops as written give.
 """
 import argparse
 import os
@@ -25,7 +31,10 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-OPT = {"usual": "", "avx": "avx", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,sums,vectors,floats", "off": "bytes", "check": "", "wasm": "", "arm": ""}
+# The pass runs only when it is asked for (compiler/back/back.lych), and not without `sums`.
+OPT = {"usual": "+bytes", "avx": "avx,+bytes", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats,+bytes", "off": "", "check": "", "wasm": "", "arm": "+bytes"}
+# These run every loop as it was written, to compare with.
+PLAIN = {"off", "none", "check", "wasm"}
 FIRST = ["'a'", "'b'", "' '", "0", "9", "10", "32", "48", "57", "97", "122", "127", "128", "200", "255"]
 
 
@@ -40,6 +49,7 @@ class Gen:
         self.two = rng.random() < 0.2
         # Loops as people write them: one or two short statements that nearly always become vectors.
         self.plain = rng.random() < 0.45
+        self.owed = rng.random() < 0.45
 
     def index(self, store=False):
         r = self.r
@@ -149,8 +159,49 @@ class Gen:
             out.insert(r.choice([0, len(out)]), "n0 += int(%s[%s])" % (r.choice("abc"), base))
         return out
 
+    def debts(self):
+        """Statements whose effect shows only in a stop, or in a value behind the loop."""
+        r = self.r
+        x = self.item
+        out = []
+        for _ in range(r.choice([1, 2, 2, 3])):
+            k = r.randint(0, 18)
+            if k < 3:
+                out.append("u = big %s int(%s)" % (r.choice("+-"), x()))
+            elif k == 3:
+                out.append(r.choice(["u = int(%s) - int(%s)" % (x(), x()), "u = c0 + int(%s)" % x()]))
+            elif k < 6:
+                out.append("t += %s" % r.choice(["1", "int(%s)" % x(), "int(%s)" % x()]))
+            elif k == 6:
+                out.append("if %s { t += int(%s) }" % (self.cond(0), x()))
+            elif k > 16:
+                out += ["f1 = f0", "f0 = int(%s) %s %s" % (x(), r.choice(["==", "==", "!=", "<"]), r.choice(["big", "c0"]))]
+            elif k == 7 or k > 13:
+                out.append("f0 = %s %s %s" % (x(), r.choice(["==", "!=", "<", ">="]), r.choice(["last", "last2"])))
+            elif k == 8:
+                out.append("if %s == %s { f1 = false } else { f1 = true }" % (x(), r.choice(["last", "last2"])))
+            elif k == 9:
+                out.append("if %s { f0 = false } else if !f0 { f0 = true }" % self.cond(0))
+            elif k == 10:
+                out.append("if %s != last { n0 += 1 }" % x())
+            elif k == 11:
+                out.append("n1 += int(%s)" % x())
+            elif k == 12:
+                out.append("if %s == k { n0 += 1 }" % x())
+            else:
+                out += ["u = big - int(%s)" % x(), "%s[%s] = byte(u & 255)" % (r.choice("abc"), self.index(True))]
+        if self.exits and r.random() < 0.3:
+            out.insert(r.randint(0, len(out)), "if %s { %s }" % (self.cond(0), r.choice(["break", "return i"])))
+        if r.random() < 0.4:
+            out.append("last2 = last")
+        if r.random() < 0.7:
+            out.append("last = %s" % x())
+        return out
+
     def body(self, d):
         out = []
+        if d == 2 and self.owed:
+            return self.debts()
         if d == 2 and self.r.random() < 0.15:
             return self.moving()
         for _ in range(self.r.choice([1, 1, 1, 2, 2, 3]) if not self.plain else self.r.choice([1, 1, 2])):
@@ -159,11 +210,12 @@ class Gen:
 
     def function(self, k):
         r = self.r
-        self.names = ["last"] if r.random() < 0.3 else []
+        self.names = ["last"] if r.random() < 0.3 and not self.owed else []
         self.hand = r.random() < 0.4
         lines = ["fn f%d(a []byte, b []byte, c []byte, p []bool, q []bool, s str, k byte, c0 int, big int, m int, n int, out []int) int {" % k,
                  "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "300", "100", "-5"]), "\thi := %s" % r.choice(["-1", "-9", "0", "300"]),
-                 "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tv := 0", "\tj := m"]
+                 "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tv := 0", "\tj := m",
+                 "\tlast2 := byte(%d)" % r.choice([0, 32, 97]), "\tu := 0", "\tt := %s" % r.choice(["0", "9223372036854775807 - %d" % r.randint(0, 9000), "big"])]
         lo, hi = ("0", "n - m") if self.far else ("m", "n")
         hi = r.choice([hi] * 5 + [hi + " + 1", hi + " - 1", "min(len(a), %s)" % hi, "min(%s, big)" % hi])
         body = self.body(2)
@@ -178,7 +230,7 @@ class Gen:
             lines += ["\ti := %s" % lo, "\twhile %s {" % head] + ["\t\t" + b for b in body + ["i += 1"]] + ["\t}", "\tappend(out, i)"]
         else:
             lines += ["\tfor i in %s..%s {" % (lo, hi)] + ["\t\t" + b for b in body] + ["\t}"]
-        return "\n".join(lines + ["\tfor v in [n0, n1, lo, hi, mix, int(last), j] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"])
+        return "\n".join(lines + ["\tfor v in [n0, n1, lo, hi, mix, int(last), int(last2), j] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"])
 
 
 HEAD = '''// So large a list has pages of its own; this one uses all of them, up to the last byte but one.
@@ -265,7 +317,7 @@ fn main() {
 		text := str(a)
 		for turns in 0..101 {
 			seed := %d + which * 1000 + turns
-			c := Call{which: which, a: a, b: b, c: d, p: p, q: q, s: text, k: "a z\\x80"[seed %% 4], big: [97, 3, -5, 9223372036854775807, -9223372036854775807, 353][seed %% 6], m: SIZE - turns, n: SIZE}
+			c := Call{which: which, a: a, b: b, c: d, p: p, q: q, s: text, k: "a z\\x80"[seed %% 4], big: [97, 3, -5, 9223372036854775807, -9223372036854775807, 353, 9223372036854775807 - 200, -9223372036854775807 + 110][seed %% 8], m: SIZE - turns, n: SIZE}
 			// Now and then the same list twice, and an end before that of the list.
 			if seed %% 3 == 1 { c.b = a }
 			if seed %% 4 == 0 { c.c = c.b }
@@ -303,7 +355,8 @@ def main():
     a = ap.parse_args()
     work = os.path.join(ROOT, "target", "fuzz_bytes")
     os.makedirs(work, exist_ok=True)
-    vectors = bad = calls = stopped = 0
+    bad = calls = stopped = 0
+    took = {}
     for start in range(0, a.cases, a.batch):
         rng = random.Random(a.seed * 1000003 + start)
         path = os.path.join(work, "b%d-%d.lych" % (a.seed, start))
@@ -323,7 +376,7 @@ def main():
             elif way == "arm":
                 import arm
                 exe = os.path.join(work, "b%d.arm" % a.seed)
-                err = arm.build(path, exe, "linux-arm64", opt="")
+                err = arm.build(path, exe, "linux-arm64", opt=OPT["arm"])
                 if err:
                     sys.exit(err)
                 code, out = arm.run([*arm.simulator(), exe])
@@ -334,9 +387,12 @@ def main():
                 print("%s, %s: ended with %d\n%s" % (path, way, code, out[-900:]))
                 sys.exit(1)
             outs.append(out.splitlines())
-        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace", timeout=300).stdout
-        parts = re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S)
-        vectors += sum("\n    vectors 0:" in x for x in parts)
+        for way in ways:
+            if way in PLAIN:
+                continue
+            target = ["--target", "linux-arm64"] if way == "arm" else []
+            code = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", timeout=300, env={**os.environ, "LYCHEE_OPT": OPT[way]}).stdout
+            took[way] = took.get(way, 0) + sum("\n    vectors 0:" in x for x in re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S))
         calls += len(outs[0])
         stopped += sum(not l.endswith(" -") for l in outs[0])
         for k, o in enumerate(outs[1:], 1):
@@ -351,9 +407,10 @@ def main():
                         sys.exit(1)
         if not a.keep and not differs:
             os.remove(path)
-    print("seed %d: %d loops, %d with vectors, %d calls, %d of them stopped with an error: %s" % (a.seed, a.cases, vectors, calls, stopped, "all the same" if not bad else "%d differ" % bad))
-    if a.cases >= 200 and vectors * 8 < a.cases and not set(ways) & {"wasm"}:
-        sys.exit("too few with vectors")
+    print("seed %d: %d loops, with vectors %s, %d calls each way, %d of them stopped with an error: %s" % (a.seed, a.cases, ", ".join("%d %s" % (n, w) for w, n in took.items()) or "none", calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    for way, n in took.items():
+        if a.cases >= 200 and n * 8 < a.cases:
+            sys.exit("too few with vectors: " + way)
     sys.exit(bad > 0)
 
 

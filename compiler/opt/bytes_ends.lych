@@ -11,6 +11,7 @@ fn by_ends(l ByLoop, regs map[int]ByValue) bool {
 	at := regs[l.at]
 	if at.kind != BY_INDEX || at.a != 0 || at.c != 1 { return false }
 	if !l.stores { by_stops(l) }
+	l.turn = m.p.ops
 	inside := make(map[int]int)
 	uses := make([]int, 0)
 	for b, in_it in l.inside {
@@ -148,7 +149,7 @@ fn by_back(l ByLoop, regs map[int]ByValue) bool {
 		k -= 1
 	}
 	l.turn = old
-	if !found { return true }
+	if !found { return by_before(l, regs) }
 	if l.stores { return false }
 	p := ir.program()
 	to := make([]int, len(old), -1)
@@ -177,6 +178,7 @@ fn by_back(l ByLoop, regs map[int]ByValue) bool {
 		o.b = to[o.b]
 		if o.op == ir.VP_SUM8 { o.a = to[o.a] }
 	}
+	if !by_before(l, regs) { return false }
 	m.p = p
 	l.first_c -= 1
 	return true
@@ -187,6 +189,7 @@ fn by_hand(l ByLoop, r int, n int, flag int) {
 	append(l.hands, r)
 	append(l.hand_nodes, n)
 	append(l.flags, flag)
+	by_ask_all(l, n >> flag)
 }
 
 // Operation o with the numbers that its operands have in another program.

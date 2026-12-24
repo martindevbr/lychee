@@ -179,6 +179,16 @@ fn _two(s Sim, t Thread, i Inst) int {
 	return wrapping_sub(0, b)
 }
 
+fn _bit_by_bit(op int, v int, n int) int {
+	r := 0
+	for k in 0..n {
+		if op == AD_CLZ && (v >> (n - 1 - k)) & 1 == 1 { return k }
+		r = r | (((v >> k) & 1) << (n - 1 - k))
+	}
+	if op == AD_CLZ { return n }
+	return r
+}
+
 // AddWithCarry of the manual: a subtraction adds the other number with its bits turned.
 fn _with_carry(t Thread, a int, b int, how int) int {
 	if how >= 2 { b = b ^ -1 }
@@ -489,6 +499,10 @@ fn ax_run(s Sim, t Thread, n int) int {
 				drain(s, t)
 				t.floor = s.clock
 			}
+			t.pc += 4
+		} else if op == AD_RBIT || op == AD_CLZ {
+			if i.rd != 31 { t.x[i.rd] = _bit_by_bit(op, t.x[i.rn], 8 * i.size) }
+			if s.weak && i.rd != 31 { t.when[i.rd] = t.when[i.rn] }
 			t.pc += 4
 		} else if op == AD_FCSEL {
 			if holds(t, i.imm) { t.d[i.rd] = t.d[i.rn] } else { t.d[i.rd] = t.d[i.rm] }

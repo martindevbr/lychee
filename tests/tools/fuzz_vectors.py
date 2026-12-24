@@ -10,7 +10,7 @@ struct, a row of a list of lists. Half of the loops gather several values beside
 read, 1 to 9 places before or behind, and some start and end at the limits of int. The program is built three times: as usual, with
 LYCHEE_OPT=avx (only what every processor has) and with LYCHEE_OPT=vectors (none). What they
 print, the bits of all lists and the error that stopped a call, must be equal. --interp runs it in
-the interpreter as well. The tool also counts how many loops became vectors.
+the interpreter as well, which has no vectors. For every way the tool counts how many loops became vectors.
 """
 import argparse
 import os
@@ -98,11 +98,32 @@ class Gen:
         r.shuffle(body)
         return body
 
+    def debts(self):
+        """What a program for vectors may forget: checked sums that nobody reads, and stores beside a
+        smallest or largest float, whose program may go back to its first turn."""
+        r = self.r
+        x = lambda names: "%s[%s]" % (self.list(names), r.choice(["i", "i", "i", self.index()]))
+        if r.random() < 0.4:
+            body = ["w = %s %s %s" % (x(INTS), r.choice("+-"), x(INTS)) for _ in range(r.choice([1, 1, 2]))]
+            if r.random() < 0.4:
+                body.append(r.choice(["w += 1", "if %s > m { count += 1 }" % x(INTS), "%s[i] = 5" % self.list(INTS), "if %s > hi { hi = 3 }" % x(INTS)]))
+        else:
+            e = x(FLOATS)
+            body = [r.choice(["fhi = max(fhi, %s)", "flo = min(flo, %s)", "fhi = max(%s, fhi)", "if %s > fhi { fhi = " + e + " }"]) % e]
+            for _ in range(r.choice([1, 1, 2])):
+                body.append(r.choice(["%s = %s + 1.0" % (e, e), "%s = %s" % (x(FLOATS), self.f(1)), "%s = %s + 1" % (("%s[i]" % self.list(INTS),) * 2), "if %s > m { count += 1 }" % x(INTS)]))
+        r.shuffle(body)
+        return body
+
     def function(self, k):
         r = self.r
         body = []
         several = r.random() < 0.5
-        if several:
+        owed = r.random() < 0.25
+        if owed:
+            several = True
+            body = self.debts()
+        elif several:
             body = self.gathering()
         for _ in range(0) if several else range(r.choice([1, 1, 1, 2, 2, 3])):
             t = r.randint(0, 9)
@@ -134,7 +155,7 @@ class Gen:
             used = sorted(set(re.findall(r"(\w+(?:\.\w|\[\d\])?)\[(?=i|m)", " ".join(body))))
             look = ["\tif %s || from < %d { return }" % (" || ".join("to > len(%s)" % x for x in used + ["a"]), r.choice([0, 1, 9]))]
         lines = ["fn f%d(a []float, b []float, c []float, x []int, y []int, z []int, k float, m int, n int, out []int, h Call, fg [][]float, ig [][]int, from int, to int) {" % k,
-                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
+                 "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tw := 0", "\tleast := 50", "\tmost := -50", "\tflo := %s" % r.choice(["a[0]", "1e300", "0.0", "0.0 / 0.0"]), "\tfhi := %s" % r.choice(["b[0]", "-1e300", "-0.0", "0.0"])]
         lines += look
         if r.random() < (0.6 if look else 0.2):
             lines += ["\ti := %s" % lo, "\twhile i < %s {" % hi] + ["\t\t" + b for b in body] + ["\t\ti += 1", "\t}"]
@@ -196,6 +217,14 @@ fn fill(c Call) {
 	c.x = ints(c.n, c.seed + 3)
 	c.y = ints(c.n, c.seed + 4)
 	c.z = ints(c.n + 3, c.seed + 5)
+	if c.seed / 3 % 4 < 2 {
+		// None above zero, or none below: the largest or the smallest one is a zero of either sign.
+		s := 1.0
+		if c.seed / 3 % 4 == 0 { s = -1.0 }
+		for xs in [c.a, c.b, c.c] {
+			for i, v in xs { xs[i] = s * abs(v) }
+		}
+	}
 	if c.same & 1 == 1 { c.b = c.a }
 	if c.same & 2 == 2 { c.c = c.b }
 	if c.same & 4 == 4 { c.y = c.x }
@@ -255,14 +284,15 @@ def main():
     ap.add_argument("--wasm", action="store_true", help="in node as well (NODE names it)")
     ap.add_argument("--arm", action="store_true", help="for Linux on ARM64 as well, on the processor or in the simulator")
     ap.add_argument("--keep", action="store_true")
-    ap.add_argument("--lychee", default=os.path.join(ROOT, "target", "release", "lychee" + EXE))
+    ap.add_argument("--lychee", default=os.environ.get("LYC") or os.path.join(ROOT, "target", "release", "lychee" + EXE))
     a = ap.parse_args()
     work = os.path.join(ROOT, "target", "fuzz_vectors")
     os.makedirs(work, exist_ok=True)
-    vectors = bad = calls = stopped = 0
+    bad = calls = stopped = 0
+    took = {}
     for start in range(0, a.cases, a.batch):
         rng = random.Random(a.seed * 1000003 + start)
-        path = os.path.join(work, "v%d.lych" % start)
+        path = os.path.join(work, "v%d-%d.lych" % (a.seed, start))
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(program(rng, min(a.batch, a.cases - start)))
         outs, differs = [], False
@@ -276,7 +306,7 @@ def main():
                 sys.exit("%s with LYCHEE_OPT=%s ended with %d\n%s" % (path, opt, r.returncode, (r.stdout + r.stderr)[-1500:]))
             outs.append(r.stdout.splitlines())
         if a.wasm:
-            js = os.path.join(work, "v.wasm")
+            js = os.path.join(work, "v%d.wasm" % a.seed)
             subprocess.run([os.path.abspath(a.lychee), "build", "--target", "wasm", path, "-o", js], check=True, capture_output=True)
             r = subprocess.run([os.environ.get("NODE", "node"), js[:-5] + ".js"], capture_output=True, text=True, errors="replace")
             ways.append(("wasm", {}))
@@ -284,7 +314,7 @@ def main():
         if a.arm:
             import arm
             for name, opt in (("arm64", ""), ("arm64, no vectors", "vectors")):
-                exe = os.path.join(work, "v.arm")
+                exe = os.path.join(work, "v%d.arm" % a.seed)
                 err = arm.build(path, exe, "linux-arm64", opt=opt)
                 if err:
                     sys.exit(err)
@@ -293,8 +323,9 @@ def main():
                     sys.exit("%s ended with %d\n%s" % (name, code, out[-1500:]))
                 ways.append((name, {}))
                 outs.append(out.splitlines())
-        code = subprocess.run([os.path.abspath(a.lychee), "code", path], capture_output=True, text=True, errors="replace").stdout
-        vectors += len(re.findall(r"^    vectors \d+:", code, re.M))
+        for name, opt, target in [("usual", "", []), ("avx", "avx", [])] + [("arm64", "", ["--target", "linux-arm64"])] * a.arm:
+            code = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": opt}).stdout
+            took[name] = took.get(name, 0) + sum("\n    vectors 0:" in x for x in re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S))
         calls += len(outs[0])
         stopped += sum(not l.endswith(" -") for l in outs[0])
         for k, o in enumerate(outs[1:], 1):
@@ -309,7 +340,10 @@ def main():
                 sys.exit("%s: %d lines and %d" % (path, len(outs[0]), len(o)))
         if not a.keep and not differs:
             os.remove(path)
-    print("seed %d: %d loops, %d with vectors, %d calls, %d of them stopped with an error: %s" % (a.seed, a.cases, vectors, calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    print("seed %d: %d loops, with vectors %s, %d calls, %d of them stopped with an error: %s" % (a.seed, a.cases, ", ".join("%d %s" % (n, w) for w, n in took.items()), calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    for way, n in took.items():
+        if a.cases >= 200 and n * 8 < a.cases:
+            sys.exit("too few with vectors: " + way)
     sys.exit(bad > 0)
 
 

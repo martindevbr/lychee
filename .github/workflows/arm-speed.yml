@@ -1,0 +1,61 @@
+name: Speed on ARM64
+
+# Loops over bytes on a real ARM64 processor, before and after: the same compiler and the same
+# program (docs/bench/bytes.lych), without the pass over bytes and with it (LYCHEE_OPT=+bytes), next
+# to gcc. By hand: Actions, Speed on ARM64, Run workflow. That button is there once this file is on
+# the default branch; until then a push to a branch speed/... starts it.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["speed/**"]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: The compiler for ARM64
+        run: |
+          set -e
+          python3 tools/build.py --download
+          mkdir -p arm64
+          target/release/lychee build --target linux-arm64 compiler/lyc.lych -o arm64/lychee
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lychee-arm64-speed
+          retention-days: 3
+          path: arm64
+
+  speed:
+    needs: build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lychee-arm64-speed
+          path: target/release
+      - name: The same results first, on the processor itself
+        run: |
+          set -e
+          chmod +x target/release/lychee
+          LYCHEE_OPT=+bytes target/release/lychee test tests/byte_loops.lych
+          python3 tests/tools/fuzz_bytes.py --seed 31 --cases 800 --ways usual,alone,none
+      - name: Nanoseconds for each byte
+        run: |
+          set -e
+          lscpu | grep -E "Model name|^CPU\(s\)|BogoMIPS|L1d|L2"
+          B=target/bench; mkdir -p $B
+          LYCHEE_OPT= target/release/lychee build docs/bench/bytes.lych -o $B/before
+          LYCHEE_OPT=+bytes target/release/lychee build docs/bench/bytes.lych -o $B/after
+          gcc -O2 docs/bench/bytes.c -lm -o $B/gcc2
+          gcc -O3 docs/bench/bytes.c -lm -o $B/gcc3
+          chmod +x $B/*
+          for round in 1 2; do
+            python3 docs/bench/loops.py --bytes before=$B/before after=$B/after "gcc -O2=$B/gcc2" "gcc -O3=$B/gcc3" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo >> "$GITHUB_STEP_SUMMARY"
+          done

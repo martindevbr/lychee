@@ -408,6 +408,10 @@ fn by_binary(l ByLoop, i ir.Inst, a ByValue, b ByValue) ?ByValue {
 	s := i.sub
 	if s == ir.IB_SET { return by_flag(by_compare(l, i.x, a, b) or return none) }
 	if a.kind == BY_OUTSIDE && b.kind == BY_OUTSIDE { return none }
+	if s == ir.IB_ADDO || s == ir.IB_SUBO {
+		// The stop for an overflow is there even when nothing reads the result.
+		if !by_check(l, s, a, b) { return none }
+	}
 	if s == ir.IB_ADD || s == ir.IB_ADDO {
 		if a.kind == BY_OUTSIDE || (a.kind == BY_BYTE && (b.kind == BY_CARRY || b.kind == BY_SUM)) || (a.kind == BY_MASK && b.kind != BY_OUTSIDE) { return by_add(l, s, b, a) }
 		return by_add(l, s, a, b)
@@ -487,22 +491,16 @@ fn by_add(l ByLoop, s int, a ByValue, b ByValue) ?ByValue {
 	k := by_number(b) or 1 << 60
 	if a.kind == BY_INDEX {
 		if b.kind != BY_OUTSIDE { return none }
-		if s == ir.IB_ADDO {
-			l.sums_index = true
-			if a.a != 0 { by_place_sum(l, a.a) }
-		}
 		if k < 1 << 60 {
 			if !within(k, 1 << 16) || !within(a.c + k, 1 << 16) { return none }
 			return ByValue{kind: BY_INDEX, a: a.a, c: a.c + k}
 		}
 		if a.a != 0 { return none }
-		if s == ir.IB_ADDO { by_place_sum(l, b.a) }
 		return ByValue{kind: BY_INDEX, a: b.a, c: a.c}
 	}
 	if a.kind == BY_CARRY || a.kind == BY_SUM {
 		if b.kind == BY_CARRY || b.kind == BY_SUM { return none }
 		x := by_exact(l, b) or return none
-		if s == ir.IB_ADDO && !contains(l.bounded, a.a) { append(l.bounded, a.a) }
 		if a.kind == BY_CARRY { return ByValue{kind: BY_SUM, a: a.a, b: x.a, hi: x.hi} }
 		if a.hi + x.hi > 255 { return none }
 		return ByValue{kind: BY_SUM, a: a.a, b: by_op(m, ir.VP_ADD8, a.b, x.a), hi: a.hi + x.hi}

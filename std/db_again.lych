@@ -8,9 +8,10 @@
 // ends does not go on with the new one, for it has read the old one.
 //
 // A disk may go on refusing. So the next try has to wait: one second after the first, then twice as
-// long each time, up to a minute. Each writes one line; requests in between get 503.
+// long each time, up to a minute. Each writes one line; requests in between get 503. Each database waits for
+// itself: with one wait for all, the second of two that the same disk had closed waited once more for the first.
 
-// Words of the process block: a lock, the list, when the last try was, and how long the next one waits.
+// Words of the process block: a lock, and the list.
 const __DB_BACK = 2432
 const __DB_BACK_LEAST = 1000
 const __DB_BACK_MOST = 60000
@@ -33,13 +34,22 @@ fn __db_broken(db Db) bool {
 }
 
 // Called when the files of such a database are closed: from now on it can be opened. An entry of the list: the
-// next one, the shared block and its use that is over, and the ones that came after, 0 so long as nobody has opened it.
+// next one, the shared block and its use that is over, and the ones that came after, 0 so long as nobody has opened it;
+// when the last try was, and how long the next one waits, which go on from the opening before.
 fn __db_may_come_back(s int, use int) {
 	head := __proc_block() + __DB_BACK + 8
-	e := __salloc(40)
+	e := __salloc(56)
 	__st(e + 8, s)
 	__st(e + 16, use)
 	__st(e + 24, 0)
+	__st(e + 40, 0)
+	__st(e + 48, 0)
+	before := __get_shared(head)
+	while before != 0 && !(__get_shared(before + 24) == s && __ld(before + 32) == use) { before = __ld(before) }
+	if before != 0 {
+		__st(e + 40, __ld(before + 40))
+		__st(e + 48, __ld(before + 48))
+	}
 	while true {
 		next := __get_shared(head)
 		__st(e, next)
@@ -71,12 +81,12 @@ fn __db_back(db Db) int {
 	if !__db_is_over(db) || !__db_broken(db) { return 0 }
 	p := __proc_block() + __DB_BACK
 	__os_lock(p)
-	r := __db_back_locked(db, p)
+	r := __db_back_locked(db)
 	__os_unlock(p)
 	return r
 }
 
-fn __db_back_locked(db Db, p int) int {
+fn __db_back_locked(db Db) int {
 	// Another thread may have done it.
 	while __db_follow(db) { }
 	if !__db_is_over(db) {
@@ -96,18 +106,18 @@ fn __db_back_locked(db Db, p int) int {
 	e := __db_next_of(db)
 	if e == 0 { return 0 }
 	now := time_ms()
-	last := __ld(p + 16)
-	wait := __ld(p + 24)
+	last := __ld(e + 40)
+	wait := __ld(e + 48)
 	if last != 0 && now - last < wait { return 1 }
 	if last == 0 || now - last > 2 * __DB_BACK_MOST { wait = 0 } else { wait = min(max(wait * 2, __DB_BACK_LEAST), __DB_BACK_MOST) }
 	b := DbBack{path: db.path}
 	mine := __db_here
 	broken := __try(__db_back_open, b)
 	__db_here = mine
-	__st(p + 16, max(time_ms(), 1))
+	__st(e + 40, max(time_ms(), 1))
 	if broken != "" { b.why = broken }
 	if n := b.db {
-		__st(p + 24, wait)
+		__st(e + 48, wait)
 		__st(e + 32, n.use)
 		__set_shared(e + 24, n.share)
 		__eprint("web_serve: ${db.path} was closed by an error of the system, and is open again\n")
@@ -116,7 +126,7 @@ fn __db_back_locked(db Db, p int) int {
 		return 0
 	}
 	wait = max(wait, __DB_BACK_LEAST)
-	__st(p + 24, wait)
+	__st(e + 48, wait)
 	__eprint("web_serve: ${db.path} was closed by an error of the system, and cannot be opened: ${trim(b.why)}. Requests get 503; the next try is in ${wait / 1000} s\n")
 	return 1
 }
