@@ -450,6 +450,8 @@ fn uses_globals(p Prog) bool {
 			for b in f.blocks {
 				for n in b.insts {
 					if n.op == ir.IR_LOADG || n.op == ir.IR_STOREG { return true }
+					// The way in for the system looks at them.
+					if n.op == ir.IR_FNADDR && n.sub == ir.IF_SYSTEM { return true }
 					// The word with what the processor has (x64.xe_cpu).
 					if !p.plain_vectors && ((n.op == ir.IR_CALL && n.sub < 0) || (n.op == ir.IR_BIN && n.sub == ir.IB_FMA)) { return true }
 				}

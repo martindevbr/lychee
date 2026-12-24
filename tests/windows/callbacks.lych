@@ -1,0 +1,283 @@
+// Functions of a program that the system calls. Only for Windows: `extern` names functions of a DLL.
+// Run with: lychee test tests/windows/callbacks.lych. What a runtime error does there is tested by
+// tests/tools/callbacks.py.
+
+extern "msvcrt.dll" "qsort" fn qsort(p ptr, n int, size int, f fn(int, int) int)
+extern "msvcrt.dll" "qsort" fn qsort_at(p int, n int, size int, f fn(int, int) int)
+extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from int, n int)
+extern "kernel32.dll" "RtlMoveMemory" fn poke(to int, from ptr, n int)
+extern "kernel32.dll" "EncodePointer" fn encoded(f fn(int, int, int, int) int) int
+extern "kernel32.dll" "EncodePointer" fn encoded1(f fn(int) int) int
+extern "kernel32.dll" "EncodePointer" fn encoded6(f fn(int, int, int, int, int, int) int) int
+extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
+extern "kernel32.dll" "VirtualAlloc" fn pages(at int, n int, kind int, access int) int
+extern "kernel32.dll" "GetModuleHandleW" fn module(name int) int
+extern "kernel32.dll" "EnumSystemLocalesW" fn locales(f fn(int) bool, flags int) int
+extern "user32.dll" "RegisterClassExW" fn register(class ptr) int
+extern "user32.dll" "CreateWindowExW" fn create(ex int, class ptr, title ptr, style int, x int, y int, w int, h int, parent int, menu int, module int, extra int) int
+extern "user32.dll" "SendMessageW" fn send_message(w int, msg int, a int, b int) int
+extern "user32.dll" "DestroyWindow" fn destroy(w int) int
+extern "user32.dll" "DefWindowProcW" fn default_proc(w int, msg int, a int, b int) int
+extern "user32.dll" "GetWindowLongPtrW" fn long_of(w int, at int) int
+extern "user32.dll" "SetWindowLongPtrW" fn set_long(w int, at int, v int) int
+extern "user32.dll" "CallWindowProcW" fn call_at(address int, a int, b int, c int, d int) int
+
+fn at(p int) int {
+	b := [0]
+	peek(b, p, 8)
+	return b[0]
+}
+
+fn wide(s str) []byte {
+	out := make([]byte, 0)
+	for c in s + "\0" {
+		append(out, c)
+		append(out, 0)
+	}
+	return out
+}
+
+fn by_value(a int, b int) int {
+	x := at(a)
+	y := at(b)
+	if x < y { return -1 }
+	return int(x > y)
+}
+
+test "sorting" {
+	xs := map(make([]int, 1000, 0), x => random(300) - 150)
+	want := xs[..]
+	sort_ints(want)
+	qsort(xs, len(xs), 8, by_value)
+	assert xs == want
+	qsort(xs, len(xs), 8, (a, b) => at(b) - at(a))
+	reverse(want)
+	assert xs == want
+}
+
+struct Node {
+	name str
+	next ?Node
+}
+
+// Makes objects, circles of them too, and lets go of them, enough for the search for circles.
+fn busy(a int, b int) int {
+	parts := make(map[str][]Node)
+	for i in 0..20 {
+		x := Node{name: "x${at(a)}-${i}"}
+		x.next = Node{name: repeat("y", i * 40), next: x}
+		list := parts["k${i % 3}"] or []
+		append(list, x)
+		parts["k${i % 3}"] = list
+	}
+	assert len(parts["k0"]) == 7
+	return by_value(a, b)
+}
+
+test "a callback that makes many objects" {
+	outer := make([]Node, 0)
+	for i in 0..100 {
+		n := Node{name: "outer ${i}"}
+		n.next = n
+		append(outer, n)
+	}
+	xs := map(make([]int, 3000, 0), x => random(1000000))
+	want := xs[..]
+	sort_ints(want)
+	qsort(xs, len(xs), 8, busy)
+	assert xs == want
+	for i, n in outer { assert n.name == "outer ${i}" }
+	for n in outer { n.next = none }
+}
+
+// A callback that sorts with callbacks.
+fn nested(a int, b int) int {
+	xs := [at(a), at(b), 7, -3]
+	qsort(xs, 4, 8, by_value)
+	assert xs[0] <= -3
+	return by_value(a, b)
+}
+
+test "a callback in a callback" {
+	xs := [5, 3, 9, 1, -4, 8]
+	qsort(xs, 6, 8, nested)
+	assert xs == [-4, 1, 3, 5, 8, 9]
+}
+
+fn deep(n int) int {
+	if n == 0 { return 0 }
+	xs := [2, 1]
+	qsort(xs, 2, 8, (a, b) => by_value(a, b))
+	return deep(n - 1) + xs[1]
+}
+
+// Each level calls the system, which calls the next.
+fn down(a int, b int) int {
+	n := at(a) + at(b)
+	if n > 1000 { return 0 }
+	xs := [n + 1, n + 1]
+	qsort(xs, 2, 8, down)
+	return n - n
+}
+
+test "recursion through the system" {
+	xs := [2, 1]
+	qsort(xs, 2, 8, (a, b) => by_value(a, b) * (deep(2000) / 4000))
+	assert xs == [1, 2]
+	qsort(xs, 2, 8, down)
+	assert sum(xs) == 3
+}
+
+fn numbers(p int) int {
+	return try_it(p) or -1
+}
+
+fn try_it(p int) !int {
+	if p % 2 == 1 { fail "odd" }
+	return parse_int("${p}")? * 2
+}
+
+test "errors that stay inside" {
+	f := decoded(encoded1(numbers))
+	assert f != 0
+	assert call_at(f, 4, 0, 0, 0) == 8
+	assert call_at(f, 5, 0, 0, 0) == -1
+}
+
+fn six(a int, b int, c int, d int, e int, f int) int {
+	return a + 10 * b + 100 * c + 1000 * d + 10000 * e + 100000 * f
+}
+
+fn hex(code []byte, s str) {
+	digits := "0123456789ABCDEF"
+	high := -1
+	for c in s {
+		if c == ' ' { continue }
+		v := find(digits, chr(c))
+		if high < 0 {
+			high = v
+		} else {
+			append(code, byte(high * 16 + v))
+			high = -1
+		}
+	}
+}
+
+// Machine code at an address of its own.
+fn placed(text str) int {
+	code := make([]byte, 0)
+	hex(code, text)
+	p := pages(0, 4096, 12288, 64)
+	poke(p, code, len(code))
+	return p
+}
+
+test "arguments beyond the fourth" {
+	// sub rsp, 0x38; mov rax, rcx; mov ecx, 1; mov edx, 2; mov r8d, 3; mov r9d, 4;
+	// mov qword [rsp + 0x20], 5; mov qword [rsp + 0x28], 6; call rax; add rsp, 0x38; ret
+	p := placed("4883EC38 4889C8 B901000000 BA02000000 41B803000000 41B904000000 48C744242005000000 48C744242806000000 FFD0 4883C438 C3")
+	assert call_at(p, decoded(encoded6(six)), 0, 0, 0) == 654321
+}
+
+// Uses many float registers, and the vectors.
+fn floats(n int) int {
+	a := float(n)
+	b := a * 1.5
+	c := b * 1.5
+	d := c * 1.5
+	e := d * 1.5
+	f := e * 1.5
+	g := f * 1.5
+	h := g * 1.5
+	i := h * 1.5
+	j := i * 1.5
+	k := j * 1.5
+	l := k * 1.5
+	m := l * 1.5
+	o := m * 1.5
+	p := o * 1.5
+	xs := make([]float, 100, a)
+	ys := make([]float, 100, b)
+	for q in 0..len(xs) { xs[q] = xs[q] * a + ys[q] }
+	total := (a + b * c) * (d + e * f) * (g + h * i) * (j + k * l) * (m + o * p) + (p - o) * (m - l) * (k - j) * (i - h) * (g - f) * (e - d) * (c - b) + a
+	if total + sum(xs) < 0.0 { return 0 }
+	return 1
+}
+
+test "the float registers of the caller stay" {
+	// push rbx; sub rsp, 0xC0; movaps [rsp + 0x20 + 16 i], xmm(6 + i); pcmpeqd xmm(6 + i), itself;
+	// mov rax, rcx; mov ecx, 3; call rax; pand xmm6, xmm7 to xmm15; pmovmskb ebx, xmm6;
+	// movaps back; mov eax, ebx; add rsp, 0xC0; pop rbx; ret
+	save := "0F29742420 0F297C2430 440F29442440 440F294C2450 440F29542460 440F295C2470 440F29A42480000000 440F29AC2490000000 440F29B424A0000000 440F29BC24B0000000"
+	ones := "660F76F6 660F76FF 66450F76C0 66450F76C9 66450F76D2 66450F76DB 66450F76E4 66450F76ED 66450F76F6 66450F76FF"
+	all := "660FDBF7 66410FDBF0 66410FDBF1 66410FDBF2 66410FDBF3 66410FDBF4 66410FDBF5 66410FDBF6 66410FDBF7"
+	p := placed("53 4881ECC0000000 ${save} ${ones} 4889C8 B903000000 FFD0 ${all} 660FD7DE ${replace(save, "0F29", "0F28")} 89D8 4881C4C0000000 5B C3")
+	assert call_at(p, decoded(encoded1(floats)), 0, 0, 0) == 0xFFFF
+}
+
+test "an answer of true or false" {
+	assert locales(p => at(p) == 0, 1) != 0
+}
+
+const WM_USER = 1024
+
+// Messages of a window: 0 to 2 for this test, and the rest as the system wants it.
+fn window(w int, msg int, a int, b int) int {
+	if msg == WM_USER {
+		set_long(w, -21, long_of(w, -21) + a)
+		return long_of(w, -21)
+	}
+	if msg == WM_USER + 1 {
+		// Comes back in here.
+		if a == 0 { return 0 }
+		text := "${a}" + repeat("-", a)
+		return send_message(w, WM_USER + 1, a - 1, 0) + len(text)
+	}
+	return default_proc(w, msg, a, b)
+}
+
+test "a window procedure" {
+	name := wide("lychee-test-window")
+	// Where the bytes of a text or list are: the system tells what it was given.
+	class := [80, decoded(encoded(window)), 0, module(0), 0, 0, 0, 0, address(name), 0]
+	assert register(class) != 0
+	// A window for messages only.
+	w := create(0, name, name, 0, 0, 0, 0, 0, -3, 0, module(0), 0)
+	assert w != 0
+	assert send_message(w, WM_USER, 5, 0) == 5
+	assert send_message(w, WM_USER, 7, 0) == 12
+	want := 0
+	for a in 1..21 { want += len("${a}") + a }
+	assert send_message(w, WM_USER + 1, 20, 0) == want
+	destroy(w)
+}
+
+fn range(from int, to int) []int {
+	out := make([]int, 0)
+	for i in from..to { append(out, i) }
+	return out
+}
+
+extern "kernel32.dll" "lstrcpynW" fn same(to ptr, from ptr, n int) int
+
+// The address of bytes that end with a zero: lstrcpynW gives back its first argument.
+fn address(bytes []byte) int {
+	return same(bytes, bytes[..], len(bytes) / 2)
+}
+
+fn count(n int) int {
+	total := 0
+	xs := range(0, n)
+	qsort(xs, n, 8, (a, b) => at(b) - at(a))
+	for i, x in xs { total += i * x }
+	return total
+}
+
+test "in several threads" {
+	out := make(chan int)
+	ts := make([]int, 0)
+	for i in 0..4 { append(ts, spawn((c chan int) => { for _ in 0..20 { send(c, count(500)) } }, out)) }
+	want := count(500)
+	for _ in 0..80 { assert recv(out)? == want }
+	for t in ts { wait(t) }
+}

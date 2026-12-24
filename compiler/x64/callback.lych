@@ -1,0 +1,69 @@
+// What stands between the system and a function of the program that it calls: the ways in for callbacks.
+
+import "../back"
+import "../ir"
+import "../lower"
+import "../native"
+
+// The number, in Gen.fn_off, of the way into function f for the system; made on first use.
+fn way_in(g native.Gen, f int) int {
+	for k, to in g.ways_to {
+		if to == f { return g.ways_at + k }
+	}
+	append(g.ways_to, f)
+	append(g.fn_off, 0)
+	return g.ways_at + len(g.ways_to) - 1
+}
+
+fn callbacks(g native.Gen) {
+	for k, f in g.ways_to {
+		g.fn_off[g.ways_at + k] = len(g.out.code)
+		native.xm_append(g, _way(g, f))
+	}
+}
+
+// Functions of Lychee may change every float register, those of the Windows convention keep xmm6 to
+// xmm15 for their caller: they are saved here. A runtime error in the callback must not
+// go back to a recover point beyond the system's own frames, which would be left as they are, so there
+// is none while it runs: __grec is 0. A thread that this program did not start has no globals and no heap:
+// __os_stray says so and ends the program.
+fn _way(g native.Gen, f int) native.Asm {
+	a := native.asm()
+	n := len(g.p.cx.prog.funcs[f].ptys)
+	out := 8 * max(n + n % 2, 4)
+	prev := out + 160
+	frame := prev + 8
+	grec := 8 * lower.xm_global(g.p.cx.prog, "__grec")
+	stray := native.label(a)
+	alu_i(a, 5, back.RA_RSP, frame)
+	for x in 0..10 { _movaps(a, 0x0F29, x + 6, out + 16 * x) }
+	// mov r11, gs:[0x28]; test r11, r11
+	native.hex(a.code, "65 4C8B1C25 28000000 4D85DB")
+	jcc(a, ir.CC_EQ, stray)
+	load(a, back.RA_RAX, back.RA_R11, grec)
+	store(a, back.RA_RSP, prev, back.RA_RAX)
+	// xor eax, eax
+	native.hex(a.code, "31C0")
+	store(a, back.RA_R11, grec, back.RA_RAX)
+	for k in 4..n {
+		load(a, back.RA_RAX, back.RA_RSP, frame + 8 + 8 * k)
+		store(a, back.RA_RSP, 8 * k, back.RA_RAX)
+	}
+	call_ref(a, f)
+	native.hex(a.code, "65 4C8B1C25 28000000")
+	load(a, back.RA_R10, back.RA_RSP, prev)
+	store(a, back.RA_R11, grec, back.RA_R10)
+	for x in 0..10 { _movaps(a, 0x0F28, x + 6, out + 16 * x) }
+	alu_i(a, 0, back.RA_RSP, frame)
+	xm_b(a, 0xC3)
+	native.bind(a, stray)
+	call_ref(a, g.p.cx.index["__os_stray"])
+	xm_b(a, 0xCC)
+	resolve(a)
+	return a
+}
+
+// A whole float register to or from the frame.
+fn _movaps(a native.Asm, op int, x int, disp int) {
+	xm_rm(a, 0, op, x, back.RA_RSP, -1, 1, disp)
+}

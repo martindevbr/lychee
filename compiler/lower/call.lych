@@ -104,6 +104,7 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	ret := tree.TY_INT
 	fallible := false
 	native := false
+	callback := false
 	i := ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: idx, y: -1}
 	// A function value is an object whose first word is the address of the code. It is passed
 	// as a last, hidden argument: a function literal finds its captured values in it, and
@@ -124,6 +125,7 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 		// The system (and the machine code of __clone) starts a thread at the address of the
 		// code, not at a function object.
 		native = f.is_ext || f.name == "__clone"
+		callback = f.is_ext && !cx.prog.trusted[f.file]
 	}
 	// A new object, or the last use of a local, goes into the list with its reference.
 	gives := cx.borrowing && idx >= 0 && cx.names[idx] == "__putr" && (!borrowed(args[1]) || moves(l, args[1]))
@@ -142,7 +144,7 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 		match a.k {
 			TeFuncRef(n) {
 				if native {
-					append(vals, fn_addr(l, n))
+					append(vals, fn_addr(l, n, callback))
 					continue
 				}
 			}

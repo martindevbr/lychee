@@ -139,13 +139,15 @@ struct Names {
 	note int
 	cpu int
 	fma int
+	// what a function that the system calls does on a thread of the system
+	stray int
 }
 
 fn bk_names(cx lower.Cx) Names {
 	note := -1
 	if (env("LYCHEE_OVF") or "") == "log" { note = cx.index["__ovf_note"] or -1 }
 	// A chip has a function of its own for the traps in the code.
-	return Names{trap: cx.index["__trap_at"] or cx.index["__trap"], free: cx.index["__free"], note: note, cpu: cx.index["__cpu_crypto"] or -1, fma: cx.index["__fma_soft"] or -1}
+	return Names{trap: cx.index["__trap_at"] or cx.index["__trap"], free: cx.index["__free"], note: note, cpu: cx.index["__cpu_crypto"] or -1, fma: cx.index["__fma_soft"] or -1, stray: cx.index["__os_stray"] or -1}
 }
 
 fn bk_facts(p Prog, names Names, f ir.Func) Facts {
@@ -169,6 +171,7 @@ fn bk_facts(p Prog, names Names, f ir.Func) Facts {
 			} else if op == ir.IR_CALL || op == ir.IR_FNADDR {
 				_once(t.refs, i.x)
 				if i.x >= 0 { append(t.calls, i.x) }
+				if op == ir.IR_FNADDR && i.sub == ir.IF_SYSTEM { _once(t.refs, names.stray) }
 			} else if op == ir.IR_STATIC {
 				if cx.statics.kinds[i.x] == lower.LS_FUNC { _once(t.refs, cx.statics.nums[i.x]) }
 			} else if op == ir.IR_TRAP {

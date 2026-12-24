@@ -389,6 +389,8 @@ fn ckt_cases() []str {
 		"fn main() {\n\tprintln(`a b`)\n}\n",
 		"fn main() {\n\tprintln(\"\\u0041\", \"\\u00e9\")\n}\n",
 		"fn main() {\n\tmatch 1 { }\n\ts := \"a\"\n\tprintln(contains(\"ab\", s[0]), rfind(s, \"a\"), ord(s[0]), s.rstrip(), code_points(s), path_join(s, s))\n}\n",
+		"extern \"user32.dll\" \"SetTimer\" fn set_timer(w int, id int, ms int, f fn(int, int, int, int)) int\n\nstruct Timers { tick fn(int, int, int, int) }\n\nfn tick(w int, msg int, id int, at int) { }\n\nfn start(f fn(int, int, int, int)) int { return set_timer(0, 0, 100, f) }\n\nfn main() {\n\tt := Timers{tick: tick}\n\tn := 4\n\tprintln(start(tick), set_timer(0, 0, 100, t.tick), set_timer(0, 0, 100, tick))\n\tset_timer(0, 0, 100, (a, b, c, d) => println(a + n))\n}\n",
+		"extern \"user32.dll\" \"EnumWindows\" fn each_window(f fn(int, str) !bool, x int) int\nextern \"user32.dll\" \"SetTimer\" fn timer(w int, id int, ms int, f ?fn(int)) int\nextern \"ole32.dll\" \"CoRegister\" fn table(f ptr) int\n\nfn one(a int) int { return a }\n\nfn main() {\n\tprintln(table([one, one]))\n}\n",
 	]
 }
 
@@ -780,6 +782,8 @@ fn ckt_expected() []str {
 		"t.lych:2:10 E001 unexpected character '`' | fix: a text has double quotes: write `\"a b\"`",
 		"t.lych:2:10 E001 unknown escape '\\u' | fix: one byte is `\\xHH`: write `\\x41`",
 		"t.lych:2:2 E012 match needs an enum value, got int | fix: `match` is for enums: write `if 1 == 0 { ... } else { ... }`\nt.lych:4:26 E012 text to look for: expected str, got byte | fix: write `chr(b)` for the text of a byte; `str(b)` is its number\nt.lych:4:32 E011 unknown function 'rfind' | fix: did you mean `find_last`?\nt.lych:4:47 E011 unknown function 'ord' | fix: a byte is a number already: `int(s[i])`; `import \"std/encoding\"` has `code_points(s)`\nt.lych:4:59 E011 unknown function 'rstrip' | fix: did you mean `trim_end`?\nt.lych:4:70 E011 unknown function 'code_points' | fix: add `import \"std/encoding\"`\nt.lych:4:86 E011 unknown function 'path_join' | fix: add `import \"std/fs\"`",
+		"t.lych:7:70 E012 set_timer gives this function to the system, and a variable does not say which one it is | fix: write the name of the function itself in the call, in place of the variable; choose between several with `if`\nt.lych:12:45 E012 set_timer gives this function to the system, and a variable does not say which one it is | fix: write the name of the function itself in the call, in place of the variable; choose between several with `if`\nt.lych:13:23 E012 set_timer gives this function to the system, and it captures values | fix: use nothing from outside of it: the system passes only numbers, so give it an index or an address",
+		"t.lych:1:1 E014 the system cannot call a fn(int, str) !bool | fix: a function that it calls takes only `int`, a pointer as its address, and returns `int`, `bool` or nothing; handle errors inside it\nt.lych:2:1 E014 an extern function cannot take ?fn(int) | fix: write `fn(int)`, and for a call without a function declare it a second time under another name, with an int in that place that gets 0: `extern \"x.dll\" \"Name\" fn other_name(...)`\nt.lych:8:16 E012 a list of functions holds no addresses that the system could call | fix: make a []int of them, each address got by giving the function by its name to an extern function: see \"Functions that the system calls\" in `lychee spec full`",
 	]
 }
 

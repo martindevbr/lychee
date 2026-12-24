@@ -106,6 +106,14 @@ fn __os_fault(p int) int {
 	return 0
 }
 
+// The system has called a function of the program on a thread that the program did not start
+// (compiler/x64/callback.lych), where there are no globals and no heap.
+fn __os_stray() {
+	s := "trap: the system called a function of this program on a thread of its own, where it cannot run\n"
+	WriteFile(GetStdHandle(-12), __buf(__addr(s)), len(s), __sink(), 0)
+	__terminate(-1, 2)
+}
+
 // ---- stop requests ----
 // The system runs the console control handler on a thread of its own, which has no globals
 // block: __os_on_ctrl must not read a global, allocate or print.
