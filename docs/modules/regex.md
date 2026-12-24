@@ -1,6 +1,6 @@
 # std/regex
 
-Regular expressions. The pattern is compiled to a small program and run with a simulation that advances all candidate paths together, one byte at a time. The time is at most the text length times the program size, also for all matches of a text, so patterns such as `(a*)*b` or `(a|aa)+$` cannot blow up. The result is the one a backtracking engine gives: the leftmost match, greedy and lazy quantifiers respected, and for alternation the first branch that leads to a match.
+Regular expressions. The pattern is compiled to a small program and run with a simulation that advances all candidate paths together, one letter at a time. The time is at most the text length times the program size, also for all matches of a text, so patterns such as `(a*)*b` or `(a|aa)+$` cannot blow up. The result is the one a backtracking engine gives: the leftmost match, greedy and lazy quantifiers respected, and for alternation the first branch that leads to a match.
 
 ```
 struct Regex { ... }                    a compiled pattern; reuse it
@@ -18,25 +18,36 @@ regex_split(re Regex, text str) []str
 Syntax:
 
 ```
-abc  .                 literal bytes; . is any byte except newline
-[a-z0-9_]  [^abc]      classes and negated classes; ranges, and \d \w \s \D \W \S inside
+abc é .                letters; . is any letter except a newline
+[a-zà-ÿ_]  [^abc]      classes and negated classes; ranges, and \d \w \s \D \W \S inside
 \d \w \s \D \W \S      digits, [A-Za-z0-9_], space \t \n \r \f \v; the capital letters are the opposites
-\n \t \r \f \v \xHH    control characters and a byte in hex
+\b  \B                 the edge of a word; anywhere else
+\n \t \r \f \v \xHH    control characters and a letter by its number, \xe9 for é
 \. \\ \( \[ \$ ...     a backslash before any other punctuation gives that character
-^  $                   start and end of the whole text (not of lines)
+^  $                   start and end of the whole text, with (?m) of each line
 (...)  (?:...)         group with capture, group without capture
 a|b                    alternation
+(?i) (?m) (?s)         at the start of the pattern: any case; ^ and $ for each line; . takes newlines too. (?im) for several
+(?i:...)               the same for a part of the pattern
 * + ?  {n}  {n,}  {n,m}   repeat; add ? after any of them to make it lazy: *? +? ?? {n,m}?
 ```
 
-In a class a leading `]` and a leading or trailing `-` are literal, and so is a `-` after `\d`, `\w` or `\s` (`[\d-a]`). A `{` that does not start a valid `{n}`, `{n,}` or `{n,m}` is a literal `{`, which includes `{,3}`. A valid one with nothing before it (`{2}`, `a|{2}`) or right after another quantifier (`a{2}{3}`, `a*{2}`) is the error `nothing to repeat`, as `*` there is. A group holding only an anchor can be repeated (`(?:^)*`), a bare anchor cannot. Not supported: back references, lookahead, flags and word boundaries. Matching is by bytes, so a quantifier after a multi-byte character applies to its last byte only; wrap the character in a group to repeat it.
+In a class a leading `]` and a leading or trailing `-` are literal, and so is a `-` after `\d`, `\w` or `\s` (`[\d-a]`). A `{` that does not start a valid `{n}`, `{n,}` or `{n,m}` is a literal `{`, which includes `{,3}`. A valid one with nothing before it (`{2}`, `a|{2}`) or right after another quantifier (`a{2}{3}`, `a*{2}`) is the error `nothing to repeat`, as `*` there is. A group holding only an anchor can be repeated (`(?:^)*`), a bare anchor cannot. Not supported, and an error: back references, lookahead, names for groups, `\p{L}`.
 
-In `regex_replace`, `$0` is the whole match, `$1` to `$9` are groups (nothing when the group does not exist or did not take part) and `$$` is a dollar sign. Every match is replaced, empty ones included: `a*` on `baac` with `-` gives `-b--c-`. `regex_find_all` moves on by one byte after an empty match. `regex_split` returns the text between matches and ignores empty matches.
+**Letters beyond ASCII.** Pattern and text are UTF-8, and a match never begins or ends inside a letter: `[é]` matches é and nothing else, `é+` repeats the letter, `^.{3}$` is a text of three letters. The numbers `start` and `end` stay bytes, as everywhere.
 
-Compile errors: `regex: missing ) for the group opened at position 3`, `unmatched )`, `nothing to repeat` (a quantifier with nothing before it, after another quantifier, or after `^` or `$`), `missing ]`, `range out of order`, `bad range`, `unknown escape \q`, `trailing backslash`, `\x needs two hex digits`, `unsupported group syntax`, `repeat range out of order`, `repeat count too large (limit 1000)`, `groups nested too deeply` (limit 200) and `pattern too large` (limit 100000 instructions, for patterns like `((a{1000}){1000})`). Each ends with `at position N`, counted in bytes from 0.
+- `\w`, `\d` and `\s` know ASCII only, as in Go and JavaScript, so that `^\w+$` lets nothing unexpected through. With the letters of Western Europe: `[\wÀ-ÖØ-öø-ÿ]`.
+- `\b` takes every letter beyond ASCII for part of a word, so `\bcaf\b` does not find the start of café, and `\bágua\b` finds água.
+- `(?i)` knows the cases that `lower` and `upper` know: Latin with its accents, Greek, Cyrillic and Armenian. ß stays ß.
+- A byte that is no part of UTF-8 counts as a letter of its own. `.`, `\W` and negated classes match it, and so does its number: `\xe9` matches é and also the single byte E9, `[\x80-\xff]` every such byte.
+- Until 0.36 everything was compared byte by byte: `[é]` also matched è, `.` was one byte of é, and `é+` repeated the last byte only.
+
+In `regex_replace`, `$0` is the whole match, `$1` to `$9` are groups (nothing when the group does not exist or did not take part) and `$$` is a dollar sign. Every match is replaced, empty ones included: `a*` on `baac` with `-` gives `-b--c-`. `regex_find_all` moves on by one letter after an empty match. `regex_split` returns the text between matches and ignores empty matches.
+
+Compile errors: `regex: missing ) for the group opened at position 3`, `unmatched )`, `nothing to repeat` (a quantifier with nothing before it, after another quantifier, or after `^` or `$`), `missing ]`, `range out of order`, `bad range`, `unknown escape \q`, `trailing backslash`, `\x needs two hex digits`, `unsupported group syntax`, `lookahead is not supported`, `flags belong at the start of the pattern, or in a group as (?i:...)`, `repeat range out of order`, `repeat count too large (limit 1000)`, `groups nested too deeply` (limit 200) and `pattern too large` (limit 100000 instructions, for patterns like `((a{1000}){1000})`). Each ends with `at position N`, counted in bytes from 0.
 
 **Loops that can match nothing.** When the body of a loop can match the empty text, as in `(a*)*`, `(a|)+` or `(?:a??|b)+`, engines disagree on which of the possible matches to take: Python and Perl leave the loop after an iteration that used no text, JavaScript refuses such an iteration. std/regex cuts the empty iteration off, which gives a match that starts at the leftmost place and is one of the ways the pattern can match there, but its end and its groups can be those of either family or of neither: `(?:[a-c]??)+[^a]` on `acb` gives `acb` as JavaScript does where Python gives `ac`, and `(a*)*` on `b` leaves group 1 without text. Whether there is a match and where it starts are the same everywhere. Write the loop so that its body always uses text when the exact end matters.
 
-**Time.** Every function reads the text once, however many matches there are, and takes at most the text length times the program size. When a match is found while a better one is still possible (`a*b|a` on a text of only `a`), the search for the next match goes on beside it, in the same pass; what it finds is dropped if the better one comes. The groups are found afterwards, over the matched bytes alone, so that many groups do not multiply the time either. A search also jumps over the bytes no match can start with, and stops at once when the pattern can only match at the start of the text. `tests/tools/regex_linear.py` times all of this on growing texts and fails when the time grows faster than the text. The cost of one byte is the size of the program, up to the limit of 100000 instructions: a pattern that comes from outside needs a limit on its length, and `{1000}` counts as a thousand copies.
+**Time.** Every function reads the text once, however many matches there are, and takes at most the text length times the program size. When a match is found while a better one is still possible (`a*b|a` on a text of only `a`), the search for the next match goes on beside it, in the same pass; what it finds is dropped if the better one comes. The groups are found afterwards, over the matched bytes alone, so that many groups do not multiply the time either. A search also jumps over the bytes no match can start with, and stops at once when the pattern can only match at the start of the text. `tests/tools/regex_linear.py` times all of this on growing texts and fails when the time grows faster than the text. The cost of one letter is the size of the program, up to the limit of 100000 instructions: a pattern that comes from outside needs a limit on its length, and `{1000}` counts as a thousand copies.
 
-`tests/tools/diff_regex.py` compares the five functions with Python's `re` on random patterns and texts.
+`tests/tools/diff_regex.py` compares the five functions with Python's `re` on random patterns and texts, with letters beyond ASCII and flags in half of them.

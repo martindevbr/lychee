@@ -1,0 +1,150 @@
+// Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for.
+//
+// A pattern works on letters: code points of UTF-8. A byte that is no part of UTF-8 is a letter of its
+// own with the number __RX_RAW + the byte, so that a search never stands still and a text of another
+// encoding can still be searched.
+
+const __RX_RAW = 0x110000
+const __RX_LAST = 0x1100FF
+
+// A class: pairs of the first and the last letter of each range. `not` and `fold` (any case) are for the
+// whole class.
+struct RxClass {
+	ranges []int
+	not bool
+	fold bool
+}
+
+// The letter at p, which has a byte of 128 or more there, with the bytes it takes from bit 24 on.
+fn __rx_letter(text str, p int) int {
+	c := int(text[p])
+	n := len(text)
+	if c >= 0xC2 && c < 0xE0 {
+		if p + 1 < n && text[p + 1] & 0xC0 == 0x80 { return (2 << 24) | ((c & 31) << 6) | (text[p + 1] & 63) }
+	} else if c >= 0xE0 && c < 0xF0 {
+		if p + 2 < n && text[p + 1] & 0xC0 == 0x80 && text[p + 2] & 0xC0 == 0x80 {
+			v := ((c & 15) << 12) | ((text[p + 1] & 63) << 6) | (text[p + 2] & 63)
+			if v >= 0x800 && (v < 0xD800 || v > 0xDFFF) { return (3 << 24) | v }
+		}
+	} else if c >= 0xF0 && c < 0xF5 && p + 3 < n && text[p + 1] & 0xC0 == 0x80 && text[p + 2] & 0xC0 == 0x80 && text[p + 3] & 0xC0 == 0x80 {
+		v := ((c & 7) << 18) | ((text[p + 1] & 63) << 12) | ((text[p + 2] & 63) << 6) | (text[p + 3] & 63)
+		if v >= 0x10000 && v < 0x110000 { return (4 << 24) | v }
+	}
+	return (1 << 24) | __RX_RAW | c
+}
+
+// p, or the end of the letter that p stands inside of.
+fn __rx_whole(text str, p int) int {
+	if p <= 0 || p >= len(text) || text[p] & 0xC0 != 0x80 { return p }
+	for back in 1..min(p, 3) + 1 {
+		if text[p - back] & 0xC0 == 0x80 { continue }
+		if text[p - back] < 0xC0 { return p }
+		end := p - back + (__rx_letter(text, p - back) >> 24)
+		return max(p, end)
+	}
+	return p
+}
+
+// Whether a letter belongs to a word for \b: those of \w, and beyond ASCII all but what is known to be
+// a sign, so that \b is never found in the middle of a word.
+fn __rx_in_word(c int) bool {
+	if c < 128 { return __rx_is_word(c) }
+	if c < 0xC0 { return c == 0xAA || c == 0xB5 || c == 0xBA }
+	if c >= __RX_RAW || c == 0xD7 || c == 0xF7 { return false }
+	signs := [0x2000, 0x2BFF, 0x2E00, 0x2E7F, 0x3000, 0x3004, 0x3008, 0x3020, 0xFE10, 0xFE6F, 0xFF00, 0xFF0F, 0xFF1A, 0xFF20, 0xFF3B, 0xFF3E, 0xFF5B, 0xFF65, 0xFFF0, 0xFFFF, 0x1F000, 0x1FAFF]
+	k := 0
+	while k < len(signs) {
+		if c >= signs[k] && c <= signs[k + 1] { return false }
+		k += 2
+	}
+	return true
+}
+
+// True at the start and at the end of a word.
+fn __rx_edge(text str, pos int) bool {
+	before := false
+	if pos > 0 {
+		at := pos - 1
+		while at > 0 && pos - at < 4 && text[at] & 0xC0 == 0x80 { at -= 1 }
+		c := int(text[at])
+		if c >= 128 {
+			l := __rx_letter(text, at)
+			c = l & 0xFFFFFF
+			// Bytes that are no part of UTF-8.
+			if at + (l >> 24) != pos { c = __RX_RAW }
+		}
+		before = __rx_in_word(c)
+	}
+	after := false
+	if pos < len(text) {
+		c := int(text[pos])
+		if c >= 128 { c = __rx_letter(text, pos) & 0xFFFFFF }
+		after = __rx_in_word(c)
+	}
+	return before != after
+}
+
+// The letters that are c in any case.
+fn __rx_cases(c int) []int {
+	if c < 128 {
+		if __rx_is_alnum(c) && c > '9' { return [c, c ^ 32] }
+		return [c]
+	}
+	if c >= __RX_RAW { return [c] }
+	big := __case(c, true)
+	out := [c]
+	for x in [big, __case(c, false), __case(big, false)] {
+		if !contains(out, x) { append(out, x) }
+	}
+	// The small sigma has another form at the end of a word.
+	if big == 0x3A3 && !contains(out, 0x3C2) { append(out, 0x3C2) }
+	return out
+}
+
+fn __rx_in_ranges(ranges []int, c int) bool {
+	k := 0
+	while k < len(ranges) {
+		if c >= ranges[k] && c <= ranges[k + 1] { return true }
+		k += 2
+	}
+	return false
+}
+
+fn __rx_in_class(k RxClass, c int) bool {
+	found := __rx_in_ranges(k.ranges, c)
+	if !found && k.fold { found = any(__rx_cases(c), x => __rx_in_ranges(k.ranges, x)) }
+	return found != k.not
+}
+
+// The bytes of a letter.
+fn __rx_bytes(c int) []byte {
+	if c < 128 { return [byte(c)] }
+	if c >= __RX_RAW { return [byte(c & 255)] }
+	if c < 0x800 { return [byte(0xC0 | (c >> 6)), byte(0x80 | (c & 63))] }
+	if c < 0x10000 { return [byte(0xE0 | (c >> 12)), byte(0x80 | ((c >> 6) & 63)), byte(0x80 | (c & 63))] }
+	return [byte(0xF0 | (c >> 18)), byte(0x80 | ((c >> 12) & 63)), byte(0x80 | ((c >> 6) & 63)), byte(0x80 | (c & 63))]
+}
+
+// Adds the bytes that a letter of the class can start with. Beyond ASCII these may be more than there are.
+fn __rx_class_starts(k RxClass, table []bool, first []bool) {
+	for c in 0..128 {
+		if table[c] { first[c] = true }
+	}
+	if k.not || k.fold {
+		for c in 128..256 { first[c] = true }
+		return
+	}
+	i := 0
+	while i < len(k.ranges) {
+		lo := max(k.ranges[i], 128)
+		hi := k.ranges[i + 1]
+		i += 2
+		if hi < lo { continue }
+		if hi >= __RX_RAW {
+			for c in max(lo, __RX_RAW)..hi + 1 { first[c & 255] = true }
+			hi = __RX_RAW - 1
+			if hi < lo { continue }
+		}
+		for c in int(__rx_bytes(lo)[0])..int(__rx_bytes(hi)[0]) + 1 { first[c] = true }
+	}
+}

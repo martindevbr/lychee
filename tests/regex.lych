@@ -364,7 +364,7 @@ test "compile errors name the position" {
 	assert compile_error("a**") == "regex: nothing to repeat at position 2"
 	assert compile_error("a+*") == "regex: nothing to repeat at position 2"
 	assert compile_error("a*??") == "regex: nothing to repeat at position 3"
-	assert compile_error("(?=a)") == "regex: unsupported group syntax at position 1"
+	assert compile_error("(?=a)") == "regex: lookahead is not supported at position 1"
 	assert compile_error("^*") == "regex: nothing to repeat at position 1"
 	assert compile_error("$+") == "regex: nothing to repeat at position 1"
 	assert compile_error("[abc") == "regex: missing ] at position 0"
@@ -474,14 +474,107 @@ test "nesting and program size limits" {
 }
 
 test "bytes and non-ASCII text" {
-	assert found("é+", "caféé!") == "é"
+	assert found("é+", "caféé!") == "éé"
 	assert found("(é)+", "caféé!") == "éé"
-	assert found("caf.", "café") == "caf" + chr(195)
+	assert found("caf.", "café") == "café"
 	assert found("[a-z]+", "añb") == "a"
 	assert found("\\w+", "año") == "a"
 	assert replaced("é", "été", "e") == "ete"
 	assert found("a\\x00b", "a\0b") == "a\0b"
 	assert found("[\\x80-\\xff]+", "ab" + chr(195) + chr(169) + "cd") == chr(195) + chr(169)
+}
+
+// They were compared byte by byte once, and é and è share the first of theirs.
+test "classes of letters" {
+	assert !regex_match(re("[é]"), "è")
+	assert found("[é]", "è é") == "é"
+	assert found("[^é]", "é") == "<none>"
+	assert found("[à-ÿ]+", "xAÉéèê!") == "éèê"
+	assert found("[^a-z]+", "aéb") == "é"
+	assert found("[\\wÀ-ÖØ-öø-ÿ]+", "«Ação»") == "Ação"
+	assert found("[漢字]{2}", "a漢字b") == "漢字"
+	assert found("^.{3}$", "😀é漢") == "😀é漢"
+	assert found("\\W", "é") == "é"
+	assert found("a.c", "aéc") == "aéc"
+	assert replaced("x*", "éa", "-") == "-é-a-"
+	assert regex_split(re("[—·]"), "a—b·c") == ["a", "b", "c"]
+	m := fm(re("(.)(b)"), "ééb")
+	assert m.start == 2 && m.end == 5 && m.groups == ["é", "b"]
+	assert error_of(regex_compile("[é-a]")) == "regex: range out of order at position 3"
+}
+
+test "bytes that are no letters" {
+	// Each is one letter of its own: Latin-1, or a letter cut in the middle.
+	raw := "a" + chr(0xE9) + "b"
+	assert found("a.b", raw) == raw
+	assert found("a\\xe9b", raw) == raw
+	assert found("a\\xe9b", "aéb") == "aéb"
+	assert found("[\\x80-\\xff]", raw) == chr(0xE9)
+	assert !regex_match(re("é"), raw) && !regex_match(re("[é]"), raw)
+	assert !regex_match(re("\\xa9"), "é") && regex_match(re("\\xa9"), "©" + chr(0xA9))
+	cut := "é"[..1]
+	assert found("..", "x${cut}") == "x" + cut
+	assert texts_of(regex_find_all(re("."), cut + "é" + "é"[1..])) == [cut, "é", "é"[1..]]
+	// Longer than needed, half of a pair, beyond the last letter: bytes.
+	for bad in [chr(0xC0) + chr(0x80), chr(0xED) + chr(0xA0) + chr(0x80), chr(0xF4) + chr(0x90) + chr(0x80) + chr(0x80)] {
+		assert len(regex_find_all(re("."), bad)) == len(bad)
+	}
+}
+
+fn texts_of(ms []Match) []str {
+	return map(ms, m => m.text)
+}
+
+test "any case" {
+	assert found("(?i)straße", "in der STRAßE") == "STRAßE"
+	assert found("(?i)ação", "AÇÃO") == "AÇÃO"
+	assert found("(?i)[à-ý]+", "xÀÉÝy") == "ÀÉÝ"
+	assert found("(?i)[^a]", "Aa") == "<none>"
+	assert found("(?i)ΣΟΦΟΣ", "σοφος") == "σοφος"
+	assert found("(?i)Ж", "ж") == "ж"
+	assert found("a(?i:b)c", "aBC aBc") == "aBc"
+	assert found("(?i:a)b", "AB Ab") == "Ab"
+	assert found("(?i)\\x41\\d", "a1") == "a1"
+	assert found("(?i)1_", "1_") == "1_"
+}
+
+test "edges of words" {
+	assert replaced("\\bcat\\b", "cat concat cats a cat.", "dog") == "dog concat cats a dog."
+	assert replaced("\\b", "ab, c", "|") == "|ab|, |c|"
+	assert replaced("\\B", "ab, c", "-") == "a-b,- c"
+	assert found("\\bcaf\\b", "café") == "<none>"
+	assert found("\\bé\\b", "olé é") == "é" && fm(re("\\bé\\b"), "olé é").start == 5
+	assert found("\\bágua\\b", "«água»") == "água"
+	assert regex_match(re("\\bx"), chr(0xA9) + "x")
+	assert !regex_match(re("\\b"), "—") && regex_match(re("\\B"), "")
+	assert groups_of("(\\b\\w+\\b) (\\w+)", "- one two") == ["one", "two"]
+	assert error_of(regex_compile("\\b*")) == "regex: nothing to repeat at position 2"
+	assert error_of(regex_compile("[\\b]")) == "regex: unknown escape \\b at position 1"
+}
+
+test "lines, and a dot for all" {
+	text := "one\ntwo\n\nthree"
+	assert replaced("(?m)^", text, "> ") == "> one\n> two\n> \n> three"
+	assert replaced("(?m)$", text, ";") == "one;\ntwo;\n;\nthree;"
+	assert found("(?m)^t.*$", text) == "two"
+	assert found("^t.*$", text) == "<none>"
+	assert found("(?m)^$", text) == "" && fm(re("(?m)^$"), text).start == 8
+	assert found("(?s)o.*h", text) == "one\ntwo\n\nth"
+	assert found("(?s:e.)t", text) == "e\nt" && found("e.t", text) == "<none>"
+	assert found("(?im)^TWO$", text) == "two" && found("(?i)(?m)^TWO$", text) == "two"
+	assert found("(?i)(?m:^TWO$)", text) == "two"
+	assert error_of(regex_compile("a(?i)b")) == "regex: flags belong at the start of the pattern, or in a group as (?i:...) at position 2"
+	assert error_of(regex_compile("(?x)a")) == "regex: unsupported group syntax at position 1"
+	assert error_of(regex_compile("(?i")) == "regex: unsupported group syntax at position 1"
+}
+
+// Groups of a match so long that the notes about it are made in blocks, with letters of all lengths.
+test "groups of a long match of letters" {
+	unit := "aé漢😀"
+	text := repeat(unit, 4000)
+	m := fm(re("^(?:(a)(.)(漢)(.))*$"), text)
+	assert m.end == len(text) && m.groups == ["a", "é", "漢", "😀"]
+	assert len(regex_find_all(re("[é😀]"), text)) == 8000
 }
 
 test "a compiled pattern can be reused" {
