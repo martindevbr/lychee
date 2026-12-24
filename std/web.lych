@@ -337,6 +337,8 @@ fn __web_ip(req Request) str {
 struct WebJob {
 	req Request
 	reply chan Response
+	// The block of the request in the worker, for http_gone.
+	here int
 	// It runs for the second time.
 	again bool
 	// The answer, until the commit that it waits for.
@@ -351,7 +353,7 @@ struct WebPipe {
 
 fn __web_forward(req Request, p WebPipe) Response {
 	reply := make(chan Response)
-	send(p.jobs, WebJob{req: req, reply: reply})
+	send(p.jobs, WebJob{req: req, reply: reply, here: __http_here})
 	return recv(reply) or Response{status: 503, body: "stopping"}
 }
 
@@ -383,6 +385,7 @@ fn web_serve[T](port int, handler fn(Request, T) !Response, state T) ! {
 	failed := make(chan str)
 	spawn(__web_io, WebPipe{port: port, jobs: jobs, failed: failed})
 	for job in jobs {
+		__http_here = job.here
 		resp := handler(job.req, state) catch e { __http_failed(job.req, e) }
 		if __http_left_open() { resp = __http_failed(job.req, __http_lost()) }
 		send(job.reply, resp)

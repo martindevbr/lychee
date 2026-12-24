@@ -51,7 +51,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/match | 350 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/ops | 300 | Checks `make`, fields, struct literals and operators |
-| check/ors | 190 | Checks `value or default`, `value or return` and `error_of(call)` |
+| check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
@@ -102,7 +102,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 160 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
-| load/names | 320 | The names each file sees: private names, clashes, `import as` |
+| load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
 | load/std_files | 280 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
@@ -319,12 +319,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http | 420 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 580 | HTTP/1.1 client, loaded by import "std/http" |
-| http_conn | 560 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
+| http_conn | 580 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_open | 210 | Part of std/http: servers that are opened before they serve, on an address of their own, and that end alone; and the end of every server |
+| http_pieces | 220 | Part of std/http: answers that come bit by bit, and how a handler learns that its client has left |
 | http_seats | 240 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
-| http_serve | 590 | Part of std/http: http_serve, its workers and the event loop |
+| http_serve | 600 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
@@ -379,7 +380,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux | 420 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 160 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_files | 480 | Operating system layer for Linux: files |
-| os_linux_net | 570 | Operating system layer for Linux: sockets, for std/http and its client |
+| os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
@@ -388,7 +389,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 530 | Operating system layer for Windows |
 | os_windows_files | 550 | Operating system layer for Windows: files |
-| os_windows_net | 430 | Operating system layer for Windows: sockets, for std/http and its client |
+| os_windows_net | 440 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 290 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 530 | Operating system layer for Windows: running other programs |
@@ -414,7 +415,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_heap | 420 | Core library: the heap |
 | prelude_large | 210 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 460 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
-| prelude_maps | 420 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 450 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
@@ -463,7 +464,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
 | tls_windows_shared | 270 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | url | 240 | URLs, percent-encoding and query strings |
-| web | 390 | Websites on top of std/http, safe by default |
+| web | 400 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |

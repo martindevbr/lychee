@@ -251,6 +251,7 @@ fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 	__st(core + 128, w.ctl)
 	__st(core + 224, cn.seat)
 	__st(core + 136, out)
+	if cn.mode != 0 { __st(core + 104, cn.mode) }
 	fd := cn.fd
 	cn.fd = -1
 	t := 0
@@ -486,7 +487,15 @@ fn __http_respond(cn HttpServerConn, w HttpWorker, state int, req Request, keep 
 		// A wake that is missed here costs a slow call 50 ms more, and saves all others a fence.
 		if __get_shared(w.seats + 48) == 1 { __os_wake(w.seats + 48) }
 	}
+	__st(w.here, cn.fd)
+	__http_here = w.here
 	r := __http_answer(w, state, req)
+	if __ld(w.here + 8) != 0 {
+		id := r.upgrade
+		if r.status == 101 { id = 0 }
+		__call2(__ld(__proc_block() + __HTTP_WATCHED), w.here, id)
+	}
+	__st(w.here, -1)
 	if seated && __cas(w.seat + 16, w.turn, 0) != w.turn { w.relieved = true }
 	// A worker that failed requests have left too much behind hands over to a new one:
 	// this connection closes after the answer.
@@ -498,14 +507,25 @@ fn __http_respond(cn HttpServerConn, w HttpWorker, state int, req Request, keep 
 	push(out, __itoa(r.status))
 	push(out, " ")
 	push(out, __http_reason(r.status))
-	if r.upgrade != 0 {
+	if r.upgrade != 0 && r.status == 101 {
 		push(out, "\r\nUpgrade: websocket\r\nConnection: Upgrade")
 	} else {
 		ctype := r.type
 		if ctype == "" { ctype = "text/plain" }
 		__http_put_header(out, "Content-Type", ctype)
-		push(out, "\r\nContent-Length: ")
-		if cn.file == -1 { push(out, __itoa(len(r.body))) } else { push(out, __itoa(cn.stop - cn.pos)) }
+		if r.upgrade != 0 {
+			// In pieces (http_pieces), which HTTP/1.0 does not know: there the end of the connection is the end.
+			keep = false
+			cn.mode = 2
+			if !cn.old {
+				push(out, "\r\nTransfer-Encoding: chunked")
+				cn.mode = 1
+			}
+			if req.method == "HEAD" { cn.mode = 3 }
+		} else {
+			push(out, "\r\nContent-Length: ")
+			if cn.file == -1 { push(out, __itoa(len(r.body))) } else { push(out, __itoa(cn.stop - cn.pos)) }
+		}
 		if !keep { push(out, "\r\nConnection: close") } else if cn.old { push(out, "\r\nConnection: keep-alive") }
 	}
 	for k, v in r.headers {

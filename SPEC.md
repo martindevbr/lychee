@@ -362,6 +362,8 @@ http_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response
 
 `s := http_open("127.0.0.1", 8080)?` opens a server for this machine only; `http_serve(s, handle)?` takes it in place of the port, `http_shutdown(s)` ends it from any thread, `http_port_of(s)` is its port. A program may have several.
 
+An answer bit by bit (events, the words of a model): `c := make(chan str, 100)`, `spawn(work, c, http_gone(req))`, `return http_pieces("text/event-stream", c)`; `work` sends `"data: ${x}\n\n"` to c and closes it at the end. `http_gone(req) chan int` closes when the client has left: `select(gone, 0) == 0`.
+
 Port 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.
 
 An error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve` has ended, `db_close(db)`.

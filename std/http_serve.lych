@@ -69,6 +69,8 @@ struct HttpWorker {
 	// that http_open has made, or 0.
 	host int
 	record int
+	// The block of the request that this worker answers (std/http_pieces).
+	here int
 }
 
 // One connection: the raw receive buffer with its unread bytes [start, end), where the
@@ -116,6 +118,8 @@ struct HttpServerConn {
 	seat int
 	// The WebSocket that takes the connection over (Response.upgrade).
 	up int
+	// How the body of an answer in pieces goes out (std/http_pieces); 0 for a WebSocket.
+	mode int
 	// The TLS side, none for plain http, and HttpWorker.to_https.
 	tls ?TlsServer
 	to_https int
@@ -347,6 +351,8 @@ fn __http_worker(w HttpWorker) {
 	state := 0
 	if w.state != 0 { state = __unpack_node(w.state, w.d, w.defs) }
 	w.lost = 0
+	w.here = __salloc(16)
+	__st(w.here, -1)
 	// Those of __http_spawn are counted already.
 	if __ld(__me + 8) & 8 == 0 { __xadd(w.ctl, 1) }
 	if __os_events() {
@@ -363,6 +369,7 @@ fn __http_worker(w HttpWorker) {
 			}
 		}
 		while __seat_next(w) { __http_loop(w, state) }
+		__sfree(w.here)
 		__xadd(w.ctl, -1)
 		__http_ended()
 		return
@@ -431,6 +438,7 @@ fn __http_worker(w HttpWorker) {
 		}
 	}
 	if slot != 0 { __set_shared(slot + 8, 0) }
+	__sfree(w.here)
 	__xadd(w.ctl, -1)
 	__http_ended()
 }

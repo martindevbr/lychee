@@ -1065,6 +1065,8 @@ http_serve(port int, handler fn(Request, T) !Response, state T) !
 http_open(host str, port int) !int       opens a server on an address; the number goes in the place of the port
 http_port_of(server int) int             the port it listens on; 0 once it has ended
 http_shutdown(server int)                ends this server alone, from any thread
+http_pieces(type str, c chan str) Response    an answer whose body is what comes over c, until c closes
+http_gone(req Request) chan int          closes when the client has left, or has its whole answer
 ```
 
 `http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
@@ -1096,6 +1098,29 @@ http_shutdown(local)                             // in any thread, or in a handl
 - `http_tls` and `http_to_https` count for the servers opened after them, so a local one opened before them speaks plain http.
 - `http_max_body`, `http_max_conns` and `web_limit` count for all servers of the program. What else differs is in the handlers.
 - The address is an IPv4 address of this machine, or `localhost`.
+
+**Answers bit by bit, and clients that leave.** For events in a page, the words of a model as they come, a long export:
+
+```
+fn work(c chan str, gone chan int) {
+	for i in 1..11 {
+		if select(gone, 1000) == 0 { break }     // a second for each step, or the client has left
+		send(c, "data: step ${i}\n\n")
+	}
+	close(c)
+}
+
+fn handle(req Request) !Response {
+	c := make(chan str, 100)
+	spawn(work, c, http_gone(req))
+	return http_pieces("text/event-stream", c)   // in the page: new EventSource("/events").onmessage
+}
+```
+
+- Each piece goes out as soon as it is there, those that wait together in one go. Send from another thread and close the channel at the end, also after an error. An answer takes no worker while it lasts, but a thread of its own, and its connection closes after it.
+- When the client leaves, or takes nothing for 30 seconds, the rest is received and dropped, so `send` never waits for ever. To stop the work then, look at `http_gone(req)`. When nobody holds the channel any more without having closed it, the connection ends without the mark of a whole answer, so a client can tell.
+- `http_gone` is for handlers that wait or compute for long too: `if select(result, gone) == 1 { fail "the client has left" }`. Call it in the thread of the handler; the channel may go to any other. It closes within about half a second, and in any case when the answer is out. A client that closes only its sending side counts as gone.
+- The other side of it is `http_stream`, which reads such an answer.
 
 Port 0 asks the system for a free port, which is what a test wants. `http_port() !int` returns it once the server accepts connections, and forgets it, so each server is reported once; it waits 10 seconds at most and fails if no server was started on port 0 or none could open a port. The server runs on a thread of its own, and the test asks for its port before it starts the next server. It works the same with `web_serve`, with a state and with `ws_accept`:
 

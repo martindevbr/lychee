@@ -561,6 +561,15 @@ fn __os_poll_fd(fd int, out bool, ms int) int {
 	return f
 }
 
+// Whether the other side of a connection has closed it, or its sending side. Takes nothing out.
+fn __os_peer_gone(fd int) bool {
+	e := __scratch()
+	// POLLRDHUP; POLLERR, POLLHUP and POLLNVAL come unasked.
+	__st(e, fd | 8192 << 32)
+	if __poll(e, 1, 0) <= 0 { return false }
+	return (__ldb(e + 6) + __ldb(e + 7) * 256) & 8248 != 0
+}
+
 // Waits until one of n descriptors is ready, ms at most: poll of n records of 8 bytes.
 fn __poll(fds int, n int, ms int) int {
 	return __syscall(7, fds, n, ms, 0, 0, 0)
