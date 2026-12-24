@@ -843,6 +843,26 @@ break    continue    return value
 
 Conditions must be `bool` (write `n != 0`, not `n`).
 
+### `if` and `match` as values
+
+Where a value belongs, `if` and `match` give one: the last expression of each branch.
+
+```
+size := if n > 90 { "large" } else if n > 50 { "middle" } else { "small" }
+area := match shape {
+	Circle(r) { 3.14159 * r * r }
+	Rect(w, h) { w * h }
+	Empty { 0 }
+}
+return if v := cache[key] { v } else { slow(key)? }
+```
+
+- Every case needs a branch: an `if` its `else`, a `match` every variant or `else`. A branch may have statements before its value, and one that leaves (`return`, `fail`, `break`, `continue`, `exit(code)`) needs no value.
+- The values have the type that is expected there, or else one type: an int and a float make a float, a value and `none` an optional.
+- Nothing may follow the last brace: `(if a { 1 } else { 2 }) + 3`. In the condition of another statement it needs parentheses too.
+- A function does not return its last expression: write `return if ...`. The block of a `catch` may end with an `if` that gives its value.
+- Only the branch that is taken runs. It costs what the same statement with an assignment in each branch does.
+
 ## Enums and match
 
 ```
@@ -862,7 +882,7 @@ match s {
 
 Several variants share an arm with `|`: `Circle(w) | Rect(w, _) { println(w) }`. Each of them names the same values, of the same types, in any order; `Dot | Empty { }` names none.
 
-`match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.
+`match` works only on enums. It can give a value: `return match s { Circle(r) { r } else { 0 } }`. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.
 
 ## Maps
 

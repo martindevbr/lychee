@@ -267,7 +267,18 @@ class Gen:
         """An expression of type N read from somewhere."""
         r = self.r
         n, b, e = r.choice(ns), r.choice(self.bs), r.choice(self.es)
+        if r.randrange(6) == 0:
+            return self.chosen(ns, n, b, e)
         return r.choice([n, n, "h.top", f"{b}.id", f"bottom({b}).id", f"inner({e}, {n})", f"node({r.randrange(60)})", f"(h.last or {n})", f"(maybe({n}) or {b}.id)", f"two({n}, h.top)[{r.randrange(2)}]"])
+
+    def chosen(self, ns, n, b, e):
+        """An `if` or `match` as a value, whose branches declare, change and hand on."""
+        r, v, w = self.r, self.new("k"), self.new("k")
+        x, y = self.value(ns), self.value(ns)
+        first = r.choice([x, f"{v} := {x}; {v}", f"h.top = {x}; {n}", f"p1 = wrap({x}); {n}", f"{b}.up = none; {x}", f"{v} := {x}; if {v}.v % 2 == 0 {{ {v} }} else {{ {n} }}"])
+        return r.choice([f"(if {n}.v % 3 != 0 {{ {first} }} else {{ {y} }})", f"(if {n}.v % 3 != 0 {{ {first} }} else if len(h.xs) > 2 {{ {n} }} else {{ {y} }})",
+                         f"(if {w} := {b}.up {{ {r.choice([f'{w}.id', f'h.top = {w}.id; {n}', first])} }} else {{ {y} }})",
+                         f"(match {e} {{ One({w}) {{ {w} }} Two(_, {w}, _) {{ {r.choice([w, first])} }} Nil {{ {y} }} }})"])
 
     def more(self, ns, ind, out):
         """A statement about fields, chains, enums and last uses."""

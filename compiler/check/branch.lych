@@ -1,0 +1,233 @@
+// Checks `if` and `match` as values: `x := if c { a } else { b }`.
+//
+// The statement is checked as everywhere, with Ck.tails set, so that the last expression of each branch is known to be a
+// value. Then the branches agree on a type and each value is made one of it.
+
+import "../tree"
+
+// What the branches of one value share.
+struct Tails {
+	// the type that the place expects, else that of the first branch that has one, or -1
+	hint int
+}
+
+fn branch_block(c Ck, body []US, tails ?Tails) []tree.TS {
+	ck_push(c)
+	out := branch_noscope(c, body, tails)
+	pop(c)
+	return out
+}
+
+fn branch_noscope(c Ck, body []US, tails ?Tails) []tree.TS {
+	v := tails or return block_noscope(c, body)
+	if len(body) == 0 { return [] }
+	out := block_noscope(c, body[..len(body) - 1])
+	last := body[len(body) - 1]
+	match last.k {
+		UsExpr(u) {
+			c.expect = v.hint
+			e := ck_expr(c, u)
+			if v.hint < 0 && !contains([tree.TY_NONE, tree.TY_EMPTY, tree.TY_VOID, tree.TY_ERR], e.ty) { v.hint = e.ty }
+			append(out, tree.TS{k: tree.TsExpr(e), pos: last.pos})
+		}
+		else {
+			c.tails = v
+			append(out, ck_stmt(c, last))
+			c.tails = none
+		}
+	}
+	return out
+}
+
+// The values that the branches give, as written.
+fn given(body []US) []U {
+	if len(body) == 0 { return [] }
+	match body[len(body) - 1].k {
+		UsExpr(u) { return [u] }
+		UsIf(_, a, b) | UsIfLet(_, _, a, b) { return concat(given(a), given(b)) }
+		UsMatch(_, arms, _, els) {
+			out := given(els)
+			for a in arms { out = concat(out, given(a.body)) }
+			return out
+		}
+		else { return [] }
+	}
+}
+
+// The repair for a function that ends without `return`: for one that ends as in Rust, the word before its last `if`.
+fn no_return(body []US, fix str) str {
+	if !any(given(body), v => !_acts(v)) { return fix }
+	match body[len(body) - 1].k {
+		UsIf(_, _, _) | UsIfLet(_, _, _, _) { return "a value is returned with `return`: write `return if ...` at the last `if`" }
+		UsMatch(_, _, _, _) { return "a value is returned with `return`: write `return match ...` at the last `match`" }
+		else { return "write `return` before the last expression" }
+	}
+}
+
+fn _acts(v U) bool {
+	match v.k {
+		UCall(_, _) | UMethod(_, _, _) | UTry(_) | UCatch(_, _, _) | UOr(_, _) { return true }
+		else { return false }
+	}
+}
+
+fn concat(a []U, b []U) []U {
+	out := a[..]
+	for x in b { append(out, x) }
+	return out
+}
+
+fn ck_branch(c Ck, us US, expect int, pos int) tree.TE {
+	c.tails = Tails{hint: expect}
+	s := ck_stmt(c, us)
+	c.tails = none
+	return _value(c, s, expect, pos)
+}
+
+// The last statement of a `catch` block, which gives a value of type t when it is an `if` or `match`.
+fn catch_end(c Ck, us US, t int) tree.TS {
+	match us.k {
+		UsIf(_, _, _) | UsIfLet(_, _, _, _) | UsMatch(_, _, _, _) { c.tails = Tails{hint: t} }
+		else { return ck_stmt(c, us) }
+	}
+	s := ck_stmt(c, us)
+	c.tails = none
+	if diverges(c, [s]) { return s }
+	return tree.TS{k: tree.TsExpr(_value(c, s, t, us.pos)), pos: us.pos}
+}
+
+fn _value(c Ck, s tree.TS, expect int, pos int) tree.TE {
+	t := _common(c, s)
+	// What is expected may be only what the branch before has: with a none the value is an optional all the same.
+	optional := t == tree.TY_NONE || (t >= 0 && tree.tt_is_opt(c.tt, t))
+	if t >= 0 && expect >= 0 && !tree.tt_has_var(c.tt, expect) && (!optional || tree.tt_is_opt(c.tt, expect)) { t = expect }
+	if t < 0 {
+		error(c, pos, "E023", "every branch of this `${_word(s)}` leaves, so it has no value", "write it as a statement")
+		return ck_bad(pos)
+	}
+	if t != tree.TY_ERR && t != tree.TY_VOID {
+		_ends(c, s, _word(s))
+		s = tree.with_end(s, x => _settled(c, x, t))
+	}
+	return te_at(tree.TeBranch(s), t, pos)
+}
+
+fn _word(s tree.TS) str {
+	match s.k {
+		TsMatch(_, _, _, _, _) { return "match" }
+		else { return "if" }
+	}
+}
+
+// The type that all values fit: that of the first, a float when one of them is, an optional when one is none. -1 when
+// no branch gets to its end.
+fn _common(c Ck, s tree.TS) int {
+	tt := c.tt
+	types := make([]int, 0)
+	tree.with_end(s, x => {
+		match x.k {
+			TsExpr(e) {
+				if e.ty == tree.TY_ERR || !diverges(c, [x]) { append(types, e.ty) }
+			}
+			else {
+				if !diverges(c, [x]) { append(types, tree.TY_VOID) }
+			}
+		}
+		return x
+	})
+	if len(types) == 0 { return -1 }
+	if contains(types, tree.TY_ERR) { return tree.TY_ERR }
+	t := -1
+	for x in types {
+		if x == tree.TY_NONE || x == tree.TY_EMPTY || x == tree.TY_VOID || x == t { continue }
+		if t < 0 || (tree.tt_is_opt(tt, x) && tt.a[x] == t) || (x == tree.TY_FLOAT && tree.tt_intlike(t)) || (x == tree.TY_INT && t == tree.TY_BYTE) { t = x }
+	}
+	if t < 0 {
+		for x in [tree.TY_NONE, tree.TY_EMPTY] {
+			if contains(types, x) { return x }
+		}
+		return tree.TY_VOID
+	}
+	if contains(types, tree.TY_NONE) && !tree.tt_is_opt(tt, t) { return tree.tt_opt(tt, t) }
+	return t
+}
+
+// Reports each branch that comes to its end without a value.
+fn _ends(c Ck, s tree.TS, word str) {
+	match s.k {
+		TsIf(x, a, b) {
+			_end(c, a, s.pos)
+			_else(c, b, s.pos)
+		}
+		TsIfLet(_, _, _, a, b) {
+			_end(c, a, s.pos)
+			_else(c, b, s.pos)
+		}
+		TsMatch(_, arms, has_else, els, _) {
+			for a in arms { _end(c, a.body, a.pos) }
+			if has_else { _end(c, els, s.pos) }
+		}
+		else { }
+	}
+}
+
+fn _else(c Ck, body []tree.TS, pos int) {
+	if len(body) > 0 {
+		_end(c, body, pos)
+		return
+	}
+	error(c, pos, "E023", "an `if` that gives a value needs one for the other case too", "add `else { ... }` with that value")
+}
+
+fn _end(c Ck, body []tree.TS, pos int) {
+	if diverges(c, body) { return }
+	if len(body) > 0 {
+		last := body[len(body) - 1]
+		pos = last.pos
+		match last.k {
+			TsExpr(e) {
+				if e.ty != tree.TY_VOID { return }
+			}
+			TsIf(_, _, _) | TsIfLet(_, _, _, _, _) | TsMatch(_, _, _, _, _) {
+				_ends(c, last, "")
+				return
+			}
+			else { }
+		}
+	}
+	error(c, pos, "E023", "this branch has to end with its value, or leave with return, fail, break, continue or exit(code)", "write the value as the last line of the block")
+}
+
+fn _settled(c Ck, s tree.TS, t int) tree.TS {
+	match s.k {
+		TsExpr(e) {
+			if e.ty == tree.TY_VOID { return s }
+			v := lit_to_float(c, e, t)
+			ck_want(c, v, t, "value of this branch")
+			return tree.TS{k: tree.TsExpr(v), pos: s.pos}
+		}
+		else { return s }
+	}
+}
+
+// The statement in an `if` or `match` that is a value.
+fn branch_of(e tree.TE) ?tree.TS {
+	match e.k {
+		TeBranch(s) { return s }
+		else { return none }
+	}
+}
+
+// `return e`. Of an `if` or `match` each branch returns by itself, as when it is written out.
+fn returned(e tree.TE, pos int) tree.TS {
+	s := branch_of(e) or return tree.TS{k: tree.TsReturn(e), pos: pos}
+	return tree.with_end(s, x => {
+		match x.k {
+			TsExpr(v) {
+				if v.ty != tree.TY_VOID { return tree.TS{k: tree.TsReturn(v), pos: x.pos} }
+			}
+			else { }
+		}
+		return x
+	})
+}

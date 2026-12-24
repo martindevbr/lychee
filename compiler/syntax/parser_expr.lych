@@ -389,6 +389,7 @@ fn primary(p Parser) !Expr {
 		}
 		return map_lit(p, t, [kt, vt])?
 	}
+	if k == TK_KW && (t.text == "if" || t.text == "match") { return _branch(p, t)? }
 	if k == TK_IDENT && is_sym(p, "=>") {
 		next(p)
 		lam := lambda_new()
@@ -452,7 +453,19 @@ fn primary(p Parser) !Expr {
 		return node(p, t, ExIdent(name))
 	}
 	p.i = at
-	fix := ""
-	if k == TK_KW && (t.text == "if" || t.text == "match") { fix = "`if` and `match` are statements: declare the variable first, then assign it inside each branch" }
-	fail fail_at(p, t.line, t.col, "expected an expression, found ${px_describe(t)}", fix)
+	fail fail_at(p, t.line, t.col, "expected an expression, found ${px_describe(t)}", "")
+}
+
+// `if` or `match` where a value belongs, after its first word. Nothing may follow the last brace: one reader would
+// take `else { 1 } + 2` as part of the branch, another as a sum.
+fn _branch(p Parser, t Tok) !Expr {
+	one := "an `if`"
+	if t.text == "match" { one = "a `match`" }
+	if p.no_struct { fail fail_at(p, t.line, t.col, "${one} in the condition of another statement", "put parentheses around it, or give the value a name on the line above") }
+	k := StBreak
+	if t.text == "if" { k = px_if(p)? } else { k = px_match(p)? }
+	s := Stmt{id: id(p, t), k: k, lead: p.no_lines, trail: ""}
+	n := tok(p)
+	if px_level(n) >= 0 || is_kw(p, "or") || is_kw(p, "catch") || contains([".", "[", "(", "?"], n.text) && n.kind == TK_SYM { fail px_fail(p, "unexpected ${px_describe(n)} after ${one} that gives a value", "put parentheses around all of the `${t.text}`, or give its value a name first") }
+	return node(p, t, ExBranch(s))
 }

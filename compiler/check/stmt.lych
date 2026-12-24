@@ -29,7 +29,7 @@ fn value_block(c Ck, body []US, t int) []tree.TS {
 			}
 			else { }
 		}
-		append(out, ck_stmt(c, s))
+		if i == len(body) - 1 { append(out, catch_end(c, s, t)) } else { append(out, ck_stmt(c, s)) }
 	}
 	return out
 }
@@ -53,6 +53,7 @@ fn has_call(u U) bool {
 		UTry(x) { return true }
 		UCatch(x, n, b) { return true }
 		UOr(x, d) { return has_call(x) || has_call(d) }
+		UBranch(s) { return true }
 		else { return false }
 	}
 }
@@ -87,6 +88,8 @@ fn found_plain(e tree.TE) bool {
 fn ck_stmt(c Ck, s US) tree.TS {
 	pos := s.pos
 	tt := c.tt
+	tails := c.tails
+	c.tails = none
 	match s.k {
 		UsLet(name, annot, u) {
 			// The declared type is resolved first: the value may take its type from it.
@@ -127,8 +130,8 @@ fn ck_stmt(c Ck, s US) tree.TS {
 		UsAssign(target, value) { return assign(c, target, value, pos) }
 		UsIf(cu, a, b) {
 			cond := ck_cond(c, cu)
-			then := ck_block(c, a)
-			return tree.TS{k: tree.TsIf(cond, then, ck_block(c, b)), pos: pos}
+			then := branch_block(c, a, tails)
+			return tree.TS{k: tree.TsIf(cond, then, branch_block(c, b, tails)), pos: pos}
 		}
 		UsIfLet(name, u, a, b) {
 			e := if_found(c, ck_expr(c, u))
@@ -147,14 +150,14 @@ fn ck_stmt(c Ck, s US) tree.TS {
 				bslot := declare(c, "", held, pos)
 				vslot := declare(c, name, inner, pos)
 				body := [tree.TS{k: tree.TsLet(name, te_at(tree.TeField(te_at(tree.TeLocal(bslot), held, pos), "v", 0), inner, pos), vslot), pos: pos}]
-				for x in block_noscope(c, a) { append(body, x) }
+				for x in branch_noscope(c, a, tails) { append(body, x) }
 				pop(c)
-				return tree.TS{k: tree.TsIfLet(name, bslot, e, body, ck_block(c, b)), pos: pos}
+				return tree.TS{k: tree.TsIfLet(name, bslot, e, body, branch_block(c, b, tails)), pos: pos}
 			}
 			slot := declare(c, name, inner, pos)
-			then := block_noscope(c, a)
+			then := branch_noscope(c, a, tails)
 			pop(c)
-			return tree.TS{k: tree.TsIfLet(name, slot, e, then, ck_block(c, b)), pos: pos}
+			return tree.TS{k: tree.TsIfLet(name, slot, e, then, branch_block(c, b, tails)), pos: pos}
 		}
 		UsWhile(cu, body) {
 			cond := ck_cond(c, cu)
@@ -202,6 +205,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 					if e.ty == tree.TY_VOID {
 						// The body is a call that returns nothing.
 						c.ret = tree.TY_VOID
+						if s := branch_of(e) { return s }
 						return tree.TS{k: tree.TsExpr(act_in_place(c, e, pos)), pos: pos}
 					}
 					if e.ty == tree.TY_NONE || e.ty == tree.TY_EMPTY {
@@ -210,7 +214,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 						return tree.TS{k: tree.TsReturn(e), pos: pos}
 					}
 					c.ret = e.ty
-					return tree.TS{k: tree.TsReturn(e), pos: pos}
+					return returned(e, pos)
 				}
 				if c.ret == tree.TY_VOID {
 					error(c, pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`")
@@ -218,7 +222,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 					e = lit_to_float(c, e, c.ret)
 					ck_want(c, e, c.ret, "return value")
 				}
-				return tree.TS{k: tree.TsReturn(e), pos: pos}
+				return returned(e, pos)
 			}
 			if c.infer_ret {
 				c.infer_ret = false
@@ -283,7 +287,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			c.discard = true
 			return tree.TS{k: tree.TsExpr(act_in_place(c, ck_expr(c, u), pos)), pos: pos}
 		}
-		UsMatch(u, arms, has_else, els) { return ck_match(c, u, arms, has_else, els, pos) }
+		UsMatch(u, arms, has_else, els) { return ck_match(c, u, arms, has_else, els, tails, pos) }
 	}
 }
 
@@ -443,7 +447,7 @@ fn breaks(s tree.TS) bool {
 fn expr_breaks(e tree.TE) bool {
 	match e.k {
 		TeCatch(x, n, slot, body) { return expr_breaks(x) || has_break(body) }
-		TeLeave(s) { return breaks(s) }
+		TeLeave(s) | TeBranch(s) { return breaks(s) }
 		TeOr(a, b, fallible) { return expr_breaks(a) || expr_breaks(b) }
 		TeMapOr(a, b) { return expr_breaks(a) || expr_breaks(b) }
 		TeBinary(op, a, b) { return expr_breaks(a) || expr_breaks(b) }

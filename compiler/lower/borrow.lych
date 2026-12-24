@@ -278,6 +278,14 @@ fn bw_expr(w Scan, e tree.TE) {
 			w.maybe -= 1
 		}
 		TeLeave(s) { bw_block(w, [s]) }
+		TeBranch(s) {
+			// What a branch declares may move at its last use. What comes from outside may not: the
+			// other branches, or what is left of a `return`, still have it.
+			after := w.maybe
+			if w.leaving != none { w.maybe += 1 }
+			bw_block(w, [s])
+			w.maybe = after
+		}
 		TeCall(_, xs) { bw_list(w, xs) }
 		TeList(xs) { bw_list(w, xs) }
 		TeEnum(_, xs) { bw_list(w, xs) }

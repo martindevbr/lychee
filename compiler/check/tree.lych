@@ -41,6 +41,8 @@ enum Uk {
 	UOr(U, U)
 	// the right side of `value or break`: break, continue, return or fail
 	ULeave(US)
+	// an `if` or `match` as a value
+	UBranch(US)
 	// an expression that is checked already
 	UDone(tree.TE)
 }
@@ -244,6 +246,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 		ExBinary(op, l, r) { k = UBinary(op, cv_expr(cv, l), cv_expr(cv, r)) }
 		ExTry(x) { k = UTry(cv_expr(cv, x)) }
 		ExLeave(s) { k = ULeave(cv_stmt(cv, s)) }
+		ExBranch(s) { k = UBranch(cv_stmt(cv, s)) }
 		ExOr(x, d) { k = UOr(cv_expr(cv, x), cv_expr(cv, d)) }
 		ExCatch(x, n, b) { k = UCatch(cv_expr(cv, x), n, cv_block(cv, b)) }
 		ExMake(t, n, fill) {

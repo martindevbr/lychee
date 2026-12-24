@@ -67,7 +67,7 @@ def damage(r, text, pool):
             toks[at:at] = part
         elif k == 10:
             n = r.choice([5, 60, 400, 3000, 40000])
-            toks.insert(i, r.choice(["(", "[", "{", "-", "!", "?", "[]", "f(", "x.", "if x {", "a + ", "\"${", "(x) => ", "?[]", "fn("]) * n)
+            toks.insert(i, r.choice(["(", "[", "{", "-", "!", "?", "[]", "f(", "x.", "if x {", "(if x { ", "x := match y { A { ", "a + ", "\"${", "(x) => ", "?[]", "fn("]) * n)
         elif k == 11:
             toks = toks[:i + 1]
         else:

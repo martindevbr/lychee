@@ -407,7 +407,7 @@ fn expr_text(pr Pr, e Expr) {
 			push(pr.buf, " or ")
 			expr_text(pr, b)
 		}
-		ExLeave(s) { stmt_text(pr, s.k) }
+		ExLeave(s) | ExBranch(s) { stmt_text(pr, s.k) }
 		ExCatch(x, name, body) {
 			expr_text(pr, x)
 			w(pr, " catch ${name} ")
@@ -465,6 +465,7 @@ fn needs_parens(e Expr) bool {
 		ExOr(_, _) { return true }
 		ExCatch(_, _, _) { return true }
 		ExLambda(_) { return true }
+		ExBranch(_) { return true }
 		// In `if (Name{}).f() { }` they keep the brace from starting the block.
 		ExStruct(_, _, _, _) { return true }
 		ExMap(_, _, _, _) { return true }

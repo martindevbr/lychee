@@ -203,6 +203,12 @@ fn lw_expr(l Lower, e tree.TE) int {
 			return map_or(l, slot, other, l.cx.counts[e.ty], e.pos)
 		}
 		TeCatch(inner, _, slot, body) { return lw_catch(l, inner, slot, body, e.ty) }
+		TeBranch(s) {
+			r := new_reg(l)
+			if e.ty != tree.TY_VOID { l.into = r }
+			lw_stmt(l, s)
+			return ir.reg(r)
+		}
 		TeLeave(s) {
 			lw_stmt(l, s)
 			// Never reached.

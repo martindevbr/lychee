@@ -253,6 +253,8 @@ enum Tk {
 	TeOr(TE, TE, bool)
 	// the default of `value or break`: a statement that leaves, so it has no value
 	TeLeave(TS)
+	// an `if` or `match` whose branches end with the value, or leave
+	TeBranch(TS)
 	// variant tag and payload
 	TeEnum(int, []TE)
 	// `m[k] or default`: a call giving the address of the value or 0, and the default
@@ -454,6 +456,11 @@ fn te_text(d Dump, e TE) str {
 			inner := Dump{tt: d.tt, lines: make([]str, 0)}
 			ts_dump(inner, st, "")
 			s = "(leave {${join(inner.lines, "; ")}})"
+		}
+		TeBranch(st) {
+			inner := Dump{tt: d.tt, lines: make([]str, 0)}
+			ts_dump(inner, st, "")
+			s = "(branch {${join(inner.lines, "; ")}})"
 		}
 		TeEnum(tag, items) {
 			s = "(enum ${tag}"
