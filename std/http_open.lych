@@ -1,0 +1,199 @@
+// Part of std/http: servers that are opened before they serve, on an address of their own, and that end alone;
+// and the end of every server.
+
+// ---- servers with a number ----
+
+// The record of a server, in shared memory, in a list at __HTTP_SERVERS of the process block, and used again
+// after its end: +0 the next one. +8 its number, 0 for a free record. +16 its socket. +24 its port. +32 1
+// once it is asked to end. +40 its address as a number, -1 for every interface. +48 whether it speaks TLS. +56
+// the port that sends to it (http_to_https). +64 1 once it serves. Changed under the lock at __HTTP_SERVERS + 8;
+// the last number given out is at __HTTP_SERVERS + 16.
+const __HTTP_SERVERS = 3264
+// The function that http_serve asks for a record, 0 in a program without http_open.
+const __HTTP_OPENED = 3288
+
+struct HttpOpened {
+	ask fn(HttpWorker) int
+}
+
+// Opens a server on an address of this machine: "127.0.0.1" for programs on it alone, "0.0.0.0" or "" for
+// every network it is in (LYCHEE_HOST limits these, as without http_open); port 0 takes a free one. Clients can
+// connect from here on and wait. The number that it returns goes in the place of the port to http_serve or
+// web_serve, and to http_shutdown. A program may have several. https is for those opened after http_tls.
+fn http_open(host str, port int) !int {
+	if port < 0 || port > 65535 { fail "no port ${port}: ports are 0 to 65535" }
+	at := __http_address(host)?
+	if !__os_net_start() { fail "network startup failed" }
+	if __fx != 0 { __outside() }
+	p := __proc_block()
+	if __os_events() && port != 0 {
+		// The workers of an event loop share a port, and then the system would let another server have it too.
+		probe := __http_bind(port, false, at)?
+		__os_sock_close(probe)
+	}
+	s := __http_bind(port, __os_events(), at)?
+	way := HttpOpened{ask: __http_asked}
+	__st(p + __HTTP_OPENED, __ld(__addr(way)))
+	__os_lock(p + __HTTP_SERVERS + 8)
+	r := __ld(p + __HTTP_SERVERS)
+	while r != 0 && __ld(r + 8) != 0 { r = __ld(r) }
+	if r == 0 {
+		r = __salloc(72)
+		__st(r, __ld(p + __HTTP_SERVERS))
+		__st(p + __HTTP_SERVERS, r)
+	}
+	id := max(__ld(p + __HTTP_SERVERS + 16), 65535) + 1
+	__st(p + __HTTP_SERVERS + 16, id)
+	__st(r + 8, id)
+	__st(r + 16, s)
+	__st(r + 24, __os_sock_port(s))
+	__st(r + 32, 0)
+	__st(r + 40, at)
+	tls := __ld(p + 2232) != 0
+	__st(r + 48, int(tls))
+	__st(r + 56, 0)
+	if tls { __st(r + 56, __xchg(p + 2248, 0)) }
+	__st(r + 64, 0)
+	__os_unlock(p + __HTTP_SERVERS + 8)
+	return id
+}
+
+// The address as a number, -1 for every interface.
+fn __http_address(host str) !int {
+	if host == "" || host == "0.0.0.0" { return -1 }
+	if host == "localhost" { return 0x7F000001 }
+	parts := split(host, ".")
+	n := 0
+	for q in parts {
+		v := parse_int(q) or -1
+		if v < 0 || v > 255 || len(q) > 3 || len(parts) != 4 { fail "http_open: '${host}' is no IPv4 address of this machine, such as 127.0.0.1" }
+		n = n << 8 | v
+	}
+	return n
+}
+
+// The record of server id, whose list is locked, or 0.
+fn __http_record(p int, id int) int {
+	r := __ld(p + __HTTP_SERVERS)
+	while r != 0 && __ld(r + 8) != id { r = __ld(r) }
+	return r
+}
+
+// The port that a server of http_open listens on; 0 once it has ended.
+fn http_port_of(server int) int {
+	p := __proc_block()
+	__os_lock(p + __HTTP_SERVERS + 8)
+	r := __http_record(p, server)
+	port := 0
+	if server > 65535 && r != 0 { port = __ld(r + 24) }
+	__os_unlock(p + __HTTP_SERVERS + 8)
+	return port
+}
+
+// Asks a server of http_open to end, from any thread: it takes no more connections, answers the requests that
+// are under way, for 10 seconds at most, and http_serve or web_serve returns. Others go on. A second time does
+// nothing.
+fn http_shutdown(server int) {
+	p := __proc_block()
+	__os_lock(p + __HTTP_SERVERS + 8)
+	r := __http_record(p, server)
+	if server > 65535 && r != 0 {
+		__set_shared(r + 32, 1)
+		if __ld(r + 64) == 0 {
+			// Nobody serves it yet: the port is free again at once.
+			__os_sock_close(__ld(r + 16))
+			__st(r + 8, 0)
+		}
+	}
+	__os_unlock(p + __HTTP_SERVERS + 8)
+}
+
+// http_serve has got a number: fills in the worker, whose first is the socket and to_https the plain port. 0
+// when there is no such server, or it serves already.
+fn __http_asked(w HttpWorker) int {
+	p := __proc_block()
+	__os_lock(p + __HTTP_SERVERS + 8)
+	r := __http_record(p, w.port)
+	good := r != 0 && __ld(r + 64) == 0
+	if good {
+		__st(r + 64, 1)
+		w.record = r
+		w.first = __ld(r + 16)
+		w.port = __ld(r + 24)
+		w.host = __ld(r + 40)
+		w.tls = __ld(r + 48) != 0
+		w.to_https = __ld(r + 56)
+	}
+	__os_unlock(p + __HTTP_SERVERS + 8)
+	return int(good)
+}
+
+// ---- port 0 without http_open ----
+
+// The port of the server that http_serve or web_serve, started with port 0 on another thread,
+// has opened: waits until it accepts connections (10 seconds at most), returns its port and
+// forgets it, so each server is reported once. Start one server and ask for its port before
+// starting the next. Fails when no server was started or the system could not open a port.
+fn http_port() !int {
+	t0 := time_ms()
+	while time_ms() - t0 < 10000 {
+		p := __xchg(__proc_block() + 2120, 0)
+		if p < 0 { fail "the server could not open a free port" }
+		if p > 0 { return p }
+		sleep(2)
+	}
+	fail "no server started on port 0"
+}
+
+// ---- the end of a server ----
+
+// Ends the workers, waits for them, and gives back what the server had.
+fn __http_finish(w HttpWorker, first int, plain int, workers []int) {
+	events := __os_events()
+	__set_shared(w.ctl - 16, 1)
+	t0 := time_ms()
+	while __get_shared(w.ctl) > 0 && time_ms() - t0 < 10000 {
+		if !events {
+			__os_accept_end(first)
+			if plain != -1 { __os_accept_end(plain) }
+			__http_wake(w)
+		}
+		sleep(10)
+	}
+	if w.shared {
+		__os_sock_close(first)
+		if plain != -1 { __os_sock_close(plain) }
+	}
+	if w.record == 0 { return }
+	p := __proc_block()
+	__cas(p + 2360, w.ctl, 0)
+	if __get_shared(w.ctl) <= 0 {
+		// Nobody is left who knows this memory.
+		for t in workers { wait(t) }
+		__http_reap()
+		if w.seats != 0 {
+			__os_unpages(__ld(w.seats + 8), __ld(w.seats + 16) * __PLACE)
+			__sfree(w.seats)
+		}
+		__sfree(w.idle)
+		if w.state != 0 { __sfree(w.state) }
+		__sfree(w.ctl - 16)
+	}
+	__os_lock(p + __HTTP_SERVERS + 8)
+	__st(w.record + 8, 0)
+	__os_unlock(p + __HTTP_SERVERS + 8)
+}
+
+// Blocking workers wait in recv on idle keep-alive connections: close those, which ends the
+// wait, so that the workers notice the stop. The worker then leaves the socket alone.
+fn __http_wake(w HttpWorker) {
+	for k in 0..__ld(w.ctl + 24) {
+		slot := w.ctl + 32 + k * 16
+		c := __ld(slot)
+		if c > 0 && __cas(slot, c, -1) == c {
+			__os_shutdown_both(c)
+			__os_sock_close(c)
+			__set_shared(slot, -2)
+		}
+	}
+}

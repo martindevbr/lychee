@@ -44,7 +44,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/check | 420 | Name resolution and type checking |
 | check/consts | 100 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 440 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 590 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
@@ -59,7 +59,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 370 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check/stmt | 460 | Checks statements: blocks, conditions and loops, and which of them end a function |
-| check/threads | 240 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
+| check/threads | 270 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 340 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 450 | Typed nodes, and conversions between types |
@@ -322,8 +322,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_conn | 560 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
+| http_open | 200 | Part of std/http: servers that are opened before they serve, on an address of their own, and that end alone; and the end of every server |
 | http_seats | 240 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
-| http_serve | 600 | Part of std/http: http_serve, its workers and the event loop |
+| http_serve | 590 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
@@ -366,7 +367,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | oauth | 230 | Sign in with others: any OpenID Connect provider (Google, Microsoft, Keycloak, Auth0 ...), GitHub, and passkeys |
 | oauth_fetch | 250 | Part of std/oauth: what is asked of the provider: its addresses, its keys, tokens |
 | oauth_token | 210 | Part of std/oauth: ID tokens (OpenID Connect Core 3.1.3.7, RFC 7515 to 7519) and the keys that sign them |
-| os_chip | 270 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
+| os_chip | 280 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 90 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 320 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 320 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
@@ -378,17 +379,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux | 420 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 160 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_files | 480 | Operating system layer for Linux: files |
-| os_linux_net | 560 | Operating system layer for Linux: sockets, for std/http and its client |
-| os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
+| os_linux_net | 570 | Operating system layer for Linux: sockets, for std/http and its client |
+| os_linux_proc | 520 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
-| os_wasm | 460 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 470 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 490 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 530 | Operating system layer for Windows |
 | os_windows_files | 550 | Operating system layer for Windows: files |
-| os_windows_net | 420 | Operating system layer for Windows: sockets, for std/http and its client |
-| os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
+| os_windows_net | 430 | Operating system layer for Windows: sockets, for std/http and its client |
+| os_windows_proc | 300 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |
 | os_windows_run | 530 | Operating system layer for Windows: running other programs |
 | passkey | 200 | Part of std/oauth: passkeys (WebAuthn Level 2): signing in with the lock of a phone or computer |
@@ -416,11 +417,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_maps | 420 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 210 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
-| prelude_system | 350 | Core library: arguments, input, time, random numbers, environment and other programs |
+| prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 430 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 320 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 320 | Core library: recover points and stack traces |
-| proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
+| prelude_trace | 370 | Core library: recover points and stack traces |
+| proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
+| proc_open | 220 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 490 | Regular expressions without backtracking blowup |
 | regex_letters | 150 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |

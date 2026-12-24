@@ -1,0 +1,191 @@
+// http_open and http_shutdown of std/http: several servers in one program, each on its address, each with an
+// end of its own.
+
+import "std/fs"
+import "std/http"
+import "std/web"
+import "std/ws"
+
+const LONG = 30000
+
+fn checked() bool { return env("LYCHEE_INTERP") != none }
+
+fn hello(req Request, who str) !Response {
+	if req.path == "/slow" { sleep(700) }
+	if req.path == "/error" { println([1][len(req.path)]) }
+	return Response{body: "${who} ${req.path}"}
+}
+
+fn serve(s int, who str, done chan str) {
+	http_serve(s, hello, who) catch e {
+		send(done, "failed: ${e}")
+		return
+	}
+	send(done, "${who} is over")
+}
+
+fn get(s int, path str) !str { return at_port(http_port_of(s), path)? }
+
+fn at_port(port int, path str) !str { return http_get("http://127.0.0.1:${port}${path}")?.body }
+
+test "two servers with different rules, one ends and the other goes on" {
+	done := make(chan str)
+	a := http_open("127.0.0.1", 0)?
+	b := http_open("localhost", 0)?
+	assert a != b && a > 65535 && http_port_of(a) > 0 && http_port_of(a) != http_port_of(b)
+	spawn(serve, a, "a", done)
+	spawn(serve, b, "b", done)
+	assert get(a, "/1")? == "a /1" && get(b, "/2")? == "b /2"
+	port := http_port_of(a)
+	http_shutdown(a)
+	assert recv(done, LONG)? == "a is over"
+	assert http_port_of(a) == 0
+	assert error_of(at_port(port, "/")) != none
+	for i in 0..20 { assert get(b, "/${i}")? == "b /${i}" }
+	http_shutdown(a)
+	// The port is free again, and nobody else's while it is taken.
+	c := http_open("127.0.0.1", port)?
+	assert error_of(http_open("127.0.0.1", port)) == "cannot bind port ${port}"
+	spawn(serve, c, "c", done)
+	assert get(c, "/3")? == "c /3"
+	http_shutdown(b)
+	http_shutdown(c)
+	assert recv(done, LONG)? != recv(done, LONG)?
+}
+
+test "requests under way are answered before the end" {
+	done := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	spawn(serve, s, "s", done)
+	assert get(s, "/")? == "s /"
+	answers := make(chan str)
+	for _ in 0..3 { spawn((port int, answers chan str) => send(answers, at_port(port, "/slow") or "nothing"), http_port_of(s), answers) }
+	sleep(300)
+	http_shutdown(s)
+	for _ in 0..3 { assert recv(answers, LONG)? == "s /slow" }
+	assert recv(done, LONG)? == "s is over"
+}
+
+test "clients wait from http_open on" {
+	s := http_open("127.0.0.1", 0)?
+	answer := make(chan str)
+	spawn((port int, answer chan str) => send(answer, at_port(port, "/early") or "nothing"), http_port_of(s), answer)
+	sleep(300)
+	done := make(chan str)
+	spawn(serve, s, "s", done)
+	assert recv(answer, LONG)? == "s /early"
+	http_shutdown(s)
+	recv(done, LONG)?
+}
+
+test "ended before it serves" {
+	s := http_open("127.0.0.1", 0)?
+	port := http_port_of(s)
+	http_shutdown(s)
+	assert error_of(at_port(port, "/")) != none
+	assert contains(error_of(http_serve(s, hello, "s")) or "", "has ended")
+	assert contains(error_of(http_serve(s + 1000, hello, "s")) or "", "has ended")
+	http_shutdown(0)
+	http_shutdown(8080)
+	assert http_port_of(8080) == 0
+}
+
+test "addresses" {
+	for bad in ["example.com", "1.2.3", "1.2.3.4.5", "256.1.1.1", "a.b.c.d", "::1", " 127.0.0.1", "127.0.0.1:80"] {
+		assert contains(error_of(http_open(bad, 0)) or "", "is no IPv4 address of this machine")
+	}
+	assert error_of(http_open("127.0.0.1", 65536)) == "no port 65536: ports are 0 to 65535"
+	assert error_of(http_open("127.0.0.1", -1)) == "no port -1: ports are 0 to 65535"
+	// Another address of this machine is another door.
+	s := http_open("127.0.0.2", 0)?
+	done := make(chan str)
+	spawn(serve, s, "s", done)
+	port := http_port_of(s)
+	assert http_get("http://127.0.0.2:${port}/")?.body == "s /"
+	assert error_of(at_port(port, "/")) != none
+	http_shutdown(s)
+	recv(done, LONG)?
+}
+
+// From the handler itself.
+fn once(req Request, server int) !Response {
+	http_shutdown(server)
+	return Response{body: "the last"}
+}
+
+test "a handler that ends its server" {
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int) => { http_serve(s, once, s) catch e { println("failed: ${e}") } }, s)
+	assert get(s, "/")? == "the last"
+	wait(t)
+	assert http_port_of(s) == 0
+}
+
+struct App { seen []str }
+
+fn page(req Request, app App) !Response {
+	append(app.seen, req.path)
+	return Response{body: join(app.seen, ",")}
+}
+
+test "web_serve on an address" {
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int) => { web_serve(s, page, App{}) catch e { println("failed: ${e}") } }, s)
+	assert get(s, "/a")? == "/a" && get(s, "/b")? == "/a,/b"
+	http_shutdown(s)
+	wait(t)
+}
+
+fn chat(ws Ws, end chan str) ! {
+	while true {
+		m := ws_read(ws) or break
+		ws_send(ws, "re: ${m}")?
+	}
+	send(end, "the chat is over")
+}
+
+fn door(req Request, end chan str) !Response { return ws_accept(req, chat, end) }
+
+test "WebSockets end with their server" {
+	end := make(chan str)
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int, end chan str) => { http_serve(s, door, end) catch e { println("failed: ${e}") } }, s, end)
+	ws := ws_connect("ws://127.0.0.1:${http_port_of(s)}/")?
+	ws_send(ws, "hi")?
+	assert ws_read(ws)? == "re: hi"
+	http_shutdown(s)
+	wait(t)
+	assert recv(end, LONG)? == "the chat is over"
+	assert error_of(ws_read(ws)) != none
+}
+
+test "many, one after the other and side by side" {
+	n := 40
+	if checked() { n = 3 }
+	files := 0
+	for i in 0..n {
+		done := make(chan str)
+		s := http_open("127.0.0.1", 0)?
+		spawn(serve, s, "s", done)
+		assert get(s, "/${i}")? == "s /${i}"
+		if i % 3 == 0 { assert http_get("http://127.0.0.1:${http_port_of(s)}/error")?.status == 500 }
+		http_shutdown(s)
+		assert recv(done, LONG)? == "s is over"
+		if os_name() == "linux" && !checked() {
+			now := len(list_dir("/proc/self/fd")?)
+			// The client keeps up to 16 connections.
+			if i == 20 { files = now }
+			if i > 20 { assert now <= files + 2 }
+		}
+	}
+	done := make(chan str)
+	all := make([]int, 0)
+	for i in 0..6 {
+		s := http_open("127.0.0.1", 0)?
+		append(all, s)
+		spawn(serve, s, "s${i}", done)
+	}
+	for i, s in all { assert get(s, "/")? == "s${i} /" }
+	for s in all { http_shutdown(s) }
+	for s in all { assert ends_with(recv(done, LONG)?, " is over") }
+}

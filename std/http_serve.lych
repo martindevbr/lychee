@@ -65,6 +65,10 @@ struct HttpWorker {
 	path str
 	// 0, or two words of std/web_many: the function value that calls the handler, and its channel.
 	rule int
+	// The address to listen on as a number, -1 for every interface or LYCHEE_HOST; and the record of a server
+	// that http_open has made, or 0.
+	host int
+	record int
 }
 
 // One connection: the raw receive buffer with its unread bytes [start, end), where the
@@ -130,29 +134,14 @@ struct HttpServerConn {
 // error that leaves the handler answers 500 and goes to stderr. Fails only when the port
 // cannot be opened.
 fn http_serve(port int, handler fn(Request) !Response) ! {
-	__http_start(HttpWorker{port: port, server: -1, handler: handler, handler2: __http_none2})?
-}
-
-// The port of the server that http_serve or web_serve, started with port 0 on another thread,
-// has opened: waits until it accepts connections (10 seconds at most), returns its port and
-// forgets it, so each server is reported once. Start one server and ask for its port before
-// starting the next. Fails when no server was started or the system could not open a port.
-fn http_port() !int {
-	t0 := time_ms()
-	while time_ms() - t0 < 10000 {
-		p := __xchg(__proc_block() + 2120, 0)
-		if p < 0 { fail "the server could not open a free port" }
-		if p > 0 { return p }
-		sleep(2)
-	}
-	fail "no server started on port 0"
+	__http_start(HttpWorker{port: port, server: -1, handler: handler, handler2: __http_none2, host: -1})?
 }
 
 // http_serve(port, handler, state), as the compiler calls it.
 fn __http_serve_with(port int, handler fn(Request, int) !Response, state int, d str, defs str) ! {
 	d0 := __buf(__addr(d))
 	s0 := __buf(__addr(defs))
-	__http_start(HttpWorker{port: port, server: -1, handler: __http_none, handler2: handler, state: __pack_node(state, d0, s0), d: d0, defs: s0})?
+	__http_start(HttpWorker{port: port, server: -1, handler: __http_none, handler2: handler, state: __pack_node(state, d0, s0), d: d0, defs: s0, host: -1})?
 }
 
 fn __http_none(req Request) !Response {
@@ -218,6 +207,7 @@ fn __http_answer(w HttpWorker, state int, req Request) Response {
 	resp := j.resp or Response{status: 0}
 	// 0: the handler has failed.
 	if resp.status == 0 && j.failed != "" { return __http_failed(req, j.failed) }
+	if resp.status == 0 { resp.status = 200 }
 	return resp
 }
 
@@ -237,8 +227,21 @@ fn __http_failed(req Request, why str) Response {
 
 fn __http_start(w HttpWorker) ! {
 	if !__os_net_start() { fail "network startup failed" }
-	w.tls = __ld(__proc_block() + 2232) != 0
-	to_https := __xchg(__proc_block() + 2248, 0)
+	first := -1
+	to_https := 0
+	if w.port > 65535 {
+		// The number of a server of http_open, which left the way to its record.
+		way := __ld(__proc_block() + __HTTP_OPENED)
+		if way == 0 { fail "no port ${w.port}: ports are 0 to 65535" }
+		if __call2(way, __addr(w), 0) == 0 { fail "http_serve: this server was given to http_serve before, or has ended" }
+		first = w.first
+		w.first = 0
+		to_https = w.to_https
+		w.to_https = 0
+	} else {
+		w.tls = __ld(__proc_block() + 2232) != 0
+		to_https = __xchg(__proc_block() + 2248, 0)
+	}
 	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) or http_tls_auto before the server starts" }
 	w.rule = __http_rule
 	__http_rule = 0
@@ -252,7 +255,7 @@ fn __http_start(w HttpWorker) ! {
 	room := __os_room(most)
 	if room < most && __ld(__proc_block() + 2088) != 0 { __eprint("http_serve: the system allows ${room} connections, not ${most} (see ulimit -n)\n") }
 	slots := room + __HTTP_OVER + 2 * n + 2
-	w.ctl = __salloc(32 + slots * 16 + __HTTP_SEATS * 8)
+	w.ctl = __salloc(48 + slots * 16 + __HTTP_SEATS * 8) + 16
 	__st(w.ctl + 16, room)
 	__st(w.ctl + 24, slots)
 	__st(__proc_block() + 2360, w.ctl)
@@ -260,29 +263,32 @@ fn __http_start(w HttpWorker) ! {
 	stopping()
 	// One socket for all workers, unless each opens its own (SO_REUSEPORT).
 	free := port == 0
-	first := __http_bind(port, events) catch e {
-		if free { __st(__proc_block() + 2120, -1) }
-		fail e
+	if first == -1 {
+		first = __http_bind(port, events, w.host) catch e {
+			if free { __st(__proc_block() + 2120, -1) }
+			fail e
+		}
 	}
 	// Port 0: the system chose one, and every worker uses it. http_port reports it.
 	if free { w.port = __os_sock_port(first) }
 	shared := !events || !__os_reuseport(first)
+	workers := make([]int, 0)
 	w.shared = shared
 	// The plain port has the last seat.
 	if __os_events() { w.seats = __seats_new(n + 1, room) }
 	// The plain port that sends everyone to https has a worker or two of its own.
 	plain := -1
 	if to_https != 0 {
-		plain = __http_bind(to_https, events) catch e {
+		plain = __http_bind(to_https, events, w.host) catch e {
 			__os_sock_close(first)
 			if free { __st(__proc_block() + 2120, -1) }
 			fail e
 		}
-		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(8), ctl: w.ctl, handler: __http_none, handler2: __http_none2, seats: w.seats, seat: w.seats + __SEATS + n * __SEAT}
+		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(8), ctl: w.ctl, handler: __http_none, handler2: __http_none2, seats: w.seats, seat: w.seats + __SEATS + n * __SEAT, host: w.host}
 		more := 1
 		if !events { more = 2 }
 		__st(r.idle, more)
-		for i in 0..more { spawn(__http_worker, r) }
+		for i in 0..more { append(workers, spawn(__http_worker, r)) }
 	}
 	if shared { w.server = first }
 	for i in 0..n {
@@ -291,7 +297,7 @@ fn __http_start(w HttpWorker) ! {
 			if i == 0 { w.server = first } else { w.server = -1 }
 		}
 		w.seat = w.seats + __SEATS + i * __SEAT
-		spawn(__http_worker, w)
+		append(workers, spawn(__http_worker, w))
 	}
 	if free { __st(__proc_block() + 2120, w.port) }
 	// As this thread starts more, they look for a free seat.
@@ -301,31 +307,18 @@ fn __http_start(w HttpWorker) ! {
 		h.auto()
 	}
 	looked := time_ms()
-	while !stopping() {
+	while !stopping() && (w.record == 0 || __get_shared(w.record + 32) == 0) {
 		if __os_events() { __seats_look(w) } else { sleep(50) }
 		if w.tls && time_ms() - looked >= __HTTP_CERT_MS {
 			__http_tls(7, 0, 0, 0, 0)
 			looked = time_ms()
 		}
 	}
-	// Blocking workers wait in accept on the shared socket: closing it ends the wait.
-	if shared && !events {
-		__os_sock_close(first)
-		if plain != -1 { __os_sock_close(plain) }
-	}
-	t0 := time_ms()
-	while __get_shared(w.ctl) > 0 && time_ms() - t0 < 10000 {
-		if !events { __http_wake(w) }
-		sleep(10)
-	}
-	if shared && events {
-		__os_sock_close(first)
-		if plain != -1 { __os_sock_close(plain) }
-	}
+	__http_finish(w, first, plain, workers)
 }
 
 // A listening socket on port. Non-blocking when the worker polls it.
-fn __http_bind(port int, nonblock bool) !int {
+fn __http_bind(port int, nonblock bool, host int) !int {
 	s := __os_socket()
 	if s == -1 { fail "cannot create socket" }
 	if nonblock { __os_reuseport(s) }
@@ -333,10 +326,20 @@ fn __http_bind(port int, nonblock bool) !int {
 	addr[0] = 2
 	addr[2] = byte(port >> 8)
 	addr[3] = byte(port)
-	if !__os_bind(s, __net_interface(addr)) { fail "cannot bind port ${port}" }
-	if !__os_listen(s) { fail "cannot listen on port ${port}" }
+	if host == -1 { __net_interface(addr) } else {
+		for i in 0..4 { addr[4 + i] = byte(host >> (24 - 8 * i)) }
+	}
+	if !__os_bind(s, addr) || !__os_listen(s) {
+		__os_sock_close(s)
+		fail "cannot bind port ${port}"
+	}
 	if nonblock { __os_nonblock(s) }
 	return s
+}
+
+// Whether a server is to end: with the program, or alone, which __http_finish writes ahead of its block.
+fn __http_over(ctl int) bool {
+	return __get_shared(ctl - 16) != 0 || stopping()
 }
 
 fn __http_worker(w HttpWorker) {
@@ -344,11 +347,12 @@ fn __http_worker(w HttpWorker) {
 	state := 0
 	if w.state != 0 { state = __unpack_node(w.state, w.d, w.defs) }
 	w.lost = 0
-	__xadd(w.ctl, 1)
+	// Those of __http_spawn are counted already.
+	if __ld(__me + 8) & 8 == 0 { __xadd(w.ctl, 1) }
 	if __os_events() {
 		if w.seat != 0 {
 			s := w.server
-			if s == -1 { s = __http_bind(w.port, true) catch e { -1 } }
+			if s == -1 { s = __http_bind(w.port, true, w.host) catch e { -1 } }
 			if s == -1 {
 				__eprint("http_serve: cannot open port ${w.port}\n")
 			} else {
@@ -374,14 +378,14 @@ fn __http_worker(w HttpWorker) {
 		}
 	}
 	spare := max(4 * cpus(), 64)
-	while true {
+	while !__http_over(w.ctl) {
 		flush()
 		c := w.first - 1
 		w.first = 0
 		if c == -1 {
 			c = __os_accept(w.server)
 			if c == -1 {
-				if stopping() { break }
+				if __http_over(w.ctl) { break }
 				continue
 			}
 			if __xadd(w.idle, -1) == 1 {
@@ -405,7 +409,7 @@ fn __http_worker(w HttpWorker) {
 			st := __http_go(cn, w, state)
 			if cn.up != 0 { __http_upgrade(cn, w) }
 			if st == 2 { __http_linger(cn) }
-			if st < 0 || st == 2 || !__http_room(cn) || stopping() { break }
+			if st < 0 || st == 2 || !__http_room(cn) || __http_over(w.ctl) { break }
 			cn.idle = cn.end == cn.start || cn.load != none
 			n := __http_recv(cn, cn.buf + cn.end, cn.cap - cn.end, false)
 			if n == -4 { continue }
@@ -414,14 +418,14 @@ fn __http_worker(w HttpWorker) {
 			if cn.tls == none { __http_pace(cn, n, time_ms()) }
 		}
 		__http_conn_free(cn)
-		if w.lost > __http_lost_max() && !stopping() {
+		if w.lost > __http_lost_max() && !__http_over(w.ctl) {
 			// The new worker takes the place of this one, unless the system has no thread for it.
 			__xadd(w.idle, 1)
 			if __http_spawn(w) { break }
 			continue
 		}
 		// Workers that a wave of connections needed end after it.
-		if __xadd(w.idle, 1) >= spare && !stopping() {
+		if __xadd(w.idle, 1) >= spare && !__http_over(w.ctl) {
 			__xadd(w.idle, -1)
 			break
 		}
@@ -440,20 +444,6 @@ fn __http_linger(cn HttpServerConn) {
 	limit := time_ms() + __HTTP_LINGER_MS
 	while time_ms() < limit && !stopping() {
 		if __os_recv(cn.fd, cn.buf, cn.cap) <= 0 { return }
-	}
-}
-
-// Blocking workers wait in recv on idle keep-alive connections: close those, which ends the
-// wait, so that the workers notice the stop. The worker then leaves the socket alone.
-fn __http_wake(w HttpWorker) {
-	for k in 0..__ld(w.ctl + 24) {
-		slot := w.ctl + 32 + k * 16
-		c := __ld(slot)
-		if c > 0 && __cas(slot, c, -1) == c {
-			__os_shutdown_both(c)
-			__os_sock_close(c)
-			__set_shared(slot, -2)
-		}
 	}
 }
 
@@ -479,10 +469,10 @@ fn __http_loop(w HttpWorker, state int) {
 			swept = now
 			if !w.relieved { __seat_sweep(w, conns) }
 		}
-		if !draining && (stopping() || w.lost > __http_lost_max()) {
+		if !draining && (__http_over(w.ctl) || w.lost > __http_lost_max()) {
 			draining = true
 			if !w.relieved {
-				if stopping() {
+				if __http_over(w.ctl) {
 					__os_poll_del(poll, server)
 					__seat_sweep(w, conns)
 					if !w.shared { __os_sock_close(server) }

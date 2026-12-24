@@ -241,6 +241,8 @@ struct RunOptions {                       every field may be left out
 	output str                            a file for both outputs, in place of collecting them
 	memory int                            the most bytes of memory; 0 for no limit
 	detached bool                         only for proc_start of std/proc
+	joined bool                           its errors come where its output goes, in order
+	lines bool                            only for proc_open of std/proc: a line per message
 }
 ```
 
@@ -253,7 +255,7 @@ struct RunOptions {                       every field may be left out
 
 `os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`.
 
-To ask how a program is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
+To write to a program and read its output while it runs, to ask how it is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
 
@@ -499,6 +501,7 @@ cpus() int               number of processors the program may use
 - The copy is deep: lists, maps, structs, enums, optionals and strings inside the value are copied too. Changing the copy never changes the original. Two references to the same list inside one value arrive as two separate lists.
 - A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other.
 - Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as arguments instead.
+- **A runtime error in a thread** (an index, a missing key, an overflow) ends the whole program, as anywhere. [`attempt`](#errors-that-the-program-survives) turns it into an error, and the thread goes on.
 - `send` on a closed channel stops the program with a located message.
 - A channel made without a size takes any number of values, so a producer that is much faster than its consumers fills memory: give it a size, `make(chan T, 100)`. A thread that sends to its own full channel waits for ever.
 - `select` takes nothing out: call `recv` on the channel it names. The channels may carry different types. Where several threads receive from the same channel, another may be faster: use `recv(c, 0)` there, which does not wait.
@@ -506,6 +509,30 @@ cpus() int               number of processors the program may use
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
 - A thread costs a system thread and its own heap (1 MB of address space at first, given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+
+### Errors that the program survives
+
+`attempt(f)` runs a function and gives a runtime error in it as an ordinary error, for a thread, a plugin, a job that must not take the rest of the program down:
+
+```
+fn worker(jobs chan Job, out chan str) {
+	for job in jobs {
+		result := attempt(() => work(job)) catch e {
+			send(out, "failed: ${e}")
+			continue
+		}
+		send(out, result)
+	}
+}
+```
+
+- `f` takes nothing and returns anything or nothing: write a literal around the call. An error that `f` returns comes as it is; that of a runtime error starts with `trap: ` and has the trace, as the program would have printed it: `split(e, "\n")[0]` is its first line.
+- It covers indexes, slices, missing keys, division by zero, overflow, `assert` and stack overflow. It does not cover `exit`, a lack of memory, a fault inside a DLL, and an error in a function that the system calls, unless `attempt` stands in that function.
+- **What others see stays as it was at that moment.** A list or struct that `f` was changing is half changed; channels stay open, and nobody who waits for a message is told: send one in the `catch`. A database transaction is rolled back.
+- What `f` held in memory is not freed before the thread ends. Where many attempts fail, run them on threads that end.
+- Without an error it costs some 50 ns.
+
+`http_serve` and std/jobs do the same around each handler.
 
 Waiting for two things at once, with a time limit:
 
@@ -1031,9 +1058,12 @@ http_json(conn, 200, db_json(latest))
 `import "std/http"` also has a parallel server:
 
 ```
-struct Response { status int, body str, type str, headers map[str]str }    the same struct as the client's; type defaults to "text/plain"
+struct Response { status int, body str, type str, headers map[str]str }    the same struct as the client's; status defaults to 200, type to "text/plain"
 http_serve(port int, handler fn(Request) !Response) !
 http_serve(port int, handler fn(Request, T) !Response, state T) !
+http_open(host str, port int) !int       opens a server on an address; the number goes in the place of the port
+http_port_of(server int) int             the port it listens on; 0 once it has ended
+http_shutdown(server int)                ends this server alone, from any thread
 ```
 
 `http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
@@ -1048,6 +1078,23 @@ fn main() ! {
 	http_serve(8080, handle)?
 }
 ```
+
+**A server on one address, and several in a program.** `http_serve(8080, ...)` listens on every network that the machine is in, unless `LYCHEE_HOST` is set. For programs of this machine alone, open the server first:
+
+```
+local := http_open("127.0.0.1", 0)?              // port 0: a free one
+println("http://127.0.0.1:${http_port_of(local)}")
+spawn(serve_local, local)                        // calls http_serve(local, handle, state) or web_serve(local, ...)
+http_serve(http_open("", 8080)?, public)?        // "" or "0.0.0.0": every network
+...
+http_shutdown(local)                             // in any thread, or in a handler
+```
+
+- Clients can connect from `http_open` on, and wait until `http_serve` runs. It fails when another server has the port.
+- `http_shutdown` takes no more connections, lets the requests under way end (10 seconds at most), closes WebSockets, and `http_serve` returns; the other servers go on. Its port, threads and memory are given back. Ctrl+C ends all of them.
+- `http_tls` and `http_to_https` count for the servers opened after them, so a local one opened before them speaks plain http.
+- `http_max_body`, `http_max_conns` and `web_limit` count for all servers of the program. What else differs is in the handlers.
+- The address is an IPv4 address of this machine, or `localhost`.
 
 Port 0 asks the system for a free port, which is what a test wants. `http_port() !int` returns it once the server accepts connections, and forgets it, so each server is reported once; it waits 10 seconds at most and fails if no server was started on port 0 or none could open a port. The server runs on a thread of its own, and the test asks for its port before it starts the next server. It works the same with `web_serve`, with a state and with `ws_accept`:
 

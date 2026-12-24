@@ -49,6 +49,14 @@ fn __os_accept(s int) int {
 	return __accept(s, 0, 0)
 }
 
+extern "kernel32.dll" "CancelIoEx" fn __cancel_io(h int, ov int) i32
+
+// Ends the waiting in __os_accept of every thread that waits now. The socket stays open: were it closed, the
+// system could give its number to another one before a thread that is about to wait comes to do it.
+fn __os_accept_end(s int) {
+	__cancel_io(s, 0)
+}
+
 // Receives up to n bytes. Returns the count, 0 when the peer closed, negative on failure.
 fn __os_recv(s int, p int, n int) int {
 	return __recv(s, p, n, 0)

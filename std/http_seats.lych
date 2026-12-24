@@ -10,7 +10,10 @@ fn __http_spawn(w HttpWorker) bool {
 	spawn(__http_worker, w)
 	t := __park
 	__park = 0
+	// Counted before it runs, or the server could end without it.
+	__xadd(w.ctl, 1)
 	if __os_thread(t) { return true }
+	__xadd(w.ctl, -1)
 	__eprint("http_serve: the system cannot start another thread\n")
 	return false
 }
@@ -19,6 +22,9 @@ fn __http_spawn(w HttpWorker) bool {
 // the record in a list of the process block (+2104 first).
 fn __http_ended() {
 	t := __me
+	// The state, and what failed requests left behind, go with the heap: no fault of a test (see
+	// __attempt_failed).
+	if __memcheck & 1 != 0 { __memcheck = __memcheck | 8 }
 	if __ld(t + 8) & 8 == 0 { return }
 	at := __proc_block() + 2104
 	while true {
@@ -150,7 +156,7 @@ fn __seat_next(w HttpWorker) bool {
 	turns := 0
 	w.relieved = false
 	w.slow = 0
-	while !stopping() && w.lost <= __http_lost_max() && turns < 10 {
+	while !__http_over(w.ctl) && w.lost <= __http_lost_max() && turns < 10 {
 		turns += 1
 		wakes := __ld(all + 72) & 0xFFFFFFFF
 		for i in 0..__ld(all) {
@@ -202,7 +208,7 @@ fn __seat_drop(w HttpWorker, conns map[int]HttpServerConn, poll int, fd int) {
 	__os_poll_del(poll, fd)
 	delete(conns, fd)
 	if cn.up != 0 { __http_upgrade(cn, w) }
-	if cn.held || !w.relieved || stopping() {
+	if cn.held || !w.relieved || __http_over(w.ctl) {
 		__http_conn_free(cn)
 		return
 	}

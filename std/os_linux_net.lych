@@ -35,6 +35,9 @@ fn __os_listen(s int) bool {
 	return __syscall(50, s, 1024, 0, 0, 0, 0) == 0
 }
 
+// Only where threads wait in __os_accept.
+fn __os_accept_end(s int) { }
+
 // The next connection, or -1.
 fn __os_accept(s int) int {
 	while true {

@@ -186,9 +186,9 @@ fn __ws_refuse(core int, code int, why str) ! {
 	fail "websocket closed (${code} ${why})"
 }
 
-// Whether the program is stopping and the connection, of a server, should end.
+// Whether its server is to end, and the connection with it.
 fn __ws_stop(core int) bool {
-	return __ld(core + 192) == 0 && stopping()
+	return __ld(core + 192) == 0 && __http_over(__ld(core + 128))
 }
 
 // Waits until n unread bytes are in the buffer. first: they begin a message, the only place
