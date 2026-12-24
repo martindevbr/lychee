@@ -89,6 +89,7 @@ fn append_all(c Ck, us []U, pos int) tree.TE {
 }
 
 fn _append_list(c Ck, xs tree.TE, ys tree.TE, pos int) tree.TE {
+	settle(c, xs, ys.ty)
 	if !tree.tt_is_list(c.tt, xs.ty) { return call(c, "append", [xs, ys], pos, false) }
 	if ys.ty != xs.ty && ys.ty != tree.TY_EMPTY {
 		ck_want(c, ys, xs.ty, "list before `...`")
@@ -114,6 +115,14 @@ fn ck_pop(c Ck, xs tree.TE, pos int) tree.TE {
 	return te_call(list_fn(c, "__pop", e), [xs, ck_here(c, pos)], e, pos)
 }
 
+// `append(x, v)` or a like call where x began as `[]`: v shows the type of x.
+fn _opened(c Ck, name str, args []tree.TE) bool {
+	if contains(["has", "keys", "delete", "remove", "pop", "reverse", "sort", "sort_by", "sort_ints", "sort_strs", "swap", "contains_key", "has_key"], name) { return open_fails(c, args[0]) }
+	if len(args) < 2 || !contains(["append", "push", "add", "push_back", "contains", "includes"], name) { return false }
+	if name == "push" && args[1].ty == tree.TY_STR { return settle(c, args[0], tree.tt_list(c.tt, tree.TY_BYTE)) }
+	return settle_item(c, args[0], args[1]) || open_fails(c, args[0])
+}
+
 fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	tt := c.tt
 	// A local variable holding a function is called like a function.
@@ -124,6 +133,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	first := -1
 	if n > 0 { first = args[0].ty }
 	known := has(c.sigs, name)
+	if first == tree.TY_EMPTY && _opened(c, name, args) { first = args[0].ty }
 	if n == 2 && name == "push" && tree.tt_is_list(tt, first) && (tt.a[first] != tree.TY_BYTE || args[1].ty != tree.TY_STR) {
 		name = "append"
 	} else if n == 2 && (name == "add" || name == "push_back") && tree.tt_is_list(tt, first) && !known {
@@ -206,6 +216,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	if name == "len" {
 		if !arity(c, name, args, 1, "len(str_or_slice)", pos) { return ck_bad(pos) }
 		a := args[0]
+		if a.ty == tree.TY_EMPTY && open_len(c, a) { return te_at(tree.TeLen(a), tree.TY_INT, pos) }
 		if !(a.ty == tree.TY_STR || tree.tt_is_list(tt, a.ty) || tree.tt_is_map(tt, a.ty) || a.ty == tree.TY_ERR) {
 			fix := ""
 			if a.ty == tree.TY_VOID { fix = nothing_fix(a) }

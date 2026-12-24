@@ -98,6 +98,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 	} else {
 		b = block_noscope(c, body)
 	}
+	opens_end(c, 0)
 	fret := c.ret
 	if c.infer_ret { fret = tree.TY_VOID }
 	if fret != tree.TY_VOID && fret != tree.TY_ERR && !diverges(c, b) { error(c, pos, "E030", "this function literal must return ${show(c, fret)} on every path", "end it with `return value`") }
@@ -153,6 +154,13 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 			append(args, te_bad())
 		} else {
 			append(args, ck_expr(c, u))
+		}
+	}
+	if len(us) > 1 && len(args) > 1 && args[0].ty == tree.TY_EMPTY && (name == "append" || name == "push") {
+		// A list that begins with `'a'` holds text.
+		match us[1].k {
+			UChar(_) { settle(c, args[0], tree.tt_list(tt, tree.TY_BYTE)) }
+			else { }
 		}
 	}
 	// A variable holding a function is called like a function.
@@ -251,6 +259,13 @@ fn is_call(u U) bool {
 
 // A map literal: a call of `__map_of` with the list of keys and the list of values. The types
 // are those written, or those of the map that is expected here, or come from the pairs.
+fn no_pairs(u U) bool {
+	match u.k {
+		UCall(n, us) { return n == "__map_of" && empty_map(us) }
+		else { return false }
+	}
+}
+
 fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
 	tt := c.tt
 	types := written

@@ -71,6 +71,7 @@ fn env_field(c Ck, f Frame, i int, name str, ty int, pos int) tree.TE {
 fn resolve_in(c Ck, frames []Frame, k int, name str, pos int) tree.TE {
 	f := frames[k]
 	slot := scope_lookup(f.scopes, name)
+	if slot >= 0 && f.slot_types[slot] == tree.TY_EMPTY { open_captured(c, f, slot) }
 	if slot >= 0 { return te_at(tree.TeLocal(slot), f.slot_types[slot], pos) }
 	if f.env < 0 { return not_found(pos) }
 	for i, n in f.cap_names {
@@ -114,7 +115,11 @@ fn var_type(c Ck, name str) int {
 // ty is -1 when there is no such variable.
 fn lookup_var(c Ck, name str, pos int) tree.TE {
 	slot := lookup(c, name)
-	if slot >= 0 { return te_at(tree.TeLocal(slot), c.slot_types[slot], pos) }
+	if slot >= 0 {
+		e := te_at(tree.TeLocal(slot), c.slot_types[slot], pos)
+		if e.ty == tree.TY_EMPTY { open_use(c, e) }
+		return e
+	}
 	if c.env < 0 || var_type(c, name) < 0 { return not_found(pos) }
 	append(c.outer, save(c))
 	k := len(c.outer) - 1
@@ -220,6 +225,7 @@ fn ck_push(c Ck) {
 fn pop(c Ck) {
 	s := c.scopes
 	from := s.marks[len(s.marks) - 1]
+	if len(s.opens) > 0 { opens_end(c, from) }
 	remove(s.marks, len(s.marks) - 1)
 	while len(s.names) > from {
 		remove(s.names, len(s.names) - 1)

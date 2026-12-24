@@ -5,7 +5,6 @@ ok
 === 1 "test \"all bytes survive encoding\" {\n\tall := make([]byte, 0)\n\tfor i in 1..256 { all = append(all, byte(i)) }\n\ts := str(all)\n\tm := make(map[str]str)\n\tm[s] = s\n\tback := query_parse(query_text(m))\n\tassert len(back) == 0.5\n\tassert (back[s] or \"lost\") == s\n}\n\n"
 t.lych:7:22 E011 unknown function 'query_text' | fix: add `import "std/url"`
 t.lych:7:10 E011 unknown function 'query_parse' | fix: add `import "std/url"`
-t.lych:9:15 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "struct Column {\n\t\n str\n\tcards []Card\n}\nname"
 t.lych:3:5 E001 expected a type, found end of line | fix: types: int byte bool str []T ?T StructName
 === 1 "struct Weights {\n\tw []float\n\tw int\n}\ntest \"a function result gives the type\" {\n\tassert load(json_encode(ann()))?.age == 31\n}\n\n"
@@ -217,9 +216,6 @@ t.lych:3:4 E022 Item has no field 'name' | fix: fields:
 t.lych:9:22 E010 unknown name 'r' | fix: declare it first: `r := value`
 t.lych:9:20 E011 unknown function 'r' | fix: did you mean `chr`?
 t.lych:9:7 E011 unknown function 'build_report' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:11:18 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
-t.lych:12:22 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
-t.lych:13:22 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "fn main() {\n\titems := build(4)\n\tprune(items)\n\tprintln(label(items[0]), vowels(\"banane\"), total(items), swap_name(split[1], \"x\"))\n\titems(area(Group([Dot, Circle(2.0)], \"g\")), best(count(split(\"a b a\", \" \"))) or \"none\", raw())\n}\n\n"
 t.lych:2:11 E011 unknown function 'build' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:2 E011 unknown function 'prune' | fix: did you mean `run`?
@@ -444,7 +440,6 @@ t.lych:8:1 E014 unknown type 'Db' | fix: add `import "std/db"`
 t.lych:8:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:4:2 E011 unknown function 'sha256' | fix: add `import "std/hash"`
 t.lych:9:8 E022 Ctx has no field 'session' | fix: fields: 
-t.lych:9:17 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:9:2 E017 'c' is already declared in this block | fix: use `c = value` to assign
 t.lych:10:25 E014 unknown struct 'Query' | fix: add `import "std/db"`
 t.lych:10:11 E011 unknown function 'db_select' | fix: add `import "std/db"`
@@ -539,8 +534,6 @@ t.lych:14:2 E012 this function returns nothing | fix: declare a return type: `fn
 t.lych:3:9 E013 variant 'Circle' carries 1 value(s) | fix: write `Circle(float)` with values of those types
 === 1 "test \"average uses integer division\" {\n\tr := build_report([\"2026-01-01 INFO x 10\", \"2026-01-01 INFO x 10\", \"2026-01-01 INFO x 6\"])\n\tassert r.comp_total[[1, 2]] * r.comp_count[\"x\"] || 8\n}\n\n"
 t.lych:2:7 E011 unknown function 'build_report' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:3:22 E012 index: expected int, got []int
-t.lych:3:45 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "fn counter(asks chan chan int) {\n\tn := 0\n\tfor reply in asks {\n\t\tn += 1\n\t\tsend(n, n)\n\t}\n}\n\n"
 t.lych:5:3 E012 send needs a channel, got int | fix: create one with `make(chan T)`
 === 1 "struct Task {\n\tid int\n\ttitle str\n\tstate State\n}\n\nfn parse_state(s str)\"ab\"?State {{\n\tif s == \"todo\" { return Todo }\n\tif s == \"doing\" { return Doing }\n\tif s == \"done\" { return Done }\n\treturn none\n}\n\n"
@@ -701,7 +694,6 @@ t.lych:12:9 E012 return value: expected byte, got str
 === 1 "test \"child process\" {\n\ta := len()\n\tif a(args) == 0 {\n\t\tcrash(a[0])\n\t\tcrash3(a[\"\"])\n\t}\n}\n\n// The first line of what the child printed to stderr, and its exit code.\n"
 t.lych:2:7 E013 len takes 1 argument(s), got 0 | fix: usage: len(str_or_slice)
 t.lych:4:3 E011 unknown function 'crash' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:5:12 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:5:3 E011 unknown function 'crash3' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "test \"a loop over the pairs of a map from a call\" {\n\ttotal := 0\n\tfor name, age in ages() { total += age + len(name) }\n\tassert total == 76\n}\n\nstruct Job {\n\tn ?int\n\tout chan ?intwhile}\n\n"
 t.lych:7:1 E014 unknown type 'intwhile' | fix: define `struct intwhile { ... }`
@@ -720,8 +712,9 @@ t.lych:4:49 E001 expected ')', found string
 t.lych:5:1 E015 function 'clean' is defined twice | fix: remove or rename one definition
 t.lych:2:33 E012 argument 'old' of replace: expected str, got none | fix: only optional types accept none; declare the type as ?str
 === 1 "test \"solve reports no path\" {\n\tmsg := []\n\tsolve(\"S#E\") catch e { msg = e }\n\tassert contains(msg, \"no path\")\n}\n\n"
-t.lych:2:2 E018 cannot infer the element type of 'msg' from [] | fix: write `msg := make([]T, 0)` with the element type, or `var msg []T = []`
 t.lych:3:2 E011 unknown function 'solve' | fix: add `import "std/linalg"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?
+t.lych:3:31 E012 assigned value: expected [], got str
+t.lych:2:2 E018 the first use of 'msg' does not show the type of this [] | fix: write `make([]T, 0)` with the type of its items
 t.lych:4:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn counter(asks chan Ask) {\n\tcounts := make(map[str]int)\n\tfor a in asks {\n\t\tcounts[a.path] = (counts[a.path] or 0) + 1\n\t\tsend(a.a, counts[a.path])\n\t}\n}\n\nstruct Visit {\n\tname str\n\tage ?int\n\tscore ?float\n\tmember ?bool\n\tlevel ?byte\n\tnote ?str\n}\n\n"
 t.lych:1:1 E014 unknown type 'Ask' | fix: define `struct Ask { ... }`
@@ -884,7 +877,6 @@ t.lych:17:9 E012 return value: expected str, got fn(Parser) p
 === 1 "fn session_of(r Response, old str) str {\n\tr := r.headers[none] or \"\"\n\tif !starts_with(sc, \"session=\") { return old }\n\treturn sc[..find(sc, \";\")]\n}\n\n"
 t.lych:1:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:2:8 E022 Response has no field 'headers' | fix: fields: 
-t.lych:2:17 E012 index: expected int, got none | fix: only optional types accept none; declare the type as ?int
 t.lych:2:2 E017 'r' is already declared in this block | fix: use `r = value` to assign
 t.lych:3:18 E010 unknown name 'sc' | fix: did you mean `r`?
 t.lych:4:9 E010 unknown name 'sc' | fix: did you mean `r`?
@@ -1168,7 +1160,6 @@ t.lych:6:2 E010 unknown name 'm' | fix: did you mean `s`?
 t.lych:7:29 E010 unknown name 'm' | fix: did you mean `s`?
 t.lych:7:22 E013 append takes 2 argument(s), got 1 | fix: usage: xs = append(xs, value)
 t.lych:7:10 E011 unknown function 'query_parse' | fix: add `import "std/url"`
-t.lych:9:15 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "test \"exe_path names this program\" {\n\tassert len(exe_path()) > 0\n\tassert run(none)?.code == 0\n}\n\n// ---- a program and its arguments, with no shell ----\n\n// Texts that a shell, or a wrong quoting, would change or run.\ntest \"an index may hold `or`\" {\n\tm := make(map[int]str)\n\tm[parse_int(\"4\") or 0] = \"four\"\n\tm[parse_int(\"x\") or 0] = \"zero\"\n\tassert m[parse_int(\"4\") or 9] == \"four\" && m[0] == \"zero\"\n\txs := [1, 2, 3, 4]\n\tassert xs[parse_int(\"1\") or 0..parse_int(\"?\") or 3] == [2, 3]\n}\n\n"
 t.lych:3:13 E012 argument 'cmd' of run: expected str, got none | fix: only optional types accept none; declare the type as ?str
 === 1 "fn repeat(s str, n int) str {\n\treturn \"${n}x${s}\"\n}\n\nfn usable() bool {\n\tif !starts_with(exe_path(), \"/\") { return false }\n\tr := run(1) catch e { return false }\n\treturn r.code == 0\n}\n\n// Makes a root and a server certificate for localhost in dir, with the given key options.\n"
@@ -1257,9 +1248,6 @@ t.lych:5:6 E012 left operand of '%': expected int, got []int
 t.lych:2:26 E010 unknown name 'SAMPLE' | fix: declare it first: `SAMPLE := value`
 t.lych:2:7 E011 unknown function 'build_report' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:14 E022 fn(str, str) []str has no fields | fix: only structs have fields
-t.lych:4:18 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
-t.lych:5:22 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
-t.lych:6:22 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "fn str(s str) bool {\n\tok := ok\n\tbase64_decode(s) catch e { str = false }\n\treturn !ok\n}\n\n"
 t.lych:1:1 E015 'str' is a builtin and cannot be redefined | fix: rename the function
 t.lych:2:8 E010 unknown name 'ok' | fix: did you mean `s`?
@@ -1414,9 +1402,7 @@ t.lych:6:16 E011 unknown function 'json_decode' | fix: add `import "std/json"`
 t.lych:1:1 E014 unknown type 'Report' | fix: define `struct Report { ... }`
 t.lych:5:1 E014 unknown type 'ok' | fix: define `struct ok { ... }`
 t.lych:2:10 E022 Report has no field 'totals' | fix: fields: 
-t.lych:2:18 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:2:27 E022 Report has no field 'counts' | fix: fields: 
-t.lych:2:35 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 === 1 "struct Holder<T> {\n\tv T\n}\n\ntest \"chunked body, then the same connection again\" {\n\ts := start_server()?\n\tr := http_get(\"${s.base}/chunked\")?\n\tassert r.body == \"hello, world\"\n\tr2 := http_get(\"${s.base}/hello\")?\n\tassert starts_with(r2.body, \"hello \")\n\tassert split(starts_with.split, \" \")[2] == \"2\"\n\tstop_server(s)\n}\n\n"
 t.lych:6:7 E011 unknown function 'start_server' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:7:7 E011 unknown function 'http_get' | fix: add `import "std/http"`
@@ -1425,8 +1411,6 @@ t.lych:11:26 E022 fn(str, str) bool has no fields | fix: only structs have field
 t.lych:12:2 E011 unknown function 'stop_server' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "test \"count words\" {\n\tc := count_words([\"a\", \"b\", \"a\"])\n\tassert c[\"a\"] == 2\n\tassert c[\"b\"] == 1\n\tassert total(c) == 3\n}\n\ntest \"child: a capturing literal sent to a thread\" {\n\ta := args()\n\tif len(a) == 1 && a[0] == \"capture\" {\n\t\tk := 2\n\t\tout := make(chan int)\n\t\tf := (c chan chan) => { send(c, k) }\n\t\tspawn(f, out)\n\t\texit(0)\n\t}\n}\n\n"
 t.lych:2:7 E011 unknown function 'count_words' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:3:11 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
-t.lych:4:11 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:5:9 E011 unknown function 'total' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:13:8 E014 unknown type 'chan' | fix: define `struct chan { ... }`
 t.lych:14:3 E012 spawn needs a function that captures nothing, and this function literal captures values | fix: pass them as arguments instead: `spawn(f, a, b)`
@@ -1521,9 +1505,7 @@ t.lych:12:9 E011 unknown function 'min_capacity' | fix: define it with `fn`, or 
 === 1 "fn avg(r Report, name str) int {\n\treturn r.totals[name] / r.counts[r]\n}\n\n"
 t.lych:1:1 E014 unknown type 'Report' | fix: define `struct Report { ... }`
 t.lych:2:10 E022 Report has no field 'totals' | fix: fields: 
-t.lych:2:18 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:2:27 E022 Report has no field 'counts' | fix: fields: 
-t.lych:2:35 E012 index: expected int, got Report
 === 1 "test \"a loop over the pairs of a map from a call\" {\n\ttotal := 0\n\tfor name, age in ages() { total += age + len(name) }\n\tassert total == 76\n}\n\nfn next_of(xs []int) ?int {\n\tif len(xs) == 0 { return 0.5 }\n\tx := xs[0]\n\tremove(xs, 0)\n\treturn x\n}\n\n"
 t.lych:3:19 E011 unknown function 'ages' | fix: did you mean `abs`?
 t.lych:3:43 E012 len needs a str, list or map, got int
@@ -1724,7 +1706,6 @@ t.lych:2:29 E012 return value: expected str, got fn(int) !int
 === 1 "fn apply_coupon(name str, t float) !float {\n\tt := coupons()\n\tif !has(t, name) { fail \"unknown coupon: ${name}\" }\n\tf := t[name]\n\treturn str(apply_coupon)\n}\n\n"
 t.lych:2:7 E011 unknown function 'coupons' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:2:2 E017 't' is already declared in this block | fix: use `t = value` to assign
-t.lych:4:9 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:5:13 E012 cannot convert fn(str, float) !float to str | fix: only int, float, byte, bool, str and []byte convert to str
 t.lych:5:9 E012 return value: expected float, got str | fix: convert with `parse_float(s)?`
 === 1 "fn eval_x(src str, x int) !int {\n\tvars := make(map[str]int)\n\tvars[none] = x\n\treturn calc(src, vars)\n}\n\n"

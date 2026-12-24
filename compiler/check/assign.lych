@@ -91,6 +91,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 				e = ck_expr(c, value)
 				late = false
 			}
+			if t.ty == tree.TY_EMPTY && !settle(c, t, e.ty) { open_fails(c, t) }
 			if same_change(e, t) {
 				ck_want(c, e, t.ty, "assigned value")
 				return tree.TS{k: tree.TsExpr(act_in_place(c, e, pos)), pos: pos}
@@ -122,6 +123,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 			obj := ck_expr(c, uo)
 			keeps_const(c, uo, obj, pos)
 			idx := ck_expr(c, ui)
+			if obj.ty == tree.TY_EMPTY && !settle_pair(c, obj, idx, e) { open_fails(c, obj) }
 			ot := obj.ty
 			if late {
 				c.expect = -1

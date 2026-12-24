@@ -116,9 +116,16 @@ fn assignable(c Ck, from tree.TE, to int) bool {
 		}
 	}
 	if f == tree.TY_NONE && tree.tt_is_opt(tt, to) { return true }
-	if f == tree.TY_EMPTY && tree.tt_is_list(tt, to) { return true }
+	if f == tree.TY_EMPTY && (tree.tt_is_list(tt, to) || tree.tt_is_map(tt, to)) {
+		match from.k {
+			TeLocal(_) { return settle(c, from, to) }
+			else { return tree.tt_is_list(tt, to) }
+		}
+	}
 	// A number or bool must be in its box by now (lit_to_float).
+	if tree.tt_is_opt(tt, to) && f == tree.TY_EMPTY && settle(c, from, tt.a[to]) { return true }
 	if tree.tt_is_opt(tt, to) { return f == tt.a[to] && box_of(f) == "" }
+	if to == tree.TY_PTR && open_fails(c, from) { return true }
 	if to == tree.TY_PTR { return f == tree.TY_INT || f == tree.TY_BYTE || tree.tt_is_ref(tt, f) }
 	return false
 }

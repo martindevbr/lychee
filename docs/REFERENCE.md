@@ -29,7 +29,7 @@ r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labe
 | Lychee | JSON |
 |---|---|
 | int, byte, float | number; floats are written with the fewest digits that read back exactly, NaN and infinities as null |
-| bool, str | true/false, string with escapes; `\u` escapes and surrogate pairs are read |
+| bool, str | true/false, string with escapes; `\u` escapes and surrogate pairs are read. A raw line end or tab in a text, any other escape and a number such as `01` are no JSON and refused |
 | `[]T` | array (`[]byte` too) |
 | `map[str]V`, `map[int]V` | object; int keys are written as decimal text |
 | `?T` | null when none; reading accepts null or a missing key |
@@ -807,7 +807,7 @@ test "total" {
 | `byte` | 0..255, converts to `int` automatically | `byte(n)` to convert from int |
 | `bool` | | `true` `false` |
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
-| `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
+| `[]T` | growable list | `[1, 2, 3]`, `[]`, `make([]T, n)` |
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
@@ -868,7 +868,7 @@ Several variants share an arm with `|`: `Circle(w) | Rect(w, _) { println(w) }`.
 ## Maps
 
 ```
-m := make(map[str]int)      // empty
+m := make(map[str]int)      // empty; also `m := {}` where the first use shows the types, see below
 m = {"a": 1, "b": 2}        // with pairs; the types come from them, or from where the map goes
 m["a"] = 1
 n := m["a"]                    // stops the program if the key is missing
@@ -879,6 +879,19 @@ delete(m, "a")
 for k, v in m { }              // insertion order; keys only: for k in m { }
 ks := keys(m)                  // []K
 ```
+
+### An empty list or map without its type
+
+```
+out := []                      // []str: the first use shows it
+for w in words { append(out, w) }
+count := {}                    // map[str]int
+count["a"] = 1
+```
+
+A variable that begins as `[]` or `{}` gets its type from its first use in the text of the function: `append(xs, v)`, `append(xs, ys...)`, `push(buf, "text")` (a `[]byte`, as `append(buf, 'a')` is), `contains(xs, v)`, `m[k] = v`, `xs = other`, an argument, a field or a `return` that wants a list or map. `len(xs)` may come before it. From there on the type is fixed, as if it had been written: `append(xs, 1)` makes a `[]int`, which takes no 1.5 later.
+
+Where the first use shows none, the compiler says so (E018) and the type is written: `make([]T, 0)`, `make(map[str]T)`. That is so for a first use that reads (`has(m, k)`, `m[k] or 0`, `for x in xs`), for a function literal that uses the variable before anything else does, and for `append(xs, [])`.
 
 ## Functions and errors
 

@@ -32,7 +32,7 @@ fn _const(c Ck, cs Consts, i int) {
 	u := cv_expr(Conv{ids: cs.prog.parses[f].ids, notes: cs.prog.parses[f].notes}, cs.prog.const_vals[i])
 	v := te_at(tree.TeInt(0), tree.TY_ERR, u.pos)
 	match u.k {
-		UInt(x) { v = te_int(x, u.pos) }
+		UInt(x) | UChar(x) { v = te_int(x, u.pos) }
 		UFloat(x) { v = te_at(tree.TeFloat(x), tree.TY_FLOAT, u.pos) }
 		UStr(x) { v = te_str(x, u.pos) }
 		UBool(x) { v = te_at(tree.TeBool(x), tree.TY_BOOL, u.pos) }
@@ -83,7 +83,7 @@ fn _list(c Ck, cs Consts, u U, names []str) bool {
 
 fn _item(c Ck, cs Consts, u U, names []str) bool {
 	match u.k {
-		UInt(_) { return true }
+		UInt(_) | UChar(_) { return true }
 		UFloat(_) { return true }
 		UStr(_) { return true }
 		UBool(_) { return true }

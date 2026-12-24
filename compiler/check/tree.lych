@@ -12,6 +12,8 @@ struct U {
 
 enum Uk {
 	UInt(int)
+	// written as `'a'`
+	UChar(int)
 	UFloat(str)
 	UStr(str)
 	UBool(bool)
@@ -148,7 +150,10 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 	pos := cv_pos(cv, e.id)
 	k := UNone
 	match e.k {
-		ExInt(v, text) { k = UInt(v) }
+		ExInt(v, text) {
+			k = UInt(v)
+			if starts_with(text, "'") { k = UChar(v) }
+		}
 		ExFloat(text) { k = UFloat(replace(text, "_", "")) }
 		ExStr(parts) {
 			if len(parts) == 1 {
@@ -231,7 +236,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 			if op == "-" {
 				// A minus in front of a number literal belongs to the literal.
 				match u.k {
-					UInt(v) { k = UInt(-v) }
+					UInt(v) | UChar(v) { k = UInt(-v) }
 					UFloat(t) {
 						if starts_with(t, "-") {
 							k = UFloat(t[1..])
