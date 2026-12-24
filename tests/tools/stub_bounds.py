@@ -128,14 +128,21 @@ def main(name):
                 run(buf(0, 96), buf(1, 32, bytes([n * 6])), buf(2, 960 * 64), buf(3, 32))
             elif name in ("x25519", "x25519_adx"):
                 run(buf(0, 32), buf(1, 32), buf(2, 32))
-            elif name in ("mont_mul", "mod_add", "mod_sub"):
-                ks = [n + 1] if name == "mont_mul" else [4, 6]
+            elif name == "rsa_enter":
+                k = 8 * n
+                ones64 = (1 << 64) - 1
+                run(buf(0, 16 * k), words(1, [1] + [0] * (k - 1)), words(2, [ones64] * k), k)
+            elif name in ("mont_mul", "mod_add", "mod_sub", "rsa_mul"):
+                ks = [n + 1] if name == "mont_mul" else [8 * n] if name == "rsa_mul" else [4, 6]
                 for k in ks:
                     size = (5 * k + 7) * 8
                     m = rooms[3].base + (rooms[3].size - size if end else 0)
                     # n of all ones, whose -1/n is 1.
                     head = [1, k, 2 * (n & 1) if k == 4 and able("x25519_adx") else 0, m + (5 + 3 * k) * 8, 0] + [(1 << 64) - 1] * k + [1] * (4 * k + 2)
                     run(buf(0, 8 * k), buf(1, 8 * k), buf(2, 8 * k), words(3, head))
+                    if name == "rsa_mul":
+                        a = buf(1, 8 * k)
+                        run(buf(0, 8 * k), a, a, words(3, head))
             elif name == "dot":
                 run(buf(0, 8 * n, ones), buf(1, 8 * n, ones), n)
             elif name == "axpy":
@@ -179,7 +186,7 @@ def main(name):
     print("%-9s %d cases" % (name, cases))
 
 
-NEEDS = {**{n: "adx" for n in ("x25519_adx", "x25519_base", "fe_mul", "p256_double", "p256_add", "p256_base")}, "aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma", "rots": "fma", "amax": "fma", "peak": "fma", "over": "fma", "flip": "fma", "both": "fma", "total": "fma", "moment": "fma", "fft4": "fma"}
+NEEDS = {**{n: "adx" for n in ("x25519_adx", "x25519_base", "fe_mul", "p256_double", "p256_add", "p256_base", "rsa_mul", "rsa_enter")}, "aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma", "rots": "fma", "amax": "fma", "peak": "fma", "over": "fma", "flip": "fma", "both": "fma", "total": "fma", "moment": "fma", "fft4": "fma"}
 
 
 def able(name):
@@ -189,7 +196,7 @@ def able(name):
     return NEEDS[name] in flags
 
 
-NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "x25519_adx", "x25519_base", "fe_mul", "fe_add", "fe_sub", "p256_double", "p256_add", "p256_base", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both", "total", "moment", "fft4", "pair_run", "case_run"]
+NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "x25519_adx", "x25519_base", "fe_mul", "fe_add", "fe_sub", "p256_double", "p256_add", "p256_base", "mont_mul", "rsa_mul", "rsa_enter", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both", "total", "moment", "fft4", "pair_run", "case_run"]
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

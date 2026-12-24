@@ -103,7 +103,7 @@ def rsa_program(folder):
     text = open(path, encoding="utf-8").read()
     line = "\tsig := __rsa_private(key, em)\n"
     assert text.count(line) == 1
-    digits = "\tw := 16 * (k - 1) - 1\n"
+    digits = "\tw := 16 * k - 1\n"
     assert text.count(digits) == 1
     text = text.replace(digits, "\tw := 15\n")
     with open(path, "w", encoding="utf-8") as f:
