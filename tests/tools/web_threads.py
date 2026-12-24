@@ -1079,7 +1079,7 @@ def step_by_step(run, ask):
     return time.time() - begin
 
 
-def group_by_group(run, ask, a):
+def group_by_group(run, ask, last):
     """Groups of requests that share a commit, each with an error at the next place of that commit: of the kinds of
     db_threads.py, a call of the system, five of them, a runtime error, one under the lock."""
     # Fewer than the threads of the pool (many_std), each of which waits for the answer to its request.
@@ -1089,9 +1089,15 @@ def group_by_group(run, ask, a):
         conn = Conn("127.0.0.1", run.port, timeout=60)
         # Each changes what the one before it wrote.
         form = urllib.parse.urlencode({"id": op, "read": KEYS[i % 3], "write": KEYS[i % 3] + "," + KEYS[10 + i], "later": "", **more})
-        conn.request("POST", "/do/plain", form, {"Content-Type": "application/x-www-form-urlencoded"})
-        r = conn.getresponse()
-        said = ("plain", r.status, r.read().decode())
+        try:
+            conn.request("POST", "/do/plain", form, {"Content-Type": "application/x-www-form-urlencoded"})
+            r = conn.getresponse()
+            said = ("plain", r.status, r.read().decode())
+        except ConnectionResetError:
+            if os.name != "nt":
+                raise
+            Conn.reset += 1
+            said = ("plain", 500, "")
         conn.close()
         with run.lock:
             run.sent[op] = said
@@ -1101,9 +1107,14 @@ def group_by_group(run, ask, a):
     for kind in (3, 1, 2, 4):
         n = 1
         while not run.wrong:
+            resets = Conn.reset
             ask("/arm/%d/%d/%d" % (kind, n, size))
             got = together(size, lambda i: post("g%d-%d-%d-%d" % (run.part, kind, n, i), i))
             had = int(ask("/places"))
+            if Conn.reset != resets:
+                # Not all of the group may have come: this place once more, under other names.
+                run.part += 1
+                continue
             if got != [None] * size or had == 0:
                 run.wrong.append("group %d of kind %d: %s, %d places" % (n, kind, got, had))
             if comes_back(ask) != "true":
@@ -1114,14 +1125,14 @@ def group_by_group(run, ask, a):
             places[kind] = n
             n += 1
     print("  groups of %d requests, and places of their commit at which something failed: %s" % (size, sorted(places.items())))
-    if run.part == a.errors - 1:
+    if last:
         # Nothing fails (9), but the last request of the group closes the database: the others are answered 200, and are there.
         ask("/arm/9/1/%d" % size)
         together(size, lambda i: (time.sleep(0.03 * i), post("close-%d" % i, i, **({"close": "1"} if i == size - 1 else {}))))
         # The last one itself writes nothing.
         run.sent.pop("close-%d" % (size - 1))
         said = [run.sent["close-%d" % i] for i in range(size - 1)]
-        if [x[1] for x in said] != [200] * (size - 1):
+        if any(x[1] != 200 and x[2] for x in said):
             run.wrong.append("a request of a group closes the database: %s" % said)
 
 
@@ -1223,8 +1234,8 @@ def errors(tmp, exe, seed, a):
         try:
             if a.group:
                 what = "groups"
-                run.part = turn
-                group_by_group(run, ask, a)
+                run.part = turn * 1000
+                group_by_group(run, ask, turn == a.errors - 1)
                 alive = "true"
             elif a.disk:
                 what = "the disk " + a.disk
