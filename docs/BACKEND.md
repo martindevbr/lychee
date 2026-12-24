@@ -694,7 +694,7 @@ A loop runs on 160 inputs, over words on 110, and some 40 to 600 more: each valu
 
 Then come inputs for each way that a condition can go (`proof/cover.lych`): random bytes hardly ever hold a `*` with a `/` behind it. The loop as written runs on an input, and in some turns each element that a condition looks at is changed to one with which it and all conditions before it in this turn come out as wanted. That gives lists in which a pattern stands in every turn, in some, or in one alone, mostly where the vectors begin or end; 12 such inputs for each outcome. It is counted which outcomes came in turns that the vectors made. One that never did although it can keeps the loop as written: of 209 loops over bytes in the compiler, the benchmarks and the tests that costs two, `if n == 0 { n = 1 }` in both, whose condition holds in the first turn only, and none over words. With a fault that makes the turn behind the vectors go missing, 2 of some 165 loops over bytes side by side pass, where all with a `&&` for two neighbors did before.
 
-The check takes 2 ms for a loop over words and 4 for one over bytes, 10% of the time for the compiler itself. It is a test and not a proof in the strict sense, and a fault that needs a rare input can pass. How often was measured with faults left in or planted in the passes. With the two faults of the pass over bytes in 0.33.0 (an int taken for a byte, or for a flag), 2,695 programs of `fuzz_loops_free.py` had 481 wrong results without the check and none with it; earlier runs over other programs let 1 of 200 to 400 through, each time for a reason that is mended now. With 16 other faults, one at a time, the random tests had 253 wrong loops without the check and 4 with it.
+The check takes 2 ms for a loop over words and 4 for one over bytes, 10% of the time for the compiler itself. It is a test and not a proof in the strict sense, and a fault that needs a rare input can pass. How often was measured with faults left in or planted in the passes. With the two faults of the pass over bytes in 0.33.0 (an int taken for a byte, or for a flag), 1,884 programs of `fuzz_loops_free.py` had 377 wrong results without the check and none with it; earlier runs over other programs let 1 of 200 to 400 through, each time for a reason that is mended now. With 16 other faults, one at a time, the random tests had 253 wrong loops without the check and 2 with it.
 
 ### Loops over bytes
 
@@ -732,9 +732,24 @@ Nanoseconds for each byte on Linux, texts of 4,200 bytes, one processor, on a ma
 
 **Short texts** are what most programs have: names, words, lines, keys. So the first question is only how many turns there are, and with fewer than 16, or 32 for a loop with an early end and 48 for one with a flag, the loop runs just as it was written, with the copies and the registers that it had. Nanoseconds for a call, before and with vectors, the median of nine runs on one core of a Windows machine:
 
-TABLE
+| Turns | 0 | 1 | 4 | 8 | 12 | 16 | 24 | 31 | 32 | 40 | 48 | 64 | 96 | 128 | 256 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| count | 0.5/0.5 | 0.9/0.9 | 1.5/2.0 | 2.8/3.3 | 3.8/4.8 | 5.0/2.2 | 7.8/6.0 | 10.2/8.9 | 10.1/2.9 | 13.0/6.5 | 15.3/4.0 | 21.0/2.9 | 31.4/3.4 | 42.4/3.4 | 91.7/4.4 |
+| digits | 0.5/0.5 | 1.1/1.1 | 2.4/2.4 | 4.2/4.2 | 6.0/5.8 | 7.5/2.6 | 11.0/6.2 | 14.2/9.2 | 14.6/2.9 | 18.0/6.5 | 22.1/4.5 | 29.2/3.5 | 43.4/4.2 | 62.5/4.5 | 120.1/6.5 |
+| sum | 0.5/0.5 | 0.9/0.9 | 1.6/1.5 | 2.3/2.5 | 3.3/3.3 | 4.2/2.0 | 6.0/4.0 | 8.0/5.2 | 8.2/2.2 | 10.3/4.6 | 11.7/2.7 | 15.2/2.3 | 22.9/2.5 | 33.5/3.4 | 61.1/4.4 |
+| find | 0.5/0.5 | 0.9/0.9 | 1.5/1.5 | 2.5/2.5 | 3.3/3.3 | 4.2/4.2 | 5.8/6.2 | 8.0/8.0 | 8.2/5.4 | 10.0/7.3 | 11.7/5.8 | 15.8/5.8 | 22.1/6.8 | 32.4/6.7 | 61.1/8.7 |
+| quote | 0.7/0.9 | 0.9/1.1 | 2.2/2.4 | 4.0/4.2 | 5.7/5.8 | 7.3/7.7 | 11.0/11.2 | 13.9/14.2 | 14.6/9.8 | 18.0/13.0 | 21.6/9.4 | 32.7/11.1 | 46.8/11.1 | 61.4/11.2 | 117.9/13.1 |
+| same | 0.5/0.6 | 0.9/0.9 | 1.5/1.5 | 2.5/2.3 | 3.3/3.3 | 4.2/4.0 | 5.8/6.2 | 7.7/7.7 | 8.2/5.7 | 10.0/7.7 | 11.7/5.4 | 15.2/5.8 | 22.9/6.8 | 33.5/6.7 | 63.3/8.7 |
+| lower | 0.5/0.5 | 0.9/0.9 | 2.3/2.3 | 4.2/4.2 | 6.0/5.8 | 8.6/3.5 | 12.5/6.2 | 15.1/9.2 | 15.5/3.5 | 19.9/5.8 | 25.2/3.6 | 33.2/3.5 | 47.6/3.4 | 69.2/3.4 | 135.4/6.5 |
+| copy | 1.3/1.3 | 1.6/1.8 | 2.2/2.4 | 3.1/3.3 | 4.0/4.2 | 5.0/2.6 | 6.5/4.5 | 8.6/5.9 | 8.9/2.5 | 11.1/4.2 | 12.6/3.1 | 16.3/2.9 | 22.9/3.4 | 34.6/3.4 | 63.3/4.4 |
+| fill | 0.5/0.5 | 0.6/0.6 | 1.4/1.5 | 2.2/2.3 | 3.3/3.3 | 4.0/1.3 | 5.8/3.2 | 8.0/4.6 | 8.2/1.6 | 10.0/3.5 | 11.7/1.8 | 15.8/1.8 | 22.9/1.7 | 33.5/2.2 | 61.1/4.4 |
+| words | 0.5/0.5 | 0.6/0.9 | 1.3/1.6 | 2.8/3.3 | 4.8/5.0 | 6.6/7.0 | 9.5/9.8 | 12.3/13.3 | 12.3/13.3 | 15.7/15.7 | 18.9/13.9 | 23.3/15.2 | 37.4/16.1 | 50.2/16.8 | 104.8/17.5 |
+| find-in | 1.1/1.1 | 1.4/1.4 | 2.1/2.1 | 3.1/3.0 | 4.0/4.2 | 5.3/6.4 | 7.5/6.2 | 8.9/6.5 | 9.2/6.3 | 11.1/6.5 | 13.1/6.8 | 20.4/7.0 | 28.1/6.8 | 34.6/7.8 | 63.3/8.7 |
+| quote-in | 0.8/0.9 | 1.1/1.1 | 2.2/2.4 | 4.0/4.2 | 5.7/6.3 | 7.5/9.9 | 11.0/9.8 | 13.9/9.9 | 14.2/9.8 | 18.0/10.0 | 21.6/10.3 | 33.2/10.5 | 47.6/11.1 | 61.4/11.2 | 117.9/13.1 |
 
-Up to 48 turns no loop is more than about 1 ns slower, but one kind: a search in a long text that ends after 16 to 19 turns, just behind the first ones, takes 1 to 2.5 ns more, and from 24 on it is ahead.
+`find-in` and `quote-in` end after so many turns in a long text. `python docs/bench/short.py` makes the table.
+
+With fewer than 64 turns a loop is at most 1.3 ns slower, but for one kind: a search in a long text that ends after 16 to 19 turns, just behind the first ones, takes 1 to 2.6 ns more, and from 24 on it is ahead.
 
 `tests/tools/fuzz_bytes.py` writes random loops and runs them with 0 to 100 turns on lists whose last byte is the last but one of their memory, behind which a read is a fault. Nearly half of its loops are about what a program does not need itself: results that nobody reads, and values of the last turns that only the code behind the loop reads. It counts for every way how many loops the pass took; one way once took none, and nobody saw it. ARM64 has the same programs ([ARM64.md](ARM64.md)).
 

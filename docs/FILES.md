@@ -166,7 +166,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proof/cover | 490 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and inputs that are made for a way that seldom comes |
 | proof/facts | 220 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
 | proof/inputs | 580 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
-| proof/machine | 230 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
+| proof/machine | 240 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
 | proof/numbers | 260 | The numbers of made-up inputs (inputs.lych): ints and floats near what matters, lists and their elements |
 | proof/proof | 240 | Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs |
 | proof/smaller | 180 | A loop over a block of 4,096 elements is run with a smaller block: the numbers of both forms that are large become smaller ones in the same way |

@@ -8,7 +8,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
   - Everything that the pass takes for granted stands in one place and is asked before the loop.
   - The compiler runs every loop that got vectors against the loop as written, on some hundred inputs, among them some made for each way that a condition can go, and leaves it as written when anything differs. That holds for loops over ints and floats too. `LYCHEE_OPT=+proof` prints the loops that were turned down.
   - Every operation is tested over all pairs of bytes on each kind of processor, and somebody who had no part in it tried to break it, with more than 50 million calls.
-  - Short texts run in the loop as it was written, after one question: up to 48 bytes within about 1 ns of before. A search that ends 16 to 19 bytes away in a long text takes up to 2.5 ns more.
+  - Short texts run in the loop as it was written, after one question: below 64 bytes within 1.3 ns of before. A search that ends 16 to 19 bytes away in a long text takes up to 2.6 ns more.
 
 ## 0.34.0
 
