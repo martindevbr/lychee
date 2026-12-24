@@ -32,6 +32,7 @@ LIBRARY = os.path.join(ROOT, "std")
 PLAIN = os.path.join(ROOT, "tests", "cycles.lych")
 SEARCH = "prelude_cycles_search.lych"
 GROUPS = "prelude_cycles_groups.lych"
+OBJECTS = "prelude_cycles_objects.lych"
 FIRST = "prelude_cycles.lych"
 
 # References in a step; whether the cheap test may end a search early; whether there are searches, or
@@ -87,8 +88,9 @@ def variant(base, name, pace, plant=None):
         path = os.path.join(std, file)
         with open(path, encoding="utf-8", newline="") as f:
             text = f.read()
-        if file == SEARCH and old not in text:
-            return edit(GROUPS, old, new, places)
+        other = {SEARCH: GROUPS, FIRST: OBJECTS}.get(file)
+        if other and old not in text:
+            return edit(other, old, new, places)
         if text.count(old) != places:
             sys.exit(f"{file} has {text.count(old)} places with: {old}")
         with open(path, "w", encoding="utf-8", newline="") as f:
@@ -169,6 +171,12 @@ def main():
     bad = 0
     with tempfile.TemporaryDirectory() as base:
         if a.planted:
+            # Without an error nothing may be found, or finding one says nothing.
+            for n, pace in enumerate(PACES):
+                out = run(a, variant(base, f"c{n}{large(pace)}", pace), a.seed, a.runs, a.steps)
+                if out:
+                    sys.exit(f"without an error, steps of {pace[0]}: {out}")
+            print("without an error: nothing", flush=True)
             for k, (what, *plant) in enumerate(PLANTED):
                 found = ""
                 for n, pace in enumerate(([PACES[7], PACES[6]] if 'a few' in what else [PACES[1], PACES[3], PACES[4], PACES[5], PACES[6]])):

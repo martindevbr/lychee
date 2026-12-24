@@ -384,9 +384,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude | 370 | Lychee runtime and core library |
 | prelude_channels | 340 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
-| prelude_cycles | 560 | Core library: values that refer to each other |
-| prelude_cycles_groups | 340 | Core library: steps 3 to 5 of the search for values that only refer to each other (its beginning is in std/prelude_cycles_search.lych): their groups, the ... |
-| prelude_cycles_search | 410 | Core library: the search for values that only refer to each other: its steps, and what is in use |
+| prelude_cycles | 320 | Core library: values that refer to each other: the state of the search for them, and when it runs |
+| prelude_cycles_groups | 350 | Core library: steps 3 to 5 of the search for values that only refer to each other (its beginning is in std/prelude_cycles_search.lych): their groups, the ... |
+| prelude_cycles_objects | 290 | Core library: what a search for cycles may know of the objects of the heap (std/prelude_cycles.lych says when there is one): how it goes through them, what ... |
+| prelude_cycles_search | 420 | Core library: the search for values that only refer to each other: its steps, and what is in use |
 | prelude_decimals | 340 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_find | 220 | Core library: the place of a text inside another one, from the start and from the end |
 | prelude_floats | 530 | Core library: floats to text and back, exactly |
