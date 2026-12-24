@@ -42,7 +42,7 @@ SIZES = [
     ("examples/totals.lych", {"linux": 278000, "windows": 281000}),
     # 23 December 2026: tables for gzip in a third less time, split without growing its list, and
     # on Linux 4 KB for handing connections over while a handler is slow.
-    ("examples/server.lych", {"linux": 138000, "windows": 135200}),
+    ("examples/server.lych", {"linux": 138000, "windows": 135700}),
     ("examples/notes.lych", {"linux": 200000, "windows": 197500}),
 ]
 

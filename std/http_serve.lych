@@ -232,8 +232,8 @@ fn __http_start(w HttpWorker) ! {
 	if w.port > 65535 {
 		// The number of a server of http_open, which left the way to its record.
 		way := __ld(__proc_block() + __HTTP_OPENED)
-		if way == 0 { fail "no port ${w.port}: ports are 0 to 65535" }
-		if __call2(way, __addr(w), 0) == 0 { fail "http_serve: this server was given to http_serve before, or has ended" }
+		if way == 0 { fail "cannot bind port ${w.port}" }
+		if __call2(way, __addr(w), 0) == 0 { fail w.path }
 		first = w.first
 		w.first = 0
 		to_https = w.to_https

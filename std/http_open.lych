@@ -112,12 +112,13 @@ fn http_shutdown(server int) {
 }
 
 // http_serve has got a number: fills in the worker, whose first is the socket and to_https the plain port. 0
-// when there is no such server, or it serves already.
+// when there is no such server, or it serves already, with the reason in w.path.
 fn __http_asked(w HttpWorker) int {
 	p := __proc_block()
 	__os_lock(p + __HTTP_SERVERS + 8)
 	r := __http_record(p, w.port)
 	good := r != 0 && __ld(r + 64) == 0
+	if !good { w.path = "http_serve: this server was given to http_serve before, or has ended" }
 	if good {
 		__st(r + 64, 1)
 		w.record = r
