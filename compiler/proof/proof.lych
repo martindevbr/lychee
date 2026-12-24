@@ -126,6 +126,14 @@ fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loop
 		how := mc_run(m, old, l.head, outs, limit)
 		// Lists cost as well, to be made and compared.
 		steps += m.steps + len(m.mem) / 4
+		if how == MD_STOPPED && end_before(s, m) {
+			// It ran to the end of a list, and what it leaves behind is not seen then. So once more, with an
+			// end that it comes to.
+			for r in s.last_ends { q.regs[r] = s.value[r] }
+			m = Machine{regs: q.regs[..], mem: q.mem[..], room: m.room, raw: m.raw}
+			how = mc_run(m, old, l.head, outs, limit)
+			steps += m.steps
+		}
 		if how == MD_UNKNOWN { return "the loop has something that is not known here" }
 		if how == MD_OUTSIDE || how == MD_ENDLESS { continue }
 		if !s.again { runs += 1 }

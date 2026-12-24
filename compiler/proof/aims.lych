@@ -173,3 +173,22 @@ fn _note_ends(s Inputs) {
 		}
 	}
 }
+
+// After a run that stopped: gives what places are compared with, where it is a number from outside, the place at
+// which the run stopped, or a few turns before it. False when there is no such number.
+fn end_before(s Inputs, m Machine) bool {
+	if _toss(s, 3) == 0 { return false }
+	at := -1
+	for r in s.carried {
+		if at < 0 && contains(s.places, r) { at = m.regs[r] }
+	}
+	s.last_ends = []
+	if at <= 0 { return false }
+	for r in s.alive {
+		if !s.ends[r] || !s.chosen[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT { continue }
+		before := s.value[r]
+		_begin(s, r, at - [0, 0, 1, _toss(s, 16)][_toss(s, 4)])
+		if s.value[r] != before { append(s.last_ends, r) }
+	}
+	return len(s.last_ends) > 0
+}
