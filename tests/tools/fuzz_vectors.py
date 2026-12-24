@@ -292,7 +292,7 @@ def main():
     took = {}
     for start in range(0, a.cases, a.batch):
         rng = random.Random(a.seed * 1000003 + start)
-        path = os.path.join(work, "v%d.lych" % start)
+        path = os.path.join(work, "v%d-%d.lych" % (a.seed, start))
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(program(rng, min(a.batch, a.cases - start)))
         outs, differs = [], False
@@ -306,7 +306,7 @@ def main():
                 sys.exit("%s with LYCHEE_OPT=%s ended with %d\n%s" % (path, opt, r.returncode, (r.stdout + r.stderr)[-1500:]))
             outs.append(r.stdout.splitlines())
         if a.wasm:
-            js = os.path.join(work, "v.wasm")
+            js = os.path.join(work, "v%d.wasm" % a.seed)
             subprocess.run([os.path.abspath(a.lychee), "build", "--target", "wasm", path, "-o", js], check=True, capture_output=True)
             r = subprocess.run([os.environ.get("NODE", "node"), js[:-5] + ".js"], capture_output=True, text=True, errors="replace")
             ways.append(("wasm", {}))
@@ -314,7 +314,7 @@ def main():
         if a.arm:
             import arm
             for name, opt in (("arm64", ""), ("arm64, no vectors", "vectors")):
-                exe = os.path.join(work, "v.arm")
+                exe = os.path.join(work, "v%d.arm" % a.seed)
                 err = arm.build(path, exe, "linux-arm64", opt=opt)
                 if err:
                     sys.exit(err)
