@@ -54,18 +54,38 @@ fn __rx_simple_escape(e int) int {
 	return -1
 }
 
-// After "\x": two hex digits. p.at is at the first digit.
-fn __rx_hex_escape(p RxParse) !int {
-	if p.at + 2 > len(p.pat) { fail __rx_err(p.at, "\\x needs two hex digits") }
-	h := __rx_hexval(p.pat[p.at])
-	l := __rx_hexval(p.pat[p.at + 1])
-	if h < 0 || l < 0 { fail __rx_err(p.at, "\\x needs two hex digits") }
-	p.at += 2
-	return h * 16 + l
+// After "\x": two hex digits, or after "\u" a number in braces. p.at is behind the x or u, pos at the backslash.
+fn __rx_number(p RxParse, pos int, e int) !int {
+	if e == 'x' {
+		if p.at + 2 > len(p.pat) { fail __rx_err(p.at, "\\x needs two hex digits") }
+		h := __rx_hexval(p.pat[p.at])
+		l := __rx_hexval(p.pat[p.at + 1])
+		if h < 0 || l < 0 { fail __rx_err(p.at, "\\x needs two hex digits") }
+		p.at += 2
+		c := h * 16 + l
+		if c >= 128 {
+			x := p.pat[p.at - 2..p.at]
+			fail __rx_err(pos, "\\x${x} is a byte, and patterns work on letters: write the letter itself or \\u{${x}} for the letter with this number, and [^\\x00-\\x7f] for everything beyond ASCII")
+		}
+		return c
+	}
+	v := 0
+	at := p.at + 1
+	if p.at < len(p.pat) && p.pat[p.at] == '{' {
+		while at < len(p.pat) && at < p.at + 7 && __rx_hexval(p.pat[at]) >= 0 {
+			v = v * 16 + __rx_hexval(p.pat[at])
+			at += 1
+		}
+	}
+	if at == p.at + 1 || at >= len(p.pat) || p.pat[at] != '}' { fail __rx_err(pos, "\\u needs a number in braces, as \\u{e9}") }
+	if v > 0x10FFFF || (v >= 0xD800 && v < 0xE000) { fail __rx_err(pos, "\\u{${p.pat[p.at + 1..at]}} is no letter") }
+	p.at = at + 1
+	return v
 }
 
-// A class as a node: a table for the letters below 256, the ranges for the others.
-fn __rx_new_set(p RxParse, k RxClass) RxNode {
+// A class as a node, from ranges in any order: a table for the letters below 256, the ranges for the others.
+fn __rx_new_set(p RxParse, ranges []int, not bool) RxNode {
+	k := RxClass{ranges: __rx_in_order(ranges), not: not}
 	table := make([]bool, 256)
 	for c in 0..256 { table[c] = __rx_in_class(k, c) }
 	append(p.classes, table)
@@ -73,9 +93,39 @@ fn __rx_new_set(p RxParse, k RxClass) RxNode {
 	return RxSet(len(p.classes) - 1)
 }
 
-// A letter as a node, in any case under (?i).
+// Adds the other cases of all letters in the ranges.
+fn __rx_add_cases(p RxParse, ranges []int) {
+	own := __rx_in_order(ranges)
+	k := 0
+	while k < len(own) {
+		lo := own[k]
+		hi := own[k + 1]
+		k += 2
+		for c in lo..min(hi, 'z') + 1 {
+			if __rx_is_alnum(c) && c > '9' {
+				append(ranges, c ^ 32)
+				append(ranges, c ^ 32)
+			}
+		}
+		if hi < 128 { continue }
+		if len(p.pairs) == 0 { p.pairs = __rx_case_pairs() }
+		i := __rx_from(p.pairs, lo << 32)
+		while i < len(p.pairs) && p.pairs[i] >> 32 <= hi {
+			x := p.pairs[i] & 0xFFFFFFFF
+			// Most are in the same range.
+			if x < lo || x > hi {
+				append(ranges, x)
+				append(ranges, x)
+			}
+			i += 1
+		}
+	}
+}
+
+// A letter as a node, in any case under (?i): one class for each letter, however often it comes.
 fn __rx_char(p RxParse, c int) RxNode {
 	if p.fold {
+		if at := p.folded[c] { return RxSet(at) }
 		cases := __rx_cases(c)
 		if len(cases) > 1 {
 			ranges := make([]int, 0)
@@ -83,7 +133,8 @@ fn __rx_char(p RxParse, c int) RxNode {
 				append(ranges, x)
 				append(ranges, x)
 			}
-			return __rx_new_set(p, RxClass{ranges: ranges})
+			p.folded[c] = len(p.classes)
+			return __rx_new_set(p, ranges, false)
 		}
 	}
 	return RxChar(c)
@@ -102,8 +153,7 @@ fn __rx_take(p RxParse) int {
 }
 
 // One item of a class: returns the letter, or -1 when it was a \d \w \s style escape that
-// was added to the ranges directly. One written as \xHH stands for the byte as well: then __RX_BYTE is
-// added. p.at is at the item.
+// was added to the ranges directly. p.at is at the item.
 fn __rx_class_item(p RxParse, ranges []int) !int {
 	if p.pat[p.at] != '\\' { return __rx_take(p) }
 	pos := p.at
@@ -113,20 +163,9 @@ fn __rx_class_item(p RxParse, ranges []int) !int {
 	if __rx_set_escape(ranges, e) { return -1 }
 	s := __rx_simple_escape(e)
 	if s >= 0 { return s }
-	if e == 'x' { return __rx_hex_escape(p)? | __RX_BYTE }
+	if e == 'x' || e == 'u' { return __rx_number(p, pos, e) }
 	if __rx_is_alnum(e) { fail __rx_err(pos, "unknown escape \\${chr(e)}") }
 	return e
-}
-
-fn __rx_add_range(ranges []int, lo int, hi int) {
-	from := lo & (__RX_BYTE - 1)
-	to := hi & (__RX_BYTE - 1)
-	append(ranges, from)
-	append(ranges, to)
-	if lo & __RX_BYTE != 0 && hi & __RX_BYTE != 0 && to >= 128 {
-		append(ranges, max(from, 128) + __RX_RAW)
-		append(ranges, to + __RX_RAW)
-	}
 }
 
 // p.at is just after the '['.
@@ -151,14 +190,17 @@ fn __rx_parse_class(p RxParse, open int) !RxNode {
 			p.at += 1
 			hi := __rx_class_item(p, ranges)?
 			if hi < 0 { fail __rx_err(dash, "bad range") }
-			if hi & (__RX_BYTE - 1) < lo & (__RX_BYTE - 1) { fail __rx_err(dash, "range out of order") }
-			__rx_add_range(ranges, lo, hi)
+			if hi < lo { fail __rx_err(dash, "range out of order") }
+			append(ranges, lo)
+			append(ranges, hi)
 		} else {
-			__rx_add_range(ranges, lo, lo)
+			append(ranges, lo)
+			append(ranges, lo)
 		}
 	}
 	p.at += 1
-	return __rx_new_set(p, RxClass{ranges: ranges, not: negate, fold: p.fold})
+	if p.fold { __rx_add_cases(p, ranges) }
+	return __rx_new_set(p, ranges, negate)
 }
 
 fn __rx_parse_escape(p RxParse) !RxNode {
@@ -169,15 +211,10 @@ fn __rx_parse_escape(p RxParse) !RxNode {
 	if e == 'b' { return RxEdge(true) }
 	if e == 'B' { return RxEdge(false) }
 	ranges := make([]int, 0)
-	if __rx_set_escape(ranges, e) { return __rx_new_set(p, RxClass{ranges: ranges}) }
+	if __rx_set_escape(ranges, e) { return __rx_new_set(p, ranges, false) }
 	s := __rx_simple_escape(e)
 	if s >= 0 { return RxChar(s) }
-	if e == 'x' {
-		c := __rx_hex_escape(p)?
-		if c < 128 { return __rx_char(p, c) }
-		__rx_add_range(ranges, c | __RX_BYTE, c | __RX_BYTE)
-		return __rx_new_set(p, RxClass{ranges: ranges, fold: p.fold})
-	}
+	if e == 'x' || e == 'u' { return __rx_char(p, __rx_number(p, pos, e)?) }
 	if __rx_is_alnum(e) { fail __rx_err(pos, "unknown escape \\${chr(e)}") }
 	return __rx_char(p, e)
 }

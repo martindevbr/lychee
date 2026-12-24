@@ -8,7 +8,7 @@ import "tools/acme_site.lych"
 // Answers with damage: an attempt may fail, and may not stop the program or keep what is wrong.
 fn damaged_answers(ca str, root X509Cert, dir str, files str, plain int) ! {
 	n := 30 * (parse_int(env("ACME_CASES") or "1") or 1)
-	if env("LYCHEE_INTERP") != none { n = n / 3 }
+	if (env("LYCHEE_INTERP") or "") != "" { n = n / 3 }
 	names := make([]str, 0)
 	for i in 0..n { append(names, "n${i}.test") }
 	for x in names { http_tls_auto(AutoTls{names: [x], ca: "${ca}/noise/dir", folder: dir, agree_terms: true})? }

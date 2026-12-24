@@ -70,6 +70,9 @@ struct RxParse {
 	fold bool
 	lines bool
 	dots bool
+	// __rx_case_pairs once a class needs them, and the classes of single letters in any case.
+	pairs []int
+	folded map[int]int
 }
 
 // The working memory of a search, made once. A thread is an instruction that waits for a
@@ -128,9 +131,6 @@ const __RX_BOL_LINE = 10
 const __RX_EOL_LINE = 11
 const __RX_EDGE = 12
 const __RX_NO_EDGE = 13
-
-// Added to a letter below 256 that is written as \xHH, which stands for the byte too.
-const __RX_BYTE = 0x1000000
 
 const __RX_MAX_REPEAT = 1000
 const __RX_MAX_PROG = 100000

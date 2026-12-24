@@ -110,11 +110,6 @@ fn __os_fault(p int) int {
 }
 
 // ---- faults inside a DLL ----
-// Whether the program calls functions of a DLL by itself. The compiler puts the answer here.
-fn __calls_dlls() bool {
-	return false
-}
-
 extern "kernel32.dll" "RtlAddFunctionTable" fn __add_table(table int, count int, base int) int
 extern "kernel32.dll" "K32GetMappedFileNameA" fn __mapped_name(process int, at int, buf ptr, n int) i32
 
@@ -122,10 +117,11 @@ extern "kernel32.dll" "K32GetMappedFileNameA" fn __mapped_name(process int, at i
 // from the inside, whether one knows what to do: those of the DLL first. That goes by a table of all
 // functions, in which this program had none, and it ended without a word. Now all of its code stands
 // there as one function whose answer is __os_dll_fault: whoever could have helped has been asked by then.
+// 32 bytes of its own in the image of the program, behind the code: machine code from the compiler.
+fn __watch_room() int { return 0 }
+
 fn __os_watch() {
-	// Both have to stand in the image of the program, at an address behind that of the code.
-	room := "................................"
-	info := __buf(__addr(room))
+	info := __watch_room()
 	base := __code_start() & -65536
 	f := __os_dll_fault
 	// Version 1, with a handler, and no prologue; the handler, as its distance from the base.

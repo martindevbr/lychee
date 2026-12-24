@@ -250,6 +250,11 @@ fn __thread_entry(t int) {
 	__os_thread_end(t)
 }
 
+// Whether the program calls functions of a DLL by itself. The compiler puts the answer here.
+fn __calls_dlls() bool {
+	return false
+}
+
 // Whether the system may call functions of the program. The compiler puts the answer here.
 fn __called_back() bool {
 	return false
@@ -263,7 +268,8 @@ fn __thread_again(t int) {
 	__threads = 1
 	__hsize = 65536
 	__types = __ld(t + 32)
-	__tty = __ld(t + 48)
+	// Nobody writes out what waits after this: all goes at once.
+	__tty = 2
 	__sp0 = __ld(t + 56)
 	__proc = __ld(t + 64)
 }

@@ -78,7 +78,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 450 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
-| commands/run | 130 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
+| commands/run | 140 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
 | commands/size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
 | commands/test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
@@ -106,7 +106,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
 | load/std_files | 280 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/target | 130 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 440 | Which references need no count of their own |
 | lower/call | 340 | Lowers calls and intrinsics |
 | lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -419,14 +419,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_sort | 550 | Core library: map, filter, fold and sorting |
 | prelude_system | 360 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 430 | Core library: functions over texts, and small ones over numbers and lists |
-| prelude_threads | 320 | Core library: threads, spawn and wait, and the memory that threads share |
-| prelude_trace | 370 | Core library: recover points and stack traces |
+| prelude_threads | 330 | Core library: threads, spawn and wait, and the memory that threads share |
+| prelude_trace | 380 | Core library: recover points and stack traces |
 | proc | 100 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
-| proc_open | 220 | Part of std/proc: programs whose input and outputs are channels |
+| proc_open | 230 | Part of std/proc: programs whose input and outputs are channels |
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 490 | Regular expressions without backtracking blowup |
-| regex_letters | 150 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |
-| regex_parse | 360 | Part of std/regex: the pattern to a tree |
+| regex_letters | 200 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |
+| regex_parse | 400 | Part of std/regex: the pattern to a tree |
 | regex_run | 570 | Part of std/regex: runs a compiled pattern over a text |
 | solve | 430 | Equations, integrals, differential equations, minima, splines, curve fitting |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |

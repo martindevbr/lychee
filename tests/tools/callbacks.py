@@ -23,6 +23,19 @@ extern "kernel32.dll" "WaitForSingleObject" fn wait_for(h int, ms int) int
 extern "kernel32.dll" "RaiseException" fn raise(code int, flags int, n int, p int)
 extern "kernel32.dll" "lstrlenA" fn length(p int) i32
 
+extern "kernel32.dll" "FlsAlloc" fn local_slot(f fn(int)) i32
+extern "kernel32.dll" "FlsSetValue" fn set_local(slot int, v int) i32
+
+fn over(v int) {
+	println("over ${v}")
+	print("and out")
+}
+
+fn down(a int, b int) int {
+	qsort([1, 2], 2, 8, down)
+	return 0
+}
+
 fn at(p int) int {
 	b := [0]
 	peek(b, p, 8)
@@ -68,6 +81,12 @@ fn main() ! {
 	if mode == "stack" { qsort([5, 3, 4], 3, 8, too_deep) }
 	if mode == "exit" { qsort([5, 3, 4], 3, 8, ends) }
 	if mode == "thread" { wait_for(thread(0, 0, alone, 0, 0, 0), -1) }
+	if mode == "last words" {
+		wait(spawn((slot int) => { set_local(slot, 7) }, local_slot(over)))
+		return
+	}
+	if mode == "through" { qsort([1, 2], 2, 8, down) }
+	if mode == "literal" { println("................................") }
 	if mode == "read" { println(at(4660)) }
 	if mode == "write" { copy_to(4660, [1], 8) }
 	if mode == "raise" { raise(0xE0001234, 0, 0, 0) }
@@ -109,6 +128,11 @@ WAYS = {
     "spawned": (2, "", ["reading at 0x1234", "at at (main.lych:"]),
     "inside": (2, "", ["reading at 0x1234", "at function literal (main.lych:"]),
     "handled": (0, "0\nend", []),
+    # Printed by a callback when its thread is over.
+    "last words": (0, "over 7\nand out", []),
+    # The stack ends in the DLL or in the program, and the function is named either way.
+    "through": (2, "", ["stack overflow in down", "at down"]),
+    "literal": (0, "................................\nend", []),
     # No recover point beyond the frames of the system: the program ends, and the server with it.
     "server": (2, "", ["index out of bounds", "at wrong (main.lych:"]),
 }

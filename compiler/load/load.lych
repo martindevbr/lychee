@@ -453,6 +453,7 @@ fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 			return l
 		}
 		if mode & OBJECTS != 0 { src = counted(src) }
+		if mode & TEST != 0 && name == "prelude" { src = watched(src) }
 		if mode & PROFILE != 0 {
 			src = sampled(name, src)
 			if src == "" { _bad_layer(l, "std/${name} has changed where lychee profile adds to it") }

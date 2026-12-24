@@ -128,7 +128,21 @@ fn __fault(what str, sp int, pc int) {
 }
 
 fn __fault_text(what str, sp int, pc int) str {
-	t := __trace(sp, pc, true)
+	own := true
+	if __calls_dlls() && !__in_code(pc) {
+		// Inside a DLL: from the nearest word on the stack that is a return address to a call of the program.
+		at := make([]int, 5)
+		for k in 0..4096 {
+			w := __ld(sp + k * 8)
+			if __in_code(w) && __tr_look(__trace_table(), w - __code_start(), false, at, 0) && at[3] != 0 {
+				sp = sp + k * 8 + 8
+				pc = w
+				own = false
+				break
+			}
+		}
+	}
+	t := __trace(sp, pc, own)
 	// The innermost function of the program, from the first line "  at f (...)".
 	name := "?"
 	if starts_with(t, "  at ") {

@@ -3,6 +3,7 @@
     python tests/tools/test_dies.py [target/release/lychee]
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -47,7 +48,24 @@ def main():
         if r.returncode != 1 or r.stderr or "1 passed, 1 failed" not in r.stdout:
             bad += 1
             print(f"FAIL a test that fails: {r}")
-    print(f"tests that die: {len(WAYS) + 1 - bad} of {len(WAYS) + 1} as they should")
+        with open(os.path.join(d, "t.lych"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('test "" { exit(0) }\n')
+        r = subprocess.run([lychee, "test", "t.lych"], cwd=d, capture_output=True, text=True, timeout=60)
+        if r.returncode == 0:
+            bad += 1
+            print("FAIL a test without a name that ends the program with code 0 counts as passed")
+        # Where no file tells which test ran, the program itself says it.
+        with open(os.path.join(d, "t.lych"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('test "leaves" { exit(0) }\ntest "never" { println("never") }\n')
+        ways = [(["test", "--target", "wasm", "t.lych"], {}), (["test", "t.lych"], {"LYCHEE_INTERP": "1"})]
+        for line, more in ways:
+            if "wasm" in line and not shutil.which("node"):
+                continue
+            r = subprocess.run([lychee, *line], cwd=d, capture_output=True, text=True, timeout=60, env=dict(os.environ, **more))
+            if r.returncode != 1 or 'ended with code 0 in the test "leaves"' not in r.stderr or "never" in r.stdout:
+                bad += 1
+                print(f"FAIL {line} {more}: {r}")
+    print(f"tests that die: {len(WAYS) + 2 - bad} of {len(WAYS) + 2} as they should")
     return bad != 0
 
 

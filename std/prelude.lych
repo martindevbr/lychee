@@ -299,8 +299,10 @@ fn __print(s str) {
 	n := len(s)
 	if __ob == 0 {
 		__ob = __chunk(65536)
-		__tty = 0
-		if __os_tty() { __tty = 1 }
+		if !(__called_back() && __tty == 2) {
+			__tty = 0
+			if __os_tty() { __tty = 1 }
+		}
 	}
 	if n > 32768 {
 		flush()
@@ -310,6 +312,7 @@ fn __print(s str) {
 	if __on + n > 65536 { flush() }
 	__copy(__ob + __on, __buf(__addr(s)), n)
 	__on = __on + n
+	if __called_back() && __tty == 2 { flush() }
 }
 
 fn __println(s str) {
@@ -327,6 +330,7 @@ fn __eprint(s str) {
 	__os_write(2, __buf(__addr(s)), len(s))
 }
 
+// lychee test adds a line here (load.watched).
 fn exit(code int) {
 	flush()
 	__os_exit(code)
