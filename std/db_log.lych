@@ -22,14 +22,15 @@ fn __db_end(db Db) ! {
 		__db_flush(db)
 		__db_apply(db)
 	}
-	db.depth -= 1
-	if db.depth == 0 {
-		__db_commit(db) catch e {
-			__db_leave(db)
-			fail e
-		}
-		__db_leave(db)
+	if db.depth > 1 {
+		db.depth -= 1
+		return
 	}
+	__db_commit(db) catch e {
+		__db_leave(db)
+		fail e
+	}
+	__db_leave(db)
 }
 
 fn __db_wal_header(db Db) ! {
@@ -74,6 +75,8 @@ fn __db_commit(db Db) ! {
 	__db_deep()
 	phase := db.share + __DB_S_PHASE
 	__st(phase, 1)
+	// Until here an error finds an open transaction, which is dropped; from here on it closes the database.
+	db.depth = 0
 	__db_write(db) catch e {
 		__db_tell(db)
 		__st(phase, 0)

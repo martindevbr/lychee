@@ -565,7 +565,6 @@ fn __db_reset(db Db) {
 	db.dirty = make([]int, 0)
 	db.slots = make([]int, 0)
 	db.sums = make([]int, 0)
-	db.depth = 0
 	db.idx = make(map[str][]str)
 	db.pend = make([]str, 0)
 	db.seqs = make(map[str]int)
@@ -573,6 +572,8 @@ fn __db_reset(db Db) {
 	db.over_size = 0
 	db.near = none
 	db.base = 0
+	// Last: so long as something of it is there, it is an open transaction, and dropped again after an error.
+	db.depth = 0
 }
 
 // The first use of a copy: from now on commits put pages aside.
