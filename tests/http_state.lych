@@ -1,0 +1,55 @@
+// Channels in the state of http_serve: each worker has a copy of the state, and may forget what is in it.
+
+import "std/http"
+import "std/web"
+
+const LONG = 30000
+
+struct State { first ?chan str }
+
+// Says once for each worker that it has begun and forgets the channel. The answer comes over a channel of its own.
+fn page(req Request, st State) !Response {
+	if c := st.first {
+		send(c, "a worker")
+		st.first = none
+	}
+	reply := make(chan str)
+	spawn((reply chan str, path str) => {
+		sleep(5)
+		send(reply, "for ${path}")
+	}, reply, req.path)
+	return Response{body: recv(reply, LONG)?}
+}
+
+fn visit(port int, who int, done chan str) {
+	for k in 0..5 {
+		path := "/${who}.${k}"
+		got := http_get("http://127.0.0.1:${port}${path}") catch e { Response{body: "nothing: ${e}"} }
+		if got.body == "for ${path}" { send(done, "right") } else { send(done, "${path} got: ${got.body}") }
+	}
+}
+
+// Forty clients at once, and each gets the answer to its own question.
+fn all_right(serve fn(int, State) !, first chan str) ! {
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((serve fn(int, State) !, s int, st State) => { serve(s, st) catch e { println("failed: ${e}") } }, serve, s, State{first: first})
+	done := make(chan str)
+	for who in 0..40 { spawn(visit, http_port_of(s), who, done) }
+	for _ in 0..200 { assert recv(done, LONG)? == "right" }
+	http_shutdown(s)
+	wait(t)
+	n := 0
+	while select(first, 0) == 0 {
+		assert recv(first)? == "a worker"
+		n += 1
+	}
+	assert n > 0
+}
+
+test "a worker that forgets a channel of its state leaves it to the others" {
+	all_right((s int, st State) => { http_serve(s, page, st)? }, make(chan str))?
+}
+
+test "so does web_serve" {
+	all_right((s int, st State) => { web_serve(s, page, st)? }, make(chan str))?
+}

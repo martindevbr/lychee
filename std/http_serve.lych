@@ -345,7 +345,7 @@ fn __http_over(ctl int) bool {
 fn __http_worker(w HttpWorker) {
 	// This worker's copy of the state, kept for its whole life.
 	state := 0
-	if w.state != 0 { state = __unpack_node(w.state, w.d, w.defs) }
+	if w.state != 0 { state = __unpack_shared(w.state, w.d, w.defs) }
 	w.lost = 0
 	// Those of __http_spawn are counted already.
 	if __ld(__me + 8) & 8 == 0 { __xadd(w.ctl, 1) }

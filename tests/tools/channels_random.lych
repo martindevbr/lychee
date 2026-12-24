@@ -1,0 +1,205 @@
+// Random use of channels against a model, for wrong counts of their holders: channels in structs, maps, lists, enums,
+// function values, circles, messages of channels and threads that end at any point. Every channel has a number and
+// each message says to which it belongs, so a channel that is given away twice shows.
+//
+//	lychee run tests/tools/channels_random.lych ROUNDS THREADS
+//
+// Also with the library of tests/tools/channels_poison.py, with each LYCHEE_OPT and with --target wasm.
+
+struct Box {
+	c chan str
+	id int
+	more ?Box
+}
+struct Msg {
+	id int
+	c chan str
+	xs []chan str
+	f ?Box
+}
+enum E {
+	One(chan str)
+	Many([]chan str)
+	None
+}
+struct Q {
+	id int
+	sent int
+	got int
+	closed bool
+}
+fn rnd(n int) int { return random(n) }
+fn put(c chan str, q Q) {
+	send(c, "${q.id}:${q.sent}")
+	q.sent += 1
+}
+fn take(c chan str, q Q) { if q.sent > q.got {
+	m := recv(c, 9000) or "none"
+	if m != "${q.id}:${q.got}" {
+		println("WRONG ${m} in ${q.id}:${q.got}")
+		exit(9)
+	}
+	q.got += 1
+} }
+fn use(c chan str, q Q) {
+	if q.closed {
+		if q.sent == q.got { if (recv(c) or "end") != "end" {
+			println("WRONG closed")
+			exit(9)
+		} } else { take(c, q) }
+		return
+	}
+	put(c, q)
+	if rnd(3) > 0 { take(c, q) }
+}
+fn echo(c chan str, back chan str, n int) { for i in 0..n {
+	s := recv(c) or "x"
+	if rnd(4) == 0 { sleep(0) }
+	send(back, s)
+} }
+fn relay(m Msg, done chan bool) {
+	send(m.c, "t${m.id}")
+	for x in m.xs { send(x, "t") }
+	if b := m.f { send(b.c, "b${m.id}") }
+	send(done, true)
+}
+fn pick(m map[str]chan str, k str) ?chan str {
+	if has(m, k) { return m[k] }
+	return none
+}
+fn last(cs []chan str) chan str { return cs[len(cs) - 1] }
+fn step(seed int, rounds int) {
+	cs := make([]chan str, 0)
+	qs := make([]Q, 0)
+	named := make(map[str]chan str)
+	names := make(map[str]Q)
+	fs := make([]fn() int, 0)
+	mail := make(chan Msg)
+	boxes := make([]Box, 0)
+	next := seed * 1000000
+	for r in 0..rounds {
+		k := rnd(20)
+		if len(cs) == 0 || (k < 3 && len(cs) < 60) {
+			next += 1
+			c := make(chan str)
+			if rnd(3) == 0 { c = make(chan str, 1000000) }
+			append(cs, c)
+			append(qs, Q{id: next})
+			continue
+		}
+		i := rnd(len(cs))
+		c := cs[i]
+		q := qs[i]
+		if k < 6 { use(c, q) } else if k == 6 {
+			cs = remove(cs, i)
+			qs = remove(qs, i)
+		} else if k == 7 {
+			n := "n${rnd(8)}"
+			named[n] = c
+			names[n] = q
+		} else if k == 8 {
+			n := "n${rnd(8)}"
+			if d := pick(named, n) {
+				use(d, names[n])
+				if rnd(2) == 0 {
+					delete(named, n)
+					use(d, names[n])
+				}
+			}
+		} else if k == 9 && !q.closed {
+			append(fs, () => {
+				use(c, q)
+				return q.id
+			})
+			if len(fs) > 12 { fs = make([]fn() int, 0) }
+		} else if k == 10 && len(fs) > 0 {
+			f := fs[rnd(len(fs))]
+			if f() < 0 { println("?") }
+		} else if k == 11 {
+			b := Box{c: c, id: q.id}
+			if len(boxes) > 0 && rnd(2) == 0 { b.more = boxes[rnd(len(boxes))] }
+			if rnd(4) == 0 { b.more = b }
+			append(boxes, b)
+			if len(boxes) > 10 { boxes = make([]Box, 0) }
+		} else if k == 12 && len(boxes) > 0 {
+			b := boxes[rnd(len(boxes))]
+			if m := b.more {
+				t := m.c
+				b.more = none
+				if len(t0(t)) > 5 { println("?") }
+			}
+		} else if k == 13 { // inside of messages
+			extra := make(chan str)
+			m := Msg{id: q.id, c: extra, xs: [extra, make(chan str)], f: Box{c: extra, id: 1}}
+			send(mail, m)
+			if rnd(3) > 0 {
+				g := recv(mail) or m
+				send(g.c, "x")
+				if (recv(last(g.xs[..1]), 9000) or "-") != "x" && g.id == m.id {
+					println("WRONG mail")
+					exit(9)
+				}
+			}
+			if rnd(40) == 0 { mail = make(chan Msg) }
+		} else if k == 14 { // a thread that has them for itself
+			done := make(chan bool)
+			x := make(chan str)
+			spawn(relay, Msg{id: 5, c: x, xs: [x, x], f: Box{c: x, id: 2}}, done)
+			if rnd(2) == 0 {
+				y := recv(x, 9000) or "-"
+				if y != "t5" {
+					println("WRONG relay ${y}")
+					exit(9)
+				}
+			}
+			if rnd(2) == 0 { recv(done) or false }
+		} else if k == 15 {
+			a := make(chan str)
+			b := make(chan str)
+			spawn(echo, a, b, 3)
+			for z in 0..3 { send(a, "e${z}") }
+			if rnd(2) == 0 { for z in 0..3 { if (recv(b, 9000) or "-") != "e${z}" {
+				println("WRONG echo")
+				exit(9)
+			} } }
+		} else if k == 16 {
+			j := select(c, make(chan int), cs[rnd(len(cs))], rnd(2))
+			if j == 1 {
+				println("WRONG select")
+				exit(9)
+			}
+			if j == 0 && !q.closed && q.sent == q.got {
+				println("WRONG select 0")
+				exit(9)
+			}
+		} else if k == 17 {
+			e := E.One(c)
+			if rnd(2) == 0 { e = E.Many([c, c, cs[rnd(len(cs))]]) }
+			match e {
+				One(x) { use(x, q) }
+				Many(xs) { use(xs[1], q) }
+				None { }
+			}
+		} else if k == 18 && !q.closed && rnd(3) == 0 {
+			close(c)
+			q.closed = true
+		} else if k == 19 { attempt(() => {
+			use(c, q)
+			ys := [c, make(chan str)]
+			println("${[1][len(ys)]}")
+		}) catch e { } }
+	}
+}
+fn t0(c chan str) str { return "" }
+fn worker(seed int, rounds int, done chan int) {
+	step(seed, rounds)
+	send(done, seed)
+}
+fn main() ! {
+	n := parse_int(args()[0])?
+	th := parse_int(args()[1])?
+	done := make(chan int)
+	for i in 0..th { spawn(worker, i + 1, n, done) }
+	for i in 0..th { recv(done)? }
+	println("fine")
+}
