@@ -171,6 +171,7 @@ def main():
     ap.add_argument("--skip-parallel", action="store_true")
     ap.add_argument("--build-dir", default=str(ROOT / "target" / "bench" / ("windows" if WINDOWS else "linux")))
     ap.add_argument("--out", default=str(BENCH / "results" / ("windows.json" if WINDOWS else "linux.json")))
+    ap.add_argument("--pause", type=float, default=0, help="seconds without work before each single-core run: under WSL 2 memory costs more then")
     ap.add_argument("--core", type=int, default=2, help="logical processor for single-core runs")
     a = ap.parse_args()
 
@@ -190,6 +191,7 @@ def main():
         "date": datetime.date.today().isoformat(),
         "runs": a.runs,
         "core": a.core,
+        "pause_s": a.pause,
     })
     result.setdefault("versions", {}).update({k: v[0] for k, v in langs.items()})
     result.setdefault("bench", {})
@@ -233,6 +235,7 @@ def main():
         times = {name: [] for name in programs[b]}
         for r in range(a.runs):
             for name, argv in programs[b].items():
+                time.sleep(a.pause)
                 times[name].append(timed(argv, mask1)[0] * 1000)
         row = {}
         for name, ts in times.items():

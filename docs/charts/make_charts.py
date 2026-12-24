@@ -322,6 +322,7 @@ CAP = 10.0     # bars stop at 10x; the text column always carries the exact rati
 # Rows of measured.json "summary_extra": label there -> (group, short name, word if ahead, word if behind).
 SUMMARY_EXTRA = {
     "HTTP server, Windows (requests/s)": ("net", "HTTP requests/s, Windows", "faster", "slower"),
+    "HTTP server, Linux (requests/s)": ("net", "HTTP requests/s, Linux", "faster", "slower"),
     "HTTP GET on a kept connection": ("net", "HTTP GET, kept connection", "faster", "slower"),
     "HTTPS handshake, Linux": ("net", "HTTPS handshake, Linux", "faster", "slower"),
     "ChaCha20-Poly1305, Linux": ("net", "ChaCha20-Poly1305, Linux", "faster", "slower"),
@@ -458,7 +459,7 @@ def summary_chart(win, lin, counts, m, out):
     y += 14
     body += tick_labels(y)
     el, y = footer([
-        "Speed: Lychee 0.29.2 on a desktop (Ryzen 5 5600GT), 23 December 2026, medians of 21 runs (C on Linux only, Go on Windows only).",
+        "Speed: Lychee 0.35.0 on a desktop (Ryzen 5 5600GT), 24 December 2026, medians of 21 runs (C on Linux only, Go on Windows only).",
         "Tokens: docs/tokens/counts.json. Other rows: docs/charts/measured.json, copied from the sections of docs/MEASUREMENTS.md it names.",
         "Level: within 10%, the run-to-run spread noted there. Every number, how it was taken and its limits: docs/MEASUREMENTS.md.",
     ], y + 6)

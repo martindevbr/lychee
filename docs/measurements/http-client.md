@@ -9,6 +9,6 @@ A local server ([docs/bench/http_server.lych](../bench/http_server.lych)) answer
 
 Since then the client keeps its receive buffer (a new one of 64 KB had to be cleared for each request, 1.6 us) and sets the time limit of a kept connection only when it changes (two system calls). Measured again on 22 December 2026, 15 runs of 8,000 requests in turns: 62 us against 65 before and 58 for Rust on Windows, 81 against 82 and 77 on Linux. Both programs now make one `send` and one `recv` per request; the client's own work is about 2 us of the total, and the rest is the system and the server.
 
-With 0.20 and nothing else running, medians of nine runs of 8,000 requests in turns on Linux: 56.6 us against 53.6 for Rust.
+With 0.20 and nothing else running, medians of nine runs of 8,000 requests in turns on Linux: 56.6 us against 53.6 for Rust. With 0.35.0 on 24 December: 55.1 against 52.2.
 
 Lychee is close to the hand-written Rust client and 3 to 5 times faster than Python. Its client does more than the Rust one: it parses the URL, builds the header map of every response and handles chunked bodies and redirects.

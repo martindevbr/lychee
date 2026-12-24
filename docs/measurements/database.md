@@ -2,19 +2,21 @@
 
 `std/db` was measured against SQLite 3.50.4 driven by Python 3.13's `sqlite3` module, on the same laptop and disk. Both sides wait for the disk on every commit (SQLite with `synchronous=FULL`). SQLite uses its default page cache of 2 MB and std/db its cache of 16 MB; SQLite reads run inside one transaction so that its cache stays valid between statements. The programs are [docs/bench/db.lych](../bench/db.lych) and [docs/bench/db_sqlite.py](../bench/db_sqlite.py). Keys are 10 bytes in a scrambled order, values about 25 bytes. Times are medians of three runs, in milliseconds; the machine was busy with other work and single runs varied by up to a factor of three.
 
-With 0.20 on 22 December 2026, on a desktop with a Ryzen 5 5600GT and nothing else running, Linux (WSL 2), SQLite 3.46.1, medians of five runs in turns, in milliseconds:
+With 0.35.0 on 24 December 2026, on a desktop with a Ryzen 5 5600GT and nothing else running, Linux (WSL 2), SQLite 3.46.1, medians of five runs in turns, in milliseconds:
 
 | 100,000 keys or rows | std/db | SQLite, WAL | SQLite, default journal |
 |---|---|---|---|
-| Insert in one transaction | 95 | 325 | 298 |
-| Point reads | 39 | 295 | 298 |
-| Full scan | 12 | 48 | 43 |
-| 1,000 scans of 100 keys | 12 | 35 | 35 |
-| 1,000 inserts, one commit each | 498 (0.21; 614 with 0.20) | 494 | 2,248 |
-| Indexed rows, one transaction | 143 | 169 | 161 |
-| 1,000 indexed queries, 100 rows | 65 | 75 | 75 |
+| Insert in one transaction | 91 | 321 | 288 |
+| Point reads | 34 | 292 | 293 |
+| Full scan | 12 | 43 | 46 |
+| 1,000 scans of 100 keys | 11 | 34 | 34 |
+| 1,000 inserts, one commit each | 487 | 480 | 2,154 |
+| Indexed rows, one transaction | 133 | 167 | 156 |
+| 1,000 indexed queries, 100 rows | 63 | 73 | 75 |
 | 10,000 rows read by id | 7 | 30 | 30 |
-| Query on a field without index | 5 | 3 | 4 |
+| Query on a field without index | 5 | 4 | 3 |
+
+The commits one by one follow the 100,000 inserts, when the WAL file of SQLite has grown. In a new database with 1,000 keys SQLite took 1,127 ms for them and std/db 501 (medians of 15): probably since its file grows then with every commit, while std/db keeps the place of its log. The chart has the figure that is better for SQLite.
 
 Where each insert is synced on its own the two are level since 0.21, which keeps the place of its log and syncs it with `fdatasync` on Linux (medians of 15 runs in turns); the last row takes too little time to tell them apart. Every other row includes what Python spends on each call. Before, on the laptop:
 

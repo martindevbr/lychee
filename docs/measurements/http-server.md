@@ -2,7 +2,17 @@
 
 **HTTP throughput.** The same small server (`/` answers `hello`) in Lychee ([server.lych](../bench/http/server.lych), `http_serve`), Rust with the standard library only ([server.rs](../bench/http/server.rs), a pool of 128 threads accepting on one socket, built with `rustc -C opt-level=3`) and Python ([server.py](../bench/http/server.py), `ThreadingHTTPServer`). The load generator is written in Rust with the standard library ([load.rs](../bench/http/load.rs)): 64 keep-alive connections, one request in flight on each, 10 seconds after one second of warm-up. Server pinned to logical processors 0 to 3 (two performance cores with hyper-threading), load generator to 4 to 11, with [run.py](../bench/http/run.py) on Windows and [run_linux.sh](../bench/http/run_linux.sh) under WSL 2. Go, Java and Node were not measured with this load generator.
 
-The figures of this table come from the laptop with an i5-12450HX that the project was measured on at first, not from the Ryzen desktop of most other pages.
+With 0.35.0 on 24 December 2026, on the Ryzen desktop of most other pages with nothing else running, server on logical processors 0 to 3 and load on 4 to 11, medians of five runs of 10 seconds in turns (Python: three):
+
+| Server | Windows 11 | Linux (WSL 2) |
+|---|---|---|
+| Lychee | 86,800 requests/s, p50 latency 76 us | 157,200 requests/s, 405 us |
+| Rust (std threads) | 87,000, 76 us | 135,900, 469 us |
+| Python | 10,400, 4.4 ms | 1,400, 44 ms |
+
+On Windows both are at the ceiling of the loopback connection (below). In one run of each, connections broke and the figure fell to 11,600 and 7,000; Windows on this machine does that to plain Python servers too. Python on Linux waits 40 ms for a delayed acknowledgement, since its server sends head and body apart.
+
+The older figures of this table come from the laptop with an i5-12450HX that the project was measured on at first, not from the Ryzen desktop of most other pages.
 
 | Server | Windows 11 | Linux (WSL 2) |
 |---|---|---|

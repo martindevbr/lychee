@@ -60,7 +60,7 @@ The primitives alone, as they were before 0.20 ([crypto.lych](../bench/crypto.ly
 
 [ciphers.py](../bench/ciphers.py) encrypts messages of 16 KB with 13 bytes of additional data for 25 ms at a time, in turns with the same loop over OpenSSL 3.5.9, each held to one processor. OpenSSL has its key set up once and writes to one buffer; Lychee sets up the key and makes a new list for each message. These are 200 turns of each on Windows while eight other jobs used the machine, so the median says how it goes when the core is shared and the best turn how it goes alone. With less beside it, a run of 24 turns gave medians of 3,520 against 2,780 for ChaCha20-Poly1305 and 8,110 against 5,280 for AES-128-GCM.
 
-Measured again with 0.20 on a machine with nothing else running, the medians are 3,801 MB/s for ChaCha20-Poly1305 against 3,009 for OpenSSL, and 9,175 for AES-128-GCM against 5,850 (Linux; Windows within 1%). The table is from a busy machine:
+Measured again with 0.35.0 on a machine with nothing else running, the medians are 3,801 MB/s for ChaCha20-Poly1305 against 2,992 for OpenSSL, and 9,240 for AES-128-GCM against 5,874 (Linux; 0.20 was within 1% of that, on Windows too). A request with a new handshake to a local OpenSSL server takes 0.70 ms, Python with OpenSSL 1.09 (medians of five times 200 in turns, P-256 key, X25519). The table is from a busy machine:
 
 | MB/s (10^6 bytes) | Lychee 0.15 | Lychee now | OpenSSL |
 |---|---|---|---|
