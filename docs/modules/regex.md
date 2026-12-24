@@ -41,7 +41,7 @@ In a class a leading `]` and a leading or trailing `-` are literal, and so is a 
 - `\b` takes every letter beyond ASCII for part of a word, so `\bcaf\b` does not find the start of café, and `\bágua\b` finds água.
 - `(?i)` knows the cases that `lower` and `upper` know: Latin with its accents, Greek, Cyrillic and Armenian. ß stays ß.
 - A byte that is no part of UTF-8 counts as a letter of its own: `.`, `\W`, `\D`, `\S` and negated classes match it, and `[^\x00-\x7f]` finds everything beyond ASCII, such bytes among it.
-- `\x80` to `\xff` are an error, alone, in a class and as the end of a range: they would be bytes, and a pattern has letters. Write the letter itself, `\u{e9}`, or for everything beyond ASCII `[^\x00-\x7f]`.
+- `\x80` to `\xff` are an error, alone, in a class and as the end of a range: they would be bytes, and a pattern has letters. Write the letter itself, `\u{e9}`, or for everything beyond ASCII `[^\x00-\x7f]`. The same holds with one backslash, `"[\x80-\xff]"`, where the pattern gets the bytes themselves; bytes that make a whole letter, as `"\xc3\xa9"`, are that letter. Bytes that are no part of UTF-8 are found by `[^\x00-\u{10ffff}]`.
 
 **Patterns written for 0.36 and before**, which compared bytes, may find something else in a text with letters beyond ASCII:
 
@@ -54,7 +54,7 @@ In a class a leading `]` and a leading or trailing `-` are literal, and so is a 
 | `\W` | `é` | half of é | `é` |
 | `x*` replaced by `-` | `é` | `-` between the two bytes too | `-é-` |
 | `é+` | `éé` | `é` | `éé` |
-| `[\x80-\xff]` | any | every such byte | an error that says what to write |
+| `[\x80-\xff]`, with one backslash or two in the source | any | every such byte | an error that says what to write |
 
 Patterns and texts of ASCII give what they gave, and `start` and `end` are bytes as before.
 

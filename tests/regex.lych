@@ -518,8 +518,14 @@ test "bytes that are no letters" {
 	assert found("[^\\x00-\\x7f]", raw) == chr(0xE9)
 	assert !regex_match(re("é"), raw) && !regex_match(re("[é]"), raw)
 	assert !regex_match(re("\\u{a9}"), "é") && regex_match(re("\\u{A9}"), "©")
-	// The byte itself in the pattern.
-	assert found("a" + chr(0xE9), raw) == "a" + chr(0xE9)
+	// All such bytes, and nothing else.
+	assert found("a[^\\x00-\\u{10ffff}]", raw) == "a" + chr(0xE9) && found("[^\\x00-\\u{10ffff}]", "aé漢") == "<none>"
+	// In the pattern they are refused, for in 0.36 "[\x80-\xff]" was everything beyond ASCII.
+	for bad in ["[\x80-\xff]", "^[^\x80-\xff]*$", "\xc3.", "[\xc3][\xa9]", "a" + chr(0xE9), "é\xe9", "(?i)\x80", "\\\xff"] {
+		assert contains(compile_error(bad), " is a byte, and patterns work on letters: write the letter itself or \\u{")
+	}
+	assert starts_with(compile_error("[\x80-\xff]"), "regex: \\x80 is a byte") && ends_with(compile_error("[\x80-\xff]"), " at position 1")
+	assert ends_with(compile_error("é\xe9"), " at position 2") && found("\xc3\xa9", "é") == "é"
 	cut := "é"[..1]
 	assert found("..", "x${cut}") == "x" + cut
 	assert texts_of(regex_find_all(re("."), cut + "é" + "é"[1..])) == [cut, "é", "é"[1..]]

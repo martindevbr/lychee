@@ -427,7 +427,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | profile | 80 | What `lychee profile` puts into a program besides itself: samples of where it is, written to the file that LYCHEE_PROFILE names |
 | regex | 490 | Regular expressions without backtracking blowup |
 | regex_letters | 200 | Part of std/regex: the letters of a text, one by one, and the sets of them that a class stands for |
-| regex_parse | 400 | Part of std/regex: the pattern to a tree |
+| regex_parse | 420 | Part of std/regex: the pattern to a tree |
 | regex_run | 570 | Part of std/regex: runs a compiled pattern over a text |
 | solve | 430 | Equations, integrals, differential equations, minima, splines, curve fitting |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |

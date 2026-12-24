@@ -2,12 +2,23 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## 0.38.0
+
+**Update a site or service that runs for a long time: from version 0.19.0 on, channels were never freed.** Each one took its block with it, and the messages still inside. A site whose requests go to one thread lost about 130 bytes for each request (22 MB in 180,000), and a program that made 300,000 channels with a text of 1 KB left in each took 642 MB. It takes 4 MB now, and a site stays level over a million requests. The size of a program that makes channels goes up by about 200 bytes.
+
+New:
+
+- **`proc_open` talks to a program while it runs:** its input and outputs are channels, by pieces or by lines, for language servers, shells and other tools that answer.
+- **`attempt(f)` gives a runtime error as an ordinary error,** so that a thread, a plugin or a job does not take the program down. It does not cover `exit`, a lack of memory or a fault inside a DLL; stack overflow is covered except in WebAssembly.
+- **`http_open` and `http_shutdown`:** servers on an address of your choice, several in one program, each with an end of its own.
+- `lychee fmt` keeps a comment inside the brackets of an empty typed list.
+
 ## 0.37.0
 
 **std/regex matches letters now, not bytes: look at your patterns if they or their texts go beyond ASCII.** The [table in its page](docs/modules/regex.md) has each change with an example.
 
 - **`[é]` no longer matches `è`**, which shares a byte with it, and `.`, `é+`, `[^a]`, `\W` and `{n}` count whole letters. Offsets stay bytes.
-- **`\x80` to `\xff` in a pattern is an error** that says what to write instead: `[^\x00-\x7f]` for everything beyond ASCII, the letter itself or `\u{e9}` for a letter. A filter such as `[\x80-\xff]` would otherwise have let most of the world's letters through without a word.
+- **`\x80` to `\xff` in a pattern is an error** that says what to write instead: `[^\x00-\x7f]` for everything beyond ASCII, the letter itself or `\u{e9}` for a letter. A filter such as `[\x80-\xff]` would otherwise have let most of the world's letters through without a word. The same holds for such bytes in the pattern itself, which is what `"[\x80-\xff]"` with single backslashes gives.
 - **New:** `(?i)`, `(?m)`, `(?s)`, `\b`, `\B`, `\u{...}`. Matching stays linear in the text, also for hostile patterns.
 
 Programs that call DLLs with `extern` (the port of a large desktop program found these; released versions have them):
