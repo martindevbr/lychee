@@ -347,7 +347,7 @@ HEAD /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\nRange: by
 // The server side of a connection, given the input in pieces of any size, as the event loop does.
 fn t_request(r Rnd) str {
 	s := mutate(r, trim_end(split(REQS, "\n\n")[0], r), ["\r\n", "\r\n\r\n", ": ", " ", "Content-Length: 5\r\n", "\n", "\r", "?", "HTTP/1.1", "Transfer-Encoding: chunked\r\n", "GET / HTTP/1.1\r\n\r\n"])
-	w := HttpWorker{port: 0, server: -1, handler: echo, handler2: __http_none2, ctl: __salloc(64), seats: __salloc(224)}
+	w := HttpWorker{port: 0, server: -1, handler: echo, handler2: __http_none2, ctl: __salloc(80) + 16, seats: __salloc(224)}
 	__st(w.ctl + 16, 100)
 	// The table of std/http_seats with one place, the one of connection -1, and one seat.
 	__st(w.seats + 8, w.seats + 160)
@@ -369,7 +369,7 @@ fn t_request(r Rnd) str {
 	bad := ""
 	if out != "" && !starts_with(out, "HTTP/1.1 ") { bad = "an answer that does not start like one" }
 	__http_conn_free(cn)
-	__sfree(w.ctl)
+	__sfree(w.ctl - 16)
 	__sfree(w.seats)
 	return bad
 }
@@ -801,6 +801,9 @@ fn t_ws(r Rnd) str {
 	ws := __ws_new(Request{method: "GET", path: "/", headers: make(map[str]str)})
 	core := __ws_core(ws)
 	__st(core + 56, fds[0])
+	// The block of its server, as __http_upgrade gives it: 16 bytes, then what it counts.
+	server := __salloc(64)
+	__st(core + 128, server + 16)
 	__os_nonblock(fds[0])
 	__ws_own(core)
 	total := 0
@@ -819,6 +822,7 @@ fn t_ws(r Rnd) str {
 	__os_unlock(core)
 	__rawfree(__ld(rd))
 	__rawfree(rd)
+	__sfree(server)
 	close_both(fds)
 	if total > len(s) { return "messages longer than the input" }
 	return ""

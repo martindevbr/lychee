@@ -186,7 +186,8 @@ fn __ws_refuse(core int, code int, why str) ! {
 	fail "websocket closed (${code} ${why})"
 }
 
-// Whether its server is to end, and the connection with it.
+// Whether its server is to end, and the connection with it. Only for the thread that owns the connection
+// or reads it: until that ends, the server keeps the block that is asked.
 fn __ws_stop(core int) bool {
 	return __ld(core + 192) == 0 && __http_over(__ld(core + 128))
 }
