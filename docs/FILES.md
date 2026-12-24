@@ -323,7 +323,6 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_open | 210 | Part of std/http: servers that are opened before they serve, on an address of their own, and that end alone; and the end of every server |
-| http_pieces | 220 | Part of std/http: answers that come bit by bit, and how a handler learns that its client has left |
 | http_seats | 240 | Part of std/http: the threads of http_serve, which change places when a handler takes long |
 | http_serve | 590 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
