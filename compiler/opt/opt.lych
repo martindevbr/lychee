@@ -162,29 +162,63 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.
 	if o.sum_run < 0 && !o.vectors && !o.bytes && !o.floats && !o.states && !o.strides && !o.unroll { return }
-	for of in funcs {
+	for n, of in funcs {
 		if f := of {
 			if !any(f.blocks, b => b.depth > 0) { continue }
-			changed := o.sum_run >= 0 && !f.plain && sums(f, o.sum_run)
-			if o.vectors && !f.plain && vectors(f, o.check) { changed = true }
-			paths := Paths{}
-			if o.bytes && !f.plain && byte_loops(f, paths, o.check) { changed = true }
-			if o.strides && strides(f, paths) { changed = true }
-			if o.unroll && unroll(f) {
-				changed = true
-				paths.known = false
-			}
-			split := o.states && states(f, paths)
-			if split { changed = true }
-			if changed {
-				paths.known = false
-				propagate(f, o.consts, o.copies)
-				dce(f)
-				cleanup(f)
-			}
-			if split && tails(f) { cleanup(f) }
-			if o.floats { hold(f, o.ints, paths) }
+			_loop_forms(f, n, o, WORDS, o.sum_run >= 0 && !f.plain && sums(f, o.sum_run))
 		}
+	}
+	unproven(funcs, o)
+}
+
+// The passes that give loops other forms, from the pass `first` on. `changed` says whether the function was changed
+// since the last cleaning.
+fn _loop_forms(f ir.Func, n int, o Opts, first int, changed bool) {
+	if first <= WORDS && o.vectors && !f.plain {
+		nv := f.nv
+		made := vectors(f, o.check)
+		about(o.check, n, nv, changed)
+		if made { changed = true }
+	}
+	paths := Paths{}
+	if o.bytes && !f.plain {
+		nv := f.nv
+		made := byte_loops(f, paths, o.check)
+		about(o.check, n, nv, changed)
+		if made { changed = true }
+	}
+	if o.strides && strides(f, paths) { changed = true }
+	if o.unroll && unroll(f) {
+		changed = true
+		paths.known = false
+	}
+	split := o.states && states(f, paths)
+	if split { changed = true }
+	if changed {
+		paths.known = false
+		propagate(f, o.consts, o.copies)
+		dce(f)
+		cleanup(f)
+	}
+	if split && tails(f) { cleanup(f) }
+	if o.floats { hold(f, o.ints, paths) }
+}
+
+// Hears what threads found wrong while the passes went on. Such a function goes back to what it was and is made
+// again, now with each comparison at once: the same as without threads.
+fn unproven(funcs []?ir.Func, o Opts) {
+	j := o.check.judges or return
+	o.check.judges = none
+	again := make([]int, 0)
+	for w in j.hear() {
+		g := o.check.given[w.n]
+		f := funcs[g.func] or continue
+		// What came after the first wrong form is made again with it.
+		if contains(again, g.func) { continue }
+		append(again, g.func)
+		go_back(f, w.old)
+		f.nv = g.nv
+		_loop_forms(f, g.func, o, g.pass, g.changed)
 	}
 }
 

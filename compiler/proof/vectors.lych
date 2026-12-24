@@ -5,9 +5,50 @@ import "std/host"
 import "std/math"
 import "../ir"
 
-// The call i of program v: runs it for as long as whole groups are left, and sets its two results.
-fn mv_run(m Machine, v ir.Vec, i ir.Inst) int {
-	args := map(i.args or [], a => mc_value(m, a))
+// A program and what its runs use again: the registers of its arguments, their values, and the values of its
+// operations with all lanes and with half of them.
+struct Group {
+	v ir.Vec
+	from []int
+	args []int
+	wide Values
+	half Values
+}
+
+struct Values {
+	of [][]int
+}
+
+fn mv_group(v ir.Vec, from []int) Group {
+	lanes := 4
+	if v.bytes { lanes = 32 }
+	return Group{v: v, from: from, args: make([]int, len(from)), wide: _values(v, lanes), half: _values(v, lanes / 2)}
+}
+
+fn _values(v ir.Vec, n int) Values {
+	out := Values{}
+	for o in v.ops {
+		xs := make([]int, n)
+		if o.op == ir.VP_CONST { _fill(xs, o.a, v.bytes) }
+		append(out.of, xs)
+	}
+	return out
+}
+
+// Every lane gets w, or a byte of it.
+fn _fill(xs []int, w int, bytes bool) {
+	if !bytes {
+		for j in 0..len(xs) { xs[j] = w }
+		return
+	}
+	for j in 0..len(xs) { xs[j] = (w >> (8 * (j & 7))) & 255 }
+}
+
+// The call of a program: runs it for as long as whole groups are left, and sets its two results.
+fn mv_run(m Machine, g Group, s Step) int {
+	v := g.v
+	args := g.args
+	for k, r in g.from { args[k] = m.regs[r] }
 	at := args[0]
 	total := 0
 	if v.gathers { total = args[2 + v.bases + v.scalars] }
@@ -20,9 +61,13 @@ fn mv_run(m Machine, v ir.Vec, i ir.Inst) int {
 		// Over words only one of the two forms runs, and a processor with the lesser one has not all.
 		if !v.bytes && lanes == 2 && !m.halves { break }
 		r := Lanes{m: m, v: v, args: args, n: lanes, at: at, total: total, found: -1}
-		how := MD_LEFT
-		if v.bytes { how = mv_bytes(r) } else { how = mv_words(r, start) }
-		if how != MD_LEFT { return how }
+		if _whole(r) {
+			vals := g.half.of
+			if lanes > least { vals = g.wide.of }
+			how := MD_LEFT
+			if v.bytes { how = mv_bytes(r, vals) } else { how = mv_words(r, vals, start) }
+			if how != MD_LEFT { return how }
+		}
 		if r.at != at { m.turns += 1 }
 		at = r.at
 		total = r.total
@@ -34,11 +79,11 @@ fn mv_run(m Machine, v ir.Vec, i ir.Inst) int {
 		lanes = lanes / 2
 	}
 	if at != start {
-		v := i.args or []
-		if ir.is_reg(v[0]) { append(m.spans, [ir.num(v[0]), start, at]) }
+		i := (s.i.args or [])[0]
+		if ir.is_reg(i) { append(m.spans, [ir.num(i), start, at]) }
 	}
-	if i.d >= 0 { m.regs[i.d] = at }
-	if i.y >= 0 { m.regs[i.y] = total }
+	if s.d >= 0 { m.regs[s.d] = at }
+	if s.y >= 0 { m.regs[s.y] = total }
 	return MD_LEFT
 }
 
@@ -77,20 +122,18 @@ fn _ones(yes bool, all int) int {
 	return 0
 }
 
-fn mv_bytes(r Lanes) int {
+// The scalars of this call, in every lane.
+fn _scalars(r Lanes, vals [][]int) {
+	for k, o in r.v.ops {
+		if o.op == ir.VP_SCALAR { _fill(vals[k], r.args[2 + r.v.bases + o.a], r.v.bytes) }
+	}
+}
+
+fn mv_bytes(r Lanes, vals [][]int) int {
 	m := r.m
 	n := r.n
 	ops := r.v.ops
-	vals := make([][]int, 0)
-	for o in ops {
-		xs := make([]int, n)
-		append(vals, xs)
-		if o.op == ir.VP_CONST || o.op == ir.VP_SCALAR {
-			w := o.a
-			if o.op == ir.VP_SCALAR { w = r.args[2 + r.v.bases + o.a] }
-			for j in 0..n { xs[j] = (w >> (8 * (j & 7))) & 255 }
-		}
-	}
+	_scalars(r, vals)
 	while _whole(r) {
 		for k, o in ops {
 			op := o.op
@@ -178,59 +221,76 @@ fn mv_bytes(r Lanes) int {
 	return MD_LEFT
 }
 
-fn mv_words(r Lanes, start int) int {
+fn mv_words(r Lanes, vals [][]int, start int) int {
 	m := r.m
 	n := r.n
 	ops := r.v.ops
-	gather := -1
-	for k, o in ops {
-		if o.op >= ir.VP_LEAST { gather = k }
-	}
-	before := r.total
+	_scalars(r, vals)
+	gather := _gather_of(ops)
 	t := make([]int, n)
-	if gather >= 0 && ops[gather].op != ir.VP_COUNT {
-		for j in 0..n { t[j] = r.total }
-	}
-	vals := make([][]int, 0)
-	for _ in ops { append(vals, make([]int, n)) }
+	if gather >= 0 && ops[gather].op != ir.VP_COUNT { _fill(t, r.total, false) }
 	more := true
 	while more && _whole(r) {
 		for k, o in ops {
-			if o.op == ir.VP_LOAD || o.op == ir.VP_STORE {
+			op := o.op
+			if op <= ir.VP_SCALAR { continue }
+			out := vals[k]
+			if op == ir.VP_LOAD || op == ir.VP_STORE {
 				p := mv_place(r, o, 8)
 				if p < 0 { return MD_OUTSIDE }
-				for j in 0..n {
-					if o.op == ir.VP_LOAD { vals[k][j] = mem_get64(m.mem, p + 8 * j) } else { mem_put64(m.mem, p + 8 * j, vals[o.c][j]) }
+				if op == ir.VP_LOAD {
+					for j in 0..n { out[j] = mem_get64(m.mem, p + 8 * j) }
+				} else {
+					for j, x in vals[o.c] { mem_put64(m.mem, p + 8 * j, x) }
 				}
-			} else if o.op == ir.VP_CHECK {
+			} else if op == ir.VP_CHECK {
 				if any(vals[o.a], x => x < 0) {
 					more = false
 					break
 				}
-			} else if o.op >= ir.VP_LEAST {
-				for j in 0..n { t[j] = _gathered(o, t[j], vals[o.b][j]) }
+			} else if op >= ir.VP_LEAST {
+				for j, x in vals[o.b] { t[j] = _gathered(o, t[j], x) }
+			} else if op <= ir.VP_FRAMP {
+				for j in 0..n { out[j] = _word(r, o, j, 0, 0, 0) }
 			} else {
-				for j in 0..n {
-					a := 0
-					b := 0
-					c := 0
-					if o.op > ir.VP_STORE {
-						a = vals[o.a][j]
-						if o.op != ir.VP_FSQRT && o.op != ir.VP_SHL && o.op != ir.VP_SHR && o.op != ir.VP_NAN { b = vals[o.b][j] }
-						if o.op == ir.VP_FMA { c = vals[o.c][j] }
-					}
-					vals[k][j] = _word(r, o, j, a, b, c)
+				a := vals[o.a]
+				if op == ir.VP_FSQRT || op == ir.VP_SHL || op == ir.VP_SHR || op == ir.VP_NAN {
+					for j in 0..n { out[j] = _word(r, o, j, a[j], 0, 0) }
+				} else if op == ir.VP_FMA {
+					b := vals[o.b]
+					c := vals[o.c]
+					for j in 0..n { out[j] = _word(r, o, j, a[j], b[j], c[j]) }
+				} else {
+					b := vals[o.b]
+					for j in 0..n { out[j] = _word(r, o, j, a[j], b[j], 0) }
 				}
 			}
 		}
 		if more { r.at += n }
 		m.steps += len(ops)
 	}
-	if gather < 0 { return MD_LEFT }
-	o := ops[gather]
+	_give(r, t, start)
+	return MD_LEFT
+}
+
+// The number of the operation that gathers, or -1.
+fn _gather_of(ops []ir.VecOp) int {
+	gather := -1
+	for k, o in ops {
+		if o.op >= ir.VP_LEAST { gather = k }
+	}
+	return gather
+}
+
+// Puts together what the lanes gathered.
+fn _give(r Lanes, t []int, start int) {
+	gather := _gather_of(r.v.ops)
+	if gather < 0 { return }
+	before := r.total
+	o := r.v.ops[gather]
 	if o.op == ir.VP_COUNT {
 		for x in t { r.total = wrapping_add(r.total, x) }
-		return MD_LEFT
+		return
 	}
 	r.total = t[0]
 	for x in t[1..] {
@@ -249,7 +309,6 @@ fn mv_words(r Lanes, start int) int {
 		r.total = before
 		r.at = start
 	}
-	return MD_LEFT
 }
 
 // One lane of an operation on words.

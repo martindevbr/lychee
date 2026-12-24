@@ -4,6 +4,18 @@
 import "std/host"
 import "../ir"
 
+// Added to a number that matters, and what is chosen of others (one of each list).
+const PN_BESIDE = [0, 0, 0, 1, -1]
+const PN_BELOW = [0, 0, 0, -1, 1]
+const PN_LOW_BYTE = [256, -256, 512, 0x100000000, 0x4000000000000000]
+const PN_USUAL = [1, 2, 3, 127, 128, 200, 255, 256, 257, 300, 1000, -1]
+const PN_IN_BY = [0, 0, 1, 7, 50, 120, 200, 254, 1000, 6000]
+// 0.0, -0.0, both infinities, a NaN and -1.5
+const PN_FLOATS = [0, 0x8000000000000000, 0x7FF0000000000000, -4503599627370496, 0x7FF8000000000000, -4613937818241073152]
+const PN_MIXED = [1, 3, 40, 200, 200]
+const PN_MIXED_SAME = [1, 1, 2, 5]
+const PN_MIXED_FULL = [15, 30, 60]
+
 fn dice(s Inputs, n int) int {
 	s.seed = (s.seed * 1103515245 + 12345) & 0x7FFFFFFF
 	return (s.seed >> 8) % n
@@ -26,7 +38,7 @@ fn _by_limits(s Inputs, xs []int) int {
 	a := one_of(s, xs)
 	b := one_of(s, xs)
 	if dice(s, 3) == 0 && a < b && b >= 0 && a > -(1 << 32) && b < 1 << 32 { return a + dice(s, b - a) }
-	return wrapping_add(a, [0, 0, 0, 1, -1][dice(s, 5)])
+	return wrapping_add(a, PN_BESIDE[dice(s, 5)])
 }
 
 fn one_of(s Inputs, xs []int) int {
@@ -35,22 +47,27 @@ fn one_of(s Inputs, xs []int) int {
 
 fn _int(s Inputs) int {
 	k := dice(s, 100)
-	if k < 42 { return one_of(s, s.lens) + [0, 0, 0, -1, 1][dice(s, 5)] }
+	if k < 42 { return one_of(s, s.lens) + PN_BELOW[dice(s, 5)] }
 	if k < 60 { return _start(s) }
 	if k < 72 && len(s.near) > 0 { return wrapping_add(one_of(s, s.near), dice(s, 3) - 1) }
-	if k < 78 && len(s.near) > 0 { return wrapping_add(one_of(s, s.near), [256, -256, 512, 1 << 32][dice(s, 4)]) }
-	if k < 88 { return [1, 2, 3, 127, 128, 200, 255, 256, 257, 300, 1000, -1][dice(s, 12)] }
+	if k < 78 && len(s.near) > 0 { return wrapping_add(one_of(s, s.near), PN_LOW_BYTE[dice(s, 4)]) }
+	if k < 88 { return PN_USUAL[dice(s, 12)] }
 	return _far(s, dice(s, 2) == 0)
 }
 
 // Where a loop may begin: mostly near the start of a list.
 fn _start(s Inputs) int {
-	return [0, 0, 1, dice(s, 5), dice(s, 40)][dice(s, 5)]
+	near := dice(s, 5)
+	far := dice(s, 40)
+	k := dice(s, 5)
+	if k < 3 { return k / 2 }
+	if k == 3 { return near }
+	return far
 }
 
 // Near the ends of the ints, the lower one for something that is taken from.
 fn _far(s Inputs, low bool) int {
-	in_by := [0, 0, 1, 7, 50, 120, 200, 254, 1000, 6000][dice(s, 10)]
+	in_by := PN_IN_BY[dice(s, 10)]
 	if s.scene == PS_FULL && dice(s, 2) == 0 { in_by = 5 + dice(s, 150) }
 	k := dice(s, 20)
 	if low && k < 16 { return (1 << 63) + in_by }
@@ -58,13 +75,14 @@ fn _far(s Inputs, low bool) int {
 	k = dice(s, 20)
 	if k < 9 { return (1 << 63) + in_by }
 	if k < 18 { return 9223372036854775807 - in_by }
-	return [1 << 62, 1 << 40][k - 18] + in_by
+	if k == 18 { return (1 << 62) + in_by }
+	return (1 << 40) + in_by
 }
 
 fn _float(s Inputs) int {
 	k := dice(s, 12)
 	if k < 6 { return float_bits(float(dice(s, 41) - 20) / 4.0) }
-	return [0, 1 << 63, 0x7FF0000000000000, -4503599627370496, 0x7FF8000000000000, float_bits(-1.5)][k - 6]
+	return PN_FLOATS[k - 6]
 }
 
 // The address of an array of n elements.
@@ -73,20 +91,36 @@ fn _array(s Inputs, n int) int {
 	if s.size == 8 { at = (s.top + 7) & -8 }
 	if len(s.arrays) > 0 && _chance(s, PS_SAME) {
 		// Now and then it is an earlier one.
-		a := one_of(s, map(s.arrays, x => x[0] * int(len(x) == 2)))
-		for x in s.arrays {
-			if x[0] == a && len(x) == 2 && x[1] >= n * s.size { return a }
-		}
+		a := 3 * dice(s, len(s.arrays) / 3)
+		if s.arrays[a + 2] == PA_LIST && s.arrays[a + 1] >= n * s.size { return s.arrays[a] }
 	}
-	append(s.arrays, [at, n * s.size])
+	add_array(s, at, n * s.size, PA_LIST)
 	s.top = at + n * s.size + PI_GAP
 	return at
 }
 
+fn add_array(s Inputs, at int, size int, what int) {
+	append(s.arrays, at)
+	append(s.arrays, size)
+	append(s.arrays, what)
+}
+
+// The number of the word of an object at a place, or -1.
+fn field(s Inputs, at int) int {
+	k := len(s.field_at) - 1
+	while k >= 0 && s.field_at[k] != at { k -= 1 }
+	return k
+}
+
+fn set_field(s Inputs, at int, v int) {
+	append(s.field_at, at)
+	append(s.field_is, v)
+}
+
 fn _choose(s Inputs, r int) int {
-	kind := s.kinds[r] or PI_INT
+	kind := s.kinds[r]
 	if kind == PI_INT {
-		if contains(s.places, r) && (s.x.writes[r] != 1 || s.x.at_block[r] >= 0 || dice(s, 6) != 0) {
+		if s.is_place[r] && (s.x.writes[r] != 1 || s.x.at_block[r] >= 0 || dice(s, 6) != 0) {
 			// Something before the loop, that is not seen here, may have made sure that a place is one.
 			first := s.x.first[r] or 0
 			if dice(s, 9) == 0 { return max(one_of(s, s.lens), first) }
@@ -94,24 +128,22 @@ fn _choose(s Inputs, r int) int {
 		}
 		if s.floats && dice(s, 3) == 0 { return _float(s) }
 		if contains(s.summed, r) && _chance(s, PS_FULL) { return _far(s, contains(s.lessened, r)) }
-		if s.pair >= 0 && !s.over && s.used[r] && !contains(s.places, r) {
+		if s.pair >= 0 && !s.over && s.used[r] && !s.is_place[r] {
 			k := dice(s, 9)
 			if k < 3 { return s.all_same[s.pair / len(s.starts)] }
 			if k < 5 { return dice(s, 2) }
 			if k < 8 { return dice(s, 256) }
 		}
-		if limits := s.limits[r] {
-			if dice(s, 3) == 0 { return _by_limits(s, limits) }
-		}
+		if s.limited[r] && dice(s, 3) == 0 { return _by_limits(s, s.limits[r]) }
 		// A flag from outside.
-		if s.used[r] && !contains(s.places, r) && dice(s, 8) == 0 { return dice(s, 2) }
+		if s.used[r] && !s.is_place[r] && dice(s, 8) == 0 { return dice(s, 2) }
 		// What is stored may be read again and compared like the elements.
-		if s.used[r] && len(s.wanted) > 0 && !contains(s.places, r) && dice(s, 5) == 0 { return _by_limits(s, s.wanted) }
+		if s.used[r] && len(s.wanted) > 0 && !s.is_place[r] && dice(s, 5) == 0 { return _by_limits(s, s.wanted) }
 		// More than a byte, with the low byte of something that may stand in a list.
-		if s.size == 1 && s.used[r] && !contains(s.places, r) && _chance(s, PS_WIDE) {
+		if s.size == 1 && s.used[r] && !s.is_place[r] && _chance(s, PS_WIDE) {
 			low := dice(s, 256)
 			if len(s.near) > 0 && dice(s, 2) == 0 { low = one_of(s, s.near) & 255 }
-			return wrapping_add(low, [256, -256, 512, 1 << 32, 1 << 62][dice(s, 5)])
+			return wrapping_add(low, PN_LOW_BYTE[dice(s, 5)])
 		}
 		return _int(s)
 	}
@@ -119,14 +151,14 @@ fn _choose(s Inputs, r int) int {
 		n := one_of(s, s.lens)
 		at := s.top + dice(s, 8)
 		if s.size == 8 { at = (s.top + 7) & -8 }
-		append(s.arrays, [at, n * s.size, 1])
+		add_array(s, at, n * s.size, PA_ELEMENTS)
 		s.top = at + n * s.size + PI_GAP
 		return MC_BASE + at
 	}
 	ys := s.lists[r] or []
 	// Two names of one object.
-	if len(s.fields) > 0 && _chance(s, PS_SAME) {
-		for q in keys(s.kinds) {
+	if len(s.field_at) > 0 && _chance(s, PS_SAME) {
+		for q in s.objects {
 			if q != r && s.have[q] && s.kinds[q] == PI_OBJECT && (s.lists[q] or []) == ys { return s.value[q] }
 		}
 	}
@@ -140,12 +172,12 @@ fn _choose(s Inputs, r int) int {
 		size = max(size, y + 24)
 	}
 	s.top = at + size + 8
-	append(s.arrays, [at, size, 2])
+	add_array(s, at, size, PA_OBJECT)
 	for y in ys {
 		n := one_of(s, s.lens)
-		s.fields[at + y] = n
-		s.fields[at + y + 8] = n
-		s.fields[at + y + 16] = MC_BASE + _array(s, n)
+		set_field(s, at + y, n)
+		set_field(s, at + y + 8, n)
+		set_field(s, at + y + 16, MC_BASE + _array(s, n))
 	}
 	return MC_BASE + at
 }
@@ -154,75 +186,80 @@ fn _get(s Inputs, v int) int {
 	if !ir.is_reg(v) { return v }
 	r := ir.num(v)
 	if s.have[r] { return s.value[r] }
-	out := 0
-	i := _source(s, r) or ir.Inst{op: -1}
-	if i.op < 0 || s.busy[r] {
-		out = _choose(s, r)
-		s.chosen[r] = true
-	} else {
-		s.busy[r] = true
-		a := _get(s, i.a)
-		if i.op == ir.IR_MOV {
-			out = a
-		} else if i.op == ir.IR_UN {
-			out = mc_unary(i.sub, a)
-		} else if i.op == ir.IR_LOAD {
-			at := wrapping_add(wrapping_sub(a, MC_BASE), i.y)
-			out = s.fields[at] or 0
-			if !has(s.fields, at) { s.bad = true }
-		} else {
-			b := _get(s, i.b)
-			op := i.sub
-			if op >= ir.IB_ADDO && op <= ir.IB_MULO {
-				if mc_over(op, a, b) { s.bad = true }
-				op -= ir.IB_ADDO
-			}
-			out = mc_binary(op, i.x, a, b)
+	i := _source(s, r) or return _get_root(s, r)
+	if s.busy[r] { return _get_root(s, r) }
+	s.busy[r] = true
+	a := _get(s, i.a)
+	out := a
+	if i.op == ir.IR_BIN {
+		b := _get(s, i.b)
+		op := i.sub
+		if op >= ir.IB_ADDO && op <= ir.IB_MULO {
+			if mc_over(op, a, b) { s.bad = true }
+			op -= ir.IB_ADDO
 		}
-		s.busy[r] = false
+		out = mc_binary(op, i.x, a, b)
+	} else if i.op == ir.IR_UN {
+		out = mc_unary(i.sub, a)
+	} else if i.op == ir.IR_LOAD {
+		k := field(s, wrapping_add(wrapping_sub(a, MC_BASE), i.y))
+		out = 0
+		if k >= 0 { out = s.field_is[k] } else { s.bad = true }
 	}
+	s.busy[r] = false
+	set_value(s, r, out)
+	return out
+}
+
+fn _get_root(s Inputs, r int) int {
+	out := _choose(s, r)
+	s.chosen[r] = true
 	set_value(s, r, out)
 	return out
 }
 
 // Fills the lists, and the objects with where they are.
 fn _contents(s Inputs, m Machine) {
-	pool := map(s.near, v => v)
+	pool := s.near[..]
 	for k in 0..3 { append(pool, dice(s, 256)) }
-	for v in s.lens[4..] { append(pool, v) }
+	append(pool, s.lens[4])
+	append(pool, s.lens[5])
 	for r in s.got {
 		// What the loop compares its elements with: also a number of which only the low byte is one of them.
-		if s.have[r] && s.used[r] && (s.kinds[r] or PI_INT) == PI_INT && s.value[r] >> 32 != MC_BASE >> 32 {
+		if s.have[r] && s.used[r] && s.kinds[r] == PI_INT && s.value[r] >> 32 != MC_BASE >> 32 {
 			more := 4
 			if s.scene == PS_WIDE { more = 12 }
 			for _ in 0..more { append(pool, s.value[r]) }
 		}
 	}
 	s.scene_byte = one_of(s, pool)
-	for a in s.arrays {
-		at := a[0]
-		size := a[1]
-		for k in 0..size { m.room[at + k] = size - k }
-		if len(a) == 3 && a[2] == 1 { m.raw = 0 }
-		if len(a) == 3 && a[2] == 2 { continue }
+	for a in 0..len(s.arrays) / 3 {
+		at := s.arrays[3 * a]
+		size := s.arrays[3 * a + 1]
+		what := s.arrays[3 * a + 2]
+		if size > 0 {
+			for w in at >> 3..((at + size - 1) >> 3) + 1 { m.room[w] = at | ((at + size) << 32) }
+		}
+		if what == PA_ELEMENTS { m.raw = 0 }
+		if what == PA_OBJECT { continue }
 		usual := one_of(s, pool)
 		if len(s.wanted) > 0 && dice(s, 2) == 0 { usual = _by_limits(s, s.wanted) }
 		// Lists that agree, but for one place or a few.
 		if dice(s, 5) == 0 { usual = s.scene_byte }
-		mixed := [1, 3, 40, 200, 200][dice(s, 5)]
+		mixed := PN_MIXED[dice(s, 5)]
 		if s.alike {
 			usual = s.uniform
 			mixed = 1000
 		}
 		// A place that is off by some shows only when neighbors differ.
-		if s.scene == PS_SAME && dice(s, 4) != 0 { mixed = [1, 1, 2, 5][dice(s, 4)] }
+		if s.scene == PS_SAME && dice(s, 4) != 0 { mixed = PN_MIXED_SAME[dice(s, 4)] }
 		// Turns lead over a number when most of them count.
 		if s.scene == PS_STARTS && mixed < 40 { mixed = 60 }
 		// A sum goes over at one element and at none of those behind it, which would stop at the same place.
 		spike := s.scene == PS_FULL && dice(s, 4) != 0
 		if spike {
 			if dice(s, 2) == 0 { usual = s.scene_byte } else if dice(s, 2) == 0 { usual = dice(s, 4) }
-			mixed = [15, 30, 60][dice(s, 3)]
+			mixed = PN_MIXED_FULL[dice(s, 3)]
 		}
 		// Mostly a single one, wherever it is.
 		alone := -1
@@ -230,7 +267,7 @@ fn _contents(s Inputs, m Machine) {
 		if s.size == 1 {
 			for k in 0..size {
 				v := usual
-				if _toss(s, mixed) == 0 { v = wrapping_add(pool[_toss(s, len(pool))], [0, 0, 0, 1, -1][_toss(s, 5)]) }
+				if _toss(s, mixed) == 0 { v = wrapping_add(pool[_toss(s, len(pool))], PN_BESIDE[_toss(s, 5)]) }
 				if spike && v != usual { v = 255 - _toss(s, 60) }
 				if alone >= 0 {
 					v = usual
@@ -245,7 +282,11 @@ fn _contents(s Inputs, m Machine) {
 			for k in 0..size / 8 {
 				v := usual
 				if _toss(s, mixed) == 0 { v = wrapping_add(pool[_toss(s, len(pool))], _toss(s, 9) - 4) }
-				if _toss(s, 60) == 0 { v = wrapping_add([1 << 63, 9223372036854775807][_toss(s, 2)], _toss(s, 5) - 2) }
+				if _toss(s, 60) == 0 {
+					// The least int, or the largest one.
+					v = wrapping_sub(1 << 63, _toss(s, 2))
+					v = wrapping_add(v, _toss(s, 5) - 2)
+				}
 				if real {
 					v = _float(s)
 					if s.scene == PS_SIGNED && !(float_from_bits(v) != float_from_bits(v)) { v = (v & 0x7FFFFFFFFFFFFFFF) | sign }
@@ -254,5 +295,5 @@ fn _contents(s Inputs, m Machine) {
 			}
 		}
 	}
-	for at, v in s.fields { mem_put64(m.mem, at, v) }
+	for k, at in s.field_at { mem_put64(m.mem, at, s.field_is[k]) }
 }

@@ -9,38 +9,58 @@ struct Check {
 	on bool
 	// LYCHEE_OPT=+proof: prints each loop that did not pass, which is a fault of the pass
 	says bool
+	// Threads that compare while the passes go on, or none: then each comparison is waited for.
+	judges ?proof.Judges
+	// for each task of those threads the function it is about, and where to go on when it was wrong
+	given []Given
 }
 
-struct _Job {
-	old ir.Func
-	new ir.Func
-	loops []proof.Subject
-	wrong []str
+struct Given {
+	func int
+	// the pass that made the form: WORDS or BYTES
+	pass int
+	// how many registers the function had before this pass, which takes some already when it looks at loops
+	nv int
+	// whether a pass before it changed the function
+	changed bool
 }
 
-fn _compared_job(j _Job) int {
-	j.wrong = proof.compare(j.old, j.new, j.loops)
-	return 0
-}
+const WORDS = 0
+const BYTES = 1
 
 // Whether all loops do in f what they did in `old`. Else f becomes `old` again, and the heads of the wrong ones go
-// to `refused`.
-fn proven(check Check, pass str, old ir.Func, f ir.Func, loops []proof.Subject, refused []int) bool {
+// to `refused`. With threads the answer is yes, and `unproven` may take it back.
+fn proven(check Check, pass int, old ir.Func, f ir.Func, loops []proof.Subject, refused []int) bool {
 	if !check.on { return true }
-	job := _Job{old: old, new: f, loops: loops}
-	stopped := __try(_compared_job, job)
-	// A fault of the check itself must not end the compiler: then nothing is known of these loops.
-	if stopped != "" { job.wrong = map(loops, _ => "the check stopped: ${stopped}") }
+	if j := check.judges {
+		j.give(old, f, loops)
+		append(check.given, Given{func: -1, pass: pass})
+		return true
+	}
 	good := true
-	for k, wrong in job.wrong {
+	for k, wrong in proof.judged(old, f, loops, 0, len(loops)) {
 		if wrong == "" { continue }
-		if check.says { print_err("proof: ${pass}, ${f.name}, the loop at b${loops[k].head} stays as written: ${wrong}\n") }
+		if check.says { print_err("proof: ${["words", "bytes"][pass]}, ${f.name}, the loop at b${loops[k].head} stays as written: ${wrong}\n") }
 		append(refused, loops[k].head)
 		good = false
 	}
-	if good { return true }
+	if !good { go_back(f, old) }
+	return good
+}
+
+fn go_back(f ir.Func, old ir.Func) {
 	f.blocks = old.blocks
 	f.nv = old.nv
 	f.vecs = old.vecs
-	return false
+}
+
+// Notes for the tasks that were given since the last time what they were about: function n, which had nv registers.
+fn about(check Check, n int, nv int, changed bool) {
+	k := len(check.given) - 1
+	while k >= 0 && check.given[k].func < 0 {
+		check.given[k].func = n
+		check.given[k].nv = nv
+		check.given[k].changed = changed
+		k -= 1
+	}
 }

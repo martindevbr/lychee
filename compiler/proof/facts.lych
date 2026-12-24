@@ -56,6 +56,19 @@ fn facts(f ir.Func, inside []bool, head int) Facts {
 	return x
 }
 
+// Which registers a loop writes.
+fn written(f ir.Func, inside []bool) []bool {
+	out := make([]bool, f.nv)
+	for b, blk in f.blocks {
+		if !inside[b] { continue }
+		for i in blk.insts {
+			if i.d >= 0 { out[i.d] = true }
+			if ir.err(i) >= 0 { out[ir.err(i)] = true }
+		}
+	}
+	return out
+}
+
 fn pop(xs []int) int {
 	last := xs[len(xs) - 1]
 	remove(xs, len(xs) - 1)
@@ -113,6 +126,18 @@ fn _all_through(x Facts, b int, c int, outer []int) bool {
 		for p in x.preds[at] { append(work, p) }
 	}
 	return true
+}
+
+// The instruction that alone gives register r its value before the loop, if it is one that can be computed.
+fn alone(x Facts, r int) ?ir.Inst {
+	if x.writes[r] != 1 || x.at_block[r] < 0 { return none }
+	i := x.f.blocks[x.at_block[r]].insts[x.at_inst[r]]
+	if i.d != r { return none }
+	if i.op == ir.IR_MOV { return i }
+	if i.op == ir.IR_UN && i.sub <= ir.IU_SEXT32 { return i }
+	if i.op == ir.IR_BIN && i.sub != ir.IB_DIV && i.sub != ir.IB_REM && i.sub != ir.IB_MULH && i.sub != ir.IB_FMA { return i }
+	if i.op == ir.IR_LOAD && (i.sub == ir.IS_LEN || i.sub == ir.IS_BUF) && i.b == 0 && ir.is_reg(i.a) { return i }
+	return none
 }
 
 // Something that held on every way to the loop: a cc b.

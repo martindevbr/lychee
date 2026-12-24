@@ -24,9 +24,10 @@ const MC_BASE = 0x300000000000
 const MC_OVERFLOW = -1
 
 struct Machine {
+	// the registers of the function, and behind them those of its other form and the constants of both (Code)
 	regs []int
 	mem []byte
-	// how many bytes may be read and written from each one on
+	// for each word of the memory the list in it: its first byte, and the one behind its last << 32; or 0
 	room []int
 	at int
 	what int
@@ -39,13 +40,136 @@ struct Machine {
 	unsure bool
 	// from this byte of the memory on, lengths are not known
 	raw int
-	// For the loop as written: the number of the first outcome of each condition (cover.lych), and what came out
-	// of them, as turn << 24 | number.
-	points [][]int
+	// For the loop as written: what came out of its conditions (Step.point), as turn << 24 | number.
 	ways []int
 	// for the new form: the register that counts the turns, and from where to where vectors made them
 	spans [][]int
 }
+
+// ---- a function made ready to run ----
+
+// What a step does.
+const MK_BR = 0
+const MK_JMP = 1
+const MK_LOAD1 = 2
+const MK_LOAD8 = 3
+const MK_LOAD4 = 4
+const MK_STORE1 = 5
+const MK_STORE8 = 6
+const MK_STORE4 = 7
+const MK_MOV = 8
+const MK_ADD = 9
+const MK_BIN = 10
+const MK_CHECKED = 11
+const MK_FMA = 12
+const MK_UN = 13
+const MK_TRAP = 14
+const MK_VECTOR = 15
+const MK_UNKNOWN = 16
+
+// An instruction with registers for all operands: a constant stands in a register of its own.
+struct Step {
+	k int
+	sub int
+	d int
+	a int
+	b int
+	c int
+	x int
+	y int
+	// the number of the first outcome of a condition (cover.lych), or -1
+	point int
+	i ir.Inst
+	group ?Group
+	// what each byte answers to the question asked here last (cover.lych)
+	bytes ?Answers
+}
+
+struct Code {
+	f ir.Func
+	// the steps of the blocks that a run can come to
+	blocks [][]Step
+}
+
+// The constants of the two forms of a loop, from register `at` on.
+struct Constants {
+	at int
+	values []int
+	index map[int]int
+}
+
+fn constants(at int) Constants {
+	return Constants{at: at, index: make(map[int]int)}
+}
+
+fn mc_operand(cs Constants, v int) int {
+	if ir.is_reg(v) { return ir.num(v) }
+	if r := cs.index[v] { return r }
+	r := cs.at + len(cs.values)
+	append(cs.values, v)
+	cs.index[v] = r
+	return r
+}
+
+// The blocks of f from b on, up to those of `out`. `points` are the numbers of outcomes, or nothing.
+fn mc_code(f ir.Func, b int, out []bool, points [][]int, cs Constants) Code {
+	code := Code{f: f, blocks: map(f.blocks, _ => make([]Step, 0))}
+	seen := make([]bool, len(f.blocks))
+	work := [b]
+	while len(work) > 0 {
+		at := pop(work)
+		if seen[at] || out[at] { continue }
+		seen[at] = true
+		insts := f.blocks[at].insts
+		steps := make([]Step, 0)
+		for k, i in insts {
+			s := _step_of(f, i, cs)
+			if len(points) > 0 { s.point = points[at][k] }
+			append(steps, s)
+		}
+		code.blocks[at] = steps
+		ir.succs(insts[len(insts) - 1], work)
+	}
+	return code
+}
+
+fn _step_of(f ir.Func, i ir.Inst, cs Constants) Step {
+	s := Step{k: MK_UNKNOWN, sub: i.sub, d: i.d, x: i.x, y: i.y, point: -1, i: i}
+	op := i.op
+	if op == ir.IR_CALL {
+		if i.sub == ir.OP_VECTOR {
+			s.k = MK_VECTOR
+			s.group = mv_group(f.vecs[i.c], map(i.args or [], a => mc_operand(cs, a)))
+		}
+		return s
+	}
+	if op == ir.IR_JMP {
+		s.k = MK_JMP
+		return s
+	}
+	s.a = mc_operand(cs, i.a)
+	s.b = mc_operand(cs, i.b)
+	s.c = mc_operand(cs, i.c)
+	if op == ir.IR_BR { s.k = MK_BR }
+	if op == ir.IR_MOV { s.k = MK_MOV }
+	if op == ir.IR_UN { s.k = MK_UN }
+	if op == ir.IR_TRAP { s.k = MK_TRAP }
+	if op == ir.IR_LOAD { s.k = [MK_LOAD1, MK_LOAD4, MK_LOAD8][min(i.sub, 2)] }
+	if op == ir.IR_STORE { s.k = [MK_STORE1, MK_STORE4, MK_STORE8][min(i.sub, 2)] }
+	if op == ir.IR_BIN {
+		s.k = MK_BIN
+		if i.sub == ir.IB_ADD { s.k = MK_ADD }
+		if i.sub == ir.IB_FMA { s.k = MK_FMA }
+		if i.sub >= ir.IB_ADDO && i.sub <= ir.IB_MULO {
+			s.k = MK_CHECKED
+			s.sub -= ir.IB_ADDO
+		}
+		if i.sub == ir.IB_MULH || i.sub == ir.IB_DIV || i.sub == ir.IB_REM { s.k = MK_UNKNOWN }
+	}
+	return s
+}
+
+// ---- running ----
 
 fn mc_value(m Machine, v int) int {
 	if ir.is_reg(v) { return m.regs[ir.num(v)] }
@@ -55,100 +179,118 @@ fn mc_value(m Machine, v int) int {
 // Where in the memory n bytes at an address are, or -1.
 fn mc_place(m Machine, p int, n int) int {
 	at := wrapping_sub(p, MC_BASE)
-	if at < 0 || at >= len(m.mem) || m.room[at] < n { return -1 }
+	if at < 0 || at >= len(m.mem) { return -1 }
+	list := m.room[at >> 3]
+	if at < list & 0xFFFFFFFF || at + n > list >> 32 { return -1 }
 	return at
 }
 
-// Runs f from block `b` until a block for which `out` is true.
-fn mc_run(m Machine, f ir.Func, b int, out []bool, limit int) int {
+// Runs a function from block `b` until a block for which `out` is true.
+fn mc_run(m Machine, code Code, b int, out []bool, limit int) int {
 	regs := m.regs
 	head := b
 	turn := -1
-	noted := len(m.points) > 0
+	steps := m.steps
 	while true {
 		if out[b] {
 			m.at = b
+			m.steps = steps
 			return MD_LEFT
 		}
 		if b == head { turn += 1 }
-		at := b
-		for k, i in f.blocks[at].insts {
-			m.steps += 1
-			if m.steps > limit { return MD_ENDLESS }
-			op := i.op
-			if op == ir.IR_BR {
-				yes := ir.eval(i.sub, mc_value(m, i.a), mc_value(m, i.b))
-				if yes { b = i.x } else { b = i.y }
-				if noted && m.points[at][k] >= 0 { append(m.ways, (turn << 24) | (m.points[at][k] + int(yes))) }
-			} else if op == ir.IR_JMP {
-				b = i.x
-			} else if op == ir.IR_CALL && i.sub == ir.OP_VECTOR {
-				how := mv_run(m, f.vecs[i.c], i)
-				if how != MD_LEFT { return how }
-			} else {
-				how := mc_one(m, i)
-				if how != MD_LEFT { return how }
-				if noted && m.points[at][k] >= 0 { append(m.ways, (turn << 24) | (m.points[at][k] + int(regs[i.d] != 0))) }
+		for s in code.blocks[b] {
+			steps += 1
+			if steps > limit {
+				m.steps = steps
+				return MD_ENDLESS
 			}
+			k := s.k
+			if k == MK_BR {
+				yes := ir.eval(s.sub, regs[s.a], regs[s.b])
+				if yes { b = s.x } else { b = s.y }
+				if s.point >= 0 { append(m.ways, (turn << 24) | (s.point + int(yes))) }
+				break
+			}
+			if k == MK_JMP {
+				b = s.x
+				break
+			}
+			if k == MK_VECTOR {
+				m.steps = steps
+				if g := s.group {
+					how := mv_run(m, g, s)
+					if how != MD_LEFT { return how }
+				}
+				steps = m.steps
+				continue
+			}
+			how := mc_step(m, s)
+			if how != MD_LEFT {
+				m.steps = steps
+				return how
+			}
+			if s.point >= 0 { append(m.ways, (turn << 24) | (s.point + int(regs[s.d] != 0))) }
 		}
 	}
 	return MD_UNKNOWN
 }
 
 // The address of a load or store.
-fn mc_address(m Machine, i ir.Inst) int {
-	return wrapping_add(wrapping_add(mc_value(m, i.a), wrapping_mul(mc_value(m, i.b), i.x)), i.y)
+fn mc_address(regs []int, s Step) int {
+	return wrapping_add(wrapping_add(regs[s.a], wrapping_mul(regs[s.b], s.x)), s.y)
 }
 
-// Runs one instruction that leads nowhere else: MD_LEFT when it went well.
-fn mc_one(m Machine, i ir.Inst) int {
+// Does one step that leads nowhere else: MD_LEFT when it went well.
+fn mc_step(m Machine, s Step) int {
 	regs := m.regs
-	op := i.op
-	if op == ir.IR_MOV {
-		regs[i.d] = mc_value(m, i.a)
-	} else if op == ir.IR_BIN {
-		x := mc_value(m, i.a)
-		y := mc_value(m, i.b)
-		s := i.sub
-		if s >= ir.IB_ADDO && s <= ir.IB_MULO {
-			if mc_over(s, x, y) {
-				m.at = i.x
-				m.what = MC_OVERFLOW
-				return MD_STOPPED
-			}
-			s -= ir.IB_ADDO
-		}
-		if s == ir.IB_FMA {
-			regs[i.d] = mc_fma(x, y, mc_value(m, i.c))
-			return MD_LEFT
-		}
-		if s == ir.IB_MULH || s == ir.IB_DIV || s == ir.IB_REM { return MD_UNKNOWN }
-		regs[i.d] = mc_binary(s, i.x, x, y)
-	} else if op == ir.IR_LOAD || op == ir.IR_STORE {
+	k := s.k
+	if k == MK_ADD {
+		regs[s.d] = wrapping_add(regs[s.a], regs[s.b])
+		return MD_LEFT
+	}
+	if k <= MK_STORE4 {
 		n := 8
-		if i.sub == ir.IS_B1 { n = 1 }
-		if i.sub == ir.IS_D4 { n = 4 }
-		p := mc_address(m, i)
-		at := mc_place(m, p, n)
+		if k == MK_LOAD1 || k == MK_STORE1 { n = 1 } else if k == MK_LOAD4 || k == MK_STORE4 { n = 4 }
+		at := mc_place(m, mc_address(regs, s), n)
 		if at < 0 { return MD_OUTSIDE }
-		if op == ir.IR_STORE {
-			v := mc_value(m, i.c)
-			if n == 1 { m.mem[at] = byte(v & 255) } else if n == 4 { mem_put32(m.mem, at, v) } else { mem_put64(m.mem, at, v) }
-		} else if n == 1 {
-			regs[i.d] = int(m.mem[at])
-		} else if n == 4 {
-			regs[i.d] = (mem_get32(m.mem, at) << 32) >> 32
+		if k == MK_LOAD1 {
+			regs[s.d] = int(m.mem[at])
+		} else if k == MK_LOAD8 {
+			regs[s.d] = mem_get64(m.mem, at)
+		} else if k == MK_STORE1 {
+			m.mem[at] = byte(regs[s.c] & 255)
+		} else if k == MK_STORE8 {
+			mem_put64(m.mem, at, regs[s.c])
+		} else if k == MK_LOAD4 {
+			regs[s.d] = (mem_get32(m.mem, at) << 32) >> 32
 		} else {
-			regs[i.d] = mem_get64(m.mem, at)
+			mem_put32(m.mem, at, regs[s.c])
 		}
-	} else if op == ir.IR_UN {
-		regs[i.d] = mc_unary(i.sub, mc_value(m, i.a))
-	} else if op == ir.IR_TRAP {
-		if ir.eval(i.sub, mc_value(m, i.a), mc_value(m, i.b)) {
-			m.at = i.y
-			m.what = i.x
+		return MD_LEFT
+	}
+	if k == MK_BIN {
+		regs[s.d] = mc_binary(s.sub, s.x, regs[s.a], regs[s.b])
+	} else if k == MK_MOV {
+		regs[s.d] = regs[s.a]
+	} else if k == MK_CHECKED {
+		x := regs[s.a]
+		y := regs[s.b]
+		if mc_over(s.sub + ir.IB_ADDO, x, y) {
+			m.at = s.x
+			m.what = MC_OVERFLOW
 			return MD_STOPPED
 		}
+		regs[s.d] = mc_binary(s.sub, s.x, x, y)
+	} else if k == MK_TRAP {
+		if ir.eval(s.sub, regs[s.a], regs[s.b]) {
+			m.at = s.y
+			m.what = s.x
+			return MD_STOPPED
+		}
+	} else if k == MK_UN {
+		regs[s.d] = mc_unary(s.sub, regs[s.a])
+	} else if k == MK_FMA {
+		regs[s.d] = mc_fma(regs[s.a], regs[s.b], regs[s.c])
 	} else {
 		return MD_UNKNOWN
 	}
