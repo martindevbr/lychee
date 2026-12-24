@@ -84,6 +84,7 @@ An item is {"id": 1, "name": "bolt", "qty": 3}. All answers with a body are JSON
 
 
 import more
+import tries
 FIRST = list(TASKS)
 TASKS.update(more.TASKS)
 # Tasks that begin with a program: a folder here with main.lych and main.py.
@@ -349,6 +350,7 @@ def session(lang, task, rep, model, keep):
     # the background woke the session again.
     u = lambda k: sum(m.get(k) or 0 for m in end["modelUsage"].values())
     row.update(turns=end["num_turns"], calls=calls, failed_calls=failed, seconds=round(time.time() - t0), out=u("outputTokens"), think=u("thinkingTokens"), new=u("inputTokens") + u("cacheCreationInputTokens"), cached=u("cacheReadInputTokens"), usd=round(end["total_cost_usd"], 5), result=end.get("subtype"))
+    row["errors"] = tries.errors(p.stdout.decode("utf-8", "replace"))
     main = os.path.join(work, "main." + ext)
     row["bad"] = ["no program"]
     if os.path.exists(main):

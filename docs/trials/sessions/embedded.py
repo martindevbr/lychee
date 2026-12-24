@@ -18,6 +18,7 @@ import tempfile
 import time
 
 import run
+import tries
 
 HERE = run.HERE
 NOTE = """
@@ -388,6 +389,7 @@ def session(task, rep, model, effort):
         return {**row, "error": (p.stderr or p.stdout).decode("utf-8", "replace")[-300:]}
     u = lambda k: sum(m.get(k) or 0 for m in end["modelUsage"].values())
     row.update(turns=end["num_turns"], calls=calls, failed_calls=failed, seconds=round(time.time() - t0), out=u("outputTokens"), think=u("thinkingTokens"), new=u("inputTokens") + u("cacheCreationInputTokens"), cached=u("cacheReadInputTokens"), usd=round(end["total_cost_usd"], 5), result=end.get("subtype"))
+    row["errors"] = tries.errors(p.stdout.decode("utf-8", "replace"))
     main, row["bad"] = os.path.join(work, "main.lych"), ["no program"]
     if os.path.exists(main):
         import tiktoken

@@ -92,7 +92,7 @@ What the sessions ran into:
 
 ## Whole sessions with hidden tests
 
-[sessions/run.py](sessions/run.py) runs whole sessions in both languages without the instructions of a larger harness and judges the programs with tests the session never saw. [sessions/results.jsonl](sessions/results.jsonl) has a row per session, [sessions/table.py](sessions/table.py) summarizes them, and [MEASUREMENTS.md](../measurements/models.md#whole-sessions-of-a-model) explains the result. It corrects the session totals of the sets above.
+[sessions/run.py](sessions/run.py) runs whole sessions in both languages without the instructions of a larger harness and judges the programs with tests the session never saw. [sessions/results.jsonl](sessions/results.jsonl) has a row per session, [sessions/table.py](sessions/table.py) summarizes them, and [MEASUREMENTS.md](../measurements/models.md#whole-sessions-of-a-model) explains the result. It corrects the session totals of the sets above. Each row keeps the compile errors of every failed try, with the line of the program; [sessions/tries.py](sessions/tries.py) lists and counts them.
 
 ## Whole sessions with the skill (0.12)
 
