@@ -68,6 +68,20 @@ BREAKS = {
     "fate": ("db_log", "	__db_fate = __DB_STANDS\n", "	__db_fate = __DB_NOTHING\n"),
 }
 
+# For RULES, behind std/db_again.
+CLOCK = '''
+// A clock of the test for the waits of std/db_again: what it was set to, or the real one when that is 0.
+fn db_set_clock(ms int) { __set_shared(__proc_block() + 3272, ms) }
+fn __db_clock() int {
+	set := __get_shared(__proc_block() + 3272)
+	if set != 0 { return set }
+	return time_ms()
+}
+fn db_back_least() int { return __DB_BACK_LEAST }
+// How often a thread that closes a database gave up waiting for a reader, after 10 s.
+fn db_gave_up() int { return __get_shared(__proc_block() + 3280) }
+'''
+
 # For --group: the thread that writes waits until so many requests are in the group, and then something fails at the
 # n-th place of its commit, and nowhere else. In shared words behind those of db_fail_at: the kind, n, how many
 # requests, and how many such places the commit had.
@@ -415,18 +429,20 @@ fn main() ! {
 	spawn(after_done, p)
 	spawn(two_at_once, p)
 	from := time_ms()
-	while (db_word(2) == 0 || db_word(3) == 0) && time_ms() - from < 5000 { sleep(5) }
+	while (db_word(2) == 0 || db_word(3) == 0) && time_ms() - from < 60000 { sleep(5) }
 	if db_word(2) != 4 || db_word(3) != 4 {
 		println("WRONG two databases in two orders: ${db_word(2)} ${db_word(3)}\nrules, 1 wrong")
 		exit(1)
 	}
 	for i in 0..4 { db_set_word(i, 0) }
 	from = time_ms()
+	gave_up := db_gave_up()
 	spawn(ends_one, p.db, p.other, 0)
 	spawn(ends_one, p.other, p.db, 1)
-	while (db_word(2) == 0 || db_word(3) == 0) && time_ms() - from < 15000 { sleep(5) }
-	if time_ms() - from > 5000 {
-		println("WRONG two databases that end at once: ${time_ms() - from} ms")
+	while (db_word(2) == 0 || db_word(3) == 0) && time_ms() - from < 60000 { sleep(5) }
+	// Each thread reads what the other one closes: who waits for the other waits in vain.
+	if db_word(2) == 0 || db_word(3) == 0 || db_gave_up() != gave_up {
+		println("WRONG two databases that end at once: ${db_word(2)} ${db_word(3)}, ${db_gave_up() - gave_up} waited in vain")
 		bad += 1
 	}
 	for i in 0..4 { db_set_word(i, 0) }
@@ -448,24 +464,32 @@ fn main() ! {
 	spawn(opens, path)
 	db_late_closer(block)
 	from = time_ms()
-	while db_word(2) == 0 && time_ms() - from < 3000 { sleep(1) }
+	while db_word(2) == 0 && time_ms() - from < 30000 { sleep(1) }
 	if db_word(2) == 0 {
 		println("WRONG db_open waits for the turn of a database that is over")
 		bad += 1
 	}
 	// The disk closes two databases, three times: each comes back at once, twice, and then waits, whatever the
-	// other one does.
+	// other one does. The clock stands still meanwhile, for a busy machine takes longer than such a wait.
 	one := db_open("${path}-one")?
 	two := db_open("${path}-two")?
 	db_get(one, "a")
 	db_get(two, "a")
+	now := time_ms()
+	db_set_clock(now)
 	came := ""
 	for i in 0..3 {
 		db_end(one)
 		db_end(two)
 		came = "${came}${db_back(one)}${db_back(two)}"
 	}
-	if came != "000011" {
+	// Until the last ms of the wait, and not longer.
+	db_set_clock(now + db_back_least() - 1)
+	came = "${came} ${db_back(one)}${db_back(two)}"
+	db_set_clock(now + db_back_least())
+	came = "${came} ${db_back(one)}${db_back(two)}"
+	db_set_clock(0)
+	if came != "000011 11 00" {
 		println("WRONG two databases that come back: ${came}")
 		bad += 1
 	}
@@ -547,6 +571,11 @@ def many_std(tmp, broken, tight=False, errors=False):
             db_threads.change(std, "db_again", "const __DB_BACK_MOST = 60000", "const __DB_BACK_MOST = 40")
     if not errors:
         db_threads.change(std, "db", "fn db_ask_to_stop()", "fn db_walked() str { return \"\" }\nfn db_ask_to_stop()")
+    db_threads.change(std, "db_again", "	now := time_ms()\n", "	now := __db_clock()\n")
+    db_threads.change(std, "db_again", "max(time_ms(), 1)", "max(__db_clock(), 1)")
+    with open(os.path.join(std, "db_again.lych"), "a", encoding="utf-8", newline="\n") as f:
+        f.write(CLOCK)
+    db_threads.change(std, "db_aside", "		__st(s + __DB_S_KEPT, 1)\n", "		__st(s + __DB_S_KEPT, 1)\n		if end != 0 { __xadd(__proc_block() + 3280, 1) }\n")
     db_threads.change(std, "web_many", "fn __web_commit(ok bool) int {\n", "fn __web_commit0(ok bool) int {\n")
     db_threads.change(std, "web_many", "if ok && __ld(first) != 0 && len(group)", "if ok && (__ld(first) != 0 || __db_more_come(first, len(group))) && len(group)")
     # The thread that writes gives over to a new one after a few runtime errors.
@@ -1336,6 +1365,7 @@ def main():
     ap.add_argument("--disk", choices=["refuses", "is full", "breaks"], help="with --errors: each time the disk refuses everything for some seconds, or is full (Linux), or breaks at each step of one request")
     ap.add_argument("--group", action="store_true", help="with --errors: requests that share a commit, which fails at each of its places")
     ap.add_argument("--kind", type=int, choices=range(1, 7), help="with --errors: only this kind of error")
+    ap.add_argument("--rules", type=int, default=0, help="only the cases of the rule, so many times; with the limits of --errors when that is given too")
     ap.add_argument("--errors", type=int, default=0, help="so many errors in one long run")
     a = ap.parse_args()
     children.end_with_me()
@@ -1354,13 +1384,25 @@ def main():
         src, exe = os.path.join(tmp, "rules.lych"), os.path.join(tmp, "rules" + EXE)
         open(src, "w", newline="\n").write(RULES)
         subprocess.run([LYCHEE, "build", src, "-o", exe], env=env, check=True, stdout=subprocess.DEVNULL)
-        try:
-            r = subprocess.run([exe, os.path.join(tmp, "r")], capture_output=True, text=True, timeout=120)
-            said = r.stdout + r.stderr[-1000:]
-        except subprocess.TimeoutExpired:
-            said = "no end"
-        print(said.strip())
-        if "rules, 0 wrong" not in said:
+        told = []
+        for k in range(a.rules or 1):
+            d = tempfile.mkdtemp(dir=tmp)
+            try:
+                r = subprocess.run([exe, os.path.join(d, "r")], capture_output=True, text=True, timeout=120)
+                said = r.stdout + r.stderr[-1000:]
+                if r.returncode != 0:
+                    said += "\nWRONG the rules ended with %s" % r.returncode
+            except subprocess.TimeoutExpired as e:
+                text = e.stdout.decode("utf-8", "replace") if isinstance(e.stdout, bytes) else e.stdout or ""
+                said = text + "\nWRONG the rules have no end after 120 s"
+            shutil.rmtree(d, ignore_errors=True)
+            print(said.strip())
+            if "rules, 0 wrong" not in said or "WRONG" in said:
+                told.append("run %d: %s" % (k + 1, "; ".join(x for x in said.split("\n") if x.startswith("WRONG")) or said.strip()[-300:]))
+        if a.rules:
+            print("\n".join(told + ["%d runs of the rules, %d wrong" % (a.rules, len(told))]))
+            return 1 if told else 0
+        if told:
             bad += 1
             if a.broken:
                 return 1
@@ -1370,12 +1412,12 @@ def main():
         for seed in range(a.first, a.first + a.seeds) if a.errors else []:
             t = time.time()
             run, wrong, said, ends, walked = errors(os.environ.get("SMALL_DISK") or tmp, exe, seed, a)
-            told = {}
+            seen = {}
             for x in said.split("\n"):
                 m = re.search(r"(another thread writes|injected|stack overflow|cannot [a-z]+|database used after|answered 500|transaction of the database open)", x)
                 if m:
-                    told[m.group(1)] = told.get(m.group(1), 0) + 1
-            print("seed %d: %s, %d errors in %d s, %d requests, %d pages compared, started again %d times, databases opened again %d times; %s" % (seed, "ok" if not wrong else "%d WRONG: %s" % (len(wrong), "; ".join(wrong[:4])[:900]), a.errors, time.time() - t, len(run.sent), len(run.seen), ends, said.count("and is open again"), sorted(told.items())))
+                    seen[m.group(1)] = seen.get(m.group(1), 0) + 1
+            print("seed %d: %s, %d errors in %d s, %d requests, %d pages compared, started again %d times, databases opened again %d times; %s" % (seed, "ok" if not wrong else "%d WRONG: %s" % (len(wrong), "; ".join(wrong[:4])[:900]), a.errors, time.time() - t, len(run.sent), len(run.seen), ends, said.count("and is open again"), sorted(seen.items())))
             bad += bool(wrong)
             if wrong:
                 print("  server: " + said[-700:].replace("\n", " | "))
@@ -1418,6 +1460,9 @@ def main():
         print("the network of this machine: %d connections were tried again, and %d were reset" % (Conn.again, Conn.reset))
     if empty:
         print("%d were killed before the first page" % empty)
+    # Last, because who runs many tests shows only the end of each.
+    for x in told:
+        print("the rules, " + x)
     print("%d seeds, %d wrong" % (a.seeds, bad))
     return 1 if bad else 0
 
