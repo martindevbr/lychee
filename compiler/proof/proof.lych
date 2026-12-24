@@ -124,15 +124,21 @@ fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loop
 		if e >= 0 && e != entry { new_outs[e] = true }
 	}
 	s := inputs(facts(old, l.inside, l.head), living, size, floats)
-	if small := smaller(old, new, l.inside, s.known, large_limits(s), size) {
-		old = sm_function(small, old)
-		new = sm_function(small, new)
-		s = inputs(facts(old, l.inside, l.head), living, size, floats)
+	run := (f ir.Func, g ir.Func) => _Run{old: f, new: g, living: living, head: l.head, entry: entry, entries: entries, loops: loops, outs: outs, new_outs: new_outs, floats: floats, cover: cover(f, l.inside, l.head)}
+	if small := smaller(old, new, l.inside, s.known, large_limits(s), starts_of(s), ends_of(s), size) {
+		f := sm_function(small, old)
+		wrong := _tried(run(f, sm_function(small, new)), inputs(facts(f, l.inside, l.head), living, size, floats))
+		// When the smaller numbers leave too few turns for the vectors, the loop runs with the numbers that it has.
+		if find(wrong, " inputs ") < 0 && !starts_with(wrong, CV_NONE) { return wrong }
 	}
-	r := _Run{old: old, new: new, living: living, head: l.head, entry: entry, entries: entries, loops: loops, outs: outs, new_outs: new_outs, floats: floats, cover: cover(old, l.inside, l.head)}
+	return _tried(run(old, new), s)
+}
+
+// Compares the two forms on inputs until enough has been seen: "" or what is wrong.
+fn _tried(r _Run, s Inputs) str {
 	// Words take part in less that can go wrong: no value is one of 256.
 	enough := PR_ENOUGH
-	if size == 8 { enough = PR_WORDS }
+	if s.size == 8 { enough = PR_WORDS }
 	tried := 0
 	fits := 0
 	while (tried < PR_TRIES || (len(s.good) > 0 && tried < 3 * PR_TRIES)) && (r.runs < enough + planned(s) || r.used < PR_LEAST || len(s.good) < PR_KINDS) {

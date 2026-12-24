@@ -43,17 +43,24 @@ fn unroll(f ir.Func) bool {
 	return changed
 }
 
-// The one block that leads into the loop of block b with its test in block `at`, or -1.
+// The one block that leads into the loop of block b with its test in block `at`, or -1. A loop with vectors over
+// bytes in front has more ways in: then it is the one for few turns, and the others lead to the loop as before.
 fn _way_in(f ir.Func, b int, at int, n int) int {
 	before := -1
+	few := -1
 	for p in 0..n {
 		last := op_last(f.blocks[p])
 		if p == b || p == at || (last.op != ir.IR_JMP && last.op != ir.IR_BR) { continue }
 		if last.x == b && at != b { return -1 }
 		if last.x != at && (last.op == ir.IR_JMP || (last.y != at && last.y != b)) { continue }
-		if before >= 0 || last.x == last.y || (last.op == ir.IR_BR && last.y == b && at != b) { return -1 }
+		if last.op == ir.IR_BR && last.sub == ir.CC_LT && last.x == at && last.y != at && last.y != b && (last.b == BY_LEAST || last.b == BY_LEAST_STOP || last.b == BY_LEAST_HANDS) && b != p {
+			few = p
+			continue
+		}
+		if few < 0 && before >= 0 || last.x == last.y || (last.op == ir.IR_BR && last.y == b && at != b) { return -1 }
 		before = p
 	}
+	if few >= 0 { return few }
 	return before
 }
 

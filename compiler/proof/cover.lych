@@ -21,6 +21,7 @@ const CV_ALWAYS = 12
 // And so many for all outcomes of a loop at least.
 const CV_ALL = 48
 const CV_CHAIN = 8
+const CV_NONE = "the vectors made no turn"
 // Turns of an input that are looked at.
 const CV_TURNS = 400
 
@@ -177,7 +178,7 @@ fn cv_missing(c Cover) str {
 		if o.free || o.seen > 0 || (o.hit == 0 && o.never >= CV_NEVER) { continue }
 		word := "no"
 		if o.yes { word = "yes" }
-		return "the vectors made no turn in which the condition at v${c.f.blocks[o.b].insts[o.at].d} in b${o.b} said ${word}"
+		return "${CV_NONE} in which the condition at v${c.f.blocks[o.b].insts[o.at].d} in b${o.b} said ${word}"
 	}
 	return ""
 }

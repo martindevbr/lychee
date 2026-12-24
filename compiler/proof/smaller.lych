@@ -34,8 +34,9 @@ fn sm_large(v int) bool {
 }
 
 // The numbers of a function that may become smaller, or none when one of them is more than a number to
-// compare. `limits` are those that something else than a place is compared with.
-fn smaller(old ir.Func, new ir.Func, inside []bool, known []Known, limits []int, size int) ?Smaller {
+// compare. `limits` are those that something else than a place is compared with, `starts` those that places
+// begin with, `ends` those that ends are made of. A start that stays as it is must stay below the ends.
+fn smaller(old ir.Func, new ir.Func, inside []bool, known []Known, limits []int, starts []int, ends []int, size int) ?Smaller {
 	found := make([]int, 0)
 	fixed := make([]int, 0)
 	for b, blk in new.blocks {
@@ -60,12 +61,18 @@ fn smaller(old ir.Func, new ir.Func, inside []bool, known []Known, limits []int,
 			}
 		}
 	}
+	next := SM_END
+	for v in ends {
+		if sm_large(v) { append(found, abs(v)) }
+	}
+	for v in starts {
+		if sm_large(v) { append(found, abs(v)) } else if v < SM_FROM { next = max(next, v + SM_END) }
+	}
 	if len(found) == 0 { return none }
 	_in_order(found)
 	out := Smaller{size: size}
 	low := found[0]
 	high := low
-	next := SM_END
 	append(found, SM_TO + SM_NEAR + 1)
 	for v in found[1..] {
 		if v - high <= SM_NEAR {

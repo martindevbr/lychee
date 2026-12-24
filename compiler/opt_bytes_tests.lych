@@ -78,6 +78,15 @@ test "a loop with an early end reads lists only, and first makes some turns alon
 	assert !_made([[_byte(4, 0, 0), _put(1, 0, ot_reg(4)), _byte(5, 0, 1), _put(1, 0, ot_reg(5)), ot_br(ir.CC_EQ, ot_reg(4), 0, 4, 2)]])
 }
 
+test "the loop behind the vectors takes four turns at a time when there are few" {
+	// out[i] = x + 1, in one block with the counting: the vectors and their questions lead to its test as well.
+	next := _loop([[_byte(4, 0, 0), ot_bin(ir.IB_ADD, 5, ot_reg(4), 1), _put(1, 0, ot_reg(5)), ot_bin(ir.IB_ADD, 3, ot_reg(3), 1), ot_jmp(3)]], false)
+	remove(next.blocks[0].insts, 1)
+	assert opt.byte_loops(next, opt.Paths{}, opt.Check{})
+	n := len(next.blocks)
+	assert opt.unroll(next) && len(next.blocks) == n + 4
+}
+
 test "an index that the loop checks ends the vectors before the length" {
 	stop := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(3), b: ot_reg(8), x: 1, y: 1}
 	f := _loop([[_byte(4, 0, 0), stop, _put(1, 0, ot_reg(4)), ot_jmp(2)]], false)

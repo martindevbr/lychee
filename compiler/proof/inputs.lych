@@ -48,6 +48,8 @@ struct Inputs {
 	ends []bool
 	// those of them that a choice can set
 	last_ends []int
+	// how far from the start of a list places begin, or how much shorter than it they end
+	aside int
 	// what goes into a checked sum, and the roots of that
 	summed []int
 	lessened []int
@@ -148,6 +150,11 @@ fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 		if lives(living, x.head, r) { append(s.alive, r) }
 	}
 	_note_ends(s)
+	for some in [starts_of(s), ends_of(s)] {
+		for v in some {
+			if abs(v) >= 40 && abs(v) <= 1000 { s.aside = max(s.aside, abs(v)) }
+		}
+	}
 	_compared(s)
 	_pairs(s)
 	_plans(s)
@@ -260,6 +267,8 @@ fn _elements(s Inputs, r int, depth int) bool {
 // A number for which `it cc b` holds, where there is one.
 fn _such(s Inputs, cc int, b int) int {
 	far := [0, 0, 1, dice(s, 40)][dice(s, 4)]
+	// Turns enough for a loop that asks for many before its vectors.
+	if _toss(s, 5) == 0 { far = 48 + _toss(s, 64) }
 	if cc == ir.CC_EQ { return b }
 	if b > 1000 && dice(s, 4) != 0 && ir.eval(cc, 0, b) { return one_of(s, s.lens) }
 	if cc == ir.CC_NE { return wrapping_add(b, 1 + dice(s, 9)) }
@@ -490,6 +499,7 @@ fn _made(s Inputs, n int) ?Machine {
 	// Longer ones for a loop that looks far ahead or begins far behind the start.
 	if dice(s, 8) == 0 { usual = most + dice(s, 2 * most) }
 	if s.pair >= 0 && !s.over { usual = most / 16 * 4 * (2 + dice(s, 3)) + int(dice(s, 4) == 0) }
+	if s.aside > 0 && _toss(s, 3) != 0 { usual += s.aside }
 	s.lens = [usual, usual, usual, usual, max(usual - dice(s, 20), 0), dice(s, most)]
 	if s.longest > 0 { s.lens = make([]int, 6, s.longest) }
 	// Most choices fail at something that is known; then one side of it is chosen again.

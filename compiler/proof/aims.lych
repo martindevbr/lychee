@@ -90,6 +90,43 @@ fn large_limits(s Inputs) []int {
 	return out
 }
 
+// The numbers that places begin with, before the loop, or that they are made of there.
+fn starts_of(s Inputs) []int {
+	return _numbers_of(s, s.places[..])
+}
+
+// The numbers that ends are made of: len(xs) - 5000.
+fn ends_of(s Inputs) []int {
+	of := make([]int, 0)
+	for r, yes in s.ends {
+		if yes { append(of, r) }
+	}
+	return _numbers_of(s, of)
+}
+
+// The numbers that go into registers before the loop.
+fn _numbers_of(s Inputs, of []int) []int {
+	out := make([]int, 0)
+	next := 0
+	while next < len(of) && len(of) < 40 {
+		r := of[next]
+		next += 1
+		for b, blk in s.x.f.blocks {
+			if s.x.inside[b] { continue }
+			for i in blk.insts {
+				if i.d != r || (i.op != ir.IR_MOV && i.op != ir.IR_BIN) { continue }
+				if i.op == ir.IR_BIN && i.sub != ir.IB_ADD && i.sub != ir.IB_SUB && i.sub != ir.IB_ADDO && i.sub != ir.IB_SUBO && i.sub != ir.IB_MIN && i.sub != ir.IB_MAX { continue }
+				some := [i.a]
+				if i.op == ir.IR_BIN { append(some, i.b) }
+				for v in some {
+					if !ir.is_reg(v) { append(out, v) } else if !contains(of, ir.num(v)) { append(of, ir.num(v)) }
+				}
+			}
+		}
+	}
+	return out
+}
+
 // How many inputs are not left to chance.
 fn planned(s Inputs) int {
 	return pairs(s) + len(s.plans)
