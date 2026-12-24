@@ -54,3 +54,15 @@ test "another optional" {
 	f := m["q"] or m["r"] or none
 	assert f == none
 }
+fn odd(x float, n int) !float {
+	if n % 2 == 0 { fail "even" }
+	return x
+}
+
+fn first(n int) !?float { return none }
+
+test "the type that was expected ends with the value" {
+	var v ?float = first(1) or (odd(1.5, 1) or none)
+	assert v == none
+	assert (if v == none { true } else { false })
+}

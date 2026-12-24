@@ -347,6 +347,8 @@ class Values:
             return self.branches(t, d, sc, known)
         if k in PLAIN:
             return getattr(self, k)(d, sc)
+        if k == "list" and r.randrange(12) == 0:
+            return X(t, ["append(", self.ex(t, d - 1, sc, known), "[..], ", self.ex(t, d - 1, sc, known), "...)"], z)
         if k == "list":
             return self.list(t, d, sc, known)
         if t[:3] == ("n", "kit", "Box") and r.randrange(2):

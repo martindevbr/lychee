@@ -430,7 +430,7 @@ class Gen:
             elif k == 2:
                 out.append(f"{t}if len({l}) > 0 {{ {l}[{r.randrange(4)} % len({l})] = {n} }}")
             elif k == 3:
-                out.append(f"{t}grow({l}, {n})")
+                out.append(f"{t}{r.choice([f'grow({l}, {n})', f'grow({l}, {n})', f'if len({l}) < 9 {{ append({l}, {self.lst()}...) }}', f'append({l}, keep(b)[..min(1, len(b))]...)'])}")
             elif k == 4:
                 out.append(f"{t}{r.choice(['a = b', 'b = a', 'h.xs = a', 'a = h.xs', 'a = keep(b)', 'b = nodes(4, 3)', f'a = a[..]', 'h.xs = b' if self.captures else f'h = H{{xs: b, last: none, top: {n}}}', 'sort_by(a, x => 0 - x.v)'])}")
             elif k == 5:

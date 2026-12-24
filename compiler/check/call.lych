@@ -72,8 +72,31 @@ fn append_many(c Ck, args []tree.TE, pos int) tree.TE {
 			else { return ck_bad(pos) }
 		}
 	}
-	us := [U{k: UDone(xs), pos: pos}, U{k: UDone(te_at(tree.TeList(more), xs.ty, pos)), pos: pos}]
-	return generic_call(c, "__append_all", us, [xs, te_at(tree.TeList(more), xs.ty, pos)], [false, false], pos, false, -1, [])
+	return _append_list(c, xs, te_at(tree.TeList(more), xs.ty, pos), pos)
+}
+
+// `append(xs, ys...)`
+fn append_all(c Ck, us []U, pos int) tree.TE {
+	if len(us) != 2 {
+		error(c, pos, "E013", "`append` takes one list with `...`, got ${len(us) - 1} values", "write one call for each: `append(xs, ys...)`")
+		return ck_bad(pos)
+	}
+	xs := ck_expr(c, us[0])
+	c.expect = xs.ty
+	ys := ck_expr(c, us[1])
+	keeps_const(c, us[0], xs, pos)
+	return _append_list(c, xs, ys, pos)
+}
+
+fn _append_list(c Ck, xs tree.TE, ys tree.TE, pos int) tree.TE {
+	if !tree.tt_is_list(c.tt, xs.ty) { return call(c, "append", [xs, ys], pos, false) }
+	if ys.ty != xs.ty && ys.ty != tree.TY_EMPTY {
+		ck_want(c, ys, xs.ty, "list before `...`")
+		return ck_bad(pos)
+	}
+	if ys.ty == tree.TY_EMPTY { ys = te_at(tree.TeList([]), xs.ty, pos) }
+	us := [U{k: UDone(xs), pos: pos}, U{k: UDone(ys), pos: pos}]
+	return generic_call(c, "__append_all", us, [xs, ys], [false, false], pos, false, -1, [])
 }
 
 // `pop(xs)`: the last element, which leaves the list.
@@ -105,6 +128,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		name = "append"
 	} else if n == 2 && (name == "add" || name == "push_back") && tree.tt_is_list(tt, first) && !known {
 		name = "append"
+	} else if n == 2 && contains(["extend", "append_all", "add_all", "addAll", "push_all"], name) && tree.tt_is_list(tt, first) && !known {
+		return _append_list(c, args[0], args[1], pos)
 	} else if n == 1 && (name == "length" || name == "size" || name == "count") && (first == tree.TY_STR || tree.tt_is_list(tt, first) || tree.tt_is_map(tt, first)) && !known {
 		name = "len"
 	} else if n == 1 && (name == "to_string" || name == "toString" || name == "to_str" || name == "string") && !known {
@@ -198,6 +223,10 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		t := xs.ty
 		if tree.tt_is_list(tt, t) {
 			v = lit_to_float(c, v, tt.a[t])
+			if v.ty == t && t != tt.a[t] {
+				error(c, v.pos, "E012", "appended value: expected ${show(c, tt.a[t])}, got ${show(c, t)}", "to add all items of a list write `append(xs, ys...)`")
+				return ck_bad(pos)
+			}
 			ck_want(c, v, tt.a[t], "appended value")
 			return te_call(list_fn(c, "__append", tt.a[t]), [xs, v], t, pos)
 		}

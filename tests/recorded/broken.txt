@@ -625,7 +625,7 @@ t.lych:4:9 E011 unknown function 'min_capacity' | fix: define it with `fn`, or i
 t.lych:5:9 E011 unknown function 'min_capacity' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:6:9 E011 unknown function 'w' | fix: 'w' is a variable, not a function
 t.lych:10:20 E012 return value: expected []byte, got int
-t.lych:11:20 E012 '+' does not join lists | fix: add the items to a list: `out := fib(n - 1)[..]`, then `for x in fib(n - 2) { append(out, x) }`
+t.lych:11:20 E012 '+' does not join lists | fix: write `append(fib(n - 1)[..], fib(n - 2)...)`, a new list of both
 === 1 "test \"int of a float drops the fraction and stops outside the int range\" {\n\tassert int(2.7) == 2 && int(-2.7) == -2\n\tassert to_int(-9223372036854775808.0) == Nothing()\n\tassert to_int(9223372036854774784.0) == 9223372036854774784\n\tfor k in 0..6 { assert mini(int_of_big, k) == \"integer overflow\" }\n}\n\nenum Maybe[Nothing] {\n\tNothing\n\tJust(T)\n}\n\n// Instances of generic types get their type ids after the check; the copies must use them.\n"
 t.lych:8:1 E014 unknown type 'T' | fix: define `struct T { ... }`
 t.lych:3:9 E011 unknown function 'to_int' | fix: use `parse_int(s)?`
@@ -2107,7 +2107,7 @@ t.lych:1:1 E014 unknown type 'Shape' | fix: define `struct Shape { ... }`
 t.lych:3:24 E012 return value: expected str, got []int
 t.lych:4:23 E012 return value: expected str, got Shape
 === 1 "fn add(xs []int, v int) {\n\tappend(xs, xs)\n}\n\n"
-t.lych:2:13 E012 appended value: expected int, got []int
+t.lych:2:13 E012 appended value: expected int, got []int | fix: to add all items of a list write `append(xs, ys...)`
 === 1 "fn before(a Summary, b Summary) bool {\n\tif a.total != b.total { return a.total > b.total }\n\treturn a.customer < b.customer\n}\n\nfn by_name_desc(a total, b User) bool {\n\treturn a.name > b.name\n}\n\n"
 t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:6:1 E014 unknown type 'total' | fix: define `struct total { ... }`

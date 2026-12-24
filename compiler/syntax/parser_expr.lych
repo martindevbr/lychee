@@ -133,7 +133,7 @@ fn postfix(p Parser) !Expr {
 				if enum_prefix(p, e, name) {
 					note := recv_note(p, e, 2, name)
 					drop(p, e)
-					c := px_args(p)?
+					c := px_args(p, "")?
 					c.name = name
 					e = node(p, t, ExCall(c))
 					p.notes[e.id] = note
@@ -152,7 +152,7 @@ fn postfix(p Parser) !Expr {
 						else { break }
 					}
 				}
-				c := px_args(p)?
+				c := px_args(p, name)?
 				args := [recv]
 				for a in c.args { append(args, a) }
 				c.args = args
@@ -183,7 +183,7 @@ fn postfix(p Parser) !Expr {
 				}
 				expect_sym(p, "]")?
 				expect_sym(p, "(")?
-				c := px_args(p)?
+				c := px_args(p, "")?
 				c.name = "${alias}.${name}"
 				c.targs = targs
 				e = node(p, t, ExCall(c))
@@ -225,7 +225,7 @@ fn postfix(p Parser) !Expr {
 			// `fs[0](x)`, `f(x)(y)`: a call of the value on the left, which is kept as the
 			// first argument of a call without a name.
 			next(p)
-			c := px_args(p)?
+			c := px_args(p, "")?
 			args := [e]
 			for a in c.args { append(args, a) }
 			c.args = args
@@ -284,13 +284,21 @@ fn px_index(p Parser, obj Expr, t Tok) !Expr {
 }
 
 // Call arguments after '(' up to and including ')'. The name is set by the caller.
-fn px_args(p Parser) !Call {
+fn px_args(p Parser, name str) !Call {
 	saved := p.no_struct
 	p.no_struct = false
 	c := Call{name: "", args: make([]Expr, 0), lay: items_new(p), method: false}
 	while !at_sym(p, ')') {
 		item_start(p, c.lay)
 		append(c.args, expr(p)?)
+		if _three_dots(p) {
+			if name != "append" && name != "push" { fail px_fail(p, "`...` is only for `append(xs, ys...)`", "a function takes the list itself: leave the dots out") }
+			next(p)
+			next(p)
+			c.all = true
+			eat_at(p, ',')
+			break
+		}
 		if !eat_at(p, ',') { break }
 	}
 	if at_sym(p, ')') { items_close(p, c.lay) }
@@ -299,8 +307,13 @@ fn px_args(p Parser) !Call {
 	return c
 }
 
+fn _three_dots(p Parser) bool {
+	return is_sym(p, "..") && peek_at(p, 1).sym == '.' && peek_at(p, 1).col == tok(p).col + 2
+}
+
 fn primary(p Parser) !Expr {
 	t := tok(p)
+	if _three_dots(p) { fail px_fail(p, "`...` stands behind a list, and only in `append(xs, ys...)`", "a new list of two is `append(xs[..], ys...)`") }
 	at := p.i
 	next(p)
 	k := t.kind
@@ -406,7 +419,7 @@ fn primary(p Parser) !Expr {
 		}
 		expect_sym(p, "]")?
 		expect_sym(p, "(")?
-		c := px_args(p)?
+		c := px_args(p, "")?
 		c.name = t.text
 		c.targs = targs
 		return node(p, t, ExCall(c))
@@ -441,7 +454,7 @@ fn primary(p Parser) !Expr {
 			return node(p, t, ExMake(ty, n, fill))
 		}
 		if eat_at(p, '(') {
-			c := px_args(p)?
+			c := px_args(p, name)?
 			c.name = name
 			return node(p, t, ExCall(c))
 		}

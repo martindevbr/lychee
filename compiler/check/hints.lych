@@ -101,7 +101,7 @@ fn _join_fix(a str, r U) str {
 	}
 	b := as_text(r)
 	if b == "" { b = "ys" }
-	return "add the items to a list: `out := ${copy}`, then `for x in ${b} { append(out, x) }`"
+	return "write `append(${copy}, ${b}...)`, a new list of both"
 }
 
 // The same for `xs = xs + ys` and `xs += ys`, where the list itself can grow. Its error is the last one.
@@ -112,7 +112,7 @@ fn grows(c Ck, target U, value U) {
 			if op != "+" || xs == "" || len(c.diags) == 0 || as_text(l) != xs { return }
 			d := c.diags[len(c.diags) - 1]
 			if d.msg != "'+' does not join lists" { return }
-			d.fix = "write `for x in ${or_text(as_text(r), "ys")} { append(${xs}, x) }`"
+			d.fix = "write `append(${xs}, ${or_text(as_text(r), "ys")}...)`"
 			match r.k {
 				UList(items) {
 					if len(items) == 1 && as_text(items[0]) != "" { d.fix = "write `append(${xs}, ${as_text(items[0])})`" }

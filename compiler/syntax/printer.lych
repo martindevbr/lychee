@@ -305,7 +305,7 @@ fn expr_text(pr Pr, e Expr) {
 				expr_text(pr, c.args[0])
 				if c.name != "" { w(pr, ".${c.name}") }
 				w(pr, "(")
-				list_text(pr, c.args[1..], lay_rest(c.lay))
+				list_text(pr, c.args[1..], lay_rest(c.lay), c.all)
 			} else {
 				w(pr, c.name)
 				if len(c.targs) > 0 {
@@ -314,7 +314,7 @@ fn expr_text(pr Pr, e Expr) {
 					w(pr, "[${join(ts, ", ")}]")
 				}
 				w(pr, "(")
-				list_text(pr, c.args, c.lay)
+				list_text(pr, c.args, c.lay, c.all)
 			}
 			push(pr.buf, ")")
 		}
@@ -357,12 +357,12 @@ fn expr_text(pr Pr, e Expr) {
 		}
 		ExList(items, lay) {
 			push(pr.buf, "[")
-			list_text(pr, items, lay)
+			list_text(pr, items, lay, false)
 			push(pr.buf, "]")
 		}
 		ExListOf(ty, items, lay) {
 			w(pr, "[]${type_text(ty)}{")
-			list_text(pr, items, lay)
+			list_text(pr, items, lay, false)
 			push(pr.buf, "}")
 		}
 		ExMap(ks, vs, lay, types) {
@@ -440,7 +440,7 @@ fn noted_text(pr Pr, e Expr, note Note) {
 		ExCall(c) {
 			if note.kind == 2 {
 				w(pr, "${note.recv}.${note.name}(")
-				list_text(pr, c.args, c.lay)
+				list_text(pr, c.args, c.lay, c.all)
 			} else {
 				// The parser drops the parentheses around `(a + b).f()`.
 				around := needs_parens(c.args[0])
@@ -448,7 +448,7 @@ fn noted_text(pr Pr, e Expr, note Note) {
 				expr_text(pr, c.args[0])
 				if around { push(pr.buf, ")") }
 				w(pr, ".${note.name}(")
-				list_text(pr, c.args[1..], lay_rest(c.lay))
+				list_text(pr, c.args[1..], lay_rest(c.lay), c.all)
 			}
 			push(pr.buf, ")")
 		}
@@ -511,12 +511,13 @@ fn lambda_text(pr Pr, lam Lambda) {
 }
 
 // Arguments or list items, between brackets the caller writes.
-fn list_text(pr Pr, items []Expr, lay Items) {
+fn list_text(pr Pr, items []Expr, lay Items, dots bool) {
 	n := len(items)
 	deeper := items_open(pr, lay)
 	for k, x in items {
 		item_before(pr, lay, k)
 		expr_text(pr, x)
+		if dots && k == n - 1 { push(pr.buf, "...") }
 		item_after(pr, lay, k, n)
 	}
 	items_end(pr, lay, deeper)
