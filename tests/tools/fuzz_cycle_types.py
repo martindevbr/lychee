@@ -193,6 +193,9 @@ class Program:
                 out.append(f"\ttotal += {v}.{n}()")
         # A local that is new in each turn, or not: what the last turn left behind counts.
         s = r.choice(self.structs)
+        for other in self.structs:
+            if any(t == f"?{other}" for _, t in self.fields[other]):
+                s = other
         recursive = [(n, t) for n, t in self.fields[s] if t == f"?{s}"]
         if recursive:
             n = recursive[0][0]
@@ -206,7 +209,7 @@ class Program:
             def literal(k, v):
                 return f"{s}{{id: {k}{''.join(f', {m}: {v if m == n else self.empty(t)}' for m, t in self.fields[s])}}}"
             self.items.append(f"fn wrap_{s}(x {s}) {s} {{ return {literal(8, 'x')} }}")
-            only = r.randrange(3)
+            only = r.choice([0, 1, 1, 2])
             if only == 0:
                 out = out[:3] + [f"\tm := {literal(7, 'none')}", f"\tw := wrap_{s}(m)", f"\tm.{n} = w"]
             elif only == 1:
