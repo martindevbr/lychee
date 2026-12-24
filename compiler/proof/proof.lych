@@ -44,10 +44,15 @@ struct Subject {
 // Compares the loops of `old` with those of `new`, whose blocks have the same numbers, with others behind
 // them. For each loop "" or what is wrong.
 fn compare(old ir.Func, new ir.Func, loops []Subject) []str {
+	return compare_some(old, new, loops, 0, len(loops))
+}
+
+// The same for the loops from number `from` up to `to`.
+fn compare_some(old ir.Func, new ir.Func, loops []Subject, from int, to int) []str {
 	living := living(old)
 	entries := map(loops, l => _entry(old, new, l))
 	out := make([]str, 0)
-	for k, l in loops { append(out, _loop(old, new, l, living, entries, loops, entries[k])) }
+	for k in from..to { append(out, _loop(old, new, loops[k], living, entries, loops, entries[k])) }
 	return out
 }
 
@@ -95,6 +100,10 @@ struct _Run {
 	new_outs []bool
 	floats bool
 	cover Cover
+	// both forms made ready to run, and the registers that one of them writes
+	old_code Code
+	new_code Code
+	written []int
 	steps int
 	// inputs that came to the vectors, inputs that ran in the loop, and those of them of their own
 	used int
@@ -124,14 +133,40 @@ fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loop
 		if e >= 0 && e != entry { new_outs[e] = true }
 	}
 	s := inputs(facts(old, l.inside, l.head), living, size, floats)
-	run := (f ir.Func, g ir.Func) => _Run{old: f, new: g, living: living, head: l.head, entry: entry, entries: entries, loops: loops, outs: outs, new_outs: new_outs, floats: floats, cover: cover(f, l.inside, l.head)}
+	run := (f ir.Func, g ir.Func, s Inputs) => _ready(_Run{old: f, new: g, living: living, head: l.head, entry: entry, entries: entries, loops: loops, outs: outs, new_outs: new_outs, floats: floats, cover: cover(f, l.inside, l.head), old_code: Code{f: f}, new_code: Code{f: g}}, s)
 	if small := smaller(old, new, l.inside, s.known, large_limits(s), starts_of(s), ends_of(s), size) {
 		f := sm_function(small, old)
-		wrong := _tried(run(f, sm_function(small, new)), inputs(facts(f, l.inside, l.head), living, size, floats))
+		smaller := inputs(facts(f, l.inside, l.head), living, size, floats)
+		wrong := _tried(run(f, sm_function(small, new), smaller), smaller)
 		// When the smaller numbers leave too few turns for the vectors, the loop runs with the numbers that it has.
 		if find(wrong, " inputs ") < 0 && !starts_with(wrong, CV_NONE) { return wrong }
 	}
-	return _tried(run(old, new), s)
+	return _tried(run(old, new, s), s)
+}
+
+// Makes both forms ready to run on the inputs of s.
+fn _ready(r _Run, s Inputs) _Run {
+	cs := constants(max(r.old.nv, r.new.nv))
+	r.old_code = mc_code(r.old, r.head, r.outs, r.cover.points, cs)
+	r.new_code = mc_code(r.new, r.entry, r.new_outs, [], cs)
+	r.cover.code = r.old_code
+	// The registers of the new form that the old one has not, and then the constants.
+	for _ in r.old.nv..r.new.nv { append(s.value, PI_BLANK) }
+	for v in cs.values { append(s.value, v) }
+	some := make([]bool, len(s.value))
+	for code in [r.old_code, r.new_code] {
+		for steps in code.blocks {
+			for x in steps {
+				if x.k == MK_BR || x.k == MK_JMP { continue }
+				if x.d >= 0 { some[x.d] = true }
+				if x.k == MK_VECTOR && x.y >= 0 { some[x.y] = true }
+			}
+		}
+	}
+	for v in 0..r.old.nv {
+		if some[v] { append(r.written, v) }
+	}
+	return r
 }
 
 // Compares the two forms on inputs until enough has been seen: "" or what is wrong.
@@ -150,7 +185,7 @@ fn _tried(r _Run, s Inputs) str {
 		wrong := _compared_on(r, s, m, true)
 		if wrong != "" { return wrong }
 	}
-	if r.used < PR_LEAST || len(s.good) < PR_KINDS { return "of ${tried} inputs ${fits} could come to the loop, ${r.runs} ran in it, ${r.used} came to the new form (${len(s.good)} kinds)${failed_most(s)}" }
+	if r.used < PR_LEAST || len(s.good) < PR_KINDS { return "of ${tried} inputs ${fits} could come to the loop, ${r.runs} ran in it, ${r.used} came to the new form (${len(s.good)} kinds)${_failed_most(s)}" }
 	// Then inputs for each way that a condition can go.
 	while true {
 		k := cv_next(r.cover)
@@ -165,28 +200,25 @@ fn _tried(r _Run, s Inputs) str {
 
 // Runs both forms from m: "" or what differs. `other_end` allows another end for a run that stopped.
 fn _compared_on(r _Run, s Inputs, m Machine, other_end bool) str {
-	old := r.old
 	q := Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw, halves: dice(s, 2) == 0}
 	limit := PR_STEPS + 60 * max(max_of(s.lens), s.longest)
-	m.points = r.cover.points
-	how := mc_run(m, old, r.head, r.outs, limit)
+	how := mc_run(m, r.old_code, r.head, r.outs, limit)
 	// Lists cost as well, to be made and compared.
 	r.steps += m.steps + len(m.mem) / 4
 	if other_end && how == MD_STOPPED && end_before(s, m) {
 		// It ran to the end of a list, and what it leaves behind is not seen then. So once more, with an
 		// end that it comes to.
 		for v in s.last_ends { q.regs[v] = s.value[v] }
-		m = Machine{regs: q.regs[..], mem: q.mem[..], room: m.room, raw: m.raw, points: r.cover.points}
-		how = mc_run(m, old, r.head, r.outs, limit)
+		m = Machine{regs: q.regs[..], mem: q.mem[..], room: m.room, raw: m.raw}
+		how = mc_run(m, r.old_code, r.head, r.outs, limit)
 		r.steps += m.steps
 	}
 	if how == MD_UNKNOWN { return "the loop has something that is not known here" }
 	if how == MD_OUTSIDE || how == MD_ENDLESS { return "" }
 	r.ran += 1
 	if !s.again { r.runs += 1 }
-	for _ in old.nv..r.new.nv { append(q.regs, 0x5A5A5A5A5A5A) }
-	start := q.regs[..old.nv]
-	new_how := mc_run(q, r.new, r.entry, r.new_outs, 2 * limit)
+	start := q.regs[..r.old.nv]
+	new_how := mc_run(q, r.new_code, r.entry, r.new_outs, 2 * limit)
 	if new_how == MD_UNKNOWN { return "the new form has something that is not known here" }
 	if new_how == MD_OUTSIDE && q.unsure { return "" }
 	if new_how == MD_LEFT {
@@ -198,7 +230,7 @@ fn _compared_on(r _Run, s Inputs, m Machine, other_end bool) str {
 	at := _differs(q.mem, m.mem, r.floats)
 	if at >= 0 { return "the word at ${at} is ${mem_get64(q.mem, at)} and not ${mem_get64(m.mem, at)}${_told(s, start)}" }
 	if how == MD_LEFT {
-		for v in 0..old.nv {
+		for v in r.written {
 			if q.regs[v] == m.regs[v] || !lives(r.living, m.at, v) { continue }
 			if r.floats && _nan(q.regs[v]) && _nan(m.regs[v]) { continue }
 			return "v${v} is ${q.regs[v]} and not ${m.regs[v]}${_told(s, start)}"
@@ -243,4 +275,15 @@ fn _told(s Inputs, start []int) str {
 		if s.have[r] && len(parts) < 24 { append(parts, "v${r} = ${v}") }
 	}
 	return ", from ${join(parts, ", ")}"
+}
+
+// What most choices failed at, to be read by people.
+fn _failed_most(s Inputs) str {
+	best := -1
+	for j, n in s.failed {
+		if n > 0 && (best < 0 || n > s.failed[best]) { best = j }
+	}
+	if best < 0 { return ", ${s.strange} had a value that cannot be" }
+	k := s.known[best]
+	return ", ${s.failed[best]} failed at ${ir.ir_val(k.a)} ${ir.cc_name(k.cc)} ${ir.ir_val(k.b)}"
 }

@@ -7,7 +7,7 @@ import "../ir"
 // Makes the list of pairs, for registers that go from turn to turn and are compared with something.
 fn _pairs(s Inputs) {
 	for r in s.carried {
-		if contains(s.places, r) || !has(s.limits, r) { continue }
+		if s.is_place[r] || !s.limited[r] { continue }
 		some := [-1, 2, 256, 1 << 63]
 		for k in s.limits[r] {
 			for by in [0, -1, 1, -20, -40] {
@@ -42,14 +42,14 @@ fn _plans(s Inputs) {
 	if s.size == 1 {
 		some := 0
 		for r in 0..s.x.f.nv {
-			if !s.used[r] || contains(s.places, r) || s.ends[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT || _inside(s, r) || _is_length(s, ir.reg(r)) || _is_base(s, r) || !lives(s.living, s.x.head, r) { continue }
+			if !s.used[r] || s.is_place[r] || s.ends[r] || contains(s.carried, r) || s.kinds[r] != PI_INT || _inside(s, r) || _is_length(s, ir.reg(r)) || _is_base(s, r) || !lives(s.living, s.x.head, r) { continue }
 			some += 1
 			if some > 5 { break }
 			for v in [-1, 256, 257, 256, -1, 257, 511, 256] { append(s.plans, [0, r, v]) }
 		}
 	}
 	for r in s.carried {
-		if contains(s.places, r) || !has(s.limits, r) { continue }
+		if s.is_place[r] || !s.limited[r] { continue }
 		for k in s.limits[r] {
 			if k <= 40 || k > PI_FORCED { continue }
 			for e in s.all_same {
@@ -82,7 +82,7 @@ fn _inside(s Inputs, r int) bool {
 fn large_limits(s Inputs) []int {
 	out := make([]int, 0)
 	for r, ks in s.limits {
-		if contains(s.places, r) || !contains(s.carried, r) { continue }
+		if s.is_place[r] || !contains(s.carried, r) { continue }
 		for k in ks {
 			if sm_large(k) { append(out, k) }
 		}
@@ -168,6 +168,7 @@ fn _compared(s Inputs) {
 					some := s.limits[r] or []
 					append(some, k)
 					s.limits[r] = some
+					s.limited[r] = true
 				}
 				if loaded[r] {
 					for _ in 0..6 {
@@ -219,12 +220,12 @@ fn end_before(s Inputs, m Machine) bool {
 	if _toss(s, 3) == 0 { return false }
 	at := -1
 	for r in s.carried {
-		if at < 0 && contains(s.places, r) { at = m.regs[r] }
+		if at < 0 && s.is_place[r] { at = m.regs[r] }
 	}
 	s.last_ends = []
 	if at <= 0 { return false }
 	for r in s.alive {
-		if !s.ends[r] || !s.chosen[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT { continue }
+		if !s.ends[r] || !s.chosen[r] || contains(s.carried, r) || s.kinds[r] != PI_INT { continue }
 		before := s.value[r]
 		_begin(s, r, at - [0, 0, 1, _toss(s, 16)][_toss(s, 4)])
 		if s.value[r] != before { append(s.last_ends, r) }
