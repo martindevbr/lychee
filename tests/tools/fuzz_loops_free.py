@@ -7,8 +7,9 @@ alone, so that the others are unread), every list, also as a stop left it, and e
            [--cases 150] [--jobs 2] [--minutes M] [--settings NAME,NAME] [--dir target/free]
            [--stop] [--no-reduce] [--source SEED]
 
-Settings: base (as released), bytes (+bytes), sse (avx,+bytes), plain (no vectors at all), and raw,
-rawsse and rawbase, the same without the check of each loop in the compiler (compiler/proof); each is
+Settings: base (as released), sse (what every x86-64 processor has), words (no vectors over bytes),
+plain (none at all), and raw and rawsse, the first two without the check of each loop in the compiler
+(compiler/proof); each is
 compared with none (LYCHEE_OPT=0). Six times as many functions are made as asked for, and those kept
 in which a vector pass took a loop, with a tenth of the others. A difference is made smaller, and
 written to a file with the lists before the call and what came out. Lists do not end where memory
@@ -28,8 +29,8 @@ LITI = ["0", "1", "2", "3", "-1", "5", "7", "8", "16", "31", "32", "63", "100", 
         "0x7FFFFFFF", "0x80000000", "0xFFFFFFFF", "0x7FFFFFFFFFFFFFFF", "0x8000000000000000", "-256", "-7"]
 LITF = ["0.0", "1.0", "0.5", "-1.0", "2.0", "0.1", "1.0e300", "-0.0", "100.0", "1.0e-300"]
 CMP = ['==', '!=', '<', '<=', '>', '>=']
-SETTINGS = {'none': '0', 'base': '', 'bytes': '+bytes', 'sse': 'avx,+bytes', 'plain': 'vectors,bytes',
-            'raw': '+bytes,proof', 'rawsse': 'avx,+bytes,proof', 'rawbase': 'proof'}
+SETTINGS = {'none': '0', 'base': '', 'words': 'bytes', 'sse': 'avx', 'plain': 'vectors,bytes',
+            'raw': 'proof', 'rawsse': 'avx,proof'}
 
 HELPERS = '''
 fn h_digit(b byte) bool { return b >= '0' && b <= '9' }
@@ -853,7 +854,7 @@ class Runner:
         path = os.path.join(self.dir, f"{tag}.lych")
         with open(path, 'w', newline='\n') as f:
             f.write(source(fs, self.cases))
-        r = subprocess.run([self.lychee, 'opt', path], capture_output=True, text=True, errors='replace', env=dict(os.environ, LYCHEE_OPT='+bytes,proof'), timeout=120)
+        r = subprocess.run([self.lychee, 'opt', path], capture_output=True, text=True, errors='replace', env=dict(os.environ, LYCHEE_OPT='proof'), timeout=120)
         took = {x.group(1) for x in re.finditer(r"^fn r?(f\d+)_\d+\(.*?^}", r.stdout, re.M | re.S) if '\n    vectors 0:' in x.group(0)}
         self.took += len(took)
         return [f for k, f in enumerate(fs) if f[0] in took or k % 10 == 0]
@@ -956,7 +957,7 @@ def main():
     ap.add_argument('--cases', type=int, default=150)
     ap.add_argument('--jobs', type=int, default=2)
     ap.add_argument('--minutes', type=float, default=0)
-    ap.add_argument('--settings', default='base,bytes,sse')
+    ap.add_argument('--settings', default='base,sse')
     ap.add_argument('--dir', default=os.path.join('target', 'free'))
     ap.add_argument('--stop', action='store_true', help='stop at the first difference')
     ap.add_argument('--no-reduce', action='store_true')

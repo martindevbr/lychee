@@ -124,3 +124,31 @@ test "a register taken for a flag, that nobody asked" {
 	append(asked.blocks, ir.Block{insts: [ot_br(ir.CC_UGT, ot_reg(7), 1, 1, 4)]})
 	assert _verdict(_state(false), asked) == ""
 }
+
+// The number 7040, which is whole groups, instead of the length of the list, in both forms.
+fn _fixed(f ir.Func) ir.Func {
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == ir.IR_LOAD && i.sub == ir.IS_LEN { continue }
+			if i.a == ot_reg(1) { i.a = 7040 }
+			if i.b == ot_reg(1) { i.b = 7040 }
+			if args := i.args { i.args = map(args, v => (v ^ (v ^ 7040) * int(v == ot_reg(1)))) }
+		}
+	}
+	// if 7040 <= len { the loop }
+	first := f.blocks[0].insts
+	last := first[len(first) - 1]
+	last.sub = ir.CC_LE
+	last.a = 7040
+	last.b = ot_reg(1)
+	return f
+}
+
+test "a block of a fixed size is run with a smaller one" {
+	assert _verdict(_fixed(_count()), _fixed(_with_vectors(""))) == ""
+	for wrong in ["another letter", "the byte before", "at most", "the place stays", "a turn too many", "a full sum"] {
+		found := _verdict(_fixed(_count()), _fixed(_with_vectors(wrong)))
+		if found == "" || find(found, " inputs ") >= 0 { println(wrong, found) }
+		assert found != "" && find(found, " inputs ") < 0
+	}
+}

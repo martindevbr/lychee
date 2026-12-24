@@ -27,7 +27,7 @@ const PI_BYTES = 70
 const PI_WORDS = 40
 const PI_GAP = 24
 // The longest one that a test on the way to the loop may ask for.
-const PI_FORCED = 1200
+const PI_FORCED = 5000
 // Pairs of a number that turns begin with and an element, at most.
 const PI_PAIRS = 260
 
@@ -42,6 +42,8 @@ struct Inputs {
 	carried []int
 	// registers that say where in a list something is
 	places []int
+	// registers from outside that places are compared with or put together with: ends, and the like
+	ends []bool
 	// what goes into a checked sum, and the roots of that
 	summed []int
 	lessened []int
@@ -76,6 +78,17 @@ struct Inputs {
 	// to fit together.
 	over bool
 	made int
+	// Other inputs that every loop gets, one after the other. [0, r, v]: register r, from outside, has v.
+	// [1, r, v, e, n]: register r begins with v (or as it does, for -1), and n elements are e.
+	plans [][]int
+	next_plan int
+	plan []int
+	// the length that the program at least has now
+	longest int
+	// whether all elements are one, and which; and whether they are any at all
+	alike bool
+	uniform int
+	any_bytes bool
 
 	// how often a choice failed at each of the known things
 	failed []int
@@ -101,7 +114,7 @@ struct Inputs {
 
 fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 	n := x.f.nv
-	s := Inputs{x: x, living: living, known: known(x), kinds: make(map[int]int), lists: make(map[int][]int), limits: make(map[int][]int), size: size, floats: floats, seed: 99991, other: 7, value: make([]int, n), have: make([]bool, n), busy: make([]bool, n), chosen: make([]bool, n), used: make([]bool, n), fields: make(map[int]int)}
+	s := Inputs{x: x, living: living, known: known(x), kinds: make(map[int]int), lists: make(map[int][]int), limits: make(map[int][]int), size: size, floats: floats, seed: 99991, other: 7, value: make([]int, n), have: make([]bool, n), busy: make([]bool, n), chosen: make([]bool, n), used: make([]bool, n), ends: make([]bool, n), fields: make(map[int]int)}
 	for b, blk in x.f.blocks {
 		if !x.inside[b] { continue }
 		for i in blk.insts {
@@ -122,8 +135,10 @@ fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 			}
 		}
 	}
+	_note_ends(s)
 	_compared(s)
 	_pairs(s)
+	_plans(s)
 	for k in s.known {
 		for v in [k.a, k.b] {
 			if !ir.is_reg(v) && !contains(s.near, v) { append(s.near, v) }
@@ -131,90 +146,6 @@ fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 		}
 	}
 	return s
-}
-
-// Makes the list of pairs, for registers that go from turn to turn and are compared with something.
-fn _pairs(s Inputs) {
-	for r in s.carried {
-		if contains(s.places, r) || !has(s.limits, r) { continue }
-		some := [-1, 2, 256, 1 << 63]
-		for k in s.limits[r] {
-			for by in [0, -1, 1, -20, -40] {
-				v := wrapping_add(k, by)
-				if !contains(some, v) { append(some, v) }
-			}
-		}
-		for v in some { append(s.starts, [r, v]) }
-	}
-	low := map(s.wanted, k => k & 255)
-	if s.size == 8 { low = s.wanted[..] }
-	// An element may be changed, stored, read again and only then compared.
-	for v in low[..] {
-		for i in s.changes {
-			v2 := v ^ i.b
-			if i.sub != ir.IB_XOR { v2 = wrapping_sub(v, i.b) }
-			append(low, v2 & 255)
-		}
-		if len(low) > 40 { break }
-	}
-	append(low, 7)
-	for k, v in low {
-		for x in [v, wrapping_sub(v, 1), wrapping_add(v, 1), wrapping_add(v, wrapping_sub(low[(k + 1) % len(low)], v) / 2)] {
-			if len(s.all_same) < 24 && !contains(s.all_same, x) { append(s.all_same, x) }
-		}
-	}
-}
-
-// How many pairs are tried, each up to three times.
-fn pairs(s Inputs) int {
-	return min(3 * len(s.starts) * len(s.all_same), PI_PAIRS)
-}
-
-// Finds what the loop compares its elements and its carried registers with.
-fn _compared(s Inputs) {
-	loaded := make([]bool, s.x.f.nv)
-	// What is made of one element and a number: by that instruction.
-	made := make(map[int]ir.Inst)
-	for b, blk in s.x.f.blocks {
-		if !s.x.inside[b] { continue }
-		for i in blk.insts {
-			if i.op == ir.IR_LOAD { loaded[i.d] = true }
-			if s.size == 1 && i.op == ir.IR_BIN && (i.sub == ir.IB_XOR || i.sub == ir.IB_ADD || i.sub == ir.IB_ADDO) && ir.is_reg(i.a) && !ir.is_reg(i.b) && loaded[ir.num(i.a)] && len(s.changes) < 4 { append(s.changes, i) }
-			if (i.op == ir.IR_BIN && i.sub != ir.IB_SET && !ir.is_reg(i.b) || i.op == ir.IR_MOV) && ir.is_reg(i.a) && loaded[ir.num(i.a)] && !loaded[i.d] {
-				loaded[i.d] = true
-				made[i.d] = i
-			}
-		}
-	}
-	for b, blk in s.x.f.blocks {
-		if !s.x.inside[b] { continue }
-		for i in blk.insts {
-			if i.op != ir.IR_BR && i.op != ir.IR_TRAP && !(i.op == ir.IR_BIN && (i.sub == ir.IB_SET || i.sub == ir.IB_MIN || i.sub == ir.IB_MAX)) { continue }
-			for side in 0..2 {
-				v := [i.a, i.b][side]
-				k := [i.b, i.a][side]
-				if !ir.is_reg(v) || ir.is_reg(k) { continue }
-				r := ir.num(v)
-				if !loaded[r] || contains(s.carried, r) {
-					some := s.limits[r] or []
-					append(some, k)
-					s.limits[r] = some
-				}
-				if loaded[r] {
-					for _ in 0..6 {
-						m := made[r] or break
-						r = ir.num(m.a)
-						if m.op == ir.IR_MOV { continue }
-						if m.sub == ir.IB_ADD || m.sub == ir.IB_ADDO { k = wrapping_sub(k, m.b) }
-						if m.sub == ir.IB_SUB || m.sub == ir.IB_SUBO { k = wrapping_add(k, m.b) }
-						if m.sub == ir.IB_XOR { k = k ^ m.b }
-						if m.sub == ir.IB_SHR || m.sub == ir.IB_SAR { k = k << (m.b & 63) }
-					}
-					append(s.wanted, k)
-				}
-			}
-		}
-	}
 }
 
 // The instruction that alone gives register r its value before the loop, or none for a root.
@@ -365,8 +296,8 @@ fn _force(s Inputs, v int, to int, depth int) bool {
 			// Where a loop begins and where it ends, tested at once.
 			to = min(to, _start(s))
 		}
-		first := _force(s, i.a, to, depth + 1)
-		return _force(s, i.b, other, depth + 1) || first
+		first := !(op == ir.IB_OR && _modest(s, i.a)) && _force(s, i.a, to, depth + 1)
+		return !(op == ir.IB_OR && _modest(s, i.b)) && _force(s, i.b, other, depth + 1) || first
 	}
 	if op == ir.IB_SET {
 		cc := i.x
@@ -379,8 +310,26 @@ fn _force(s Inputs, v int, to int, depth int) bool {
 			if mc_binary(op, i.x, x, _get(s, i.b)) == int(to != 0) { return _force(s, i.a, x, depth + 1) }
 		}
 	}
+	if !ir.is_reg(i.b) {
+		by := i.b & 63
+		if op == ir.IB_SAR || op == ir.IB_SHR { return _force(s, i.a, to << by, depth + 1) }
+		if op == ir.IB_SHL { return _force(s, i.a, to >> by, depth + 1) }
+		if op == ir.IB_XOR { return _force(s, i.a, to ^ i.b, depth + 1) }
+	}
 	if op == ir.IB_MIN || op == ir.IB_MAX || op == ir.IB_AND { return _force(s, i.a, to, depth + 1) || _force(s, i.b, to, depth + 1) }
 	return false
+}
+
+// Whether a value is one that a place or a length may have: then something else is to change.
+fn _modest(s Inputs, v int) bool {
+	now := _get(s, v)
+	return now >= 0 && now <= PI_FORCED
+}
+
+fn _is_length(s Inputs, v int) bool {
+	if !ir.is_reg(v) { return false }
+	i := _source(s, ir.num(v)) or return false
+	return i.op == ir.IR_LOAD && i.sub == ir.IS_LEN
 }
 
 // Chooses registers and memory; none when the program could not come to the loop with them.
@@ -390,10 +339,33 @@ fn made_up(s Inputs) ?Machine {
 	s.pair = -1
 	s.again = false
 	s.over = false
+	s.plan = []
+	s.longest = 0
+	s.alike = false
+	s.any_bytes = false
 	s.made += 1
-	if s.next_pair < pairs(s) && (len(s.good) >= 8 || s.made > 150) {
+	if s.next_plan < len(s.plans) && (len(s.good) >= 16 || s.made > 900) && _toss(s, 2) == 0 {
+		s.plan = s.plans[s.next_plan]
+		s.next_plan += 1
+		if s.plan[0] == 1 {
+			s.alike = true
+			s.uniform = s.plan[3]
+			s.longest = s.plan[4]
+		} else {
+			s.over = len(s.good) > 0
+			if s.over { s.seed = s.good[_toss(s, len(s.good))] }
+			s.any_bytes = _toss(s, 3) != 0
+		}
+		s.began = s.seed
+		m := _made(s, n)
+		if s.over { s.seed = after }
+		return m
+	}
+	if s.next_pair < pairs(s) && (len(s.good) >= 16 || s.made > 900) {
 		// Spread over all of them when there are more.
 		s.pair = (s.next_pair * 7919) % (len(s.starts) * len(s.all_same))
+		s.alike = true
+		s.uniform = s.all_same[s.pair / len(s.starts)]
 		s.next_pair += 1
 		s.over = len(s.good) > 0 && _toss(s, 3) != 0
 		if s.over { s.seed = s.good[_toss(s, len(s.good))] }
@@ -402,9 +374,7 @@ fn made_up(s Inputs) ?Machine {
 		if s.over { s.seed = after }
 		return m
 	}
-	often := 3
-	if len(s.good) > 3 { often = 8 }
-	s.again = len(s.good) > 0 && _toss(s, often) == 0
+	s.again = len(s.good) >= 16 && _toss(s, 8) == 0
 	if s.again { s.seed = s.good[_toss(s, len(s.good))] }
 	s.began = s.seed
 	m := _made(s, n)
@@ -469,6 +439,7 @@ fn _made(s Inputs, n int) ?Machine {
 	if dice(s, 8) == 0 { usual = most + dice(s, 2 * most) }
 	if s.pair >= 0 && !s.over { usual = most / 16 * 4 * (2 + dice(s, 3)) + int(dice(s, 4) == 0) }
 	s.lens = [usual, usual, usual, usual, max(usual - dice(s, 20), 0), dice(s, most)]
+	if s.longest > 0 { s.lens = make([]int, 6, s.longest) }
 	// Most choices fail at something that is known; then one side of it is chosen again.
 	left := 16
 	j := 0
@@ -483,7 +454,9 @@ fn _made(s Inputs, n int) ?Machine {
 		j += 1
 		if ir.eval(k.cc, a, b) { continue }
 		left -= 1
-		if !_force(s, k.a, _such(s, k.cc, b), 0) && !_force(s, k.b, _such(s, ir.ir_swap(k.cc), a), 0) {
+		// A list grows sooner than what is read from it becomes less.
+		by_length := _is_length(s, k.b) && _force(s, k.b, _such(s, ir.ir_swap(k.cc), a), 0)
+		if !by_length && !_force(s, k.a, _such(s, k.cc, b), 0) && !_force(s, k.b, _such(s, ir.ir_swap(k.cc), a), 0) {
 			s.failed[j - 1] += 1
 			return none
 		}
@@ -526,11 +499,14 @@ fn _made(s Inputs, n int) ?Machine {
 			_begin(s, r, to)
 		}
 	}
+	if len(s.plan) > 0 {
+		if s.plan[0] == 0 { _begin(s, s.plan[1], s.plan[2]) } else if s.plan[2] >= 0 { _begin(s, s.plan[1], s.plan[2]) }
+	}
 	if s.pair >= 0 {
 		x := s.starts[s.pair % len(s.starts)]
 		_begin(s, x[0], x[1])
 		for r in 0..n {
-			if !s.over || !s.chosen[r] || !s.used[r] || contains(s.places, r) || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT { continue }
+			if !s.over || !s.chosen[r] || !s.used[r] || contains(s.places, r) || s.ends[r] || contains(s.carried, r) || (s.kinds[r] or PI_INT) != PI_INT { continue }
 			k := _toss(s, 9)
 			if k < 3 { _begin(s, r, s.all_same[s.pair / len(s.starts)]) } else if k < 6 { _begin(s, r, _toss(s, 2)) } else if k < 8 { _begin(s, r, _toss(s, 256)) }
 		}

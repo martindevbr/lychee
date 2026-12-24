@@ -31,7 +31,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_run | 70 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
-| back/back | 260 | From the lowered program to the homes of its registers: what comes before machine code |
+| back/back | 290 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 460 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
@@ -94,9 +94,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp/state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ir/ir | 400 | The intermediate form between the typed tree and machine code |
+| ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/vectors | 270 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
-| ir_tests | 390 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| ir_tests | 470 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 160 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load/load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
@@ -160,13 +160,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
+| proof/aims | 170 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/facts | 220 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |
-| proof/inputs | 550 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
+| proof/inputs | 530 | Made-up registers and memory for a loop, as they could be when the program comes to it (proof.lych) |
 | proof/machine | 200 | A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory |
 | proof/numbers | 260 | The numbers of made-up inputs (inputs.lych): ints and floats near what matters, lists and their elements |
-| proof/proof | 170 | Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs |
+| proof/proof | 180 | Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs |
+| proof/smaller | 180 | A loop over a block of 4,096 elements is run with a smaller block: the numbers of both forms that are large become smaller ones in the same way |
 | proof/vectors | 290 | The same machine for a program for vectors (ir/vectors.lych): lane by lane, as its operations are described there, and with nothing of the generators, which ... |
-| proof_tests | 130 | Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in a wrong one, written by hand here, so that no pass ... |
+| proof_tests | 150 | Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in a wrong one, written by hand here, so that no pass ... |
 | riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | riscv/elf | 70 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |

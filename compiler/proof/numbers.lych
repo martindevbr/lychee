@@ -211,8 +211,8 @@ fn _contents(s Inputs, m Machine) {
 		// Lists that agree, but for one place or a few.
 		if dice(s, 5) == 0 { usual = s.scene_byte }
 		mixed := [1, 3, 40, 200, 200][dice(s, 5)]
-		if s.pair >= 0 {
-			usual = s.all_same[s.pair / len(s.starts)]
+		if s.alike {
+			usual = s.uniform
 			mixed = 1000
 		}
 		// A place that is off by some shows only when neighbors differ.
@@ -237,6 +237,7 @@ fn _contents(s Inputs, m Machine) {
 					v = usual
 					if k == alone { v = 255 - _toss(s, 60) }
 				}
+				if s.any_bytes { v = _toss(s, 256) }
 				m.mem[at + k] = byte(v & 255)
 			}
 		} else {

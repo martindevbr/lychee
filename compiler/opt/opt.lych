@@ -165,10 +165,10 @@ fn run_noted(funcs []?ir.Func, o Opts, copies Copies) {
 	for of in funcs {
 		if f := of {
 			if !any(f.blocks, b => b.depth > 0) { continue }
-			changed := o.sum_run >= 0 && sums(f, o.sum_run)
-			if o.vectors && vectors(f, o.check) { changed = true }
+			changed := o.sum_run >= 0 && !f.plain && sums(f, o.sum_run)
+			if o.vectors && !f.plain && vectors(f, o.check) { changed = true }
 			paths := Paths{}
-			if o.bytes && byte_loops(f, paths, o.check) { changed = true }
+			if o.bytes && !f.plain && byte_loops(f, paths, o.check) { changed = true }
 			if o.strides && strides(f, paths) { changed = true }
 			if o.unroll && unroll(f) {
 				changed = true

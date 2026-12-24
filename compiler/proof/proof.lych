@@ -13,7 +13,7 @@ import "std/host"
 import "../ir"
 
 // Inputs of their own that the loop runs on, those on which the new form has to have done something, and how
-// often to try for them.
+// often to try for them; three times that when some have come.
 const PR_ENOUGH = 160
 const PR_LEAST = 16
 // Different choices among them. A loop that seldom comes to its vectors, because two places in one list must
@@ -21,6 +21,8 @@ const PR_LEAST = 16
 const PR_KINDS = 16
 const PR_TRIES = 1200
 const PR_STEPS = 6000
+// Steps in all, after which the least number of inputs will do.
+const PR_ALL_STEPS = 1500000
 
 // A copy of a function, to compare with later. It shares nothing that a pass changes.
 fn keep(f ir.Func) ir.Func {
@@ -96,22 +98,32 @@ fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loop
 		if e >= 0 && e != entry { new_outs[e] = true }
 	}
 	s := inputs(facts(old, l.inside, l.head), living, size, floats)
+	if small := smaller(old, new, l.inside, s.known, large_limits(s), size) {
+		old = sm_function(small, old)
+		new = sm_function(small, new)
+		s = inputs(facts(old, l.inside, l.head), living, size, floats)
+	}
+	steps := 0
 	used := 0
 	tried := 0
 	fits := 0
 	runs := 0
-	while tried < PR_TRIES && (runs < PR_ENOUGH + pairs(s) || used < PR_LEAST || len(s.good) < PR_KINDS) {
+	while (tried < PR_TRIES || (len(s.good) > 0 && tried < 3 * PR_TRIES)) && (runs < PR_ENOUGH + planned(s) || used < PR_LEAST || len(s.good) < PR_KINDS) {
 		tried += 1
+		// Long lists that could not be made shorter: then fewer inputs.
+		if steps > PR_ALL_STEPS && used >= PR_LEAST && len(s.good) >= PR_KINDS { break }
 		m := made_up(s) or continue
 		fits += 1
 		q := Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw, halves: dice(s, 2) == 0}
-		how := mc_run(m, old, l.head, outs, PR_STEPS)
+		limit := PR_STEPS + 60 * max(max_of(s.lens), s.longest)
+		how := mc_run(m, old, l.head, outs, limit)
+		steps += m.steps
 		if how == MD_UNKNOWN { return "the loop has something that is not known here" }
 		if how == MD_OUTSIDE || how == MD_ENDLESS { continue }
 		if !s.again { runs += 1 }
 		for _ in old.nv..new.nv { append(q.regs, 0x5A5A5A5A5A5A) }
 		start := q.regs[..old.nv]
-		new_how := mc_run(q, new, entry, new_outs, 2 * PR_STEPS)
+		new_how := mc_run(q, new, entry, new_outs, 2 * limit)
 		if new_how == MD_UNKNOWN { return "the new form has something that is not known here" }
 		if new_how == MD_OUTSIDE && q.unsure { continue }
 		if new_how == MD_LEFT {

@@ -16,7 +16,8 @@ bytes of the last turn and of the one before it that are read behind the loop, a
 with the turn before; several of them in one loop.
 
     usual   as it is       avx    with what every x86-64 processor has     none   without any pass
-    raw     without the check of each loop in the compiler (compiler/proof): only the pass itself
+    raw     without the check of each loop in the compiler (compiler/proof): only the pass itself; rawavx
+            the same with what every processor has
     alone   no other pass for loops     off    without this pass; the others are compared with it
     check   the interpreter that checks memory     wasm   WebAssembly in node     arm   Linux on ARM64
 
@@ -32,8 +33,8 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-# The pass runs only when it is asked for (compiler/back/back.lych), and not without `sums`.
-OPT = {"usual": "+bytes", "avx": "avx,+bytes", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats,+bytes", "raw": "+bytes,proof", "off": "", "check": "", "wasm": "", "arm": "+bytes"}
+# `sums` would turn the pass off as well (compiler/back/back.lych).
+OPT = {"usual": "", "avx": "avx", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats", "raw": "proof", "rawavx": "avx,proof", "off": "bytes", "check": "", "wasm": "", "arm": ""}
 # These run every loop as it was written, to compare with.
 PLAIN = {"off", "none", "check", "wasm"}
 FIRST = ["'a'", "'b'", "' '", "0", "9", "10", "32", "48", "57", "97", "122", "127", "128", "200", "255"]
@@ -413,7 +414,7 @@ def main():
             if way in PLAIN:
                 continue
             target = ["--target", "linux-arm64"] if way == "arm" else []
-            c = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", timeout=300, env={**os.environ, "LYCHEE_OPT": OPT[way] + ",+proof"})
+            c = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", timeout=300, env={**os.environ, "LYCHEE_OPT": (OPT[way] + ",+proof").strip(",")})
             code = c.stdout
             for line in c.stderr.splitlines():
                 # What the check in the compiler finds is a fault of the pass, though the program is right.
