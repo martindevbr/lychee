@@ -137,6 +137,8 @@ def variant(base, name, pace, plant=None):
     # An address that a search kept from one turn to the next must be that of a block.
     edit(SEARCH, "\ttop := __ld(way + 8)\n", "\ttop := __ld(way + 8)\n\t__fuzz_block(__ld(__ld(way) + top * 8 - 8))\n")
     edit(SEARCH, "\t\t\tp = __ld(__ld(s + __CS_LISTS) + k * 8)\n", "\t\t\tp = __ld(__ld(s + __CS_LISTS) + k * 8)\n\t\t\t__fuzz_block(p)\n")
+    # Nobody looks into a free block.
+    edit(OBJECTS, "fn __cyc_many(p int, d int) int {\n", "fn __cyc_many(p int, d int) int {\n\tif d != 0 && __ld(p - 8) & 4294967295 == 0 { __trap(\"a search looks into a free block\", \"\") }\n")
     # Whatever is written to as an entry must lie among those of this search.
     edit(OBJECTS, "\t\treturn part + ((p & (__PAGE - 1)) >> 5) * 8\n", "\t\treturn __fuzz_entry(part + ((p & (__PAGE - 1)) >> 5) * 8)\n")
     edit(SEARCH, "\treturn part + ((w >> 33) & 511) * 8\n", "\treturn __fuzz_entry(part + ((w >> 33) & 511) * 8)\n")
@@ -171,7 +173,7 @@ def variant(base, name, pace, plant=None):
 
 
 def large(pace):
-    return "_large" if 100 < pace[0] < 1 << 30 else ""
+    return "_large" if 100 < pace[0] < 500 else ""
 
 
 def run(a, std, seed, runs, steps):

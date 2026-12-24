@@ -581,3 +581,42 @@ test "large chains and trees come and go while others stay" {
 	stays = ring
 	assert live_objects() == before + 1
 }
+
+struct Grid {
+	w int
+	cells []?Cell
+	rows [][]Cell
+}
+
+struct Cell {
+	x int
+	grid ?Grid
+}
+
+// Lists of more than 512 KB lie in pages of their own, also with their elements inside the object when
+// they are made at once. Those that no cycle holds go at once, while a search goes on.
+test "large lists of references come and go" {
+	before := live_objects()
+	stays := Grid{w: 1}
+	for i in 0..2000 { append(stays.rows, [Cell{x: i, grid: stays}]) }
+	for round in 0..7 {
+		g := Grid{w: round}
+		g.cells = make([]?Cell, 70000 + round * 3000)
+		for i in 0..len(g.cells) { if i % 7 == round % 7 { g.cells[i] = Cell{x: i, grid: g} } }
+		one := Cell{x: round}
+		row := make([]Cell, 0)
+		for i in 0..66000 + round * 1000 { append(row, one) }
+		append(g.rows, row)
+		append(g.rows, row[..])
+		if round % 3 != 0 {
+			// Nothing refers to the grid any more but this: it is freed here.
+			for i, _ in g.cells { g.cells[i] = none }
+			remove(g.rows, 0)
+		}
+		loose := Grid{w: 5, rows: [row[..], row]}
+		assert len(loose.rows[0]) == 66000 + round * 1000 && loose.rows[1][65999].x == round
+		assert stays.rows[round * 100][0].x == round * 100
+	}
+	stays = Grid{w: 2}
+	assert live_objects() == before + 3
+}
