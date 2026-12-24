@@ -58,7 +58,7 @@ export class Output {
       const mine = m.file === "main.lych", place = `${m.file}:${m.line}:${m.col}`;
       if (mine && !this.marks.has(m.line)) this.marks.set(m.line, m.message);
       const first = m.fix.split(", ");
-      const fix = this.brief && m.edits && first.length > 1 ? `${first[0]}, …` : m.fix;
+      const fix = this.brief && m.edits && first.length > 1 ? `${first[0]}.` : m.fix;
       const button = m.edits ? ` <button type="button" data-fix="${k}" aria-label="Apply the fix of line ${m.line}">Apply</button>` : "";
       return `<div class="diag">${mine ? `<a href="#" data-line="${m.line}" data-col="${m.col}" class="where">${place}</a>` : place} <span class="code">${m.code}</span> <span class="msg">${esc(m.message)}</span>${fix ? `<div class="fix"><span><span class="fix-label">fix:</span> ${esc(fix)}</span>${button}</div>` : ""}</div>`;
     });

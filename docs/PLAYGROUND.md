@@ -37,7 +37,7 @@ Milliseconds from the press of Run to the end, compilation included, in Edge on 
 
 A small program takes longer than before, because it is optimized and encoded instead of interpreted.
 
-The first visit downloads about 1,120 KB compressed, 1,043 KB of them the compiler, and nothing more is loaded later. The interpreter that threads needed before was another 1,100 KB. In Edge, from the press of Run:
+The first visit downloads about 1,250 KB compressed, 1,170 KB of them the compiler, and nothing more is loaded later. The interpreter that threads needed before was another 1,100 KB. In Edge, from the press of Run:
 
 | Program with threads | In the interpreter | Now |
 |---|---|---|

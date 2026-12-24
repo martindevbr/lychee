@@ -15,7 +15,8 @@
 2. CLAIMS: a sentence of a page, and a program that shows it to be true. When the program gives
    another answer, the page is behind; when the sentence is gone, its line here goes too.
    MESSAGES: the same for the messages of the compiler that the skill explains.
-3. SIZES: numbers on a page that the compiler can give, within 10%.
+3. SIZES: numbers on a page that the compiler can give, within 10%, and tokens, to the nearest hundred.
+   SAME: numbers that a page repeats from another place.
 4. The pages of docs/modules/ name every public function of their module.
 5. Links between the documents, and their `#sections`, lead somewhere.
 """
@@ -125,6 +126,7 @@ SIZES = [
     ("docs/WASM.md", r"`docs/bench/hello.lych` \| ([\d,]+) \|", "wasm", "docs/bench/hello.lych"),
     ("docs/WASM.md", r"`docs/bench/trees.lych` \| ([\d,]+) \|", "wasm", "docs/bench/trees.lych"),
     ("docs/WASM.md", r"`docs/bench/words.lych` \| ([\d,]+) \|", "wasm", "docs/bench/words.lych"),
+    ("docs/WASM.md", r"with the library as text \| ([\d,]+) \|", "wasm", "compiler/playground.lych"),
     ("docs/WASM.md", r"`docs/bench/hello.lych` \| [\d,]+ \| [\d,]+ \| ([\d,]+) \|", "windows", "docs/bench/hello.lych"),
     ("docs/WASM.md", r"`docs/bench/words.lych` \| [\d,]+ \| [\d,]+ \| ([\d,]+) \|", "windows", "docs/bench/words.lych"),
     ("docs/EMBEDDED.md", r"`examples/hello.lych` \| ([\d,]+) \|", "esp32c3", "examples/hello.lych"),
@@ -133,6 +135,19 @@ SIZES = [
     ("docs/EMBEDDED.md", r"`examples/chip/console.lych` ([\d,]+)\.", "esp32s3", "examples/chip/console.lych"),
     ("SKILLS/README.md", r"about ([\d,]+) tokens", "tokens", START),
 ] + [(p, r"about ([\d,]+) tokens", "tokens", "SPEC.md") for p in ("README.md", "docs/WHY.md", "llms.txt", "site/templates/home.html")]
+
+# Characters for each token, for a machine without tiktoken.
+CHARS = {"SPEC.md": 3.207, START: 3.384}
+
+HOME = "site/templates/home.html"
+# Page, the number on it, where it comes from, and how it reads there. One group is compared as
+# text; of two numbers it is how much larger the first is, in %.
+SAME = [
+    ("README.md", r"Status: version (\d+\.\d+),", "VERSION", r"^(\d+\.\d+)"),
+    (HOME, r">([\d.]+ to [\d.]+ times)<", LIMITS, r"a session in Lychee costs ([\d.]+ to [\d.]+ times) one in Python"),
+    ("README.md", r"\[([\d.]+ to [\d.]+ times)\]", LIMITS, r"a session in Lychee costs ([\d.]+ to [\d.]+ times) one in Python"),
+    (HOME, r"the solutions are (\d+)% longer", "docs/MEASUREMENTS.md", r"tokens of the solutions \| ([\d,]+) \| ([\d,]+) \|"),
+]
 
 
 def expect(where, ok, text):
@@ -259,8 +274,7 @@ def check_sizes(cwd):
         import tiktoken
         tokens = lambda text: len(tiktoken.get_encoding("o200k_base").encode(text))
     except ImportError:
-        # The specification had 3.21 characters for each token when they were counted.
-        tokens = lambda text: int(len(text) / 3.21)
+        tokens = None
     for page, around, target, source in SIZES:
         m = re.search(around, read(page))
         if not m:
@@ -268,13 +282,28 @@ def check_sizes(cwd):
             continue
         said = float(m.group(1).replace(",", "")) * (1000 if " KB" in around else 1)
         if target == "tokens":
-            is_ = tokens(read(source).split("## Modules in detail")[0])
-        else:
-            out = os.path.join(cwd, "size.bin")
-            status, text = lychee(ROOT, "build", "--target", target, source, "-o", out)
-            expect(source, status == 0, text)
-            is_ = os.path.getsize(out)
+            text = read(source).split("## Modules in detail")[0]
+            is_ = tokens(text) if tokens else round(len(text) / CHARS[source])
+            expect(page, abs(said - is_) <= (50 if tokens else 100), "it says %s tokens, but %s has %d" % (m.group(1), source, is_))
+            continue
+        out = os.path.join(cwd, "size.bin")
+        status, text = lychee(ROOT, "build", "--target", target, source, "-o", out)
+        expect(source, status == 0, text)
+        is_ = os.path.getsize(out)
         expect(page, abs(said - is_) <= is_ * 0.1, "it says %s, but it is %d (%s, %s)" % (m.group(1), is_, source, target))
+
+
+def check_same():
+    for page, here, source, there in SAME:
+        a, b = re.search(here, read(page)), re.search(there, read(source))
+        if not a or not b:
+            expect(page if not a else source, False, "no number at: " + (here if not a else there))
+            continue
+        is_ = b.group(1)
+        if len(b.groups()) == 2:
+            x, y = (int(n.replace(",", "")) for n in b.groups())
+            is_ = str(round(100 * (x - y) / y))
+        expect(page, a.group(1) == is_, "it says %s, but by %s it is %s" % (a.group(1), source, is_))
 
 
 def check_modules():
@@ -317,6 +346,7 @@ def main():
             check_claim(cwd, *claim)
         check_messages(cwd)
         check_sizes(cwd)
+    check_same()
     check_modules()
     check_links()
     print("documents: %d checks, %d failed" % (count, len(failures)))

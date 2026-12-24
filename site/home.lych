@@ -139,10 +139,7 @@ fn output(site Site, dir str, name str) !str {
 // The error as `lychee run` prints it, and the first of its remedies.
 fn refused(site Site, dir str, name str) !Refusal {
 	said := split(lines(call([site.lychee, "run", name], dir, 1)?.err)[0], " | fix: ")
-	remedies := split(said[1], ", ")
-	fix := remedies[0]
-	if len(remedies) > 1 { fix += ", …" }
-	return Refusal{error: said[0], fix: fix}
+	return Refusal{error: said[0], fix: split(said[1], ", ")[0] + "."}
 }
 
 // A program with a Run button. Without JavaScript it is the program and what it printed.

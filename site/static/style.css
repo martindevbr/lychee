@@ -142,7 +142,6 @@ footer a { color: inherit; text-decoration-color: currentColor; padding-block: 4
 .output button:hover { background: var(--on-seed); color: var(--seed); border-color: var(--on-seed); }
 .output .all { margin-bottom: 8px; }
 .output .wait { display: block; }
-.output[tabindex="-1"]:focus { outline: 0; }
 .output .status { margin-top: 6px; }
 .output .status.bad { color: var(--on-seed-alert); }
 .output :focus-visible, .output:focus-visible { outline-color: var(--on-seed-alert); outline-offset: -3px; }
@@ -151,18 +150,24 @@ footer a { color: inherit; text-decoration-color: currentColor; padding-block: 4
 .terminal b::before { content: "$ "; color: var(--on-seed-2); }
 
 /* Code that goes on beyond the edge has a shadow there. */
-.doc pre, .files pre, .program pre, .runner-code > pre { background: linear-gradient(90deg, var(--sheet) 40%, transparent) 0 0 / 36px 100% no-repeat local, linear-gradient(-90deg, var(--sheet) 40%, transparent) 100% 0 / 36px 100% no-repeat local, linear-gradient(90deg, var(--shade), transparent) 0 0 / 12px 100% no-repeat scroll, linear-gradient(-90deg, var(--shade), transparent) 100% 0 / 12px 100% no-repeat scroll, var(--sheet); }
+.doc pre, .files pre, .program pre, .runner-code > pre, .ed-view { background: linear-gradient(90deg, var(--sheet) 40%, transparent) 0 0 / 36px 100% no-repeat local, linear-gradient(-90deg, var(--sheet) 40%, transparent) 100% 0 / 36px 100% no-repeat local, linear-gradient(90deg, var(--shade), transparent) 0 0 / 12px 100% no-repeat scroll, linear-gradient(-90deg, var(--shade), transparent) 100% 0 / 12px 100% no-repeat scroll, var(--sheet); }
 
 /* Under a finger. */
 @media (max-width: 800px), (pointer: coarse) {
   button, .button, .tools select, .output button { min-height: 44px; }
   .output button { padding-inline: 16px; }
+  /* A link that is the first words of a paragraph: the room above and below lies over the lines there. */
+  .doc strong > a:only-child { display: inline-block; padding-block: 11px; margin-block: -11px; }
   .doc td > a:only-child { display: inline-block; padding-block: 11px; }
   footer a, footer span { padding-block: 11px; }
 }
 /* On a phone nothing is smaller than 16px, and below that it would zoom into a field. */
 @media (max-width: 700px) {
   pre, .editor, .output, .terminal { font-size: 16px; line-height: 1.5; }
+  .editor { tab-size: 2; }
+  /* The room at the right stays when a long line is scrolled to its end. */
+  .ed-body > :is(.ed-view, textarea) { width: calc(100% - 14px); padding-right: 0; }
+  .ed-gutter { min-width: 38px; padding-right: 8px; }
   .search small { font-size: 16px; }
   .output .fix { display: flex; flex-wrap: wrap; align-items: center; }
   kbd { font-size: 16px; }

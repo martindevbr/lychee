@@ -73,7 +73,7 @@ Before the loader, a page or a worker may set `LYCHEE = { wasm, args, env, stdin
 
 ### The search of the website
 
-The [website](https://martindevbr.github.io/lychee/) searches its documentation with a program in Lychee, [site/browser](../site/browser), which took the place of one in JavaScript. A script of 47 lines opens the box and loads the program. What a visitor pays, compressed, and in Edge with a processor slowed four times and a connection of 1.6 Mbit/s (median of 9 visits to each, in turns, on a computer that was busy with other work: compare the columns, not the milliseconds):
+The [website](https://martindevbr.github.io/lychee/) searches its documentation with a program in Lychee, [site/browser](../site/browser), which took the place of one in JavaScript. A script of 47 lines opens the box and loads the program. What a visitor paid on 24 December 2026, compressed, and in Edge with a processor slowed four times and a connection of 1.6 Mbit/s (median of 9 visits to each, in turns, on a computer that was busy with other work: compare the columns, not the milliseconds):
 
 | | JavaScript | Lychee |
 |---|---|---|
@@ -93,7 +93,7 @@ Bytes of the module, with function names and the table for traces, against the W
 | `docs/bench/hello.lych` | 349 | 297 | 1,024 |
 | `docs/bench/trees.lych` | 10,348 | 5,126 | 22,016 |
 | `docs/bench/words.lych` | 26,251 | 11,620 | 36,352 |
-| the compiler of the playground, with the library as text | 3,347,290 | 1,042,976 | not built |
+| the compiler of the playground, with the library as text | 3,770,508 | 1,166,294 | not built |
 
 Time of the whole process in ms, before version 0.15, best of 9 runs taken in turns (2 for the interpreter) on a laptop that was not idle (Windows 11, node 24). Starting node takes 46 of them:
 
