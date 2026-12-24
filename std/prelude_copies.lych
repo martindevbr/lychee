@@ -228,7 +228,10 @@ fn __unpack(d int) int {
 	}
 	if c == 99 {
 		w := __alloc_as(8, 3)
-		__st(w, __un8())
+		core := __un8()
+		// The reference that __pack took is for one copy.
+		if __upmany != 0 { __chan_hold(core) }
+		__st(w, core)
 		return w
 	}
 	if c == 64 {
@@ -276,4 +279,14 @@ fn __unpack_node(node int, d int, defs int) int {
 	__upc = node + 16
 	__pkdefs = defs
 	return __unpack(d)
+}
+
+// One of several copies of a packed value that stays: the state of the workers of a server. Each copy holds its channels
+// itself, so that a worker that forgets one leaves it to the others. The copies go with the heaps of their threads and are
+// not let go of, so such a channel is never freed.
+fn __unpack_shared(node int, d int, defs int) int {
+	__upmany = 1
+	v := __unpack_node(node, d, defs)
+	__upmany = 0
+	return v
 }
