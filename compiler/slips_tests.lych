@@ -91,7 +91,7 @@ test "fixes to do by hand" {
 		["fn main() {\n\tassert [1] + [2] == [1, 2]\n}\n", "fn main() {\n\tassert append([1], 2) == [1, 2]\n}\n"],
 		["fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tc := a + b\n\tassert c == [1, 2, 3]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2, 3]\n\tc := append(a[..], b...)\n\tassert c == [1, 2, 3]\n}\n"],
 		["fn main() {\n\ta := [1]\n\ta += [2]\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tappend(a, 2)\n\tassert a == [1, 2]\n}\n"],
-		["fn main() {\n\ta := [1]\n\tb := [2]\n\ta = a + b\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2]\n\tfor x in b { append(a, x) }\n\tassert a == [1, 2]\n}\n"],
+		["fn main() {\n\ta := [1]\n\tb := [2]\n\ta = a + b\n\tassert a == [1, 2]\n}\n", "fn main() {\n\ta := [1]\n\tb := [2]\n\tappend(a, b...)\n\tassert a == [1, 2]\n}\n"],
 		["fn main() {\n\ts := \"abc\"\n\tt := \"a\"\n\tassert s[0] == t\n}\n", "fn main() {\n\ts := \"abc\"\n\tt := \"a\"\n\tassert chr(s[0]) == t\n}\n"],
 		["fn main() {\n\ts := \"abc\"\n\tassert s[1] == \"bc\"\n}\n", "fn main() {\n\ts := \"abc\"\n\tassert starts_with(s[1..], \"bc\")\n}\n"],
 		["fn f(a int) int { return a }\nfn main() {\n\tn := 1\n\ty := n > 1 ? f(1) : f(2)\n\tassert y == 2\n}\n", "fn f(a int) int { return a }\nfn main() {\n\tn := 1\n\ty := 0\n\tif n > 1 { y = f(1) } else { y = f(2) }\n\tassert y == 2\n}\n"],
