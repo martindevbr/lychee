@@ -217,22 +217,26 @@ fn __cyc_worn(most int) int {
 
 // A runtime error was caught (__try): the answer is `failed`. After __cyc_fault there is nothing to do.
 // Any other one that came in the middle of a step, for want of memory on a chip, ends that search: the next
-// one begins anew. In the middle of freeing there is no such error; if there were, the heap would be as after
-// a fault.
+// one begins anew. In the middle of freeing, here or in the program, there is no such error; if there were,
+// the heap would be as after a fault.
 fn __cyc_caught(failed int) int {
 	if __cyclic() && failed != 0 {
 		s := __cyc_state()
-		if s != 0 && __ld(s + __CS_BUSY) != __CYC_NEVER {
-			if __deep != 0 || __memcheck & 4 != 0 || __ld(s + __CS_STEP) == 5 && __ld(s + __CS_BUSY) != 0 {
+		if s == 0 { return failed }
+		step := __ld(s + __CS_STEP)
+		if __ld(s + __CS_BUSY) == 0 {
+			if __deep != 0 || __memcheck & 4 != 0 { __cyc_never() }
+		} else if __ld(s + __CS_BUSY) == 1 {
+			if step == 0 || step == 5 {
 				__cyc_never()
-			} else if __ld(s + __CS_BUSY) != 0 {
-				__st(s + __CS_ASKED, 0)
-				__st(s + __CS_GROWS, 0)
-				for w in [__CS_LISTS, __CS_WAY, __CS_OPEN, __CS_FOUND, __CS_GROUPS] { __st(s + w + 8, 0) }
-				__cyc_reset(s)
-				__st(s + __CS_STEP, 0)
-				__st(s + __CS_BUSY, 0)
+				return failed
 			}
+			__st(s + __CS_ASKED, 0)
+			__st(s + __CS_GROWS, 0)
+			for w in [__CS_LISTS, __CS_WAY, __CS_OPEN, __CS_FOUND, __CS_GROUPS] { __st(s + w + 8, 0) }
+			__cyc_reset(s)
+			__st(s + __CS_STEP, 0)
+			__st(s + __CS_BUSY, 0)
 		}
 	}
 	return failed

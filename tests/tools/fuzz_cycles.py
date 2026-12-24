@@ -86,8 +86,12 @@ fn __fuzz_due(n int) int {
 	return 0
 }
 
+// 1 while a page goes on its list. A search would find old entries for one that is not there; and no error
+// but a fault can come between the two.
+global __fuzz_off int
+
 fn __fuzz_error() {
-	if __grec != 0 && __ld(__cyc_state() + __CS_STEP) != 5 && __cyc_random(__cyc_state(), 1500) == 0 { __trap("planted", "") }
+	if __fuzz_off == 0 && __grec != 0 && __ld(__cyc_state() + __CS_STEP) != 5 && __cyc_random(__cyc_state(), 1500) == 0 { __trap("planted", "") }
 }
 '''
 FAULT = '''
@@ -246,8 +250,9 @@ def variant(base, name, pace, plant=None):
         edit(FIRST, "\t\t__cyc_due(s)\n", "\t\t__try(__fuzz_due, 0)\n")
         with open(os.path.join(std, FIRST), "a", encoding="utf-8", newline="") as f:
             f.write(FAILS)
-        for file, head in [(SEARCH, "fn __cyc_meet(s int, p int, q int) {\n"), (SEARCH, "fn __cyc_look(s int, p int) {\n"), (GROUPS, "fn __cyc_drop(s int, q int, c int) {\n"), (GROUPS, "fn __cyc_step(s int, p int, e int) {\n"),
-                           (GROUPS, "fn __cyc_group(s int, q int) int {\n"), (OBJECTS, "fn __cyc_push(a int, v int) {\n"), (OBJECTS, "fn __cyc_part(s int, n int) int {\n"), (GROUPS, "fn __cyc_join(s int, p int, c int) {\n"), (GROUPS, "fn __cyc_empty(s int, p int, c int) {\n")]:
+        edit(FIRST, "\t__cyc_push(s + list, b)\n", "\t__fuzz_off = 1\n\t__cyc_push(s + list, b)\n\t__fuzz_off = 0\n")
+        for file, head in [(SEARCH, "fn __cyc_meet(s int, p int, q int) {\n"), (SEARCH, "fn __cyc_look(s int, p int) {\n"), (GROUPS, "fn __cyc_step(s int, p int, e int) {\n"),
+                           (GROUPS, "fn __cyc_group(s int, q int) int {\n"), (OBJECTS, "fn __cyc_push(a int, v int) {\n"), (OBJECTS, "fn __cyc_part(s int, n int) int {\n"), (GROUPS, "fn __cyc_join(s int, p int, c int) {\n")]:
             edit(file, head, head + "\t__fuzz_error()\n")
     if FAULTS:
         edit(FIRST, "\t\t__cyc_work(s, units)\n\t\t__st(s + __CS_BUSY, 0)\n", "\t\t__fuzz_steps(units)\n\t\tif __ld(s + __CS_BUSY) == 1 { __st(s + __CS_BUSY, 0) }\n")
