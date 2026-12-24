@@ -1,8 +1,11 @@
 // Programs that are started without waiting for them: how they are doing, what they use, and an end
 // that reaches all they started. import "std/proc"
 //
+// std/proc_open.lych has proc_open, which gives the input and the outputs of a program as channels.
 // The system does its part in std/os_windows_proc.lych and std/os_linux_proc.lych. `run` waits for
 // a program, collects its output and needs no import.
+
+import "std/proc_open"
 
 // A program that was started. JSON takes it, so that another program can ask about it, or
 // end it, as well. Use it in one thread.
@@ -22,18 +25,24 @@ struct ProcUse {
 }
 
 // Starts a program with exactly these arguments, and no shell. Of RunOptions it takes dir, env,
-// output, memory and detached. Without output its outputs are those of this program; its input is
+// output, memory, joined and detached. Without output its outputs are those of this program; its input is
 // empty. It ends with this program, however that comes, unless it is detached.
 fn proc_start(cmd []str, o RunOptions) !Proc {
+	if o.lines { fail "proc_start leaves the output alone: use proc_open for its lines" }
+	return __proc_begin("proc_start", cmd, o, [])
+}
+
+// For proc_start and proc_open: see __os_proc_start for near.
+fn __proc_begin(name str, cmd []str, o RunOptions, near []int) !Proc {
 	if o.input != "" || o.shared || o.timeout != 0 || o.keep != 0 {
-		fail "proc_start takes no input, shared, timeout or keep: use run, or proc_wait(p, ms) and proc_stop(p, 0) for a time limit"
+		fail "${name} takes no input, shared, timeout or keep: use run, or proc_wait(p, ms) and proc_stop(p, 0) for a time limit"
 	}
 	__run_args_ok(cmd)?
 	__run_env_ok(o)?
 	if find(o.dir, "\0") >= 0 || find(o.output, "\0") >= 0 { fail "cannot run ${cmd[0]}: a path has a zero byte" }
 	flush()
 	if __fx != 0 { __outside() }
-	p := __os_proc_start(cmd, __run_vars(o), o)
+	p := __os_proc_start(cmd, __run_vars(o), o, near)
 	if len(p) == 0 { fail __not_run(cmd, cmd[0], o.dir) }
 	if len(p) == 1 { fail "cannot create ${o.output}: ${__os_error()}" }
 	return Proc{id: p[0], born: p[1], state: p}
@@ -44,7 +53,11 @@ fn proc_start(cmd []str, o RunOptions) !Proc {
 // proc_stop, and -1 when another program started it. What it has left running is ended with it,
 // unless it is detached.
 fn proc_wait(p Proc, ms int) ?int {
-	if __os_proc_wait(p.state, ms) { return p.state[7] }
+	word := 0
+	if ms != 0 { word = __proc_waits(p) }
+	over := __os_proc_wait(p.state, ms)
+	__proc_waits_end(word)
+	if over { return p.state[7] }
 	return none
 }
 

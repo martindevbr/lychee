@@ -403,7 +403,13 @@ fn __os_thread_end(t int) { }
 fn __os_shell(cmd str) []str { return [cmd] }
 fn __os_shell_code(code int) int { return code }
 fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int { return -1 }
-fn __os_proc_start(argv []str, env []str, o RunOptions) []int { return [] }
+fn __os_proc_start(argv []str, env []str, o RunOptions, near []int) []int { return [] }
+fn __os_pipe_read(h int, buf []byte) int { return 0 }
+fn __os_pipe_write(h int, s str) bool { return false }
+fn __os_pipe_quiet() { }
+fn __os_pipe_close(h int) { }
+fn __os_proc_over(near []int) { }
+fn __proc_ours(p []int) bool { return false }
 fn __os_proc_wait(p []int, ms int) bool { return true }
 fn __os_proc_use(p []int) int { return 0 }
 fn __os_proc_stop(p []int, ms int) { }
@@ -419,6 +425,7 @@ fn __os_listen(s int) bool { return false }
 fn __os_sock_port(s int) int { return 0 }
 fn __os_peer(s int) str { return "" }
 fn __os_accept(s int) int { return -1 }
+fn __os_accept_end(s int) { }
 fn __os_recv(s int, p int, n int) int { return -1 }
 fn __os_send(s int, p int, n int) int { return -1 }
 fn __os_shutdown(s int) { }

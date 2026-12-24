@@ -206,6 +206,10 @@ struct RunOptions {
 	memory int
 	// Only for proc_start of std/proc: it goes on when this program ends.
 	detached bool
+	// What it writes to its standard error goes where its output goes, in the order in which it comes.
+	joined bool
+	// Only for proc_open of std/proc: each message of the channels is a line, without its end.
+	lines bool
 }
 
 // Runs a program and waits for it. run(["git", "log", name]) starts the program with exactly
@@ -267,6 +271,7 @@ fn __run_vars(o RunOptions) []str {
 
 fn __run_as(argv []str, name str, o RunOptions) !RunResult {
 	if o.detached { fail "run waits for ${name}: start a detached program with proc_start of std/proc" }
+	if o.lines { fail "run gives all the output at once: use lines(r.out), or proc_open of std/proc for lines as they come" }
 	if find(o.dir, "\0") >= 0 || find(o.output, "\0") >= 0 { fail "cannot run ${name}: a path has a zero byte" }
 	flush()
 	out := make([]byte, 0)

@@ -3,6 +3,7 @@
 Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches everything they started. `run` waits for a program and collects its output; it needs no import, and since it takes the same `RunOptions` it also has a directory, a file for the output and a limit of memory ([REFERENCE.md](../REFERENCE.md#other-programs)).
 
 ```
+proc_open(cmd []str, RunOptions{...}) !ProcOpen    with its input and outputs as channels: see below
 struct Proc { id int, born int, state []int }      JSON takes it
 struct ProcUse { memory int, peak int, cpu_ms int }
 
@@ -37,6 +38,34 @@ if code == none {
 On Linux a small process stands between this program and each that it starts, named like this program in a list of processes. It is the parent of all that the program leaves behind, also of what starts a session of its own, which is how nothing is missed. It needs `/proc`. On Windows a job object does that.
 
 WebAssembly and microcontrollers have none of this: a program that uses it does not compile for them (E051).
+
+## Talking to a program that runs
+
+```
+struct ProcOpen { proc Proc  input chan str  out chan str  err chan str }
+
+c := proc_open(["python", "-i", "-q"], RunOptions{lines: true, joined: true})?
+send(c.input, "print(6 * 7)\n")
+println(recv(c.out, 5000)?)            // 42, as soon as it is there
+close(c.input)                         // the end of its input
+for s in c.out { println(s) }          // until the program has ended
+code := proc_wait(c.proc, -1)
+```
+
+`select(c.out, other, ms)` waits for a program and anything else at once. Of the options it takes `dir`, `env`, `memory` and these two:
+
+- `lines: true` gives a line per message, without its line break. A line above 1 MB comes in parts.
+- `joined: true` sends its errors to `c.out` too, in the order in which it writes them; `c.err` then gives nothing. `run` and `proc_start` take `joined` as well.
+
+Without `lines` a message is what the program has written so far, up to 64 KB. It never ends inside a UTF-8 letter, so each can be shown or sent on; bytes that are no UTF-8 come as they are.
+
+- **Nothing waits for ever.** `send` never waits, whether the program reads or not, and writing everything before reading anything is fine. What was sent to a program that has ended is dropped. When 256 pieces (16,384 lines) of output wait to be received, the program has to wait, as with any pipe; not while `proc_wait` waits for its end, which then takes everything in. The errors may wait in any number: receive them, or join them, when a program writes many.
+- **The channels close with the program.** What it has left running ends then too, and does not hold them open. A program that itself runs on does so too when nobody has the channels any more: its input ends, its output is dropped.
+- **Threads.** The channels may go to other threads: one reads, another writes. `proc_wait`, `proc_use` and `proc_stop` stay in the thread that has the `Proc`; a thread that wants the end of the program closes its input or asks that one.
+- **Windows.** No console window opens in a program without a console. The arguments for `.cmd` and `.bat` files are written so that `cmd.exe` changes nothing in them.
+- Everything in the first list above holds here too: the program ends with this one, however that ends.
+
+Three or four threads of the library carry the data for each program.
 
 ## Files
 

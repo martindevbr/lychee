@@ -1,0 +1,229 @@
+// Part of std/proc: programs whose input and outputs are channels.
+//
+// Each pipe has a thread of its own that does nothing but carry, so that no order in which the program and
+// this one read and write can leave both waiting for each other, and `select` works over the outputs of
+// programs and everything else. One more waits for the end of the program: what that left running would
+// hold its outputs open, and its input takes nothing any more. The threads end with the program; their
+// records are freed by the next proc_open.
+
+// A program with its input and outputs. send(c.input, text) gives it input, which never waits;
+// close(c.input) is the end of it. c.out and c.err close when the program has ended.
+struct ProcOpen {
+	proc Proc
+	input chan str
+	out chan str
+	err chan str
+}
+
+// How many pieces of output may wait to be received before the program has to wait, of up to 64 KB, or lines.
+const __PROC_PIECES = 256
+const __PROC_LINES = 16384
+// The most bytes of a line; a longer one comes in parts.
+const __PROC_LINE = 1048576
+
+// Starts a program as proc_start does, with its input and outputs as channels: what it writes comes in
+// pieces as soon as it is there, whole letters only, or in lines with RunOptions{lines: true}. With joined
+// its errors come in c.out as well, and c.err has nothing. Takes dir, env, memory, joined and lines.
+fn proc_open(cmd []str, o RunOptions) !ProcOpen {
+	if o.output != "" { fail "proc_open gives the output as a channel: use proc_start for a file" }
+	if o.detached { fail "proc_open gives a program that ends with this one: use proc_start with a file for the output" }
+	__proc_reap()
+	near := [0]
+	p := __proc_begin("proc_open", cmd, o, near)?
+	most := __PROC_PIECES
+	if o.lines { most = __PROC_LINES }
+	// Nobody has to receive the errors: any number of them may wait.
+	c := ProcOpen{proc: p, input: make(chan str), out: make(chan str, most), err: make(chan str)}
+	gone := make(chan int)
+	word := __proc_word()
+	while len(p.state) < __PROC_WORD { append(p.state, 0) }
+	append(p.state, word)
+	__park = 1
+	spawn(__proc_carry_in, near[0], c.input, gone)
+	__proc_run()
+	spawn(__proc_carry_out, near[1], c.out, o.lines, word)
+	__proc_run()
+	if o.joined {
+		close(c.err)
+	} else {
+		spawn(__proc_carry_out, near[2], c.err, o.lines, 0)
+		__proc_run()
+	}
+	spawn(__proc_end, near, gone)
+	__proc_run()
+	__park = 0
+	return c
+}
+
+// Starts the thread that spawn has left in __park, and asks for the next one to be left there.
+fn __proc_run() {
+	t := __park
+	__park = 1
+	if !__os_thread(t) { __trap("the system cannot start another thread", "std/proc") }
+}
+
+// ---- what the threads do ----
+
+// The places of the state of a Proc: a word of shared memory, not 0 while proc_wait waits. Then the
+// output may take any room, or a program that nobody reads would never end.
+const __PROC_WORD = 12
+// In the process block: the records of threads that have ended, and words that nobody uses any more. They
+// are kept for the next program, never freed: a copy of a Proc may still name one.
+const __PROC_ENDED = 3200
+const __PROC_WORDS = 3208
+
+fn __proc_word() int {
+	b := __proc_block()
+	__os_lock(b)
+	w := __ld(b + __PROC_WORDS)
+	if w != 0 { __st(b + __PROC_WORDS, __ld(w + 8)) }
+	__os_unlock(b)
+	if w == 0 { w = __salloc(16) }
+	return w
+}
+
+// Counts one more who waits for the end of p. Returns the word, to take that back, or 0.
+fn __proc_waits(p Proc) int {
+	if len(p.state) <= __PROC_WORD || p.state[6] == 1 || !__proc_ours(p.state) { return 0 }
+	__xadd(p.state[__PROC_WORD], 1)
+	return p.state[__PROC_WORD]
+}
+
+fn __proc_waits_end(word int) {
+	if word != 0 { __xadd(word, -1) }
+}
+
+fn __proc_carry_in(pipe int, input chan str, gone chan int) {
+	__os_pipe_quiet()
+	core := __ld(__addr(input))
+	while true {
+		// Now and then it looks whether anybody is left who could send.
+		k := select(input, gone, 5000)
+		if k < 0 && __ld(core + 16) == 1 { break }
+		if k < 0 { continue }
+		if k == 1 { break }
+		s := recv(input) catch e { break }
+		if !__os_pipe_write(pipe, s) { break }
+	}
+	__os_pipe_close(pipe)
+	__proc_ended()
+}
+
+fn __proc_carry_out(pipe int, out chan str, lines bool, word int) {
+	core := __ld(__addr(out))
+	buf := make([]byte, 0)
+	most := __ld(core + 56)
+	while __os_pipe_read(pipe, buf) >= 0 {
+		// The last holder of the channel but this one is gone: the program goes on without a reader.
+		if __ld(core + 16) == 1 {
+			__proc_forget(buf, len(buf))
+			continue
+		}
+		if lines { __proc_lines(buf, out, core, word, most) } else {
+			n := __proc_whole(buf)
+			if n > 0 {
+				s := str(buf[..n])
+				__proc_forget(buf, n)
+				__proc_send(out, s, core, word, most)
+			}
+		}
+	}
+	if len(buf) > 0 && __ld(core + 16) > 1 { __proc_send(out, str(buf), core, word, most) }
+	__os_pipe_close(pipe)
+	close(out)
+	if word != 0 {
+		b := __proc_block()
+		__os_lock(b)
+		__st(word + 8, __ld(b + __PROC_WORDS))
+		__st(b + __PROC_WORDS, word)
+		__os_unlock(b)
+	}
+	__proc_ended()
+}
+
+// Sends a piece, waiting for room for as long as somebody could receive it and nobody waits for the end of
+// the program.
+fn __proc_send(out chan str, s str, core int, word int, most int) {
+	if most > 0 {
+		while __ld(core + 16) > 1 && __ld(word) <= 0 && !__chan_room(__addr(out), 200) { }
+		// This is the only thread that sends here, so nobody else sees the limit.
+		__st(core + 56, 1 << 62)
+	}
+	send(out, s)
+	if most > 0 { __st(core + 56, most) }
+}
+
+// Sends the whole lines in buf, and leaves the start of the next one.
+fn __proc_lines(buf []byte, out chan str, core int, word int, most int) {
+	p := __buf(__addr(buf))
+	n := len(buf)
+	from := 0
+	while true {
+		at := __find_byte(p, from, n, 10)
+		if at == n {
+			if n - from < __PROC_LINE { break }
+			// Too long for one: a part of it, without half a letter.
+			k := __proc_whole(buf)
+			__proc_send(out, str(buf[from..k]), core, word, most)
+			from = k
+			break
+		}
+		end := at
+		if end > from && buf[end - 1] == 13 { end -= 1 }
+		__proc_send(out, str(buf[from..end]), core, word, most)
+		from = at + 1
+	}
+	__proc_forget(buf, from)
+}
+
+// Takes the first n bytes out of buf.
+fn __proc_forget(buf []byte, n int) {
+	b := __addr(buf)
+	left := __ld(b) - n
+	p := __ld(b + 16)
+	if n > 0 && left > 0 { __copy(p, p + n, left) }
+	__st(b, left)
+}
+
+// How many bytes of buf are whole letters: all but the start of one at the end that the rest of may still
+// come. Bytes that are no UTF-8 count as whole.
+fn __proc_whole(buf []byte) int {
+	n := len(buf)
+	for back in 1..min(n, 3) + 1 {
+		c := int(buf[n - back])
+		if c & 0xC0 == 0x80 { continue }
+		need := 1
+		if c >= 0xC2 && c < 0xE0 { need = 2 } else if c >= 0xE0 && c < 0xF0 { need = 3 } else if c >= 0xF0 && c < 0xF5 { need = 4 }
+		if need > back { return n - back }
+		return n
+	}
+	return n
+}
+
+// Waits for the end of the program, and tells the thread of its input.
+fn __proc_end(near []int, gone chan int) {
+	__os_proc_over(near)
+	close(gone)
+	__proc_ended()
+}
+
+// Called last by each of these threads: leaves its record for __proc_reap.
+fn __proc_ended() {
+	at := __proc_block() + __PROC_ENDED
+	while true {
+		next := __ld(at)
+		__st(__me + 16, next)
+		if __cas(at, next, __me) == next { return }
+	}
+}
+
+fn __proc_reap() {
+	t := __xchg(__proc_block() + __PROC_ENDED, 0)
+	while t != 0 {
+		next := __ld(t + 16)
+		__os_join(t)
+		__sfree(__ld(t + 24))
+		__sfree(t)
+		t = next
+	}
+}

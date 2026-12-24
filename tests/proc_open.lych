@@ -1,0 +1,370 @@
+// proc_open of std/proc: programs that are written to and read while they run.
+
+import "std/fs"
+import "std/proc"
+
+const MB = 1048576
+// Milliseconds within which something surely has happened on a busy machine.
+const LONG = 60000
+
+fn checked() bool { return env("LYCHEE_INTERP") != none }
+
+fn me(words []str) []str {
+	all := [exe_path()]
+	for w in words { append(all, w) }
+	return all
+}
+
+fn open(words []str, o RunOptions) !ProcOpen { return proc_open(me(words), o)? }
+
+// The other side: the tests start this program again with these arguments.
+test "child process" {
+	if len(args()) == 0 { return }
+	child(args()) catch e {
+		eprintln("child: ${e}")
+		exit(1)
+	}
+	flush()
+	exit(0)
+}
+
+fn child(a []str) ! {
+	what := a[0]
+	n := 0
+	if len(a) > 1 { n = parse_int(a[1]) or 0 }
+	if what == "echo" {
+		while line := read_line() { println("got ${line}") }
+		println("end")
+		exit(5)
+	}
+	if what == "say" {
+		for w in a[1..] { println(w) }
+		eprintln("to errors")
+	}
+	if what == "bytes" {
+		// Each word is a run of bytes in hex, with a pause after it.
+		for w in a[1..] {
+			out := make([]byte, 0)
+			for i in 0..len(w) / 2 { append(out, byte(digit(w[2 * i]) * 16 + digit(w[2 * i + 1]))) }
+			print(str(out))
+			flush()
+			sleep(30)
+		}
+	}
+	if what == "flood" {
+		for i in 0..n { println(line_of(i)) }
+	}
+	if what == "errors" {
+		piece := repeat("e", 1023) + "\n"
+		for i in 0..n { eprint_piece(piece) }
+		println("done")
+	}
+	if what == "copy" {
+		while true {
+			b := read_bytes(65536)
+			if len(b) == 0 { break }
+			print(str(b))
+			flush()
+		}
+	}
+	if what == "both" {
+		for i in 0..n {
+			println("out ${i}")
+			flush()
+			eprintln("err ${i}")
+		}
+	}
+	if what == "deaf" { sleep(n) }
+	if what == "leaves" {
+		start(me(["deaf", str(10 * LONG)]))?
+		println("left one")
+	}
+	if what == "marker" {
+		for i in 0..n { println(line_of(i)) }
+		flush()
+		write_file(a[2], "done\n")?
+	}
+	if what == "owner" {
+		c := open(["deaf", str(10 * LONG)], RunOptions{})?
+		println("${c.proc.id} ${c.proc.born}")
+		flush()
+		sleep(10 * LONG)
+	}
+}
+
+fn eprint_piece(s str) { eprintln(s[..len(s) - 1]) }
+
+fn digit(c byte) int {
+	if c <= '9' { return int(c) - '0' }
+	return int(c) - 'a' + 10
+}
+
+fn line_of(i int) str { return "line ${i} é日 ${repeat("x", i % 90)}" }
+
+fn all(c chan str) !str {
+	out := make([]byte, 0)
+	while true {
+		s := recv(c, LONG) catch e {
+			if e == "timeout" { fail "nothing came" }
+			break
+		}
+		push(out, s)
+	}
+	return str(out)
+}
+
+test "question and answer" {
+	c := open(["echo"], RunOptions{lines: true})?
+	for i in 0..20 {
+		send(c.input, "é ${i}\n")
+		assert recv(c.out, LONG)? == "got é ${i}"
+	}
+	assert proc_wait(c.proc, 0) == none
+	send(c.input, "last")
+	close(c.input)
+	assert recv(c.out, LONG)? == "got last"
+	assert recv(c.out, LONG)? == "end"
+	assert error_of(recv(c.out, LONG)) == "channel closed"
+	assert proc_wait(c.proc, LONG) == 5
+	assert all(c.err)? == ""
+}
+
+test "both outputs, apart or joined, with a directory and variables" {
+	c := open(["say", "a", "b"], RunOptions{})?
+	assert replace(all(c.out)?, "\r", "") == "a\nb\n"
+	assert replace(all(c.err)?, "\r", "") == "to errors\n"
+	assert proc_wait(c.proc, LONG) == 0
+	c = open(["both", "200"], RunOptions{joined: true, lines: true})?
+	for i in 0..200 {
+		assert recv(c.out, LONG)? == "out ${i}"
+		assert recv(c.out, LONG)? == "err ${i}"
+	}
+	assert all(c.out)? == "" && all(c.err)? == ""
+	// The same for run.
+	r := run(me(["both", "3"]), RunOptions{joined: true})?
+	assert replace(r.out, "\r", "") == "out 0\nerr 0\nout 1\nerr 1\nout 2\nerr 2\n" && r.err == ""
+}
+
+test "a letter that comes in two halves" {
+	// é is C3 A9, 😀 is F0 9F 98 80; then a byte that is no letter, and half of one at the end.
+	c := open(["bytes", "61c3", "a962f09f", "98", "80", "e963", "c3"], RunOptions{})?
+	text := make([]byte, 0)
+	pieces := 0
+	while s := next(c.out) {
+		pieces += 1
+		push(text, s)
+		if len(text) < 11 { assert s[0] & 0xC0 != 0x80 }
+	}
+	assert str(text) == "aéb😀" + chr(0xE9) + "c" + chr(0xC3)
+	assert pieces >= 2
+}
+
+fn next(c chan str) ?str {
+	return recv(c, LONG) or return none
+}
+
+test "lines" {
+	c := open(["bytes", "610d0a", "0a", "62", "630a640a", "0d0a65"], RunOptions{lines: true})?
+	got := make([]str, 0)
+	while s := next(c.out) { append(got, s) }
+	assert got == ["a", "", "bc", "d", "", "e"]
+	// Longer than a message may be.
+	c = open(["copy"], RunOptions{lines: true})?
+	long := repeat("é日x", 500000)
+	send(c.input, long + "\nshort\n")
+	close(c.input)
+	text := ""
+	parts := 0
+	while s := next(c.out) {
+		if s == "short" { break }
+		assert s[0] & 0xC0 != 0x80
+		text += s
+		parts += 1
+	}
+	assert text == long && parts > 1
+}
+
+test "random bytes in random pieces" {
+	rounds := 30
+	if checked() { rounds = 4 }
+	alphabet := ["a", "é", "日", "😀", "\n", "\r\n", "\r", "\n\n", "é"[..1], "日"[..2], "😀"[1..], chr(0), chr(0xFF)]
+	for r in 0..rounds {
+		want := make([]byte, 0)
+		for _ in 0..random(3000) { push(want, alphabet[random(len(alphabet))]) }
+		text := str(want)
+		whole := open(["copy"], RunOptions{})?
+		c := open(["copy"], RunOptions{lines: true})?
+		at := 0
+		while at < len(text) {
+			n := min(1 + random(500), len(text) - at)
+			send(whole.input, text[at..at + n])
+			send(c.input, text[at..at + n])
+			at += n
+			if random(4) == 0 { sleep(1) }
+		}
+		close(whole.input)
+		close(c.input)
+		assert all(whole.out)? == text
+		parts := split(text, "\n")
+		if parts[len(parts) - 1] == "" { pop(parts) }
+		for i, p in parts {
+			end := i < len(split(text, "\n")) - 1
+			if end && ends_with(p, "\r") { parts[i] = p[..len(p) - 1] }
+		}
+		got := make([]str, 0)
+		while s := next(c.out) { append(got, s) }
+		assert got == parts
+	}
+}
+
+test "much output, and nobody who reads it" {
+	n := 200000
+	if checked() { n = 3000 }
+	want := make([]byte, 0)
+	for i in 0..n { push(want, line_of(i) + "\n") }
+	c := open(["flood", str(n)], RunOptions{})?
+	assert replace(all(c.out)?, "\r", "") == str(want)
+	c = open(["flood", str(n)], RunOptions{lines: true})?
+	i := 0
+	while s := next(c.out) {
+		assert s == line_of(i)
+		i += 1
+	}
+	assert i == n
+	// Waiting takes the output in, all of it, and it can be read afterwards.
+	c = open(["flood", str(n)], RunOptions{lines: true})?
+	assert proc_wait(c.proc, 2 * LONG) == 0
+	assert len(split(all(c.out)?, "\n")) == 1
+	// The errors may wait in any number.
+	c = open(["errors", str(n / 10)], RunOptions{})?
+	assert trim(all(c.out)?) == "done"
+	assert len(replace(all(c.err)?, "\r", "")) == n / 10 * 1024
+}
+
+test "a program that reads slower than it is written to" {
+	size := 20 * MB
+	if checked() { size = 300000 }
+	text := repeat("0123456789abcde\n", size / 16)
+	c := open(["copy"], RunOptions{})?
+	// All of it before anything is read: neither side waits for the other.
+	for k in 0..len(text) / 100000 + 1 { send(c.input, text[k * 100000..min(len(text), (k + 1) * 100000)]) }
+	close(c.input)
+	assert all(c.out)? == text
+	assert proc_wait(c.proc, LONG) == 0
+}
+
+test "input for a program that has ended or does not listen" {
+	c := open(["say", "x"], RunOptions{})?
+	assert proc_wait(c.proc, LONG) == 0
+	for i in 0..100 { send(c.input, repeat("y", 10000)) }
+	close(c.input)
+	assert trim(all(c.out)?) == "x"
+	c = open(["deaf", str(10 * LONG)], RunOptions{})?
+	t := time_ms()
+	for i in 0..100 { send(c.input, repeat("y", 100000)) }
+	proc_stop(c.proc, 0)
+	assert time_ms() - t < LONG
+	assert all(c.out)? == "" && proc_wait(c.proc, 0) == -9
+}
+
+test "what a program left running does not hold its output open" {
+	c := open(["leaves"], RunOptions{})?
+	assert trim(all(c.out)?) == "left one"
+	assert proc_wait(c.proc, LONG) == 0
+}
+
+test "nobody holds the channels any more" {
+	make_dir("target") catch e { }
+	path := "target/proc open ${proc_id()}"
+	n := 100000
+	if checked() { n = 2000 }
+	forget(path, n)?
+	end := time_ms() + LONG
+	while !file_exists(path) && time_ms() < end { sleep(10) }
+	assert file_exists(path)
+	delete_file(path)?
+}
+
+fn forget(path str, n int) ! {
+	open(["marker", str(n), path], RunOptions{})?
+}
+
+test "several at once" {
+	a := open(["echo"], RunOptions{lines: true})?
+	b := open(["echo"], RunOptions{lines: true})?
+	send(b.input, "to b\n")
+	assert select(a.out, b.out, LONG) == 1
+	assert recv(b.out)? == "got to b"
+	send(a.input, "to a\n")
+	assert select(a.out, b.out, LONG) == 0
+	close(a.input)
+	close(b.input)
+	all(a.out)?
+	all(b.out)?
+	done := make(chan int)
+	n := 8
+	if checked() { n = 2 }
+	for k in 0..n { spawn(rounds, k, done) }
+	for _ in 0..n { assert recv(done, 2 * LONG)? == 10 }
+}
+
+// One thread writes and stops, another reads.
+fn rounds(k int, done chan int) {
+	good := 0
+	for i in 0..10 {
+		c := open(["echo"], RunOptions{lines: true}) or return
+		back := make(chan int)
+		spawn((out chan str, back chan int) => {
+			n := 0
+			for s in out { n += 1 }
+			send(back, n)
+		}, c.out, back)
+		for j in 0..i { send(c.input, "${k} ${j}\n") }
+		close(c.input)
+		if (recv(back, LONG) or -1) == i + 1 && proc_wait(c.proc, LONG) == 5 { good += 1 }
+	}
+	send(done, good)
+}
+
+test "it ends with the program that started it" {
+	c := open(["owner"], RunOptions{lines: true})?
+	w := split(recv(c.out, LONG)?, " ")
+	id := parse_int(w[0])?
+	born := parse_int(w[1])?
+	assert proc_born(id) == born
+	proc_stop(c.proc, 0)
+	end := time_ms() + LONG
+	while proc_born(id) == born && time_ms() < end { sleep(10) }
+	assert proc_born(id) != born
+}
+
+test "what cannot be" {
+	assert contains(error_of(proc_open(["no such program here"], RunOptions{})) or "", "cannot run no such program here")
+	assert contains(error_of(open(["say"], RunOptions{output: "x"})) or "", "proc_start for a file")
+	assert contains(error_of(open(["say"], RunOptions{detached: true})) or "", "ends with this one")
+	assert contains(error_of(open(["say"], RunOptions{input: "x"})) or "", "proc_open takes no input")
+	assert contains(error_of(open(["say"], RunOptions{dir: "no such dir"})) or "", "no such dir")
+	assert contains(error_of(proc_start(me(["say"]), RunOptions{lines: true})) or "", "proc_open")
+	assert contains(error_of(run(me(["say"]), RunOptions{lines: true})) or "", "proc_open")
+}
+
+// Handles, on Linux where they can be counted, and threads.
+test "nothing is left of hundreds" {
+	if os_name() != "linux" || checked() { return }
+	round()?
+	sleep(200)
+	before := len(list_dir("/proc/self/fd")?)
+	threads := len(list_dir("/proc/self/task")?)
+	for i in 0..200 { round()? }
+	end := time_ms() + 10000
+	while (len(list_dir("/proc/self/fd")?) > before || len(list_dir("/proc/self/task")?) > threads) && time_ms() < end { sleep(20) }
+	assert len(list_dir("/proc/self/fd")?) <= before
+	assert len(list_dir("/proc/self/task")?) <= threads
+}
+
+fn round() ! {
+	c := open(["say", "x"], RunOptions{})?
+	assert trim(all(c.out)?) == "x"
+	assert proc_wait(c.proc, LONG) == 0
+	assert error_of(proc_open(["no such program here"], RunOptions{})) != none
+}

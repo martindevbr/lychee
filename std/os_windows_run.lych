@@ -360,6 +360,7 @@ fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []in
 		if info[2] != 0 { __job_limit(job, 9, info, 144) }
 	}
 	handles := [pin[0], pout[1], perr[1]]
+	if o.joined { handles[2] = pout[1] }
 	if filed {
 		handles[1] = file
 		handles[2] = file

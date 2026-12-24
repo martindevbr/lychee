@@ -218,7 +218,9 @@ fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []in
 		if !shared {
 			__syscall(33, pin[0], 0, 0, 0, 0, 0)
 			__syscall(33, pout[1], 1, 0, 0, 0, 0)
-			__syscall(33, perr[1], 2, 0, 0, 0, 0)
+			errors := perr[1]
+			if o.joined { errors = pout[1] }
+			__syscall(33, errors, 2, 0, 0, 0, 0)
 		}
 		if filed {
 			__syscall(33, file, 1, 0, 0, 0, 0)
