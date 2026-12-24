@@ -165,7 +165,7 @@ class Gen:
         x = self.item
         out = []
         for _ in range(r.choice([1, 2, 2, 3])):
-            k = r.randint(0, 16)
+            k = r.randint(0, 18)
             if k < 3:
                 out.append("u = big %s int(%s)" % (r.choice("+-"), x()))
             elif k == 3:
@@ -174,6 +174,8 @@ class Gen:
                 out.append("t += %s" % r.choice(["1", "int(%s)" % x(), "int(%s)" % x()]))
             elif k == 6:
                 out.append("if %s { t += int(%s) }" % (self.cond(0), x()))
+            elif k > 16:
+                out += ["f1 = f0", "f0 = int(%s) %s %s" % (x(), r.choice(["==", "==", "!=", "<"]), r.choice(["big", "c0"]))]
             elif k == 7 or k > 13:
                 out.append("f0 = %s %s %s" % (x(), r.choice(["==", "!=", "<", ">="]), r.choice(["last", "last2"])))
             elif k == 8:

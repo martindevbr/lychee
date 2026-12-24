@@ -682,13 +682,15 @@ Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their n
 
 ### Loops over bytes
 
-`compiler/opt/bytes.lych` does for `[]byte`, texts and `[]bool` what the pass above does for words, 32 turns at a time with AVX2 and 16 with SSE2. The program first runs with 32 lanes and then once more with 16, so at most 15 turns are left for the loop. Three things are different.
+**Off since 0.33.1**, because some loops came out wrong in 0.33.0; `LYCHEE_OPT=+bytes` turns it on for its tests. `compiler/opt/bytes.lych` does for `[]byte`, texts and `[]bool` what the pass above does for words, 32 turns at a time with AVX2 and 16 with SSE2. The program first runs with 32 lanes and then once more with 16, so at most 15 turns are left for the loop. Three things are different.
 
 **A turn may have ways.** Each block of the loop has a mask: the lanes that come through it. Where two ways meet, a register has the value of one or the other by such a mask, and a store under a condition writes the old byte back in the other lanes. Up to six comparisons have a place in tables of truth of 64 bits, so that a condition said in two ways is one operation: `c == 32` or not `c == 32` and `c == 9` needs no `and`. `lo <= c && c <= hi` is one subtraction and one comparison.
 
 **A loop may end early.** `break`, `return`, `&&` in the test of a `while` and a check of an index that stops the program all lead out of the loop. A group with a lane that would leave is not begun: the loop as it was written makes those turns, stops at the right one, with the right message. A loop that only looks for something continues at the very turn that was found. An index with a check (`i < len(out)`) is no lane's business: the vectors end before the shortest list does. So nothing is read behind the end of a list, and a loop with an early end becomes vectors only when its addresses come from lists: raw memory of the library may end right behind a zero.
 
 Such loops often end after a few turns: a word, a run of blanks. Then vectors would cost more than the turns. They make 16 turns as written first (`bytes_enter.lych`), with another end in the same loop, so the only copy is that of the end.
+
+**What a program owes the loop** is written down in `compiler/opt/bytes_account.lych`, and checked there on the instructions of the loop: every stop, every way out, every store, and every register that a later turn or the code behind the loop reads. 0.33.0 had what the program itself needs, and forgot what only the turns that are left need: `last` in `f = c == last; last = c` when nothing in the vectors reads `f`, and the stop of `big - int(c)` when only its low byte is stored. A loop with anything missing stays as written.
 
 **How the turn before ended.** In `if c == ' ' { inside = false } else if !inside { inside = true; n += 1 }` the flag at the end of a turn is `c != ' '`, whatever it was before; the tables of truth show that. What a turn finds in it is the same operation on the byte one place earlier. A flag that really depends on all turns before, as in quotes, stays a loop with a copy for each state.
 
@@ -714,7 +716,9 @@ Nanoseconds for each byte on Linux, texts of 4,200 bytes, one processor, on a ma
 
 Short texts: up to 15 bytes nothing changes but one or two comparisons (0 to 0.5 ns for each loop); a loop with an early end that comes after 16 to 24 turns takes up to 6 ns longer than before, and from 32 to 40 turns on it is ahead.
 
-`tests/tools/fuzz_bytes.py` writes random loops and runs them with 0 to 100 turns on lists whose last byte is the last but one of their memory, behind which a read is a fault. ARM64 and WebAssembly run the loops as written: the program of a loop does not depend on x86, but only `x64/vec_bytes.lych` writes one out.
+`tests/tools/fuzz_bytes.py` writes random loops and runs them with 0 to 100 turns on lists whose last byte is the last but one of their memory, behind which a read is a fault. Nearly half of its loops are about what a program does not need itself: results that nobody reads, and values of the last turns that only the code behind the loop reads. It counts for every way how many loops the pass took; one way once took none, and nobody saw it. ARM64 has the same programs ([ARM64.md](ARM64.md)).
+
+**WebAssembly** runs the loops as written. Its vectors would pay: a loop that counts a byte takes 0.51 ns for each in node 24 and 0.04 with 16 lanes, written by hand, for 53 bytes more. But an engine without them refuses the whole module, also when no such loop ever runs (`WebAssembly.validate` gives false), and a program cannot ask from inside. So it needs either a second module or a choice of whoever builds, and a loader that says so.
 
 ### Structs inside lists: a design that was not built
 
