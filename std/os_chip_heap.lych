@@ -314,5 +314,7 @@ fn __cyc_now(used int) {
 	while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
 	__st(s + __CS_BUSY, 0)
 	used = (__hp - __heap_lists - __heap_free) & 4294967295
-	__cyc_next_at = min(used + max(used, 16384), max((all * 5) >> 3, used + 8192))
+	// A search goes through all that was ever used, so it is not worth it for a small part of that.
+	least := max(8192, ((__hp - __heap_lists) & 4294967295) >> 4)
+	__cyc_next_at = min(used + max(used, 2 * least), max((all * 5) >> 3, used + least))
 }

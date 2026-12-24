@@ -1,0 +1,500 @@
+// Values that refer to each other are freed like all others (std/prelude_cycles.lych). Random
+// graphs of them are in cycles_random.lych.
+
+struct Node {
+	id int
+	next ?Node
+	prev ?Node
+}
+
+struct List {
+	first ?Node
+	last ?Node
+	len int
+}
+
+fn set_prev(n Node, to Node) { n.prev = to }
+
+fn add_node(l List, id int) {
+	n := Node{id: id}
+	if last := l.last {
+		last.next = n
+		set_prev(n, last)
+	} else {
+		l.first = n
+	}
+	l.last = n
+	l.len += 1
+}
+
+fn sum_list(l List) int {
+	total := 0
+	at := l.first
+	while at != none {
+		if n := at {
+			total += n.id
+			at = n.next
+		}
+	}
+	return total
+}
+
+fn numbers(n int) List {
+	l := List{}
+	for i in 0..n { add_node(l, i) }
+	return l
+}
+
+test "a list with links in both directions" {
+	before := live_objects()
+	for round in 0..5 {
+		l := numbers(30000)
+		assert sum_list(l) == 30000 * 29999 / 2
+	}
+	l := numbers(10)
+	assert live_objects() == before + 11
+	l = List{}
+	assert live_objects() == before + 1
+}
+
+struct Tree {
+	name str
+	parent ?Tree
+	kids []Tree
+}
+
+fn adopt(t Tree, k Tree) { append(t.kids, k) }
+
+fn child(t Tree, name str) Tree {
+	k := Tree{name: name, parent: t}
+	adopt(t, k)
+	return k
+}
+
+fn grow(t Tree, depth int) {
+	if depth == 0 { return }
+	for i in 0..3 { grow(child(t, "${t.name}.${i}"), depth - 1) }
+}
+
+fn path(t Tree) str {
+	if p := t.parent { return "${path(p)}/${t.name}" }
+	return t.name
+}
+
+fn deepest(t Tree) Tree {
+	while len(t.kids) > 0 { t = t.kids[len(t.kids) - 1] }
+	return t
+}
+
+fn grown(depth int) Tree {
+	t := Tree{name: "r"}
+	grow(t, depth)
+	return t
+}
+
+test "a tree whose nodes know their parent" {
+	before := live_objects()
+	for _ in 0..4 {
+		t := grown(7)
+		assert path(deepest(t.kids[0])) == "r/r.0/r.0.2/r.0.2.2/r.0.2.2.2/r.0.2.2.2.2/r.0.2.2.2.2.2/r.0.2.2.2.2.2.2"
+	}
+	// One node holds the whole tree.
+	leaf := deepest(grown(5))
+	assert starts_with(path(leaf), "r/r.2/r.2.2")
+	held := live_objects()
+	assert held > before + 364 * 2
+	leaf = Tree{name: "alone"}
+	assert live_objects() == before + 2
+}
+
+struct Button {
+	label str
+	clicks int
+	on_click fn(Button)
+	watchers []fn(str)
+}
+
+struct Page {
+	title str
+	buttons []Button
+	log []str
+}
+
+fn nothing(b Button) { }
+
+fn watch(b Button, f fn(str)) { append(b.watchers, f) }
+
+fn noted(p Page, b Button) fn(str) {
+	return s => append(p.log, "${b.label} ${s}")
+}
+
+fn show(p Page, b Button) { append(p.buttons, b) }
+
+fn wire(p Page, b Button) {
+	show(p, b)
+	b.on_click = x => {
+		x.clicks += 1
+		p.title = "${p.title}+"
+	}
+	watch(b, noted(p, b))
+}
+
+test "function values that hold their owner" {
+	before := live_objects()
+	for i in 0..3000 {
+		p := Page{title: "t${i}"}
+		for k in 0..3 { wire(p, Button{label: "b${k}", on_click: nothing}) }
+		b := p.buttons[1]
+		b.on_click(b)
+		b.on_click(b)
+		b.watchers[0]("seen")
+		assert p.title == "t${i}++" && b.clicks == 2 && p.log == ["b1 seen"]
+	}
+	assert live_objects() == before
+}
+
+enum Json {
+	Null
+	Num(int)
+	Arr([]Json)
+	Obj(map[str]Json)
+}
+
+fn add_json(xs []Json, x Json) { append(xs, x) }
+
+fn set_json(m map[str]Json, k str, x Json) { m[k] = x }
+
+test "lists and maps that hold themselves" {
+	before := live_objects()
+	for i in 0..2000 {
+		xs := [Num(i)]
+		add_json(xs, Arr(xs))
+		m := make(map[str]Json)
+		set_json(m, "self", Obj(m))
+		set_json(m, "list", Arr(xs))
+		add_json(xs, Obj(m))
+		assert len(xs) == 3 && len(m) == 2
+	}
+	assert live_objects() == before
+}
+
+struct Ring {
+	id int
+	mate ?Ring
+	on ?Ring
+	shared []str
+	out chan int
+}
+
+fn set_mate(a Ring, b Ring) { a.mate = b }
+
+fn ring(id int, on ?Ring, shared []str, out chan int) Ring {
+	a := Ring{id: id, on: on, shared: shared, out: out}
+	b := Ring{id: -id, shared: shared, out: out}
+	set_mate(a, b)
+	set_mate(b, a)
+	return a
+}
+
+fn rings(n int, shared []str, out chan int) Ring {
+	at := ring(1, none, shared, out)
+	for i in 1..n { at = ring(i + 1, at, shared, out) }
+	return at
+}
+
+test "cycles that hang on each other, and what they share with others" {
+	shared := ["a", "text ${live_objects()}"]
+	out := make(chan int)
+	before := live_objects()
+	for _ in 0..3 {
+		r := rings(3000, shared, out)
+		n := 0
+		at := r
+		while true {
+			n += 1
+			if x := at.on { at = x } else { break }
+		}
+		assert n == 3000 && at.id == 1
+	}
+	assert live_objects() == before
+	// Many let go of the list and of the channel, and they are still here.
+	assert len(shared) == 2 && starts_with(shared[1], "text ")
+	send(out, 7)
+	assert recv(out)? == 7
+}
+
+test "a message in a channel that only a cycle holds" {
+	before := live_objects()
+	for i in 0..100 {
+		c := make(chan int)
+		r := ring(i, none, [], c)
+		send(r.out, i)
+		send(r.out, i)
+		assert recv(c)? == i
+	}
+	assert live_objects() == before
+}
+
+struct Chain {
+	next ?Chain
+	home ?Ring
+	kids []Chain
+}
+
+struct Own {
+	me ?Own
+	chain ?Chain
+}
+
+fn set_me(a Own, b Own) { a.me = b }
+
+test "a long chain that hangs on a cycle" {
+	before := live_objects()
+	for _ in 0..3 {
+		o := Own{}
+		set_me(o, o)
+		for i in 0..100000 { o.chain = Chain{next: o.chain, kids: []} }
+	}
+	assert live_objects() == before
+}
+
+struct Task {
+	id int
+	needs []Task
+	rank int
+}
+
+fn need(a Task, b Task) { append(a.needs, b) }
+
+fn rank(t Task) int {
+	// Leaves cycles behind while the list that calls it is being sorted.
+	a := Task{id: 1}
+	b := Task{id: 2}
+	need(a, b)
+	need(b, a)
+	return -t.rank
+}
+
+test "a list in a cycle is sorted, turned around and cut" {
+	before := live_objects()
+	hub := Task{id: 0}
+	for i in 1..2000 {
+		t := Task{id: i, rank: i * 7919 % 2003}
+		need(hub, t)
+		need(t, hub)
+	}
+	for round in 0..6 {
+		sort_by(hub.needs, rank)
+		for i in 1..len(hub.needs) { assert hub.needs[i - 1].rank >= hub.needs[i].rank }
+		reverse(hub.needs)
+		last := pop(hub.needs)
+		assert last.needs[0].id == 0
+		remove(hub.needs, 0)
+		for t in hub.needs { t.rank = t.rank * 31 % 2003 }
+	}
+	assert len(hub.needs) == 1987
+	hub = Task{id: 1}
+	assert live_objects() == before + 2
+}
+
+fn in_thread(c chan int) {
+	total := 0
+	for i in 0..30 {
+		l := numbers(1000)
+		total += sum_list(l)
+	}
+	send(c, total)
+}
+
+
+
+
+
+
+
+
+struct Shelf {
+	rows [][]Node
+	by_name map[str]Node
+}
+
+test "lists and maps outside of any cycle that hold what can be in one" {
+	before := live_objects()
+	for round in 0..40 {
+		l := numbers(20)
+		row := make([]Node, 0)
+		if n := l.first { append(row, n) }
+		s := Shelf{rows: [], by_name: make(map[str]Node)}
+		for i in 0..200 {
+			append(s.rows, row)
+			s.by_name["n${i % 7}"] = row[0]
+		}
+		kept := row[..]
+		s.rows = []
+		assert len(kept) == 1 && len(s.by_name) == 7
+	}
+	assert live_objects() == before
+}
+
+struct Words {
+	all []str
+	more ?Words
+}
+
+fn set_more(a Words, b Words) { a.more = b }
+
+test "a long list of constant texts beside cycles" {
+	before := live_objects()
+	for i in 0..200 {
+		ws := make([]str, 0)
+		for k in 0..12 { append(ws, "constant") }
+		append(ws, "made ${i}")
+		all := make([][]str, 0)
+		for k in 0..5 { append(all, ws) }
+		w := Words{all: []}
+		set_more(w, w)
+		remove(all, 0)
+		all = []
+		assert len(ws) == 13
+	}
+	assert live_objects() == before
+}
+
+struct Plain {
+	id int
+	next ?Plain
+	prev ?Plain
+	kids []Plain
+	act fn() int
+}
+
+fn none_yet() int { return 0 }
+
+test "written the plain way" {
+	before := live_objects()
+	for i in 0..2000 {
+		a := Plain{id: 1, act: none_yet}
+		b := Plain{id: 2, act: none_yet}
+		a.next = b
+		b.prev = a
+		a.act = () => a.id
+		append(a.kids, a)
+		fs := make([]fn() int, 0)
+		append(fs, () => len(fs))
+		assert a.act() == 1 && fs[0]() == 1
+	}
+	assert live_objects() == before
+}
+
+struct Small {
+	id int
+	next ?Small
+	wide ?Wide
+}
+
+struct Wide {
+	id int
+	a int
+	b int
+	c int
+	d int
+	small ?Small
+	back ?Wide
+	name str
+}
+
+fn wave(n int, kind int) []Small {
+	kept := make([]Small, 0)
+	for i in 0..n {
+		x := Small{id: i}
+		x.next = x
+		if kind % 2 == 0 {
+			w := Wide{id: i, a: 1, b: 2, c: 3, d: 4, name: "w${i}"}
+			w.small = x
+			w.back = w
+			x.wide = w
+		} else {
+			y := Small{id: -i, next: x}
+			x.next = y
+		}
+		if i % 97 == 0 { append(kept, x) }
+	}
+	return kept
+}
+
+test "waves of objects of other sizes" {
+	before := live_objects()
+	kept := make([][]Small, 0)
+	for round in 0..24 {
+		append(kept, wave(4000 + round * 531 % 3000, round))
+		if len(kept) > 3 { remove(kept, 0) }
+		for xs in kept {
+			for i, x in xs {
+				assert x.id == i * 97
+				if w := x.wide { assert w.id == x.id && w.name == "w${x.id}" && w.a + w.b + w.c + w.d == 10 }
+				if y := x.next { assert y.id == x.id || y.id == -x.id }
+			}
+		}
+	}
+	kept = []
+	assert live_objects() == before + 1
+}
+
+// Chains without a cycle, though their types could have one: they are freed at once, whole pages of
+// them, also while a search goes through the heap.
+fn chain(n int, kind int) Small {
+	x := Small{id: 0}
+	for i in 1..n {
+		if (i + kind) % 5 < kind {
+			x = Small{id: i, wide: Wide{id: i, name: "", small: x}}
+		} else {
+			x = Small{id: i, next: x}
+		}
+	}
+	return x
+}
+
+fn length(x Small) int {
+	n := 1
+	while true {
+		if y := x.next {
+			x = y
+		} else if w := x.wide {
+			x = w.small or x
+		} else {
+			break
+		}
+		n += 1
+	}
+	return n
+}
+
+// A broad tree without a cycle.
+fn broad(n int, kind int) Task {
+	root := Task{id: n}
+	for i in 0..n {
+		t := Task{id: i}
+		for k in 0..kind { need(t, Task{id: k}) }
+		need(root, t)
+	}
+	return root
+}
+
+test "large chains and trees come and go while others stay" {
+	before := live_objects()
+	stays := chain(60000, 2)
+	ring := chain(3, 0)
+	ring.next = ring
+	for round in 0..30 {
+		x := chain(20000 + round * 7919 % 15000, round % 6)
+		y := chain(9000, (round + 3) % 6)
+		assert length(x) == 20000 + round * 7919 % 15000
+		x = y
+		assert length(x) == 9000
+		t := broad(9000 + round * 531 % 2000, round % 5)
+		assert len(t.needs[round].needs) == round % 5
+	}
+	assert length(stays) == 60000 && ring.id == 2
+	stays = ring
+	assert live_objects() == before + 1
+}

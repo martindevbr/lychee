@@ -187,7 +187,8 @@ fn __cyc_due(s int) {
 // When the next search is due. This one freed `freed` of `met` objects. When that is much, the next
 // one is due when as much memory was handed out as was in use: that part of the objects there were at
 // its start which this one found to be, with 64 bytes for each.
-// That is mostly what this one freed, so the heap does not grow.
+// That is mostly what this one freed, so the heap does not grow. A search goes through all pages, also
+// the free ones that are left from a time with more: a quarter of them has to be worth it.
 fn __cyc_plan(s int, freed int, met int) {
 	taken := __ld(s + __CS_TAKEN)
 	rare := __ld(s + __CS_RARE)
@@ -197,7 +198,8 @@ fn __cyc_plan(s int, freed int, met int) {
 		// Less than an eighth: twice as long from time to time, and in the end no more.
 		if freed * 8 < met { rare *= 2 }
 		__st(s + __CS_RARE, rare)
-		__st(s + __CS_SOON, __ld(s + __CS_GIVEN) + max(__cyc_little(), __ld(s + __CS_LIVE) * 64 / max(met, 1) * __ld(s + __CS_USED)) * rare)
+		live := __ld(s + __CS_LIVE) * 64 / max(met, 1) * __ld(s + __CS_USED)
+		__st(s + __CS_SOON, __ld(s + __CS_GIVEN) + max(max(__cyc_little(), live), taken >> 2) * rare)
 		__st(s + __CS_FULL, taken + max(__cyc_much(), taken))
 		return
 	}
