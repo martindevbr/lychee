@@ -1,0 +1,200 @@
+// A small machine that runs the blocks of a loop in the intermediate form, on made-up registers and memory.
+//
+// It is for comparing a loop with what a pass made of it (proof.lych). It says how the run ended and
+// leaves registers and memory to look at. What it does not know ends the run as MD_UNKNOWN.
+
+import "std/host"
+import "std/math"
+import "../ir"
+
+// How a run ended.
+// in a block outside of the loop: its number is in `at`
+const MD_LEFT = 0
+// the program stops there: `at` is the place and `what` the message
+const MD_STOPPED = 1
+// a load or store outside of every list
+const MD_OUTSIDE = 2
+// too many steps
+const MD_ENDLESS = 3
+const MD_UNKNOWN = 4
+
+// Addresses of the memory start here.
+const MC_BASE = 0x300000000000
+// The message of an overflow, which is no static object.
+const MC_OVERFLOW = -1
+
+struct Machine {
+	regs []int
+	mem []byte
+	// how many bytes may be read and written from each one on
+	room []int
+	at int
+	what int
+	steps int
+	// how many elements a vector has: the widest first, then half of it; or only the half
+	halves bool
+	// how often a program for vectors made some turns
+	turns int
+	// For vectors: a load outside of a list whose length nobody can know here.
+	unsure bool
+	// from this byte of the memory on, lengths are not known
+	raw int
+}
+
+fn mc_value(m Machine, v int) int {
+	if ir.is_reg(v) { return m.regs[ir.num(v)] }
+	return v
+}
+
+// Where in the memory n bytes at an address are, or -1.
+fn mc_place(m Machine, p int, n int) int {
+	at := wrapping_sub(p, MC_BASE)
+	if at < 0 || at >= len(m.mem) || m.room[at] < n { return -1 }
+	return at
+}
+
+// Runs f from block `b` until a block for which `out` is true.
+fn mc_run(m Machine, f ir.Func, b int, out []bool, limit int) int {
+	regs := m.regs
+	while true {
+		if out[b] {
+			m.at = b
+			return MD_LEFT
+		}
+		for i in f.blocks[b].insts {
+			m.steps += 1
+			if m.steps > limit { return MD_ENDLESS }
+			op := i.op
+			if op == ir.IR_MOV {
+				regs[i.d] = mc_value(m, i.a)
+			} else if op == ir.IR_BIN {
+				x := mc_value(m, i.a)
+				y := mc_value(m, i.b)
+				s := i.sub
+				if s >= ir.IB_ADDO && s <= ir.IB_MULO {
+					if mc_over(s, x, y) {
+						m.at = i.x
+						m.what = MC_OVERFLOW
+						return MD_STOPPED
+					}
+					s -= ir.IB_ADDO
+				}
+				if s == ir.IB_FMA {
+					regs[i.d] = float_bits(fma(float_from_bits(x), float_from_bits(y), float_from_bits(mc_value(m, i.c))))
+					continue
+				}
+				if s == ir.IB_MULH || s == ir.IB_DIV || s == ir.IB_REM { return MD_UNKNOWN }
+				regs[i.d] = mc_binary(s, i.x, x, y)
+			} else if op == ir.IR_LOAD || op == ir.IR_STORE {
+				n := 8
+				if i.sub == ir.IS_B1 { n = 1 }
+				if i.sub == ir.IS_D4 { n = 4 }
+				p := wrapping_add(wrapping_add(mc_value(m, i.a), wrapping_mul(mc_value(m, i.b), i.x)), i.y)
+				at := mc_place(m, p, n)
+				if at < 0 { return MD_OUTSIDE }
+				if op == ir.IR_STORE {
+					v := mc_value(m, i.c)
+					if n == 1 { m.mem[at] = byte(v & 255) } else if n == 4 { mem_put32(m.mem, at, v) } else { mem_put64(m.mem, at, v) }
+				} else if n == 1 {
+					regs[i.d] = int(m.mem[at])
+				} else if n == 4 {
+					regs[i.d] = (mem_get32(m.mem, at) << 32) >> 32
+				} else {
+					regs[i.d] = mem_get64(m.mem, at)
+				}
+			} else if op == ir.IR_UN {
+				regs[i.d] = mc_unary(i.sub, mc_value(m, i.a))
+			} else if op == ir.IR_BR {
+				if ir.eval(i.sub, mc_value(m, i.a), mc_value(m, i.b)) { b = i.x } else { b = i.y }
+			} else if op == ir.IR_JMP {
+				b = i.x
+			} else if op == ir.IR_TRAP {
+				if ir.eval(i.sub, mc_value(m, i.a), mc_value(m, i.b)) {
+					m.at = i.y
+					m.what = i.x
+					return MD_STOPPED
+				}
+			} else if op == ir.IR_CALL && i.sub == ir.OP_VECTOR {
+				how := mv_run(m, f.vecs[i.c], i)
+				if how != MD_LEFT { return how }
+			} else {
+				return MD_UNKNOWN
+			}
+		}
+	}
+	return MD_UNKNOWN
+}
+
+// Whether a checked operation stops.
+fn mc_over(s int, x int, y int) bool {
+	if s == ir.IB_ADDO {
+		r := wrapping_add(x, y)
+		return (x < 0) == (y < 0) && (r < 0) != (x < 0)
+	}
+	if s == ir.IB_SUBO {
+		r := wrapping_sub(x, y)
+		return (x < 0) != (y < 0) && (r < 0) != (x < 0)
+	}
+	if x == 0 || y == 0 { return false }
+	least := 1 << 63
+	if (x == -1 && y == least) || (y == -1 && x == least) { return true }
+	if x == -1 || y == -1 { return false }
+	return wrapping_mul(x, y) / y != x
+}
+
+fn mc_binary(s int, cc int, x int, y int) int {
+	if s == ir.IB_ADD { return wrapping_add(x, y) }
+	if s == ir.IB_SUB { return wrapping_sub(x, y) }
+	if s == ir.IB_MUL { return wrapping_mul(x, y) }
+	if s == ir.IB_AND { return x & y }
+	if s == ir.IB_OR { return x | y }
+	if s == ir.IB_XOR { return x ^ y }
+	if s == ir.IB_SHL { return x << (y & 63) }
+	if s == ir.IB_SAR { return x >> (y & 63) }
+	if s == ir.IB_SHR {
+		n := y & 63
+		if n == 0 { return x }
+		return (x >> n) & wrapping_sub(1 << (64 - n), 1)
+	}
+	if s == ir.IB_ROL32 {
+		low := x & 0xFFFFFFFF
+		return (low << (y & 31) | low >> (32 - (y & 31))) & 0xFFFFFFFF
+	}
+	if s == ir.IB_MIN { return min(x, y) }
+	if s == ir.IB_MAX { return max(x, y) }
+	if s == ir.IB_SET { return int(ir.eval(cc, x, y)) }
+	a := float_from_bits(x)
+	b := float_from_bits(y)
+	if s == ir.IB_FADD { return float_bits(a + b) }
+	if s == ir.IB_FSUB { return float_bits(a - b) }
+	if s == ir.IB_FMUL { return float_bits(a * b) }
+	if s == ir.IB_FDIV { return float_bits(a / b) }
+	if s == ir.IB_FMIN {
+		if a < b { return x }
+		return y
+	}
+	if s == ir.IB_FMAX {
+		if a > b { return x }
+		return y
+	}
+	yes := false
+	if cc == ir.CC_EQ { yes = a == b }
+	if cc == ir.CC_NE { yes = a != b }
+	if cc == ir.CC_LT { yes = a < b }
+	if cc == ir.CC_LE { yes = a <= b }
+	if cc == ir.CC_GT { yes = a > b }
+	if cc == ir.CC_GE { yes = a >= b }
+	return int(yes)
+}
+
+fn mc_unary(s int, x int) int {
+	if s == ir.IU_NEG { return wrapping_sub(0, x) }
+	if s == ir.IU_NOT { return x ^ 1 }
+	if s == ir.IU_FNEG { return x ^ (1 << 63) }
+	if s == ir.IU_I2F { return float_bits(float(x)) }
+	if s == ir.IU_SEXT32 { return (x << 32) >> 32 }
+	a := float_from_bits(x)
+	if s == ir.IU_SQRT { return float_bits(sqrt(a)) }
+	if !(a >= -9223372036854775808.0 && a < 9223372036854775808.0) { return 1 << 63 }
+	return int(a)
+}

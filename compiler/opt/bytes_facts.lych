@@ -1,8 +1,17 @@
-// What a program for vectors over bytes owes the loop that it stands before (bytes.lych), and the check that
-// it pays: every stop and every value is found again, or the loop stays as it was written.
+// All that a program for vectors over bytes takes for granted (bytes.lych), and all that it owes the loop
+// that it stands before. Nothing else in the pass may assume anything about a register.
 //
-// After the program the loop goes on at another i, for some turns or none. So the program is right when
-// the loop cannot tell that it did not make those turns itself:
+// **Facts.** The pass follows bytes, and a register holds an int. That a register from outside is a byte,
+// or that one which goes from turn to turn is a byte or a flag, is a claim: by_byte_outside, by_byte_carried and
+// by_flag_carried note it at the moment when something is concluded from it, whether or not the
+// conclusion ends up in the program. A claim has two parts. On entry nobody can know it here, so it is asked
+// before the vectors (by_enter), and with another answer the loop runs as written. For the turns after that
+// by_claims_hold looks at what the register holds at the end of a turn. What the pass knows without a claim is what
+// the instructions of the loop say: a load gives a byte, a comparison 0 or 1, and a register that no
+// instruction of the loop writes stays the same (by_value).
+//
+// **Debts.** After the program the loop goes on at another i, for some turns or none. So the program is
+// right when the loop cannot tell that it did not make those turns itself:
 //
 // 1. Stops. Each instruction of a turn that may stop the program (a trap, a checked operation) either
 //    cannot stop in any lane, which is asked before the vectors when it depends on something from
@@ -16,10 +25,58 @@
 //    it: it counts the turns, it is gathered, it is made again for one lane (`hands`), or no turn
 //    changes it. "The program does not need it" says nothing about the turns that are left.
 //
-// bytes.lych and bytes_ends.lych decide how each is done. by_accounted looks at the instructions of
-// the loop afresh, not at what those thought, and turns the loop down when one is missing.
+// by_accounted looks at the instructions of the loop afresh, not at what the rest of the pass thought, and turns
+// the loop down when one is missing. After that the whole is run and compared (proof/proof.lych).
 
 import "../ir"
+
+// What has been claimed so far.
+struct ByClaims {
+	// numbers of scalars that are to be from 0 to 255
+	small []int
+	// registers of the loop that hold a byte, or 0 or 1, when a turn begins
+	bytes []int
+	flags []int
+}
+
+fn _claim(xs []int, x int) {
+	if !contains(xs, x) { append(xs, x) }
+}
+
+// Scalar k, a value from outside, is from 0 to 255.
+fn by_byte_outside(m ByMasks, k int) {
+	_claim(m.claims.small, k)
+}
+
+// Register r is from 0 to 255 when a turn begins.
+fn by_byte_carried(m ByMasks, r int) {
+	_claim(m.claims.bytes, r)
+	_claim(m.prevs, r)
+}
+
+// Register r is 0 or 1 when a turn begins.
+fn by_flag_carried(m ByMasks, r int) {
+	_claim(m.claims.flags, r)
+	_claim(m.prevs, r)
+}
+
+// Whether what is claimed of a register that goes from turn to turn holds at the end of a turn when it held
+// at the beginning.
+fn by_claims_hold(l ByLoop, regs map[int]ByValue) bool {
+	c := l.m.claims
+	return all(c.bytes, r => _still(l, regs[r], 255)) && all(c.flags, r => _still(l, regs[r], 1))
+}
+
+fn _still(l ByLoop, v ByValue, most int) bool {
+	if v.kind == BY_MASK { return true }
+	if v.kind == BY_BYTE { return v.lo + v.c >= 0 && v.hi + v.c <= most }
+	if v.kind == BY_CARRY {
+		// What another one, or the same, held when the turn began.
+		return contains(l.m.claims.flags, v.a) || (most == 255 && contains(l.m.claims.bytes, v.a))
+	}
+	if v.kind == BY_OUTSIDE { return !ir.is_reg(v.a) && v.a >= 0 && v.a <= most }
+	return false
+}
 
 // Notes what must hold so that a checked sum or difference does not overflow in any lane; false when
 // nothing here says so.
@@ -60,20 +117,8 @@ fn by_small(l ByLoop, v ByValue) bool {
 	if v.kind == BY_BYTE || v.kind == BY_MASK { return true }
 	if v.kind != BY_OUTSIDE { return false }
 	if !ir.is_reg(v.a) { return within(v.a, 1 << 40) }
-	by_ask(l, by_scalar(l, v.a))
+	by_byte_outside(l.m, by_scalar(l, v.a))
 	return true
-}
-
-// Scalar k has to be from 0 to 255.
-fn by_ask(l ByLoop, k int) {
-	if !contains(l.small, k) { append(l.small, k) }
-}
-
-// The scalars that node n takes for bytes are to be bytes, whether or not a program has the node.
-fn by_ask_all(l ByLoop, n int) {
-	o := l.turn[n]
-	if o.op == ir.VP_SCALAR && o.c == 1 { by_ask(l, o.a) }
-	for r in ir.ov_reads(o) { by_ask_all(l, r) }
 }
 
 // The turns after the vectors are those of the loop, which reads how the turn before them ended even
@@ -110,6 +155,7 @@ fn by_accounted(l ByLoop, order []int, made []bool, regs map[int]ByValue) bool {
 			if i.op == ir.IR_STORE { stores += 1 }
 		}
 	}
+	if !by_claims_hold(l, regs) { return false }
 	if stops != l.checks || stores != len(filter(l.refs, r => r.store)) { return false }
 	if l.stop != by_never() {
 		for r in 0..max(len(l.reds), 1) {
@@ -130,16 +176,26 @@ fn by_accounted(l ByLoop, order []int, made []bool, regs map[int]ByValue) bool {
 	return true
 }
 
+// Whether something behind the loop reads what register r holds when the loop ends.
+fn by_behind(l ByLoop, r int) bool {
+	inside := make([]int, l.f.nv)
+	for b, in_it in l.inside {
+		if !in_it { continue }
+		for i in l.f.blocks[b].insts { op_count(inside, i, 1) }
+	}
+	if use_counts(l.f)[r] == inside[r] { return false }
+	// The loop that guards left behind its copy uses the same registers, but writes them first.
+	ways := make([]int, 0)
+	for b, in_it in l.inside {
+		if in_it { ir.succs(op_last(l.f.blocks[b]), ways) }
+	}
+	return any(ways, b => !l.inside[b] && !_unread(l.f, b, r))
+}
+
 // Whether something reads what register r holds after the vectors.
 fn by_read(l ByLoop, r int) bool {
 	asks := op_last(l.f.blocks[l.tested])
-	inside := make([]int, l.f.nv)
-	for b, in_it in l.inside {
-		if in_it {
-			for i in l.f.blocks[b].insts { op_count(inside, i, 1) }
-		}
-	}
-	behind := use_counts(l.f)[r] != inside[r] && !by_unused(l, r)
+	behind := by_behind(l, r)
 	work := [l.head]
 	// Where the way into the loop has the test, or at least one turn is left.
 	if l.after && !l.tail { append(work, asks.y) }

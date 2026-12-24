@@ -43,6 +43,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `check` | names and types; sugar becomes calls of the library |
 | `load` | which files a program has: imports, packages, `lychee.mod`, the library inside the compiler; what each target has (`target`) |
 | `ir` | the intermediate form, and in it the programs for vectors |
+| `proof` | runs a loop as written and in the form that a pass gave it, on made-up inputs, and compares. It knows nothing but `ir`, and nothing of the passes |
 | `lower` | typed tree to intermediate form, with reference counts; what a target lacks (`missing`), the table of types (`table`) |
 | `opt` | the passes. They know nothing but `ir` |
 | `back` | which functions and parts of the runtime are kept, then a home for every value (`regalloc`) |

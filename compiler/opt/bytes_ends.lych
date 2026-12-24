@@ -12,14 +12,6 @@ fn by_ends(l ByLoop, regs map[int]ByValue) bool {
 	if at.kind != BY_INDEX || at.a != 0 || at.c != 1 { return false }
 	if !l.stores { by_stops(l) }
 	l.turn = m.p.ops
-	inside := make(map[int]int)
-	uses := make([]int, 0)
-	for b, in_it in l.inside {
-		if !in_it { continue }
-		for i in l.f.blocks[b].insts { ir.uses(i, uses) }
-	}
-	for v in uses { inside[v] = (inside[v] or 0) + 1 }
-	all := use_counts(l.f)
 	for r in l.written {
 		v := regs[r]
 		if r == l.at || (v.kind == BY_CARRY && v.a == r) { continue }
@@ -28,7 +20,7 @@ fn by_ends(l ByLoop, regs map[int]ByValue) bool {
 			continue
 		}
 		// Not read behind the loop: a value of one turn, or of the turn before (by_back).
-		if all[r] == (inside[r] or 0) || by_unused(l, r) { continue }
+		if !by_behind(l, r) { continue }
 		if v.kind == BY_SUM && v.a == r {
 			append(l.reds, r)
 			append(l.red_ops, ir.VecOp{op: ir.VP_SUM8, a: by_const(m, 0), b: v.b})
@@ -63,16 +55,6 @@ fn by_ends(l ByLoop, regs map[int]ByValue) bool {
 	if len(l.refs) == 0 || (!l.stores && len(l.reds) == 0 && l.stop == by_never()) { return false }
 	if l.stores && len(l.reds) > 1 && !ov_near(l.bases, l.refs) { return false }
 	return by_back(l, regs) && ov_order(l.refs) && (l.stop == by_never() || by_lists(l))
-}
-
-// Whether no way out of the loop leads to something that reads register r. The loop that guards left
-// behind its copy uses the same registers, but writes them first.
-fn by_unused(l ByLoop, r int) bool {
-	ways := make([]int, 0)
-	for b, inside in l.inside {
-		if inside { ir.succs(op_last(l.f.blocks[b]), ways) }
-	}
-	return all(ways, b => l.inside[b] || _unread(l.f, b, r))
 }
 
 // 1 when flag r becomes a constant in the lanes of a mask and else stays as it was, 0 when its
@@ -189,7 +171,6 @@ fn by_hand(l ByLoop, r int, n int, flag int) {
 	append(l.hands, r)
 	append(l.hand_nodes, n)
 	append(l.flags, flag)
-	by_ask_all(l, n >> flag)
 }
 
 // Operation o with the numbers that its operands have in another program.

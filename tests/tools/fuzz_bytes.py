@@ -5,7 +5,7 @@
 Each case is a function with one loop over lists of bytes and bools and a text. A turn has
 conditions, `break`, `return` and `continue`, stores under conditions, counts, sums, the smallest
 and the largest, flags that stay from turn to turn, and at times an index outside of the list. Every
-case runs with 0 to 100 turns from odd and even places. The lists end with the last bytes of their
+case runs with 0 to 100 turns, and with 160, 300 and 700, from odd and even places. The lists end with the last bytes of their
 memory, behind which nothing can be read: a program that looks further stops with a fault, which
 is an error here. With --plant N a fault is written into the lists' contents of one way, to see
 that a difference is found.
@@ -16,6 +16,7 @@ bytes of the last turn and of the one before it that are read behind the loop, a
 with the turn before; several of them in one loop.
 
     usual   as it is       avx    with what every x86-64 processor has     none   without any pass
+    raw     without the check of each loop in the compiler (compiler/proof): only the pass itself
     alone   no other pass for loops     off    without this pass; the others are compared with it
     check   the interpreter that checks memory     wasm   WebAssembly in node     arm   Linux on ARM64
 
@@ -32,7 +33,7 @@ import sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
 # The pass runs only when it is asked for (compiler/back/back.lych), and not without `sums`.
-OPT = {"usual": "+bytes", "avx": "avx,+bytes", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats,+bytes", "off": "", "check": "", "wasm": "", "arm": "+bytes"}
+OPT = {"usual": "+bytes", "avx": "avx,+bytes", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats,+bytes", "raw": "+bytes,proof", "off": "", "check": "", "wasm": "", "arm": "+bytes"}
 # These run every loop as it was written, to compare with.
 PLAIN = {"off", "none", "check", "wasm"}
 FIRST = ["'a'", "'b'", "' '", "0", "9", "10", "32", "48", "57", "97", "122", "127", "128", "200", "255"]
@@ -165,7 +166,7 @@ class Gen:
         x = self.item
         out = []
         for _ in range(r.choice([1, 2, 2, 3])):
-            k = r.randint(0, 18)
+            k = r.randint(0, 26)
             if k < 3:
                 out.append("u = big %s int(%s)" % (r.choice("+-"), x()))
             elif k == 3:
@@ -174,6 +175,17 @@ class Gen:
                 out.append("t += %s" % r.choice(["1", "int(%s)" % x(), "int(%s)" % x()]))
             elif k == 6:
                 out.append("if %s { t += int(%s) }" % (self.cond(0), x()))
+            elif k > 23:
+                # An int that a byte or a flag could be, and is not: a counter that is compared, a state.
+                n = r.choice(["n0", "n1", "st", "t"])
+                out.append("if %s && %s %s %s { %s += %s }" % (self.cond(0), n, r.choice(["<", "<", "!=", "<=", "==", ">"]), r.choice(["3", "1", "60", "255", "256", "300", "c0"]), n, r.choice(["1", "1", "int(%s)" % x()])))
+            elif k > 21:
+                a, b = r.sample([0, 1, 1, 2, 3, 255, 256], 2)
+                out.append("if st %s %d && %s { st = %d }" % (r.choice(["==", "==", "!=", "<", ">"]), a, self.cond(0), b))
+            elif k > 19:
+                out.append(r.choice(["if st == 1 { st = 0 } else if %s { st = 1 }", "if %s { st = 1 - st }", "if f0 && %s { st = 2 }", "st = max(st, int(" + x() + ")) %% 7", "if %s { st = st ^ 1 }", "if st != 0 && %s { n0 += 1 }"]) .replace("%s", self.cond(0)).replace("%% 7", "% 7"))
+            elif k > 18:
+                out.append(r.choice(["u = st", "last2 = byte(st & 255)", "f1 = st == %d" % r.choice([0, 1, 2, 256]), "st = int(last)", "last = byte(min(st, 200) & 255)"]))
             elif k > 16:
                 out += ["f1 = f0", "f0 = int(%s) %s %s" % (x(), r.choice(["==", "==", "!=", "<"]), r.choice(["big", "c0"]))]
             elif k == 7 or k > 13:
@@ -213,9 +225,9 @@ class Gen:
         self.names = ["last"] if r.random() < 0.3 and not self.owed else []
         self.hand = r.random() < 0.4
         lines = ["fn f%d(a []byte, b []byte, c []byte, p []bool, q []bool, s str, k byte, c0 int, big int, m int, n int, out []int) int {" % k,
-                 "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "300", "100", "-5"]), "\thi := %s" % r.choice(["-1", "-9", "0", "300"]),
+                 "\tn0 := 0", "\tn1 := %s" % r.choice(["0", "0", "5", "200", "250", "9223372036854775000"]), "\tlo := %s" % r.choice(["1000", "300", "100", "-5"]), "\thi := %s" % r.choice(["-1", "-9", "0", "300"]),
                  "\tmix := %s" % r.choice(["0", "0", "77", "-1"]), "\tf0 := false", "\tf1 := %s" % r.choice(["true", "false"]), "\tlast := byte(%d)" % r.randint(0, 99), "\tv := 0", "\tj := m",
-                 "\tlast2 := byte(%d)" % r.choice([0, 32, 97]), "\tu := 0", "\tt := %s" % r.choice(["0", "9223372036854775807 - %d" % r.randint(0, 9000), "big"])]
+                 "\tlast2 := byte(%d)" % r.choice([0, 32, 97]), "\tu := 0", "\tst := %s" % r.choice(["0", "0", "1", "2", "3", "256", "-1", "c0", "big", "m & 3"]), "\tt := %s" % r.choice(["0", "9223372036854775807 - %d" % r.randint(0, 9000), "big"])]
         lo, hi = ("0", "n - m") if self.far else ("m", "n")
         hi = r.choice([hi] * 5 + [hi + " + 1", hi + " - 1", "min(len(a), %s)" % hi, "min(%s, big)" % hi])
         body = self.body(2)
@@ -230,7 +242,7 @@ class Gen:
             lines += ["\ti := %s" % lo, "\twhile %s {" % head] + ["\t\t" + b for b in body + ["i += 1"]] + ["\t}", "\tappend(out, i)"]
         else:
             lines += ["\tfor i in %s..%s {" % (lo, hi)] + ["\t\t" + b for b in body] + ["\t}"]
-        return "\n".join(lines + ["\tfor v in [n0, n1, lo, hi, mix, int(last), int(last2), j] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"])
+        return "\n".join(lines + ["\tfor v in [n0, n1, lo, hi, mix, int(last), int(last2), j, st] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"])
 
 
 HEAD = '''// So large a list has pages of its own; this one uses all of them, up to the last byte but one.
@@ -315,7 +327,10 @@ fn main() {
 		first := Call{which: which, a: a, b: b, c: d, p: p, q: q, k: 0, m: SIZE - 100, n: SIZE}
 		fill(first, which + 77)
 		text := str(a)
-		for turns in 0..101 {
+		for turn in 0..104 {
+			turns := turn
+			// A few long ones, for what counts beyond a byte.
+			if turn > 100 { turns = [160, 300, 700][turn - 101] }
 			seed := %d + which * 1000 + turns
 			c := Call{which: which, a: a, b: b, c: d, p: p, q: q, s: text, k: "a z\\x80"[seed %% 4], big: [97, 3, -5, 9223372036854775807, -9223372036854775807, 353, 9223372036854775807 - 200, -9223372036854775807 + 110][seed %% 8], m: SIZE - turns, n: SIZE}
 			// Now and then the same list twice, and an end before that of the list.
@@ -355,7 +370,7 @@ def main():
     a = ap.parse_args()
     work = os.path.join(ROOT, "target", "fuzz_bytes")
     os.makedirs(work, exist_ok=True)
-    bad = calls = stopped = 0
+    bad = calls = stopped = few = faults = 0
     took = {}
     for start in range(0, a.cases, a.batch):
         rng = random.Random(a.seed * 1000003 + start)
@@ -391,7 +406,16 @@ def main():
             if way in PLAIN:
                 continue
             target = ["--target", "linux-arm64"] if way == "arm" else []
-            code = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", timeout=300, env={**os.environ, "LYCHEE_OPT": OPT[way]}).stdout
+            c = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", timeout=300, env={**os.environ, "LYCHEE_OPT": OPT[way] + ",+proof"})
+            code = c.stdout
+            for line in c.stderr.splitlines():
+                # What the check in the compiler finds is a fault of the pass, though the program is right.
+                if line.startswith("proof: ") and " inputs " in line:
+                    few += way != "avx"
+                elif line.startswith("proof: "):
+                    faults += 1
+                    differs = True
+                    print("%s: %s" % (path, line[:400]))
             took[way] = took.get(way, 0) + sum("\n    vectors 0:" in x for x in re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S))
         calls += len(outs[0])
         stopped += sum(not l.endswith(" -") for l in outs[0])
@@ -408,6 +432,10 @@ def main():
         if not a.keep and not differs:
             os.remove(path)
     print("seed %d: %d loops, with vectors %s, %d calls each way, %d of them stopped with an error: %s" % (a.seed, a.cases, ", ".join("%d %s" % (n, w) for w, n in took.items()) or "none", calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    if few or faults:
+        print("the check in the compiler turned down %d loops for want of inputs, and %d as wrong" % (few, faults))
+    if faults:
+        sys.exit(1)
     for way, n in took.items():
         if a.cases >= 200 and n * 8 < a.cases:
             sys.exit("too few with vectors: " + way)

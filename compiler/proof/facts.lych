@@ -1,0 +1,210 @@
+// What is known about the registers of a function before a loop, read from its instructions: where each one is
+// written, which blocks every way to the loop goes through and what their tests say, and which
+// registers a block still reads.
+
+import "../ir"
+
+struct Facts {
+	f ir.Func
+	inside []bool
+	head int
+	// for each register how often it is written outside of the loop, parameters included, and the
+	// block and instruction of the last such place
+	writes []int
+	at_block []int
+	at_inst []int
+	preds [][]int
+	// the blocks that every way from the start to the head goes through, the head left out
+	before []int
+}
+
+fn facts(f ir.Func, inside []bool, head int) Facts {
+	n := len(f.blocks)
+	x := Facts{f: f, inside: inside, head: head, writes: make([]int, f.nv), at_block: make([]int, f.nv, -1), at_inst: make([]int, f.nv, -1)}
+	for p in f.params { x.writes[p] += 1 }
+	for _ in 0..n { append(x.preds, []) }
+	ways := make([]int, 0)
+	for b, blk in f.blocks {
+		ways = []
+		ir.succs(blk.insts[len(blk.insts) - 1], ways)
+		for w in ways { append(x.preds[w], b) }
+		if inside[b] { continue }
+		for k, i in blk.insts {
+			for d in [i.d, ir.err(i)] {
+				if d < 0 { continue }
+				x.writes[d] += 1
+				x.at_block[d] = b
+				x.at_inst[d] = k
+			}
+		}
+	}
+	x.before = _before(x)
+	return x
+}
+
+fn pop(xs []int) int {
+	last := xs[len(xs) - 1]
+	remove(xs, len(xs) - 1)
+	return last
+}
+
+// The blocks without which the head cannot be reached: each one near above it is left out in turn.
+fn _before(x Facts) []int {
+	out := make([]int, 0)
+	b := x.head
+	for _ in 0..60 {
+		// The next one up is the first block that all ways back from b meet in.
+		up := _meets(x, b)
+		if up < 0 { break }
+		append(out, up)
+		b = up
+	}
+	return out
+}
+
+// The block nearest to b that every way to b goes through, or -1.
+fn _meets(x Facts, b int) int {
+	if b == 0 { return -1 }
+	outer := filter(x.preds[b], p => !(b == x.head && x.inside[p]))
+	if len(outer) == 1 && outer[0] != b { return outer[0] }
+	// Candidates are those above the first of them.
+	seen := make([]bool, len(x.f.blocks))
+	work := outer[..]
+	order := make([]int, 0)
+	next := 0
+	while next < len(work) {
+		at := work[next]
+		next += 1
+		if seen[at] || at == b { continue }
+		seen[at] = true
+		append(order, at)
+		if len(order) > 80 { return -1 }
+		for p in x.preds[at] { append(work, p) }
+	}
+	for c in order {
+		if _all_through(x, b, c, outer) { return c }
+	}
+	return -1
+}
+
+// Whether every way from the start to b goes through c.
+fn _all_through(x Facts, b int, c int, outer []int) bool {
+	seen := make([]bool, len(x.f.blocks))
+	work := outer[..]
+	while len(work) > 0 {
+		at := pop(work)
+		if at == c || at == b || seen[at] { continue }
+		if at == 0 { return false }
+		seen[at] = true
+		for p in x.preds[at] { append(work, p) }
+	}
+	return true
+}
+
+// Something that held on every way to the loop: a cc b.
+struct Known {
+	cc int
+	a int
+	b int
+}
+
+// What the tests and traps on the way say, of registers that are written once outside of the loop.
+fn known(x Facts) []Known {
+	out := make([]Known, 0)
+	next := x.head
+	for b in x.before {
+		insts := x.f.blocks[b].insts
+		last := insts[len(insts) - 1]
+		for i in insts {
+			if i.op == ir.IR_TRAP && _steady(x, i.a) && _steady(x, i.b) { append(out, Known{cc: ir.negate(i.sub), a: i.a, b: i.b}) }
+		}
+		if last.op == ir.IR_BR && last.x != last.y && _steady(x, last.a) && _steady(x, last.b) {
+			if _only_from(x, last.x, b) && _leads(x, last.x, next, b) {
+				append(out, Known{cc: last.sub, a: last.a, b: last.b})
+			} else if _only_from(x, last.y, b) && _leads(x, last.y, next, b) {
+				append(out, Known{cc: ir.negate(last.sub), a: last.a, b: last.b})
+			}
+		}
+		next = b
+	}
+	return out
+}
+
+fn _steady(x Facts, v int) bool {
+	return !ir.is_reg(v) || x.writes[ir.num(v)] == 1
+}
+
+// Whether block `to` is entered from b alone, but for the turns of the loop.
+fn _only_from(x Facts, to int, b int) bool {
+	return all(x.preds[to], p => p == b || (to == x.head && x.inside[p]))
+}
+
+// Whether every way from b to `next` starts with the block `to`.
+fn _leads(x Facts, to int, next int, b int) bool {
+	if to == next { return true }
+	outer := filter(x.preds[next], p => !(next == x.head && x.inside[p]))
+	seen := make([]bool, len(x.f.blocks))
+	work := outer
+	while len(work) > 0 {
+		at := pop(work)
+		if at == to || seen[at] { continue }
+		if at == b { return false }
+		seen[at] = true
+		for p in x.preds[at] { append(work, p) }
+	}
+	return true
+}
+
+// For each block the registers that something from its start on reads before it is written: bits, `words`
+// for each block.
+struct Living {
+	words int
+	bits []int
+}
+
+fn living(f ir.Func) Living {
+	n := len(f.blocks)
+	words := f.nv / 64 + 1
+	reads := make([]int, n * words)
+	writes := make([]int, n * words)
+	used := make([]int, 0)
+	for b, blk in f.blocks {
+		at := b * words
+		for i in blk.insts {
+			used = []
+			ir.uses(i, used)
+			for r in used {
+				if (writes[at + r / 64] >> (r & 63)) & 1 == 0 { reads[at + r / 64] = reads[at + r / 64] | (1 << (r & 63)) }
+			}
+			for d in [i.d, ir.err(i)] {
+				if d >= 0 { writes[at + d / 64] = writes[at + d / 64] | (1 << (d & 63)) }
+			}
+		}
+	}
+	bits := reads[..]
+	ways := make([]int, 0)
+	again := true
+	while again {
+		again = false
+		for back in 0..n {
+			b := n - 1 - back
+			ways = []
+			blk := f.blocks[b]
+			ir.succs(blk.insts[len(blk.insts) - 1], ways)
+			for w in ways {
+				for k in 0..words {
+					more := bits[w * words + k] & (writes[b * words + k] ^ -1)
+					if more | bits[b * words + k] != bits[b * words + k] {
+						bits[b * words + k] = bits[b * words + k] | more
+						again = true
+					}
+				}
+			}
+		}
+	}
+	return Living{words: words, bits: bits}
+}
+
+fn lives(l Living, b int, r int) bool {
+	return (l.bits[b * l.words + r / 64] >> (r & 63)) & 1 == 1
+}

@@ -288,7 +288,7 @@ def main():
     a = ap.parse_args()
     work = os.path.join(ROOT, "target", "fuzz_vectors")
     os.makedirs(work, exist_ok=True)
-    bad = calls = stopped = 0
+    bad = calls = stopped = few = faults = 0
     took = {}
     for start in range(0, a.cases, a.batch):
         rng = random.Random(a.seed * 1000003 + start)
@@ -296,7 +296,9 @@ def main():
         with open(path, "w", encoding="utf-8", newline="\n") as f:
             f.write(program(rng, min(a.batch, a.cases - start)))
         outs, differs = [], False
-        ways = [("", {}), ("avx", {}), ("vectors", {})]
+        # VPROOF=off: without the check of each loop in the compiler, to test the pass alone.
+        usual = "proof" if os.environ.get("VPROOF") == "off" else ""
+        ways = [(usual, {}), (("avx," + usual).strip(","), {}), ("vectors", {})]
         if a.interp:
             ways.append(("", {"LYCHEE_INTERP": "1"}))
         for opt, extra in ways:
@@ -324,7 +326,16 @@ def main():
                 ways.append((name, {}))
                 outs.append(out.splitlines())
         for name, opt, target in [("usual", "", []), ("avx", "avx", [])] + [("arm64", "", ["--target", "linux-arm64"])] * a.arm:
-            code = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": opt}).stdout
+            c = subprocess.run([os.path.abspath(a.lychee), "opt", *target, path], capture_output=True, text=True, errors="replace", env={**os.environ, "LYCHEE_OPT": (opt + ",+proof").strip(",")})
+            code = c.stdout
+            for line in c.stderr.splitlines() if name == "usual" else []:
+                # What the check in the compiler finds is a fault of the pass, though the program is right.
+                if line.startswith("proof: ") and " inputs " in line:
+                    few += 1
+                elif line.startswith("proof: ") and usual == "":
+                    faults += 1
+                    differs = True
+                    print("%s: %s" % (path, line[:400]))
             took[name] = took.get(name, 0) + sum("\n    vectors 0:" in x for x in re.findall(r"^fn f\d+\(.*?^}", code, re.M | re.S))
         calls += len(outs[0])
         stopped += sum(not l.endswith(" -") for l in outs[0])
@@ -341,6 +352,10 @@ def main():
         if not a.keep and not differs:
             os.remove(path)
     print("seed %d: %d loops, with vectors %s, %d calls, %d of them stopped with an error: %s" % (a.seed, a.cases, ", ".join("%d %s" % (n, w) for w, n in took.items()), calls, stopped, "all the same" if not bad else "%d differ" % bad))
+    if few or faults:
+        print("the check in the compiler turned down %d loops for want of inputs, and %d as wrong" % (few, faults))
+    if faults:
+        sys.exit(1)
     for way, n in took.items():
         if a.cases >= 200 and n * 8 < a.cases:
             sys.exit("too few with vectors: " + way)

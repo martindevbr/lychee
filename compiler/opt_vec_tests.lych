@@ -26,50 +26,55 @@ fn _put(base int, off int, v int) ir.Inst {
 	return ir.Inst{op: ir.IR_STORE, sub: ir.IS_Q8, d: -1, a: ot_reg(base), b: ot_reg(3), x: 8, y: 8 * off, c: ot_reg(v)}
 }
 
+// Without the comparison with the loop as written: these have no lists that belong to their lengths.
+fn _vectors(f ir.Func) bool {
+	return opt.vectors(f, opt.Check{})
+}
+
 test "which loops become vectors" {
 	double := ot_bin(ir.IB_FADD, 5, ot_reg(4), ot_reg(4))
-	assert opt.vectors(_turns([_at(4, 0, 0), double, _put(1, 0, 5)]))
+	assert _vectors(_turns([_at(4, 0, 0), double, _put(1, 0, 5)]))
 	// In place, and from places that are written later.
-	assert opt.vectors(_turns([_at(4, 0, 0), double, _put(0, 0, 5)]))
-	assert opt.vectors(_turns([_at(4, 0, 1), double, _put(0, 0, 5)]))
+	assert _vectors(_turns([_at(4, 0, 0), double, _put(0, 0, 5)]))
+	assert _vectors(_turns([_at(4, 0, 1), double, _put(0, 0, 5)]))
 	// A turn reads what the one before wrote, unless that lies a whole group back.
-	assert !opt.vectors(_turns([_at(4, 0, -1), double, _put(0, 0, 5)]))
-	assert !opt.vectors(_turns([_at(4, 0, 0), double, _put(0, 3, 5)]))
-	assert opt.vectors(_turns([_at(4, 0, -4), double, _put(0, 0, 5)]))
-	assert !opt.vectors(_turns([_at(4, 1, 0), _put(0, 0, 4), _at(5, 0, 1), _put(1, 0, 5)]))
-	assert opt.vectors(_turns([_at(5, 0, 1), _at(4, 1, 0), _put(0, 0, 4), _put(1, 0, 5)]))
-	assert !opt.vectors(_turns([_at(4, 0, 0), double, _put(0, 1, 5), _put(0, 0, 4)]))
+	assert !_vectors(_turns([_at(4, 0, -1), double, _put(0, 0, 5)]))
+	assert !_vectors(_turns([_at(4, 0, 0), double, _put(0, 3, 5)]))
+	assert _vectors(_turns([_at(4, 0, -4), double, _put(0, 0, 5)]))
+	assert !_vectors(_turns([_at(4, 1, 0), _put(0, 0, 4), _at(5, 0, 1), _put(1, 0, 5)]))
+	assert _vectors(_turns([_at(5, 0, 1), _at(4, 1, 0), _put(0, 0, 4), _put(1, 0, 5)]))
+	assert !_vectors(_turns([_at(4, 0, 0), double, _put(0, 1, 5), _put(0, 0, 4)]))
 	// A sum of floats keeps its order, and so does what is read after the loop.
-	assert !opt.vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_FADD, 9, ot_reg(9), ot_reg(4))]))
-	assert !opt.vectors(_turns([_at(9, 0, 0), _put(1, 0, 9)]))
+	assert !_vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_FADD, 9, ot_reg(9), ot_reg(4))]))
+	assert !_vectors(_turns([_at(9, 0, 0), _put(1, 0, 9)]))
 	// Bytes, calls, checked products and other steps.
-	assert !opt.vectors(_turns([ir.Inst{op: ir.IR_LOAD, sub: ir.IS_B1, d: 4, a: ot_reg(0), b: ot_reg(3), x: 1}, _put(1, 0, 4)]))
-	assert !opt.vectors(_turns([_at(4, 0, 0), ot_call(5, [ot_reg(4)]), _put(1, 0, 5)]))
-	assert !opt.vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_MULO, 5, ot_reg(4), 3), _put(1, 0, 5)]))
+	assert !_vectors(_turns([ir.Inst{op: ir.IR_LOAD, sub: ir.IS_B1, d: 4, a: ot_reg(0), b: ot_reg(3), x: 1}, _put(1, 0, 4)]))
+	assert !_vectors(_turns([_at(4, 0, 0), ot_call(5, [ot_reg(4)]), _put(1, 0, 5)]))
+	assert !_vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_MULO, 5, ot_reg(4), 3), _put(1, 0, 5)]))
 	// Nothing may be stored before the last check for an overflow.
-	assert opt.vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_ADDO, 5, ot_reg(4), 3), _put(1, 0, 5)]))
-	assert !opt.vectors(_turns([_at(4, 0, 0), _put(1, 0, 4), ot_bin(ir.IB_ADDO, 5, ot_reg(4), 3), _put(1, 0, 5)]))
+	assert _vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_ADDO, 5, ot_reg(4), 3), _put(1, 0, 5)]))
+	assert !_vectors(_turns([_at(4, 0, 0), _put(1, 0, 4), ot_bin(ir.IB_ADDO, 5, ot_reg(4), 3), _put(1, 0, 5)]))
 }
 
 test "what a loop gathers" {
 	f := _turns([_at(4, 0, 0), ot_bin(ir.IB_FMAX, 9, ot_reg(4), ot_reg(9))])
-	assert opt.vectors(f) && len(f.vecs) == 1 && f.vecs[0].gathers
+	assert _vectors(f) && len(f.vecs) == 1 && f.vecs[0].gathers
 	// max(m, x) takes a NaN, so such a group is left to the loop.
 	g := _turns([_at(4, 0, 0), ot_bin(ir.IB_FMAX, 9, ot_reg(9), ot_reg(4))])
-	assert opt.vectors(g) && any(g.vecs[0].ops, o => o.op == ir.VP_CHECK) && !any(f.vecs[0].ops, o => o.op == ir.VP_CHECK)
+	assert _vectors(g) && any(g.vecs[0].ops, o => o.op == ir.VP_CHECK) && !any(f.vecs[0].ops, o => o.op == ir.VP_CHECK)
 	// The count of what is larger than 7, but not together with a float that may start again.
 	count := [_at(4, 0, 0), ot_bin(ir.IB_SET, 5, ot_reg(4), 7), ot_bin(ir.IB_ADDO, 9, ot_reg(9), ot_reg(5))]
 	count[1].x = ir.CC_GT
-	assert opt.vectors(_turns(count))
+	assert _vectors(_turns(count))
 	append(count, ot_bin(ir.IB_FMIN, 10, ot_reg(4), ot_reg(10)))
-	assert !opt.vectors(_turns(count))
+	assert !_vectors(_turns(count))
 	// A largest float of zero goes back to the first turn, where a store would be made again.
-	assert !opt.vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_FMAX, 9, ot_reg(4), ot_reg(9)), _put(1, 0, 4)]))
+	assert !_vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_FMAX, 9, ot_reg(4), ot_reg(9)), _put(1, 0, 4)]))
 	// A checked sum that nobody reads: without a store or a value to gather no program would ask it.
-	assert !opt.vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_ADDO, 5, ot_reg(4), 3)]))
+	assert !_vectors(_turns([_at(4, 0, 0), ot_bin(ir.IB_ADDO, 5, ot_reg(4), 3)]))
 	// Two gathered values: what is stored goes with the last program.
 	two := _turns([_at(4, 0, 0), _at(6, 1, 0), ot_bin(ir.IB_MIN, 9, ot_reg(9), ot_reg(4)), ot_bin(ir.IB_MAX, 10, ot_reg(10), ot_reg(6)), _put(1, 0, 4)])
-	assert opt.vectors(two) && len(two.vecs) == 2
+	assert _vectors(two) && len(two.vecs) == 2
 	assert map(two.vecs, v => any(v.ops, o => o.op == ir.VP_STORE)) == [false, true]
 }
 
@@ -158,7 +163,7 @@ test "calls that are one operation" {
 	opt.op_fma(of, 33)
 	i := f.blocks[1].insts[1]
 	assert i.op == ir.IR_BIN && i.sub == ir.IB_FMA && i.c == ot_reg(4) && i.d == 5
-	assert opt.vectors(f) && any(f.vecs[0].ops, o => o.op == ir.VP_FMA) && ir.wide(f.vecs[0].ops)
+	assert _vectors(f) && any(f.vecs[0].ops, o => o.op == ir.VP_FMA) && ir.wide(f.vecs[0].ops)
 	g := _turns([_at(4, 0, 0), i, _put(1, 0, 5)])
 	assert opt.hold(g, false, opt.Paths{})
 	// The third operand counts: these are not the same value.

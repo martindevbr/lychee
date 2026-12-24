@@ -69,7 +69,10 @@ fn by_enter(l ByLoop, n int) {
 	if l.after { back = ir.Inst{op: ir.IR_BR, sub: asks.sub, d: -1, a: i, b: l.end, x: l.head, y: asks.y} }
 	if by_later(l) {
 		b := reg(f)
-		near := by_put(w, ir.IB_ADD, i, BY_FIRST)
+		// Without a sign, an i near the end of the ints must not wrap to a b below it that counts as large.
+		from := i
+		if asks.sub == ir.CC_ULT { from = by_put(w, ir.IB_MIN, i, BY_FAR) }
+		near := by_put(w, ir.IB_ADD, from, BY_FIRST)
 		append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_MIN, d: b, a: near, b: l.end})
 		by_block(w, ir.Inst{op: ir.IR_JMP, d: -1, x: l.head})
 		// The loop with its first end reached.
@@ -98,13 +101,15 @@ fn by_enter(l ByLoop, n int) {
 	for r in l.reds {
 		if contains(l.bounded, r) { by_unless(w, ir.CC_GT, ir.reg(r), 1 << 62) }
 	}
+	for r in l.m.claims.bytes { by_unless(w, ir.CC_UGT, ir.reg(r), 255) }
+	for r in l.m.claims.flags { by_unless(w, ir.CC_UGT, ir.reg(r), 1) }
 	end := by_end(l, w)
 	if end != l.end { by_unless(w, ir.CC_LT, by_put(w, ir.IB_SUB, end, i), BY_LEAST) }
 	parts := make([][]ir.VecOp, 0)
 	for r in 0..max(len(l.reds), 1) { append(parts, by_part(l, r)) }
 	scalars := make([]int, 0)
 	for k, s in l.scalars {
-		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k && o.c == 1)) || contains(l.small, k) { by_unless(w, ir.CC_UGT, s, 255) }
+		if contains(l.m.claims.small, k) { by_unless(w, ir.CC_UGT, s, 255) }
 	}
 	for k, s in l.scalars {
 		x := 0

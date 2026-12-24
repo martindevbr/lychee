@@ -11,6 +11,7 @@
 // that follows stops at the right turn.
 
 import "../ir"
+import "../proof"
 
 // Fewer turns than this go through the loop alone.
 const OV_LEAST = 8
@@ -71,14 +72,39 @@ struct OvLoop {
 }
 
 // Gives every loop that allows it a program for vectors in front.
-fn vectors(f ir.Func) bool {
+fn vectors(f ir.Func, check Check) bool {
 	n := len(f.blocks)
-	loops := make([]OvLoop, 0)
-	for k in 1..n {
-		if f.blocks[k].depth == 0 || f.blocks[k].cold { continue }
-		if l := ov_loop(f, k) { append(loops, l) }
+	// The heads of loops that came out wrong.
+	refused := make([]int, 0)
+	while true {
+		loops := make([]OvLoop, 0)
+		for k in 1..n {
+			if f.blocks[k].depth == 0 || f.blocks[k].cold { continue }
+			if l := ov_loop(f, k) {
+				if !contains(refused, l.head) { append(loops, l) }
+			}
+		}
+		if len(loops) == 0 { return false }
+		old := proof.keep(f)
+		order := _forms(f, loops)
+		subjects := make([]proof.Subject, 0)
+		for l in loops {
+			inside := make([]bool, n)
+			inside[l.head] = true
+			inside[l.body] = true
+			append(subjects, proof.Subject{head: l.head, inside: inside})
+		}
+		if proven(check, "words", old, f, subjects, refused) {
+			reorder(f, order)
+			return true
+		}
 	}
-	if len(loops) == 0 { return false }
+	return false
+}
+
+// Puts the programs before their loops; the order in which the blocks are to stand.
+fn _forms(f ir.Func, loops []OvLoop) []int {
+	n := len(f.blocks)
 	order := make([]int, 0)
 	for b in 0..n {
 		for l in loops {
@@ -95,8 +121,7 @@ fn vectors(f ir.Func) bool {
 		}
 		append(order, b)
 	}
-	reorder(f, order)
-	return true
+	return order
 }
 
 // ---- which loops ----

@@ -1,0 +1,170 @@
+// Whether a loop and what a pass made of it do the same: both run on a small machine with made-up inputs.
+//
+// A pass that puts another form in front of a loop shows here that it did not go wrong. The form as
+// written and the new one start with the same registers and the same memory, and must
+// leave the loop to the same block with the same registers that something still reads, the same memory,
+// or stop at the same place with the same message. A difference is a fault of the pass, and then the loop
+// stays as it was written: a mistake costs speed and no wrong result.
+//
+// This package uses nothing but the intermediate form, and nothing of the passes. What it finds
+// out about a function (facts.lych) it reads from the instructions itself.
+
+import "std/host"
+import "../ir"
+
+// Inputs on which the new form has to have done something, and how often to try for them.
+const PR_ENOUGH = 48
+const PR_LEAST = 12
+// different choices among them
+const PR_KINDS = 3
+const PR_TRIES = 900
+const PR_STEPS = 6000
+
+// A copy of a function, to compare with later. It shares nothing that a pass changes.
+fn keep(f ir.Func) ir.Func {
+	blocks := make([]ir.Block, 0)
+	for b in f.blocks {
+		insts := map(b.insts, i => ir.Inst{op: i.op, sub: i.sub, d: i.d, a: i.a, b: i.b, c: i.c, x: i.x, y: i.y, args: i.args, at: i.at})
+		append(blocks, ir.Block{insts: insts, depth: b.depth, cold: b.cold})
+	}
+	return ir.Func{name: f.name, params: f.params, blocks: blocks, nv: f.nv, kinds: f.kinds, vecs: f.vecs[..]}
+}
+
+// One loop of the function as it was: its first block, and which blocks belong to it.
+struct Subject {
+	head int
+	inside []bool
+}
+
+// Compares the loops of `old` with those of `new`, whose blocks have the same numbers, with others behind
+// them. For each loop "" or what is wrong.
+fn compare(old ir.Func, new ir.Func, loops []Subject) []str {
+	living := living(old)
+	entries := map(loops, l => _entry(old, new, l))
+	out := make([]str, 0)
+	for k, l in loops { append(out, _loop(old, new, l, living, entries, loops, entries[k])) }
+	return out
+}
+
+fn _last(f ir.Func, b int) ir.Inst {
+	insts := f.blocks[b].insts
+	return insts[len(insts) - 1]
+}
+
+// The block that ways into the loop lead to now, or -1 when they differ.
+fn _entry(old ir.Func, new ir.Func, l Subject) int {
+	found := -1
+	for b in 0..len(old.blocks) {
+		if l.inside[b] { continue }
+		p := _last(old, b)
+		q := _last(new, b)
+		if p.op != q.op { return -1 }
+		for side in 0..2 {
+			from := p.x
+			to := q.x
+			if side == 1 {
+				if p.op != ir.IR_BR { continue }
+				from = p.y
+				to = q.y
+			}
+			if (p.op != ir.IR_BR && p.op != ir.IR_JMP) || from != l.head { continue }
+			if found >= 0 && found != to { return -1 }
+			found = to
+		}
+	}
+	return found
+}
+
+fn _loop(old ir.Func, new ir.Func, l Subject, living Living, entries []int, loops []Subject, entry int) str {
+	if entry < 0 { return "its start is not found" }
+	size := 8
+	floats := false
+	for b, blk in old.blocks {
+		if !l.inside[b] { continue }
+		for i in blk.insts {
+			if (i.op == ir.IR_LOAD || i.op == ir.IR_STORE) && i.sub == ir.IS_B1 { size = 1 }
+			if i.op == ir.IR_BIN && i.sub >= ir.IB_FADD { floats = true }
+			if i.op == ir.IR_UN && i.sub >= ir.IU_FNEG && i.sub <= ir.IU_SQRT { floats = true }
+		}
+	}
+	outs := map(l.inside, x => !x)
+	new_outs := make([]bool, len(new.blocks))
+	for b, x in outs { new_outs[b] = x }
+	for k, e in entries {
+		if e >= 0 && e != entry { new_outs[e] = true }
+	}
+	s := inputs(facts(old, l.inside, l.head), living, size, floats)
+	used := 0
+	tried := 0
+	fits := 0
+	runs := 0
+	while tried < PR_TRIES && (used < PR_ENOUGH || len(s.good) < PR_KINDS) {
+		tried += 1
+		m := made_up(s) or continue
+		fits += 1
+		q := Machine{regs: m.regs[..], mem: m.mem[..], room: m.room, raw: m.raw, halves: dice(s, 2) == 0}
+		how := mc_run(m, old, l.head, outs, PR_STEPS)
+		if how == MD_UNKNOWN { return "the loop has something that is not known here" }
+		if how == MD_OUTSIDE || how == MD_ENDLESS { continue }
+		runs += 1
+		for _ in old.nv..new.nv { append(q.regs, 0x5A5A5A5A5A5A) }
+		start := q.regs[..old.nv]
+		new_how := mc_run(q, new, entry, new_outs, 2 * PR_STEPS)
+		if new_how == MD_UNKNOWN { return "the new form has something that is not known here" }
+		if new_how == MD_OUTSIDE && q.unsure { continue }
+		if new_how == MD_LEFT {
+			for k, e in entries {
+				if q.at == e && e != entry { q.at = loops[k].head }
+			}
+		}
+		if new_how != how || q.at != m.at || q.what != m.what { return "it ends as ${_end(new_how, q)} and not as ${_end(how, m)}${_told(s, start)}" }
+		at := _differs(q.mem, m.mem, floats)
+		if at >= 0 { return "the word at ${at} is ${mem_get64(q.mem, at)} and not ${mem_get64(m.mem, at)}${_told(s, start)}" }
+		if how == MD_LEFT {
+			for r in 0..old.nv {
+				if q.regs[r] == m.regs[r] || !lives(living, m.at, r) { continue }
+				if floats && _nan(q.regs[r]) && _nan(m.regs[r]) { continue }
+				return "v${r} is ${q.regs[r]} and not ${m.regs[r]}${_told(s, start)}"
+			}
+		}
+		if q.turns > 0 {
+			used += 1
+			if !contains(s.good, s.began) { append(s.good, s.began) }
+		}
+	}
+	if used < PR_LEAST || len(s.good) < PR_KINDS { return "of ${tried} inputs ${fits} could come to the loop, ${runs} ran in it, ${used} came to the new form (${len(s.good)} kinds)${failed_most(s)}" }
+	return ""
+}
+
+// The first word that differs, or -1. The bits of a NaN are nobody's business.
+fn _differs(a []byte, b []byte, floats bool) int {
+	if a == b { return -1 }
+	at := 0
+	while at + 8 <= len(a) {
+		x := mem_get64(a, at)
+		y := mem_get64(b, at)
+		if x != y && !(floats && _nan(x) && _nan(y)) { return at }
+		at += 8
+	}
+	return -1
+}
+
+fn _nan(v int) bool {
+	return v & 0x7FFFFFFFFFFFFFFF > 0x7FF0000000000000
+}
+
+fn _end(how int, m Machine) str {
+	if how == MD_LEFT { return "a way to b${m.at}" }
+	if how == MD_STOPPED { return "a stop at ${ir.at(m.at)}" }
+	if how == MD_OUTSIDE { return "an access outside of the lists" }
+	return "a loop without end"
+}
+
+// The registers that the loop started with.
+fn _told(s Inputs, start []int) str {
+	parts := make([]str, 0)
+	for r, v in start {
+		if s.have[r] && len(parts) < 24 { append(parts, "v${r} = ${v}") }
+	}
+	return ", from ${join(parts, ", ")}"
+}
