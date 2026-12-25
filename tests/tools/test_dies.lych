@@ -1,0 +1,58 @@
+// `lychee test` names the test that ran when the program ended, whatever ended it.
+//
+//     lychee run tests/tools/test_dies.lych [target/release/lychee]
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+
+const PROGRAM = "import \"std/proc\"
+
+test \"before\" { println(\"printed before\") }
+
+test \"a \\\"bad\\\" one\" {
+	BODY
+}
+
+test \"never\" { println(\"never\") }
+"
+
+struct Way { body str  code int  words str }
+
+fn main() ! {
+	c := Checks{}
+	lychee := tested(first(args()))?
+	dir := make_temp_dir()?
+	go := (code str, words []str, env map[str]str) => {
+		write_file(dir + "/t.lych", code) catch e { return RunResult{err: e} }
+		cmd := [lychee, "test"]
+		append(cmd, words...)
+		append(cmd, "t.lych")
+		return run(cmd, RunOptions{dir: dir, env: vars(env), timeout: 60000}) or RunResult{code: -99}
+	}
+	plain := make(map[str]str)
+	stop := if_windows(os_name(), "\"taskkill\", \"/f\", \"/pid\"", "\"kill\", \"-9\"")
+	// How the program ends: the code, and what stands in the message.
+	for w in [
+		Way{body: "exit(7)", code: 7, words: "code 7"}, Way{body: "exit(0)", code: 1, words: "code 0"},
+		Way{body: "xs := [1]\n\tprintln(xs[len(args()) + 1])", code: 2, words: "code 2"},
+		Way{body: "println(run([${stop}, \"\${proc_id()}\"])?)\n\tsleep(5000)", code: 1, words: "code "},
+	] {
+		r := go(replace(PROGRAM, "BODY", w.body), [], plain)
+		good := r.code == w.code && contains(r.out, "printed before") && contains(r.err, "the program ended with ${w.words}")
+		expect(c, w.body, good && contains(r.err, "in the test \"a \"bad\" one\"") && !contains(r.out, "never"), str(r))
+	}
+	r := go("test \"fails\" { assert 1 == 2 }\ntest \"passes\" { }\n", [], plain)
+	expect(c, "a test that fails", r.code == 1 && r.err == "" && contains(r.out, "1 passed, 1 failed"), str(r))
+	r = go("test \"\" { exit(0) }\n", [], plain)
+	expect(c, "a test without a name that ends the program with code 0", r.code != 0, "it counts as passed")
+	// Where no file tells which test ran, the program itself says it.
+	leaves := "test \"leaves\" { exit(0) }\ntest \"never\" { println(\"never\") }\n"
+	r = go(leaves, [], {"LYCHEE_INTERP": "1"})
+	expect(c, "in the interpreter", r.code == 1 && contains(r.err, "ended with code 0 in the test \"leaves\"") && !contains(r.out, "never"), str(r))
+	if error_of(run_within(60, ["node", "--version"], RunOptions{})) == none {
+		r = go(leaves, ["--target", "wasm"], plain)
+		expect(c, "as WebAssembly", r.code == 1 && contains(r.err, "ended with code 0 in the test \"leaves\"") && !contains(r.out, "never"), str(r))
+	}
+	delete_tree(dir)?
+	finish(c, "tests that die")
+}

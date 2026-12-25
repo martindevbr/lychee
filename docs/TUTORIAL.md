@@ -4,7 +4,7 @@ This tutorial builds one small web application from an empty file: a shopping li
 
 You need to know how to program, in any language. You do not need to have seen Lychee. Each step adds one thing, and the program works at the end of each step.
 
-Install Lychee as [Installing](INSTALL.md) says, make an empty directory, and write everything in a file called `main.lych` there. When a block of code below defines something that your file has already, such as `main`, the new one replaces the old one. (The code on this page is taken out of it and run by [a script](../tests/tools/check_tutorial.py), so it works as written.)
+Install Lychee as [Installing](INSTALL.md) says, make an empty directory, and write everything in a file called `main.lych` there. When a block of code below defines something that your file has already, such as `main`, the new one replaces the old one. (The code on this page is taken out of it and run by [a script](../tests/tools/check_tutorial.lych), so it works as written.)
 
 ## 1. A program
 

@@ -1,0 +1,35 @@
+// The checking mode of the interpreter (LYCHEE_INTERP=check) catches planted memory bugs.
+//
+//     lychee run tests/tools/memory_check.lych [path to lychee]
+//
+// Each case of memory_cases.txt is a small program that uses the raw intrinsics of the standard
+// library, which only the checking mode lets a program do (the first line asks for it). Most of
+// them do one thing wrong: the mode has to stop the program at that access, with exit code 3, a
+// report that says what was touched, and the functions that led there. The rest do nothing wrong
+// and must run.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+
+fn main() ! {
+	c := Checks{}
+	lychee := tested(first(args()))?
+	dir := make_temp_dir()?
+	path := dir + "/case.lych"
+	// Without inlining the report names the function that made the access.
+	env := vars({"LYCHEE_INTERP": "check", "LYCHEE_OPT": "inline"})
+	for part in split(replace(read_file("tests/tools/memory_cases.txt")?, "\r\n", "\n"), "\n=== ")[1..] {
+		told := split(part, "\n")
+		want := map(filter(told, l => starts_with(l, "> ")), l => l[2..])
+		code := filter(told[1..], l => !starts_with(l, "> ") && !starts_with(l, "# "))
+		write_file(path, "// raw memory: LYCHEE_INTERP=check\n" + join(code, "\n") + "\n")?
+		r := run([lychee, "run", path], RunOptions{env: env, timeout: 60000})?
+		good := r.code == 0
+		if len(want) > 0 { good = r.code == 3 && contains(r.err, "memory check: ") && contains(r.err, "  at main") && all(want, w => contains(r.err, w)) }
+		expect(c, told[0], good, "exit ${r.code}\n${r.out}${r.err}")
+	}
+	// Without the mode the first line gives nothing away.
+	expect(c, "raw memory without the checking mode", run_within(60, [lychee, "check", path], RunOptions{})?.code != 0, "it was allowed")
+	delete_tree(dir)?
+	finish(c, "memory check")
+}

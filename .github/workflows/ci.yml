@@ -1,8 +1,8 @@
 name: CI
 
-# The compiler is written in Lychee, so a compiler builds it: tools/build.py downloads the
-# release pinned in tools/seed.json, checks its SHA-256 and builds compiler/ with it until the
-# result writes itself.
+# The compiler is written in Lychee, so a compiler builds it: .github/actions/seed downloads the
+# release pinned in tools/seed.json and checks its SHA-256, and tools/build.lych builds compiler/
+# with it until the result writes itself.
 #
 # What is tested stands in check.json, and tools/check runs it, here as on the machine of whoever
 # makes a change (docs/TESTING.md): a new test is a step there and not here. The tool is built by
@@ -25,12 +25,13 @@ jobs:
       sums: ${{ steps.build.outputs.sums }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: The tool, and the compiler for both systems
         id: build
         run: |
           set -e
-          python3 tools/build.py --download --keep
-          sh tools/check/install.sh target/build/seed-lychee "$RUNNER_TEMP/check"
+          "$LYCHEE_SEED" run tools/build.lych
+          sh tools/check/install.sh "$LYCHEE_SEED" "$RUNNER_TEMP/check"
           sh tools/check/run.sh "$RUNNER_TEMP/check/bin/check" map
           cd "$RUNNER_TEMP/check"/built/*/
           echo "sums=$(sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
@@ -95,10 +96,11 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: Build the compiler, and with it the one for ARM64
         run: |
           set -e
-          python3 tools/build.py --download
+          "$LYCHEE_SEED" run tools/build.lych
           mkdir -p arm64
           target/release/lychee build --target linux-arm64 compiler/lyc.lych -o arm64/lychee
           target/release/lychee test compiler/arm_tests.lych
@@ -117,8 +119,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: Build the compiler
-        run: python3 tools/build.py --download
+        run: $LYCHEE_SEED run tools/build.lych
       - name: Threads in the simulator, with memory out of order
         run: python3 tests/tools/arm.py --weak tests/threads.lych tests/db_threads.lych tests/http_client.lych site/examples/07-threads.lych
 
@@ -221,13 +224,14 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: Build both on Windows, and compare with what Linux built
         shell: bash
         env:
           ON_LINUX: ${{ needs.build.outputs.sums }}
         run: |
           set -e
-          python tools/build.py --download --target both
+          "$LYCHEE_SEED" run tools/build.lych --target both
           here="$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')"
           echo "$here"
           echo "$ON_LINUX"

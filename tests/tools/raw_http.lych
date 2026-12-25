@@ -1,0 +1,129 @@
+// A client for tests that is not that of the library: plain bytes over a connection, so that what
+// the server sends is seen as it is, and a browser with cookies on top of it.
+import "std/net"
+
+struct Answer {
+	status int
+	// Lower-case names; of several with one name the last.
+	headers map[str]str
+	cookies []str
+	body str
+}
+
+// One request on a connection of its own.
+fn raw_ask(port int, method str, path str, headers map[str]str, body str) !Answer {
+	c := net_connect("127.0.0.1", port)?
+	net_timeout(c, 10000)?
+	head := "${method} ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nConnection: close\r\nContent-Length: ${len(body)}\r\n"
+	for k, v in headers { head += "${k}: ${v}\r\n" }
+	// A server may refuse a body before all of it was sent: its answer says why.
+	net_write(c, head + "\r\n" + body) catch e { }
+	got := make([]byte, 0)
+	while true {
+		part := net_read_some(c) or break
+		if part == "" { break }
+		push(got, part)
+	}
+	net_close(c)
+	return raw_answer(str(got))
+}
+
+fn raw_answer(text str) !Answer {
+	at := find(text, "\r\n\r\n")
+	if at < 0 { fail "no answer: ${text}" }
+	head := split(text[..at], "\r\n")
+	a := Answer{status: parse_int(split(head[0], " ")[1])?, headers: make(map[str]str), body: text[at + 4..]}
+	for line in head[1..] {
+		colon := find(line, ":")
+		name := lower(line[..colon])
+		value := trim(line[colon + 1..])
+		a.headers[name] = value
+		if name == "set-cookie" { append(a.cookies, value) }
+	}
+	if (a.headers["transfer-encoding"] or "") == "chunked" { a.body = _joined(a.body)? }
+	return a
+}
+
+fn _joined(s str) !str {
+	out := make([]byte, 0)
+	at := 0
+	while true {
+		end := find_from(s, "\r\n", at)
+		if end < 0 { fail "a piece without its length" }
+		size := 0
+		for c in lower(s[at..end]) { size = size * 16 + find("0123456789abcdef", chr(c)) }
+		if size == 0 { return str(out) }
+		push(out, s[end + 2..end + 2 + size])
+		at = end + 4 + size
+	}
+	fail "unreachable"
+}
+
+struct Browser {
+	port int
+	cookies map[str]str
+	// The last page of text, and the type of the last answer.
+	page str
+	type str
+}
+
+fn cookie_header(b Browser) str { return join(map(keys(b.cookies), k => "${k}=${b.cookies[k]}"), "; ") }
+
+// Asks as a browser does: with its cookies, and on to where it is sent.
+fn browse(b Browser, method str, path str, type str, body str) !str {
+	verb := method
+	to := path
+	data := body
+	for n in 0..10 {
+		headers := {"Cookie": cookie_header(b)}
+		if data != "" { headers["Content-Type"] = type }
+		a := raw_ask(b.port, verb, to, headers, data)?
+		for c in a.cookies {
+			pair := split(c, ";")[0]
+			eq := find(pair, "=")
+			b.cookies[pair[..eq]] = pair[eq + 1..]
+			if contains(lower(c), "max-age=0") { delete(b.cookies, pair[..eq]) }
+		}
+		if a.status != 302 && a.status != 303 {
+			b.type = a.headers["content-type"] or ""
+			if contains(b.type, "text") { b.page = a.body }
+			return a.body
+		}
+		verb = "GET"
+		to = a.headers["location"] or "/"
+		data = ""
+	}
+	fail "sent on and on: ${path}"
+}
+
+// ---- WebSocket ----
+
+struct Live { conn NetConn  status int  accepted bool }
+
+fn live_open(port int, path str, cookies str) !Live {
+	c := net_connect("127.0.0.1", port)?
+	net_timeout(c, 15000)?
+	// The key and its answer from RFC 6455.
+	net_write(c, "GET ${path} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nUpgrade: websocket\r\nConnection: keep-alive, Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\nCookie: ${cookies}\r\n\r\n")?
+	w := Live{conn: c, status: parse_int(split(net_read_line(c)?, " ")[1])?}
+	while line := net_line(c) {
+		if trim(line) == "Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo=" { w.accepted = true }
+	}
+	return w
+}
+
+// A line of a head, none at its end.
+fn net_line(c NetConn) ?str {
+	line := net_read_line(c) or return none
+	if trim(line) == "" { return none }
+	return line
+}
+
+struct Frame { fin bool  code int  data str }
+
+// The next message of the server, which is short and not masked.
+fn live_frame(w Live) !Frame {
+	head := net_read(w.conn, 2)?
+	if head[1] > 125 { fail "a frame that is long or masked" }
+	return Frame{fin: head[0] >= 128, code: int(head[0]) & 15, data: net_read(w.conn, int(head[1]))?}
+}

@@ -1,0 +1,19 @@
+fn spin(n int) int {
+	s := 0
+	for i in 0..n { s = (s ^ (i * 7)) % 1000003 }
+	return s
+}
+
+fn small(out chan int) { send(out, spin(2000)) }
+
+fn main() ! {
+	n := 0
+	for _ in 0..1500 {
+		out := make(chan int)
+		ts := make([]int, 0)
+		for _ in 0..4 { append(ts, spawn(small, out)) }
+		for _ in 0..4 { if recv(out)? >= 0 { n += 1 } }
+		for t in ts { wait(t) }
+	}
+	println(n)
+}

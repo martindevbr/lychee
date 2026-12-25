@@ -30,6 +30,6 @@ For Lychee code (.lych), read skills/lychee/SKILL.md first and follow it.
 
 ## Changing it
 
-- Every program in the skill is compiled and run on each change of the repository, and every command, function and link that the text names is looked up: `python tests/tools/check_skill.py`. The sentences about the language, and the messages of the compiler in [debugging.md](lychee/debugging.md), are tried by `python tests/tools/check_docs.py`: a new sentence of that kind gets a line in its `CLAIMS` or `MESSAGES`.
-- Keep SKILL.md under the limit of `check_skill.py`: every session pays for it.
+- Every program in the skill is compiled and run on each change of the repository, and every command, function and link that the text names is looked up: `lychee run tests/tools/check_skill.lych`. The sentences about the language, and the messages of the compiler in [debugging.md](lychee/debugging.md), are tried by `lychee run tests/tools/check_docs.lych`: a new sentence of that kind gets a line in its `CLAIMS` or `MESSAGES`.
+- Keep SKILL.md under the limit of `check_skill.lych`: every session pays for it.
 - `docs/trials/sessions/run.py --skill prompt` measures whole sessions of a model with it, which costs money. The last trial, with the skill of 0.12, is in [docs/trials](../docs/trials/README.md#whole-sessions-with-the-skill-012); this one has not been measured with a model.

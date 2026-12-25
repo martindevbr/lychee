@@ -14,8 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, seed: lychee, check: check }
-          - { os: windows-latest, seed: lychee.exe, check: check.exe }
+          - { os: ubuntu-latest, check: check }
+          - { os: windows-latest, check: check.exe }
     name: ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 75
@@ -23,14 +23,15 @@ jobs:
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: The tool, built by the pinned release
         shell: bash
         run: |
           set -e
-          python tools/build.py --download --keep
+          "$LYCHEE_SEED" run tools/build.lych
           home="$(cygpath -m "$RUNNER_TEMP" 2> /dev/null || echo "$RUNNER_TEMP")/check"
           echo "CHECK=$home/bin/${{ matrix.check }}" >> "$GITHUB_ENV"
-          sh tools/check/install.sh target/build/seed-${{ matrix.seed }} "$home"
+          sh tools/check/install.sh "$LYCHEE_SEED" "$home"
       - name: jobs_kill
         shell: bash
         run: |

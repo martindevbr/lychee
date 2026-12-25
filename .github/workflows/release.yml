@@ -6,7 +6,7 @@ name: Release
 # is always at https://github.com/martindevbr/lychee/releases/latest/download/<name>, where
 # `lychee upgrade`, install.sh and install.ps1 look for it: their names and what is in them stay.
 #
-# The compiler is built by the release pinned in tools/seed.json. tools/build.py builds it again
+# The compiler is built by the release pinned in tools/seed.json. tools/build.lych builds it again
 # with the result until two builds in a row are the same file, so what is released was written
 # by itself. The jobs that test it repeat the proof: the released file for each system, run
 # there, writes both released files byte by byte.
@@ -23,6 +23,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: Check the version
         run: |
           if [ "$GITHUB_REF_NAME" != "v$(cat VERSION)" ]; then
@@ -32,7 +33,7 @@ jobs:
       - name: Build for both systems
         run: |
           set -e
-          python3 tools/build.py --download --target both
+          "$LYCHEE_SEED" run tools/build.lych --target both
           target/release/lychee build --target linux-arm64 compiler/lyc.lych -o target/release/lychee-arm64
           file target/release/lychee | grep -Eq "static(ally|-pie) linked"
           test "$(target/release/lychee version)" = "lychee $(cat VERSION)"

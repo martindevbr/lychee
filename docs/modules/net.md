@@ -94,4 +94,4 @@ Connections go to IPv4 and IPv6 addresses; `net_listen` and UDP use IPv4. No bro
 
 ## Tests
 
-[tests/net.lych](../../tests/net.lych) has the servers on threads of its own. [tests/tools/net_check.py](../../tests/tools/net_check.py) has Python and `openssl s_server` on the other side: 100 MB in both directions, a connection that ends or is reset after every byte, one that is cut at every byte of a TLS session, servers that send or take a byte now and then, ten wrong certificates, and UDP. `fuzz_parsers.py` compares reads of every kind with the bytes that were sent.
+[tests/net.lych](../../tests/net.lych) has the servers on threads of its own. [tests/tools/net_check.py](../../tests/tools/net_check.py) has Python and `openssl s_server` on the other side: 100 MB in both directions, a connection that ends or is reset after every byte, one that is cut at every byte of a TLS session, servers that send or take a byte now and then, ten wrong certificates, and UDP. `fuzz_parsers.lych` compares reads of every kind with the bytes that were sent.
