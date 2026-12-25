@@ -20,7 +20,9 @@ struct Fn {
 struct Maker {
 	prog check.Program
 	ck check.Ck
+	// the function being written, and the finished ones
 	src []byte
+	done []byte
 	// the functions pg<N>, by the text of the type
 	made map[str]int
 	types []str
@@ -36,7 +38,7 @@ struct Maker {
 }
 
 fn maker(prog check.Program, barred map[str]bool) Maker {
-	m := Maker{prog: prog, ck: check.new(prog), src: [], made: {}, types: [], names: {}, fns: [], barred: barred, lacking: {}, structs: {}, enums: {}}
+	m := Maker{prog: prog, ck: check.new(prog), src: [], done: [], made: {}, types: [], names: {}, fns: [], barred: barred, lacking: {}, structs: {}, enums: {}}
 	for i, s in prog.structs { m.structs[s.name] = i }
 	for i, e in prog.enums { m.enums[e.name] = i }
 	return m
@@ -145,14 +147,17 @@ fn value(m Maker, t syntax.Type) str {
 		m.src = []
 		why := body(m, t, "fn pg${id}(t PbTape) !${key} {")
 		text := m.src
-		m.src = old
+		m.src = []
 		if why != "" {
 			// Another function may name it already.
 			m.lacking[key] = why
 			out(m, "fn pg${id}(t PbTape) !${key} { fail \"none\" }")
+			push(m.done, str(m.src))
+			m.src = old
 			return ""
 		}
-		push(m.src, str(text))
+		m.src = old
+		push(m.done, str(text))
 	}
 	return "pg${m.made[key]}(t)?"
 }
@@ -326,18 +331,31 @@ fn changers_of(m Maker, t syntax.Type) []Fn {
 	return filter(m.fns, x => !has(m.barred, x.f.name) && len(x.params) > 0 && type_of(m, x.params[0], true) == want && is_void(x.ret) && !any(x.params[1..], p => contains(type_of(m, p, true), want)))
 }
 
+// The type arguments of a generic function: int for each.
+fn bracket(x Fn) str {
+	if len(x.f.tparams) == 0 { return "" }
+	return "[${join(map(x.f.tparams, p => "int"), ", ")}]"
+}
+
+fn mentions(t syntax.Type, p str) bool {
+	return put_in(t, {p: syntax.TyVoid}) != t
+}
+
 fn call_text(x Fn, from int, first str) str {
 	args := []
 	if first != "" { append(args, first) }
 	for i in from..len(x.params) { append(args, "a${i}") }
-	return "${x.alias}(${join(args, ", ")})"
+	return "${x.alias}${bracket(x)}(${join(args, ", ")})"
 }
 
 fn shown_call(x Fn, from int, first str) str {
 	args := []
 	if first != "" { append(args, first) }
 	for i in from..len(x.params) { append(args, "\${l${i}}") }
-	return "${x.name}(${join(args, ", ")})"
+	// Written where the parameters do not show the type.
+	by := ""
+	if any(x.f.tparams, p => !any(x.f.ptys, t => mentions(t, p))) { by = bracket(x) }
+	return "${x.name}${by}(${join(args, ", ")})"
 }
 
 fn from_functions(m Maker, t syntax.Type, ways []Fn, head str) str {
@@ -359,7 +377,8 @@ fn from_functions(m Maker, t syntax.Type, ways []Fn, head str) str {
 	raw := ""
 	s := m.prog.structs[m.structs[named_type(t)]]
 	// Also one put together from any fields; what only such a value stops is told apart by t.raw.
-	if struct_body(m, t, s, "fn pr${id}(t PbTape) !${own} {", "\tt.raw = true\n") == "" { raw = "\tif __pb_pick(t, 5)? == 4 { return pr${id}(t)? }\n" }
+	// Not in the library, whose code may read memory by the numbers in such a value.
+	if !m.prog.trusted[s.file] && struct_body(m, t, s, "fn pr${id}(t PbTape) !${own} {", "\tt.raw = true\n") == "" { raw = "\tif __pb_pick(t, 5)? == 4 { return pr${id}(t)? }\n" }
 	if len(usable) == 0 {
 		if raw == "" { return "it comes only from functions with effects" }
 		append(usable, "\t\tv := pr${id}(t)?")

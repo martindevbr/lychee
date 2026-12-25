@@ -88,11 +88,11 @@ fn probe_round(o ProbeOptions, job LycJob, known probe.Known) ?ProbeRound {
 		if !is_dir(o.file) { files = [replace(o.file, "\\", "/")] }
 	}
 	plan := probe.plan(r.prog, files, o.only, module != "", known)
+	if env("LYCHEE_PROBE_SOURCE") != none { print(probe.source(plan)) }
 	probe.put(r.prog, plan) catch e {
 		error(e)
 		return none
 	}
-	if env("LYCHEE_PROBE_SOURCE") != none { print(probe.source(plan)) }
 	out := check.check(r.prog)
 	if len(out.diags) > 0 {
 		if job.mode & load.PACKAGE == 0 && load.needs_package(o.file, r.prog, out.diags) {
@@ -172,7 +172,8 @@ fn probe_build(o Args, r ProbeRound) []byte {
 // Runs the program until every subject had its turn: one that ends it costs only its own.
 fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str]int) ! {
 	subjects := r.plan.subjects
-	left := len(filter(subjects, s => s.skip == "" && s.effect == ""))
+	for s in subjects { if starts_with(s.effect, "a function of") { s.skip = s.effect } }
+	left := len(filter(subjects, s => s.skip == ""))
 	exe := paths.temp_name("lychee-probe")
 	if !o.linux { exe = "${exe}.exe" }
 	write_file(exe, str(probe_build(o, r)))?
@@ -201,7 +202,10 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 			} else if w[1] == "done" {
 				over = true
 				notes["runs"] = (notes["runs"] or 0) + (parse_int(w[2]) or 0)
-				if w[3] == "0" { s.skip = "no input that it takes was found" }
+				if w[3] == "0" && !any(stops, x => x.subject.wrapper == s.wrapper) {
+					s.skip = s.effect
+					if s.skip == "" { s.skip = "no input that it takes was found" }
+				}
 			} else if len(w) == 7 {
 				append(stops, Stop{subject: s, key: w[1], said: w[2], pre: w[3], call: w[4], big: parse_int(w[5]) or 0, ms: parse_int(w[6]) or 0})
 			}
@@ -282,13 +286,12 @@ fn probe_found(o Args, opt ProbeOptions, r ProbeRound, start int) int {
 		if why == "" { shown += 1 } else { why = " (${why})" }
 		println("${probe_where(s)} ${s.subject.name}: ${probe_what(s)}${why}\n\n${probe_test(s)}")
 	}
-	probed := filter(subjects, s => s.skip == "" && s.effect == "")
+	probed := filter(subjects, s => s.skip == "")
 	println("${len(probed)} probed with ${notes["runs"] or 0} inputs in ${fmt(float(time_ms() - start) / 1000.0, 1)} s, ${shown} stops")
 	if doubts > 0 { println("${doubts} more that look like the caller's mistake: --all shows them") }
 	reasons := make(map[str][]str)
 	for s in subjects {
-		why := s.effect
-		if why == "" { why = s.skip }
+		why := s.skip
 		if why == "" { continue }
 		if !has(reasons, why) { reasons[why] = [] }
 		append(reasons[why], s.name)

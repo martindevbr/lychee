@@ -357,7 +357,7 @@ fn __pb_once(s PbState, at []int, grow bool, show bool) int {
 
 // Whether the report is that of an assert with which the function itself says what it needs, or of exit().
 fn __pb_allowed(s PbState) bool {
-	if starts_with(s.said, "trap: exit ") { return true }
+	if starts_with(s.said, "trap: exit ") || starts_with(s.said, "trap: effect ") { return true }
 	if !starts_with(s.said, "trap: assert failed") { return false }
 	calls := split(s.said, "\n")
 	// The function that made the arguments does not count, and neither does one called deeper.

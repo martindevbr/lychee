@@ -32,23 +32,25 @@ fn stubs() []str {
 	return ["__print", "__println", "__eprint", "__eprintln", "flush", "exit", "__trap", "__no_memory", "random_seed"]
 }
 
-// The effect that a function of the system layer or of the library stands for, "" for none.
+// What the program must not reach while it is probed: a function that stands for an effect outside of it,
+// or "". Its body is replaced by one that stops the run (entry.put), so nothing gets past it.
 fn effect(name str) str {
 	n := split(name, "[")[0]
 	if contains(["sleep", "spawn", "wait", "__spawn", "__chan_recv", "__chan_recv_ms", "__sel_wait", "__chan_send"], n) { return "threads or waiting" }
 	if contains(["read_line", "read_all", "__os_stdin"], n) { return "standard input" }
-	if contains(["args", "env", "__os_env", "__os_args"], n) { return "arguments or the environment" }
-	if contains(["__os_unix_time", "__os_unix_ms", "__os_ticks", "time_ms", "unix_time", "__os_zone_name", "__os_zone"], n) { return "the clock" }
+	if contains(["args", "env", "__os_args"], n) { return "arguments or the environment" }
+	if contains(["__os_unix_time", "__os_unix_ms", "time_ms", "unix_time", "__os_zone_name", "__os_zone"], n) { return "the clock" }
 	if contains(["__os_random"], n) { return "random bytes of the system" }
 	if contains(["__os_thread", "__os_join", "__os_cond_wait", "__os_cond_wait_ms", "__os_sleep"], n) { return "threads or waiting" }
 	if contains(["__os_open", "__os_read", "__os_put", "__os_delete", "__os_mkdir", "__os_dir", "__os_exists", "__os_is_dir", "__os_pread", "__os_pwrite", "__os_size", "__os_mtime", "__os_create", "__os_open_excl", "__os_full", "__os_rename", "__os_kind", "__os_file_info", "__os_delete_tree"], n) { return "files" }
-	if contains(["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_shell", "__os_proc_start", "__os_proc_stop", "__os_setenv", "run", "start"], n) { return "other programs" }
+	if contains(["__os_run", "__os_spawn", "__os_wait", "__os_kill", "__os_shell", "__os_proc_start", "__os_proc_stop", "__os_setenv", "run", "start", "wait_proc", "kill", "stopping", "exe_path"], n) { return "other programs" }
 	if contains(["__os_net_start", "__os_socket", "__os_connect", "__os_resolve", "__os_recv", "__os_send", "__os_accept", "__os_listen"], n) { return "the network" }
+	if starts_with(n, "__os_") && !inner(n) { return "the system" }
 	return ""
 }
 
 fn inner(name str) bool {
-	return contains(["__os_lock", "__os_unlock", "__os_error", "__os_name", "__os_cpus", "__os_noise", "__os_exe", "__os_wake", "__os_wake_all", "__os_pages", "__os_unpages", "__os_chunk", "__os_chunk_size", "__os_chunk_round", "__os_reserve", "__os_commit", "__os_drop", "__os_huge", "__os_addresses", "__os_share", "__os_tty", "__os_write", "__os_exit", "__os_restack", "__os_guard", "__hash_seed"], name)
+	return contains(["__os_lock", "__os_unlock", "__os_error", "__os_name", "__os_cpus", "__os_noise", "__os_exe", "__os_wake", "__os_wake_all", "__os_pages", "__os_unpages", "__os_chunk", "__os_chunk_size", "__os_chunk_round", "__os_reserve", "__os_commit", "__os_drop", "__os_huge", "__os_addresses", "__os_share", "__os_tty", "__os_write", "__os_exit", "__os_restack", "__os_guard", "__os_ticks", "__os_env", "__os_stray", "__os_fault", "__os_say", "__hash_seed"], name)
 }
 
 // The first effect among what a function reaches, or "". Fills s.consts with the constants met on the
@@ -57,17 +59,23 @@ fn walk(s Seen, start str) str {
 	done := make(map[str]bool)
 	todo := [start]
 	s.consts = Consts{}
+	first := ""
 	stub := stubs()
 	while len(todo) > 0 {
 		n := pop(todo)
 		if has(done, n) { continue }
 		done[n] = true
-		if e := some(effect(n)) { return e }
+		if e := some(effect(n)) {
+			if first == "" { first = e }
+			continue
+		}
 		if contains(stub, n) || inner(n) || !has(s.at, n) { continue }
 		f := s.out.funcs[s.at[n]]
 		file := s.out.files[f.file]
-		if starts_with(n, "__os_") { return "the system" }
-		if f.is_ext { return "a function of ${f.dll}" }
+		if f.is_ext {
+			first = "a function of ${f.dll}"
+			continue
+		}
 		s.calls = []
 		core := starts_with(file, "std/prelude") || starts_with(file, "std/os_") || starts_with(n, "pg") || file == "<entry>"
 		if core {
@@ -77,7 +85,7 @@ fn walk(s Seen, start str) str {
 		}
 		append(todo, s.calls...)
 	}
-	return ""
+	return first
 }
 
 fn some(s str) ?str {

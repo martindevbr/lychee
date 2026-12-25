@@ -47,8 +47,8 @@ fn pairs(m Maker, fns []Fn) []Pair {
 	return found
 }
 
-// Whether any value of the type is one that the functions must know: a struct may have fields that mean
-// nothing, so one of those is first read from a text.
+// Whether any value of the type is one that the functions must know. A struct may have fields that mean
+// nothing, and a table a row without cells: a value of such a type is first read from a text.
 fn simple(m Maker, t syntax.Type) bool {
 	match t {
 		TyName(n) { return !has(m.structs, n) && !has(m.enums, n) }
@@ -56,9 +56,9 @@ fn simple(m Maker, t syntax.Type) bool {
 		TyFn(_, _, _) { return false }
 		TyChan(_) { return false }
 		TyVoid { return false }
-		TyList(e) { return simple(m, e) }
-		TyOpt(e) { return simple(m, e) }
-		TyMap(k, v) { return simple(m, k) && simple(m, v) }
+		TyList(e) { return type_of(m, e, true) == "byte" }
+		TyOpt(_) { return false }
+		TyMap(_, _) { return false }
 	}
 }
 

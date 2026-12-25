@@ -19,7 +19,7 @@ struct Subject {
 	texts bool
 	warned bool
 	ints bool
-	// why it cannot be probed
+	// why it cannot be probed, and what it reaches outside of the program
 	skip str
 	needs []str
 	fixed bool
@@ -41,17 +41,18 @@ struct Plan {
 	src str
 }
 
-// The functions that the user asked for, or all of the files given but `main`.
-fn chosen(prog check.Program, files []str, only str, library bool) []check.PFunc {
+// All functions of the files given but `main`, and of the library only the public ones.
+fn chosen(prog check.Program, files []str, library bool) []check.PFunc {
 	return filter(prog.funcs, f => {
 		n := check.written(f.name)
-		return contains(files, prog.files[f.file]) && !f.is_test && !f.is_ext && n != "main" && !starts_with(n, "__") && (only == "" || n == only) && !(library && starts_with(n, "_"))
+		// The compiler makes the last four for each type by itself.
+		return contains(files, prog.files[f.file]) && !f.is_test && !f.is_ext && n != "main" && !starts_with(n, "__") && !(library && (starts_with(n, "_") || contains(["json_decode", "form_decode", "json_encode", "json_encode_some"], n)))
 	})
 }
 
 fn plan(prog check.Program, files []str, only str, library bool, known Known) Plan {
 	m := maker(prog, known.barred)
-	for f in chosen(prog, files, "", library) { add_fn(m, f) }
+	for f in chosen(prog, files, library) { add_fn(m, f) }
 	// Values of types of other files come from the public functions there.
 	for f in prog.funcs {
 		if contains(files, prog.files[f.file]) || f.is_test || f.is_ext || starts_with(f.name, "_") || starts_with(prog.files[f.file], "std/prelude") || starts_with(prog.files[f.file], "std/os_") { continue }
@@ -76,7 +77,7 @@ fn plan(prog check.Program, files []str, only str, library bool, known Known) Pl
 		push(calls, text)
 		append(p.subjects, Subject{name: "${q.there.name} and ${q.back.name}", wrapper: "__pb_call_${k}", file: prog.files[q.there.f.file], line: tree.pos_line(q.there.f.pos), refuses: true, consts: Consts{}})
 	}
-	p.src = str(m.src) + str(calls)
+	p.src = str(m.done) + str(calls)
 	for s in p.subjects {
 		s.effect = known.effects[key_of(s)] or ""
 		if has(known.consts, key_of(s)) { s.consts = known.consts[key_of(s)] }
@@ -140,7 +141,7 @@ fn learn(p Plan, out tree.TProg, known Known) bool {
 	news := false
 	for x in p.maker.fns {
 		if has(known.barred, x.f.name) { continue }
-		if walk(s, instance(s, x)) != "" {
+		if starts_with(walk(s, instance(s, x)), "a function of") {
 			known.barred[x.f.name] = true
 			news = true
 		}
@@ -185,13 +186,13 @@ fn source(p Plan) str {
 	push(out, "fn __pb_short(v str) str {\n\tif len(v) > 200 { return v[..200] + \"...\" }\n\treturn v\n}\n")
 	push(out, "fn __pb_job(k int) PbJob {\n")
 	for k, s in p.subjects {
-		if s.skip != "" || s.effect != "" { continue }
+		if s.skip != "" || starts_with(s.effect, "a function of") { continue }
 		c := s.consts
 		push(out, "\tif k == ${k} { return PbJob{name: ${literal(s.name)}, run: ${s.wrapper}, ints: ${list_text("int", map(c.ints, x => "${x}"))}, strs: ${list_text("str", map(c.strs, literal))}, floats: ${list_text("float", c.floats)}, chars: bytes(${literal(str(map(c.chars, x => byte(x))))}), needs: ${list_text("str", map(s.needs, literal))}, fixed: ${s.fixed}} }\n")
 	}
 	push(out, "\treturn PbJob{name: \"\", run: t => { }}\n}\n")
 	push(out, "fn __entry() {\n\t__os_guard(true)\n\t__pb_quiet()\n")
-	push(out, "\tms := parse_int(env(\"LYCHEE_PROBE_MS\") or \"\") or 1000\n\tseed := parse_int(env(\"LYCHEE_PROBE_SEED\") or \"\") or 1\n\tplain := env(\"LYCHEE_PROBE_PLAIN\") != none\n\tk := parse_int(env(\"LYCHEE_PROBE_FROM\") or \"\") or 0\n\tuntil := __os_ticks() + ms\n\tif ms < 0 {\n\t\t__pb_hit(0)\n\t\t__pb_turn(0)\n\t}\n\tleft := parse_int(env(\"LYCHEE_PROBE_LEFT\") or \"\") or 1\n")
+	push(out, "\tms := parse_int(__os_env(\"LYCHEE_PROBE_MS\") or \"\") or 1000\n\tseed := parse_int(__os_env(\"LYCHEE_PROBE_SEED\") or \"\") or 1\n\tplain := __os_env(\"LYCHEE_PROBE_PLAIN\") != none\n\tk := parse_int(__os_env(\"LYCHEE_PROBE_FROM\") or \"\") or 0\n\tuntil := __os_ticks() + ms\n\tif ms < 0 {\n\t\t__pb_hit(0)\n\t\t__pb_turn(0)\n\t}\n\tleft := parse_int(__os_env(\"LYCHEE_PROBE_LEFT\") or \"\") or 1\n")
 	push(out, "\twhile k < ${len(p.subjects)} {\n\t\tj := __pb_job(k)\n\t\tif j.name != \"\" {\n\t\t\t__pb_say(\"\\x1e\${k}\\x1fstart\")\n\t\t\t__pb_probe(k, j, max(20, (until - __os_ticks()) / max(left, 1)), seed, plain)\n\t\t\tleft -= 1\n\t\t\tif live_objects() > 6000000 {\n\t\t\t\t__pb_say(\"\\x1e\${k}\\x1ffull\")\n\t\t\t\t__os_exit(0)\n\t\t\t}\n\t\t}\n\t\tk += 1\n\t}\n\t__os_exit(0)\n}\n")
 	push(out, embed("run.txt"))
 	return str(out)
@@ -204,14 +205,25 @@ fn put(prog check.Program, p Plan) ! {
 	if len(r.diags) > 0 { fail "internal: ${syntax.diag_text(r.diags[0])}" }
 	prog.parses[file] = r
 	taken := stubs()
+	stops := {}
 	own := {}
 	for it in r.unit.items {
 		match it.k {
-			ItFn(f) { own[f.name] = true }
+			ItFn(f) {
+				own[f.name] = true
+				if b := f.body { if f.name == "__pb_effect" { stops["body"] = b } }
+			}
 			else { }
 		}
 	}
 	prog.funcs = filter(prog.funcs, f => f.file != file && !(contains(taken, f.name) && has(own, f.name)))
+	for f in prog.funcs {
+		if effect(f.name) == "" && !(f.is_ext && !prog.trusted[f.file]) { continue }
+		f.unread = none
+		f.body = stops["body"]
+		f.file = file
+		f.is_ext = false
+	}
 	for it in r.unit.items {
 		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
@@ -233,7 +245,7 @@ fn put(prog check.Program, p Plan) ! {
 
 // The functions that take the place of those which print or end the program, and the lower priority.
 fn system(prog check.Program) str {
-	s := "fn __print(s str) { }\nfn __println(s str) { }\nfn __eprint(s str) { }\nfn __eprintln(s str) { }\nfn flush() { }\nfn exit(code int) { __trap(\"exit\", \"\") }\nfn __no_memory(n int) { __trap(\"out of memory\", \"\") }\n"
+	s := "fn __print(s str) { }\nfn __println(s str) { }\nfn __eprint(s str) {\n\tif __grec == 0 { __os_write(2, __buf(__addr(s)), len(s)) }\n}\nfn __eprintln(s str) { }\nfn flush() { }\nfn __pb_effect() { __trap(\"effect\", \"\") }\nfn exit(code int) { __trap(\"exit\", \"\") }\nfn __no_memory(n int) { __trap(\"out of memory\", \"\") }\n"
 	if any(prog.files, f => f == "std/os_windows") {
 		return s + "extern \"kernel32.dll\" fn SetPriorityClass(h int, c int) i32\nfn __pb_quiet() { SetPriorityClass(-1, 0x4000) }\n"
 	}
