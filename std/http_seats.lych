@@ -167,7 +167,7 @@ fn __seat_next(w HttpWorker) bool {
 			if __cas(w.seat + 16, -1, 0) == -1 { return true }
 		}
 		// With a large heap a thread does not wait for long.
-		if __http_heavy(w) && time_ms() - start >= 1000 { break }
+		if __http_heavy(w, 0) && time_ms() - start >= 1000 { break }
 		__xadd(all + 32, 1)
 		__os_nap(all + 72, wakes, 1000)
 		__xadd(all + 32, -1)

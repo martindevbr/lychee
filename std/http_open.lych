@@ -227,10 +227,17 @@ fn __http_rest(w HttpWorker, server int) {
 // What a worker may keep of its heap when the server rests, over twice what it began with.
 const __HTTP_KEEP = 1048576
 
+fn __http_begins(w HttpWorker) {
+	w.path = ""
+	w.begun = __heap
+	w.alive = __live
+}
+
 // Whether the requests of this thread have left a heap that is worth a new thread: free blocks go back to the
-// system only with the whole heap.
-fn __http_heavy(w HttpWorker) bool {
-	return __heap > 2 * w.begun + __HTTP_KEEP
+// system only with the whole heap. Not when much of it is in use beside `conns` connections: then the handler
+// keeps something in its copy of the state, which would be lost.
+fn __http_heavy(w HttpWorker, conns int) bool {
+	return __heap > 2 * w.begun + __HTTP_KEEP && __live - w.alive < 1000 + 40 * conns
 }
 
 // A worker that was woken like that: whether it is to end. The others give back what they keep of large blocks.
@@ -243,10 +250,10 @@ fn __http_too_many(w HttpWorker) bool {
 
 // An event loop where nothing has happened for a second. After large requests the seat goes to a new thread, as
 // after failed ones. What a thread has before its first request are the connections that it took over.
-fn __http_quiet(w HttpWorker) {
+fn __http_quiet(w HttpWorker, conns int) {
 	__large_rest()
-	if w.path == "" { w.begun = __heap }
-	if __http_heavy(w) { w.lost = __http_lost_max() + 1 }
+	if w.path == "" { __http_begins(w) }
+	if __http_heavy(w, conns) { w.lost = __http_lost_max() + 1 }
 }
 
 // Blocking workers wait in recv on idle keep-alive connections: close those, which ends the

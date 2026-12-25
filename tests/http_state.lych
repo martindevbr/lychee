@@ -117,3 +117,39 @@ test "a server at rest gives back what large requests took" {
 	http_shutdown(s)
 	wait(t)
 }
+
+struct Keeps {
+	pages map[str]str
+	made chan str
+}
+
+// Makes a page once for each worker, and keeps it in the copy of the state that this worker has.
+fn kept(req Request, st Keeps) !Response {
+	for i in 0..20000 {
+		if has(st.pages, "${i}") { continue }
+		st.pages["${i}"] = "page ${i}"
+		if i == 0 { send(st.made, "made") }
+	}
+	return Response{body: st.pages["7"]}
+}
+
+test "a worker that keeps much in its state stays over a rest" {
+	made := make(chan str, 1000)
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int, st Keeps) => { http_serve(s, kept, st) catch e { println("failed: ${e}") } }, s, Keeps{pages: make(map[str]str), made: made})
+	port := http_port_of(s)
+	// One after the other, so that few workers have a part in it.
+	for round in 0..4 {
+		for _ in 0..60 { assert http_fetch("GET", "http://127.0.0.1:${port}/", {"connection": "close"}, "")?.body == "page 7" }
+		sleep(1500)
+	}
+	http_shutdown(s)
+	wait(t)
+	n := 0
+	while select(made, 0) == 0 {
+		recv(made)?
+		n += 1
+	}
+	// A slow machine takes some more threads; were they to end at each rest, it would be four times as many.
+	assert n >= 1 && n <= 3 * max(cpus(), 4)
+}
