@@ -26,6 +26,8 @@ def main():
         parts.append(text.strip("\n"))
         names |= set(re.findall(r"^(?:fn|struct|const|enum) (\w+)", text, re.M))
     body = "\n\n".join(parts)
+    while "\n\n\n" in body:
+        body = body.replace("\n\n\n", "\n\n")
 
     def new(m):
         n = m.group(0)

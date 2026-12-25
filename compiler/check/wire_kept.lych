@@ -117,19 +117,35 @@ fn wire_broken(text str, releases []Release) ![]Broken {
 	return out
 }
 
-// Reports where interface t, whose text this is, no longer fits a released version.
-fn wire_kept(c Ck, t int, text str) {
-	n := c.tt.name[t]
-	f := c.m.type_files[n] or return
-	record := read_file(wire_file(c.files[f])) or return
+// Reports where the interfaces of the program no longer fit their released versions, whether the program uses them or not.
+fn wire_kept(c Ck, prog Program) {
+	if !has(c.m.std_names, "wire_use") { return }
 	file := c.file
-	redirect := c.redirect_pos
-	// In the file of the interface, whoever uses it.
-	c.file = f
 	c.redirect_pos = -1
-	if e := error_of(_kept(c, n, text, record, f)) { error(c, tree.pos(1, 1), "E002", "cannot read ${paths.px_base(wire_file(c.files[f]))}: ${e}", "`lychee wire release` writes this file") }
+	for f, path in c.files {
+		if prog.trusted[f] { continue }
+		record := read_file(wire_file(path)) or continue
+		c.file = f
+		if e := error_of(_file_kept(c, prog, f, record)) { error(c, tree.pos(1, 1), "E002", "cannot read ${paths.px_base(wire_file(path))}: ${e}", "`lychee wire release` writes this file") }
+	}
 	c.file = file
-	c.redirect_pos = redirect
+}
+
+fn _file_kept(c Ck, prog Program, f int, record str) ! {
+	seen := make(map[str]bool)
+	for r in wire_releases(record)? {
+		root := shape.shape_parse(r.text)?.root
+		if has(seen, root) { continue }
+		seen[root] = true
+		found := filter(prog.structs, x => x.file == f && len(x.tparams) == 0 && written(x.name) == root)
+		if len(found) == 0 {
+			error(c, tree.pos(1, 1), "E054", "release ${r.name} has the interface ${root}, which is not in this file any more", "keep it here, or take the release out of ${paths.px_base(wire_file(c.files[f]))} when no program of it is in use")
+			continue
+		}
+		s := found[0]
+		t := tree.tt_named(c.tt, s.name)
+		if wire_api(c, t, s.pos) { _kept(c, s.name, wire_text(c, t), record, f)? }
+	}
 }
 
 fn _kept(c Ck, n str, text str, record str, f int) ! {

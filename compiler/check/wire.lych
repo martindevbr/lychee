@@ -156,7 +156,7 @@ fn _wire_field(c Ck, t int) int {
 }
 
 // Whether t is a struct of functions that another program can call. An error says what is in the way.
-fn _wire_api(c Ck, t int, pos int) bool {
+fn wire_api(c Ck, t int, pos int) bool {
 	tt := c.tt
 	if tree.tt_has_err(tt, t) { return false }
 	n := show(c, t)
@@ -209,12 +209,8 @@ fn wire_typed(c Ck, name str, t int, args []tree.TE, pos int) ?tree.TE {
 		return te_call(_wire_fn(c, t, true, pos), args, t, pos)
 	}
 	if name != "__wire_shape" && name != "__wire_table" && name != "__wire_run" && name != "__wire_make" { return none }
-	if !_wire_api(c, t, pos) { return ck_bad(pos) }
-	if name == "__wire_shape" {
-		text := wire_text(c, t)
-		wire_kept(c, t, text)
-		return te_str(text, pos)
-	}
+	if !wire_api(c, t, pos) { return ck_bad(pos) }
+	if name == "__wire_shape" { return te_str(wire_text(c, t), pos) }
 	full := "${name}[${show(c, t)}]"
 	if name == "__wire_table" { return te_call(_wire_table(c, t, full), args, tree.tt_list(c.tt, tree.tt_named(c.tt, "__WireFn")), pos) }
 	if name == "__wire_run" { return te_call(_wire_run(c, t, full), args, tree.TY_VOID, pos) }

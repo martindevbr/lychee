@@ -1,0 +1,21 @@
+// Calls tests/wire/serve.lych from WebAssembly in node, whose WebSocket is that of a browser. Run by tests/tools/wire_pairs.py.
+import "std/js"
+import "std/wire"
+import "api.lych"
+fn main() ! {
+	w := wire_connect(js("return process.env.WIRE_URL", []))?
+	api := wire_use[Api](w)?
+	println(api.open("f")?)
+	got := [0, 0]
+	api.tail("p", 5000, (i, s) => {
+		got[0] += 1
+		got[1] += i
+	})?
+	println(got)
+	keys := make(chan str)
+	for k in ["a", "b"] { send(keys, k) }
+	close(keys)
+	println(api.shell(Size{w: 5}, keys, s => println(s))?)
+	println(error_of(api.open("")))
+	wire_close(w)
+}

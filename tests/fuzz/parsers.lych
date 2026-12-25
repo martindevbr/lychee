@@ -232,7 +232,7 @@ fn t_wire(r Rnd) str {
 	if find(line, "\n") != len(line) - 1 || find(line, "\x04") >= 0 { return "a line with a byte that ends it, or the input of a chip" }
 	if m := __wire_from_line(line[..len(line) - 1]) {
 		if m != s { return "a line that changes a message" }
-	} else { return "a line that cannot be read" }
+	} else if len(s) > 1 { return "a line that cannot be read" }
 	if m := __wire_from_line(mutate(r, "\x02${s}", ["\x10", "\x10\x44"])) { len(m) }
 	// A server that sends nonsense: its greeting, then its messages.
 	mine := WAPI

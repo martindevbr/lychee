@@ -1,0 +1,27 @@
+// Offers the functions of api.lych on a port of its own, which it prints. Run by tests/tools/wire_pairs.py.
+import "std/wire"
+import "std/http"
+import "api.lych"
+fn main() ! {
+	s := http_open("127.0.0.1", 0)?
+	println(http_port_of(s))
+	flush()
+	wire_serve(s, Api{open: open, tail: tail, add: n => n, shell: shell, slow: n => sleep(n), item: (xs, i) => xs[i], echo: b => b, forever: _o => { }, lazy: _c => { }})?
+}
+fn open(p str) !Opened {
+	if p == "" { fail "no name" }
+	return Opened{text: "text of ${p}", size: -5, mtime: 1.5, binary: true, kind: Pair(7, "x"), more: Opened{kind: Sized(300)}}
+}
+
+fn tail(p str, n int, out fn(int, str) !) ! {
+	for i in 0..n { out(i, p)? }
+}
+
+fn shell(s Size, keys chan str, out fn(str) !) !int {
+	n := 0
+	for k in keys {
+		out(upper(k))?
+		n += 1
+	}
+	return n * s.w
+}
