@@ -73,7 +73,7 @@ fn generate(p back.Prog, listing bool) native.Gen {
 	out := native.Output{}
 	log := -1
 	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
-	g := native.Gen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), ways_at: n, trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log, early: opt.opts(env("LYCHEE_OPT") or "").early, cpu_bits: cpu_bits(prog)}
+	g := native.Gen{p: p, items_off: {}, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), ways_at: n, trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log, early: opt.opts(env("LYCHEE_OPT") or "").early, cpu_bits: cpu_bits(prog)}
 	g.static_off = make([]int, len(cx.statics.kinds), -1)
 	for i, f in prog.funcs {
 		if p.keep[i] && f.is_ext {

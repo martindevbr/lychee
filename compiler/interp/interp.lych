@@ -41,6 +41,12 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 	im.types_end = len(data)
 	st := cx.statics
 	for id in 0..len(st.kinds) {
+		if st.kinds[id] == lower.LS_ITEMS {
+			// It has a greater number than its object.
+			append(im.from, im.from[st.nums[id]] + 24)
+			append(im.to, 0)
+			continue
+		}
 		while len(data) % 8 != 0 { append(data, 0) }
 		_word(data, 0)
 		if st.kinds[id] == lower.LS_LIST {
@@ -157,6 +163,8 @@ fn _protect(vm Vm, im Image, size int) {
 	vs_mark(s, 0, im.types, VS_RW)
 	vs_mark(s, im.types, im.types_end - im.types, VS_RO)
 	for k, from in im.from {
+		// What an object holds is marked with it.
+		if im.to[k] == 0 { continue }
 		vs_head(s, from)
 		vs_mark(s, from, im.to[k] - from, VS_RO)
 	}
