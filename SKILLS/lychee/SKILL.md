@@ -112,7 +112,7 @@ test "depot" {
 - `append(xs, v)`, `sort_by(xs, x => [-x.age, x.id])`, `sort(xs, (a, b) => a < b)`, `reverse(xs)` change the list. `pop(xs)` gives its last element.
 - `7 / 2` is 3. An int turns into a float by itself; back with `int(x)`, `round(x)`. `fmt(x, 2)` rounds to text. `"${x}"` and `text + x` take any value.
 - A function literal copies outer variables: keep what changes in a struct or list.
-- A struct literal has to give the fields that are structs or enums. Variants of all enums and the names of structs differ from each other.
+- A struct literal has to give the fields that are enums, or structs with one. Variants of all enums and the names of structs differ from each other.
 
 Core functions, no import: `len str int float byte min max abs sqrt floor ceil round random(n)`, `split(s, sep) join(xs, sep) trim trim_start trim_end lower upper replace(s, a, b) repeat contains starts_with ends_with find(s, t) find_last(s, t)` (-1 if absent), `pad_left(s, n) pad_right lines chr bytes`, `parse_int parse_float is_digits(s)`, `is_digit is_letter is_space` (of a byte), `remove(xs, i) swap(xs, i, j) sort_ints contains(xs, v) map filter fold(xs, init, (acc, x) => ...) any all sum min_of max_of`, `has keys delete(m, k)`, `print println eprintln read_all read_line args env(name) exit time_ms unix_time sleep`, `run(["git", "log"])?` with `.code .out .err`. std/fs: `read_file write_file append_file file_exists delete_file copy_file list_dir make_dir`; whole directories, paths: `lychee spec fs`.
 

@@ -38,7 +38,7 @@ fn chip_code(cx lower.Cx) int {
 fn chip_report(img riscv.Image, out str) str {
 	memory := "flash"
 	if ends_with(out, ".ram") { memory = "RAM for the program" }
-	return "${replace(out, "\\", "/")} (${len(img.bytes)} bytes of ${memory}; RAM: ${img.globals} for globals, ${img.stack} for the stack, ${img.heap_hi - img.heap_lo} for the heap)"
+	return "${replace(out, "\\", "/")} (${len(img.bytes)} bytes of ${memory}; RAM: ${img.globals} for globals, ${img.stack} for the stack, ${img.heap_hi - img.aside - img.heap_lo} for the heap)"
 }
 
 // Runs an image in the simulator and returns its exit code. With LYCHEE_SIM=report, prints on
