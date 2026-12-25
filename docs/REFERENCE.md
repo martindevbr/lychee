@@ -81,7 +81,7 @@ Each check is one instruction after the operation, a jump that is never taken. T
 
 `LYCHEE_OVF=0` builds without the checks, to measure what they cost. `LYCHEE_OVF=log` builds a program that prints `overflow at file:line` at each overflow and goes on with the wrapped result, to find every place in old code that relies on wrapping.
 
-`LYCHEE_HOST=127.0.0.1` makes `http_listen` and `http_serve` listen on this machine only instead of on every interface. `lychee test` sets it, so servers started by tests never meet the system firewall.
+`LYCHEE_HOST=127.0.0.1` makes `http_listen` and `http_serve` listen on this machine only instead of on every interface. `lychee test` sets it, and on Windows `lychee run` too, so the firewall never asks about a program that is being tried; `LYCHEE_HOST=0.0.0.0 lychee run main.lych` lets other machines in. An executable of `lychee build` listens on every interface.
 
 ### What a stopped program prints
 

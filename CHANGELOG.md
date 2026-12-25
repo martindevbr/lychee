@@ -13,6 +13,7 @@ New:
 
 Changed:
 
+- On Windows, servers of a program started with `lychee run` listen on this machine only, as with `lychee test`, so the firewall no longer asks. `LYCHEE_HOST=0.0.0.0` lets other machines in. Built executables are as before.
 - The bytes of texts and lists of numbers in a program can no longer be overwritten, by a DLL or by a fault: such a write ends the program with a report. A text literal given to a DLL as a buffer to write into stops the program now; use `make([]byte, n)`. The report names the repair.
 - Windows: a thread begins with 16 KB of its stack in place of 64; 200 waiting threads take 33 MB in place of 43.
 
