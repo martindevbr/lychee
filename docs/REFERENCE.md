@@ -254,7 +254,7 @@ struct RunOptions {                       every field may be left out
 - With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 - For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
 
-`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`.
+`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`. The answer is known when the program is built, so what stands behind it for other systems is left out, after it was checked like the rest: `if os_name() == "windows" { dll_call() }` may be in a program for every system, and so may everything after `if os_name() != "windows" { fail "for Windows only" }`. That goes for `==` and `!=` with a text, with `!`, `&&` and `||` around them, in `if`, `else` and `while` and as a value; not for a name kept in a variable first.
 
 To write to a program and read its output while it runs, to ask how it is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
 
@@ -935,6 +935,7 @@ v := f() or 0                  // use a default value
 v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
 v := f() catch e { -1 }        // or ends with a value of the same type as the call
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
+f() catch { }                  // without the message; `lychee fmt` writes `catch _ { }`
 v := f() or continue           // also break, return, return x and fail "message": leave when there is no value
 v := f() or g() or 0           // the first that has a value
 ```
@@ -1020,6 +1021,7 @@ make_temp_dir() !str          a new directory for this user alone, in TMPDIR or 
 path_join(a str, b str) str   a/b; an absolute b stands alone        path_normalize(path str) str   without `.`, `..`, `//`
 path_parent(path str) str     "." for a plain name      path_name(path str) str      path_ext(path str) str   ".gz"
 full_path(path str) !str      with links and `..` resolved; the path_ functions look at the text alone
+current_dir() !str            where the program was started; path_join(current_dir()?, p) for a p that is not there yet
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
 replace_file(path str, data str) !     readers find the old contents or the new, never a part
