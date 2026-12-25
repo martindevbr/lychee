@@ -347,10 +347,26 @@ fn by_place(c Ck, u U) bool {
 			}
 		}
 		UNone { return true }
-		UList(items) { return any(items, i => by_place(c, i)) }
+		UList(items) { return any(items, i => by_place(c, i)) || nested_empty(u) }
 		else { }
 	}
 	return deferrable(c, u)
+}
+
+// `[]`, `[[]]`, `[[], []]`: lists that hold nothing but empty ones.
+fn hollow(u U) bool {
+	match u.k {
+		UList(items) { return !any(items, i => !hollow(i)) }
+		else { return false }
+	}
+}
+
+// The same without `[]` itself, which fits every list.
+fn nested_empty(u U) bool {
+	match u.k {
+		UList(items) { return len(items) > 0 && hollow(u) }
+		else { return false }
+	}
 }
 
 // Expressions that take their type from where they are used: function literals, the
@@ -491,7 +507,7 @@ fn expect_arg(c Ck, name str, args []tree.TE, i int) int {
 	}
 	if i == 1 && len(args) > 0 && tree.tt_is_list(tt, args[0].ty) {
 		e := tt.a[args[0].ty]
-		if name == "append" || name == "push" { return e }
+		if contains(["append", "push", "contains", "includes"], name) { return e }
 		if name == "sort" { return tree.tt_fn(tt, [e, e], tree.TY_BOOL, false) }
 	}
 	if i > 0 && len(args) > 0 && (name == "send" || name == "spawn") && !has(c.sigs, resolve(c, name)) {

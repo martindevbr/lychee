@@ -1,0 +1,66 @@
+// Lists of empty lists take their type from their place, or from an item that has one (without either they are an error:
+// compiler/check_cases.lych).
+
+struct Holder {
+	a [][]int
+	b ?[][]str
+}
+
+struct Box[T] {
+	v T
+	n int
+}
+
+enum Kind {
+	Rows([][]int)
+	Nothing
+}
+
+fn same[T](x T) T { return x }
+
+fn rows(n int) [][]int {
+	if n > 0 { return [[]] }
+	return [[], []]
+}
+
+fn maybe(n int) ?[][]int {
+	if n > 0 { return [[]] }
+	return none
+}
+
+fn count(x [][]int, y [][]str) int { return len(x) + len(y) }
+
+test "the place gives the type" {
+	h := Holder{a: [[]], b: [[]]}
+	h.a = [[], []]
+	assert "${h}" == "Holder{a: [[], []], b: [[]]}"
+	assert count([[]], [[], []]) == 3
+	assert "${rows(1)} ${rows(0)} ${maybe(1)} ${maybe(0) or [[]]} ${Rows([[]])}" == "[[]] [[], []] [[]] [[]] Rows([[]])"
+	var x [][]int = same([[]])
+	append(x[0], 5)
+	assert "${x}" == "[[5]]"
+	b := Box[[][]int]{v: [[]]}
+	var c Box[[][]int] = Box{v: [[]], n: 2}
+	append(c.v, [1])
+	assert "${b.v} ${c.v}" == "[[]] [[], [1]]"
+	m := make(map[str][][]int)
+	m["a"] = [[]]
+	assert "${m} ${m["b"] or [[]]}" == "{\"a\": [[]]} [[]]"
+	ch := make(chan [][]int, 1)
+	send(ch, [[]])
+	assert "${recv(ch)?}" == "[[]]"
+}
+
+test "another item gives the type" {
+	assert "${[[], [1]]} ${[[[]], [[1]]]} ${[[[1]], [[]], [[2.5]]]}" == "[[], [1]] [[[]], [[1]]] [[[1.0]], [[]], [[2.5]]]"
+	assert "${{"a": [[]], "b": [[1]]}}" == "{\"a\": [[]], \"b\": [[1]]}"
+	x := []
+	append(x, [[1]])
+	append(x, [[]])
+	x[0] = [[]]
+	assert "${x}" == "[[[]], [[]]]" && contains(x, [[]]) && !contains(x, [[2]])
+	y := [[1]]
+	assert y != [[]] && [[]] != y
+	y = [[]]
+	assert y == [[]] && [[]] == y
+}

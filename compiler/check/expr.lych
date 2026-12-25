@@ -203,13 +203,13 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			want_elem := -1
 			if expect >= 0 && tree.tt_is_opt(tt, expect) && tree.tt_is_list(tt, tt.a[expect]) { expect = tt.a[expect] }
 			if expect >= 0 && tree.tt_is_list(tt, expect) { want_elem = tt.a[expect] }
-			// A list that starts with a function literal takes its element type from the
+			// A list that starts with a function literal or with `[[]]` takes its element type from the
 			// first element that has a type of its own.
 			first := -1
 			pre := te_bad()
-			if want_elem < 0 && deferrable(c, items[0]) {
+			if want_elem < 0 && (deferrable(c, items[0]) || nested_empty(items[0])) {
 				for j, it in items {
-					if first < 0 && !deferrable(c, it) { first = j }
+					if first < 0 && !deferrable(c, it) && !hollow(it) { first = j }
 				}
 				if first >= 0 {
 					pre = ck_expr(c, items[first])
@@ -220,7 +220,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			out := []
 			for i, item in items {
 				// Ints ask nothing of the items after them, which may be floats.
-				if i == 0 || want_elem >= 0 || as_floats(tt, elem) != elem {
+				if i == 0 || want_elem >= 0 || (as_floats(tt, elem) != elem && !nested_empty(item)) {
 					c.expect = want_elem
 				} else {
 					c.expect = elem
@@ -228,8 +228,8 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				e := pre
 				if first != i { e = ck_expr(c, item) }
 				c.expect = -1
-				if i == 0 && want_elem >= 0 && tree.tt_is_opt(tt, want_elem) {
-					// A list of optionals may start with a plain value or with none.
+				if i == 0 && want_elem >= 0 && (tree.tt_is_opt(tt, want_elem) || (tree.tt_is_list(tt, want_elem) && hollow(item))) {
+					// A list of optionals may start with a plain value or with none, one of lists with an empty one.
 					elem = want_elem
 					e = lit_to_float(c, e, elem)
 					ck_want(c, e, elem, "list element")
@@ -255,6 +255,10 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				}
 				append(out, e)
 			}
+			if elem == tree.TY_EMPTY && want_elem < 0 {
+				error(c, pos, "E018", "nothing tells the type of the elements of this list", "give it a type: `var x [][]int = ...`")
+				elem = tree.TY_ERR
+			}
 			return te_at(tree.TeList(out), tree.tt_list(tt, elem), pos)
 		}
 		UUnary(op, x) {
@@ -270,7 +274,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			return te_at(tree.TeUnary(op, e), t, pos)
 		}
 		UBinary(op, l, r) {
-			if (op == "==" || op == "!=") && deferrable(c, l) && !deferrable(c, r) {
+			if (op == "==" || op == "!=") && (deferrable(c, l) || nested_empty(l)) && !deferrable(c, r) && !nested_empty(r) {
 				// `Nope == x`: the right side has the type.
 				re := ck_expr(c, r)
 				c.expect = re.ty
