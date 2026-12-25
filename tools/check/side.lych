@@ -115,6 +115,7 @@ struct Side {
 	needs map[str]int
 	fresh map[str]Past
 	beat int
+	started_at int
 	// The last count of the processors, and since when others are let pass.
 	ticks []int
 	yields int
@@ -223,6 +224,11 @@ fn store_of(d Side) str {
 fn tar(d Side) str {
 	if d.s.name == "windows" { return "${env("SystemRoot") or "C:/Windows"}/System32/tar.exe" }
 	return "/usr/bin/tar"
+}
+
+// The files of the run, on a disk of this system.
+fn tree_tar(d Side) str {
+	return "${d.local}/tree.tar"
 }
 
 // A repository without history, for tools that ask git which files there are.

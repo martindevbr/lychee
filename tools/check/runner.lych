@@ -177,10 +177,28 @@ fn run_tasks(d Side, tasks []Task) bool {
 	return true
 }
 
+// In WSL: what the runner on Windows builds from the same files is the same, byte by byte (the job `same`
+// of the CI compares them), so it is taken from there. When that one builds nothing, or an antivirus
+// takes it away, this side builds for itself.
+fn _from_windows(d Side, b Build, store str) {
+	there := "${d.home}/built/${d.run.key}"
+	if d.s.name != "linux" || d.local == d.dir || there == store { return }
+	runner := "${d.home}/queue/${d.run.id}-windows.json"
+	while !file_exists("${there}/done") {
+		if !contains(d.run.systems, "windows") || !file_exists(runner) || time_ms() - d.started_at > 60000 || cancelled(d) { return }
+		sleep(100)
+		if time_ms() - d.beat > 1000 { beat(d) }
+	}
+	make_dirs(store)
+	for f in b.makes { copy_file("${there}/${base(f)}", "${store}/${base(f)}") catch e { return } }
+	write_file("${store}/done", d.run.root) catch e { }
+}
+
 // Puts what the build makes into the tree: from the store when this state was built before.
 fn _build(d Side, b Build) ! {
 	store := store_of(d)
 	tree := "${d.local}/tree"
+	if !file_exists("${store}/done") { _from_windows(d, b, store) }
 	if !file_exists("${store}/done") {
 		words := words_of(d.project, d.s.name, d.home, tree)
 		t := Task{name: "build", inside: true, dir: ".", cmd: map(b.cmd, x => fill(x, words)), env: d.project.env or [], secs: 900}
@@ -206,7 +224,9 @@ fn _unpack(d Side) ! {
 	make_dirs("${d.local}/logs")
 	if is_dir(place) { return }
 	make_dirs(place)
-	r := run([tar(d), "xf", "${d.dir}/tree.tar", "-C", place])?
+	// Each task takes its files out of it: from WSL a disk of Windows would need ten times as long.
+	if !file_exists(tree_tar(d)) { copy_file("${d.dir}/tree.tar", tree_tar(d))? }
+	r := run([tar(d), "xf", tree_tar(d), "-C", place])?
 	if r.code != 0 { fail "cannot unpack the files: ${trim(r.err)}" }
 	as_repository(d, place)?
 }
@@ -273,7 +293,7 @@ fn _tasks(d Side, lacking []str) ![]Task {
 
 // What --touched does not start of itself: a task that took this many seconds on a machine with little
 // else to do. The report names each.
-const LONG = 45
+const LONG = 30
 
 // The tasks that a change is about, with those that were named besides. What is left for later goes
 // into `long`, and the files that no task names into `untold`.
@@ -394,6 +414,7 @@ fn run_side(s Sys, home str, id str) ! {
 	pid := s.pid()
 	entry := Entry{run: id, system: s.name, pid: pid, born: s.born(pid), total: s.memory()[0]}
 	d := Side{s: s, written: s.written, gone: (p, b) => s.born(p) != b, home: home, dir: dir, local: local, run: run, project: project, entry: entry}
+	d.started_at = time_ms()
 	d.past = read_json(past_path(d), make(map[str]Past))
 	d.needs = slow_on(d.project.needs or make(map[str]int), d.s.name)
 	beat(d)
@@ -427,6 +448,7 @@ fn run_side(s Sys, home str, id str) ! {
 	save_past(d)
 	for x in ["tree", "own"] { wipe("${local}/${x}") }
 	wipe("${local}/tmp")
+	if local != dir { wipe(tree_tar(d)) }
 	if d.ram != "" { wipe(d.ram) }
 	if local != dir { wipe(local) }
 	state := "failed"

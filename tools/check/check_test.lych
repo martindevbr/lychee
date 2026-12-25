@@ -338,6 +338,12 @@ test "what a change is about" {
 	loose := load_files("${d}/list", d, f.follow)?
 	loose.loose = true
 	assert len(touched(loose, b, ["lib/two.lych"])) == 0
+	near := expand_files(loose, ["tests/a.lych^"])
+	sort_strs(near)
+	assert near == ["lib/one.lych", "tests/a.lych", "tests/data.txt"]
+	loose.sums["lib/one_part.lych"] = "x"
+	loose.found = make(map[str][]str)
+	assert touched(loose, Task{name: "a", touch: ["tests/a.lych^"]}, ["lib/one_part.lych", "lib/two.lych"]) == ["lib/one_part.lych"]
 	wipe(d)
 	delete_dir(parent(d))?
 	delete_dir(parent(parent(d)))?

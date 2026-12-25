@@ -117,8 +117,18 @@ fn _closure(f Files, path str) []str {
 	return keys(seen)
 }
 
+// A file, those that it names itself, and the parts of these: for `std/db.lych` also `std/db_*`.
+fn _near(f Files, path str) []str {
+	out := {path: true}
+	for n in (_named(f, path) or []) {
+		out[n] = true
+		if dot := last_dot(n) { for k in keys(f.sums) { if matches("${n[..dot]}_*", k) { out[k] = true } } }
+	}
+	return keys(out)
+}
+
 // The files of patterns, where * stands for any characters, also a slash. "path+" is a file
-// with all that it leads to, "-pattern" leaves out what came before it.
+// with all that it leads to, "path^" one with what it names itself, "-pattern" leaves out what came before it.
 fn expand_files(f Files, patterns []str) []str {
 	out := make(map[str]bool)
 	for p in patterns {
@@ -129,6 +139,8 @@ fn expand_files(f Files, patterns []str) []str {
 		if !has(f.found, p) {
 			if ends_with(p, "+") && has(f.sums, p[..len(p) - 1]) {
 				f.found[p] = _closure(f, p[..len(p) - 1])
+			} else if ends_with(p, "^") {
+				f.found[p] = _near(f, p[..len(p) - 1])
 			} else {
 				f.found[p] = filter(keys(f.sums), k => matches(p, k))
 			}
