@@ -304,6 +304,10 @@ fn __pb_bucket(n int) int {
 
 // ---- running ----
 
+// Statements and turns of loops after which a run is stopped, and those after which it has no end.
+fn __pb_steps() int { return 100000 }
+fn __pb_endless() int { return 5000000 }
+
 struct PbState {
 	t PbTape
 	job PbJob
@@ -313,6 +317,10 @@ struct PbState {
 	runs int
 	last_new int
 	steps int
+	// Inputs that needed more steps than that and came to an end all the same.
+	slow int
+	// While an input is made smaller, too many steps are taken for no end; the last one is looked at again.
+	hasty bool
 	// The keys of the failures found, and what the last run said.
 	found []str
 	said str
@@ -340,6 +348,14 @@ fn __pb_once(s PbState, at []int, grow bool, show bool) int {
 	if out == 1 {
 		if starts_with(s.said, "pair: ") { return 2 }
 		if !starts_with(s.said, "trap: ") || !t.calls || __pb_allowed(s) { return 1 }
+		if !s.hasty && s.steps == __pb_steps() && starts_with(s.said, "trap: no end") {
+			if s.slow >= 8 { return 1 }
+			s.steps = __pb_endless()
+			got := __pb_once(s, t.at, false, show)
+			s.steps = __pb_steps()
+			if got != 2 || !starts_with(s.said, "trap: no end") { s.slow += 1 }
+			return got
+		}
 		return 2
 	}
 	if t.plain { return 0 }
@@ -378,10 +394,19 @@ fn __pb_key(said str) str {
 	rows := split(said, "\n")
 	what := split(rows[0], " at ")[0]
 	if starts_with(what, "trap: assert failed") { what = "trap: assert failed" }
+	if !__pb_plain_trap(what) { what = "trap: says no" }
 	for r in rows[1..] {
 		for f in __pb_files() { if contains(r, "(${f}:") { return "${what}|${trim(r)}" } }
 	}
 	return "${what}|${rows[0]}"
+}
+
+// One of the runtime errors, not a message that somebody wrote for a wrong argument.
+fn __pb_plain_trap(what str) bool {
+	for w in ["index out", "slice out", "integer overflow", "division by zero", "key not found", "assert failed", "no end", "out of memory", "length too large", "negative length", "stack overflow", "invalid memory"] {
+		if starts_with(what, "trap: ${w}") { return true }
+	}
+	return false
 }
 
 fn __pb_change(s PbState, from []int) []int {
@@ -492,12 +517,14 @@ fn __pb_try(s PbState, at []int, key str) [][]int {
 	return [][]int{}
 }
 
+fn __pb_full() bool { return live_objects() > 6000000 || __heap > 700000000 }
+
 fn __pb_say(text str) { __os_write(1, __buf(__addr(text)), len(text)) }
 
 // Looks for inputs that stop one function, for `ms` milliseconds.
 fn __pb_probe(number int, job PbJob, ms int, seed int, plain bool) {
 	t := PbTape{seed: seed * 7919 + 88172645463325252, plain: plain, job: job}
-	s := PbState{t: t, job: job, seen: make([]byte, max(0, len(__pb_map()) - 24)), pool: [], steps: 2000000, found: [], said: ""}
+	s := PbState{t: t, job: job, seen: make([]byte, max(0, len(__pb_map()) - 24)), pool: [], steps: __pb_steps(), found: [], said: ""}
 	start := __os_ticks()
 	until := start + ms
 	counted := 0
@@ -525,8 +552,11 @@ fn __pb_probe(number int, job PbJob, ms int, seed int, plain bool) {
 				append(s.found, key)
 				if first == 0 { first = max(1, __os_ticks() - start) }
 				seed_now := s.t.seed
-				at = __pb_smaller(s, at, key, __os_ticks() + 1500)
-				__pb_once(s, at[..], false, true)
+				s.hasty = true
+				small := __pb_smaller(s, at, key, __os_ticks() + min(1500, max(300, ms / 4)))
+				s.hasty = false
+				// What does not come again was a lack of memory, or an end after all.
+				if __pb_once(s, small[..], false, true) != 2 && __pb_once(s, at[..], false, true) != 2 { continue }
 				big := s.t.big
 				if s.t.odd { big = 9223372036854775807 }
 				__pb_say("\x1e${number}\x1f${key}\x1f${s.said}\x1f${s.t.pre}\x1f${s.t.lit}\x1f${big}\x1f${__os_ticks() - start}")
@@ -539,7 +569,7 @@ fn __pb_probe(number int, job PbJob, ms int, seed int, plain bool) {
 		if s.runs - s.last_new > max(300000, 30 * s.last_new) && !plain { break }
 		if counted == 0 && s.runs > 20000 { break }
 		// What the abandoned runs held is never freed.
-		if live_objects() > 6000000 { break }
+		if __pb_full() { break }
 	}
 	reached := 0
 	for b in s.seen { if b != 0 { reached += 1 } }

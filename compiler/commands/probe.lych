@@ -187,6 +187,7 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 			delete_file(exe) catch f { }
 			fail e
 		}
+		if env("LYCHEE_PROBE_ERR") != none { print(got.err) }
 		last := -1
 		over := false
 		for row in split(got.out, "\x1e") {
@@ -216,7 +217,8 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 			delete_file(exe) catch e { }
 			fail "the program ended with ${ended(got.code)}: ${got.err}"
 		}
-		if !over { subjects[last].skip = "it ended the whole program (${ended(got.code)}) or took too long" }
+		// 5: too much memory, which says little about the function.
+		if !over && got.code != 5 { subjects[last].skip = "it ended the whole program (${ended(got.code)}) or took too long" }
 		from = last + 1
 	}
 	delete_file(exe) catch e { }
@@ -226,9 +228,12 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 fn probe_doubt(s Stop) str {
 	if starts_with(s.said, "pair: ") { return "" }
 	what := s.key[6..]
+	if starts_with(what, "says no") { return "the message says what it needs" }
+	if starts_with(what, "division by zero") && any(["div", "mod", "rem", "gcd", "ratio"], w => contains(lower(s.subject.name), w)) { return "a division by an argument" }
 	if ends_with(s.key, "|raw") { return "only with a value that no function makes" }
 	if s.subject.warned { return "its comment says what it needs" }
 	if s.big > 1000000 && any(["integer overflow", "out of memory", "no end", "length too large", "stack overflow"], w => starts_with(what, w)) { return "only with very large numbers" }
+	if s.subject.sums && starts_with(what, "integer overflow") { return "the result does not fit into an int" }
 	if s.big >= 1000 && starts_with(what, "no end") { return "a long way for a large number" }
 	return ""
 }
@@ -236,6 +241,7 @@ fn probe_doubt(s Stop) str {
 fn probe_what(s Stop) str {
 	first := split(s.said, "\n")[0]
 	if starts_with(first, "pair: ") { return first[6..] }
+	if starts_with(s.key, "trap: says no") { return split(first, " at ")[0][6..] }
 	return replace(split(s.key, "|")[0][6..], "no end", "does not end")
 }
 

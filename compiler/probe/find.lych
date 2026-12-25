@@ -39,7 +39,8 @@ fn effect(name str) str {
 	if contains(["sleep", "spawn", "wait", "__spawn", "__chan_recv", "__chan_recv_ms", "__sel_wait", "__chan_send"], n) { return "threads or waiting" }
 	if contains(["read_line", "read_all", "__os_stdin"], n) { return "standard input" }
 	if contains(["args", "env", "__os_args"], n) { return "arguments or the environment" }
-	if contains(["__os_unix_time", "__os_unix_ms", "time_ms", "unix_time", "__os_zone_name", "__os_zone"], n) { return "the clock" }
+	if contains(["__os_unix_time", "__os_unix_ms"], n) { return "" }
+	if contains(["__os_zone_name", "__os_zone"], n) { return "the time zone" }
 	if contains(["__os_random"], n) { return "random bytes of the system" }
 	if contains(["__os_thread", "__os_join", "__os_cond_wait", "__os_cond_wait_ms", "__os_sleep"], n) { return "threads or waiting" }
 	if contains(["__os_open", "__os_read", "__os_put", "__os_delete", "__os_mkdir", "__os_dir", "__os_exists", "__os_is_dir", "__os_pread", "__os_pwrite", "__os_size", "__os_mtime", "__os_create", "__os_open_excl", "__os_full", "__os_rename", "__os_kind", "__os_file_info", "__os_delete_tree"], n) { return "files" }
@@ -50,7 +51,7 @@ fn effect(name str) str {
 }
 
 fn inner(name str) bool {
-	return contains(["__os_lock", "__os_unlock", "__os_error", "__os_name", "__os_cpus", "__os_noise", "__os_exe", "__os_wake", "__os_wake_all", "__os_pages", "__os_unpages", "__os_chunk", "__os_chunk_size", "__os_chunk_round", "__os_reserve", "__os_commit", "__os_drop", "__os_huge", "__os_addresses", "__os_share", "__os_tty", "__os_write", "__os_exit", "__os_restack", "__os_guard", "__os_ticks", "__os_env", "__os_stray", "__os_fault", "__os_say", "__hash_seed"], name)
+	return contains(["__os_lock", "__os_unlock", "__os_error", "__os_name", "__os_cpus", "__os_noise", "__os_exe", "__os_wake", "__os_wake_all", "__os_pages", "__os_unpages", "__os_chunk", "__os_chunk_size", "__os_chunk_round", "__os_reserve", "__os_commit", "__os_drop", "__os_huge", "__os_addresses", "__os_share", "__os_tty", "__os_write", "__os_exit", "__os_restack", "__os_guard", "__os_unix_time", "__os_unix_ms", "__os_ticks", "__os_env", "__os_stray", "__os_fault", "__os_say", "__hash_seed"], name)
 }
 
 // The first effect among what a function reaches, or "". Fills s.consts with the constants met on the
