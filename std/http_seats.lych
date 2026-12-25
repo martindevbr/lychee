@@ -147,6 +147,8 @@ fn __seat_free(all int, seat int) {
 	__os_unlock(all + 56)
 	__st(seat + 48, 1)
 	__set_shared(seat + 16, -1)
+	// The thread of http_serve gives it to another one, now and not after its nap.
+	if __get_shared(all + 48) == 1 { __os_wake(all + 48) }
 }
 
 // Waits for a free seat and takes it. False when the thread should end: it had no luck ten
@@ -154,6 +156,7 @@ fn __seat_free(all int, seat int) {
 fn __seat_next(w HttpWorker) bool {
 	all := w.seats
 	turns := 0
+	start := time_ms()
 	w.relieved = false
 	w.slow = 0
 	while !__http_over(w.ctl) && w.lost <= __http_lost_max() && turns < 10 {
@@ -163,6 +166,8 @@ fn __seat_next(w HttpWorker) bool {
 			w.seat = all + __SEATS + i * __SEAT
 			if __cas(w.seat + 16, -1, 0) == -1 { return true }
 		}
+		// With a large heap a thread does not wait for long.
+		if __http_heavy(w) && time_ms() - start >= 1000 { break }
 		__xadd(all + 32, 1)
 		__os_nap(all + 72, wakes, 1000)
 		__xadd(all + 32, -1)
