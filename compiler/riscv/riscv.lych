@@ -36,6 +36,8 @@ struct Image {
 	heap_lo int
 	heap_hi int
 	stack int
+	// bytes behind the heap for the report of a trap (aside)
+	aside int
 	// the addresses of the first byte, for reading and for running
 	data_base int
 	code_base int
@@ -138,6 +140,16 @@ fn word_calls() []str {
 fn kept(p back.Prog, name str) bool {
 	i := p.cx.index[name] or -1
 	return i >= 0 && p.keep[i]
+}
+
+// Bytes at the end of the memory that the heap does not get. The report of a trap has its stack there, since that of
+// the program may be full. A program that catches a trap goes on afterwards, with all its objects as they were; for one
+// that ends with the report the heap has everything. The report took 448 bytes at most in tests.
+fn aside(p back.Prog) int {
+	for name, i in p.cx.index {
+		if starts_with(name, "__guard") && p.keep[i] { return 1024 }
+	}
+	return 0
 }
 
 // Machine code that nothing uses, in the place of `s`.
@@ -400,7 +412,8 @@ fn generate(p back.Prog, args []str, want bool) Image {
 	img.globals = g.globals
 	img.heap_lo = (RAM + img.stack + g.globals + 15) & -16
 	img.heap_hi = RAM + setting("LYCHEE_RAM", RAM_SIZE)
-	places := [RAM + img.stack, img.heap_lo, img.heap_hi, FLASH_DATA + types_at, FLASH_DATA, FLASH_CODE + code_at, FLASH_DATA + trace_at, FLASH_DATA + messages_at, FLASH_CODE + starts[first + 1] + 1]
+	img.aside = aside(p)
+	places := [RAM + img.stack, img.heap_lo, img.heap_hi, FLASH_DATA + types_at, FLASH_DATA, FLASH_CODE + code_at, FLASH_DATA + trace_at, FLASH_DATA + messages_at, FLASH_CODE + starts[first + 1] + 1, RAM + img.stack, img.heap_hi - img.aside]
 
 	out := img.bytes
 	push(out, str(g.data))

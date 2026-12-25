@@ -2,6 +2,7 @@
 // and stack traces.
 
 import "std/host"
+import "../check"
 import "../ir"
 
 // Functions without a body for the interpreter: machine code in a native program, or, from
@@ -312,7 +313,7 @@ fn trace(vm Vm, all bool) str {
 			if at >= 0 { pos = th.frames[at + VF_AT] }
 		}
 		n := vm.cx.prog.funcs[f].name
-		name := replace(split(n, "(")[0], "'", "")
+		name := check.shown(replace(split(n, "(")[0], "'", ""))
 		if starts_with(n, "__lambda") {
 			name = "function literal"
 		} else if starts_with(n, "__test_") {

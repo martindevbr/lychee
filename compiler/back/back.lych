@@ -1,6 +1,7 @@
 // From the lowered program to the homes of its registers: what comes before
 // machine code.
 
+import "../check"
 import "../ir"
 import "../lower"
 import "../opt"
@@ -259,7 +260,7 @@ fn shown(name str) str {
 	if starts_with(name, "__lambda") { return "function literal" }
 	if starts_with(name, "__test_") { return "test" }
 	if starts_with(name, "__") { return "" }
-	return replace(split(name, "(")[0], "'", "")
+	return check.shown(replace(split(name, "(")[0], "'", ""))
 }
 
 fn bk_homes(a Alloc) str {

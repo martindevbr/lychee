@@ -220,8 +220,8 @@ fn chip(path str, job LycJob, out str, args []str) int {
 		step(clock, "image")
 		report_time(clock)
 		if out == "" { return simulate(img) }
-		if img.heap_lo + 4096 > img.heap_hi {
-			error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096} bytes more RAM than the chip has")
+		if img.heap_lo + 4096 + img.aside > img.heap_hi {
+			error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096 + img.aside} bytes more RAM than the chip has")
 			return 1
 		}
 		write_file(out, str(chip_file(img, out))) catch e {
