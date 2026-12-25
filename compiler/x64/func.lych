@@ -367,7 +367,9 @@ fn static_addr(e Emit, r int, id int) {
 // `mov r11, gs:[0x28]` then `op reg, [r11 + 8 * g]`.
 fn tls(e Emit, op int, reg int, g int) {
 	a := e.a
-	if e.g.p.linux {
+	if e.g.p.cx.clib {
+		tls_c(a, op, reg, g, len(e.g.p.cx.prog.global_names))
+	} else if e.g.p.linux {
 		xm_b(a, 0x64)
 		rex(a, 1, reg, 0, 0, false)
 		xm_b(a, op)

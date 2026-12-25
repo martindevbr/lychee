@@ -429,7 +429,7 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 			continue
 		}
 		eat_at(p, ':')
-		t := type(p)?
+		t := _c_type(p, is_extern)?
 		append(params, Param{name: pn, ty: t})
 		k := len(params) - 2
 		while k >= 0 && params[k].shared {
@@ -443,10 +443,19 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 	eat_sym(p, "->")
 	fallible := eat_at(p, '!')
 	ret := TyVoid
-	if !(at_sym(p, '{') || kind(p) == TK_NL || kind(p) == TK_EOF) { ret = type(p)? }
+	if !(at_sym(p, '{') || kind(p) == TK_NL || kind(p) == TK_EOF) { ret = _c_type(p, is_extern)? }
 	f := Func{name: name, tparams: tparams, params: params, params_lay: lay, ret: ret, fallible: fallible, body: none, is_extern: is_extern, dll: dll, sym: sym}
 	if !is_extern { f.body = block(p)? }
 	return f
+}
+
+// The type of a parameter or result. In an `extern` declaration a C float is something else than a double.
+fn _c_type(p Parser, is_extern bool) !Type {
+	if is_extern && kind(p) == TK_IDENT && tok(p).text == "f32" {
+		next(p)
+		return TyName("f32")
+	}
+	return type(p)?
 }
 
 // The canonical name of a type name carried over from another language.

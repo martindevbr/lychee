@@ -17,6 +17,7 @@ fn type(c Ck, t syntax.Type) int {
 			if n == "str" { return tree.TY_STR }
 			if n == "ptr" { return tree.TY_PTR }
 			if n == "i32" { return tree.TY_I32 }
+			if n == "f32" { return tree.TY_F32 }
 			return tree.tt_named(c.tt, n)
 		}
 		TyList(e) { return tree.tt_list(c.tt, type(c, e)) }
@@ -594,6 +595,8 @@ fn valid_type(c Ck, t int, pos int, ext bool) {
 			}
 			unknown(c, pos, "E014", "type", n, fix)
 		}
+	} else if t == tree.TY_F32 && !ext {
+		error(c, pos, "E014", "unknown type 'f32'", "use `float` (64-bit)")
 	} else if (t == tree.TY_PTR || t == tree.TY_I32) && !ext {
 		error(c, pos, "E014", "type '${show(c, t)}' is only valid in extern declarations", "use `int`")
 	}

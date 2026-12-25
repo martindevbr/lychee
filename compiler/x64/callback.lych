@@ -4,6 +4,7 @@ import "../back"
 import "../ir"
 import "../lower"
 import "../native"
+import "../tree"
 
 // The number, in Gen.fn_off, of the way into function f for the system; made on first use.
 fn way_in(g native.Gen, f int) int {
@@ -18,7 +19,7 @@ fn way_in(g native.Gen, f int) int {
 fn callbacks(g native.Gen) {
 	for k, f in g.ways_to {
 		g.fn_off[g.ways_at + k] = len(g.out.code)
-		native.xm_append(g, _way(g, f))
+		if g.p.linux { native.xm_append(g, sysv_way(g, f)) } else { native.xm_append(g, _way(g, f)) }
 	}
 }
 
@@ -29,7 +30,8 @@ fn callbacks(g native.Gen) {
 // __os_stray says so and ends the program.
 fn _way(g native.Gen, f int) native.Asm {
 	a := native.asm()
-	n := len(g.p.cx.prog.funcs[f].ptys)
+	fun := g.p.cx.prog.funcs[f]
+	n := len(fun.ptys)
 	out := 8 * max(n + n % 2, 4)
 	prev := out + 160
 	frame := prev + 8
@@ -45,6 +47,9 @@ fn _way(g native.Gen, f int) native.Asm {
 	// xor eax, eax
 	native.hex(a.code, "31C0")
 	store(a, back.RA_R11, grec, back.RA_RAX)
+	for k, r in back.arg_regs() {
+		if k < n && fun.ptys[k] == tree.TY_FLOAT { movq_rx(a, r, k) }
+	}
 	for k in 4..n {
 		load(a, back.RA_RAX, back.RA_RSP, frame + 8 + 8 * k)
 		store(a, back.RA_RSP, 8 * k, back.RA_RAX)
@@ -54,6 +59,7 @@ fn _way(g native.Gen, f int) native.Asm {
 	load(a, back.RA_R10, back.RA_RSP, prev)
 	store(a, back.RA_R11, grec, back.RA_R10)
 	for x in 0..10 { _movaps(a, 0x0F28, x + 6, out + 16 * x) }
+	if fun.ret == tree.TY_FLOAT { movq_xr(a, 0, back.RA_RAX) }
 	alu_i(a, 0, back.RA_RSP, frame)
 	xm_b(a, 0xC3)
 	native.bind(a, stray)

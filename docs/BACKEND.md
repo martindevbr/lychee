@@ -286,7 +286,7 @@ The standard library keeps its state in `global` variables: the heap pointers an
 
 **Access.** `LoadG` and `StoreG` reach the running thread's block through the thread's TLS, without a reserved register:
 
-- Linux: the FS base of each thread is its globals block, set with `arch_prctl(ARCH_SET_FS)`. A global is one instruction, `mov reg, fs:[8 * g]`.
+- Linux, for a program without C libraries: the FS base of each thread is its globals block, set with `arch_prctl(ARCH_SET_FS)`. A global is one instruction, `mov reg, fs:[8 * g]`.
 - Windows: the `ArbitraryUserPointer` word of the thread environment block, `gs:[0x28]`, holds the block address. A global is two instructions, `mov r11, gs:[0x28]` then `mov reg, [r11 + 8 * g]`. The system loader uses that word while it maps a DLL and restores it afterwards; Lychee code never runs inside the loader.
 
 `__setgb(block)` makes a block the globals of the running thread. The process entry calls it with the data section; `__thread_entry` calls it first thing in each new thread, before any global is read.
@@ -321,6 +321,25 @@ Reserving a register cost one of the eight callee-saved registers: the hot map l
 **Static objects are shared.** String literals and enum variants without payload live in the data section and every thread uses them. Their counts change without atomic instructions and can drift, which is harmless: a static object has no block size, so `__free` never releases it and only starts its count again.
 
 **Division.** A division or remainder by a variable now tests whether both operands fit in 32 bits without sign (`(a | b) >> 32 == 0`) and then uses the 32-bit unsigned divide, as LLVM does on x86-64. On the trial division benchmark this made Lychee as fast as Rust (1.28 s against 1.29 s on one thread, before 2.13 s).
+
+## C libraries on Linux
+
+A program for Linux makes its own threads and has the FS base for its globals. A C library cannot live with that: errno, the locks of `malloc` and all that a library keeps for a thread are found through the FS base, and glibc sets it up for the threads that it knows. So a program that reaches an `extern` function is built another way (`load.CLIB`), and only then: `commands.front` sees that it does, and loads it once more with `std/os_linux_clib.lych` and the few places of `load.target._with_c`. Every other program is the same file as before, byte for byte.
+
+**Globals** are in the block that the loader makes for each thread (`PT_TLS`, the local exec model): `mov reg, fs:[8 * g - size]`, an instruction as long as before. `__setgb` copies a block there. Another register was the other choice: the GS base is free on Linux, but a thread that a library makes inherits its value, and would have written into the globals of the thread that started it. Now such a thread has a block of its own, full of zeros, by which a callback sees that it cannot run there (`__c_here`).
+
+**Threads** come from `pthread_create`, detached, with a stack of 8 MB. The word by which `wait` sees the end of a thread is written by the thread itself, as its last act before it goes back into the C library. The threads of `__os_share` stay raw: they compute, call nothing, and share the block of the thread that waits for them.
+
+**The loader.** A file names its loader (`PT_INTERP`), and glibc and musl have different ones, so that file would run on one of them. This one names none. The kernel starts it like a static program; `__clib_load` maps the first loader that is there, as the kernel would, and changes the list that the kernel left behind the environment: `AT_BASE`, `AT_ENTRY`, and `AT_PHDR` to a copy of the headers with a `PT_INTERP`, which glibc insists on. Then it jumps there, and the loader finds all as it is used to. Starting the loader as a program with this one as its argument is the known way, and was not taken: `/proc/self/exe`, and what `ps` shows, would be the loader.
+`libc.so.6`, `libdl.so.2` and `libpthread.so.0` are the libraries that the file names: before 2.34 glibc had `dlopen` and `pthread_create` in the other two, and musl takes all three names for itself. The names of symbols carry no versions, for which glibc takes the oldest. `__libc_start_main` calls the program, since musl runs the constructors of the libraries in there.
+
+**The functions of the program** are not in the tables of the file: `__clib_start` opens the libraries with `dlopen` and asks for each function with `dlsym`, before `main`. So the program says itself what is missing, and `dlsym` gives the newest version of a function.
+
+**Calls** go through a piece of code for each C function (`x64/clib.lych`): Lychee functions keep the registers of the Windows convention, `rsi` and `rdi` among them, and hold floats in whole registers for a call; the piece moves the arguments, sets `al` for functions with `...` and keeps `rsi` and `rdi`. It costs a call and some moves, and nothing else of the compiler has to know a second convention. Windows uses it only for functions with floats. `sysv_way` is the other direction.
+
+**The end** is `exit` of C, for files of C that are not written out and for destructors; after a fault it is the system call.
+
+**Faults.** The handler for `SIGSEGV` is installed as always. For an address outside of the program's code, `__clib_fault` finds the file in `/proc/self/maps` and the call that led there on the stack.
 
 ## Parts of the runtime (`compiler/back/parts.lych`)
 

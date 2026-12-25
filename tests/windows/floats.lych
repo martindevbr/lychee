@@ -1,0 +1,43 @@
+// Floats that go to functions of a DLL and come back, and to a function that the system calls. Only for Windows;
+// tests/linux/clib.lych has the same for Linux.
+// Run with: lychee test tests/windows/floats.lych
+
+extern "msvcrt.dll|libm.so.6" "pow" fn c_pow(x float, y float) float
+extern "ucrtbase.dll" "powf" fn c_powf(x f32, y f32) f32
+extern "ucrtbase.dll" "strtof" fn c_strtof(s ptr, end int) f32
+extern "msvcrt.dll" "_snprintf" fn format(to ptr, n int, form ptr, a float, b int, c float, d float) i32
+extern "kernel32.dll" "EncodePointer" fn encoded(f fn(float, int, float, int, float, float) float) int
+extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
+extern "kernel32.dll" "VirtualAlloc" fn pages(at int, n int, kind int, access int) int
+extern "kernel32.dll" "RtlMoveMemory" fn poke(to int, from ptr, n int)
+extern "user32.dll" "CallWindowProcW" fn call_at(address int, a int, b int, c int, d int) int
+extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from int, n int)
+
+test "floats in the first arguments and on the stack" {
+	assert c_pow(2, 0.5) * c_pow(2, 0.5) > 1.99
+	assert c_powf(1.5, 2) == 2.25
+	assert abs(c_strtof("0.1", 0) - 0.1) < 0.00000001 && c_strtof("0.1", 0) != 0.1
+	b := make([]byte, 100)
+	n := format(b, 100, "%.2f %lld %g %g", 1.5, 1 << 40, -0.25, 100)
+	assert str(b)[..n] == "1.50 1099511627776 -0.25 100"
+}
+
+fn mixed(a float, b int, c float, d int, e float, f float) float {
+	x := make([]float, 0)
+	for v in [a, float(b), c, float(d), e, f] { append(x, v) }
+	return x[0] + 10.0 * x[1] + 100.0 * x[2] + 1000.0 * x[3] + 10000.0 * x[4] + 100000.0 * x[5]
+}
+
+// Machine code that calls the function at rcx with the doubles at r8, and stores there what it returns.
+const CALLER = "\x53\x48\x83\xEC\x30\x4C\x89\xC3\x48\x89\xC8\xF2\x0F\x10\x43\x20\xF2\x0F\x11\x44\x24\x20\xF2\x0F\x10\x43\x28\xF2\x0F\x11\x44\x24\x28\xF2\x0F\x10\x03\xBA\x02\x00\x00\x00\xF2\x0F\x10\x53\x10\x41\xB9\x04\x00\x00\x00\xFF\xD0\xF2\x0F\x11\x03\x48\x83\xC4\x30\x5B\xC3"
+
+test "the system calls a function with floats" {
+	code := pages(0, 4096, 12288, 64)
+	poke(code, CALLER, len(CALLER))
+	xs := [1.0, 0.0, 3.0, 0.0, 5.0, 6.0]
+	at := pages(0, 4096, 12288, 4)
+	poke(at, xs, 48)
+	call_at(code, decoded(encoded(mixed)), 0, at, 0)
+	peek(xs, at, 8)
+	assert xs[0] == 654321.0
+}

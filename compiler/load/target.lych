@@ -65,9 +65,12 @@ const OBJECTS = 2048
 // that the interpreter repeats: the library is the same but for what writes the recording.
 const RECORD = 4096
 const REPLAY = 8192
+// The program for Linux calls C libraries (std/os_linux_clib.lych).
+const CLIB = 16384
 
 // The files of std/ that a mode adds to those of every program.
 fn added(mode int, t Target) []str {
+	if mode & CLIB != 0 { return append(added(mode - CLIB, t), "os_linux_clib") }
 	if mode & PROFILE != 0 { return ["profile", "os_${t.name}_profile"] }
 	if mode & RECORD != 0 { return ["os_${t.name}_record", "os_${t.name}_record_calls"] }
 	if mode & REPLAY != 0 { return ["replay"] }
@@ -84,7 +87,33 @@ fn changed(mode int, name str, src str) str {
 	// The interpreter keeps the calls of a thread elsewhere: a thousand stacks of 8 MB would fill its memory.
 	if mode & REPLAY != 0 && name == "os_linux" { src = _puts(src, ["\tsize := 8388608\n", "\tsize := 65536\n"]) }
 	if mode & RECORD != 0 && src != "" { src = _puts(src, _recorded(name)) }
+	if mode & CLIB != 0 && src != "" { src = _puts(src, _with_c(name)) }
 	return src
+}
+
+// Where the system layer for Linux does something the way of the C library when that is there.
+fn _with_c(name str) []str {
+	if name == "prelude_threads" { return ["\t__fill(__ld(t + 24), __gsize(), 0)\n", "\t__fill(__ld(t + 24), __gsize(), 0)\n\t__setgb(__ld(t + 24))\n"] }
+	if name == "os_linux_run" { return ["\twords := __env_list([\"\${name}=\${value}\"])\n", "\t__clib_setenv(name, value)\n\twords := __env_list([\"\${name}=\${value}\"])\n"] }
+	if name != "os_linux" { return [] }
+	thread := "fn __os_thread(t int) bool {\n"
+	fault := "fn __os_fault(unused int, uc int) {\n"
+	return [
+		"\t__syscall(231, code, 0, 0, 0, 0, 0)\n", "\t__clib_exit(code)\n",
+		thread, "${thread}\tif t != 0 { return __clib_thread(t) }\n",
+		"\t__exit_thread(__ld(t + 88), __ld(t + 96))\n", "\t__clib_thread_end(t)\n",
+		fault, "${fault}\t__clib_fault(uc)\n",
+	]
+}
+
+// The library that `extern "a.dll|liba.so.1"` means on a system: the first of the names that fits it.
+fn library(names str, dlls bool) str {
+	all := split(names, "|")
+	for n in all {
+		so := ends_with(n, ".so") || contains(n, ".so.")
+		if dlls && !so || !dlls && !ends_with(lower(n), ".dll") { return n }
+	}
+	return all[0]
 }
 
 // What a program that is recorded or repeated has otherwise. Its threads take turns, so none looks
@@ -144,6 +173,7 @@ fn _puts(src str, puts []str) str {
 fn entered(mode int, entry str) str {
 	head := "__os_guard(true)\n"
 	if mode & PROFILE != 0 { return replace(entry, head, "${head}\t__profile_start()\n") }
+	if mode & CLIB != 0 { entry = replace(entry, head, "${head}\t__clib_start()\n") }
 	if mode & RECORD != 0 { return replace(entry, head, "${head}\t__rec_start()\n") }
 	return entry
 }

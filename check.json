@@ -474,6 +474,7 @@
   {"name": "wasm-library", "mem": 200, "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "touch": ["tests/tools/wasm.py", "compiler/wasm/*", "std/os_wasm*"], "cmd": ["{python}", "tests/tools/wasm.py", "--library"]},
   {"name": "bootstrap", "mem": 500, "must": ["all passed"], "touch": ["tests/tools/bootstrap.py", "compiler/*", "std/prelude*", "tools/build.lych"], "cmd": ["{python}", "tests/tools/bootstrap.py", "--no-wsl"]},
   {"name": "windows:{name}", "mem": 150, "each": ["tests/windows/*.lych"], "on": ["windows"], "must": ["passed, 0 failed"], "never": ["leaked"], "touch": ["{file}^"], "cmd": ["{lychee}", "test", "{file}"]},
+  {"name": "linux:{name}", "mem": 150, "each": ["tests/linux/*.lych"], "on": ["linux"], "must": ["passed, 0 failed"], "never": ["leaked"], "touch": ["{file}^"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "random_start", "mem": 800, "touch": ["tests/tools/random_*.lych", "std/prelude*"], "cmd": ["{seed}", "run", "tests/tools/random_start.lych", "{lychee}"]},
   {"name": "test_dies", "mem": 150, "touch": ["tests/tools/test_dies.lych", "compiler/commands/test*", "std/prelude_trace*"], "cmd": ["{seed}", "run", "tests/tools/test_dies.lych", "{lychee}"]},
   {"name": "json_python", "on": ["linux"], "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/json_python.py", "1", "20000", "{lychee}"]},

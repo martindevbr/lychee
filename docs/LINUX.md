@@ -1,6 +1,6 @@
 # Lychee on Linux
 
-The compiler can write a Linux x86-64 executable as well as a Windows one. The result is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 0.34 KB (342 bytes), a small program with numbers, texts and traces 18 KB.
+The compiler can write a Linux x86-64 executable as well as a Windows one. The result, unless the program calls C libraries itself, is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 0.34 KB (342 bytes), a small program with numbers, texts and traces 18 KB.
 
 ## What works
 
@@ -52,7 +52,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 
 ## What differs from Windows
 
-- `extern "x.dll" fn ...` cannot work. A program that calls such a function gets error `E051` when built or checked for Linux. A declaration that is never called is accepted, and so is a call that only another system reaches: `if os_name() == "windows" { ... }`.
+- `extern` names shared libraries, `extern "libz.so.1" fn ...`, and `"x.dll|libx.so.1"` names one for each system ([REFERENCE.md](REFERENCE.md#c-libraries)). A program that calls a function of a DLL alone gets error `E051` when built or checked for Linux. A declaration that is never called is accepted, and so is a call that only another system reaches: `if os_name() == "windows" { ... }`.
 - The Windows functions that the prelude declares for its own use (`GetStdHandle`, `WriteFile`, `ExitProcess`, `VirtualAlloc`, `GetFileType`) do not exist in a Linux build. Calling one is an unknown function there.
 - `env(name)` is case sensitive, like the system. A variable that is set to the empty string returns `""`; on Windows it returns `none`.
 - `args()` receives the arguments exactly as the kernel passes them. On Windows they are split from the command line by spaces and double quotes.
@@ -76,6 +76,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 ## Known limits
 
 - No macOS.
+- A program that calls C libraries was tested with glibc 2.41 alone. It is made to run with musl and with older versions of glibc too ([BACKEND.md](BACKEND.md#c-libraries-on-linux)), which nobody has tried.
 - Ctrl+C and SIGTERM end the program without flushing buffered output, unless it has called `stopping()`, which `http_serve` does. Output to a terminal is flushed at every line, so this matters only for redirected output.
 - Addresses are not memory: a list of 3 MB reserves 192 MB of them, so that it can grow in place, and `VmPeak` (`VIRT` in top) is then large while `RES` is what is used. Containers count what is used, and so does `vm.overcommit_memory=2`, where reserved pages without access are free. Only `ulimit -v` counts addresses, and under it much less is reserved.
 - A program that the system gives no memory ends with exit code 4 and `out of memory, MB asked for: 0000514` on standard error.

@@ -6,7 +6,7 @@ What can be tried on this page is tried on every change by [check_docs.lych](../
 
 - **Windows on x86-64, Linux on x86-64 and ARM64.** macOS and Windows on ARM are missing. On ARM64 the matrices of std/linalg, std/fourier and SHA-512 do not use the special instructions of the processor yet, there is no `lychee profile`, and nobody has measured the speed on a real processor ([ARM64.md](ARM64.md)). A page or node runs programs built with `--target wasm`; [WASM.md](WASM.md) says what they lack.
 - **Two microcontrollers, without radio.** Programs for the ESP32-S3 were tested on two boards, on one of the two cores of the chip. Those for the ESP32-C3 have only run in a simulator. I2C and SPI exist on the ESP32-S3 (std/bus). Wi-Fi, Bluetooth, interrupts, sleep modes and threads are missing; see [EMBEDDED.md](EMBEDDED.md).
-- **No C libraries.** `extern` calls functions of a Windows DLL. On Linux there is nothing like it. Behind `if os_name() == "windows"` they do no harm there. An exception that a DLL throws cannot pass through functions of a program that it calls back.
+- **C libraries on x86-64 only.** `extern` calls functions of a DLL on Windows and of a shared library on Linux; Linux on ARM64 has nothing like it. A structure passed by value, not by its address, is missing. An exception of C++ cannot pass through functions of a program that it calls back, and a library cannot call the program on a thread that it made itself.
 
 ## Language
 

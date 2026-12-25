@@ -40,6 +40,15 @@ struct Output {
 	syms []str
 	// whether the library declares it, not the program
 	trusted []bool
+	// Linux with the C library: where in the zeroed memory the addresses of the imported functions are, one word each,
+	// and the size of the thread-local block
+	slots int
+	tls int
+	// A shared library: its own name, and what it gives: names, where their code starts and how long it is.
+	shared str
+	exports []str
+	export_at []int
+	export_size []int
 }
 
 // What the stack trace table says about one function: its index, code range, bytes between
@@ -57,6 +66,8 @@ struct Gen {
 	out Output
 	// import slot of each function, or -1
 	import_of []int
+	// the same for functions that have a piece of code between them and the program (x64/clib.lych)
+	slot_of []int
 	fn_off []int
 	// Ways into functions for the system (x64/callback.lych): which functions, and where they start in fn_off.
 	ways_to []int

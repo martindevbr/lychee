@@ -186,7 +186,7 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 				}
 				sym := f.name
 				if f.sym != "" { sym = check.unescape(f.sym) }
-				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: check.unescape(f.dll), sym: sym})
+				append(prog.funcs, check.PFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: library(check.unescape(f.dll), l.target.dlls), sym: sym})
 			}
 			ItTest(tname, body) {
 				fname := "__test_${len(l.tests)}"
@@ -556,7 +556,8 @@ fn load_source_kept(path str, src str, mode int, std_dir str, cache str, kept ma
 // not have, are found among all functions that the program reaches.
 fn errors_only(prog check.Program, mode int) bool {
 	if mode & (WASM + CHIP + RAW + ALL) != 0 || mode & 3 != CHECK { return false }
-	return mode & LINUX == 0 || !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
+	// A library of the other system.
+	return !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
 }
 
 fn ld_main(l Loader, path str, src str, mode int) Loaded {

@@ -3,7 +3,7 @@
 import "../tree"
 
 // The type of a parameter of an `extern` function. The system passes whole words and knows nothing of
-// texts, optionals, errors and floats, which travel in other registers there.
+// texts, optionals and errors.
 fn callback_type(c Ck, t int, pos int) {
 	tt := c.tt
 	if trusted(c) { return }
@@ -13,11 +13,11 @@ fn callback_type(c Ck, t int, pos int) {
 	}
 	if !tree.tt_is_fn(tt, t) { return }
 	ret := tt.a[t]
-	fine := !tt.fallible[t] && contains([tree.TY_INT, tree.TY_BOOL, tree.TY_VOID], ret)
+	fine := !tt.fallible[t] && contains([tree.TY_INT, tree.TY_FLOAT, tree.TY_BOOL, tree.TY_VOID], ret)
 	for p in tt.params[t] {
-		if p != tree.TY_INT { fine = false }
+		if p != tree.TY_INT && p != tree.TY_FLOAT { fine = false }
 	}
-	if !fine { error(c, pos, "E014", "the system cannot call a ${show(c, t)}", "a function that it calls takes only `int`, a pointer as its address, and returns `int`, `bool` or nothing; handle errors inside it") }
+	if !fine { error(c, pos, "E014", "the system cannot call a ${show(c, t)}", "a function that it calls takes only `int`, a pointer as its address, and `float`, and returns `int`, `float`, `bool` or nothing; handle errors inside it") }
 }
 
 // What a call gives to an `extern` function. The code of a function is what the system calls, so
