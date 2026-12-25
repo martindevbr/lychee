@@ -272,6 +272,8 @@ fn __os_join(t int) {
 	}
 }
 
+fn __os_ended(t int) bool { return __get_shared(t + 80) & 4294967295 == 0 }
+
 // Unmaps the thread's own stack and ends the thread.
 fn __os_thread_end(t int) {
 	__exit_thread(__ld(t + 88), __ld(t + 96))
