@@ -14,6 +14,7 @@ New:
 
 Changed:
 
+- Loops check less: comparisons and list bounds that the compiler can prove are left out in more cases, also when the length of a list is known from `make`. The rules were found by a search and are proven for all values (`tools/superopt`).
 - `make([]T, n, v)` with a negative n stops the program, as `make([]T, n)` does; it gave an empty list.
 - The compiler is built and mostly tested by programs in Lychee, without Python: `lychee run tools/build.lych`.
 - On Windows, servers of a program started with `lychee run` listen on this machine only, as with `lychee test`, so the firewall no longer asks. `LYCHEE_HOST=0.0.0.0` lets other machines in. Built executables are as before.
