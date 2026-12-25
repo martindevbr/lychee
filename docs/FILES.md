@@ -77,13 +77,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
+| commands/probe | 390 | `lychee probe`: looks for inputs that stop the functions of a file, or that show two functions which should undo each other and do not, and prints the ... |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 450 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
 | commands/run | 140 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
 | commands/size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
-| commands/test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
+| commands/test_options | 250 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | commands/wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
@@ -165,6 +166,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 80 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
+| probe/entry | 330 | The program that `lychee probe` runs: an entry function in the place of the loader's, which calls each function to be probed with values out of choices ... |
+| probe/find | 170 | What `lychee probe` learns from the checked program: which functions have effects outside of the program, the constants that each compares with, and the ... |
+| probe/makers | 420 | Functions that make a value of a type out of choices, written in Lychee for the program of `lychee probe` |
+| probe/pairs | 100 | Functions that undo each other, found by their names and types: decode(encode(x)) is x again |
+| probe_tests | 70 | Tests of the command probe |
 | proof/aims | 230 | What a loop compares and changes, and the inputs that are aimed at that (inputs.lych): every number that turns begin with against every element that ... |
 | proof/cover | 180 | What a comparison has shown: which way each condition of the loop went in turns that the vectors made, and which of them needs more inputs, made for it by ... |
 | proof/facts | 250 | What is known about the registers of a function before a loop, read from its instructions: where each one is written, which blocks every way to the loop ... |

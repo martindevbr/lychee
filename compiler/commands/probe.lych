@@ -266,6 +266,13 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 
 // Why a stop looks like the mistake of whoever calls the function and not its own, or "".
 fn probe_doubt(r ProbeRound, s Stop, stops []Stop) str {
+	why := probe_odd(r, s)
+	if why == "" && !starts_with(s.said, "pair: ") && !r.library && probe_kept(r, s, stops) { return "none of the functions that call it does this" }
+	return why
+}
+
+// The same from the stop alone.
+fn probe_odd(r ProbeRound, s Stop) str {
 	if starts_with(s.said, "pair: ") { return "" }
 	what := s.key[6..]
 	if starts_with(what, "says no") { return "the message says what it needs" }
@@ -281,7 +288,6 @@ fn probe_doubt(r ProbeRound, s Stop, stops []Stop) str {
 	if s.big >= 20 && starts_with(what, "no end") { return "a long way for a large number" }
 	if ends_with(s.key, "|built") && len(r.callers[s.subject.fn_name] or []) > 0 { return "only with a value that the program may never make" }
 	if !s.subject.texts && !s.subject.refuses && ends_with(s.key, "|empty") { return "an element of an empty list" }
-	if !r.library && probe_kept(r, s, stops) { return "none of the functions that call it does this" }
 	return ""
 }
 
@@ -290,12 +296,11 @@ fn probe_doubt(r ProbeRound, s Stop, stops []Stop) str {
 fn probe_kept(r ProbeRound, s Stop, stops []Stop) bool {
 	all := r.callers[s.subject.fn_name] or []
 	by := filter(all, n => has(r.reached, n))
-	// A text from outside may be anything. Of other values the callers know more, except for the one that
-	// stands in for the user.
-	if len(by) == 0 { return any(all, n => n != "main") && !(s.subject.texts && s.subject.refuses) }
-	// Without the stop itself, so that functions which call each other come to an end.
-	others := filter(stops, x => x.subject.fn_name != s.subject.fn_name)
-	return !any(others, x => contains(by, x.subject.fn_name) && probe_place(x.key) == probe_place(s.key) && probe_doubt(r, x, others) == "")
+	// A text may be anything, and what can refuse one has no reason to stop.
+	if s.subject.texts && s.subject.refuses { return false }
+	// Of other values the callers know more, except for the one that stands in for the user.
+	if len(by) == 0 { return any(all, n => n != "main") }
+	return !any(stops, x => contains(by, x.subject.fn_name) && probe_place(x.key) == probe_place(s.key) && probe_odd(r, x) == "")
 }
 
 // The key without the mark of an odd value.
