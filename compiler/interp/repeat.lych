@@ -134,6 +134,10 @@ fn _next(vm Vm, r Repeat) {
 		} else if th.pend == _CALL {
 			n := th.asks[0]
 			asked = "calls ${_call_name(n)}"
+			if n == 1 && th.asks[1] == 2 {
+				i := vm_place(vm, th.asks[2], th.asks[3])
+				if i >= 0 { asked = "says \"${trim(str(vm.mem[i..i + min(th.asks[3], 200)]))}\"" }
+			}
 			if (n == 228 && e.kind == VT_CLOCK && e.clock == th.asks[1]) || e.kind == VT_CALL + n {
 				vm.cur = e.thread
 				th.pend = _RUNS
