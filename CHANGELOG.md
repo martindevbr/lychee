@@ -9,6 +9,10 @@ New:
 - `lychee context NAME` prints what a change of a function or type needs: its source, types, signatures, users and tests, cut at `--tokens`.
 - `lychee edit` changes, adds, deletes and renames definitions by name, all or nothing, and checks the result. `--test` runs the tests that reach the change. An edit cut off by a crash is finished by the next one.
 
+Corrected:
+
+- On chips, objects that point at each other were no longer freed after a peak of memory, and the search for them could itself end a program that had enough memory. It counts first what it needs, runs only where it fits, and asks for 1,536 bytes of stack. Firmware of programs with such types is some 4 KB larger; others are unchanged.
+
 ## 0.43.0
 
 New:
