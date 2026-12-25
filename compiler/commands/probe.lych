@@ -203,7 +203,8 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 	until := time_ms() + opt.ms
 	while from < len(subjects) && left > 0 {
 		ms := max(until - time_ms(), 30 * left)
-		vars := {"LYCHEE_PROBE_MS": "${ms}", "LYCHEE_PROBE_SEED": "${opt.seed + 1000 * turn}", "LYCHEE_PROBE_FROM": "${from}", "LYCHEE_PROBE_LEFT": "${left}"}
+		// Nothing of the network is reached; should that ever fail, only this machine is.
+		vars := {"LYCHEE_HOST": "127.0.0.1", "LYCHEE_PROBE_MS": "${ms}", "LYCHEE_PROBE_SEED": "${opt.seed + 1000 * turn}", "LYCHEE_PROBE_FROM": "${from}", "LYCHEE_PROBE_LEFT": "${left}"}
 		got := run([exe], RunOptions{env: vars, timeout: ms * 2 + 10000, memory: 1500 * 1048576}) catch e {
 			delete_file(exe) catch f { }
 			fail e

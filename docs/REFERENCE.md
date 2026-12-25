@@ -1426,12 +1426,12 @@ test "average: division by zero" {
 left out, files: load, save
 ```
 
-- A stop is a runtime error (index, overflow, division by zero, a missing key, a failed `assert`, memory) or a loop that does not end. Two functions that undo each other by name and type, such as `url_text` and `url_parse` or `hex_encode` and `hex_decode`, are tried as a pair: `decode(encode(x)) == x`.
+- A stop is a runtime error (index, overflow, division by zero, a missing key, a failed `assert`, memory) or a loop that does not end. Two functions that undo each other by name and type, such as `url_text` and `url_parse` or `hex_encode` and `hex_decode`, are tried as a pair: `decode(encode(x)) == x`. When there are more arguments, the one with another name is changed: `seal(key, nonce, plain)` and `open(key, nonce, sealed)`.
 - The asserts that a function starts with say what it needs: an input against them is no stop. An `assert` further down says what must hold.
-- A wrong index handed to `fn nth(xs []int, i int) int`, or an input that no function of the program hands on, is the caller's mistake: those are only counted. Without knowing what a function is meant for this is a guess, and `--all` shows them with the reason.
+- A wrong index handed to `fn nth(xs []int, i int) int`, or an input that no function of the program hands on, is the caller's mistake: those are only counted. Without knowing what a function is meant for this is a guess, and `--all` shows them with the reason. Of what is shown, much is still an input that nobody means to give: an `assert` at the start of the function says so, and the next run is quiet.
 - Functions that reach files, the network, other programs, threads or standard input are left out and named. Nothing of them runs. The clock stands still, and what the functions print is dropped.
 - `--for 30` gives all functions together 30 seconds in place of 10, `--seed 2` tries others. `std/csv` in place of a file probes a module. The exit code is 1 when something stops.
-- It finds what stops, not what is wrong: a sum that is one too small is no stop. No stops found is not a proof.
+- It finds what stops, not what is wrong: a sum that is one too small is no stop. No stops found is not a proof, and in a large program naming one function finds more than giving all of them a minute.
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
 
