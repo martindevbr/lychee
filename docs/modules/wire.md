@@ -95,9 +95,32 @@ The recording has everything that crossed, passwords too.
 
 ## Safety
 
-Nothing here encrypts. Over a network call `http_tls` before `wire_serve`, which then speaks `wss://`. `wire_serve` lets in everybody who reaches the port, but no page of another site; to ask who it is, use `http_serve` and call `wire_accept` when the key or the cookie is right.
+Nothing here encrypts. Over a network call `http_tls` before `wire_serve`, or before the server that calls `wire_accept`; callers then use `wss://`, and `net_trust` for a certificate of your own ([tests/wire_tls.lych](../../tests/wire_tls.lych)). `wire_serve` lets in everybody who reaches the port, but no page of another site; to ask who it is, use `http_serve` and call `wire_accept` when the key or the cookie is right.
 
-Messages have at most 16 MB (`WIRE_MAX`), values are at most 64 deep, a connection has at most 256 streams at once, and whoever sends more than there is room for is cut off. Up to 16 values of a stream may still wait for the function, so with many streams of very large values a stranger can make a server hold much memory: put `http_max_conns` and a key before it. The bytes are in [WIRE.md](../WIRE.md).
+Messages have at most 16 MB (`WIRE_MAX`), values are at most 64 deep, a connection has at most 256 streams at once, and whoever sends more than there is room for is cut off. The bytes are in [WIRE.md](../WIRE.md).
+
+What strangers can make a server hold is limited, for each connection and for all together:
+
+```
+wire_max_conn(64 * 1048576)       // 128 MB without it
+wire_max_all(1024 * 1048576)      // 256 MB without it; both before the server starts
+```
+
+- **What counts:** messages, also those that are still coming in, the values in them, what waits in streams, the threads of streams, and answers that the caller has not taken. A message counts four times until it is read, because it is copied on its way to another thread, so one connection has room for one call of 16 MB at a time, or for many small ones.
+- **Beyond it** the call fails, for the caller too, with `wire: the calls under way of this connection need more than ... bytes (wire_max_conn)` or `wire: the server has too many calls under way; try again later (wire_max_all)`. Its connection and all others go on, and calls that hold less than 16 KB are answered in any case.
+- **What does not count:** what your functions make themselves. A function that gives 16 MB for a small question can run 32 times at once (8 for each connection with `wire_accept`).
+
+Measured from outside with the defaults ([tests/wire_held.lych](../../tests/wire_held.lych)), the most that the server used on Windows, and on Linux after it:
+
+| A stranger who keeps to nothing | without the limits | with them |
+|---|---|---|
+| 250 streams of 1 MB over one connection | 2368 MB | 290, 226 MB |
+| 1000 streams of 1 MB over 40 connections | 9664 MB | 594, 484 MB |
+| 40 calls with 2,000,000 empty texts each | 5766 MB | 535, 492 MB |
+| 60 messages of 16 MB that never end | 1278 MB | 292, 243 MB |
+| 800 answers of 8 MB that nobody reads | 482 MB | 580, 743 MB |
+
+The last row is no better: there the memory is that of the functions. But a caller who does not read no longer keeps the threads of the others waiting.
 
 ## In a page, on a chip
 

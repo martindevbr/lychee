@@ -76,6 +76,13 @@ fn __wire_host[T](api T, workers int) __WireHost {
 	return h
 }
 
+// The most bytes that all calls under way of one connection may hold: messages, values, streams and answers that the
+// caller has not taken. Beyond it a call fails, and the others go on. 128 MB without it. Before the server starts.
+fn wire_max_conn(bytes int) { __st(__proc_block() + __HELD + 8, max(bytes, __HELD_FREE)) }
+
+// The same for all connections of the program together: 256 MB without it. Small calls are answered in any case.
+fn wire_max_all(bytes int) { __st(__proc_block() + __HELD + 16, max(bytes, __HELD_FREE)) }
+
 // Offers the functions of api on a port, at every path, until the program is asked to end (Ctrl+C) or http_shutdown.
 // port may be what http_open gives.
 //
@@ -239,9 +246,10 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 	// Who sends more than there is room for does not keep to the protocol.
 	while s.left[slot] <= 0 {
 		g := recv(s.given, 0) or fail "more values than there is room for"
-		s.left[g >> 40] += g & (1 << 40) - 1
+		s.left[g >> 40] += g & 0xffffffffff
 	}
 	s.left[slot] -= len(m) + __WIRE_EACH
+	__held_message_end(__ld(s.held + 16))
 	__held_call(s.held, len(m) * __WIRE_TWICE + __WIRE_EACH) catch e {
 		delete(open, id)
 		__wire_drop(s)
@@ -412,15 +420,17 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 	took := make([]int, 0)
 	while select(s.over, raw) == 1 {
 		m := recv(raw) or break
+		size := len(m)
+		// Of the copies that it took to come here one is left.
+		__held_call(held, -size * (__WIRE_TWICE - 1)) catch e { }
 		r := __WireIn{data: m, at: 1, most: 1, pay: n => __held_call(held, n * __WIRE_AGAIN)?}
 		v := __wire_item_of[E](r) catch e {
 			if __ld(held + 24) == 0 { ws_close(s.ws, 1002, e) }
 			break
 		}
 		r.data = ""
-		size := len(m)
 		m = ""
-		__held_call(held, -size * __WIRE_TWICE - __WIRE_EACH) catch e { }
+		__held_call(held, -size - __WIRE_EACH) catch e { }
 		// Large ones wait here one by one.
 		while r.most > 65536 && len(took) > 1 && select(s.over, 0) < 0 {
 			sleep(1)
@@ -430,6 +440,8 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 		if !__chan_room(__addr(to), 0) { break }
 		send(to, v)
 		append(took, (r.most - 1) * __WIRE_AGAIN)
+		// The next large one may come when this one has been taken.
+		while size > __WIRE_WINDOW && __chan_waits(to) > 0 && select(s.over, 0) < 0 { sleep(1) }
 		__wire_took(held, took, __chan_waits(to))
 		used += size + __WIRE_EACH
 		if used >= __WIRE_WINDOW / 2 {

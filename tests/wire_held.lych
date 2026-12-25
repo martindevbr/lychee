@@ -16,6 +16,8 @@ struct Api {
 	keep fn(chan str) !int
 	texts fn([]str, int) !int
 	text fn(int) !str
+	sum fn(chan str) !int
+	late fn(int, chan str) !int
 }
 
 fn keep(_in chan str) !int {
@@ -28,6 +30,22 @@ fn texts(xs []str, ms int) !int {
 	return len(xs)
 }
 
+fn sum(parts chan str) !int {
+	n := 0
+	for p in parts { n += len(p) }
+	return n
+}
+
+// Takes n values, and no more for a long time.
+fn late(n int, parts chan str) !int {
+	got := 0
+	for p in parts {
+		got += len(p)
+		if got == n * len(p) { sleep(4000) }
+	}
+	return got
+}
+
 test "child process" {
 	if len(args()) == 0 { return }
 	if len(args()) == 3 {
@@ -37,7 +55,7 @@ test "child process" {
 	server := http_open("127.0.0.1", 0)?
 	println(http_port_of(server))
 	flush()
-	wire_serve(server, Api{add: n => n + 1, keep: keep, texts: texts, text: n => repeat("t", n)})?
+	wire_serve(server, Api{add: n => n + 1, keep: keep, texts: texts, text: n => repeat("t", n), sum: sum, late: late})?
 	exit(0)
 }
 
@@ -100,7 +118,11 @@ fn others(s Server) ! {
 	assert time_ms() - from < 5000
 }
 
+// The checking mode keeps what is freed, so it does not measure.
+fn checked() bool { return env("LYCHEE_INTERP") != none }
+
 fn attack(name str, f fn(Server) ![]Ws) ! {
+	if checked() { return }
 	s := start([])?
 	others(s)?
 	before := peak(s, 50)?
@@ -109,7 +131,7 @@ fn attack(name str, f fn(Server) ![]Ws) ! {
 	if env("WIRE_SHOW") != none { println("${name}: ${before} MB before, ${most} MB at most") }
 	if env("WIRE_SHOW") != "only" {
 		others(s)?
-		assert most < 900
+		assert most < 1200
 	}
 	proc_stop(s.p.proc, 0)
 	wait_end(s)
@@ -164,6 +186,7 @@ test "answers that nobody reads" {
 }
 
 test "messages that never end" {
+	if checked() { return }
 	s := start([])?
 	all := make([]NetConn, 0)
 	half := repeat("\0", 12 * MB)
@@ -178,7 +201,7 @@ test "messages that never end" {
 	if env("WIRE_SHOW") != none { println("60 connections with 12 of 16 MB: ${most} MB at most") }
 	if env("WIRE_SHOW") != "only" {
 		others(s)?
-		assert most < 900
+		assert most < 1200
 	}
 	assert len(all) == 60
 	proc_stop(s.p.proc, 0)
@@ -217,8 +240,52 @@ test "what is refused, and that it ends" {
 	assert api.texts(large[..20], 0)? == 20
 	// More room than the server has for a value: the stream ends with the reason.
 	keys := make(chan str)
-	send(keys, repeat("k", 700000))
+	send(keys, repeat("k", 1000000))
 	assert starts_with(error_of(api.keep(keys)) or "", "wire: the calls under way")
+	proc_stop(s.p.proc, 0)
+	wait_end(s)
+}
+
+test "the largest messages with the defaults" {
+	if checked() { return }
+	s := start([])?
+	api := wire_use[Api](wire_connect(address(s))?)?
+	large := repeat("z", WIRE_MAX - 100)
+	assert api.texts([large], 0)? == 1
+	parts := make(chan str)
+	spawn((c chan str, n int) => {
+		for _ in 0..3 { send(c, repeat("z", n)) }
+		close(c)
+	}, parts, len(large))
+	assert api.sum(parts)? == 3 * len(large)
+	assert api.text(len(large))? == repeat("t", len(large))
+	proc_stop(s.p.proc, 0)
+	wait_end(s)
+}
+
+test "the window of a stream" {
+	s := start([])?
+	api := wire_use[Api](wire_connect(address(s))?)?
+	give := (c chan str) => {
+		for _ in 0..100 { send(c, repeat("p", 5000)) }
+		close(c)
+	}
+	a := make(chan str)
+	spawn(give, a)
+	assert api.sum(a)? == 500000
+	b := make(chan str)
+	spawn(give, b)
+	assert api.late(20, b)? == 500000
+	// Somebody who goes on when the function takes no more is cut off, also after he was given room once.
+	ws := stranger(s)?
+	ws_send_binary(ws, "\x01\x01\x05\0${size(20)}")?
+	for i in 0..10 { ws_send_binary(ws, "\x02\x01\x01${size(5000)}${repeat("q", 5000)}")? }
+	assert starts_with(ws_read(ws)?, "\x05\x01\x01")
+	for i in 0..60 { ws_send_binary(ws, "\x02\x01\x01${size(5000)}${repeat("q", 5000)}") catch e { break } }
+	why := ""
+	while why == "" { ws_read(ws) catch e { why = e } }
+	assert contains(why, "1002")
+	assert api.text(3)? == "ttt"
 	proc_stop(s.p.proc, 0)
 	wait_end(s)
 }

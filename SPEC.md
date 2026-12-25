@@ -459,6 +459,8 @@ api.tail("a.log", x => println(x))?   // failing in it ends the stream
 w.limit = 5000  // ms per call
 ```
 
+`wire_max_conn(bytes)`, `wire_max_all(bytes)` before the server: what calls under way may hold (128, 256 MB). Encrypt with `http_tls`.
+
 `lychee wire release api.lych 1.0` keeps the types; later builds report E054 where old programs would not fit. `LYCHEE_WIRE=file` records, `lychee wire read file` shows.
 
 ### std/log

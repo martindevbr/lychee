@@ -1,6 +1,6 @@
 # The bytes of std/wire
 
-What crosses between two programs that use [std/wire](modules/wire.md), written down so that others can implement it. The version of this document is 1, the last byte of the greeting. [tests/wire_format.lych](../tests/wire_format.lych) checks every vector in here; [tests/tools/wire_pairs.lych](../tests/tools/wire_pairs.lych) has a second implementation of what a caller on a serial line needs, in 60 lines of Python.
+What crosses between two programs that use [std/wire](modules/wire.md), written down so that others can implement it. The version of this document is 1, the last byte of the greeting. [tests/wire_format.lych](../tests/wire_format.lych) checks every vector in here; [tests/tools/wire_pairs.lych](../tests/tools/wire_pairs.lych) has a second implementation of what a caller on a serial line needs, in 60 lines.
 
 Nothing here encrypts, signs or asks who is there. Over a network it runs inside TLS (`wss://`, from std/tls), and a server decides who may connect before it accepts the WebSocket. The checksum of a serial line finds noise, not attackers.
 

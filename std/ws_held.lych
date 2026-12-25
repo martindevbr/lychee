@@ -16,13 +16,6 @@ const __HELD_ALL = 268435456
 // A connection may have this much whatever the others hold, so that small calls go on.
 const __HELD_FREE = 16384
 
-// The most bytes that all calls under way of one connection may hold: messages, values, streams and answers that the
-// caller has not taken. Beyond it a call fails, and the others go on. 128 MB at first; for std/wire.
-fn wire_max_conn(bytes int) { __st(__proc_block() + __HELD + 8, max(bytes, __HELD_FREE)) }
-
-// The same for all connections of the program together. 256 MB at first. Small calls are still answered beyond it.
-fn wire_max_all(bytes int) { __st(__proc_block() + __HELD + 16, max(bytes, __HELD_FREE)) }
-
 fn __held_limit(i int) int {
 	n := __ld(__proc_block() + __HELD + 8 * i)
 	if n > 0 { return n }
@@ -58,6 +51,13 @@ fn __held_add(c int, n int) int {
 fn __held_why(why int) str {
 	if why == 1 { return "wire: the calls under way of this connection need more than ${__held_limit(1)} bytes (wire_max_conn)" }
 	return "wire: the server has too many calls under way; try again later (wire_max_all)"
+}
+
+// What a frame of n bytes takes in shared memory.
+fn __held_block(n int) int {
+	size := 64
+	while size < n + 48 { size *= 2 }
+	return size
 }
 
 // The last reference takes what is left out of the account.
