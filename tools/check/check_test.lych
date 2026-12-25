@@ -141,7 +141,7 @@ test "a run of a few tasks goes before one of many" {
 // 14 GB of memory were free.
 test "one task with a wrong number does not hold up everybody" {
 	wrong := Past{mem: 175, ms: 121580, load: 4672, bad: true, best: 2040}
-	need := need_of(Task{name: "interp:acme_renew"}, wrong)
+	need := need_of(Task{name: "interp:acme_renew"}, wrong, 0)
 	assert need.load <= cpus() * 100 / 3
 	need.load = 600
 	need.now = 170
@@ -284,8 +284,10 @@ test "signs of chance are looked for where they mean something" {
 
 test "what is not known counts as large" {
 	t := Task{name: "t"}
-	assert need_of(t, Past{}).mem == 2500
-	assert need_of(t, Past{mem: 100, ms: 5, load: 100}).mem == 175
+	assert need_of(t, Past{}, 600).mem == 2500
+	assert need_of(t, Past{mem: 100, ms: 5, load: 100}, 0).mem == 175
+	assert need_of(t, Past{mem: 100, ms: 5, load: 100}, 600).mem == 600
+	assert need_of(t, Past{mem: 1000, ms: 5, load: 100}, 600).mem == 1300
 }
 
 test "the lines of a log that matter" {

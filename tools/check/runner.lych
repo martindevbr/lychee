@@ -49,7 +49,7 @@ fn _choose(d Side, waiting []Task, alone map[str]bool, others []Entry) Pick {
 }
 
 fn _need(d Side, t Task, solo bool) Lease {
-	need := need_of(t, d.past[t.name] or Past{})
+	need := need_of(t, d.past[t.name] or Past{}, d.needs[t.name] or 0)
 	// What was killed gets half of the machine.
 	if solo { return Lease{task: t.name, mem: max(need.mem, budget(d.entry.total) / 2), load: need.load} }
 	return need
@@ -343,6 +343,7 @@ fn run_side(s Sys, home str, id str) ! {
 	entry := Entry{run: id, system: s.name, pid: pid, born: s.born(pid), total: s.memory()[0]}
 	d := Side{s: s, written: s.written, gone: (p, b) => s.born(p) != b, home: home, dir: dir, local: local, run: run, project: project, entry: entry}
 	d.past = read_json(past_path(d), make(map[str]Past))
+	d.needs = slow_on(d.project.needs or make(map[str]int), d.s.name)
 	beat(d)
 	make_dirs(local)
 	put_file("${local}/runner.json", json_encode([pid, entry.born]), false, 1000)
