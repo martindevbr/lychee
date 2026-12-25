@@ -2,6 +2,16 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+Faster and lighter:
+
+- **An empty list costs the same in every spelling.** `[]`, `make([]T, 0)` and a list field left out are made in place, and `{}` is as cheap as `make(map[K]V)`.
+
+Corrected:
+
+- With `LYCHEE_INTERP=1` a program could end with "out of memory" although half of its memory had been given back: regions beside each other are now joined.
+
 ## 0.41.0
 
 New:
