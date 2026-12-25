@@ -1,0 +1,34 @@
+// A client that stops for some seconds in the middle of a large upload, at a server that is otherwise at rest and whose
+// worker has a large heap from the request before.
+
+import "std/http"
+import "std/net"
+
+fn much(req Request) !Response {
+	if req.path == "/much" {
+		m := make(map[int][]str)
+		for i in 0..30000 { m[i] = ["a ${i}", "b ${i}"] }
+		return Response{body: "${len(m)}"}
+	}
+	n := 0
+	for f in req.parts { n += f.size }
+	return Response{body: "got ${n} bytes"}
+}
+
+test "an upload with a pause goes on after the rest" {
+	http_max_body("/upload", 100000000)
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int) => { http_serve(s, much) catch e { println("failed: ${e}") } }, s)
+	c := net_connect("127.0.0.1", http_port_of(s))?
+	net_write(c, "GET /much HTTP/1.1\r\nHost: x\r\n\r\n")?
+	assert ends_with(net_read_some(c)?, "30000")
+	body := "--Q\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n\r\n${repeat("x", 200000)}\r\n--Q--\r\n"
+	net_write(c, "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=Q\r\nContent-Length: ${len(body)}\r\n\r\n")?
+	net_write(c, body[..100000])?
+	sleep(2600)
+	net_write(c, body[100000..])?
+	assert ends_with(net_read_some(c)?, "got 200000 bytes")
+	net_close(c)
+	http_shutdown(s)
+	wait(t)
+}
