@@ -25,6 +25,9 @@ async function drive() {
   type($("upper"), "abc"); same("the view decides the value", $("upper").value, "ABC");
   same("a select", $("kind").value, "b");
   $("kind").value = "c"; $("kind").dispatchEvent(new Event("input", { bubbles: true }));
+  same("options that came after the value", $("late").value, "y");
+  $("add").value = "x"; $("add").dispatchEvent(new Event("change", { bubbles: true }));
+  same("a constant value of a select", $("add").value + "|" + $("add").length + "|" + $("late").value, "|3|y");
   $("agree").click();
   $("count").value = "41"; $("count").dispatchEvent(new Event("input", { bubbles: true }));
   same("bound fields", $("told").textContent, "Axyna|c|41|true"); same("box", $("agree").checked, true); same("style", $("told").style.width, "41px");

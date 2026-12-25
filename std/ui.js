@@ -2,7 +2,7 @@
     // The build puts this part into the loader of programs that import std/ui. std/ui_draw.lych says what the
     // letters mean.
 
-    const page = { entry: 0, event: null, busy: false, answer: "", bodies: [], nodes: new Map(), work: new Map(), late: [], fresh: [] };
+    const page = { entry: 0, event: null, busy: false, answer: "", bodies: [], nodes: new Map(), work: new Map(), late: [], fresh: [], selects: new Set() };
     let policy;
     const safe = html => {
       if (globalThis.trustedTypes && !policy) policy = trustedTypes.createPolicy("lychee", { createHTML: s => s });
@@ -42,7 +42,7 @@
       const n = p.node;
       if (!p.name) { if (p.text) p.text.data = v; else n.before(p.text = new Text(v)); }
       // Last, when a <select> has its options; and only a new value, which moves the cursor.
-      else if (p.name === "value" && field(n)) { n.lyValue = v; page.late.push(() => { if (n.value !== v) n.value = v; }); }
+      else if (p.name === "value" && field(n)) { n.lyValue = v; if (n.nodeName === "SELECT") page.selects.add(n); page.late.push(() => { if (n.value !== v) n.value = v; }); }
       else if (p.name === "style") n.style.cssText = v;
       else n.setAttribute(p.name, v);
     }
@@ -81,6 +81,11 @@
         }
       }
       for (const run of page.late.splice(0)) run();
+      // The options of a <select> may have come, gone or changed after its value.
+      for (const n of page.selects) {
+        if (!n.isConnected || n.lyValue === undefined) page.selects.delete(n);
+        else if (n.value !== n.lyValue) n.value = n.lyValue;
+      }
       for (const node of page.fresh.splice(0)) each(node, n => {
         const el = n.nodeType === 1 && (n.matches("[autofocus]") ? n : n.querySelector("[autofocus]"));
         if (el) el.focus();

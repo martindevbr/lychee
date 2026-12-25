@@ -65,7 +65,8 @@ fn ui_html(c Ck, name str, us []U, pos int) ?tree.TE {
 	parts := make([]tree.TE, 0)
 	at := 0
 	for s in m.slots {
-		n := max(len(s.before) - 1, 1)
+		n := len(s.before) - 1
+		if s.attr == "" { n = 1 }
 		mine := holes[at..at + n]
 		at += n
 		if s.attr == "key" {

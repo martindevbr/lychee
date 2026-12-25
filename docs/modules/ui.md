@@ -48,7 +48,7 @@ The compiler reads the text: a tag that is not closed, a value in a wrong place 
 | `key=${x.id}` | on the first element | which element of a list this is; without keys, elements that move are made anew and lose what was typed |
 
 - The text for a handler is the value of the field, `"true"` or `""` for a checkbox, for `onsubmit` the fields of the form (`form_decode[T](v)?` of std/json reads them), and for keys the name: `"a"`, `"Enter"`, `"Ctrl+s"`, `"Shift+Tab"`. A form is never sent by the browser, and a link with `onclick` is not followed. `prevent()` in a handler does the same for other events.
-- A field with `value=`, `checked=` or `bind=` shows what the view says: a letter that the handler does not take disappears.
+- A field with `value=`, `checked=` or `bind=` shows what the view says: a letter that the handler does not take disappears, and a `<select>` keeps its value when its options come later or change. `<select value=''>` always goes back to that option.
 - `autofocus` works each time its element appears.
 - Lines and indents between tags count as one space, as in any page. Tags without content may be written `<div/>`.
 - An `<svg>` stands in the same `html` as its shapes: a `<path>` alone would be an element of HTML.
@@ -84,5 +84,7 @@ Nothing of this uses `eval`: a page needs `script-src 'self' 'wasm-unsafe-eval'`
 ## What it costs
 
 A program with one button is 55 KB (23 KB compressed), and its loader 31 KB (10 KB), of which 10 KB (4 KB) are for std/ui. That is far more than a small script: for one button on a page, write the script. In Edge, a list of 1,000 rows is compared in 0.9 ms when nothing or one text changed, and made anew in 22 ms. Programs that do not import it are the same bytes as before.
+
+It is not always less code either. A list with a filter, a form and a dialog took 605 tokens in place of 797 of plain JavaScript; a large screen of an editor, already written with JavaScript templates, took 7,950 in place of 7,360, because its JSON needs structs. Choose std/ui for checked types and markup, tests without a browser and quick updates.
 
 For a program whose logic is JavaScript already, or for one call of the browser, there is [std/js](js.md).

@@ -16,6 +16,15 @@ struct State {
 	upper str
 	log []str
 	open bool
+	late []str
+	want str
+}
+
+fn find_item(xs []str, x str) int {
+	for i in 0..len(xs) {
+		if xs[i] == x { return i }
+	}
+	return 0
 }
 
 fn row(s State, i Item) Html {
@@ -31,6 +40,8 @@ fn view(s State) Html {
 		<input id=name bind=${s.name}><input id=count type=number bind=${s.count}><input id=agree type=checkbox bind=${s.agree}>
 		<input id=upper value=${s.upper} oninput=${v => { s.upper = upper(v) }}>
 		<select id=kind bind=${s.kind}>${map(["", "a", "b", "c"], k => html("<option value=${k}>kind ${k}</option>"))}</select>
+		<select id=add value='' onchange=${v => { remove(s.late, find_item(s.late, v)) }}><option value=''>Add</option>${map(s.late, k => html("<option value=${k}>${k}</option>"))}</select>
+		<select id=late value=${s.want}>${map(s.late, k => html("<option value=${k}>${k}</option>"))}</select>
 		<p id=told style='width: ${s.count}px'>${s.name}|${s.kind}|${s.count}|${s.agree}</p>
 		<form id=form onsubmit=${f => {
 		l := form_decode[Login](f) or Login{user: "bad"}
@@ -75,7 +86,7 @@ fn step(s State) {
 }
 
 fn main() {
-	s := State{next: 1, name: "Ana", kind: "b", items: []}
+	s := State{next: 1, name: "Ana", kind: "b", items: [], want: "y"}
 	js_give("test.step", _ => {
 		for _ in 0..random(3) + 1 { step(s) }
 		return ""
@@ -102,6 +113,7 @@ fn main() {
 	t := every(30, () => { s.count += 1 })
 	after(200, () => {
 		stop(t)
+		s.late = ["x", "y", "z"]
 		append(s.log, "stopped ${s.count > 2}")
 	})
 }

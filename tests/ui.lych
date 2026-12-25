@@ -42,6 +42,7 @@ test "the second value of when is worked out only when it is needed" {
 test "fields and handlers" {
 	s := State{name: "Ana", count: 2, on: true}
 	assert text(html("<input bind=${s.name}><input bind=${s.count}><input type=checkbox bind=${s.on}>")) == "<input value=\"Ana\"><input value=\"2\"><input type=\"checkbox\" checked>"
+	assert text(html("<select value='a'><option value='a'>A</option></select>")) == "<select value=\"a\"><option value=\"a\">A</option></select>"
 	pressed := html("<button onclick=${() => { s.count += 1 }}>+</button><input oninput=${v => { s.name = v }}>")
 	match pressed.parts[0] {
 		UiRun(f) { f() }

@@ -162,7 +162,8 @@ fn _attr(m _Mark, tag str, names []str) ! {
 	if low == "htmlfor" { fail _bad(m, "HTML has no attribute '${name}'", "write `for=`") }
 	if starts_with(low, "on") && low != name { fail _bad(m, "handlers are written in small letters", "write `${low}=`") }
 	if low == "srcdoc" { fail _bad(m, "srcdoc would run HTML from a text", "use `src=`") }
-	if len(before) == 0 {
+	// HTML has no value of a <select> or <textarea>, so the page sets it, as one that changes.
+	if len(before) == 0 && !(name == "value" && contains(["select", "textarea"], tag)) {
 		if starts_with(low, "on") { fail _bad(m, "a handler is a function, not a text", "write `${name}=\${() => save(state)}`") }
 		push(m.out, " ${name}=\"${replace(value, "\"", "&quot;")}\"")
 		m.i = end
@@ -191,6 +192,7 @@ test "shapes" {
 	assert m.keyed && map(m.slots, s => s.attr) == ["key", "class", "", "value"]
 	assert m.shape == "<li ly=\"class\"> <b><!----></b> <input disabled ly=\"value\"> </li>"
 	assert m.slots[1].before == ["a ", ""]
+	assert markup("<select value='a'></select>")?.shape == "<select ly=\"value\"></select>"
 	assert markup("<p/>a<br>")?.shape == "<p></p>a<br>"
 	for bad in ["<p>", "</p>", "<p></b>", "<p ${h}>", "a < b", "<p onclick='x'></p>", "<p className='x'></p>", "<p onClick=${h}></p>", "<p", "<p a='", "<!-- ${h} -->", "<textarea>${h}</textarea>", "<script></script>", "<p><b key=${h}></b></p>", "<b bind=${h}></b>"] {
 		assert error_of(markup(bad)) != none
