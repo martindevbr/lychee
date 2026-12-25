@@ -26,7 +26,7 @@ fn do_members(head str, ms []syntax.Member, fields bool) str {
 	pr := syntax.Pr{}
 	push(pr.buf, head)
 	if any(ms, m => m.trail != "" || any(m.lead, c => c != "")) {
-		syntax.members(pr, map(ms, m => syntax.Member{name: m.name, types: m.types, lead: filter(m.lead, c => c != ""), trail: m.trail}), [], fields)
+		syntax.members(pr, map(ms, m => syntax.Member{name: m.name, types: m.types, shared: m.shared, lead: filter(m.lead, c => c != ""), trail: m.trail}), [], fields)
 	} else {
 		syntax.flat_members(pr, ms, fields)
 	}

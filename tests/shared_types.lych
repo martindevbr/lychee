@@ -1,0 +1,60 @@
+// Names that share a type. Run with: lychee test tests/shared_types.lych
+
+struct Point {
+	// where it is
+	x, y int // in pixels
+	name, note str
+	near, far []Point
+	on bool
+}
+
+struct Pair[A, B] { a, b A  c, d ?B }
+
+fn area(p, q Point) int {
+	return (q.x - p.x) * (q.y - p.y)
+}
+
+fn put(a, b int, s, t str, xs []int, done bool) str {
+	return "${a + b}${s}${t}${xs}${done}"
+}
+
+fn swap[T](a, b T) []T {
+	return [b, a]
+}
+
+fn wide(
+	a, b int,
+	// both are texts
+	s, t str,
+) str {
+	return "${a}${b}${s}${t}"
+}
+
+test "parameters" {
+	assert area(Point{x: 1, y: 1}, Point{x: 4, y: 3}) == 6
+	assert put(1, 2, "s", "t", [3], true) == "3st[3]true"
+	assert swap("a", "b") == ["b", "a"] && swap(1, 2) == [2, 1]
+	assert wide(1, 2, "3", "4") == "1234"
+}
+
+test "fields" {
+	p := Point{x: 1, note: "n"}
+	p.y = 2
+	append(p.near, Point{})
+	assert "${p.x} ${p.y} ${p.name}|${p.note} ${len(p.near)} ${len(p.far)} ${p.on}" == "1 2 |n 1 0 false"
+	q := Pair[int, str]{a: 1, d: "d"}
+	assert q.a + q.b == 1 && q.c == none && q.d == "d"
+	assert Point{x: 1} == Point{x: 1} && Point{y: 1} != Point{x: 1}
+}
+
+fn apply(f fn(int, int) int, a, b int) int {
+	return f(a, b)
+}
+
+test "function literals" {
+	f := fn(a, b int, s str) str { return s + str(a - b) }
+	assert f(5, 3, "x") == "x2"
+	g := (a, b int) => a * b
+	assert g(3, 4) == 12
+	assert apply((a, b int) => a - b, 9, 4) == 5 && apply((a, b) => a - b, 9, 4) == 5
+}

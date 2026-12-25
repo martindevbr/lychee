@@ -210,6 +210,15 @@ CASES = [
         (0, "Item", "entity.name.type", 1),
         (0, "items", "variable.parameter", 0),
     ]),
+    ("names that share a type", ["fn area(w, h int, p Item, q str) int {", "struct P { x, y int  a Item, b int }"], [
+        (0, "w", "variable.parameter", 0),
+        (0, "h", "variable.parameter", 0),
+        (0, "Item", "entity.name.type", 0),
+        (0, "q", "variable.parameter", 0),
+        (1, "x", "variable.other.member", 0),
+        (1, "y", "variable.other.member", 0),
+        (1, "Item", "entity.name.type", 0),
+    ]),
     ("fn value param", ["fn apply(f fn(int) int, n int) int {"], [
         (0, "f", "variable.parameter", 0),
         (0, "fn", "storage.type.function", 1),

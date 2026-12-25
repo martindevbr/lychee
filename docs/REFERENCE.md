@@ -815,6 +815,8 @@ test "total" {
 | `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, those that are a struct or an enum must be given |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
+Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
+
 A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
 
 Structs, enums, lists, maps and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
@@ -864,7 +866,28 @@ match s {
 
 Several variants share an arm with `|`: `Circle(w) | Rect(w, _) { println(w) }`. Each of them names the same values, of the same types, in any order; `Dot | Empty { }` names none.
 
-`match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.
+`match` also works on an `int`, a `byte` and a `str`:
+
+```
+match word {
+	"add" | "new" { add() }
+	HELP { help() }            // const HELP = "help"
+	else { println("what?") }
+}
+match b {
+	'\n' | '\r' { line() }
+	0 | 255 { }
+	else { push(out, b) }
+}
+```
+
+- An arm is a literal or a constant, also one of another file, `limits.TOP`. A variable, a range or a text with `${ }` is an error: compare those with `if`.
+- `else` is a must, since no list of arms names every number or text; an empty `else { }` says that the rest is left alone. It is the rule of enums: a `match` always runs exactly one arm.
+- The same value in two arms is an error, also when it is written in two ways (`'a'` and `97`, or a constant and its number).
+- Texts are the same when their bytes are, as with `==`. The value after `match` is worked out once. The code is that of the chain of `if` and `else if` which says the same.
+- Not for `float`, `bool`, optionals and lists: use `if`, and `if v := maybe { match v { } }`.
+
+`match` is a statement; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.
 
 ## Maps
 
@@ -1410,7 +1433,7 @@ Forms of other languages with one obvious meaning are accepted; [the table](#cha
 | `if x { }` with x int | `if x != 0 { }` |
 | `for (i = 0; i < n; i++)` | `for i in 0..n { }` |
 | `loop { }` | `while true { }` |
-| `switch x { case 1: }` | `match` for enums, with `A \| B { }` for several of them, `if` and `else if` for other values |
+| `switch x { case 1: }` | `match x { 1 \| 2 { } else { } }`, for enums, numbers and texts |
 | `v := if a { 1 } else { 2 }` | declare `v`, then assign it in each branch |
 | `a, b = b, a` | `swap(xs, i, j)` for elements, or a third variable |
 | `xs + ys` on lists | `for y in ys { append(xs, y) }`, on a copy `xs[..]` when xs has to stay as it is |

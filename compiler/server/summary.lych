@@ -119,7 +119,7 @@ fn sm_const(p syntax.Parsed, e syntax.Expr) str {
 }
 
 fn function(f syntax.Func) str {
-	ps := map(f.params, p => "${p.name} ${syntax.type_text(p.ty)}")
+	ps := map(f.params, p => syntax.param_text(p))
 	ext := ""
 	if f.is_extern { ext = "extern \"${check.unescape(f.dll)}\" " }
 	return "${ext}fn ${f.name}${syntax.tparams_text(f.tparams)}(${join(ps, ", ")})${syntax.result_text(f.ret, f.fallible)}\n"
@@ -187,7 +187,7 @@ fn sm_file(s SmState, path str) str {
 	for it in p.unit.items {
 		match it.k {
 			ItStruct(n, tps, ms, _) {
-				if !starts_with(n, "_") { push(out, "struct ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => "${m.name} ${syntax.type_text(m.types[0])}"), ", ")} }\n") }
+				if !starts_with(n, "_") { push(out, "struct ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => syntax.member_text(m, true)), ", ")} }\n") }
 			}
 			else { }
 		}

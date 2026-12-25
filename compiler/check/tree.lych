@@ -74,6 +74,7 @@ enum Usk {
 // A further variant of an arm, with the places of its names.
 struct UAlt {
 	variant str
+	value U
 	binds []str
 	places []int
 	pos int
@@ -81,6 +82,8 @@ struct UAlt {
 
 struct UArm {
 	variant str
+	// what the arm is as a value: a literal, or the name as written
+	value U
 	binds []str
 	also []UAlt
 	body []US
@@ -96,7 +99,29 @@ struct Conv {
 
 // `csv.Add(x)` is the variant Add: the subject decides the enum.
 fn _variant(v str) str {
+	if !is_word(v) { return v }
 	return v[find(v, ".") + 1..]
+}
+
+// Whether an arm is a name, and no number or text.
+fn is_word(v str) bool {
+	return v != "" && (v[0] == '_' || lower(v)[0] >= 'a' && lower(v)[0] <= 'z')
+}
+
+fn _arm_value(cv Conv, name str, value ?syntax.Expr, id int) U {
+	if v := value { return cv_expr(cv, v) }
+	return U{k: UIdent(name), pos: cv_pos(cv, id)}
+}
+
+// The types of the parameters of a literal: `(a, b int)` gives both the type behind b.
+fn _shared(types []?syntax.Type) []?syntax.Type {
+	out := types[..]
+	k := len(out) - 2
+	while k >= 0 {
+		if out[k] == none { out[k] = out[k + 1] }
+		k -= 1
+	}
+	return out
 }
 
 fn cv_pos(cv Conv, id int) int {
@@ -218,7 +243,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 			k = UStruct(n, names, vals, targs)
 		}
 		ExLambda(lam) {
-			k = ULambda(lam.names, lam.types, lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
+			k = ULambda(lam.names, _shared(lam.types), lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
 		}
 		ExList(items, lay) { k = UList(cv_list(cv, items)) }
 		ExListOf(t, items, lay) { k = UListOf(t, cv_list(cv, items)) }
@@ -236,7 +261,10 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 			if op == "-" {
 				// A minus in front of a number literal belongs to the literal.
 				match u.k {
-					UInt(v) | UChar(v) { k = UInt(-v) }
+					UInt(v) | UChar(v) {
+						// The smallest int has no counterpart: it overflows when the program runs.
+						if v != 0x8000000000000000 { k = UInt(-v) }
+					}
 					UFloat(t) {
 						if starts_with(t, "-") {
 							k = UFloat(t[1..])
@@ -320,8 +348,8 @@ fn cv_stmt(cv Conv, s syntax.Stmt) US {
 					has_else = true
 					els = cv_block(cv, a.body)
 				} else {
-					also := map(a.also, x => UAlt{variant: _variant(x.variant), binds: x.binds, places: map(x.places, i => cv_pos(cv, i)), pos: cv_pos(cv, x.id)})
-					append(out, UArm{variant: _variant(a.variant), binds: a.binds, also: also, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
+					also := map(a.also, x => UAlt{variant: _variant(x.variant), value: _arm_value(cv, x.variant, x.value, x.id), binds: x.binds, places: map(x.places, i => cv_pos(cv, i)), pos: cv_pos(cv, x.id)})
+					append(out, UArm{variant: _variant(a.variant), value: _arm_value(cv, a.variant, a.value, a.id), binds: a.binds, also: also, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
 				}
 			}
 			k = UsMatch(cv_expr(cv, e), out, has_else, els)
