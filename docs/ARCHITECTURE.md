@@ -9,7 +9,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | `compiler/` | the compiler, written in Lychee; it builds itself |
 | `std/` | the standard library, in Lychee. The compiler carries it inside |
 | `tests/` | one test file per subject, run with `lychee test`; `tests/tools/` compares compilers, or one with `tests/recorded/`, and fuzzes; `tests/lsp`, `tests/mcp`, `tests/install` test those commands |
-| `docs/` | one document per subject; `docs/bench`, `docs/tokens`, `docs/problems` and `docs/trials` hold the programs that the measurements ran |
+| `docs/` | one document per subject; `docs/bench`, `docs/tokens`, `docs/problems` and `docs/trials` hold the Lychee programs that the measurements ran; those in other languages are in [lychee-comparisons](https://github.com/martindevbr/lychee-comparisons) |
 | `site/` | the website, and the program in Lychee that builds it: `lychee run site/build.lych` |
 | `editors/`, `templates/`, `examples/` | the editor extensions, the projects of `lychee new`, example programs |
 | `SPEC.md`, `docs/REFERENCE.md` | what `lychee spec` and `lychee spec full` print: both are part of the compiler |

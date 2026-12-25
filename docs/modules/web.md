@@ -123,7 +123,7 @@ A body over the limit gets 413 before it is read, and a client that asks first (
 route(c Ctx, method str, pattern str) bool
 ```
 
-True when the method and path match. `:name` matches one non-empty segment and `*name` at the end matches the rest of the path, even empty; both land in `c.params`, percent-decoded. A GET route also answers HEAD (the server sends the headers without the body). One trailing slash on the path is ignored. Measured with [docs/tokens/count.py](../tokens/count.py), a handler with six routes, three of them with parameters, takes 206 tokens with `route` and 319 with the same tests written by hand ([routes.lych](../tokens/routes.lych), [routes-if.lych](../tokens/routes-if.lych)).
+True when the method and path match. `:name` matches one non-empty segment and `*name` at the end matches the rest of the path, even empty; both land in `c.params`, percent-decoded. A GET route also answers HEAD (the server sends the headers without the body). One trailing slash on the path is ignored. Measured with [docs/tokens/count.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/tokens/count.py), a handler with six routes, three of them with parameters, takes 206 tokens with `route` and 319 with the same tests written by hand ([routes.lych](../tokens/routes.lych), [routes-if.lych](../tokens/routes-if.lych)).
 
 ## Answers
 

@@ -16,6 +16,8 @@ global __heap_lists int
 // Bytes in the lists, and bytes given back since the neighbours were joined.
 global __heap_free int
 global __heap_loose int
+// The least class that would do for the list that grows now, or 0.
+global __heap_least int
 // Memory from __hp to __hend was never used.
 const __HEAP_SMALL = 16
 const __HEAP_FREE = 0xFFFFFF
@@ -195,8 +197,34 @@ fn __heap_take(c int) int {
 		if b != 0 { return b }
 		if round == 0 { __heap_join() }
 	}
+	// A list that grows takes what there is.
+	if __heap_least != 0 && c > __heap_least { return __heap_take(c - 1) }
 	__trap_in("out of memory", __sp(), __pc(), 0, false)
 	return 0
+}
+
+// Room in a list for `need` elements, or for `want` where the memory has a block for them.
+fn __heap_grow(xs int, es int, need int, want int) {
+	__heap_least = __class(need * es + 1)
+	__grow(xs, es, want)
+	__heap_least = 0
+}
+
+fn __chip_grow8(xs int) {
+	__heap_grow(xs, 8, __ld(xs) + 1, __ld(xs) * 2)
+}
+
+fn __chip_grow1(xs int) {
+	__heap_grow(xs, 1, __ld(xs) + 1, __ld(xs) * 2)
+}
+
+fn __chip_pushs(buf []byte, s str) {
+	b := __addr(buf)
+	n := __ld(b)
+	m := len(s)
+	if n + m > __ld(b + 8) { __heap_grow(b, 1, n + m, (n + m) * 2) }
+	__move(__ld(b + 16) + n, __buf(__addr(s)), m)
+	__st(b, n + m)
 }
 
 fn __heap_block(n int) int {

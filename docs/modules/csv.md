@@ -54,6 +54,6 @@ The rows and errors are those of `csv_parse`, but for one thing: a byte order ma
 | `csv_row_as` | 0.32 s | 4 MB |
 | `csv_row` | 0.40 s | 4 MB |
 | `csv_parse(read_file(path)?)?` | 0.60 s | 1,303 MB |
-| Go, encoding/csv ([csv.go](../../docs/bench/csv.go)) | 0.50 s | 13 MB |
+| Go, encoding/csv ([csv.go](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/csv.go)) | 0.50 s | 13 MB |
 
 `tests/tools/diff_csv.py` compares `csv_row` with `csv_parse`, and that with Python, on random texts cut at every byte.

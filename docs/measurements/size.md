@@ -30,7 +30,7 @@ The programs without a library write with a system call of their own in assemble
 
 ## Below 1,024 bytes on Windows
 
-Two unusual forms were tried on one Windows 11 (10.0.26300) with [windows_forms.py](../bench/windows_forms.py). Neither is in the compiler.
+Two unusual forms were tried on one Windows 11 (10.0.26300) with [windows_forms.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/windows_forms.py). Neither is in the compiler.
 
 | Form | Bytes | Pages of the running process | Random address | Signing |
 |---|---|---|---|---|
@@ -86,7 +86,7 @@ Linux, `docs/bench/hello.lych`: from before the start of the process to after it
 
 Of the 163, some 120 are the copy of the starter by `fork` and the end of the child, and some 45 `exec`, loading and taking down a new program. What the program itself does cannot be told from nothing: it is as fast as one that only ends. 0.17 took about 17 more, for its heap, its buffer and the handler for faults.
 
-**What [compare.py](../bench/compare.py) shows is mostly Python.** It starts programs with `subprocess.Popen` and a function that runs in the child, and that alone takes about a millisecond:
+**What [compare.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/compare.py) shows is mostly Python.** It starts programs with `subprocess.Popen` and a function that runs in the child, and that alone takes about a millisecond:
 
 | Program, started as `compare.py` does | Least | Median of two rounds |
 |---|---|---|
@@ -95,7 +95,7 @@ Of the 163, some 120 are the copy of the starter by `fork` and the end of the ch
 | Lychee 0.17 | 946 | 1,310, 1,114 |
 | C with the system's libc, gcc | 1,226 | 1,670, 1,475 |
 
-So its published 1.3 ms for `hello` cannot go below 0.5 ms with any program: the one that does nothing takes as long. Measured with a starter in C ([start_time.c](../bench/start_time.c)), Lychee starts and ends in 0.16 to 0.22 ms. The script itself said 1.9 and 1.4 ms in these rounds, against 2.5 and 1.8 for gcc.
+So its published 1.3 ms for `hello` cannot go below 0.5 ms with any program: the one that does nothing takes as long. Measured with a starter in C ([start_time.c](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/start_time.c)), Lychee starts and ends in 0.16 to 0.22 ms. The script itself said 1.9 and 1.4 ms in these rounds, against 2.5 and 1.8 for gcc.
 
 Windows, 150 runs in turns started from Python, on a machine busy with tests; before the faster texts of 0.19:
 

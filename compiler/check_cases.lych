@@ -487,6 +487,8 @@ fn ckt_cases() []str {
 		"fn f(n int) { match n { 0x8000000000000000 { } -0x8000000000000000 { } else { } } }\nfn main() { }\n",
 		"fn f() { match g() { 1 { } else { } } }\nfn g() !int { return 1 }\nfn main() { }\n",
 		"fn f() { match g() { 1 { } else { } } }\nfn g() { }\nfn main() { }\n",
+		"struct Box[T] { v T }\nfn id[T](x T) T { return x }\nfn main() {\n\tprintln(\"\${id([[]])}\")\n\tb := Box{v: [[]]}\n\tprintln([[]])\n\tx := [[[]], []]\n\tm := {\"a\": [[]]}\n\tf := () => [[]]\n\tprintln(id([{}]), id([none]))\n}\n",
+		"struct S { a, a int }\nstruct T {\n\tb int\n\tc str\n\tb str\n}\nstruct U { n, m, n str }\n\nstruct G[T] {\n\tv T\n\tv int\n}\nfn main() { println(\"\${S{a: 1}}\") }\n",
 	]
 }
 
@@ -976,6 +978,8 @@ fn ckt_expected() []str {
 		"t.lych:1:48 E012 an arm is a literal or a constant, and '--9223372036854775808' is worked out when the program runs | fix: write `if n == --9223372036854775808 { ... }`",
 		"t.lych:1:16 E020 the error of 'g' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `g(...)?`",
 		"t.lych:1:10 E012 match needs an enum, a number or a text, got nothing | fix: write `if` and `else if`",
+		"t.lych:4:16 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:5:14 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:6:10 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:7:8 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:8:7 E018 nothing tells the type of the values of this map | fix: write it: `map[str][]int{...}`\nt.lych:9:13 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:10:14 E018 an empty map needs its types | fix: write `make(map[str]int)`\nt.lych:10:24 E018 cannot infer the element type | fix: start from `make([]?Type, 0)` and append",
+		"t.lych:1:1 E017 struct 'S' has the field 'a' twice | fix: remove or rename one\nt.lych:2:1 E017 struct 'T' has the field 'b' twice | fix: remove or rename one\nt.lych:7:1 E017 struct 'U' has the field 'n' twice | fix: remove or rename one\nt.lych:9:1 E017 struct 'G' has the field 'v' twice | fix: remove or rename one",
 	]
 }
 
