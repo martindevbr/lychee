@@ -141,11 +141,14 @@ fn __os_dll_fault(record int, sp int, ctx int, search int) int {
 	if (__ld(record) >> 32) & 102 != 0 { return 1 }
 	at := __ld(record + 16)
 	what := "exception 0x${__hex_text(code)}"
+	advice := ""
 	if code == 3221225477 {
 		kind := __ld(record + 32)
 		what = "access to memory that does not exist, "
-		// The constants of the program can be read and not written.
-		if kind == 1 { what = "access to memory that does not exist or is a constant, " }
+		if kind == 1 && __in_image(__ld(record + 40)) {
+			what = "access to a constant of the program, "
+			advice = "; a text literal cannot be written into: use make([]byte, n)"
+		}
 		if kind == 0 { what = what + "reading" } else if kind == 1 { what = what + "writing" } else { what = what + "running" }
 		what = "${what} at 0x${__hex_text(__ld(record + 40))}"
 	}
@@ -153,9 +156,17 @@ fn __os_dll_fault(record int, sp int, ctx int, search int) int {
 	n := max(__mapped_name(-1, at, name, 1024), 0)
 	dll := str(name)[..n]
 	dll = dll[find_last(dll, "\\") + 1..]
-	__eprint(__trap_text("trap: ${what}, in ", "${dll} at 0x${__hex_text(at)}, called by this program", __trace(sp, __ld(search), false)))
+	__eprint(__trap_text("trap: ${what}, in ", "${dll} at 0x${__hex_text(at)}, called by this program${advice}", __trace(sp, __ld(search), false)))
 	__os_exit(2)
 	return 1
+}
+
+// Whether an address lies in the file of this program as it stands in memory. What can be written there does not
+// fault, so a write that did was into a constant.
+fn __in_image(at int) bool {
+	info := make([]int, 6)
+	// AllocationBase
+	return __vquery(at, __buf(__addr(info)), 48) != 0 && info[1] == __code_start() & -65536
 }
 
 fn __hex_text(v int) str {

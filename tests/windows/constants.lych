@@ -2,6 +2,7 @@
 import "std/fs"
 
 const PROGRAM = "extern \"kernel32.dll\" \"RtlFillMemory\" fn fill(p ptr, n int, v int)
+extern \"kernel32.dll\" \"RtlFillMemory\" fn fill_at(p int, n int, v int)
 
 const NUMS = [1, 2, 3, 4]
 
@@ -13,6 +14,7 @@ fn main() {
 	// A list of constants that is given away is a copy.
 	fill(NUMS, 8, 0)
 	println(NUMS)
+	if len(args()) > 0 { fill_at(4096, 3, 65) }
 	fill(text, 3, 65)
 	println(text, \"a constant text\", NUMS)
 }
@@ -26,7 +28,10 @@ test "nobody writes into constants" {
 	assert built.code == 0
 	r := run([made])?
 	assert r.code == 2 && r.out == "AAAonstant text a constant text\n[1, 2, 3, 4]\n"
-	assert starts_with(r.err, "trap: access to memory that does not exist or is a constant, writing at 0x")
-	assert contains(r.err, "called by this program\n  at main (")
+	assert starts_with(r.err, "trap: access to a constant of the program, writing at 0x")
+	assert contains(r.err, "called by this program; a text literal cannot be written into: use make([]byte, n)\n  at main (")
+	other := run([made, "nowhere"])?
+	assert other.code == 2 && starts_with(other.err, "trap: access to memory that does not exist, writing at 0x1000, in ")
+	assert contains(other.err, "called by this program\n  at main (")
 	delete_tree(dir)?
 }
