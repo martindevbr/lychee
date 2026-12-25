@@ -48,7 +48,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | beside_tests | 180 | Tests of the decision which sites may answer several requests at the same time (check/beside.lych): lychee test compiler/beside_tests.lych |
 | check/assign | 200 | Checks assignments and the forms that change a value in place |
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
-| check/call | 500 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check/call | 510 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 420 | Name resolution and type checking |
 | check/consts | 110 | Checks the constants of a program: literals, and lists of literals and of other constants |
@@ -61,7 +61,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/match | 350 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/match_values | 120 | Checks `match` on a number or a text |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
-| check/open | 190 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
+| check/open | 250 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
 | check/ops | 310 | Checks `make`, fields, struct literals and operators |
 | check/ors | 220 | Checks `value or default`, `value or return` and `error_of(call)` |
 | check/page | 160 | Pages of std/template |

@@ -139,7 +139,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 			if tree.tt_is_map(tt, ot) {
 				ck_want(c, idx, tt.a[ot], "map key")
 				e = lit_to_float(c, e, tt.b[ot])
-				ck_want(c, e, tt.b[ot], "assigned value")
+				if tt.b[ot] != tree.TY_INT || !open_whole(c, obj, e) { ck_want(c, e, tt.b[ot], "assigned value") }
 				return tree.TS{k: tree.TsExpr(te_call("__map_set", [obj, idx, e], tree.TY_VOID, pos)), pos: pos}
 			} else if tree.tt_is_list(tt, ot) {
 				ck_want(c, idx, tree.TY_INT, "index")

@@ -136,6 +136,9 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	first := -1
 	if n > 0 { first = args[0].ty }
 	known := has(c.sigs, name)
+	if first == tree.TY_EMPTY {
+		if e := open_has(c, name, args, pos) { return e }
+	}
 	if first == tree.TY_EMPTY && _opened(c, name, args) {
 		first = args[0].ty
 		if first == tree.TY_ERR { return ck_bad(pos) }

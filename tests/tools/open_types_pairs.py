@@ -30,12 +30,15 @@ LT={'int':['1','len("ab")','n'], 'str':['"a${n}"','"lit"'], 'float':['1.5'], 'bo
  'S':['mk(n)','S{a: n, t: "q", xs: []}'], '[]int':['[n, 2]'], '[]str':['["a${n}"]','split("a,b", ",")'], 'map[str][]str':['{"k${n}": ["v"]}'],
  '[][]S':['[[mk(n)]]'], '?str':[], 'fn(int) int':['(z int) => z + n']}
 LT['int'][2]='n'
+# `m[k] or VALUE` shows the type of a map
+ORS={'int':'0','float':'0.0','str':'""','bool':'false'}
 def uses(ismap,T,rnd):
     v=lambda: rnd.choice(LT[T])
-    if ismap: E='map[str]'+T; new='{"nk": %s}'%v(); b=['X["k"] = %s'%v(),'X["k${n}"] = %s'%v(),'println("${has(X, "k")}")','delete(X, "k")','for k, q in X { println(k) }','println("${len(keys(X))}")','if q := X["k"] { println("q") }','X["k"] = %s\n\tX["j"] = %s'%(v(),v())]
+    if ismap: E='map[str]'+T; new='{"nk": %s}'%v(); b=['X["k"] = %s'%v(),'X["k${n}"] = %s'%v(),'println("${has(X, "k")}")','delete(X, "k")','for k, q in X { println(k) }','println("${len(keys(X))}")','if q := X["k"] { println("q") }','X["k"] = %s\n\tX["j"] = %s'%(v(),v()),'if has(X, "k") { println("h") }','if !X.has("q${n}") { X["q${n}"] = %s }'%v(),'println("${contains(X, "k")}")','if has(X, "k${n}") { delete(X, "k${n}") }','if has(X, "k${len(X)}") { println("n") }']
     else:
         E='[]'+T; new='[%s]'%v()
         b=['append(X, %s)'%v(),'append(X, %s, %s)'%(v(),v()),'append(X, [%s]...)'%v(),'X.append(%s)'%v(),'append(X, X...)','append(X, X)','append(X, Y)','append(Y, X)','append(X, Y...)','addg(X, %s)'%v(),'println("${firstg(X)}")','for q in X { println("i") }','for i, q in X { println("${i}") }','println("${len(X[0..0])}")','X[0] = %s'%v(),'println("${len([X, [%s]])}")'%v(),'X = append(X, %s)'%v(),'push(X, %s)'%v(),'reverse(X)','if len(X) > 0 { pop(X) }','X = X[..]','append(X, [])','append(X, []...)','c := X[..]\n\tprintln("${len(c)}")','append([%s], X...)'%v(), 'println("${len(map(X, q => 1))}")','println("${len(filter(X, q => true))}")','append(X, X[0])']
+    if ismap and T in ORS: b+=['X["k"] = X["k"] or %s'%ORS[T],'X["k${n}"] = (X["k${n}"] or %s) + %s'%(ORS[T],v()) if T!='bool' else 'X["k"] = !(X["k"] or false)','println("${X["j"] or %s}")'%ORS[T],'if (X["k"] or %s) == %s { println("d") }'%(ORS[T],ORS[T])]
     b+=['println("${len(X)}")','println("${X}")','println(str(X))','X = NEWVAL','X = Y','Y = X','X = []' if not ismap else 'X = {}','println("${take(X)}")','println("${takeo(X)}")','println("${two(X, Y)}")','println("${two(X, X)}")','g = G{items: X, n: 1}','g.items = X','g.o = X','e = A(X)','w := idg(X)\n\tprintln("${len(w)}")','w := X\n\tprintln("${len(w)}")','f := () => len(X)\n\tprintln("${f()}")','f := () => take(X)\n\tprintln("${f()}")','t := spawn(work, X, 2)\n\twait(t)','X = may(n > 2) or Y','X = may(n > 2) or X','X = may(n > 2)?','X = may(true) catch er { return NEWVAL }','send(ch, X)','all["z"] = X','append(lol, X)','lol[0] = X','if n > 3 { return X }','fail "x${len(X)}"' ,'println("${X == Y}")','println("${X == NEWVAL}")','println("${X == X}")','if n > 50 { fail "no" }','r := attempt(() => { Y = Y })','select_ := n','tup := {"a": X}\n\tprintln("${len(tup)}")','tup := [X]\n\tprintln("${len(tup)}")','tup := [X, X]\n\tprintln("${len(tup)}")','tup := [X, Y]\n\tprintln("${len(tup)}")','live := json_encode(X)\n\tprintln(live)','assert len(X) < 90','assert X == NEWVAL','X','o := X or Y','X?','g = G{items: NEWVAL, o: X, n: 2}','match X { else { } }','println(X)','while len(X) < 2 { X = NEWVAL\n\t\tbreak }','var z ELEM = X\n\tprintln("${len(z)}")','var z ?ELEM = X\n\tprintln("${z == none}")']
     return E,new,b
 WRAP=['%s','if n > 1 { %s }','if n > 1 { %s } else { println("no") }','for i9 in 0..0 { %s }','for i9 in 0..3 { %s }','while n > 40 { %s\n\t\tbreak }','if true { X9 := 1\n\t\t%s }','match e { A(_) { %s }  B { } }','{ %s }']
@@ -43,7 +46,7 @@ def prog(rnd,k):
     ismap=rnd.random()<.35; T=rnd.choice([t for t in LT if LT[t]])
     E,new,b=uses(ismap,T,rnd)
     n=rnd.randint(1,4); body=[]
-    first=['println("${take(X)}")','X = NEWVAL','X = Y','g.items = X','e = A(X)','send(ch, X)','lol[0] = X','g.o = X','if n > 3 { return X }','println("${takeo(X)}")']+([b[0],b[1],b[7]] if ismap else [b[0],b[1],b[2],b[3],b[17]])
+    first=['println("${take(X)}")','X = NEWVAL','X = Y','g.items = X','e = A(X)','send(ch, X)','lol[0] = X','g.o = X','if n > 3 { return X }','println("${takeo(X)}")']+([b[0],b[1],b[3],b[7]]+[u for u in b if 'has(' in u or '] or ' in u] if ismap else [b[0],b[1],b[2],b[3],b[17]])
     for i in range(n):
         u=rnd.choice(first if i==0 and rnd.random()<.7 else b)
         # names of helpers stay apart

@@ -1,7 +1,8 @@
 // `x := []` and `x := {}`: a variable whose type comes from the first use that shows it.
 //
 // Until then its type is TY_EMPTY and an Open says so. The first use that gives a type settles it, for the uses before it (only
-// `len`) and all that follow. A use that shows none is an error, so that no node keeps a type that is not known.
+// `len`, and `has` and `delete` of a map) and all that follow. Another use that shows none is an error, so that no node keeps a
+// type that is not known.
 
 import "../tree"
 
@@ -13,9 +14,13 @@ struct Open {
 	at int
 	pos int
 	done bool
-	// the value of its declaration, and the variable in each `len` so far
+	// the value of its declaration, and the variable in each `len`, `has` and `delete` so far
 	value tree.TE
 	lens []tree.TE
+	// the keys in these
+	keys []tree.TE
+	// `m[k] or 0` gave its type, with a whole number
+	by_int bool
 	decl ?Decl
 	// the other uses: more than the one that shows the type is one too many
 	loose []tree.TE
@@ -53,6 +58,7 @@ fn settle(c Ck, e tree.TE, t int) bool {
 	if o.map { o.value.k = map_lit(c, [c.tt.a[t], c.tt.b[t]], empty_pair(o.pos), o.pos, -1).k }
 	o.value.ty = t
 	for x in o.lens { x.ty = t }
+	for k in o.keys { ck_want(c, k, c.tt.a[t], "map key") }
 	e.ty = t
 	if d := o.decl { d.ty = t }
 	return true
@@ -65,7 +71,7 @@ fn settle_item(c Ck, e tree.TE, v tree.TE) bool { return _shows(v) && settle(c, 
 
 // A map that gets v under the key k.
 fn settle_pair(c Ck, e tree.TE, k tree.TE, v tree.TE) bool {
-	return _shows(v) && (k.ty == tree.TY_INT || k.ty == tree.TY_STR) && settle(c, e, tree.tt_map(c.tt, k.ty, v.ty))
+	return _shows(v) && _is_key(k) && settle(c, e, tree.tt_map(c.tt, k.ty, v.ty))
 }
 
 fn _shows(v tree.TE) bool { return !contains([tree.TY_NONE, tree.TY_EMPTY, tree.TY_VOID, tree.TY_ERR, tree.TY_PTR, tree.TY_I32], v.ty) }
@@ -76,6 +82,64 @@ fn open_len(c Ck, e tree.TE) bool {
 	remove(o.loose, len(o.loose) - 1)
 	append(o.lens, e)
 	return true
+}
+
+// `has(m, k)` and `delete(m, k)` show what the keys are and need no more: the node gets the type of m later.
+fn open_has(c Ck, name str, args []tree.TE, pos int) ?tree.TE {
+	if len(args) != 2 || !contains(["has", "delete", "contains", "includes", "contains_key", "has_key"], name) { return none }
+	o := open_of(c, args[0]) or return none
+	k := args[1]
+	if !o.map || !_is_key(k) || (name != "has" && name != "delete" && has(c.sigs, name)) { return none }
+	remove(o.loose, len(o.loose) - 1)
+	append(o.lens, args[0])
+	append(o.keys, k)
+	if name == "delete" { return te_call("__map_del", args, tree.TY_VOID, pos) }
+	return te_call("__map_has", args, tree.TY_BOOL, pos)
+}
+
+// `m[k] or 0`, with a value that is written there, shows the type of m, as in `m[k] = (m[k] or 0) + 1`. The parts that are
+// checked here come back as such.
+fn open_or(c Ck, first U, d U) U {
+	match first.k {
+		UIndex(obj, idx) {
+			slot := -1
+			match obj.k {
+				UIdent(n) { slot = lookup(c, n) }
+				else { }
+			}
+			if slot < 0 || c.slot_types[slot] != tree.TY_EMPTY { return first }
+			ty := -1
+			match d.k {
+				UInt(_) { ty = tree.TY_INT }
+				UFloat(_) { ty = tree.TY_FLOAT }
+				UBool(_) { ty = tree.TY_BOOL }
+				UStr(_) | UInterp(_) { ty = tree.TY_STR }
+				else { return first }
+			}
+			m := ck_expr(c, obj)
+			k := ck_expr(c, idx)
+			if o := open_of(c, m) {
+				if o.map && _is_key(k) && settle(c, m, tree.tt_map(c.tt, k.ty, ty)) { o.by_int = ty == tree.TY_INT }
+			}
+			return U{k: UIndex(U{k: UDone(m), pos: obj.pos}, U{k: UDone(k), pos: idx.pos}), pos: first.pos}
+		}
+		else { return first }
+	}
+}
+
+fn _is_key(k tree.TE) bool { return k.ty == tree.TY_INT || k.ty == tree.TY_STR }
+
+// `m[k] = e` with a fraction, where only `m[k] or 0` said that m holds whole numbers: to drop the fraction is not the repair.
+fn open_whole(c Ck, m tree.TE, e tree.TE) bool {
+	if e.ty != tree.TY_FLOAT { return false }
+	slot := te_local(m)
+	for o in c.scopes.opens {
+		if o.slot == slot && o.by_int {
+			error(c, e.pos, "E012", "'${o.name}' has int values from its first `or 0`, and this is a float", "write `or 0.0` there")
+			return true
+		}
+	}
+	return false
 }
 
 // A use of an open variable.
