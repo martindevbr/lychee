@@ -2,6 +2,12 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- **std/web has a visitor for tests:** `ann := guest(handle, app, app.web)`, then `guest_get`, `guest_post` and `guest_files` keep the cookies, send the CSRF token and follow redirects without a server. `guest_send` sends a request without the token. Programs that do not use it stay the same.
+
 ## 0.40.0
 
 **Less to write, and JSON is read strictly.**

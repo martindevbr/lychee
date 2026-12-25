@@ -541,47 +541,30 @@ fn main() ! {
 
 ## 8. A test for the whole thing
 
-`handle` is a function from a request to an answer, so a test can call it without a network. This one plays two browsers:
+`handle` is a function from a request to an answer, so a test can call it without a network. `guest` makes a visitor who does what a browser does: keeps the cookies, sends the token with each form and follows redirects. This test has two:
 
 ```
 import "std/fs"
-
-// Sends a form with the token of the session, as a browser would.
-fn post(app App, cookie str, path str, body str) !Response {
-	h := make(map[str]str)
-	h["cookie"] = cookie
-	h["content-type"] = "application/x-www-form-urlencoded"
-	token := web(Request{method: "GET", path: path, headers: h}, app.web).csrf
-	return handle(Request{method: "POST", path: path, headers: h, body: "${body}&csrf=${token}"}, app)?
-}
-
-fn get(app App, cookie str, path str) !Response {
-	h := make(map[str]str)
-	h["cookie"] = cookie
-	return handle(Request{method: "GET", path: path, headers: h}, app)?
-}
-
-fn cookie_of(r Response) str {
-	return split(r.headers["Set-Cookie"] or "", ";")[0]
-}
 
 test "two people and a list" {
 	delete_file("test.db") catch e { }
 	db := db_open("test.db")?
 	app := App{web: Web{key: bytes(repeat("k", 32))}, db: db}
-	visit := cookie_of(get(app, "", "/")?)
-	assert contains(post(app, visit, "/signup", "name=ann&password=short")?.body, "eight letters")
-	ann := cookie_of(post(app, visit, "/signup", "name=ann&password=secret123")?)
-	bob := cookie_of(post(app, visit, "/signup", "name=bob&password=secret456")?)
-	assert contains(post(app, visit, "/login", "name=ann&password=secret456")?.body, "Wrong name")
-
-	assert post(app, ann, "/add", "text=2+%3Cb%3Emilk")?.status == 303
-	page := get(app, bob, "/")?.body
-	assert contains(page, "2 x &lt;b&gt;milk <small>(ann)</small>")
-	assert post(app, bob, "/bought/1", "")?.status == 303
-	assert contains(get(app, ann, "/list")?.body, "Nothing to buy.")
+	ann := guest(handle, app, app.web)
+	bob := guest(handle, app, app.web)
+	assert contains(guest_post(ann, "/signup", {"name": "ann", "password": "short"}).body, "eight letters")
+	guest_post(ann, "/signup", {"name": "ann", "password": "secret123"})
+	assert contains(guest_post(bob, "/login", {"name": "ann", "password": "secret456"}).body, "Wrong name")
 	// Without a session there is only the login page.
-	assert contains(get(app, visit, "/list")?.body, "Password")
+	assert contains(guest_get(bob, "/list").body, "Password")
+	guest_post(bob, "/signup", {"name": "bob", "password": "secret456"})
+
+	guest_post(ann, "/add", {"text": "2 <b>milk"})
+	assert contains(guest_get(bob, "/").body, "2 x &lt;b&gt;milk <small>(ann)</small>")
+	guest_post(bob, "/bought/1", {})
+	assert contains(guest_get(ann, "/list").body, "Nothing to buy.")
+	// A request that did not come from a form of the site.
+	assert guest_send(ann, Request{method: "POST", path: "/add"}).status == 403
 	db_close(db)
 	delete_file("test.db")?
 }

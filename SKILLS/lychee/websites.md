@@ -83,26 +83,17 @@ fn main() ! {
 	db_close(db)
 }
 
-fn cookie(r Response) str {
-	c := r.headers["Set-Cookie"]
-	return c[..find(c, ";")]
-}
-
-fn post(app App, path str, cookie str, body str) !Response {
-	h := {"cookie": cookie, "content-type": "application/x-www-form-urlencoded"}
-	token := web(Request{method: "GET", path: "/", headers: h}, app.web).csrf
-	return handle(Request{method: "POST", path: path, headers: h, body: "${body}&csrf=${token}"}, app)?
-}
-
 test "sign up and write" {
 	db := db_open("skill-site.db")?
 	app := App{web: Web{key: bytes(repeat("k", 32))}, db: db}
-	first := cookie(handle(Request{method: "GET", path: "/login"}, app)?)
-	mine := cookie(post(app, "/signup", first, "name=ann&password=long-enough")?)
-	assert post(app, "/add", mine, "text=<b>")?.status == 303
-	page := handle(Request{method: "GET", path: "/", headers: {"cookie": mine}}, app)?
-	assert contains(page.body, "<li>&lt;b&gt;</li>")
-	assert contains(post(app, "/login", first, "name=ann&password=bad")?.body, "wrong")
+	ann := guest(handle, app, app.web)                // a visitor: keeps cookies, sends the token, follows redirects
+	assert contains(guest_post(ann, "/signup", {"name": "ann", "password": "long-enough"}).body, "Notes of ann")
+	assert contains(guest_post(ann, "/add", {"text": "<b>"}).body, "<li>&lt;b&gt;</li>")
+	bob := guest(handle, app, app.web)
+	assert contains(guest_post(bob, "/login", {"name": "ann", "password": "bad"}).body, "wrong")
+	assert guest_get(bob, "/notes/1").status == 200 && bob.at == "/login"
+	// As it is: no token, no redirect followed.
+	assert guest_send(bob, Request{method: "POST", path: "/add"}).status == 403
 	db_close(db)
 	delete_file("skill-site.db")?
 }
