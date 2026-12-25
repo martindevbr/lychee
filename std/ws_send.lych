@@ -72,6 +72,7 @@ fn __ws_put(core int, f int, closing bool, own bool) bool {
 	}
 	__st(core + 80, node)
 	__st(core + 88, __ld(core + 88) + __ld(f + 8))
+	if __ld(core + 144) != 0 { __held_put(__ld(core + 144), __ld(f + 8)) }
 	__os_unlock(core)
 	return true
 }
@@ -114,6 +115,7 @@ fn __ws_flush(core int) int {
 		}
 		__st(core + 96, 0)
 		__st(core + 72, __ld(node))
+		if __ld(core + 144) != 0 { __held_put(__ld(core + 144), -__ld(f + 8)) }
 		__sfree(node)
 		__ws_drop(f)
 	}
@@ -169,6 +171,7 @@ fn __ws_clear(core int) {
 	node := __ld(core + 72)
 	while node != 0 {
 		next := __ld(node)
+		if __ld(core + 144) != 0 { __held_put(__ld(core + 144), -__ld(__ld(node + 8) + 8)) }
 		__ws_drop(__ld(node + 8))
 		__sfree(node)
 		node = next

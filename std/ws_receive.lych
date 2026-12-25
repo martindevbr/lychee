@@ -78,6 +78,10 @@ fn __ws_message(ws Ws, core int, rd int, msg []byte) !int {
 	if limit <= 0 { limit = __WS_MAX }
 	closing := __ld(rd + 48) != 0
 	client := __ld(core + 192) == 1
+	held := __ld(core + 144)
+	if client { held = 0 }
+	// No room for the rest: only its beginning is kept.
+	short := false
 	op := 0
 	while true {
 		__ws_need(ws, core, rd, 2, op == 0)?
@@ -127,14 +131,23 @@ fn __ws_message(ws Ws, core int, rd int, msg []byte) !int {
 				__ws_fill(ws, core, rd, false)?
 			}
 			k := min(__ld(rd + 24) - __ld(rd + 16), n - done)
-			if !closing {
+			if !closing && !short {
 				p = __ld(rd) + __ld(rd + 16)
 				if !client { __ws_unmask(p, k, __ws_turn(mask, done & 3)) }
 				// The list grows with what arrives, not with the length announced.
 				m := __addr(msg)
-				if len(msg) + k > __ld(m + 8) { __grow(m, 1, (len(msg) + k) * 2) }
-				__copy(__buf(m) + len(msg), p, k)
-				__st(m, len(msg) + k)
+				keep := k
+				if len(msg) + k > __ld(m + 8) {
+					room := min((len(msg) + k) * 2, len(msg) + n - done)
+					if held != 0 && !__held_message(held, room - __ld(m + 8)) {
+						short = true
+						keep = min(k, max(32 - len(msg), 0))
+						room = 32
+					}
+					if room > __ld(m + 8) { __grow(m, 1, room) }
+				}
+				__copy(__buf(m) + len(msg), p, keep)
+				__st(m, len(msg) + keep)
 			}
 			__st(rd + 16, __ld(rd + 16) + k)
 			done += k

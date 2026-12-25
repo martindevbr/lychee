@@ -14,7 +14,12 @@ const __WIRE_WORKERS = 32
 const __WIRE_STREAMS = 256
 const __WIRE_WAITING = 64
 // How often a caller may give room that no function has asked for yet.
-const __WIRE_MORES = 4096
+const __WIRE_MORES = 256
+// What a call holds besides its values, and what a thread does (measured: 40 to 120 KB).
+const __WIRE_ANY = 4096
+const __WIRE_THREAD = 131072
+// Threads for the calls of one connection of wire_accept.
+const __WIRE_FEW = 8
 // Milliseconds that a function may take to be called quick.
 const __WIRE_QUICK = 2
 
@@ -27,6 +32,7 @@ struct __WireHost {
 	// a message for each worker that waits, and for each that may still be started
 	idle chan int
 	spare chan int
+	workers int
 }
 
 struct __WireJob {
@@ -37,7 +43,11 @@ struct __WireJob {
 	f int
 	// time_ms() after which nobody waits for it, or 0
 	until int
-	args str
+	// its message, and where the arguments begin
+	m str
+	at int
+	// what it holds (std/ws_held)
+	held int
 	more ?__WireMore
 	// takes the number of the function when it was quick
 	took ?chan int
@@ -53,13 +63,14 @@ struct __WireMore {
 	// for each channel what the caller may still send, and what the function has made room for since
 	left map[int]int
 	given chan int
+	held int
 }
 
 // ---- offering ----
 
-fn __wire_host[T](api T) __WireHost {
-	h := __WireHost{shape: __wire_shape[T](), fns: __wire_table[T](api), own: make(chan __WireJob, __WIRE_WAITING), pool: make(chan __WireJob, __WIRE_WAITING), idle: make(chan int), spare: make(chan int)}
-	for i in 0..__WIRE_WORKERS { send(h.spare, 1) }
+fn __wire_host[T](api T, workers int) __WireHost {
+	h := __WireHost{shape: __wire_shape[T](), fns: __wire_table[T](api), own: make(chan __WireJob, __WIRE_WAITING), pool: make(chan __WireJob, __WIRE_WAITING), idle: make(chan int), spare: make(chan int), workers: workers}
+	for i in 0..workers { send(h.spare, 1) }
 	return h
 }
 
@@ -69,13 +80,17 @@ fn __wire_host[T](api T) __WireHost {
 // Functions that capture values run here, in the thread that calls this, one at a time. The others run at the same time
 // on other threads.
 fn wire_serve[T](port int, api T) ! {
-	h := __wire_host[T](api)
+	h := __wire_host[T](api, __WIRE_WORKERS)
 	said := make(chan str, 1)
 	spawn((p int, h2 __WireHost, s chan str) => __wire_listen[T](p, h2, s), port, h, said)
 	while true {
 		job := recv(h.own)?
 		if job.i < 0 { break }
 		__wire_work[T](job)
+	}
+	while true {
+		job := recv(h.own, 0) or break
+		if job.held != 0 { __held_call_drop(job.held) }
 	}
 	__wire_dismiss(h)
 	why := recv(said)?
@@ -99,21 +114,25 @@ fn __wire_dismiss(h __WireHost) {
 		recv(h.spare, 0) or break
 		left += 1
 	}
-	for i in left..__WIRE_WORKERS { send(h.pool, __WireJob{ws: __wire_no_ws(), i: -1}) }
+	for i in left..h.workers { send(h.pool, __WireJob{ws: __wire_no_ws(), i: -1}) }
 }
 
 // Offers the functions of api on one path of a server that has others, in its handler:
 //	if req.path == "/api" { return wire_accept(req, Files{open: open, tail: tail}) }
 // They run on other threads than the handler, so they must not capture values.
 fn wire_accept[T](req Request, api T) Response {
-	h := __wire_host[T](api)
+	h := __wire_host[T](api, __WIRE_FEW)
 	for i, f in h.fns {
 		if f.f != 0 && !__wire_alone(f.f) {
 			__eprint("wire_accept: function ${i + 1} of the interface captures values, which stay in the thread of the handler; use a named function, or wire_serve\n")
 			return Response{status: 500, body: "wrong interface\n"}
 		}
 	}
-	return __wire_door[T](req, h)
+	var talk fn(Ws, __WireHost) ! = fn(ws Ws, h2 __WireHost) ! {
+		__wire_talk[T](ws, h2)?
+		__wire_dismiss(h2)
+	}
+	return ws_accept(req, talk, h)
 }
 
 fn __wire_door[T](req Request, h __WireHost) Response {
@@ -127,7 +146,7 @@ fn __wire_alone(f int) bool { return __ld(f - 8) >> 32 == 0 }
 // ---- a connection ----
 
 fn __wire_talk[T](ws Ws, h __WireHost) ! {
-	ws.max = WIRE_MAX + 64
+	ws.max = 64
 	ws.timeout = 10000
 	hello := ws_read(ws) or return
 	welcome := __wire_welcome(hello, h.shape, h.fns) catch e {
@@ -136,17 +155,22 @@ fn __wire_talk[T](ws Ws, h __WireHost) ! {
 	}
 	ws_send_binary(ws, welcome) catch e { return }
 	ws.timeout = 0
+	ws.max = WIRE_MAX + 64
+	account := __held_new(0)
+	__st(__ws_core(ws) + 144, account)
 	open := make(map[int]__WireMore)
 	// Copied with each call, so without the request.
 	out := Ws{req: Request{}, link: ws.link}
 	quick := __WireQuick{is: make([]bool, len(h.fns)), took: make(chan int)}
 	while true {
 		m := ws_read(ws) catch e { break }
-		__wire_message[T](h, out, open, quick, m) catch e {
+		__wire_message[T](h, out, open, quick, account, m) catch e {
 			ws_close(ws, 1002, e)
 			break
 		}
+		__held_message_end(account)
 	}
+	__held_message_end(account)
 	for id, s in open { __wire_drop(s) }
 }
 
@@ -157,15 +181,27 @@ struct __WireQuick { is []bool  took chan int }
 fn __wire_drop(s __WireMore) {
 	close(s.room)
 	for slot, raw in s.raws { close(raw) }
+	__held_call_drop(s.held)
 }
 
-fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, m str) ! {
+// Takes out the calls whose function has ended.
+fn __wire_sweep(open map[int]__WireMore) {
+	if len(open) == 0 { return }
+	for k in keys(open) {
+		if select(open[k].over, 0) == 0 {
+			__wire_drop(open[k])
+			delete(open, k)
+		}
+	}
+}
+
+fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, account int, m str) ! {
 	r := __WireIn{data: m, at: 1}
 	if len(m) == 0 { fail "an empty message" }
 	kind := int(m[0])
 	id := __wire_get_size(r)?
 	if kind == __WIRE_CALL {
-		__wire_begin[T](h, ws, open, quick, id, r)?
+		__wire_begin[T](h, ws, open, quick, account, id, r)?
 		return
 	}
 	// A message for a call that has just ended is nothing wrong.
@@ -183,6 +219,14 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 		send(s.room, slot << 40 | min(n, __WIRE_WINDOW))
 		return
 	}
+	why := __ld(account + 24)
+	if why != 0 || select(s.over, 0) == 0 {
+		// The function sees the end of its channels, and the caller the reason.
+		if why != 0 { __set_shared(s.held + 24, why) }
+		delete(open, id)
+		__wire_drop(s)
+		return
+	}
 	raw := s.raws[slot] or return
 	if kind == __WIRE_END {
 		delete(s.raws, slot)
@@ -196,10 +240,21 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 		s.left[g >> 40] += g & (1 << 40) - 1
 	}
 	s.left[slot] -= len(m) + __WIRE_EACH
+	__held_call(s.held, len(m) + __WIRE_EACH) catch e {
+		delete(open, id)
+		__wire_drop(s)
+		return
+	}
 	send(raw, m)
 }
 
-fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, id int, r __WireIn) ! {
+fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, account int, id int, r __WireIn) ! {
+	__wire_sweep(open)
+	why := __ld(account + 24)
+	if why != 0 {
+		ws_send_binary(ws, __wire_failed(id, __held_why(why)))?
+		return
+	}
 	i := __wire_get_size(r)?
 	limit := __wire_get_size(r)?
 	if i < 0 || i >= len(h.fns) || h.fns[i].f == 0 {
@@ -207,21 +262,21 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 		return
 	}
 	f := h.fns[i]
-	job := __WireJob{ws: ws, id: id, i: i, f: f.f, args: r.data[r.at..]}
+	job := __WireJob{ws: ws, id: id, i: i, f: f.f, m: r.data, at: r.at}
 	if limit > 0 && limit < 1 << 40 { job.until = time_ms() + limit }
 	if find(f.ways, "o") >= 0 || find(f.ways, "i") >= 0 {
 		if has(open, id) { fail "a number of a call that is under way" }
-		for k in keys(open) {
-			if select(open[k].over, 0) == 0 {
-				__wire_drop(open[k])
-				delete(open, k)
-			}
-		}
 		if len(open) >= __WIRE_STREAMS {
 			ws_send_binary(ws, __wire_failed(id, "wire: more than ${__WIRE_STREAMS} streams at once"))?
 			return
 		}
-		s := __WireMore{ws: ws, room: make(chan int, __WIRE_MORES), raws: {}, over: make(chan int), left: {}, given: make(chan int)}
+		held := __wire_hold(account, len(r.data) + __WIRE_THREAD) catch e {
+			ws_send_binary(ws, __wire_failed(id, e))?
+			return
+		}
+		job.held = held
+		__xadd(held, 1)
+		s := __WireMore{held: held, ws: ws, room: make(chan int, __WIRE_MORES), raws: {}, over: make(chan int), left: {}, given: make(chan int)}
 		for k in 0..len(f.ways) {
 			// Every message costs a caller __WIRE_EACH of his window at least.
 			if f.ways[k] != 'i' { continue }
@@ -230,13 +285,18 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 		}
 		open[id] = s
 		job.more = s
+	} else {
+		job.held = __wire_hold(account, len(r.data) + __WIRE_ANY) catch e {
+			ws_send_binary(ws, __wire_failed(id, e))?
+			return
+		}
 	}
 	if job.more == none && __wire_alone(f.f) { job.took = quick.took }
 	if !__wire_alone(f.f) {
 		send(h.own, job)
 	} else if job.more != none {
 		spawn((j __WireJob) => __wire_work[T](j), job)
-	} else if __wire_is_quick(quick, i) {
+	} else if __wire_is_quick(quick, i) && len(r.data) < 65536 {
 		quick.is[i] = false
 		__wire_work[T](job)
 	} else if e := error_of(recv(h.idle, 0)) {
@@ -244,6 +304,17 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 	} else {
 		send(h.pool, job)
 	}
+}
+
+// A call that holds n bytes, those of its message instead of what the message held.
+fn __wire_hold(account int, n int) !int {
+	__held_message_end(account)
+	b := __held_new(account)
+	__held_call(b, n) catch e {
+		__held_call_drop(b)
+		fail e
+	}
+	return b
 }
 
 fn __wire_is_quick(q __WireQuick, i int) bool {
@@ -265,8 +336,14 @@ fn __wire_worker[T](h __WireHost, job __WireJob) {
 }
 
 fn __wire_work[T](job __WireJob) {
-	if job.until > 0 && time_ms() > job.until { return }
-	c := __WireCall{args: __WireIn{data: job.args}, out: __wire_head(__WIRE_DONE, job.id), id: job.id, say: s => __wire_out(job.ws, s)?, room: wait => __wire_room(job, wait)?, left: {}, more: job.more}
+	held := job.held
+	if job.until > 0 && time_ms() > job.until {
+		__held_call_drop(held)
+		return
+	}
+	args := __WireIn{data: job.m, at: job.at, most: __WIRE_ANY / 2, pay: n => __held_call(held, n)?}
+	job.m = ""
+	c := __WireCall{args: args, out: __wire_head(__WIRE_DONE, job.id), id: job.id, say: s => __wire_out(job.ws, s)?, room: wait => __wire_room(job, wait)?, left: {}, more: job.more}
 	from := time_ms()
 	answer := attempt(() => {
 		__wire_run[T](job.i, job.f, c) catch e { return __wire_failed(job.id, e) }
@@ -279,8 +356,19 @@ fn __wire_work[T](job __WireJob) {
 	if took := job.took {
 		if time_ms() - from <= __WIRE_QUICK { send(took, job.i) }
 	}
-	__wire_out(job.ws, answer) catch e { }
-	if s := job.more { close(s.over) }
+	why := __get_shared(held + 24)
+	if why != 0 { answer = __wire_failed(job.id, __held_why(why)) }
+	if s := job.more {
+		__wire_out(job.ws, answer) catch e { }
+		close(s.over)
+	} else {
+		// This thread is needed for others: it does not wait until the caller takes his answers.
+		if len(answer) > __WIRE_ANY {
+			__held_call(held, len(answer)) catch e { answer = __wire_failed(job.id, e) }
+		}
+		ws_send_binary(job.ws, answer) catch e { }
+	}
+	__held_call_drop(held)
 }
 
 fn __wire_room(job __WireJob, wait bool) !int {
@@ -302,12 +390,12 @@ fn __wire_out(ws Ws, m str) ! {
 fn __wire_inlet[E](c __WireCall, slot int) !chan E {
 	s := c.more or fail "wire: a channel needs threads"
 	to := make(chan E, 16)
+	__xadd(s.held, 1)
 	spawn((s2 __WireMore, raw chan str, to2 chan E, id int, k int) => __wire_pump(s2, raw, to2, id, k), s, s.raws[slot], to, c.id, slot)
 	return to
 }
 
-fn __wire_item_of[E](m str) !E {
-	r := __WireIn{data: m, at: 1}
+fn __wire_item_of[E](r __WireIn) !E {
 	__wire_get_size(r)?
 	__wire_get_size(r)?
 	v := __wire_dec[E](r)?
@@ -317,16 +405,31 @@ fn __wire_item_of[E](m str) !E {
 
 fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 	used := 0
+	held := s.held
+	// What each value took that the function has not done with: those in the channel, and the one before them.
+	took := make([]int, 0)
 	while select(s.over, raw) == 1 {
 		m := recv(raw) or break
-		v := __wire_item_of[E](m) catch e {
-			ws_close(s.ws, 1002, e)
+		r := __WireIn{data: m, at: 1, most: 1, pay: n => __held_call(held, n)?}
+		v := __wire_item_of[E](r) catch e {
+			if __ld(held + 24) == 0 { ws_close(s.ws, 1002, e) }
 			break
+		}
+		r.data = ""
+		size := len(m)
+		m = ""
+		__held_call(held, -size - __WIRE_EACH) catch e { }
+		// Large ones wait here one by one.
+		while r.most > 65536 && len(took) > 1 && select(s.over, 0) < 0 {
+			sleep(1)
+			__wire_took(held, took, __chan_waits(to))
 		}
 		while !__chan_room(__addr(to), 100) && select(s.over, 0) < 0 { }
 		if !__chan_room(__addr(to), 0) { break }
 		send(to, v)
-		used += len(m) + __WIRE_EACH
+		append(took, r.most - 1)
+		__wire_took(held, took, __chan_waits(to))
+		used += size + __WIRE_EACH
 		if used >= __WIRE_WINDOW / 2 {
 			send(s.given, slot << 40 | used)
 			__wire_out(s.ws, __as_str(__wire_more(id, slot, used))) catch e { break }
@@ -334,4 +437,15 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 		}
 	}
 	close(to)
+	__held_call_drop(held)
+}
+
+// How many values wait in a channel.
+fn __chan_waits[E](c chan E) int { return __get_shared(__ld(__addr(c)) + 64) }
+
+fn __wire_took(held int, took []int, waiting int) {
+	while len(took) > waiting + 1 {
+		__held_call(held, -took[0]) catch e { }
+		remove(took, 0)
+	}
 }

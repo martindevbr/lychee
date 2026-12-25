@@ -1,0 +1,106 @@
+// Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and
+// refuses what goes beyond it.
+//
+// The account of a connection is a block of shared memory: +0 references, +8 bytes held, +16 bytes held by the message
+// that ws_read gave last, +24 why the rest of that message was left out (1 or 2, below), or 0. What a call holds is a
+// block too: +0 references, +8 bytes, +16 the account of its connection, +24 why it was stopped, or 0.
+//
+// In the block of the process: +2432 bytes held by all, +2440 the limit for a connection, +2448 the one for all.
+
+const __HELD = 2432
+const __HELD_CONN = 67108864
+const __HELD_ALL = 268435456
+// A connection may have this much whatever the others hold, so that small calls go on.
+const __HELD_FREE = 16384
+
+// The most bytes that all calls under way of one connection may hold: messages, values, streams and answers that the
+// caller has not taken. Beyond it a call fails, and the others go on. 64 MB at first; for std/wire.
+fn wire_max_conn(bytes int) { __st(__proc_block() + __HELD + 8, max(bytes, __HELD_FREE)) }
+
+// The same for all connections of the program together. 256 MB at first. Small calls are still answered beyond it.
+fn wire_max_all(bytes int) { __st(__proc_block() + __HELD + 16, max(bytes, __HELD_FREE)) }
+
+fn __held_limit(i int) int {
+	n := __ld(__proc_block() + __HELD + 8 * i)
+	if n > 0 { return n }
+	if i == 1 { return __HELD_CONN }
+	return __HELD_ALL
+}
+
+// An account of a connection, or what a call of account c holds.
+fn __held_new(c int) int {
+	b := __salloc(32)
+	__st(b, 1)
+	__st(b + 16, c)
+	if c != 0 { __xadd(c, 1) }
+	return b
+}
+
+// Adds n bytes that are there in any case.
+fn __held_put(c int, n int) {
+	__xadd(c + 8, n)
+	__xadd(__proc_block() + __HELD, n)
+}
+
+// Adds n bytes if there is room: 0, or 1 when the connection holds too much, 2 when all of them do.
+fn __held_add(c int, n int) int {
+	mine := __xadd(c + 8, n) + n
+	all := __xadd(__proc_block() + __HELD, n) + n
+	why := 0
+	if mine > __held_limit(1) { why = 1 } else if mine > __HELD_FREE && all > __held_limit(2) { why = 2 }
+	if why != 0 { __held_put(c, -n) }
+	return why
+}
+
+fn __held_why(why int) str {
+	if why == 1 { return "wire: the calls under way of this connection need more than ${__held_limit(1)} bytes (wire_max_conn)" }
+	return "wire: the server has too many calls under way; try again later (wire_max_all)"
+}
+
+// The last reference takes what is left out of the account.
+fn __held_drop(c int) {
+	if __xadd(c, -1) != 1 { return }
+	n := __ld(c + 8)
+	__xadd(__proc_block() + __HELD, -n)
+	__sfree(c)
+}
+
+// ---- calls ----
+
+// n more bytes for a call, or fewer. Fails, and stops the call, when there is no room.
+fn __held_call(b int, n int) ! {
+	c := __ld(b + 16)
+	if n > 0 {
+		why := __held_add(c, n)
+		if why != 0 {
+			__set_shared(b + 24, why)
+			fail __held_why(why)
+		}
+	} else { __held_put(c, n) }
+	__xadd(b + 8, n)
+}
+
+fn __held_call_drop(b int) {
+	if __xadd(b, -1) != 1 { return }
+	c := __ld(b + 16)
+	__held_put(c, -__ld(b + 8))
+	__sfree(b)
+	__held_drop(c)
+}
+
+// ---- messages ----
+
+// Room for a message that grows from one size to another one while it comes in.
+fn __held_message(c int, n int) bool {
+	why := __held_add(c, n)
+	if why == 0 { __st(c + 16, __ld(c + 16) + n) } else { __st(c + 24, why) }
+	return why == 0
+}
+
+// The message is gone: gives back what it held.
+fn __held_message_end(c int) {
+	n := __ld(c + 16)
+	if n != 0 { __held_put(c, -n) }
+	__st(c + 16, 0)
+	__st(c + 24, 0)
+}

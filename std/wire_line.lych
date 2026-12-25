@@ -105,6 +105,14 @@ struct __WireCall {
 	more ?__WireMore
 }
 
+// The arguments are read: their message is not needed any more.
+fn __wire_taken(c __WireCall) ! {
+	__wire_done(c.args)?
+	n := len(c.args.data)
+	c.args.data = ""
+	if pay := c.args.pay { pay(-n)? }
+}
+
 // One function: the address of its value, 0 for none; for each parameter `.`, `o` for a function, `i` for a channel.
 struct __WireFn { f int  ways str }
 

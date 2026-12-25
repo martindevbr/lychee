@@ -123,13 +123,14 @@ fn _wire_named(c Ck, n str, dec bool) str {
 		push(s, "\ti := __wire_get_size(r)?\n")
 		for k, v in c.e_names[c.enums[n]] {
 			push(s, "\tif i == ${k} {\n")
-			if len(members[k]) > 0 { push(s, "\t\t__wire_down(r)?\n") }
+			if len(members[k]) > 0 { push(s, "\t\t__wire_down(r)?\n\t\t__wire_cost(r, ${32 + 8 * len(members[k])})?\n") }
 			for j, t in members[k] { push(s, "\t\ta${j} := __wire_dec[${show(c, t)}](r)?\n") }
 			if len(members[k]) > 0 { push(s, "\t\tr.depth -= 1\n\t\treturn ${v}(${join(_wire_names("a", len(members[k])), ", ")})\n\t}\n") } else { push(s, "\t\treturn ${v}\n\t}\n") }
 		}
 		push(s, "\t__wire_no_variant()?\n\tfail \"\"\n}\n")
 	} else {
 		vals := []
+		push(s, "\t__wire_cost(r, ${32 + 8 * len(members)})?\n")
 		for k, f in c.s_fields[c.structs[n]] {
 			push(s, "\ta${k} := __wire_dec[${show(c, members[k][0])}](r)?\n")
 			append(vals, "${f}: a${k}")
@@ -269,7 +270,7 @@ fn _wire_run(c Ck, t int, full str) str {
 				push(s, "\t\ta${j} := __wire_dec[${show(c, p)}](c.args)?\n")
 			}
 		}
-		push(s, "\t\t__wire_done(c.args)?\n${str(after)}\t\tvar g ${show(c, ft)} = __wire_fn(f)?\n")
+		push(s, "\t\t__wire_taken(c)?\n${str(after)}\t\tvar g ${show(c, ft)} = __wire_fn(f)?\n")
 		call := "g(${join(_wire_names("a", len(tt.params[ft])), ", ")})?"
 		if tt.a[ft] == tree.TY_VOID { push(s, "\t\t${call}\n") } else { push(s, "\t\tv := ${call}\n\t\t__wire_enc(c.out, v)\n") }
 		push(s, "\t\treturn\n\t}\n")

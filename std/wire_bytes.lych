@@ -8,7 +8,28 @@ import "std/wire_shape"
 // Lists, maps, optionals and enums inside each other. A program that reads must not run out of stack.
 const __WIRE_NEST = 64
 
-struct __WireIn { data str  at int  depth int }
+// Whoever reads what a stranger sent pays for the memory of the values: cost is what they take, most what is paid for, 0
+// without a limit, and pay asks for more or fails.
+struct __WireIn {
+	data str
+	at int
+	depth int
+	cost int
+	most int
+	pay ?fn(int) !
+}
+
+fn __wire_cost(r __WireIn, n int) ! {
+	r.cost += n
+	if r.most > 0 && r.cost > r.most { __wire_pay(r)? }
+}
+
+fn __wire_pay(r __WireIn) ! {
+	pay := r.pay or return
+	n := r.cost - r.most + min(r.cost, 65536)
+	pay(n)?
+	r.most += n
+}
 
 fn __wire_put_int(buf []byte, v int) {
 	z := v << 1 ^ v >> 63
@@ -132,6 +153,7 @@ fn __wire_get_float(r __WireIn) !float {
 
 fn __wire_get_str(r __WireIn) !str {
 	n := __wire_get_len(r)?
+	__wire_cost(r, n + 48)?
 	r.at += n
 	return r.data[r.at - n..r.at]
 }
@@ -148,6 +170,7 @@ fn __wire_down(r __WireIn) ! {
 fn __wire_dec_list[E](r __WireIn) ![]E {
 	n := __wire_get_len(r)?
 	__wire_down(r)?
+	__wire_cost(r, n * 16 + 48)?
 	out := make([]E, 0)
 	for i in 0..n { append(out, __wire_dec[E](r)?) }
 	r.depth -= 1
@@ -157,6 +180,7 @@ fn __wire_dec_list[E](r __WireIn) ![]E {
 fn __wire_dec_map[V](r __WireIn) !map[str]V {
 	n := __wire_get_len(r)?
 	__wire_down(r)?
+	__wire_cost(r, n * 64 + 128)?
 	out := make(map[str]V)
 	for i in 0..n {
 		k := __wire_get_str(r)?
@@ -170,6 +194,7 @@ fn __wire_dec_map[V](r __WireIn) !map[str]V {
 fn __wire_dec_imap[V](r __WireIn) !map[int]V {
 	n := __wire_get_len(r)?
 	__wire_down(r)?
+	__wire_cost(r, n * 64 + 128)?
 	out := make(map[int]V)
 	for i in 0..n {
 		k := __wire_get_int(r)?
@@ -183,6 +208,7 @@ fn __wire_dec_imap[V](r __WireIn) !map[int]V {
 fn __wire_dec_opt[E](r __WireIn) !?E {
 	if !__wire_get_bool(r)? { return none }
 	__wire_down(r)?
+	__wire_cost(r, 32)?
 	x := __wire_dec[E](r)?
 	r.depth -= 1
 	return x
