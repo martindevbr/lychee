@@ -237,12 +237,12 @@ fn _repeats(vm Vm, r Repeat, kind int, a int, b int, dst int) {
 	}
 	q := r.questions or return
 	if kind == VN_WANTS {
-		give(vm_me(vm), dst, int(q.wanted(vm, a)))
+		give(vm_me(vm), dst, int(q.wanted(vm.cur, a)))
 		return
 	}
 	// The text: its length, and where its bytes are.
 	i := vm_place(vm, word(vm, b + 16), word(vm, b))
-	if i >= 0 { q.found(vm, a, str(vm.mem[i..i + word(vm, b)])) }
+	if i >= 0 { q.found(vm.cur, a, str(vm.mem[i..i + word(vm, b)])) }
 }
 
 // Goes back to the frame that `__guard` started with this record, and out of it.

@@ -1,5 +1,5 @@
-// `--record` of run, test and build: a program that writes down all that comes from outside; and
-// `lychee replay`, which runs it again from that (interp/repeat.lych).
+// `--record` of run, test and build: a program that writes down all that comes from outside (std/os_linux_record.lych).
+// replay.lych repeats it.
 
 import "std/fs"
 import "../check"
@@ -107,41 +107,4 @@ fn rc_keep(from str, to str) !int {
 	write_file(to, data[..t.end])?
 	delete_file(from)?
 	return t.end
-}
-
-// `replay FILE`.
-fn replay(o Args) int {
-	path := o.rest[0]
-	data := read_file(path) catch e {
-		error(e)
-		return 1
-	}
-	t := interp.tape_open(bytes(data)) catch e {
-		error("${path}: ${e}")
-		return 1
-	}
-	if t.version != paths.version() { print_err("lychee: the recording is from lychee ${t.version}, and this is ${paths.version()}: their libraries may differ\n") }
-	r := interp.repetition(t)
-	code := rc_repeat(t, map(t.files, f => f.text), r)
-	if r.left != "" { error(r.left) }
-	if len(t.hidden) > 0 { error("the recording does not have the value of ${join(t.hidden, ", ")}, whose name says that it is secret: ${r.others} writes had other bytes. LYCHEE_RECORD_SECRETS=1 records it") }
-	return code
-}
-
-// Compiles the program of a recording, with these texts for its files, and repeats it.
-fn rc_repeat(t interp.Tape, texts []str, r interp.Repeat) int {
-	mode := t.mode + load.LINUX + load.REPLAY
-	loaded := load.load_given(map(t.files, f => f.name), texts, t.embeds, mode, std())
-	diags := loaded.diags
-	if len(diags) == 0 {
-		out := check.check(loaded.prog)
-		diags = out.diags
-		if len(diags) == 0 {
-			cx := lower.new(out.prog)
-			return interp.vm_repeat(cx, lower.program(cx), r)
-		}
-	}
-	lyc_report(diags, false)
-	r.left = "the program of the recording does not compile"
-	return 1
 }

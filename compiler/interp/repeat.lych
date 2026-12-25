@@ -34,12 +34,17 @@ struct Repeat {
 	questions ?Questions
 }
 
-// Answers what probes in the program ask: whether probe k is wanted now, and what it found.
+// Answers what probes in the program ask, with the number of the thread: whether probe k is wanted
+// now, and what it found. told gets what the program writes to its standard error.
 struct Questions {
-	wanted fn(Vm, int) bool
-	found fn(Vm, int, str)
-	// called when a runtime error is about to be reported
-	trapped fn(Vm)
+	wanted fn(int, int) bool
+	found fn(int, int, str)
+	told fn(str)
+}
+
+// Ends a repetition from the answer to a question.
+fn repeat_stop(r Repeat, why str) {
+	r.left = why
 }
 
 fn repetition(t Tape) Repeat {
@@ -52,7 +57,7 @@ fn vm_repeat(cx lower.Cx, lowered []?ir.Func, r Repeat) int {
 	natives := map(cx.prog.funcs, f => _repeated_native(f.name))
 	vm := machine(cx, lowered, natives, r.tape.args, r.tape.vars, false)
 	vm.repeat = r
-	while !vm.ended { slice(vm) }
+	while !vm.ended && r.left == "" { slice(vm) }
 	flush()
 	host_end(vm.mem)
 	if r.left != "" { return LEFT }
@@ -155,11 +160,16 @@ fn _answer(vm Vm, r Repeat, th Thread, e Event) {
 		_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: it gives ${_call_name(n)} other bytes than then")
 		return
 	}
-	if n == 1 && (w[1] == 1 || w[1] == 2) && e.n > 0 && !r.quiet {
+	if n == 1 && (w[1] == 1 || w[1] == 2) && e.n > 0 {
 		i := vm_place(vm, w[2], min(e.n, w[3]))
 		if i >= 0 {
 			text := str(vm.mem[i..i + min(e.n, w[3])])
-			if w[1] == 1 { print(text) } else { print_err(text) }
+			if q := r.questions {
+				if w[1] == 2 { q.told(text) }
+			}
+			if !r.quiet {
+				if w[1] == 1 { print(text) } else { print_err(text) }
+			}
 		}
 	}
 	give(th, th.into, e.n)
