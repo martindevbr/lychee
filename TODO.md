@@ -129,6 +129,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 18.3 Equations: what is left (P3, S)
 - 18.4 Exact derivatives (P3, M)
 - 18.8 Parallel loops (P3, M)
+- 18.9 The same last digits of std/linalg everywhere (P3, S)
 
 ### [19. Security](docs/todo/19-security.md)
 

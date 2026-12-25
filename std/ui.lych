@@ -18,9 +18,10 @@ import "std/json"
 import "std/template"
 import "std/ui_draw"
 
-// A piece of a page. shape is its text with a mark for each value: `<!---->` for one between tags,
-// and in a tag the attribute `ly` with the names of those that have a value. A shape that starts with
-// the byte 2 is HTML as it is. key says which element of a list it is.
+// A piece of a page. shape is its text with a mark for each value, the byte 1 and the number of its part: in a
+// comment for one between tags, and in a tag in the attribute `ly`, with the name of the attribute, `0:class`;
+// "+value" is the number of a field, "+checked" the value of the radio button that is chosen. A shape that
+// starts with the byte 2 is HTML as it is. key says which element of a list it is.
 struct Html {
 	shape str
 	key str
@@ -95,10 +96,22 @@ fn __ui_many_or(v ?[]Html) UiPart {
 
 fn __ui_or(v ?str) str { return v or "" }
 
-// An address that a picture or a frame loads: also a picture written out as data.
-fn __ui_source(s str) str {
-	if starts_with(s, "data:image/") || starts_with(s, "blob:") { return s }
-	return safe_url(s)
+// What stands in an attribute that holds an address: "#blocked" for one that would run code. std/ui.js has the
+// same rules for the page.
+fn __ui_address(tag, name, v str) str {
+	if !contains(["href", "action", "formaction", "src", "srcset", "poster", "data", "values", "to", "from", "by"], name) { return v }
+	loads := contains(["src", "srcset", "poster"], name) && !contains(["iframe", "frame", "embed"], tag)
+	parts := [v]
+	if name == "srcset" { parts = split(v, ",") }
+	// The steps of an <animate>.
+	if name == "values" { parts = split(v, ";") }
+	for p in parts {
+		at := 0
+		while at < len(p) && p[at] <= ' ' { at += 1 }
+		picture := loads && (starts_with(p[at..], "data:image/") || starts_with(p[at..], "blob:"))
+		if !picture && safe_url(p) != p { return "#blocked" }
+	}
+	return v
 }
 
 // ---- as text ----
@@ -118,42 +131,64 @@ fn __ui_write(out []byte, h Html) {
 		return
 	}
 	at := 0
-	k := 0
-	while k < len(h.parts) {
-		text := find_from(s, "<!---->", at)
-		tag := find_from(s, " ly=\"", at)
-		if text >= 0 && (tag < 0 || text < tag) {
-			push(out, s[at..text])
-			match h.parts[k] {
+	while true {
+		mark := find_from(s, "\x01", at)
+		if mark < 0 { break }
+		if s[mark - 1] == '-' {
+			// <!--\x017-->
+			push(out, s[at..mark - 4])
+			end := find_from(s, "-->", mark)
+			match h.parts[parse_int(s[mark + 1..end]) or 0] {
 				UiText(v) { __tpl_escape(out, v) }
 				UiHtml(xs) {
 					for x in xs { __ui_write(out, x) }
 				}
 				else { }
 			}
-			at = text + 7
-			k += 1
+			at = end + 3
 			continue
 		}
-		push(out, s[at..tag])
-		end := find_from(s, "\"", tag + 5)
-		for name in split(s[tag + 5..end], " ") {
-			match h.parts[k] {
-				UiText(v) {
-					push(out, " ${name}=\"")
-					__tpl_escape(out, v)
-					push(out, "\"")
-				}
-				UiFlag(on) {
-					if on { push(out, " ${name}") }
-				}
-				else { }
-			}
-			k += 1
-		}
+		// ly="\x017:class \x018:title", the last attribute of its tag
+		push(out, s[at..mark - 5])
+		end := find_from(s, "\"", mark)
+		from := mark
+		while s[from] != '<' { from -= 1 }
+		__ui_write_tag(out, h, s[from..mark - 5], split(s[mark..end], " "))
 		at = end + 1
 	}
 	push(out, s[at..])
+}
+
+// The attributes of a tag that have values.
+fn __ui_write_tag(out []byte, h Html, tag str, marks []str) {
+	stop := find(tag, " ")
+	if stop < 0 { stop = len(tag) }
+	// What the value of the tag is: a radio button is chosen when it is the one of the state.
+	from := find(tag, " value=\"")
+	mine := ""
+	if from >= 0 { mine = tag[from + 8..find_from(tag, "\"", from + 8)] }
+	for m in marks {
+		cut := find(m, ":")
+		name := m[cut + 1..]
+		match h.parts[parse_int(m[1..cut]) or 0] {
+			UiText(v) {
+				text := make([]byte, 0)
+				__tpl_escape(text, __ui_address(lower(tag[1..stop]), lower(name), v))
+				if name == "value" { mine = str(text) }
+				if name == "+checked" {
+					if str(text) == mine { push(out, " checked") }
+				} else {
+					push(out, " ${replace(name, "+", "")}=\"")
+					push(out, str(text))
+					push(out, "\"")
+				}
+			}
+			UiFlag(on) {
+				if on { push(out, " ${name}") }
+			}
+			else { }
+		}
+	}
 }
 
 // ---- answers ----

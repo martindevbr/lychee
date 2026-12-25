@@ -13,6 +13,7 @@ New:
 
 Changed:
 
+- `make([]T, n, v)` with a negative n stops the program, as `make([]T, n)` does; it gave an empty list.
 - The compiler is built and mostly tested by programs in Lychee, without Python: `lychee run tools/build.lych`.
 - On Windows, servers of a program started with `lychee run` listen on this machine only, as with `lychee test`, so the firewall no longer asks. `LYCHEE_HOST=0.0.0.0` lets other machines in. Built executables are as before.
 - The bytes of texts and lists of numbers in a program can no longer be overwritten, by a DLL or by a fault: such a write ends the program with a report. A text literal given to a DLL as a buffer to write into stops the program now; use `make([]byte, n)`. The report names the repair.
@@ -20,6 +21,9 @@ Changed:
 
 Corrected:
 
+- After `attempt` had caught a stack overflow near the end of the stack, the next one could end a program on Windows without a message, or leave one on Linux running for ever. Also in earlier versions.
+- `[]` inside a constant list, and beside elements that show its type.
+- `dec_of_units` with negative places.
 - A type that is missing is one error now, and not one more for each of its fields.
 - In the interpreter, the trace of an error caught by `attempt` went on to `main`.
 - Windows: arguments, environment variables, file names and directories keep all their letters also in a program whose manifest was replaced, for example by a tool for icons. Before, letters outside the code page of the system became "?" without an error.

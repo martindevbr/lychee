@@ -1,0 +1,22 @@
+// Values of std/ui beside plain text in the same attribute: the text of the page means the same with a value in it
+// as without one.
+import "std/ui"
+
+fn text(h Html) str { return html_text(h) }
+
+test "signs written as &amp; in an attribute that has a value too" {
+	v := "2"
+	assert text(html("<a href='/x?a=1&amp;b=2'>x</a>")) == "<a href=\"/x?a=1&amp;b=2\">x</a>"
+	assert text(html("<a href='/x?a=1&amp;b=${v}'>x</a>")) == "<a href=\"/x?a=1&amp;b=2\">x</a>"
+	assert text(html("<p title='Tom &amp; ${v}'></p>")) == "<p title=\"Tom &amp; 2\"></p>"
+}
+
+test "the value of a select that stands in the text" {
+	assert text(html("<select value='a&amp;b'></select>")) == "<select value=\"a&amp;b\"></select>"
+}
+
+test "text that looks like a mark" {
+	v := "2"
+	assert text(html("<p>ly=\"hi\" ${v}</p>")) == "<p>ly=\"hi\" 2</p>"
+	assert text(html("<p>say ly=\"hi\" ${v}</p>")) == "<p>say ly=\"hi\" 2</p>"
+}
