@@ -44,6 +44,8 @@ Programs that never call `spawn` have none of this: their modules are the same, 
 
 ## JavaScript
 
+For interactive pages there is [std/ui](modules/ui.md), which needs none. This section is for calls of the browser by hand.
+
 `import "std/js"` has two functions:
 
 ```

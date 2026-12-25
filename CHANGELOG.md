@@ -2,6 +2,12 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- **`std/ui`, interactive pages without JavaScript,** for programs built with `--target wasm`. A view is a function of the state, written as HTML with values in it: `html("<button onclick=${() => { s.count += 1 }}>${s.count}</button>")`. The compiler checks the tags, the places of the values and the types of the handlers; texts are escaped; after an event only what changed goes into the page. With requests, streams, timers and calls to and from JavaScript, under a Content-Security-Policy without `unsafe-eval`. `lychee spec ui`, `examples/ui`.
+
 ## 0.40.0
 
 **Less to write, and JSON is read strictly.**
