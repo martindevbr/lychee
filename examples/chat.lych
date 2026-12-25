@@ -61,9 +61,8 @@ fn main() ! {
 }
 
 test "what one writes, the other reads" {
-	port := 20000 + random(12000)
-	spawn((p int) => { http_serve(p, handle) catch e { println(e) } }, port)
-	sleep(300)
+	spawn(() => { http_serve(0, handle) catch e { println(e) } })
+	port := http_port()?
 	ann := ws_connect("ws://127.0.0.1:${port}/ws?name=ann")?
 	assert ws_read(ann)? == "ann joined, 1 here"
 	bob := ws_connect("ws://127.0.0.1:${port}/ws?name=bob")?
