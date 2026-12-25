@@ -1,0 +1,73 @@
+// Secrets decide no branch and no address in the cryptography of the standard library.
+//
+//     lychee run tests/tools/constant_time.lych [path to lychee]
+//
+// Under LYCHEE_INTERP=check a program can mark bytes as secret. The interpreter follows what is
+// computed from them and stops the program when a secret decides a branch, an address, the
+// length of a copy or the time of a division, which are what shows from outside through the time
+// a program takes. Each case marks a key or a message and uses it. The last ones do it wrong on
+// purpose, or use code that is documented as not safe for secrets, and have to be caught.
+//
+// The cases are heads/constant_time.txt: after === the name and, behind an arrow, what the report has to
+// say; without an arrow nothing is found. What stands before --- goes to the top of the program.
+//
+// What runs is the Lychee code of each function, after the optimizer. The machine code routines
+// of compiler/x64/crypto_code.lych are not covered: their few branches are loops over public lengths.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+import "std/regex"
+
+const _HEAD = "// raw memory: LYCHEE_INTERP=check
+import \"std/crypto\"
+IMPORTS
+// n bytes that nobody may learn from the time the program takes.
+fn secret(n int) []byte {
+	b := make([]byte, n)
+	for i in 0..n { b[i] = byte(i * 37 + 11) }
+	hide(b)
+	return b
+}
+
+fn hide(b []byte) { __syscall(9001, __buf(__addr(b)), len(b), 0, 0, 0, 0) }
+
+fn show(b []byte) []byte {
+	__syscall(9002, __buf(__addr(b)), len(b), 0, 0, 0, 0)
+	return b
+}
+
+fn main() ! {
+	msg := bytes(repeat(\"message \", 40))
+	nonce := make([]byte, 12)
+CODE
+	println(\"done\")
+}
+"
+
+fn main() ! {
+	lychee := tested(first(args()))?
+	rsa := regex_find(regex_compile("const RSA = \"[^\"]*\"")?, read_file("tests/crypto.lych")?) or fail "tests/crypto.lych has no key"
+	c := Checks{}
+	dir := make_temp_dir()?
+	file := dir + "/case.lych"
+	env := vars({"LYCHEE_INTERP": "check", "LYCHEE_OPT": "inline"})
+	cases := split("\n" + replace(read_file("tests/tools/heads/constant_time.txt")?, "\r\n", "\n"), "\n=== ")
+	for text in cases[1..] {
+		at := find(text, "\n")
+		title := split(text[..at], " -> ")
+		// The TLS client in Lychee and the pair of sockets are only there on Linux.
+		if os_name() != "linux" && contains(title[0], "TLS") { continue }
+		parts := split(text[at + 1..], "\n---\n")
+		code := parts[len(parts) - 1]
+		imports := ""
+		if len(parts) > 1 { imports = replace(parts[0], "const RSA = (the key of tests/crypto.lych)", rsa.text) }
+		write_file(file, replace(replace(_HEAD, "IMPORTS", imports), "CODE", code))?
+		r := run_for(300, [lychee, "run", file], RunOptions{env: env})?
+		good := r.code == 0 && ends_with(replace(r.out, "\r\n", "\n"), "done\n")
+		if len(title) > 1 { good = r.code == 3 && contains(r.err, "a secret decides") && contains(r.err, title[1]) }
+		expect(c, title[0], good && !r.timed_out, "exit ${r.code}\n${r.out}${r.err}")
+	}
+	delete_tree(dir)?
+	if c.count < 20 { fail "only ${c.count} cases" }
+	finish(c, "constant time")
+}

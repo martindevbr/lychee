@@ -14,8 +14,8 @@
                                                   ways, one at a time: the tests must notice
 
 On a computer with ARM64 the programs run as they are. Anywhere else they run in the simulator
-(compiler/arm_run.lych), which this builds. The random programs of fuzz_loops.py, fuzz_floats.py
-and fuzz_refs.py run against it with --arm. LYCHEE names the compiler (target/release/lychee).
+(compiler/arm_run.lych), which this builds. The random programs of fuzz_loops.lych, fuzz_floats.lych
+and fuzz_refs.lych run against it with --against arm. LYCHEE names the compiler (target/release/lychee).
 """
 import argparse
 import glob
@@ -155,11 +155,6 @@ def check_all(files, mode, quiet=False, compiler=None):
 
 def sources():
     """Programs whose output is the same everywhere, by name: the text, and whether they are tests."""
-    import random
-
-    import fuzz_floats
-    import fuzz_refs
-
     def of(path):
         with open(path, encoding="utf-8", newline="") as f:
             return f.read()
@@ -167,11 +162,11 @@ def sources():
     out = {os.path.relpath(f, ROOT): (of(f), False) for f in EDGES + TRACES}
     for n in ("floats", "words", "numbers", "trees", "pipeline", "parallel"):
         out[f"docs/bench/{n}.lych"] = (of(os.path.join(ROOT, "docs", "bench", n + ".lych")), False)
-    r = random.Random(12)
-    for k in range(60):
-        out[f"floats {k}"] = (fuzz_floats.program(r, 10), False)
-    for k in range(40):
-        out[f"refs {k}"] = (fuzz_refs.program(r, 12), True)
+    for kind, size, count in (("floats", 10, 60), ("refs", 12, 40)):
+        with tempfile.TemporaryDirectory() as d:
+            subprocess.run([LYCHEE, "run", "tests/tools/random_programs.lych", kind, "--size", str(size), "--count", str(count), "--seed", "12", "--to", d], cwd=ROOT, check=True)
+            for k in range(count):
+                out[f"{kind} {k}"] = (of(os.path.join(d, f"{k}.lych")), kind == "refs")
     return out
 
 
@@ -309,11 +304,10 @@ def plant(parts):
             if subprocess.run([LYCHEE, "test", f"target/plant-arm/compiler/{name}.lych"], cwd=ROOT, capture_output=True).returncode:
                 found.append(name)
         env = {**ENV, "ARM_LYCHEE": broken, "ARM_LIMIT": os.environ["ARM_LIMIT"], "LYCHEE_SIM": os.environ["ARM_LIMIT"]}
-        tools = os.path.join(ROOT, "tests", "tools")
         for name, args in (("loops", ["--cases", "30"]), ("floats", ["--programs", "15"]), ("refs", ["--programs", "8"])):
-            if subprocess.run([sys.executable, os.path.join(tools, f"fuzz_{name}.py"), "--arm", "--seed", "12", *args], capture_output=True, env=env).returncode:
+            if subprocess.run([LYCHEE, "run", f"tests/tools/fuzz_{name}.lych", "--against", "arm", "--seed", "12", *args], cwd=ROOT, capture_output=True, env=env).returncode:
                 found.append(name)
-        if subprocess.run([sys.executable, os.path.join(tools, "fuzz_bytes.py"), "--ways", "arm", "--seed", "12", "--cases", "120"], capture_output=True, env=env).returncode:
+        if subprocess.run([LYCHEE, "run", "tests/tools/fuzz_bytes.lych", "--ways", "arm", "--seed", "12", "--cases", "120"], cwd=ROOT, capture_output=True, env=env).returncode:
             found.append("bytes")
         some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "hash.lych", "library.lych", "proc.lych", "process.lych", "modules.lych", "errors.lych")]
         if check_all(EDGES + TRACES + some, "", True, broken) or check_all(EDGES[2:], "plain", True, broken) or check_all([os.path.join(ROOT, "tests", "threads.lych")], "weak", True, broken):

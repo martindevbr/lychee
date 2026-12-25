@@ -1,0 +1,67 @@
+// Random loops whose starts, ends and steps lie at the limits of int: what a pass for loops counts
+// before the loop (end - i, i + step, the number of turns) must not wrap around.
+//
+//     lychee run tests/tools/fuzz_ends.lych [--seed N] [--cases N] [--batch N] [--ways N]
+//
+// Every case walks lists of ints, floats, bytes and bools up or down, by one or more, from and to
+// numbers near 0, near the length and near both ends of int, with the end tested in several ways. A
+// loop that would make very many turns stops at an index outside of the list or by itself after some.
+// All ways print the same as the program without any pass, or stop with the same message. LYCHEE
+// names the compiler; --ways is how many of the sets of passes are taken.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "ends_program.lych"
+import "std/args"
+import "std/fs"
+import "std/regex"
+
+struct Opts { seed ?int  cases ?int  batch ?int  ways ?int }
+
+// The first ones have loops with vectors over words and over bytes. `sums` turns off both,
+// which is why it is named last.
+const OFF = ["", "avx", "vectors", "bytes", "guards", "guards,ranges", "strides,unroll", "states", "sums", "sums,vectors,states,strides"]
+
+// The loops that got vectors with these passes off, as `lychee opt` shows them.
+fn with_vectors(lychee str, path str, opt str) !int {
+	code := run_within(120, [lychee, "opt", path], RunOptions{env: vars({"LYCHEE_OPT": opt})})?.out
+	name := regex_compile("^f\\d+\\(")?
+	return len(filter(split(code, "\nfn "), f => regex_find(name, f) != none && contains(f, "\n    vectors 0:")))
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_ends [--seed N] [--cases N] [--batch N] [--ways N]")
+	seeded(o.seed or 1)
+	lychee := native_compiler()?
+	dir := make_temp_dir()?
+	path := dir + "/e.lych"
+	cases := o.cases or 400
+	opts := OFF[..min(len(OFF), o.ways or len(OFF))]
+	took := make([]int, len(opts))
+	calls := 0
+	stopped := 0
+	bad := 0
+	done := 0
+	while done < cases {
+		n := min(o.batch or 40, cases - done)
+		src := program(n)
+		write_file(path, src)?
+		want := start(ready(Native("0"), path, dir + "/e", false)?, [], 60)?
+		if want.code != 0 { fail "without passes, program in ${keep_program("fuzz_ends", src)?}: exit code ${want.code}\n${want.err}" }
+		calls += len(lines(want.out))
+		stopped += len(filter(lines(want.out), l => !ends_with(l, " -")))
+		for k, opt in opts {
+			took[k] += with_vectors(lychee, path, opt)?
+			got := start(ready(Native(opt), path, dir + "/e", false)?, [], 60)?
+			if got.out == want.out && !got.late { continue }
+			bad += 1
+			println("DIFFERENT with LYCHEE_OPT=${opt}, program in ${keep_program("fuzz_ends", src)?}: ${difference(want, got)}")
+		}
+		done += n
+	}
+	delete_tree(dir)?
+	println("${cases} loops, ${calls} calls, ${stopped} of them stopped with an error: ${either(bad == 0, "all the same", "${bad} differ")}")
+	println("loops with vectors: ${join(map(upto(len(opts)), k => "${took[k]} ${either(opts[k] == "", "usual", opts[k])}"), ", ")}")
+	if cases >= 200 && any(upto(len(opts)), k => took[k] == 0 && !contains(opts[k], "sums")) { fail "a way without any" }
+	if bad > 0 { exit(1) }
+}

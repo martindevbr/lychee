@@ -1,0 +1,38 @@
+// Random loops over lists, with vectors and without: every bit must be the same.
+//
+//     lychee run tests/tools/fuzz_vectors.lych [--seed N] [--cases N] [--interp] [--wasm] [--arm]
+//
+// Each case is a function with one loop over lists of floats and ints (vectors_program.lych) that
+// reads and writes near element i, gathers a smallest, a largest or a count, and sometimes leaves the
+// lists. It is called with lists of many lengths, with the same list in several places, and with
+// numbers at the limits: NaN, infinities, -0.0, the ends of int. One list has several names: another
+// parameter, a field of a struct, a row of a list of lists. Half of the loops gather several values
+// beside a store that they may read, 1 to 9 places before or behind, and some start and end at the
+// limits of int. The program is built three times: as usual, with LYCHEE_OPT=avx (only what every
+// processor has) and with LYCHEE_OPT=vectors (none). What they print, the bits of all lists and the
+// error that stopped a call, must be equal. --interp runs it in the interpreter as well, which has no
+// vectors, --wasm in node, --arm as Linux on ARM64. VPROOF=off leaves out the check of each loop in
+// the compiler, to test the pass alone. LYCHEE names the compiler.
+import "gen.lych"
+import "vector_ways.lych"
+import "vectors_program.lych"
+import "ways.lych"
+import "std/args"
+
+struct Opts { seed ?int  cases ?int  interp bool  wasm bool  arm bool }
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_vectors [--seed N] [--cases N] [--interp] [--wasm] [--arm]")
+	seeded(o.seed or 1)
+	alone := env("VPROOF") == "off"
+	usual := either(alone, "proof", "")
+	avx := either(alone, "avx,proof", "avx")
+	sides := [Side{name: "usual", way: Native(usual), opt: usual, took: 0}, Side{name: "avx", way: Native(avx), opt: avx, took: 0}, Side{name: "vectors", way: Native("vectors"), opt: "", took: -1}]
+	if o.interp { append(sides, Side{name: "interp", way: Interp("1"), opt: "", took: -1}) }
+	if o.wasm { append(sides, Side{name: "wasm", way: Wasm, opt: "", took: -1}) }
+	if o.arm {
+		append(sides, Side{name: "arm", way: Arm(""), opt: "", took: 0})
+		append(sides, Side{name: "arm without vectors", way: Arm("vectors"), opt: "", took: -1})
+	}
+	compare_sides("fuzz_vectors", sides, o.cases or 400, n => program(n))?
+}

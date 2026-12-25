@@ -1,0 +1,200 @@
+// Random loops over lists of floats and ints, for fuzz_vectors.lych.
+import "gen.lych"
+import "std/fs"
+import "std/regex"
+
+const FLOATS = ["a", "b", "c"]
+const INTS = ["x", "y", "z"]
+
+// other: how often a list is reached by another name than its parameter.
+struct Gen { other float }
+
+fn place_of(xs []str, x str) int {
+	for i, y in xs {
+		if x == y { return i }
+	}
+	return -1
+}
+
+// A list by one of its names.
+fn a_list(g Gen, names []str) str {
+	v := pick(names)
+	if random_float() >= g.other { return v }
+	return pick(["h.${v}", "${either(names[0] == "a", "fg", "ig")}[${place_of(names, v)}]"])
+}
+
+fn index(g Gen) str {
+	k := between(0, 9 + 1)
+	if k < 6 { return "i" }
+	if k < 9 {
+		o := pick([1, 1, 2, 3, 4, 5, 6, 7, 8, 8, 9])
+		return "i ${pick(["+", "-"])} ${o}"
+	}
+	return "m + i"
+}
+
+fn float_value(g Gen, d int) str {
+	k := between(0, 12 + 1)
+	if d == 0 || k < 3 { return pick(plus(repeated(["${a_list(g, FLOATS)}[${index(g)}]"], 4), ["k", "0.5", "2.0", "float(i)", "-1.25e10"])) }
+	if k < 9 { return "(${float_value(g, d - 1)} ${pick(["+", "+", "-", "-", "*", "*", "/"])} ${float_value(g, d - 1)})" }
+	if k == 9 { return "sqrt(${float_value(g, d - 1)})" }
+	if k == 10 { return "(-(${float_value(g, d - 1)}))" }
+	if k == 12 { return "fma(${float_value(g, d - 1)}, ${float_value(g, d - 1)}, ${float_value(g, d - 1)})" }
+	if chance(0.6) { return pick(["min", "max"]) + "(${float_value(g, d - 1)}, ${float_value(g, d - 1)})" }
+	return "abs(${float_value(g, d - 1)})"
+}
+
+fn int_value(g Gen, d int) str {
+	k := between(0, 13 + 1)
+	if d == 0 || k < 3 { return pick(plus(repeated(["${a_list(g, INTS)}[${index(g)}]"], 4), ["m", "7", "-3", "i", "1000000007"])) }
+	a := int_value(g, d - 1)
+	b := int_value(g, d - 1)
+	if k < 8 { return "(${a} ${pick(["+", "+", "-", "&", "|", "^"])} ${b})" }
+	if k == 8 { return "(${a} ${pick(["<<", ">>"])} ${pick([1, 2, 7, 31, 63])})" }
+	if k == 9 { return "wrapping_${pick(["add", "sub"])}(${a}, ${b})" }
+	if k == 10 { return "${a} / ${pick([2, 4, 8])}" }
+	if k == 11 { return "${pick(["min", "max"])}(${a}, ${b})" }
+	return a
+}
+
+// Several gathered values and a store, in any order, most of them of the same few places.
+fn gathering(g Gen) []str {
+	body := make([]str, 0)
+	places := plus(map(upto(2), _ => "${a_list(g, INTS)}[${index(g)}]"), ["${a_list(g, INTS)}[i]"])
+	for v in sample(["lo", "hi", "count", "least", "most"], pick([2, 2, 3])) {
+		e := pick(places)
+		if v == "count" {
+			append(body, "if ${e} ${pick(["<", ">", "==", "!="])} ${pick(["m", "5", "0"])} { count += 1 }")
+		} else {
+			op := ">"
+			if contains(["lo", "least"], v) { op = "<" }
+			append(body, "if ${e} ${op} ${v} { ${v} = ${e} }")
+		}
+	}
+	for _ in 0..pick([1, 1, 1, 2]) {
+		to := pick(plus(places, ["${a_list(g, INTS)}[i]"]))
+		append(body, "${to} = ${pick(["5", "m", "i", int_value(g, 1), "${pick(places)} ^ 3"])}")
+	}
+	return sample(body, len(body))
+}
+
+// What a program for vectors may forget: checked sums that nobody reads, and stores beside a
+// smallest or largest float, whose program may go back to its first turn.
+fn debts(g Gen) []str {
+	x := (names []str) => "${a_list(g, names)}[${pick(["i", "i", "i", index(g)])}]"
+	// Said the other way around, so that a NaN takes the place of what was gathered.
+	turned := (e str) => pick(["if !(fhi > ${e}) { fhi = ${e} }", "if !(flo < ${e}) { flo = ${e} }"])
+	k := random_float()
+	e := ""
+	if k < 0.12 {
+		// Alone, as most people write it: this one surely gets vectors.
+		e = "${pick(FLOATS)}[i]"
+		return [either(chance(0.6), pick(["fhi = max(fhi, ${e})", "fhi = max(${e}, fhi)", "flo = min(flo, ${e})", "flo = min(${e}, flo)"]), turned(e))]
+	}
+	body := make([]str, 0)
+	if k < 0.3 {
+		// What the last turn leaves for the code behind the loop, and the smallest and largest over a
+		// start on the other side of zero.
+		y := x(INTS)
+		body = map(upto(pick([1, 2, 2])), _ => pick(["g = ${x(FLOATS)}", "g = ${float_value(g, 1)}", "e = ${x(INTS)}", "e = ${x(INTS)} ^ ${x(INTS)}", "fhi = max(fhi, ${x(FLOATS)})", "flo = min(flo, ${x(FLOATS)})", turned(x(FLOATS)), turned(x(FLOATS)), "low = max(low, ${x(INTS)})", "if ${y} > low { low = ${y} }"]))
+		if chance(0.5) { append(body, "${x(FLOATS)} = ${float_value(g, 1)}") }
+	} else if k < 0.55 {
+		body = map(upto(pick([1, 1, 2])), _ => "w = ${x(INTS)} ${pick(["+", "-"])} ${x(INTS)}")
+		if chance(0.4) { append(body, pick(["w += 1", "if ${x(INTS)} > m { count += 1 }", "${a_list(g, INTS)}[i] = 5", "if ${x(INTS)} > hi { hi = 3 }"])) }
+	} else {
+		e = x(FLOATS)
+		body = [pick(["fhi = max(fhi, ${e})", "flo = min(flo, ${e})", "fhi = max(${e}, fhi)", "if ${e} > fhi { fhi = ${e} }"])]
+		for _ in 0..pick([1, 1, 2]) {
+			y := "${a_list(g, INTS)}[i]"
+			append(body, pick(["${e} = ${e} + 1.0", "${x(FLOATS)} = ${float_value(g, 1)}", "${y} = ${y} + 1", "if ${x(INTS)} > m { count += 1 }"]))
+		}
+	}
+	return sample(body, len(body))
+}
+
+fn function(g Gen, k int) !str {
+	near := regex_compile("\\[i [+-] \\d\\]")?
+	// A list by any of its names, where a place of it is named.
+	element := regex_compile("(\\w+(?:\\.\\w|\\[\\d\\])?)\\[[im]")?
+	body := make([]str, 0)
+	several := chance(0.5)
+	owed := chance(0.35)
+	if owed {
+		several = true
+		body = debts(g)
+	} else if several {
+		body = gathering(g)
+	}
+	for _ in 0..either(several, 0, pick([1, 1, 1, 2, 2, 3])) {
+		t := between(0, 9 + 1)
+		if t < 4 {
+			append(body, "${a_list(g, FLOATS)}[${index(g)}] = ${float_value(g, between(1, 3 + 1))}")
+		} else if t < 5 {
+			append(body, "${a_list(g, FLOATS)}[i] += ${float_value(g, 2)}")
+		} else if t < 7 {
+			append(body, "${a_list(g, INTS)}[${index(g)}] = ${int_value(g, between(1, 2 + 1))}")
+		} else if t == 7 && chance(0.5) {
+			e := pick(["${a_list(g, FLOATS)}[i]", "abs(${a_list(g, FLOATS)}[i])", "${a_list(g, FLOATS)}[i] * k"])
+			append(body, pick(["if ${e} > fhi { fhi = ${e} }", "if ${e} < flo { flo = ${e} }", "fhi = max(fhi, ${e})", "flo = min(flo, ${e})", "fhi = max(${e}, fhi)"]))
+		} else if t < 8 {
+			pair := pick([["lo", "<"], ["hi", ">"]])
+			v := pair[0]
+			op := pair[1]
+			e := "${a_list(g, INTS)}[i]"
+			append(body, "if ${e} ${op} ${v} { ${v} = ${e} }")
+		} else if t < 9 {
+			append(body, "if ${a_list(g, INTS)}[i] ${pick(["<", "<=", ">", ">=", "==", "!="])} ${pick(["m", "0", "5", INTS[0] + "[i]"])} { count += 1 }")
+		} else {
+			append(body, "total += ${a_list(g, INTS)}[i]")
+		}
+	}
+	lo := pick(["0", "0", "1", "5", "m"])
+	hi := pick(["n", "n", "n - 5", "len(a)", "len(a) - 8", "n + 1"])
+	look := make([]str, 0)
+	if chance(0.25) {
+		// Any start and end, and one look that settles the checks of every list.
+		lo = "from"
+		hi = "to"
+		if chance(0.6) { body = map(body[..min(2, len(body))], b => regex_replace(near, b, "[i]")) }
+		used := ["a"]
+		for m in regex_find_all(element, join(body, " ")) {
+			if !contains(used, m.groups[0]) { append(used, m.groups[0]) }
+		}
+		look = ["\tif ${join(map(used, x => "to > len(${x})"), " || ")} || from < ${pick([0, 1, 9])} { return }"]
+	}
+	lines := ["fn f${k}(a []float, b []float, c []float, x []int, y []int, z []int, k float, m int, n int, out []int, h Call, fg [][]float, ig [][]int, from int, to int) {", "\tlo := 9223372036854775807", "\thi := -lo", "\tcount := 0", "\ttotal := 0", "\tw := 0", "\tg := 0.5", "\te := 7", "\tlow := -9000", "\tleast := 50", "\tmost := -50", "\tflo := ${pick(["a[0]", "1e300", "0.0", "0.0 / 0.0"])}", "\tfhi := ${pick(["b[0]", "-1e300", "-0.0", "0.0"])}"]
+	append(lines, look...)
+	if chance(either(len(look) > 0, 0.6, 0.2)) {
+		append(lines, plus(plus(["\ti := ${lo}", "\twhile i < ${hi} {"], map(body, b => "\t\t" + b)), ["\t\ti += 1", "\t}"])...)
+	} else {
+		append(lines, plus(plus(["\tfor i in ${lo}..${hi} {"], map(body, b => "\t\t" + b)), ["\t}"])...)
+	}
+	if chance(0.2) {
+		// In a small function of its own, which comes into this one: the only way to vectors for some.
+		append(lines, pick(["\tfhi = top(${pick(FLOATS)}, fhi)", "\tflo = low_of(${pick(FLOATS)}, flo)", "\tfhi = top_turned(${pick(FLOATS)}, fhi)"]))
+	}
+	return join(plus(lines, ["\tappend(out, lo)", "\tappend(out, hi)", "\tappend(out, count)", "\tappend(out, total)", "\tappend(out, least)", "\tappend(out, most)", "\tappend(out, bits(flo))", "\tappend(out, bits(fhi))", "\tappend(out, bits(g))", "\tappend(out, e)", "\tappend(out, low)", "}"]), "\n")
+}
+
+fn program(cases int) !str {
+	fs := make([]str, 0)
+	for k in 0..cases { append(fs, function(Gen{other: pick([0.0, 0.0, 0.3, 0.6])}, k)?) }
+	calls := join(map(upto(cases), k => "\tif c.which == ${k} { f${k}(c.a, c.b, c.c, c.x, c.y, c.z, 1.5, ${pick([0, 1, 2, 3])}, c.n, c.out, c, [c.a, c.b, c.c], [c.x, c.y, c.z], c.from, c.to) }"), "\n")
+	return read_file("tests/tools/heads/vectors.lych")? + "\n" + join(fs, "\n\n") + "\n\nfn one(c Call) int {\n" + calls + "\n\treturn 0\n}\n" + "
+fn main() {
+	least := -9223372036854775807 - 1
+	for which in 0..${cases} {
+		for n in [0, 1, 7, 8, 9, 11, 13, 16, 17, 23, 40, 129] {
+			for same in 0..8 {
+				if same > 0 && n < 11 { continue }
+				seed := which * 1000 + n * 10 + same
+				c := Call{which: which, n: n, same: same, seed: seed, from: [0, 1, 9, 12, 9223372036854775807, least, 4][seed % 7], to: [n, n, n - 1, least, least + 1, least + 9, -1, 0][(seed / 7 + same) % 8]}
+				fill(c)
+				failed := __try(one, c)
+				show(c, failed)
+			}
+		}
+	}
+}
+"
+}

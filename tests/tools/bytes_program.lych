@@ -1,0 +1,261 @@
+// Random loops over lists of bytes and bools and a text, for fuzz_bytes.lych.
+import "gen.lych"
+import "std/fs"
+
+const FIRST = ["'a'", "'b'", "' '", "0", "9", "10", "32", "48", "57", "97", "122", "127", "128", "200", "255"]
+
+struct Gen {
+	// i counts from 0 and the lists are read at m + i, or i counts from m
+	far bool
+	exits bool
+	stores bool
+	flags []str
+	two bool
+	// Loops as people write them: one or two short statements that nearly always become vectors.
+	plain bool
+	owed bool
+	names []str
+	hand bool
+}
+
+fn new_gen() Gen {
+	return Gen{far: chance(0.3), exits: chance(0.45), stores: chance(0.4), flags: ["f0", "f1"][..pick([0, 0, 1, 1, 2])], two: chance(0.2), plain: chance(0.45), owed: chance(0.45), names: make([]str, 0), hand: false}
+}
+
+fn index(g Gen, store bool) str {
+	base := "i"
+	if g.far { base = "m + i" }
+	if g.two && chance(0.4) { return "j" }
+	k := between(0, 19 + 1)
+	if g.plain && chance(0.95) { k = 0 }
+	if k < 16 || store && k < 18 { return base }
+	return "${base} ${pick(["+", "-"])} ${pick([1, 1, 1, 2, 3, 16, 31, 32, 33])}"
+}
+
+fn item(g Gen) str {
+	return "${pick(["a", "a", "a", "b", "s", "c"])}[${index(g, false)}]"
+}
+
+// An int.
+fn value(g Gen, d int) str {
+	k := between(0, 15 + 1)
+	if d == 0 || k < 4 {
+		return pick(plus(repeated(["int(${item(g)})"], 6), ["c0", "int(k)", "int(k)", "big", pick(["1", "3", "32", "48", "127", "255", "256", "-1"])]))
+	}
+	x := value(g, d - 1)
+	y := value(g, d - 1)
+	if k < 7 { return "(${x} ${pick(["+", "-"])} ${y})" }
+	if k < 10 { return "(${x} ${pick(["&", "|", "^"])} ${y})" }
+	if k == 10 { return "(${x} & ${pick([1, 7, 15, 31, 127, 128, 240, 255])})" }
+	if k == 11 { return "(${x} ${pick(["<<", ">>"])} ${pick([1, 2, 3, 4, 6, 7, 8])})" }
+	if k == 12 { return "${pick(["min", "max"])}(${x}, ${y})" }
+	if k == 13 { return "wrapping_${pick(["add", "sub"])}(${x}, ${y})" }
+	if k == 14 { return "(0 - ${x})" }
+	return x
+}
+
+fn cond(g Gen, d int) str {
+	k := pick([0, 6, 7, 9, 10, 13, 14, 15])
+	if !g.plain { k = between(0, 15 + 1) }
+	if d > 0 && k < 5 { return "(${cond(g, d - 1)} ${pick(["&&", "||"])} ${cond(g, d - 1)})" }
+	if k < 6 { return "!${pick(["p", "q"])}[${index(g, false)}]" }
+	if k < 8 { return "${pick(["p", "q"])}[${index(g, false)}]" }
+	if k < 9 && len(g.flags) > 0 { return pick(["", "!"]) + pick(g.flags) }
+	if k < 10 { return "${pick(["is_space", "is_digit", "is_letter"])}(${item(g)})" }
+	if k < 11 { return "${item(g)} ${pick(["==", "!=", "<", "<=", ">", ">="])} ${item(g)}" }
+	if k < 12 { return "${value(g, 1)} ${pick(["==", "!=", "<", "<=", ">", ">="])} ${value(g, 1)}" }
+	if k < 13 {
+		if contains(g.names, "last") { return "${item(g)} ${pick(["==", "!="])} last" }
+		return "${item(g)} == k"
+	}
+	return "${item(g)} ${pick(["==", "==", "==", "!=", "<", "<=", ">", ">="])} ${pick(FIRST)}"
+}
+
+// The lines of one statement.
+fn one(g Gen, d int) []str {
+	k := pick([0, 6, 10, 12, 14, 16, 17, 20, 22, 23, 23, 24, 25])
+	if !g.plain { k = between(0, 25 + 1) }
+	if k == 22 && g.stores {
+		// A value that a condition changes, and a place not far from the one that is read.
+		to := "${either(g.far, "m + i", "i")} ${pick(["+", "-"])} ${pick([1, 2, 5, 15, 16, 17, 31, 32, 33])}"
+		if chance(0.5) { to = index(g, true) }
+		return ["v = ${value(g, 1)}", "if ${cond(g, 1)} { v = ${pick(["v + 3", "v - 32", "v ^ 32", value(g, 1)])} }", "${pick(["a", "b", "c"])}[${to}] = byte(v & 255)"]
+	}
+	if k == 23 {
+		return ["if ${cond(g, 1)} { ${pick(["hi = max(hi, int(${item(g)}))", "lo = min(lo, int(${item(g)}))", "mix = mix ^ int(${item(g)})"])} }"]
+	}
+	if k == 24 { return ["if int(${item(g)}) ${pick(["==", "<", ">=", "!="])} ${pick(["big", "c0", "c0"])} { n1 += 1 }"] }
+	if k == 25 { return ["if ${cond(g, 1)} { n0 += int(${item(g)}) }"] }
+	if k < 6 && d > 0 {
+		out := plus(["if ${cond(g, 2)} {"], map(body(g, d - 1), s => "\t" + s))
+		if chance(0.35) { append(out, plus(["} else {"], map(body(g, d - 1), s => "\t" + s))...) }
+		return plus(out, ["}"])
+	}
+	if k < 10 {
+		n := pick(["n0", "n1"])
+		return ["${n} += ${pick(["1", "1", "1", "int(${item(g)})", "2", "(${value(g, 1)})"])}"]
+	}
+	if k < 14 && g.stores {
+		return pick([["${pick(["a", "b", "c"])}[${index(g, true)}] = byte(${value(g, between(0, 2 + 1))} & 255)"], ["${pick(["a", "b", "c"])}[${index(g, true)}] = ${pick([item(g), "k", "'x'"])}"], ["${pick(["p", "q"])}[${index(g, true)}] = ${cond(g, 1)}"]])
+	}
+	if k < 16 && len(g.flags) > 0 { return ["${pick(g.flags)} = ${pick(["true", "false", "true", "false", cond(g, 1)])}"] }
+	if k < 17 {
+		return [pick(["hi = max(hi, int(${item(g)}))", "lo = min(lo, int(${item(g)}))", "mix = mix ^ int(${item(g)})", "mix = mix | int(${item(g)})", "if int(${item(g)}) > hi { hi = 7 }"])]
+	}
+	if k < 19 && g.exits { return ["if ${cond(g, 1)} { ${pick(["break", "break", "return i", either(!g.hand, "continue", "break")])} }"] }
+	if k == 19 && contains(g.names, "last") { return ["last = ${item(g)}"] }
+	if chance(0.3) { return ["n0 += 1"] }
+	return ["if ${cond(g, 2)} { n1 += 1 }"]
+}
+
+// Copies between two lists that may be one, some places apart, with or without a change.
+fn moving(g Gen) []str {
+	base := "i"
+	if g.far { base = "m + i" }
+	near := () => "${base} ${pick(["+", "-"])} ${pick([1, 2, 5, 15, 16, 17, 31, 32, 33])}"
+	pair := sample(["a", "b", "c"], 2)
+	x := pair[0]
+	y := pair[1]
+	v := "${y}[${pick([base, near()])}]"
+	out := ["${x}[${pick([base, near()])}] = ${pick([v, v, "byte((int(${v}) + 1) & 255)", "byte(int(${v}) ^ int(${pick(["a", "b", "c"])}[${base}]))"])}"]
+	if chance(0.3) { out = ["if ${cond(g, 1)} {", "\t" + out[0], "}"] }
+	if chance(0.3) { put(out, pick([0, len(out)]), "n0 += int(${pick(["a", "b", "c"])}[${base}])") }
+	return out
+}
+
+// Statements whose effect shows only in a stop, or in a value behind the loop.
+fn debts(g Gen) []str {
+	x := () => item(g)
+	out := make([]str, 0)
+	for _ in 0..pick([1, 2, 2, 3]) {
+		k := between(0, 30 + 1)
+		if k < 3 {
+			append(out, "u = big ${pick(["+", "-"])} int(${x()})")
+		} else if k == 3 {
+			append(out, pick(["u = int(${x()}) - int(${x()})", "u = c0 + int(${x()})"]))
+		} else if k < 6 {
+			append(out, "t += ${pick(["1", "int(${x()})", "int(${x()})"])}")
+		} else if k == 6 {
+			append(out, "if ${cond(g, 0)} { t += int(${x()}) }")
+		} else if k > 28 {
+			// Two or three in a turn: more than a byte holds.
+			n := pick(["n0", "n1", "st"])
+			append(out, either(chance(0.6), map(upto(pick([2, 2, 3])), _ => "${n} += int(${x()})"), ["${n} += int(${x()}) + int(${x()})"])...)
+		} else if k > 26 {
+			// Only some lanes count, or none, for a start that no byte is.
+			append(out, "if ${cond(g, 0)} { ${pick(["hi = max(hi, int(${x()}))", "lo = min(lo, int(${x()}))", "mix = mix | int(${x()})", "mix = mix ^ int(${x()})"])} }")
+		} else if k > 23 {
+			// An int that a byte or a flag could be, and is not: a counter that is compared, a state.
+			n := pick(["n0", "n1", "st", "t"])
+			append(out, "if ${cond(g, 0)} && ${n} ${pick(["<", "<", "!=", "<=", "==", ">"])} ${pick(["3", "1", "60", "255", "256", "300", "c0"])} { ${n} += ${pick(["1", "1", "int(${x()})"])} }")
+		} else if k > 21 {
+			pair := sample([0, 1, 1, 2, 3, 255, 256], 2)
+			a := pair[0]
+			b := pair[1]
+			append(out, "if st ${pick(["==", "==", "!=", "<", ">"])} ${a} && ${cond(g, 0)} { st = ${b} }")
+		} else if k > 19 {
+			append(out, replace(pick(["if st == 1 { st = 0 } else if %s { st = 1 }", "if %s { st = 1 - st }", "if f0 && %s { st = 2 }", "st = max(st, int(${x()})) % 7", "if %s { st = st ^ 1 }", "if st != 0 && %s { n0 += 1 }"]), "%s", cond(g, 0)))
+		} else if k > 18 {
+			append(out, pick(["u = st", "last2 = byte(st & 255)", "f1 = st == ${pick([0, 1, 2, 256])}", "st = int(last)", "last = byte(min(st, 200) & 255)"]))
+		} else if k > 16 {
+			append(out, ["f1 = f0", "f0 = int(${x()}) ${pick(["==", "==", "!=", "<"])} ${pick(["big", "c0"])}"]...)
+		} else if k == 7 || k > 13 {
+			append(out, "f0 = ${x()} ${pick(["==", "!=", "<", ">="])} ${pick(["last", "last2"])}")
+		} else if k == 8 {
+			append(out, "if ${x()} == ${pick(["last", "last2"])} { f1 = false } else { f1 = true }")
+		} else if k == 9 {
+			append(out, "if ${cond(g, 0)} { f0 = false } else if !f0 { f0 = true }")
+		} else if k == 10 {
+			append(out, "if ${x()} != last { n0 += 1 }")
+		} else if k == 11 {
+			append(out, "n1 += int(${x()})")
+		} else if k == 12 {
+			append(out, "if ${x()} == k { n0 += 1 }")
+		} else {
+			append(out, ["u = big - int(${x()})", "${pick(["a", "b", "c"])}[${index(g, true)}] = byte(u & 255)"]...)
+		}
+	}
+	if g.exits && chance(0.3) { put(out, between(0, len(out) + 1), "if ${cond(g, 0)} { ${pick(["break", "return i"])} }") }
+	if chance(0.4) { append(out, "last2 = last") }
+	if chance(0.7) { append(out, "last = ${x()}") }
+	return out
+}
+
+fn body(g Gen, d int) []str {
+	out := make([]str, 0)
+	if d == 2 && g.owed { return debts(g) }
+	if d == 2 && chance(0.15) { return moving(g) }
+	for _ in 0..either(g.plain, pick([1, 1, 2]), pick([1, 1, 1, 2, 2, 3])) {
+		append(out, one(g, d)...)
+	}
+	return out
+}
+
+fn function(g Gen, k int) str {
+	g.names = either(chance(0.3) && !g.owed, ["last"], make([]str, 0))
+	g.hand = chance(0.4)
+	lines := ["fn f${k}(a []byte, b []byte, c []byte, p []bool, q []bool, s str, k byte, c0 int, big int, m int, n int, out []int) int {", "\tn0 := 0", "\tn1 := ${pick(["0", "0", "5", "200", "250", "9223372036854775000"])}", "\tlo := ${pick(["1000", "300", "100", "-5"])}", "\thi := ${pick(["-1", "-9", "0", "300", "-1000"])}", "\tmix := ${pick(["0", "0", "77", "-1"])}", "\tf0 := false", "\tf1 := ${pick(["true", "false"])}", "\tlast := byte(${between(0, 99 + 1)})", "\tv := 0", "\tj := m", "\tlast2 := byte(${pick([0, 32, 97])})", "\tu := 0", "\tst := ${pick(["0", "0", "1", "2", "3", "256", "-1", "c0", "big", "m & 3"])}", "\tt := ${pick(["0", "9223372036854775807 - ${between(0, 9000 + 1)}", "big"])}"]
+	pair := either(g.far, ["0", "n - m"], ["m", "n"])
+	lo := pair[0]
+	hi := pair[1]
+	hi = pick(plus(repeated([hi], 5), [hi + " + 1", hi + " - 1", "min(len(a), ${hi})", "min(${hi}, big)"]))
+	inner := body(g, 2)
+	if contains(g.names, "last") && chance(0.7) { append(inner, "last = a[${either(g.far, "m + i", "i")}]") }
+	if g.two { append(inner, "j += 1") }
+	if g.hand {
+		head := "i < ${hi}"
+		if g.exits && chance(0.6) { head += " && " + cond(g, 1) }
+		append(lines, plus(plus(["\ti := ${lo}", "\twhile ${head} {"], map(plus(inner, ["i += 1"]), b => "\t\t" + b)), ["\t}", "\tappend(out, i)"])...)
+	} else {
+		append(lines, plus(plus(["\tfor i in ${lo}..${hi} {"], map(inner, b => "\t\t" + b)), ["\t}"])...)
+	}
+	return join(plus(lines, ["\tfor v in [n0, n1, lo, hi, mix, int(last), int(last2), j, st] { append(out, v) }", "\tif f0 { append(out, 1) }", "\tif f1 { append(out, 2) }", "\treturn -1", "}"]), "\n")
+}
+
+fn program(cases int, first int) !str {
+	fs := map(upto(cases), k => function(new_gen(), k))
+	calls := join(map(upto(cases), k => "\tif c.which == ${k} { append(c.out, f${k}(c.a, c.b, c.c, c.p, c.q, c.s, c.k, ${pick([0, 5, 97, 1000])}, c.big, c.m, c.n, c.out)) }"), "\n")
+	return read_file("tests/tools/heads/bytes.lych")? + "\n" + join(fs, "\n\n") + "\n\nfn one(c Call) int {\n" + calls + "\n\treturn 0\n}\n" + "
+fn main() {
+	a := make([]byte, SIZE)
+	b := make([]byte, SIZE)
+	d := make([]byte, SIZE)
+	// One that ends earlier: an index outside of it stops the loop in the middle.
+	short := make([]byte, SIZE - 23)
+	p := make([]bool, SIZE)
+	q := make([]bool, SIZE)
+	for which in 0..${cases} {
+		first := Call{which: which, a: a, b: b, c: d, p: p, q: q, k: 0, m: SIZE - 100, n: SIZE}
+		fill(first, which + 77)
+		text := str(a)
+		for turn in 0..104 {
+			turns := turn
+			// A few long ones, for what counts beyond a byte.
+			if turn > 100 { turns = [160, 300, 700][turn - 101] }
+			seed := ${first} + which * 1000 + turns
+			c := Call{which: which, a: a, b: b, c: d, p: p, q: q, s: text, k: \"a z\\x80\"[seed % 4], big: [97, 3, -5, 9223372036854775807, -9223372036854775807, 353, 9223372036854775807 - 200, -9223372036854775807 + 110][seed % 8], m: SIZE - turns, n: SIZE}
+			// Now and then the same list twice, and an end before that of the list.
+			if seed % 3 == 1 { c.b = a }
+			if seed % 4 == 0 { c.c = c.b }
+			if seed % 7 == 1 && seed % 4 != 0 { c.c = short }
+			if seed % 3 == 0 {
+				c.m -= seed % 35
+				c.n -= seed % 35
+			}
+			if seed % 8 == 3 {
+				// Short lists from their start, where a place before i may be none.
+				c.a = make([]byte, turns)
+				c.b = make([]byte, turns)
+				c.c = make([]byte, turns)
+				c.p = make([]bool, turns)
+				c.q = make([]bool, turns)
+				c.m = 0
+				c.n = turns
+			}
+			fill(c, seed)
+			show(c, __try(one, c))
+		}
+	}
+}
+"
+}

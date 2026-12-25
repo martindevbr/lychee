@@ -1,0 +1,51 @@
+// Random loops over bytes and flags, with vectors and without: every bit must be the same.
+//
+//     lychee run tests/tools/fuzz_bytes.lych [--seed N] [--cases N] [--ways LIST]
+//
+// Each case is a function with one loop over lists of bytes and bools and a text (bytes_program.lych).
+// A turn has conditions, `break`, `return` and `continue`, stores under conditions, counts, sums, the
+// smallest and the largest, flags that stay from turn to turn, and at times an index outside of the
+// list. Every case runs with 0 to 100 turns, and with 160, 300 and 700, from odd and even places. The
+// lists end with the last bytes of their memory, behind which nothing can be read: a program that
+// looks further stops with a fault, which is an error here.
+//
+// Nearly half of the loops are about what a program for vectors may forget, because it does not need
+// it itself: checked operations whose result nobody reads, sums that nobody reads and that overflow
+// at any lane, bytes of the last turn and of the one before it that are read behind the loop, and
+// flags that compare with the turn before; several of them in one loop.
+//
+//     usual   as it is       avx    with what every x86-64 processor has     none   without any pass
+//     raw     without the check of each loop in the compiler (compiler/proof): only the pass itself; rawavx
+//             the same with what every processor has
+//     alone   no other pass for loops     off    without this pass; the others are compared with it
+//     check   the interpreter that checks memory     wasm   WebAssembly in node     arm   Linux on ARM64
+//
+// For every way it counts the loops that the pass took there, and fails when they are few. The
+// interpreter and WebAssembly have no such vectors: they say what the loops as written give.
+import "bytes_program.lych"
+import "gen.lych"
+import "vector_ways.lych"
+import "ways.lych"
+import "std/args"
+
+// The passes that are off in each way. `sums` would turn this pass off as well (compiler/back/back.lych).
+const OPTS = ["usual ", "avx avx", "none 0", "alone reuse,ranges,guards,select,strides,unroll,thread,states,vectors,floats", "raw proof", "rawavx avx,proof", "off bytes"]
+
+struct Opts { seed ?int  cases ?int  ways ?str }
+
+fn side(name str) !Side {
+	for o in OPTS {
+		w := split(o, " ")
+		if w[0] == name { return Side{name: name, way: Native(w[1]), opt: w[1], took: either(name == "off" || name == "none", -1, 0)} }
+	}
+	if name == "check" { return Side{name: name, way: Interp("check"), opt: "", took: -1} }
+	return Side{name: name, way: against(name)?.way, opt: "", took: either(name == "arm", 0, -1)}
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_bytes [--seed N] [--cases N] [--ways LIST]")
+	seeded(o.seed or 1)
+	sides := make([]Side, 0)
+	for name in split("off," + (o.ways or "usual,avx,none,alone"), ",") { append(sides, side(name)?) }
+	compare_sides("fuzz_bytes", sides, o.cases or 400, n => program(n, random(10000)))?
+}

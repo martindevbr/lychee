@@ -1,0 +1,104 @@
+// Random loops from and to numbers near the ends of int, for fuzz_ends.lych.
+import "gen.lych"
+
+const HEAD = "struct Call {
+	which int
+	from int
+	to int
+	step int
+	xs []int
+	ys []int
+	fs []float
+	bs []byte
+	ps []bool
+	out []int
+}
+
+fn count(n int) []int {
+	out := make([]int, n)
+	for i in 0..n { out[i] = i * 7 % 11 }
+	return out
+}
+
+fn show(c Call, failed str) {
+	t := 0
+	for v in c.out { t = wrapping_add(wrapping_mul(t, 31), v) }
+	for v in c.xs { t = wrapping_add(wrapping_mul(t, 31), v) }
+	for v in c.ys { t = wrapping_add(wrapping_mul(t, 31), v) }
+	for v in c.fs { t = wrapping_add(wrapping_mul(t, 31), int(v)) }
+	for v in c.bs { t = wrapping_add(wrapping_mul(t, 31), int(v)) }
+	for v in c.ps {
+		t = wrapping_mul(t, 31)
+		if v { t = wrapping_add(t, 1) }
+	}
+	println(c.which, c.from, c.to, c.step, t, lines(failed + \"-\")[0])
+}
+"
+
+fn function(k int) str {
+	// The shape that every pass takes: one step, one index, all checks settled by the first line.
+	easy := chance(0.5)
+	index := pick(["i", "i", "i", "i", "i + ${pick([1, 2, 8])}", "i - ${pick([1, 2, 8])}", "i * 2", "step + i", "wrapping_add(i, ${pick([1, 9223372036854775807, -9223372036854775807])})"])
+	if easy { index = "i" }
+	body := make([]str, 0)
+	for _ in 0..pick([1, 1, 2, 2, 3]) {
+		x := "i"
+		if chance(0.8) { x = index }
+		append(body, pick(["t += xs[${x}]", "t += xs[${x}]", "fs[${x}] = 1.0", "xs[${x}] = 3", "xs[${x}] = i & 7", "if xs[${x}] > 4 { n += 1 }", "bs[${x}] = 7", "if bs[${x}] == 3 { n += 1 }", "ps[${x}] = true", "t += int(bs[${x}])", "if ps[${x}] { break }", "if bs[${x}] > 200 { return i }", "if xs[${x}] < lo { lo = xs[i] }", replace("if bs[${x}] == 3 { on = false } else if !on { on = true n += 1 }", " n +=", "\n\t\t\tn +="), "ys[${x}] = xs[i] + 1", "fs[${x}] = fs[i] * 0.5"]))
+	}
+	guard := pick(["", "", "\tif to > len(xs) { return -7 }\n", "\tif to > len(xs) || from < 0 { return -7 }\n", "\tif from >= len(xs) { return -7 }\n", "\tif from < 0 { return -7 }\n"])
+	if easy { guard = pick(["\tif to > len(xs) || from < 0 { return -7 }\n", "\tif to > len(xs) || from <= 0 { return -7 }\n"]) }
+	// The turns of a loop without a use of its index are counted, so that it ends.
+	put(body, between(0, len(body) + 1), either(chance(0.4) && !easy, pick(["turns += 1\n\t\tif turns > 3000 { break }", "if i > 5000 || i < -5000 { t += xs[i] }"]), "t += xs[i] & 3"))
+	if easy && chance(0.6) { body = body[..1] }
+	up := chance(0.7) || easy
+	end := pick(["to", "0", "max(to, 0)", "to + 1"])
+	if up { end = pick(["to", "to", "to", "min(to, len(xs))", "len(xs)", "to - 1", "to + 1"]) }
+	step := pick(["1", "1", "1", "2", "3", "step", "64", "4611686018427387904"])
+	kind := between(0, 3 + 1)
+	if easy {
+		end = pick(["to", "to", "to", "min(to, len(xs))"])
+		step = pick(["1", "1", "1", "2"])
+		kind = pick([0, 1, 2, 2])
+	}
+	s := "fn f${k}(xs []int, ys []int, fs []float, bs []byte, ps []bool, from int, to int, step int, out []int) int {\n${guard}"
+	s += "\tt := 0\n\tn := 0\n\tlo := 1000\n\ton := false\n\tturns := 0\n"
+	inner := join(map(body, b => "\t\t${b}\n"), "")
+	if up && kind == 0 {
+		s += "\tfor i in from..${end} {\n${inner}\t}\n"
+	} else if kind == 1 {
+		s += "\ti := from\n\twhile true {\n${inner}\t\ti ${either(up, "+", "-")}= ${step}\n\t\tif i ${either(up, pick([">=", ">", "=="]), pick(["<", "<="]))} ${end} { break }\n\t}\n"
+	} else {
+		s += "\ti := from\n\twhile i ${either(up, pick(["<", "<", "<", "<=", "!="]), pick([">", ">=", ">="]))} ${end} {\n${inner}\t\ti ${either(up, "+", "-")}= ${step}\n\t}\n"
+		s += "\tappend(out, i)\n"
+	}
+	return s + "\tfor v in [t, n, lo, turns] { append(out, v) }\n\tif on { append(out, 1) }\n\treturn t\n}"
+}
+
+fn program(cases int) str {
+	calls := join(map(upto(cases), k => "\tif c.which == ${k} { append(c.out, f${k}(c.xs, c.ys, c.fs, c.bs, c.ps, c.from, c.to, c.step, c.out)) }"), "\n")
+	near := "[0, 1, 2, 5, -1, -2, 9, 40, 99, 100, 101, 1 << 31, -(1 << 31), 1 << 61, 1 << 62, (1 << 62) + 5, -(1 << 62), least, least + 1, least + 2, least + 40, most, most - 1, most - 2, most - 40]"
+	return HEAD + "\n" + join(map(upto(cases), k => function(k)), "\n\n") + "\n\nfn one(c Call) int {\n" + calls + "
+	return 0
+}
+
+fn main() {
+	most := 9223372036854775807
+	least := -most - 1
+	ends := ${near}
+	s := ${between(1, 99999 + 1)}
+	for which in 0..${cases} {
+		for turn in 0..160 {
+			s = (s * 1103515245 + 12345) % 2147483648
+			from := ends[s / 64 % len(ends)]
+			to := ends[s / 4096 % len(ends)]
+			if turn % 3 == 0 { from = turn % 12 }
+			if turn % 5 == 0 { to = 100 - turn % 12 }
+			c := Call{which: which, from: from, to: to, step: [1, 2, 7, -1, 3, most, least, 1 << 61][s / 1024 % 8], xs: count(100), ys: count(100), fs: map(count(100), x => float(x)), bs: map(count(100), x => byte(x)), ps: make([]bool, 100)}
+			if turn % 7 == 0 { c.ys = c.xs }
+			show(c, __try(one, c))
+		}
+	}
+}
+"
+}

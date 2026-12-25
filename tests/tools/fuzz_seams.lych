@@ -1,0 +1,39 @@
+// The seams of loops over bytes with vectors: the copy for the first turns, the vectors, the turns that are left.
+//
+//     lychee run tests/tools/fuzz_seams.lych
+//
+// Runs the loops of seams.lych. The results of the plain compiler (LYCHEE_OPT=0) are those of all
+// others: with vectors, with SSE2 only, with every loop as the pass made it (`proof` leaves the
+// check out), without vectors. LYCHEE names the compiler.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/fs"
+
+const WAYS = ["", "avx", "proof", "avx,proof", "bytes", "strides,unroll,states"]
+
+fn results(dir str, opt str) ![]str {
+	r := start(ready(Native(opt), "tests/tools/seams_run.lych", dir + "/seams", false)?, [], 600)?
+	if r.code != 0 { fail "LYCHEE_OPT=${opt}: exit code ${r.code}\n${r.err}" }
+	return lines(r.out)
+}
+
+fn main() ! {
+	dir := make_temp_dir()?
+	want := results(dir, "0")?
+	bad := 0
+	for opt in WAYS {
+		got := results(dir, opt)?
+		wrong := make([]str, 0)
+		for k in 0..min(len(got), len(want)) {
+			if got[k] != want[k] { append(wrong, split(want[k], " ")[0]) }
+		}
+		if len(got) == len(want) && len(wrong) == 0 { continue }
+		bad += 1
+		println("LYCHEE_OPT=${opt}: ${len(got)} lines of ${len(want)}, wrong in loops ${join(wrong, " ")}")
+	}
+	delete_tree(dir)?
+	calls := sum(map(want, l => parse_int(split(l, " ")[3]) or 0))
+	println("${len(want)} loops, ${calls} calls in ${len(WAYS)} ways: ${either(bad == 0, "all the same", "${bad} ways differ")}")
+	if bad > 0 { exit(1) }
+}

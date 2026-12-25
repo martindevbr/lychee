@@ -1,0 +1,40 @@
+// Random float programs, native against the interpreter (LYCHEE_INTERP=1).
+//
+//     lychee run tests/tools/fuzz_floats.lych [--seed N] [--programs N] [--against wasm|chip|board|arm]
+//
+// The interpreter runs the same intermediate form without machine registers, so a wrong
+// register, a lost spill or a comparison with the operands exchanged shows as a difference.
+// The functions keep more floats alive than there are registers, call other functions in the
+// middle, mix ints in, and meet infinities and NaN.
+import "../../tools/kit.lych"
+import "floats_program.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { seed ?int  programs ?int  against ?str }
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_floats [--seed N] [--programs N] [--against wasm|chip|board|arm]")
+	seeded(o.seed)
+	other := Against{way: Interp("1"), words: "in both"}
+	if a := o.against { other = against(a)? }
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := o.programs or 100
+	floats := 0
+	nans := 0
+	for _ in 0..count {
+		src := program(10)
+		write_file(path, src)?
+		x := start(ready(Native(""), path, dir + "/a", false)?, [], 60)?
+		b := ready(other.way, path, dir + "/b", false)?
+		y := start(b, [], 600)?
+		if !same(x, y, b.joined) { fail "DIFFERENT: program in ${keep_program("fuzz_floats", src)?}: ${difference(x, y)}" }
+		floats += len(lines(x.out))
+		nans += len(split(lower(x.out), "nan")) - 1
+	}
+	delete_tree(dir)?
+	println("${count} programs, ${floats} lines of floats (${nans} NaN): the same ${other.words}")
+}

@@ -1,0 +1,181 @@
+=== SHA-256
+show(sha256(secret(200)))
+
+=== SHA-384 and SHA-512
+show(sha384(secret(200)))
+show(sha512(secret(300)))
+
+=== HMAC
+show(hmac_sha256(secret(32), msg))
+show(hmac_sha256(secret(100), msg))
+show(hmac_sha384(secret(48), msg))
+show(hmac_sha512(secret(64), msg))
+
+=== HKDF
+prk := hkdf_extract(secret(32), secret(32))
+show(hkdf_expand(prk, [1, 2], 80))
+
+=== PBKDF2
+show(pbkdf2_sha256(secret(20), msg, 3, 40))
+
+=== ChaCha20 and Poly1305
+show(chacha20(secret(32), nonce, 1, secret(200)))
+show(poly1305(secret(32), secret(77)))
+
+=== ChaCha20-Poly1305
+k := secret(32)
+for n in [0, 1, 63, 64, 200] { chacha20_poly1305_open(k, nonce, msg, show(chacha20_poly1305_seal(k, nonce, msg, secret(n))))? }
+
+=== AES-128-GCM
+k := secret(16)
+for n in [0, 1, 63, 64, 200] { aes_gcm_open(k, nonce, msg, show(aes_gcm_seal(k, nonce, msg, secret(n))))? }
+
+=== AES-256-GCM
+aes_gcm_open(secret(32), nonce, msg, show(aes_gcm_seal(secret(32), nonce, msg, secret(50))))?
+
+=== X25519
+k := secret(32)
+pub := show(x25519_base(k))
+show(x25519(k, pub))
+
+=== comparing
+a := secret(32)
+assert same_bytes(a, secret(32))
+assert !same_bytes(a, secret(31))
+assert same_text(str(a), str(secret(32)))
+
+=== TLS keys and records
+import "std/http"
+---
+t := TlsState{on: true, host: "x", suite: 0x1303, enc: make([]byte, 0), hs: make([]byte, 0)}
+fds := make([]int, 1)
+__syscall(53, 1, 1, 0, __buf(__addr(fds)), 0, 0)
+for suite in [0x1301, 0x1303] {
+	t.suite = suite
+	master := hkdf_extract(secret(32), x25519(secret(32), msg[..32]))
+	__tls_keys(t, __tls_label(master, "s ap traffic", sha256(msg), 32), true)
+	__tls_keys(t, __tls_label(master, "s ap traffic", sha256(msg), 32), false)
+	__tls_write(t, fds[0] >> 32, 23, secret(100))
+	t.enc = make([]byte, 0)
+	t.epos = 0
+	assert __tls_next(t, fds[0] & 0xFFFFFFFF) == 23
+}
+
+=== ECDSA signatures
+for curve in ["P-256", "P-384"] {
+	c := __curve(curve)
+	k := __ld(c + 8)
+	tab := __comb(curve)
+	n := __bn(secret(k * 8), k)
+	acc := make([]int, 3 * k)
+	__ec_base(c, tab, __wp(n), __wp(acc))
+	zi := __mont_inv(c, acc[2 * k..])
+	x := make([]int, k)
+	__mont_mul(__wp(x), __wp(acc), __wp(zi), c)
+	q := __c_q(c)
+	ni := __mont_inv(q, n)
+	__mont_mul(__wp(x), __wp(x), __wp(ni), q)
+	__mod_add(__wp(x), __wp(x), __wp(ni), q)
+	__mod_sub(__wp(x), __wp(x), __wp(ni), q)
+	x[0] = x[0] ^ __in_range(n, __m_n(q))
+	show(__bn_bytes(x, k * 8))
+}
+
+=== ECDH
+for curve in ["P-256", "P-384"] {
+	c := __curve(curve)
+	k := __ld(c + 8)
+	p := make([]int, 3 * k)
+	peer := make([]byte, k * 8)
+	peer[k * 8 - 1] = 9
+	assert __ec_point(c, ecdsa_public(curve, peer)?, __wp(p))
+	n := __bn(secret(k * 8), k)
+	acc := make([]int, 3 * k)
+	__ec_times(c, __wp(p), __wp(n), __wp(acc))
+	zi := __mont_inv(c, acc[2 * k..])
+	x := make([]int, k)
+	__mont_mul(__wp(x), __wp(acc), __wp(zi), c)
+	show(__bn_bytes(x, k * 8))
+}
+
+=== RSA signatures, but for the check at their end, which sees public numbers
+import "std/x509"
+const RSA = (the key of tests/crypto.lych)
+---
+key := pem_rsa_key(RSA)? or RsaKey{}
+for part in [key.p, key.q, key.dp, key.dq, key.qi] { hide(part) }
+__syscall(9001, __wp(key.mp) + 40, 24 * key.k, 0, 0, 0, 0)
+__syscall(9001, __wp(key.mq) + 40, 24 * key.k, 0, 0, 0, 0)
+__syscall(9001, __wp(key.mp), 8, 0, 0, 0, 0)
+__syscall(9001, __wp(key.mq), 8, 0, 0, 0, 0)
+em := make([]byte, 256, 7)
+show(__rsa_private(key, em))
+
+=== TLS server keys and records
+import "std/tls13"
+---
+for suite in [0x1301, 0x1303] {
+	t := __ts_new()
+	__st(t + 8, suite)
+	__st(t, 1)
+	traffic := secret(32)
+	__ts_keys(t, __TS_W, traffic)
+	__ts_keys(t, __TS_R, traffic)
+	data := secret(100)
+	q := __ts_room(t)
+	__ts_seal(t, q, 23, __buf(__addr(data)), 100)
+	tag := make([]byte, 16)
+	__ts_crypt(t, __TS_R, q, q + 5, 101, __buf(__addr(tag)), false)
+	assert same_bytes(tag, __ts_bytes(q + 106, 16))
+	__ts_update(t, __TS_W)
+	__ts_free(t)
+}
+
+=== planted: a branch -> a branch
+k := secret(4)
+if k[1] == 7 { println(1) }
+
+=== planted: a table -> the address of a read
+k := secret(4)
+xs := make([]int, 256)
+p := __buf(__addr(xs)) + int(k[0]) * 8
+println(__ld(p))
+
+=== planted: a sum of many -> a branch
+k := secret(4)
+n := 0
+for b in k { n = n * 3 ^ b }
+m := [n, 1]
+if m[0] > 5 { println(1) }
+
+=== planted: a division -> a division
+k := secret(4)
+println(int(k[0]) / len(msg))
+
+=== planted: an early end -> a branch
+a := secret(32)
+assert a == show(secret(32))
+
+=== planted: a secret text compared as any other -> a branch
+a := str(secret(5))
+assert a == str(secret(5))
+
+=== planted: a secret text as the key of a map -> the address of a read
+m := make(map[str]int)
+m[str(secret(5))] = 1
+
+=== planted: a piece of a secret text -> a branch
+s := str(secret(20))[3..8]
+if s[0] == 7 { println(1) }
+
+=== planted: a masked read at a secret place -> a secret decides
+k := secret(4)
+p := __raw(32)
+println(__tail_up(p + int(k[0]) % 4 * 8, 3))
+
+=== scrypt reads memory by the password (RFC 7914 is made so) -> the address
+show(scrypt(secret(8), nonce, 16, 1, 1, 32))
+
+=== the arithmetic of signature checks is for public numbers -> a branch
+g := hex_decode("046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")?
+ecdsa_verify("P-256", g, secret(32), [0x30, 6, 2, 1, 1, 2, 1, 1])

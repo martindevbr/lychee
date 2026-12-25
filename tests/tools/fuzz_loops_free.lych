@@ -1,0 +1,259 @@
+// Free loops: functions with the loops that a person might write, made from the language downwards
+// and not from what the vector passes expect, run on many inputs under several settings of the
+// optimizer. Everything is compared: every variable after the loop (all of them, and one alone, so
+// that the others are unread), every list, also as a stop left it, and every message.
+//
+//     lychee run tests/tools/fuzz_loops_free.lych LYCHEE [--seeds 40] [--start 1] [--functions 12]
+//            [--cases 150] [--jobs 2] [--minutes M] [--settings NAME,NAME] [--dir target/free]
+//            [--stop] [--no-reduce] [--source SEED]
+//
+// Settings: base (as released), sse (what every x86-64 processor has), words (no vectors over bytes),
+// plain (none at all), and raw and rawsse, the first two without the check of each loop in the
+// compiler (compiler/proof); each is compared with none (LYCHEE_OPT=0). Six times as many functions
+// are made as asked for, and those kept in which a vector pass took a loop, with a tenth of the
+// others. A difference is made smaller, and written to a file with the lists before the call and what
+// came out. Lists do not end where memory does: a read behind their end is for fuzz_bytes.lych to find.
+import "../../tools/kit.lych"
+import "free_source.lych"
+import "free_words.lych"
+import "std/args"
+import "std/fs"
+import "std/regex"
+
+const SETTINGS = ["none 0", "base ", "words bytes", "sse avx", "plain vectors,bytes", "raw proof", "rawsse avx,proof"]
+
+struct Opts {
+	lychee str
+	seeds ?int
+	start ?int
+	functions ?int
+	cases ?int
+	jobs ?int
+	minutes ?float
+	settings ?str
+	dir ?str
+	stop bool
+	no_reduce bool
+	// Only prints the program of this seed.
+	source ?int
+}
+
+struct Run { lychee str  dir str  settings []str  functions int  cases int  until int }
+
+// name: a function, or what is wrong with the whole program.
+struct Found { setting str  name str }
+
+// What a program gave; late: it was not started any more.
+struct Result { seed int  functions int  calls int  stops int  took int  found []Found  late bool }
+
+struct Built { exe str  why str }
+
+fn opt_of(setting str) !str {
+	for s in SETTINGS { if starts_with(s, setting + " ") { return s[len(setting) + 1..] } }
+	fail "no setting is called ${setting}"
+}
+
+fn build(r Run, src str, tag str, setting str) !Built {
+	path := "${r.dir}/${tag}.lych"
+	write_file(path, src)?
+	exe := "${r.dir}/${tag}_${setting}.exe"
+	b := run_within(120, [r.lychee, "build", path, "-o", exe], RunOptions{env: vars({"LYCHEE_OPT": opt_of(setting)?})})?
+	if b.code != 0 { return Built{why: b.out + b.err} }
+	if os_name() == "linux" { chmod(exe, 493)? }
+	return Built{exe: exe}
+}
+
+// What it prints, or none when it does not end.
+fn output(exe str, words []str, seconds int) !?str {
+	cmd := [exe]
+	append(cmd, words...)
+	r := run_for(seconds, cmd, RunOptions{})?
+	if r.timed_out { return none }
+	if r.code != 0 { return "${r.out}${r.err}exit ${r.code}" }
+	return r.out + r.err
+}
+
+// The functions with a loop that a vector pass took, whether or not the check in the compiler left it
+// its vectors, and a tenth of the others.
+fn choose(r Run, fs []Made, tag str, res Result) ![]Made {
+	path := "${r.dir}/${tag}.lych"
+	write_file(path, source(fs, r.cases)?)?
+	o := run_within(120, [r.lychee, "opt", path], RunOptions{env: vars({"LYCHEE_OPT": "proof"})})?
+	name := regex_compile("^r?(f\\d+)_\\d+\\(")?
+	took := make(map[str]bool)
+	for f in split("\n" + o.out, "\nfn ") {
+		if !contains(f, "\n    vectors 0:") { continue }
+		if m := regex_find(name, f) { took[m.groups[0]] = true }
+	}
+	res.took = len(took)
+	out := make([]Made, 0)
+	for k, m in fs { if has(took, m.f.name) || k % 10 == 0 { append(out, m) } }
+	return out
+}
+
+fn one_seed(r Run, seed int) !Result {
+	res := Result{seed: seed}
+	tag := "s${seed}"
+	fs := choose(r, random_functions(seed, r.functions * 6), tag, res)?
+	src := source(fs, r.cases)?
+	plain := build(r, src, tag, "none")?
+	if plain.exe == "" {
+		append(res.found, Found{setting: "compile", name: plain.why[..min(2000, len(plain.why))]})
+		return res
+	}
+	want := output(plain.exe, [], 60)? or ""
+	if want == "" {
+		// A function that never ends: leave it out.
+		good := make([]Made, 0)
+		for m in fs { if output(plain.exe, ["${m.f.name}_0"], 5)? != none { append(good, m) } }
+		fs = good
+		src = source(fs, r.cases)?
+		plain = build(r, src, tag, "none")?
+		want = output(plain.exe, [], 60)? or ""
+		if want == "" { return res }
+	}
+	res.functions = len(fs)
+	for l in lines(want) {
+		w := split(l, " ")
+		if len(w) == 3 {
+			res.calls += r.cases
+			res.stops += parse_int(w[2]) or 0
+		}
+	}
+	for s in r.settings {
+		b := build(r, src, tag, s)?
+		if b.exe == "" {
+			append(res.found, Found{setting: s, name: "compile: ${b.why[..min(500, len(b.why))]}"})
+			continue
+		}
+		got := output(b.exe, [], 120)? or ""
+		if got == "" { append(res.found, Found{setting: s, name: "timeout"}) } else if got != want {
+			bad := differing(want, got)
+			append(res.found, map(bad, l => Found{setting: s, name: split(l, " ")[0]})...)
+			if len(bad) == 0 { append(res.found, Found{setting: s, name: "crash ${got[max(0, len(got) - 300)..]}"}) }
+		}
+		delete_file(b.exe)?
+	}
+	delete_file(plain.exe)?
+	return res
+}
+
+// The lines of the first text that are others in the second.
+fn differing(a str, b str) []str {
+	y := lines(b)
+	out := make([]str, 0)
+	for k, l in lines(a) { if k < len(y) && y[k] != l { append(out, l) } }
+	return out
+}
+
+fn work(r Run, seeds chan int, out chan Result) {
+	while true {
+		seed := recv(seeds) or 0
+		if seed == 0 { return }
+		if r.until > 0 && time_ms() > r.until {
+			send(out, Result{seed: seed, late: true})
+			continue
+		}
+		send(out, one_seed(r, seed) catch e { Result{seed: seed, found: [Found{setting: "tool", name: e}]} })
+	}
+}
+
+// Whether the function alone, with this body, still gives something else under the setting.
+fn still(r Run, m Made, body []St, tag str, setting str) !bool {
+	f := Fn{name: m.f.name, limit: m.f.limit, base: m.f.base, body: body}
+	src := source([Made{f: f, rets: m.rets, at: m.at}], r.cases)?
+	a := build(r, src, tag, "none")?
+	b := build(r, src, tag, setting)?
+	if a.exe == "" { return false }
+	if b.exe == "" { return true }
+	want := output(a.exe, [], 20)? or ""
+	got := output(b.exe, [], 40)? or ""
+	return want != "" && got != "" && want != got
+}
+
+// The smallest function that still shows the difference, the lists before the call, and both results.
+fn reduce(r Run, seed int, setting str, name str) !str {
+	at := parse_int(split(name, "_")[1])?
+	m := filter(random_functions(seed, r.functions * 6), x => x.f.name == split(name, "_")[0])[0]
+	m = Made{f: m.f, rets: [m.rets[at]], at: at}
+	tag := "r${seed}_${name}_${setting}"
+	if !still(r, m, m.f.body, tag, setting)? { return "" }
+	again := true
+	while again {
+		again = false
+		for body in smaller(m.f.body) {
+			if still(r, m, body, tag, setting)? {
+				m.f.body = body
+				again = true
+				break
+			}
+		}
+	}
+	src := source([m], r.cases)?
+	a := build(r, src, tag, "none")?.exe
+	b := build(r, src, tag, setting)?.exe
+	each := differing(output(a, [name, "all"], 60)? or "", output(b, [name, "all"], 60)? or "")
+	case := split((first(each) or "0"), " ")[0]
+	p := output(a, [name, case], 60)? or ""
+	q := lines(output(b, [name, case], 60)? or "")
+	before := output(a, [name, case, "before"], 60)? or ""
+	note := ["${setting} seed ${seed} ${name} case ${case}", function(name, m.f.body, m.rets[0]), "", "-- before", before[..max(0, len(before) - len(p))]]
+	for k, l in lines(p) { if k < len(q) && q[k] != l { append(note, "-- wanted ${l}\n-- got    ${q[k]}") } }
+	return join(note, "\n") + "\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_loops_free LYCHEE [--seeds N] [--start N] [--functions N] [--cases N] [--jobs N] [--minutes M] [--settings A,B] [--dir DIR] [--stop] [--no-reduce] [--source SEED]")
+	functions := o.functions or 12
+	cases := o.cases or 150
+	if seed := o.source {
+		println(source(random_functions(seed, functions * 6), cases)?)
+		return
+	}
+	r := Run{lychee: full_path(o.lychee)?, dir: o.dir or "target/free", settings: split(o.settings or "base,sse", ","), functions: functions, cases: cases}
+	for s in r.settings { opt_of(s)? }
+	began := time_ms()
+	if m := o.minutes { r.until = began + int(m * 60000.0) }
+	make_dir(r.dir)?
+	r.dir = full_path(r.dir)?
+	start := o.start or 1
+	count := o.seeds or 40
+	seeds := make(chan int)
+	for k in 0..count { send(seeds, start + k) }
+	close(seeds)
+	out := make(chan Result)
+	for _ in 0..(o.jobs or 2) { spawn(work, r, seeds, out) }
+	sum := Result{}
+	done := 0
+	bad := 0
+	seconds := () => (time_ms() - began) / 1000
+	plain_name := regex_compile("^f\\d+_\\d+$")?
+	for _ in 0..count {
+		if o.stop && bad > 0 { break }
+		x := recv(out)?
+		if x.late { continue }
+		done += 1
+		sum.functions += x.functions
+		sum.calls += x.calls
+		sum.stops += x.stops
+		sum.took += x.took
+		seen := make(map[str]bool)
+		for f in x.found {
+			bad += 1
+			println("seed ${x.seed} ${f.setting}: ${f.name}  (${seconds()} s, ${done} programs)")
+			own := split(f.name, "_")[0]
+			if o.no_reduce || !regex_match(plain_name, f.name) || has(seen, own) { continue }
+			seen[own] = true
+			note := reduce(r, x.seed, f.setting, f.name)?
+			if note != "" {
+				write_file("${r.dir}/found_${x.seed}_${f.name}_${f.setting}.txt", note)?
+				println(note)
+			}
+		}
+		if done % 50 == 0 { println("${done} programs, ${sum.functions} functions, ${sum.calls} calls, ${sum.stops} stops, ${sum.took} functions with vectors, ${seconds()} s") }
+		flush()
+	}
+	println("${done} programs, ${sum.functions} functions, ${sum.calls} calls, ${sum.stops} stops, ${sum.took} functions with vectors, ${seconds()} s; ${bad} differences")
+	if sum.took == 0 { fail "no loop was taken by a vector pass: nothing was tested" }
+	if bad > 0 { exit(1) }
+}

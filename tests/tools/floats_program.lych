@@ -1,0 +1,98 @@
+// Random programs over floats, for fuzz_floats.lych: more of them alive than there are registers.
+import "gen.lych"
+
+const HEAD = "struct P {
+	x float
+	y float
+	n int
+}
+fn mix(a float, b float, n int) float {
+	if n > 2 { return a * 0.5 + b }
+	return b - a * float(n)
+}
+fn many(a float, b float, c float, d float, e float, f float) float { return a - b * c + d / (1.5 + e * e) - f }
+fn deep(n int, a float) float {
+	if n <= 0 { return a }
+	b := a * 1.25 - 3.0
+	c := deep(n - 1, b * 0.5)
+	return c + b - a
+}
+fn may(a float) !float {
+	if a > 50.0 { fail \"big\" }
+	return a + 1.0
+}
+"
+
+fn expr(fs []str, ns []str, d int) str {
+	k := random(16)
+	if d > 3 || k < 4 { return pick(fs) }
+	if k == 4 { return pick(["0.0", "1.0", "-1.5", "0.1", "1e300", "3.25", "-0.0", "1e-300"]) }
+	if k < 11 { return "(${expr(fs, ns, d + 1)} ${pick(["+", "-", "*", "/", "+", "-", "*"])} ${expr(fs, ns, d + 1)})" }
+	if k == 11 { return "sqrt(${expr(fs, ns, d + 1)})" }
+	if k == 12 { return "(-${pick(fs)})" }
+	if k == 13 { return "float(${pick(ns)})" }
+	if k == 14 {
+		return pick(["mix(${expr(fs, ns, d + 1)}, ${pick(fs)}, ${pick(ns)})", "p.${pick(["x", "y"])}", "xs[${pick(ns)} & 7]", "deep(${pick(ns)} & 3, ${pick(fs)})", "(may(${pick(fs)}) or ${pick(fs)})"])
+	}
+	return "many(" + join(map(upto(6), _ => expr(fs, ns, d + 2)), ", ") + ")"
+}
+
+fn stmts(fs []str, ns []str, ind int, depth int, out []str) {
+	t := repeat("\t", ind)
+	for _ in 0..between(2, 6) {
+		k := random(13)
+		a := pick(fs)
+		if k < 5 {
+			append(out, "${t}${a} = ${expr(fs, ns, 0)}")
+		} else if k == 5 {
+			append(out, "${t}${a} ${pick(["+=", "-=", "*="])} ${expr(fs, ns, 2)}")
+		} else if k == 6 {
+			append(out, "${t}${pick(["p.x", "p.y", "xs[${pick(ns)} & 7]"])} = ${expr(fs, ns, 1)}")
+		} else if k == 7 {
+			append(out, "${t}if ${a} > -1000000.0 && ${a} < 1000000.0 { k = (k + int(${a})) & 1023 }")
+		} else if k < 10 {
+			append(out, "${t}if ${expr(fs, ns, 2)} ${pick(["<", "<=", ">", ">=", "==", "!="])} ${expr(fs, ns, 2)} {")
+			if depth < 3 { stmts(fs, ns, ind + 1, depth + 1, out) } else { append(out, "${t}\tk = k ^ 5") }
+			if chance(0.5) {
+				append(out, "${t}} else {")
+				append(out, "${t}\t${pick(fs)} = ${pick(fs)}")
+			}
+			append(out, t + "}")
+		} else if k == 10 && depth < 2 {
+			v := "i${ind}"
+			append(out, "${t}for ${v} in 0..${between(1, 6)} {")
+			stmts(fs, plus(ns, [v]), ind + 1, depth + 1, out)
+			append(out, t + "}")
+		} else if k == 11 {
+			b := pick(fs)
+			append(out, "${t}${a} = ${b}")
+		} else {
+			append(out, "${t}b${ind}${len(out)} := ${a} ${pick(["<", ">=", "=="])} ${pick(fs)}\n${t}if b${ind}${len(out)} { k += 1 }")
+		}
+	}
+}
+
+fn program(n int) str {
+	src := [HEAD]
+	for f in 0..n {
+		nf := pick([3, 6, 18, 24])
+		fs := map(upto(nf), i => "f${i}")
+		out := make([]str, 0)
+		for i, v in fs {
+			append(out, "\t${v} := ${pick(["a", "b", "a * 0.5", "b + 1.0", str(float(between(-40, 40)) / 4.0), "float(k)"])}")
+		}
+		stmts(fs, ["k", "3"], 1, 0, out)
+		stmts(fs, ["k", "1"], 1, 0, out)
+		append(out, "\tprintln(k, p.x, p.y, xs[0], xs[3])")
+		append(out, "\tprintln(" + join(fs, ", ") + ")")
+		append(src, "fn t${f}(a float, k0 int, b float) {
+	k := k0
+	p := P{x: a, y: b, n: 1}
+	xs := make([]float, 8, a)
+" + join(out, "\n") + "\n}\n")
+	}
+	calls := make([]str, 0)
+	for f in 0..n { append(calls, "\tt${f}(1.5, 3, -2.25)\n\tt${f}(0.0, 0, 1e200)\n\tt${f}(100.0, 7, 0.3)\n") }
+	append(src, "fn main() {\n" + join(calls, "") + "}\n")
+	return join(src, "")
+}

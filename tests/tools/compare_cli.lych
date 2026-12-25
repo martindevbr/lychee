@@ -111,7 +111,7 @@ fn all_cases(lyc str, c Cases, only str, more bool) !map[str]str {
 	}
 	if only == "" || only == "mcp" {
 		fresh(work, c.files, tree(work)?)?
-		r := run([lyc, "mcp"], RunOptions{dir: work, input: join(c.mcp, "\n") + "\n", env: vars(nothing), timeout: 300000})?
+		r := run_for(300, [lyc, "mcp"], RunOptions{dir: work, input: join(c.mcp, "\n") + "\n", env: vars(nothing)})?
 		// The directory of a program given as text is in its messages, with a name made up each time.
 		answers := split(regex_replace(regex_compile("[^ \"\\n]*lychee-mcp-[0-9-]+(\\\\\\\\|/)")?, r.out, "(temp)/"), "\n")
 		put(d, "mcp: ${len(c.mcp)} messages, exit code and files", Step{code: r.code, out: str(len(answers)), err: r.err, files: tree(work)?})?

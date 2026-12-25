@@ -1,0 +1,317 @@
+// Random programs over lists of objects, for fuzz_refs.lych.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "std/fs"
+
+struct Gen {
+	k int
+	// Locals of the types B and E, and those that may be assigned to.
+	bs []str
+	es []str
+	own []str
+	// A local that a literal captures cannot be assigned to: h is one or the other.
+	captures bool
+}
+
+fn lst(g Gen) str {
+	return pick(["a", "a", "b", "h.xs"])
+}
+
+fn name(g Gen, p str) str {
+	g.k += 1
+	return "${p}${g.k}"
+}
+
+// An expression of type N read from somewhere.
+fn value(g Gen, ns []str) str {
+	n := pick(ns)
+	b := pick(g.bs)
+	e := pick(g.es)
+	return pick([n, n, "h.top", "${b}.id", "bottom(${b}).id", "inner(${e}, ${n})", "node(${random(60)})", "(h.last or ${n})", "(maybe(${n}) or ${b}.id)", "two(${n}, h.top)[${random(2)}]"])
+}
+
+// A statement about fields, chains, enums and last uses.
+fn more(g Gen, ns []str, ind int, out []str) {
+	t := repeat("\t", ind)
+	n := pick(ns)
+	l := lst(g)
+	b := pick(g.bs)
+	e := pick(g.es)
+	k := random(38)
+	if k < 2 {
+		v := name(g, "n")
+		append(out, "${t}${v} := ${value(g, ns)}")
+		append(ns, v)
+	} else if k == 2 {
+		v := name(g, "b")
+		append(out, "${t}${v} := ${pick(["wrap(${value(g, ns)})", "over(${value(g, ns)}, ${b})", "bottom(${b})", b, "(${b}.up or ${b})", "(${b}.low or wrap(${n}))", "B{id: ${n}, low: ${b}, up: none}"])}")
+		append(g.bs, v)
+	} else if k == 3 {
+		v := name(g, "e")
+		append(out, "${t}${v} := ${pick(["One(${value(g, ns)})", "Two(${e}, ${value(g, ns)}, ${pick(g.es)})", "turned(${e})", "left(${e})", e])}")
+		append(g.es, v)
+	} else if k == 4 {
+		append(out, "${t}h.top = ${value(g, ns)}")
+	} else if k == 5 {
+		append(out, "${t}${b}.up = ${pick(["none", "wrap(${value(g, ns)})", "${b}.low"])}")
+	} else if k == 6 {
+		append(out, "${t}println(usurp(${pick(["h.top", "h.top", n, "${b}.id"])}, h))")
+	} else if k == 7 {
+		append(out, "${t}if len(${l}) > 0 { println(gone(${l}[${random(5)} % len(${l})], ${pick([l, "a", "b"])})) }")
+	} else if k == 8 {
+		c := pick(g.bs)
+		u := name(g, "u")
+		append(out, "${t}if ${u} := ${b}.${pick(["up", "up", "low"])} {")
+		append(out, "${t}\tprintln(${pick(["shed(${u}, ${c})", "both(${u}.id, ${chr(34)}\${drop_up(${c})}${chr(34)})", "walk(${u})", "hang(${c}, 3)"])}, ${u}.id.name)")
+		append(g.bs, u)
+		if ind < 4 { stmts(g, ns, [], ind + 1, out) }
+		pop(g.bs)
+		append(out, "${t}\tprintln(${u}.id.v)\n${t}}")
+	} else if k == 9 {
+		append(out, "${t}println(walk(${b}), depth(${b}))")
+	} else if k == 10 {
+		append(out, "${t}println(strip(${b}))")
+	} else if k == 11 {
+		x := name(g, "l")
+		y := name(g, "m")
+		z := name(g, "r")
+		append(out, "${t}match ${pick([e, e, "turned(${e})", "left(${e})"])} {\n${t}\tTwo(${x}, ${y}, ${z}) {")
+		append(g.es, [x, z]...)
+		if ind < 4 { stmts(g, plus(ns, [y]), [], ind + 1, out) }
+		pop(g.es)
+		pop(g.es)
+		append(out, "${t}\t\tprintln(tell(${x}), ${y}.name)\n${t}\t}")
+		append(out, "${t}\tOne(${y}) {\n${t}\t\tappend(${l}, ${y})\n${t}\t}\n${t}\tNil { }\n${t}}")
+	} else if k == 12 {
+		append(out, "${t}println(tell(${e}), tell(turned(${e})))")
+	} else if k == 13 {
+		// A last use, straight, in a branch, and in a condition that may not be reached.
+		v := name(g, "n")
+		append(out, "${t}${v} := ${value(g, ns)}")
+		append(out, t + pick(["append(${l}, ${v})", "h.top = ${v}", "if len(${l}) % 2 == 0 { append(${l}, ${v}) }", "if ${n}.v > 20 && len(two(${v}, ${v})) == 2 { println(1) }", "println(len(two(${n}, h.last or ${v})))", "h.last = ${v}", "for q in 0..2 { append(${l}, ${v}) }"]))
+	} else if k == 14 {
+		v := name(g, "i")
+		append(out, "${t}${v} := 0\n${t}while ${v} < 3 {\n${t}\tk${v} := ${value(g, ns)}\n${t}\tappend(${l}, k${v})\n${t}\t${v} += 1\n${t}}")
+	} else if k == 15 {
+		v := name(g, "c")
+		append(out, "${t}${v} := ${b}.${pick(["up", "low"])}")
+		append(out, "${t}${pick(["${b}.up = none", "hang(${b}, 5)", "h.top = ${n}"])}")
+		append(out, "${t}if x${v} := ${v} { println(x${v}.id.name, walk(x${v})) }")
+	} else if k == 16 {
+		// A literal copies what it uses, and p1 is assigned to.
+		b = either(b != "p1", b, "p2")
+		append(out, "${t}println(call(() => ${pick(plus(["drop_up(${b})", "hang(${b}, 4)"], either(g.captures, ["len(usurp(${n}, h))", "len(gone(${n}, h.xs))"], [])))}, ${pick(["h.top", "${b}.id", n])}))")
+	} else if k == 17 {
+		v := name(g, "d")
+		append(out, "${t}${v} := maybe(${value(g, ns)}) catch err {\n${t}\tprintln(err)\n${t}\t${pick([n, "h.top", "${b}.id"])}\n${t}}")
+		append(ns, v)
+	} else if k == 18 {
+		v := name(g, "t")
+		append(out, "${t}var ${v} ?B = ${b}\n${t}while ${v} != none {\n${t}\tif y${v} := ${v} {\n${t}\t\t${pick(["drop_up(y${v})", "hang(${b}, 6)", "println(y${v}.id.name)", "h.top = y${v}.id"])}\n${t}\t\t${v} = y${v}.${pick(["low", "low", "up"])}\n${t}\t\tprintln(y${v}.id.v)\n${t}\t}\n${t}}")
+	} else if k == 19 {
+		v := name(g, "g")
+		append(out, "${t}${v} := ${pick(["${b}.id.name", "h.top.name", "${n}.name"])}\n${t}${pick(["h.top = node(3)", "${n}.name = ${chr(34)}z${chr(34)}", "${b}.up = none"])}\n${t}println(${v})")
+	} else if k == 20 {
+		v := name(g, "j")
+		append(out, "${t}for ${v} in h.top.kids {\n${t}\t${pick(["h.top = node(9)", "println(usurp(${v}, h))", "append(${l}, ${v})", "${n}.v += 1"])}\n${t}\tprintln(${v}.name)\n${t}}")
+	} else if k == 21 {
+		append(out, "${t}if ${n}.v % 5 == 2 {\n${t}\tprintln(show(two(${n}, ${value(g, ns)})))\n${t}\treturn\n${t}}")
+	} else if k == 22 {
+		append(out, "${t}println(${pick(["pack(${n}, ${b})", "pack(${value(g, ns)}, ${b})"])})")
+	} else if k == 23 {
+		append(out, either(contains(g.own, b), "${t}${b} = ${pick(["over(${n}, ${b})", "bottom(${b})", "wrap(h.top)", pick(g.bs)])}", "${t}println(depth(${b}))"))
+	} else if k == 24 {
+		v := name(g, "a")
+		append(out, "${t}${v} := ${n}\n${t}${v} = ${value(g, ns)}\n${t}println(${v}.name)\n${t}${v} = ${value(g, ns)}\n${t}append(${l}, ${v})")
+	} else if contains([35, 36], k) {
+		append(out, "${t}println(size${between(1, 18)}(${value(g, ns)}))")
+	} else if k == 28 {
+		// The local that keeps a value alive is used for the last time before the value is.
+		v := name(g, "o")
+		w := name(g, "w")
+		x := name(g, "x")
+		append(out, "${t}${v} := over(node(${random(50)}), ${b})\n${t}${w} := ${v}.id\n${t}${x} := ${v}\n${t}${x} = wrap(${n})\n${t}println(${w}.name, ${x}.id.name)")
+	} else if k == 29 {
+		v := name(g, "o")
+		// The first use gives it to a value that is gone before the second one.
+		append(out, "${t}${v} := ${pick([value(g, ns), "node(33)"])}\n${t}println(${pick(["show([${v}, ${v}])", "walk(B{id: ${v}, low: none, up: none}) + ${v}.name"])})")
+	} else if k == 30 {
+		// Evaluating the index replaces the list being read.
+		v := name(g, "j")
+		append(out, "${t}if len(h.xs) > 0 {\n${t}\tfor ${v} in h.xs[kick(h)].kids { println(${v}.name) }\n${t}}")
+	} else if k == 31 {
+		v := name(g, "u")
+		append(out, "${t}if ${v} := ${b}.up {\n${t}\t${v} = wrap(${n})\n${t}\tprintln(walk(${v}))\n${t}}\n${t}println(walk(${b}))")
+	} else if contains([32, 33, 34], k) {
+		// A list that nothing else can reach gives up an element that is still in use.
+		v := name(g, "z")
+		w := name(g, "y")
+		use := pick(["${w} := ${v}[0]\n${t}remove(${v}, 0)\n${t}println(${w}.name)", "for ${w} in ${v} {\n${t}\tremove(${v}, 0)\n${t}\tprintln(${w}.name)\n${t}}", "for ${w} in ${v}[0].kids {\n${t}\tremove(${v}, 0)\n${t}\tprintln(${w}.name)\n${t}\tbreak\n${t}}"])
+		append(out, "${t}${v} := ${pick(["make([]N, 0)", "[]"])}\n${t}append(${v}, node(8))\n${t}append(${v}[0].kids, node(4))\n${t}append(${v}, node(9))\n${t}${use}")
+	} else if k == 27 {
+		// A value from an inner block outlives the local that had it there.
+		v := name(g, "o")
+		w := name(g, "w")
+		if chance(0.5) {
+			append(out, "${t}${v} := ${b}\n${t}if len(${l}) % 3 != 1 {\n${t}\t${w} := over(${n}, ${b})\n${t}\t${v} = ${w}\n${t}}\n${t}println(walk(${v}))")
+		} else {
+			append(out, "${t}${v} := ${n}\n${t}for q in 0..2 {\n${t}\t${w} := node(q + 5)\n${t}\t${v} = ${w}\n${t}\tprintln(${w}.name)\n${t}}\n${t}println(${v}.name)")
+		}
+	} else if k == 25 {
+		append(out, "${t}println(both(${value(g, ns)}, usurp(${value(g, ns)}, h)))")
+	} else {
+		append(out, "${t}append(h.top.kids, node(${random(9)}))\n${t}if len(h.top.kids) > 0 { println(usurp(h.top.kids[0], h)) }")
+	}
+}
+
+fn stmts(g Gen, ns []str, ss []str, ind int, out []str) {
+	t := repeat("\t", ind)
+	ns = ns[..]
+	ss = ss[..]
+	bs := g.bs[..]
+	es := g.es[..]
+	body(g, ns, ss, ind, out)
+	g.bs = bs
+	g.es = es
+}
+
+// The statements of a block; more() has those about fields, chains, enums and last uses.
+fn body(g Gen, ns []str, ss []str, ind int, out []str) {
+	t := repeat("\t", ind)
+	for _ in 0..between(2, 6) {
+		if len(out) > 250 { return }
+		if chance(0.5) {
+			more(g, ns, ind, out)
+			continue
+		}
+		k := random(24)
+		l := lst(g)
+		n := pick(ns)
+		if k == 0 {
+			append(out, "${t}cut(${l})")
+		} else if k == 1 {
+			append(out, "${t}put(${l}, ${random(9)})")
+		} else if k == 2 {
+			append(out, "${t}if len(${l}) > 0 { ${l}[${random(4)} % len(${l})] = ${n} }")
+		} else if k == 3 {
+			append(out, "${t}${pick(["grow(${l}, ${n})", "grow(${l}, ${n})", "if len(${l}) < 9 { append(${l}, ${lst(g)}...) }", "append(${l}, b[..min(1, len(b))]...)"])}")
+		} else if k == 4 {
+			append(out, "${t}${pick(["a = b", "b = a", "h.xs = a", "a = h.xs", "a = keep(b)", "b = nodes(4, 3)", "a = a[..]", either(g.captures, "h.xs = b", "h = H{xs: b, last: none, top: ${n}}"), "sort_by(a, x => 0 - x.v)"])}")
+		} else if k == 5 {
+			v := name(g, "n")
+			append(out, "${t}${v} := ${pick(["node(${random(50)})", n, "pick(nodes(3, 2), ${random(5)})"])}")
+			append(ns, v)
+		} else if k < 9 {
+			v := name(g, "n")
+			append(out, "${t}if len(${l}) == 0 { append(${l}, node(7)) }")
+			append(out, "${t}${v} := ${pick(["${l}[${random(6)} % len(${l})]", "${l}[len(${l}) - 1]", "first(${l})", "pick(${l}, ${random(6)})"])}")
+			append(ns, v)
+		} else if k < 12 && ind < 4 {
+			v := name(g, "x")
+			append(out, "${t}for ${v} in ${pick([l, l, l, "keep(${l})", "${n}.kids", "${l}[..]"])} {")
+			append(out, "${t}\tcount += 1\n${t}\tif count > 400 { return }")
+			stmts(g, plus(ns, [v]), ss, ind + 1, out)
+			if chance(0.3) { append(out, "${t}\tif ${v}.v % 3 == 1 { ${pick(["break", "continue", "return"])} }") }
+			append(out, "${t}}")
+		} else if k == 12 {
+			append(out, "${t}h.last = ${n}")
+		} else if k == 13 {
+			append(out, "${t}if z := h.last { println(z.name, z.v) }")
+		} else if k == 14 {
+			append(out, "${t}${n}.v += ${between(1, 4)}")
+		} else if k == 15 {
+			append(out, "${t}if len(${n}.kids) < 3 { append(${n}.kids, node(${random(9)})) }")
+		} else if k == 16 {
+			v := name(g, "s")
+			append(out, "${t}${v} := ${n}.name")
+			append(ss, v)
+		} else if k == 17 {
+			append(out, "${t}${n}.name = ${n}.name + \"!\"")
+		} else if k == 18 {
+			append(out, "${t}println(each(${l}, x => x.v + ${n}.v), total(${l}))")
+		} else if k == 19 {
+			v := name(g, "w")
+			append(out, "${t}for ${v} in split(${n}.name + \",x\", \",\") { println(${v}, len(${v})) }")
+		} else if k == 20 {
+			append(out, "${t}if len(${l}) > 2 { ${l} = remove(${l}, ${random(3)}) }")
+		} else if len(ss) > 0 && k == 21 {
+			append(out, "${t}println(${pick(ss)})")
+		} else {
+			append(out, "${t}println(${n}.name, ${n}.v, len(${n}.kids))")
+		}
+	}
+}
+
+// Fields of a struct, whose types take turns: the type and a value.
+const _KINDS = [["int", "n.v + #"], ["N", "n"], ["str", "n.name + \"#\""], ["[]int", "[n.v, #]"], ["?N", "none"]]
+
+// The parts of a program for one size k; #WORD# in the text takes them.
+const _SIZE = "struct W#k# {
+#fields#	end N
+}
+fn wide#k#(n N) !W#k# { return W#k#{#literal#, end: maybe(n)?} }
+enum V#k# {
+	P#k#(#types#)
+	Q#k#
+}
+fn size#k#(n N) str {
+	w := opt#k#(n)
+	t := \"\${w}\"
+	v := P#k#(#values#)
+	u := \"\${v}\"
+	xs := [#ints#]
+	ys := [#ns#]
+	zs := make([]int, #k#)
+	bs := bytes(repeat(\"x\", #odd#))
+	for i in 0..#more# {
+		append(xs, i)
+		append(ys, node(i))
+		append(zs, i)
+		append(bs, 'y')
+	}
+#caught#
+	f := () => #sum#
+	// Both compilers of a comparison share the heap, so what it must hold is checked here.
+	fresh := #k#
+	for i in 0..#k# {
+		if zs[i] == 0 { fresh -= 1 }
+	}
+	if t != \"\${w}\" || u != \"\${v}\" || fresh != 0 || xs[..#k#] != [#ints#] || len(ys) != #all# || ys[#last#].v != #end# ||
+		str(bs) != repeat(\"x\", #odd#) + repeat(\"y\", #more#) || f() != #k# * n.v + #triangle# { println(\"BROKEN BLOCK #k#\") }
+	return \"\${t} \${v} \${xs} \${total(ys)} \${zs} \${str(bs)} \${f()}\"
+}
+fn opt#k#(n N) ?W#k# { return wide#k#(n) catch e { return none } }
+"
+
+// Structs, enums, lists and function literals of every size around those of the heap's blocks.
+// The last field of a struct can fail, which leaves an object half made.
+fn sizes() str {
+	out := ""
+	for k in 1..18 {
+		all := upto(k)
+		kind := (i int) => _KINDS[(i * 2 + k) % 5]
+		value := (i int) => replace(kind(i)[1], "#", str(i))
+		parts := {
+			"fields": join(map(all, i => "\tf${i} ${kind(i)[0]}\n"), ""), "literal": join(map(all, i => "f${i}: ${value(i)}"), ", "), "types": join(map(all, i => kind(i)[0]), ", "),
+			"values": join(map(all, value), ", "), "ints": join(map(all, i => str(i * 3 + 1)), ", "), "ns": join(map(all, _ => "n"), ", "), "caught": join(map(all, i => "\tc${i} := n.v + ${i}"), "\n"),
+			"sum": join(map(all, i => "c${i}"), " + "), "k": str(k), "odd": str(k * 2 - 1), "more": str(k + 3), "all": str(2 * k + 3), "last": str(2 * k + 2), "end": str(k + 2), "triangle": str(k * (k - 1) / 2),
+		}
+		text := _SIZE
+		for name, part in parts { text = replace(text, "#${name}#", part) }
+		out += text
+	}
+	return out
+}
+
+fn program(n int) !str {
+	src := [read_file("tests/tools/heads/refs.lych")?, sizes()]
+	for i in 0..n {
+		g := Gen{bs: ["p1", "p2"], es: ["q1"], own: ["p1"], captures: chance(0.5)}
+		out := make([]str, 0)
+		stmts(g, ["seed"], [], 1, out)
+		stmts(g, ["seed"], [], 1, out)
+		append(src, "fn case${i}(a0 []N, b0 []N) {\n\ta := a0\n\tb := b0\n\th := H{xs: nodes(3, 5), last: none, top: node(40)}\n\tseed := node(100)\n\tp1 := over(node(61), over(node(62), wrap(node(63))))\n\tp2 := wrap(seed)\n\tq1 := Two(One(node(71)), node(72), Two(Nil, seed, One(node(73))))\n\tcount := 0\n" + join(out, "\n") + "\n\tprintln(show(a), show(b), show(h.xs), count)\n}\n")
+		append(src, "test \"case ${i}\" {\n\tprintln(\"case ${i}\")\n\txs := nodes(${between(1, 6)}, 2)\n\tcase${i}(xs, nodes(3, 1))\n\tprintln(show(xs))\n\tcase${i}(xs, xs)\n\tprintln(show(xs))\n}\n")
+	}
+	return join(src, "\n")
+}

@@ -1,0 +1,156 @@
+// The ways to run one program, for the tools that compare them: natively with all passes or with
+// some off, in the interpreter, as WebAssembly in node, in the simulator of a chip, for ARM64.
+//
+// LYCHEE names the compiler of the native programs and LYC the one of the others: both are
+// target/release/lychee otherwise. ARM_LYCHEE is one for the ARM64 side alone. NODE names node, CHIP_TARGET the chip.
+import "../../tools/kit.lych"
+import "std/fs"
+import "std/proc"
+
+// Tests go deeper and hold more than a firmware does. LYCHEE_SIM: the most instructions, about two minutes.
+const _CHIP = ["LYCHEE_RAM 67108864", "LYCHEE_STACK 1048576", "LYCHEE_SIM 10000000000"]
+
+enum Way {
+	// Compiled for this computer, with LYCHEE_OPT set to this.
+	Native(str)
+	// In the interpreter: LYCHEE_INTERP is 1, or "check" with each access to memory checked.
+	Interp(str)
+	Wasm
+	// The same with its threads in turns instead of in workers.
+	Turns
+	Chip
+	// Linux on ARM64 with this LYCHEE_OPT: on the processor, or in the simulator (compiler/arm_run.lych).
+	Arm(str)
+	// A real ESP32-S3 (board.py).
+	Board
+}
+
+// A program that is ready to run. joined: it has one output for both, as a serial port does.
+struct Ready { cmd []str  env map[str]str  joined bool }
+
+struct Out { code int  out str  err str  late bool }
+
+fn native_compiler() !str { return full_path(env("LYCHEE") or "target/release/lychee" + exe())? }
+
+fn other_compiler() !str { return full_path(env("LYC") or "target/release/lychee" + exe())? }
+
+fn chip_target() str { return env("CHIP_TARGET") or "esp32c3" }
+
+fn _says(r RunResult) str {
+	if r.err != "" { return r.err }
+	return "exit code ${r.code}\n${r.out}"
+}
+
+// `build` or, for the test blocks of a file, `test` that leaves its program at out.
+fn _compile(lychee str, target []str, path str, out str, tests bool, opt str) ! {
+	env := vars({"LYCHEE_OPT": opt})
+	cmd := [lychee, "build"]
+	if tests {
+		cmd[1] = "test"
+		env["LYCHEE_EXE"] = out
+	}
+	append(cmd, target...)
+	append(cmd, path)
+	if !tests { append(cmd, ["-o", out]...) }
+	// A compiler that does not end is a find: the program stays.
+	r := run_within(120, cmd, RunOptions{env: env}) catch e {
+		copy_file(path, "target/endless.lych")?
+		fail "${e}\nLYCHEE_OPT=${opt}; the program is target/endless.lych"
+	}
+	if r.code != 0 { fail _says(r)[..min(3000, len(_says(r)))] }
+	if os_name() == "linux" { chmod(out, 493)? }
+}
+
+fn arm_here() bool { return trim((run_within(60, ["uname", "-m"], RunOptions{}) or RunResult{}).out) == "aarch64" }
+
+// The simulator of ARM64, built when its source or the compiler is newer.
+fn _simulator() ![]str {
+	if arm_here() { return [] }
+	sim := full_path("target")? + "/lychee-arm-run"
+	sources := files_below("compiler/arm64_sim", ".lych")?
+	append(sources, native_compiler()?)
+	if file_exists(sim) && !any(sources, p => (file_time(p) or 0) > (file_time(sim) or 0)) { return [sim] }
+	// Another run may be using the old one.
+	new := "${sim}.${proc_id()}"
+	_compile(native_compiler()?, ["--target", "linux"], "compiler/arm_run.lych", new, false, "")?
+	move_file(new, sim)?
+	return [sim]
+}
+
+// Compiles the program at path, or its tests, for one way. `base` is where its files go.
+fn ready(way Way, path str, base str, tests bool) !Ready {
+	plain := make(map[str]str)
+	match way {
+		Native(opt) {
+			out := base + if_windows(os_name(), ".exe", "")
+			_compile(native_compiler()?, [], path, out, tests, opt)?
+			return Ready{cmd: [out], env: plain, joined: false}
+		}
+		Interp(mode) {
+			verb := _verb(tests)
+			return Ready{cmd: [native_compiler()?, verb, path], env: {"LYCHEE_INTERP": mode}, joined: false}
+		}
+		Turns {
+			p := ready(Wasm, path, base, tests)?
+			write_file(base + ".js", "globalThis.LYCHEE = { threads: 0 };\n" + read_file(base + ".js")?)?
+			return p
+		}
+		Wasm {
+			_compile(other_compiler()?, ["--target", "wasm"], path, base + ".wasm", tests, "")?
+			return Ready{cmd: [env("NODE") or "node", "--stack-size=3900", base + ".js"], env: plain, joined: false}
+		}
+		Chip {
+			for v in _CHIP { plain[split(v, " ")[0]] = env(split(v, " ")[0]) or split(v, " ")[1] }
+			return Ready{cmd: [other_compiler()?, _verb(tests), "--target", chip_target(), path], env: plain, joined: true}
+		}
+		Arm(opt) {
+			_compile(env("ARM_LYCHEE") or native_compiler()?, ["--target", "linux-arm64"], path, base + ".arm", tests, opt)?
+			cmd := _simulator()?
+			append(cmd, base + ".arm")
+			return Ready{cmd: cmd, env: plain, joined: false}
+		}
+		Board { return Ready{cmd: ["python3", "tests/tools/board.py", "--run", path], env: plain, joined: true} }
+	}
+}
+
+fn _verb(tests bool) str {
+	if tests { return "test" }
+	return "run"
+}
+
+fn start(p Ready, words []str, seconds int) !Out {
+	cmd := p.cmd[..]
+	append(cmd, words...)
+	r := run_for(seconds, cmd, RunOptions{env: vars(p.env)})?
+	return Out{code: r.code, out: replace(r.out, "\r\n", "\n"), err: replace(r.err, "\r\n", "\n"), late: r.timed_out}
+}
+
+// Whether two runs ended and say the same; one output with both texts when one of them has no other.
+fn same(a Out, b Out, joined bool) bool {
+	if a.late || b.late { return false }
+	if joined { return a.code == b.code && a.out + a.err == b.out + b.err }
+	return a.code == b.code && a.out == b.out && a.err == b.err
+}
+
+// The first line that differs, of both.
+fn difference(a Out, b Out) str {
+	x := lines(a.out + a.err)
+	y := lines(b.out + b.err)
+	k := 0
+	while k < min(len(x), len(y)) && x[k] == y[k] { k += 1 }
+	line := (t []str) => {
+		if k >= len(t) { return "(nothing more)" }
+		return readable(t[k][..min(300, len(t[k]))])
+	}
+	return "exit codes ${a.code} and ${b.code}, line ${k + 1}\n  first:  ${line(x)}\n  second: ${line(y)}"
+}
+
+// The way that an option of the fuzzers names, and what to say when it gives the same.
+struct Against { way Way  words str }
+
+fn against(name str) !Against {
+	known := {"wasm": Against{way: Wasm, words: "native and as WebAssembly"}, "board": Against{way: Board, words: "native and on the board"}}
+	known["chip"] = Against{way: Chip, words: "native and on the chip"}
+	known["arm"] = Against{way: Arm(""), words: "native and on ARM64"}
+	return known[name] or fail "no way is called ${name}"
+}

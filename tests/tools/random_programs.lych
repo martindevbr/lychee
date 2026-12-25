@@ -1,0 +1,25 @@
+// Writes random programs of the fuzzers into a directory, for the tools that are not in Lychee yet.
+//
+//     lychee run tests/tools/random_programs.lych KIND --size N --count N --seed N --to DIR
+//
+// KIND is loops, floats or refs; the files are 0.lych, 1.lych and so on.
+import "floats_program.lych" as floats
+import "loops_program.lych" as loops
+import "refs_program.lych" as refs
+import "std/args"
+import "std/fs"
+
+struct Opts { kind str  size int  count int  seed int  to str }
+
+fn main() ! {
+	o := args_as[Opts]("random_programs KIND --size N --count N --seed N --to DIR")
+	random_seed(o.seed)
+	for k in 0..o.count {
+		text := ""
+		if o.kind == "loops" { text = loops.program(o.size) }
+		if o.kind == "floats" { text = floats.program(o.size) }
+		if o.kind == "refs" { text = refs.program(o.size)? }
+		if text == "" { fail "no programs are called ${o.kind}" }
+		write_file("${o.to}/${k}.lych", text)?
+	}
+}

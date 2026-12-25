@@ -101,12 +101,12 @@ python3 tests/tools/arm.py --weak           the same with memory out of order
 python3 tests/tools/arm.py --llvm           the code of `lychee` and another program, read by the simulator and
                                             by llvm-objdump
 python3 tests/tools/arm.py --plant          errors planted in the generator and the library must be found
-python3 tests/tools/fuzz_loops.py --arm     random programs; also fuzz_floats.py, fuzz_refs.py, fuzz_vectors.py and fuzz_fma.py
-python3 tests/tools/fuzz_bytes.py --ways arm   loops over bytes, against the loops as written
+lychee run tests/tools/fuzz_loops.lych --against arm random programs; also fuzz_floats.lych, fuzz_refs.lych, fuzz_vectors.lych and fuzz_fma.py
+lychee run tests/tools/fuzz_bytes.lych --ways arm   loops over bytes, against the loops as written
 lychee test compiler/arm_tests.lych         encodings, constants, arithmetic, copies, order of memory
 lychee test compiler/arm_crypto_tests.lych  ciphers and long numbers: one path for all keys, no step outside of the buffers
 lychee test compiler/arm_numbers_tests.lych long numbers against std/big, most of all where carries are rare
-python3 tests/tools/vector_pairs.py LYCHEE --arm   every operation of vectors over all pairs of bytes
+lychee run tests/tools/vector_pairs.lych --arm         every operation of vectors over all pairs of bytes
 lychee test compiler/arm_vec_tests.lych     vectors: random programs with every operation, on words and on bytes
 python3 tests/tools/arm.py --speed          on ARM64: ciphers and matrices, with the instructions for them and without
 ```

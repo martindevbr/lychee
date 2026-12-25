@@ -23,7 +23,7 @@ fn main() ! {
 		want := map(filter(told, l => starts_with(l, "> ")), l => l[2..])
 		code := filter(told[1..], l => !starts_with(l, "> ") && !starts_with(l, "# "))
 		write_file(path, "// raw memory: LYCHEE_INTERP=check\n" + join(code, "\n") + "\n")?
-		r := run([lychee, "run", path], RunOptions{env: env, timeout: 60000})?
+		r := run_for(60, [lychee, "run", path], RunOptions{env: env})?
 		good := r.code == 0
 		if len(want) > 0 { good = r.code == 3 && contains(r.err, "memory check: ") && contains(r.err, "  at main") && all(want, w => contains(r.err, w)) }
 		expect(c, told[0], good, "exit ${r.code}\n${r.out}${r.err}")

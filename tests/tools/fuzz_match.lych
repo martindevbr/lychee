@@ -1,0 +1,97 @@
+// Random `match` on numbers, bytes and texts, against the chain of `if` that says the same.
+//
+//     lychee run tests/tools/fuzz_match.lych [--seed N] [--programs N]
+//
+// Both functions of a pair run in one program over the values of the arms, values beside them and
+// others; the arms change locals, return, break and go on with the loop. LYCHEE names the compiler.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+const PAIRS = 25
+const TEXTS = ["", "a", "b", "ab", "abc", "abcdefg", "abcdefgh", "abcdefgi", "abcdefghi", "é", "longer than sixteen bytes", "longer than sixteen byteS", "tab\\t", "q\\\""]
+
+struct Opts { seed ?int  programs ?int }
+
+struct Pair { functions str  calls str }
+
+// The values of the arms, each once and in any order, and what the functions are called with.
+struct Values { arms []str  probes []str }
+
+fn numbers(kind str) Values {
+	low := either(kind == "byte", 0, -300)
+	top := either(kind == "byte", 255, 1 << pick([5, 9, 40]))
+	out := Values{arms: make([]str, 0), probes: ["7"]}
+	for _ in 0..between(1, 13) {
+		v := between(low, top + 1)
+		if contains(out.arms, str(v)) { continue }
+		append(out.arms, str(v))
+		for p in [v - 1, v, v + 1] {
+			if low <= p && p <= max(top, 255) && (kind == "int" || p < 256) { append(out.probes, str(p)) }
+		}
+	}
+	return out
+}
+
+fn texts() Values {
+	out := Values{arms: make([]str, 0), probes: map(TEXTS, t => "\"${t}\"")}
+	append(out.probes, "\"ab\" + lower(\"CDEFGH\")")
+	for t in sample(TEXTS, between(1, 10)) { append(out.arms, "\"${t}\"") }
+	return out
+}
+
+fn body() str {
+	n := between(1, 100)
+	return pick(["{ n += ${n} }", "{ return n * ${n} }", "{\n\t\t\tn += ${n}\n\t\t\tcontinue\n\t\t}", "{\n\t\t\tn -= ${n}\n\t\t\tbreak\n\t\t}", "{\n\t\t\tb.v = b.l[0]\n\t\t\tn += ${n}\n\t\t}"])
+}
+
+fn pair(n int) Pair {
+	kind := pick(["int", "byte", "str"])
+	values := either(kind == "str", texts(), numbers(kind))
+	subject := pick(["x", "x", "same(x)", "b.v", "b.l[0]"])
+	arms := ""
+	chain := ""
+	while len(values.arms) > 0 {
+		k := min(len(values.arms), pick([1, 1, 1, 2, 3]))
+		arm := values.arms[..k]
+		values.arms = values.arms[k..]
+		does := body()
+		arms += "\t\t${join(arm, " | ")} ${does}\n"
+		chain += "if ${join(map(arm, v => "s == " + v), " || ")} ${does} else "
+	}
+	last := body()
+	head := "(xs []${kind}) int {\n\tn := 0\n\tfor x in xs {\n\t\tb := Box[${kind}]{v: x, l: [x]}\n\t\t"
+	tail := "\n\t\tn = n * 3 % 1000003 + len(b.l)\n\t}\n\treturn n\n}\n"
+	functions := "fn m${n}${head}match ${subject} {\n${arms}\t\telse ${last}\n\t\t}${tail}fn c${n}${head}s := ${subject}\n\t\t${chain}${last}${tail}"
+	calls := "\tp${n} := []${kind}{${join(values.probes, ", ")}}\n\tfor k in 0..len(p${n}) {\n\t\tassert m${n}(p${n}[k..]) == c${n}(p${n}[k..])\n\t\tassert m${n}([p${n}[k]]) == c${n}([p${n}[k]])\n\t}\n"
+	return Pair{functions: functions, calls: calls}
+}
+
+fn program() str {
+	pairs := map(upto(PAIRS), n => pair(n))
+	head := "struct Box[T] {\n\tv T\n\tl []T\n}\nfn same[T](x T) T { return x }\n"
+	tests := "test \"pairs\" {\n\tbefore := live_objects()\n\truns()\n\tassert live_objects() == before\n}\nfn runs() {\n"
+	return head + join(map(pairs, p => p.functions), "") + tests + join(map(pairs, p => p.calls), "") + "}\n"
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_match [--seed N] [--programs N]")
+	seeded(o.seed)
+	dir := make_temp_dir()?
+	path := dir + "/m.lych"
+	count := o.programs or 20
+	failed := 0
+	for k in 0..count {
+		src := program()
+		write_file(path, src)?
+		r := run_for(120, [native_compiler()?, "test", path], RunOptions{env: vars(make(map[str]str)), joined: true})?
+		if r.code == 0 { continue }
+		failed += 1
+		println("program ${k}: ${readable(r.out[max(0, len(r.out) - 600)..])}\nit is ${keep_program("fuzz_match_${k}", src)?}")
+	}
+	delete_tree(dir)?
+	println("${count} programs of ${PAIRS} pairs, ${failed} failed")
+	if failed > 0 { exit(1) }
+}

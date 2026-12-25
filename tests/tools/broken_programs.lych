@@ -1,0 +1,125 @@
+// Damages Lychee programs for fuzz_check.lych: tokens of the source, or only its names, types,
+// values and operators.
+import "gen.lych"
+import "std/regex"
+
+const EXTRA = ["fn", "struct", "enum", "if", "else", "match", "for", "in", "while", "return", "break", "continue", "none", "true", "or", "catch", "?", "!", "(", ")", "[", "]", "{", "}", ":=", "=", "==", "=>", "..", "...", ",", ".", ":", "&", "|", "-", "9223372036854775807", "9223372036854775808", "0x", "1e999", "1.", "''", "'", "\"", "\"\${", "\"\${x", "\"\${\"\${1}\"}\"", "\\", "\0", "é", "日本", "🍒", "[]", "[]int", "map[str]int", "?int", "chan", "import", "test", "const", "var", "extern", "global", "__ld", "self", "T", "[T]", "0", "1", "\t", "\r", "\n", "\n\n", ";", "//", "/*", "@", "#", "$", "~", "**", "++"]
+const DEEP = ["(", "[", "{", "-", "!", "?", "[]", "f(", "x.", "if x {", "a + ", "\"\${", "(x) => ", "?[]", "fn("]
+const KEYWORDS = "fn struct enum match extern import const global test if else while for in return fail break continue assert var true false none catch or"
+const SAME = [["int", "float", "str", "bool", "byte", "[]int", "[]str", "?int", "?str", "map[str]int", "[]byte"], ["+", "-", "*", "/", "%"], ["<", ">", "&"], ["==", "!=", "<=", ">=", "&&", "||"], ["break", "continue", "return"], ["true", "false", "none", "0", "1", "\"\"", "[]", "0.5"]]
+
+struct Source {
+	texts []str
+	// Tokens of all of them.
+	pool []str
+	token Regex
+	// The same with operators of two characters in one piece.
+	typed Regex
+	top Regex
+}
+
+fn source(texts []str) !Source {
+	s := Source{
+		texts: texts, pool: make([]str, 0),
+		token: regex_compile("\"(?:[^\"\\\\\\n]|\\\\.)*\"|//[^\\n]*|\\w+|[^\\w\\s]|\\n|[ \\t]+")?,
+		typed: regex_compile("\"(?:[^\"\\\\\\n]|\\\\.)*\"|//[^\\n]*|\\w+|[=!<>]=|&&|\\|\\||:=|\\.\\.|=>|[^\\w\\s]|\\s+")?,
+		top: regex_compile("\\n(fn|struct|enum|test|const) ")?,
+	}
+	for x in texts { append(s.pool, filter(_tokens(s.token, x), t => trim(t) != "")...) }
+	return s
+}
+
+fn _tokens(re Regex, text str) []str { return map(regex_find_all(re, text), m => m.text) }
+
+// The parts of a file, each from one `fn`, `struct`, `enum`, `test` or `const` up to the next.
+fn pieces(s Source, text str) []str {
+	return split(regex_replace(s.top, text, "\n\0$1 "), "\n\0")
+}
+
+fn damage(s Source, text str) str {
+	toks := _tokens(s.token, text)
+	for _ in 0..pick([1, 1, 2, 3, 6, 15]) {
+		if len(toks) == 0 { return "" }
+		k := random(13)
+		i := random(len(toks))
+		if k < 2 {
+			remove(toks, i)
+		} else if k == 2 {
+			put(toks, i, toks[i])
+		} else if k == 3 {
+			j := random(len(toks))
+			t := toks[i]
+			toks[i] = toks[j]
+			toks[j] = t
+		} else if k < 6 {
+			toks[i] = pick(EXTRA)
+		} else if k == 6 {
+			put(toks, i, pick(EXTRA))
+		} else if k < 9 {
+			toks[i] = pick(s.pool)
+		} else if k == 9 {
+			j := min(len(toks), i + between(1, 30))
+			part := toks[i..j]
+			rest := plus(toks[..i], toks[j..])
+			at := random(len(rest) + 1)
+			toks = plus(plus(rest[..at], part), rest[at..])
+		} else if k == 10 {
+			put(toks, i, repeat(pick(DEEP), pick([5, 60, 400, 3000, 40000])))
+		} else if k == 11 {
+			toks = toks[..i + 1]
+		} else {
+			toks[i] = pick(["a", "x", "main", "str", "int", "len", "T"])
+		}
+	}
+	return join(toks, "")
+}
+
+fn _name(t str) bool { return (is_letter(t[0]) || t[0] == '_') && !contains(split(KEYWORDS, " "), t) }
+
+fn _number(t str) bool {
+	for c in t {
+		if !is_digit(c) { return false }
+	}
+	return true
+}
+
+// Swaps names, types, literals and operators for others: the syntax mostly stays right.
+fn damage_types(s Source, text str) str {
+	toks := _tokens(s.typed, text)
+	names := filter(toks, t => _name(t))
+	if len(names) == 0 { return text }
+	for _ in 0..pick([1, 1, 1, 2, 3, 5]) {
+		i := random(len(toks))
+		group := make([]str, 0)
+		for _ in 0..60 {
+			t := toks[i]
+			for g in SAME {
+				if contains(g, t) { group = g }
+			}
+			if len(group) > 0 || contains(names, t) || _number(t) || t[0] == '"' { break }
+			i = random(len(toks))
+		}
+		if len(group) > 0 && chance(0.8) {
+			toks[i] = pick(group)
+		} else if contains(names, toks[i]) {
+			toks[i] = pick(names)
+		} else if _number(toks[i]) {
+			toks[i] = pick(["0", "1", "-1", "255", "256", "9223372036854775807", "1.5", "\"a\"", "none", pick(names)])
+		} else {
+			toks[i] = pick(["1", "none", "[1, 2]", pick(names)])
+		}
+	}
+	return join(toks, "")
+}
+
+// A program with a mistake: a whole file, or up to three of its parts, so that errors are not
+// hidden by the first ones.
+fn broken(s Source, types bool) str {
+	t := pick(s.texts)
+	if chance(0.5) {
+		parts := pieces(s, t)
+		t = join(sample(parts, min(len(parts), between(1, 4))), "\n")
+	}
+	if types { return damage_types(s, t) }
+	return damage(s, t)
+}

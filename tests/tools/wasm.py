@@ -12,8 +12,8 @@
                                                   time, and checks that the tests notice; about
                                                   20 minutes
 
-The random programs of the other tools run against it with --wasm: fuzz_loops.py, fuzz_floats.py
-and fuzz_refs.py. Programs run in node (NODE names it). The compiler is target/lyc-wasm, built
+The random programs of the other tools run against it with --against wasm: fuzz_loops.lych,
+fuzz_floats.lych and fuzz_refs.lych. Programs run in node (NODE names it). The compiler is target/lyc-wasm, built
 from compiler/lyc.lych by target/release/lychee whenever a source is newer.
 
 A test block that needs something WebAssembly lacks is left out on both sides; the compiler
@@ -231,12 +231,11 @@ PLANTS = [
 
 def plant(cases, part, plants, flag, suites_differ, own):
     """Breaks a copy of the compiler in one way after another and runs the tests with it. flag is
-    the option of the fuzzers, suites_differ() says whether a suite does, own is its environment."""
+    --wasm or --chip, the way of the fuzzers, suites_differ() says whether a suite does, own is its environment."""
     base = os.path.join(ROOT, "target", "plant")
-    tools = os.path.join(ROOT, "tests", "tools")
-    tests = [("loops", ["fuzz_loops.py", "--cases", str(cases)]), ("floats", ["fuzz_floats.py", "--programs", str(cases // 4)]), ("refs", ["fuzz_refs.py", "--programs", str(cases // 4)])]
+    tests = [("loops", ["fuzz_loops.lych", "--cases", str(cases)]), ("floats", ["fuzz_floats.lych", "--programs", str(cases // 4)]), ("refs", ["fuzz_refs.lych", "--programs", str(cases // 4)])]
     if flag == "--wasm":
-        tests.append(("waits", ["fuzz_waits.py", "--programs", str(cases // 4)]))
+        tests.append(("waits", ["fuzz_waits.lych", "--programs", str(cases // 4)]))
     missed = 0
     # First nothing is broken: the tests must be silent then.
     for what, file, old, new in [("nothing", "SPEC.md", "", "")] + plants:
@@ -259,7 +258,7 @@ def plant(cases, part, plants, flag, suites_differ, own):
         env = {**os.environ, "LYC": lyc("target/plant/compiler", os.path.join(base, "lyc" + EXE)), "LYCHEE_STD": os.path.join(base, "std")}
         found = []
         for name, args in tests:
-            r = subprocess.run([sys.executable, os.path.join(tools, args[0]), *([] if args[0] == "fuzz_waits.py" else [flag]), "--seed", "12", *args[1:]], capture_output=True, env=env)
+            r = subprocess.run([LYCHEE, "run", "tests/tools/" + args[0], *([] if args[0] == "fuzz_waits.lych" else ["--against", flag[2:]]), "--seed", "12", *args[1:]], cwd=ROOT, capture_output=True, env=env)
             if r.returncode:
                 found.append(name)
         # The suites, until one differs.

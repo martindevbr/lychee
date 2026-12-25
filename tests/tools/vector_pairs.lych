@@ -1,0 +1,82 @@
+// Every operation that vectors have, over all pairs of bytes and over chosen pairs of ints and
+// floats: what comes out must be what the loop without vectors gives.
+//
+//     lychee run tests/tools/vector_pairs.lych [--arm] [--keep]        LYCHEE names the compiler
+//
+// The compiler compares each loop with its form for vectors, but in the intermediate form
+// (compiler/proof): a fault in what writes machine code is seen by nobody there. Here the machine code
+// runs: with AVX2, with SSE2, and with --arm NEON, in the simulator or, on ARM64, on the processor.
+//
+// One loop for each operation, comparison, choice, count and gathering (pairs_program.lych). Those over
+// bytes see all 65,536 pairs at once; those over ints and floats see the pairs one by one, in lists of
+// 19 times the same pair, so that a stop for one hides no other, and then all together. The check of
+// loops is off (LYCHEE_OPT=proof), and the tool fails when one of the loops did not become vectors.
+import "../../tools/kit.lych"
+import "pairs_program.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+import "std/regex"
+
+struct Opts { arm bool  keep bool }
+
+struct Side { name str  way Way  opt str  target []str }
+
+// How many programs for vectors there are: one for a loop, and all of those that came into `go`.
+fn took(lychee str, s Side, path str) !int {
+	cmd := [lychee, "opt"]
+	append(cmd, s.target...)
+	append(cmd, path)
+	r := run_within(300, cmd, RunOptions{env: vars({"LYCHEE_OPT": s.opt})})?
+	loop := regex_compile("^[owd]\\d+\\(")?
+	each := regex_compile("(?m)^    vectors \\d+:")?
+	n := 0
+	for f in split("\n" + r.out, "\nfn ") {
+		if starts_with(f, "go(") { n += len(regex_find_all(each, f)) }
+		if contains(f, "\n    vectors 0:") && regex_find(loop, f) != none { n += 1 }
+	}
+	return n
+}
+
+fn main() ! {
+	o := args_as[Opts]("vector_pairs [--arm] [--keep]")
+	lychee := native_compiler()?
+
+	dir := make_temp_dir()?
+	path := dir + "/pairs.lych"
+	l := pair_loops()
+	loops := len(l.bytes) + len(l.ints) + len(l.floats)
+	write_file(path, pair_program(l)?)?
+	sides := [Side{name: "plain", way: Native("0"), opt: "0", target: []}]
+	if o.arm {
+		append(sides, Side{name: "NEON", way: Arm("proof"), opt: "proof", target: ["--target", "linux-arm64"]})
+	} else if trim((run_within(60, ["uname", "-m"], RunOptions{}) or RunResult{}).out) == "aarch64" {
+		append(sides, Side{name: "NEON", way: Native("proof"), opt: "proof", target: []})
+	} else {
+		append(sides, Side{name: "AVX2", way: Native("proof"), opt: "proof", target: []}, Side{name: "SSE2", way: Native("avx,proof"), opt: "avx,proof", target: []})
+	}
+	want := make([]str, 0)
+	bad := 0
+	for s in sides {
+		r := start(ready(s.way, path, "${dir}/${s.name}", false)?, [], 600)?
+		got := lines(r.out)
+		if r.code != 0 || len(got) == 0 { fail "${s.name} ended with ${r.code}\n${r.out[max(0, len(r.out) - 1500)..]}${r.err}" }
+		if len(want) == 0 {
+			want = got
+			continue
+		}
+		differ := 0
+		for k, x in want {
+			if k < len(got) && got[k] == x { continue }
+			differ += 1
+			if differ <= 12 { println("${s.name}: plain  ${x}\n   ${pad_right(s.name, 6)} ${got[min(k, len(got) - 1)]}") }
+		}
+		bad += differ + int(len(got) > len(want))
+		n := took(lychee, s, path)?
+		println("${s.name}: ${loops} loops, ${n} programs for vectors, ${len(got)} lines, ${differ} differ")
+		if n < loops * 9 / 10 { fail "${s.name}: too few loops became vectors" }
+	}
+	if bad > 0 { fail "${bad} differ; the program is ${path}" }
+	if o.keep { println(path) } else { delete_tree(dir)? }
+	println("all the same")
+}

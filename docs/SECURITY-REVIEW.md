@@ -12,7 +12,7 @@ Every check below is a program in this repository that anyone can run again. The
 | Parsers | `tests/tools/fuzz_parsers.lych`, `tests/tools/fuzz_tls.py` | 32 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
 | TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
 | Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 181 cases, one rule each |
-| Constant time | `tests/tools/constant_time.py` | 16 uses of secrets, 11 planted leaks |
+| Constant time | `tests/tools/constant_time.lych` | 16 uses of secrets, 11 planted leaks |
 | Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 10 operations, for 2 to 5 keys each |
 | Arithmetic of the cryptography | `tests/tools/diff_crypto.py`, `diff_stubs.py` | against Python and the `cryptography` package |
 | RSA | `tests/tools/diff_rsa.py`, `diff_rsa_checks.py`, both also with `--planted` | the machine code on random numbers and edges; whole signatures against `cryptography`, every bit changed, wrong paddings; that damaged code is noticed |

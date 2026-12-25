@@ -1,0 +1,176 @@
+// `lychee fmt` must not change what a program means.
+//
+//     lychee run tests/tools/fmt_check.lych [--seed N] [--rounds N] [--lychee PATH]
+//
+// Copies the repository, spoils the layout of every Lychee file in ways that keep its tokens
+// (spoil.lych), formats the spoiled copy, and compares:
+//
+// - every program and every test program compiles to the same bytes before and after, with
+//   positions counted in nodes instead of lines (fmt_bytes.lych), since lines appear in traces;
+// - the comments are the same ones;
+// - formatting again changes nothing.
+//
+// Round 0 formats the files as they are. Then it cuts and damages files: those that no longer
+// parse must be reported and left alone, byte for byte, and the formatter must not fail.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "spoil.lych"
+import "std/args"
+import "std/fs"
+import "std/regex"
+
+const WORK = "target/fmt"
+const BROKEN = "site/examples/10-mistakes.lych"
+// The compiler carries the text of these files, so a new layout of theirs is another compiler.
+const EMBEDDED = ["std/", "templates/", "tests/embed", "compiler/commands/cover_report.lych"]
+
+struct Opts { seed ?int  rounds ?int  lychee ?str }
+
+// What fmt_bytes said about a file: its lines, and the text of each file of its programs then.
+struct Known { said []str  texts map[str]str }
+
+struct Fmt {
+	c Checks
+	lychee str
+	files []str
+	known map[str]Known
+}
+
+// Some files for fmt_bytes, and what it says.
+struct Part { files []str  tree str  out str  err str }
+
+fn _work(todo chan Part, done chan Part) {
+	for p in todo {
+		cmd := [full_path(WORK + "/fmt_bytes" + exe()) or ""]
+		append(cmd, p.files...)
+		if r := _run(cmd, p.tree) { p.out = r.out } else { p.err = "fmt_bytes ended badly for ${p.files}" }
+		send(done, p)
+	}
+}
+
+fn _run(cmd []str, dir str) ?RunResult {
+	r := run_within(300, cmd, RunOptions{dir: dir}) or return none
+	if r.code != 0 { return none }
+	return r
+}
+
+fn _text(tree str, path str) str { return read_file(path_join(tree, path)) or "" }
+
+// What fmt_bytes says about the files of a tree. A program whose files are all as they were is the
+// same program and is not compiled again: formatting leaves most of them alone.
+fn programs(f Fmt, tree str) ![]str {
+	new := filter(f.files, p => {
+		k := f.known[p] or return true
+		return any(keys(k.texts), g => k.texts[g] != _text(tree, g))
+	})
+	todo := make(chan Part)
+	done := make(chan Part)
+	// Small parts, since the compiler itself is one of the files.
+	n := 0
+	while n * 10 < len(new) {
+		send(todo, Part{files: new[n * 10..min(len(new), n * 10 + 10)], tree: tree})
+		n += 1
+	}
+	close(todo)
+	for i in 0..min(4, cpus()) { spawn(_work, todo, done) }
+	for i in 0..n {
+		p := recv(done)?
+		if p.err != "" { fail p.err }
+		told := lines(p.out)
+		for path in p.files {
+			// The files of a program end its lines, in the order asked for.
+			end := 0
+			while !starts_with(told[end], "files ") { end += 1 }
+			k := Known{said: told[..end], texts: {path: _text(tree, path)}}
+			for g in split(told[end], " ")[2..] {
+				if g != "" { k.texts[g] = _text(tree, g) }
+			}
+			f.known[path] = k
+			told = told[end + 1..]
+		}
+	}
+	out := make([]str, 0)
+	for p in f.files { append(out, f.known[p].said...) }
+	return out
+}
+
+fn right(told []str) int { return len(filter(told, l => !contains(l, " error E"))) }
+
+fn comments(text str) []str {
+	out := map(filter(tokens_of(replace(text, "\r\n", "\n")), t => starts_with(t, "//")), t => trim_end(t))
+	sort_strs(out)
+	return out
+}
+
+fn format(f Fmt, tree str) !RunResult {
+	r := run_within(600, [f.lychee, "fmt", "."], RunOptions{dir: tree, env: vars(make(map[str]str))})?
+	if r.code != 0 && r.code != 1 { fail "fmt ended with ${r.code}\n${r.out}${r.err}" }
+	return r
+}
+
+fn round_of(f Fmt, n int, whole int) ! {
+	where := "round ${n}"
+	tree := "${WORK}/round${n}"
+	copy_dir(WORK + "/original", tree)?
+	texts := make(map[str]str)
+	for p in f.files {
+		text := _text(tree, p)
+		if n > 0 && !any(EMBEDDED, e => starts_with(p, e)) {
+			text = spoil(replace(text, "\r\n", "\n"))
+			if random(10) == 0 { text = replace(text, "\n", "\r\n") }
+			write_file(path_join(tree, p), text)?
+		}
+		texts[p] = text
+	}
+	want := programs(f, tree)?
+	r := format(f, tree)?
+	for l in lines(r.err) { expect(f.c, where, contains(l, BROKEN), l) }
+	for p in f.files { expect(f.c, where, comments(_text(tree, p)) == comments(texts[p]), "comments of ${p} differ") }
+	again := format(f, tree)?.out
+	expect(f.c, where, again == "", "formatting again changed\n" + again)
+	now := programs(f, tree)?
+	expect(f.c, where, len(now) == len(want), "${len(now)} programs, not ${len(want)}")
+	for i in 0..min(len(now), len(want)) { expect(f.c, where, now[i] == want[i], "${want[i]}\n  now ${now[i]}") }
+	println("${where}: ${len(lines(r.out))} files changed by formatting; spoiling broke ${whole - right(want)} programs")
+}
+
+fn damaged(f Fmt, count int) ! {
+	tree := WORK + "/damaged"
+	make_dir(tree)?
+	texts := make([]str, 0)
+	for k in 0..count {
+		append(texts, damage(_text(WORK + "/original", pick(f.files))))
+		write_file("${tree}/d${k}.lych", texts[k])?
+	}
+	err := format(f, tree)?.err
+	told := make(map[str]bool)
+	for m in regex_find_all(regex_compile("(?m)^(?:\\./)?(d\\d+\\.lych):\\d+:\\d+ E\\d+ ")?, err) { told[m.groups[0]] = true }
+	for l in lines(err) { expect(f.c, "damaged", !contains(l, "left as it is"), l) }
+	for k, text in texts {
+		if has(told, "d${k}.lych") { expect(f.c, "damaged", _text(tree, "d${k}.lych") == text, "d${k}.lych was reported and changed") }
+	}
+	println("${count} damaged files: ${len(told)} reported and left alone, ${count - len(told)} still parse")
+}
+
+fn main() ! {
+	o := args_as[Opts]("fmt_check [--seed N] [--rounds N] [--lychee PATH]")
+	random_seed(o.seed or 1)
+	f := Fmt{c: Checks{}, lychee: tested(o.lychee)?, known: make(map[str]Known)}
+	if is_dir(WORK) { delete_tree(WORK)? }
+	make_dir(WORK)?
+	for p in lines(must_run(["git", "-c", "core.quotepath=off", "ls-files", "-co", "--exclude-standard"])?) {
+		if !file_exists(p) { continue }
+		to := path_join(WORK + "/original", p)
+		make_dir(path_parent(to))?
+		copy_file(p, to)?
+		if ends_with(p, ".lych") && p != BROKEN { append(f.files, p) }
+	}
+	must_run([f.lychee, "build", "tests/tools/fmt_bytes.lych", "-o", WORK + "/fmt_bytes" + exe()])?
+	whole := right(programs(f, WORK + "/original")?)
+	println("${len(f.files)} files, ${whole} programs")
+	rounds := o.rounds or 2
+	for n in 0..rounds + 1 { round_of(f, n, whole)? }
+	damaged(f, 300 * max(rounds, 1))?
+	if f.c.failed == 0 { delete_tree(WORK)? }
+	finish(f.c, "fmt")
+}

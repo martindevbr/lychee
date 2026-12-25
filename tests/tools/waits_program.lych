@@ -1,0 +1,128 @@
+// Random functions that ask another thread for an answer in the middle of expressions, for fuzz_waits.lych.
+import "gen.lych"
+import "std/fs"
+
+struct Gen { n int }
+
+// The names that are known at a place, by their type.
+struct Names { ints []str  texts []str  floats []str  lists []str }
+
+fn new_name(g Gen) str {
+	g.n += 1
+	return "v${g.n}"
+}
+
+fn int_value(g Gen, s Names, d int) str {
+	k := random(12)
+	if d > 3 || k < 3 { return pick(plus(s.ints, [str(random(100))])) }
+	if k < 5 { return "ask(q, ${int_value(g, s, d + 1)})" }
+	if k < 7 { return "(${int_value(g, s, d + 1)} ${pick(["^", "&", "|"])} ${int_value(g, s, d + 1)})" }
+	if k == 7 { return "wrapping_add(${int_value(g, s, d + 1)}, ${int_value(g, s, d + 1)})" }
+	if k == 8 { return "len(${text(g, s, d + 1)})" }
+	if k == 9 { return "(ask_or_fail(q, ${int_value(g, s, d + 1)}) or ${int_value(g, s, d + 1)})" }
+	if k == 10 { return "int(${float_value(g, s, d + 1)})" }
+	xs := pick(s.lists)
+	return "(sum(${xs}) + ${xs}[ask(q, ${int_value(g, s, d + 1)}) % len(${xs})])"
+}
+
+fn text(g Gen, s Names, d int) str {
+	k := random(6)
+	if d > 3 || k < 2 { return pick(plus(s.texts, ["\"ab\"", "\"q\""])) }
+	if k < 4 { return "ask_text(q, ${text(g, s, d + 1)})" }
+	return "join([${text(g, s, d + 1)}, str(${int_value(g, s, d + 1)})], \"-\")"
+}
+
+fn float_value(g Gen, s Names, d int) str {
+	k := random(6)
+	if d > 3 || k < 2 { return pick(plus(s.floats, ["1.5", "0.25"])) }
+	if k < 4 { return "ask_half(q, ${float_value(g, s, d + 1)})" }
+	return "(float(${int_value(g, s, d + 1)} % 1000) ${pick(["+", "*", "-"])} ${float_value(g, s, d + 1)} / 8.0)"
+}
+
+fn cond(g Gen, s Names) str {
+	return pick([() => "${int_value(g, s, 1)} % 3 == ${random(3)}", () => "${float_value(g, s, 2)} < ${float_value(g, s, 2)}", () => "ask(q, ${int_value(g, s, 2)}) > ${int_value(g, s, 2)} && ask(q, ${int_value(g, s, 3)}) % 2 == 0", () => "${text(g, s, 1)} != ${text(g, s, 1)}"])()
+}
+
+fn block(g Gen, outer Names, ind int, depth int, loop bool) []str {
+	out := make([]str, 0)
+	// Names of this block are known in it and further in.
+	s := Names{ints: outer.ints[..], texts: outer.texts[..], floats: outer.floats[..], lists: outer.lists[..]}
+	for _ in 0..between(2, 5) {
+		k := random(13)
+		if k < 2 {
+			v := new_name(g)
+			put_line(out, ind, "${v} := ${int_value(g, s, 0)}")
+			append(s.ints, v)
+		} else if k == 2 {
+			v := new_name(g)
+			put_line(out, ind, "${v} := ${text(g, s, 0)}")
+			append(s.texts, v)
+		} else if k == 3 {
+			v := new_name(g)
+			put_line(out, ind, "${v} := ${float_value(g, s, 0)}")
+			append(s.floats, v)
+		} else if k == 4 {
+			put_line(out, ind, "t = wrapping_add(wrapping_mul(t, 31), ${int_value(g, s, 0)})")
+		} else if k == 5 {
+			put_line(out, ind, "x = ${float_value(g, s, 0)}")
+		} else if k == 6 {
+			put_line(out, ind, "u = ${text(g, s, 0)}")
+		} else if k == 7 {
+			put_line(out, ind, "b.xs[ask(q, ${int_value(g, s, 0)}) % 3] = ${int_value(g, s, 0)}")
+			put_line(out, ind, "b = Bag{name: ${text(g, s, 0)}, n: b.n + ask(q, b.n), xs: b.xs[..]}")
+		} else if k == 8 && depth < 3 {
+			put_line(out, ind, "if ${cond(g, s)} {")
+			append(out, block(g, s, ind + 1, depth + 1, loop)...)
+			put_line(out, ind, "} else {")
+			append(out, block(g, s, ind + 1, depth + 1, loop)...)
+			put_line(out, ind, "}")
+		} else if k == 9 && depth < 3 {
+			v := new_name(g)
+			put_line(out, ind, "for ${v} in 0..${pick(["3", "2 + ask(q, t) % 2"])} {")
+			inner := Names{ints: plus(s.ints, [v]), texts: s.texts, floats: s.floats, lists: s.lists}
+			append(out, block(g, inner, ind + 1, depth + 1, true)...)
+			put_line(out, ind, "}")
+		} else if k == 10 && depth < 3 {
+			v := new_name(g)
+			w := new_name(g)
+			put_line(out, ind, "${w} := 0")
+			put_line(out, ind, "while ${w} < 2 && ${cond(g, s)} {")
+			put_line(out, ind, "\t${w} += 1")
+			append(out, block(g, s, ind + 1, depth + 1, true)...)
+			put_line(out, ind, "}")
+		} else if k == 11 {
+			xs := pick(s.lists)
+			v := new_name(g)
+			put_line(out, ind, pick(["${v} := map(${xs}, e => ask(q, e) + n % 7)", "${v} := append(filter(${xs}, e => ask(q, e) % 2 == 0), 4)", "${v} := ${xs}[..]\n" + repeat("\t", ind) + "sort_by(${v}, e => ask(q, e) % 17)"]))
+			append(s.lists, v)
+		} else if loop && random(4) == 0 {
+			put_line(out, ind, "if ${cond(g, s)} { ${pick(["break", "continue"])} }")
+		} else {
+			put_line(out, ind, "t = wrapping_add(t, next(q, d - 1, ${int_value(g, s, 0)}, ${text(g, s, 0)}, ${float_value(g, s, 0)}))")
+		}
+	}
+	return out
+}
+
+fn program(n int) !str {
+	g := Gen{}
+	out := [read_file("tests/tools/heads/waits.lych")?]
+	for k in 0..n {
+		s := Names{ints: ["t", "n", "d", "b.n"], texts: ["u", "b.name"], floats: ["x"], lists: ["b.xs"]}
+		body := replace(join(block(g, s, 1, 0, false), "\n"), "next(", "work${(k + 1) % n}(")
+		append(out, "fn work${k}(q Ask, d int, n int, u0 str, x0 float) int {
+	if d <= 0 { return ask(q, n) }
+	t := n
+	u := u0
+	x := x0
+	b := Bag{name: u0, n: n % 50, xs: [n % 10, 2, 3]}
+${body}
+	println(${k}, d, t, u, x, b)
+	return t + len(u) + int(x) % 100
+}
+")
+	}
+	calls := join(map(upto(n), k => "\tprintln(work${k}(q, 2, ${k + 1}, \"s${k}\", ${k}.5))"), "\n")
+	append(out, "fn main() {\n\tq := Ask{ints: make(chan int), back: make(chan int), texts: make(chan str), echo: make(chan str), floats: make(chan float), half: make(chan float)}\n\tspawn(answer, q)\n${calls}\n\tprintln(live_objects())\n}\n")
+	return join(out, "\n")
+}

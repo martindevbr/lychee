@@ -215,15 +215,23 @@ def generators():
         exec(compile(src, name, "exec"), space)
         return space
 
-    refs, loops, floats, diff = load("fuzz_refs"), load("fuzz_loops"), load("fuzz_floats"), load("difftest")
+    diff = load("difftest")
 
     def difftest(kind):
         return lambda r: diff["program"](diff[kind + "_cases"](r, 40), kind == "float")
 
+    def written(kind, size):
+        def make(r):
+            with tempfile.TemporaryDirectory() as d:
+                subprocess.run([LYC, "run", "tests/tools/random_programs.lych", kind, "--size", str(size), "--count", "1", "--seed", str(r.randrange(1 << 30)), "--to", d], cwd=ROOT, check=True)
+                with open(os.path.join(d, "0.lych"), encoding="utf-8") as f:
+                    return f.read()
+        return make
+
     return [
-        ("fuzz_refs", True, lambda r: refs["program"](r, 12)),
-        ("fuzz_loops", False, lambda r: loops["program"](r, 20)),
-        ("fuzz_floats", False, lambda r: floats["program"](r, 20)),
+        ("fuzz_refs", True, written("refs", 12)),
+        ("fuzz_loops", False, written("loops", 20)),
+        ("fuzz_floats", False, written("floats", 20)),
         ("difftest_int", False, difftest("int")),
         ("difftest_prog", False, difftest("prog")),
         ("difftest_float", False, difftest("float")),

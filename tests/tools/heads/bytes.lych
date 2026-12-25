@@ -1,0 +1,64 @@
+// What the programs of fuzz_bytes.lych start with: the lists of a call, what is in them, and a digest.
+// So large a list has pages of its own; this one uses all of them, up to the last byte but one.
+const SIZE = 2097063
+
+struct Call {
+	which int
+	a []byte
+	b []byte
+	c []byte
+	p []bool
+	q []bool
+	s str
+	k byte
+	big int
+	m int
+	n int
+	out []int
+}
+
+fn next(s int) int {
+	return (s * 1103515245 + 12345) % 2147483648
+}
+
+// Other contents for the last bytes: any at all, or some letters, of which most are the same.
+fn fill(c Call, seed int) {
+	s := next(seed)
+	kind := s / 64 % 4
+	usual := " a0z\xFF\x80"[s / 1024 % 6]
+	from := max(c.m - 40, 0)
+	for xs in [c.a, c.b, c.c] {
+		for i in from..len(xs) {
+			s = next(s)
+			v := s / 64
+			if kind == 0 { xs[i] = byte(v % 256) } else if v % (kind * 13) == 0 { xs[i] = " a0z\"\\\n\x80\xFF"[v / 64 % 9] } else { xs[i] = usual }
+		}
+	}
+	for xs in [c.p, c.q] {
+		for i in from..len(xs) {
+			s = next(s)
+			xs[i] = s / 64 % (1 + kind * 9) == 0
+		}
+	}
+	if kind == 3 && len(c.b) == len(c.a) {
+		for i in from..len(c.b) { c.b[i] = c.a[i] }
+	}
+}
+
+fn mix(h int, v int) int {
+	return wrapping_mul(h ^ v, 1099511628211) ^ (h >> 29)
+}
+
+fn show(c Call, failed str) {
+	h := 0
+	for xs in [c.a, c.b, c.c] {
+		for i in max(c.m - 40, 0)..len(xs) { h = mix(h, int(xs[i])) }
+	}
+	for xs in [c.p, c.q] {
+		for i in max(c.m - 40, 0)..len(xs) {
+			if xs[i] { h = mix(h, i) }
+		}
+	}
+	for v in c.out { h = mix(h, v) }
+	println(c.which, c.n - c.m, h, lines(failed + "-")[0])
+}

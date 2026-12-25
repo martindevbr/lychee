@@ -1,0 +1,84 @@
+// The program of vector_pairs.lych: one loop for each operation, comparison, choice, count and
+// gathering that vectors have, over bytes, ints and floats.
+import "gen.lych"
+import "std/fs"
+
+const CMP = ["==", "!=", "<", "<=", ">", ">="]
+const BYTES = "a []byte, b []byte, c []byte"
+const INTS = "xs []int, ys []int, zs []int"
+const FLOATS = "xs []float, ys []float, zs []float"
+
+struct Loops { bytes []str  ints []str  floats []str }
+
+fn _add(to []str, kind str, params str, result str, body []str) {
+	append(to, "fn ${kind}${len(to)}(${params}) ${result} {\n${join(map(body, x => "\t" + x), "\n")}\n}")
+}
+
+fn _add_bytes(to []str) {
+	store := ["a[i] + b[i]", "a[i] - b[i]", "a[i] & b[i]", "a[i] | b[i]", "a[i] ^ b[i]", "min(a[i], b[i])", "max(a[i], b[i])", "0 - a[i]"]
+	append(store, map(span(1, 8), n => "(a[i] << ${n}) ^ b[i]")...)
+	append(store, map(span(1, 8), n => "(a[i] >> ${n}) + b[i]")...)
+	for e in store { _add(to, "o", BYTES, "int", ["for i in 0..len(a) { c[i] = byte((${e}) & 255) }", "return 0"]) }
+	conds := map(CMP, o => "a[i] ${o} b[i]")
+	for o in CMP { append(conds, map([0, 1, 2, 126, 127, 128, 129, 200, 254, 255], k => "a[i] ${o} ${k}")...) }
+	spans := map([[1, 254], [48, 57], [127, 128], [128, 255], [0, 127]], s => "a[i] >= ${s[0]} && a[i] <= ${s[1]}")
+	append(conds, spans...)
+	append(conds, map(spans[..3], s => "!(${s})")...)
+	append(conds, "int(a[i]) - 1 < int(b[i])", "int(a[i]) - 48 < int(b[i])", "int(a[i]) + 1 == int(b[i])", "is_letter(a[i])", "is_space(a[i])", "is_digit(a[i])", "int(a[i]) & 192 == 128", "(int(a[i]) ^ 32) >= 97", "a[i] == 3 || b[i] == 4 && a[i] != 7")
+	for e in conds {
+		_add(to, "o", BYTES, "int", ["n := 0", "for i in 0..len(a) { if ${e} { n += 1 } }", "return n"])
+		_add(to, "o", BYTES, "int", ["for i in 0..len(a) { if ${e} { c[i] = a[i] } else { c[i] = b[i] } }", "return 0"])
+		// Where it stops being so, again and again, for the way to the lane that ends a loop.
+		_add(to, "o", BYTES, "int", ["n := 0", "k := 0", "while k < len(a) {", "\ti := k", "\twhile i < len(a) && (${e}) { i += 1 }", "\tn = wrapping_mul(n ^ i, 1099511628211)", "\tk = i + 1", "}", "return n"])
+	}
+	for e in ["n += int(a[i])", "n = n | int(a[i])", "n = n ^ int(a[i])", "n = max(n, int(a[i]))", "n = min(n, int(a[i]))", "n += int(a[i]) >> 2"] {
+		for init in [0, 255, 1000, -5] { _add(to, "o", BYTES, "int", ["n := ${init}", "for i in 0..len(a) { ${e} }", "return n"]) }
+	}
+}
+
+fn _each(to []str, kind str, params str, e str, result str, zero str) {
+	_add(to, kind, params, result, ["for i in 0..len(xs) {", "\tx := xs[i]", "\ty := ys[i]", "\tzs[i] = ${e}", "}", "return ${zero}"])
+}
+
+fn _add_ints(to []str) {
+	for e in ["x + y", "x - y", "x & y", "x | y", "x ^ y", "min(x, y)", "max(x, y)", "wrapping_add(x, y)", "wrapping_sub(x, y)", "x << 3", "x << 63", "x >> 7", "x >> 63", "0 - x", "x + i"] { _each(to, "w", INTS, e, "int", "0") }
+	for o in CMP {
+		for other in ["ys[i]", "0", "-1", "9223372036854775807"] { _add(to, "w", INTS, "int", ["n := 0", "for i in 0..len(xs) { if xs[i] ${o} ${other} { n += 1 } }", "return n"]) }
+	}
+	for e in ["min(n, xs[i])", "max(n, xs[i])"] { _add(to, "w", INTS, "int", ["n := 5", "for i in 0..len(xs) { n = ${e} }", "return n"]) }
+}
+
+fn _add_floats(to []str) {
+	for e in ["x + y", "x - y", "x * y", "x / y", "sqrt(x)", "-x", "x * float(i)", "abs(x)", "fma(x, y, 0.1)", "fma(x, 3.0, y)", "fma(-1.0, x, y)", "fma(x, x, y)"] { _each(to, "d", FLOATS, e, "float", "0.0") }
+	for c in ["x < y", "y < x"] { _add(to, "d", FLOATS, "float", ["for i in 0..len(xs) {", "\tx := xs[i]", "\ty := ys[i]", "\tm := y", "\tif ${c} { m = x }", "\tzs[i] = m", "}", "return 0.0"]) }
+	for e in ["if xs[i] < n { n = xs[i] }", "if xs[i] > n { n = xs[i] }", "n = min(n, xs[i])", "n = max(n, xs[i])"] {
+		for init in ["5.0", "-5.0", "0.0"] { _add(to, "d", FLOATS, "float", ["n := ${init}", "for i in 0..len(xs) { ${e} }", "return n"]) }
+	}
+}
+
+fn pair_loops() Loops {
+	l := Loops{bytes: [], ints: [], floats: []}
+	_add_bytes(l.bytes)
+	_add_ints(l.ints)
+	_add_floats(l.floats)
+	return l
+}
+
+fn _calls(out []str, funcs []str, base int, args str, bits bool) {
+	for k, f in funcs {
+		call := "${f[3..find(f, "(")]}(${args})"
+		if bits { call = "bits(${call})" }
+		append(out, "\tif j.which == ${base + k} { j.n = str(${call}) }")
+	}
+}
+
+fn pair_program(l Loops) !str {
+	out := ["import \"std/math\"\n", "const OVER_BYTES = ${len(l.bytes)}", "const OVER_INTS = ${len(l.ints)}", "const OVER_FLOATS = ${len(l.floats)}\n"]
+	for part in [l.bytes, l.ints, l.floats] { append(out, part...) }
+	append(out, "fn go(j Job) int {")
+	_calls(out, l.bytes, 0, "j.a, j.b, j.c", false)
+	_calls(out, l.ints, 1000, "j.x, j.y, j.z", false)
+	_calls(out, l.floats, 2000, "j.p, j.q, j.r", true)
+	append(out, "\treturn 0\n}\n", read_file("tests/tools/heads/pairs.lych")?)
+	return join(out, "\n")
+}

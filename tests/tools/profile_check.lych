@@ -29,7 +29,7 @@ fn profile(r Run, program str, options []str, args []str) !RunResult {
 	append(cmd, options...)
 	append(cmd, program)
 	append(cmd, args...)
-	got := run(cmd, RunOptions{env: vars(r.env), timeout: 120000})?
+	got := run_for(120, cmd, RunOptions{env: vars(r.env)})?
 	return RunResult{code: got.code, out: replace(got.out, "\r\n", "\n"), err: replace(got.err, "\r\n", "\n")}
 }
 

@@ -1,0 +1,474 @@
+// The statements and loops of the functions of fuzz_loops_free.lych: what a person might write, made
+// from the language downwards and not from what the vector passes expect.
+import "free_words.lych"
+import "gen.lych"
+
+fn edep(g Fn) int {
+	if g.busy { return pick([1, 2, 2]) }
+	if g.simple { return pick([0, 1, 1]) }
+	return pick([0, 1, 1, 2, 2, 3])
+}
+
+fn kind_of(g Fn) str {
+	if g.flav == "byte" { return pick(["int", "int", "byte", "bool"]) }
+	if g.flav == "bool" { return pick(["int", "bool", "bool", "byte"]) }
+	if g.flav == "int" { return pick(["int", "int", "int", "bool"]) }
+	if g.flav == "float" { return pick(["float", "float", "int", "bool"]) }
+	return pick(["int", "byte", "bool", "float"])
+}
+
+fn variable(g Fn, ty str) str {
+	known := g.vars[ty]
+	if len(known) > 0 && chance(0.75) { return pick(known) }
+	letter := "v"
+	init := pick(["0", "0", "0", "1", "-1", "k", "a", "len(xs)"])
+	if ty == "byte" {
+		letter = "b"
+		init = pick(["byte(0)", "c", "byte(255)", "byte(' ')"])
+	} else if ty == "bool" {
+		letter = "f"
+		init = pick(["false", "true", "q"])
+	} else if ty == "float" {
+		letter = "x"
+		init = pick(["0.0", "z", "1.0", "-0.0"])
+	}
+	v := new_name(g, letter)
+	append(g.decl, Line("${v} := ${init}"))
+	append(known, v)
+	return v
+}
+
+fn bump(g Fn) St {
+	t := kind_of(g)
+	if g.plain && chance(0.4) { t = "int" }
+	v := variable(g, t)
+	c := random_float()
+	e := () => ex(g, t, edep(g))
+	r := ""
+	if t == "int" {
+		if g.plain && c < 0.6 {
+			r = "${v} += ${pick(["1", "1", "1", leaf(g, "byte"), ex(g, "int", 1)])}"
+		} else if c < 0.32 {
+			r = "${v} += ${pick(["1", "1", "1", "2", e(), leaf(g, "byte")])}"
+		} else if c < 0.37 {
+			r = "${v} -= ${pick(["1", e()])}"
+		} else if c < 0.5 {
+			r = "${v} += ${num(g, edep(g))}"
+		} else if c < 0.58 {
+			r = "${v} = ${v} ${pick(["^", "|", "&"])} ${num(g, edep(g))}"
+		} else if c < 0.68 {
+			r = "${v} = ${pick(["min", "max"])}(${v}, int(${num(g, edep(g))}))"
+		} else if c < 0.75 {
+			r = "${v} = ${inner_counter(g)}"
+		} else if c < 0.8 {
+			r = "${v} = wrapping_add(wrapping_mul(${v}, 31), ${num(g, 0)})"
+		} else {
+			r = "${v} = ${num(g, edep(g))}"
+		}
+	} else if t == "byte" {
+		if c < 0.25 {
+			r = "${v} = byte(${v} ${pick(["+", "-", "^", "|", "&"])} ${num(g, edep(g))})"
+		} else if c < 0.45 {
+			r = "${v} = ${pick(["min", "max"])}(${v}, byte(${leaf(g, "byte")}))"
+		} else {
+			r = "${v} = ${e()}"
+		}
+	} else if t == "bool" {
+		if c < 0.2 {
+			r = "${v} = ${v} ${pick(["&&", "||", "==", "!="])} (${e()})"
+		} else if c < 0.3 {
+			r = "${v} = (${e()}) ${pick(["&&", "||"])} ${v}"
+		} else if c < 0.5 {
+			r = "${v} = ${pick(["true", "false", "!" + v])}"
+		} else {
+			r = "${v} = ${e()}"
+		}
+	} else if c < 0.4 {
+		r = "${v} ${pick(["+=", "-=", "+=", "*="])} ${e()}"
+	} else if c < 0.6 {
+		r = "${v} = ${pick(["min", "max"])}(${v}, ${e()})"
+	} else {
+		r = "${v} = ${e()}"
+	}
+	return Line(r)
+}
+
+fn store(g Fn) St {
+	mine := all_lists(g, "", true)
+	if len(mine) == 0 { return bump(g) }
+	l := pick(mine)
+	ty := lt(g, l)
+	i := place(g)
+	c := random_float()
+	// Moves to a place not far away.
+	if g.plain && len(g.idx) > 0 && chance(0.15) {
+		far := pick(["+ 1", "- 1", "+ 2", "- 2", "+ 3", "+ 4", "- 4", "+ 7", "+ 15", "- 16", "+ 17", "+ 31", "- 31", "+ 32"])
+		return Line("${l}[${inner_counter(g)} ${far}] = ${pick(all_lists(g, ty, false))}[${inner_counter(g)}]")
+	}
+	if ty == "byte" && c < 0.08 { return Line("h_put(${l}, ${i}, byte(${ex(g, "byte", edep(g))}))") }
+	if ty == "int" && c < 0.3 { return Line("${l}[${i}] ${pick(["+=", "-="])} ${num(g, edep(g))}") }
+	if ty == "float" && c < 0.3 { return Line("${l}[${i}] ${pick(["+=", "-=", "*="])} ${ex(g, "float", edep(g))}") }
+	return Line("${l}[${i}] = ${ex(g, ty, edep(g))}")
+}
+
+// Whether the last statement leaves the loop or the function.
+fn leaves(b []St) bool {
+	if len(b) == 0 { return false }
+	match b[len(b) - 1] {
+		Line(s) { return ends_with(s, "break") || ends_with(s, "continue") || ends_with(s, "RETURN") }
+		else { return true }
+	}
+}
+
+// None, or one more statement, a fifth of the time or so.
+fn maybe(g Fn, p float) []St {
+	if chance(p) { return [bump(g)] }
+	return []
+}
+
+// A number that says where the loop is, and moves on from one value to another.
+fn state(g Fn) St {
+	t := pick(["int", "int", "byte"])
+	v := variable(g, t)
+	if chance(0.4) { append(g.decl, Line("${v} = ${pick(either(t == "int", ["k", "a", "n", "st.k"], ["c", "d"]))}")) }
+	cond := "${v} ${pick(["==", "==", "==", "!=", "<"])} ${pick(g.often)}"
+	if chance(0.6) { cond = pick(["${cond} && ${ex(g, "bool", 1)}", "${ex(g, "bool", 1)} && ${cond}"]) }
+	other := make([]St, 0)
+	if chance(0.2) { append(other, Line("${v} = ${usual(g, t)}")) }
+	return If(cond, plus([Line("${v} = ${usual(g, t)}")], maybe(g, 0.3)), other)
+}
+
+// How many elements there are of some kind, or the smallest or largest of them.
+fn counting(g Fn) St {
+	t := either(g.flav == "mix" || g.flav == "bool", pick(["byte", "int", "float"]), g.flav)
+	x := elem(g, t)
+	if x == "" { x = leaf(g, t) }
+	if chance(0.25) && t != "byte" {
+		v := variable(g, t)
+		return Line("${v} = ${pick(["min", "max"])}(${pick(["${v}, ${x}", "${x}, ${v}"])})")
+	}
+	with := elem(g, t)
+	if with == "" { with = "k" }
+	others := either(t == "byte", ["c", "d", "k"], either(t == "int", ["k", "st.k", "a"], ["z"]))
+	return If("${x} ${pick(CMP)} ${pick(plus(others, [lit(g, t), with]))}", [Line("${variable(g, "int")} += ${pick(["1", "1", "1", "2"])}")], [])
+}
+
+// A number that grows for as long as it is below some other one.
+fn capped(g Fn) St {
+	v := variable(g, "int")
+	far := pick(["k", "200", "255", "256", "257", "300", "1000", pick(g.often)])
+	cond := "${v} ${pick(["<", "<", "<=", "!="])} ${far}"
+	if chance(0.5) { cond = "${ex(g, "bool", 1)} && ${cond}" }
+	return If(cond, [Line("${v} += ${pick(["1", "1", leaf(g, "byte")])}")], [])
+}
+
+// A state of several values, each of which leads on to others.
+fn machine(g Fn) St {
+	v := variable(g, pick(["int", "int", "byte"]))
+	some := sample(["0", "1", "2", "3", "4", "5"], pick([2, 3, 4]))
+	chain := make([]St, 0)
+	for j in 0..len(some) {
+		k := len(some) - 1 - j
+		to := pick([some[(k + 1) % len(some)], pick(some)])
+		go := If(ex(g, "bool", 1), plus([Line("${v} = ${to}")], maybe(g, 0.2)), maybe(g, 0.2))
+		chain = [If("${v} == ${some[k]}", [go], chain)]
+	}
+	return chain[0]
+}
+
+fn as_type(ty str, e str) str {
+	if ty == "bool" { return e }
+	return "${ty}(${e})"
+}
+
+fn as_int(g Fn, v Name) str {
+	if v.ty != "bool" { return "int(${v.name})" }
+	return "h_pick(${v.name}, ${usual(g, "int")}, ${usual(g, "int")})"
+}
+
+// x gets a value that depends on y.
+fn linked(g Fn, x Name, y Name) St {
+	c := random_float()
+	e := ""
+	if x.ty == "bool" {
+		e = either(y.ty == "bool", y.name, "${as_int(g, y)} ${pick(CMP)} ${usual(g, "int")}")
+		e = pick([e, "${e} && ${ex(g, "bool", 1)}", "${ex(g, "bool", 1)} || ${e}", ex(g, "bool", 1), "${e} != ${x.name}"])
+	} else if c < 0.35 {
+		e = as_type(x.ty, as_int(g, y))
+	} else if c < 0.55 {
+		e = ex(g, x.ty, 1)
+	} else if c < 0.75 {
+		e = as_type(x.ty, "${pick(["min", "max"])}(${as_int(g, x)}, ${as_int(g, y)})")
+	} else {
+		e = as_type(x.ty, "${as_int(g, x)} ${pick(["+", "^", "|", "&", "-"])} ${as_int(g, y)}")
+	}
+	one := Line("${x.name} = ${e}")
+	if chance(0.45) { return If(pick([ex(g, "bool", 1), "${as_int(g, y)} ${pick(CMP)} ${usual(g, "int")}"]), [one], []) }
+	return one
+}
+
+// Two values that go from turn to turn and depend on each other.
+fn web(g Fn) St {
+	ta := pick(["int", "byte", "bool", "int"])
+	tb := pick([ta, ta, "int", "bool"])
+	a := Name{name: variable(g, ta), ty: ta}
+	b := Name{name: variable(g, tb), ty: tb}
+	both := [linked(g, a, b), linked(g, b, a)]
+	return Seq(either(chance(0.15), sample(both, 2), both))
+}
+
+fn leave(g Fn) St {
+	c := random_float()
+	return Line(either(c < 0.55, "break", either(c < 0.85, g.stepc + "continue", "RETURN")))
+}
+
+fn stmt(g Fn, inner int) St {
+	c := random_float()
+	if c < either(g.plain, 0.12, 0.05) { return state(g) }
+	if c < either(g.plain, 0.125, 0.055) {
+		if chance(0.5) { return machine(g) }
+		return web(g)
+	}
+	if c < either(g.plain, 0.15, 0.06) { return capped(g) }
+	if c < either(g.plain, 0.25, 0.08) { return counting(g) }
+	if c < 0.3 { return bump(g) }
+	if c < 0.45 { return store(g) }
+	if c < 0.55 {
+		t := kind_of(g)
+		e := ex(g, t, edep(g))
+		v := new_name(g, "t")
+		s := Line(either(t == "int" || t == "byte", "${v} := ${t}(${e})", "${v} := ${e}"))
+		append(g.loc, Name{name: v, ty: t})
+		return s
+	}
+	if c < 0.88 && inner < 3 {
+		cond := ex(g, "bool", max(1, edep(g)))
+		sv := g.loc[..]
+		b := make([]St, 0)
+		if chance(0.3) { append(b, leave(g)) } else { b = block(g, inner + 1, pick([1, 1, 1, 2, 2])) }
+		if chance(0.1) && !leaves(b) { append(b, leave(g)) }
+		g.loc = sv[..]
+		other := make([]St, 0)
+		if chance(0.25) { other = block(g, inner + 1, pick([1, 1, 2])) }
+		g.loc = sv
+		return If(cond, b, other)
+	}
+	if g.plain && c >= 0.88 {
+		if chance(0.6) { return bump(g) }
+		return store(g)
+	}
+	if 0.9 <= c && c < 0.92 { return Line(either(chance(0.5), "append(out, ${num(g, edep(g))})", "push(ob, chr(${leaf(g, "byte")}))")) }
+	if (0.92 <= c && c < 0.95) && g.depth < 2 && !g.plain && inner < 2 { return a_loop(g) }
+	l := all_lists(g, "", true)
+	if (0.95 <= c && c < 0.97) && len(l) > 0 { return Line("swap(${pick(l)}, ${place(g)}, ${place(g)})") }
+	return bump(g)
+}
+
+fn block(g Fn, inner int, n int) []St {
+	if inner == 0 && g.chain {
+		// The chain is made first: it must not use a name that a later statement declares.
+		chain := web
+		if chance(0.25) { chain = machine }
+		made := [chain(g)]
+		for _ in 1..n { append(made, stmt(g, 1)) }
+		if chance(0.5) { return plus(made[1..], [made[0]]) }
+		return made
+	}
+	// Several values gathered beside a store.
+	if g.busy && inner == 0 && (g.flav == "int" || g.flav == "float") && chance(0.6) { return sample([counting(g), counting(g), store(g)], min(n, 3)) }
+	return map(upto(n), _ => stmt(g, inner))
+}
+
+fn bound(g Fn) str {
+	l := all_lists(g, "", false)
+	a := "n"
+	b := "len(xs)"
+	if len(l) > 0 {
+		a = "len(${pick(l)})"
+		b = "len(${pick(l)})"
+	}
+	return pick(["n", a, a, a, "${a} - 1", "min(n, ${a})", "min(${a}, ${b})", str(pick([16, 31, 32, 33, 40, 64, 65, 100])), "n + 1", "${a} / 2"])
+}
+
+fn some_list(g Fn) str {
+	l := all_lists(g, "", false)
+	if len(l) == 0 { return "xs" }
+	return pick(l)
+}
+
+// What a loop changes and gives back at its end.
+struct Around { loc []Name  idx []str  stepc str }
+
+fn around(g Fn) Around { return Around{loc: g.loc[..], idx: g.idx[..], stepc: g.stepc} }
+
+fn back_to(g Fn, a Around) {
+	g.loc = a.loc
+	g.idx = a.idx
+	g.stepc = a.stepc
+}
+
+fn enter(g Fn, i str) {
+	append(g.idx, i)
+	append(g.loc, Name{name: i, ty: "int"})
+}
+
+// Loops in a loop that all move the same counter, as in a reader of words.
+fn scan(g Fn) St {
+	l := some_list(g)
+	i := new_name(g, "i")
+	v := variable(g, "int")
+	saved := around(g)
+	enter(g, i)
+	g.stepc = "${i} += 1\n"
+	more := "${i} < len(${l})"
+	body := make([]St, 0)
+	for _ in 0..pick([1, 2, 2]) {
+		outer := g.loc[..]
+		cond := ex(g, "bool", 1)
+		append(body, Loop("while ${more} && ${cond}", plus(block(g, 2, pick([0, 0, 1])), [Line("${i} += 1")])))
+		g.loc = outer
+		append(body, Line(pick(["${v} += 1", "append(out, ${i})", "${v} = ${i} - ${v}", "${v} = max(${v}, ${i})"])))
+	}
+	append(body, Line("${i} += 1"))
+	back_to(g, saved)
+	append(g.decl, Line("${i} := 0"))
+	append(g.after, Name{name: i, ty: "int"})
+	return Loop("while ${more}", body)
+}
+
+// The statement with one more at the start or the end of its loop.
+fn with_step(s St, step St) St {
+	match s {
+		Loop(head, body) { return Loop(head, either(chance(0.5), plus([step], body), plus(body, [step]))) }
+		Seq(b) { return Seq(plus(b[..len(b) - 1], [with_step(b[len(b) - 1], step)])) }
+		else { return s }
+	}
+}
+
+fn a_loop(g Fn) St {
+	if g.depth == 0 && !g.limit && chance(0.06) { return scan(g) }
+	if g.depth == 0 && chance(0.07) && g.beside == "" {
+		j := new_name(g, "j")
+		append(g.decl, Line("${j} := ${pick(["0", "0", "a", "k", "1", "-1", "16"])}"))
+		g.beside = j
+		s := a_loop(g)
+		g.beside = ""
+		append(g.vars["int"], j)
+		return with_step(s, Line("${j} += 1"))
+	}
+	g.depth += 1
+	saved := around(g)
+	nst := pick([1, 2, 3, 4, 5, 7])
+	if g.simple { nst = pick([1, 1, 2, 2, 3]) }
+	if g.plain { nst = pick([1, 1, 1, 2, 2, 3]) }
+	if g.busy { nst = pick([3, 4, 5]) }
+	c := random_float()
+	i := new_name(g, "i")
+	lo := "a"
+	hi := "n"
+	if !g.limit {
+		lo = pick(["0", "0", "0", "0", "a", "a", "1", "3"])
+		hi = bound(g)
+	}
+	if g.limit && c < 0.35 { c = 0.5 }
+	g.stepc = ""
+	out := Seq([])
+	if c < 0.35 {
+		l := some_list(g)
+		e := new_name(g, "e")
+		h := "for ${e} in ${l}"
+		if chance(0.55) || len(g.idx) == 0 {
+			enter(g, i)
+			h = "for ${i}, ${e} in ${l}"
+		}
+		append(g.loc, Name{name: e, ty: lt(g, l)})
+		out = Loop(h, block(g, 0, nst))
+	} else if c < 0.68 {
+		enter(g, i)
+		out = Loop("for ${i} in ${lo}..${hi}", block(g, 0, nst))
+	} else {
+		enter(g, i)
+		w := while_loop(g, i, lo, hi, nst)
+		if g.depth == 1 {
+			// A `return` before this loop may name it.
+			if g.second {
+				append(g.decl, Line("${i} := 0"))
+				w.pre = "${i} = ${w.pre[len(i) + 4..]}"
+			}
+			append(g.after, Name{name: i, ty: "int"})
+		}
+		out = Seq([Line(w.pre), Loop(w.head, w.body)])
+	}
+	back_to(g, saved)
+	g.depth -= 1
+	return out
+}
+
+struct While { pre str  head str  body []St }
+
+fn while_loop(g Fn, i str, lo str, hi str, nst int) While {
+	step := pick(["${i} += 1", "${i} += 1", "${i} += 1", "${i} = ${i} + 1", "${i} = 1 + ${i}", "${i} -= -1", "${i} += one", "${i} = ${i} - -1", "${i} += 2", "${i} -= 1"])
+	if contains(step, "one") && !g.one {
+		g.one = true
+		append(g.decl, Line("one := 1"))
+	}
+	if g.plain && (ends_with(step, "+= 2") || ends_with(step, "-= 1")) && !contains(step, "--") && !contains(step, "-= -") { step = "${i} += 1" }
+	pre := "${i} := ${lo}"
+	cnd := ""
+	if step == "${i} -= 1" {
+		pre = "${i} := ${hi} - 1"
+		cnd = pick(["${i} >= ${lo}", "${i} > ${lo}", "${lo} <= ${i}"])
+	} else {
+		exact := lo == "0" && starts_with(hi, "len(") && find(hi, ")") == len(hi) - 1 && !contains(replace(step, i, ""), "2")
+		cnd = pick(["${i} < ${hi}", "${i} < ${hi}", "${i} < ${hi}", "${i} <= ${hi}", "${hi} > ${i}", "${i} + 1 < ${hi}", "${i} + 1 <= ${hi}", "!(${i} >= ${hi})", "${i} - ${hi} < 0", either(exact, "${i} != ${hi}", "${i} < ${hi}")])
+	}
+	if chance(either(g.plain, 0.12, 0.25)) {
+		x := ex(g, "bool", 1)
+		cnd = either(chance(0.85), "(${cnd}) && (${x})", "(${x}) && (${cnd})")
+	}
+	w := random_float()
+	last := Line(step)
+	g.stepc = step + "\n"
+	if w < 0.12 { return While{pre: pre, head: "while true", body: plus(plus([If("!(${cnd})", [Line("break")], [])], block(g, 0, nst)), [last])} }
+	head := "while ${cnd}"
+	if w < 0.75 { return While{pre: pre, head: head, body: plus(block(g, 0, nst), [last])} }
+	if w < 0.87 {
+		g.stepc = ""
+		return While{pre: pre, head: head, body: plus([last], block(g, 0, nst))}
+	}
+	body := block(g, 0, nst)
+	append(body, last)
+	g.stepc = ""
+	append(body, block(g, 0, pick([1, 1, 2]))...)
+	return While{pre: pre, head: head, body: body}
+}
+
+fn free_function(name str) Fn {
+	g := Fn{name: name, limit: chance(0.06), simple: chance(0.8), chain: chance(0.12)}
+	g.plain = g.simple && chance(0.8)
+	g.busy = g.plain && chance(0.25)
+	g.vars = {"int": make([]str, 0), "byte": make([]str, 0), "bool": make([]str, 0), "float": make([]str, 0)}
+	g.flav = pick(["byte", "byte", "byte", "byte", "bool", "int", "int", "float", "float", "mix"])
+	g.lists = pick_lists(g)
+	g.often = map(upto(3), _ => pick(["0", "1", "1", "2", "3", "5", "32", "97", "255", "256", "300", "1000"]))
+	if chance(0.07) {
+		append(g.decl, Line("lb1 := ${pick(["xs[..]", "make([]byte, 64, 3)", "make([]byte, len(xs), 0)", "bytes(s)", "make([]byte, len(ys), 7)"])}"))
+		append(g.local_lists, "lb1")
+	}
+	if chance(0.1) {
+		append(g.decl, Line(pick(["n = 40", "k = 1", "c = 97", "a = 0", "n = len(xs)", "k = -1", "d = ' '", "n = 200", "a = 3", "st.k = 7"])))
+		g.limit = false
+	}
+	body := make([]St, 0)
+	for _ in 0..pick([1, 1, 1, 1, 2, 2, 3]) {
+		g.second = len(body) > 0
+		append(body, a_loop(g))
+		for a in g.after { if !any(g.loc, x => x.name == a.name) { append(g.loc, a) } }
+		append(body, maybe(g, 0.2)...)
+	}
+	g.body = plus(g.decl, body)
+	for ty, names in g.vars { append(g.rets, map(names, v => Name{name: v, ty: ty})...) }
+	append(g.rets, g.after...)
+	g.base = random(1 << 30)
+	return g
+}
