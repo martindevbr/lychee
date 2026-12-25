@@ -324,6 +324,25 @@ test "what a file leads to" {
 	delete_dir(parent(parent(d)))?
 }
 
+test "what a change is about" {
+	d := "check-test-${random(1000000)}/runs/1"
+	f := sample(d)?
+	t := Task{name: "t", touch: ["tests/a.lych+", "docs/*"]}
+	assert touched(f, t, ["lib/two.lych", "lib/three.lych"]) == ["lib/two.lych"]
+	// A file that the change took away.
+	assert touched(f, t, ["docs/gone.md", "other"]) == ["docs/gone.md"]
+	assert len(touched(f, Task{name: "none"}, ["lib/two.lych"])) == 0
+	// An import that leads nowhere does not make every change one of the task.
+	b := Task{name: "b", touch: ["tests/b.lych+"]}
+	assert touched(f, b, ["lib/two.lych"]) == ["lib/two.lych"]
+	loose := load_files("${d}/list", d, f.follow)?
+	loose.loose = true
+	assert len(touched(loose, b, ["lib/two.lych"])) == 0
+	wipe(d)
+	delete_dir(parent(d))?
+	delete_dir(parent(parent(d)))?
+}
+
 test "the sum of a task has all that decides its result" {
 	d := "check-test-${random(1000000)}/runs/1"
 	f := sample(d)?

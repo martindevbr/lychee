@@ -38,6 +38,8 @@ struct Project {
 	versions ?map[str][][]str
 	// Variables whose names start so may change a result.
 	minds ?[]str
+	// The branch that changes start from, for `--touched`.
+	base ?str
 	steps []Step
 }
 
@@ -75,6 +77,9 @@ struct Step {
 	// True for tasks that only run when somebody names them, since they take too long for all.
 	named ?bool
 	vast ?bool
+	// Its files for a time are in memory where the system has a place for that (Linux): it waits for a
+	// disk thousands of times, and what the disk does is no part of the test.
+	ram ?bool
 	// A command that says with its exit code whether this machine has what the step needs. Where it
 	// has not, the step is left out, and every report says so.
 	when ?[]str
@@ -83,6 +88,8 @@ struct Step {
 	// "~file" is there, but does not count: something made of others that are in the list.
 	// Without them it gets all files, and runs each time.
 	reads ?[]str
+	// Files, written as in `reads`, whose change makes `--touched` choose the task.
+	touch ?[]str
 	// Commands that make what `cmd` runs, in {made}, for which files of `reads` they speak, and
 	// texts in what they print, or after "file: " in the file of the task, that say that the result is not decided by the files alone.
 	// Those files are gone when `cmd` runs.
@@ -108,6 +115,7 @@ struct Task {
 	named bool
 	// it asks for far more addresses than it uses memory: only what it uses is limited
 	vast bool
+	ram bool
 	// The build: it runs in the copy of all files that the others come from.
 	inside bool
 	cmd []str
@@ -117,6 +125,7 @@ struct Task {
 	what []str
 	file str
 	reads ?[]str
+	touch []str
 	make [][]str
 	make_env []str
 	covers []str
@@ -252,10 +261,11 @@ fn _with_sets(list []str, sets map[str][]str) []str {
 }
 
 fn _task(st Step, words map[str]str, cmd []str, sets map[str][]str) Task {
-	t := Task{name: fill(st.name, words), named: st.named or false, vast: st.vast or false, cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, load: st.load or 0, must: st.must or [], never: st.never or []}
+	t := Task{name: fill(st.name, words), named: st.named or false, vast: st.vast or false, ram: st.ram or false, cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, load: st.load or 0, must: st.must or [], never: st.never or []}
 	t.file = words["file"] or ""
 	t.what = [t.file, st.dir or "", str(st.cmd), str(st.make), str(st.env), str(st.must), str(st.never)]
 	if r := st.reads { t.reads = _fill_all(_with_sets(r, sets), words) }
+	t.touch = _fill_all(_with_sets(st.touch or [], sets), words)
 	t.make = map(st.make or [], c => _fill_all(c, words))
 	t.make_env = _fill_all(st.make_env or [], words)
 	t.covers = _fill_all(_with_sets(st.covers or [], sets), words)

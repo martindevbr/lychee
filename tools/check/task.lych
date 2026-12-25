@@ -47,6 +47,7 @@ fn verdict(t Task, p Project, code int, text str, ooms int) str {
 fn start_task(d Side, t Task, lease Lease, alone bool, number int) {
 	s := d.s
 	tmp := "${d.local}/tmp/${number}"
+	if t.ram && d.ram != "" { tmp = "${d.ram}/${number}" }
 	make_dirs("${tmp}/made")
 	// Far more than it needed before is a fault of the program, not a reason to fill the machine.
 	most := budget(d.entry.total)

@@ -21,6 +21,9 @@ struct Files {
 	sums map[str]str
 	follow []Follow
 	found map[str][]str
+	// To choose tasks by a change: a name that leads nowhere is passed over, where a sum must take every
+	// file for it.
+	loose bool
 }
 
 fn load_files(list str, root str, follow []Follow) !Files {
@@ -86,7 +89,7 @@ fn _named(f Files, path str) ?[]str {
 						break
 					}
 				}
-				if !hit && !(rule.ignore or false) { return none }
+				if !hit && !f.loose && !(rule.ignore or false) { return none }
 			}
 		}
 	}
@@ -133,6 +136,15 @@ fn expand_files(f Files, patterns []str) []str {
 		for k in f.found[p] { out[k] = true }
 	}
 	return keys(out)
+}
+
+// Those of `changed` that a task is chosen for. A file that is gone is in no list, so its name
+// counts when a pattern says it.
+fn touched(f Files, t Task, changed []str) []str {
+	if len(t.touch) == 0 { return [] }
+	names := make(map[str]bool)
+	for n in expand_files(f, t.touch) { names[n] = true }
+	return filter(changed, c => has(names, c) || (!has(f.sums, c) && any(t.touch, p => matches(p, c))))
 }
 
 // A sum over what is the same for a task in every run, and its files.
