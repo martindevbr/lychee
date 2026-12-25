@@ -24,6 +24,8 @@ struct Asked {
 	edited bool
 	// why it did not compile with a question in it
 	wrong ?syntax.Diag
+	// the files of the program, as its statements have them by number
+	names []str
 	// see sp_types
 	types ?map[int]str
 }
@@ -116,6 +118,7 @@ fn _run(a Asked, r interp.Repeat, put fn(check.Program) !) !int {
 	}
 	loaded.prog.repeats = true
 	if known := a.types { sp_typed(loaded.prog, known) }
+	a.names = loaded.prog.files
 	put(loaded.prog)?
 	out := check.check(loaded.prog)
 	if len(out.diags) > 0 {
@@ -419,15 +422,14 @@ fn _line_text(a Asked, file str, line int) str {
 
 // `FILE:LINE  text of the line`; the main file goes without its name.
 fn _shown(a Asked, file int, line int) str {
-	names := map(a.t.files, f => f.name)
 	name := ""
-	if file < len(names) && file > 0 { name = "${names[file]}:" }
-	return "${name}${line}  ${_clip(_line_text(a, names[min(file, len(names) - 1)], line))}"
+	if a.names[file] != a.t.files[0].name { name = "${a.names[file]}:" }
+	return "${name}${line}  ${_clip(_line_text(a, a.names[file], line))}"
 }
 
 // The last lines that ran. What came round more than once in a row stands there once.
 fn _trail(a Asked, spots []Spot, ran []int, last int) []str {
-	groups := [][]int{}
+	groups := make([][]int, 0)
 	times := []
 	_rounds(spots, ran, groups, times)
 	out := []
@@ -441,19 +443,19 @@ fn _trail(a Asked, spots []Spot, ran []int, last int) []str {
 
 // The same as numbers alone: `12 13 (14 15)*8 16`.
 fn _numbers(a Asked, spots []Spot, ran []int) str {
-	groups := [][]int{}
+	groups := make([][]int, 0)
 	times := []
 	_rounds(spots, ran, groups, times)
 	out := ""
-	file := 0
+	file := -1
 	first := max(len(groups) - a.last, 0)
 	for k in first..len(groups) {
 		at := groups[k][0]
 		if k > first { out += " " }
 		if times[k] > 1 && (k == first || times[k - 1] != times[k]) { out += "(" }
-		if at >> 32 != file {
+		if at >> 32 != file && (file >= 0 || a.names[at >> 32] != a.t.files[0].name) {
 			file = at >> 32
-			if file < len(a.t.files) { out += "${a.t.files[file].name}:" }
+			out += "${a.names[file]}:"
 		}
 		out += "${at & 0xFFFFFFFF}"
 		if times[k] > 1 && (k + 1 == len(groups) || times[k + 1] != times[k]) { out += ")*${times[k]}" }
