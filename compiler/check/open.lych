@@ -80,7 +80,16 @@ fn open_len(c Ck, e tree.TE) bool {
 
 // A use of an open variable.
 fn open_use(c Ck, e tree.TE) {
-	if o := open_of(c, e) { append(o.loose, e) }
+	if o := open_of(c, e) {
+		append(o.loose, e)
+		c.scopes.last_map = o.map
+	}
+}
+
+// A type as messages name it.
+fn show(c Ck, t int) str {
+	if t == tree.TY_EMPTY && c.scopes.last_map { return "{}" }
+	return tree.tt_show(c.tt, t)
 }
 
 // For a use that can show no type: the one error says so where the variable is declared.
@@ -91,14 +100,36 @@ fn open_fails(c Ck, e tree.TE) bool {
 	return true
 }
 
-fn _no_type(c Ck, types []int, o Open) {
-	fix := "`make([]T, 0)` with the type of its items"
-	what := "[]"
-	if o.map {
-		fix = "`make(map[str]T)` with the types of its keys and values"
-		what = "{}"
+// After another error about a call with these arguments: a type that is still open stays unknown, without a word about it.
+fn open_lost(c Ck, args []tree.TE, pos int) tree.TE {
+	for e in args {
+		if o := open_of(c, e) {
+			_lost(c.slot_types, o)
+			e.ty = tree.TY_ERR
+		}
 	}
-	error(c, o.pos, "E018", "the first use of '${o.name}' does not show the type of this ${what}", "write ${fix}")
+	return ck_bad(pos)
+}
+
+// Whether an error on the line of a use or of the declaration is enough. One that is there only because
+// the type is not known becomes `msg`, where the variable begins.
+fn _told(c Ck, o Open, msg str, fix str) bool {
+	for d in c.diags {
+		if d.file != c.files[c.file] || (d.line != tree.pos_line(o.pos) && !any(o.loose, x => tree.pos_line(x.pos) == d.line)) { continue }
+		if starts_with(d.msg, "the first use") { return true }
+		if d.code == "E018" || (d.code == "E012" && (starts_with(d.msg, "cannot ") || find(d.msg, " needs a ") >= 0)) {
+			d.code = "E018"
+			d.line = tree.pos_line(o.pos)
+			d.col = tree.pos_col(o.pos)
+			d.msg = msg
+			d.fix = fix
+		}
+		return true
+	}
+	return false
+}
+
+fn _lost(types []int, o Open) {
 	o.done = true
 	types[o.slot] = tree.TY_ERR
 	o.value.ty = tree.TY_ERR
@@ -106,11 +137,24 @@ fn _no_type(c Ck, types []int, o Open) {
 	for x in o.loose { x.ty = tree.TY_ERR }
 }
 
+fn _no_type(c Ck, types []int, o Open) {
+	fix := "`make([]T, 0)` with the type of its items"
+	what := "[]"
+	if o.map {
+		fix = "`make(map[str]T)` with the types of its keys and values"
+		what = "{}"
+	}
+	msg := "the first use of '${o.name}' does not show the type of this ${what}"
+	if !_told(c, o, msg, "write ${fix}") { error(c, o.pos, "E018", msg, "write ${fix}") }
+	_lost(types, o)
+}
+
 // The variables from the one at `from` on go out of sight: each must have its type by now.
 fn opens_end(c Ck, from int) {
 	os := c.scopes.opens
 	while len(os) > 0 && os[len(os) - 1].at >= from {
-		if !os[len(os) - 1].done { _no_type(c, c.slot_types, os[len(os) - 1]) }
+		o := os[len(os) - 1]
+		if !o.done { _no_type(c, c.slot_types, o) }
 		remove(os, len(os) - 1)
 	}
 }

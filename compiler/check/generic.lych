@@ -182,7 +182,7 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 			if via_method && len(args) > 0 { name = method_home(c, written, args[0].ty) }
 			if name == "" {
 				error(c, pos, "E011", "unknown function '${written}'", hidden_fix(c, written))
-				return ck_bad(pos)
+				return open_lost(c, args, pos)
 			}
 		}
 		// `s.pop()` of a type with a pop of its own, which this file sees by the type alone.
