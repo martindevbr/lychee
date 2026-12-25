@@ -217,8 +217,20 @@ fn _sum_op(value U, name str) str {
 	}
 }
 
+// `last = min(x, last)` as `last = min(last, x)`.
+fn _sum_first(value U, name str) U {
+	match value.k {
+		UCall(n, args) {
+			if len(args) == 2 && _named(args[1]) == name { return U{k: UCall(n, [args[1], args[0]]), pos: value.pos} }
+		}
+		else { }
+	}
+	return value
+}
+
 fn _assigned(b Body, name str, target U, value U, pos int) U {
 	c := b.c
+	value = _sum_first(value, name)
 	op := _sum_op(value, name)
 	t := var_type(c, name)
 	plain := t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL

@@ -1,0 +1,85 @@
+// Where the values of a function come from, for apart.lych.
+
+import "../tree"
+
+struct Flow {
+	self int
+	deep int
+	// locals whose objects this value is, or hangs on, or that hang on it
+	roots []int
+}
+
+fn _head(a Apart, s int) int {
+	while a.head[s] != s { s = a.head[s] }
+	return s
+}
+
+fn _deep(a Apart, s int) int {
+	return a.deep[_head(a, s)]
+}
+
+fn _tie(a Apart, x int, y int) {
+	p := _head(a, x)
+	q := _head(a, y)
+	if p == q { return }
+	low := min(p, q)
+	high := max(p, q)
+	a.head[high] = low
+	a.deep[low] = a.deep[low] | a.deep[high]
+}
+
+// A value that can be changed, or on which one hangs.
+fn _matters(a Apart, t int) bool {
+	tt := a.c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_OPT { return _matters(a, tt.a[t]) }
+	return k != tree.TYK_BASE
+}
+
+// Whether something that can be changed hangs on a value of type t.
+fn _hangs(a Apart, t int) bool {
+	tt := a.c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_OPT { return _hangs(a, tt.a[t]) }
+	if k == tree.TYK_LIST { return _matters(a, tt.a[t]) }
+	if k == tree.TYK_MAP { return _matters(a, tt.b[t]) }
+	return k != tree.TYK_BASE
+}
+
+fn _none() Flow {
+	return Flow{roots: []}
+}
+
+fn _both(x Flow, y Flow) Flow {
+	roots := x.roots[..]
+	append(roots, y.roots...)
+	return Flow{self: x.self | y.self, deep: x.deep | y.deep, roots: roots}
+}
+
+// What is taken out of a value, and a new object around it.
+fn _inside(v Flow) Flow {
+	return Flow{self: v.deep, deep: v.deep, roots: v.roots}
+}
+
+fn _wrapped(v Flow) Flow {
+	return Flow{self: 0, deep: v.self | v.deep, roots: v.roots}
+}
+
+fn _gives(a Apart, slot int, v Flow) {
+	if slot < 0 || slot >= len(a.self) { return }
+	if !_matters(a, a.f.slot_types[slot]) { return }
+	a.self[slot] = a.self[slot] | v.self
+	if !_hangs(a, a.f.slot_types[slot]) { return }
+	for r in v.roots { _tie(a, slot, r) }
+	h := _head(a, slot)
+	a.deep[h] = a.deep[h] | v.deep
+}
+
+// v is stored in something that hangs together with `into`.
+fn _store(a Apart, into Flow, v Flow) {
+	for r in into.roots {
+		for q in v.roots { _tie(a, r, q) }
+		h := _head(a, r)
+		a.deep[h] = a.deep[h] | v.self | v.deep
+	}
+}

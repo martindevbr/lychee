@@ -17,13 +17,6 @@
 
 import "../tree"
 
-struct Flow {
-	self int
-	deep int
-	// locals whose objects this value is, or hangs on, or that hang on it
-	roots []int
-}
-
 struct Effects {
 	// what is known so far
 	changes int
@@ -33,6 +26,8 @@ struct Effects {
 	deep int
 	// for each parameter, the origins that end up behind it
 	takes []int
+	// the parameters that it calls
+	calls []bool
 	// why it cannot run on several threads, or ""
 	bad str
 }
@@ -64,6 +59,9 @@ const _READ = 1
 const _CHANGE = 2
 const _TAKE = 3
 
+const _ANY = "calls a function value, which could be any function"
+const _NAMED = "call the function by its name, or write the literal where it is given to a function: then the compiler knows which one it is"
+
 fn apart(c Ck, out tree.TProg) {
 	a := Apart{c: c, out: out, index: {}, lists: {}, of: {}, order: [], f: out.funcs[0], now: _nothing(0), self: [], deep: [], head: [], names: [], owned: [], at: c.turns[0]}
 	for i, f in out.funcs { a.index[f.name] = i }
@@ -88,7 +86,7 @@ fn apart(c Ck, out tree.TProg) {
 }
 
 fn _nothing(params int) Effects {
-	return Effects{takes: make([]int, params), bad: ""}
+	return Effects{takes: make([]int, params), calls: make([]bool, params), bad: ""}
 }
 
 fn _start(a Apart, f tree.TFunc) {
@@ -109,6 +107,8 @@ fn _function(a Apart, i int) {
 	a.turn = false
 	_start(a, f)
 	a.now = _nothing(len(f.params))
+	// The bits do not reach for more.
+	if len(f.params) > 30 { a.now.bad = "has more than 30 parameters" }
 	for k in 0..len(f.params) {
 		a.self[k] = _bit(2 * k)
 		a.deep[k] = _bit(2 * k + 1)
@@ -117,6 +117,8 @@ fn _function(a Apart, i int) {
 	now := a.now
 	for k in 0..len(f.params) { now.takes[k] = _deep(a, k) & (-1 ^ (_bit(2 * k) | _bit(2 * k + 1))) }
 	old := a.of[i]
+	// The first way found stays: through a function that calls itself there is a longer one each time.
+	if old.how != "" { now.how = old.how }
 	if old != now {
 		a.of[i] = now
 		a.more = true
@@ -181,83 +183,6 @@ fn _changed(a Apart, bits int, pos int, by str) {
 		if n == "f" && a.at.site >= 0 { shown = "a value that the function captured" }
 		_refuse(a, "${by}changes ${shown}, which all of them see", "what works: `out := parallel_map(xs, x => work(x))`, or `parallel for i, x in xs { out[i] = work(x) }`, and then a plain `for` over `out` that changes what all of them see", pos)
 		return
-	}
-}
-
-// ---- locals ----
-
-fn _head(a Apart, s int) int {
-	while a.head[s] != s { s = a.head[s] }
-	return s
-}
-
-fn _deep(a Apart, s int) int {
-	return a.deep[_head(a, s)]
-}
-
-fn _tie(a Apart, x int, y int) {
-	p := _head(a, x)
-	q := _head(a, y)
-	if p == q { return }
-	low := min(p, q)
-	high := max(p, q)
-	a.head[high] = low
-	a.deep[low] = a.deep[low] | a.deep[high]
-}
-
-// A value that can be changed, or on which one hangs.
-fn _matters(a Apart, t int) bool {
-	tt := a.c.tt
-	k := tt.kind[t]
-	if k == tree.TYK_OPT { return _matters(a, tt.a[t]) }
-	return k != tree.TYK_BASE
-}
-
-// Whether something that can be changed hangs on a value of type t.
-fn _hangs(a Apart, t int) bool {
-	tt := a.c.tt
-	k := tt.kind[t]
-	if k == tree.TYK_OPT { return _hangs(a, tt.a[t]) }
-	if k == tree.TYK_LIST { return _matters(a, tt.a[t]) }
-	if k == tree.TYK_MAP { return _matters(a, tt.b[t]) }
-	return k != tree.TYK_BASE
-}
-
-fn _none() Flow {
-	return Flow{roots: []}
-}
-
-fn _both(x Flow, y Flow) Flow {
-	roots := x.roots[..]
-	append(roots, y.roots...)
-	return Flow{self: x.self | y.self, deep: x.deep | y.deep, roots: roots}
-}
-
-// What is taken out of a value, and a new object around it.
-fn _inside(v Flow) Flow {
-	return Flow{self: v.deep, deep: v.deep, roots: v.roots}
-}
-
-fn _wrapped(v Flow) Flow {
-	return Flow{self: 0, deep: v.self | v.deep, roots: v.roots}
-}
-
-fn _gives(a Apart, slot int, v Flow) {
-	if slot < 0 || slot >= len(a.self) { return }
-	if !_matters(a, a.f.slot_types[slot]) { return }
-	a.self[slot] = a.self[slot] | v.self
-	if !_hangs(a, a.f.slot_types[slot]) { return }
-	for r in v.roots { _tie(a, slot, r) }
-	h := _head(a, slot)
-	a.deep[h] = a.deep[h] | v.deep
-}
-
-// v is stored in something that hangs together with `into`.
-fn _store(a Apart, into Flow, v Flow) {
-	for r in into.roots {
-		for q in v.roots { _tie(a, r, q) }
-		h := _head(a, r)
-		a.deep[h] = a.deep[h] | v.self | v.deep
 	}
 }
 
@@ -404,7 +329,17 @@ fn _flow(a Apart, e tree.TE) Flow {
 					append(all, f)
 					return _flow_call(a, n, all, e)
 				}
-				else { _refuse(a, "calls a function value, which could be any function", "call the function by its name, or let the function around the loop have a type parameter, as parallel_map has: then the compiler knows which one it is", e.pos) }
+				TeLocal(k) {
+					// A parameter: whoever calls this function knows which one it is.
+					if !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) {
+						a.now.calls[k] = true
+						mine := _flow(a, f)
+						for v in vs { _store(a, v, mine) }
+						return _inside(_both(_wrapped(_merged(vs)), mine))
+					}
+					_refuse(a, _ANY, _NAMED, e.pos)
+				}
+				else { _refuse(a, _ANY, _NAMED, e.pos) }
 			}
 			return _inside(_merged(vs))
 		}
@@ -505,6 +440,9 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 	}
 	known := _effects(a, i)
 	if known.bad != "" { _refuse(a, _through(a, i, known.bad), _fix(base), e.pos) }
+	for k, called in known.calls {
+		if called && k < len(args) { _calls_with(a, args[k], vs, e) }
+	}
 	_apply(a, known, vs, e, _by(a, i))
 	return Flow{self: _origins(known.self, vs), deep: _origins(known.deep, vs), roots: _merged(vs).roots}
 }
@@ -535,6 +473,36 @@ fn _apply(a Apart, known Effects, vs []Flow, e tree.TE, by str) {
 		for j in 0..len(vs) {
 			if bits & (_bit(2 * j) | _bit(2 * j + 1)) != 0 { _store(a, vs[k], vs[j]) }
 		}
+	}
+}
+
+// The function of an argument is called by the function that gets it, with anything that hangs on the arguments.
+fn _calls_with(a Apart, f tree.TE, vs []Flow, e tree.TE) {
+	name := ""
+	match f.k {
+		TeFuncRef(n) { name = n }
+		TeClosure(n, _, _) { name = n }
+		TeLocal(k) {
+			if !a.turn && k < len(a.f.params) && a.self[k] == _bit(2 * k) {
+				a.now.calls[k] = true
+				return
+			}
+		}
+		else { }
+	}
+	i := a.index[name] or -1
+	if i < 0 {
+		_refuse(a, _ANY, _NAMED, e.pos)
+		return
+	}
+	known := _effects(a, i)
+	if known.bad != "" { _refuse(a, _through(a, i, known.bad), _fix(name), e.pos) }
+	// Its last argument is what it captured, which is among these too.
+	all := _merged(vs)
+	given := map(a.out.funcs[i].params, p => _both(all, _inside(all)))
+	_apply(a, known, given, e, _by(a, i))
+	for k, called in known.calls {
+		if called { _refuse(a, _ANY, _NAMED, e.pos) }
 	}
 }
 
