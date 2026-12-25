@@ -10,7 +10,7 @@
 // for a detached one, +6 1 once it has ended, +7 its exit code, +8 the most memory in bytes, +9
 // the processor time in milliseconds, +10 the handle of the job.
 
-extern "kernel32.dll" "OpenJobObjectA" fn __open_job(access int, inherit int, name ptr) int
+extern "kernel32.dll" "OpenJobObjectW" fn __open_job(access int, inherit int, name ptr) int
 extern "kernel32.dll" "GetProcessTimes" fn __process_times(h int, made ptr, ended ptr, kernel ptr, user ptr) i32
 extern "kernel32.dll" "GetProcessId" fn __id_of(h int) i32
 extern "kernel32.dll" "K32GetProcessMemoryInfo" fn __process_memory(h int, out ptr, n int) i32
@@ -104,7 +104,7 @@ fn __os_proc_start(argv []str, env []str, o RunOptions, far []int) []int {
 	number := make([]int, 1)
 	__os_random(__buf(__addr(number)), 7)
 	p := [0, 0, __born_of(-1), number[0], 0, 0, 0, 0, 0, 0, 0]
-	name := __job_name(p)
+	name := __wide_text(__job_name(p))
 	job := __create_job(0, __buf(__addr(name)))
 	info := make([]int, 18)
 	// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_JOB_MEMORY
@@ -245,7 +245,7 @@ fn __os_proc_use(p []int) int {
 	job := p[10]
 	ours := __proc_ours(p)
 	// JOB_OBJECT_QUERY
-	if !ours { job = __open_job(4, 0, __job_name(p)) }
+	if !ours { job = __open_job(4, 0, __wide_text(__job_name(p))) }
 	if job == 0 { return 0 }
 	info := make([]int, 18)
 	if __job_query(job, 9, info, 144, 0) != 0 { p[8] = max(p[8], info[17]) }
@@ -281,7 +281,7 @@ fn __os_proc_stop(p []int, ms int) {
 	ours := __proc_ours(p)
 	job := p[10]
 	// JOB_OBJECT_TERMINATE | JOB_OBJECT_QUERY
-	if !ours { job = __open_job(12, 0, __job_name(p)) }
+	if !ours { job = __open_job(12, 0, __wide_text(__job_name(p))) }
 	if job == 0 { return }
 	if ms > 0 && !__os_proc_wait(p, 0) && __proc_ask(p, ours) { __os_proc_wait(p, ms) }
 	if ours && p[6] == 1 { return }
