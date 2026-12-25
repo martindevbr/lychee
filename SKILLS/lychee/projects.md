@@ -5,7 +5,7 @@
 - Read by name, not whole files: `lychee context late_fee Rental` prints the source, the types and signatures used, the users and the tests. `lychee summary main.lych`, or of a directory that is a package, prints all types and signatures without bodies: read it first.
 - Change by name, all changes of a task in one request, which also checks them and runs the tests that reach them:
 
-```sh
+```layout
 lychee edit --test <<'END'
 fn late_fee(r Rental) int {
 	return 0
