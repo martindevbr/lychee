@@ -454,11 +454,7 @@ fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 			diag(l, "std/${name}", tree.pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
 		}
-		if mode & OBJECTS != 0 {
-			plain := src
-			src = counted(src)
-			if name == "prelude_heap" && src == plain { _bad_layer(l, "std/${name} has changed where lychee profile counts objects") }
-		}
+		if mode & OBJECTS != 0 { src = counted(name, src) }
 		if mode & TEST != 0 && name == "prelude" { src = watched(src) }
 		if mode & PROFILE != 0 {
 			src = sampled(name, src)
