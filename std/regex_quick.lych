@@ -1,0 +1,188 @@
+// Part of std/regex: the short way for patterns and texts that need no more, which is nearly all of them.
+//
+// One path at a time, and back to the last place where there was another one: for most patterns a few
+// steps for each letter, and the groups come with it. A pattern such as (a*)*b would go on like that for
+// ever, so the steps are counted for the whole search. When there have been too many, the threads of
+// std/regex_run go on from the start that was tried last, and the time stays within a multiple of the
+// length of the text. Both find the same matches with the same groups.
+
+// The compiled patterns of this thread by their text, for a function that compiles its pattern at each call.
+global __rx_known ?map[str]Regex
+
+// How many patterns are kept, and up to which size of the program.
+const __RX_PATTERNS = 64
+const __RX_PATTERN = 1000
+
+// Steps that a search may take beyond those for the length of the text.
+const __RX_STEPS = 1000
+// Numbers that may wait on the stack, and how many of them stay with the pattern.
+const __RX_STACK = 65536
+const __RX_STACK_KEPT = 8192
+
+// The working memory of the short way, made once. Internal.
+struct RxQuick {
+	// Pairs: an instruction and a position to go on from, or -1 - k and the value that slot k had.
+	stack []int
+	// 2g and 2g + 1 are the start and the end of group g, or -1.
+	slots []int
+	// The steps left for this search.
+	left int
+	// Where the text that every match has in it was found last.
+	needed int
+}
+
+fn __cleanup_regex() {
+	__rx_known = none
+}
+
+fn __rx_remember(re Regex) {
+	if len(re.ops) > __RX_PATTERN { return }
+	if known := __rx_known {
+		if len(known) < __RX_PATTERNS {
+			known[re.pattern] = re
+			return
+		}
+	}
+	__rx_known = {re.pattern: re}
+}
+
+// The working memory at the start of a search.
+fn __rx_quick(re Regex, text str) RxQuick {
+	left := __RX_STEPS + 8 * len(text)
+	if q := re.quick {
+		q.left = left
+		q.needed = -1
+		return q
+	}
+	q := RxQuick{stack: make([]int, 64), slots: make([]int, 2 * re.groups + 2), left: left, needed: -1}
+	re.quick = q
+	return q
+}
+
+// The end of the match that starts at `start`, -1 when there is none, or -2 when that takes too many steps.
+fn __rx_try(re Regex, q RxQuick, text str, start int) int {
+	ops := re.ops
+	xs := re.xs
+	stack := q.stack
+	slots := q.slots
+	for i in 0..len(slots) { slots[i] = -1 }
+	left := q.left
+	sp := 0
+	pc := 0
+	p := start
+	while true {
+		left -= 1
+		op := ops[pc]
+		if op < __RX_SPLIT {
+			if p < len(text) {
+				c := int(text[p])
+				w := 1
+				if c >= 128 {
+					c = __rx_letter(text, p)
+					w = c >> 24
+					c = c & 0xFFFFFF
+				}
+				ok := false
+				if op == __RX_CHAR {
+					ok = c == xs[pc]
+				} else if op == __RX_ANY {
+					ok = c != xs[pc]
+				} else {
+					table := re.classes[xs[pc]]
+					if c < len(table) { ok = table[c] } else { ok = __rx_in_class(re.ranges[xs[pc]], c) }
+				}
+				if ok {
+					p += w
+					pc += 1
+					continue
+				}
+			}
+		} else if op == __RX_SPLIT {
+			if left < 0 { break }
+			if sp + 2 > len(stack) {
+				if sp >= __RX_STACK { break }
+				stack = __rx_wider(q, stack)
+			}
+			stack[sp] = re.ys[pc]
+			stack[sp + 1] = p
+			sp += 2
+			pc = xs[pc]
+			continue
+		} else if op == __RX_JMP {
+			pc = xs[pc]
+			continue
+		} else if op == __RX_SAVE {
+			k := xs[pc]
+			if sp > 0 && k > 1 {
+				if sp + 2 > len(stack) { stack = __rx_wider(q, stack) }
+				stack[sp] = -1 - k
+				stack[sp + 1] = slots[k]
+				sp += 2
+			}
+			slots[k] = p
+			pc += 1
+			continue
+		} else if op == __RX_MATCH {
+			q.left = left
+			return p
+		} else if __rx_passes(op, text, p) {
+			pc += 1
+			continue
+		}
+		// This path ends here: the last one that was put aside.
+		while true {
+			if sp == 0 {
+				q.left = left
+				return -1
+			}
+			sp -= 2
+			pc = stack[sp]
+			p = stack[sp + 1]
+			if pc >= 0 { break }
+			slots[-1 - pc] = p
+		}
+	}
+	q.left = left
+	return -2
+}
+
+// A stack of twice the size, which stays with the pattern unless it is a large one.
+fn __rx_wider(q RxQuick, stack []int) []int {
+	wide := make([]int, 2 * len(stack))
+	for i, v in stack { wide[i] = v }
+	if len(wide) <= __RX_STACK_KEPT { q.stack = wide }
+	return wide
+}
+
+// The first match, or all of them, goes to `out` as in __rx_search, and with `slots` the places of its groups
+// there. Returns the position from which the threads have to go on, or -1.
+fn __rx_spans(re Regex, q RxQuick, text str, all bool, out []int, slots ?[]int) int {
+	n := len(text)
+	nullable := len(re.first) != 256
+	p := 0
+	while p <= n {
+		if p > 0 && re.anchored { return -1 }
+		if !nullable {
+			p = __rx_skip(re, q, text, p)
+			if p >= n { return -1 }
+		}
+		if q.left < 0 { return p }
+		end := __rx_try(re, q, text, p)
+		if end == -2 { return p }
+		if end >= 0 {
+			append(out, p)
+			append(out, end)
+			if s := slots {
+				if re.groups > 0 { for v in q.slots { append(s, v) } }
+			}
+			if !all { return -1 }
+			if end > p {
+				p = end
+				continue
+			}
+		}
+		// The next letter.
+		if p < n && text[p] >= 128 { p += __rx_letter(text, p) >> 24 } else { p += 1 }
+	}
+	return -1
+}

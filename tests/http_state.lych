@@ -77,3 +77,79 @@ test "workers that come after a rest have the channels of the state too" {
 	while recv(first)? == "a worker" { n += 1 }
 	assert n > 0
 }
+
+fn much(req Request, st State) !Response {
+	m := make(map[int][]str)
+	for i in 0..20000 { m[i] = ["a ${i}", "b ${i}"] }
+	return Response{body: "${len(m)} ${req.path} ${st.first != none}"}
+}
+
+// Memory of the program in KB, 0 where the system has no such file and in the interpreter, whose own it would be.
+fn own_memory() int {
+	if env("LYCHEE_INTERP") != none { return 0 }
+	for l in lines(read_file("/proc/self/status") or "") {
+		if starts_with(l, "RssAnon:") { return parse_int(trim(replace(l[8..], "kB", ""))) or 0 }
+	}
+	return 0
+}
+
+fn ask_much(port int, who int, done chan str) {
+	for k in 0..3 { send(done, (http_get("http://127.0.0.1:${port}/${who}.${k}") or Response{body: "nothing"}).body) }
+}
+
+// After a second without requests, workers whose requests took much memory hand their places to new ones. The clients
+// with their connections notice nothing.
+test "a server at rest gives back what large requests took" {
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int, st State) => { http_serve(s, much, st) catch e { println("failed: ${e}") } }, s, State{first: make(chan str)})
+	port := http_port_of(s)
+	done := make(chan str)
+	for round in 0..3 {
+		for who in 0..12 { spawn(ask_much, port, who, done) }
+		for _ in 0..36 { assert contains(recv(done, LONG)?, "20000 /") }
+		// Kept open over the rest.
+		assert http_get("http://127.0.0.1:${port}/mine")?.body == "20000 /mine true"
+		most := own_memory()
+		sleep(3000)
+		if round == 0 { assert own_memory() <= most / 2 }
+		assert http_get("http://127.0.0.1:${port}/again")?.body == "20000 /again true"
+	}
+	http_shutdown(s)
+	wait(t)
+}
+
+struct Keeps {
+	pages map[str]str
+	made chan str
+}
+
+// Makes a page once for each worker, and keeps it in the copy of the state that this worker has.
+fn kept(req Request, st Keeps) !Response {
+	for i in 0..20000 {
+		if has(st.pages, "${i}") { continue }
+		st.pages["${i}"] = "page ${i}"
+		if i == 0 { send(st.made, "made") }
+	}
+	return Response{body: st.pages["7"]}
+}
+
+test "a worker that keeps much in its state stays over a rest" {
+	made := make(chan str, 1000)
+	s := http_open("127.0.0.1", 0)?
+	t := spawn((s int, st Keeps) => { http_serve(s, kept, st) catch e { println("failed: ${e}") } }, s, Keeps{pages: make(map[str]str), made: made})
+	port := http_port_of(s)
+	// One after the other, so that few workers have a part in it.
+	for round in 0..4 {
+		for _ in 0..60 { assert http_fetch("GET", "http://127.0.0.1:${port}/", {"connection": "close"}, "")?.body == "page 7" }
+		sleep(1500)
+	}
+	http_shutdown(s)
+	wait(t)
+	n := 0
+	while select(made, 0) == 0 {
+		recv(made)?
+		n += 1
+	}
+	// A slow machine takes some more threads; were they to end at each rest, it would be four times as many.
+	assert n >= 1 && n <= 3 * max(cpus(), 4)
+}

@@ -7,7 +7,7 @@
 // If one of those matches later on, it wins, and what was found after it is dropped.
 
 // Working memory of a program up to this many instructions stays with the pattern, and so do up
-// to 16 times as many notes about the groups of a match: a long match in a text of strangers
+// to 4 times as many notes about the groups of a match: a long match in a text of strangers
 // needs more, which goes when the search is over.
 const __RX_KEPT = 4096
 
@@ -84,16 +84,16 @@ fn __rx_passes(op int, text str, pos int) bool {
 
 // The first position from p on where a match can start, or the length of the text. The text
 // that every match has in it is looked for first, which is quick.
-fn __rx_skip(re Regex, run RxRun, text str, p int) int {
+fn __rx_skip(re Regex, q RxQuick, text str, p int) int {
 	n := len(text)
 	first := re.first
 	while true {
 		if re.need != "" {
-			if run.needed < p {
-				run.needed = find_from(text, re.need, p)
-				if run.needed < 0 { return n }
+			if q.needed < p {
+				q.needed = find_from(text, re.need, p)
+				if q.needed < 0 { return n }
 			}
-			if re.lead >= 0 { p = __rx_whole(text, max(p, run.needed - re.lead)) }
+			if re.lead >= 0 { p = __rx_whole(text, max(p, q.needed - re.lead)) }
 		}
 		if re.only != "" {
 			p = find_from(text, re.only, p)
@@ -103,13 +103,13 @@ fn __rx_skip(re Regex, run RxRun, text str, p int) int {
 		}
 		if p < n && text[p] & 0xC0 == 0x80 {
 			// The middle of a letter is no place for a match.
-			q := __rx_whole(text, p)
-			if q != p {
-				p = q
+			to := __rx_whole(text, p)
+			if to != p {
+				p = to
 				continue
 			}
 		}
-		if p >= n || re.need == "" || p <= run.needed { return p }
+		if p >= n || re.need == "" || p <= q.needed { return p }
 	}
 	return n
 }
@@ -132,7 +132,15 @@ fn __rx_put(out []int, k int, start int, end int) {
 // A thread knows where its match starts and how many matches lie before it. Two threads at
 // one instruction have the same future, so only the first is kept, also when they belong
 // to different matches: if the first fails, the second fails too.
-fn __rx_search(re Regex, run RxRun, text str, all bool) []int {
+//
+// All this only from where the short way of std/regex_quick has given up; `slots` gets the groups of the
+// matches before that.
+fn __rx_search(re Regex, text str, all bool, slots ?[]int) []int {
+	out := make([]int, 0)
+	quick := __rx_quick(re, text)
+	p := __rx_spans(re, quick, text, all, out, slots)
+	if p < 0 { return out }
+	run := __rx_run(re, true)
 	n := len(text)
 	ops := re.ops
 	xs := re.xs
@@ -140,15 +148,12 @@ fn __rx_search(re Regex, run RxRun, text str, all bool) []int {
 	first := re.first
 	mark := run.mark
 	nullable := len(first) != 256
-	out := make([]int, 0)
 	// Matches before the next one to be found, the first position where that may start,
 	// and whether one is still looked for.
-	before := 0
-	from := 0
+	before := len(out) / 2
+	from := p
 	looking := true
 	count := 0
-	p := 0
-	run.needed = -1
 	run.gen += 1
 	base := run.gen
 	while true {
@@ -157,7 +162,7 @@ fn __rx_search(re Regex, run RxRun, text str, all bool) []int {
 				// No thread is alive: move to the next place where a match can start.
 				if p > 0 && re.anchored { break }
 				if !nullable {
-					q := __rx_skip(re, run, text, p)
+					q := __rx_skip(re, quick, text, p)
 					if q >= n { break }
 					if q != p {
 						p = q
@@ -263,7 +268,12 @@ fn __rx_search(re Regex, run RxRun, text str, all bool) []int {
 
 // True when the pattern matches somewhere: __rx_search without the places, which stops at
 // the first thread that reaches the end of the program.
-fn __rx_test(re Regex, run RxRun, text str) bool {
+fn __rx_test(re Regex, text str) bool {
+	quick := __rx_quick(re, text)
+	found := make([]int, 0)
+	p := __rx_spans(re, quick, text, false, found, none)
+	if p < 0 { return len(found) > 0 }
+	run := __rx_run(re, false)
 	n := len(text)
 	ops := re.ops
 	xs := re.xs
@@ -272,15 +282,13 @@ fn __rx_test(re Regex, run RxRun, text str) bool {
 	mark := run.mark
 	nullable := len(first) != 256
 	count := 0
-	p := 0
-	run.needed = -1
 	run.hit = false
 	run.gen += 1
 	while true {
 		if count == 0 {
 			if p > 0 && re.anchored { return false }
 			if !nullable {
-				q := __rx_skip(re, run, text, p)
+				q := __rx_skip(re, quick, text, p)
 				if q >= n { return false }
 				if q != p {
 					p = q
@@ -562,6 +570,6 @@ fn __rx_slots(re Regex, tr RxTrace, text str, start int, end int) []int {
 		k = len(tr.at) - 2
 	}
 	__rx_way(re, tr, text, start, 0, tr.pcs[i], slots)
-	if len(tr.pcs) > 16 * __RX_KEPT { re.trace = none }
+	if len(tr.pcs) > 4 * __RX_KEPT { re.trace = none }
 	return slots
 }

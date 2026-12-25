@@ -1,11 +1,12 @@
 # std/regex
 
-Regular expressions. The pattern is compiled to a small program and run with a simulation that advances all candidate paths together, one letter at a time. The time is at most the text length times the program size, also for all matches of a text, so patterns such as `(a*)*b` or `(a|aa)+$` cannot blow up. The result is the one a backtracking engine gives: the leftmost match, greedy and lazy quantifiers respected, and for alternation the first branch that leads to a match.
+Regular expressions. The pattern is compiled to a small program and run one path at a time as long as that takes few steps, and otherwise with a simulation that advances all candidate paths together, one letter at a time. The time is at most a multiple of the text length times the program size, also for all matches of a text, so patterns such as `(a*)*b` or `(a|aa)+$` cannot blow up. The result is the one a backtracking engine gives: the leftmost match, greedy and lazy quantifiers respected, and for alternation the first branch that leads to a match.
 
 ```
-struct Regex { ... }                    a compiled pattern; reuse it
+struct Regex { ... }                    a compiled pattern
 struct Match { start int, end int, text str, groups []str }
-regex_compile(pattern str) !Regex       errors name the position in the pattern
+regex_compile(pattern str) !Regex       errors name the position in the pattern; cheap to call again:
+                                        each thread keeps its last patterns, up to 64
 regex_match(re Regex, text str) bool    true when the pattern matches anywhere in the text
 regex_find(re Regex, text str) ?Match   the leftmost match, or none
 regex_find_all(re Regex, text str) []Match

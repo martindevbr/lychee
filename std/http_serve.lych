@@ -61,8 +61,10 @@ struct HttpWorker {
 	turn int
 	relieved bool
 	slow int
-	// The path of the last request.
+	// The path of the last request, "" before the first, and the size of the heap and the objects until then.
 	path str
+	begun int
+	alive int
 	// 0, or two words of std/web_many: the function value that calls the handler, and its channel.
 	rule int
 	// The address to listen on as a number, -1 for every interface or LYCHEE_HOST; and the record of a server
@@ -354,6 +356,7 @@ fn __http_worker(w HttpWorker) {
 	state := 0
 	if w.state != 0 { state = __unpack_shared(w.state, w.d, w.defs) }
 	w.lost = 0
+	__http_begins(w)
 	w.here = __salloc(16)
 	__st(w.here, -1)
 	// Those of __http_spawn are counted already.
@@ -397,6 +400,8 @@ fn __http_worker(w HttpWorker) {
 			if c == -1 {
 				// At the end of the server, or when it rests.
 				if __http_over(w.ctl) || __http_too_many(w) { break }
+				// A new worker waits in the place of one whose requests were large.
+				if __http_heavy(w, 0) && __http_spawn(w) { break }
 				continue
 			}
 			__st(w.idle + 8, 1)
@@ -471,8 +476,8 @@ fn __http_loop(w HttpWorker, state int) {
 		due := now - swept >= 1000
 		if due {
 			swept = now
-			if now - busy >= 1000 { __large_rest() }
 			if !w.relieved { __seat_sweep(w, conns) }
+			if now - busy >= 1000 { __http_quiet(w, len(conns)) }
 		}
 		if !draining && (__http_over(w.ctl) || w.lost > __http_lost_max()) {
 			draining = true

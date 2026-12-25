@@ -1,7 +1,7 @@
 // Regular expressions without backtracking blowup. import "std/regex"
 //
-// A pattern is parsed to a tree, compiled to a small program, and run by a Pike style
-// simulation: all threads advance together one letter at a time, kept in priority order, so
+// A pattern is parsed to a tree and compiled to a small program. std/regex_quick runs that one path at a
+// time, as long as that takes few steps for each letter. For the rest there is a Pike style simulation: all threads advance together one letter at a time, kept in priority order, so
 // the time is at most (text length * program size) and the result is the one a backtracking
 // engine would give (leftmost start, greedy and lazy quantifiers and alternation order
 // respected), except in loops whose body can match nothing, where engines differ among
@@ -9,6 +9,7 @@
 
 import "std/regex_letters"
 import "std/regex_parse"
+import "std/regex_quick"
 import "std/regex_run"
 
 struct Regex {
@@ -30,7 +31,8 @@ struct Regex {
 	// it at most, -1 for any number.
 	need str
 	lead int
-	// The working memory of the last search, for the next one: 1.5 MB at most (__RX_KEPT).
+	// The working memory of the last search, for the next one: 0.7 MB at most (__RX_KEPT).
+	quick ?RxQuick
 	run ?RxRun
 	trace ?RxTrace
 }
@@ -91,8 +93,6 @@ struct RxRun {
 	nbefores []int
 	// Set when the end of the program was reached.
 	hit bool
-	// Where the text that every match has in it was found last.
-	needed int
 }
 
 // The working memory for the groups of matches: threads as notes, each an instruction and
@@ -270,8 +270,12 @@ fn __rx_start(pr RxProg, classes [][]bool, ranges []RxClass, bol bool, first []b
 	return found
 }
 
-// Compiles a pattern. Errors name the position in the pattern.
+// Compiles a pattern, or gives the one of an earlier call with the same text. Errors name the position in
+// the pattern.
 fn regex_compile(pattern str) !Regex {
+	if known := __rx_known {
+		if has(known, pattern) { return known[pattern] }
+	}
 	__rx_only_letters(pattern)?
 	p := RxParse{pat: pattern}
 	while p.at + 2 < len(pattern) && pattern[p.at] == '(' && pattern[p.at + 1] == '?' && contains("ims", chr(pattern[p.at + 2])) {
@@ -304,7 +308,9 @@ fn regex_compile(pattern str) !Regex {
 	nd := RxNeed{text: make([]byte, 0)}
 	__rx_need(nd, node)
 	__rx_need_end(nd)
-	return Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, ranges: p.ranges, groups: p.groups, first: first, anchored: anchored, only: only, need: nd.best, lead: nd.best_lead}
+	re := Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, ranges: p.ranges, groups: p.groups, first: first, anchored: anchored, only: only, need: nd.best, lead: nd.best_lead}
+	__rx_remember(re)
+	return re
 }
 
 // The longest text that every match must have, gathered from left to right.
@@ -383,14 +389,23 @@ fn __rx_longest(node RxNode) int {
 	}
 }
 
-// The match at text[start..end]; its groups are left out unless `with_groups` is set.
-fn __rx_to_match(re Regex, tr RxTrace, text str, start int, end int, with_groups bool) Match {
+// Match number i of `spans`; its groups are left out unless `with_groups` is set. The first matches have theirs
+// in `known`.
+fn __rx_to_match(re Regex, text str, spans []int, i int, known []int, with_groups bool) Match {
 	groups := make([]str, 0)
+	start := spans[2 * i]
+	end := spans[2 * i + 1]
 	if with_groups && re.groups > 0 {
-		slots := __rx_slots(re, tr, text, start, end)
+		size := 2 * re.groups + 2
+		slots := known
+		at := i * size
+		if at >= len(known) {
+			slots = __rx_slots(re, __rx_trace(re), text, start, end)
+			at = 0
+		}
 		for g in 1..re.groups + 1 {
-			s := slots[2 * g]
-			e := slots[2 * g + 1]
+			s := slots[at + 2 * g]
+			e := slots[at + 2 * g + 1]
 			if s >= 0 && e >= s {
 				append(groups, text[s..e])
 			} else {
@@ -403,26 +418,24 @@ fn __rx_to_match(re Regex, tr RxTrace, text str, start int, end int, with_groups
 
 // True when the pattern matches anywhere in the text.
 fn regex_match(re Regex, text str) bool {
-	return __rx_test(re, __rx_run(re, false), text)
+	return __rx_test(re, text)
 }
 
 // The leftmost match, or none. `groups[0]` is group 1; a group that did not take part is "".
 fn regex_find(re Regex, text str) ?Match {
-	spans := __rx_search(re, __rx_run(re, true), text, false)
+	known := make([]int, 0)
+	spans := __rx_search(re, text, false, known)
 	if len(spans) == 0 { return none }
-	return __rx_to_match(re, __rx_trace(re), text, spans[0], spans[1], true)
+	return __rx_to_match(re, text, spans, 0, known, true)
 }
 
 // All matches that do not overlap, left to right. After an empty match the search moves
 // on by one letter.
 fn regex_find_all(re Regex, text str) []Match {
-	spans := __rx_search(re, __rx_run(re, true), text, true)
+	known := make([]int, 0)
+	spans := __rx_search(re, text, true, known)
 	out := make([]Match, 0)
-	if len(spans) == 0 { return out }
-	tr := __rx_trace(re)
-	for i in 0..len(spans) / 2 {
-		append(out, __rx_to_match(re, tr, text, spans[2 * i], spans[2 * i + 1], true))
-	}
+	for i in 0..len(spans) / 2 { append(out, __rx_to_match(re, text, spans, i, known, true)) }
 	return out
 }
 
@@ -460,12 +473,12 @@ fn __rx_expand(buf []byte, m Match, repl str) []byte {
 fn regex_replace(re Regex, text str, replacement str) str {
 	buf := make([]byte, 0)
 	last := 0
-	spans := __rx_search(re, __rx_run(re, true), text, true)
+	known := make([]int, 0)
+	spans := __rx_search(re, text, true, known)
 	if len(spans) == 0 { return text }
-	tr := __rx_trace(re)
 	with_groups := contains(replacement, "$")
 	for i in 0..len(spans) / 2 {
-		m := __rx_to_match(re, tr, text, spans[2 * i], spans[2 * i + 1], with_groups)
+		m := __rx_to_match(re, text, spans, i, known, with_groups)
 		buf = push(buf, text[last..m.start])
 		buf = __rx_expand(buf, m, replacement)
 		last = m.end
@@ -478,7 +491,7 @@ fn regex_replace(re Regex, text str, replacement str) str {
 fn regex_split(re Regex, text str) []str {
 	out := make([]str, 0)
 	last := 0
-	spans := __rx_search(re, __rx_run(re, true), text, true)
+	spans := __rx_search(re, text, true, none)
 	for i in 0..len(spans) / 2 {
 		if spans[2 * i + 1] == spans[2 * i] { continue }
 		append(out, text[last..spans[2 * i]])

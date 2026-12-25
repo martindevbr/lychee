@@ -48,6 +48,7 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 | `repeats` | for a step without `make`: its result is decided by the files alone. Such results count for 14 days, others for one |
 | `versions`, `minds` | commands that print the versions of the programs used, and starts of names of variables: both are part of every sum |
 | `slow` | seconds of the long tasks, for a machine that has not run them: what `--part` balances with |
+| `needs` | memory in MB that a task needs, also when less was measured: a short peak is easily missed |
 | `secs`, `mem`, `load` | time limit (900); memory to set aside while nothing is known (2500 MB); percent of a processor to set aside at least |
 | `vast` | true for a program that reserves far more addresses than it uses memory: it starts without a limit of the system, and only the look at what it uses, some times a second, stops it |
 | `must`, `never` | texts that the output of a success has, and does not have |

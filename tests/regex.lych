@@ -627,6 +627,8 @@ test "regex frees its memory" {
 	regex_find(r, "a@b.org")
 	before := live_objects()
 	for i in 0..100 {
+		// So do the patterns that are compiled here again and again.
+		if i == 1 { before = live_objects() }
 		text := "mail bob${i}@example.com and amy@site.org, nobody@nowhere.net"
 		ms := regex_find_all(r, text)
 		assert len(ms) == 2
@@ -645,23 +647,61 @@ test "regex frees its memory" {
 	assert live_objects() == before
 }
 
-// What stays with a pattern has a limit, and goes with the pattern.
+// What stays with a pattern has a limit, and so has the number of patterns that stay.
 test "the memory that a pattern keeps" {
-	before := live_objects()
+	before := 0
 	for i in 0..300 {
-		r := re("(\\w+)=(${i}|x)(;|$)")
-		assert len(regex_find_all(r, "a=${i};b=x;c=y;")) == 2
+		r := re("(\\w+)=(${i + 100}|x)(;|$)")
+		assert len(regex_find_all(r, "a=${i + 100};b=x;c=y;")) == 2
 		assert regex_match(r, "k=x")
+		if i == 0 { before = live_objects() }
 	}
-	assert live_objects() == before
+	assert live_objects() < before + 64 * 40
 	// Many threads over a long match: the notes about its groups are let go.
 	r := re("(([ab]{1,400})*)c")
 	if m := regex_find(r, repeat("abba", 250) + "c") { assert len(m.groups[0]) == 1000 } else { assert false }
 	assert r.trace == none
-	assert first(r, "abc") == "abc" && r.trace != none
+	assert first(r, "abc") == "abc"
 	// A program of many instructions keeps nothing.
 	large := re("(?:[a-z]{20}[0-9]){200}")
 	assert !regex_match(large, repeat("a", 100)) && large.run == none
+}
+
+// A function that compiles its pattern at each call gets the same one again, and a wrong one fails again.
+test "a pattern is compiled once" {
+	a := re("(x+)-(y)")
+	b := re("(x+)-(y)")
+	a.groups = 7
+	assert b.groups == 7
+	a.groups = 2
+	for i in 0..3 {
+		assert error_of(regex_compile("(x+")) != ""
+	}
+	for i in 0..200 { assert regex_match(re("^a${i}$"), "a${i}") }
+	assert groups_of("(x+)-(y)", "xx-y") == ["xx", "y"]
+}
+
+// Some matches come from the short way, and the rest from the threads, which take over when a text asks for
+// too many steps.
+test "the threads take over in the middle of a search" {
+	plain := repeat("k=v; ", 50)
+	hard := repeat("a", 3000)
+	text := plain + hard + "; " + plain
+	r := re("(\\w)=(\\w)|(?:a|aa)+(!)")
+	all := regex_find_all(r, text)
+	assert len(all) == 100
+	for m in all { assert m.text == "k=v" && m.groups == ["k", "v", ""] }
+	assert all[99].start == len(text) - 5
+	assert regex_match(re("(?:a|aa)+(!)|z"), hard + "z")
+	assert !regex_match(re("(?:a|aa)+(!)"), hard)
+	assert len(regex_split(r, text)) == 101
+	assert len(split(regex_replace(r, text, "$2=$1"), "v=k")) == 101
+	// Loops that can match nothing.
+	assert groups_of("(a*)*(b)", "aab") == groups_of("(a*)*(b)", "xaab")
+	// A match longer than what may wait.
+	long := repeat("ab", 100000)
+	m := fm(re("x((?:a|b)*)y"), "x" + long + "y")
+	assert m.groups[0] == long
 }
 
 fn first(r Regex, text str) str {

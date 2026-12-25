@@ -43,7 +43,7 @@ fn __no_memory(n int) {
 // Goes on in a new chunk, or gives the address of one that n bytes have for themselves.
 fn __chunk_new(n int) int {
 	size := __hsize
-	if size == 0 { size = __os_chunk_size(__heap) }
+	if size == 0 { size = __os_chunk_size(__heap) } else { size = max(size, (__heap >> 2) & -65536) }
 	own := n > size >> 1
 	if own { size = __os_chunk_round(n + 32) }
 	p := __os_chunk(size)
