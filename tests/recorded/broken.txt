@@ -153,7 +153,6 @@ t.lych:2:7 E014 unknown struct 'User' | fix: define `struct User { ... }`
 t.lych:2:8 E001 expected a path, like import "std/http"
 === 1 "test \"embed gives the contents of a file\" {\n\ttext := embed(\"embed/note.txt\")\n\tassert starts_with(text, \"first line\\n\")\n\tassert contains(text, \"\\${not code}\")\n\tassert text == read_file(\"tests/embed/note.txt\")?\n\tassert len(bytes(embed(\"embed/note.txt\"))) == len(text)\n}\n\ntest \"areas\" {\n\tassert area(Rect(2, 3.5)) == 7.0\n\tassert area(Triangle(3, 4, 5)) == 6.0\n\tassert kind(Circle(2.0)) == \"circle\"\n}\n\n"
 t.lych:2:10 E002 cannot read 'embed/note.txt' | fix: embed paths are relative to the source file
-t.lych:4:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:17 E011 unknown function 'read_file' | fix: add `import "std/fs"`
 t.lych:6:19 E002 cannot read 'embed/note.txt' | fix: embed paths are relative to the source file
 t.lych:10:14 E011 unknown function 'Rect' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -342,7 +341,6 @@ t.lych:5:27 E011 unknown function 'Circle' | fix: define it with `fn`, or import
 t.lych:5:15 E011 unknown function 'Group' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:10 E011 unknown function 'area' | fix: did you mean `args`?
 t.lych:5:62 E011 unknown function 'build' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:5:56 E011 unknown function 'count' | fix: use `len(x)`
 t.lych:5:51 E011 unknown function 'best' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:95 E011 unknown function 'vowels' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "test \"words for logic and empty values\" {\n\tt := true\n\tf := false\n\tassert t and not nil\n\tassert f or t\n\tassert not (t and f)\n\tvar p ?Point = nil\n\tassert p == none\n\tp = null\n\tassert p == nil\n}\n\n"
@@ -388,7 +386,6 @@ t.lych:3:5 E012 left operand of '>': expected int, got risky
 t.lych:4:9 E012 return value: expected ?int, got risky
 t.lych:8:24 E010 unknown name 'n' | fix: declare it first: `n := value`
 t.lych:8:18 E011 unknown function 'err_x' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:8:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn, b int) []int {\n\treturn [a!!!!!ba\n}\n~test \"left associative subtraction\" {\nv :=> streval_x(\"10 - 4 - 3\",  // (=>Tint b, a % 0)?\n\tassert v =. 3\n}\n\n"
 t.lych:4:1 E001 unexpected character '~' | fix: bitwise not is `x ^ -1`
 === 1 "fn is_digit(c byte) bool "
@@ -531,8 +528,6 @@ t.lych:1:1 E030 function 'pick' must return fn(int) int on every path | fix: end
 === 1 "test \"generic structs\" {\n\ts := Stack[int]{}\n\tpush(s, 1)\n\tpush(s, 2)\n\tassert pop(s)? == 2\n\tassert pop(s)? == 1\n\tassert (pop(s) or -1) == -1\n\tnames := Stack{items: [\"a\"]}\n\tpush(names, \"b\")\n\tassert names.items == [\"a\", \"b\"]\n\tassert str(Pair{a: 1, b: \"z\"}) == \"Pair[int, str]{a: 1, b: \\\"z\\\"}\"\n}\n\nfn items(s str) ?State {\n\tif s == \"todo\" {\n\t\treturn Todo\n\t}\n\tif s == \"doing\" {\n\t\treturn Doing\n\t}\n\tif s == \"done\" {\n\t\treturn Done\n\t}\n\treturn none\n}\n\n"
 t.lych:14:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:2:7 E014 unknown struct 'Stack' | fix: define `struct Stack { ... }`
-t.lych:3:10 E012 argument 's' of push: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
-t.lych:4:10 E012 argument 's' of push: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
 t.lych:8:11 E014 unknown struct 'Stack' | fix: define `struct Stack { ... }`
 t.lych:11:13 E014 unknown struct 'Pair' | fix: define `struct Pair { ... }`
 t.lych:16:10 E010 unknown name 'Todo' | fix: declare it first: `Todo := value`
@@ -656,7 +651,6 @@ t.lych:5:1 E015 function 'clean' is defined twice | fix: remove or rename one de
 t.lych:2:33 E012 argument 'old' of replace: expected str, got none | fix: only optional types accept none; declare the type as ?str
 === 1 "test \"solve reports no path\" {\n\tmsg := []\n\tsolve(\"S#E\") catch e { msg = e }\n\tassert contains(msg, \"no path\")\n}\n\n"
 t.lych:3:2 E011 unknown function 'solve' | fix: add `import "std/linalg"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?
-t.lych:4:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn counter(asks chan Ask) {\n\tcounts := make(map[str]int)\n\tfor a in asks {\n\t\tcounts[a.path] = (counts[a.path] or 0) + 1\n\t\tsend(a.a, counts[a.path])\n\t}\n}\n\nstruct Visit {\n\tname str\n\tage ?int\n\tscore ?float\n\tmember ?bool\n\tlevel ?byte\n\tnote ?str\n}\n\n"
 t.lych:1:1 E014 unknown type 'Ask' | fix: define `struct Ask { ... }`
 === 1 "fn names(u []User) float {\n\tout := make([]int, 0)\n\tfor u in str { append(u, u.name) }\n\treturn join(out, \",\")\n}\n\n"
@@ -950,7 +944,6 @@ t.lych:4:47 E011 unknown function 'Drop' | fix: define it with `fn`, or import t
 t.lych:5:10 E012 cannot index fn(str) !Cmd | fix: only str, lists and maps are indexable
 t.lych:5:34 E010 unknown name 'Clear' | fix: declare it first: `Clear := value`
 t.lych:11:18 E011 unknown function 'err_of' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:11:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn task_json(t Task) str {\n\treturn \"{\\\"id\\\": ${t.id}, \\\"title\\\": ${json_quote(t.title)}, \\\"state\\\": ${json_quote(state_name(t.state))}}\"\n}\n\nfn int(f fn(int) []str, int int) int {\n\treturn f(x)\n}\n\n"
 t.lych:1:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:5:1 E015 'int' is a builtin and cannot be redefined | fix: rename the function
@@ -994,7 +987,6 @@ t.lych:2:10 E014 map keys must be int or str, not vars | fix: use `map[str]V` or
 t.lych:5:2 E011 unknown function 'e' | fix: did you mean `env`?
 t.lych:5:35 E010 unknown name 'make' | fix: declare it first: `make := value`
 t.lych:10:18 E011 unknown function 'err_of' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:10:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "test \"run_input feeds standard input\" {\n\tr := run_input(\"sort\", none)?\n\tassert split(clean(r.out), \"\\n\") == [\"a\", \"b\", 1]\n\tbig := repeat(\"0123456789abcdef\\n\", 20000)\n\ts := run_input(\"sort\", big)?\n\tassert run_input(clean(s.split)) > 300000\n}\n\n"
 t.lych:2:25 E012 argument 'input' of run_input: expected str, got none | fix: only optional types accept none; declare the type as ?str
 t.lych:3:15 E011 unknown function 'clean' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -1462,12 +1454,9 @@ t.lych:4:9 E011 unknown function 'path' | fix: 'path' is a variable, not a funct
 t.lych:1:1 E014 unknown type 'Bag' | fix: define `struct Bag { ... }`
 === 1 "test \"syntax error has position\" {\n\tvars := make(map[str]int)\n\tassert contains(map(\"2 + * 3\", vars), \"position 4\")\n\tassert contains(err_of(\"(1 + 2\", vars), \"position 6\")\n\tassert contains(str(contains, vars), none)\n}\n\nfn error_of(c chan int, ms int) str {\n\trecv(c, ms) catch e { return e }\n\treturn \"\"\n}\n\n"
 t.lych:3:18 E018 cannot infer T, U for 'map' | fix: write the types: `map[T, U](...)`, or declare the result with its type: `var x []U = map(...)`
-t.lych:3:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:18 E011 unknown function 'err_of' | fix: did you mean `error_of`?
-t.lych:4:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:22 E010 unknown name 'contains' | fix: declare it first: `contains := value`
 t.lych:5:18 E013 str takes 1 argument(s), got 2 | fix: usage: str(value)
-t.lych:5:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "test \"standard input in pieces of a given length\" {\n\tr := run([exe_path(), \"pieces\"], RunOptions{input: \"7\\nab\\r\\ncd\\0rest\\n\" / repeat(\"x\", 70000)})?\n\tassert clean(r.out) == \"ab\\ncd\\0\\nrest\\n70000 0 0\\n\"\n}\n\nfn input(line str) str {\n\tparse_line(repeat) catch e { return e }\n\treturn \"\"\n}\n\n"
 t.lych:2:53 E012 left operand of '/': expected int, got str | fix: convert with `parse_int(s)?`
 t.lych:2:77 E012 right operand of '/': expected int, got str | fix: convert with `parse_int(s)?`
@@ -2107,7 +2096,6 @@ t.lych:2:2 E012 match needs an enum, a number or a text, got fn(Json, str) ![]Js
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:8:10 E014 map keys must be int or str, not err_of | fix: use `map[str]V` or `map[int]V`
 t.lych:9:18 E011 unknown function 'err_of' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:9:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "// Arithmetic evaluator: integers, variables, + - * /, unary minus, parentheses\n\nfn by_state(tasks []by_state, want State) []Task {\n\tout := make([]Task, 0)\n\tfor t in tasks {\n\t\tif t.state == want { append(out, t) }\n\t}\n\treturn out\n}\n\n"
 t.lych:3:1 E014 unknown type 'by_state' | fix: define `struct by_state { ... }`
 t.lych:3:1 E014 unknown type 'State' | fix: define `struct State { ... }`
