@@ -62,7 +62,7 @@ fn rc_run(o Args) int {
 		error("missing file: lychee ${o.cmd} --record RECORDING FILE [ARGUMENTS]")
 		return 1
 	}
-	if !_recordable(o) { return 1 }
+	if !rc_recordable(o) { return 1 }
 	to := o.rest[1]
 	path := o.rest[2]
 	mode := load.BUILD
@@ -73,6 +73,10 @@ fn rc_run(o Args) int {
 	// Beside other temporary files first: not every disk can be mapped.
 	temp := paths.temp_name("lychee-recording")
 	vars := {"LYCHEE_RECORD": temp}
+	if os_name() == "windows" {
+		// What WSL hands on, the first one with its path as Linux has it.
+		vars["WSLENV"] = "LYCHEE_RECORD/p:LYCHEE_RECORD_SECRETS:LYCHEE_HOST:${env("WSLENV") or ""}"
+	}
 	if env("LYCHEE_HOST") == none && o.cmd == "test" { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	// Ctrl+C ends the program, and this one then keeps what there is.
 	stopping()
@@ -91,9 +95,10 @@ fn rc_run(o Args) int {
 	return code
 }
 
-fn _recordable(o Args) bool {
-	if o.linux && !o.arm && os_name() == "linux" { return true }
-	error("--record makes programs for Linux on x86-64, on such a system; `lychee replay` runs recordings on every one")
+// Programs for Windows cannot record: their system layer calls DLLs, which the interpreter does not have.
+fn rc_recordable(o Args) bool {
+	if o.linux && !o.arm { return true }
+	error("only programs for Linux on x86-64 can record: lychee ${o.cmd} --target linux --record ...; on Windows they run in WSL, and `lychee replay` runs a recording on every system")
 	return false
 }
 

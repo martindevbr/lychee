@@ -408,6 +408,12 @@ fn out_name(path str, o Args) str {
 }
 
 fn build(o Args) int {
+	mode := load.BUILD
+	if o.rest[0] == "--record" {
+		if len(o.rest) < 2 || !rc_recordable(o) { return 1 }
+		remove(o.rest, 0)
+		mode += load.RECORD
+	}
 	path := o.rest[0]
 	out := out_name(path, o)
 	if len(o.rest) == 3 && o.rest[1] == "-o" {
@@ -417,7 +423,7 @@ fn build(o Args) int {
 		return 1
 	}
 	if o.chip { return chip(path, lyc_job(o, load.BUILD), out, []) }
-	job := lyc_job(o, load.BUILD)
+	job := lyc_job(o, mode)
 	job.last = Held{}
 	if bytes := compile(path, job) {
 		if o.wasm {
