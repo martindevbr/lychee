@@ -445,7 +445,7 @@ fn ld_start(std_dir str, mode int) Loader {
 }
 
 fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
-	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, n, type)}
+	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, of(mode).js, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
 	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}}
 	base := ld_base(l.target)

@@ -77,6 +77,9 @@ fn field(c Ck, obj U, name str, pos int, fok bool, discard bool, expect int) tre
 			i := c.structs[s]
 			fields = c.s_fields[i]
 			ftys = c.s_ftys[i]
+			} else if len(c.diags) > 0 {
+			// The type itself was reported.
+			return te_at(tree.TeField(o, name, 0), tree.TY_ERR, pos)
 		}
 		for k, f in fields {
 			if f == name { return te_at(tree.TeField(o, name, k), ftys[k], pos) }
