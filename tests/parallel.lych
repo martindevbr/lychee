@@ -1,0 +1,229 @@
+// `parallel for` and parallel_map: turns on all processors that give what a plain loop gives.
+//   lychee test tests/parallel.lych
+
+import "std/math"
+import "std/regex"
+
+struct Row {
+	v int
+	next ?Row
+}
+
+struct Shape {
+	name str
+	kids []Shape
+	tag ?str
+}
+
+struct Table {
+	names map[str]int
+	rows [][]int
+	word Regex
+}
+
+fn up_to(n int) []int {
+	xs := []
+	for i in 0..n { append(xs, i) }
+	return xs
+}
+
+// Long enough that a loop of some hundred turns gets helpers.
+fn slow(i int) int {
+	x := i
+	for k in 0..5000 { x = (x * 1103515 + k) % 1000003 }
+	return x
+}
+
+fn squares(n int) int {
+	total := 0
+	parallel for i in 0..n { total += slow(i) % 7 * i }
+	return total
+}
+
+test "numbers added up, the least, the most and whether" {
+	n := 3000
+	out := make([]int, n)
+	total := 0
+	least := 1 << 60
+	most := -1
+	all_small := true
+	some_7 := false
+	hits := 0
+	parallel for i in 0..n {
+		v := slow(i)
+		if v % 3 == 0 { continue }
+		out[i] = v
+		total += v
+		least = min(least, v)
+		most = max(most, v)
+		all_small = all_small && v < 1000003
+		some_7 = some_7 || i == 7
+		hits += 1
+	}
+	kept := filter(map(up_to(n), i => slow(i)), v => v % 3 != 0)
+	low := kept[0]
+	high := kept[0]
+	for v in kept {
+		low = min(low, v)
+		high = max(high, v)
+	}
+	assert total == sum(kept) && hits == len(kept)
+	assert least == low && most == high
+	assert all_small && some_7 == (slow(7) % 3 != 0)
+	for i in 0..n { assert out[i] == slow(i) || (out[i] == 0 && slow(i) % 3 == 0) }
+}
+
+test "a sum of floats is the same on any number of processors" {
+	// Blocks of 196 turns each, added up in their order.
+	n := 100000
+	total := 0.0
+	parallel for i in 0..n { total += 1.0 / float(i * i + 3) }
+	size := (n - 1) / 512 + 1
+	parts := []
+	for b in 0..(n - 1) / size + 1 {
+		part := 0.0
+		for i in b * size..min(b * size + size, n) { part += 1.0 / float(i * i + 3) }
+		append(parts, part)
+	}
+	plain := 0.0
+	for p in parts { plain += p }
+	assert float_bits(total) == float_bits(plain)
+}
+
+test "no turn, one turn, and ranges that begin elsewhere" {
+	out := make([]int, 10)
+	parallel for i in 5..5 { out[i] = 1 }
+	parallel for i in 5..2 { out[i] = 1 }
+	assert sum(out) == 0
+	parallel for i in 3..4 { out[i] = i }
+	parallel for i in 7..10 { out[i] = i }
+	assert out == [0, 0, 0, 3, 0, 0, 0, 7, 8, 9]
+	assert parallel_map([], (x int) => x) == []
+}
+
+test "each turn has a row of a matrix" {
+	w := 300
+	grid := make([]float, 400 * w)
+	marks := make([]byte, 400 * w)
+	parallel for y in 0..400 {
+		for x in 0..w {
+			grid[y * w + x] = float(y * 1000 + x)
+			marks[y * w + x] = byte((y + x) % 251)
+		}
+	}
+	for y in 0..400 {
+		for x in 0..w { assert grid[y * w + x] == float(y * 1000 + x) && int(marks[y * w + x]) == (y + x) % 251 }
+	}
+}
+
+test "a place outside of the row is an error" {
+	grid := make([]int, 400 * 10)
+	e := error_of(attempt(() => _beyond(grid))) or "none"
+	assert starts_with(e, "trap: index 10 is outside of the 10 places")
+}
+
+fn _beyond(grid []int) {
+	w := 10
+	parallel for y in 0..400 {
+		for x in 0..w + 1 { grid[y * w + x] = y }
+	}
+}
+
+test "turns see one map, texts and a pattern without a copy" {
+	names := {"a": 1, "b": 2, "c": 3, "a longer key": 4}
+	delete(names, "b")
+	t := Table{names: names, rows: [[1, 2], [3]], word: regex_compile("[a-c]+(x|y)?")?}
+	xs := up_to(400)
+	got := parallel_map(xs, i => _reads(t, i))
+	for i in xs { assert got[i] == _reads(t, i) }
+	assert got[0] == "[\"a\", \"c\", \"a longer key\"] 8 {\"a\": 1, \"c\": 3, \"a longer key\": 4} true abcx,by"
+}
+
+fn _reads(t Table, i int) str {
+	n := slow(i) * 0
+	for k in keys(t.names) { n += t.names[k] }
+	found := map(regex_find_all(t.word, "abcx ${i} by"), m => m.text)
+	return "${keys(t.names)} ${n} ${t.names} ${t.names == t.names} ${join(found, ",")}"
+}
+
+test "objects that turns leave are those that a plain loop leaves" {
+	common := Shape{name: "common"}
+	xs := up_to(2000)
+	shapes := parallel_map(xs, i => {
+		own := Shape{name: "own ${slow(i) * 0 + i}"}
+		return Shape{name: "n${i}", kids: [own, own, common], tag: "t${i}"}
+	})
+	common.name = "changed"
+	for i, s in shapes {
+		s.kids[0].name = "x"
+		assert s.name == "n${i}" && (s.tag or "") == "t${i}"
+		assert s.kids[1].name == "x" && s.kids[2].name == "changed"
+	}
+	maps := parallel_map(xs, i => _pair(i))
+	for i, m in maps { assert m["i"] == [i, slow(i)] && len(m["none"]) == 0 }
+}
+
+fn _pair(i int) map[str][]int { return {"i": [i, slow(i)], "none": []} }
+
+test "a list that is read under another name" {
+	xs := make([]int, 3000, 1)
+	same := xs
+	parallel for i in 1..len(xs) { xs[i] = same[i - 1] + slow(1) * 0 + 1 }
+	assert xs[2999] == 3000
+}
+
+fn _twice(xs []int, bad int) {
+	parallel for i, x in xs {
+		slow(i)
+		xs[i] = x * 2
+		if i >= bad { xs[i] = xs[i] / (i - i) }
+	}
+}
+
+fn _chain(rows []Row, bad int) !int {
+	parallel for i, r in rows {
+		slow(i)
+		if i >= bad { fail "row ${i}" }
+		// The second one holds what the first one pushed out.
+		rows[i] = Row{v: i}
+		rows[i] = Row{v: r.v + 1, next: r}
+	}
+	return len(rows)
+}
+
+test "the error is that of the first turn that fails, and no element is half done" {
+	xs := up_to(3000)
+	for bad in [0, 100, 2000, 2999] {
+		ys := xs[..]
+		e := error_of(attempt(() => _twice(ys, bad))) or "none"
+		assert starts_with(e, "trap: division by zero")
+		// WebAssembly tells no calls.
+		assert os_name() == "wasm" || contains(e, "at _twice")
+		for i, y in ys { assert y == 2 * i || (y == i && i >= bad) }
+		rows := map(xs, x => Row{v: x})
+		assert error_of(_chain(rows, bad)) == "row ${bad}"
+		for i, r in rows {
+			done := r.v == i + 1 && str(r.next) == str(Row{v: i})
+			assert done || (i >= bad && r.v == i)
+		}
+		// The same list again.
+		assert _chain(rows, 1 << 40)? == 3000
+		assert rows[2999].v >= 3000 && rows[0].v >= 1
+	}
+}
+
+test "an overflow in the sum is an error" {
+	e := error_of(attempt(() => _too_much())) or "none"
+	assert starts_with(e, "trap: integer overflow")
+}
+
+fn _too_much() int {
+	total := 0
+	parallel for i in 0..3000 { total += slow(i) + (1 << 53) }
+	return total
+}
+
+test "a loop inside a turn" {
+	out := parallel_map(up_to(40), i => squares(i + 200))
+	for i, v in out { assert v == squares(i + 200) }
+}
