@@ -10,9 +10,15 @@ import "reach.lych"
 import "side.lych"
 
 // What to set aside for a task: a little more memory than it took before; what is not known counts
-// as large. Never less than `least`. Of the processors no more than a third, whatever was measured.
+// as the project file says, or as large. Never less than `least`. Of the processors no more than a third, whatever was measured.
 fn need_of(t Task, p Past, least int) Lease {
-	if p.ms == 0 { return Lease{task: t.name, mem: max(max(t.mem, least), 2500), load: max(t.load, 100)} }
+	if p.ms == 0 {
+		// `mem` and `needs` of the project file are measured: a CI, where nothing is known, waited for memory
+		// with four tasks that slept.
+		mem := max(t.mem, least)
+		if mem == 0 { mem = 2500 }
+		return Lease{task: t.name, mem: mem, load: max(t.load, 100)}
+	}
 	return Lease{task: t.name, mem: max(p.mem + p.mem / 4 + 50, least), load: min(max(max(p.load, t.load), 50), cpus() * 100 / 3)}
 }
 
@@ -47,6 +53,7 @@ fn verdict(t Task, p Project, code int, text str, ooms int) str {
 fn start_task(d Side, t Task, lease Lease, alone bool, number int) {
 	s := d.s
 	tmp := "${d.local}/tmp/${number}"
+	if t.ram && d.ram != "" { tmp = "${d.ram}/${number}" }
 	make_dirs("${tmp}/made")
 	// Far more than it needed before is a fault of the program, not a reason to fill the machine.
 	most := budget(d.entry.total)
@@ -76,7 +83,7 @@ fn begin_stage(d Side, l Live) ! {
 		names := (d.reach[t.name] or Reach{}).names
 		make_dirs(l.place)
 		write_file("${l.tmp}/files.txt", join(filter(names, n => !is_made(d, n)), "\n") + "\n")?
-		cmd = [tar(d), "xf", "${d.dir}/tree.tar", "-T", "${l.tmp}/files.txt"]
+		cmd = [tar(d), "xf", tree_tar(d), "-T", "${l.tmp}/files.txt"]
 		dir = l.place
 	} else if l.stage <= len(t.make) {
 		cmd = t.make[l.stage - 1]

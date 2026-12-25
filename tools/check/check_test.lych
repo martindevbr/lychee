@@ -284,7 +284,9 @@ test "signs of chance are looked for where they mean something" {
 
 test "what is not known counts as large" {
 	t := Task{name: "t"}
-	assert need_of(t, Past{}, 600).mem == 2500
+	assert need_of(t, Past{}, 0).mem == 2500
+	// What the project file says was measured.
+	assert need_of(t, Past{}, 600).mem == 600 && need_of(Task{name: "t", mem: 300}, Past{}, 0).mem == 300
 	assert need_of(t, Past{mem: 100, ms: 5, load: 100}, 0).mem == 175
 	assert need_of(t, Past{mem: 100, ms: 5, load: 100}, 600).mem == 600
 	assert need_of(t, Past{mem: 1000, ms: 5, load: 100}, 600).mem == 1300
@@ -319,6 +321,31 @@ test "what a file leads to" {
 	assert len(expand_files(f, ["lib/*", "-*three*"])) == 2
 	// What cannot be followed may be anything.
 	assert len(expand_files(f, ["tests/b.lych+"])) == 6
+	wipe(d)
+	delete_dir(parent(d))?
+	delete_dir(parent(parent(d)))?
+}
+
+test "what a change is about" {
+	d := "check-test-${random(1000000)}/runs/1"
+	f := sample(d)?
+	t := Task{name: "t", touch: ["tests/a.lych+", "docs/*"]}
+	assert touched(f, t, ["lib/two.lych", "lib/three.lych"]) == ["lib/two.lych"]
+	// A file that the change took away.
+	assert touched(f, t, ["docs/gone.md", "other"]) == ["docs/gone.md"]
+	assert len(touched(f, Task{name: "none"}, ["lib/two.lych"])) == 0
+	// An import that leads nowhere does not make every change one of the task.
+	b := Task{name: "b", touch: ["tests/b.lych+"]}
+	assert touched(f, b, ["lib/two.lych"]) == ["lib/two.lych"]
+	loose := load_files("${d}/list", d, f.follow)?
+	loose.loose = true
+	assert len(touched(loose, b, ["lib/two.lych"])) == 0
+	near := expand_files(loose, ["tests/a.lych^"])
+	sort_strs(near)
+	assert near == ["lib/one.lych", "tests/a.lych", "tests/data.txt"]
+	loose.sums["lib/one_part.lych"] = "x"
+	loose.found = make(map[str][]str)
+	assert touched(loose, Task{name: "a", touch: ["tests/a.lych^"]}, ["lib/one_part.lych", "lib/two.lych"]) == ["lib/one_part.lych"]
 	wipe(d)
 	delete_dir(parent(d))?
 	delete_dir(parent(parent(d)))?

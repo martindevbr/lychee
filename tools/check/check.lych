@@ -17,6 +17,8 @@ import "report.lych"
 const USAGE = "check start [NAME...] [--on windows|linux|both] [--fresh] [--part K/N]   run tasks in the background; prints the number of the run
                     NAME is a part of the name of tasks, or a pattern with *; none or `all` is all. Results of
                     earlier runs are taken for what the change cannot reach, but with --fresh
+check start --touched [NAME...]   only the tasks about the files that differ from the base branch, or from
+                    --since REVISION, and those named; says which it leaves to a complete run
 check wait ID [--for SECONDS]   until a new failure, the end, or the time (240). Exit code: 0 passed,
                     1 something failed or was killed, 3 not over yet
 check status ID [--json]        the same at once, with everything that failed so far
@@ -52,7 +54,24 @@ fn _snapshot(root str, index str) !str {
 	return _git(root, ["write-tree"], index)?
 }
 
-fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str) !Run {
+// The files that differ between the tree and where the branch left that of the project file, or `since`.
+fn _changed(root str, project Project, tree str, since str) ![]str {
+	from := since
+	if from == "" {
+		base := project.base or ""
+		if base == "" { fail "check.json names no `base`; say --since REVISION" }
+		from = _git(root, ["merge-base", "HEAD", base], "")?
+	}
+	out := filter(lines(_git(root, ["-c", "core.quotepath=off", "diff", "--no-renames", "--name-only", from, tree], "")?), l => l != "")
+	if len(out) == 0 { fail "nothing differs from ${from[..min(len(from), 10)]}, so --touched has no task" }
+	return out
+}
+
+fn maybe_changed(root str, project Project, tree str) ?[]str {
+	return _changed(root, project, tree, "") catch e { return none }
+}
+
+fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str, only bool, since str) !Run {
 	root := slashes(_git(".", ["rev-parse", "--show-toplevel"], "")?)
 	project := load_project("${root}/check.json")?
 	make_dirs("${home}/queue")
@@ -79,8 +98,13 @@ fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str) 
 		for r in b.reads { append(cmd, r) }
 		key = sha256_hex(join(b.cmd, " ") + _git(root, cmd, "")?)[..20]
 	}
+	var changed ?[]str = none
+	if only { changed = _changed(root, project, tree, since)? } else if len(what) > 0 && project.base != none {
+		// Only to say what the names leave out: without a base, as in a CI, nothing is said.
+		if c := maybe_changed(root, project, tree) { changed = c }
+	}
 	copy_file("${root}/check.json", "${dir}/project.json")?
-	run := Run{id: str(id), root: root, tree: tree, key: key, systems: systems, what: what, started: unix_time(), fresh: fresh, part: part}
+	run := Run{id: str(id), root: root, tree: tree, key: key, systems: systems, what: what, started: unix_time(), fresh: fresh, part: part, touched: changed, only: only}
 	write_file("${dir}/run.json", json_encode(run))?
 	s.detach([exe_path(), "_run", str(id), home])?
 	return run
@@ -89,6 +113,7 @@ fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str) 
 // A word to whoever starts many tasks while others wait. How many there are is known from the last
 // run in the same directory.
 fn _warn(s Sys, home str, run Run) {
+	if run.only or false { return }
 	project := read_json("${home}/runs/${run.id}/project.json", Project{})
 	count := 0
 	for x in run.systems {
@@ -177,6 +202,8 @@ fn check_main(s Sys) {
 	force := false
 	given := false
 	part := "1/1"
+	only := false
+	since := ""
 	names := make([]str, 0)
 	k := 0
 	while k < len(words) {
@@ -195,6 +222,13 @@ fn check_main(s Sys) {
 			part = next
 			part_of([], part, make(map[str]int)) catch e { _die(e) }
 			k += 1
+		} else if w == "--touched" {
+			only = true
+		} else if w == "--since" {
+			if next == "" { _die("--since takes a revision of git") }
+			only = true
+			since = next
+			k += 1
 		} else if w == "--fresh" {
 			fresh = true
 		} else if w == "--force" {
@@ -211,7 +245,7 @@ fn check_main(s Sys) {
 		k += 1
 	}
 	if command == "start" {
-		run := _start_run(s, home, names, systems, fresh, part) catch e {
+		run := _start_run(s, home, names, systems, fresh, part, only, since) catch e {
 			_die(e)
 			return
 		}
