@@ -75,3 +75,28 @@ test "each stack overflow is noticed, whatever the frames are like" {
 	}
 	delete_tree(dir)?
 }
+
+const CALLED = "extern \"msvcrt.dll\" \"qsort\" fn qsort(p ptr, n int, size int, f fn(int, int) int)
+
+fn plain(a int, b int) int { return plain(a + 1, b) + 1 }
+
+fn walk(n int) int {
+	attempt(() => { walk(n + 1) }) catch e {
+		xs := [2, 1]
+		qsort(xs, 2, 8, plain)
+		return 0
+	}
+	return n
+}
+
+fn main() { println(walk(0)) }
+"
+
+test "one in a callback, after one that was caught near the end, ends the program with 2" {
+	dir := make_temp_dir()?
+	write_file("${dir}/p.lych", CALLED)?
+	assert run(["target/release/lychee.exe", "build", "${dir}/p.lych", "-o", "${dir}/p.exe"])?.code == 0
+	r := run(["${dir}/p.exe"])?
+	assert r.code == 2 && contains(r.err, "stack overflow in plain")
+	delete_tree(dir)?
+}
