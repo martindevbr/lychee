@@ -7,6 +7,7 @@ import "std/http"
 import "std/json"
 import "std/proc"
 import "std/ws"
+import "../../tools/kit.lych"
 
 const SITE = "import \"std/http\"
 import \"std/web\"
@@ -41,7 +42,7 @@ struct State { ok bool  ports []int  text str  version str  errors []Place }
 struct Place { line ?int  code ?str }
 
 fn waited(lychee str, site str) !RunResult {
-	r := run([lychee, "--json", "dev", "--wait", site], RunOptions{timeout: 60000})?
+	r := kit.run_for(60, [lychee, "--json", "dev", "--wait", site], RunOptions{})?
 	assert r.code == 0 || r.code == 1
 	return r
 }
@@ -79,10 +80,10 @@ fn main() ! {
 	head := "const OTHER = ${other}\n"
 	write_file(site, SITE)?
 	write_file(words, "${head}const WORD = \"one\"\n")?
-	p := proc_open([lychee, "dev", site], RunOptions{joined: true})?
+	p := kit.talk([lychee, "dev", site], RunOptions{joined: true})?
 	port := 0
 	for _ in 0..200 {
-		r := run([lychee, "--json", "dev", "--wait", site])?
+		r := kit.run_for(60, [lychee, "--json", "dev", "--wait", site], RunOptions{})?
 		if r.code == 0 {
 			ports := json_decode[State](r.out)?.ports
 			if len(ports) == 2 { port = filter(ports, x => x != other)[0] }
