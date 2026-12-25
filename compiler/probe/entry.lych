@@ -18,6 +18,8 @@ struct Subject {
 	refuses bool
 	texts bool
 	warned bool
+	// the comment only asks for something that is not empty
+	filled bool
 	ints bool
 	// it only computes a number from numbers
 	sums bool
@@ -124,12 +126,13 @@ fn subject(prog check.Program, m Maker, x Fn, known Known) Subject {
 		else { }
 	}
 	shown := map(x.params, t => type_of(m, t, false))
+	said := comment(known.lines[file] or [], tree.pos_line(x.f.pos))
 	return Subject{
 		name: x.name, fn_name: x.f.name, file: file, line: tree.pos_line(x.f.pos), refuses: refuses,
 		texts: len(shown) > 0 && all(shown, t => t == "str" || t == "[]byte" || t == "bool"),
 		sums: !refuses && len(shown) > 0 && all(shown, t => t == "int") && type_of(m, x.ret, false) == "int",
 		ints: any(shown, t => t == "int" || t == "float"),
-		warned: warns(comment(known.lines[file] or [], tree.pos_line(x.f.pos))), needs: map(needs(prog, x.f), n => "${file}:${n}"), fixed: len(shown) == 0, consts: Consts{},
+		warned: warns(said), filled: !warns(replace(replace(lower(said), "must not be empty", ""), "not empty", "")), needs: map(needs(prog, x.f), n => "${file}:${n}"), fixed: len(shown) == 0, consts: Consts{},
 	}
 }
 
@@ -283,7 +286,7 @@ fn put(prog check.Program, p Plan) ! {
 // The functions that take the place of those which print or end the program, and the lower priority. Large
 // blocks come from the heap, which counts them: what an abandoned run held is never freed.
 fn system(prog check.Program) str {
-	s := "fn __print(s str) { }\nfn __println(s str) { }\nfn __eprint(s str) {\n\tif __grec == 0 { __os_write(2, __buf(__addr(s)), len(s)) }\n}\nfn __eprintln(s str) { }\nfn flush() { }\nfn __pb_effect() { __trap(\"effect\", \"\") }\nfn __pb_clock() int { return 1766620800 }\nfn exit(code int) { __trap(\"exit\", \"\") }\nfn __large(n int) int { return 0 }\nfn __class(n int) int {\n\tif n <= 56 { return max((n + 23) >> 4, 2) }\n\tif n > 20000000 && __grec != 0 { __trap(\"out of memory\", \"\") }\n\tc := 5\n\tsize := 128\n\twhile size < n + 8 {\n\t\tsize *= 2\n\t\tc += 1\n\t}\n\treturn c\n}\nfn __no_memory(n int) {\n\tif n > 20000000 && __grec != 0 { __trap(\"out of memory\", \"\") }\n\t__os_exit(5)\n}\n"
+	s := "fn __print(s str) { }\nfn __println(s str) { }\nfn __eprint(s str) {\n\tif __grec == 0 { __os_write(2, __buf(__addr(s)), len(s)) }\n}\nfn __eprintln(s str) { }\nfn flush() { }\nfn __pb_effect() { __trap(\"effect\", \"\") }\nfn __pb_clock() int { return 1766620800 }\nfn exit(code int) { __trap(\"exit\", \"\") }\nfn __large(n int) int { return 0 }\nfn __class(n int) int {\n\tif n <= 56 { return max((n + 23) >> 4, 2) }\n\tif n > 4000000 && __grec != 0 { __trap(\"out of memory\", \"\") }\n\tc := 5\n\tsize := 128\n\twhile size < n + 8 {\n\t\tsize *= 2\n\t\tc += 1\n\t}\n\treturn c\n}\nfn __no_memory(n int) {\n\tif n > 4000000 && __grec != 0 { __trap(\"out of memory\", \"\") }\n\t__os_exit(5)\n}\n"
 	if any(prog.files, f => f == "std/os_windows") {
 		return s + "extern \"kernel32.dll\" fn SetPriorityClass(h int, c int) i32\nfn __pb_quiet() { SetPriorityClass(-1, 0x4000) }\n"
 	}

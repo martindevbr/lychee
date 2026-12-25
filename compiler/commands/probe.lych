@@ -194,23 +194,26 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 	write_file(exe, str(probe_build(o, r)))?
 	make_executable(exe)
 	from := 0
+	turn := 0
 	until := time_ms() + opt.ms
 	while from < len(subjects) && left > 0 {
 		ms := max(until - time_ms(), 30 * left)
-		vars := {"LYCHEE_PROBE_MS": "${ms}", "LYCHEE_PROBE_SEED": "${opt.seed}", "LYCHEE_PROBE_FROM": "${from}", "LYCHEE_PROBE_LEFT": "${left}"}
+		vars := {"LYCHEE_PROBE_MS": "${ms}", "LYCHEE_PROBE_SEED": "${opt.seed + 1000 * turn}", "LYCHEE_PROBE_FROM": "${from}", "LYCHEE_PROBE_LEFT": "${left}"}
 		got := run([exe], RunOptions{env: vars, timeout: ms * 2 + 10000, memory: 1500 * 1048576}) catch e {
 			delete_file(exe) catch f { }
 			fail e
 		}
-		if env("LYCHEE_PROBE_ERR") != none { print(got.err) }
+		if env("LYCHEE_PROBE_ERR") != none { print(got.err, replace(replace(got.out, "\x1e", "\n@"), "\x1f", "|")) }
 		last := -1
 		over := false
 		more := false
+		again := false
 		for row in split(got.out, "\x1e") {
 			w := split(row, "\x1f")
 			if len(w) < 2 { continue }
-			if w[1] == "more" {
+			if w[1] == "more" || w[1] == "again" {
 				more = true
+				again = w[1] == "again"
 				continue
 			}
 			last = parse_int(w[0]) or 0
@@ -235,7 +238,14 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 			}
 		}
 		// Every function had its first turn.
-		if more { break }
+		if more {
+			// Started afresh when the abandoned runs had filled the memory.
+			if !again || got.code != 0 || until - time_ms() < 1000 { break }
+			turn += 1
+			from = 0
+			left = len(filter(subjects, s => s.skip == ""))
+			continue
+		}
 		if got.code == 0 && over && last + 1 >= len(subjects) { break }
 		if got.code == 0 && !contains(got.out, "full") { break }
 		if last < 0 {
@@ -258,12 +268,14 @@ fn probe_doubt(r ProbeRound, s Stop, stops []Stop) str {
 	called := any(r.callers[s.subject.fn_name] or [], n => has(r.reached, n))
 	if ends_with(s.key, "|out") && (called || !s.subject.refuses) { return "an index or a length outside of what it gets" }
 	if ends_with(s.key, "|raw") { return "only with a value that no function makes" }
-	if s.subject.warned { return "its comment says what it needs" }
+	if s.subject.warned && !(s.subject.filled && !contains(s.pre + s.call, "[]") && !contains(s.call, "\"\"")) { return "its comment says what it needs" }
+	if !s.subject.refuses && ends_with(s.key, "|uneven") { return "only with lists of different lengths" }
+	if s.big > 10000 && starts_with(what, "out of memory") { return "only with very large numbers" }
 	if s.big > 1000000 && any(["integer overflow", "out of memory", "no end", "length too large", "stack overflow"], w => starts_with(what, w)) { return "only with very large numbers" }
 	if s.subject.sums && starts_with(what, "integer overflow") { return "the result does not fit into an int" }
 	if s.big >= 20 && starts_with(what, "no end") { return "a long way for a large number" }
 	if ends_with(s.key, "|built") && len(r.callers[s.subject.fn_name] or []) > 0 { return "only with a value that the program may never make" }
-	if !s.subject.texts && !s.subject.refuses && starts_with(what, "index") && (contains(s.pre + s.call, "[]") || contains(s.pre + s.call, "make([]")) { return "an element of an empty list" }
+	if !s.subject.texts && !s.subject.refuses && ends_with(s.key, "|empty") { return "an element of an empty list" }
 	if probe_kept(r, s, stops) { return "none of the functions that call it does this" }
 	return ""
 }
@@ -285,7 +297,7 @@ fn probe_kept(r ProbeRound, s Stop, stops []Stop) bool {
 fn probe_place(key str) str {
 	// A loop without an end is stopped at any of its lines.
 	if starts_with(key, "trap: no end") && contains(key, " (") { return split(key, " (")[0] }
-	for m in ["|raw", "|out", "|built"] { if ends_with(key, m) { return key[..len(key) - len(m)] } }
+	for m in ["|raw", "|out", "|empty", "|uneven", "|built"] { if ends_with(key, m) { return key[..len(key) - len(m)] } }
 	return key
 }
 
@@ -337,8 +349,10 @@ fn probe_found(o Args, opt ProbeOptions, r ProbeRound, start int) int {
 		if starts_with(s.said, "pair: ") { key = s.subject.name }
 		if told[key] or false { continue }
 		if why != "" && (has(told, key) || !opt.all) {
-			if !has(told, key) { doubts += 1 }
-			told[key] = true
+			if !has(told, key) {
+				doubts += 1
+				told[key] = true
+			}
 			continue
 		}
 		told[key] = true

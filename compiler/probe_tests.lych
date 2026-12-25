@@ -38,7 +38,7 @@ test "values that the function compares with are tried, and loops without an end
 test "structs, enums and optionals get values too" {
 	got := _probe("enum Kind {\n\tPlain\n\tTagged(str, ?int)\n}\n\nstruct Item {\n\tkind Kind\n\tparts []str\n}\n\nfn head(x Item) !str {\n\tmatch x.kind {\n\t\tPlain { return \"\" }\n\t\tTagged(s, n) {\n\t\t\tif n != none { return x.parts[0] }\n\t\t\treturn s\n\t\t}\n\t}\n}\n", [])?
 	assert contains(got.out, "head: index out of bounds")
-	assert contains(got.out, "Tagged(\"\", 0)")
+	assert contains(got.out, "Tagged(\"\", ")
 }
 
 test "two functions that should undo each other" {

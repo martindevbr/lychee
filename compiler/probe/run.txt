@@ -264,6 +264,8 @@ fn __pb_mark(s PbState, key str) str {
 	if t.raw { return "|raw" }
 	odd := t.ends[2] < 0 || (t.ends[3] > 0 && t.ends[3] >= t.longest) || (t.direct > 0 && (t.ends[0] < 0 || t.ends[1] >= t.longest))
 	if odd && any(["trap: index", "trap: slice", "trap: negative"], w => starts_with(key, w)) { return "|out" }
+	if t.hollow && starts_with(key, "trap: index") { return "|empty" }
+	if len(t.lists) > 1 && min_of(t.lists) != max_of(t.lists) && starts_with(key, "trap: index") { return "|uneven" }
 	if t.built { return "|built" }
 	return ""
 }
@@ -311,6 +313,11 @@ fn __pb_probe(s PbState, ms int, first bool) {
 				again := __pb_once(s, small[..], false, true) == 2 || __pb_once(s, at[..], false, true) == 2
 				append(s.found, key)
 				if !again { continue }
+				// The smaller input may have lost what was odd about the first.
+				key = __pb_key(s.said)
+				key = "${key}${__pb_mark(s, key)}"
+				if contains(s.found[..len(s.found) - 1], key) { continue }
+				append(s.found, key)
 				big := s.t.big
 				if s.t.odd { big = 9223372036854775807 }
 				__pb_say("\x1e${s.number}\x1f${key}\x1f${s.said}\x1f${s.t.pre}\x1f${s.t.lit}\x1f${big}\x1f${__os_ticks() - start}")
@@ -319,7 +326,7 @@ fn __pb_probe(s PbState, ms int, first bool) {
 			}
 		}
 		idle := s.runs - s.last_new
-		if len(s.found) >= 6 || s.job.fixed || (idle > max(300000, 30 * s.last_new) && !s.t.plain) || (s.counted == 0 && s.runs > 20000) {
+		if len(s.found) >= 25 || s.job.fixed || (idle > max(300000, 30 * s.last_new) && !s.t.plain) || (s.counted == 0 && s.runs > 20000) {
 			s.over = true
 			break
 		}
@@ -336,7 +343,11 @@ fn __pb_rest(all []PbState, until int) {
 	round := 0
 	news := make([]bool, len(all))
 	for i in 0..len(all) { news[i] = true }
-	while __os_ticks() < until && !__pb_full() {
+	while __os_ticks() < until {
+		if __pb_full() {
+			__pb_say("\x1e0\x1fagain")
+			return
+		}
 		turns := []
 		for i, s in all { if !s.over && (news[i] || round % 4 == 3) { append(turns, i) } }
 		round += 1
@@ -347,7 +358,7 @@ fn __pb_rest(all []PbState, until int) {
 		slice := max(20, (until - __os_ticks()) / (3 * len(turns)))
 		for i in turns {
 			left := until - __os_ticks()
-			if left <= 0 || __pb_full() { return }
+			if left <= 0 || __pb_full() { break }
 			s := all[i]
 			before := s.runs
 			__pb_probe(s, min(slice, left), false)

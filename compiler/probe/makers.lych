@@ -171,7 +171,7 @@ fn body(m Maker, t syntax.Type, head str) str {
 		TyList(e) {
 			v := value(m, e)
 			if v == "" { return "no value for its elements" }
-			out(m, "${head}\n\txs := make(${own}, 0)\n\tls := []\n\t__pb_in(t)?\n\twhile __pb_more(t)? {\n\t\tappend(xs, ${v})\n\t\tif t.show { append(ls, t.lit) }\n\t}\n\tt.depth -= 1\n\t__pb_long(t, len(xs))\n\tif t.show { t.lit = \"[\${join(ls, \", \")}]\" }\n\treturn xs\n}")
+			out(m, "${head}\n\txs := make(${own}, 0)\n\tls := []\n\t__pb_in(t)?\n\twhile __pb_more(t)? {\n\t\tappend(xs, ${v})\n\t\tif t.show { append(ls, t.lit) }\n\t}\n\tt.depth -= 1\n\t__pb_long(t, len(xs))\n\tif len(xs) == 0 { t.hollow = true }\n\tif t.depth == 0 { append(t.lists, len(xs)) }\n\tif t.show { t.lit = \"[\${join(ls, \", \")}]\" }\n\treturn xs\n}")
 		}
 		TyMap(k, e) {
 			a := value(m, k)

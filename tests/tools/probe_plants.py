@@ -6,11 +6,12 @@
     python tests/tools/probe_plants.py --seconds 3 --ways steered
 
 Each mistake is one that people and models make: a bound that is one off, a test left out, a step
-forgotten. It is put into a copy of the file, and the probe gets the file, not the function. Found is a
-stop that the file without the mistake does not have. The last ones only give wrong results, which nothing
+forgotten. It is put into a copy of the file, and the probe gets the file, not the function. Found is one
+whose test, as it was printed, fails with the mistake and passes without it. The last ones only give wrong results, which nothing
 in the program says: the probe is not expected to find those, and they count all the same.
 """
 import argparse
+import json
 import os
 import re
 import shutil
@@ -67,26 +68,39 @@ PLANTS = [
 ]
 
 
+# With --all a stop that is not shown without it ends with the reason.
 DOUBT = r" \((?:only|the|its|an?|none) [^()]*\)$"
+FLAGS = {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt" else {}
 
 
-def probe(path, seconds, plain, std):
-    env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
-    if plain:
-        env["LYCHEE_PROBE_PLAIN"] = "1"
-    if std:
-        env["LYCHEE_STD"] = std
-    flags = {}
-    if os.name == "nt":
-        flags["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
+def lychee(words, env, seconds):
+    """The exit code and what was printed; None when it took too long."""
+    p = subprocess.Popen([EXE, *words], cwd=ROOT, env=dict(os.environ, LYCHEE_HOST="127.0.0.1", **env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", **FLAGS)
+    try:
+        out, _ = p.communicate(timeout=seconds)
+        return p.returncode, out
+    except subprocess.TimeoutExpired:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+        p.kill()
+        p.communicate()
+        return None, ""
+
+
+def probe(path, seconds, plain, env):
+    """The stops as (first line, test block, whether it is shown without --all), and the time."""
     t0 = time.time()
-    r = subprocess.run([EXE, "probe", "--all", "--for", str(seconds), path], cwd=ROOT, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=seconds * 6 + 60, **flags)
-    out = r.stdout + r.stderr
-    stops = [m.group(0) for m in re.finditer(r"^\S+:\d+ [^\n]*: [^\n]*\n\ntest \"", out, re.M)]
-    lines = set(re.sub(r":\d+ ", " ", s.split("\n")[0]) for s in stops)
-    # Those that --all adds end with the reason why they are not shown without it.
-    doubts = set(s for s in lines if re.search(DOUBT, s))
-    return lines - doubts, set(re.sub(DOUBT, "", s) for s in doubts), out, time.time() - t0
+    if plain:
+        env = dict(env, LYCHEE_PROBE_PLAIN="1")
+    _, out = lychee(["probe", "--all", "--for", str(seconds), path], env, seconds * 6 + 60)
+    took = time.time() - t0
+    stops = re.findall(r"^(\S+:\d+ [^\n]*)\n\n(test \".*?\n}\n)", out, re.M | re.S)
+    return [(line, test, not re.search(DOUBT, line)) for line, test in stops], took, out
+
+
+def put(path, text):
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
 
 
 def main():
@@ -100,7 +114,6 @@ def main():
     shutil.rmtree(work, ignore_errors=True)
     os.makedirs(work)
     ways = o.ways.split(",")
-    before = {}
     found = dict((w, 0) for w in ways)
     hidden = dict((w, 0) for w in ways)
     spent = dict((w, 0.0) for w in ways)
@@ -123,27 +136,39 @@ def main():
             shutil.copytree(os.path.dirname(source), copy, ignore=shutil.ignore_patterns("*.py", "board", "browser", "public"))
             target = os.path.join(copy, os.path.basename(source))
             path, std = target, None
+        after = text.replace(old, new)
+        put(target, after)
+        checked = os.path.join(work, f"check{k}.lych") if library else target
+        env = {"LYCHEE_STD": std} if library else {}
+
+        def tells(test):
+            """The test passes without the mistake and fails with it."""
+            for body, right in ((text, True), (after, False)):
+                put(target, body)
+                if library:
+                    put(checked, f'import "{path}"\n\n{test}')
+                else:
+                    put(target, body + "\n" + test)
+                name = json.loads(re.match(r'test (".*?[^\\]")', test).group(1).replace("\\$", "$"))
+                code, _ = lychee(["test", checked, "--only", name], env, 30)
+                put(target, after)
+                if (code == 0) != right:
+                    return False
+            return True
+
         row = []
-        plain = lambda xs: set(x.replace(copy.replace("\\", "/"), "") for x in xs)
-        key = path if library else name
         for w in ways:
-            if (key, w) not in before:
-                shown, doubts, _, _ = probe(path, o.seconds, w == "random", std)
-                before[(key, w)] = plain(shown | doubts)
-        with open(target, "w", encoding="utf-8", newline="") as f:
-            f.write(text.replace(old, new))
-        for w in ways:
-            shown, doubts, out, took = probe(path, o.seconds, w == "random", std)
-            news = plain(shown) - before[(key, w)]
-            held = plain(doubts) - before[(key, w)]
-            spent[w] += took
-            found[w] += bool(news)
-            hidden[w] += bool(held and not news)
-            row.append(f"{w}: {'found' if news else 'only with --all' if held else 'missed'} {took:.0f} s")
+            stops, took, out = probe(path, o.seconds, w == "random", env)
             if o.show:
                 print(out)
+            spent[w] += took
+            news = [s for s in stops if s[2] and tells(s[1])]
+            held = [] if news else [s for s in stops if not s[2] and tells(s[1])]
+            found[w] += bool(news)
+            hidden[w] += bool(held)
+            row.append(f"{w}: {'found' if news else 'only with --all' if held else 'missed'} {took:.0f} s")
             if news or held:
-                row.append(min(news or held, key=len)[:110])
+                row.append((news or held)[0][0].replace(copy.replace("\\", "/"), "")[:120])
             elif " stops" not in out:
                 row.append("NO RESULT " + out.strip()[:200])
         print(f"{k:2} {name}: {'; '.join(row)}", flush=True)
