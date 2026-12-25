@@ -235,7 +235,9 @@ fn pe_build(p Output) []byte {
 	put(h, o + 68, 3, 2)
 	put(h, o + 70, 0x8160, 2)
 	put(h, o + 72, 0x800000, 8)
-	put(h, o + 80, 0x10000, 8)
+	// The stack: 8 MB, of which 16 KB are committed at first, for each thread. The rest comes page by page: a
+	// guard page below notices each step, and nothing may pass over it (see x64.prologue).
+	put(h, o + 80, 0x4000, 8)
 	put(h, o + 88, 0x100000, 8)
 	put(h, o + 96, 0x1000, 8)
 	put(h, o + 108, 16, 4)
