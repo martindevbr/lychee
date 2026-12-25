@@ -13,6 +13,8 @@ import "std/wire_line"
 const __WIRE_WORKERS = 32
 const __WIRE_STREAMS = 256
 const __WIRE_WAITING = 64
+// How often a caller may give room that no function has asked for yet.
+const __WIRE_MORES = 4096
 // Milliseconds that a function may take to be called quick.
 const __WIRE_QUICK = 2
 
@@ -48,6 +50,9 @@ struct __WireMore {
 	room chan int
 	raws map[int]chan str
 	over chan int
+	// for each channel what the caller may still send, and what the function has made room for since
+	left map[int]int
+	given chan int
 }
 
 // ---- offering ----
@@ -111,7 +116,7 @@ fn wire_accept[T](req Request, api T) Response {
 	return __wire_door[T](req, h)
 }
 
-fn __wire_door[T](req Request, h __WireHost) !Response {
+fn __wire_door[T](req Request, h __WireHost) Response {
 	var talk fn(Ws, __WireHost) ! = fn(ws Ws, h2 __WireHost) ! { __wire_talk[T](ws, h2)? }
 	return ws_accept(req, talk, h)
 }
@@ -174,6 +179,7 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 	if kind == __WIRE_MORE {
 		n := __wire_get_size(r)?
 		if slot < 0 || slot > 1023 || n < 0 { fail "a wrong number" }
+		if !__chan_room(__addr(s.room), 0) { fail "room given again and again" }
 		send(s.room, slot << 40 | min(n, __WIRE_WINDOW))
 		return
 	}
@@ -185,8 +191,12 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 	}
 	if kind != __WIRE_ITEM { fail "a message of an unknown kind" }
 	// Who sends more than there is room for does not keep to the protocol.
-	if !__chan_room(__addr(raw), 0) { fail "more values than there is room for" }
-	send(raw, m[r.at..])
+	while s.left[slot] <= 0 {
+		g := recv(s.given, 0) or fail "more values than there is room for"
+		s.left[g >> 40] += g & (1 << 40) - 1
+	}
+	s.left[slot] -= len(m) + __WIRE_EACH
+	send(raw, m)
 }
 
 fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, id int, r __WireIn) ! {
@@ -211,10 +221,12 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 			ws_send_binary(ws, __wire_failed(id, "wire: more than ${__WIRE_STREAMS} streams at once"))?
 			return
 		}
-		s := __WireMore{ws: ws, room: make(chan int), raws: {}, over: make(chan int)}
+		s := __WireMore{ws: ws, room: make(chan int, __WIRE_MORES), raws: {}, over: make(chan int), left: {}, given: make(chan int)}
 		for k in 0..len(f.ways) {
 			// Every message costs a caller __WIRE_EACH of his window at least.
-			if f.ways[k] == 'i' { s.raws[k] = make(chan str, __WIRE_WINDOW / __WIRE_EACH + 1) }
+			if f.ways[k] != 'i' { continue }
+			s.left[k] = __WIRE_WINDOW
+			s.raws[k] = make(chan str, __WIRE_WINDOW / __WIRE_EACH + 1)
 		}
 		open[id] = s
 		job.more = s
@@ -294,20 +306,29 @@ fn __wire_inlet[E](c __WireCall, slot int) !chan E {
 	return to
 }
 
+fn __wire_item_of[E](m str) !E {
+	r := __WireIn{data: m, at: 1}
+	__wire_get_size(r)?
+	__wire_get_size(r)?
+	v := __wire_dec[E](r)?
+	__wire_done(r)?
+	return v
+}
+
 fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 	used := 0
 	while select(s.over, raw) == 1 {
 		m := recv(raw) or break
-		r := __WireIn{data: m}
-		v := __wire_dec[E](r) catch e {
+		v := __wire_item_of[E](m) catch e {
 			ws_close(s.ws, 1002, e)
 			break
 		}
 		while !__chan_room(__addr(to), 100) && select(s.over, 0) < 0 { }
 		if !__chan_room(__addr(to), 0) { break }
 		send(to, v)
-		used += len(m) + __WIRE_EACH + 12
+		used += len(m) + __WIRE_EACH
 		if used >= __WIRE_WINDOW / 2 {
+			send(s.given, slot << 40 | used)
 			__wire_out(s.ws, __as_str(__wire_more(id, slot, used))) catch e { break }
 			used = 0
 		}

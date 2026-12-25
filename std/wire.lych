@@ -39,6 +39,8 @@ const __WIRE_EACH = 32
 struct Wire {
 	// The most milliseconds that a call without streams may take, 0 for ever. 30000 at first.
 	limit int
+	// A channel for other threads: with one, a number sent to it stops the calls under way, as wire_cancel does.
+	cancel ?chan int
 	// Inside: sends a message; takes the next one within ms, -1 for ever; ends the connection.
 	put fn(str) !
 	take fn(int) !str
@@ -77,6 +79,7 @@ struct __WireAsk {
 	ins []__WireInlet
 	// messages that came while another call was waiting
 	queue []str
+	held int
 	stopped bool
 }
 
@@ -172,7 +175,7 @@ fn __wire_agree(w Wire, mine str, answer str) ! {
 fn __wire_compare(mine str, text str) !__WirePlan {
 	a := __wire_parse(mine)?
 	b := __wire_parse(text) catch e { fail "wire: the types of the other side cannot be read: ${e}" }
-	bad := __wire_fits(b, a, true)
+	bad := __wire_fits(b, a, false)
 	if len(bad) > 0 { fail "wire: the other side is another version, and the two do not fit:\n${join(map(bad, m => "  ${m.place}: ${m.why}"), "\n")}" }
 	there := b.defs[b.root]
 	return __WirePlan{mine: a, theirs: b, text: text, at: map(a.defs[a.root].names, n => there.at[n] or -1)}
@@ -189,8 +192,9 @@ fn wire_close(w Wire) {
 	if w.over == "" { __wire_end(w, "wire: the connection was closed here") }
 }
 
-// Stops the calls under way: each fails with "wire: cancelled". For a page, where a function given to js_on
-// may run while a call waits. Elsewhere a stream ends when the function given for it fails.
+// Stops the calls under way: each fails with "wire: cancelled". For the thread of the connection: in a page a function
+// given to js_on may run while a call waits. Another thread sends to a channel that was put into w.cancel. A stream also
+// ends when the function given for it fails.
 fn wire_cancel(w Wire) {
 	for id, c in w.open { c.stopped = true }
 	if n := w.news { send(n, "") }
@@ -233,7 +237,11 @@ fn __wire_ask(c __WireAsk) !__WireIn {
 	if len(c.outs) + len(c.ins) > 0 { limit = 0 }
 	__wire_put_size(m, max(limit, 0))
 	push(m, args)
-	if len(c.ins) > 0 && w.news == none { w.news = w.listen() }
+	if (len(c.ins) > 0 || w.cancel != none) && w.news == none { w.news = w.listen() }
+	if stop := w.cancel {
+		// What was sent when no call was under way is for none.
+		while len(w.open) == 0 { recv(stop, 0) or break }
+	}
 	__wire_say(w, m)?
 	w.open[id] = c
 	until := 0
@@ -257,6 +265,7 @@ fn __wire_follow(c __WireAsk, id int, until int) !__WireIn {
 			if r := __wire_got(c, id, m)? { return r }
 		}
 		c.queue = []
+		c.held = 0
 		at = 0
 		if c.stopped { return __wire_leave(c, id, "wire: cancelled")? }
 		if w.over != "" { fail w.over }
@@ -277,6 +286,8 @@ fn __wire_follow(c __WireAsk, id int, until int) !__WireIn {
 		if to == id {
 			if x := __wire_got(c, id, m)? { return x }
 		} else if o := w.open[to] {
+			if o.held > len(o.outs) * (__WIRE_WINDOW + WIRE_MAX) { fail __wire_end(w, "wire: the other side sends more than there is room for") }
+			o.held += len(m)
 			append(o.queue, m)
 		}
 	}
@@ -293,14 +304,22 @@ fn __wire_leave(c __WireAsk, id int, why str) !__WireIn {
 fn __wire_next(c __WireAsk, ms int) !str {
 	news := c.w.news or return c.w.take(ms)?
 	set := __sel_add(0, __wire_chan(news))
+	stop := c.w.cancel
+	if x := stop { set = __sel_add(set, __wire_chan(x)) }
 	for x in c.ins {
 		if !x.ended && x.left > 0 { set = __sel_add(set, x.link) }
 	}
 	if ms < 0 { ms = 1 << 62 }
 	k := __sel_wait(set, ms)
 	if k < 0 { fail "timeout" }
-	if k > 0 { return "" }
-	return recv(news)?
+	if k == 0 { return recv(news)? }
+	if x := stop {
+		if k == 1 {
+			recv(x) catch e { c.w.cancel = none }
+			for id, o in c.w.open { o.stopped = true }
+		}
+	}
+	return ""
 }
 
 // The object of a channel, for a select over channels of any types.

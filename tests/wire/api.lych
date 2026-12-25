@@ -1,0 +1,54 @@
+// The interface of tests/wire.lych, and versions of it that other programs may have.
+
+import "std/wire"
+
+struct Size { w, h int }
+
+enum Kind { Plain Sized(int) Pair(int, str) }
+
+struct Opened {
+	text str
+	size int
+	mtime float
+	binary bool
+	kind Kind
+	more ?Opened
+}
+
+struct Api {
+	open fn(str) !Opened
+	tail fn(str, int, fn(int, str) !) !
+	add fn(int) !int
+	shell fn(Size, chan str, fn(str) !) !int
+	slow fn(int) !
+	item fn([]int, int) !int
+	echo fn([]byte) ![]byte
+	forever fn(fn(int) !) !
+	extra ?fn(int) !int
+	lazy fn(chan str) !
+}
+
+// An older program: fewer functions and fields, in another order.
+enum OldKind { OldSized(int) OldPlain }
+
+struct OldOpened { size int  text str }
+
+struct OldApi {
+	add fn(int) !int
+	open fn(str) !OldOpened
+}
+
+// A newer one: what it reads and old servers do not send may be none.
+struct NewOpened { text str  size float  owner ?str }
+
+struct NewApi {
+	open fn(str) !NewOpened
+	tail fn(str, int, fn(float, str) !) !
+	remove ?fn(str) !
+	add fn(int) !float
+}
+
+// One that does not fit: it reads a field that nobody sends, with another type.
+struct OtherOpened { text int  owner str }
+
+struct OtherApi { open fn(str) !OtherOpened  close fn() ! }

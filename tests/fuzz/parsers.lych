@@ -28,6 +28,7 @@ import "std/compress"
 import "std/net"
 import "std/postgres"
 import "std/oauth"
+import "std/wire"
 import "std/mail"
 import "std/ai"
 import "std/zip"
@@ -181,6 +182,109 @@ fn without_null(j Json) Json {
 		JList(xs) { return JList(map(xs, x => without_null(x))) }
 		else { return j }
 	}
+}
+
+enum WKind { WPlain WSized(int, str) WTree([]WKind) }
+
+struct WRec {
+	id int
+	name str
+	at float
+	on bool
+	raw []byte
+	tags []str
+	by map[str]?WRec
+	nums map[int]WKind
+	kind WKind
+	b byte
+}
+
+struct WApi {
+	get fn(int) !WRec
+	tail fn(str, fn(int, WKind) !) !
+	more ?fn() !
+}
+
+// Another version of WApi, whose values have to be turned.
+struct WOld { nums map[int]WOldKind  id float  new ?str  tags []str }
+
+enum WOldKind { WOldPlain Unknown }
+
+struct WOldApi { get fn(int) !WOld }
+
+fn wire_bytes(r Rnd) str {
+	v := WRec{id: next(r), name: repeat("é", below(r, 80)), at: float(next(r)) / 7, on: below(r, 2) == 0, raw: bytes(repeat("\x01", below(r, 300))), tags: ["a", "", "bc"], by: {}, nums: {}, kind: WTree([WPlain, WSized(-3, "x"), WTree([])]), b: 200}
+	v.by["x"] = none
+	v.by["y"] = WRec{by: {}, nums: {}, tags: [], raw: [], kind: WPlain}
+	v.nums[-5] = WPlain
+	return wire_encode(v)
+}
+
+fn t_wire(r Rnd) str {
+	tokens := ["\0", "\x01", "\x02", "\x80", "\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01", "\xff\xff\xff\xff\x07", "\x06\x01", "\x02\x01\x01"]
+	s := mutate(r, wire_bytes(r), tokens)
+	// Each value has one form: what is read is written the same.
+	if v := maybe_wire(s) {
+		if wire_encode(v) != s { return "a value that is written in another way than it was read" }
+	}
+	// Lines of a serial port.
+	line := __wire_to_line(s) or " "
+	if find(line, "\n") != len(line) - 1 || find(line, "\x04") >= 0 { return "a line with a byte that ends it, or the input of a chip" }
+	if m := __wire_from_line(line[..len(line) - 1]) {
+		if m != s { return "a line that changes a message" }
+	} else { return "a line that cannot be read" }
+	if m := __wire_from_line(mutate(r, "\x02${s}", ["\x10", "\x10\x44"])) { len(m) }
+	// A server that sends nonsense: its greeting, then its messages.
+	mine := WAPI
+	if __wire_greeting(mine) != wire_hello[WApi]() { return "WAPI is not the text of the types any more: lychee wire tests/fuzz/parsers.lych" }
+	types := mine
+	if below(r, 2) == 0 { types = mutate(r, mine, ["struct ", "enum ", "{", "}", ";", "?", "[]", "map[int]", "fn(", ")", "WKind", "WRec", "chan "]) }
+	hello := bytes("LW\x01")
+	__wire_put_word(hello, __wire_hash(types) ^ below(r, 2))
+	__wire_put_size(hello, 0)
+	__wire_put_str(hello, types)
+	greeting := str(hello)
+	if below(r, 4) == 0 { greeting = mutate(r, greeting, tokens) }
+	came := [greeting, mutate(r, "\x06\x01" + wire_bytes(r), tokens), mutate(r, "\x02\x02\x01\x05\x02\x01\x00", tokens), mutate(r, "\x06\x02", tokens), "\x06\x03"]
+	if below(r, 2) == 0 { return wire_talked[WApi](came, api => {
+		api.get(1) catch e { WRec{kind: WPlain} }
+		api.tail("x", (_i, _k) => { }) catch e { }
+	}) }
+	return wire_talked[WOldApi](came, api => {
+		api.get(1) catch e { WOld{} }
+		api.get(2) catch e { WOld{} }
+	})
+}
+
+// WApi as it crosses.
+const WAPI = "struct WApi{get fn(int) !WRec;tail fn(str, fn(int, WKind) !) !;more ?fn() !}
+struct WRec{id int;name str;at float;on bool;raw []byte;tags []str;by map[str]?WRec;nums map[int]WKind;kind WKind;b byte}
+enum WKind{WPlain;WSized(int, str);WTree([]WKind)}"
+
+// What a caller of T says first.
+fn wire_hello[T]() str {
+	said := [""]
+	w := __wire_new(fn(m str) ! { said[0] = m }, fn(_ms int) !str { fail "over" }, () => make(chan str), () => { })
+	api := wire_use[T](w) catch e { return said[0] }
+	return ""
+}
+
+fn maybe_wire(s str) ?WRec {
+	v := wire_decode[WRec](s) catch e { return none }
+	return v
+}
+
+// Runs f with the functions of a server that has sent these messages.
+fn wire_talked[T](came []str, f fn(T)) str {
+	at := [0]
+	w := __wire_new(fn(_m str) ! { }, fn(_ms int) !str {
+		if at[0] == len(came) { fail "over" }
+		at[0] += 1
+		return came[at[0] - 1]
+	}, () => make(chan str), () => { })
+	api := wire_use[T](w) catch e { return "" }
+	f(api)
+	return ""
 }
 
 struct Signup {
@@ -1296,6 +1400,7 @@ fn run_case(c Case) int {
 	if t == "ai" { c.bad = t_ai(r) }
 	if t == "net" { c.bad = t_net(r) }
 	if t == "ws" { c.bad = t_ws(r) }
+	if t == "wire" { c.bad = t_wire(r) }
 	if t == "pem" { c.bad = t_pem(r, c.pem) }
 	if t == "x509" { c.bad = t_x509(r, c.ders) }
 	if t == "signature" { c.bad = t_signature(r) }
