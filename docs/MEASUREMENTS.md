@@ -1,6 +1,6 @@
 # Measurements
 
-Every number of the [README](../README.md) chart, with how it was taken and its limits. All numbers below come from this repository and can be reproduced. They were taken on a desktop or a laptop, which each section names, and are indications, not a benchmark suite.
+Every number of the [README](../README.md) chart, with how it was taken and its limits. All numbers below can be reproduced: the programs in Lychee are in this repository, and those in other languages, with the scripts that run both, in [lychee-comparisons](https://github.com/martindevbr/lychee-comparisons), under the same paths. They were taken on a desktop or a laptop, which each section names, and are indications, not a benchmark suite.
 
 ## Scoreboard
 
@@ -29,7 +29,7 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | HTTP server, 64 keep-alive connections, Windows | 86,800 requests/s | 10,400 | 87,000 | level with Rust; [Windows is the limit for both](measurements/http-server.md) |
 | HTTP server, same, Linux (WSL 2) | 157,000 requests/s | 1,400 | 136,000 | 1.16 times Rust |
 | CPU-parallel (primes, 12 threads) | 0.21 s | 9.9 s (processes) | 0.22 s | level with Rust on both systems |
-| Build of a small program, Windows, with 0.21 | 16 to 21 ms | none | 0.4 s | the whole process, by [build_time.py](bench/build_time.py); 11 ms on Linux for hello |
+| Build of a small program, Windows, with 0.21 | 16 to 21 ms | none | 0.4 s | the whole process, by [build_time.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/build_time.py); 11 ms on Linux for hello |
 | Hello world executable, Windows | 1,024 bytes, the floor of the format in its normal form | none | 130 KB | 23 KB in 0.17; [how the others were built](measurements/size.md) |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
 | **Numbers** | | | | |
@@ -80,7 +80,7 @@ On this Linux it costs Lychee time. `pipeline` takes 54 to 57 ms when it runs at
 
 ### Charts
 
-Each chart is drawn from the result files in this repository by [docs/charts/make_charts.py](charts/make_charts.py); a language that was not measured is left out, never estimated. How each figure was taken is under [Measurements](#measurements).
+Each chart is drawn from the result files in this repository by [docs/charts/make_charts.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/charts/make_charts.py); a language that was not measured is left out, never estimated. How each figure was taken is under [Measurements](#measurements).
 
 ![Where Lychee stands](charts/summary.svg)
 

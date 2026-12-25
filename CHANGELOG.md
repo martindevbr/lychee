@@ -17,6 +17,7 @@ Corrected:
 
 - With `LYCHEE_INTERP=1` a program could end with "out of memory" although half of its memory had been given back: regions beside each other are now joined.
 - `lychee add` wrote empty `version` and `lychee` lines into a `lychee.mod` that had none, and the next command refused the file. It now writes only the lines that have a value.
+- The programs in C, Rust, Go, Java, JavaScript and Python that Lychee is measured against moved to a repository of their own, [lychee-comparisons](https://github.com/martindevbr/lychee-comparisons).
 
 ## 0.41.0
 
