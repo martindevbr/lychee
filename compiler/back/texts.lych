@@ -114,7 +114,7 @@ fn _wide(s str) str {
 
 // Runs on the lowered program, before calls are replaced by copies.
 fn texts(p Prog, roots []int) {
-	if !lower.on() { return }
+	if !lower.on() || p.cx.recorded { return }
 	cx := p.cx
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1

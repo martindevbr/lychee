@@ -1,0 +1,146 @@
+// `--record` of run, test and build: a program that writes down all that comes from outside; and
+// `lychee replay`, which runs it again from that (interp/repeat.lych).
+
+import "std/fs"
+import "../check"
+import "../interp"
+import "../ir"
+import "../load"
+import "../lower"
+import "../paths"
+
+// Makes the calls of the recorder out of what it records (std/os_linux_record.lych), in the lowered
+// program: each system call, __pause, __stop_word, and the start of a thread.
+fn rc_calls(cx lower.Cx, funcs []?ir.Func) {
+	cx.recorded = true
+	call := cx.index["__rec_call"]
+	born := cx.index["__rec_born"]
+	other := {cx.index["__pause"]: cx.index["__rec_pause"], cx.index["__stop_word"]: cx.index["__rec_stop_word"]}
+	clone := cx.index["__clone"]
+	for k, of in funcs {
+		f := of or continue
+		// The handler of signals runs between any two instructions.
+		if starts_with(f.name, "__rec_") || f.name == "__os_on_signal" { continue }
+		for b in f.blocks {
+			out := []
+			for i in b.insts {
+				if i.op == ir.IR_SYSCALL {
+					i.op = ir.IR_CALL
+					i.x = call
+					i.y = -1
+				} else if i.op == ir.IR_CALL && has(other, i.x) {
+					i.x = other[i.x]
+				} else if i.op == ir.IR_CALL && i.x == clone {
+					if args := i.args {
+						append(out, ir.Inst{op: ir.IR_CALL, d: f.nv, x: born, y: -1, args: [args[0], args[2]]})
+						args[0] = ir.reg(f.nv)
+						f.nv += 1
+					}
+				}
+				append(out, i)
+			}
+			b.insts = out
+		}
+	}
+}
+
+// The program as a recording has it: the version of the compiler, the mode, and for each file of the
+// program its name, the number of its bytes, and those. A file of `embed` has that word before its name.
+fn rc_program(prog check.Program, mode int) str {
+	out := bytes("${paths.version()}\n${mode & 3}\n")
+	for k, name in prog.files {
+		if !prog.trusted[k] { push(out, "${name}\n${len(prog.texts[k])}\n${prog.texts[k]}") }
+	}
+	for name, text in prog.embeds { push(out, "embed ${name}\n${len(text)}\n${text}") }
+	return str(out)
+}
+
+// `run --record FILE prog.lych ...` and `test --record FILE prog.lych`.
+fn rc_run(o Args) int {
+	if len(o.rest) < 3 {
+		error("missing file: lychee ${o.cmd} --record RECORDING FILE [ARGUMENTS]")
+		return 1
+	}
+	if !_recordable(o) { return 1 }
+	to := o.rest[1]
+	path := o.rest[2]
+	mode := load.BUILD
+	if o.cmd == "test" { mode = load.TEST }
+	job := lyc_job(o, mode + load.RECORD)
+	job.last = Held{}
+	exe := compile(path, job) or return 1
+	// Beside other temporary files first: not every disk can be mapped.
+	temp := paths.temp_name("lychee-recording")
+	vars := {"LYCHEE_RECORD": temp}
+	if env("LYCHEE_HOST") == none && o.cmd == "test" { vars["LYCHEE_HOST"] = "127.0.0.1" }
+	// Ctrl+C ends the program, and this one then keeps what there is.
+	stopping()
+	code := run_exe(exe, program_args(o.rest[2..]), true, vars, path, 0)
+	flush()
+	if !file_exists(temp) {
+		error("the program has left no recording")
+		return max(code, 1)
+	}
+	size := rc_keep(temp, to) catch e {
+		error("cannot write ${to}: ${e}; the recording is ${temp}")
+		return max(code, 1)
+	}
+	print_err("lychee: recorded ${size} bytes into ${to}: all that the program read is in it, so treat it like that data. Repeat it with `lychee replay ${to}`\n")
+	exit(code)
+	return code
+}
+
+fn _recordable(o Args) bool {
+	if o.linux && !o.arm && os_name() == "linux" { return true }
+	error("--record makes programs for Linux on x86-64, on such a system; `lychee replay` runs recordings on every one")
+	return false
+}
+
+// Puts a recording in its place, for this user only, without the room behind it that a program which was
+// stopped has left. Returns its size.
+fn rc_keep(from str, to str) !int {
+	data := read_file(from)?
+	t := interp.tape_open(bytes(data))?
+	write_file(to, "")?
+	chmod(to, 384) catch e { }
+	write_file(to, data[..t.end])?
+	delete_file(from)?
+	return t.end
+}
+
+// `replay FILE`.
+fn replay(o Args) int {
+	path := o.rest[0]
+	data := read_file(path) catch e {
+		error(e)
+		return 1
+	}
+	t := interp.tape_open(bytes(data)) catch e {
+		error("${path}: ${e}")
+		return 1
+	}
+	if t.version != paths.version() { print_err("lychee: the recording is from lychee ${t.version}, and this is ${paths.version()}: their libraries may differ\n") }
+	r := interp.repetition(t)
+	code := rc_repeat(t, map(t.files, f => f.text), r)
+	if r.left != "" { error(r.left) }
+	if len(t.hidden) > 0 { error("the recording does not have the value of ${join(t.hidden, ", ")}, whose name says that it is secret: ${r.others} writes had other bytes. LYCHEE_RECORD_SECRETS=1 records it") }
+	return code
+}
+
+// Compiles the program of a recording, with these texts for its files, and repeats it.
+fn rc_repeat(t interp.Tape, texts []str, r interp.Repeat) int {
+	mode := t.mode + load.LINUX + load.REPLAY
+	loaded := load.load_given(map(t.files, f => f.name), texts, t.embeds, mode, std())
+	diags := loaded.diags
+	if len(diags) == 0 {
+		out := check.check(loaded.prog)
+		diags = out.diags
+		if len(diags) == 0 {
+			cx := lower.new(out.prog)
+			return interp.vm_repeat(cx, lower.program(cx), r)
+		}
+	}
+	lyc_report(diags, false)
+	r.left = "the program of the recording does not compile"
+	return 1
+}

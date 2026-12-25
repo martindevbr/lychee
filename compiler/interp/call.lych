@@ -6,6 +6,10 @@ import "../ir"
 
 // Functions without a body for the interpreter: machine code in a native program, or, from
 // VN_NEW on, the allocator, which the checking mode replaces.
+// Below VN_NONE those of a program that repeats its recording.
+const VN_FOUND = -3
+const VN_WANTS = -2
+const VN_PAUSE = -1
 const VN_NONE = 0
 const VN_SETGB = 1
 const VN_GSIZE = 2
@@ -186,7 +190,10 @@ fn _native(vm Vm, th Thread, kind int, args []int, dst int, err int) {
 	} else if kind == VN_ZERO {
 		give(th, dst, 0)
 	} else if kind == VN_STOP_WORD {
+		if r := vm.repeat { repeat_pause(vm, r) }
 		give(th, dst, vm.stop_word)
+	} else if kind < VN_NONE {
+		if r := vm.repeat { _repeats(vm, r, kind, a, b, dst) }
 	} else if kind == VN_TRACE {
 		give(th, dst, text_object(vm, trace(vm, false)))
 	} else if kind == VN_GUARD {
@@ -208,6 +215,7 @@ fn _native(vm Vm, th Thread, kind int, args []int, dst int, err int) {
 		vm.next_tid += 1
 		put_half(vm, c, tid)
 		append(vm.threads, thread(0, c))
+		if vm.repeat != none { repeat_born(vm.threads[len(vm.threads) - 1]) }
 		me := vm.cur
 		vm.cur = len(vm.threads) - 1
 		call(vm, f, [word(vm, b)], -1, -1, 0)
@@ -217,7 +225,24 @@ fn _native(vm Vm, th Thread, kind int, args []int, dst int, err int) {
 		if vm.check { end_heap(vm, th.gb) }
 		unmap(vm, a, max(b, 0))
 		end_thread(vm)
+		if r := vm.repeat { repeat_ended(vm, r) }
 	}
+}
+
+// __pause, and the probes of questions: replay_wants(k) and replay_found(k, text).
+fn _repeats(vm Vm, r Repeat, kind int, a int, b int, dst int) {
+	if kind == VN_PAUSE {
+		repeat_pause(vm, r)
+		return
+	}
+	q := r.questions or return
+	if kind == VN_WANTS {
+		give(vm_me(vm), dst, int(q.wanted(vm, a)))
+		return
+	}
+	// The text: its length, and where its bytes are.
+	i := vm_place(vm, word(vm, b + 16), word(vm, b))
+	if i >= 0 { q.found(vm, a, str(vm.mem[i..i + word(vm, b)])) }
 }
 
 // Goes back to the frame that `__guard` started with this record, and out of it.

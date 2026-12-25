@@ -1,0 +1,226 @@
+// Part of interp: runs a program again from its recording (tape). Every system call gets the answer
+// that it got then, threads go on in the order in which they went, and nothing outside is touched.
+//
+// A thread that makes a call says so in Thread.asks and waits; `_next` reads the next event, which says
+// whose call is answered and who runs. When the program asks something else than the recording
+// has, it has left its path, and that is said at once: whatever it did after that would be made up.
+
+import "std/host"
+import "../ir"
+import "../lower"
+import "../opt"
+
+// The exit code when a recording cannot be repeated to its end.
+const LEFT = 3
+
+// What a thread waits for.
+const _RUNS = 0
+const _GO = 1
+const _CALL = 2
+
+struct Repeat {
+	tape Tape
+	event Event
+	// pauses since the last event
+	pauses int
+	// what the program writes to its standard outputs is not shown
+	quiet bool
+	// why it did not come to its end, or ""
+	left str
+	// The program may write other bytes than then: it is not the one of the recording, or it does
+	// not get the value of a variable. They are counted.
+	loose bool
+	others int
+	questions ?Questions
+}
+
+// Answers what probes in the program ask: whether probe k is wanted now, and what it found.
+struct Questions {
+	wanted fn(Vm, int) bool
+	found fn(Vm, int, str)
+	// called when a runtime error is about to be reported
+	trapped fn(Vm)
+}
+
+fn repetition(t Tape) Repeat {
+	rewind(t)
+	return Repeat{tape: t, event: Event{}, loose: len(t.hidden) > 0}
+}
+
+// Runs a lowered program from a recording and gives its exit code.
+fn vm_repeat(cx lower.Cx, lowered []?ir.Func, r Repeat) int {
+	natives := map(cx.prog.funcs, f => _repeated_native(f.name))
+	vm := machine(cx, lowered, natives, r.tape.args, r.tape.vars, false)
+	vm.repeat = r
+	while !vm.ended { slice(vm) }
+	flush()
+	host_end(vm.mem)
+	if r.left != "" { return LEFT }
+	return vm.exit
+}
+
+fn _repeated_native(name str) int {
+	if name == "__pause" { return VN_PAUSE }
+	if name == "__os_noise" { return VN_NONE }
+	if name == "replay_wants" { return VN_WANTS }
+	if name == "replay_found" { return VN_FOUND }
+	return native_of(name, false)
+}
+
+fn _leave(vm Vm, r Repeat, why str) {
+	r.left = why
+	vm.ended = true
+}
+
+fn _call_name(n int) str {
+	names := {0: "read", 1: "write", 2: "open", 3: "close", 4: "stat", 5: "fstat", 6: "lstat", 7: "poll", 8: "lseek", 14: "rt_sigprocmask", 16: "ioctl", 17: "pread", 18: "pwrite", 35: "sleep", 39: "getpid", 41: "socket", 42: "connect", 43: "accept", 44: "send", 45: "recv", 48: "shutdown", 49: "bind", 50: "listen", 54: "setsockopt", 57: "fork", 61: "wait", 62: "kill", 72: "fcntl", 73: "flock", 74: "fsync", 77: "ftruncate", 82: "rename", 83: "mkdir", 84: "rmdir", 87: "unlink", 89: "readlink", 202: "futex", 217: "getdents", 228: "the clock", 231: "exit", 232: "epoll_wait", 233: "epoll_ctl", 288: "accept", 318: "getrandom"}
+	return names[n] or "system call ${n}"
+}
+
+fn _event_name(e Event) str {
+	if e.kind >= VT_CALL { return _call_name(e.kind - VT_CALL) }
+	return ["another thread", "the clock", "a pause", "a stop signal", "a stop signal", "a variable", "exit"][e.kind]
+}
+
+// The next event that is one for a thread; false when the recording ends.
+fn _event(vm Vm, r Repeat) bool {
+	r.pauses = 0
+	while tape_next(r.tape, r.event) {
+		if r.event.kind == VT_STOP {
+			put(vm, vm.stop_word, 1)
+		} else if r.event.kind != VT_ENV {
+			return true
+		}
+	}
+	if r.tape.closed { _leave(vm, r, "the program goes on where the recording ends") } else { _leave(vm, r, "the recording ends here: the program was stopped from outside, or is still running") }
+	return false
+}
+
+// Goes on with the next event: answers the call that it is about, and makes that thread the current one.
+fn _next(vm Vm, r Repeat) {
+	if !_event(vm, r) { return }
+	e := r.event
+	asked := "ends"
+	if e.thread < len(vm.threads) {
+		th := vm.threads[e.thread]
+		if th.pend == _GO {
+			asked = "waits for another thread"
+			if e.kind == VT_GO && (e.n != 0 || th.wait < 0) {
+				vm.cur = e.thread
+				th.pend = _RUNS
+				th.wait = -1
+				give(th, th.into, e.n)
+				return
+			}
+		} else if th.pend == _CALL {
+			n := th.asks[0]
+			asked = "calls ${_call_name(n)}"
+			if (n == 228 && e.kind == VT_CLOCK && e.clock == th.asks[1]) || e.kind == VT_CALL + n {
+				vm.cur = e.thread
+				th.pend = _RUNS
+				_answer(vm, r, th, e)
+				return
+			}
+		}
+	}
+	_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: thread ${e.thread} ${asked}, and the recording has ${_event_name(e)}")
+}
+
+fn _answer(vm Vm, r Repeat, th Thread, e Event) {
+	w := th.asks
+	if e.kind == VT_CLOCK {
+		put(vm, w[2], e.n / 1000000000)
+		put(vm, w[2] + 8, e.n % 1000000000)
+		give(th, th.into, 0)
+		return
+	}
+	n := e.kind - VT_CALL
+	for p in e.pieces {
+		i := vm_place(vm, w[1 + p.arg], p.size)
+		if i < 0 {
+			// A text that is longer or shorter than then can still be inside.
+			_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: ${_call_name(n)} has no room for ${p.size} bytes")
+			return
+		}
+		if !p.given {
+			mem_copy(vm.mem, i, r.tape.data, p.from, p.stored)
+			mem_fill(vm.mem, i + p.stored, p.size - p.stored, 0)
+			continue
+		}
+		same := tape_sum(vm.mem, i, p.size) == p.sum
+		if same && (n == 1 || n == 18 || n == 44) { same = w[3] == p.size }
+		if same { continue }
+		r.others += 1
+		if r.loose { continue }
+		_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: it gives ${_call_name(n)} other bytes than then")
+		return
+	}
+	if n == 1 && (w[1] == 1 || w[1] == 2) && e.n > 0 && !r.quiet {
+		i := vm_place(vm, w[2], min(e.n, w[3]))
+		if i >= 0 {
+			text := str(vm.mem[i..i + min(e.n, w[3])])
+			if w[1] == 1 { print(text) } else { print_err(text) }
+		}
+	}
+	give(th, th.into, e.n)
+}
+
+// A system call of the current thread, whose answer goes to register d.
+fn repeat_call(vm Vm, r Repeat, w []int, d int) {
+	n := w[0]
+	th := vm_me(vm)
+	if contains([9, 10, 11, 13, 28, 131], n) {
+		give(th, d, syscall(vm, w))
+		return
+	}
+	if n == 202 {
+		k := syscall(vm, w)
+		give(th, d, k)
+		if th.wait < 0 { return }
+		th.pend = _GO
+	} else if n == 231 {
+		if !_event(vm, r) { return }
+		if r.event.kind != VT_END || r.event.thread != vm.cur {
+			_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: it ends, and the recording has ${_event_name(r.event)}")
+			return
+		}
+		vm.ended = true
+		vm.exit = w[1] & 0xFFFFFFFF
+		return
+	} else {
+		th.pend = _CALL
+		th.asks = w
+	}
+	th.into = d
+	_next(vm, r)
+}
+
+// A new thread, which goes on when the recording says so.
+fn repeat_born(th Thread) {
+	th.pend = _GO
+	th.into = -1
+}
+
+// The current thread has ended.
+fn repeat_ended(vm Vm, r Repeat) {
+	vm_me(vm).pend = _RUNS
+	_next(vm, r)
+}
+
+// A place where the recorder may have let another thread go first, or told of a signal: `__pause` and
+// `__stop_word`.
+fn repeat_pause(vm Vm, r Repeat) {
+	r.pauses += 1
+	next := tape_peek(r.tape)
+	if next[1] != r.pauses || (next[0] != VT_YIELD && next[0] != VT_STOP_AT) { return }
+	tape_next(r.tape, r.event)
+	r.pauses = 0
+	if next[0] == VT_STOP_AT {
+		put(vm, vm.stop_word, 1)
+		return
+	}
+	th := vm_me(vm)
+	th.pend = _GO
+	th.into = -1
+	_next(vm, r)
+}

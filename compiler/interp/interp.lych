@@ -104,7 +104,20 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 // shell command that runs the same program in it.
 fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	check := again != ""
-	natives := map(cx.prog.funcs, f => native_of(f.name, check))
+	words := ["main"]
+	append(words, args...)
+	vars := []
+	if check { vars = environment() }
+	vm := machine(cx, lowered, map(cx.prog.funcs, f => native_of(f.name, check)), words, vars, check)
+	vm.host.again = again
+	_schedule(vm)
+	vm_host_end(vm)
+	for b in [vm.mem, vm.shadow.map, vm.shadow.table] { host_end(b) }
+	return vm.exit
+}
+
+// A program in memory, at its start: its arguments, with its name, and its environment.
+fn machine(cx lower.Cx, lowered []?ir.Func, natives []int, words []str, vars []str, check bool) Vm {
 	for i in 0..len(lowered) {
 		if natives[i] != 0 { lowered[i] = none }
 	}
@@ -113,10 +126,6 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	if main >= 0 && !has(cx.statics.funcs, main) { opt.exit_releases(lowered, cx.index["__entry"], main) }
 	copies := opt.copies(true)
 	opt.run_noted(lowered, opt.opts(env("LYCHEE_OPT") or ""), copies)
-	words := ["main"]
-	append(words, args...)
-	vars := []
-	if check { vars = environment() }
 	im := _image(cx, words, vars)
 	size := 4194304
 	while size < len(im.data) { size = size * 2 }
@@ -128,7 +137,7 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: BASE + im.stop_word,
 		nglobals: len(cx.prog.global_names), live_count: max(lower.xm_global(cx.prog, "__live"), 0), free_lists: max(lower.xm_global(cx.prog, "__free_lists"), 0),
 		free_at: [], free_size: [], files: files(), check: check, shadow: new(0),
-		host: Host{again: again, limits: {}}, secrets: Secrets{args: [], insts: [], at: []},
+		host: Host{limits: {}}, secrets: Secrets{args: [], insts: [], at: []},
 	}
 	mem_copy(vm.mem, 0, im.data, 0, len(im.data))
 	for _ in lowered { append(vm.starts, -1) }
@@ -136,10 +145,7 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	vm.started = clock(vm, 1)
 	append(vm.threads, thread(BASE, 0))
 	call(vm, cx.index["__entry"], [], -1, -1, 0)
-	_schedule(vm)
-	vm_host_end(vm)
-	for b in [vm.mem, vm.shadow.map, vm.shadow.table] { host_end(b) }
-	return vm.exit
+	return vm
 }
 
 // What of the image may be written, and what only read.

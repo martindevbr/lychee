@@ -1,0 +1,248 @@
+// Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md
+// describes the file. It may come from anywhere, so nothing in it is believed: a wrong one ends
+// with a message.
+
+import "std/host"
+
+// Events: a thread goes on, a clock, a thread lets others go first, the program is asked to stop,
+// the same when it looked, a variable of the environment, the end. Above stand the system calls.
+const VT_GO = 0
+const VT_CLOCK = 1
+const VT_YIELD = 2
+const VT_STOP = 3
+const VT_STOP_AT = 4
+const VT_ENV = 5
+const VT_END = 6
+const VT_CALL = 8
+
+struct SourceFile {
+	name str
+	text str
+}
+
+// An argument of a system call that was an address: what the system wrote there (`size` bytes, of
+// which the first `stored` are in the recording and the others 0), or the checksum of what it was given.
+struct Piece {
+	arg int
+	given bool
+	size int
+	from int
+	stored int
+	sum int
+}
+
+struct Event {
+	kind int
+	thread int
+	// the answer of a call, the time, the number of pauses, the exit code
+	n int
+	clock int
+	pieces []Piece
+}
+
+struct Tape {
+	data []byte
+	at int
+	end int
+	// the program ended by itself
+	closed bool
+	// of the compiler that made the program; the mode it was loaded in (load.BUILD or load.TEST)
+	version str
+	mode int
+	files []SourceFile
+	// the files that `embed` put into it, by their paths
+	embeds map[str]str
+	args []str
+	// the variables of the environment that it read, and the names of those without their value
+	vars []str
+	hidden []str
+	// where the events start, how many there are, and how many were read
+	start int
+	events int
+	read int
+	threads int
+	// what the bytes say that no recorder writes
+	bad str
+	// state of reading: the thread of the event before, and the clocks
+	thread int
+	clocks []int
+}
+
+fn _bad(t Tape, what str) int {
+	if t.bad == "" { t.bad = "${what} at byte ${t.at}" }
+	t.at = t.end
+	return 0
+}
+
+fn _num(t Tape) int {
+	v := 0
+	for k in 0..10 {
+		if t.at >= t.end { return _bad(t, "a number is cut off") }
+		b := int(t.data[t.at])
+		t.at += 1
+		v = v | (b & 127) << (7 * k)
+		if b < 128 { return v }
+	}
+	return _bad(t, "a number is too long")
+}
+
+fn _signed(t Tape) int {
+	v := _num(t)
+	return ((v >> 1) & 0x7FFFFFFFFFFFFFFF) ^ -(v & 1)
+}
+
+// A number of bytes that must still be there.
+fn _length(t Tape) int {
+	n := _num(t)
+	if n < 0 || n > t.end - t.at { return _bad(t, "a text is cut off") }
+	return n
+}
+
+fn _text(t Tape) str {
+	n := _length(t)
+	s := str(t.data[t.at..t.at + n])
+	t.at += n
+	return s
+}
+
+fn tape_open(data []byte) !Tape {
+	if len(data) < 64 || str(data[..7]) != "LYCHREC" { fail "this is no recording of lychee" }
+	if data[7] != '1' { fail "this recording has another form; use the lychee that made it" }
+	used := mem_get64(data, 8)
+	if used < 64 || used > len(data) { fail "the recording is not complete: it has ${len(data)} bytes of ${used}" }
+	t := Tape{data: data, at: 64, end: used, closed: mem_get64(data, 16) == 1, embeds: {}, clocks: [0, 0]}
+	_program(t, _text(t))
+	argc := _num(t)
+	if argc < 0 || argc > 100000 { fail "the recording is damaged: ${argc} arguments" }
+	for _ in 0..argc { append(t.args, _text(t)) }
+	if t.bad != "" { fail "the recording is damaged: ${t.bad}" }
+	t.start = t.at
+	e := Event{}
+	while tape_next(t, e) {
+		t.events += 1
+		t.threads = max(t.threads, e.thread + 1)
+	}
+	if t.bad != "" { fail "the recording is damaged: ${t.bad}" }
+	rewind(t)
+	return t
+}
+
+// Back to the first event.
+fn rewind(t Tape) {
+	t.at = t.start
+	t.read = 0
+	t.thread = 0
+	t.clocks = [0, 0]
+}
+
+// The rest of the line at a place of a text.
+fn _line(s str, at int) str {
+	if at >= len(s) { return "" }
+	end := find_from(s, "\n", at)
+	if end < 0 { return s[at..] }
+	return s[at..end]
+}
+
+// The files of the program, as rc_program in commands/record.lych packs them.
+fn _program(t Tape, src str) {
+	t.version = _line(src, 0)
+	at := len(t.version) + 1
+	t.mode = parse_int(_line(src, at)) or 0
+	at += len(_line(src, at)) + 1
+	while at < len(src) {
+		name := _line(src, at)
+		at += len(name) + 1
+		size := _line(src, at)
+		n := parse_int(size) or -1
+		at += len(size) + 1
+		if n < 0 || n > len(src) - at {
+			_bad(t, "the text of the program is cut off")
+			return
+		}
+		text := src[at..at + n]
+		if starts_with(name, "embed ") { t.embeds[name[6..]] = text } else { append(t.files, SourceFile{name: name, text: text}) }
+		at += n
+	}
+	if len(t.files) == 0 { _bad(t, "no program") }
+}
+
+// Reads the next event into e. False at the end, and at damage (t.bad).
+fn tape_next(t Tape, e Event) bool {
+	if t.at >= t.end { return false }
+	head := _num(t)
+	if head & 1 == 1 { t.thread = _num(t) }
+	e.kind = (head >> 1) & 0x7FFFFFFFFFFFFFFF
+	e.thread = t.thread
+	e.n = 0
+	e.pieces = []
+	if t.thread < 0 || t.thread > 65535 || e.kind > 1000 || e.kind == 7 { _bad(t, "no such event") }
+	if e.kind == VT_CLOCK {
+		e.clock = _num(t)
+		if e.clock != 0 && e.clock != 1 {
+			_bad(t, "no such clock")
+			return false
+		}
+		t.clocks[e.clock] = wrapping_add(t.clocks[e.clock], _signed(t))
+		e.n = t.clocks[e.clock]
+	} else if e.kind == VT_ENV {
+		hidden := _num(t)
+		v := _text(t)
+		_variable(t, v, hidden == 1)
+	} else if e.kind < VT_CALL {
+		if e.kind != VT_STOP { e.n = _signed(t) }
+	} else {
+		e.n = _signed(t)
+		while t.bad == "" {
+			k := _num(t)
+			if k == 0 { break }
+			p := Piece{arg: (k - 1) & 7, given: k > 8, size: _num(t)}
+			if k < 0 || k > 14 || p.arg > 5 || p.size < 0 { _bad(t, "no such argument") }
+			if p.given { p.sum = _num(t) } else {
+				p.stored = _length(t)
+				p.from = t.at
+				t.at += p.stored
+				if p.stored > p.size { _bad(t, "more bytes than there are") }
+			}
+			append(e.pieces, p)
+		}
+	}
+	t.read += 1
+	return t.bad == ""
+}
+
+fn _variable(t Tape, v str, hidden bool) {
+	name := v[..max(find(v, "="), 0)]
+	if any(t.vars, x => starts_with(x, "${name}=")) { return }
+	append(t.vars, v)
+	if hidden { append(t.hidden, name) }
+}
+
+// The kind of the next event and its number, for one that has no more; -1 at the end.
+fn tape_peek(t Tape) []int {
+	at := t.at
+	thread := t.thread
+	kind := -1
+	n := 0
+	if at < t.end {
+		head := _num(t)
+		if head & 1 == 1 { _num(t) }
+		kind = head >> 1
+		if kind == VT_YIELD || kind == VT_STOP_AT { n = _signed(t) }
+	}
+	t.at = at
+	t.thread = thread
+	return [kind, n]
+}
+
+// The checksum of n bytes at a place, as `__rec_sum` makes it.
+fn tape_sum(b []byte, at int, n int) int {
+	h := 1469598103934665603
+	end := at + (n & -8)
+	while at < end {
+		h = wrapping_mul(h ^ mem_get64(b, at), 1099511628211)
+		h = h ^ ((h >> 32) & 0xFFFFFFFF)
+		at += 8
+	}
+	for i in 0..n & 7 { h = wrapping_mul(h ^ int(b[at + i]), 1099511628211) }
+	return (h ^ (h >> 32)) & 0xFFFFFFFF
+}

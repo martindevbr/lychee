@@ -37,6 +37,9 @@ struct Loader {
 	seen []str
 	// names of the test blocks, in order
 	tests []str
+	// files that are not read from the disk: their text, by their key
+	given map[str]str
+	given_names map[str]str
 	// public names of the standard library loaded so far
 	core map[str]bool
 	// types, variants and constants of the standard library in this program (names.finish)
@@ -114,6 +117,7 @@ fn ld_add(l Loader, name str, src str, trusted bool, dir str) bool {
 fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir str) bool {
 	if ide := l.ide { append(ide.texts, src) }
 	prog := l.prog
+	append(prog.texts, src)
 	file := len(prog.files)
 	append(prog.files, name)
 	append(prog.trusted, trusted)
@@ -289,6 +293,7 @@ fn open_text(l Loader, id str, path str) !str {
 	if ide := l.ide {
 		if has(ide.open, id) { return ide.open[id] }
 	}
+	if has(l.given, id) { return l.given[id] }
 	return ld_read(path)?
 }
 
@@ -343,9 +348,9 @@ fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
 		return -2
 	}
 	if has(l.user_ids, id) { return l.user_ids[id] }
-	open := false
+	open := has(l.given, id)
 	if ide := l.ide { open = has(ide.open, id) }
-	if !open && !file_exists(source) && is_dir(full) {
+	if !open && !file_exists(source) && dir_there(l, full) {
 		l.dirs[key] = true
 		return import_package(l, full, path, from, pos, aliased)
 	}
@@ -440,26 +445,19 @@ fn ld_start(std_dir str, mode int) Loader {
 }
 
 fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
-	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, library: (n, type) => module_with(std_dir, n, type)}
+	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := Loader{prog: prog, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept}
+	l := Loader{prog: prog, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}}
 	base := ld_base(l.target)
-	if mode & PROFILE != 0 {
-		append(base, "profile")
-		append(base, "os_${l.target.name}_profile")
-	}
+	append(base, added(mode, l.target)...)
 	l.main_file = len(base)
 	for name in base {
 		src := std_text(l, name) catch e {
 			diag(l, "std/${name}", tree.pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
 		}
-		if mode & OBJECTS != 0 { src = counted(name, src) }
-		if mode & TEST != 0 && name == "prelude" { src = watched(src) }
-		if mode & PROFILE != 0 {
-			src = sampled(name, src)
-			if src == "" { _bad_layer(l, "std/${name} has changed where lychee profile adds to it") }
-		}
+		src = changed(mode, name, src)
+		if src == "" { _bad_layer(l, "std/${name} has changed where lychee profile or --record adds to it") }
 		if !ld_add(l, "std/${name}", src, true, "") { return l }
 	}
 	if l.target.prefix != "" { ld_replace(l, l.target.prefix, l.target.replaces, true) }
@@ -593,7 +591,6 @@ fn main_rest(l Loader, mode int) Loaded {
 	if mode & RAW != 0 { prog.trusted[l.main_file] = true }
 	entry := ld_entry(l, mode & 3)
 	if entry == "" { return Loaded{prog: prog, diags: l.diags} }
-	if mode & PROFILE != 0 { entry = replace(entry, "__os_guard(true)\n", "__os_guard(true)\n\t__profile_start()\n") }
-	if !ld_add(l, "<entry>", entry, true, "") { return Loaded{prog: prog, diags: l.diags} }
+	if !ld_add(l, "<entry>", entered(mode, entry), true, "") { return Loaded{prog: prog, diags: l.diags} }
 	return Loaded{prog: prog, diags: l.diags}
 }
