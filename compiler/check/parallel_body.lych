@@ -165,7 +165,7 @@ fn _element(b Body, name str, idx U, pos int, writes bool) U {
 		if !writes { return same }
 		if place == none {
 			index := b.index
-			if index == "" { error(b.c, pos, "E019", "turns that run at the same time cannot write to '${name}': nothing here says which element belongs to which turn", "count the turns, `parallel for i, x in xs { ... }` or `parallel for i in 0..n { ... }`, and write to `${name}[i]`") } else { error(b.c, pos, "E019", "another turn could write to the same element of '${name}'", "each turn owns `${name}[${index}]`, or `${name}[${index} * w + j]` with j from 0 up to w, where w stays the same; or collect in a list of the turn and put it together after the loop") }
+			if index == "" { error(b.c, pos, "E019", "turns that run at the same time cannot write to '${name}': nothing here says which element belongs to which turn", "what works: `parallel for i, x in xs { ${name}[i] = work(x) }`") } else { error(b.c, pos, "E019", "another turn could write to the same element of '${name}'", "what works: `${name}[${index}] = value`, or `${name}[${index} * w + j] = value` with j from 0 up to w, where w stays the same") }
 			return same
 		}
 		if _own_of(b, name) == none { append(b.lists, at) }
@@ -205,7 +205,7 @@ fn _assigned(b Body, name str, target U, value U, pos int) U {
 	t := var_type(c, name)
 	plain := t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL
 	if b.looks {
-		fix := "add to it with `${name} += value`, or `${name} = min(${name}, value)` or `max`; anything else: write the results of the turns to `out[i]`, and go through them after the loop"
+		fix := "what works: `${name} += value`, `${name} = min(${name}, value)`, or one result for each turn, `parallel for i, x in xs { out[i] = work(x) }`, and a plain `for` over `out` after it"
 		if t == tree.TY_STR { fix = "write the parts to a list, `parts[i] = text`, and use `join(parts, \"\")` after the loop" }
 		if b.inside > 0 || op == "" || !plain {
 			error(c, pos, "E019", "turns that run at the same time cannot assign to '${name}', which all of them share", fix)

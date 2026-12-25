@@ -117,6 +117,10 @@ fn parallel(c Ck, s US, pos int) tree.TS {
 	_block(b, body)
 	b.looks = false
 	if len(c.diags) == before { body = _block(b, body) }
+	if len(c.diags) > before {
+		pop(c)
+		return tree.TS{k: tree.TsExpr(ck_bad(pos)), pos: pos}
+	}
 	for x in b.sums {
 		t := "int"
 		if var_type(c, x.name) == tree.TY_FLOAT { t = "float" }
