@@ -4,6 +4,13 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+Corrected:
+
+- On chips, a trap that `attempt` caught could damage live data when the heap was full, on the ESP32-S3 with every kind of trap. The report of a trap now has 1,024 bytes of its own, only in programs that use `attempt`; their firmware is 200 to 500 bytes smaller.
+- On the ESP32-S3, `attempt` ended the program when it caught an error with not one free block left.
+
+## 0.42.0
+
 New:
 
 - **Names in a row may share a type:** `fn f(a, b int)`, `struct P { x, y int }`. In `(a, b int) => ...` the type now counts for both names.
@@ -16,6 +23,13 @@ Faster and lighter:
 Corrected:
 
 - With `LYCHEE_INTERP=1` a program could end with "out of memory" although half of its memory had been given back: regions beside each other are now joined.
+- `lychee add` wrote empty `version` and `lychee` lines into a `lychee.mod` that had none, and the next command refused the file. It now writes only the lines that have a value.
+- The programs in C, Rust, Go, Java, JavaScript and Python that Lychee is measured against moved to a repository of their own, [lychee-comparisons](https://github.com/martindevbr/lychee-comparisons).
+- Lists of empty lists without a type, such as `println([[]])` or `id([[]])`, compiled and printed a memory address. They are an error now (E018) unless their place or another item gives the type; `var x [][]int = id([[]])` and `[[[]], [[1]]]` are accepted. `len([[]])` with no type anywhere is refused too.
+- A struct with the same field twice is an error (E017).
+- On chips, a list that grows takes a smaller block when there is none for twice as much: up to 20,479 whole numbers on the ESP32-C3 and 24,575 on the ESP32-S3. Several lists that grow side by side with texts between them still run out of memory sooner than in 0.41.0 (3,050 rounds against 4,000 on the C3).
+
+Known: on a chip whose heap is full, data may be damaged after `attempt` has caught a stack overflow. The new lists fill the heap further, so it can show more often than in 0.41.0. The repair is under way.
 
 ## 0.41.0
 

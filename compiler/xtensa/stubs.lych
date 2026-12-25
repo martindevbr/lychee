@@ -100,8 +100,8 @@ fn halt(s riscv.Stub) {
 	append(s.code, riscv.Inst{op: riscv.J, x: 9})
 }
 
-// The processor comes here on an exception, also on `syscall`, the end of a trap. Nothing goes
-// on after the report, so the stack for it is the end of the heap.
+// The processor comes here on an exception, also on `syscall`, the end of a trap. The
+// report has its stack at the end of the memory (riscv.aside).
 fn exception(report int, calm bool) riscv.Stub {
 	return xs_report(report, calm, XA_EXCCAUSE, XA_EPC1)
 }
@@ -124,7 +124,7 @@ fn xs_report(report int, calm bool, cause int, epc int) riscv.Stub {
 	xs_mov(s, 4, 1)
 	sr_get(s, 5, epc)
 	xs_mov(s, 6, A0)
-	riscv.address(s, 1, riscv.RA_HEAP_END)
+	riscv.address(s, 1, riscv.RA_MEMORY_END)
 	riscv.ru_li(s, 7, 0)
 	sr_set(s, XA_PS, 7)
 	riscv.raw(s, XA_RSYNC)

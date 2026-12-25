@@ -4,7 +4,7 @@
 
 This first part is the history, of versions 0.7 and 0.10 on a laptop; the numbers of today are under [Speed against more languages](#speed-against-more-languages).
 
-Four programs, each also written in Rust and built with `rustc -C opt-level=3`. Times are the median of 15 runs with the process pinned to one core, taken with [docs/bench/measure.py](../bench/measure.py). Sources are in [docs/bench](../bench).
+Four programs, each also written in Rust and built with `rustc -C opt-level=3`. Times are the median of 15 runs with the process pinned to one core, taken with [docs/bench/measure.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/measure.py). Sources are in [docs/bench](../bench).
 
 | Program | Lychee 0.10 | Lychee 0.7 | Rust | CPython 3.13 |
 |---|---|---|---|---|
@@ -64,6 +64,6 @@ How the numbers were taken, on 22 December 2026:
 
 The sets taken with version 0.10 on a laptop are in `windows-laptop-0.10.json` and `linux-laptop-0.10.json`. Against Rust on Windows, `pipeline` went from 2.2 times its time to 1.04, and `numbers` from 1.23 to 0.75. What made the difference is in [BACKEND.md](../BACKEND.md#measurements).
 
-Float arithmetic has its own program, [floats.lych](../bench/floats.lych) and [floats.rs](../bench/floats.rs): five bodies under gravity, the Mandelbrot set and a matrix product, with the same printed results. On the same desktop with 0.13, medians of 21 runs on one core: 177 ms in Lychee and 134 ms in Rust, 1.3 times. Before floats had registers of their own it took 511 ms. It is written in these two languages only, so it is not in the chart.
+Float arithmetic has its own program, [floats.lych](../bench/floats.lych) and [floats.rs](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/floats.rs): five bodies under gravity, the Mandelbrot set and a matrix product, with the same printed results. On the same desktop with 0.13, medians of 21 runs on one core: 177 ms in Lychee and 134 ms in Rust, 1.3 times. Before floats had registers of their own it took 511 ms. It is written in these two languages only, so it is not in the chart.
 
 Read differences under about 10% as ties.

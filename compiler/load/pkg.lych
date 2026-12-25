@@ -69,7 +69,11 @@ fn parse_manifest(text str) !Manifest {
 }
 
 fn write_manifest(m Manifest) str {
-	s := "name ${m.name}\nversion ${m.version}\nlychee ${m.lychee}\n"
+	s := ""
+	head := {"name": m.name, "version": m.version, "lychee": m.lychee}
+	for word, value in head {
+		if value != "" { s += "${word} ${value}\n" }
+	}
 	for r in m.requires {
 		s = "${s}require ${r.path} ${r.version}"
 		if r.from != "" { s = "${s} from ${r.from}" }
