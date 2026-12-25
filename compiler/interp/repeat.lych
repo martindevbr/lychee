@@ -23,6 +23,8 @@ struct Repeat {
 	event Event
 	// pauses since the last event
 	pauses int
+	// how often the clock has told the last time again, of the times that the next event says
+	same int
 	// what the program writes to its standard outputs is not shown
 	quiet bool
 	// why it did not come to its end, or ""
@@ -34,7 +36,21 @@ struct Repeat {
 	// It is not the program of the recording: what it writes to its standard outputs where that one did
 	// something else is shown too, and it may ask for the time.
 	edited bool
+	// the first places where an edited program gave something else than then, and for a repetition of the old
+	// one the events whose bytes are wanted for them
+	differ []Differ
+	wanted map[int]str
+	got int
 	questions ?Questions
+}
+
+// What an edited program gave a system call: the number of the event, the place in the program, the name
+// of the call, and the bytes.
+struct Differ {
+	event int
+	at str
+	call str
+	now str
 }
 
 // Answers what probes in the program ask, with the number of the thread: whether probe k is wanted
@@ -52,7 +68,7 @@ fn repeat_stop(r Repeat, why str) {
 
 fn repetition(t Tape) Repeat {
 	rewind(t)
-	return Repeat{tape: t, event: Event{}, loose: len(t.hidden) > 0}
+	return Repeat{tape: t, event: Event{}, loose: len(t.hidden) > 0, wanted: {}}
 }
 
 // Runs a lowered program from a recording and gives its exit code.
@@ -80,9 +96,17 @@ fn _leave(vm Vm, r Repeat, why str) {
 	vm.ended = true
 	if r.event.thread < len(vm.threads) && vm.threads[r.event.thread].used > 0 {
 		vm.cur = r.event.thread
-		// "  at f (file.lych:12)", the innermost call
-		r.left += split(replace(trace(vm, false), "  at ", ", at "), "\n")[0]
+		r.left += _user_place(vm)
 	}
+}
+
+// ", at f (file.lych:12)": the innermost call of the current thread that stands in the program and not in the library.
+fn _user_place(vm Vm) str {
+	calls := split(replace(trace(vm, false), "  at ", ", at "), "\n")
+	for c in calls {
+		if c != "" && !contains(c, " (std/") { return c }
+	}
+	return calls[0]
 }
 
 fn _call_name(n int) str {
@@ -92,13 +116,16 @@ fn _call_name(n int) str {
 
 fn _event_name(e Event) str {
 	if e.kind >= VT_CALL { return _call_name(e.kind - VT_CALL) }
-	return ["another thread", "the clock", "a pause", "a stop signal", "a stop signal", "a variable", "exit"][e.kind]
+	return ["another thread", "the clock", "a pause", "a stop signal", "a stop signal", "a variable", "exit", "the clock"][e.kind]
 }
 
 // The next event that is one for a thread; false when the recording ends.
 fn _event(vm Vm, r Repeat) bool {
 	r.pauses = 0
+	r.same = 0
 	while tape_next(r.tape, r.event) {
+		// An edited program may ask for the time less often.
+		if r.edited && r.event.kind == VT_SAME { continue }
 		if r.event.kind == VT_STOP {
 			put(vm, vm.stop_word, 1)
 		} else if r.event.kind != VT_ENV {
@@ -143,6 +170,16 @@ fn _next(vm Vm, r Repeat) {
 				i := vm_place(vm, th.asks[2], th.asks[3])
 				if i >= 0 { asked = "says \"${trim(str(vm.mem[i..i + min(th.asks[3], 200)]))}\"" }
 			}
+			if n == 228 && e.kind == VT_SAME {
+				// It had the turn again for a time that is told as before: this counts it.
+				_back(was, place)
+				vm.cur = e.thread
+				if _same_time(vm, r, th.asks) {
+					th.pend = _RUNS
+					give(th, th.into, 0)
+					return
+				}
+			}
 			if (n == 228 && e.kind == VT_CLOCK && e.clock == th.asks[1]) || e.kind == VT_CALL + n {
 				vm.cur = e.thread
 				th.pend = _RUNS
@@ -181,17 +218,21 @@ fn _beyond(vm Vm, r Repeat, place []int) bool {
 	} else {
 		return false
 	}
-	t := r.tape
-	t.at = place[0]
-	t.thread = place[1]
-	t.read = place[2]
-	t.clocks = [place[3], place[4]]
+	_back(r.tape, place)
 	r.others += 1
 	r.left = ""
 	vm.ended = false
 	th.pend = _RUNS
 	give(th, th.into, k)
 	return true
+}
+
+// Back to a place of the tape: where it was, the thread, the events read, the clocks.
+fn _back(t Tape, place []int) {
+	t.at = place[0]
+	t.thread = place[1]
+	t.read = place[2]
+	t.clocks = [place[3], place[4]]
 }
 
 // Shows what the program writes to its standard outputs.
@@ -220,6 +261,15 @@ fn _answer(vm Vm, r Repeat, th Thread, e Event) {
 			_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: ${_call_name(n)} has no room for ${p.size} bytes")
 			return
 		}
+		if p.given && has(r.wanted, r.tape.read) {
+			r.wanted[r.tape.read] = _gives(vm, n, w, i)
+			r.got += 1
+			if r.got == len(r.wanted) {
+				repeat_stop(r, "all is known")
+				vm.ended = true
+				return
+			}
+		}
 		if !p.given {
 			mem_copy(vm.mem, i, r.tape.data, p.from, p.stored)
 			mem_fill(vm.mem, i + p.stored, p.size - p.stored, 0)
@@ -227,14 +277,57 @@ fn _answer(vm Vm, r Repeat, th Thread, e Event) {
 		}
 		same := tape_sum(vm.mem, i, p.size) == p.sum
 		if same && (n == 1 || n == 18 || n == 44) { same = w[3] == p.size }
+		// The name of a file can be longer now.
+		if same && _named(n) { same = vm.mem[i + p.size] == 0 }
 		if same { continue }
 		r.others += 1
+		if r.edited && !(n == 1 && (w[1] == 1 || w[1] == 2)) {
+			append(r.differ, Differ{event: r.tape.read, at: _user_place(vm), call: _call_name(n), now: _gives(vm, n, w, i)})
+		}
 		if r.loose { continue }
 		_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: it gives ${_call_name(n)} other bytes than then")
 		return
 	}
 	if n == 1 && (w[1] == 1 || w[1] == 2) { _show(vm, r, w, min(e.n, w[3])) }
 	give(th, th.into, e.n)
+}
+
+// Whether a system call is given the name of a file as its first address.
+fn _named(n int) bool {
+	return contains([2, 80, 82, 83, 84, 87, 90, 257, 263], n)
+}
+
+// The bytes at a place of the memory that the program gives a system call.
+fn _gives(vm Vm, n int, w []int, i int) str {
+	end := i
+	if _named(n) {
+		while end < len(vm.mem) && vm.mem[end] != 0 { end += 1 }
+	} else { end = max(min(i + w[3], len(vm.mem)), i) }
+	return str(vm.mem[i..end])
+}
+
+// The clock, when the recording says that it told the last time once more.
+fn _same_time(vm Vm, r Repeat, w []int) bool {
+	if w[1] != 0 && w[1] != 1 { return false }
+	next := _peek(r)
+	if next[0] != VT_SAME || next[2] != vm.cur { return false }
+	r.same += 1
+	put(vm, w[2], r.tape.clocks[w[1]] / 1000000000)
+	put(vm, w[2] + 8, r.tape.clocks[w[1]] % 1000000000)
+	if r.same < next[1] { return true }
+	r.same = 0
+	tape_next(r.tape, r.event)
+	return true
+}
+
+// The next event that is none of a variable: those are known from the start.
+fn _peek(r Repeat) []int {
+	next := tape_peek(r.tape)
+	while next[0] == VT_ENV {
+		tape_next(r.tape, r.event)
+		next = tape_peek(r.tape)
+	}
+	return next
 }
 
 // A system call of the current thread, whose answer goes to register d.
@@ -248,6 +341,10 @@ fn repeat_call(vm Vm, r Repeat, w []int, d int) {
 	}
 	if contains([9, 10, 11, 13, 28, 131], n) {
 		give(th, d, syscall(vm, w))
+		return
+	}
+	if n == 228 && _same_time(vm, r, w) {
+		give(th, d, 0)
 		return
 	}
 	if n == 202 {
@@ -293,7 +390,7 @@ fn repeat_ended(vm Vm, r Repeat) {
 // `__stop_word`.
 fn repeat_pause(vm Vm, r Repeat) {
 	r.pauses += 1
-	next := tape_peek(r.tape)
+	next := _peek(r)
 	if next[1] != r.pauses || (next[0] != VT_YIELD && next[0] != VT_STOP_AT) { return }
 	tape_next(r.tape, r.event)
 	r.pauses = 0

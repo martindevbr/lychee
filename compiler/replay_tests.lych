@@ -79,7 +79,7 @@ fn main() ! {
 test "a program with threads, files, time, random numbers and another program is repeated" {
 	if !records() { return }
 	for _ in 0..5 {
-		x := record(WORK, ["${exe_path()}-t.txt", "a b"], {"REPLAY_NAME": "abc"})?
+		x := record(WORK, ["${exe_path()}-t.txt", "a b"], {"REPLAY_NAME": "abc", "LYCHEE_RECORD_KEEP": "REPLAY_NAME"})?
 		assert x.r.code == 2
 		// Nothing is touched: the file that it wrote does not come back.
 		assert same(x)?
@@ -89,16 +89,70 @@ test "a program with threads, files, time, random numbers and another program is
 
 test "secret variables are left out, and only what the program reads is there" {
 	if !records() { return }
-	src := "fn main() { println(len(env(\"MY_TOKEN\") or \"\"), env(\"PLAIN\")) }\n"
-	vars := {"MY_TOKEN": "sesame", "PLAIN": "seen", "OTHER": "unread"}
+	src := "fn main() {\n\tk := env(\"DB_URL\") or \"\"\n\tprintln(len(k), env(\"LANG\"), env(\"AI_URL\"))\n\tassert k[0] == '*'\n}\n"
+	vars := {"DB_URL": "sesame", "LANG": "seen", "OTHER": "unread", "AI_URL": "http://me:mellon@127.0.0.1/"}
 	x := record(src, [], vars)?
-	assert contains(x.data, "MY_TOKEN") && contains(x.data, "seen")
-	assert !contains(x.data, "sesame") && !contains(x.data, "unread")
+	assert contains(x.data, "DB_URL") && contains(x.data, "seen")
+	assert !contains(x.data, "sesame") && !contains(x.data, "unread") && !contains(x.data, "mellon")
+	// Answers that may depend on it say so.
+	at := commands.rp_answer(x.data, ["--at", "3", "k"])?
+	assert starts_with(at, "k=\"******\"\nthe program left its recording at ")
+	assert ends_with(at, "\nnot in the recording, so what depends on it is wrong here: DB_URL, AI_URL; record with --keep DB_URL,AI_URL")
+	assert contains(commands.rp_answer(x.data, ["--why"]) catch e { e }, "--keep DB_URL")
+	for keep in ["OTHER,DB_URL,AI_URL", "*"] {
+		vars["LYCHEE_RECORD_KEEP"] = keep
+		x = record(src, [], vars)?
+		assert contains(x.data, "sesame") && contains(x.data, "mellon")
+		assert same(x)?
+		assert commands.rp_answer(x.data, ["--at", "3", "k"])? == "k=\"sesame\""
+	}
+	vars["LYCHEE_RECORD_KEEP"] = "DB_UR,DB_URLS"
+	assert !contains(record(src, [], vars)?.data, "sesame")
+}
+
+test "a thread that looks again and again lets the others run, and writes little" {
+	if !records() { return }
+	one := "fn w(c chan int) {\n\tsleep(300)\n\tsend(c, 5)\n}\nfn main() {\n\tc := make(chan int)\n\tspawn(w, c)\n\twhile true {\n\t\tx := LOOK\n\t\tprintln(x)\n\t\tbreak\n\t}\n}\n"
+	for look in ["recv(c, 0) or continue", "select(c, 0)\n\t\tif x < 0 { continue }"] {
+		x := record(replace(one, "LOOK", look), [], {})?
+		assert x.r.code == 0 && same(x)?
+		assert len(x.data) < 60000
+	}
+	// Workers that have to run between the looks.
+	x := record("fn w(c chan int, d chan int) { for x in c { send(d, x + 1) } }\nfn main() {\n\tc := make(chan int, 1)\n\td := make(chan int, 1)\n\tfor _ in 0..8 { spawn(w, c, d) }\n\tn := 0\n\tfor i in 0..300 {\n\t\tsend(c, i)\n\t\twhile select(d, 0) < 0 { n += 1 }\n\t\tn += recv(d) or 0\n\t}\n\tprintln(n)\n}\n", [], {})?
 	assert same(x)?
-	vars["LYCHEE_RECORD_SECRETS"] = "1"
-	x = record(src, [], vars)?
-	assert contains(x.data, "sesame")
-	assert same(x)?
+	// A file that another thread makes.
+	path := "${exe_path()}-made"
+	x = record("import \"std/fs\"\nfn w(p str) {\n\tsleep(20)\n\twrite_file(p, \"\") catch e { }\n}\nfn main() {\n\tspawn(w, args()[0])\n\twhile !file_exists(args()[0]) { }\n\tprintln(\"there\")\n}\n", [path], {})?
+	delete_file(path)?
+	assert x.r.out == "there\n" && same(x)?
+}
+
+test "more threads than a recording has room for at once" {
+	if !records() { return }
+	x := record("fn quick(c chan int, i int) { send(c, i) }\nfn main() {\n\tc := make(chan int)\n\tn := 0\n\tfor i in 0..66000 {\n\t\twait(spawn(quick, c, i))\n\t\tn += recv(c) or 0\n\t}\n\tprintln(n)\n}\n", [], {})?
+	assert x.r.out == "2177967000\n" && same(x)?
+}
+
+test "a full disk ends the recording and not the program" {
+	if !records() { return }
+	path := "${exe_path()}-t.lych"
+	write_file(path, "import \"std/fs\"\nfn main() ! {\n\tfor i in 0..40 { println(i, len(read_file(exe_path())?)) }\n}\n")?
+	exe := "${exe_path()}-t"
+	write_file(exe, str(commands.compile(path, commands.LycJob{mode: load.BUILD + load.LINUX + load.RECORD, kept: {}}) or fail "it does not compile"))?
+	chmod(exe, 448)?
+	dir := "${exe_path()}-d"
+	make_dir(dir)?
+	// A small disk of its own needs a right that not every machine gives.
+	r := run(["unshare", "-rm", "sh", "-c", "mount -t tmpfs -o size=1200k none \$0 || exit 9; LYCHEE_RECORD=\$0/a \$1; k=\$?; cp \$0/a \$1.rec; exit \$k", dir, exe]) catch e { RunResult{code: 9} }
+	delete_file(path)?
+	delete_file(exe)?
+	delete_dir(dir)?
+	if r.code == 9 || contains(r.err, "unshare") { return }
+	assert r.code == 0 && contains(r.out, "39 ") && r.err == "lychee: the recording ends here, because its disk is full; the program goes on\n"
+	data := read_file("${exe}.rec")?
+	delete_file("${exe}.rec")?
+	assert ends_with(commands.rp_answer(data, ["--at", "3", "i"])?, "the recording ends before the program did; this is up to there")
 }
 
 const SUMS = "struct Box {
@@ -161,6 +215,14 @@ test "an edited program gets what came from outside then" {
 	why := ""
 	commands.rp_repeat(x.data, ["--edited"], (fd, text) => { }) catch e { why = e }
 	assert contains(why, "calls open")
+	// Another file than then: what it gets is not its own.
+	for name in ["one.txt", "other"] {
+		src = "import \"std/fs\"\nfn main() { println(read_file(\"/proc/one\") catch e { \"none\" }) }\n"
+		x = record(src, [], {})?
+		write_file(path, replace(src, "one", name))?
+		said := commands.rp_answer(x.data, ["--edited", "--lines"])?
+		assert contains(said, "-t.lych:2: open is given \"/proc/${name}\" and was given \"/proc/one\", whose answer it got")
+	}
 	delete_file(path)?
 }
 
