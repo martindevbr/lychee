@@ -12,7 +12,7 @@
 
 **[Try it in the browser](https://martindevbr.github.io/lychee/play/)** · [Website and documentation](https://martindevbr.github.io/lychee/)
 
-Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 2,800 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables, and WebAssembly, by itself: no LLVM, no C compiler, no linker, no C runtime.
+Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 1,500 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables, and WebAssembly, by itself: no LLVM, no C compiler, no linker, no C runtime.
 
 ![Where Lychee stands](docs/charts/summary.svg)
 

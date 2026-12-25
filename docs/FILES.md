@@ -236,6 +236,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | shape/turn | 200 | Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and shown |
 | shape_tests | 360 | Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one into the other.   lychee test ... |
 | slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
+| spec_tests | 140 | What `lychee spec` leaves out, and why that is safe |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | syntax/ast | 310 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
