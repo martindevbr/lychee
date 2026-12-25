@@ -1,34 +1,229 @@
-// A client that stops for some seconds in the middle of a large upload, at a server that is otherwise at rest and whose
-// worker has a large heap from the request before.
+// A server at rest gives the seat of a worker with a large heap to a new one. Nothing that a connection has begun by
+// then may end with that: each client here first makes the heap of its worker large, and then stops for some seconds
+// in the middle of something.
 
 import "std/http"
 import "std/net"
+import "std/regex"
+import "std/web"
+import "std/ws"
 
-fn much(req Request) !Response {
-	if req.path == "/much" {
-		m := make(map[int][]str)
-		for i in 0..30000 { m[i] = ["a ${i}", "b ${i}"] }
-		return Response{body: "${len(m)}"}
+const LONG = 60000
+const PAUSE = 2600
+
+struct State { seen int }
+
+// 40,000 objects in the heap of the worker, also when the handler runs on another thread. The patterns that std/regex
+// keeps are no reason for a worker to stay.
+fn many_headers() map[str]str {
+	h := make(map[str]str)
+	for i in 0..64 {
+		re := regex_compile("^/route${i}/(\\d+)/([a-z]+)/edit$") catch e { continue }
+		if !regex_match(re, "/route${i}/12/abc/edit") { h["wrong"] = "${i}" }
 	}
-	n := 0
-	for f in req.parts { n += f.size }
-	return Response{body: "got ${n} bytes"}
+	for i in 0..20000 { h["X-${i}"] = "b ${i}" }
+	return h
 }
 
-test "an upload with a pause goes on after the rest" {
+fn talk(ws Ws, name str) ! {
+	while true { ws_send(ws, "${name} ${ws_read(ws)?}")? }
+}
+
+fn slowly(c chan str, wait int) {
+	send(c, "first;")
+	sleep(wait)
+	send(c, "second;")
+	close(c)
+}
+
+fn answer(req Request) !Response {
+	if req.path == "/much" { return Response{body: "much", headers: many_headers()} }
+	if req.path == "/big" { return Response{body: repeat("0123456789", 1000000) + "end"} }
+	if req.path == "/ws" { return ws_accept(req, talk, "s") }
+	if req.path == "/pieces" {
+		c := make(chan str)
+		spawn(slowly, c, PAUSE)
+		return http_pieces("text/plain", c)
+	}
+	n := len(req.body)
+	for f in req.parts { n += f.size }
+	return Response{body: "${req.path} has ${n}."}
+}
+
+// Each worker has a state of its own, so this one tells whether the worker is another one.
+fn each(req Request, st State) !Response {
+	if st.seen == 0 { st.seen = 1 + random(1 << 40) }
+	if req.path == "/who" { return Response{body: "worker ${st.seen}."} }
+	return answer(req)
+}
+
+// Changes the state, so the handler runs on one thread.
+fn alone(req Request, st State) !Response {
+	st.seen += 1
+	return answer(req)
+}
+
+// Changes nothing, so it runs beside others.
+fn beside(req Request, st State) !Response { return answer(req) }
+
+fn ask(path str, more str) str { return "GET ${path} HTTP/1.1\r\nHost: x\r\n${more}\r\n" }
+
+fn read_to(c NetConn, end str) !str {
+	got := make([]byte, 0)
+	while !ends_with(str(got[max(len(got) - len(end), 0)..]), end) {
+		more := net_read_some(c)?
+		if more == "" { fail "closed after ${len(got)} bytes: ${str(got[..min(len(got), 200)])}" }
+		push(got, more)
+	}
+	return str(got)
+}
+
+// A connection whose worker has a large heap now.
+fn ready(port int) !NetConn {
+	c := net_connect("127.0.0.1", port)?
+	net_write(c, ask("/much", ""))?
+	if find(read_to(c, "\r\n\r\nmuch")?, "wrong") >= 0 { fail "a pattern does not match" }
+	return c
+}
+
+fn in_two(c NetConn, text str, at int, end str) ! {
+	net_write(c, text[..at])?
+	sleep(PAUSE)
+	net_write(c, text[at..])?
+	read_to(c, end)?
+}
+
+fn upload(size int) str {
+	body := "--Q\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n\r\n${repeat("x", size)}\r\n--Q--\r\n"
+	return "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=Q\r\nContent-Length: ${len(body)}\r\n\r\n${body}"
+}
+
+const KINDS = ["idle", "upload", "head", "body", "refused", "pieces", "ws", "pipelined", "unread"]
+
+fn client(port int, kind str) ! {
+	c := ready(port)?
+	net_write(c, ask("/who", ""))?
+	before := read_to(c, ".")?
+	if kind == "idle" {
+		sleep(PAUSE)
+	} else if kind == "upload" {
+		in_two(c, upload(200000), 100000, "/upload has 200000.")?
+	} else if kind == "head" {
+		in_two(c, ask("/head", "X-A: b\r\n"), 30, "/head has 0.")?
+	} else if kind == "body" {
+		in_two(c, "POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 50000\r\n\r\n${repeat("y", 50000)}", 20000, "/body has 50000.")?
+	} else if kind == "refused" {
+		refused(port)?
+		return
+	} else if kind == "pieces" {
+		net_write(c, ask("/pieces", ""))?
+		got := read_to(c, "\r\n0\r\n\r\n")?
+		if find(got, "first;") < 0 || find(got, "second;") < 0 { fail "pieces: ${got}" }
+		return
+	} else if kind == "ws" {
+		ws := ws_connect("ws://127.0.0.1:${port}/ws")?
+		ws_send(ws, "a")?
+		sleep(PAUSE)
+		ws_send(ws, "b")?
+		got := ws_read(ws)? + ws_read(ws)?
+		if got != "s as b" { fail got }
+		ws_close(ws, 1000, "")
+	} else if kind == "pipelined" {
+		three := ask("/one", "") + ask("/two", "") + ask("/three", "")
+		in_two(c, three, len(three) - 20, "/three has 0.")?
+	} else if kind == "unread" {
+		// Far more than the buffers of the system take, and two requests that wait behind it.
+		net_write(c, ask("/big", "") + ask("/behind", "") + ask("/last", ""))?
+		sleep(PAUSE)
+		got := read_to(c, "/last has 0.")?
+		if len(got) < 10000000 || find(got, "/behind has 0.") < 0 { fail "unread: ${len(got)} bytes" }
+	}
+	// The connection goes on, at the new worker.
+	net_write(c, ask("/who", ""))?
+	who := read_to(c, ".")?
+	if os_name() == "linux" && find(who, "worker") >= 0 && who == before { fail "still the old worker: ${who}" }
+	net_close(c)
+}
+
+// The answer to a body that is too large comes at once, and the client goes on sending: what it sends is read and
+// dropped for two seconds, or it would never see the answer.
+fn refused(port int) ! {
+	for attempt in 0..5 {
+		c := ready(port)?
+		t := time_ms()
+		net_write(c, "POST /body HTTP/1.1\r\nHost: x\r\nContent-Length: 90000000000\r\n\r\n${repeat("z", 1000)}")?
+		sent := ""
+		// Where a thread reads for each connection, half a second of silence is the end.
+		if os_name() == "windows" {
+			for _ in 0..7 {
+				sleep(200)
+				net_write(c, "z") catch e { sent = e }
+			}
+		} else {
+			sleep(1500)
+		}
+		net_write(c, repeat("z", 50000)) catch e { sent = e }
+		sleep(100)
+		got := net_read_some(c) catch e { "${e} ${sent}" }
+		late := time_ms() - t > 1800
+		net_close(c)
+		if find(got, " 413 ") >= 0 { return }
+		if !late { fail "refused: ${got}" }
+	}
+}
+
+fn run_client(port int, kind str, done chan str) {
+	client(port, kind) catch e {
+		send(done, "${kind}: ${e}")
+		return
+	}
+	send(done, "")
+}
+
+fn all_kinds(serve fn(int, State) !) ! {
 	http_max_body("/upload", 100000000)
 	s := http_open("127.0.0.1", 0)?
-	t := spawn((s int) => { http_serve(s, much) catch e { println("failed: ${e}") } }, s)
-	c := net_connect("127.0.0.1", http_port_of(s))?
-	net_write(c, "GET /much HTTP/1.1\r\nHost: x\r\n\r\n")?
-	assert ends_with(net_read_some(c)?, "30000")
-	body := "--Q\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n\r\n${repeat("x", 200000)}\r\n--Q--\r\n"
-	net_write(c, "POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: multipart/form-data; boundary=Q\r\nContent-Length: ${len(body)}\r\n\r\n")?
-	net_write(c, body[..100000])?
-	sleep(2600)
-	net_write(c, body[100000..])?
-	assert ends_with(net_read_some(c)?, "got 200000 bytes")
-	net_close(c)
+	t := spawn((serve fn(int, State) !, s int) => { serve(s, State{}) catch e { println("failed: ${e}") } }, serve, s)
+	done := make(chan str)
+	for kind in KINDS { spawn(run_client, http_port_of(s), kind, done) }
+	wrong := []
+	for _ in KINDS {
+		e := recv(done, LONG)?
+		if e != "" { append(wrong, e) }
+	}
+	assert join(wrong, "; ") == ""
 	http_shutdown(s)
 	wait(t)
+}
+
+test "http_serve: what a connection has begun goes on when its worker changes" {
+	all_kinds((s int, st State) => { http_serve(s, each, st)? })?
+}
+
+test "web_serve on one thread" {
+	all_kinds((s int, st State) => { web_serve(s, alone, st)? })?
+}
+
+test "web_serve on many" {
+	all_kinds((s int, st State) => { web_serve(s, beside, st)? })?
+}
+
+// A server that is asked to end in the second in which its workers change.
+test "the end of a server around the change" {
+	for wait_ms in [900, 1000, 1050, 1100, 1200, 1300] {
+		s := http_open("127.0.0.1", 0)?
+		t := spawn((s int) => { http_serve(s, each, State{}) catch e { println("failed: ${e}") } }, s)
+		conns := []
+		for _ in 0..4 { append(conns, ready(http_port_of(s))?) }
+		half := ask("/half", "")
+		net_write(conns[0], half[..20])?
+		sleep(wait_ms)
+		http_shutdown(s)
+		net_write(conns[0], half[20..])?
+		read_to(conns[0], "/half has 0.")?
+		began := time_ms()
+		wait(t)
+		assert time_ms() - began < 5000
+		for c in conns { net_close(c) }
+	}
 }
