@@ -1,0 +1,190 @@
+// Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the
+// interpreter, questions about them, and damaged recordings. Run from the repository root:
+//   lychee test compiler/replay_tests.lych
+// Only programs for Linux can record, so elsewhere what needs a recording is left out.
+
+import "std/fs"
+import "commands"
+import "interp"
+import "load"
+
+struct Ran {
+	r RunResult
+	data str
+}
+
+// Records a program, with these arguments and variables.
+fn record(src str, args []str, vars map[str]str) !Ran {
+	path := "${exe_path()}-t.lych"
+	write_file(path, src)?
+	code := commands.compile(path, commands.LycJob{mode: load.BUILD + load.LINUX + load.RECORD, kept: {}}) or fail "it does not compile"
+	delete_file(path)?
+	exe := "${exe_path()}-t"
+	write_file(exe, str(code))?
+	chmod(exe, 448)?
+	rec := "${exe_path()}-t.rec"
+	vars["LYCHEE_RECORD"] = rec
+	line := [exe]
+	append(line, args...)
+	r := run(line, RunOptions{env: vars})?
+	data := read_file(rec)?
+	delete_file(rec)?
+	delete_file(exe)?
+	return Ran{r: r, data: data}
+}
+
+// Repeats it, and says whether everything was as it was.
+fn same(x Ran) !bool {
+	out := make([]str, 0)
+	err := make([]str, 0)
+	code := commands.rp_repeat(x.data, (fd, text) => { if fd == 1 { append(out, text) } else { append(err, text) } })?
+	return code == x.r.code && join(out, "") == x.r.out && join(err, "") == x.r.err
+}
+
+const WORK = "import \"std/fs\"
+import \"std/time\"
+
+fn work(k int, c chan int) {
+	for i in 0..20 {
+		if random(3) == 0 { sleep(random(2)) }
+		send(c, k * 100 + i)
+	}
+}
+
+fn main() ! {
+	println(args(), env(\"REPLAY_NAME\"), unix_time(), time_ms() > 0)
+	c := make(chan int)
+	for k in 0..4 { spawn(work, k, c) }
+	got := []
+	for _ in 0..80 { append(got, recv(c)?) }
+	println(got, random(1000000000))
+	m := map[str]int{}
+	for x in got { m[\"k\${x % 13}\"] = x }
+	println(m)
+	path := args()[0]
+	write_file(path, str(m))?
+	println(read_file(path)?, file_time(path)?, list_dir(\"/proc/self/task\") or [])
+	delete_file(path)?
+	r := run([\"sh\", \"-c\", \"echo \$\$; echo no >&2; exit 3\"])?
+	println(r)
+	print_err(\"end \${exe_path()}\\n\")
+	println(got[len(got)])
+}
+"
+
+test "a program with threads, files, time, random numbers and another program is repeated" {
+	if os_name() != "linux" { return }
+	for _ in 0..5 {
+		x := record(WORK, ["${exe_path()}-t.txt", "a b"], {"REPLAY_NAME": "abc"})?
+		assert x.r.code == 2
+		// Nothing is touched: the file that it wrote does not come back.
+		assert same(x)?
+		assert !file_exists("${exe_path()}-t.txt")
+	}
+}
+
+test "secret variables are left out, and only what the program reads is there" {
+	if os_name() != "linux" { return }
+	src := "fn main() { println(len(env(\"MY_TOKEN\") or \"\"), env(\"PLAIN\")) }\n"
+	vars := {"MY_TOKEN": "sesame", "PLAIN": "seen", "OTHER": "unread"}
+	x := record(src, [], vars)?
+	assert contains(x.data, "MY_TOKEN") && contains(x.data, "seen")
+	assert !contains(x.data, "sesame") && !contains(x.data, "unread")
+	assert same(x)?
+	vars["LYCHEE_RECORD_SECRETS"] = "1"
+	x = record(src, [], vars)?
+	assert contains(x.data, "sesame")
+	assert same(x)?
+}
+
+const SUMS = "struct Box {
+	name str
+	left int
+}
+
+fn take(all []Box, n int) {
+	for b in all {
+		if b.left >= n {
+			b.left -= n
+			return
+		}
+	}
+	all[0].left = 0
+}
+
+fn main() {
+	all := []
+	for k in 0..3 { append(all, Box{name: \"b\${k}\", left: 5}) }
+	for i in 0..6 { take(all, 2 + i % 2) }
+	println(all[5 - all[0].left].name)
+}
+"
+
+test "questions" {
+	if os_name() != "linux" { return }
+	x := record(SUMS, [], {})?
+	assert x.r.code == 2 && same(x)?
+	at := commands.rp_answer(x.data, ["--at", "9", "b.left", "n"])?
+	assert at == "   b.left | n\n1: 5 | 2\n2: 3 | 3\n3: 5 | 2\n4: 3 | 3\n5: 5 | 2\n6: 3 | 3"
+	assert ends_with(commands.rp_answer(x.data, ["--at", "9", "n", "--last", "2"])?, "ran 6 times; the last 2:\n5: n=2\n6: n=3")
+	// The list has its type from its first use only.
+	changes := commands.rp_answer(x.data, ["--changes", "18", "all[1].left"])?
+	assert changes == "9  b.left -= n  // 5 -> 3\n9  b.left -= n  // 3 -> 0" || contains(changes, "// 3 -> 0")
+	assert contains(commands.rp_answer(x.data, ["--changes", "19", "i"])?, "// 4 -> 5")
+	why := commands.rp_answer(x.data, ["--why"])?
+	assert starts_with(why, "trap: index out of bounds at ")
+	assert contains(why, "-t.lych:20 main: all=[Box{name: \"b0\", left: 0}")
+	assert contains(why, "lines before: ")
+	assert contains(commands.rp_answer(x.data, ["--lines", "--last", "1"])?, "20  println(all[5 - all[0].left].name)")
+	for bad in [["--at", "9", "nobody"], ["--at", "900", "n"], ["--at", "9", "n +"], ["--at", "x", "n"], ["--at", "other.lych:3", "n"]] {
+		assert (commands.rp_answer(x.data, bad) catch e { "no: ${len(e) > 10}" }) == "no: true"
+	}
+	assert commands.rp_answer(x.data, ["--at", "9", "all[9].left", "--last", "1"])? != ""
+}
+
+// A recording by hand: what a recorder writes for a program without output.
+fn small() []byte {
+	src := "fn main() {\n\tprintln(time_ms())\n}\n"
+	program := "0\n0\na.lych\n${len(src)}\n${src}"
+	b := bytes("LYCHREC1")
+	append(b, make([]byte, 56)...)
+	push(b, "${chr(len(program))}${program}")
+	append(b, byte(1), byte(1), byte('p'))
+	// ioctl with a piece of 4 bytes, two clocks, a write with its checksum, the end
+	append(b, byte(48), byte(0), byte(3), byte(4), byte(2), byte(65), byte(66), byte(0))
+	append(b, byte(2), byte(1), byte(20), byte(2), byte(0), byte(30))
+	append(b, byte(18), byte(4), byte(10), byte(2), byte(77), byte(0), byte(12), byte(0))
+	b[8] = byte(len(b) & 255)
+	b[9] = byte(len(b) >> 8)
+	return b
+}
+
+fn try_open(b []byte) str {
+	t := interp.tape_open(b) catch e { return e }
+	return "events ${t.events}"
+}
+
+test "damaged recordings end with a message" {
+	good := small()
+	assert try_open(good) == "events 5"
+	assert try_open([]) == "this is no recording of lychee"
+	for n in 0..len(good) { assert !starts_with(try_open(good[..n]), "events") }
+	opened := 0
+	for _ in 0..30000 {
+		b := good[..]
+		for _ in 0..random(4) + 1 { b[random(len(b))] = byte(random(256)) }
+		if starts_with(try_open(b), "events") { opened += 1 }
+	}
+	assert opened > 100
+}
+
+test "a damaged recording of a program is repeated until it does not fit" {
+	if os_name() != "linux" { return }
+	x := record(SUMS, [], {})?
+	from := (find(x.data, "\n}\n")) + 200
+	for _ in 0..60 {
+		b := bytes(x.data)
+		b[from + random(len(b) - from)] = byte(random(256))
+		commands.rp_repeat(str(b), (fd, text) => { }) catch e { assert e != "" }
+	}
+}

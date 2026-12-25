@@ -54,30 +54,7 @@ fn replay(o Args) int {
 		return 1
 	}
 	if t.version != paths.version() { error("the recording is from lychee ${t.version}, and this is ${paths.version()}: their libraries may differ") }
-	a := Asked{t: t, last: _LINES}
-	k := 1
-	while k < len(o.rest) {
-		w := o.rest[k]
-		k += 1
-		if w == "--last" && k < len(o.rest) {
-			a.last = max(parse_int(o.rest[k]) or 0, 0)
-			if a.last == 0 { return _usage() }
-			k += 1
-		} else if w == "--edited" {
-			a.edited = true
-		} else if w == "--why" || w == "--lines" {
-			a.kind = w
-		} else if (w == "--at" || w == "--changes") && k < len(o.rest) {
-			a.kind = w
-			a.place = o.rest[k]
-			k += 1
-		} else if starts_with(w, "--") || a.place == "" {
-			return _usage()
-		} else {
-			append(a.exprs, w)
-		}
-	}
-	if (a.place != "" && len(a.exprs) == 0) || (a.kind == "--changes" && len(a.exprs) != 1) { return _usage() }
+	a := _asked(t, o.rest[1..]) or return _usage()
 	if a.kind == "" { return _repeat(a) }
 	answer := _answer(a) catch e {
 		error(e)
@@ -85,6 +62,52 @@ fn replay(o Args) int {
 	}
 	println(answer)
 	return 0
+}
+
+// The question in the words after the recording, or none when it is no question.
+fn _asked(t interp.Tape, words []str) ?Asked {
+	a := Asked{t: t, last: _LINES}
+	k := 0
+	while k < len(words) {
+		w := words[k]
+		k += 1
+		if w == "--last" && k < len(words) {
+			a.last = max(parse_int(words[k]) or 0, 0)
+			if a.last == 0 { return none }
+			k += 1
+		} else if w == "--edited" {
+			a.edited = true
+		} else if w == "--why" || w == "--lines" {
+			a.kind = w
+		} else if (w == "--at" || w == "--changes") && k < len(words) {
+			a.kind = w
+			a.place = words[k]
+			k += 1
+		} else if starts_with(w, "--") || a.place == "" {
+			return none
+		} else {
+			append(a.exprs, w)
+		}
+	}
+	if (a.place != "" && len(a.exprs) == 0) || (a.kind == "--changes" && len(a.exprs) != 1) { return none }
+	return a
+}
+
+// For tests: the answer to a question about a recording.
+fn rp_answer(data str, words []str) !str {
+	a := _asked(interp.tape_open(bytes(data))?, words) or fail "no question"
+	return _answer(a)?
+}
+
+// For tests: repeats a recording, giving what it writes to told. Returns its exit code.
+fn rp_repeat(data str, told fn(int, str)) !int {
+	a := _asked(interp.tape_open(bytes(data))?, []) or fail "no question"
+	r := interp.repetition(a.t)
+	r.quiet = true
+	r.questions = interp.Questions{wanted: (th, k) => false, found: (th, k, text) => { }, told: told}
+	code := _run(a, r, fn(p check.Program) ! { })?
+	if r.left != "" { fail r.left }
+	return code
 }
 
 fn _repeat(a Asked) int {
