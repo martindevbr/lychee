@@ -15,8 +15,9 @@ fn rc_calls(cx lower.Cx, funcs []?ir.Func) {
 	cx.recorded = true
 	call := cx.index["__rec_call"]
 	born := cx.index["__rec_born"]
+	// The recorder reaches these two itself, and a program without threads no __clone.
 	other := {cx.index["__pause"]: cx.index["__rec_pause"], cx.index["__stop_word"]: cx.index["__rec_stop_word"]}
-	clone := cx.index["__clone"]
+	clone := cx.index["__clone"] or -2
 	for k, of in funcs {
 		f := of or continue
 		// The handler of signals runs between any two instructions.
