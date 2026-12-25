@@ -1,8 +1,11 @@
 // `lychee probe`: looks for inputs that stop the functions of a file, or that show two functions which
 // should undo each other and do not, and prints the smallest of each as a test to paste.
 //
-// The program is loaded and checked twice: the first round tells which functions have effects outside of
-// the program and what each compares with (probe.learn), the second one is built and run.
+// The program is loaded and checked at least twice: a round tells which functions have effects outside of
+// the program and what each compares with (probe.learn), and the last one is built and run.
+//
+// For work on the probe itself: LYCHEE_PROBE_SOURCE=1 prints the program that it makes, LYCHEE_PROBE_ERR=1
+// what that one says, and LYCHEE_PROBE_PLAIN=1 takes random values alone, to compare with.
 
 import "std/fs"
 import "../back"
@@ -58,6 +61,8 @@ struct ProbeRound {
 	callers map[str][]str
 	// the functions that ran
 	reached map[str]bool
+	// a module, whose functions are there for anybody
+	library bool
 	plan probe.Plan
 	out tree.TProg
 }
@@ -118,7 +123,7 @@ fn probe_round(o ProbeOptions, job LycJob, known probe.Known) ?ProbeRound {
 		lyc_report(out.diags, job.json)
 		return none
 	}
-	return ProbeRound{plan: plan, out: out.prog}
+	return ProbeRound{plan: plan, out: out.prog, library: module != ""}
 }
 
 // Marks the statements of the files probed.
@@ -276,7 +281,7 @@ fn probe_doubt(r ProbeRound, s Stop, stops []Stop) str {
 	if s.big >= 20 && starts_with(what, "no end") { return "a long way for a large number" }
 	if ends_with(s.key, "|built") && len(r.callers[s.subject.fn_name] or []) > 0 { return "only with a value that the program may never make" }
 	if !s.subject.texts && !s.subject.refuses && ends_with(s.key, "|empty") { return "an element of an empty list" }
-	if probe_kept(r, s, stops) { return "none of the functions that call it does this" }
+	if !r.library && probe_kept(r, s, stops) { return "none of the functions that call it does this" }
 	return ""
 }
 

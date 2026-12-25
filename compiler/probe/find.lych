@@ -104,9 +104,11 @@ fn _all(s Seen, e tree.TE) {
 	c := s.consts
 	match e.k {
 		TeInt(v) {
-			if e.ty == tree.TY_BYTE {
-				if v >= 0 && v < 256 && !contains(c.chars, v) { append(c.chars, v) }
-			} else if len(c.ints) < 300 && !contains(c.ints, v) {
+			// A character is an int as soon as it is compared with one.
+			if (e.ty == tree.TY_BYTE && v >= 0 && v < 256) || (v > 31 && v < 127) {
+				if !contains(c.chars, v) { append(c.chars, v) }
+			}
+			if e.ty != tree.TY_BYTE && len(c.ints) < 300 && !contains(c.ints, v) {
 				append(c.ints, v)
 			}
 		}

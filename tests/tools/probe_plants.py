@@ -4,6 +4,9 @@
     python tests/tools/probe_plants.py                 all, 10 seconds each, steered and with random values alone
     python tests/tools/probe_plants.py --only csv      those with this text in the name of their file
     python tests/tools/probe_plants.py --seconds 3 --ways steered
+    python tests/tools/probe_plants.py --fresh 20      20 made by a program in files that have none here
+
+The rules of the probe were made with some of the 40 in view; those of --fresh nobody has looked at.
 
 Each mistake is one that people and models make: a bound that is one off, a test left out, a step
 forgotten. It is put into a copy of the file, and the probe gets the file, not the function. Found is one
@@ -13,6 +16,7 @@ in the program says: the probe is not expected to find those, and they count all
 import argparse
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -68,6 +72,34 @@ PLANTS = [
 ]
 
 
+FRESH = ["std/template", "std/regex_parse", "std/compress_inflate", "std/big_div", "std/stats", "std/time_zone", "std/json", "std/xlsx", "tests/apps/find/query.lych", "tests/apps/sheet/functions.lych", "tests/apps/mini/syntax.lych", "tests/apps/mini/natives.lych"]
+
+
+def fresh(count, seed):
+    """Mistakes made by chance: a line that leaves early is gone, or a bound is one off."""
+    draw = random.Random(seed)
+    made = []
+    while len(made) < count:
+        name = draw.choice(FRESH)
+        lines = open(os.path.join(ROOT, name + (".lych" if name.startswith("std/") else "")), encoding="utf-8", newline="").read().split("\ntest \"")[0].split("\n")
+        k = draw.randrange(1, len(lines) - 1)
+        line = lines[k]
+        ways = []
+        if re.match(r"\s+if [^{]*\{ (fail|return|break|continue)\b[^{}]*\}$", line):
+            ways.append(None)
+        for a, b in ((" < len(", " <= len("), (" >= len(", " > len("), (" + 1", ""), (" - 1", ""), (" > 0", " >= 0"), (" && ", " || "), (" >= ", " > "), (" <= ", " < ")):
+            if a in line and not line.strip().startswith("//"):
+                ways.append(line.replace(a, b, 1))
+        if not ways:
+            continue
+        new = draw.choice(ways)
+        old = "\n".join(lines[k - 1:k + 2])
+        text = "\n".join(lines)
+        if text.count(old) == 1:
+            made.append((name, old, "\n".join([lines[k - 1]] + ([] if new is None else [new]) + [lines[k + 1]])))
+    return made
+
+
 # With --all a stop that is not shown without it ends with the reason.
 DOUBT = r" \((?:only|the|its|an?|none) [^()]*\)$"
 FLAGS = {"creationflags": subprocess.BELOW_NORMAL_PRIORITY_CLASS} if os.name == "nt" else {}
@@ -108,6 +140,8 @@ def main():
     a.add_argument("--only", default="")
     a.add_argument("--seconds", type=int, default=10)
     a.add_argument("--ways", default="steered,random")
+    a.add_argument("--fresh", type=int, default=0)
+    a.add_argument("--seed", type=int, default=1)
     a.add_argument("--show", action="store_true")
     o = a.parse_args()
     work = os.path.join(ROOT, "target", "probe_plants")
@@ -118,7 +152,7 @@ def main():
     hidden = dict((w, 0) for w in ways)
     spent = dict((w, 0.0) for w in ways)
     count = 0
-    for k, (name, old, new) in enumerate(PLANTS):
+    for k, (name, old, new) in enumerate(fresh(o.fresh, o.seed) if o.fresh else PLANTS):
         if o.only not in name:
             continue
         count += 1
@@ -150,7 +184,7 @@ def main():
                 else:
                     put(target, body + "\n" + test)
                 name = json.loads(re.match(r'test (".*?[^\\]")', test).group(1).replace("\\$", "$"))
-                code, _ = lychee(["test", checked, "--only", name], env, 30)
+                code, _ = lychee(["test", checked, "--only", name], env, 10)
                 put(target, after)
                 if (code == 0) != right:
                     return False
@@ -163,7 +197,7 @@ def main():
                 print(out)
             spent[w] += took
             news = [s for s in stops if s[2] and tells(s[1])]
-            held = [] if news else [s for s in stops if not s[2] and tells(s[1])]
+            held = [] if news else [s for s in stops if not s[2] and "only with very large" not in s[0] and tells(s[1])]
             found[w] += bool(news)
             hidden[w] += bool(held)
             row.append(f"{w}: {'found' if news else 'only with --all' if held else 'missed'} {took:.0f} s")
@@ -171,6 +205,8 @@ def main():
                 row.append((news or held)[0][0].replace(copy.replace("\\", "/"), "")[:120])
             elif " stops" not in out:
                 row.append("NO RESULT " + out.strip()[:200])
+        if o.fresh:
+            row.append(repr(old.split("\n")[1].strip()[:70]))
         print(f"{k:2} {name}: {'; '.join(row)}", flush=True)
         shutil.rmtree(copy, ignore_errors=True)
     for w in ways:

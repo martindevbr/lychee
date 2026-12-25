@@ -223,7 +223,7 @@ fn source(p Plan) str {
 	push(out, "\treturn PbJob{name: \"\", run: t => { }}\n}\n")
 	push(out, "fn __entry() {\n\t__os_guard(true)\n\t__pb_quiet()\n")
 	push(out, "\tms := parse_int(__os_env(\"LYCHEE_PROBE_MS\") or \"\") or 1000\n\tseed := parse_int(__os_env(\"LYCHEE_PROBE_SEED\") or \"\") or 1\n\tplain := __os_env(\"LYCHEE_PROBE_PLAIN\") != none\n\tk := parse_int(__os_env(\"LYCHEE_PROBE_FROM\") or \"\") or 0\n\tuntil := __os_ticks() + ms\n\tif ms < 0 {\n\t\t__pb_hit(0)\n\t\t__pb_turn(0)\n\t\t__pb_effect()\n\t}\n\tleft := parse_int(__os_env(\"LYCHEE_PROBE_LEFT\") or \"\") or 1\n")
-	push(out, "\tall := make([]PbState, 0)\n\twhile k < ${len(p.subjects)} {\n\t\tj := __pb_job(k)\n\t\tif j.name != \"\" {\n\t\t\t__pb_say(\"\\x1e\${k}\\x1fstart\")\n\t\t\ts := __pb_state(k, j, seed, plain)\n\t\t\tappend(all, s)\n\t\t\t__pb_probe(s, max(20, (until - __os_ticks()) / max(left, 1)), true)\n\t\t\tleft -= 1\n\t\t\tif __pb_full() {\n\t\t\t\t__pb_say(\"\\x1e\${k}\\x1ffull\")\n\t\t\t\t__os_exit(0)\n\t\t\t}\n\t\t}\n\t\tk += 1\n\t}\n\t__pb_rest(all, until)\n\t__os_exit(0)\n}\n")
+	push(out, "\tall := make([]PbState, 0)\n\twhile k < ${len(p.subjects)} {\n\t\tj := __pb_job(k)\n\t\tif j.name != \"\" {\n\t\t\t__pb_say(\"\\x1e\${k}\\x1fstart\")\n\t\t\ts := __pb_state(k, j, seed, plain)\n\t\t\tappend(all, s)\n\t\t\t__pb_probe(s, max(20, (until - __os_ticks()) * 2 / 3 / max(left, 1)), true)\n\t\t\tleft -= 1\n\t\t\tif __pb_full() {\n\t\t\t\t__pb_say(\"\\x1e\${k}\\x1ffull\")\n\t\t\t\t__os_exit(0)\n\t\t\t}\n\t\t}\n\t\tk += 1\n\t}\n\t__pb_rest(all, until)\n\t__os_exit(0)\n}\n")
 	push(out, embed("values.txt"))
 	push(out, embed("run.txt"))
 	return str(out)
