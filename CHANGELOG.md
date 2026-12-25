@@ -30,6 +30,8 @@ Corrected:
 - A list of 32 GB or more could be laid over other data of the program when the heap had been large before. It is made in memory of its own now, or the program ends with "out of memory".
 - Traces show function names as written, also when two files define the same name.
 
+Known: on chips, data may be damaged after `attempt` has caught a stack overflow, also in earlier versions. End such a program and let it start again, rather than go on.
+
 ## 0.42.0
 
 New:
