@@ -125,6 +125,8 @@ fn entry(prog check.Program, o Options) ! {
 // ---- coverage ----
 
 struct Cover {
+	// the function that notes a statement
+	hit str
 	// the function being marked: its file, and the byte of each statement by file and position
 	file int
 	at map[int]int
@@ -147,7 +149,7 @@ fn mark(cv Cover, body []tree.TS) {
 			cv.at[key] = len(cv.points)
 			append(cv.points, Point{file: cv.file, pos: s.pos, bit: len(cv.points)})
 		}
-		call := tree.TE{k: tree.TeCall("__cover_hit", [tree.TE{k: tree.TeInt(cv.at[key]), ty: tree.TY_INT, pos: s.pos}]), ty: tree.TY_VOID, pos: s.pos}
+		call := tree.TE{k: tree.TeCall(cv.hit, [tree.TE{k: tree.TeInt(cv.at[key]), ty: tree.TY_INT, pos: s.pos}]), ty: tree.TY_VOID, pos: s.pos}
 		append(body, tree.TS{k: tree.TsExpr(call), pos: s.pos})
 		append(body, s)
 	}
@@ -209,7 +211,7 @@ fn to_parts(p syntax.Parsed) []Part {
 // Marks the statements of the program's own files, and writes the table for the report: for
 // each file `F path`, for each function `N name` and then `line:column byte` for its statements.
 fn cover(prog check.Program, out tree.TProg) {
-	cv := Cover{at: {}}
+	cv := Cover{hit: "__cover_hit", at: {}}
 	for f in out.funcs {
 		if out.trusted[f.file] || f.is_ext { continue }
 		cv.file = f.file

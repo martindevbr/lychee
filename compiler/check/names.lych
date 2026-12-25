@@ -265,7 +265,7 @@ fn base_type(n str) bool {
 // A type as written in the file being checked with its struct and enum names made
 // internal; names in tps are type parameters. A name in error becomes "?".
 fn tr(c Ck, t syntax.Type, pos int, tps []str) syntax.Type {
-	if trusted(c) { return t }
+	if trusted(c) && !user_scope(c, c.file) { return t }
 	match t {
 		TyName(n) {
 			if base_type(n) || contains(tps, n) { return t }

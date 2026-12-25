@@ -23,6 +23,7 @@ fn usage() str {
   run <file> [args...]        compile and run; the arguments may stand after a --
   profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
   test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
+  probe <file|module> [name]  look for inputs that stop a function, without a test; --for SECONDS, --all, --seed N
   check <file|dir...>         report errors without building; a directory is a package
   fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
   summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
@@ -506,7 +507,7 @@ fn lyc_main(o Args) int {
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
-	if !contains(["build", "run", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
+	if !contains(["build", "run", "profile", "probe", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1
@@ -516,6 +517,7 @@ fn lyc_main(o Args) int {
 		return 1
 	}
 	if o.cmd == "profile" { return profile(o) }
+	if o.cmd == "probe" { return probe_command(o) }
 	path := o.rest[0]
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }

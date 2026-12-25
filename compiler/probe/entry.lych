@@ -1,0 +1,265 @@
+// The program that `lychee probe` runs: an entry function in the place of the loader's, which calls
+// each function to be probed with values out of choices (makers, pairs, run.txt).
+
+import "../check"
+import "../load"
+import "../syntax"
+import "../tree"
+
+// One thing that is probed: a function, or a pair.
+struct Subject {
+	name str
+	// the function in the program, "" for a pair
+	fn_name str
+	wrapper str
+	file str
+	line int
+	// its inputs are any texts, or it can refuse: then a stop is never the caller's mistake
+	refuses bool
+	texts bool
+	warned bool
+	ints bool
+	// why it cannot be probed
+	skip str
+	needs []str
+	fixed bool
+	consts Consts
+	effect str
+}
+
+// What the rounds before have learnt: the functions with effects, and by subject the effect and the constants.
+struct Known {
+	barred map[str]bool
+	effects map[str]str
+	consts map[str]Consts
+}
+
+struct Plan {
+	subjects []Subject
+	files []str
+	maker Maker
+	src str
+}
+
+// The functions that the user asked for, or all of the files given but `main`.
+fn chosen(prog check.Program, files []str, only str, library bool) []check.PFunc {
+	return filter(prog.funcs, f => {
+		n := check.written(f.name)
+		return contains(files, prog.files[f.file]) && !f.is_test && !f.is_ext && n != "main" && !starts_with(n, "__") && (only == "" || n == only) && !(library && starts_with(n, "_"))
+	})
+}
+
+fn plan(prog check.Program, files []str, only str, library bool, known Known) Plan {
+	m := maker(prog, known.barred)
+	for f in chosen(prog, files, "", library) { add_fn(m, f) }
+	// Values of types of other files come from the public functions there.
+	for f in prog.funcs {
+		if contains(files, prog.files[f.file]) || f.is_test || f.is_ext || starts_with(f.name, "_") || starts_with(prog.files[f.file], "std/prelude") || starts_with(prog.files[f.file], "std/os_") { continue }
+		if makes_struct(f) || takes_struct(f) { add_fn(m, f) }
+	}
+	p := Plan{subjects: [], files: files, maker: m}
+	calls := []
+	mine := filter(m.fns, x => contains(files, prog.files[x.f.file]))
+	for x in mine {
+		if only != "" && x.name != only { continue }
+		s := subject(prog, m, x)
+		s.wrapper = "__pb_call_${len(p.subjects)}"
+		text := call_of(m, x, s)
+		if text == "" { s.skip = "no values for its parameters (${join(filter(map(x.params, t => lacks(m, t)), l => l != ""), "; ")})" } else { push(calls, text) }
+		append(p.subjects, s)
+	}
+	for q in pairs(m, mine) {
+		if only != "" && q.there.name != only && q.back.name != only { continue }
+		k := len(p.subjects)
+		text := pair_text(m, q, k)
+		if text == "" { continue }
+		push(calls, text)
+		append(p.subjects, Subject{name: "${q.there.name} and ${q.back.name}", wrapper: "__pb_call_${k}", file: prog.files[q.there.f.file], line: tree.pos_line(q.there.f.pos), refuses: true, consts: Consts{}})
+	}
+	p.src = str(m.src) + str(calls)
+	for s in p.subjects {
+		s.effect = known.effects[key_of(s)] or ""
+		if has(known.consts, key_of(s)) { s.consts = known.consts[key_of(s)] }
+	}
+	return p
+}
+
+fn lacks(m Maker, t syntax.Type) str {
+	why := m.lacking[type_of(m, t, true)] or ""
+	if why == "" { return "" }
+	return "${type_of(m, t, false)}: ${why}"
+}
+
+fn makes_struct(f check.PFunc) bool {
+	return named_type(f.ret) != "" && !contains(["int", "float", "byte", "bool", "str"], named_type(f.ret))
+}
+
+fn takes_struct(f check.PFunc) bool {
+	return len(f.ptys) > 0 && is_void(f.ret) && named_type(f.ptys[0]) != "" && !contains(["int", "float", "byte", "bool", "str"], named_type(f.ptys[0]))
+}
+
+fn subject(prog check.Program, m Maker, x Fn) Subject {
+	file := prog.files[x.f.file]
+	refuses := x.f.fallible
+	match x.ret {
+		TyOpt(_) { refuses = true }
+		else { }
+	}
+	shown := map(x.params, t => type_of(m, t, false))
+	return Subject{
+		name: x.name, fn_name: x.f.name, file: file, line: tree.pos_line(x.f.pos), refuses: refuses,
+		texts: len(shown) > 0 && all(shown, t => t == "str" || t == "[]byte" || t == "bool"),
+		ints: any(shown, t => t == "int" || t == "float"),
+		warned: warns(comment(prog, x.f)), needs: map(needs(prog, x.f), n => "${file}:${n}"), fixed: len(shown) == 0, consts: Consts{},
+	}
+}
+
+// The function that calls x with values, or "" when one cannot be made.
+fn call_of(m Maker, x Fn, s Subject) str {
+	lines := values(m, x.params, "\t", 0)
+	if lines == "" && len(x.params) > 0 { return "" }
+	tail := ""
+	shown := ""
+	if x.f.fallible {
+		tail = " catch e { return }"
+		shown = " catch e { }"
+	}
+	get := ""
+	if !is_void(x.ret) { get = "r := " }
+	return "fn ${s.wrapper}(t PbTape) ! {\n${lines}\tif t.show { t.lit = \"${shown_call(x, 0, "")}${shown}\" }\n\tt.calls = true\n\t${get}${call_text(x, 0, "")}${tail}\n}\n"
+}
+
+fn key_of(s Subject) str {
+	return "${s.file}:${s.line} ${s.name}"
+}
+
+// Which subjects have effects and which functions no value may come from: a checked round tells it. True when
+// that was not known before, so that the program has to be made again.
+fn learn(p Plan, out tree.TProg, known Known) bool {
+	s := seen(out)
+	news := false
+	for x in p.maker.fns {
+		if has(known.barred, x.f.name) { continue }
+		if walk(s, instance(s, x)) != "" {
+			known.barred[x.f.name] = true
+			news = true
+		}
+	}
+	for q in p.subjects {
+		start := q.wrapper
+		for x in p.maker.fns { if x.f.name == q.fn_name { start = instance(s, x) } }
+		q.effect = walk(s, start)
+		k := key_of(q)
+		if !has(known.effects, k) || known.effects[k] != q.effect { news = true }
+		known.effects[k] = q.effect
+		known.consts[k] = s.consts
+	}
+	return news
+}
+
+// The name of a function in the checked program: that of its instance for a generic one.
+fn instance(s Seen, x Fn) str {
+	if len(x.f.tparams) == 0 || has(s.at, x.f.name) { return x.f.name }
+	for n, _ in s.at { if starts_with(n, "${x.f.name}[") { return n } }
+	return x.f.name
+}
+
+fn ints_text(xs []int) str {
+	return "[${join(map(xs, x => "${x}"), ", ")}]"
+}
+
+fn list_text(type str, items []str) str {
+	if len(items) == 0 { return "make([]${type}, 0)" }
+	return "[${join(items, ", ")}]"
+}
+
+fn literal(s str) str {
+	return tree.quote(s)
+}
+
+// The source of the whole entry file. `ms` is the time for each subject.
+fn source(p Plan) str {
+	out := []
+	push(out, p.src)
+	push(out, "fn __pb_files() []str { return [${join(map(p.files, literal), ", ")}] }\n")
+	push(out, "fn __pb_short(v str) str {\n\tif len(v) > 200 { return v[..200] + \"...\" }\n\treturn v\n}\n")
+	push(out, "fn __pb_job(k int) PbJob {\n")
+	for k, s in p.subjects {
+		if s.skip != "" || s.effect != "" { continue }
+		c := s.consts
+		push(out, "\tif k == ${k} { return PbJob{name: ${literal(s.name)}, run: ${s.wrapper}, ints: ${list_text("int", map(c.ints, x => "${x}"))}, strs: ${list_text("str", map(c.strs, literal))}, floats: ${list_text("float", c.floats)}, chars: bytes(${literal(str(map(c.chars, x => byte(x))))}), needs: ${list_text("str", map(s.needs, literal))}, fixed: ${s.fixed}} }\n")
+	}
+	push(out, "\treturn PbJob{name: \"\", run: t => { }}\n}\n")
+	push(out, "fn __entry() {\n\t__os_guard(true)\n\t__pb_quiet()\n")
+	push(out, "\tms := parse_int(env(\"LYCHEE_PROBE_MS\") or \"\") or 1000\n\tseed := parse_int(env(\"LYCHEE_PROBE_SEED\") or \"\") or 1\n\tplain := env(\"LYCHEE_PROBE_PLAIN\") != none\n\tk := parse_int(env(\"LYCHEE_PROBE_FROM\") or \"\") or 0\n\tuntil := __os_ticks() + ms\n\tif ms < 0 {\n\t\t__pb_hit(0)\n\t\t__pb_turn(0)\n\t}\n\tleft := parse_int(env(\"LYCHEE_PROBE_LEFT\") or \"\") or 1\n")
+	push(out, "\twhile k < ${len(p.subjects)} {\n\t\tj := __pb_job(k)\n\t\tif j.name != \"\" {\n\t\t\t__pb_say(\"\\x1e\${k}\\x1fstart\")\n\t\t\t__pb_probe(k, j, max(20, (until - __os_ticks()) / max(left, 1)), seed, plain)\n\t\t\tleft -= 1\n\t\t\tif live_objects() > 6000000 {\n\t\t\t\t__pb_say(\"\\x1e\${k}\\x1ffull\")\n\t\t\t\t__os_exit(0)\n\t\t\t}\n\t\t}\n\t\tk += 1\n\t}\n\t__os_exit(0)\n}\n")
+	push(out, embed("run.txt"))
+	return str(out)
+}
+
+// Puts the program's entry in the place of the loader's, and takes away what prints or ends it.
+fn put(prog check.Program, p Plan) ! {
+	file := len(prog.files) - 1
+	r := syntax.parse(source(p) + system(prog) + load.cleanups(prog), "<entry>")
+	if len(r.diags) > 0 { fail "internal: ${syntax.diag_text(r.diags[0])}" }
+	prog.parses[file] = r
+	taken := stubs()
+	own := {}
+	for it in r.unit.items {
+		match it.k {
+			ItFn(f) { own[f.name] = true }
+			else { }
+		}
+	}
+	prog.funcs = filter(prog.funcs, f => f.file != file && !(contains(taken, f.name) && has(own, f.name)))
+	for it in r.unit.items {
+		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
+		match it.k {
+			ItFn(f) {
+				body := syntax.Block{stmts: [], inline: true, open: "", tail: []}
+				if b := f.body { body = b }
+				append(prog.funcs, check.PFunc{name: f.name, tparams: f.tparams, params: map(f.params, q => q.name), ptys: map(f.params, q => q.ty), ret: f.ret, fallible: f.fallible, body: body, file: file, pos: pos, is_ext: f.is_extern, dll: check.unescape(f.dll), sym: f.name})
+			}
+			ItStruct(name, tps, ms, _) { append(prog.structs, check.PStruct{name: name, tparams: tps, fields: map(ms, q => q.name), ftys: map(ms, q => q.types[0]), file: file, pos: pos}) }
+			else { }
+		}
+	}
+	while len(prog.scopes) < file { append(prog.scopes, check.Scope{user: false, names: {}, aliases: {}, links: []}) }
+	names := {}
+	for a, n in p.maker.names { names[a] = [n] }
+	scope := check.Scope{user: true, names: names, aliases: {}, links: []}
+	if len(prog.scopes) == file { append(prog.scopes, scope) } else { prog.scopes[file] = scope }
+}
+
+// The functions that take the place of those which print or end the program, and the lower priority.
+fn system(prog check.Program) str {
+	s := "fn __print(s str) { }\nfn __println(s str) { }\nfn __eprint(s str) { }\nfn __eprintln(s str) { }\nfn flush() { }\nfn exit(code int) { __trap(\"exit\", \"\") }\nfn __no_memory(n int) { __trap(\"out of memory\", \"\") }\n"
+	if any(prog.files, f => f == "std/os_windows") {
+		return s + "extern \"kernel32.dll\" fn SetPriorityClass(h int, c int) i32\nfn __pb_quiet() { SetPriorityClass(-1, 0x4000) }\n"
+	}
+	return s + "fn __pb_quiet() { __os_syscall(141, 0, 0, 15, 0, 0, 0) }\n"
+}
+
+// Counts the turns of loops in the library, so that one without an end is found there too. The
+// core is left alone: its loops all end, and are what everything else is made of.
+fn count_turns(out tree.TProg, files []str) {
+	for f in out.funcs {
+		name := out.files[f.file]
+		if f.is_ext || contains(files, name) || !out.trusted[f.file] || starts_with(name, "std/prelude") || starts_with(name, "std/os_") || name == "<entry>" { continue }
+		tree.walk(0, f.body, (c, s) => {
+			match s.k {
+				TsWhile(_, b) { turn(b, s.pos) }
+				TsForRange(_, _, _, _, _, b) { turn(b, s.pos) }
+				else { }
+			}
+		}, (c, e) => { })
+	}
+}
+
+fn turn(body []tree.TS, pos int) {
+	old := body[..]
+	while len(body) > 0 { remove(body, len(body) - 1) }
+	call := tree.TE{k: tree.TeCall("__pb_turn", [tree.TE{k: tree.TeInt(0), ty: tree.TY_INT, pos: pos}]), ty: tree.TY_VOID, pos: pos}
+	append(body, tree.TS{k: tree.TsExpr(call), pos: pos})
+	append(body, old...)
+}

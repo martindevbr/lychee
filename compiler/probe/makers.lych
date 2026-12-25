@@ -1,0 +1,396 @@
+// Functions that make a value of a type out of choices, written in Lychee for the program of `lychee probe`.
+//
+// For each type that a parameter needs there is `pg<N>(t) !T`, which reads choices from the tape t and,
+// when t.show is set, leaves the literal in t.lit. A type whose file has functions that make one comes
+// from those, and is then changed by functions of that file that take it first.
+
+import "../check"
+import "../syntax"
+
+// A function of the files probed, with the types of its parameters as internal names.
+struct Fn {
+	f check.PFunc
+	// as written, and the name that the made program has for it
+	name str
+	alias str
+	params []syntax.Type
+	ret syntax.Type
+}
+
+struct Maker {
+	prog check.Program
+	ck check.Ck
+	src []byte
+	// the functions pg<N>, by the text of the type
+	made map[str]int
+	types []str
+	// what the made program calls the names that it uses
+	names map[str]str
+	fns []Fn
+	// functions that have an effect, which no value may come from
+	barred map[str]bool
+	// why a type cannot be made
+	lacking map[str]str
+	structs map[str]int
+	enums map[str]int
+}
+
+fn maker(prog check.Program, barred map[str]bool) Maker {
+	m := Maker{prog: prog, ck: check.new(prog), src: [], made: {}, types: [], names: {}, fns: [], barred: barred, lacking: {}, structs: {}, enums: {}}
+	for i, s in prog.structs { m.structs[s.name] = i }
+	for i, e in prog.enums { m.enums[e.name] = i }
+	return m
+}
+
+// A type as the files of the program mean it: internal names, and int for each type parameter.
+fn meant(m Maker, t syntax.Type, file int, tparams []str) syntax.Type {
+	m.ck.file = file
+	env := {}
+	for p in tparams { env[p] = syntax.TyName("int") }
+	return put_in(check.tr(m.ck, t, 0, tparams), env)
+}
+
+fn put_in(t syntax.Type, env map[str]syntax.Type) syntax.Type {
+	match t {
+		TyName(n) {
+			if v := env[n] { return v }
+			return t
+		}
+		TyList(e) { return syntax.TyList(put_in(e, env)) }
+		TyOpt(e) { return syntax.TyOpt(put_in(e, env)) }
+		TyChan(e) { return syntax.TyChan(put_in(e, env)) }
+		TyMap(k, v) { return syntax.TyMap(put_in(k, env), put_in(v, env)) }
+		TyFn(ps, r, f) { return syntax.TyFn(map(ps, p => put_in(p, env)), put_in(r, env), f) }
+		TyGen(n, args) { return syntax.TyGen(n, map(args, a => put_in(a, env))) }
+		TyVoid { return t }
+	}
+}
+
+fn add_fn(m Maker, f check.PFunc) {
+	file := f.file
+	tps := f.tparams
+	x := Fn{f: f, name: check.written(f.name), alias: "pf${len(m.fns)}", params: map(f.ptys, t => meant(m, t, file, tps)), ret: meant(m, f.ret, file, tps)}
+	m.names[x.alias] = f.name
+	append(m.fns, x)
+}
+
+// The type with the names of the made program, or as the user writes it.
+fn type_of(m Maker, t syntax.Type, own bool) str {
+	match t {
+		TyName(n) { return type_named(m, n, own) }
+		TyList(e) { return "[]${type_of(m, e, own)}" }
+		TyOpt(e) { return "?${type_of(m, e, own)}" }
+		TyChan(e) { return "chan ${type_of(m, e, own)}" }
+		TyMap(k, v) { return "map[${type_of(m, k, own)}]${type_of(m, v, own)}" }
+		TyGen(n, args) { return "${type_named(m, n, own)}[${join(map(args, a => type_of(m, a, own)), ", ")}]" }
+		TyFn(ps, r, f) {
+			out := "fn(${join(map(ps, p => type_of(m, p, own)), ", ")})"
+			if f { out = "${out} !" } else if !is_void(r) { out = "${out} " }
+			return out + type_of(m, r, own)
+		}
+		TyVoid { return "" }
+	}
+}
+
+fn type_named(m Maker, n str, own bool) str {
+	if contains(["int", "float", "byte", "bool", "str", "ptr", "i32"], n) { return n }
+	if !own { return check.written(n) }
+	k := m.structs[n] or -1
+	if k < 0 { k = len(m.prog.structs) + (m.enums[n] or 0) }
+	m.names["Pt${k}"] = n
+	return "Pt${k}"
+}
+
+fn is_void(t syntax.Type) bool {
+	match t {
+		TyVoid { return true }
+		else { return false }
+	}
+}
+
+// The name of a struct or enum, or "".
+fn named_type(t syntax.Type) str {
+	match t {
+		TyName(n) { return n }
+		TyGen(n, _) { return n }
+		else { return "" }
+	}
+}
+
+fn out(m Maker, line str) {
+	push(m.src, line)
+	append(m.src, '\n')
+}
+
+// The expression that makes a value of the type in the made program, or "" when none can.
+fn value(m Maker, t syntax.Type) str {
+	key := type_of(m, t, false)
+	match t {
+		TyName(n) {
+			if contains(["int", "float", "byte", "bool", "str"], n) { return "__pb_${n}(t)?" }
+			if n == "ptr" || n == "i32" || n == "?" { return "" }
+		}
+		TyList(e) {
+			if type_of(m, e, true) == "byte" { return "__pb_bytes(t)?" }
+		}
+		else { }
+	}
+	key = type_of(m, t, true)
+	if has(m.lacking, key) { return "" }
+	if !has(m.made, key) {
+		m.made[key] = len(m.types)
+		append(m.types, key)
+		id := m.made[key]
+		old := m.src
+		m.src = []
+		why := body(m, t, "fn pg${id}(t PbTape) !${key} {")
+		text := m.src
+		m.src = old
+		if why != "" {
+			// Another function may name it already.
+			m.lacking[key] = why
+			out(m, "fn pg${id}(t PbTape) !${key} { fail \"none\" }")
+			return ""
+		}
+		push(m.src, str(text))
+	}
+	return "pg${m.made[key]}(t)?"
+}
+
+// Writes the function; returns "" or why the type cannot be made.
+fn body(m Maker, t syntax.Type, head str) str {
+	own := type_of(m, t, true)
+	match t {
+		TyList(e) {
+			v := value(m, e)
+			if v == "" { return "no value for its elements" }
+			out(m, "${head}\n\txs := make(${own}, 0)\n\tls := []\n\t__pb_in(t)?\n\twhile __pb_more(t)? {\n\t\tappend(xs, ${v})\n\t\tif t.show { append(ls, t.lit) }\n\t}\n\tt.depth -= 1\n\tappend(t.ints, len(xs))\n\tif t.show { t.lit = \"[\${join(ls, \", \")}]\" }\n\treturn xs\n}")
+		}
+		TyMap(k, e) {
+			a := value(m, k)
+			v := value(m, e)
+			if a == "" || v == "" { return "no value for its entries" }
+			out(m, "${head}\n\txs := make(${own})\n\tls := []\n\t__pb_in(t)?\n\twhile __pb_more(t)? {\n\t\tk := ${a}\n\t\tlk := t.lit\n\t\tv := ${v}\n\t\tif t.show && !has(xs, k) { append(ls, \"\${lk}: \${t.lit}\") }\n\t\tif !has(xs, k) { xs[k] = v }\n\t}\n\tt.depth -= 1\n\tif t.show { t.lit = \"{\${join(ls, \", \")}}\" }\n\treturn xs\n}")
+		}
+		TyOpt(e) {
+			v := value(m, e)
+			if v == "" { return "no value for it" }
+			out(m, "${head}\n\tif t.depth > 6 || __pb_pick(t, 3)? == 0 {\n\t\tt.lit = \"none\"\n\t\treturn none\n\t}\n\treturn ${v}\n}")
+		}
+		TyFn(ps, r, f) { return fn_body(m, ps, r, f, head) }
+		TyChan(_) { return "a channel" }
+		TyVoid { return "nothing" }
+		else {
+			n := named_type(t)
+			ways := makers_of(m, t)
+			if len(ways) > 0 { return from_functions(m, t, ways, head) }
+			if has(m.structs, n) { return struct_body(m, t, m.prog.structs[m.structs[n]], head, "") }
+			if has(m.enums, n) { return enum_body(m, t, m.prog.enums[m.enums[n]], head) }
+			return "an unknown type"
+		}
+	}
+	return ""
+}
+
+fn env_of(tparams []str, t syntax.Type) map[str]syntax.Type {
+	env := {}
+	match t {
+		TyGen(_, args) {
+			for i, p in tparams { if i < len(args) { env[p] = args[i] } }
+		}
+		else { }
+	}
+	return env
+}
+
+fn members(m Maker, tys []syntax.Type, file int, tparams []str, t syntax.Type) []syntax.Type {
+	env := env_of(tparams, t)
+	return map(tys, x => {
+		m.ck.file = file
+		return put_in(check.tr(m.ck, x, 0, tparams), env)
+	})
+}
+
+// Lines that make the values a0, a1, ... and their literals l0, l1, ...; "" when one cannot be made.
+fn values(m Maker, tys []syntax.Type, tabs str, from int) str {
+	lines := []
+	for i, x in tys {
+		v := value(m, x)
+		if v == "" { return "" }
+		push(lines, "${tabs}a${i + from} := ${v}\n${tabs}l${i + from} := t.lit\n")
+	}
+	return str(lines)
+}
+
+fn struct_body(m Maker, t syntax.Type, s check.PStruct, head str, first str) str {
+	tys := members(m, s.ftys, s.file, s.tparams, t)
+	lines := values(m, tys, "\t", 0)
+	if lines == "" && len(tys) > 0 { return "no value for its fields" }
+	out(m, "${head}\n${first}\t__pb_in(t)?\n${lines}\tt.depth -= 1")
+	shown := []
+	given := []
+	for i, f in s.fields {
+		append(shown, "${f}: \${l${i}}")
+		append(given, "${f}: a${i}")
+	}
+	out(m, "\tif t.show { t.lit = \"${type_of(m, t, false)}{${join(shown, ", ")}}\" }\n\treturn ${type_of(m, t, true)}{${join(given, ", ")}}\n}")
+	return ""
+}
+
+fn enum_body(m Maker, t syntax.Type, e check.PEnum, head str) str {
+	n := len(e.variants)
+	k := len(m.prog.structs) + m.enums[e.name]
+	// Deep inside a value, the variants without values end it.
+	plain := []
+	for i, tys in e.vtys { if len(tys) == 0 { append(plain, i) } }
+	out(m, "${head}\n\t__pb_in(t)?\n\tk := __pb_pick(t, ${n})?")
+	if len(plain) > 0 { out(m, "\tif t.depth > 5 { k = ${plain[0]} }") }
+	some := false
+	for i, v in e.variants {
+		tys := members(m, e.vtys[i], e.file, e.tparams, t)
+		lines := values(m, tys, "\t\t", 0)
+		if lines == "" && len(tys) > 0 { continue }
+		some = true
+		m.names["Pv${k}_${i}"] = v
+		out(m, "\tif k == ${i} {\n${lines}\t\tt.depth -= 1")
+		if len(tys) == 0 {
+			out(m, "\t\tt.lit = \"${check.written(v)}\"\n\t\treturn Pv${k}_${i}\n\t}")
+		} else {
+			ls := []
+			vs := []
+			for j, _ in tys {
+				append(ls, "\${l${j}}")
+				append(vs, "a${j}")
+			}
+			out(m, "\t\tif t.show { t.lit = \"${check.written(v)}(${join(ls, ", ")})\" }\n\t\treturn Pv${k}_${i}(${join(vs, ", ")})\n\t}")
+		}
+	}
+	out(m, "\tfail \"no value\"\n}")
+	if !some { return "no value for its variants" }
+	return ""
+}
+
+// A function value that always answers the same, or gives back what it gets.
+fn fn_body(m Maker, ps []syntax.Type, r syntax.Type, fallible bool, head str) str {
+	names := []
+	typed := []
+	same := -1
+	ret := type_of(m, r, true)
+	for i, p in ps {
+		append(names, "x${i}")
+		append(typed, "x${i} ${type_of(m, p, true)}")
+		if type_of(m, p, true) == ret { same = i }
+	}
+	shown := "(${join(names, ", ")})"
+	if len(names) == 1 { shown = names[0] }
+	mark := ""
+	if fallible { mark = "!" }
+	full := "fn(${join(typed, ", ")}) ${mark}${ret}"
+	if is_void(r) {
+		out(m, "${head}\n\tt.lit = \"${shown} => { }\"\n\treturn ${full} { }\n}")
+		return ""
+	}
+	match r {
+		// Asked again and again, it has to say `none` some time.
+		TyOpt(_) {
+			out(m, "${head}\n\tt.lit = \"${shown} => none\"\n\treturn ${full} { return none }\n}")
+			return ""
+		}
+		else { }
+	}
+	v := value(m, r)
+	if v == "" { return "no value for its result" }
+	out(m, head)
+	if same >= 0 { out(m, "\tif __pb_pick(t, 2)? == 0 {\n\t\tt.lit = \"${shown} => x${same}\"\n\t\treturn ${full} { return x${same} }\n\t}") }
+	if fallible { out(m, "\tif __pb_pick(t, 4)? == 3 {\n\t\tt.lit = \"${shown} => { fail \\\"no\\\" }\"\n\t\treturn ${full} { fail \"no\" }\n\t}") }
+	out(m, "\tv := ${v}\n\tif t.show { t.lit = \"${shown} => \${t.lit}\" }\n\treturn ${full} { return v }\n}")
+	return ""
+}
+
+// ---- types that functions make ----
+
+// The functions that give a T and take none, of the file that defines T.
+fn makers_of(m Maker, t syntax.Type) []Fn {
+	want := type_of(m, t, true)
+	n := named_type(t)
+	home := -1
+	if has(m.structs, n) { home = m.prog.structs[m.structs[n]].file }
+	// The variants of an enum are all there is to it.
+	if home < 0 { return [] }
+	return filter(m.fns, x => x.f.file >= 0 && !has(m.barred, x.f.name) && named_type(x.ret) == n && type_of(m, x.ret, true) == want && !any(x.params, p => contains(type_of(m, p, true), want)))
+}
+
+// The functions that take a T first and give nothing: they change it.
+fn changers_of(m Maker, t syntax.Type) []Fn {
+	want := type_of(m, t, true)
+	return filter(m.fns, x => !has(m.barred, x.f.name) && len(x.params) > 0 && type_of(m, x.params[0], true) == want && is_void(x.ret) && !any(x.params[1..], p => contains(type_of(m, p, true), want)))
+}
+
+fn call_text(x Fn, from int, first str) str {
+	args := []
+	if first != "" { append(args, first) }
+	for i in from..len(x.params) { append(args, "a${i}") }
+	return "${x.alias}(${join(args, ", ")})"
+}
+
+fn shown_call(x Fn, from int, first str) str {
+	args := []
+	if first != "" { append(args, first) }
+	for i in from..len(x.params) { append(args, "\${l${i}}") }
+	return "${x.name}(${join(args, ", ")})"
+}
+
+fn from_functions(m Maker, t syntax.Type, ways []Fn, head str) str {
+	own := type_of(m, t, true)
+	stem := lower(check.written(named_type(t)))[..1]
+	usable := []
+	for x in ways {
+		lines := values(m, x.params, "\t\t", 0)
+		if lines == "" && len(x.params) > 0 { continue }
+		handled := ""
+		shown := ""
+		if x.f.fallible {
+			handled = "?"
+			shown = "?"
+		}
+		append(usable, "${lines}\t\tv := ${call_text(x, 0, "")}${handled}\n\t\tif t.show { t.lit = \"${shown_call(x, 0, "")}${shown}\" }")
+	}
+	id := m.made[own]
+	raw := ""
+	s := m.prog.structs[m.structs[named_type(t)]]
+	// Also one put together from any fields; what only such a value stops is told apart by t.raw.
+	if struct_body(m, t, s, "fn pr${id}(t PbTape) !${own} {", "\tt.raw = true\n") == "" { raw = "\tif __pb_pick(t, 5)? == 4 { return pr${id}(t)? }\n" }
+	if len(usable) == 0 {
+		if raw == "" { return "it comes only from functions with effects" }
+		append(usable, "\t\tv := pr${id}(t)?")
+		raw = ""
+	}
+	changes := []
+	for x in changers_of(m, t) {
+		lines := values(m, x.params[1..], "\t\t", 1)
+		if lines == "" && len(x.params) > 1 { continue }
+		handled := ""
+		shown := ""
+		if x.f.fallible {
+			handled = " catch e { }"
+			shown = "?"
+		}
+		append(changes, "${lines}\t\t${call_text(x, 1, "v")}${handled}\n\t\tif t.show { t.pre = \"\${t.pre}\\t${shown_call(x, 1, "\${name}")}${shown}\\n\" }")
+	}
+	out(m, "${head}\n${raw}\t__pb_in(t)?\n\tv := pm${id}(t)?\n\tt.depth -= 1")
+	if len(changes) > 0 {
+		out(m, "\tif __pb_pick(t, 3)? == 0 { return v }")
+		out(m, "\tname := __pb_name(t, \"${stem}\")\n\tif t.show { t.pre = \"\${t.pre}\\t\${name} := \${t.lit}\\n\" }")
+		out(m, "\tn := 0\n\twhile n < 12 && __pb_pick(t, 4)? != 0 {\n\t\tn += 1\n\t\tpc${id}(t, v, name)?\n\t}\n\tt.lit = name")
+	}
+	out(m, "\treturn v\n}")
+	out(m, "fn pm${id}(t PbTape) !${own} {\n\tk := __pb_pick(t, ${len(usable)})?")
+	for i, u in usable { out(m, "\tif k == ${i} {\n${u}\n\t\treturn v\n\t}") }
+	out(m, "\tfail \"none\"\n}")
+	if len(changes) > 0 {
+		out(m, "fn pc${id}(t PbTape, v ${own}, name str) ! {\n\tk := __pb_pick(t, ${len(changes)})?")
+		for i, u in changes { out(m, "\tif k == ${i} {\n${u}\n\t}") }
+		out(m, "}")
+	}
+	return ""
+}

@@ -1,0 +1,299 @@
+// `lychee probe`: looks for inputs that stop the functions of a file, or that show two functions which
+// should undo each other and do not, and prints the smallest of each as a test to paste.
+//
+// The program is loaded and checked twice: the first round tells which functions have effects outside of
+// the program and what each compares with (probe.learn), the second one is built and run.
+
+import "std/fs"
+import "../back"
+import "../check"
+import "../load"
+import "../lower"
+import "../native"
+import "../paths"
+import "../probe"
+import "../syntax"
+import "../tree"
+import "../x64"
+
+struct ProbeOptions {
+	// milliseconds for all functions together
+	ms int
+	all bool
+	seed int
+	file str
+	only str
+}
+
+fn probe_options(words []str) !ProbeOptions {
+	o := ProbeOptions{ms: 10000, seed: 1}
+	files := []
+	k := 0
+	while k < len(words) {
+		w := words[k]
+		if w == "--all" {
+			o.all = true
+		} else if w == "--for" || w == "--seed" {
+			n := 0
+			if k + 1 < len(words) && len(words[k + 1]) < 10 { n = parse_int(words[k + 1]) or 0 }
+			if n < 1 { fail "${w} needs a number above 0" }
+			if w == "--for" { o.ms = n * 1000 } else { o.seed = n }
+			k += 1
+		} else if starts_with(w, "--") {
+			fail "unknown option '${w}'; lychee probe takes --for SECONDS, --all and --seed N"
+		} else {
+			append(files, w)
+		}
+		k += 1
+	}
+	if len(files) == 0 || len(files) > 2 { fail "lychee probe FILE [FUNCTION]: a file, or a module such as std/csv" }
+	o.file = files[0]
+	if len(files) == 2 { o.only = files[1] }
+	return o
+}
+
+// What one round works on.
+struct ProbeRound {
+	plan probe.Plan
+	out tree.TProg
+}
+
+// The module of the library that a name means, or "".
+fn probe_module(name str) str {
+	key := replace(name, "\\", "/")
+	if ends_with(key, ".lych") { key = key[..len(key) - 5] }
+	if starts_with(key, "std/") && contains(load.std_modules(), key) { return key }
+	return ""
+}
+
+// Loads and checks the program with the entry of the probe; none after reporting errors.
+fn probe_round(o ProbeOptions, job LycJob, known probe.Known) ?ProbeRound {
+	module := probe_module(o.file)
+	r := load.Loaded{prog: check.Program{library: (n, t) => ""}}
+	if module != "" {
+		r = load.load_source_kept("probe.lych", "import \"${module}\"\n", job.mode, std(), "", job.kept)
+	} else {
+		r = load.load_kept(o.file, job.mode, std(), job.kept)
+	}
+	if len(r.diags) > 0 {
+		lyc_report(r.diags, job.json)
+		return none
+	}
+	files := []
+	if module != "" {
+		files = filter(r.prog.files, f => f == module || starts_with(f, "${module}_"))
+	} else {
+		for k, f in r.prog.files { if !r.prog.trusted[k] { append(files, f) } }
+		// Only the file named, unless it is a directory.
+		if !is_dir(o.file) { files = [replace(o.file, "\\", "/")] }
+	}
+	plan := probe.plan(r.prog, files, o.only, module != "", known)
+	probe.put(r.prog, plan) catch e {
+		error(e)
+		return none
+	}
+	if env("LYCHEE_PROBE_SOURCE") != none { print(probe.source(plan)) }
+	out := check.check(r.prog)
+	if len(out.diags) > 0 {
+		if job.mode & load.PACKAGE == 0 && load.needs_package(o.file, r.prog, out.diags) {
+			job.mode += load.PACKAGE
+			return probe_round(o, job, known)
+		}
+		lyc_report(out.diags, job.json)
+		return none
+	}
+	return ProbeRound{plan: plan, out: out.prog}
+}
+
+// Marks the statements of the files probed, and gives the number of marks.
+fn probe_marks(r ProbeRound) int {
+	out := r.out
+	cv := Cover{hit: "__pb_hit", at: {}}
+	for f in out.funcs {
+		if f.is_ext || f.is_test || !contains(r.plan.files, out.files[f.file]) { continue }
+		cv.file = f.file
+		mark(cv, f.body)
+		tree.walk(cv, f.body, (c, s) => mark_inside(c, s), (c, e) => mark_catch(c, e))
+	}
+	probe.count_turns(out, r.plan.files)
+	for f in out.funcs { if f.name == "__pb_map" { constant(f, repeat("\x00", 24 + len(cv.points))) } }
+	return len(cv.points)
+}
+
+// Something that stops a function, as the program reported it.
+struct Stop {
+	subject probe.Subject
+	key str
+	// the report with the calls
+	said str
+	pre str
+	call str
+	// the largest number among the arguments
+	big int
+	ms int
+}
+
+fn probe_command(o Args) int {
+	opt := probe_options(o.rest) catch e {
+		error(e)
+		return 1
+	}
+	if o.wasm || o.chip || o.arm || o.linux != (os_name() == "linux") {
+		error("lychee probe runs programs for Windows and for Linux on x86-64, each on its own system")
+		return 1
+	}
+	start := time_ms()
+	known := probe.Known{}
+	job := lyc_job(o, load.TEST)
+	job.kept = {}
+	var round ?ProbeRound = none
+	for _ in 0..5 {
+		round = probe_round(opt, job, known)
+		if r := round {
+			if probe.learn(r.plan, r.out, known) { continue }
+			break
+		}
+		return 1
+	}
+	if r := round { return probe_found(o, opt, r, start) }
+	return 1
+}
+
+// Builds the program of the last round; its bytes.
+fn probe_build(o Args, r ProbeRound) []byte {
+	probe_marks(r)
+	cx := lower.new(r.out)
+	p := back.optimize(cx, lower.program(cx), o.linux)
+	g := x64.generate(p, false)
+	if o.linux { return native.el_build(g.out) }
+	return native.pe_build(g.out)
+}
+
+// Runs the program until every subject had its turn: one that ends it costs only its own.
+fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str]int) ! {
+	subjects := r.plan.subjects
+	left := len(filter(subjects, s => s.skip == "" && s.effect == ""))
+	exe := paths.temp_name("lychee-probe")
+	if !o.linux { exe = "${exe}.exe" }
+	write_file(exe, str(probe_build(o, r)))?
+	make_executable(exe)
+	from := 0
+	until := time_ms() + opt.ms
+	while from < len(subjects) && left > 0 {
+		ms := max(until - time_ms(), 30 * left)
+		vars := {"LYCHEE_PROBE_MS": "${ms}", "LYCHEE_PROBE_SEED": "${opt.seed}", "LYCHEE_PROBE_FROM": "${from}", "LYCHEE_PROBE_LEFT": "${left}"}
+		got := run([exe], RunOptions{env: vars, timeout: ms * 2 + 10000, memory: 1500 * 1048576}) catch e {
+			delete_file(exe) catch f { }
+			fail e
+		}
+		last := -1
+		over := false
+		for row in split(got.out, "\x1e") {
+			w := split(row, "\x1f")
+			if len(w) < 2 { continue }
+			last = parse_int(w[0]) or 0
+			s := subjects[last]
+			if w[1] == "start" {
+				over = false
+				left -= 1
+			} else if w[1] == "full" {
+				over = true
+			} else if w[1] == "done" {
+				over = true
+				notes["runs"] = (notes["runs"] or 0) + (parse_int(w[2]) or 0)
+				if w[3] == "0" { s.skip = "no input that it takes was found" }
+			} else if len(w) == 7 {
+				append(stops, Stop{subject: s, key: w[1], said: w[2], pre: w[3], call: w[4], big: parse_int(w[5]) or 0, ms: parse_int(w[6]) or 0})
+			}
+		}
+		if got.code == 0 && over && last + 1 >= len(subjects) { break }
+		if got.code == 0 && !contains(got.out, "full") { break }
+		if last < 0 {
+			delete_file(exe) catch e { }
+			fail "the program ended with ${ended(got.code)}: ${got.err}"
+		}
+		if !over { subjects[last].skip = "it ended the whole program (${ended(got.code)}) or took too long" }
+		from = last + 1
+	}
+	delete_file(exe) catch e { }
+}
+
+// Why a stop looks like the mistake of whoever calls the function and not its own, or "".
+fn probe_doubt(s Stop) str {
+	if starts_with(s.said, "pair: ") { return "" }
+	what := s.key[6..]
+	if ends_with(s.key, "|raw") { return "only with a value that no function makes" }
+	if s.subject.warned { return "its comment says what it needs" }
+	if s.big > 1000000 && any(["integer overflow", "out of memory", "no end", "length too large", "stack overflow"], w => starts_with(what, w)) { return "only with very large numbers" }
+	if s.big >= 1000 && starts_with(what, "no end") { return "a long way for a large number" }
+	return ""
+}
+
+fn probe_what(s Stop) str {
+	first := split(s.said, "\n")[0]
+	if starts_with(first, "pair: ") { return first[6..] }
+	return replace(split(s.key, "|")[0][6..], "no end", "does not end")
+}
+
+// The line of the program where it stopped: "file:line".
+fn probe_where(s Stop) str {
+	at := find_last(s.key, "(")
+	end := find_last(s.key, ")")
+	if at < 0 || end < at || starts_with(s.said, "pair: ") { return "${s.subject.file}:${s.subject.line}" }
+	return s.key[at + 1..end]
+}
+
+fn probe_test(s Stop) str {
+	return "test \"${s.subject.name}: ${load.escape_source(probe_what(s))}\" {\n${s.pre}\t${s.call}\n}\n"
+}
+
+fn probe_found(o Args, opt ProbeOptions, r ProbeRound, start int) int {
+	subjects := r.plan.subjects
+	if len(subjects) == 0 {
+		if opt.only != "" { error("${opt.file} has no function '${opt.only}'") } else { error("${opt.file} has no functions to probe") }
+		return 1
+	}
+	stops := []
+	notes := {}
+	probe_run(o, opt, r, stops, notes) catch e {
+		error(e)
+		return 1
+	}
+	shown := 0
+	doubts := 0
+	// One line that stops is told once, from the function whose input is the shortest.
+	sort_by(stops, s => len(s.pre) + len(s.call))
+	told := {}
+	for s in stops {
+		why := probe_doubt(s)
+		if why == "" { told[s.key] = false }
+	}
+	for s in stops {
+		why := probe_doubt(s)
+		key := replace(s.key, "|raw", "")
+		if starts_with(s.said, "pair: ") { key = s.subject.name }
+		if told[key] or false { continue }
+		if why != "" && (has(told, key) || !opt.all) {
+			if !has(told, key) { doubts += 1 }
+			told[key] = true
+			continue
+		}
+		told[key] = true
+		if why == "" { shown += 1 } else { why = " (${why})" }
+		println("${probe_where(s)} ${s.subject.name}: ${probe_what(s)}${why}\n\n${probe_test(s)}")
+	}
+	probed := filter(subjects, s => s.skip == "" && s.effect == "")
+	println("${len(probed)} probed with ${notes["runs"] or 0} inputs in ${fmt(float(time_ms() - start) / 1000.0, 1)} s, ${shown} stops")
+	if doubts > 0 { println("${doubts} more that look like the caller's mistake: --all shows them") }
+	reasons := make(map[str][]str)
+	for s in subjects {
+		why := s.effect
+		if why == "" { why = s.skip }
+		if why == "" { continue }
+		if !has(reasons, why) { reasons[why] = [] }
+		append(reasons[why], s.name)
+	}
+	for why, names in reasons { println("left out, ${why}: ${join(names, ", ")}") }
+	if shown > 0 { return 1 }
+	return 0
+}

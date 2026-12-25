@@ -1,0 +1,105 @@
+// Functions that undo each other, found by their names and types: decode(encode(x)) is x again.
+
+import "../syntax"
+
+// `back` gives what `there` took; both may take the same further parameters, a key for example.
+struct Pair {
+	there Fn
+	back Fn
+}
+
+fn opposites() [][]str {
+	return [["encode", "decode"], ["escape", "unescape"], ["quote", "unquote"], ["pack", "unpack"], ["compress", "decompress"], ["deflate", "inflate"], ["zip", "unzip"], ["encrypt", "decrypt"], ["serialize", "deserialize"], ["marshal", "unmarshal"], ["text", "parse"], ["format", "parse"], ["show", "parse"], ["str", "parse"], ["string", "parse"], ["write", "read"], ["print", "parse"], ["render", "parse"], ["dump", "load"], ["dump", "parse"], ["to", "from"], ["seal", "open"], ["split", "join"], ["join", "split"]]
+}
+
+fn words(name str) []str {
+	return filter(split(name, "_"), w => w != "")
+}
+
+// Whether the names differ by one word and its opposite: hex_encode and hex_decode, to_roman and
+// from_roman, gzip and gunzip, roman_to_int and int_to_roman.
+fn undoes(there str, back str) bool {
+	a := words(there)
+	b := words(back)
+	if len(a) == 3 && len(b) == 3 && a[1] == "to" && b[1] == "to" && a[0] == b[2] && a[2] == b[0] { return true }
+	for o in opposites() {
+		if there == o[0] && back == o[1] { return true }
+		x := filter(a, w => w != o[0])
+		y := filter(b, w => w != o[1])
+		// `date_text` and `date_parse`, and `text_date` and `parse_date`.
+		if len(x) == len(a) - 1 && len(y) == len(b) - 1 && len(x) > 0 && x == y { return true }
+	}
+	return false
+}
+
+fn pairs(m Maker, fns []Fn) []Pair {
+	found := []
+	for a in fns {
+		if len(a.params) == 0 || is_void(a.ret) || has(m.barred, a.f.name) { continue }
+		for b in fns {
+			if len(b.params) != len(a.params) || has(m.barred, b.f.name) || !undoes(a.name, b.name) { continue }
+			if type_of(m, a.params[0], true) != type_of(m, b.ret, true) || type_of(m, b.params[0], true) != type_of(m, a.ret, true) { continue }
+			rest := (f Fn) => join(map(f.params[1..], p => type_of(m, p, true)), ",")
+			if rest(a) != rest(b) { continue }
+			append(found, Pair{there: a, back: b})
+		}
+	}
+	return found
+}
+
+// Whether any value of the type is one that the functions must know: a struct may have fields that mean
+// nothing, so one of those is first read from a text.
+fn simple(m Maker, t syntax.Type) bool {
+	match t {
+		TyName(n) { return !has(m.structs, n) && !has(m.enums, n) }
+		TyGen(_, _) { return false }
+		TyFn(_, _, _) { return false }
+		TyChan(_) { return false }
+		TyVoid { return false }
+		TyList(e) { return simple(m, e) }
+		TyOpt(e) { return simple(m, e) }
+		TyMap(k, v) { return simple(m, k) && simple(m, v) }
+	}
+}
+
+// The function that tries a pair; "" when it has no values for it.
+fn pair_text(m Maker, p Pair, k int) str {
+	a := p.there
+	b := p.back
+	direct := simple(m, a.params[0])
+	rest := values(m, a.params[1..], "\t", 1)
+	if rest == "" && len(a.params) > 1 { return "" }
+	first := value(m, a.params[0])
+	if !direct { first = value(m, b.params[0]) }
+	if first == "" { return "" }
+	args := []
+	shown := []
+	for i in 1..len(a.params) {
+		append(args, ", a${i}")
+		append(shown, ", \${l${i}}")
+	}
+	more := join(args, "")
+	lits := join(shown, "")
+	ta := ""
+	tb := ""
+	if a.f.fallible { ta = "?" }
+	if b.f.fallible { tb = "?" }
+	src := []
+	push(src, "fn __pb_call_${k}(t PbTape) ! {\n")
+	if direct {
+		push(src, "\tx := ${first}\n\tl0 := t.lit\n${rest}")
+	} else {
+		push(src, "\ts := ${first}\n\tl0 := \"x\"\n\tls := t.lit\n${rest}\tx := ${b.alias}(s${more})${tb}\n")
+		push(src, "\tif t.show { t.pre = \"\${t.pre}\\tx := ${b.name}(\${ls}${lits})${tb}\\n\" }\n")
+	}
+	push(src, "\tif x != x { fail \"nan\" }\n\tkept := \"\${x}\"\n")
+	push(src, "\tif t.show { t.lit = \"assert ${b.name}(${a.name}(\${l0}${lits})${ta}${lits})${tb} == \${l0}\" }\n")
+	push(src, "\ty := ${a.alias}(x${more})${ta}\n")
+	if b.f.fallible {
+		push(src, "\tz := ${b.alias}(y${more}) catch e { fail \"pair: ${b.name} refuses what ${a.name} gives: \${e}\" }\n")
+	} else {
+		push(src, "\tz := ${b.alias}(y${more})\n")
+	}
+	push(src, "\tif \"\${z}\" != kept { fail \"pair: ${b.name}(${a.name}(x)) is not x: \${__pb_short(\"\${z}\")}\" }\n}\n")
+	return str(src)
+}

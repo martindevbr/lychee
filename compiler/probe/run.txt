@@ -1,0 +1,547 @@
+// The part of a program made by `lychee probe` that is the same for all: inputs are read from a list
+// of choices, runs are steered by the statements that they reach, and what stops is made small.
+
+struct PbTape {
+	// The choices; those that a run asks for beyond them are 0, or drawn when `grow` is set.
+	at []int
+	pos int
+	grow bool
+	// The place of the generator of random numbers, which is not that of random().
+	seed int
+	// Write the literals too.
+	show bool
+	lit str
+	// Statements in front of the call.
+	pre str
+	names int
+	depth int
+	// The function itself is running, not one that makes its arguments.
+	calls bool
+	// The largest number and other values of this input, for "the same again".
+	big int
+	odd bool
+	// A value was put together from fields though functions make its type.
+	raw bool
+	ints []int
+	strs []str
+	job PbJob
+	plain bool
+}
+
+struct PbJob {
+	name str
+	run fn(PbTape) !
+	// What the function and those it calls compare with.
+	ints []int
+	strs []str
+	floats []float
+	chars []byte
+	// Asserts that it starts with: "file:line".
+	needs []str
+	fixed bool
+}
+
+fn __pb_draw(t PbTape) int {
+	x := t.seed
+	x = x ^ (x << 13)
+	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
+	x = x ^ (x << 17)
+	t.seed = x
+	return (__wmul(x, 2685821657736338717) >> 1) & 0x7FFFFFFFFFFFFFFF
+}
+
+// A choice from 0 to n - 1. What it came to is what stays in the list, so small numbers mean simple values.
+fn __pb_pick(t PbTape, n int) !int {
+	v := 0
+	if t.pos < len(t.at) {
+		v = t.at[t.pos] % n
+		t.at[t.pos] = v
+	} else {
+		if t.grow { v = __pb_draw(t) % n }
+		append(t.at, v)
+	}
+	t.pos += 1
+	if t.pos > 4000 { fail "too long" }
+	return v
+}
+
+fn __pb_note(t PbTape, v int) int {
+	if v > t.big { t.big = v }
+	if v < 0 && v != -9223372036854775807 - 1 && -v > t.big { t.big = -v }
+	if v == -9223372036854775807 - 1 { t.big = 9223372036854775807 }
+	append(t.ints, v)
+	if t.show { t.lit = "${v}" }
+	return v
+}
+
+fn __pb_int(t PbTape) !int {
+	if t.plain {
+		v := __pb_pick(t, 9223372036854775807)?
+		if __pb_pick(t, 2)? == 1 { v = -v }
+		return __pb_note(t, v)
+	}
+	k := __pb_pick(t, 20)?
+	if k < 6 { return __pb_note(t, __pb_pick(t, 10)?) }
+	if k == 6 { return __pb_note(t, -1 - __pb_pick(t, 10)?) }
+	if k < 10 { return __pb_note(t, __pb_pick(t, 100)?) }
+	if k < 12 {
+		if len(t.ints) == 0 { return __pb_note(t, 0) }
+		return __pb_note(t, __wadd(t.ints[__pb_pick(t, len(t.ints))?], [0, 1, -1][__pb_pick(t, 3)?]))
+	}
+	if k < 15 {
+		if len(t.job.ints) == 0 { return __pb_note(t, 1) }
+		return __pb_note(t, __wadd(t.job.ints[__pb_pick(t, len(t.job.ints))?], [0, 1, -1][__pb_pick(t, 3)?]))
+	}
+	if k == 15 { return __pb_note(t, __wadd(1 << __pb_pick(t, 63)?, [0, 1, -1][__pb_pick(t, 3)?])) }
+	if k == 16 { return __pb_note(t, [9223372036854775807, -9223372036854775807 - 1, 9223372036854775806, 2147483647, -2147483648, 4294967296, 255, 256][__pb_pick(t, 8)?]) }
+	if k == 17 { return __pb_note(t, __pb_pick(t, 10000)?) }
+	if k == 18 { return __pb_note(t, -__pb_pick(t, 10000)?) }
+	return __pb_note(t, __pb_pick(t, 9223372036854775807)?)
+}
+
+fn __pb_byte(t PbTape) !byte {
+	v := 0
+	if __pb_pick(t, 2)? == 0 { v = __pb_char(t)? } else { v = __pb_pick(t, 256)? }
+	if t.show { t.lit = "${v}" }
+	return byte(v)
+}
+
+fn __pb_bool(t PbTape) !bool {
+	v := __pb_pick(t, 2)? == 1
+	if t.show { t.lit = "${v}" }
+	return v
+}
+
+fn __pb_float(t PbTape) !float {
+	k := __pb_pick(t, 12)?
+	v := 0.0
+	if t.plain { k = 11 }
+	if k < 4 {
+		v = float(__pb_pick(t, 10)?)
+	} else if k < 6 {
+		v = float(__pb_pick(t, 400)?) / 4.0
+	} else if k < 8 {
+		v = -float(__pb_pick(t, 400)?) / 4.0
+	} else if k == 8 {
+		if len(t.job.floats) > 0 { v = t.job.floats[__pb_pick(t, len(t.job.floats))?] }
+	} else if k == 9 {
+		v = float(__pb_int(t)?)
+	} else if k == 10 {
+		i := __pb_pick(t, 7)?
+		v = [0.1, 1.0e-300, 1.0e300, -1.0e300, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0][i]
+		if i > 0 { t.odd = true }
+	} else {
+		v = (float(__pb_pick(t, 2000001)?) - 1000000.0) / 1000.0
+	}
+	if t.show {
+		t.lit = "${v}"
+		if v != v { t.lit = "0.0 / 0.0" }
+		if v == 1.0 / 0.0 { t.lit = "1.0 / 0.0" }
+		if v == -1.0 / 0.0 { t.lit = "-1.0 / 0.0" }
+	}
+	return v
+}
+
+// A character that matters to the function, or one that matters to many.
+fn __pb_char(t PbTape) !int {
+	n := len(t.job.chars)
+	if n > 0 && __pb_pick(t, 2)? == 0 { return int(t.job.chars[__pb_pick(t, n)?]) }
+	return int(" ,.:;-+/\\\"'()[]{}<>=&%#_|*?!@\n\t\r$^~"[__pb_pick(t, 36)?])
+}
+
+fn __pb_text(t PbTape) !str {
+	out := []
+	if t.plain {
+		while __pb_pick(t, 8)? != 0 { append(out, byte(32 + __pb_pick(t, 95)?)) }
+		return str(out)
+	}
+	while __pb_pick(t, 5)? != 0 {
+		k := __pb_pick(t, 16)?
+		if k < 3 {
+			append(out, byte(97 + __pb_pick(t, 3)?))
+		} else if k < 5 {
+			append(out, byte(48 + __pb_pick(t, 10)?))
+		} else if k < 9 {
+			append(out, byte(__pb_char(t)?))
+		} else if k < 12 {
+			// One of the texts, or of the numbers written out.
+			n := len(t.job.strs) + len(t.job.ints)
+			if n > 0 {
+				i := __pb_pick(t, n)?
+				if i < len(t.job.strs) { push(out, t.job.strs[i]) } else { push(out, "${t.job.ints[i - len(t.job.strs)]}") }
+			}
+		} else if k == 12 {
+			show := t.show
+			big := t.big
+			t.show = false
+			push(out, "${__pb_int(t)?}")
+			t.show = show
+			t.big = big
+		} else if k == 13 {
+			if len(t.strs) > 0 { push(out, t.strs[__pb_pick(t, len(t.strs))?]) }
+		} else if k == 14 {
+			push(out, ["A", "Z", "\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80", "\r\n", "\x00", "\x7f", "\xff", "\xc3"][__pb_pick(t, 10)?])
+		} else {
+			// A long one.
+			n := [1, 2, 3, 7, 20, 70][__pb_pick(t, 6)?]
+			if len(out) * n < 3000 { push(out, repeat(str(out), n)) }
+		}
+	}
+	return str(out)
+}
+
+fn __pb_str(t PbTape) !str {
+	s := __pb_text(t)?
+	append(t.strs, s)
+	append(t.ints, len(s))
+	if t.show { t.lit = __pb_quote(s) }
+	return s
+}
+
+fn __pb_bytes(t PbTape) ![]byte {
+	s := __pb_text(t)?
+	append(t.ints, len(s))
+	if t.show { t.lit = "bytes(${__pb_quote(s)})" }
+	return bytes(s)
+}
+
+// A text as a literal. What is valid UTF-8 and can be seen stays as it is.
+fn __pb_quote(s str) str {
+	out := []
+	push(out, "\"")
+	i := 0
+	while i < len(s) {
+		c := s[i]
+		n := 0
+		if c >= 0xC3 && c < 0xE0 { n = 1 }
+		if c > 0xE0 && c < 0xED { n = 2 }
+		if c > 0xF0 && c < 0xF4 { n = 3 }
+		whole := n > 0 && i + n < len(s)
+		if whole {
+			for k in 1..n + 1 { if s[i + k] & 0xC0 != 0x80 { whole = false } }
+		}
+		if whole {
+			push(out, s[i..i + n + 1])
+			i += n + 1
+			continue
+		}
+		if c == '"' || c == '\\' || c == '$' {
+			push(out, "\\")
+			append(out, c)
+		} else if c == '\n' {
+			push(out, "\\n")
+		} else if c == '\t' {
+			push(out, "\\t")
+		} else if c == '\r' {
+			push(out, "\\r")
+		} else if c < 32 || c > 126 {
+			h := "0123456789abcdef"
+			push(out, "\\x")
+			append(out, h[c >> 4])
+			append(out, h[c & 15])
+		} else {
+			append(out, c)
+		}
+		i += 1
+	}
+	push(out, "\"")
+	return str(out)
+}
+
+// How many elements more: 0 ends a list.
+fn __pb_more(t PbTape) !bool {
+	if t.depth > 5 { return false }
+	return __pb_pick(t, 5)? != 0
+}
+
+fn __pb_in(t PbTape) ! {
+	t.depth += 1
+	if t.depth > 14 { fail "too deep" }
+}
+
+fn __pb_name(t PbTape, stem str) str {
+	t.names += 1
+	if t.names == 1 { return stem }
+	return "${stem}${t.names}"
+}
+
+// ---- what ran ----
+
+// 24 bytes: the statements run, and the most that may; then a byte for each statement.
+fn __pb_map() str { return "" }
+
+fn __pb_hit(k int) {
+	p := __buf(__addr(__pb_map()))
+	c := __ldb(p + 24 + k)
+	if c < 255 { __stb(p + 24 + k, c + 1) }
+	n := __ld(p) + 1
+	__st(p, n)
+	if n > __ld(p + 8) {
+		__st(p + 8, 9223372036854775807)
+		__trap("no end", "")
+	}
+}
+
+// A turn of a loop of the library.
+fn __pb_turn(k int) {
+	p := __buf(__addr(__pb_map()))
+	n := __ld(p) + 1
+	__st(p, n)
+	if n > __ld(p + 8) {
+		__st(p + 8, 9223372036854775807)
+		__trap("no end", "")
+	}
+}
+
+fn __pb_bucket(n int) int {
+	if n < 4 { return [0, 1, 2, 4][n] }
+	if n < 8 { return 8 }
+	if n < 16 { return 16 }
+	if n < 32 { return 32 }
+	if n < 128 { return 64 }
+	return 128
+}
+
+// ---- running ----
+
+struct PbState {
+	t PbTape
+	job PbJob
+	// What has been seen of each statement.
+	seen []byte
+	pool [][]int
+	runs int
+	last_new int
+	steps int
+	// The keys of the failures found, and what the last run said.
+	found []str
+	said str
+}
+
+// 0 it ran, 1 the input does not count, 2 it stopped, with the report in s.said; 3 it ran and is new.
+fn __pb_once(s PbState, at []int, grow bool, show bool) int {
+	p := __buf(__addr(__pb_map()))
+	n := len(__pb_map()) - 24
+	__fill(p + 24, n, 0)
+	__st(p, 0)
+	__st(p + 8, s.steps)
+	t := PbTape{at: at, grow: grow, seed: s.t.seed, show: show, job: s.job, plain: s.t.plain}
+	s.t = t
+	s.runs += 1
+	random_seed(1)
+	run := s.job.run
+	out := 0
+	attempt(() => run(t)) catch e {
+		out = 1
+		s.said = e
+	}
+	__st(p + 8, 9223372036854775807)
+	while len(t.at) > t.pos { remove(t.at, len(t.at) - 1) }
+	if out == 1 {
+		if starts_with(s.said, "pair: ") { return 2 }
+		if !starts_with(s.said, "trap: ") || !t.calls || __pb_allowed(s) { return 1 }
+		return 2
+	}
+	if t.plain { return 0 }
+	for k in 0..n {
+		c := __ldb(p + 24 + k)
+		if c == 0 { continue }
+		b := __pb_bucket(c)
+		if int(s.seen[k]) & b == 0 {
+			s.seen[k] = byte(int(s.seen[k]) | b)
+			out = 3
+		}
+	}
+	return out
+}
+
+// Whether the report is that of an assert with which the function itself says what it needs, or of exit().
+fn __pb_allowed(s PbState) bool {
+	if starts_with(s.said, "trap: exit ") { return true }
+	if !starts_with(s.said, "trap: assert failed") { return false }
+	calls := split(s.said, "\n")
+	// The function that made the arguments does not count, and neither does one called deeper.
+	for w in s.job.needs {
+		if len(calls) > 1 && ends_with(calls[1], "(${w})") && (len(calls) < 3 || !contains(calls[2..], calls[1])) { return !__pb_inner(calls, s.job.name) }
+	}
+	return false
+}
+
+fn __pb_inner(calls []str, name str) bool {
+	n := 0
+	for c in calls[1..] { if starts_with(c, "  at ${name} (") { n += 1 } }
+	return n > 1
+}
+
+// What tells one failure from another: what happened, and the innermost line of the files probed.
+fn __pb_key(said str) str {
+	rows := split(said, "\n")
+	what := split(rows[0], " at ")[0]
+	if starts_with(what, "trap: assert failed") { what = "trap: assert failed" }
+	for r in rows[1..] {
+		for f in __pb_files() { if contains(r, "(${f}:") { return "${what}|${trim(r)}" } }
+	}
+	return "${what}|${rows[0]}"
+}
+
+fn __pb_change(s PbState, from []int) []int {
+	t := s.t
+	a := from[..]
+	for _ in 0..1 + __pb_draw(t) % 4 {
+		n := len(a)
+		k := __pb_draw(t) % 8
+		if n == 0 { k = 7 }
+		if k < 2 {
+			a[__pb_draw(t) % n] = __pb_draw(t) % 64
+		} else if k == 2 {
+			a[__pb_draw(t) % n] = __pb_draw(t)
+		} else if k == 3 {
+			i := __pb_draw(t) % n
+			a[i] = max(0, a[i] + __pb_draw(t) % 5 - 2)
+		} else if k == 4 {
+			i := __pb_draw(t) % n
+			j := min(n, i + 1 + __pb_draw(t) % 6)
+			a = __pb_join(a[..i], a[j..])
+		} else if k == 5 {
+			// A part twice.
+			i := __pb_draw(t) % n
+			j := min(n, i + 1 + __pb_draw(t) % 8)
+			a = __pb_join(a[..j], a[i..])
+		} else if k == 6 {
+			// A part of another input.
+			b := s.pool[__pb_draw(t) % len(s.pool)]
+			if len(b) == 0 { continue }
+			i := __pb_draw(t) % len(b)
+			j := min(len(b), i + 1 + __pb_draw(t) % 12)
+			m := __pb_draw(t) % n
+			a = __pb_join(__pb_join(a[..m], b[i..j]), a[m..])
+		} else {
+			i := 0
+			if n > 0 { i = __pb_draw(t) % n }
+			a = __pb_join(__pb_join(a[..i], [__pb_draw(t) % 64]), a[i..])
+		}
+	}
+	return a[..min(len(a), 3000)]
+}
+
+fn __pb_join(a []int, b []int) []int {
+	c := a[..]
+	append(c, b...)
+	return c
+}
+
+fn __pb_less(a []int, b []int) bool {
+	if len(a) != len(b) { return len(a) < len(b) }
+	for i, x in a { if x != b[i] { return x < b[i] } }
+	return false
+}
+
+// The smallest input found that stops at the same place: parts are left out and numbers made smaller
+// until nothing helps any more.
+fn __pb_smaller(s PbState, at []int, key str, until int) []int {
+	best := at
+	again := true
+	while again && __os_ticks() < until {
+		again = false
+		size := 16
+		while size > 0 {
+			i := len(best) - size
+			while i >= 0 && __os_ticks() < until {
+				if i + size <= len(best) {
+					c := __pb_join(best[..i], best[i + size..])
+					got := __pb_try(s, c, key)
+					// An element less, where a list had said that one follows.
+					if len(got) == 0 && i > 0 && best[i - 1] > 0 {
+						c[i - 1] -= 1
+						got = __pb_try(s, c, key)
+					}
+					if len(got) > 0 && __pb_less(got[0], best) {
+						best = got[0]
+						again = true
+					}
+				}
+				i -= 1
+			}
+			size /= 2
+		}
+		k := 0
+		while k < len(best) && __os_ticks() < until {
+			lo := 0
+			// Halves the way to the smallest that still stops.
+			while k < len(best) && lo < best[k] {
+				c := best[..]
+				mid := lo + (best[k] - lo) / 2
+				if lo == 0 && best[k] < 8 { mid = lo }
+				c[k] = mid
+				got := __pb_try(s, c, key)
+				if len(got) > 0 && __pb_less(got[0], best) {
+					best = got[0]
+					again = true
+				} else {
+					lo = mid + 1
+				}
+			}
+			k += 1
+		}
+	}
+	return best
+}
+
+fn __pb_try(s PbState, at []int, key str) [][]int {
+	if __pb_once(s, at[..], false, false) == 2 && starts_with(key, __pb_key(s.said)) && (!s.t.raw || ends_with(key, "|raw")) { return [s.t.at] }
+	return [][]int{}
+}
+
+fn __pb_say(text str) { __os_write(1, __buf(__addr(text)), len(text)) }
+
+// Looks for inputs that stop one function, for `ms` milliseconds.
+fn __pb_probe(number int, job PbJob, ms int, seed int, plain bool) {
+	t := PbTape{seed: seed * 7919 + 88172645463325252, plain: plain, job: job}
+	s := PbState{t: t, job: job, seen: make([]byte, max(0, len(__pb_map()) - 24)), pool: [], steps: 2000000, found: [], said: ""}
+	start := __os_ticks()
+	until := start + ms
+	counted := 0
+	first := 0
+	while true {
+		if s.runs & 15 == 0 && __os_ticks() >= until { break }
+		var at []int = []
+		grow := s.runs > 0
+		if !plain && len(s.pool) > 0 && __pb_draw(s.t) % 5 != 0 {
+			at = __pb_change(s, s.pool[__pb_draw(s.t) % len(s.pool)])
+			grow = __pb_draw(s.t) % 2 == 0
+		}
+		got := __pb_once(s, at, grow, false)
+		at = s.t.at
+		if got != 1 { counted += 1 }
+		if got == 3 {
+			append(s.pool, at)
+			if len(s.pool) > 400 { remove(s.pool, __pb_draw(s.t) % 400) }
+			s.last_new = s.runs
+		}
+		if got == 2 {
+			key := __pb_key(s.said)
+			if s.t.raw { key = "${key}|raw" }
+			if !contains(s.found, key) {
+				append(s.found, key)
+				if first == 0 { first = max(1, __os_ticks() - start) }
+				seed_now := s.t.seed
+				at = __pb_smaller(s, at, key, __os_ticks() + 1500)
+				__pb_once(s, at[..], false, true)
+				big := s.t.big
+				if s.t.odd { big = 9223372036854775807 }
+				__pb_say("\x1e${number}\x1f${key}\x1f${s.said}\x1f${s.t.pre}\x1f${s.t.lit}\x1f${big}\x1f${__os_ticks() - start}")
+				s.t.seed = seed_now
+				s.last_new = s.runs
+			}
+			if len(s.found) >= 6 { break }
+		}
+		if job.fixed && s.runs > 0 { break }
+		if s.runs - s.last_new > max(300000, 30 * s.last_new) && !plain { break }
+		if counted == 0 && s.runs > 20000 { break }
+		// What the abandoned runs held is never freed.
+		if live_objects() > 6000000 { break }
+	}
+	reached := 0
+	for b in s.seen { if b != 0 { reached += 1 } }
+	__pb_say("\x1e${number}\x1fdone\x1f${s.runs}\x1f${counted}\x1f${reached}\x1f${__os_ticks() - start}\x1f${first}")
+}
