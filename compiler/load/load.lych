@@ -33,6 +33,7 @@ const S3 = 256
 
 struct Loader {
 	prog check.Program
+	mode int
 	// standard modules and imported files already loaded
 	seen []str
 	// names of the test blocks, in order
@@ -325,7 +326,7 @@ fn ld_import(l Loader, path str, from str, pos int, dir str, aliased bool) int {
 				diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2
 			}
-			if !ld_add(l, key, src, true, "") { return -2 }
+			if !ld_add(l, key, changed(l.mode, file, src), true, "") { return -2 }
 		}
 		return -1
 	}
@@ -447,7 +448,7 @@ fn ld_start(std_dir str, mode int) Loader {
 fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, embeds: {}, library: (n, type) => module_with(std_dir, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := Loader{prog: prog, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}}
+	l := Loader{prog: prog, mode: mode, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept, given: {}, given_names: {}}
 	base := ld_base(l.target)
 	append(base, added(mode, l.target)...)
 	l.main_file = len(base)

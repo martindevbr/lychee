@@ -164,6 +164,16 @@ test "an edited program gets what came from outside then" {
 	delete_file(path)?
 }
 
+test "the library does not ask what the processor can" {
+	// Where a file of it has changed so that load.changed finds its place no more, it is empty.
+	r := load.load_source("t.lych", "import \"std/tls13\"\nfn main() { }\n", load.BUILD + load.LINUX + load.REPLAY, "")
+	assert len(r.diags) == 0
+	for k, name in r.prog.files {
+		if name == "std/tls13_handshake" { assert len(r.prog.texts[k]) > 10000 && !contains(r.prog.texts[k], "__cpu()") }
+	}
+	assert contains(r.prog.files, "std/tls13_handshake")
+}
+
 // A recording by hand: what a recorder writes for a program without output.
 fn small() []byte {
 	src := "fn main() {\n\tprintln(time_ms())\n}\n"

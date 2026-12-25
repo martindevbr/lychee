@@ -95,7 +95,12 @@ fn _repeated(name str) []str {
 	if name == "prelude_channels" { return ["\tif __os_cpus() > 1 { __looks = 64 }\n", ""] }
 	// Vector instructions for floats round otherwise than the plain code, which the interpreter runs.
 	if name == "prelude_threads" { return ["= __cpu_crypto() | 16", "= __cpu_crypto() & -33 | 16"] }
-	if name == "tls13_handshake" { return ["__cpu() & 1 == 0", "false"] }
+	if name == "tls13_handshake" {
+		// A ticket names its site by an address: here by its place in the list.
+		head := "fn __ts_ticket_new(s TlsServer) {\n"
+		place := "fn __ts_place(site int) int {\n\tn := 0\n\tk := __ld(__proc_block() + 2216)\n\twhile k != 0 && k != site {\n\t\tk = __ld(k)\n\t\tn += 1\n\t}\n\treturn n\n}\n\n"
+		return ["__cpu() & 1 == 0", "false", head, "${place}${head}", "put(plain, s.site, 8)", "put(plain, __ts_place(s.site), 8)", "p + 40) != site {", "p + 40) != __ts_place(site) {"]
+	}
 	if name == "prelude_maps" { return [" ^ __hp ^ (__sp() << 20)", ""] }
 	if name == "os_linux" {
 		head := "fn __os_share(f fn(int), jobs int, step int, count int) {\n"
