@@ -56,7 +56,7 @@ fn board() [][]int {
 
 fn functions(p back.Prog, h riscv.Host, out []riscv.Code, at []int, listing []str, want bool) {
 	index := p.cx.index
-	open := make([]int, 0)
+	open := []
 	for n in index {
 		if starts_with(n, "__chip_") && !contains(riscv.word_calls(), n) { append(open, index[n]) }
 	}
@@ -85,7 +85,7 @@ fn functions(p back.Prog, h riscv.Host, out []riscv.Code, at []int, listing []st
 }
 
 fn homes(al riscv.Alloc) []str {
-	out := make([]str, 0)
+	out := []
 	for v, l in al.loc {
 		if v == 0 { append(out, "0") } else if v < 32 { append(out, "a${v & 15}") } else if l >= riscv.SLOT { append(out, "[${l - riscv.SLOT}]") } else { append(out, "a${l & 15}") }
 	}
@@ -101,7 +101,7 @@ fn vectors(a riscv.Code, b riscv.Code) riscv.Code {
 		append(a.fixes, f)
 	}
 	push(a.bytes, str(b.bytes))
-	for l in b.lits { append(a.lits, l) }
+	append(a.lits, b.lits...)
 	return a
 }
 
@@ -136,7 +136,7 @@ fn layout(codes []riscv.Code, from int, base int, vector int) Places {
 	for k, c in codes {
 		if size + len(c.bytes) > CLUSTER && (k == 0 || size > 0) {
 			append(x.pools, [])
-			append(x.known, make(map[int]int))
+			append(x.known, {})
 			size = 0
 		}
 		size += len(c.bytes)
@@ -206,7 +206,7 @@ fn generate(p back.Prog, args []str, want bool, ram bool) riscv.Image {
 	assert ovf < len(g.static_at)
 	types_at := riscv.begin(g, args)
 	h := riscv.Host{static_addr: n => riscv.static(g, n), global_at: n => riscv.rv_global(g, n), message: n => riscv.message(g, n)}
-	codes := make([]riscv.Code, 0)
+	codes := []
 	at := make([]int, len(p.funcs), -1)
 	functions(p, h, codes, at, img.listing, want)
 	first := len(codes)
@@ -287,7 +287,7 @@ fn direct_boot(out []byte, entry int) {
 	riscv.set_word(out, 8, entry)
 	riscv.set_word(out, HOLE, riscv.MAGIC)
 	riscv.set_word(out, HOLE + 4, riscv.MAGIC)
-	code := make([]byte, 0)
+	code := []
 	put(code, l32r(2, HOLE + 8 - 8))
 	put(code, jx(2))
 	for k, b in code { out[HOLE + 8 + k] = b }

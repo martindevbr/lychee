@@ -102,7 +102,7 @@ test "depot" {
 
 ## What may differ from what you expect
 
-- `x := 1` declares, `x = 2` assigns; one statement per line. There are no ternaries, tuples, `a, b = b, a`, default arguments, globals, `try`, or methods inside structs (`x.f()` calls the function `f(x)`). `if` and `match` give no value. `match` takes enums only: `else if` for text and numbers. `A(n) | B(n) { }` is one arm for two variants.
+- `x := 1` declares, `x = 2` assigns; one statement per line. There are no ternaries, tuples, `a, b = b, a`, default arguments, globals, `try`, or methods inside structs (`x.f()` calls the function `f(x)`). `if` and `match` give no value. `match` takes enums, int, byte and str: `A(n) | B(n) { }`, `"a" | "b" { }`. Parameters and fields: `a, b int`.
 - Loops: `for x in xs`, `for i, x in xs`, `for k, v in m`, `for i in 0..n` (without n, no step), `while c`, `while line := read_line()`.
 - `if v := m[k] { } else { }` for a key or any `?T`. `x or y` gives a default; also `or return z`, `or continue`, `or fail "message"`. It takes in all that follows: `(m[k] or 0) + 1`.
 - These stop the program: `m[k]` without the key, also in `m[k] += 1` and `append(m[k], v)` (before it `if !has(m, k) { m[k] = [] }`); an index or slice out of range, so no `xs[-1]`, and `s[..min(9, len(s))]`; int overflow; division by zero.

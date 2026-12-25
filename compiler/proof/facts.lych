@@ -22,7 +22,7 @@ struct Facts {
 
 fn facts(f ir.Func, inside []bool, head int) Facts {
 	n := len(f.blocks)
-	x := Facts{f: f, inside: inside, head: head, writes: make([]int, f.nv), at_block: make([]int, f.nv, -1), at_inst: make([]int, f.nv, -1), first: make(map[int]int)}
+	x := Facts{f: f, inside: inside, head: head, writes: make([]int, f.nv), at_block: make([]int, f.nv, -1), at_inst: make([]int, f.nv, -1), first: {}}
 	for p in f.params { x.writes[p] += 1 }
 	for _ in 0..n { append(x.preds, []) }
 	ways := make([]int, 0)
@@ -38,7 +38,7 @@ fn facts(f ir.Func, inside []bool, head int) Facts {
 		b := pop(work)
 		if leads[b] || inside[b] { continue }
 		leads[b] = true
-		for p in x.preds[b] { append(work, p) }
+		append(work, x.preds[b]...)
 	}
 	for b, blk in f.blocks {
 		if !leads[b] { continue }
@@ -77,7 +77,7 @@ fn pop(xs []int) int {
 
 // The blocks without which the head cannot be reached: each one near above it is left out in turn.
 fn _before(x Facts) []int {
-	out := make([]int, 0)
+	out := []
 	b := x.head
 	for _ in 0..60 {
 		// The next one up is the first block that all ways back from b meet in.
@@ -97,7 +97,7 @@ fn _meets(x Facts, b int) int {
 	// Candidates are those above the first of them.
 	seen := make([]bool, len(x.f.blocks))
 	work := outer[..]
-	order := make([]int, 0)
+	order := []
 	next := 0
 	while next < len(work) {
 		at := work[next]
@@ -106,7 +106,7 @@ fn _meets(x Facts, b int) int {
 		seen[at] = true
 		append(order, at)
 		if len(order) > 80 { return -1 }
-		for p in x.preds[at] { append(work, p) }
+		append(work, x.preds[at]...)
 	}
 	for c in order {
 		if _all_through(x, b, c, outer) { return c }
@@ -123,7 +123,7 @@ fn _all_through(x Facts, b int, c int, outer []int) bool {
 		if at == c || at == b || seen[at] { continue }
 		if at == 0 { return false }
 		seen[at] = true
-		for p in x.preds[at] { append(work, p) }
+		append(work, x.preds[at]...)
 	}
 	return true
 }
@@ -149,7 +149,7 @@ struct Known {
 
 // What the tests and traps on the way say, of registers that are written once outside of the loop.
 fn known(x Facts) []Known {
-	out := make([]Known, 0)
+	out := []
 	next := x.head
 	for b in x.before {
 		insts := x.f.blocks[b].insts
@@ -189,7 +189,7 @@ fn _leads(x Facts, to int, next int, b int) bool {
 		if at == to || seen[at] { continue }
 		if at == b { return false }
 		seen[at] = true
-		for p in x.preds[at] { append(work, p) }
+		append(work, x.preds[at]...)
 	}
 	return true
 }

@@ -104,7 +104,7 @@ fn exports_has(c Ck, g int, name str, n str) bool {
 
 fn ambiguous(c Ck, name str, cands []str, pos int) {
 	links := c.m.fscopes[c.file].links
-	paths := make([]str, 0)
+	paths := []
 	for n in cands {
 		p := ""
 		found := false
@@ -127,8 +127,7 @@ fn ambiguous(c Ck, name str, cands []str, pos int) {
 	last := ""
 	if len(paths) > 0 { last = paths[len(paths) - 1] }
 	a := alias_for(last)
-	quoted := make([]str, 0)
-	for p in paths { append(quoted, "\"${p}\"") }
+	quoted := map(paths, p => "\"${p}\"")
 	error(c, pos, "E015", "'${name}' is defined in ${join(quoted, " and ")}", "import one of them with a name: `import \"${last}\" as ${a}`, then write `${a}.${name}`")
 }
 
@@ -185,7 +184,7 @@ fn unknown(c Ck, pos int, code str, what str, name str, fix str) {
 // Which of the library's and the program's names, given by their internal names, this file can
 // write as they are.
 fn seen_names(c Ck, names []str) []str {
-	out := make([]str, 0)
+	out := []
 	for n in names {
 		w := plain(n)
 		match seen(c, w, c.file) {
@@ -215,7 +214,7 @@ fn alias_file(c Ck, a str) int {
 
 // The internal name of `a.name`, where alias a names file g; "" after an error.
 fn ck_member(c Ck, a str, g int, name str, pos int) str {
-	found := make([]str, 0)
+	found := []
 	if g < len(c.m.exports) && has(c.m.exports[g], name) { found = c.m.exports[g][name] }
 	if len(found) == 1 { return found[0] }
 	label := file_label(c, c.file, g)
@@ -231,7 +230,7 @@ fn ck_member(c Ck, a str, g int, name str, pos int) str {
 			}
 		}
 	}
-	cands := make([]str, 0)
+	cands := []
 	if g < len(c.m.exports) { cands = keys(c.m.exports[g]) }
 	s := nearest(name, cands)
 	fix := "`lychee summary ${label}` lists its public names"
@@ -275,8 +274,7 @@ fn tr(c Ck, t syntax.Type, pos int, tps []str) syntax.Type {
 			return syntax.TyName(x)
 		}
 		TyGen(n, args) {
-			out := make([]syntax.Type, 0)
-			for a in args { append(out, tr(c, a, pos, tps)) }
+			out := map(args, a => tr(c, a, pos, tps))
 			x := type_name(c, n, pos, "type")
 			if x == "" { return syntax.TyName("?") }
 			return syntax.TyGen(x, out)
@@ -289,8 +287,7 @@ fn tr(c Ck, t syntax.Type, pos int, tps []str) syntax.Type {
 			return syntax.TyMap(kt, tr(c, v, pos, tps))
 		}
 		TyFn(ps, r, fl) {
-			out := make([]syntax.Type, 0)
-			for p in ps { append(out, tr(c, p, pos, tps)) }
+			out := map(ps, p => tr(c, p, pos, tps))
 			return syntax.TyFn(out, tr(c, r, pos, tps), fl)
 		}
 		TyVoid { return t }
@@ -331,11 +328,11 @@ fn alias_for(path str) str {
 	s := ""
 	for b in bytes(last) {
 		if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' {
-			s = s + chr(b)
+			s += chr(b)
 		} else if b >= 'A' && b <= 'Z' {
-			s = s + chr(b + 32)
+			s += chr(b + 32)
 		} else {
-			s = s + "_"
+			s += "_"
 		}
 	}
 	if s == "" || (s[0] >= '0' && s[0] <= '9') { s = "m" + s }
@@ -350,7 +347,7 @@ fn rel_path(from str, to str) str {
 	k := 0
 	while k < nd && k + 1 < len(b) && a[k] == b[k] { k += 1 }
 	if k == 0 && (starts_with(to, "/") || contains(to, ":")) { return to }
-	out := make([]str, 0)
+	out := []
 	for j in 0..nd - k { append(out, "..") }
 	for j in k..len(b) { append(out, b[j]) }
 	return join(out, "/")
@@ -367,10 +364,10 @@ fn has_type(c Ck, n str) bool {
 // ---- did you mean ----
 
 fn distance(a str, b str) int {
-	prev := make([]int, 0)
+	prev := []
 	for j in 0..len(b) + 1 { append(prev, j) }
 	for i in 1..len(a) + 1 {
-		cur := make([]int, 0)
+		cur := []
 		append(cur, i)
 		for j in 1..len(b) + 1 {
 			sub := prev[j - 1]

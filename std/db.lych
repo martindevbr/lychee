@@ -216,7 +216,7 @@ struct Query {
 
 // A row from pairs of names and values: db_fields(["title", t, "done", "0"]).
 fn db_fields(pairs []str) map[str]str {
-	m := make(map[str]str)
+	m := {}
 	i := 0
 	while i + 1 < len(pairs) {
 		m[pairs[i]] = pairs[i + 1]
@@ -239,7 +239,7 @@ fn db_open(path str) !Db {
 		__os_close(fd)
 		fail "db: cannot open ${path}-wal: ${why}"
 	}
-	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), pend: make([]str, 0), seqs: make(map[str]int), over: make(map[str]str), room: max(__os_memory() / 98304, __DB_DIRTY), slots: make([]int, 0), sums: make([]int, 0), marks: make([]int, 0), slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
+	db := Db{path: path, fd: fd, wal: wal, nodes: [], dirty: [], snap: [0, 0, 0, 0], fblocks: [], fpage: [], fslot: [], fref: [], idx: {}, pend: [], seqs: {}, over: {}, room: max(__os_memory() / 98304, __DB_DIRTY), slots: [], sums: [], marks: [], slot: make([]byte, 4104), page: make([]byte, 4096), open: true, most: __DB_FRAMES, drops: __db_drops}
 	__db_share_new(db)
 	__db_known(db)
 	__db_take(db)
@@ -334,7 +334,7 @@ fn __db_drop(db Db) {
 			db.nodes[p] = none
 		}
 	}
-	db.dirty = make([]int, 0)
+	db.dirty = []
 	// Pages that were changed, written to the log and read again are clean, but not of the file.
 	for p, k in db.slots {
 		if k != 0 && p < len(db.nodes) {

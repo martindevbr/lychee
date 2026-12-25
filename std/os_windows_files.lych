@@ -96,9 +96,9 @@ fn __os_dir(path str) ?[]str {
 	data := make([]byte, 320)
 	h := __find_first("${path}/*", data)
 	if h == -1 { return none }
-	out := make([]str, 0)
+	out := []
 	while true {
-		name := make([]byte, 0)
+		name := []
 		i := 44
 		while data[i] != 0 {
 			append(name, data[i])
@@ -449,7 +449,7 @@ fn __os_zone_name() str {
 	status := make([]int, 1)
 	n := __icu_default(wide, 128, status)
 	if n < 1 || n > 127 || (status[0] & 0xFFFFFFFF) > 0 && (status[0] & 0x80000000) == 0 { return "" }
-	out := make([]byte, 0)
+	out := []
 	for i in 0..n { append(out, wide[2 * i]) }
 	return str(out)
 }
@@ -460,7 +460,7 @@ extern "kernel32.dll" "GetTimeZoneInformationForYear" fn __zone_year(year int, z
 
 // Two bytes for each character of a name of a zone, and two zeros.
 fn __zone_wide(name str) []byte {
-	wide := make([]byte, 0)
+	wide := []
 	for c in name {
 		append(wide, c)
 		append(wide, 0)
@@ -518,7 +518,7 @@ fn __os_zone_years(name str, from int, to int) [][]int {
 	zone := make([]byte, 432)
 	key := make([]byte, 256)
 	n := __icu_windows(__zone_wide(name), len(name), key, 128, status)
-	out := make([][]int, 0)
+	out := []
 	if n < 1 || n > 127 || status[0] & 0xFFFFFFFF != 0 { return out }
 	for i in 0..2 * n { zone[172 + i] = key[i] }
 	for y in from..to + 1 {
@@ -527,7 +527,7 @@ fn __os_zone_years(name str, from int, to int) [][]int {
 		row := [-60 * (__zone_long(info, 0) + __zone_long(info, 84)), -60 * (__zone_long(info, 0) + __zone_long(info, 168))]
 		for at in [152, 68] {
 			// Year, month, weekday, day, hour, minute, second and millisecond, of two bytes.
-			f := make([]int, 0)
+			f := []
 			for i in 0..8 { append(f, info[at + 2 * i] + 256 * info[at + 2 * i + 1]) }
 			if f[0] != 0 { return [] }
 			append(row, f[1])

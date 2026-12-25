@@ -35,7 +35,7 @@ fn __db_find_rows(db Db, q Query, maps bool) DbScan {
 	want := 0
 	if q.limit > 0 { want = q.limit + from }
 	f := DbFound{}
-	scan := DbScan{q: q, found: f, maps: maps, rows: make([]map[str]str, 0), leaf: make([]byte, 4096)}
+	scan := DbScan{q: q, found: f, maps: maps, rows: [], leaf: make([]byte, 4096)}
 	in_order := __db_select_scan(db, q, scan, want)
 	if scan.direct { return scan }
 	n := len(f.ids)
@@ -44,7 +44,7 @@ fn __db_find_rows(db Db, q Query, maps bool) DbScan {
 		// Through an index the rows come in the order of its values.
 		if scan.index { sort_by(f.picked, i => f.ids[i]) }
 		if q.order != "" && q.order != "id" {
-			keys := make([]str, 0)
+			keys := []
 			for k, i in f.picked { append(keys, "${__db_enc(__db_found_field(db, f, i, q.order), 1 << 40)}${__db_be64(k)}") }
 			sort_strs(keys)
 			// Rows with equal values keep their order.

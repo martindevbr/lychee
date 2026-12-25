@@ -34,7 +34,7 @@ fn put(s Sim, p int, v int) {
 }
 
 fn _text(s Sim, p int) str {
-	out := make([]byte, 0)
+	out := []
 	k := p - s.base
 	while s.mem[k] != 0 {
 		append(out, s.mem[k])
@@ -113,7 +113,7 @@ fn _unmap(s Sim, p int, n int) int {
 // ---- threads ----
 
 fn thread(id int) Thread {
-	return Thread{id: id, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+	return Thread{id: id, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: {}}
 }
 
 fn running(s Sim) int {

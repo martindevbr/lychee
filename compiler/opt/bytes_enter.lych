@@ -99,7 +99,7 @@ fn by_enter(l ByLoop, n int) {
 		_first_turns(l, w)
 		back.x = w.loop
 	}
-	for x in l.early { append(w.insts, x) }
+	append(w.insts, l.early...)
 	for x in l.never { by_unless(w, x.sub, x.a, x.b) }
 	for k, r in l.seconds { append(w.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_SUB, d: l.ahead[k], a: ir.reg(r), b: i}) }
 	low := by_put(w, ir.IB_ADD, i, l.first_c)
@@ -119,9 +119,9 @@ fn by_enter(l ByLoop, n int) {
 	}
 	end := by_end(l, w)
 	if end != l.end { by_unless(w, ir.CC_LT, by_put(w, ir.IB_SUB, end, i), BY_LEAST) }
-	parts := make([][]ir.VecOp, 0)
+	parts := []
 	for r in 0..max(len(l.reds), 1) { append(parts, by_part(l, r)) }
-	scalars := make([]int, 0)
+	scalars := []
 	for k, s in l.scalars {
 		if contains(l.m.claims.small, k) { by_unless(w, ir.CC_UGT, s, 255) }
 	}
@@ -130,7 +130,7 @@ fn by_enter(l ByLoop, n int) {
 		if any(parts, ops => any(ops, o => o.op == ir.VP_SCALAR && o.a == k)) { x = by_put(w, ir.IB_MUL, by_put(w, ir.IB_AND, s, 255), 0x0101010101010101) }
 		append(scalars, x)
 	}
-	places := make([]int, 0)
+	places := []
 	for b in l.bases {
 		x := b.list
 		if b.inv != 0 { x = by_put(w, ir.IB_ADD, b.inv, b.list) }
@@ -140,8 +140,8 @@ fn by_enter(l ByLoop, n int) {
 	to := -1
 	for r, ops in parts {
 		args := [i, end]
-		for p in places { append(args, p) }
-		for s in scalars { append(args, s) }
+		append(args, places...)
+		append(args, scalars...)
 		out := -1
 		if r < len(l.reds) {
 			out = l.reds[r]
@@ -216,7 +216,7 @@ fn _first_turns(l ByLoop, w ByWayIn) {
 	f := l.f
 	b := by_put(w, ir.IB_ADD, ir.reg(l.at), BY_FIRST)
 	from := len(f.blocks) + 1
-	to := make([]int, 0)
+	to := []
 	next := from
 	for inside in l.inside {
 		if inside {

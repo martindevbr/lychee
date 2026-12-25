@@ -249,7 +249,7 @@ test "ints of more than 32 bits stay in registers over a loop" {
 	g.nv = 40
 	more := make([]ir.Inst, 0)
 	for k in 20..32 { append(more, ot_bin(ir.IB_XOR, 9, ot_reg(9), ot_reg(k))) }
-	for i in g.blocks[1].insts { append(more, i) }
+	append(more, g.blocks[1].insts...)
 	g.blocks[1].insts = more
 	assert !opt.hold(g, true, opt.Paths{})
 }

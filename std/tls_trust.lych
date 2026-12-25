@@ -66,7 +66,7 @@ fn __tls_own(host str) str {
 }
 
 fn __tls_own_roots(pem str) []X509Cert {
-	roots := make([]X509Cert, 0)
+	roots := []
 	for der in pem_certificates(pem) {
 		c := x509_parse(der) catch e { continue }
 		append(roots, c)
@@ -77,7 +77,7 @@ fn __tls_own_roots(pem str) []X509Cert {
 // Whether the certificates that a server showed, its own first, lead to the authority named
 // for the host: "", or what is wrong.
 fn __tls_own_check(host str, ders [][]byte) str {
-	chain := make([]X509Cert, 0)
+	chain := []
 	for der in ders {
 		c := x509_parse(der) catch e { return "the server sent a certificate that cannot be read" }
 		append(chain, c)

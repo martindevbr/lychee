@@ -99,7 +99,7 @@ struct Constants {
 }
 
 fn constants(at int) Constants {
-	return Constants{at: at, index: make(map[int]int)}
+	return Constants{at: at, index: {}}
 }
 
 fn mc_operand(cs Constants, v int) int {
@@ -113,7 +113,7 @@ fn mc_operand(cs Constants, v int) int {
 
 // The blocks of f from b on, up to those of `out`. `points` are the numbers of outcomes, or nothing.
 fn mc_code(f ir.Func, b int, out []bool, points [][]int, cs Constants) Code {
-	code := Code{f: f, blocks: map(f.blocks, _ => make([]Step, 0))}
+	code := Code{f: f, blocks: map(f.blocks, _ => [])}
 	seen := make([]bool, len(f.blocks))
 	work := [b]
 	while len(work) > 0 {
@@ -121,7 +121,7 @@ fn mc_code(f ir.Func, b int, out []bool, points [][]int, cs Constants) Code {
 		if seen[at] || out[at] { continue }
 		seen[at] = true
 		insts := f.blocks[at].insts
-		steps := make([]Step, 0)
+		steps := []
 		for k, i in insts {
 			s := _step_of(f, i, cs)
 			if len(points) > 0 { s.point = points[at][k] }

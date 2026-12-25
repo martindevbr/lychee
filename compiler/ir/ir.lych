@@ -303,8 +303,7 @@ fn ir_val(v int) str {
 }
 
 fn vals(vs []int) str {
-	parts := make([]str, 0)
-	for v in vs { append(parts, ir_val(v)) }
+	parts := map(vs, v => ir_val(v))
 	return join(parts, ", ")
 }
 
@@ -390,8 +389,7 @@ fn ir_text(i Inst, names []str) str {
 // Writes the text form of a function to out, for debugging and tests. `names` holds the
 // name of every function of the program.
 fn dump(f Func, names []str, out []byte) {
-	ps := make([]str, 0)
-	for p in f.params { append(ps, "v${p}") }
+	ps := map(f.params, p => "v${p}")
 	push(out, "fn ${f.name}(${join(ps, ", ")}) {\n")
 	for k, b in f.blocks {
 		push(out, "b${k}:")

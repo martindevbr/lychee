@@ -49,7 +49,7 @@ fn crlf(src str) bool {
 
 // The structs and enums that are on one line, by node id.
 fn fm_flat(p syntax.Parsed, src str, name str) map[int]bool {
-	at := make(map[int]int)
+	at := {}
 	for it in p.unit.items {
 		match it.k {
 			ItStruct(_, _, ms, _) {
@@ -61,7 +61,7 @@ fn fm_flat(p syntax.Parsed, src str, name str) map[int]bool {
 			else { }
 		}
 	}
-	flat := make(map[int]bool)
+	flat := {}
 	last := 0
 	toks := syntax.px_lex(src, name).toks
 	for k, t in toks {
@@ -185,7 +185,7 @@ fn fm_command(words []str, json bool) int {
 		return 0
 	}
 	if len(paths) == 0 { paths = ["."] }
-	files := make([]str, 0)
+	files := []
 	for p in paths {
 		fm_files(p, 0, files) catch e {
 			print_err("lychee: ${e}\n")

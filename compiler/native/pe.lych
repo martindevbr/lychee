@@ -146,7 +146,7 @@ fn pe_build(p Output) []byte {
 	iat_end := off
 	// The names of the functions, each after a hint of two bytes, then those of the DLLs.
 	resize(rest, iat_end)
-	hint_off := make([]int, 0)
+	hint_off := []
 	for name in p.syms {
 		append(hint_off, len(rest))
 		xm_zeros(rest, 2)
@@ -165,8 +165,7 @@ fn pe_build(p Output) []byte {
 	res_size := len(rest) - res_off
 	align8(rest)
 	reloc_off := len(rest)
-	words := make([]int, 0)
-	for at in p.data_at { append(words, rest_rva + at) }
+	words := map(p.data_at, at => rest_rva + at)
 	for at in p.code_at { append(words, rest_rva + at) }
 	relocations(rest, words)
 	reloc_size := len(rest) - reloc_off

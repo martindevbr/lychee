@@ -49,7 +49,7 @@ fn fill(l Lower, p int, first int, parts []tree.TE) {
 
 // The layouts text with the type id of each name after its `S` or `E`.
 fn layouts(l Lower, text str) str {
-	lines := make([]str, 0)
+	lines := []
 	for line in split(text, "\n") {
 		eq := find(line, "=")
 		if eq < 0 {
@@ -162,7 +162,7 @@ fn lw_expr(l Lower, e tree.TE) int {
 			fill(l, p, 1, args)
 			return p
 		}
-		TeList(items) { return lw_list(l, e.ty, items) }
+		TeList(items) { return lw_list(l, e.ty, items, 0) }
 		TeTable(_) { return static_addr(l, static_list(l.cx, e)) }
 		TeTry(inner) {
 			v := lw_expr(l, inner)
@@ -228,11 +228,11 @@ fn lw_expr(l Lower, e tree.TE) int {
 	}
 }
 
-fn lw_list(l Lower, ty int, items []tree.TE) int {
+fn lw_list(l Lower, ty int, items []tree.TE, least int) int {
 	tt := l.cx.prog.types
 	n := len(items)
 	bytes := l.cx.bytes[ty]
-	size := n * 8
+	size := max(n, least) * 8
 	if bytes { size = n + 1 }
 	words := (INLINE + size + 7) / 8
 	tid := 0
@@ -265,7 +265,7 @@ fn lw_list(l Lower, ty int, items []tree.TE) int {
 // `m[k] or default`: `slot` is the call that gives the address of the value.
 fn map_or(l Lower, slot tree.TE, other tree.TE, kind int, pos int) int {
 	name := ""
-	args := make([]tree.TE, 0)
+	args := []
 	match slot.k {
 		TeCall(n, xs) {
 			name = n

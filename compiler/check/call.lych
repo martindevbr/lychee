@@ -15,7 +15,7 @@ fn call_value(c Ck, callee tree.TE, args []tree.TE, pos int, fok bool) tree.TE {
 		error(c, pos, "E013", "this function takes ${len(params)} argument(s), got ${len(args)}", "its type is ${show(c, ft)}")
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
 	}
-	out := make([]tree.TE, 0)
+	out := []
 	for k, a in args {
 		a = lit_to_float(c, a, params[k])
 		ck_want(c, a, params[k], "argument")
@@ -65,7 +65,7 @@ fn ck_embed(c Ck, args []tree.TE, pos int) tree.TE {
 // `append(xs, a, b)`: all values are worked out before the first goes into the list.
 fn append_many(c Ck, args []tree.TE, pos int) tree.TE {
 	xs := args[0]
-	more := make([]tree.TE, 0)
+	more := []
 	for v in args[1..] {
 		match call(c, "append", [xs, v], pos, false).k {
 			TeCall(n, a) { append(more, a[1]) }
@@ -269,7 +269,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		}
 		// A merge sort compiled for this element type and this function.
 		if has(c.gfuncs, "__msort") && tree.tt_is_list(tt, xs.ty) && !tree.tt_has_err(tt, f.ty) && !tree.tt_has_err(tt, xs.ty) {
-			tenv := make(map[str]int)
+			tenv := {}
 			tenv[c.gfuncs["__msort"].tparams[0]] = tt.a[xs.ty]
 			inst := instance(c, "__msort", tenv, [xs.ty, f.ty], tree.TY_VOID, ["", known_fn(c, f)], pos)
 			return te_call(inst, [xs, f], tree.TY_VOID, pos)
@@ -347,14 +347,13 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	if has(c.variants, name) {
 		v := c.variants[name]
 		if n != len(v.tys) {
-			shape := make([]str, 0)
-			for t in v.tys { append(shape, show(c, t)) }
+			shape := map(v.tys, t => show(c, t))
 			form := "`${name}(${join(shape, ", ")})`"
 			if len(v.tys) == 0 { form = "`${name}` without parentheses" }
 			error(c, pos, "E013", "variant '${name}' carries ${len(v.tys)} value(s), got ${n}", "write ${form}")
 			return ck_bad(pos)
 		}
-		out := make([]tree.TE, 0)
+		out := []
 		for k, a in args {
 			a = lit_to_float(c, a, v.tys[k])
 			if a.ty != v.tys[k] { ck_want(c, a, v.tys[k], "value of variant ${name}") }
@@ -367,6 +366,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			error(c, pos, "E050", "'${name}' is reserved for the standard library", "")
 			return ck_bad(pos)
 		}
+		for a in args { guessed_ints(c, a) }
 		t := tree.TY_VOID
 		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__id" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" || name == "__wide" || name == "__ints" || name == "__rotl32" || name == "__wadd" || name == "__wsub" || name == "__wmul" || name == "__float_bits" {
 			t = tree.TY_INT
@@ -454,7 +454,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		} else if import_fix(c, name, false) != "" {
 			fix = import_fix(c, name, false)
 		} else {
-			cands := make([]str, 0)
+			cands := []
 			for k in keys(c.sigs) {
 				// So short that much is near it, and `check --fix` would write what changes a list.
 				if k == "pop" && distance(name, k) > 1 { continue }
@@ -476,12 +476,12 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	if ret == tree.TY_I32 { ret = tree.TY_INT }
 	if sig.fallible && !fok { error(c, pos, "E020", "the error of '${shown}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${shown}(...)?`") }
 	if n != len(sig.ptys) {
-		ps := make([]str, 0)
+		ps := []
 		for k, p in sig.pnames { append(ps, "${p} ${show(c, sig.ptys[k])}") }
 		error(c, pos, "E013", "${shown} takes ${len(sig.ptys)} argument(s), got ${n}", "signature: fn ${shown}(${join(ps, ", ")})")
 		return te_call(name, args, ret, pos)
 	}
-	out := make([]tree.TE, 0)
+	out := []
 	for k, a in args {
 		pt := sig.ptys[k]
 		a = lit_to_float(c, a, pt)

@@ -12,7 +12,7 @@ fn _row(size int, what str) str {
 
 // The functions that lead to function f, from the start of the program on.
 fn _chain(p back.Prog, f int) str {
-	names := make([]str, 0)
+	names := []
 	k := p.by[f]
 	while k >= 0 && len(names) < 40 {
 		append(names, p.cx.names[k])
@@ -24,12 +24,12 @@ fn _chain(p back.Prog, f int) str {
 
 // The image of a program for a chip.
 fn image(img riscv.Image) str {
-	order := make([]int, 0)
+	order := []
 	for k, n in img.sizes {
 		if n > 0 { append(order, k) }
 	}
 	sort_by(order, k => -img.sizes[k])
-	out := make([]byte, 0)
+	out := []
 	for k in order { push(out, _row(img.sizes[k], img.names[k])) }
 	push(out, _row(len(img.bytes) - fold(img.sizes, 0, (a, b) => a + b), "constants, tables, the start of the image, padding"))
 	push(out, _row(len(img.bytes), "together"))
@@ -48,7 +48,7 @@ fn text(g native.Gen, build fn(native.Output) []byte) str {
 	}
 	order := filter(map(g.frames, f => f.func), f => sizes[f] > 0)
 	sort_by(order, f => -sizes[f])
-	out := make([]byte, 0)
+	out := []
 	push(out, "functions of the program and the library, and the calls that first lead there:\n")
 	for f in order {
 		by := _chain(p, f)

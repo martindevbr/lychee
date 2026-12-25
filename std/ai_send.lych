@@ -54,7 +54,7 @@ fn __ai_tools_ok(tools []AiTool) ! {
 // A JSON string that is UTF-8 whatever s holds: a tool may have read any file.
 fn __ai_quote(s str) str {
 	if __ai_utf8(s, 0) == len(s) { return json_quote(s) }
-	out := make([]byte, 0)
+	out := []
 	at := 0
 	while at < len(s) {
 		end := __ai_utf8(s, at)
@@ -90,7 +90,7 @@ fn __ai_utf8(s str, at int) int {
 
 // The body of a request. schema is that of the wanted answer, or "".
 fn __ai_body(messages bool, model str, system str, chat []AiMessage, tools []AiTool, schema str, most int, extra str) !str {
-	f := make(map[str]str)
+	f := {}
 	f["model"] = __ai_quote(model)
 	if most > 0 { f["max_tokens"] = str(most) }
 	f["stream"] = "true"
@@ -107,7 +107,7 @@ fn __ai_body(messages bool, model str, system str, chat []AiMessage, tools []AiT
 		if schema != "" { f["response_format"] = "{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"answer\",\"strict\":true,\"schema\":${schema}}}" }
 	}
 	__ai_extra(f, extra)?
-	out := make([]byte, 0)
+	out := []
 	for k, v in f {
 		if len(out) > 0 { push(out, ",") }
 		push(out, json_quote(k))
@@ -156,7 +156,7 @@ fn __ai_joined(ours str, theirs Json) str {
 
 // The messages for /messages: turns that alternate, the results of calls at the start of one.
 fn __ai_messages(chat []AiMessage) str {
-	out := make([]str, 0)
+	out := []
 	parts := make([]str, 0)
 	for a in chat {
 		if a.role == "assistant" {
@@ -164,7 +164,7 @@ fn __ai_messages(chat []AiMessage) str {
 			parts = []
 			content := a.raw
 			if !starts_with(content, "[") {
-				blocks := make([]str, 0)
+				blocks := []
 				if a.text != "" { append(blocks, "{\"type\":\"text\",\"text\":${__ai_quote(a.text)}}") }
 				for c in a.calls { append(blocks, "{\"type\":\"tool_use\",\"id\":${__ai_quote(c.id)},\"name\":${__ai_quote(c.name)},\"input\":${c.input}}") }
 				content = "[${join(blocks, ",")}]"
@@ -188,9 +188,9 @@ fn __ai_messages(chat []AiMessage) str {
 // The messages for /chat/completions. Those of the user that follow each other become one, since
 // the templates of many models want turns that alternate.
 fn __ai_completions(system str, chat []AiMessage) str {
-	out := make([]str, 0)
+	out := []
 	if system != "" { append(out, "{\"role\":\"system\",\"content\":${__ai_quote(system)}}") }
-	parts := make([]str, 0)
+	parts := []
 	for i, a in chat {
 		if a.role == "assistant" {
 			append(out, __ai_said(a))
@@ -220,7 +220,7 @@ fn __ai_said(a AiMessage) str {
 	if len(a.calls) == 0 { return "{\"role\":\"assistant\",\"content\":${__ai_quote(a.text)}}" }
 	content := "null"
 	if a.text != "" { content = __ai_quote(a.text) }
-	calls := make([]str, 0)
+	calls := []
 	for c in a.calls {
 		more := ""
 		if c.raw != "" { more = ",\"extra_content\":${c.raw}" }

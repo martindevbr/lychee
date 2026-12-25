@@ -146,14 +146,14 @@ fn shallow(lx Lexer) bool {
 }
 
 fn lexer_new(src str, line int, col int) Lexer {
-	return Lexer{src: src, i: 0, line: line, col: col, toks: make([]Tok, 0), depth: [0]}
+	return Lexer{src: src, i: 0, line: line, col: col, toks: [], depth: [0]}
 }
 
 // Lexes a whole file. On an error the token list is incomplete and diags holds one entry.
 fn px_lex(src str, file str) LexOut {
 	lx := lexer_new(src, 1, 1)
 	lx.internal = file == "<json>"
-	out := LexOut{toks: lx.toks, diags: make([]Diag, 0)}
+	out := LexOut{toks: lx.toks, diags: []}
 	lex_run(lx) catch e {
 		append(out.diags, Diag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
 	}

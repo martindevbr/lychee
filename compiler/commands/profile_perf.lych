@@ -84,7 +84,7 @@ fn perf_open() Perf {
 fn _perf_rings(p Perf, kind int, period int, kernel bool) int {
 	p.rings = []
 	p.size = 262144
-	fds := make([]int, 0)
+	fds := []
 	absent := 0
 	why := 0
 	cpu := 0
@@ -134,7 +134,7 @@ struct _Watched {
 
 // Until told to stop: empties the rings. The answer is how many samples the kernel dropped.
 fn perf_watch(p Perf) {
-	w := _Watched{base: make(map[int]int)}
+	w := _Watched{base: {}}
 	last := false
 	while true {
 		for at in p.rings { _perf_read(p, w, host_ring(at, p.size)) }

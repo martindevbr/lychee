@@ -253,11 +253,11 @@ fn find_ranges(f ir.Func, p Paths) bool {
 	if !has_checks(f) { return false }
 	c := ranges_on(f, p)
 	// The changes wait until every instruction is judged.
-	plain := make([]ir.Inst, 0)
-	shifts := make([]ir.Inst, 0)
-	inside := make([]int, 0)
-	jumps := make([]ir.Inst, 0)
-	kept := make([]int, 0)
+	plain := []
+	shifts := []
+	inside := []
+	jumps := []
+	kept := []
 	for b, blk in f.blocks {
 		for k, i in blk.insts {
 			if (i.op == ir.IR_BR || i.op == ir.IR_TRAP) && !ir.is_reg(i.b) && i.sub <= ir.CC_GE {

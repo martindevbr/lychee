@@ -72,7 +72,7 @@ struct Record {
 }
 
 fn record_new() Record {
-	return Record{first: make(map[str]bool)}
+	return Record{first: {}}
 }
 
 // Checks a program like check, and records what the language server needs in c.rec.
@@ -80,11 +80,11 @@ fn check_recorded(prog Program) Ck {
 	c := new(prog)
 	c.recording = true
 	r := c.rec
-	r.decls = make([]Decl, 0)
-	r.notes = make([]Note, 0)
-	r.struct_tys = make([][]int, 0)
-	r.variant_tys = make([][]int, 0)
-	r.outer_funcs = make([]int, 0)
+	r.decls = []
+	r.notes = []
+	r.struct_tys = []
+	r.variant_tys = []
+	r.outer_funcs = []
 	r.next_func = len(prog.funcs)
 	program(c, prog)
 	return c

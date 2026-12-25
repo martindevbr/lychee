@@ -57,8 +57,8 @@ fn parse(words []str) !Options {
 // left out are still checked, but not compiled. Fails when none is left.
 fn entry(prog check.Program, o Options) ! {
 	file := len(prog.files) - 1
-	src := make([]byte, 0)
-	names := make([]str, 0)
+	src := []
+	names := []
 	chosen := 0
 	// Where programs can start others, and have files.
 	system := any(prog.funcs, f => f.name == "__os_setenv")
@@ -192,7 +192,7 @@ struct Part {
 }
 
 fn to_parts(p syntax.Parsed) []Part {
-	out := make([]Part, 0)
+	out := []
 	for it in p.unit.items {
 		line := p.ids.lines[it.id]
 		match it.k {
@@ -209,7 +209,7 @@ fn to_parts(p syntax.Parsed) []Part {
 // Marks the statements of the program's own files, and writes the table for the report: for
 // each file `F path`, for each function `N name` and then `line:column byte` for its statements.
 fn cover(prog check.Program, out tree.TProg) {
-	cv := Cover{at: make(map[int]int)}
+	cv := Cover{at: {}}
 	for f in out.funcs {
 		if out.trusted[f.file] || f.is_ext { continue }
 		cv.file = f.file
@@ -217,7 +217,7 @@ fn cover(prog check.Program, out tree.TProg) {
 		tree.walk(cv, f.body, (c, s) => mark_inside(c, s), (c, e) => mark_catch(c, e))
 	}
 	sort(cv.points, (a, b) => a.file < b.file || (a.file == b.file && a.pos < b.pos))
-	table := make([]byte, 0)
+	table := []
 	k := 0
 	for file, name in out.files {
 		if out.trusted[file] { continue }

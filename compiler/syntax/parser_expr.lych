@@ -154,7 +154,7 @@ fn postfix(p Parser) !Expr {
 				}
 				c := px_args(p, name)?
 				args := [recv]
-				for a in c.args { append(args, a) }
+				append(args, c.args...)
 				c.args = args
 				// The receiver becomes the first item, on the line of '('.
 				if !p.plain { lay_first(c.lay) }
@@ -176,7 +176,7 @@ fn postfix(p Parser) !Expr {
 			if alias != "" && at_sym(p, '[') && generic_call_ahead(p) {
 				drop(p, e)
 				next(p)
-				targs := make([]Type, 0)
+				targs := []
 				while true {
 					append(targs, type(p)?)
 					if !eat_at(p, ',') { break }
@@ -192,7 +192,7 @@ fn postfix(p Parser) !Expr {
 			if alias != "" && !p.no_struct && type_like(name) && (at_sym(p, '{') || (at_sym(p, '[') && generic_literal_ahead(p))) {
 				at := Tok{kind: TK_IDENT, text: alias, val: 0, line: p.ids.lines[e.id], col: p.ids.cols[e.id]}
 				drop(p, e)
-				targs := make([]Type, 0)
+				targs := []
 				if eat_at(p, '[') {
 					while true {
 						append(targs, type(p)?)
@@ -227,7 +227,7 @@ fn postfix(p Parser) !Expr {
 			next(p)
 			c := px_args(p, "")?
 			args := [e]
-			for a in c.args { append(args, a) }
+			append(args, c.args...)
 			c.args = args
 			if !p.plain { lay_first(c.lay) }
 			c.method = true
@@ -325,7 +325,7 @@ fn primary(p Parser) !Expr {
 		if t.text == "none" { return node(p, t, ExNone) }
 	}
 	if k == TK_STR {
-		parts := make([]Part, 0)
+		parts := []
 		for part in tok_parts(t) {
 			if !part.code {
 				append(parts, PtLit(part.raw))
@@ -346,7 +346,7 @@ fn primary(p Parser) !Expr {
 				append(p.method_names, sub.method_names[k])
 			}
 			// Comments written inside the braces are kept, after the expression.
-			notes := make([]str, 0)
+			notes := []
 			for c in part.toks {
 				if c.kind == TK_COMMENT { append(notes, c.text) }
 			}
@@ -377,7 +377,7 @@ fn primary(p Parser) !Expr {
 	if t.sym == '[' {
 		saved := p.no_struct
 		p.no_struct = false
-		items := make([]Expr, 0)
+		items := []
 		lay := items_new(p)
 		while !at_sym(p, ']') {
 			item_start(p, lay)
@@ -411,7 +411,7 @@ fn primary(p Parser) !Expr {
 	}
 	if k == TK_IDENT && at_sym(p, '[') && generic_call_ahead(p) {
 		next(p)
-		targs := make([]Type, 0)
+		targs := []
 		while true {
 			append(targs, type(p)?)
 			if !eat_at(p, ',') { break }
@@ -425,7 +425,7 @@ fn primary(p Parser) !Expr {
 	}
 	if k == TK_IDENT && at_sym(p, '[') && !p.no_struct && type_like(t.text) && generic_literal_ahead(p) {
 		next(p)
-		targs := make([]Type, 0)
+		targs := []
 		while true {
 			append(targs, type(p)?)
 			if !eat_at(p, ',') { break }

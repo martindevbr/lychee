@@ -7,7 +7,7 @@
 fn __pow10(k int) float {
 	p := 1.0
 	while k > 22 {
-		p = p * 10000000000000000000000.0
+		p *= 10000000000000000000000.0
 		k -= 22
 	}
 	// Each of these products is exact.
@@ -49,8 +49,8 @@ fn __float_short(x float) int {
 	rest := (f & ((one >> 1) - 1)) * 2
 	gap := 1
 	while true {
-		rest = rest * 10
-		gap = gap * 10
+		rest *= 10
+		gap *= 10
 		d += 1
 		m = m * 10 + (rest >> sh)
 		rest = rest & mask
@@ -98,7 +98,7 @@ fn __float_digits(x float, digits []byte) int {
 		// with both exact as floats, so the division is correctly rounded.
 		p := 1.0
 		for d in 1..17 {
-			p = p * 10.0
+			p *= 10.0
 			y := x * p
 			if y >= 1000000000000000.0 { break }
 			m := int(y + 0.5)
@@ -138,19 +138,19 @@ fn __float_digits(x float, digits []byte) int {
 	k := 0
 	y := x
 	while y >= 10000000000.0 {
-		y = y / 10000000000.0
+		y /= 10000000000.0
 		k += 10
 	}
 	while y >= 10.0 {
-		y = y / 10.0
+		y /= 10.0
 		k += 1
 	}
 	while y < 0.0000000001 {
-		y = y * 10000000000.0
+		y *= 10000000000.0
 		k -= 10
 	}
 	while y < 1.0 {
-		y = y * 10.0
+		y *= 10.0
 		k -= 1
 	}
 	k += 1
@@ -213,7 +213,7 @@ fn __float_digits(x float, digits []byte) int {
 // an exponent outside that; always with a decimal point, so the text is a float literal.
 fn __ftoa(x float) str {
 	if x != x { return "nan" }
-	out := make([]byte, 0)
+	out := []
 	if __float_bits(x) < 0 {
 		append(out, '-')
 		x = 0.0 - x
@@ -226,7 +226,7 @@ fn __ftoa(x float) str {
 		__pushs(out, "0.0")
 		return __as_str(out)
 	}
-	digits := make([]byte, 0)
+	digits := []
 	k := __float_digits(x, digits)
 	n := len(digits)
 	if k > 15 || k < -3 {
@@ -324,14 +324,14 @@ fn __digits_float(digits []byte, exp int) float {
 	e2 := exp + n - k
 	z := float(m)
 	if e2 >= 0 {
-		z = z * __pow10(e2)
+		z *= __pow10(e2)
 	} else if e2 > -300 {
-		z = z / __pow10(0 - e2)
+		z /= __pow10(0 - e2)
 	} else {
 		z = z / __pow10(300) / __pow10(0 - e2 - 300)
 	}
 	if z - z != 0.0 { z = 1.7976931348623157e308 }
-	big := make([]int, 0)
+	big := []
 	j := n
 	while j > 0 {
 		s := max(j - 9, 0)
@@ -462,7 +462,7 @@ fn __float_scan(text str, a int, b int, strict bool) !float {
 		if text[i] == 'n' && text[i + 1] == 'a' && text[i + 2] == 'n' { return __as_float(9221120237041090560) }
 	}
 	// More digits than these cannot change the result, beyond not being all zeros.
-	digits := make([]byte, 0)
+	digits := []
 	exp := 0
 	seen := 0
 	more := false

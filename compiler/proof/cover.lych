@@ -56,11 +56,11 @@ struct Cover {
 }
 
 fn cover(f ir.Func, inside []bool, head int) Cover {
-	c := Cover{f: f, head: head, inside: inside, spans: make(map[int][]int), code: Code{f: f}}
+	c := Cover{f: f, head: head, inside: inside, spans: {}, code: Code{f: f}}
 	for v in 0..256 { append(c.any_byte, v) }
 	loaded := _from_elements(f, inside)
 	for b, blk in f.blocks {
-		some := make([]int, 0)
+		some := []
 		if inside[b] {
 			for k, i in blk.insts {
 				some_op := i.op == ir.IR_BIN && (i.sub == ir.IB_SET || i.sub == ir.IB_FSET)

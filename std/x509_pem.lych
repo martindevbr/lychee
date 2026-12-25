@@ -6,7 +6,7 @@ fn pem_certificates(text str) [][]byte {
 }
 
 fn __pem_blocks(text str, label str) [][]byte {
-	out := make([][]byte, 0)
+	out := []
 	begin := "-----BEGIN ${label}-----"
 	end := "-----END ${label}-----"
 	at := 0
@@ -15,7 +15,7 @@ fn __pem_blocks(text str, label str) [][]byte {
 		if a < 0 { break }
 		b := find_from(text, end, a + len(begin))
 		if b < 0 { break }
-		body := make([]byte, 0)
+		body := []
 		for ch in text[a + len(begin)..b] {
 			if ch != '\n' && ch != '\r' && ch != ' ' && ch != '\t' { append(body, ch) }
 		}
@@ -68,7 +68,7 @@ fn pem_rsa_key(text str) !?RsaKey {
 
 // An RSAPrivateKey of RFC 8017: a version, n, e, d, p, q, d mod p-1, d mod q-1, 1/q mod p.
 fn __rsa_read(der []byte) !RsaKey {
-	xs := make([][]byte, 0)
+	xs := []
 	top := __der(der, 0, len(der)) catch e { fail "the private key is damaged" }
 	at := top.at
 	for i in 0..9 {

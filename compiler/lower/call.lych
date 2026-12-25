@@ -100,12 +100,12 @@ fn call(l Lower, idx int, args []tree.TE, value int, callee ?tree.TE) int {
 	cx := l.cx
 	tt := cx.prog.types
 	temps_mark := len(l.temps)
-	vals := make([]int, 0)
+	vals := []
 	ret := tree.TY_INT
 	fallible := false
 	native := false
 	callback := false
-	pointers := make([]int, 0)
+	pointers := []
 	i := ir.Inst{op: ir.IR_CALL, sub: l.at, d: -1, x: idx, y: -1}
 	// A function value is an object whose first word is the address of the code. It is passed
 	// as a last, hidden argument: a function literal finds its captured values in it, and
@@ -252,7 +252,7 @@ fn intrinsic(l Lower, id int, args []tree.TE, pos int) int {
 		return 0
 	}
 	if id == LI_SYSCALL {
-		vals := make([]int, 0)
+		vals := []
 		for k in 0..7 { append(vals, lw_expr(l, args[k])) }
 		d := new_reg(l)
 		emit(l, ir.Inst{op: ir.IR_SYSCALL, d: d, args: vals})

@@ -121,7 +121,7 @@ struct NetAddrs {
 // The addresses of a host, looked up again after a minute. At most 256 names are kept.
 fn __net_resolve(host str, port int) [][]byte {
 	if __net_names == none { __net_names = make(map[str]NetAddrs) }
-	names := __net_names or make(map[str]NetAddrs)
+	names := __net_names or {}
 	key := "${host} ${port}"
 	now := time_ms()
 	if has(names, key) {
@@ -260,7 +260,7 @@ fn __net_reset(c NetConn) {
 		return
 	}
 	rest := __as_str(c.buf)[c.pos..]
-	c.buf = make([]byte, 0)
+	c.buf = []
 	c.pos = 0
 	if len(rest) > 0 { __pushs(c.buf, rest) }
 }

@@ -32,11 +32,11 @@ fn tg_expr(u Uses, e tree.TE) {
 // The places of the user's files where the program reaches something the target lacks. For
 // targets with an empty list of lacks nothing is looked at.
 fn missing(cx Cx, t load.Target) []syntax.Diag {
-	diags := make([]syntax.Diag, 0)
+	diags := []
 	if len(t.lacks) == 0 { return diags }
 	prog := cx.prog
 	n := len(prog.funcs)
-	uses := make([]Uses, 0)
+	uses := []
 	for i, f in prog.funcs {
 		u := Uses{}
 		if cx.live[i] { tree.walk(u, f.body, (c, s) => { }, tg_expr) }

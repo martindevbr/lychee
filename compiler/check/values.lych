@@ -29,7 +29,7 @@ fn te_concat(a tree.TE, b tree.TE, pos int) tree.TE {
 	if len(parts) > 6 { parts = [a] }
 	append(parts, b)
 	ints := 0
-	args := make([]tree.TE, 0)
+	args := []
 	for i, p in parts {
 		n := _int_of(p)
 		if v := n {
@@ -44,7 +44,7 @@ fn te_concat(a tree.TE, b tree.TE, pos int) tree.TE {
 	if len(parts) < 4 { size = 3 }
 	while len(args) < size { append(args, te_int(0, pos)) }
 	all := [te_int(ints, pos)]
-	for x in args { append(all, x) }
+	append(all, args...)
 	return te_call("__cat${size}", all, tree.TY_STR, pos)
 }
 
@@ -59,7 +59,7 @@ fn _parts(e tree.TE) []tree.TE {
 				TeInt(v) { ints = v }
 				else { }
 			}
-			out := make([]tree.TE, 0)
+			out := []
 			for i in 1..len(args) {
 				if (ints >> (i - 1)) & 1 == 1 {
 					append(out, te_call("__itoa", [args[i]], tree.TY_STR, args[i].pos))
@@ -199,8 +199,21 @@ fn mismatch(c Ck, e tree.TE, want int, what str) {
 	error(c, e.pos, "E012", "${what}: expected ${show(c, want)}, got ${show(c, got)}", fix)
 }
 
+// The raw address of a list in the library: when `[]` became a list of ints by its first use, a number may have
+// been meant as a byte, and nothing after it would show the mistake.
+fn guessed_ints(c Ck, e tree.TE) {
+	slot := tree.local(e)
+	if slot < 0 || e.ty != tree.tt_list(c.tt, tree.TY_INT) { return }
+	for o in c.scopes.opens {
+		if o.slot == slot && o.done { error(c, o.pos, "E018", "'${o.name}' is used by its address, and `[]` made it a list of ints", "write `${o.name} := make([]byte, 0)`, or `make([]int, 0)` if it holds ints") }
+	}
+}
+
 fn ck_want(c Ck, e tree.TE, t int, what str) {
 	if !assignable(c, e, t) { mismatch(c, e, t, what) }
+	if t == tree.TY_PTR && trusted(c) { guessed_ints(c, e) }
+	// `[]` has the type of its place from here on: what is made for it depends on what it will hold.
+	if e.ty == tree.TY_EMPTY && tree.tt_is_list(c.tt, t) { e.ty = t }
 }
 
 // t with float in the place of int, for a number or a list of numbers at any depth.
@@ -211,10 +224,7 @@ fn as_floats(tt tree.Types, t int) int {
 }
 
 fn all_fit(tt tree.Types, items []tree.TE, to int) bool {
-	for i in items {
-		if i.ty != tree.TY_EMPTY && !fits_floats(tt, i, to) { return false }
-	}
-	return true
+	return !any(items, i => i.ty != tree.TY_EMPTY && !fits_floats(tt, i, to))
 }
 
 // Whether lit_to_float can give e the type to, a float or a list of floats.
@@ -224,10 +234,7 @@ fn fits_floats(tt tree.Types, e tree.TE, to int) bool {
 	if !tree.tt_is_list(tt, to) { return false }
 	match e.k {
 		TeList(items) {
-			for i in items {
-				if !fits_floats(tt, i, tt.a[to]) { return false }
-			}
-			return true
+			return all(items, i => fits_floats(tt, i, tt.a[to]))
 		}
 		else { return false }
 	}
@@ -240,10 +247,7 @@ fn is_float_list(tt tree.Types, t int) bool {
 
 // True when every item has type t or is an empty list.
 fn all_of(items []tree.TE, t int) bool {
-	for i in items {
-		if i.ty != t && i.ty != tree.TY_EMPTY { return false }
-	}
-	return true
+	return !any(items, i => i.ty != t && i.ty != tree.TY_EMPTY)
 }
 
 // A number or bool as the optional to, in the box that it needs; as it is when it does not fit.
@@ -297,8 +301,7 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 		match e.k {
 			TeList(items) {
 				t := c.tt.a[to]
-				out := make([]tree.TE, 0)
-				for i in items { append(out, lit_to_float(c, i, t)) }
+				out := map(items, i => lit_to_float(c, i, t))
 				if all_of(out, t) { return tree.TE{k: tree.TeList(out), ty: to, pos: e.pos} }
 			}
 			else { }
@@ -320,7 +323,7 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 	if tree.tt_is_list(c.tt, to) && c.tt.a[to] == tree.TY_BYTE {
 		match e.k {
 			TeList(items) {
-				out := make([]tree.TE, 0)
+				out := []
 				for i in items {
 					small := false
 					match i.k {

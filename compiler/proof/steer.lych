@@ -275,10 +275,7 @@ fn _answer(q _Asked, v int) bool {
 // Whether element v answers q and all of `before` as wanted.
 fn _suits(q _Asked, before []_Asked, v int) bool {
 	if _answer(q, v) != q.yes { return false }
-	for p in before {
-		if _answer(p, v) != p.yes { return false }
-	}
-	return true
+	return all(before, p => _answer(p, v) == p.yes)
 }
 
 // The place for the next question of this turn: one of a turn before is used again.
@@ -348,7 +345,7 @@ fn _change(a _Aim, s Step, q _Asked) bool {
 		if a.s.size == 1 && q.fixed && !a.never && !any(a.c.any_byte, v => _answer(q, v) == q.yes) { a.never = true }
 		return false
 	}
-	before := make([]_Asked, 0)
+	before := []
 	for k in 0..a.count {
 		if a.asked[k].from.at == at { append(before, a.asked[k]) }
 	}
@@ -395,7 +392,7 @@ fn _tries_for(a _Aim, q _Asked) []int {
 		for by in [1.0, -1.0, 0.25, 50.0, -50.0] { append(out, float_bits(near + by)) }
 	}
 	// The numbers that the element was put together with, in that order.
-	numbers := make([]int, 0)
+	numbers := []
 	step := q.from.last
 	while j := step {
 		for z in [j.b, j.a] {

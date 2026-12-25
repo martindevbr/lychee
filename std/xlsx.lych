@@ -51,8 +51,8 @@ fn xlsx_rows[T](sheet Sheet) ![]T {
 	while head < len(sheet.rows) && __xlsx_blank(sheet.rows[head]) { head += 1 }
 	if head == len(sheet.rows) { return out }
 	names := sheet.rows[head]
-	fields := make([]XlsxField, 0)
-	columns := make([]int, 0)
+	fields := []
+	columns := []
 	for f in __xlsx_fields(json_encode(zero))? {
 		at := __csv_column(names, f.name)
 		if at < 0 {
@@ -65,7 +65,7 @@ fn xlsx_rows[T](sheet Sheet) ![]T {
 	for i in head + 1..len(sheet.rows) {
 		row := sheet.rows[i]
 		if __xlsx_blank(row) { continue }
-		buf := make([]byte, 0)
+		buf := []
 		append(buf, '{')
 		for k, at in columns {
 			if k > 0 { append(buf, ',') }
@@ -87,9 +87,9 @@ fn xlsx_rows[T](sheet Sheet) ![]T {
 // its column a format such as "yyyy-mm-dd" in the formats of the sheet.
 fn xlsx_sheet[T](name str, rows []T) Sheet {
 	sheet := Sheet{name: name}
-	head := make([]str, 0)
+	head := []
 	place := make(map[str]int)
-	found := make([][]XlsxField, 0)
+	found := []
 	if len(rows) == 0 { append(found, __xlsx_zero[T]()) }
 	for r in rows { append(found, __xlsx_fields(json_encode(r)) or []) }
 	for fields in found {
@@ -105,7 +105,7 @@ fn xlsx_sheet[T](name str, rows []T) Sheet {
 	append(sheet.rows, head)
 	if len(rows) == 0 { return sheet }
 	for fields in found {
-		row := make([]str, 0)
+		row := []
 		while len(row) < len(head) { append(row, "") }
 		for f in fields { row[place[f.name]] = f.value }
 		append(sheet.rows, row)

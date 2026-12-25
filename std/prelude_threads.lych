@@ -79,7 +79,7 @@ fn __salloc(n int) int {
 	size := 32
 	c := 0
 	while size < n + 16 {
-		size = size * 2
+		size *= 2
 		c += 1
 	}
 	b := 0
@@ -139,7 +139,7 @@ fn __sfree(q int) {
 	c := 0
 	s := 32
 	while s < size {
-		s = s * 2
+		s *= 2
 		c += 1
 	}
 	if c < __SHELVES {
@@ -231,7 +231,7 @@ fn __spawn(f int, arg int, kind int, d str, defs str) int {
 		}
 		__kids = nb
 	}
-	__nkids = __nkids + 1
+	__nkids += 1
 	__st(__kids + __nkids * 8 + 8, t)
 	__st(__kids, __ld(__kids) + 1)
 	return __nkids

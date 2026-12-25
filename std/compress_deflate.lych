@@ -48,7 +48,7 @@ fn __def_new(kind int, size int) Packer {
 	// Short data gets short tables: clearing them takes longer than packing.
 	k := 15
 	while k > 8 && 1 << (k - 1) >= size { k -= 1 }
-	p := Packer{kind: kind, out: make([]byte, 0), sum: __inf_sum0(kind), buf: make([]byte, 0), heads: make([]int, 1 << k), links: make([]byte, (2 << k) + 8), fours: make([]int, 1 << min(k, 14)), hash_bits: k, items: make([]int, min(__DEF_BLOCK, max(size, 1))), lits: make([]int, 286), dists: make([]int, 30)}
+	p := Packer{kind: kind, out: [], sum: __inf_sum0(kind), buf: [], heads: make([]int, 1 << k), links: make([]byte, (2 << k) + 8), fours: make([]int, 1 << min(k, 14)), hash_bits: k, items: make([]int, min(__DEF_BLOCK, max(size, 1))), lits: make([]int, 286), dists: make([]int, 30)}
 	// gzip: no name, no time, and 255 for an unknown system.
 	if kind == 2 { push(p.out, "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff") }
 	if kind == 1 { push(p.out, "\x78\x9c") }
@@ -57,7 +57,7 @@ fn __def_new(kind int, size int) Packer {
 
 fn __def_ready(p Packer) str {
 	out := __as_str(p.out)
-	p.out = make([]byte, 0)
+	p.out = []
 	return out
 }
 

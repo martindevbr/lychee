@@ -118,7 +118,7 @@ fn __oauth_places(o Oauth) !OauthPlaces {
 fn __oauth_discover(o Oauth) !OauthPlaces {
 	root := o.issuer
 	if ends_with(root, "/") { root = root[..len(root) - 1] }
-	r := __oauth_http("GET", root + "/.well-known/openid-configuration", make(map[str]str), "")?
+	r := __oauth_http("GET", root + "/.well-known/openid-configuration", {}, "")?
 	if r.status != 200 { fail "oauth: the provider has no discovery document (status ${r.status})" }
 	p := json_decode[OauthPlaces](r.body) catch e { fail "oauth: the discovery document of the provider cannot be read" }
 	if p.issuer != o.issuer { fail "oauth: the provider calls itself another name than ${o.issuer}: use its issuer letter by letter" }
@@ -159,7 +159,7 @@ fn __oauth_keys(o Oauth, again bool) ![]OauthKey {
 }
 
 fn __oauth_fetch_keys(url str) ![]OauthKey {
-	r := __oauth_http("GET", url, make(map[str]str), "")?
+	r := __oauth_http("GET", url, {}, "")?
 	if r.status != 200 { fail "oauth: the provider does not give its keys (status ${r.status})" }
 	return __oauth_read_keys(r.body)
 }

@@ -11,7 +11,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 	// Where a ?fn(...) is expected, the literal is that function.
 	if expect >= 0 && tree.tt_is_opt(tt, expect) { expect = tt.a[expect] }
 	has_want := expect >= 0 && tree.tt_is_fn(tt, expect)
-	wps := make([]int, 0)
+	wps := []
 	wr := tree.TY_ERR
 	wf := false
 	if has_want {
@@ -28,13 +28,13 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 		arity_ok = false
 		shape := "x => ..."
 		if len(wps) != 1 {
-			ls := make([]str, 0)
+			ls := []
 			for k in 0..len(wps) { append(ls, chr('a' + k)) }
 			shape = "(${join(ls, ", ")}) => ..."
 		}
 		error(c, pos, "E013", "this function literal takes ${len(names)} parameter(s), but ${show(c, expect)} is expected", "write `${shape}`")
 	}
-	ptys := make([]int, 0)
+	ptys := []
 	for k, name in names {
 		ty := tree.TY_ERR
 		if t := types[k] {
@@ -66,7 +66,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 	c.binding = ""
 	tenv := c.tenv
 	append(c.outer, save(c))
-	fr := frame_new(tenv, make(map[int]str))
+	fr := frame_new(tenv, {})
 	fr.ret = ret
 	fr.fallible = fl
 	fr.infer_ret = infer
@@ -82,7 +82,7 @@ fn lambda(c Ck, names []str, types []?syntax.Type, full bool, ret_t syntax.Type,
 	c.slot_types[env_slot] = tree.tt_named(tt, env_name)
 	c.env = env_slot
 	c.env_name = env_name
-	b := make([]tree.TS, 0)
+	b := []
 	if expr_body {
 		st := body[0]
 		match st.k {
@@ -141,8 +141,8 @@ fn call_u(c Ck, name str, us []U, pos int, fok bool, expect int) tree.TE {
 	via_method := c.m.via_method
 	c.m.qualified = false
 	c.m.via_method = false
-	deferred := make([]bool, 0)
-	args := make([]tree.TE, 0)
+	deferred := []
+	args := []
 	wants := expect_all(c, name)
 	for k, u in us {
 		want := -1
@@ -230,18 +230,12 @@ fn keeps_const(c Ck, u U, e tree.TE, pos int) {
 
 // The type parameters still missing from b.
 fn ck_missing(tps []str, b map[str]int) []str {
-	out := make([]str, 0)
-	for t in tps {
-		if !has(b, t) { append(out, t) }
-	}
+	out := filter(tps, t => !has(b, t))
 	return out
 }
 
 fn any_err(c Ck, es []tree.TE) bool {
-	for e in es {
-		if tree.tt_has_err(c.tt, e.ty) { return true }
-	}
-	return false
+	return any(es, e => tree.tt_has_err(c.tt, e.ty))
 }
 
 fn is_call(u U) bool {
@@ -267,7 +261,8 @@ fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
 		error(c, pos, "E018", "an empty map needs its types", "write `make(map[str]int)`")
 		return ck_bad(pos)
 	}
-	args := make([]tree.TE, 0)
+	if len(types) == 2 && empty_map(us) { return map_new(c, types[0], types[1], tree.tt_map(tt, types[0], types[1]), pos) }
+	args := []
 	for i, u in us {
 		if len(types) == 0 {
 			append(args, ck_expr(c, u))
@@ -309,14 +304,14 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 	name := plain(gname)
 	if g.fallible && !fok { error(c, pos, "E020", "the error of '${name}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${name}(...)?`") }
 	if len(us) != len(gp) {
-		ps := make([]str, 0)
+		ps := []
 		for k, p in g.params { append(ps, "${p} ${show(c, gp[k])}") }
 		if gname == "attempt" && attempt_more(c, us, args, pos) { return ck_bad(pos) }
 		error(c, pos, "E013", "${name} takes ${len(gp)} argument(s), got ${len(us)}", "signature: fn ${name}[${join(g.tparams, ", ")}](${join(ps, ", ")})")
 		return ck_bad(pos)
 	}
 	tps := g.tparams
-	b := make(map[str]int)
+	b := {}
 	for k, t in targs { b[tps[k]] = t }
 	for k, a in args {
 		if !deferred[k] { unify(c, gp[k], a.ty, tps, b) }
@@ -326,7 +321,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 		for k, d in deferred {
 			if d { pats[k] = -1 }
 		}
-		widen(c, pats, args, make(map[str]int), tps, b)
+		widen(c, pats, args, {}, tps, b)
 	}
 	if expect >= 0 { unify(c, gr, expect, tps, b) }
 	for k, u in us {
@@ -365,12 +360,11 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 		if any_err(c, args) { return ck_bad(pos) }
 		if !key_type(b[tps[1]]) { return sort_lists(c, args, b[tps[1]], pos) }
 	}
-	ptys := make([]int, 0)
-	for p in gp { append(ptys, subst_with(c, p, b, pos)) }
+	ptys := map(gp, p => subst_with(c, p, b, pos))
 	ret := subst_with(c, gr, b, pos)
 	for t in ptys { valid_inst(c, t, pos) }
 	valid_inst(c, ret, pos)
-	out := make([]tree.TE, 0)
+	out := []
 	for k, a in args {
 		a = lit_to_float(c, a, ptys[k])
 		if a.ty != ptys[k] { ck_want(c, a, ptys[k], "argument '${g.params[k]}' of ${name}") }
@@ -378,7 +372,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 		append(out, a)
 	}
 	page_check(c, gname, out)
-	known := make([]str, 0)
+	known := []
 	for k, a in out {
 		kn := ""
 		if tree.tt_is_fn(c.tt, ptys[k]) && !assigns(g.body, g.params[k]) { kn = known_fn(c, a) }
@@ -408,7 +402,7 @@ fn start_from(c Ck, before int, gp []int, args []tree.TE, deferred []bool, tps [
 // A function literal that calls f with n arguments.
 fn wrapped(f str, n int) str {
 	if n == 1 { return "x => ${f}(x)" }
-	names := make([]str, 0)
+	names := []
 	for k in 0..n { append(names, chr('a' + k)) }
 	return "(${join(names, ", ")}) => ${f}(${join(names, ", ")})"
 }
@@ -419,7 +413,7 @@ fn generic_ref(c Ck, gname str, pos int, expect int) tree.TE {
 	gp := c.g_ptys[gname]
 	gr := c.g_ret[gname]
 	tps := g.tparams
-	b := make(map[str]int)
+	b := {}
 	if expect >= 0 && tree.tt_is_opt(c.tt, expect) { expect = c.tt.a[expect] }
 	if expect >= 0 { unify(c, tree.tt_fn(c.tt, gp, gr, g.fallible), expect, tps, b) }
 	if len(ck_missing(tps, b)) > 0 {
@@ -427,8 +421,8 @@ fn generic_ref(c Ck, gname str, pos int, expect int) tree.TE {
 		error(c, pos, "E018", "cannot infer the types of '${n}' used as a value", "use it where its function type is known, or wrap it: `${wrapped(n, len(gp))}`")
 		return ck_bad(pos)
 	}
-	ptys := make([]int, 0)
-	known := make([]str, 0)
+	ptys := []
+	known := []
 	for p in gp {
 		append(ptys, subst_with(c, p, b, pos))
 		append(known, "")
@@ -442,11 +436,10 @@ fn generic_ref(c Ck, gname str, pos int, expect int) tree.TE {
 // arguments, queued for checking on first use.
 fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str, pos int) str {
 	g := c.gfuncs[gname]
-	targs := make([]str, 0)
-	for t in g.tparams { append(targs, show(c, tenv[t])) }
+	targs := map(g.tparams, t => show(c, tenv[t]))
 	name := "${gname}[${join(targs, ", ")}]"
 	any_known := false
-	ks := make([]str, 0)
+	ks := []
 	for k in known {
 		if k != "" {
 			any_known = true
@@ -462,7 +455,7 @@ fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str,
 		return name
 	}
 	c.sigs[name] = Sig{pnames: g.params, ptys: ptys, ret: ret, fallible: g.fallible, ext: false, tparams: []}
-	kmap := make(map[int]str)
+	kmap := {}
 	for k, x in known {
 		if x != "" { kmap[k] = x }
 	}
@@ -486,20 +479,19 @@ fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos
 	en := v.en
 	tys := v.tys
 	if len(us) != len(tys) {
-		shape := make([]str, 0)
-		for t in tys { append(shape, show(c, t)) }
+		shape := map(tys, t => show(c, t))
 		form := "`${vname}(${join(shape, ", ")})`"
 		if len(tys) == 0 { form = "`${vname}` without parentheses" }
 		error(c, pos, "E013", "variant '${vname}' carries ${len(tys)} value(s), got ${len(us)}", "write ${form}")
 		return ck_bad(pos)
 	}
 	tps := c.genums[en].tparams
-	b := make(map[str]int)
+	b := {}
 	for k, a in args {
 		if !deferred[k] { unify(c, tys[k], a.ty, tps, b) }
 	}
 	inst := expected_inst(c, expect, en)
-	more := make(map[str]int)
+	more := {}
 	if inst != "" {
 		unify(c, gen_pattern(c, en, tps), tree.tt_named(c.tt, inst), tps, b)
 		unify(c, gen_pattern(c, en, tps), tree.tt_named(c.tt, inst), tps, more)
@@ -523,12 +515,11 @@ fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos
 		error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${vname}'", "give the value its type: `var x ${en}[${join(tps, ", ")}] = ${vname}(...)`")
 		return ck_bad(pos)
 	}
-	targs := make([]int, 0)
-	for t in tps { append(targs, b[t]) }
+	targs := map(tps, t => b[t])
 	it := instantiate(c, en, targs, pos)
 	if !tree.tt_is_named(c.tt, it) { return ck_bad(pos) }
 	ptys := c.e_tys[c.enums[c.tt.name[it]]][v.tag]
-	out := make([]tree.TE, 0)
+	out := []
 	for k, a in args {
 		a = lit_to_float(c, a, ptys[k])
 		if a.ty != ptys[k] { ck_want(c, a, ptys[k], "value of variant ${vname}") }
@@ -543,8 +534,8 @@ fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect in
 	def := c.gstructs[name]
 	pats := c.gs_ftys[name]
 	tps := def.tparams
-	deferred := make([]bool, 0)
-	vals := make([]tree.TE, 0)
+	deferred := []
+	vals := []
 	for u in uvals {
 		d := by_place(c, u)
 		append(deferred, d)
@@ -554,8 +545,8 @@ fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect in
 			append(vals, ck_expr(c, u))
 		}
 	}
-	b := make(map[str]int)
-	known := make([]int, 0)
+	b := {}
+	known := []
 	for k, fname in names {
 		at := -1
 		for j, d in def.fields {
@@ -569,7 +560,7 @@ fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect in
 		}
 	}
 	inst := expected_inst(c, expect, name)
-	more := make(map[str]int)
+	more := {}
 	if inst != "" {
 		unify(c, gen_pattern(c, name, tps), tree.tt_named(c.tt, inst), tps, b)
 		unify(c, gen_pattern(c, name, tps), tree.tt_named(c.tt, inst), tps, more)
@@ -592,8 +583,7 @@ fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect in
 		error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "write them: `${name}[${join(tps, ", ")}]{...}`")
 		return ck_bad(pos)
 	}
-	targs := make([]int, 0)
-	for t in tps { append(targs, b[t]) }
+	targs := map(tps, t => b[t])
 	it := instantiate(c, name, targs, pos)
 	if !tree.tt_is_named(c.tt, it) { return ck_bad(pos) }
 	return struct_lit_v(c, c.tt.name[it], names, uvals, vals, true, pos)

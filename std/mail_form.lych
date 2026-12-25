@@ -49,11 +49,11 @@ struct MailOut {
 fn __mail_out(m Mail, key ?MailKey) !MailOut {
 	if trim(m.from) == "" { fail __mail_bad("the message has no from") }
 	from := __mail_person("from", m.from)?
-	reply := make([]MailPerson, 0)
+	reply := []
 	if trim(m.reply_to) != "" { append(reply, __mail_person("reply_to", m.reply_to)?) }
 	to := __mail_all("to", m.to)?
 	cc := __mail_all("cc", m.cc)?
-	all := make([]str, 0)
+	all := []
 	seen := make(map[str]bool)
 	for list in [to, cc, __mail_all("bcc", m.bcc)?] {
 		for p in list {
@@ -69,7 +69,7 @@ fn __mail_out(m Mail, key ?MailKey) !MailOut {
 	domain := from.address[find(from.address, "@") + 1..]
 	id := "<${hex_encode(random_bytes(16))}@${domain}>"
 	date := rfc2822_text(unix_time(), zone_fixed(0))
-	more := make([]byte, 0)
+	more := []
 	for name, value in m.headers {
 		__mail_extra(name, value)?
 		low := lower(name)
@@ -82,7 +82,7 @@ fn __mail_out(m Mail, key ?MailKey) !MailOut {
 		}
 	}
 
-	head := make([]byte, 0)
+	head := []
 	__mail_people(head, "From", [from])
 	__mail_people(head, "To", to)
 	if len(to) + len(cc) == 0 { push(head, "To: undisclosed-recipients:;\r\n") }
@@ -107,7 +107,7 @@ fn __mail_out(m Mail, key ?MailKey) !MailOut {
 }
 
 fn __mail_all(what str, list []str) ![]MailPerson {
-	out := make([]MailPerson, 0)
+	out := []
 	for s in list { append(out, __mail_person(what, s)?) }
 	return out
 }
@@ -137,8 +137,8 @@ fn __mail_extra(name str, value str) ! {
 
 // Adds the headers of the content, an empty line, and the content.
 fn __mail_parts(out []byte, m Mail) ! {
-	inside := make([]MailFile, 0)
-	beside := make([]MailFile, 0)
+	inside := []
+	beside := []
 	for f in m.files {
 		__mail_line("the name of a file", f.name)?
 		if len(f.name) > 255 { fail __mail_bad("the name of a file is longer than 255 bytes") }
@@ -249,7 +249,7 @@ fn __mail_file_name(out []byte, name str) {
 		if len(text) > 60 {
 			push(out, "filename*${part}*=${str(text)};\r\n ")
 			part += 1
-			text = make([]byte, 0)
+			text = []
 		}
 		if c < 128 && (is_letter(c) || is_digit(c) || c == '.' || c == '-' || c == '_') {
 			append(text, c)

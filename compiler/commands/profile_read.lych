@@ -151,7 +151,7 @@ fn _place_of(a native.Asm, off int) int {
 
 // The calls that places in the code stand for, innermost first.
 fn _calls(g native.Gen, stack []int) []_Call {
-	out := make([]_Call, 0)
+	out := []
 	for k, off in stack {
 		i := _frame_at(g, off)
 		if i < 0 { continue }
@@ -238,7 +238,7 @@ fn name_of_main(g native.Gen) str {
 
 // The largest of a map, at most n.
 fn _largest(m map[str]int, n int) []_Sum {
-	out := make([]_Sum, 0)
+	out := []
 	for k, v in m { append(out, _Sum{name: k, weight: v}) }
 	sort(out, (a, b) => a.weight > b.weight || (a.weight == b.weight && a.name < b.name))
 	return out[..min(n, len(out))]
@@ -279,7 +279,7 @@ fn _source(files map[str][]str, name str, line int) str {
 
 // The calls outside of the first own one: `main (x.lych:8)`, the innermost first.
 fn _way(g native.Gen, calls []_Call, from int) str {
-	out := make([]str, 0)
+	out := []
 	last := ""
 	for c in calls[from..] {
 		if g.p.cx.prog.trusted[c.file] || c.line == 0 { continue }
@@ -302,7 +302,7 @@ fn _parts(g native.Gen, calls []_Call, w int, parts map[str]_Part) {
 	for d in calls {
 		if !_written(g, d) { continue }
 		name := "${_name(g, d.func)}  ${_short(g, d.file)}"
-		if !has(parts, name) { parts[name] = _Part{name: name, calls: make(map[str]int)} }
+		if !has(parts, name) { parts[name] = _Part{name: name, calls: {}} }
 		p := parts[name]
 		if below == "" { p.own += w }
 		if !has(seen, name) {
@@ -316,7 +316,7 @@ fn _parts(g native.Gen, calls []_Call, w int, parts map[str]_Part) {
 
 // The functions worth a line: those that do no more than call one of the others are left out.
 fn _main_parts(parts map[str]_Part) []_Part {
-	out := make([]_Part, 0)
+	out := []
 	for name, p in parts {
 		next := _largest(p.calls, 2)
 		passes := false
@@ -342,8 +342,8 @@ fn _apart(g native.Gen, calls []_Call) str {
 fn profile_report(r Report, g native.Gen, b []byte) str {
 	// Equal stacks are looked up once.
 	stacks := make(map[str]int)
-	kept := make([][]int, 0)
-	weights := make([]int, 0)
+	kept := []
+	weights := []
 	samples := 0
 	total := 0
 	at := 0
@@ -369,8 +369,8 @@ fn profile_report(r Report, g native.Gen, b []byte) str {
 		at += n * 8
 	}
 	spots := make(map[str]_Spot)
-	parts := make(map[str]_Part)
-	apart := make(map[str]int)
+	parts := {}
+	apart := {}
 	for i, stack in kept {
 		calls := _calls(g, stack)
 		w := weights[i]
@@ -382,7 +382,7 @@ fn profile_report(r Report, g native.Gen, b []byte) str {
 		}
 		c := calls[own]
 		key := "${c.file} ${c.line} ${c.func}"
-		if !has(spots, key) { spots[key] = _Spot{call: c, doing: make(map[str]int), from: make(map[str]int)} }
+		if !has(spots, key) { spots[key] = _Spot{call: c, doing: {}, from: {}} }
 		spot := spots[key]
 		spot.weight += w
 		what := "itself"
@@ -395,7 +395,7 @@ fn profile_report(r Report, g native.Gen, b []byte) str {
 }
 
 fn _text_of(r Report, g native.Gen, samples int, total int, apart map[str]int, spots map[str]_Spot, parts map[str]_Part) str {
-	out := make([]str, 0)
+	out := []
 	append(out, "")
 	if r.memory {
 		append(out, "profile of ${name_of_main(g)}: about ${total} objects made, by ${samples} samples")
@@ -414,10 +414,10 @@ fn _text_of(r Report, g native.Gen, samples int, total int, apart map[str]int, s
 	if r.memory { unit = "objects" }
 	append(out, "")
 	append(out, "${_column(unit, 7)}  line, with all that the library does for it")
-	rows := make([]_Spot, 0)
+	rows := []
 	for k, s in spots { append(rows, s) }
 	sort(rows, (a, b) => a.weight > b.weight || (a.weight == b.weight && a.call.line < b.call.line))
-	files := make(map[str][]str)
+	files := {}
 	for i, s in rows {
 		if i == 8 || (i > 0 && s.weight * 300 < total) || (i > 4 && s.weight * 100 < total) { break }
 		name := _file_name(g, s.call.file)

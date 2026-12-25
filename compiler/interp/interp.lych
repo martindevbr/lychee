@@ -80,7 +80,7 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 	im.args = len(data)
 	at := BASE + len(data) + 8 * (len(args) + len(vars) + 5)
 	_word(data, len(args))
-	texts := make([]byte, 0)
+	texts := []
 	for list in [args, vars] {
 		for s in list {
 			_word(data, at + len(texts))
@@ -114,8 +114,8 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	copies := opt.copies(true)
 	opt.run_noted(lowered, opt.opts(env("LYCHEE_OPT") or ""), copies)
 	words := ["main"]
-	for a in args { append(words, a) }
-	vars := make([]str, 0)
+	append(words, args...)
+	vars := []
 	if check { vars = environment() }
 	im := _image(cx, words, vars)
 	size := 4194304
@@ -123,12 +123,12 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	most := MAX_MEM
 	if check { most = MAX_MEM_CHECK }
 	vm := Vm{
-		cx: cx, copies: copies, funcs: lowered, natives: natives, code: make([]int, 0), starts: make([]int, 0),
-		statics: map(im.from, x => BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: make([]Thread, 0), next_tid: 2,
+		cx: cx, copies: copies, funcs: lowered, natives: natives, code: [], starts: [],
+		statics: map(im.from, x => BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: [], next_tid: 2,
 		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: BASE + im.stop_word,
 		nglobals: len(cx.prog.global_names), live_count: max(lower.xm_global(cx.prog, "__live"), 0), free_lists: max(lower.xm_global(cx.prog, "__free_lists"), 0),
-		free_at: make([]int, 0), free_size: make([]int, 0), files: files(), check: check, shadow: new(0),
-		host: Host{again: again, limits: make(map[str]int)}, secrets: Secrets{args: [], insts: make([]ir.Inst, 0), at: make([]int, 0)},
+		free_at: [], free_size: [], files: files(), check: check, shadow: new(0),
+		host: Host{again: again, limits: {}}, secrets: Secrets{args: [], insts: [], at: []},
 	}
 	mem_copy(vm.mem, 0, im.data, 0, len(im.data))
 	for _ in lowered { append(vm.starts, -1) }

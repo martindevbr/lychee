@@ -91,7 +91,7 @@ fn __ai_object(j Json) map[str]Json {
 		JObj(m) { return m }
 		else { }
 	}
-	return make(map[str]Json)
+	return {}
 }
 
 // Takes one event, or a whole answer when `whole`, and returns the text that it brought.
@@ -226,7 +226,7 @@ fn __ai_chunk(r AiReader, j Json, whole bool) !str {
 		}
 		r.refusal += __ai_str(d, "refusal")
 		push(r.thoughts, __ai_str(d, "reasoning_content"))
-		for t in __ai_list(d, "reasoning_details") { append(r.details, t) }
+		append(r.details, __ai_list(d, "reasoning_details")...)
 		for call in __ai_list(d, "tool_calls") { __ai_call_piece(r, call)? }
 		stop := __ai_str(choice, "finish_reason")
 		if stop != "" {
@@ -242,7 +242,7 @@ fn __ai_chunk(r AiReader, j Json, whole bool) !str {
 
 fn __ai_first(p AiPart, rest []AiPart) []AiPart {
 	out := [p]
-	for x in rest { append(out, x) }
+	append(out, rest...)
 	return out
 }
 
@@ -283,8 +283,8 @@ fn __ai_call_piece(r AiReader, call Json) ! {
 fn __ai_finish(r AiReader) !AiMessage {
 	if r.stop == "" { fail __ai_error("the answer broke off", "network") }
 	a := AiMessage{role: "assistant"}
-	text := make([]byte, 0)
-	blocks := make([]Json, 0)
+	text := []
+	blocks := []
 	for p in r.parts {
 		if p.kind == "text" {
 			push(text, str(p.text))
@@ -312,7 +312,7 @@ fn __ai_finish(r AiReader) !AiMessage {
 	if r.messages {
 		a.raw = json_text(JList(blocks))
 	} else if len(a.calls) > 0 {
-		back := make(map[str]Json)
+		back := {}
 		if len(r.thoughts) > 0 { back["reasoning_content"] = JStr(str(r.thoughts)) }
 		if len(r.details) > 0 { back["reasoning_details"] = JList(r.details) }
 		if len(back) > 0 { a.raw = json_text(JObj(back)) }
@@ -353,7 +353,7 @@ fn __ai_clean(s str, key str) str {
 		n = 500
 		while n > 0 && (int(s[n]) & 192) == 128 { n -= 1 }
 	}
-	out := make([]byte, 0)
+	out := []
 	for c in s[..n] {
 		if c < 32 || c == 127 { append(out, ' ') } else { append(out, c) }
 	}

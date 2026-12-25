@@ -97,7 +97,7 @@ fn spawn_many(c Ck, f tree.TE, vals []tree.TE, pos int) tree.TE {
 	append(c.new_structs, tree.TStruct{name: args, fields: fields, ftys: ftys, file: c.file, pos: pos})
 	st := tree.tt_named(tt, args)
 	given := te_at(tree.TeLocal(0), st, pos)
-	parts := make([]tree.TE, 0)
+	parts := []
 	for k in 0..len(fields) { append(parts, te_at(tree.TeField(given, fields[k], k), ftys[k], pos)) }
 	call := te_at(tree.TeCallValue(parts[0], parts[1..]), tree.TY_VOID, pos)
 	fallible := tt.fallible[f.ty]
@@ -105,8 +105,8 @@ fn spawn_many(c Ck, f tree.TE, vals []tree.TE, pos int) tree.TE {
 	c.sigs[name] = Sig{pnames: ["v"], ptys: [st], ret: tree.TY_VOID, fallible: fallible, ext: false, tparams: []}
 	append(c.new_funcs, tree.TFunc{name: name, params: ["v"], ptys: [st], ret: tree.TY_VOID, fallible: fallible, body: [tree.TS{k: tree.TsExpr(call), pos: pos}], file: c.file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name, nslots: 1, slot_types: [st], assigned: []})
 	all := [f]
-	for v in vals { append(all, v) }
-	idx := make([]int, 0)
+	append(all, vals...)
+	idx := []
 	for k in 0..len(fields) { append(idx, k) }
 	kind := 5
 	if fallible { kind = 7 }
@@ -148,7 +148,7 @@ fn thread_builtin(c Ck, name str, args []tree.TE, pos int, fok bool) ?tree.TE {
 			return ck_bad(pos)
 		}
 		if len(ps) > 1 {
-			vals := make([]tree.TE, 0)
+			vals := []
 			for k, p in ps {
 				v := lit_to_float(c, args[k + 1], p)
 				if v.ty != p { ck_want(c, v, p, "value ${k + 1} passed to the thread") }

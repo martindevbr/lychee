@@ -138,7 +138,7 @@ struct Inputs {
 
 fn inputs(x Facts, living Living, size int, floats bool) Inputs {
 	n := x.f.nv
-	s := Inputs{x: x, living: living, known: known(x), kinds: make([]int, n), sources: make([]?ir.Inst, n), is_place: make([]bool, n), limited: make([]bool, n), lists: make(map[int][]int), limits: make(map[int][]int), size: size, floats: floats, seed: 99991, other: 7, value: make([]int, n, PI_BLANK), have: make([]bool, n), busy: make([]bool, n), in_got: make([]bool, n), chosen: make([]bool, n), used: make([]bool, n), ends: make([]bool, n)}
+	s := Inputs{x: x, living: living, known: known(x), kinds: make([]int, n), sources: make([]?ir.Inst, n), is_place: make([]bool, n), limited: make([]bool, n), lists: {}, limits: {}, size: size, floats: floats, seed: 99991, other: 7, value: make([]int, n, PI_BLANK), have: make([]bool, n), busy: make([]bool, n), in_got: make([]bool, n), chosen: make([]bool, n), used: make([]bool, n), ends: make([]bool, n)}
 	for r in 0..n { s.sources[r] = alone(x, r) }
 	for b, blk in x.f.blocks {
 		if !x.inside[b] { continue }
@@ -199,7 +199,7 @@ fn _note(s Inputs, i ir.Inst) {
 		if ir.is_reg(i.b) { _note_place(s, ir.num(i.b), 0) }
 		if i.op == ir.IR_LOAD && (i.sub == ir.IS_LEN || i.sub == ir.IS_BUF) { _object(s, i) } else if ir.is_reg(i.a) && !_elements(s, ir.num(i.a), 0) { _set_kind(s, _root(s, ir.num(i.a)), PI_ELEMENTS) }
 	}
-	uses := make([]int, 0)
+	uses := []
 	ir.uses(i, uses)
 	if i.op == ir.IR_BIN && !ir.pure(i) {
 		if i.sub == ir.IB_SUBO && ir.is_reg(i.a) {

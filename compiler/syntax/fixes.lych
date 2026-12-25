@@ -71,7 +71,7 @@ fn field_names(toks []Tok) {
 }
 
 fn file(src str) File {
-	out := make([]Tok, 0)
+	out := []
 	flatten(fx_lex(src, "", []), false, out)
 	field_names(out)
 	return File{lines: split(src, "\n"), toks: out}
@@ -259,7 +259,7 @@ fn fx_edits(diags []Diag) [][]Edit {
 
 // A text as a JSON string.
 fn quote(s str) str {
-	out := make([]byte, 0)
+	out := []
 	append(out, '"')
 	for c in s {
 		if c == '"' || c == '\\' {
@@ -297,7 +297,7 @@ fn json(d Diag, edits []Edit) str {
 
 // The diagnostics as `--json` prints them, one object per line.
 fn json_lines(diags []Diag) str {
-	out := make([]byte, 0)
+	out := []
 	edits := fx_edits(diags)
 	for k, d in diags {
 		push(out, json(d, edits[k]))

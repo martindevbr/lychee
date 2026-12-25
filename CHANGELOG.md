@@ -6,7 +6,34 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- **Names in a row may share a type:** `fn f(a, b int)`, `struct P { x, y int }`. In `(a, b int) => ...` the type now counts for both names.
+- **`match` also works on int, byte and str,** with literals and constants as arms and an `else`: `match n { 1 | 2 { … } else { … } }`.
+
+Faster and lighter:
+
+- **An empty list costs the same in every spelling.** `[]`, `make([]T, 0)` and a list field left out are made in place, and `{}` is as cheap as `make(map[K]V)`.
+
+Corrected:
+
+- With `LYCHEE_INTERP=1` a program could end with "out of memory" although half of its memory had been given back: regions beside each other are now joined.
+
+## 0.41.0
+
+New:
+
 - **std/web has a visitor for tests:** `ann := guest(handle, app, app.web)`, then `guest_get`, `guest_post` and `guest_files` keep the cookies, send the CSRF token and follow redirects without a server. `guest_send` sends a request without the token. Programs that do not use it stay the same.
+
+Faster and lighter:
+
+- **A server at rest gives its memory back.** About a second after large requests, a worker with a large heap hands its place to a fresh one: in the examples measured, 104 MB became about 6 MB on Linux and 53 MB became about 7.5 MB on Windows. Connections, uploads, WebSockets and answers that have begun go on. A worker that keeps a lot in its copy of the state stays as it is.
+- **std/regex keeps compiled patterns** for each thread, up to 4 KB of pattern text, and follows simple searches along one path. A pattern used again and again in a loop went from 553 to 11 ms in one measurement. Nothing changes in what matches: 60,000 patterns gave the same as Python.
+
+Corrected:
+
+- An empty list `[]` whose first use wants a list that may be missing (`?[]T`) takes that type; 0.40.0 refused it with a compile error.
+- An empty list or map without a type has one message, which shows the line to write.
+
+For work on Lychee itself: the checks on GitHub run beside each other (11 minutes in place of 14 to 17), and servers in tests take a port from the system.
 
 ## 0.40.0
 

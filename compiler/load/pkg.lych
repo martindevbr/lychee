@@ -79,7 +79,7 @@ fn write_manifest(m Manifest) str {
 }
 
 fn parse_lock(text str) ![]Locked {
-	out := make([]Locked, 0)
+	out := []
 	for n, line in paths.px_lines(text) {
 		w := paths.words(line)
 		if len(w) == 0 || starts_with(w[0], "//") { continue }
@@ -156,7 +156,7 @@ fn find_root(dir str) str {
 fn load_project(root str) !Project {
 	text := pk_read(paths.px_join(root, "lychee.mod")) catch e { fail "cannot read lychee.mod: ${e}" }
 	m := parse_manifest(text) catch e { fail "lychee.mod: ${e}" }
-	lock := make([]Locked, 0)
+	lock := []
 	file := paths.px_join(root, "lychee.lock")
 	if file_exists(file) {
 		locked := pk_read(file) or ""
@@ -258,10 +258,10 @@ fn files_under(dir str, rel str, out []str) ! {
 // sha256-<hex> of the files under `dir`: for each file in path order, its path, a line break,
 // its length in bytes, a line break and its bytes.
 fn hash_dir(dir str) !str {
-	files := make([]str, 0)
+	files := []
 	files_under(dir, "", files)?
 	sort_strs(files)
-	data := make([]byte, 0)
+	data := []
 	for f in files {
 		text := read_file(paths.px_join(dir, f))?
 		push(data, "${f}\n${len(text)}\n")
@@ -283,10 +283,7 @@ fn all_in(s str, others str) bool {
 // A package path: parts of letters, digits, `.`, `_` and `-`, the first a host name.
 fn valid_path(p str) bool {
 	if !is_package(p) { return false }
-	for s in split(p, "/") {
-		if s == "" || s == "." || s == ".." || starts_with(s, "-") || !all_in(s, "._-") { return false }
-	}
-	return true
+	return !any(split(p, "/"), s => s == "" || s == "." || s == ".." || starts_with(s, "-") || !all_in(s, "._-"))
 }
 
 fn valid_version(v str) bool {
@@ -295,11 +292,11 @@ fn valid_version(v str) bool {
 
 // The numbers in a text such as v1.10.2.
 fn numbers(s str) []int {
-	out := make([]int, 0)
+	out := []
 	digits := ""
 	for c in "${s}." {
 		if c >= '0' && c <= '9' {
-			digits = digits + chr(c)
+			digits += chr(c)
 		} else if digits != "" {
 			append(out, parse_int(digits) or 0)
 			digits = ""
@@ -342,7 +339,7 @@ fn have(tool str) bool {
 // Runs git with files exactly as committed, whatever the user's settings.
 fn git(args []str) !str {
 	all := ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
-	for a in args { append(all, a) }
+	append(all, args...)
 	return pk_run(all)?
 }
 
@@ -434,7 +431,7 @@ fn http_file(url str, out str) ! {
 }
 
 fn copy_tree(from str, to str) ! {
-	files := make([]str, 0)
+	files := []
 	files_under(from, "", files)?
 	paths.make_dirs(to)?
 	for f in files {
@@ -508,7 +505,7 @@ fn pk_add(root str, spec str, from str, cache str) ![]str {
 		v := split(paths.version(), ".")
 		p.manifest = Manifest{name: name, version: "0.1.0", lychee: join(v[..len(v) - 1], ".")}
 	}
-	lines := make([]str, 0)
+	lines := []
 	// The version asked for replaces the locked one, newer or older.
 	p.lock = filter(p.lock, l => l.path != req.path)
 	lock_tree([Require{path: req.path, version: req.version, from: source(root, from)}], p.lock, cache, lines)?
@@ -528,7 +525,7 @@ fn pk_add(root str, spec str, from str, cache str) ![]str {
 // the lock does not have yet. Gives a line for each download.
 fn pk_get(root str, cache str) ![]str {
 	p := load_project(root)?
-	lines := make([]str, 0)
+	lines := []
 	for l in p.lock {
 		dir := pk_dir(cache, l.path, l.commit)
 		if is_dir(dir) && (hash_dir(dir) or "") == l.hash { continue }
@@ -547,7 +544,7 @@ fn pk_get(root str, cache str) ![]str {
 		}
 		append(lines, "${l.path} ${l.version} ${l.commit[..min(12, len(l.commit))]}")
 	}
-	missing := make([]Require, 0)
+	missing := []
 	for r in p.manifest.requires {
 		if !any(p.lock, l => l.path == r.path && l.version == r.version) { append(missing, Require{path: r.path, version: r.version, from: source(root, r.from)}) }
 	}

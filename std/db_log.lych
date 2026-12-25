@@ -173,7 +173,7 @@ fn __db_commit_whole(db Db) ! {
 		}
 		if !__os_pwrite(db.fd, b, run * 4096, start * 4096) { ok = false }
 	}
-	db.dirty = make([]int, 0)
+	db.dirty = []
 	db.snap = [db.root, db.npages, db.free, db.nfree]
 	__db_trim(db)
 	if ok { __db_published(db, pages) }

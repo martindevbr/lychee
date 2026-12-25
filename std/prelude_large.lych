@@ -102,7 +102,7 @@ fn __large_again(need int) int {
 	have := __ld(best + 24)
 	if !__large_room(best, need) { return 0 }
 	if before == 0 { __spares = __ld(best + 48) } else { __st(before + 48, __ld(best + 48)) }
-	__spare = __spare - __cyc_again(have)
+	__spare -= __cyc_again(have)
 	__fill(best + 56, min(have, need) - 56, 0)
 	return best
 }
@@ -164,7 +164,7 @@ fn __large_free(p int) {
 		if __memcheck & 1 != 0 { __fill(p, __ld(m + 16) - 64, 221) }
 		__st(m + 48, __spares)
 		__spares = m
-		__spare = __spare + have
+		__spare += have
 		return
 	}
 	__gone = max(__gone, __cyc_gave(have))
@@ -185,7 +185,7 @@ fn __large_after() {
 	while __spares != 0 && __spare > max(__spare_most, 67108864) {
 		m := __spares
 		__spares = __ld(m + 48)
-		__spare = __spare - __ld(m + 24)
+		__spare -= __ld(m + 24)
 		__large_free(m + 64)
 	}
 }
@@ -196,7 +196,7 @@ fn __large_rest() {
 	while __spares != 0 {
 		m := __spares
 		__spares = __ld(m + 48)
-		__spare = __spare - __cyc_gave(__ld(m + 24))
+		__spare -= __cyc_gave(__ld(m + 24))
 		__large_back(m)
 	}
 }

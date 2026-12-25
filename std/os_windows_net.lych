@@ -115,7 +115,7 @@ global __net_ready int
 // Addresses of a host name or a literal address, each a sockaddr with the port set.
 // IPv4 addresses come first. Empty when the name cannot be resolved.
 fn __os_resolve(host str, port int) [][]byte {
-	out := make([][]byte, 0)
+	out := []
 	if __net_ready == 0 {
 		if !__os_net_start() { return out }
 		__net_ready = 1
@@ -142,7 +142,7 @@ fn __os_resolve(host str, port int) [][]byte {
 	hints[8] = 1
 	res := make([]int, 1)
 	if __getaddrinfo(host, 0, hints, res) != 0 { return out }
-	six := make([][]byte, 0)
+	six := []
 	ai := res[0]
 	while ai != 0 {
 		fam := __ld(ai + 4) & 0xFFFFFFFF

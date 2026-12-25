@@ -4,8 +4,7 @@ import "../syntax"
 import "../tree"
 
 fn ck_list(c Ck, us []U) []tree.TE {
-	out := make([]tree.TE, 0)
-	for u in us { append(out, ck_expr(c, u)) }
+	out := map(us, u => ck_expr(c, u))
 	return out
 }
 
@@ -50,7 +49,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		}
 		UIdent(name) { return ident(c, name, pos, expect) }
 		UCall(name, args) {
-			if name == "__map_of" && !trusted(c) { return map_lit(c, [], args, pos, expect) }
+			if name == "__map_of" && (!trusted(c) || empty_map(args)) { return map_lit(c, [], args, pos, expect) }
 			if name == "__append_all" && !trusted(c) { return append_all(c, args, pos) }
 			if name == "error_of" && var_type(c, name) < 0 && resolve(c, name) == name && !has(c.sigs, name) { return ck_error_of(c, args, pos) }
 			return call_u(c, name, args, pos, fok, expect)
@@ -66,13 +65,13 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			if name == "" {
 				// `fs[0](x)`, `f(x)(y)`: a call of the function that the value is.
 				callee := ck_expr(c, recv)
-				ps := make([]int, 0)
+				ps := []
 				if tree.tt_is_fn(tt, callee.ty) {
 					ps = tt.params[callee.ty]
 				} else if callee.ty != tree.TY_ERR {
 					error(c, pos, "E012", "cannot call a value of type ${show(c, callee.ty)}", "only functions can be called")
 				}
-				vals := make([]tree.TE, 0)
+				vals := []
 				for k, a in args {
 					if by_place(c, a) && k < len(ps) { c.expect = ps[k] }
 					append(vals, ck_expr(c, a))
@@ -108,9 +107,9 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			}
 			if has_fn_field(c, st, name) {
 				callee := ck_expr(c, U{k: UField(recv, name), pos: pos})
-				ps := make([]int, 0)
+				ps := []
 				if tree.tt_is_fn(tt, callee.ty) { ps = tt.params[callee.ty] }
-				vals := make([]tree.TE, 0)
+				vals := []
 				for k, a in args {
 					if by_place(c, a) && k < len(ps) { c.expect = ps[k] }
 					append(vals, ck_expr(c, a))
@@ -118,7 +117,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				return call_value(c, callee, vals, pos, fok)
 			}
 			all := [recv]
-			for a in args { append(all, a) }
+			append(all, args...)
 			c.m.via_method = true
 			return call_u(c, name, all, pos, fok, expect)
 		}
@@ -218,7 +217,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				}
 			}
 			elem := tree.TY_ERR
-			out := make([]tree.TE, 0)
+			out := []
 			for i, item in items {
 				// Ints ask nothing of the items after them, which may be floats.
 				if i == 0 || want_elem >= 0 || as_floats(tt, elem) != elem {
@@ -301,7 +300,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			if t != tree.TY_ERR && !is_fallible_call(c, e) { error(c, pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block") }
 			ck_push(c)
 			slot := declare(c, name, tree.TY_STR, pos)
-			b := make([]tree.TS, 0)
+			b := []
 			if discard || t == tree.TY_VOID { b = block_noscope(c, body) } else { b = value_block(c, body, t) }
 			pop(c)
 			// The block may finish with an expression of the call's type, which becomes the value.
@@ -404,8 +403,7 @@ fn ident(c Ck, name str, pos int, expect int) tree.TE {
 			return te_at(tree.TeInt(0), tree.TY_ERR, pos)
 		}
 		if len(v.tys) == 0 { return te_at(tree.TeEnum(v.tag, []), tree.tt_named(c.tt, v.en), pos) }
-		shape := make([]str, 0)
-		for t in v.tys { append(shape, show(c, t)) }
+		shape := map(v.tys, t => show(c, t))
 		error(c, pos, "E013", "variant '${name}' carries ${len(v.tys)} value(s)", "write `${name}(${join(shape, ", ")})` with values of those types")
 		return te_at(tree.TeInt(0), tree.TY_ERR, pos)
 	}
@@ -422,7 +420,7 @@ fn ident(c Ck, name str, pos int, expect int) tree.TE {
 		}
 	}
 	names := visible_names(c)
-	for k in seen_names(c, keys(c.consts)) { append(names, k) }
+	append(names, seen_names(c, keys(c.consts))...)
 	fix := missing_package(c, name)
 	if fix != "" {
 		// A package of the program that this file does not import.

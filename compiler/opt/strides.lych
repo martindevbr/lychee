@@ -65,7 +65,7 @@ fn _plain_sum(i ir.Inst) bool {
 // Whether some index in a loop is a sum of two registers, or grows by itself: most functions end
 // here.
 fn _may_stride(f ir.Func) bool {
-	index := make([]bool, 0)
+	index := []
 	for b in f.blocks {
 		if b.depth == 0 || b.cold { continue }
 		for i in b.insts {
@@ -75,7 +75,7 @@ fn _may_stride(f ir.Func) bool {
 		}
 	}
 	if len(index) == 0 { return false }
-	alone := make([]bool, 0)
+	alone := []
 	for b in f.blocks {
 		if b.depth == 0 || b.cold { continue }
 		for i in b.insts {
@@ -104,7 +104,7 @@ fn _may_stride(f ir.Func) bool {
 fn _step_loop(f ir.Func, l Loop, before int, ndef []int, uses []int) bool {
 	s := Stepping{f: f, l: l, ndef: ndef, uses: uses, written: make([]bool, f.nv), ahead: [], made: [], held: 0}
 	read := make([]bool, f.nv)
-	regs := make([]int, 0)
+	regs := []
 	for b, blk in f.blocks {
 		if !l.inside[b] { continue }
 		for i in blk.insts {
@@ -133,7 +133,7 @@ fn _step_loop(f ir.Func, l Loop, before int, ndef []int, uses []int) bool {
 	insts := f.blocks[before].insts
 	last := insts[len(insts) - 1]
 	remove(insts, len(insts) - 1)
-	for i in s.ahead { append(insts, i) }
+	append(insts, s.ahead...)
 	append(insts, last)
 	return true
 }
@@ -178,8 +178,8 @@ fn _apart(s Stepping, insts []ir.Inst, k int) bool {
 	}
 	if !_steady(s, fixed) || _steady(s, moves) { return false }
 	left := s.uses[i.d]
-	found := make([]ir.Inst, 0)
-	bases := make([]int, 0)
+	found := []
+	bases := []
 	for n in k + 1..len(insts) {
 		m := insts[n]
 		if left > 0 && reads(m, ir.reg(i.d)) {

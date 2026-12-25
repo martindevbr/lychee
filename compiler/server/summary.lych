@@ -38,7 +38,7 @@ fn summary(s SmState, path str) str {
 // they import, since a package gives away only its own names.
 fn _file_or_dir(s SmState, path str) str {
 	if !is_dir(path) { return sm_file(s, path) }
-	out := make([]byte, 0)
+	out := []
 	for n in load.dir_names(path) {
 		if load.test_name(n) { continue }
 		file := paths.px_join(path, n)
@@ -80,7 +80,7 @@ fn with_parts(name str, files []str) str {
 
 // A text as a literal, with its escapes.
 fn quote(s str) str {
-	out := make([]byte, 0)
+	out := []
 	append(out, '"')
 	for c in paths.lossy(s) {
 		if c == '"' || c == '\\' {
@@ -119,7 +119,7 @@ fn sm_const(p syntax.Parsed, e syntax.Expr) str {
 }
 
 fn function(f syntax.Func) str {
-	ps := map(f.params, p => "${p.name} ${syntax.type_text(p.ty)}")
+	ps := map(f.params, p => syntax.param_text(p))
 	ext := ""
 	if f.is_extern { ext = "extern \"${check.unescape(f.dll)}\" " }
 	return "${ext}fn ${f.name}${syntax.tparams_text(f.tparams)}(${join(ps, ", ")})${syntax.result_text(f.ret, f.fallible)}\n"
@@ -155,8 +155,8 @@ fn sm_file(s SmState, path str) str {
 		s.diags = p.diags
 		return ""
 	}
-	out := make([]byte, 0)
-	passed := make([]byte, 0)
+	out := []
+	passed := []
 	for it in p.unit.items {
 		match it.k {
 			ItImport(text, alias) {
@@ -187,7 +187,7 @@ fn sm_file(s SmState, path str) str {
 	for it in p.unit.items {
 		match it.k {
 			ItStruct(n, tps, ms, _) {
-				if !starts_with(n, "_") { push(out, "struct ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => "${m.name} ${syntax.type_text(m.types[0])}"), ", ")} }\n") }
+				if !starts_with(n, "_") { push(out, "struct ${n}${syntax.tparams_text(tps)} { ${join(map(ms, m => syntax.member_text(m, true)), ", ")} }\n") }
 			}
 			else { }
 		}
@@ -238,8 +238,8 @@ fn sm_spec(words []str) !str {
 		modules = spec[at + len(mark)..]
 	}
 	if len(words) == 0 { return trim_end(core) + "\n" }
-	names := make([]str, 0)
-	texts := make([]str, 0)
+	names := []
+	texts := []
 	for i, part in split(modules, "\n### ") {
 		end := find(part, "\n")
 		if i > 0 && end >= 0 {

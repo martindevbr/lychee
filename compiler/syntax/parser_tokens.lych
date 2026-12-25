@@ -62,7 +62,7 @@ fn parser_new(toks []Tok, file str, ids Ids, enums map[str]bool, notes map[int]N
 
 fn items_new(p Parser) Items {
 	if p.plain { return p.bare }
-	return Items{breaks: make([]bool, 0), leads: make([][]str, 0), trails: make([]str, 0), tail: make([]str, 0), close_nl: false}
+	return Items{breaks: [], leads: [], trails: [], tail: [], close_nl: false}
 }
 
 // True when the current token starts a line after the previous token ended.
@@ -93,7 +93,7 @@ fn after_trail(it Items) bool {
 // written inside an item's expression, which move to the end of the item.
 fn item_start(p Parser, it Items) {
 	if p.plain { return }
-	leads := items_comments(p, it, make([]str, 0))
+	leads := items_comments(p, it, [])
 	append(it.breaks, line_break(p) || after_trail(it) || len(leads) > 0)
 	append(it.leads, leads)
 	append(it.trails, "")
@@ -271,7 +271,7 @@ fn drop(p Parser, e Expr) {
 // a blank line is dropped.
 fn take_lead(p Parser, first bool) []str {
 	if p.plain { return p.no_lines }
-	out := make([]str, 0)
+	out := []
 	for c in p.pending {
 		if blank(c) && !(first && len(out) == 0) { append(out, "") }
 		append(out, c.text)
@@ -295,7 +295,7 @@ fn take_trail(p Parser) str {
 // Comments before a closing brace or the end of the file.
 fn take_tail(p Parser, first bool) []str {
 	if p.plain { return p.no_lines }
-	out := make([]str, 0)
+	out := []
 	for c in p.pending {
 		if blank(c) && !(first && len(out) == 0) { append(out, "") }
 		append(out, c.text)

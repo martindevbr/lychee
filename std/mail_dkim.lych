@@ -21,8 +21,8 @@ fn __mail_key(pem str, selector str) !MailKey {
 // The DKIM-Signature header for a message: head are its header lines, body what follows the
 // empty line. Both are signed in the relaxed form, which survives other spaces and folding.
 fn __mail_sign(k MailKey, domain str, head str, body str, now int) !str {
-	names := make([]str, 0)
-	signed := make([]byte, 0)
+	names := []
+	signed := []
 	lines := split(replace(head, "\r\n ", " "), "\r\n")
 	for line in lines {
 		colon := find(line, ":")
@@ -31,8 +31,8 @@ fn __mail_sign(k MailKey, domain str, head str, body str, now int) !str {
 		__mail_relaxed(signed, line)
 	}
 	// Named once more than it is there: then nobody can add a second one that is shown.
-	for name in ["from", "to", "cc", "subject", "reply-to", "date", "content-type"] { append(names, name) }
-	out := make([]byte, 0)
+	append(names, ["from", "to", "cc", "subject", "reply-to", "date", "content-type"]...)
+	out := []
 	push(out, "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=${lower(domain)};\r\n s=${k.selector}; t=${now};\r\n bh=${base64_encode(sha256(bytes(__mail_relaxed_body(body))))};\r\n h=")
 	col := 3
 	for i, name in names {
@@ -69,7 +69,7 @@ fn __mail_relaxed(out []byte, line str) {
 }
 
 fn __mail_spaces(s str) str {
-	out := make([]byte, 0)
+	out := []
 	space := false
 	for c in s {
 		if c == ' ' || c == '\t' {

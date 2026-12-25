@@ -172,7 +172,7 @@ fn __pg_enter(conf PgConf, p PgConn) ! {
 		}
 		__pg_begin(p, conf.limit)?
 	}
-	out := make([]byte, 0)
+	out := []
 	put_u32(out, 0)
 	put_u32(out, 196608)
 	for x in ["user", conf.user, "database", conf.database, "client_encoding", "UTF8"] { __pg_put_text(out, x)? }
@@ -223,7 +223,7 @@ fn __pg_prove(conf PgConf, p PgConn) ! {
 			if p.end - p.at != 4 { __pg_broken(p, "an unexpected message of the server", "08P01")? }
 			salt := p.net.buf[p.at..p.end]
 			inner := bytes(__pg_md5(bytes(conf.password + conf.user)))
-			for b in salt { append(inner, b) }
+			append(inner, salt...)
 			__pg_password(p, "md5${__pg_md5(inner)}\x00")?
 		} else if way == 3 {
 			if !conf.clear || conf.bind { __pg_refuse(p, "it asks for the password in the clear", "password")? }
@@ -248,7 +248,7 @@ fn __pg_no_password(conf PgConf, p PgConn) ! {
 }
 
 fn __pg_password(p PgConn, data str) ! {
-	out := make([]byte, 0)
+	out := []
 	at := __pg_open_message(out, 'p')
 	push(out, data)
 	__pg_close_message(out, at)?
@@ -312,7 +312,7 @@ fn __pg_scram(conf PgConf, p PgConn) ! {
 	key := hmac_sha256(salted, bytes("Client Key"))
 	bind := bytes(head)
 	if bound {
-		for b in cert { append(bind, b) }
+		append(bind, cert...)
 	}
 	last := "c=${base64_encode(bind)},r=${r}"
 	all_said := bytes("${first},${said},${last}")

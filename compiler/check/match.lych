@@ -21,6 +21,10 @@ fn _variant_tag(c Ck, m _Match, variant str, binds []str, pos int) int {
 		if written(v) == variant && found < 0 { found = k }
 	}
 	if found < 0 {
+		if m.enum_ != "" && !is_word(variant) {
+			error(c, pos, "E022", "an arm of a match on ${m.enum_} is one of its variants", "variants: ${join(m.names, ", ")}")
+			return -1
+		}
 		if m.enum_ != "" { error(c, pos, "E022", "enum ${m.enum_} has no variant '${variant}'", "variants: ${join(m.names, ", ")}") }
 		return -1
 	}
@@ -31,7 +35,7 @@ fn _variant_tag(c Ck, m _Match, variant str, binds []str, pos int) int {
 	if len(binds) != n {
 		shape := "`${variant} { }`"
 		if n > 0 {
-			vs := make([]str, 0)
+			vs := []
 			for k in 0..n { append(vs, "v${k + 1}") }
 			shape = "`${variant}(${join(vs, ", ")}) { }`"
 		}
@@ -54,7 +58,7 @@ fn _not_shared(c Ck, pos int, variant str, name str) {
 // order, since the body is one for all of them.
 fn _also(c Ck, m _Match, arm UArm, tag int, slots []int, x UAlt) tree.TAlt {
 	at := _variant_tag(c, m, x.variant, x.binds, x.pos)
-	out := make([]int, 0)
+	out := []
 	told := at < 0 || tag < 0 || len(x.binds) != len(m.tys[at])
 	for k, name in x.binds {
 		i := -1
@@ -85,41 +89,40 @@ fn _also(c Ck, m _Match, arm UArm, tag int, slots []int, x UAlt) tree.TAlt {
 	return tree.TAlt{variant: x.variant, tag: max(at, 0), binds: x.binds, slots: out}
 }
 
-// What to write for a match on something else: `if x == A { ... } else { ... }`.
-fn _other_match(x str, t int, arms []UArm) str {
-	value := ""
-	if t == tree.TY_INT { value = "0" }
-	if t == tree.TY_STR { value = "\"\"" }
-	if len(arms) > 0 { value = arms[0].variant }
-	if x == "" || value == "" { return "use `if / else if` for other types" }
-	return "`match` is for enums: write `if ${x} == ${value} { ... } else { ... }`"
+// What to write for a match on something else.
+fn _other_match(c Ck, x str, t int) str {
+	if x == "" { x = "x" }
+	if t == tree.TY_BOOL { return "write `if ${x} { ... } else { ... }`" }
+	if tree.tt_is_opt(c.tt, t) { return "take the value out first: `if v := ${x} { match v { ... } }`" }
+	return "write `if` and `else if`"
 }
 
 fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
 	t := e.ty
+	if t != tree.TY_ERR && (tree.tt_intlike(t) || t == tree.TY_STR) { return match_values(c, u, e, arms, has_else, els, pos) }
 	en := ""
 	if tree.tt_is_named(tt, t) && has(c.enums, tt.name[t]) {
 		en = tt.name[t]
 	} else if t != tree.TY_ERR && !(tree.tt_is_named(tt, t) && !has_type(c, tt.name[t])) {
-		error(c, pos, "E012", "match needs an enum value, got ${show(c, t)}", _other_match(as_text(u), t, arms))
+		error(c, pos, "E012", "match needs an enum, a number or a text, got ${show(c, t)}", _other_match(c, as_text(u), t))
 	}
 	tmp := fresh(c)
 	c.slot_types[tmp] = t
-	vnames := make([]str, 0)
-	vtys := make([][]int, 0)
+	vnames := []
+	vtys := []
 	if en != "" {
 		vnames = c.e_names[c.enums[en]]
 		vtys = c.e_tys[c.enums[en]]
 	}
-	seen := make([]str, 0)
-	out := make([]tree.TArm, 0)
+	seen := []
+	out := []
 	m := _Match{enum_: en, names: vnames, tys: vtys, seen: seen, ty: t}
 	for arm in arms {
 		ck_push(c)
 		tag := _variant_tag(c, m, arm.variant, arm.binds, arm.pos)
-		slots := make([]int, 0)
+		slots := []
 		for k, name in arm.binds {
 			if name == "_" {
 				append(slots, fresh(c))
@@ -132,14 +135,11 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 		pop(c)
 		append(out, tree.TArm{variant: arm.variant, tag: max(tag, 0), binds: arm.binds, slots: slots, also: also, body: b, pos: arm.pos})
 	}
-	eb := make([]tree.TS, 0)
+	eb := []
 	if has_else {
 		eb = ck_block(c, els)
 	} else {
-		missing := make([]str, 0)
-		for v in vnames {
-			if !contains(seen, written(v)) { append(missing, v) }
-		}
+		missing := filter(vnames, v => !contains(seen, written(v)))
 		if en != "" && len(missing) > 0 { error(c, pos, "E024", "match does not cover: ${join(missing, ", ")}", "add an arm for each, or a final `else { }` arm") }
 	}
 	return tree.TS{k: tree.TsMatch(e, out, has_else, eb, tmp), pos: pos}

@@ -10,7 +10,7 @@ fn ws_read(ws Ws) !str {
 	if !__ws_is_mine(core) { __trap("ws_read: only the thread of the connection reads; other threads may use ws_send", "std/ws") }
 	rd := __ld(core + 184)
 	if ws.timeout > 0 { __st(rd + 56, time_ms()) }
-	msg := make([]byte, 0)
+	msg := []
 	op := __ws_message(ws, core, rd, msg)?
 	ws.binary = op == 2
 	return __as_str(msg)
@@ -336,7 +336,7 @@ fn __ws_finish(ws Ws, code int, reason str) {
 			}
 		} else {
 			__st(rd + 48, limit)
-			__ws_message(ws, core, rd, make([]byte, 0)) or 0
+			__ws_message(ws, core, rd, []) or 0
 		}
 	}
 	__ws_leave_all(core)

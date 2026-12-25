@@ -14,7 +14,7 @@ fn __db_varint(buf []byte, v int) {
 
 // Fields as name length, name, value length, value; the id is not stored in the body.
 fn __db_enc_row(row map[str]str) str {
-	buf := make([]byte, 0)
+	buf := []
 	for k, v in row {
 		if k != "id" {
 			__db_varint(buf, len(k))
@@ -49,7 +49,7 @@ fn __db_dec_row(db Db, id int, s str) map[str]str {
 
 // The row with this id from the n encoded bytes at b.
 fn __db_dec_row_at(db Db, id int, b int, n int) map[str]str {
-	row := make(map[str]str)
+	row := {}
 	row["id"] = str(id)
 	at := 0
 	while at < n {
@@ -148,7 +148,7 @@ fn __db_ikey(table str, field str, value str, id int) str {
 
 fn __db_indexes(db Db, table str) []str {
 	if has(db.idx, table) { return db.idx[table] }
-	out := make([]str, 0)
+	out := []
 	if s := __db_find(db, "midx\x00${table}") {
 		if s != "" { out = split(s, "\x00") }
 	}
@@ -172,7 +172,7 @@ fn __db_pend(db Db, key str) {
 fn __db_flush(db Db) {
 	if len(db.pend) > 0 {
 		ks := db.pend
-		db.pend = make([]str, 0)
+		db.pend = []
 		sort_strs(ks)
 		for k in ks {
 			__db_set(db, k, "")
@@ -181,7 +181,7 @@ fn __db_flush(db Db) {
 	}
 	if len(db.seqs) > 0 {
 		for t, id in db.seqs { __db_set(db, "mseq\x00${t}", str(id)) }
-		db.seqs = make(map[str]int)
+		db.seqs = {}
 	}
 }
 
@@ -215,7 +215,7 @@ fn __db_quote(buf []byte, s str) {
 
 // Rows as a JSON array of objects. Every value is a JSON string, the id too.
 fn db_json(rows []map[str]str) str {
-	buf := make([]byte, 0)
+	buf := []
 	append(buf, '[')
 	for i, r in rows {
 		if i > 0 { append(buf, ',') }

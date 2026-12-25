@@ -208,8 +208,8 @@ fn pg_transaction[T](db Pg, f fn() !T) !T {
 		__pg_give(db, p)
 		fail e
 	}
-	if __pg_held == none { __pg_held = make([]PgHeld, 0) }
-	have := __pg_held or make([]PgHeld, 0)
+	if __pg_held == none { __pg_held = [] }
+	have := __pg_held or []
 	append(have, PgHeld{db: __pg_id(db), conn: p})
 	t := PgTry[T]{f: f, out: make([]T, 0)}
 	trap := ""

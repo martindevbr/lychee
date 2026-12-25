@@ -11,7 +11,7 @@ fn __chunk(n int) int {
 		if p != 0 { return p }
 	}
 	// From the end, since pages of small blocks are taken from the start.
-	__hend = __hend - n
+	__hend -= n
 	return __hend
 }
 
@@ -30,7 +30,7 @@ fn __no_memory(n int) {
 		w := 10
 		for i in 0..7 {
 			w = (w << 8) | (n % 10) | 48
-			n = n / 10
+			n /= 10
 		}
 		if __starved != 0 {
 			__st(__starved, w)
@@ -48,7 +48,7 @@ fn __chunk_new(n int) int {
 	if own { size = __os_chunk_round(n + 32) }
 	p := __os_chunk(size)
 	if p == 0 { __no_memory(size) }
-	__heap = __heap + size
+	__heap += size
 	__st(p, __chunks)
 	__st(p + 8, size)
 	__chunks = p
@@ -159,7 +159,7 @@ fn __page_give(b int, c int) {
 fn __page_wait(page int, c int) {
 	if (__ld(page) >> c) & 1 != 0 { return }
 	slot := __free_lists + 256 + c * 8
-	__waits = __waits + 1
+	__waits += 1
 	__st(page, __ld(page) | (1 << c))
 	__st(page + 64 + c * 8, __ld(slot))
 	__st(slot, page)
@@ -205,7 +205,7 @@ fn __class(n int) int {
 	c := 5
 	size := 128
 	while size < n + 8 {
-		size = size * 2
+		size *= 2
 		c += 1
 	}
 	return c
@@ -230,7 +230,7 @@ fn __alloc(n int) int {
 fn __alloc_as(n int, tid int) int {
 	b := __block_zero(n)
 	__st(b, __ld(b) | (tid << 32) | 1)
-	__live = __live + 1
+	__live += 1
 	return b + 8
 }
 
@@ -278,7 +278,7 @@ fn __new32(head int) int {
 	__st(b + 8, 0)
 	__st(b + 16, 0)
 	__st(b + 24, 0)
-	__live = __live + 1
+	__live += 1
 	return b + 8
 }
 
@@ -294,7 +294,7 @@ fn __new48(head int) int {
 	__st(b + 24, 0)
 	__st(b + 32, 0)
 	__st(b + 40, 0)
-	__live = __live + 1
+	__live += 1
 	return b + 8
 }
 
@@ -309,7 +309,7 @@ fn __new_cut(head int, size int) int {
 	__st(b + 24, 0)
 	__st(b + size - 16, 0)
 	__st(b + size - 8, 0)
-	__live = __live + 1
+	__live += 1
 	return b + 8
 }
 
@@ -334,7 +334,7 @@ fn __text(n int) int {
 	__st(b + 16, 31)
 	__st(b + 24, b + 32)
 	__st(b + 32 + (n & -8), 0)
-	__live = __live + 1
+	__live += 1
 	return b + 8
 }
 
@@ -347,7 +347,7 @@ fn __text_any(n int) int {
 	__st(b + 16, __class_size(__ldb(b + 7)) - 33)
 	__st(b + 24, b + 32)
 	__st(b + 32 + (n & -8), 0)
-	__live = __live + 1
+	__live += 1
 	return b + 8
 }
 
@@ -365,7 +365,7 @@ fn __text7(w int, n int) int {
 // Returns a block to the free list of its class.
 fn __release(p int) {
 	__rawfree(p)
-	__live = __live - 1
+	__live -= 1
 }
 
 // A raw zeroed block of at least n bytes: the element buffer of a list that grew.

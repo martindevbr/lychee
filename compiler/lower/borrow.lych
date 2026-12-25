@@ -104,7 +104,7 @@ fn bw_block(w Scan, body []tree.TS) {
 	start := w.time
 	w.time += 1
 	append(w.path, 0)
-	declared := make([]int, 0)
+	declared := []
 	for s in body {
 		w.stmts += 1
 		w.path[len(w.path) - 1] = w.stmts
@@ -210,7 +210,7 @@ fn bw_stmt(w Scan, s tree.TS) {
 			bw_expr(w, e)
 			start := w.time
 			for a in arms {
-				binds := make([]int, 0)
+				binds := []
 				for i, name in a.binds {
 					if name == "_" { continue }
 					append(binds, a.slots[i])
@@ -237,7 +237,7 @@ fn used(w Scan, slot int, pos int) {
 			v.place[slot] = pos
 			v.sure[slot] = w.maybe == 0
 		}
-		v.times[slot] = v.times[slot] + 1
+		v.times[slot] += 1
 	}
 	home := w.home[slot]
 	if home < 0 { return }
@@ -364,14 +364,11 @@ fn ok(v Solve, s int, scratch []int) bool {
 	for d in v.scan.defs[s] {
 		if !def(v, d, scratch) { return false }
 	}
-	for r in v.roots[s] {
-		if v.scan.lo[r] > v.scan.lo[s] || v.scan.hi[s] > v.scan.hi[r] { return false }
-	}
-	return true
+	return !any(v.roots[s], r => v.scan.lo[r] > v.scan.lo[s] || v.scan.hi[s] > v.scan.hi[r])
 }
 
 fn bw_solve(v Solve) {
-	slots := make([]int, 0)
+	slots := []
 	for s, f in v.free {
 		if f { append(slots, s) }
 	}
@@ -387,9 +384,9 @@ fn bw_solve(v Solve) {
 				if len(v.roots[s]) != before { changed = true }
 			}
 		}
-		bad := make([]int, 0)
-		left := make([]int, 0)
-		scratch := make([]int, 0)
+		bad := []
+		left := []
+		scratch := []
 		for s in slots {
 			if ok(v, s, scratch) { append(left, s) } else { append(bad, s) }
 		}
@@ -402,9 +399,9 @@ fn bw_solve(v Solve) {
 
 fn bw_plan(tt tree.Types, counts []int, f tree.TFunc, reach BwReach) Plan {
 	n := max(f.nslots, len(f.params))
-	w := Scan{defs: [], written: make([]bool, n), lo: make([]int, n), hi: make([]int, n, BW_FOREVER), time: 1, path: [], stmts: 0, maybe: 0, home: make([]int, n, -1), last: make([]int, n, -1), times: make([]int, n), place: make([]int, n), sure: make([]bool, n), leaving: none, seen: make(map[int]int), moves: []}
+	w := Scan{defs: [], written: make([]bool, n), lo: make([]int, n), hi: make([]int, n, BW_FOREVER), time: 1, path: [], stmts: 0, maybe: 0, home: make([]int, n, -1), last: make([]int, n, -1), times: make([]int, n), place: make([]int, n), sure: make([]bool, n), leaving: none, seen: {}, moves: []}
 	for s in 0..n {
-		defs := make([]Def, 0)
+		defs := []
 		if s < len(f.params) { append(defs, BwCaller) }
 		append(w.defs, defs)
 	}
@@ -425,7 +422,7 @@ fn bw_plan(tt tree.Types, counts []int, f tree.TFunc, reach BwReach) Plan {
 	for s in 0..n {
 		if w.last[s] >= 0 && w.times[s] == 1 && w.sure[s] { append(w.moves, bw_key(s, w.place[s])) }
 	}
-	p := Plan{free: free, moves: make(map[int]bool)}
+	p := Plan{free: free, moves: {}}
 	for key in w.moves {
 		s := key >> 48
 		// The place names the use only when no other use shares it.

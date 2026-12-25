@@ -187,10 +187,7 @@ fn _send(s Sim, t Thread, k int) {
 
 // Whether a store of this thread to the word around a place still waits.
 fn waits(t Thread, at int) bool {
-	for b in t.buf_at {
-		if b & -8 == at & -8 { return true }
-	}
-	return false
+	return any(t.buf_at, b => b & -8 == at & -8)
 }
 
 fn drain(s Sim, t Thread) {
@@ -251,7 +248,7 @@ fn _load_weak(s Sim, t Thread, at int, n int, from int, r int) int {
 	if len(t.seen) > 4096 {
 		// Forgetting makes the thread see everything up to now.
 		t.floor = s.clock
-		t.seen = make(map[int]int)
+		t.seen = {}
 	}
 	if n == 8 { return v }
 	v = v >> (8 * (at & 7))

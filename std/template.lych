@@ -34,8 +34,8 @@ fn __tpl_err(pos int, what str) str {
 
 // Splits the source into pieces and pairs each section with its end.
 fn __tpl_scan(src str) ![]TplPiece {
-	out := make([]TplPiece, 0)
-	open := make([]int, 0)
+	out := []
+	open := []
 	n := len(src)
 	i := 0
 	while i < n {
@@ -148,7 +148,7 @@ fn __tpl_byte(v byte) TplValue {
 }
 
 fn __tpl_float(v float) TplValue {
-	buf := make([]byte, 0)
+	buf := []
 	__json_put_float(buf, v)
 	return __tpl_word(str(buf))
 }
@@ -159,8 +159,7 @@ fn __tpl_bool(v bool) TplValue {
 }
 
 fn __tpl_list[E](xs []E) TplValue {
-	items := make([]TplValue, 0)
-	for x in xs { append(items, __tpl_val(x)) }
+	items := map(xs, x => __tpl_val(x))
 	return TplValue{kind: 1, items: items}
 }
 
@@ -169,13 +168,13 @@ fn __tpl_texts(m map[str]str) TplValue {
 }
 
 fn __tpl_map[V](m map[str]V) TplValue {
-	fields := make(map[str]TplValue)
+	fields := {}
 	for k, x in m { fields[k] = __tpl_val(x) }
 	return TplValue{kind: 2, fields: fields}
 }
 
 fn __tpl_imap[V](m map[int]V) TplValue {
-	fields := make(map[str]TplValue)
+	fields := {}
 	for k, x in m { fields[__itoa(k)] = __tpl_val(x) }
 	return TplValue{kind: 2, fields: fields}
 }
@@ -346,7 +345,7 @@ fn __cleanup_template() {
 fn __tpl_render(source str, values TplValue, more map[str]str) !str {
 	pieces := __tpl_pieces(source)?
 	if values.kind != 2 { fail "template: the values must be a struct or a map" }
-	buf := make([]byte, 0)
+	buf := []
 	scopes := [values]
 	if len(more) > 0 { append(scopes, __tpl_texts(more)) }
 	__tpl_run(pieces, 0, len(pieces), scopes, buf)?
@@ -359,16 +358,16 @@ fn __tpl_render(source str, values TplValue, more map[str]str) !str {
 // or a name that is in none of the visible scopes: the element of the innermost section,
 // then those around it, then the values.
 fn template_render[T](source str, values T) !str {
-	return __tpl_render(source, __tpl_of(values), make(map[str]str))
+	return __tpl_render(source, __tpl_of(values), {})
 }
 
 // The same with the lists in a map of their own, apart from the values.
 fn template_render_list(source str, values map[str]str, lists map[str][]map[str]str) !str {
-	return __tpl_render(source, __tpl_with_lists(values, lists), make(map[str]str))
+	return __tpl_render(source, __tpl_with_lists(values, lists), {})
 }
 
 fn __tpl_with_lists(values map[str]str, lists map[str][]map[str]str) TplValue {
-	fields := make(map[str]TplValue)
+	fields := {}
 	for k, rows in lists { fields[k] = __tpl_list(rows) }
 	return TplValue{kind: 2, texts: values, fields: fields}
 }

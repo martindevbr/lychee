@@ -200,7 +200,7 @@ fn __db_test(db Db, q Query, id int, vb int, vn int) bool {
 fn __db_lead(db Db, q Query) Query {
 	if q.also == none { return q }
 	indexes := __db_indexes(db, q.table)
-	conds := make([]Query, 0)
+	conds := []
 	var next ?Query = q
 	while next != none {
 		c := next or q
@@ -243,10 +243,7 @@ fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) b
 		if __ldb(a) == 2 {
 			kids := __db_raw_kids(db, a, lo, hi)
 			if rev { reverse(kids) }
-			for k in kids {
-				if __db_walk_rows(db, k, lo, hi, rev, s, depth + 1) { return true }
-			}
-			return false
+			return any(kids, k => __db_walk_rows(db, k, lo, hi, rev, s, depth + 1))
 		}
 		if __ldb(a) != 1 {
 			c = __db_decode(db, p, a)
@@ -443,7 +440,7 @@ fn __db_select(db Db, q Query) []map[str]str {
 	scan := __db_find_rows(db, q, true)
 	if scan.direct { return __db_ordered(scan.rows, "", false, q.offset, q.limit) }
 	found := scan.found
-	out := make([]map[str]str, 0)
+	out := []
 	b := __buf(__addr(found.text))
 	for i in found.picked {
 		w := found.cuts[i]
@@ -502,7 +499,7 @@ fn db_select_as[T](db Db, q Query) ![]T {
 	__db_out(db)
 	fields := __row_names[T]()
 	row := __row_of(__as_str(found.text), len(fields), true)
-	places := make([]int, 0)
+	places := []
 	for i in found.picked {
 		w := found.cuts[i]
 		from := 0
@@ -519,13 +516,13 @@ fn db_row_as[T](db Db, table str, id int) !?T {
 	got := __db_find(db, __db_rkey(table, id))
 	__db_out(db)
 	if s := got {
-		text := make([]byte, 0)
+		text := []
 		__json_put_int(text, id)
 		n := len(text)
 		push(text, s)
 		fields := __row_names[T]()
 		row := __row_of(__as_str(text), len(fields), true)
-		__db_places(db, row, fields, make([]int, 0), 0, (n << 32) | len(s))
+		__db_places(db, row, fields, [], 0, (n << 32) | len(s))
 		v := __row_dec[T](row) catch e { __db_struct[T](__db_dec_row(db, id, s))? }
 		return v
 	}
@@ -535,7 +532,7 @@ fn db_row_as[T](db Db, table str, id int) !?T {
 // The fields of a struct as a row: strings as they are, numbers and bools as JSON writes
 // them, and none left out.
 fn __db_row_of[T](v T) map[str]str {
-	row := make(map[str]str)
+	row := {}
 	r := JsonReader{text: json_encode(v), at: 1}
 	if __json_empty(r, '}') { return row }
 	while true {
@@ -555,7 +552,7 @@ fn __db_row_of[T](v T) map[str]str {
 }
 
 fn __db_from_row[T](row map[str]str) !T {
-	buf := make([]byte, 0)
+	buf := []
 	append(buf, '{')
 	first := true
 	for k, v in row {

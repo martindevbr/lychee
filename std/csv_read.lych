@@ -76,7 +76,7 @@ fn csv_close(c CsvReader) {
 fn csv_row(c CsvReader) !?[]str {
 	if !__csv_next(c)? { return none }
 	text := __as_str(c.buf)
-	out := make([]str, 0)
+	out := []
 	for w in c.cuts {
 		a := c.from + (w >> 32)
 		append(out, text[a..a + (w & 0xFFFFFFFF)])
@@ -138,7 +138,7 @@ fn __csv_column(names []str, field str) int {
 }
 
 fn __csv_bare(s str) str {
-	out := make([]byte, 0)
+	out := []
 	for c in lower(s) {
 		if is_letter(c) || is_digit(c) || c >= 128 { append(out, c) }
 	}
@@ -165,8 +165,8 @@ fn __csv_place(c CsvReader, row __Row) {
 
 // The row as JSON, for the words of an error.
 fn __csv_json(c CsvReader) str {
-	out := make([]byte, 0)
-	fields := make([]str, 0)
+	out := []
+	fields := []
 	if of := c.of { fields = of() }
 	append(out, '{')
 	for k, i in c.places {

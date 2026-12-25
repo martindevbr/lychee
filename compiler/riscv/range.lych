@@ -76,10 +76,7 @@ fn reg(r Prog, f RrFunc, d int, new opt.Range) {
 fn ready(r Prog, f RrFunc, i ir.Inst, uses []int) bool {
 	while len(uses) > 0 { remove(uses, len(uses) - 1) }
 	ir.uses(i, uses)
-	for u in uses {
-		if is_empty(f.ranges.base[u] or r.empty) { return false }
-	}
-	return true
+	return !any(uses, u => is_empty(f.ranges.base[u] or r.empty))
 }
 
 // What is known of the result of a call of a function whose code the compiler supplies.
@@ -156,7 +153,7 @@ fn note(r Prog, old opt.Range, new opt.Range) opt.Range {
 // values, `words` those that machine code calls with words of 32 bits.
 fn program(p back.Prog, open []int, words []int) Prog {
 	empty := opt.Range{lo: opt.MAX, hi: opt.MIN}
-	r := Prog{p: p, funcs: [], globals: make([]opt.Range, 0), empty: empty, word: opt.Range{lo: 0, hi: 4294967295}}
+	r := Prog{p: p, funcs: [], globals: [], empty: empty, word: opt.Range{lo: 0, hi: 4294967295}}
 	// Globals are 0 at the start.
 	for _ in p.cx.prog.global_names { append(r.globals, opt.Range{}) }
 	for i, of in p.funcs {
@@ -165,8 +162,7 @@ fn program(p back.Prog, open []int, words []int) Prog {
 		if f := of {
 			c := opt.new_ranges(f)
 			for v in 0..f.nv { c.base[v] = empty }
-			params := make([]opt.Range, 0)
-			for _ in f.params { append(params, empty) }
+			params := map(f.params, _ => empty)
 			r.funcs[i] = RrFunc{ranges: c, params: params, ret: empty, open: contains(open, i)}
 		}
 	}
@@ -202,7 +198,7 @@ fn program(p back.Prog, open []int, words []int) Prog {
 			for k in 0..len(f.params) { f.params[k] = r.word }
 		}
 	}
-	uses := make([]int, 0)
+	uses := []
 	r.changed = true
 	while r.changed {
 		r.changed = false

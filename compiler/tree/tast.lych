@@ -54,8 +54,8 @@ struct Types {
 }
 
 fn tt_new() Types {
-	tt := Types{kind: make([]int, 0), a: make([]int, 0), b: make([]int, 0), fallible: make([]bool, 0), params: make([][]int, 0), name: make([]str, 0), index: make(map[str]int)}
-	for n in ["int", "float", "byte", "bool", "str", "nothing", "ptr", "i32", "none", "[]", "?"] { tt_add(tt, n, TYK_BASE, 0, 0, false, make([]int, 0), n) }
+	tt := Types{kind: [], a: [], b: [], fallible: [], params: [], name: [], index: {}}
+	for n in ["int", "float", "byte", "bool", "str", "nothing", "ptr", "i32", "none", "[]", "?"] { tt_add(tt, n, TYK_BASE, 0, 0, false, [], n) }
 	return tt
 }
 
@@ -73,15 +73,15 @@ fn tt_add(tt Types, key str, kind int, a int, b int, fallible bool, params []int
 }
 
 fn tt_list(tt Types, e int) int {
-	return tt_add(tt, "L${e}", TYK_LIST, e, 0, false, make([]int, 0), "")
+	return tt_add(tt, "L${e}", TYK_LIST, e, 0, false, [], "")
 }
 
 fn tt_opt(tt Types, e int) int {
-	return tt_add(tt, "O${e}", TYK_OPT, e, 0, false, make([]int, 0), "")
+	return tt_add(tt, "O${e}", TYK_OPT, e, 0, false, [], "")
 }
 
 fn tt_map(tt Types, k int, v int) int {
-	return tt_add(tt, "M${k},${v}", TYK_MAP, k, v, false, make([]int, 0), "")
+	return tt_add(tt, "M${k},${v}", TYK_MAP, k, v, false, [], "")
 }
 
 fn tt_fn(tt Types, ps []int, r int, fallible bool) int {
@@ -91,11 +91,11 @@ fn tt_fn(tt Types, ps []int, r int, fallible bool) int {
 }
 
 fn tt_chan(tt Types, e int) int {
-	return tt_add(tt, "C${e}", TYK_CHAN, e, 0, false, make([]int, 0), "")
+	return tt_add(tt, "C${e}", TYK_CHAN, e, 0, false, [], "")
 }
 
 fn tt_named(tt Types, n str) int {
-	return tt_add(tt, "S${n}", TYK_NAMED, 0, 0, false, make([]int, 0), n)
+	return tt_add(tt, "S${n}", TYK_NAMED, 0, 0, false, [], n)
 }
 
 fn tt_gen(tt Types, n str, args []int) int {
@@ -105,7 +105,7 @@ fn tt_gen(tt Types, n str, args []int) int {
 }
 
 fn tt_var(tt Types, n str) int {
-	return tt_add(tt, "V${n}", TYK_VAR, 0, 0, false, make([]int, 0), n)
+	return tt_add(tt, "V${n}", TYK_VAR, 0, 0, false, [], n)
 }
 
 // True when the type mentions a parameter that is not determined yet.
@@ -143,16 +143,14 @@ fn tt_show(tt Types, t int) str {
 	k := tt.kind[t]
 	if k == TYK_BASE || k == TYK_NAMED || k == TYK_VAR { return tt.name[t] }
 	if k == TYK_GEN {
-		gs := make([]str, 0)
-		for p in tt.params[t] { append(gs, tt_show(tt, p)) }
+		gs := map(tt.params[t], p => tt_show(tt, p))
 		return "${tt.name[t]}[${join(gs, ", ")}]"
 	}
 	if k == TYK_LIST { return "[]${tt_show(tt, tt.a[t])}" }
 	if k == TYK_OPT { return "?${tt_show(tt, tt.a[t])}" }
 	if k == TYK_MAP { return "map[${tt_show(tt, tt.a[t])}]${tt_show(tt, tt.b[t])}" }
 	if k == TYK_CHAN { return "chan ${tt_show(tt, tt.a[t])}" }
-	ps := make([]str, 0)
-	for p in tt.params[t] { append(ps, tt_show(tt, p)) }
+	ps := map(tt.params[t], p => tt_show(tt, p))
 	s := "fn(${join(ps, ", ")})"
 	if tt.fallible[t] { s = "${s} !" }
 	if tt.a[t] != TY_VOID {
@@ -380,7 +378,7 @@ struct Dump {
 
 // A string as a literal with escapes.
 fn quote(s str) str {
-	out := make([]byte, 0)
+	out := []
 	append(out, '"')
 	for c in s {
 		if c == '"' || c == '\\' || c == '$' {
@@ -404,8 +402,7 @@ fn quote(s str) str {
 }
 
 fn te_list_text(d Dump, es []TE) str {
-	parts := make([]str, 0)
-	for e in es { append(parts, te_text(d, e)) }
+	parts := map(es, e => te_text(d, e))
 	return join(parts, " ")
 }
 
@@ -442,7 +439,7 @@ fn te_text(d Dump, e TE) str {
 		TeBinary(op, l, r) { s = "(${op} ${te_text(d, l)} ${te_text(d, r)})" }
 		TeTry(x) { s = "(try ${te_text(d, x)})" }
 		TeCatch(x, n, slot, body) {
-			inner := Dump{tt: d.tt, lines: make([]str, 0)}
+			inner := Dump{tt: d.tt, lines: []}
 			for st in body { ts_dump(inner, st, "") }
 			s = "(catch ${te_text(d, x)} ${n}=$${slot} {${join(inner.lines, "; ")}})"
 		}
@@ -451,7 +448,7 @@ fn te_text(d Dump, e TE) str {
 			if fallible { s = "(or! ${te_text(d, x)} ${te_text(d, y)})" }
 		}
 		TeLeave(st) {
-			inner := Dump{tt: d.tt, lines: make([]str, 0)}
+			inner := Dump{tt: d.tt, lines: []}
 			ts_dump(inner, st, "")
 			s = "(leave {${join(inner.lines, "; ")}})"
 		}
@@ -519,7 +516,7 @@ fn ts_dump(d Dump, s TS, ind str) {
 		TsMatch(e, arms, has_else, els, slot) {
 			append(d.lines, "${ind}match $${slot} ${te_text(d, e)}  @${at}")
 			for a in arms {
-				bs := make([]str, 0)
+				bs := []
 				for k, b in a.binds { append(bs, "${b}=$${a.slots[k]}") }
 				for x in a.also {
 					append(bs, "| ${x.variant}#${x.tag}")
@@ -538,15 +535,14 @@ fn ts_dump(d Dump, s TS, ind str) {
 
 // The text form of one function.
 fn dump_func(tt Types, f TFunc) str {
-	d := Dump{tt: tt, lines: make([]str, 0)}
-	ps := make([]str, 0)
+	d := Dump{tt: tt, lines: []}
+	ps := []
 	for k, p in f.params { append(ps, "${p} ${tt_show(tt, f.ptys[k])}") }
 	head := "fn ${f.name}(${join(ps, ", ")})"
 	if f.is_test { head = "test ${quote(f.test_name)} as ${f.name}" }
 	if f.fallible { head = "${head} !" }
 	if f.ret != TY_VOID { head = "${head} ${tt_show(tt, f.ret)}" }
-	st := make([]str, 0)
-	for t in f.slot_types { append(st, tt_show(tt, t)) }
+	st := map(f.slot_types, t => tt_show(tt, t))
 	append(d.lines, "${head}  slots[${join(st, ", ")}] assigned${f.assigned}")
 	ts_block(d, f.body, "")
 	return "${join(d.lines, "\n")}\n"

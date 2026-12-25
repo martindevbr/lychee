@@ -103,9 +103,9 @@ fn byte_loops(f ir.Func, paths Paths, check Check) bool {
 	if unseen(f.name) || !any(f.blocks, b => b.depth > 0 && !b.cold && any(b.insts, i => i.sub == ir.IS_B1 && (i.op == ir.IR_LOAD || i.op == ir.IR_STORE))) { return false }
 	ls := loops_on(f, paths) or return false
 	// The heads of loops that came out wrong.
-	refused := make([]int, 0)
+	refused := []
 	while true {
-		found := make([]ByLoop, 0)
+		found := []
 		for k, o in ls.all {
 			// Only the innermost ones.
 			if contains(refused, o.head) || any(ls.all[..k], p => o.inside[p.head]) { continue }
@@ -145,9 +145,9 @@ fn _byte_forms(f ir.Func, found []ByLoop) []int {
 	}
 	order := make([]int, 0)
 	for b in 0..n {
-		for k in before[b] { append(order, k) }
+		append(order, before[b]...)
 		append(order, b)
-		for k in after[b] { append(order, k) }
+		append(order, after[b]...)
 	}
 	return order
 }
@@ -157,7 +157,7 @@ fn _byte_forms(f ir.Func, found []ByLoop) []int {
 fn by_loop(f ir.Func, o Loop, ls Loops) ?ByLoop {
 	// A loop that guards made a better copy of has depth 0.
 	if len(o.latches) != 1 || f.blocks[o.head].depth == 0 || f.blocks[o.head].cold || o.size > BY_BLOCKS { return none }
-	written := make([]int, 0)
+	written := []
 	size := 0
 	bytes := false
 	for b, inside in o.inside {
@@ -178,7 +178,7 @@ fn by_loop(f ir.Func, o Loop, ls Loops) ?ByLoop {
 	by_counters(l, o, ls)
 	if l.at < 0 || !by_test(l) { return none }
 	for _ in l.seconds { append(l.ahead, reg(f)) }
-	regs := make(map[int]ByValue)
+	regs := {}
 	for r in written {
 		// One that every turn writes before it reads it brings nothing along.
 		regs[r] = ByValue{}
@@ -235,14 +235,14 @@ fn by_find(order []int, b int) int {
 }
 
 fn by_copy(regs map[int]ByValue) map[int]ByValue {
-	out := make(map[int]ByValue)
+	out := {}
 	for r, v in regs { out[r] = v }
 	return out
 }
 
 // The blocks of the loop, each after all that lead to it, or none when there is a loop inside.
 fn by_order(f ir.Func, o Loop) ?[]int {
-	order := make([]int, 0)
+	order := []
 	// 1 for a block on the way from the head, 2 for one that is done
 	state := make([]int, len(f.blocks))
 	stack := [o.head]

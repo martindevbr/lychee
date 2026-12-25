@@ -202,7 +202,7 @@ fn __mail_said(c MailConn, r MailReply) str {
 	for s in c.secrets {
 		if contains(text, s) { return "${r.code} (its text has the password in it)" }
 	}
-	out := make([]byte, 0)
+	out := []
 	for i, b in text {
 		if len(out) >= 300 && b & 192 != 128 { break }
 		if b < 32 || b == 127 { append(out, ' ') } else { append(out, b) }
@@ -256,7 +256,7 @@ fn __mail_hello(c MailConn, conf MailConf) ! {
 
 // Proves who we are, always over TLS unless the server is on this machine and the URL says so.
 fn __mail_login(c MailConn, conf MailConf) ! {
-	ways := make([]str, 0)
+	ways := []
 	for x in c.can {
 		if starts_with(x, "AUTH ") { ways = split(x, " ")[1..] }
 	}
@@ -308,7 +308,7 @@ fn __mail_deliver(c MailConn, m MailOut) ! {
 	}
 	if r.code / 100 != 2 { __mail_undo(c, "${host} refused the sender ${m.from}: ${__mail_said(c, r)}", r.code < 500)? }
 	// Every recipient is asked for, so that the error can name all that are wrong.
-	wrong := make([]str, 0)
+	wrong := []
 	again := true
 	for to in m.to {
 		r = __mail_ask(c, "RCPT TO:<${to}>")?
@@ -359,7 +359,7 @@ fn __mail_undo(c MailConn, why str, again bool) ! {
 fn __mail_dots(data str) str {
 	at := find(data, "\r\n.")
 	if at < 0 && !starts_with(data, ".") { return data }
-	out := make([]byte, 0)
+	out := []
 	if starts_with(data, ".") { append(out, '.') }
 	from := 0
 	while at >= 0 {
