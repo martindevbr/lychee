@@ -202,6 +202,10 @@ fn static(g Gen, id int) int {
 			push(g.data, st.texts[id])
 			return g.static_at[id]
 		}
+		if st.kinds[id] == lower.LS_ITEMS {
+			g.static_at[id] = static(g, st.nums[id]) + 24
+			return g.static_at[id]
+		}
 		if st.kinds[id] == lower.LS_LIST { return _table(g, id, st.tables[st.nums[id]]) }
 		size := 16
 		if st.kinds[id] == lower.LS_STR { size = 33 + len(st.texts[id]) }

@@ -123,7 +123,7 @@ fn generate(p back.Prog, listing bool) native.Gen {
 	out := native.Output{}
 	log := -1
 	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
-	g := native.Gen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log}
+	g := native.Gen{p: p, items_off: {}, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lower.static_str(cx.statics, "integer overflow"), ovf_log: log}
 	g.static_off = make([]int, len(cx.statics.kinds), -1)
 	if back.uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
 	types_off := -1
@@ -164,17 +164,18 @@ fn generate(p back.Prog, listing bool) native.Gen {
 		if !p.keep[i] { continue }
 		if f := p.funcs[i] { _function(g, m, i, f, listing) }
 	}
-	for k, at in g.call_at {
-		to := g.fn_off[g.call_to[k]]
-		w := word(out.code, at)
-		// A call or a jump; else the two instructions of an address.
-		if w == 0x94000000 || w == 0x14000000 { native.put(out.code, at, w | (((to - at) >> 2) & 0x3FFFFFF), 4) } else { put_address(out.code, at, TEXT + at, TEXT + to) }
-	}
-	if code_at >= 0 { put_address(out.code, code_at, TEXT + code_at, TEXT) }
 	if stop_at >= 0 {
 		native.fix(g, stop_at, native.ZERO, out.zeros)
 		out.zeros += 16
 	}
+	text := _text_at(out)
+	for k, at in g.call_at {
+		to := g.fn_off[g.call_to[k]]
+		w := word(out.code, at)
+		// A call or a jump; else the two instructions of an address.
+		if w == 0x94000000 || w == 0x14000000 { native.put(out.code, at, w | (((to - at) >> 2) & 0x3FFFFFF), 4) } else { put_address(out.code, at, text + at, text + to) }
+	}
+	if code_at >= 0 { put_address(out.code, code_at, text + code_at, text) }
 	if table_at >= 0 { native.fix(g, table_at, native.CONST, native.trace_table(g)) }
 	for k, at in g.fn_at {
 		append(out.code_at, at)
@@ -185,47 +186,59 @@ fn generate(p back.Prog, listing bool) native.Gen {
 
 // ---- the file ----
 
-// Where the code starts in the file, which is its address in the image.
-const TEXT = 232
 // Pages have 4, 16 or 64 KB, as the kernel was built: the segments suit all of them.
 const PAGE = 65536
 
+// Whether a program has memory that changes, and so segments of their own for it and for the constants.
+fn _apart(p native.Output) bool { return len(p.data) > 0 || p.zeros > 0 }
+
+// Where the code starts in the file, which is its address in the image: behind the headers.
+fn _text_at(p native.Output) int {
+	if _apart(p) { return native.EL_EHDR + 4 * native.EL_PHDR }
+	return native.EL_EHDR + 3 * native.EL_PHDR
+}
+
 // The bytes of the executable, laid out as native.el_build does: headers and code in one segment, the
-// data, the constants and the zeroed memory in another, and between them a few instructions
-// that correct the addresses in the data for the place where the kernel has loaded the file.
+// constants in one that can only be read, the data and the zeroed memory in a third. Behind the code are a
+// few instructions that correct the addresses in the data for the place where the kernel has loaded the file.
 // Without data and globals the constants follow the code. Uses up the code and data of p.
 fn build(p native.Output) []byte {
 	code := p.code
 	data := p.data
+	text := _text_at(p)
+	apart := _apart(p)
 	words := len(p.data_at) + len(p.code_at)
-	start := TEXT + len(code)
+	start := text + len(code)
 	stub := 48
 	size := len(code)
 	if words > 0 { size += stub + 4 * words }
-	data_off := (TEXT + size + 15) & -16
-	data_addr := data_off + PAGE
+	const_off := (text + size + 15) & -16
 	// A segment with nothing in the file is one that few programs have: better some zeros.
-	if p.zeros > 0 && len(data) == 0 { native.xm_zeros(data, 8) }
-	apart := len(data) > 0
-	const_addr := data_off
+	if apart && len(data) == 0 { native.xm_zeros(data, 8) }
+	if apart && len(p.consts) == 0 { native.xm_zeros(p.consts, 8) }
+	const_addr := const_off
+	data_off := const_off + len(p.consts)
+	data_addr := data_off
 	if apart {
-		while len(data) % 8 != 0 { append(data, 0) }
-		const_addr = data_addr + len(data)
+		while len(p.consts) % 16 != 0 { append(p.consts, 0) }
+		const_addr = const_off + PAGE
+		data_off = const_off + len(p.consts)
+		data_addr = data_off + 2 * PAGE
 	}
-	zero_addr := (data_addr + len(data) + len(p.consts) + 15) & -16
-	for k, at in p.data_at { native.put(data, at, data_addr + p.data_to[k], 8) }
-	for k, at in p.code_at { native.put(data, at, TEXT + p.code_to[k], 8) }
-	for k, at in p.fix_at { put_address(code, at, TEXT + at, [data_addr, 0, const_addr, zero_addr][p.fix_kind[k]] + p.fix_to[k]) }
-	entry := TEXT
+	zero_addr := (data_addr + len(data) + 15) & -16
+	for k, at in p.data_at { native.put(data, at, native.word_to(p.data_to[k], data_addr, const_addr), 8) }
+	for k, at in p.code_at { native.put(data, at, text + p.code_to[k], 8) }
+	for k, at in p.fix_at { put_address(code, at, text + at, [data_addr, 0, const_addr, zero_addr][p.fix_kind[k]] + p.fix_to[k]) }
+	entry := text
 	if words > 0 {
 		entry = start
 		_relocate(p, start, data_addr, words)
 	}
 	if len(data) + len(p.consts) > 0 {
-		while len(code) < data_off - TEXT { append(code, 0) }
+		while len(code) < const_off - text { append(code, 0) }
 	}
 
-	h := make([]byte, TEXT)
+	h := make([]byte, text)
 	for k, c in "\x7FELF\x02\x01\x01" { h[k] = c }
 	native.put(h, 16, 3, 2)
 	// ARM64
@@ -235,19 +248,20 @@ fn build(p native.Output) []byte {
 	native.put(h, 32, native.EL_EHDR, 8)
 	native.put(h, 52, native.EL_EHDR, 2)
 	native.put(h, 54, native.EL_PHDR, 2)
-	native.put(h, 56, 3, 2)
+	native.put(h, 56, (text - native.EL_EHDR) / native.EL_PHDR, 2)
 	native.put(h, 58, 64, 2)
 	push(h, str(code))
-	push(h, str(data))
 	push(h, str(p.consts))
+	push(h, str(data))
 	text_end := len(h)
 	if apart {
-		text_end = data_off
-		native.segment(h, 1, 1, 6, data_off, data_addr, len(h) - data_off, zero_addr + p.zeros - data_addr, PAGE)
+		text_end = const_off
+		native.segment(h, 1, 1, 4, const_off, const_addr, len(p.consts), len(p.consts), PAGE)
+		native.segment(h, 2, 1, 6, data_off, data_addr, len(h) - data_off, zero_addr + p.zeros - data_addr, PAGE)
 	}
 	native.segment(h, 0, 1, 5, 0, 0, text_end, text_end, PAGE)
-	// PT_GNU_STACK; the header between is empty (PT_NULL) when there is no second segment.
-	native.segment(h, 2, 0x6474E551, 6, 0, 0, 0, 0, 16)
+	// PT_GNU_STACK; the header between is empty (PT_NULL) when there is only one segment.
+	native.segment(h, (text - native.EL_EHDR) / native.EL_PHDR - 1, 0x6474E551, 6, 0, 0, 0, 0, 16)
 	return h
 }
 
@@ -275,7 +289,7 @@ fn _relocate(p native.Output, start int, data_addr int, words int) {
 	b(a, next)
 	native.bind(a, done)
 	resolve(a)
-	w(a, 0x14000000 | (((TEXT - (start + len(a.code))) >> 2) & 0x3FFFFFF))
+	w(a, 0x14000000 | (((_text_at(p) - (start + len(a.code))) >> 2) & 0x3FFFFFF))
 	push(code, str(a.code))
 	assert len(a.code) == 48
 	for at in p.data_at { native.le(code, data_addr + at, 4) }

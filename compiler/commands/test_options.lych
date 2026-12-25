@@ -1,9 +1,9 @@
 // The options of `lychee test`: which tests run, how often, what they cost and which lines they
 // leave out. The entry function that runs the tests is written here, for the tests chosen.
 //
-// Coverage: before each statement of the program's own files a call marks one byte of a text
-// constant, which lies in the data section and so is one for all threads. The table that says
-// which byte is which statement is a text constant too, read when the tests are done.
+// Coverage: before each statement of the program's own files a call marks one byte of a block that
+// all threads share. The table that says which byte is which statement is a text constant, read
+// when the tests are done.
 
 import "../check"
 import "../load"
@@ -93,6 +93,7 @@ fn entry(prog check.Program, o Options) ! {
 	}
 	start := ""
 	if o.record { start = "\t__rec_start()\n" }
+	if o.coverage { deep = "${deep}\t__cover_start()\n" }
 	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n${start}${deep}\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
 	// Objects still alive after every test has returned were never released, in this thread or
 	// in the threads the tests started.
@@ -238,7 +239,7 @@ fn cover(prog check.Program, out tree.TProg) {
 		}
 	}
 	for f in out.funcs {
-		if f.name == "__cover_bytes" { constant(f, repeat("0", len(cv.points))) }
+		if f.name == "__cover_count" { constant(f, str(len(cv.points))) }
 		if f.name == "__cover_table" { constant(f, str(table)) }
 	}
 }

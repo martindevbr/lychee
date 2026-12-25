@@ -144,6 +144,8 @@ fn __os_dll_fault(record int, sp int, ctx int, search int) int {
 	if code == 3221225477 {
 		kind := __ld(record + 32)
 		what = "access to memory that does not exist, "
+		// The constants of the program can be read and not written.
+		if kind == 1 { what = "access to memory that does not exist or is a constant, " }
 		if kind == 0 { what = what + "reading" } else if kind == 1 { what = what + "writing" } else { what = what + "running" }
 		what = "${what} at 0x${__hex_text(__ld(record + 40))}"
 	}
