@@ -31,6 +31,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_run | 70 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
+| ask/answer | 90 | `edit`: a request from its text to the files and the answer, in as few words as say it all |
+| ask/apply | 430 | Applies the steps of a request to the texts of a project, in memory |
+| ask/context | 400 | `context NAME...`: what a change of these definitions needs, the most useful first, cut at a number of tokens |
+| ask/index | 350 | The files below a directory and the definitions in them, found by their tokens: that works for a program with errors and for files that no program reaches |
+| ask/rename | 130 | `@rename OLD NEW`: every place that the checker connects with a definition, in all programs that have it |
+| ask/request | 120 | The text of a request to change a program: its steps, in order |
+| ask/verify | 180 | Which programs have to be checked after a change, what the checker says about them, and which tests reach the change |
+| ask/write | 110 | Writes the files of an edit so that all of them are changed or none, also when the power fails between two: what is to be written stands in one file first, ... |
+| ask_tests | 150 | Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.lych tries the command with files and random requests. lychee test ... |
 | back/back | 290 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 450 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
@@ -72,6 +81,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
 | chip_sim/xtensa | 350 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
+| commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 110 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | commands/commands | 550 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |

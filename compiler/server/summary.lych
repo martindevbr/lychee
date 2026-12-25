@@ -229,6 +229,7 @@ fn sm_spec(words []str) !str {
 	spec := embed("../../SPEC.md")
 	if len(words) == 1 && words[0] == "full" { return embed("../../docs/REFERENCE.md") }
 	if len(words) == 1 && words[0] == "all" { return spec }
+	if len(words) == 1 && words[0] == "edit" { return embed("../../docs/EDITING.md") }
 	mark := "\n## Modules in detail\n"
 	at := find(spec, mark)
 	core := spec
@@ -261,7 +262,7 @@ fn sm_spec(words []str) !str {
 			text := sm_file(SmState{}, "std/${name}")
 			out += "### ${name}\n\n`import \"std/${name}\"`:\n\n```\n${trim_end(text)}\n```\n\n"
 		} else {
-			fail "no module '${w}'; sections: ${join(names, ", ")}, also `all` and `full`"
+			fail "no module '${w}'; sections: ${join(names, ", ")}, also `edit`, `all` and `full`"
 		}
 	}
 	return trim_end(out) + "\n"

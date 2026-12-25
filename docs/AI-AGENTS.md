@@ -15,6 +15,8 @@ claude mcp add lychee -- lychee mcp
 
 Other clients take the command `lychee` with the argument `mcp`. The tools run the programs with your rights, so let the client ask before `run` and `test` where you do not trust the code.
 
+An agent with a shell can also read and change a larger program by name, with `lychee context` and `lychee edit`: [EDITING.md](EDITING.md). They are not among the tools, whose list every session pays for. What they save in recorded sessions and in real changes, and what they do not, is in [the research notes](research/13-context-and-edits-by-name.md).
+
 For a chat model without tools, paste the content of [SPEC.md](../SPEC.md) before the request.
 
 A project made with `lychee new` already has this instruction in `AGENTS.md`, a `CLAUDE.md` that points to it and an `.mcp.json` for the tools, so an agent opened in that directory needs no setup. [llms.txt](../llms.txt) lists the documents for tools that read that format.

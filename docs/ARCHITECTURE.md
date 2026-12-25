@@ -26,7 +26,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | Linux on ARM64 | `compiler/arm64`, `std/os_linux_arm64`; [ARM64.md](ARM64.md) |
 | microcontrollers | `compiler/riscv`, `compiler/xtensa`, `std/os_chip*`, `std/chip`; [BACKEND.md](BACKEND.md#risc-v-for-chips) and [EMBEDDED.md](EMBEDDED.md) |
 | the executable file | `compiler/native/pe`, `compiler/native/elf` |
-| a command | `compiler/commands/commands`, and its own file there or in `compiler/server`: `lsp*`, `mcp`, `doc`, `summary`; `compiler/load/pkg` for `add` and `get` |
+| a command | `compiler/commands/commands`, and its own file there or in `compiler/server`: `lsp*`, `mcp`, `doc`, `summary`; `compiler/load/pkg` for `add` and `get`; `compiler/ask` for `context` and `edit`, whose page [EDITING.md](EDITING.md) is what `lychee spec edit` prints |
 | imports, packages, which names a file sees | `compiler/load` |
 
 What the commands print is recorded in `tests/recorded/`: after a change of a message, `compare_cli.py --record` or `compare_lsp.py --record`, and read the diff. The compiler is built by the release pinned in `tools/seed.json`, so `compiler/` uses only what that one understands.
@@ -52,6 +52,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `arm64_sim`, `chip_sim` | the simulators. They use no other package, so an error of an encoder is not repeated in them |
 | `interp` | runs the optimized form, and checks memory |
 | `server` | what answers questions about a program: the language server, `mcp`, `doc`, `summary` |
+| `ask` | `context` and `edit`: definitions found, changed and renamed by name, over all files of a directory |
 | `commands` | the words after `lychee`, and the way of a program through all this |
 
 In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playground`, `arm_run`) and the tests, with what only they use (`check_cases`, `opt_make`).

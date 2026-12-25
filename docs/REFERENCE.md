@@ -1374,6 +1374,8 @@ lychee build file.lych      write file.exe
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package
+lychee context late_fee Rental        what a change of these definitions needs to know, up to --tokens 800
+lychee edit [file]                    changes definitions by name, all or nothing: `lychee spec edit`
 lychee doc sort_by http_serve         signature and comment of functions of the library
 lychee doc file.lych [name...]        public names of a file with the comments above them; also std/http, a
                                       directory or github.com/user/repo
