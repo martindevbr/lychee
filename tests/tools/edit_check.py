@@ -205,7 +205,7 @@ def killed(rng, lychee, cwd):
     end = time.time() + 20
     while time.time() < end and p.poll() is None and not any(n.endswith(".new") for n in os.listdir(cwd)):
         pass
-    time.sleep(rng.random() * 0.15)
+    time.sleep(rng.random() * rng.choice([0, 0.01, 0.15]))
     p.kill()
     p.wait()
     got, count = load(cwd), 0

@@ -225,6 +225,21 @@ def sessions(a):
                 group[path] = (group[path][0] if path in group else files[path], new)
                 files[path], last = new, k
         close()
+        c["source read, price"] += sum(n(said) * life(k, len(ms)) + n(str(i)) * (1 + life(k, len(ms))) for k, tool, i, said in seq if kind(tool, i) == "source read")
+        # Somebody who knows from the signatures what to change, and reads nothing else.
+        start = dict(given_files(task))
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+            changed, seen = [], n(start.get("README.md", ""))
+            for path, text in start.items():
+                with open(os.path.join(d, os.path.basename(path)), "w", encoding="utf-8", newline="\n") as g:
+                    g.write(text)
+                if path.endswith(".lych"):
+                    after = bag(files[path])
+                    changed += [t[1] for t in items(text) if t[0] != "test" and "\n".join(text.split("\n")[t[2]:t[3]]) not in after]
+            seen += n(run(a.lychee, d, ["summary", "main.lych"]))
+            if changed:
+                seen += n(run(a.lychee, d, ["context", *changed, "--tokens", str(800 + 200 * len(changed))]))
+        c["summary and context, price"] += seen * life(2, len(ms)) + 100
     for task, c in total.items():
         print(f"\n{task}: {c['sessions']} sessions, averages")
         for k, v in c.items():
