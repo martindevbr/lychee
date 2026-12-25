@@ -1,0 +1,181 @@
+// Which programs have to be checked after a change, what the checker says about them, and which
+// tests reach the change.
+
+import "../load"
+import "../paths"
+import "../server"
+import "../syntax"
+
+// The files that a program or a package has when `file` is what is compiled.
+fn closure(p Project, file int) map[int]bool {
+	seen := make(map[int]bool)
+	next := [file]
+	// A file without `main` may need those beside it.
+	if !_program(p.files[file]) { append(next, _beside(p, paths.dir(p.files[file].path))...) }
+	while len(next) > 0 {
+		f := pop(next)
+		if has(seen, f) { continue }
+		seen[f] = true
+		s := p.files[f]
+		for d in read(s) {
+			if d.kind != "import" || starts_with(d.name, "std/") { continue }
+			to := target(s, d.name)
+			g := file_of(p, paths.source_path(to))
+			if g >= 0 { append(next, g) } else { append(next, _beside(p, to)...) }
+		}
+	}
+	return seen
+}
+
+// The files of the package in a directory.
+fn _beside(p Project, dir str) []int {
+	out := []
+	for i, s in p.files {
+		if paths.dir(s.path) == dir && !load.test_name(s.path) && !_program(s) { append(out, i) }
+	}
+	return out
+}
+
+fn _has_tests(s Source) bool {
+	return any(read(s), d => d.kind == "test")
+}
+
+// Files to compile so that each of `need` is in one of them: the programs and test files that
+// have most of them first.
+fn roots(p Project, need []int) []int {
+	imported := {}
+	for i, s in p.files {
+		if !contains(s.text, "import") { continue }
+		for d in read(s) {
+			if d.kind != "import" || starts_with(d.name, "std/") { continue }
+			to := target(s, d.name)
+			g := file_of(p, paths.source_path(to))
+			if g >= 0 { imported[g] = true } else {
+				for b in _beside(p, to) { imported[b] = true }
+			}
+		}
+	}
+	tops := []
+	reach := []
+	for i, s in p.files {
+		if has(imported, i) || (!_program(s) && !_has_tests(s)) { continue }
+		append(tops, i)
+		append(reach, closure(p, i))
+	}
+	left := need[..]
+	out := []
+	while len(left) > 0 {
+		best := -1
+		most := 0
+		for k, r in reach {
+			n := len(filter(left, f => has(r, f)))
+			if n > most || (n == most && n > 0 && len(r) < len(reach[best])) {
+				best = k
+				most = n
+			}
+		}
+		root := left[0]
+		got := {}
+		if best >= 0 {
+			root = tops[best]
+			got = reach[best]
+		} else {
+			got = closure(p, root)
+		}
+		got[root] = true
+		append(out, root)
+		left = filter(left, f => !has(got, f))
+	}
+	return out
+}
+
+// The texts of the files that are not on the disk as they are here.
+fn _open(p Project) map[str]str {
+	open := {}
+	for s in p.files {
+		if s.changed || s.new { open[load.ld_key(s.path)] = s.text }
+	}
+	return open
+}
+
+struct Verdict {
+	errors []str
+	// how many programs were checked, and those that were not for lack of time
+	checked int
+	left []str
+}
+
+// Files that can be wrong now: the changed ones, and those that name what has a new signature.
+fn affected(w Work) []int {
+	need := []
+	names := keys(w.names)
+	for i, s in w.p.files {
+		if s.changed {
+			append(need, i)
+			continue
+		}
+		if !any(names, n => contains(s.text, n)) { continue }
+		if any(read(s), d => any(s.toks[d.first..d.last], t => t.kind == syntax.TK_IDENT && has(w.names, t.text))) { append(need, i) }
+	}
+	return need
+}
+
+fn verify(w Work, std_dir str) Verdict {
+	v := Verdict{errors: [], left: []}
+	need := affected(w)
+	// The library is inside the compiler: its files cannot be checked as programs.
+	need = filter(need, f => !(starts_with(w.p.files[f].path, "std/") && file_of(w.p, "std/prelude.lych") >= 0))
+	// Only files that share a program with a changed one.
+	changed := filter(need, f => w.p.files[f].changed)
+	if len(need) > len(changed) { need = filter(need, f => contains(changed, f) || any(changed, c => has(closure(w.p, f), c))) }
+	open := _open(w.p)
+	parses := {}
+	started := time_ms()
+	seen := make(map[str]bool)
+	for r in roots(w.p, need) {
+		s := w.p.files[r]
+		if time_ms() - started > 20000 {
+			append(v.left, s.path)
+			continue
+		}
+		a := server.check(s.path, s.text, open, parses, std_dir, false)
+		v.checked += 1
+		for d in a.diags {
+			line := _shown(w.p, d.d)
+			if has(seen, line) { continue }
+			seen[line] = true
+			append(v.errors, line)
+		}
+	}
+	return v
+}
+
+// An error with the line it is about: who sent names has not seen line numbers.
+fn _shown(p Project, d syntax.Diag) str {
+	k := file_of(p, d.file)
+	text := syntax.diag_text(d)
+	if k < 0 { return text }
+	read(p.files[k])
+	if d.line > len(p.files[k].starts) { return text }
+	return "${text}\n  ${_cut(_line(p.files[k], d.line))}"
+}
+
+// The tests that reach what was changed.
+fn touched_tests(w Work) []Place {
+	out := []
+	for i, s in w.p.files {
+		if !s.changed { continue }
+		for k, d in read(s) {
+			if !has(w.touched, "${i} ${d.kind} ${d.name}") { continue }
+			x := Place{file: i, def: k}
+			if d.kind == "test" {
+				if !contains(out, x) { append(out, x) }
+				continue
+			}
+			for t in reaching(w.p, x, 30).tests {
+				if !contains(out, t) { append(out, t) }
+			}
+		}
+	}
+	return out
+}

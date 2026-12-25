@@ -1,0 +1,105 @@
+// `edit`: a request from its text to the files and the answer, in as few words as say it all.
+
+import "std/fs"
+import "../paths"
+import "../syntax"
+
+struct Answer {
+	text str
+	// nothing was written
+	refused bool
+	errors bool
+	// what to run for the tests that reach the change
+	tests []str
+}
+
+fn edit_program(request str, std_dir str) Answer {
+	p := open_project(".")
+	steps := parse_request(request) catch e { return _refuse(e) }
+	old := map(p.files, s => s.text)
+	w := apply(p, steps) catch e { return _refuse(e) }
+	changed := []
+	for k, s in p.files {
+		if !s.changed { continue }
+		if k < len(old) && old[k] == s.text { s.changed = false } else { append(changed, k) }
+	}
+	if len(changed) == 0 { return Answer{text: "nothing changed", tests: []} }
+	for k in changed {
+		s := p.files[k]
+		diags := syntax.parse(s.text, s.path).diags
+		if len(diags) > 0 { return _refuse(join(map(diags[..min(len(diags), 3)], d => _shown(p, d)), "\n")) }
+		if k < len(old) && !w.renamed {
+			lost := _lost(w, k, old[k], s)
+			if lost != "" { return _refuse("this would also change ${lost}; please report it") }
+		}
+	}
+	v := verify(w, std_dir)
+	_write(p, changed, old) catch e { return _refuse(e) }
+	a := Answer{errors: len(v.errors) > 0, tests: []}
+	out := []
+	if a.errors {
+		append(out, "written, with ${len(v.errors)} error${_s(len(v.errors))}:")
+		append(out, v.errors[..min(len(v.errors), 8)]...)
+	} else {
+		append(out, "ok")
+	}
+	if len(w.found) > 0 { append(out, "replaced ${join(w.found, ", ")}") }
+	if w.renamed && !a.errors { append(out, "in ${len(changed)} file${_s(len(changed))}") }
+	if v.checked == 0 { append(out, "only its syntax was checked: no program here has it") }
+	if len(v.left) > 0 { append(out, "not checked for lack of time: ${join(v.left, " ")}") }
+	if !a.errors {
+		tests := touched_tests(w)
+		files := []
+		for t in tests {
+			if !contains(files, t.file) { append(files, t.file) }
+		}
+		a.tests = map(roots(p, files), r => p.files[r].path)
+		if len(tests) > 0 { append(out, "${len(tests)} test${_s(len(tests))}: lychee test ${join(a.tests, " ")}") }
+	}
+	a.text = join(out, "\n")
+	return a
+}
+
+fn _s(n int) str {
+	if n == 1 { return "" }
+	return "s"
+}
+
+fn _refuse(why str) Answer {
+	return Answer{text: "nothing written: ${why}", refused: true, errors: true, tests: []}
+}
+
+// A definition that no step was about and that is not as it was, or "".
+fn _lost(w Work, file int, old str, s Source) str {
+	now := {}
+	for d in read(s) { now["${d.kind} ${d.name} ${s.text[d.from..d.end]}"] = true }
+	before := Source{path: s.path, text: old}
+	for d in read(before) {
+		if !has(w.touched, "${file} ${d.kind} ${d.name}") && !has(now, "${d.kind} ${d.name} ${old[d.from..d.end]}") { return "${title(d)} in ${s.path}" }
+	}
+	return ""
+}
+
+// Writes the files, or none: when one cannot be written, those before it get their text back.
+// Each is replaced as a whole, so that a crash leaves the old one or the new one.
+fn _write(p Project, changed []int, old []str) ! {
+	for k in changed {
+		s := p.files[k]
+		if s.new {
+			if file_exists(s.path) { fail "${s.path} was made meanwhile" }
+		} else if k < len(old) && (read_file(s.path) or "") != old[k] {
+			fail "${s.path} was changed meanwhile by somebody else; send it again"
+		}
+	}
+	for n, k in changed {
+		s := p.files[k]
+		dir := path_parent(s.path)
+		if s.new && dir != "" && dir != "." { paths.make_dirs(dir)? }
+		replace_file(s.path, s.text) catch e {
+			for j in changed[..n] {
+				if p.files[j].new { delete_file(p.files[j].path) catch x { } } else { replace_file(p.files[j].path, old[j]) catch x { fail "${e}; and ${p.files[j].path} is changed already: ${x}" } }
+			}
+			fail e
+		}
+	}
+}

@@ -1,0 +1,409 @@
+// Applies the steps of a request to the texts of a project, in memory.
+
+import "std/fs"
+import "../load"
+import "../paths"
+
+// Where the next new definition goes.
+struct Cursor {
+	file int
+	// the last definition that was touched there, by its name and kind
+	name str
+	kind str
+}
+
+// What a request changed.
+struct Work {
+	p Project
+	cursor Cursor
+	// definitions written or changed, as kind and name, by file
+	touched map[str]bool
+	// names whose signature changed, or that came or went, with their members
+	names map[str]bool
+	// whole definitions that took the place of one in a file that the request did not name
+	found []str
+	renamed bool
+}
+
+fn _touch(w Work, file int, d Def) {
+	w.touched["${file} ${d.kind} ${d.name}"] = true
+	w.cursor = Cursor{file: file, name: d.name, kind: d.kind}
+}
+
+fn _changed_name(w Work, d Def) {
+	w.names[d.name] = true
+	for m in d.members { w.names[m] = true }
+}
+
+// The one definition that a name in a request means: in the file of the cursor first.
+fn _one(w Work, name str, line int) !Place {
+	found := named(w.p, name)
+	here := filter(found, x => x.file == w.cursor.file)
+	if len(here) == 1 { return here[0] }
+	if len(here) > 1 { fail "line ${line}: ${name} is defined ${len(here)} times in ${w.p.files[w.cursor.file].path}" }
+	if len(found) == 1 { return found[0] }
+	if len(found) == 0 {
+		near := _near(w.p, name)
+		if near != "" { near = "; did you mean ${near}?" }
+		fail "line ${line}: no definition of ${name}${near}"
+	}
+	fail "line ${line}: ${name} is in ${join(map(found[..min(len(found), 5)], x => w.p.files[x.file].path), ", ")}: write @file PATH before it"
+}
+
+fn apply(p Project, steps []Step) !Work {
+	w := Work{p: p, cursor: Cursor{file: -1}, touched: {}, names: {}, found: []}
+	for s in steps {
+		if s.kind == FILE { _file(w, s)? }
+		if s.kind == WHOLE { _put_whole(w, s)? }
+		if s.kind == LINES { _put_lines(w, s)? }
+		if s.kind == DELETE { _delete(w, s)? }
+		if s.kind == RENAME { rename(w, s)? }
+	}
+	return w
+}
+
+fn _file(w Work, s Step) ! {
+	path := paths.source_path(s.name)
+	k := file_of(w.p, path)
+	if k < 0 {
+		if is_dir(path) || !ends_with(path, ".lych") { fail "line ${s.line}: ${s.name} is no .lych file" }
+		text := ""
+		new := !file_exists(path)
+		if !new { text = load.ld_read(path) catch e { fail "line ${s.line}: cannot read ${path}: ${e}" } }
+		k = add_file(w.p, path, text)
+		w.p.files[k].new = new
+	}
+	w.cursor = Cursor{file: k}
+}
+
+fn _eol(text str) str {
+	if contains(text, "\r\n") { return "\r\n" }
+	return "\n"
+}
+
+fn _lines_of(s Source, text str) str {
+	if _eol(s.text) == "\n" { return text }
+	return replace(text, "\n", "\r\n")
+}
+
+fn _line_end(text str, at int) int {
+	end := find_from(text, "\n", at)
+	if end < 0 { return len(text) }
+	if end > at && text[end - 1] == '\r' { return end - 1 }
+	return end
+}
+
+fn _put_whole(w Work, s Step) ! {
+	d := s.def or Def{}
+	if d.kind == "import" {
+		_import(w, s, d)?
+		return
+	}
+	found := []
+	if w.cursor.file >= 0 { found = filter(named(w.p, s.name), x => x.file == w.cursor.file) }
+	if len(found) == 0 && (w.cursor.file < 0 || !w.p.files[w.cursor.file].new) {
+		found = named(w.p, s.name)
+		// Another program may have a function of that name: only one that the file sees is meant.
+		if w.cursor.file >= 0 { found = filter(found, x => d.kind != "test" && (resolve(w.p, w.cursor.file, "", d.name) or Place{file: -1}) == x) }
+	}
+	if len(found) == 0 {
+		_new(w, s, d)?
+		return
+	}
+	x := _one(w, s.name, s.line)?
+	if len(found) == 1 { x = found[0] }
+	src := w.p.files[x.file]
+	old := def(w.p, x)
+	if x.file != w.cursor.file { append(w.found, "${s.name} in ${src.path}") }
+	before := signature(w.p, x)
+	from := old.from
+	if s.comments { from = old.lead }
+	end := old.end
+	if s.trail { end = _line_end(src.text, end) }
+	_touch(w, x.file, old)
+	members := old.members
+	put(src, src.text[..from] + _lines_of(src, s.text) + src.text[end..])
+	now := _find(w, x.file, d, s)?
+	if signature(w.p, now) != before {
+		_changed_name(w, old)
+		_changed_name(w, def(w.p, now))
+	}
+	_touch(w, x.file, d)
+}
+
+// The definition after a change; it must still read as one.
+fn _find(w Work, file int, d Def, s Step) !Place {
+	for k, e in read(w.p.files[file]) {
+		if e.kind == d.kind && e.name == d.name { return Place{file: file, def: k} }
+	}
+	fail "line ${s.line}: after this change ${title(d)} does not read as a definition"
+}
+
+fn _new(w Work, s Step, d Def) ! {
+	if w.cursor.file < 0 {
+		near := ""
+		if d.kind != "test" { near = _near(w.p, d.name) }
+		if near != "" { near = "; did you mean ${near}?" }
+		fail "line ${s.line}: ${s.name} is new: write @file PATH before it${near}"
+	}
+	src := w.p.files[w.cursor.file]
+	defs := read(src)
+	after := -1
+	for k, e in defs {
+		if e.kind == w.cursor.kind && e.name == w.cursor.name { after = k }
+	}
+	// Tests stand at the end, and other definitions before them.
+	if after >= 0 && ((defs[after].kind == "test") != (d.kind == "test") || defs[after].kind == "import") { after = -1 }
+	if after < 0 {
+		after = len(defs) - 1
+		if d.kind != "test" {
+			while after >= 0 && defs[after].kind == "test" { after -= 1 }
+		}
+	}
+	text := src.text
+	e := _eol(text)
+	piece := _lines_of(src, s.text)
+	if len(defs) == 0 {
+		// Only comments, or nothing.
+		head := trim_end(text)
+		if head != "" { head = "${head}${e}${e}" }
+		put(src, head + piece + e)
+	} else if after < 0 {
+		at := defs[0].lead
+		put(src, text[..at] + piece + e + e + text[at..])
+	} else {
+		at := _line_end(text, defs[after].end)
+		tail := text[at..]
+		if tail == "" { tail = e }
+		// Constants stand together.
+		gap := e + e
+		if d.kind == "const" && defs[after].kind == "const" { gap = e }
+		put(src, text[..at] + gap + piece + tail)
+	}
+	_changed_name(w, d)
+	_touch(w, w.cursor.file, d)
+}
+
+fn _import(w Work, s Step, d Def) ! {
+	if w.cursor.file < 0 { fail "line ${s.line}: write @file PATH before an import" }
+	src := w.p.files[w.cursor.file]
+	defs := read(src)
+	last := -1
+	for k, e in defs {
+		if e.kind != "import" { continue }
+		if e.name == d.name && e.alias == d.alias { return }
+		last = k
+	}
+	text := src.text
+	e := _eol(text)
+	piece := _lines_of(src, s.text)
+	if last >= 0 {
+		at := _line_end(text, defs[last].end)
+		put(src, text[..at] + e + piece + text[at..])
+	} else if len(defs) > 0 {
+		put(src, text[..defs[0].lead] + piece + e + e + text[defs[0].lead..])
+	} else {
+		head := trim_end(text)
+		if head != "" { head = "${head}${e}${e}" }
+		put(src, head + piece + e)
+	}
+	w.touched["${w.cursor.file} import ${d.name}"] = true
+}
+
+fn _delete(w Work, s Step) ! {
+	x := _one(w, s.name, s.line)?
+	src := w.p.files[x.file]
+	d := def(w.p, x)
+	end := _line_end(src.text, d.end)
+	from := d.lead
+	// With the empty line after it, or at the end of the file the one before.
+	while end < len(src.text) && is_space(src.text[end]) { end += 1 }
+	head := src.text[..from]
+	if end == len(src.text) && head != "" { head = trim_end(head) + _eol(src.text) }
+	_touch(w, x.file, d)
+	_changed_name(w, d)
+	put(src, head + src.text[end..])
+	w.cursor = Cursor{file: x.file}
+}
+
+// ---- lines with - and + ----
+
+fn _put_lines(w Work, s Step) ! {
+	if s.name == "@" {
+		src := w.p.files[w.cursor.file]
+		before := map(read(src), d => d)
+		old := src.text
+		if old == "" {
+			if any(s.lines, l => !starts_with(l, "+")) { fail "line ${s.line}: ${src.path} is empty" }
+			put(src, join(map(s.lines, l => l[1..]), "\n") + "\n")
+		} else {
+			put(src, _change(src, 0, len(old), s, src.path)?)
+		}
+		_compare(w, w.cursor.file, before, old)
+		return
+	}
+	x := _one(w, s.name, s.line)?
+	src := w.p.files[x.file]
+	d := def(w.p, x)
+	before := signature(w.p, x)
+	end := _line_end(src.text, d.end)
+	_touch(w, x.file, d)
+	count := len(src.defs)
+	put(src, _change(src, d.lead, end, s, s.name)?)
+	// The lines may have given it another name.
+	if len(read(src)) != count || x.def >= count { fail "line ${s.line}: after this change ${s.name} does not read as one definition" }
+	now := def(w.p, x)
+	if signature(w.p, x) != before {
+		_changed_name(w, d)
+		_changed_name(w, now)
+	}
+	_touch(w, x.file, now)
+}
+
+// What a change of a whole file did to its definitions.
+fn _compare(w Work, file int, before []Def, old str) {
+	src := w.p.files[file]
+	texts := {}
+	for d in before { texts["${d.kind} ${d.name}"] = old[d.from..d.end] }
+	for d in read(src) {
+		key := "${d.kind} ${d.name}"
+		if has(texts, key) && texts[key] == src.text[d.from..d.end] {
+			delete(texts, key)
+			continue
+		}
+		w.touched["${file} ${key}"] = true
+		_changed_name(w, d)
+	}
+	for d in before {
+		if has(texts, "${d.kind} ${d.name}") {
+			w.touched["${file} ${d.kind} ${d.name}"] = true
+			_changed_name(w, d)
+		}
+	}
+}
+
+// The text of a file after the lines of a step have changed the part from..end of it.
+fn _change(src Source, from int, end int, s Step, what str) !str {
+	e := _eol(src.text)
+	part := map(split(src.text[from..end], "\n"), l => _bare(l))
+	if all(s.lines, l => starts_with(l, "+")) {
+		// Only new lines: at the end, before the closing brace.
+		if s.name == "@" { fail "line ${s.line}: say where these lines go, with a line before them that stays (one space, then the line)" }
+		if len(part) < 2 || !starts_with(trim(part[len(part) - 1]), "}") { fail "line ${s.line}: ${what} is one line: write it whole" }
+		new := part[..len(part) - 1]
+		append(new, map(s.lines, l => l[1..])...)
+		append(new, part[len(part) - 1])
+		return src.text[..from] + join(new, e) + src.text[end..]
+	}
+	// All lines as one place, or else a place for each group that starts after new lines.
+	groups := [s.lines]
+	if len(_places(part, s.lines, 0)) == 0 { groups = _groups(s.lines) }
+	for group in groups {
+		g := group
+		if all(g, l => l == "") { continue }
+		if all(g, l => starts_with(l, "+")) { fail "line ${s.line}: new lines need a line before them that stays (one space, then the line)" }
+		at := _places(part, g, 0)
+		loose := false
+		if len(at) == 0 && contains(g, "") {
+			// Empty lines that only keep the groups apart.
+			g = filter(g, l => l != "")
+			at = _places(part, g, 0)
+		}
+		if len(at) == 0 {
+			at = _places(part, g, 1)
+			loose = true
+		}
+		first := trim(filter(g, l => !starts_with(l, "+"))[0])
+		if len(at) == 0 { fail "line ${s.line}: not in ${what}: ${_missing(part, g)}" }
+		if len(at) > 1 { fail "line ${s.line}: ${len(at)} places in ${what} have `${_old(first)}`: give a line before it too" }
+		part = _swap(part, g, at[0], loose)
+	}
+	return src.text[..from] + join(part, e) + src.text[end..]
+}
+
+fn _bare(l str) str {
+	if ends_with(l, "\r") { return l[..len(l) - 1] }
+	return l
+}
+
+// A line of a request without its mark. An empty one stands for an empty line that stays.
+fn _old(l str) str {
+	if l == "" || l[0] == '\t' { return l }
+	return l[1..]
+}
+
+fn _groups(lines []str) [][]str {
+	out := make([][]str, 0)
+	now := []
+	for k, l in lines {
+		if k > 0 && !starts_with(l, "+") && starts_with(lines[k - 1], "+") {
+			append(out, now)
+			now = []
+		}
+		append(now, l)
+	}
+	append(out, now)
+	return out
+}
+
+fn _same(a str, b str, loose int) bool {
+	if loose == 0 { return a == b }
+	return trim(a) == trim(b)
+}
+
+// Where the old lines of a group stand in a part.
+fn _places(part []str, g []str, loose int) []int {
+	old := map(filter(g, l => !starts_with(l, "+")), l => _old(l))
+	out := []
+	if len(old) == 0 || (loose == 1 && all(old, l => trim(l) == "")) { return out }
+	for k in 0..max(len(part) - len(old) + 1, 0) {
+		same := true
+		for j, l in old {
+			if !_same(part[k + j], l, loose) {
+				same = false
+				break
+			}
+		}
+		if same { append(out, k) }
+	}
+	return out
+}
+
+// The first old line that the part does not have, or says that they do not follow each other.
+fn _missing(part []str, g []str) str {
+	old := map(filter(g, l => !starts_with(l, "+")), l => _old(l))
+	for l in old {
+		if !any(part, x => trim(x) == trim(l)) { return "`${trim(l)}`" }
+	}
+	return "`${trim(old[0])}` with the lines after it"
+}
+
+fn _indent(l str) str {
+	k := 0
+	while k < len(l) && (l[k] == ' ' || l[k] == '\t') { k += 1 }
+	return l[..k]
+}
+
+fn _swap(part []str, g []str, at int, loose bool) []str {
+	out := part[..at]
+	k := at
+	asked := ""
+	real := ""
+	for l in g {
+		if starts_with(l, "+") {
+			text := l[1..]
+			// The request wrote the old lines with other spaces before them: so it did the new ones.
+			if loose && starts_with(text, asked) && trim(text) != "" { text = real + text[len(asked)..] }
+			append(out, text)
+			continue
+		}
+		if trim(_old(l)) != "" {
+			asked = _indent(_old(l))
+			real = _indent(part[k])
+		}
+		if !starts_with(l, "-") { append(out, part[k]) }
+		k += 1
+	}
+	append(out, part[k..]...)
+	return out
+}

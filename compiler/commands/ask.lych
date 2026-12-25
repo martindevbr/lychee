@@ -1,0 +1,60 @@
+// The commands `context` and `edit`: what a change needs to know, and the change, by name.
+
+import "std/fs"
+import "../ask"
+
+fn context(words []str) int {
+	budget := 800
+	names := []
+	k := 0
+	for k < len(words) {
+		if words[k] == "--tokens" && k + 1 < len(words) {
+			budget = parse_int(words[k + 1]) or 0
+			k += 1
+			if budget < 1 {
+				error("--tokens takes a number, such as --tokens 800")
+				return 1
+			}
+		} else {
+			append(names, words[k])
+		}
+		k += 1
+	}
+	if len(names) == 0 {
+		error("usage: lychee context NAME... [--tokens 800], for a function, a type, Type.field or \"a test\"")
+		return 1
+	}
+	text := ask.context_text(names, budget) catch e {
+		error(e)
+		return 1
+	}
+	print(text)
+	return 0
+}
+
+// The request comes from a file or from standard input. With --test, the tests that reach the
+// change run when it has no errors.
+fn edit(words []str) int {
+	tests := contains(words, "--test")
+	files := filter(words, w => w != "--test")
+	if len(files) > 1 || any(files, f => starts_with(f, "--")) {
+		error("usage: lychee edit [--test] [file with the request], or the request on standard input")
+		return 1
+	}
+	text := ""
+	if len(files) == 0 || files[0] == "-" { text = read_all() } else {
+		text = read_file(files[0]) catch e {
+			error(e)
+			return 1
+		}
+	}
+	a := ask.edit_program(text, std())
+	if !tests || a.errors || len(a.tests) == 0 {
+		println(a.text)
+		if a.errors { return 1 }
+		return 0
+	}
+	println(join(filter(split(a.text, "\n"), l => !contains(l, ": lychee test ")), "\n"))
+	flush()
+	return each(Args{cmd: "test", linux: os_name() == "linux", rest: a.tests})
+}

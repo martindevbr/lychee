@@ -1,0 +1,390 @@
+// `context NAME...`: what a change of these definitions needs, the most useful first, cut at a
+// number of tokens.
+
+import "../check"
+import "../server"
+import "../syntax"
+
+// A line or a few that are shown whole or not at all.
+struct Piece {
+	// 0 types, 1 signatures, 2 callers, 3 tests
+	group int
+	text str
+	// near ones come first
+	rank int
+}
+
+// What the names of a definition's source stand for.
+struct Uses {
+	places []Place
+	// names of functions and types that are not of the project
+	others []str
+	// names after a dot, without a call
+	fields []str
+}
+
+// About how many tokens a text has: within a tenth for Lychee, rather too many than too few.
+fn tokens(s str) int {
+	n := 0
+	i := 0
+	for i < len(s) {
+		a := i
+		c := s[i]
+		if is_letter(c) {
+			while i < len(s) && is_letter(s[i]) { i += 1 }
+			n += 1 + (i - a - 1) / 8
+		} else if is_digit(c) {
+			while i < len(s) && is_digit(s[i]) { i += 1 }
+			n += (i - a + 2) / 3
+		} else if is_space(c) {
+			while i < len(s) && is_space(s[i]) { i += 1 }
+			if i - a > 1 || c != ' ' { n += 1 }
+		} else {
+			while i < len(s) && !is_letter(s[i]) && !is_digit(s[i]) && !is_space(s[i]) { i += 1 }
+			n += (i - a + 1) / 2
+		}
+	}
+	return n
+}
+
+fn _ident(toks []syntax.Tok, i int, end int) str {
+	if i < 0 || i >= end || toks[i].kind != syntax.TK_IDENT { return "" }
+	return toks[i].text
+}
+
+// Names that a definition gives to its parameters and variables.
+fn _locals(s Source, d Def) map[str]bool {
+	out := {}
+	toks := s.toks
+	depth := 0
+	head := d.kind == "fn"
+	for k in d.first + 2..d.last {
+		t := toks[k]
+		if head && t.kind == syntax.TK_SYM {
+			if t.text == "(" || t.text == "[" { depth += 1 }
+			if t.text == ")" || t.text == "]" { depth -= 1 }
+			if t.text == "{" { head = false }
+		}
+		if t.kind != syntax.TK_IDENT { continue }
+		if head && depth == 1 && (syntax.is(toks[k - 1], "(") || syntax.is(toks[k - 1], ",") || syntax.is(toks[k - 1], "[")) { out[t.text] = true }
+		if k + 1 < d.last && (syntax.is(toks[k + 1], ":=") || syntax.is(toks[k + 1], "=>")) { out[t.text] = true }
+		if toks[k - 1].kind == syntax.TK_KW && (toks[k - 1].text == "for" || toks[k - 1].text == "var" || toks[k - 1].text == "catch") { out[t.text] = true }
+	}
+	return out
+}
+
+fn uses(p Project, x Place) Uses {
+	s := p.files[x.file]
+	d := def(p, x)
+	u := Uses{places: [], others: [], fields: []}
+	local := _locals(s, d)
+	aliases := {}
+	for i in read(s) {
+		if i.kind == "import" && i.alias != "" { aliases[i.alias] = true }
+	}
+	seen := make(map[str]bool)
+	for k in d.first + 1..d.last {
+		name := _ident(s.toks, k, d.last)
+		if name == "" { continue }
+		alias := ""
+		called := k + 1 < d.last && syntax.is(s.toks[k + 1], "(")
+		if syntax.is(s.toks[k - 1], ".") {
+			before := _ident(s.toks, k - 2, d.last)
+			if has(aliases, before) && !has(local, before) {
+				alias = before
+			} else if !called {
+				if !contains(u.fields, name) { append(u.fields, name) }
+				continue
+			}
+		} else if has(local, name) || has(aliases, name) {
+			continue
+		}
+		key := "${alias}.${name}"
+		if has(seen, key) { continue }
+		seen[key] = true
+		if y := resolve(p, x.file, alias, name) {
+			if y != x && !contains(u.places, y) { append(u.places, y) }
+		} else if alias == "" {
+			append(u.others, name)
+		}
+	}
+	return u
+}
+
+// A definition on as few lines as say how it is used: a function without its body.
+fn signature(p Project, x Place) str {
+	s := p.files[x.file]
+	d := def(p, x)
+	if d.kind == "fn" || d.kind == "extern" {
+		end := d.end
+		depth := 0
+		for k in d.first..d.last {
+			t := s.toks[k]
+			if t.kind != syntax.TK_SYM { continue }
+			if t.text == "{" && depth == 0 {
+				end = tok_start(s, t)
+				break
+			}
+			if t.text == "(" || t.text == "[" { depth += 1 }
+			if t.text == ")" || t.text == "]" { depth -= 1 }
+		}
+		return trim(replace(s.text[d.from..end], "\r\n", "\n"))
+	}
+	text := source(p, x, false)
+	if d.kind == "const" || contains(text, "//") { return text }
+	// Fields on one line.
+	return replace(join(filter(map(split(text, "\n"), l => trim(l)), l => l != ""), ", "), "{, ", "{ ").replace(", }", " }")
+}
+
+// Everything that uses a definition, with the line that does.
+struct Caller {
+	at Place
+	line str
+}
+
+fn callers(p Project, x Place) []Caller {
+	out := []
+	d := def(p, x)
+	if d.kind == "test" || d.name == "main" { return out }
+	words := [d.name]
+	if d.kind == "enum" { append(words, d.members...) }
+	for i, s in p.files {
+		if !any(words, w => contains(s.text, w)) { continue }
+		for k, e in read(s) {
+			if e.kind == "import" || (i == x.file && k == x.def) { continue }
+			for t in e.first + 1..e.last {
+				name := _ident(s.toks, t, e.last)
+				if !contains(words, name) || (t == e.first + 1 && e.kind != "test") { continue }
+				alias := ""
+				if syntax.is(s.toks[t - 1], ".") {
+					before := _ident(s.toks, t - 2, e.last)
+					if any(s.defs, f => f.kind == "import" && f.alias == before) {
+						alias = before
+					} else if t + 1 >= e.last || !syntax.is(s.toks[t + 1], "(") {
+						// `x.f()` calls f, but `x.f` is a field.
+						continue
+					}
+				}
+				y := resolve(p, i, alias, name) or Place{file: -1}
+				if y != x { continue }
+				append(out, Caller{at: Place{file: i, def: k}, line: _line(s, s.toks[t].line)})
+				break
+			}
+		}
+	}
+	return out
+}
+
+fn _line(s Source, line int) str {
+	from := s.starts[line - 1]
+	end := len(s.text)
+	if line < len(s.starts) { end = s.starts[line] }
+	return trim(s.text[from..end])
+}
+
+// The tests that reach a definition, those that name it first, and how many calls lie between.
+struct Reach {
+	tests []Place
+	steps []int
+}
+
+fn reaching(p Project, x Place, most int) Reach {
+	r := Reach{tests: [], steps: []}
+	if def(p, x).kind == "test" { return r }
+	seen := [x]
+	next := [x]
+	for step in 0..4 {
+		now := next
+		next = []
+		for y in now {
+			for c in callers(p, y) {
+				if contains(seen, c.at) { continue }
+				append(seen, c.at)
+				kind := def(p, c.at).kind
+				if kind == "test" {
+					append(r.tests, c.at)
+					append(r.steps, step)
+				} else if kind == "fn" {
+					append(next, c.at)
+				}
+			}
+			if len(r.tests) >= most || len(seen) > 200 { return r }
+		}
+	}
+	return r
+}
+
+// The signature of a name that a file has from a module of the library, or "".
+fn _library(p Project, file int, name str) str {
+	for d in read(p.files[file]) {
+		if d.kind != "import" || !starts_with(d.name, "std/") { continue }
+		for l in split(server.summary(server.SmState{}, d.name), "\n") {
+			for start in ["fn ${name}(", "fn ${name}[", "struct ${name} ", "struct ${name}[", "enum ${name} "] {
+				if starts_with(l, start) { return l }
+			}
+		}
+	}
+	return ""
+}
+
+fn _types(p Project, x Place) []Place {
+	out := []
+	s := p.files[x.file]
+	d := def(p, x)
+	for k in d.first + 1..d.last {
+		if d.kind == "fn" && syntax.is(s.toks[k], "{") { break }
+		name := _ident(s.toks, k, d.last)
+		if !syntax.type_like(name) { continue }
+		alias := ""
+		if syntax.is(s.toks[k - 1], ".") { alias = _ident(s.toks, k - 2, d.last) }
+		if y := resolve(p, x.file, alias, name) {
+			if !contains(out, y) { append(out, y) }
+		}
+	}
+	return out
+}
+
+// Builds the answer for several definitions.
+fn context(p Project, places []Place, budget int) str {
+	out := []
+	last := -1
+	pieces := []
+	told := places[..]
+	reached := []
+	for x in places {
+		s := p.files[x.file]
+		if x.file != last { append(out, "// ${s.path}") }
+		last = x.file
+		append(out, source(p, x, true))
+		u := uses(p, x)
+		types := []
+		functions := []
+		for y in u.places {
+			if def(p, y).kind == "fn" || def(p, y).kind == "extern" { append(functions, y) } else { append(types, y) }
+		}
+		// Types that the source does not name, but whose fields it uses.
+		for y in u.places[..] {
+			for z in _types(p, y) {
+				if !contains(types, z) && any(def(p, z).members, m => contains(u.fields, m)) { append(types, z) }
+			}
+		}
+		for y in types {
+			if !contains(told, y) { append(pieces, Piece{group: 0, text: signature(p, y), rank: len(told)}) }
+			append(told, y)
+		}
+		for y in functions {
+			if contains(told, y) { continue }
+			append(told, y)
+			far := 0
+			if y.file != x.file { far = 1000 }
+			append(pieces, Piece{group: 1, text: signature(p, y), rank: far + len(told)})
+		}
+		for name in u.others {
+			text := _library(p, x.file, name)
+			if text != "" && !any(pieces, q => q.text == text) { append(pieces, Piece{group: 1, text: text, rank: 2000}) }
+		}
+		direct := callers(p, x)
+		for k, c in direct {
+			if def(p, c.at).kind == "test" || contains(places, c.at) { continue }
+			append(pieces, Piece{group: 2, text: "${p.files[c.at.file].path} ${title(def(p, c.at))}: ${_cut(c.line)}", rank: k})
+		}
+		r := reaching(p, x, 30)
+		for k, t in r.tests {
+			if contains(reached, t) { continue }
+			append(reached, t)
+			append(pieces, Piece{group: 3, text: "${p.files[t.file].path} ${title(def(p, t))}", rank: r.steps[k]})
+		}
+	}
+	return _fill(join(out, "\n"), pieces, budget)
+}
+
+fn _cut(line str) str {
+	if len(line) <= 160 { return line }
+	at := 160
+	while at > 0 && line[at] >= 128 { at -= 1 }
+	return "${line[..at]}..."
+}
+
+// The sources, and as many pieces as the budget has room for. Callers and tests keep a part of
+// it, or many types would leave none of them.
+fn _fill(head str, pieces []Piece, budget int) str {
+	left := budget - tokens(head)
+	heads := ["// uses", "// uses", "// used by", "// tests"]
+	names := ["types", "functions", "users", "tests"]
+	shown := make([][]str, 0)
+	missing := []
+	sort_by(pieces, q => [q.group, q.rank])
+	for g in 0..4 {
+		append(shown, [])
+		room := left
+		if g < 2 { room = left - left / 4 }
+		if g == 2 { room = left - left / 8 }
+		n := 0
+		for q in pieces {
+			if q.group != g { continue }
+			cost := tokens(q.text) + 1
+			if g > 1 && len(shown[g]) == 0 { cost += 4 }
+			if cost > room {
+				n += 1
+				continue
+			}
+			room -= cost
+			left -= cost
+			append(shown[g], q.text)
+		}
+		if n > 0 { append(missing, "${n} ${names[g]}") }
+	}
+	out := [head]
+	for g in 0..4 {
+		if len(shown[g]) == 0 { continue }
+		if g != 1 || len(shown[0]) == 0 { append(out, heads[g]) }
+		append(out, shown[g]...)
+	}
+	if len(missing) > 0 { append(out, "// left out: ${join(missing, ", ")}") }
+	return join(out, "\n") + "\n"
+}
+
+fn _near(p Project, name str) str {
+	all := []
+	for s in p.files {
+		for d in read(s) {
+			if d.kind != "import" && d.kind != "test" { append(all, d.name) }
+		}
+	}
+	return check.nearest(name, all)
+}
+
+// The answer to `context` for the words of a request.
+fn context_text(words []str, budget int) !str {
+	p := open_project(".")
+	places := []
+	rest := []
+	for w in words {
+		found := named(p, w)
+		if len(found) == 0 {
+			append(rest, w)
+			continue
+		}
+		if len(found) > 4 { fail "${len(found)} definitions of ${w}, such as in ${p.files[found[0].file].path} and ${p.files[found[1].file].path}; write directory.${w} or file.${w}" }
+		append(places, found...)
+	}
+	out := ""
+	if len(places) > 0 { out = context(p, places, budget) }
+	if len(rest) == 0 { return out }
+	// Files, directories, modules, and functions of the library.
+	paths := filter(rest, w => server.is_module(w))
+	names := filter(rest, w => !server.is_module(w))
+	for w in paths {
+		s := server.SmState{}
+		out += server.summary(s, w)
+		if len(s.diags) > 0 { fail syntax.diag_text(s.diags[0]) }
+	}
+	if len(names) > 0 {
+		out += server.do_text(names) catch e {
+			near := _near(p, names[0])
+			if near != "" { near = "; did you mean ${near}?" }
+			fail "no definition of ${names[0]} here or in the library${near}"
+		}
+	}
+	return out
+}

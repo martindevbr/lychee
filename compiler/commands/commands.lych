@@ -27,6 +27,8 @@ fn usage() str {
   fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
   summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
   doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+  context <name...>           what a change of these functions or types needs to know; --tokens 800
+  edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
   add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
                               --from <git url or directory> when it is not https://<path>.git
   get                         download the packages that lychee.lock pins (builds stay offline)
@@ -502,6 +504,8 @@ fn lyc_main(o Args) int {
 	if o.cmd == "mcp" { return server.mc_run() }
 	if o.cmd == "lsp" { return server.ls_run(std()) }
 	if o.cmd == "doc" { return server.command(o.rest) }
+	if o.cmd == "context" { return context(o.rest) }
+	if o.cmd == "edit" { return edit(o.rest) }
 	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }

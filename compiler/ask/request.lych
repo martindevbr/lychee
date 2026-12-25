@@ -1,0 +1,123 @@
+// The text of a request to change a program: its steps, in order.
+//
+//	fn late_fee(r Rental) int { ... }     a whole definition takes the place of the one of its name,
+//	                                      or is new; also struct, enum, const, test, import
+//	@late_fee                             the lines below change it: `-` old, `+` new, ` ` stays
+//	@file billing.lych                    where what follows belongs; its lines change the file
+//	@delete late_fee
+//	@rename Rental.start begin
+
+import "../syntax"
+
+const FILE = 1
+const WHOLE = 2
+const LINES = 3
+const DELETE = 4
+const RENAME = 5
+
+struct Step {
+	kind int
+	// the line of the request, from 1
+	line int
+	// what it is about: a path, or a name
+	name str
+	// the new name
+	to str
+	// of LINES: with their first character
+	lines []str
+	// of WHOLE: the definition with the comments above it, and what it is
+	text str
+	def ?Def
+	comments bool
+	// a comment follows it on its last line
+	trail bool
+}
+
+fn _word(line str) str {
+	return trim(line)
+}
+
+fn parse_request(text str) ![]Step {
+	out := []
+	lines := split(replace(text, "\r\n", "\n"), "\n")
+	k := 0
+	// the lines with - and + are about this name, or about the file named before
+	about := ""
+	for k < len(lines) {
+		l := lines[k]
+		if starts_with(l, "@") {
+			step := _command(trim(l), k + 1)?
+			about = ""
+			if step.kind == LINES { about = step.name } else { append(out, step) }
+			if step.kind == FILE { about = "@" }
+			k += 1
+			// Lines of a change follow at once, or else a whole definition does.
+			from := k
+			for k < len(lines) && _changes(lines[k]) { k += 1 }
+			part := lines[from..k]
+			while len(part) > 0 && trim(part[len(part) - 1]) == "" { pop(part) }
+			while len(part) > 0 && part[0] == "" { remove(part, 0) }
+			if about != "" && len(part) > 0 {
+				append(out, Step{kind: LINES, line: k, name: about, lines: part})
+			} else if step.kind == LINES {
+				fail "line ${k}: nothing follows ${trim(l)}: give its lines with - and +, or write the whole definition without the @ line"
+			} else if len(part) > 0 {
+				fail "line ${from + 1}: say what these lines change: @NAME or @file PATH above them"
+			}
+			continue
+		}
+		from := k
+		for k < len(lines) && !starts_with(lines[k], "@") { k += 1 }
+		_whole(join(lines[from..k], "\n"), from, out)?
+	}
+	if len(out) == 0 { fail "nothing to change: give definitions, or @NAME with - and + lines" }
+	return out
+}
+
+fn _changes(l str) bool {
+	return l == "" || l[0] == '-' || l[0] == '+' || l[0] == ' ' || l[0] == '\t'
+}
+
+fn _command(l str, line int) !Step {
+	text := trim(l[1..])
+	// `@@ fn name @@`, as patches have it.
+	while starts_with(text, "@") { text = trim(text[1..]) }
+	while ends_with(text, "@") { text = trim(text[..len(text) - 1]) }
+	for word in ["fn ", "struct ", "enum ", "const ", "test "] {
+		if starts_with(text, word) { text = trim(text[len(word)..]) }
+	}
+	if starts_with(text, "\"") { return Step{kind: LINES, line: line, name: text} }
+	w := filter(split(text, " "), x => x != "")
+	if len(w) == 1 { return Step{kind: LINES, line: line, name: w[0]} }
+	if len(w) >= 2 && w[0] == "file" { return Step{kind: FILE, line: line, name: trim(text[5..])} }
+	if len(w) >= 2 && w[0] == "delete" { return Step{kind: DELETE, line: line, name: trim(text[7..])} }
+	if len(w) == 3 && w[0] == "rename" { return Step{kind: RENAME, line: line, name: w[1], to: w[2]} }
+	fail "line ${line}: `${l}` is none of @NAME, @file PATH, @delete NAME, @rename OLD NEW"
+}
+
+// Whole definitions, each with what stands between it and the one before.
+fn _whole(text str, before int, out []Step) ! {
+	if trim(text) == "" { return }
+	p := syntax.parse(text, "request")
+	if len(p.diags) > 0 {
+		d := p.diags[0]
+		d.line += before
+		fail "${syntax.diag_text(d)}\n  ${trim(split("${text}\n", "\n")[min(d.line - before - 1, len(split(text, "\n")))])}"
+	}
+	s := Source{path: "request", text: text}
+	at := 0
+	for d in read(s) {
+		end := d.end
+		line_end := find_from(text, "\n", end)
+		if line_end < 0 { line_end = len(text) }
+		rest := trim(text[end..line_end])
+		trail := starts_with(rest, "//")
+		if trail { end = line_end }
+		piece := trim_end(text[at..end])
+		skip := 0
+		while skip < len(piece) && is_space(piece[skip]) { skip += 1 }
+		append(out, Step{kind: WHOLE, line: before + len(split(text[..d.from], "\n")), name: title(d), text: piece[skip..], def: d, comments: skip < d.from - at, trail: trail})
+		at = end
+	}
+	if trim(text[at..]) != "" { fail "line ${before + len(split(text[..at], "\n")) + 1}: this belongs to no definition: ${trim(text[at..])}" }
+}
