@@ -89,7 +89,7 @@ They keep insertion order, and a missing key is handled with the same `or` used 
 
 <!-- given: text str -->
 ```
-count := make(map[str]int)
+count := {}
 for word in split(text, " ") {
 	count[word] = (count[word] or 0) + 1
 }

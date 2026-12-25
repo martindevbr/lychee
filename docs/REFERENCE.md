@@ -81,7 +81,7 @@ Each check is one instruction after the operation, a jump that is never taken. T
 
 `LYCHEE_OVF=0` builds without the checks, to measure what they cost. `LYCHEE_OVF=log` builds a program that prints `overflow at file:line` at each overflow and goes on with the wrapped result, to find every place in old code that relies on wrapping.
 
-`LYCHEE_HOST=127.0.0.1` makes `http_listen` and `http_serve` listen on this machine only instead of on every interface. `lychee test` sets it, so servers started by tests never meet the system firewall.
+`LYCHEE_HOST=127.0.0.1` makes `http_listen` and `http_serve` listen on this machine only instead of on every interface. `lychee test` sets it, and on Windows `lychee run` too, so the firewall never asks about a program that is being tried; `LYCHEE_HOST=0.0.0.0 lychee run main.lych` lets other machines in. An executable of `lychee build` listens on every interface.
 
 ### What a stopped program prints
 
@@ -914,9 +914,9 @@ count := {}                    // map[str]int
 count["a"] = 1
 ```
 
-A variable that begins as `[]` or `{}` gets its type from its first use in the text of the function: `append(xs, v)`, `append(xs, ys...)`, `push(buf, "abc")` and `append(buf, 'a')` (both make a `[]byte`: for a list of texts write `append(xs, "abc")`), `contains(xs, v)`, `m[k] = v`, `xs = other`, an argument, a field or a `return` that wants a list or map. `len(xs)` may come before it. From there on the type is fixed, as if it had been written: `append(xs, 1)` makes a `[]int`, which takes no 1.5 later. A map takes the type of the value as it is used there: after `o := {}`, `o["k"] = m["b"]` makes a `map[str]str` from a `map[str]str` in `m`, and as everywhere a missing key in `m` stops the program; `m["b"] or ""` does not.
+A variable that begins as `[]` or `{}` gets its type from its first use in the text of the function: `append(xs, v)`, `append(xs, ys...)`, `push(buf, "abc")` and `append(buf, 'a')` (both make a `[]byte`: for a list of texts write `append(xs, "abc")`), `contains(xs, v)`, `m[k] = v`, `xs = other`, an argument, a field or a `return` that wants a list or map. `m[k] or 0` shows the type of a map as well, where a number, a text, `true` or `false` stands after `or`: `count[w] = (count[w] or 0) + 1` counts, and a sum of floats begins with `or 0.0`. `len(xs)`, `has(m, k)` and `delete(m, k)` may come before it, as in `if has(seen, x) { continue }` with `seen[x] = true` below. From there on the type is fixed, as if it had been written: `append(xs, 1)` makes a `[]int`, which takes no 1.5 later. A map takes the type of the value as it is used there: after `o := {}`, `o["k"] = m["b"]` makes a `map[str]str` from a `map[str]str` in `m`, and as everywhere a missing key in `m` stops the program; `m["b"] or ""` does not.
 
-Where the first use shows none, the compiler says so (E018) and the type is written: `make([]T, 0)`, `make(map[str]T)`. That is so for a first use that reads (`has(m, k)`, `m[k] or 0`, `for x in xs`), for a function literal that uses the variable before anything else does, and for `append(xs, [])`.
+Where the first use shows none, the compiler says so (E018) and the type is written: `make([]T, 0)`, `make(map[str]T)`. That is so for a first use that reads (`if v := m[k]`, `for x in xs`, `xs[0]`), for a function literal that uses the variable before anything else does, and for `append(xs, [])`.
 
 ## Functions and errors
 

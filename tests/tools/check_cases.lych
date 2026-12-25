@@ -1,0 +1,112 @@
+// Writes compiler/check_cases.lych: erroneous programs, and what `lychee check` says about them.
+// Run it from the root of the repository after building the compiler.
+//
+//     lychee run tests/tools/check_cases.lych file1.lych file2.lych ...    adds each file as a case
+//     lychee run tests/tools/check_cases.lych --record    writes again what every case gives, after
+//                                                         a change of the diagnostics, and prints
+//                                                         the ones that differ
+//     lychee run tests/tools/check_cases.lych --std       the same for each module of the library
+//                                                         checked as a file of a user: line numbers
+//                                                         of std/ are in there
+//
+// A case is checked as t.lych, the way compiler/check_tests.lych does it.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/args"
+import "std/fs"
+
+const CASES = "compiler/check_cases.lych"
+
+struct Opts { files []str  record bool  std bool }
+
+fn quote(s str) str {
+	return replace(replace(replace(replace(replace(s, "\\", "\\\\"), "\"", "\\\""), "$", "\\$"), "\n", "\\n"), "\t", "\\t")
+}
+
+fn unquote(s str) str {
+	out := make([]byte, 0)
+	i := 0
+	while i < len(s) {
+		if s[i] == '\\' {
+			i += 1
+			if s[i] == 'n' { append(out, '\n') } else if s[i] == 't' { append(out, '\t') } else { append(out, s[i]) }
+		} else {
+			append(out, s[i])
+		}
+		i += 1
+	}
+	return str(out)
+}
+
+fn says(lychee str, path str) !str {
+	got := said(".", [lychee, "check", path])?.out
+	while ends_with(got, "\n") { got = got[..len(got) - 1] }
+	if got == "" { return "ok" }
+	return got
+}
+
+fn diagnostics(lychee str, src str) !str {
+	write_file("t.lych", src)?
+	got := says(lychee, "t.lych")?
+	delete_file("t.lych")?
+	return got
+}
+
+// The lines of a list, from the line that starts its function.
+fn entries(text []str, start str) []int {
+	out := make([]int, 0)
+	inside := false
+	for i, line in text {
+		if starts_with(line, start) { inside = true }
+		if inside && line == "}" { return out }
+		if inside && starts_with(line, "\t\t\"") { append(out, i) }
+	}
+	return out
+}
+
+fn text_of(line str) str { return unquote(trim(line)[1..len(trim(line)) - 2]) }
+
+fn record(lychee str, text []str) ! {
+	cases := entries(text, "fn ckt_cases(")
+	wants := entries(text, "fn ckt_expected(")
+	if len(cases) == 0 || len(cases) != len(wants) { fail "${len(cases)} cases and ${len(wants)} answers in ${CASES}" }
+	for i, at in cases {
+		src := text_of(text[at])
+		now := "\t\t\"${quote(diagnostics(lychee, src)?)}\","
+		if now == text[wants[i]] { continue }
+		println("${src}\n--- was\n${text_of(text[wants[i]])}\n--- is\n${text_of(now)}")
+		text[wants[i]] = now
+	}
+}
+
+fn record_std(lychee str, text []str) ! {
+	changed := 0
+	for i, line in text {
+		if !starts_with(line, "\tm[\"std/") { continue }
+		path := split(line, "\"")[1]
+		now := "\tm[\"${path}\"] = \"${quote(says(lychee, path)?)}\""
+		if now != line { changed += 1 }
+		text[i] = now
+	}
+	println("${changed} entries recorded again")
+}
+
+fn main() ! {
+	o := args_as[Opts]("check_cases [--record] [--std] [FILES...]")
+	lychee := tested(none)?
+	text := split(replace(read_file(CASES)?, "\r\n", "\n"), "\n")
+	if o.record { record(lychee, text)? }
+	if o.std { record_std(lychee, text)? }
+	for path in o.files {
+		src := replace(read_file(path)?, "\r\n", "\n")
+		out := diagnostics(lychee, src)?
+		println(out)
+		// The later list first, so that the places of the other one stay.
+		at := entries(text, "fn ckt_expected(")
+		text[at[len(at) - 1]] += "\n\t\t\"${quote(out)}\","
+		at = entries(text, "fn ckt_cases(")
+		text[at[len(at) - 1]] += "\n\t\t\"${quote(src)}\","
+		text = split(join(text, "\n"), "\n")
+	}
+	write_changed(CASES, join(text, "\n"))?
+}

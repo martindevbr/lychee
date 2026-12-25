@@ -1,0 +1,119 @@
+// The page of tests/tools/ui_browser.py; drive.js uses it as a person would and compares.
+import "std/json"
+import "std/ui"
+
+struct Item { id int  text str  on bool  subs []str }
+
+struct Login { user str  days int  keep bool }
+
+struct State {
+	items []Item
+	next int
+	name str
+	kind str
+	count int
+	agree bool
+	upper str
+	log []str
+	open bool
+	late []str
+	want str
+}
+
+fn find_item(xs []str, x str) int {
+	for i in 0..len(xs) {
+		if xs[i] == x { return i }
+	}
+	return 0
+}
+
+fn row(s State, i Item) Html {
+	title := when(len(i.subs) > 2, "many")
+	if i.id % 5 == 0 { return html("<li key=${i.id} title=${title}>${i.text}${when(i.on, html("<b>on</b> and"))}</li>") }
+	return html("<li key=${i.id} class='row ${when(i.on, "on")}' title=${title} hidden=${i.on && i.id % 3 == 0}>
+		${i.text} <i>${i.id}</i>${map(i.subs, x => html("${x}<u>${x}</u>"))}${when(i.on, raw_html("<em>raw</em> <br>")) or html("off")}
+	</li>")
+}
+
+fn view(s State) Html {
+	return html("<h1>${s.name}</h1>
+		<input id=name bind=${s.name}><input id=count type=number bind=${s.count}><input id=agree type=checkbox bind=${s.agree}>
+		<input id=upper value=${s.upper} oninput=${v => { s.upper = upper(v) }}>
+		<select id=kind bind=${s.kind}>${map(["", "a", "b", "c"], k => html("<option value=${k}>kind ${k}</option>"))}</select>
+		<select id=add value='' onchange=${v => { remove(s.late, find_item(s.late, v)) }}><option value=''>Add</option>${map(s.late, k => html("<option value=${k}>${k}</option>"))}</select>
+		<select id=late value=${s.want}>${map(s.late, k => html("<option value=${k}>${k}</option>"))}</select>
+		<p id=told style='width: ${s.count}px'>${s.name}|${s.kind}|${s.count}|${s.agree}</p>
+		<form id=form onsubmit=${f => {
+		l := form_decode[Login](f) or Login{user: "bad"}
+		append(s.log, "${l.user} ${l.days} ${l.keep}")
+	}}><input name=user><input name=days value=3><input name=keep type=checkbox checked><button>Go</button></form>
+		<a id=link href=${"javascript:${s.name}"} onclick=${() => { s.open = true }}>open</a> <a id=way href='#/x/${s.count}'>way</a>
+		<input id=keys onkeydown=${k => {
+		append(s.log, k)
+		if k == "Enter" { prevent() }
+	}}>
+		${when(s.open, html("<dialog open><input id=first autofocus onblur=${() => { append(s.log, "left") }}><button id=close onclick=${() => { s.open = false }}>x</button></dialog>"))}
+		<p id=log>${join(s.log, ",")}</p><p id=place>${place_now()}</p>
+		<table>${map(s.items[..min(2, len(s.items))], i => html("<tr key=${i.id}><td>${i.text}</td></tr>"))}</table>
+		<ul id=list><li>first</li>${map(s.items, i => row(s, i))}<li>last</li></ul>")
+}
+
+// One change of the list, by chance.
+fn step(s State) {
+	n := len(s.items)
+	k := random(9)
+	if k < 2 || n < 3 {
+		i := Item{id: s.next, text: "<item ${s.next}>", subs: []}
+		s.next += 1
+		append(s.items, i)
+		swap(s.items, random(n + 1), n)
+	} else if k == 2 {
+		remove(s.items, random(n))
+	} else if k == 3 {
+		reverse(s.items)
+	} else if k == 4 {
+		sort_by(s.items, i => (i.id * 7919) % 31)
+	} else if k == 5 {
+		append(s.items, s.items[0])
+		remove(s.items, 0)
+	} else if k == 6 {
+		s.items = filter(s.items, i => random(6) > 0)
+	} else {
+		i := s.items[random(n)]
+		i.on = !i.on
+		if random(2) == 0 { append(i.subs, "s${random(9)}") } else { i.subs = [] }
+	}
+}
+
+fn main() {
+	s := State{next: 1, name: "Ana", kind: "b", items: [], want: "y"}
+	js_give("test.step", _ => {
+		for _ in 0..random(3) + 1 { step(s) }
+		return ""
+	})
+	js_give("test.want", _ => html_text(html("<li>first</li>${map(s.items, i => row(s, i))}<li>last</li>")))
+	js_give("test.set", text => {
+		s.name = text
+		return "was given ${text}"
+	})
+	js_give("test.fill", n => {
+		s.items = []
+		for i in 0..(parse_int(n) or 0) { append(s.items, Item{id: i + 1, text: "item ${i}"}) }
+		return ""
+	})
+	mount("#app", () => view(s))
+	mount("#other", () => html("<span>${len(s.items)}</span>"))
+	js_ask("test.later", ["x"], r => { append(s.log, "${r.ok} ${r.body}") })
+	js_ask("test.wrong", [], r => { append(s.log, "${r.ok} ${r.body}") })
+	request("GET", "data.json", "", r => { append(s.log, join(reply_as[[]int](r) or [], "+")) })
+	request("GET", "missing.json", "", r => { append(s.log, "${r.ok} ${r.status}") })
+	parts := [""]
+	request_with(Ask{method: "GET", url: "data.json", headers: {"X-A": "1"}, pieces: p => { parts[0] = parts[0] + p }}, r => { append(s.log, "stream ${parts[0]}") })
+	append(s.log, "size ${js_call("test.box.size", [])} ${js_call("String", ["a"])}")
+	t := every(30, () => { s.count += 1 })
+	after(200, () => {
+		stop(t)
+		s.late = ["x", "y", "z"]
+		append(s.log, "stopped ${s.count > 2}")
+	})
+}

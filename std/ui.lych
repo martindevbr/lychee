@@ -1,0 +1,173 @@
+// Interactive pages without JavaScript, for programs built with --target wasm. import "std/ui"
+//
+//   fn view(s State) Html {
+//       return html("<p>${s.count} clicks <button onclick=${() => { s.count += 1 }}>Click</button></p>")
+//   }
+//   fn main() {
+//       s := State{}
+//       mount("#app", () => view(s))
+//   }
+//
+// The view is a function of the state. After each event it runs again, and only the values that
+// changed are written into the page. The compiler takes the text of html(...) apart
+// (compiler/check/markup.lych): it checks the tags, and gives each value to one of the functions
+// __ui_... below by the place where it stands and its type.
+// This file makes the values; std/ui_draw brings them into the page.
+
+import "std/json"
+import "std/template"
+import "std/ui_draw"
+
+// A piece of a page. shape is its text with a mark for each value: `<!---->` for one between tags,
+// and in a tag the attribute `ly` with the names of those that have a value. A shape that starts with
+// the byte 2 is HTML as it is. key says which element of a list it is.
+struct Html {
+	shape str
+	key str
+	parts []UiPart
+}
+
+// A value in a page.
+enum UiPart {
+	UiNone
+	UiText(str)
+	UiFlag(bool)
+	UiHtml([]Html)
+	UiRun(fn())
+	UiGive(fn(str))
+}
+
+// A piece of a page from HTML with values in it. Texts are escaped; a list of pieces, an optional one and
+// numbers work as they are; an attribute takes a text, or a bool for one that is there or not; `onclick=`
+// and its like take a function, whose parameter, if it has one, is the value of the field. The first
+// element may have a `key` that tells the elements of a list apart. The text has to stand in the call:
+// the compiler reads it, and this body never runs.
+fn html(text str) Html { return raw_html(text) }
+
+// HTML from elsewhere, put into the page as it is: whoever wrote the text can run code in the page.
+fn raw_html(text str) Html {
+	return Html{shape: "\x02${text}", key: "", parts: []}
+}
+
+// `when(open, "less") or "more"`: the second value when the condition holds, else none, which shows
+// nothing. In a call the second value may stand without `() =>`; it is worked out only when it is needed.
+fn when[T](cond bool, value fn() T) ?T {
+	if cond { return value() }
+	return none
+}
+
+// `given(user, u => html("<b>${u.name}</b>"))`: what the function makes of a value that is there.
+fn given[T, R](value ?T, f fn(T) R) ?R {
+	if v := value { return f(v) }
+	return none
+}
+
+// ---- called by what the compiler makes of html(...) ----
+
+fn __ui_html(shape str, key str, parts []UiPart) Html { return Html{shape: shape, key: key, parts: parts} }
+
+fn __ui_text(v str) UiPart { return UiText(v) }
+
+fn __ui_flag(v bool) UiPart { return UiFlag(v) }
+
+fn __ui_one(v Html) UiPart { return UiHtml([v]) }
+
+fn __ui_many(v []Html) UiPart { return UiHtml(v) }
+
+fn __ui_run(v fn()) UiPart { return UiRun(v) }
+
+fn __ui_give(v fn(str)) UiPart { return UiGive(v) }
+
+fn __ui_text_or(v ?str) UiPart {
+	if x := v { return UiText(x) }
+	return UiNone
+}
+
+fn __ui_one_or(v ?Html) UiPart {
+	if x := v { return UiHtml([x]) }
+	return UiNone
+}
+
+fn __ui_many_or(v ?[]Html) UiPart {
+	if x := v { return UiHtml(x) }
+	return UiNone
+}
+
+fn __ui_or(v ?str) str { return v or "" }
+
+// An address that a picture or a frame loads: also a picture written out as data.
+fn __ui_source(s str) str {
+	if starts_with(s, "data:image/") || starts_with(s, "blob:") { return s }
+	return safe_url(s)
+}
+
+// ---- as text ----
+
+// The HTML of a view as text, without its handlers: for tests, and for a server that sends the first
+// picture of a page.
+fn html_text(h Html) str {
+	out := make([]byte, 0)
+	__ui_write(out, h)
+	return str(out)
+}
+
+fn __ui_write(out []byte, h Html) {
+	s := h.shape
+	if starts_with(s, "\x02") {
+		push(out, s[1..])
+		return
+	}
+	at := 0
+	k := 0
+	while k < len(h.parts) {
+		text := find_from(s, "<!---->", at)
+		tag := find_from(s, " ly=\"", at)
+		if text >= 0 && (tag < 0 || text < tag) {
+			push(out, s[at..text])
+			match h.parts[k] {
+				UiText(v) { __tpl_escape(out, v) }
+				UiHtml(xs) {
+					for x in xs { __ui_write(out, x) }
+				}
+				else { }
+			}
+			at = text + 7
+			k += 1
+			continue
+		}
+		push(out, s[at..tag])
+		end := find_from(s, "\"", tag + 5)
+		for name in split(s[tag + 5..end], " ") {
+			match h.parts[k] {
+				UiText(v) {
+					push(out, " ${name}=\"")
+					__tpl_escape(out, v)
+					push(out, "\"")
+				}
+				UiFlag(on) {
+					if on { push(out, " ${name}") }
+				}
+				else { }
+			}
+			k += 1
+		}
+		at = end + 1
+	}
+	push(out, s[at..])
+}
+
+// ---- answers ----
+
+// The answer to a request, or of a function of the page: ok is false for a status outside 200 to 299,
+// without an answer (status 0), and when the function failed; then body says why.
+struct Reply {
+	ok bool
+	status int
+	body str
+}
+
+// The body read as JSON into a type; fails with the body when the reply is not ok.
+fn reply_as[T](r Reply) !T {
+	if !r.ok { fail r.body }
+	return json_decode[T](r.body)?
+}

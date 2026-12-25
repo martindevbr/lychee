@@ -23,11 +23,15 @@ fn has_threads(bytes []byte) bool {
 	return contains(str(bytes), "\x0Elychee_threads")
 }
 
+const PAGE_GOES = "    // ---- a browser ----\n"
+
 // Writes a module and its loader. Fails with the reason.
 fn write_wasm(bytes []byte, out str) ! {
 	write_file(out, str(bytes)) catch e { fail "cannot write ${out}: ${last_error()}" }
 	js := loader_name(out)
 	loader := load.wasm_loader()
+	// The part of std/ui works with what is inside the loader, so it stands there.
+	if contains(str(bytes), "\x06lychee\x02ui") { loader = replace(loader, PAGE_GOES, "${load.wasm_page()}${PAGE_GOES}") }
 	if has_threads(bytes) { loader = "${load.wasm_threads()}${loader}" }
 	write_file(js, loader) catch e { fail "cannot write ${js}: ${last_error()}" }
 }

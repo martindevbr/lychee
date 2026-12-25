@@ -204,6 +204,10 @@ fn of(mode int) Target {
 // The file of std/ that one of these names stands for: how std/tls, std/bus and std/wire reach what is outside.
 fn stands_for(t Target, key str) str {
 	if key == "std/tls" { return t.tls }
+	if key == "std/ui_wires" {
+		if t.js { return "ui_wires" }
+		return "ui_none"
+	}
 	if key == "std/wire_link" {
 		if t.js { return "wire_page" }
 		return "wire_net"

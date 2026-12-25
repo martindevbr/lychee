@@ -11,9 +11,10 @@
 // only sleeping and waking is left to the system.
 
 // The record of the recording, which all threads share, or 0; and the number of this thread, in
-// the order in which threads were started.
+// the order in which threads were started, and its record.
 global __rec int
 global __rec_n int
+global __rec_t int
 
 // In that record: the next ticket and the one whose turn it is.
 const __R_NEXT = 0
@@ -35,18 +36,27 @@ const __R_PAUSES = 88
 // a signal asked to stop; the program was told
 const __R_STOP = 96
 const __R_TOLD = 104
-// threads ever started, their records, and the first that may still run
+// threads ever started, room for the records of those that run, and the record of the youngest
 const __R_COUNT = 112
 const __R_THREADS = 120
-const __R_LOW = 128
+const __R_YOUNGEST = 128
 // the stack at the start: the variables of the environment are above it
 const __R_SP = 136
 // two clocks, as last written
 const __R_CLOCKS = 144
 // nothing more is written
 const __R_MUTE = 160
-// values of variables are written even when their name says that they are secret
-const __R_SECRETS = 168
+// the names of variables whose values are written, with commas between them: an address, or 0
+const __R_KEEP = 168
+// records of threads that have ended, and how many records there are
+const __R_FREE = 3400
+const __R_USED = 3408
+// when this turn was first seen on the clock, and the calls that did not wait since it began
+const __R_SINCE = 3416
+const __R_LOOKS = 3424
+// the clock as an event without another call between them, and how often it was told as last written
+const __R_RUN = 3432
+const __R_SAME = 3440
 // calls since the turn was given up, and room for a call of the recorder's own
 const __R_KEPT = 4080
 const __R_POLL = 4088
@@ -54,8 +64,13 @@ const __R_POLL = 4088
 const __R_SEEN = 176
 const __R_VARS = 184
 
-// A thread's record: the word it sleeps on, 1 while it does, the address of its id, whether it ended.
+// A thread's record: the word it sleeps on, 1 while it does, the address of its id, the records of the next
+// younger thread and of the next older one, its number. They form a list in the order of the numbers.
+const __REC_THREAD = 48
+// at the same time
 const __REC_THREADS = 65536
+// nanoseconds that a turn lasts for one who only looks at the clock while others wait
+const __REC_TURN = 200000
 const __REC_MOST = 1073741824
 
 // Events. Above 8 stands the number of a system call.
@@ -66,6 +81,7 @@ const __RE_STOP = 3
 const __RE_STOP_AT = 4
 const __RE_ENV = 5
 const __RE_END = 6
+const __RE_SAME = 7
 const __RE_CALL = 8
 
 // ---- the start ----
@@ -79,9 +95,8 @@ fn __rec_program() str {
 fn __rec_start() {
 	path := __os_env("LYCHEE_RECORD") or ""
 	if path == "" { return }
-	secrets := (__os_env("LYCHEE_RECORD_SECRETS") or "") == "1"
 	__rec_unset("LYCHEE_RECORD=")
-	__rec_unset("LYCHEE_RECORD_SECRETS=")
+	keep := __rec_unset("LYCHEE_RECORD_KEEP=")
 	src := __rec_program()
 	// O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC: always a new file, which only this user can read.
 	fd := __syscall(2, __buf(__addr(path)), 524482, 384, 0, 0, 0)
@@ -97,13 +112,16 @@ fn __rec_start() {
 		fd = high
 	}
 	r := __os_pages(4096)
-	table := __syscall(9, 0, __REC_THREADS * 32, 3, 16418, -1, 0)
+	table := __syscall(9, 0, __REC_THREADS * __REC_THREAD, 3, 16418, -1, 0)
 	__st(r + __R_FD, fd)
 	__st(r + __R_THREADS, table)
+	__st(r + __R_YOUNGEST, table)
+	__st(r + __R_USED, 1)
+	__rec_t = table
 	__st(r + __R_SP, __sp0)
 	__st(r + __R_NEXT, 1)
 	__st(r + __R_COUNT, 1)
-	if secrets { __st(r + __R_SECRETS, 1) }
+	__st(r + __R_KEEP, keep)
 	k := __rec_map(r, 0, 1048576)
 	if k < 0 { __rec_refuse(path, 0 - k) }
 	head := __syscall(9, 0, 4096, 3, 1, fd, 0)
@@ -134,8 +152,10 @@ fn __rec_refuse(path str, why int) {
 	__syscall(231, 1, 0, 0, 0, 0, 0)
 }
 
-// Takes a variable out of the environment, so that programs that this one starts do not have it.
-fn __rec_unset(name str) {
+// Takes a variable, given as "NAME=", out of the environment, so that programs that this one starts do
+// not have it. The address of its value, or 0.
+fn __rec_unset(name str) int {
+	value := 0
 	p := __sp0 + 16 + __ld(__sp0) * 8
 	to := p
 	while __ld(p) != 0 {
@@ -145,7 +165,7 @@ fn __rec_unset(name str) {
 		if i < len(name) {
 			__st(to, e)
 			to += 8
-		}
+		} else { value = e + i }
 		p += 8
 	}
 	while to < p {
@@ -153,6 +173,7 @@ fn __rec_unset(name str) {
 		__st(to, 0)
 		to += 8
 	}
+	return value
 }
 
 // ---- the file ----
@@ -162,8 +183,10 @@ fn __rec_unset(name str) {
 fn __rec_map(r int, from int, size int) int {
 	fd := __ld(r + __R_FD)
 	// fallocate: a full disk is an answer here, and not a fault later.
-	k := __syscall(285, fd, 0, from, size, 0, 0)
-	if k < 0 { k = __syscall(77, fd, from + size, 0, 0, 0, 0) }
+	k := -4
+	while k == -4 { k = __syscall(285, fd, 0, from, size, 0, 0) }
+	// Not every file system has it: zeros are written there, behind what the file has.
+	if k == -95 || k == -38 { k = __rec_zeros(fd, from + __ld(r + __R_SIZE), from + size) }
 	if k < 0 { return k }
 	p := __syscall(9, 0, size, 3, 1, fd, from)
 	if p < 0 { return p }
@@ -175,6 +198,19 @@ fn __rec_map(r int, from int, size int) int {
 	return 0
 }
 
+fn __rec_zeros(fd int, from int, to int) int {
+	zeros := __syscall(9, 0, 65536, 1, 34, -1, 0)
+	if zeros < 0 { return zeros }
+	k := 0
+	while from < to && k >= 0 {
+		k = __syscall(18, fd, zeros, min(to - from, 65536), from, 0, 0)
+		if k == 0 { k = -28 }
+		if k > 0 { from += k } else if k == -4 { k = 0 }
+	}
+	__syscall(11, zeros, 65536, 0, 0, 0, 0)
+	return min(k, 0)
+}
+
 // Makes room for n more bytes. False when nothing is written any more.
 fn __rec_room(r int, n int) bool {
 	if __ld(r + __R_MUTE) != 0 { return false }
@@ -182,10 +218,16 @@ fn __rec_room(r int, n int) bool {
 	if at + n <= __ld(r + __R_END) { return true }
 	used := at - __ld(r + __R_MAP) + __ld(r + __R_FROM)
 	from := used & -4096
-	size := min(max(__ld(r + __R_SIZE) * 2, (n + 8191) & -4096), max((n + 8191) & -4096, 16777216))
-	if used + n > __REC_MOST || __rec_map(r, from, size) < 0 {
+	least := (n + 8191) & -4096
+	size := min(max(__ld(r + __R_SIZE) * 2, least), max(least, 16777216))
+	text := ""
+	if used + n > __REC_MOST {
+		text = "lychee: the recording ends here, with 1 GB; the program goes on\n"
+	} else if __rec_map(r, from, size) < 0 && __rec_map(r, from, least) < 0 {
+		text = "lychee: the recording ends here, because its disk is full; the program goes on\n"
+	}
+	if text != "" {
 		__st(r + __R_MUTE, 1)
-		text := "lychee: the recording ends here: it has 1 GB, or the disk is full\n"
 		__syscall(1, 2, __buf(__addr(text)), len(text), 0, 0, 0)
 		return false
 	}
@@ -220,8 +262,27 @@ fn __rec_length(p int) int {
 	return n
 }
 
+// How often the clock was told as last written: before anything else is.
+fn __rec_same(r int) {
+	n := __ld(r + __R_SAME)
+	if n == 0 { return }
+	__st(r + __R_SAME, 0)
+	if !__rec_room(r, 64) { return }
+	pauses := __ld(r + __R_PAUSES)
+	__rec_kind(r, __RE_SAME)
+	__rec_signed(r, n)
+	__rec_done(r)
+	__st(r + __R_PAUSES, pauses)
+}
+
 // Starts an event of this thread: its kind, and the thread when another one had the last.
 fn __rec_event(r int, kind int) {
+	__rec_same(r)
+	// The program looks for a pause where it was, so nothing may stand before that.
+	if kind == __RE_YIELD {
+		__rec_kind(r, kind)
+		return
+	}
 	if __ld(r + __R_STOP) != 0 && __ld(r + __R_TOLD) == 0 {
 		__st(r + __R_TOLD, 1)
 		__st(__stop_word(), 1)
@@ -277,12 +338,20 @@ fn __rec_take(r int) {
 	mine := __xadd(r + __R_NEXT, 1)
 	while true {
 		now := __get_shared(r + __R_TURN)
-		if now == mine { return }
+		if now == mine { break }
 		__syscall(202, r + __R_TURN, 128, now & 4294967295, 0, 0, 0)
 	}
+	__st(r + __R_SINCE, 0)
+	__st(r + __R_LOOKS, 0)
+}
+
+// Whether others wait for the turn.
+fn __rec_wanted(r int) bool {
+	return __get_shared(r + __R_NEXT) - __ld(r + __R_TURN) > 1
 }
 
 fn __rec_give(r int) {
+	__rec_same(r)
 	now := __xadd(r + __R_TURN, 1) + 1
 	if __get_shared(r + __R_NEXT) != now { __syscall(202, r + __R_TURN, 129, 2147483647, 0, 0, 0) }
 }
@@ -296,7 +365,7 @@ fn __rec_pause() {
 	}
 	n := __ld(r + __R_PAUSES) + 1
 	__st(r + __R_PAUSES, n)
-	if __get_shared(r + __R_NEXT) - __ld(r + __R_TURN) < 2 {
+	if !__rec_wanted(r) {
 		__pause()
 		return
 	}
@@ -328,8 +397,24 @@ fn __rec_born(flags int, tid int) int {
 	r := __rec
 	if r == 0 || __ld(r + __R_OFF) != 0 { return flags }
 	n := __ld(r + __R_COUNT)
-	if n >= __REC_THREADS { __trap("a recording can have ${__REC_THREADS} threads", "") }
-	__st(__ld(r + __R_THREADS) + n * 32 + 16, tid)
+	t := __ld(r + __R_FREE)
+	if t != 0 {
+		__st(r + __R_FREE, __ld(t + 24))
+	} else {
+		used := __ld(r + __R_USED)
+		if used >= __REC_THREADS { __trap("a recording can have ${__REC_THREADS} threads at the same time", "") }
+		t = __ld(r + __R_THREADS) + used * __REC_THREAD
+		__st(r + __R_USED, used + 1)
+	}
+	older := __ld(r + __R_YOUNGEST)
+	__st(older + 24, t)
+	__st(r + __R_YOUNGEST, t)
+	__st(t, 0)
+	__st(t + 8, 0)
+	__st(t + 16, tid)
+	__st(t + 24, 0)
+	__st(t + 32, older)
+	__st(t + 40, n)
 	__st(r + __R_COUNT, n + 1)
 	return flags & -2097153
 }
@@ -338,11 +423,11 @@ fn __rec_born(flags int, tid int) int {
 fn __rec_enter(r int, tid int) {
 	if r == 0 || __ld(r + __R_OFF) != 0 { return }
 	__rec = r
-	n := __get_shared(r + __R_COUNT) - 1
-	t := __ld(r + __R_THREADS)
-	while n > 0 && (__ld(t + n * 32 + 16) != tid || __ld(t + n * 32 + 24) != 0) { n -= 1 }
-	__rec_n = n
 	__rec_take(r)
+	t := __ld(r + __R_YOUNGEST)
+	while __ld(t + 32) != 0 && __ld(t + 16) != tid { t = __ld(t + 32) }
+	__rec_t = t
+	__rec_n = __ld(t + 40)
 	__rec_say(r, __RE_GO, 0)
 }
 
@@ -350,28 +435,30 @@ fn __rec_enter(r int, tid int) {
 fn __rec_leave(tid int) {
 	r := __rec
 	if r == 0 || __ld(r + __R_OFF) != 0 { return }
-	__st(__ld(r + __R_THREADS) + __rec_n * 32 + 24, 1)
+	t := __rec_t
+	younger := __ld(t + 24)
+	older := __ld(t + 32)
+	__st(older + 24, younger)
+	if younger != 0 { __st(younger + 32, older) } else { __st(r + __R_YOUNGEST, older) }
+	__st(t + 24, __ld(r + __R_FREE))
+	__st(r + __R_FREE, t)
 	__st(tid, 0)
 	__rec_wake(r, tid, 2147483647)
 	__rec_give(r)
 }
 
 fn __rec_wake(r int, p int, most int) int {
-	t := __ld(r + __R_THREADS)
-	low := __ld(r + __R_LOW)
-	count := __ld(r + __R_COUNT)
-	while low < count && __ld(t + low * 32 + 24) != 0 { low += 1 }
-	__st(r + __R_LOW, low)
+	at := __ld(r + __R_THREADS)
 	woken := 0
-	for n in low..count {
-		if woken == most { break }
-		at := t + n * 32
+	// The oldest first, as in the interpreter.
+	while at != 0 && woken != most {
 		if __ld(at) == p {
 			__st(at, 0)
 			__set_shared(at + 8, 0)
 			__syscall(202, at + 8, 129, 1, 0, 0, 0)
 			woken += 1
 		}
+		at = __ld(at + 24)
 	}
 	return woken
 }
@@ -379,7 +466,7 @@ fn __rec_wake(r int, p int, most int) int {
 fn __rec_futex(r int, p int, op int, v int, limit int) int {
 	if op == 1 { return __rec_wake(r, p, v) }
 	if __ld(p) & 4294967295 != v & 4294967295 { return -11 }
-	at := __ld(r + __R_THREADS) + __rec_n * 32
+	at := __rec_t
 	__st(at, p)
 	__set_shared(at + 8, 1)
 	__rec_give(r)

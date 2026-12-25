@@ -42,7 +42,7 @@ o200k_base, whole files. The operators of the third column do not exist: it is w
 | Program | Lychee | Python | with operators and `${x}` |
 |---|---:|---:|---:|
 | [F(1000) and more](../problems/03_fibonacci.lych) | 381 | 337 | 370 |
-| [sums of fractions](../problems/02_gcd_lcm.lych) | 325 | 284 | 306 |
+| [sums of fractions](../problems/02_gcd_lcm.lych) | 319 | 284 | 300 |
 | an invoice from JSON with discount, tax and three parts | 250 | 205 | 221 |
 
 A single formula shows the difference more: `(a * a + b * b) / (c - big(1))` is 16 tokens, and `big_div(big_add(big_mul(a, a), big_mul(b, b)), big_sub(c, big(1)))` is 24.

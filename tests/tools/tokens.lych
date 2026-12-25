@@ -1,0 +1,30 @@
+// About how many tokens a text has for a language model (o200k_base), without its vocabulary of
+// some megabytes: a word is one, with one more for every six letters after the first six, three
+// digits are one, and so are signs that stand together. Measured on the pages of SKILLS/lychee
+// and SPEC.md, it is 2% off on average and 9% at most, and 0.1% for SKILL.md, whose limit is tight.
+
+fn tokens(text str) int {
+	n := 0
+	i := 0
+	while i < len(text) {
+		from := i
+		if is_letter(text[i]) {
+			while i < len(text) && is_letter(text[i]) { i += 1 }
+			n += 1 + (i - from - 1) / 6
+		} else if is_digit(text[i]) {
+			while i < len(text) && is_digit(text[i]) { i += 1 }
+			n += (i - from + 2) / 3
+		} else if is_space(text[i]) {
+			i += 1
+		} else {
+			while i < len(text) && !is_letter(text[i]) && !is_digit(text[i]) && !is_space(text[i]) { i += 1 }
+			n += 1
+		}
+	}
+	return round(float(n) / 1.037)
+}
+
+test "words, numbers and signs" {
+	assert tokens("a b c 12 1234 ()") == round(7 / 1.037)
+	assert tokens("") == 0
+}

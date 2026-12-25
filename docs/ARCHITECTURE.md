@@ -20,7 +20,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 |---|---|
 | a library function | its file in `std/` ([FILES.md](FILES.md)), the test of the module in `tests/`, its page in `docs/modules/`, one line in `SPEC.md` when models need it |
 | syntax | `compiler/syntax`: `lexer`, `parser*`, `ast`, `printer*` |
-| a rule of the type checker, a message, a builtin | the file of `compiler/check` for that kind of code; then add a case with `tests/tools/add_check_case.py` |
+| a rule of the type checker, a message, a builtin | the file of `compiler/check` for that kind of code; then add a case with `tests/tools/check_cases.lych` |
 | the code that comes out | `compiler/lower`, `compiler/opt`, `compiler/back`, `compiler/x64`; [BACKEND.md](BACKEND.md) |
 | what a system has or lacks, WebAssembly | `compiler/load/target`, `compiler/lower/missing`, `compiler/wasm`, `std/os_wasm*`; [WASM.md](WASM.md) |
 | Linux on ARM64 | `compiler/arm64`, `std/os_linux_arm64`; [ARM64.md](ARM64.md) |
@@ -29,7 +29,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | a command | `compiler/commands/commands`, and its own file there or in `compiler/server`: `lsp*`, `mcp`, `doc`, `summary`; `compiler/load/pkg` for `add` and `get`; `compiler/ask` for `context` and `edit`, whose page [EDITING.md](EDITING.md) is what `lychee spec edit` prints |
 | imports, packages, which names a file sees | `compiler/load` |
 
-What the commands print is recorded in `tests/recorded/`: after a change of a message, `compare_cli.py --record` or `compare_lsp.py --record`, and read the diff. The compiler is built by the release pinned in `tools/seed.json`, so `compiler/` uses only what that one understands.
+What the commands print is recorded in `tests/recorded/`: after a change of a message, `compare_cli.lych --record` or `compare_lsp.lych --record`, and read the diff. The compiler is built by the release pinned in `tools/seed.json`, so `compiler/` uses only what that one understands.
 
 ## How the compiler is layered
 
@@ -74,16 +74,16 @@ In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playgr
 
 ## Rules for new files
 
-1. **At most 600 lines in a file of `compiler/` and `std/`**, which is 4,000 to 7,000 tokens. That is one reading of a file by an agent at a price that is small beside the rest of a task, and it is still room for a whole responsibility. `python tools/repo_map.py --check` fails above it.
+1. **At most 600 lines in a file of `compiler/` and `std/`**, which is 4,000 to 7,000 tokens. That is one reading of a file by an agent at a price that is small beside the rest of a task, and it is still room for a whole responsibility. `lychee run tools/repo_map.lych --check` fails above it.
 2. Split by responsibility, never at a line count: a file is right when its first line can say what it is for without "and also". A function that only one part uses stays in that part.
-3. The first comment line says what the file is for. [FILES.md](FILES.md) is made of those lines: run `python tools/repo_map.py` after adding, removing or renaming a file, or an item of `docs/todo/`.
+3. The first comment line says what the file is for. [FILES.md](FILES.md) is made of those lines: run `lychee run tools/repo_map.lych` after adding, removing or renaming a file, or an item of `docs/todo/`.
 4. A new file of `std/` goes into the lists in `compiler/load/std_files.lych` and in `compiler/load/load.lych` (`load.std_modules`, `load.std_hidden`, `load.ld_base`); a file of a system layer into `compiler/load/target.lych`. One that uses raw memory also goes into `RAW` of `tests/std_rules.lych` and into [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
 5. In `compiler/`, a name that starts with `_` is private to its package. Leave the underscore out of what another package needs. A new package gets its place in `LAYERS` of `compiler/layers_tests.lych` and a line in the table above.
 6. A document is about one subject. When a section is read for other reasons than the rest, it is a file of its own, and the document keeps a link: `MODULES.md`, `MEASUREMENTS.md`, `RESEARCH.md` and `TODO.md` are lists of such files.
 
 Files that are long on purpose:
 
-- `compiler/check_cases.lych` is a table of erroneous programs and their messages, appended to by a script. Nobody reads it: search it, or run `add_check_case.py`.
+- `compiler/check_cases.lych` is a table of erroneous programs and their messages, appended to by a script. Nobody reads it: search it, or run `check_cases.lych`.
 - `compiler/x64/crypto_code.lych` is written by `tools/gen_stubs.py`.
 - `docs/REFERENCE.md` is one text because `lychee spec full` prints it.
 - Test files and the tools in `tests/tools/` are independent blocks: find the one block by its name. Cutting them would only add programs to compile.

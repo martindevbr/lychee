@@ -33,14 +33,14 @@ for t in algorithms args big bools checks closures collections compress core cry
 done
 
 step "every suite with each access to memory checked"
-python3 tests/tools/memory_check.py "$lychee"
+"$lychee" run tests/tools/memory_check.lych "$lychee"
 for f in tests/*.lych compiler/ir_tests.lych compiler/lsp_tests.lych compiler/interp_tests.lych; do
 	echo "$f"
 	LYCHEE_INTERP=check "$lychee" test "$f"
 done
 
 step "broken input for every parser"
-python3 tests/tools/fuzz_parsers.py --seed 12 --cases 80 "$lychee"
+"$lychee" run tests/tools/fuzz_parsers.lych --seed 12 --cases 80 "$lychee"
 
 step "certificates and TLS 1.3, and damaged handshakes"
 python3 tests/tools/tls_rules.py --check "$lychee"

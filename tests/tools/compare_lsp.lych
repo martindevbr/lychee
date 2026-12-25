@@ -1,0 +1,117 @@
+// Compares the language server of the compiler with what is recorded, or with that of another
+// version: the same messages go to both, and every answer must be the same text.
+//
+//     lychee run tests/tools/compare_lsp.lych                 with tests/recorded/lsp.txt
+//     lychee run tests/tools/compare_lsp.lych --record        writes that file: the questions stay
+//     lychee run tests/tools/compare_lsp.lych --record --new  with other questions, from --seed N
+//     lychee run tests/tools/compare_lsp.lych --other PATH [--seed N] [--edits N] [--only PART]
+//     lychee run tests/tools/compare_lsp.lych --other PATH --time
+//
+// compilers.lych says what the sides are. For new questions each file is opened as it is and
+// asked about at its names; then come random edits, half of them small steps of typing and half
+// damage (a cut line, a lost bracket, text in the wrong place), each followed by questions near
+// the edit. Nothing is written into the repository: the edited texts exist only in the servers.
+//
+// --time measures how long both servers take to check a file again after an edit.
+import "../../tools/kit.lych"
+import "compilers.lych"
+import "lsp_client.lych"
+import "lsp_session.lych"
+import "std/args"
+import "std/fs"
+import "std/json"
+import "std/regex"
+
+struct Opts {
+	lyc ?str
+	other ?str
+	record bool
+	new bool
+	seed ?int
+	edits ?int
+	only ?str
+	time bool
+}
+
+// Sends the recorded messages and gives the record with the answers of now.
+fn replay(lyc str, l Lasting) ![]str {
+	s := server_new(lyc)?
+	out := make([]str, 0)
+	for line in lines(record_text("lsp.txt")?) {
+		if starts_with(line, "> ") {
+			append(out, line)
+			server_send(s, replace(line[2..], "file:///(root)", uri(l.root)))
+		} else {
+			got := server_take(s) catch why { fail "the server ended or hangs (${why}) after ${out[len(out) - 1]}" }
+			append(out, "< " + lasting(l, got))
+		}
+	}
+	server_end(s)
+	return out
+}
+
+// The differences between a record and the answers of now, ten of them in full.
+fn show(want []str, now []str) int {
+	wrong := 0
+	sent := ""
+	for i, line in now {
+		if starts_with(line, "> ") { sent = line }
+		if line == want[i] { continue }
+		wrong += 1
+		if wrong > 10 { continue }
+		k := 0
+		while k < min(len(line), len(want[i])) && line[k] == want[i][k] { k += 1 }
+		from := max(0, k - 80)
+		println("DIFF ${readable(sent[..min(300, len(sent))])}\n  before ${readable(want[i][from..min(k + 200, len(want[i]))])}\n  now    ${readable(line[from..min(k + 200, len(line))])}")
+	}
+	return wrong
+}
+
+fn measure(tested str, other str) ! {
+	for name in ["compiler/check/check.lych", "examples/app.lych", "examples/hello.lych"] {
+		text := read_file(name)?
+		for side in [other, tested] {
+			s := server_new(side)?
+			u := uri(full_path(name)?)
+			times := make([]int, 0)
+			for k in 0..21 {
+				started := time_ms()
+				if k == 0 { server_send(s, opened(u, text)) } else { server_send(s, changed(u, [whole("${text}\n// ${k}\n")])) }
+				server_take(s)?
+				if k > 0 { append(times, time_ms() - started) }
+			}
+			sort_ints(times)
+			println("${pad_right(name, 26)} ${side}: median ${times[10]} ms, best ${times[0]} ms")
+			server_end(s)
+		}
+	}
+}
+
+fn main() ! {
+	o := args_as[Opts]("compare_lsp ${SIDES} [--new] [--seed N] [--edits N] [--only PART] [--time]")
+	s := sides(o.lyc, o.other)?
+	if o.time {
+		measure(s.tested, s.other)?
+		return
+	}
+	l := lasting_new()?
+	now := make([]str, 0)
+	want := make([]str, 0)
+	if s.other == "" && !o.new {
+		now = replay(s.tested, l)?
+		want = lines(record_text("lsp.txt")?)
+	} else {
+		talk := Talk{seed: o.seed or 1, edits: o.edits or 12, only: o.only or "", all: !o.record}
+		now = sessions(s.tested, l, talk)?
+		if s.other != "" { want = sessions(s.other, l, talk)? }
+	}
+	if o.record {
+		write_record("lsp.txt", join(now, "\n") + "\n")?
+		return
+	}
+	if len(want) != len(now) { fail "there are ${len(now)} messages and answers, not ${len(want)}" }
+	wrong := show(want, now)
+	total := len(filter(now, x => starts_with(x, "< ")))
+	println("${total - wrong} of ${total} answers the same")
+	if wrong > 0 { exit(1) }
+}

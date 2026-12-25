@@ -23,7 +23,7 @@ input, button { font: inherit; padding: .4rem; margin: .2rem 0 }
 </body></html>"
 
 fn home(db Db) !str {
-	lists := make(map[str][]map[str]str)
+	lists := {}
 	lists["messages"] = db_select(db, Query{table: "messages", desc: true, limit: 50})
 	return template_render_list(PAGE, db_fields(["title", "Messages"]), lists)
 }

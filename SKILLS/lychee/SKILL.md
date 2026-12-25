@@ -60,7 +60,7 @@ fn apply(d Depot, e Event) ! {                        // `!` alone: fails or ret
 }
 
 fn report(d Depot) []str {
-	count := make(map[str]int)
+	count := {}
 	for p in d.parcels {
 		if !p.left { count[p.city] = (count[p.city] or 0) + 1 }
 	}
@@ -107,12 +107,12 @@ test "depot" {
 - `if v := m[k] { } else { }` for a key or any `?T`. `x or y` gives a default; also `or return z`, `or continue`, `or fail "message"`. It takes in all that follows: `(m[k] or 0) + 1`.
 - These stop the program: `m[k]` without the key, also in `m[k] += 1` and `append(m[k], v)` (before it `if !has(m, k) { m[k] = [] }`); an index or slice out of range, so no `xs[-1]`, and `s[..min(9, len(s))]`; int overflow; division by zero.
 - Lists, maps and structs are references: `b := a` shares, `a[..]` copies a list. `make([]int, n, 0)` is n zeros; `map(make([]int, n), _ => make([]int, m, 0))` is n rows of them.
-- `s[i]` and `for c in s` give bytes: compare with `'a'`, back to text with `chr(c)`. Long texts: `b := make([]byte, 0)`, `push(b, t)`, `str(b)`; `s += t` in a loop is slow.
-- An empty map is `make(map[str]int)`, a set is a `map[str]bool`. Keys are str or int; the order is that of insertion.
+- `s[i]` and `for c in s` give bytes: compare with `'a'`, back to text with `chr(c)`. Long texts: `b := []`, `push(b, t)`, `str(b)`; `s += t` in a loop is slow.
+- Begin with `m := {}`, `xs := []`: the first use shows the type. A set is a `map[str]bool`. Keys are str or int; the order is that of insertion.
 - `append(xs, v)`, `sort_by(xs, x => [-x.age, x.id])`, `sort(xs, (a, b) => a < b)`, `reverse(xs)` change the list. `pop(xs)` gives its last element.
 - `7 / 2` is 3. An int turns into a float by itself; back with `int(x)`, `round(x)`. `fmt(x, 2)` rounds to text. `"${x}"` and `text + x` take any value.
 - A function literal copies outer variables: keep what changes in a struct or list.
-- A struct literal has to give the fields that are enums, functions, channels, or structs with one. Variants of all enums and the names of structs differ from each other.
+- A struct literal has to give the fields that are enums, functions, channels, or structs with one. Variants of all enums and names of structs differ.
 
 Core functions, no import: `len str int float byte min max abs sqrt floor ceil round random(n)`, `split(s, sep) join(xs, sep) trim trim_start trim_end lower upper replace(s, a, b) repeat contains starts_with ends_with find(s, t) find_last(s, t)` (-1 if absent), `pad_left(s, n) pad_right lines chr bytes`, `parse_int parse_float is_digits(s)`, `is_digit is_letter is_space` (of a byte), `remove(xs, i) swap(xs, i, j) sort_ints contains(xs, v) map filter fold(xs, init, (acc, x) => ...) any all sum min_of max_of`, `has keys delete(m, k)`, `print println eprintln read_all read_line args env(name) exit time_ms unix_time sleep`, `run(["git", "log"])?` with `.code .out .err`. std/fs: `read_file write_file append_file file_exists delete_file copy_file list_dir make_dir`; whole directories, paths: `lychee spec fs`.
 

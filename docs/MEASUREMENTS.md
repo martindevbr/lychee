@@ -35,7 +35,7 @@ Where Lychee stands against other languages, updated at each version. The rows o
 | **Numbers** | | | | |
 | Largest error of the math functions, in units of the last place | 0.5 to 0.9; 1.3 for `atan2`, 2.0 for `sinh` and `tanh` | 0.5 to 1 (C library) | 0.5 to 1 | level; it was up to 4, and wrong on large arguments |
 | Random expressions and programs giving the result of a Python model | 400,000 of 400,000 | | not measured | after the fixes listed under [Numbers and algorithms](measurements/numbers.md) |
-| Ten math and logic problems, tokens of the solutions | 5,243 | 4,719 | not written | 11% more than Python, **goal not met** |
+| Ten math and logic problems, tokens of the solutions | 5,139 | 4,719 | not written | 9% more than Python, 4% more than Python with types (4,952); **goal not met**, and not to be met without giving up types or braces |
 | The same ten problems, run time | 0.22 s | 2.7 s | not written | 12 times faster than Python |
 | **Network** | | | | |
 | HTTP GET on a kept local connection, Linux | 55.1 us | 290 us (Windows, older) | 52.2 us | 1.06 times the Rust time |

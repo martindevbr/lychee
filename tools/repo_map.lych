@@ -1,0 +1,115 @@
+// Writes the list of files in docs/FILES.md and the list of open items in TODO.md, and checks
+// the size limit of the code.
+//
+//     lychee run tools/repo_map.lych            write the map
+//     lychee run tools/repo_map.lych --check    fail when the map is out of date or a file is too long
+//
+// The items of TODO.md are the headings of docs/todo/. The map takes the description of each
+// file from its first comment, so a file says once, at its top, what it is for.
+import "kit.lych"
+import "std/args"
+import "std/fs"
+import "std/regex"
+
+const LIMIT = 600
+// Long on purpose; docs/ARCHITECTURE.md says why.
+const WHOLE = ["compiler/check_cases.lych", "compiler/x64/crypto_code.lych"]
+const DIRS = ["compiler", "std", "site"]
+
+struct Opts { check bool }
+
+// The parts of the site that are programs which it shows are not a part of its generator.
+fn sources(dir str) ![]str {
+	return filter(files_below(dir, ".lych")?, p => !starts_with(p, "site/home/") && !starts_with(p, "site/examples/"))
+}
+
+fn newlines(text str) int { return len(split(text, "\n")) - 1 }
+
+// The first sentence of the comment at the top of a file.
+fn describe(text str) !str {
+	said := make([]str, 0)
+	for line in split(text, "\n") {
+		if !starts_with(line, "//") || len(said) > 0 && trim(line) == "//" { break }
+		append(said, trim(line[2..]))
+	}
+	s := regex_replace(regex_compile("\\. import \"std/\\w+\"")?, join(said, " "), ".")
+	if m := regex_find(regex_compile("^(.*?[^.]\\.) [A-Z`]")?, s) { s = m.groups[0] }
+	while ends_with(s, ".") { s = s[..len(s) - 1] }
+	if len(s) <= 160 { return s }
+	return s[..find_last(s[..157], " ")] + " ..."
+}
+
+fn tables() !str {
+	out := make([]str, 0)
+	for d in DIRS {
+		rows := ["| `${d}/` | Lines | What it is |", "|---|---|---|"]
+		for p in sources(d)? {
+			text := read_file(p)?
+			// Tens, so that a small edit does not change the map.
+			n := (newlines(text) + 5) / 10 * 10
+			append(rows, "| ${p[len(d) + 1..len(p) - 5]} | ${n} | ${replace(describe(text)?, "|", "\\|")} |")
+		}
+		append(out, join(rows, "\n"))
+	}
+	return join(out, "\n\n")
+}
+
+fn items() !str {
+	out := make([]str, 0)
+	for p in files_below("docs/todo", ".md")? {
+		name := path_name(p)
+		if !is_digit(name[0]) { continue }
+		heads := filter(split(read_file(p)?, "\n"), h => starts_with(h, "# ") || starts_with(h, "## "))
+		append(out, "### [${heads[0][2..]}](docs/todo/${name})\n")
+		for h in heads {
+			if starts_with(h, "## ") { append(out, "- ${h[3..]}") }
+		}
+		append(out, "")
+	}
+	return trim_end(join(out, "\n"))
+}
+
+// A document with the part between two marks written again.
+fn between(text str, name str, body str) !str {
+	begin := "<!-- ${name}: written by tools/repo_map.lych -->\n"
+	i := find(text, begin)
+	j := find(text, "<!-- end of ${name} -->")
+	if i < 0 || j < 0 { fail "no marks for ${name}" }
+	return text[..i + len(begin)] + "\n" + body + "\n\n" + text[j..]
+}
+
+// The names and descriptions, without the lengths.
+fn names(text str) ![]str {
+	row := regex_compile("^\\| ([\\w/]+) \\| \\d+ \\| (.*) \\|$")?
+	out := make([]str, 0)
+	for line in split(text, "\n") {
+		if m := regex_find(row, line) { append(out, m.groups[0] + "|" + m.groups[1]) }
+	}
+	return out
+}
+
+fn main() ! {
+	o := args_as[Opts]("repo_map [--check]")
+	files := read_file("docs/FILES.md")?
+	todo := read_file("TODO.md")?
+	files_now := between(files, "map", tables()?)?
+	todo_now := between(todo, "items", items()?)?
+	if !o.check {
+		write_changed("docs/FILES.md", files_now)?
+		write_changed("TODO.md", todo_now)?
+		return
+	}
+	wrong := make([]str, 0)
+	if names(files)? != names(files_now)? { append(wrong, "docs/FILES.md is out of date: run lychee run tools/repo_map.lych") }
+	if todo != todo_now { append(wrong, "the list of items in TODO.md is out of date: run lychee run tools/repo_map.lych") }
+	for d in DIRS {
+		for p in sources(d)? {
+			n := newlines(read_file(p)?)
+			if n > LIMIT && !contains(WHOLE, p) {
+				append(wrong, "${p} has ${n} lines, over the limit of ${LIMIT}: split it by responsibility (docs/ARCHITECTURE.md)")
+			}
+		}
+	}
+	for w in wrong { println(w) }
+	if len(wrong) > 0 { exit(1) }
+}

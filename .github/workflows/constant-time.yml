@@ -15,8 +15,9 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: Build the compiler from the pinned release
-        run: python3 tools/build.py --download
+        run: $LYCHEE_SEED run tools/build.lych
       - name: Compare the steps for several keys
         run: |
           sudo apt-get update

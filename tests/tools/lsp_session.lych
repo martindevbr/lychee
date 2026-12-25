@@ -1,0 +1,218 @@
+// Made-up sessions of an editor, for compare_lsp: each file opened, asked about and edited at random.
+import "../../tools/kit.lych"
+import "lsp_client.lych"
+import "std/fs"
+import "std/json"
+import "std/regex"
+
+const _DIRS = ["tests/lsp", "tests/modules", "tests/pkgproj", "examples", "examples/board"]
+const _FILES = ["tests/modules.lych", "tests/errors.lych", "tests/generics.lych", "tests/closures.lych", "tests/threads.lych", "std/json.lych", "compiler/syntax/ast.lych", "compiler/load/pkg.lych"]
+const _PIECES = [".", "(", ")", "{", "}", "[", "]", ",", "\"", "\${", ":=", "=", "?", " or ", " catch e { }", "\n", "\t", "x", "match x {", "if ", "for i in ", "fn ", "struct ", "é", "😀", "@", "~", "import \"", "return ", "//", "len(", "Item{", "1e", "0x", "'", "\\", "\r\n", "=>", "|x|"]
+
+struct Talk {
+	seed int
+	edits int
+	only str
+	// Every file, and not only the few that a record is made of.
+	all bool
+}
+
+struct Pos { line int  character int }
+struct Range { start Pos  end Pos }
+struct Change { range ?Range  text str }
+struct _Doc { uri str  text ?str  version ?int }
+
+struct _Params {
+	textDocument ?_Doc
+	position ?Pos
+	contentChanges ?[]Change
+	context ?map[str]Json
+	range ?Range
+	newName ?str
+}
+
+struct _Message { jsonrpc str  method str  params Json  id ?Json }
+
+fn whole(text str) Change { return Change{text: text} }
+
+fn _body(method str, params Json, id ?Json) str { return json_encode(_Message{jsonrpc: "2.0", method: method, params: params, id: id}) }
+
+// A value as JSON of unknown shape, without the fields that are none.
+fn _json[T](v T) Json { return _thin(json_parse(json_encode(v)) or JNull) }
+
+fn _thin(j Json) Json {
+	match j {
+		JObj(m) {
+			out := make(map[str]Json)
+			for k, v in m {
+				if v != JNull { out[k] = _thin(v) }
+			}
+			return JObj(out)
+		}
+		JList(xs) { return JList(map(xs, _thin)) }
+		else { return j }
+	}
+}
+
+fn opened(u str, text str) str { return _body("textDocument/didOpen", _json(_Params{textDocument: _Doc{uri: u, text: text, version: 1}}), none) }
+
+fn changed(u str, changes []Change) str { return _body("textDocument/didChange", _json(_Params{textDocument: _Doc{uri: u, version: 2}, contentChanges: changes}), none) }
+
+struct _Editor {
+	server Server
+	l Lasting
+	id int
+	out []str
+}
+
+// Sends a message and notes it with its answers.
+fn _say(e _Editor, body str, answers int) ! {
+	append(e.out, "> " + placed(e.l, body))
+	server_send(e.server, body)
+	for i in 0..answers {
+		append(e.out, "< " + lasting(e.l, server_take(e.server) catch why { fail "a server ended or hangs (${why}) after ${body[..min(300, len(body))]}" }))
+	}
+}
+
+fn _ask(e _Editor, method str, params Json) ! {
+	e.id += 1
+	_say(e, _body(method, params, JNum(float(e.id))), 1)?
+}
+
+fn _questions(e _Editor, u str, pos Pos, all bool) ! {
+	p := _Params{textDocument: _Doc{uri: u}, position: pos}
+	_ask(e, "textDocument/hover", _json(p))?
+	_ask(e, "textDocument/definition", _json(p))?
+	if !all { return }
+	_ask(e, "textDocument/completion", _json(p))?
+	_ask(e, "textDocument/signatureHelp", _json(p))?
+	p.context = {"includeDeclaration": JBool(pos.line % 2 == 0)}
+	_ask(e, "textDocument/references", _json(p))?
+	p.context = none
+	_ask(e, "textDocument/prepareRename", _json(p))?
+	p.newName = ["other", "Other", "_mine", "for", "9", "é"][abs(pos.character) % 6]
+	_ask(e, "textDocument/rename", _json(p))?
+}
+
+fn _document(e _Editor, u str) ! {
+	_ask(e, "textDocument/documentSymbol", _json(_Params{textDocument: _Doc{uri: u}}))?
+	all := Range{start: Pos{}, end: Pos{line: 100000}}
+	_ask(e, "textDocument/codeAction", _json(_Params{textDocument: _Doc{uri: u}, range: all, context: {"diagnostics": JList([])}}))?
+}
+
+// Where byte i of a text is, as the protocol counts: UTF-16 units in a line.
+fn _position(text str, i int) Pos {
+	line := split(text[..i], "\n")
+	units := 0
+	for c in code_points(line[len(line) - 1]) { units += 1 + int(c > 65535) }
+	return Pos{line: len(line) - 1, character: units}
+}
+
+// The start of the letter that byte i is in.
+fn _letter(text str, i int) int {
+	at := max(0, min(len(text), i))
+	while at < len(text) && at > 0 && text[at] & 192 == 128 { at -= 1 }
+	return at
+}
+
+fn _pick[T](xs []T) T { return xs[random(len(xs))] }
+
+struct _Edit { at int  size int  text str }
+
+fn _edit(text str, words Regex) _Edit {
+	i := _letter(text, random(len(text) + 1))
+	kind := random(8)
+	if kind < 3 { return _Edit{at: i, text: _pick(_PIECES)} }
+	if kind == 3 { return _Edit{at: i, size: _letter(text, i + 4) - i} }
+	if kind == 4 {
+		// The rest of a line is not typed yet.
+		end := find_from(text, "\n", i)
+		if end < 0 { end = len(text) }
+		return _Edit{at: i, size: end - i}
+	}
+	found := regex_find_all(words, text)
+	if len(found) == 0 { return _Edit{at: i, text: "fn "} }
+	w := _pick(found)
+	// A word or a sign goes, or becomes another one of the file.
+	if kind == 5 { return _Edit{at: w.start, size: w.end - w.start} }
+	if kind == 6 { return _Edit{at: w.start, size: w.end - w.start, text: _pick(found).text} }
+	return _Edit{at: w.end, text: _pick([".", "(", "[0].", "{", ", ", " "])}
+}
+
+fn _session(e _Editor, name str, original str, t Talk) ! {
+	u := uri(path_join(e.l.root, name))
+	text := original
+	_say(e, opened(u, text), 1)?
+	_document(e, u)?
+	names := map(regex_find_all(regex_compile("[A-Za-z_]\\w*")?, text), m => m.start)
+	for i in 0..min(len(names), 30 + 90 * int(t.all)) {
+		swap(names, i, i + random(len(names) - i))
+		_questions(e, u, _position(text, names[i] + random(2)), random(4) == 0)?
+	}
+	words := regex_compile("[A-Za-z_]\\w*|\\S")?
+	for k in 0..t.edits {
+		// Edits pile up for a while, as when a program is being written.
+		if k % 6 == 0 && text != original {
+			text = original
+			_say(e, changed(u, [whole(text)]), 1)?
+		}
+		c := _edit(text, words)
+		range := Range{start: _position(text, c.at), end: _position(text, c.at + c.size)}
+		text = text[..c.at] + c.text + text[c.at + c.size..]
+		_say(e, changed(u, [Change{range: range, text: c.text}]), 1)?
+		_questions(e, u, _position(text, c.at + len(c.text)), true)?
+		for n in 0..3 { _questions(e, u, _position(text, _letter(text, c.at + random(400) - 200)), random(10) < 3)? }
+		if k % 3 == 0 { _document(e, u)? }
+	}
+	_say(e, _body("textDocument/didClose", _json(_Params{textDocument: _Doc{uri: u}}), none), 1)?
+}
+
+fn _odd_messages(e _Editor) ! {
+	u := uri(path_join(e.l.root, "tests/lsp/main.lych"))
+	lib := uri(path_join(e.l.root, "tests/lsp/lib.lych"))
+	hover := _json(_Params{textDocument: _Doc{uri: u}, position: Pos{}})
+	for m in ["nothing", "textDocument/nothing", "textDocument/didNothing", "hover", "shutdown/x"] { _ask(e, m, JObj(make(map[str]Json)))? }
+	_ask(e, "textDocument/hover", hover)?
+	_say(e, changed(u, [whole("x")]), 0)?
+	_say(e, _body("$/setTrace", _json({"value": "off"}), none), 0)?
+	_say(e, _body("textDocument/hover", _json(_Params{textDocument: _Doc{uri: u}}), JStr("a \"b\"")), 1)?
+	_say(e, opened(u, "fn main() { println(1) }\n"), 1)?
+	for pos in [Pos{line: 99}, Pos{character: 999}, Pos{line: -1, character: -5}, Pos{}] { _questions(e, u, pos, true)? }
+	_ask(e, "textDocument/hover", _json(_Params{textDocument: _Doc{uri: u}}))?
+	a := Change{range: Range{start: Pos{character: 3}, end: Pos{character: 7}}, text: "go"}
+	b := Change{range: Range{start: Pos{line: 5, character: 3}, end: Pos{character: 1}}, text: "\nfn x() { main() }"}
+	_say(e, changed(u, [a, whole("fn main() { }\n"), b]), 1)?
+	// Two documents that see each other, and an import that is open and changed.
+	_say(e, changed(u, [whole("import \"lib.lych\"\nfn main() { println(double(2)) }\n")]), 1)?
+	_say(e, opened(lib, "fn double(x str) str { return x }\nfn broken( {\n"), 2)?
+	for m in ["didSave", "didClose"] { _say(e, _body("textDocument/" + m, _json(_Params{textDocument: _Doc{uri: lib}}), none), 2)? }
+	_say(e, _body("textDocument/didClose", _json(_Params{textDocument: _Doc{uri: u}}), none), 1)?
+}
+
+// All messages and answers of a run. The same seed gives the same messages.
+fn sessions(lyc str, l Lasting, t Talk) ![]str {
+	random_seed(t.seed)
+	e := _Editor{server: server_new(lyc)?, l: l}
+	_ask(e, "initialize", _json({"capabilities": make(map[str]int)}))?
+	texts := json_decode[map[str]str](read_file("tests/recorded/lsp_documents.json")?)?
+	for d in _DIRS {
+		if !t.all && d != "tests/lsp" { continue }
+		names := list_dir(d)?
+		sort_strs(names)
+		for name in names {
+			if ends_with(name, ".lych") { texts["${d}/${name}"] = read_file("${d}/${name}")? }
+		}
+	}
+	if t.all {
+		for p in _FILES { texts[p] = read_file(p)? }
+	}
+	if t.only == "" { _odd_messages(e)? }
+	for name, text in texts {
+		if contains(name, t.only) { _session(e, name, text, t)? }
+	}
+	_ask(e, "shutdown", JNull)?
+	_say(e, _body("exit", JNull, none), 0)?
+	code := server_end(e.server)
+	if code != 0 { fail "the server ended with ${code}" }
+	return e.out
+}

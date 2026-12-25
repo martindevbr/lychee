@@ -28,6 +28,12 @@ struct Asked {
 	names []str
 	// see sp_types
 	types ?map[int]str
+	// where an edited program gave something else than then
+	differ []interp.Differ
+	// the recording ends before the program did
+	cut bool
+	// why the repetition did not come to the end, for the want of a hidden value
+	astray str
 }
 
 fn _usage() int {
@@ -93,6 +99,32 @@ fn _asked(t interp.Tape, words []str) ?Asked {
 	return a
 }
 
+// What must be known to believe an answer: the variables whose values are not in the recording, and what an edited
+// program asked otherwise. "" or lines that each start with a line feed.
+fn _notes(a Asked) str {
+	out := ""
+	hidden := a.t.hidden
+	if a.astray != "" { out = "\n${a.astray}" }
+	if len(hidden) > 0 { out += "\nnot in the recording, so what depends on it is wrong here: ${join(hidden, ", ")}; record with --keep ${join(hidden, ",")}" }
+	if a.cut && a.t.closed { out += "\nthe recording ends before the program did; this is up to there" }
+	if len(a.differ) == 0 { return out }
+	// The old program says what stood there then.
+	b := Asked{t: a.t}
+	r := interp.repetition(a.t)
+	r.quiet = true
+	shown := a.differ[..min(len(a.differ), 5)]
+	for d in shown { r.wanted[d.event] = "?" }
+	_run(b, r, fn(p check.Program) ! { }) catch e { }
+	for d in shown {
+		at := replace(d.at, ", at ", "")
+		k := find(at, "(")
+		if k >= 0 && ends_with(at, ")") { at = at[k + 1..len(at) - 1] }
+		out += "\n${at}: ${d.call} is given \"${_clipped(d.now, 60)}\" and was given \"${_clipped(r.wanted[d.event], 60)}\", whose answer it got"
+	}
+	if len(a.differ) > len(shown) { out += "\nand ${len(a.differ) - len(shown)} more" }
+	return out
+}
+
 // For tests: the answer to a question about a recording.
 fn rp_answer(data str, words []str) !str {
 	a := _asked(interp.tape_open(bytes(data))?, words) or fail "no question"
@@ -123,7 +155,9 @@ fn _repeat(a Asked) int {
 	}
 	if r.left != "" { error(r.left) }
 	if a.edited && r.others > 0 { error("the edited program wrote or asked something else ${r.others} times") }
-	if !a.edited && len(t.hidden) > 0 { error("the recording does not have the value of ${join(t.hidden, ", ")}, whose name says that it is secret: ${r.others} writes had other bytes. LYCHEE_RECORD_SECRETS=1 records it") }
+	for l in split(_notes(a), "\n") {
+		if l != "" { error(l) }
+	}
 	return code
 }
 
@@ -156,7 +190,9 @@ fn _run(a Asked, r interp.Repeat, put fn(check.Program) !) !int {
 		fail _first(out.diags)
 	}
 	cx := lower.new(out.prog)
-	return interp.vm_repeat(cx, lower.program(cx), r)
+	code := interp.vm_repeat(cx, lower.program(cx), r)
+	a.differ = r.differ
+	return code
 }
 
 fn _first(diags []syntax.Diag) str {
@@ -270,10 +306,19 @@ fn _ask(a Asked, s Seen, put fn(check.Program) !) ! {
 	r.questions = interp.Questions{wanted: (th, k) => _wants(s, r, th, k), found: (th, k, text) => _found(s, r, th, k, text), told: (fd, text) => _told(s, fd, text)}
 	s.stop = _run(a, r, put)?
 	// A run that was stopped from outside has no more than this.
-	if r.left != "" && !contains(r.left, "stopped from outside") { fail r.left }
+	a.cut = contains(r.left, "the recording ends")
+	if r.left == "" || a.cut { return }
+	// Up to there it was the same way, or it asked for what is hidden.
+	if len(a.t.hidden) == 0 { fail r.left }
+	a.astray = r.left
 }
 
 fn _answer(a Asked) !str {
+	text := _found_out(a) catch e { fail e + _notes(a) }
+	return text + _notes(a)
+}
+
+fn _found_out(a Asked) !str {
 	if a.kind == "--at" { return _at(a)? }
 	if a.kind == "--changes" { return _changes(a)? }
 	if a.kind == "--why" { return _why(a)? }

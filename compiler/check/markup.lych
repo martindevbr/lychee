@@ -1,0 +1,200 @@
+// The text of html("...") of std/ui: which elements it has, whether they are closed, and where each
+// value stands. std/ui.lych says what a shape is.
+
+// A value of an attribute, or between tags when attr is "". before: the text in front of each value of
+// it, and one behind the last.
+struct Slot {
+	attr str
+	before []str
+}
+
+struct Markup {
+	shape str
+	slots []Slot
+	// Whether the first element has a `key`, whose slot is then the first.
+	keyed bool
+}
+
+struct _Mark {
+	s str
+	i int
+	out []byte
+	open []str
+	slots []Slot
+	keyed bool
+}
+
+// The byte that stands for a value in the text.
+const HOLE = 1
+
+const _VOID = ["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]
+
+// Reads the text. An error is "position\x01message\x01fix".
+fn markup(s str) !Markup {
+	m := _Mark{s: s, out: [], open: [], slots: []}
+	while m.i < len(s) {
+		c := s[m.i]
+		if c == HOLE {
+			top := ""
+			if len(m.open) > 0 { top = m.open[len(m.open) - 1] }
+			if contains(["textarea", "title", "style", "script"], top) { fail _bad(m, "a value cannot stand inside <${top}>", "a <textarea> gets its text as `value=\${...}`") }
+			push(m.out, "<!---->")
+			append(m.slots, Slot{attr: "", before: []})
+			m.i += 1
+		} else if c == '<' {
+			_tag(m)?
+		} else if is_space(c) {
+			// A line break and the indent behind it are one space, as in a page.
+			from := m.i
+			while m.i < len(s) && is_space(s[m.i]) { m.i += 1 }
+			gap := s[from..m.i]
+			if contains(m.open, "pre") || !contains(gap, "\n") { push(m.out, gap) } else if from > 0 && m.i < len(s) { append(m.out, ' ') }
+		} else {
+			append(m.out, c)
+			m.i += 1
+		}
+	}
+	if len(m.open) > 0 {
+		top := m.open[len(m.open) - 1]
+		fail _bad(m, "<${top}> is not closed", "write `</${top}>`")
+	}
+	return Markup{shape: str(m.out), slots: m.slots, keyed: m.keyed}
+}
+
+fn _bad(m _Mark, msg str, fix str) str { return "${m.i}\x01${msg}\x01${fix}" }
+
+fn _tag_name(m _Mark) str {
+	from := m.i
+	while m.i < len(m.s) && !is_space(m.s[m.i]) && !contains([HOLE, '<', '>', '/', '=', '"', '\''], int(m.s[m.i])) { m.i += 1 }
+	return m.s[from..m.i]
+}
+
+fn _tag(m _Mark) ! {
+	s := m.s
+	if starts_with(s[m.i..], "<!--") {
+		end := find_from(s, "-->", m.i)
+		if end < 0 { fail _bad(m, "a comment is not closed", "write `-->`") }
+		if contains(s[m.i..end], chr(HOLE)) { fail _bad(m, "a value cannot stand in a comment", "take it out") }
+		m.i = end + 3
+		return
+	}
+	start := m.i
+	m.i += 1
+	closing := m.i < len(s) && s[m.i] == '/'
+	if closing { m.i += 1 }
+	name := _tag_name(m)
+	if name == "" || !is_letter(name[0]) {
+		m.i = start
+		fail _bad(m, "`<` does not start a tag here", "write `&lt;` for the sign, and the name of a tag as plain text")
+	}
+	if closing {
+		if m.i >= len(s) || s[m.i] != '>' { fail _bad(m, "`</${name}` has no `>`", "write `</${name}>`") }
+		m.i = start
+		if len(m.open) == 0 { fail _bad(m, "</${name}> closes nothing", "take it out") }
+		top := m.open[len(m.open) - 1]
+		if top != name { fail _bad(m, "</${name}> stands where <${top}> is to be closed", "write `</${top}>` before it") }
+		remove(m.open, len(m.open) - 1)
+		push(m.out, "</${name}>")
+		m.i += len(name) + 3
+		return
+	}
+	if name == "script" || name == "style" { fail _bad(m, "<${name}> does nothing in html(...)", "put it into the page itself") }
+	push(m.out, "<${name}")
+	names := make([]str, 0)
+	while true {
+		while m.i < len(s) && is_space(s[m.i]) { m.i += 1 }
+		if m.i >= len(s) { fail _bad(m, "the tag <${name} has no `>`", "write `>` behind its attributes") }
+		if s[m.i] == '>' || starts_with(s[m.i..], "/>") { break }
+		if s[m.i] == HOLE { fail _bad(m, "a value in a tag needs the name of an attribute", "write `name=\${...}`; one that is there or not takes a bool: `disabled=\${busy}`") }
+		_attr(m, name, names)?
+	}
+	if len(names) > 0 { push(m.out, " ly=\"${join(names, " ")}\"") }
+	append(m.out, '>')
+	if s[m.i] == '/' {
+		// `<div/>`, which HTML would leave open.
+		m.i += 2
+		if !contains(_VOID, name) { push(m.out, "</${name}>") }
+		return
+	}
+	m.i += 1
+	if !contains(_VOID, name) { append(m.open, name) }
+}
+
+fn _attr(m _Mark, tag str, names []str) ! {
+	s := m.s
+	start := m.i
+	name := _tag_name(m)
+	if name == "" { fail _bad(m, "'${chr(s[m.i])}' does not belong in a tag", "write attributes as `name='text'` or `name=\${value}`") }
+	if m.i >= len(s) || s[m.i] != '=' {
+		push(m.out, " ${name}")
+		return
+	}
+	m.i += 1
+	quote := 0
+	if m.i < len(s) && (s[m.i] == '"' || s[m.i] == '\'') {
+		quote = int(s[m.i])
+		m.i += 1
+	}
+	before := make([]str, 0)
+	from := m.i
+	while m.i < len(s) {
+		c := s[m.i]
+		if quote > 0 && c == quote { break }
+		if quote == 0 && (is_space(c) || c == '>' || starts_with(s[m.i..], "/>")) { break }
+		if c == HOLE {
+			append(before, s[from..m.i])
+			from = m.i + 1
+		}
+		m.i += 1
+	}
+	value := s[from..m.i]
+	end := m.i
+	if quote > 0 {
+		if end >= len(s) {
+			m.i = start
+			fail _bad(m, "the text of ${name} has no closing quote", "write `${chr(quote)}` behind it")
+		}
+		end += 1
+	}
+	m.i = start
+	low := lower(name)
+	if low == "classname" { fail _bad(m, "HTML has no attribute '${name}'", "write `class=`") }
+	if low == "htmlfor" { fail _bad(m, "HTML has no attribute '${name}'", "write `for=`") }
+	if starts_with(low, "on") && low != name { fail _bad(m, "handlers are written in small letters", "write `${low}=`") }
+	if low == "srcdoc" { fail _bad(m, "srcdoc would run HTML from a text", "use `src=`") }
+	// HTML has no value of a <select> or <textarea>, so the page sets it, as one that changes.
+	if len(before) == 0 && !(name == "value" && contains(["select", "textarea"], tag)) {
+		if starts_with(low, "on") { fail _bad(m, "a handler is a function, not a text", "write `${name}=\${() => save(state)}`") }
+		push(m.out, " ${name}=\"${replace(value, "\"", "&quot;")}\"")
+		m.i = end
+		return
+	}
+	append(before, value)
+	if name == "key" {
+		if m.keyed || len(m.slots) > 0 || len(m.open) > 0 || contains(str(m.out), ">") { fail _bad(m, "`key` stands on the first element of html(...), before other values", "write `<${tag} key=\${...} ...>` at the start of the text") }
+		m.keyed = true
+	} else if name == "bind" {
+		if !contains(["input", "textarea", "select"], tag) { fail _bad(m, "`bind` is for <input>, <textarea> and <select>", "show the value between the tags, or with an attribute") }
+		// The checker writes `value` or `checked` here, when it knows the type.
+		append(names, chr(HOLE))
+		append(names, "oninput")
+	} else {
+		if contains(names, name) { fail _bad(m, "${name} stands twice in <${tag}>", "take one out") }
+		append(names, name)
+	}
+	append(m.slots, Slot{attr: name, before: before})
+	m.i = end
+}
+
+test "shapes" {
+	h := chr(HOLE)
+	m := markup("<li key=${h} class='a ${h}'>\n\t<b>${h}</b> <input value=${h} disabled/>\n</li>")?
+	assert m.keyed && map(m.slots, s => s.attr) == ["key", "class", "", "value"]
+	assert m.shape == "<li ly=\"class\"> <b><!----></b> <input disabled ly=\"value\"> </li>"
+	assert m.slots[1].before == ["a ", ""]
+	assert markup("<select value='a'></select>")?.shape == "<select ly=\"value\"></select>"
+	assert markup("<p/>a<br>")?.shape == "<p></p>a<br>"
+	for bad in ["<p>", "</p>", "<p></b>", "<p ${h}>", "a < b", "<p onclick='x'></p>", "<p className='x'></p>", "<p onClick=${h}></p>", "<p", "<p a='", "<!-- ${h} -->", "<textarea>${h}</textarea>", "<script></script>", "<p><b key=${h}></b></p>", "<b bind=${h}></b>"] {
+		assert error_of(markup(bad)) != none
+	}
+}

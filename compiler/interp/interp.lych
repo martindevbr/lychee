@@ -139,7 +139,7 @@ fn machine(cx lower.Cx, lowered []?ir.Func, natives []int, words []str, vars []s
 	if check { most = MAX_MEM_CHECK }
 	vm := Vm{
 		cx: cx, copies: copies, funcs: lowered, natives: natives, code: [], starts: [],
-		statics: map(im.from, x => BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: [], next_tid: 2,
+		statics: map(im.from, x => BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: [], alive: [], next_tid: 2,
 		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: BASE + im.stop_word,
 		nglobals: len(cx.prog.global_names), live_count: max(lower.xm_global(cx.prog, "__live"), 0), free_lists: max(lower.xm_global(cx.prog, "__free_lists"), 0),
 		free_at: [], free_size: [], files: files(), check: check, shadow: new(0),
@@ -150,6 +150,7 @@ fn machine(cx lower.Cx, lowered []?ir.Func, natives []int, words []str, vars []s
 	if check { _protect(vm, im, size) }
 	vm.started = clock(vm, 1)
 	append(vm.threads, thread(BASE, 0))
+	append(vm.alive, vm.threads[0])
 	call(vm, cx.index["__entry"], [], -1, -1, 0)
 	return vm
 }

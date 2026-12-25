@@ -1,0 +1,115 @@
+// A language server that runs, the messages it gets, and its answers without what changes for
+// other reasons.
+import "../../tools/kit.lych"
+import "compilers.lych"
+import "std/fs"
+import "std/json"
+import "std/proc"
+import "std/regex"
+
+struct Server {
+	open ProcOpen
+	temp str
+	got str
+}
+
+fn uri(path str) str {
+	p := replace(slashes(path), " ", "%20")
+	if starts_with(p, "/") { return "file://" + p }
+	return "file:///" + p
+}
+
+fn server_new(lyc str) !Server {
+	// "Go to definition" writes the library to the directory of temporary files, each server to
+	// one of its own: the libraries of two versions differ.
+	temp := make_temp_dir()?
+	env := vars({"TEMP": temp, "TMP": temp, "TMPDIR": temp, "LYCHEE_PKG": full_path("tests/pkgproj/cache")?})
+	return Server{open: proc_open([lyc, "lsp"], RunOptions{env: env})?, temp: full_path(temp)?}
+}
+
+fn server_send(s Server, body str) { send(s.open.input, "Content-Length: ${len(body)}\r\n\r\n${body}") }
+
+// The next message. It fails when the server has ended or says nothing for a minute.
+fn server_take(s Server) !str {
+	while true {
+		at := find(s.got, "\r\n\r\n")
+		if at >= 0 {
+			size := parse_int(trim(split(s.got[..at], ":")[1]))?
+			if len(s.got) >= at + 4 + size {
+				body := s.got[at + 4..at + 4 + size]
+				s.got = s.got[at + 4 + size..]
+				return replace(readable(body), uri(s.temp), "file:///(temp)")
+			}
+		}
+		s.got += recv(s.open.out, 60000)?
+	}
+	fail "unreachable"
+}
+
+// Its exit code.
+fn server_end(s Server) int {
+	close(s.open.input)
+	code := proc_wait(s.open.proc, 20000) or -1
+	proc_stop(s.open.proc, 0)
+	delete_tree(s.temp) catch e { }
+	return code
+}
+
+struct Lasting {
+	root str
+	tidy Tidy
+	path Regex
+}
+
+fn lasting_new() !Lasting {
+	return Lasting{root: full_path(".")?, tidy: tidy_new(make(map[str]str))?, path: regex_compile("\\((?:root|temp)\\)[^'\" ]*")?}
+}
+
+// A message without the path of the repository on this machine.
+fn placed(l Lasting, text str) str { return replace(replace(text, uri(l.root), "file:///(root)"), slashes(l.root), "(root)") }
+
+// An answer without what the library offers and where its definitions are.
+fn lasting(l Lasting, text str) str {
+	j := json_parse(text) or return text
+	match json_get(j, "result") or JNull {
+		JObj(r) {
+			if items := r["items"] { r["items"] = _own_items(items) }
+			if len(json_text(r["contents"] or JNull)) > 1500 { r["contents"] = JStr("(long)") }
+			_somewhere(JObj(r))
+		}
+		JList(xs) {
+			for x in xs { _somewhere(x) }
+		}
+		else { }
+	}
+	return tidy(l.tidy, replace_each(l.path, placed(l, json_text(j)), m => replace(m.text, "\\\\", "/")))
+}
+
+// Names of the program sort under 0 and 1, those of the library after them.
+fn _own_items(items Json) Json {
+	out := make([]Json, 0)
+	match items {
+		JList(xs) {
+			for x in xs {
+				order := json_text(json_get(x, "sortText") or JStr("2"))
+				if order[1] != '0' && order[1] != '1' { continue }
+				match x {
+					JObj(m) { delete(m, "documentation") }
+					else { }
+				}
+				append(out, x)
+			}
+		}
+		else { }
+	}
+	return JList(out)
+}
+
+fn _somewhere(x Json) {
+	match x {
+		JObj(m) {
+			if contains(json_text(m["uri"] or JNull), "(temp)") { m["range"] = JStr("(somewhere)") }
+		}
+		else { }
+	}
+}

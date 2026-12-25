@@ -164,8 +164,8 @@ fn fix(path str) str {
 
 fn execute(exe str, words []str, stdin str, seconds float, test_run bool) Answer {
 	vars := {}
-	// Test servers listen on this machine only, so the system firewall never asks.
-	if test_run && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
+	// Servers listen on this machine only, so the system firewall never asks.
+	if (test_run || os_name() == "windows") && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	args := [exe]
 	append(args, words...)
 	// The first 6000 bytes of each output and the last 2000 of a longer one are passed on.

@@ -61,15 +61,21 @@ fn rc_program(prog check.Program, mode int, tests ?Options) str {
 	return str(out)
 }
 
-// `run --record FILE prog.lych ...` and `test --record FILE prog.lych`.
+// `run --record FILE [--keep NAMES] prog.lych ...` and `test --record FILE [--keep NAMES] prog.lych`.
 fn rc_run(o Args) int {
 	if len(o.rest) < 3 {
-		error("missing file: lychee ${o.cmd} --record RECORDING FILE [ARGUMENTS]")
+		error("missing file: lychee ${o.cmd} --record RECORDING [--keep NAME,NAME] FILE [ARGUMENTS]")
 		return 1
 	}
 	if !rc_recordable(o) { return 1 }
 	to := o.rest[1]
 	words := o.rest[2..]
+	// variables whose values are written down too
+	keep := env("LYCHEE_RECORD_KEEP") or ""
+	if words[0] == "--keep" && len(words) > 2 {
+		keep = words[1]
+		words = words[2..]
+	}
 	job := lyc_job(o, load.BUILD + load.RECORD)
 	if o.cmd == "test" {
 		tests := parse(words) catch e {
@@ -89,10 +95,10 @@ fn rc_run(o Args) int {
 	exe := compile(path, job) or return 1
 	// Beside other temporary files first: not every disk can be mapped.
 	temp := paths.temp_name("lychee-recording")
-	vars := {"LYCHEE_RECORD": temp}
+	vars := {"LYCHEE_RECORD": temp, "LYCHEE_RECORD_KEEP": keep}
 	if os_name() == "windows" {
 		// What WSL hands on, the first one with its path as Linux has it.
-		vars["WSLENV"] = "LYCHEE_RECORD/p:LYCHEE_RECORD_SECRETS:LYCHEE_HOST:${env("WSLENV") or ""}"
+		vars["WSLENV"] = "LYCHEE_RECORD/p:LYCHEE_RECORD_KEEP:LYCHEE_HOST:${env("WSLENV") or ""}"
 	}
 	if env("LYCHEE_HOST") == none && o.cmd == "test" { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	// Ctrl+C ends the program, and this one then keeps what there is.

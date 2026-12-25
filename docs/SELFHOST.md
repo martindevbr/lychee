@@ -5,7 +5,7 @@ The directory `compiler/` holds the compiler, written in Lychee, from the source
 It was ported from a compiler in Rust, which built the releases up to 0.14. [PORT.md](PORT.md) is the record of that: what was compared, what was found in both, and what the port showed about the language.
 
 ```
-python tools/build.py                            the compiler, to target/release/lychee
+lychee run tools/build.lych                      the compiler, to target/release/lychee
 lychee test compiler/tests.lych                  tests of the front end (from the repository root)
 lychee test compiler/check_tests.lych            of the checker; also ir_tests, opt_tests, pkg_tests,
                                                  lsp_tests, wasm_tests, rv_tests, layers_tests
@@ -15,7 +15,7 @@ python tests/tools/fmt_check.py                  that `fmt` changes no program: 
 lychee dump|ir|opt|homes|code file.lych          print the typed tree, the lowered form, the optimized
                                                  form, that with the homes of registers, or with the code
 python tests/tools/bootstrap.py --suite          the compiler builds itself, and then runs every test
-python tests/tools/compare_cli.py                the commands answer as recorded; compare_lsp.py for
+lychee run tests/tools/compare_cli.lych          the commands answer as recorded; compare_lsp.lych for
                                                  the language server, fuzz_check.py for broken programs
 ```
 
@@ -23,7 +23,7 @@ python tests/tools/compare_cli.py                the commands answer as recorded
 
 ## Building
 
-`python tools/build.py` finds a lychee (`--seed`, `$LYCHEE_SEED`, the PATH, `target/release`), builds the first stage with it (`compiler/stage1.lych`), the compiler with that, and the compiler again with the result until two in a row are the same file, and puts that one at `target/release/lychee`, for `--target` windows, linux or both. The first compiler decides nothing about the last one, except that it has to understand the first stage. With `--download` it takes the release pinned in `tools/seed.json` and checks its SHA-256; without it nothing is downloaded.
+`lychee run tools/build.lych` finds a lychee (`--seed`, `$LYCHEE_SEED`, the PATH, `target/release`), builds the first stage with it (`compiler/stage1.lych`), the compiler with that, and the compiler again with the result until two in a row are the same file, and puts that one at `target/release/lychee`, for `--target` windows, linux or both. The first compiler decides nothing about the last one, except that it has to understand the first stage. With `--download` it takes the release pinned in `tools/seed.json` and checks its SHA-256; without it nothing is downloaded.
 
 What `compiler/stage1.lych` imports, directly or not, may use only what the release pinned in `tools/seed.json` has, of the language and of the library. Every other file of `compiler/` may use whatever the tree has, because the first stage carries the library of the tree and builds the rest. After a release, its version and the two sums of its `SHA256SUMS` go into `tools/seed.json`.
 
@@ -37,7 +37,7 @@ The last commit with the compiler in Rust has the tag `last-rust`. From there a 
 
 ## Comparing with another version
 
-`compare_ir.py`, `compare_cli.py`, `compare_lsp.py`, `fuzz_check.py` and `bootstrap.py` take `--lyc PATH`, the compiler to test, and `--other PATH`, any other lychee. With the last release as the other one they show what changed since: which functions compile to other code, which messages and answers differ.
+`compare_ir.py`, `compare_cli.lych`, `compare_lsp.lych`, `fuzz_check.py` and `bootstrap.py` take `--lyc PATH`, the compiler to test, and `--other PATH`, any other lychee. With the last release as the other one they show what changed since: which functions compile to other code, which messages and answers differ.
 
 `--other recorded` compares with files instead, and `--record` writes them:
 

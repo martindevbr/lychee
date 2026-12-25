@@ -35,7 +35,7 @@ fn lookup(lib Library, id int) !Book {
 
 fn main() ! {
 	lib := load()?
-	pages := make(map[str]int)
+	pages := {}
 	for line in lines(read_all()) {
 		w := split(trim(line), " ")
 		if w[0] == "add" && len(w) > 2 && is_digits(w[1]) {
@@ -72,7 +72,7 @@ test "lookup" {
 ## Where it differs
 
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`, also of a list), multiple return values, or `a, b = b, a`.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except an enum, a function, a channel, or a struct with one. `{"a": 1, "b": 2}` is a map. `xs := []` and `m := {}` get their type from the first use (`append(xs, v)`, `m[k] = v`); if it shows none: `make([]T, 0)`, `make(map[str]int)`. There is no `+` on lists and no step in `for`.
+- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except an enum, a function, a channel, or a struct with one. `{"a": 1, "b": 2}` is a map. Begin with `xs := []` and `m := {}`: the first use shows the type (`append(xs, v)`, `m[k] = v`, `m[k] or 0`); `len` and `has` may come before. Where none does: `make([]T, 0)`, `make(map[str]int)`. There is no `+` on lists and no step in `for`.
 - Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, cycles of references too.
 - `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
 - Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value (`"\${"` is the plain characters), and `+` joins text with anything.
@@ -109,10 +109,10 @@ min(a, b) max(a, b) abs(a)    min_of(xs) max_of(xs) sum(xs)    sqrt(x)    random
 
 append(xs, v)  append(xs, ys...)  remove(xs, i)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)     change xs, return nothing
 sort_by(xs, x => x.age)   sort_by(xs, x => [-x.age, x.id])   sort(xs, (a, b) => a.age < b.age)     the same, stable
-make([]T, 0)  make([]T, n, value)  [1, 2]  []  contains(xs, v)  bisect(sorted, v)  pop(xs) T    removes the last and gives it
+[]  [1, 2]  make([]T, n, value)  contains(xs, v)  bisect(sorted, v)  pop(xs) T    removes the last and gives it
 map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(xs, f)
 
-{"a": 1}  make(map[str]int)  m[k] = v  m[k] or default  if v := m[k] { }  has(m, k)  delete(m, k)  keys(m)     in order of insertion
+{}  {"a": 1}  m[k] = v  m[k] or default  if v := m[k] { }  has(m, k)  delete(m, k)  keys(m)     in order of insertion
 
 split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s) trim_start trim_end  lower(s) upper(s)
 replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)
@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `oauth`, `ws`, `wire` (functions of another program), `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `oauth`, `ws`, `ui` (pages in the browser without JavaScript), `wire` (functions of another program), `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -430,6 +430,42 @@ HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the fo
 Tests, without a server: `ann := guest(handle, app, w)`, `guest_post(ann, "/login", {"name": "ann"}).body` sends the token, keeps cookies and follows redirects; also `guest_get(ann, path)`, `guest_files(ann, path, form, {"photo": Upload{...}})`; `guest_send(ann, Request{...})` adds only the cookies, for the 403.
 
 Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
+
+### std/ui
+
+`import "std/ui"`, built with `lychee build --target wasm app.lych`; the page has `<div id="app"></div><script src="app.js"></script>`.
+
+```
+struct Task { id int  title str  done bool }
+struct State { tasks []Task  title str  error str }
+
+fn row(s State, t Task) Html {
+	return html("<li key=${t.id} class=${when(t.done, "done")}><input type=checkbox bind=${t.done}> ${t.title}
+		<button onclick=${() => { s.tasks = filter(s.tasks, x => x.id != t.id) }}>x</button></li>")
+}
+
+fn add(s State) {
+	request("POST", "/tasks", json_encode({"title": s.title}), r => {
+		append(s.tasks, reply_as[Task](r) catch e {      // r.ok r.status r.body
+			s.error = e
+			return
+		})
+	})
+}
+
+fn view(s State) Html {                                  // runs again after every event, reply and timer
+	return html("<form onsubmit=${() => add(s)}><input bind=${s.title}><button disabled=${s.title == ""}>Add</button></form>
+		${when(s.error != "", html("<p>${s.error}</p>"))}
+		${when(len(s.tasks) > 0, html("<ul>${map(s.tasks, t => row(s, t))}</ul>")) or html("<p>None</p>")}")
+}
+
+fn main() {
+	s := State{}
+	mount("#app", () => view(s))
+}
+```
+
+The text stands in the call of `html`, with every tag closed; values are escaped. `oninput=${v => { s.q = v }}` gets the value of the field, `onkeydown` a name such as `"Enter"`. `given(opt, x => html("..."))` for optionals, `raw_html(s)` for trusted HTML. `every(ms, f)`, `after(ms, f)`, `stop(id)`; `place_now()`, `set_place("/x")` for the address behind `#`; `js_call("app.toast", [text])`, `js_ask(name, args, r => ...)` for a promise, `js_give("app.open", id => { ...; return "" })`. Tests: `html_text(view(s))`.
 
 ### std/oauth
 

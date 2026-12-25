@@ -49,6 +49,10 @@ fn std_source(name str) str {
 	if name == "os_wasm_threads" { return embed("../../std/os_wasm_threads.lych") }
 	if name == "tls_wasm" { return embed("../../std/tls_wasm.lych") }
 	if name == "js" { return embed("../../std/js.lych") }
+	if name == "ui" { return embed("../../std/ui.lych") }
+	if name == "ui_draw" { return embed("../../std/ui_draw.lych") }
+	if name == "ui_wires" { return embed("../../std/ui_wires.lych") }
+	if name == "ui_none" { return embed("../../std/ui_none.lych") }
 	if name == "os_chip" { return embed("../../std/os_chip.lych") }
 	if name == "os_chip_heap" { return embed("../../std/os_chip_heap.lych") }
 	if name == "os_chip_text" { return embed("../../std/os_chip_text.lych") }
@@ -262,7 +266,7 @@ fn std_beside() []str {
 
 // The module to import for a function or constant of the library, or for a type, or "". It is asked for an
 // unknown name, so every file is read only when there is an error.
-fn module_with(std_dir str, name str, type bool) str {
+fn module_with(std_dir str, page bool, name str, type bool) str {
 	// Who writes `set()` does not think of a matrix.
 	if contains(["get", "set", "row", "col"], name) { return "" }
 	marks := ["\nfn ${name}(", "\nfn ${name}[", "\nconst ${name} "]
@@ -273,6 +277,8 @@ fn module_with(std_dir str, name str, type bool) str {
 	append(names, std_hidden()...)
 	for n in names {
 		if starts_with(n, "std/tls") || n == "std/host" { continue }
+		// Its `after`, `stop` and `Reply` are common names, and only a page can use them.
+		if starts_with(n, "std/ui") && !page { continue }
 		src := std_source(n[4..])
 		if std_dir != "" { src = read_file("${std_dir}/${n[4..]}.lych") or src }
 		if !any(marks, m => contains(src, m)) { continue }
@@ -295,4 +301,9 @@ fn wasm_loader() str {
 // What it needs besides for a program with threads. It goes before the loader.
 fn wasm_threads() str {
 	return embed("../../std/os_wasm_threads.js")
+}
+
+// The part for a program with std/ui, which goes into the loader.
+fn wasm_page() str {
+	return embed("../../std/ui.js")
 }

@@ -8,10 +8,10 @@ Send the program, as short as it goes, what `lychee version` prints, the system,
 
 ## Building and testing
 
-You need Python 3 and a released `lychee`:
+You need a released `lychee`; many of the tests still need Python 3:
 
 ```
-python tools/build.py --download          the compiler, to target/release/lychee
+lychee run tools/build.lych                     the compiler, to target/release/lychee
 target/release/lychee test tests/json.lych      one file of tests
 target/release/lychee fmt compiler std    the layout that CI asks for
 ```
@@ -26,10 +26,10 @@ Start from `develop` and open the pull request to it: `feature/NAME`, `perf/NAME
 
 - **A repair:** a test that fails without it.
 - **A function of the library:** tests against something written by others where there is such a thing, its page in `docs/modules/`, and no more names than needed. Whatever reads data from outside has limits, ends in an error and is fuzzed.
-- **A message:** a case, made with `tests/tools/add_check_case.py`.
+- **A message:** a case, made with `tests/tools/check_cases.lych`.
 - **The language, or `SPEC.md`:** a measurement. Every model pays for each word of the specification in every session, so say what the change saves in tokens, in failed runs or in time, and on which programs. [docs/trials](docs/trials/README.md) and [docs/tokens](docs/tokens) show how that was done before.
 - **Speed:** the times before and after, taken in turns on a quiet machine.
-- **A document:** short sentences, no advertising, and what does not work beside what does. `python tests/tools/check_docs.py` runs the programs and claims of the pages.
+- **A document:** short sentences, no advertising, and what does not work beside what does. `lychee run tests/tools/check_docs.lych` runs the programs and claims of the pages.
 
 What is missing is listed in [TODO.md](TODO.md). For something large, open an issue first.
 

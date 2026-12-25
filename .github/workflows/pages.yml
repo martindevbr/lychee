@@ -23,8 +23,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: Build the compiler from the pinned release
-        run: python3 tools/build.py --download
+        run: $LYCHEE_SEED run tools/build.lych
       # Builds the compiler of the playground too: lychee builds it as WebAssembly.
       - name: Build the site
         run: target/release/lychee run site/build.lych --lychee target/release/lychee --out _site
