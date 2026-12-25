@@ -8,11 +8,17 @@ New:
 
 - A struct literal may leave out a field that is a struct, when all fields of that struct may be left out.
 - `lychee fmt` leaves out directories named `target`.
+- `catch { ... }` without a name for the error, as `catch _ { ... }`.
+- `current_dir()` in std/fs.
 
 Corrected:
 
 - On chips, a trap that `attempt` caught could damage live data when the heap was full, on the ESP32-S3 with every kind of trap. The report of a trap now has 1,024 bytes of its own, only in programs that use `attempt`; their firmware is 200 to 500 bytes smaller.
 - On the ESP32-S3, `attempt` ended the program when it caught an error with not one free block left.
+- On the ESP32-S3, the report of a caught trap could start the search for rings and need more than its place. It does not search any more, and `run --target` stops a program whose report needs more.
+- Threads that nobody waits for give back their handle and their memory.
+- A server that is asked to end answers the requests that have already arrived, on Windows also the connections that wait to be accepted.
+- A function literal that captures values and goes to another thread is a compile error where the text shows it.
 - A public function named `close`, `send`, `recv`, `spawn`, `wait` or `contains` in a package no longer hides the call of the language in other files, and a function named like a method of another language (`add`) is no longer called in files that do not see it.
 - A list of 32 GB or more could be laid over other data of the program when the heap had been large before. It is made in memory of its own now, or the program ends with "out of memory".
 - Traces show function names as written, also when two files define the same name.
