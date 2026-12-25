@@ -2,6 +2,13 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+New:
+
+- `lychee context NAME` prints what a change of a function or type needs: its source, types, signatures, users and tests, cut at `--tokens`.
+- `lychee edit` changes, adds, deletes and renames definitions by name, all or nothing, and checks the result. `--test` runs the tests that reach the change. An edit cut off by a crash is finished by the next one.
+
 ## 0.43.0
 
 New:
