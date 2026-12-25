@@ -1,0 +1,106 @@
+// append of a list to itself, by every road, against a model that copies first
+struct B { xs []str  in []B  o ?[]str }
+struct Two { p []str  q []str }
+enum E { L([]str), N }
+fn both(a []str, b []str) { append(a, b...) }
+fn ret(a []str) []str { return a }
+fn gen[T](a []T, b []T) []T { return append(a, b...) }
+fn same(a []str, b []str) {
+	if a != b { assert a == b }
+}
+fn twice(xs []str) []str {
+	r := xs[..]
+	c := xs[..]
+	for x in c { append(r, x) }
+	return r
+}
+fn mk(n int) []str {
+	r := []
+	for i in 0..n { append(r, "s${i}") }
+	return r
+}
+fn round(n int) {
+	xs := mk(n)
+	w := twice(xs)
+	append(xs, xs...)
+	same(xs, w)
+	ys := mk(n)
+	zs := ys
+	append(ys, zs...)
+	same(zs, w)
+	b := B{xs: mk(n), in: []}
+	append(b.xs, b.xs...)
+	same(b.xs, w)
+	c := B{xs: mk(n), in: []}
+	o := c.xs
+	append(o, c.xs...)
+	same(c.xs, w)
+	d := mk(n)
+	both(d, d)
+	same(d, w)
+	f := mk(n)
+	append(ret(f), ret(f)...)
+	same(f, w)
+	g := mk(n)
+	g = gen(g, g)
+	same(g, w)
+	m := {"a": mk(n)}
+	append(m["a"], m["a"]...)
+	same(m["a"], w)
+	l := [mk(n)]
+	append(l[0], l[0]...)
+	same(l[0], w)
+	t := Two{p: mk(n), q: []}
+	t.q = t.p
+	append(t.q, t.p...)
+	same(t.p, w)
+	e := L(mk(n))
+	match e {
+		L(v) {
+			append(v, v...)
+			same(v, w)
+		}
+		N { }
+	}
+	h := B{xs: [], in: [], o: mk(n)}
+	if v := h.o {
+		append(v, h.o or []...)
+		same(v, w)
+	}
+	k := mk(n)
+	q := () => append(k, k...)
+	q()
+	same(k, w)
+	append(k, k[..]...)
+	same(k, twice(w))
+	// lists of itself: rings
+	r := B{xs: mk(n), in: []}
+	append(r.in, r)
+	append(r.in, r.in...)
+	append(r.in, r.in...)
+	assert len(r.in) == 4
+	r.in[3].xs = []
+	assert len(r.xs) == 0
+	by := bytes(join(mk(n), ","))
+	bw := str(by) + str(by)
+	append(by, by...)
+	assert str(by) == bw
+	fl := [1.5, 2.5]
+	append(fl, fl...)
+	assert fl == [1.5, 2.5, 1.5, 2.5]
+	// three at a time and the list itself as an item source
+	z := mk(n)
+	if n > 1 {
+		append(z, z[0], z[1])
+		assert len(z) == n + 2 && z[n] == "s0"
+		append(z, z[1..]...)
+		assert z[n + 2] == "s1"
+	}
+	for x in z[..] {
+		if len(z) < 4000 { append(z, z...) }
+	}
+}
+test "a list appended to itself by every road" {
+	for i in 0..40 { round(i) }
+	round(1000)
+}
