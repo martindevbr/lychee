@@ -1,0 +1,91 @@
+// Letters outside ASCII in arguments, variables, file names and directories, also in a program whose manifest does not
+// ask for UTF-8: it gets one of its own here, as tools for icons and versions give it. Windows only.
+import "std/encoding"
+import "std/fs"
+
+extern "kernel32.dll" fn BeginUpdateResourceW(path ptr, clean int) int
+extern "kernel32.dll" fn UpdateResourceW(h int, kind int, name int, lang int, data ptr, n int) i32
+extern "kernel32.dll" fn EndUpdateResourceW(h int, drop int) i32
+
+const NAME = "ação-漢字-🍒"
+
+const PLAIN = "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"></assembly>"
+
+// What the program does; it calls a DLL so that the compiler gives it a manifest too.
+const PROGRAM = "import \"std/fs\"
+import \"std/net\"
+
+extern \"kernel32.dll\" fn GetACP() i32
+
+const NAME = \"ação-漢字-🍒\"
+
+fn main() ! {
+	a := args()
+	assert GetACP() != 65001
+	assert a == [NAME, \"a \\\"\${NAME}\\\" b\", \"\"]
+	assert env(\"LY_NAME\") == NAME
+	assert env(\"LY_\${NAME}\") == \"x\"
+	assert len(env(\"LY_LONG\") or \"\") == 9000
+	assert ends_with(replace(current_dir()?, \"\\\\\", \"/\"), \"/\${NAME}\")
+	assert contains(exe_path(), NAME)
+	f := \"\${NAME}.txt\"
+	write_file(f, \"one\")?
+	append_file(f, \"two\")?
+	move_file(f, \"2\${f}\")?
+	copy_file(\"2\${f}\", f)?
+	assert read_file(f)? == \"onetwo\" && file_exists(f) && file_size(f)? == 6 && file_time(f)? > 0
+	chmod(f, 292)?
+	chmod(f, 420)?
+	make_dir(\"d\${NAME}/\${NAME}\")?
+	copy_dir(\"d\${NAME}\", \"e\${NAME}\")?
+	assert is_dir(\"e\${NAME}/\${NAME}\")
+	assert ends_with(full_path(\"e\${NAME}/\${NAME}\")?, NAME)
+	names := list_dir(\".\")?
+	sort_strs(names)
+	assert names == [\"2\${f}\", f, \"d\${NAME}\", \"e\${NAME}\", \"p\${NAME}.exe\"]
+	delete_tree(\"d\${NAME}\")?
+	delete_tree(\"e\${NAME}\")?
+	delete_file(f)?
+	delete_file(\"2\${f}\")?
+	r := run([\"cmd.exe\", \"/c\", \"exit 0\"], RunOptions{env: {\"LY_NAME\": NAME}})?
+	assert r.code == 0
+	c := net_connect(\"localhost\", 1) catch e { return }
+	net_close(c)
+}
+"
+
+test "names in any letters, whatever the manifest says" {
+	exe := "target/release/lychee.exe"
+	top := make_temp_dir()?
+	dir := "${top}/${NAME}"
+	make_dir(dir)?
+	src := "${top}/p.lych"
+	write_file(src, PROGRAM)?
+	made := "${dir}/p${NAME}.exe"
+	built := run([exe, "build", src, "-o", made])?
+	assert built.code == 0 || "${built.out}${built.err}" == ""
+	h := BeginUpdateResourceW(wide(made), 1)
+	assert h != 0
+	assert UpdateResourceW(h, 24, 1, 1033, PLAIN, len(PLAIN)) != 0
+	assert EndUpdateResourceW(h, 0) != 0
+	long := repeat("é", 4500)
+	r := run([made, NAME, "a \"${NAME}\" b", ""], RunOptions{dir: dir, env: {"LY_NAME": NAME, "LY_${NAME}": "x", "LY_LONG": long}})?
+	assert "${r.out}${r.err}" == "" && r.code == 0
+	delete_tree(top)?
+}
+
+// A text as Windows takes it: UTF-16 and a zero.
+fn wide(s str) []byte {
+	out := make([]byte, 0)
+	for c in code_points(s) {
+		units := [c]
+		if c > 0xFFFF { units = [0xD800 + ((c - 0x10000) >> 10), 0xDC00 + (c & 0x3FF)] }
+		for u in units {
+			append(out, byte(u & 255))
+			append(out, byte(u >> 8))
+		}
+	}
+	append(out, 0)
+	append(out, 0)
+	return out
+}

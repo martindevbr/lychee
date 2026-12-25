@@ -12,7 +12,7 @@
 // The threads are in the block of the state from __PROFILE_THREADS on, four words for each: its
 // handle or 0 for a free place, and the lowest address and the end of its stack.
 
-extern "kernel32.dll" "CreateFileA" fn __profile_file(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
+extern "kernel32.dll" "CreateFileW" fn __profile_file(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
 extern "kernel32.dll" "WriteFile" fn __profile_put(h int, buf int, n int, got int, ov int) int
 extern "kernel32.dll" "CreateWaitableTimerExW" fn __profile_timer(sec int, name int, flags int, access int) int
 extern "kernel32.dll" "SetWaitableTimer" fn __profile_due(h int, due int, period int, f int, arg int, resume int) i32
@@ -32,7 +32,7 @@ const __PROFILE_MOST = 1000
 // FILE_APPEND_DATA, shared, OPEN_ALWAYS: programs that this one starts from its own file add
 // their samples.
 fn __profile_open(path str) int {
-	return __profile_file(path, 4, 3, 0, 4, 128, 0)
+	return __profile_file(__wide_text(path), 4, 3, 0, 4, 128, 0)
 }
 
 fn __profile_write(s int) {

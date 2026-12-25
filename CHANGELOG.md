@@ -4,6 +4,12 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+Corrected:
+
+- Windows: arguments, environment variables, file names and directories keep all their letters also in a program whose manifest was replaced, for example by a tool for icons. Before, letters outside the code page of the system became "?" without an error.
+
+## 0.44.0
+
 New:
 
 - `std/wire`: functions of another program (a server, a page, a chip) are called like one's own, with their types checked, streams both ways, cancelling and time limits. The format is in docs/WIRE.md. `wire_max_conn` and `wire_max_all` limit what the calls of one connection and of all may hold.

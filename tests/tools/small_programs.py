@@ -45,7 +45,7 @@ SIZES = [
     # on Linux 4 KB for handing connections over while a handler is slow.
     # 25 December 2026: 0.1 KB for what connections have begun when threads change at rest, and 1.5 KB for the
     # records of threads that nobody waits for and for the requests that have arrived when a server ends.
-    ("examples/server.lych", {"linux": 141300, "windows": 138500}),
+    ("examples/server.lych", {"linux": 141300, "windows": 139000}),
     ("examples/notes.lych", {"linux": 200000, "windows": 197500}),
 ]
 
