@@ -343,6 +343,37 @@ test "types that contain themselves end with the bytes" {
 	assert error_of(turned(t, t, repeat("\x01", 1000))) == "values too deep inside each other"
 }
 
+// A value n containers deep, with two structs around each.
+fn deep(n int) str { return "${repeat("\x01", n)}\x00" }
+
+test "versions may be as deep as one version" {
+	old := shape.shape_parse("struct Api{get fn() !A}\nstruct A{b B}\nstruct B{next ?A}")?
+	new := shape.shape_parse("struct Api{get fn() !A}\nstruct A{b B;more ?int}\nstruct B{next ?A}")?
+	assert turned(old, new, deep(64))? == "${repeat("\x01", 64)}${repeat("\x00", 66)}"
+	assert error_of(turned(old, new, deep(65))) == "values too deep inside each other"
+	w := shape.Watch{s: old, calls: {1: 0}}
+	assert starts_with(shape.message_text(w, "\x06\x01${deep(64)}")?, "done 1 get: A{b: B{next: A{")
+	// A struct without fields has one form here too.
+	e := shape.shape_parse("struct Api{get fn() ![]E}\nstruct E{}")?
+	f := shape.shape_parse("struct Api{get fn() ![]E}\nstruct E{x ?int}")?
+	assert turned(e, f, "\x01\x00")? == "\x01\x00"
+	assert error_of(turned(e, f, "\x01\x05")) == "a struct without fields that is not 0"
+	assert error_of(turned(e, e, "\x01\x05")) == "a struct without fields that is not 0"
+}
+
+// What a program is told that calls a released one.
+test "a released server with other parameters" {
+	old := shape.shape_parse("struct Api{get fn(int, str) !int;watch fn(fn(int) !) !}")?
+	new := shape.shape_parse("struct Api{get fn(int) !int;watch fn(fn(int) !) !}")?
+	bad := shape.shape_fits(old, new, false)
+	assert len(bad) == 1 && bad[0].place == "Api.get, parameter 2"
+	assert bad[0].why == "programs with the other version take a value here, and this one gives none"
+	assert starts_with(bad[0].fix, "give it the parameter `str` again") && find(bad[0].fix, "?str") < 0
+	// The other way round, and for one that calls the new program.
+	assert contains(shape.shape_fits(new, old, true)[0].why, "it takes 1 of the 2 values")
+	assert contains(shape.shape_fits(old, new, true)[0].fix, "make it `?str`")
+}
+
 test "messages in words" {
 	s := shape.shape_parse("struct Api{open fn(str, []byte) !Row;tail fn(fn(int) !) !}\nstruct Row{a ?float;b map[int]E}\nenum E{X;Y(bool, byte)}")?
 	w := shape.Watch{s: s, calls: {}}
@@ -350,7 +381,8 @@ test "messages in words" {
 	assert shape.message_text(w, "\x06\x05\x00\x02\x02\x00\x04\x01\x01\x09")? == "done 5 open: Row{a: none, b: {1: X, 2: Y(true, 9)}}"
 	assert shape.message_text(w, "\x07\x05\x02no")? == "failed 5 open: no"
 	assert shape.message_text(w, "\x01\x06\x01\x00")? == "call 6 tail(fn(int) !)"
-	assert shape.message_text(w, "\x02\x06\x00\x03")? == "item 6 tail, parameter 1: -2"
+	assert shape.message_text(w, "\x02\x06\x00\x00\x03")? == "item 0 of 6 tail, parameter 1: -2"
+	assert shape.message_text(w, "\x06\x06\x01")? == "done 6 tail after 1 values"
 	assert shape.message_text(w, "\x04\x06")? == "cancel 6 tail"
 	assert error_of(shape.message_text(w, "\x06\x07")) == "a message for call 7, which is not known"
 }

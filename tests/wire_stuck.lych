@@ -1,0 +1,243 @@
+// std/wire while large values go both ways and one side does not read for a while: nobody may wait for a thread that
+// waits for him. Every case runs over ws:// and over wss://.
+//   lychee test tests/wire_stuck.lych
+
+import "std/fs"
+import "std/http"
+import "std/net"
+import "std/wire"
+
+const CERT = "-----BEGIN CERTIFICATE-----
+MIIBqjCCAVGgAwIBAgIUI1nCy4ZYgLRwLCqFiEMdbg/aZrYwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIyMTIzNDAxNVoYDzIxMjYxMTI3
+MjM0MDE1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9NLfujWN5SPT+Q7CJRJ83aNt9C
+HOfaP+Mei8rkT7rjwzp1S6suRvzjisDzo38wfTAdBgNVHQ4EFgQUrMwVnwzqd6db
+/XrNaVvj8E5o5z0wHwYDVR0jBBgwFoAUrMwVnwzqd6db/XrNaVvj8E5o5z0wDwYD
+VR0TAQH/BAUwAwEB/zAqBgNVHREEIzAhgglsb2NhbGhvc3SCDiouZXhhbXBsZS50
+ZXN0hwR/AAABMAoGCCqGSM49BAMCA0cAMEQCIDR/p4iZI7hLzJNHqYrXBM3RrBjV
+YD1W++Yr94f6ZsimAiB3Ktk9kE2yNjqyCHGMjtBYVAhRKQ34DLyRVdq8sBNzOQ==
+-----END CERTIFICATE-----"
+
+const KEY = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg7iSmQs64JNsmmPsM
+IdC7sE56m6hLm2f6/PiRa9I5a4+hRANCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9N
+LfujWN5SPT+Q7CJRJ83aNt9CHOfaP+Mei8rkT7rjwzp1S6suRvzjisDz
+-----END PRIVATE KEY-----"
+
+const BIG = 8000000
+
+struct Api {
+	work fn(chan str, fn(int) !) !int
+	add fn(int, int) !int
+	pour fn(chan str, fn(str) !) !int
+	echo fn(chan str, fn(str) !) !
+	own fn(chan str, fn(str) !) !
+}
+
+// n bytes that repeat only after 50021, a prime number, so that mixed, lost and doubled pieces are seen.
+fn text(n int, seed int) str {
+	out := make([]byte, 0)
+	x := seed * 7919 + 1
+	while len(out) < min(n, 50021) {
+		x = (x * 1103515245 + 12345) & 0x7fffffff
+		push(out, "${x} ")
+	}
+	part := str(out[..min(n, 50021)])
+	return repeat(part, n / 50021 + 1)[..n]
+}
+
+// Tells how far it is, and only then takes its values.
+fn work(c chan str, out fn(int) !) !int {
+	for i in 0..3000 { out(i)? }
+	return total(c)
+}
+
+fn total(c chan str) int {
+	n := 0
+	for s in c {
+		assert s == text(len(s), 1)
+		n += len(s)
+	}
+	return n
+}
+
+// Many small values and a large one, and then it takes what comes.
+fn pour(c chan str, out fn(str) !) !int {
+	big := text(BIG, 2)
+	for i in 0..100 { out("${i}")? }
+	out(big)?
+	return total(c)
+}
+
+fn echo(c chan str, out fn(str) !) ! {
+	for s in c { out(s)? }
+}
+
+struct Gate {
+	port int
+	// how much passes to the server before the gate shuts, and how much must have come back before it opens
+	up int
+	back int
+	// how much passes to the caller before that way shuts, until `rest` bytes have gone up; 0: always open
+	down int
+	rest int
+}
+
+fn gate(l NetListener, g Gate) {
+	near := net_accept(l) or return
+	far := net_connect("127.0.0.1", g.port) or return
+	up := 0
+	back := 0
+	late := false
+	while true {
+		if !late && back >= g.back {
+			// Whoever waits for something is waiting by now.
+			sleep(200)
+			late = true
+		}
+		if (up < g.up || late) && (net_wait(near, 1) or return) { up += pass(near, far) or return }
+		if g.down > 0 && back >= g.down && up < g.rest { continue }
+		if net_wait(far, 1) or return { back += pass(far, near) or return }
+	}
+}
+
+fn pass(from NetConn, to NetConn) !int {
+	s := net_read_some(from)?
+	if s == "" { fail "over" }
+	net_write(to, s)?
+	return len(s)
+}
+
+// The program ends when f takes too long.
+fn in_time(what str, f fn() !) ! {
+	done := make(chan int, 1)
+	spawn((d chan int, name str) => {
+		recv(d, 120000) catch e {
+			eprintln("HANGS: ${name}")
+			exit(3)
+		}
+	}, done, what)
+	from := time_ms()
+	why := error_of(f())
+	send(done, 1)
+	if e := why { fail "${what}: ${e}" }
+	if env("WIRE_SHOW") != none { println(what, time_ms() - from, "ms") }
+}
+
+fn ways(kind str, what str, g Gate, f fn(Api, Wire) !) ! {
+	server := http_open("127.0.0.1", 0)?
+	spawn((s int) => {
+		seen := [0]
+		wire_serve(s, Api{work: work, add: (a, b) => a + b, pour: pour, echo: echo, own: fn(c chan str, out fn(str) !) ! {
+			seen[0] += 1
+			echo(c, out)?
+		}}) catch e { eprintln(e) }
+	}, server)
+	g.port = http_port_of(server)
+	port := g.port
+	if g.up > 0 {
+		l := net_listen(0)?
+		port = net_port(l)
+		spawn(gate, l, g)
+	}
+	in_time("${what}, ${kind}", () => {
+		w := wire_connect("${kind}://localhost:${port}/")?
+		f(wire_use[Api](w)?, w)?
+		wire_close(w)
+	})?
+}
+
+fn feed(c chan str, n int, size int) {
+	for _ in 0..n { send(c, text(size, 1)) }
+	close(c)
+}
+
+// The way to the server opens late. By then the caller waits until less of his value is left, and the thread that
+// reads for him waits until he takes what came.
+fn late(kind str, listens bool) ! {
+	ways(kind, "a caller who waits still sends", Gate{up: 65536, back: 6000}, (api, w) => {
+		if listens { w.cancel = make(chan int) }
+		c := make(chan str)
+		spawn(feed, c, 2, BIG)
+		at := [0]
+		n := api.work(c, i => {
+			assert i == at[0]
+			at[0] += 1
+		})?
+		assert n == 2 * BIG && at[0] == 3000
+	})?
+}
+
+// The caller takes nothing until his large value has gone, and that comes behind a call whose answer cannot leave.
+fn reads(kind str) ! {
+	ways(kind, "a server that cannot answer still reads", Gate{up: 1, down: 5000, rest: BIG}, (api, w) => {
+		for i in 0..5 { assert api.add(i, 1)? == i + 1 }
+		c := make(chan str)
+		start := make(chan int, 1)
+		spawn((c2 chan str, go chan int) => {
+			recv(go) or return
+			feed(c2, 1, BIG)
+		}, c, start)
+		at := [0]
+		n := api.pour(c, s => {
+			if at[0] == 0 {
+				sleep(1000)
+				w.limit = 100
+				assert error_of(api.add(1, 2)) == "wire: no answer within 100 ms"
+				w.limit = 0
+				send(start, 1)
+			}
+			if at[0] < 100 { assert s == "${at[0]}" } else { assert s == text(BIG, 2) }
+			at[0] += 1
+		})?
+		assert n == BIG && at[0] == 101
+	})?
+}
+
+// Large values between small ones, both ways at once, with nothing in between: every byte arrives once and in order.
+fn both(kind str) ! {
+	ways(kind, "large values both ways", Gate{}, (api, _w) => {
+		for f in [api.echo, api.own] {
+			c := make(chan str)
+			spawn((c2 chan str) => {
+				for i in 0..20 { send(c2, text(size_of_value(i), i)) }
+				close(c2)
+			}, c)
+			at := [0]
+			f(c, s => {
+				assert s == text(size_of_value(at[0]), at[0])
+				at[0] += 1
+			})?
+			assert at[0] == 20
+		}
+	})?
+}
+
+fn size_of_value(i int) int {
+	if i == 5 { return BIG }
+	return [7, 60000, 300, 400000][i % 4]
+}
+
+test "a caller who waits still sends" {
+	late("ws", false)?
+	// With a channel that cancels, another thread reads from the first call on.
+	late("ws", true)?
+}
+
+test "a server that cannot answer still reads" { reads("ws")? }
+
+test "large values both ways" { both("ws")? }
+
+// The last one: servers that start after http_tls speak TLS.
+test "the same inside TLS" {
+	dir := "wire-tls-${random(1000000000)}"
+	make_dir(dir)?
+	write_file("${dir}/a.pem", CERT)?
+	write_file("${dir}/a.key", KEY)?
+	http_tls("${dir}/a.pem", "${dir}/a.key")?
+	net_trust("localhost", CERT)?
+	why := error_of(late("wss", false)) or error_of(late("wss", true)) or error_of(reads("wss")) or error_of(both("wss")) or ""
+	delete_tree(dir)?
+	assert why == ""
+}

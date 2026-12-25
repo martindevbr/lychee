@@ -34,7 +34,7 @@ Corrected:
 
 New:
 
-- `std/wire`: functions of another program (a server, a page, a chip) are called like one's own, with their types checked, streams both ways, cancelling and time limits. The format is in docs/WIRE.md. `wire_max_conn` and `wire_max_all` limit what the calls of one connection and of all may hold.
+- `std/wire`: functions of another program (a server, a page, a chip) are called like one's own, with their types checked, streams both ways, cancelling and time limits. The format is in docs/WIRE.md. `wire_max_conn` and `wire_max_all` limit what the calls of one connection and of all may hold. Over a line (a chip) the values are numbered, so a lost one fails the call, and `w.silence` limits how long a stream may say nothing.
 - `lychee wire release` keeps the types of an interface, and a build reports E054 when released programs would no longer fit. `lychee wire read` shows recorded calls.
 - The simulator of the chips shows an answer before it waits for the next line.
 - `lychee context NAME` prints what a change of a function or type needs: its source, types, signatures, users and tests, cut at `--tokens`.
@@ -46,6 +46,8 @@ Corrected:
 - E022 for a left-out function or channel no longer speaks of enums only.
 - On chips, all data is whole after `attempt` has caught a stack overflow, and the program goes on collecting values that refer to each other. Before, the heap could be damaged. It costs about 1.5% in loops that do little but allocate, and 160 to 200 bytes of flash.
 - On chips, objects that point at each other were no longer freed after a peak of memory, and the search for them could itself end a program that had enough memory. It counts first what it needs, runs only where it fits, and asks for 1,536 bytes of stack. Firmware of programs with such types is some 4 KB larger; others are unchanged.
+
+Known: on Windows, a program that has caught a stack overflow with `attempt` near the end of its stack can end without a message at the next one, also in earlier versions. The repair is under way.
 
 ## 0.43.0
 

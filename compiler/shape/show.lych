@@ -20,7 +20,7 @@ fn _value(s Shape, t Ty, b Bytes, depth int) !str {
 		's' { return _cut(_take(b, _count(b)?)?) }
 		'o' {
 			if !_flag(b)? { return "none" }
-			return _value(s, t.of[0], b, depth + 1)
+			return _value(s, t.of[0], b, depth + INSIDE)
 		}
 		'l' | 'm' | 'n' {
 			n := _count(b)?
@@ -33,7 +33,7 @@ fn _value(s Shape, t Ty, b Bytes, depth int) !str {
 				key := ""
 				if t.k == MAP { key = "${_cut(_take(b, _count(b)?)?)}: " }
 				if t.k == IMAP { key = "${_int(b)?}: " }
-				v := _value(s, t.of[0], b, depth + 1)?
+				v := _value(s, t.of[0], b, depth + INSIDE)?
 				if i < 10 { append(parts, key + v) }
 			}
 			if n > 10 { append(parts, "... ${n} in all") }
@@ -45,7 +45,7 @@ fn _value(s Shape, t Ty, b Bytes, depth int) !str {
 			if d.en {
 				i := _variant(b, d)?
 				if len(d.tys[i]) == 0 { return d.names[i] }
-				return "${d.names[i]}(${_values(s, d.tys[i], b, depth + 1)?})"
+				return "${d.names[i]}(${_values(s, d.tys[i], b, depth + INSIDE)?})"
 			}
 			parts := make([]str, 0)
 			for i, n in d.names { append(parts, "${n}: ${_value(s, d.tys[i][0], b, depth + 1)?}") }
@@ -99,19 +99,21 @@ fn message_text(w Watch, m str) !str {
 	if kind == 4 { return "cancel ${of}${_rest(b)}" }
 	if kind == 6 {
 		last := ts[len(ts) - 1]
+		if any(ts, t => t.k == FUNC) { of += " after ${_size(b)?} values" }
 		if last.k == NOTHING { return "done ${of}${_rest(b)}" }
 		return "done ${of}: ${_value(w.s, last, b, 0)?}${_rest(b)}"
 	}
 	if kind == 7 { return "failed ${of}: ${_take(b, _count(b)?)?}${_rest(b)}" }
 	slot := _size(b)?
 	if slot < 0 || slot >= len(ts) - 1 { fail "a parameter that does not exist" }
-	if kind == 3 { return "end ${of}, parameter ${slot + 1}${_rest(b)}" }
 	if kind == 5 { return "more ${of}, parameter ${slot + 1}: ${_size(b)?}${_rest(b)}" }
-	if kind != 2 { fail "a message of an unknown kind" }
+	if kind != 2 && kind != 3 { fail "a message of an unknown kind" }
+	number := _size(b)?
+	if kind == 3 { return "end ${of}, parameter ${slot + 1}${_rest(b)}" }
 	t := ts[slot]
 	items := t.of
 	if t.k == FUNC { items = t.of[..len(t.of) - 1] }
-	return "item ${of}, parameter ${slot + 1}: ${_values(w.s, items, b, 0)?}${_rest(b)}"
+	return "item ${number} of ${of}, parameter ${slot + 1}: ${_values(w.s, items, b, 0)?}${_rest(b)}"
 }
 
 fn _rest(b Bytes) str {
