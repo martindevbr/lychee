@@ -348,8 +348,16 @@ fn _fill(head str, pieces []Piece, budget int) str {
 fn _near(p Project, name str) str {
 	all := []
 	for s in p.files {
-		for d in read(s) {
-			if d.kind != "import" && d.kind != "test" { append(all, d.name) }
+		// By the starts of the lines: reading every file properly takes most of a second.
+		for kind in ["\nfn ", "\nstruct ", "\nenum ", "\nconst "] {
+			at := find(s.text, kind)
+			while at >= 0 {
+				from := at + len(kind)
+				end := from
+				while end < len(s.text) && (syntax.is_ident_start(s.text[end]) || is_digit(s.text[end])) { end += 1 }
+				append(all, s.text[from..end])
+				at = find_from(s.text, kind, end)
+			}
 		}
 	}
 	return check.nearest(name, all)

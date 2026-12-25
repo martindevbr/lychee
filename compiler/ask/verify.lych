@@ -11,7 +11,7 @@ fn closure(p Project, file int) map[int]bool {
 	seen := make(map[int]bool)
 	next := [file]
 	// A file without `main` may need those beside it.
-	if !_program(p.files[file]) { append(next, _beside(p, paths.dir(p.files[file].path))...) }
+	if !_program(p.files[file]) { append(next, _beside(p, p.files[file].dir)...) }
 	while len(next) > 0 {
 		f := pop(next)
 		if has(seen, f) { continue }
@@ -30,8 +30,9 @@ fn closure(p Project, file int) map[int]bool {
 // The files of the package in a directory.
 fn _beside(p Project, dir str) []int {
 	out := []
-	for i, s in p.files {
-		if paths.dir(s.path) == dir && !load.test_name(s.path) && !_program(s) { append(out, i) }
+	for i in (p.dirs[dir] or []) {
+		s := p.files[i]
+		if !load.test_name(s.path) && !_program(s) { append(out, i) }
 	}
 	return out
 }

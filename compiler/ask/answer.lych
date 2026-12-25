@@ -1,7 +1,6 @@
 // `edit`: a request from its text to the files and the answer, in as few words as say it all.
 
-import "std/fs"
-import "../paths"
+import "../load"
 import "../syntax"
 
 struct Answer {
@@ -14,6 +13,7 @@ struct Answer {
 }
 
 fn edit_program(request str, std_dir str) Answer {
+	finished := finish_edit() catch e { return _refuse(e) }
 	p := open_project(".") catch e { return _refuse(e) }
 	steps := parse_request(request) catch e { return _refuse(e) }
 	old := map(p.files, s => s.text)
@@ -34,7 +34,7 @@ fn edit_program(request str, std_dir str) Answer {
 		}
 	}
 	v := verify(w, std_dir)
-	_write(p, changed, old) catch e { return _refuse(e) }
+	write_files(map(changed, k => _change_of(p, k, old))) catch e { return _refuse(e) }
 	a := Answer{errors: len(v.errors) > 0, tests: []}
 	out := []
 	if a.errors {
@@ -56,8 +56,16 @@ fn edit_program(request str, std_dir str) Answer {
 		a.tests = map(roots(p, files), r => p.files[r].path)
 		if len(tests) > 0 { append(out, "${len(tests)} test${_s(len(tests))}: lychee test ${join(a.tests, " ")}") }
 	}
+	if finished > 0 { append(out, "an edit that was cut off is finished too: ${finished} file${_s(finished)}") }
 	a.text = join(out, "\n")
 	return a
+}
+
+fn _change_of(p Project, k int, old []str) Change {
+	s := p.files[k]
+	c := Change{path: s.path, new: s.text, made: s.new}
+	if k < len(old) { c.old = old[k] } else if !s.new { c.old = load.ld_read(s.path) or "" }
+	return c
 }
 
 fn _s(n int) str {
@@ -78,28 +86,4 @@ fn _lost(w Work, file int, old str, s Source) str {
 		if !has(w.touched, "${file} ${d.kind} ${d.name}") && !has(now, "${d.kind} ${d.name} ${old[d.from..d.end]}") { return "${title(d)} in ${s.path}" }
 	}
 	return ""
-}
-
-// Writes the files, or none: when one cannot be written, those before it get their text back.
-// Each is replaced as a whole, so that a crash leaves the old one or the new one.
-fn _write(p Project, changed []int, old []str) ! {
-	for k in changed {
-		s := p.files[k]
-		if s.new {
-			if file_exists(s.path) { fail "${s.path} was made meanwhile" }
-		} else if k < len(old) && (read_file(s.path) or "") != old[k] {
-			fail "${s.path} was changed meanwhile by somebody else; send it again"
-		}
-	}
-	for n, k in changed {
-		s := p.files[k]
-		dir := path_parent(s.path)
-		if s.new && dir != "" && dir != "." { paths.make_dirs(dir)? }
-		replace_file(s.path, s.text) catch e {
-			for j in changed[..n] {
-				if p.files[j].new { delete_file(p.files[j].path) catch x { } } else { replace_file(p.files[j].path, old[j]) catch x { fail "${e}; and ${p.files[j].path} is changed already: ${x}" } }
-			}
-			fail e
-		}
-	}
 }

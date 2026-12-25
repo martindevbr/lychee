@@ -9,10 +9,13 @@ import "../syntax"
 struct Source {
 	// as shown, with `/`
 	path str
+	dir str
 	text str
 	// made when first asked for: no token inside a text, no comment
 	toks []syntax.Tok
 	defs []Def
+	// functions, types, constants and variants: the first definition of each
+	names map[str]int
 	starts []int
 	read bool
 	// does not parse as a whole
@@ -49,11 +52,13 @@ struct Project {
 	files []Source
 	// files by load.ld_key
 	index map[str]int
+	// the files of each directory
+	dirs map[str][]int
 }
 
 // Fails above a directory that is no project, such as a whole disk.
 fn open_project(dir str) !Project {
-	p := Project{files: [], index: {}}
+	p := Project{files: [], index: {}, dirs: {}}
 	_scan(p, dir, {})?
 	return p
 }
@@ -83,8 +88,13 @@ fn add_file(p Project, path str, text str) int {
 	key := load.ld_key(path)
 	if has(p.index, key) { return p.index[key] }
 	p.index[key] = len(p.files)
-	append(p.files, Source{path: replace(path, "\\", "/"), text: text})
-	return len(p.files) - 1
+	s := Source{path: replace(path, "\\", "/"), text: text, names: {}}
+	s.dir = paths.dir(s.path)
+	append(p.files, s)
+	n := len(p.files) - 1
+	if !has(p.dirs, s.dir) { p.dirs[s.dir] = [] }
+	append(p.dirs[s.dir], n)
+	return n
 }
 
 fn file_of(p Project, path str) int {
@@ -123,6 +133,7 @@ fn read(s Source) []Def {
 	s.broken = len(diags) > 0
 	s.toks = []
 	s.defs = []
+	s.names = {}
 	k := 0
 	from := 0
 	while k < len(all) {
@@ -147,6 +158,14 @@ fn read(s Source) []Def {
 		from = k
 	}
 	syntax.field_names(s.toks)
+	for i, d in s.defs {
+		if d.kind == "test" || d.kind == "import" { continue }
+		if !has(s.names, d.name) { s.names[d.name] = i }
+		if d.kind != "enum" { continue }
+		for m in d.members {
+			if !has(s.names, m) { s.names[m] = i }
+		}
+	}
 	return s.defs
 }
 
@@ -273,19 +292,16 @@ fn named(p Project, name str) []Place {
 
 fn _in_file(p Project, file int, name str) int {
 	s := p.files[file]
-	if !contains(s.text, name) { return -1 }
-	for k, d in read(s) {
-		if d.kind == "test" || d.kind == "import" { continue }
-		if d.name == name || (d.kind == "enum" && contains(d.members, name)) { return k }
-	}
-	return -1
+	if !s.read && !contains(s.text, name) { return -1 }
+	read(s)
+	return s.names[name] or -1
 }
 
 fn _in_dir(p Project, dir str, name str, but int) ?Place {
-	for i, s in p.files {
-		if i == but || paths.dir(s.path) != dir || !contains(s.text, name) { continue }
+	for i in (p.dirs[dir] or []) {
+		if i == but { continue }
 		k := _in_file(p, i, name)
-		if k >= 0 && !_program(s) { return Place{file: i, def: k} }
+		if k >= 0 && !_program(p.files[i]) { return Place{file: i, def: k} }
 	}
 	return none
 }
@@ -325,10 +341,12 @@ fn resolve(p Project, file int, alias str, name str) ?Place {
 		return none
 	}
 	if x := _passed(p, file, name, []) { return x }
-	if starts_with(s.path, "std/") || contains(s.path, "/std/") || !_program(s) { return _in_dir(p, paths.dir(s.path), name, file) }
+	if starts_with(s.path, "std/") || contains(s.path, "/std/") || !_program(s) { return _in_dir(p, s.dir, name, file) }
 	return none
 }
 
 fn _program(s Source) bool {
-	return any(read(s), d => d.kind == "fn" && d.name == "main")
+	if !s.read && !contains(s.text, "main") { return false }
+	read(s)
+	return has(s.names, "main")
 }
