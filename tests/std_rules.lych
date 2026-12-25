@@ -129,3 +129,64 @@ test "a layer's function that has the name of another replaces it, or is meant t
 	if len(missing) > 0 { println("not in the lists of compiler/load/target.lych:", missing) }
 	assert len(missing) == 0
 }
+
+// After a caught stack overflow a chip goes on searching for rings when the innermost function was an ordinary one, one
+// without `__` (__stack_whole in std/os_chip_heap.lych): where the program calls such a function, all objects are
+// whole. So a function of the runtime may not call one in the middle of a change. max, min and abs use no stack.
+// The others here are called where no object is half changed: they make texts, write them, or tell the time.
+const ORDINARY = "abs max min
+__recase_wide:bytes __main_failed:exit __run_args_ok:find __run_env_ok:find __run_as:find __show:find_from
+__print:flush __println:flush __eprint:flush __run_as:flush __start_list:flush __spawn:flush __thread_run:flush
+__show:join __run_as:lines __thread_run:live_objects __tr_more:push __trace:push __chip_read_all:read_bytes
+__fault_text:starts_with __chan_recv_ms:time_ms __sel_wait:time_ms __attempt_failed:trim_end __hash_seed:unix_time __os_nap:sleep"
+
+test "the runtime calls no ordinary function in the middle of a change" {
+	// name of a function -> its lines, without comments
+	bodies := make(map[str][]str)
+	for f in list_dir("std")? {
+		if !starts_with(f, "prelude") && !starts_with(f, "os_chip") { continue }
+		name := ""
+		for l in lines(read_file("std/${f}")?) {
+			if starts_with(l, "fn ") {
+				name = split(split(l[3..], "(")[0], "[")[0]
+				if !has(bodies, name) { bodies[name] = [] }
+				at := find(l, "{")
+				if at >= 0 { append(bodies[name], split(l[at..], "//")[0]) }
+			} else if l == "}" {
+				name = ""
+			} else if name != "" {
+				append(bodies[name], split(l, "//")[0])
+			}
+		}
+	}
+	assert len(bodies) > 500 && has(bodies, "__free_parts") && has(bodies, "max")
+	found := make(map[str]bool)
+	for caller, body in bodies {
+		if !starts_with(caller, "__") { continue }
+		for l in body {
+			start := -1
+			for i, c in l {
+				if in_name(c) {
+					if start < 0 { start = i }
+					continue
+				}
+				if start >= 0 && c == '(' {
+					called := l[start..i]
+					if !starts_with(called, "__") && has(bodies, called) { found["${caller}:${called}"] = true }
+				}
+				start = -1
+			}
+		}
+	}
+	known := words(ORDINARY)
+	used := make([]str, 0)
+	fresh := make([]str, 0)
+	for pair in keys(found) {
+		called := split(pair, ":")[1]
+		if contains(known, called) { append(used, called) } else if contains(known, pair) { append(used, pair) } else { append(fresh, pair) }
+	}
+	if len(fresh) > 0 { println("is every object whole where these call an ordinary function? then add them to ORDINARY:", fresh) }
+	for k in known { if !contains(used, k) { println("not needed in ORDINARY any more: ${k}") } }
+	assert len(fresh) == 0
+	assert all(known, k => contains(used, k))
+}

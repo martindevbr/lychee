@@ -1,0 +1,85 @@
+// How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a
+// change of the compiler can make its functions need more. These tests run with 128 bytes less of each limit and a
+// library that says when a stack really ends in the middle. When they fail, raise the limits. From the root:
+//   lychee test compiler/chip_stack_tests.lych
+
+import "std/fs"
+import "check"
+import "chip_sim"
+import "commands"
+import "load"
+import "lower"
+import "syntax"
+
+// Runs for both systems may share the working directory.
+fn dir() str { return "target/chip-stack-std-${os_name()}" }
+
+// Exactly one place, so that a change of the library is noticed here.
+fn swap(path str, old str, new str) ! {
+	text := read_file(path)?
+	if len(split(text, old)) != 2 { fail "${path} has not exactly one ${old}" }
+	write_file(path, replace(text, old, new))?
+}
+
+// A copy of the library with these limits, which prints MIDDLE when a stack ends inside the heap.
+fn library(heap int, freed int, held int) ! {
+	if is_dir(dir()) { delete_tree(dir())? }
+	make_dir(dir())?
+	for f in list_dir("std")? {
+		if !is_dir("std/${f}") { write_file("${dir()}/${f}", read_file("std/${f}")?)? }
+	}
+	at := "${dir()}/os_chip_heap.lych"
+	swap(at, "const __HEAP_STACK = 512\n", "const __HEAP_STACK = ${heap}\n")?
+	swap(at, "const __FREE_STACK = 896\n", "const __FREE_STACK = ${freed}\n")?
+	swap(at, "const __HELD_STACK = 704\n", "const __HELD_STACK = ${held}\n")?
+	swap(at, "\tb := __heap_take(__class(n) & 255)\n", "\t__middle = 1\n\tb := __heap_take(__class(n) & 255)\n")?
+	swap(at, "\t// It is no longer a free one.\n", "\t__middle = 0\n")?
+	swap(at, "\tb := (p - 8) & 4294967295\n\tc := __ldb(p - 1)\n", "\tb := (p - 8) & 4294967295\n\tc := __ldb(p - 1)\n\t__middle = 1\n")?
+	swap(at, "\t__heap_put(b, c, size)\n}\n\n// Without the short ways", "\t__heap_put(b, c, size)\n\t__middle = 0\n}\n\nglobal __middle int\n\n// Without the short ways")?
+	causes := {"c3": 3, "s3": 64}
+	for board, cause in causes {
+		swap("${dir()}/os_chip_${board}.lych", "\twhole := __stack_whole(pc)\n", "\twhole := __stack_whole(pc)\n\tif cause == ${cause} && (__freeing != 0 || __middle != 0) { __serial_text(\"MIDDLE\\n\") }\n\t__middle = 0\n")?
+	}
+}
+
+// What the program prints on a chip, with that library.
+fn output(src str, s3 bool) !str {
+	mode := load.BUILD + load.CHIP
+	if s3 { mode += load.S3 }
+	r := load.load_source("test.lych", src, mode, dir())
+	if len(r.diags) > 0 { fail syntax.diag_text(r.diags[0]) }
+	checked := check.check(r.prog)
+	if len(checked.diags) > 0 { fail syntax.diag_text(checked.diags[0]) }
+	cx := lower.new(checked.prog)
+	img := commands.chip_image(cx, lower.program(cx), [], "")
+	if s3 {
+		x := commands.xtensa_machine(img)
+		chip_sim.xr_run(x, 1000000000)
+		return str(x.m.out)
+	}
+	m := chip_sim.rm_new(img.bytes, img.heap_hi - chip_sim.RM_RAM)
+	chip_sim.rm_run(m, 1000000000)
+	return str(m.out)
+}
+
+fn programs() ![]str {
+	nests := read_file("tests/tools/chip_free_near_stack_end.lych")?
+	return [read_file("tests/tools/chip_stack_end_in_heap.lych")?, nests, replace(nests, "405 + i * 7", "412 + i * 9")]
+}
+
+test "with 128 bytes less of each limit no stack ends inside the heap" {
+	library(384, 768, 576)?
+	for src in programs()? {
+		for s3 in [false, true] { assert output(src, s3)? == "fine\n" }
+	}
+}
+
+// So that the test above cannot pass because it sees nothing.
+test "with limits that are too low a stack does end inside the heap" {
+	library(128, 128, 128)?
+	for s3 in [false, true] {
+		seen := 0
+		for src in programs()? { if contains(output(src, s3)?, "MIDDLE") { seen += 1 } }
+		assert seen >= 2
+	}
+}

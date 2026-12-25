@@ -563,6 +563,33 @@ fn gives_late(out chan int) {
 	send(out, 1)
 }
 
+// The error of waiting for a thread, "" for none.
+fn wait_error(id int) str {
+	why := ""
+	attempt(() => wait(id)) catch e { why = split(e, " at ")[0] }
+	return why
+}
+
+test "wait for a thread twice is an error, and the numbers of others stay right" {
+	out := make(chan int, 100)
+	a := spawn(gives_one, out)
+	b := spawn(gives_one, out)
+	wait(a)
+	assert ends_with(wait_error(a), "is not a running thread started here")
+	wait(b)
+	assert ends_with(wait_error(b), "is not a running thread started here")
+	assert ends_with(wait_error(b + 1000), "is not a running thread started here")
+	// Always the one before the last, so that one still runs at the end of the list.
+	before := spawn(gives_one, out)
+	for _ in 0..500 {
+		next := spawn(gives_one, out)
+		wait(before)
+		recv(out, 20000)?
+		before = next
+	}
+	wait(before)
+}
+
 test "threads that end without wait leave their ids valid" {
 	out := make(chan int, 4)
 	first := spawn(gives_one, out)
