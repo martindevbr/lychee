@@ -106,7 +106,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
-| load/pkg | 590 | Packages: libraries kept in git repositories |
+| load/pkg | 600 | Packages: libraries kept in git repositories |
 | load/std_files | 290 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |

@@ -16,6 +16,7 @@ Faster and lighter:
 Corrected:
 
 - With `LYCHEE_INTERP=1` a program could end with "out of memory" although half of its memory had been given back: regions beside each other are now joined.
+- `lychee add` wrote empty `version` and `lychee` lines into a `lychee.mod` that had none, and the next command refused the file. It now writes only the lines that have a value.
 
 ## 0.41.0
 
