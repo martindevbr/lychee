@@ -32,6 +32,8 @@ fn reachable(cx Cx) []bool {
 	for n in tree.lw_roots() {
 		if has(cx.index, n) { append(r.work, cx.index[n]) }
 	}
+	asked := [cx.index["os_name"] or -1, cx.index["__os_name"] or -1]
+	here := system_name(cx)
 	while len(r.work) > 0 {
 		i := r.work[len(r.work) - 1]
 		remove(r.work, len(r.work) - 1)
@@ -44,6 +46,12 @@ fn reachable(cx Cx) []bool {
 		from := len(r.work)
 		r.listed = false
 		tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
+		if here != "" && any(r.work[from..], x => contains(asked, x)) {
+			only_here(here, cx.prog.funcs[i].body)
+			while len(r.work) > from { pop(r.work) }
+			r.listed = false
+			tree.walk(r, cx.prog.funcs[i].body, (c, s) => { }, reach_expr)
+		}
 		cx.named[i] = r.work[from..]
 		cx.listed[i] = r.listed
 	}

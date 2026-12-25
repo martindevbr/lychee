@@ -80,6 +80,9 @@ fn program(c Ck, prog Program) CheckOut {
 		c.file = s.file
 		if !syntax.type_like(s.name) { error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
 		ftys := map(s.ftys, t => type(c, t))
+		for k, f in s.fields {
+			if contains(s.fields[..k], f) { error(c, s.pos, "E017", "struct '${s.name}' has the field '${f}' twice", "remove or rename one") }
+		}
 		twice := false
 		if len(s.tparams) == 0 {
 			twice = has(c.gstructs, s.name)
@@ -290,6 +293,7 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.funcs, c.new_funcs...)
 	append(out.structs, c.new_structs...)
 	append(out.enums, c.new_enums...)
+	wire_kept(c, prog)
 	if len(c.diags) == 0 { beside(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}
 }

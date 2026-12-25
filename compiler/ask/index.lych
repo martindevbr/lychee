@@ -1,0 +1,352 @@
+// The files below a directory and the definitions in them, found by their tokens: that works for
+// a program with errors and for files that no program reaches.
+
+import "std/fs"
+import "../load"
+import "../paths"
+import "../syntax"
+
+struct Source {
+	// as shown, with `/`
+	path str
+	dir str
+	text str
+	// made when first asked for: no token inside a text, no comment
+	toks []syntax.Tok
+	defs []Def
+	// functions, types, constants and variants: the first definition of each
+	names map[str]int
+	starts []int
+	read bool
+	// does not parse as a whole
+	broken bool
+	// not on the disk yet
+	new bool
+	changed bool
+}
+
+struct Def {
+	// fn, struct, enum, const, test, import or extern
+	kind str
+	// for a test its text, for an import the path
+	name str
+	// the name after `as`
+	alias str
+	// fields or variants
+	members []str
+	// bytes: the comments above, the definition, its end
+	lead int
+	from int
+	end int
+	// its tokens, those inside its texts too
+	first int
+	last int
+}
+
+struct Place {
+	file int
+	def int
+}
+
+struct Project {
+	files []Source
+	// files by load.ld_key
+	index map[str]int
+	// the files of each directory
+	dirs map[str][]int
+}
+
+// Fails above a directory that is no project, such as a whole disk.
+fn open_project(dir str) !Project {
+	p := Project{files: [], index: {}, dirs: {}}
+	_scan(p, dir, {})?
+	return p
+}
+
+// `seen` has the directories by their real paths: a link may lead back.
+fn _scan(p Project, dir str, seen map[str]bool) ! {
+	place := full_path(dir) or dir
+	if has(seen, place) { return }
+	seen[place] = true
+	if len(seen) > 20000 { fail "more than 20,000 directories here: go to the directory of the program" }
+	names := list_dir(dir) or []
+	sort_strs(names)
+	for n in names {
+		if starts_with(n, ".") { continue }
+		path := n
+		if dir != "." { path = paths.px_join(dir, n) }
+		if ends_with(n, ".lych") && !is_dir(path) {
+			add_file(p, path, load.ld_read(path) or "")
+		} else if n != "target" && n != "node_modules" && is_dir(path) {
+			// Those two hold what tools made, not what people wrote.
+			_scan(p, path, seen)?
+		}
+	}
+}
+
+fn add_file(p Project, path str, text str) int {
+	key := load.ld_key(path)
+	if has(p.index, key) { return p.index[key] }
+	p.index[key] = len(p.files)
+	s := Source{path: replace(path, "\\", "/"), text: text, names: {}}
+	s.dir = paths.dir(s.path)
+	append(p.files, s)
+	n := len(p.files) - 1
+	if !has(p.dirs, s.dir) { p.dirs[s.dir] = [] }
+	append(p.dirs[s.dir], n)
+	return n
+}
+
+fn file_of(p Project, path str) int {
+	return p.index[load.ld_key(path)] or -1
+}
+
+// Gives a file another text.
+fn put(s Source, text str) {
+	if s.text == text { return }
+	s.text = text
+	s.changed = true
+	s.read = false
+}
+
+fn _offset(s Source, line int, col int) int {
+	if line - 1 >= len(s.starts) { return len(s.text) }
+	return min(s.starts[line - 1] + col - 1, len(s.text))
+}
+
+fn tok_start(s Source, t syntax.Tok) int {
+	return _offset(s, t.line, t.col)
+}
+
+// The tokens and definitions of a file.
+fn read(s Source) []Def {
+	if s.read { return s.defs }
+	s.read = true
+	s.starts = [0]
+	at := find(s.text, "\n")
+	while at >= 0 {
+		append(s.starts, at + 1)
+		at = find_from(s.text, "\n", at + 1)
+	}
+	diags := []
+	all := syntax.fx_lex(s.text, s.path, diags)
+	s.broken = len(diags) > 0
+	s.toks = []
+	s.defs = []
+	s.names = {}
+	k := 0
+	from := 0
+	while k < len(all) {
+		t := all[k]
+		if !_begins(all, k) {
+			if t.kind != syntax.TK_COMMENT && t.kind != syntax.TK_NL && t.kind != syntax.TK_EOF { s.broken = true }
+			k += 1
+			continue
+		}
+		end := _last(all, k)
+		d := Def{kind: t.text, first: len(s.toks), from: tok_start(s, t), lead: tok_start(s, t)}
+		// Comments right above, without an empty line between.
+		c := k
+		while c > from && all[c - 1].kind == syntax.TK_COMMENT && syntax.own_line(all[c - 1]) && !syntax.blank(all[c]) { c -= 1 }
+		d.lead = tok_start(s, all[c])
+		syntax.flatten(all[k..end + 1], false, s.toks)
+		d.last = len(s.toks)
+		d.end = _end(s, all, end)
+		_name(s, d)
+		append(s.defs, d)
+		k = end + 1
+		from = k
+	}
+	syntax.field_names(s.toks)
+	for i, d in s.defs {
+		if d.kind == "test" || d.kind == "import" { continue }
+		if !has(s.names, d.name) { s.names[d.name] = i }
+		if d.kind != "enum" { continue }
+		for m in d.members {
+			if !has(s.names, m) { s.names[m] = i }
+		}
+	}
+	return s.defs
+}
+
+fn _begins(toks []syntax.Tok, k int) bool {
+	t := toks[k]
+	if t.kind != syntax.TK_KW { return false }
+	return t.text == "fn" || t.text == "struct" || t.text == "enum" || t.text == "const" || t.text == "test" || t.text == "import" || t.text == "extern" || t.text == "global"
+}
+
+// The last token of the definition that starts at k.
+fn _last(toks []syntax.Tok, k int) int {
+	depth := 0
+	i := k
+	while i < len(toks) {
+		t := toks[i]
+		if t.kind == syntax.TK_EOF { return max(k, i - 1) }
+		// A brace is missing: the next definition starts all the same.
+		if i > k && t.col == 1 && _begins(toks, i) { return i - 1 }
+		if t.kind == syntax.TK_NL && depth <= 0 { return max(k, i - 1) }
+		if t.kind == syntax.TK_SYM {
+			if t.text == "(" || t.text == "[" || t.text == "{" { depth += 1 }
+			if t.text == ")" || t.text == "]" || t.text == "}" { depth -= 1 }
+		}
+		i += 1
+	}
+	return i - 1
+}
+
+// The byte after the last token of a definition.
+fn _end(s Source, toks []syntax.Tok, k int) int {
+	t := toks[k]
+	if t.kind == syntax.TK_SYM || t.kind == syntax.TK_IDENT || t.kind == syntax.TK_KW { return tok_start(s, t) + len(t.text) }
+	// A number or a text: up to the comment or the end of the line.
+	line := syntax.end_line(t)
+	end := len(s.text)
+	if line < len(s.starts) { end = s.starts[line] }
+	if k + 1 < len(toks) && toks[k + 1].kind == syntax.TK_COMMENT && toks[k + 1].line == line { end = tok_start(s, toks[k + 1]) }
+	while end > 0 && is_space(s.text[end - 1]) { end -= 1 }
+	return end
+}
+
+fn _raw(t syntax.Tok) str {
+	out := []
+	for x in syntax.tok_parts(t) { append(out, x.raw) }
+	return join(out, "")
+}
+
+fn _name(s Source, d Def) {
+	k := d.first + 1
+	if d.kind == "extern" {
+		while k < d.last && s.toks[k].text != "fn" { k += 1 }
+		k += 1
+	}
+	if k >= d.last { return }
+	t := s.toks[k]
+	if d.kind == "test" || d.kind == "import" {
+		d.name = _raw(t)
+		if d.kind == "import" {
+			alias := d.name
+			if d.last - k >= 3 {
+				d.alias = s.toks[k + 2].text
+			} else if !ends_with(alias, ".lych") && !starts_with(alias, "std/") {
+				d.alias = syntax.package_name(alias)
+			}
+		}
+		return
+	}
+	d.name = t.text
+	d.members = []
+	if d.kind != "struct" && d.kind != "enum" { return }
+	depth := 0
+	for i in k..d.last {
+		x := s.toks[i]
+		if x.kind == syntax.TK_SYM && (x.text == ")" || x.text == "]" || x.text == "}") { depth -= 1 }
+		before := s.toks[i - 1]
+		if depth == 1 && (x.kind == syntax.TK_IDENT || (x.kind == syntax.TK_KW && d.kind == "struct")) && (before.kind == syntax.TK_NL || syntax.is(before, "{") || syntax.is(before, ",")) { append(d.members, x.text) }
+		if x.kind == syntax.TK_SYM && (x.text == "(" || x.text == "[" || x.text == "{") { depth += 1 }
+	}
+}
+
+fn def(p Project, x Place) Def {
+	return p.files[x.file].defs[x.def]
+}
+
+// The source of a definition, with the comments above it if asked for.
+fn source(p Project, x Place, comments bool) str {
+	d := def(p, x)
+	from := d.from
+	if comments { from = d.lead }
+	return replace(p.files[x.file].text[from..d.end], "\r\n", "\n")
+}
+
+// How a definition is written in a request, and in what is said about it.
+fn title(d Def) str {
+	if d.kind == "test" { return "\"${d.name}\"" }
+	return d.name
+}
+
+// The definitions of a name: `late_fee`, `opt.guards` with its directory or file, `"a test"`.
+fn named(p Project, name str) []Place {
+	out := []
+	text := name
+	quoted := starts_with(name, "\"")
+	home := ""
+	if quoted {
+		text = syntax.between(name, "\"")
+	} else if contains(name, ".") {
+		at := find_last(name, ".")
+		home = name[..at]
+		text = name[at + 1..]
+	}
+	if text == "" { return out }
+	for i, s in p.files {
+		if !contains(s.text, text) { continue }
+		if home != "" && !ends_with("/${paths.dir(s.path)}", "/${home}") && !ends_with("/${s.path}", "/${home}.lych") { continue }
+		for k, d in read(s) {
+			if d.name == text && (d.kind == "test") == quoted && d.kind != "import" { append(out, Place{file: i, def: k}) }
+		}
+	}
+	return out
+}
+
+// ---- which definition a name in a file means ----
+
+fn _in_file(p Project, file int, name str) int {
+	s := p.files[file]
+	if !s.read && !contains(s.text, name) { return -1 }
+	read(s)
+	return s.names[name] or -1
+}
+
+fn _in_dir(p Project, dir str, name str, but int) ?Place {
+	for i in (p.dirs[dir] or []) {
+		if i == but { continue }
+		k := _in_file(p, i, name)
+		if k >= 0 && !_program(p.files[i]) { return Place{file: i, def: k} }
+	}
+	return none
+}
+
+fn target(s Source, import_path str) str {
+	return load.ld_clean(paths.px_join(paths.dir(s.path), import_path))
+}
+
+// The names that `file` passes on: its own, and those of the files it imports without `as`.
+fn _passed(p Project, file int, name str, seen []int) ?Place {
+	if contains(seen, file) { return none }
+	append(seen, file)
+	k := _in_file(p, file, name)
+	if k >= 0 { return Place{file: file, def: k} }
+	s := p.files[file]
+	for d in read(s) {
+		if d.kind != "import" || d.alias != "" || starts_with(d.name, "std/") { continue }
+		g := file_of(p, paths.source_path(target(s, d.name)))
+		if g >= 0 {
+			if x := _passed(p, g, name, seen) { return x }
+		}
+	}
+	return none
+}
+
+// The definition that `name`, or `alias.name`, means in a file, if it is one of the project.
+fn resolve(p Project, file int, alias str, name str) ?Place {
+	s := p.files[file]
+	if alias != "" {
+		for d in read(s) {
+			if d.kind != "import" || d.alias != alias { continue }
+			to := target(s, d.name)
+			g := file_of(p, paths.source_path(to))
+			if g >= 0 { return _passed(p, g, name, []) }
+			return _in_dir(p, to, name, -1)
+		}
+		return none
+	}
+	if x := _passed(p, file, name, []) { return x }
+	if starts_with(s.path, "std/") || contains(s.path, "/std/") || !_program(s) { return _in_dir(p, s.dir, name, file) }
+	return none
+}
+
+fn _program(s Source) bool {
+	if !s.read && !contains(s.text, "main") { return false }
+	read(s)
+	return has(s.names, "main")
+}

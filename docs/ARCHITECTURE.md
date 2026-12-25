@@ -9,7 +9,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | `compiler/` | the compiler, written in Lychee; it builds itself |
 | `std/` | the standard library, in Lychee. The compiler carries it inside |
 | `tests/` | one test file per subject, run with `lychee test`; `tests/tools/` compares compilers, or one with `tests/recorded/`, and fuzzes; `tests/lsp`, `tests/mcp`, `tests/install` test those commands |
-| `docs/` | one document per subject; `docs/bench`, `docs/tokens`, `docs/problems` and `docs/trials` hold the programs that the measurements ran |
+| `docs/` | one document per subject; `docs/bench`, `docs/tokens`, `docs/problems` and `docs/trials` hold the Lychee programs that the measurements ran; those in other languages are in [lychee-comparisons](https://github.com/martindevbr/lychee-comparisons) |
 | `site/` | the website, and the program in Lychee that builds it: `lychee run site/build.lych` |
 | `editors/`, `templates/`, `examples/` | the editor extensions, the projects of `lychee new`, example programs |
 | `SPEC.md`, `docs/REFERENCE.md` | what `lychee spec` and `lychee spec full` print: both are part of the compiler |
@@ -26,7 +26,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | Linux on ARM64 | `compiler/arm64`, `std/os_linux_arm64`; [ARM64.md](ARM64.md) |
 | microcontrollers | `compiler/riscv`, `compiler/xtensa`, `std/os_chip*`, `std/chip`; [BACKEND.md](BACKEND.md#risc-v-for-chips) and [EMBEDDED.md](EMBEDDED.md) |
 | the executable file | `compiler/native/pe`, `compiler/native/elf` |
-| a command | `compiler/commands/commands`, and its own file there or in `compiler/server`: `lsp*`, `mcp`, `doc`, `summary`; `compiler/load/pkg` for `add` and `get` |
+| a command | `compiler/commands/commands`, and its own file there or in `compiler/server`: `lsp*`, `mcp`, `doc`, `summary`; `compiler/load/pkg` for `add` and `get`; `compiler/ask` for `context` and `edit`, whose page [EDITING.md](EDITING.md) is what `lychee spec edit` prints |
 | imports, packages, which names a file sees | `compiler/load` |
 
 What the commands print is recorded in `tests/recorded/`: after a change of a message, `compare_cli.lych --record` or `compare_lsp.lych --record`, and read the diff. The compiler is built by the release pinned in `tools/seed.json`, so `compiler/` uses only what that one understands.
@@ -40,6 +40,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `paths` | paths, directories, the encoding of text |
 | `syntax` | text to tokens to the syntax tree (`ast`), the way back (`printer`), messages (`fixes`) |
 | `tree` | the types and the typed tree that the checker makes |
+| `shape` | the types of std/wire as a text: whether two versions fit, and values turned from one into the other; `tools/gen_wire.lych` makes std/wire_shape from it |
 | `check` | names and types; sugar becomes calls of the library |
 | `load` | which files a program has: imports, packages, `lychee.mod`, the library inside the compiler; what each target has (`target`) |
 | `ir` | the intermediate form, and in it the programs for vectors |
@@ -52,6 +53,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `arm64_sim`, `chip_sim` | the simulators. They use no other package, so an error of an encoder is not repeated in them |
 | `interp` | runs the optimized form, and checks memory |
 | `server` | what answers questions about a program: the language server, `mcp`, `doc`, `summary` |
+| `ask` | `context` and `edit`: definitions found, changed and renamed by name, over all files of a directory |
 | `commands` | the words after `lychee`, and the way of a program through all this |
 
 In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playground`, `arm_run`) and the tests, with what only they use (`check_cases`, `opt_make`).

@@ -9,7 +9,7 @@ Programs for ARM64 are made with `--target linux-arm64`; [ARM64.md](ARM64.md) ha
 - The whole language and the core library, with reference counting and the leak report of `lychee test`.
 - The whole standard library, with the same functions and the same error messages, https included.
 - `run`, `run_input`, `start`, `wait_proc`, `kill` and `exe_path`, and std/proc.
-- `lychee profile`, on x86-64.
+- `lychee profile` and [`--record`](RECORDING.md), on x86-64.
 - `args()`, `read_line()`, `env()`, `time_ms()`, `unix_time()`, `sleep()`, `random()`, `exit()`.
 - Runtime traps with the file and line, and the same exit codes (1 for an error out of `main` or a failed test, 2 for a trap, 4 when the system gives no memory).
 
@@ -52,7 +52,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 
 ## What differs from Windows
 
-- `extern "x.dll" fn ...` cannot work. A program that calls such a function gets error `E051` when built or checked for Linux. A declaration that is never called is accepted.
+- `extern "x.dll" fn ...` cannot work. A program that calls such a function gets error `E051` when built or checked for Linux. A declaration that is never called is accepted, and so is a call that only another system reaches: `if os_name() == "windows" { ... }`.
 - The Windows functions that the prelude declares for its own use (`GetStdHandle`, `WriteFile`, `ExitProcess`, `VirtualAlloc`, `GetFileType`) do not exist in a Linux build. Calling one is an unknown function there.
 - `env(name)` is case sensitive, like the system. A variable that is set to the empty string returns `""`; on Windows it returns `none`.
 - `args()` receives the arguments exactly as the kernel passes them. On Windows they are split from the command line by spaces and double quotes.

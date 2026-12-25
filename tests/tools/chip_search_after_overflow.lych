@@ -1,0 +1,20 @@
+// A stack that ends in ordinary calls leaves all objects whole, so rings are collected after it as before. It must end
+// with "rings fine".
+
+struct R { me ?R  xs []int }
+
+fn deep(n int) int { return deep(n + 1) + n }
+
+fn main() {
+	keep := make([][]int, 0)
+	for i in 0..60 { append(keep, make([]int, 40, i)) }
+	caught := 0
+	for i in 0..4000 {
+		r := R{xs: make([]int, 40)}
+		r.me = r
+		if i % 200 == 0 { attempt(() => { println(deep(i)) }) catch e { caught += 1 } }
+	}
+	bad := 0
+	for i, xs in keep { for v in xs { if v != i { bad += 1 } } }
+	println("caught ${caught} bad ${bad} rings fine")
+}

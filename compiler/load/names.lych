@@ -20,8 +20,8 @@ fn note_def(files_of map[str][]int, n str, f int) {
 // has the name of one of the library, whose code keeps using its own.
 fn rename(l Loader, files_of map[str][]int, n str, f int) str {
 	if has(l.library, n) { return "${n}@${number(l, f)}" }
-	// Without a file, `embed` and `error_of` are the calls that the compiler answers.
-	if n == "embed" || n == "error_of" || (f != l.main_file && (len(files_of[check.written(n)]) > 1 || check.is_foreign(n))) { return "${n}@${number(l, f)}" }
+	// Without a file, these are the calls that the compiler answers.
+	if check.answered(n) || (f != l.main_file && len(files_of[check.written(n)]) > 1) { return "${n}@${number(l, f)}" }
 	return n
 }
 

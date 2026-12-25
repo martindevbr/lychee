@@ -42,6 +42,10 @@ fn vm_host_end(vm Vm) {
 // must be made again.
 fn system(vm Vm, w []int, d int) bool {
 	th := vm_me(vm)
+	if r := vm.repeat {
+		repeat_call(vm, r, w, d)
+		return true
+	}
 	if !vm.check {
 		give(th, d, syscall(vm, w))
 		return true

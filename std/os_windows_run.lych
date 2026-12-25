@@ -3,24 +3,23 @@
 extern "kernel32.dll" "CreatePipe" fn __create_pipe(r ptr, w ptr, sa ptr, size int) int
 extern "kernel32.dll" "SetHandleInformation" fn __set_hinfo(h int, mask int, flags int) int
 extern "kernel32.dll" "CreateProcessW" fn __create_process(app int, cmd int, pa int, ta int, inherit int, flags int, env int, dir int, si ptr, pi ptr) int
-extern "kernel32.dll" "GetSystemDirectoryA" fn __system_dir(buf ptr, n int) i32
+extern "kernel32.dll" "GetSystemDirectoryW" fn __system_dir(buf ptr, n int) i32
 extern "kernel32.dll" "PeekNamedPipe" fn __peek_pipe(h int, buf int, n int, got int, avail ptr, left int) int
 extern "kernel32.dll" "WaitForSingleObject" fn __wait_one(h int, ms int) i32
 extern "kernel32.dll" "GetExitCodeProcess" fn __exit_code(h int, code ptr) int
 extern "kernel32.dll" "ResumeThread" fn __resume(h int) i32
-extern "kernel32.dll" "CreateJobObjectA" fn __create_job(sa int, name int) int
+extern "kernel32.dll" "CreateJobObjectW" fn __create_job(sa int, name int) int
 extern "kernel32.dll" "AssignProcessToJobObject" fn __job_assign(job int, proc int) int
 extern "kernel32.dll" "TerminateJobObject" fn __job_kill(job int, code int) int
 extern "kernel32.dll" "SetInformationJobObject" fn __job_limit(job int, class int, info ptr, n int) int
 extern "kernel32.dll" "QueryInformationJobObject" fn __job_query(job int, class int, info ptr, n int, got int) int
 extern "kernel32.dll" "GetEnvironmentStringsW" fn __environ() int
 extern "kernel32.dll" "FreeEnvironmentStringsW" fn __environ_free(p int) int
-extern "kernel32.dll" "GetModuleFileNameA" fn __module_name(m int, buf ptr, n int) int
+extern "kernel32.dll" "GetModuleFileNameW" fn __module_name(m int, buf ptr, n int) int
 
 fn __system32() str {
 	buf := make([]byte, 1024)
-	n := __system_dir(buf, 1024)
-	return str(buf)[..n]
+	return __from_utf16(__buf(__addr(buf)), __system_dir(buf, 512))
 }
 
 // The shell, by its full path: a file of that name in the current directory is not it.
@@ -31,7 +30,7 @@ fn __shell() str {
 // Whether there is a file at path. Its attributes tell, and not opening it: the programs of the
 // Store are links that cannot be opened.
 fn __is_program(path str) bool {
-	a := __attributes(path)
+	a := __attributes(__wide_text(path))
 	return a != -1 && a & 16 == 0
 }
 
@@ -155,13 +154,6 @@ fn __command_line(parts []str) []str {
 	return [file, str(out)]
 }
 
-// A text in UTF-16 with a zero at the end.
-fn __wide_text(s str) []byte {
-	out := make([]byte, len(s) * 2 + 2)
-	if len(s) > 0 { __to_wide(65001, 0, __buf(__addr(s)), len(s), __buf(__addr(out)), len(s)) }
-	return out
-}
-
 // The shell with a command line: "" as the program, and the line as it is.
 fn __os_shell(cmd str) []str {
 	return ["", "cmd.exe /d /s /c \"${cmd}\""]
@@ -172,11 +164,11 @@ fn __os_shell_code(code int) int {
 	return code & 0xFFFFFFFF
 }
 
-extern "kernel32.dll" "SetEnvironmentVariableA" fn __set_variable(name ptr, value ptr) i32
+extern "kernel32.dll" "SetEnvironmentVariableW" fn __set_variable(name ptr, value ptr) i32
 
 // Sets a variable of this program's environment, which the programs it starts inherit.
 fn __os_setenv(name str, value str) {
-	__set_variable(name, value)
+	__set_variable(__wide_text(name), __wide_text(value))
 }
 
 // The environment of this program with the variables of env ("NAME=value") added or
@@ -225,7 +217,7 @@ fn __file_for_child(path str, how int) int {
 	sa := [24, 0, 1]
 	access := 0xC0000000
 	if how == 2 { access = 0x40000000 }
-	return __create_file(path, access, 3, __buf(__addr(sa)), how, 128, 0)
+	return __create_file(__wide_text(path), access, 3, __buf(__addr(sa)), how, 128, 0)
 }
 
 // Starts a program and its arguments, or the shell (see __os_shell), in a directory ("" is this
@@ -528,7 +520,6 @@ fn __job_ids(job int) []int {
 
 // Path of this program's executable file.
 fn __os_exe() str {
-	buf := make([]byte, 1024)
-	n := __module_name(0, buf, 1024)
-	return str(buf)[..n]
+	buf := make([]byte, 2048)
+	return __from_utf16(__buf(__addr(buf)), __module_name(0, buf, 1024))
 }

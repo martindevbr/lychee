@@ -5,7 +5,8 @@
 // Addresses of the image and the memory, for RX_IMAGE.
 const RA_DATA = 0
 const RA_GLOBALS_END = 1
-const RA_HEAP_END = 2
+// the end of the memory, where the report of a trap has its stack
+const RA_MEMORY_END = 2
 const RA_TYPES = 3
 const RA_IMAGE = 4
 const RA_CODE = 5
@@ -14,6 +15,7 @@ const RA_MESSAGES = 7
 const RA_EXCEPTION = 8
 // the first address above the stack, where it is not that of the globals
 const RA_STACK_END = 9
+const RA_HEAP_END = 10
 
 struct Stub {
 	code []Inst
@@ -149,8 +151,8 @@ fn halt(s Stub) {
 	append(s.code, Inst{op: J, x: 9})
 }
 
-// The processor comes here on an exception. Nothing goes on after the report, so the stack for
-// it is the end of the heap. In a program that cannot fault it only stops.
+// The processor comes here on an exception. The report has its stack at the end of the memory, which the heap leaves
+// to it where the program can go on afterwards (aside). In a program that cannot fault it only stops.
 fn exception(report int, calm bool) Stub {
 	s := new(0)
 	if calm {
@@ -162,7 +164,7 @@ fn exception(report int, calm bool) Stub {
 	ru_op(s, MV, 12, 2, 0)
 	csr_get(s, 13, 0x341)
 	ru_op(s, MV, 14, 1, 0)
-	address(s, 2, RA_HEAP_END)
+	address(s, 2, RA_MEMORY_END)
 	ru_call(s, report)
 	return s
 }

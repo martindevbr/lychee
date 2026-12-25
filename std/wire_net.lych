@@ -1,0 +1,18 @@
+// Part of std/wire: a connection to a server, outside of a browser.
+
+import "std/ws"
+
+// Connects to a program that offers functions with wire_serve or wire_accept: ws://host:port/path, or wss:// for
+// one with TLS, whose certificate is checked.
+fn wire_connect(url str) !Wire {
+	ws := ws_connect(url)?
+	ws.max = WIRE_MAX + 64
+	return __wire_new(fn(m str) ! { ws_send_binary(ws, m)? }, fn(ms int) !str {
+		if ms == 0 { ms = 1 }
+		ws.timeout = max(ms, 0)
+		return ws_read(ws) catch e {
+			if e == __WS_IDLE { fail "timeout" }
+			fail e
+		}
+	}, () => ws_messages(ws), () => ws_close(ws, 1000, ""))
+}

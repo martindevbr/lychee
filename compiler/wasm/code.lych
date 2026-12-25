@@ -124,6 +124,10 @@ fn wm_params(s WmShape) []int {
 fn static(g Gen, id int) int {
 	if g.static_at[id] >= 0 { return g.static_at[id] }
 	st := g.p.cx.statics
+	if st.kinds[id] == lower.LS_ITEMS {
+		g.static_at[id] = static(g, st.nums[id]) + 24
+		return g.static_at[id]
+	}
 	if st.kinds[id] == lower.LS_LIST && st.tables[st.nums[id]].refs {
 		for w in st.tables[st.nums[id]].words { static(g, w) }
 	}

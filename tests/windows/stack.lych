@@ -1,0 +1,77 @@
+// The end of the stack is noticed whatever the frames on it are like: far smaller and far larger than a page and than
+// what a thread has at first, on the main thread and on others, and in functions that a DLL calls. Windows only.
+import "std/fs"
+
+// Values that a function keeps over a call; its frame has 8 bytes for each, and 4096 are a page.
+const KEPT = [2, 300, 505, 508, 509, 510, 511, 512, 513, 1023, 1534, 2100, 4200]
+
+const REST = "extern \"msvcrt.dll\" \"qsort\" fn qsort(p ptr, n int, size int, f fn(int, int) int)
+
+fn by_size(a int, b int) int { return go(1, 7919, 5) & 1 }
+
+// An odd `a` always takes the same function, an even one a mixture, and some go through the DLL.
+fn go(n int, a int, x int) int {
+	k := ((n * 1103515245 + a) >> 7) & 1023
+	if a & 1 == 1 { k = a >> 1 }
+	if a & 7 == 6 && n % 40 == 39 {
+		xs := [3, 1, 2]
+		qsort(xs, 3, 8, by_size)
+	}
+	return pick(k, n, a, x)
+}
+
+fn pad(d int, a int) int {
+	if d > 0 { return pad(d - 1, a) + 1 }
+	return go(0, a, 3)
+}
+
+fn often(a int, d int, out chan str) {
+	for i in 0..3 {
+		attempt(() => { println(pad(d + i, a)) }) catch e { send(out, split(e, \" in \")[0]) }
+	}
+}
+
+fn main() {
+	xs := map(args(), s => parse_int(s) or 0)
+	if xs[0] == 0 { println(pad(xs[2], xs[1])) }
+	out := make(chan str, 3)
+	if xs[0] == 1 { often(xs[1], xs[2], out) } else { wait(spawn(often, xs[1], xs[2], out)) }
+	for _ in 0..3 { println(recv(out) or \"nothing\") }
+}
+"
+
+fn program() str {
+	out := make([]byte, 0)
+	pick := make([]byte, 0)
+	for i, kept in KEPT {
+		push(out, "fn f${i}(n int, a int, x int) int {\n")
+		for j in 0..kept { push(out, "\tv${j} := x ^ ${j * 7 + 1}\n") }
+		push(out, "\tr := go(n + 1, a, x)\n")
+		for j in 0..kept { push(out, "\tr = r ^ v${j}\n") }
+		push(out, "\treturn r\n}\n\n")
+		push(pick, "\tif k % ${len(KEPT)} == ${i} { return f${i}(n, a, x) }\n")
+	}
+	return "${str(out)}fn pick(k int, n int, a int, x int) int {\n${str(pick)}\treturn n\n}\n\n${REST}"
+}
+
+test "each stack overflow is noticed, whatever the frames are like" {
+	dir := make_temp_dir()?
+	write_file("${dir}/p.lych", program())?
+	made := "${dir}/p.exe"
+	built := run(["target/release/lychee.exe", "build", "${dir}/p.lych", "-o", made])?
+	assert built.err == "" && built.code == 0
+	tries := map(KEPT, _ => 0)
+	for i, _ in tries { tries[i] = 2 * i + 1 }
+	for i in 0..12 { append(tries, 2 * random(500000)) }
+	append(tries, 6)
+	append(tries, 14)
+	for a in tries {
+		for how in 0..3 {
+			r := run([made, str(how), str(a), str(random(200))])?
+			// Not caught, or inside a function that the DLL called: a report and the end.
+			ended := r.code == 2 && starts_with(r.err, "trap: stack overflow in ")
+			if how == 0 || a & 7 == 6 { assert ended || (how > 0 && r.out == repeat("trap: stack overflow\n", 3)) } else { assert r.code == 0 && r.out == repeat("trap: stack overflow\n", 3) }
+		}
+	}
+	delete_tree(dir)?
+}

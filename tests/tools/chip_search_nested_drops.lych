@@ -1,0 +1,36 @@
+// A search for rings that begins with some 4 KB of stack left and frees nested lists. The stack must not end in it, for
+// then no ring of the program is collected any more. It must end with "done 0".
+
+struct T { v int  kids []T  up ?T }
+
+fn plain(d int) T {
+	t := T{v: d}
+	for _ in 0..d { t = T{v: 1, kids: [t]} }
+	return t
+}
+
+// Garbage: a ring that holds nested lists, 18 deep.
+fn ring() {
+	t := T{v: 1}
+	t.up = t
+	append(t.kids, plain(18))
+}
+
+fn dive(d int) int {
+	if d == 0 {
+		for _ in 0..40 { ring() }
+		return 1
+	}
+	return dive(d - 1) + 1
+}
+
+fn main() {
+	keep := make([][]int, 0)
+	for i in 0..100 { append(keep, make([]int, 20, i)) }
+	bad := 0
+	for i in 0..60 {
+		dive(750)
+		for k, ys in keep { for v in ys { if v != k { bad += 1 } } }
+	}
+	println("done ${bad}")
+}

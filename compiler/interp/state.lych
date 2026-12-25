@@ -62,6 +62,11 @@ struct Thread {
 	// checking mode: the last thing it did was a system call that has to wait, and since when
 	blocked bool
 	since int
+	// repeating a recording: what it waits for (repeat.lych), the system call that it made, and the
+	// register for the answer
+	pend int
+	asks []int
+	into int
 	// which registers hold secrets, once the program has marked some
 	secret []byte
 }
@@ -104,6 +109,8 @@ struct Vm {
 	shadow Shadow
 	host Host
 	secrets Secrets
+	// the recording that this run repeats
+	repeat ?Repeat
 }
 
 // ---- memory ----

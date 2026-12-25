@@ -1,10 +1,10 @@
 // Writes a static Linux x86-64 executable (ELF64) directly, without a linker.
 //
-// Layout: headers and code in one read+execute segment, then the data (literals and tables) and
-// the memory that starts as zeros (globals) in a read+write segment. A program without data
-// that changes has its constants behind the code, and without globals no second segment. The
-// file is packed: the data follows the code at once, and its address is one page further so
-// that both keep the same offset inside a page, which is what the kernel requires to map them.
+// Layout: headers and code in one read+execute segment, the constants in one that can only be read,
+// then the data (literals) and the memory that starts as zeros (globals) in a read+write segment. A
+// program without data that changes has its constants behind the code, and without globals no second
+// segment. The file is packed: each segment follows the one before at once, and its address is one page
+// further so that both keep the same offset inside a page, which is what the kernel requires to map them.
 // There is no libc and no dynamic section. The file is position independent and the kernel
 // loads it at a random address: the code reaches the data relative to rip, and the words of
 // the data that hold an address (string literals, function values) are corrected by a few
@@ -69,22 +69,27 @@ fn el_build(p Output) []byte {
 	apart := len(data) > 0
 	segments := 2
 	if apart || p.zeros > 0 { segments = 3 }
+	if apart { segments = 4 }
 	text_off := text_at(segments, len(code))
 	// The code, the relocating stub with one 32-bit word per address, then the data.
 	start := text_off + len(code)
 	words := len(p.data_at) + len(p.code_at)
 	size := len(code)
 	if words > 0 { size += EL_STUB + 4 * words }
-	data_off := (text_off + size + 7) / 8 * 8
-	data_addr := data_off + EL_PAGE
-	const_addr := data_off
+	const_off := (text_off + size + 7) / 8 * 8
+	const_addr := const_off
+	data_off := const_off + len(p.consts)
+	data_addr := data_off
 	if apart {
-		while len(data) % 8 != 0 { append(data, 0) }
-		const_addr = data_addr + len(data)
+		if len(p.consts) == 0 { xm_zeros(p.consts, 8) }
+		align_bytes(p.consts)
+		const_addr = const_off + EL_PAGE
+		data_off = const_off + len(p.consts)
+		data_addr = data_off + 2 * EL_PAGE
 	}
-	zero_off := data_off + len(data) + len(p.consts)
-	zero_addr := (zero_off + EL_PAGE + 7) / 8 * 8
-	for k, at in p.data_at { put(data, at, data_addr + p.data_to[k], 8) }
+	zero_addr := (data_off + len(data) + EL_PAGE + 7) / 8 * 8
+	if apart { zero_addr += EL_PAGE }
+	for k, at in p.data_at { put(data, at, word_to(p.data_to[k], data_addr, const_addr), 8) }
 	for k, at in p.code_at { put(data, at, text_off + p.code_to[k], 8) }
 	for k, at in p.fix_at {
 		assert p.fix_kind[k] != IAT
@@ -99,7 +104,7 @@ fn el_build(p Output) []byte {
 		for at in p.code_at { le(code, data_addr + at, 4) }
 	}
 	if len(data) + len(p.consts) > 0 {
-		while len(code) < data_off - text_off { append(code, 0xCC) }
+		while len(code) < const_off - text_off { append(code, 0xCC) }
 	}
 
 	h := make([]byte, text_off)
@@ -116,14 +121,15 @@ fn el_build(p Output) []byte {
 	put(h, 56, segments, 2)
 	put(h, 58, 64, 2)
 	push(h, str(code))
-	push(h, str(data))
 	push(h, str(p.consts))
-	// Loaded segments: read+execute from the start of the file, then read+write.
+	push(h, str(data))
+	// Loaded segments: read+execute from the start of the file, then read, then read+write.
 	text_end := len(h)
-	if apart { text_end = data_off }
+	if apart { text_end = const_off }
 	segment(h, 0, 1, 5, 0, 0, text_end, text_end, EL_PAGE)
 	if apart {
-		segment(h, 1, 1, 6, data_off, data_addr, len(h) - data_off, zero_addr + p.zeros - data_addr, EL_PAGE)
+		segment(h, 1, 1, 4, const_off, const_addr, len(p.consts), len(p.consts), EL_PAGE)
+		segment(h, 2, 1, 6, data_off, data_addr, len(h) - data_off, zero_addr + p.zeros - data_addr, EL_PAGE)
 	} else if segments == 3 {
 		// Only memory: it takes nothing from the file.
 		at := zero_addr & (EL_PAGE - 1)

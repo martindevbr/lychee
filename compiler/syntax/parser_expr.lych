@@ -13,7 +13,9 @@ fn expr(p Parser) !Expr {
 			d := bin(p, 0)?
 			e = node(p, t, ExOr(e, d))
 		} else if eat_kw(p, "catch") {
-			name := ident(p)?
+			// `catch { ... }` without a name is `catch _ { ... }`.
+			name := "_"
+			if !at_sym(p, '{') { name = ident(p)? }
 			body := block(p)?
 			e = node(p, t, ExCatch(e, name, body))
 		} else {

@@ -1,0 +1,128 @@
+// Messages of std/wire as a person reads them: `lychee wire read`.
+
+import "std/json"
+import "std/math"
+
+const _LONGEST = 60
+
+// A value of type t as a program would write it, with long texts and lists cut.
+fn _value(s Shape, t Ty, b Bytes, depth int) !str {
+	_deep(depth)?
+	match t.k {
+		'i' { return str(_int(b)?) }
+		'f' {
+			z := 0
+			for i, c in bytes(_take(b, 8)?) { z = z | int(c) << (i * 8) }
+			return str(float_from_bits(z))
+		}
+		'b' { return str(_flag(b)?) }
+		'y' { return str(int(_take(b, 1)?[0])) }
+		's' { return _cut(_take(b, _count(b)?)?) }
+		'o' {
+			if !_flag(b)? { return "none" }
+			return _value(s, t.of[0], b, depth + 1)
+		}
+		'l' | 'm' | 'n' {
+			n := _count(b)?
+			if t.k == LIST && t.of[0].k == BYTE {
+				_take(b, n)?
+				return "[${n} bytes]"
+			}
+			parts := make([]str, 0)
+			for i in 0..n {
+				key := ""
+				if t.k == MAP { key = "${_cut(_take(b, _count(b)?)?)}: " }
+				if t.k == IMAP { key = "${_int(b)?}: " }
+				v := _value(s, t.of[0], b, depth + 1)?
+				if i < 10 { append(parts, key + v) }
+			}
+			if n > 10 { append(parts, "... ${n} in all") }
+			if t.k == LIST { return "[${join(parts, ", ")}]" }
+			return "{${join(parts, ", ")}}"
+		}
+		'S' {
+			d := s.defs[t.name]
+			if d.en {
+				i := _variant(b, d)?
+				if len(d.tys[i]) == 0 { return d.names[i] }
+				return "${d.names[i]}(${_values(s, d.tys[i], b, depth + 1)?})"
+			}
+			parts := make([]str, 0)
+			for i, n in d.names { append(parts, "${n}: ${_value(s, d.tys[i][0], b, depth + 1)?}") }
+			if len(parts) == 0 { _take(b, 1)? }
+			return "${t.name}{${join(parts, ", ")}}"
+		}
+		else { return "" }
+	}
+	return ""
+}
+
+fn _cut(s str) str {
+	if len(s) <= _LONGEST { return json_quote(s) }
+	return "${json_quote(s[.._LONGEST])}... ${len(s)} bytes"
+}
+
+fn _values(s Shape, ts []Ty, b Bytes, depth int) !str {
+	parts := make([]str, 0)
+	for t in ts { append(parts, _value(s, t, b, depth)?) }
+	return join(parts, ", ")
+}
+
+// What a reader of messages has seen of a connection.
+struct Watch { s Shape  calls map[int]int }
+
+// One message after the greetings, without its line's end.
+fn message_text(w Watch, m str) !str {
+	b := Bytes{data: m, at: 1}
+	if m == "" { fail "an empty message" }
+	kind := int(m[0])
+	id := _size(b)?
+	d := w.s.defs[w.s.root]
+	if kind == 1 {
+		f := _size(b)?
+		limit := _size(b)?
+		if f < 0 || f >= len(d.names) { fail "a function that does not exist" }
+		w.calls[id] = f
+		out := "call ${id} ${d.names[f]}("
+		for i, t in _signature(w, f) {
+			if i == len(_signature(w, f)) - 1 { break }
+			if i > 0 { out += ", " }
+			if t.k == FUNC || t.k == CHAN { out += shape_text(t) } else { out += _value(w.s, t, b, 0)? }
+		}
+		out += ")"
+		if limit > 0 { out += " within ${limit} ms" }
+		return out + _rest(b)
+	}
+	f := w.calls[id] or fail "a message for call ${id}, which is not known"
+	of := "${id} ${d.names[f]}"
+	ts := _signature(w, f)
+	if kind == 4 { return "cancel ${of}${_rest(b)}" }
+	if kind == 6 {
+		last := ts[len(ts) - 1]
+		if last.k == NOTHING { return "done ${of}${_rest(b)}" }
+		return "done ${of}: ${_value(w.s, last, b, 0)?}${_rest(b)}"
+	}
+	if kind == 7 { return "failed ${of}: ${_take(b, _count(b)?)?}${_rest(b)}" }
+	slot := _size(b)?
+	if slot < 0 || slot >= len(ts) - 1 { fail "a parameter that does not exist" }
+	if kind == 3 { return "end ${of}, parameter ${slot + 1}${_rest(b)}" }
+	if kind == 5 { return "more ${of}, parameter ${slot + 1}: ${_size(b)?}${_rest(b)}" }
+	if kind != 2 { fail "a message of an unknown kind" }
+	t := ts[slot]
+	items := t.of
+	if t.k == FUNC { items = t.of[..len(t.of) - 1] }
+	return "item ${of}, parameter ${slot + 1}: ${_values(w.s, items, b, 0)?}${_rest(b)}"
+}
+
+fn _rest(b Bytes) str {
+	n := len(b.data) - b.at
+	if n == 0 { return "" }
+	return ", and ${n} bytes too many"
+}
+
+// The parameters of a function and its result.
+fn _signature(w Watch, f int) []Ty {
+	t := w.s.defs[w.s.root].tys[f][0]
+	if t.k == OPT { t = t.of[0] }
+	return t.of
+}

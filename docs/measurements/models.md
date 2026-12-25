@@ -29,7 +29,7 @@ The Lychee programs are about 25% shorter and needed fewer corrections, for a la
 
 The totals of the trials above came from a harness whose own instructions were most of the number, so they hid the difference: they said 8 to 11% more than Python. Measured without them, the difference is much larger.
 
-[docs/trials/sessions/run.py](../trials/sessions/run.py) starts a fresh session of Claude Haiku for each program, with a short system prompt and four tools, and takes the tokens and the cost from the usage that Claude Code reports. The program is then judged by tests that the session never saw. Five tasks (a log report, an expression calculator, orders in JSON, a to-do list in a file, an HTTP API), three sessions each per row, December 2026:
+[docs/trials/sessions/run.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/trials/sessions/run.py) starts a fresh session of Claude Haiku for each program, with a short system prompt and four tools, and takes the tokens and the cost from the usage that Claude Code reports. The program is then judged by tests that the session never saw. Five tasks (a log report, an expression calculator, orders in JSON, a to-do list in a file, an HTTP API), three sessions each per row, December 2026:
 
 | | Python | Lychee, specification of 0.12 | Lychee, specification by module |
 |---|---|---|---|
@@ -56,7 +56,7 @@ Limits of the first table: one small model, small programs, three sessions per t
 
 ## Firmware for the ESP32-S3 by Claude Opus 4.8
 
-24 December 2026, Lychee 0.35.0. Three firmwares, each written three times from nothing in a session of its own by a model that had never seen the language ([embedded.py](../trials/sessions/embedded.py), rows in [embedded.jsonl](../trials/sessions/embedded.jsonl), the programs in [programs](../trials/sessions/programs)). The model had the specification and the simulator, no board, and did not see the tests that judged its program.
+24 December 2026, Lychee 0.35.0. Three firmwares, each written three times from nothing in a session of its own by a model that had never seen the language ([embedded.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/trials/sessions/embedded.py), rows in [embedded.jsonl](../trials/sessions/embedded.jsonl), the programs in [programs](../trials/sessions/programs)). The model had the specification and the simulator, no board, and did not see the tests that judged its program.
 
 | Task | Right | Failed commands | Minutes | Tokens written | US$ at list prices | Program, tokens | Firmware |
 |---|---|---|---|---|---|---|---|

@@ -13,6 +13,9 @@ test "lychee.mod and lychee.lock read back as written" {
 	m := load.parse_manifest(text)?
 	assert m.requires == [load.Require{path: "github.com/a/csv", version: "v1.2.0"}, load.Require{path: "example.com/b/x", version: "v0.3.0", from: "../x"}]
 	assert load.write_manifest(m) == text
+	// Only the lines that the author wrote: an empty `version` could not be read again.
+	bare := "require github.com/a/csv v1.2.0\n"
+	assert load.write_manifest(load.parse_manifest(bare)?) == bare
 	why := ""
 	load.parse_manifest("name x\nrequire a\n") catch e {
 		why = e

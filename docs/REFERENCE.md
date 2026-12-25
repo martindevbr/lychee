@@ -254,7 +254,7 @@ struct RunOptions {                       every field may be left out
 - With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 - For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
 
-`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`.
+`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`. The answer is known when the program is built, so what stands behind it for other systems is left out, after it was checked like the rest: `if os_name() == "windows" { dll_call() }` may be in a program for every system, and so may everything after `if os_name() != "windows" { fail "for Windows only" }`. That goes for `==` and `!=` with a text, with `!`, `&&` and `||` around them, in `if`, `else` and `while` and as a value; not for a name kept in a variable first.
 
 To write to a program and read its output while it runs, to ask how it is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
 
@@ -483,7 +483,7 @@ A program can run functions on several threads at once. Threads share nothing: e
 ```
 spawn(f, a, b) int       runs f(a, b) on a new thread and returns its number; the values are copied
 spawn(f) int             the same for a function without parameters
-wait(t)                  waits until thread t has finished
+wait(t)                  waits until thread t has finished; once for each thread
 make(chan T) chan T      a channel that carries values of type T
 make(chan T, n) chan T   the same with room for n values: send waits while n are waiting
 send(c, value)           puts a copy of value into the channel; does not wait without that n
@@ -529,7 +529,7 @@ fn worker(jobs chan Job, out chan str) {
 ```
 
 - `f` takes nothing and returns anything or nothing: write a literal around the call. An error that `f` returns comes as it is; that of a runtime error starts with `trap: ` and has the trace, as the program would have printed it: `split(e, "\n")[0]` is its first line.
-- It covers indexes, slices, missing keys, division by zero, overflow, `assert` and stack overflow (the last not in WebAssembly). It does not cover `exit`, a lack of memory, a fault inside a DLL, and an error in a function that the system calls, unless `attempt` stands in that function.
+- It covers indexes, slices, missing keys, division by zero, overflow, `assert` and stack overflow (the last not in WebAssembly). It does not cover `exit`, a lack of memory, a fault inside a DLL, and an error in a function that the system calls, unless `attempt` stands in that function. On a chip it covers a lack of memory as well, but with a heap that is completely full it cannot start: an `attempt` around it catches that.
 - **What others see stays as it was at that moment.** A list or struct that `f` was changing is half changed; channels stay open, and nobody who waits for a message is told: send one in the `catch`. A database transaction is rolled back.
 - What `f` held in memory is not freed before the thread ends. Where many attempts fail, run them on threads that end.
 - Without an error it costs some 50 ns.
@@ -737,7 +737,7 @@ This long form describes the canonical language. Since 0.3 the compiler also acc
 | `return f()` where `f` is fallible | `return f()?` |
 | `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` as a whole statement | `xs = append(xs, v)` and so on |
 | `println(a, b)` | values separated by spaces |
-| a struct literal with fields left out | those fields are zero, empty or `none` (struct and enum fields must be given) |
+| a struct literal with fields left out | those fields are zero, empty or `none` (an enum, a function or a channel must be given, and a struct that has one) |
 
 Also new: `==` and `!=` compare any two values of the same type by content, `contains(list_or_text, value)`, and `lychee test a.lych b.lych` with several files.
 
@@ -812,7 +812,7 @@ test "total" {
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
-| `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, those that are a struct or an enum must be given |
+| `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
 Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.
@@ -935,6 +935,7 @@ v := f() or 0                  // use a default value
 v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
 v := f() catch e { -1 }        // or ends with a value of the same type as the call
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
+f() catch { }                  // without the message; `lychee fmt` writes `catch _ { }`
 v := f() or continue           // also break, return, return x and fail "message": leave when there is no value
 v := f() or g() or 0           // the first that has a value
 ```
@@ -1020,6 +1021,7 @@ make_temp_dir() !str          a new directory for this user alone, in TMPDIR or 
 path_join(a str, b str) str   a/b; an absolute b stands alone        path_normalize(path str) str   without `.`, `..`, `//`
 path_parent(path str) str     "." for a plain name      path_name(path str) str      path_ext(path str) str   ".gz"
 full_path(path str) !str      with links and `..` resolved; the path_ functions look at the text alone
+current_dir() !str            where the program was started; path_join(current_dir()?, p) for a p that is not there yet
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
 replace_file(path str, data str) !     readers find the old contents or the new, never a part
@@ -1180,7 +1182,7 @@ On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all 
 
 The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; `http_max_body(path, bytes)` allows larger bodies below a path. `http_serve` answers a larger request with 413 or 431, one with `Transfer-Encoding` with 411 and one with two different `Content-Length` headers with 400, and closes the connection; [web.md](modules/web.md#limits-of-the-server) has every limit. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
 
-Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data), and functions, see below; the return type is `int`, `i32` or nothing.
+Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data; for a function that writes there, make the list first, `buf := make([]byte, 260)`: a text that stands in the program cannot be written), and functions, see below; the return type is `int`, `i32` or nothing. Give texts to functions whose names end in `W`, as UTF-16 with two zero bytes at the end; those in `A` read UTF-8 only while the program keeps the manifest that the compiler writes. The library does not depend on it.
 
 **Functions that the system calls.** A parameter may also be a function, for `EnumWindows`, a window procedure, a timer:
 
@@ -1363,6 +1365,8 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 ```
 lychee run file.lych a -b   compile and run with these arguments; a `--` right after the file is dropped
 lychee profile file.lych    run it and say which lines take the time
+lychee run --record bug.rec file.lych     run it and write down all that comes from outside (Linux x86-64)
+lychee replay bug.rec       run it again exactly; --why, --at LINE EXPR, --changes LINE EXPR, --lines
 lychee test file.lych       run the test blocks; prints failures and a summary line
 lychee check file.lych      errors only
 lychee fmt [path...]        put files, or the .lych files of directories, in the canonical layout; the current
@@ -1372,6 +1376,8 @@ lychee build file.lych      write file.exe
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package
+lychee context late_fee Rental        what a change of these definitions needs to know, up to --tokens 800
+lychee edit [file]                    changes definitions by name, all or nothing: `lychee spec edit`
 lychee doc sort_by http_serve         signature and comment of functions of the library
 lychee doc file.lych [name...]        public names of a file with the comments above them; also std/http, a
                                       directory or github.com/user/repo
@@ -1384,6 +1390,8 @@ lychee upgrade              replace this lychee with the latest release
 ```
 
 `lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
+
+`lychee replay` answers questions about a run that was recorded, without a change to the program: the variables that led to its error, the values of an expression each time a line ran, the lines that changed a list. A recording holds what the program read. [RECORDING.md](RECORDING.md) has all of it.
 
 `lychee profile [--memory] [--for SECONDS] file.lych [args...]` runs a program and then reports, on standard error, where its time goes: about a thousand times a second it notes where the program is. Each of the first lines of the report is a line of your own files, with the time of everything that the library and the runtime do for it, what that was, and the calls that led there; below are the functions, with and without what they call:
 

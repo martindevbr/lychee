@@ -1,0 +1,97 @@
+// What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every
+// system. tests/windows/constants.lych tries it. From the root:
+//   lychee test compiler/constants_tests.lych
+
+import "arm64"
+import "back"
+import "check"
+import "load"
+import "lower"
+import "native"
+import "syntax"
+import "x64"
+
+const SMALL = "fn main() { println(\"MARK-TEXT\") }"
+
+const LARGER = "const WORDS = [81985529216486895, 2, 3]
+const NAMES = [\"MARK-NAME\", \"b\"]
+
+fn at(k int) int { return WORDS[k] }
+
+fn main() {
+	xs := map(NAMES, n => \"\${n} MARK-TEXT\")
+	println(xs, WORDS, at(len(xs)), [81985529216486895, 5, 6][len(xs)])
+}"
+
+// The file of a program, as the commands make it.
+fn made(src str, mode int) !str {
+	r := load.load_source("test.lych", src, mode, "std")
+	if len(r.diags) > 0 { fail syntax.diag_text(r.diags[0]) }
+	checked := check.check(r.prog)
+	if len(checked.diags) > 0 { fail syntax.diag_text(checked.diags[0]) }
+	cx := lower.new(checked.prog)
+	funcs := lower.program(cx)
+	if mode & load.ARM != 0 { return str(arm64.build(arm64.generate(arm64.prepare(cx, funcs), false).out)) }
+	linux := mode & load.LINUX != 0
+	out := x64.generate(back.optimize(cx, funcs, linux), false).out
+	if linux { return str(native.el_build(out)) }
+	return str(native.pe_build(out))
+}
+
+fn number(s str, at int, size int) int {
+	v := 0
+	for k in 0..size { v = v | (s[at + k] << (8 * k)) }
+	return v
+}
+
+struct Part { from int  to int  writes bool  runs bool }
+
+// The parts of a file that the system puts into memory.
+fn parts(file str) []Part {
+	out := make([]Part, 0)
+	if file[0] == 'M' {
+		pe := number(file, 0x3C, 4)
+		at := pe + 24 + number(file, pe + 20, 2)
+		for _ in 0..number(file, pe + 6, 2) {
+			from := number(file, at + 20, 4)
+			flags := number(file, at + 36, 4)
+			append(out, Part{from: from, to: from + number(file, at + 16, 4), writes: flags & (1 << 31) != 0, runs: flags & (1 << 29) != 0})
+			at += 40
+		}
+		return out
+	}
+	for k in 0..number(file, 56, 2) {
+		at := 64 + 56 * k
+		if number(file, at, 4) != 1 { continue }
+		flags := number(file, at + 4, 4)
+		from := number(file, at + 8, 8)
+		append(out, Part{from: from, to: from + number(file, at + 32, 8), writes: flags & 2 != 0, runs: flags & 1 != 0})
+	}
+	return out
+}
+
+fn around(all []Part, at int) []Part { return filter(all, p => at >= p.from && at < p.to) }
+
+test "constants are in no part of a file that can be written" {
+	// The first word of the lists, 0x0123456789ABCDEF, as it is in memory.
+	word := "\xEF\xCD\xAB\x89\x67\x45\x23\x01"
+	for mode in [load.BUILD, load.LINUX, load.LINUX + load.ARM] {
+		for src in [SMALL, LARGER] {
+			file := made(src, mode)?
+			marks := ["MARK-TEXT"]
+			if src == LARGER { marks = ["MARK-TEXT", "MARK-NAME", word] }
+			for mark in marks {
+				at := find(file, mark)
+				assert at > 0
+				while at >= 0 {
+					holds := around(parts(file), at)
+					assert len(holds) == 1 && !holds[0].writes
+					// A program with data of its own has them where nothing runs either.
+					if src == LARGER { assert !holds[0].runs }
+					at = find_from(file, mark, at + 1)
+				}
+			}
+			for p in parts(file) { assert !(p.writes && p.runs) }
+		}
+	}
+}

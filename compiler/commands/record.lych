@@ -1,0 +1,132 @@
+// `--record` of run, test and build: a program that writes down all that comes from outside (std/os_linux_record.lych).
+// replay.lych repeats it.
+
+import "std/fs"
+import "../check"
+import "../interp"
+import "../ir"
+import "../load"
+import "../lower"
+import "../paths"
+
+// Makes the calls of the recorder out of what it records (std/os_linux_record.lych), in the lowered
+// program: each system call, __pause, __stop_word, and the start of a thread.
+fn rc_calls(cx lower.Cx, funcs []?ir.Func) {
+	cx.recorded = true
+	call := cx.index["__rec_call"]
+	born := cx.index["__rec_born"]
+	// The recorder reaches these two itself, and a program without threads no __clone.
+	other := {cx.index["__pause"]: cx.index["__rec_pause"], cx.index["__stop_word"]: cx.index["__rec_stop_word"]}
+	clone := cx.index["__clone"] or -2
+	for k, of in funcs {
+		f := of or continue
+		// The handler of signals runs between any two instructions.
+		if starts_with(f.name, "__rec_") || f.name == "__os_on_signal" { continue }
+		for b in f.blocks {
+			out := []
+			for i in b.insts {
+				if i.op == ir.IR_SYSCALL {
+					i.op = ir.IR_CALL
+					i.x = call
+					i.y = -1
+				} else if i.op == ir.IR_CALL && has(other, i.x) {
+					i.x = other[i.x]
+				} else if i.op == ir.IR_CALL && i.x == clone {
+					if args := i.args {
+						append(out, ir.Inst{op: ir.IR_CALL, d: f.nv, x: born, y: -1, args: [args[0], args[2]]})
+						args[0] = ir.reg(f.nv)
+						f.nv += 1
+					}
+				}
+				append(out, i)
+			}
+			b.insts = out
+		}
+	}
+}
+
+// The program as a recording has it: the version of the compiler, the mode, and for each file of the
+// program its name, the number of its bytes, and those. A file of `embed` has that word before its name; what
+// stands as "options" are those of the tests.
+fn rc_program(prog check.Program, mode int, tests ?Options) str {
+	out := bytes("${paths.version()}\n${mode & 3}\n")
+	for k, name in prog.files {
+		if !prog.trusted[k] { push(out, "${name}\n${len(prog.texts[k])}\n${prog.texts[k]}") }
+	}
+	if t := tests {
+		text := "${t.only}\n${t.seed}\n${t.slow}"
+		push(out, "options\n${len(text)}\n${text}")
+	}
+	for name, text in prog.embeds { push(out, "embed ${name}\n${len(text)}\n${text}") }
+	return str(out)
+}
+
+// `run --record FILE prog.lych ...` and `test --record FILE prog.lych`.
+fn rc_run(o Args) int {
+	if len(o.rest) < 3 {
+		error("missing file: lychee ${o.cmd} --record RECORDING FILE [ARGUMENTS]")
+		return 1
+	}
+	if !rc_recordable(o) { return 1 }
+	to := o.rest[1]
+	words := o.rest[2..]
+	job := lyc_job(o, load.BUILD + load.RECORD)
+	if o.cmd == "test" {
+		tests := parse(words) catch e {
+			error(e)
+			return 1
+		}
+		if tests.bench || tests.coverage || len(words) != 1 {
+			error("lychee test --record RECORDING takes one file, --only TEXT, --slow and --seed N")
+			return 1
+		}
+		tests.record = true
+		job.mode = lyc_job(o, load.TEST + load.RECORD).mode
+		job.tests = tests
+	}
+	job.last = Held{}
+	path := words[0]
+	exe := compile(path, job) or return 1
+	// Beside other temporary files first: not every disk can be mapped.
+	temp := paths.temp_name("lychee-recording")
+	vars := {"LYCHEE_RECORD": temp}
+	if os_name() == "windows" {
+		// What WSL hands on, the first one with its path as Linux has it.
+		vars["WSLENV"] = "LYCHEE_RECORD/p:LYCHEE_RECORD_SECRETS:LYCHEE_HOST:${env("WSLENV") or ""}"
+	}
+	if env("LYCHEE_HOST") == none && o.cmd == "test" { vars["LYCHEE_HOST"] = "127.0.0.1" }
+	// Ctrl+C ends the program, and this one then keeps what there is.
+	stopping()
+	code := run_exe(exe, program_args(words), true, vars, path, 0)
+	flush()
+	if !file_exists(temp) {
+		error("the program has left no recording")
+		return max(code, 1)
+	}
+	size := rc_keep(temp, to) catch e {
+		error("cannot write ${to}: ${e}; the recording is ${temp}")
+		return max(code, 1)
+	}
+	print_err("lychee: ${to} has this run and all data that it read (${size} bytes)\n")
+	exit(code)
+	return code
+}
+
+// Programs for Windows cannot record: their system layer calls DLLs, which the interpreter does not have.
+fn rc_recordable(o Args) bool {
+	if o.linux && !o.arm { return true }
+	error("only programs for Linux on x86-64 can record: lychee ${o.cmd} --target linux --record ...; on Windows they run in WSL, and `lychee replay` runs a recording on every system")
+	return false
+}
+
+// Puts a recording in its place, for this user only, without the room behind it that a program which was
+// stopped has left. Returns its size.
+fn rc_keep(from str, to str) !int {
+	data := read_file(from)?
+	t := interp.tape_open(bytes(data))?
+	write_file(to, "")?
+	chmod(to, 384) catch e { }
+	write_file(to, data[..t.end])?
+	delete_file(from)?
+	return t.end
+}

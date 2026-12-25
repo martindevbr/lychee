@@ -247,6 +247,13 @@ fn is_call(u U) bool {
 	}
 }
 
+fn map_key(c Ck, keys tree.TE) bool {
+	k := c.tt.a[keys.ty]
+	if k == tree.TY_INT || k == tree.TY_STR { return true }
+	error(c, keys.pos, "E014", "map keys must be int or str, not ${show(c, k)}", "use `map[str]V` or `map[int]V`")
+	return false
+}
+
 // A map literal: a call of `__map_of` with the list of keys and the list of values. The types
 // are those written, or those of the map that is expected here, or come from the pairs.
 fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
@@ -265,6 +272,11 @@ fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
 	args := []
 	for i, u in us {
 		if len(types) == 0 {
+			if i == 1 && nested_empty(u) {
+				if any_err(c, args) || !map_key(c, args[0]) { return ck_bad(pos) }
+				error(c, pos, "E018", "nothing tells the type of the values of this map", "write it: `map[${show(c, tt.a[args[0].ty])}][]int{...}`")
+				return ck_bad(pos)
+			}
 			append(args, ck_expr(c, u))
 		} else {
 			t := tree.tt_list(tt, types[i])
@@ -274,13 +286,9 @@ fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
 	}
 	if any_err(c, args) { return ck_bad(pos) }
 	if len(types) == 0 {
+		if !map_key(c, args[0]) { return ck_bad(pos) }
 		k := tt.a[args[0].ty]
-		v := tt.a[args[1].ty]
-		if k != tree.TY_INT && k != tree.TY_STR {
-			error(c, args[0].pos, "E014", "map keys must be int or str, not ${show(c, k)}", "use `map[str]V` or `map[int]V`")
-			return ck_bad(pos)
-		}
-		if v == tree.TY_EMPTY || v == tree.TY_NONE {
+		if tt.a[args[1].ty] == tree.TY_NONE {
 			error(c, pos, "E018", "nothing tells the type of the values of this map", "write it: `map[${show(c, k)}][]int{...}`")
 			return ck_bad(pos)
 		}

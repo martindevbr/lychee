@@ -19,7 +19,7 @@ const ZEROS = 0x20000000000
 struct Output {
 	code []byte
 	data []byte
-	// what nothing writes: tables, and texts that only the system reads
+	// what nothing writes: tables, the bytes of texts, and lists of numbers
 	consts []byte
 	// bytes of memory that start as zeros and are not in the file
 	zeros int
@@ -27,8 +27,8 @@ struct Output {
 	fix_at []int
 	fix_kind []int
 	fix_to []int
-	// Words of the data section that hold the address of another place in it, as offsets:
-	// where the word is, and where it points. The file writers fill them in.
+	// Words of the data section that hold the address of another place in it, or, with CONSTS added, in the
+	// constants, as offsets: where the word is, and where it points. The file writers fill them in.
 	data_at []int
 	data_to []int
 	// Words of the data section that hold the address of code: where the word is, and the
@@ -69,6 +69,8 @@ struct Gen {
 	fn_to []int
 	// data offset of each static object that some emitted instruction uses, or -1
 	static_off []int
+	// where the bytes or numbers of a static text or list are, by its number
+	items_off map[int]int
 	trap int
 	free int
 	// static string "integer overflow", the message of the checked operations
@@ -89,8 +91,10 @@ struct Gen {
 	trace int
 }
 
-fn align_data(g Gen) {
-	while len(g.out.data) % 8 != 0 { append(g.out.data, 0) }
+fn align_data(g Gen) { align_bytes(g.out.data) }
+
+fn align_bytes(b []byte) {
+	while len(b) % 8 != 0 { append(b, 0) }
 }
 
 // Adds finished code to the program and turns its local references into program ones.
@@ -108,14 +112,21 @@ fn xm_append(g Gen, a Asm) {
 	push(g.out.code, str(a.code))
 }
 
+// The address that a word of the data holds, for the addresses of the data and of the constants.
+fn word_to(to int, data int, consts int) int {
+	if to >= CONSTS { return consts + to - CONSTS }
+	return data + to
+}
+
 fn fix(g Gen, at int, kind int, to int) {
 	append(g.out.fix_at, at)
 	append(g.out.fix_kind, kind)
 	append(g.out.fix_to, to)
 }
 
-// Places a static object in the data section on first use: a header that is never freed,
-// then the payload. Returns the offset of the payload.
+// Places a static object in the data section on first use: a header that is never freed, whose
+// count is written all the same, then the payload. What a text or a list of numbers holds goes to
+// the constants, which cannot be written. Returns the offset of the payload.
 fn static_at(g Gen, id int) int {
 	if g.static_off[id] >= 0 { return g.static_off[id] }
 	st := g.p.cx.statics
@@ -128,20 +139,22 @@ fn static_at(g Gen, id int) int {
 		return g.static_off[id]
 	}
 	if st.kinds[id] == lower.LS_LIST { return _table_at(g, id, st.tables[st.nums[id]]) }
+	if st.kinds[id] == lower.LS_ITEMS {
+		g.static_off[id] = _items_at(g, st.nums[id])
+		return g.static_off[id]
+	}
 	align_data(g)
 	le(data, 0, 8)
 	le(data, lower.IMMORTAL, 8)
 	off := len(data)
 	if st.kinds[id] == lower.LS_STR {
-		// Length, capacity, the address of the bytes, then the bytes themselves.
+		// Length, capacity and the address of the bytes.
 		s := st.texts[id]
 		le(data, len(s), 8)
 		le(data, len(s), 8)
 		append(g.out.data_at, off + 16)
-		append(g.out.data_to, off + 24)
+		append(g.out.data_to, _items_at(g, id))
 		le(data, 0, 8)
-		push(data, s)
-		append(data, 0)
 	} else if st.kinds[id] == lower.LS_TAG {
 		le(data, st.nums[id], 8)
 	} else {
@@ -151,6 +164,26 @@ fn static_at(g Gen, id int) int {
 	}
 	g.static_off[id] = off
 	return off
+}
+
+// Places what a text or a list holds, on first use, and returns its offset. Elements that are objects are
+// addresses, which the start of the program writes: these stay in the data, behind their list.
+fn _items_at(g Gen, id int) int {
+	st := g.p.cx.statics
+	if st.kinds[id] == lower.LS_LIST && st.tables[st.nums[id]].refs { return static_at(g, id) + 24 }
+	if at := g.items_off[id] { return at }
+	out := g.out.consts
+	align_bytes(out)
+	at := CONSTS + len(out)
+	g.items_off[id] = at
+	if st.kinds[id] == lower.LS_STR {
+		// Texts end with a zero, and are read by whole words.
+		push(out, st.texts[id])
+		xm_zeros(out, 8 - len(st.texts[id]) % 8)
+	} else {
+		for w in st.tables[st.nums[id]].words { le(out, w, 8) }
+	}
+	return at
 }
 
 // The same for a list of constants, after the objects that its elements are.
@@ -166,15 +199,14 @@ fn _table_at(g Gen, id int, t lower.Table) int {
 	le(data, len(t.words), 8)
 	le(data, len(t.words), 8)
 	append(g.out.data_at, off + 16)
-	append(g.out.data_to, off + 24)
+	if t.refs { append(g.out.data_to, off + 24) } else { append(g.out.data_to, _items_at(g, id)) }
 	le(data, 0, 8)
-	for w in t.words {
-		if t.refs {
+	if t.refs {
+		for w in t.words {
 			append(g.out.data_at, len(data))
 			append(g.out.data_to, static_at(g, w))
-			w = 0
+			le(data, 0, 8)
 		}
-		le(data, w, 8)
 	}
 	g.static_off[id] = off
 	return off

@@ -1,0 +1,17 @@
+import "std/wire"
+import "types.lych"
+import "wire_api.lych"
+import "work.lych"
+
+fn terminal(size Size, keys chan str, out fn(str) !) !int {
+	out("${size.cols}x${size.rows}")?
+	for k in keys {
+		if k == "exit" { break }
+		out(k)?
+	}
+	return 0
+}
+
+fn main() ! {
+	wire_serve(8080, Editor{open: open, stat: stat, move: move, terminal: terminal})?
+}
