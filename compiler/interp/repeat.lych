@@ -31,6 +31,9 @@ struct Repeat {
 	// not get the value of a variable. They are counted.
 	loose bool
 	others int
+	// It is not the program of the recording: what it writes to its standard outputs where that one did
+	// something else is shown too, and it may ask for the time.
+	edited bool
 	questions ?Questions
 }
 
@@ -103,9 +106,14 @@ fn _event(vm Vm, r Repeat) bool {
 
 // Goes on with the next event: answers the call that it is about, and makes that thread the current one.
 fn _next(vm Vm, r Repeat) {
-	if !_event(vm, r) { return }
+	was := r.tape
+	place := [was.at, was.thread, was.read, was.clocks[0], was.clocks[1]]
+	if !_event(vm, r) {
+		if r.edited { _beyond(vm, r, place) }
+		return
+	}
 	e := r.event
-	if e.kind == VT_END && r.questions != none {
+	if e.kind == VT_END && r.questions != none && !r.edited {
 		// What a question held on to can be told as a leak at the end.
 		vm.ended = true
 		vm.exit = e.n
@@ -134,7 +142,57 @@ fn _next(vm Vm, r Repeat) {
 			}
 		}
 	}
+	if r.edited && _beyond(vm, r, place) { return }
+	if r.edited && e.kind == VT_CALL + 1 {
+		// Something that it does not write any more.
+		r.others += 1
+		_next(vm, r)
+		return
+	}
 	_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: thread ${e.thread} ${asked}, and the recording has ${_event_name(e)}")
+}
+
+// Answers a call of a changed program that the recording does not have, when it needs nothing from
+// outside: its standard outputs and the time. The event that was read stays for later.
+fn _beyond(vm Vm, r Repeat, place []int) bool {
+	th := vm_me(vm)
+	w := th.asks
+	if th.pend != _CALL { return false }
+	n := w[0]
+	k := 0
+	if n == 1 && (w[1] == 1 || w[1] == 2) {
+		k = w[3]
+		_show(vm, r, w, k)
+	} else if n == 16 {
+		// no terminal
+		k = -25
+	} else if n == 228 && (w[1] == 0 || w[1] == 1) {
+		put(vm, w[2], place[3 + w[1]] / 1000000000)
+		put(vm, w[2] + 8, place[3 + w[1]] % 1000000000)
+	} else {
+		return false
+	}
+	t := r.tape
+	t.at = place[0]
+	t.thread = place[1]
+	t.read = place[2]
+	t.clocks = [place[3], place[4]]
+	r.others += 1
+	r.left = ""
+	vm.ended = false
+	th.pend = _RUNS
+	give(th, th.into, k)
+	return true
+}
+
+// Shows what the program writes to its standard outputs.
+fn _show(vm Vm, r Repeat, w []int, n int) {
+	i := vm_place(vm, w[2], n)
+	if i < 0 || n <= 0 { return }
+	text := str(vm.mem[i..i + n])
+	if q := r.questions { q.told(w[1], text) }
+	if r.quiet { return }
+	if w[1] == 1 { print(text) } else { print_err(text) }
 }
 
 fn _answer(vm Vm, r Repeat, th Thread, e Event) {
@@ -166,16 +224,7 @@ fn _answer(vm Vm, r Repeat, th Thread, e Event) {
 		_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: it gives ${_call_name(n)} other bytes than then")
 		return
 	}
-	if n == 1 && (w[1] == 1 || w[1] == 2) && e.n > 0 {
-		i := vm_place(vm, w[2], min(e.n, w[3]))
-		if i >= 0 {
-			text := str(vm.mem[i..i + min(e.n, w[3])])
-			if q := r.questions { q.told(w[1], text) }
-			if !r.quiet {
-				if w[1] == 1 { print(text) } else { print_err(text) }
-			}
-		}
-	}
+	if n == 1 && (w[1] == 1 || w[1] == 2) { _show(vm, r, w, min(e.n, w[3])) }
 	give(th, th.into, e.n)
 }
 
@@ -198,6 +247,11 @@ fn repeat_call(vm Vm, r Repeat, w []int, d int) {
 		if th.wait < 0 { return }
 		th.pend = _GO
 	} else if n == 231 {
+		if r.edited {
+			vm.ended = true
+			vm.exit = w[1] & 0xFFFFFFFF
+			return
+		}
 		if !_event(vm, r) { return }
 		if r.event.kind != VT_END || r.event.thread != vm.cur {
 			_leave(vm, r, "the program left its recording at event ${r.tape.read} of ${r.tape.events}: it ends, and the recording has ${_event_name(r.event)}")

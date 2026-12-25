@@ -1363,6 +1363,8 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 ```
 lychee run file.lych a -b   compile and run with these arguments; a `--` right after the file is dropped
 lychee profile file.lych    run it and say which lines take the time
+lychee run --record bug.rec file.lych     run it and write down all that comes from outside (Linux x86-64)
+lychee replay bug.rec       run it again exactly; --why, --at LINE EXPR, --changes LINE EXPR, --lines
 lychee test file.lych       run the test blocks; prints failures and a summary line
 lychee check file.lych      errors only
 lychee fmt [path...]        put files, or the .lych files of directories, in the canonical layout; the current
@@ -1384,6 +1386,8 @@ lychee upgrade              replace this lychee with the latest release
 ```
 
 `lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
+
+`lychee replay` answers questions about a run that was recorded, without a change to the program: the variables that led to its error, the values of an expression each time a line ran, the lines that changed a list. A recording holds what the program read. [RECORDING.md](RECORDING.md) has all of it.
 
 `lychee profile [--memory] [--for SECONDS] file.lych [args...]` runs a program and then reports, on standard error, where its time goes: about a thousand times a second it notes where the program is. Each of the first lines of the report is a line of your own files, with the time of everything that the library and the runtime do for it, what that was, and the calls that led there; below are the functions, with and without what they call:
 

@@ -37,7 +37,7 @@ fn record(src str, args []str, vars map[str]str) !Ran {
 fn same(x Ran) !bool {
 	out := make([]str, 0)
 	err := make([]str, 0)
-	code := commands.rp_repeat(x.data, (fd, text) => { if fd == 1 { append(out, text) } else { append(err, text) } })?
+	code := commands.rp_repeat(x.data, [], (fd, text) => { if fd == 1 { append(out, text) } else { append(err, text) } })?
 	return code == x.r.code && join(out, "") == x.r.out && join(err, "") == x.r.err
 }
 
@@ -142,6 +142,24 @@ test "questions" {
 	assert commands.rp_answer(x.data, ["--at", "9", "all[9].left", "--last", "1"])? != ""
 }
 
+test "an edited program gets what came from outside then" {
+	if os_name() != "linux" { return }
+	src := "fn main() {\n\tn := random(1000) + 5\n\txs := [n]\n\tprintln(\"n\", n)\n\tprintln(xs[1])\n}\n"
+	x := record(src, [], {})?
+	assert x.r.code == 2
+	path := "${exe_path()}-t.lych"
+	write_file(path, replace(src, "xs[1]", "xs[0]"))?
+	out := make([]str, 0)
+	assert commands.rp_repeat(x.data, ["--edited"], (fd, text) => append(out, text))? == 0
+	assert join(out, "") == "${x.r.out}${x.r.out[2..]}"
+	write_file(path, replace(src, "println(xs[1])", "write_file(\"x\", \"\") catch e { }"))?
+	write_file(path, "import \"std/fs\"\n${read_file(path)?}")?
+	why := ""
+	commands.rp_repeat(x.data, ["--edited"], (fd, text) => { }) catch e { why = e }
+	assert contains(why, "calls open")
+	delete_file(path)?
+}
+
 // A recording by hand: what a recorder writes for a program without output.
 fn small() []byte {
 	src := "fn main() {\n\tprintln(time_ms())\n}\n"
@@ -185,6 +203,6 @@ test "a damaged recording of a program is repeated until it does not fit" {
 	for _ in 0..60 {
 		b := bytes(x.data)
 		b[from + random(len(b) - from)] = byte(random(256))
-		commands.rp_repeat(str(b), (fd, text) => { }) catch e { assert e != "" }
+		commands.rp_repeat(str(b), [], (fd, text) => { }) catch e { assert e != "" }
 	}
 }

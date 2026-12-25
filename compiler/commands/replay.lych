@@ -99,10 +99,12 @@ fn rp_answer(data str, words []str) !str {
 	return _answer(a)?
 }
 
-// For tests: repeats a recording, giving what it writes to told. Returns its exit code.
-fn rp_repeat(data str, told fn(int, str)) !int {
-	a := _asked(interp.tape_open(bytes(data))?, []) or fail "no question"
+// For tests: repeats a recording, with --edited or [], giving what it writes to told. Returns its exit code.
+fn rp_repeat(data str, words []str, told fn(int, str)) !int {
+	a := _asked(interp.tape_open(bytes(data))?, words) or fail "no question"
 	r := interp.repetition(a.t)
+	r.loose = a.edited
+	r.edited = a.edited
 	r.quiet = true
 	r.questions = interp.Questions{wanted: (th, k) => false, found: (th, k, text) => { }, told: told}
 	code := _run(a, r, fn(p check.Program) ! { })?
@@ -114,12 +116,13 @@ fn _repeat(a Asked) int {
 	t := a.t
 	r := interp.repetition(t)
 	r.loose = r.loose || a.edited
+	r.edited = a.edited
 	code := _run(a, r, fn(p check.Program) ! { }) catch e {
 		error(e)
 		return 1
 	}
 	if r.left != "" { error(r.left) }
-	if a.edited && r.others > 0 { error("${r.others} writes had other bytes than then") }
+	if a.edited && r.others > 0 { error("the edited program wrote or asked something else ${r.others} times") }
 	if !a.edited && len(t.hidden) > 0 { error("the recording does not have the value of ${join(t.hidden, ", ")}, whose name says that it is secret: ${r.others} writes had other bytes. LYCHEE_RECORD_SECRETS=1 records it") }
 	return code
 }
@@ -262,6 +265,7 @@ fn _ask(a Asked, s Seen, put fn(check.Program) !) ! {
 	r := interp.repetition(a.t)
 	s.tests = a.t.mode == load.TEST
 	r.loose = true
+	r.edited = a.edited
 	r.quiet = true
 	r.questions = interp.Questions{wanted: (th, k) => _wants(s, r, th, k), found: (th, k, text) => _found(s, r, th, k, text), told: (fd, text) => _told(s, fd, text)}
 	s.stop = _run(a, r, put)?
