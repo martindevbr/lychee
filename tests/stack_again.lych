@@ -1,0 +1,78 @@
+// An overflow that `attempt` caught near the end of the stack: the next overflow on that thread is noticed too, and
+// the program does not end without a word. In recursions of several kinds, one of which goes on from where the error
+// was caught, and from every place that the stack can have within a page, in steps of 16 bytes: an overflow can come
+// between any two pushes. When it goes wrong the whole program ends, or on Linux never does.
+
+struct Left { n int }
+
+fn plain(n int) int { return plain(n + 1) + n }
+
+fn walk(n int) int {
+	attempt(() => { walk(n + 1) }) catch e { return 0 }
+	return n
+}
+
+// Goes on, a hundred times, from where the error was caught: lower and lower.
+fn down(n int, left Left) int {
+	attempt(() => { down(n + 1, left) }) catch e {
+		if left.n == 0 { return n }
+		left.n -= 1
+		return down(n + 1, left) + 1
+	}
+	return n
+}
+
+fn texts(n int) str {
+	s := "${n} and ${n + 1}"
+	return upper(s) + texts(n + 1)
+}
+
+fn skip(n int, f fn() int) int {
+	if n > 0 { return skip(n - 1, f) + 1 }
+	return f()
+}
+
+fn one(k int) int {
+	if k == 0 { return walk(0) }
+	if k == 1 { return down(0, Left{n: 100}) }
+	return len(texts(0))
+}
+
+fn if_first(k int, yes int, no int) int {
+	if k == 0 { return yes }
+	return no
+}
+
+fn work(k int, out chan int) {
+	n := 0
+	// Each place for the first kind, an eighth of them for the others: a round takes some 40 ms.
+	step := if_first(k, 1, 8)
+	for j in 0..256 / step {
+		i := j * step + k
+		attempt(() => { skip(i, () => one(k)) }) catch e { assert starts_with(e, "trap: stack overflow") }
+		attempt(() => { println(plain(0)) }) catch e {
+			if starts_with(e, "trap: stack overflow in plain") { n += 1 }
+		}
+	}
+	send(out, n * step)
+}
+
+// Chips have a stack without pages, and WebAssembly cannot catch the end of its own.
+fn rounds(k int) int {
+	if env("LYCHEE_INTERP") != none { return 256 }
+	out := make(chan int, 1)
+	if os_name() == "windows" || os_name() == "linux" {
+		if k < 3 { work(k, out) } else { wait(spawn(work, k - 3, out)) }
+	} else {
+		send(out, 256)
+	}
+	return recv(out) or 0
+}
+
+test "an overflow after one near the end of the stack is noticed" {
+	for k in 0..3 { assert rounds(k) == 256 }
+}
+
+test "the same on a thread" {
+	for k in 3..6 { assert rounds(k) == 256 }
+}

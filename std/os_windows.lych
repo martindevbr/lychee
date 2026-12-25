@@ -69,17 +69,29 @@ fn __set_stack_limit(p int) { }
 // page below those a guard page (PAGE_READWRITE | PAGE_GUARD) and moves StackLimit above
 // it, as if the stack had only ever grown to here. The next overflow then finds the room that
 // SetThreadStackGuarantee asked for, as the first one did.
-fn __os_restack() {
-	info := __raw(48)
-	__vquery(__stack_limit(), info, 48)
-	// AllocationBase: the bottom of the stack's reservation, whose last page stays reserved.
-	low := __ld(info + 8) + 4096
-	__rawfree(info)
-	g := (__sp() & -4096) - 65536
-	if g < low + 2 * 65536 { return }
+//
+// Near the end of the stack the guard page comes closer, and not below the 48 KB that a report needs. A
+// first overflow is noticed 64 KB above the end, so whoever catches it has 16 KB at least; where a later
+// one is caught with less than that, the answer is false and nothing is done.
+fn __os_restack() bool {
+	// The last page stays reserved.
+	low := __stack_end(__stack_limit()) + 4096
+	at := __sp() & -4096
+	g := max(at - 65536, low + 49152)
+	if at - g < 8192 { return false }
 	__virtual_free(low, g - low, 16384)
 	__vprotect(g, 4096, 260, __scratch() + 8)
 	__set_stack_limit(g + 4096)
+	return true
+}
+
+// Where the reservation of the stack ends that the address p is in: AllocationBase.
+fn __stack_end(p int) int {
+	info := __raw(48)
+	__vquery(p, info, 48)
+	end := __ld(info + 8)
+	__rawfree(info)
+	return end
 }
 
 // Below this many bytes between the stack pointer of __os_fault and the end of the stack, a
@@ -102,7 +114,10 @@ fn __os_fault(p int) int {
 			__os_write(2, __buf(__addr(s)), len(s))
 			__terminate(-1, 2)
 		}
-		__fault("stack overflow", sp, pc)
+		// Far above the end it is the system that had no memory for the next page.
+		what := "stack overflow"
+		if sp - __stack_end(sp) > 524288 { what = "out of memory for the stack" }
+		__fault(what, sp, pc)
 	}
 	// STATUS_ACCESS_VIOLATION in the program's own code
 	if code == 3221225477 && __in_code(pc) { __fault("invalid memory access", sp, pc) }
