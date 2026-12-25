@@ -62,8 +62,7 @@ fn pem_key(key EcKey) !str {
 // A request for a certificate with these DNS names, in DER, signed with the key.
 fn x509_request(names []str, key EcKey) ![]byte {
 	pub := __cr_cat([0], ecdsa_public(key.curve, key.key)?)
-	list := []
-	for n in names { append(list, __der_make(0x82, bytes(n))) }
+	list := map(names, n => __der_make(0x82, bytes(n)))
 	// The subject is empty: authorities read the names from the extension.
 	alt := __der_seq([__der_oid("551d11"), __der_make(4, __der_seq(list))])
 	wish := __der_seq([__der_oid("2a864886f70d01090e"), __der_make(0x31, __der_seq([alt]))])

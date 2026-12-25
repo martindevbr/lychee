@@ -36,8 +36,7 @@ fn ckt_text(r load.Loaded) str {
 
 // With `only`, the functions of the library stay unread as in `lychee check`.
 fn ckt_text_as(r load.Loaded, only bool) str {
-	lines := make([]str, 0)
-	for d in r.diags { append(lines, syntax.diag_text(d)) }
+	lines := map(r.diags, d => syntax.diag_text(d))
 	if len(lines) == 0 {
 		r.prog.errors_only = only
 		for d in check.check(r.prog).diags { append(lines, syntax.diag_text(d)) }

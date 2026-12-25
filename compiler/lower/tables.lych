@@ -51,8 +51,7 @@ fn static_list(cx Cx, e tree.TE) int {
 	items := _items(e)
 	if cx.bytes[e.ty] {
 		// A list of bytes is laid out as a text is.
-		text := []
-		for x in items { append(text, byte(_word(cx, x))) }
+		text := map(items, x => byte(_word(cx, x)))
 		return static_str(st, str(text))
 	}
 	t := Table{refs: len(items) > 0 && cx.counts[items[0].ty] != PLAIN, words: map(items, x => _word(cx, x))}

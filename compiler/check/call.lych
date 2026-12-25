@@ -347,8 +347,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	if has(c.variants, name) {
 		v := c.variants[name]
 		if n != len(v.tys) {
-			shape := []
-			for t in v.tys { append(shape, show(c, t)) }
+			shape := map(v.tys, t => show(c, t))
 			form := "`${name}(${join(shape, ", ")})`"
 			if len(v.tys) == 0 { form = "`${name}` without parentheses" }
 			error(c, pos, "E013", "variant '${name}' carries ${len(v.tys)} value(s), got ${n}", "write ${form}")

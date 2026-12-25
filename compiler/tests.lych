@@ -328,8 +328,7 @@ test "syntax errors give the recorded diagnostics" {
 	assert len(srcs) == len(texts)
 	for k, src in srcs {
 		r := syntax.parse(src, "t.lych")
-		got := make([]str, 0)
-		for d in r.diags { append(got, syntax.diag_text(d)) }
+		got := map(r.diags, d => syntax.diag_text(d))
 		if join(got, "\n") != texts[k] { println("case ${k}: ${join(got, "\n")}") }
 		assert join(got, "\n") == texts[k]
 	}

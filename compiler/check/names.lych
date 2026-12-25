@@ -127,8 +127,7 @@ fn ambiguous(c Ck, name str, cands []str, pos int) {
 	last := ""
 	if len(paths) > 0 { last = paths[len(paths) - 1] }
 	a := alias_for(last)
-	quoted := []
-	for p in paths { append(quoted, "\"${p}\"") }
+	quoted := map(paths, p => "\"${p}\"")
 	error(c, pos, "E015", "'${name}' is defined in ${join(quoted, " and ")}", "import one of them with a name: `import \"${last}\" as ${a}`, then write `${a}.${name}`")
 }
 
@@ -275,8 +274,7 @@ fn tr(c Ck, t syntax.Type, pos int, tps []str) syntax.Type {
 			return syntax.TyName(x)
 		}
 		TyGen(n, args) {
-			out := []
-			for a in args { append(out, tr(c, a, pos, tps)) }
+			out := map(args, a => tr(c, a, pos, tps))
 			x := type_name(c, n, pos, "type")
 			if x == "" { return syntax.TyName("?") }
 			return syntax.TyGen(x, out)
@@ -289,8 +287,7 @@ fn tr(c Ck, t syntax.Type, pos int, tps []str) syntax.Type {
 			return syntax.TyMap(kt, tr(c, v, pos, tps))
 		}
 		TyFn(ps, r, fl) {
-			out := []
-			for p in ps { append(out, tr(c, p, pos, tps)) }
+			out := map(ps, p => tr(c, p, pos, tps))
 			return syntax.TyFn(out, tr(c, r, pos, tps), fl)
 		}
 		TyVoid { return t }

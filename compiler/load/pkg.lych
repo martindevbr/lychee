@@ -283,10 +283,7 @@ fn all_in(s str, others str) bool {
 // A package path: parts of letters, digits, `.`, `_` and `-`, the first a host name.
 fn valid_path(p str) bool {
 	if !is_package(p) { return false }
-	for s in split(p, "/") {
-		if s == "" || s == "." || s == ".." || starts_with(s, "-") || !all_in(s, "._-") { return false }
-	}
-	return true
+	return !any(split(p, "/"), s => s == "" || s == "." || s == ".." || starts_with(s, "-") || !all_in(s, "._-"))
 }
 
 fn valid_version(v str) bool {

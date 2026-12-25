@@ -361,10 +361,7 @@ fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem, de
 		if __ldb(a) == 2 {
 			kids := __db_raw_kids(db, a, lo, hi)
 			if rev { reverse(kids) }
-			for k in kids {
-				if __db_walk(db, k, lo, hi, rev, limit, out, depth + 1) { return true }
-			}
-			return false
+			return any(kids, k => __db_walk(db, k, lo, hi, rev, limit, out, depth + 1))
 		}
 	}
 	n := __db_view(db, p)

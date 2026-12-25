@@ -364,10 +364,7 @@ fn ok(v Solve, s int, scratch []int) bool {
 	for d in v.scan.defs[s] {
 		if !def(v, d, scratch) { return false }
 	}
-	for r in v.roots[s] {
-		if v.scan.lo[r] > v.scan.lo[s] || v.scan.hi[s] > v.scan.hi[r] { return false }
-	}
-	return true
+	return !any(v.roots[s], r => v.scan.lo[r] > v.scan.lo[s] || v.scan.hi[s] > v.scan.hi[r])
 }
 
 fn bw_solve(v Solve) {

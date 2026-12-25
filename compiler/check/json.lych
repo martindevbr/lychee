@@ -41,8 +41,7 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 			return ck_expr(c, U{k: UMethod(callee, "", us), pos: pos})
 		}
 	}
-	targs := []
-	for a in ptargs { append(targs, type_written(c, a, pos)) }
+	targs := map(ptargs, a => type_written(c, a, pos))
 	// `csv.decode[T](x)` names a function of the file imported as csv; `v.f[T](x)` on a
 	// variable is `f[T](v, x)`.
 	member := ""

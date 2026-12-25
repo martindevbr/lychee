@@ -77,8 +77,7 @@ fn copy_inst(i ir.Inst, by int) ir.Inst {
 fn op_copy(f ir.Func) ir.Func {
 	blocks := []
 	for b in f.blocks {
-		insts := []
-		for i in b.insts { append(insts, copy_inst(i, 0)) }
+		insts := map(b.insts, i => copy_inst(i, 0))
 		append(blocks, ir.Block{insts: insts, depth: b.depth, cold: b.cold})
 	}
 	return ir.Func{name: f.name, params: f.params[..], blocks: blocks, nv: f.nv, kinds: f.kinds[..]}

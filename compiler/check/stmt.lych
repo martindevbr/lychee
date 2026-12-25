@@ -10,8 +10,7 @@ fn ck_block(c Ck, body []US) []tree.TS {
 }
 
 fn block_noscope(c Ck, body []US) []tree.TS {
-	out := []
-	for s in body { append(out, ck_stmt(c, s)) }
+	out := map(body, s => ck_stmt(c, s))
 	return out
 }
 
@@ -414,10 +413,7 @@ fn diverges(c Ck, body []tree.TS) bool {
 // True when a statement of the body, or a `catch` or `or break` in an expression of it, ends the
 // loop around the body.
 fn has_break(body []tree.TS) bool {
-	for s in body {
-		if breaks(s) { return true }
-	}
-	return false
+	return any(body, s => breaks(s))
 }
 
 fn breaks(s tree.TS) bool {

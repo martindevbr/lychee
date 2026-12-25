@@ -230,18 +230,12 @@ fn keeps_const(c Ck, u U, e tree.TE, pos int) {
 
 // The type parameters still missing from b.
 fn ck_missing(tps []str, b map[str]int) []str {
-	out := []
-	for t in tps {
-		if !has(b, t) { append(out, t) }
-	}
+	out := filter(tps, t => !has(b, t))
 	return out
 }
 
 fn any_err(c Ck, es []tree.TE) bool {
-	for e in es {
-		if tree.tt_has_err(c.tt, e.ty) { return true }
-	}
-	return false
+	return any(es, e => tree.tt_has_err(c.tt, e.ty))
 }
 
 fn is_call(u U) bool {
@@ -366,8 +360,7 @@ fn generic_call(c Ck, gname str, us []U, args []tree.TE, deferred []bool, pos in
 		if any_err(c, args) { return ck_bad(pos) }
 		if !key_type(b[tps[1]]) { return sort_lists(c, args, b[tps[1]], pos) }
 	}
-	ptys := []
-	for p in gp { append(ptys, subst_with(c, p, b, pos)) }
+	ptys := map(gp, p => subst_with(c, p, b, pos))
 	ret := subst_with(c, gr, b, pos)
 	for t in ptys { valid_inst(c, t, pos) }
 	valid_inst(c, ret, pos)
@@ -443,8 +436,7 @@ fn generic_ref(c Ck, gname str, pos int, expect int) tree.TE {
 // arguments, queued for checking on first use.
 fn instance(c Ck, gname str, tenv map[str]int, ptys []int, ret int, known []str, pos int) str {
 	g := c.gfuncs[gname]
-	targs := []
-	for t in g.tparams { append(targs, show(c, tenv[t])) }
+	targs := map(g.tparams, t => show(c, tenv[t]))
 	name := "${gname}[${join(targs, ", ")}]"
 	any_known := false
 	ks := []
@@ -487,8 +479,7 @@ fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos
 	en := v.en
 	tys := v.tys
 	if len(us) != len(tys) {
-		shape := []
-		for t in tys { append(shape, show(c, t)) }
+		shape := map(tys, t => show(c, t))
 		form := "`${vname}(${join(shape, ", ")})`"
 		if len(tys) == 0 { form = "`${vname}` without parentheses" }
 		error(c, pos, "E013", "variant '${vname}' carries ${len(tys)} value(s), got ${len(us)}", "write ${form}")
@@ -524,8 +515,7 @@ fn generic_variant(c Ck, vname str, us []U, args []tree.TE, deferred []bool, pos
 		error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${vname}'", "give the value its type: `var x ${en}[${join(tps, ", ")}] = ${vname}(...)`")
 		return ck_bad(pos)
 	}
-	targs := []
-	for t in tps { append(targs, b[t]) }
+	targs := map(tps, t => b[t])
 	it := instantiate(c, en, targs, pos)
 	if !tree.tt_is_named(c.tt, it) { return ck_bad(pos) }
 	ptys := c.e_tys[c.enums[c.tt.name[it]]][v.tag]
@@ -593,8 +583,7 @@ fn generic_struct_lit(c Ck, name str, names []str, uvals []U, pos int, expect in
 		error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "write them: `${name}[${join(tps, ", ")}]{...}`")
 		return ck_bad(pos)
 	}
-	targs := []
-	for t in tps { append(targs, b[t]) }
+	targs := map(tps, t => b[t])
 	it := instantiate(c, name, targs, pos)
 	if !tree.tt_is_named(c.tt, it) { return ck_bad(pos) }
 	return struct_lit_v(c, c.tt.name[it], names, uvals, vals, true, pos)

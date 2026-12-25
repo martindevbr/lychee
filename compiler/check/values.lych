@@ -224,10 +224,7 @@ fn as_floats(tt tree.Types, t int) int {
 }
 
 fn all_fit(tt tree.Types, items []tree.TE, to int) bool {
-	for i in items {
-		if i.ty != tree.TY_EMPTY && !fits_floats(tt, i, to) { return false }
-	}
-	return true
+	return !any(items, i => i.ty != tree.TY_EMPTY && !fits_floats(tt, i, to))
 }
 
 // Whether lit_to_float can give e the type to, a float or a list of floats.
@@ -237,10 +234,7 @@ fn fits_floats(tt tree.Types, e tree.TE, to int) bool {
 	if !tree.tt_is_list(tt, to) { return false }
 	match e.k {
 		TeList(items) {
-			for i in items {
-				if !fits_floats(tt, i, tt.a[to]) { return false }
-			}
-			return true
+			return all(items, i => fits_floats(tt, i, tt.a[to]))
 		}
 		else { return false }
 	}
@@ -253,10 +247,7 @@ fn is_float_list(tt tree.Types, t int) bool {
 
 // True when every item has type t or is an empty list.
 fn all_of(items []tree.TE, t int) bool {
-	for i in items {
-		if i.ty != t && i.ty != tree.TY_EMPTY { return false }
-	}
-	return true
+	return !any(items, i => i.ty != t && i.ty != tree.TY_EMPTY)
 }
 
 // A number or bool as the optional to, in the box that it needs; as it is when it does not fit.
@@ -310,8 +301,7 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 		match e.k {
 			TeList(items) {
 				t := c.tt.a[to]
-				out := []
-				for i in items { append(out, lit_to_float(c, i, t)) }
+				out := map(items, i => lit_to_float(c, i, t))
 				if all_of(out, t) { return tree.TE{k: tree.TeList(out), ty: to, pos: e.pos} }
 			}
 			else { }
