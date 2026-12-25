@@ -193,3 +193,53 @@ fn at(xs []int, i int) !int {
 	if i >= len(xs) { fail "no ${i}" }
 	return xs[i]
 }
+
+const GAPS = [[1], []]
+const DEEP = [[], [[]], [["q"]]]
+const NAMED = [[], [SEVEN], [2.5]]
+const SEVEN = 7
+const TYPED = [][]int{[], []}
+const NOTHING = make([]str, 0)
+const HOLDS = [NOTHING, ["a"], []]
+
+fn longer(xs []int) int {
+	append(xs, 9)
+	return len(xs)
+}
+
+test "empty lists in constants" {
+	assert GAPS == [[1], []] && len(DEEP) == 3 && DEEP[2][0] == ["q"] && len(DEEP[1][0]) == 0
+	assert NAMED == [[], [7.0], [2.5]] && HOLDS == [[], ["a"], []]
+	assert "${TYPED} ${NOTHING} ${DEEP}" == "[[], []] [] [[], [[]], [[\"q\"]]]"
+	for round in 0..3 {
+		g := GAPS[..]
+		append(g[1], round)
+		append(g, [5])
+		assert g == [[1], [round], [5]]
+		x := GAPS[1]
+		assert longer(x) == 1 && longer(TYPED[0]) == 1
+		t := TYPED
+		append(t[1], 4)
+		t[0] = [8, 8]
+		assert t == [[8, 8], [4]]
+		n := NOTHING
+		append(n, "n")
+		d := DEEP
+		append(d[1][0], "new")
+		append(d[0], ["more"])
+		assert d == [[["more"]], [["new"]], [["q"]]] && n == ["n"]
+	}
+	assert GAPS == [[1], []] && TYPED == [[], []] && len(NOTHING) == 0 && DEEP == [[], [[]], [["q"]]]
+}
+
+test "a list that begins with empty ones" {
+	a := [[], [[]], [["q"]]]
+	append(a[0], ["x"])
+	assert a == [[["x"]], [[]], [["q"]]]
+	b := [[], [], [[[]], []], [[[1.5]]]]
+	append(b[2][0][0], 2.0)
+	assert b[2] == [[[2.0]], []]
+	c := [[[1]], [], [[]]]
+	append(c[2][0], 3)
+	assert c == [[[1]], [], [[3]]]
+}

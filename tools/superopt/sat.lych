@@ -1,0 +1,400 @@
+// A small solver for formulas of clauses, in the manner of MiniSat (Een and Sorensson, 2003): two watched literals,
+// learning from the first point that all ways to a conflict go through, activities of the variables, restarts.
+// Every clause that it learns is written down, so that `proof_check.lych` can go over them without trusting it.
+//
+// A literal is 2 * variable, plus 1 when it is negated.
+
+const UNSAT = 0
+const SAT = 1
+const GAVE_UP = 2
+
+struct Solver {
+	// all clauses one after the other: the number of literals, then these
+	arena []int
+	// where the clauses start that were given, and that were learned
+	given []int
+	learned []int
+	// per literal: the clauses that watch it, each with another literal of it that may make it true
+	watches [][]int
+	// per literal: 1 true, 0 unknown, -1 false
+	value []int
+	level []int
+	reason []int
+	trail []int
+	// where on the trail each level starts
+	starts []int
+	head int
+	activity []float
+	step float
+	phase []bool
+	seen []bool
+	// the variables by activity, a heap, and where each one stands in it, or -1
+	heap []int
+	place []int
+	// it follows from the clauses alone that they cannot hold
+	broken bool
+	conflicts int
+	// the learned clauses in order, as sizes and literals
+	trace []int
+}
+
+fn solver() Solver {
+	return Solver{step: 1.0}
+}
+
+fn new_var(s Solver) int {
+	v := len(s.level)
+	append(s.watches, [])
+	append(s.watches, [])
+	append(s.value, 0)
+	append(s.value, 0)
+	append(s.level, 0)
+	append(s.reason, -1)
+	append(s.activity, 0.0)
+	append(s.phase, false)
+	append(s.seen, false)
+	append(s.place, -1)
+	_push(s, v)
+	return v
+}
+
+// ---- the heap ----
+
+fn _up(s Solver, at int) {
+	v := s.heap[at]
+	act := s.activity[v]
+	while at > 0 {
+		up := (at - 1) / 2
+		w := s.heap[up]
+		if s.activity[w] >= act { break }
+		s.heap[at] = w
+		s.place[w] = at
+		at = up
+	}
+	s.heap[at] = v
+	s.place[v] = at
+}
+
+fn _down(s Solver, at int) {
+	v := s.heap[at]
+	act := s.activity[v]
+	n := len(s.heap)
+	while at * 2 + 1 < n {
+		kid := at * 2 + 1
+		if kid + 1 < n && s.activity[s.heap[kid + 1]] > s.activity[s.heap[kid]] { kid += 1 }
+		w := s.heap[kid]
+		if s.activity[w] <= act { break }
+		s.heap[at] = w
+		s.place[w] = at
+		at = kid
+	}
+	s.heap[at] = v
+	s.place[v] = at
+}
+
+fn _push(s Solver, v int) {
+	if s.place[v] >= 0 { return }
+	append(s.heap, v)
+	s.place[v] = len(s.heap) - 1
+	_up(s, len(s.heap) - 1)
+}
+
+fn _top(s Solver) int {
+	v := s.heap[0]
+	last := pop(s.heap)
+	s.place[v] = -1
+	if len(s.heap) > 0 {
+		s.heap[0] = last
+		s.place[last] = 0
+		_down(s, 0)
+	}
+	return v
+}
+
+fn _bump(s Solver, v int) {
+	s.activity[v] += s.step
+	if s.activity[v] > 1e100 {
+		for k in 0..len(s.activity) { s.activity[k] *= 1e-100 }
+		s.step *= 1e-100
+	}
+	if s.place[v] >= 0 { _up(s, s.place[v]) }
+}
+
+// ---- clauses ----
+
+// Adds a clause that has to hold.
+fn clause(s Solver, lits []int) {
+	_back(s, 0)
+	if s.broken { return }
+	out := make([]int, 0)
+	for l in lits {
+		if s.value[l] == 1 || contains(out, l ^ 1) { return }
+		if s.value[l] == 0 && !contains(out, l) { append(out, l) }
+	}
+	if len(out) == 0 {
+		s.broken = true
+	} else if len(out) == 1 {
+		_set(s, out[0], -1)
+		s.broken = _propagate(s) >= 0
+	} else {
+		append(s.given, _store(s, out))
+	}
+}
+
+fn _store(s Solver, lits []int) int {
+	at := len(s.arena)
+	append(s.arena, len(lits))
+	append(s.arena, lits...)
+	_watch(s, lits[0], at, lits[1])
+	_watch(s, lits[1], at, lits[0])
+	return at
+}
+
+fn _watch(s Solver, l int, at int, other int) {
+	append(s.watches[l], at)
+	append(s.watches[l], other)
+}
+
+fn _set(s Solver, l int, why int) {
+	s.value[l] = 1
+	s.value[l ^ 1] = -1
+	s.level[l >> 1] = len(s.starts)
+	s.reason[l >> 1] = why
+	append(s.trail, l)
+}
+
+// Follows what is set to all that it settles; the clause that cannot hold any more, or -1.
+fn _propagate(s Solver) int {
+	arena := s.arena
+	value := s.value
+	while s.head < len(s.trail) {
+		no := s.trail[s.head] ^ 1
+		s.head += 1
+		ws := s.watches[no]
+		n := len(ws)
+		i := 0
+		j := 0
+		while i + 1 < n {
+			at := ws[i]
+			other := ws[i + 1]
+			i += 2
+			if value[other] == 1 {
+				ws[j] = at
+				ws[j + 1] = other
+				j += 2
+				continue
+			}
+			// The literal that became false goes second.
+			if arena[at + 1] == no {
+				arena[at + 1] = arena[at + 2]
+				arena[at + 2] = no
+			}
+			first := arena[at + 1]
+			if value[first] == 1 {
+				ws[j] = at
+				ws[j + 1] = first
+				j += 2
+				continue
+			}
+			end := at + 1 + arena[at]
+			k := at + 3
+			while k < end && value[arena[k]] == -1 { k += 1 }
+			if k < end {
+				l := arena[k]
+				arena[at + 2] = l
+				arena[k] = no
+				_watch(s, l, at, first)
+				continue
+			}
+			ws[j] = at
+			ws[j + 1] = first
+			j += 2
+			if value[first] == -1 {
+				while i + 1 < n {
+					ws[j] = ws[i]
+					ws[j + 1] = ws[i + 1]
+					i += 2
+					j += 2
+				}
+				_cut(ws, j)
+				return at
+			}
+			_set(s, first, at)
+		}
+		_cut(ws, j)
+	}
+	return -1
+}
+
+fn _cut(xs []int, n int) {
+	while len(xs) > n { remove(xs, len(xs) - 1) }
+}
+
+fn _back(s Solver, level int) {
+	if len(s.starts) <= level { return }
+	from := s.starts[level]
+	while len(s.trail) > from {
+		l := pop(s.trail)
+		s.value[l] = 0
+		s.value[l ^ 1] = 0
+		s.phase[l >> 1] = l & 1 == 0
+		_push(s, l >> 1)
+	}
+	_cut(s.starts, level)
+	s.head = from
+}
+
+// What a conflict teaches: a clause whose first literal is the only one of this level, the second one of the
+// highest level below it.
+fn _learn(s Solver, conflict int) []int {
+	out := [0]
+	now := len(s.starts)
+	open := 0
+	at := conflict
+	k := len(s.trail) - 1
+	l := -1
+	marked := make([]int, 0)
+	while true {
+		for n in at + 1..at + 1 + s.arena[at] {
+			q := s.arena[n]
+			v := q >> 1
+			if q == l || s.seen[v] || s.level[v] == 0 { continue }
+			s.seen[v] = true
+			append(marked, v)
+			_bump(s, v)
+			if s.level[v] == now { open += 1 } else { append(out, q) }
+		}
+		while !s.seen[s.trail[k] >> 1] { k -= 1 }
+		l = s.trail[k]
+		k -= 1
+		at = s.reason[l >> 1]
+		open -= 1
+		if open == 0 { break }
+		s.seen[l >> 1] = false
+	}
+	out[0] = l ^ 1
+	// A literal that the others already lead to says nothing.
+	small := [out[0]]
+	for q in out[1..] {
+		r := s.reason[q >> 1]
+		needed := r < 0
+		if r >= 0 {
+			for n in r + 1..r + 1 + s.arena[r] {
+				w := s.arena[n] >> 1
+				if w != q >> 1 && !s.seen[w] && s.level[w] > 0 { needed = true }
+			}
+		}
+		if needed { append(small, q) }
+	}
+	for v in marked { s.seen[v] = false }
+	best := 1
+	for n in 2..len(small) {
+		if s.level[small[n] >> 1] > s.level[small[best] >> 1] { best = n }
+	}
+	if len(small) > 2 { swap(small, 1, best) }
+	return small
+}
+
+fn _luby(i int) int {
+	size := 1
+	while size < i + 1 { size = 2 * size + 1 }
+	while size - 1 != i {
+		size = (size - 1) / 2
+		i = i % size
+	}
+	return (size + 1) / 2
+}
+
+// Drops the longer half of the learned clauses that are no reason for anything now.
+fn _forget(s Solver) {
+	sort_by(s.learned, at => s.arena[at])
+	keep := make([]int, 0)
+	drop := make(map[int]bool)
+	for n, at in s.learned {
+		first := s.arena[at + 1]
+		busy := s.value[first] == 1 && s.reason[first >> 1] == at
+		if n < len(s.learned) / 2 || s.arena[at] <= 3 || busy { append(keep, at) } else { drop[at] = true }
+	}
+	s.learned = keep
+	for ws in s.watches {
+		j := 0
+		for i in 0..len(ws) / 2 {
+			if has(drop, ws[2 * i]) { continue }
+			ws[2 * j] = ws[2 * i]
+			ws[2 * j + 1] = ws[2 * i + 1]
+			j += 1
+		}
+		_cut(ws, 2 * j)
+	}
+}
+
+// UNSAT, SAT (then `value` has the answer), or GAVE_UP after so many conflicts.
+fn solve(s Solver, most int) int {
+	return solve_with(s, [], s.conflicts + most)
+}
+
+// The same when these literals are taken for true, for this question alone; `most` counts all conflicts so far.
+fn solve_with(s Solver, given []int, most int) int {
+	_back(s, 0)
+	if s.broken || _propagate(s) >= 0 {
+		s.broken = true
+		return UNSAT
+	}
+	round := 0
+	left := 100
+	limit := 4000 + len(s.given) / 3
+	while true {
+		conflict := _propagate(s)
+		if conflict >= 0 {
+			s.conflicts += 1
+			left -= 1
+			if len(s.starts) == 0 {
+				s.broken = true
+				return UNSAT
+			}
+			lits := _learn(s, conflict)
+			append(s.trace, len(lits))
+			append(s.trace, lits...)
+			to := 0
+			if len(lits) > 1 { to = s.level[lits[1] >> 1] }
+			_back(s, to)
+			why := -1
+			if len(lits) > 1 {
+				why = _store(s, lits)
+				append(s.learned, why)
+			}
+			_set(s, lits[0], why)
+			s.step /= 0.95
+			if s.conflicts >= most { return GAVE_UP }
+		} else {
+			if left <= 0 {
+				round += 1
+				left = 100 * _luby(round)
+				_back(s, 0)
+				if len(s.learned) > limit {
+					_forget(s)
+					limit += limit / 10
+				}
+				continue
+			}
+			if len(s.starts) < len(given) {
+				l := given[len(s.starts)]
+				if s.value[l] == -1 { return UNSAT }
+				append(s.starts, len(s.trail))
+				if s.value[l] == 0 { _set(s, l, -1) }
+				continue
+			}
+			v := -1
+			while len(s.heap) > 0 && v < 0 {
+				v = _top(s)
+				if s.value[2 * v] != 0 { v = -1 }
+			}
+			if v < 0 { return SAT }
+			append(s.starts, len(s.trail))
+			l := 2 * v
+			if !s.phase[v] { l += 1 }
+			_set(s, l, -1)
+		}
+	}
+	return GAVE_UP
+}

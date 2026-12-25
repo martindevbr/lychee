@@ -272,6 +272,7 @@ fn dec_float(x Decimal) float {
 
 // n / 10^places: dec_of_units(1250, 2) is 12.5, from an amount in cents.
 fn dec_of_units(n int, places int) Decimal {
+	if places < 0 { return __decimal_of(big_mul(big(n), __decimal_ten(-places)), 0) }
 	return __decimal_of(big(n), places)
 }
 

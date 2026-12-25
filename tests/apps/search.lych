@@ -54,13 +54,14 @@ fn batch(input []str) ! {
 		texts := make([]find.Text, 0)
 		while at < len(input) && input[at] != "" && len(texts) < 7 {
 			tab := split(input[at], "\t")
+			if len(tab) < 2 { fail "line ${at + 1}: a name, a tab and a text are needed" }
 			append(texts, find.Text{name: tab[0], text: tab[1]})
 			at += 1
 		}
 		find.add_texts(x, texts, 1 + at % 4)?
 		x = find.unpacked(find.packed(x))?
 	}
-	for q in input[at + 1..] {
+	for q in input[min(at + 1, len(input))..] {
 		answers := find.search(x, q, 5) catch e {
 			println("error")
 			continue
@@ -164,4 +165,9 @@ test "the file" {
 	assert names(find.open(path)?, "fox") == names(sample(1)?, "fox")
 	delete_file(path)?
 	assert error_of(find.open(path)) != none
+}
+
+test "a batch without a line, and one with a line that is no text" {
+	batch([])?
+	assert (error_of(batch(["a"])) or "") == "line 1: a name, a tab and a text are needed"
 }

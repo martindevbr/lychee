@@ -21,6 +21,7 @@ fn usage() str {
 	return "lychee <command> [file.lych] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run; the arguments may stand after a --
+  dev <file> [args...]        run it, and anew after each change, with its errors in the page too: `lychee spec dev`
   run --record <recording> <file> [args...]    the same, and write down all that comes from outside
   replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
   profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
@@ -121,6 +122,13 @@ struct LycJob {
 	last ?Held
 	// the machine code knows its lines, for `profile`
 	lines bool
+	// takes the errors and the files of the program, in place of the terminal
+	heard ?Heard
+}
+
+struct Heard {
+	diags []syntax.Diag
+	files []str
 }
 
 struct Held {
@@ -138,6 +146,11 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 	r := load.load_kept(path, mode, std(), job.kept)
 	if h := job.last { append(h.loaded, r) }
 	step(clock, "load")
+	if h := job.heard {
+		for i, f in r.prog.files {
+			if i >= len(r.prog.trusted) || !r.prog.trusted[i] { append(h.files, f) }
+		}
+	}
 	diags := r.diags
 	if len(diags) == 0 {
 		if o := job.tests {
@@ -151,9 +164,10 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 		r.prog.errors_only = std() == "" && load.errors_only(r.prog, mode)
 		out := check.check(r.prog)
 		if h := job.last { append(h.outs, out) }
+		if h := job.heard { append(h.files, keys(r.prog.embeds)...) }
 		step(clock, "check")
 		diags = out.diags
-		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last}, clock) }
+		if mode & load.PACKAGE == 0 && load.needs_package(path, r.prog, diags) { return front(path, LycJob{mode: mode + load.PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept, last: job.last, heard: job.heard}, clock) }
 		if len(diags) == 0 {
 			if o := job.tests {
 				if o.coverage { cover(r.prog, out.prog) }
@@ -173,7 +187,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 		}
 	}
 	if job.many { println("errors") }
-	lyc_report(diags, job.json)
+	if h := job.heard { append(h.diags, diags...) } else { lyc_report(diags, job.json) }
 	return none
 }
 
@@ -526,7 +540,7 @@ fn lyc_main(o Args) int {
 	if o.cmd == "wire" { return wire_command(o) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
-	if !contains(["build", "run", "replay", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
+	if !contains(["build", "run", "dev", "replay", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1
@@ -537,6 +551,7 @@ fn lyc_main(o Args) int {
 	}
 	if o.cmd == "profile" { return profile(o) }
 	if o.cmd == "replay" { return replay(o) }
+	if o.cmd == "dev" { return dev_command(o) }
 	if o.rest[0] == "--record" && (o.cmd == "run" || o.cmd == "test") { return rc_run(o) }
 	path := o.rest[0]
 	if o.cmd == "summary" { return summary(o, path) }

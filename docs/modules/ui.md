@@ -41,14 +41,16 @@ The compiler reads the text: a tag that is not closed, a value in a wrong place 
 | Place | Example | Values |
 |---|---|---|
 | between tags | `<b>${x}</b>` | text and numbers, which are escaped; `Html`, `[]Html`; optionals of text and these, where `none` shows nothing |
-| an attribute | `class=${x}`, `class='row ${x}'` | text, numbers, `?str`; without quotes `none` leaves the attribute out, and a bool says whether it is there: `disabled=${busy}`. `aria-` and `data-` attributes get `true` or `false` |
-| an address | `href=${x}`, `src=${x}` | text; any scheme but http, https, mailto and tel gives `#blocked`, and `src` also takes `data:image/` and `blob:` |
+| an attribute | `class=${x}`, `class='row ${x}'` | text, numbers, `?str`; without quotes `none` leaves the attribute out, and a bool says whether it is there: `disabled=${busy}`. `aria-` and `data-` attributes, `draggable`, `contenteditable` and `spellcheck` get `true` or `false` |
+| an address | `href=${x}`, `src=${x}` | text; any scheme but http, https, mailto and tel gives `#blocked`. `src`, `srcset` and `poster` also take `data:image/` and `blob:`, but not on `<iframe>` and `<embed>`. The same holds for `action`, `data` of `<object>`, and `values`, `to`, `from`, `by` of an SVG animation. The page looks at the attribute that really gets the value |
 | a handler | `onclick=${() => save(s)}`, `oninput=${v => { s.q = v }}` | a function without a parameter, or with one text |
-| `bind=${s.name}` | on `input`, `textarea`, `select` | a place of type str, int or bool: shows it and writes what is typed back into it |
+| `bind=${s.name}` | on `input`, `textarea`, `select` | a place of type str, int, float or bool (a checkbox): shows it and writes what is typed back into it. On `type=radio` the button whose `value` is the state is chosen |
 | `key=${x.id}` | on the first element | which element of a list this is; without keys, elements that move are made anew and lose what was typed |
 
 - The text for a handler is the value of the field, `"true"` or `""` for a checkbox, for `onsubmit` the fields of the form (`form_decode[T](v)?` of std/json reads them), and for keys the name: `"a"`, `"Enter"`, `"Ctrl+s"`, `"Shift+Tab"`. A form is never sent by the browser, and a link with `onclick` is not followed. `prevent()` in a handler does the same for other events.
 - A field with `value=`, `checked=` or `bind=` shows what the view says: a letter that the handler does not take disappears, and a `<select>` keeps its value when its options come later or change. `<select value=''>` always goes back to that option.
+- A number that is typed into a field with `bind`, such as `-` or `1.`, stays as it is until the field is left; the state changes when it is a number, and is 0 for an empty field.
+- HTML that a browser would rearrange is an error with its repair: an `<a>` directly in a `<table>`, a `<div>` in a `<p>`, a `<form>` in a `<form>`, a `<tr>` without its table inside another tag.
 - `autofocus` works each time its element appears.
 - Lines and indents between tags count as one space, as in any page. Tags without content may be written `<div/>`.
 - An `<svg>` stands in the same `html` as its shapes: a `<path>` alone would be an element of HTML.

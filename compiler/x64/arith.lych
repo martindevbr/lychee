@@ -194,6 +194,15 @@ fn arith(e Emit, op int, d int, x int, y int) {
 		}
 	}
 	ra := src(e, x, S0)
+	if op == ir.IB_AND && low_part(a, rd, ra, y) {
+		fin(e, d, rd)
+		return
+	}
+	if op == ir.IB_MUL && (y == 3 || y == 5 || y == 9) {
+		xm_rm(a, 1, 0x8D, rd, ra, ra, y - 1, 0)
+		fin(e, d, rd)
+		return
+	}
 	if imm(y) {
 		if op == ir.IB_ADD || op == ir.IB_SUB {
 			c := y
@@ -220,6 +229,47 @@ fn arith(e Emit, op int, d int, x int, y int) {
 		}
 	}
 	fin(e, d, rd)
+}
+
+// d = the low 8, 16 or 32 bits of s, for a mask that says so: one move that clears the rest.
+fn low_part(a native.Asm, d int, s int, mask int) bool {
+	if mask == 255 {
+		rr8(a, 0x0FB6, d, s)
+	} else if mask == 65535 {
+		xm_rr(a, 0, 0x0FB7, d, s)
+	} else if mask == 4294967295 {
+		xm_rr(a, 0, 0x8B, d, s)
+	} else {
+		return false
+	}
+	return true
+}
+
+// `t = x & y` for a t that nothing reads but the comparison with 0 after it: only the flags.
+// decide has to follow at once: no other part of the emitter knows what the flags are of.
+fn test_bits(e Emit, i ir.Inst, equal bool) {
+	x := i.a
+	y := i.b
+	if !ir.is_reg(x) {
+		x = i.b
+		y = i.a
+	}
+	ra := src(e, x, S0)
+	if imm(y) {
+		if equal && y > 0 && y < 256 {
+			rex(e.a, 0, 0, 0, ra, needs_rex(ra))
+			xm_b(e.a, 0xF6)
+			xm_b(e.a, 0xC0 | (ra & 7))
+			xm_b(e.a, y)
+		} else {
+			wide := 1
+			if y > 0 { wide = 0 }
+			xm_rr(e.a, wide, 0xF7, 0, ra)
+			d32(e.a, y)
+		}
+	} else {
+		alu(e.a, 0x85, ra, src(e, y, S1))
+	}
 }
 
 fn divide(e Emit, op int, d int, x int, y int) {

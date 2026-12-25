@@ -1,0 +1,198 @@
+// Where HTML lets a tag stand. The parser of a browser does not refuse a wrong place: it moves the tag, closes others
+// before it, or drops it, and then the page is not the one that was written. These are the rules of the HTML standard
+// for "tree construction", for text that is closed tag by tag. And the signs with a name, such as `&amp;`.
+
+const _TABLE = ["table", "tbody", "thead", "tfoot", "tr", "colgroup"]
+
+const _HEADINGS = ["h1", "h2", "h3", "h4", "h5", "h6"]
+
+// What closes an open <p>.
+const _BLOCKS = ["address", "article", "aside", "blockquote", "center", "details", "dialog", "dir", "div", "dl", "dd", "dt", "fieldset", "figcaption", "figure", "footer", "form", "header", "hgroup", "hr", "li", "listing", "main", "menu", "nav", "ol", "p", "pre", "search", "section", "summary", "table", "ul", "h1", "h2", "h3", "h4", "h5", "h6"]
+
+// What ends an <svg> or <math>.
+const _BREAKS_OUT = ["b", "big", "blockquote", "body", "br", "center", "code", "dd", "div", "dl", "dt", "em", "embed", "font", "h1", "h2", "h3", "h4", "h5", "h6", "head", "hr", "i", "img", "li", "listing", "menu", "meta", "nobr", "ol", "p", "pre", "ruby", "s", "small", "span", "strong", "strike", "sub", "sup", "table", "tt", "u", "ul", "var"]
+
+const _RAW = ["textarea", "title", "style", "script", "iframe", "xmp", "noembed", "noframes", "noscript"]
+
+// The end of what is open in the same piece of HTML: a new one begins inside of an <svg> or <math>.
+fn _in_svg(open []str) bool {
+	for k in 0..len(open) {
+		t := open[len(open) - 1 - k]
+		if contains(["foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"], t) && any(open[..len(open) - 1 - k], x => x == "svg" || x == "math") { return false }
+		if t == "svg" || t == "math" { return true }
+	}
+	return false
+}
+
+// Whether the browser reads what stands here as plain text, tags too.
+fn _only_text(open []str) bool {
+	return len(open) > 0 && contains(_RAW, open[len(open) - 1]) && !_in_svg(open[..len(open) - 1])
+}
+
+// Whether `tag` is open, looking up to the nearest of the tags in `ends`.
+fn _open_up_to(open []str, tag str, ends []str) bool {
+	for k in 0..len(open) {
+		t := open[len(open) - 1 - k]
+		if t == tag { return true }
+		if contains(ends, t) { return false }
+	}
+	return false
+}
+
+// Which tags have to be around a part of a table; none for other tags.
+fn _around(tag str) ?[]str {
+	if tag == "tr" { return ["tbody", "thead", "tfoot", "table"] }
+	if tag == "td" || tag == "th" { return ["tr"] }
+	if contains(["tbody", "thead", "tfoot", "caption", "colgroup"], tag) { return ["table"] }
+	if tag == "col" { return ["colgroup", "table"] }
+	return none
+}
+
+fn _place_error(msg, fix str) str { return "${msg}\x01${fix}" }
+
+// What is wrong with `tag` here, "message\x01fix". first is the first tag that stands in nothing: the browser takes
+// from it whether the text is part of a table. All names are in small letters.
+fn misplaced(open []str, first, tag str) ?str {
+	top := ""
+	if len(open) > 0 { top = open[len(open) - 1] }
+	if contains(["script", "style", "template", "plaintext"], tag) { return _place_error("<${tag}> does nothing in html(...)", "put it into the page itself") }
+	if _only_text(open) { return _place_error("a tag cannot stand inside <${top}>", "write `&lt;` for the sign, or close <${top}> before it") }
+	if _in_svg(open) {
+		if contains(_BREAKS_OUT, tag) { return _place_error("<${tag}> would end the <svg> around it", "put it into `<foreignObject>`, or write `<text>`") }
+		return none
+	}
+	if contains(["html", "head", "body", "frameset", "frame"], tag) { return _place_error("the browser leaves out <${tag}> here", "put it into the page itself") }
+	if tag == "image" { return _place_error("the browser makes <img> of <image>", "write `<img>`, or put it into an `<svg>`") }
+	if around := _around(tag) {
+		if top == "" {
+			if first == "" { return none }
+			if (_around(first) or []) != around { return _place_error("<${tag}> cannot stand beside <${first}> without the table around them", "make an html(...) of its own for each") }
+			return none
+		}
+		if !contains(around, top) { return _place_error("the browser drops <${tag}> in <${top}>", "write it in `<${around[0]}>`") }
+		return none
+	}
+	if top == "" && _around(first) != none { return _place_error("<${tag}> cannot stand beside <${first}> without the table around them", "make an html(...) of its own for each") }
+	if contains(_TABLE, top) { return _place_error("the browser moves <${tag}> out of <${top}>", "put it into a `<td>`, or before `<table>`") }
+	if top == "select" && !contains(["option", "optgroup", "hr"], tag) { return _place_error("the browser drops <${tag}> in <select>", "write `<option>`") }
+	if top == "optgroup" && tag != "option" { return _place_error("the browser drops <${tag}> in <optgroup>", "write `<option>`") }
+	if top == "option" { return _place_error("an <option> holds only text", "take <${tag}> out, or close <option> before it") }
+	cell := ["td", "th", "caption", "object", "marquee", "applet"]
+	scope := ["td", "th", "caption", "object", "marquee", "applet", "foreignobject", "desc", "title", "mi", "mo", "mn", "ms", "mtext", "annotation-xml"]
+	if tag == "a" && _open_up_to(open, "a", cell) { return _place_error("a link cannot stand in a link: the browser closes the first", "close `<a>` before it, or make one of them a `<button>` beside it") }
+	if tag == "nobr" && _open_up_to(open, "nobr", scope) { return _place_error("<nobr> cannot stand in <nobr>", "close `<nobr>` before it") }
+	if tag == "form" && contains(open, "form") { return _place_error("a <form> cannot stand in a <form>: the browser drops the second", "close `</form>` before it, or write `<div>`") }
+	if tag == "button" && _open_up_to(open, "button", scope) { return _place_error("a <button> cannot stand in a <button>: the browser closes the first", "close `</button>` before it, or write `<span>`") }
+	if contains(_HEADINGS, tag) && contains(_HEADINGS, top) { return _place_error("<${tag}> closes <${top}>", "write `</${top}>` before it, or `<span>`") }
+	if contains(["rt", "rp", "rb", "rtc"], tag) && contains(["rt", "rp", "rb"], top) { return _place_error("<${tag}> closes <${top}>", "write `</${top}>` before it") }
+	if tag == "li" && _open_up_to(open, "li", _holds_items(scope)) { return _place_error("<li> closes the <li> around it", "write `<ul>` or `<ol>` around it, or `</li>` before it") }
+	if (tag == "dd" || tag == "dt") && (_open_up_to(open, "dd", _holds_items(scope)) || _open_up_to(open, "dt", _holds_items(scope))) { return _place_error("<${tag}> closes the <${top}> around it", "write `<dl>` around it, or close the other before it") }
+	if contains(_BLOCKS, tag) && _open_up_to(open, "p", concat_lists(scope, ["button"])) { return _place_error("<${tag}> closes the <p> around it", "write `<div>` in place of `<p>`, or `</p>` before it") }
+	return none
+}
+
+// The tags at which the search for an open <li> ends: the "special" ones without <address>, <div> and <p>.
+fn _holds_items(scope []str) []str {
+	return concat_lists(scope, ["ul", "ol", "menu", "dl", "dir", "article", "aside", "blockquote", "button", "center", "details", "fieldset", "figcaption", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hgroup", "listing", "main", "nav", "pre", "search", "section", "select", "summary", "table", "tbody", "thead", "tfoot", "tr", "iframe", "textarea", "xmp"])
+}
+
+fn concat_lists(a, b []str) []str {
+	out := a[..]
+	append(out, b...)
+	return out
+}
+
+// ---- signs with a name ----
+
+// Those of Latin 1 from 160 on, in their order.
+const _LATIN = "nbsp iexcl cent pound curren yen brvbar sect uml copy ordf laquo not shy reg macr deg plusmn sup2 sup3 acute micro para middot cedil sup1 ordm raquo frac14 frac12 frac34 iquest Agrave Aacute Acirc Atilde Auml Aring AElig Ccedil Egrave Eacute Ecirc Euml Igrave Iacute Icirc Iuml ETH Ntilde Ograve Oacute Ocirc Otilde Ouml times Oslash Ugrave Uacute Ucirc Uuml Yacute THORN szlig agrave aacute acirc atilde auml aring aelig ccedil egrave eacute ecirc euml igrave iacute icirc iuml eth ntilde ograve oacute ocirc otilde ouml divide oslash ugrave uacute ucirc uuml yacute thorn yuml"
+
+// Others, each with its number.
+const _SIGNS = "amp 38 lt 60 gt 62 quot 34 apos 39 ndash 8211 mdash 8212 lsquo 8216 rsquo 8217 sbquo 8218 ldquo 8220 rdquo 8221 bdquo 8222 bull 8226 hellip 8230 prime 8242 euro 8364 trade 8482 larr 8592 uarr 8593 rarr 8594 darr 8595 harr 8596 minus 8722 infin 8734 ne 8800 le 8804 ge 8805 check 10003 ensp 8194 emsp 8195 thinsp 8201 zwnj 8204 zwj 8205"
+
+// The text that a browser makes of an attribute: `&amp;` is `&`. Fails with a sign that is not known. An `&` without
+// a name and `;` behind it stays, as in "?a=1&b=2".
+fn plain_text(s str) !str {
+	if !contains(s, "&") { return s }
+	out := make([]byte, 0)
+	i := 0
+	while i < len(s) {
+		end := i + 1
+		while end < len(s) && s[i] == '&' && (is_letter(s[end]) || is_digit(s[end]) || (s[end] == '#' && end == i + 1)) { end += 1 }
+		if s[i] != '&' || end == i + 1 || end >= len(s) || s[end] != ';' {
+			append(out, s[i])
+			i += 1
+			continue
+		}
+		name := s[i + 1..end]
+		code := 0
+		for k, x in split(_LATIN, " ") {
+			if x == name { code = 160 + k }
+		}
+		signs := split(_SIGNS, " ")
+		for k, x in signs {
+			if x == name && k % 2 == 0 { code = parse_int(signs[k + 1]) or 0 }
+		}
+		if name[0] == '#' {
+			code = _number_of(lower(name[1..]))
+		}
+		if code == 0 { fail s[i..end + 1] }
+		_letter(out, code)
+		i = end + 1
+	}
+	return str(out)
+}
+
+// 233 or xe9; 0 for what is no letter of Unicode, or a control character.
+fn _number_of(s str) int {
+	base := 10
+	if starts_with(s, "x") {
+		base = 16
+		s = s[1..]
+	}
+	n := 0
+	for c in s {
+		digit := find("0123456789abcdef", chr(c))
+		if digit < 0 || digit >= base || n > 0x110000 { return 0 }
+		n = n * base + digit
+	}
+	if (n < 32 && n != 9 && n != 10) || (n >= 0xD800 && n < 0xE000) || n >= 0x110000 || (n > 126 && n < 160) { return 0 }
+	return n
+}
+
+// Adds a letter in UTF-8.
+fn _letter(out []byte, n int) {
+	if n < 0x80 {
+		append(out, byte(n))
+	} else if n < 0x800 {
+		append(out, byte(0xC0 | n >> 6))
+		append(out, byte(0x80 | n & 63))
+	} else {
+		if n < 0x10000 { append(out, byte(0xE0 | n >> 12)) } else {
+			append(out, byte(0xF0 | n >> 18))
+			append(out, byte(0x80 | n >> 12 & 63))
+		}
+		append(out, byte(0x80 | n >> 6 & 63))
+		append(out, byte(0x80 | n & 63))
+	}
+}
+
+test "places" {
+	at := (path str) => {
+		open := split(path, " ")
+		tag := open[len(open) - 1]
+		remove(open, len(open) - 1)
+		return misplaced(open, "", tag) != none
+	}
+	bad := ["table a", "table form", "tr div", "div tr", "table td", "div td", "a a", "a div span a", "form form", "form table tbody tr td form", "button div button", "p div", "p span ul", "p p", "li li", "ul li div li", "dl dd dt", "h1 h2", "select b", "option b", "xmp b", "textarea b", "svg p", "svg g div", "script", "template", "body", "image", "rt rp"]
+	assert filter(bad, x => !at(x)) == []
+	good := ["table tr", "table tbody tr", "tr td", "td a", "a table tbody tr td a", "a span", "form div", "p span", "p button div", "ul li ul li", "li ol li", "dl dd dl dt", "section h2", "select option", "select optgroup option", "svg g path", "svg image", "svg a text", "svg foreignobject div", "a svg a", "p svg foreignobject div", "table tbody tr td table tr", "div option", "svg title b"]
+	assert filter(good, x => at(x)) == []
+	assert misplaced([], "tr", "tr") == none && misplaced([], "p", "tr") != none && misplaced([], "tr", "p") != none && misplaced([], "tr", "td") != none
+}
+
+test "signs with a name" {
+	assert plain_text("a=1&amp;b&b=2&copy=3")? == "a=1&b&b=2&copy=3"
+	assert plain_text("&lt;&eacute;&#233;&#xE9;&rarr;&nbsp;&")? == "<ééé→\xC2\xA0&"
+	assert error_of(plain_text("&nosuch;")) == "&nosuch;"
+}

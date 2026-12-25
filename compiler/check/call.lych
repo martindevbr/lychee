@@ -126,6 +126,9 @@ fn _opened(c Ck, name str, args []tree.TE) bool {
 	return settle_item(c, args[0], args[1]) || open_fails(c, args[0])
 }
 
+// Names that are functions only for some types of the first argument, see `call`.
+const _BY_TYPE = ["add", "push_back", "extend", "append_all", "add_all", "addAll", "push_all", "length", "size", "count", "contains", "includes", "contains_key", "has_key"]
+
 fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	tt := c.tt
 	// A local variable holding a function is called like a function.
@@ -143,6 +146,8 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		first = args[0].ty
 		if first == tree.TY_ERR { return ck_bad(pos) }
 	}
+	// Which function is meant depends on a type that an error has taken away: that error is enough.
+	if first == tree.TY_ERR && (name == "push" || (!known && contains(_BY_TYPE, name))) { return ck_bad(pos) }
 	if n == 2 && name == "push" && tree.tt_is_list(tt, first) && (tt.a[first] != tree.TY_BYTE || args[1].ty != tree.TY_STR) {
 		name = "append"
 	} else if n == 2 && (name == "add" || name == "push_back") && tree.tt_is_list(tt, first) && !known {

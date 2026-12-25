@@ -1,0 +1,133 @@
+// `lychee dev` with a website that changes while it is asked: no request fails, the last good version goes on while
+// there is an error, a version that ends at the start does not stay, and WebSockets go through.
+//
+//     lychee run tests/tools/dev_check.lych [target/release/lychee]
+import "std/fs"
+import "std/http"
+import "std/json"
+import "std/proc"
+import "std/ws"
+
+const SITE = "import \"std/http\"
+import \"std/web\"
+import \"std/ws\"
+import \"words.lych\"
+
+fn answer(req Request, w Web) !Response {
+	c := web(req, w)
+	if req.path == \"/bad\" { return web_text(c, 200, str([1, 2][len(req.path)])) }
+	if req.path == \"/slow\" { sleep(200) }
+	return web_html(c, \"<!doctype html><title>t</title><h1>\${WORD}</h1>\")
+}
+
+fn echo(s Ws, n int) ! {
+	for m in ws_messages(s) { ws_send(s, m)? }
+}
+
+fn say(req Request) !Response { return ws_accept(req, echo, 0) }
+
+fn main() ! {
+	if WORD == \"broken\" { fail \"no such word\" }
+	spawn(second)
+	web_serve(0, answer, web_setup()?)?
+}
+
+fn second() { http_serve(http_open(\"127.0.0.1\", OTHER) or 0, say) catch e { eprintln(e) } }
+"
+
+struct State { ok bool  ports []int  text str  version str  errors []Place }
+struct Place { line ?int  code ?str }
+
+fn waited(lychee str, site str) !RunResult {
+	r := run([lychee, "--json", "dev", "--wait", site], RunOptions{timeout: 60000})?
+	assert r.code == 0 || r.code == 1
+	return r
+}
+
+// Asks all the time, and gives how many answers were good, or -1 after a bad one.
+fn load(url str, stop chan int, out chan int) {
+	good := 0
+	while true {
+		if select(stop, 0) == 0 { break }
+		path := "/"
+		if good % 9 == 0 { path = "/slow" }
+		r := http_get(url + path) catch e {
+			eprintln("a request failed: ${e}")
+			send(out, -1)
+			return
+		}
+		if r.status != 200 {
+			eprintln("a request got ${r.status}: ${r.body}")
+			send(out, -1)
+			return
+		}
+		good += 1
+	}
+	send(out, good)
+}
+
+fn main() ! {
+	lychee := "target/release/lychee"
+	if os_name() == "windows" { lychee = "${lychee}.exe" }
+	if len(args()) > 0 { lychee = args()[0] }
+	dir := make_temp_dir()?
+	site := path_join(dir, "main.lych")
+	words := path_join(dir, "words.lych")
+	other := 20000 + random(20000)
+	head := "const OTHER = ${other}\n"
+	write_file(site, SITE)?
+	write_file(words, "${head}const WORD = \"one\"\n")?
+	p := proc_open([lychee, "dev", site], RunOptions{joined: true})?
+	port := 0
+	for _ in 0..200 {
+		r := run([lychee, "--json", "dev", "--wait", site])?
+		if r.code == 0 {
+			ports := json_decode[State](r.out)?.ports
+			if len(ports) == 2 { port = filter(ports, x => x != other)[0] }
+			if port != 0 { break }
+		}
+		sleep(50)
+	}
+	assert port != 0
+	url := "http://127.0.0.1:${port}"
+	assert contains(http_get(url)?.body, "<h1>one</h1>")
+	assert !contains(http_get(url)?.body, "__lychee_dev")
+
+	stop := make(chan int)
+	out := make(chan int)
+	for _ in 0..3 { spawn(load, url, stop, out) }
+	for i in 0..6 {
+		write_file(words, "${head}const WORD = \"w${i}\"\n")?
+		assert waited(lychee, site)?.code == 0
+		assert contains(http_get(url)?.body, "<h1>w${i}</h1>")
+	}
+	close(stop)
+	for _ in 0..3 { assert recv(out)? > 0 }
+
+	page := http_fetch("GET", url, {"Sec-Fetch-Dest": "document"}, "")?
+	now := json_decode[State](http_get("${url}/__lychee_dev.json")?.body)?
+	assert ends_with(page.body, "<script src=\"/__lychee_dev.js?v=${now.version}\"></script>\n")
+	assert http_get("${url}/__lychee_dev.js?v=1")?.status == 200
+
+	s := ws_connect("ws://127.0.0.1:${other}/")?
+	ws_send(s, "there and back")?
+	assert ws_read(s)? == "there and back"
+	ws_close(s, 1000, "")
+
+	write_file(words, "${head}const WORD = 1 +\n")?
+	bad := waited(lychee, site)?
+	state := json_decode[State](bad.out)?
+	assert bad.code == 1 && !state.ok && state.errors[0].code == "E001" && contains(http_get(url)?.body, "<h1>w5</h1>")
+
+	write_file(words, "${head}const WORD = \"broken\"\n")?
+	bad = waited(lychee, site)?
+	state = json_decode[State](bad.out)?
+	assert bad.code == 1 && contains(state.text, "no such word") && contains(http_get(url)?.body, "<h1>w5</h1>")
+
+	write_file(words, "${head}const WORD = \"last\"\n")?
+	assert waited(lychee, site)?.code == 0 && contains(http_get(url)?.body, "<h1>last</h1>")
+	assert contains(http_get("${url}/bad")?.body, "trap: index out of bounds at ")
+	proc_stop(p.proc, 5000)
+	delete_tree(dir) catch e { }
+	println("lychee dev: all good")
+}

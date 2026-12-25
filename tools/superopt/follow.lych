@@ -1,0 +1,219 @@
+// Follows a function of the compiler, as it was lowered and before any pass, with operands of which nothing is known:
+// what it gives comes out as a word of bits, about which the solver can be asked. So a claim is about the code that
+// runs, not about a copy of it. Loops, lists and texts are refused; objects are not, as long as they are few.
+
+import "../../compiler/ir"
+import "bits.lych"
+import "seq.lych"
+
+struct Follow {
+	bits Bits
+	funcs []?ir.Func
+	// what is in object n at an offset, by n << 20 | offset
+	cells map[int][]int
+	objects int
+	// true when a check of the code stops it
+	stops int
+	// Products as any 128 bits, the same for the same factors: for a claim that holds whatever they are.
+	free bool
+	products map[str][]int
+	quotients []Quotient
+}
+
+struct Quotient { x []int  y []int  q []int }
+
+fn follow(b Bits, funcs []?ir.Func) Follow {
+	return Follow{bits: b, funcs: funcs, cells: {}, stops: FALSE, products: {}, quotients: []}
+}
+
+// x / y as any number, but that by the same y above 0 a larger x never gives less. This is the one fact that nothing here
+// proves: rounding toward zero keeps the order.
+fn quotient(w Follow, x []int, y []int) []int {
+	b := w.bits
+	q := fresh_word(b)
+	positive := less(b, word_of(0), y)
+	for o in w.quotients {
+		apart := same(b, y, o.y) ^ 1
+		must(b, [apart, positive ^ 1, less(b, x, o.x), less(b, q, o.q) ^ 1])
+		must(b, [apart, positive ^ 1, less(b, o.x, x), less(b, o.q, q) ^ 1])
+	}
+	append(w.quotients, Quotient{x: x, y: y, q: q})
+	return q
+}
+
+// The address of a new object with these words in it.
+fn object(w Follow, words [][]int) []int {
+	w.objects += 1
+	for k, x in words { w.cells[(w.objects << 20) | (8 * k)] = x }
+	return word_of(w.objects << 32)
+}
+
+// What the object at that address holds; it may be one of several, by the way taken.
+fn cell(w Follow, at []int, offset int) ![]int {
+	var out ?[]int = none
+	for n in 1..w.objects + 1 {
+		here := same(w.bits, at, word_of(n << 32))
+		if here == FALSE { continue }
+		x := w.cells[(n << 20) | offset] or continue
+		if o := out { out = picked(w.bits, here, x, o) } else { out = x }
+	}
+	return out or fail "reads what nobody wrote, at ${offset}"
+}
+
+fn picked(b Bits, c int, x []int, y []int) []int {
+	out := make([]int, len(x))
+	for k in 0..len(x) { out[k] = pick(b, c, x[k], y[k]) }
+	return out
+}
+
+// The function of that name, which only one may have.
+fn named(funcs []?ir.Func, name str) !int {
+	found := -1
+	for n, of in funcs {
+		f := of or continue
+		if split(f.name, "@")[0] != name { continue }
+		if found >= 0 { fail "two functions are named ${name}" }
+		found = n
+	}
+	if found < 0 { fail "no function is named ${name}" }
+	return found
+}
+
+fn ask(w Follow, name str, args [][]int) ![]int {
+	return _call(w, named(w.funcs, name)?, args, TRUE)?
+}
+
+struct _Frame {
+	regs []?[]int
+	// per block whether it runs
+	runs []int
+}
+
+fn _read(e _Frame, v int) ![]int {
+	if !ir.is_reg(v) { return word_of(v) }
+	return e.regs[ir.num(v)] or fail "reads a register that nothing wrote"
+}
+
+// A block that does not run leaves the register as it is.
+fn _write(w Follow, e _Frame, d int, x []int, run int) {
+	if old := e.regs[d] { x = picked(w.bits, run, x, old) }
+	e.regs[d] = x
+}
+
+fn _call(w Follow, n int, args [][]int, run int) ![]int {
+	f := w.funcs[n] or fail "no such function"
+	name := split(f.name, "@")[0]
+	if w.free && (name == "mulh" || name == "wrapping_mul") {
+		key := "${str(args[0])} ${str(args[1])}"
+		if !has(w.products, key) { w.products[key] = append(fresh_word(w.bits), fresh_word(w.bits)...) }
+		if name == "mulh" { return w.products[key][64..] }
+		return w.products[key][..64]
+	}
+	return _body(w, f, args, run)?
+}
+
+// What a function gives that is not one of the compiler, but made by it.
+fn run_of(w Follow, f ir.Func, args [][]int) ![]int {
+	return _body(w, f, args, TRUE)?
+}
+
+fn _body(w Follow, f ir.Func, args [][]int, run int) ![]int {
+	e := _Frame{regs: make([]?[]int, f.nv), runs: make([]int, len(f.blocks), FALSE)}
+	for k, p in f.params { e.regs[p] = args[k] }
+	ways := make([]int, len(f.blocks))
+	for b in f.blocks {
+		for t in _next(b) { ways[t] += 1 }
+	}
+	e.runs[0] = run
+	ready := []
+	for b, k in ways {
+		if k == 0 { append(ready, b) }
+	}
+	out := word_of(0)
+	left := len(f.blocks)
+	while len(ready) > 0 {
+		b := pop(ready)
+		left -= 1
+		blk := f.blocks[b]
+		for i in blk.insts {
+			run := e.runs[b]
+			if run == FALSE { break }
+			if i.op == ir.IR_RET {
+				if ir.is_reg(i.a) || i.a != 0 { out = picked(w.bits, run, _read(e, i.a)?, out) }
+			} else if i.op == ir.IR_JMP {
+				e.runs[i.x] = either(w.bits, e.runs[i.x], run)
+			} else if i.op == ir.IR_BR {
+				yes := holds(w.bits, i.sub, _read(e, i.a)?, _read(e, i.b)?)
+				e.runs[i.x] = either(w.bits, e.runs[i.x], both(w.bits, run, yes))
+				e.runs[i.y] = either(w.bits, e.runs[i.y], both(w.bits, run, yes ^ 1))
+			} else { _step(w, e, b, i) catch x { fail "${f.name}: ${x}" } }
+		}
+		for t in _next(blk) {
+			ways[t] -= 1
+			if ways[t] == 0 { append(ready, t) }
+		}
+	}
+	if left > 0 { fail "${f.name} has a loop" }
+	return out
+}
+
+fn _next(b ir.Block) []int {
+	last := b.insts[len(b.insts) - 1]
+	if last.op == ir.IR_JMP { return [last.x] }
+	if last.op == ir.IR_BR { return [last.x, last.y] }
+	return []
+}
+
+fn _stop(w Follow, e _Frame, b int, when int) {
+	fires := both(w.bits, e.runs[b], when)
+	w.stops = either(w.bits, w.stops, fires)
+	e.runs[b] = both(w.bits, e.runs[b], fires ^ 1)
+}
+
+fn _step(w Follow, e _Frame, b int, i ir.Inst) ! {
+	run := e.runs[b]
+	op := i.op
+	if op == ir.IR_RETAIN || op == ir.IR_RELEASE { return }
+	if op == ir.IR_TRAP {
+		_stop(w, e, b, holds(w.bits, i.sub, _read(e, i.a)?, _read(e, i.b)?))
+	} else if op == ir.IR_MOV {
+		_write(w, e, i.d, _read(e, i.a)?, run)
+	} else if op == ir.IR_BIN || op == ir.IR_UN {
+		n := i.sub
+		if op == ir.IR_UN { n += N_UN }
+		if !known_op(n) { fail "an operation that has no bits" }
+		x := _read(e, i.a)?
+		y := _read(e, i.b)?
+		if w.free && n == ir.IB_DIV {
+			_write(w, e, i.d, quotient(w, x, y), run)
+			return
+		}
+		m := made_of(w.bits, n, i.x, x, y)
+		_stop(w, e, b, m.stops)
+		_write(w, e, i.d, m.word, run)
+	} else if op == ir.IR_LOAD && i.b == 0 {
+		_write(w, e, i.d, cell(w, _read(e, i.a)?, i.y)?, run)
+	} else if op == ir.IR_STORE && i.b == 0 {
+		at := _read(e, i.a)?
+		x := _read(e, i.c)?
+		for n in 1..w.objects + 1 {
+			here := both(w.bits, run, same(w.bits, at, word_of(n << 32)))
+			if here == FALSE { continue }
+			key := (n << 20) | i.y
+			if old := w.cells[key] { w.cells[key] = picked(w.bits, here, x, old) } else { w.cells[key] = x }
+		}
+	} else if op == ir.IR_CALL && i.x >= 0 && i.y < 0 {
+		g := w.funcs[i.x] or fail "a call of nothing"
+		if starts_with(g.name, "__trap") {
+			_stop(w, e, b, TRUE)
+			return
+		}
+		x := word_of(0)
+		if starts_with(g.name, "__new") { x = object(w, []) } else {
+			args := make([][]int, 0)
+			for v in (i.args or []) { append(args, _read(e, v)?) }
+			x = _call(w, i.x, args, run)?
+		}
+		if i.d >= 0 { _write(w, e, i.d, x, run) }
+	} else { fail "an instruction that is not followed: ${ir.ir_text(i, [])}" }
+}

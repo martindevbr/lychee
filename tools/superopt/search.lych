@@ -1,0 +1,340 @@
+// Looks for the cheapest sequence that gives what another one gives: all sequences of one or two operations over
+// its inputs and a pool of constants, compared on values first and proven after that.
+
+import "../../compiler/ir"
+import "../../compiler/opt"
+import "prove.lych"
+import "seq.lych"
+
+// Values that a candidate is compared on while it is looked for.
+const LOOKS = 14
+// Values for the second look.
+const MANY = 400
+
+struct Pool {
+	// what may be read: a sequence for each, its cost in tenths, and its values, LOOKS of them for each one after
+	// the other
+	made []Seq
+	cost []int
+	values []int
+	// the first entry with these values, by a sum of them
+	first map[int]int
+	next []int
+}
+
+struct Look {
+	from Seq
+	facts []int
+	// inputs, and the values of all nodes of `from` for them; whether it stops the program
+	inputs [][]int
+	kept [][]int
+	stops []bool
+}
+
+// ---- values to try ----
+
+fn edge() int {
+	k := random(8)
+	if k == 0 { return random(5) - 2 }
+	if k == 1 { return 1 << random(64) }
+	if k == 2 { return wrapping_sub(1 << random(64), 1) }
+	if k == 3 { return -1 << random(64) }
+	if k == 4 { return random(300) - 20 }
+	if k == 5 { return random(1 << 32) }
+	return (wrapping_mul(random(1 << 40), 0x9E3779B97F4A7C15) ^ random(1 << 60)) >> random(64)
+}
+
+fn value_for(fact int) int {
+	v := edge()
+	if fact == F_ANY || fact == F_FIXED { return v }
+	most := fact_most(fact)
+	if fact == F_U48 {
+		if random(20) == 0 { return most }
+		return v & (most - 1)
+	}
+	if random(12) == 0 { return most }
+	return v & most
+}
+
+fn add_look(l Look, inputs []int) {
+	kept := make([]int, len(l.from.nodes))
+	// Where a shared node stops the program, the rest is not reached.
+	stop := seq_run(l.from, inputs, [], kept)
+	for n in l.from.nodes {
+		if n.shared && op_stops(n.op, kept[n.a], _second(kept, n)) { return }
+	}
+	append(l.inputs, inputs)
+	append(l.kept, kept)
+	append(l.stops, stop >= 0)
+}
+
+fn _second(values []int, n Node) int {
+	if n.b < 0 { return 0 }
+	return values[n.b]
+}
+
+fn look(from Seq, n int) Look {
+	l := Look{from: from, facts: facts(from)}
+	for _ in 0..n { add_look(l, map(l.facts, f => value_for(f))) }
+	return l
+}
+
+// The first look at which the second form differs, or -1.
+fn differs(l Look, to Seq) int {
+	last := len(l.from.nodes) - 1
+	out := make([]int, len(to.nodes))
+	for k, inputs in l.inputs {
+		stop := seq_run(to, inputs, l.kept[k], out) >= 0
+		if stop != l.stops[k] { return k }
+		if !stop && out[len(out) - 1] != l.kept[k][last] { return k }
+	}
+	return -1
+}
+
+// ---- the pool ----
+
+fn _sum(values []int, at int) int {
+	h := 0
+	for k in 0..LOOKS { h = wrapping_add(wrapping_mul(h, 0x100000001B3), values[at + k] ^ (values[at + k] >> 29)) }
+	return h
+}
+
+// Adds what is there for these values, unless something no dearer has the same.
+fn _enter(p Pool, s Seq, cost int, values []int) {
+	key := _sum(values, 0)
+	at := p.first[key] or -1
+	n := at
+	while n >= 0 {
+		same := true
+		for k in 0..LOOKS {
+			if p.values[n * LOOKS + k] != values[k] { same = false }
+		}
+		if same && p.cost[n] <= cost { return }
+		n = p.next[n]
+	}
+	append(p.made, s)
+	append(p.cost, cost)
+	append(p.values, values...)
+	append(p.next, at)
+	p.first[key] = len(p.made) - 1
+}
+
+// The two sequences and one operation over them; equal inputs become one node.
+fn joined(op int, x int, a Seq, b ?Seq) Seq {
+	s := Seq{}
+	left := _copy(s, a)
+	right := -1
+	if q := b { right = _copy(s, q) }
+	add_node(s, Node{op: op, a: left, b: right, x: x})
+	return s
+}
+
+fn _copy(s Seq, from Seq) int {
+	at := make([]int, 0)
+	for n in from.nodes {
+		m := Node{op: n.op, a: n.a, b: n.b, x: n.x, fact: n.fact}
+		if n.a >= 0 { m.a = at[n.a] }
+		if n.b >= 0 { m.b = at[n.b] }
+		found := -1
+		for k, o in s.nodes {
+			if o == m { found = k }
+		}
+		if found < 0 { found = add_node(s, m) }
+		append(at, found)
+	}
+	return at[len(at) - 1]
+}
+
+fn leaf(n Node) Seq {
+	return Seq{nodes: [n]}
+}
+
+// The constants worth trying next to those of the sequence.
+fn constants(from Seq) []int {
+	own := make([]int, 0)
+	for n in from.nodes {
+		if n.op == N_CONST && !contains(own, n.x) { append(own, n.x) }
+	}
+	out := [0, 1, -1]
+	append(out, own...)
+	for c in own {
+		append(out, [wrapping_sub(0, c), c ^ -1, wrapping_add(c, 1), wrapping_sub(c, 1)]...)
+		if c > 0 && c < 64 { append(out, [64 - c, 1 << c, wrapping_sub(1 << c, 1), -1 << c, opt.shr(-1, c)]...) }
+		for d in own {
+			append(out, [c & d, c | d, c ^ d, wrapping_add(c, d), wrapping_sub(c, d), wrapping_mul(c, d)]...)
+			if d > 0 && d < 64 { append(out, [c << d, c >> d, opt.shr(c, d)]...) }
+		}
+	}
+	good := make([]int, 0)
+	for c in out {
+		// What looks like a register cannot stand in the code.
+		if !contains(good, c) && !ir.is_reg(c) { append(good, c) }
+	}
+	return good
+}
+
+const PLAIN = [ir.IB_ADD, ir.IB_SUB, ir.IB_AND, ir.IB_OR, ir.IB_XOR, ir.IB_SHL, ir.IB_SHR, ir.IB_SAR, ir.IB_MIN, ir.IB_MAX, ir.IB_MUL]
+const CHECKED = [ir.IB_ADDO, ir.IB_SUBO, ir.IB_MULO]
+
+struct Found {
+	to Seq
+	cost int
+}
+
+// All cheaper forms found, cheapest first, right for all looks but not proven.
+fn cheaper(from Seq, l Look) []Found {
+	most := seq_cost(from) - 1
+	out := make([]Found, 0)
+	p := Pool{first: {}}
+	last := len(from.nodes) - 1
+	want := make([]int, LOOKS)
+	for k in 0..LOOKS { want[k] = l.kept[k][last] }
+	traps := any(l.stops, s => s)
+	asks := 0
+	if from.asked { asks = 10 }
+	leaves := make([]Seq, 0)
+	for k, n in from.nodes {
+		if n.op == N_INPUT { append(leaves, leaf(Node{op: N_INPUT, a: -1, b: -1, x: n.x, fact: n.fact})) } else if n.shared && k != last { append(leaves, leaf(Node{op: N_KEPT, a: -1, b: -1, x: k})) }
+	}
+	for c in constants(from) { append(leaves, leaf(Node{op: N_CONST, a: -1, b: -1, x: c})) }
+	v := make([]int, LOOKS)
+	one := [0]
+	for s in leaves {
+		for k in 0..LOOKS {
+			seq_run(s, l.inputs[k], l.kept[k], one)
+			v[k] = one[0]
+		}
+		cost := 0
+		if s.nodes[0].op == N_CONST && !opt.fits32(s.nodes[0].x) { cost = 5 }
+		if !traps && v == want && cost + asks <= most { append(out, Found{to: s, cost: cost + asks}) }
+		_enter(p, s, cost, v)
+	}
+	basis := len(p.made)
+	if len(out) > 0 { return out }
+	_level(p, l, from, want, 0, basis, basis, most, traps, out)
+	if len(out) == 0 && !traps { _level(p, l, from, want, basis, len(p.made), basis, most, false, out) }
+	out = filter(out, f => f.cost <= most)
+	sort_by(out, f => f.cost)
+	return out
+}
+
+// Tries every operation over an entry from..to and one of the first `basis`, both ways round, and enters what is new
+// while from is 0.
+fn _level(p Pool, l Look, from Seq, want []int, first int, to int, basis int, most int, traps bool, out []Found) {
+	v := make([]int, LOOKS)
+	ops := make([]int, 0)
+	ccs := make([]int, 0)
+	if traps { append(ops, CHECKED...) } else { append(ops, PLAIN...) }
+	for _ in ops { append(ccs, 0) }
+	if !traps {
+		for cc in 0..10 {
+			append(ops, ir.IB_SET)
+			append(ccs, cc)
+		}
+	}
+	for n in first..to {
+		if len(out) >= 40 { return }
+		if !traps {
+			for u in [ir.IU_NEG, ir.IU_NOT, ir.IU_SEXT32] {
+				cost := p.cost[n] + 10
+				if cost > most { continue }
+				for k in 0..LOOKS { v[k] = op_run(N_UN + u, 0, p.values[n * LOOKS + k], 0) }
+				if v == want { append(out, Found{to: joined(N_UN + u, 0, p.made[n], none), cost: cost}) } else if first == 0 { _enter(p, joined(N_UN + u, 0, p.made[n], none), cost, v) }
+			}
+		}
+		for m in 0..basis {
+			for side in 0..2 {
+				if side == 1 && first == 0 { break }
+				a := n
+				b := m
+				if side == 1 {
+					a = m
+					b = n
+				}
+				for q, op in ops {
+					if side == 1 && commutes(op) { continue }
+					end := p.made[b].nodes[len(p.made[b].nodes) - 1]
+					by := end.op == N_CONST
+					if op >= ir.IB_SHL && op <= ir.IB_SHR && by && (end.x < 1 || end.x > 63) { continue }
+					cost := p.cost[a] + p.cost[b] + op_cost(op, by)
+					if from.asked && op == ir.IB_SET { cost -= 10 }
+					// A result that is only asked is compared with 0 when it is no condition.
+					asks := 0
+					if from.asked && op != ir.IB_SET { asks = 10 }
+					if cost > most { continue }
+					good := true
+					for k in 0..LOOKS {
+						x := p.values[a * LOOKS + k]
+						y := p.values[b * LOOKS + k]
+						r := op_run(op, ccs[q], x, y)
+						v[k] = r
+						if traps && op_stops(op, x, y) != l.stops[k] {
+							good = false
+							break
+						}
+						if r != want[k] && !(traps && l.stops[k]) {
+							good = false
+							if first > 0 || traps { break }
+						}
+					}
+					if good && cost + asks <= most { append(out, Found{to: joined(op, ccs[q], p.made[a], p.made[b]), cost: cost + asks}) } else if first == 0 && !traps && cost + 10 <= most { _enter(p, joined(op, ccs[q], p.made[a], p.made[b]), cost, v) }
+				}
+			}
+		}
+	}
+}
+
+struct Best {
+	rule ?Rule
+	verdict Verdict
+	saves int
+	// how many forms the values did not refuse and the proof did
+	refused int
+}
+
+// The cheapest form that is proven.
+fn best(from Seq) Best {
+	// What only asks has the condition as its result.
+	l := look(from, LOOKS)
+	out := Best{verdict: Verdict{}}
+	while len(l.inputs) < LOOKS { add_look(l, map(l.facts, f => value_for(f))) }
+	more := look(from, MANY)
+	for _ in 0..6 {
+		found := cheaper(from, l)
+		again := false
+		for f in found {
+			at := differs(more, f.to)
+			if at >= 0 {
+				// The values that tell them apart take a place among the first ones.
+				_place(l, more.inputs[at], more.kept[at], more.stops[at])
+				again = true
+				continue
+			}
+			f.to.asked = from.asked
+			r := Rule{from: from, to: f.to, when: []}
+			v := prove(r, 20000)
+			if v.answer == PROVEN {
+				out.rule = r
+				out.verdict = v
+				out.saves = seq_cost(from) - f.cost
+				return out
+			}
+			out.refused += 1
+			if v.answer == WRONG {
+				n := len(more.inputs)
+				add_look(more, v.against)
+				if len(more.inputs) > n { _place(l, more.inputs[n], more.kept[n], more.stops[n]) }
+				again = true
+			}
+		}
+		if !again { break }
+	}
+	return out
+}
+
+fn _place(l Look, inputs []int, kept []int, stops bool) {
+	at := random(LOOKS)
+	l.inputs[at] = inputs
+	l.kept[at] = kept
+	l.stops[at] = stops
+}
