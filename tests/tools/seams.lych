@@ -1,0 +1,552 @@
+// Small loops that search, count, carry a flag or a byte or a second place, for seams_run.lych.
+// Written by somebody who had no part in the passes (compiler/opt/bytes*.lych).
+import "std/math"
+fn t0(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	for i in a..n {
+		if xs[i] == c { return "at ${i}" }
+	}
+	return "none"
+}
+fn t1(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	for i in a..n {
+		if xs[i] == c { break }
+		v += 1
+	}
+	return "${v}"
+}
+fn t2(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	for i in a..n {
+		if xs[i] == c { break }
+		v += xs[i]
+	}
+	return "${v}"
+}
+fn t3(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if xs[i] == c { g = !g }
+		if g { v += 1 }
+	}
+	return "${v} ${g}"
+}
+fn t4(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if xs[i] == c { g = false } else if !g {
+			g = true
+			v += 1
+		}
+	}
+	return "${v} ${g}"
+}
+fn t5(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if xs[i] == c { g = false } else if !g {
+			g = true
+			v += 1
+		}
+		if xs[i] == 77 { break }
+	}
+	return "${v} ${g}"
+}
+fn t6(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		h := xs[i] == c
+		if h && !g { v += xs[i] }
+		g = h
+	}
+	return "${v} ${g}"
+}
+fn t7(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	w := byte(9)
+	for i in a..n {
+		if xs[i] != w { v += 1 }
+		w = xs[i]
+	}
+	return "${v} ${w}"
+}
+fn t8(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	w := byte(9)
+	for i in a..n {
+		if xs[i] == w { return "dup ${i} ${v}" }
+		w = xs[i]
+		v += 1
+	}
+	return "${v} ${w}"
+}
+fn t9(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	g := q
+	for i in a..n {
+		if g && xs[i] == c { return "pair ${i}" }
+		g = xs[i] == 77
+	}
+	return "${g}"
+}
+fn t10(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	w := byte(9)
+	for i in a..n {
+		w = xs[i]
+		if w == c { break }
+	}
+	return "${w}"
+}
+fn t11(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	w := byte(9)
+	g := q
+	for i in a..n {
+		if xs[i] == c { break }
+		w = xs[i]
+		g = w == 77
+	}
+	return "${w} ${g}"
+}
+fn t12(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	g := q
+	for i in a..n {
+		if xs[i] == c { g = true }
+		if xs[i] == 77 { return "${g}" }
+	}
+	return "no ${g}"
+}
+fn t13(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	j := 0
+	for i in a..n {
+		if xs[i] == c { return "${i} ${j}" }
+		j += 1
+	}
+	return "${j}"
+}
+fn t14(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	j := 0
+	v := k
+	for i in a..n {
+		if xs[i] == c || xs[j] == 77 { return "${i} ${j} ${v}" }
+		j += 1
+		v += 1
+	}
+	return "${j} ${v}"
+}
+fn t15(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	for i in a..n {
+		if xs[i + 1] == c { return "at ${i}" }
+	}
+	return "none"
+}
+fn t16(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	for i in a..n {
+		if xs[i + 1] == c { break }
+		v += 1
+	}
+	return "${v}"
+}
+fn t17(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	for i in a..n {
+		if xs[i + 1] == c { break }
+		v += xs[i + 1]
+	}
+	return "${v}"
+}
+fn t18(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if xs[i + 1] == c { g = !g }
+		if g { v += 1 }
+	}
+	return "${v} ${g}"
+}
+fn t19(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if xs[i + 1] == c { g = false } else if !g {
+			g = true
+			v += 1
+		}
+	}
+	return "${v} ${g}"
+}
+fn t20(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if xs[i + 1] == c { g = false } else if !g {
+			g = true
+			v += 1
+		}
+		if xs[i + 1] == 77 { break }
+	}
+	return "${v} ${g}"
+}
+fn t21(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		h := xs[i + 1] == c
+		if h && !g { v += xs[i + 1] }
+		g = h
+	}
+	return "${v} ${g}"
+}
+fn t22(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	w := byte(9)
+	for i in a..n {
+		if xs[i + 1] != w { v += 1 }
+		w = xs[i + 1]
+	}
+	return "${v} ${w}"
+}
+fn t23(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	w := byte(9)
+	for i in a..n {
+		if xs[i + 1] == w { return "dup ${i} ${v}" }
+		w = xs[i + 1]
+		v += 1
+	}
+	return "${v} ${w}"
+}
+fn t24(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	g := q
+	for i in a..n {
+		if g && xs[i + 1] == c { return "pair ${i}" }
+		g = xs[i + 1] == 77
+	}
+	return "${g}"
+}
+fn t25(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	w := byte(9)
+	for i in a..n {
+		w = xs[i + 1]
+		if w == c { break }
+	}
+	return "${w}"
+}
+fn t26(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	w := byte(9)
+	g := q
+	for i in a..n {
+		if xs[i + 1] == c { break }
+		w = xs[i + 1]
+		g = w == 77
+	}
+	return "${w} ${g}"
+}
+fn t27(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	g := q
+	for i in a..n {
+		if xs[i + 1] == c { g = true }
+		if xs[i + 1] == 77 { return "${g}" }
+	}
+	return "no ${g}"
+}
+fn t28(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	j := 0
+	for i in a..n {
+		if xs[i + 1] == c { return "${i} ${j}" }
+		j += 1
+	}
+	return "${j}"
+}
+fn t29(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	j := 0
+	v := k
+	for i in a..n {
+		if xs[i + 1] == c || xs[j] == 77 { return "${i} ${j} ${v}" }
+		j += 1
+		v += 1
+	}
+	return "${j} ${v}"
+}
+fn t30(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	for i in a..n {
+		if ys[i] == c { return "at ${i}" }
+	}
+	return "none"
+}
+fn t31(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	for i in a..n {
+		if ys[i] == c { break }
+		v += 1
+	}
+	return "${v}"
+}
+fn t32(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	for i in a..n {
+		if ys[i] == c { break }
+		v += ys[i]
+	}
+	return "${v}"
+}
+fn t33(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if ys[i] == c { g = !g }
+		if g { v += 1 }
+	}
+	return "${v} ${g}"
+}
+fn t34(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if ys[i] == c { g = false } else if !g {
+			g = true
+			v += 1
+		}
+	}
+	return "${v} ${g}"
+}
+fn t35(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		if ys[i] == c { g = false } else if !g {
+			g = true
+			v += 1
+		}
+		if ys[i] == 77 { break }
+	}
+	return "${v} ${g}"
+}
+fn t36(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	g := q
+	for i in a..n {
+		h := ys[i] == c
+		if h && !g { v += ys[i] }
+		g = h
+	}
+	return "${v} ${g}"
+}
+fn t37(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	w := byte(9)
+	for i in a..n {
+		if ys[i] != w { v += 1 }
+		w = ys[i]
+	}
+	return "${v} ${w}"
+}
+fn t38(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	v := k
+	w := byte(9)
+	for i in a..n {
+		if ys[i] == w { return "dup ${i} ${v}" }
+		w = ys[i]
+		v += 1
+	}
+	return "${v} ${w}"
+}
+fn t39(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	g := q
+	for i in a..n {
+		if g && ys[i] == c { return "pair ${i}" }
+		g = ys[i] == 77
+	}
+	return "${g}"
+}
+fn t40(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	w := byte(9)
+	for i in a..n {
+		w = ys[i]
+		if w == c { break }
+	}
+	return "${w}"
+}
+fn t41(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	w := byte(9)
+	g := q
+	for i in a..n {
+		if ys[i] == c { break }
+		w = ys[i]
+		g = w == 77
+	}
+	return "${w} ${g}"
+}
+fn t42(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	g := q
+	for i in a..n {
+		if ys[i] == c { g = true }
+		if ys[i] == 77 { return "${g}" }
+	}
+	return "no ${g}"
+}
+fn t43(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	j := 0
+	for i in a..n {
+		if ys[i] == c { return "${i} ${j}" }
+		j += 1
+	}
+	return "${j}"
+}
+fn t44(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	j := 0
+	v := k
+	for i in a..n {
+		if ys[i] == c || xs[j] == 77 { return "${i} ${j} ${v}" }
+		j += 1
+		v += 1
+	}
+	return "${j} ${v}"
+}
+fn t45(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n {
+		if xs[i] == c { break }
+		i += 1
+	}
+	return "${i}"
+}
+fn t46(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n && xs[i] != c {
+		i += 1
+	}
+	return "${i}"
+}
+fn t47(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n && (xs[i] != c || xs[i + 1] != 77) {
+		i += 1
+	}
+	return "${i}"
+}
+fn t48(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	v := k
+	g := q
+	while i < n {
+		if xs[i] == c { g = !g }
+		if xs[i] == 77 && !g { v += 1 }
+		i += 1
+	}
+	return "${i} ${g} ${v}"
+}
+fn t49(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	g := q
+	while i < n {
+		if g { g = false } else if xs[i] == c { g = true } else if xs[i] == 77 { return "end ${i}" }
+		i += 1
+	}
+	return "${i} ${g}"
+}
+fn t50(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n {
+		i += 1
+		if xs[i] == c { break }
+	}
+	return "${i}"
+}
+fn t51(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	v := k
+	while i < n {
+		if xs[i] == c {
+			i += 1
+			continue
+		}
+		if xs[i] == 77 { break }
+		v += 1
+		i += 1
+	}
+	return "${i} ${v}"
+}
+fn t52(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n {
+		if xs[i] == c { break }
+		i += 2
+	}
+	return "${i}"
+}
+fn t53(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n {
+		if ys[i] == c { break }
+		i += 1
+	}
+	return "${i}"
+}
+fn t54(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n && ys[i] != c {
+		i += 1
+	}
+	return "${i}"
+}
+fn t55(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n && (ys[i] != c || xs[i + 1] != 77) {
+		i += 1
+	}
+	return "${i}"
+}
+fn t56(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	v := k
+	g := q
+	while i < n {
+		if ys[i] == c { g = !g }
+		if ys[i] == 77 && !g { v += 1 }
+		i += 1
+	}
+	return "${i} ${g} ${v}"
+}
+fn t57(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	g := q
+	while i < n {
+		if g { g = false } else if ys[i] == c { g = true } else if ys[i] == 77 { return "end ${i}" }
+		i += 1
+	}
+	return "${i} ${g}"
+}
+fn t58(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n {
+		i += 1
+		if ys[i] == c { break }
+	}
+	return "${i}"
+}
+fn t59(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	v := k
+	while i < n {
+		if ys[i] == c {
+			i += 1
+			continue
+		}
+		if ys[i] == 77 { break }
+		v += 1
+		i += 1
+	}
+	return "${i} ${v}"
+}
+fn t60(xs []byte, ys []byte, a int, n int, k int, c byte, q bool) str {
+	i := a
+	while i < n {
+		if ys[i] == c { break }
+		i += 2
+	}
+	return "${i}"
+}

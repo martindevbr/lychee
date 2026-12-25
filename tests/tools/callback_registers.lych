@@ -1,0 +1,73 @@
+// Calls functions of a Lychee program as a hostile C caller would, and checks what has to survive.
+//
+//     lychee run tests/tools/callback_registers.lych [target/release/lychee.exe]
+//
+// Windows only. Machine code fills rbx, rbp, rdi, rsi, r12 to r15, xmm6 to xmm15 and the stack above the
+// arguments with known values, calls a function with 1 to 20 arguments, and looks at all of them
+// afterwards, with the direction flag and the rounding of both float units. The functions make
+// objects, use many floats and call the system again.
+//
+// The code is heads/callback_registers.txt. In: rcx the function, r8 its arguments, rdx how many, r9
+// room for the result and for a mask of what changed.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "gen.lych"
+import "std/fs"
+
+const _VARIANTS = ["", "none", "inline", "reuse", "early", "borrow", "cycles", "parts"]
+
+// One function for each number of arguments that does little, and one that does much.
+fn _functions(n int) str {
+	params := join(map(upto(n), k => "a${k} int"), ", ")
+	total := join(map(upto(n), k => "(a${k} ^ ${7 * k + 3})"), " + ")
+	out := ["extern \"kernel32.dll\" \"EncodePointer\" fn way${n}(f fn(${join(map(upto(n), k => "int"), ", ")}) int) int"]
+	append(out, "fn plain${n}(${params}) int { return ${total} }")
+	append(out, "fn hard${n}(${params}) int {\n\tm := make(map[str][]int)\n\tfor i in 0..40 { m[\"k\${i}\"] = [i, a${n - 1}] }")
+	append(out, map(upto(14), k => "\tg${k} := float(a0 & ${k + 1})")...)
+	append(out, "\tfor i in 0..30 {")
+	append(out, map(upto(14), k => "\t\tg${k} = g${k} * 0.5 + g${(k + 1) % 14}")...)
+	append(out, "\t}\n\tif ${join(map(upto(14), k => "g${k}"), " + ")} < -1.0 || len(m) != 40 || sorted_sum([3, 1, 2]) != 6 { return 0 }")
+	append(out, "\treturn ${total}\n}")
+	return join(out, "\n")
+}
+
+fn _call(n int, kind str) str {
+	want := join(map(upto(n), k => "(args[${k}] ^ ${7 * k + 3})"), " + ")
+	return "\t\tcall_at(code, decoded(way${n}(${kind}${n})), ${n}, args, res)
+		calls += 1
+		if res[1] != 0 || res[0] != ${want} {
+			bad += 1
+			if bad < 10 { println(\"${kind}${n}: result \${res[0]}, changed \${res[1]}\") }
+		}"
+}
+
+fn _program() !str {
+	code := join(lines(read_file("tests/tools/heads/callback_registers.txt")?), "")
+	out := [read_file("tests/tools/heads/callback_registers.lych")?]
+	for n in 1..21 { append(out, _functions(n)) }
+	append(out, "fn main() {\n\tcode := placed(\"${code}\")\n\tbad := 0\n\tcalls := 0\n\tres := [0, 0]\n\tfor _ in 0..50 {")
+	append(out, "\t\targs := map(make([]int, 24, 0), x => random(1000000000) * (random(3) - 1) * (1 + random(2) * 3))")
+	for n in 1..21 { append(out, _call(n, "plain"), _call(n, "hard")) }
+	append(out, "\t}\n\tprintln(\"\${calls} calls, \${bad} bad\")\n}\n")
+	return join(out, "\n")
+}
+
+fn main() ! {
+	if os_name() != "windows" {
+		println("callback registers: Windows only")
+		return
+	}
+	lychee := tested(first(args()))?
+	c := Checks{}
+	dir := make_temp_dir()?
+	write_file(dir + "/main.lych", _program()?)?
+	for v in _VARIANTS {
+		file := "${dir}/main${v}.exe"
+		r := run_within(120, [lychee, "build", "main.lych", "-o", file], RunOptions{dir: dir, env: vars({"LYCHEE_OPT": v})})?
+		if r.code != 0 { fail r.err }
+		p := said(dir, [file])?
+		expect(c, "LYCHEE_OPT=${v}", p.code == 0 && ends_with(p.out, "2000 calls, 0 bad\n"), "code ${p.code}\n${p.out}")
+	}
+	delete_tree(dir)?
+	finish(c, "callback registers")
+}

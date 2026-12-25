@@ -1,0 +1,105 @@
+// What vector_pairs.lych adds to its loops: the pairs, and what drives them. `go` calls a loop by its number.
+struct Job {
+	which int
+	a []byte
+	b []byte
+	c []byte
+	x []int
+	y []int
+	z []int
+	p []float
+	q []float
+	r []float
+	n str
+}
+
+// Going down, so that no vectors are asked for the sum.
+fn digest(xs []int) int {
+	t := 7
+	i := len(xs)
+	while i > 0 {
+		i -= 1
+		t = wrapping_mul(t ^ xs[i], 0x100000001B3) ^ (t >> 29)
+	}
+	return t
+}
+
+fn bytes_in(xs []byte) []int {
+	out := make([]int, 0)
+	for x in xs { append(out, int(x)) }
+	return out
+}
+
+// The bits of a NaN are nobody's business.
+fn bits(v float) int {
+	if v != v { return 1 }
+	return float_bits(v)
+}
+
+fn bits_in(xs []float) []int {
+	out := make([]int, 0)
+	for x in xs { append(out, bits(x)) }
+	return out
+}
+
+fn show(j Job, what str, failed str) {
+	first := ""
+	if failed != "" { first = lines(failed)[0] }
+	println(j.which, what, j.n, digest(bytes_in(j.c)), digest(j.z), digest(bits_in(j.r)), first)
+}
+
+fn main() {
+	a := make([]byte, 0)
+	b := make([]byte, 0)
+	for x in 0..256 {
+		for y in 0..256 {
+			append(a, byte(x))
+			append(b, byte((y * 77 + x * 31) & 255))
+		}
+	}
+	zero := 0.0
+	iv := [0, 1, -1, 2, 5, 6, 9223372036854775807, -9223372036854775807 - 1, 9223372036854775806, -9223372036854775807, 0xFFFFFFFF, 0x100000000, 0x7FFFFFFF, 0x80000000, -0x80000000, -0x80000001, 0x4000000000000000, 1000, -1000]
+	fv := [0.0, zero * -1.0, 1.0, -1.0, 0.1, 5.0, 6.0, 1.0e308, -1.0e308, 5.0e-324, 1.0 / zero, -1.0 / zero, zero / zero, 9007199254740993.0, 0.5, 3.75, 2.2250738585072014e-308]
+	x := make([]int, 0)
+	y := make([]int, 0)
+	p := make([]float, 0)
+	q := make([]float, 0)
+	for u in iv {
+		for v in iv {
+			append(x, u)
+			append(y, v)
+		}
+	}
+	for u in fv {
+		for v in fv {
+			append(p, u)
+			append(q, v)
+		}
+	}
+	for t in 0..OVER_BYTES {
+		j := Job{which: t, a: a, b: b, c: make([]byte, len(a)), x: [], y: [], z: [], p: [], q: [], r: []}
+		show(j, "all", __try(go, j))
+	}
+	for t in 1000..1000 + OVER_INTS {
+		for g in 0..len(x) + 1 {
+			j := Job{which: t, a: [], b: [], c: [], x: x, y: y, z: make([]int, len(x)), p: [], q: [], r: []}
+			if g < len(x) {
+				j.x = make([]int, 19, x[g])
+				j.y = make([]int, 19, y[g])
+				j.z = make([]int, 19)
+			}
+			show(j, str(g), __try(go, j))
+		}
+	}
+	for t in 2000..2000 + OVER_FLOATS {
+		for g in 0..len(p) + 1 {
+			j := Job{which: t, a: [], b: [], c: [], x: [], y: [], z: [], p: p, q: q, r: make([]float, len(p))}
+			if g < len(p) {
+				j.p = make([]float, 19, p[g])
+				j.q = make([]float, 19, q[g])
+				j.r = make([]float, 19)
+			}
+			show(j, str(g), __try(go, j))
+		}
+	}
+}

@@ -4,6 +4,7 @@
 // A program in node calls a native one; a native one calls a chip in the simulator; and this file, which has its own
 // few lines of docs/WIRE.md, talks to that chip and reads what it answers. Then an interface is released and changed.
 
+import "../../tools/kit.lych"
 import "std/fs"
 import "std/math"
 import "std/proc"
@@ -27,7 +28,7 @@ fn check_that(t Run, what str, ok bool, more str) {
 fn lychee(t Run, words []str, env map[str]str) !RunResult {
 	cmd := [t.lychee]
 	append(cmd, words...)
-	r := run(cmd, RunOptions{env: env, timeout: LONG, joined: true})?
+	r := run_for(LONG / 1000, cmd, RunOptions{env: env, joined: true})?
 	r.out = replace(r.out, "\r", "")
 	return r
 }
@@ -40,7 +41,7 @@ fn temporary() !str {
 }
 
 fn with_node(t Run) ! {
-	look := run(["node", "-e", "process.exit(typeof WebSocket === 'undefined' ? 9 : 0)"], RunOptions{timeout: LONG}) catch e {
+	look := run_for(LONG / 1000, ["node", "-e", "process.exit(typeof WebSocket === 'undefined' ? 9 : 0)"], RunOptions{}) catch e {
 		println("skip node: it is not installed")
 		return
 	}
@@ -55,7 +56,7 @@ fn with_node(t Run) ! {
 		check_that(t, "building the server", false, r.out)
 		return
 	}
-	s := proc_open([exe], RunOptions{lines: true})?
+	s := talk([exe], RunOptions{lines: true})?
 	port := trim(recv(s.out, LONG)?)
 	r2 := lychee(t, ["run", "--target", "wasm", "examples/browser/wire.lych"], {"WIRE_URL": "ws://127.0.0.1:${port}/"})?
 	proc_stop(s.proc, 0)
@@ -148,7 +149,7 @@ fn last_float(m str) float {
 }
 
 fn chip(t Run, target str) ! {
-	p := proc_open([t.lychee, "run", "--target", target, "examples/chip/wire.lych"], RunOptions{lines: true})?
+	p := talk([t.lychee, "run", "--target", target, "examples/chip/wire.lych"], RunOptions{lines: true})?
 	send(p.input, to_line("LW\x01\0\0\0\0\0\0\0\0"))
 	hello := answer(p)?
 	check_that(t, "${target}: the greeting", starts_with(hello, "LW\x01") && len(hello) > 14 && hello[11] == 0 && find(hello, "struct Device{name fn() !str;") >= 13 && find(hello, "struct Device{name fn() !str;") < 16, quoted(hello))

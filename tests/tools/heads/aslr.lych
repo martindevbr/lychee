@@ -1,0 +1,21 @@
+// Waits after its first line, so that check_aslr.lych can ask where it is. String literals, function
+// values and a shared enum value are the words to correct.
+enum Color {
+	Red
+	Blue(int)
+}
+fn twice(n int) int { return n * 2 }
+fn name(c Color) str {
+	match c {
+		Red { return "red" }
+		Blue(n) { return "blue ${n}" }
+	}
+}
+fn main() {
+	fs := [twice, twice]
+	words := ["alpha", "beta"]
+	f := fs[0]
+	println(words[1], f(21), name(Red), name(Blue(3)))
+	flush()
+	read_line()
+}

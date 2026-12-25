@@ -1,5 +1,6 @@
 // The server of tests/tools/http_limits.py: upload_server PORT CONNECTIONS serves with
 // http_serve, a third argument with web_serve. CONNECTIONS 0 keeps the default.
+import "ports.lych"
 import "std/web"
 import "std/ws"
 
@@ -40,6 +41,7 @@ fn handle(req Request, w Web) Response {
 }
 
 fn main() ! {
+	only_here()?
 	a := args()
 	// Over https when the tool says so (--tls).
 	if c := env("TLS_CERT") { http_tls(c, env("TLS_KEY") or "")? }

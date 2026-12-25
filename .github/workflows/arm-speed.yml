@@ -45,8 +45,8 @@ jobs:
           set -e
           chmod +x target/release/lychee
           target/release/lychee test tests/byte_loops.lych
-          python3 tests/tools/fuzz_bytes.py --seed 31 --cases 800 --ways usual,raw,alone,none
-          python3 tests/tools/vector_pairs.py target/release/lychee
+          target/release/lychee run tests/tools/fuzz_bytes.lych --seed 31 --cases 800 --ways usual,raw,alone,none
+          target/release/lychee run tests/tools/vector_pairs.lych
       - name: The programs in C and the scripts that time both
         run: git clone --quiet --depth 1 https://github.com/martindevbr/lychee-comparisons target/other && cp -rn target/other/docs/bench/. docs/bench/
       - name: Nanoseconds for each byte

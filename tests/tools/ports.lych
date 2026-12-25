@@ -1,0 +1,30 @@
+// Ports of this machine for the servers of the tests.
+import "std/net"
+
+// Says no when this program would listen on every interface: Windows asks its user about each new
+// program that does. What the tools start gets LYCHEE_HOST from tools/kit.lych, the tools themselves
+// from whoever starts them.
+fn only_here() ! {
+	if !starts_with(env("LYCHEE_HOST") or "", "127.") { fail "set LYCHEE_HOST=127.0.0.1 first: this program listens on a port" }
+}
+
+fn free_port() !int {
+	only_here()?
+	l := net_listen(0)?
+	port := net_port(l)
+	net_stop(l)
+	return port
+}
+
+// Waits until something listens there, five seconds at most.
+fn wait_for(port int) ! {
+	for n in 0..100 {
+		c := net_connect("127.0.0.1", port) catch e {
+			sleep(50)
+			continue
+		}
+		net_close(c)
+		return
+	}
+	fail "nothing listens on port ${port}"
+}

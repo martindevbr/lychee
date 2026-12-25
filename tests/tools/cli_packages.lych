@@ -61,7 +61,7 @@ fn _tree(at str, part str, out map[str]str) ! {
 fn step(lyc str, args []str, dir str, env map[str]str) !Step {
 	cmd := [lyc]
 	append(cmd, args...)
-	r := run(cmd, RunOptions{dir: dir, env: vars(env), timeout: 300000})?
+	r := run_for(300, cmd, RunOptions{dir: dir, env: vars(env)})?
 	return Step{name: join(args, " "), code: r.code, out: r.out, err: r.err, files: tree(dir)?}
 }
 
@@ -198,7 +198,7 @@ fn upgrades(lyc str, at str) ![]Step {
 		put_files(release, x.files)?
 		cmd := [copy, "upgrade"]
 		append(cmd, x.args...)
-		r := run(cmd, RunOptions{dir: at, env: vars({"LYCHEE_RELEASE_URL": "http://127.0.0.1:${http_port_of(server)}/"}), timeout: 300000})?
+		r := run_for(300, cmd, RunOptions{dir: at, env: vars({"LYCHEE_RELEASE_URL": "http://127.0.0.1:${http_port_of(server)}/"})})?
 		err := replace(regex_replace(regex_compile("lychee-upgrade-[0-9-]+")?, r.err, "(temp)"), ":${http_port_of(server)}/", ":(port)/")
 		same := str(read_file(copy)? == read_file(lyc)?)
 		append(out, Step{name: join(keys(x.files), " ") + join(x.args, " "), code: r.code, out: r.out, err: err, files: {"same executable": same}})

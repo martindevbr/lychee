@@ -48,7 +48,7 @@ python3 tests/tools/fuzz_tls.py --seed 12 --cases 60 "$lychee"
 python3 tests/tools/tls_check.py --check --cases 100 --seed 12
 
 step "secrets decide no branch and no address"
-python3 tests/tools/constant_time.py "$lychee"
+"$lychee" run tests/tools/constant_time.lych "$lychee"
 
 # What a program prints and how it ends, whichever way that is, with a variable set or without.
 ended() {
@@ -71,4 +71,4 @@ for f in site/examples/*.lych; do
 done
 
 step "random float programs, native against the interpreter"
-python3 tests/tools/fuzz_floats.py --seed 12 --programs 80
+"$lychee" run tests/tools/fuzz_floats.lych --seed 12 --programs 80

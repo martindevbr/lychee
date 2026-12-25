@@ -1,0 +1,67 @@
+// Random programs that wait for another thread at random places, native against WebAssembly.
+//
+//     lychee run tests/tools/fuzz_waits.lych [--seed N] [--programs N]
+//
+// A WebAssembly program leaves all its functions when it waits, and comes back into them
+// (compiler/wasm/waits.lych). Here functions with loops, branches, recursion, function values and
+// values of every kind ask a second thread for an answer in the middle of expressions
+// (waits_program.lych). Each program runs with the threads in turns, where every question waits, and
+// in workers. At the end, on Linux: nothing is lost when whoever reads the output comes late.
+import "gen.lych"
+import "waits_program.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+// More than a pipe holds, from the program and from a thread, without files and with them.
+const LONG = "fn work(c chan str) {
+	send(c, repeat(\"0123456789abcde\\n\", 20000))
+	println(repeat(\"thread\\n\", 30000))
+}
+fn main() {
+	c := make(chan str)
+	t := spawn(work, c)
+	println(recv(c) or \"\")
+	wait(t)
+	for i in 0..3 { println(repeat(\"x\", 300000), FILES) }
+}
+"
+
+struct Opts { seed ?int  programs ?int }
+
+fn slow_reader(dir str) ! {
+	for files in ["true", "file_exists(\"nothing\")"] {
+		load := either(files == "true", "", "import \"std/fs\"\n")
+		write_file(dir + "/long.lych", load + replace(LONG, "FILES", files))?
+		p := ready(Wasm, dir + "/long.lych", dir + "/long", false)?
+		r := run_within(120, ["sh", "-c", "(${join(p.cmd, " ")}; echo $? > ${dir}/code) | (sleep 1; wc -c)"], RunOptions{})?
+		want := 320001 + 210001 + 3 * (300002 + len(either(files == "true", "true", "false")))
+		code := trim(read_file(dir + "/code")?)
+		if trim(r.out) != str(want) || code != "0" { fail "a slow reader gets ${trim(r.out)} bytes of ${want}, exit code ${code}, with ${files}" }
+	}
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_waits [--seed N] [--programs N]")
+	seeded(o.seed)
+	programs := o.programs or 30
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := 0
+	ways := {"turns": Turns, "workers": Wasm}
+	for k in 0..programs {
+		src := program(3)?
+		write_file(path, src)?
+		want := start(ready(Native(""), path, "${dir}/n${k}", false) catch e { fail "${keep_program("fuzz_waits", src)?}: ${e}" }, [], 60)?
+		for name, way in ways {
+			// Workers cost much more time for each question: one program in five.
+			if name == "workers" && k % 5 != 0 { continue }
+			got := start(ready(way, path, "${dir}/${name}", false) catch e { fail "${keep_program("fuzz_waits", src)?}: ${e}" }, [], 60)?
+			if !same(want, got, false) { fail "DIFFERENT with the threads in ${name}, program in ${keep_program("fuzz_waits", src)?}: ${difference(want, got)}" }
+		}
+		count += len(lines(want.out))
+	}
+	if os_name() == "linux" { slow_reader(dir)? }
+	delete_tree(dir)?
+	println("${programs} programs, ${count} lines: the same native and as WebAssembly, and nothing lost to a slow reader")
+}

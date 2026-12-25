@@ -10,13 +10,13 @@ lychee test compiler/tests.lych                  tests of the front end (from th
 lychee test compiler/check_tests.lych            of the checker; also ir_tests, opt_tests, pkg_tests,
                                                  lsp_tests, wasm_tests, rv_tests, layers_tests
 lychee fmt compiler std tests                    puts the files in the canonical form below
-python tests/tools/fmt_check.py                  that `fmt` changes no program: spoils the layout of the
+lychee run tests/tools/fmt_check.lych            that `fmt` changes no program: spoils the layout of the
                                                  repository, formats it, and compares the executables
 lychee dump|ir|opt|homes|code file.lych          print the typed tree, the lowered form, the optimized
                                                  form, that with the homes of registers, or with the code
 python tests/tools/bootstrap.py --suite          the compiler builds itself, and then runs every test
 lychee run tests/tools/compare_cli.lych          the commands answer as recorded; compare_lsp.lych for
-                                                 the language server, fuzz_check.py for broken programs
+                                                 the language server, fuzz_check.lych for broken programs
 ```
 
 `ir` to `code` take `--test`, for the program that runs the file's tests. The standard library, the specification and the templates are inside the executable, so it works alone in any directory; `LYCHEE_STD` names a directory to read the library from instead.
@@ -37,7 +37,7 @@ The last commit with the compiler in Rust has the tag `last-rust`. From there a 
 
 ## Comparing with another version
 
-`compare_ir.py`, `compare_cli.lych`, `compare_lsp.lych`, `fuzz_check.py` and `bootstrap.py` take `--lyc PATH`, the compiler to test, and `--other PATH`, any other lychee. With the last release as the other one they show what changed since: which functions compile to other code, which messages and answers differ.
+`compare_ir.py`, `compare_cli.lych`, `compare_lsp.lych`, `fuzz_check.lych` and `bootstrap.py` take `--lyc PATH`, the compiler to test, and `--other PATH`, any other lychee. With the last release as the other one they show what changed since: which functions compile to other code, which messages and answers differ.
 
 `--other recorded` compares with files instead, and `--record` writes them:
 

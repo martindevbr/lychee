@@ -1,0 +1,65 @@
+// Built programs are loaded at a random address and still find their data.
+//
+//     lychee run tests/tools/check_aslr.lych [path of lychee]
+//
+// Linux chooses the address at every start. Windows chooses it once per file until the next
+// restart, so there several copies of the program are compared.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/encoding"
+import "std/fs"
+import "std/host"
+import "std/proc"
+
+extern "kernel32.dll" fn OpenProcess(access int, inherit int, id int) int
+extern "kernel32.dll" fn CloseHandle(h int) i32
+extern "psapi.dll" fn EnumProcessModules(h int, modules ptr, size int, need ptr) i32
+
+// Where the program with this id begins in memory.
+fn _base(id int, name str) !int {
+	if os_name() == "windows" {
+		// PROCESS_QUERY_INFORMATION and PROCESS_VM_READ.
+		h := OpenProcess(0x410, 0, id)
+		modules := make([]int, 256, 0)
+		ok := EnumProcessModules(h, modules, 2048, [0])
+		CloseHandle(h)
+		if ok == 0 { fail "cannot ask for the modules of ${name}" }
+		return modules[0]
+	}
+	out := make([]int, 0)
+	for l in lines(read_file("/proc/${id}/maps")?) {
+		if !ends_with(l, "/" + name) { continue }
+		digits := split(l, "-")[0]
+		b := hex_decode(repeat("0", 16 - len(digits)) + digits)?
+		reverse(b)
+		append(out, mem_get64(b, 0))
+	}
+	if len(out) == 0 { fail "${name} is not in its own memory" }
+	return min_of(out)
+}
+
+fn main() ! {
+	lychee := tested(first(args()))?
+	dir := make_temp_dir()?
+	c := Checks{}
+	must_run([lychee, "build", "tests/tools/heads/aslr.lych", "-o", dir + "/p.exe"])?
+	bases := make([]int, 0)
+	for k in 0..8 {
+		name := "p${k}.exe"
+		copy_file(dir + "/p.exe", "${dir}/${name}")?
+		p := talk(["${dir}/${name}"], RunOptions{lines: true, env: vars(make(map[str]str))})?
+		line := recv(p.out, 20000) or "nothing"
+		expect(c, "what copy ${k} says", line == "beta 42 red blue 3", line)
+		append(bases, _base(p.proc.id, name)?)
+		send(p.input, "\n")
+		close(p.input)
+		code := proc_wait(p.proc, 20000) or -1
+		expect(c, "how copy ${k} ends", code == 0, "code ${code}")
+	}
+	delete_tree(dir)?
+	different := make(map[int]bool)
+	for b in bases { different[b] = true }
+	expect(c, "random addresses", len(different) >= 6, str(bases))
+	expect(c, "addresses above 4 GB", max_of(bases) > 1 << 32, str(bases))
+	finish(c, "addresses of programs")
+}

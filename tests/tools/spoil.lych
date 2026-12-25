@@ -1,0 +1,173 @@
+// Spoils the layout of a Lychee program and keeps its tokens, for fmt_check.lych: spaces, line
+// breaks, comments, blank lines, spellings from other languages.
+
+const _SYMBOLS = ["=>", "->", ":=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "..", "+=", "-=", "*=", "/=", "%=", "++", "--"]
+
+fn _word(c byte) bool { return is_letter(c) || is_digit(c) || c == '_' || c >= 128 }
+
+// The end of the string literal that starts at i, with the ones inside its `${ }`.
+fn _string_end(s str, from int) int {
+	i := from + 1
+	while s[i] != '"' {
+		if s[i] == '\\' {
+			i += 2
+		} else if s[i] == '$' && s[i + 1] == '{' {
+			depth := 1
+			i += 2
+			while depth > 0 {
+				if s[i] == '"' {
+					i = _string_end(s, i)
+				} else if s[i] == '\'' {
+					i = _char_end(s, i)
+				} else {
+					depth += int(s[i] == '{') - int(s[i] == '}')
+					i += 1
+				}
+			}
+		} else {
+			i += 1
+		}
+	}
+	return i + 1
+}
+
+fn _char_end(s str, i int) int {
+	if s[i + 1] != '\\' { return find_from(s, "'", i + 2) + 1 }
+	if s[i + 2] == 'x' { return i + 6 }
+	return i + 4
+}
+
+fn _digits(s str, from int) int {
+	i := from
+	while i < len(s) && (is_digit(s[i]) || s[i] == '_') { i += 1 }
+	return i
+}
+
+// 1.5, 1e-9, 0xff, but 1..5 is three tokens.
+fn _number_end(s str, from int) int {
+	i := from
+	if s[i] == '0' && i + 1 < len(s) && (s[i + 1] == 'x' || s[i + 1] == 'X') {
+		while i < len(s) && _word(s[i]) { i += 1 }
+		return i
+	}
+	i = _digits(s, i)
+	if i + 1 < len(s) && s[i] == '.' && is_digit(s[i + 1]) { i = _digits(s, i + 1) }
+	if i + 1 < len(s) && (s[i] == 'e' || s[i] == 'E') {
+		at := i + 1
+		if s[at] == '+' || s[at] == '-' { at += 1 }
+		if at < len(s) && is_digit(s[at]) { i = _digits(s, at) }
+	}
+	return i
+}
+
+// The tokens of a program that is right, its comments and line breaks among them.
+fn tokens_of(s str) []str {
+	out := make([]str, 0)
+	i := 0
+	while i < len(s) {
+		c := s[i]
+		j := i + 1
+		if c == '"' {
+			j = _string_end(s, i)
+		} else if c == '\'' {
+			j = _char_end(s, i)
+		} else if c == '/' && i + 1 < len(s) && s[i + 1] == '/' {
+			j = find_from(s, "\n", i)
+			if j < 0 { j = len(s) }
+		} else if c != '\n' && is_space(c) {
+			i += 1
+			continue
+		} else if is_digit(c) {
+			j = _number_end(s, i)
+		} else if _word(c) {
+			while j < len(s) && _word(s[j]) { j += 1 }
+		} else if i + 2 <= len(s) && contains(_SYMBOLS, s[i..i + 2]) {
+			j = i + 2
+		}
+		append(out, s[i..j])
+		i = j
+	}
+	return out
+}
+
+// Whether the comma at k stands between two names of a parameter list that share a type.
+fn _named(ts []str, k int) bool {
+	if k < 2 || !contains(["(", ",", "\n"], ts[k - 2]) { return false }
+	n := k + 1
+	while n + 2 < len(ts) && ts[n + 1] == "," && _word(ts[n][0]) { n += 2 }
+	if n + 1 >= len(ts) || contains([",", ")", "\n"], ts[n + 1]) { return false }
+	return _word(ts[n + 1][0]) || ts[n + 1][0] == '[' || ts[n + 1][0] == '?'
+}
+
+fn pick[T](xs []T) T { return xs[random(len(xs))] }
+
+fn _chance(percent int) bool { return random(100) < percent }
+
+const _BRACKETS = "()[]{},\""
+
+// Another layout of the same tokens.
+fn spoil(s str) str {
+	ts := tokens_of(s)
+	append(ts, "")
+	out := make([]byte, 0)
+	stack := make([]str, 0)
+	noisy := _chance(70)
+	swapped := _chance(50)
+	before := ""
+	for k, was in ts {
+		if was == "" { break }
+		after := ts[k + 1]
+		t := was
+		if t == "\n" {
+			// A line break ends a statement; between brackets it is only a break.
+			if noisy && before != "\n" && !starts_with(before, "//") && _chance(3) { push(out, pick(["  // é note", "//x", " // `a` \${b}"])) }
+			breaks := 1
+			if noisy { breaks = pick([1, 1, 1, 1, 2, 4]) }
+			push(out, repeat("\n", breaks) + pick(["", "", "\t", "    ", "\t\t "]))
+			if noisy && _chance(2) { push(out, "// a line of its own\n") }
+			before = was
+			continue
+		}
+		if t == "(" || t == "[" || t == "{" { append(stack, t) }
+		if (t == ")" || t == "]" || t == "}") && len(stack) > 0 { pop(stack) }
+		if swapped && _chance(30) {
+			if t == "&&" { t = "and" } else if t == "none" { t = "nil" }
+		}
+		push(out, t)
+		before = was
+		if starts_with(t, "//") || after == "" || after == "\n" { continue }
+		last := t[len(t) - 1]
+		tight := !(_word(last) && _word(after[0])) && (contains(_BRACKETS, chr(last)) || contains(_BRACKETS, chr(after[0])))
+		// `1 .. 5`, `a - -b`, `x ? y`: only brackets, commas and texts may lose their space.
+		if tight { push(out, pick(["", " ", "  "])) } else { push(out, pick([" ", " ", "   ", "\t"])) }
+		if !noisy || len(stack) == 0 || stack[len(stack) - 1] == "{" || !(t == "(" || t == "[" || t == ",") { continue }
+		// The names of `a, b int` stay on one line.
+		shares := t == "," && k > 0 && _word(ts[k - 1][len(ts[k - 1]) - 1]) && _word(after[0]) && _named(ts, k)
+		if !shares && _chance(8) { push(out, pick(["\n", "\n\n", " // why\n", "\n// above\n"])) }
+	}
+	return str(out)
+}
+
+// A program cut, and with signs put in and taken out.
+fn damage(program str) str {
+	s := program[..min(len(program), 20000)]
+	for n in 0..1 + random(3) {
+		i := random(len(s) + 1)
+		j := min(len(s), i + pick([0, 1, 1, 2, 5, 40]))
+		s = s[..i] + pick(["", "", "{", "}", "\"", "\${", "(", ")", "\n", "\\", "\xff", "//", ",", "'", "\x00", "if", "."]) + s[j..]
+	}
+	if _chance(20) { return s[..random(len(s) + 1)] }
+	return s
+}
+
+test "tokens" {
+	assert tokens_of("a := f(1.5e-9, 'x')  // é\n") == ["a", ":=", "f", "(", "1.5e-9", ",", "'x'", ")", "// é", "\n"]
+	assert tokens_of("0..n \"a\${b[\"}\"]}c\" 0xffu '\\n' '\\x41'") == ["0", "..", "n", "\"a\${b[\"}\"]}c\"", "0xffu", "'\\n'", "'\\x41'"]
+}
+
+test "a spoiled program has the same tokens" {
+	random_seed(4)
+	s := "fn f(a, b int) int {\n\tif a > b && b != 3 { return [1, 2][0] }\n\treturn a\n}\n"
+	plain := (x str) => map(filter(tokens_of(x), t => t != "\n" && !starts_with(t, "//")), t => replace(t, "and", "&&"))
+	for n in 0..200 { assert plain(spoil(s)) == plain(s) }
+}

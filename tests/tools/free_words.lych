@@ -1,0 +1,250 @@
+// The expressions of the free loops of fuzz_loops_free.lych, and what a function knows of itself.
+import "../../tools/kit.lych"
+import "gen.lych"
+
+const LITB = ["'a'", "' '", "'\\n'", "0", "1", "2", "3", "127", "128", "255", "10", "'z'", "'0'", "'9'", "200", "254", "129"]
+const LITI = ["0", "1", "2", "3", "-1", "5", "7", "8", "16", "31", "32", "63", "100", "127", "128", "255", "256", "257", "-128", "300", "1000", "65535", "65536", "0x7FFFFFFF", "0x80000000", "0xFFFFFFFF", "0x7FFFFFFFFFFFFFFF", "0x8000000000000000", "-256", "-7"]
+const LITF = ["0.0", "1.0", "0.5", "-1.0", "2.0", "0.1", "1.0e300", "-0.0", "100.0", "1.0e-300"]
+const CMP = ["==", "!=", "<", "<=", ">", ">="]
+
+// A statement of a random function.
+enum St { Line(str), If(str, []St, []St), Loop(str, []St), Seq([]St) }
+
+struct Name { name str  ty str }
+
+// One random function.
+struct Fn {
+	name str
+	uid int
+	limit bool
+	simple bool
+	// The loops that most programs have: one or two statements on element i; busy: with much in a turn.
+	plain bool
+	busy bool
+	chain bool
+	vars map[str][]str
+	// Names that can be read.
+	loc []Name
+	// A second counter that goes along.
+	beside str
+	// Counters of the loops around.
+	idx []str
+	depth int
+	decl []St
+	after []Name
+	second bool
+	// Whether it has the name `one` for the number.
+	one bool
+	// What a `continue` has to do first in a `while`.
+	stepc str
+	flav str
+	lists []str
+	local_lists []str
+	// Numbers that a function uses again and again: states, limits, the byte that it looks for.
+	often []str
+	body []St
+	rets []Name
+	base int
+}
+
+fn unique(xs []str) []str {
+	out := make([]str, 0)
+	for x in xs { if !contains(out, x) { append(out, x) } }
+	return out
+}
+
+fn inner_counter(g Fn) str {
+	if len(g.idx) == 0 { return "k" }
+	return g.idx[len(g.idx) - 1]
+}
+
+fn new_name(g Fn, pre str) str {
+	g.uid += 1
+	return "${pre}${g.uid}"
+}
+
+fn pick_lists(g Fn) []str {
+	f := g.flav
+	c := make([]str, 0)
+	if f == "byte" {
+		c = plus(["xs"], sample(["ys", "s", "st.xs", "xs", "fs", "r"], pick([0, 1, 1, 2])))
+	} else if f == "bool" {
+		c = plus(["fs"], sample(["gs", "xs", "fs"], pick([0, 1])))
+	} else if f == "int" {
+		c = plus(["ns"], sample(["ms", "xs", "ns", "ds"], pick([0, 1, 1])))
+	} else if f == "float" {
+		c = plus(["ds"], sample(["es", "ns", "xs", "ds"], pick([0, 1, 1])))
+	} else {
+		c = sample(["xs", "ys", "s", "fs", "gs", "ns", "ms", "ds", "es", "st.xs", "r", "st.fs"], pick([2, 3]))
+	}
+	return unique(c)
+}
+
+fn lt(g Fn, l str) str {
+	if contains(["fs", "gs", "st.fs"], l) { return "bool" }
+	if contains(["ns", "ms"], l) { return "int" }
+	if contains(["ds", "es"], l) { return "float" }
+	return "byte"
+}
+
+fn all_lists(g Fn, ty str, store bool) []str {
+	out := make([]str, 0)
+	for l in plus(g.lists, g.local_lists) {
+		if l == "r" { l = "r[" + pick(["0", "1", either(len(g.idx) > 0 && chance(0.5), (first(g.idx) or "") + " % 3", "2")]) + "]" }
+		if (ty == "" || lt(g, l) == ty) && !(store && l == "s") { append(out, l) }
+	}
+	return out
+}
+
+// ---- expressions
+fn place(g Fn) str {
+	i := inner_counter(g)
+	if len(g.idx) == 0 { i = pick(["a", "k", "0"]) }
+	if g.beside != "" && len(g.idx) > 0 && chance(0.4) { return g.beside }
+	if chance(either(g.plain, 0.95, 0.75)) { return i + either(g.limit, " - a", "") }
+	if len(g.idx) > 1 && chance(0.4) { return pick([g.idx[0], "${g.idx[0]} + ${i}"]) }
+	c := random_float()
+	if c < 0.25 { return "${i} + 1" }
+	if c < 0.4 { return "${i} - 1" }
+	if c < 0.5 { return "${i} + ${pick(["2", "3", "k", "a", "16", "31", "32"])}" }
+	if c < 0.56 { return "n - 1 - ${i}" }
+	if c < 0.62 { return "${i} - ${pick(["k", "2", "a"])}" }
+	if c < 0.68 { return "${i} / 2" }
+	if c < 0.74 { return "${i} % ${pick(["4", "7", "16"])}" }
+	if c < 0.8 { return "${i} & 7" }
+	if c < 0.86 { return pick(["0", "a", "k", "3"]) }
+	if c < 0.9 { return "${i} * 2" }
+	if c < 0.95 && len(g.vars["int"]) > 0 { return pick(g.vars["int"]) }
+	return ex(g, "int", 1)
+}
+
+// "" when the function has no such list.
+fn elem(g Fn, ty str) str {
+	l := all_lists(g, ty, false)
+	if len(l) > 0 { return "${pick(l)}[${place(g)}]" }
+	return ""
+}
+
+fn usual(g Fn, ty str) str {
+	some := filter(g.often, x => ty == "int" || (parse_int(x) or 0) < 256)
+	if len(some) == 0 { return "0" }
+	return pick(some)
+}
+
+fn lit(g Fn, ty str) str {
+	if contains(["byte", "int"], ty) && chance(0.5) { return usual(g, ty) }
+	if ty == "byte" { return pick(LITB) }
+	if ty == "int" {
+		if chance(0.4) { return pick(LITI) }
+		return str(pick([0, 1, 2, 3, 5, 10, 32, 97, 127, 128, 255, 256, -1]))
+	}
+	if ty == "float" { return pick(LITF) }
+	return pick(["true", "false"])
+}
+
+fn leaf(g Fn, ty str) str {
+	for _ in 0..4 {
+		c := random_float()
+		if g.plain && ty == "bool" && 0.55 <= c && chance(0.9) { continue }
+		if g.plain && ty == "byte" { c *= 0.85 }
+		nm := map(filter(g.loc, x => x.ty == ty), x => x.name)
+		if c < 0.35 && len(nm) > 0 { return pick(either(chance(0.6), nm[max(0, len(nm) - 3)..], nm)) }
+		if c < 0.55 {
+			e := elem(g, ty)
+			if e != "" { return e }
+		} else if c < 0.7 && len(g.vars[ty]) > 0 {
+			return pick(g.vars[ty])
+		} else if c < 0.82 {
+			if ty == "byte" { return pick(["c", "d", "c", "st.b"]) }
+			if ty == "int" { return pick(["k", "a", "n", "st.k", inner_counter(g)]) }
+			return either(ty == "float", "z", "q")
+		} else if c < 0.95 {
+			return lit(g, ty)
+		}
+	}
+	return lit(g, ty)
+}
+
+// An int or a byte.
+fn num(g Fn, dep int) str {
+	if chance(either(contains(["byte", "mix"], g.flav), 0.62, 0.2)) { return leaf(g, "byte") }
+	return ex(g, "int", dep)
+}
+
+fn ex(g Fn, ty str, dep int) str {
+	if dep <= 0 || chance(0.25) { return leaf(g, ty) }
+	if ty == "int" { return ex_int(g, dep - 1) }
+	if ty == "byte" { return ex_byte(g, dep - 1) }
+	if ty == "float" { return ex_float(g, dep - 1) }
+	return ex_bool(g, dep - 1)
+}
+
+fn ex_int(g Fn, dep int) str {
+	c := random_float()
+	if g.plain && c > 0.1 {
+		if c < 0.7 { return "(${num(g, dep)} ${pick(["+", "-", "&", "|", "^"])} ${num(g, dep)})" }
+		if c < 0.8 { return "${pick(["min", "max"])}(int(${num(g, dep)}), ${num(g, dep)})" }
+		if c < 0.9 { return "h_pick(${ex(g, "bool", dep)}, ${lit(g, "int")}, ${lit(g, "int")})" }
+	}
+	if c < 0.2 {
+		if chance(0.6) { return leaf(g, "byte") }
+		return leaf(g, "int")
+	}
+	if c < 0.52 { return "(${num(g, dep)} ${pick(["+", "-", "+", "-", "&", "|", "^"])} ${num(g, dep)})" }
+	if c < 0.57 { return "(${num(g, dep)} * ${pick(["2", "3", "10", "31", "257", leaf(g, "byte"), leaf(g, "int")])})" }
+	if c < 0.62 { return "(${num(g, dep)} >> ${pick(["1", "2", "4", "7", "8", "63", "k"])})" }
+	if c < 0.66 { return "(${num(g, dep)} << ${pick(["1", "2", "4", "7", "8", "24", "63", "k"])})" }
+	if c < 0.71 { return "(${num(g, dep)} ${pick(["/", "%"])} ${pick(["2", "3", "10", "16", "256", "k", leaf(g, "byte")])})" }
+	if c < 0.79 { return "${pick(["min", "max"])}(int(${num(g, dep)}), ${num(g, dep)})" }
+	if c < 0.82 { return "abs(int(${num(g, dep)}))" }
+	if c < 0.85 { return "(0 - ${leaf(g, either(chance(0.5), "int", "byte"))})" }
+	if c < 0.88 { return "${pick(["wrapping_add", "wrapping_mul", "wrapping_sub"])}(${num(g, dep)}, ${num(g, dep)})" }
+	if c < 0.92 { return "h_pick(${ex(g, "bool", dep)}, ${num(g, dep)}, ${num(g, dep)})" }
+	if c < 0.94 { return "h_class(${leaf(g, "byte")})" }
+	if c < 0.96 { return "h_clip(${num(g, dep)})" }
+	if c < 0.98 { return "h_add(${num(g, dep)}, ${num(g, dep)})" }
+	l := all_lists(g, "", false)
+	if len(l) > 0 { return "len(${pick(l)})" }
+	return "k"
+}
+
+fn ex_byte(g Fn, dep int) str {
+	c := random_float()
+	if c < 0.35 { return leaf(g, "byte") }
+	if c < 0.85 { return "byte(${num(g, dep)} ${pick(["+", "-", "^", "&", "|", "+", "-", "*"])} ${num(g, dep)})" }
+	if c < 0.9 { return "byte(${ex(g, "int", dep + 1)})" }
+	if c < 0.93 { return "h_low(${leaf(g, "byte")})" }
+	if c < 0.97 { return "${pick(["min", "max"])}(byte(${leaf(g, "byte")}), byte(${leaf(g, "byte")}))" }
+	l := filter(all_lists(g, "byte", false), x => x != "s")
+	if len(l) > 0 { return "h_at(${pick(l)}, ${place(g)})" }
+	return leaf(g, "byte")
+}
+
+fn ex_float(g Fn, dep int) str {
+	c := random_float()
+	f := () => ex(g, "float", dep)
+	if c < 0.25 { return leaf(g, "float") }
+	if c < 0.75 { return "(${f()} ${pick(["+", "-", "*", "/", "*", "+"])} ${f()})" }
+	if c < 0.82 { return "${pick(["min", "max"])}(${f()}, ${f()})" }
+	if c < 0.87 { return "abs(${f()})" }
+	if c < 0.91 { return "sqrt(${f()})" }
+	if c < 0.97 { return "float(${num(g, dep)})" }
+	return "h_sq(${f()})"
+}
+
+fn ex_bool(g Fn, dep int) str {
+	c := random_float()
+	if c < either(g.plain && g.flav != "bool", 0.03, 0.12) { return leaf(g, "bool") }
+	if c < 0.5 || g.simple && c < 0.7 {
+		kind := pick(["byte", "int", "float"])
+		if g.flav != "mix" && g.flav != "bool" { kind = g.flav }
+		if kind == "float" && chance(0.8) { return "${ex(g, "float", dep)} ${pick(CMP)} ${ex(g, "float", 0)}" }
+		if kind == "int" && chance(0.8) { return "${ex(g, "int", dep)} ${pick(CMP)} ${ex(g, "int", 0)}" }
+		if chance(0.7) { return "${leaf(g, "byte")} ${pick(["==", "==", "!=", "<", "<=", ">", ">="])} ${pick([lit(g, "byte"), leaf(g, "byte"), "c"])}" }
+		return "${num(g, dep)} ${pick(CMP)} ${num(g, dep)}"
+	}
+	if c < 0.8 { return "(${ex(g, "bool", dep)} ${pick(["&&", "||"])} ${ex(g, "bool", dep)})" }
+	if c < 0.85 { return "!(${ex(g, "bool", dep)})" }
+	if c < 0.95 { return "${pick(["is_digit", "is_letter", "is_space", "h_digit", "h_word"])}(${leaf(g, "byte")})" }
+	return "(${leaf(g, "bool")} ${pick(["==", "!="])} ${leaf(g, "bool")})"
+}

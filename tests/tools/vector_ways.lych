@@ -1,0 +1,72 @@
+// Runs programs with loops that become vectors in several ways and compares what they print, for
+// fuzz_bytes.lych and fuzz_vectors.lych; and counts the loops that got vectors.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "ways.lych"
+import "std/fs"
+import "std/regex"
+
+const BATCH = 40
+
+// A way, and the loops with vectors that it had; -1 where every loop stays as it was written.
+struct Side { name str  way Way  opt str  took int }
+
+// Counts the loops with vectors of a program. What the check in the compiler finds is a fault of
+// the pass, though the program is right: gives those lines, and in `few` those for want of inputs.
+fn look(s Side, path str, few []str) ![]str {
+	cmd := [native_compiler()?, "opt"]
+	if s.name == "arm" { append(cmd, ["--target", "linux-arm64"]...) }
+	append(cmd, path)
+	r := run_within(300, cmd, RunOptions{env: vars({"LYCHEE_OPT": either(s.opt == "", "+proof", s.opt + ",+proof")})})?
+	name := regex_compile("^f\\d+\\(")?
+	s.took += len(filter(split("\n" + r.out, "\nfn "), f => regex_find(name, f) != none && contains(f, "\n    vectors 0:")))
+	told := filter(lines(r.err), l => starts_with(l, "proof: "))
+	short := (l str) => contains(l, " inputs ") || contains(l, "made no turn")
+	if s.name != "avx" { append(few, filter(told, short)...) }
+	return filter(told, l => !short(l))
+}
+
+// Compares all with the first of the sides. Ends the program with 1 when they differ, when the check
+// in the compiler finds a fault, or when too few loops got vectors.
+fn compare_sides(tool str, sides []Side, cases int, program fn(int) !str) ! {
+	dir := make_temp_dir()?
+	path := dir + "/b.lych"
+	calls := 0
+	stopped := 0
+	bad := 0
+	few := make([]str, 0)
+	faults := 0
+	done := 0
+	while done < cases {
+		n := min(BATCH, cases - done)
+		src := program(n)?
+		write_file(path, src)?
+		wrong := make([]str, 0)
+		want := Out{}
+		for k, s in sides {
+			got := start(ready(s.way, path, "${dir}/${s.name}", false)?, [], 300)?
+			if got.code != 0 { fail "${s.name}: ended with ${got.code}, program in ${keep_program(tool, src)?}\n${got.out[max(0, len(got.out) - 900)..]}${got.err}" }
+			if k == 0 { want = got } else if got.out != want.out {
+				bad += 1
+				append(wrong, "off and ${s.name}: ${difference(want, got)}")
+			}
+			if s.took >= 0 {
+				found := look(s, path, few)?
+				faults += len(found)
+				append(wrong, found...)
+			}
+		}
+		calls += len(lines(want.out))
+		stopped += len(filter(lines(want.out), l => !ends_with(l, " -")))
+		if len(wrong) > 0 { println("DIFFERENT: program in ${keep_program("${tool}_${done}", src)?}\n${join(wrong, "\n")}") }
+		done += n
+	}
+	delete_tree(dir)?
+	counted := filter(sides, s => s.took >= 0)
+	println("${cases} loops, with vectors ${join(map(counted, s => "${s.took} ${s.name}"), ", ")}, ${calls} calls each way, ${stopped} of them stopped with an error: ${either(bad == 0, "all the same", "${bad} differ")}")
+	if len(few) + faults > 0 { println("the check in the compiler turned down ${len(few)} loops for want of inputs, and ${faults} as wrong") }
+	if faults + bad > 0 { exit(1) }
+	for s in counted {
+		if cases >= 200 && s.took * 8 < cases { fail "too few with vectors: ${s.name}" }
+	}
+}

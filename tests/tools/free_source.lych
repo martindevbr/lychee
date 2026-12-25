@@ -1,0 +1,136 @@
+// The text of a program with the functions of free_program.lych, for fuzz_loops_free.lych, and the
+// smaller functions that it tries when one of them shows a mistake.
+import "free_program.lych"
+import "free_words.lych"
+import "gen.lych"
+import "std/fs"
+
+const FIELDS = ["xs", "ys", "s", "fs", "gs", "ns", "ms", "ds", "es", "r", "st", "a", "n", "k", "c", "d", "z", "q", "out", "ob"]
+// The lists that make_env (heads/free.lych) fills only for who names them, a bit for each.
+const LISTS = ["ys", "s", "fs", "gs", "ns", "ms", "ds", "es", "r", "st"]
+
+// A way to return: the value at the end, that of a `return` in the loop, and the type.
+struct Ret { value str  inside str  ty str }
+
+// A function in all its ways to return; `at` is the number of the first of them.
+struct Made { f Fn  rets []Ret  at int }
+
+// All variables, and one alone, so that the others are unread.
+fn returns(f Fn) []Ret {
+	if len(f.rets) == 0 { return [Ret{value: "1", inside: "2", ty: "int"}] }
+	every := "\"${join(map(f.rets, v => "\${" + v.name + "}"), " ")}\""
+	out := [Ret{value: every, inside: either(chance(0.3), "\"ret\"", every), ty: "str"}]
+	other := {"int": "-77", "byte": "byte(77)", "bool": "true", "float": "-7.5"}
+	for v in sample(f.rets, min(len(f.rets), 2)) { append(out, Ret{value: v.name, inside: either(chance(0.5), other[v.ty], v.name), ty: v.ty}) }
+	return out
+}
+
+fn random_functions(seed int, count int) []Made {
+	random_seed(seed)
+	out := make([]Made, 0)
+	for k in 0..count {
+		f := free_function("f${k}")
+		append(out, Made{f: f, rets: returns(f)})
+	}
+	return out
+}
+
+fn _word(c byte) bool { return is_letter(c) || is_digit(c) || c == '_' }
+
+// Whether the text uses the variable: its name as a word, and not as a field behind a dot.
+fn _names(text str, name str) bool {
+	i := find(text, name)
+	while i >= 0 {
+		end := i + len(name)
+		before := i == 0 || !_word(text[i - 1]) && (text[i - 1] != '.' || i > 1 && text[i - 2] == '.')
+		if before && (end == len(text) || !_word(text[end])) { return true }
+		i = find_from(text, name, end)
+	}
+	return false
+}
+
+fn _write(out []str, body []St, ind int, inside str) {
+	for s in body {
+		match s {
+			Line(text) { for l in split(text, "\n") { put_line(out, ind, either(l == "RETURN", "return ${inside}", l)) } }
+			Seq(b) { _write(out, b, ind, inside) }
+			Loop(head, b) {
+				put_line(out, ind, head + " {")
+				_write(out, b, ind + 1, inside)
+				put_line(out, ind, "}")
+			}
+			If(cond, b, other) {
+				put_line(out, ind, "if ${cond} {")
+				_write(out, b, ind + 1, inside)
+				if len(other) > 0 {
+					put_line(out, ind, "} else {")
+					_write(out, other, ind + 1, inside)
+				}
+				put_line(out, ind, "}")
+			}
+		}
+	}
+}
+
+fn function(name str, body []St, ret Ret) str {
+	src := make([]str, 0)
+	_write(src, body, 1, ret.inside)
+	append(src, "\treturn ${ret.value}")
+	text := join(src, "\n")
+	head := map(filter(FIELDS, f => _names(text, f)), f => "\t${f} := e.${f}\n")
+	return "fn ${name}(e Env) ${ret.ty} {\n${join(head, "")}${text}\n}"
+}
+
+// Whether there is a loop in a loop.
+fn nested(body []St, inside bool) bool {
+	for s in body {
+		match s {
+			Loop(_, b) { if inside || nested(b, true) { return true } }
+			Seq(b) { if nested(b, inside) { return true } }
+			If(_, b, other) { if nested(b, inside) || nested(other, inside) { return true } }
+			Line(_) { }
+		}
+	}
+	return false
+}
+
+fn source(fs []Made, cases int) !str {
+	out := [read_file("tests/tools/heads/free.lych")?]
+	calls := make([]str, 0)
+	for m in fs {
+		for j, ret in m.rets {
+			name := "${m.f.name}_${m.at + j}"
+			text := function(name, m.f.body, ret)
+			append(out, text, "fn r${name}(e Env) int {\n\te.res = str(${name}(e))\n\treturn 0\n}")
+			uses := 0
+			for k, l in LISTS { uses += int(contains(text, "\t${l} := e.${l}\n")) << k }
+			if contains(text, "st.fs") { uses = uses | 4 }
+			if !nested(m.f.body, false) { uses = uses | 1024 }
+			append(calls, "\tdrive(\"${name}\", r${name}, ${m.f.limit}, ${cases}, ${m.f.base}, ${uses})")
+		}
+	}
+	return "${join(out, "\n")}\nfn main() {\n${join(calls, "\n")}\n}\n"
+}
+
+// Every body with one statement less, or with an `if` replaced by what is in it.
+fn smaller(b []St) [][]St {
+	out := make([][]St, 0)
+	for i, s in b {
+		with := (new []St) => plus(plus(b[..i], new), b[i + 1..])
+		append(out, with([]))
+		match s {
+			If(cond, body, other) {
+				append(out, with(body))
+				if len(other) > 0 {
+					append(out, with(other), with([If(cond, body, [])]))
+					for x in smaller(other) { append(out, with([If(cond, body, x)])) }
+				}
+				for x in smaller(body) { append(out, with([If(cond, x, other)])) }
+			}
+			Loop(head, body) { for x in smaller(body) { append(out, with([Loop(head, x)])) } }
+			Seq(body) { for x in smaller(body) { append(out, with([Seq(x)])) } }
+			Line(_) { }
+		}
+	}
+	return out
+}

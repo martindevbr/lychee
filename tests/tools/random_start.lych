@@ -21,7 +21,7 @@ fn main() ! {
 	must_run([tested(first(o.lychee))?, "build", "tests/tools/random_numbers.lych", "-o", program])?
 	at := unix_ms() + 1500 + 15 * count
 	ps := make([]Proc, 0)
-	for i in 0..count { append(ps, proc_start([program, "at", str(at)], RunOptions{output: "${dir}/${i}.txt"})?) }
+	for i in 0..count { append(ps, begin([program, "at", str(at)], RunOptions{output: "${dir}/${i}.txt"})?) }
 	numbers := make([]int, 0)
 	different := make(map[int]bool)
 	for i, p in ps {

@@ -10,8 +10,8 @@ against native ones. tests/tools/board.py runs the same programs on a real ESP32
                                                   the tests notice
     python tests/tools/chip.py --bench            flash, RAM and instructions of small programs
 
-The random programs of the other tools run against it with --chip: fuzz_loops.py, fuzz_floats.py
-and fuzz_refs.py; CHIP_TARGET=esp32s3 makes it that chip, --board the real one (board.py). A chip has one serial port, so standard output and errors are compared as one
+The random programs of the other tools run against it with --against chip: fuzz_loops.lych,
+fuzz_floats.lych and fuzz_refs.lych; CHIP_TARGET=esp32s3 makes it that chip, --against board the real one (board.py). A chip has one serial port, so standard output and errors are compared as one
 text. The memory is larger than that of the chip here (LYCHEE_RAM, LYCHEE_STACK): suites hold
 more than a firmware does. As in wasm.py, test blocks that need what the chip lacks are left
 out on both sides.

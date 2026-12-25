@@ -1,0 +1,306 @@
+// Random functions with nested loops that read and write lists, for fuzz_loops.lych: lists of int,
+// byte, bool and lists, which they grow, replace, reach through structs, and sometimes index outside.
+import "gen.lych"
+
+struct Case {
+	out []str
+	// Names that an index may use, and how many were made.
+	vars []str
+	n int
+	ind int
+	size int
+	// In a while loop, whose step a `continue` would skip.
+	steady bool
+}
+
+fn idx(g Case) str {
+	v := pick(g.vars)
+	return pick([v, v, v, "${v} + 1", "${v} - 1", "${v} / 2", "${v} % 5", "n - ${v}", "n - 1 - ${v}", "len(a) - 1 - ${v}", "${v} * 2", "len(a)", "len(b)", str(random(4)), "${v} & 3"])
+}
+
+fn lst(g Case) str {
+	return pick(["a", "a", "b", "s.xs", "m[0]", "m[1]"])
+}
+
+fn val(g Case) str {
+	k := random(60)
+	if k < 2 { return "${lst(g)}[${idx(g)}]" }
+	if k == 3 { return "int(c[${idx(g)}])" }
+	if k < 40 { return pick(g.vars) }
+	return str(between(-3, 9))
+}
+
+// An element reached from the counter x of the loop around it, mostly inside.
+fn place(g Case, x str) str {
+	v := pick(g.vars)
+	near := pick([x, x, x, "${x} + 1", "${x} - 1", "${x} + 2", "1 + ${x}"])
+	k := random(20)
+	if k < 6 { return "g[${pick([v, "${v} + 1", "${v} - 1", "1", "s.k"])}][${near}]" }
+	if k < 10 {
+		return "${pick(["f", "f", "s.f"])}[${pick(["${v} * w + ${near}", "${near} + ${v} * s.w", "${x} * w + ${v}", "(${v} - 1) * w + ${x}", "${x} * 2 + 1", "${x} * ${v}", "${v} + ${x}", "w * ${x} + ${v} + 1", "${x} * w - ${v}", "${x} - ${v}"])}]"
+	}
+	if k < 11 {
+		// Right up to the last element, or one more.
+		return pick(["z[${x} * w + ${v}]", "z[${v} * w + ${x}]", "z[${x} * 3 + 2]", "z[${near}]"])
+	}
+	if k < 12 { return "f[${pick(["${x} * big", "${x} + big", "big * ${v} + ${x}", "${x} * ${v} - big"])}]" }
+	if k < 14 { return "g[${x}][${pick([v, x, "1"])}]" }
+	if k < 15 { return "int(c[${near}])" }
+	return "${pick(["a", "b", "s.xs", "a", "b"])}[${near}]"
+}
+
+// One line of a loop that calls nothing.
+fn turn(g Case, x str) str {
+	p := place(g, x)
+	k := random(36)
+	if k > 30 { return asked(g, x, false) }
+	q := ""
+	if k > 27 {
+		// A list of bool has one byte for each element.
+		q = "${pick(["o", "o", "s.o"])}[${pick([x, x, "${x} + 1", "${x} - 1", "${pick(g.vars)} * w + ${x}"])}]"
+		return pick(["${q} = ${p} > ${pick(plus(g.vars, ["3"]))}", "${q} = !${q}", "if ${q} { u += 1 }", "if ${q} { t = wrapping_add(t, ${x}) } else { ${q} = true }", "if len(o) < 60 { append(o, ${x} > 2) }", "o = s.o"])
+	}
+	if k < 7 { return "t = wrapping_add(wrapping_mul(t, 31), ${p})" }
+	if k < 11 && !starts_with(p, "int(") { return "${p} = ${pick([x, "t & 15", place(g, x), place(g, x) + " + 1"])}" }
+	if k < 13 { return "u += ${p} * ${pick([x, "3", "w"])}" }
+	if k < 16 {
+		q = pick([p, x, "t & 63"])
+		return pick(["if ${q} < low { low = ${q} }", "if high <= ${q} { high = ${q} }", "low = min(${q}, low)", "high = max(high, ${q})", "if ${q} >= low { low = ${q} }", "if low > ${q} { high = ${q} }", "if !(${q} < low) { low = ${q} }", "if ${q} > high { } else { high = ${q} }"])
+	}
+	if k < 19 {
+		return "if ${pick(["", "!"])}(${pick([p, x])} ${pick(["<", ">", "==", "!=", "<=", ">="])} ${pick(plus(g.vars, ["3", "5"]))}) { ${pick(["u += 1", "u -= 1", "low += 1", "near += 1"])} }"
+	}
+	if k < 21 { return "if ${pick([p, x])} > ${pick(plus(g.vars, ["3"]))} { t = wrapping_add(t, ${place(g, x)}) }" }
+	if k == 21 { return "if ${pick([p, x])} > ${between(2, 9)} { ${pick(["break", "return t"])} }" }
+	if k == 22 {
+		return pick(["if len(a) < 40 { append(a, ${x}) }", "shrink(b)", "g[${x}] = a", "s.xs = g[${x}]", "s.xs = b", "s.k = ${x} & 1", "s.w = w"])
+	}
+	if k == 23 { return "t = wrapping_add(t, 100 / (${p} + 1))" }
+	if k == 24 { return "near = ${p} + near" }
+	return pick(["t = wrapping_add(wrapping_mul(t, 3), s.k * ${x})", "s.k = (${x} + s.k + 1) & 3", "s.k = ${x} & 1"])
+}
+
+// Whether a byte or some bits of a number are zero: values from 0 to 255, not 0 or 1.
+fn zero_test(g Case, x str, inside bool) str {
+	mask := pick([1, 2, 3, 6, 8, 12, 255, 256])
+	c := "c[${either(inside, x, pick([x, x, x, "${x} + 1", "${x} - 1"]))}]"
+	q := pick([c, c, "int(${c})", "int(${c}) & ${mask}", "${x} & ${mask}", "${x} & ${mask}", "${either(inside, "a[${x}]", place(g, x))} & ${mask}", "${pick(g.vars)} & ${mask}", "u & 6"])
+	return "${q} ${pick(["!=", "!=", "!=", "=="])} 0"
+}
+
+// Such a test as a condition, as a count, and as a value that is kept or compared.
+fn asked(g Case, x str, inside bool) str {
+	t := zero_test(g, x, inside)
+	return pick(["if ${t} { ${pick(["u", "u", "low", "near", "s.k"])} ${pick(["+=", "-="])} 1 }", "if ${t} { u += 1 }", "if !(${t}) { u += 1 }", "yes = ${t}", "s.b = ${t}", "${pick(["o", "s.o"])}[${x}] = ${t}", "if len(o) < 60 { append(o, ${t}) }", "if (${t}) == ${pick(["yes", "s.b", "(" + zero_test(g, x, inside) + ")"])} { t = wrapping_add(t, 3) }", "t = wrapping_add(t, weigh(${t}, yes))", "if ${t} && ${zero_test(g, x, inside)} { u += 1 }"])
+}
+
+// A loop of such tests that never stops the program, and what it made: most cases stop later.
+fn first_loop(g Case) {
+	put_line(g.out, g.ind, "for y in 0..n {")
+	for _ in 0..between(1, 4) {
+		put_line(g.out, g.ind, "\t" + asked(g, "y", true))
+	}
+	put_line(g.out, g.ind, "}")
+	put_line(g.out, g.ind, "println(\"\${t} \${u} \${low} \${near} \${s.k} \${yes} \${s.b} \${bits(o, n >= 0)} \${bits(s.o, n >= 0)}\")")
+}
+
+// A loop that counts up and uses its elements without a test.
+fn counted(g Case) {
+	g.n += 1
+	x := "x${g.n}"
+	lo := pick(plus(["0", "0", "0", "1", "1", "2", "-1", "n - 2"], g.vars))
+	hi := pick(["n", "n", "w", "n - 1", "n + 1", "len(a)", "len(b) - 1", "len(g)", "len(g[0])", "min(len(a), len(b))", "s.w", "9", "2"])
+	w := random_float()
+	by := ""
+	if w < 0.6 {
+		put_line(g.out, g.ind, "for ${x} in ${lo}..${hi} {")
+	} else if w < 0.7 {
+		l := pick(["a", "b", "g[1]"])
+		put_line(g.out, g.ind, "for ${x}, e${x} in ${l} {")
+	} else {
+		by = pick(["1", "1", "2", "3", "st", "(${lo} & 3) + 1"])
+		put_line(g.out, g.ind, "${x} := ${lo}")
+		put_line(g.out, g.ind, "while ${x} ${pick(["<", "<="])} ${hi} {")
+	}
+	for _ in 0..between(1, 5) {
+		put_line(g.out, g.ind, "\t" + turn(g, x))
+	}
+	if w >= 0.7 {
+		put_line(g.out, g.ind, "\t${x} += ${by}")
+		if chance(0.2) { put_line(g.out, g.ind, "\t" + turn(g, x)) }
+	}
+	put_line(g.out, g.ind, "}")
+	if chance(0.3) { put_line(g.out, g.ind, "t = wrapping_add(wrapping_mul(t, 7), low ^ high ^ u ^ near)") }
+}
+
+fn stmt(g Case, depth int) {
+	g.size += 1
+	if chance(either(depth > 0, 0.5, 0.3)) {
+		counted(g)
+		return
+	}
+	k := random(24)
+	if k < 10 {
+		// Mostly under a test that makes the index right, so that runs get far; the test
+		// is also what the compiler may conclude from.
+		l := lst(g)
+		i := idx(g)
+		l2 := lst(g)
+		do := "${l}[${i}] = ${pick([str(random(9)), "t & 15", pick(g.vars)])}"
+		if k < 6 { do = "t = wrapping_add(wrapping_mul(t, 31), ${l}[${i}])" }
+		if chance(0.96) {
+			low := "${i} >= 0 && "
+			if contains(g.vars, i) && i != "n" && chance(0.5) { low = "" }
+			do = "if ${low}${i} ${either(chance(0.06), "<=", "<")} len(${l}) { ${do} }"
+			if chance(0.2) {
+				do = do[..len(do) - 2] + "; if ${i} < len(${l2}) { ${l2}[${i}] = t & 7 } }"
+				do = replace(do, "; if", "\n" + repeat("\t", g.ind + 1) + "if")
+			}
+		}
+		put_line(g.out, g.ind, do)
+	} else if k == 10 {
+		i := idx(g)
+		put_line(g.out, g.ind, "if ${i} >= 0 && ${i} < len(c) { c[${i}] = byte((${val(g)}) & 255) }")
+	} else if k == 11 {
+		put_line(g.out, g.ind, "if len(${lst(g)}) < 40 { append(${lst(g)}, ${val(g)}) }")
+	} else if k == 12 {
+		put_line(g.out, g.ind, pick(["b = a", "a = b", "s.xs = b", "m[1] = a", "a = make([]int, n)", "b = a[1..]", "s = Box{xs: a, k: 1, w: w, f: f, o: o}", "s.k += 1", "a = s.xs"]))
+	} else if k == 13 {
+		put_line(g.out, g.ind, either(g.size % 2 == 1, pick(["shrink(a)", "touch(m)", "if len(b) > 1 { b = remove(b, 1) }"]), "t = wrapping_add(t, len(a))"))
+	} else if k < 16 {
+		put_line(g.out, g.ind, "if ${val(g)} ${pick(["<", ">", "==", "<=", "!="])} ${val(g)} {")
+		block(g, depth)
+		if chance(0.3) {
+			put_line(g.out, g.ind, "} else {")
+			block(g, depth)
+		}
+		put_line(g.out, g.ind, "}")
+	} else if k > 21 {
+		// Divisors and comparisons that the bounds of a variable may settle, or not.
+		g.n += 1
+		d := "d${g.n}"
+		c := pick([1, 2, 3, -1])
+		x := val(g)
+		put_line(g.out, g.ind, "${d} := ${pick(["-3", "-2", "-1", "0", "1", "2", "3", x])}")
+		put_line(g.out, g.ind, "for q${g.n} in 0..${between(1, 6)} {")
+		put_line(g.out, g.ind, "\tif ${d} ${pick(["<", "<=", ">", ">=", "==", "!="])} ${between(-3, 6)} { t = wrapping_add(t, 3) } else { t = wrapping_add(t, 5) }")
+		ops := ["<", "<=", ">", ">=", "==", "!="]
+		e := between(-3, 6)
+		put_line(g.out, g.ind, "\tif ${d} ${pick(ops)} ${e} { if ${d} ${pick(ops)} ${e + between(-1, 2)} { t = wrapping_add(t, 11) } else { t = wrapping_mul(t, 13) } }")
+		put_line(g.out, g.ind, replace("\t${pick(["", "if ${d} != 0 ", "if ${d} > 0 ", "if ${d} != 0 && ${d} != 0 - 1 "])}{ t = wrapping_add(t, (${x}) ${pick(["/", "%"])} ${d}) }", "\t{", "\tif true {"))
+		put_line(g.out, g.ind, "\t${d} += ${c}")
+		put_line(g.out, g.ind, "}")
+	} else if k == 16 && g.ind > 1 && depth > 0 {
+		put_line(g.out, g.ind, "if ${pick(g.vars)} > ${between(1, 7)} { ${either(g.steady, "break", pick(["break", "continue"]))} }")
+	} else if depth < 3 {
+		g.n += 1
+		v := "i${g.n}"
+		hi := pick(["n", "len(a)", "len(b)", "len(s.xs)", "len(c)", "len(a) - 1", "n - 1", "len(m[0])", "4", "len(a) + 1", "len(b) + 1"])
+		if chance(0.7) {
+			lo := pick(["0", "0", "0", "1", "2", pick(g.vars)])
+			put_line(g.out, g.ind, "for ${v} in ${lo}..${hi} {")
+			append(g.vars, v)
+			block(g, depth + 1)
+			pop(g.vars)
+		} else {
+			put_line(g.out, g.ind, "${v} := ${hi} - 1")
+			put_line(g.out, g.ind, "while ${v} >= ${pick(["0", "0", "1", "-1"])} {")
+			append(g.vars, v)
+			put_line(g.out, g.ind, either(chance(0.4), "${v} = ${v} - 1", "t = wrapping_add(t, 1)"))
+			late := starts_with(trim(g.out[len(g.out) - 1]), "t")
+			keep := g.steady
+			g.steady = true
+			block(g, depth + 1)
+			g.steady = keep
+			if late { put_line(g.out, g.ind, "${v} = ${v} - 1") }
+			pop(g.vars)
+		}
+		put_line(g.out, g.ind, "}")
+	} else {
+		put_line(g.out, g.ind, "t = wrapping_add(t, ${val(g)})")
+	}
+}
+
+fn block(g Case, depth int) {
+	g.ind += 1
+	for _ in 0..between(1, 4) {
+		if g.size < 40 { stmt(g, depth) }
+	}
+	put_line(g.out, g.ind, "t = wrapping_add(t, 7)")
+	g.ind -= 1
+}
+
+const HEAD = "import \"std/fs\"
+struct Box {
+	xs []int
+	k int
+	w int
+	f []int
+	o []bool
+	b bool
+}
+fn shrink(a []int) { if len(a) > 2 { remove(a, 0) } }
+fn touch(m [][]int) { if len(m[0]) < 30 { append(m[0], len(m)) } }
+fn ints(n int, k int) []int {
+	xs := make([]int, n)
+	for i in 0..n { xs[i] = (i * k + 3) % 11 }
+	return xs
+}
+// yes is true: a bool that is neither 0 nor 1 is another one.
+fn bits(xs []bool, yes bool) int {
+	t := 7
+	for x in xs { if x == yes { t = wrapping_mul(t, 31) } else { t = wrapping_add(t, 5) } }
+	return t
+}
+fn weigh(a bool, b bool) int {
+	if a == b { return 2 }
+	if a { return 5 }
+	return 9
+}
+fn sum(xs []int) int {
+	t := 0
+	for x in xs { t = wrapping_add(wrapping_mul(t, 17), x) }
+	return t
+}
+"
+
+fn program(n int) str {
+	src := [HEAD]
+	for k in 0..n {
+		c := Case{out: make([]str, 0), vars: ["n"], ind: 1}
+		first_loop(c)
+		for _ in 0..between(2, 5) {
+			stmt(c, 0)
+		}
+		append(src, "fn case${k}(n int) int {
+	a := ints(n, 5)
+	b := ints(n + 2, 7)
+	c := make([]byte, n + 1)
+	for i in 0..n + 1 { c[i] = byte(i * 37 & 254) }
+	yes := n > 1
+	w := n + 2
+	f := ints(w * w + 3, 5)
+	s := Box{xs: ints(n + 1, 3), k: 0, w: w, f: f, o: make([]bool, w)}
+	o := make([]bool, w * n + 1, n > 2)
+	z := ints(w * n, 3)
+	g := make([][]int, 0)
+	for i in 0..n + 1 { append(g, ints(n + 2, i)) }
+	big := 3074457345618258602
+	st := n % 3 + 1
+	u := 0
+	low := 99
+	high := 0
+	near := 9223372036854775000
+	m := [ints(n, 2), ints(n, 9)]
+	t := 1
+" + join(c.out, "\n") + "
+	return wrapping_add(t, sum(a) ^ sum(b) ^ sum(s.xs) ^ sum(m[0]) ^ sum(m[1]) ^ len(c) ^ sum(f) ^ sum(z) ^ bits(o, n >= 0) ^ bits(s.o, n >= 0) ^ weigh(yes, n >= 0) ^ weigh(s.b, n < 0) * 16 ^ u ^ low ^ high ^ near ^ sum(g[0]) ^ sum(g[len(g) - 1]))
+}
+")
+	}
+	append(src, "fn main() {
+	k := parse_int(args()[0]) or 0
+	n := parse_int(args()[1]) or 0
+" + join(map(upto(n), k => "\tif k == ${k} { println(case${k}(n)) }\n"), "") + "}\n")
+	return join(src, "")
+}

@@ -305,7 +305,7 @@ What worked well: equality by content made the round-trip tests one line each, p
 | `mcp` | 50 messages, byte by byte, and the files that `fix` changed | 1 |
 | `upgrade`, refusals and failures | output, errors, exit code | 10 |
 
-`tests/mcp/test_mcp.py` and the install tests, where `upgrade` replaces the running file with one from a local server, pass with `lyc` on both systems. `fuzz_check.py --lyc` compares the diagnostics of broken programs, plain and as JSON.
+`tests/mcp/test_mcp.py` and the install tests, where `upgrade` replaces the running file with one from a local server, pass with `lyc` on both systems. `fuzz_check.lych --lyc` compares the diagnostics of broken programs, plain and as JSON.
 
 What is written differently from the Rust code:
 
@@ -354,4 +354,4 @@ Every test of `cargo test` has one in Lychee:
 
 ## The interpreter
 
-The interpreter came last. Compared on Linux with the one in Rust, in the checking mode: every suite of `tests/` with `ir_tests` and `lsp_tests` gives the same output, to the letter, in 288 seconds instead of 397; the 55 programs of `memory_check.lych` and `constant_time.py`, each with three settings of the optimizer, give the same report but for addresses. In plain mode the suites that need no network give the same output in nine tenths of the time.
+The interpreter came last. Compared on Linux with the one in Rust, in the checking mode: every suite of `tests/` with `ir_tests` and `lsp_tests` gives the same output, to the letter, in 288 seconds instead of 397; the 55 programs of `memory_check.lych` and `constant_time.lych`, each with three settings of the optimizer, give the same report but for addresses. In plain mode the suites that need no network give the same output in nine tenths of the time.

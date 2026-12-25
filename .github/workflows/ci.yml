@@ -189,15 +189,15 @@ jobs:
         if: ${{ !cancelled() && matrix.part == 'programs' }}
         run: |
           set -e
-          python3 tests/tools/fuzz_loops.py --seed 12 --cases 200
-          python3 tests/tools/fuzz_refs.py --seed 12 --programs 60
+          target/release/lychee run tests/tools/fuzz_loops.lych --seed 12 --cases 200
+          target/release/lychee run tests/tools/fuzz_refs.lych --seed 12 --programs 60
           python3 tests/tools/fuzz_programs.py --seed 1 --programs 60 --ways "off pass run"
-          python3 tests/tools/fuzz_floats.py --seed 12 --programs 60
-          python3 tests/tools/fuzz_vectors.py --cases 400
-          python3 tests/tools/fuzz_bytes.py --seed 12 --cases 400 --ways usual,raw,alone
-          python3 tests/tools/vector_pairs.py target/release/lychee
-          python3 tests/tools/fuzz_seams.py target/release/lychee
-          python3 tests/tools/fuzz_loops_free.py target/release/lychee --start 901 --seeds 60 --settings base,raw
+          target/release/lychee run tests/tools/fuzz_floats.lych --seed 12 --programs 60
+          target/release/lychee run tests/tools/fuzz_vectors.lych --cases 400
+          target/release/lychee run tests/tools/fuzz_bytes.lych --seed 12 --cases 400 --ways usual,raw,alone
+          target/release/lychee run tests/tools/vector_pairs.lych
+          target/release/lychee run tests/tools/fuzz_seams.lych
+          target/release/lychee run tests/tools/fuzz_loops_free.lych target/release/lychee --start 901 --seeds 60 --settings base,raw
           python3 tests/tools/fuzz_fma.py --cases 200000 --shown 20000
       - name: Install script and upgrade, against a local fake release
         if: ${{ !cancelled() && matrix.part == 'programs' }}

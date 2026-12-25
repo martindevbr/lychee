@@ -1,0 +1,44 @@
+// Random programs over lists of objects, with and without borrowed references.
+//
+//     lychee run tests/tools/fuzz_refs.lych [--seed N] [--programs N] [--against wasm|chip|board|arm]
+//
+// A local that receives values read from elements, fields and the payload of enums uses the
+// reference of the place they come from when nothing can change that place meanwhile, an
+// argument read from such a place is lent, and the last use of a local hands its reference on
+// (compiler/lower/borrow.lych). The programs (refs_program.lych) do take elements out, replace
+// them, write fields, share lists and hand values around, directly, through calls and through
+// function values, and walk chains and trees while they change them. They run as tests, where
+// freed memory is overwritten and lost objects are counted, and must print the same as a build
+// with LYCHEE_OPT=borrow, in which every local has its own reference. LYCHEE names the compiler.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "refs_program.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+struct Opts { seed ?int  programs ?int  against ?str }
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_refs [--seed N] [--programs N] [--against wasm|chip|board|arm]")
+	seeded(o.seed)
+	other := Against{way: Native("borrow"), words: "with and without borrowing"}
+	if a := o.against { other = against(a)? }
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	count := o.programs or 100
+	told := 0
+	for _ in 0..count {
+		src := program(12)?
+		write_file(path, src)?
+		x := start(ready(Native(""), path, dir + "/a", true)?, [], 60)?
+		b := ready(other.way, path, dir + "/b", true)?
+		y := start(b, [], 600)?
+		what := ""
+		if !same(x, y, b.joined) { what = "DIFFERENT" } else if x.code != 0 || contains(x.out, "leaked") || contains(x.out, "BROKEN") { what = "BOTH FAIL" }
+		if what != "" { fail "${what}: program in ${keep_program("fuzz_refs", src)?}: ${difference(x, y)}\n${readable(x.out[max(0, len(x.out) - 200)..] + x.err)}" }
+		told += len(lines(x.out))
+	}
+	delete_tree(dir)?
+	println("${count} programs, ${told} lines: the same ${other.words}, nothing lost or used after it was freed")
+}

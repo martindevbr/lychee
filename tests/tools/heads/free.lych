@@ -1,0 +1,223 @@
+// What the programs of fuzz_loops_free.lych start with: helpers, the lists of a call, and what drives them.
+import "std/math"
+
+fn h_digit(b byte) bool { return b >= '0' && b <= '9' }
+fn h_low(b byte) byte {
+	if b >= 'A' && b <= 'Z' { return byte(b + 32) }
+	return b
+}
+fn h_at(p []byte, i int) byte { return p[i] }
+fn h_word(b byte) bool { return is_letter(b) || h_digit(b) || b == '_' }
+fn h_pick(c bool, a int, b int) int {
+	if c { return a }
+	return b
+}
+fn h_clip(a int) int {
+	if a < 0 { return 0 }
+	if a > 255 { return 255 }
+	return a
+}
+fn h_put(p []byte, i int, b byte) { p[i] = b }
+fn h_add(a int, b int) int { return a + b }
+fn h_sq(a float) float { return a * a }
+fn h_class(b byte) int {
+	if b == ' ' || b == '\n' { return 0 }
+	if b < 128 { return 1 }
+	return 2
+}
+
+struct St { xs []byte  fs []bool  k int  b byte }
+struct Env { xs []byte  ys []byte  s str  fs []bool  gs []bool  ns []int  ms []int  ds []float  es []float  r [][]byte  st St  a int  n int  k int  c byte  d byte  z float  q bool  out []int  ob []byte  res str }
+struct Rng { s int }
+
+fn rnd(r Rng, n int) int {
+	x := r.s
+	x = x ^ (x << 13)
+	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
+	x = x ^ (x << 17)
+	r.s = x
+	return ((x >> 8) & 0xFFFFFFFFFFFF) % n
+}
+fn mkb(r Rng, n int, mode int, c byte) []byte {
+	xs := make([]byte, 0)
+	rare := rnd(r, n + 1)
+	while len(xs) < n {
+		v := 255
+		if mode == 0 { v = rnd(r, 256) }
+		if mode == 1 { v = rnd(r, 3) }
+		if mode == 2 { v = c }
+		if mode == 3 { v = text_byte(r) }
+		if mode == 4 { v = [0, 1, 127, 128, 254, 255][rnd(r, 6)] }
+		if mode == 5 { v = 98 }
+		if mode == 6 { v = c + 1 }
+		if mode == 7 { v = 0 }
+		if mode == 5 && len(xs) == rare { v = c }
+		if mode == 6 && len(xs) != rare { v = c }
+		append(xs, byte(v))
+	}
+	return xs
+}
+fn text_byte(r Rng) int {
+	if rnd(r, 6) == 0 { return 32 }
+	if rnd(r, 9) == 0 { return 48 + rnd(r, 10) }
+	if rnd(r, 11) == 0 { return 65 + rnd(r, 26) }
+	if rnd(r, 30) == 0 { return 10 }
+	return 97 + rnd(r, 26)
+}
+fn mkf(r Rng, n int, mode int) []bool {
+	xs := make([]bool, 0)
+	rare := rnd(r, n + 1)
+	while len(xs) < n { append(xs, (mode == 0 && rnd(r, 2) == 0) || mode == 1 || (mode == 2 && len(xs) == rare) || (mode == 3 && len(xs) != rare)) }
+	return xs
+}
+fn mki(r Rng, n int, mode int) []int {
+	xs := make([]int, 0)
+	while len(xs) < n {
+		v := rnd(r, 21) - 10
+		if mode == 1 { v = rnd(r, 256) }
+		if mode == 3 || (mode == 2 && rnd(r, 40) == 0) { v = pick_int(r) }
+		if mode == 4 { v = 0 }
+		append(xs, v)
+	}
+	return xs
+}
+fn pick_int(r Rng) int {
+	return [0x7FFFFFFFFFFFFFFF, 0x8000000000000000, 0x7FFFFFFF, 0x80000000, -0x80000000, 0xFFFFFFFF, 0x100000000, 0x4000000000000000, -1, 0, 1, 255, 256, 65535, 65536, 0x7FFFFFFFFFFFFFFE, 0x8000000000000001, 0x20000000000001][rnd(r, 18)]
+}
+fn pick_f(r Rng) float {
+	zero := float(rnd(r, 1))
+	return [0.0, zero * -1.0, 1.0, -1.0, 0.1, 1.0e308, -1.0e308, 5.0e-324, 1.0 / zero, -1.0 / zero, zero / zero, 9007199254740993.0, 0.5, 3.75][rnd(r, 14)]
+}
+fn mkd(r Rng, n int, mode int) []float {
+	xs := make([]float, 0)
+	zero := float(rnd(r, 1))
+	while len(xs) < n {
+		v := float(rnd(r, 41) - 20) / 4
+		if mode == 1 { v = float(rnd(r, 1000000)) / 1000 }
+		if mode == 3 || (mode == 2 && rnd(r, 30) == 0) { v = pick_f(r) }
+		if mode == 4 { v = 0.0 }
+		// Zeros of both signs, with nothing below them, or nothing above, and at times a NaN.
+		if mode == 5 || mode == 6 { v = [0.0, zero * -1.0, zero * -1.0, 3.0, 1.0, 0.5][rnd(r, 6)] }
+		if mode == 6 { v = 0.0 - v }
+		if mode > 4 && rnd(r, 50) == 0 { v = zero / zero }
+		append(xs, v)
+	}
+	return xs
+}
+fn near(r Rng, n int) int { return max(0, n + [0, 0, 0, 0, 0, -1, 1, 5, -7, 40][rnd(r, 10)]) }
+// `uses` has a bit for each list that the function names; the others stay empty.
+fn make_env(seed int, limit bool, uses int) Env {
+	r := Rng{s: seed * 7919 + 88172645463325252}
+	for _ in 0..4 { rnd(r, 9) }
+	n := rnd(r, 201)
+	w := rnd(r, 8)
+	if w < 3 { n = rnd(r, 70) }
+	if w == 3 { n = [0, 1, 15, 16, 17, 31, 32, 33, 47, 48, 49, 63, 64, 65, 95, 96, 97, 128][rnd(r, 18)] }
+	// Counts that leave what a byte holds.
+	if w == 4 && rnd(r, 3) == 0 { n = 250 + rnd(r, 500) }
+	// Bit 10: no loop in a loop, so that a long list does not take long.
+	if uses >> 10 & 1 == 1 && rnd(r, 120) == 0 { n = 65000 + rnd(r, 3000) }
+	c := byte([97, 32, 0, 1, 255, 128, 127, 98, 48, 2][rnd(r, 10)])
+	xs := mkb(r, n, rnd(r, 9), c)
+	ys := mkb(r, near(r, n) * (uses & 1), rnd(r, 9), c)
+	u := rnd(r, 12)
+	if uses & 1 == 0 { u = 1 }
+	if u == 0 { ys = xs }
+	if u > 8 { ys = xs[..] }
+	if u > 9 && n > 0 { ys[rnd(r, n)] = c }
+	t := mkb(r, near(r, n) * (uses >> 1 & 1) + 40, [3, 3, 0, 5, 2, 1, 6][rnd(r, 7)], c)
+	off := rnd(r, 40)
+	s := str(t)[off..len(t) - 40 + off]
+	fs := mkf(r, near(r, n) * (uses >> 2 & 1), rnd(r, 6))
+	gs := mkf(r, near(r, n) * (uses >> 3 & 1), rnd(r, 6))
+	if rnd(r, 10) == 0 { gs = fs }
+	ns := mki(r, near(r, n) * (uses >> 4 & 1), [0, 0, 1, 1, 2, 2, 3, 4][rnd(r, 8)])
+	ms := mki(r, near(r, n) * (uses >> 5 & 1), [0, 0, 1, 1, 2, 2, 3, 4][rnd(r, 8)])
+	if rnd(r, 10) == 0 { ms = ns }
+	ds := mkd(r, near(r, n) * (uses >> 6 & 1), [0, 0, 1, 2, 2, 3, 4, 5, 5, 6, 6][rnd(r, 11)])
+	es := mkd(r, near(r, n) * (uses >> 7 & 1), [0, 0, 1, 2, 2, 3, 4, 5, 5, 6, 6][rnd(r, 11)])
+	if rnd(r, 10) == 0 { es = ds }
+	in_rows := uses >> 8 & 1
+	rows := [mkb(r, near(r, n) * in_rows, rnd(r, 9), c), mkb(r, near(r, n) * in_rows, rnd(r, 9), c), mkb(r, near(r, n) * in_rows, rnd(r, 9), c)]
+	if in_rows == 1 && rnd(r, 6) == 0 { rows[1] = xs }
+	if rnd(r, 6) == 0 { rows[2] = rows[0] }
+	in_st := uses >> 9 & 1
+	st := St{xs: mkb(r, near(r, n) * in_st, rnd(r, 9), c), fs: fs, k: rnd(r, 40), b: byte(rnd(r, 256))}
+	if in_st == 1 && rnd(r, 6) == 0 { st.xs = xs }
+	a := [0, 0, 0, 1, 2, 5, 17, 33, -1, n, n - 1, rnd(r, n + 1)][rnd(r, 12)]
+	e := [n, n, n, n, n - 1, n + 1, 0, -3, 40, n - 16, rnd(r, n + 1), n + 3][rnd(r, 12)]
+	k := [0, 1, 1, 2, 3, 7, 16, 32, 63, 64, -1, 97, 200, 255, 256, 300, n, n - 1][rnd(r, 18)]
+	if rnd(r, 12) == 0 { k = pick_int(r) }
+	// Counts and sums that go over one of these on the way.
+	if rnd(r, 12) == 0 { k = [65025, 65280, 65535, 0xFFFFFFFF, 0x7FFFFFFF, 1 << 53, 0x7FFFFFFFFFFFFFFF, 1 << 62][rnd(r, 8)] - rnd(r, 400) }
+	if limit {
+		if rnd(r, 2) == 0 {
+			e = 0x7FFFFFFFFFFFFFFF - [0, 0, 1, 2, 15, 16, 31, 32][rnd(r, 8)]
+			a = e - rnd(r, 120)
+		} else {
+			a = 0x8000000000000000 + [0, 0, 1, 2, 15, 16, 31, 32][rnd(r, 8)]
+			e = a + rnd(r, 120)
+		}
+	}
+	z := float(rnd(r, 9)) / 2
+	if rnd(r, 4) == 0 { z = pick_f(r) }
+	return Env{xs: xs, ys: ys, s: s, fs: fs, gs: gs, ns: ns, ms: ms, ds: ds, es: es, r: rows, st: st, a: a, n: e, k: k, c: c, d: byte([0, 255, 128, 98, 10, 65, 122, 57][rnd(r, 8)]), z: z, q: rnd(r, 2) == 0}
+}
+struct Hash { h int }
+fn mix(h Hash, v int) { h.h = wrapping_mul(h.h ^ v, 0x100000001B3) ^ (h.h >> 29) }
+fn mix_s(h Hash, s str) {
+	i := 0
+	while i < len(s) {
+		mix(h, s[i])
+		i += 1
+	}
+	mix(h, -5)
+}
+fn finish(h Hash, e Env, why str, loud bool) {
+	t := "${e.res} | ${why}"
+	mix_s(h, t)
+	mix_s(h, str(e.xs))
+	mix_s(h, str(e.ys))
+	mix_s(h, str(e.st.xs))
+	for row in e.r { mix_s(h, str(row)) }
+	for v in e.fs { mix(h, int_of(v)) }
+	for v in e.gs { mix(h, int_of(v)) }
+	for v in e.ns { mix(h, v) }
+	for v in e.ms { mix(h, v) }
+	for v in e.ds { mix(h, bits(v)) }
+	for v in e.es { mix(h, bits(v)) }
+	for v in e.out { mix(h, v) }
+	mix_s(h, str(e.ob))
+	if loud {
+		println(t)
+		println("xs", ints(e.xs), "\nys", ints(e.ys), "\nst.xs", ints(e.st.xs))
+		println("r", ints(e.r[0]), ints(e.r[1]), ints(e.r[2]), "\ns", ints(bytes(e.s)))
+		println("fs", e.fs, "\ngs", e.gs, "\nns", e.ns, "\nms", e.ms, "\nds", e.ds, "\nes", e.es)
+		println("out", e.out, ints(e.ob), "\na", e.a, "n", e.n, "k", e.k, "c", int(e.c), "d", int(e.d), "z", e.z, "q", e.q, "st.k", e.st.k, "st.b", int(e.st.b))
+	}
+}
+fn bits(v float) int {
+	if v != v { return 1 }
+	return float_bits(v)
+}
+fn ints(b []byte) []int { return map(b, x => int(x)) }
+fn int_of(b bool) int {
+	if b { return 1 }
+	return 0
+}
+fn drive(name str, f fn(Env) int, limit bool, cases int, base int, uses int) {
+	a := args()
+	if len(a) > 0 && a[0] != name { return }
+	h := Hash{h: 17}
+	stops := 0
+	for i in 0..cases {
+		if len(a) > 1 && a[1] != "all" && a[1] != str(i) { continue }
+		e := make_env(base + i, limit, uses)
+		if len(a) > 2 { finish(h, e, "before", true) }
+		why := __try(f, e)
+		if why != "" { stops += 1 }
+		finish(h, e, why, len(a) > 1 && a[1] != "all")
+		if len(a) > 1 && a[1] == "all" { println(i, h.h) }
+	}
+	println(name, h.h, stops)
+}

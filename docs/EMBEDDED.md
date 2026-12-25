@@ -101,7 +101,7 @@ Everything about the board comes from the reference manual and from memory of ho
 - `compiler/rv_tests.lych`: 45 encodings known from elsewhere, the decoder against others, the two against each other on 60,000 random instructions, arithmetic at the edges, exceptions, traces, a full heap, the pins, the ELF file.
 - `compiler/chip_stack_tests.lych`: the stack that the heap asks for before it changes anything is still enough with 128 bytes less.
 - `tests/tools/chip.py`: the suites and examples that need no threads, files or network, and numbers around the limits of 32 bits, compared with native programs. `--plant` breaks the generator and the system layer in two dozen ways, one at a time, and checks that this is noticed.
-- `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` with `--chip`: random programs.
+- `fuzz_loops.lych`, `fuzz_floats.lych` and `fuzz_refs.lych` with `--against chip`: random programs.
 
 ### What is missing
 

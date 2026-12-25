@@ -30,7 +30,7 @@ struct Said { code int  out str }
 // Runs a command in a directory, for two minutes at most: its exit code and all it wrote.
 // A program that it runs finds the compiler as $LYCHEE.
 fn said(cwd str, cmd []str) !Said {
-	r := run(cmd, RunOptions{dir: cwd, env: vars({"LYCHEE": cmd[0]}), joined: true, timeout: 120000})?
+	r := run_for(120, cmd, RunOptions{dir: cwd, env: vars({"LYCHEE": cmd[0]}), joined: true})?
 	if r.timed_out { r.out += "\nit did not end in 120 s" }
 	return Said{code: r.code, out: replace(r.out, "\r\n", "\n")}
 }

@@ -1,0 +1,180 @@
+// What the programs of fuzz_refs.lych start with: values, lists of them, chains and trees, and
+// functions that change these while a caller still uses a part.
+struct N {
+	v int
+	name str
+	kids []N
+}
+struct H {
+	xs []N
+	last ?N
+	top N
+}
+// `id` and `low` never change after the literal; `up` does.
+struct B {
+	id N
+	low ?B
+	up ?B
+}
+enum E {
+	Nil
+	One(N)
+	Two(E, N, E)
+}
+fn node(v int) N { return N{v: v, name: "n${v}", kids: []} }
+fn nodes(n int, k int) []N {
+	xs := make([]N, 0)
+	for i in 0..n { append(xs, node(i * k + 1)) }
+	return xs
+}
+fn show(xs []N) str {
+	t := ""
+	for x in xs { t = t + "${x.v}${x.name}/${len(x.kids)} " }
+	return t
+}
+fn cut(xs []N) { if len(xs) > 1 { remove(xs, 0) } }
+fn put(xs []N, v int) { if len(xs) > 0 { xs[v % len(xs)] = node(v) } }
+fn grow(xs []N, x N) { if len(xs) < 12 { append(xs, x) } }
+fn first(xs []N) N { return xs[0] }
+fn pick(xs []N, i int) N {
+	a := xs[i % len(xs)]
+	b := xs[(i + 1) % len(xs)]
+	if a.v > b.v { return a }
+	return b
+}
+fn total(xs []N) int {
+	t := 0
+	for x in xs {
+		t += x.v + len(x.name)
+		for k in x.kids { t += k.v }
+	}
+	return t
+}
+fn each(xs []N, f fn(N) int) int {
+	t := 0
+	for x in xs { t += f(x) }
+	return t
+}
+fn keep(xs []N) []N { return filter(xs, x => x.v % 2 == 1) }
+// The value lent to these can lose the place it was read from before it is used.
+fn usurp(x N, h H) str {
+	h.top = node(x.v + 1)
+	h.last = none
+	return "${x.name}${x.v}"
+}
+fn gone(x N, xs []N) str {
+	while len(xs) > 0 { remove(xs, 0) }
+	return "${x.name}${x.v}"
+}
+fn shed(x B, b B) str {
+	b.up = none
+	return "${x.id.name}${depth(x)}"
+}
+fn call(f fn() int, x N) str {
+	n := f()
+	return "${x.name}${x.v + n}"
+}
+fn kick(h H) int {
+	h.xs = nodes(3, 4)
+	for x in h.xs { append(x.kids, node(x.v + 1)) }
+	return 0
+}
+fn both(x N, t str) str { return x.name + t }
+fn two(a N, b N) []N { return [a, b] }
+fn wrap(n N) B { return B{id: n, low: none, up: none} }
+fn over(n N, b B) B { return B{id: n, low: b, up: none} }
+fn hang(b B, v int) int {
+	b.up = wrap(node(v))
+	return v
+}
+fn drop_up(b B) int {
+	b.up = none
+	return 1
+}
+fn depth(b B) int {
+	t := 1
+	if l := b.low { t += depth(l) }
+	if u := b.up { t += 10 * depth(u) }
+	return t
+}
+fn walk(b B) str {
+	var cur ?B = b
+	t := ""
+	while cur != none {
+		if c := cur {
+			t = t + c.id.name
+			if u := c.up { t = t + "^" + u.id.name }
+			cur = c.low
+		}
+	}
+	return t
+}
+fn strip(b ?B) str {
+	t := ""
+	while b != none {
+		if c := b {
+			u := c.up
+			c.up = none
+			if w := u { t = t + w.id.name }
+			b = c.low
+		}
+	}
+	return t
+}
+fn bottom(b B) B {
+	while true {
+		l := b.low
+		if m := l { b = m } else { return b }
+	}
+	return b
+}
+fn tell(e E) str {
+	match e {
+		Nil { return "." }
+		One(n) { return n.name }
+		Two(l, n, r) { return "(" + tell(l) + n.name + tell(r) + ")" }
+	}
+}
+fn turned(e E) E {
+	match e {
+		Two(l, n, r) { return Two(turned(r), n, turned(l)) }
+		else { return e }
+	}
+}
+fn left(e E) E {
+	while true {
+		match e {
+			Two(l, n, r) { e = l }
+			else { return e }
+		}
+	}
+	return e
+}
+fn inner(e E, n N) N {
+	match e {
+		Nil { return n }
+		One(m) { return m }
+		Two(l, m, r) {
+			if n.v % 2 == 0 { return inner(l, m) }
+			return m
+		}
+	}
+}
+// Ways out of a branch that hand locals on.
+fn pack(n N, b B) str {
+	a := node(n.v + 7)
+	c := over(n, b)
+	if n.v % 2 == 0 { return walk(over(a, c)) }
+	if n.v % 3 == 0 {
+		d := B{id: a, low: c, up: none}
+		return walk(d) + c.id.name
+	}
+	for x in [a, n] {
+		if x.v % 5 == 0 { return walk(wrap(x)) }
+	}
+	return a.name + walk(c)
+}
+fn maybe(n N) !N {
+	if n.v % 3 == 0 { fail "no " + n.name }
+	return n
+}

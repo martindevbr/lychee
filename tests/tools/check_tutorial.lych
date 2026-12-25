@@ -67,7 +67,7 @@ fn serve(t Tutorial, step int, where str) ! {
 	expect(t.c, where, r.code == 0, r.out)
 	port := free_port()?
 	log := t.dir + "/said.txt"
-	p := proc_start([program, str(port)], RunOptions{dir: t.dir, env: vars(make(map[str]str)), output: log})?
+	p := begin([program, str(port)], RunOptions{dir: t.dir, env: vars(make(map[str]str)), output: log})?
 	wait_for(port)?
 	visit(t.c, where, step, port) catch e { expect(t.c, where, false, "step ${step}: ${e}") }
 	proc_stop(p, 15000)

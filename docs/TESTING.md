@@ -22,7 +22,7 @@ check cancel 17              only for runs started from your worktree
 
 ## Random programs
 
-`tests/tools/fuzz_loops.py`, `fuzz_refs.py`, `fuzz_floats.py` and the others look at one thing each. `fuzz_programs.py` writes whole programs that mix them: several files, two packages with the same names, enums, generics, errors, function values, JSON and other modules, and in every second program threads. Each runs natively, without the optimizer, without one pass, as `lychee run` builds it, as WebAssembly, on both chips when it has no threads, and on Linux in the checking interpreter and for ARM64: all must print the same, and nothing may leak.
+`tests/tools/fuzz_loops.lych`, `fuzz_refs.lych`, `fuzz_floats.lych` and the others look at one thing each. `fuzz_programs.py` writes whole programs that mix them: several files, two packages with the same names, enums, generics, errors, function values, JSON and other modules, and in every second program threads. Each runs natively, without the optimizer, without one pass, as `lychee run` builds it, as WebAssembly, on both chips when it has no threads, and on Linux in the checking interpreter and for ARM64: all must print the same, and nothing may leak.
 
 ```
 python tests/tools/fuzz_programs.py --seconds 600 --all     as many as fit, from a seed of its own

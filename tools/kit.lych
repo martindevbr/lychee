@@ -1,6 +1,7 @@
 // What the scripts of this repository share. They are run from its root: `lychee run tools/x.lych`.
 import "std/encoding"
 import "std/fs"
+import "std/proc"
 import "std/regex"
 
 // The files below a directory whose names end with `end`, directory by directory, by name.
@@ -38,10 +39,28 @@ fn if_windows(system str, a str, b str) str {
 	return b
 }
 
+// The tools start programs with the functions here only (tests/tools/kit_check.lych looks): each gets
+// LYCHEE_HOST, so that its servers listen on this machine alone and no firewall asks.
+fn _guarded(o RunOptions) RunOptions {
+	if !has(o.env, "LYCHEE_HOST") { o.env = vars(o.env) }
+	return o
+}
+
+// Starts a program that goes on beside this one.
+fn begin(cmd []str, o RunOptions) !Proc { return proc_start(cmd, _guarded(o)) }
+
+// Starts a program to talk to.
+fn talk(cmd []str, o RunOptions) !ProcOpen { return proc_open(cmd, _guarded(o)) }
+
+// Runs a program for so many seconds at most: r.timed_out says that it did not end.
+fn run_for(seconds int, cmd []str, o RunOptions) !RunResult {
+	o.timeout = seconds * 1000
+	return run(cmd, _guarded(o))
+}
+
 // Runs a program that has to end within so many seconds: one that does not is stopped, and an error.
 fn run_within(seconds int, cmd []str, o RunOptions) !RunResult {
-	o.timeout = seconds * 1000
-	r := run(cmd, o)?
+	r := run_for(seconds, cmd, o)?
 	if r.timed_out { fail "it did not end in ${seconds} s: ${join(cmd, " ")}" }
 	return r
 }

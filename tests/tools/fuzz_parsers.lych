@@ -45,7 +45,7 @@ fn work(todo chan Job, done chan Job) {
 fn _one(j Job) ! {
 	dir := make_temp_dir()?
 	cmd := [j.lychee, "run", full_path("tests/fuzz/parsers.lych")?, j.name, str(j.seed), str(j.first), str(j.count), dir, full_path("tests/x509.lych")?]
-	r := run(cmd, RunOptions{dir: dir, env: vars({"LYCHEE_INTERP": "check"}), timeout: j.limit * 1000})?
+	r := run_for(j.limit, cmd, RunOptions{dir: dir, env: vars({"LYCHEE_INTERP": "check"})})?
 	delete_tree(dir)?
 	j.code = r.code
 	if r.timed_out { j.err = "time limit\n" }

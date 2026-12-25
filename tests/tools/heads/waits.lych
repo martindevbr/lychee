@@ -1,0 +1,45 @@
+// What the programs of fuzz_waits.lych start with: a thread that answers questions.
+struct Ask {
+	ints chan int
+	back chan int
+	texts chan str
+	echo chan str
+	floats chan float
+	half chan float
+}
+
+struct Bag {
+	name str
+	n int
+	xs []int
+}
+
+fn answer(q Ask) {
+	while true {
+		k := select(q.ints, q.texts, q.floats)
+		if k == 0 { send(q.back, wrapping_mul(recv(q.ints) or 0, 3) + 1) }
+		if k == 1 { send(q.echo, upper(recv(q.texts) or "")) }
+		if k == 2 { send(q.half, (recv(q.floats) or 0.0) / 2.0) }
+	}
+}
+
+fn ask(q Ask, n int) int {
+	send(q.ints, n % 1000)
+	return recv(q.back) or -1
+}
+
+fn ask_text(q Ask, s str) str {
+	send(q.texts, s[..min(len(s), 12)])
+	return recv(q.echo) or "?"
+}
+
+fn ask_half(q Ask, x float) float {
+	send(q.floats, x)
+	return recv(q.half) or 0.0
+}
+
+fn ask_or_fail(q Ask, n int) !int {
+	r := ask(q, n)
+	if r % 4 == 0 { fail "four ${r}" }
+	return r
+}

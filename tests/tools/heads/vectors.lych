@@ -1,0 +1,104 @@
+// What the programs of fuzz_vectors.lych start with: the lists of a call, what is in them, and a digest.
+import "std/math"
+
+struct Call {
+	which int
+	n int
+	from int
+	to int
+	same int
+	seed int
+	out []int
+	a []float
+	b []float
+	c []float
+	x []int
+	y []int
+	z []int
+}
+
+fn next(s int) int {
+	return (s * 1103515245 + 12345) % 2147483648
+}
+
+fn floats(n int, s int) []float {
+	// Many that are odd in some lists: NaN, and zeros of both signs.
+	seldom := [11, 11, 3, 400][s % 4]
+	odd := [0.0, -0.0, 1.0 / 0.0, -1.0 / 0.0, 0.0 / 0.0, 1e308, 5e-324, -2.5]
+	out := make([]float, n)
+	for i in 0..n {
+		s = next(s)
+		v := s / 7
+		if v % seldom == 0 { out[i] = odd[v / 400 % 8] } else { out[i] = float(v % 2000 - 1000) / 8.0 }
+	}
+	return out
+}
+
+fn ints(n int, s int) []int {
+	out := make([]int, n)
+	for i in 0..n {
+		s = next(s)
+		v := s / 7
+		out[i] = v % 200 - 100
+		if s % 3 == 0 { out[i] = v % 7 }
+		if v % 97 == 0 { out[i] = 9223372036854775807 - v % 5 }
+		if v % 89 == 0 { out[i] = v % 5 - 9223372036854775807 }
+	}
+	return out
+}
+
+fn fill(c Call) {
+	c.a = floats(c.n, c.seed)
+	c.b = floats(c.n, c.seed + 1)
+	c.c = floats(c.n + 3, c.seed + 2)
+	c.x = ints(c.n, c.seed + 3)
+	c.y = ints(c.n, c.seed + 4)
+	c.z = ints(c.n + 3, c.seed + 5)
+	if c.seed / 3 % 4 < 2 {
+		// None above zero, or none below: the largest or the smallest one is a zero of either sign.
+		s := 1.0
+		if c.seed / 3 % 4 == 0 { s = -1.0 }
+		for xs in [c.a, c.b, c.c] {
+			for i, v in xs { xs[i] = s * abs(v) }
+		}
+	}
+	if c.same & 1 == 1 { c.b = c.a }
+	if c.same & 2 == 2 { c.c = c.b }
+	if c.same & 4 == 4 { c.y = c.x }
+}
+
+fn top(xs []float, m float) float {
+	for i in 0..len(xs) { m = max(m, xs[i]) }
+	return m
+}
+
+fn low_of(xs []float, m float) float {
+	for i in 0..len(xs) { m = min(m, xs[i]) }
+	return m
+}
+
+fn top_turned(xs []float, m float) float {
+	for i in 0..len(xs) { if !(m > xs[i]) { m = xs[i] } }
+	return m
+}
+
+fn bits(x float) int {
+	if x != x { return 1 }
+	return float_bits(x)
+}
+
+fn show(c Call, failed str) {
+	h := 0
+	for xs in [c.a, c.b, c.c] {
+		for v in xs {
+			b := float_bits(v)
+			// The bits of a NaN are not part of a result.
+			if v != v { b = 1 }
+			h = wrapping_mul(h ^ b, 1099511628211) ^ (h >> 29)
+		}
+	}
+	for xs in [c.x, c.y, c.z, c.out] {
+		for v in xs { h = wrapping_mul(h ^ v, 1099511628211) ^ (h >> 29) }
+	}
+	println(c.which, c.n, c.same, h, lines(failed + "-")[0])
+}

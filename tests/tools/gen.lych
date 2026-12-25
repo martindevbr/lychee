@@ -1,0 +1,77 @@
+// What the tools that write random programs share: choosing, lists of numbers, and lines of code.
+// They use the generator of the prelude: random_seed(n) first, and the same n gives the same programs.
+import "../../tools/kit.lych"
+
+fn pick[T](xs []T) T { return xs[random(len(xs))] }
+
+// From a up to, not including, b.
+fn between(a int, b int) int { return a + random(b - a) }
+
+fn chance(p float) bool { return random_float() < p }
+
+fn either[T](yes bool, a T, b T) T {
+	if yes { return a }
+	return b
+}
+
+fn plus[T](a []T, b []T) []T {
+	out := a[..]
+	append(out, b...)
+	return out
+}
+
+// x in the list at place `at`.
+fn put[T](xs []T, at int, x T) {
+	append(xs, x)
+	for i in 0..len(xs) - 1 - at {
+		k := len(xs) - 1 - i
+		xs[k] = xs[k - 1]
+	}
+	xs[at] = x
+}
+
+// n of them, each at most once.
+fn sample[T](xs []T, n int) []T {
+	left := xs[..]
+	out := make([]T, 0)
+	for _ in 0..n {
+		k := random(len(left))
+		append(out, left[k])
+		remove(left, k)
+	}
+	return out
+}
+
+// The list n times over.
+fn repeated[T](xs []T, n int) []T {
+	out := make([]T, 0)
+	for _ in 0..n { append(out, xs...) }
+	return out
+}
+
+fn upto(n int) []int { return span(0, n) }
+
+fn span(a int, b int) []int {
+	out := make([]int, 0)
+	for i in a..b { append(out, i) }
+	return out
+}
+
+// The functions of a program are written line by line, each `ind` tabs in.
+fn put_line(out []str, ind int, s str) { append(out, repeat("\t", ind) + s) }
+
+// Without a seed on the command line another one each time, which is printed to run it again.
+fn seeded(given ?int) int {
+	seed := given or random(1 << 30)
+	println("seed ${seed}")
+	flush()
+	random_seed(seed)
+	return seed
+}
+
+// A program that shows a mistake stays, for whoever looks for it.
+fn keep_program(tool str, src str) !str {
+	path := "target/${tool}_fail.lych"
+	write_file(path, src)?
+	return path
+}

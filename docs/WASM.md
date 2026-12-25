@@ -130,7 +130,7 @@ lychee test compiler/wasm_tests.lych          encoding, random graphs of blocks,
 python tests/tools/wasm.py                    test suites, examples and benchmarks against native programs
 python tests/tools/wasm.py --graphs 1000      more random graphs, many with loops that have several entries
 python tests/tools/wasm.py --plant            22 errors planted in the generator, each of which must be found
-python tests/tools/fuzz_loops.py --wasm       and fuzz_floats.py, fuzz_refs.py: random programs
-python tests/tools/fuzz_waits.py              random programs that wait for a thread anywhere, in turns and in workers
+lychee run tests/tools/fuzz_loops.lych --against wasm and fuzz_floats.lych, fuzz_refs.lych: random programs
+lychee run tests/tools/fuzz_waits.lych        random programs that wait for a thread anywhere, in turns and in workers
 python tests/tools/wasm_browser.py            the example page, an error and threads, in a browser without a window
 ```

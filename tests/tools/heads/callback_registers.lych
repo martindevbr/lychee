@@ -1,0 +1,31 @@
+// The start of the program of callback_registers.lych, and how it calls the machine code.
+extern "user32.dll" "CallWindowProcW" fn call_at(address int, f int, n int, args ptr, res ptr) int
+extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
+extern "kernel32.dll" "VirtualAlloc" fn pages(at int, n int, kind int, access int) int
+extern "kernel32.dll" "RtlMoveMemory" fn poke(to int, from ptr, n int)
+extern "kernel32.dll" "RtlMoveMemory" fn peek(to ptr, from int, n int)
+extern "msvcrt.dll" "qsort" fn qsort(p ptr, n int, size int, f fn(int, int) int)
+
+fn placed(text str) int {
+	code := make([]byte, 0)
+	i := 0
+	while i < len(text) {
+		append(code, byte(find("0123456789ABCDEF", text[i..i + 1]) * 16 + find("0123456789ABCDEF", text[i + 1..i + 2])))
+		i += 2
+	}
+	p := pages(0, 4096, 12288, 64)
+	poke(p, code, len(code))
+	return p
+}
+
+fn at(p int) int {
+	b := [0]
+	peek(b, p, 8)
+	return b[0]
+}
+
+fn sorted_sum(xs []int) int {
+	qsort(xs, len(xs), 8, (a, b) => at(a) - at(b))
+	if xs[0] > xs[1] || xs[1] > xs[2] { return 0 }
+	return sum(xs)
+}

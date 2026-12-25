@@ -1,29 +1,9 @@
 // The visits to the program of docs/TUTORIAL.md, step by step, as its text describes them.
 import "checks.lych"
+import "ports.lych"
 import "raw_http.lych"
-import "std/net"
 import "std/regex"
 import "std/url"
-
-fn free_port() !int {
-	l := net_listen(0)?
-	port := net_port(l)
-	net_stop(l)
-	return port
-}
-
-// Waits until something listens there, five seconds at most.
-fn wait_for(port int) ! {
-	for n in 0..100 {
-		c := net_connect("127.0.0.1", port) catch e {
-			sleep(50)
-			continue
-		}
-		net_close(c)
-		return
-	}
-	fail "nothing listens on port ${port}"
-}
 
 fn _get(b Browser, path str) !str { return browse(b, "GET", path, "", "") }
 

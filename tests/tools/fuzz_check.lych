@@ -1,0 +1,210 @@
+// Broken programs for the compiler: it must answer with diagnostics, never crash or hang.
+//
+//     lychee run tests/tools/fuzz_check.lych [--seed N] [--files N] [--lyc PATH] [--keep-going]
+//     lychee run tests/tools/fuzz_check.lych --other PATH      another compiler must say the same
+//     lychee run tests/tools/fuzz_check.lych --other recorded  the programs of
+//                                           tests/recorded/broken.txt and their diagnostics
+//     lychee run tests/tools/fuzz_check.lych --record          chooses such programs, by the messages
+//                                           they give, and writes that file; with --other recorded,
+//                                           the same programs again: a diff that shows what changed
+//
+// Takes the Lychee programs of the repository and damages them (broken_programs.lych): tokens
+// deleted, doubled, swapped, replaced by tokens of other files, lines moved, brackets nested deeply,
+// files cut; and, in every second file, only names, types, values and operators swapped, so that the
+// checker and the code generator see it. `lychee check` must end by itself with exit code 0 or 1 and,
+// when it finds errors, say so in the form `file:line:col CODE message`. What it accepts must also get
+// through the code generator. --lyc names the compiler, target/release/lychee if not given.
+import "../../tools/kit.lych"
+import "broken_programs.lych"
+import "compilers.lych"
+import "gen.lych"
+import "std/args"
+import "std/fs"
+import "std/json"
+import "std/regex"
+
+struct Opts { seed ?int  files ?int  lyc ?str  other ?str  record bool  keep_going bool }
+
+const PLACES = ["tests", "examples", "docs/tokens", "docs/trials", "site/examples", "tests/ir", "docs/problems"]
+
+struct Said { code int  out str }
+
+fn in_order(xs []str) []str {
+	sort(xs, (a, b) => a < b)
+	return xs
+}
+
+// The lines in one order: two compilers may find the same mistakes in another one.
+fn sorted_lines(s Said) str { return "${s.code}\n${join(in_order(split(s.out, "\n")), "\n")}" }
+
+fn ask(cmd []str, dir str) !Said {
+	r := run_for(20, cmd, RunOptions{dir: dir})?
+	if r.timed_out { return Said{code: -1, out: "hangs"} }
+	return Said{code: r.code, out: r.out + r.err}
+}
+
+struct Verdict { file str  code int  why str }
+
+fn judge(dir str, name str, tested str, other str) !Verdict {
+	diag := regex_compile("(?m)^.+?:\\d+:\\d+ E\\d{3} .+")?
+	said := ask([tested, "check", name], dir)?
+	v := Verdict{file: name, code: said.code}
+	if said.code != 0 && said.code != 1 {
+		v.why = "exit code ${said.code}\n${said.out[max(0, len(said.out) - 600)..]}"
+	} else if said.code == 1 && !regex_match(diag, said.out) {
+		v.why = "no diagnostic:\n${said.out[max(0, len(said.out) - 600)..]}"
+	}
+	if v.why != "" { return v }
+	if said.code == 0 {
+		b := ask([tested, "build", name, "-o", name + ".out"], dir)?
+		if (b.code != 0 && b.code != 1) || (b.code == 1 && !regex_match(diag, b.out)) {
+			v.why = "accepted, but build gives ${b.code}\n${b.out[max(0, len(b.out) - 600)..]}"
+			return v
+		}
+	}
+	if other == "" { return v }
+	// The second time with the fixes as edits.
+	for cmd in [["check", name], ["check", "--json", name]] {
+		a := ask(plus([other], cmd), dir)?
+		b := ask(plus([tested], cmd), dir)?
+		if sorted_lines(a) != sorted_lines(b) {
+			v.why = "the two compilers differ (${join(cmd[..len(cmd) - 1], " ")}):\n--- other\n${a.out[..min(700, len(a.out))]}\n--- tested\n${b.out[..min(700, len(b.out))]}"
+			return v
+		}
+	}
+	return v
+}
+
+fn worker(dir str, names []str, tested str, other str, out chan Verdict) ! {
+	for name in names {
+		send(out, judge(dir + "/" + name, name + ".lych", tested, other) catch e { Verdict{file: name + ".lych", code: -2, why: e} })
+	}
+}
+
+fn texts() ![]str {
+	out := make([]str, 0)
+	for place in PLACES {
+		if !is_dir(place) { continue }
+		for p in in_order(files_below(place, ".lych")?) {
+			// Of the trials, the programs one directory down; of the others, their own.
+			deep := len(split(p[len(place) + 1..], "/")) - 1
+			if deep != int(place == "docs/trials") { continue }
+			t := read_file(p)?
+			if len(t) > 0 && len(t) < 20000 { append(out, t) }
+		}
+	}
+	return out
+}
+
+fn fuzz(tested str, other str, files int, seed int, keep_going bool) ! {
+	s := source(texts()?)?
+	dir := make_temp_dir()?
+	parts := map(upto(4), _ => make([]str, 0))
+	for k in 0..files {
+		// Each in a directory of its own: a wrong name is also looked for in the files beside it.
+		make_dir("${dir}/f${k}")?
+		write_file("${dir}/f${k}/f${k}.lych", broken(s, k % 2 == 1))?
+		append(parts[k % 4], "f${k}")
+	}
+	out := make(chan Verdict, 100)
+	for p in parts { spawn(worker, dir, p, tested, other, out) }
+	number := regex_compile("\\d+")?
+	kinds := make(map[str]int)
+	accepted := 0
+	failed := 0
+	for _ in 0..files {
+		v := recv(out)?
+		accepted += int(v.code == 0)
+		if v.why == "" { continue }
+		failed += 1
+		more := filter(lines(v.why), l => contains(l, "panicked") || contains(l, "overflow"))
+		kind := regex_replace(number, lines(v.why)[0] + " " + (first(more) or ""), "N")
+		kinds[kind] = (kinds[kind] or 0) + 1
+		if (kinds[kind] or 0) <= 3 {
+			make_dir("target/fuzz_check")?
+			copy_file("${dir}/${v.file[..len(v.file) - 5]}/${v.file}", "target/fuzz_check/${seed}-${v.file}")?
+			println("--- ${seed}-${v.file}: ${v.why[..min(1500, len(v.why))]}")
+		}
+		if !keep_going && len(kinds) > 20 { break }
+	}
+	println("${files} broken programs, ${accepted} still valid: ${failed} wrong answers")
+	for kind, n in kinds { println("  ${n} x ${kind[..min(200, len(kind))]}") }
+	if failed > 0 {
+		println("saved in target/fuzz_check")
+		exit(1)
+	}
+	delete_tree(dir)?
+}
+
+// What the compiler says about each program, as in tests/recorded/broken.txt.
+fn recorded(tested str, programs []str) ![]str {
+	dir := make_temp_dir()?
+	t := tidy_new({dir: "(temp)"})?
+	out := make([]str, 0)
+	for text in programs {
+		write_file(dir + "/t.lych", text)?
+		said := ask([tested, "check", "t.lych"], dir)?
+		append(out, "=== ${said.code} ${json_encode(text)}\n${trim_end(tidy(t, said.out))}\n")
+	}
+	delete_tree(dir)?
+	return out
+}
+
+// Small broken programs that together give many different messages.
+fn choose(tested str) ![]str {
+	s := source(texts()?)?
+	small := make([]str, 0)
+	for t in s.texts { append(small, filter(pieces(s, t), p => len(p) > 20 && len(p) < 300)...) }
+	quoted := regex_compile("'[^']*'|`[^`]*`|\\bt\\.lych:\\d+:\\d+")?
+	number := regex_compile("\\d+")?
+	dir := make_temp_dir()?
+	seen := make(map[str]bool)
+	chosen := make([]str, 0)
+	for k in 0..6000 {
+		t := join(sample(small, between(1, 3)), "\n") + "\n"
+		if k % 2 == 1 { t = damage_types(s, t) } else { t = damage(s, t) }
+		if len(t) > 500 || contains(t, "\r") || contains(t, "\0") { continue }
+		write_file(dir + "/t.lych", t)?
+		new := false
+		for l in lines(ask([tested, "check", "t.lych"], dir)?.out) {
+			shape := regex_replace(number, regex_replace(quoted, l, "_"), "N")
+			shape = shape[..min(45, len(shape))]
+			if !has(seen, shape) { new = true }
+			seen[shape] = true
+		}
+		if new { append(chosen, t) }
+	}
+	delete_tree(dir)?
+	return chosen
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_check [--seed N] [--files N] [--keep-going] ${SIDES}")
+	s := sides(o.lyc, o.other)?
+	if o.other == "recorded" {
+		text := record_text("broken.txt")?
+		want := map(split(text[4..], "\n=== "), x => "=== " + trim_end(x) + "\n")
+		programs := make([]str, 0)
+		for w in want { append(programs, json_decode[str](lines(w)[0][6..])?) }
+		now := recorded(s.tested, programs)?
+		if o.record {
+			write_record("broken.txt", join(now, ""))?
+			return
+		}
+		bad := 0
+		for k, w in want {
+			if now[k] == w { continue }
+			bad += 1
+			if bad <= 10 { println("--- recorded\n${w}\n--- now\n${now[k]}") }
+		}
+		println("${len(want) - bad} of ${len(want)} recorded programs give the same diagnostics")
+		if bad > 0 { exit(1) }
+		return
+	}
+	seed := seeded(o.seed)
+	if o.record {
+		write_record("broken.txt", join(recorded(s.tested, choose(s.tested)?)?, ""))?
+		return
+	}
+	fuzz(s.tested, s.other, o.files or 2000, seed, o.keep_going)?
+}

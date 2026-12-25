@@ -1,0 +1,63 @@
+// No tool of the tests asks the firewall: what it starts gets LYCHEE_HOST, and a tool that listens
+// itself looks for it first.
+//
+//     lychee run tests/tools/kit_check.lych
+//
+// The files of tests/tools and tools start programs through tools/kit.lych only and call only_here() of
+// ports.lych where they listen. Then a program without the variable starts others in each way of the kit.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+import "std/proc"
+import "std/regex"
+
+// What tests start or are part of: their programs have the variables that `lychee test` got.
+const _PROGRAMS = ["tools/kit.lych", "tests/tools/arm_traces.lych", "tests/tools/acme_site.lych", "tests/tools/acme_ca.lych", "tests/tools/ports.lych", "tests/tools/kit_check.lych"]
+
+// What is wrong with the text of a tool, or "".
+fn mistake(src str) !str {
+	code := regex_replace(regex_compile("(?m)//.*$|\"(?:[^\"\\\\\n]|\\\\.)*\"")?, src, "")
+	if m := regex_find(regex_compile("\\b(?:run|proc_start|proc_open)\\(")?, code) { return "${m.text}...) and not the functions of tools/kit.lych" }
+	if m := regex_find(regex_compile("\\b(?:net_listen|http_serve|web_serve|http_open|web_open)\\(")?, code) {
+		if !contains(code, "only_here()") && !contains(src, "http_open(\"127.0.0.1\"") { return "${m.text}...) without only_here()" }
+	}
+	return ""
+}
+
+// Starts itself in every way and says which host each got.
+fn _starts() ! {
+	me := [exe_path(), "host"]
+	print(run_for(20, me, RunOptions{})?.out, run_within(20, me, RunOptions{env: {"A": "b"}})?.out, must_run(me)?)
+	flush()
+	proc_wait(begin(me, RunOptions{})?, 20000)
+	for l in talk(me, RunOptions{lines: true})?.out { println(l) }
+}
+
+fn main() ! {
+	what := first(args()) or ""
+	if what == "host" {
+		println("host ${env("LYCHEE_HOST") or "none"}")
+		return
+	}
+	if what == "starts" {
+		_starts()?
+		return
+	}
+	c := Checks{}
+	for dir in ["tests/tools", "tools"] {
+		for name in list_dir(dir)? {
+			path := "${dir}/${name}"
+			if !ends_with(path, ".lych") || contains(_PROGRAMS, path) { continue }
+			why := mistake(read_file(path)?)?
+			expect(c, path, why == "", why)
+		}
+	}
+	// Mistakes that this has to see.
+	for bad in ["fn f() { r := run([\"x\"], o)? }", "p := proc_start(cmd, o)?", "l := net_listen(0)?"] { expect(c, "planted: ${bad}", mistake(bad)? != "", "not noticed") }
+	expect(c, "a comment about run(x)", mistake("// run(x)\nprintln(\"run(x)\")")? == "", "taken for a call")
+	// Empty is as good as not given.
+	r := run([exe_path(), "starts"], RunOptions{env: {"LYCHEE_HOST": ""}, timeout: 60000})?
+	hosts := filter(split(replace(replace(r.out, "\r", ""), "\n", " "), " "), w => w != "" && w != "host")
+	expect(c, "the host of all five starts", hosts == ["127.0.0.1", "127.0.0.1", "127.0.0.1", "127.0.0.1", "127.0.0.1"], r.out + r.err)
+	finish(c, "tools and the firewall")
+}

@@ -1,0 +1,50 @@
+// What a new user does first, against the given compiler.
+//
+//     lychee run tests/tools/try_projects.lych [--lychee PATH] site api cli worker    `lychee new` of
+//                                            each template, which then checks and passes its tests
+//     lychee run tests/tools/try_projects.lych [--lychee PATH] server    examples/api.lych, asked over HTTP
+import "../../tools/kit.lych"
+import "checks.lych"
+import "ports.lych"
+import "std/args"
+import "std/fs"
+import "std/http"
+import "std/proc"
+
+struct Opts { what []str  lychee ?str }
+
+fn template(lychee str, name str, dir str) ! {
+	place := "${dir}/new-${name}"
+	steps := [["new", name, place], ["check", "main.lych"], ["test", "main.lych"]]
+	for k, step in steps {
+		cwd := place
+		if k == 0 { cwd = dir }
+		cmd := [lychee]
+		append(cmd, step...)
+		r := said(cwd, cmd)?
+		if r.code != 0 { fail "${name}: lychee ${join(step, " ")} ended with ${r.code}\n${r.out}" }
+	}
+}
+
+fn server(lychee str, dir str) ! {
+	must_run([lychee, "build", "examples/api.lych", "-o", "${dir}/api${exe()}"])?
+	port := free_port()?
+	p := begin(["${dir}/api${exe()}", str(port)], RunOptions{dir: dir, env: vars(make(map[str]str))})?
+	wait_for(port)?
+	url := "http://127.0.0.1:${port}/tasks"
+	http_post(url, "application/json", "{\"title\": \"from here\"}")?
+	got := http_get(url)?.body
+	proc_stop(p, 0)
+	if !contains(got, "\"from here\"") { fail "the server does not have the task that it was given: ${got}" }
+}
+
+fn main() ! {
+	o := args_as[Opts]("try_projects WHAT... [--lychee PATH]")
+	lychee := tested(o.lychee)?
+	dir := make_temp_dir()?
+	for name in o.what {
+		if name == "server" { server(lychee, dir)? } else { template(lychee, name, dir)? }
+		println("ok   ${name}")
+	}
+	delete_tree(dir)?
+}

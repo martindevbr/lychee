@@ -12,6 +12,7 @@
 // 4. The file of an edit that was cut off, as somebody else's repository may bring it: nothing
 //    outside the directory is written.
 
+import "../../tools/kit.lych"
 import "std/fs"
 import "std/json"
 import "std/proc"
@@ -93,7 +94,7 @@ struct Said {
 }
 
 fn edit(t Tool, request str) Said {
-	r := run([t.lychee, "edit"], RunOptions{dir: t.dir, input: request, timeout: 120000}) catch e { return Said{code: -1, text: e} }
+	r := run_for(120, [t.lychee, "edit"], RunOptions{dir: t.dir, input: request}) catch e { return Said{code: -1, text: e} }
 	return Said{code: r.code, text: r.out + r.err}
 }
 
@@ -306,7 +307,7 @@ fn killed(r Rng, t Tool) !Kill {
 	place(t, old)?
 	asked := "${t.dir}.request"
 	write_file(asked, request)?
-	p := proc_start([t.lychee, "edit", full_path(asked)?], RunOptions{dir: t.dir, output: "${t.dir}.log"})?
+	p := begin([t.lychee, "edit", full_path(asked)?], RunOptions{dir: t.dir, output: "${t.dir}.log"})?
 	// From the first file written on, or a little before.
 	end := time_ms() + 20000
 	while time_ms() < end && proc_wait(p, 0) == none && !any(list_dir(t.dir)?, n => ends_with(n, ".new") || n == ".lychee-edit") { }

@@ -1,0 +1,67 @@
+// Random loops over lists, built with and without the passes that remove work from them.
+//
+//     lychee run tests/tools/fuzz_loops.lych [--seed N] [--cases N] [--against wasm|chip|board|arm|check]
+//
+// Every case is a function of loops_program.lych. Each batch is one program, compiled with every
+// pass and with those of PASSES off; both must print the same, including which cases stop with an
+// error and on which line. A case that indexes outside stops its own process, so the program takes
+// the case to run as an argument. --against compares all passes with another way to run it
+// (ways.lych): `check` is the checking interpreter, which stops at a read outside an object even
+// when its value is not used.
+import "../../tools/kit.lych"
+import "gen.lych"
+import "loops_program.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+
+const PASSES = "reuse,ranges,guards,select,states,strides,unroll"
+const BATCH = 20
+
+struct Opts { seed ?int  cases ?int  against ?str }
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_loops [--seed N] [--cases N] [--against wasm|chip|board|arm|check]")
+	seeded(o.seed)
+	other := Against{way: Native(PASSES), words: "with and without the passes"}
+	seconds := 4
+	if a := o.against {
+		if a == "check" {
+			other = Against{way: Interp("check"), words: "native and under the checking mode"}
+			seconds = 20
+		} else {
+			other = against(a)?
+		}
+	}
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	done := 0
+	stopped := 0
+	skipped := 0
+	while done < (o.cases or 400) {
+		src := program(BATCH)
+		write_file(path, src)?
+		a := ready(Native(""), path, "${dir}/a${done}", false)?
+		b := ready(other.way, path, "${dir}/b${done}", false)?
+		for k in 0..BATCH {
+			for size in [0, 1, 3, 8] {
+				x := start(a, [str(k), str(size)], seconds)?
+				y := start(b, [str(k), str(size)], seconds)?
+				if x.late || y.late {
+					skipped += 1
+					if x.late == y.late { continue }
+					// Slow is not that slow: both get another minute.
+					x = start(a, [str(k), str(size)], 60)?
+					y = start(b, [str(k), str(size)], 60)?
+					if x.late || y.late { fail "one of the two did not end: case ${k}, n = ${size}, program in ${keep_program("fuzz_loops", src)?}" }
+				}
+				if x.code != 0 { stopped += 1 }
+				if same(x, y, b.joined) { continue }
+				fail "DIFFERENT: case ${k}, n = ${size}, program in ${keep_program("fuzz_loops", src)?}: ${difference(x, y)}"
+			}
+		}
+		done += BATCH
+	}
+	delete_tree(dir)?
+	println("${done} functions, 4 sizes each: the same ${other.words}; ${stopped} runs stopped with an error, ${skipped} left out for time")
+}

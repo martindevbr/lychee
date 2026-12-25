@@ -24,7 +24,7 @@ fn server_new(lyc str) !Server {
 	// one of its own: the libraries of two versions differ.
 	temp := make_temp_dir()?
 	env := vars({"TEMP": temp, "TMP": temp, "TMPDIR": temp, "LYCHEE_PKG": full_path("tests/pkgproj/cache")?})
-	return Server{open: proc_open([lyc, "lsp"], RunOptions{env: env})?, temp: full_path(temp)?}
+	return Server{open: talk([lyc, "lsp"], RunOptions{env: env})?, temp: full_path(temp)?}
 }
 
 fn server_send(s Server, body str) { send(s.open.input, "Content-Length: ${len(body)}\r\n\r\n${body}") }

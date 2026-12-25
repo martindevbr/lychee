@@ -6,6 +6,8 @@
 // a channel for the answer in the message. rows: it writes into a database, so requests share commits in a writer.
 // Ends with an error when the memory grew by more than 16 MB after the first tenth, or an answer was lost.
 
+import "ports.lych"
+import "../../tools/kit.lych"
 import "std/net"
 import "std/proc"
 import "std/web"
@@ -71,6 +73,7 @@ fn turn(port int, clients int, n int) int {
 }
 
 fn main() ! {
+	only_here()?
 	a := args()
 	if len(a) == 3 && a[0] == "site" {
 		site(parse_int(a[1])?, a[2])?
@@ -83,10 +86,8 @@ fn main() ! {
 	kind := "state"
 	if len(a) > 2 { kind = a[2] }
 	delete_file("target/site_memory.db") catch e { }
-	l := net_listen(0)?
-	port := net_port(l)
-	net_stop(l)
-	p := proc_start([exe_path(), "site", str(port), kind], RunOptions{output: "target/site_memory.txt"})?
+	port := free_port()?
+	p := begin([exe_path(), "site", str(port), kind], RunOptions{output: "target/site_memory.txt"})?
 	sleep(700)
 	println("${kind}: ${proc_use(p).memory / 1024} KB before the first request")
 	first := 0

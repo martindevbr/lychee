@@ -1,0 +1,107 @@
+// Random scanners: loops that carry flags and small states from turn to turn, with and without the
+// pass that makes a copy of a loop for each state (compiler/opt/states.lych).
+//
+//     lychee run tests/tools/fuzz_states.lych [--seed N] [--cases N] [--ways LIST] [--grids]
+//
+// Every case (states_program.lych) walks a text or a list with some flags, writes constants,
+// comparisons and other flags to them, tests them alone and together, leaves turns early, has loops
+// inside, reads outside of the list at times and adds up numbers near the end of the range. Each run
+// prints what the case gives, or stops with a message and its place. All ways must agree:
+//
+//     off     without the pass         none    without any pass       alone   no other pass for loops
+//     check   the interpreter that checks memory   wasm   WebAssembly in node   arm   Linux on ARM64
+//
+// It also counts the functions that the pass changed, and fails when they are few: then the programs
+// no longer show anything about it. --grids has loops with sums as indexes, for the passes that step
+// addresses and take several turns at a time (opt/strides.lych, opt/unroll.lych).
+import "../../tools/kit.lych"
+import "gen.lych"
+import "states_program.lych"
+import "ways.lych"
+import "std/args"
+import "std/fs"
+import "std/regex"
+
+const BATCH = 20
+
+struct Opts { seed ?int  cases ?int  ways ?str  grids bool }
+
+// A way, and in `changed` how many functions the pass made different; -1 where that is not counted.
+struct Side { name str  way Way  opt str  changed int }
+
+fn sides(names str, grids bool) ![]Side {
+	off := {"all": "", "off": "states", "none": "0", "alone": "reuse,ranges,guards,select,strides,unroll,thread,sums,vectors,floats"}
+	if grids {
+		off["off"] = "strides,unroll"
+		off["alone"] = "states,select,thread,sums,vectors,floats,reuse"
+	}
+	out := make([]Side, 0)
+	for name in split("all," + names, ",") {
+		s := Side{name: name, way: Interp("check"), opt: off["off"] or "", changed: -1}
+		if opt := off[name] { s.way = Native(opt) } else if name != "check" { s.way = against(name)?.way }
+		if name == "all" || name == "alone" { s.changed = 0 }
+		append(out, s)
+	}
+	return out
+}
+
+// The functions of a program as they are after the passes, by name.
+fn functions(path str, opt str) !map[str]str {
+	code := run_within(120, [native_compiler()?, "opt", path], RunOptions{env: vars({"LYCHEE_OPT": opt})})?.out
+	out := make(map[str]str)
+	for m in regex_find_all(regex_compile("(?ms)^fn (case\\d+)\\(.*?\\{\n(.*?)^\\}")?, code) { out[m.groups[0]] = m.groups[1] }
+	return out
+}
+
+fn count_changed(path str, s Side) ! {
+	base := ""
+	match s.way {
+		Native(opt) { base = opt }
+		else { return }
+	}
+	with := functions(path, base)?
+	without := functions(path, either(base == "", s.opt, base + "," + s.opt))?
+	for name, text in with {
+		if text != without[name] { s.changed += 1 }
+	}
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_states [--seed N] [--cases N] [--ways LIST] [--grids]")
+	seeded(o.seed)
+	ways := sides(o.ways or "off,none,alone", o.grids)?
+	dir := make_temp_dir()?
+	path := dir + "/p.lych"
+	done := 0
+	runs := 0
+	stopped := 0
+	while done < (o.cases or 200) {
+		src := program(BATCH, o.grids)
+		write_file(path, src)?
+		programs := make([]Ready, 0)
+		for s in ways {
+			append(programs, ready(s.way, path, "${dir}/${s.name}${done}", false)?)
+			if s.changed >= 0 { count_changed(path, s)? }
+		}
+		for k in 0..BATCH {
+			for t in upto(TEXTS + 4) {
+				// Two of the texts again, with `start`.
+				if t == TEXTS || t == TEXTS + 1 { continue }
+				got := make([]Out, 0)
+				for p in programs { append(got, start(p, [str(k), str(t)], 60)?) }
+				runs += 1
+				if got[0].code != 0 { stopped += 1 }
+				for i, g in got {
+					if !same(g, got[0], false) { fail "DIFFERENT: case ${k}, text ${t}, ${ways[i].name}, program in ${keep_program("fuzz_states", src)?}: ${difference(got[0], g)}" }
+				}
+			}
+		}
+		done += BATCH
+	}
+	delete_tree(dir)?
+	counted := filter(ways, s => s.changed >= 0)
+	println("${done} functions, ${runs} runs: the same (${join(map(ways, s => s.name), " ")}); functions that differ by the pass: ${join(map(counted, s => "${s.changed} ${s.name}"), ", ")}, ${stopped} runs stopped with an error")
+	for s in counted {
+		if s.changed * either(o.grids, 8, 3) < done { fail "the pass changed only ${s.changed} of ${done} functions (${s.name})" }
+	}
+}

@@ -22,6 +22,13 @@ Scripts run from the root of the repository, with the released compiler (`tools/
 `tests/tools/checks.lych` (counting what held), `gen.lych` (random programs) and `ways.lych` (one
 program natively, in the interpreter, as WebAssembly, on a chip and on ARM64).
 
+The files marked port or recorded stay in Python until somebody has to change them: then the port comes first.
+Begun ones are on the branch `tools/only-lychee-next`. For the comparisons with Python there is a frame:
+one tool, `recorded.lych`, a program and a packed file of questions and answers for each part of the library.
+
+Every program that a tool starts gets `LYCHEE_HOST=127.0.0.1` from the kit, so that no firewall asks, and a
+tool that listens itself refuses to go on without it. `kit_check.lych` holds both.
+
 Every program that a tool starts has a time limit (`run_within` in `tools/kit.lych`). One that does not
 end is a failure like any other, told with its command and, where programs are random, with the seed.
 
@@ -49,6 +56,12 @@ end is a failure like any other, told with its command and, where programs are r
 | No way to join two programs by a pipe | `sh -c` in the one tool that needs it |
 | `sort` wants a comparison, `split` takes no limit, a struct cannot be copied whole | written out |
 | Constants hold no structs or maps | lists of texts, or a file of JSON |
+| Shifts and sums stop at 64 bits: no way to wrap | bytes and `mem_get64` of std/host, or a mask before the shift |
+| Whole numbers as hexadecimal text, and back | a loop, and `hex_decode` |
+| No insertion in the middle of a list, no list of the values of a map | another list, a loop |
+| `&` and `<<` bind tighter than `+` and `-`, unlike in Python | parentheses |
+| `contains(response, "x")` with a struct says "unknown function 'contains'" | the message is wrong: the type does not fit |
+| The number of processors | 4 threads |
 
 What was shorter or better: `run` with a time limit and one text for both outputs, channels for work in
 parallel, `args_as` in place of a page of `argparse`, JSON into structs, `lychee profile` for the slow
@@ -73,6 +86,16 @@ Seconds on the same computer, with other work on it. The first number includes c
 | test_dies, Windows | 2 | 2 |
 | fuzz_parsers, 40 cases each | 12 | 11 |
 | check_cases --record | 10 | 17 |
+| fuzz_loops, Linux | 8 | 15 |
+| fuzz_conditions | 10 | 5 |
+| fuzz_check, 300 programs | 11 | 4 |
+| fuzz_states | 121 | 111 |
+| fuzz_waits | 20 | 17 |
+| fuzz_loops_free | 18 | 16 |
+| fuzz_floats, refs, ends, seams, bytes, vectors, match; vector_pairs | 2 to 14 | the same, 1 less or more |
+| constant_time | 33 | 30 |
+| callback_registers | 6 | 6 |
+| callbacks, check_aslr, try_projects | 1, 1, 3 | 2, 2, 4 |
 
 ## Planted mistakes that both versions found
 
@@ -90,11 +113,30 @@ Seconds on the same computer, with other work on it. The first number includes c
 | random_start | one seed for all, a bit that is never set, `random_seed` that does nothing |
 | test_dies | exit code 0 that passes, the name of the test missing in the report of `test`, and in that of the program |
 | fuzz_parsers | two bounds in std/json, one in std/url, a carriage return without quotes in std/csv |
+| fuzz_loops | `select` turned around, the bound of loops with `<=`, a stride taken twice |
+| fuzz_floats | NaN that does not differ from anything, and two more in comparisons and rounding |
+| fuzz_refs | written locals, elements that stay, an old value not released, a copy not counted |
+| fuzz_conditions | a known condition used where it does not hold, zero taken for true, copies on the way |
+| fuzz_states | two tables of the pass, zero taken for true, a state looked at the other way |
+| fuzz_match | `and`, `not`, the last value of an arm lost |
+| fuzz_bytes | small groups, lanes, the far end of a list |
+| fuzz_seams | lanes, sums, the lanes of a scalar |
+| fuzz_vectors | the largest float, NaN; the port also finds adding turned to taking away and two more |
+| fuzz_ends | the original found none of the mistakes planted, the port five |
+| fuzz_waits | a register in seven forgotten, function values taken as never waiting, the number of the next call |
+| fuzz_loops_free, vector_pairs | adding turned to taking away, for ints and floats, the smallest and the largest byte |
+| fuzz_check | a word, a mistake unseen, no place, a compiler that never ends |
+| fmt_check | a comment changed; a number changed was found by the port, the original ran out of time |
+| callbacks | no word on a strange thread, a recover point kept, writing called reading |
+| callback_registers | xmm15 not saved, arguments one place off, one register for another |
+| check_aslr | two bits of the header, a word not corrected: the three look alike from outside |
+| constant_time | a comparison that ends early, a branch in X25519, divisions not looked at |
+| try_projects | a template with a wrong test, one that does not check, answers of the server cut in half |
 | check_cases | (it writes data) `--record`, new cases and `--std` write the same bytes |
 
 ## Files
 
-104 port, 27 recorded, 15 done, 12 stay, 3 merge, 2 moves, 1 dead soon. **Bold** is what does not come with Python. "dead" means that nothing runs it and nothing names it.
+84 port, 27 recorded, 36 done, 12 stay, 3 merge, 2 moves. **Bold** is what does not come with Python. "dead" means that nothing runs it and nothing names it.
 
 | File | Lines | Run by | Needs from Python | Decision | Note |
 |---|---|---|---|---|---|
@@ -128,26 +170,26 @@ Seconds on the same computer, with other work on it. The first number includes c
 | tests/mcp/test_mcp.py | 131 | check.json |  | port | as compare_lsp.lych does |
 | tests/tools/add_check_case.py | 74 | documents |  | done | one program: check_cases.lych |
 | tests/tools/ai_check.py | 347 | check.json | http, threading | port | false servers |
-| tests/tools/arm.py | 598 | CI | platform | port |  |
+| tests/tools/arm.py | 598 | CI | platform | port | begun: arm.lych, arm_llvm.lych on branch tools/only-lychee-next |
 | tests/tools/bench_compare.py | 57 | nobody | ctypes, statistics | done | deleted: nothing ran or named it since the day it was written; it measured and checked nothing |
 | tests/tools/board.py | 167 | documents |  | port | the serial port is opened with extern functions; can be tried only with the board |
 | tests/tools/board/bench.c | 100 | documents |  | moves | a comparison with C: belongs with the other languages |
 | tests/tools/board/bench_c.py | 71 | documents | struct | moves | a comparison with C: belongs with the other languages |
-| tests/tools/bootstrap.py | 222 | check.json | ctypes, hashlib, statistics | port |  |
-| tests/tools/callback_registers.py | 130 | check.json |  | port | ctypes calls become extern functions of the program |
-| tests/tools/callbacks.py | 159 | check.json |  | port | ctypes calls become extern functions of the program |
+| tests/tools/bootstrap.py | 222 | check.json | ctypes, hashlib, statistics | port | begun: bootstrap.lych on branch tools/only-lychee-next |
+| tests/tools/callback_registers.py | 130 | check.json |  | done | callback_registers.lych; the machine code is heads/callback_registers.txt |
+| tests/tools/callbacks.py | 159 | check.json |  | done | callbacks.lych; its program is heads/callbacks.lych |
 | tests/tools/channels_poison.py | 121 | documents |  | port |  |
-| tests/tools/check_aslr.py | 76 | check.json | ctypes | port | ctypes calls become extern functions of the program |
+| tests/tools/check_aslr.py | 76 | check.json | ctypes | done | check_aslr.lych |
 | tests/tools/check_docs.py | 358 | check.json | **tiktoken** | done | check_docs.lych; the claims are tests/recorded/claims.json |
 | tests/tools/check_skill.py | 178 | check.json | **tiktoken** | done | check_skill.lych; tokens are counted by a rule (tokens.lych) in place of tiktoken |
 | tests/tools/check_tutorial.py | 323 | check.json | http, shlex, signal, socket, threading, urllib | done | check_tutorial.lych, tutorial_visit.lych, raw_http.lych |
 | tests/tools/children.py | 34 | other tools | ctypes, signal | merge | kit.lych |
-| tests/tools/chip.py | 268 | check.json | resource | port |  |
+| tests/tools/chip.py | 268 | check.json | resource | port | begun: chip.lych on branch tools/only-lychee-next |
 | tests/tools/compare_cli.py | 417 | check.json | functools, hashlib, http, threading | done | compare_cli.lych, cli_packages.lych; the cases are tests/recorded/cli_cases.json |
 | tests/tools/compare_ir.py | 301 | documents | concurrent | port |  |
 | tests/tools/compare_lsp.py | 351 | check.json | queue, threading | done | compare_lsp.lych, lsp_client.lych, lsp_session.lych; the documents are tests/recorded/lsp_documents.json |
 | tests/tools/compilers.py | 131 | other tools | functools | merge | compilers.lych; goes with compare_ir.py and fuzz_check.py |
-| tests/tools/constant_time.py | 181 | check.json |  | port |  |
+| tests/tools/constant_time.py | 181 | check.json |  | done | constant_time.lych; the cases are heads/constant_time.txt |
 | tests/tools/ct_trace.py | 230 | CI | array, ctypes, signal, **capstone** | port | ptrace and capstone: `gdb` or valgrind as installed is the candidate |
 | tests/tools/cycles_memory.py | 279 | documents | ctypes, threading | port | ctypes calls become extern functions of the program |
 | tests/tools/db_model.py | 284 | check.json |  | port |  |
@@ -155,16 +197,16 @@ Seconds on the same computer, with other work on it. The first number includes c
 | tests/tools/db_storm.py | 310 | check.json |  | port |  |
 | tests/tools/db_threads.py | 1468 | check.json, CI | concurrent, ctypes, threading | port |  |
 | tests/tools/db_twice.py | 410 | check.json | concurrent, http, threading | port |  |
-| tests/tools/diff_big.py | 258 | documents | fractions, math | recorded | Python's own module answers once; the inputs and answers become data |
+| tests/tools/diff_big.py | 258 | documents | fractions, math | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
 | tests/tools/diff_compress.py | 241 | check.json | gzip, zlib | recorded | Python's own module answers once; the inputs and answers become data |
 | tests/tools/diff_core.py | 325 | documents |  | port | the expected values are computed by a model; Python integers without a limit become std/big |
 | tests/tools/diff_crypto.py | 779 | CI | hashlib, hmac, math, struct, **cryptography** | recorded | answers of Python and of the cryptography package |
-| tests/tools/diff_csv.py | 265 | documents | csv, io | recorded | Python's own module answers once; the inputs and answers become data |
-| tests/tools/diff_decimal.py | 182 | documents | decimal | recorded | Python's own module answers once; the inputs and answers become data |
-| tests/tools/diff_encoding.py | 206 | documents | base64, binascii | recorded | Python's own module answers once; the inputs and answers become data |
+| tests/tools/diff_csv.py | 265 | documents | csv, io | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
+| tests/tools/diff_decimal.py | 182 | documents | decimal | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
+| tests/tools/diff_encoding.py | 206 | documents | base64, binascii | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
 | tests/tools/diff_fourier.py | 164 | documents | math, struct, **numpy, scipy** | recorded | answers of NumPy and SciPy with the bound for each |
 | tests/tools/diff_linalg.py | 490 | documents | fractions, math, **numpy, scipy** | recorded | answers of NumPy and SciPy with the bound for each |
-| tests/tools/diff_regex.py | 535 | documents | multiprocessing, sre_parse, warnings | recorded | Python's own module answers once; the inputs and answers become data |
+| tests/tools/diff_regex.py | 535 | documents | multiprocessing, sre_parse, warnings | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
 | tests/tools/diff_rsa.py | 230 | check.json | ctypes, signal, **capstone** | port | calls machine code at its bytes with ctypes; in Lychee the routines are called as such, and registers and guard pages need a small routine |
 | tests/tools/diff_rsa_checks.py | 383 | check.json | hashlib, **cryptography** | recorded | answers of Python and of the cryptography package |
 | tests/tools/diff_rsa_edges.py | 250 | check.json | ctypes | port | calls machine code at its bytes with ctypes; in Lychee the routines are called as such, and registers and guard pages need a small routine |
@@ -173,43 +215,43 @@ Seconds on the same computer, with other work on it. The first number includes c
 | tests/tools/diff_sparse.py | 148 | documents | **numpy, scipy** | recorded | answers of NumPy and SciPy with the bound for each |
 | tests/tools/diff_stats.py | 267 | documents | fractions, math, statistics, **numpy, scipy** | recorded | answers of NumPy and SciPy with the bound for each |
 | tests/tools/diff_stubs.py | 326 | documents | ctypes, hashlib | port | calls machine code at its bytes with ctypes; in Lychee the routines are called as such, and registers and guard pages need a small routine |
-| tests/tools/diff_template.py | 345 | documents | html, urllib | recorded | Python's own module answers once; the inputs and answers become data |
-| tests/tools/diff_text.py | 96 | nobody |  | recorded | nothing runs it, but it holds a check: the answers of Python for short texts |
-| tests/tools/diff_time.py | 254 | documents | datetime | recorded | Python's own module answers once; the inputs and answers become data |
-| tests/tools/diff_url.py | 236 | documents | urllib | recorded | Python's own module answers once; the inputs and answers become data |
+| tests/tools/diff_template.py | 345 | documents | html, urllib | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
+| tests/tools/diff_text.py | 96 | nobody |  | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
+| tests/tools/diff_time.py | 254 | documents | datetime | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
+| tests/tools/diff_url.py | 236 | documents | urllib | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
 | tests/tools/diff_xlsx.py | 370 | check.json | datetime, **openpyxl, xlsxwriter** | recorded | files written by openpyxl and xlsxwriter; reading ours with them stays outside the repository |
 | tests/tools/diff_zip.py | 206 | check.json | io, struct, zipfile | recorded | Python's own module answers once; the inputs and answers become data |
-| tests/tools/diff_zone.py | 276 | documents | calendar, datetime, email, zoneinfo, **tzdata** | recorded | Python's own module answers once; the inputs and answers become data |
+| tests/tools/diff_zone.py | 276 | documents | calendar, datetime, email, zoneinfo, **tzdata** | recorded | begun: answers of Python in tests/recorded/python on branch tools/only-lychee-next |
 | tests/tools/difftest.py | 915 | documents | concurrent, decimal, math, struct | port | the expected values are computed by a model; Python integers without a limit become std/big |
 | tests/tools/flash_run.py | 43 | other tools |  | port | the serial port is opened with extern functions; can be tried only with the board |
-| tests/tools/fmt_check.py | 274 | check.json | collections, concurrent, hashlib | port | written, being compared with the original |
-| tests/tools/fuzz_bytes.py | 454 | check.json, CI |  | port | written, being compared with the original |
-| tests/tools/fuzz_check.py | 252 | check.json | concurrent | port | written, being compared with the original |
-| tests/tools/fuzz_conditions.py | 123 | check.json |  | port | written, being compared with the original |
+| tests/tools/fmt_check.py | 274 | check.json | collections, concurrent, hashlib | done | fmt_check.lych, spoil.lych, fmt_bytes.lych |
+| tests/tools/fuzz_bytes.py | 454 | check.json, CI |  | done | fuzz_bytes.lych |
+| tests/tools/fuzz_check.py | 252 | check.json | concurrent | done | fuzz_check.lych |
+| tests/tools/fuzz_conditions.py | 123 | check.json |  | done | fuzz_conditions.lych |
 | tests/tools/fuzz_cycle_errors.py | 200 | check.json | concurrent | port |  |
 | tests/tools/fuzz_cycle_graphs.py | 510 | check.json | concurrent | port |  |
 | tests/tools/fuzz_cycle_types.py | 324 | documents |  | port |  |
 | tests/tools/fuzz_cycles.py | 355 | documents |  | port |  |
-| tests/tools/fuzz_ends.py | 175 | check.json |  | port | written, being compared with the original |
-| tests/tools/fuzz_floats.py | 162 | check.json, CI |  | port | written, being compared with the original |
-| tests/tools/fuzz_fma.py | 214 | CI | fractions, struct | port |  |
-| tests/tools/fuzz_loops.py | 395 | check.json, CI |  | port | written, being compared with the original |
-| tests/tools/fuzz_loops_free.py | 1013 | check.json, CI | concurrent | port | written, being compared with the original |
-| tests/tools/fuzz_match.py | 75 | nobody |  | port | written, being compared with the original |
+| tests/tools/fuzz_ends.py | 175 | check.json |  | done | fuzz_ends.lych |
+| tests/tools/fuzz_floats.py | 162 | check.json, CI |  | done | fuzz_floats.lych |
+| tests/tools/fuzz_fma.py | 214 | CI | fractions, struct | port | begun: fuzz_fma.lych on branch tools/only-lychee-next |
+| tests/tools/fuzz_loops.py | 395 | check.json, CI |  | done | fuzz_loops.lych |
+| tests/tools/fuzz_loops_free.py | 1013 | check.json, CI | concurrent | done | fuzz_loops_free.lych, free_*.lych |
+| tests/tools/fuzz_match.py | 75 | nobody |  | done | fuzz_match.lych |
 | tests/tools/fuzz_parsers.py | 76 | check.json | concurrent | done | fuzz_parsers.lych |
 | tests/tools/fuzz_programs.py | 386 | check.json, CI | hashlib | port |  |
-| tests/tools/fuzz_refs.py | 529 | check.json, CI |  | port | written, being compared with the original |
-| tests/tools/fuzz_seams.py | 130 | check.json, CI |  | port | written, being compared with the original |
-| tests/tools/fuzz_states.py | 333 | check.json |  | port | written, being compared with the original |
+| tests/tools/fuzz_refs.py | 529 | check.json, CI |  | done | fuzz_refs.lych |
+| tests/tools/fuzz_seams.py | 130 | check.json, CI |  | done | fuzz_seams.lych |
+| tests/tools/fuzz_states.py | 333 | check.json |  | done | fuzz_states.lych |
 | tests/tools/fuzz_tls.py | 121 | check.json |  | port | a TLS of our own that breaks the rules, over std/crypto |
-| tests/tools/fuzz_vectors.py | 399 | check.json, CI |  | port | written, being compared with the original |
-| tests/tools/fuzz_waits.py | 297 | check.json |  | port | written, being compared with the original |
+| tests/tools/fuzz_vectors.py | 399 | check.json, CI |  | done | fuzz_vectors.lych |
+| tests/tools/fuzz_waits.py | 297 | check.json |  | done | fuzz_waits.lych |
 | tests/tools/http_limits.py | 684 | check.json | ctypes, signal, socket, threading | port | raw sockets; TLS peers through the openssl program |
 | tests/tools/http_slow.py | 299 | check.json | base64, hashlib, signal, socket, ssl, threading | port | raw sockets; TLS peers through the openssl program |
 | tests/tools/interpreter.sh | 74 | check.json |  | port | suites under the interpreter; a loop over files |
 | tests/tools/jobs_kill.py | 155 | check.json | collections | port |  |
 | tests/tools/json_python.py | 161 | check.json | collections, concurrent, math | recorded | answers of Python's json |
-| tests/tools/keeps_vectors.py | 146 | check.json | concurrent | port |  |
+| tests/tools/keeps_vectors.py | 146 | check.json | concurrent | port | begun: keeps_vectors.lych on branch tools/only-lychee-next |
 | tests/tools/log_check.py | 149 | check.json |  | port |  |
 | tests/tools/lychdiff.py | 147 | other tools |  | merge | the frame of the diff tools; checks.lych and ways.lych |
 | tests/tools/mail_check.py | 481 | check.json | base64, email, hashlib, threading | port | false servers |
@@ -242,12 +284,12 @@ Seconds on the same computer, with other work on it. The first number includes c
 | tests/tools/tls_rules.py | 472 | check.json | struct, threading | port | a TLS of our own that breaks the rules, over std/crypto |
 | tests/tools/tls_schannel.py | 95 | other tools | ctypes, socket, struct | port | drives OpenSSL (openssl s_server and s_client) and SChannel, as installed |
 | tests/tools/tls_wrap.py | 36 | other tools | ssl | port | drives OpenSSL (openssl s_server and s_client) and SChannel, as installed |
-| tests/tools/try_projects.py | 70 | check.json | socket, urllib | port |  |
+| tests/tools/try_projects.py | 70 | check.json | socket, urllib | done | try_projects.lych |
 | tests/tools/ui_browser.py | 46 | check.json | functools, html, http, queue, threading | port | together with wasm_browser.py |
 | tests/tools/unset_fields.py | 183 | check.json | concurrent, ctypes, resource | port | ctypes calls become extern functions of the program |
 | tests/tools/upload_load.py | 198 | nobody | collections, ctypes, hashlib, multiprocessing, socket, threading | port | nothing runs it, but it holds a check; gets a step |
-| tests/tools/vector_pairs.py | 251 | check.json, CI | platform | port | written, being compared with the original |
-| tests/tools/wasm.py | 364 | check.json |  | port |  |
+| tests/tools/vector_pairs.py | 251 | check.json, CI | platform | done | vector_pairs.lych, pairs_program.lych |
+| tests/tools/wasm.py | 364 | check.json |  | port | begun: wasm.lych on branch tools/only-lychee-next |
 | tests/tools/wasm_browser.py | 175 | check.json | ctypes, functools, html, http, queue, signal, threading | port | drives an installed Chrome through its debugging port |
 | tests/tools/web_beside.py | 169 | check.json | http, threading | port |  |
 | tests/tools/web_left_over.py | 106 | check.json | http, threading | port |  |
@@ -260,5 +302,51 @@ Seconds on the same computer, with other work on it. The first number includes c
 | tools/check/install.sh | 44 | check.json, CI |  | stay | start the test tool before there is one; to be merged with .github/actions/seed |
 | tools/check/run.sh | 26 | CI |  | stay | start the test tool before there is one; to be merged with .github/actions/seed |
 | tools/gen_stubs.py | 3009 | documents | struct | port | 2,900 lines are assembly with small macros: the same text has to come out, so equality can be shown byte by byte |
-| tools/repackage.py | 461 | documents | collections | dead soon | made for one move on 22 December; goes when the two branches from before it that were never merged are given up (agente-proc, agente-testes-auswahl) |
+| tools/repackage.py | 461 | nobody | collections | done | deleted with its table: made for one move on 22 December |
 | tools/repo_map.py | 112 | check.json |  | done | tools/repo_map.lych |
+
+## How often each gap was met
+
+Counted in the Python originals (`ast`, by commit cbf4fc84), so the numbers say how often a writer of such
+programs reaches for the thing, whatever the port did then. *Ported* are 14 files of the first group
+(2,820 lines) and 15 of the second (4,862 lines); *to come* are the 107 other files (36,299 lines).
+
+| Gap | Ported, first | Ported, second | To come | For 1,000 lines |
+|---|---|---|---|---|
+| `a if c else b` | 73 | 175 | 1,036 | 29 |
+| Calls that leave an optional parameter out | 47 | 64 | 1,176 | 29 |
+| Parameters with a default | 11 | 19 | 438 | 11 |
+| `return a, b` | 17 | 39 | 275 | 8 |
+| Programs started without a time limit, of all started with `subprocess.run` | 8 of 19 | 16 of 32 | 114 of 158 | 3 |
+| Regular expressions that look around | 4 | 6 | 16 | 0.6 |
+| Programs whose output goes to another program, or is read late | 0 | 1 | 2 | 0.1 |
+
+**Optional parameters.** The ports write the default at every call, or have a struct of options.
+- `tests/tools/fuzz_ends.lych`: `start(ready(Native("0"), path, dir + "/e", false)?, [], 60)`. `false`
+  and `[]` say "as usual"; ten calls like it stand in eight tools.
+- `tools/build.lych`: `run_within(60, [path, "version"], RunOptions{})`, where `RunOptions{}` says nothing.
+
+**An expression that chooses.** `either(yes, a, b)` stands 71 times in the ports, `if_windows` 6 times; other
+places became a variable and an `if`. `either` computes both values, so it cannot guard one of them.
+- `tests/tools/bytes_program.lych`: `"${either(g.far, "m + i", "i")} ${pick(...)}"`, a part of a text.
+- `tests/tools/memory_check.lych`: `good` is made as a variable first and changed in an `if` below it. In the
+  generators there is one trap more: both sides of `either(chance(0.6), pick(xs), pick(ys))` draw a random
+  number, so the numbers that follow are others than with a choice of one side.
+
+**A program that waits for ever.** `run` has a limit only when it is asked for, and then `timed_out` has to
+be looked at. The Python originals forgot the limit in half of the places, and the ports copied that.
+- `tests/tools/ways.lych`: the build of a random program. A compiler in an endless loop held a run for 49
+  minutes, until somebody stopped it by hand.
+- `tests/tools/checks.lych`: the limit was there, but nobody read `timed_out`: a program that hung looked
+  like one that ended with a strange code. Both are `run_within` now, or say it.
+
+**Lookaround.** Rare, and each time it was the edge of a word or of a definition.
+- `tests/tools/free_source.lych`, `_names`: `(?<!\w)(?<!(?<!\.)\.)x(?!\w)`, "x as a word, and not a field",
+  became 10 lines. `\b` was not enough because of the dot.
+- `tests/tools/broken_programs.lych`: `\n(?=(?:fn|struct|enum|test|const) )`, "split before each definition",
+  became a replacement that puts a mark there, and a split at the mark.
+
+**Pipes between programs.** The rarest. `proc_open` covers talking with one program.
+- `tests/tools/fuzz_waits.lych`: `sh -c "(node long.js; echo $? > code) | (sleep 1; wc -c)"`, for a reader
+  that comes late and finds a full pipe.
+- `tests/tools/small_programs.py`, to come: `"$0" </dev/null | head -c 3`, for a reader that leaves early.

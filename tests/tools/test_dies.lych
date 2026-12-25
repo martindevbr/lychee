@@ -27,7 +27,7 @@ fn main() ! {
 		cmd := [lychee, "test"]
 		append(cmd, words...)
 		append(cmd, "t.lych")
-		return run(cmd, RunOptions{dir: dir, env: vars(env), timeout: 60000}) or RunResult{code: -99}
+		return run_for(60, cmd, RunOptions{dir: dir, env: vars(env)}) or RunResult{code: -99}
 	}
 	plain := make(map[str]str)
 	stop := if_windows(os_name(), "\"taskkill\", \"/f\", \"/pid\"", "\"kill\", \"-9\"")

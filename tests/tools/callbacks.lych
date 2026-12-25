@@ -1,0 +1,51 @@
+// What happens to a program when something goes wrong in a function that the system calls, or in a DLL.
+//
+//     lychee run tests/tools/callbacks.lych [target/release/lychee.exe]
+//
+// Windows only: `extern` names functions of a DLL. The functions that go right are tested by
+// tests/windows/callbacks.lych.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+
+// How a program has to end: the exit code, its output, and what the standard error has to hold.
+struct Way { name str  code int  out str  err []str }
+
+fn _ways() []Way {
+	return [
+		Way{name: "index", code: 2, out: "", err: ["index out of bounds", "at wrong (main.lych:"]},
+		Way{name: "stack", code: 2, out: "", err: ["stack overflow in deep", "at too_deep (main.lych:"]},
+		Way{name: "exit", code: 7, out: "bye", err: []},
+		Way{name: "thread", code: 2, out: "", err: ["on a thread of its own"]},
+		// Faults inside a DLL: where, and the call in the program that led there.
+		Way{name: "read", code: 2, out: "", err: ["reading at 0x1234, in ", ".dll at 0x", "at at (main.lych:", "at main (main.lych:"]},
+		Way{name: "write", code: 2, out: "", err: ["writing at 0x1234, in ", "at main (main.lych:"]},
+		Way{name: "raise", code: 2, out: "", err: ["exception 0xe0001234, in ", "at main (main.lych:"]},
+		Way{name: "spawned", code: 2, out: "", err: ["reading at 0x1234", "at at (main.lych:"]},
+		Way{name: "inside", code: 2, out: "", err: ["reading at 0x1234", "at function literal (main.lych:"]},
+		Way{name: "handled", code: 0, out: "0\nend", err: []},
+		// Printed by a callback when its thread is over.
+		Way{name: "last words", code: 0, out: "over 7\nand out", err: []},
+		// The stack ends in the DLL or in the program, and the function is named either way.
+		Way{name: "through", code: 2, out: "", err: ["stack overflow in down", "at down"]},
+		Way{name: "literal", code: 0, out: "................................\nend", err: []},
+		// No recover point beyond the frames of the system: the program ends, and the server with it.
+		Way{name: "server", code: 2, out: "", err: ["index out of bounds", "at wrong (main.lych:"]},
+	]
+}
+
+fn main() ! {
+	lychee := tested(first(args()))?
+	c := Checks{}
+	dir := make_temp_dir()?
+	copy_file("tests/tools/heads/callbacks.lych", dir + "/main.lych")?
+	r := said(dir, [lychee, "build", "main.lych", "-o", "main.exe"])?
+	if r.code != 0 { fail r.out }
+	for w in _ways() {
+		got := run_for(60, [dir + "/main.exe", w.name], RunOptions{dir: dir, env: vars(make(map[str]str))})?
+		good := got.code == w.code && trim(replace(got.out, "\r\n", "\n")) == w.out && all(w.err, e => contains(got.err, e))
+		expect(c, w.name, good && !got.timed_out, "code ${got.code}, output ${got.out}, errors ${got.err}")
+	}
+	delete_tree(dir)?
+	finish(c, "callbacks")
+}
