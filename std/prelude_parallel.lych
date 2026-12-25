@@ -1,0 +1,467 @@
+// Core library: `parallel for`, a loop whose turns run on all processors at the same time.
+//
+// The compiler makes a function of the body, for a block of turns, and calls __par_run with it. The turns
+// read what is around the loop where it lies, in the heap of the thread that has the loop, without a copy. That is
+// safe because of three things:
+//   - compiler/check/apart.lych has shown that no turn changes anything that another one can see, and
+//     __par_meets looks for what types cannot show: that the list written to is also read under another name;
+//   - the helpers run a second copy of the machine code (compiler/back/twins.lych), in which an object that
+//     the helper has not made itself is never counted. Bit 31 of a count says that a helper made the object
+//     (__stamp); no count of ordinary code gets that far;
+//   - __par_run does not return before the last helper has left the loop.
+// What a helper makes lies in its own heap. Numbers go straight into the list; anything else that a turn
+// leaves in it is written to shared memory and made again by the thread that has the loop (std/prelude_handover.lych).
+//
+// The turns are cut into blocks by their number alone, never by the machine: so a sum of floats, which is
+// added up block by block, is the same on any number of processors, and on one.
+
+// The largest number of blocks.
+const __PAR_BLOCKS = 512
+// Nanoseconds of work that are worth waking a thread for, and that one claim of blocks should take.
+const __PAR_WORTH = 20000
+const __PAR_CLAIM = 3000
+// A helper whose heap has grown beyond this ends after the loop, and its heap with it.
+const __PAR_HEAP = 67108864
+
+// Where the process block has the address of the pool: +0 lock, +8 condition on which helpers sleep, +16 the
+// first loop that takes helpers, +24 helpers, +32 how many of them sleep, +40 grows with each loop,
+// +48 records of helpers that have ended, a list of nodes, +56 a function value that starts more of them,
+// +64 a function value with the code of a helper.
+const __PAR_POOL = 3320
+
+// A loop, in shared memory: +0 the next one of the pool, +8 the next block to be taken, +16 how many
+// there are, +24 turns, +32 turns in a block, +40 blocks for one claim, +48 whether each block is called by
+// itself, +56 the body of the thread that has the loop, +64 that of the helpers, +72 helpers in it,
+// +80 the condition its thread waits on, +88 the first claim that failed, +96 results of helpers,
+// +104 when it began.
+const __PAR_LOOP = 112
+
+// 1 while this thread runs turns: a loop inside them stays on it.
+global __par_in int
+// Three words for the body (first turn, end, block), then the claim at work.
+global __par_at int
+// What a turn of the loops seen last takes, in 1/1024 of a nanosecond: pairs of code and time.
+global __par_costs int
+
+// 0. In the copy of the code for helpers the compiler puts 2147483648 in the place of the call.
+fn __stamp() int { return 0 }
+
+// Called by the body, with the words that __par_block gave it.
+fn __par_word(at int, i int) int {
+	return __ld(at + i * 8)
+}
+
+// The number of turns from lo up to hi.
+fn __par_count(lo int, hi int) int {
+	if hi <= lo { return 0 }
+	return hi - lo
+}
+
+fn __par_size(n int) int {
+	return (n - 1) / __PAR_BLOCKS + 1
+}
+
+// How many blocks n turns have.
+fn __par_blocks(n int) int {
+	if n <= 0 { return 0 }
+	return (n - 1) / __par_size(n) + 1
+}
+
+// The place i * w + j of a list in which each turn i has w places of its own.
+fn __par_place(i int, w int, j int) int {
+	if j < 0 || j >= w { __trap("index ${j} is outside of the ${w} places that a turn of `parallel for` has for itself", "") }
+	return i * w + j
+}
+
+// Calls the body f for the turns from lo to hi, which are in block k. The error, or 0.
+fn __par_block(f int, lo int, hi int, k int) int {
+	at := __par_at
+	__st(at, lo)
+	__st(at + 8, hi)
+	__st(at + 16, k)
+	return __callf(f, at)
+}
+
+// The blocks from b to end of n turns.
+fn __par_span(f int, n int, size int, each int, b int, end int) int {
+	if each == 0 { return __par_block(f, b * size, min(end * size, n), b) }
+	for k in b..end {
+		e := __par_block(f, k * size, min(k * size + size, n), k)
+		if e != 0 { return e }
+	}
+	return 0
+}
+
+// All blocks from b on, on this thread.
+fn __par_rest(f int, n int, each int, b int) ! {
+	if __par_at == 0 { __par_at = __cyc_quiet(32) }
+	size := __par_size(n)
+	e := __par_span(f, n, size, each, b, (n - 1) / size + 1)
+	if e != 0 {
+		text := __as_str(e)
+		__dec(e)
+		fail text
+	}
+}
+
+// A list for n results, whose elements are 0 until they come.
+fn __par_room[T](n int) []T {
+	out := make([]T, 0)
+	p := __addr(out)
+	size := 1
+	if __wide(out) != 0 { size = 8 }
+	__grow(p, size, n)
+	__fill(__ld(p + 16), n * size, 0)
+	__st(p, n)
+	return out
+}
+
+// [f(xs[0]), f(xs[1]), ...], worked out on all processors at the same time. f reads what it likes without a copy and
+// changes nothing that is not its own; the compiler checks that.
+fn parallel_map[T, R](xs []T, f fn(T) R) []R {
+	out := __par_room[R](len(xs))
+	parallel for i, x in xs { out[i] = f(x) }
+	return out
+}
+
+fn __par_alone(n int, f int, each int) ! {
+	if n > 0 { __par_rest(f, n, each, 0)? }
+}
+
+// Runs the n turns of a loop. f is the body, an object of `words` words; code and worker are the
+// addresses of the helpers' copies of the body and of __par_worker, 0 where there are none; with `each` the body wants
+// every block by itself; with `alone` the turns may not run at the same time.
+fn __par_run(n int, f int, words int, code int, worker int, each int, alone int) ! {
+	if n <= 0 { return }
+	size := __par_size(n)
+	blocks := (n - 1) / size + 1
+	if code == 0 || alone != 0 || __par_in != 0 || blocks == 1 {
+		__par_rest(f, n, each, 0)?
+		return
+	}
+	cost := __par_cost(code)
+	begun := __os_nanos()
+	first := 0
+	// Turns that are few may be long, so a loop of them that was never seen asks for help at once.
+	if cost < 0 && n > 64 {
+		__par_first(f, n, size, each)?
+		first = 1
+		cost = (__os_nanos() - begun) * 1024 / size
+	}
+	left := __WORK_UNKNOWN
+	if cost >= 0 { left = __par_time(cost, n - first * size) }
+	if left < 2 * __PAR_WORTH || __par_cpus() == 1 {
+		if first < blocks { __par_rest(f, n, each, first)? }
+		__par_learn(code, (__os_nanos() - begun) * 1024 / n)
+		return
+	}
+	l := __salloc(__PAR_LOOP)
+	__st(l + 8, first)
+	__st(l + 16, blocks)
+	__st(l + 24, n)
+	__st(l + 32, size)
+	__st(l + 40, 1)
+	if cost >= 0 {
+		// Not so many that the last claim keeps the others waiting.
+		some := __PAR_CLAIM / (__par_time(cost, size) + 1)
+		__st(l + 40, max(1, min(some, blocks / (8 * __par_cpus()))))
+	}
+	__st(l + 48, each)
+	__st(l + 56, f)
+	// The same values under the code for helpers. The word before them is a header with a count of 0.
+	twin := __salloc(words * 8 + 8) + 8
+	__copy(twin, f, words * 8)
+	__st(twin, code)
+	__st(l + 64, twin)
+	__st(l + 88, blocks)
+	__st(l + 104, begun)
+	pool := __par_pool(worker)
+	__os_lock(pool)
+	__st(l, __ld(pool + 16))
+	__st(pool + 16, l)
+	__st(pool + 40, __ld(pool + 40) + 1)
+	__os_unlock(pool)
+	__par_call(min(min(blocks - first, __par_cpus()) - 1, left / __PAR_WORTH))
+	__par_in = 1
+	__par_try(l)
+	busy := __os_nanos() - begun
+	__par_leave(pool, l)
+	__par_take(l)
+	__par_in = 0
+	failed := __ld(l + 88)
+	__sfree(twin - 8)
+	__sfree(l)
+	if failed < blocks {
+		// Once more, here, where the error stops the program or goes up as in any loop. The turns before it
+		// are done, and one that runs twice writes the same twice.
+		__par_rest(f, n, each, failed)?
+		return
+	}
+	if __par_done > 0 { __par_learn(code, __par_measured(busy, n)) }
+}
+
+// A time for turns that nobody has measured: long.
+const __WORK_UNKNOWN = 1099511627776
+
+// The first block, to see what it takes. An error in it is the first one of the loop.
+fn __par_first(f int, n int, size int, each int) ! {
+	if __par_at == 0 { __par_at = __cyc_quiet(32) }
+	e := __par_span(f, n, size, each, 0, 1)
+	if e != 0 {
+		text := __as_str(e)
+		__dec(e)
+		fail text
+	}
+}
+
+fn __par_time(cost int, turns int) int {
+	if cost == 0 { return 0 }
+	if turns > 9007199254740992 / cost { return __WORK_UNKNOWN }
+	return cost * turns / 1024
+}
+
+// What the thread that has the loop learned: how long it took and which part of the turns it did itself.
+global __par_done int
+
+fn __par_measured(busy int, n int) int {
+	return min(busy, 1 << 50) * 1024 / max(min(__par_done, n), 1)
+}
+
+fn __par_slot(code int) int {
+	if __par_costs == 0 { __par_costs = __cyc_quiet(1024) }
+	return __par_costs + ((code >> 4) & 63) * 16
+}
+
+// What a turn of the loop with this code took the last time, or -1.
+fn __par_cost(code int) int {
+	at := __par_slot(code)
+	if __ld(at) != code { return -1 }
+	return __ld(at + 8)
+}
+
+fn __par_learn(code int, cost int) {
+	at := __par_slot(code)
+	__st(at, code)
+	__st(at + 8, cost)
+}
+
+// ---- the turns ----
+
+// Takes blocks of loop l until none is left. 1 after an error, of which the claim is in __par_at + 24.
+fn __par_turns(l int) int {
+	f := __ld(l + 56)
+	if __stamp() != 0 { f = __ld(l + 64) }
+	n := __ld(l + 24)
+	size := __ld(l + 32)
+	blocks := __ld(l + 16)
+	step := __ld(l + 40)
+	each := __ld(l + 48)
+	while true {
+		b := __xadd(l + 8, step)
+		if b >= blocks { return 0 }
+		__st(__par_at + 24, b)
+		end := min(b + step, blocks)
+		e := __par_span(f, n, size, each, b, end)
+		if e != 0 {
+			__dec(e)
+			return 1
+		}
+		if __stamp() != 0 {
+			__par_hand(l)
+		} else {
+			__par_done += (end - b) * size
+			if __ld(l + 96) != 0 { __par_take(l) }
+		}
+	}
+	return 0
+}
+
+// The same, where a runtime error in a turn comes back as an error. False after one.
+fn __par_try(l int) bool {
+	if __par_at == 0 { __par_at = __cyc_quiet(32) }
+	__par_done = 0
+	at := __par_at
+	var turns fn(int) int = __par_noted
+	bad := false
+	broken := __try(turns, l)
+	if broken != "" {
+		bad = true
+		__attempt_failed(broken)
+	} else if __ld(at + 24) < 0 {
+		bad = true
+	}
+	if !bad { return true }
+	claim := __ld(at + 24)
+	if claim < 0 { claim = -1 - claim }
+	__st(at + 24, 0)
+	// No further blocks: those before this one are all taken, and whoever has them goes on.
+	__xadd(l + 8, __ld(l + 16))
+	while true {
+		first := __ld(l + 88)
+		if claim >= first || __cas(l + 88, first, claim) == first { break }
+	}
+	return false
+}
+
+// An error that the body gave back leaves -1 - claim behind.
+fn __par_noted(l int) int {
+	__st(__par_at + 24, 0)
+	if __par_turns(l) != 0 { __st(__par_at + 24, -1 - __ld(__par_at + 24)) }
+	return 0
+}
+
+// ---- the pool ----
+
+// How many processors there are, as this thread found them the first time.
+global __par_most int
+fn __par_cpus() int {
+	if __par_most == 0 { __par_most = cpus() }
+	return __par_most
+}
+
+fn __par_pool(worker int) int {
+	p := __proc_block()
+	pool := __ld(p + __PAR_POOL)
+	if pool != 0 { return pool }
+	__os_lock(p)
+	pool = __ld(p + __PAR_POOL)
+	__os_unlock(p)
+	if pool != 0 { return pool }
+	// Outside of the lock, which __salloc takes. When two threads come here at once one block stays unused.
+	pool = __salloc(80)
+	__st(pool + 64, worker)
+	var more fn(int, int) int = __par_more
+	__st(pool + 56, __addr(more))
+	was := __cas(p + __PAR_POOL, 0, pool)
+	if was != 0 {
+		__sfree(pool)
+		return was
+	}
+	return pool
+}
+
+// Sees to it that `want` helpers come: wakes those that sleep and starts what is missing.
+fn __par_call(want int) {
+	if want <= 0 { return }
+	pool := __ld(__proc + __PAR_POOL)
+	__os_lock(pool)
+	asleep := __ld(pool + 32)
+	wake := max(min(want, asleep), 0)
+	__st(pool + 32, asleep - wake)
+	new := min(want - wake, __par_cpus() - 1 - __ld(pool + 24))
+	if new > 0 { __st(pool + 24, __ld(pool + 24) + new) }
+	gone := __ld(pool + 48)
+	__st(pool + 48, 0)
+	__os_unlock(pool)
+	for _ in 0..wake { __os_wake(pool + 8) }
+	while gone != 0 {
+		next := __ld(gone)
+		__thread_free(__ld(gone + 8))
+		__sfree(gone)
+		gone = next
+	}
+	for i in 0..new {
+		if !__par_start(pool) {
+			// The system has no more threads: the loop goes on with those there are.
+			__xadd(pool + 24, i - new)
+			break
+		}
+	}
+}
+
+// What a helper calls through the pool, so that it does not lead to __os_thread itself: this is ordinary code, which
+// makes nothing that outlives it.
+fn __par_more(want int, unused int) int {
+	__par_call(want)
+	return 0
+}
+
+fn __par_start(pool int) bool {
+	__threads = 1
+	t := __salloc(112)
+	// A function value is an object whose first word is the code.
+	__st(t, pool + 64)
+	__st(t + 24, __salloc(__gsize()))
+	__st(t + 32, __types)
+	__st(t + 40, __memcheck & 1)
+	__st(t + 48, __tty)
+	__st(t + 56, __sp0)
+	__st(t + 64, __proc)
+	if __os_thread(t) { return true }
+	__sfree(__ld(t + 24))
+	__sfree(t)
+	return false
+}
+
+// The thread that has loop l waits for the helpers in it.
+fn __par_leave(pool int, l int) {
+	__os_lock(pool)
+	at := pool + 16
+	while __ld(at) != l { at = __ld(at) }
+	__st(at, __ld(l))
+	inside := __ld(l + 72)
+	__os_unlock(pool)
+	if inside == 0 { return }
+	for i in 0..4000 {
+		if __get_shared(l + 72) == 0 { break }
+		__pause()
+		if i & 63 == 0 && __ld(l + 96) != 0 { __par_take(l) }
+	}
+	__os_lock(pool)
+	while __ld(l + 72) != 0 { __os_cond_wait(l + 80, pool) }
+	__os_unlock(pool)
+}
+
+// The first loop of the pool, whose lock is held, that has blocks left, or 0.
+fn __par_find(pool int) int {
+	l := __ld(pool + 16)
+	while l != 0 {
+		if __ld(l + 8) < __ld(l + 16) { return l }
+		l = __ld(l)
+	}
+	return 0
+}
+
+// A helper: a thread that takes blocks of the loops of all other threads.
+fn __par_worker(a int, b int) int {
+	__par_in = 1
+	pool := __ld(__proc + __PAR_POOL)
+	well := true
+	__os_lock(pool)
+	while well && __heap < __PAR_HEAP {
+		l := __par_find(pool)
+		if l == 0 {
+			seen := __ld(pool + 40)
+			__os_unlock(pool)
+			for _ in 0..2000 {
+				if __get_shared(pool + 40) != seen { break }
+				__pause()
+			}
+			__os_lock(pool)
+			if __ld(pool + 40) == seen {
+				__st(pool + 32, __ld(pool + 32) + 1)
+				__os_cond_wait(pool + 8, pool)
+			}
+			continue
+		}
+		__st(l + 72, __ld(l + 72) + 1)
+		// A loop that nobody had measured has shown by now that it is long: one more.
+		more := __ld(l + 40) == 1 && __ld(l + 8) + 1 < __ld(l + 16) && __ld(pool + 24) < __par_cpus() - 1
+		__os_unlock(pool)
+		if more { __call2(__ld(pool + 56), 1, 0) }
+		well = __par_try(l)
+		__pkn = 0
+		__os_lock(pool)
+		__st(l + 72, __ld(l + 72) - 1)
+		if __ld(l + 72) == 0 { __os_wake(l + 80) }
+	}
+	// What a failed turn leaves behind goes with the heap of this thread. A new one comes when it is needed.
+	node := __salloc(16)
+	__st(node, __ld(pool + 48))
+	__st(node + 8, __me)
+	__st(pool + 48, node)
+	__st(pool + 24, __ld(pool + 24) - 1)
+	__os_unlock(pool)
+	__memcheck = 0
+	return 0
+}

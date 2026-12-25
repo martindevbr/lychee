@@ -178,6 +178,7 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			return tree.TS{k: tree.TsForRange(name, slot, lo, hi, hislot, b), pos: pos}
 		}
 		UsForEach(idx, var_name, u, body) { return for_each(c, idx, var_name, u, body, pos) }
+		UsParallel(x) { return parallel(c, x, pos) }
 		UsReturn(ue) {
 			if u := ue {
 				// `return f()` with a fallible f passes the error up, like `return f()?`.

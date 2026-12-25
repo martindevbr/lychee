@@ -1,0 +1,172 @@
+// The second copy of the code that the helpers of a `parallel for` run (std/prelude_parallel.lych).
+//
+// Counts are not atomic. A helper reads objects of the thread that has the loop, and must not count
+// them; those that it makes itself it counts as ever. So each function that a helper can reach is there
+// twice, and in the twin
+//   - __stamp() is 2147483648, which every object made there has in its count: bit 31;
+//   - a retain or a release first looks at that bit, and does nothing where it is clear;
+//   - calls and addresses of functions lead to twins.
+// Ordinary code stays as it is and pays nothing. Machine code of the compiler (stubs) counts nothing and
+// has no twin. The code of the compiler that stops a program (__trap) is the ordinary one: it makes objects that no
+// twin counts, and the helper ends after it.
+//
+// The twins are made before the passes of opt/opt.lych, which then see them as functions like others, and
+// the counting is written out after those passes, since they know IR_RETAIN and IR_RELEASE.
+
+import "../ir"
+import "../lower"
+import "../opt"
+
+const _STAMP = 2147483648
+
+struct _Twins {
+	p Prog
+	// the twin of a function
+	of map[int]int
+	work []int
+	stamp int
+	// functions whose first argument is the header of the object that they make
+	heads []int
+}
+
+// A constant that names a function whose twin is asked for (lower.LI_TWIN).
+fn _asks_twin(i ir.Inst) bool {
+	return i.op == ir.IR_MOV && i.x != 0
+}
+
+// Makes the twins that the program asks for. Without a `parallel for` in it there are none.
+fn twins(p Prog) {
+	t := _Twins{p: p, of: {}, work: [], stamp: p.cx.index["__stamp"] or -1, heads: filter([p.cx.index["__new32"] or -1, p.cx.index["__new48"] or -1], i => i >= 0)}
+	for f in p.funcs[..] {
+		if g := f {
+			for b in g.blocks {
+				for i in b.insts {
+					if !_asks_twin(i) { continue }
+					to := _twin(t, i.x - 1)
+					opt.to_mov(i, 0)
+					i.op = ir.IR_FNADDR
+					i.x = to
+				}
+			}
+		}
+	}
+	if len(t.work) == 0 { return }
+	p.free_twin = _twin(t, p.cx.index["__free"])
+	while len(t.work) > 0 {
+		k := t.work[len(t.work) - 1]
+		remove(t.work, len(t.work) - 1)
+		if f := p.funcs[t.of[k]] {
+			for b in f.blocks {
+				for i in b.insts { _lead(t, i) }
+			}
+		}
+	}
+}
+
+fn _twin(t _Twins, k int) int {
+	if n := t.of[k] { return n }
+	p := t.p
+	f := p.funcs[k] or return k
+	n := len(p.funcs)
+	t.of[k] = n
+	append(p.funcs, opt.op_copy(f))
+	append(p.cx.prog.funcs, p.cx.prog.funcs[k])
+	append(p.cx.names, p.cx.names[k])
+	append(p.cx.live, true)
+	append(p.twins, n)
+	append(t.work, k)
+	return n
+}
+
+fn _lead(t _Twins, i ir.Inst) {
+	if i.op == ir.IR_CALL && i.x >= 0 {
+		if i.x == t.stamp {
+			opt.to_mov(i, _STAMP)
+			return
+		}
+		if contains(t.heads, i.x) {
+			if args := i.args {
+				if !ir.is_reg(args[0]) { args[0] = args[0] | _STAMP }
+			}
+		}
+		i.x = _twin(t, i.x)
+	} else if i.op == ir.IR_FNADDR && i.sub != ir.IF_SYSTEM {
+		i.x = _twin(t, i.x)
+	} else if i.op == ir.IR_STATIC {
+		st := t.p.cx.statics
+		if st.kinds[i.x] == lower.LS_FUNC { i.x = lower.static_func(st, _twin(t, st.nums[i.x])) }
+	}
+}
+
+// Writes out the counting of the twins.
+fn count_twins(p Prog) {
+	for n in p.twins {
+		if f := p.funcs[n] { _count(f, p.free_twin) }
+	}
+}
+
+fn _reg(f ir.Func) int {
+	f.nv += 1
+	return f.nv - 1
+}
+
+fn _count(f ir.Func, free int) {
+	if !any(f.blocks, b => any(b.insts, i => i.op == ir.IR_RETAIN || i.op == ir.IR_RELEASE)) { return }
+	out := []
+	// Where each block begins now, and the new blocks that end as an old one did.
+	starts := make([]int, len(f.blocks))
+	ends := []
+	for k, b in f.blocks {
+		starts[k] = len(out)
+		at := ir.Block{insts: [], depth: b.depth, cold: b.cold}
+		for i in b.insts {
+			if i.op != ir.IR_RETAIN && i.op != ir.IR_RELEASE {
+				append(at.insts, i)
+				continue
+			}
+			if !ir.is_reg(i.a) { continue }
+			some := ir.Block{insts: [], depth: b.depth, cold: b.cold}
+			next := ir.Block{insts: [], depth: b.depth, cold: b.cold}
+			look := at
+			if i.sub == 1 {
+				look = ir.Block{insts: [], depth: b.depth, cold: b.cold}
+				append(at.insts, ir.Inst{op: ir.IR_BR, sub: ir.CC_NE, d: -1, a: i.a, b: 0, x: len(out) + 1, y: -1})
+				append(out, at)
+			}
+			count := _reg(f)
+			// The count alone, with its sign: bit 31.
+			append(look.insts, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_D4, d: count, a: i.a, y: -8})
+			append(look.insts, ir.Inst{op: ir.IR_BR, sub: ir.CC_LT, d: -1, a: ir.reg(count), b: 0, x: len(out) + 1, y: -1})
+			append(out, look)
+			append(out, some)
+			changed := _reg(f)
+			by := 1
+			if i.op == ir.IR_RELEASE { by = -1 }
+			append(some.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: changed, a: ir.reg(count), b: by})
+			append(some.insts, ir.Inst{op: ir.IR_STORE, sub: ir.IS_D4, d: -1, a: i.a, c: ir.reg(changed), y: -8})
+			if i.op == ir.IR_RETAIN {
+				append(some.insts, ir.Inst{op: ir.IR_JMP, d: -1, x: len(out)})
+			} else {
+				left := _reg(f)
+				append(some.insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_AND, d: left, a: ir.reg(changed), b: _STAMP - 1})
+				append(some.insts, ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(left), b: 0, x: len(out), y: len(out) + 1})
+				last := ir.Block{insts: [], depth: b.depth, cold: true}
+				append(last.insts, ir.Inst{op: ir.IR_CALL, d: -1, x: free, y: -1, args: [i.a]})
+				append(last.insts, ir.Inst{op: ir.IR_JMP, d: -1, x: len(out) + 1})
+				append(out, last)
+			}
+			// The branches past the object lead to what follows.
+			if i.sub == 1 { opt.op_last(at).y = len(out) }
+			opt.op_last(look).y = len(out)
+			at = next
+		}
+		append(ends, len(out))
+		append(out, at)
+	}
+	for e in ends {
+		i := opt.op_last(out[e])
+		if i.op == ir.IR_JMP || i.op == ir.IR_BR { i.x = starts[i.x] }
+		if i.op == ir.IR_BR { i.y = starts[i.y] }
+	}
+	f.blocks = out
+}

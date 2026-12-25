@@ -1,0 +1,301 @@
+// `parallel for`: from the loop as written to a function for a block of its turns and a call of
+// __par_run (std/prelude_parallel.lych).
+//
+//     total := 0
+//     parallel for i in lo..hi { total += f(i); out[i] = g(i) }
+//
+// becomes
+//
+//     #lo := lo
+//     #n := __par_count(#lo, hi)
+//     #parts_total := [0, 0, ...]                         one for each block
+//     __par_run(#n, (#at) => {
+//         total := 0
+//         for i in #lo + first(#at)..#lo + end(#at) { total += f(i); out[i] = g(i) }
+//         #parts_total[block(#at)] = total
+//     }, ...)
+//     for #part in #parts_total { total = total + #part }
+//
+// What turns write to outside of themselves is seen here, by name: elements of a list that belong to the turn, `out[i]`
+// or `out[i * w + j]`, and numbers that only grow by `+=` and the like. Whether anything else that they
+// reach is changed, in functions that they call too, is for apart.lych, which looks at the checked program.
+
+import "../syntax"
+import "../tree"
+
+// A body of a loop after the check, for apart.lych.
+struct Turns {
+	// the function made of it
+	name str
+	lists []str
+	// where to report, when the loop stands in the library
+	site int
+	site_file int
+}
+
+// ---- the loop ----
+
+fn _let(name str, value U, pos int) US {
+	return US{k: UsLet(name, none, value), pos: pos}
+}
+
+fn _id(name str, pos int) U {
+	return U{k: UIdent(name), pos: pos}
+}
+
+fn _uses(name str, args []U, pos int) U {
+	return U{k: UCall(name, args), pos: pos}
+}
+
+fn _plus(a U, b U) U {
+	return U{k: UBinary("+", a, b), pos: a.pos}
+}
+
+fn _zero(c Ck, s Sum) U {
+	t := var_type(c, s.name)
+	k := UInt(0)
+	if s.op == "*" { k = UInt(1) }
+	if t == tree.TY_FLOAT {
+		k = UFloat("0.0")
+		if s.op == "*" { k = UFloat("1.0") }
+	}
+	if t == tree.TY_BOOL { k = UBool(false) }
+	return U{k: k, pos: s.pos}
+}
+
+fn _join(op str, a U, b U) U {
+	if op == "min" || op == "max" { return _uses(op, [a, b], a.pos) }
+	return U{k: UBinary(op, a, b), pos: a.pos}
+}
+
+// The statement `parallel for`, whose loop is s.
+fn parallel(c Ck, s US, pos int) tree.TS {
+	ck_push(c)
+	out := []
+	index := ""
+	lo := U{k: UInt(0), pos: pos}
+	names := []
+	head := []
+	body := []
+	match s.k {
+		UsForRange(name, from, to, turns) {
+			index = name
+			names = [name]
+			body = turns
+			append(out, ck_stmt(c, _let("#lo", from, pos)))
+			lo = _id("#lo", pos)
+			append(out, ck_stmt(c, _let("#n", _uses("#par_count", [lo, to], pos), pos)))
+		}
+		UsForEach(idx, name, xs, turns) {
+			index = idx
+			names = [idx, name]
+			body = turns
+			// The list itself when it has a name: the loop may write to its elements.
+			list := xs
+			if _named(xs) == "" || contains(names, _named(xs)) || var_type(c, _named(xs)) < 0 {
+				append(out, ck_stmt(c, _let("#xs", xs, pos)))
+				list = _id("#xs", pos)
+			}
+			t := var_type(c, _named(list))
+			if !tree.tt_is_list(c.tt, t) && t != tree.TY_STR {
+				if t != tree.TY_ERR { error(c, pos, "E012", "`parallel for` goes over a list, a str or a range, got ${show(c, t)}", "for a map: `parallel for k in keys(m) { ... }`") }
+				pop(c)
+				return tree.TS{k: tree.TsBreak, pos: pos}
+			}
+			append(out, ck_stmt(c, _let("#n", _uses("len", [list], pos), pos)))
+			if index == "" { index = "#i" }
+			append(head, _let(name, U{k: UIndex(list, _id(index, pos)), pos: pos}, pos))
+		}
+		else {
+			error(c, pos, "E019", "`parallel` stands before a `for` over a range or a list", "write `parallel for i in 0..n { ... }`")
+			pop(c)
+			return tree.TS{k: tree.TsBreak, pos: pos}
+		}
+	}
+	b := Body{c: c, index: names[0], sums: [], lists: [], own: names[..], looks: true, loops: 0, inside: 0, fails: false}
+	before := len(c.diags)
+	_block(b, body)
+	b.looks = false
+	if len(c.diags) == before { body = _block(b, body) }
+	for x in b.sums {
+		t := "int"
+		if var_type(c, x.name) == tree.TY_FLOAT { t = "float" }
+		if var_type(c, x.name) == tree.TY_BOOL { t = "bool" }
+		append(out, ck_stmt(c, _let("#parts_${x.name}", U{k: UGenCall("__filled", [syntax.TyName(t)], [_uses("#par_blocks", [_id("#n", pos)], pos), _zero(c, x)]), pos: pos}, pos)))
+	}
+	// The function for a block of turns.
+	at := _id("#at", pos)
+	word := (k int) => _uses("#par_word", [at, U{k: UInt(k), pos: pos}], pos)
+	code := [_let("#from", _plus(lo, word(0)), pos), _let("#to", _plus(lo, word(1)), pos)]
+	if len(b.sums) > 0 { append(code, _let("#k", word(2), pos)) }
+	for x in b.sums {
+		start := _zero(c, x)
+		// The value from outside: once more does no harm to these.
+		if x.op != "+" && x.op != "*" { start = _id(x.name, pos) }
+		append(code, _let(x.name, start, pos))
+	}
+	append(head, body...)
+	append(code, US{k: UsForRange(index, _id("#from", pos), _id("#to", pos), head), pos: pos})
+	for x in b.sums {
+		part := U{k: UIndex(_id("#parts_${x.name}", pos), _id("#k", pos)), pos: pos}
+		append(code, US{k: UsAssign(part, _id(x.name, pos)), pos: pos})
+	}
+	held := c.captured[..]
+	c.expect = tree.tt_fn(c.tt, [tree.TY_INT], tree.TY_VOID, true)
+	f := ck_expr(c, U{k: ULambda(["#at"], [none], false, syntax.TyVoid, false, false, code), pos: pos})
+	// The function is gone after the loop: what it captured may change again.
+	c.captured = held
+	if f.ty != tree.TY_ERR && len(c.diags) == before { append(out, _run(c, b, f, pos)) }
+	for x in b.sums {
+		one := _id("#part", pos)
+		all := US{k: UsForEach("", "#part", _id("#parts_${x.name}", pos), [US{k: UsAssign(_id(x.name, pos), _join(x.op, _id(x.name, pos), one)), pos: pos}]), pos: pos}
+		append(out, ck_stmt(c, all))
+	}
+	pop(c)
+	return tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), out, []), pos: pos}
+}
+
+// A call that the compiler itself put into a loop, of a function on ints that gives one.
+fn turn_call(c Ck, name str, us []U, pos int) tree.TE {
+	args := map(us, u => {
+		e := ck_expr(c, u)
+		ck_want(c, e, tree.TY_INT, "number in `parallel for`")
+		return e
+	})
+	return te_call(name, args, tree.TY_INT, pos)
+}
+
+// The call of __par_run for the function f of the turns.
+fn _run(c Ck, b Body, f tree.TE, pos int) tree.TS {
+	tt := c.tt
+	made := c.new_funcs[len(c.new_funcs) - 1]
+	vals := []
+	match f.k {
+		TeClosure(_, _, xs) { vals = xs }
+		else { }
+	}
+	lists := map(b.lists, o => o.name)
+	owned := lists[..]
+	for x in b.sums { append(owned, "#parts_${x.name}") }
+	turns := Turns{name: made.name, lists: owned, site: -1, site_file: 0}
+	if c.redirect_pos >= 0 {
+		turns.site = c.redirect_pos
+		turns.site_file = c.redirect_file
+	}
+	append(c.turns, turns)
+	_set_elements(c, made, lists)
+	alone := te_int(0, pos)
+	names := []
+	if len(vals) > 0 { names = c.new_structs[len(c.new_structs) - 1].fields[1..] }
+	for i, n in names {
+		if !contains(lists, n) { continue }
+		for j, v in vals {
+			if j == i || (j < i && contains(lists, names[j])) { continue }
+			t := v.ty
+			if tree.tt_is_fn(tt, t) {
+				// What a literal captured is in its environment.
+				t = _env_type(c, known_fn(c, v))
+				if t < 0 { continue }
+			}
+			if !_may_hold(c, t, vals[i].ty, []) { continue }
+			meets := te_call("__par_meets", [vals[i], te_at(v.k, tree.TY_INT, pos), te_str(desc(c, t), pos), te_at(tree.TeLayouts(copy_defs(c, t)), tree.TY_STR, pos)], tree.TY_INT, pos)
+			alone = te_at(tree.TeBinary("|", alone, meets), tree.TY_INT, pos)
+		}
+	}
+	code := te_call("__par_code", [te_at(tree.TeFuncRef(made.name), tree.TY_INT, pos)], tree.TY_INT, pos)
+	worker := te_call("__par_code", [te_at(tree.TeFuncRef("__par_worker"), tree.TY_INT, pos)], tree.TY_INT, pos)
+	each := te_int(min(len(b.sums), 1), pos)
+	call := te_call("__par_run", [te_at(tree.TeLocal(lookup(c, "#n")), tree.TY_INT, pos), f, te_int(len(vals) + 1, pos), code, worker, each, alone], tree.TY_VOID, pos)
+	if !b.fails {
+		// Its body gives no error, so neither does the loop.
+		slot := fresh(c)
+		c.slot_types[slot] = tree.TY_STR
+		return tree.TS{k: tree.TsExpr(te_at(tree.TeCatch(call, "", slot, []), tree.TY_VOID, pos)), pos: pos}
+	}
+	if !c.fallible { error(c, pos, "E020", "a turn of this loop passes an error up, and the function around it returns none", "mark its return type with '!', or handle the error in the turn with `catch e { ... }`") }
+	return tree.TS{k: tree.TsExpr(te_at(tree.TeTry(call), tree.TY_VOID, pos)), pos: pos}
+}
+
+// The struct with what the literal `name` captured, as a type; -1 when it captured nothing or is not known.
+fn _env_type(c Ck, name str) int {
+	if !has(c.env_fns, name) { return -1 }
+	env := replace(name, "__lambda", "__env")
+	for s in c.new_structs {
+		if s.name != env { continue }
+		if !has(c.structs, env) {
+			c.structs[env] = len(c.s_fields)
+			append(c.s_fields, s.fields)
+			append(c.s_ftys, s.ftys)
+		}
+		return tree.tt_named(c.tt, env)
+	}
+	return -1
+}
+
+// Whether a value of type t can hold, or be, a list of type list.
+fn _may_hold(c Ck, t int, list int, on []int) bool {
+	if t == list { return true }
+	if contains(on, t) { return false }
+	append(on, t)
+	tt := c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_LIST || k == tree.TYK_OPT { return _may_hold(c, tt.a[t], list, on) }
+	if k == tree.TYK_MAP { return _may_hold(c, tt.b[t], list, on) }
+	if k == tree.TYK_FN { return true }
+	if k != tree.TYK_NAMED { return false }
+	n := tt.name[t]
+	if has(c.structs, n) { return any(c.s_ftys[c.structs[n]], x => _may_hold(c, x, list, on)) }
+	if has(c.enums, n) { return any(c.e_tys[c.enums[n]], xs => any(xs, x => _may_hold(c, x, list, on))) }
+	return false
+}
+
+// `out[i] = v` for references: __par_set, which knows on which thread it is.
+fn _set_elements(c Ck, f tree.TFunc, lists []str) {
+	for s in _statements(f.body) {
+		match s.k {
+			TsAssign(to, v) {
+				match to.k {
+					TeIndex(o, i) {
+						if !contains(lists, turn_list(f, o)) || !tree.tt_counted(c.tt, to.ty) { continue }
+						if _has_functions(c, to.ty, []) { error(c, s.pos, "E019", "a turn cannot hand over a value with a function or a channel in it", "write the values themselves to the list, and make the function after the loop") }
+						s.k = tree.TsExpr(te_call("__par_set", [o, i, v, te_str(desc(c, to.ty), s.pos), te_at(tree.TeLayouts(copy_defs(c, to.ty)), tree.TY_STR, s.pos), ck_here(c, s.pos)], tree.TY_VOID, s.pos))
+					}
+					else { }
+				}
+			}
+			else { }
+		}
+	}
+}
+
+fn _statements(body []tree.TS) []tree.TS {
+	out := []
+	tree.walk(out, body, (all []tree.TS, s) => { append(all, s) }, (all, e) => { })
+	return out
+}
+
+// The name of the variable from outside that an expression in the function of a loop is, or "".
+fn turn_list(f tree.TFunc, e tree.TE) str {
+	match e.k {
+		TeField(o, name, _) {
+			if tree.local(o) == 1 && len(f.params) == 2 && f.params[1] == "__env" { return name }
+			return ""
+		}
+		else { return "" }
+	}
+}
+
+fn _has_functions(c Ck, t int, on []int) bool {
+	if contains(on, t) { return false }
+	append(on, t)
+	tt := c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_FN || k == tree.TYK_CHAN { return true }
+	if k == tree.TYK_LIST || k == tree.TYK_OPT { return _has_functions(c, tt.a[t], on) }
+	if k == tree.TYK_MAP { return _has_functions(c, tt.b[t], on) }
+	if k != tree.TYK_NAMED { return false }
+	n := tt.name[t]
+	if has(c.structs, n) { return any(c.s_ftys[c.structs[n]], x => _has_functions(c, x, on)) }
+	if has(c.enums, n) { return any(c.e_tys[c.enums[n]], xs => any(xs, x => _has_functions(c, x, on))) }
+	return false
+}

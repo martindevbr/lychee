@@ -28,6 +28,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	for i, f in cx.prog.funcs {
 		if _is_code(f.name) { p.funcs[i] = none }
 	}
+	back.twins(p)
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
 	if main >= 0 && !has(cx.statics.funcs, main) { opt.exit_releases(p.funcs, entry, main) }
@@ -41,6 +42,7 @@ fn prepare(cx lower.Cx, lowered []?ir.Func) back.Prog {
 	if o.check.on && !o.check.says && !contains(off, "threads") && cpus() > 1 { o.check.judges = proof.judges(min(cpus() - 1, 4)) }
 	back.plain_judge(p)
 	opt.run_noted(p.funcs, o, p.copies)
+	back.count_twins(p)
 	back.keep(p, [entry], o)
 	// At the end: what comes before knows the calls of the system by their numbers on x86-64.
 	translate(p.funcs, p.keep)

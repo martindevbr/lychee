@@ -61,6 +61,7 @@ enum Usk {
 	UsForRange(str, U, U, []US)
 	// index name or "", element name, collection, body
 	UsForEach(str, str, U, []US)
+	UsParallel(US)
 	UsReturn(?U)
 	UsFail(U)
 	UsBreak
@@ -335,6 +336,7 @@ fn cv_stmt(cv Conv, s syntax.Stmt) US {
 			}
 		}
 		StForRange(n, lo, hi, b) { k = UsForRange(n, cv_expr(cv, lo), cv_expr(cv, hi), cv_block(cv, b)) }
+		StParallel(x) { k = UsParallel(cv_stmt(cv, x)) }
 		StForEach(i, n, e, b) { k = UsForEach(i, n, cv_expr(cv, e), cv_block(cv, b)) }
 		StMatch(e, arms, tail) {
 			out := []

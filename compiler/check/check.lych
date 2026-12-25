@@ -294,6 +294,7 @@ fn program(c Ck, prog Program) CheckOut {
 	append(out.structs, c.new_structs...)
 	append(out.enums, c.new_enums...)
 	wire_kept(c, prog)
+	if len(c.diags) == 0 && len(c.turns) > 0 { apart(c, out) }
 	if len(c.diags) == 0 { beside(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}
 }
@@ -343,6 +344,7 @@ fn stmt_has_return(s syntax.Stmt) bool {
 		StWhile(bind, cond, body) { return has_return(body) }
 		StForRange(n, lo, hi, body) { return has_return(body) }
 		StForEach(i, n, coll, body) { return has_return(body) }
+		StParallel(x) { return stmt_has_return(x) }
 		StMatch(subject, arms, tail) {
 			return any(arms, a => has_return(a.body))
 		}

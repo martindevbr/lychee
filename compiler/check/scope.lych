@@ -155,13 +155,19 @@ fn is_self_name(c Ck, name str) bool {
 
 // ---- generic types ----
 
+fn _from_param(f tree.TE) bool {
+	match f.k {
+		TeLocal(_) | TeField(_, _, _) { return true }
+		else { return false }
+	}
+}
+
 // A call through a parameter bound to a known function becomes a direct call.
 fn direct(c Ck, r tree.TE) tree.TE {
 	match r.k {
 		TeCallValue(f, args) {
-			s := te_local(f)
-			if s >= 0 && has(c.known, s) {
-				target := c.known[s]
+			target := known_fn(c, f)
+			if target != "" && _from_param(f) {
 				out := args[..]
 				if has(c.env_fns, target) { append(out, f) }
 				return te_at(tree.TeCall(target, out), r.ty, r.pos)
@@ -200,6 +206,7 @@ fn stmt_assigns(s syntax.Stmt, name str) bool {
 		StWhile(bind, cond, body) { return assigns(body, name) }
 		StForRange(n, lo, hi, body) { return assigns(body, name) }
 		StForEach(i, n, coll, body) { return assigns(body, name) }
+		StParallel(x) { return stmt_assigns(x, name) }
 		StMatch(subject, arms, tail) {
 			return any(arms, a => assigns(a.body, name))
 		}

@@ -174,7 +174,7 @@ fn __free_items(buf int, n int) {
 	for k in 0..n {
 		q := __ld(buf + k * 8)
 		if q == 0 { continue }
-		if __ldb(q - 1) == 4 && __tid(q) == 0 && __ld(q - 8) & 4294967295 == 1 && __ld(q + 16) == q + 24 {
+		if __ldb(q - 1) == 4 && __tid(q) == 0 && __ld(q - 8) & 4294967295 == 1 + __stamp() && __ld(q + 16) == q + 24 {
 			if quick {
 				l := __free_lists
 				__st(__free_link(q - 8, 4), __ld(l + 32))
@@ -233,7 +233,7 @@ fn __free_parts(p int, t int) {
 					if mask & 1 == 1 {
 						q := __ld(g)
 						if q != 0 {
-							if __tid(q) < 4 || __ld(q - 8) & 4294967295 != 1 {
+							if __tid(q) < 4 || __ld(q - 8) & 4294967295 != 1 + __stamp() {
 								__dec(q)
 							} else if next == 0 {
 								next = q

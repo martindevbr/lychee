@@ -60,7 +60,7 @@ fn __chunk_new(n int) int {
 
 // The heap hands out blocks of 32, 48 and 64 bytes and of the powers of two from 128: size
 // classes 2, 3, 4 and 5 on. A block starts with a header of one word: the reference count (4
-// bytes), the type id (3 bytes) and the class (1 byte). The payload follows it, so a struct
+// bytes; its highest bit marks what a helper of a `parallel for` made), the type id (3 bytes) and the class (1 byte). The payload follows it, so a struct
 // of three fields takes 32 bytes. A static object has class 0. A free block holds the address
 // of the next one of its class in place of the header.
 
@@ -229,7 +229,7 @@ fn __alloc(n int) int {
 
 fn __alloc_as(n int, tid int) int {
 	b := __block_zero(n)
-	__st(b, __ld(b) | (tid << 32) | 1)
+	__st(b, __ld(b) | (tid << 32) | (1 + __stamp()))
 	__live += 1
 	return b + 8
 }
@@ -330,7 +330,7 @@ fn __text(n int) int {
 		if b + 64 > __bump_end { return __text_any(n) }
 		__bump = b + 64
 	}
-	__st(b, 288230376151711745)
+	__st(b, 288230376151711745 + __stamp())
 	__st(b + 8, n)
 	__st(b + 16, 31)
 	__st(b + 24, b + 32)
@@ -343,7 +343,7 @@ fn __text(n int) int {
 fn __text_any(n int) int {
 	if n > __LARGE - 32 { return __mk(n, 1, "", 0) }
 	b := __block(max(n + 25, 41)) & -2
-	__st(b, __ld(b) | 1)
+	__st(b, __ld(b) | (1 + __stamp()))
 	__st(b + 8, n)
 	__st(b + 16, __class_size(__ldb(b + 7)) - 33)
 	__st(b + 24, b + 32)

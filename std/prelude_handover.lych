@@ -1,0 +1,311 @@
+// Core library: what the helpers of a `parallel for` give to the thread that has the loop, and how that thread
+// finds out that it had better run the loop alone.
+//
+// A value on this way is written as __pack does (std/prelude_copies.lych), with a word before each reference:
+//   0  an object that the helper made and that nothing else refers to: its content follows
+//   1  an object that the helper did not make, so one of the thread that has the loop, or a static one: its
+//      address follows, and the value refers to that same object again, as in a loop on one thread
+//   2  an object that has come already: its number follows
+//   3  an object with several references: it gets the next number, and its content follows
+//   4  none
+
+const __HO_NEW = 0
+const __HO_SAME = 1
+const __HO_AGAIN = 2
+const __HO_SHARED = 3
+const __HO_NONE = 4
+
+// Whether a helper made the object. The header is read as it is: its other bits may change meanwhile.
+fn __ho_own(p int) bool {
+	return __ld(p - 8) & 2147483648 != 0
+}
+
+// xs[i] = v for a list of references, in a turn.
+fn __par_set(xs int, i int, v int, d str, defs str, where str) {
+	if i < 0 || i >= __ld(xs) { __trap("index out of bounds", where) }
+	if __stamp() == 0 || __ho_own(xs) {
+		at := __ld(xs + 16) + i * 8
+		old := __ld(at)
+		__inc(v)
+		__st(at, v)
+		__settid(xs, 1)
+		if old != 0 { __dec(old) }
+		return
+	}
+	__pk8(xs)
+	__pk8(i)
+	__pk8(__buf(__addr(d)))
+	__pk8(__buf(__addr(defs)))
+	__pkdefs = __buf(__addr(defs))
+	__ho_pack(v, __buf(__addr(d)), __HoSeen{at: none})
+}
+
+// The objects of a value with several references, and their numbers; most values have none.
+struct __HoSeen {
+	at ?map[int]int
+}
+
+// The number of object v, or -1 after giving it one.
+fn __ho_number(seen __HoSeen, v int) int {
+	at := seen.at or {}
+	n := at[v] or -1
+	if n < 0 { at[v] = len(at) }
+	seen.at = at
+	return n
+}
+
+fn __ho_pack(v int, d int, seen __HoSeen) {
+	c := __ldb(d)
+	if !__dref(d) && c != 70 {
+		__pk8(v)
+		return
+	}
+	if v == 0 {
+		__pk8(__HO_NONE)
+		return
+	}
+	if !__ho_own(v) {
+		__pk8(__HO_SAME)
+		__pk8(v)
+		return
+	}
+	while c == 63 {
+		d += 1
+		c = __ldb(d)
+	}
+	// c or F: turns make neither, or the check of the program has a hole.
+	if c == 99 || c == 70 { __trap("internal: a channel or a function made in a turn of `parallel for`", "") }
+	if __ld(v - 8) & 2147483647 == 1 {
+		__pk8(__HO_NEW)
+	} else {
+		number := __ho_number(seen, v)
+		if number >= 0 {
+			__pk8(__HO_AGAIN)
+			__pk8(number)
+			return
+		}
+		__pk8(__HO_SHARED)
+	}
+	// s: length, bytes
+	n := __ld(v)
+	if c == 115 {
+		__pk8(n)
+		__pkput(__ld(v + 16), n)
+		return
+	}
+	// [: length, elements
+	if c == 91 {
+		__pk8(n)
+		b := __ld(v + 16)
+		if __dsmall(d + 1) {
+			__pkput(b, n)
+		} else if !__dref(d + 1) && __ldb(d + 1) != 70 {
+			__pkput(b, n * 8)
+		} else {
+			for k in 0..n { __ho_pack(__ld(b + k * 8), d + 1, seen) }
+		}
+		return
+	}
+	// {: length, then key and value of each entry in order
+	if c == 123 {
+		__map_compact(v)
+		__pk8(n)
+		for k in 0..n {
+			__ho_pack(__ld(__ld(v + 8) + k * 8), d + 1, seen)
+			__ho_pack(__ld(__ld(v + 16) + k * 8), d + 2, seen)
+		}
+		return
+	}
+	// @: the fields of a struct; the tag, then the fields, of an enum
+	p := __dlook(d)
+	f := __dfields(p)
+	i := 0
+	stop := 10
+	if __ldb(p) == 69 {
+		__pk8(n)
+		f = __dvariant(f, n)
+		i = 1
+		stop = 124
+	}
+	while __ldb(f) != stop {
+		__ho_pack(__ld(v + i * 8), f, seen)
+		f = __dend(f) + 1
+		i += 1
+	}
+}
+
+// Leaves what the last blocks made at the loop.
+fn __par_hand(l int) {
+	if __pkn == 0 { return }
+	node := __salloc(16 + __pkn)
+	__st(node + 8, __pkn)
+	__copy(node + 16, __pkb, __pkn)
+	__pkn = 0
+	while true {
+		first := __ld(l + 96)
+		__st(node, first)
+		if __cas(l + 96, first, node) == first { return }
+	}
+}
+
+// Puts what helpers have left at loop l where it belongs.
+fn __par_take(l int) {
+	node := __xchg(l + 96, 0)
+	while node != 0 {
+		__upc = node + 16
+		end := __upc + __ld(node + 8)
+		while __upc < end {
+			xs := __un8()
+			at := __ld(xs + 16) + __un8() * 8
+			d := __un8()
+			__pkdefs = __un8()
+			var seen []int = []
+			v := __ho_unpack(d, seen)
+			old := __ld(at)
+			__st(at, v)
+			__settid(xs, 1)
+			if old != 0 { __dec(old) }
+		}
+		next := __ld(node)
+		__sfree(node)
+		node = next
+	}
+}
+
+// Builds the value at __upc in the heap of this thread. The result holds one reference.
+fn __ho_unpack(d int, seen []int) int {
+	c := __ldb(d)
+	if !__dref(d) && c != 70 { return __un8() }
+	kind := __un8()
+	if kind == __HO_NONE { return 0 }
+	if kind == __HO_SAME || kind == __HO_AGAIN {
+		v := __un8()
+		if kind == __HO_AGAIN { v = seen[v] }
+		__inc(v)
+		return v
+	}
+	while c == 63 {
+		d += 1
+		c = __ldb(d)
+	}
+	n := 0
+	if c != 64 { n = __un8() }
+	if c == 115 || (c == 91 && __dsmall(d + 1)) {
+		p := __mk(n, 1, "", 0)
+		if kind == __HO_SHARED { append(seen, p) }
+		__copy(p + 24, __upc, n)
+		__upc += n
+		return p
+	}
+	if c == 91 {
+		if !__dref(d + 1) && __ldb(d + 1) != 70 {
+			p := __mk(n, 8, "", 0)
+			if kind == __HO_SHARED { append(seen, p) }
+			__copy(p + 24, __upc, n * 8)
+			__upc += n * 8
+			return p
+		}
+		p := __mk(n, 8, "", 1)
+		if kind == __HO_SHARED { append(seen, p) }
+		for k in 0..n { __st(p + 24 + k * 8, __ho_unpack(d + 1, seen)) }
+		return p
+	}
+	if c == 123 {
+		text := 0
+		if __ldb(d + 1) == 115 { text = 1 }
+		refs := 0
+		if __dref(d + 2) || __ldb(d + 2) == 70 { refs = 1 }
+		m := __map_new(text, refs)
+		if kind == __HO_SHARED { append(seen, m) }
+		for k in 0..n {
+			key := __ho_unpack(d + 1, seen)
+			val := __ho_unpack(d + 2, seen)
+			__map_set(m, key, val)
+			if text == 1 { __dec(key) }
+			if refs == 1 { __dec(val) }
+		}
+		return m
+	}
+	p := __dlook(d)
+	f := __dfields(p)
+	i := 0
+	stop := 10
+	tag := 0
+	if __ldb(p) == 69 {
+		tag = __un8()
+		f = __dvariant(f, tag)
+		i = 1
+		stop = 124
+	}
+	count := i
+	q := f
+	while __ldb(q) != stop {
+		q = __dend(q) + 1
+		count += 1
+	}
+	o := __alloc_as(count * 8, __dtid(p))
+	if kind == __HO_SHARED { append(seen, o) }
+	if i == 1 { __st(o, tag) }
+	while __ldb(f) != stop {
+		__st(o + i * 8, __ho_unpack(f, seen))
+		f = __dend(f) + 1
+		i += 1
+	}
+	return o
+}
+
+// ---- the list written to under another name ----
+
+global __ho_steps int
+
+// 1 when the list xs, which turns write to, is also v or somewhere inside of v, which they read; and when
+// v is so large or so deep that looking costs too much. Such a loop runs on one thread, as if `parallel` were not
+// there. The compiler asks only for a v whose type can hold such a list.
+fn __par_meets(xs int, v int, d str, defs str) int {
+	__pkdefs = __buf(__addr(defs))
+	__ho_steps = 100000 + 4 * __ld(xs)
+	return __ho_meets(xs, v, __buf(__addr(d)), 0)
+}
+
+fn __ho_meets(xs int, v int, d int, deep int) int {
+	if v == xs { return 1 }
+	c := __ldb(d)
+	if v == 0 || c == 115 || c == 99 || !__dref(d) && c != 70 { return 0 }
+	__ho_steps -= 1
+	// What a function value holds has no description here.
+	if __ho_steps < 0 || deep > 200 || (c == 70 && __ld(v - 8) >> 32 != 0) { return 1 }
+	if c == 63 { return __ho_meets(xs, v, d + 1, deep) }
+	if c == 91 {
+		if !__dref(d + 1) && __ldb(d + 1) != 70 || __ldb(d + 1) == 115 { return 0 }
+		b := __ld(v + 16)
+		for k in 0..__ld(v) {
+			if __ho_meets(xs, __ld(b + k * 8), d + 1, deep + 1) != 0 { return 1 }
+		}
+		return 0
+	}
+	if c == 123 {
+		// Holes are 0.
+		if __ld(v + 56) == 0 { return 0 }
+		b := __ld(v + 16)
+		for k in 0..__ld(v + 64) {
+			if __ho_meets(xs, __ld(b + k * 8), d + 2, deep + 1) != 0 { return 1 }
+		}
+		return 0
+	}
+	if c != 64 { return 0 }
+	p := __dlook(d)
+	f := __dfields(p)
+	i := 0
+	stop := 10
+	if __ldb(p) == 69 {
+		f = __dvariant(f, __ld(v))
+		i = 1
+		stop = 124
+	}
+	while __ldb(f) != stop {
+		if __ho_meets(xs, __ld(v + i * 8), f, deep + 1) != 0 { return 1 }
+		f = __dend(f) + 1
+		i += 1
+	}
+	return 0
+}

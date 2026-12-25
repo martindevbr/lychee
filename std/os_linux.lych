@@ -183,6 +183,13 @@ fn __os_ticks() int {
 	return __ld(ts) * 1000 + __ld(ts + 8) / 1000000
 }
 
+// Nanoseconds on the same clock.
+fn __os_nanos() int {
+	ts := __scratch()
+	__syscall(228, 1, ts, 0, 0, 0, 0)
+	return __ld(ts) * 1000000000 + __ld(ts + 8)
+}
+
 // Seconds since 1970-01-01 UTC.
 fn __os_unix_time() int {
 	ts := __scratch()

@@ -1,0 +1,610 @@
+// Whether the turns of a `parallel for` may run at the same time: nothing that one turn changes may be seen by
+// another. parallel_body.lych has looked at the loop as it is written; here the checked program is followed
+// through every function that a turn can call.
+//
+// Values are followed by where they come from. An origin is a bit: for a function, two for each parameter, the
+// object itself and what can be reached from it; for a turn, one for each variable from outside, whatever is
+// taken from it. Each local has the origins of the object it names (`self`, which flows from value to
+// variable) and of what hangs on it (`deep`, shared by all locals whose objects can hang on each other). The order
+// of statements does not count, so a local has every origin that it has anywhere. For a function that gives a
+// summary: which origins it changes, which ones its result has, and what it stores where. A turn is wrong when
+// something it changes has an origin.
+//
+// Functions of the library that work on raw memory cannot be followed. They stand in two lists: those that
+// only read their arguments, and those that change the first one alone. Any other that touches raw memory, a
+// global or the system is refused, and so is a function value that nobody can name here. What is not known to
+// be right counts as wrong.
+
+import "../tree"
+
+// Read their arguments. The result is new; what hangs on it may hang on the arguments too.
+const _READS = "
+query_get html_escape http_json url_decode url_encode query_parse query_text url_parse url_text
+same_text hmac_sha256 hmac_sha384 hmac_sha512 hkdf_extract hkdf_expand password_check
+sha256 sha256_hex sha384 sha512 fnv1a hex_encode hex_decode base64_encode base64_decode base64url_encode base64url_decode
+json_parse json_text json_quote json_get json_encode json_decode form_decode csv_parse csv_text
+template_render template_render_list escape_attr escape_js safe_url
+regex_compile regex_match regex_find regex_find_all regex_replace regex_split
+gzip gunzip gunzip_max zlib_compress zlib_decompress deflate inflate
+read_file file_exists file_size file_time is_dir list_dir full_path current_dir
+time_ms unix_time unix_ms sleep env args os_name cpus
+zone_fixed zone_offset zone_date zone_unix zone_times
+dec_parse dec_text dec_fmt dec_group dec_round dec_add dec_sub dec_mul dec_div dec_neg dec_abs dec_pow dec_sign dec_cmp dec_less
+dec_sum dec_float dec_of_units dec_units dec_split
+wrapping_add wrapping_sub wrapping_mul parse_float parse_int floor ceil round fmt repeat pad_left pad_right
+bytes chr find find_from starts_with ends_with split join lines is_digit is_digits is_letter is_space trim replace lower upper
+float_bits float_from_bits is_nan is_inf exp expm1 ln log2 log10 pow hypot cbrt
+gcd lcm mod ipow isqrt mul_mod pow_mod inv_mod is_prime choose sin cos tan atan atan2 asin acos sinh cosh tanh
+__as_float __astr __bstr __btoa __cat3 __cat7 __clip __concat
+__eq __f2i __filled __float_bits __ftoa __has_text __i2f __itoa __json_dec __json_enc __json_put_json
+__json_schema __json_value __list_has __map_has __map_keys __map_new __map_of
+__mk __par_room __show __sqrt __strcmp __streq __subslice __subslicer __substr __take_bytes __take_str __texts
+__trap __wadd __wmul __wsub __rotl32 __ld __ldb __addr __id __tid __wide __ints
+__found_int __found_float __found_as_float __found_bool __found_byte
+__par_word __par_count __par_size __par_blocks __par_place __par_code __attempt_failed
+dot sum mean
+"
+
+// Change their first argument, which takes in the others. A result is that argument or what hung on it.
+const _CHANGES = "
+__append1 __append8 __append_all __appendr __put1 __put8 __putm __putr __pushs push
+__del1 __del8 __delr __remove __remove1 __remove8 __remover __pop1 __pop8 __popr pop
+__map_set __map_del sort_ints sort_strs sort_by __sort_by __msort __sort_lists
+"
+
+// Give what hangs on their first argument.
+const _TAKES = "__map_get __map_slot"
+
+struct Flow {
+	self int
+	deep int
+	// locals whose objects this value is, or hangs on, or that hang on it
+	roots []int
+}
+
+struct Effects {
+	// what is known so far
+	changes int
+	self int
+	deep int
+	// for each parameter, the origins that end up behind it
+	takes []int
+	// why it cannot run on several threads, or ""
+	bad str
+}
+
+struct Apart {
+	c Ck
+	out tree.TProg
+	index map[str]int
+	lists map[str]int
+	of map[int]Effects
+	// functions in the order they were met
+	order []int
+	more bool
+	// the function looked at
+	f tree.TFunc
+	now Effects
+	self []int
+	deep []int
+	// the local that stands for all whose objects hang on each other
+	head []int
+	// for the function of a loop: the names from outside, by bit, and the lists whose elements a turn owns
+	turn bool
+	names []str
+	owned []str
+	at Turns
+}
+
+const _READ = 1
+const _CHANGE = 2
+const _TAKE = 3
+
+fn apart(c Ck, out tree.TProg) {
+	a := Apart{c: c, out: out, index: {}, lists: {}, of: {}, order: [], f: out.funcs[0], now: _nothing(0), self: [], deep: [], head: [], names: [], owned: [], at: c.turns[0]}
+	for i, f in out.funcs { a.index[f.name] = i }
+	for k, list in [_READS, _CHANGES, _TAKES] {
+		for n in split(replace(list, "\n", " "), " ") { a.lists[n] = k + 1 }
+	}
+	for t in c.turns {
+		i := a.index[t.name] or continue
+		// Until nothing new is learned about the functions that it reaches.
+		a.more = true
+		while a.more {
+			a.more = false
+			_turn(a, t, out.funcs[i], false)
+			k := 0
+			while k < len(a.order) {
+				_function(a, a.order[k])
+				k += 1
+			}
+		}
+		_turn(a, t, out.funcs[i], true)
+	}
+}
+
+fn _nothing(params int) Effects {
+	return Effects{takes: make([]int, params), bad: ""}
+}
+
+fn _start(a Apart, f tree.TFunc) {
+	n := max(f.nslots, len(f.slot_types))
+	a.f = f
+	a.self = make([]int, n)
+	a.deep = make([]int, n)
+	a.head = make([]int, n)
+	for i in 0..n { a.head[i] = i }
+}
+
+fn _bit(k int) int {
+	return 1 << min(k, 61)
+}
+
+fn _function(a Apart, i int) {
+	f := a.out.funcs[i]
+	a.turn = false
+	_start(a, f)
+	a.now = _nothing(len(f.params))
+	for k in 0..len(f.params) {
+		a.self[k] = _bit(2 * k)
+		a.deep[k] = _bit(2 * k + 1)
+	}
+	_settle(a)
+	now := a.now
+	for k in 0..len(f.params) { now.takes[k] = _deep(a, k) & (-1 ^ (_bit(2 * k) | _bit(2 * k + 1))) }
+	old := a.of[i]
+	if old != now {
+		a.of[i] = now
+		a.more = true
+	}
+}
+
+// The body again and again until no local gets another origin.
+fn _settle(a Apart) {
+	while true {
+		self := a.self[..]
+		deep := a.deep[..]
+		head := a.head[..]
+		_walk(a, a.f.body)
+		if self == a.self && deep == a.deep && head == a.head { return }
+	}
+}
+
+fn _turn(a Apart, t Turns, f tree.TFunc, says bool) {
+	a.turn = true
+	a.at = t
+	a.owned = t.lists
+	a.names = []
+	_start(a, f)
+	a.now = _nothing(len(f.params))
+	if !says {
+		a.at = Turns{name: "", lists: t.lists, site: -2}
+	}
+	_settle(a)
+	if says { return }
+}
+
+// ---- errors ----
+
+fn _refuse(a Apart, why str, fix str, pos int) {
+	if !a.turn {
+		if a.now.bad == "" { a.now.bad = why }
+		return
+	}
+	if a.at.site == -2 { return }
+	c := a.c
+	c.file = a.f.file
+	c.redirect_pos = -1
+	if a.at.site >= 0 {
+		c.file = a.at.site_file
+		pos = a.at.site
+	}
+	for d in c.diags {
+		if d.line == tree.pos_line(pos) && d.col == tree.pos_col(pos) { return }
+	}
+	error(c, pos, "E019", "the turns of `parallel for` run at the same time, and this ${why}", fix)
+}
+
+// Something with these origins is changed.
+fn _changed(a Apart, bits int, pos int, by str) {
+	a.now.changes = a.now.changes | bits
+	if !a.turn || bits == 0 { return }
+	for k, n in a.names {
+		if bits & _bit(k) == 0 { continue }
+		shown := "'${n}'"
+		if starts_with(n, "#") { shown = "the list that the loop goes over" }
+		if n == "f" && a.at.site >= 0 { shown = "a value that the function captured" }
+		_refuse(a, "${by}changes ${shown}, which all of them see", "let each turn make its own value and leave it at `out[i] = value`; put the parts together after the loop", pos)
+		return
+	}
+}
+
+// ---- locals ----
+
+fn _head(a Apart, s int) int {
+	while a.head[s] != s { s = a.head[s] }
+	return s
+}
+
+fn _deep(a Apart, s int) int {
+	return a.deep[_head(a, s)]
+}
+
+fn _tie(a Apart, x int, y int) {
+	p := _head(a, x)
+	q := _head(a, y)
+	if p == q { return }
+	low := min(p, q)
+	high := max(p, q)
+	a.head[high] = low
+	a.deep[low] = a.deep[low] | a.deep[high]
+}
+
+// A value that can be changed, or on which one hangs.
+fn _matters(a Apart, t int) bool {
+	tt := a.c.tt
+	k := tt.kind[t]
+	if k == tree.TYK_OPT { return _matters(a, tt.a[t]) }
+	return k != tree.TYK_BASE
+}
+
+fn _none() Flow {
+	return Flow{roots: []}
+}
+
+fn _both(x Flow, y Flow) Flow {
+	roots := x.roots[..]
+	append(roots, y.roots...)
+	return Flow{self: x.self | y.self, deep: x.deep | y.deep, roots: roots}
+}
+
+// What is taken out of a value, and a new object around it.
+fn _inside(v Flow) Flow {
+	return Flow{self: v.deep, deep: v.deep, roots: v.roots}
+}
+
+fn _around(v Flow) Flow {
+	return Flow{self: 0, deep: v.self | v.deep, roots: v.roots}
+}
+
+fn _gives(a Apart, slot int, v Flow) {
+	if slot < 0 || slot >= len(a.self) { return }
+	if !_matters(a, a.f.slot_types[slot]) { return }
+	a.self[slot] = a.self[slot] | v.self
+	for r in v.roots { _tie(a, slot, r) }
+	h := _head(a, slot)
+	a.deep[h] = a.deep[h] | v.deep
+}
+
+// v is stored in something that hangs together with `into`.
+fn _store(a Apart, into Flow, v Flow) {
+	for r in into.roots {
+		for q in v.roots { _tie(a, r, q) }
+		h := _head(a, r)
+		a.deep[h] = a.deep[h] | v.self | v.deep
+	}
+}
+
+// ---- statements ----
+
+fn _walk(a Apart, body []tree.TS) {
+	for s in body { _statement(a, s) }
+}
+
+fn _statement(a Apart, s tree.TS) {
+	match s.k {
+		TsLet(_, e, slot) { _gives(a, slot, _flow(a, e)) }
+		TsAssign(to, e) {
+			v := _flow(a, e)
+			if !_matters(a, e.ty) { v = _none() }
+			_assign(a, to, v, s.pos)
+		}
+		TsIf(x, p, q) {
+			_flow(a, x)
+			_walk(a, p)
+			_walk(a, q)
+		}
+		TsIfLet(_, slot, x, p, q) {
+			_gives(a, slot, _flow(a, x))
+			_walk(a, p)
+			_walk(a, q)
+		}
+		TsWhile(x, p) {
+			_flow(a, x)
+			_walk(a, p)
+		}
+		TsForRange(_, _, lo, hi, _, p) {
+			_flow(a, lo)
+			_flow(a, hi)
+			_walk(a, p)
+		}
+		TsForEach(_, _, x, slots, p) {
+			v := _flow(a, x)
+			_gives(a, slots[2], v)
+			_gives(a, slots[1], _inside(v))
+			_walk(a, p)
+		}
+		TsReturn(r) {
+			if e := r {
+				v := _flow(a, e)
+				if !_matters(a, e.ty) { return }
+				a.now.self = a.now.self | v.self
+				a.now.deep = a.now.deep | v.deep
+				for r in v.roots { a.now.deep = a.now.deep | _deep(a, r) }
+			}
+		}
+		TsFail(e) { _flow(a, e) }
+		TsBreak { }
+		TsContinue { }
+		TsExpr(e) { _flow(a, e) }
+		TsMatch(x, arms, _, els, slot) {
+			v := _flow(a, x)
+			_gives(a, slot, v)
+			for arm in arms {
+				for q in arm.slots { _gives(a, q, _inside(v)) }
+				_walk(a, arm.body)
+			}
+			_walk(a, els)
+		}
+	}
+}
+
+fn _assign(a Apart, to tree.TE, v Flow, pos int) {
+	match to.k {
+		TeLocal(slot) { _gives(a, slot, v) }
+		TeField(o, _, _) {
+			x := _flow(a, o)
+			_changed(a, x.self, pos, "")
+			_store(a, x, v)
+		}
+		TeIndex(o, i) {
+			_flow(a, i)
+			// The turn's own element: parallel_body.lych has looked at the place.
+			if a.turn && contains(a.owned, turn_list(a.f, o)) { return }
+			x := _flow(a, o)
+			_changed(a, x.self, pos, "")
+			_store(a, x, v)
+		}
+		TeGlobal(_) { _refuse(a, "uses a variable of the library", "do that before or after the loop", pos) }
+		else { _flow(a, to) }
+	}
+}
+
+// ---- expressions ----
+
+fn _all_flows(a Apart, xs []tree.TE) []Flow {
+	return map(xs, x => {
+		v := _flow(a, x)
+		if !_matters(a, x.ty) && x.ty != tree.TY_INT { return _none() }
+		return v
+	})
+}
+
+fn _merged(xs []Flow) Flow {
+	v := _none()
+	for x in xs { v = _both(v, x) }
+	return v
+}
+
+fn _flow(a Apart, e tree.TE) Flow {
+	match e.k {
+		TeLocal(s) {
+			if s >= len(a.self) || !_matters(a, a.f.slot_types[s]) { return _none() }
+			return Flow{self: a.self[s], deep: _deep(a, s), roots: [s]}
+		}
+		TeGlobal(_) {
+			_refuse(a, "uses a variable of the library", "do that before or after the loop", e.pos)
+			return _none()
+		}
+		TeField(o, _, _) {
+			if a.turn {
+				name := turn_list(a.f, o)
+				outer := turn_list(a.f, e)
+				if outer != "" {
+					if !contains(a.names, outer) { append(a.names, outer) }
+					bit := 0
+					for k, n in a.names {
+						if n == outer { bit = _bit(k) }
+					}
+					return Flow{self: bit, deep: bit, roots: []}
+				}
+			}
+			return _inside(_flow(a, o))
+		}
+		TeIndex(o, i) {
+			_flow(a, i)
+			return _inside(_flow(a, o))
+		}
+		TeCall(name, args) { return _flow_call(a, name, args, e) }
+		TeCallValue(f, args) {
+			_flow(a, f)
+			vs := _all_flows(a, args)
+			match f.k {
+				TeFuncRef(n) { return _flow_call(a, n, args, e) }
+				TeClosure(n, _, _) {
+					all := args[..]
+					append(all, f)
+					return _flow_call(a, n, all, e)
+				}
+				else { _refuse(a, "calls a function value, which could be any function", "call the function by its name, or let the function around the loop have a type parameter, as parallel_map has: then the compiler knows which one it is", e.pos) }
+			}
+			return _inside(_merged(vs))
+		}
+		TeStruct(_, _, _, xs) { return _around(_merged(_all_flows(a, xs))) }
+		TeList(xs) { return _around(_merged(_all_flows(a, xs))) }
+		TeEnum(_, xs) { return _around(_merged(_all_flows(a, xs))) }
+		TeClosure(_, _, xs) { return _around(_merged(_all_flows(a, xs))) }
+		TeUnary(_, x) {
+			_flow(a, x)
+			return _none()
+		}
+		TeBinary(_, x, y) {
+			_flow(a, x)
+			_flow(a, y)
+			return _none()
+		}
+		TeTry(x) { return _flow(a, x) }
+		TeCast(x) { return _flow(a, x) }
+		TeLen(x) {
+			_flow(a, x)
+			return _none()
+		}
+		TeDataPtr(x) {
+			_refuse(a, "gives an address to a function that is not Lychee", "call it before or after the loop", e.pos)
+			return _none()
+		}
+		TeCatch(x, _, _, body) {
+			v := _flow(a, x)
+			_walk(a, body)
+			if len(body) > 0 {
+				match body[len(body) - 1].k {
+					TsExpr(y) { v = _both(v, _flow(a, y)) }
+					else { }
+				}
+			}
+			return v
+		}
+		TeOr(x, y, _) { return _both(_flow(a, x), _flow(a, y)) }
+		TeMapOr(x, y) { return _both(_flow(a, x), _flow(a, y)) }
+		TeLeave(s) {
+			_statement(a, s)
+			return _none()
+		}
+		else { return _none() }
+	}
+}
+
+// ---- calls ----
+
+fn _base(n str) str {
+	for i, ch in n {
+		if (ch == '[' || ch == '(') && i > 0 { return n[..i] }
+	}
+	return n
+}
+
+fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
+	vs := _all_flows(a, args)
+	i := a.index[name] or -1
+	base := _base(name)
+	if name == "__par_set" {
+		// `out[i] = v`: the place has been looked at, and the value goes over as a copy.
+		if a.turn && contains(a.owned, turn_list(a.f, args[0])) { return _none() }
+		_changed(a, vs[0].self, e.pos, "")
+		_store(a, vs[0], vs[2])
+		return _none()
+	}
+	if name == "__par_run" {
+		// A loop in a turn: its own turns are looked at by themselves, and here as a call.
+		match args[1].k {
+			TeClosure(n, _, _) { return _flow_call(a, n, [args[0], args[1]], e) }
+			TeFuncRef(n) { return _flow_call(a, n, [args[0]], e) }
+			else { return _none() }
+		}
+	}
+	kind := 0
+	if i < 0 || a.out.trusted[a.out.funcs[i].file] { kind = a.lists[base] or 0 }
+	if i < 0 && kind == 0 && starts_with(base, "__par_meets") { kind = _READ }
+	if kind != 0 {
+		if i >= 0 { _calls_back(a, i, args, vs, e) }
+		all := _merged(vs)
+		if kind == _READ { return _around(all) }
+		if kind == _TAKE { return _inside(vs[0]) }
+		_changed(a, vs[0].self, e.pos, "")
+		_store(a, vs[0], _merged(vs[1..]))
+		return _both(vs[0], _inside(all))
+	}
+	if i < 0 || a.out.funcs[i].is_ext {
+		_refuse(a, _reason(name), _fix(name), e.pos)
+		return _merged(vs)
+	}
+	known := _effects(a, i)
+	if known.bad != "" { _refuse(a, _through(a, i, known.bad), _fix(base), e.pos) }
+	_apply(a, known, vs, e, _by(a, i))
+	return Flow{self: _origins(known.self, vs), deep: _origins(known.deep, vs), roots: _merged(vs).roots}
+}
+
+fn _effects(a Apart, i int) Effects {
+	if known := a.of[i] { return known }
+	known := _nothing(len(a.out.funcs[i].params))
+	a.of[i] = known
+	append(a.order, i)
+	a.more = true
+	return known
+}
+
+// Origins of a function in terms of the arguments of a call.
+fn _origins(bits int, vs []Flow) int {
+	out := 0
+	for k, v in vs {
+		if bits & _bit(2 * k) != 0 { out = out | v.self }
+		if bits & _bit(2 * k + 1) != 0 { out = out | v.deep }
+	}
+	return out
+}
+
+fn _apply(a Apart, known Effects, vs []Flow, e tree.TE, by str) {
+	_changed(a, _origins(known.changes, vs), e.pos, by)
+	for k, bits in known.takes {
+		if k >= len(vs) || bits == 0 { continue }
+		for j in 0..len(vs) {
+			if bits & (_bit(2 * j) | _bit(2 * j + 1)) != 0 { _store(a, vs[k], vs[j]) }
+		}
+	}
+}
+
+// A listed function that calls functions of the program, such as the key of sort_by: with anything
+// that hangs on its arguments.
+fn _calls_back(a Apart, i int, args []tree.TE, vs []Flow, e tree.TE) {
+	f := a.out.funcs[i]
+	tt := a.c.tt
+	if !any(f.ptys, t => tree.tt_is_fn(tt, t)) { return }
+	names := []
+	tree.walk(names, f.body, (all []str, s) => { }, (all, x) => {
+		match x.k {
+			TeCall(n, _) { append(all, n) }
+			TeCallValue(_, _) { append(all, "") }
+			else { }
+		}
+	})
+	all := _inside(_merged(vs))
+	for n in names {
+		if n == "" {
+			_refuse(a, "calls a function value, which could be any function", "call the function by its name", e.pos)
+			continue
+		}
+		k := a.index[n] or continue
+		if a.out.trusted[a.out.funcs[k].file] && !starts_with(n, "__lambda") { continue }
+		known := _effects(a, k)
+		if known.bad != "" { _refuse(a, _through(a, k, known.bad), "", e.pos) }
+		given := map(a.out.funcs[k].params, p => all)
+		_apply(a, known, given, e, _by(a, k))
+	}
+}
+
+fn _by(a Apart, i int) str {
+	n := a.out.funcs[i].name
+	if starts_with(n, "__") { return "" }
+	return "calls ${plain(_base(n))}, which "
+}
+
+fn _through(a Apart, i int, why str) str {
+	n := plain(_base(a.out.funcs[i].name))
+	if starts_with(n, "__") || starts_with(why, "prints") || starts_with(why, "sends") { return why }
+	if a.out.trusted[a.out.funcs[i].file] { return "calls ${n}, which only one thread at a time may do" }
+	return "calls ${n}, which ${why}"
+}
+
+fn _reason(name str) str {
+	n := plain(_base(name))
+	if starts_with(n, "__") { return "works on memory that all threads share" }
+	return "calls ${n}, which is not Lychee"
+}
+
+fn _fix(name str) str {
+	if name == "print" || name == "println" || name == "eprintln" || starts_with(name, "__print") || starts_with(name, "__eprint") { return "the lines would come in any order: collect them, `lines[i] = text`, and print after the loop" }
+	if starts_with(name, "__chan") || starts_with(name, "__sel") || starts_with(name, "__spawn") || name == "__wait" { return "leave the results at `out[i]` and send them after the loop" }
+	if starts_with(name, "random") { return "draw the numbers before the loop, or work them out of `i` in the turn" }
+	if starts_with(name, "write_") || starts_with(name, "append_file") { return "leave the content at `out[i]` and write the files after the loop" }
+	return "do that before or after the loop, and give the turns what they need as values"
+}

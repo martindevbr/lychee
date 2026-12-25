@@ -1,0 +1,402 @@
+// The body of a `parallel for` as written: which numbers from outside its turns add to, which elements of lists
+// they own, and errors for what turns that run at the same time cannot do. parallel.lych makes the call of it.
+
+import "../tree"
+
+// A number from outside that the turns add to, and the operator that puts two parts together.
+struct Sum {
+	name str
+	op str
+	pos int
+}
+
+// A list from outside of which each turn writes its own elements: `out[i]`, or `out[i * width + j]`.
+struct Own {
+	name str
+	width ?U
+	pos int
+}
+
+struct Body {
+	c Ck
+	// the variable that counts the turns, "" when the loop has none
+	index str
+	sums []Sum
+	lists []Own
+	// names that a turn made itself, the innermost last
+	own []str
+	// the first way through only collects sums and lists
+	looks bool
+	// loops and function literals around the place, in the body
+	loops int
+	inside int
+	// a turn can pass an error up
+	fails bool
+}
+
+fn _outer(b Body, name str) bool {
+	return !contains(b.own, name) && var_type(b.c, name) >= 0
+}
+
+fn _named(u U) str {
+	match u.k {
+		UIdent(n) { return n }
+		else { return "" }
+	}
+}
+
+fn _sum_of(b Body, name str) ?Sum {
+	for s in b.sums {
+		if s.name == name { return s }
+	}
+	return none
+}
+
+fn _own_of(b Body, name str) ?Own {
+	for o in b.lists {
+		if o.name == name { return o }
+	}
+	return none
+}
+
+// ---- the elements of a turn ----
+
+// Whether a value is the same in every turn as far as one can see: numbers, names from outside, their fields.
+fn _steady(b Body, u U) bool {
+	match u.k {
+		UInt(_) { return true }
+		UIdent(n) { return n != b.index && !contains(b.own, n) }
+		UField(o, _) { return _steady(b, o) }
+		UBinary(op, l, r) { return (op == "*" || op == "+" || op == "-") && _steady(b, l) && _steady(b, r) }
+		UCall(n, args) { return n == "len" && len(args) == 1 && _steady(b, args[0]) }
+		else { return false }
+	}
+}
+
+fn _alike(a U, b U) bool {
+	match a.k {
+		UInt(x) {
+			match b.k {
+				UInt(y) { return x == y }
+				else { return false }
+			}
+		}
+		UIdent(x) { return x == _named(b) }
+		UField(o, n) {
+			match b.k {
+				UField(p, m) { return n == m && _alike(o, p) }
+				else { return false }
+			}
+		}
+		UBinary(op, l, r) {
+			match b.k {
+				UBinary(op2, l2, r2) { return op == op2 && _alike(l, l2) && _alike(r, r2) }
+				else { return false }
+			}
+		}
+		UCall(n, xs) {
+			match b.k {
+				UCall(m, ys) { return n == m && len(xs) == 1 && len(ys) == 1 && _alike(xs[0], ys[0]) }
+				else { return false }
+			}
+		}
+		else { return false }
+	}
+}
+
+// w of `i * w` or `w * i`, or none.
+fn _width(b Body, u U) ?U {
+	match u.k {
+		UBinary(op, l, r) {
+			if op != "*" { return none }
+			if _is_index(b, l) && _steady(b, r) { return r }
+			if _is_index(b, r) && _steady(b, l) { return l }
+			return none
+		}
+		else { return none }
+	}
+}
+
+fn _is_index(b Body, u U) bool {
+	return b.index != "" && _named(u) == b.index && b.own[0] == b.index && _last(b.own, b.index) == 0
+}
+
+fn _last(xs []str, x str) int {
+	k := len(xs) - 1
+	while k >= 0 && xs[k] != x { k -= 1 }
+	return k
+}
+
+// The place of an element that belongs to the turn: the index itself, or `i * w + j` with j checked; none for
+// any other. The width goes to `at`.
+fn _turn_place(b Body, idx U, at Own) ?U {
+	if _is_index(b, idx) { return idx }
+	match idx.k {
+		UBinary(op, l, r) {
+			if op != "+" { return none }
+			w := _width(b, l)
+			j := r
+			if w == none {
+				w = _width(b, r)
+				j = l
+			}
+			if x := w {
+				at.width = x
+				return U{k: UCall("#par_place", [U{k: UIdent(b.index), pos: idx.pos}, x, _expr(b, j)]), pos: idx.pos}
+			}
+			return none
+		}
+		else { return none }
+	}
+}
+
+fn _same_width(a Own, b Own) bool {
+	x := a.width or return b.width == none
+	y := b.width or return false
+	return _alike(x, y)
+}
+
+// The element `name[idx]` of a list from outside, written or read again: with its place.
+fn _element(b Body, name str, idx U, pos int, writes bool) U {
+	at := Own{name: name, width: none, pos: pos}
+	place := _turn_place(b, idx, at)
+	same := U{k: UIndex(U{k: UIdent(name), pos: pos}, _expr(b, idx)), pos: pos}
+	if b.looks {
+		if !writes { return same }
+		if place == none {
+			index := b.index
+			if index == "" { error(b.c, pos, "E019", "turns that run at the same time cannot write to '${name}': nothing here says which element belongs to which turn", "count the turns, `parallel for i, x in xs { ... }` or `parallel for i in 0..n { ... }`, and write to `${name}[i]`") } else { error(b.c, pos, "E019", "another turn could write to the same element of '${name}'", "each turn owns `${name}[${index}]`, or `${name}[${index} * w + j]` with j from 0 up to w, where w stays the same; or collect in a list of the turn and put it together after the loop") }
+			return same
+		}
+		if _own_of(b, name) == none { append(b.lists, at) }
+		return same
+	}
+	known := _own_of(b, name) or return same
+	if p := place {
+		if _same_width(known, at) { return U{k: UIndex(U{k: UIdent(name), pos: pos}, p), pos: pos} }
+	}
+	what := "read"
+	if writes { what = "write" }
+	error(b.c, pos, "E019", "this turn would ${what} an element of '${name}' that another turn writes to", "a turn may use only its own elements of a list that the loop writes to: read from another list, or keep the result in a new one")
+	return same
+}
+
+// ---- numbers that all turns add to ----
+
+fn _sum_op(value U, name str) str {
+	match value.k {
+		UBinary(op, l, _) {
+			if _named(l) != name { return "" }
+			if op == "+" || op == "-" { return "+" }
+			if op == "*" || op == "&&" || op == "||" { return op }
+			return ""
+		}
+		UCall(n, args) {
+			if (n == "min" || n == "max") && len(args) == 2 && _named(args[0]) == name { return n }
+			return ""
+		}
+		else { return "" }
+	}
+}
+
+fn _assigned(b Body, name str, target U, value U, pos int) U {
+	c := b.c
+	op := _sum_op(value, name)
+	t := var_type(c, name)
+	plain := t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL
+	if b.looks {
+		fix := "add to it with `${name} += value`, or `${name} = min(${name}, value)` or `max`; anything else: write the results of the turns to `out[i]`, and go through them after the loop"
+		if t == tree.TY_STR { fix = "write the parts to a list, `parts[i] = text`, and use `join(parts, \"\")` after the loop" }
+		if b.inside > 0 || op == "" || !plain {
+			error(c, pos, "E019", "turns that run at the same time cannot assign to '${name}', which all of them share", fix)
+		} else if s := _sum_of(b, name) {
+			if s.op != op { error(c, pos, "E019", "'${name}' is put together in two ways in this loop", "use one variable for each") }
+		} else {
+			append(b.sums, Sum{name: name, op: op, pos: pos})
+		}
+		return _expr(b, value)
+	}
+	// Past the variable itself.
+	match value.k {
+		UBinary(o, l, r) { return U{k: UBinary(o, l, _expr(b, r)), pos: value.pos} }
+		UCall(n, args) {
+			if len(args) == 2 { return U{k: UCall(n, [args[0], _expr(b, args[1])]), pos: value.pos} }
+		}
+		else { }
+	}
+	return _expr(b, value)
+}
+
+// ---- the body ----
+
+fn _each(b Body, us []U) []U {
+	return map(us, u => _expr(b, u))
+}
+
+fn _expr(b Body, u U) U {
+	k := u.k
+	match u.k {
+		UIdent(n) {
+			if !b.looks && _outer(b, n) {
+				if _sum_of(b, n) != none { error(b.c, u.pos, "E019", "a turn cannot read '${n}' while the others add to it", "only add to it in the loop, and read it after") }
+				if _own_of(b, n) != none { error(b.c, u.pos, "E019", "a turn cannot use '${n}' as a whole while the others write to it", "a turn may use its own element, `${n}[${b.index}]`, and `len(${n})`") }
+			}
+			return u
+		}
+		UInterp(xs) { k = UInterp(_each(b, xs)) }
+		UCall(n, xs) {
+			if n == "len" && len(xs) == 1 && _outer(b, _named(xs[0])) && _sum_of(b, _named(xs[0])) == none { return u }
+			k = UCall(n, _each(b, xs))
+		}
+		UGenCall(n, ts, xs) { k = UGenCall(n, ts, _each(b, xs)) }
+		UMethod(r, n, xs) { k = UMethod(_expr(b, r), n, _each(b, xs)) }
+		UMake(t, n) { k = UMake(t, _expr(b, n)) }
+		UField(o, n) { k = UField(_expr(b, o), n) }
+		UIndex(o, i) {
+			name := _named(o)
+			if name != "" && b.inside == 0 && _outer(b, name) && (b.looks || _own_of(b, name) != none) { return _element(b, name, i, u.pos, false) }
+			k = UIndex(_expr(b, o), _expr(b, i))
+		}
+		URange(o, lo, hi) {
+			var h ?U = none
+			if x := hi { h = _expr(b, x) }
+			k = URange(_expr(b, o), _expr(b, lo), h)
+		}
+		UStruct(n, names, vals, ts) { k = UStruct(n, names, _each(b, vals), ts) }
+		ULambda(names, types, full, ret, fallible, arrow, body) {
+			mark := len(b.own)
+			append(b.own, names...)
+			b.inside += 1
+			k = ULambda(names, types, full, ret, fallible, arrow, _block(b, body))
+			b.inside -= 1
+			_drop(b, mark)
+		}
+		UList(xs) { k = UList(_each(b, xs)) }
+		UListOf(t, xs) { k = UListOf(t, _each(b, xs)) }
+		UUnary(op, x) { k = UUnary(op, _expr(b, x)) }
+		UBinary(op, l, r) { k = UBinary(op, _expr(b, l), _expr(b, r)) }
+		UTry(x) {
+			if b.inside == 0 { b.fails = true }
+			k = UTry(_expr(b, x))
+		}
+		UCatch(x, n, body) {
+			e := _expr(b, x)
+			append(b.own, n)
+			k = UCatch(e, n, _block(b, body))
+			_drop(b, len(b.own) - 1)
+		}
+		UOr(x, d) { k = UOr(_expr(b, x), _expr(b, d)) }
+		ULeave(s) { k = ULeave(_stmt(b, s)) }
+		else { }
+	}
+	return U{k: k, pos: u.pos}
+}
+
+fn _drop(b Body, mark int) {
+	while len(b.own) > mark { remove(b.own, len(b.own) - 1) }
+}
+
+fn _block(b Body, body []US) []US {
+	mark := len(b.own)
+	out := map(body, s => _stmt(b, s))
+	_drop(b, mark)
+	return out
+}
+
+fn _loop(b Body, names []str, body []US) []US {
+	mark := len(b.own)
+	append(b.own, names...)
+	b.loops += 1
+	out := _block(b, body)
+	b.loops -= 1
+	_drop(b, mark)
+	return out
+}
+
+fn _named_block(b Body, name str, body []US) []US {
+	mark := len(b.own)
+	append(b.own, name)
+	out := _block(b, body)
+	_drop(b, mark)
+	return out
+}
+
+fn _stmt(b Body, s US) US {
+	k := s.k
+	match s.k {
+		UsLet(n, t, u) {
+			k = UsLet(n, t, _expr(b, u))
+			append(b.own, n)
+		}
+		UsAssign(t, v) {
+			n := _named(t)
+			if n != "" && _outer(b, n) { return US{k: UsAssign(t, _assigned(b, n, t, v, s.pos)), pos: s.pos} }
+			match t.k {
+				UIndex(o, i) {
+					list := _named(o)
+					ty := -1
+					if list != "" && _outer(b, list) { ty = var_type(b.c, list) }
+					if ty >= 0 && tree.tt_is_list(b.c.tt, ty) && b.inside == 0 {
+						place := _element(b, list, i, t.pos, true)
+						// `out[i] += v` reads the element that it writes to.
+						match v.k {
+							UBinary(op, l, r) {
+								if l.pos == t.pos && _alike_place(l, list) {
+									if !b.looks && tree.tt_counted(b.c.tt, b.c.tt.a[ty]) { error(b.c, s.pos, "E019", "a turn can set `${list}[${b.index}]`, but not read it: the value is there after the loop", "work with a variable of the turn, and set the element once at the end") }
+									return US{k: UsAssign(place, U{k: UBinary(op, place, _expr(b, r)), pos: v.pos}), pos: s.pos}
+								}
+							}
+							else { }
+						}
+						return US{k: UsAssign(place, _expr(b, v)), pos: s.pos}
+					}
+				}
+				else { }
+			}
+			k = UsAssign(_expr(b, t), _expr(b, v))
+		}
+		UsIf(x, y, z) { k = UsIf(_expr(b, x), _block(b, y), _block(b, z)) }
+		UsIfLet(n, x, y, z) { k = UsIfLet(n, _expr(b, x), _named_block(b, n, y), _block(b, z)) }
+		UsWhile(x, y) { k = UsWhile(_expr(b, x), _loop(b, [], y)) }
+		UsForRange(n, lo, hi, y) { k = UsForRange(n, _expr(b, lo), _expr(b, hi), _loop(b, [n], y)) }
+		UsForEach(i, n, x, y) { k = UsForEach(i, n, _expr(b, x), _loop(b, [i, n], y)) }
+		UsParallel(x) { k = UsParallel(_stmt(b, x)) }
+		UsReturn(x) {
+			if b.inside == 0 { _leaves(b, "return", s.pos) }
+			if e := x { k = UsReturn(_expr(b, e)) }
+		}
+		UsFail(x) {
+			if b.inside == 0 { b.fails = true }
+			k = UsFail(_expr(b, x))
+		}
+		UsBreak {
+			if b.inside == 0 && b.loops == 0 { _leaves(b, "break", s.pos) }
+		}
+		UsContinue { }
+		UsAssert(x) { k = UsAssert(_expr(b, x)) }
+		UsExpr(x) { k = UsExpr(_expr(b, x)) }
+		UsMatch(x, arms, has_else, els) {
+			out := []
+			for a in arms {
+				mark := len(b.own)
+				append(b.own, a.binds...)
+				for o in a.also { append(b.own, o.binds...) }
+				append(out, UArm{variant: a.variant, value: a.value, binds: a.binds, also: a.also, body: _block(b, a.body), pos: a.pos})
+				_drop(b, mark)
+			}
+			k = UsMatch(_expr(b, x), out, has_else, _block(b, els))
+		}
+	}
+	return US{k: k, pos: s.pos}
+}
+
+fn _alike_place(u U, list str) bool {
+	match u.k {
+		UIndex(o, _) { return _named(o) == list }
+		else { return false }
+	}
+}
+
+fn _leaves(b Body, word str, pos int) {
+	if b.looks { error(b.c, pos, "E019", "`${word}` cannot leave a `parallel for`: other turns run already", "`continue` ends a turn; to search, keep the best result with `best = min(best, i)`, or use a plain `for`") }
+}
