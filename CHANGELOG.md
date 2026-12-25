@@ -8,7 +8,7 @@ New:
 
 - **`std/ui`, interactive pages without JavaScript,** for programs built with `--target wasm`. A view is a function of the state, written as HTML with values in it: `html("<button onclick=${() => { s.count += 1 }}>${s.count}</button>")`. The compiler checks the tags, the places of the values and the types of the handlers; texts are escaped; after an event only what changed goes into the page. With requests, streams, timers and calls to and from JavaScript, under a Content-Security-Policy without `unsafe-eval`. `lychee spec ui`, `examples/ui`.
 - `lychee run --record FILE` (also `test` and `build`) writes down all that a Linux program gets from outside; `lychee replay FILE` repeats the run exactly, on any system, without its files or network. On Windows the program runs in WSL. A recorded server is 3 to 6 times slower, since its threads take turns.
-- `lychee replay` answers questions about that run: `--why`, `--at LINE EXPR`, `--changes LINE NAME`, `--lines`, `--last N`; `--edited` tries changed files on it. A recording holds what the program read: treat it as secret.
+- `lychee replay` answers questions about that run: `--why`, `--at LINE EXPR`, `--changes LINE NAME`, `--lines`, `--last N`; `--edited` tries changed files on it. A recording holds what the program read: treat it as secret. Values of environment variables are left out unless the name is known to be harmless; `--keep NAME` records them, and `replay` names what is missing.
 - `m := {}` can begin a set or a count: `has(m, k)` and `delete(m, k)` may come before the first value, and `m[k] or 0` shows the type.
 
 Changed:
