@@ -106,3 +106,26 @@ fn may(no bool) ?map[int]float {
 	if no { return none }
 	return m
 }
+
+struct Holds { o ?[]int }
+
+fn maybe_list() ?[]int {
+	m := []
+	return m
+}
+
+fn length_of(x ?[]str) int { return len(x or ["none"]) }
+
+test "a list that may be missing" {
+	assert len(maybe_list() or [1]) == 0
+	a := []
+	var b ?[]float = a
+	append(a, 1.5)
+	assert (b or []) == [1.5]
+	c := []
+	assert length_of(c) == 0
+	d := []
+	h := Holds{o: d}
+	append(d, 7)
+	assert (h.o or []) == [7]
+}
