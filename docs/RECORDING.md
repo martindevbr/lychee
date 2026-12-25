@@ -31,6 +31,7 @@ lychee replay bug.rec --edited                the files as they are now, with wh
 
 Programs for Linux on x86-64 record; on Windows, `lychee run --target linux --record` does it in WSL. `lychee replay` runs on every system, so a recording of a Linux server is repeated on Windows. Programs for Windows cannot record: they call DLLs, which the interpreter does not have.
 
+- **What a program writes must not depend on addresses** or on what the processor can. The library takes care of that; where it does not, the repetition says at which line it left the recording.
 - **Threads take turns** while a program records, so one that computes on several processors takes as long as on one.
 - Vector instructions for floats are not used, so that the interpreter gets the same digits. The last digit of a sum in std/linalg, std/stats or std/fourier can differ from that of the same program without `--record`.
 - The interpreter is 10 to 100 times slower than machine code when a program computes, and more in the ciphers of std/crypto. Waiting takes no time.

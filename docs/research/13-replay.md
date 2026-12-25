@@ -38,11 +38,11 @@ Measured on a Ryzen 5 5600GT with 6 cores, in WSL 2, with other work on the mach
 
 | Programs | The same | The others |
 |---|---|---|
-| suites of `tests/`, which use files, time, random numbers, threads, other programs, sockets, TLS and databases | @TESTS@ | @OTHERS@ |
+| suites of `tests/`, which use files, time, random numbers, threads, other programs, sockets, TLS and databases | 110 of 112 | two print from another program that writes to the same output, which is not recorded |
 | `examples/`, nine of them servers that got 180 requests each and then a stop signal | 16 of 19 | three were ended by the signal itself: the output is the same, the exit code cannot be |
 | a server of a JSON API under 80,000 requests, 1 and 8 connections | all | |
 
-Four things had to go for that, found by programs that left their recording: addresses as a source of random numbers; the vector code for floats, whose sums end in another digit; the limit of addresses, by which the heap chose its blocks; and stacks of 8 MB for hundreds of threads in the memory of the interpreter.
+Six things had to go for that, found by programs that left their recording: addresses as a source of random numbers; the vector code for floats, whose sums end in another digit; the limit of addresses, by which the heap chose its blocks; stacks of 8 MB for hundreds of threads in the memory of the interpreter; the cipher of a TLS server, chosen by what the processor can; and its session tickets, which had an address in them. The last two showed in one run of two, 11,000 events after the start.
 
 **Slowdown** (median of nine, or two runs for the server):
 
@@ -56,7 +56,7 @@ Four things had to go for that, found by programs that left their recording: add
 
 The aim for a server under load was missed: threads take turns, as with rr, so a server with work for six cores has one. A first version that gave up the turn at every call that might wait reached 5,000 to 7,000; one that keeps it when the call has something to do already reached twice that.
 
-**Size:** the middle suite of `tests/` has 11 KB. A request of the server takes 140 bytes, a small file written and read again 300 bytes, which is about 40 bytes for a call and more than the 10 that were the aim: the structs of the system are written as they are. Programs that read much have large files: a test of std/db that reads its file again and again made 264 MB.
+**Size:** the middle suite of `tests/` has 12 KB. A request of the server takes 140 bytes, a small file written and read again 300 bytes, which is about 40 bytes for a call and more than the 10 that were the aim: the structs of the system are written as they are. Programs that read much have large files: a test of std/db that reads its file again and again made 264 MB.
 
 **The repetition** runs in the interpreter: 7.6 s for the program that computes in 0.6 s, 132 s for the 80,000 requests. Suites of ciphers take minutes.
 
