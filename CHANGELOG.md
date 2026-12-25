@@ -6,6 +6,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- `lychee dev main.lych` runs a program and starts it anew when its files change: requests wait instead of failing, the last good version goes on while there is an error, and pages load again by themselves and show the error. `lychee dev --wait` tells scripts and agents when a change is built, with its errors.
 - **`std/ui`, interactive pages without JavaScript,** for programs built with `--target wasm`. A view is a function of the state, written as HTML with values in it: `html("<button onclick=${() => { s.count += 1 }}>${s.count}</button>")`. The compiler checks the tags, the places of the values and the types of the handlers; texts are escaped; after an event only what changed goes into the page. With requests, streams, timers and calls to and from JavaScript, under a Content-Security-Policy without `unsafe-eval`. `lychee spec ui`, `examples/ui`.
 - `lychee run --record FILE` (also `test` and `build`) writes down all that a Linux program gets from outside; `lychee replay FILE` repeats the run exactly, on any system, without its files or network. On Windows the program runs in WSL. A recorded server is 3 to 6 times slower, since its threads take turns.
 - `lychee replay` answers questions about that run: `--why`, `--at LINE EXPR`, `--changes LINE NAME`, `--lines`, `--last N`; `--edited` tries changed files on it. A recording holds what the program read: treat it as secret. Values of environment variables are left out unless the name is known to be harmless; `--keep NAME` records them, and `replay` names what is missing.
@@ -13,6 +14,7 @@ New:
 
 Changed:
 
+- `make([]T, n, v)` with a negative n stops the program, as `make([]T, n)` does; it gave an empty list.
 - The compiler is built and mostly tested by programs in Lychee, without Python: `lychee run tools/build.lych`.
 - On Windows, servers of a program started with `lychee run` listen on this machine only, as with `lychee test`, so the firewall no longer asks. `LYCHEE_HOST=0.0.0.0` lets other machines in. Built executables are as before.
 - The bytes of texts and lists of numbers in a program can no longer be overwritten, by a DLL or by a fault: such a write ends the program with a report. A text literal given to a DLL as a buffer to write into stops the program now; use `make([]byte, n)`. The report names the repair.
@@ -20,6 +22,9 @@ Changed:
 
 Corrected:
 
+- After `attempt` had caught a stack overflow near the end of the stack, the next one could end a program on Windows without a message, or leave one on Linux running for ever. Also in earlier versions.
+- `[]` inside a constant list, and beside elements that show its type.
+- `dec_of_units` with negative places.
 - A type that is missing is one error now, and not one more for each of its fields.
 - In the interpreter, the trace of an error caught by `attempt` went on to `main`.
 - Windows: arguments, environment variables, file names and directories keep all their letters also in a program whose manifest was replaced, for example by a tool for icons. Before, letters outside the code page of the system became "?" without an error.

@@ -17,6 +17,10 @@ struct State {
 	log []str
 	open bool
 	late []str
+	pick str
+	size float
+	link str
+	sel str
 	want str
 }
 
@@ -85,8 +89,44 @@ fn step(s State) {
 	}
 }
 
+// Every place that holds an address, with the same value.
+fn places(v str) Html {
+	return html("<a href=${v}></a><form action=${v}><button formaction=${v}></button></form><img src=${v} srcset=${v}><video poster=${v}></video><object data=${v}></object><iframe src=${v}></iframe><embed src=${v}><svg><use xlink:href=${v}/><a><animate values=${v} to=${v} from=${v} by=${v}/></a></svg>")
+}
+
+fn fields(s State) Html {
+	return html("<input id=num type=number bind=${s.count}><input id=size bind=${s.size}><input id=int bind=${s.count}>
+		<input id=ra type=radio name=r value=a bind=${s.pick}><input id=rb type=radio name=r value=${"b"} bind=${s.pick}>
+		<a id=ent href='/x?a=1&amp;b=${s.pick}' title='&eacute; ${s.pick}'>e</a>
+		<select id=sel value=${s.sel}><option value=''>Choose</option><option value=a>A</option></select><input id=opt value=${when(s.sel == "a", "x")}>
+		<p id=numbers>${s.count}|${s.size}|${s.pick}</p>")
+}
+
+// What the compiler refuses: the browser moves <a> out of <table>, and drops the <tr>.
+fn moved() Html {
+	return Html{shape: "<table ly=\"\x010:title\"><a ly=\"\x011:href\"></a></table>", key: "", parts: [UiText("javascript:ran()"), UiText("/ok")]}
+}
+
+fn dropped() Html {
+	return Html{shape: "<div><tr ly=\"\x010:title\"><td><!--\x011--></td></tr></div>", key: "", parts: [UiText("a"), UiText("b")]}
+}
+
+// Stops the clock once it has counted to three, however slow the machine, and looks later whether
+// it went on.
+fn stop_after_three(s State, t int) {
+	after(20, () => {
+		if s.count < 3 {
+			stop_after_three(s, t)
+			return
+		}
+		stop(t)
+		n := s.count
+		after(150, () => { append(s.log, "stopped ${s.count == n}") })
+	})
+}
+
 fn main() {
-	s := State{next: 1, name: "Ana", kind: "b", items: [], want: "y"}
+	s := State{next: 1, name: "Ana", kind: "b", items: [], want: "y", pick: "b", size: 1.5, link: "data.json", sel: "gone"}
 	js_give("test.step", _ => {
 		for _ in 0..random(3) + 1 { step(s) }
 		return ""
@@ -101,7 +141,25 @@ fn main() {
 		for i in 0..(parse_int(n) or 0) { append(s.items, Item{id: i + 1, text: "item ${i}"}) }
 		return ""
 	})
+	js_give("test.link", v => {
+		s.link = v
+		return html_text(places(v))
+	})
+	js_give("test.sel", v => {
+		s.sel = v
+		return ""
+	})
+	js_give("test.moved", _ => {
+		mount("#moved", moved)
+		return ""
+	})
+	js_give("test.dropped", _ => {
+		mount("#moved", dropped)
+		return ""
+	})
 	mount("#app", () => view(s))
+	mount("#fields", () => fields(s))
+	mount("#places", () => places(s.link))
 	mount("#other", () => html("<span>${len(s.items)}</span>"))
 	js_ask("test.later", ["x"], r => { append(s.log, "${r.ok} ${r.body}") })
 	js_ask("test.wrong", [], r => { append(s.log, "${r.ok} ${r.body}") })
@@ -111,9 +169,6 @@ fn main() {
 	request_with(Ask{method: "GET", url: "data.json", headers: {"X-A": "1"}, pieces: p => { parts[0] = parts[0] + p }}, r => { append(s.log, "stream ${parts[0]}") })
 	append(s.log, "size ${js_call("test.box.size", [])} ${js_call("String", ["a"])}")
 	t := every(30, () => { s.count += 1 })
-	after(200, () => {
-		stop(t)
-		s.late = ["x", "y", "z"]
-		append(s.log, "stopped ${s.count > 2}")
-	})
+	after(200, () => { s.late = ["x", "y", "z"] })
+	stop_after_three(s, t)
 }

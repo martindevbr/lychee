@@ -1,0 +1,81 @@
+// What `lychee dev` watches: the files of the program, and below its directory those that a page is made of.
+
+import "std/fs"
+import "../paths"
+
+struct Watch {
+	dir str
+	// size and time of each file; -1 for one that is not there
+	files map[str][]int
+	// files that the last build read
+	sources map[str]bool
+	// when the directory was last looked through for new files, and how long that took
+	looked int
+	took int
+}
+
+struct Changes {
+	// a file of the program, or one that may be of it, is another
+	build bool
+	// one that the program reads when it runs, such as a style sheet
+	page bool
+}
+
+const NEW_FILES_MS = 700
+const MOST = 20000
+
+fn new(dir str) Watch {
+	w := Watch{dir: dir}
+	look(w)
+	for path, was in w.files { w.files[path] = stamp(path) }
+	return w
+}
+
+fn stamp(path str) []int {
+	return [file_size(path) or -1, file_time(path) or -1]
+}
+
+// Another list of the files that a build has read.
+fn follow(w Watch, sources []str) {
+	for f in sources {
+		if !has(w.files, f) { w.files[f] = stamp(f) }
+		w.sources[f] = true
+	}
+}
+
+fn ends(name str, kinds []str) bool {
+	return any(kinds, k => ends_with(name, k))
+}
+
+// Looks through the directory, without what tools keep there.
+fn look(w Watch) {
+	began := time_ms()
+	left := [w.dir]
+	while len(left) > 0 && len(w.files) < MOST {
+		dir := pop(left)
+		for n in (list_dir(dir) or []) {
+			if starts_with(n, ".") || contains(["target", "node_modules", "dist", "build"], n) { continue }
+			path := paths.px_join(dir, n)
+			if ends(n, [".lych", ".html", ".css", ".js", ".svg", ".mod"]) {
+				if !has(w.files, path) { w.files[path] = [-1, -1] }
+			} else if !contains(n, ".") && is_dir(path) {
+				append(left, path)
+			}
+		}
+	}
+	w.looked = time_ms()
+	w.took = w.looked - began
+}
+
+// What has changed since the last call.
+fn changes(w Watch, all bool) Changes {
+	out := Changes{}
+	if all || time_ms() - w.looked > max(NEW_FILES_MS, 30 * w.took) { look(w) }
+	for path, was in w.files {
+		now := stamp(path)
+		if now == was { continue }
+		w.files[path] = now
+		if has(w.sources, path) || ends(path, [".lych", ".mod"]) { out.build = true } else { out.page = true }
+	}
+	return out
+}

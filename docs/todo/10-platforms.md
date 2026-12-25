@@ -16,7 +16,7 @@ Other instruction sets (RISC-V of 64 bits, ARM Thumb-2 for the many Cortex-M boa
 
 ## 10.3 Web browsers: a UI library (P2, L)
 
-**In short:** programs run in the browser through WebAssembly and `std/js` ([WASM.md](../WASM.md)), threads included. A page still needs JavaScript or `std/js` by hand for each element: `std/ui`, number 6 of [the libraries](../LIBRARIES.md). Also open: tests in Firefox and Safari.
+**In short:** programs run in the browser through WebAssembly and `std/js` ([WASM.md](../WASM.md)), threads included. Interactive pages: [std/ui](../modules/ui.md). Open there: an html(...) with only shapes of an `<svg>`, HTML from `raw_html` that a browser rearranges, less code for reading JSON, and tests in Firefox and Safari.
 
 ## 10.4 macOS, and WebAssembly outside the browser (P2, L)
 

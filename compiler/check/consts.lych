@@ -1,5 +1,6 @@
 // Checks the constants of a program: literals, and lists of literals and of other constants.
 
+import "../syntax"
 import "../tree"
 
 struct Consts {
@@ -31,6 +32,7 @@ fn _const(c Ck, cs Consts, i int) {
 	c.file = f
 	u := cv_expr(Conv{ids: cs.prog.parses[f].ids, notes: cs.prog.parses[f].notes}, cs.prog.const_vals[i])
 	v := te_at(tree.TeInt(0), tree.TY_ERR, u.pos)
+	u = _bare(u)
 	match u.k {
 		UInt(x) | UChar(x) { v = te_int(x, u.pos) }
 		UFloat(x) { v = te_at(tree.TeFloat(x), tree.TY_FLOAT, u.pos) }
@@ -43,6 +45,8 @@ fn _const(c Ck, cs Consts, i int) {
 			names := []
 			if !_list(c, cs, u, names) {
 				_no_literal(c, name, u.pos)
+			} else if hollow(u) {
+				error(c, u.pos, "E018", "nothing tells the type of the elements of this list", "write the type before the list: `const ${plain(name)} = ${_typed(u)}`")
 			} else if !_ready(c, cs, names) {
 				error(c, u.pos, "E016", "const '${plain(name)}' is made of itself", "write its elements out")
 			} else {
@@ -54,6 +58,47 @@ fn _const(c Ck, cs Consts, i int) {
 	cs.vals[i] = v
 	c.consts[name] = v
 	cs.state[i] = 2
+}
+
+// `[]int{}`, which is read as `make([]int, 0)`, is a list without elements.
+fn _bare(u U) U {
+	match u.k {
+		UMake(t, n) {
+			elem := t
+			match t {
+				TyList(e) { elem = e }
+				else { return u }
+			}
+			match n.k {
+				UInt(x) {
+					if x == 0 { return U{k: UListOf(elem, []), pos: u.pos} }
+				}
+				else { }
+			}
+			return u
+		}
+		else { return u }
+	}
+}
+
+// `[[], []]` with a type: `[][]int{[], []}`.
+fn _typed(u U) str {
+	text := _text(u)
+	return "${repeat("[]", _depth(u))}int{${text[1..len(text) - 1]}}"
+}
+
+fn _depth(u U) int {
+	match u.k {
+		UList(items) { return fold(items, 0, (d, i) => max(d, _depth(i))) + 1 }
+		else { return 0 }
+	}
+}
+
+fn _text(u U) str {
+	match u.k {
+		UList(items) { return "[${join(map(items, _text), ", ")}]" }
+		else { return "" }
+	}
 }
 
 fn _no_literal(c Ck, name str, pos int) {
@@ -75,7 +120,7 @@ fn _ready(c Ck, cs Consts, names []str) bool {
 // is looked at when the list is checked.
 fn _list(c Ck, cs Consts, u U, names []str) bool {
 	match u.k {
-		UList(items) { return len(items) > 0 && all(items, i => _item(c, cs, i, names)) }
+		UList(items) { return all(items, i => _item(c, cs, i, names)) }
 		UListOf(_, items) { return all(items, i => _item(c, cs, i, names)) }
 		else { return false }
 	}

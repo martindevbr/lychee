@@ -4,7 +4,7 @@ import "std/ui"
 
 struct Row { id int  name str }
 
-struct State { name str  count int  on bool  rows []Row  link str  note ?str }
+struct State { size float  name str  count int  on bool  rows []Row  link str  note ?str }
 
 fn text(h Html) str { return html_text(h) }
 
@@ -68,6 +68,53 @@ test "the text of a page" {
 	</ul>")) == "<ul> <li>a</li>  <li>b  c</li> </ul>"
 	assert text(html("<pre>a
 	b</pre><br><div/><img alt='a \"b\"'>")) == "<pre>a\n\tb</pre><br><div></div><img alt=\"a &quot;b&quot;\">"
+}
+
+// Every place that holds an address, with the same value.
+fn places(v str) str {
+	return html_text(html("<a href=${v}></a><form action=${v}><button formaction=${v}></button></form><object data=${v}></object><iframe src=${v}></iframe><embed src=${v}><svg><use xlink:href=${v}/><a><animate values=${v} to=${v} from=${v} by=${v}/></a></svg>"))
+}
+
+test "addresses that would run code" {
+	for v in ["javascript:alert(1)", " JaVa\tscript:alert(1)", "data:text/html,x", "data:image/svg+xml,x", "blob:https://a.b/c", "vbscript:x", "x;y:z"] {
+		assert len(split(places(v), "\"#blocked\"")) == 12
+	}
+	assert len(split(places("/a;b?c=d:e"), "\"/a;b?c=d:e\"")) == 12
+	assert text(html("<animate values=${"/a;javascript:x"}></animate>")) == "<animate values=\"#blocked\"></animate>"
+	assert text(html("<img src=${"data:image/png;base64,AA=="} srcset=${"https://a.b/1.png 1x, https://a.b/2.png 2x"}>")) == "<img src=\"data:image/png;base64,AA==\" srcset=\"https://a.b/1.png 1x, https://a.b/2.png 2x\">"
+	assert text(html("<img srcset=${"/1.png 1x, javascript:x 2x"}>")) == "<img srcset=\"#blocked\">"
+}
+
+test "a number that is being typed" {
+	s := State{count: 5, size: 1.5}
+	h := html("<input bind=${s.count}><input type=number step=any bind=${s.size}>")
+	type := (part int, v str) => {
+		match h.parts[part] {
+			UiGive(f) { f(v) }
+			else { }
+		}
+	}
+	type(1, "-")
+	assert s.count == 5
+	type(1, "-7")
+	assert s.count == -7
+	type(3, "-.5")
+	assert s.size == -0.5
+	type(3, "1e")
+	assert s.size == -0.5
+	assert text(h) == "<input value=\"5\"><input type=\"number\" step=\"any\" value=\"1.5\">"
+}
+
+test "radio buttons" {
+	s := State{name: "a&b", on: true}
+	other := "b"
+	assert text(html("<input type=radio value='x' bind=${s.name}><input bind=${s.name} type=radio value=${s.name}><input type=radio bind=${s.name} value=${other}>")) == "<input type=\"radio\" value=\"x\"><input type=\"radio\" value=\"a&amp;b\" checked><input type=\"radio\" value=\"b\">"
+	assert text(html("<input type=radio value=true bind=${s.on}><input type=radio value=false bind=${s.on}>")) == "<input type=\"radio\" value=\"true\" checked><input type=\"radio\" value=\"false\">"
+}
+
+test "attributes that say true and false" {
+	s := State{}
+	assert text(html("<p draggable=${s.on} contenteditable=${!s.on} hidden=${s.on}></p>")) == "<p draggable=\"false\" contenteditable=\"true\"></p>"
 }
 
 test "a name of the program wins" {
