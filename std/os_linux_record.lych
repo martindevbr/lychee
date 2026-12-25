@@ -220,9 +220,14 @@ fn __rec_room(r int, n int) bool {
 	from := used & -4096
 	least := (n + 8191) & -4096
 	size := min(max(__ld(r + __R_SIZE) * 2, least), max(least, 16777216))
-	if used + n > __REC_MOST || (__rec_map(r, from, size) < 0 && __rec_map(r, from, least) < 0) {
+	text := ""
+	if used + n > __REC_MOST {
+		text = "lychee: the recording ends here, with 1 GB; the program goes on\n"
+	} else if __rec_map(r, from, size) < 0 && __rec_map(r, from, least) < 0 {
+		text = "lychee: the recording ends here, because its disk is full; the program goes on\n"
+	}
+	if text != "" {
 		__st(r + __R_MUTE, 1)
-		text := "lychee: the recording ends here: it has 1 GB, or the disk is full\n"
 		__syscall(1, 2, __buf(__addr(text)), len(text), 0, 0, 0)
 		return false
 	}

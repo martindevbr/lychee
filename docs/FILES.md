@@ -95,8 +95,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
 | commands/profile_read | 450 | The samples of `lychee profile` (std/profile.lych says how they are written), and the report: the lines of the program's own files that cost most, with all ... |
-| commands/record | 130 | `--record` of run, test and build: a program that writes down all that comes from outside (std/os_linux_record.lych). replay.lych repeats it |
-| commands/replay | 520 | `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions about that run |
+| commands/record | 140 | `--record` of run, test and build: a program that writes down all that comes from outside (std/os_linux_record.lych). replay.lych repeats it |
+| commands/replay | 560 | `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions about that run |
 | commands/replay_spots | 280 | The statements of a program's own files as places for questions (replay.lych), and the code that is put there: before a statement, or in the body of a loop, ... |
 | commands/replay_why | 130 | `lychee replay RECORDING --why`: the error that a recorded run ended with, or that a server reported or a test failed with, the values of the variables on ... |
 | commands/run | 140 | Part of the commands: the files of programs that were just compiled: written for `build`, and run from a temporary one |
@@ -108,18 +108,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | constants_tests | 100 | What stands in a program as a constant lies where nothing can write: the headers of the files say so, on every system. tests/windows/constants.lych tries it |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
-| interp/call | 370 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
+| interp/call | 380 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp/check | 250 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp/code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
 | interp/files | 460 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
 | interp/host | 380 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
 | interp/interp | 230 | Runs a program without machine code, by interpreting its optimized form |
-| interp/repeat | 310 | Part of interp: runs a program again from its recording (tape) |
+| interp/repeat | 400 | Part of interp: runs a program again from its recording (tape) |
 | interp/run | 450 | Part of interp: runs the instructions of the current thread |
 | interp/secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
 | interp/shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp/state | 370 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
-| interp/tape | 250 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
+| interp/tape | 260 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
 | interp_tests | 170 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/vectors | 270 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
@@ -201,7 +201,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proof/team | 150 | The comparison on threads beside the passes: a pass goes on with what it made, and hears at the end which loops were wrong |
 | proof/vectors | 350 | The same machine for a program for vectors (ir/vectors.lych): lane by lane, as its operations are described there, and with nothing of the generators, which ... |
 | proof_tests | 220 | Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in a wrong one, written by hand here, so that no pass ... |
-| replay_tests | 220 | Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the interpreter, questions about them, and damaged recordings |
+| replay_tests | 280 | Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the interpreter, questions about them, and damaged recordings |
 | riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | riscv/elf | 70 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |
@@ -416,8 +416,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
-| os_linux_record | 400 | Operating system layer for Linux: what a program built with --record adds to itself |
-| os_linux_record_calls | 200 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
+| os_linux_record | 490 | Operating system layer for Linux: what a program built with --record adds to itself |
+| os_linux_record_calls | 260 | Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment |
 | os_linux_run | 400 | Operating system layer for Linux: running other programs |
 | os_wasm | 470 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 490 | Operating system layer for WebAssembly: files, for std/fs and std/db |

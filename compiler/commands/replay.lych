@@ -30,6 +30,10 @@ struct Asked {
 	types ?map[int]str
 	// where an edited program gave something else than then
 	differ []interp.Differ
+	// the recording ends before the program did
+	cut bool
+	// why the repetition did not come to the end, for the want of a hidden value
+	astray str
 }
 
 fn _usage() int {
@@ -100,7 +104,9 @@ fn _asked(t interp.Tape, words []str) ?Asked {
 fn _notes(a Asked) str {
 	out := ""
 	hidden := a.t.hidden
-	if len(hidden) > 0 { out = "\nnot in the recording, so what depends on it is wrong here: ${join(hidden, ", ")}; record with --keep ${join(hidden, ",")}" }
+	if a.astray != "" { out = "\n${a.astray}" }
+	if len(hidden) > 0 { out += "\nnot in the recording, so what depends on it is wrong here: ${join(hidden, ", ")}; record with --keep ${join(hidden, ",")}" }
+	if a.cut && a.t.closed { out += "\nthe recording ends before the program did; this is up to there" }
 	if len(a.differ) == 0 { return out }
 	// The old program says what stood there then.
 	b := Asked{t: a.t}
@@ -113,7 +119,7 @@ fn _notes(a Asked) str {
 		at := replace(d.at, ", at ", "")
 		k := find(at, "(")
 		if k >= 0 && ends_with(at, ")") { at = at[k + 1..len(at) - 1] }
-		out += "\n${at}: ${d.call} is given ${[_clipped(d.now, 60)]} and was given ${[_clipped(r.wanted[d.event], 60)]}, whose answer it got"
+		out += "\n${at}: ${d.call} is given \"${_clipped(d.now, 60)}\" and was given \"${_clipped(r.wanted[d.event], 60)}\", whose answer it got"
 	}
 	if len(a.differ) > len(shown) { out += "\nand ${len(a.differ) - len(shown)} more" }
 	return out
@@ -300,7 +306,11 @@ fn _ask(a Asked, s Seen, put fn(check.Program) !) ! {
 	r.questions = interp.Questions{wanted: (th, k) => _wants(s, r, th, k), found: (th, k, text) => _found(s, r, th, k, text), told: (fd, text) => _told(s, fd, text)}
 	s.stop = _run(a, r, put)?
 	// A run that was stopped from outside has no more than this.
-	if r.left != "" && !contains(r.left, "stopped from outside") { fail r.left }
+	a.cut = contains(r.left, "the recording ends")
+	if r.left == "" || a.cut { return }
+	// Up to there it was the same way, or it asked for what is hidden.
+	if len(a.t.hidden) == 0 { fail r.left }
+	a.astray = r.left
 }
 
 fn _answer(a Asked) !str {

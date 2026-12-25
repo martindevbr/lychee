@@ -170,6 +170,16 @@ fn _next(vm Vm, r Repeat) {
 				i := vm_place(vm, th.asks[2], th.asks[3])
 				if i >= 0 { asked = "says \"${trim(str(vm.mem[i..i + min(th.asks[3], 200)]))}\"" }
 			}
+			if n == 228 && e.kind == VT_SAME {
+				// It had the turn again for a time that is told as before: this counts it.
+				_back(was, place)
+				vm.cur = e.thread
+				if _same_time(vm, r, th.asks) {
+					th.pend = _RUNS
+					give(th, th.into, 0)
+					return
+				}
+			}
 			if (n == 228 && e.kind == VT_CLOCK && e.clock == th.asks[1]) || e.kind == VT_CALL + n {
 				vm.cur = e.thread
 				th.pend = _RUNS
@@ -208,17 +218,21 @@ fn _beyond(vm Vm, r Repeat, place []int) bool {
 	} else {
 		return false
 	}
-	t := r.tape
-	t.at = place[0]
-	t.thread = place[1]
-	t.read = place[2]
-	t.clocks = [place[3], place[4]]
+	_back(r.tape, place)
 	r.others += 1
 	r.left = ""
 	vm.ended = false
 	th.pend = _RUNS
 	give(th, th.into, k)
 	return true
+}
+
+// Back to a place of the tape: where it was, the thread, the events read, the clocks.
+fn _back(t Tape, place []int) {
+	t.at = place[0]
+	t.thread = place[1]
+	t.read = place[2]
+	t.clocks = [place[3], place[4]]
 }
 
 // Shows what the program writes to its standard outputs.
@@ -296,7 +310,7 @@ fn _gives(vm Vm, n int, w []int, i int) str {
 fn _same_time(vm Vm, r Repeat, w []int) bool {
 	if w[1] != 0 && w[1] != 1 { return false }
 	next := _peek(r)
-	if next[0] != VT_SAME || r.tape.thread != vm.cur { return false }
+	if next[0] != VT_SAME || next[2] != vm.cur { return false }
 	r.same += 1
 	put(vm, w[2], r.tape.clocks[w[1]] / 1000000000)
 	put(vm, w[2] + 8, r.tape.clocks[w[1]] % 1000000000)

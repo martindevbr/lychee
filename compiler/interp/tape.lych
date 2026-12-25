@@ -225,21 +225,22 @@ fn _variable(t Tape, v str, hidden bool) {
 	if hidden { append(t.hidden, name) }
 }
 
-// The kind of the next event and its number, for one that has no more; -1 at the end.
+// The kind of the next event, its number, for one that has no more, and its thread; -1 at the end.
 fn tape_peek(t Tape) []int {
 	at := t.at
 	thread := t.thread
+	of := thread
 	kind := -1
 	n := 0
 	if at < t.end {
 		head := _num(t)
-		if head & 1 == 1 { _num(t) }
+		if head & 1 == 1 { of = _num(t) }
 		kind = head >> 1
 		if kind == VT_YIELD || kind == VT_STOP_AT || kind == VT_SAME { n = _signed(t) }
 	}
 	t.at = at
 	t.thread = thread
-	return [kind, n]
+	return [kind, n, of]
 }
 
 // The checksum of n bytes at a place, as `__rec_sum` makes it.
