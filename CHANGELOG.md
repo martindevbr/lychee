@@ -2,6 +2,13 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+Corrected:
+
+- On chips, a trap that `attempt` caught could damage live data when the heap was full, on the ESP32-S3 with every kind of trap. The report of a trap now has 1,024 bytes of its own, only in programs that use `attempt`; their firmware is 200 to 500 bytes smaller.
+- On the ESP32-S3, `attempt` ended the program when it caught an error with not one free block left.
+
 ## 0.42.0
 
 New:
