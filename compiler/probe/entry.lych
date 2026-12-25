@@ -290,7 +290,7 @@ fn system(prog check.Program) str {
 	if any(prog.files, f => f == "std/os_windows") {
 		return s + "extern \"kernel32.dll\" fn SetPriorityClass(h int, c int) i32\nfn __pb_quiet() { SetPriorityClass(-1, 0x4000) }\n"
 	}
-	return s + "fn __pb_quiet() { __os_syscall(141, 0, 0, 15, 0, 0, 0) }\n"
+	return s + "fn __pb_quiet() { __syscall(141, 0, 0, 15, 0, 0, 0) }\n"
 }
 
 // The functions of DLLs that the program itself names stop the run as other effects do. That is done to
