@@ -73,6 +73,11 @@ fn plan(prog check.Program, files []str, only str, library bool, known Known) Pl
 		s := subject(prog, m, x, known)
 		s.wrapper = "__pb_call_${len(p.subjects)}"
 		text := call_of(m, x, s)
+		if any(x.f.tparams, p => !any(x.f.ptys, t => mentions(t, p))) {
+			s.skip = "a type that the caller chooses"
+			append(p.subjects, s)
+			continue
+		}
 		if known.simple && len(x.f.tparams) > 0 {
 			s.skip = "generic, and not for every type"
 			append(p.subjects, s)

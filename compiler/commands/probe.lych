@@ -107,6 +107,7 @@ fn probe_round(o ProbeOptions, job LycJob, known probe.Known) ?ProbeRound {
 	if len(out.diags) > 0 && !known.simple && any(plan.maker.fns, x => len(x.f.tparams) > 0) {
 		// A generic function may not take the type that it was given: without those.
 		known.simple = true
+		for x in plan.maker.fns { if len(x.f.tparams) > 0 { known.barred[x.f.name] = true } }
 		return probe_round(o, job, known)
 	}
 	if len(out.diags) > 0 {
@@ -157,7 +158,7 @@ fn probe_command(o Args) int {
 		return 1
 	}
 	start := time_ms()
-	known := probe.Known{lines: {}}
+	known := probe.Known{lines: {}, barred: {}}
 	job := lyc_job(o, load.TEST)
 	job.kept = {}
 	var round ?ProbeRound = none

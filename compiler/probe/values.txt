@@ -199,8 +199,18 @@ fn __pb_text(t PbTape) !str {
 			push(out, ["A", "Z", "\xc3\xa9", "\xe2\x82\xac", "\xf0\x9f\x98\x80", "\r\n", "\x00", "\x7f", "\xff", "\xc3", "99999999999999999999"][__pb_pick(t, 11)?])
 		} else {
 			// A long one.
-			n := [1, 2, 3, 7, 20, 70][__pb_pick(t, 6)?]
-			if len(out) * n < 3000 { push(out, repeat(str(out), n)) }
+			n := [1, 2, 3, 7, 20, 70, 0, 0][__pb_pick(t, 8)?]
+			if n == 0 && len(t.job.ints) > 0 {
+				// As long as one of the constants says.
+				most := t.job.ints[__pb_pick(t, len(t.job.ints))?]
+				if most > 0 && most <= 3000 {
+					if len(out) == 0 { append(out, 'a') }
+					while len(out) < most { append(out, out[len(out) - 1]) }
+					out = out[..most]
+				}
+			} else if len(out) * n < 3000 {
+				push(out, repeat(str(out), n))
+			}
 		}
 	}
 	return str(out)
