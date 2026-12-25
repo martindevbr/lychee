@@ -68,6 +68,12 @@ test "lines with - and +" {
 	// Two places, with and without an empty line between them; a line that stays.
 	s = after("@total\n-\tn := 0\n+\tn := 1\n\n \treturn n\n+\t// end\n")?
 	assert s == replace(replace(SHOP, "n := 0", "n := 1"), "\treturn n\n", "\treturn n\n\t// end\n")
+	// A place that starts with new lines, after an empty line.
+	s = after("@total\n-\tn := 0\n+\tn := 1\n\n+\t// end\n \treturn n\n")?
+	assert s == replace(replace(SHOP, "n := 0", "n := 1"), "\treturn n\n", "\t// end\n\treturn n\n")
+	// Two places without anything between them.
+	s = after("@total\n-\tn := 0\n-\treturn n\n+\treturn 0\n")?
+	assert s == replace(replace(SHOP, "\tn := 0\n", ""), "\treturn n\n", "\treturn 0\n")
 	// Other spaces before the lines.
 	s = after("@total\n-    n := 0\n+    n := 1\n")?
 	assert s == replace(SHOP, "n := 0", "n := 1")

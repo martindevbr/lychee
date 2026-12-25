@@ -295,30 +295,69 @@ fn _change(src Source, from int, end int, s Step, what str) !str {
 		append(new, part[len(part) - 1])
 		return src.text[..from] + join(new, e) + src.text[end..]
 	}
-	// All lines as one place, or else a place for each group that starts after new lines.
-	groups := [s.lines]
-	if len(_places(part, s.lines, 0)) == 0 { groups = _groups(s.lines) }
-	for group in groups {
-		g := group
-		if all(g, l => l == "") { continue }
-		if all(g, l => starts_with(l, "+")) { fail "line ${s.line}: new lines need a line before them that stays (one space, then the line)" }
-		at := _places(part, g, 0)
-		loose := false
-		if len(at) == 0 && contains(g, "") {
-			// Empty lines that only keep the groups apart.
-			g = filter(g, l => l != "")
-			at = _places(part, g, 0)
+	swaps := make([]Swap, 0)
+	k := 0
+	while k < len(s.lines) {
+		if s.lines[k] == "" {
+			// It only keeps the places apart, or the run before would have taken it.
+			k += 1
+			continue
 		}
-		if len(at) == 0 {
-			at = _places(part, g, 1)
-			loose = true
+		x := _run(part, s, k, what)?
+		k = x.next
+		for y in swaps {
+			if x.from < y.to && y.from < x.to { fail "line ${s.line}: two changes of the same lines of ${what}: join them" }
 		}
-		first := trim(filter(g, l => !starts_with(l, "+"))[0])
-		if len(at) == 0 { fail "line ${s.line}: not in ${what}: ${_missing(part, g)}" }
-		if len(at) > 1 { fail "line ${s.line}: ${len(at)} places in ${what} have `${_old(first)}`: give a line before it too" }
-		part = _swap(part, g, at[0], loose)
+		append(swaps, x)
+	}
+	sort_by(swaps, x => -x.from)
+	for x in swaps {
+		new := part[..x.from]
+		append(new, x.lines...)
+		append(new, part[x.to..]...)
+		part = new
 	}
 	return src.text[..from] + join(part, e) + src.text[end..]
+}
+
+// The lines from..to of a part, what takes their place, and the line of the step after them.
+struct Swap {
+	from int
+	to int
+	lines []str
+	next int
+}
+
+// The place for the lines of a step from k on: as many of them as follow each other in the part,
+// which has to have them once.
+fn _run(part []str, s Step, k int, what str) !Swap {
+	for loose in 0..2 {
+		at := []
+		end := k
+		old := make([]str, 0)
+		for j in k..len(s.lines) {
+			if starts_with(s.lines[j], "+") {
+				end = j + 1
+				continue
+			}
+			// New lines after an empty one belong to the place that follows.
+			if s.lines[j] == "" && j + 1 < len(s.lines) && starts_with(s.lines[j + 1], "+") { break }
+			append(old, _old(s.lines[j]))
+			now := _places(part, old, loose)
+			if len(now) == 0 {
+				pop(old)
+				break
+			}
+			at = now
+			end = j + 1
+		}
+		if len(old) == 0 && all(s.lines[k..], l => starts_with(l, "+")) { fail "line ${s.line}: new lines need a line before them that stays (one space, then the line)" }
+		if len(at) == 0 || (loose == 1 && all(old, l => trim(l) == "")) { continue }
+		if len(at) > 1 { fail "line ${s.line}: ${len(at)} places in ${what} have `${trim(old[len(old) - 1])}`: give a line before it too" }
+		return Swap{from: at[0], to: at[0] + len(old), lines: _swapped(part, s.lines[k..end], at[0], loose == 1), next: end}
+	}
+	first := trim(_old(filter(s.lines[k..], l => !starts_with(l, "+"))[0]))
+	fail "line ${s.line}: not in ${what}: `${first}`"
 }
 
 fn _bare(l str) str {
@@ -332,30 +371,14 @@ fn _old(l str) str {
 	return l[1..]
 }
 
-fn _groups(lines []str) [][]str {
-	out := make([][]str, 0)
-	now := make([]str, 0)
-	for k, l in lines {
-		if k > 0 && !starts_with(l, "+") && starts_with(lines[k - 1], "+") && !all(now, x => starts_with(x, "+")) {
-			append(out, now)
-			now = []
-		}
-		append(now, l)
-	}
-	append(out, now)
-	return out
-}
-
 fn _same(a str, b str, loose int) bool {
 	if loose == 0 { return a == b }
 	return trim(a) == trim(b)
 }
 
-// Where the old lines of a group stand in a part.
-fn _places(part []str, g []str, loose int) []int {
-	old := map(filter(g, l => !starts_with(l, "+")), l => _old(l))
+// Where some lines stand in a part.
+fn _places(part []str, old []str, loose int) []int {
 	out := []
-	if len(old) == 0 || (loose == 1 && all(old, l => trim(l) == "")) { return out }
 	for k in 0..max(len(part) - len(old) + 1, 0) {
 		same := true
 		for j, l in old {
@@ -369,23 +392,15 @@ fn _places(part []str, g []str, loose int) []int {
 	return out
 }
 
-// The first old line that the part does not have, or says that they do not follow each other.
-fn _missing(part []str, g []str) str {
-	old := map(filter(g, l => !starts_with(l, "+")), l => _old(l))
-	for l in old {
-		if !any(part, x => trim(x) == trim(l)) { return "`${trim(l)}`" }
-	}
-	return "`${trim(old[0])}` with the lines after it"
-}
-
 fn _indent(l str) str {
 	k := 0
 	while k < len(l) && (l[k] == ' ' || l[k] == '\t') { k += 1 }
 	return l[..k]
 }
 
-fn _swap(part []str, g []str, at int, loose bool) []str {
-	out := part[..at]
+// The lines of a place with the new ones and without the old ones.
+fn _swapped(part []str, g []str, at int, loose bool) []str {
+	out := []
 	k := at
 	asked := ""
 	real := ""
@@ -404,6 +419,5 @@ fn _swap(part []str, g []str, at int, loose bool) []str {
 		if !starts_with(l, "-") { append(out, part[k]) }
 		k += 1
 	}
-	append(out, part[k..]...)
 	return out
 }

@@ -63,6 +63,11 @@ def hunks(a, b):
     return groups
 
 
+def lines(groups):
+    """Groups as lines of a request, with an empty line between them."""
+    return "\n\n".join("\n".join(g) for g in groups).split("\n")
+
+
 def text_edits(old, new, path):
     c = 0
     for h in hunks(old.split("\n"), new.split("\n")):
@@ -89,7 +94,7 @@ def request(old, new, path):
     ra, rb = rest(A, ia), rest(B, ib)
     if len(was) != len(ia) or len(now) != len(ib) or [x for x in ra if x not in rb and not x.startswith("import")] or [x for x in rb if x not in ra and not x.startswith("import")] or [x for x in ra if x not in rb]:
         # Something between the definitions: as lines of the file.
-        return "\n".join(out + [x for h in hunks(A, B) for x in h])
+        return "\n".join(out + lines(hunks(A, B)))
     out += [x for x in rb if x not in ra]
     for k in was:
         if k not in now:
@@ -99,7 +104,7 @@ def request(old, new, path):
             continue
         whole = "\n".join(rows)
         if k in was:
-            part = "\n".join([f"@{k[1]}"] + [x for h in hunks(was[k], rows) for x in h])
+            part = "\n".join([f"@{k[1]}"] + lines(hunks(was[k], rows)))
             # Comments that went away do not go with a whole definition.
             if n(part) < n(whole) or was[k][0].startswith("//") and not rows[0].startswith("//"):
                 whole = part
