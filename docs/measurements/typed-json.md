@@ -1,6 +1,6 @@
 # Typed JSON
 
-`json_decode[T]` and `json_encode` work on any type: the compiler writes an encoder and a decoder for each struct and enum, and decoding reads the text once, straight into the structs. On 20,000 orders of an API response (5.3 MB of nested objects and lists, [docs/bench/json_typed.lych](../bench/json_typed.lych) and [json_typed.py](../bench/json_typed.py)), one laptop, one session:
+`json_decode[T]` and `json_encode` work on any type: the compiler writes an encoder and a decoder for each struct and enum, and decoding reads the text once, straight into the structs. On 20,000 orders of an API response (5.3 MB of nested objects and lists, [docs/bench/json_typed.lych](../bench/json_typed.lych) and [json_typed.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/json_typed.py)), one laptop, one session:
 
 With 0.20 on a desktop with a Ryzen 5 5600GT and nothing else running, medians of eleven runs; Windows and Linux are the same:
 
@@ -34,4 +34,4 @@ After 0.18, beside Go 1.27 `encoding/json` and Rust's serde_json 1.0.154, one co
 
 In time, the best of the same runs, Lychee reads all of these faster than Go (orders 22 ms) and writes the orders, the long texts and the tree faster, but the short texts (9 ms) and the numbers (39 ms before floats were written in one piece, a third less work since) more slowly.
 
-In tokens, an API client that fetches issues with nested users, labels and an optional milestone ([api.lych](../tokens/api.lych)) is 338 tokens against 422 with the `Json` tree ([api-0.10.lych](../tokens/api-0.10.lych)), but Python with plain dicts ([api.py](../tokens/api.py)) is 227: Python declares no types and checks nothing, while the Lychee program fails with `field "user.login": missing` when the API does not match. The blog backend with forms and rows as structs is 643 tokens against 621 with maps. The choices behind the API are in [docs/RESEARCH.md](../RESEARCH.md).
+In tokens, an API client that fetches issues with nested users, labels and an optional milestone ([api.lych](../tokens/api.lych)) is 338 tokens against 422 with the `Json` tree ([api-0.10.lych](../tokens/api-0.10.lych)), but Python with plain dicts ([api.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/tokens/api.py)) is 227: Python declares no types and checks nothing, while the Lychee program fails with `field "user.login": missing` when the API does not match. The blog backend with forms and rows as structs is 643 tokens against 621 with maps. The choices behind the API are in [docs/RESEARCH.md](../RESEARCH.md).
