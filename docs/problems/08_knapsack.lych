@@ -5,7 +5,7 @@ fn next(s int) int {
 }
 
 // The indexes of the chosen items, in order.
-fn knapsack(weights []int, values []int, capacity int) []int {
+fn knapsack(weights, values []int, capacity int) []int {
 	// rows[i][c] is the best value using the first i items within capacity c.
 	rows := [make([]int, capacity + 1)]
 	for i, w in weights {
@@ -14,7 +14,7 @@ fn knapsack(weights []int, values []int, capacity int) []int {
 		for c in w..capacity + 1 { row[c] = max(prev[c], prev[c - w] + values[i]) }
 		append(rows, row)
 	}
-	chosen := make([]int, 0)
+	chosen := []
 	c := capacity
 	i := len(weights)
 	while i > 0 {
@@ -30,8 +30,8 @@ fn knapsack(weights []int, values []int, capacity int) []int {
 
 fn main() {
 	s := 2024
-	weights := make([]int, 0)
-	values := make([]int, 0)
+	weights := []
+	values := []
 	for i in 0..200 {
 		s = next(s)
 		append(weights, (s >> 16) % 150 + 20)
