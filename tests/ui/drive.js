@@ -12,6 +12,7 @@ async function drive() {
   for (let k = 0; k < 100 && !$("name"); k++) await wait(50);
   await wait(500);
   const log = () => $("log").textContent;
+  for (let k = 0; k < 200 && !log().includes("stopped"); k++) await wait(50);
   for (const w of ['true {"x":"x"}', "false no luck", "1+2", "false 404", "stream [1, 2]", "stopped true", "size 7 a"]) if (!log().includes(w)) failures.push(`the log has no ${w}: ${log()}`);
   // fields: what is typed stays, with the cursor where it was
   const name = $("name");

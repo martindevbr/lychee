@@ -111,6 +111,20 @@ fn dropped() Html {
 	return Html{shape: "<div><tr ly=\"\x010:title\"><td><!--\x011--></td></tr></div>", key: "", parts: [UiText("a"), UiText("b")]}
 }
 
+// Stops the clock once it has counted to three, however slow the machine, and looks later whether
+// it went on.
+fn stop_after_three(s State, t int) {
+	after(20, () => {
+		if s.count < 3 {
+			stop_after_three(s, t)
+			return
+		}
+		stop(t)
+		n := s.count
+		after(150, () => { append(s.log, "stopped ${s.count == n}") })
+	})
+}
+
 fn main() {
 	s := State{next: 1, name: "Ana", kind: "b", items: [], want: "y", pick: "b", size: 1.5, link: "data.json", sel: "gone"}
 	js_give("test.step", _ => {
@@ -155,9 +169,6 @@ fn main() {
 	request_with(Ask{method: "GET", url: "data.json", headers: {"X-A": "1"}, pieces: p => { parts[0] = parts[0] + p }}, r => { append(s.log, "stream ${parts[0]}") })
 	append(s.log, "size ${js_call("test.box.size", [])} ${js_call("String", ["a"])}")
 	t := every(30, () => { s.count += 1 })
-	after(200, () => {
-		stop(t)
-		s.late = ["x", "y", "z"]
-		append(s.log, "stopped ${s.count > 2}")
-	})
+	after(200, () => { s.late = ["x", "y", "z"] })
+	stop_after_three(s, t)
 }
