@@ -38,6 +38,7 @@ fn __par_set(xs int, i int, v int, d str, defs str, where str) {
 	__pk8(__buf(__addr(defs)))
 	__pkdefs = __buf(__addr(defs))
 	__ho_pack(v, __buf(__addr(d)), __HoSeen{at: none})
+	__par_whole = __pkn
 }
 
 // The objects of a value with several references, and their numbers; most values have none.
@@ -154,6 +155,8 @@ fn __par_take(l int) {
 	while node != 0 {
 		__upc = node + 16
 		end := __upc + __ld(node + 8)
+		// What was in the list before goes last: a later result of the same turn can refer to it.
+		var gone []int = []
 		while __upc < end {
 			xs := __un8()
 			at := __ld(xs + 16) + __un8() * 8
@@ -164,8 +167,9 @@ fn __par_take(l int) {
 			old := __ld(at)
 			__st(at, v)
 			__settid(xs, 1)
-			if old != 0 { __dec(old) }
+			if old != 0 { append(gone, old) }
 		}
+		for old in gone { __dec(old) }
 		next := __ld(node)
 		__sfree(node)
 		node = next

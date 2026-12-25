@@ -27,6 +27,8 @@ struct Flow {
 struct Effects {
 	// what is known so far
 	changes int
+	// through which call, for the message
+	how str
 	self int
 	deep int
 	// for each parameter, the origins that end up behind it
@@ -169,6 +171,7 @@ fn _refuse(a Apart, why str, fix str, pos int) {
 
 // Something with these origins is changed.
 fn _changed(a Apart, bits int, pos int, by str) {
+	if bits != 0 && a.now.how == "" { a.now.how = by }
 	a.now.changes = a.now.changes | bits
 	if !a.turn || bits == 0 { return }
 	for k, n in a.names {
@@ -482,6 +485,11 @@ fn _flow_call(a Apart, name str, args []tree.TE, e tree.TE) Flow {
 	if i < 0 && kind == 0 && starts_with(base, "__par_meets") { kind = _READ }
 	if kind != 0 {
 		if i >= 0 { _calls_back(a, i, args, vs, e) }
+		// The list says that raw memory in it is no danger; what else it changes is looked at all the same, such as
+		// the working memory that a compiled pattern once kept in itself.
+		if i >= 0 && kind == _READ { _changed(a, _origins(_effects(a, i).changes, vs), e.pos, _by(a, i)) }
+		// The working memory in it is the turn's own; what it shares with the pattern is only read (std/regex_quick).
+		if base == "__rx_mine" { return _none() }
 		all := _merged(vs)
 		// These put the value itself into the list; others only what hangs on it.
 		if kind == _READ && base == "__filled" { return _wrapped(all) }

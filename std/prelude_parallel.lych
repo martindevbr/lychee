@@ -32,9 +32,9 @@ const __PAR_POOL = 3320
 // A loop, in shared memory: +0 the next one of the pool, +8 the next block to be taken, +16 how many
 // there are, +24 turns, +32 turns in a block, +40 blocks for one claim, +48 whether each block is called by
 // itself, +56 the body of the thread that has the loop, +64 that of the helpers, +72 helpers in it,
-// +80 the condition its thread waits on, +88 the first claim that failed, +96 results of helpers,
-// +104 when it began.
-const __PAR_LOOP = 112
+// +80 the condition its thread waits on, +88 the error of the first turn that failed (__par_note), +96 results of helpers,
+// +104 when it began, +112 what the hashes of texts begin with in its thread.
+const __PAR_LOOP = 120
 
 // 1 while this thread runs turns: a loop inside them stays on it.
 global __par_in int
@@ -173,8 +173,9 @@ fn __par_run(n int, f int, words int, code int, worker int, each int, alone int)
 	__copy(twin, f, words * 8)
 	__st(twin, code)
 	__st(l + 64, twin)
-	__st(l + 88, blocks)
 	__st(l + 104, begun)
+	if __hseed == 0 { __hseed = __hash_seed() }
+	__st(l + 112, __hseed)
 	pool := __par_pool(worker)
 	__os_lock(pool)
 	__st(l, __ld(pool + 16))
@@ -191,11 +192,9 @@ fn __par_run(n int, f int, words int, code int, worker int, each int, alone int)
 	failed := __ld(l + 88)
 	__sfree(twin - 8)
 	__sfree(l)
-	if failed < blocks {
-		// Once more, here, where the error stops the program or goes up as in any loop. The turns before it
-		// are done, and one that runs twice writes the same twice.
-		__par_rest(f, n, each, failed)?
-		return
+	if failed != 0 {
+		if __ld(failed + 8) != 0 { __par_stop(failed) }
+		fail __par_noted_text(failed)
 	}
 	if __par_done > 0 { __par_learn(code, __par_measured(busy, n)) }
 }
@@ -263,11 +262,14 @@ fn __par_turns(l int) int {
 		end := min(b + step, blocks)
 		e := __par_span(f, n, size, each, b, end)
 		if e != 0 {
+			text := __as_str(e)
+			__par_note(l, b, 0, text)
 			__dec(e)
 			return 1
 		}
 		if __stamp() != 0 {
 			__par_hand(l)
+			__par_whole = 0
 		} else {
 			__par_done += (end - b) * size
 			if __ld(l + 96) != 0 { __par_take(l) }
@@ -281,33 +283,72 @@ fn __par_try(l int) bool {
 	if __par_at == 0 { __par_at = __cyc_quiet(32) }
 	__par_done = 0
 	at := __par_at
+	__st(at + 24, -1)
+	__par_whole = 0
 	var turns fn(int) int = __par_noted
-	bad := false
 	broken := __try(turns, l)
 	if broken != "" {
-		bad = true
 		__attempt_failed(broken)
-	} else if __ld(at + 24) < 0 {
-		bad = true
+		__par_note(l, __ld(at + 24), 1, broken)
+	} else if __ld(at + 24) >= 0 {
+		return true
 	}
-	if !bad { return true }
-	claim := __ld(at + 24)
-	if claim < 0 { claim = -1 - claim }
-	__st(at + 24, 0)
-	// No further blocks: those before this one are all taken, and whoever has them goes on.
-	__xadd(l + 8, __ld(l + 16))
-	while true {
-		first := __ld(l + 88)
-		if claim >= first || __cas(l + 88, first, claim) == first { break }
+	// The turns before that one are done, and what they made counts.
+	if __stamp() != 0 {
+		__pkn = __par_whole
+		__par_hand(l)
 	}
 	return false
 }
 
-// An error that the body gave back leaves -1 - claim behind.
+// How much of the results that wait in the buffer is whole: an error can come in the middle of one.
+global __par_whole int
+
+// -1 for the claim after an error that the body gave back, which has been noted.
 fn __par_noted(l int) int {
-	__st(__par_at + 24, 0)
-	if __par_turns(l) != 0 { __st(__par_at + 24, -1 - __ld(__par_at + 24)) }
+	if __par_turns(l) != 0 { __st(__par_at + 24, -1) } else { __st(__par_at + 24, 0) }
 	return 0
+}
+
+// Leaves the error of a turn at loop l, unless one of an earlier turn is there: +0 the claim, +8 whether it is a
+// runtime error, +16 the length of the text, +24 the text.
+fn __par_note(l int, claim int, trap int, text str) {
+	// No further blocks: those before this one are all taken, and whoever has them goes on.
+	__xadd(l + 8, __ld(l + 16))
+	n := len(text)
+	node := __salloc(24 + n)
+	__st(node, claim)
+	__st(node + 8, trap)
+	__st(node + 16, n)
+	__copy(node + 24, __buf(__addr(text)), n)
+	pool := __ld(__proc + __PAR_POOL)
+	__os_lock(pool)
+	old := __ld(l + 88)
+	if old == 0 || __ld(old) > claim {
+		__st(l + 88, node)
+		node = old
+	}
+	__os_unlock(pool)
+	if node != 0 { __sfree(node) }
+}
+
+fn __par_noted_text(node int) str {
+	p := __text(__ld(node + 16))
+	__copy(p + 24, node + 24, __ld(node + 16))
+	__sfree(node)
+	return __as_str(p)
+}
+
+// Ends as __trap does, for a runtime error of which a turn has made the report: the calls that led to the loop
+// belong to it too.
+fn __par_stop(node int) {
+	// As there, no local of this frame holds a text.
+	if __grec != 0 {
+		__gerr = __par_noted_text(node) + __trace(__sp(), __pc(), false)
+		__unwind(__grec)
+	}
+	__eprint(__par_noted_text(node) + __trace(__sp(), __pc(), false))
+	__os_exit(2)
 }
 
 // ---- the pool ----
@@ -449,7 +490,12 @@ fn __par_worker(a int, b int) int {
 		more := __ld(l + 40) == 1 && __ld(l + 8) + 1 < __ld(l + 16) && __ld(pool + 24) < __par_cpus() - 1
 		__os_unlock(pool)
 		if more { __call2(__ld(pool + 56), 1, 0) }
+		// It looks into maps of that thread, so it hashes as that one does. What the library keeps from one call
+		// to the next goes before the helper leaves the loop: it may hold on to objects of that thread, and its
+		// maps have the hashes of this loop.
+		__hseed = __ld(l + 112)
 		well = __par_try(l)
+		__cleanups()
 		__pkn = 0
 		__os_lock(pool)
 		__st(l + 72, __ld(l + 72) - 1)

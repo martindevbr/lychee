@@ -7,7 +7,7 @@ same_text hmac_sha256 hmac_sha384 hmac_sha512 hkdf_extract hkdf_expand password_
 sha256 sha256_hex sha384 sha512 fnv1a hex_encode hex_decode base64_encode base64_decode base64url_encode base64url_decode
 json_parse json_text json_quote json_get json_encode json_decode form_decode csv_parse csv_text
 template_render template_render_list escape_attr escape_js safe_url
-regex_compile regex_match regex_find regex_find_all regex_replace regex_split
+__rx_mine regex_compile regex_match regex_find regex_find_all regex_replace regex_split
 gzip gunzip gunzip_max zlib_compress zlib_decompress deflate inflate
 read_file file_exists file_size file_time is_dir list_dir full_path current_dir
 time_ms unix_time unix_ms sleep env args os_name cpus
@@ -41,7 +41,9 @@ const _TAKES = "__map_get __map_slot"
 fn _by(a Apart, i int) str {
 	n := a.out.funcs[i].name
 	if starts_with(n, "__") { return "" }
-	return "calls ${plain(_base(n))}, which "
+	how := ""
+	if known := a.of[i] { how = known.how }
+	return "calls ${plain(_base(n))}, which ${how}"
 }
 
 // What a function of the library does, for those that a program is likely to call in a turn.
