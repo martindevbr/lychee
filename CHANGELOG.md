@@ -11,7 +11,8 @@ New:
 
 Changed:
 
-- The bytes of texts and lists of numbers in a program can no longer be overwritten, by a DLL or by a fault: such a write ends the program with a report. A text literal given to a DLL as a buffer to write into stops the program now; use `make([]byte, n)`.
+- The bytes of texts and lists of numbers in a program can no longer be overwritten, by a DLL or by a fault: such a write ends the program with a report. A text literal given to a DLL as a buffer to write into stops the program now; use `make([]byte, n)`. The report names the repair.
+- Windows: a thread begins with 16 KB of its stack in place of 64; 200 waiting threads take 33 MB in place of 43.
 
 Corrected:
 
