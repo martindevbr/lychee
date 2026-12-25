@@ -46,14 +46,14 @@ fn __tls_message(t TlsState, sock int) ![]byte {
 fn __tls_hello(t TlsState, random []byte, sid []byte, pub []byte, more []byte) []byte {
 	host := t.host
 	group := t.group
-	b := make([]byte, 0)
+	b := []
 	__tls_put(b, 0x0303, 2)
 	for x in random { append(b, x) }
 	append(b, byte(len(sid)))
 	for x in sid { append(b, x) }
 	// Two ciphers, then the only compression, none.
 	for v in [4, 0x1303, 0x1301, 0x0100] { __tls_put(b, v, 2) }
-	ext := make([]byte, 0)
+	ext := []
 	if len(__ip4_bytes(host)) != 4 && find(host, ":") < 0 {
 		for v in [0, len(host) + 5, len(host) + 3] { __tls_put(ext, v, 2) }
 		append(ext, 0)
@@ -170,7 +170,7 @@ fn __tls_has_version(m []byte, at int) bool {
 
 // Makes the handshake for a host on a connected socket. alpn is the protocol to name, or "".
 fn __tls_open(sock int, host str, alpn str) !TlsState {
-	t := TlsState{on: true, host: host, alpn: alpn, enc: make([]byte, 0), hs: make([]byte, 0)}
+	t := TlsState{on: true, host: host, alpn: alpn, enc: [], hs: []}
 	__tls_handshake(t, sock) catch e {
 		__tls_abort(t, sock)
 		fail "TLS with ${host}: ${e}"
@@ -227,7 +227,7 @@ fn __tls_handshake(t TlsState, sock int) ! {
 	__tls_keys(t, ss, false)
 	__tls_keys(t, cs, true)
 	bad := "the server sent an invalid message"
-	chain := make([]X509Cert, 0)
+	chain := []
 	requested := false
 	verified := false
 	// The kinds of message in the only order there is: EncryptedExtensions, CertificateRequest

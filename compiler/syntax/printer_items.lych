@@ -98,13 +98,13 @@ fn type_text(t Type) str {
 		TyMap(k, v) { return "map[${type_text(k)}]${type_text(v)}" }
 		TyChan(e) { return "chan ${type_text(e)}" }
 		TyFn(ps, r, fallible) {
-			ts := make([]str, 0)
+			ts := []
 			for t2 in ps { append(ts, type_text(t2)) }
 			return "fn(${join(ts, ", ")})${result_text(r, fallible)}"
 		}
 		TyVoid { return "" }
 		TyGen(n, args) {
-			ts := make([]str, 0)
+			ts := []
 			for a in args { append(ts, type_text(a)) }
 			return "${n}[${join(ts, ", ")}]"
 		}

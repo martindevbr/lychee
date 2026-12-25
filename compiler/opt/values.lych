@@ -281,7 +281,7 @@ fn unchanged(c Ranges, x int, t int, b int, k int) bool {
 	}
 	if t == b { return true }
 	c.search += 1
-	work := make([]int, 0)
+	work := []
 	for p in c.preds[b] { append(work, p) }
 	while len(work) > 0 {
 		q := work[len(work) - 1]
@@ -311,7 +311,7 @@ fn steady(c Ranges, x int, t int, tk int, b int, k int) bool {
 	}
 	if t == b && tk < k { return true }
 	c.search += 1
-	work := make([]int, 0)
+	work := []
 	for p in c.preds[b] { append(work, p) }
 	while len(work) > 0 {
 		q := work[len(work) - 1]
@@ -332,7 +332,7 @@ fn final(c Ranges, x int, b int, k int) bool {
 		if c.def_at[n] >> 32 == b && (c.def_at[n] & 4294967295) - 1 > k { return false }
 	}
 	c.search += 1
-	work := make([]int, 0)
+	work := []
 	ir.succs(op_last(c.blocks[b]), work)
 	while len(work) > 0 {
 		q := work[len(work) - 1]

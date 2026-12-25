@@ -140,9 +140,9 @@ fn vm_return(vm Vm, v int, e int) {
 fn end_thread(vm Vm) {
 	th := vm_me(vm)
 	th.done = true
-	th.frames = make([]int, 0)
+	th.frames = []
 	th.used = 0
-	th.regs = make([]int, 0)
+	th.regs = []
 	if th.ctid != 0 {
 		put_half(vm, th.ctid, 0)
 		wake(vm, th.ctid, len(vm.threads))
@@ -291,7 +291,7 @@ fn fault(vm Vm, what str) {
 // with `all`, those of the runtime too.
 fn trace(vm Vm, all bool) str {
 	th := vm_me(vm)
-	out := make([]byte, 0)
+	out := []
 	last := ""
 	same := 0
 	shown := 0

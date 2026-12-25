@@ -68,7 +68,7 @@ fn is_builtin(name str) bool {
 // `head(a, b)tail` with the span of each parameter.
 fn ls_label(head str, params []str, tail str) Label {
 	units := ls_units(head, len(head)) + 1
-	spans := make([]str, 0)
+	spans := []
 	for p in params {
 		size := ls_units(p, len(p))
 		append(spans, "[${units},${units + size}]")
@@ -94,7 +94,7 @@ fn type_result(a Check, t int) str {
 // The label of a function by its index in the program.
 fn func_label(a Check, i int) Label {
 	f := a.prog.funcs[i]
-	params := make([]str, 0)
+	params := []
 	for k, p in f.params { append(params, "${p} ${type(a, a.rec.func_tys[i][k])}") }
 	return ls_label("fn ${check.written(f.name)}", params, result(type_result(a, a.rec.func_rets[i]), f.fallible))
 }
@@ -134,7 +134,7 @@ fn field_type(a Check, struct_name str, field str) str {
 // The `//` lines right above a line.
 fn ls_doc(a Check, file int, line int) str {
 	t := file_text(a, file)
-	lines := make([]str, 0)
+	lines := []
 	while line > 1 {
 		line -= 1
 		s := trim(ls_line(t, line))
@@ -197,14 +197,14 @@ fn hover(a Check, s Sym, dir str) ?str {
 	if s.kind == SY_TYPE && has(t.structs, s.name) {
 		i := t.structs[s.name]
 		d := prog.structs[i]
-		body := make([]str, 0)
+		body := []
 		for k, f in d.fields { append(body, "\t${f} ${type(a, a.rec.struct_tys[i][k])}") }
 		return _with_doc(_code("struct ${check.written(s.name)} {\n${join(body, "\n")}\n}"), ls_doc(a, d.file, tree.pos_line(d.pos)))
 	}
 	if s.kind == SY_TYPE && has(t.enums, s.name) {
 		i := t.enums[s.name]
 		e := prog.enums[i]
-		body := make([]str, 0)
+		body := []
 		for k, v in e.variants { append(body, "\t${variant_label(a, check.written(v), i, k)}") }
 		return _with_doc(_code("enum ${check.written(s.name)} {\n${join(body, "\n")}\n}"), ls_doc(a, e.file, tree.pos_line(e.pos)))
 	}
@@ -336,12 +336,12 @@ fn _starts_item(t syntax.Tok) bool {
 fn outline(a Check) []str {
 	toks := ls_toks(a, load.MAIN_FILE)
 	t := file_text(a, load.MAIN_FILE)
-	starts := make([]int, 0)
+	starts := []
 	for i, w in toks {
 		if _starts_item(w) { append(starts, i) }
 	}
 	append(starts, len(toks))
-	out := make([]str, 0)
+	out := []
 	for k in 0..len(starts) - 1 {
 		s := starts[k]
 		e := starts[k + 1] - 1
@@ -383,7 +383,7 @@ fn outline(a Check) []str {
 
 // A struct with its fields, or an enum with its variants.
 fn _type_symbol(a Check, t Text, start syntax.Tok, name syntax.Tok, range str, sel str) str {
-	children := make([]str, 0)
+	children := []
 	for m in ls_members(a, load.MAIN_FILE, ls_pos(start)) {
 		r := ls_range(t, m.line, m.col, len(m.text))
 		if start.text == "struct" {

@@ -41,7 +41,7 @@ fn check(prog Program) CheckOut {
 
 fn program(c Ck, prog Program) CheckOut {
 	tt := c.tt
-	out := tree.TProg{types: tt, funcs: make([]tree.TFunc, 0), structs: make([]tree.TStruct, 0), enums: make([]tree.TEnum, 0), const_names: make([]str, 0), const_vals: make([]tree.TE, 0), global_names: make([]str, 0), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted}
+	out := tree.TProg{types: tt, funcs: [], structs: [], enums: [], const_names: [], const_vals: [], global_names: [], global_tys: [], files: prog.files, trusted: prog.trusted}
 	// Names of the standard library, and the file of every type.
 	for f in prog.funcs {
 		if prog.trusted[f.file] { c.m.std_names[f.name] = true }
@@ -79,7 +79,7 @@ fn program(c Ck, prog Program) CheckOut {
 	for s in prog.structs {
 		c.file = s.file
 		if !syntax.type_like(s.name) { error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
-		ftys := make([]int, 0)
+		ftys := []
 		for t in s.ftys { append(ftys, type(c, t)) }
 		twice := false
 		if len(s.tparams) == 0 {
@@ -103,9 +103,9 @@ fn program(c Ck, prog Program) CheckOut {
 	for e in prog.enums {
 		c.file = e.file
 		if !syntax.type_like(e.name) { error(c, e.pos, "E014", "enum name '${e.name}' must start with an uppercase letter", "capitalize the name") }
-		vtys := make([][]int, 0)
+		vtys := []
 		for tys in e.vtys {
-			ids := make([]int, 0)
+			ids := []
 			for t in tys { append(ids, type(c, t)) }
 			append(vtys, ids)
 		}
@@ -145,7 +145,7 @@ fn program(c Ck, prog Program) CheckOut {
 	for s in prog.structs {
 		c.file = s.file
 		poison := ck_poison(c, s.name, s.tparams)
-		ftys := make([]int, 0)
+		ftys := []
 		for t in s.ftys {
 			id := subst_with(c, type(c, t), poison, s.pos)
 			valid_type(c, id, s.pos, false)
@@ -160,9 +160,9 @@ fn program(c Ck, prog Program) CheckOut {
 	for e in prog.enums {
 		c.file = e.file
 		poison := ck_poison(c, e.name, e.tparams)
-		vtys := make([][]int, 0)
+		vtys := []
 		for tys in e.vtys {
-			ids := make([]int, 0)
+			ids := []
 			for t in tys {
 				id := subst_with(c, type(c, t), poison, e.pos)
 				valid_type(c, id, e.pos, false)
@@ -191,16 +191,16 @@ fn program(c Ck, prog Program) CheckOut {
 	out.const_names = prog.const_names[..]
 	out.const_vals = consts(c, prog)
 	builtins := ck_builtins()
-	fptys := make([][]int, 0)
-	frets := make([]int, 0)
+	fptys := []
+	frets := []
 	for f in prog.funcs {
 		c.file = f.file
 		if !trusted(c) && starts_with(f.name, "__") && !f.is_test { error(c, f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function") }
 		if contains(builtins, plain(f.name)) { error(c, f.pos, "E015", "'${f.name}' is a builtin and cannot be redefined", "rename the function") }
 		// The signature of a generic function keeps its type parameters; any other one is resolved.
 		poison := ck_poison(c, "", f.tparams)
-		ptys := make([]int, 0)
-		raw := make([]int, 0)
+		ptys := []
+		raw := []
 		for t in f.ptys {
 			r := type(c, t)
 			id := subst_with(c, r, poison, f.pos)
@@ -240,7 +240,7 @@ fn program(c Ck, prog Program) CheckOut {
 	// reaches, each when a checked body first names it. LYCHEE_CHECK=all checks every function
 	// of the library, for those who work on it.
 	all := prog.check_all
-	r := Reach{index: make(map[str]int), wanted: make([]bool, len(prog.funcs)), todo: []}
+	r := Reach{index: {}, wanted: make([]bool, len(prog.funcs)), todo: []}
 	for i, f in prog.funcs { r.index[f.name] = i }
 	for i, f in prog.funcs {
 		if all || !prog.trusted[f.file] { reach(r, i) }
@@ -248,7 +248,7 @@ fn program(c Ck, prog Program) CheckOut {
 	for n in tree.lw_roots() { reach(r, r.index[n] or -1) }
 	bodies := make([]?tree.TFunc, len(prog.funcs))
 	// Instances of generic functions come in the order they were first called.
-	insts := make([]tree.TFunc, 0)
+	insts := []
 	next := 0
 	lifted := 0
 	while true {
@@ -264,7 +264,7 @@ fn program(c Ck, prog Program) CheckOut {
 			if (c.recording || prog.errors_only) && !all && !own { continue }
 			c.redirect_pos = -1
 			if c.recording { note_func(c, i) }
-			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, show(c, frets[i]))
+			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], {}, {}, 0, show(c, frets[i]))
 			bodies[i] = tf
 			tree.walk(r, tf.body, (x, s) => { }, reach_expr)
 		} else if lifted < len(c.new_funcs) {
@@ -285,7 +285,7 @@ fn program(c Ck, prog Program) CheckOut {
 	}
 	// Extern functions have no body and are all kept.
 	for i, f in prog.funcs {
-		if f.is_ext { bodies[i] = ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, "") }
+		if f.is_ext { bodies[i] = ck_body(c, prog, f, f.name, fptys[i], frets[i], {}, {}, 0, "") }
 		if tf := bodies[i] { append(out.funcs, tf) }
 	}
 	for f in insts { append(out.funcs, f) }
@@ -365,7 +365,7 @@ fn is_void(t syntax.Type) bool {
 // another such function, and that hold no `return`.
 fn find_nevers(c Ck, funcs []PFunc) {
 	while true {
-		found := make([]str, 0)
+		found := []
 		for f in funcs {
 			if len(f.body.stmts) == 0 || !is_void(f.ret) || f.fallible || f.is_ext || len(f.tparams) > 0 || has(c.nevers, f.name) || has_return(f.body) { continue }
 			match f.body.stmts[len(f.body.stmts) - 1].k {

@@ -248,7 +248,7 @@ fn guards_on(f ir.Func, paths Paths) bool {
 			if inner && og_loop(f, l, o, ndef, buf, after) { changed = true }
 		}
 		if changed {
-			order := make([]int, 0)
+			order := []
 			for b in 0..n {
 				append(order, b)
 				for x in after[b] { append(order, x) }
@@ -354,7 +354,7 @@ fn og_loop(f ir.Func, l Loops, o Loop, ndef []int, buf []bool, after [][]int) bo
 		before = p
 	}
 	if before < 0 || op_last(f.blocks[before]).op != ir.IR_JMP { return false }
-	body := make([]int, 0)
+	body := []
 	size := 0
 	for b, inside in o.inside {
 		if inside {
@@ -365,7 +365,7 @@ fn og_loop(f ir.Func, l Loops, o Loop, ndef []int, buf []bool, after [][]int) bo
 	if size > GUARD_LIMIT { return false }
 	nv := f.nv
 	if g := og_new(f, o, before, ndef, buf) {
-		leaves := make([]int, 0)
+		leaves := []
 		for b in body {
 			last := op_last(f.blocks[b])
 			out := last.op == ir.IR_RET || !o.inside[last.x] || (last.op == ir.IR_BR && !o.inside[last.y])

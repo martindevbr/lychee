@@ -94,8 +94,8 @@ fn wl_split(f ir.Func, me int, base int, around int, once bool, out []Loop) {
 		mine := filter(s.order, b => in_loop(s, b, h))
 		written := make([]bool, nv)
 		read := make([]bool, nv)
-		exits := make([]int, 0)
-		ops := make([]int, 0)
+		exits := []
+		ops := []
 		for b in mine {
 			for i in f.blocks[b].insts {
 				ir.uses(i, ops)
@@ -108,8 +108,8 @@ fn wl_split(f ir.Func, me int, base int, around int, once bool, out []Loop) {
 			}
 		}
 		for v in ops { read[v] = true }
-		outs := make([]int, 0)
-		params := make([]int, 0)
+		outs := []
+		params := []
 		for v in 0..nv {
 			wanted := wl_has(live, h, v)
 			for t in exits { wanted = wanted || wl_has(live, t, v) }
@@ -123,7 +123,7 @@ fn wl_split(f ir.Func, me int, base int, around int, once bool, out []Loop) {
 		for k, b in mine { at[b] = 4 + len(exits) + k }
 		at[h] = 1
 		for k, t in exits { at[t] = 4 + k }
-		body := make([]ir.Block, 0)
+		body := []
 		first := 4 + len(exits)
 		append(body, ir.Block{insts: [ir.Inst{op: ir.IR_JMP, d: -1, x: 1}]})
 		append(body, ir.Block{insts: [ir.Inst{op: ir.IR_BR, sub: ir.CC_EQ, d: -1, a: ir.reg(turns), b: 0, x: 3, y: 2}], depth: 1})

@@ -192,7 +192,7 @@ fn needed(ops []VecOp, stores bool) []VecOp {
 		k -= 1
 	}
 	number := make([]int, len(ops))
-	out := make([]VecOp, 0)
+	out := []
 	for k, o in ops {
 		if !keep[k] { continue }
 		number[k] = len(out)
@@ -266,7 +266,7 @@ fn registers(ops []VecOp) []int {
 
 fn ov_text(v Vec) str {
 	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "andn", "add8", "sub8", "equal8", "min8", "max8", "atleast8", "select8", "stop", "greater", "equal", "min", "max", "fma", "least", "most", "count", "fleast", "fmost", "sum8", "most8", "least8", "or8", "xor8", "count8", "prev", "prev8"]
-	parts := make([]str, 0)
+	parts := []
 	for k, o in v.ops { append(parts, "${k} = ${names[o.op]} ${o.a} ${o.b} ${o.c}") }
 	return join(parts, "; ")
 }

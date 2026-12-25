@@ -80,7 +80,7 @@ fn log_id(id str) str {
 		}
 	}
 	if !ok {
-		b := make([]byte, 0)
+		b := []
 		for i in 0..12 { append(b, "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"[random(57)]) }
 		id = str(b)
 	}
@@ -124,7 +124,7 @@ fn __log_write(set int, level int, msg str, fields str) {
 
 // The line of an event, with its line end. `fields` is JSON.
 fn __log_line(json bool, ms int, level int, msg str, request str, fields str) str {
-	out := make([]byte, 0)
+	out := []
 	if json {
 		push(out, "{\"time\":\"")
 		__log_time(out, ms)
@@ -144,7 +144,7 @@ fn __log_line(json bool, ms int, level int, msg str, request str, fields str) st
 	push(out, [" DEBUG ", " INFO  ", " WARN  ", " ERROR "][level])
 	// A message is written without quotes unless it could be taken for something else: it has
 	// a line end or another control character, a quote, or a `=` as fields do.
-	quoted := make([]byte, 0)
+	quoted := []
 	__log_text(quoted, msg)
 	if len(quoted) == len(msg) + 2 && msg != "" && !contains(msg, "=") { push(out, msg) } else { push(out, __as_str(quoted)) }
 	__log_fields(out, fields, false)
@@ -289,7 +289,7 @@ fn __log_value(out []byte, s str, i int, json bool, bare bool) {
 // True when the name of a field says that its value is a secret: it contains one of these
 // words, in any case and with or without `_` and `-` in between.
 fn __log_secret(name str) bool {
-	b := make([]byte, 0)
+	b := []
 	for c in name {
 		if c >= 'A' && c <= 'Z' { append(b, byte(c + 32)) } else if c != '_' && c != '-' && c != ' ' && c != '.' { append(b, c) }
 	}
@@ -311,7 +311,7 @@ fn __log_plain(s str, i int, end int) bool {
 
 // A text in quotes.
 fn __log_text(out []byte, s str) {
-	quoted := __as_str(__json_quote(make([]byte, 0), s))
+	quoted := __as_str(__json_quote([], s))
 	append(out, '"')
 	__log_clean(out, quoted, 1, len(quoted) - 1)
 	append(out, '"')

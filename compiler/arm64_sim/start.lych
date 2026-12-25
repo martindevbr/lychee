@@ -20,7 +20,7 @@ fn new(path str, file []byte, args []str, vars []str, hwcap int) Sim {
 	host_call(273, [0, 24, 0, 0, 0, 0], mem, 0)
 	// Pages start where addresses are multiples of 64 KB.
 	first := (base + 65535) & -65536
-	s := Sim{mem: mem, base: base, low: base & -4096, pages: make([]byte, (len(mem) >> AX_PAGE) + 2), text: first, threads: [], host: Host{handlers: make(map[int]int), limits: make(map[str]int), path: path, hwcap: hwcap}, log_t: make([]int, AX_LOG), log_at: make([]int, AX_LOG, -1), log_old: make([]int, AX_LOG), rnd: 1}
+	s := Sim{mem: mem, base: base, low: base & -4096, pages: make([]byte, (len(mem) >> AX_PAGE) + 2), text: first, threads: [], host: Host{handlers: {}, limits: {}, path: path, hwcap: hwcap}, log_t: make([]int, AX_LOG), log_at: make([]int, AX_LOG, -1), log_old: make([]int, AX_LOG), rnd: 1}
 	end := 0
 	for k in 0..int(file[56]) {
 		h := 64 + 56 * k
@@ -50,7 +50,7 @@ fn new(path str, file []byte, args []str, vars []str, hwcap int) Sim {
 	s.host.next = stack + AX_STACK + 65536
 	// Strings at the top, then the words that point to them.
 	p := stack + AX_STACK - 16
-	where := make([]int, 0)
+	where := []
 	words := [path]
 	for a in args { append(words, a) }
 	for list in [words, vars] {
@@ -89,7 +89,7 @@ fn _trace(line str) {
 
 // Runs until the program ends, and gives its exit code.
 fn go(s Sim) int {
-	same := make(map[int]int)
+	same := {}
 	list := ah_same()
 	for k in 0..len(list) / 2 { same[list[2 * k]] = list[2 * k + 1] }
 	idle := 0

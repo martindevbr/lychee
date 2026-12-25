@@ -75,7 +75,7 @@ fn _read(out chan str) {
 // Runs the server until the client sends `exit` or closes standard input. Returns the exit
 // code. `std_dir` is the directory of the library, or "" for the one inside the compiler.
 fn ls_run(std_dir str) int {
-	s := Server{docs: make([]Doc, 0), std_dir: std_dir, exit: -1, snippets: true, std_funcs: make([]StdFunc, 0)}
+	s := Server{docs: [], std_dir: std_dir, exit: -1, snippets: true, std_funcs: []}
 	input := make(chan str)
 	spawn(_read, input)
 	while true {
@@ -194,7 +194,7 @@ fn _changed(s Server, d Doc) {
 fn _open(s Server, uri str, text str) {
 	path := uri_path(uri)
 	s.docs = filter(s.docs, o => o.uri != uri)
-	d := Doc{uri: uri, path: path, key: load.ld_key(path), text: text, parses: make(map[str]load.Parse)}
+	d := Doc{uri: uri, path: path, key: load.ld_key(path), text: text, parses: {}}
 	append(s.docs, d)
 	_changed(s, d)
 }
@@ -230,7 +230,7 @@ fn _check(s Server, d Doc) {
 	d.dirty = false
 	// The copies of the standard library opened from "go to definition" are not checked.
 	if starts_with(d.key, "${load.ld_key(std_dir())}/") { return }
-	open := make(map[str]str)
+	open := {}
 	for o in s.docs {
 		if o.uri != d.uri { open[o.key] = o.text }
 	}
@@ -363,7 +363,7 @@ fn _rename(s Server, d Doc, a Check, sym Sym, new str) !str {
 	changes := make(map[str][]str)
 	for r in refs {
 		u := _file_uri(s, d, a, r.file)
-		if !has(changes, u) { changes[u] = make([]str, 0) }
+		if !has(changes, u) { changes[u] = [] }
 		append(changes[u], edit(spot_range(file_text(a, r.file), r), new))
 	}
 	members := make([]str, 0)

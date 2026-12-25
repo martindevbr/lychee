@@ -38,7 +38,7 @@ fn xr_new(image []byte, data_base int, code_base int, start int, ram int) XrMach
 	}
 	bytes := image[..]
 	for _ in 0..4 { append(bytes, 0) }
-	return XrMachine{m: m, base: code_base, code: make([]?XdInst, len(image)), bytes: bytes, other: make(map[int]int), watch: [0, 0], ctrl: [0, 0]}
+	return XrMachine{m: m, base: code_base, code: make([]?XdInst, len(image)), bytes: bytes, other: {}, watch: [0, 0], ctrl: [0, 0]}
 }
 
 fn xr_exception(r XrMachine, cause int, addr int) {

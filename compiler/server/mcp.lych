@@ -90,7 +90,7 @@ fn compile(cmd str, path str, exe str) Build {
 fn compile_with(cmd str, words []str, exe str) Build {
 	args := [exe_path(), cmd, "--json"]
 	for w in words { append(args, w) }
-	vars := make(map[str]str)
+	vars := {}
 	vars["LYCHEE_EXE"] = exe
 	vars["LYCHEE_TIME"] = ""
 	if cmd == "build" {
@@ -102,7 +102,7 @@ fn compile_with(cmd str, words []str, exe str) Build {
 	if r.code == 0 { return Build{ok: true} }
 	if r.code != 1 { return crashed }
 	b := Build{}
-	lines := make([]str, 0)
+	lines := []
 	for line in split(r.err, "\n") {
 		if line == "" { continue }
 		d := json_decode[McDiag](line) catch e { return crashed }
@@ -125,7 +125,7 @@ fn fix(path str) str {
 		}
 		old := load.ld_read(path) catch e { return b.text }
 		// Only the file asked for is changed.
-		edits := make([]Edit, 0)
+		edits := []
 		for d in b.diags {
 			if d.file != replace(path, "\\", "/") { continue }
 			if es := d.edits {
@@ -163,7 +163,7 @@ fn fix(path str) str {
 // ---- running ----
 
 fn execute(exe str, words []str, stdin str, seconds float, test_run bool) Answer {
-	vars := make(map[str]str)
+	vars := {}
 	// Test servers listen on this machine only, so the system firewall never asks.
 	if test_run && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	args := [exe]
@@ -264,7 +264,7 @@ fn call(st McState, name str, args Json) !Answer {
 	b := compile_with(cmd, what, exe)
 	if !b.ok { return Answer{text: b.text, bad: true} }
 	chmod(exe, 493) catch e { }
-	words := make([]str, 0)
+	words := []
 	match js_get(args, "args") {
 		JList(items) {
 			for w in items {
@@ -363,7 +363,7 @@ fn mc_run() int {
 fn message(st McState, msg Json) str {
 	match msg {
 		JList(ms) {
-			all := make([]str, 0)
+			all := []
 			for m in ms {
 				a := answer(st, m)
 				if a != "" { append(all, a) }

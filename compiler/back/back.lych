@@ -81,7 +81,7 @@ fn optimize(cx lower.Cx, lowered []?ir.Func, linux bool) Prog {
 // reach what looks for it.
 fn plain_judge(p Prog) {
 	prog := p.cx.prog
-	work := make([]int, 0)
+	work := []
 	for i, d in prog.funcs {
 		if find(replace(prog.files[d.file], "\\", "/"), "compiler/proof/") >= 0 { append(work, i) }
 	}
@@ -263,7 +263,7 @@ fn shown(name str) str {
 }
 
 fn bk_homes(a Alloc) str {
-	parts := make([]str, 0)
+	parts := []
 	for v in a.order { append(parts, "v${v}=${home(a.loc[v])}") }
 	return "; homes: ${join(parts, " ")}\n; stack slots: ${a.nslots}\n"
 }
@@ -271,7 +271,7 @@ fn bk_homes(a Alloc) str {
 // The functions that are kept, as `LYCHEE_IR='*'` prints them. `code` has the machine code of
 // each in hexadecimal, or nothing to leave it out.
 fn text(p Prog, homes []?Alloc, code []str) str {
-	out := make([]byte, 0)
+	out := []
 	n := 0
 	for i, of in p.funcs {
 		if f := of {

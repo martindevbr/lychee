@@ -5,8 +5,8 @@ import "../tree"
 // __json_schema[T](): a text made here, of what json_decode[T] reads. It keeps to what the
 // services with checked answers take: every field is required, and an optional one may be null.
 fn schema(c Ck, t int, pos int) tree.TE {
-	out := make([]byte, 0)
-	bad := schema_put(c, t, make([]str, 0), out)
+	out := []
+	bad := schema_put(c, t, [], out)
 	if bad == "" { return te_str(str(out), pos) }
 	error(c, pos, "E012", "cannot describe ${show(c, t)} to a model: ${bad}", "use str, int, float, bool, lists, optionals, enums and structs of these; a map as a list of structs with a key and a value, a tree as a flat list whose items name their parent")
 	return ck_bad(pos)
@@ -56,8 +56,8 @@ fn schema_put(c Ck, t int, open []str, out []byte) str {
 		return ""
 	}
 	i := c.enums[n]
-	words := make([]str, 0)
-	parts := make([]str, 0)
+	words := []
+	parts := []
 	for k, v in c.e_names[i] {
 		tys := c.e_tys[i][k]
 		if len(tys) == 0 {
@@ -65,7 +65,7 @@ fn schema_put(c Ck, t int, open []str, out []byte) str {
 			continue
 		}
 		if len(tys) > 1 { return "variant '${v}' of ${n} holds several values; give it one struct" }
-		part := make([]byte, 0)
+		part := []
 		bad := schema_put(c, tys[0], inside, part)
 		if bad != "" { return bad }
 		append(parts, "{\"type\":\"object\",\"properties\":{\"${v}\":${str(part)}},\"required\":[\"${v}\"],\"additionalProperties\":false}")

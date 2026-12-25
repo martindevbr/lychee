@@ -23,7 +23,7 @@ fn unroll(f ir.Func) bool {
 	if unseen(f.name) { return false }
 	changed := false
 	n := len(f.blocks)
-	order := make([]int, 0)
+	order := []
 	for b in 0..n {
 		blk := f.blocks[b]
 		last := op_last(blk)
@@ -90,7 +90,7 @@ fn _unroll(f ir.Func, b int, tested int, before int, order []int) bool {
 	}
 	f.nv += 1
 	end := ir.reg(f.nv - 1)
-	body := make([]ir.Inst, 0)
+	body := []
 	for t in 0.._TIMES {
 		for n, i in insts {
 			if n == len(insts) - 1 || (only && n == at) { continue }

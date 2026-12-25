@@ -63,7 +63,7 @@ fn oauth_setup(issuer str, client str, secret str, back str) !Oauth {
 	__oauth_address(issuer, "the issuer", false)?
 	__oauth_address(back, "the address to come back to", false)?
 	if client == "" { fail "oauth: no client id" }
-	o := Oauth{issuer: issuer, client: client, back: back, scope: "openid email profile", params: make(map[str]str), box: make(chan OauthBox)}
+	o := Oauth{issuer: issuer, client: client, back: back, scope: "openid email profile", params: {}, box: make(chan OauthBox)}
 	if issuer == "https://github.com" {
 		o.scope = "read:user user:email"
 		o.login_url = "https://github.com/login/oauth/authorize"
@@ -80,7 +80,7 @@ fn oauth_setup(issuer str, client str, secret str, back str) !Oauth {
 fn oauth_start(c Ctx, o Oauth, next str) !Response {
 	at := __oauth_places(o)?
 	flow := __oauth_remember(c, o, next)
-	q := make(map[str]str)
+	q := {}
 	for k, v in o.params { q[k] = v }
 	q["response_type"] = "code"
 	q["client_id"] = o.client
@@ -204,7 +204,7 @@ fn __oauth_remember(c Ctx, o Oauth, next str) str {
 // The sign-in that a state belongs to. It is good once.
 fn __oauth_recall(c Ctx, o Oauth, state str) !OauthFlow {
 	bad := "oauth: this sign-in is not known here, or it took too long; begin again"
-	rest := make([]str, 0)
+	rest := []
 	found := OauthFlow{}
 	for one in split(c.session["oauth"] or "", " ") {
 		p := split(one, ".")

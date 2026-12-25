@@ -100,7 +100,7 @@ struct Shadow {
 }
 
 fn new(size int) Shadow {
-	return Shadow{map: make([]byte, size), table: make([]byte, 0), count: 1, stacks: [0, 0, 0], slots: make([]int, 256), bins: make([]int, 320)}
+	return Shadow{map: make([]byte, size), table: [], count: 1, stacks: [0, 0, 0], slots: make([]int, 256), bins: make([]int, 320)}
 }
 
 fn maker(kind int) str {
@@ -219,7 +219,7 @@ fn stack(s Shadow, a int, b int, c int) int {
 
 // The functions of a call stack, plus 1, the innermost first.
 fn stack_of(s Shadow, n int) []int {
-	out := make([]int, 0)
+	out := []
 	for k in 0..6 {
 		f := (s.stacks[n * 3 + k / 2] >> (k % 2 * 32)) & VS_LOW
 		if f != 0 { append(out, f) }

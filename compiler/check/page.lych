@@ -32,7 +32,7 @@ fn page_fn(c Ck, t int, pos int) str {
 
 fn page_generic(c Ck, kind str, arg int, whole int, pos int) str {
 	gname := "__tpl_${kind}"
-	tenv := make(map[str]int)
+	tenv := {}
 	tenv[c.gfuncs[gname].tparams[0]] = arg
 	return instance(c, gname, tenv, [whole], tree.tt_named(c.tt, "TplValue"), [""], pos)
 }
@@ -42,7 +42,7 @@ fn page_gen(c Ck, n str) str {
 	if has(c.sigs, name) { return name }
 	value := tree.tt_named(c.tt, "TplValue")
 	c.sigs[name] = Sig{pnames: ["v"], ptys: [tree.tt_named(c.tt, n)], ret: value, fallible: false, ext: false, tparams: []}
-	s := make([]byte, 0)
+	s := []
 	push(s, "fn __gen(v ${n}) TplValue {\n")
 	if has(c.structs, n) {
 		fields := c.s_fields[c.structs[n]]
@@ -53,7 +53,7 @@ fn page_gen(c Ck, n str) str {
 		i := c.enums[n]
 		push(s, "\tmatch v {\n")
 		for k, v in c.e_names[i] {
-			binds := make([]str, 0)
+			binds := []
 			for j in 0..len(c.e_tys[i][k]) { append(binds, "a${j}") }
 			if len(binds) == 0 {
 				push(s, "\t\t${v} { return __tpl_text(\"${v}\") }\n")
@@ -102,7 +102,7 @@ fn _sample(c Ck, t int, lists bool, some bool, within []str) ?Json {
 	n := tt.name[t]
 	if contains(within, n) { return JNull }
 	i := c.structs[n]
-	fields := make(map[str]Json)
+	fields := {}
 	inside := within[..]
 	append(inside, n)
 	for k, f in c.s_fields[i] {

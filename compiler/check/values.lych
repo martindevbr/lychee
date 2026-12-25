@@ -29,7 +29,7 @@ fn te_concat(a tree.TE, b tree.TE, pos int) tree.TE {
 	if len(parts) > 6 { parts = [a] }
 	append(parts, b)
 	ints := 0
-	args := make([]tree.TE, 0)
+	args := []
 	for i, p in parts {
 		n := _int_of(p)
 		if v := n {
@@ -59,7 +59,7 @@ fn _parts(e tree.TE) []tree.TE {
 				TeInt(v) { ints = v }
 				else { }
 			}
-			out := make([]tree.TE, 0)
+			out := []
 			for i in 1..len(args) {
 				if (ints >> (i - 1)) & 1 == 1 {
 					append(out, te_call("__itoa", [args[i]], tree.TY_STR, args[i].pos))
@@ -299,7 +299,7 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 		match e.k {
 			TeList(items) {
 				t := c.tt.a[to]
-				out := make([]tree.TE, 0)
+				out := []
 				for i in items { append(out, lit_to_float(c, i, t)) }
 				if all_of(out, t) { return tree.TE{k: tree.TeList(out), ty: to, pos: e.pos} }
 			}
@@ -322,7 +322,7 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 	if tree.tt_is_list(c.tt, to) && c.tt.a[to] == tree.TY_BYTE {
 		match e.k {
 			TeList(items) {
-				out := make([]tree.TE, 0)
+				out := []
 				for i in items {
 					small := false
 					match i.k {

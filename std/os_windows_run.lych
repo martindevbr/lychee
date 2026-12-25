@@ -131,7 +131,7 @@ fn __command_line(parts []str) []str {
 		return []
 	}
 	low := lower(file)
-	out := make([]byte, 0)
+	out := []
 	if ends_with(low, ".bat") || ends_with(low, ".cmd") {
 		ok := find(file, "%") < 0
 		push(out, "cmd.exe /e:ON /v:OFF /d /s /c \"\"${file}\"")
@@ -243,7 +243,7 @@ fn __start(argv []str, env []str, dir str, sin int, sout int, serr int, flags in
 	si[13] = __buf(__addr(attrs))
 	// EXTENDED_STARTUPINFO_PRESENT
 	flags = flags | 0x80000
-	handles := make([]int, 0)
+	handles := []
 	for h in [sin, sout, serr] {
 		if h != 0 && !contains(handles, h) { append(handles, h) }
 	}
@@ -263,7 +263,7 @@ fn __start(argv []str, env []str, dir str, sin int, sout int, serr int, flags in
 	if len(parts) == 0 { return false }
 	file := __wide_text(parts[0])
 	line := __wide_text(parts[1])
-	block := make([]byte, 0)
+	block := []
 	envp := 0
 	if len(env) > 0 {
 		block = __env_block(env)
@@ -499,7 +499,7 @@ fn __job_end(job int, code int) {
 	info := make([]int, 6)
 	if __job_query(job, 1, info, 48, 0) == 0 || info[5] & 0xFFFFFFFF == 0 { return }
 	// The job counts one out a moment before the process is over: that is waited for as well.
-	handles := make([]int, 0)
+	handles := []
 	for id in __job_ids(job) {
 		h := __open_process(0x100000, 0, id)
 		if h != 0 { append(handles, h) }

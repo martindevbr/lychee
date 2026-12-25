@@ -71,8 +71,8 @@ fn field(c Ck, obj U, name str, pos int, fok bool, discard bool, expect int) tre
 			error(c, pos, "E022", "${s} is an enum and has no fields", "read its values with `match value { Variant(x) { ... } else { } }`")
 			return te_at(tree.TeField(o, name, 0), tree.TY_ERR, pos)
 		}
-		fields := make([]str, 0)
-		ftys := make([]int, 0)
+		fields := []
+		ftys := []
 		if has(c.structs, s) {
 			i := c.structs[s]
 			fields = c.s_fields[i]
@@ -119,9 +119,9 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 	di := c.structs[name]
 	def := c.s_fields[di]
 	dtys := c.s_ftys[di]
-	fnames := make([]str, 0)
-	idx := make([]int, 0)
-	vals := make([]tree.TE, 0)
+	fnames := []
+	idx := []
+	vals := []
 	for k, fname in names {
 		at := -1
 		for j, d in def {
@@ -146,7 +146,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 		append(vals, e)
 	}
 	// Fields left out take the zero or empty value of their type, when one exists.
-	missing := make([]str, 0)
+	missing := []
 	for i, fname in def {
 		if contains(fnames, fname) { continue }
 		ft := dtys[i]
@@ -178,7 +178,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 		}
 	}
 	if len(missing) > 0 { error(c, pos, "E022", "${name} literal needs a value for: ${join(missing, ", ")}", "struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out") }
-	seen := make([]str, 0)
+	seen := []
 	for f in fnames {
 		if contains(seen, f) { error(c, pos, "E022", "field '${f}' is set twice", "keep one value") }
 		append(seen, f)

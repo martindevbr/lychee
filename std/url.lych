@@ -33,7 +33,7 @@ fn __url_is_alpha(c int) bool {
 // digits. A space becomes %20. Non-ASCII text is encoded byte by byte.
 fn url_encode(s str) str {
 	digits := "0123456789ABCDEF"
-	out := make([]byte, 0)
+	out := []
 	for c in s {
 		if __url_is_unreserved(c) {
 			out = append(out, c)
@@ -48,7 +48,7 @@ fn url_encode(s str) str {
 
 // Decodes %XX and turns + into a space. A % that is not followed by two hex digits stays.
 fn __url_unescape(s str) str {
-	out := make([]byte, 0)
+	out := []
 	n := len(s)
 	i := 0
 	while i < n {
@@ -91,7 +91,7 @@ fn query_parse(query str) map[str]str {
 // Builds a query string from keys and values, encoded, in the map's order, without a
 // leading ?.
 fn query_text(values map[str]str) str {
-	out := make([]byte, 0)
+	out := []
 	first := true
 	for k, v in values {
 		if !first { out = append(out, '&') }
@@ -221,7 +221,7 @@ fn url_parse(s str) !Url {
 // file and the path is empty or starts with /), the path, ?query when the query is not
 // empty and #fragment when the fragment is not empty.
 fn url_text(u Url) str {
-	out := make([]byte, 0)
+	out := []
 	out = push(out, u.scheme)
 	out = append(out, ':')
 	// file:a/b has no host: after // its "a" would be read as one.

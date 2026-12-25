@@ -20,14 +20,14 @@ fn xlsx_text(sheets []Sheet) !str {
 	if len(sheets) == 0 { fail "xlsx: a file needs a sheet" }
 	looks := XlsxLooks{}
 	__xlsx_look(looks, " ")
-	files := make(map[str]str)
+	files := {}
 	// Programs look for this one first; it is filled in below.
 	files["[Content_Types].xml"] = ""
 	files["_rels/.rels"] = "${__XLSX_HEAD}<Relationships xmlns=\"${__XLSX_LINKS}\">${__xlsx_link(1, "officeDocument", "xl/workbook.xml")}</Relationships>"
-	types := make([]byte, 0)
-	links := make([]byte, 0)
-	book := make([]byte, 0)
-	names := make(map[str]bool)
+	types := []
+	links := []
+	book := []
+	names := {}
 	for i, sheet in sheets {
 		n := i + 1
 		name := sheet.name
@@ -71,7 +71,7 @@ fn __xlsx_page(sheet Sheet, looks XlsxLooks) !str {
 	for f in sheet.formats {
 		if len(f) > 255 || !__is_utf8(f) || any(bytes(f), c => c < 32) { fail "a format that spreadsheets do not take" }
 	}
-	out := make([]byte, 0)
+	out := []
 	push(out, "${__XLSX_HEAD}<worksheet xmlns=\"${__XLSX_MAIN}\">")
 	__xlsx_widths(out, sheet)
 	push(out, "<sheetData>")
@@ -180,7 +180,7 @@ fn __xlsx_escape(s str) str {
 		if c < 32 && c != 10 && c != 9 { plain = false }
 	}
 	if plain { return s }
-	out := make([]byte, 0)
+	out := []
 	for i, c in s {
 		if c < 32 && c != 10 && c != 9 {
 			push(out, "_x00${__xlsx_hex(c / 16)}${__xlsx_hex(c % 16)}_")
@@ -214,7 +214,7 @@ fn __xlsx_letters(s str) int {
 }
 
 fn __xlsx_widths(out []byte, sheet Sheet) {
-	widths := make([]int, 0)
+	widths := []
 	for row in sheet.rows {
 		for k, cell in row {
 			if k == len(widths) { append(widths, 0) }
@@ -244,8 +244,8 @@ fn __xlsx_look(looks XlsxLooks, look str) int {
 }
 
 fn __xlsx_look_list(looks XlsxLooks) str {
-	codes := make([]byte, 0)
-	cells := make([]byte, 0)
+	codes := []
+	cells := []
 	n := 0
 	for look in looks.list {
 		id := 0

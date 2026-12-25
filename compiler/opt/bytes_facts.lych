@@ -185,7 +185,7 @@ fn by_behind(l ByLoop, r int) bool {
 	}
 	if use_counts(l.f)[r] == inside[r] { return false }
 	// The loop that guards left behind its copy uses the same registers, but writes them first.
-	ways := make([]int, 0)
+	ways := []
 	for b, in_it in l.inside {
 		if in_it { ir.succs(op_last(l.f.blocks[b]), ways) }
 	}
@@ -200,7 +200,7 @@ fn by_read(l ByLoop, r int) bool {
 	// Where the way into the loop has the test, or at least one turn is left.
 	if l.after && !l.tail { append(work, asks.y) }
 	if !l.after && l.tail { work = [asks.x] }
-	seen := make([]int, 0)
+	seen := []
 	while len(work) > 0 {
 		b := work[len(work) - 1]
 		remove(work, len(work) - 1)

@@ -178,7 +178,7 @@ fn __tls_reset(t TlsState) {
 // would refuse servers that do not know it.
 fn __tls_open(sock int, host str, alpn str) !TlsState {
 	own := __tls_own(host) != ""
-	t := TlsState{on: true, cred: __tls_credentials(own)?, ctx: make([]byte, 16), host: host, enc: make([]byte, 0)}
+	t := TlsState{on: true, cred: __tls_credentials(own)?, ctx: make([]byte, 16), host: host, enc: []}
 	__tls_handshake(t, sock, true) catch e {
 		__tls_drop(t)
 		fail e
@@ -202,7 +202,7 @@ fn __tls_open(sock int, host str, alpn str) !TlsState {
 
 // The certificates that the server showed, its own first.
 fn __tls_shown(t TlsState) [][]byte {
-	out := make([][]byte, 0)
+	out := []
 	at := make([]int, 1)
 	// SECPKG_ATTR_REMOTE_CERT_CONTEXT: a CERT_CONTEXT, whose store has the other ones too.
 	if __query_ctx(t.ctx, 0x53, at) != 0 || at[0] == 0 { return out }

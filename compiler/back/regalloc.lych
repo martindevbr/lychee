@@ -130,7 +130,7 @@ fn mark(fl []bool, v int) {
 fn floats(f ir.Func) []bool {
 	fl := make([]bool, f.nv)
 	any := false
-	copies := make([]ir.Inst, 0)
+	copies := []
 	for b in f.blocks {
 		for i in b.insts {
 			if i.op == ir.IR_BIN && i.sub >= ir.IB_FADD {
@@ -344,7 +344,7 @@ fn ra_allocate(f ir.Func) Alloc {
 fn allocate_for(f ir.Func, m Machine) Alloc {
 	s := new(f, m)
 	measure(s)
-	order := make([]int, 0)
+	order := []
 	starts := s.ranges.start
 	ends := s.ranges.end
 	for v in 0..f.nv {
@@ -354,8 +354,8 @@ fn allocate_for(f ir.Func, m Machine) Alloc {
 
 	fl := floats(f)
 	// the registers in xmm registers, and in the others, that have not ended
-	active_x := make([]int, 0)
-	active := make([]int, 0)
+	active_x := []
+	active := []
 	caller := m.caller
 	callee := m.callee
 	used_x := 0

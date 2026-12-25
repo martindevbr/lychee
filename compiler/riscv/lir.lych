@@ -179,14 +179,14 @@ fn rv_text(f RvFunc, home []str) str {
 		if v < 32 { return "x${v}" }
 		return "v${v}"
 	}
-	out := make([]byte, 0)
+	out := []
 	push(out, "fn ${f.name}\n")
 	for i in f.code {
 		if i.op == LABEL {
 			push(out, "L${i.x}:\n")
 			continue
 		}
-		parts := make([]str, 0)
+		parts := []
 		if rv_writes(i.op) { append(parts, show(i.d)) }
 		if reads_a(i.op) { append(parts, show(i.a)) }
 		if reads_b(i.op) { append(parts, show(i.b)) }

@@ -167,14 +167,14 @@ fn inline(e Emit) {
 		for n, i in insts {
 			d := i.d
 			if d < 0 || !ir.pure(i) || e.defs[d] != 1 || e.uses[d] != 1 || param[d] { continue }
-			mine := make([]int, 0)
+			mine := []
 			need := 0
 			if i.op == ir.IR_LOAD {
 				need = 2
 				if i.sub == ir.IS_LEN || i.sub == ir.IS_BUF { need = 1 }
 			}
 			if i.op == ir.IR_LOADG { need = 4 }
-			ops := make([]int, 0)
+			ops := []
 			ir.uses(i, ops)
 			for r in ops {
 				if e.inl[r] {
@@ -223,10 +223,10 @@ fn wx_new(g Gen, me int, f ir.Func) Emit {
 	while len(types) < f.nv { append(types, WT_I64) }
 	for t in [WT_I64, WT_I64, WT_I64, WT_I64, WT_I32, WT_I32] { append(types, t) }
 	nb := len(f.blocks)
-	e := Emit{g: g, f: f, me: me, shape: shape, types: types, uses: make([]int, f.nv), defs: make([]int, f.nv), inl: make([]bool, f.nv), local: make([]int, f.nv + WX_COUNT, -1), used_temp: make([]bool, WX_COUNT), end_of: make([]int, nb, -1), loop_of: make([]int, nb, -1), traps: make(map[int]int)}
+	e := Emit{g: g, f: f, me: me, shape: shape, types: types, uses: make([]int, f.nv), defs: make([]int, f.nv), inl: make([]bool, f.nv), local: make([]int, f.nv + WX_COUNT, -1), used_temp: make([]bool, WX_COUNT), end_of: make([]int, nb, -1), loop_of: make([]int, nb, -1), traps: {}}
 	nothing := ir.Inst{d: -1}
 	for _ in 0..f.nv { append(e.made, nothing) }
-	read := make([]int, 0)
+	read := []
 	for b in shape.order {
 		for i in f.blocks[b].insts {
 			ir.uses(i, read)
@@ -262,10 +262,10 @@ fn locals(e Emit, params []int) []int {
 	for k, v in f.params {
 		if e.types[v] == params[k] { e.local[v] = k }
 	}
-	groups := make([]int, 0)
+	groups := []
 	next := len(params)
 	for t in [WT_I64, WT_F64] {
-		vs := make([]int, 0)
+		vs := []
 		for v in 0..f.nv {
 			if e.types[v] == t && e.local[v] < 0 && !e.inl[v] && e.uses[v] > 0 { append(vs, v) }
 		}
@@ -312,7 +312,7 @@ fn wm_function(g Gen, me int, f ir.Func) {
 		append(groups, 1)
 		append(groups, e.types[f.nv + k])
 	}
-	body := make([]byte, 0)
+	body := []
 	u(body, len(groups) / 2)
 	for k in 0..len(groups) / 2 {
 		u(body, groups[2 * k])

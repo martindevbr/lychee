@@ -7,7 +7,7 @@ import "../tree"
 // ---- frames of function literals ----
 
 fn frame_new(tenv map[str]int, known map[int]str) Frame {
-	return Frame{scopes: Locals{marks: [0]}, nslots: 0, ret: tree.TY_VOID, fallible: false, loops: 0, is_test: false, slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), tenv: tenv, known: known, env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]tree.TE, 0), captured: make([]int, 0), closures: make([]int, 0), infer_ret: false, self_name: ""}
+	return Frame{scopes: Locals{marks: [0]}, nslots: 0, ret: tree.TY_VOID, fallible: false, loops: 0, is_test: false, slot_types: [], assigned: [], slot_names: [], tenv: tenv, known: known, env: -1, env_name: "", cap_names: [], cap_tys: [], cap_vals: [], captured: [], closures: [], infer_ret: false, self_name: ""}
 }
 
 fn save(c Ck) Frame {
@@ -132,7 +132,7 @@ fn lookup_var(c Ck, name str, pos int) tree.TE {
 
 // The names of every variable visible here, for "did you mean" hints.
 fn visible_names(c Ck) []str {
-	names := make([]str, 0)
+	names := []
 	for n in c.scopes.names { append(names, n) }
 	if c.env >= 0 {
 		k := len(c.outer) - 1

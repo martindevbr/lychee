@@ -23,7 +23,7 @@ fn test_file(o Args, path str, job LycJob, cover str) int {
 	if o.chip { return chip(path, job, "", []) }
 	if interpreted(o) { return interpret(path, job, []) }
 	if bytes := compile(path, job) {
-		vars := make(map[str]str)
+		vars := {}
 		// Test servers listen on this machine only, so the system firewall never asks.
 		if env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 		if cover != "" { vars["LYCHEE_COVER"] = cover }
@@ -64,7 +64,7 @@ fn each(o Args) int {
 	failed := 0
 	// files without a test that --only names
 	missed := 0
-	kept := make(map[str]load.Parse)
+	kept := {}
 	for f in o.rest {
 		if many {
 			print("${replace(f, "\\", "/")}: ")
@@ -97,7 +97,7 @@ fn each(o Args) int {
 		if code != 0 { failed = 1 }
 	}
 	if cover != "" && file_exists(cover) {
-		files := make([]CrFile, 0)
+		files := []
 		cr_add(files, read_file(cover) or "")
 		print(cr_report(files))
 		delete_file(cover) catch e { }

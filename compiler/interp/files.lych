@@ -50,7 +50,7 @@ struct Files {
 }
 
 fn files() Files {
-	f := Files{files: make(map[str]File), dirs: make(map[str]bool), fds: make([]Open, 0), locks: make(map[str]int)}
+	f := Files{files: {}, dirs: {}, fds: [], locks: {}}
 	for d in ["/", "/home", "/home/lychee", "/tmp"] { f.dirs[d] = true }
 	for k in 0..3 { append(f.fds, Open{kind: VD_STD, path: "", at: k}) }
 	return f
@@ -157,7 +157,7 @@ fn _write(vm Vm, fd int, p int, n int, place int) int {
 
 fn _new_file(vm Vm) File {
 	vm.files.made += 1
-	return File{data: make([]byte, 0), time: _now(vm), id: vm.files.made}
+	return File{data: [], time: _now(vm), id: vm.files.made}
 }
 
 fn _resize(f File, n int) {

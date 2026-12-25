@@ -64,7 +64,7 @@ fn args_parse[T](usage str, given []str) !T {
 }
 
 fn __args_forms(usage str) []ArgsForm {
-	forms := make([]ArgsForm, 0)
+	forms := []
 	for line in split(replace(usage, "\r", ""), "\n") {
 		if trim(line) == "" { break }
 		for text in split(line, " | ") { append(forms, __args_form(usage, trim(text))) }
@@ -151,7 +151,7 @@ fn __args_json(forms []ArgsForm, given []str) !str {
 	form := __args_pick(forms, given)?
 	values := make(map[str][]str)
 	places := filter(form.parts, p => len(p.flags) == 0)
-	free := make([]str, 0)
+	free := []
 	i := 0
 	if form.command != "" { i = 1 }
 	plain := false

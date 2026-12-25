@@ -75,9 +75,9 @@ fn copy_inst(i ir.Inst, by int) ir.Inst {
 }
 
 fn op_copy(f ir.Func) ir.Func {
-	blocks := make([]ir.Block, 0)
+	blocks := []
 	for b in f.blocks {
-		insts := make([]ir.Inst, 0)
+		insts := []
 		for i in b.insts { append(insts, copy_inst(i, 0)) }
 		append(blocks, ir.Block{insts: insts, depth: b.depth, cold: b.cold})
 	}
@@ -99,10 +99,10 @@ fn inline(f ir.Func, funcs []?ir.Func, inlinable []bool, copies Copies) bool {
 		}
 	}
 	if !found { return false }
-	out := make([]ir.Block, 0)
-	first := make([]int, 0)
+	out := []
+	first := []
 	// New blocks whose terminator still names blocks of the old numbering.
-	tails := make([]int, 0)
+	tails := []
 	for b in f.blocks {
 		append(first, len(out))
 		cur := ir.Block{insts: [], depth: b.depth, cold: b.cold}
@@ -150,7 +150,7 @@ fn inline(f ir.Func, funcs []?ir.Func, inlinable []bool, copies Copies) bool {
 
 // A block of a callee as it stands in the caller, in place of `call` in block b.
 fn inline_block(cb ir.Block, b ir.Block, call ir.Inst, base int, entry int, after int, into Into) ir.Block {
-	insts := make([]ir.Inst, 0)
+	insts := []
 	for i in cb.insts {
 		if i.op == ir.IR_RET {
 			// A value that the return lacks is 0 there.

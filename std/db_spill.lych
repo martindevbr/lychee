@@ -47,7 +47,7 @@ fn __db_later(db Db, k str, v str) {
 fn __db_apply(db Db) {
 	if len(db.over) == 0 { return }
 	over := db.over
-	db.over = make(map[str]str)
+	db.over = {}
 	db.over_size = 0
 	ks := keys(over)
 	sort_strs(ks)
@@ -103,7 +103,7 @@ fn __db_spill(db Db) bool {
 		}
 		i += m
 	}
-	db.dirty = make([]int, 0)
+	db.dirty = []
 	return true
 }
 
@@ -116,8 +116,8 @@ fn __db_unspill(db Db) {
 			db.fslot[p] = 0
 		}
 	}
-	db.slots = make([]int, 0)
-	db.sums = make([]int, 0)
+	db.slots = []
+	db.sums = []
 	__db_frames_shrink(db)
 }
 
@@ -147,7 +147,7 @@ fn __db_commit_spilled(db Db) ! {
 	__db_fate = __DB_STANDS
 	db.walroom = max(db.walroom, db.walsize)
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
-	changed := make([]int, 0)
+	changed := []
 	for p in 1..max(len(db.slots), db.snap[1]) {
 		if (p < len(db.slots) && db.slots[p] != 0) || p >= db.npages { append(changed, p) }
 	}
@@ -178,8 +178,8 @@ fn __db_commit_spilled(db Db) ! {
 			break
 		}
 	}
-	db.slots = make([]int, 0)
-	db.sums = make([]int, 0)
+	db.slots = []
+	db.sums = []
 	__db_frames_shrink(db)
 	db.snap = [db.root, db.npages, db.free, db.nfree]
 	__db_trim(db)

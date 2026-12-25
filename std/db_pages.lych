@@ -213,10 +213,10 @@ fn __db_frame(db Db, p int) int {
 // Back to the usual size after such a transaction.
 fn __db_frames_shrink(db Db) {
 	if len(db.fpage) <= db.most { return }
-	db.fblocks = make([][]byte, 0)
-	db.fpage = make([]int, 0)
-	db.fslot = make([]int, 0)
-	db.fref = make([]int, 0)
+	db.fblocks = []
+	db.fpage = []
+	db.fslot = []
+	db.fref = []
 	db.hand = 0
 }
 
@@ -247,7 +247,7 @@ fn __db_node_size(n DbNode) int {
 }
 
 fn __db_new_node(p int, kind int) DbNode {
-	return DbNode{page: p, kind: kind, keys: make([]str, 0), vals: make([]str, 0), ovf: make([]int, 0), kids: make([]int, 0)}
+	return DbNode{page: p, kind: kind, keys: [], vals: [], ovf: [], kids: []}
 }
 
 // Checks that the n slots of the page at b, from offset first on, lie inside the page.
@@ -494,7 +494,7 @@ fn __db_free(db Db, p int) {
 fn __db_ovf_write(db Db, v str) int {
 	n := len(v)
 	count := (n + 4087) / 4088
-	pages := make([]DbNode, 0)
+	pages := []
 	for i in 0..count { append(pages, __db_alloc(db, 3)) }
 	for i in 0..count {
 		lo := i * 4088

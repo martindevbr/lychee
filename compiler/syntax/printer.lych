@@ -309,7 +309,7 @@ fn expr_text(pr Pr, e Expr) {
 			} else {
 				w(pr, c.name)
 				if len(c.targs) > 0 {
-					ts := make([]str, 0)
+					ts := []
 					for a in c.targs { append(ts, type_text(a)) }
 					w(pr, "[${join(ts, ", ")}]")
 				}
@@ -339,7 +339,7 @@ fn expr_text(pr Pr, e Expr) {
 		ExStruct(name, fields, lay, targs) {
 			w(pr, name)
 			if len(targs) > 0 {
-				ts := make([]str, 0)
+				ts := []
 				for a in targs { append(ts, type_text(a)) }
 				w(pr, "[${join(ts, ", ")}]")
 			}
@@ -481,7 +481,7 @@ fn lay_rest(lay Items) Items {
 // A function literal: `fn(a int) int { }` when written with its types, otherwise the arrow
 // form, `x => x * 2` or `(a, b int) => { ... }`.
 fn lambda_text(pr Pr, lam Lambda) {
-	ps := make([]str, 0)
+	ps := []
 	for k, n in lam.names {
 		if t := lam.types[k] {
 			append(ps, "${n} ${type_text(t)}")

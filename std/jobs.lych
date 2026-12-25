@@ -101,7 +101,7 @@ fn job_data[T](job Job) !T {
 // Puts a job that failed for good back into the queue, with all its tries. False when there is
 // no such job. The failed ones: db_select(db, Query{table: "jobs", where: "at", eq: "failed"}).
 fn job_again(db Db, id int) !bool {
-	row := db_row(db, "jobs", id) or make(map[str]str)
+	row := db_row(db, "jobs", id) or {}
 	if (row["at"] or "") != "failed" { return false }
 	now := str(unix_time())
 	return db_update(db, "jobs", id, {"at": now, "set": now, "try": "0"})
@@ -114,7 +114,7 @@ fn job_again(db Db, id int) !bool {
 // of them fails, the job is tried again later. Make one Jobs for a Db. Jobs that were running
 // when the program last ended count as failed once.
 fn jobs_new(db Db, work fn(Job) !str, done fn(Db, Job, str) !) !Jobs {
-	j := Jobs{db: db, work: work, done: done, threads: 1, tries: 8, pause: 10, ends: make(chan JobEnd), times: make([]JobTime, 0), runners: make(map[int]int)}
+	j := Jobs{db: db, work: work, done: done, threads: 1, tries: 8, pause: 10, ends: make(chan JobEnd), times: [], runners: {}}
 	db_index(db, "jobs", "at")?
 	db_index(db, "jobs_times", "name")?
 	for row in db_select(db, Query{table: "jobs", where: "at", eq: "running"}) {
@@ -180,7 +180,7 @@ fn __jobs_first(j Jobs) int {
 fn __job_start(j Jobs) ! {
 	first := __jobs_next(j)[0]
 	id := __db_unbe64(first.key, len(first.key) - 8)
-	row := db_row(j.db, "jobs", id) or make(map[str]str)
+	row := db_row(j.db, "jobs", id) or {}
 	job := __job_of(row)
 	job.try += 1
 	// On the disk before the work begins: a job that ends the program is not tried for ever.

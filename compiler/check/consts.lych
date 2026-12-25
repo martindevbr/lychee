@@ -13,7 +13,7 @@ struct Consts {
 
 // The value of every constant, in the order of the program.
 fn consts(c Ck, prog Program) []tree.TE {
-	cs := Consts{prog: prog, index: make(map[str]int), state: make([]int, len(prog.const_names))}
+	cs := Consts{prog: prog, index: {}, state: make([]int, len(prog.const_names))}
 	for i, name in prog.const_names {
 		cs.index[name] = i
 		append(cs.vals, te_bad())
@@ -40,7 +40,7 @@ fn _const(c Ck, cs Consts, i int) {
 			if n == "embed" { v = ck_expr(c, u) } else { _no_literal(c, name, u.pos) }
 		}
 		else {
-			names := make([]str, 0)
+			names := []
 			if !_list(c, cs, u, names) {
 				_no_literal(c, name, u.pos)
 			} else if !_ready(c, cs, names) {

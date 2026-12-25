@@ -10,14 +10,14 @@ fn ck_block(c Ck, body []US) []tree.TS {
 }
 
 fn block_noscope(c Ck, body []US) []tree.TS {
-	out := make([]tree.TS, 0)
+	out := []
 	for s in body { append(out, ck_stmt(c, s)) }
 	return out
 }
 
 // The block of a catch, which may end with a value of type t.
 fn value_block(c Ck, body []US, t int) []tree.TS {
-	out := make([]tree.TS, 0)
+	out := []
 	for i, s in body {
 		match s.k {
 			UsExpr(u) {
@@ -247,10 +247,10 @@ fn ck_stmt(c Ck, s US) tree.TS {
 			cond := ck_cond(c, u)
 			// Lower to `if !cond { fail/trap }`, adding the compared values to the message.
 			// `a && b` is `assert a` and then `assert b`, each saying which part failed.
-			parts := make([]tree.TE, 0)
+			parts := []
 			split_and(cond, parts)
 			total := len(parts)
-			chain := make([]tree.TS, 0)
+			chain := []
 			i := total - 1
 			while i >= 0 {
 				part := assert_part(c, parts[i])

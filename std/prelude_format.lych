@@ -51,7 +51,7 @@ fn fmt(x float, decimals int) str {
 		}
 	}
 	t := __fmt_exact(x, d)
-	out := make([]byte, 0)
+	out := []
 	if neg && __not_zero(t) { append(out, '-') }
 	n := len(t)
 	// The digits before the point: all but the last d, or a zero.
@@ -97,7 +97,7 @@ fn __fmt_exact(x float, d int) []byte {
 		f = f | 4503599627370496
 		e = be - 1075
 	}
-	t := make([]byte, 0)
+	t := []
 	if f == 0 { return t }
 	while e < 0 && f % 2 == 0 {
 		f = f / 2
@@ -118,7 +118,7 @@ fn __fmt_exact(x float, d int) []byte {
 		return t
 	}
 	keep := len(t) - (s - d)
-	if keep < 0 { return make([]byte, 0) }
+	if keep < 0 { return [] }
 	up := t[keep] >= '5'
 	u := t[..keep]
 	if !up { return u }
@@ -131,7 +131,7 @@ fn __fmt_exact(x float, d int) []byte {
 		u[j] = byte(u[j] + 1)
 		return u
 	}
-	v := make([]byte, 0)
+	v := []
 	append(v, '1')
 	__pushs(v, __as_str(u))
 	return v

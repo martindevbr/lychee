@@ -12,12 +12,12 @@ fn __csv_fail(line int, what str) str {
 // empty field. A quote inside an unquoted field, text after a closing quote, and a
 // quote that never closes are errors.
 fn csv_parse(text str) ![][]str {
-	rows := make([][]str, 0)
+	rows := []
 	n := len(text)
 	i := 0
 	line := 1
 	while i < n {
-		row := make([]str, 0)
+		row := []
 		// One row: fields until a line break or the end of the text.
 		while true {
 			if i < n && text[i] == '"' {
@@ -25,7 +25,7 @@ fn csv_parse(text str) ![][]str {
 				// A quoted field is a piece of the text unless it holds a doubled quote; only
 				// then it is built byte by byte.
 				start := i
-				field := make([]byte, 0)
+				field := []
 				built := false
 				while true {
 					if i >= n { fail __csv_fail(line, "unterminated quote") }
@@ -95,7 +95,7 @@ fn __csv_needs_quotes(s str) bool {
 // Rows of fields as CSV text, one row per line ending in LF. A field is quoted only
 // when it holds a comma, a quote or a line break.
 fn csv_text(rows [][]str) str {
-	out := make([]byte, 0)
+	out := []
 	for row in rows {
 		for i, f in row {
 			if i > 0 { append(out, ',') }

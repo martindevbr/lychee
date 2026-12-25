@@ -85,10 +85,10 @@ fn trace_table(g Gen) int {
 	names := g.p.cx.names
 	// A function that calls nothing and has no frame is never on the way up from an error.
 	frames := filter(g.frames, f => len(f.asm.site_ret) > 0 || len(f.asm.bound_at) > 0)
-	t := Texts{g: g, texts: [0], at: make(map[str]int), copies: [0], copy_at: make(map[int]int), number: make(map[int]int)}
+	t := Texts{g: g, texts: [0], at: {}, copies: [0], copy_at: {}, number: {}}
 	head := 16 + 8 * len(frames)
-	records := make([]byte, 0)
-	at := make([]int, 0)
+	records := []
+	at := []
 	for f in frames {
 		a := f.asm
 		append(at, head + len(records))
@@ -105,7 +105,7 @@ fn trace_table(g Gen) int {
 			code = off
 			depth = a.bound_depth[j]
 		}
-		wanted := make([]int, 0)
+		wanted := []
 		reports := make([]bool, len(a.site_ret))
 		for j in a.site_traps { reports[j] = true }
 		for j, place in a.site_place {

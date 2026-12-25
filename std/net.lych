@@ -244,7 +244,7 @@ fn __net_share(c NetConn) NetConn {
 fn __net_end(c NetConn) {
 	__net_shut(c)
 	__xchg(__net_core(c) + 96, -1)
-	c.buf = make([]byte, 0)
+	c.buf = []
 	c.pos = 0
 	c.tls = __tls_none()
 }
@@ -276,7 +276,7 @@ fn __net_give(c NetConn, n int) str {
 	if c.pos == 0 && n == len(c.buf) && n > 4096 {
 		// All of it, without a copy.
 		all := __as_str(c.buf)
-		c.buf = make([]byte, 0)
+		c.buf = []
 		return all
 	}
 	out := __as_str(c.buf)[c.pos..c.pos + n]

@@ -132,16 +132,16 @@ fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed
 	if !shallow {
 		if d := too_deep(toks, file, 0) { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]} }
 	}
-	enums := make(map[str]bool)
+	enums := {}
 	for k, t in toks {
 		// With `{` or `[` after the name it is not a field called `enum`.
 		if t.kind == TK_KW && t.text == "enum" && k + 2 < len(toks) && toks[k + 1].kind == TK_IDENT && toks[k + 2].kind == TK_SYM { enums[toks[k + 1].text] = true }
 	}
-	p := parser_new(toks, file, Ids{lines: make([]int, 0), cols: make([]int, 0)}, enums, make(map[int]Note), plain)
+	p := parser_new(toks, file, Ids{lines: [], cols: []}, enums, {}, plain)
 	p.recover = recover
 	p.skipped = []
-	unit := Unit{items: make([]Item, 0), tail: []}
-	diags := make([]Diag, 0)
+	unit := Unit{items: [], tail: []}
+	diags := []
 	while true {
 		skip_nl(p)
 		if kind(p) == TK_EOF { break }
@@ -178,7 +178,7 @@ fn at_item(p Parser) bool {
 
 // Names the checker knows without a declaration: builtins and the core library.
 fn core_names() map[str]bool {
-	m := make(map[str]bool)
+	m := {}
 	for n in split("print println len append remove make str int byte float sqrt has delete keys sort contains flush exit bytes chr push min max abs find_from find starts_with ends_with split join trim replace lower upper parse_int sort_ints sort_strs parse_float live_objects args read_line time_ms unix_time sleep random env floor ceil round fmt repeat pad_left pad_right", " ") { m[n] = true }
 	return m
 }
@@ -197,9 +197,9 @@ fn core_names() map[str]bool {
 //   method syntax.
 fn settle_methods(p Parser, unit Unit) {
 	if len(p.methods) == 0 { return }
-	fns := make(map[str]bool)
-	fields := make(map[str]bool)
-	aliases := make(map[str]bool)
+	fns := {}
+	fields := {}
+	aliases := {}
 	for it in unit.items {
 		match it.k {
 			ItFn(f) { fns[f.name] = true }
@@ -253,8 +253,8 @@ fn item(p Parser) !Ik {
 		name := ident(p)?
 		tparams := px_tparams(p)?
 		expect_sym(p, "{")?
-		fields := make([]Member, 0)
-		tail := make([]str, 0)
+		fields := []
+		tail := []
 		while true {
 			skip_members(p)
 			if at_sym(p, '}') {
@@ -274,8 +274,8 @@ fn item(p Parser) !Ik {
 		name := ident(p)?
 		tparams := px_tparams(p)?
 		expect_sym(p, "{")?
-		variants := make([]Member, 0)
-		tail := make([]str, 0)
+		variants := []
+		tail := []
 		while true {
 			skip_members(p)
 			if at_sym(p, '}') {
@@ -285,7 +285,7 @@ fn item(p Parser) !Ik {
 			}
 			lead := take_lead(p, len(variants) == 0)
 			v := ident(p)?
-			payload := make([]Type, 0)
+			payload := []
 			if eat_at(p, '(') {
 				while !at_sym(p, ')') {
 					if kind(p) == TK_IDENT && peek_at(p, 1).sym == ':' { fail px_fail(p, "variant values have no names", "write `${v}(int, str)` with types only") }
@@ -369,7 +369,7 @@ fn plain_string(p Parser, what str) !str {
 // Type parameters after a function, struct or enum name: `[T, U]`. `<T, U>` is accepted
 // too, and a constraint after a name (`T any`, `T: Ord`) is skipped.
 fn px_tparams(p Parser) ![]str {
-	out := make([]str, 0)
+	out := []
 	close := "]"
 	if at_sym(p, '<') {
 		close = ">"
@@ -391,7 +391,7 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 	name := ident(p)?
 	tparams := px_tparams(p)?
 	expect_sym(p, "(")?
-	params := make([]Param, 0)
+	params := []
 	lay := items_new(p)
 	while !at_sym(p, ')') {
 		item_start(p, lay)
@@ -426,7 +426,7 @@ fn type(p Parser) !Type {
 	if eat_kw(p, "fn") {
 		// A function type: fn(int, str) bool, fn(str) !int, fn(int).
 		expect_sym(p, "(")?
-		params := make([]Type, 0)
+		params := []
 		while !at_sym(p, ')') {
 			n := peek_at(p, 1)
 			if kind(p) == TK_IDENT && tok(p).text != "chan" && (n.kind == TK_IDENT || n.sym == ':') { fail px_fail(p, "a function type lists types only", "write `fn(int, str) bool`, without parameter names") }
@@ -474,7 +474,7 @@ fn type(p Parser) !Type {
 		close := "]"
 		if at_sym(p, '<') { close = ">" }
 		next(p)
-		args := make([]Type, 0)
+		args := []
 		while true {
 			append(args, type(p)?)
 			if !eat_at(p, ',') { break }

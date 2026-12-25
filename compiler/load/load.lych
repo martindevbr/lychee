@@ -118,7 +118,7 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 	append(prog.files, name)
 	append(prog.trusted, trusted)
 	append(prog.parses, r)
-	while len(l.links) <= file { append(l.links, make([]check.Link, 0)) }
+	while len(l.links) <= file { append(l.links, []) }
 	if len(r.diags) > 0 {
 		for d in r.diags { append(l.diags, d) }
 		if l.ide == none { return false }
@@ -166,8 +166,8 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 					// code then calls its version; the library keeps calling the original.
 					fname = "${fname}'"
 				}
-				names := make([]str, 0)
-				tys := make([]syntax.Type, 0)
+				names := []
+				tys := []
 				for p in f.params {
 					append(names, p.name)
 					append(tys, p.ty)
@@ -195,8 +195,8 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
 			ItStruct(sname, tps, ms, tail) {
-				names := make([]str, 0)
-				tys := make([]syntax.Type, 0)
+				names := []
+				tys := []
 				for m in ms {
 					append(names, m.name)
 					append(tys, m.types[0])
@@ -210,8 +210,8 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 		pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
 			ItEnum(ename, tps, ms, tail) {
-				names := make([]str, 0)
-				tys := make([][]syntax.Type, 0)
+				names := []
+				tys := []
 				for m in ms {
 					append(names, m.name)
 					append(tys, m.types[..])
@@ -436,13 +436,13 @@ fn entry_main(l Loader, mode int) str {
 
 // The loader with the prelude and the operating system layer added.
 fn ld_start(std_dir str, mode int) Loader {
-	return start_with(std_dir, mode, none, make(map[str]Parse))
+	return start_with(std_dir, mode, none, {})
 }
 
 fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
-	prog := check.Program{funcs: make([]check.PFunc, 0), structs: make([]check.PStruct, 0), enums: make([]check.PEnum, 0), const_names: make([]str, 0), const_vals: make([]syntax.Expr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]syntax.Type, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]syntax.Parsed, 0), scopes: make([]check.Scope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]check.Home), packages: make([]check.Package, 0), programs: make([]syntax.Parsed, 0), package_of: make(map[int]int), library: (n, type) => module_with(std_dir, n, type)}
+	prog := check.Program{funcs: [], structs: [], enums: [], const_names: [], const_vals: [], const_files: [], global_names: [], global_tys: [], files: [], trusted: [], parses: [], scopes: [], exports: [], homes: {}, packages: [], programs: [], package_of: {}, library: (n, type) => module_with(std_dir, n, type)}
 	prog.check_all = mode & ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := Loader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: of(mode), diags: make([]syntax.Diag, 0), links: make([][]check.Link, 0), user_ids: make(map[str]int), dirs: make(map[str]bool), pkg: Pkg{}, ide: ide, kept: kept}
+	l := Loader{prog: prog, seen: [], tests: [], core: {}, std_dir: std_dir, target: of(mode), diags: [], links: [], user_ids: {}, dirs: {}, pkg: Pkg{}, ide: ide, kept: kept}
 	base := ld_base(l.target)
 	if mode & PROFILE != 0 {
 		append(base, "profile")
@@ -474,7 +474,7 @@ fn start_with(std_dir str, mode int, ide ?Ide, kept map[str]Parse) Loader {
 // without a word, and a new one with the name of a helper would get it.
 fn ld_replace(l Loader, prefix str, list str, now bool) {
 	prog := l.prog
-	at := make(map[str]int)
+	at := {}
 	for i, f in prog.funcs { at[f.name] = i }
 	for word in names(list) {
 		name := replace(word, "*", "")
@@ -499,7 +499,7 @@ fn ld_replace(l Loader, prefix str, list str, now bool) {
 	if !now { return }
 	// The replacement now stands in two places.
 	seen := make(map[str]bool)
-	kept := make([]check.PFunc, 0)
+	kept := []
 	for f in prog.funcs {
 		if !has(seen, f.name) { append(kept, f) }
 		seen[f.name] = true
@@ -515,7 +515,7 @@ fn _bad_layer(l Loader, msg str) {
 // Loads a program for checking or building. std_dir is the directory of the standard
 // library sources, normally "std" from the repository root.
 fn load(path str, mode int, std_dir str) Loaded {
-	return load_kept(path, mode, std_dir, make(map[str]Parse))
+	return load_kept(path, mode, std_dir, {})
 }
 
 // The same for one of several programs, which share the parses of the library in `kept`.
@@ -542,7 +542,7 @@ fn load_source(path str, src str, mode int, std_dir str) Loaded {
 // Loads a program whose main file has the given text, with packages from the cache directory
 // given, as load_source does.
 fn load_source_in(path str, src str, mode int, std_dir str, cache str) Loaded {
-	return load_source_kept(path, src, mode, std_dir, cache, make(map[str]Parse))
+	return load_source_kept(path, src, mode, std_dir, cache, {})
 }
 
 // The same for one of several programs, which share the parses of the library in `kept`.

@@ -50,7 +50,7 @@ struct RvMachine {
 }
 
 fn rm_new(image []byte, ram int) RvMachine {
-	words := make([]int, 0)
+	words := []
 	for k in 0..(len(image) + 3) / 4 {
 		w := 0
 		for b in 0..4 {
@@ -58,7 +58,7 @@ fn rm_new(image []byte, ram int) RvMachine {
 		}
 		append(words, w)
 	}
-	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: make(map[int]int), devices: make(map[int]int), low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new()}
+	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, devices: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new()}
 	return m
 }
 

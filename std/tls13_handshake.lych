@@ -71,7 +71,7 @@ fn __ts_bad(h TlsHello, alert int) TlsHello {
 }
 
 fn __ts_hello(m []byte) TlsHello {
-	h := TlsHello{sid: make([]byte, 0), key: make([]byte, 0), x25519_key: make([]byte, 0), p256_key: make([]byte, 0), sigs: make([]int, 0), ids: make([][]byte, 0), binders: make([][]byte, 0)}
+	h := TlsHello{sid: [], key: [], x25519_key: [], p256_key: [], sigs: [], ids: [], binders: []}
 	n := len(m)
 	sid := __ts_vec(m, 38, n, 1)
 	if len(sid) == 0 || sid[1] - sid[0] > 32 { return __ts_bad(h, 50) }
@@ -252,7 +252,7 @@ fn __ts_steps(s TlsServer) int {
 			if len(s.hs) > 4 + n { return __ts_fail(t, 10) }
 			if len(s.hs) == 4 + n {
 				msg := s.hs
-				s.hs = make([]byte, 0)
+				s.hs = []
 				if s.step == 2 { __ts_finish(s, msg) } else { __ts_answer(s, msg) }
 				if __ld(t) == 3 { return -1 }
 				continue
@@ -281,7 +281,7 @@ fn __ts_steps(s TlsServer) int {
 }
 
 fn __ts_message(kind int, body []byte) []byte {
-	m := make([]byte, 0)
+	m := []
 	append(m, byte(kind))
 	__tls_put(m, len(body), 3)
 	__pushs(m, __as_str(body))
@@ -322,7 +322,7 @@ fn __ts_server_hello(h TlsHello, random []byte, key []byte, psk int) []byte {
 	__pushs(b, __as_str(h.sid))
 	__tls_put(b, h.suite, 2)
 	append(b, 0)
-	ext := make([]byte, 0)
+	ext := []
 	for v in [43, 2, 0x0304, 51] { __tls_put(ext, v, 2) }
 	if len(key) == 0 {
 		for v in [2, h.group] { __tls_put(ext, v, 2) }
@@ -423,14 +423,14 @@ fn __ts_answer(s TlsServer, msg []byte) {
 	ss := __tls_label(hsec, "s hs traffic", th, 32)
 	__ts_keys(t, __TS_W, ss)
 	__ts_keys(t, __TS_R, s.client)
-	ext := make([]byte, 0)
+	ext := []
 	if named[0] { __tls_put(ext, 0, 4) }
 	if h.alpn {
 		for v in [16, 11, 9] { __tls_put(ext, v, 2) }
 		append(ext, 8)
 		__pushs(ext, "http/1.1")
 	}
-	ee := make([]byte, 0)
+	ee := []
 	__tls_put(ee, len(ext), 2)
 	__pushs(ee, __as_str(ext))
 	flight := __ts_message(8, ee)
@@ -452,7 +452,7 @@ fn __ts_answer(s TlsServer, msg []byte) {
 			__ts_fail(t, 80)
 			return
 		}
-		cv := make([]byte, 0)
+		cv := []
 		__tls_put(cv, sig, 2)
 		__tls_put(cv, len(signed), 2)
 		__pushs(cv, __as_str(signed))
@@ -482,10 +482,10 @@ fn __ts_finish(s TlsServer, msg []byte) {
 		__ts_ticket_new(s)
 	}
 	s.step = 3
-	s.tr = make([]byte, 0)
-	s.client = make([]byte, 0)
-	s.data = make([]byte, 0)
-	s.master = make([]byte, 0)
+	s.tr = []
+	s.client = []
+	s.data = []
+	s.master = []
 	__st(t + 920, 0)
 	__st(t + 928, 0)
 	__st(t + 952, 0)
@@ -526,7 +526,7 @@ fn __ts_ticket_new(s TlsServer) {
 	__tls_put(plain, s.site, 8)
 	nonce := random_bytes(12)
 	ticket := __cr_cat(nonce, chacha20_poly1305_seal(__ts_bytes(key + 16, 32), nonce, [], plain))
-	b := make([]byte, 0)
+	b := []
 	__tls_put(b, __TS_TICKET, 4)
 	__pushs(b, __as_str(random_bytes(4)))
 	append(b, 1)

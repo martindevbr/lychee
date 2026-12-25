@@ -41,7 +41,7 @@ fn dir_names(dir str) []str {
 // The files of the package in a directory: all but programs, which define `main`, and but tests
 // unless they are asked for.
 fn ld_members(l Loader, dir str, tests bool) []Member {
-	out := make([]Member, 0)
+	out := []
 	for n in dir_names(dir) {
 		path := n
 		if dir != "." { path = paths.px_join(dir, n) }
@@ -129,7 +129,7 @@ fn beside_main(l Loader, path str, tests bool) {
 // about a name that one of them defines, perhaps instead of the library.
 fn needs_package(path str, prog check.Program, diags []syntax.Diag) bool {
 	shown := replace(path, "\\", "/")
-	missing := make(map[str]bool)
+	missing := {}
 	for d in diags {
 		if d.file != shown { continue }
 		if d.code == "E010" || d.code == "E011" || d.code == "E014" || d.code == "E020" {

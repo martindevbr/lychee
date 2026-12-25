@@ -95,7 +95,7 @@ fn __db_raw_kids(db Db, a int, lo str, hi str) []int {
 	first := __db_raw_upper(db, a, count, lo)
 	last := count
 	if hi != "" { last = __db_raw_upper(db, a, count, hi) }
-	kids := make([]int, 0)
+	kids := []
 	for i in first..last + 1 { append(kids, __db_raw_kid(db, a, i)) }
 	return kids
 }
@@ -115,8 +115,8 @@ fn __db_put_now(db Db, k str, v str) {
 			return
 		}
 	}
-	path := make([]DbNode, 0)
-	idxs := make([]int, 0)
+	path := []
+	idxs := []
 	rightmost := true
 	lo := ""
 	hi := ""
@@ -245,8 +245,8 @@ fn __db_unset(db Db, k str) bool {
 }
 
 fn __db_cut(db Db, k str) bool {
-	path := make([]DbNode, 0)
-	idxs := make([]int, 0)
+	path := []
+	idxs := []
 	n := __db_node(db, db.root)
 	while n.kind == 2 {
 		i := __db_upper(n.keys, k)
@@ -409,7 +409,7 @@ fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem, de
 }
 
 fn __db_range(db Db, lo str, hi str, rev bool, limit int) []DbItem {
-	out := make([]DbItem, 0)
+	out := []
 	__db_apply(db)
 	__db_walk(db, db.root, lo, hi, rev, limit, out, 0)
 	return out

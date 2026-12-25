@@ -26,7 +26,7 @@ fn xl_emit(s State, i riscv.Inst) {
 	i.depth = s.depth
 	append(s.out, i)
 	if i.op == riscv.LABEL || i.op == riscv.CALL {
-		if len(s.consts) > 0 { s.consts = make(map[int]int) }
+		if len(s.consts) > 0 { s.consts = {} }
 		s.globals = 0
 	}
 }
@@ -67,7 +67,7 @@ fn made(s State, n int, v int) ?riscv.Inst {
 	k := s.at[v]
 	if k >= n || n - k > 24 { return none }
 	i := s.f.code[k]
-	xs := make([]int, 0)
+	xs := []
 	for m in k + 1..n {
 		j := s.f.code[m]
 		if j.op == riscv.LABEL { return none }
@@ -299,7 +299,7 @@ fn xl_count(s State) {
 	s.defs = make([]int, n)
 	s.uses = make([]int, n)
 	s.at = make([]int, n)
-	xs := make([]int, 0)
+	xs := []
 	for k, i in s.f.code {
 		riscv.clear(xs)
 		riscv.reads(i, xs)
@@ -323,7 +323,7 @@ fn globals(s State) int {
 
 // Rewrites a function for Xtensa.
 fn legal(h riscv.Host, f riscv.RvFunc) {
-	s := State{h: h, f: f, out: [], defs: [], uses: [], at: [], consts: make(map[int]int), globals: 0}
+	s := State{h: h, f: f, out: [], defs: [], uses: [], at: [], consts: {}, globals: 0}
 	xl_count(s)
 	where := h.global_at
 	for n, old in f.code {

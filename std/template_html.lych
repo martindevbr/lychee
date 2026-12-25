@@ -26,7 +26,7 @@ fn __tpl_hex2(buf []byte, c int) {
 // Escapes text for an HTML attribute value, quoted or not: every ASCII byte except letters
 // and digits becomes &#N;. Bytes of UTF-8 characters are kept.
 fn escape_attr(s str) str {
-	return str(__tpl_attr(make([]byte, 0), s))
+	return str(__tpl_attr([], s))
 }
 
 fn __tpl_attr(buf []byte, s str) []byte {
@@ -50,7 +50,7 @@ fn __tpl_attr(buf []byte, s str) []byte {
 // script element or event attribute: quotes, \, <, >, &, $, `, / and control characters
 // become \xHH, and U+2028 and U+2029 become   and  .
 fn escape_js(s str) str {
-	return str(__tpl_js(make([]byte, 0), s))
+	return str(__tpl_js([], s))
 }
 
 fn __tpl_js(buf []byte, s str) []byte {
@@ -318,7 +318,7 @@ fn __tpl_value(buf []byte, v str, ctx int) []byte {
 	out := buf
 	// In an unquoted attribute the escaped text is escaped again for the attribute; the
 	// browser undoes that before it reads the URL, script or style.
-	if (ctx & 8) != 0 { out = make([]byte, 0) }
+	if (ctx & 8) != 0 { out = [] }
 	if c == 1 {
 		out = __tpl_escape(out, safe_url(v))
 	} else if c == 2 {

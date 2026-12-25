@@ -290,7 +290,7 @@ fn board() [][]int {
 
 fn functions(p back.Prog, h Host, out []Code, at []int, listing []str, want bool) {
 	index := p.cx.index
-	open := make([]int, 0)
+	open := []
 	for n in index {
 		if starts_with(n, "__chip_") && !contains(word_calls(), n) { append(open, index[n]) }
 	}
@@ -316,7 +316,7 @@ fn functions(p back.Prog, h Host, out []Code, at []int, listing []str, want bool
 }
 
 fn homes(al Alloc) []str {
-	out := make([]str, 0)
+	out := []
 	for v, l in al.loc {
 		if v < 32 { append(out, "x${v}") } else if l >= SLOT { append(out, "[${l - SLOT}]") } else { append(out, "x${l}") }
 	}
@@ -361,7 +361,7 @@ fn generate(p back.Prog, args []str, want bool) Image {
 	img := Image{bytes: [], data_base: FLASH_DATA, code_base: FLASH_CODE}
 	types_at := begin(g, args)
 	h := Host{static_addr: n => static(g, n), global_at: n => rv_global(g, n), message: n => message(g, n)}
-	codes := make([]Code, 0)
+	codes := []
 	at := make([]int, len(p.funcs), -1)
 	functions(p, h, codes, at, img.listing, want)
 	// The code of the machine: the start first.

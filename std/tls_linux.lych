@@ -50,7 +50,7 @@ fn __tls_none() TlsState {
 // The trusted roots, read once from the system's bundle.
 fn __tls_trusted() []X509Cert {
 	if have := __tls_roots { return have }
-	roots := make([]X509Cert, 0)
+	roots := []
 	files := ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"]
 	if f := env("SSL_CERT_FILE") { files = [f] }
 	for f in files {
@@ -70,7 +70,7 @@ fn __tls_trusted() []X509Cert {
 fn __small_file_any(path str) str {
 	fd := __os_open(path, 0)
 	if fd == -1 { return "" }
-	out := make([]byte, 0)
+	out := []
 	while true {
 		k := __read_into(fd, out, 65536)
 		if k <= 0 { break }

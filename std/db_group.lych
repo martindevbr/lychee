@@ -13,7 +13,7 @@ struct DbGroups {
 }
 
 fn __db_groups(q Query) DbGroups {
-	return DbGroups{field: q.group, sum: q.sum, at: make(map[str]int), names: make([]str, 0), counts: make([]int, 0), ints: make([]int, 0), floats: make([]float, 0)}
+	return DbGroups{field: q.group, sum: q.sum, at: {}, names: [], counts: [], ints: [], floats: []}
 }
 
 fn __db_group_add(g DbGroups, name str, v str) {
@@ -49,9 +49,9 @@ fn __db_group_rows(g DbGroups) []map[str]str {
 		__db_group_add(g, "", "")
 		g.counts[0] = 0
 	}
-	out := make([]map[str]str, 0)
+	out := []
 	for i, name in g.names {
-		row := make(map[str]str)
+		row := {}
 		if g.field != "" { row[g.field] = name }
 		row["count"] = str(g.counts[i])
 		if g.sum != "" {
@@ -71,7 +71,7 @@ fn __db_is_wide(q Query) bool {
 // the first `offset` and at most `limit`. Rows with equal values keep their order.
 fn __db_ordered(rows []map[str]str, order str, desc bool, offset int, limit int) []map[str]str {
 	if order != "" || desc {
-		by := make(map[str]map[str]str)
+		by := {}
 		for i, r in rows {
 			k := __db_be64(i)
 			if order != "" { k = "${__db_enc(r[order] or "", 1 << 40)}${k}" }
@@ -80,7 +80,7 @@ fn __db_ordered(rows []map[str]str, order str, desc bool, offset int, limit int)
 		ks := keys(by)
 		sort_strs(ks)
 		if desc { reverse(ks) }
-		rows = make([]map[str]str, 0)
+		rows = []
 		for k in ks { append(rows, by[k]) }
 	}
 	from := min(max(offset, 0), len(rows))
@@ -107,7 +107,7 @@ fn __db_select_wide(db Db, q Query) []map[str]str {
 		want := 0
 		if q.limit > 0 { want = q.limit + max(q.offset, 0) }
 		j.base.limit = want
-		out := make([]map[str]str, 0)
+		out := []
 		while true {
 			rows := __db_select(db, j.base)
 			for r in rows { __db_join_row(db, j, r, out) }
@@ -117,7 +117,7 @@ fn __db_select_wide(db Db, q Query) []map[str]str {
 		}
 		return __db_ordered(out, "", false, q.offset, q.limit)
 	}
-	rows := make([]map[str]str, 0)
+	rows := []
 	for r in __db_select(db, j.base) { __db_join_row(db, j, r, rows) }
 	if q.group != "" || q.sum != "" {
 		if order == "" { order = q.group }
@@ -142,7 +142,7 @@ struct DbJoin {
 
 fn __db_join(db Db, q Query) DbJoin {
 	if q.on == "" && q.to == "" { __trap("db: a query with join needs on, the field of ${q.table} that holds the id in ${q.join}, or to, the field of ${q.join} that holds the id in ${q.table}", "std/db") }
-	j := DbJoin{base: Query{table: q.table}, other: Query{table: q.join, desc: q.desc}, mark: "${q.join}_", on: q.on, to: q.to, found: make(map[str][]map[str]str)}
+	j := DbJoin{base: Query{table: q.table}, other: Query{table: q.join, desc: q.desc}, mark: "${q.join}_", on: q.on, to: q.to, found: {}}
 	if j.on == "" { j.on = "id" }
 	if j.to == "" { j.to = "id" }
 	// Each condition goes to the table it is about.
@@ -161,7 +161,7 @@ fn __db_join(db Db, q Query) DbJoin {
 		// No index on the field that has to match: one reading of the table serves all rows.
 		for r in __db_select(db, j.other) {
 			v := r[j.to] or ""
-			if !has(j.found, v) { j.found[v] = make([]map[str]str, 0) }
+			if !has(j.found, v) { j.found[v] = [] }
 			append(j.found[v], r)
 		}
 		j.all = true
@@ -183,11 +183,11 @@ fn __db_join_row(db Db, j DbJoin, r map[str]str, out []map[str]str) {
 	if !has(j.found, v) {
 		if j.all { return }
 		// Rows seen before are kept, up to some thousands: many rows match the same few.
-		if len(j.found) >= 4096 { j.found = make(map[str][]map[str]str) }
+		if len(j.found) >= 4096 { j.found = {} }
 		j.found[v] = __db_select(db, __db_and(j.other, Query{eq: v}, j.to))
 	}
 	for o in j.found[v] {
-		row := make(map[str]str)
+		row := {}
 		for k, x in r { row[k] = x }
 		for k, x in o { row["${j.mark}${k}"] = x }
 		append(out, row)

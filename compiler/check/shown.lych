@@ -36,7 +36,7 @@ fn _desc(c Ck, t int, at map[str]int) str {
 // Four digits of six bits, the highest first, from "0" on. All places are as long, so the
 // layouts have the same length before and after the places are known.
 fn _place(n int) str {
-	out := make([]byte, 0)
+	out := []
 	for k in 0..4 { append(out, byte(48 + ((n >> (18 - 6 * k)) & 63))) }
 	return str(out)
 }
@@ -67,8 +67,8 @@ fn _reached(c Ck, t int, out []str) {
 // the fields with a tab behind each, and a line break; of an enum: E, for each variant the
 // descriptors of its values and |, and the names in the same way.
 fn _layout(c Ck, n str, at map[str]int) str {
-	out := make([]byte, 0)
-	names := make([]str, 0)
+	out := []
+	names := []
 	if has(c.structs, n) {
 		i := c.structs[n]
 		append(out, 'S')
@@ -92,9 +92,9 @@ fn _layout(c Ck, n str, at map[str]int) str {
 }
 
 fn shown_as(c Ck, t int) Shown {
-	named := make([]str, 0)
+	named := []
 	_reached(c, t, named)
-	at := make(map[str]int)
+	at := {}
 	place := 0
 	for n in named {
 		at[n] = place

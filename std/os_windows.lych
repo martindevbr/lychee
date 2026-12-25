@@ -157,7 +157,7 @@ fn __os_dll_fault(record int, sp int, ctx int, search int) int {
 }
 
 fn __hex_text(v int) str {
-	out := make([]byte, 0)
+	out := []
 	digits := "0123456789abcdef"
 	at := 60
 	while at > 0 && (v >> at) & 15 == 0 { at -= 4 }
@@ -269,8 +269,8 @@ fn __os_tty() bool {
 // Command line arguments, without the program name.
 fn __os_args() []str {
 	p := __cmdline()
-	out := make([]str, 0)
-	cur := make([]byte, 0)
+	out := []
+	cur := []
 	quoted := false
 	started := false
 	i := 0
@@ -308,7 +308,7 @@ fn __os_args() []str {
 		} else if (c == 32 || c == 9) && !quoted {
 			if started {
 				append(out, str(cur))
-				cur = make([]byte, 0)
+				cur = []
 				started = false
 			}
 		} else {
