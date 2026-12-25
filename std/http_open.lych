@@ -33,7 +33,9 @@ fn http_open(host str, port int) !int {
 		probe := __http_bind(port, false, at)?
 		__os_sock_close(probe)
 	}
-	s := __http_bind(port, __os_events(), at)?
+	secure := __ld(p + 2232) != 0
+	s := __http_bind(__dev_takes(port, secure), __os_events(), at)?
+	__dev_open(port, __os_sock_port(s), secure)
 	way := HttpOpened{ask: __http_asked, end: __http_free}
 	__st(p + __HTTP_OPENED, __ld(__addr(way)))
 	__st(p + __HTTP_OPENED + 8, __ld(__addr(way) + 8))

@@ -1,0 +1,31 @@
+// Part of std/http, for programs that `lychee dev` builds, in the place of std/http_dev: `lychee dev` has the port
+// that the program asks for and passes on what comes there, so the program takes a free one and says which.
+// LYCHEE_DEV has the directory where it says so, a "|", and the port to name when the program asks for any.
+import "std/http"
+import "std/fs"
+
+fn __dev_words() []str {
+	words := split(env("LYCHEE_DEV") or "", "|")
+	if len(words) == 2 { return words }
+	return []
+}
+
+// A server with https keeps its port: what it says cannot be passed on.
+fn __dev_takes(port int, tls bool) int {
+	if tls || len(__dev_words()) == 0 { return port }
+	return 0
+}
+
+// A file named like the port, with the real one in it.
+fn __dev_open(port int, got int, tls bool) int {
+	words := __dev_words()
+	if tls || len(words) == 0 { return got }
+	if port == 0 { port = parse_int(words[1]) or got }
+	write_file("${words[0]}/${port}", "${got}\n") catch e { eprintln("lychee dev: ${e}") }
+	return port
+}
+
+// In the browser, what the terminal says.
+fn __dev_failed(why str) Response {
+	return Response{status: 500, type: "text/html; charset=utf-8", body: "<!doctype html><title>500</title><pre style=\"font: 15px/1.5 monospace; white-space: pre-wrap; margin: 2rem\">${html_escape(why)}</pre>\n"}
+}

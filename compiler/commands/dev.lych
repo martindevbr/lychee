@@ -1,0 +1,410 @@
+// `lychee dev main.lych`: runs a program and starts it anew when its files change. While there is an error the last
+// good version goes on. One loop has all that is known; the threads that build, that pass requests on
+// (compiler/dev/front.lych) and that carry the output of the program ask it over channels.
+
+import "std/fs"
+import "std/hash"
+import "std/http"
+import "std/json"
+import "std/net"
+import "std/proc"
+import "../dev"
+import "../load"
+import "../paths"
+import "../syntax"
+
+// What a build gives, from its own thread, whose memory goes with it.
+struct Built {
+	bytes str
+	// the errors as text, and as a list in JSON
+	text str
+	errors str
+	files []str
+	ms int
+}
+
+// A request for the state that waits: until its number is another, or with -2 until all is built.
+struct Waits {
+	after int
+	reply chan str
+	until int
+}
+
+struct Wanted {
+	port int
+	reply chan int
+}
+
+struct Dev {
+	path str
+	o Args
+	args []str
+	watch dev.Watch
+	asks chan dev.Ask
+	built chan Built
+	// the end of what the program wrote to its errors
+	words chan str
+	// a directory of its own: the executables, and where the program says its ports
+	dir str
+	free int
+	// ports that this program has, and where the running version has them
+	fronts map[int]NetListener
+	ports map[int]int
+	run ?ProcOpen
+	// the executable that runs, the last one that worked, and the one after it
+	now str
+	good str
+	count int
+	building bool
+	again bool
+	began int
+	// a version was started and has not said a port yet; when
+	starting bool
+	started int
+	// why the last version does not run: errors of the compiler, or the words of a program that ended
+	text str
+	errors str
+	said str
+	code ?int
+	id str
+	version int
+	serial int
+	news []Waits
+	wanted []Wanted
+	json bool
+}
+
+const DEV_USAGE = "usage: lychee dev [--wait] main.lych [arguments]"
+// How long the program has to end by itself, and to open a port.
+const DEV_STOP_MS = 2000
+const DEV_START_MS = 10000
+
+fn dev_command(o Args) int {
+	if o.rest[0] == "--wait" {
+		if len(o.rest) != 2 {
+			error(DEV_USAGE)
+			return 2
+		}
+		return dev_wait(o.rest[1], o.json)
+	}
+	if o.chip || o.wasm || (o.linux && os_name() != "linux") || o.arm != load.on_arm() {
+		error("lychee dev runs programs for this system")
+		return 1
+	}
+	if env("LYCHEE_HOST") == none {
+		// The ports are for this machine alone, unless LYCHEE_HOST says something else.
+		line := [exe_path()]
+		append(line, args()...)
+		r := run(line, RunOptions{env: {"LYCHEE_HOST": "127.0.0.1"}, shared: true}) catch e {
+			error(e)
+			return 1
+		}
+		return r.code
+	}
+	path := o.rest[0]
+	if !file_exists(path) {
+		error("cannot read ${path}")
+		return 1
+	}
+	return dev_loop(path, o) catch e {
+		error(e)
+		return 1
+	}
+}
+
+// Where `lychee dev --wait` finds the port of the one that runs for this file.
+fn dev_note(path str) str {
+	return paths.px_join(paths.temp_dir(), "lychee-dev-${text_hash(load.ld_key(full_path(path) or path))}.port")
+}
+
+// Asks the `lychee dev` that runs for this file, once every change up to now is built.
+fn dev_wait(path str, json bool) int {
+	port := trim(read_file(dev_note(path)) or "")
+	if port == "" {
+		error("no `lychee dev ${path}` is running")
+		return 2
+	}
+	r := http_get("http://127.0.0.1:${port}/__lychee_dev.json?built=1") catch e {
+		error("no `lychee dev ${path}` is running")
+		return 2
+	}
+	state := json_decode[DevState](r.body) catch e {
+		error(e)
+		return 2
+	}
+	if json { println(r.body) } else if state.text != "" { print_err(state.text) }
+	return int(!state.ok)
+}
+
+struct DevState {
+	ok bool
+	text str
+}
+
+fn dev_loop(path str, o Args) !int {
+	dir := make_temp_dir()?
+	l := net_listen(0)?
+	free := net_listen(0)?
+	d := Dev{path: path, o: o, args: program_args(o.rest), watch: dev.new(paths.px_join(paths.dir(path), ".")), asks: make(chan dev.Ask), built: make(chan Built), words: make(chan str), dir: dir, free: net_port(free), id: "${unix_time()}", errors: "[]", json: o.json}
+	net_stop(free)
+	spawn(dev.listen, l, 0, d.asks)
+	write_file(dev_note(path), "${net_port(l)}\n")?
+	dev_build(d)
+	while !stopping() {
+		gap := 40
+		if d.starting { gap = 3 }
+		k := select(d.asks, d.built, d.words, gap)
+		if k == 0 { dev_answer(d, recv(d.asks)?) }
+		if k == 1 { dev_took(d, recv(d.built)?) }
+		if k == 2 { d.said = recv(d.words)? }
+		dev_look(d)
+		dev_changed(d, false)
+		dev_tell(d)
+	}
+	dev_stop(d)
+	delete_file(dev_note(path)) catch e { }
+	delete_tree(dir) catch e { }
+	return 0
+}
+
+// ---- building ----
+
+fn dev_build(d Dev) {
+	if d.building {
+		d.again = true
+		return
+	}
+	d.building = true
+	d.began = time_ms()
+	spawn(dev_compile, d.path, lyc_job(d.o, load.BUILD + load.DEV).mode, d.built)
+}
+
+fn dev_compile(path str, mode int, out chan Built) {
+	began := time_ms()
+	h := Heard{}
+	b := Built{errors: "[]"}
+	bytes := attempt(() => compile(path, LycJob{mode: mode, heard: h})) catch e {
+		b.text = "${e}\n"
+		b.errors = json_encode([{"msg": e}])
+		none
+	}
+	if made := bytes { b.bytes = str(made) } else if b.text == "" {
+		for x in h.diags { b.text = "${b.text}${syntax.diag_text(x)}\n" }
+		lines := filter(split(syntax.json_lines(h.diags), "\n"), s => s != "")
+		b.errors = "[${join(lines, ",")}]"
+	}
+	b.files = h.files
+	b.ms = time_ms() - began
+	send(out, b)
+}
+
+fn dev_changed(d Dev, all bool) {
+	c := dev.changes(d.watch, all)
+	if c.build {
+		dev_build(d)
+	} else if c.page {
+		d.version += 1
+		d.serial += 1
+	}
+}
+
+fn dev_took(d Dev, b Built) {
+	d.building = false
+	dev.follow(d.watch, b.files)
+	if d.again {
+		// Something changed while it was built: this one is old already.
+		d.again = false
+		dev_build(d)
+		return
+	}
+	if b.bytes == "" {
+		if d.json { print_err(replace(b.text, "\r", "")) } else { print_err(b.text) }
+		if d.run != none { print_err("lychee dev: the last good version goes on\n") }
+		dev_say(d, b.text, b.errors)
+		return
+	}
+	dev_say(d, "", "[]")
+	if d.now != "" && d.run != none && (read_file(d.now) or "") == b.bytes {
+		// Another comment, or a file that is not used: nothing to start.
+		d.version += 1
+		d.serial += 1
+		return
+	}
+	d.count += 1
+	exe := paths.px_join(d.dir, "${paths_name(d.path)}-${d.count}")
+	if os_name() == "windows" { exe = "${exe}.exe" }
+	write_file(exe, b.bytes) catch e {
+		dev_say(d, "lychee dev: ${e}\n", "[]")
+		return
+	}
+	make_executable(exe)
+	word := "built in ${b.ms} ms"
+	if d.count > 1 { word = "${word}, starting anew" }
+	print_err("lychee dev: ${word}\n")
+	dev_start(d, exe)
+}
+
+fn paths_name(path str) str {
+	name := path[len(paths.dir(path))..]
+	return replace(replace(replace(name, "/", ""), "\\", ""), ".lych", "")
+}
+
+fn dev_say(d Dev, text str, errors str) {
+	if d.text != text { d.serial += 1 }
+	d.text = text
+	d.errors = errors
+}
+
+// ---- running ----
+
+// Ends the version that runs, which may finish its requests, and starts this one: never two at once, since both would
+// want the same database and the same files.
+fn dev_start(d Dev, exe str) {
+	dev_stop(d)
+	for n in (list_dir(d.dir) or []) {
+		if (parse_int(n) or 0) > 0 { delete_file(paths.px_join(d.dir, n)) catch e { } }
+	}
+	if d.now != "" && d.now != d.good { delete_file(d.now) catch e { } }
+	d.ports = {}
+	d.now = exe
+	d.said = ""
+	d.code = none
+	line := [exe]
+	append(line, d.args...)
+	p := proc_open(line, RunOptions{env: {"LYCHEE_DEV": "${d.dir}|${d.free}", "LYCHEE_HOST": "127.0.0.1"}}) catch e {
+		dev_say(d, "lychee dev: ${e}\n", "[]")
+		return
+	}
+	d.run = p
+	d.starting = true
+	d.started = time_ms()
+	spawn(dev_carry, p.out, false, d.words)
+	spawn(dev_carry, p.err, true, d.words)
+}
+
+fn dev_stop(d Dev) {
+	if p := d.run { proc_stop(p.proc, DEV_STOP_MS) }
+	d.run = none
+	d.starting = false
+}
+
+// Carries what the program writes to the terminal; of its errors the last part stays known.
+fn dev_carry(from chan str, bad bool, words chan str) {
+	last := ""
+	for s in from {
+		if bad {
+			print_err(s)
+			last = last + s
+			if len(last) > 8000 { last = last[len(last) - 6000..] }
+			send(words, last)
+		} else {
+			print(s)
+			flush()
+		}
+	}
+}
+
+// How the program is doing: whether it has a port, and whether it has ended.
+fn dev_look(d Dev) {
+	p := d.run or return
+	for n in (list_dir(d.dir) or []) {
+		outer := parse_int(n) or 0
+		if outer == 0 || has(d.ports, outer) { continue }
+		inner := parse_int(trim(read_file(paths.px_join(d.dir, n)) or "")) or 0
+		if inner == 0 { continue }
+		d.ports[outer] = inner
+		dev_open(d, outer)
+	}
+	if d.starting && (len(d.ports) > 0 || time_ms() - d.started > DEV_START_MS) { dev_runs(d) }
+	code := proc_wait(p.proc, 0) or return
+	// The end of what it wrote may still be on the way.
+	while true { d.said = recv(d.words, 20) or break }
+	first := d.starting
+	d.run = none
+	d.starting = false
+	d.ports = {}
+	d.code = code
+	if code == 0 {
+		d.good = d.now
+		d.version += 1
+		d.serial += 1
+		print_err("lychee dev: the program has ended; waiting for a change\n")
+		return
+	}
+	text := "${d.said}lychee dev: the program ended with code ${code}\n"
+	print_err("lychee dev: the program ended with code ${code}\n")
+	if first && d.good != "" && d.good != d.now {
+		print_err("lychee dev: the last good version starts again\n")
+		dev_start(d, d.good)
+	}
+	dev_say(d, text, "[]")
+}
+
+// The version that was started works.
+fn dev_runs(d Dev) {
+	d.starting = false
+	if d.good != "" && d.good != d.now { delete_file(d.good) catch e { } }
+	d.good = d.now
+	d.version += 1
+	d.serial += 1
+}
+
+fn dev_open(d Dev, port int) {
+	if has(d.fronts, port) { return }
+	l := net_listen(port) catch e {
+		dev_say(d, "lychee dev: cannot open port ${port}, which the program asks for: another program has it\n", "[]")
+		print_err(d.text)
+		return
+	}
+	d.fronts[port] = l
+	spawn(dev.listen, l, port, d.asks)
+	print_err("lychee dev: http://localhost:${port}\n")
+}
+
+// ---- answering ----
+
+fn dev_version(d Dev) str { return "${d.id}.${d.version}" }
+
+// Whether nothing is under way.
+fn dev_quiet(d Dev) bool { return !d.building && !d.starting }
+
+fn dev_answer(d Dev, a dev.Ask) {
+	match a {
+		dev.Where(port, reply) { append(d.wanted, Wanted{port: port, reply: reply}) }
+		dev.News(after, reply) { append(d.news, Waits{after: after, reply: reply, until: time_ms() + 25000}) }
+		dev.Built(reply) {
+			dev_changed(d, true)
+			append(d.news, Waits{after: -2, reply: reply, until: time_ms() + 60000})
+		}
+		dev.Version(reply) { send(reply, dev_version(d)) }
+		dev.Lost(port, why) {
+			delete(d.fronts, port)
+			print_err("lychee dev: port ${port}: ${why}\n")
+		}
+	}
+}
+
+// Answers those whose time has come.
+fn dev_tell(d Dev) {
+	now := time_ms()
+	left := []
+	for w in d.wanted {
+		at := d.ports[w.port] or 0
+		if at == 0 && (d.starting || (d.building && d.run == none)) { append(left, w) } else { send(w.reply, at) }
+	}
+	d.wanted = left
+	waiting := []
+	for w in d.news {
+		over := w.after != d.serial
+		if w.after == -2 { over = dev_quiet(d) }
+		if over || now > w.until { send(w.reply, dev_state(d)) } else { append(waiting, w) }
+	}
+	d.news = waiting
+}
+
+fn dev_state(d Dev) str {
+	ports := map(keys(d.ports), p => str(p))
+	code := "null"
+	if c := d.code { code = str(c) }
+	return "{\"ok\":${d.text == ""},\"version\":\"${dev_version(d)}\",\"serial\":${d.serial},\"building\":${!dev_quiet(d)},\"running\":${d.run != none},\"code\":${code},\"ports\":[${join(ports, ",")}],\"errors\":${d.errors},\"text\":${json_encode(d.text)}}"
+}
