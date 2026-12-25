@@ -1,0 +1,205 @@
+// Part of os_linux_record: which system calls of a recorded program are written down, and how, and its environment.
+
+// ---- calls ----
+
+// Calls that only concern this process, and give the program nothing that differs: mmap, mprotect, munmap,
+// rt_sigaction, madvise, sigaltstack. The limit of its addresses (302 for 9) goes with them: it says how large
+// blocks of memory are, and those of the interpreter are others.
+fn __rec_own(n int) bool {
+	return n == 9 || n == 10 || n == 11 || n == 13 || n == 28 || n == 131
+}
+
+// Calls that may wait for something: read, write, open, poll, pread, pwrite, nanosleep, connect, accept,
+// sendto, recvfrom, wait4, flock, fsync, fdatasync, epoll_wait, openat, accept4.
+fn __rec_waits(n int) bool {
+	if n < 64 { return (2305909014271492231 >> n) & 1 == 1 }
+	return n == 73 || n == 74 || n == 75 || n == 232 || n == 257 || n == 288
+}
+
+// Whether this thread may go on at a call that does not wait: handing over the turn costs more than
+// the call. Not for ever, when others want it.
+fn __rec_keeps(r int) bool {
+	n := __ld(r + __R_KEPT) + 1
+	__st(r + __R_KEPT, n)
+	return n < 64
+}
+
+// Whether a read, write, recvfrom, sendto or accept would not wait now.
+fn __rec_ready(r int, n int, fd int, size int, flags int) bool {
+	if (n == 44 || n == 45) && flags & 64 != 0 { return true }
+	wants := 0
+	if n == 0 || n == 45 || n == 43 || n == 288 { wants = 1 }
+	if (n == 1 || n == 44) && size <= 4096 { wants = 4 }
+	if wants == 0 { return false }
+	p := r + __R_POLL
+	__st(p, fd & 4294967295 | wants << 32)
+	return __syscall(7, p, 1, 0, 0, 0, 0) == 1
+}
+
+fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
+	r := __rec
+	if r == 0 || __ld(r + __R_OFF) != 0 || __rec_own(n) || (n == 302 && b == 9) { return __syscall(n, a, b, c, d, e, f) }
+	if n == 228 && (a == 0 || a == 1) {
+		__syscall(228, a, b, 0, 0, 0, 0)
+		if !__rec_room(r, 64) { return 0 }
+		__rec_event(r, __RE_CLOCK)
+		now := __ld(b) * 1000000000 + __ld(b + 8)
+		last := r + __R_CLOCKS + a * 8
+		__rec_num(r, a)
+		__rec_signed(r, now - __ld(last))
+		__st(last, now)
+		__rec_done(r)
+		return 0
+	}
+	if n == 202 { return __rec_futex(r, a, b & 127, c, d) }
+	if n == 231 {
+		__rec_say(r, __RE_END, a)
+		__st(__ld(r + __R_HEAD) + 16, 1)
+		__syscall(77, __ld(r + __R_FD), __ld(__ld(r + __R_HEAD) + 8), 0, 0, 0, 0)
+		return __syscall(231, a, 0, 0, 0, 0, 0)
+	}
+	shares := __ld(r + __R_COUNT) > 1 && __rec_waits(n)
+	if shares && n == 232 && d != 0 && __rec_keeps(r) {
+		// What is there already needs no other thread to run first.
+		k := __syscall(n, a, b, c, 0, e, f)
+		if k > 0 {
+			__rec_answer(r, n, k, a, b, c, d, e, f)
+			return k
+		}
+	}
+	if shares && __rec_keeps(r) && __rec_ready(r, n, a, c, d) { shares = false }
+	if shares {
+		__st(r + __R_KEPT, 0)
+		__rec_give(r)
+	}
+	k := __syscall(n, a, b, c, d, e, f)
+	if n == 57 && k == 0 {
+		__st(r + __R_OFF, 1)
+		return 0
+	}
+	if shares { __rec_take(r) }
+	__rec_answer(r, n, k, a, b, c, d, e, f)
+	return k
+}
+
+// Writes down the answer k of call n, and what the system put into the memory of the program.
+fn __rec_answer(r int, n int, k int, a int, b int, c int, d int, e int, f int) {
+	if !__rec_room(r, 256) {
+		if __ld(r + __R_STOP) != 0 { __st(__stop_word(), 1) }
+		return
+	}
+	__rec_event(r, __RE_CALL + n)
+	__rec_signed(r, k)
+	if n == 1 || n == 18 || n == 44 || n == 42 || n == 49 {
+		// What the program gives away is only kept as a checksum.
+		__rec_given(r, 1, b, c)
+	} else if n == 2 || n == 80 || n == 82 || n == 83 || n == 84 || n == 87 || n == 90 {
+		__rec_given(r, 0, a, __rec_length(a))
+	} else if n == 257 || n == 263 {
+		__rec_given(r, 1, b, __rec_length(b))
+	} else if k < 0 {
+		if n == 35 && k == -4 { __rec_got(r, 1, b, 16) }
+	} else if n == 0 || n == 17 || n == 217 || n == 89 {
+		__rec_got(r, 1, b, k)
+	} else if n == 45 {
+		__rec_got(r, 1, b, k)
+		if e != 0 { __rec_pair(r, 4, e, f) }
+	} else if n == 5 || n == 4 || n == 6 || n == 98 {
+		__rec_got(r, 1, b, 144)
+	} else if n == 16 {
+		__rec_got(r, 2, c, 60)
+	} else if n == 51 || n == 52 {
+		__rec_pair(r, 1, b, c)
+	} else if n == 55 {
+		__rec_pair(r, 3, d, e)
+	} else if n == 53 {
+		__rec_got(r, 3, d, 8)
+	} else if n == 293 || n == 22 {
+		__rec_got(r, 0, a, 8)
+	} else if n == 7 {
+		__rec_got(r, 0, a, b * 8)
+	} else if n == 232 {
+		__rec_got(r, 1, b, k * 12)
+	} else if n == 61 {
+		if b != 0 && k > 0 { __rec_got(r, 1, b, 4) }
+	} else if n == 204 {
+		__rec_got(r, 2, c, k)
+	} else if n == 302 {
+		if d != 0 { __rec_got(r, 3, d, 16) }
+	} else if n == 318 || n == 79 {
+		__rec_got(r, 0, a, k)
+	} else if n == 14 {
+		if c != 0 { __rec_got(r, 2, c, 8) }
+	}
+	if !__rec_room(r, 64) { return }
+	// No more of them.
+	__rec_num(r, 0)
+	__rec_done(r)
+}
+
+// Argument `arg` was the address p of n bytes that the system filled: their number, how many come
+// before the zeros at their end, and those.
+fn __rec_got(r int, arg int, p int, n int) {
+	m := n
+	while m > 0 && __ldb(p + m - 1) == 0 { m -= 1 }
+	if !__rec_room(r, m + 64) { return }
+	__rec_num(r, arg + 1)
+	__rec_num(r, n)
+	__rec_text(r, p, m)
+}
+
+// The same for argument arg with an address and the next one with the address of its size.
+fn __rec_pair(r int, arg int, p int, size int) {
+	__rec_got(r, arg, p, __ld(size) & 4294967295)
+	__rec_got(r, arg + 1, size, 4)
+}
+
+// Argument arg was the address p of n bytes that the program gave: their number and a checksum.
+fn __rec_given(r int, arg int, p int, n int) {
+	__rec_num(r, arg + 9)
+	__rec_num(r, n)
+	__rec_num(r, __rec_sum(p, n))
+}
+
+// ---- the environment ----
+
+// The program reads the variable at e, "NAME=value". Of one that its name calls a secret only the
+// length is kept, unless LYCHEE_RECORD_SECRETS is 1.
+fn __rec_env(e int) {
+	r := __rec
+	// One that the program has set itself stands elsewhere.
+	if r == 0 || __ld(r + __R_OFF) != 0 || e < __ld(r + __R_SP) { return }
+	seen := __ld(r + __R_SEEN)
+	for i in 0..seen {
+		if __ld(r + __R_VARS + i * 8) == e { return }
+	}
+	if seen < 400 {
+		__st(r + __R_VARS + seen * 8, e)
+		__st(r + __R_SEEN, seen + 1)
+	}
+	n := __rec_length(e)
+	if !__rec_room(r, n + 64) { return }
+	pauses := __ld(r + __R_PAUSES)
+	__rec_kind(r, __RE_ENV)
+	at := 0
+	while __ldb(e + at) != 61 { at += 1 }
+	hide := false
+	if __ld(r + __R_SECRETS) == 0 {
+		for w in ["KEY", "TOKEN", "SECRET", "PASS", "CREDENTIAL", "AUTH", "DATABASE_URL", "DSN"] {
+			for i in 0..at - len(w) + 1 {
+				k := 0
+				while k < len(w) && __ldb(e + i + k) & 95 == w[k] & 95 { k += 1 }
+				if k == len(w) { hide = true }
+			}
+		}
+	}
+	__rec_num(r, int(hide))
+	__rec_text(r, e, n)
+	if hide {
+		p := __ld(r + __R_AT) - n
+		__fill(p + at + 1, n - at - 1, 42)
+	}
+	__rec_done(r)
+	// Whoever repeats the program does not see this event.
+	__st(r + __R_PAUSES, pauses)
+}
