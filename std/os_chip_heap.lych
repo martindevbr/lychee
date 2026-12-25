@@ -199,6 +199,7 @@ fn __heap_take(c int) int {
 	}
 	// A list that grows takes what there is.
 	if __heap_least != 0 && c > __heap_least { return __heap_take(c - 1) }
+	__heap_least = 0 // attempt may catch it: the next request gets the size that it asks for
 	__trap_in("out of memory", __sp(), __pc(), 0, false)
 	return 0
 }

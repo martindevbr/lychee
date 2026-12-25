@@ -2,7 +2,7 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
-## Unreleased
+## 0.42.0
 
 New:
 
@@ -21,6 +21,8 @@ Corrected:
 - Lists of empty lists without a type, such as `println([[]])` or `id([[]])`, compiled and printed a memory address. They are an error now (E018) unless their place or another item gives the type; `var x [][]int = id([[]])` and `[[[]], [[1]]]` are accepted. `len([[]])` with no type anywhere is refused too.
 - A struct with the same field twice is an error (E017).
 - On chips, a list that grows takes a smaller block when there is none for twice as much: up to 20,479 whole numbers on the ESP32-C3 and 24,575 on the ESP32-S3. Several lists that grow side by side with texts between them still run out of memory sooner than in 0.41.0 (3,050 rounds against 4,000 on the C3).
+
+Known: on a chip whose heap is full, data may be damaged after `attempt` has caught a stack overflow. The new lists fill the heap further, so it can show more often than in 0.41.0. The repair is under way.
 
 ## 0.41.0
 
