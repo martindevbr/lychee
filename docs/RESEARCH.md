@@ -22,6 +22,7 @@ Each part is a file of `docs/research/`; open only the one you need.
 | [13. Functions between programs](research/13-functions-between-programs.md) | **Built:** std/wire; 70% fewer tokens than JSON over HTTP on both sides, small calls as fast as before, large ones 2 to 10 times faster. |
 | [12. Values that refer to each other](research/12-cycles.md) | **State then:** cycles were never freed. |
 | [13. Context by budget and edits by name](research/13-context-and-edits-by-name.md) | An agent that changes a program reads whole files, quotes old text and spends a round trip on each edit. |
+| [13. A failing run that can be repeated](research/13-replay.md) | **Built:** `--record` and `lychee replay`; five planted bugs took 68% of the tokens of `println`, where half was the aim. |
 
 ## Sources
 

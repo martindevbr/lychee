@@ -60,6 +60,6 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 ## Tools
 
 - **The language server is basic.** It rechecks the whole program on each change (3 ms for a small file; about 53 ms for a large one of the compiler, with 0.22), has no formatting (`lychee fmt` does that), no workspace-wide symbol search, and finds references only in the files the open document loads. Completion after `.` reads the expression before the dot from the text, so it knows names, fields, calls and indexing but not every expression. The standard library opened through "go to definition" is a read-only copy in a temporary folder and is not checked.
-- **No debugger.** `lychee profile` runs on Windows and on Linux x86-64 only.
+- **No debugger.** `lychee profile` runs on Windows and on Linux x86-64 only. Only programs for Linux x86-64 can [record a run](RECORDING.md) for `lychee replay`.
 - **Packages are minimal.** There is no registry, no search and no `lychee audit`; a package is found by its git URL and pinned by commit and hash. A package that is no longer needed stays in `lychee.lock` until it is removed by hand. Without git only github.com packages can be downloaded, and an archive from GitHub leaves out files that the repository marks `export-ignore`, so its hash can differ from a clone of the same commit.
 - **Small test surface.** The compiler is new and has seen only the programs in this repository and the [model trials](trials/README.md).

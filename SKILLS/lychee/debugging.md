@@ -44,6 +44,7 @@ The message does not show the key or the index: put `eprintln(names, prices)` be
 - All rows of a grid change together: they are one row, appended n times. `map(make([]int, n), _ => make([]int, m, 0))` has n of them.
 - `split(s, " ")` keeps empty pieces, and `split("", ",")` has one, `""`. `parse_int(" 5")` fails: `trim` first.
 - `leaked: N objects` in a test means values that refer to each other in a circle: keep an index into a list instead.
+- An error that comes and goes, or whose cause is far from its line: `lychee run --record bug.rec main.lych` (also `test`; Linux x86-64, on Windows with `--target linux`), then ask that run without editing anything: `lychee replay bug.rec --why`, `--at 40 x len(xs)`, `--changes 40 xs`, `--lines`. The file holds what the program read.
 - Tests run in the current directory: give them files of their own and delete those at the end.
 
 ## Speed

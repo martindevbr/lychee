@@ -1,0 +1,518 @@
+// `lychee replay`: runs a program again from its recording (interp/repeat.lych), and answers questions
+// about that run. A question is code that is put into the program for one repetition
+// (replay_spots.lych); what the program does stays as it was, and its text too.
+
+import "../check"
+import "../interp"
+import "../load"
+import "../lower"
+import "../paths"
+import "../syntax"
+
+// Lines of an answer, unless --last says otherwise, and bytes of a value in it.
+const _LINES = 10
+const _WIDE = 160
+
+struct Asked {
+	t interp.Tape
+	// --at, --changes, --why, --last or "" to repeat
+	kind str
+	place str
+	exprs []str
+	last int
+	// the files on the disk instead of those in the recording
+	edited bool
+	// why it did not compile with a question in it
+	wrong ?syntax.Diag
+	// the files of the program, as its statements have them by number
+	names []str
+	// see sp_types
+	types ?map[int]str
+}
+
+fn _usage() int {
+	print_err("lychee replay RECORDING                     repeat the run
+lychee replay RECORDING --why               its error: the lines that led there, and the variables on each
+lychee replay RECORDING --at [FILE:]LINE EXPRESSION...    their values each time before the line ran
+lychee replay RECORDING --changes [FILE:]LINE EXPRESSION  which lines changed what the line knows by this name
+lychee replay RECORDING --lines             the last lines that ran
+  --last N                                  lines of the answer; default: ${_LINES}
+  --edited                                  the files as they are now, with what came from outside then\n")
+	return 1
+}
+
+// `replay FILE [question]`.
+fn replay(o Args) int {
+	path := o.rest[0]
+	if starts_with(path, "--") { return _usage() }
+	data := read_file(path) catch e {
+		error(e)
+		return 1
+	}
+	t := interp.tape_open(bytes(data)) catch e {
+		error("${path}: ${e}")
+		return 1
+	}
+	if t.version != paths.version() { error("the recording is from lychee ${t.version}, and this is ${paths.version()}: their libraries may differ") }
+	a := _asked(t, o.rest[1..]) or return _usage()
+	if a.kind == "" { return _repeat(a) }
+	answer := _answer(a) catch e {
+		error(e)
+		return 1
+	}
+	println(answer)
+	return 0
+}
+
+// The question in the words after the recording, or none when it is no question.
+fn _asked(t interp.Tape, words []str) ?Asked {
+	a := Asked{t: t, last: _LINES}
+	k := 0
+	while k < len(words) {
+		w := words[k]
+		k += 1
+		if w == "--last" && k < len(words) {
+			a.last = max(parse_int(words[k]) or 0, 0)
+			if a.last == 0 { return none }
+			k += 1
+		} else if w == "--edited" {
+			a.edited = true
+		} else if w == "--why" || w == "--lines" {
+			a.kind = w
+		} else if (w == "--at" || w == "--changes") && k < len(words) {
+			a.kind = w
+			a.place = words[k]
+			k += 1
+		} else if starts_with(w, "--") || a.place == "" {
+			return none
+		} else {
+			append(a.exprs, w)
+		}
+	}
+	if (a.place != "" && len(a.exprs) == 0) || (a.kind == "--changes" && len(a.exprs) != 1) { return none }
+	return a
+}
+
+// For tests: the answer to a question about a recording.
+fn rp_answer(data str, words []str) !str {
+	a := _asked(interp.tape_open(bytes(data))?, words) or fail "no question"
+	return _answer(a)?
+}
+
+// For tests: repeats a recording, with --edited or [], giving what it writes to told. Returns its exit code.
+fn rp_repeat(data str, words []str, told fn(int, str)) !int {
+	a := _asked(interp.tape_open(bytes(data))?, words) or fail "no question"
+	r := interp.repetition(a.t)
+	r.loose = a.edited
+	r.edited = a.edited
+	r.quiet = true
+	r.questions = interp.Questions{wanted: (th, k) => false, found: (th, k, text) => { }, told: told}
+	code := _run(a, r, fn(p check.Program) ! { })?
+	if r.left != "" { fail r.left }
+	return code
+}
+
+fn _repeat(a Asked) int {
+	t := a.t
+	r := interp.repetition(t)
+	r.loose = r.loose || a.edited
+	r.edited = a.edited
+	code := _run(a, r, fn(p check.Program) ! { }) catch e {
+		error(e)
+		return 1
+	}
+	if r.left != "" { error(r.left) }
+	if a.edited && r.others > 0 { error("the edited program wrote or asked something else ${r.others} times") }
+	if !a.edited && len(t.hidden) > 0 { error("the recording does not have the value of ${join(t.hidden, ", ")}, whose name says that it is secret: ${r.others} writes had other bytes. LYCHEE_RECORD_SECRETS=1 records it") }
+	return code
+}
+
+// Compiles the program, changed by put, and repeats it.
+fn _run(a Asked, r interp.Repeat, put fn(check.Program) !) !int {
+	t := a.t
+	mode := t.mode + load.LINUX + load.REPLAY
+	texts := map(t.files, f => f.text)
+	if a.edited {
+		for k, f in t.files { texts[k] = read_file(f.name)? }
+	}
+	loaded := load.load_given(map(t.files, f => f.name), texts, t.embeds, mode, std())
+	if len(loaded.diags) > 0 { fail _first(loaded.diags) }
+	if t.mode == load.TEST {
+		of := split(t.options, "\n")
+		if len(of) != 3 || !(of[1] == "" || is_digits(of[1])) { fail "the recording is damaged: the options of its tests" }
+		entry(loaded.prog, Options{only: of[0], seed: of[1], slow: of[2] == "true"})?
+	}
+	loaded.prog.repeats = true
+	if known := a.types { sp_typed(loaded.prog, known) }
+	a.names = loaded.prog.files
+	put(loaded.prog)?
+	out := check.check(loaded.prog)
+	if len(out.diags) > 0 {
+		if out.diags[0].code == "E018" && a.types == none {
+			a.types = sp_types(check.check(load.load_given(map(t.files, f => f.name), texts, t.embeds, mode, std()).prog).prog)
+			return _run(a, r, put)?
+		}
+		a.wrong = out.diags[0]
+		fail _first(out.diags)
+	}
+	cx := lower.new(out.prog)
+	return interp.vm_repeat(cx, lower.program(cx), r)
+}
+
+fn _first(diags []syntax.Diag) str {
+	return syntax.diag_text(diags[0])
+}
+
+// ---- questions ----
+
+// What the probes of one repetition found.
+struct Seen {
+	// how often each question was reached, and from which time on it is answered (0: never)
+	times map[int]int
+	from map[int]int
+	found map[int][]Value
+	// numbers of the statements that ran, the last ones, and in each thread the last
+	ran []int
+	line map[int]int
+	// the value that is watched
+	watch bool
+	value map[int]str
+	changes []Change
+	count int
+	bytes int
+	// the last report of an error, and how things stood then
+	tests bool
+	report str
+	stop int
+	then map[int]int
+	ran_then []int
+}
+
+struct Value {
+	time int
+	text str
+}
+
+struct Change {
+	id int
+	old str
+	new str
+}
+
+fn _seen() Seen {
+	return Seen{times: {}, from: {}, found: {}, line: {}, then: {}, value: {}}
+}
+
+const _KEEP = 4000
+
+fn _wants(s Seen, r interp.Repeat, thread int, k int) bool {
+	if k < 0 {
+		append(s.ran, -1 - k)
+		if len(s.ran) >= 2 * _KEEP { s.ran = s.ran[_KEEP..] }
+		if !s.watch { s.line[thread] = -1 - k }
+		return s.watch
+	}
+	n := (s.times[k] or 0) + 1
+	s.times[k] = n
+	from := s.from[k] or 0
+	return from > 0 && n >= from
+}
+
+fn _found(s Seen, r interp.Repeat, thread int, k int, text str) {
+	// The value stands in a list, so that a text has its quotes.
+	if len(text) >= 2 && text[0] == '[' { text = text[1..len(text) - 1] }
+	s.bytes += len(text)
+	if k >= 0 {
+		if !has(s.found, k) { s.found[k] = [] }
+		append(s.found[k], Value{time: s.times[k], text: text})
+		return
+	}
+	if s.bytes > 400000000 {
+		interp.repeat_stop(r, "the value is too long to compare it on every line; ask for a part of it, such as len(x)")
+		return
+	}
+	known := has(s.value, thread)
+	old := s.value[thread] or ""
+	by := s.line[thread] or -1
+	s.line[thread] = -1 - k
+	s.value[thread] = text
+	if !known || old == text { return }
+	s.count += 1
+	append(s.changes, Change{id: by, old: old, new: text})
+	if len(s.changes) >= 2 * _KEEP { s.changes = s.changes[_KEEP..] }
+}
+
+// The program wrote something: a runtime error with its calls, or the first test that failed.
+fn _told(s Seen, fd int, text str) {
+	if fd == 1 {
+		if !s.tests || s.report != "" { return }
+		k := find("\n${text}", "\nFAIL ")
+		if k < 0 { return }
+		text = text[k..]
+		end := find(text, "\nFAIL ")
+		if end < 0 { end = find(text, "\ntests: ") }
+		if end >= 0 { text = text[..end] }
+	} else if s.tests || !contains(text, "\n  at ") {
+		return
+	}
+	s.report = text
+	s.then = {}
+	for k, n in s.times { s.then[k] = n }
+	s.ran_then = s.ran[max(len(s.ran) - _KEEP, 0)..]
+}
+
+fn _ask(a Asked, s Seen, put fn(check.Program) !) ! {
+	r := interp.repetition(a.t)
+	s.tests = a.t.mode == load.TEST
+	r.loose = true
+	r.edited = a.edited
+	r.quiet = true
+	r.questions = interp.Questions{wanted: (th, k) => _wants(s, r, th, k), found: (th, k, text) => _found(s, r, th, k, text), told: (fd, text) => _told(s, fd, text)}
+	s.stop = _run(a, r, put)?
+	// A run that was stopped from outside has no more than this.
+	if r.left != "" && !contains(r.left, "stopped from outside") { fail r.left }
+}
+
+fn _answer(a Asked) !str {
+	if a.kind == "--at" { return _at(a)? }
+	if a.kind == "--changes" { return _changes(a)? }
+	if a.kind == "--why" { return _why(a)? }
+	spots := make([]Spot, 0)
+	s := _seen()
+	_ask(a, s, fn(p check.Program) ! { _lines_in(p, spots)? })?
+	if len(s.ran) == 0 { return "no line of the program ran" }
+	return join(_trail(a, spots, s.ran, a.last), "\n")
+}
+
+fn _probe(k int, expr str) str {
+	return "if replay_wants(${k}) { replay_found(${k}, attempt(() => \"\${[${expr}]}\") catch e { \"[(\${split(e, \"\\n\")[0]})]\" }) }"
+}
+
+// Puts the number of each statement before it.
+fn _lines_in(prog check.Program, spots []Spot) ! {
+	append(spots, sp_all(prog)...)
+	diags := []
+	for id, s in spots { sp_put(prog, s, 0, "replay_line(${id})", "", diags) }
+	if len(diags) > 0 { fail _first(diags) }
+}
+
+// The statement at a place that was given as LINE or FILE:LINE.
+fn _spot(prog check.Program, spots []Spot, place str) !Spot {
+	parts := split(place, ":")
+	line := parse_int(parts[len(parts) - 1]) or 0
+	if line <= 0 { fail "'${place}' is no place: write LINE or FILE:LINE" }
+	name := replace(join(parts[..len(parts) - 1], ":"), "\\", "/")
+	// The main file is the first one of the program's own.
+	file := -1
+	for k, f in prog.files {
+		if prog.trusted[k] || file >= 0 { continue }
+		if name == "" || f == name || ends_with(f, "/${name}") { file = k }
+	}
+	if file < 0 { fail "the program has no file ${name}; it has ${join(filter(prog.files, f => ends_with(f, ".lych")), ", ")}" }
+	near := 0
+	for s in spots {
+		if s.file != file { continue }
+		if s.line == line { return s }
+		if s.line < line || near == 0 { near = s.line }
+	}
+	fail "no statement starts at line ${line} of ${prog.files[file]}; the nearest one is at line ${near}"
+}
+
+fn _check_expr(expr str) ! {
+	diags := syntax.parse("fn f() { x := [${expr}] }", "the expression").diags
+	if len(diags) > 0 { fail "cannot read the expression ${expr}: ${diags[0].msg}" }
+}
+
+fn _at(a Asked) !str {
+	for e in a.exprs { _check_expr(e)? }
+	put := fn(prog check.Program) ! {
+		spot := _spot(prog, sp_all(prog), a.place)?
+		diags := []
+		all := join(a.exprs, " ")
+		// The last one first, as each goes before those that are there.
+		k := len(a.exprs) - 1
+		while k >= 0 {
+			sp_put(prog, spot, k, _probe(k, a.exprs[k]), all, diags)
+			k -= 1
+		}
+		if len(diags) > 0 { fail _first(diags) }
+	}
+	// Once to count, and once for the last times.
+	s := _seen()
+	_ask(a, s, put) catch e { fail _wrong_expr(a, e) }
+	n := s.times[0] or 0
+	if n == 0 { return "line ${a.place} never ran" }
+	s = _seen()
+	for k in 0..len(a.exprs) { s.from[k] = max(n - a.last + 1, 1) }
+	_ask(a, s, put)?
+	out := []
+	if n > a.last { append(out, "ran ${n} times; the last ${a.last}:") }
+	if n > 1 && len(a.exprs) > 1 { append(out, "   ${join(a.exprs, " | ")}") }
+	for i in 0..len(s.found[0] or []) {
+		texts := []
+		for k, e in a.exprs {
+			vs := s.found[k] or []
+			if i >= len(vs) { continue }
+			// The names stand above, once.
+			name := ""
+			if n == 1 || len(a.exprs) == 1 { name = "${e}=" }
+			append(texts, "${name}${_clip(vs[i].text)}")
+		}
+		if n == 1 { append(out, join(texts, " ")) } else { append(out, "${s.found[0][i].time}: ${join(texts, " | ")}") }
+	}
+	return join(out, "\n")
+}
+
+// The error of a question whose expression does not compile there, without a column that nobody wrote.
+fn _wrong_expr(a Asked, e str) str {
+	d := a.wrong or return e
+	if d.col < 1000 { return e }
+	expr := a.exprs[min(d.col / 1000 - 1, len(a.exprs) - 1)]
+	return "${expr} at line ${a.place}: ${d.msg}"
+}
+
+fn _clip(s str) str {
+	return _clipped(s, _WIDE)
+}
+
+fn _clipped(s str, wide int) str {
+	s = replace(s, "\n", "\\n")
+	if len(s) <= wide { return s }
+	return "${s[..wide / 2]}...(${len(s)} bytes)...${s[len(s) - wide / 2..]}"
+}
+
+fn _changes(a Asked) !str {
+	expr := a.exprs[0]
+	_check_expr(expr)?
+	spots := make([]Spot, 0)
+	put := fn(prog check.Program) ! {
+		while len(spots) > 0 { pop(spots) }
+		append(spots, sp_all(prog)...)
+		at := _spot(prog, spots, a.place)?
+		diags := []
+		names := filter(_with(at.names, at.makes), n => sp_mentions(expr, n))
+		show := "replay_watch(() => attempt(() => \"\${[${expr}]}\") or \"[?]\")"
+		for id, s in spots {
+			// Where the names of the expression are known, it is looked at anew: a number is copied.
+			known := s.func == at.func && all(names, n => contains(s.names, n) || (s.loop && contains(s.makes, n)))
+			if known {
+				sp_put(prog, s, 0, "${show}; replay_line(${id})", "", diags)
+			} else {
+				sp_put(prog, s, 0, "replay_line(${id})", "", diags)
+			}
+		}
+		if len(diags) > 0 { fail _first(diags) }
+	}
+	s := _seen()
+	s.watch = true
+	_ask(a, s, put) catch e { fail _wrong_expr(a, e) }
+	out := []
+	if s.count == 0 {
+		for _, v in s.value { return "nothing changed it: ${expr}=${_clip(v)}" }
+		fail "no line ran that knows ${expr}"
+	}
+	if s.count > a.last { append(out, "${s.count} changes; the last ${a.last}:") }
+	for c in s.changes[max(len(s.changes) - a.last, 0)..] {
+		where := "?"
+		if c.id >= 0 { where = _shown(a, spots[c.id].file, spots[c.id].line) }
+		append(out, "${where}  // ${_differ(c.old, c.new)}")
+	}
+	return join(out, "\n")
+}
+
+// Two values without what they have in common at both ends, when that is long.
+fn _differ(old str, new str) str {
+	if len(old) + len(new) <= _WIDE / 2 { return "${old} -> ${new}" }
+	a := 0
+	while a < min(len(old), len(new)) && old[a] == new[a] { a += 1 }
+	b := 0
+	while b < min(len(old), len(new)) - a && old[len(old) - 1 - b] == new[len(new) - 1 - b] { b += 1 }
+	a = max(a - 20, 0)
+	b = max(b - 20, 0)
+	head := ""
+	if a > 0 { head = "..." }
+	tail := ""
+	if b > 0 { tail = "..." }
+	return "${head}${_clip(old[a..len(old) - b])}${tail} -> ${head}${_clip(new[a..len(new) - b])}${tail}"
+}
+
+fn _line_text(a Asked, file str, line int) str {
+	for f in a.t.files {
+		if f.name != file { continue }
+		text := f.text
+		if a.edited { text = read_file(file) or text }
+		lines := split(text, "\n")
+		if line >= 1 && line <= len(lines) { return trim(lines[line - 1]) }
+	}
+	return ""
+}
+
+// `FILE:LINE  text of the line`; the main file goes without its name.
+fn _shown(a Asked, file int, line int) str {
+	name := ""
+	if a.names[file] != a.t.files[0].name { name = "${a.names[file]}:" }
+	return "${name}${line}  ${_clip(_line_text(a, a.names[file], line))}"
+}
+
+// The last lines that ran. What came round more than once in a row stands there once.
+fn _trail(a Asked, spots []Spot, ran []int, last int) []str {
+	groups := make([][]int, 0)
+	times := []
+	_rounds(spots, ran, groups, times)
+	out := []
+	for k in max(len(groups) - last, 0)..len(groups) {
+		more := ""
+		if times[k] > 1 { more = "  // ${times[k]} times" }
+		append(out, "${_shown(a, groups[k][0] >> 32, groups[k][0] & 0xFFFFFFFF)}${more}")
+	}
+	return out
+}
+
+// The same as numbers alone: `12 13 (14 15)*8 16`.
+fn _numbers(a Asked, spots []Spot, ran []int) str {
+	groups := make([][]int, 0)
+	times := []
+	_rounds(spots, ran, groups, times)
+	out := ""
+	file := -1
+	first := max(len(groups) - a.last, 0)
+	for k in first..len(groups) {
+		at := groups[k][0]
+		if k > first { out += " " }
+		if times[k] > 1 && (k == first || times[k - 1] != times[k]) { out += "(" }
+		if at >> 32 != file && (file >= 0 || a.names[at >> 32] != a.t.files[0].name) {
+			file = at >> 32
+			out += "${a.names[file]}:"
+		}
+		out += "${at & 0xFFFFFFFF}"
+		if times[k] > 1 && (k + 1 == len(groups) || times[k + 1] != times[k]) { out += ")*${times[k]}" }
+	}
+	return out
+}
+
+// The lines that ran, and for each one how many times in a row it came round.
+fn _rounds(spots []Spot, ran []int, groups [][]int, times []int) {
+	line := -1
+	for id in ran {
+		// A loop and what it does can stand on one line.
+		key := spots[id].file << 32 | spots[id].line
+		if key == line { continue }
+		line = key
+		append(groups, [key])
+		append(times, 1)
+		for size in 1..13 {
+			n := len(groups)
+			if n < 2 * size { break }
+			// The round before may already stand for several.
+			one := times[n - size - 1]
+			if groups[n - size..] == groups[n - 2 * size..n - size] && all(times[n - size..], x => x == 1) && all(times[n - 2 * size..n - size], x => x == one) {
+				for k in n - 2 * size..n - size { times[k] += 1 }
+				for _ in 0..size {
+					pop(groups)
+					pop(times)
+				}
+				break
+			}
+		}
+	}
+}
