@@ -543,8 +543,9 @@ def llvm(files):
                 data = f.read()
             # The code: from its place in the file to the instructions that relocate the data, and them.
             start = int.from_bytes(data[24:32], "little")
+            head = 64 + 56 * int.from_bytes(data[56:58], "little")
             with open(raw, "wb") as f:
-                f.write(data[232:start + 48])
+                f.write(data[head:start + 48])
             subprocess.run([found.replace("objdump", "objcopy"), "-I", "binary", "-O", "elf64-littleaarch64", "--rename-section=.data=.text,code", raw, obj], check=True)
             r = subprocess.run([found, "-d", "-M", "no-aliases", "--no-show-raw-insn", obj], capture_output=True, text=True, check=True)
             theirs = [(int(m[1], 16), plain(m[2])) for m in re.finditer(r"^\s*([0-9a-f]+):\s+(.*)$", r.stdout, re.M)]
@@ -554,7 +555,7 @@ def llvm(files):
                 got = reading(kind[op], rest, at)
                 total += 1
                 # Without aliases LLVM writes the shift of an index even when its bit is 0.
-                if data[232 + at + 1] & 0x10 == 0:
+                if data[head + at + 1] & 0x10 == 0:
                     want = re.sub(r", lsl #\d\]", "]", want)
                 if got != want:
                     bad += 1

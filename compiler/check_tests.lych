@@ -95,6 +95,7 @@ test "the standard library inside the compiler is the one of std/" {
 	for n in names {
 		text := load.wasm_loader()
 		if n == "os_wasm_threads.js" { text = load.wasm_threads() }
+		if n == "ui.js" { text = load.wasm_page() }
 		if !ends_with(n, ".js") { text = load.std_source(n[..len(n) - 5]) }
 		assert text == read_file("std/${n}")?
 	}

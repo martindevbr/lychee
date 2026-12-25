@@ -1,0 +1,61 @@
+// A page without JavaScript: a list with a filter, a form and a dialog, with a server of its own.
+//   lychee build --target wasm examples/ui/tasks.lych
+//   lychee run examples/ui/server.lych          then open http://127.0.0.1:8000
+import "std/json"
+import "std/ui"
+
+struct Task { id int  title str  done bool }
+
+struct State { tasks []Task  filter str  title str  error str  asked ?Task }
+
+// Every answer of the server is the whole list, or an error to show.
+fn send(s State, method str, path str, body str) {
+	request(method, path, body, r => {
+		s.tasks = reply_as[[]Task](r) catch e {
+			s.error = e
+			return
+		}
+		s.error = ""
+		s.title = ""
+	})
+}
+
+fn row(s State, t Task) Html {
+	return html("<li key=${t.id} class=${when(t.done, "done")}>
+		<label><input type='checkbox' checked=${t.done} onchange=${() => send(s, "POST", "/tasks/${t.id}", "")}> ${t.title}</label>
+		<button title='Delete' onclick=${() => { s.asked = t }}>×</button></li>")
+}
+
+fn dialog(s State, t Task) Html {
+	return html("<div class='dialog'><p>Delete <b>${t.title}</b>?</p>
+		<button onclick=${() => { s.asked = none }}>Cancel</button>
+		<button class='danger' autofocus onclick=${() => {
+		s.asked = none
+		send(s, "DELETE", "/tasks/${t.id}", "")
+	}}>Delete</button></div>")
+}
+
+fn view(s State) Html {
+	shown := filter(s.tasks, t => contains(lower(t.title), lower(s.filter)))
+	return html("<input placeholder='Filter' bind=${s.filter}>
+		${when(len(shown) > 0, html("<ul>${map(shown, t => row(s, t))}</ul>")) or html("<p>Nothing here</p>")}
+		<form onsubmit=${() => send(s, "POST", "/tasks", json_encode({"title": s.title}))}>
+			<input placeholder='New task' bind=${s.title}><button>Add</button>
+			${when(s.error != "", html("<p class='error'>${s.error}</p>"))}
+		</form>
+		${given(s.asked, t => dialog(s, t))}")
+}
+
+fn main() {
+	s := State{}
+	mount("#app", () => view(s))
+	send(s, "GET", "/tasks", "")
+}
+
+test "the filter and the dialog" {
+	s := State{tasks: [Task{id: 1, title: "Water <all> plants"}, Task{id: 2, title: "Call Ana", done: true}], filter: "PLANT"}
+	page := html_text(view(s))
+	assert contains(page, "Water &lt;all&gt; plants") && !contains(page, "Call Ana") && !contains(page, "dialog")
+	s.asked = s.tasks[1]
+	assert contains(html_text(view(s)), "<p>Delete <b>Call Ana</b>?</p>")
+}
