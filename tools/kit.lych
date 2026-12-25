@@ -1,0 +1,44 @@
+// What the scripts of this repository share. They are run from its root: `lychee run tools/x.lych`.
+import "std/fs"
+
+// The files below a directory whose names end with `end`, directory by directory, by name.
+fn files_below(dir str, end str) ![]str {
+	out := make([]str, 0)
+	_collect(dir, end, out)?
+	sort_by(out, p => replace(p, "/", "\x01"))
+	return out
+}
+
+fn _collect(dir str, end str, out []str) ! {
+	for name in list_dir(dir)? {
+		p := path_join(dir, name)
+		if is_dir(p) {
+			_collect(p, end, out)?
+		} else if ends_with(name, end) {
+			append(out, p)
+		}
+	}
+}
+
+// Writes a file only when its content is another one, so that nothing looks changed that is not.
+fn write_changed(path str, text str) !bool {
+	if file_exists(path) && read_file(path)? == text { return false }
+	write_file(path, text)?
+	return true
+}
+
+// What the names of programs end with on this system.
+fn exe() str { return if_windows(os_name(), ".exe", "") }
+
+// a for Windows, b for any other system.
+fn if_windows(system str, a str, b str) str {
+	if system == "windows" { return a }
+	return b
+}
+
+// What a program prints; an error when it fails.
+fn must_run(cmd []str) !str {
+	r := run(cmd)?
+	if r.code != 0 { fail "${join(cmd, " ")} ended with ${r.code}: ${trim(r.err + r.out)}" }
+	return r.out
+}

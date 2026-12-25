@@ -28,7 +28,7 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 {
  "name": "shop",
  "words": {"windows": {"python": "python"}, "linux": {"python": "python3"}},
- "build": {"reads": ["src", "build.py"], "cmd": ["{python}", "build.py"], "makes": ["out/shop"]},
+ "build": {"reads": ["src", "build.lych"], "cmd": ["{python}", "build.lych"], "makes": ["out/shop"]},
  "steps": [
   {"name": "unit:{name}", "each": ["tests/*.py"], "cmd": ["{python}", "{file}"], "secs": 60, "must": ["0 failed"]}
  ]

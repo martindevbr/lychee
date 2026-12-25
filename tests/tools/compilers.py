@@ -46,17 +46,17 @@ def choose(a, keep=False):
     if a.other == "recorded" or getattr(a, "record", False):
         other = None
     elif not a.other:
-        # What tools/build.py puts there is compiler/ itself: nothing to compare it with.
+        # What tools/build.lych puts there is compiler/ itself: nothing to compare it with.
         if a.no_record:
             sys.exit("name the compiler to compare with, --other PATH: the last release, for example. "
-                     "`python tools/build.py --download --keep` leaves the pinned one in target/build")
+                     "`lychee run tools/build.lych --download --keep` leaves the pinned one in target/build")
         other, a.other = None, "recorded"
         print("compared with tests/recorded", flush=True)
     lyc = os.path.abspath(a.lyc) if a.lyc else LYC
     if not a.lyc and not (keep and os.path.exists(LYC)):
         r = subprocess.run([other or LYCHEE, "build", "compiler/lyc.lych", "-o", LYC], cwd=ROOT, capture_output=True)
         if r.returncode != 0:
-            sys.exit("the other compiler cannot build compiler/lyc.lych; build it with tools/build.py and give it with --lyc\n" + (r.stdout + r.stderr).decode("utf-8", "replace")[-2000:])
+            sys.exit("the other compiler cannot build compiler/lyc.lych; build it with tools/build.lych and give it with --lyc\n" + (r.stdout + r.stderr).decode("utf-8", "replace")[-2000:])
     for exe in filter(None, [other, lyc]):
         if not os.path.exists(exe):
             sys.exit("there is no " + exe)

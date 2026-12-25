@@ -8,10 +8,10 @@ Send the program, as short as it goes, what `lychee version` prints, the system,
 
 ## Building and testing
 
-You need Python 3 and a released `lychee`:
+You need a released `lychee`; many of the tests still need Python 3:
 
 ```
-python tools/build.py --download          the compiler, to target/release/lychee
+lychee run tools/build.lych                     the compiler, to target/release/lychee
 target/release/lychee test tests/json.lych      one file of tests
 target/release/lychee fmt compiler std    the layout that CI asks for
 ```

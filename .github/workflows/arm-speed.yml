@@ -15,10 +15,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - name: The compiler for ARM64
         run: |
           set -e
-          python3 tools/build.py --download
+          "$LYCHEE_SEED" run tools/build.lych
           mkdir -p arm64
           target/release/lychee build --target linux-arm64 compiler/lyc.lych -o arm64/lychee
       - uses: actions/upload-artifact@v4

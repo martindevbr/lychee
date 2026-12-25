@@ -70,7 +70,7 @@ irm https://raw.githubusercontent.com/martindevbr/lychee/main/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
 ```
 
-The compiler is written in Lychee, so building it from source starts from a release: `python tools/build.py --download`; see [docs/INSTALL.md](docs/INSTALL.md).
+The compiler is written in Lychee, so building it from source starts from a release: `lychee run tools/build.lych`; see [docs/INSTALL.md](docs/INSTALL.md).
 
 ## First commands
 

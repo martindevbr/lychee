@@ -48,7 +48,7 @@ The four programs above, the primes of [CPU-parallel work](http-server.md) and a
 To run them again, from the repository root, on Windows or Linux:
 
 ```
-python tools/build.py
+lychee run tools/build.lych
 python docs/bench/compare.py            all programs, 15 runs each; --runs 21 was used
 ```
 

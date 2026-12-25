@@ -29,7 +29,7 @@ Priorities:
 
 Each part is a file of `docs/todo/`; open only the one you need.
 
-<!-- items: written by tools/repo_map.py -->
+<!-- items: written by tools/repo_map.lych -->
 
 ### [1. Proving the token goal](docs/todo/01-proving-the-token-goal.md)
 

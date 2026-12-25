@@ -1,0 +1,25 @@
+name: The pinned release
+description: >
+  Downloads the lychee pinned in tools/seed.json, checks its SHA-256 and names it in $LYCHEE_SEED:
+  it builds the compiler (tools/build.lych) and runs the scripts. This is the one step that cannot
+  be written in Lychee, since there is no lychee before it.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        os="$(echo "$RUNNER_OS" | tr A-Z a-z)"
+        pin() { jq -r "$1" tools/seed.json | tr -d '\r'; }
+        file="$(pin ".assets.$os.file")"
+        url="$(pin .url)"
+        dir="$(cygpath -m "$RUNNER_TEMP" 2> /dev/null || echo "$RUNNER_TEMP")/seed"
+        mkdir -p "$dir"
+        curl -fsSL --retry 3 -o "$dir/$file" "${url/\{version\}/$(pin .version)}/$file"
+        echo "$(pin ".assets.$os.sha256")  $dir/$file" | sha256sum -c -
+        case "$file" in
+        *.zip) unzip -q -o "$dir/$file" lychee.exe -d "$dir"; seed="$dir/lychee.exe" ;;
+        *) tar -xzf "$dir/$file" -C "$dir" lychee; seed="$dir/lychee" ;;
+        esac
+        "$seed" version
+        echo "LYCHEE_SEED=$seed" >> "$GITHUB_ENV"

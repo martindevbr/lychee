@@ -89,7 +89,7 @@ A program whose first line is `// raw memory: LYCHEE_INTERP=check` may use the i
 ## How it is built
 
 ```
-python tools/build.py
+lychee run tools/build.lych
 lychee run site/build.lych
 node tests/tools/play.mjs _site
 ```

@@ -29,12 +29,12 @@ lychee run main.lych
 
 ## Building from source
 
-You need Windows 10 or 11, or Linux, on x86-64, and Python 3. The compiler for ARM64 is made there too: `lychee build --target linux-arm64 compiler/lyc.lych`. The compiler is written in Lychee, so a compiler builds it: `--download` takes the release pinned in `tools/seed.json` and checks its SHA-256. Without that option a `lychee` on your `PATH` is used, or the one named with `--seed`.
+You need Windows 10 or 11, or Linux, on x86-64. The compiler for ARM64 is made there too: `lychee build --target linux-arm64 compiler/lyc.lych`. The compiler is written in Lychee, so a compiler builds it: a released `lychee` on your `PATH`, or the one named with `--seed`. When it is too old for this tree, `--download` takes the release pinned in `tools/seed.json` and checks its SHA-256.
 
 ```
 git clone https://github.com/martindevbr/lychee
 cd lychee
-python tools/build.py --download
+lychee run tools/build.lych
 ```
 
 The script builds the compiler again with the result until two builds in a row are the same file, so nothing of the first one is left in it. The result is a single file, `target/release/lychee.exe` (`lychee` on Linux). Copy it anywhere on your `PATH`.
