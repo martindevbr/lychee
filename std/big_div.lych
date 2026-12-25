@@ -34,8 +34,8 @@ fn __big_divm(a []int, b []int) __BigParts {
 	s += (k - n) * 30
 	x := __big_shlm(a, s)
 	y := __big_shlm(b, s)
-	quo := make([]int, 0)
-	rem := make([]int, 0)
+	quo := []
+	rem := []
 	// Blocks of k limbs, from the top, as digits of a long division.
 	i := (len(x) - 1) / k
 	quo = make([]int, (i + 1) * k)
@@ -142,8 +142,8 @@ fn __big_half2(a []int, b []int, n int) __BigParts {
 
 // a * 2^(30h) + low by b = b1 * 2^(30h) + b0, for a below b.
 fn __big_half3(a []int, low []int, b []int, b1 []int, b0 []int, h int) __BigParts {
-	quo := make([]int, 0)
-	rem := make([]int, 0)
+	quo := []
+	rem := []
 	if __big_cmpm(__big_part(a, h, 2 * h), b1) >= 0 {
 		// The quotient has h limbs at most: all ones.
 		quo = make([]int, h, __BIG_M)

@@ -20,8 +20,8 @@ fn type_ok(p Parser) bool {
 
 // A map literal after its `{`.
 fn map_lit(p Parser, t Tok, types []Type) !Expr {
-	ks := make([]Expr, 0)
-	vs := make([]Expr, 0)
+	ks := []
+	vs := []
 	lay := items_new(p)
 	while true {
 		while kind(p) == TK_NL || at_sym(p, ',') { next(p) }
@@ -57,7 +57,7 @@ fn list_literal(p Parser, t Tok) !Expr {
 	next(p)
 	saved := p.no_struct
 	p.no_struct = false
-	items := make([]Expr, 0)
+	items := []
 	lay := items_new(p)
 	while true {
 		while kind(p) == TK_NL || at_sym(p, ',') { next(p) }
@@ -78,7 +78,7 @@ fn list_literal(p Parser, t Tok) !Expr {
 }
 
 fn struct_lit(p Parser, t Tok, name str, targs []Type) !Expr {
-	fields := make([]FieldInit, 0)
+	fields := []
 	lay := items_new(p)
 	while true {
 		while kind(p) == TK_NL || at_sym(p, ',') { next(p) }
@@ -160,7 +160,7 @@ fn arrow_after_paren(p Parser) bool {
 }
 
 fn lambda_new() Lambda {
-	return Lambda{names: make([]str, 0), types: make([]?Type, 0), full: false, ret: TyVoid, fallible: false, expr_body: false, body: Block{stmts: [], inline: true, open: "", tail: []}}
+	return Lambda{names: [], types: [], full: false, ret: TyVoid, fallible: false, expr_body: false, body: Block{stmts: [], inline: true, open: "", tail: []}}
 }
 
 // Parameters of a function literal up to `close`: `a`, `a int` or `a: int`, separated by commas.

@@ -118,7 +118,7 @@ fn rsa_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool {
 	prefix := "3031300d060960864801650304020105000420"
 	if hash == "sha384" { prefix = "3041300d060960864801650304020205000430" }
 	if hash == "sha512" { prefix = "3051300d060960864801650304020305000440" }
-	info := make([]byte, 0)
+	info := []
 	for i in 0..len(prefix) / 2 { append(info, byte(__cr_hexv(prefix[2 * i]) * 16 + __cr_hexv(prefix[2 * i + 1]))) }
 	for b in digest { append(info, b) }
 	if len(em) < len(info) + 11 { return false }
@@ -136,7 +136,7 @@ fn __cr_hexv(c int) int {
 
 // MGF1 mask of n bytes.
 fn __mgf1(hash str, seed []byte, n int) []byte {
-	out := make([]byte, 0)
+	out := []
 	c := 0
 	while len(out) < n {
 		b := seed[..]

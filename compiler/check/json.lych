@@ -8,7 +8,7 @@ import "../tree"
 // The expression that was read as a type in `fs[i](x)`: a name, `a.b` or `xs[i]`.
 fn index_written(t syntax.Type, pos int) ?U {
 	n := ""
-	inner := make([]syntax.Type, 0)
+	inner := []
 	match t {
 		TyName(x) {
 			if contains(["int", "float", "byte", "bool", "str", "ptr", "i32"], x) { return none }
@@ -41,7 +41,7 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 			return ck_expr(c, U{k: UMethod(callee, "", us), pos: pos})
 		}
 	}
-	targs := make([]int, 0)
+	targs := []
 	for a in ptargs { append(targs, type_written(c, a, pos)) }
 	// `csv.decode[T](x)` names a function of the file imported as csv; `v.f[T](x)` on a
 	// variable is `f[T](v, x)`.
@@ -82,7 +82,7 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 		args := ck_list(c, us)
 		t := targs[0]
 		// Where T cannot be read, __json_dec[T] beside this call reports it.
-		if tree.tt_has_err(tt, t) || json_bad(c, t, make([]str, 0)) != none { return ck_bad(pos) }
+		if tree.tt_has_err(tt, t) || json_bad(c, t, []) != none { return ck_bad(pos) }
 		if name == "__row_names" { return te_call(row_names(c, t), args, tree.tt_list(tt, tree.TY_STR), pos) }
 		return te_call(row_dec(c, t), args, t, pos)
 	}
@@ -117,8 +117,8 @@ fn gen_call(c Ck, name str, ptargs []syntax.Type, us []U, pos int, fok bool, exp
 			return ck_bad(pos)
 		}
 	}
-	deferred := make([]bool, 0)
-	args := make([]tree.TE, 0)
+	deferred := []
+	args := []
 	for u in us {
 		d := by_place(c, u)
 		append(deferred, d)
@@ -157,7 +157,7 @@ fn db_flat(c Ck, t int, pos int) bool {
 
 fn db_generic(c Ck, gname str, t int, pos int) str {
 	g := c.gfuncs[gname]
-	tenv := make(map[str]int)
+	tenv := {}
 	tenv[g.tparams[0]] = t
 	row := tree.tt_map(c.tt, tree.TY_STR, tree.TY_STR)
 	if gname == "__db_row_of" { return instance(c, gname, tenv, [t], row, [""], pos) }
@@ -175,7 +175,7 @@ struct JsonBad {
 fn json_check(c Ck, t int, pos int) bool {
 	key := show(c, t)
 	if has(c.json_ok, key) { return true }
-	if b := json_bad(c, t, make([]str, 0)) {
+	if b := json_bad(c, t, []) {
 		if b.what == "" { return false }
 		msg := "cannot convert ${key} to JSON"
 		if b.inside { msg = "${msg}: ${b.what}" }
@@ -255,7 +255,7 @@ fn json_generic(c Ck, kind str, arg int, whole int, dec bool, pos int) str {
 	gname := "__json_enc_${kind}"
 	if dec { gname = "__json_dec_${kind}" }
 	g := c.gfuncs[gname]
-	tenv := make(map[str]int)
+	tenv := {}
 	tenv[g.tparams[0]] = arg
 	if dec { return instance(c, gname, tenv, [tree.tt_named(c.tt, "JsonReader")], whole, [""], pos) }
 	return instance(c, gname, tenv, [tree.tt_list(c.tt, tree.TY_BYTE), whole], tree.TY_VOID, ["", ""], pos)
@@ -307,7 +307,7 @@ fn json_add(c Ck, name str, src str, ty int) {
 				if b := f.body { body = b }
 				pos := tree.pos(r.ids.lines[it.id], r.ids.cols[it.id])
 				tmpl := PFunc{name: name, tparams: [], params: sig.pnames, ptys: [], ret: syntax.TyVoid, fallible: sig.fallible, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name}
-				append(c.pending, Pending{name: name, tmpl: tmpl, ptys: sig.ptys, ret: sig.ret, tenv: make(map[str]int), known: make(map[int]str), depth: c.depth + 1, ret_text: show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file})
+				append(c.pending, Pending{name: name, tmpl: tmpl, ptys: sig.ptys, ret: sig.ret, tenv: {}, known: {}, depth: c.depth + 1, ret_text: show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file})
 			}
 			else { }
 		}
@@ -328,7 +328,7 @@ fn row_names(c Ck, t int) str {
 	name := "__row_names[${show(c, t)}]"
 	if has(c.sigs, name) { return name }
 	c.sigs[name] = Sig{pnames: [], ptys: [], ret: tree.tt_list(c.tt, tree.TY_STR), fallible: false, ext: false, tparams: []}
-	names := make([]str, 0)
+	names := []
 	i := row_struct(c, t)
 	if i >= 0 {
 		for f in c.s_fields[i] { append(names, "\"${f}\"") }
@@ -345,7 +345,7 @@ fn row_dec(c Ck, t int) str {
 	name := "__row_dec[${ty}]"
 	if has(c.sigs, name) { return name }
 	c.sigs[name] = Sig{pnames: ["r"], ptys: [tree.tt_named(tt, "__Row")], ret: t, fallible: true, ext: false, tparams: []}
-	s := make([]byte, 0)
+	s := []
 	push(s, "fn __gen(r __Row) !${ty} {\n")
 	i := row_struct(c, t)
 	if i < 0 {
@@ -353,7 +353,7 @@ fn row_dec(c Ck, t int) str {
 		json_add(c, name, str(s), t)
 		return name
 	}
-	vals := make([]str, 0)
+	vals := []
 	for k, ft in c.s_ftys[i] {
 		if tree.tt_is_opt(tt, ft) {
 			e := tt.a[ft]
@@ -411,7 +411,7 @@ fn json_zero(c Ck, name str, t int) str {
 // the name with its quotes and the number of the field, in two bytes each, and the name in quotes.
 // Zeros follow the last one.
 fn json_names(fields []str) str {
-	s := make([]byte, 0)
+	s := []
 	for i, f in fields {
 		for v in [len(f) + 2, i] {
 			for b in [v & 255, v >> 8] { push(s, "\\x${"0123456789abcdef"[b >> 4..(b >> 4) + 1]}${"0123456789abcdef"[b & 15..(b & 15) + 1]}") }
@@ -426,7 +426,7 @@ fn json_names(fields []str) str {
 // locals in any order, skips unknown keys, and builds the struct at the end.
 fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 	tt := c.tt
-	s := make([]byte, 0)
+	s := []
 	if !dec {
 		push(s, "fn __gen(buf []byte, v ${n}) {\n")
 		if len(fields) == 0 { push(s, "\tpush(buf, \"{}\")\n") }
@@ -478,7 +478,7 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 			open += 1
 		}
 	}
-	vals := make([]str, 0)
+	vals := []
 	for i, f in fields {
 		if tree.tt_is_named(tt, ftys[i]) {
 			append(vals, "${f}: u${i}")
@@ -497,7 +497,7 @@ fn json_struct_src(c Ck, n str, fields []str, ftys []int, dec bool) str {
 // one with a value {"Name": value}, one with several {"Name": [a, b]}. Variants of two packages
 // may share a name: the text and the arms of a match have it as it is written.
 fn json_enum_src(c Ck, n str, variants []str, vtys [][]int, dec bool) str {
-	s := make([]byte, 0)
+	s := []
 	if !dec {
 		push(s, "fn __gen(buf []byte, v ${n}) {\n\tmatch v {\n")
 		for k, u in variants {
@@ -507,7 +507,7 @@ fn json_enum_src(c Ck, n str, variants []str, vtys [][]int, dec bool) str {
 				push(s, "\t\t${v} { push(buf, \"\\\"${v}\\\"\") }\n")
 				continue
 			}
-			binds := make([]str, 0)
+			binds := []
 			for j in 0..len(tys) { append(binds, "a${j}") }
 			push(s, "\t\t${v}(${join(binds, ", ")}) {\n")
 			open := "["
@@ -549,7 +549,7 @@ fn json_enum_src(c Ck, n str, variants []str, vtys [][]int, dec bool) str {
 			}
 			push(s, "\t\t__json_close(r, ']') catch e { fail __json_at(\".${v}\", e) }\n")
 		}
-		binds := make([]str, 0)
+		binds := []
 		for j in 0..len(tys) { append(binds, "a${j}") }
 		push(s, "\t\t__json_close(r, '}')?\n\t\treturn ${u}(${join(binds, ", ")})\n\t}\n")
 	}

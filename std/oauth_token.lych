@@ -33,7 +33,7 @@ const __OAUTH_SKEW = 120
 // The keys of a JWK set that can sign ID tokens; others in it are passed over. At most 100.
 fn __oauth_read_keys(text str) ![]OauthKey {
 	bad := "oauth: the keys of the provider cannot be read"
-	out := make([]OauthKey, 0)
+	out := []
 	set := json_parse(text) catch e { fail bad }
 	if list := json_get(set, "keys") {
 		match list {

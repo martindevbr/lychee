@@ -19,7 +19,7 @@ const _LONG = 100
 fn slips(src str, diags []Diag) {
 	if len(diags) == 0 { return }
 	lx := px_lex(src, "")
-	toks := make([]Tok, 0)
+	toks := []
 	_inside(lx.toks, toks)
 	lines := split(src, "\n")
 	for d in diags {
@@ -232,7 +232,7 @@ fn _choice(s _Slip, msg str, c _Choice) bool {
 	while first > 0 && s.toks[first - 1].line == line && s.toks[first - 1].kind != TK_NL { first -= 1 }
 	indent := "\n" + repeat("\t", s.toks[first].col - 1)
 	if _word(s, lead, "return") {
-		edits := make([]Edit, 0)
+		edits := []
 		if first == lead { append(edits, _instead(s, lead, end, "if ${cond} { return ${a} }${indent}return ${b}")) }
 		return _say(s, msg, "write `if ${cond} { return ${a} }` and below it `return ${b}`", edits)
 	}
@@ -261,7 +261,7 @@ fn _choice(s _Slip, msg str, c _Choice) bool {
 		return _say(s, msg, "`if` is a statement: declare `${name}` above with a value of its type, then `if ${cond} { ${name} = ${a} } else { ${name} = ${b} }`", [])
 	}
 	if declares { return _say(s, msg, "write `${start}` and below it `${then}`", [_instead(s, first, end, "${start}${indent}${then}")]) }
-	edits := make([]Edit, 0)
+	edits := []
 	if s.toks[first].kind == TK_IDENT && !any(s.toks[first..from], t => is(t, "{") || is(t, "=>")) { edits = [_instead(s, from, end, name), Edit{line: line, col: s.toks[first].col, text: "${start}${indent}${then}${indent}"}] }
 	return _say(s, msg, "write `${start}` above, below it `${then}`, and here `${name}`", edits)
 }
@@ -366,7 +366,7 @@ fn _dots(s _Slip) bool {
 	// `*p = 1` is a pointer, which has its own message.
 	if op == "*" { return false }
 	if i < 2 || !_goes_on(s, i) || s.toks[i - 1].kind != TK_NL && s.toks[i - 1].line == s.toks[i].line { return false }
-	edits := make([]Edit, 0)
+	edits := []
 	say := ""
 	// This line and those after it that start in the same way.
 	while i < len(s.toks) && _goes_on(s, i) {

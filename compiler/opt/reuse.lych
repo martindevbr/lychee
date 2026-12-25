@@ -141,8 +141,8 @@ fn unglobal(known []ir.Inst, g int) {
 // one read and the address of the elements of that list. Other values are as quick to load or to
 // compute again as to keep in a register that the call leaves alone.
 fn past_call(known []ir.Inst) {
-	lists := make([]int, 0)
-	lengths := make([]int, 0)
+	lists := []
+	lengths := []
 	for e in known {
 		if e.op != ir.IR_LOAD || e.sub != ir.IS_LEN { continue }
 		if any(known, t => t.op == ir.IR_TRAP && t.b == ir.reg(e.d)) {
@@ -218,12 +218,12 @@ fn reuse(f ir.Func) bool {
 	}
 	// Registers that became copies in this block, each with what it is a copy of: what comes after
 	// is compared as if it named that one.
-	copied := make([]int, 0)
+	copied := []
 	after := make([]?[]ir.Inst, n)
 	shared := make([]bool, n)
 	changed := false
 	// Blocks with one way in come after the block before them, whatever the layout.
-	order := make([]int, 0)
+	order := []
 	for b in 0..n {
 		if b == 0 || npred[b] != 1 { append(order, b) }
 	}
@@ -249,7 +249,7 @@ fn reuse(f ir.Func) bool {
 				shared[pred[b]] = false
 			}
 		}
-		known := given or make([]ir.Inst, 0)
+		known := given or []
 		insts := blocks[b].insts
 		cut_ints(copied)
 		w := 0

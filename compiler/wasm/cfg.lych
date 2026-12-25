@@ -38,12 +38,12 @@ struct WcShape {
 
 fn lists(n int) [][]int {
 	out := make([][]int, 0)
-	for _ in 0..n { append(out, make([]int, 0)) }
+	for _ in 0..n { append(out, []) }
 	return out
 }
 
 fn wc_succs(f ir.Func, b int) []int {
-	out := make([]int, 0)
+	out := []
 	ir.succs(opt.op_last(f.blocks[b]), out)
 	return out
 }
@@ -52,7 +52,7 @@ fn wc_succs(f ir.Func, b int) []int {
 fn order(f ir.Func) []int {
 	n := len(f.blocks)
 	seen := make([]bool, n)
-	post := make([]int, 0)
+	post := []
 	stack := [0]
 	next := [0]
 	succs := [wc_succs(f, 0)]
@@ -214,8 +214,8 @@ fn circles(f ir.Func, on []bool) [][]int {
 	low := make([]int, n)
 	open := make([]bool, n)
 	count := 0
-	out := make([][]int, 0)
-	group := make([]int, 0)
+	out := []
+	group := []
 	for root in 0..n {
 		if !on[root] || num[root] != -1 { continue }
 		stack := [root]
@@ -250,7 +250,7 @@ fn circles(f ir.Func, on []bool) [][]int {
 			remove(next, top)
 			if top > 0 { low[stack[top - 1]] = min(low[stack[top - 1]], low[b]) }
 			if low[b] == num[b] {
-				part := make([]int, 0)
+				part := []
 				while true {
 					t := group[len(group) - 1]
 					remove(group, len(group) - 1)
@@ -292,7 +292,7 @@ fn reducible(f ir.Func) {
 		for part in circles(f, on) {
 			mine := make([]bool, len(f.blocks))
 			for b in part { mine[b] = true }
-			entries := make([]int, 0)
+			entries := []
 			reached := make([]bool, len(f.blocks))
 			for b in order(f) { reached[b] = true }
 			for b in 0..len(f.blocks) {

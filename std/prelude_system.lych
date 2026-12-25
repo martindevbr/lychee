@@ -264,7 +264,7 @@ fn __not_run(argv []str, name str, dir str) str {
 }
 
 fn __run_vars(o RunOptions) []str {
-	env := make([]str, 0)
+	env := []
 	for k, v in o.env { append(env, "${k}=${v}") }
 	return env
 }
@@ -274,8 +274,8 @@ fn __run_as(argv []str, name str, o RunOptions) !RunResult {
 	if o.lines { fail "run gives all the output at once: use lines(r.out), or proc_open of std/proc for lines as they come" }
 	if find(o.dir, "\0") >= 0 || find(o.output, "\0") >= 0 { fail "cannot run ${name}: a path has a zero byte" }
 	flush()
-	out := make([]byte, 0)
-	err := make([]byte, 0)
+	out := []
+	err := []
 	st := [0, 0, 0]
 	if __fx != 0 { __outside() }
 	code := __os_run(argv, __run_vars(o), o, out, err, st)

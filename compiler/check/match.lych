@@ -31,7 +31,7 @@ fn _variant_tag(c Ck, m _Match, variant str, binds []str, pos int) int {
 	if len(binds) != n {
 		shape := "`${variant} { }`"
 		if n > 0 {
-			vs := make([]str, 0)
+			vs := []
 			for k in 0..n { append(vs, "v${k + 1}") }
 			shape = "`${variant}(${join(vs, ", ")}) { }`"
 		}
@@ -54,7 +54,7 @@ fn _not_shared(c Ck, pos int, variant str, name str) {
 // order, since the body is one for all of them.
 fn _also(c Ck, m _Match, arm UArm, tag int, slots []int, x UAlt) tree.TAlt {
 	at := _variant_tag(c, m, x.variant, x.binds, x.pos)
-	out := make([]int, 0)
+	out := []
 	told := at < 0 || tag < 0 || len(x.binds) != len(m.tys[at])
 	for k, name in x.binds {
 		i := -1
@@ -107,19 +107,19 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	}
 	tmp := fresh(c)
 	c.slot_types[tmp] = t
-	vnames := make([]str, 0)
-	vtys := make([][]int, 0)
+	vnames := []
+	vtys := []
 	if en != "" {
 		vnames = c.e_names[c.enums[en]]
 		vtys = c.e_tys[c.enums[en]]
 	}
-	seen := make([]str, 0)
-	out := make([]tree.TArm, 0)
+	seen := []
+	out := []
 	m := _Match{enum_: en, names: vnames, tys: vtys, seen: seen, ty: t}
 	for arm in arms {
 		ck_push(c)
 		tag := _variant_tag(c, m, arm.variant, arm.binds, arm.pos)
-		slots := make([]int, 0)
+		slots := []
 		for k, name in arm.binds {
 			if name == "_" {
 				append(slots, fresh(c))
@@ -132,11 +132,11 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 		pop(c)
 		append(out, tree.TArm{variant: arm.variant, tag: max(tag, 0), binds: arm.binds, slots: slots, also: also, body: b, pos: arm.pos})
 	}
-	eb := make([]tree.TS, 0)
+	eb := []
 	if has_else {
 		eb = ck_block(c, els)
 	} else {
-		missing := make([]str, 0)
+		missing := []
 		for v in vnames {
 			if !contains(seen, written(v)) { append(missing, v) }
 		}

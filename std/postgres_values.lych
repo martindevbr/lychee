@@ -12,7 +12,7 @@ fn pg_bytes(data str) str {
 
 // Texts as a value for an array: "where id = any($1)", [pg_array(ids)]
 fn pg_array[T](xs []T) str {
-	out := make([]byte, 0)
+	out := []
 	append(out, '{')
 	for i, x in xs {
 		if i > 0 { append(out, ',') }
@@ -123,7 +123,7 @@ struct PgArray {
 }
 
 fn __pg_list(elem int, text str) !str {
-	a := PgArray{text: text, elem: elem, out: make([]byte, 0)}
+	a := PgArray{text: text, elem: elem, out: []}
 	// Bounds that do not start at 1 stand before it: [0:1]={5,6}
 	if starts_with(text, "[") { a.at = find(text, "=") + 1 }
 	__pg_list_at(a)?
@@ -150,7 +150,7 @@ fn __pg_list_at(a PgArray) ! {
 		if s[a.at] == '{' {
 			__pg_list_at(a)?
 		} else if s[a.at] == '"' {
-			item := make([]byte, 0)
+			item := []
 			a.at += 1
 			while a.at < n && s[a.at] != '"' {
 				if s[a.at] == '\\' { a.at += 1 }

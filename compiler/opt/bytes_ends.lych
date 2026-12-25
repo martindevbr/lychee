@@ -193,7 +193,7 @@ fn by_earlier(p ir.Program, ops []ir.VecOp, n int) int {
 	o := ops[n]
 	if o.op == ir.VP_PREV || o.op == ir.VP_PREV8 { return -1 }
 	if o.op == ir.VP_LOAD { return by_again(p, ir.VecOp{op: o.op, a: o.a, b: o.b - 1}, []) }
-	to := make(map[int]int)
+	to := {}
 	for r in ir.ov_reads(o) {
 		x := by_earlier(p, ops, r)
 		if x < 0 { return -1 }

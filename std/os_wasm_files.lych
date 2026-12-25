@@ -134,7 +134,7 @@ fn __wasm_at(path str, text []byte) bool {
 // Opens a path and returns its descriptor, or -1. oflags: 1 create, 2 directory, 4 fail when
 // it exists, 8 truncate.
 fn __wasm_open(path str, oflags int, rights int, fdflags int) int {
-	text := make([]byte, 0)
+	text := []
 	if !__wasm_at(path, text) { return -1 }
 	v := __scratch()
 	__st(v, 0)
@@ -207,7 +207,7 @@ fn __os_chmod(path str, mode int) bool {
 
 // The kind of what a path names, not of what a link there leads to, or -1. 3 is a directory.
 fn __wasm_kind(path str) int {
-	text := make([]byte, 0)
+	text := []
 	v := __scratch()
 	if !__wasm_at(path, text) || !__ok(__wasi_path_stat(__wasm_dir, 0, __wasm_path, __wasm_plen, v)) { return -1 }
 	return __ldb(v + 16)
@@ -218,7 +218,7 @@ fn __os_is_dir(path str) bool {
 }
 
 fn __os_rmdir(path str) bool {
-	text := make([]byte, 0)
+	text := []
 	return __wasm_at(path, text) && __ok(__wasi_rmdir(__wasm_dir, __wasm_path, __wasm_plen))
 }
 
@@ -269,12 +269,12 @@ fn __os_exists(path str) bool {
 }
 
 fn __os_delete(path str) bool {
-	text := make([]byte, 0)
+	text := []
 	return __wasm_at(path, text) && __ok(__wasi_unlink(__wasm_dir, __wasm_path, __wasm_plen))
 }
 
 fn __os_mkdir(path str) bool {
-	text := make([]byte, 0)
+	text := []
 	return __wasm_at(path, text) && __ok(__wasi_mkdir(__wasm_dir, __wasm_path, __wasm_plen))
 }
 
@@ -296,7 +296,7 @@ fn __os_kind(path str) int {
 
 // True for a directory and for a link to one.
 fn __os_dir_there(path str) bool {
-	text := make([]byte, 0)
+	text := []
 	v := __scratch()
 	return __wasm_at(path, text) && __wasi_path_stat(__wasm_dir, 1, __wasm_path, __wasm_plen, v) == 0 && __ldb(v + 16) == 3
 }
@@ -345,8 +345,8 @@ fn __os_delete_tree(path str) str {
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
 // when the two places are on different disks.
 fn __os_rename(from str, to str) int {
-	a := make([]byte, 0)
-	b := make([]byte, 0)
+	a := []
+	b := []
 	if !__wasm_at(from, a) { return -1 }
 	dir := __wasm_dir
 	p := __wasm_path
@@ -365,7 +365,7 @@ fn __os_dir(path str) ?[]str {
 	// The right to list a directory.
 	fd := __wasm_open(path, 2, 16384, 0)
 	if fd < 0 { return none }
-	out := make([]str, 0)
+	out := []
 	size := 8192
 	b := __raw(size)
 	v := __scratch()

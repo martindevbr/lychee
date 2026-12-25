@@ -20,7 +20,7 @@ import "std/tls13_handshake"
 // ---- shared with the client ----
 
 fn __tls_label(secret []byte, label str, ctx []byte, n int) []byte {
-	info := make([]byte, 0)
+	info := []
 	append(info, byte(n >> 8))
 	append(info, byte(n & 255))
 	append(info, byte(6 + len(label)))
@@ -163,7 +163,7 @@ fn __ts_cert(chain str, key str, chain_name str, key_name str) !int {
 	}
 	if !fits { fail "the key in ${key_name} does not belong to the first certificate in ${chain_name}" }
 	if unix_time() > leaf.not_after { __eprint("http_tls: the certificate in ${chain_name} has expired\n") }
-	list := make([]byte, 0)
+	list := []
 	for der in ders {
 		__tls_put(list, len(der), 3)
 		__pushs(list, __as_str(der))
@@ -205,7 +205,7 @@ fn __ts_rsa_put(r RsaKey) int {
 }
 
 fn __ts_rsa(at int) RsaKey {
-	x := make([][]byte, 0)
+	x := []
 	for i in 0..7 { append(x, __as_bytes(__ts_str(__ld(at + i * 8)))) }
 	k := __ld(at + 72)
 	r := RsaKey{n: x[0], e: x[1], p: x[2], q: x[3], dp: x[4], dq: x[5], qi: x[6], k: k, mp: make([]int, __m_words(k)), mq: make([]int, __m_words(k))}
@@ -288,13 +288,13 @@ fn tls_reload() {
 
 // The server side of a new connection.
 fn tls_server() TlsServer {
-	return TlsServer{t: __ts_new(), hs: make([]byte, 0), tr: make([]byte, 0)}
+	return TlsServer{t: __ts_new(), hs: [], tr: []}
 }
 
 // Gives it bytes from the client and returns the plain bytes in them. Fails with the number of
 // the alert when the client is refused, and with "closed" at its end.
 fn tls_feed(s TlsServer, data []byte) ![]byte {
-	out := make([]byte, 0)
+	out := []
 	room := make([]byte, 5000)
 	at := 0
 	while true {

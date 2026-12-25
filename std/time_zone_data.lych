@@ -124,7 +124,7 @@ fn zone_parse(data str) !Zone {
 	times := at + 44
 	index := times + n * wide
 	info := index + n
-	offs := make([]int, 0)
+	offs := []
 	first := 1 << 40
 	for k in 0..kinds {
 		off := __zone_int(data, info + 6 * k, 4)
@@ -159,7 +159,7 @@ fn zone_parse(data str) !Zone {
 
 // The length of a block of a TZif file after its header, whose counts are checked.
 fn __zone_block(s str, at int, wide int) !int {
-	c := make([]int, 0)
+	c := []
 	for i in 0..6 { append(c, __zone_int(s, at + 20 + 4 * i, 4)) }
 	// isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt
 	for x in c {

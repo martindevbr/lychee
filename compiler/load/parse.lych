@@ -36,7 +36,7 @@ fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
 		if trusted {
 			r = syntax.parse_outline(src, name)
 		} else {
-			lexed := make([]syntax.Diag, 0)
+			lexed := []
 			r = syntax.parse_tokens(syntax.fx_lex(src, name, lexed), name, true)
 			for d in r.diags { append(lexed, d) }
 			r.diags = lexed
@@ -51,7 +51,7 @@ fn parse_again(ide Ide, name str, src str, trusted bool) syntax.Parsed {
 // next check starts from the same place.
 fn fresh(r syntax.Parsed) syntax.Parsed {
 	if len(r.unread) == 0 { return r }
-	notes := make(map[int]syntax.Note)
+	notes := {}
 	for k, v in r.notes { notes[k] = v }
 	return syntax.Parsed{file: r.file, unit: r.unit, ids: syntax.Ids{lines: r.ids.lines[..], cols: r.ids.cols[..]}, diags: r.diags, notes: notes, src: r.src, unread: r.unread, enums: r.enums}
 }

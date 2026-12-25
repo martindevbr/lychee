@@ -29,7 +29,7 @@ fn proc_open(cmd []str, o RunOptions) !ProcOpen {
 	if o.detached { fail "proc_open gives a program that ends with this one: use proc_start with a file for the output" }
 	__proc_reap()
 	__proc_check("proc_open", cmd, o)?
-	near := make([]int, 0)
+	near := []
 	far := __os_proc_pipes(o.joined, near)
 	if len(far) == 0 { fail "cannot make pipes: ${__os_error()}" }
 	p := __proc_begin(cmd, o, far) catch e {
@@ -118,7 +118,7 @@ fn __proc_carry_in(pipe int, input chan str, gone chan int) {
 
 fn __proc_carry_out(pipe int, out chan str, lines bool, word int) {
 	core := __ld(__addr(out))
-	buf := make([]byte, 0)
+	buf := []
 	most := __ld(core + 56)
 	while __os_pipe_read(pipe, buf) >= 0 {
 		// The last holder of the channel but this one is gone: the program goes on without a reader.

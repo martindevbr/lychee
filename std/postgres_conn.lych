@@ -172,7 +172,7 @@ fn __pg_enter(conf PgConf, p PgConn) ! {
 		}
 		__pg_begin(p, conf.limit)?
 	}
-	out := make([]byte, 0)
+	out := []
 	put_u32(out, 0)
 	put_u32(out, 196608)
 	for x in ["user", conf.user, "database", conf.database, "client_encoding", "UTF8"] { __pg_put_text(out, x)? }
@@ -248,7 +248,7 @@ fn __pg_no_password(conf PgConf, p PgConn) ! {
 }
 
 fn __pg_password(p PgConn, data str) ! {
-	out := make([]byte, 0)
+	out := []
 	at := __pg_open_message(out, 'p')
 	push(out, data)
 	__pg_close_message(out, at)?

@@ -148,9 +148,9 @@ fn loops_on(f ir.Func, p Paths) ?Loops {
 	preds := p.preds
 	idom := p.idom
 	// Loops by their first block: the blocks from which it can be reached again.
-	loops := make([]Loop, 0)
+	loops := []
 	for h in 0..n {
-		latches := make([]int, 0)
+		latches := []
 		for p in preds[h] {
 			if dominates(idom, h, p) { append(latches, p) }
 		}
@@ -191,8 +191,8 @@ fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bo
 	written := make([]bool, f.nv)
 	stale := 0
 	// lists made here that the loop changes, apart from what `stale` says
-	grown := make([]int, 0)
-	leaves := make([]int, 0)
+	grown := []
+	leaves := []
 	for b, blk in f.blocks {
 		if !l.inside[b] { continue }
 		for i in blk.insts {
@@ -209,7 +209,7 @@ fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bo
 		if last.op == ir.IR_BR && !l.inside[last.y] { out = true }
 		if out && b != l.head { append(leaves, b) }
 	}
-	moved := make([]ir.Inst, 0)
+	moved := []
 	while true {
 		from := len(moved)
 		for b, blk in f.blocks {
@@ -270,7 +270,7 @@ fn movable(i ir.Inst, loads bool) bool {
 // own, and so is a block that cannot be reached.
 fn dominators(f ir.Func, preds [][]int) []int {
 	n := len(f.blocks)
-	order := make([]int, 0)
+	order := []
 	seen := make([]bool, n)
 	// blocks being visited, and the successor of each to go to next
 	stack := [0]

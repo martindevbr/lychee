@@ -76,7 +76,7 @@ fn report_time(c Clock) {
 
 // Extern functions that a program for Linux reaches: there are no DLLs to link them from.
 fn linux_diags(cx lower.Cx) []syntax.Diag {
-	diags := make([]syntax.Diag, 0)
+	diags := []
 	prog := cx.prog
 	for i, f in prog.funcs {
 		if !cx.live[i] || !f.is_ext { continue }
@@ -154,7 +154,7 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 				if o.coverage { cover(r.prog, out.prog) }
 			}
 			// A check has nothing left to find, unless something may be missing on the target.
-			if r.prog.errors_only || mode == load.CHECK || mode == load.CHECK + load.PACKAGE { return lower.Cx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lower.statics()} }
+			if r.prog.errors_only || mode == load.CHECK || mode == load.CHECK + load.PACKAGE { return lower.Cx{prog: out.prog, index: {}, tids: {}, statics: lower.statics()} }
 			cx := lower.new(out.prog)
 			if mode & load.LINUX != 0 { diags = linux_diags(cx) }
 			if mode & (load.WASM + load.CHIP) != 0 { diags = lower.missing(cx, load.of(mode)) }
@@ -282,7 +282,7 @@ fn form(what str, path str, mode int) bool {
 					print(text(arm64.generate(p, false), arm64.build))
 					return true
 				}
-				listing := make([]str, 0)
+				listing := []
 				if what == "code" { listing = arm64.generate(p, true).listing }
 				print(back.text(p, make([]?back.Alloc, len(funcs)), listing))
 				return true
@@ -298,7 +298,7 @@ fn form(what str, path str, mode int) bool {
 			homes := make([]?back.Alloc, len(funcs))
 			if what != "opt" { homes = back.bk_allocate(p) }
 			step(clock, "alloc")
-			listing := make([]str, 0)
+			listing := []
 			if what == "code" { listing = x64.generate(p, true).listing }
 			print(back.text(p, homes, listing))
 		}
@@ -525,7 +525,7 @@ fn lyc_main(o Args) int {
 		if interpreted(o) { return interpret(path, lyc_job(o, load.BUILD), words) }
 		job := lyc_job(o, load.BUILD)
 		job.last = Held{}
-		if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, make(map[str]str), path)) }
+		if bytes := compile(path, job) { exit(run_bytes(o, bytes, words, {}, path)) }
 		return 1
 	}
 	// A program that the interpreter runs has started itself again: these are its arguments.

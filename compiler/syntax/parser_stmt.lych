@@ -9,7 +9,7 @@ fn block(p Parser) !Block {
 	open := next(p).line
 	saved := p.no_struct
 	p.no_struct = false
-	b := Block{stmts: make([]Stmt, 0), inline: true, open: "", tail: p.no_lines}
+	b := Block{stmts: [], inline: true, open: "", tail: p.no_lines}
 	if len(p.pending) > 0 && !own_line(p.pending[0]) {
 		b.open = p.pending[0].text
 		remove(p.pending, 0)
@@ -237,7 +237,7 @@ fn px_match(p Parser) !Sk {
 	subject := px_cond(p)?
 	expect_sym(p, "{")?
 	arms := make([]Arm, 0)
-	tail := make([]str, 0)
+	tail := []
 	while true {
 		skip_members(p)
 		if at_sym(p, '}') {
@@ -257,9 +257,9 @@ fn px_match(p Parser) !Sk {
 		}
 		if is_ident(p, "case") || is_ident(p, "_") { fail px_fail(p, "arms are written `Variant(x) { ... }`", "remove `case`; the catch-all arm is `else { ... }`") }
 		variant := _variant(p)?
-		binds := make([]str, 0)
+		binds := []
 		_binds(p, binds, none)?
-		also := make([]Alt, 0)
+		also := []
 		// `A | B { }`; a comma in its place is read too.
 		while true {
 			ahead := 0

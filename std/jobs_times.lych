@@ -78,7 +78,7 @@ fn __jobs_times_step(j Jobs, now int) ! {
 			t.slot = slot
 			continue
 		}
-		row := db_row(j.db, "jobs_times", t.id) or make(map[str]str)
+		row := db_row(j.db, "jobs_times", t.id) or {}
 		before := db_row(j.db, "jobs", __job_int(row, "job")) or {"at": "failed"}
 		db_transaction(j.db, () => {
 			changes := {"slot": str(slot)}

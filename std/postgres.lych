@@ -59,7 +59,7 @@ fn pg_query_as[T](db Pg, sql str, args []str) ![]T {
 
 // A row as a JSON object with a text for each value.
 fn __pg_row_json(a PgAnswer, row int) str {
-	out := make([]byte, 0)
+	out := []
 	append(out, '{')
 	for k, col in a.cols {
 		if k > 0 { append(out, ',') }
@@ -112,13 +112,13 @@ fn pg_script(db Pg, sql str) ! {
 // are the columns. A field that is none is left out, and so is an "id" of 0 or "", so that the
 // column gets its default. Lists and structs are written as JSON.
 fn pg_insert[T](db Pg, table str, row T) !int {
-	names := make([]str, 0)
-	args := make([]str, 0)
+	names := []
+	args := []
 	__pg_fields(json_encode(row), names, args)?
 	into := join(map(split(table, "."), __pg_name), ".")
 	sql := "insert into ${into} default values returning id"
 	if len(names) > 0 {
-		places := make([]str, 0)
+		places := []
 		for i in 0..len(names) { append(places, "$" + str(i + 1)) }
 		sql = "insert into ${into} (${join(map(names, __pg_name), ", ")}) values (${join(places, ", ")}) returning id"
 	}

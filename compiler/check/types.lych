@@ -24,13 +24,13 @@ fn type(c Ck, t syntax.Type) int {
 		TyMap(k, v) { return tree.tt_map(c.tt, type(c, k), type(c, v)) }
 		TyChan(e) { return tree.tt_chan(c.tt, type(c, e)) }
 		TyFn(ps, r, fallible) {
-			ids := make([]int, 0)
+			ids := []
 			for p in ps { append(ids, type(c, p)) }
 			return tree.tt_fn(c.tt, ids, type(c, r), fallible)
 		}
 		TyVoid { return tree.TY_VOID }
 		TyGen(n, args) {
-			ids := make([]int, 0)
+			ids := []
 			for a in args { append(ids, type(c, a)) }
 			return tree.tt_gen(c.tt, n, ids)
 		}
@@ -43,7 +43,7 @@ fn type(c Ck, t syntax.Type) int {
 // can be checked once for the names they use. The definition's own name stands for itself.
 fn ck_poison(c Ck, name str, tparams []str) map[str]int {
 	if len(tparams) == 0 { return c.no_params }
-	env := make(map[str]int)
+	env := {}
 	for t in tparams { env[t] = tree.TY_ERR }
 	if name != "" { env[name] = tree.TY_ERR }
 	return env
@@ -61,7 +61,7 @@ fn subst_with(c Ck, t int, env map[str]int, pos int) int {
 	if k == tree.TYK_NAMED {
 		n := tt.name[t]
 		if len(env) > 0 && has(env, n) { return env[n] }
-		tps := make([]str, 0)
+		tps := []
 		is_gen := false
 		if has(c.gstructs, n) {
 			tps = c.gstructs[n].tparams
@@ -84,12 +84,12 @@ fn subst_with(c Ck, t int, env map[str]int, pos int) int {
 		return tree.tt_map(tt, mk, subst_with(c, tt.b[t], env, pos))
 	}
 	if k == tree.TYK_FN {
-		ps := make([]int, 0)
+		ps := []
 		for p in tt.params[t] { append(ps, subst_with(c, p, env, pos)) }
 		return tree.tt_fn(tt, ps, subst_with(c, tt.a[t], env, pos), tt.fallible[t])
 	}
 	if k == tree.TYK_GEN {
-		args := make([]int, 0)
+		args := []
 		for p in tt.params[t] { append(args, subst_with(c, p, env, pos)) }
 		return instantiate(c, tt.name[t], args, pos)
 	}
@@ -99,7 +99,7 @@ fn subst_with(c Ck, t int, env map[str]int, pos int) int {
 // The instance of a generic struct or enum for these type arguments, made on first use.
 fn instantiate(c Ck, n str, args []int, pos int) int {
 	tt := c.tt
-	tparams := make([]str, 0)
+	tparams := []
 	is_struct := false
 	dpos := 0
 	dfile := 0
@@ -125,7 +125,7 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 	for a in args {
 		if tree.tt_has_err(tt, a) || tree.tt_has_var(tt, a) { return tree.TY_ERR }
 	}
-	shown := make([]str, 0)
+	shown := []
 	for a in args { append(shown, show(c, a)) }
 	inst := "${n}[${join(shown, ", ")}]"
 	if has(c.structs, inst) || has(c.enums, inst) { return tree.tt_named(tt, inst) }
@@ -133,7 +133,7 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 		error(c, pos, "E014", "the type '${n}' grows without end", "a generic type must not contain itself with larger and larger type arguments")
 		return tree.TY_ERR
 	}
-	env := make(map[str]int)
+	env := {}
 	for k, tp in tparams { env[tp] = args[k] }
 	env[n] = tree.tt_named(tt, inst)
 	c.inst_gen[inst] = n
@@ -142,10 +142,10 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 	if is_struct {
 		idx := len(c.s_fields)
 		c.structs[inst] = idx
-		append(c.s_fields, make([]str, 0))
-		append(c.s_ftys, make([]int, 0))
+		append(c.s_fields, [])
+		append(c.s_ftys, [])
 		c.file = dfile
-		ftys := make([]int, 0)
+		ftys := []
 		for t in c.gs_ftys[n] { append(ftys, subst_with(c, t, env, dpos)) }
 		c.file = file
 		for t in ftys { valid_inst(c, t, pos) }
@@ -155,12 +155,12 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 	} else {
 		idx := len(c.e_names)
 		c.enums[inst] = idx
-		append(c.e_names, make([]str, 0))
-		append(c.e_tys, make([][]int, 0))
+		append(c.e_names, [])
+		append(c.e_tys, [])
 		c.file = dfile
-		vtys := make([][]int, 0)
+		vtys := []
 		for tys in c.ge_vtys[n] {
-			ids := make([]int, 0)
+			ids := []
 			for t in tys { append(ids, subst_with(c, t, env, dpos)) }
 			append(vtys, ids)
 		}
@@ -256,7 +256,7 @@ fn widen(c Ck, pats []int, args []tree.TE, more map[str]int, tps []str, b map[st
 		fits := true
 		for k, pat in pats {
 			if pat < 0 { continue }
-			own := make(map[str]int)
+			own := {}
 			unify(c, pat, args[k].ty, tps, own)
 			if !has(own, n) { continue }
 			if own[n] == wide {
@@ -286,12 +286,12 @@ fn subst_partial(c Ck, t int, b map[str]int, tps []str, pos int) int {
 		return tree.tt_map(tt, mk, subst_partial(c, tt.b[t], b, tps, pos))
 	}
 	if k == tree.TYK_FN {
-		ps := make([]int, 0)
+		ps := []
 		for p in tt.params[t] { append(ps, subst_partial(c, p, b, tps, pos)) }
 		return tree.tt_fn(tt, ps, subst_partial(c, tt.a[t], b, tps, pos), tt.fallible[t])
 	}
 	if k == tree.TYK_GEN {
-		args := make([]int, 0)
+		args := []
 		vars := false
 		for p in tt.params[t] {
 			a := subst_partial(c, p, b, tps, pos)
@@ -306,7 +306,7 @@ fn subst_partial(c Ck, t int, b map[str]int, tps []str, pos int) int {
 
 // The generic pattern `Name[T, U]` of a generic definition.
 fn gen_pattern(c Ck, n str, tps []str) int {
-	args := make([]int, 0)
+	args := []
 	for t in tps { append(args, tree.tt_named(c.tt, t)) }
 	return tree.tt_gen(c.tt, n, args)
 }
@@ -472,7 +472,7 @@ fn lifts_name(c Ck, n str, t int) bool {
 fn lift(c Ck, fname str, sig Sig, pos int) tree.TE {
 	name := "__may_${fname}"
 	if !has(c.sigs, name) {
-		args := make([]tree.TE, 0)
+		args := []
 		for i, t in sig.ptys { append(args, te_at(tree.TeLocal(i), t, pos)) }
 		call := te_call(fname, args, sig.ret, pos)
 		st := tree.TS{k: tree.TsReturn(call), pos: pos}

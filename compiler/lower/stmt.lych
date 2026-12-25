@@ -186,9 +186,22 @@ fn lw_stmt(l Lower, s tree.TS) {
 	}
 }
 
+// A list that starts empty in a variable, or -1: it will be filled, so its block has room for two elements.
+fn if_empty(l Lower, e tree.TE) int {
+	match e.k {
+		TeList(items) {
+			if len(items) == 0 { return lw_list(l, e.ty, [], 2) }
+		}
+		else { }
+	}
+	return -1
+}
+
 fn lw_let(l Lower, e tree.TE, slot int) {
 	lent := l.plan.free[slot]
-	mov(l, slot, lw_value(l, e, lent))
+	v := if_empty(l, e)
+	if v < 0 { v = lw_value(l, e, lent) }
+	mov(l, slot, v)
 	if !lent && l.cx.counts[l.slot_types[slot]] != PLAIN { append(l.owned, slot) }
 }
 

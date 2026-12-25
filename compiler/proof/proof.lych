@@ -27,7 +27,7 @@ const PR_ALL_STEPS = 400000
 
 // A copy of a function, to compare with later. It shares nothing that a pass changes.
 fn keep(f ir.Func) ir.Func {
-	blocks := make([]ir.Block, 0)
+	blocks := []
 	for b in f.blocks {
 		insts := map(b.insts, i => ir.Inst{op: i.op, sub: i.sub, d: i.d, a: i.a, b: i.b, c: i.c, x: i.x, y: i.y, args: i.args, at: i.at})
 		append(blocks, ir.Block{insts: insts, depth: b.depth, cold: b.cold})
@@ -51,7 +51,7 @@ fn compare(old ir.Func, new ir.Func, loops []Subject) []str {
 fn compare_some(old ir.Func, new ir.Func, loops []Subject, from int, to int) []str {
 	living := living(old)
 	entries := map(loops, l => _entry(old, new, l))
-	out := make([]str, 0)
+	out := []
 	for k in from..to { append(out, _loop(old, new, loops[k], living, entries, loops, entries[k])) }
 	return out
 }
@@ -270,7 +270,7 @@ fn _end(how int, m Machine) str {
 
 // The registers that the loop started with.
 fn _told(s Inputs, start []int) str {
-	parts := make([]str, 0)
+	parts := []
 	for r, v in start {
 		if s.have[r] && len(parts) < 24 { append(parts, "v${r} = ${v}") }
 	}

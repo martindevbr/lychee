@@ -165,7 +165,7 @@ fn _call(d Decode, i ir.Inst) {
 	// The bits say which of the first 62 arguments are constants; one after them, which no
 	// program has, goes through a register.
 	mask := 0
-	words := make([]int, 0)
+	words := []
 	for k, v in args {
 		if ir.is_reg(v) {
 			append(words, ir.num(v))
@@ -215,7 +215,7 @@ fn _inst(d Decode, i ir.Inst) {
 		c := _reg(d, i.c)
 		_put(d, [VO_COPY + op - ir.IR_COPY, a, b, c])
 	} else if op == ir.IR_SYSCALL {
-		regs := make([]int, 0)
+		regs := []
 		if args := i.args {
 			for v in args { append(regs, _reg(d, v)) }
 		}
@@ -250,7 +250,7 @@ fn _function(d Decode, f ir.Func, starts []int, k int) {
 	append(d.code, 0)
 	head := len(d.code) - 1
 	starts[k] = len(d.code)
-	at := make([]int, 0)
+	at := []
 	for b in f.blocks {
 		append(at, len(d.code))
 		for i in b.insts {
@@ -278,7 +278,7 @@ fn _function(d Decode, f ir.Func, starts []int, k int) {
 // Where each instruction of function f starts, in the order of its blocks; vm.starts[f] is
 // the first.
 fn vm_starts(vm Vm, f int) []int {
-	d := Decode{vm: vm, code: make([]int, 0), starts: make([]int, 0)}
+	d := Decode{vm: vm, code: [], starts: []}
 	_function(d, vm.funcs[f] or ir.Func{name: ""}, make([]int, 1), 0)
 	out := d.starts or []
 	first := out[0]

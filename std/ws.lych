@@ -89,7 +89,7 @@ fn ws_accept[T](req Request, handler fn(Ws, T) !, state T) Response {
 	spawn(run, WsJob{ws: ws, handler: handler, state: state})
 	__st(core + 160, __park)
 	__park = 0
-	h := make(map[str]str)
+	h := {}
 	h["Sec-WebSocket-Accept"] = __ws_accept_key(req.headers["sec-websocket-key"] or "")
 	return Response{status: 101, headers: h, upgrade: __http_park(core)}
 }
@@ -98,7 +98,7 @@ fn ws_accept[T](req Request, handler fn(Ws, T) !, state T) Response {
 fn __ws_refusal(req Request) ?Response {
 	h := req.headers
 	if req.method != "GET" || !__ws_has_token(h["upgrade"] or "", "websocket") || !__ws_has_token(h["connection"] or "", "upgrade") || (h["sec-websocket-version"] or "") != "13" {
-		out := make(map[str]str)
+		out := {}
 		out["Upgrade"] = "websocket"
 		out["Sec-WebSocket-Version"] = "13"
 		return Response{status: 426, body: "this address speaks WebSocket (version 13)\n", headers: out}
@@ -182,7 +182,7 @@ fn __ws_sha1(data []byte) []byte {
 		h[4] = (h[4] + e) & mask
 		at += 64
 	}
-	out := make([]byte, 0)
+	out := []
 	for x in h {
 		for i in 0..4 { append(out, byte(x >> (24 - i * 8))) }
 	}
@@ -305,7 +305,7 @@ fn ws_connect(url str) !Ws {
 		fail "ws_connect: ${t.host} did not accept a WebSocket at ${t.path} (status ${res.status})"
 	}
 	__net_until = 0
-	ws := __ws_new(Request{method: "GET", path: t.path, headers: make(map[str]str)})
+	ws := __ws_new(Request{method: "GET", path: t.path, headers: {}})
 	core := __ws_core(ws)
 	__st(core + 192, 1)
 	__ws_own(core)

@@ -220,8 +220,8 @@ fn shuffle(e Emit, dst []int, src []int) {
 
 // Words into the argument registers, and beyond them to the bottom of the frame.
 fn pass(e Emit, args []int, stack bool) {
-	dst := make([]int, 0)
-	src := make([]int, 0)
+	dst := []
+	src := []
 	for k, a in args {
 		if k >= 8 && stack { store_frame(e, rv_in(e, a, T5), 4 * (k - 8)) }
 	}
@@ -239,8 +239,8 @@ fn pass(e Emit, args []int, stack bool) {
 
 // Words from the argument registers, and with `stack` from the frame of the caller, to their homes.
 fn receive(e Emit, rets []int, stack bool) {
-	dst := make([]int, 0)
-	src := make([]int, 0)
+	dst := []
+	src := []
 	for k, r in rets {
 		h := home(e, r)
 		if k >= 8 || h < 0 { continue }
@@ -381,7 +381,7 @@ fn finish(e Emit, name str, size_of fn(Jump, int) int, put fn([]byte, Jump, int)
 			}
 		}
 	}
-	out := make([]byte, 0)
+	out := []
 	at := 0
 	for k, j in e.jumps {
 		while at < j.at {

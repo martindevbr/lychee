@@ -10,7 +10,7 @@ fn rt_text(out []byte, s str) {
 
 // `shift` is 1 where return addresses are even: half of them is stored then.
 fn table(p back.Prog, codes []Code, order []int, starts []int, code_at int, shift int) []byte {
-	out := make([]byte, 0)
+	out := []
 	word(out, len(order))
 	word(out, 0)
 	for k in order {
@@ -18,7 +18,7 @@ fn table(p back.Prog, codes []Code, order []int, starts []int, code_at int, shif
 		word(out, (starts[k] - code_at) | (min(codes[k].frame >> 4, 4095) << 20))
 		word(out, 0)
 	}
-	used := make([]int, 0)
+	used := []
 	for n, k in order {
 		c := codes[k]
 		name := back.shown(c.name)
@@ -35,7 +35,7 @@ fn table(p back.Prog, codes []Code, order []int, starts []int, code_at int, shif
 		}
 	}
 	// Places of traps name files too, so all the names of the user's files are there.
-	files := make([]int, 0)
+	files := []
 	for f, name in p.cx.prog.files {
 		append(files, len(out))
 		rt_text(out, name)

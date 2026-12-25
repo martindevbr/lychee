@@ -14,7 +14,7 @@ fn pem_encode(label str, der []byte) str {
 
 // One DER element with this content.
 fn __der_make(tag int, body []byte) []byte {
-	out := make([]byte, 0)
+	out := []
 	append(out, byte(tag))
 	n := len(body)
 	if n < 128 {
@@ -32,7 +32,7 @@ fn __der_make(tag int, body []byte) []byte {
 
 // A SEQUENCE of elements.
 fn __der_seq(parts [][]byte) []byte {
-	body := make([]byte, 0)
+	body := []
 	for p in parts { body = __cr_cat(body, p) }
 	return __der_make(0x30, body)
 }
@@ -62,7 +62,7 @@ fn pem_key(key EcKey) !str {
 // A request for a certificate with these DNS names, in DER, signed with the key.
 fn x509_request(names []str, key EcKey) ![]byte {
 	pub := __cr_cat([0], ecdsa_public(key.curve, key.key)?)
-	list := make([][]byte, 0)
+	list := []
 	for n in names { append(list, __der_make(0x82, bytes(n))) }
 	// The subject is empty: authorities read the names from the extension.
 	alt := __der_seq([__der_oid("551d11"), __der_make(4, __der_seq(list))])

@@ -31,7 +31,7 @@ fn __os_shell_code(code int) int {
 
 // Texts as the array of addresses that execve takes. The texts must stay alive.
 fn __addresses(xs []str) []int {
-	out := make([]int, 0)
+	out := []
 	for x in xs { append(out, __buf(__addr(x))) }
 	append(out, 0)
 	return out
@@ -84,7 +84,7 @@ fn __os_setenv(name str, value str) {
 // leaving out those that depend on the current directory.
 fn __candidates(name str) []str {
 	if contains(name, "/") { return [name] }
-	out := make([]str, 0)
+	out := []
 	for d in split(__os_env("PATH") or "/usr/local/bin:/usr/bin:/bin", ":") {
 		if starts_with(d, "/") { append(out, "${d}/${name}") }
 	}

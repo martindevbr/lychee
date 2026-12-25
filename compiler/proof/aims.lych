@@ -80,7 +80,7 @@ fn _inside(s Inputs, r int) bool {
 
 // Large numbers that something else than a place is compared with.
 fn large_limits(s Inputs) []int {
-	out := make([]int, 0)
+	out := []
 	for r, ks in s.limits {
 		if s.is_place[r] || !contains(s.carried, r) { continue }
 		for k in ks {
@@ -97,7 +97,7 @@ fn starts_of(s Inputs) []int {
 
 // The numbers that ends are made of: len(xs) - 5000.
 fn ends_of(s Inputs) []int {
-	of := make([]int, 0)
+	of := []
 	for r, yes in s.ends {
 		if yes { append(of, r) }
 	}
@@ -106,7 +106,7 @@ fn ends_of(s Inputs) []int {
 
 // The numbers that go into registers before the loop.
 fn _numbers_of(s Inputs, of []int) []int {
-	out := make([]int, 0)
+	out := []
 	next := 0
 	while next < len(of) && len(of) < 40 {
 		r := of[next]
@@ -143,7 +143,7 @@ fn pairs(s Inputs) int {
 fn _compared(s Inputs) {
 	loaded := make([]bool, s.x.f.nv)
 	// What is made of one element and a number: by that instruction.
-	made := make(map[int]ir.Inst)
+	made := {}
 	for b, blk in s.x.f.blocks {
 		if !s.x.inside[b] { continue }
 		for i in blk.insts {

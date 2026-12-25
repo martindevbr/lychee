@@ -46,7 +46,7 @@ fn _as_text(u U) !str {
 
 // The bytes of a text as they are written between double quotes.
 fn _escaped(t str) str {
-	out := make([]byte, 0)
+	out := []
 	for i, c in t {
 		if c == '\n' { push(out, "\\n") } else if c == '\t' { push(out, "\\t") } else if c == '\r' { push(out, "\\r") } else if c == 0 { push(out, "\\0") } else {
 			if c == '"' || c == '\\' || (c == '$' && i + 1 < len(t) && t[i + 1] == '{') { append(out, '\\') }
@@ -57,7 +57,7 @@ fn _escaped(t str) str {
 }
 
 fn _all(xs []U) !str {
-	out := make([]str, 0)
+	out := []
 	for x in xs { append(out, _as_text(x)?) }
 	return join(out, ", ")
 }

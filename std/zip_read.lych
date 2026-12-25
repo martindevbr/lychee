@@ -259,7 +259,7 @@ const __ZIP_CP437 = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£�
 
 fn __zip_old_text(s str) str {
 	if __is_utf8(s) { return s }
-	signs := make([]str, 0)
+	signs := []
 	at := 0
 	for i in 1..len(__ZIP_CP437) + 1 {
 		if i < len(__ZIP_CP437) && __ZIP_CP437[i] & 0xC0 == 0x80 { continue }
@@ -275,7 +275,7 @@ fn __zip_old_text(s str) str {
 
 // A name for a message: without control bytes, and not longer than a line.
 fn __zip_shown(name str) str {
-	out := make([]byte, 0)
+	out := []
 	for c in name[..min(len(name), 80)] {
 		if c < 32 || c == 127 { append(out, '?') } else { append(out, c) }
 	}

@@ -133,7 +133,7 @@ fn _groups(r Bytes, moves []int, none_left int, out int) {
 
 // The same operations in fewer instructions.
 fn better(ops []ir.VecOp) []ir.VecOp {
-	out := make([]ir.VecOp, 0)
+	out := []
 	for o in ops { append(out, _shorter(ops, o)) }
 	out = ir.needed(out, true)
 	if len(ir.registers(out)) == 0 { return ops }
@@ -181,7 +181,7 @@ fn _twins(ops []ir.VecOp, numbers []int) []int {
 		if !contains(numbers, n) { append(free, _reg(n)) }
 	}
 	other := make(map[int]int)
-	out := make([]int, 0)
+	out := []
 	turns := 0
 	for k, o in ops {
 		n := numbers[k]

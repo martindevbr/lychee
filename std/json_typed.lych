@@ -19,7 +19,7 @@ fn json_encode[T](v T) str {
 fn json_encode_some[T](v T) str { return __json_some(json_encode(v)) }
 
 fn __json_some(text str) str {
-	buf := make([]byte, 0)
+	buf := []
 	i := 0
 	from := 0
 	while i < len(text) {
@@ -60,7 +60,7 @@ fn json_decode[T](text str) !T {
 // out are zero, so an unchecked checkbox is false. A field ?int, ?float, ?byte or ?bool is
 // none when it is left out or empty.
 fn form_decode[T](text str) !T {
-	buf := make([]byte, 0)
+	buf := []
 	append(buf, '{')
 	first := true
 	for part in split(text, "&") {
@@ -100,7 +100,7 @@ fn __json_decode_row[T](text str) !T {
 
 fn __json_form_unescape(s str) str {
 	if find(s, "%") < 0 && find(s, "+") < 0 { return s }
-	out := make([]byte, 0)
+	out := []
 	i := 0
 	n := len(s)
 	while i < n {

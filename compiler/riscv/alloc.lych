@@ -76,7 +76,7 @@ fn scan(f RvFunc, bank Bank) Scan {
 	live := rl_live(f, runs)
 	n := f.nv
 	s := Scan{start: make([]int, n, 1 << 40), end: make([]int, n, -1), weight: make([]int, n), hint: make([]int, n, -1), near: make([]int, n, -1), calls: [], links: []}
-	xs := make([]int, 0)
+	xs := []
 	for k, r in runs {
 		// Live at the end of a run: from a write in it, or through all of it.
 		seen := make(map[int]bool)
@@ -160,7 +160,7 @@ fn allocate(f RvFunc, bank Bank) Alloc {
 			out.extra = max(out.extra, len(i.args) - bank.words)
 		}
 	}
-	order := make([]int, 0)
+	order := []
 	for v in 32..f.nv {
 		if s.end[v] >= 0 { append(order, v) }
 	}

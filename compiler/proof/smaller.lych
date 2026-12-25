@@ -37,8 +37,8 @@ fn sm_large(v int) bool {
 // compare. `limits` are those that something else than a place is compared with, `starts` those that places
 // begin with, `ends` those that ends are made of. A start that stays as it is must stay below the ends.
 fn smaller(old ir.Func, new ir.Func, inside []bool, known []Known, limits []int, starts []int, ends []int, size int) ?Smaller {
-	found := make([]int, 0)
-	fixed := make([]int, 0)
+	found := []
+	fixed := []
 	for b, blk in new.blocks {
 		if b < len(inside) && !inside[b] { continue }
 		for i in blk.insts { _sort_out(i, size, found, fixed) }
@@ -163,7 +163,7 @@ fn sm_function(s Smaller, f ir.Func) ir.Func {
 		}
 	}
 	for k, v in out.vecs {
-		ops := make([]ir.VecOp, 0)
+		ops := []
 		for o in v.ops {
 			n := ir.VecOp{op: o.op, a: o.a, b: o.b, c: o.c}
 			if o.op == ir.VP_LOAD || o.op == ir.VP_STORE {

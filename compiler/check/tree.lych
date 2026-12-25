@@ -106,7 +106,7 @@ fn cv_pos(cv Conv, id int) int {
 // The bytes a string literal stands for; its escapes were checked by the lexer.
 fn unescape(raw str) str {
 	if find(raw, "\\") < 0 { return raw }
-	out := make([]byte, 0)
+	out := []
 	i := 0
 	n := len(raw)
 	while i < n {
@@ -137,7 +137,7 @@ fn unescape(raw str) str {
 }
 
 fn cv_list(cv Conv, es []syntax.Expr) []U {
-	out := make([]U, 0)
+	out := []
 	for e in es { append(out, cv_expr(cv, e)) }
 	return out
 }
@@ -162,7 +162,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 					else { }
 				}
 			}
-			items := make([]U, 0)
+			items := []
 			for p in parts {
 				match p {
 					PtLit(raw) { append(items, U{k: UStr(unescape(raw)), pos: pos}) }
@@ -209,8 +209,8 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 			k = URange(cv_expr(cv, o), l, h)
 		}
 		ExStruct(n, fields, lay, targs) {
-			names := make([]str, 0)
-			vals := make([]U, 0)
+			names := []
+			vals := []
 			for f in fields {
 				append(names, f.name)
 				append(vals, cv_expr(cv, f.value))
@@ -270,7 +270,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 }
 
 fn cv_block(cv Conv, b syntax.Block) []US {
-	out := make([]US, 0)
+	out := []
 	for s in b.stmts { append(out, cv_stmt(cv, s)) }
 	return out
 }
@@ -287,7 +287,7 @@ fn cv_stmt(cv Conv, s syntax.Stmt) US {
 		}
 		StExpr(e) { k = UsExpr(cv_expr(cv, e)) }
 		StIf(bind, c, then, els) {
-			b := make([]US, 0)
+			b := []
 			match els {
 				ElNone { }
 				ElBlock(x) { b = cv_block(cv, x) }
@@ -311,9 +311,9 @@ fn cv_stmt(cv Conv, s syntax.Stmt) US {
 		StForRange(n, lo, hi, b) { k = UsForRange(n, cv_expr(cv, lo), cv_expr(cv, hi), cv_block(cv, b)) }
 		StForEach(i, n, e, b) { k = UsForEach(i, n, cv_expr(cv, e), cv_block(cv, b)) }
 		StMatch(e, arms, tail) {
-			out := make([]UArm, 0)
+			out := []
 			has_else := false
-			els := make([]US, 0)
+			els := []
 			for a in arms {
 				if a.is_else {
 					// The parser allows one else arm.

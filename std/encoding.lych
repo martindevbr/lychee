@@ -155,7 +155,7 @@ fn base64url_decode(s str) ![]byte {
 // The code points of a text: 'A' is 65, "é" 233, "😀" 128512. A byte that is no part of UTF-8 gives
 // 65533, the sign for that.
 fn code_points(s str) []int {
-	out := make([]int, 0)
+	out := []
 	i := 0
 	while i < len(s) {
 		c := int(s[i])
@@ -177,7 +177,7 @@ fn code_points(s str) []int {
 // The text of code points, one after the other: from_code_points([72, 233]) is "Hé". What is no
 // character, such as -1, 0xD800 or 0x110000, becomes U+FFFD.
 fn from_code_points(codes []int) str {
-	out := make([]byte, 0)
+	out := []
 	for c in codes {
 		if c < 0 || c > 0x10FFFF || (c >= 0xD800 && c < 0xE000) { c = 65533 }
 		if c < 128 {

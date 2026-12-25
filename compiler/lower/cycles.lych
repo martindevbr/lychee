@@ -51,7 +51,7 @@ fn _type_kids(x _Cycles, t int) []int {
 	if id < 0 { return [] }
 	ns := len(x.cx.prog.structs)
 	if id < ns { return x.cx.prog.structs[id].ftys[..] }
-	out := make([]int, 0)
+	out := []
 	for tys in x.cx.prog.enums[id - ns].vtys {
 		for ty in tys { append(out, ty) }
 	}
@@ -121,11 +121,11 @@ fn _writes_expr(x _Cycles, e tree.TE) {
 // Numbers the components of the graph (Kosaraju), without calls inside calls.
 fn _parts(kids [][]int) []int {
 	n := len(kids)
-	order := make([]int, 0)
+	order := []
 	next := make([]int, n)
 	back := make([][]int, 0)
 	for _ in 0..n { append(back, []) }
-	stack := make([]int, 0)
+	stack := []
 	for root in 0..n {
 		if next[root] > 0 { continue }
 		append(stack, root)
@@ -516,9 +516,9 @@ fn without_cycles(cx Cx, live []bool) {
 		cx.named[i] = none
 	}
 	// The numbers of the files are in the table for stack traces: as if these were not there.
-	files := make([]str, 0)
-	trusted := make([]bool, 0)
-	to := make([]int, 0)
+	files := []
+	trusted := []
+	to := []
 	for i, n in cx.prog.files {
 		append(to, len(files))
 		if starts_with(n, "std/prelude_cycles") { continue }

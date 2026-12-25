@@ -23,7 +23,7 @@ fn environment() []str {
 	if os_name() != "linux" { return [] }
 	// A file of /proc has no size to go by, so it is read until nothing comes.
 	fd := host_call(2, [0, 0, 0, 0, 0, 0], bytes("/proc/self/environ\0"), 1)
-	text := make([]byte, 0)
+	text := []
 	b := make([]byte, 65536)
 	while fd >= 0 {
 		n := host_call(0, [fd, 0, len(b), 0, 0, 0], b, 2)

@@ -2,19 +2,22 @@
 
 import "../tree"
 
+// An empty map from k to v, of the type t: what `make`, `{}` and a field left out give.
+fn map_new(c Ck, k int, v int, t int, pos int) tree.TE {
+	kind := 0
+	if k == tree.TY_STR { kind = 1 }
+	valref := 0
+	if tree.tt_counted(c.tt, v) { valref = 1 }
+	return te_call("__map_new", [te_int(kind, pos), te_int(valref, pos)], t, pos)
+}
+
 fn ck_make(c Ck, t int, un U, pos int) tree.TE {
 	tt := c.tt
 	valid_type(c, t, pos, false)
 	n := ck_expr(c, un)
 	ck_want(c, n, tree.TY_INT, "length")
 	if tree.tt_is_chan(tt, t) { return te_call("__chan_new", [n], t, pos) }
-	if tree.tt_is_map(tt, t) {
-		kind := 0
-		if tt.a[t] == tree.TY_STR { kind = 1 }
-		valref := 0
-		if tree.tt_counted(tt, tt.b[t]) { valref = 1 }
-		return te_call("__map_new", [te_int(kind, pos), te_int(valref, pos)], t, pos)
-	}
+	if tree.tt_is_map(tt, t) { return map_new(c, tt.a[t], tt.b[t], t, pos) }
 	elem := tree.TY_INT
 	if tree.tt_is_list(tt, t) {
 		elem = tt.a[t]
@@ -32,6 +35,7 @@ fn ck_make(c Ck, t int, un U, pos int) tree.TE {
 		e := show(c, elem)
 		error(c, pos, "E012", "make([]${e}, n) with n > 0 would create empty references", "create it empty with `make([]${e}, 0)` and fill it with append, or use `[]?${e}`")
 	}
+	if zero { return te_at(tree.TeList([]), t, pos) }
 	here := ck_here(c, pos)
 	tid := 0
 	if tree.tt_counted(tt, elem) { tid = 1 }
@@ -67,8 +71,8 @@ fn field(c Ck, obj U, name str, pos int, fok bool, discard bool, expect int) tre
 			error(c, pos, "E022", "${s} is an enum and has no fields", "read its values with `match value { Variant(x) { ... } else { } }`")
 			return te_at(tree.TeField(o, name, 0), tree.TY_ERR, pos)
 		}
-		fields := make([]str, 0)
-		ftys := make([]int, 0)
+		fields := []
+		ftys := []
 		if has(c.structs, s) {
 			i := c.structs[s]
 			fields = c.s_fields[i]
@@ -115,9 +119,9 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 	di := c.structs[name]
 	def := c.s_fields[di]
 	dtys := c.s_ftys[di]
-	fnames := make([]str, 0)
-	idx := make([]int, 0)
-	vals := make([]tree.TE, 0)
+	fnames := []
+	idx := []
+	vals := []
 	for k, fname in names {
 		at := -1
 		for j, d in def {
@@ -142,7 +146,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 		append(vals, e)
 	}
 	// Fields left out take the zero or empty value of their type, when one exists.
-	missing := make([]str, 0)
+	missing := []
 	for i, fname in def {
 		if contains(fnames, fname) { continue }
 		ft := dtys[i]
@@ -161,11 +165,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 		} else if tree.tt_is_opt(tt, ft) {
 			k = tree.TeNone
 		} else if tree.tt_is_map(tt, ft) {
-			kind := 0
-			if tt.a[ft] == tree.TY_STR { kind = 1 }
-			valref := 0
-			if tree.tt_counted(tt, tt.b[ft]) { valref = 1 }
-			k = tree.TeCall("__map_new", [te_int(kind, pos), te_int(valref, pos)])
+			k = map_new(c, tt.a[ft], tt.b[ft], ft, pos).k
 		} else {
 			ok = false
 		}
@@ -178,7 +178,7 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 		}
 	}
 	if len(missing) > 0 { error(c, pos, "E022", "${name} literal needs a value for: ${join(missing, ", ")}", "struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out") }
-	seen := make([]str, 0)
+	seen := []
 	for f in fnames {
 		if contains(seen, f) { error(c, pos, "E022", "field '${f}' is set twice", "keep one value") }
 		append(seen, f)

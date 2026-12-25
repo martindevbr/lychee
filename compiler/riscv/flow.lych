@@ -10,7 +10,7 @@ struct Run {
 }
 
 fn rl_runs(f RvFunc) []Run {
-	runs := make([]Run, 0)
+	runs := []
 	at := make([]int, f.labels, -1)
 	start := 0
 	for n, i in f.code {
@@ -55,7 +55,7 @@ fn rl_live(f RvFunc, runs []Run) back.Bits {
 	into := back.bits(len(runs), f.nv)
 	defs := back.bits(len(runs), f.nv)
 	words := into.words
-	xs := make([]int, 0)
+	xs := []
 	for k, r in runs {
 		row := k * words
 		for n in r.from..r.to {
@@ -102,7 +102,7 @@ fn rl_live(f RvFunc, runs []Run) back.Bits {
 fn copies(f RvFunc) {
 	from := make([]int, f.nv, -1)
 	made := make([]int, 0)
-	xs := make([]int, 0)
+	xs := []
 	for i in f.code {
 		if i.op == LABEL {
 			for m in made { from[m] = -1 }
@@ -141,7 +141,7 @@ fn dead(f RvFunc) bool {
 	words := live.words
 	keep := make([]bool, len(f.code), true)
 	any := false
-	xs := make([]int, 0)
+	xs := []
 	for k, r in runs {
 		now := live.data[k * words..(k + 1) * words]
 		n := r.to - 1
@@ -163,7 +163,7 @@ fn dead(f RvFunc) bool {
 		}
 	}
 	if !any { return false }
-	code := make([]Inst, 0)
+	code := []
 	for n, i in f.code {
 		if keep[n] { append(code, i) }
 	}
@@ -176,7 +176,7 @@ fn dead(f RvFunc) bool {
 fn targets(f RvFunc) {
 	defs := make([]int, f.nv)
 	uses := make([]int, f.nv)
-	xs := make([]int, 0)
+	xs := []
 	for i in f.code {
 		clear(xs)
 		reads(i, xs)

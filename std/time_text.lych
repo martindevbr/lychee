@@ -134,7 +134,7 @@ fn rfc2822_to_unix(s str) !int {
 	shown := s[..min(len(s), 60)]
 	bad := "date: not an RFC 2822 date: '${shown}'"
 	// Words between spaces, without comments; a comma ends a word.
-	clean := make([]byte, 0)
+	clean := []
 	depth := 0
 	for i in 0..len(s) {
 		c := s[i]
@@ -197,7 +197,7 @@ fn rfc2822_to_unix(s str) !int {
 // name, %d day, %H hour, %I hour of 12 with %p AM or PM, %M minute, %S second, %A %a weekday,
 // %j day of the year, %% a percent sign. Another letter stops the program.
 fn date_format(d Date, pattern str) str {
-	out := make([]byte, 0)
+	out := []
 	i := 0
 	while i < len(pattern) {
 		c := pattern[i]

@@ -26,12 +26,12 @@ struct OsLoop {
 // `routine` is the index of __sum_run.
 fn sums(f ir.Func, routine int) bool {
 	n := len(f.blocks)
-	loops := make([]OsLoop, 0)
+	loops := []
 	for k in 1..n {
 		if l := os_loop(f, k) { append(loops, l) }
 	}
 	if len(loops) == 0 { return false }
-	order := make([]int, 0)
+	order := []
 	for b in 0..n {
 		for l in loops {
 			if min(l.body, l.head) != b { continue }

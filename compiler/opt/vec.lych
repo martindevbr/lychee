@@ -75,9 +75,9 @@ struct OvLoop {
 fn vectors(f ir.Func, check Check) bool {
 	n := len(f.blocks)
 	// The heads of loops that came out wrong.
-	refused := make([]int, 0)
+	refused := []
 	while true {
-		loops := make([]OvLoop, 0)
+		loops := []
 		for k in 1..n {
 			if f.blocks[k].depth == 0 || f.blocks[k].cold { continue }
 			if l := ov_loop(f, k) {
@@ -87,7 +87,7 @@ fn vectors(f ir.Func, check Check) bool {
 		if len(loops) == 0 { return false }
 		old := proof.keep(f)
 		order := _forms(f, loops)
-		subjects := make([]proof.Subject, 0)
+		subjects := []
 		for l in loops {
 			inside := make([]bool, n)
 			inside[l.head] = true
@@ -105,7 +105,7 @@ fn vectors(f ir.Func, check Check) bool {
 // Puts the programs before their loops; the order in which the blocks are to stand.
 fn _forms(f ir.Func, loops []OvLoop) []int {
 	n := len(f.blocks)
-	order := make([]int, 0)
+	order := []
 	for b in 0..n {
 		for l in loops {
 			if min(l.body, l.head) != b { continue }
@@ -136,7 +136,7 @@ fn ov_loop(f ir.Func, k int) ?OvLoop {
 		br = f.blocks[head].insts[0]
 	}
 	if br.op != ir.IR_BR || (br.sub != ir.CC_LT && br.sub != ir.CC_ULT) || br.x != k || br.y == k || !ir.is_reg(br.a) || len(b.insts) > OV_LONGEST { return none }
-	l := OvLoop{f: f, body: k, head: head, at: ov_counter(b, br.a), end: br.b, written: make(map[int]int), values: make(map[int]OvValue), p: ir.program(), over: -1}
+	l := OvLoop{f: f, body: k, head: head, at: ov_counter(b, br.a), end: br.b, written: {}, values: {}, p: ir.program(), over: -1}
 	memory := false
 	for i in b.insts {
 		if i.op == ir.IR_CALL || i.op == ir.IR_TRAP || i.op == ir.IR_RELEASE || i.op == ir.IR_RETAIN { return none }
@@ -198,7 +198,7 @@ fn ov_part(l OvLoop, r int) []ir.VecOp {
 // the turns that are left may be none.
 fn ov_alone(l OvLoop) bool {
 	inside := make(map[int]int)
-	uses := make([]int, 0)
+	uses := []
 	for i in l.f.blocks[l.body].insts { ir.uses(i, uses) }
 	if l.head != l.body { ir.uses(op_last(l.f.blocks[l.head]), uses) }
 	for v in uses { inside[v] = (inside[v] or 0) + 1 }
@@ -356,7 +356,7 @@ fn ov_gathers(l OvLoop, i ir.Inst) bool {
 	x := i.b
 	if i.b == t { x = i.a }
 	if (i.a != t && i.b != t) || i.a == i.b || has(l.values, i.d) || l.written[i.d] != 1 { return false }
-	uses := make([]int, 0)
+	uses := []
 	for k in l.f.blocks[l.body].insts { ir.uses(k, uses) }
 	if len(filter(uses, u => u == i.d)) != 1 { return false }
 	v := ir.VecOp{op: -1}
@@ -475,7 +475,7 @@ fn ov_enter(l OvLoop) {
 	depth := f.blocks[l.head].depth - 1
 	i := ir.reg(l.at)
 	loop := l.head
-	insts := make([]ir.Inst, 0)
+	insts := []
 	if !small_end(f, l.end) {
 		ov_unless(f, insts, depth, ir.Inst{op: ir.IR_BR, sub: ir.CC_GE, d: -1, a: i, b: l.end, x: loop})
 		insts = []
@@ -496,7 +496,7 @@ fn ov_enter(l OvLoop) {
 		ov_unless(f, insts, depth, ir.Inst{op: ir.IR_BR, sub: ir.CC_GT, d: -1, a: ir.reg(r), b: 1 << 62, x: loop})
 		insts = []
 	}
-	places := make([]int, 0)
+	places := []
 	for b in l.bases {
 		if b.inv == 0 {
 			append(places, b.list)
@@ -510,7 +510,7 @@ fn ov_enter(l OvLoop) {
 	}
 	insts = ov_apart(f, l.refs, l.head, insts, places, depth)
 	from := l.at
-	parts := make([][]ir.VecOp, 0)
+	parts := []
 	for r in 0..max(len(l.reds), 1) { append(parts, ov_part(l, r)) }
 	twice := len(l.reds) > 0 && all(parts, ops => ir.only_looks(ops)) && (len(parts) == 1 || !any(l.red_ops, o => o.op == ir.VP_COUNT))
 	for r in 0..max(len(l.reds), 1) {
@@ -568,7 +568,7 @@ fn ov_unless(f ir.Func, insts []ir.Inst, depth int, br ir.Inst) {
 // For each place that is stored to and each other list: they must start at the same element,
 // or 32 bytes apart or more. Lists are apart as a whole; only raw memory of the library is not.
 fn ov_apart(f ir.Func, refs []OvRef, loop int, insts []ir.Inst, places []int, depth int) []ir.Inst {
-	done := make([]int, 0)
+	done := []
 	for s in refs {
 		if !s.store { continue }
 		for r in refs {
