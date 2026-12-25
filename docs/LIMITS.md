@@ -1,6 +1,6 @@
 # Limits you should know
 
-What can be tried on this page is tried on every change by [check_docs.py](../tests/tools/check_docs.py). Times and speeds carry the version or the day they are from.
+What can be tried on this page is tried on every change by [check_docs.lych](../tests/tools/check_docs.lych). Times and speeds carry the version or the day they are from.
 
 ## Systems
 

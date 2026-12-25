@@ -29,7 +29,7 @@ Start from `develop` and open the pull request to it: `feature/NAME`, `perf/NAME
 - **A message:** a case, made with `tests/tools/add_check_case.py`.
 - **The language, or `SPEC.md`:** a measurement. Every model pays for each word of the specification in every session, so say what the change saves in tokens, in failed runs or in time, and on which programs. [docs/trials](docs/trials/README.md) and [docs/tokens](docs/tokens) show how that was done before.
 - **Speed:** the times before and after, taken in turns on a quiet machine.
-- **A document:** short sentences, no advertising, and what does not work beside what does. `python tests/tools/check_docs.py` runs the programs and claims of the pages.
+- **A document:** short sentences, no advertising, and what does not work beside what does. `lychee run tests/tools/check_docs.lych` runs the programs and claims of the pages.
 
 What is missing is listed in [TODO.md](TODO.md). For something large, open an issue first.
 

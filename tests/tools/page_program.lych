@@ -1,0 +1,69 @@
+// A program that a page builds up block by block: a definition replaces the one of the same name,
+// as the page tells the reader.
+import "std/regex"
+
+struct Program {
+	// The top-level items in order, by their first two words.
+	items map[str]str
+	start Regex
+}
+
+fn program_new() !Program {
+	return Program{items: make(map[str]str), start: regex_compile("^(fn|const|struct|enum|test|import|extern)\\s+(\"[^\"]*\"|\\w+)")?}
+}
+
+fn _quotes(line str) int {
+	n := 0
+	for i, c in line { n += int(c == '"' && (i == 0 || line[i - 1] != '\\')) }
+	return n
+}
+
+fn program_add(p Program, code str) ! {
+	name := ""
+	body := make([]str, 0)
+	lead := make([]str, 0)
+	quoted := false
+	for line in split(code, "\n") {
+		var m ?Match = none
+		if !quoted { m = regex_find(p.start, line) }
+		word := ""
+		if x := m {
+			word = x.groups[0]
+			name = word + " " + x.groups[1]
+			body = lead
+			append(body, line)
+			lead = []
+		} else if name == "" {
+			if trim(line) == "" { continue }
+			if !starts_with(line, "//") { fail "code outside of a definition: ${line}" }
+			append(lead, line)
+			continue
+		} else {
+			append(body, line)
+		}
+		quoted = quoted != (_quotes(line) % 2 == 1)
+		if quoted { continue }
+		if line == "}" || contains(["import", "const", "extern"], word) || word != "" && ends_with(line, "}") || word == "" && starts_with(name, "const") {
+			p.items[name] = join(body, "\n")
+			name = ""
+			body = []
+		}
+	}
+	if name != "" { fail "${name} has no end" }
+}
+
+// As a person would order it: imports first, main and the tests last.
+fn program_text(p Program) str {
+	parts := map([0, 1, 2, 3], _ => make([]str, 0))
+	for name, text in p.items {
+		at := 1
+		if starts_with(name, "import") { at = 0 } else if name == "fn main" { at = 2 } else if starts_with(name, "test") { at = 3 }
+		append(parts[at], text)
+	}
+	rest := parts[1]
+	append(rest, parts[2]...)
+	append(rest, parts[3]...)
+	first := join(parts[0], "\n")
+	if first != "" { first += "\n\n" }
+	return first + join(rest, "\n\n") + "\n"
+}

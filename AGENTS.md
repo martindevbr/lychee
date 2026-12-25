@@ -21,7 +21,7 @@ lychee run tests/tools/compare_cli.lych               the commands answer as rec
 python tests/tools/bootstrap.py --suite               the compiler in Lychee builds itself and runs every test
 python tests/tools/record_std_checks.py               after changing line numbers in std/
 python tests/tools/compare_ir.py --record             after changing the code that comes out
-python tests/tools/check_docs.py                      after changing a document, or something that one describes
+lychee run tests/tools/check_docs.lych                after changing a document, or something that one describes
 lychee run tools/repo_map.lych                        after adding, removing or renaming a file, or an item of docs/todo/
 ```
 
