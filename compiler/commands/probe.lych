@@ -276,13 +276,14 @@ fn probe_odd(r ProbeRound, s Stop) str {
 	if starts_with(s.said, "pair: ") { return "" }
 	what := s.key[6..]
 	if starts_with(what, "says no") { return "the message says what it needs" }
-	if starts_with(what, "division by zero") && any(["div", "mod", "rem", "gcd", "ratio"], w => contains(lower(s.subject.name), w)) { return "a division by an argument" }
+	if starts_with(what, "division by zero") && any(["div", "mod", "rem", "gcd", "ratio", "pow", "inv"], w => contains(lower(s.subject.name), w)) { return "a division by an argument" }
 	called := any(r.callers[s.subject.fn_name] or [], n => has(r.reached, n))
 	if ends_with(s.key, "|out") && (called || !s.subject.refuses) { return "an index or a length outside of what it gets" }
 	if ends_with(s.key, "|raw") { return "only with a value that no function makes" }
 	if s.subject.warned && !(s.subject.filled && !contains(s.pre + s.call, "[]") && !contains(s.call, "\"\"")) { return "its comment says what it needs" }
 	if !s.subject.refuses && ends_with(s.key, "|uneven") { return "only with lists of different lengths" }
-	if s.big > 10000 && starts_with(what, "out of memory") { return "only with very large numbers" }
+	// A probed program gets little memory, and lists of 4 MB at most.
+	if starts_with(what, "out of memory") && (s.big >= 20 || len(s.pre + s.call) > 1000) { return "only with a large input" }
 	if s.big > 1000000 && any(["integer overflow", "out of memory", "no end", "length too large", "stack overflow"], w => starts_with(what, w)) { return "only with very large numbers" }
 	if s.subject.sums && starts_with(what, "integer overflow") { return "the result does not fit into an int" }
 	if s.big >= 20 && starts_with(what, "no end") { return "a long way for a large number" }
@@ -291,16 +292,46 @@ fn probe_odd(r ProbeRound, s Stop) str {
 	return ""
 }
 
-// Whether functions that call this one were probed and none of them stops there, but for a doubt of its
-// own: then they give it nothing that does this.
+// Whether no caller that ran leads to the stop. One that stops at the same line is not enough: a parser
+// hands on the same impossible list of tokens from function to function. It counts from where a chain of
+// them starts, a function that is called by nobody else, or only by those that it calls itself.
 fn probe_kept(r ProbeRound, s Stop, stops []Stop) bool {
-	all := r.callers[s.subject.fn_name] or []
-	by := filter(all, n => has(r.reached, n))
 	// A text may be anything, and what can refuse one has no reason to stop.
 	if s.subject.texts && s.subject.refuses { return false }
-	// Of other values the callers know more, except for the one that stands in for the user.
-	if len(by) == 0 { return any(all, n => n != "main") }
-	return !any(stops, x => contains(by, x.subject.fn_name) && probe_place(x.key) == probe_place(s.key) && probe_odd(r, x) == "")
+	chain := [s.subject.fn_name]
+	k := 0
+	while k < len(chain) {
+		by := probe_ran(r, chain[k])
+		k += 1
+		for x in stops {
+			n := x.subject.fn_name
+			if contains(by, n) && !contains(chain, n) && probe_place(x.key) == probe_place(s.key) && probe_odd(r, x) == "" { append(chain, n) }
+		}
+	}
+	return !any(chain, f => probe_starts(r, f))
+}
+
+fn probe_ran(r ProbeRound, name str) []str { return filter(r.callers[name] or [], n => has(r.reached, n)) }
+
+// The functions that ran and lead to this one.
+fn probe_above(r ProbeRound, name str) []str {
+	above := probe_ran(r, name)
+	k := 0
+	while k < len(above) {
+		by := probe_ran(r, above[k])
+		k += 1
+		for n in by {
+			if !contains(above, n) { append(above, n) }
+		}
+	}
+	return above
+}
+
+fn probe_starts(r ProbeRound, name str) bool {
+	above := probe_above(r, name)
+	// Of what it gets the callers know more, except for the one that stands in for the user.
+	if len(above) == 0 { return !any(r.callers[name] or [], n => n != "main") }
+	return all(above, n => contains(probe_above(r, n), name))
 }
 
 // The key without the mark of an odd value.

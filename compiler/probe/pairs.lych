@@ -6,6 +6,8 @@ import "../syntax"
 struct Pair {
 	there Fn
 	back Fn
+	// the argument that is changed
+	at int
 }
 
 fn opposites() [][]str {
@@ -38,13 +40,30 @@ fn pairs(m Maker, fns []Fn) []Pair {
 		if len(a.params) == 0 || is_void(a.ret) || has(m.barred, a.f.name) { continue }
 		for b in fns {
 			if len(b.params) != len(a.params) || has(m.barred, b.f.name) || !undoes(a.name, b.name) { continue }
-			if type_of(m, a.params[0], true) != type_of(m, b.ret, true) || type_of(m, b.params[0], true) != type_of(m, a.ret, true) { continue }
-			rest := (f Fn) => join(map(f.params[1..], p => type_of(m, p, true)), ",")
+			at := place(a, b)
+			if type_of(m, a.params[at], true) != type_of(m, b.ret, true) || type_of(m, b.params[at], true) != type_of(m, a.ret, true) { continue }
+			rest := (f Fn) => join(map(others(f.params, at), p => type_of(m, p, true)), ",")
 			if rest(a) != rest(b) { continue }
-			append(found, Pair{there: a, back: b})
+			append(found, Pair{there: a, back: b, at: at})
 		}
 	}
 	return found
+}
+
+fn others(tys []syntax.Type, at int) []syntax.Type { return append(tys[..at][..], tys[at + 1..]...) }
+
+// The arguments of a call, x at its place among the others.
+fn among(rest []str, at int, x str) str { return join(append(append(rest[..at][..], x), rest[at..]...), ", ") }
+
+// Which argument is changed and changed back: the only one with another name, as in
+// `seal(key, nonce, plain)` and `open(key, nonce, sealed)`, and otherwise the first.
+fn place(a Fn, b Fn) int {
+	other := []
+	for i, x in a.f.params {
+		if x != b.f.params[i] { append(other, i) }
+	}
+	if len(other) == 1 { return other[0] }
+	return 0
 }
 
 // Whether any value of the type is one that the functions must know. A struct may have fields that mean
@@ -66,39 +85,42 @@ fn simple(m Maker, t syntax.Type) bool {
 fn pair_text(m Maker, p Pair, k int) str {
 	a := p.there
 	b := p.back
-	direct := simple(m, a.params[0])
-	rest := values(m, a.params[1..], "\t", 1)
+	at := p.at
+	direct := simple(m, a.params[at])
+	rest := values(m, others(a.params, at), "\t", 1)
 	if rest == "" && len(a.params) > 1 { return "" }
-	first := value(m, a.params[0])
-	if !direct { first = value(m, b.params[0]) }
+	first := value(m, a.params[at])
+	if !direct { first = value(m, b.params[at]) }
 	if first == "" { return "" }
 	args := []
 	shown := []
 	for i in 1..len(a.params) {
-		append(args, ", a${i}")
-		append(shown, ", \${l${i}}")
+		append(args, "a${i}")
+		append(shown, "\${l${i}}")
 	}
-	more := join(args, "")
-	lits := join(shown, "")
+	// The arguments of a call in the made program, and in the text of the test.
+	call := (x str) => among(args, at, x)
+	lit := (x str) => among(shown, at, x)
 	ta := ""
 	tb := ""
 	if a.f.fallible { ta = "?" }
 	if b.f.fallible { tb = "?" }
 	src := []
 	push(src, "fn __pb_call_${k}(t PbTape) ! {\n")
+	there := "${a.name}(${lit("\${l0}")})${ta}"
 	if direct {
 		push(src, "\tx := ${first}\n\tl0 := t.lit\n${rest}")
 	} else {
-		push(src, "\ts := ${first}\n\tl0 := \"x\"\n\tls := t.lit\n${rest}\tx := ${b.alias}(s${more})${tb}\n")
-		push(src, "\tif t.show { t.pre = \"\${t.pre}\\tx := ${b.name}(\${ls}${lits})${tb}\\n\" }\n")
+		push(src, "\ts := ${first}\n\tl0 := \"x\"\n\tls := t.lit\n${rest}\tx := ${b.alias}(${call("s")})${tb}\n")
+		push(src, "\tif t.show { t.pre = \"\${t.pre}\\tx := ${b.name}(${lit("\${ls}")})${tb}\\n\" }\n")
 	}
 	push(src, "\tif x != x { fail \"nan\" }\n\tkept := \"\${x}\"\n")
-	push(src, "\tif t.show { t.lit = \"assert ${b.name}(${a.name}(\${l0}${lits})${ta}${lits})${tb} == \${l0}\" }\n")
-	push(src, "\ty := ${a.alias}(x${more})${ta}\n")
+	push(src, "\tif t.show { t.lit = \"assert ${b.name}(${lit(there)})${tb} == \${l0}\" }\n")
+	push(src, "\ty := ${a.alias}(${call("x")})${ta}\n")
 	if b.f.fallible {
-		push(src, "\tz := ${b.alias}(y${more}) catch e { fail \"pair: ${b.name} refuses what ${a.name} gives: \${e}\" }\n")
+		push(src, "\tz := ${b.alias}(${call("y")}) catch e { fail \"pair: ${b.name} refuses what ${a.name} gives: \${e}\" }\n")
 	} else {
-		push(src, "\tz := ${b.alias}(y${more})\n")
+		push(src, "\tz := ${b.alias}(${call("y")})\n")
 	}
 	push(src, "\tif \"\${z}\" != kept && !(z == x) { fail \"pair: ${b.name}(${a.name}(x)) is not x: \${__pb_short(\"\${z}\")}\" }\n}\n")
 	return str(src)

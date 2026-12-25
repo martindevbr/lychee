@@ -1,4 +1,4 @@
-# 13. Inputs that break a function, found without a test
+# 14. Inputs that break a function, found without a test
 
 **Problem.** Who writes a function writes the tests for the inputs they thought of, and a model does both in one breath, with the same blind spot. A program in Lychee stops with a line when an index, a sum or a missing key goes wrong, but only once somebody meets the input.
 

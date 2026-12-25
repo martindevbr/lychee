@@ -20,7 +20,7 @@ Each part is a file of `docs/research/`; open only the one you need.
 | [10. WebSockets](research/10-websockets.md) | Three shapes were weighed for std/ws |
 | [11. Matrices and equation solvers](research/11-matrices-and-equation-solvers.md) | **Names.** A model that writes Lychee has read far more NumPy and SciPy than any other code of this kind. |
 | [12. Values that refer to each other](research/12-cycles.md) | **State then:** cycles were never freed. |
-| [13. Inputs that break a function](research/13-inputs-that-break-a-function.md) | `lychee probe`, and what it finds of 40 planted mistakes. |
+| [14. Inputs that break a function](research/14-inputs-that-break-a-function.md) | `lychee probe`, and what it finds of 40 planted mistakes. |
 
 ## Sources
 
