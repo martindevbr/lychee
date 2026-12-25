@@ -84,7 +84,7 @@ On Linux the system calls of this mode go to the real system, so programs with f
 
 It does not check the machine code routines for AES, SHA-256, ChaCha20 and matrices (`compiler/x64/crypto_code.lych`): the interpreter runs the versions written in Lychee instead. Nor does it reach `std/os_windows.lych` and `std/tls_windows.lych`, which only a native Windows program runs.
 
-A program whose first line is `// raw memory: LYCHEE_INTERP=check` may use the intrinsics itself, in this mode only. `tests/tools/memory_check.py` uses that to plant one bug at a time and see that each is caught.
+A program whose first line is `// raw memory: LYCHEE_INTERP=check` may use the intrinsics itself, in this mode only. `tests/tools/memory_check.lych` uses that to plant one bug at a time and see that each is caught.
 
 ## How it is built
 

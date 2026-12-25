@@ -20,7 +20,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 |---|---|
 | a library function | its file in `std/` ([FILES.md](FILES.md)), the test of the module in `tests/`, its page in `docs/modules/`, one line in `SPEC.md` when models need it |
 | syntax | `compiler/syntax`: `lexer`, `parser*`, `ast`, `printer*` |
-| a rule of the type checker, a message, a builtin | the file of `compiler/check` for that kind of code; then add a case with `tests/tools/add_check_case.py` |
+| a rule of the type checker, a message, a builtin | the file of `compiler/check` for that kind of code; then add a case with `tests/tools/check_cases.lych` |
 | the code that comes out | `compiler/lower`, `compiler/opt`, `compiler/back`, `compiler/x64`; [BACKEND.md](BACKEND.md) |
 | what a system has or lacks, WebAssembly | `compiler/load/target`, `compiler/lower/missing`, `compiler/wasm`, `std/os_wasm*`; [WASM.md](WASM.md) |
 | Linux on ARM64 | `compiler/arm64`, `std/os_linux_arm64`; [ARM64.md](ARM64.md) |
@@ -80,7 +80,7 @@ In `compiler/` itself stand the programs (`lyc`, the compiler; `stage1`, `playgr
 
 Files that are long on purpose:
 
-- `compiler/check_cases.lych` is a table of erroneous programs and their messages, appended to by a script. Nobody reads it: search it, or run `add_check_case.py`.
+- `compiler/check_cases.lych` is a table of erroneous programs and their messages, appended to by a script. Nobody reads it: search it, or run `check_cases.lych`.
 - `compiler/x64/crypto_code.lych` is written by `tools/gen_stubs.py`.
 - `docs/REFERENCE.md` is one text because `lychee spec full` prints it.
 - Test files and the tools in `tests/tools/` are independent blocks: find the one block by its name. Cutting them would only add programs to compile.

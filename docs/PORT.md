@@ -354,4 +354,4 @@ Every test of `cargo test` has one in Lychee:
 
 ## The interpreter
 
-The interpreter came last. Compared on Linux with the one in Rust, in the checking mode: every suite of `tests/` with `ir_tests` and `lsp_tests` gives the same output, to the letter, in 288 seconds instead of 397; the 55 programs of `memory_check.py` and `constant_time.py`, each with three settings of the optimizer, give the same report but for addresses. In plain mode the suites that need no network give the same output in nine tenths of the time.
+The interpreter came last. Compared on Linux with the one in Rust, in the checking mode: every suite of `tests/` with `ir_tests` and `lsp_tests` gives the same output, to the letter, in 288 seconds instead of 397; the 55 programs of `memory_check.lych` and `constant_time.py`, each with three settings of the optimizer, give the same report but for addresses. In plain mode the suites that need no network give the same output in nine tenths of the time.

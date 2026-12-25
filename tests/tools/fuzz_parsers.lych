@@ -1,0 +1,85 @@
+// Broken input for every parser of the standard library, with each access to memory checked.
+//
+//     lychee run tests/tools/fuzz_parsers.lych [--seed N] [--cases N] [--jobs N] [--only a,b] [--list] [LYCHEE]
+//
+// Runs tests/fuzz/parsers.lych under LYCHEE_INTERP=check, on Linux only: that is where the
+// checking mode has sockets and files. --cases is multiplied by a weight per target, since a case
+// of a small parser takes far less time than one of the database. A target fails when a case
+// stops with a runtime error, touches memory that is not its own, takes too long, or gives a
+// result that cannot be right. The line to run one case again is printed.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/args"
+import "std/fs"
+
+const TARGETS = [
+	"json 4", "rows 4", "form 4", "url 4", "csv 4", "encoding 4", "numbers 4", "template 2", "regex 1", "multipart 4", "request 4", "response 4", "pieces 4", "events 4", "postgres 6",
+	"oauth 2", "mail 4", "ai 6", "net 1", "ws 2", "pem 1", "x509 0.3", "signature 0.1", "hello 4", "records 1", "db 0.5", "compress 1", "zip 1", "xlsx 2", "zones 1", "dates 4", "exact 2",
+]
+
+struct Opts {
+	// Only prints the names, one step of check.json each.
+	list bool
+	seed ?int
+	first ?int
+	cases ?int
+	jobs ?int
+	limit ?int
+	only ?str
+	lychee []str
+}
+
+// One target: how many cases, and with the result its exit code and last lines.
+struct Job { name str  seed int  first int  count int  limit int  lychee str  code int  last str  err str }
+
+fn work(todo chan Job, done chan Job) {
+	for j in todo {
+		_one(j) catch e {
+			j.code = -1
+			j.err = e
+		}
+		send(done, j)
+	}
+}
+
+fn _one(j Job) ! {
+	dir := make_temp_dir()?
+	cmd := [j.lychee, "run", full_path("tests/fuzz/parsers.lych")?, j.name, str(j.seed), str(j.first), str(j.count), dir, full_path("tests/x509.lych")?]
+	r := run(cmd, RunOptions{dir: dir, env: vars({"LYCHEE_INTERP": "check"}), timeout: j.limit * 1000})?
+	delete_tree(dir)?
+	j.code = r.code
+	if r.timed_out { j.err = "time limit\n" }
+	j.last = "none"
+	for l in lines(r.out) { if trim(l) != "" { j.last = trim(l) } }
+	j.err += r.err[max(0, len(r.err) - 6000)..]
+}
+
+fn main() ! {
+	o := args_as[Opts]("fuzz_parsers [--seed N] [--first N] [--cases N] [--jobs N] [--limit SECONDS] [--only NAMES] [--list] [LYCHEE...]")
+	if o.list {
+		for t in TARGETS { println(split(t, " ")[0]) }
+		return
+	}
+	if os_name() != "linux" { fail "fuzz_parsers runs on Linux (or in WSL)" }
+	c := Checks{}
+	todo := make(chan Job)
+	done := make(chan Job)
+	only := split(o.only or "", ",")
+	n := 0
+	for t in TARGETS {
+		w := split(t, " ")
+		if only != [""] && !contains(only, w[0]) { continue }
+		count := max(1, int(float(o.cases or 200) * parse_float(w[1])?))
+		send(todo, Job{name: w[0], seed: o.seed or 1, first: o.first or 0, count: count, limit: o.limit or 600, lychee: tested(first(o.lychee))?})
+		n += 1
+	}
+	if n == 0 || only != [""] && n != len(only) { fail "--only names targets among ${TARGETS}" }
+	close(todo)
+	for i in 0..(o.jobs or 2) { spawn(work, todo, done) }
+	for i in 0..n {
+		j := recv(done)?
+		if j.code == 0 { println("${pad_right(j.name, 10)} ${pad_left(str(j.count), 6)} cases, no failure") }
+		expect(c, j.name, j.code == 0, "exit code ${j.code}, last case ${j.last}\n${j.err}\n  again: lychee run tests/tools/fuzz_parsers.lych --only ${j.name} --seed ${j.seed} --first ${j.last} --cases 1")
+	}
+	finish(c, "parsers")
+}

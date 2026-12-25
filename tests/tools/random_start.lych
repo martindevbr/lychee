@@ -1,0 +1,44 @@
+// Programs that start at the same instant get different random numbers, and so do their threads.
+//
+//     lychee run tests/tools/random_start.lych [--programs 200] [target/release/lychee]
+//
+// Each runs random_numbers.lych. All numbers have to differ. With random_seed they have to be the same.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/args"
+import "std/fs"
+import "std/proc"
+import "std/time"
+
+struct Opts { programs ?int  lychee []str }
+
+fn main() ! {
+	o := args_as[Opts]("random_start [--programs N] [LYCHEE...]")
+	c := Checks{}
+	count := o.programs or 200
+	dir := make_temp_dir()?
+	program := dir + "/main" + exe()
+	must_run([tested(first(o.lychee))?, "build", "tests/tools/random_numbers.lych", "-o", program])?
+	at := unix_ms() + 1500 + 15 * count
+	ps := make([]Proc, 0)
+	for i in 0..count { append(ps, proc_start([program, "at", str(at)], RunOptions{output: "${dir}/${i}.txt"})?) }
+	numbers := make([]int, 0)
+	different := make(map[int]bool)
+	for i, p in ps {
+		expect(c, "program ${i}", (proc_wait(p, 120000) or -1) == 0, "it did not end well")
+		for l in lines(read_file("${dir}/${i}.txt")?) {
+			append(numbers, parse_int(l)?)
+			different[parse_int(l)?] = true
+		}
+	}
+	expect(c, "all differ", len(numbers) == 4 * count && len(different) == len(numbers), "${len(numbers)} numbers, ${len(different)} different")
+	// Each bit is set about as often as not: five times the usual deviation is too much.
+	for bit in 0..58 {
+		n := sum(map(numbers, x => x >> bit & 1))
+		expect(c, "bit ${bit}", abs(n - len(numbers) / 2.0) <= 2.5 * sqrt(len(numbers)), "it is set in ${n} of ${len(numbers)}")
+	}
+	same := map([1, 2, 3, 4, 5], _ => lines(must_run([program, "seed", "7"]) or "")[0])
+	expect(c, "random_seed(7)", all(same, x => x == same[0] && x != ""), "it gives different numbers: ${same}")
+	delete_tree(dir)?
+	finish(c, "random start, ${count} programs at once")
+}

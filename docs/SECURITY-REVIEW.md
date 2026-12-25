@@ -7,9 +7,9 @@ Every check below is a program in this repository that anyone can run again. The
 | What | Tool | Size of the run |
 |---|---|---|
 | Raw memory in the standard library | `LYCHEE_INTERP=check` on every file of `tests/` | all suites, on Linux |
-| The checking mode itself | `tests/tools/memory_check.py` | 28 planted bugs, all caught |
+| The checking mode itself | `tests/tools/memory_check.lych` | 28 planted bugs, all caught |
 | Machine code routines | `tests/tools/stub_bounds.py` | 37 routines, each buffer against a closed page |
-| Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 31 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
+| Parsers | `tests/tools/fuzz_parsers.lych`, `tests/tools/fuzz_tls.py` | 31 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
 | TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
 | Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 181 cases, one rule each |
 | Constant time | `tests/tools/constant_time.py` | 16 uses of secrets, 11 planted leaks |
@@ -198,7 +198,7 @@ Not tested: disks that say a sync is done when it is not.
 | Answers of a hostile provider | 64 MB and 256 parts at most, counts outside of their range left out, control characters taken out of errors; a time limit for the whole, however slowly bytes come |
 | Cut after every byte, in both forms | an error, or the whole answer; no call of a cut answer runs |
 
-The parsers of pieces are the target `ai` of `fuzz_parsers.py`; the checking mode ran `tests/ai.lych` whole and `ai_check.py --check`. No real provider was asked.
+The parsers of pieces are the target `ai` of `fuzz_parsers.lych`; the checking mode ran `tests/ai.lych` whole and `ai_check.py --check`. No real provider was asked.
 
 ## Mail: std/mail
 
@@ -213,7 +213,7 @@ The parsers of pieces are the target `ai` of `fuzz_parsers.py`; the checking mod
 | A connection that broke | the message is tried again by itself only when the server had said nothing about it |
 | DKIM | rsa-sha256; `from` and other headers are named once more than they are there, so that none can be added. The signature is checked before it is used, as for PSS |
 
-None of its files uses raw memory. `mail_check.py --check` ran in the checking mode, and `fuzz_parsers.py` has the target `mail`.
+None of its files uses raw memory. `mail_check.py --check` ran in the checking mode, and `fuzz_parsers.lych` has the target `mail`.
 
 ## Signing in with others: std/oauth
 
