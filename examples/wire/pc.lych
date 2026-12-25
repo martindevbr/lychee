@@ -1,0 +1,18 @@
+// The computer beside the device: its functions, called like any others.
+//   lychee run examples/wire/pc.lych
+
+import "std/proc"
+import "std/wire"
+import "device.lych"
+
+fn main() ! {
+	chip := proc_open([env("LYCHEE") or "lychee", "run", "--target", "esp32c3", "examples/wire/chip.lych"], RunOptions{lines: true})?
+	w := wire_line(chip.out, chip.input, line => println("the device says:", line))
+	device := wire_use[Device](w)?
+
+	println("connected to", device.name()?)
+	device.light(8, true)?
+	device.light(99, true) catch e { println("error:", e) }
+	device.watch(5, 4, r => println("${fmt(r.celsius, 2)} °C"))?
+	close(chip.input)
+}
