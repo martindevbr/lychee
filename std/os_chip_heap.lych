@@ -325,8 +325,10 @@ fn __chip_cyc_walk(s int) int {
 // Before an object of n bytes is made: a search in one go, which takes some milliseconds here, when
 // twice as much is in use as after the last one, or five eighths of the memory. Its table needs up to
 // half of what the objects take; without that much left there is none. The answer is n.
+// The text of an error that will be caught is made on the small stack behind the heap (riscv.aside in the compiler),
+// which has no room for a search and for what it frees: the stack pointer tells.
 fn __cyc_fresh(n int) int {
-	if __cyclic() {
+	if __cyclic() && __sp() & 4294967295 < __hend {
 		used := (__hp - __heap_lists - __heap_free) & 4294967295
 		if used >= max(__cyc_next_at, 16384) { __cyc_now(used) }
 	}

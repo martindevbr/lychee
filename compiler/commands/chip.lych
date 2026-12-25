@@ -70,8 +70,17 @@ fn xtensa_machine(img riscv.Image) chip_sim.XrMachine {
 	return chip_sim.xr_new(img.bytes, img.data_base, img.code_base, start, img.heap_hi - chip_sim.XR_RAM)
 }
 
+// Tells the simulator where the heap is, for a program that catches traps.
+fn watch_report(img riscv.Image, m chip_sim.RvMachine) {
+	if img.aside == 0 { return }
+	m.heap_lo = img.heap_lo
+	m.heap_end = img.heap_hi - img.aside
+	m.aside = img.aside
+}
+
 fn simulated(img riscv.Image, m chip_sim.RvMachine, step fn(chip_sim.RvMachine, int) bool, mode str, limit int, base int, result int) int {
 	m.watch = mode == "pins"
+	watch_report(img, m)
 	while !m.stopped && m.count < limit {
 		step(m, min(2000000, limit - m.count))
 		// A 4 at the end may begin the two bytes that say that the program is over, which are no output:
@@ -88,7 +97,14 @@ fn simulated(img riscv.Image, m chip_sim.RvMachine, step fn(chip_sim.RvMachine, 
 		for p in m.pins { print_err("pin ${p}\n") }
 		m.pins = []
 	}
-	if ends_with(mode, "report") { print_err("${m.count} instructions; RAM used: stack ${base + img.stack - m.low_sp}, globals and heap ${max(m.top + 4 - base - img.stack, img.globals)}\n") }
+	if ends_with(mode, "report") {
+		if m.report > 0 { print_err("report of a trap: ${m.report} of ${img.aside} bytes\n") }
+		print_err("${m.count} instructions; RAM used: stack ${base + img.stack - m.low_sp}, globals and heap ${max(m.top + 4 - base - img.stack, img.globals)}\n")
+	}
+	if m.broken != "" {
+		print_err("simulator: ${m.broken}\n")
+		return 1
+	}
 	if !m.stopped {
 		print_err("simulator: stopped after ${m.count} instructions\n")
 		return 1
