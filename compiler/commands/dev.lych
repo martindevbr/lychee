@@ -20,6 +20,8 @@ struct Built {
 	text str
 	errors str
 	files []str
+	// loaders of programs for the browser that are new
+	screens []str
 	ms int
 }
 
@@ -47,6 +49,8 @@ struct Dev {
 	// a directory of its own: the executables, and where the program says its ports
 	dir str
 	free int
+	// the program is itself one for the browser: its files are served from here
+	still bool
 	// ports that this program has, and where the running version has them
 	fronts map[int]NetListener
 	ports map[int]int
@@ -78,6 +82,7 @@ const DEV_USAGE = "usage: lychee dev [--wait] main.lych [arguments]"
 // How long the program has to end by itself, and to open a port.
 const DEV_STOP_MS = 2000
 const DEV_START_MS = 10000
+const DEV_SECOND_MS = 3000
 
 fn dev_command(o Args) int {
 	if o.rest[0] == "--wait" {
@@ -87,8 +92,8 @@ fn dev_command(o Args) int {
 		}
 		return dev_wait(o.rest[1], o.json)
 	}
-	if o.chip || o.wasm || (o.linux && os_name() != "linux") || o.arm != load.on_arm() {
-		error("lychee dev runs programs for this system")
+	if o.chip || (o.linux && os_name() != "linux") || o.arm != load.on_arm() {
+		error("lychee dev runs programs for this system, and those of std/ui in the browser")
 		return 1
 	}
 	if env("LYCHEE_HOST") == none {
@@ -145,11 +150,12 @@ fn dev_loop(path str, o Args) !int {
 	dir := make_temp_dir()?
 	l := net_listen(0)?
 	free := net_listen(0)?
-	d := Dev{path: path, o: o, args: program_args(o.rest), watch: dev.new(paths.px_join(paths.dir(path), ".")), asks: make(chan dev.Ask), built: make(chan Built), words: make(chan str), dir: dir, free: net_port(free), id: "${unix_time()}", errors: "[]", json: o.json}
+	d := Dev{path: path, o: o, args: program_args(o.rest), watch: dev.new(paths.px_join(paths.dir(path), ".")), asks: make(chan dev.Ask), built: make(chan Built), words: make(chan str), dir: dir, free: net_port(free), id: "${unix_time()}", errors: "[]", json: o.json, still: o.wasm || dev.is_screen(path)}
 	net_stop(free)
-	spawn(dev.listen, l, 0, d.asks)
+	spawn(dev.listen, l, 0, "", d.asks)
 	write_file(dev_note(path), "${net_port(l)}\n")?
 	dev_build(d)
+	if d.still { dev_site(d)? }
 	while !stopping() {
 		gap := 40
 		if d.starting { gap = 3 }
@@ -176,26 +182,49 @@ fn dev_build(d Dev) {
 	}
 	d.building = true
 	d.began = time_ms()
-	spawn(dev_compile, d.path, lyc_job(d.o, load.BUILD + load.DEV).mode, d.built)
+	own := lyc_job(d.o, load.BUILD + load.DEV).mode
+	if d.still { own = -1 }
+	// The file itself comes first, by the name that it was given.
+	key := load.ld_key(d.path)
+	others := filter(dev.screens(d.watch), s => load.ld_key(s) != key)
+	if d.still { others = [d.path] }
+	spawn(dev_compile, d.path, own, others, d.built)
 }
 
-fn dev_compile(path str, mode int, out chan Built) {
+fn dev_compile(path str, mode int, screens []str, out chan Built) {
 	began := time_ms()
-	h := Heard{}
 	b := Built{errors: "[]"}
-	bytes := attempt(() => compile(path, LycJob{mode: mode, heard: h})) catch e {
-		b.text = "${e}\n"
-		b.errors = json_encode([{"msg": e}])
-		none
+	errors := []
+	if mode >= 0 { b.bytes = str(dev_one(path, mode, b, errors)) }
+	for s in screens {
+		made := dev_one(s, load.BUILD + load.WASM, b, errors)
+		wasm := "${s[..len(s) - 5]}.wasm"
+		if len(made) == 0 || (read_file(wasm) or "") == str(made) { continue }
+		write_wasm(made, wasm) catch e {
+			b.text = "${b.text}lychee dev: ${e}\n"
+			continue
+		}
+		append(b.screens, loader_name(wasm))
 	}
-	if made := bytes { b.bytes = str(made) } else if b.text == "" {
-		for x in h.diags { b.text = "${b.text}${syntax.diag_text(x)}\n" }
-		lines := filter(split(syntax.json_lines(h.diags), "\n"), s => s != "")
-		b.errors = "[${join(lines, ",")}]"
-	}
-	b.files = h.files
+	b.errors = "[${join(errors, ",")}]"
 	b.ms = time_ms() - began
 	send(out, b)
+}
+
+// Compiles one program: its bytes, or none of them with its errors in b.
+fn dev_one(path str, mode int, b Built, errors []str) []byte {
+	h := Heard{}
+	var made []byte = []
+	bytes := attempt(() => compile(path, LycJob{mode: mode, heard: h})) catch e {
+		b.text = "${b.text}${e}\n"
+		append(errors, json_encode({"message": e}))
+		none
+	}
+	if x := bytes { made = x }
+	for x in h.diags { b.text = "${b.text}${syntax.diag_text(x)}\n" }
+	append(errors, filter(split(syntax.json_lines(h.diags), "\n"), s => s != "")...)
+	append(b.files, h.files...)
+	return made
 }
 
 fn dev_changed(d Dev, all bool) {
@@ -217,17 +246,17 @@ fn dev_took(d Dev, b Built) {
 		dev_build(d)
 		return
 	}
+	for f in b.screens { dev.wrote(d.watch, f) }
+	if b.text != "" { print_err(b.text) }
+	dev_say(d, b.text, b.errors)
 	if b.bytes == "" {
-		if d.json { print_err(replace(b.text, "\r", "")) } else { print_err(b.text) }
 		if d.run != none { print_err("lychee dev: the last good version goes on\n") }
-		dev_say(d, b.text, b.errors)
+		if b.text == "" { dev_page(d, b) }
 		return
 	}
-	dev_say(d, "", "[]")
 	if d.now != "" && d.run != none && (read_file(d.now) or "") == b.bytes {
-		// Another comment, or a file that is not used: nothing to start.
-		d.version += 1
-		d.serial += 1
+		// Another comment, or only a program for the browser: nothing to start.
+		dev_page(d, b)
 		return
 	}
 	d.count += 1
@@ -242,6 +271,13 @@ fn dev_took(d Dev, b Built) {
 	if d.count > 1 { word = "${word}, starting anew" }
 	print_err("lychee dev: ${word}\n")
 	dev_start(d, exe)
+}
+
+// Open pages load again.
+fn dev_page(d Dev, b Built) {
+	if len(b.screens) > 0 { print_err("lychee dev: ${join(map(b.screens, f => paths.px_base(f)), ", ")} built in ${b.ms} ms\n") }
+	d.version += 1
+	d.serial += 1
 }
 
 fn paths_name(path str) str {
@@ -357,8 +393,20 @@ fn dev_open(d Dev, port int) {
 		return
 	}
 	d.fronts[port] = l
-	spawn(dev.listen, l, port, d.asks)
+	spawn(dev.listen, l, port, "", d.asks)
 	print_err("lychee dev: http://localhost:${port}\n")
+}
+
+// A site without a program of its own: port 8080, or the next one that is free.
+fn dev_site(d Dev) ! {
+	for port in 8080..8100 {
+		l := net_listen(port) catch e { continue }
+		d.fronts[port] = l
+		spawn(dev.listen, l, port, d.path, d.asks)
+		print_err("lychee dev: http://localhost:${port}\n")
+		return
+	}
+	fail "the ports 8080 to 8099 are all taken"
 }
 
 // ---- answering ----
@@ -390,7 +438,9 @@ fn dev_tell(d Dev) {
 	left := []
 	for w in d.wanted {
 		at := d.ports[w.port] or 0
-		if at == 0 && (d.starting || (d.building && d.run == none)) { append(left, w) } else { send(w.reply, at) }
+		// A program may open its second server a moment after the first.
+		soon := d.starting || (d.run != none && now - d.started < DEV_SECOND_MS)
+		if at == 0 && (soon || (d.building && (d.still || d.run == none))) { append(left, w) } else { send(w.reply, at) }
 	}
 	d.wanted = left
 	waiting := []
@@ -404,6 +454,7 @@ fn dev_tell(d Dev) {
 
 fn dev_state(d Dev) str {
 	ports := map(keys(d.ports), p => str(p))
+	if d.still { ports = map(keys(d.fronts), p => str(p)) }
 	code := "null"
 	if c := d.code { code = str(c) }
 	return "{\"ok\":${d.text == ""},\"version\":\"${dev_version(d)}\",\"serial\":${d.serial},\"building\":${!dev_quiet(d)},\"running\":${d.run != none},\"code\":${code},\"ports\":[${join(ports, ",")}],\"errors\":${d.errors},\"text\":${json_encode(d.text)}}"

@@ -58,10 +58,12 @@ fn http_listen(port int) !int {
 	if s == -1 { fail "cannot create socket" }
 	addr := make([]byte, 16)
 	addr[0] = 2
-	addr[2] = byte(port >> 8)
-	addr[3] = byte(port)
+	own := __dev_takes(port, false)
+	addr[2] = byte(own >> 8)
+	addr[3] = byte(own)
 	if !__os_bind(s, __net_interface(addr)) { fail "cannot bind port ${port}" }
 	if !__os_listen(s) { fail "cannot listen on port ${port}" }
+	__dev_says(port, s, false)
 	return s
 }
 

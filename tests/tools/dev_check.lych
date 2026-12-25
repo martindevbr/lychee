@@ -32,7 +32,9 @@ fn main() ! {
 	web_serve(0, answer, web_setup()?)?
 }
 
-fn second() { http_serve(http_open(\"127.0.0.1\", OTHER) or 0, say) catch e { eprintln(e) } }
+fn second() { other() catch e { eprintln(e) } }
+
+fn other() ! { http_serve(http_open(\"127.0.0.1\", OTHER)?, say)? }
 "
 
 struct State { ok bool  ports []int  text str  version str  errors []Place }
@@ -127,6 +129,16 @@ fn main() ! {
 	write_file(words, "${head}const WORD = \"last\"\n")?
 	assert waited(lychee, site)?.code == 0 && contains(http_get(url)?.body, "<h1>last</h1>")
 	assert contains(http_get("${url}/bad")?.body, "trap: index out of bounds at ")
+
+	// A program for the browser beside it.
+	page_file := path_join(dir, "page.lych")
+	write_file(page_file, "import \"std/ui\"\n\nfn main() { mount(\"#app\", () => html(\"<b>hello</b>\")) }\n")?
+	sleep(1000)
+	assert waited(lychee, site)?.code == 0
+	assert file_exists(path_join(dir, "page.wasm")) && contains(read_file(path_join(dir, "page.js"))?, "WebAssembly")
+	write_file(page_file, "import \"std/ui\"\n\nfn main() { mount(\"#app\", () => html(\"<b>hello\")) }\n")?
+	bad = waited(lychee, site)?
+	assert bad.code == 1 && contains(bad.out, "page.lych") && contains(http_get(url)?.body, "<h1>last</h1>")
 	proc_stop(p.proc, 5000)
 	delete_tree(dir) catch e { }
 	println("lychee dev: all good")

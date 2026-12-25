@@ -31,14 +31,15 @@ struct Head {
 	lines []str
 }
 
-// Takes the connections of a port.
-fn listen(l NetListener, port int, asks chan Ask) {
+// Takes the connections of a port. With `pages`, a file of a directory, there is no program behind it: the
+// files beside that one are the site (files.lych).
+fn listen(l NetListener, port int, pages str, asks chan Ask) {
 	while true {
 		c := net_accept(l) catch e {
 			send(asks, Lost(port, e))
 			return
 		}
-		spawn(serve, c, port, asks)
+		spawn(serve, c, port, pages, asks)
 	}
 }
 
@@ -79,13 +80,13 @@ fn number(path str, name str) int {
 	return parse_int(split(path[at + len(name) + 1..], "&")[0]) or -1
 }
 
-fn serve(c NetConn, port int, asks chan Ask) {
+fn serve(c NetConn, port int, pages str, asks chan Ask) {
 	// The other side went away, which happens all the time, or what it sent is no HTTP.
-	one(c, port, asks) catch e { }
+	one(c, port, pages, asks) catch e { }
 	net_close(c)
 }
 
-fn one(c NetConn, port int, asks chan Ask) ! {
+fn one(c NetConn, port int, pages str, asks chan Ask) ! {
 	h := head(c)? or Head{}
 	words := split(h.first, " ")
 	if len(words) < 3 { return }
@@ -99,6 +100,10 @@ fn one(c NetConn, port int, asks chan Ask) ! {
 		reply := make(chan str)
 		if contains(path, "built=") { send(asks, Built(reply)) } else { send(asks, News(number(path, "after"), reply)) }
 		answer(c, "200 OK", "application/json", recv(reply)?)?
+		return
+	}
+	if pages != "" {
+		file_of(c, h, words[0], file, pages, port, asks)?
 		return
 	}
 	if port == 0 {
@@ -211,7 +216,7 @@ fn passed(c NetConn, to NetConn, asked Head, back Head, asks chan Ask) ! {
 	append(lines, "Connection: close")
 	// Only what the browser opens as a page: a piece of HTML that a script asks for stays as it is, and so
 	// does everything for curl.
-	page := contains(["document", "iframe"], field(asked, "sec-fetch-dest")) && starts_with(lower(field(back, "content-type")), "text/html") && field(back, "content-encoding") == ""
+	page := opened(asked) && starts_with(lower(field(back, "content-type")), "text/html") && field(back, "content-encoding") == ""
 	if page && !starts_with(asked.first, "HEAD ") && len(words) > 1 && !contains(["204", "304"], words[1]) {
 		lines = without(Head{lines: lines}, ["content-length", "transfer-encoding", "etag", "last-modified"])
 		version := make(chan str)
@@ -225,6 +230,8 @@ fn passed(c NetConn, to NetConn, asked Head, back Head, asks chan Ask) ! {
 	net_write(c, "${back.first}\r\n${join(lines, "\r\n")}\r\n\r\n")?
 	rest(to, c)?
 }
+
+fn opened(asked Head) bool { return contains(["document", "iframe"], field(asked, "sec-fetch-dest")) }
 
 fn script(version str) str {
 	return "<script src=\"${SCRIPT}?v=${version}\"></script>\n"
