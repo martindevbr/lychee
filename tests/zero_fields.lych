@@ -1,0 +1,41 @@
+// Fields that a struct literal leaves out: zero, empty or none, also those that are structs of such fields.
+
+struct Look {
+	color str
+	size int
+	tags []str
+	more map[str]int
+	parent ?int
+	scale float
+	key byte
+	bold bool
+}
+
+struct Pair {
+	a Look
+	b Look
+}
+
+struct Box[T] {
+	v T
+	inside Look
+}
+
+struct Form {
+	title str
+	look Look
+	pair Pair
+	box Box[int]
+}
+
+test "a field that is a struct may be left out" {
+	f := Form{title: "x"}
+	assert f.look == Look{} && f.pair == Pair{} && f.box == Box[int]{}
+	assert "${f.look}" == "Look{color: \"\", size: 0, tags: [], more: {}, parent: none, scale: 0.0, key: 0, bold: false}"
+	f.look.size = 4
+	append(f.pair.a.tags, "q")
+	f.pair.b.more["k"] = 1
+	assert f.pair.b.tags == [] && len(f.pair.a.more) == 0 && f.box.inside.size == 0
+	assert Form{}.look.size == 0
+	assert Box[Pair]{}.v.b.color == ""
+}

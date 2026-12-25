@@ -98,3 +98,17 @@ test "doc takes the comment right above" {
 	assert server.do_text([path])? == "// Twice n.\nfn twice(n int) int\n\nstruct P {\n\t// left\n\ta int\n\tb int\n}\n"
 	delete_file(path)?
 }
+
+test "fmt of a directory leaves out target and names with a dot" {
+	dir := "target/fmt-dirs"
+	for d in ["", "/target", "/.git", "/in", "/in/target"] {
+		make_dir(dir + d) catch e { }
+		write_file("${dir}${d}/a.lych", "fn main() { }\n")?
+	}
+	files := []
+	commands.fm_files(dir, 0, files)?
+	assert map(files, f => replace(f, "\\", "/")) == ["${dir}/a.lych", "${dir}/in/a.lych"]
+	files = []
+	commands.fm_files("${dir}/target", 0, files)?
+	assert map(files, f => replace(f, "\\", "/")) == ["${dir}/target/a.lych"]
+}
