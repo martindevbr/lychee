@@ -393,7 +393,8 @@ fn __http_worker(w HttpWorker) {
 		}
 	}
 	spare := max(4 * cpus(), 64)
-	while !__http_over(w.ctl) {
+	// Connections that wait to be accepted when the server is to end are still served.
+	while !__http_over(w.ctl) || w.first != 0 || __os_input(w.server) {
 		flush()
 		c := w.first - 1
 		w.first = 0
@@ -401,7 +402,8 @@ fn __http_worker(w HttpWorker) {
 			c = __os_accept(w.server)
 			if c == -1 {
 				// At the end of the server, or when it rests.
-				if __http_over(w.ctl) || __http_too_many(w) { break }
+				if __http_over(w.ctl) { continue }
+				if __http_too_many(w) { break }
 				// A new worker waits in the place of one whose requests were large.
 				if __http_heavy(w, 0) && __http_spawn(w) { break }
 				continue
@@ -428,7 +430,7 @@ fn __http_worker(w HttpWorker) {
 			st := __http_go(cn, w, state)
 			if cn.up != 0 { __http_upgrade(cn, w) }
 			if st == 2 { __http_linger(cn) }
-			if st < 0 || st == 2 || !__http_room(cn) || __http_over(w.ctl) { break }
+			if st < 0 || st == 2 || !__http_room(cn) || (__http_over(w.ctl) && __http_done(cn)) { break }
 			cn.idle = cn.end == cn.start || cn.load != none
 			n := __http_recv(cn, cn.buf + cn.end, cn.cap - cn.end, false)
 			if n == -4 { continue }
@@ -454,4 +456,9 @@ fn __http_worker(w HttpWorker) {
 	__sfree(w.here)
 	__xadd(w.ctl, -1)
 	__http_ended()
+}
+
+// Whether a connection of a server that is to end has nothing more to answer. Uploads end where they are.
+fn __http_done(cn HttpServerConn) bool {
+	return cn.load != none || (cn.end == cn.start && !__http_left(cn) && !__os_input(cn.fd))
 }

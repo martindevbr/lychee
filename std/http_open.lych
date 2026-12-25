@@ -266,7 +266,8 @@ fn __http_wake(w HttpWorker) {
 	for k in 0..__ld(w.ctl + 24) {
 		slot := w.ctl + 32 + k * 16
 		c := __ld(slot)
-		if c > 0 && __cas(slot, c, -1) == c {
+		// A request that has arrived is answered; the worker is about to read it.
+		if c > 0 && !__os_input(c) && __cas(slot, c, -1) == c {
 			__os_shutdown_both(c)
 			__os_sock_close(c)
 			__set_shared(slot, -2)
