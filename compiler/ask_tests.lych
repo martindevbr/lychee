@@ -91,6 +91,15 @@ test "new, deleted, imports, files" {
 	assert ends_with(s, "}\n\ntest \"two\" { assert two() == 2 }\n")
 	s = after("@file mem/shop.lych\nimport \"std/time\"\nimport \"std/fs\"\n")?
 	assert s == replace(SHOP, "import \"std/fs\"\n", "import \"std/fs\"\nimport \"std/time\"\n")
+	// A file that the request names keeps to itself; without one, the name decides.
+	p := project(SHOP)
+	k := ask.add_file(p, "mem/other.lych", "fn half(n int) int { return n }\n")
+	p.files[k].new = true
+	ask.apply(p, ask.parse_request("@file mem/other.lych\nfn total() int { return 0 }\n@file mem/shop.lych\nfn main() { }\n")?)?
+	assert contains(p.files[k].text, "fn half(n int) int { return n }\n\nfn total() int") && contains(p.files[0].text, "n := 0")
+	assert contains(error_of(ask.apply(p, ask.parse_request("fn half() { }\n")?)) or "", "half is in mem/money.lych, mem/other.lych")
+	assert contains(why("@file mem/shop.lych\nfn cash() { }"), "has cash from mem/money.lych: write @file mem/money.lych")
+	assert contains(after("fn main() { }\nfn cash(n int) str { return \"\" }")?, "fn main() { }\n\ntest")
 	s = after("@delete total\n")?
 	assert !contains(s, "What a list") && contains(s, "price int }\n\nfn main()")
 	assert contains(why("fn totl() { }"), "totl is new: write @file PATH before it; did you mean total?")
