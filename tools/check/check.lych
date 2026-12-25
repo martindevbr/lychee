@@ -67,6 +67,10 @@ fn _changed(root str, project Project, tree str, since str) ![]str {
 	return out
 }
 
+fn maybe_changed(root str, project Project, tree str) ?[]str {
+	return _changed(root, project, tree, "") catch e { return none }
+}
+
 fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str, only bool, since str) !Run {
 	root := slashes(_git(".", ["rev-parse", "--show-toplevel"], "")?)
 	project := load_project("${root}/check.json")?
@@ -95,9 +99,12 @@ fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str, 
 		key = sha256_hex(join(b.cmd, " ") + _git(root, cmd, "")?)[..20]
 	}
 	var changed ?[]str = none
-	if only { changed = _changed(root, project, tree, since)? }
+	if only { changed = _changed(root, project, tree, since)? } else if len(what) > 0 && project.base != none {
+		// Only to say what the names leave out: without a base, as in a CI, nothing is said.
+		if c := maybe_changed(root, project, tree) { changed = c }
+	}
 	copy_file("${root}/check.json", "${dir}/project.json")?
-	run := Run{id: str(id), root: root, tree: tree, key: key, systems: systems, what: what, started: unix_time(), fresh: fresh, part: part, touched: changed}
+	run := Run{id: str(id), root: root, tree: tree, key: key, systems: systems, what: what, started: unix_time(), fresh: fresh, part: part, touched: changed, only: only}
 	write_file("${dir}/run.json", json_encode(run))?
 	s.detach([exe_path(), "_run", str(id), home])?
 	return run
@@ -106,7 +113,7 @@ fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str, 
 // A word to whoever starts many tasks while others wait. How many there are is known from the last
 // run in the same directory.
 fn _warn(s Sys, home str, run Run) {
-	if run.touched != none { return }
+	if run.only or false { return }
 	project := read_json("${home}/runs/${run.id}/project.json", Project{})
 	count := 0
 	for x in run.systems {

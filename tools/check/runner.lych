@@ -295,13 +295,17 @@ fn _tasks(d Side, lacking []str) ![]Task {
 // else to do. The report names each.
 const LONG = 30
 
-// The tasks that a change is about, with those that were named besides. What is left for later goes
-// into `long`, and the files that no task names into `untold`.
-fn _touched(d Side, all []Task, changed []str, long []str, untold []str) ![]Task {
+// The tasks to run when the files are known that a change touches: with `only` those about it, and in
+// any case those that were named. What is worth a word goes into the plan.
+fn _touched(d Side, all []Task, changed []str, p Plan) ![]Task {
 	files := load_files("${d.dir}/files.txt", "${d.local}/tree", d.project.follow or [])?
 	files.loose = true
 	slow := slow_on(d.project.slow or make(map[str]int), d.s.name)
+	only := d.run.only or false
 	told := make(map[str]bool)
+	long := make([]str, 0)
+	added := make([]str, 0)
+	missed := make([]str, 0)
 	out := make([]Task, 0)
 	for t in all {
 		hit := touched(files, t, changed)
@@ -311,12 +315,24 @@ fn _touched(d Side, all []Task, changed []str, long []str, untold []str) ![]Task
 			continue
 		}
 		if len(hit) == 0 || t.named { continue }
-		p := d.past[t.name] or Past{}
-		secs := (p.best or p.ms) / 1000
-		if p.ms == 0 { secs = slow[t.name] or 0 }
+		if !only {
+			if t.always {
+				append(out, t)
+				append(added, t.name)
+			} else {
+				append(missed, t.name)
+			}
+			continue
+		}
+		past := d.past[t.name] or Past{}
+		secs := (past.best or past.ms) / 1000
+		if past.ms == 0 { secs = slow[t.name] or 0 }
 		if secs > LONG { append(long, t.name) } else { append(out, t) }
 	}
-	for c in changed { if !has(told, c) { append(untold, c) } }
+	p.long = long
+	p.added = added
+	p.missed = missed
+	if only { p.untold = filter(changed, c => !has(told, c)) }
 	return out
 }
 
@@ -325,9 +341,8 @@ fn _work(d Side) ! {
 	all := _tasks(d, lacking)?
 	everything := len(d.run.what) == 0 || contains(d.run.what, "all")
 	named := filter(all, t => chosen(t.name, d.run.what) && !(everything && t.named))
-	long := make([]str, 0)
-	untold := make([]str, 0)
-	if changed := d.run.touched { named = _touched(d, all, changed, long, untold)? }
+	p := Plan{}
+	if changed := d.run.touched { if !everything || (d.run.only or false) { named = _touched(d, all, changed, p)? } }
 	mine := part_of(named, d.run.part or "1/1", slow_on(d.project.slow or make(map[str]int), d.s.name))?
 	// After a runner that died, the rest.
 	done := make([]str, 0)
@@ -343,7 +358,12 @@ fn _work(d Side) ! {
 	for t in all { now[t.name] = true }
 	gone := filter(before, n => !has(now, n))
 	put_file(known, json_encode(keys(now)), false, 1000)
-	plan := json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !any(named, n => n.name == t.name)), t => t.name), work: work, gone: gone, long: long, untold: untold, lacking: filter(lacking, n => chosen(n, d.run.what))})
+	p.tasks = map(mine, t => t.name)
+	p.left_out = map(filter(all, t => !any(named, n => n.name == t.name)), t => t.name)
+	p.work = work
+	p.gone = gone
+	p.lacking = filter(lacking, n => chosen(n, d.run.what))
+	plan := json_encode(p)
 	if !put_file("${d.dir}/plan-${d.s.name}.json", plan, false, 10000) { fail "cannot write the plan" }
 	if b := d.project.build {
 		_build(d, b) catch e {

@@ -284,7 +284,9 @@ test "signs of chance are looked for where they mean something" {
 
 test "what is not known counts as large" {
 	t := Task{name: "t"}
-	assert need_of(t, Past{}, 600).mem == 2500
+	assert need_of(t, Past{}, 0).mem == 2500
+	// What the project file says was measured.
+	assert need_of(t, Past{}, 600).mem == 600 && need_of(Task{name: "t", mem: 300}, Past{}, 0).mem == 300
 	assert need_of(t, Past{mem: 100, ms: 5, load: 100}, 0).mem == 175
 	assert need_of(t, Past{mem: 100, ms: 5, load: 100}, 600).mem == 600
 	assert need_of(t, Past{mem: 1000, ms: 5, load: 100}, 600).mem == 1300

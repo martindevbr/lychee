@@ -27,9 +27,10 @@ struct Run {
 	fresh ?bool
 	// "2/4": of four parts of the tasks, which other machines share out, the second.
 	part ?str
-	// The files that differ from the branch that the change started from, when only the tasks of
-	// those are asked for.
+	// The files that differ from the branch that the change started from, where that is known, and
+	// whether only the tasks about those are asked for.
 	touched ?[]str
+	only ?bool
 }
 
 struct Plan {
@@ -42,6 +43,9 @@ struct Plan {
 	// With --touched: tasks of the change that take too long for it, and files that no task names.
 	long ?[]str
 	untold ?[]str
+	// When tasks were named: others about the change, those that ran all the same and those that did not.
+	added ?[]str
+	missed ?[]str
 	// Seconds of work, as far as they are known.
 	work int
 }

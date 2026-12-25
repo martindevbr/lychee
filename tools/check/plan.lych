@@ -90,6 +90,8 @@ struct Step {
 	reads ?[]str
 	// Files, written as in `reads`, whose change makes `--touched` choose the task.
 	touch ?[]str
+	// Chosen for such a change also when only others were named: for what is short and easily forgotten.
+	always ?bool
 	// Commands that make what `cmd` runs, in {made}, for which files of `reads` they speak, and
 	// texts in what they print, or after "file: " in the file of the task, that say that the result is not decided by the files alone.
 	// Those files are gone when `cmd` runs.
@@ -126,6 +128,7 @@ struct Task {
 	file str
 	reads ?[]str
 	touch []str
+	always bool
 	make [][]str
 	make_env []str
 	covers []str
@@ -266,6 +269,7 @@ fn _task(st Step, words map[str]str, cmd []str, sets map[str][]str) Task {
 	t.what = [t.file, st.dir or "", str(st.cmd), str(st.make), str(st.env), str(st.must), str(st.never)]
 	if r := st.reads { t.reads = _fill_all(_with_sets(r, sets), words) }
 	t.touch = _fill_all(_with_sets(st.touch or [], sets), words)
+	t.always = st.always or false
 	t.make = map(st.make or [], c => _fill_all(c, words))
 	t.make_env = _fill_all(st.make_env or [], words)
 	t.covers = _fill_all(_with_sets(st.covers or [], sets), words)
