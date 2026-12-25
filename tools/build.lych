@@ -1,0 +1,175 @@
+// Builds the compiler, which is written in Lychee, from a compiler.
+//
+//     lychee run tools/build.lych                  for this system, to target/release/lychee
+//     lychee run tools/build.lych --target linux   for the other one, from here (or windows, or both)
+//     lychee run tools/build.lych --seed PATH      starts from this lychee
+//
+// The seed is a lychee that exists already. It has the library of its own time inside, and the
+// compiler may use a newer one, so it builds only compiler/stage1.lych, a small part of the
+// compiler that carries the library of this tree. That builds compiler/lyc.lych, the result
+// builds it again, and again, until two builds in a row are the same file: that one was written
+// by itself, and nothing of the seed is left in it but its trust. Without --seed these are tried
+// in order: $LYCHEE_SEED, `lychee` on the PATH, and target/release/lychee. A seed that cannot
+// build the first stage, because it is older than something that part uses, is passed over.
+//
+//     --quick      one build by target/release/lychee, for work on the compiler: a second or two
+//                  in place of ten. The result has your change, but was not itself written by it:
+//                  the next one is, and before a commit the build without --quick proves the rest
+//     --download   also try the release pinned in tools/seed.json, whose archive must have the
+//                  SHA-256 written there. Nothing is downloaded without this option
+//     --out PATH   somewhere else than target/release/lychee
+//     --keep       leave the steps in target/build
+import "kit.lych"
+import "std/args"
+import "std/fs"
+import "std/hash"
+import "std/http"
+import "std/json"
+import "std/zip"
+
+const WORK = "target/build"
+const RELEASE = "target/release"
+
+struct Opts {
+	seed ?str
+	target ?str
+	out ?str
+	quick bool
+	download bool
+	keep bool
+}
+
+struct Asset { file str  sha256 str }
+struct Pin { version str  url str  assets map[str]Asset }
+
+fn name(target str) str { return if_windows(target, "lychee.exe", "lychee") }
+
+fn digest(path str) !str { return sha256_hex(read_file(path)?) }
+
+// Why `compiler` cannot build `source`, or none. The first stage has no commands.
+fn build(compiler str, target str, out str, source str, std str) ?str {
+	// What changes the output of a build has no place here.
+	vars := {"LYCHEE_OPT": "", "LYCHEE_OVF": "", "LYCHEE_STD": std, "LYCHEE_IR": "", "LYCHEE_IR_ONLY": ""}
+	words := [compiler, "build", "--target", target, source, "-o", out]
+	if starts_with(path_name(compiler), "stage1") { words = [compiler, target, source, out] }
+	started := time_ms()
+	r := run_within(1200, words, RunOptions{env: vars}) catch e { return e }
+	if r.code != 0 || !file_exists(out) {
+		said := lines(trim(r.err + r.out))
+		return join(said[..min(3, len(said))], "\n")
+	}
+	data := read_file(out) catch e { return e }
+	println("  ${path_name(out)}, ${sha256_hex(data)[..16]}, ${len(data)} bytes, ${fmt(float(time_ms() - started) / 1000, 1)} s")
+	return none
+}
+
+// The pinned release, unpacked to target/build.
+fn download() !str {
+	pin := json_decode[Pin](read_file("tools/seed.json")?)?
+	asset := pin.assets[os_name()] or fail "tools/seed.json has no release for ${os_name()}"
+	// The variable is for tests against a server on this machine; the sum is checked all the same.
+	base := env("LYCHEE_RELEASE_URL") or replace(pin.url, "{version}", pin.version)
+	url := base + "/" + asset.file
+	println("downloading", url)
+	r := http_get(url)?
+	if r.status != 200 { fail "${url}: status ${r.status}" }
+	if sha256_hex(r.body) != lower(asset.sha256) { fail "${url} does not have the SHA-256 of tools/seed.json: ${sha256_hex(r.body)}" }
+	out := "${WORK}/seed-${name(os_name())}"
+	if ends_with(asset.file, ".zip") {
+		write_file(out, zip_read(zip_from(r.body)?, name(os_name()))?)?
+	} else {
+		write_file("${WORK}/seed.tar.gz", r.body)?
+		must_run(["tar", "-xzf", "${WORK}/seed.tar.gz", "-C", WORK, name(os_name())])?
+		move_file("${WORK}/${name(os_name())}", out)?
+	}
+	chmod(out, 493)?
+	return out
+}
+
+// Builds the compiler until it is written by itself. Its path, or none when the seed is too old.
+fn fixed_point(seed str) !?str {
+	println("seed:", seed)
+	compiler := WORK + "/stage1" + exe()
+	if why := build(seed, os_name(), compiler, "compiler/stage1.lych", "") {
+		println("  it cannot build the first stage:", why)
+		return none
+	}
+	before := ""
+	for k in 1..5 {
+		out := "${WORK}/lyc${k}${exe()}"
+		if why := build(compiler, os_name(), out, "compiler/lyc.lych", "") { fail "${path_name(compiler)} cannot build the compiler: ${why}" }
+		now := digest(out)?
+		if now == before {
+			println("lyc${k - 1} and lyc${k} are the same file")
+			return out
+		}
+		before = now
+		compiler = out
+	}
+	fail "the compiler does not come out the same twice in a row; the steps are in ${WORK}"
+}
+
+// Puts an executable in its place. What is there is taken away first and not written over: it may
+// be running, and on Windows such a file cannot be removed, but it can be renamed.
+fn install(built str, out str) ! {
+	make_dir(path_parent(out))?
+	old := out + ".old"
+	if file_exists(old) { delete_file(old) catch e { old += ".${unix_time()}" } }
+	if file_exists(out) { move_file(out, old)? }
+	copy_file(built, out)?
+	chmod(out, 493)?
+	if file_exists(old) { delete_file(old) catch e { println("note: ${path_name(out)} is still running; its file is now ${old}") } }
+	println("written", out)
+}
+
+fn seeds(o Opts) ![]str {
+	if s := o.seed { return [s] }
+	out := make([]str, 0)
+	for path in [env("LYCHEE_SEED") or "", "lychee", RELEASE + "/" + name(os_name())] {
+		if path != "" && error_of(run_within(60, [path, "version"], RunOptions{})) == none { append(out, path) }
+	}
+	return out
+}
+
+fn compiler_of(o Opts) !str {
+	for seed in seeds(o)? {
+		if c := fixed_point(seed)? { return c }
+	}
+	if o.download {
+		if c := fixed_point(download()?)? { return c }
+		fail "the pinned release cannot build the compiler"
+	}
+	fail "no lychee here can build the compiler. Install one (docs/INSTALL.md) and give it with --seed, or see --download"
+}
+
+fn main() ! {
+	o := args_as[Opts]("build [--seed PATH] [--target windows|linux|both] [--out PATH] [--quick] [--download] [--keep]")
+	target := o.target or os_name()
+	targets := [target]
+	if target == "both" { targets = ["windows", "linux"] }
+	for t in targets {
+		if t != "windows" && t != "linux" { fail "--target is windows, linux or both" }
+	}
+	if len(targets) > 1 && o.out != none { fail "--out takes one target" }
+	if is_dir(WORK) { delete_tree(WORK)? }
+	make_dir(WORK)?
+	compiler := ""
+	if !o.quick { compiler = compiler_of(o)? }
+	for t in targets {
+		built := compiler
+		if o.quick {
+			built = "${WORK}/quick-${name(t)}"
+			// With the library of this tree; a compiler from before a new module does not know its
+			// name, and uses the library that it has inside.
+			one := o.seed or RELEASE + "/" + name(os_name())
+			if build(one, t, built, "compiler/lyc.lych", "std") != none {
+				if why := build(one, t, built, "compiler/lyc.lych", "") { fail "--quick needs a compiler that understands this one; build without it: ${why}" }
+			}
+		} else if t != os_name() {
+			built = "${WORK}/for-${name(t)}"
+			if why := build(compiler, t, built, "compiler/lyc.lych", "") { fail "cannot build for ${t}: ${why}" }
+		}
+		install(built, o.out or RELEASE + "/" + name(t))?
+	}
+	if !o.quick && !o.keep { delete_tree(WORK)? }
+}

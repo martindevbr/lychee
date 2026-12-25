@@ -1,0 +1,29 @@
+fn heavy(n int) int {
+	s := 0
+	for i in 0..n {
+		s = (s ^ (i * 7)) % 1000003
+	}
+	return s
+}
+
+fn light(n int) int {
+	s := 0
+	for i in 0..n {
+		s = (s ^ (i * 3)) % 1000003
+	}
+	return s
+}
+
+fn often(n int) int { return heavy(2 * n) }
+
+fn seldom(n int) int { return heavy(n) }
+
+fn main() {
+	t := 0
+	for r in 0..20 {
+		t += often(3000000)
+		t += seldom(3000000)
+		t += light(3000000)
+	}
+	println("sum ${t} ${len(args())}")
+}

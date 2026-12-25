@@ -1,0 +1,291 @@
+// Runs what the documents say: lychee run tests/tools/check_docs.lych [target/release/lychee]
+//
+// 1. The programs of README.md and docs/TOUR.md. All definitions of a page are one program, in
+//    which a later one replaces an earlier one of the same name; statements that stand alone are
+//    compiled as the body of a function. A comment before a block marks what is no plain code:
+//
+//     <!-- text -->                     not Lychee
+//     <!-- given: s str, xs []int -->   statements that use these variables
+//     <!-- program -->                  a program of its own, demo.lych
+//     <!-- error -->                    the same, and it must not compile
+//     <!-- output -->                   what `lychee check` says about the block before it
+//     <!-- output of: lychee test demo.lych -->      what a command prints for it
+//     <!-- output after: A => B -->     what `check` says of the page's program with B in place of A
+//
+// 2. tests/recorded/claims.json: a sentence of a page, and a program that shows it to be true. It
+//    `passes` (its tests too; without a test it is the body of one), is `refused` by the compiler,
+//    or `stops` with exit code 2 (without `main` it is the body of one). When the program gives
+//    another answer, the page is behind; when the sentence is gone, its claim goes too.
+//    MESSAGES: the same for the messages of the compiler that the skill explains.
+// 3. SIZES: numbers on a page that the compiler can give, within 10%, and tokens, within 100.
+//    SAME: numbers that a page repeats from another place.
+// 4. The pages of docs/modules/ name every public function of their module.
+// 5. Links between the documents, and their `#sections`, lead somewhere.
+import "../../tools/kit.lych"
+import "checks.lych"
+import "page_program.lych"
+import "std/fs"
+import "std/json"
+import "std/regex"
+import "tokens.lych"
+
+const HOME = "site/templates/home.html"
+const LIMITS = "docs/LIMITS.md"
+const START = "SKILLS/lychee/SKILL.md"
+const BUGS = "SKILLS/lychee/debugging.md"
+
+struct Claim { page str  words str  is str  code str }
+
+// A number on a page: the page, what stands around it, the target, the program (or a page, for its
+// tokens).
+const SIZES = [
+	["docs/MEASUREMENTS.md", "Hello world executable, Windows \\| ([\\d,]+) bytes", "windows", "docs/bench/hello.lych"],
+	["docs/LINUX.md", "A hello world is about ([\\d.]+) KB", "linux", "docs/bench/hello.lych"],
+	["docs/WASM.md", "`docs/bench/hello.lych` \\| ([\\d,]+) \\|", "wasm", "docs/bench/hello.lych"],
+	["docs/WASM.md", "`docs/bench/trees.lych` \\| ([\\d,]+) \\|", "wasm", "docs/bench/trees.lych"],
+	["docs/WASM.md", "`docs/bench/words.lych` \\| ([\\d,]+) \\|", "wasm", "docs/bench/words.lych"],
+	["docs/WASM.md", "with the library as text \\| ([\\d,]+) \\|", "wasm", "compiler/playground.lych"],
+	["docs/WASM.md", "`docs/bench/hello.lych` \\| [\\d,]+ \\| [\\d,]+ \\| ([\\d,]+) \\|", "windows", "docs/bench/hello.lych"],
+	["docs/WASM.md", "`docs/bench/words.lych` \\| [\\d,]+ \\| [\\d,]+ \\| ([\\d,]+) \\|", "windows", "docs/bench/words.lych"],
+	["docs/EMBEDDED.md", "`examples/hello.lych` \\| ([\\d,]+) \\|", "esp32c3", "examples/hello.lych"],
+	["docs/EMBEDDED.md", "`examples/chip/console.lych`, a map and parsing \\| ([\\d,]+) \\|", "esp32c3", "examples/chip/console.lych"],
+	["docs/EMBEDDED.md", "`examples/hello.lych` takes ([\\d,]+) bytes", "esp32s3", "examples/hello.lych"],
+	["docs/EMBEDDED.md", "`examples/chip/console.lych` ([\\d,]+)\\.", "esp32s3", "examples/chip/console.lych"],
+	["SKILLS/README.md", "about ([\\d,]+) tokens", "tokens", START],
+	["README.md", "about ([\\d,]+) tokens", "tokens", "SPEC.md"],
+	["docs/WHY.md", "about ([\\d,]+) tokens", "tokens", "SPEC.md"],
+	["llms.txt", "about ([\\d,]+) tokens", "tokens", "SPEC.md"],
+	[HOME, "about ([\\d,]+) tokens", "tokens", "SPEC.md"],
+]
+
+// Page, the number on it, where it comes from, and how it reads there. One group is compared as
+// text; of two numbers it is how much larger the first is, in %.
+const SAME = [
+	["README.md", "Status: version (\\d+\\.\\d+),", "VERSION", "^(\\d+\\.\\d+)"],
+	[HOME, ">([\\d.]+ to [\\d.]+ times)<", LIMITS, "a session in Lychee costs ([\\d.]+ to [\\d.]+ times) one in Python"],
+	["README.md", "\\[([\\d.]+ to [\\d.]+ times)\\]", LIMITS, "a session in Lychee costs ([\\d.]+ to [\\d.]+ times) one in Python"],
+	[HOME, "the solutions are (\\d+)% longer", "docs/MEASUREMENTS.md", "tokens of the solutions \\| ([\\d,]+) \\| ([\\d,]+) \\|"],
+]
+
+// Each message in the table of debugging.md that has no useful `fix:`, and a program that gets it.
+const MESSAGES = [
+	["the name 'Add' is already used", "struct Add { x int }\nenum E { Add(Add) }"],
+	["'?' needs a fallible function around it", "fn f() int { return parse_int(\"1\")? }"],
+	["cannot infer U for 'map'", "test \"claim\" { map([1], x => println(x)) }"],
+]
+
+struct Size { page str  around str  target str  source str }
+
+struct Docs { c Checks  lychee str  dir str  pages map[str]str }
+
+fn page(d Docs, path str) !str {
+	if text := d.pages[path] { return text }
+	d.pages[path] = replace(read_file(path)?, "\r\n", "\n")
+	return d.pages[path]
+}
+
+// A command of the compiler, with the program as demo.lych.
+fn ask(d Docs, code str, words []str) !Said {
+	write_file(d.dir + "/demo.lych", code)?
+	cmd := [d.lychee]
+	append(cmd, words...)
+	return said(d.dir, cmd)
+}
+
+fn found(pattern str, text str) !?Match { return regex_find(regex_compile("(?m)" + pattern)?, text) }
+
+// The definitions of a block, and the statements that stand outside of them.
+fn divide(code str) ![]str {
+	items := make([]str, 0)
+	loose := make([]str, 0)
+	inside := false
+	for line in split(code, "\n") {
+		word := ""
+		if m := found("^(fn|struct|enum|test|const|import|extern) ", line)? { word = m.groups[0] }
+		inside = inside || word != ""
+		if inside { append(items, line) } else { append(loose, line) }
+		if line == "}" || word != "" && (ends_with(line, "}") || contains(["const", "import", "extern"], word)) { inside = false }
+	}
+	return [join(items, "\n"), join(loose, "\n")]
+}
+
+fn check_page(d Docs, path str) ! {
+	prog := program_new()?
+	parts := make([]str, 0)
+	last := ""
+	answer := ""
+	for b in blocks_of(path)? {
+		where := "${path}:${b.line}"
+		mark := b.mark
+		if mark == "text" || mark == "end" { continue }
+		if mark == "program" || mark == "error" {
+			last = b.code
+			r := ask(d, last, ["check", "demo.lych"])?
+			answer = r.out
+			expect(d.c, where, (r.code != 0) == (mark == "error"), "this compiles or not:\n" + r.out)
+		} else if mark == "output" {
+			expect(d.c, where, answer == b.code, "the compiler says:\n" + answer)
+		} else if starts_with(mark, "output of: lychee ") {
+			r := ask(d, last, split(mark, " ")[3..])?
+			expect(d.c, where, r.out == b.code, "it prints:\n" + r.out)
+		} else if starts_with(mark, "output after: ") {
+			ab := split(mark[14..], " => ")
+			all := program_text(prog)
+			expect(d.c, where, len(split(all, ab[0])) == 2, "the program does not have: " + ab[0])
+			// The place depends on where a definition stands in the program: compare the rest.
+			line := regex_compile(":\\d+:")?
+			r := ask(d, replace(all, ab[0], ab[1]), ["check", "demo.lych"])?
+			expect(d.c, where, regex_replace(line, r.out, ":") == regex_replace(line, b.code, ":"), "the compiler says:\n" + r.out)
+		} else if mark == "" || starts_with(mark, "given: ") {
+			two := divide(b.code)?
+			if trim(two[0]) != "" { program_add(prog, two[0]) catch e { fail "${where}: ${e}" } }
+			if trim(two[1]) != "" { append(parts, "fn page_${b.line}(${mark[min(7, len(mark))..]}) ! {\n${replace(two[1], "\n", "\n\t")}\n}") }
+		} else {
+			expect(d.c, where, false, "unknown mark <!-- ${mark} -->")
+		}
+	}
+	body := program_text(prog) + "\n" + join(parts, "\n")
+	if !has(prog.items, "fn main") { body += "\nfn main() { }\n" }
+	r := ask(d, body, ["check", "demo.lych"])?
+	expect(d.c, path, r.code == 0, "its program does not compile:\n" + r.out)
+	if r.code == 0 {
+		t := ask(d, body, ["test", "demo.lych"])?
+		expect(d.c, path, t.code == 0, "its tests fail:\n" + t.out)
+	}
+}
+
+fn check_claim(d Docs, x Claim) ! {
+	where := "${x.page}, \"${x.words}\""
+	if !contains(page(d, x.page)?, x.words) {
+		expect(d.c, where, false, "the page does not say this any more: change tests/recorded/claims.json")
+		return
+	}
+	options := make([]str, 0)
+	code := x.code
+	if starts_with(code, "--target") {
+		first_line := split(code, "\n")[0]
+		options = split(first_line, " ")
+		code = code[min(len(code), len(first_line) + 1)..]
+	}
+	if found("^(fn|test|import|struct|extern|interface) ", code)? == none {
+		code = "test \"claim\" {\n ${code}\n}\n"
+	} else if found("^(fn main|test)", code)? == none {
+		code += "\nfn main() { }\n"
+	}
+	if x.is == "stops" {
+		if starts_with(code, "test \"claim\"") { code = "fn main()" + code[12..] }
+		r := ask(d, code, ["run", "demo.lych"])?
+		expect(d.c, where, r.code == 2 && starts_with(r.out, "trap: "), "it does not stop:\n${x.code}\n${r.out}")
+		return
+	}
+	words := ["check"]
+	if x.is == "passes" && contains(code, "test \"") { words = ["test"] }
+	append(words, options...)
+	append(words, "demo.lych")
+	r := ask(d, code, words)?
+	if x.is == "passes" {
+		expect(d.c, where, r.code == 0, "this fails now:\n${x.code}\n${r.out}")
+	} else {
+		expect(d.c, where, r.code == 1 || r.code == 2 && len(options) > 0, "this works now, so the page is behind:\n" + x.code)
+	}
+}
+
+fn check_messages(d Docs) ! {
+	told := map(regex_find_all(regex_compile("(?m)^\\| `([^`]+)`")?, page(d, BUGS)?), m => m.groups[0])
+	sort_strs(told)
+	known := map(MESSAGES, m => m[0])
+	sort_strs(known)
+	expect(d.c, BUGS, told == known, "its table and MESSAGES in check_docs.lych differ: ${told} ${known}")
+	for m in MESSAGES {
+		r := ask(d, m[1] + "\n", ["check", "demo.lych"])?
+		expect(d.c, "${BUGS}, ${m[0]}", contains(r.out, m[0]), "the compiler says now:\n" + r.out)
+	}
+}
+
+fn check_sizes(d Docs) ! {
+	for x in SIZES {
+		s := Size{page: x[0], around: x[1], target: x[2], source: x[3]}
+		m := found(s.around, page(d, s.page)?)? or Match{}
+		if len(m.groups) == 0 {
+			expect(d.c, s.page, false, "no number at: " + s.around)
+			continue
+		}
+		told := parse_float(replace(m.groups[0], ",", ""))?
+		if contains(s.around, " KB") { told *= 1000 }
+		if s.target == "tokens" {
+			is := tokens(split(page(d, s.source)?, "## Modules in detail")[0])
+			expect(d.c, s.page, abs(told - is) <= 100, "it says ${m.groups[0]} tokens, but ${s.source} has about ${is}")
+			continue
+		}
+		out := d.dir + "/size.bin"
+		r := said(".", [d.lychee, "build", "--target", s.target, s.source, "-o", out])?
+		expect(d.c, s.source, r.code == 0, r.out)
+		is := file_size(out)?
+		expect(d.c, s.page, abs(told - is) <= float(is) * 0.1, "it says ${m.groups[0]}, but it is ${is} (${s.source}, ${s.target})")
+	}
+}
+
+fn check_same(d Docs) ! {
+	for s in SAME {
+		a := found(s[1], page(d, s[0])?)? or Match{}
+		b := found(s[3], page(d, s[2])?)? or Match{}
+		if len(a.groups) == 0 || len(b.groups) == 0 {
+			expect(d.c, s[0], false, "no number at: ${s[1]} or, in ${s[2]}, ${s[3]}")
+			continue
+		}
+		is := b.groups[0]
+		if len(b.groups) == 2 {
+			x := parse_int(replace(b.groups[0], ",", ""))?
+			y := parse_int(replace(b.groups[1], ",", ""))?
+			is = str(round(100 * float(x - y) / y))
+		}
+		expect(d.c, s[0], a.groups[0] == is, "it says ${a.groups[0]}, but by ${s[2]} it is ${is}")
+	}
+}
+
+fn check_modules(d Docs) ! {
+	for path in files_below("docs/modules", ".md")? {
+		name := path_name(path)[..len(path_name(path)) - 3]
+		r := said(".", [d.lychee, "summary", "std/" + name])?
+		expect(d.c, name, r.code == 0, r.out)
+		for m in regex_find_all(regex_compile("(?m)^fn (\\w+)")?, r.out) {
+			expect(d.c, path, found("\\b${m.groups[0]}\\b", page(d, path)?)? != none, "it does not name the function " + m.groups[0])
+		}
+		expect(d.c, "docs/MODULES.md", contains(page(d, "docs/MODULES.md")?, "modules/${name}.md"), "it does not list std/" + name)
+	}
+}
+
+fn check_links(d Docs) ! {
+	pages := ["README.md", "CONTRIBUTING.md", "TODO.md", "SPEC.md", "SKILLS/README.md", "editors/README.md"]
+	for dir in ["docs", "docs/modules", "docs/measurements", "docs/todo"] {
+		for name in list_dir(dir)? {
+			if ends_with(name, ".md") { append(pages, dir + "/" + name) }
+		}
+	}
+	link := regex_compile("\\]\\(([^)\\s]+)\\)")?
+	for p in pages {
+		for m in regex_find_all(link, prose(page(d, p)?, true)?) {
+			to := m.groups[0]
+			if contains(to, "://") || starts_with(to, "mailto:") { continue }
+			at := split(to, "#")
+			full := p
+			if at[0] != "" { full = path_normalize(path_join(path_parent(p), at[0])) }
+			there := file_exists(full) || is_dir(full)
+			expect(d.c, p, there, "broken link " + to)
+			if len(at) > 1 && at[1] != "" && ends_with(full, ".md") && there { expect(d.c, p, contains(anchors(page(d, full)?)?, at[1]), "no such section: " + to) }
+		}
+	}
+}
+
+fn main() ! {
+	d := Docs{c: Checks{}, lychee: tested(first(args()))?, dir: make_temp_dir()?, pages: make(map[str]str)}
+	for p in ["README.md", "docs/TOUR.md"] { check_page(d, p)? }
+	for x in json_decode[[]Claim](read_file("tests/recorded/claims.json")?)? { check_claim(d, x)? }
+	check_messages(d)?
+	check_sizes(d)?
+	check_same(d)?
+	check_modules(d)?
+	check_links(d)?
+	delete_tree(d.dir)?
+	finish(d.c, "documents")
+}

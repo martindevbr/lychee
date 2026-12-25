@@ -17,6 +17,7 @@ Changed:
 
 Corrected:
 
+- A type that is missing is one error now, and not one more for each of its fields.
 - In the interpreter, the trace of an error caught by `attempt` went on to `main`.
 - Windows: arguments, environment variables, file names and directories keep all their letters also in a program whose manifest was replaced, for example by a tool for icons. Before, letters outside the code page of the system became "?" without an error.
 

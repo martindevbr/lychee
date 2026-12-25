@@ -1,0 +1,159 @@
+// Checks the skill in SKILLS/lychee: lychee run tests/tools/check_skill.lych [target/release/lychee]
+//
+// - Every block marked `lychee` compiles. One with `test` blocks passes them; one followed by a
+//   block marked `text` is run and must print that text (standard output and standard error).
+//   A block marked `chip` is run in the simulator of the ESP32-S3.
+// - Every `lychee <command>` named in the text exists, and so does every module of `lychee spec`
+//   and `lychee summary`. Every function that the text names with its arguments, `name(...)`,
+//   exists: in the library, in a program of the same file, or in NAMED below.
+// - Relative links lead to files inside the folder and to headings in them, and every file is
+//   reachable from SKILL.md.
+// - The frontmatter follows the Agent Skills format.
+// - No file is larger than its limit in tokens, counted in letters (tokens.lych).
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+import "std/regex"
+import "tokens.lych"
+
+const SKILL = "SKILLS/lychee"
+// SKILL.md is in the context of every session that uses the skill, in place of the specification
+// (2,650 tokens); the others are read on demand.
+const LIMIT_SKILL = 2300
+const LIMIT = 1900
+// Names in the text that are examples, or built into the compiler without a page of `lychee doc`.
+const NAMED = "f g p d fn name main A B P Dot take contains make spawn wait send recv close select rgb_led"
+
+struct Skill {
+	c Checks
+	lychee str
+	files map[str]str
+	commands []str
+	known []str
+}
+
+fn program(s Skill, where str, b Block, printed ?str) ! {
+	dir := make_temp_dir()?
+	write_file(dir + "/main.lych", b.code)?
+	if b.lang == "chip" {
+		r := said(dir, [s.lychee, "run", "--target", "esp32s3", "main.lych"])?
+		expect(s.c, where, r.code == 0 && ends_with(trim(r.out), "done"), "does not run in the simulator\n" + r.out)
+		delete_tree(dir)?
+		return
+	}
+	r := said(dir, [s.lychee, "check", "main.lych"])?
+	expect(s.c, where, r.code == 0, "does not compile\n" + r.out)
+	if r.code == 0 && contains("\n" + b.code, "\ntest \"") {
+		t := said(dir, [s.lychee, "test", "main.lych"])?
+		expect(s.c, where, t.code == 0 && !contains(t.out, "leaked"), "tests fail\n" + t.out)
+		left := filter(list_dir(dir)?, x => !starts_with(x, "main"))
+		expect(s.c, where, len(left) == 0, "the tests leave files behind: ${left}")
+	}
+	if r.code == 0 {
+		if want := printed {
+			got := said(dir, [s.lychee, "run", "main.lych"])?.out
+			expect(s.c, where, trim(got) == trim(want), "prints something else than the text says\n" + got)
+		}
+	}
+	delete_tree(dir)?
+}
+
+fn check_blocks(s Skill, name str) !int {
+	bs := filter(blocks_of(path_join(SKILL, name))?, b => b.mark != "end")
+	n := 0
+	for i, b in bs {
+		where := "${name}:${b.line}"
+		if b.lang == "lychee" || b.lang == "chip" {
+			var printed ?str = none
+			if i + 1 < len(bs) && bs[i + 1].lang == "text" { printed = bs[i + 1].code }
+			program(s, where, b, printed)?
+			n += 1
+		} else if b.lang == "text" {
+			expect(s.c, where, i > 0 && bs[i - 1].lang == "lychee", "a `text` block must follow the program that prints it")
+		} else {
+			// `layout` is files side by side, not a program; examples/shop is the real one.
+			expect(s.c, where, b.lang == "layout", "unexpected block marked '${b.lang}'")
+		}
+	}
+	return n
+}
+
+fn found(pattern str, text str) ![]Match { return regex_find_all(regex_compile(pattern)?, text) }
+
+fn check_commands(s Skill, name str, text str) ! {
+	for code in found("`([^`\\n]+)`", prose(text, false)?)? {
+		for m in found("\\blychee ([a-z]+)((?: [\\w./-]+)*)", code.groups[0])? {
+			words := split(m.text, " ")[1..]
+			command := words[0]
+			expect(s.c, name, contains(s.commands, command), "no command `lychee ${command}`")
+			if contains(m.text, "NAME") { continue }
+			if command == "spec" || command == "doc" || command == "summary" && len(words) > 1 && starts_with(words[1], "std/") {
+				cmd := [s.lychee]
+				append(cmd, words...)
+				expect(s.c, name, said(SKILL, cmd)?.code == 0, "`${m.text}` fails")
+			}
+		}
+	}
+}
+
+// The functions named in the prose, without the first column of a table (code of other languages).
+fn check_names(s Skill, name str, text str) ! {
+	own := map(found("(?m)^fn (\\w+)", text)?, m => m.groups[0])
+	p := regex_replace(regex_compile("(?m)^\\|(?:[^|`]|`[^`]*`)*\\|")?, prose(text, false)?, "")
+	// Its second column has the mistakes.
+	if name == "debugging.md" { p = regex_replace(regex_compile("(?m)^(?:[^|`\\n]|`[^`\\n]*`)*\\|")?, p, "") }
+	texts := regex_compile("\"[^\"]*\"")?
+	for code in found("`([^`\\n]+)`", p)? {
+		for m in found("([\\w.]+)(?:\\[[\\w\\[\\]]*\\])?\\(", regex_replace(texts, code.groups[0], "\"\""))? {
+			f := m.groups[0]
+			if contains(f, ".") || is_digit(f[0]) || contains(own, f) || contains(s.known, f) { continue }
+			append(s.known, f)
+			expect(s.c, name, said(SKILL, [s.lychee, "doc", f])?.code == 0, "no function `${f}` in the library")
+		}
+	}
+}
+
+fn check_links(s Skill, name str, text str, linked []str) ! {
+	for m in found("\\]\\(([^)]+)\\)", prose(text, true)?)? {
+		link := m.groups[0]
+		if contains(link, "://") { continue }
+		at := split(link, "#")
+		file := at[0]
+		if file == "" { file = name }
+		append(linked, file)
+		expect(s.c, name, has(s.files, file), "broken link " + file)
+		if len(at) > 1 && has(s.files, file) { expect(s.c, name, contains(anchors(s.files[file])?, at[1]), "no section #${at[1]} in ${file}") }
+	}
+}
+
+fn check_front(s Skill) ! {
+	m := regex_find(regex_compile("^---\\nname: ([^\\n]+)\\ndescription: ([^\\n]+)\\n---\\n")?, s.files["SKILL.md"])
+	expect(s.c, "SKILL.md", m != none, "the frontmatter must be `name` and `description`, one line each")
+	if x := m {
+		expect(s.c, "SKILL.md", x.groups[0] == path_name(SKILL), "the name must be the name of the folder")
+		expect(s.c, "SKILL.md", len(code_points(x.groups[1])) <= 1024 && !contains(x.groups[1], ": "), "the description must have at most 1024 characters and no ': ', which plain YAML does not allow")
+	}
+}
+
+fn main() ! {
+	s := Skill{c: Checks{}, lychee: tested(first(args()))?, files: make(map[str]str), known: split(NAMED, " ")}
+	s.commands = map(found("(?m)^  ([a-z]+)", said(SKILL, [s.lychee])?.out)?, m => m.groups[0])
+	names := list_dir(SKILL)?
+	sort_strs(names)
+	for name in names { s.files[name] = replace(read_file(path_join(SKILL, name))?, "\r\n", "\n") }
+	check_front(s)?
+	linked := ["SKILL.md"]
+	for name, text in s.files {
+		check_links(s, name, text, linked)?
+		n := check_blocks(s, name)?
+		check_commands(s, name, text)?
+		check_names(s, name, text)?
+		limit := LIMIT
+		if name == "SKILL.md" { limit = LIMIT_SKILL }
+		size := tokens(text)
+		expect(s.c, name, size <= limit, "about ${size} tokens, the limit is ${limit}")
+		println("${name}: ${n} programs, about ${size} tokens")
+	}
+	for name in names { expect(s.c, name, contains(linked, name), "no file links to it") }
+	finish(s.c, "skill")
+}

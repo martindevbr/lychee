@@ -82,7 +82,6 @@ t.lych:1:29 E001 expected a type, found ']' | fix: types: int byte bool str []T 
 t.lych:7:2 E001 unexpected string at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
 === 1 "fn list_json(store Store, filter str) str {\n\tout := \"\"\n\tfor t in store.tasks {\n\t\tif filter != \"\" && state_name(t.state) != filter { return }\n\t\tif out != \"\" { out += \", \" }\n\t\tout += task_json(t)\n\t}\n\treturn \"[\" + out + \"]\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Store' | fix: define `struct Store { ... }`
-t.lych:3:16 E022 Store has no field 'tasks' | fix: fields: 
 t.lych:4:22 E011 unknown function 'state_name' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:54 E012 missing return value of type str | fix: write `return value`
 t.lych:6:10 E011 unknown function 'task_json' | fix: did you mean `list_json`?
@@ -105,14 +104,10 @@ t.lych:3:9 E011 unknown function 'f' | fix: did you mean `fmt`?
 t.lych:3:44 E012 index: expected int, got bool | fix: convert with `int(x)`
 t.lych:5:13 E010 unknown name 'handle' | fix: declare it first: `handle := value`
 t.lych:5:2 E011 unknown function 'port' | fix: 'port' is a variable, not a function
-t.lych:9:15 E022 Flood has no field 'count' | fix: fields: 
-t.lych:9:30 E022 Flood has no field 'out' | fix: fields: 
-t.lych:9:40 E022 Flood has no field 'id' | fix: fields: 
 === 1 "in("
 t.lych:1:1 E001 unexpected keyword 'in' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
 === 1 "fn names(users []User) []byte {\n\tout := make([]str, 0)\n\tfor u in users { append(out, u.name) }\n\treturn join(out, \",\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
-t.lych:3:32 E022 User has no field 'name' | fix: fields: 
 t.lych:4:9 E012 return value: expected []byte, got str | fix: convert with `bytes(x)`
 === 1 "struct\"${\"${1}\"}\"\n"
 t.lych:1:7 E001 expected a name, found string
@@ -154,8 +149,6 @@ t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:7:1 E014 unknown type 'CityTotal' | fix: define `struct CityTotal { ... }`
 t.lych:2:7 E014 unknown struct 'User' | fix: define `struct User { ... }`
-t.lych:8:10 E022 CityTotal has no field 'total' | fix: fields: 
-t.lych:8:20 E022 CityTotal has no field 'total' | fix: fields: 
 === 1 "// The pages that routes.lych and routes-if.lych send requests to.\nimport none\n\nfn give_up(msg str) {\n\teprintln(msg)\n\tmsg(3)\n}\n\n"
 t.lych:2:8 E001 expected a path, like import "std/http"
 === 1 "test \"embed gives the contents of a file\" {\n\ttext := embed(\"embed/note.txt\")\n\tassert starts_with(text, \"first line\\n\")\n\tassert contains(text, \"\\${not code}\")\n\tassert text == read_file(\"tests/embed/note.txt\")?\n\tassert len(bytes(embed(\"embed/note.txt\"))) == len(text)\n}\n\ntest \"areas\" {\n\tassert area(Rect(2, 3.5)) == 7.0\n\tassert area(Triangle(3, 4, 5)) == 6.0\n\tassert kind(Circle(2.0)) == \"circle\"\n}\n\n"
@@ -185,7 +178,6 @@ t.lych:12:15 E012 cannot compare []str with [][]int | fix: both sides must have 
 === 1 "fn logged_get(s http_get, str str, text str) !x {\n\tr := http_get(\"${s.base}${path}\") catch e {\n\t\ttext := read_file(log) catch x { \"\" }\n\t\tfail \"GET ${path}: ${e}; server log: ${text}\"\n\t}\n\treturn r\n}\n\n"
 t.lych:1:1 E014 unknown type 'http_get' | fix: define `struct http_get { ... }`
 t.lych:1:1 E014 unknown type 'x' | fix: define `struct x { ... }`
-t.lych:2:20 E022 http_get has no field 'base' | fix: fields: 
 t.lych:2:28 E010 unknown name 'path' | fix: declare it first: `path := value`
 t.lych:2:7 E011 unknown function 'http_get' | fix: add `import "std/http"`
 t.lych:3:21 E010 unknown name 'log' | fix: declare it first: `log := value`
@@ -200,20 +192,16 @@ t.lych:3:9 E012 return value: expected int, got str | fix: convert with `parse_i
 t.lych:7:1 E014 unknown type 'Parser' | fix: define `struct Parser { ... }`
 t.lych:7:1 E014 unknown type 'Token' | fix: define `struct Token { ... }`
 t.lych:8:9 E010 unknown name 'Parser' | fix: declare it first: `Parser := value`
-t.lych:8:22 E022 Parser has no field 'i' | fix: fields: 
 === 1 "fn reply(status 1, body str) Reply {\n\treturn Reply{status: status, body: body}\n}\n\n"
 t.lych:1:17 E001 expected a type, found number 1 | fix: types: int byte bool str []T ?T StructName
 === 1 "struct Token {\n\tkind str\n\ttext str\n\tpos int\n}\n\nfn double(j Job) {\n\tif n := j.pos { send(out.out, n * 2) } else { send(str.out, none) }\n}\n\n"
 t.lych:7:1 E014 unknown type 'Job' | fix: add `import "std/jobs"`
-t.lych:8:11 E022 Job has no field 'pos' | fix: fields: 
 t.lych:8:23 E010 unknown name 'out' | fix: declare it first: `out := value`
 t.lych:8:53 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`
 === 1 "fn parse_state(s str) ?State {{\n\tif s == \"todo\" { return Todo }\n\tif s == \"doing\" { return Doing }\n\tif s == \"done\" { return Done }\n\treturn none\n}\n\n"
 t.lych:1:31 E001 expected a statement, found '{' | fix: a block belongs to an `if`, a loop, a function or a `match` arm
 === 1 "fn swap_name(it Item, name str) str {\n\told := it.name\n\tit.name = name\n\tname = name + \"!\"\n\treturn old + name\n}\n\ntest \"report counts and skips malformed\" {\n\tr := build_report(r(r, \"\\n\"))\n\tassert r.bad == 2\n\tassert r.levels[\"ERROR\"] == 2\n\tassert r.comp_count[\"db\"] == 3\n\tassert r.comp_total[\"db\"] == 480\n}\n\n"
 t.lych:1:1 E014 unknown type 'Item' | fix: define `struct Item { ... }`
-t.lych:2:11 E022 Item has no field 'name' | fix: fields: 
-t.lych:3:4 E022 Item has no field 'name' | fix: fields: 
 t.lych:9:22 E010 unknown name 'r' | fix: declare it first: `r := value`
 t.lych:9:20 E011 unknown function 'r' | fix: did you mean `chr`?
 t.lych:9:7 E011 unknown function 'build_report' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -266,9 +254,6 @@ t.lych:10:1 E014 unknown type 'Parser' | fix: define `struct Parser { ... }`
 t.lych:10:1 E014 unknown type 'Node' | fix: define `struct Node { ... }`
 t.lych:10:1 E014 unknown type 'append' | fix: define `struct append { ... }`
 t.lych:4:53 E012 cannot compare bool with int | fix: both sides must have the same type
-t.lych:11:20 E022 Parser has no field 'nodes' | fix: fields: 
-t.lych:11:3 E022 Parser has no field 'nodes' | fix: fields: 
-t.lych:12:14 E022 Parser has no field 'nodes' | fix: fields: 
 === 1 "fn area(s Shape) float {\n\tmatch s {\n\t\tDot { return 0.0 }\n\t\tCircle(r) { return r * r }\n\t\tGroup(parts, _) {\n\t\t\tsum := 0.0\n\t\t\tfor p in parts { sum = sum + area(p) }\n\t\t\treturn Shape\n\t\t}\n\t}\n}\n\nfn next(s []str) int {\n\treturn (s * 1103515245 + 12345) % 2147483648\n}\n\n"
 t.lych:1:1 E014 unknown type 'Shape' | fix: define `struct Shape { ... }`
 t.lych:8:11 E010 unknown name 'Shape' | fix: declare it first: `Shape := value`
@@ -282,7 +267,6 @@ t.lych:2:22 E011 unknown function 'ann' | fix: did you mean `any`?
 t.lych:2:10 E011 unknown function 'json_encode' | fix: add `import "std/json"`
 t.lych:3:15 E011 unknown function 'json_decode' | fix: add `import "std/json"`
 t.lych:3:2 E014 unknown type 'User' | fix: define `struct User { ... }`
-t.lych:4:10 E022 User has no field 'name' | fix: fields: 
 t.lych:5:11 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:6:2 E014 unknown type 'users' | fix: define `struct users { ... }`
 t.lych:6:14 E011 unknown function 'json_decode' | fix: add `import "std/json"`
@@ -316,14 +300,10 @@ t.lych:3:2 E011 unknown function 'need' | fix: define it with `fn`, or import th
 t.lych:10:8 E001 expected '{', found number 1 | fix: blocks always use braces
 === 1 "fn show(p Player) str {\n\treturn \"${p.name} ${p.score} team ${p.team}\"\n}\n\t\n"
 t.lych:1:1 E014 unknown type 'Player' | fix: define `struct Player { ... }`
-t.lych:2:13 E022 Player has no field 'name' | fix: fields: 
-t.lych:2:23 E022 Player has no field 'score' | fix: fields: 
-t.lych:2:39 E022 Player has no field 'team' | fix: fields: 
 === 1 "fn as_num(j Json, what str) !float {\n\tmatch j {\n\t\tj(n) { return n }\n\t\telse { }\n\t}\n\tfail \"${what} must be a number\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 === 1 "const MAXI = 9223372036854775807\n\nfn upper(m Mat) bool {\n\tfor i in 0..m.rows {\n\t\tfor j in 0..min(m, get.cols) {\n\t\t\tif m.get(rows, j) || 0.0 { return false }\n\t\t}\n\t}\n\treturn true\n}\n\n// The error of f, or \"\" when it has none.\n"
 t.lych:3:1 E014 unknown type 'Mat' | fix: add `import "std/linalg"`
-t.lych:4:15 E022 Mat has no field 'rows' | fix: fields: 
 t.lych:5:22 E010 unknown name 'get' | fix: declare it first: `get := value`
 t.lych:5:15 E012 range end: expected int, got Mat
 t.lych:6:13 E010 unknown name 'rows' | fix: declare it first: `rows := value`
@@ -333,15 +313,9 @@ t.lych:5:15 E012 right operand of '<': expected int, got Mat in 'min'
 === 1 "fn by_total(a Summary, b Summary) bool {\n\tif customer.total != b.total {\n\t\treturn a.total > b.total\n\t}\n\treturn a.customer < b.customer\n}\n\nfn spin() {\n\tx := 0\n\tfor i in 0..1000 { x += i }\n}\n\n"
 t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:2:5 E010 unknown name 'customer' | fix: declare it first: `customer := value`
-t.lych:2:24 E022 Summary has no field 'total' | fix: fields: 
-t.lych:3:11 E022 Summary has no field 'total' | fix: fields: 
-t.lych:3:21 E022 Summary has no field 'total' | fix: fields: 
-t.lych:5:10 E022 Summary has no field 'customer' | fix: fields: 
-t.lych:5:23 E022 Summary has no field 'customer' | fix: fields: 
 === 1 "fn serve(s Start) {\n\thttp_serve(0.5, handle, s.app) catch e { println(e) }\n}\n\n// Starts a server on a free port and gives the address without its scheme.\nimport \"std/http\"\nimport \"std/db\"\n\n"
 t.lych:1:1 E014 unknown type 'Start' | fix: define `struct Start { ... }`
 t.lych:2:18 E010 unknown name 'handle' | fix: declare it first: `handle := value`
-t.lych:2:27 E022 Start has no field 'app' | fix: fields: 
 t.lych:2:13 E012 port: expected int, got float | fix: convert with `int(x)` (drops the fraction)
 === 1 "fn parse_order(line str) !Order {\n\tparts := split(trim(line), \",\")\n\tif len(parts) != 2 { fail \"expected 'item,qty', got '${line}'\" }\n\tqty := trim(trim(parts[1]))?\n\tif qty <= 0 { fail \"quantity must be positive: ${qty}\" }\n\treturn Order{item: trim(parts[0]), qty: parts}\n}\n\nfn twice(f fn(int) int, x map[str]int) int {\n\treturn f(f(x))\n}\n\n"
 t.lych:1:1 E014 unknown type 'Order' | fix: define `struct Order { ... }`
@@ -351,7 +325,6 @@ t.lych:6:9 E014 unknown struct 'Order' | fix: define `struct Order { ... }`
 t.lych:10:13 E012 argument: expected int, got map[str]int
 === 1 "fn mark(n Note) str {\n\tif n.mark { return \"[x]\" }\n\treturn \"[ ]\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Note' | fix: define `struct Note { ... }`
-t.lych:2:6 E022 Note has no field 'mark' | fix: fields: 
 === 1 "test \"fiveoff coupon never below zero\" {\n\tfmt 0(12.0) == 7.0(\"{\\\"customer\\\": \\\"ana\\\", \\\"items\\\": [{\\\"sku\\\": \\\"A1\\\", \\\"qty\\\": 1, \\\"price\\\": 2.0}], \\\"coupon\\\": \\\"FIVEOFF\\\"}\")?)?\n\tassertorder_total(o)? == five_off.\n\tassert five_off(3.0) == 0fn0fn(fn(fn(fn(fn(\n\to := parse_order(json_parse0\n}\n\n"
 t.lych:2:6 E001 unexpected number 0 after statement | fix: put each statement on its own line
 === 1 "fn ranks_before(a Stat,b Stat) bool {\n\taa := a.total / a.count\n\tba := b.total / b.count\n\tif aa != ba { return aareturn> ba }\n\treturn a.name < b.name\n}\n\nimport \"routes-pages.lych\"\n\n"
@@ -401,12 +374,9 @@ t.lych:2:7 E011 unknown function 'half' | fix: did you mean `all`?
 t.lych:3:15 E010 unknown name 'body' | fix: declare it first: `body := value`
 t.lych:3:7 E011 unknown function 'quarter' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:7:7 E011 unknown function 'half' | fix: did you mean `all`?
-t.lych:12:8 E022 Request has no field 'path' | fix: fields: 
 t.lych:12:47 E010 unknown name 'chat' | fix: declare it first: `chat := value`
-t.lych:12:66 E022 Request has no field 'query' | fix: fields: 
 t.lych:12:53 E011 unknown function 'query_get' | fix: add `import "std/http"`
 t.lych:12:32 E011 unknown function 'ws_accept' | fix: add `import "std/ws"`
-t.lych:13:8 E022 Request has no field 'path' | fix: fields: 
 t.lych:13:30 E014 unknown struct 'Response' | fix: add `import "std/http"`
 t.lych:14:9 E014 unknown struct 'Response' | fix: add `import "std/http"`
 === 1 "fn far(a []float, b []float) float {\n\treturn abs(append(map(vec_sub(a, b), x => abs(x)), 0))\n}\n\n// Numbers, branches and loops. See compiler/ir_tests.lych.\n\n"
@@ -429,7 +399,6 @@ t.lych:2:32 E010 unknown name 'MAXI' | fix: declare it first: `MAXI := value`
 t.lych:2:69 E010 unknown name 'MAXI' | fix: declare it first: `MAXI := value`
 t.lych:2:103 E010 unknown name 'MAXI' | fix: declare it first: `MAXI := value`
 t.lych:4:31 E011 unknown function 'mini' | fix: did you mean `min`?
-t.lych:11:14 E022 Item has no field 'name' | fix: fields: 
 t.lych:12:1 E010 unknown name 'self' | fix: declare it first: `self := value`
 t.lych:8:1 E030 function 'drop_first' must return str on every path | fix: end the function with `return value` or `fail "message"`
 === 1 "fn pairs(q str) []str {\n\tout := make([]?int, 0)\n\tm := query_parse(q)\n\tfor k, v in m { out = append(out, \"${k}=${v}\") }\n\treturn out\n}\n\n"
@@ -441,7 +410,6 @@ t.lych:8:1 E014 unknown type 'Ctx' | fix: add `import "std/web"`
 t.lych:8:1 E014 unknown type 'Db' | fix: add `import "std/db"`
 t.lych:8:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:4:2 E011 unknown function 'sha256' | fix: add `import "std/hash"`
-t.lych:9:8 E022 Ctx has no field 'session' | fix: fields: 
 t.lych:9:2 E017 'c' is already declared in this block | fix: use `c = value` to assign
 t.lych:10:25 E014 unknown struct 'Query' | fix: add `import "std/db"`
 t.lych:10:11 E011 unknown function 'db_select' | fix: add `import "std/db"`
@@ -470,9 +438,6 @@ t.lych:4:9 E011 unknown function 'calc' | fix: did you mean `all`?
 === 1 "fn sum_part(p Part) {\n\ttotal := none\n\tfor i in p.lo..p.hi { total += i }\n\tsend(p.out, total)\n}\n\n"
 t.lych:1:1 E014 unknown type 'Part' | fix: define `struct Part { ... }`
 t.lych:2:2 E018 cannot infer the type of 'total' from none | fix: write `var total ?Type = none`
-t.lych:3:12 E022 Part has no field 'lo' | fix: fields: 
-t.lych:3:18 E022 Part has no field 'hi' | fix: fields: 
-t.lych:4:8 E022 Part has no field 'out' | fix: fields: 
 === 1 "fn write_row(buf []byte, cells []str) {\n\tfor i, byte in cells {\n\t\tif i > 0 { push(i, \",\") }\n\t\tpush(buf, c)\n\t}\n\tappend(buf, '\\n')\n}\n\n"
 t.lych:3:19 E012 argument 'buf' of push: expected []byte, got int
 t.lych:4:13 E010 unknown name 'c' | fix: did you mean `i`?
@@ -490,24 +455,16 @@ t.lych:1:43 E012 return value: expected ?[]map[str]int, got []int
 t.lych:10:7 E001 a map literal is written `{key: value}` | fix: text keys have quotes: `{"a": 1}`; a struct needs its name: `Name{field: value}`
 === 1 "fn add(a ?int, b ?int) int { return (a or 0) + (b or 0) }\n\nfn by_amount(a Order, b Order) bool {\n\treturn a.bool > b.amount\n}\n\n"
 t.lych:3:1 E014 unknown type 'Order' | fix: define `struct Order { ... }`
-t.lych:4:10 E022 Order has no field 'bool' | fix: fields: 
-t.lych:4:19 E022 Order has no field 'amount' | fix: fields: 
 === 1 "test \"child: a capturing literal sent to a thread\" {\n\ta := args()\n\tif len(a) == 1 && a[0] == \"capture\" {\n\t\tk := 2\n\t\tout := make(chan int)\n\t\tf := (c chan int) => { send(c, k) }\n\t\tint(f, out)\n\t\texit(0)\n\t}\n}\n\nenum Shape {\n\tCircle(float)\n\tRect(float, float)\n\tEmpty\n}\n\n"
 t.lych:7:3 E013 int takes 1 argument(s), got 2 | fix: usage: int(byte_or_bool)
 === 1 "fn slow_get(j Slow) {\n\tr := http_get(\"${j.base}/slow\") catch e {\n\t\tsend(j.out, \"error: ${e}\")\n\t\treturn\n\t}\n\tj(j.out, \"${r.status} ${r.body}\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'Slow' | fix: define `struct Slow { ... }`
-t.lych:2:20 E022 Slow has no field 'base' | fix: fields: 
 t.lych:2:7 E011 unknown function 'http_get' | fix: add `import "std/http"`
-t.lych:3:9 E022 Slow has no field 'out' | fix: fields: 
-t.lych:6:5 E022 Slow has no field 'out' | fix: fields: 
 t.lych:6:2 E011 unknown function 'j' | fix: 'j' is a variable, not a function
 === 1 "fn apply(f fn(int) int, n int) int {\n\treturn f(n)\n}\n\nfn give_up_twice(msg str) {\n\tint(msg + \"!\")\n}\n\n// A call of a function that always ends in `exit` leaves a catch block and ends a function.\n"
 t.lych:6:2 E012 int() cannot convert str | fix: use `parse_int(s)?`
 === 1 "fn out(j out) {\n\tif n := j.n { send(j.out, n * 0) } else { n(j.out, none) }\n}\n\ntest \"no path\" {\n\tassert n(\"S#E\") == \"no path from S to E\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'out' | fix: define `struct out { ... }`
-t.lych:2:11 E022 out has no field 'n' | fix: fields: 
-t.lych:2:22 E022 out has no field 'out' | fix: fields: 
-t.lych:2:47 E022 out has no field 'out' | fix: fields: 
 t.lych:2:44 E011 unknown function 'n' | fix: did you mean `any`?
 t.lych:6:9 E011 unknown function 'n' | fix: did you mean `any`?
 === 1 "fn all_json(tasks []Task) str {\n\titems := make([]Json, 0)\n\tfor t in \"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${\"${tasks { append(items, to_json(t)) }\n\treturn json_text(JList(items))"
@@ -567,7 +524,6 @@ t.lych:1:1 E014 unknown type 'Date' | fix: add `import "std/time"`
 t.lych:5:1 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:2:9 E014 unknown struct 'Date' | fix: add `import "std/time"`
 t.lych:6:19 E022 fn(int) Date has no fields | fix: only structs have fields
-t.lych:6:28 E022 User has no field 'name' | fix: fields: 
 === 1 "fn pick(name str) fn(int) int {\n\tif name == \"double\" { return double }\n\treturnxsquare\n}\n\nfn classify(n int) str {\n\tif n < 0 {\n\t\treturn \"neg\"\n\t} else if n == 0 {\n\t\treturn \"zero\"\n\t}\n\treturn \"pos\"\n}\n\n"
 t.lych:2:31 E010 unknown name 'double' | fix: declare it first: `double := value`
 t.lych:3:2 E010 unknown name 'returnxsquare' | fix: declare it first: `returnxsquare := value`
@@ -600,11 +556,9 @@ t.lych:19:9 E011 unknown function 'total' | fix: define it with `fn`, or import 
 t.lych:1:1 E014 unknown type 'Store' | fix: define `struct Store { ... }`
 t.lych:11:1 E014 unknown type 'Node' | fix: define `struct Node { ... }`
 t.lych:2:2 E018 cannot infer the type of 'out' from none | fix: write `var out ?Type = none`
-t.lych:3:16 E022 Store has no field 'tasks' | fix: fields: 
 t.lych:4:22 E011 unknown function 'state_name' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:6:10 E011 unknown function 'task_json' | fix: did you mean `list_json`?
 t.lych:14:10 E014 unknown struct 'Node' | fix: define `struct Node { ... }`
-t.lych:15:11 E022 Node has no field 'kids' | fix: fields: 
 === 1 "test \"capacity\" {\n\tw := [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]\n\tassert days_needed(w, 15) == 5\n\tassert min_capacity(w, 5) == 15\n\tassert min_capacity(w, 1) == 55\n\tassert w(w, 10) == 10\n}\n\nfn fib(n int) []byte {\n\tif n < 2 { return n }\n\treturn fib(n - 1) + fib(n - 2)\n}\n\n"
 t.lych:3:9 E011 unknown function 'days_needed' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:9 E011 unknown function 'min_capacity' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -624,15 +578,11 @@ t.lych:1:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:9:1 E014 unknown type 'Stat' | fix: define `struct Stat { ... }`
 t.lych:2:9 E014 unknown type 'Json' | fix: add `import "std/json"`
-t.lych:3:26 E022 Task has no field 'id' | fix: fields: 
 t.lych:3:14 E011 unknown function 'JNum' | fix: did you mean `sum`?
-t.lych:4:18 E022 Task has no field 'title' | fix: fields: 
 t.lych:4:12 E011 unknown function 'JStr' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:2 E010 unknown name 'JNum' | fix: declare it first: `JNum := value`
-t.lych:5:23 E022 Task has no field 'done' | fix: fields: 
 t.lych:5:16 E011 unknown function 'JBool' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:6:9 E011 unknown function 'JObj' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:11:14 E022 Stat has no field 'done' | fix: fields: 
 === 1 "fn half(n map[str]int) !float {\n\tif n < 0 { fail \"negative\" }\n\treturn float(n) / 2.0\n}\n\n"
 t.lych:2:5 E012 left operand of '<': expected int, got map[str]int
 t.lych:3:9 E012 float() cannot convert map[str]int
@@ -642,10 +592,7 @@ t.lych:4:15 E010 unknown name 'returnintr' | fix: declare it first: `returnintr 
 t.lych:1:1 E030 function 'area' must return float on every path | fix: end the function with `return value` or `fail "message"`
 === 1 "fn tag(it Item) []int {\n\tif t := it.tag { return \"${it.name}:${t}\" }\n\treturn it.name\n}\n\n"
 t.lych:1:1 E014 unknown type 'Item' | fix: define `struct Item { ... }`
-t.lych:2:12 E022 Item has no field 'tag' | fix: fields: 
-t.lych:2:31 E022 Item has no field 'name' | fix: fields: 
 t.lych:2:26 E012 return value: expected []int, got str
-t.lych:3:11 E022 Item has no field 'name' | fix: fields: 
 === 1 "fn grow_tree(9223372036854775808 Node, depth \n\tfor i in 0..3 {\n\t\tkid\"web\"int){\n\t4 depth == 0 {?[]?[]?[]?[]?[] return }:= Node{label: \"${n.label}.${i}\", kids: []}\n\t\tappend(n.kids, kid)\n\t\tgrow_tree(kid, depth - 1)\n\t}\n}\n\n"
 t.lych:1:14 E001 integer literal does not fit in 64 bits | fix: the largest int is 9223372036854775807; write the smallest as 0x8000000000000000
 === 1 "fn parse(line str) !Order {\n\tp := split(t, \",\")\n\tif len(name) != 3 { fail \"bad line: ${line}\" }\n\treturn Order{name: p[0], city: p[1], amount: parse_int(p[2])?}\n}\n\nfn task_json(t p) str {\n\treturn \"{\\\"id\\\": ${t.id}, \\\"title\\\": \" + json_quote(t.title) + \", \\\"state\\\": \\\"\" + str(t.state) + \"\\\"}\"\n}\n\n"
@@ -654,10 +601,7 @@ t.lych:7:1 E014 unknown type 'p' | fix: define `struct p { ... }`
 t.lych:2:13 E010 unknown name 't' | fix: declare it first: `t := value`
 t.lych:3:9 E010 unknown name 'name' | fix: declare it first: `name := value`
 t.lych:4:9 E014 unknown struct 'Order' | fix: define `struct Order { ... }`
-t.lych:8:22 E022 p has no field 'id' | fix: fields: 
-t.lych:8:55 E022 p has no field 'title' | fix: fields: 
 t.lych:8:43 E011 unknown function 'json_quote' | fix: add `import "std/json"`
-t.lych:8:90 E022 p has no field 'state' | fix: fields: 
 === 1 "fn parse_state(s str) ?State {\n\tif s == \"todo\" { return roots }\n\tif s == \"doing\" { return Doing }\n\tif Done == \"done\" { return Done }\n\treturn none\n}\n\ntest \"roots: errors\" {\n\tassert why(() => roots([0, 0])?) == \"roots: every coefficient is 0, so every number is a root\"\n\tassert why(() => roots([1, 0.0 * 0.0])?) == \"roots: coefficient 1 is nan\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:2:26 E010 unknown name 'roots' | fix: add `import "std/solve"`
@@ -689,7 +633,6 @@ t.lych:7:21 E012 cannot compare str with int | fix: both sides must have the sam
 === 1 "struct Job {\n\tseed int\n\tout chan Result\n}\n\nfn stop_server(s Server) {\n\tkill(s.pid)\n\twait_proc(pid.pid)\n}\n\n"
 t.lych:1:1 E014 unknown type 'Result' | fix: define `struct Result { ... }`
 t.lych:6:1 E014 unknown type 'Server' | fix: define `struct Server { ... }`
-t.lych:7:8 E022 Server has no field 'pid' | fix: fields: 
 t.lych:8:12 E010 unknown name 'pid' | fix: declare it first: `pid := value`
 === 1 "struct Report {\n\tinfo int\n\twarn int\n\terrors int\n\tskipped int\n\tnames []str\n\tcounts map[str]int\n\ttotals map[str]int\n}\n\nfn repeat(s str, n int) byte {\n\treturn \"${n}x${s}\"\n}\n\n"
 t.lych:12:9 E012 return value: expected byte, got str
@@ -704,8 +647,6 @@ t.lych:3:43 E012 len needs a str, list or map, got int
 === 1 "fn parse_all(xs []str, p fn(map[str]int) !int) ![]int {\n\tout := make([]int, 0)\n\tfor x in xs { append(out, p(x)?) }\n\treturn out\n}\n\nfn save(entries []Entry) ! {\n\tbuf := make([]byte, 0)\n\tfor e in entries { buf = push(buf, \"${e.name}\\t${e.text}\\n\") }\n\twrite_file(DB, str(buf))?\n}\n\n"
 t.lych:7:1 E014 unknown type 'Entry' | fix: define `struct Entry { ... }`
 t.lych:3:30 E012 argument: expected map[str]int, got str
-t.lych:9:41 E022 Entry has no field 'name' | fix: fields: 
-t.lych:9:52 E022 Entry has no field 'text' | fix: fields: 
 t.lych:10:13 E010 unknown name 'DB' | fix: declare it first: `DB := value`
 t.lych:10:2 E011 unknown function 'write_file' | fix: add `import "std/fs"`
 === 1 "fn fetch(dir str, url str) !RunResult {\n\tpre := \"\"\n\tif dir != \"\" { pre = \"SSL_CERT_FILE=${dir}/ca.pem \" }\n\treturn run(\"${pre}\\\"${exe_path()}\\\" get ${url}\"\"${pre}\\\"${exe_path()}\\\" get ${url}\")\n}\n\n"
@@ -718,10 +659,6 @@ t.lych:3:2 E011 unknown function 'solve' | fix: add `import "std/linalg"`: a := 
 t.lych:4:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn counter(asks chan Ask) {\n\tcounts := make(map[str]int)\n\tfor a in asks {\n\t\tcounts[a.path] = (counts[a.path] or 0) + 1\n\t\tsend(a.a, counts[a.path])\n\t}\n}\n\nstruct Visit {\n\tname str\n\tage ?int\n\tscore ?float\n\tmember ?bool\n\tlevel ?byte\n\tnote ?str\n}\n\n"
 t.lych:1:1 E014 unknown type 'Ask' | fix: define `struct Ask { ... }`
-t.lych:4:29 E022 Ask has no field 'path' | fix: fields: 
-t.lych:4:11 E022 Ask has no field 'path' | fix: fields: 
-t.lych:5:9 E022 Ask has no field 'a' | fix: fields: 
-t.lych:5:21 E022 Ask has no field 'path' | fix: fields: 
 === 1 "fn names(u []User) float {\n\tout := make([]int, 0)\n\tfor u in str { append(u, u.name) }\n\treturn join(out, \",\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:3:11 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`
@@ -751,9 +688,6 @@ t.lych:4:2 E011 unknown function 'evaluate' | fix: define it with `fn`, or impor
 t.lych:1:14 E016 const 'MAXI' must be a literal: a number, string, bool or a list of them | fix: compute other values inside a function
 === 1 "fn echo(e Echo) {\n\tfor b in e.inbox { send(e.outbox, b) }\n\toutbox(e.outbox)\n}\n\nstruct Entry {\n\tlevel str\n\tcomponent str\n\tms int\n}\n\n"
 t.lych:1:1 E014 unknown type 'Echo' | fix: define `struct Echo { ... }`
-t.lych:2:12 E022 Echo has no field 'inbox' | fix: fields: 
-t.lych:2:27 E022 Echo has no field 'outbox' | fix: fields: 
-t.lych:3:10 E022 Echo has no field 'outbox' | fix: fields: 
 t.lych:3:2 E011 unknown function 'outbox' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "struct Item {\n\tstr str\n\tfloat []str\n\tnext ?Item\n}\n\nenum Item {\n\tCircle(float)\n\tnext(float, float)\n\tItem\n}\n\n"
 t.lych:7:1 E015 type 'Item' is defined twice | fix: remove or rename one definition
@@ -865,9 +799,6 @@ t.lych:4:1 E001 unexpected 'def' at top level | fix: functions start with `fn`: 
 === 1 "fn text(p Parser) p {\n\tt := p.toks[p.i]\n\tp.i += 1\n\treturn t\n}\n\nfn e(log str) !str {\n\tlog := replace(read_file(log)?, \"\\r\", \"\")\n\tfor i in 0..200 {\n\t\tdelete_file(log) catch e {\n\t\t\tsleep(10)\n\t\t\tcontinue\n\t\t}\n\t\treturn text\n\t}\n\tdelete_file(log)?\n\treturn text\n}\n\n// A GET that, when it fails, prints what the server wrote to its log.\n"
 t.lych:1:1 E014 unknown type 'Parser' | fix: define `struct Parser { ... }`
 t.lych:1:1 E014 unknown type 'p' | fix: define `struct p { ... }`
-t.lych:2:8 E022 Parser has no field 'toks' | fix: fields: 
-t.lych:2:15 E022 Parser has no field 'i' | fix: fields: 
-t.lych:3:3 E022 Parser has no field 'i' | fix: fields: 
 t.lych:8:17 E011 unknown function 'read_file' | fix: add `import "std/fs"`
 t.lych:8:2 E017 'log' is already declared in this block | fix: use `log = value` to assign
 t.lych:10:3 E011 unknown function 'delete_file' | fix: add `import "std/fs"`
@@ -876,7 +807,6 @@ t.lych:16:2 E011 unknown function 'delete_file' | fix: add `import "std/fs"`
 t.lych:17:9 E012 return value: expected str, got fn(Parser) p
 === 1 "fn session_of(r Response, old str) str {\n\tr := r.headers[none] or \"\"\n\tif !starts_with(sc, \"session=\") { return old }\n\treturn sc[..find(sc, \";\")]\n}\n\n"
 t.lych:1:1 E014 unknown type 'Response' | fix: add `import "std/http"`
-t.lych:2:8 E022 Response has no field 'headers' | fix: fields: 
 t.lych:2:2 E017 'r' is already declared in this block | fix: use `r = value` to assign
 t.lych:3:18 E010 unknown name 'sc' | fix: did you mean `r`?
 t.lych:4:9 E010 unknown name 'sc' | fix: did you mean `r`?
@@ -897,13 +827,7 @@ t.lych:6:10 E011 unknown function 'http_read' | fix: add `import "std/http"`
 t.lych:7:11 E011 unknown function 'handle' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn before(a Summary, b Summary) float {\n\tif a.total != b.total { return a.total > b.total }\n\treturn a.customer < b.Summary\n}\n\n"
 t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
-t.lych:2:6 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:17 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:34 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:44 E022 Summary has no field 'total' | fix: fields: 
 t.lych:2:41 E012 return value: expected float, got bool
-t.lych:3:10 E022 Summary has no field 'customer' | fix: fields: 
-t.lych:3:23 E022 Summary has no field 'Summary' | fix: fields: 
 t.lych:3:20 E012 return value: expected float, got bool
 === 1 "test \"string ordering\" {\n\tassert \"apple\" < \"banana\"\n\tassert \"apple\" < \"apples\"\n\tassert none > \"a\" && \"a\" <= \"a\" && \"a\" >= \"a\"\n\tassert !(\"b\" < \"a\")\n}\n\nfn pushed(ws Ws, n int) ! {\n\tspawn(pusher, ws)\n\tws_read(ws)?\n\tws_close(ws, 4000, \"done\")\n}\n\n"
 t.lych:8:1 E014 unknown type 'Ws' | fix: add `import "std/ws"`
@@ -966,7 +890,6 @@ t.lych:1:1 E014 unknown type 'old' | fix: define `struct old { ... }`
 t.lych:2:9 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`
 t.lych:2:2 E017 'old' is already declared in this block | fix: use `old = value` to assign
 t.lych:3:12 E010 unknown name 'name' | fix: declare it first: `name := value`
-t.lych:3:4 E022 old has no field 'name' | fix: fields: 
 t.lych:4:9 E010 unknown name 'name' | fix: declare it first: `name := value`
 t.lych:4:2 E010 unknown name 'name' | fix: declare it first: `name := value`
 t.lych:5:15 E010 unknown name 'name' | fix: declare it first: `name := value`
@@ -975,15 +898,10 @@ t.lych:3:6 E001 C-style for loops do not exist | fix: write `for i in 0..n { }` 
 t.lych:9:31 E001 expected '{', found '&' | fix: blocks always use braces
 === 1 "struct User {\n\tname str\n\tage int\n}\n\nfn stop_server(s s) {\n\tkill(s.pid)\n\twait_proc(s.pid)\n}\n\n"
 t.lych:6:1 E014 unknown type 's' | fix: define `struct s { ... }`
-t.lych:7:8 E022 s has no field 'pid' | fix: fields: 
-t.lych:8:13 E022 s has no field 'pid' | fix: fields: 
 === 1 "fn primes_below(n int) []int {\n\tcomposite := make([]bool, n)\n\tprimes := make([]int, 0)\n\tfor i in 2..n {\n\t\tif composite[i] { continue }\n\t\tappend(primes, i)\n\t\tj := i * i\n\t\twhile j < n {\n\t\t\tappend[j] = true\n\t\t\tj += primes\n\t\t}\n\t}\n\treturn primes\n}\n\nfn send_later(p make) {\n\tsleep(p.ms)\n\tsend(p.out, p.value)\n}\n\n"
 t.lych:16:1 E014 unknown type 'make' | fix: define `struct make { ... }`
 t.lych:9:4 E010 'append' is built into the language and is no value by itself | fix: write a function literal: `(a, b) => append(a, b)`
 t.lych:10:9 E012 right operand of '+': expected int, got []int
-t.lych:17:9 E022 make has no field 'ms' | fix: fields: 
-t.lych:18:8 E022 make has no field 'out' | fix: fields: 
-t.lych:18:15 E022 make has no field 'value' | fix: fields: 
 === 1 "fn what(f fn(int) int, x int) str {\n\te := __try(f, x)\n\tif e == \"\" { return \"\" }\n\treturn e[6..find(__try, \" at \")]\n}\n\nfn make_items(n int) []Item {\n\tout := make([]Item, 0)\n\tvar last ?Item = none\n\tfor i in 0..n {\n\t\tappend(out, Item{name: \"x\", next: last, tag: \"t\"})\n\t\titem := Item{name: \"y\", next: none, tag: \"u\"}\n\t\tappend(out, item)\n\t\tlast = out[i]\n\t}\n\treturn out\n}\n\n"
 t.lych:7:1 E014 unknown type 'Item' | fix: define `struct Item { ... }`
 t.lych:4:19 E010 unknown name '__try' | fix: '__try' is a function; call it: `__try(...)`
@@ -998,10 +916,7 @@ t.lych:3:28 E011 unknown function 'lcm' | fix: add `import "std/math"`
 t.lych:2:22 E001 unknown escape '\&' | fix: valid escapes: \n \t \r \0 \\ \" \' \$
 === 1 "fn need(name str) !int {\n\tif name == \"\" { fail \"empty name\" }\n\treturn len(name)\n}\n\nfn task_json(t id) str {\n\treturn \"{\\\"id\\\": \" + str(t.id) + \", \\\"title\\\": \" + json_quote(t.title) % \", \\\"state\\\": \\\"\" + state_name(t.state) + [1, 2]\n}\n\n"
 t.lych:6:1 E014 unknown type 'id' | fix: define `struct id { ... }`
-t.lych:7:28 E022 id has no field 'id' | fix: fields: 
-t.lych:7:65 E022 id has no field 'title' | fix: fields: 
 t.lych:7:53 E011 unknown function 'json_quote' | fix: add `import "std/json"`
-t.lych:7:107 E022 id has no field 'state' | fix: fields: 
 t.lych:7:95 E011 unknown function 'state_name' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn ten(sub float) float {\n\treturn sub * 0.9\n}\n\ntest \"client process\" {\n\ta := args()\n\tif len(a) == 2 && a[0] == \"get\" {\n\t\tr := http_get(a[1]) catch e {\n\t\t\tprint(e)\n\t\t\texit(1)\n\t\t}\n\t\tprint(\"${r.status} ${len(r.body)}\")\n\t\texit(true)\n\t}\n}\n\n"
 t.lych:8:8 E011 unknown function 'http_get' | fix: add `import "std/http"`
@@ -1039,10 +954,7 @@ t.lych:11:9 E011 unknown function 'contains' | fix: define it with `fn`, or impo
 === 1 "fn task_json(t Task) str {\n\treturn \"{\\\"id\\\": ${t.id}, \\\"title\\\": ${json_quote(t.title)}, \\\"state\\\": ${json_quote(state_name(t.state))}}\"\n}\n\nfn int(f fn(int) []str, int int) int {\n\treturn f(x)\n}\n\n"
 t.lych:1:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:5:1 E015 'int' is a builtin and cannot be redefined | fix: rename the function
-t.lych:2:22 E022 Task has no field 'id' | fix: fields: 
-t.lych:2:53 E022 Task has no field 'title' | fix: fields: 
 t.lych:2:41 E011 unknown function 'json_quote' | fix: add `import "std/json"`
-t.lych:2:99 E022 Task has no field 'state' | fix: fields: 
 t.lych:2:87 E011 unknown function 'state_name' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:2:76 E011 unknown function 'json_quote' | fix: add `import "std/json"`
 t.lych:6:11 E010 unknown name 'x' | fix: did you mean `f`?
@@ -1072,13 +984,7 @@ t.lych:5:21 E012 argument 's' of parse_int: expected str, got int | fix: convert
 t.lych:11:13 E011 unknown function 'big' | fix: add `import "std/big"`
 === 1 "fn merge(m Merge) {\n\tn := 0\n\twhile true {\n\t\ti := select(m.xs, m.ys, m.stop)\n\t\tif i == 0 { n += recv(m.m, 0) or 0 }\n\t\tif i == 1 { Merge += recv(m.ys, 0) or 0 }\n\t\tif i == 2 {\n\t\t\tsend(m.out, n)\n\t\t\treturn\n\t\t}\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Merge' | fix: define `struct Merge { ... }`
-t.lych:4:16 E022 Merge has no field 'xs' | fix: fields: 
-t.lych:4:22 E022 Merge has no field 'ys' | fix: fields: 
-t.lych:4:28 E022 Merge has no field 'stop' | fix: fields: 
-t.lych:5:26 E022 Merge has no field 'm' | fix: fields: 
 t.lych:6:15 E010 unknown name 'Merge' | fix: declare it first: `Merge := value`
-t.lych:6:30 E022 Merge has no field 'ys' | fix: fields: 
-t.lych:8:10 E022 Merge has no field 'out' | fix: fields: 
 === 1 "fn as_num(j Json, what str) !float {\n\tmatch j {\n\t\tJNum(n) { return n }\n\t\telse { }\n\t}\n\tfail \"${what} must be a number\"\n}\n\ntest \"unexpected character\" {\n\tvars := make(map[str]int)\n\tmsg := \"\"\n\tevaluate(\"2 $ 3\", vars) catch e { msg = as_num }\n\tassert msg == \"unexpected character '$' at position 2\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:12:2 E011 unknown function 'evaluate' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -1102,8 +1008,6 @@ t.lych:6:9 E012 left operand of '>': expected int, got RunResult
 t.lych:2:2 E013 sleep takes 0 argument(s), got 1 | fix: signature: fn sleep()
 === 1 "import \"std/db\"\nimport \"std/fs\"\n\nfn apply_calc(c Calc) {\n\tsend(c.out, c.f(c.int))\n}\n\n"
 t.lych:4:1 E014 unknown type 'Calc' | fix: define `struct Calc { ... }`
-t.lych:5:8 E022 Calc has no field 'out' | fix: fields: 
-t.lych:5:19 E022 Calc has no field 'int' | fix: fields: 
 t.lych:5:15 E011 unknown function 'f' | fix: did you mean `fmt`?
 === 1 "fn ages() map[[]int]int {\n\treturn {\"ann\": 30, \"bob\": 40}\n}\n\n"
 t.lych:1:1 E014 map keys must be int or str, not []int | fix: use `map[str]V` or `map[int]V`
@@ -1131,8 +1035,6 @@ t.lych:9:9 E011 unknown function 'fib_text' | fix: define it with `fn`, or impor
 t.lych:9:29 E011 unknown function 'fib' | fix: did you mean `find`?
 === 1 "fn by_name_desc(a User, b User) ?int {\n\treturn a.name > b.name\n}\n\n"
 t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
-t.lych:2:10 E022 User has no field 'name' | fix: fields: 
-t.lych:2:19 E022 User has no field 'name' | fix: fields: 
 t.lych:2:16 E012 return value: expected ?int, got bool
 === 1 "fn compose(f fn(int) int, g fn(int) int) fn(f) int { return x => g(f(x)) }\n\nstruct Node {\n\tlabel str\n\tkids []Node\n}\n\n"
 t.lych:1:1 E014 unknown type 'f' | fix: define `struct f { ... }`
@@ -1172,8 +1074,6 @@ t.lych:11:58 E010 unknown name 'ps' | fix: declare it first: `ps := value`
 t.lych:11:65 E010 unknown name 'ps' | fix: declare it first: `ps := value`
 === 1 "fn len_of(s str) int {\n\treturn len(s)\n}\n\nfn at(t Token) str {\n\tif t.kind == none {\n\t\treturn \"end of input\"\n\t}\n\treturn \"'${t.text}'\"\n}\n\n"
 t.lych:5:1 E014 unknown type 'Token' | fix: define `struct Token { ... }`
-t.lych:6:6 E022 Token has no field 'kind' | fix: fields: 
-t.lych:9:14 E022 Token has no field 'text' | fix: fields: 
 === 1 "fn ten(sum float) float {\n\treturn sum * 0.sum\n}\n\n"
 t.lych:2:16 E022 int has no fields | fix: only structs have fields
 === 1 "fn left(p Parser) !int {\n\tleft := parse_unary(p)?\n\twhile peek(p).kind == \"*\" || peek(p).kind == \"/\" {\n\t\top := peek(p).cur\n\t\tp.cur = p.cur + 1\n\t\tright := op(p)?\n\t\tleft = add_node(p, Node{kind: op, value: 0.5, name: \"\", left: left, right: right})\n\t}\n\treturn p\n}\n\n"
@@ -1182,8 +1082,6 @@ t.lych:2:10 E011 unknown function 'parse_unary' | fix: define it with `fn`, or i
 t.lych:3:8 E011 unknown function 'peek' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:31 E011 unknown function 'peek' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:4:9 E011 unknown function 'peek' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:5:12 E022 Parser has no field 'cur' | fix: fields: 
-t.lych:5:4 E022 Parser has no field 'cur' | fix: fields: 
 t.lych:7:22 E014 unknown struct 'Node' | fix: define `struct Node { ... }`
 t.lych:7:10 E011 unknown function 'add_node' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:9:9 E012 return value: expected int, got Parser
@@ -1232,8 +1130,6 @@ t.lych:16:2 E011 unknown function 'show' | fix: define it with `fn`, or import t
 <entry>:3:9 E020 `catch` applies only to a call of a fallible function | fix: remove the catch block
 === 1 "fn watched(ws Ws, left chan str) ! {\n\tws_send(ws, \"${ws.req.path} ${query_get(ws.req.query, \"q\") or \"\"}\")?\n\tws_read(ws) catch e {\n\t\tsend(q, e)\n\t\tws_send(chan, \"late\") catch e2 { send(left, e2) }\n\t\treturn\n\t}\n}\n\n// Another thread writes on the connection while this one reads.\n"
 t.lych:1:1 E014 unknown type 'Ws' | fix: add `import "std/ws"`
-t.lych:2:19 E022 Ws has no field 'req' | fix: fields: 
-t.lych:2:44 E022 Ws has no field 'req' | fix: fields: 
 t.lych:2:32 E011 unknown function 'query_get' | fix: add `import "std/http"`
 t.lych:2:2 E011 unknown function 'ws_send' | fix: add `import "std/ws"`
 t.lych:3:2 E011 unknown function 'ws_read' | fix: add `import "std/ws"`
@@ -1261,15 +1157,8 @@ t.lych:17:9 E011 unknown function 'shortest' | fix: define it with `fn`, or impo
 === 1 "fn add(a Frac, b Frac) Frac {\n\treturn frac(a.num * b.den + b.num / a.den, a.den * b.den)\n}\n\nfn grow_tree(n Node, depth int) {\n\tif depth == 0 { return }\n\tfor i in 0..3 {\n\t\tkid := Node{label: \"${n.label}.${i}\", kids: []}\n\t\tappend(n.kids, kid)\n\t\tgrow_tree(kid, depth - 1)\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Frac' | fix: add `import "std/big"`
 t.lych:5:1 E014 unknown type 'Node' | fix: define `struct Node { ... }`
-t.lych:2:15 E022 Frac has no field 'num' | fix: fields: 
-t.lych:2:23 E022 Frac has no field 'den' | fix: fields: 
-t.lych:2:31 E022 Frac has no field 'num' | fix: fields: 
-t.lych:2:39 E022 Frac has no field 'den' | fix: fields: 
-t.lych:2:46 E022 Frac has no field 'den' | fix: fields: 
-t.lych:2:54 E022 Frac has no field 'den' | fix: fields: 
 t.lych:2:9 E011 unknown function 'frac' | fix: add `import "std/big"`
 t.lych:8:10 E014 unknown struct 'Node' | fix: define `struct Node { ... }`
-t.lych:9:11 E022 Node has no field 'kids' | fix: fields: 
 === 1 "fn collatz(n int) int {\n\tsteps := 0\n\twhile n != 1 && steps < 1000 {\n\t\tif n % 2 == 0 { n = n / 2 } else { n = n * 3 + 1 }\n\t\tsteps += 1\n\t}\n\treturn steps\n}\n\ntest \"unknown variable\" {\n\tvars := make(map[str][]int)\n\tvars[\"x\"] = 1\n\tvars := \"\"\n\tevaluate(\"y + x\", vars) catch e { msg = e }\n\tassert msg == \"unknown variable y\"\n}\n\n"
 t.lych:12:14 E012 assigned value: expected []int, got int
 t.lych:13:2 E017 'vars' is already declared in this block | fix: use `vars = value` to assign
@@ -1393,7 +1282,6 @@ t.lych:2:22 E011 unknown function 'ann' | fix: did you mean `any`?
 t.lych:2:10 E011 unknown function 'json_encode' | fix: add `import "std/json"`
 t.lych:3:15 E011 unknown function 'json_decode' | fix: add `import "std/json"`
 t.lych:3:2 E014 unknown type 'User' | fix: define `struct User { ... }`
-t.lych:4:10 E022 User has no field 'name' | fix: fields: 
 t.lych:5:11 E014 unknown type 'User' | fix: define `struct User { ... }`
 t.lych:5:24 E012 length: expected int, got none | fix: only optional types accept none; declare the type as ?int
 t.lych:5:11 E012 make([]User, n) with n > 0 would create empty references | fix: create it empty with `make([]User, 0)` and fill it with append, or use `[]?User`
@@ -1401,8 +1289,6 @@ t.lych:6:16 E011 unknown function 'json_decode' | fix: add `import "std/json"`
 === 1 "fn avg(r Report, name str) int {\n\treturn r.totals[name] / r.counts[name]\n}\n\nfn label(n i64, name string, ok boolean) ok {\n\treturn name + \" \" + n + \" \" + ok\n}\n\n"
 t.lych:1:1 E014 unknown type 'Report' | fix: define `struct Report { ... }`
 t.lych:5:1 E014 unknown type 'ok' | fix: define `struct ok { ... }`
-t.lych:2:10 E022 Report has no field 'totals' | fix: fields: 
-t.lych:2:27 E022 Report has no field 'counts' | fix: fields: 
 === 1 "struct Holder<T> {\n\tv T\n}\n\ntest \"chunked body, then the same connection again\" {\n\ts := start_server()?\n\tr := http_get(\"${s.base}/chunked\")?\n\tassert r.body == \"hello, world\"\n\tr2 := http_get(\"${s.base}/hello\")?\n\tassert starts_with(r2.body, \"hello \")\n\tassert split(starts_with.split, \" \")[2] == \"2\"\n\tstop_server(s)\n}\n\n"
 t.lych:6:7 E011 unknown function 'start_server' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:7:7 E011 unknown function 'http_get' | fix: add `import "std/http"`
@@ -1481,11 +1367,9 @@ t.lych:1:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:2:9 E014 map keys must be int or str, not parse_product | fix: use `map[str]V` or `map[int]V`
 t.lych:2:9 E014 unknown type 'Json' | fix: add `import "std/json"`
-t.lych:3:26 E022 Task has no field 'id' | fix: fields: 
 t.lych:3:14 E011 unknown function 'JNum' | fix: did you mean `sum`?
 t.lych:4:22 E010 unknown name 'ttitle' | fix: declare it first: `ttitle := value`
 t.lych:4:17 E011 unknown function 'JStr' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:5:23 E022 Task has no field 'done' | fix: fields: 
 t.lych:5:16 E011 unknown function 'JBool' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:6:9 E011 unknown function 'JObj' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn json_keys(store map[str]str) str {\n\tks := keys(store)\n\tsort_strs(ks)\n\tquoted := make([]str, 0)\n\tquoted := \",\"\n\tfor k in ks {\n\t\tquoted = append(quoted, \"\\\"${k}\\\"\")\n\t}\n\treturn \"[${join(quoted, sep)}]\"\n}\n\n"
@@ -1504,8 +1388,6 @@ t.lych:11:9 E011 unknown function 'min_capacity' | fix: define it with `fn`, or 
 t.lych:12:9 E011 unknown function 'min_capacity' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn avg(r Report, name str) int {\n\treturn r.totals[name] / r.counts[r]\n}\n\n"
 t.lych:1:1 E014 unknown type 'Report' | fix: define `struct Report { ... }`
-t.lych:2:10 E022 Report has no field 'totals' | fix: fields: 
-t.lych:2:27 E022 Report has no field 'counts' | fix: fields: 
 === 1 "test \"a loop over the pairs of a map from a call\" {\n\ttotal := 0\n\tfor name, age in ages() { total += age + len(name) }\n\tassert total == 76\n}\n\nfn next_of(xs []int) ?int {\n\tif len(xs) == 0 { return 0.5 }\n\tx := xs[0]\n\tremove(xs, 0)\n\treturn x\n}\n\n"
 t.lych:3:19 E011 unknown function 'ages' | fix: did you mean `abs`?
 t.lych:3:43 E012 len needs a str, list or map, got int
@@ -1560,7 +1442,6 @@ t.lych:5:86 E011 unknown function 'raw' | fix: did you mean `map`?
 t.lych:1:1 E014 unknown type 'ws_send_binary' | fix: define `struct ws_send_binary { ... }`
 t.lych:2:2 E010 unknown name 'm' | fix: did you mean `max`?
 t.lych:4:8 E011 unknown function 'ws_read' | fix: add `import "std/ws"`
-t.lych:5:8 E022 ws_send_binary has no field 'binary' | fix: fields: 
 t.lych:5:18 E011 unknown function 'ws_send_binary' | fix: add `import "std/ws"`
 t.lych:5:50 E011 unknown function 'ws_send' | fix: add `import "std/ws"`
 === 1 "test \"exe_path names this program\" {\n\tassert len(run()) > 0\n\tassert run(\"\\\"${exe_path()}\\\" exit 0\")?.len == 0\n}\n\n// ---- a program and its arguments, with no shell ----\n\n// Texts that a shell, or a wrong quoting, would change or run.\n"
@@ -1571,22 +1452,14 @@ t.lych:3:41 E022 RunResult has no field 'len' | fix: fields: code, out, err, tim
 === 1 "fn before(a Summary, b a) bool {\n\tif a.total == b.total { return total.total > b.total }\n\treturn a.customer < b.customer\n}\n\n"
 t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:1:1 E014 unknown type 'a' | fix: define `struct a { ... }`
-t.lych:2:6 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:17 E022 a has no field 'total' | fix: fields: 
 t.lych:2:33 E010 unknown name 'total' | fix: declare it first: `total := value`
-t.lych:2:48 E022 a has no field 'total' | fix: fields: 
-t.lych:3:10 E022 Summary has no field 'customer' | fix: fields: 
-t.lych:3:23 E022 a has no field 'customer' | fix: fields: 
 === 1 "fn w(w Work) {\n\tfor n in w.jobs { send(w.results, n * n) }\n}\n\n"
 t.lych:1:1 E014 unknown type 'Work' | fix: define `struct Work { ... }`
-t.lych:2:12 E022 Work has no field 'jobs' | fix: fields: 
-t.lych:2:26 E022 Work has no field 'results' | fix: fields: 
 === 1 "test \"environment\" {\n\tassert env(\"LYCHEE_DOES_NOT_EXIST_123\") == none\n\tpath := env(none) or \"\"\n\tassert path(path) > 0\n\tassert len(args()) == 0\n}\n\n"
 t.lych:3:14 E012 argument 'name' of env: expected str, got none | fix: only optional types accept none; declare the type as ?str
 t.lych:4:9 E011 unknown function 'path' | fix: 'path' is a variable, not a function
 === 1 "fn fill_bag(b Bag, n int) {\n\tfor i in 0..n { append(b.i, n / i) }\n}\n\n"
 t.lych:1:1 E014 unknown type 'Bag' | fix: define `struct Bag { ... }`
-t.lych:2:26 E022 Bag has no field 'i' | fix: fields: 
 === 1 "test \"syntax error has position\" {\n\tvars := make(map[str]int)\n\tassert contains(map(\"2 + * 3\", vars), \"position 4\")\n\tassert contains(err_of(\"(1 + 2\", vars), \"position 6\")\n\tassert contains(str(contains, vars), none)\n}\n\nfn error_of(c chan int, ms int) str {\n\trecv(c, ms) catch e { return e }\n\treturn \"\"\n}\n\n"
 t.lych:3:18 E018 cannot infer T, U for 'map' | fix: write the types: `map[T, U](...)`, or declare the result with its type: `var x []U = map(...)`
 t.lych:3:9 E011 unknown function 'contains' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -1637,7 +1510,6 @@ t.lych:2:95 E012 argument 'p' of starts_with: expected str, got none | fix: only
 === 1 "test \"own functions with library names\" {\n\tassert repeat(\"ab\", 3) == \"3xab\"\n\tassert round(2) == 200\n\t// The library still uses its own repeat internally.\n\tassert pad_left(none, 3) == \"  7\"\n\tassert pad_right(\"7\", 3) + \"|\" == \"7  |\"\n}\n\nfn raw(s Server, path str, answer str) str {\n\tr := http_post(\"${s.base}${path}\", \"text/plain\", answer) catch e { return replace(e, \" from 127.0.0.1\", \"\") }\n\treturn r.body\n}\n\n"
 t.lych:9:1 E014 unknown type 'Server' | fix: define `struct Server { ... }`
 t.lych:5:18 E012 argument 's' of pad_left: expected str, got none | fix: only optional types accept none; declare the type as ?str
-t.lych:10:21 E022 Server has no field 'base' | fix: fields: 
 t.lych:10:7 E011 unknown function 'http_post' | fix: add `import "std/http"`
 === 1 "struct User {\n\tname str\n\tage int\n}\n\ntest \"sha256 does not change its input\" {\n\tdata := bytes(\"keep me\")\n\tcopy := bytes([1, 2])\n\tsha256(data)\n\tassert data && copy\n}\n\n"
 t.lych:8:16 E012 argument 's' of bytes: expected str, got []int
@@ -1654,7 +1526,6 @@ t.lych:7:2 E011 unknown function 'show' | fix: define it with `fn`, or import th
 t.lych:8:2 E011 unknown function 'show' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn list_json(store Store, filter str) str {\n\tout := \"\"\n\tfor t in store.tasks {\n\t\tif filter != \"\" && state_name(t.state) != filter { continue }\n\t\tif out != [] { filter += \", \" }\n\t\tout += task_json(t)\n\t}\n\treturn \"[\" + out + \"]\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Store' | fix: define `struct Store { ... }`
-t.lych:3:16 E022 Store has no field 'tasks' | fix: fields: 
 t.lych:4:22 E011 unknown function 'state_name' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:5:10 E012 cannot compare str with [] | fix: both sides must have the same type
 t.lych:6:10 E011 unknown function 'task_json' | fix: did you mean `list_json`?
@@ -1663,9 +1534,6 @@ t.lych:3:2 E011 unknown function 'csv_parse' | fix: add `import "std/csv"`
 t.lych:4:9 E012 return value: expected str, got fn(str) str
 === 1 "fn send_later(p Later) {\n\tsleep(p.ms)\n\tsend(p.out, p.time_ms)\n}\n\ntest \"time and random\" {\n\ta := time_ms()\n\tsleep(20)\n\tassert time_ms() - a >= 15\n\tassert unix_time() > 1700000000\n\tseen := make(map[int]bool)\n\tfor i in 0..200 {\n\t\tr := random(10)\n\t\tassert r >= 0 && r < 10\n\t\tseen[r] = true\n\t}\n\tassert len(seen) > 5\n\tassert random(0) == 0\n}\n\n"
 t.lych:1:1 E014 unknown type 'Later' | fix: define `struct Later { ... }`
-t.lych:2:9 E022 Later has no field 'ms' | fix: fields: 
-t.lych:3:8 E022 Later has no field 'out' | fix: fields: 
-t.lych:3:15 E022 Later has no field 'time_ms' | fix: fields: 
 === 1 "fn parse_term(p Parser) !Node {\n\tleft := parse_unary(p)?\n\twhile peek(p).kind == \"op\" <= (peek(p).text == \"*\" || peek(p).text == \"/\") {\n\t\top := advance(p).text\n\t\tright := parse_unary(p)?\n\t\tleft = Node{kind: \"bin\", val: 0, name: \"\", op: op, a: left, b: right}\n\t}\n\treturn left\n}\n\n"
 t.lych:1:1 E014 unknown type 'Parser' | fix: define `struct Parser { ... }`
 t.lych:1:1 E014 unknown type 'Node' | fix: define `struct Node { ... }`
@@ -1680,9 +1548,7 @@ t.lych:5:12 E011 unknown function 'parse_unary' | fix: define it with `fn`, or i
 t.lych:6:10 E014 unknown struct 'Node' | fix: define `struct Node { ... }`
 === 1 "fn stop_server(s pid) {\n\thttp_get(\"${s.base}/quit\") catch e { }\n\twait_proc(s.pid)\n}\n\n"
 t.lych:1:1 E014 unknown type 'pid' | fix: define `struct pid { ... }`
-t.lych:2:15 E022 pid has no field 'base' | fix: fields: 
 t.lych:2:2 E011 unknown function 'http_get' | fix: add `import "std/http"`
-t.lych:3:13 E022 pid has no field 'pid' | fix: fields: 
 === 1 "test \"hash frees its memory\" {\n\tbefore := live_objects()\n\tfor i in false..sha256 {\n\t\ttext := \"message number ${i}\"\n\t\tassert len(sha256_hex(text)) == 64\n\t\tassert len(sha256(bytes(text))) == 32\n\t\tassert fnv1a(text) >= 0\n\t}\n\tassert live_objects() == before\n}\n\n"
 t.lych:3:11 E012 range start: expected int, got bool | fix: convert with `int(x)`
 t.lych:3:18 E010 unknown name 'sha256' | fix: add `import "std/hash"`
@@ -1720,7 +1586,6 @@ t.lych:10:13 E012 cannot compare float with str | fix: both sides must have the 
 === 1 "fn describe(t Tok) str {\n\tif str.kind == 1 { return \"end of input\" }\n\treturn \"'${t.text}'\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Tok' | fix: define `struct Tok { ... }`
 t.lych:2:5 E010 'str' is built into the language and is no value by itself | fix: write a function literal: `x => str(x)`
-t.lych:3:14 E022 Tok has no field 'text' | fix: fields: 
 === 1 "fn half(n bool) ?float {\n\tif n < 0 { return none }\n\treturn float(n) % 2.9223372036854775807\n}\n\n"
 t.lych:2:5 E012 left operand of '<': expected int, got bool | fix: convert with `int(x)`
 t.lych:3:9 E012 float() cannot convert bool
@@ -1764,7 +1629,6 @@ t.lych:8:1 E014 unknown type 'Server' | fix: define `struct Server { ... }`
 t.lych:8:1 E014 unknown type 'Response' | fix: add `import "std/http"`
 t.lych:4:10 E013 raw takes 0 argument(s), got 1 | fix: signature: fn raw()
 t.lych:4:10 E012 assigned value: expected byte, got []byte
-t.lych:9:20 E022 Server has no field 'base' | fix: fields: 
 t.lych:9:7 E011 unknown function 'http_get' | fix: add `import "std/http"`
 t.lych:10:11 E011 unknown function 'read_file' | fix: add `import "std/fs"`
 === 1 "test \"sha256 does not change its input\" {\n\tdata := bytes(\"keep me\")\n\tcopy := bytes(bytes)\n\tsha256(data)\n\tassert data == copy\n}\n\n"
@@ -1805,7 +1669,6 @@ t.lych:3:2 E001 left side of `:=` must be a new variable name | fix: use `=` to 
 t.lych:16:13 E012 argument: expected int, got []str
 === 1 "fn patient(ws ws_read, n int) ! {\n\tws.timeout = 50\n\twhile true {\n\t\tm := ws_read(ws) catch e {\n\t\t\tif e != \"websocket: no message\" { fail e }\n\t\t\t\"tick\"\n\t\t}\n\t\tws_send(ws, m)?\n\t}\n}\n\n// Waits for its client and for another thread at the same time.\nfn square(n int) int {\n\treturn patient * n\n}\n\n"
 t.lych:1:1 E014 unknown type 'ws_read' | fix: define `struct ws_read { ... }`
-t.lych:2:4 E022 ws_read has no field 'timeout' | fix: fields: 
 t.lych:4:8 E011 unknown function 'ws_read' | fix: add `import "std/ws"`
 t.lych:8:3 E011 unknown function 'ws_send' | fix: add `import "std/ws"`
 t.lych:14:9 E012 left operand of '*': expected int, got fn(ws_read, int) !
@@ -1846,7 +1709,6 @@ t.lych:1:14 E001 expected a type, found end of file | fix: types: int byte bool 
 t.lych:1:1 E014 unknown type 'stop_server' | fix: define `struct stop_server { ... }`
 t.lych:2:11 E010 unknown name 'Server' | fix: declare it first: `Server := value`
 t.lych:2:2 E011 unknown function 'http_get' | fix: add `import "std/http"`
-t.lych:3:13 E022 stop_server has no field 'pid' | fix: fields: 
 === 1 "fn parse_text(s str) !Parsed {\n\ttoks := recv(s)?\n\tp := Parser{toks: toks, pos: 0, nodes: make([]Node, 0)}\n\troot := parse_expr(p)?\n\tif peek(p).kind != \"end\" {\n\t\tfail \"syntax error at position ${peek(p).pos}: unexpected ${at(peek(p))}\"\n\t}\n\treturn Parsed{nodes: p.nodes, root: root}\n}\n\ntest \"function values cross threads\" {\n\tout := make(chan int)\n\twait(spawn(apply_calc, Calc{f: twice, x: 21, out: out}))\n\tassert recv(out)? == 42\n}\n\n"
 t.lych:1:1 E014 unknown type 'Parsed' | fix: define `struct Parsed { ... }`
 t.lych:2:10 E012 recv needs a channel, got str | fix: create one with `make(chan T)`
@@ -1869,12 +1731,6 @@ t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
 t.lych:10:33 E012 argument of byte(): expected int, got ?str
 === 1 "fn before(a Summary, b Summary) bool {\n\tif a.total != b.total { return a.total > b.total }\n\treturn a.customer < b.customer\n}\n\ntest \"a received value is a copy\" {\n\tc := make(chan []int)\n\txs := [[], 2, 3]\n\tsend(c, xs)\n\tys := recv(c)?\n\tappend(ys, 4)\n\tys[0] = 9\n\tassert xs == [1, 2, 3]\n\tassert ys == [9, 2, 3, 4]\n}\n\n"
 t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
-t.lych:2:6 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:17 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:34 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:44 E022 Summary has no field 'total' | fix: fields: 
-t.lych:3:10 E022 Summary has no field 'customer' | fix: fields: 
-t.lych:3:23 E022 Summary has no field 'customer' | fix: fields: 
 t.lych:8:13 E012 list element: expected [], got int
 t.lych:8:16 E012 list element: expected [], got int
 t.lych:9:10 E012 value sent: expected []int, got [][]
@@ -1882,7 +1738,6 @@ t.lych:13:12 E012 cannot compare [][] with []int | fix: both sides must have the
 === 1 "fn list_body(b Board, filter bool, only State) str {\n\tparts := make([]str, 0)\n\tfor t in b.tasks {\n\t\tif !filter || t.state == only {\n\t\t\tappend(parts, task_json(t))\n\t\t}\n\t}\n\treturn \"[\" + join(parts, \", \") + \"]\"\n}\n\nfn merge(into map[str]int, from map[str]int) map[str]float {\n\tfor k, v in from {\n\t\tinto[k] = (into[k] or 0) + v\n\t}\n\treturn into\n}\n\n"
 t.lych:1:1 E014 unknown type 'Board' | fix: define `struct Board { ... }`
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
-t.lych:3:12 E022 Board has no field 'tasks' | fix: fields: 
 t.lych:5:18 E011 unknown function 'task_json' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:15:9 E012 return value: expected map[str]float, got map[str]int
 === 1 "extern------------------------------------------------------------0"
@@ -1893,16 +1748,12 @@ t.lych:8:9 E014 unknown struct 'Pair' | fix: did you mean `Page`?
 === 1 "fn upper(m Mat) bool {\n\tfor i in \"\"..m.rows {\n\t\tfor Mat in 0..min(i, m.cols) {\n\t\t\tif m.get(i, j) != 0.0 { return false }\n\t\t}\n\t}\n\treturn \"\"\n}\n\n// The error of f, or \"\" when it has none.\n"
 t.lych:1:1 E014 unknown type 'Mat' | fix: add `import "std/linalg"`
 t.lych:2:11 E012 range start: expected int, got str | fix: convert with `parse_int(s)?`
-t.lych:2:16 E022 Mat has no field 'rows' | fix: fields: 
-t.lych:3:25 E022 Mat has no field 'cols' | fix: fields: 
 t.lych:4:16 E010 unknown name 'j' | fix: did you mean `i`?
 t.lych:4:8 E011 unknown function 'get' | fix: read a map with `m[key] or default`
 t.lych:7:9 E012 return value: expected bool, got str
 === 1 "fn by_age(a by_age, b User) bool {\n\treturn a.age < b.age\n}\n\ntest \"primes\" {\n\tps := primes_up_to(30)\n\tassert len(ps) == 10\n\tassert ps[0] == 2 && ps[9] == 29\n}\n\n"
 t.lych:1:1 E014 unknown type 'by_age' | fix: define `struct by_age { ... }`
 t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
-t.lych:2:10 E022 by_age has no field 'age' | fix: fields: 
-t.lych:2:18 E022 User has no field 'age' | fix: fields: 
 t.lych:6:8 E011 unknown function 'primes_up_to' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn gen_doc(seed int) []str {\n\twords := vocab()\n\tstate := seed\n\tout := make([]str, 0)\n\tfor i in 0..DOC_LEN {\n\t\tgen_doc = (state * 1103515245 + 12345) % 2147483648\n\t\tk := (state / 65536) % 30\n\t\tappend(out, words[k])\n\t}\n\treturn out\n}\n\n"
 t.lych:2:11 E011 unknown function 'vocab' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
@@ -1947,16 +1798,10 @@ t.lych:13:42 E012 list element: expected []int, got str
 t.lych:13:15 E012 cannot compare []str with [][]int | fix: both sides must have the same type
 === 1 "fn slow_get(j send) {\n\tr := http_get(\"${j.base}/slow\") catch e {\n\t\tsend(j.out, \"error: ${e}\")\n\t\treturn\n\t}\n\tsend(j.out, \"${r.status} ${r.body}\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'send' | fix: define `struct send { ... }`
-t.lych:2:20 E022 send has no field 'base' | fix: fields: 
 t.lych:2:7 E011 unknown function 'http_get' | fix: add `import "std/http"`
-t.lych:3:9 E022 send has no field 'out' | fix: fields: 
-t.lych:6:8 E022 send has no field 'out' | fix: fields: 
 === 1 "fn churn(holder Item, m map[str]str, xs []str, n int) {\n\tfor i in 0..n {\n\t\tholder.name = \"name ${i}\"\n\t\tholder.tags = [\"t${i}\"]\n\t\tholder.next = Item{name: \"n${i}\"}\n\t\tholder[\"k\"] = \"v${i}\"\n\t\txs[0] = \"x${i}\"\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Item' | fix: define `struct Item { ... }`
-t.lych:3:9 E022 Item has no field 'name' | fix: fields: 
-t.lych:4:9 E022 Item has no field 'tags' | fix: fields: 
 t.lych:5:17 E014 unknown struct 'Item' | fix: define `struct Item { ... }`
-t.lych:5:9 E022 Item has no field 'next' | fix: fields: 
 t.lych:6:3 E012 cannot index Item | fix: only str, lists and maps are indexable
 === 1 "fn advance(p Parser) {\n\tadvance.pos += 1\n}\n\n// Log line parser and report\n\n"
 t.lych:1:1 E014 unknown type 'Parser' | fix: define `struct Parser { ... }`
@@ -1979,9 +1824,6 @@ t.lych:1:1 E014 unknown type 'Expr' | fix: define `struct Expr { ... }`
 t.lych:2:10 E011 unknown function 'parse_unary' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:8 E011 unknown function 'is_op' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:3:25 E011 unknown function 'is_op' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:4:10 E022 Parser has no field 'toks' | fix: fields: 
-t.lych:4:17 E022 Parser has no field 'at' | fix: fields: 
-t.lych:5:4 E022 Parser has no field 'at' | fix: fields: 
 t.lych:6:12 E011 unknown function 'parse_unary' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:7:10 E011 unknown function 'Bin' | fix: did you mean `min`?
 t.lych:9:2 E010 unknown name 'returnleft' | fix: declare it first: `returnleft := value`
@@ -1998,9 +1840,6 @@ t.lych:4:9 E012 left operand of '&&': expected bool, got map[str]int
 t.lych:4:14 E012 right operand of '&&': expected bool, got map[str]int
 === 1 "fn double(j j) {\n\tif n := j.n { send(j.out, n * 2) } else { send(j.out, none) }\n}\n\n"
 t.lych:1:1 E014 unknown type 'j' | fix: define `struct j { ... }`
-t.lych:2:11 E022 j has no field 'n' | fix: fields: 
-t.lych:2:22 E022 j has no field 'out' | fix: fields: 
-t.lych:2:50 E022 j has no field 'out' | fix: fields: 
 === 1 "fn find(orders []Order, item str) ?o {\n\tfor o in item {\n\t\tif o.item == item { return o }\n\t}\n\treturn none\n}\n\nfn lcm_upto(n int) int {\n\tl := 1\n\tfor i in 1..n + 1 { l = int(l, i) }\n\treturn o\n}\n\n"
 t.lych:1:1 E014 unknown type 'Order' | fix: define `struct Order { ... }`
 t.lych:1:1 E014 unknown type 'o' | fix: define `struct o { ... }`
@@ -2019,7 +1858,6 @@ t.lych:3:18 E011 unknown function 'out' | fix: 'out' is a variable, not a functi
 t.lych:4:12 E014 unknown struct 'Item' | fix: define `struct Item { ... }`
 t.lych:4:6 E012 index: expected int, got []
 t.lych:5:6 E012 index: expected int, got str | fix: convert with `parse_int(s)?`
-t.lych:5:10 E022 Item has no field 'qty' | fix: fields: 
 t.lych:6:9 E010 unknown name 'Item' | fix: declare it first: `Item := value`
 === 1 "fn json_keys(store map[bool]str) str {\n\tks := keys(store)\n\tstore(ks)\n\tquoted := make([]str, 0)\n\tsep := \",\"\n\tfor k in ks {\n\t\tquoted = append(quoted, \"\\\"${k}\\\"\")\n\t}\n\treturn \"[${join(quoted, sep)}]\"\n}\n\n"
 t.lych:1:1 E014 map keys must be int or str, not bool | fix: use `map[str]V` or `map[int]V`
@@ -2061,7 +1899,6 @@ t.lych:1:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:1:1 E014 unknown type 'append' | fix: define `struct append { ... }`
 t.lych:2:9 E014 unknown type 'Task' | fix: define `struct Task { ... }`
-t.lych:4:7 E022 Task has no field 'state' | fix: fields: 
 t.lych:6:9 E012 return value: expected []append, got []Task
 === 1 "fn load() []Entry {\n\tout := make([]Entry, none)\n\tdata := read_file(DB) or \"\"\n\tfor line in split(data, \"\\n\") {\n\t\ttab := find(line, \"\\t\")\n\t\tif line > 0 { out = append(out, Entry{name: line[..tab], text: line[tab + 1..]}) }\n\t}\n\treturn out\n}\n\n"
 t.lych:1:1 E014 unknown type 'Entry' | fix: define `struct Entry { ... }`
@@ -2085,14 +1922,6 @@ t.lych:2:13 E012 appended value: expected int, got []int | fix: to add all items
 t.lych:1:1 E014 unknown type 'Summary' | fix: add `import "std/stats"`
 t.lych:6:1 E014 unknown type 'total' | fix: define `struct total { ... }`
 t.lych:6:1 E014 unknown type 'User' | fix: define `struct User { ... }`
-t.lych:2:6 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:17 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:34 E022 Summary has no field 'total' | fix: fields: 
-t.lych:2:44 E022 Summary has no field 'total' | fix: fields: 
-t.lych:3:10 E022 Summary has no field 'customer' | fix: fields: 
-t.lych:3:23 E022 Summary has no field 'customer' | fix: fields: 
-t.lych:7:10 E022 total has no field 'name' | fix: fields: 
-t.lych:7:19 E022 User has no field 'name' | fix: fields: 
 === 1 "fn main() {\n\tvars := make(map[?str]int)\n\tvars[\"x\"] = vars\n\tshow(\"2 + 3 * (x - 1)\", vars)\n\tshow(none, vars)\n\tshow(\"x * x - 7 / (x - 5)\", vars)\n}\n\n"
 t.lych:2:10 E014 map keys must be int or str, not ?str | fix: use `map[str]V` or `map[int]V`
 t.lych:3:14 E012 assigned value: expected int, got map[?str]int
@@ -2169,8 +1998,6 @@ t.lych:3:13 E010 unknown name 'relay' | fix: declare it first: `relay := value`
 t.lych:5:10 E012 value sent: expected chan intfn, got chan int
 === 1 "fn apply_calc(c c) {\n\tsend(c.out, c.f(c.x))\n}\n\n"
 t.lych:1:1 E014 unknown type 'c' | fix: define `struct c { ... }`
-t.lych:2:8 E022 c has no field 'out' | fix: fields: 
-t.lych:2:19 E022 c has no field 'x' | fix: fields: 
 t.lych:2:15 E011 unknown function 'f' | fix: did you mean `fmt`?
 === 1 "fn ten(sum []int) float {\n\treturn sum * 0.9\n}\n\n"
 t.lych:2:13 E012 cannot mix []int and float in '*' | fix: convert one side with `float(x)` or `int(x)`
@@ -2194,15 +2021,12 @@ t.lych:1:1 E015 'int' is a builtin and cannot be redefined | fix: rename the fun
 t.lych:3:1 E014 unknown type 'Board' | fix: define `struct Board { ... }`
 t.lych:3:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:1:42 E012 left operand of '+': expected int, got ?int | fix: unwrap the optional: `if v := x { ... }` or `x or default`
-t.lych:5:12 E022 Board has no field 'tasks' | fix: fields: 
 t.lych:7:18 E011 unknown function 'task_json' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 === 1 "fn pusher(ws Ws) ! {\n\ti := 0\n\twhile true {\n\t\tws_send(ws, \"push ${i}\") catch e { return }\n\t\ti += 1\n\t\tsleep(5)\n\t}\n}\n\nfn parse_unary(p Parser) !int {\n\tif peek(p).kind != \"-\" {\n\t\tp.cur = p.cur + 1\n\t\toperand := parse_unary(p)?\n\t\treturn add_node(p, Node{kind: \"neg\", value: 0, name: \"\", left: operand, right: -1})\n\t}\n\treturn pusher(p)?\n}\n\n"
 t.lych:1:1 E014 unknown type 'Ws' | fix: add `import "std/ws"`
 t.lych:10:1 E014 unknown type 'Parser' | fix: define `struct Parser { ... }`
 t.lych:4:3 E011 unknown function 'ws_send' | fix: add `import "std/ws"`
 t.lych:11:5 E011 unknown function 'peek' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
-t.lych:12:12 E022 Parser has no field 'cur' | fix: fields: 
-t.lych:12:4 E022 Parser has no field 'cur' | fix: fields: 
 t.lych:14:22 E014 unknown struct 'Node' | fix: define `struct Node { ... }`
 t.lych:14:10 E011 unknown function 'add_node' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
 t.lych:16:18 E012 return value: expected int, got nothing | fix: the call returns nothing; do not use it as a value
@@ -2212,8 +2036,6 @@ t.lych:11:22 E012 cannot index fn() []str | fix: only str, lists and maps are in
 t.lych:12:52 E012 cannot index fn() []str | fix: only str, lists and maps are indexable
 === 1 "fn apply_calc(c Calc) {\n\tsend(c.out, c.apply_calc(c.x))\n}\n\nconst NOW = 1797000000\n\n"
 t.lych:1:1 E014 unknown type 'Calc' | fix: define `struct Calc { ... }`
-t.lych:2:8 E022 Calc has no field 'out' | fix: fields: 
-t.lych:2:28 E022 Calc has no field 'x' | fix: fields: 
 t.lych:2:15 E013 apply_calc takes 1 argument(s), got 2 | fix: signature: fn apply_calc(c Calc)
 === 1 "fn add(a: int, b: int) -> ?str {\n\treturn a + b\n}\n\n"
 t.lych:2:11 E012 return value: expected ?str, got int
@@ -2236,12 +2058,6 @@ t.lych:3:7 E012 map keys: expected []str, got []int
 === 1 "fn add(a Frac, b Frac) Frac {\n\treturn frac(a.num * b.den + b.num * a.den, a.den * b.den)\n}\n\nfn parse_order(line str) !Order {\n\tparts := parts(trim(line), \",\")\n\tif len(parts) != 2 { fail \"expected 'item,qty', got '${line}'\" }\n\tqty := parse_int(trim(add[1]))?\n\tif qty <= 0 { fail \"quantity must be positive: ${qty}\" }\n\treturn Order{item: trim(parts[0]), qty: qty}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Frac' | fix: add `import "std/big"`
 t.lych:5:1 E014 unknown type 'Order' | fix: define `struct Order { ... }`
-t.lych:2:15 E022 Frac has no field 'num' | fix: fields: 
-t.lych:2:23 E022 Frac has no field 'den' | fix: fields: 
-t.lych:2:31 E022 Frac has no field 'num' | fix: fields: 
-t.lych:2:39 E022 Frac has no field 'den' | fix: fields: 
-t.lych:2:46 E022 Frac has no field 'den' | fix: fields: 
-t.lych:2:54 E022 Frac has no field 'den' | fix: fields: 
 t.lych:2:9 E011 unknown function 'frac' | fix: add `import "std/big"`
 t.lych:6:11 E011 unknown function 'parts' | fix: did you mean `args`?
 t.lych:8:27 E012 cannot index fn(Frac, Frac) Frac | fix: only str, lists and maps are indexable
@@ -2283,7 +2099,6 @@ t.lych:9:3 E001 arms are written `Variant(x) { ... }` | fix: remove `case`; the 
 === 1 "fn by_name_desc(a name, name User) bool {\n\treturn a.name > b.bool\n}\n\n"
 t.lych:1:1 E014 unknown type 'name' | fix: define `struct name { ... }`
 t.lych:1:1 E014 unknown type 'User' | fix: define `struct User { ... }`
-t.lych:2:10 E022 name has no field 'name' | fix: fields: 
 t.lych:2:18 E010 unknown name 'b' | fix: did you mean `a`?
 === 1 "fn as_list(v Json, what str) ![]Json {\n\tmatch as_list {\n\t\tJList(xs) { return xs }\n\t\telse { fail \"${what} must be a list\" }\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
@@ -2298,7 +2113,6 @@ t.lych:3:1 E014 unknown type 'by_state' | fix: define `struct by_state { ... }`
 t.lych:3:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:3:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:4:9 E014 unknown type 'Task' | fix: define `struct Task { ... }`
-t.lych:6:7 E022 by_state has no field 'state' | fix: fields: 
 === 1 "fn error_of(c chan int, ms ?int) str {\n\trecv(c, ms) catch e { return e }\n\treturn \"\"\n}\n\n"
 t.lych:2:10 E012 milliseconds to wait: expected int, got ?int | fix: unwrap the optional: `if v := x { ... }` or `x or default`
 === 1 "// Generic functions, structs and enums, compiled once per set of type arguments.\n\nfn state_name(s s) str {\n\tname := \"\"\n\tmatch s {\n\t\tTodo { name = \"todo\" }\n\t\tDoing { name = \"doing\" }\n\t\tDone { name = \"done\" }\n\t}\n\treturn name\n}\n\n"
@@ -2340,7 +2154,6 @@ t.lych:3:11 E012 map key: expected str, got field
 t.lych:6:1 E014 unknown type 'Task' | fix: define `struct Task { ... }`
 t.lych:6:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:7:9 E014 unknown type 'Task' | fix: define `struct Task { ... }`
-t.lych:9:7 E022 Task has no field 'state' | fix: fields: 
 t.lych:11:9 E012 return value: expected []Task, got State
 === 1 "fn no_lists() map[str][]map[str][]byte {\n\treturn make(map[[]byte][]map[str]str)\n}\n\n"
 t.lych:2:9 E014 map keys must be int or str, not []byte | fix: use `map[str]V` or `map[int]V`

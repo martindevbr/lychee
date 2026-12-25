@@ -1,0 +1,19 @@
+// The program that random_start.lych starts many times: prints the first number of random() in
+// the main thread and in three others.
+import "std/time"
+
+fn first(out chan int) { send(out, random(9000000000000000000)) }
+
+fn main() {
+	// Until the moment that all were told, or with a seed.
+	if args()[0] == "at" {
+		at := parse_int(args()[1]) or 0
+		while unix_ms() < at { }
+	} else {
+		random_seed(parse_int(args()[1]) or 0)
+	}
+	out := make(chan int)
+	println(random(9000000000000000000))
+	for _ in 0..3 { spawn(first, out) }
+	for _ in 0..3 { println(recv(out) or 0) }
+}

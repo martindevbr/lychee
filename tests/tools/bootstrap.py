@@ -4,7 +4,7 @@
     lyc2 = the same built by lyc1
     lyc3 = the same built by lyc2
 
-The three files must be identical. Run from anywhere after `python tools/build.py`:
+The three files must be identical. Run from anywhere after `lychee run tools/build.lych`:
 
     python tests/tools/bootstrap.py                  build the three, for this system and, on
                                                      Windows, for Linux inside WSL as well
@@ -84,7 +84,7 @@ def digest(path):
 def bootstrap(s):
     if OTHER:
         # An older compiler builds the first stage, which carries the library of this tree
-        # (tools/build.py), and that builds the whole.
+        # (tools/build.lych), and that builds the whole.
         r = subprocess.run([LYCHEE, "build", "--target", s.target, "compiler/stage1.lych", "-o", s.path("stage1")], cwd=ROOT, capture_output=True)
         check(r.returncode == 0, "%s: the other compiler builds the first stage %s" % (s.target, r.stderr.decode("utf-8", "replace")))
         if r.returncode != 0:

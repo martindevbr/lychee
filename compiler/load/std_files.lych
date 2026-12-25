@@ -266,7 +266,7 @@ fn std_beside() []str {
 
 // The module to import for a function or constant of the library, or for a type, or "". It is asked for an
 // unknown name, so every file is read only when there is an error.
-fn module_with(std_dir str, name str, type bool) str {
+fn module_with(std_dir str, page bool, name str, type bool) str {
 	// Who writes `set()` does not think of a matrix.
 	if contains(["get", "set", "row", "col"], name) { return "" }
 	marks := ["\nfn ${name}(", "\nfn ${name}[", "\nconst ${name} "]
@@ -277,6 +277,8 @@ fn module_with(std_dir str, name str, type bool) str {
 	append(names, std_hidden()...)
 	for n in names {
 		if starts_with(n, "std/tls") || n == "std/host" { continue }
+		// Its `after`, `stop` and `Reply` are common names, and only a page can use them.
+		if starts_with(n, "std/ui") && !page { continue }
 		src := std_source(n[4..])
 		if std_dir != "" { src = read_file("${std_dir}/${n[4..]}.lych") or src }
 		if !any(marks, m => contains(src, m)) { continue }

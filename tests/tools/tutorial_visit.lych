@@ -1,0 +1,124 @@
+// The visits to the program of docs/TUTORIAL.md, step by step, as its text describes them.
+import "checks.lych"
+import "raw_http.lych"
+import "std/net"
+import "std/regex"
+import "std/url"
+
+fn free_port() !int {
+	l := net_listen(0)?
+	port := net_port(l)
+	net_stop(l)
+	return port
+}
+
+// Waits until something listens there, five seconds at most.
+fn wait_for(port int) ! {
+	for n in 0..100 {
+		c := net_connect("127.0.0.1", port) catch e {
+			sleep(50)
+			continue
+		}
+		net_close(c)
+		return
+	}
+	fail "nothing listens on port ${port}"
+}
+
+fn _get(b Browser, path str) !str { return browse(b, "GET", path, "", "") }
+
+// The hidden field of the form that goes to this address, as the browser would send it.
+fn _token(b Browser, action str) !str {
+	form := regex_find(regex_compile("(?s)<form[^>]*action=\"${regex_escape(action)}\"[^>]*>(.*?)</form>")?, b.page) or return ""
+	field := regex_find(regex_compile("name=\"csrf\" value=\"([^\"]+)\"")?, form.groups[0]) or return ""
+	return field.groups[0]
+}
+
+// Sends the form that goes to `form` to `path`.
+fn _send(b Browser, path str, form str, fields map[str]str) !str {
+	fields["csrf"] = _token(b, form)?
+	browse(b, "POST", path, "application/x-www-form-urlencoded", join(map(keys(fields), k => "${k}=${url_encode(fields[k])}"), "&"))?
+	return b.page
+}
+
+fn _photo(b Browser, id int, name str, type str, data str) !str {
+	line := "\r\n--xBOUNDARYx"
+	body := "--xBOUNDARYx\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n" + _token(b, "/photo/${id}")? + line
+	body += "\r\nContent-Disposition: form-data; name=\"photo\"; filename=\"${name}\"\r\nContent-Type: ${type}\r\n\r\n" + data + line + "--\r\n"
+	browse(b, "POST", "/photo/${id}", "multipart/form-data; boundary=xBOUNDARYx", body)?
+	return b.page
+}
+
+struct _Visit { c Checks  where str  step int }
+
+fn _check(v _Visit, ok bool, text str) { expect(v.c, v.where, ok, "step ${v.step}: ${text}") }
+
+fn _news(v _Visit, live Live, text str) ! { _check(v, live_frame(live)? == Frame{fin: true, code: 1, data: "changed"}, text) }
+
+fn visit(c Checks, where str, step int, port int) ! {
+	v := _Visit{c: c, where: where, step: step}
+	a := Browser{port: port}
+	_get(a, "/")?
+	if step == 4 { _no_accounts(v, a)? } else { _accounts(v, a)? }
+}
+
+fn _no_accounts(v _Visit, a Browser) ! {
+	_check(v, contains(a.page, "2 x milk") && contains(a.page, "1 x bread"), "the items of step 3 are on the page")
+	_check(v, contains(_send(a, "/add", "/add", {"text": "3 <b>eggs"})?, "3 x &lt;b&gt;eggs"), "a new item, escaped")
+	_check(v, contains(_send(a, "/add", "/add", {"text": "4"})?, "What should we buy?"), "the message for an empty item")
+	_get(a, "/")?
+	_check(v, !contains(_send(a, "/bought/1", "/bought/1", make(map[str]str))?, "2 x milk") && contains(a.page, "1 x bread"), "bought items go")
+	_check(v, contains(_send(a, "/add", "/nowhere", {"text": "x"})?, "missing or wrong CSRF token"), "a form without the token")
+}
+
+fn _accounts(v _Visit, a Browser) ! {
+	_check(v, contains(a.page, "Password") && !contains(a.page, "bread"), "the login page for visitors")
+	// Everyone of the house: the first step with accounts signs up, the next ones log in.
+	way := "/login"
+	if v.step == 5 {
+		way = "/signup"
+		_check(v, contains(_send(a, "/signup", "/login", {"name": "ann", "password": "short"})?, "eight letters"), "a short password")
+	}
+	_check(v, contains(_send(a, way, "/login", {"name": "ann", "password": "secret123"})?, "1 x bread"), "ann logs in")
+	b := Browser{port: a.port}
+	_get(b, "/")?
+	if v.step > 5 { _check(v, contains(_send(b, "/login", "/login", {"name": "bob", "password": "secret123"})?, "Wrong name or password."), "a wrong password") }
+	_check(v, contains(_send(b, way, "/login", {"name": "bob", "password": "secret456"})?, "1 x bread"), "bob logs in")
+	plums := "${v.step} x plums"
+	if v.step == 5 {
+		_check(v, contains(_send(a, "/add", "/add", {"text": "5 plums"})?, "5 x plums <small>(ann)</small>"), "who wrote it")
+		_check(v, contains(_send(a, "/logout", "/nowhere", {"x": ""})?, "Password") || contains(a.page, "CSRF"), "log out")
+		return
+	}
+	_check(v, live_open(a.port, "/live", "")?.status == 200, "no news for visitors")
+	live := live_open(a.port, "/live", cookie_header(b))?
+	_check(v, live.accepted, "the WebSocket of a user")
+	sleep(200)
+	_send(a, "/add", "/add", {"text": "${v.step} plums"})?
+	_news(v, live, "the news of a new item")?
+	_get(b, "/list")?
+	_check(v, contains(b.page, plums) && !contains(b.page, "<h1>"), "the list alone")
+	m := regex_find(regex_compile("(?s)${plums}.*?/bought/(\\d+)")?, b.page) or fail "no form for the plums"
+	n := parse_int(m.groups[0])?
+	if v.step >= 7 { _photos(v, a, b, n, live)? }
+	_check(v, !contains(_send(b, "/bought/${n}", "/bought/${n}", make(map[str]str))?, plums), "bob buys them")
+	_news(v, live, "the news of that")?
+	_check(v, contains(_get(a, "/list.js")?, "new WebSocket"), "the script")
+	_get(a, "/")?
+	_check(v, contains(_send(a, "/logout", "/logout", make(map[str]str))?, "Password"), "log out")
+	_check(v, contains(_get(a, "/")?, "Password"), "and stay out")
+}
+
+fn _photos(v _Visit, a Browser, b Browser, n int, live Live) ! {
+	jpg := str(map(make([]byte, 3000000), _ => byte(random(256))))
+	_check(v, contains(_photo(b, n, "../../x.jpg", "image/jpeg", jpg)?, "<img src=\"/photo/${n}\" alt=\"plums\""), "the photo is on the page")
+	_check(v, _get(a, "/photo/${n}")? == jpg && a.type == "image/jpeg", "the photo itself")
+	_get(b, "/")?
+	_check(v, contains(_photo(b, n, "x.html", "text/html", "<script>")?, "That is not a photo."), "a page is no photo")
+	_get(b, "/")?
+	big := lower(_photo(b, n, "x.jpg", "image/jpeg", repeat("x", 21000000))?)
+	_check(v, contains(big, "request too large") || contains(big, "content too large"), "a photo of 21 MB")
+	_check(v, contains(_get(Browser{port: a.port}, "/photo/${n}")?, "Password"), "no photos for visitors")
+	_get(b, "/list")?
+	live_frame(live)?
+}

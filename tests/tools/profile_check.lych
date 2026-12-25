@@ -1,0 +1,102 @@
+// Runs `lychee profile` on the programs of tests/tools/profiled, whose answer is known, and compares.
+//
+//     lychee run tests/tools/profile_check.lych [path of lychee]
+//
+// Time: by the counters of the Linux kernel, by the timer inside the program (Linux with
+// LYCHEE_PERF=0) and by the sampling thread on Windows. Where the kernel forbids its counters,
+// the command takes the timer by itself, and the check says so. Objects: the counts are exact but
+// for the last few in a thousand.
+//
+//     known     heavy does 3 of 4 rounds, 2 of these for often
+//     threads   two threads that work and one that sleeps: it has no share
+//     short     many threads that live for a moment: a sample may come while one starts or ends
+//     brief     a program that ends soon, after a time that its argument decides
+//     objects   100000 objects at one line, 300000 at the other
+import "../../tools/kit.lych"
+import "checks.lych"
+import "std/fs"
+import "std/regex"
+
+struct Run {
+	c Checks
+	lychee str
+	what str
+	env map[str]str
+}
+
+fn profile(r Run, program str, options []str, args []str) !RunResult {
+	cmd := [r.lychee, "profile"]
+	append(cmd, options...)
+	append(cmd, program)
+	append(cmd, args...)
+	got := run(cmd, RunOptions{env: vars(r.env), timeout: 120000})?
+	return RunResult{code: got.code, out: replace(got.out, "\r\n", "\n"), err: replace(got.err, "\r\n", "\n")}
+}
+
+fn matches(pattern str, text str) !bool { return regex_match(regex_compile("(?m)" + pattern)?, text) }
+
+// The program's own exit code and output, each named when it is wrong.
+fn ends(r Run, what str, got RunResult, code int, out str) {
+	expect(r.c, "${r.what}${what}: exit code ${got.code}, not ${code}", got.code == code, "output ${got.out}\n${got.err}")
+	expect(r.c, "${r.what}${what}: output ${got.out}, not ${out}", got.out == out, got.err)
+}
+
+// The share of a line of the report, in percent, is about what it should be.
+fn near(r Run, what str, got RunResult, pattern str, want float, by float) ! {
+	m := regex_find(regex_compile("(?m)^ *([0-9.]+)%  " + pattern)?, got.err)
+	share := -1.0
+	if x := m { share = parse_float(x.groups[0])? }
+	expect(r.c, "${r.what}${what}: ${share}%, not ${want}%", abs(share - want) <= by, got.err)
+}
+
+fn times(r Run) ! {
+	known := profile(r, "tests/tools/profiled/known.lych", [], ["a", "b"])?
+	expect(r.c, "${r.what}: exit code ${known.code} and output ${known.out}", known.code == 0 && matches("^sum \\d+ 2$", known.out)?, known.err)
+	near(r, ": heavy", known, "known\\.lych:4 in heavy", 75, 8)?
+	near(r, ": light", known, "known\\.lych:12 in light", 25, 8)?
+	expect(r.c, r.what + ": the way", matches("from often known\\.lych:17 < main known\\.lych:24 \\((5[5-9]|6\\d|7[0-7])\\.\\d% of", known.err)?, known.err)
+	near(r, ": functions", known, " *0\\.\\d%  main  known", 100, 2)?
+	near(r, ": functions", known, " *\\d+\\.\\d%  heavy  known", 75, 8)?
+	expect(r.c, r.what + ": short", len(split(known.err, "\n")) < 40, known.err)
+	threads := profile(r, "tests/tools/profiled/threads.lych", [], [])?
+	ends(r, ": threads", threads, 0, "true\n")
+	near(r, ": threads, the line", threads, "threads\\.lych:3 in spin", 100, 6)?
+	for i in 0..3 {
+		// Before the timer knew of threads that start and end, it stopped this program every time.
+		short := profile(r, "tests/tools/profiled/short.lych", [], [])?
+		ends(r, ": short threads", short, 0, "6000\n")
+		if i == 2 && contains(short.err, "timer") { println(r.what + ": by the timer") }
+	}
+}
+
+fn main() ! {
+	c := Checks{}
+	r := Run{c: c, lychee: tested(first(args()))?, what: "time"}
+	times(r)?
+	if os_name() != "windows" { times(Run{c: c, lychee: r.lychee, what: "timer", env: {"LYCHEE_PERF": "0"}})? }
+	r.what = "objects"
+	objects := profile(r, "tests/tools/profiled/objects.lych", ["--memory"], [])?
+	ends(r, "", objects, 7, "300000\n")
+	ends(r, ": short threads", profile(r, "tests/tools/profiled/short.lych", ["--memory"], [])?, 0, "6000\n")
+	total := 0
+	if m := regex_find(regex_compile("about (\\d+) objects")?, objects.err) { total = parse_int(m.groups[0])? }
+	expect(c, "objects: how many", total >= 396000 && total <= 401000, objects.err)
+	near(r, ": points", objects, "objects\\.lych:12 in points", 75, 1.5)?
+	near(r, ": names", objects, "objects\\.lych:5 in names", 25, 1.5)?
+	// A short program many times, each time with another length, so that it ends at every point of
+	// the sampler's round. On Windows the sampler could have the program stopped just then, and
+	// nobody was left to let it go on.
+	r.what = "brief"
+	for i in 0..50 { ends(r, " run ${i}", profile(r, "tests/tools/profiled/brief.lych", [], [str(600000 + i * 77777)])?, 0, "true\n") }
+	dir := make_temp_dir()?
+	write_file(dir + "/ever.lych", "fn main() {\n\ts := 1\n\twhile s != -1 { s = (s * 31 + 7) % 1000003 }\n}\n")?
+	write_file(dir + "/wrong.lych", "fn main() { x }\n")?
+	r.what = "a program that would run for ever"
+	ever := profile(r, dir + "/ever.lych", ["--for", "1"], [])?
+	expect(c, "--for: exit code ${ever.code}", ever.code == 0, ever.err)
+	near(r, "", ever, "ever\\.lych:3 in main", 100, 2)?
+	wrong := profile(r, dir + "/wrong.lych", [], [])?
+	expect(c, "an error of the program", wrong.code == 1 && contains(wrong.err, "wrong.lych:1:13") && !contains(wrong.err, "samples"), wrong.err)
+	delete_tree(dir)?
+	finish(c, "profile")
+}

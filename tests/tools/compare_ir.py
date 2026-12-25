@@ -12,7 +12,7 @@ executable files as a whole:
     lyc build file    with  lychee build file
 
 When two files differ, the machine code of their functions is compared (`lyc code`), then the
-sections of the file. Run after `python tools/build.py`, with the compiler to compare with,
+sections of the file. Run after `lychee run tools/build.lych`, with the compiler to compare with,
 which here is `lychee`: --other PATH, for example the last release:
 
     python tests/tools/compare_ir.py --other PATH    examples, docs/bench, tests, compiler

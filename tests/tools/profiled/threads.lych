@@ -1,0 +1,20 @@
+fn spin(n int) int {
+	s := 0
+	for i in 0..n { s = (s ^ (i * 7)) % 1000003 }
+	return s
+}
+
+fn worker(out chan int) { send(out, spin(120000000)) }
+
+fn idle(out chan int) {
+	for _ in 0..100 { sleep(4) }
+	send(out, 0)
+}
+
+fn main() ! {
+	out := make(chan int)
+	spawn(worker, out)
+	spawn(idle, out)
+	spin(120000000)
+	println(recv(out)? + recv(out)? >= 0)
+}

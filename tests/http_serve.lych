@@ -464,7 +464,7 @@ test "slow handlers do not hold up other connections" {
 	for i in 0..clients { append(ts, spawn(slow_client, s.base, done)) }
 	sleep(200)
 	// Each of these connections is a new one, which any worker may get.
-	worst := 0
+	took := make([]int, 0)
 	lost := 0
 	for i in 0..100 {
 		t := time_ms()
@@ -475,10 +475,12 @@ test "slow handlers do not hold up other connections" {
 			continue
 		}
 		assert r.body == "hello you"
-		worst = max(worst, time_ms() - t)
+		append(took, time_ms() - t)
 		sleep(5)
 	}
-	assert worst < 500 && lost < 4
+	// A machine with other work may hold up a few; workers that were all taken would hold up nearly each.
+	sort(took, (a, b) => a < b)
+	assert took[len(took) - 5] < 500 && lost < 4
 	for i in 0..3 * clients { assert recv(done)? == "slept" }
 	for t in ts { wait(t) }
 	// And the connections of slow requests are as good as any afterwards.

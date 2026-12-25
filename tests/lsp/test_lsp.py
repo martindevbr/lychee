@@ -1,6 +1,6 @@
 """Drives `lychee lsp` over stdin and stdout with scripted requests and checks the answers.
 
-Run from the repository root after `python tools/build.py`:
+Run from the repository root after `lychee run tools/build.lych`:
 
     python tests/lsp/test_lsp.py [path/to/lychee]
 
@@ -26,7 +26,7 @@ def default_exe():
         p = os.path.join(ROOT, "target", "release", name)
         if os.path.exists(p):
             return p
-    sys.exit("build the compiler first: python tools/build.py")
+    sys.exit("build the compiler first: lychee run tools/build.lych")
 
 
 def uri(path):

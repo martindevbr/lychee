@@ -1,0 +1,133 @@
+// Builds the program of docs/TUTORIAL.md from the code on the page, step by step, and runs it.
+//
+// A code block without a mark is Lychee and goes into main.lych: a definition replaces the one
+// of the same name, as the page tells the reader. A comment before a block marks another kind:
+//
+//     <!-- file: public/list.js -->   the block is that file
+//     <!-- run -->                    commands after `$ ` and exactly what they print
+//     <!-- error -->                  Lychee that must not compile, tried and thrown away
+//     <!-- output -->                 what `lychee check` says about the block before it
+//
+// At the end of every step (a `## ` section) the program must compile and its tests pass, and
+// from step 4 on it is started and visited as the text says (tutorial_visit.lych).
+//
+//     lychee run tests/tools/check_tutorial.lych [--keep DIR] [LYCHEE]    DIR gets the finished program
+import "../../tools/kit.lych"
+import "checks.lych"
+import "page_program.lych"
+import "std/args"
+import "std/fs"
+import "std/proc"
+import "tutorial_visit.lych"
+
+const PAGE = "docs/TUTORIAL.md"
+
+struct Opts { keep ?str  lychee []str }
+
+struct Tutorial {
+	c Checks
+	lychee str
+	dir str
+	prog Program
+	answer str
+}
+
+fn ask(t Tutorial, words []str) !Said {
+	cmd := [t.lychee]
+	append(cmd, words...)
+	return said(t.dir, cmd)
+}
+
+fn save(t Tutorial, p Program) ! { write_file(t.dir + "/main.lych", program_text(p))? }
+
+// The words of a command, as a shell takes them: those in quotes together.
+fn words_of(line str) []str {
+	out := make([]str, 0)
+	for i, part in split(replace(line, "'", "\""), "\"") {
+		if i % 2 == 1 { append(out, part) } else { append(out, filter(split(part, " "), w => w != "")...) }
+	}
+	return out
+}
+
+fn commands(t Tutorial, where str, code str) ! {
+	for part in split("\n" + code, "\n$ ")[1..] {
+		end := find(part + "\n", "\n")
+		want := part[min(len(part), end + 1)..]
+		if want != "" && !ends_with(want, "\n") { want += "\n" }
+		words := words_of(part[..end])
+		expect(t.c, where, words[0] == "lychee", "unknown command " + part[..end])
+		r := ask(t, words[1..])?
+		if want == "" { expect(t.c, where, r.code == 0, "`${part[..end]}` fails:\n${r.out}") } else { expect(t.c, where, r.out == want, "`${part[..end]}` prints:\n${r.out}") }
+	}
+}
+
+fn serve(t Tutorial, step int, where str) ! {
+	program := "${t.dir}/step${step}${exe()}"
+	r := ask(t, ["build", "main.lych", "-o", program])?
+	expect(t.c, where, r.code == 0, r.out)
+	port := free_port()?
+	log := t.dir + "/said.txt"
+	p := proc_start([program, str(port)], RunOptions{dir: t.dir, env: vars(make(map[str]str)), output: log})?
+	wait_for(port)?
+	visit(t.c, where, step, port) catch e { expect(t.c, where, false, "step ${step}: ${e}") }
+	proc_stop(p, 15000)
+	code := proc_wait(p, 0) or -1
+	out := replace(read_file(log)?, "\r\n", "\n")
+	expect(t.c, where, code == 0 && out == "open http://localhost:${port}\n", "step ${step}: the server ends with ${code}: ${out}")
+	delete_file(program)?
+	delete_file(log)?
+}
+
+fn end_of_step(t Tutorial, step int, where str) ! {
+	r := ask(t, ["check", "main.lych"])?
+	expect(t.c, where, r.code == 0, "step ${step} does not compile:\n${r.out}")
+	s := ask(t, ["test", "main.lych"])?
+	expect(t.c, where, s.code == 0 && contains(s.out, " 0 failed"), "the tests of step ${step}:\n${s.out}")
+	if contains(program_text(t.prog), "web_serve(") { serve(t, step, where)? }
+}
+
+fn block(t Tutorial, b Block, where str) ! {
+	if b.mark == "" {
+		// The std/web of a later step brings what the std/db of an earlier one did.
+		if starts_with(b.code, "import \"std/web\"") { delete(t.prog.items, "import \"std/db\"") }
+		program_add(t.prog, b.code) catch e { fail "${where}: ${e}" }
+		save(t, t.prog)?
+	} else if starts_with(b.mark, "file: ") {
+		path := path_join(t.dir, b.mark[6..])
+		make_dir(path_parent(path))?
+		write_file(path, b.code)?
+	} else if b.mark == "error" {
+		wrong := program_new()?
+		for k, v in t.prog.items { wrong.items[k] = v }
+		program_add(wrong, b.code) catch e { fail "${where}: ${e}" }
+		save(t, wrong)?
+		r := ask(t, ["check", "main.lych"])?
+		t.answer = r.out
+		expect(t.c, where, r.code != 0, "this compiles")
+		save(t, t.prog)?
+	} else if b.mark == "output" {
+		expect(t.c, where, t.answer == b.code, "the compiler says:\n" + t.answer)
+	} else if b.mark == "run" {
+		commands(t, where, b.code)?
+	} else {
+		expect(t.c, where, false, "unknown mark <!-- ${b.mark} -->")
+	}
+}
+
+fn main() ! {
+	o := args_as[Opts]("check_tutorial [--keep DIR] [LYCHEE...]")
+	t := Tutorial{c: Checks{}, lychee: tested(first(o.lychee))?, dir: make_temp_dir()?, prog: program_new()?}
+	bs := blocks_of(PAGE)?
+	for b in bs {
+		where := "${PAGE}:${b.line}"
+		if b.mark != "end" {
+			block(t, b, where)?
+		} else if b.section != "" && is_digit(b.section[0]) && len(t.prog.items) > 0 {
+			end_of_step(t, parse_int(split(b.section, ".")[0])?, where)?
+		}
+	}
+	println("${len(filter(bs, b => b.mark != "end"))} blocks; main.lych has ${len(lines(program_text(t.prog)))} lines")
+	if to := o.keep { copy_dir(t.dir, to)? }
+	delete_tree(t.dir)?
+	finish(t.c, "tutorial")
+}
