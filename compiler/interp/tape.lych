@@ -5,7 +5,8 @@
 import "std/host"
 
 // Events: a thread goes on, a clock, a thread lets others go first, the program is asked to stop,
-// the same when it looked, a variable of the environment, the end. Above stand the system calls.
+// the same when it looked, a variable of the environment, the end, and how often the clock then told
+// the same time again. Above stand the system calls.
 const VT_GO = 0
 const VT_CLOCK = 1
 const VT_YIELD = 2
@@ -13,6 +14,7 @@ const VT_STOP = 3
 const VT_STOP_AT = 4
 const VT_ENV = 5
 const VT_END = 6
+const VT_SAME = 7
 const VT_CALL = 8
 
 struct SourceFile {
@@ -181,7 +183,7 @@ fn tape_next(t Tape, e Event) bool {
 	e.thread = t.thread
 	e.n = 0
 	e.pieces = []
-	if t.thread < 0 || t.thread > 65535 || e.kind > 1000 || e.kind == 7 { _bad(t, "no such event") }
+	if t.thread < 0 || t.thread > 0xFFFFFFFF || e.kind > 1000 { _bad(t, "no such event") }
 	if e.kind == VT_CLOCK {
 		e.clock = _num(t)
 		if e.clock != 0 && e.clock != 1 {
@@ -233,7 +235,7 @@ fn tape_peek(t Tape) []int {
 		head := _num(t)
 		if head & 1 == 1 { _num(t) }
 		kind = head >> 1
-		if kind == VT_YIELD || kind == VT_STOP_AT { n = _signed(t) }
+		if kind == VT_YIELD || kind == VT_STOP_AT || kind == VT_SAME { n = _signed(t) }
 	}
 	t.at = at
 	t.thread = thread

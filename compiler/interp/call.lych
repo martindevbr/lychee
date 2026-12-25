@@ -148,6 +148,12 @@ fn end_thread(vm Vm) {
 	th.frames = []
 	th.used = 0
 	th.regs = []
+	for k, t in vm.alive {
+		if t.done {
+			remove(vm.alive, k)
+			break
+		}
+	}
 	if th.ctid != 0 {
 		put_half(vm, th.ctid, 0)
 		wake(vm, th.ctid, len(vm.threads))
@@ -157,7 +163,7 @@ fn end_thread(vm Vm) {
 // Wakes at most n threads that sleep on a word; how many.
 fn wake(vm Vm, a int, n int) int {
 	k := 0
-	for t in vm.threads {
+	for t in vm.alive {
 		if k < n && t.wait == a {
 			t.wait = -1
 			t.until = 0
@@ -216,6 +222,7 @@ fn _native(vm Vm, th Thread, kind int, args []int, dst int, err int) {
 		vm.next_tid += 1
 		put_half(vm, c, tid)
 		append(vm.threads, thread(0, c))
+		append(vm.alive, vm.threads[len(vm.threads) - 1])
 		if vm.repeat != none { repeat_born(vm.threads[len(vm.threads) - 1]) }
 		me := vm.cur
 		vm.cur = len(vm.threads) - 1

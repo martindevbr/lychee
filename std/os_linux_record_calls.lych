@@ -39,18 +39,7 @@ fn __rec_ready(r int, n int, fd int, size int, flags int) bool {
 fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
 	r := __rec
 	if r == 0 || __ld(r + __R_OFF) != 0 || __rec_own(n) || (n == 302 && b == 9) { return __syscall(n, a, b, c, d, e, f) }
-	if n == 228 && (a == 0 || a == 1) {
-		__syscall(228, a, b, 0, 0, 0, 0)
-		if !__rec_room(r, 64) { return 0 }
-		__rec_event(r, __RE_CLOCK)
-		now := __ld(b) * 1000000000 + __ld(b + 8)
-		last := r + __R_CLOCKS + a * 8
-		__rec_num(r, a)
-		__rec_signed(r, now - __ld(last))
-		__st(last, now)
-		__rec_done(r)
-		return 0
-	}
+	if n == 228 && (a == 0 || a == 1) { return __rec_clock(r, a, b) }
 	if n == 202 { return __rec_futex(r, a, b & 127, c, d) }
 	if n == 231 {
 		__rec_say(r, __RE_END, a)
@@ -59,6 +48,8 @@ fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
 		return __syscall(231, a, 0, 0, 0, 0, 0)
 	}
 	shares := __ld(r + __R_COUNT) > 1 && __rec_waits(n)
+	// A thread that asks again and again until another one has done something. (A child of fork has no turns.)
+	looks := !shares && n != 57 && __rec_looks(r)
 	if shares && n == 232 && d != 0 && __rec_keeps(r) {
 		// What is there already needs no other thread to run first.
 		k := __syscall(n, a, b, c, 0, e, f)
@@ -68,6 +59,7 @@ fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
 		}
 	}
 	if shares && __rec_keeps(r) && __rec_ready(r, n, a, c, d) { shares = false }
+	shares = shares || looks
 	if shares {
 		__st(r + __R_KEPT, 0)
 		__rec_give(r)
@@ -82,12 +74,55 @@ fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
 	return k
 }
 
+// Whether this thread has made so many calls that do not wait that those who want the turn get it.
+fn __rec_looks(r int) bool {
+	n := __ld(r + __R_LOOKS) + 1
+	__st(r + __R_LOOKS, n)
+	return n > 256 && __rec_wanted(r)
+}
+
+// The clock. A look at a channel without waiting asks it too, so a thread that does so in a loop gives the turn
+// away here. Such a loop would write millions of events: when nothing else is asked between them, the time stands
+// still for a while, up to a millisecond, and only the number of these answers is written.
+fn __rec_clock(r int, a int, b int) int {
+	__syscall(228, a, b, 0, 0, 0, 0)
+	now := __ld(b) * 1000000000 + __ld(b + 8)
+	if __ld(r + __R_COUNT) > 1 {
+		since := __ld(r + __R_SINCE)
+		if since == 0 && a == 1 { __st(r + __R_SINCE, now) }
+		if (a == 1 && since != 0 && now - since > __REC_TURN && __rec_wanted(r)) || (a == 0 && __rec_looks(r)) {
+			__rec_give(r)
+			__rec_take(r)
+			__syscall(228, a, b, 0, 0, 0, 0)
+			now = __ld(b) * 1000000000 + __ld(b + 8)
+		}
+	}
+	if !__rec_room(r, 64) { return 0 }
+	last := r + __R_CLOCKS + a * 8
+	run := __ld(r + __R_RUN)
+	passed := now - __ld(last)
+	if passed >= 0 && passed < min((run - 64) * 1000, 1000000) {
+		__st(b, __ld(last) / 1000000000)
+		__st(b + 8, __ld(last) % 1000000000)
+		__st(r + __R_SAME, __ld(r + __R_SAME) + 1)
+		return 0
+	}
+	__st(r + __R_RUN, run + 1)
+	__rec_event(r, __RE_CLOCK)
+	__rec_num(r, a)
+	__rec_signed(r, passed)
+	__st(last, now)
+	__rec_done(r)
+	return 0
+}
+
 // Writes down the answer k of call n, and what the system put into the memory of the program.
 fn __rec_answer(r int, n int, k int, a int, b int, c int, d int, e int, f int) {
 	if !__rec_room(r, 256) {
 		if __ld(r + __R_STOP) != 0 { __st(__stop_word(), 1) }
 		return
 	}
+	__st(r + __R_RUN, 0)
 	__rec_event(r, __RE_CALL + n)
 	__rec_signed(r, k)
 	if n == 1 || n == 18 || n == 44 || n == 42 || n == 49 {
@@ -163,8 +198,34 @@ fn __rec_given(r int, arg int, p int, n int) {
 
 // ---- the environment ----
 
-// The program reads the variable at e, "NAME=value". Of one that its name calls a secret only the
-// length is kept, unless LYCHEE_RECORD_SECRETS is 1.
+// Whether the value of the variable at e, whose name has `at` bytes, may be written: when its name is one of those
+// that hold no secrets, or was given with --keep. A list of secret names would always miss one.
+fn __rec_plain(r int, e int, at int, n int) bool {
+	keep := __ld(r + __R_KEEP)
+	if keep != 0 && __ldb(keep) == 42 { return true }
+	while keep != 0 && __ldb(keep) != 0 {
+		k := 0
+		while k < at && __ldb(keep + k) == __ldb(e + k) { k += 1 }
+		if k == at && (__ldb(keep + k) == 0 || __ldb(keep + k) == 44) { return true }
+		while __ldb(keep) != 0 && __ldb(keep) != 44 { keep += 1 }
+		if __ldb(keep) == 44 { keep += 1 }
+	}
+	known := at > 3 && __ldb(e) == 76 && __ldb(e + 1) == 67 && __ldb(e + 2) == 95
+	for w in ["PATH", "HOME", "PWD", "OLDPWD", "USER", "LOGNAME", "SHELL", "HOST", "HOSTNAME", "PORT", "LANG", "LANGUAGE", "TZ", "TZDIR", "TMPDIR", "TEMP", "TMP", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "COLUMNS", "LINES", "DISPLAY", "EDITOR", "CI", "DEBUG", "LOG_LEVEL", "SSL_CERT_FILE", "AI_MODEL", "AI_URL", "LYCHEE_HOST", "LYCHEE_WIRE", "LYCHEE_PROFILE", "LYCHEE_INTERP"] {
+		k := 0
+		while k < len(w) && k < at && __ldb(e + k) == w[k] { k += 1 }
+		if k == at && k == len(w) { known = true }
+	}
+	if !known { return false }
+	// scheme://user:password@host
+	p := e + at + 1
+	while p + 2 < e + n && (__ldb(p) != 58 || __ldb(p + 1) != 47 || __ldb(p + 2) != 47) { p += 1 }
+	if p + 2 >= e + n { return true }
+	while p < e + n && __ldb(p) != 64 { p += 1 }
+	return p == e + n
+}
+
+// The program reads the variable at e, "NAME=value". Of one that may be a secret only the length is kept.
 fn __rec_env(e int) {
 	r := __rec
 	// One that the program has set itself stands elsewhere.
@@ -179,20 +240,12 @@ fn __rec_env(e int) {
 	}
 	n := __rec_length(e)
 	if !__rec_room(r, n + 64) { return }
+	__rec_same(r)
 	pauses := __ld(r + __R_PAUSES)
 	__rec_kind(r, __RE_ENV)
 	at := 0
 	while __ldb(e + at) != 61 { at += 1 }
-	hide := false
-	if __ld(r + __R_SECRETS) == 0 {
-		for w in ["KEY", "TOKEN", "SECRET", "PASS", "CREDENTIAL", "AUTH", "DATABASE_URL", "DSN"] {
-			for i in 0..at - len(w) + 1 {
-				k := 0
-				while k < len(w) && __ldb(e + i + k) & 95 == w[k] & 95 { k += 1 }
-				if k == len(w) { hide = true }
-			}
-		}
-	}
+	hide := n - at > 1 && !__rec_plain(r, e, at, n)
 	__rec_num(r, int(hide))
 	__rec_text(r, e, n)
 	if hide {
