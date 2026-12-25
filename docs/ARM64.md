@@ -6,7 +6,7 @@
 
 ## What works
 
-The whole language and library: threads and channels, files, `std/db`, `http_serve` and https, WebSockets, running other programs, traps with their traces, the stop signals. A program gives the same output and the same exit codes as on x86-64, bit for bit in floats too, except for the sign bit of a NaN that an operation made, which only `float_bits` shows.
+The whole language and library: threads and channels, files, `std/db`, `http_serve` and https, WebSockets, running other programs, traps with their traces, the stop signals. A program gives the same output and the same exit codes as on x86-64, bit for bit in floats too, with two exceptions: the sign bit of a NaN that an operation made, which only `float_bits` shows, and the last digits of results of std/linalg, whose loops use the fused multiply-add (FMA) of x86-64 processors and not that of ARM64 ([why](modules/linalg.md#speed-and-digits)).
 
 `lychee` itself runs there and then builds for ARM64 without `--target`: the compiler knows from the system layer it was built with. `--target linux` always means x86-64. On another processor `lychee run --target linux-arm64` says that the program cannot run; copy the file, or use the simulator (`tests/tools/arm.py`).
 
