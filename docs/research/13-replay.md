@@ -42,7 +42,7 @@ Measured on a Ryzen 5 5600GT with 6 cores, in WSL 2, with other work on the mach
 | `examples/`, nine of them servers that got 180 requests each and then a stop signal | 16 of 19 | three were ended by the signal itself: the output is the same, the exit code cannot be |
 | a server of a JSON API under 80,000 requests, 1 and 8 connections | all | |
 
-Three things had to go for that, found by programs that left their recording: addresses as a source of random numbers, the vector code for floats, whose sums end in another digit, and the limit of addresses, by which the heap chose its blocks.
+Four things had to go for that, found by programs that left their recording: addresses as a source of random numbers; the vector code for floats, whose sums end in another digit; the limit of addresses, by which the heap chose its blocks; and stacks of 8 MB for hundreds of threads in the memory of the interpreter.
 
 **Slowdown** (median of nine, or two runs for the server):
 

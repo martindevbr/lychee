@@ -78,6 +78,11 @@ fn _repeated_native(name str) int {
 fn _leave(vm Vm, r Repeat, why str) {
 	r.left = why
 	vm.ended = true
+	if r.event.thread < len(vm.threads) && vm.threads[r.event.thread].used > 0 {
+		vm.cur = r.event.thread
+		// "  at f (file.lych:12)", the innermost call
+		r.left += split(replace(trace(vm, false), "  at ", ", at "), "\n")[0]
+	}
 }
 
 fn _call_name(n int) str {
