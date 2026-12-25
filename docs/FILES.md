@@ -201,7 +201,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | proof/team | 150 | The comparison on threads beside the passes: a pass goes on with what it made, and hears at the end which loops were wrong |
 | proof/vectors | 350 | The same machine for a program for vectors (ir/vectors.lych): lane by lane, as its operations are described there, and with nothing of the generators, which ... |
 | proof_tests | 220 | Tests of the check of loops that got another form (proof): it lets a right one pass and finds faults in a wrong one, written by hand here, so that no pass ... |
-| replay_tests | 280 | Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the interpreter, questions about them, and damaged recordings |
+| replay_tests | 290 | Tests of `run --record` and `replay`: programs that are recorded in machine code and repeated by the interpreter, questions about them, and damaged recordings |
 | riscv/alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in back/regalloc.lych |
 | riscv/arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | riscv/elf | 70 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |

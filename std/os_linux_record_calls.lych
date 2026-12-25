@@ -210,19 +210,17 @@ fn __rec_plain(r int, e int, at int, n int) bool {
 		while __ldb(keep) != 0 && __ldb(keep) != 44 { keep += 1 }
 		if __ldb(keep) == 44 { keep += 1 }
 	}
-	known := at > 3 && __ldb(e) == 76 && __ldb(e + 1) == 67 && __ldb(e + 2) == 95
-	for w in ["PATH", "HOME", "PWD", "OLDPWD", "USER", "LOGNAME", "SHELL", "HOST", "HOSTNAME", "PORT", "LANG", "LANGUAGE", "TZ", "TZDIR", "TMPDIR", "TEMP", "TMP", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "COLUMNS", "LINES", "DISPLAY", "EDITOR", "CI", "DEBUG", "LOG_LEVEL", "SSL_CERT_FILE", "AI_MODEL", "AI_URL", "LYCHEE_HOST", "LYCHEE_WIRE", "LYCHEE_PROFILE", "LYCHEE_INTERP"] {
+	known := false
+	for w in ["PATH", "HOME", "PWD", "OLDPWD", "USER", "LOGNAME", "SHELL", "HOST", "HOSTNAME", "PORT", "LANG", "LANGUAGE", "LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MESSAGES", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "TZ", "TZDIR", "TMPDIR", "TEMP", "TMP", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "COLUMNS", "LINES", "DISPLAY", "EDITOR", "CI", "DEBUG", "LOG_LEVEL", "SSL_CERT_FILE", "AI_MODEL", "LYCHEE_HOST", "LYCHEE_WIRE", "LYCHEE_PROFILE", "LYCHEE_INTERP"] {
 		k := 0
 		while k < len(w) && k < at && __ldb(e + k) == w[k] { k += 1 }
 		if k == at && k == len(w) { known = true }
 	}
 	if !known { return false }
-	// scheme://user:password@host
+	// An address may hold a password or a key in any of its parts.
 	p := e + at + 1
 	while p + 2 < e + n && (__ldb(p) != 58 || __ldb(p + 1) != 47 || __ldb(p + 2) != 47) { p += 1 }
-	if p + 2 >= e + n { return true }
-	while p < e + n && __ldb(p) != 64 { p += 1 }
-	return p == e + n
+	return p + 2 >= e + n
 }
 
 // The program reads the variable at e, "NAME=value". Of one that may be a secret only the length is kept.

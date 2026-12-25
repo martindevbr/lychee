@@ -23,9 +23,11 @@ lychee replay bug.rec --edited                the files as they are now, with wh
 
 **A recording holds what the program read**: files, requests, answers of servers, keys that stood in them, its arguments, and its own source. Treat it like that data, and do not put it into a repository or a report of a bug without a look.
 
-- Of the environment only the variables that the program asked for are there. The value is there for names that hold no secrets, such as PATH, HOME, LANG, TZ, TEMP, PORT and HOST, unless it is a URL with an `@`; for every other name `*` of the same length stand in its place. The list is `__rec_plain` in [std/os_linux_record_calls](../std/os_linux_record_calls.lych).
+- Of the environment only the variables that the program asked for are there. The value is there for names that hold no secrets, such as PATH, HOME, LANG, TZ, TEMP, PORT and HOST, unless it holds an address (`://`), which may carry a password or a key; for every other name `*` of the same length stand in its place. The list is `__rec_plain` in [std/os_linux_record_calls](../std/os_linux_record_calls.lych).
 - `lychee run --record bug.rec --keep DEBUG_LEVEL,DB_PATH main.lych` writes these values too, `--keep "*"` all of them. For a program made by `lychee build --record` they stand in LYCHEE_RECORD_KEEP. A repetition without a value that the program read says so under each answer, with the name: what was computed from it is wrong there, and the program may go another way.
 - What the program sends or writes is there as a checksum only.
+- What a child process prints straight to the terminal is not there, and the replay does not show it. What the program itself reads from the child is.
+- The file has no checksum of its own: a damaged recording is mostly refused, but it may also replay with other values.
 - On Linux the file is made for its user alone (mode 600). On Windows it has the rights of its directory.
 
 ## What it takes

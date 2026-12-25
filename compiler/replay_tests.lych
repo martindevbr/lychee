@@ -89,17 +89,18 @@ test "a program with threads, files, time, random numbers and another program is
 
 test "secret variables are left out, and only what the program reads is there" {
 	if !records() { return }
-	src := "fn main() {\n\tk := env(\"DB_URL\") or \"\"\n\tprintln(len(k), env(\"LANG\"), env(\"AI_URL\"))\n\tassert k[0] == '*'\n}\n"
-	vars := {"DB_URL": "sesame", "LANG": "seen", "OTHER": "unread", "AI_URL": "http://me:mellon@127.0.0.1/"}
+	src := "fn main() {\n\tk := env(\"DB_URL\") or \"\"\n\tprintln(len(k), env(\"LANG\"), env(\"AI_URL\"), env(\"LC_PASSWORD\"), env(\"HOST\"))\n\tassert k[0] == '*'\n}\n"
+	vars := {"DB_URL": "sesame", "LANG": "seen", "OTHER": "unread", "AI_URL": "http://me:mellon@127.0.0.1/", "LC_PASSWORD": "swordfish", "HOST": "https://x.y/v1?key=xyzzy"}
 	x := record(src, [], vars)?
 	assert contains(x.data, "DB_URL") && contains(x.data, "seen")
 	assert !contains(x.data, "sesame") && !contains(x.data, "unread") && !contains(x.data, "mellon")
+	assert !contains(x.data, "swordfish") && !contains(x.data, "xyzzy")
 	// Answers that may depend on it say so.
 	at := commands.rp_answer(x.data, ["--at", "3", "k"])?
 	assert starts_with(at, "k=\"******\"\nthe program left its recording at ")
-	assert ends_with(at, "\nnot in the recording, so what depends on it is wrong here: DB_URL, AI_URL; record with --keep DB_URL,AI_URL")
+	assert ends_with(at, "\nnot in the recording, so what depends on it is wrong here: DB_URL, AI_URL, LC_PASSWORD, HOST; record with --keep DB_URL,AI_URL,LC_PASSWORD,HOST")
 	assert contains(commands.rp_answer(x.data, ["--why"]) catch e { e }, "--keep DB_URL")
-	for keep in ["OTHER,DB_URL,AI_URL", "*"] {
+	for keep in ["OTHER,DB_URL,AI_URL,LC_PASSWORD,HOST", "*"] {
 		vars["LYCHEE_RECORD_KEEP"] = keep
 		x = record(src, [], vars)?
 		assert contains(x.data, "sesame") && contains(x.data, "mellon")
