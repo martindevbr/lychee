@@ -204,12 +204,12 @@ fn __pb_less(a []int, b []int) bool {
 fn __pb_smaller(s PbState, at []int, key str, until int) []int {
 	best := at
 	again := true
-	while again && __os_ticks() < until {
+	while again && __os_ticks() < until && !__pb_full() {
 		again = false
 		size := 16
 		while size > 0 {
 			i := len(best) - size
-			while i >= 0 && __os_ticks() < until {
+			while i >= 0 && __os_ticks() < until && !__pb_full() {
 				if i + size <= len(best) {
 					c := __pb_join(best[..i], best[i + size..])
 					got := __pb_try(s, c, key)
@@ -228,10 +228,10 @@ fn __pb_smaller(s PbState, at []int, key str, until int) []int {
 			size /= 2
 		}
 		k := 0
-		while k < len(best) && __os_ticks() < until {
+		while k < len(best) && __os_ticks() < until && !__pb_full() {
 			lo := 0
 			// Halves the way to the smallest that still stops.
-			while k < len(best) && lo < best[k] {
+			while k < len(best) && lo < best[k] && !__pb_full() {
 				c := best[..]
 				mid := lo + (best[k] - lo) / 2
 				if lo == 0 && best[k] < 8 { mid = lo }
