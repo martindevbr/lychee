@@ -41,10 +41,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 500 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
-| check/check | 420 | Name resolution and type checking |
+| check/check | 410 | Name resolution and type checking |
 | check/consts | 110 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 450 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 590 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
@@ -57,16 +57,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/page | 160 | Pages of std/template |
 | check/record | 260 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check/schema | 90 | The JSON Schema of a type, for the descriptions of tools and answers in std/ai |
-| check/scope | 270 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
+| check/scope | 260 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 370 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check/stmt | 480 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/stmt | 470 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 270 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
-| check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
+| check/types | 580 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 460 | Typed nodes, and conversions between types |
 | check_cases | 1010 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
-| check_tests | 320 | Tests of the type checker written in Lychee |
+| check_tests | 330 | Tests of the type checker written in Lychee |
 | chip_sim/riscv | 380 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
@@ -96,7 +96,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/run | 450 | Part of interp: runs the instructions of the current thread |
 | interp/secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
 | interp/shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
-| interp/state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
+| interp/state | 360 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/vectors | 270 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
@@ -106,10 +106,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
-| load/pkg | 600 | Packages: libraries kept in git repositories |
+| load/pkg | 590 | Packages: libraries kept in git repositories |
 | load/std_files | 290 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
-| lower/borrow | 440 | Which references need no count of their own |
+| lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 350 | Lowers calls and intrinsics |
 | lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
@@ -136,11 +136,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/bytes_enter | 310 | The way into a program for vectors over bytes (bytes.lych): what is asked before it, and what follows it |
 | opt/bytes_facts | 220 | All that a program for vectors over bytes takes for granted (bytes.lych), and all that it owes the loop that it stands before |
 | opt/bytes_values | 550 | What a register holds in a loop over bytes (bytes.lych): bytes, conditions as masks, places, and what is gathered; and the operations on them |
-| opt/flow | 200 | Pass: control flow cleanup; and changes to lists of instructions |
+| opt/flow | 190 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt/fold | 480 | Passes: constants and copies, and dead code |
 | opt/guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt/guards_copy | 150 | Part of the pass guards: writes the copy of the loop and the look before it |
-| opt/hoist | 330 | Pass: work moved out of loops; the loops of a function, and the lists that it makes itself |
+| opt/hoist | 320 | Pass: work moved out of loops; the loops of a function, and the lists that it makes itself |
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
 | opt/opt | 430 | Passes over the intermediate form |
@@ -213,7 +213,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/parser_stmt | 370 | Parser of statements and blocks |
 | syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 520 | Syntax tree back to canonical Lychee source |
-| syntax/printer_items | 140 | Part of printer: functions, structs, enums, the other items of a file, and types |
+| syntax/printer_items | 130 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | syntax/slips | 520 | Slips: forms of other languages that the parser stumbles over, said with the text to write in their place |
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
@@ -233,7 +233,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 70 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
 | x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
-| x64/func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64/func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
@@ -305,7 +305,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_share | 600 | Part of std/db: one database, several threads |
 | db_spill | 190 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 570 | Part of std/db: tables, indexes and queries |
-| db_tree | 420 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 200 | Hex and base64 text encodings of bytes |
@@ -472,7 +472,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |
-| ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
+| ws | 320 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_receive | 390 | Part of std/ws: input, frames and their checks |
 | ws_send | 460 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
