@@ -109,6 +109,11 @@ fn _run(a Asked, r interp.Repeat, put fn(check.Program) !) !int {
 	}
 	loaded := load.load_given(map(t.files, f => f.name), texts, t.embeds, mode, std())
 	if len(loaded.diags) > 0 { fail _first(loaded.diags) }
+	if t.mode == load.TEST {
+		of := split(t.options, "\n")
+		if len(of) != 3 || !(of[1] == "" || is_digits(of[1])) { fail "the recording is damaged: the options of its tests" }
+		entry(loaded.prog, Options{only: of[0], seed: of[1], slow: of[2] == "true"})?
+	}
 	loaded.prog.repeats = true
 	if known := a.types { sp_typed(loaded.prog, known) }
 	put(loaded.prog)?
@@ -147,8 +152,8 @@ struct Seen {
 	count int
 	bytes int
 	// the last report of an error, and how things stood then
+	tests bool
 	report str
-	reports int
 	stop int
 	then map[int]int
 	ran_then []int
@@ -208,11 +213,20 @@ fn _found(s Seen, r interp.Repeat, thread int, k int, text str) {
 	if len(s.changes) >= 2 * _KEEP { s.changes = s.changes[_KEEP..] }
 }
 
-// The program wrote to its standard error.
-fn _told(s Seen, text str) {
-	if !contains(text, "\n  at ") { return }
+// The program wrote something: a runtime error with its calls, or the first test that failed.
+fn _told(s Seen, fd int, text str) {
+	if fd == 1 {
+		if !s.tests || s.report != "" { return }
+		k := find("\n${text}", "\nFAIL ")
+		if k < 0 { return }
+		text = text[k..]
+		end := find(text, "\nFAIL ")
+		if end < 0 { end = find(text, "\ntests: ") }
+		if end >= 0 { text = text[..end] }
+	} else if s.tests || !contains(text, "\n  at ") {
+		return
+	}
 	s.report = text
-	s.reports += 1
 	s.then = {}
 	for k, n in s.times { s.then[k] = n }
 	s.ran_then = s.ran[max(len(s.ran) - _KEEP, 0)..]
@@ -220,9 +234,10 @@ fn _told(s Seen, text str) {
 
 fn _ask(a Asked, s Seen, put fn(check.Program) !) ! {
 	r := interp.repetition(a.t)
+	s.tests = a.t.mode == load.TEST
 	r.loose = true
 	r.quiet = true
-	r.questions = interp.Questions{wanted: (th, k) => _wants(s, r, th, k), found: (th, k, text) => _found(s, r, th, k, text), told: text => _told(s, text)}
+	r.questions = interp.Questions{wanted: (th, k) => _wants(s, r, th, k), found: (th, k, text) => _found(s, r, th, k, text), told: (fd, text) => _told(s, fd, text)}
 	s.stop = _run(a, r, put)?
 	// A run that was stopped from outside has no more than this.
 	if r.left != "" && !contains(r.left, "stopped from outside") { fail r.left }
@@ -362,7 +377,7 @@ fn _changes(a Asked) !str {
 	if s.count > a.last { append(out, "${s.count} changes; the last ${a.last}:") }
 	for c in s.changes[max(len(s.changes) - a.last, 0)..] {
 		where := "?"
-		if c.id >= 0 { where = _shown(a, spots[c.id]) }
+		if c.id >= 0 { where = _shown(a, spots[c.id].file, spots[c.id].line) }
 		append(out, "${where}  // ${_differ(c.old, c.new)}")
 	}
 	return join(out, "\n")
@@ -396,19 +411,24 @@ fn _line_text(a Asked, file str, line int) str {
 }
 
 // `FILE:LINE  text of the line`; the main file goes without its name.
-fn _shown(a Asked, s Spot) str {
+fn _shown(a Asked, file int, line int) str {
 	names := map(a.t.files, f => f.name)
 	name := ""
-	if s.file < len(names) && s.file > 0 { name = "${names[s.file]}:" }
-	return "${name}${s.line}  ${_clip(_line_text(a, names[min(s.file, len(names) - 1)], s.line))}"
+	if file < len(names) && file > 0 { name = "${names[file]}:" }
+	return "${name}${line}  ${_clip(_line_text(a, names[min(file, len(names) - 1)], line))}"
 }
 
 // The last lines that ran. What came round more than once in a row stands there once.
 fn _trail(a Asked, spots []Spot, ran []int, last int) []str {
 	groups := [][]int{}
 	times := []
+	line := -1
 	for id in ran {
-		append(groups, [id])
+		// A loop and what it does can stand on one line.
+		key := spots[id].file << 32 | spots[id].line
+		if key == line { continue }
+		line = key
+		append(groups, [key])
 		append(times, 1)
 		for size in 1..13 {
 			n := len(groups)
@@ -429,7 +449,7 @@ fn _trail(a Asked, spots []Spot, ran []int, last int) []str {
 	for k in max(len(groups) - last, 0)..len(groups) {
 		more := ""
 		if times[k] > 1 { more = "  // ${times[k]} times" }
-		append(out, "${_shown(a, spots[groups[k][0]])}${more}")
+		append(out, "${_shown(a, groups[k][0] >> 32, groups[k][0] & 0xFFFFFFFF)}${more}")
 	}
 	return out
 }
@@ -451,6 +471,15 @@ fn _places(report str) []Place {
 		open := find_from(l, "(", 5)
 		if k < 0 || open < 0 { continue }
 		append(out, Place{func: l[5..open - 1], at: l[open + 1..len(l) - 1]})
+	}
+	// `FAIL name: assert failed at file.lych:9: 12 == 13`
+	if len(out) == 0 {
+		for part in split(split(report, "\n")[0], " at ") {
+			at := trim_end(split(part, " ")[0])
+			if ends_with(at, ":") { at = at[..len(at) - 1] }
+			of := split(at, ":")
+			if len(of) > 1 && ends_with(of[len(of) - 2], ".lych") && is_digits(of[len(of) - 1]) { append(out, Place{func: "test", at: at}) }
+		}
 	}
 	return out
 }
@@ -542,7 +571,13 @@ fn _explain(a Asked, places []Place, spots []Spot, put fn(check.Program) !) !str
 		}
 		if len(values) > 0 { append(out, "  ${join(values, " ")}") }
 	}
-	append(out, "the lines before:")
-	append(out, _trail(a, spots, s.ran_then, min(a.last, 8))...)
+	// Up to the line of the error, which stands above.
+	ran := s.ran_then
+	n := len(ran)
+	while n > 0 && len(places) > 0 && !ends_with(places[0].at, ":${spots[ran[n - 1]].line}") { n -= 1 }
+	if n > 0 { ran = ran[..n - 1] }
+	before := _trail(a, spots, ran, min(a.last, 6))
+	if len(before) > 0 { append(out, "the lines before:") }
+	append(out, before...)
 	return join(out, "\n")
 }

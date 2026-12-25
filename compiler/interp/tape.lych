@@ -52,6 +52,8 @@ struct Tape {
 	files []SourceFile
 	// the files that `embed` put into it, by their paths
 	embeds map[str]str
+	// of `lychee test`: --only, --seed and whether --slow, one on each line
+	options str
 	args []str
 	// the variables of the environment that it read, and the names of those without their value
 	vars []str
@@ -160,8 +162,12 @@ fn _program(t Tape, src str) {
 			return
 		}
 		text := src[at..at + n]
-		if starts_with(name, "embed ") { t.embeds[name[6..]] = text } else { append(t.files, SourceFile{name: name, text: text}) }
 		at += n
+		if name == "options" {
+			t.options = text
+			continue
+		}
+		if starts_with(name, "embed ") { t.embeds[name[6..]] = text } else { append(t.files, SourceFile{name: name, text: text}) }
 	}
 	if len(t.files) == 0 { _bad(t, "no program") }
 }

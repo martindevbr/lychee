@@ -46,11 +46,16 @@ fn rc_calls(cx lower.Cx, funcs []?ir.Func) {
 }
 
 // The program as a recording has it: the version of the compiler, the mode, and for each file of the
-// program its name, the number of its bytes, and those. A file of `embed` has that word before its name.
-fn rc_program(prog check.Program, mode int) str {
+// program its name, the number of its bytes, and those. A file of `embed` has that word before its name; what
+// stands as "options" are those of the tests.
+fn rc_program(prog check.Program, mode int, tests ?Options) str {
 	out := bytes("${paths.version()}\n${mode & 3}\n")
 	for k, name in prog.files {
 		if !prog.trusted[k] { push(out, "${name}\n${len(prog.texts[k])}\n${prog.texts[k]}") }
+	}
+	if t := tests {
+		text := "${t.only}\n${t.seed}\n${t.slow}"
+		push(out, "options\n${len(text)}\n${text}")
 	}
 	for name, text in prog.embeds { push(out, "embed ${name}\n${len(text)}\n${text}") }
 	return str(out)
@@ -64,11 +69,23 @@ fn rc_run(o Args) int {
 	}
 	if !rc_recordable(o) { return 1 }
 	to := o.rest[1]
-	path := o.rest[2]
-	mode := load.BUILD
-	if o.cmd == "test" { mode = load.TEST }
-	job := lyc_job(o, mode + load.RECORD)
+	words := o.rest[2..]
+	job := lyc_job(o, load.BUILD + load.RECORD)
+	if o.cmd == "test" {
+		tests := parse(words) catch e {
+			error(e)
+			return 1
+		}
+		if tests.bench || tests.coverage || len(words) != 1 {
+			error("lychee test --record RECORDING takes one file, --only TEXT, --slow and --seed N")
+			return 1
+		}
+		tests.record = true
+		job.mode = lyc_job(o, load.TEST + load.RECORD).mode
+		job.tests = tests
+	}
 	job.last = Held{}
+	path := words[0]
 	exe := compile(path, job) or return 1
 	// Beside other temporary files first: not every disk can be mapped.
 	temp := paths.temp_name("lychee-recording")
@@ -80,7 +97,7 @@ fn rc_run(o Args) int {
 	if env("LYCHEE_HOST") == none && o.cmd == "test" { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	// Ctrl+C ends the program, and this one then keeps what there is.
 	stopping()
-	code := run_exe(exe, program_args(o.rest[2..]), true, vars, path, 0)
+	code := run_exe(exe, program_args(words), true, vars, path, 0)
 	flush()
 	if !file_exists(temp) {
 		error("the program has left no recording")

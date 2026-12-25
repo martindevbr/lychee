@@ -35,11 +35,11 @@ struct Repeat {
 }
 
 // Answers what probes in the program ask, with the number of the thread: whether probe k is wanted
-// now, and what it found. told gets what the program writes to its standard error.
+// now, and what it found. told gets what the program writes to its standard output (1) and error (2).
 struct Questions {
 	wanted fn(int, int) bool
 	found fn(int, int, str)
-	told fn(str)
+	told fn(int, str)
 }
 
 // Ends a repetition from the answer to a question.
@@ -164,9 +164,7 @@ fn _answer(vm Vm, r Repeat, th Thread, e Event) {
 		i := vm_place(vm, w[2], min(e.n, w[3]))
 		if i >= 0 {
 			text := str(vm.mem[i..i + min(e.n, w[3])])
-			if q := r.questions {
-				if w[1] == 2 { q.told(text) }
-			}
+			if q := r.questions { q.told(w[1], text) }
 			if !r.quiet {
 				if w[1] == 1 { print(text) } else { print_err(text) }
 			}

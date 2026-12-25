@@ -88,8 +88,12 @@ fn changed(mode int, name str, src str) str {
 // What a program that is recorded or repeated has otherwise. Its threads take turns, so none looks
 // for a message before it sleeps, and jobs for all processors are done one after the other. Random
 // numbers and the order of maps start from what the system gives alone, and not from addresses too.
+// Nothing that they do depends on what the processor can.
 fn _repeated(name str) []str {
 	if name == "prelude_channels" { return ["\tif __os_cpus() > 1 { __looks = 64 }\n", ""] }
+	// Vector instructions for floats round otherwise than the plain code, which the interpreter runs.
+	if name == "prelude_threads" { return ["= __cpu_crypto() | 16", "= __cpu_crypto() & -33 | 16"] }
+	if name == "tls13_handshake" { return ["__cpu() & 1 == 0", "false"] }
 	if name == "prelude_maps" { return [" ^ __hp ^ (__sp() << 20)", ""] }
 	if name == "os_linux" {
 		head := "fn __os_share(f fn(int), jobs int, step int, count int) {\n"
