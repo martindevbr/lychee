@@ -261,20 +261,26 @@ fn probe_doubt(r ProbeRound, s Stop, stops []Stop) str {
 	if s.big > 1000000 && any(["integer overflow", "out of memory", "no end", "length too large", "stack overflow"], w => starts_with(what, w)) { return "only with very large numbers" }
 	if s.subject.sums && starts_with(what, "integer overflow") { return "the result does not fit into an int" }
 	if s.big >= 20 && starts_with(what, "no end") { return "a long way for a large number" }
-	if ends_with(s.key, "|built") && called { return "only with a value that the program may never make" }
+	if ends_with(s.key, "|built") && len(r.callers[s.subject.fn_name] or []) > 0 { return "only with a value that the program may never make" }
+	if !s.subject.texts && !s.subject.refuses && starts_with(what, "index") && (contains(s.pre + s.call, "[]") || contains(s.pre + s.call, "make([]")) { return "an element of an empty list" }
 	if probe_kept(r, s, stops) { return "none of the functions that call it does this" }
 	return ""
 }
 
-// Whether functions that call this one were probed and none of them stops there: then they give it
-// nothing that does this.
+// Whether functions that call this one were probed and none of them stops there, but for a doubt of its
+// own: then they give it nothing that does this.
 fn probe_kept(r ProbeRound, s Stop, stops []Stop) bool {
 	by := filter(r.callers[s.subject.fn_name] or [], n => has(r.reached, n))
-	return len(by) > 0 && !any(stops, x => contains(by, x.subject.fn_name) && probe_place(x.key) == probe_place(s.key))
+	if len(by) == 0 { return false }
+	// Without the stop itself, so that functions which call each other come to an end.
+	others := filter(stops, x => x.subject.fn_name != s.subject.fn_name)
+	return !any(others, x => contains(by, x.subject.fn_name) && probe_place(x.key) == probe_place(s.key) && probe_doubt(r, x, others) == "")
 }
 
 // The key without the mark of an odd value.
 fn probe_place(key str) str {
+	// A loop without an end is stopped at any of its lines.
+	if starts_with(key, "trap: no end") && contains(key, " (") { return split(key, " (")[0] }
 	for m in ["|raw", "|out", "|built"] { if ends_with(key, m) { return key[..len(key) - len(m)] } }
 	return key
 }
@@ -295,7 +301,9 @@ fn probe_where(s Stop) str {
 }
 
 fn probe_test(s Stop) str {
-	return "test \"${s.subject.name}: ${load.escape_source(probe_what(s))}\" {\n${s.pre}\t${s.call}\n}\n"
+	why := probe_what(s)
+	if starts_with(s.said, "pair: ") { why = "one undoes the other" }
+	return "test \"${s.subject.name}: ${load.escape_source(why)}\" {\n${s.pre}\t${s.call}\n}\n"
 }
 
 fn probe_found(o Args, opt ProbeOptions, r ProbeRound, start int) int {

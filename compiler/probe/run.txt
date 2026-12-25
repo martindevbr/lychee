@@ -37,7 +37,7 @@ fn __pb_bucket(n int) int {
 
 // Statements and turns of loops after which a run is stopped, and those after which it has no end.
 fn __pb_steps() int { return 100000 }
-fn __pb_endless() int { return 5000000 }
+fn __pb_endless() int { return 60000000 }
 
 struct PbState {
 	number int
@@ -84,7 +84,8 @@ fn __pb_once(s PbState, at []int, grow bool, show bool) int {
 		if starts_with(s.said, "pair: ") { return 2 }
 		if !starts_with(s.said, "trap: ") || !t.calls || __pb_allowed(s) { return 1 }
 		if !s.hasty && s.steps == __pb_steps() && starts_with(s.said, "trap: no end") {
-			if s.slow >= 8 { return 1 }
+			// Each takes long to tell from a slow one, and one is enough.
+			if s.slow >= 3 || any(s.found, k => starts_with(k, "trap: no end")) { return 1 }
 			s.steps = __pb_endless()
 			got := __pb_once(s, t.at, false, show)
 			s.steps = __pb_steps()
@@ -126,6 +127,8 @@ fn __pb_inner(calls []str, name str) bool {
 
 // What tells one failure from another: what happened, and the innermost line of the files probed.
 fn __pb_key(said str) str {
+	// Of a pair without the value that came back, which gets smaller too.
+	if starts_with(said, "pair: ") { return split(split(said, " is not x")[0], " gives: ")[0] }
 	rows := split(said, "\n")
 	what := split(rows[0], " at ")[0]
 	if starts_with(what, "trap: assert failed") { what = "trap: assert failed" }
@@ -259,7 +262,7 @@ fn __pb_try(s PbState, at []int, key str) [][]int {
 fn __pb_mark(s PbState, key str) str {
 	t := s.t
 	if t.raw { return "|raw" }
-	odd := t.ends[2] < 0 || t.ends[3] > t.longest || (t.direct > 0 && (t.ends[0] < 0 || t.ends[1] >= t.longest))
+	odd := t.ends[2] < 0 || (t.ends[3] > 0 && t.ends[3] >= t.longest) || (t.direct > 0 && (t.ends[0] < 0 || t.ends[1] >= t.longest))
 	if odd && any(["trap: index", "trap: slice", "trap: negative"], w => starts_with(key, w)) { return "|out" }
 	if t.built { return "|built" }
 	return ""
@@ -300,13 +303,14 @@ fn __pb_probe(s PbState, ms int, first bool) {
 			key := __pb_key(s.said)
 			key = "${key}${__pb_mark(s, key)}"
 			if !contains(s.found, key) {
-				append(s.found, key)
 				seed_now := s.t.seed
 				s.hasty = true
-				small := __pb_smaller(s, at, key, __os_ticks() + 1500)
+				small := __pb_smaller(s, at, key, __os_ticks() + min(1500, max(300, 2 * ms)))
 				s.hasty = false
 				// What does not come again was a lack of memory, or an end after all.
-				if __pb_once(s, small[..], false, true) != 2 && __pb_once(s, at[..], false, true) != 2 { continue }
+				again := __pb_once(s, small[..], false, true) == 2 || __pb_once(s, at[..], false, true) == 2
+				append(s.found, key)
+				if !again { continue }
 				big := s.t.big
 				if s.t.odd { big = 9223372036854775807 }
 				__pb_say("\x1e${s.number}\x1f${key}\x1f${s.said}\x1f${s.t.pre}\x1f${s.t.lit}\x1f${big}\x1f${__os_ticks() - start}")

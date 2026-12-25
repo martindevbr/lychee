@@ -29,7 +29,7 @@ fn seen(out tree.TProg) Seen {
 
 // What the made program answers itself, so that nothing leaves it.
 fn stubs() []str {
-	return ["__print", "__println", "__eprint", "__eprintln", "flush", "exit", "__trap", "__no_memory", "random_seed"]
+	return ["__print", "__println", "__eprint", "__eprintln", "flush", "exit", "__trap", "__no_memory", "__large", "__class", "random_seed"]
 }
 
 // What the program must not reach while it is probed: a function that stands for an effect outside of it,
@@ -67,7 +67,7 @@ fn walk(s Seen, start str) str {
 		if has(done, n) { continue }
 		done[n] = true
 		if e := some(effect(n)) {
-			if first == "" { first = e }
+			if first == "" || first == "the system" { first = e }
 			continue
 		}
 		if contains(stub, n) || inner(n) || !has(s.at, n) { continue }
@@ -112,7 +112,7 @@ fn _all(s Seen, e tree.TE) {
 		}
 		TeStr(t) {
 			// Texts of messages are no input: the ones with a space in them, unless they are short.
-			if t == "" || len(t) > 200 { return }
+			if t == "" || len(t) > 200 || any(s.out.files, f => starts_with(t, "${f}:")) { return }
 			if len(c.strs) < 300 && (len(t) < 12 || !contains(t, " ")) && !contains(c.strs, t) { append(c.strs, t) }
 			if len(t) < 8 { for b in t { if !contains(c.chars, int(b)) { append(c.chars, int(b)) } } }
 		}
