@@ -152,6 +152,11 @@ fn __heap_join() {
 		b = (b + size) & 4294967295
 	}
 	if run != 0 { __hp = run }
+	if __cyclic() {
+		// Much was given back: the next search is due as after a search.
+		used := (__hp - __heap_lists - __heap_free) & 4294967295
+		__cyc_next_at = min(__cyc_next_at, used + __cyc_growth(used))
+	}
 }
 
 // A part of a larger free block, or 0.
@@ -323,8 +328,7 @@ fn __chip_cyc_walk(s int) int {
 }
 
 // Before an object of n bytes is made: a search in one go, which takes some milliseconds here, when
-// twice as much is in use as after the last one, or five eighths of the memory. Its table needs up to
-// half of what the objects take; without that much left there is none. The answer is n.
+// twice as much is in use as after the last one, or as much as leaves it the memory that it needs itself. The answer is n.
 // The text of an error that will be caught is made on the small stack behind the heap (riscv.aside in the compiler),
 // which has no room for a search and for what it frees: the stack pointer tells.
 fn __cyc_fresh(n int) int {
@@ -336,16 +340,76 @@ fn __cyc_fresh(n int) int {
 }
 
 fn __cyc_now(used int) {
-	all := (__hend - __heap_lists) & 4294967295
-	if all - used < (used >> 1) + 4096 { return }
-	s := __cyc_start()
-	if __ld(s + __CS_BUSY) != 0 { return }
+	// Its calls and those that free what it finds need some stack. With less it waits for a later request.
+	if __sp() & 4294967295 < __board_ram() + 1536 { return }
+	old := __cyc_state()
+	if old != 0 && __ld(old + __CS_BUSY) != 0 { return }
+	all := (__hend - __heap_lists - 8192) & 4294967295
+	need := __cyc_need()
+	if need > 0 {
+		// Its lists may still find no memory, and the stack may end: then the program goes on without this search.
+		__try(__cyc_once, __cyc_start())
+		// Its own memory goes back to the unused part before new objects get in between.
+		__heap_join()
+	}
+	before := used
+	used = (__hp - __heap_lists - __heap_free) & 4294967295
+	least := __cyc_least()
+	// The last place where a search would still have its memory: what is there needs as much for each byte as before,
+	// and small objects, which may be all that comes, take some 1.6 times their size in the entries and lists.
+	left := all - used - abs(need) * used / before
+	__cyc_next_at = used + max(min(__cyc_growth(used), (left * 3) >> 3), least)
+}
+
+// A search goes through all that was ever used, so it is not worth it for a small part of that.
+fn __cyc_least() int {
+	return max(8192, ((__hp - __heap_lists) & 4294967295) >> 4)
+}
+
+// How much is made before the next one: as much as is in use, and an eighth of the memory at least.
+fn __cyc_growth(used int) int {
+	return max(used, ((__hend - __heap_lists) & 4294967295) >> 3)
+}
+
+fn __cyc_once(s int) int {
 	__st(s + __CS_BUSY, 1)
 	__cyc_begin(s, 1)
 	while __ld(s + __CS_STEP) != 0 { __cyc_work(s, 1 << 40) }
 	__st(s + __CS_BUSY, 0)
-	used = (__hp - __heap_lists - __heap_free) & 4294967295
-	// A search goes through all that was ever used, so it is not worth it for a small part of that.
-	least := max(8192, ((__hp - __heap_lists) & 4294967295) >> 4)
-	__cyc_next_at = min(used + max(used, 2 * least), max((all * 5) >> 3, used + least))
+	return 0
+}
+
+// Bytes of the block with the entries for 2 KB of the heap (__cyc_make).
+const __HEAP_ENTRIES = 1280
+
+// The memory that a search needs: entries for each 2 KB with an object, a list or a map in it, and its lists, which take
+// up to 48 bytes for most objects. Less than 0 when there is not enough for the entries: the search has no way back
+// when its memory ends.
+fn __cyc_need() int {
+	have := (__hend - __hp) & 4294967295
+	// Enough for whatever is there.
+	most := (((__hp - __heap_lists) & 4294967295) * 13) >> 3
+	if most + 4096 <= have { return most + 4096 }
+	__heap_join()
+	have = (__hend - __hp) & 4294967295
+	entries := 4096
+	lists := 0
+	b := __heap_first()
+	last := 0
+	while b < __hp {
+		size := __heap_bytes(b)
+		h := __ld(b)
+		at := b + 8
+		b = (b + size) & 4294967295
+		if (h >> 32) & __HEAP_FREE == __HEAP_FREE {
+			have += size / __HEAP_ENTRIES * __HEAP_ENTRIES
+		} else {
+			t := (h >> 32) & __HEAP_FREE
+			if __cyc_can(h) { lists += 48 } else if t != 1 && t != 2 { continue }
+			if at >> 11 != last { entries += __HEAP_ENTRIES }
+			last = at >> 11
+		}
+	}
+	if entries > have { return -(entries + lists) }
+	return entries + lists
 }

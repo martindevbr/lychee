@@ -1,0 +1,23 @@
+// A long list that is garbage and in which each object leads back: the search for rings needs more memory than there
+// is. The program has enough for itself, so it must go on without the search and end with "ok 0".
+struct N { next ?N  prev ?N  a int  b int }
+
+fn line(n int) int {
+	first := N{a: 1}
+	last := first
+	for i in 1..n {
+		x := N{prev: last, a: i}
+		last.next = x
+		last = x
+	}
+	return last.a
+}
+
+fn main() {
+	keep := make([][]int, 0)
+	for i in 0..20 { append(keep, make([]int, 120, i)) }
+	for i in 0..2 { println(line(2300)) }
+	bad := 0
+	for i, xs in keep { for v in xs { if v != i { bad += 1 } } }
+	println("ok ${bad}")
+}
