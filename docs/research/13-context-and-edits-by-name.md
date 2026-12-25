@@ -37,3 +37,24 @@ The 40 sessions of Haiku with the depot, their edits replayed. The price is in t
 - **The last is an upper bound as well**: it takes for granted that the signatures and the README are enough to know which definitions to change, and that nothing else is read.
 - So 6% is likely, 19% the most. The long paths of the recorded edits were not counted. Teaching costs 211 tokens in the skill's page on projects, or 398 for `lychee spec edit`: 0.3% of such a session. The tools of `mcp` cost 134 tokens more than before in every session, about 0.4% of a small one, where there is nothing to edit and nothing to gain: the 165 sessions that wrote a new program spent about 1% on text edits and reading source.
 - **It does not reach the goal.** In these tasks Lychee cost 1.37 to 1.64 times as much as Python, which would take a saving of 27 to 39%. And nothing here is a property of the language: a tool of this kind could be made for Python.
+
+### Real changes
+
+Random commits that change .lych files, each sent as one request to `lychee edit` over the tree before it: 40 of BlueScreen, a program of 275 files, and 25 of this repository. In all 65 the result had the definitions of the commit. (The replay found two errors in the first form of the command, which are repaired: places of several changes that depended on each other, and a definition under `@file` that was looked for in other files.) Averages for one commit, in tokens:
+
+| | BlueScreen | Lychee |
+|---|---|---|
+| definitions changed | 18 | 10 |
+| read: the files whole | 12,550 | 23,464 |
+| read: only the changed definitions, by somebody who knows their lines | 5,024 | 3,702 |
+| read: `lychee context` for them | 3,677 | 2,646 |
+| text edits, as small as they can be | 4,380 | 2,189 |
+| one patch in the format of Codex | 3,359 | 1,771 |
+| the request by name | 2,630 | 1,664 |
+
+- Against text edits the request is 40% and 24% shorter, against a patch 22% and 6%. **The value fixed at the start, a quarter shorter than a patch, is missed.** For an agent that already sends patches the format alone is no reason to change; the check, the tests and the renaming in the same call are.
+- `context` at 800 tokens showed 75% of the names of the program that the changed definitions use in BlueScreen and 61% in this repository; reading the whole file shows 30% and 33% (60 commits each, with a model of the command in Python). It names few of the *other* definitions that the same commit changed, 6 to 8%: it helps to change what was found, not to find it. For that `lychee summary` stays.
+
+### Decision
+
+The price of a session falls by more than the 5% asked for, mostly by saved messages; the format alone does not win as clearly as hoped. The two commands stay because they cost nothing where they are not used, and their tools take the place of two others. Whether a model uses them well, and sends its changes together, only sessions with a model can say: that is the next trial.
