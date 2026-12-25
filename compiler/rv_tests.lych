@@ -343,6 +343,15 @@ test "the heap: full is an error, and what is freed joins again" {
 	// Large blocks divided, and joined again.
 	r = rx_run("fn main() {\n\thold := make([]int, 8000, 7)\n\ttotal := 0\n\tfor round in 0..60 {\n\t\tbig := make([]int, 5000 + round * 7 % 1000, round)\n\t\ttotal += sum(big)\n\t\tbig = []\n\t\txs := make([][]int, 0)\n\t\tfor i in 0..60 { append(xs, make([]int, 40 + (i * round) % 90, -1)) }\n\t\tfor x in xs { total += len(x) }\n\t}\n\tprintln(total, sum(hold), live_objects())\n}\n")?
 	assert r.out == "9631810 56000 2\n"
+	// A list that has no room for twice as much takes a smaller block: about half of the memory for one list.
+	r = rx_run("fn main() {\n\tx := []\n\tfor i in 0..20476 { append(x, i) }\n\tprintln(len(x), sum(x))\n}\n")?
+	assert r.out == "20476 209623050\n"
+	r = rx_run("fn main() {\n\tx := make([]byte, 0)\n\tfor i in 0..163829 { append(x, byte(i & 127)) }\n\tn := 0\n\tfor b in x { n += b }\n\tprintln(len(x), n)\n}\n")?
+	n := 0
+	for i in 0..163829 { n += i & 127 }
+	assert r.out == "163829 ${n}\n"
+	r = rx_run("fn main() {\n\tx := make([]byte, 0)\n\tfor i in 0..13000 { push(x, \"0123456789\") }\n\tprintln(len(x), str(x[129990..]), find(str(x[..30]), \"90\"))\n}\n")?
+	assert r.out == "130000 0123456789 9\n"
 }
 
 test "the heap of the prelude is not used" {
