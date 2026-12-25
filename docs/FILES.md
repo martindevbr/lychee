@@ -48,6 +48,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
+| check/markup | 200 | The text of html("...") of std/ui: which elements it has, whether they are closed, and where each value stands. std/ui.lych says what a shape is |
 | check/match | 350 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/open | 180 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
@@ -63,6 +64,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/threads | 270 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
 | check/tree | 340 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
+| check/ui | 220 | Calls of std/ui that the checker takes apart: html("..."), and the second value of when() |
 | check/values | 460 | Typed nodes, and conversions between types |
 | check_cases | 910 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 320 | Tests of the type checker written in Lychee |
@@ -84,7 +86,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/test | 110 | Part of the commands: `test` and `check`, for one file or directory or for several |
 | commands/test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
-| commands/wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
+| commands/wasm | 60 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
 | interp/call | 340 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp/check | 250 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
@@ -106,7 +108,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 280 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 290 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 440 | Which references need no count of their own |
 | lower/call | 350 | Lowers calls and intrinsics |
@@ -465,6 +467,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_wasm | 20 | std/tls for WebAssembly, which has no sockets (compiler/load/target.lych). std/http_client needs these names to compile; a program that reaches them is ... |
 | tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
 | tls_windows_shared | 270 | Part of std/tls on Windows: a connection of SChannel that several threads use |
+| ui | 170 | Interactive pages without JavaScript, for programs built with --target wasm |
+| ui_draw | 440 | Part of std/ui: finds what changed between two values of a view and sends it to the page |
+| ui_none | 10 | Part of std/ui, in place of std/ui_wires: a program that is not built for a browser has views as text (html_text), and stops when it wants a page |
+| ui_wires | 20 | Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with std/ui has |
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 400 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |

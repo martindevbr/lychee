@@ -1,0 +1,440 @@
+// Part of std/ui: finds what changed between two values of a view and sends it to the page.
+//
+// The page (std/ui.js) has the elements, this file the values that made them. A node is one html(...) in
+// the page; its number is the same on both sides. Changes go over in one text, fields that end with a
+// zero byte, the first a letter:
+//   T n html              shape n
+//   N id n up part next   a new node of shape n, before node `next` in that part of node `up`, or last (0)
+//   R id html up part next    the same for HTML as it is
+//   M id up part next     a node moves
+//   D id   G id           a node leaves; one inside it is forgotten
+//   V id part text   F id part 0|1   X id part   E id part       a text, a yes or no, nothing, a handler
+
+import "std/ui"
+import "std/ui_wires"
+
+struct UiNode {
+	id int
+	shape str
+	key str
+	parts []UiPart
+	// The nodes in each part; empty while there were none in any.
+	kids [][]UiNode
+}
+
+struct UiRoot {
+	place str
+	node UiNode
+	view fn() Html
+}
+
+struct UiPage {
+	next int
+	nodes map[int]UiNode
+	shapes map[str]int
+	roots []UiRoot
+	// What waits for the page: requests, timers and functions given to it.
+	calls map[int]fn(str) str
+	out []byte
+	drawing bool
+}
+
+global __ui_state ?UiPage
+
+fn __cleanup_ui_draw() {
+	__ui_state = none
+}
+
+fn __ui_page() UiPage {
+	if u := __ui_state { return u }
+	u := UiPage{next: 1, nodes: make(map[int]UiNode), shapes: make(map[str]int), roots: [], calls: make(map[int]fn(str) str), out: []}
+	__ui_state = u
+	return u
+}
+
+fn __ui_id(u UiPage) int {
+	u.next += 1
+	return u.next - 1
+}
+
+fn __ui_num(u UiPage, n int) {
+	push(u.out, "${n}")
+	append(u.out, 0)
+}
+
+// A text cannot hold the byte that ends a field, nor can HTML.
+fn __ui_str(u UiPage, s str) {
+	if find(s, "\0") >= 0 { s = replace(s, "\0", "") }
+	push(u.out, s)
+	append(u.out, 0)
+}
+
+fn __ui_op(u UiPage, op str, id int) {
+	push(u.out, op)
+	append(u.out, 0)
+	__ui_num(u, id)
+}
+
+// ---- drawing ----
+
+// Runs every view again and brings the page up to date. It happens by itself after each event, reply and timer.
+fn redraw() {
+	u := __ui_page()
+	if u.drawing { return }
+	u.drawing = true
+	push(u.out, "patch\0")
+	for r in u.roots[..] {
+		__ui_kids(u, r.node, 0, [r.view()])
+	}
+	if len(u.out) > 6 { __ui_send(str(u.out)) }
+	u.out = []
+	u.drawing = false
+}
+
+fn __ui_make(u UiPage, h Html, up UiNode, part int, next int) UiNode {
+	n := UiNode{id: __ui_id(u), shape: h.shape, key: h.key, parts: make([]UiPart, len(h.parts), UiNone), kids: []}
+	if starts_with(h.shape, "\x02") {
+		__ui_op(u, "R", n.id)
+		__ui_str(u, h.shape[1..])
+	} else {
+		if !has(u.shapes, h.shape) {
+			u.shapes[h.shape] = len(u.shapes)
+			__ui_op(u, "T", u.shapes[h.shape])
+			__ui_str(u, h.shape)
+		}
+		__ui_op(u, "N", n.id)
+		__ui_num(u, u.shapes[h.shape])
+	}
+	__ui_num(u, up.id)
+	__ui_num(u, part)
+	__ui_num(u, next)
+	u.nodes[n.id] = n
+	__ui_update(u, n, h)
+	return n
+}
+
+fn __ui_update(u UiPage, n UiNode, h Html) {
+	for i, p in h.parts { __ui_part(u, n, i, p) }
+	n.parts = h.parts
+}
+
+fn __ui_part(u UiPage, n UiNode, i int, new UiPart) {
+	old := n.parts[i]
+	letter := ""
+	match new {
+		UiHtml(xs) {
+			match old {
+				UiText(_) { letter = "X" }
+				else { }
+			}
+			if letter != "" {
+				__ui_op(u, letter, n.id)
+				__ui_num(u, i)
+			}
+			__ui_kids(u, n, i, xs)
+			return
+		}
+		UiRun(_) | UiGive(_) {
+			// Which function it is stays here: the page only says which part was meant.
+			match old {
+				UiRun(_) | UiGive(_) { return }
+				else { letter = "E" }
+			}
+		}
+		UiText(t) {
+			match old {
+				UiText(o) {
+					if o == t { return }
+				}
+				else { }
+			}
+			letter = "V"
+		}
+		UiFlag(b) {
+			match old {
+				UiFlag(o) {
+					if o == b { return }
+				}
+				else { }
+			}
+			letter = "F"
+		}
+		UiNone { letter = "X" }
+	}
+	match old {
+		UiHtml(_) {
+			__ui_kids(u, n, i, [])
+			if letter == "X" { return }
+		}
+		UiNone {
+			if letter == "X" { return }
+		}
+		else { }
+	}
+	__ui_op(u, letter, n.id)
+	__ui_num(u, i)
+	match new {
+		UiText(t) { __ui_str(u, t) }
+		UiFlag(b) {
+			if b { __ui_str(u, "1") } else { __ui_str(u, "") }
+		}
+		else { }
+	}
+}
+
+fn __ui_same(n UiNode, h Html) bool { return n.key == h.key && n.shape == h.shape }
+
+// Brings the nodes of a part to the list xs. A node stays where key and shape are the same: at the start and
+// the end of the list by their order, between them by the key. Of those, the longest run that is still in
+// order stays in place, and the others move.
+fn __ui_kids(u UiPage, up UiNode, part int, xs []Html) {
+	if len(up.kids) == 0 {
+		if len(xs) == 0 { return }
+		for _ in 0..len(up.parts) { append(up.kids, []) }
+	}
+	olds := up.kids[part]
+	news := make([]UiNode, 0)
+	start := 0
+	while start < len(olds) && start < len(xs) && __ui_same(olds[start], xs[start]) {
+		__ui_update(u, olds[start], xs[start])
+		append(news, olds[start])
+		start += 1
+	}
+	if start == len(olds) && start == len(xs) { return }
+	tail := 0
+	while tail < min(len(olds), len(xs)) - start && __ui_same(olds[len(olds) - 1 - tail], xs[len(xs) - 1 - tail]) { tail += 1 }
+	by_key := make(map[str]int)
+	for k in start..len(olds) - tail {
+		n := olds[k]
+		if n.key != "" && !has(by_key, n.key) { by_key[n.key] = k }
+	}
+	from := make([]int, 0)
+	taken := make([]bool, len(olds), false)
+	for k in start..len(xs) - tail {
+		at := by_key[xs[k].key] or -1
+		if at >= 0 && (taken[at] || !__ui_same(olds[at], xs[k])) { at = -1 }
+		if at >= 0 { taken[at] = true }
+		append(from, at)
+	}
+	for k in start..len(olds) - tail {
+		if !taken[k] { __ui_drop(u, olds[k], "D") }
+	}
+	stay := __ui_in_order(from)
+	// From the end, because a node is put before the one that follows it.
+	late := make([]UiNode, 0)
+	next := 0
+	for t in 0..tail {
+		n := olds[len(olds) - 1 - t]
+		__ui_update(u, n, xs[len(xs) - 1 - t])
+		append(late, n)
+		next = n.id
+	}
+	for t in 0..len(from) {
+		k := len(from) - 1 - t
+		h := xs[start + k]
+		if from[k] < 0 {
+			append(late, __ui_make(u, h, up, part, next))
+		} else {
+			n := olds[from[k]]
+			if !stay[k] {
+				__ui_op(u, "M", n.id)
+				__ui_num(u, up.id)
+				__ui_num(u, part)
+				__ui_num(u, next)
+			}
+			__ui_update(u, n, h)
+			append(late, n)
+		}
+		next = late[len(late) - 1].id
+	}
+	reverse(late)
+	append(news, late...)
+	up.kids[part] = news
+}
+
+// Marks a longest rising run of the numbers that are not negative.
+fn __ui_in_order(xs []int) []bool {
+	stay := make([]bool, len(xs), false)
+	// ends[n]: where the run of length n + 1 with the smallest end ends; before[k]: what is before k in its run.
+	ends := make([]int, 0)
+	before := make([]int, len(xs), -1)
+	for k, x in xs {
+		if x < 0 { continue }
+		lo := 0
+		hi := len(ends)
+		while lo < hi {
+			mid := (lo + hi) / 2
+			if xs[ends[mid]] < x { lo = mid + 1 } else { hi = mid }
+		}
+		if lo > 0 { before[k] = ends[lo - 1] }
+		if lo == len(ends) { append(ends, k) } else { ends[lo] = k }
+	}
+	if len(ends) == 0 { return stay }
+	k := ends[len(ends) - 1]
+	while k >= 0 {
+		stay[k] = true
+		k = before[k]
+	}
+	return stay
+}
+
+fn __ui_drop(u UiPage, n UiNode, op str) {
+	__ui_op(u, op, n.id)
+	delete(u.nodes, n.id)
+	for list in n.kids {
+		for k in list { __ui_drop(u, k, "G") }
+	}
+}
+
+// ---- what the page calls ----
+
+// Something happened: at part `id % 1024` of node `id / 1024`, or for the call -id. 0 only draws.
+fn __ui_event(id int, n int) {
+	text := __ui_told(n)
+	u := __ui_page()
+	if id < 0 {
+		if f := u.calls[-id] { __ui_answer(f(text)) }
+	} else if node := u.nodes[id / 1024] {
+		match node.parts[id % 1024] {
+			UiRun(f) { f() }
+			UiGive(f) { f(text) }
+			else { }
+		}
+	}
+	redraw()
+	flush()
+}
+
+// ---- for programs ----
+
+// Shows the view in the element that the CSS selector names, in place of what it holds, and keeps it up to
+// date. Mounting in the same place again starts anew, also when the element is another one now.
+fn mount(place str, view fn() Html) {
+	unmount(place)
+	u := __ui_page()
+	n := UiNode{id: __ui_id(u), shape: "", key: "", parts: [UiNone], kids: []}
+	__ui_ask(["mount", "${n.id}", place])
+	u.nodes[n.id] = n
+	append(u.roots, UiRoot{place: place, node: n, view: view})
+	redraw()
+}
+
+// Takes a view out of the page again.
+fn unmount(place str) {
+	u := __ui_page()
+	for k, r in u.roots {
+		if r.place != place { continue }
+		remove(u.roots, k)
+		push(u.out, "patch\0")
+		__ui_drop(u, r.node, "D")
+		__ui_send(str(u.out))
+		u.out = []
+		return
+	}
+}
+
+fn __ui_call(f fn(str) str) int {
+	u := __ui_page()
+	id := __ui_id(u)
+	u.calls[id] = f
+	return id
+}
+
+// A request beyond method, address and body: headers, and with `pieces` the body as it comes, for a
+// stream; the body of the reply is then "".
+struct Ask {
+	method str
+	url str
+	body str
+	headers map[str]str
+	pieces ?fn(str)
+}
+
+// Asks a server; f gets the reply. The number is for stop().
+fn request(method str, url str, body str, f fn(Reply)) int {
+	return request_with(Ask{method: method, url: url, body: body}, f)
+}
+
+fn request_with(a Ask, f fn(Reply)) int {
+	fields := ["request", "", a.method, a.url, a.body, "", json_encode(a.headers)]
+	if a.pieces != none { fields[5] = "1" }
+	return __ui_wait(fields, f, a.pieces)
+}
+
+// Calls a function of the page, as js_call does, and f with what it gives, also when that is a promise.
+fn js_ask(name str, args []str, f fn(Reply)) int {
+	fields := ["ask", "", name]
+	append(fields, args...)
+	return __ui_wait(fields, f, none)
+}
+
+// What comes back is a status and the text behind a zero byte; -1 stands for a piece of a stream.
+fn __ui_wait(fields []str, f fn(Reply), pieces ?fn(str)) int {
+	id := __ui_page().next
+	__ui_call(text => {
+		cut := find(text, "\0")
+		status := parse_int(text[..cut]) or 0
+		body := text[cut + 1..]
+		if status == -1 {
+			if p := pieces { p(body) }
+			return ""
+		}
+		delete(__ui_page().calls, id)
+		f(Reply{ok: status >= 200 && status < 300, status: status, body: body})
+		return ""
+	})
+	fields[1] = "${id}"
+	__ui_ask(fields)
+	return id
+}
+
+// Runs f every so many milliseconds. The number is for stop().
+fn every(ms int, f fn()) int {
+	id := __ui_call(_ => {
+		f()
+		return ""
+	})
+	__ui_ask(["timer", "${id}", "${ms}", "1"])
+	return id
+}
+
+// Runs f once, after so many milliseconds.
+fn after(ms int, f fn()) int {
+	id := __ui_page().next
+	__ui_call(_ => {
+		delete(__ui_page().calls, id)
+		f()
+		return ""
+	})
+	__ui_ask(["timer", "${id}", "${ms}", ""])
+	return id
+}
+
+// Ends a timer, or a request, whose function is then not called.
+fn stop(id int) {
+	delete(__ui_page().calls, id)
+	__ui_ask(["stop", "${id}"])
+}
+
+// Calls a function of the page by its name, `js_call("app.toast", [text])`. What it returns comes back as
+// text, JSON for an object or a list. The name of a value, without arguments, gives that value.
+fn js_call(name str, args []str) str {
+	fields := ["call", name]
+	append(fields, args...)
+	return __ui_ask(fields)
+}
+
+// Gives the page a function under a name: `js_give("app.open", id => { ... return "" })`. What JavaScript
+// passes to it comes as text, JSON for an object or a list.
+fn js_give(name str, f fn(str) str) {
+	__ui_ask(["give", "${__ui_call(f)}", name])
+}
+
+// In a handler: keeps the browser from doing what it does by itself for this event.
+fn prevent() { __ui_ask(["prevent"]) }
+
+// What stands behind # in the address, "" for nothing. The page is drawn again when it changes, also by a
+// link such as <a href='#/tasks'>.
+fn place_now() str { return __ui_ask(["place"]) }
+
+fn go(place str) { __ui_ask(["go", place]) }

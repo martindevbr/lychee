@@ -1,0 +1,23 @@
+// Part of std/ui: the way to the JavaScript of the page (std/ui.js), which the loader of a program with
+// std/ui has.
+
+import "std/js"
+
+extern "lychee" "ui" fn __js_ui(p ptr, n ptr, entry ptr) i32
+
+// Sends fields that end with a zero byte. What comes back is a text.
+fn __ui_send(fields str) str {
+	flush()
+	return __js_answer(__js_ui(fields, len(fields), __ld(__addr(__ui_event))))
+}
+
+fn __ui_ask(fields []str) str {
+	return __ui_send(join(map(fields, f => "${replace(f, "\0", "")}\0"), ""))
+}
+
+// The text that comes with an event.
+fn __ui_told(n int) str { return __js_answer(n) }
+
+fn __ui_answer(text str) {
+	if text != "" { __ui_ask(["answer", text]) }
+}

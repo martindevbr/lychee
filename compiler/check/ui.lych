@@ -1,0 +1,224 @@
+// Calls of std/ui that the checker takes apart: html("..."), and the second value of when().
+
+import "../syntax"
+import "../tree"
+
+// Whether a call of `name` in this file means the function of std/ui.
+fn _of_ui(c Ck, name str) bool {
+	return has(c.sigs, "__ui_html") && has(c.m.std_names, name) && var_type(c, name) < 0 && resolve(c, name) == name
+}
+
+// `when(c, x)` as `when(c, () => x)`: x is worked out only when it is needed.
+fn when_args(c Ck, name str, us []U) []U {
+	if name != "when" || len(us) != 2 || trusted(c) || !_of_ui(c, name) { return us }
+	match us[1].k {
+		ULambda(_, _, _, _, _, _, _) { return us }
+		else { }
+	}
+	x := us[1]
+	return [us[0], U{k: ULambda([], [], false, syntax.TyName(""), false, true, [US{k: UsExpr(x), pos: x.pos}]), pos: x.pos}]
+}
+
+// html("..."): none when the call is of another function.
+fn ui_html(c Ck, name str, us []U, pos int) ?tree.TE {
+	if name != "html" || trusted(c) || !_of_ui(c, name) { return none }
+	page := tree.tt_named(c.tt, "Html")
+	// The text with a mark for each value, and the values. A piece of text has the place of the literal.
+	text := make([]byte, 0)
+	holes := make([]U, 0)
+	fine := len(us) == 1
+	if fine {
+		match us[0].k {
+			UStr(s) { push(text, s) }
+			UInterp(parts) {
+				for p in parts {
+					match p.k {
+						UStr(s) {
+							if p.pos == us[0].pos {
+								push(text, s)
+								continue
+							}
+						}
+						else { }
+					}
+					append(text, byte(HOLE))
+					append(holes, p)
+				}
+			}
+			else { fine = false }
+		}
+	}
+	if !fine {
+		error(c, pos, "E012", "html needs its text in quotes, in the call itself", "write `html(\"<p>\${x}</p>\")`; for HTML that comes from elsewhere `raw_html(text)`")
+		return te_at(ck_bad(pos).k, page, pos)
+	}
+	m := markup(str(text)) catch e {
+		w := split(e, "\x01")
+		line := len(split(str(text)[..min(parse_int(w[0]) or 0, len(text))], "\n"))
+		where := ""
+		if line > 1 { where = " (line ${line} of the text)" }
+		error(c, us[0].pos, "E012", "html: ${w[1]}${where}", w[2])
+		ck_list(c, filter(holes, h => !by_place(c, h)))
+		return te_at(ck_bad(pos).k, page, pos)
+	}
+	key := te_str("", pos)
+	parts := make([]tree.TE, 0)
+	at := 0
+	for s in m.slots {
+		n := max(len(s.before) - 1, 1)
+		mine := holes[at..at + n]
+		at += n
+		if s.attr == "key" {
+			key = _joined(c, s, mine, pos)
+		} else if s.attr == "bind" {
+			at_mark := find(m.shape, chr(HOLE))
+			m.shape = "${m.shape[..at_mark]}${_bind(c, mine[0], parts)}${m.shape[at_mark + 1..]}"
+		} else if s.attr == "" {
+			append(parts, _shown(c, mine[0]))
+		} else if starts_with(s.attr, "on") {
+			append(parts, _handler(c, s.attr, mine[0]))
+		} else {
+			append(parts, _attribute(c, s, mine, pos))
+		}
+	}
+	if len(parts) > 1000 { error(c, pos, "E012", "html has more than 1000 values in one text", "make a function for a part of it") }
+	list := te_at(tree.TeList(parts), tree.tt_list(c.tt, tree.tt_named(c.tt, "UiPart")), pos)
+	return te_call("__ui_html", [te_str(m.shape, pos), key, list], page, pos)
+}
+
+fn _part(c Ck, f str, e tree.TE) tree.TE { return te_call(f, [e], tree.tt_named(c.tt, "UiPart"), e.pos) }
+
+// A value, and what `a && b` of other languages should be here.
+fn _value(c Ck, u U) tree.TE {
+	match u.k {
+		UBinary(op, l, r) {
+			made := false
+			match r.k {
+				UInterp(_) | UStr(_) { made = true }
+				UCall(n, _) { made = contains(["html", "map", "when", "raw_html"], n) }
+				else { }
+			}
+			if op == "&&" && made {
+				ck_expr(c, l)
+				error(c, u.pos, "E012", "`&&` joins two bools", "write `\${when(condition, html(\"...\"))}`, and `or` behind it for the other case")
+				return ck_bad(u.pos)
+			}
+		}
+		else { }
+	}
+	return ck_expr(c, u)
+}
+
+// A value between tags.
+fn _shown(c Ck, u U) tree.TE {
+	e := _value(c, u)
+	tt := c.tt
+	t := e.ty
+	opt := tree.tt_is_opt(tt, t)
+	if opt { t = tt.a[t] }
+	end := ""
+	if opt { end = "_or" }
+	if t == tree.TY_STR { return _part(c, "__ui_text${end}", e) }
+	if _is_html(c, t) { return _part(c, "__ui_one${end}", e) }
+	if tree.tt_is_list(tt, t) && _is_html(c, tt.a[t]) { return _part(c, "__ui_many${end}", e) }
+	if !opt && contains([tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE, tree.TY_BOOL], t) { return _part(c, "__ui_text", ck_to_str(c, e)) }
+	if t != tree.TY_ERR { error(c, u.pos, "E012", "html cannot show ${show(c, e.ty)}", _shown_fix(c, e.ty)) }
+	return _part(c, "__ui_text", te_str("", u.pos))
+}
+
+fn _is_html(c Ck, t int) bool { return tree.tt_is_named(c.tt, t) && c.tt.name[t] == "Html" }
+
+fn _shown_fix(c Ck, t int) str {
+	if tree.tt_is_list(c.tt, t) { return "make a piece of each element: `\${map(xs, x => html(\"<li>\${x}</li>\"))}`" }
+	if tree.tt_is_opt(c.tt, t) { return "write `\${given(value, x => html(\"<b>\${x}</b>\"))}`, or `value or default`" }
+	if tree.tt_is_fn(c.tt, t) { return "a function belongs in an attribute: `onclick=\${() => save(state)}`" }
+	return "show its fields: `\${x.name}`"
+}
+
+// The text of an attribute with its values in it. One that may be missing counts as "".
+fn _joined(c Ck, s Slot, us []U, pos int) tree.TE {
+	acc := te_str(s.before[0], pos)
+	for k, u in us {
+		e := _value(c, u)
+		if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { e = te_call("__ui_or", [e], tree.TY_STR, e.pos) } else if !_plain(e.ty) {
+			error(c, u.pos, "E012", "'${s.attr}' needs a text, got ${show(c, e.ty)}", "write `\${when(condition, \"text\")}`, or `value or \"\"`")
+			e = te_str("", u.pos)
+		}
+		if k == 0 && s.before[0] == "" { acc = ck_to_str(c, e) } else { acc = te_concat(acc, ck_to_str(c, e), pos) }
+		if s.before[k + 1] != "" { acc = te_concat(acc, te_str(s.before[k + 1], pos), pos) }
+	}
+	return acc
+}
+
+fn _plain(t int) bool { return contains([tree.TY_STR, tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE, tree.TY_BOOL, tree.TY_ERR], t) }
+
+fn _attribute(c Ck, s Slot, us []U, pos int) tree.TE {
+	name := lower(s.attr)
+	alone := len(us) == 1 && s.before[0] == "" && s.before[1] == ""
+	address := contains(["href", "action", "formaction", "xlink:href"], name)
+	source := contains(["src", "poster", "data", "srcset"], name)
+	if !alone || address || source {
+		e := _joined(c, s, us, pos)
+		if address { e = te_call("safe_url", [e], tree.TY_STR, pos) }
+		if source { e = te_call("__ui_source", [e], tree.TY_STR, pos) }
+		return _part(c, "__ui_text", e)
+	}
+	e := _value(c, us[0])
+	if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { return _part(c, "__ui_text_or", e) }
+	// These say "true" and "false"; others are there or not.
+	if e.ty == tree.TY_BOOL && !starts_with(name, "aria-") && !starts_with(name, "data-") { return _part(c, "__ui_flag", e) }
+	return _part(c, "__ui_text", _joined(c, s, [U{k: UDone(e), pos: e.pos}], pos))
+}
+
+fn _handler(c Ck, name str, u U) tree.TE {
+	tt := c.tt
+	plain := tree.tt_fn(tt, [], tree.TY_VOID, false)
+	given := tree.tt_fn(tt, [tree.TY_STR], tree.TY_VOID, false)
+	c.expect = plain
+	match u.k {
+		ULambda(names, _, _, _, _, _, _) {
+			if len(names) > 0 { c.expect = given }
+		}
+		else { }
+	}
+	e := ck_expr(c, u)
+	if e.ty == plain { return _part(c, "__ui_run", e) }
+	if e.ty == given { return _part(c, "__ui_give", e) }
+	if e.ty != tree.TY_ERR { error(c, u.pos, "E012", "${name} needs a function, got ${show(c, e.ty)}", "write `${name}=\${() => save(state)}`, or `\${v => { state.name = v }}` to get the value of the field") }
+	return _part(c, "__ui_text", te_str("", u.pos))
+}
+
+// `bind=${s.name}`: the value of a field of a form, and the handler that writes it back.
+// Returns the attribute that has the value.
+fn _bind(c Ck, u U, parts []tree.TE) str {
+	pos := u.pos
+	fine := false
+	match u.k {
+		UField(_, _) | UIndex(_, _) { fine = true }
+		else { }
+	}
+	if !fine { error(c, pos, "E012", "`bind` needs a place that can be changed", "write a field of the state: `bind=\${state.name}`") }
+	e := ck_expr(c, u)
+	v := U{k: UIdent("#v"), pos: pos}
+	value := U{k: UStr(""), pos: pos}
+	if e.ty == tree.TY_BOOL {
+		value = U{k: UBinary("!=", v, value), pos: pos}
+		append(parts, _part(c, "__ui_flag", e))
+	} else {
+		if e.ty == tree.TY_INT {
+			value = U{k: UOr(U{k: UCall("parse_int", [v]), pos: pos}, U{k: UInt(0), pos: pos}), pos: pos}
+		} else {
+			value = v
+			if e.ty != tree.TY_STR {
+				fine = false
+				if e.ty != tree.TY_ERR { error(c, pos, "E012", "`bind` works with str, int and bool, got ${show(c, e.ty)}", "write `value=\${...}` and `oninput=\${v => { ... }}`") }
+			}
+		}
+		append(parts, _part(c, "__ui_text", ck_to_str(c, e)))
+	}
+	if fine {
+		append(parts, _handler(c, "bind", U{k: ULambda(["#v"], [none], false, syntax.TyName(""), false, false, [US{k: UsAssign(u, value), pos: pos}]), pos: pos}))
+	}
+	if e.ty == tree.TY_BOOL { return "checked" }
+	return "value"
+}
