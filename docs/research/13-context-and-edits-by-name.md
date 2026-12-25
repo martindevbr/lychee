@@ -14,3 +14,26 @@
 What is put together here: the request names definitions by writing them, several edits are one request that happens whole or not at all, and the compiler that will build the program resolves the names and answers for the result.
 
 **The number that decides**, fixed before the build: tokens written for real changes, against the shortest of the formats above (a patch), and the price of a whole session. Given up if the edits are not a quarter shorter than a patch, or if the whole saves less than 5% of the price of a session that changes a program.
+
+### What was built
+
+`lychee context NAME... --tokens 800` and `lychee edit` ([EDITING.md](../EDITING.md)), and the same two as tools of `lychee mcp`, in the place of `summary` and `check`. The code is `compiler/ask`: definitions are found by their tokens, so a program with errors can be read and repaired; renaming and the answer come from the checker, for every program that has a changed file or uses a name whose signature changed.
+
+An edit never loses what it was not asked to change: each file must parse afterwards, every definition that no step named must be there byte for byte, line ends stay, and a file changed by somebody else meanwhile is left alone. Files are written beside and renamed. A power failure can leave some files of one request new and others old, each of them whole, and a `.new` file beside one; an error while writing puts all of them back.
+
+### Recorded sessions
+
+The 40 sessions of Haiku with the depot, their edits replayed. The price is in tokens written, as in [the note on errors](../todo/01-proving-the-token-goal.md): 1 for a token written, 0.4 read new, 0.02 read again from the cache in every later message. A session costs 100,308.
+
+| | Recorded | By name | Part of the session |
+|---|---|---|---|
+| edits and their answers | 5,553 | 2,475 | 3.1% |
+| messages that only run the tests after an edit | 3,442 | 0 | 3.4% |
+| several messages of edits in a row, sent as one | 3,709 | 0 | 3.7% |
+| source read | 12,690 | 3,574 | 9.1% |
+
+- **The first line is what the format saves.** The second is saved when the edit runs the tests; a shell that joins two commands does the same.
+- **The third is an upper bound**: whether a model sends all changes at once is its habit, not the protocol's. Other editing tools can be called several times in one message too.
+- **The last is an upper bound as well**: it takes for granted that the signatures and the README are enough to know which definitions to change, and that nothing else is read.
+- So 6% is likely, 19% the most. The long paths of the recorded edits were not counted. Teaching costs 211 tokens in the skill's page on projects, or 398 for `lychee spec edit`: 0.3% of such a session. The tools of `mcp` cost 134 tokens more than before in every session, about 0.4% of a small one, where there is nothing to edit and nothing to gain: the 165 sessions that wrote a new program spent about 1% on text edits and reading source.
+- **It does not reach the goal.** In these tasks Lychee cost 1.37 to 1.64 times as much as Python, which would take a saving of 27 to 39%. And nothing here is a property of the language: a tool of this kind could be made for Python.

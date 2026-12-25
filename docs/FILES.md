@@ -32,7 +32,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
 | ask/answer | 100 | `edit`: a request from its text to the files and the answer, in as few words as say it all |
-| ask/apply | 410 | Applies the steps of a request to the texts of a project, in memory |
+| ask/apply | 420 | Applies the steps of a request to the texts of a project, in memory |
 | ask/context | 400 | `context NAME...`: what a change of these definitions needs, the most useful first, cut at a number of tokens |
 | ask/index | 330 | The files below a directory and the definitions in them, found by their tokens: that works for a program with errors and for files that no program reaches |
 | ask/rename | 130 | `@rename OLD NEW`: every place that the checker connects with a definition, in all programs that have it |
