@@ -1,0 +1,99 @@
+// What the tools that check something share: a count of what held and what did not, programs in
+// directories of their own, and the parts of a page of Markdown.
+import "../../tools/kit.lych"
+import "std/fs"
+import "std/regex"
+
+struct Checks {
+	count int
+	failed int
+}
+
+fn expect(c Checks, what str, ok bool, text str) {
+	c.count += 1
+	if ok { return }
+	c.failed += 1
+	println("FAIL ${what}: ${readable(text)}")
+}
+
+// Says how it went and ends the program, with 1 when something failed.
+fn finish(c Checks, name str) {
+	println("${name}: ${c.count} checks, ${c.failed} failed")
+	exit(int(c.failed > 0))
+}
+
+// The compiler under test: the first argument, or the one built last.
+fn tested(given ?str) !str { return full_path(given or "target/release/lychee" + exe())? }
+
+struct Said { code int  out str }
+
+// Runs a command in a directory, for two minutes at most: its exit code and all it wrote.
+// A program that it runs finds the compiler as $LYCHEE.
+fn said(cwd str, cmd []str) !Said {
+	r := run(cmd, RunOptions{dir: cwd, env: vars({"LYCHEE": cmd[0]}), joined: true, timeout: 120000})?
+	return Said{code: r.code, out: replace(r.out, "\r\n", "\n")}
+}
+
+// ---- Markdown ----
+
+struct Block {
+	line int
+	// What stands after the three backticks, and in a comment `<!-- ... -->` just before them.
+	lang str
+	mark str
+	code str
+	// The `## ` heading that it is under. A section ends with a block with the mark "end".
+	section str
+}
+
+fn blocks_of(page str) ![]Block {
+	out := make([]Block, 0)
+	section := ""
+	mark := ""
+	var open ?Block = none
+	code := make([]str, 0)
+	n := 0
+	for line in split(replace(read_file(page)?, "\r\n", "\n"), "\n") {
+		n += 1
+		if b := open {
+			if starts_with(line, "```") {
+				b.code = join(code, "\n") + "\n"
+				append(out, b)
+				open = none
+				mark = ""
+			} else {
+				append(code, line)
+			}
+		} else if starts_with(line, "```") {
+			open = Block{line: n, lang: trim(line[3..]), mark: mark, section: section}
+			code = []
+		} else if starts_with(line, "<!-- ") && ends_with(line, " -->") {
+			mark = line[5..len(line) - 4]
+		} else if starts_with(line, "## ") {
+			if section != "" { append(out, Block{line: n, mark: "end", section: section}) }
+			section = line[3..]
+		} else if trim(line) != "" && mark != "" {
+			fail "${page}:${n}: the mark <!-- ${mark} --> has no block"
+		}
+	}
+	append(out, Block{line: n, mark: "end", section: section})
+	return out
+}
+
+// A page without its blocks of code, and without code inside of lines when `plain`.
+fn prose(text str, plain bool) !str {
+	s := regex_replace(regex_compile("(?ms)^```.*?^```$")?, replace(text, "\r\n", "\n"), "")
+	if plain { return regex_replace(regex_compile("`[^`\\n]*`")?, s, "") }
+	return s
+}
+
+// The names that links use for the headings of a page.
+fn anchors(text str) ![]str {
+	out := make([]str, 0)
+	drop := regex_compile("\\]\\([^)]*\\)|[`\\[*]")?
+	other := regex_compile("[^\\wà-öø-ÿ\\- ]")?
+	for m in regex_find_all(regex_compile("(?m)^#+ (.+)$")?, prose(text, false)?) {
+		append(out, replace(regex_replace(other, lower(regex_replace(drop, m.groups[0], "")), ""), " ", "-"))
+	}
+	return out
+}

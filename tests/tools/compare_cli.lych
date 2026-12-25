@@ -1,0 +1,144 @@
+// Compares the commands of the compiler with what is recorded, or with those of another version:
+// what they print, their exit codes and the files they write.
+//
+//     lychee run tests/tools/compare_cli.lych                 with tests/recorded/cli.txt
+//     lychee run tests/tools/compare_cli.lych --record        writes that file
+//     lychee run tests/tools/compare_cli.lych --other PATH    with another lychee, and `upgrade` too
+//
+// compilers.lych has the other options; --only NAME runs one group. The cases are in
+// tests/recorded/cli_cases.json. Every case runs in a directory that is made anew with the same
+// path. `build`, `run`, `test` and the executables themselves are compared by compare_ir.py; the
+// language server and `mcp` have tests of their own too.
+import "../../tools/kit.lych"
+import "cli_packages.lych"
+import "compilers.lych"
+import "std/args"
+import "std/fs"
+import "std/json"
+import "std/regex"
+
+struct Opts {
+	lyc ?str
+	other ?str
+	record bool
+	only ?str
+}
+
+struct Cases {
+	files map[str]str
+	cases map[str][][]str
+	mcp []str
+}
+
+// What a compiler did, as text by the name of the case.
+struct Done {
+	tidy Tidy
+	files map[str]str
+	out map[str]str
+}
+
+// A result as recorded: exit code, output, and the files that were not there before. Text that
+// comes from the library, the specification and the templates is cut to a line.
+fn put(d Done, name str, s Step) ! {
+	long := name == "mcp: answer 13" || any(["spec", "summary core", "summary std/", "new "], p => starts_with(name, p))
+	out := ["exit code ${s.code}"]
+	said_in := {"stdout": s.out, "stderr": s.err}
+	for part, data in said_in {
+		if data == "" { continue }
+		text := tidy(d.tidy, data)
+		text = regex_replace(regex_compile("\\b[0-9a-f]{12}\\b")?, text, "(commit)")
+		text = regex_replace(regex_compile("(\\.exe)? \\(\\d+ bytes\\)")?, text, " (n bytes)")
+		// What git says depends on its version.
+		text = regex_replace(regex_compile("(?s)(cannot download \\S+: ).*")?, text, "$1(what git says)")
+		while ends_with(text, "\n") { text = text[..len(text) - 1] }
+		said := split(text, "\n")
+		if long || sum(map(said, l => len(code_points(l)))) > 6000 {
+			first := said[0]
+			start := from_code_points(code_points(first)[..min(200, len(code_points(first)))])
+			more := len(said) > 1 || start != first
+			said = [start]
+			if more { append(said, "(more)") }
+		}
+		append(out, part)
+		for l in said { append(out, "  " + l) }
+	}
+	names := keys(s.files)
+	sort_strs(names)
+	for f in names {
+		if ends_with(f, "/") || starts_with(f, "cache/") || starts_with(name, "packages") && ends_with(f, ".lych") { continue }
+		if (d.files[f] or "") == s.files[f] && has(d.files, f) { continue }
+		shown := f
+		if ends_with(f, ".exe") { shown = f[..len(f) - 4] }
+		append(out, "file " + shown)
+		if any([".lych", ".mod", ".lock"], e => ends_with(f, e)) && !starts_with(name, "new ") {
+			for l in split(trim_end(tidy(d.tidy, s.files[f])), "\n") { append(out, "  " + l) }
+		}
+	}
+	key := name
+	k := 2
+	while has(d.out, key) {
+		key = "${name} (${k})"
+		k += 1
+	}
+	d.out[key] = join(out, "\n") + "\n"
+}
+
+fn all_cases(lyc str, c Cases, only str, more bool) !map[str]str {
+	tmp := make_temp_dir()?
+	work := path_join(tmp, "work")
+	d := Done{tidy: tidy_new({work: "(work)"})?, files: c.files, out: make(map[str]str)}
+	nothing := make(map[str]str)
+	there := nothing
+	for group, cases in c.cases {
+		if only != "" && only != group { continue }
+		for args in cases {
+			fresh(work, c.files, there)?
+			name := join(args, " ")
+			if name == "" { name = "(no arguments)" }
+			s := step(lyc, args, work, nothing)?
+			there = s.files
+			put(d, name, s)?
+		}
+	}
+	if only == "" || only == "packages" {
+		fresh(work, nothing, there)?
+		for s in packages(lyc, work)? { put(d, "packages: " + s.name, s)? }
+	}
+	// What fails there is said by tools of the system, so it is not recorded.
+	if (only == "" || only == "upgrade") && more {
+		fresh(work, nothing, tree(work)?)?
+		for s in upgrades(lyc, work)? { put(d, "upgrade: " + s.name, s)? }
+	}
+	if only == "" || only == "mcp" {
+		fresh(work, c.files, tree(work)?)?
+		r := run([lyc, "mcp"], RunOptions{dir: work, input: join(c.mcp, "\n") + "\n", env: vars(nothing), timeout: 300000})?
+		// The directory of a program given as text is in its messages, with a name made up each time.
+		answers := split(regex_replace(regex_compile("[^ \"\\n]*lychee-mcp-[0-9-]+(\\\\\\\\|/)")?, r.out, "(temp)/"), "\n")
+		put(d, "mcp: ${len(c.mcp)} messages, exit code and files", Step{code: r.code, out: str(len(answers)), err: r.err, files: tree(work)?})?
+		for k, a in answers { put(d, "mcp: answer ${k}", Step{out: a})? }
+	}
+	delete_tree(tmp)?
+	return d.out
+}
+
+fn main() ! {
+	o := args_as[Opts]("compare_cli ${SIDES} [--only NAME]")
+	s := sides(o.lyc, o.other)?
+	c := json_decode[Cases](read_file("tests/recorded/cli_cases.json")?)?
+	// The one file that JSON cannot hold: a byte that is no UTF-8.
+	c.files["bad8.lych"] = "fn main() { println(\"" + str([byte(255)]) + "\") }\n"
+	only := o.only or ""
+	now := all_cases(s.tested, c, only, s.other != "")?
+	if o.record {
+		if only != "" { fail "--record writes the whole file: leave out --only" }
+		text := make([]byte, 0)
+		for name, part in now { push(text, "=== ${name}\n${part}") }
+		write_record("cli.txt", str(text))?
+		return
+	}
+	want := make(map[str]str)
+	if s.other != "" { want = all_cases(s.other, c, only, true)? } else { want = blocks(record_text("cli.txt")?) }
+	wrong := compare_blocks(want, now, "other")
+	println("${len(now) - wrong} of ${len(now)} commands the same")
+	if wrong > 0 { exit(1) }
+}

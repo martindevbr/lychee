@@ -15,7 +15,7 @@ python tests/tools/fmt_check.py                  that `fmt` changes no program: 
 lychee dump|ir|opt|homes|code file.lych          print the typed tree, the lowered form, the optimized
                                                  form, that with the homes of registers, or with the code
 python tests/tools/bootstrap.py --suite          the compiler builds itself, and then runs every test
-python tests/tools/compare_cli.py                the commands answer as recorded; compare_lsp.py for
+lychee run tests/tools/compare_cli.lych          the commands answer as recorded; compare_lsp.lych for
                                                  the language server, fuzz_check.py for broken programs
 ```
 
@@ -37,7 +37,7 @@ The last commit with the compiler in Rust has the tag `last-rust`. From there a 
 
 ## Comparing with another version
 
-`compare_ir.py`, `compare_cli.py`, `compare_lsp.py`, `fuzz_check.py` and `bootstrap.py` take `--lyc PATH`, the compiler to test, and `--other PATH`, any other lychee. With the last release as the other one they show what changed since: which functions compile to other code, which messages and answers differ.
+`compare_ir.py`, `compare_cli.lych`, `compare_lsp.lych`, `fuzz_check.py` and `bootstrap.py` take `--lyc PATH`, the compiler to test, and `--other PATH`, any other lychee. With the last release as the other one they show what changed since: which functions compile to other code, which messages and answers differ.
 
 `--other recorded` compares with files instead, and `--record` writes them:
 

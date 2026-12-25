@@ -1,0 +1,115 @@
+// The two sides that compare_cli, compare_lsp and fuzz_check compare.
+//
+//     --lyc PATH     the compiler that is tested, target/release/lychee when it is left out
+//     --other PATH   what it is compared with, any lychee, such as the last release: what the two
+//                    do differently is then what changed since. Without it, or with `recorded`,
+//                    that is the files of tests/recorded
+//     --record       writes those files, with what the tested compiler does. Read the diff
+//
+// What is recorded leaves out what changes for other reasons: the version, paths of this
+// machine, commits, the wording of errors of the system, and the text of the standard library
+// and of the specification.
+import "../../tools/kit.lych"
+import "std/fs"
+import "std/regex"
+
+const SIDES = "[--lyc PATH] [--other PATH] [--record]"
+
+struct Sides {
+	tested str
+	// "" for the files of tests/recorded.
+	other str
+}
+
+fn sides(lyc ?str, other ?str) !Sides {
+	s := Sides{tested: full_path(lyc or "target/release/lychee" + exe())?}
+	if o := other {
+		if o != "recorded" { s.other = full_path(o)? }
+	}
+	for p in [s.tested, s.other] {
+		if p != "" && !file_exists(p) { fail "there is no ${p}" }
+	}
+	if s.other != "" && read_file(s.other)? == read_file(s.tested)? { println("note: both sides are the same compiler") }
+	return s
+}
+
+struct Tidy {
+	version str
+	places map[str]str
+	path Regex
+	short Regex
+	system Regex
+	sum Regex
+	commit Regex
+}
+
+// Takes from a text what changes for other reasons. `places` gives paths of this machine a name.
+fn tidy_new(places map[str]str) !Tidy {
+	version := trim(read_file("VERSION")?)
+	return Tidy{
+		version: version, places: places,
+		path: regex_compile("\\((?:work|root|temp)\\)[^\\s'\":,]*")?,
+		short: regex_compile("\\blychee ${regex_escape(version[..find_last(version, ".")])}\\b")?,
+		// The words of the system: "No such file or directory (os error 2)" in its language.
+		system: regex_compile("[^:\\n\"]*\\(os error \\d+\\)")?,
+		sum: regex_compile("\\bsha256-[0-9a-f]{8,}")?,
+		commit: regex_compile("\\b[0-9a-f]{40}\\b")?,
+	}
+}
+
+fn slashes(s str) str { return replace(replace(s, "\\\\", "/"), "\\", "/") }
+
+fn tidy(t Tidy, data str) str {
+	s := replace(readable(data), "\r\n", "\n")
+	for path, name in t.places {
+		plain := slashes(path)
+		back := replace(plain, "/", "\\")
+		for form in [plain, back, replace(back, "\\", "\\\\")] { s = replace(s, form, name) }
+	}
+	// Separators of paths, inside JSON too.
+	s = replace_each(t.path, s, m => slashes(m.text))
+	s = replace(replace(s, t.version, "(version)"), "\xEF\xBB\xBF", "")
+	s = regex_replace(t.short, s, "lychee (version)")
+	s = regex_replace(t.system, s, " (error of the system)")
+	s = regex_replace(t.sum, s, "sha256-(hash)")
+	return regex_replace(t.commit, s, "(commit)")
+}
+
+fn record_text(name str) !str {
+	return replace(read_file("tests/recorded/" + name) or fail "there is no tests/recorded/${name}; write it with --record", "\r\n", "\n")
+}
+
+fn write_record(name str, text str) ! {
+	write_file("tests/recorded/" + name, text)?
+	println("written tests/recorded/" + name)
+}
+
+// The parts of a record, by their first line: `=== name`.
+fn blocks(text str) map[str]str {
+	out := make(map[str]str)
+	name := ""
+	from := 0
+	at := 0
+	for line in split(text, "\n") {
+		if starts_with(line, "=== ") {
+			if name != "" { out[name] = text[from..at] }
+			name = line[4..]
+			from = at + len(line) + 1
+		}
+		at += len(line) + 1
+	}
+	if name != "" { out[name] = text[from..] }
+	return out
+}
+
+// Prints what differs between two sets of parts and gives their number.
+fn compare_blocks(want map[str]str, now map[str]str, side str) int {
+	wrong := 0
+	for name, text in now {
+		if (want[name] or "") != text {
+			wrong += 1
+			println("DIFFERENT  ${name}\n--- ${side}\n${want[name] or "(nothing)\n"}--- now\n${text}")
+		}
+	}
+	return wrong
+}

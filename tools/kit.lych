@@ -1,5 +1,7 @@
 // What the scripts of this repository share. They are run from its root: `lychee run tools/x.lych`.
+import "std/encoding"
 import "std/fs"
+import "std/regex"
 
 // The files below a directory whose names end with `end`, directory by directory, by name.
 fn files_below(dir str, end str) ![]str {
@@ -41,4 +43,51 @@ fn must_run(cmd []str) !str {
 	r := run(cmd)?
 	if r.code != 0 { fail "${join(cmd, " ")} ended with ${r.code}: ${trim(r.err + r.out)}" }
 	return r.out
+}
+
+// Every match of a pattern replaced by what f makes of it.
+fn replace_each(re Regex, s str, f fn(Match) str) str {
+	out := make([]byte, 0)
+	at := 0
+	for m in regex_find_all(re, s) {
+		push(out, s[at..m.start])
+		push(out, f(m))
+		at = m.end
+	}
+	push(out, s[at..])
+	return str(out)
+}
+
+// A text with every byte that is no UTF-8 written as \xff.
+fn readable(s str) str {
+	if _is_text(s) { return s }
+	out := make([]byte, 0)
+	i := 0
+	while i < len(s) {
+		n := 1
+		while n < 4 && i + n < len(s) && !_is_text(s[i..i + n]) { n += 1 }
+		if _is_text(s[i..i + n]) {
+			push(out, s[i..i + n])
+			i += n
+		} else {
+			push(out, "\\x" + hex_encode([s[i]]))
+			i += 1
+		}
+	}
+	return str(out)
+}
+
+fn _is_text(s str) bool { return from_code_points(code_points(s)) == s }
+
+// The variables of every program that a test starts, with more of them: servers listen on this
+// machine only, so that no firewall asks.
+fn vars(more map[str]str) map[str]str {
+	out := {"LYCHEE_HOST": "127.0.0.1"}
+	for k, v in more { out[k] = v }
+	return out
+}
+
+fn first[T](xs []T) ?T {
+	if len(xs) == 0 { return none }
+	return xs[0]
 }

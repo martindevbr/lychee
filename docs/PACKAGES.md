@@ -57,7 +57,7 @@ shop/stock/stock.lych:1:1 E053 packages import each other in a circle: shop/orde
 - To compile: nothing that can be measured in a small program, 0.1% of the instructions of `check` for the compiler with its 20 packages. The compiler grows by 8 KB.
 - To write: the example above, two packages of 180 tokens with their `main`, needs a third package for the type both use, and has 191. A model that wrote the circle has one more round.
 
-**What breaks.** Of the 504 source files in this repository the trial refuses five, all of them the test in `tests/packages`, which has a circle on purpose; with it 11 recorded runs of `compare_cli.py`. Programs of others that have a circle since 0.15 stop to build, and nobody can say how many there are.
+**What breaks.** Of the 504 source files in this repository the trial refuses five, all of them the test in `tests/packages`, which has a circle on purpose; with it 11 recorded runs of `compare_cli.lych`. Programs of others that have a circle since 0.15 stop to build, and nobody can say how many there are.
 
 **What the rule has to leave alone.** Files that import each other as files (`tests/circle.lych`), because one namespace is what they ask for. Imports of `*_test.lych`, or a test could not use a package above its own. A circle through a file outside the packages counts: it is one all the same.
 

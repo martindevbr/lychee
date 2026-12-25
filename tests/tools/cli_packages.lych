@@ -1,0 +1,209 @@
+// The steps of compare_cli that need more than one command: packages from git repositories, and
+// `upgrade` from a server on this machine.
+import "../../tools/kit.lych"
+import "std/fs"
+import "std/hash"
+import "std/http"
+import "std/regex"
+
+// What one command did, and the files that are there after it.
+struct Step {
+	name str
+	code int
+	out str
+	err str
+	files map[str]str
+}
+
+// A directory with nothing but these files, where `there` is now. What is there already stays: a
+// new file takes milliseconds on Windows, and few commands change any.
+fn fresh(at str, files map[str]str, there map[str]str) ! {
+	make_dir(at)?
+	for p, data in there {
+		if ends_with(p, "/") {
+			if !any(keys(files), f => starts_with(f, p)) && is_dir(path_join(at, p)) { delete_tree(path_join(at, p))? }
+		} else if !has(files, p) && file_exists(path_join(at, p)) {
+			delete_file(path_join(at, p))?
+		}
+	}
+	for p, data in files {
+		if !has(there, p) || there[p] != data { put_files(at, {p: data})? }
+	}
+}
+
+fn put_files(at str, files map[str]str) ! {
+	for name, text in files {
+		p := path_join(at, name)
+		make_dir(path_parent(p))?
+		write_file(p, text)?
+	}
+}
+
+// The content of all files below a directory by their paths; a directory ends with /.
+fn tree(at str) !map[str]str {
+	out := make(map[str]str)
+	_tree(at, "", out)?
+	return out
+}
+
+fn _tree(at str, part str, out map[str]str) ! {
+	for name in list_dir(at)? {
+		p := path_join(at, name)
+		if is_dir(p) {
+			out[part + name + "/"] = ""
+			_tree(p, part + name + "/", out)?
+		} else {
+			out[part + name] = read_file(p)?
+		}
+	}
+}
+
+fn step(lyc str, args []str, dir str, env map[str]str) !Step {
+	cmd := [lyc]
+	append(cmd, args...)
+	r := run(cmd, RunOptions{dir: dir, env: vars(env), timeout: 300000})?
+	return Step{name: join(args, " "), code: r.code, out: r.out, err: r.err, files: tree(dir)?}
+}
+
+fn _git(at str, args []str) ! {
+	cmd := ["git", "-c", "core.autocrlf=false"]
+	append(cmd, args...)
+	day := "2026-01-01T00:00:00Z"
+	who := {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "GIT_AUTHOR_DATE": day, "GIT_COMMITTER_DATE": day}
+	r := run(cmd, RunOptions{dir: at, env: who})?
+	if r.code != 0 { fail "git ${join(args, " ")}: ${r.err}" }
+}
+
+fn _repo(at str, files map[str]str, tag str) ! {
+	if !is_dir(at + "/.git") {
+		make_dir(at)?
+		_git(at, ["init", "-q", "."])?
+	}
+	put_files(at, files)?
+	_git(at, ["add", "."])?
+	_git(at, ["commit", "-q", "-m", tag])?
+	_git(at, ["tag", tag])?
+}
+
+const _LIB = "import \"example.com/acme/util\"\n\nfn parse(line str) []str { return split(line, \",\") }\nfn loud(s str) str { return shout(s) }\nfn _own() {}\n"
+const _MAIN = "import \"example.com/acme/csv\" as csv\nimport \"example.com/acme/csv/extra/more\"\nfn main() { println(csv.parse(\"a,b\"), csv.loud(\"hi\"), count(\"abc\")) }\n"
+
+struct _Packs {
+	lyc str
+	at str
+	out []Step
+}
+
+fn _do(p _Packs, line str) ! {
+	proj := p.at + "/proj"
+	cache := p.at + "/cache"
+	s := step(p.lyc, split(line, " "), proj, {"LYCHEE_PKG": cache})?
+	if is_dir(cache) {
+		for f, data in tree(cache)? {
+			if !contains(f, ".tmp-") { s.files["cache/" + f] = data }
+		}
+	}
+	append(p.out, s)
+}
+
+// `add`, `get` and builds with packages from git repositories in this directory, whose commits
+// are the same each time. Every step's output, and the files at the end of each.
+fn packages(lyc str, at str) ![]Step {
+	p := _Packs{lyc: lyc, at: at}
+	util := at + "/repos/util"
+	csv := at + "/repos/csv"
+	proj := at + "/proj"
+	acme := "example.com/acme/csv"
+	from := " --from ../repos/csv"
+	_repo(util, {"lib.lych": "fn shout(s str) str {\n\treturn upper(s) + \"!\"\n}\n"}, "v0.1.0")?
+	needs := "name ${acme}\nversion 1.0.0\nlychee 0.10\nrequire example.com/acme/util v0.1.0 from file://${replace(util, "\\", "/")}\n"
+	_repo(csv, {"lib.lych": _LIB, "extra/more.lych": "fn count(s str) int { return len(s) }\n", "lychee.mod": needs, "bin.dat": str([byte(0), 255, 13, 10])}, "v1.0.0")?
+	put_files(proj, {
+		"main.lych": _MAIN,
+		"bad.lych": "import \"${acme}\"\nimport \"example.com/nobody/x\"\nfn main() { _own() }\n",
+		"own.lych": "import \"${acme}\"\nfn main() { _own(); shouted() }\n",
+	})?
+	for line in ["check main.lych", "get", "add", "add " + acme + from, "add ../evil@v1", "add ${acme}@-x${from}", "add ${acme}@v9.9.9${from}", "add ${acme}@v1.0.0 --from ../repos/none", "add ${acme}@v1.0.0${from}"] { _do(p, line)? }
+	kept := make([]str, 0)
+	for l in lines(read_file(proj + "/lychee.lock") or "") {
+		if !starts_with(l, "//") { append(kept, split(l, " ")[2]) }
+	}
+	for f in ["main.lych", "bad.lych", "own.lych"] {
+		_do(p, "check " + f)?
+		_do(p, "check --json " + f)?
+	}
+	for line in ["run main.lych", "summary " + acme, "summary main.lych", "summary ${acme}/extra/none", "get"] { _do(p, line)? }
+	if len(kept) == 2 {
+		// A changed file and a missing package are downloaded again.
+		write_file("${at}/cache/${acme}@${kept[0]}/lib.lych", _LIB + "// changed\n")?
+		_do(p, "check main.lych")?
+		_do(p, "get")?
+		delete_tree("${at}/cache/example.com/acme/util@${kept[1]}")?
+		for line in ["check main.lych", "get", "check main.lych"] { _do(p, line)? }
+	}
+	// A newer version that needs a newer version of the other one, then an older one again.
+	_repo(util, {"lib.lych": "fn shout(s str) str { return upper(s) + \"!!\" }\n"}, "v0.2.0")?
+	_repo(csv, {"lychee.mod": replace(needs, "v0.1.0", "v0.2.0")}, "v1.10.0")?
+	for line in ["add ${acme}@v1.10.0 --from=../repos/csv", "run main.lych", "add ${acme}@v1.0.0${from}"] { _do(p, line)? }
+	_repo(csv, {"lychee.mod": "name ${acme}\nversion 2.0.0\nlychee 99.0\n"}, "v2.0.0")?
+	_do(p, "add ${acme}@v2.0.0${from}")?
+	_repo(csv, {"lychee.mod": "nonsense here\n"}, "v3.0.0")?
+	_do(p, "add ${acme}@v3.0.0${from}")?
+	// Files written by hand.
+	good := read_file(proj + "/lychee.lock")?
+	put_files(proj, {"lychee.lock": replace(good, "v1.0.0", "v0.9.0")})?
+	_do(p, "check main.lych")?
+	_do(p, "get")?
+	put_files(proj, {"lychee.lock": regex_replace(regex_compile("sha256-....")?, good, "sha256-0000")})?
+	_do(p, "get")?
+	for lock in ["one two\n", ""] {
+		put_files(proj, {"lychee.lock": lock})?
+		_do(p, "check main.lych")?
+		_do(p, "get")?
+	}
+	put_files(proj, {"lychee.mod": "name x\nrequire a\n"})?
+	for line in ["check main.lych", "summary main.lych", "get"] { _do(p, line)? }
+	return p.out
+}
+
+fn _give(req Request, dir str) !Response {
+	path := dir + "/" + path_name(req.path)
+	if !file_exists(path) { return Response{status: 404} }
+	return Response{status: 200, body: read_file(path)?}
+}
+
+fn _serve(server int, dir str) { http_serve(server, _give, dir) catch e { eprintln(e) } }
+
+struct _Try { files map[str]str  args []str }
+
+// `upgrade` as far as it goes without replacing anything: from a server on this machine that has
+// the files given. tests/install tests the rest.
+fn upgrades(lyc str, at str) ![]Step {
+	release := at + "/release"
+	make_dir(release)?
+	server := http_open("127.0.0.1", 0)?
+	t := spawn(_serve, server, release)
+	// The upgrade is asked of a copy, in case it does replace it.
+	copy := at + "/lychee" + exe()
+	copy_file(lyc, copy)?
+	chmod(copy, 493)?
+	asset := if_windows(os_name(), "lychee-windows-x86_64.zip", "lychee-linux-x86_64.tar.gz")
+	none_at_all := make(map[str]str)
+	out := make([]Step, 0)
+	for x in [
+		_Try{files: none_at_all}, _Try{files: none_at_all, args: ["--now"]}, _Try{files: {"VERSION": "<html>"}}, _Try{files: {"VERSION": "0.0.1\n"}}, _Try{files: {"VERSION": "99.0.0"}},
+		_Try{files: {"SHA256SUMS": "ab  x\n"}}, _Try{files: {"SHA256SUMS": "${repeat("AB", 32)} *${asset}\n"}}, _Try{files: {asset: "not an archive"}},
+		_Try{files: {"SHA256SUMS": "${sha256_hex("not an archive")}  ${asset}\n"}}, _Try{files: {"VERSION": "0.0.1"}, args: ["--force"]},
+	] {
+		put_files(release, x.files)?
+		cmd := [copy, "upgrade"]
+		append(cmd, x.args...)
+		r := run(cmd, RunOptions{dir: at, env: vars({"LYCHEE_RELEASE_URL": "http://127.0.0.1:${http_port_of(server)}/"}), timeout: 300000})?
+		err := replace(regex_replace(regex_compile("lychee-upgrade-[0-9-]+")?, r.err, "(temp)"), ":${http_port_of(server)}/", ":(port)/")
+		same := str(read_file(copy)? == read_file(lyc)?)
+		append(out, Step{name: join(keys(x.files), " ") + join(x.args, " "), code: r.code, out: r.out, err: err, files: {"same executable": same}})
+	}
+	http_shutdown(server)
+	wait(t)
+	return out
+}

@@ -29,7 +29,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | a command | `compiler/commands/commands`, and its own file there or in `compiler/server`: `lsp*`, `mcp`, `doc`, `summary`; `compiler/load/pkg` for `add` and `get` |
 | imports, packages, which names a file sees | `compiler/load` |
 
-What the commands print is recorded in `tests/recorded/`: after a change of a message, `compare_cli.py --record` or `compare_lsp.py --record`, and read the diff. The compiler is built by the release pinned in `tools/seed.json`, so `compiler/` uses only what that one understands.
+What the commands print is recorded in `tests/recorded/`: after a change of a message, `compare_cli.lych --record` or `compare_lsp.lych --record`, and read the diff. The compiler is built by the release pinned in `tools/seed.json`, so `compiler/` uses only what that one understands.
 
 ## How the compiler is layered
 

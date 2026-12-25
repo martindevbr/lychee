@@ -295,7 +295,7 @@ What worked well: equality by content made the round-trip tests one line each, p
 
 ## The commands
 
-`compare_cli.py` runs every command with both compilers in a directory made anew with the same path, and compares output, errors, exit code and the files left behind:
+`compare_cli.lych` (then a script in Python) runs every command with both compilers in a directory made anew with the same path, and compares output, errors, exit code and the files left behind:
 
 | Commands | Compared | Runs |
 |---|---|---|
@@ -322,11 +322,11 @@ What is done differently from `src/lsp.rs`:
 - The parse of every file is kept between two checks of a document, and used again while its text is the same: after an edit only the edited file is lexed and parsed.
 - Bodies of library functions are not checked, except for generic functions, whose errors belong to the call. The Rust server does the same now.
 - Notes are found by place through a table instead of a walk over all of them.
-- A failure inside the server ends it, since a program in Lychee cannot catch its own; editors start it again. `src/lsp.rs` catches the panic and answers "internal error". `compare_lsp.py` has not met one yet.
+- A failure inside the server ends it, since a program in Lychee cannot catch its own; editors start it again. `src/lsp.rs` catches the panic and answers "internal error". `compare_lsp.lych` has not met one yet.
 
-`compare_lsp.py` sends the same messages to both servers and compares every answer as text: diagnostics, hover, definition, references, rename, completion, signature help, outline and quick fixes, on the files as they are and after random edits, half of them typing and half damage. It found an error in the Rust server: completion showed every constant as `const ?`, and offered nothing after `NAME.`. It also offered constants of the library whose names start with `__`. Both are fixed on both sides.
+`compare_lsp.lych` sends the same messages to both servers and compares every answer as text: diagnostics, hover, definition, references, rename, completion, signature help, outline and quick fixes, on the files as they are and after random edits, half of them typing and half damage. It found an error in the Rust server: completion showed every constant as `const ?`, and offered nothing after `NAME.`. It also offered constants of the library whose names start with `__`. Both are fixed on both sides.
 
-A check after an edit, from the change to its diagnostics (`compare_lsp.py --time`, median of 20, on a machine busy with other work):
+A check after an edit, from the change to its diagnostics (`compare_lsp.lych --time`, median of 20, on a machine busy with other work):
 
 | Document | `lychee lsp` | `lyc lsp` |
 |---|---|---|
@@ -349,8 +349,8 @@ Every test of `cargo test` has one in Lychee:
 | `sha256_known_values`, `sha256_vectors` | `tests/hash.lych` |
 | `utf16_columns`, `uris`, `call_context` | `lsp_tests.lych` |
 | `json_round_trip` | `tests/json.lych` |
-| `json_diagnostics_carry_edits` | `tests/recorded/cli.txt`, which `compare_cli.py` checks, and `tests/mcp` |
-| `every_template_has_its_files` | the CI step that makes, checks and tests a project of each template, and `compare_cli.py` |
+| `json_diagnostics_carry_edits` | `tests/recorded/cli.txt`, which `compare_cli.lych` checks, and `tests/mcp` |
+| `every_template_has_its_files` | the CI step that makes, checks and tests a project of each template, and `compare_cli.lych` |
 
 ## The interpreter
 
