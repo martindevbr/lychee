@@ -1,0 +1,92 @@
+// Writes std/wire_shape.lych from compiler/shape: the rule for versions is one text, used by the compiler (which the
+// last release has to build, with its own library) and by programs.
+//   lychee run tools/gen_wire.lych            writes it
+//   lychee run tools/gen_wire.lych --check    fails when it is not what it would write
+
+import "std/fs"
+
+const OUT = "std/wire_shape.lych"
+const HEAD = "// Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other.
+//
+// Made by tools/gen_wire.lych from compiler/shape. Change those files, not this one.
+"
+
+fn is_word(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '_' }
+
+fn word_at(s str, at int) str {
+	end := at
+	while end < len(s) && is_word(s[end]) { end += 1 }
+	return s[at..end]
+}
+
+// The name of a declaration that begins a line, or "".
+fn declared(line str) str {
+	for k in ["fn ", "struct ", "const ", "enum "] {
+		if starts_with(line, k) { return word_at(line, len(k)) }
+	}
+	return ""
+}
+
+fn renamed(n str) str {
+	bare := n
+	while starts_with(bare, "_") { bare = bare[1..] }
+	if upper(bare) == bare { return "__WIRE_${bare}" }
+	if bare[0] >= 'A' && bare[0] <= 'Z' { return "__Wire${bare}" }
+	if starts_with(bare, "shape_") { bare = bare[6..] }
+	return "__wire_${bare}"
+}
+
+fn quote(c byte) bool { return c == '"' || c == '\'' }
+
+// Every word that is a name of these files, but no field (after a dot) and nothing beside a quote.
+fn with_names(s str, names map[str]bool) str {
+	out := make([]byte, 0)
+	at := 0
+	while at < len(s) {
+		if !is_word(s[at]) {
+			append(out, s[at])
+			at += 1
+			continue
+		}
+		w := word_at(s, at)
+		end := at + len(w)
+		apart := (at == 0 || s[at - 1] != '.' && !quote(s[at - 1])) && (end == len(s) || !quote(s[end]))
+		if apart && has(names, w) {
+			push(out, renamed(w))
+		} else if w == "float_bits" && end < len(s) && s[end] == '(' {
+			push(out, "__float_bits")
+		} else { push(out, w) }
+		at = end
+	}
+	return str(out)
+}
+
+fn made() !str {
+	parts := []
+	names := make(map[str]bool)
+	for f in ["shape", "fit", "turn"] {
+		lines := []
+		for l in split(read_file("compiler/shape/${f}.lych")?, "\n") {
+			if starts_with(l, "import ") { continue }
+			append(lines, l)
+			n := declared(l)
+			if n != "" { names[n] = true }
+		}
+		text := join(lines, "\n")
+		while starts_with(text, "\n") { text = text[1..] }
+		while ends_with(text, "\n") { text = text[..len(text) - 1] }
+		append(parts, text)
+	}
+	body := join(parts, "\n\n")
+	while contains(body, "\n\n\n") { body = replace(body, "\n\n\n", "\n\n") }
+	return "${HEAD}\n${with_names(body, names)}\n"
+}
+
+fn main() ! {
+	text := made()?
+	if contains(args(), "--check") {
+		if read_file(OUT)? != text { fail "${OUT} is not made from compiler/shape as it is: lychee run tools/gen_wire.lych" }
+		return
+	}
+	write_file(OUT, text)?
+}
