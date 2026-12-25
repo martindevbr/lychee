@@ -451,6 +451,12 @@ fn with_step(step Step) Project {
 	return Project{name: "p", words: make(map[str]map[str]str), steps: [step]}
 }
 
+test "why a program got no memory" {
+	status := "Name:\tx\nVmPeak:\t 2097152 kB\nVmData:\t 1072128 kB\nVmRSS:\t  465920 kB\n"
+	assert memory_story(status, 4000, [15990, 11000]) == "the limit of this tool is 4000 MB, VmPeak 2048 MB, VmData 1047 MB, VmRSS 455 MB as last seen; the machine has 11000 of 15990 MB free"
+	assert memory_story("", 4000, [100, 50]) == "the limit of this tool is 4000 MB as last seen; the machine has 50 of 100 MB free"
+}
+
 test "seconds of a system" {
 	slow := {"a": 5, "b": 7, "b (windows)": 90}
 	assert slow_on(slow, "windows") == {"a": 5, "b": 90} && slow_on(slow, "linux") == {"a": 5, "b": 7}
