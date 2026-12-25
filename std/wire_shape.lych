@@ -1,0 +1,566 @@
+// Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other.
+//
+// Made by tools/gen_wire.py from compiler/shape. Change those files, not this one.
+
+// The types that two programs exchange (std/wire) as a text, and that text read again.
+//
+// One line for each struct and enum, the first for the type that all others belong to, as in the
+// language but for the spaces:
+//	struct Files{open fn(str) !Opened;tail fn(str, fn(Line) !) !}
+//	struct Opened{text str;size int}
+//	enum Kind{Plain;Sized(int);Pair(int, str)}
+// The text comes from another program, so whatever it says must be read without harm.
+//
+// std/wire_shape.lych is made of the files of this package by tools/gen_wire.py: they use nothing of the compiler.
+
+const __WIRE_MAX_TEXT = 262144
+const __WIRE_MAX_NEST = 32
+
+const __WIRE_INT = 'i'
+const __WIRE_FLOAT = 'f'
+const __WIRE_BOOL = 'b'
+const __WIRE_BYTE = 'y'
+const __WIRE_STR = 's'
+const __WIRE_LIST = 'l'
+const __WIRE_OPT = 'o'
+const __WIRE_MAP = 'm'
+const __WIRE_IMAP = 'n'
+const __WIRE_NAMED = 'S'
+const __WIRE_FUNC = 'F'
+const __WIRE_CHAN = 'c'
+const __WIRE_NOTHING = 'v'
+
+struct __WireTy {
+	k int
+	// of a struct or enum
+	name str
+	// what a list, map, optional or channel holds; of a function its parameters and then its result
+	of []__WireTy
+	fails bool
+}
+
+// A struct has one type for each name, an enum any number.
+struct __WireDef { en bool  names []str  tys [][]__WireTy  at map[str]int }
+
+struct __WireShape { root str  defs map[str]__WireDef }
+
+// Reads such a text, and checks that it is complete: every name has its line.
+fn __wire_parse(text str) !__WireShape {
+	if len(text) > __WIRE_MAX_TEXT { fail "a text of types with ${len(text)} bytes: ${__WIRE_MAX_TEXT} at most" }
+	s := __WireShape{root: "", defs: {}}
+	for line in split(text, "\n") {
+		if line == "" { continue }
+		p := __WireScan{text: line, at: 0}
+		en := __wire_word(p, "enum ")
+		if !en && !__wire_word(p, "struct ") { fail "expected struct or enum: ${__wire_near(p)}" }
+		name := __wire_name(p)?
+		if has(s.defs, name) { fail "${name} is there twice" }
+		s.defs[name] = __wire_def(p, en)?
+		if p.at != len(line) { fail "expected the end of the line: ${__wire_near(p)}" }
+		if s.root == "" { s.root = name }
+	}
+	if s.root == "" { fail "no types" }
+	for n, d in s.defs {
+		for ts in d.tys {
+			for t in ts { __wire_known(s, t)? }
+		}
+	}
+	return s
+}
+
+struct __WireScan { text str  at int }
+
+fn __wire_near(p __WireScan) str {
+	return "'${p.text[p.at..min(p.at + 20, len(p.text))]}'"
+}
+
+fn __wire_word(p __WireScan, w str) bool {
+	n := len(w)
+	if p.at + n > len(p.text) || p.text[p.at..p.at + n] != w { return false }
+	p.at += n
+	return true
+}
+
+fn __wire_need(p __WireScan, w str) ! {
+	if !__wire_word(p, w) { fail "expected '${w}': ${__wire_near(p)}" }
+}
+
+fn __wire_name(p __WireScan) !str {
+	from := p.at
+	while p.at < len(p.text) && (is_letter(p.text[p.at]) || is_digit(p.text[p.at]) || p.text[p.at] == '_') { p.at += 1 }
+	if p.at == from || is_digit(p.text[from]) { fail "expected a name: ${__wire_near(p)}" }
+	return p.text[from..p.at]
+}
+
+fn __wire_def(p __WireScan, en bool) !__WireDef {
+	d := __WireDef{en: en, names: [], tys: [], at: {}}
+	__wire_need(p, "{")?
+	if __wire_word(p, "}") { return d }
+	while true {
+		n := __wire_name(p)?
+		if has(d.at, n) { fail "${n} is there twice" }
+		ts := make([]__WireTy, 0)
+		if !en {
+			__wire_need(p, " ")?
+			append(ts, __wire_type(p, 0)?)
+		} else if __wire_word(p, "(") {
+			while true {
+				append(ts, __wire_type(p, 0)?)
+				if !__wire_word(p, ", ") { break }
+			}
+			__wire_need(p, ")")?
+		}
+		d.at[n] = len(d.names)
+		append(d.names, n)
+		append(d.tys, ts)
+		if !__wire_word(p, ";") { break }
+	}
+	__wire_need(p, "}")?
+	return d
+}
+
+fn __wire_of(k int, t __WireTy) __WireTy { return __WireTy{k: k, of: [t]} }
+
+fn __wire_type(p __WireScan, nest int) !__WireTy {
+	if nest > __WIRE_MAX_NEST { fail "types too deep inside each other" }
+	if __wire_word(p, "[]") { return __wire_of(__WIRE_LIST, __wire_type(p, nest + 1)?) }
+	if __wire_word(p, "?") { return __wire_of(__WIRE_OPT, __wire_type(p, nest + 1)?) }
+	if __wire_word(p, "map[str]") { return __wire_of(__WIRE_MAP, __wire_type(p, nest + 1)?) }
+	if __wire_word(p, "map[int]") { return __wire_of(__WIRE_IMAP, __wire_type(p, nest + 1)?) }
+	if __wire_word(p, "chan ") { return __wire_of(__WIRE_CHAN, __wire_type(p, nest + 1)?) }
+	if __wire_word(p, "fn(") {
+		f := __WireTy{k: __WIRE_FUNC, of: []}
+		if !__wire_word(p, ")") {
+			while true {
+				append(f.of, __wire_type(p, nest + 1)?)
+				if !__wire_word(p, ", ") { break }
+			}
+			__wire_need(p, ")")?
+		}
+		f.fails = __wire_word(p, " !")
+		c := 0
+		if p.at < len(p.text) { c = p.text[p.at] }
+		if c == 0 || c == ';' || c == ',' || c == ')' || c == '}' {
+			append(f.of, __WireTy{k: __WIRE_NOTHING})
+			return f
+		}
+		if !f.fails { __wire_need(p, " ")? }
+		append(f.of, __wire_type(p, nest + 1)?)
+		return f
+	}
+	n := __wire_name(p)?
+	match n {
+		"int" { return __WireTy{k: __WIRE_INT} }
+		"float" { return __WireTy{k: __WIRE_FLOAT} }
+		"bool" { return __WireTy{k: __WIRE_BOOL} }
+		"byte" { return __WireTy{k: __WIRE_BYTE} }
+		"str" { return __WireTy{k: __WIRE_STR} }
+		else { return __WireTy{k: __WIRE_NAMED, name: n} }
+	}
+}
+
+fn __wire_known(s __WireShape, t __WireTy) ! {
+	if t.k == __WIRE_NAMED && !has(s.defs, t.name) { fail "${t.name} is not described" }
+	for u in t.of { __wire_known(s, u)? }
+}
+
+// A type as it is written in a program.
+fn __wire_text(t __WireTy) str {
+	match t.k {
+		'i' { return "int" }
+		'f' { return "float" }
+		'b' { return "bool" }
+		'y' { return "byte" }
+		's' { return "str" }
+		'v' { return "" }
+		'l' { return "[]${__wire_text(t.of[0])}" }
+		'o' { return "?${__wire_text(t.of[0])}" }
+		'm' { return "map[str]${__wire_text(t.of[0])}" }
+		'n' { return "map[int]${__wire_text(t.of[0])}" }
+		'c' { return "chan ${__wire_text(t.of[0])}" }
+		'F' {
+			n := len(t.of) - 1
+			out := "fn(${join(map(t.of[..n], u => __wire_text(u)), ", ")})"
+			if t.fails { out += " !" }
+			if t.of[n].k != __WIRE_NOTHING && !t.fails { out += " " }
+			return out + __wire_text(t.of[n])
+		}
+		else { return t.name }
+	}
+}
+
+// Whether a program with one set of types can talk to a program with another: the rule for released
+// versions, used when a program is compiled and when a connection begins.
+//
+// A value goes from a writer to a reader. The reader finds fields and variants by name. He skips fields that
+// he does not know, and takes none for a `?T` that the writer does not have. What a function takes goes the
+// other way than what it gives, and so on inwards for functions that it takes.
+
+// Why two programs do not fit, and what to write so that they do.
+struct __WireMisfit {
+	// "Opened.size", the place in the types of the newer program or, for what it lacks, of the older one
+	place str
+	why str
+	fix str
+}
+
+// Compares for whoever `news` says: true when the reader of the value at hand is the newer program.
+struct __WireFit {
+	w __WireShape
+	r __WireShape
+	news bool
+	seen map[str]bool
+	out []__WireMisfit
+}
+
+// What keeps a caller with the types `caller` from using a program that offers `offer`. new_offer: the
+// program that offers is the newer one, for which the advice is.
+fn __wire_fits(offer __WireShape, caller __WireShape, new_offer bool) []__WireMisfit {
+	f := __WireFit{w: offer, r: caller, news: !new_offer, seen: {}, out: []}
+	__wire_fit(f, __WireTy{k: __WIRE_NAMED, name: offer.root}, __WireTy{k: __WIRE_NAMED, name: caller.root}, caller.root)
+	return f.out
+}
+
+fn __wire_bad(f __WireFit, place str, why str, fix str) {
+	for m in f.out {
+		if m.place == place { return }
+	}
+	if len(f.out) < 50 { append(f.out, __WireMisfit{place: place, why: why, fix: fix}) }
+}
+
+fn __wire_flip(f __WireFit) __WireFit {
+	return __WireFit{w: f.r, r: f.w, news: !f.news, seen: f.seen, out: f.out}
+}
+
+// The two sides as the advice calls them.
+fn __wire_reads(f __WireFit) str {
+	if f.news { return "this program reads" }
+	return "programs with the other version read"
+}
+
+fn __wire_sends(f __WireFit) str {
+	if f.news { return "programs with the other version send" }
+	return "this program sends"
+}
+
+fn __wire_other(f __WireFit) str {
+	if f.news { return "and add another one for the new values, with `?`: old programs do not send it" }
+	return "and give the new values in a field of another name"
+}
+
+fn __wire_fit(f __WireFit, w __WireTy, r __WireTy, place str) {
+	if w.k == __WIRE_NAMED && r.k == __WIRE_NAMED {
+		__wire_named(f, w, r, place)
+		return
+	}
+	if r.k == __WIRE_OPT {
+		if w.k == __WIRE_OPT { __wire_fit(f, w.of[0], r.of[0], place) } else { __wire_fit(f, w, r.of[0], place) }
+		return
+	}
+	if (w.k == __WIRE_BYTE && (r.k == __WIRE_INT || r.k == __WIRE_FLOAT)) || (w.k == __WIRE_INT && r.k == __WIRE_FLOAT) { return }
+	now := __wire_text(r)
+	old := __wire_text(w)
+	if !f.news {
+		now = __wire_text(w)
+		old = __wire_text(r)
+	}
+	if w.k == __WIRE_OPT {
+		if f.news {
+			__wire_bad(f, place, "${__wire_sends(f)} `${__wire_text(w)}`, which may be none", "make it `${__wire_text(w)}` again")
+		} else {
+			__wire_bad(f, place, "${__wire_reads(f)} `${__wire_text(r)}`, which cannot be none", "make it `${__wire_text(r)}` again")
+		}
+		return
+	}
+	if w.k != r.k {
+		__wire_bad(f, place, "it was `${old}` and is `${now}`", "keep `${old}`, ${__wire_other(f)}")
+		return
+	}
+	if w.k == __WIRE_FUNC {
+		__wire_func(f, w, r, place)
+		return
+	}
+	for i in 0..len(w.of) { __wire_fit(f, w.of[i], r.of[i], place) }
+}
+
+// w is the function as it is offered, r as it is called.
+fn __wire_func(f __WireFit, w __WireTy, r __WireTy, place str) {
+	n := len(w.of) - 1
+	m := len(r.of) - 1
+	back := __wire_flip(f)
+	for i in 0..min(n, m) { __wire_fit(back, r.of[i], w.of[i], "${place}, parameter ${i + 1}") }
+	beside := "keep `${place}` as it was and add a function with another name"
+	if m > n { __wire_bad(f, place, "it takes ${n} values, and its callers give ${m}", beside) }
+	for i in m..max(n, m) {
+		if w.of[i].k != __WIRE_OPT { __wire_bad(f, "${place}, parameter ${i + 1}", "callers with ${m} values do not give it", "make it `?${__wire_text(w.of[i])}`, which is none for them, or ${beside}") }
+	}
+	a := w.of[n]
+	b := r.of[m]
+	if a.k == __WIRE_NOTHING && b.k == __WIRE_NOTHING { return }
+	if b.k == __WIRE_NOTHING { return }
+	if a.k == __WIRE_NOTHING {
+		__wire_bad(f, place, "it gives nothing, and its callers read `${__wire_text(b)}`", beside)
+		return
+	}
+	__wire_fit(f, a, b, "${place}, result")
+}
+
+fn __wire_named(f __WireFit, w __WireTy, r __WireTy, place str) {
+	key := "${f.news} ${w.name} ${r.name}"
+	if has(f.seen, key) { return }
+	f.seen[key] = true
+	a := f.w.defs[w.name]
+	b := f.r.defs[r.name]
+	if a.en != b.en {
+		__wire_bad(f, place, "one is a struct and the other an enum", "keep the old type, ${__wire_other(f)}")
+		return
+	}
+	// The name in the newer program.
+	name := w.name
+	if f.news { name = r.name }
+	if a.en {
+		for i, v in a.names {
+			j := b.at[v] or -1
+			if j < 0 {
+				if __wire_spare(b) >= 0 { continue }
+				if f.news {
+					__wire_bad(f, "${name}.${v}", "programs with the other version send it, and here it is missing", "keep the variant `${v}` in ${name}")
+				} else {
+					__wire_bad(f, "${name}.${v}", "programs with the other version read ${name} and do not know this variant", "leave ${name} as it was where they get it, and give the new one through a new function; an enum with a variant `Unknown` from its first release takes what it does not know")
+				}
+				continue
+			}
+			if len(a.tys[i]) != len(b.tys[j]) {
+				__wire_bad(f, "${name}.${v}", "it has ${len(a.tys[i])} values for the one that sends it and ${len(b.tys[j])} for the one that reads it", "keep the variant as it was and add one with another name")
+				continue
+			}
+			for k, t in a.tys[i] { __wire_fit(f, t, b.tys[j][k], "${name}.${v}") }
+		}
+		return
+	}
+	for j, n in b.names {
+		t := b.tys[j][0]
+		i := a.at[n] or -1
+		if i >= 0 {
+			__wire_fit(f, a.tys[i][0], t, "${name}.${n}")
+		} else if t.k != __WIRE_OPT {
+			form := "`${n} ${__wire_text(t)}`"
+			if t.k == __WIRE_FUNC && f.news {
+				__wire_bad(f, "${name}.${n}", "programs with the other version do not offer this function", "make it `${n} ?${__wire_text(t)}` and ask `if f := api.${n} { }`")
+			} else if t.k == __WIRE_FUNC {
+				__wire_bad(f, "${name}.${n}", "programs with the other version call this function, and it is gone", "keep ${form}")
+			} else if f.news {
+				__wire_bad(f, "${name}.${n}", "programs with the other version do not send this field", "make it `${n} ?${__wire_text(t)}`: it is none from them")
+			} else {
+				__wire_bad(f, "${name}.${n}", "programs with the other version read this field, and it is gone", "keep the field ${form}, beside a new one if its name or meaning changed")
+			}
+		}
+	}
+}
+
+// The variant that stands for all that its enum does not know, or -1.
+fn __wire_spare(d __WireDef) int {
+	i := d.at["Unknown"] or -1
+	if i >= 0 && len(d.tys[i]) > 0 { return -1 }
+	return i
+}
+
+// Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and
+// shown. This is the slow way, without functions made for each type: for programs of different versions.
+
+
+// More than the readers made for each type allow (64), which have the last word.
+const __WIRE_MAX_DEPTH = 200
+
+struct __WireBytes { data str  at int }
+
+fn __wire_short() ! { fail "the message ends too early" }
+
+// Reads an int: 7 bits in each byte, the lowest first, the sign in the lowest bit of all.
+fn __wire_size(b __WireBytes) !int {
+	v := 0
+	shift := 0
+	while b.at < len(b.data) {
+		c := int(b.data[b.at])
+		b.at += 1
+		if shift == 63 && c > 1 { fail "a number that is too large" }
+		v = v | (c & 127) << shift
+		if c < 128 { return v }
+		shift += 7
+		if shift > 63 { fail "a number that is too large" }
+	}
+	__wire_short()?
+	return 0
+}
+
+fn __wire_count(b __WireBytes) !int {
+	n := __wire_size(b)?
+	if n < 0 || n > len(b.data) - b.at { __wire_short()? }
+	return n
+}
+
+fn __wire_put_size(out []byte, v int) {
+	while v < 0 || v > 127 {
+		append(out, byte(v & 127 | 128))
+		v = v >> 7 & 144115188075855871
+	}
+	append(out, byte(v))
+}
+
+fn __wire_flag(b __WireBytes) !bool {
+	if b.at >= len(b.data) { __wire_short()? }
+	c := b.data[b.at]
+	b.at += 1
+	if c > 1 { fail "a byte that is neither 0 nor 1" }
+	return c == 1
+}
+
+fn __wire_take(b __WireBytes, n int) !str {
+	if n > len(b.data) - b.at { __wire_short()? }
+	b.at += n
+	return b.data[b.at - n..b.at]
+}
+
+fn __wire_deep(depth int) ! {
+	if depth > __WIRE_MAX_DEPTH { fail "values too deep inside each other" }
+}
+
+fn __wire_variant(b __WireBytes, d __WireDef) !int {
+	i := __wire_size(b)?
+	if i < 0 || i >= len(d.names) { fail "a variant that does not exist" }
+	return i
+}
+
+fn __wire_skip(s __WireShape, t __WireTy, b __WireBytes, depth int) ! {
+	__wire_deep(depth)?
+	match t.k {
+		'i' { __wire_size(b)? }
+		'f' { __wire_take(b, 8)? }
+		'b' { __wire_flag(b)? }
+		'y' { __wire_take(b, 1)? }
+		's' { __wire_take(b, __wire_count(b)?)? }
+		'o' { if __wire_flag(b)? { __wire_skip(s, t.of[0], b, depth + 1)? } }
+		'l' | 'm' | 'n' {
+			n := __wire_count(b)?
+			if t.of[0].k == __WIRE_BYTE && t.k == __WIRE_LIST {
+				__wire_take(b, n)?
+				return
+			}
+			for i in 0..n {
+				if t.k == __WIRE_MAP { __wire_take(b, __wire_count(b)?)? }
+				if t.k == __WIRE_IMAP { __wire_size(b)? }
+				__wire_skip(s, t.of[0], b, depth + 1)?
+			}
+		}
+		'S' {
+			d := s.defs[t.name]
+			ts := d.tys
+			if d.en { ts = [d.tys[__wire_variant(b, d)?]] } else if len(ts) == 0 { __wire_take(b, 1)? }
+			for u in ts {
+				for v in u { __wire_skip(s, v, b, depth + 1)? }
+			}
+		}
+		else { fail "a function is no value" }
+	}
+}
+
+// Reads a value of type w of the writer from b and writes it to out as type r of the reader. The types fit.
+fn __wire_turn(ws __WireShape, w __WireTy, rs __WireShape, r __WireTy, b __WireBytes, out []byte, depth int) ! {
+	__wire_deep(depth)?
+	if r.k == __WIRE_OPT {
+		if w.k == __WIRE_OPT {
+			some := __wire_flag(b)?
+			if !some {
+				append(out, 0)
+				return
+			}
+			append(out, 1)
+			__wire_turn(ws, w.of[0], rs, r.of[0], b, out, depth + 1)?
+		} else {
+			append(out, 1)
+			__wire_turn(ws, w, rs, r.of[0], b, out, depth + 1)?
+		}
+		return
+	}
+	if w.k == __WIRE_BYTE && r.k == __WIRE_INT {
+		__wire_put_size(out, int(__wire_take(b, 1)?[0]) * 2)
+		return
+	}
+	if w.k != r.k {
+		x := 0.0
+		if w.k == __WIRE_BYTE { x = float(int(__wire_take(b, 1)?[0])) } else if w.k == __WIRE_INT { x = float(__wire_int(b)?) } else { fail "types that do not fit" }
+		__wire_put_float(out, x)
+		return
+	}
+	if w.k == __WIRE_NAMED {
+		__wire_turn_named(ws, ws.defs[w.name], rs, rs.defs[r.name], b, out, depth)?
+		return
+	}
+	if w.k == __WIRE_LIST || w.k == __WIRE_MAP || w.k == __WIRE_IMAP {
+		if w.k != __WIRE_LIST || w.of[0].k != __WIRE_BYTE || r.of[0].k != __WIRE_BYTE {
+			n := __wire_count(b)?
+			__wire_put_size(out, n)
+			for i in 0..n {
+				from := b.at
+				if w.k == __WIRE_MAP { __wire_take(b, __wire_count(b)?)? }
+				if w.k == __WIRE_IMAP { __wire_size(b)? }
+				push(out, b.data[from..b.at])
+				__wire_turn(ws, w.of[0], rs, r.of[0], b, out, depth + 1)?
+			}
+			return
+		}
+	}
+	// The same bytes for both.
+	from := b.at
+	__wire_skip(ws, w, b, depth)?
+	push(out, b.data[from..b.at])
+}
+
+fn __wire_turn_named(ws __WireShape, a __WireDef, rs __WireShape, d __WireDef, b __WireBytes, out []byte, depth int) ! {
+	if a.en != d.en { fail "types that do not fit" }
+	if a.en {
+		i := __wire_variant(b, a)?
+		j := d.at[a.names[i]] or -1
+		if j < 0 {
+			for t in a.tys[i] { __wire_skip(ws, t, b, depth + 1)? }
+			j = __wire_spare(d)
+			if j < 0 { fail "the variant ${a.names[i]}, which the other version does not know" }
+			__wire_put_size(out, j)
+			return
+		}
+		if len(a.tys[i]) != len(d.tys[j]) { fail "types that do not fit" }
+		__wire_put_size(out, j)
+		for k, t in a.tys[i] { __wire_turn(ws, t, rs, d.tys[j][k], b, out, depth + 1)? }
+		return
+	}
+	// Where each field of the writer begins; the reader may have them in another order.
+	at := make([]int, 0)
+	for t in a.tys {
+		append(at, b.at)
+		__wire_skip(ws, t[0], b, depth + 1)?
+	}
+	if len(at) == 0 { __wire_take(b, 1)? }
+	end := b.at
+	for j, n in d.names {
+		i := a.at[n] or -1
+		if i < 0 {
+			if d.tys[j][0].k != __WIRE_OPT { fail "types that do not fit" }
+			append(out, 0)
+			continue
+		}
+		b.at = at[i]
+		__wire_turn(ws, a.tys[i][0], rs, d.tys[j][0], b, out, depth + 1)?
+	}
+	if len(d.names) == 0 { append(out, 0) }
+	b.at = end
+}
+
+fn __wire_int(b __WireBytes) !int {
+	z := __wire_size(b)?
+	return (z >> 1 & 9223372036854775807) ^ -(z & 1)
+}
+
+fn __wire_put_float(out []byte, x float) {
+	z := __float_bits(x)
+	for i in 0..8 { append(out, byte(z >> (i * 8) & 255)) }
+}

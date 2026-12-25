@@ -1,0 +1,200 @@
+// Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and
+// shown. This is the slow way, without functions made for each type: for programs of different versions.
+
+import "std/math"
+
+// More than the readers made for each type allow (64), which have the last word.
+const MAX_DEPTH = 200
+
+struct Bytes { data str  at int }
+
+fn _short() ! { fail "the message ends too early" }
+
+// Reads an int: 7 bits in each byte, the lowest first, the sign in the lowest bit of all.
+fn _size(b Bytes) !int {
+	v := 0
+	shift := 0
+	while b.at < len(b.data) {
+		c := int(b.data[b.at])
+		b.at += 1
+		if shift == 63 && c > 1 { fail "a number that is too large" }
+		v = v | (c & 127) << shift
+		if c < 128 { return v }
+		shift += 7
+		if shift > 63 { fail "a number that is too large" }
+	}
+	_short()?
+	return 0
+}
+
+fn _count(b Bytes) !int {
+	n := _size(b)?
+	if n < 0 || n > len(b.data) - b.at { _short()? }
+	return n
+}
+
+fn _put_size(out []byte, v int) {
+	while v < 0 || v > 127 {
+		append(out, byte(v & 127 | 128))
+		v = v >> 7 & 144115188075855871
+	}
+	append(out, byte(v))
+}
+
+fn _flag(b Bytes) !bool {
+	if b.at >= len(b.data) { _short()? }
+	c := b.data[b.at]
+	b.at += 1
+	if c > 1 { fail "a byte that is neither 0 nor 1" }
+	return c == 1
+}
+
+fn _take(b Bytes, n int) !str {
+	if n > len(b.data) - b.at { _short()? }
+	b.at += n
+	return b.data[b.at - n..b.at]
+}
+
+fn _deep(depth int) ! {
+	if depth > MAX_DEPTH { fail "values too deep inside each other" }
+}
+
+fn _variant(b Bytes, d Def) !int {
+	i := _size(b)?
+	if i < 0 || i >= len(d.names) { fail "a variant that does not exist" }
+	return i
+}
+
+fn _skip(s Shape, t Ty, b Bytes, depth int) ! {
+	_deep(depth)?
+	match t.k {
+		'i' { _size(b)? }
+		'f' { _take(b, 8)? }
+		'b' { _flag(b)? }
+		'y' { _take(b, 1)? }
+		's' { _take(b, _count(b)?)? }
+		'o' { if _flag(b)? { _skip(s, t.of[0], b, depth + 1)? } }
+		'l' | 'm' | 'n' {
+			n := _count(b)?
+			if t.of[0].k == BYTE && t.k == LIST {
+				_take(b, n)?
+				return
+			}
+			for i in 0..n {
+				if t.k == MAP { _take(b, _count(b)?)? }
+				if t.k == IMAP { _size(b)? }
+				_skip(s, t.of[0], b, depth + 1)?
+			}
+		}
+		'S' {
+			d := s.defs[t.name]
+			ts := d.tys
+			if d.en { ts = [d.tys[_variant(b, d)?]] } else if len(ts) == 0 { _take(b, 1)? }
+			for u in ts {
+				for v in u { _skip(s, v, b, depth + 1)? }
+			}
+		}
+		else { fail "a function is no value" }
+	}
+}
+
+// Reads a value of type w of the writer from b and writes it to out as type r of the reader. The types fit.
+fn shape_turn(ws Shape, w Ty, rs Shape, r Ty, b Bytes, out []byte, depth int) ! {
+	_deep(depth)?
+	if r.k == OPT {
+		if w.k == OPT {
+			some := _flag(b)?
+			if !some {
+				append(out, 0)
+				return
+			}
+			append(out, 1)
+			shape_turn(ws, w.of[0], rs, r.of[0], b, out, depth + 1)?
+		} else {
+			append(out, 1)
+			shape_turn(ws, w, rs, r.of[0], b, out, depth + 1)?
+		}
+		return
+	}
+	if w.k == BYTE && r.k == INT {
+		_put_size(out, int(_take(b, 1)?[0]) * 2)
+		return
+	}
+	if w.k != r.k {
+		x := 0.0
+		if w.k == BYTE { x = float(int(_take(b, 1)?[0])) } else if w.k == INT { x = float(_int(b)?) } else { fail "types that do not fit" }
+		_put_float(out, x)
+		return
+	}
+	if w.k == NAMED {
+		_turn_named(ws, ws.defs[w.name], rs, rs.defs[r.name], b, out, depth)?
+		return
+	}
+	if w.k == LIST || w.k == MAP || w.k == IMAP {
+		if w.k != LIST || w.of[0].k != BYTE || r.of[0].k != BYTE {
+			n := _count(b)?
+			_put_size(out, n)
+			for i in 0..n {
+				from := b.at
+				if w.k == MAP { _take(b, _count(b)?)? }
+				if w.k == IMAP { _size(b)? }
+				push(out, b.data[from..b.at])
+				shape_turn(ws, w.of[0], rs, r.of[0], b, out, depth + 1)?
+			}
+			return
+		}
+	}
+	// The same bytes for both.
+	from := b.at
+	_skip(ws, w, b, depth)?
+	push(out, b.data[from..b.at])
+}
+
+fn _turn_named(ws Shape, a Def, rs Shape, d Def, b Bytes, out []byte, depth int) ! {
+	if a.en != d.en { fail "types that do not fit" }
+	if a.en {
+		i := _variant(b, a)?
+		j := d.at[a.names[i]] or -1
+		if j < 0 {
+			for t in a.tys[i] { _skip(ws, t, b, depth + 1)? }
+			j = _spare(d)
+			if j < 0 { fail "the variant ${a.names[i]}, which the other version does not know" }
+			_put_size(out, j)
+			return
+		}
+		if len(a.tys[i]) != len(d.tys[j]) { fail "types that do not fit" }
+		_put_size(out, j)
+		for k, t in a.tys[i] { shape_turn(ws, t, rs, d.tys[j][k], b, out, depth + 1)? }
+		return
+	}
+	// Where each field of the writer begins; the reader may have them in another order.
+	at := make([]int, 0)
+	for t in a.tys {
+		append(at, b.at)
+		_skip(ws, t[0], b, depth + 1)?
+	}
+	if len(at) == 0 { _take(b, 1)? }
+	end := b.at
+	for j, n in d.names {
+		i := a.at[n] or -1
+		if i < 0 {
+			if d.tys[j][0].k != OPT { fail "types that do not fit" }
+			append(out, 0)
+			continue
+		}
+		b.at = at[i]
+		shape_turn(ws, a.tys[i][0], rs, d.tys[j][0], b, out, depth + 1)?
+	}
+	if len(d.names) == 0 { append(out, 0) }
+	b.at = end
+}
+
+fn _int(b Bytes) !int {
+	z := _size(b)?
+	return (z >> 1 & 9223372036854775807) ^ -(z & 1)
+}
+
+fn _put_float(out []byte, x float) {
+	z := float_bits(x)
+	for i in 0..8 { append(out, byte(z >> (i * 8) & 255)) }
+}

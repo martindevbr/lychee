@@ -1,0 +1,210 @@
+// Part of std/wire: values as bytes, as docs/WIRE.md says.
+//
+// For each struct and enum they meet the compiler makes a pair of functions __wire_enc[T] and __wire_dec[T]
+// (compiler/check/wire.lych); `__wire_enc(buf, v)` and `__wire_dec[T](r)` are calls to the function for a type.
+
+import "std/wire_shape"
+
+// Lists, maps, optionals and enums inside each other. A program that reads must not run out of stack.
+const __WIRE_NEST = 64
+
+struct __WireIn { data str  at int  depth int }
+
+fn __wire_put_int(buf []byte, v int) {
+	z := v << 1 ^ v >> 63
+	while z < 0 || z > 127 {
+		append(buf, byte(z & 127 | 128))
+		z = z >> 7 & 144115188075855871
+	}
+	append(buf, byte(z))
+}
+
+fn __wire_put_byte(buf []byte, b byte) { append(buf, b) }
+
+fn __wire_put_bool(buf []byte, b bool) {
+	if b { append(buf, 1) } else { append(buf, 0) }
+}
+
+fn __wire_put_str(buf []byte, s str) {
+	__wire_put_size(buf, len(s))
+	push(buf, s)
+}
+
+fn __wire_put_bytes(buf []byte, b []byte) {
+	__wire_put_size(buf, len(b))
+	append(buf, b...)
+}
+
+fn __wire_enc_list[E](buf []byte, xs []E) {
+	__wire_put_size(buf, len(xs))
+	for x in xs { __wire_enc(buf, x) }
+}
+
+fn __wire_enc_map[V](buf []byte, m map[str]V) {
+	__wire_put_size(buf, len(m))
+	for k, x in m {
+		__wire_put_str(buf, k)
+		__wire_enc(buf, x)
+	}
+}
+
+fn __wire_enc_imap[V](buf []byte, m map[int]V) {
+	__wire_put_size(buf, len(m))
+	for k, x in m {
+		__wire_put_int(buf, k)
+		__wire_enc(buf, x)
+	}
+}
+
+fn __wire_enc_opt[E](buf []byte, v ?E) {
+	if x := v {
+		append(buf, 1)
+		__wire_enc(buf, x)
+	} else {
+		append(buf, 0)
+	}
+}
+
+// ---- reading ----
+
+fn __wire_early() ! { fail "wire: the message ends too early" }
+
+// A number that is not negative: a length, a position, a variant.
+fn __wire_get_size(r __WireIn) !int {
+	data := r.data
+	n := len(data)
+	i := r.at
+	if i < n && data[i] < 128 {
+		r.at = i + 1
+		return data[i]
+	}
+	v := 0
+	shift := 0
+	while i < n {
+		c := int(data[i])
+		i += 1
+		if shift == 63 && c > 1 { break }
+		v = v | (c & 127) << shift
+		if c < 128 {
+			r.at = i
+			return v
+		}
+		shift += 7
+		if shift > 63 { break }
+	}
+	if shift >= 63 { fail "wire: a number that is too large" }
+	__wire_early()?
+	return 0
+}
+
+// The length of a text, list or map: what follows takes a byte for each at least.
+fn __wire_get_len(r __WireIn) !int {
+	n := __wire_get_size(r)?
+	if n < 0 || n > len(r.data) - r.at { __wire_early()? }
+	return n
+}
+
+fn __wire_get_int(r __WireIn) !int {
+	z := __wire_get_size(r)?
+	return (z >> 1 & 9223372036854775807) ^ -(z & 1)
+}
+
+fn __wire_get_byte(r __WireIn) !byte {
+	if r.at >= len(r.data) { __wire_early()? }
+	r.at += 1
+	return r.data[r.at - 1]
+}
+
+fn __wire_get_bool(r __WireIn) !bool {
+	b := __wire_get_byte(r)?
+	if b > 1 { fail "wire: a bool that is neither 0 nor 1" }
+	return b == 1
+}
+
+fn __wire_get_float(r __WireIn) !float {
+	if len(r.data) - r.at < 8 { __wire_early()? }
+	z := 0
+	for i in 0..8 { z = z | int(r.data[r.at + i]) << (i * 8) }
+	r.at += 8
+	return __as_float(z)
+}
+
+fn __wire_get_str(r __WireIn) !str {
+	n := __wire_get_len(r)?
+	r.at += n
+	return r.data[r.at - n..r.at]
+}
+
+fn __wire_get_bytes(r __WireIn) ![]byte {
+	return bytes(__wire_get_str(r)?)
+}
+
+fn __wire_down(r __WireIn) ! {
+	r.depth += 1
+	if r.depth > __WIRE_NEST { fail "wire: values too deep inside each other" }
+}
+
+fn __wire_dec_list[E](r __WireIn) ![]E {
+	n := __wire_get_len(r)?
+	__wire_down(r)?
+	out := make([]E, 0)
+	for i in 0..n { append(out, __wire_dec[E](r)?) }
+	r.depth -= 1
+	return out
+}
+
+fn __wire_dec_map[V](r __WireIn) !map[str]V {
+	n := __wire_get_len(r)?
+	__wire_down(r)?
+	out := make(map[str]V)
+	for i in 0..n {
+		k := __wire_get_str(r)?
+		out[k] = __wire_dec[V](r)?
+	}
+	r.depth -= 1
+	return out
+}
+
+fn __wire_dec_imap[V](r __WireIn) !map[int]V {
+	n := __wire_get_len(r)?
+	__wire_down(r)?
+	out := make(map[int]V)
+	for i in 0..n {
+		k := __wire_get_int(r)?
+		out[k] = __wire_dec[V](r)?
+	}
+	r.depth -= 1
+	return out
+}
+
+fn __wire_dec_opt[E](r __WireIn) !?E {
+	if !__wire_get_bool(r)? { return none }
+	__wire_down(r)?
+	x := __wire_dec[E](r)?
+	r.depth -= 1
+	return x
+}
+
+fn __wire_no_variant() ! { fail "wire: a variant that does not exist" }
+
+// Nothing may follow.
+fn __wire_done(r __WireIn) ! {
+	if r.at != len(r.data) { fail "wire: more bytes than the types have" }
+}
+
+// A value as the bytes that std/wire sends, for files and other ways than a connection.
+//	data := wire_encode(note)
+//	note := wire_decode[Note](data)?
+// Nothing in them says what they are: whoever reads needs the same type.
+fn wire_encode[T](v T) str {
+	buf := make([]byte, 0)
+	__wire_enc(buf, v)
+	return __as_str(buf)
+}
+
+fn wire_decode[T](data str) !T {
+	r := __WireIn{data: data}
+	v := __wire_dec[T](r)?
+	__wire_done(r)?
+	return v
+}

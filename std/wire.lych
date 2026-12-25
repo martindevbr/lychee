@@ -1,0 +1,406 @@
+// Functions of another program called like one's own, with types that the compiler checks. import "std/wire"
+//
+//	struct Files {
+//		open fn(str) !Opened
+//		tail fn(str, fn(Line) !) !
+//	}
+//	wire_serve(8080, Files{open: open, tail: tail})?              // one program
+//
+//	api := wire_use[Files](wire_connect("ws://127.0.0.1:8080/")?)?     // the other
+//	println(api.open("main.lych")?.text)
+//	api.tail("app.log", line => println(line.text))?
+//
+// What crosses is docs/WIRE.md; docs/modules/wire.md has the rest. This file is the side that calls.
+
+import "std/wire_bytes"
+import "std/wire_shape"
+import "std/wire_line"
+import "std/wire_link"
+import "std/wire_serve"
+
+const __WIRE_HELLO = "LW\x01"
+// Kinds of messages.
+const __WIRE_CALL = 1
+const __WIRE_ITEM = 2
+const __WIRE_END = 3
+const __WIRE_CANCEL = 4
+const __WIRE_MORE = 5
+const __WIRE_DONE = 6
+const __WIRE_FAIL = 7
+// The longest message, in bytes.
+const WIRE_MAX = 16777216
+// How much of a stream may be on its way: the bytes of its messages, and __WIRE_EACH for each one.
+const __WIRE_WINDOW = 65536
+const __WIRE_EACH = 32
+
+// A connection, from wire_connect or wire_line. It is used by the thread that made it.
+struct Wire {
+	// The most milliseconds that a call without streams may take, 0 for ever. 30000 at first.
+	limit int
+	// Inside: sends a message; takes the next one within ms, -1 for ever; ends the connection.
+	put fn(str) !
+	take fn(int) !str
+	stop fn()
+	// Gives the messages as a channel from now on, to wait for others at the same time.
+	listen fn() chan str
+	news ?chan str
+	next int
+	open map[int]__WireAsk
+	plan ?__WirePlan
+	// functions that the other side leaves out
+	lacks []int
+	begun bool
+	// why there is nothing more to do with it
+	over str
+}
+
+// How this program and one of another version understand each other.
+struct __WirePlan {
+	mine __WireShape
+	theirs __WireShape
+	// for each function here its place there, or -1
+	at []int
+}
+
+// A call under way.
+struct __WireAsk {
+	w Wire
+	f int
+	args []byte
+	outs []__WireOut
+	ins []__WireInlet
+	// messages that came while another call was waiting
+	queue []str
+	stopped bool
+}
+
+// A function given to the other side: what comes for it.
+struct __WireOut {
+	slot int
+	take fn(__WireIn) !
+	used int
+}
+
+// A channel given to the other side.
+struct __WireInlet {
+	slot int
+	link int
+	give fn() !str
+	left int
+	ended bool
+}
+
+// ---- beginning ----
+
+fn __wire_new(put fn(str) !, take fn(int) !str, listen fn() chan str, stop fn()) Wire {
+	return Wire{limit: 30000, put: put, take: take, stop: stop, listen: listen, next: 1, open: {}}
+}
+
+// FNV-1a over the text of the types, 64 bits.
+fn __wire_hash(s str) int {
+	h := -3750763034362895579
+	for i in 0..len(s) { h = wrapping_mul(h ^ int(s[i]), 1099511628211) }
+	return h
+}
+
+fn __wire_put_word(out []byte, z int) {
+	for i in 0..8 { append(out, byte(z >> (i * 8) & 255)) }
+}
+
+fn __wire_get_word(r __WireIn) !int {
+	if len(r.data) - r.at < 8 { __wire_early()? }
+	z := 0
+	for i in 0..8 { z = z | int(r.data[r.at + i]) << (i * 8) }
+	r.at += 8
+	return z
+}
+
+fn __wire_greeting(shape str) str {
+	out := bytes(__WIRE_HELLO)
+	__wire_put_word(out, __wire_hash(shape))
+	return str(out)
+}
+
+// The functions of the other side, as a struct whose fields can be called. It fails when the other program
+// has another version of the types that does not fit, and says which parts.
+fn wire_use[T](w Wire) !T {
+	mine := __wire_shape[T]()
+	if w.begun { fail "wire: this connection is in use already; open another one" }
+	w.begun = true
+	w.put(__wire_greeting(mine))?
+	answer := w.take(10000) catch e { fail __wire_end(w, "wire: the other side does not answer: ${e}") }
+	__wire_agree(w, mine, answer) catch e { fail __wire_end(w, e) }
+	return __wire_make[T](w)
+}
+
+fn __wire_end(w Wire, why str) str {
+	w.over = why
+	w.stop()
+	return why
+}
+
+fn __wire_agree(w Wire, mine str, answer str) ! {
+	r := __WireIn{data: answer, at: 3}
+	if len(answer) < 3 || answer[..3] != __WIRE_HELLO { fail "wire: the other side does not speak this protocol, or another version of it" }
+	hash := __wire_get_word(r)?
+	n := __wire_get_len(r)?
+	for i in 0..n { append(w.lacks, __wire_get_size(r)?) }
+	text := __wire_get_str(r)?
+	__wire_done(r)?
+	if hash != __wire_hash(mine) {
+		w.plan = __wire_compare(mine, text)?
+	} else if text != "" { fail "wire: a greeting that contradicts itself" }
+}
+
+fn __wire_compare(mine str, text str) !__WirePlan {
+	a := __wire_parse(mine)?
+	b := __wire_parse(text) catch e { fail "wire: the types of the other side cannot be read: ${e}" }
+	bad := __wire_fits(b, a, true)
+	if len(bad) > 0 { fail "wire: the other side is another version, and the two do not fit:\n${join(map(bad, m => "  ${m.place}: ${m.why}"), "\n")}" }
+	there := b.defs[b.root]
+	return __WirePlan{mine: a, theirs: b, at: map(a.defs[a.root].names, n => there.at[n] or -1)}
+}
+
+// Whether the other side has function i, for one that is optional.
+fn __wire_has(w Wire, i int) bool {
+	if p := w.plan { i = p.at[i] }
+	return i >= 0 && !contains(w.lacks, i)
+}
+
+// Ends a connection. Calls after it fail.
+fn wire_close(w Wire) {
+	if w.over == "" { __wire_end(w, "wire: the connection was closed here") }
+}
+
+// Stops the calls under way: each fails with "wire: cancelled". For a page, where a function given to js_on
+// may run while a call waits. Elsewhere a stream ends when the function given for it fails.
+fn wire_cancel(w Wire) {
+	for id, c in w.open { c.stopped = true }
+	if n := w.news { send(n, "") }
+}
+
+// ---- calls ----
+
+fn __wire_ask_new(w Wire, f int) __WireAsk {
+	return __WireAsk{w: w, f: f}
+}
+
+fn __wire_head(kind int, id int) []byte {
+	out := make([]byte, 0)
+	append(out, byte(kind))
+	__wire_put_size(out, id)
+	return out
+}
+
+fn __wire_say(w Wire, m []byte) ! {
+	if len(m) > WIRE_MAX { fail "wire: a message of ${len(m)} bytes: ${WIRE_MAX} at most; send it in pieces" }
+	w.put(__as_str(m)) catch e { fail __wire_end(w, "wire: ${e}") }
+}
+
+// Sends the call and gives the bytes of its result.
+fn __wire_ask(c __WireAsk) !__WireIn {
+	w := c.w
+	if w.over != "" { fail w.over }
+	id := w.next
+	w.next += 1
+	f := c.f
+	args := __as_str(c.args)
+	if p := w.plan {
+		f = p.at[c.f]
+		args = __wire_turn_args(p, c.f, args)?
+	}
+	m := __wire_head(__WIRE_CALL, id)
+	__wire_put_size(m, f)
+	limit := w.limit
+	if len(c.outs) + len(c.ins) > 0 { limit = 0 }
+	__wire_put_size(m, max(limit, 0))
+	push(m, args)
+	if len(c.ins) > 0 && w.news == none { w.news = w.listen() }
+	__wire_say(w, m)?
+	w.open[id] = c
+	until := 0
+	if limit > 0 { until = time_ms() + limit }
+	r := __wire_follow(c, id, until) catch e {
+		delete(w.open, id)
+		fail e
+	}
+	delete(w.open, id)
+	return r
+}
+
+fn __wire_follow(c __WireAsk, id int, until int) !__WireIn {
+	w := c.w
+	at := 0
+	while true {
+		// What came for this call while another one, made inside of it, was waiting.
+		while at < len(c.queue) {
+			m := c.queue[at]
+			at += 1
+			if r := __wire_got(c, id, m)? { return r }
+		}
+		c.queue = []
+		at = 0
+		if c.stopped { return __wire_leave(c, id, "wire: cancelled")? }
+		if w.over != "" { fail w.over }
+		for x in c.ins { __wire_feed(c, id, x)? }
+		ms := -1
+		if until > 0 {
+			ms = until - time_ms()
+			if ms <= 0 { return __wire_leave(c, id, "wire: no answer within ${w.limit} ms")? }
+		}
+		m := __wire_next(c, ms) catch e {
+			if e == "timeout" { continue }
+			fail __wire_end(w, "wire: the connection is over: ${e}")
+		}
+		if m == "" { continue }
+		r := __WireIn{data: m, at: 1}
+		to := __wire_get_size(r) catch e { fail __wire_end(w, e) }
+		if to == id {
+			if x := __wire_got(c, id, m)? { return x }
+		} else if o := w.open[to] {
+			append(o.queue, m)
+		}
+	}
+	fail ""
+}
+
+// Tells the other side that nobody waits for this call any more. What still comes for it is dropped.
+fn __wire_leave(c __WireAsk, id int, why str) !__WireIn {
+	__wire_say(c.w, __wire_head(__WIRE_CANCEL, id))?
+	fail why
+}
+
+// The next message, or "" when a channel of the call has something.
+fn __wire_next(c __WireAsk, ms int) !str {
+	news := c.w.news or return c.w.take(ms)?
+	set := __sel_add(0, __wire_chan(news))
+	for x in c.ins {
+		if !x.ended && x.left > 0 { set = __sel_add(set, x.link) }
+	}
+	if ms < 0 { ms = 1 << 62 }
+	k := __sel_wait(set, ms)
+	if k < 0 { fail "timeout" }
+	if k > 0 { return "" }
+	return recv(news)?
+}
+
+// The object of a channel, for a select over channels of any types.
+fn __wire_chan[E](c chan E) int { return __addr(c) }
+
+// Sends what a channel of the call has, as long as the other side takes it.
+fn __wire_feed(c __WireAsk, id int, x __WireInlet) ! {
+	while !x.ended && x.left > 0 {
+		m := __wire_head(__WIRE_ITEM, id)
+		item := x.give() catch e {
+			if e == "timeout" { return }
+			x.ended = true
+			end := __wire_head(__WIRE_END, id)
+			__wire_put_size(end, x.slot)
+			__wire_say(c.w, end)?
+			return
+		}
+		__wire_put_size(m, x.slot)
+		if p := c.w.plan { item = __wire_turn_in(p, c.f, x.slot, item)? }
+		push(m, item)
+		x.left -= len(m) + __WIRE_EACH
+		__wire_say(c.w, m)?
+	}
+}
+
+// Takes a message for call id: its result, or none when it goes on.
+fn __wire_got(c __WireAsk, id int, m str) !?__WireIn {
+	w := c.w
+	r := __WireIn{data: m, at: 1}
+	__wire_get_size(r)?
+	kind := int(m[0])
+	if kind == __WIRE_DONE {
+		if p := w.plan { return __WireIn{data: __wire_turn_out(p, c.f, -1, r)?} }
+		return r
+	}
+	if kind == __WIRE_FAIL { fail __wire_get_str(r)? }
+	slot := __wire_get_size(r) catch e { fail __wire_end(w, e) }
+	if kind == __WIRE_MORE {
+		n := __wire_get_size(r)?
+		for x in c.ins {
+			if x.slot == slot { x.left = min(x.left + max(n, 0), __WIRE_WINDOW) }
+		}
+		return none
+	}
+	if kind != __WIRE_ITEM { fail __wire_end(w, "wire: a message of an unknown kind") }
+	for o in c.outs {
+		if o.slot != slot { continue }
+		if p := w.plan { r = __WireIn{data: __wire_turn_out(p, c.f, slot, r) catch e { return __wire_leave(c, id, e)? }} }
+		o.take(r) catch e { return __wire_leave(c, id, e)? }
+		o.used += len(m) + __WIRE_EACH
+		if o.used >= __WIRE_WINDOW / 2 {
+			__wire_say(w, __wire_more(id, slot, o.used))?
+			o.used = 0
+		}
+		return none
+	}
+	fail __wire_end(w, "wire: a value for a stream that does not exist")
+}
+
+fn __wire_more(id int, slot int, n int) []byte {
+	m := __wire_head(__WIRE_MORE, id)
+	__wire_put_size(m, slot)
+	__wire_put_size(m, n)
+	return m
+}
+
+// The next value of a channel as bytes. Fails with "timeout" when there is none now.
+fn __wire_give[E](c chan E) !str {
+	v := recv(c, 0)?
+	buf := make([]byte, 0)
+	__wire_enc(buf, v)
+	return __as_str(buf)
+}
+
+// ---- another version at the other end ----
+
+// The parameters of function i and then its result, of one of the two versions.
+fn __wire_parts(s __WireShape, i int) []__WireTy {
+	t := s.defs[s.root].tys[i][0]
+	if t.k == __WIRE_OPT { t = t.of[0] }
+	return t.of
+}
+
+fn __wire_turn_args(p __WirePlan, f int, args str) !str {
+	if p.at[f] < 0 { fail "wire: the other side does not have this function" }
+	from := __wire_parts(p.mine, f)
+	to := __wire_parts(p.theirs, p.at[f])
+	b := __WireBytes{data: args}
+	out := make([]byte, 0)
+	for i in 0..len(to) - 1 {
+		// One more than this version knows is optional there, or the two would not fit.
+		if i >= len(from) - 1 { append(out, 0) } else if from[i].k != __WIRE_FUNC && from[i].k != __WIRE_CHAN { __wire_turn(p.mine, from[i], p.theirs, to[i], b, out, 0)? }
+	}
+	return __as_str(out)
+}
+
+fn __wire_turn_in(p __WirePlan, f int, slot int, item str) !str {
+	out := make([]byte, 0)
+	__wire_turn(p.mine, __wire_parts(p.mine, f)[slot].of[0], p.theirs, __wire_parts(p.theirs, p.at[f])[slot].of[0], __WireBytes{data: item}, out, 0)?
+	return __as_str(out)
+}
+
+// The rest of r, a value for the function in place slot, or the result with -1.
+fn __wire_turn_out(p __WirePlan, f int, slot int, r __WireIn) !str {
+	from := __wire_parts(p.theirs, p.at[f])
+	to := __wire_parts(p.mine, f)
+	b := __WireBytes{data: r.data, at: r.at}
+	out := make([]byte, 0)
+	if slot < 0 {
+		// A result that this version does not have is left alone.
+		if to[len(to) - 1].k != __WIRE_NOTHING { __wire_turn(p.theirs, from[len(from) - 1], p.mine, to[len(to) - 1], b, out, 0)? } else { b.at = len(b.data) }
+	} else {
+		a := from[slot].of
+		c := to[slot].of
+		// The function takes them in this order; one that is new there is unknown here.
+		for i in 0..len(c) - 1 {
+			if i < len(a) - 1 { __wire_turn(p.theirs, a[i], p.mine, c[i], b, out, 0)? } else { append(out, 0) }
+		}
+	}
+	if b.at != len(b.data) { fail "wire: more bytes than the types have" }
+	return __as_str(out)
+}

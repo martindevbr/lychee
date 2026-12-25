@@ -121,8 +121,13 @@ fn of(mode int) Target {
 	return Target{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "os_windows_proc"], tls: "tls_windows", js: false, dlls: true, lacks: []}
 }
 
-// The file of std/ that std/bus_wires stands for: how std/bus reaches a bus there.
-fn bus(t Target) str {
+// The file of std/ that one of these names stands for: how std/tls, std/bus and std/wire reach what is outside.
+fn stands_for(t Target, key str) str {
+	if key == "std/tls" { return t.tls }
+	if key == "std/wire_link" {
+		if t.js { return "wire_page" }
+		return "wire_net"
+	}
 	if t.chip { return "bus_chip" }
 	if t.name == "linux" || t.name == "linux-arm64" { return "bus_linux" }
 	return "bus_none"

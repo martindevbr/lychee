@@ -1,0 +1,334 @@
+// The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by
+// their number, and the struct through which another program calls them.
+
+import "../shape"
+import "../tree"
+
+const _HOLDS = "bytes hold int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums"
+
+// What a value may not hold: "" when it can cross.
+fn _wire_bad(c Ck, t int, seen []int) str {
+	tt := c.tt
+	if t == tree.TY_INT || t == tree.TY_FLOAT || t == tree.TY_BOOL || t == tree.TY_BYTE || t == tree.TY_STR || t == tree.TY_ERR { return "" }
+	if tree.tt_is_list(tt, t) || tree.tt_is_opt(tt, t) { return _wire_bad(c, tt.a[t], seen) }
+	if tree.tt_is_map(tt, t) { return _wire_bad(c, tt.b[t], seen) }
+	if !tree.tt_is_named(tt, t) || (!has(c.structs, tt.name[t]) && !has(c.enums, tt.name[t])) { return "it has ${show(c, t)}" }
+	if contains(seen, t) { return "" }
+	append(seen, t)
+	for ts in _wire_members(c, tt.name[t]) {
+		for u in ts {
+			bad := _wire_bad(c, u, seen)
+			if bad != "" { return bad }
+		}
+	}
+	return ""
+}
+
+// The types of each field of a struct, or of each variant of an enum.
+fn _wire_members(c Ck, n str) [][]int {
+	if has(c.structs, n) { return map(c.s_ftys[c.structs[n]], t => [t]) }
+	return c.e_tys[c.enums[n]]
+}
+
+fn _wire_check(c Ck, t int, pos int) bool {
+	if tree.tt_has_err(c.tt, t) { return false }
+	bad := _wire_bad(c, t, [])
+	if bad == "" { return true }
+	error(c, pos, "E012", "${show(c, t)} cannot cross to another program: ${bad}", "${_HOLDS}; leave the other values out of the type")
+	return false
+}
+
+// ---- values ----
+
+fn wire_encode(c Ck, args []tree.TE, pos int) tree.TE {
+	t := args[1].ty
+	if !_wire_check(c, t, pos) { return ck_bad(pos) }
+	return te_call(_wire_fn(c, t, false, pos), args, tree.TY_VOID, pos)
+}
+
+// The function that writes a value of type t, or with dec reads one.
+fn _wire_fn(c Ck, t int, dec bool, pos int) str {
+	tt := c.tt
+	way := "put"
+	if dec { way = "get" }
+	if t == tree.TY_INT { return "__wire_${way}_int" }
+	if t == tree.TY_FLOAT { return "__wire_${way}_float" }
+	if t == tree.TY_BOOL { return "__wire_${way}_bool" }
+	if t == tree.TY_BYTE { return "__wire_${way}_byte" }
+	if t == tree.TY_STR { return "__wire_${way}_str" }
+	if tree.tt_is_list(tt, t) {
+		if tt.a[t] == tree.TY_BYTE { return "__wire_${way}_bytes" }
+		return _wire_generic(c, "list", tt.a[t], t, dec, pos)
+	}
+	if tree.tt_is_map(tt, t) {
+		if tt.a[t] == tree.TY_INT { return _wire_generic(c, "imap", tt.b[t], t, dec, pos) }
+		return _wire_generic(c, "map", tt.b[t], t, dec, pos)
+	}
+	if tree.tt_is_opt(tt, t) { return _wire_generic(c, "opt", tt.a[t], t, dec, pos) }
+	if tree.tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || has(c.enums, tt.name[t])) { return _wire_named(c, tt.name[t], dec) }
+	// an unknown type, reported already
+	return "__wire_${way}_int"
+}
+
+fn _wire_generic(c Ck, kind str, arg int, whole int, dec bool, pos int) str {
+	way := "enc"
+	if dec { way = "dec" }
+	gname := "__wire_${way}_${kind}"
+	tenv := {}
+	tenv[c.gfuncs[gname].tparams[0]] = arg
+	if dec { return instance(c, gname, tenv, [tree.tt_named(c.tt, "__WireIn")], whole, [""], pos) }
+	return instance(c, gname, tenv, [tree.tt_list(c.tt, tree.TY_BYTE), whole], tree.TY_VOID, ["", ""], pos)
+}
+
+// Declares a function that is made here, before its source, which may need it again. False when it is there.
+fn _wire_declare(c Ck, name str, pnames []str, ptys []int, ret int, fallible bool) bool {
+	if has(c.sigs, name) { return false }
+	c.sigs[name] = Sig{pnames: pnames, ptys: ptys, ret: ret, fallible: fallible, ext: false, tparams: []}
+	return true
+}
+
+fn _wire_named(c Ck, n str, dec bool) str {
+	tt := c.tt
+	ty := tree.tt_named(tt, n)
+	members := _wire_members(c, n)
+	en := has(c.enums, n)
+	s := []
+	if !dec {
+		name := "__wire_enc[${n}]"
+		if !_wire_declare(c, name, ["buf", "v"], [tree.tt_list(tt, tree.TY_BYTE), ty], tree.TY_VOID, false) { return name }
+		push(s, "fn __gen(buf []byte, v ${n}) {\n")
+		if en {
+			push(s, "\tmatch v {\n")
+			for k, v in c.e_names[c.enums[n]] {
+				binds := _wire_names("a", len(members[k]))
+				form := written(v)
+				if len(binds) > 0 { form = "${form}(${join(binds, ", ")})" }
+				push(s, "\t\t${form} {\n\t\t\t__wire_put_size(buf, ${k})\n")
+				for b in binds { push(s, "\t\t\t__wire_enc(buf, ${b})\n") }
+				push(s, "\t\t}\n")
+			}
+			push(s, "\t}\n")
+		} else {
+			for f in c.s_fields[c.structs[n]] { push(s, "\t__wire_enc(buf, v.${f})\n") }
+			if len(members) == 0 { push(s, "\tappend(buf, 0)\n") }
+		}
+		push(s, "}\n")
+		json_add(c, name, str(s), ty)
+		return name
+	}
+	name := "__wire_dec[${n}]"
+	if !_wire_declare(c, name, ["r"], [tree.tt_named(tt, "__WireIn")], ty, true) { return name }
+	push(s, "fn __gen(r __WireIn) !${n} {\n")
+	if en {
+		push(s, "\ti := __wire_get_size(r)?\n")
+		for k, v in c.e_names[c.enums[n]] {
+			push(s, "\tif i == ${k} {\n")
+			if len(members[k]) > 0 { push(s, "\t\t__wire_down(r)?\n") }
+			for j, t in members[k] { push(s, "\t\ta${j} := __wire_dec[${show(c, t)}](r)?\n") }
+			if len(members[k]) > 0 { push(s, "\t\tr.depth -= 1\n\t\treturn ${v}(${join(_wire_names("a", len(members[k])), ", ")})\n\t}\n") } else { push(s, "\t\treturn ${v}\n\t}\n") }
+		}
+		push(s, "\t__wire_no_variant()?\n\tfail \"\"\n}\n")
+	} else {
+		vals := []
+		for k, f in c.s_fields[c.structs[n]] {
+			push(s, "\ta${k} := __wire_dec[${show(c, members[k][0])}](r)?\n")
+			append(vals, "${f}: a${k}")
+		}
+		if len(members) == 0 { push(s, "\t__wire_get_byte(r)?\n") }
+		push(s, "\treturn ${n}{${join(vals, ", ")}}\n}\n")
+	}
+	json_add(c, name, str(s), ty)
+	return name
+}
+
+fn _wire_names(letter str, n int) []str {
+	out := make([]str, 0)
+	for i in 0..n { append(out, "${letter}${i}") }
+	return out
+}
+
+// ---- interfaces ----
+
+// The function in a field of an interface, without the `?`.
+fn _wire_field(c Ck, t int) int {
+	if tree.tt_is_opt(c.tt, t) { return c.tt.a[t] }
+	return t
+}
+
+// Whether t is a struct of functions that another program can call. An error says what is in the way.
+fn _wire_api(c Ck, t int, pos int) bool {
+	tt := c.tt
+	if tree.tt_has_err(tt, t) { return false }
+	n := show(c, t)
+	if has(c.json_ok, "wire ${n}") { return c.json_ok["wire ${n}"] }
+	c.json_ok["wire ${n}"] = false
+	if !tree.tt_is_named(tt, t) || !has(c.structs, tt.name[t]) || len(c.s_fields[c.structs[tt.name[t]]]) == 0 {
+		error(c, pos, "E012", "std/wire needs a struct whose fields are functions, not ${n}", "struct Files { open fn(str) !Opened }")
+		return false
+	}
+	i := c.structs[tt.name[t]]
+	for k, f in c.s_fields[i] {
+		ft := _wire_field(c, c.s_ftys[i][k])
+		if !tree.tt_is_fn(tt, ft) {
+			error(c, pos, "E012", "field '${f}' of ${n} is ${show(c, ft)}, and std/wire offers functions", "leave it out, or give it with a function: `${f} fn() !${show(c, ft)}`")
+			return false
+		}
+		if !tt.fallible[ft] {
+			fix := show(c, ft)
+			at := len("fn(${join(map(tt.params[ft], p => show(c, p)), ", ")})")
+			error(c, pos, "E012", "function '${f}' of ${n} cannot fail, but the connection can", "write `${f} ${fix[..at]} !${trim(fix[at..])}`")
+			return false
+		}
+		if tt.a[ft] != tree.TY_VOID && !_wire_check(c, tt.a[ft], pos) { return false }
+		for p in tt.params[ft] {
+			if tree.tt_is_chan(tt, p) {
+				if !_wire_check(c, tt.a[p], pos) { return false }
+				continue
+			}
+			if !tree.tt_is_fn(tt, p) {
+				if !_wire_check(c, p, pos) { return false }
+				continue
+			}
+			if !tt.fallible[p] || tt.a[p] != tree.TY_VOID || len(tt.params[p]) == 0 {
+				error(c, pos, "E012", "'${f}' of ${n} takes ${show(c, p)}, which is no stream", "a stream to the caller is a function that takes a value and can fail: `fn(T) !`")
+				return false
+			}
+			for q in tt.params[p] {
+				if !_wire_check(c, q, pos) { return false }
+			}
+		}
+	}
+	c.json_ok["wire ${n}"] = true
+	return true
+}
+
+// The calls with a type in brackets that std/wire makes: none when name is another one.
+fn wire_typed(c Ck, name str, t int, args []tree.TE, pos int) ?tree.TE {
+	if name == "__wire_dec" {
+		if !_wire_check(c, t, pos) { return ck_bad(pos) }
+		return te_call(_wire_fn(c, t, true, pos), args, t, pos)
+	}
+	if name != "__wire_shape" && name != "__wire_table" && name != "__wire_run" && name != "__wire_make" { return none }
+	if !_wire_api(c, t, pos) { return ck_bad(pos) }
+	if name == "__wire_shape" {
+		text := wire_text(c, t)
+		wire_kept(c, t, text)
+		return te_str(text, pos)
+	}
+	full := "${name}[${show(c, t)}]"
+	if name == "__wire_table" { return te_call(_wire_table(c, t, full), args, tree.tt_list(c.tt, tree.tt_named(c.tt, "__WireFn")), pos) }
+	if name == "__wire_run" { return te_call(_wire_run(c, t, full), args, tree.TY_VOID, pos) }
+	return te_call(_wire_make(c, t, full), args, t, pos)
+}
+
+// __wire_table[T](api): the address of each function, and what its parameters are.
+fn _wire_table(c Ck, t int, full str) str {
+	tt := c.tt
+	list := tree.tt_list(tt, tree.tt_named(tt, "__WireFn"))
+	if !_wire_declare(c, full, ["api"], [t], list, false) { return full }
+	i := c.structs[tt.name[t]]
+	s := []
+	push(s, "fn __gen(api ${show(c, t)}) []__WireFn {\n\tout := make([]__WireFn, 0)\n")
+	for k, f in c.s_fields[i] {
+		ways := join(map(tt.params[_wire_field(c, c.s_ftys[i][k])], p => _wire_way(c, p)), "")
+		if tree.tt_is_opt(tt, c.s_ftys[i][k]) {
+			push(s, "\tif f := api.${f} { append(out, __WireFn{f: __wire_address(f), ways: \"${ways}\"}) } else { append(out, __WireFn{f: 0, ways: \"${ways}\"}) }\n")
+		} else {
+			push(s, "\tappend(out, __WireFn{f: __wire_address(api.${f}), ways: \"${ways}\"})\n")
+		}
+	}
+	push(s, "\treturn out\n}\n")
+	json_add(c, full, str(s), t)
+	return full
+}
+
+fn _wire_way(c Ck, p int) str {
+	if tree.tt_is_chan(c.tt, p) { return "i" }
+	if tree.tt_is_fn(c.tt, p) { return "o" }
+	return "."
+}
+
+// __wire_run[T](i, f, c): reads the arguments of function i, whose value is at address f, calls it and writes its result.
+fn _wire_run(c Ck, t int, full str) str {
+	tt := c.tt
+	if !_wire_declare(c, full, ["i", "f", "c"], [tree.TY_INT, tree.TY_INT, tree.tt_named(tt, "__WireCall")], tree.TY_VOID, true) { return full }
+	i := c.structs[tt.name[t]]
+	s := []
+	push(s, "fn __gen(i int, f int, c __WireCall) ! {\n")
+	for k, _ in c.s_fields[i] {
+		ft := _wire_field(c, c.s_ftys[i][k])
+		push(s, "\tif i == ${k} {\n")
+		after := []
+		for j, p in tt.params[ft] {
+			if tree.tt_is_chan(tt, p) {
+				push(after, "\t\ta${j} := __wire_inlet[${show(c, tt.a[p])}](c, ${j})?\n")
+			} else if tree.tt_is_fn(tt, p) {
+				ps := map(tt.params[p], q => show(c, q))
+				named := []
+				for q, x in ps { append(named, "x${q} ${x}") }
+				push(after, "\t\ta${j} := fn(${join(named, ", ")}) ! {\n\t\t\tm := __wire_item(c, ${j})?\n")
+				for q, x in ps { push(after, "\t\t\t__wire_enc(m, x${q})\n") }
+				push(after, "\t\t\t__wire_push(c, ${j}, m)?\n\t\t}\n")
+			} else {
+				push(s, "\t\ta${j} := __wire_dec[${show(c, p)}](c.args)?\n")
+			}
+		}
+		push(s, "\t\t__wire_done(c.args)?\n${str(after)}\t\tvar g ${show(c, ft)} = __wire_fn(f)?\n")
+		call := "g(${join(_wire_names("a", len(tt.params[ft])), ", ")})?"
+		if tt.a[ft] == tree.TY_VOID { push(s, "\t\t${call}\n") } else { push(s, "\t\tv := ${call}\n\t\t__wire_enc(c.out, v)\n") }
+		push(s, "\t\treturn\n\t}\n")
+	}
+	push(s, "}\n")
+	json_add(c, full, str(s), t)
+	return full
+}
+
+// __wire_make[T](w): the struct whose functions send what they get over connection w.
+fn _wire_make(c Ck, t int, full str) str {
+	tt := c.tt
+	if !_wire_declare(c, full, ["w"], [tree.tt_named(tt, "Wire")], t, false) { return full }
+	i := c.structs[tt.name[t]]
+	s := []
+	push(s, "fn __gen(w Wire) ${show(c, t)} {\n")
+	vals := []
+	for k, f in c.s_fields[i] {
+		ft := _wire_field(c, c.s_ftys[i][k])
+		append(vals, "${f}: f${k}")
+		lit := _wire_ask(c, ft, k)
+		if tree.tt_is_opt(tt, c.s_ftys[i][k]) {
+			push(s, "\tvar f${k} ?${show(c, ft)} = none\n\tif __wire_has(w, ${k}) { f${k} = ${lit} }\n")
+		} else {
+			push(s, "\tf${k} := ${lit}\n")
+		}
+	}
+	push(s, "\treturn ${show(c, t)}{${join(vals, ", ")}}\n}\n")
+	json_add(c, full, str(s), t)
+	return full
+}
+
+// The function literal that calls function k of the other side.
+fn _wire_ask(c Ck, ft int, k int) str {
+	tt := c.tt
+	params := []
+	s := []
+	for j, p in tt.params[ft] {
+		append(params, "a${j} ${show(c, p)}")
+		if tree.tt_is_chan(tt, p) {
+			push(s, "\t\tappend(c.ins, __WireInlet{slot: ${j}, link: __wire_chan(a${j}), give: () => __wire_give(a${j})?, left: __WIRE_WINDOW})\n")
+		} else if tree.tt_is_fn(tt, p) {
+			n := len(tt.params[p])
+			push(s, "\t\tappend(c.outs, __WireOut{slot: ${j}, take: fn(r __WireIn) ! {\n")
+			for q, u in tt.params[p] { push(s, "\t\t\tx${q} := __wire_dec[${show(c, u)}](r)?\n") }
+			push(s, "\t\t\t__wire_done(r)?\n\t\t\ta${j}(${join(_wire_names("x", n), ", ")})?\n\t\t}})\n")
+		} else {
+			push(s, "\t\t__wire_enc(c.args, a${j})\n")
+		}
+	}
+	back := ""
+	end := "\t\t__wire_done(__wire_ask(c)?)?\n"
+	if tt.a[ft] != tree.TY_VOID {
+		back = show(c, tt.a[ft])
+		end = "\t\tr := __wire_ask(c)?\n\t\tv := __wire_dec[${back}](r)?\n\t\t__wire_done(r)?\n\t\treturn v\n"
+	}
+	return "fn(${join(params, ", ")}) !${back} {\n\t\tc := __wire_ask_new(w, ${k})\n${str(s)}${end}\t}"
+}
