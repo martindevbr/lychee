@@ -50,7 +50,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 500 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
-| check/check | 410 | Name resolution and type checking |
+| check/check | 420 | Name resolution and type checking |
 | check/consts | 110 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 450 | Checks expressions: names, literals, indexing, error handling |
 | check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
@@ -74,16 +74,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 460 | Typed nodes, and conversions between types |
-| check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check/wire | 330 | The functions of std/wire that depend on a type: a value as bytes and back, the functions of an interface called by their number, and the struct through ... |
+| check/wire_kept | 200 | The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source, `files.wire` for files.lych, which ... |
+| check_cases | 1030 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 330 | Tests of the type checker written in Lychee |
-| chip_sim/riscv | 400 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
+| chip_sim/riscv | 410 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | chip_sim/riscv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
 | chip_sim/xtensa | 350 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xtensa_decode.lych), its memories, and the devices of riscv.lych |
 | chip_sim/xtensa_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 110 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 550 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 560 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
@@ -96,6 +98,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | commands/test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | commands/upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | commands/wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
+| commands/wire | 150 | `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words |
 | cycles_tests | 90 | Tests of which types can be part of a cycle of references (lower/cycles.lych): the types that it names, for small programs |
 | interp/call | 340 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp/check | 250 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
@@ -117,8 +120,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 290 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/std_files | 300 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/target | 150 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 350 | Lowers calls and intrinsics |
 | lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -212,6 +215,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | server/mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | server/summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
+| shape/fit | 180 | Whether a program with one set of types can talk to a program with another: the rule for released versions, used when a program is compiled and when a ... |
+| shape/shape | 190 | The types that two programs exchange (std/wire) as a text, and that text read again |
+| shape/show | 130 | Messages of std/wire as a person reads them: `lychee wire read` |
+| shape/turn | 200 | Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and shown |
+| shape_tests | 360 | Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one into the other.   lychee test ... |
 | slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | syntax/ast | 310 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
@@ -484,8 +492,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |
-| ws | 320 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
-| ws_receive | 390 | Part of std/ws: input, frames and their checks |
+| wire | 440 | Functions of another program called like one's own, with types that the compiler checks |
+| wire_bytes | 240 | Part of std/wire: values as bytes, as docs/WIRE.md says |
+| wire_line | 240 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
+| wire_net | 20 | Part of std/wire: a connection to a server, outside of a browser |
+| wire_page | 80 | Part of std/wire: a connection to a server from a page, over the WebSocket of the browser (or of node) |
+| wire_serve | 460 | Part of std/wire: a program that offers functions to others over the network, with threads |
+| wire_shape | 570 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
+| ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
+| ws_held | 110 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
+| ws_receive | 400 | Part of std/ws: input, frames and their checks |
 | ws_send | 460 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |

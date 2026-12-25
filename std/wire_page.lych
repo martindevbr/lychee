@@ -1,0 +1,82 @@
+// Part of std/wire: a connection to a server from a page, over the WebSocket of the browser (or of node).
+
+import "std/js"
+
+const __WIRE_OPEN = "const all = globalThis.LYCHEE_WIRES ??= [];
+const url = a[0].startsWith('/') ? location.origin.replace(/^http/, 'ws') + a[0] : a[0];
+const s = new WebSocket(url); s.binaryType = 'arraybuffer';
+s.onopen = () => back('o');
+s.onclose = e => back('c' + (e.reason || 'closed (' + e.code + ')'));
+s.onmessage = e => {
+	const b = new Uint8Array(e.data);
+	let t = 'm';
+	for (let i = 0; i < b.length; i += 8192) t += String.fromCharCode(...b.subarray(i, i + 8192));
+	back(t);
+};
+return all.push(s) - 1;"
+
+const __WIRE_SEND = "const t = a[1], b = new Uint8Array(t.length);
+for (let i = 0; i < b.length; i++) b[i] = t.charCodeAt(i);
+globalThis.LYCHEE_WIRES[a[0]].send(b);"
+
+// Texts go to JavaScript as UTF-8, so a byte travels as the letter with its number.
+fn __wire_letters(m str) str {
+	out := make([]byte, 0)
+	for i in 0..len(m) {
+		b := int(m[i])
+		if b < 128 { append(out, byte(b)) } else {
+			append(out, byte(192 | b >> 6))
+			append(out, byte(128 | b & 63))
+		}
+	}
+	return __as_str(out)
+}
+
+fn __wire_letters_back(s str, i int) str {
+	out := make([]byte, 0)
+	while i < len(s) {
+		b := int(s[i])
+		if b >= 128 && i + 1 < len(s) {
+			i += 1
+			b = (b & 3) << 6 | int(s[i]) & 63
+		}
+		append(out, byte(b))
+		i += 1
+	}
+	return __as_str(out)
+}
+
+fn __wire_nothing() { }
+
+// Connects to a program that offers functions: wss://host/path, or a path of the server that the page came from,
+// "/api". A call waits for its answer while the page goes on; functions given to js_on should send to a channel that main
+// reads, since only one of them can wait at a time.
+fn wire_connect(url str) !Wire {
+	news := make(chan str)
+	began := make(chan str)
+	// Only a program with threads can wait without stopping the page.
+	wait(spawn(__wire_nothing))
+	over := [false]
+	n := js_on(__WIRE_OPEN, [url], s => {
+		kind := s[0]
+		if kind == 'm' && !over[0] { send(news, __wire_letters_back(s, 1)) }
+		if kind == 'o' { send(began, "") }
+		if kind == 'c' && !over[0] {
+			over[0] = true
+			send(began, s[1..])
+			close(news)
+		}
+	})
+	why := recv(began, 30000) or "it does not answer"
+	if why != "" { fail "cannot connect to ${url}: ${why}" }
+	return __wire_new(fn(m str) ! {
+		if over[0] { fail "closed" }
+		js(__WIRE_SEND, [n, __wire_letters(m)])
+	}, fn(ms int) !str {
+		if ms < 0 { return recv(news)? }
+		return recv(news, ms)?
+	}, () => news, () => {
+		over[0] = true
+		js("globalThis.LYCHEE_WIRES[a[0]].close()", [n])
+	})
+}

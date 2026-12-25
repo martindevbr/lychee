@@ -1,0 +1,189 @@
+// The types that two programs exchange (std/wire) as a text, and that text read again.
+//
+// One line for each struct and enum, the first for the type that all others belong to, as in the
+// language but for the spaces:
+//	struct Files{open fn(str) !Opened;tail fn(str, fn(Line) !) !}
+//	struct Opened{text str;size int}
+//	enum Kind{Plain;Sized(int);Pair(int, str)}
+// The text comes from another program, so whatever it says must be read without harm.
+//
+// std/wire_shape.lych is made of the files of this package by tools/gen_wire.lych: they use nothing of the compiler.
+
+const MAX_TEXT = 262144
+const MAX_NEST = 32
+
+const INT = 'i'
+const FLOAT = 'f'
+const BOOL = 'b'
+const BYTE = 'y'
+const STR = 's'
+const LIST = 'l'
+const OPT = 'o'
+const MAP = 'm'
+const IMAP = 'n'
+const NAMED = 'S'
+const FUNC = 'F'
+const CHAN = 'c'
+const NOTHING = 'v'
+
+struct Ty {
+	k int
+	// of a struct or enum
+	name str
+	// what a list, map, optional or channel holds; of a function its parameters and then its result
+	of []Ty
+	fails bool
+}
+
+// A struct has one type for each name, an enum any number.
+struct Def { en bool  names []str  tys [][]Ty  at map[str]int }
+
+struct Shape { root str  defs map[str]Def }
+
+// Reads such a text, and checks that it is complete: every name has its line.
+fn shape_parse(text str) !Shape {
+	if len(text) > MAX_TEXT { fail "a text of types with ${len(text)} bytes: ${MAX_TEXT} at most" }
+	s := Shape{root: "", defs: {}}
+	for line in split(text, "\n") {
+		if line == "" { continue }
+		p := Scan{text: line, at: 0}
+		en := _word(p, "enum ")
+		if !en && !_word(p, "struct ") { fail "expected struct or enum: ${_near(p)}" }
+		name := _name(p)?
+		if has(s.defs, name) { fail "${name} is there twice" }
+		s.defs[name] = _def(p, en)?
+		if p.at != len(line) { fail "expected the end of the line: ${_near(p)}" }
+		if s.root == "" { s.root = name }
+	}
+	if s.root == "" { fail "no types" }
+	for n, d in s.defs {
+		for ts in d.tys {
+			for t in ts { _known(s, t)? }
+		}
+	}
+	return s
+}
+
+struct Scan { text str  at int }
+
+fn _near(p Scan) str {
+	return "'${p.text[p.at..min(p.at + 20, len(p.text))]}'"
+}
+
+fn _word(p Scan, w str) bool {
+	n := len(w)
+	if p.at + n > len(p.text) || p.text[p.at..p.at + n] != w { return false }
+	p.at += n
+	return true
+}
+
+fn _need(p Scan, w str) ! {
+	if !_word(p, w) { fail "expected '${w}': ${_near(p)}" }
+}
+
+fn _name(p Scan) !str {
+	from := p.at
+	while p.at < len(p.text) && (is_letter(p.text[p.at]) || is_digit(p.text[p.at]) || p.text[p.at] == '_') { p.at += 1 }
+	if p.at == from || is_digit(p.text[from]) {
+		p.at = from
+		fail "expected a name: ${_near(p)}"
+	}
+	return p.text[from..p.at]
+}
+
+fn _def(p Scan, en bool) !Def {
+	d := Def{en: en, names: [], tys: [], at: {}}
+	_need(p, "{")?
+	if _word(p, "}") { return d }
+	while true {
+		n := _name(p)?
+		if has(d.at, n) { fail "${n} is there twice" }
+		ts := make([]Ty, 0)
+		if !en {
+			_need(p, " ")?
+			append(ts, _type(p, 0)?)
+		} else if _word(p, "(") {
+			while true {
+				append(ts, _type(p, 0)?)
+				if !_word(p, ", ") { break }
+			}
+			_need(p, ")")?
+		}
+		d.at[n] = len(d.names)
+		append(d.names, n)
+		append(d.tys, ts)
+		if !_word(p, ";") { break }
+	}
+	_need(p, "}")?
+	return d
+}
+
+fn _of(k int, t Ty) Ty { return Ty{k: k, of: [t]} }
+
+fn _type(p Scan, nest int) !Ty {
+	if nest > MAX_NEST { fail "types too deep inside each other" }
+	if _word(p, "[]") { return _of(LIST, _type(p, nest + 1)?) }
+	if _word(p, "?") { return _of(OPT, _type(p, nest + 1)?) }
+	if _word(p, "map[str]") { return _of(MAP, _type(p, nest + 1)?) }
+	if _word(p, "map[int]") { return _of(IMAP, _type(p, nest + 1)?) }
+	if _word(p, "chan ") { return _of(CHAN, _type(p, nest + 1)?) }
+	if _word(p, "fn(") {
+		f := Ty{k: FUNC, of: []}
+		if !_word(p, ")") {
+			while true {
+				append(f.of, _type(p, nest + 1)?)
+				if !_word(p, ", ") { break }
+			}
+			_need(p, ")")?
+		}
+		f.fails = _word(p, " !")
+		c := 0
+		if p.at < len(p.text) { c = p.text[p.at] }
+		if c == 0 || c == ';' || c == ',' || c == ')' || c == '}' {
+			append(f.of, Ty{k: NOTHING})
+			return f
+		}
+		if !f.fails { _need(p, " ")? }
+		append(f.of, _type(p, nest + 1)?)
+		return f
+	}
+	n := _name(p)?
+	match n {
+		"int" { return Ty{k: INT} }
+		"float" { return Ty{k: FLOAT} }
+		"bool" { return Ty{k: BOOL} }
+		"byte" { return Ty{k: BYTE} }
+		"str" { return Ty{k: STR} }
+		else { return Ty{k: NAMED, name: n} }
+	}
+}
+
+fn _known(s Shape, t Ty) ! {
+	if t.k == NAMED && !has(s.defs, t.name) { fail "${t.name} is not described" }
+	for u in t.of { _known(s, u)? }
+}
+
+// A type as it is written in a program.
+fn shape_text(t Ty) str {
+	match t.k {
+		'i' { return "int" }
+		'f' { return "float" }
+		'b' { return "bool" }
+		'y' { return "byte" }
+		's' { return "str" }
+		'v' { return "" }
+		'l' { return "[]${shape_text(t.of[0])}" }
+		'o' { return "?${shape_text(t.of[0])}" }
+		'm' { return "map[str]${shape_text(t.of[0])}" }
+		'n' { return "map[int]${shape_text(t.of[0])}" }
+		'c' { return "chan ${shape_text(t.of[0])}" }
+		'F' {
+			n := len(t.of) - 1
+			out := "fn(${join(map(t.of[..n], u => shape_text(u)), ", ")})"
+			if t.fails { out += " !" }
+			if t.of[n].k != NOTHING && !t.fails { out += " " }
+			return out + shape_text(t.of[n])
+		}
+		else { return t.name }
+	}
+}

@@ -40,6 +40,7 @@ The directories of `compiler/` are packages ([REFERENCE.md](REFERENCE.md#directo
 | `paths` | paths, directories, the encoding of text |
 | `syntax` | text to tokens to the syntax tree (`ast`), the way back (`printer`), messages (`fixes`) |
 | `tree` | the types and the typed tree that the checker makes |
+| `shape` | the types of std/wire as a text: whether two versions fit, and values turned from one into the other; `tools/gen_wire.lych` makes std/wire_shape from it |
 | `check` | names and types; sugar becomes calls of the library |
 | `load` | which files a program has: imports, packages, `lychee.mod`, the library inside the compiler; what each target has (`target`) |
 | `ir` | the intermediate form, and in it the programs for vectors |

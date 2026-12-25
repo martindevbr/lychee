@@ -1,0 +1,241 @@
+// std/wire between programs that are not alike, and the released versions of an interface.
+//   lychee run tests/tools/wire_pairs.lych target/release/lychee
+//
+// A program in node calls a native one; a native one calls a chip in the simulator; and this file, which has its own
+// few lines of docs/WIRE.md, talks to that chip and reads what it answers. Then an interface is released and changed.
+
+import "std/fs"
+import "std/math"
+import "std/proc"
+import "std/regex"
+
+const LONG = 120000
+
+struct Run {
+	lychee str
+	wrong int
+}
+
+fn check_that(t Run, what str, ok bool, more str) {
+	if ok { println("ok   ${what}") } else {
+		println("FAIL ${what}: ${more}")
+		t.wrong += 1
+	}
+	flush()
+}
+
+fn lychee(t Run, words []str, env map[str]str) !RunResult {
+	cmd := [t.lychee]
+	append(cmd, words...)
+	r := run(cmd, RunOptions{env: env, timeout: LONG, joined: true})?
+	r.out = replace(r.out, "\r", "")
+	return r
+}
+
+fn temporary() !str {
+	base := env("TEMP") or env("TMPDIR") or "/tmp"
+	dir := path_join(base, "lychee-wire-${random(1000000000)}")
+	make_dir(dir)?
+	return dir
+}
+
+fn with_node(t Run) ! {
+	look := run(["node", "-e", "process.exit(typeof WebSocket === 'undefined' ? 9 : 0)"], RunOptions{timeout: LONG}) catch e {
+		println("skip node: it is not installed")
+		return
+	}
+	if look.code != 0 {
+		println("skip node: this one has no WebSocket (22 and later have)")
+		return
+	}
+	dir := temporary()?
+	exe := path_join(dir, "serve.exe")
+	r := lychee(t, ["build", "tests/wire/serve.lych", "-o", exe], {})?
+	if r.code != 0 {
+		check_that(t, "building the server", false, r.out)
+		return
+	}
+	s := proc_open([exe], RunOptions{lines: true})?
+	port := trim(recv(s.out, LONG)?)
+	r2 := lychee(t, ["run", "--target", "wasm", "examples/browser/wire.lych"], {"WIRE_URL": "ws://127.0.0.1:${port}/"})?
+	proc_stop(s.proc, 0)
+	for _ in s.out { }
+	want := "[5000, 12497500]\nA\nB\n10\n\"no name\"\n"
+	check_that(t, "node calls a server", r2.code == 0 && starts_with(r2.out, "Opened{text: \"text of f\", size: -5") && ends_with(r2.out, want), r2.out)
+	delete_tree(dir) catch e { }
+}
+
+// ---- docs/WIRE.md once more, for a serial line ----
+
+fn number(v int) str {
+	out := make([]byte, 0)
+	rest := v
+	while rest > 127 {
+		append(out, byte(rest & 127 | 128))
+		rest = rest >> 7
+	}
+	append(out, byte(rest))
+	return str(out)
+}
+
+fn zigzag(v int) str {
+	if v >= 0 { return number(v * 2) }
+	return number(-v * 2 - 1)
+}
+
+fn sum_of(b str) int {
+	c := 0xffff
+	for i in 0..len(b) {
+		c = c ^ int(b[i]) << 8
+		for _ in 0..8 {
+			top := c & 0x8000
+			c = c << 1 & 0xffff
+			if top != 0 { c = c ^ 0x1021 }
+		}
+	}
+	return c
+}
+
+fn with_sum(m str) str {
+	c := sum_of(m)
+	return m + str([byte(c >> 8), byte(c & 255)])
+}
+
+fn to_line(m str) str {
+	all := with_sum(m)
+	out := make([]byte, 0)
+	append(out, 2)
+	for i in 0..len(all) {
+		x := int(all[i])
+		if contains([2, 4, 10, 13, 16], x) { append(out, 16, byte(x + 64)) } else { append(out, all[i]) }
+	}
+	append(out, 10)
+	return str(out)
+}
+
+fn from_line(line str) str {
+	out := make([]byte, 0)
+	i := 1
+	while i < len(line) {
+		if line[i] == 16 && i + 1 < len(line) {
+			i += 1
+			append(out, byte(int(line[i]) - 64))
+		} else { append(out, line[i]) }
+		i += 1
+	}
+	all := str(out)
+	if len(all) < 2 || with_sum(all[..len(all) - 2]) != all { return "a line with a wrong sum" }
+	return all[..len(all) - 2]
+}
+
+fn answer(p ProcOpen) !str {
+	while true {
+		line := recv(p.out, LONG)?
+		if starts_with(line, "\x02") { return from_line(trim_end(line, "\r")) }
+	}
+	return ""
+}
+
+fn trim_end(s str, tail str) str {
+	if ends_with(s, tail) { return s[..len(s) - len(tail)] }
+	return s
+}
+
+fn last_float(m str) float {
+	bits := 0
+	for i in 0..8 { bits = bits | int(m[len(m) - 9 + i]) << (8 * i) }
+	return float_from_bits(bits)
+}
+
+fn chip(t Run, target str) ! {
+	p := proc_open([t.lychee, "run", "--target", target, "examples/chip/wire.lych"], RunOptions{lines: true})?
+	send(p.input, to_line("LW\x01\0\0\0\0\0\0\0\0"))
+	hello := answer(p)?
+	check_that(t, "${target}: the greeting", starts_with(hello, "LW\x01") && len(hello) > 14 && hello[11] == 0 && find(hello, "struct Device{name fn() !str;") >= 13 && find(hello, "struct Device{name fn() !str;") < 16, quoted(hello))
+	send(p.input, "a line for people\n\x02broken\n")
+	send(p.input, to_line("\x01\x01\0\0"))
+	a := answer(p)?
+	check_that(t, "${target}: a call after lines that are none", a == "\x06\x01\x09lychee-c3", quoted(a))
+	send(p.input, to_line("\x01\x02\x01\0${zigzag(99)}\x01"))
+	b := answer(p)?
+	check_that(t, "${target}: a function that fails", b == "\x07\x02\x12no light on pin 99", quoted(b))
+	send(p.input, to_line("\x01\x03\x02\0${zigzag(1)}${zigzag(2)}"))
+	x := answer(p)?
+	y := answer(p)?
+	z := answer(p)?
+	ok := starts_with(x, "\x02\x03\x02") && starts_with(y, "\x02\x03\x02") && z == "\x06\x03"
+	check_that(t, "${target}: a stream", ok && last_float(x) == 20.0 && last_float(y) == 20.25, quoted(x + y + z))
+	close(p.input)
+	for _ in p.out { }
+	check_that(t, "${target}: the end", proc_wait(p.proc, LONG) == 0, "")
+}
+
+fn quoted(s str) str { return "${map(bytes(s), b => int(b))}" }
+
+// ---- versions ----
+
+fn versions(t Run) ! {
+	dir := temporary()?
+	path := path_join(dir, "shapes.lych")
+	src := read_file("tests/wire/shapes.lych")?
+	put := fn(a str, b str) ! {
+		assert contains(src, a)
+		i := find(src, a)
+		write_file(path, src[..i] + b + src[i + len(a)..])?
+	}
+	put("name str", "name str")?
+	r := lychee(t, ["wire", "release", path, "1.0", "both"], {})?
+	check_that(t, "a release", r.code == 0 && file_exists(path_join(dir, "shapes.wire")), r.out)
+	runs(t, "as it was", path)?
+	put("name str", "name str\n\tnote ?str")?
+	runs(t, "a new field that may be none", path)?
+	put("struct Api {", "struct Other {")?
+	refused(t, "an interface that has gone", path, ["E054", "has the interface Api"])?
+	put("name str", "name str\n\tnote str")?
+	refused(t, "a new field that has to be there", path, ["E054", "note ?str"])?
+	put("id int", "id float")?
+	refused(t, "a field with another type", path, ["E054", "Row.id: it was `int` and is `float`"])?
+	put("name str", "name str\n\tnote ?str")?
+	r2 := lychee(t, ["wire", "release", path, "1.0", "both"], {})?
+	check_that(t, "a release does not change", r2.code == 1 && contains(r2.out, "does not change"), r2.out)
+	put("id int", "id int")?
+	ledger := path_join(dir, "shapes.wire")
+	write_file(ledger, read_file(ledger)? + "\nrelease 2 nobody\nstruct {")?
+	refused(t, "a broken file of releases", path, ["shapes.wire"])?
+	delete_tree(dir) catch e { }
+}
+
+fn runs(t Run, what str, path str) ! {
+	r := lychee(t, ["run", path], {})?
+	check_that(t, what, r.code == 0 && r.out == "ran\n", r.out)
+}
+
+fn refused(t Run, what str, path str, words []str) ! {
+	r := lychee(t, ["check", path], {})?
+	ok := r.code == 1
+	for w in words { ok = ok && contains(r.out, w) }
+	check_that(t, what, ok, r.out)
+}
+
+fn main() ! {
+	t := Run{lychee: "target/release/lychee"}
+	if len(args()) > 0 { t.lychee = args()[0] }
+	r := lychee(t, ["run", "tools/gen_wire.lych", "--check"], {})?
+	check_that(t, "std/wire_shape.lych is what compiler/shape makes", r.code == 0, r.out)
+	doc := read_file("docs/WIRE.md")?
+	vectors := []
+	lost := []
+	for m in regex_find_all(regex_compile("(?:both\\(.*, |line == )\"([0-9a-f]+)\"")?, read_file("tests/wire_format.lych")?) {
+		v := m.groups[0]
+		append(vectors, v)
+		if !contains(doc, "`${v}`") { append(lost, v) }
+	}
+	check_that(t, "docs/WIRE.md has the ${len(vectors)} vectors", len(vectors) > 20 && len(lost) == 0, join(lost, " "))
+	versions(t)?
+	for target in ["esp32c3", "esp32s3"] { chip(t, target)? }
+	r2 := lychee(t, ["run", "examples/wire/pc.lych"], {"LYCHEE": t.lychee})?
+	check_that(t, "a program calls a chip", r2.code == 0 && contains(r2.out, "connected to lychee-c3\nerror: no light on pin 99\n20.00 °C\n") && ends_with(r2.out, "20.75 °C\n"), r2.out)
+	with_node(t)?
+	println("${t.wrong} failed")
+	if t.wrong > 0 { exit(1) }
+}

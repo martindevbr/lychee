@@ -1,0 +1,81 @@
+// The test vectors of docs/WIRE.md (tests/tools/wire_pairs.lych sees that they stand there), and bytes that std/wire refuses.
+//   lychee test tests/wire_format.lych
+
+import "std/encoding"
+import "std/wire"
+
+struct P { x int  y ?str }
+
+struct Empty {}
+
+enum E { A B(int, str) }
+
+struct Node { next ?Node }
+
+struct Api {
+	get fn(int) !P
+	watch fn(fn(int) !, chan str) !
+}
+
+fn hex(s str) str { return hex_encode(bytes(s)) }
+
+fn raw(s str) !str { return str(hex_decode(replace(s, " ", ""))?) }
+
+// Written as in the document, and read back.
+fn both[T](v T, want str) ! {
+	assert hex(wire_encode(v)) == want
+	assert wire_decode[T](raw(want)?)? == v
+}
+
+test "values" {
+	both(0, "00")?
+	both(1, "02")?
+	both(-1, "01")?
+	both(63, "7e")?
+	both(64, "8001")?
+	both(300, "d804")?
+	both(9223372036854775807, "feffffffffffffffff01")?
+	both(-9223372036854775807 - 1, "ffffffffffffffffff01")?
+	both(1.5, "000000000000f83f")?
+	both(true, "01")?
+	both(byte(200), "c8")?
+	both("é", "02c3a9")?
+	both([1, -1], "020201")?
+	both(bytes("ab"), "026162")?
+	both({"b": 1, "a": 2}, "02016202016104")?
+	m := make(map[int]bool)
+	m[-3] = true
+	both(m, "010501")?
+	both(P{x: 1}, "0200")?
+	both(P{x: 1, y: "z"}, "0201017a")?
+	both(Empty{}, "00")?
+	both(A, "00")?
+	both(B(5, "q"), "010a0171")?
+}
+
+fn refused[T](s str, why str) ! { assert error_of(wire_decode[T](raw(s)?)) == "wire: ${why}" }
+
+test "what is no value" {
+	refused[int]("", "the message ends too early")?
+	refused[int]("80", "the message ends too early")?
+	refused[int]("8000", "a number that is longer than it has to be")?
+	refused[int]("ffffffffffffffffff02", "a number that is too large")?
+	refused[int]("0000", "more bytes than the types have")?
+	refused[bool]("02", "a bool that is neither 0 nor 1")?
+	refused[str]("0561", "the message ends too early")?
+	refused[[]int]("feffffff0f00", "the message ends too early")?
+	refused[[]Empty]("ffffffff07", "the message ends too early")?
+	refused[E]("02", "a variant that does not exist")?
+	refused[?int]("0200", "a bool that is neither 0 nor 1")?
+	refused[map[str]int]("02016102016104", "a map with a key twice")?
+	refused[Node]("${repeat("01", 80)}00", "values too deep inside each other")?
+}
+
+test "the greeting, as a line" {
+	lines := make(chan str)
+	close(lines)
+	out := make(chan str)
+	assert starts_with(error_of(wire_use[Api](wire_line(lines, out, _s => { }))) or "", "wire: the other side does not answer")
+	line := hex(recv(out)?)
+	assert line == "024c5701cbbb9c2364520e5a4eff0a"
+}

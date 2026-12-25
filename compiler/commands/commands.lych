@@ -35,6 +35,7 @@ fn usage() str {
   spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
   lsp                         language server for editors, on stdin and stdout
   mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+  wire <file>                 std/wire: whether released versions still fit; also `wire release` and `wire read`
   version                     print the compiler version
   new <template> <dir>        start a project: site, api, cli or worker
   upgrade [--force]           replace this lychee with the latest release
@@ -508,6 +509,7 @@ fn lyc_main(o Args) int {
 	if o.cmd == "edit" { return edit(o.rest) }
 	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
+	if o.cmd == "wire" { return wire_command(o) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
 	if !contains(["build", "run", "profile", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
