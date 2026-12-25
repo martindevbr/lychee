@@ -52,6 +52,8 @@ lychee summary file.lych            public signatures without bodies (also a pac
 lychee add github.com/u/repo@v1.0  download a package and pin it in lychee.mod and lychee.lock
 lychee get                         download the packages lychee.lock pins; builds never use the network
 lychee fmt                         put the files of a directory in the canonical layout
+lychee context NAME                what a change of a function or type needs to know
+lychee edit                        change definitions by name (lychee spec edit)
 lychee doc sort_by                 what a function of the library does
 lychee spec                        print the language specification
 lychee spec http csv               how to use modules

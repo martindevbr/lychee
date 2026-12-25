@@ -169,6 +169,13 @@ fn full_path(path str) !str {
 	return p
 }
 
+// The directory that relative paths are meant from: the one the program was started in.
+fn current_dir() !str {
+	p := __os_full(".")
+	if p == "" { fail "the current directory is gone: ${__os_error()}" }
+	return p
+}
+
 // Sets the permission bits of a file, as in chmod(path, 493) for rwxr-xr-x. Windows has only
 // one of them: without the bit 128, that the owner may write, the file is read-only.
 fn chmod(path str, mode int) ! {

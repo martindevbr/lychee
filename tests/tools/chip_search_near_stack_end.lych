@@ -1,0 +1,41 @@
+// On a chip a search for rings may begin when the stack is almost full, and then it ends half done: attempt catches
+// that, and the heap is damaged. It must never print BROKEN, "damaged heap" or "invalid memory access".
+
+struct R { me ?R  kids [][]int  n int }
+
+fn ring(k int) {
+	r := R{n: k}
+	r.me = r
+	append(r.kids, [k])
+}
+
+fn down(k int, w int, keep [][]int) int {
+	a := make([]int, (k * 7 + w) % 9)
+	for q in 0..3 { ring(q) }
+	if (k + w) % 3 == 0 { keep[(k * 5 + w) % 8] = make([]int, (k * 11 + w) % 90, -1) }
+	// On the C3 the text of this error is made on this stack.
+	attempt(() => { println(keep[k + 100]) }) catch e { keep[0] = [] }
+	return down(k + 1, w, keep) + len(a)
+}
+
+fn pad(n int, w int, keep [][]int) int {
+	if n == 0 { return down(0, w, keep) }
+	return pad(n - 1, w, keep) + n
+}
+
+fn main() {
+	live := make([][]int, 0)
+	for i in 0..200 { append(live, make([]int, 5 + i % 40, i)) }
+	for w in 0..3 {
+		keep := make([][]int, 0)
+		for i in 0..40 { append(keep, make([]int, (i * 13 + w) % 70, -1)) }
+		attempt(() => { println(pad(w % 40, w, keep)) }) catch e { println(e) }
+		for i, xs in live { for v in xs { if v != i { println("BROKEN ${w} ${i}") } } }
+		for i, xs in keep { for v in xs { if v != -1 { println("BROKEN keep ${w} ${i}") } } }
+		attempt(() => {
+			big := make([]int, 9000)
+			if sum(big) != 0 { println("not zero") }
+		}) catch e { println("big ${w}: ${e}") }
+	}
+	println("fine")
+}

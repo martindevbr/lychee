@@ -39,7 +39,7 @@ struct Target {
 const _WASM = "cas pages stop_word trace trap_place xadd xchg"
 
 const _CHIP = "grow1 grow8 pushs attempt_failed alloc_as cas cat7 cat_put chunk class class_size cyc_grain cyc_keep cyc_parts cyc_state cyc_walk eprint find_byte find_ends flush free free_items
-float_near hash_seed main_failed map_slot_s memeq move new32 new48 pages part pk8 print quick raw raw_unset rawfree
+float_near hash_seed main_failed map_slot_s memeq move narrow new32 new48 pages part pk8 print quick raw raw_unset rawfree
 read_all read_bytes read_line salloc sfree spread stop_word str_hash text text7 texteq trap un8 words_anywhere xadd
 xchg"
 
@@ -201,8 +201,13 @@ fn of(mode int) Target {
 	return Target{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "os_windows_proc"], tls: "tls_windows", js: false, dlls: true, lacks: []}
 }
 
-// The file of std/ that std/bus_wires stands for: how std/bus reaches a bus there.
-fn bus(t Target) str {
+// The file of std/ that one of these names stands for: how std/tls, std/bus and std/wire reach what is outside.
+fn stands_for(t Target, key str) str {
+	if key == "std/tls" { return t.tls }
+	if key == "std/wire_link" {
+		if t.js { return "wire_page" }
+		return "wire_net"
+	}
 	if t.chip { return "bus_chip" }
 	if t.name == "linux" || t.name == "linux-arm64" { return "bus_linux" }
 	return "bus_none"

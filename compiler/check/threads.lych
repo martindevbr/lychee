@@ -13,6 +13,22 @@ fn captures(c Ck, f tree.TE) bool {
 	}
 }
 
+// A value on its way to another thread, where a function literal that captures values stands in the text, alone or in
+// a struct, a list, a map or an enum: such a send always ends in a runtime error (__fn_alone). True after an error.
+fn takes_along(c Ck, v tree.TE) bool {
+	if captures(c, v) {
+		error(c, v.pos, "E012", "this function literal captures values, which stay with this thread, so it cannot go to another one", "send the values themselves, and call a function with them there: `spawn(work, url)`, or a field `url` in place of `() => url`")
+		return true
+	}
+	match v.k {
+		TeStruct(_, _, _, xs) { return any(xs, x => takes_along(c, x)) }
+		TeList(xs) { return any(xs, x => takes_along(c, x)) }
+		TeEnum(_, xs) { return any(xs, x => takes_along(c, x)) }
+		TeCall(name, xs) { return starts_with(name, "__map_of") && any(xs, x => takes_along(c, x)) }
+		else { return false }
+	}
+}
+
 // Functions of the library that run argument `k` on threads of their own: it can hold nothing of
 // this one. Those of a program with the same names have other internal names.
 fn goes_alone(c Ck, name str, k int, f tree.TE) {
@@ -136,6 +152,7 @@ fn thread_builtin(c Ck, name str, args []tree.TE, pos int, fok bool) ?tree.TE {
 			for k, p in ps {
 				v := lit_to_float(c, args[k + 1], p)
 				if v.ty != p { ck_want(c, v, p, "value ${k + 1} passed to the thread") }
+				if takes_along(c, v) { return ck_bad(pos) }
 				append(vals, v)
 			}
 			return spawn_many(c, f, vals, pos)
@@ -148,6 +165,7 @@ fn thread_builtin(c Ck, name str, args []tree.TE, pos int, fok bool) ?tree.TE {
 			at = ps[0]
 			arg = lit_to_float(c, args[1], at)
 			ck_want(c, arg, at, "value passed to the thread")
+			if takes_along(c, arg) { return ck_bad(pos) }
 			kind = kind | 1
 			if tree.tt_counted(tt, at) { kind = kind | 4 }
 		}
@@ -170,6 +188,7 @@ fn thread_builtin(c Ck, name str, args []tree.TE, pos int, fok bool) ?tree.TE {
 		st := tt.params[f.ty][1]
 		state := lit_to_float(c, args[2], st)
 		ck_want(c, state, st, "state passed to the workers")
+		if takes_along(c, state) { return ck_bad(pos) }
 		if !fok { error(c, pos, "E020", "the error of 'http_serve' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `http_serve(...)?`") }
 		return te_call("__http_serve_with", [args[0], f, state, te_str(desc(c, st), pos), te_at(tree.TeLayouts(copy_defs(c, st)), tree.TY_STR, pos)], tree.TY_VOID, pos)
 	}
@@ -229,6 +248,7 @@ fn thread_builtin(c Ck, name str, args []tree.TE, pos int, fok bool) ?tree.TE {
 	if name == "send" {
 		v := lit_to_float(c, args[1], t)
 		ck_want(c, v, t, "value sent")
+		if takes_along(c, v) { return ck_bad(pos) }
 		return te_call("__chan_send", [ch, v, te_str(desc(c, t), pos), te_at(tree.TeLayouts(copy_defs(c, t)), tree.TY_STR, pos), ck_here(c, pos)], tree.TY_VOID, pos)
 	}
 	if name == "close" { return te_call("__chan_close", [ch], tree.TY_VOID, pos) }

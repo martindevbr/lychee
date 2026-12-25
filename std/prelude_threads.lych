@@ -36,7 +36,10 @@ fn __cpu() int {
 // The process block: +0 lock, +16 and +24 the free space of the current chunk, +32 objects
 // leaked by threads that ended (test runs), +40 how large the next chunk is, +64 one free list per block size.
 global __proc int
-// Records of the threads this thread started and has not waited for yet.
+// The threads that this thread started and has not waited for yet: +0 how many of them have a record, +8 at how many
+// the next look for ended ones comes, +16 the highest number given, then two words each, in the order of their
+// numbers: the number that `spawn` gave, and the record, or 0 after wait. A look leaves out all but those that still
+// run, so a number up to the highest that is not in the list is of a thread that has ended.
 global __kids int
 global __nkids int
 // 1 while std/ws or std/http makes a thread that starts later: __spawn leaves the record here instead
@@ -218,27 +221,109 @@ fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	// What this thread printed so far comes out before what the new one prints.
 	flush()
 	if !__os_thread(t) { __trap("the system cannot start another thread", "") }
-	if __kids == 0 || __nkids * 8 + 8 > __large_size(__kids) {
-		nb := __raw(max(64, __nkids * 16))
+	full := __kids == 0 || __nkids * 16 + 40 > __large_size(__kids)
+	if __kids != 0 && (full || __ld(__kids) >= __ld(__kids + 8)) { __threads_over() }
+	// Not when half of it was free after that.
+	if full && (__kids == 0 || __nkids * 32 + 40 > __large_size(__kids)) {
+		nb := __raw(max(256, __nkids * 32 + 64))
+		__st(nb, 0)
+		__st(nb + 8, 16)
+		__st(nb + 16, 0)
 		if __kids != 0 {
-			__copy(nb, __kids, __nkids * 8)
+			__copy(nb, __kids, __nkids * 16 + 24)
 			__rawfree(__kids)
 		}
 		__kids = nb
 	}
-	__st(__kids + __nkids * 8, t)
+	last := __ld(__kids + 16) + 1
+	__st(__kids + 16, last)
 	__nkids += 1
-	return __nkids
+	__st(__kids + __nkids * 16 + 8, last)
+	__st(__kids + __nkids * 16 + 16, t)
+	__st(__kids, __ld(__kids) + 1)
+	return last
 }
 
-fn __wait(id int, where str) {
-	if id < 1 || id > __nkids || __ld(__kids + (id - 1) * 8) == 0 { __trap("wait: ${id} is not a running thread started here", where) }
-	t := __ld(__kids + (id - 1) * 8)
+// Gives back what the system and the shared memory hold for threads that have ended without anyone waiting for
+// them: of this thread, and of threads that ended before those they had started.
+fn __threads_over() {
+	left := 0
+	for i in 1..__nkids + 1 {
+		at := __kids + i * 16 + 8
+		t := __ld(at + 8)
+		if t == 0 { continue }
+		if __os_ended(t) {
+			__thread_free(t)
+		} else {
+			left += 1
+			__st(__kids + left * 16 + 8, __ld(at))
+			__st(__kids + left * 16 + 16, t)
+		}
+	}
+	__nkids = left
+	__st(__kids, left)
+	// Twice as many as there are now: the looks cost each spawn the same, however many threads run.
+	__st(__kids + 8, 2 * left + 16)
+	p := __xchg(__proc + __ORPHANS, 0)
+	while p != 0 {
+		next := __ld(p)
+		if __os_ended(__ld(p + 8)) {
+			__thread_free(__ld(p + 8))
+			__sfree(p)
+		} else {
+			__thread_orphan(p)
+		}
+		p = next
+	}
+}
+
+// Where the process block has the list of threads whose starter has ended: +0 the next, +8 the record.
+const __ORPHANS = 3312
+
+fn __thread_orphan(p int) {
+	while true {
+		first := __ld(__proc + __ORPHANS)
+		__st(p, first)
+		if __cas(__proc + __ORPHANS, first, p) == first { return }
+	}
+}
+
+fn __thread_free(t int) {
 	__os_join(t)
 	__sfree(__ld(t + 24))
 	__sfree(t)
-	__st(__kids + (id - 1) * 8, 0)
-	while __nkids > 0 && __ld(__kids + (__nkids - 1) * 8) == 0 { __nkids = __nkids - 1 }
+}
+
+// At the end of a thread that has started others.
+fn __threads_left() {
+	__threads_over()
+	for i in 1..__nkids + 1 {
+		p := __salloc(16)
+		__st(p + 8, __ld(__kids + i * 16 + 16))
+		__thread_orphan(p)
+	}
+}
+
+fn __wait(id int, where str) {
+	lo := 1
+	hi := __nkids
+	while lo < hi {
+		mid := (lo + hi) >> 1
+		if __ld(__kids + mid * 16 + 8) < id { lo = mid + 1 } else { hi = mid }
+	}
+	at := __kids + lo * 16 + 8
+	known := __nkids > 0 && __ld(at) == id
+	if id < 1 || __kids == 0 || id > __ld(__kids + 16) || (known && __ld(at + 8) == 0) { __trap("wait: ${id} is not a running thread started here", where) }
+	if !known { return }
+	__thread_free(__ld(at + 8))
+	__st(__kids, __ld(__kids) - 1)
+	__st(at + 8, 0)
+	// The numbers at the end are given again.
+	while __nkids > 0 && __ld(__kids + __nkids * 16 + 16) == 0 {
+		last := __ld(__kids + 16)
+		if __ld(__kids + __nkids * 16 + 8) == last { __st(__kids + 16, last - 1) }
+		__nkids = __nkids - 1
+	}
 }
 
 // Where a new thread starts, called by the system with its record. It must not read a
@@ -305,6 +390,7 @@ fn __thread_run(t int) {
 	// Idle connections and other library state of this thread.
 	__cleanups()
 	flush()
+	if __nkids > 0 { __threads_left() }
 	if __memcheck & 9 == 1 && live_objects() != 0 { __xadd(__proc + 32, __live) }
 	if __shelf != 0 {
 		for c in 0..__SHELVES { __shelf_clear(c, 0) }

@@ -1,0 +1,52 @@
+// An index error that attempt catches: the text of the report asks for memory, and that may start a search for rings
+// with its drops of nested lists. It must end with "fine", never BROKEN:  lyc run --target esp32s3 FILE
+
+struct T { v int  kids []T  up ?T }
+
+fn tree(d int) T {
+	t := T{v: d}
+	if d > 0 {
+		k := tree(d - 1)
+		k.up = t
+		append(t.kids, k)
+	}
+	return t
+}
+
+fn plain(d int) T {
+	t := T{v: d}
+	for _ in 0..d { t = T{v: 1, kids: [t]} }
+	return t
+}
+
+fn fill(last [][]int) int {
+	keep := make([][]int, 0)
+	big := make([]int, 35000)
+	spare := make([]int, 100)
+	attempt(() => {
+		for i in 0..100000 { append(keep, make([]int, 40, i)) }
+	}) catch e { spare = [] }
+	total := len(keep) + big[0]
+	for i in total - 30..total { append(last, keep[i]) }
+	println("full ${total}")
+	return total
+}
+
+fn main() {
+	last := make([][]int, 0)
+	total := fill(last)
+	caught := 0
+	xs := [1, 2, 3]
+	for i in 0..900 {
+		if i % 3 == 0 {
+			t := tree(5)
+			t.up = plain(5)
+		}
+		attempt(() => { println(xs[i + 3]) }) catch e { caught += len(e) }
+		for k, ys in last { for v in ys { if v != total - 30 + k {
+			println("BROKEN after ${i}: list ${k} has ${v}")
+			return
+		} } }
+	}
+	println("caught ${caught} fine")
+}

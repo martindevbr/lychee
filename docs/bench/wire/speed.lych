@@ -1,0 +1,131 @@
+// Time of a call and calls per second: std/wire against JSON over a kept HTTP connection, on this computer.
+//   lychee run docs/bench/wire/speed.lych          (Windows: it uses the clock of the processor)
+
+import "std/wire"
+import "std/http"
+import "std/json"
+import "std/ws"
+struct Opened { content str  binary bool  size int  mtime float  encoding str  bom bool }
+struct Seen { mtime float  size int }
+struct Files { names []str }
+struct Api {
+	open fn(str) !Opened
+	stat fn([]str) !map[str]?Seen
+	flood fn(int, fn(str) !) !
+	bump fn(int) !int
+}
+fn body(n int) str { return repeat("\tprintln(\"line of a program\")\n", n / 29 + 1)[..n] }
+fn open(p str) !Opened {
+	n := parse_int(p)?
+	return Opened{content: body(n), size: n, mtime: 1766678400123.0, encoding: "utf-8"}
+}
+fn stat(names []str) !map[str]?Seen {
+	out := make(map[str]?Seen)
+	for i, n in names {
+		out[n] = none
+		if i % 5 != 0 { out[n] = Seen{mtime: 1766678400123.0 + float(i), size: 1000 * i} }
+	}
+	return out
+}
+fn flood(n int, out fn(str) !) ! {
+	s := body(200)
+	for i in 0..n { out(s)? }
+}
+struct St { n int }
+fn serve(s int) {
+	st := St{n: 0}
+	wire_serve(s, Api{open: open, stat: stat, flood: flood, bump: k => {
+		st.n += k
+		return st.n
+	}}) catch e { println(e) }
+}
+fn handle(req Request) !Response {
+	if req.path == "/api/file" { return Response{type: "application/json", body: json_encode(open(query_get(req.query, "file") or "")?)} }
+	if req.path == "/api/stat" { return Response{type: "application/json", body: json_encode(stat(json_decode[Files](req.body)?.names)?)} }
+	if req.path == "/api/lines" { return ws_accept(req, lines, 200000) }
+	return Response{status: 404}
+}
+struct Line { text str }
+fn lines(ws Ws, n int) ! {
+	s := body(200)
+	for i in 0..n { ws_send(ws, json_encode(Line{text: s}))? }
+}
+fn serve2(s int) { http_serve(s, handle) catch e { println(e) } }
+
+fn time(what str, n int, f fn() !) ! {
+	for i in 0..n / 10 { f()? }
+	xs := []
+	t0 := time_us()
+	for i in 0..n {
+		a := time_us()
+		f()?
+		append(xs, time_us() - a)
+	}
+	all := time_us() - t0
+	sort_ints(xs)
+	println(pad_right(what, 34), "median us", xs[n / 2], " p99", xs[n * 99 / 100], " calls/s", n * 1000000 / all)
+}
+fn load(port int, wire bool, n int, done chan int) ! {
+	url := "http://127.0.0.1:${port}"
+	if wire {
+		api := wire_use[Api](wire_connect("ws://127.0.0.1:${port}/")?)?
+		for i in 0..n { api.open("100")? }
+	} else {
+		for i in 0..n { json_decode[Opened](http_get("${url}/api/file?file=100")?.body)? }
+	}
+	send(done, 1)
+}
+fn main() ! {
+	a := http_open("127.0.0.1", 0)?
+	b := http_open("127.0.0.1", 0)?
+	spawn(serve, a)
+	spawn(serve2, b)
+	api := wire_use[Api](wire_connect("ws://127.0.0.1:${http_port_of(a)}/")?)?
+	url := "http://127.0.0.1:${http_port_of(b)}"
+	for round in 0..3 {
+		for size in ["100", "20000", "1000000"] {
+			n := 5000
+			if size == "1000000" { n = 200 }
+			time("wire open ${size}", n, () => { api.open(size)? })?
+			time("http+json open ${size}", n, () => { json_decode[Opened](http_get("${url}/api/file?file=${size}")?.body)? })?
+		}
+		names := map(range(40), i => "app/lychee/srv/file${i}.lych")
+		time("wire stat 40", 5000, () => { api.stat(names)? })?
+		time("http+json stat 40", 5000, () => { json_decode[map[str]?Seen](http_post("${url}/api/stat", "application/json", json_encode(Files{names: names}))?.body)? })?
+		time("wire, function with state", 5000, () => { api.bump(1)? })?
+		t := time_us()
+		got := [0]
+		api.flood(200000, s => { got[0] += len(s) })?
+		println("wire, stream of 200000 texts of 200 bytes: ms", (time_us() - t) / 1000)
+		t = time_us()
+		ws := ws_connect("ws://127.0.0.1:${http_port_of(b)}/api/lines")?
+		for i in 0..200000 { got[0] += len(json_decode[Line](ws_read(ws)?)?.text) }
+		println("json in a WebSocket, the same: ms", (time_us() - t) / 1000)
+		ws_close(ws, 1000, "")
+		for k in [true, false] {
+			port := http_port_of(b)
+			if k { port = http_port_of(a) }
+			done := make(chan int)
+			t = time_us()
+			for i in 0..4 { spawn(load, port, k, 5000, done) }
+			for i in 0..4 { recv(done)? }
+			println("4 callers, wire", k, "calls/s", 20000 * 1000000 / (time_us() - t))
+		}
+	}
+	println("bytes: wire open 100:", len(wire_encode(open("100")?)) + 2, "json", len(json_encode(open("100")?)))
+	names := map(range(40), i => "app/lychee/srv/file${i}.lych")
+	println("bytes: stat: ", len(wire_encode(names)) + 4, len(wire_encode(stat(names)?)) + 2, "json", len(json_encode(Files{names: names})), len(json_encode(stat(names)?)))
+	exit(0)
+}
+fn range(n int) []int {
+	out := []
+	for i in 0..n { append(out, i) }
+	return out
+}
+
+extern "kernel32.dll" "QueryPerformanceCounter" fn qpc(out ptr) int
+fn time_us() int {
+	b := [0]
+	qpc(b)
+	return b[0] / 10
+}

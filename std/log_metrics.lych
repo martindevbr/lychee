@@ -304,7 +304,16 @@ fn __log_server(out []byte) {
 		if len(pages) > 1 { push(out, "# TYPE process_resident_memory_bytes gauge\nprocess_resident_memory_bytes ${(parse_int(pages[1]) or 0) * 4096}\n") }
 	}
 	p := __proc_block()
+	// The lock of the servers (std/http_open): one that ends takes its block out under it, before the block goes.
+	__os_lock(p + 3272)
 	ctl := __ld(p + 2360)
+	open := 0
+	threads := 0
+	if ctl != 0 {
+		open = __ld(ctl + 8)
+		threads = __ld(ctl)
+	}
+	__os_unlock(p + 3272)
 	if ctl == 0 { return }
 	if __ld(p + 2352) == 0 {
 		made := __salloc(24 + __LOG_PATHS * 128)
@@ -314,7 +323,7 @@ fn __log_server(out []byte) {
 		__set_shared(p + 2312, __ld(__addr(watch)))
 	}
 	t := __ld(p + 2352)
-	push(out, "# TYPE http_connections gauge\nhttp_connections ${__ld(ctl + 8)}\n# TYPE http_threads gauge\nhttp_threads ${__ld(ctl)}\n# TYPE http_objects gauge\nhttp_objects ${__ld(t + 8)}\n")
+	push(out, "# TYPE http_connections gauge\nhttp_connections ${open}\n# TYPE http_threads gauge\nhttp_threads ${threads}\n# TYPE http_objects gauge\nhttp_objects ${__ld(t + 8)}\n")
 	rows := []
 	for k in 0..__LOG_PATHS {
 		n := __ld(t + 24 + k * 128)

@@ -78,6 +78,9 @@ fn __board_noise() int { return __reg_get(0x6003507C) }
 // Instructions have 2 or 3 bytes, so a return address can be odd.
 fn __board_shift() int { return 0 }
 
+// Where the RAM and with it the stack ends below (RAM in the compiler).
+fn __board_ram() int { return 0x3FC88000 }
+
 // How far the first instruction of a function moves the stack at most (xtensa/emit.lych).
 fn __board_frame() int { return 128 }
 
@@ -88,6 +91,8 @@ fn __messages() int { return 0 }
 // the address it is about, and the registers of the place. The instruction `syscall` is a trap
 // of the program: after its 3 bytes come the number of the message (2) and the place (4).
 fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
+	whole := __stack_whole(pc)
+	__freeing = 0
 	__heap_least = 0 // the stack may end while a list grows, see __heap_grow
 	if cause == 1 {
 		p := __code_data(pc) + 3
@@ -99,6 +104,7 @@ fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	if cause == 0 { what = "invalid instruction" }
 	if cause == 6 { what = "division by zero" }
 	if cause == 64 { what = "stack overflow" }
+	if cause == 64 && whole { __stack_full() }
 	__trap_in(what, sp, pc, ra, true)
 }
 

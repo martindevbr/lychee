@@ -3,6 +3,7 @@
 
 import "std/fs"
 import "std/http"
+import "std/net"
 import "std/web"
 import "std/ws"
 
@@ -188,4 +189,54 @@ test "many, one after the other and side by side" {
 	for i, s in all { assert get(s, "/")? == "s${i} /" }
 	for s in all { http_shutdown(s) }
 	for s in all { assert ends_with(recv(done, LONG)?, " is over") }
+}
+
+struct Quiet { n int }
+
+fn slow_page(req Request, q Quiet) !Response {
+	sleep(20)
+	return Response{body: "answered"}
+}
+
+fn one_at_a_time(s int, done chan str) {
+	web_serve(s, slow_page, Quiet{}) catch e {
+		send(done, e)
+		return
+	}
+	send(done, "")
+}
+
+fn many_at_once(s int, done chan str) {
+	http_serve(s, slow_page, Quiet{}) catch e {
+		send(done, e)
+		return
+	}
+	send(done, "")
+}
+
+test "requests that have arrived when the server is asked to end are answered" {
+	if checked() { return }
+	for serve in [one_at_a_time, many_at_once] {
+		for wait in [0, 5, 30] {
+			done := make(chan str)
+			s := http_open("127.0.0.1", 0)?
+			spawn(serve, s, done)
+			assert get(s, "/")? == "answered"
+			conns := []
+			for k in 0..20 { append(conns, net_connect("127.0.0.1", http_port_of(s))?) }
+			for c in conns { net_write(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")? }
+			sleep(wait)
+			http_shutdown(s)
+			for c in conns {
+				got := ""
+				while !ends_with(got, "answered") {
+					more := net_read_some(c)?
+					assert more != ""
+					got += more
+				}
+				net_close(c)
+			}
+			assert recv(done)? == ""
+		}
+	}
 }

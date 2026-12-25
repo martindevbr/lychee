@@ -35,7 +35,9 @@ struct RxRun {
 fn rx_start(img riscv.Image, limit int) RxRun {
 	m := chip_sim.rm_new(img.bytes, img.heap_hi - chip_sim.RM_RAM)
 	m.watch = true
+	commands.watch_report(img, m)
 	chip_sim.rm_run(m, limit)
+	assert m.broken == ""
 	return RxRun{out: str(m.out), code: m.x[10], m: m}
 }
 
@@ -441,4 +443,43 @@ test "a trap that is caught leaves a full heap as it was" {
 	// Not one block is left, also not for the text of the error.
 	r = rx_run("fn main() {\n\tkeep := make([][]int, 0)\n\tattempt(() => {\n\t\tfor i in 0..100000 { append(keep, make([]int, 40, i)) }\n\t}) catch e { }\n\tattempt(() => {\n\t\twhile true { append(keep, [7]) }\n\t}) catch e { println(\"small\") }\n\tprintln(\"n\")\n\tattempt(() => { println(keep[len(keep)][0]) }) catch e { println(\"again\") }\n\tprintln(\"end\")\n}\n")?
 	assert r.out == "small\nn\nagain\nend\n" && r.code == 0
+}
+
+test "the report of a trap starts no search for rings, and may not leave its place" {
+	assert contains(rx_run(replace(read_file("tests/tools/chip_search_in_report.lych")?, "900", "60"))?.out, "fine")
+	// As if the place were only 100 bytes.
+	src := "fn main() {\n\txs := [1]\n\tattempt(() => { println(xs[len(xs)]) }) catch e { }\n\tattempt(() => { println(int(parse_int(\"9\") or 1) / (len(xs) - 1)) }) catch e { }\n\tif deep(0) > 0 { return }\n}\n\nfn deep(k int) int {\n\tattempt(() => { println(down(0)) }) catch e { }\n\treturn 0\n}\n\nfn down(k int) int { return down(k + 1) + k }\n"
+	img := rx_image(src, [])?
+	img.aside = 100
+	m := chip_sim.rm_new(img.bytes, img.heap_hi - chip_sim.RM_RAM)
+	commands.watch_report(img, m)
+	chip_sim.rm_run(m, 100000000)
+	assert m.stopped && starts_with(m.broken, "the report of a trap needs more than its 100 bytes")
+}
+
+test "a search for rings comes after a peak, and one without memory or stack for it ends no program" {
+	assert ends_with(rx_run(read_file("tests/tools/chip_rings_after_peak.lych")?)?.out, "rings fine\n")
+	assert ends_with(rx_run(read_file("tests/tools/chip_search_lists.lych")?)?.out, "ok 0\n")
+	r := rx_start(rx_image(read_file("tests/tools/chip_search_deep.lych")?, [])?, 1000000000)
+	assert r.m.stopped && r.out == "caught 1200 fine\nindex 1200, the stack ended 0\n"
+}
+
+// What one of the longer programs in tests/tools prints.
+fn rx_long(src str) !str {
+	r := rx_start(rx_image(src, [])?, 1000000000)
+	if !r.m.stopped { fail "it does not end\n${r.out}" }
+	return r.out
+}
+
+test "a full stack leaves the heap whole, and rings are collected after it" {
+	ends := {"stack_end_in_heap": "fine", "free_near_stack_end": "fine", "search_nested_drops": "done 0", "search_after_overflow": "caught 20 bad 0 rings fine"}
+	for name, last in ends {
+		assert rx_long(read_file("tests/tools/chip_${name}.lych")?)? == "${last}\n"
+	}
+	assert starts_with(rx_long(read_file("tests/tools/chip_search_graph.lych")?)?, "fine")
+	src := read_file("tests/tools/chip_search_near_stack_end.lych")?
+	for w in [0, 6, 21] {
+		out := rx_long(replace(src, "for w in 0..3", "for w in ${w}..${w + 3}"))?
+		for bad in ["BROKEN", "damaged heap", "invalid memory access"] { assert !contains(out, bad) }
+	}
 }

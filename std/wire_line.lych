@@ -1,0 +1,235 @@
+// Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one
+// thread: what a microcontroller needs.
+//
+// A line is the byte 2, the message and its checksum with some bytes written as two, and the end of the line. Lines
+// without a 2 are what the program prints otherwise.
+
+import "std/wire_bytes"
+
+// The longest line.
+// What a byte of a message takes on its way to the thread of its function, in a server.
+const __WIRE_TWICE = 4
+const __WIRE_LINE = 524288
+
+// CRC-16/CCITT-FALSE, a bit at a time: a table would cost a chip half a kilobyte.
+fn __wire_crc(s str) int {
+	c := 0xFFFF
+	for i in 0..len(s) {
+		c = c ^ int(s[i]) << 8
+		for k in 0..8 {
+			c = c << 1
+			if c > 0xFFFF { c = c & 0xFFFF ^ 0x1021 }
+		}
+	}
+	return c
+}
+
+// 4 ends the input of a chip, 10 and 13 a line; 2 begins a message and 16 one of these.
+fn __wire_line_byte(out []byte, b int) {
+	if b == 2 || b == 4 || b == 10 || b == 13 || b == 16 {
+		append(out, 16)
+		b += 64
+	}
+	append(out, byte(b))
+}
+
+fn __wire_to_line(m str) !str {
+	if len(m) > __WIRE_LINE / 2 - 8 { fail "a message of ${len(m)} bytes is too long for a line" }
+	out := make([]byte, 0)
+	append(out, 2)
+	for i in 0..len(m) { __wire_line_byte(out, int(m[i])) }
+	c := __wire_crc(m)
+	__wire_line_byte(out, c >> 8)
+	__wire_line_byte(out, c & 255)
+	append(out, '\n')
+	return __as_str(out)
+}
+
+// The message in a line, or none: printed text, or a line that was damaged on its way.
+fn __wire_from_line(line str) ?str {
+	at := find_last(line, "\x02")
+	if at < 0 { return none }
+	out := make([]byte, 0)
+	i := at + 1
+	while i < len(line) {
+		b := int(line[i])
+		if b == 16 {
+			i += 1
+			if i == len(line) || line[i] < 64 { return none }
+			b = int(line[i]) - 64
+		}
+		append(out, byte(b))
+		i += 1
+	}
+	n := len(out) - 2
+	if n < 2 { return none }
+	c := int(out[n]) << 8 | int(out[n + 1])
+	pop(out)
+	pop(out)
+	m := __as_str(out)
+	if __wire_crc(m) != c { return none }
+	return m
+}
+
+// ---- the side that calls ----
+
+// A connection over lines: `lines` gives those that arrive, without their ends, and `out` takes text to send.
+//	p := proc_open(["device.exe"], RunOptions{lines: true})?
+//	api := wire_use[Device](wire_line(p.out, p.input))?
+// What the other program prints beside its messages goes to `shown`.
+fn wire_line(lines chan str, out chan str, shown fn(str)) Wire {
+	news := make(chan str)
+	return __wire_new(fn(m str) ! { send(out, __wire_to_line(m)?) }, fn(ms int) !str {
+		until := time_ms() + ms
+		while true {
+			line := ""
+			if ms < 0 { line = recv(lines)? } else { line = recv(lines, max(until - time_ms(), 0))? }
+			if m := __wire_from_line(line) { return m }
+			if line != "" { shown(line) }
+		}
+		return ""
+	}, () => news, () => { })
+}
+
+// ---- the side that offers ----
+
+// What a call needs from the connection, for the functions that the compiler makes.
+struct __WireCall {
+	args __WireIn
+	out []byte
+	id int
+	say fn(str) !
+	// What the caller has room for again: its slot << 40 and the bytes. With true it waits, with false it gives 0
+	// when there is nothing. Fails when the caller has gone or has cancelled.
+	room fn(bool) !int
+	left map[int]int
+	// Only with threads: std/wire_serve.
+	more ?__WireMore
+}
+
+// The arguments are read: their message is not needed any more.
+fn __wire_taken(c __WireCall) ! {
+	__wire_done(c.args)?
+	n := len(c.args.data)
+	c.args.data = ""
+	if pay := c.args.pay { pay(-n * __WIRE_TWICE)? }
+}
+
+// One function: the address of its value, 0 for none; for each parameter `.`, `o` for a function, `i` for a channel.
+struct __WireFn { f int  ways str }
+
+fn __wire_address[F](f F) int { return __addr(f) }
+
+// The function value at an address.
+struct __WireBox[F] { f ?F }
+
+fn __wire_fn[F](word int) !F {
+	b := __WireBox[F]{}
+	__st(__addr(b), __wire_keep(word))
+	if f := b.f { return f }
+	fail "wire: this function is not offered"
+}
+
+// Counts one more reference to a function that has captured values.
+fn __wire_keep(word int) int {
+	__inc(word)
+	return word
+}
+
+// A new value for a stream to the caller, once he has room for it.
+fn __wire_item(c __WireCall, slot int) ![]byte {
+	if !has(c.left, slot) { c.left[slot] = __WIRE_WINDOW }
+	while true {
+		n := c.room(c.left[slot] <= 0)?
+		if n == 0 { break }
+		k := n >> 40
+		c.left[k] = min((c.left[k] or __WIRE_WINDOW) + (n & 1099511627775), __WIRE_WINDOW)
+	}
+	m := __wire_head(__WIRE_ITEM, c.id)
+	__wire_put_size(m, slot)
+	return m
+}
+
+fn __wire_push(c __WireCall, slot int, m []byte) ! {
+	if len(m) > WIRE_MAX { fail "wire: a value of ${len(m)} bytes for a stream: ${WIRE_MAX} at most" }
+	c.left[slot] -= len(m) + __WIRE_EACH
+	c.say(__as_str(m))?
+}
+
+// The answer to a greeting: the hash of the types here, the functions that are none, and the types when the caller
+// has others.
+fn __wire_welcome(greeting str, shape str, fns []__WireFn) !str {
+	if len(greeting) != 11 || greeting[..3] != __WIRE_HELLO { fail "not a program that speaks this protocol" }
+	out := bytes(__wire_greeting(shape))
+	lacks := make([]int, 0)
+	for i, f in fns {
+		if f.f == 0 { append(lacks, i) }
+	}
+	__wire_put_size(out, len(lacks))
+	for i in lacks { __wire_put_size(out, i) }
+	if greeting == str(out[..11]) { shape = "" }
+	__wire_put_str(out, shape)
+	return __as_str(out)
+}
+
+// Offers functions to the program at the other end of standard input and output, which on a chip is the serial port, until
+// the input ends. One call runs at a time, and a stream to the caller while it runs. What the program prints goes through
+// between the messages.
+//	wire_answer(Device{temperature: temperature, blink: blink})?
+fn wire_answer[T](api T) ! {
+	shape := __wire_shape[T]()
+	fns := __wire_table[T](api)
+	for x in fns {
+		if find(x.ways, "i") >= 0 { fail "wire_answer runs in one thread, which cannot fill a channel for a function: give the values one call at a time" }
+	}
+	while line := read_line() {
+		m := __wire_from_line(line) or continue
+		if starts_with(m, __WIRE_HELLO) { __wire_print(__wire_welcome(m, shape, fns)?)? } else { __wire_line_call[T](m, fns)? }
+	}
+}
+
+fn __wire_print(m str) ! {
+	print(__wire_to_line(m)?)
+	flush()
+}
+
+fn __wire_line_call[T](m str, fns []__WireFn) ! {
+	r := __WireIn{data: m, at: 1}
+	if m[0] != __WIRE_CALL { return }
+	id := __wire_get_size(r) or return
+	i := __wire_get_size(r) or return
+	__wire_get_size(r) or return
+	if i < 0 || i >= len(fns) || fns[i].f == 0 {
+		__wire_print(__wire_failed(id, "wire: this function is not offered"))?
+		return
+	}
+	c := __WireCall{args: r, out: __wire_head(__WIRE_DONE, id), id: id, say: s => __wire_print(s)?, room: wait => __wire_line_room[T](id, wait, fns)?, left: {}}
+	__wire_run[T](i, fns[i].f, c) catch e {
+		__wire_print(__wire_failed(id, e))?
+		return
+	}
+	__wire_print(__as_str(c.out)) catch e { __wire_print(__wire_failed(id, e))? }
+}
+
+fn __wire_failed(id int, why str) str {
+	m := __wire_head(__WIRE_FAIL, id)
+	__wire_put_str(m, why[..min(len(why), 4000)])
+	return __as_str(m)
+}
+
+// Waits for the caller, who may call another function in the meantime.
+fn __wire_line_room[T](id int, wait bool, fns []__WireFn) !int {
+	while wait {
+		line := read_line() or fail "wire: the caller has gone"
+		m := __wire_from_line(line) or continue
+		r := __WireIn{data: m, at: 1}
+		of := __wire_get_size(r) or continue
+		if m[0] == __WIRE_CALL { __wire_line_call[T](m, fns)? }
+		if of != id { continue }
+		if m[0] == __WIRE_CANCEL { fail "wire: cancelled" }
+		if m[0] != __WIRE_MORE { continue }
+		slot := __wire_get_size(r)?
+		return (slot & 1023) << 40 | min(max(__wire_get_size(r)?, 0), __WIRE_WINDOW)
+	}
+	return 0
+}

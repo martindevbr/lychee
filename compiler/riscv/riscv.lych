@@ -144,7 +144,7 @@ fn kept(p back.Prog, name str) bool {
 
 // Bytes at the end of the memory that the heap does not get. The report of a trap has its stack there, since that of
 // the program may be full. A program that catches a trap goes on afterwards, with all its objects as they were; for one
-// that ends with the report the heap has everything. The report took 448 bytes at most in tests.
+// that ends with the report the heap has everything. The simulators stop a program whose report takes more.
 fn aside(p back.Prog) int {
 	for name, i in p.cx.index {
 		if starts_with(name, "__guard") && p.keep[i] { return 1024 }

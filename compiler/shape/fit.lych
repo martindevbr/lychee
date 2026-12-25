@@ -1,0 +1,175 @@
+// Whether a program with one set of types can talk to a program with another: the rule for released
+// versions, used when a program is compiled and when a connection begins.
+//
+// A value goes from a writer to a reader. The reader finds fields and variants by name. He skips fields that
+// he does not know, and takes none for a `?T` that the writer does not have. What a function takes goes the
+// other way than what it gives, and so on inwards for functions that it takes.
+
+// Why two programs do not fit, and what to write so that they do.
+struct Misfit {
+	// "Opened.size", the place in the types of the newer program or, for what it lacks, of the older one
+	place str
+	why str
+	fix str
+}
+
+// Compares for whoever `news` says: true when the reader of the value at hand is the newer program.
+struct _Fit {
+	w Shape
+	r Shape
+	news bool
+	seen map[str]bool
+	out []Misfit
+}
+
+// What keeps a caller with the types `caller` from using a program that offers `offer`. new_offer: the
+// program that offers is the newer one, for which the advice is.
+fn shape_fits(offer Shape, caller Shape, new_offer bool) []Misfit {
+	f := _Fit{w: offer, r: caller, news: !new_offer, seen: {}, out: []}
+	_fit(f, Ty{k: NAMED, name: offer.root}, Ty{k: NAMED, name: caller.root}, caller.root)
+	return f.out
+}
+
+fn _bad(f _Fit, place str, why str, fix str) {
+	for m in f.out {
+		if m.place == place { return }
+	}
+	if len(f.out) < 50 { append(f.out, Misfit{place: place, why: why, fix: fix}) }
+}
+
+fn _flip(f _Fit) _Fit {
+	return _Fit{w: f.r, r: f.w, news: !f.news, seen: f.seen, out: f.out}
+}
+
+// The two sides as the advice calls them.
+fn _reads(f _Fit) str {
+	if f.news { return "this program reads" }
+	return "programs with the other version read"
+}
+
+fn _sends(f _Fit) str {
+	if f.news { return "programs with the other version send" }
+	return "this program sends"
+}
+
+fn _other(f _Fit) str {
+	if f.news { return "and add another one for the new values, with `?`: old programs do not send it" }
+	return "and give the new values in a field of another name"
+}
+
+fn _fit(f _Fit, w Ty, r Ty, place str) {
+	if w.k == NAMED && r.k == NAMED {
+		_named(f, w, r, place)
+		return
+	}
+	if r.k == OPT {
+		if w.k == OPT { _fit(f, w.of[0], r.of[0], place) } else { _fit(f, w, r.of[0], place) }
+		return
+	}
+	if (w.k == BYTE && (r.k == INT || r.k == FLOAT)) || (w.k == INT && r.k == FLOAT) { return }
+	now := shape_text(r)
+	old := shape_text(w)
+	if !f.news {
+		now = shape_text(w)
+		old = shape_text(r)
+	}
+	if w.k == OPT {
+		if f.news {
+			_bad(f, place, "${_sends(f)} `${shape_text(w)}`, which may be none", "make it `${shape_text(w)}` again")
+		} else {
+			_bad(f, place, "${_reads(f)} `${shape_text(r)}`, which cannot be none", "make it `${shape_text(r)}` again")
+		}
+		return
+	}
+	if w.k != r.k {
+		_bad(f, place, "it was `${old}` and is `${now}`", "keep `${old}`, ${_other(f)}")
+		return
+	}
+	if w.k == FUNC {
+		_func(f, w, r, place)
+		return
+	}
+	for i in 0..len(w.of) { _fit(f, w.of[i], r.of[i], place) }
+}
+
+// w is the function as it is offered, r as it is called.
+fn _func(f _Fit, w Ty, r Ty, place str) {
+	n := len(w.of) - 1
+	m := len(r.of) - 1
+	back := _flip(f)
+	for i in 0..min(n, m) { _fit(back, r.of[i], w.of[i], "${place}, parameter ${i + 1}") }
+	beside := "keep `${place}` as it was and add a function with another name"
+	if m > n { _bad(f, place, "it takes ${n} of the ${m} values that it is called with", beside) }
+	for i in m..max(n, m) {
+		if w.of[i].k != OPT { _bad(f, "${place}, parameter ${i + 1}", "programs with the other version do not give this value", "make it `?${shape_text(w.of[i])}`, which is none for them, or ${beside}") }
+	}
+	a := w.of[n]
+	b := r.of[m]
+	if a.k == NOTHING && b.k == NOTHING { return }
+	if b.k == NOTHING { return }
+	if a.k == NOTHING {
+		_bad(f, place, "it gives nothing where `${shape_text(b)}` is read", beside)
+		return
+	}
+	_fit(f, a, b, "${place}, result")
+}
+
+fn _named(f _Fit, w Ty, r Ty, place str) {
+	key := "${f.news} ${w.name} ${r.name}"
+	if has(f.seen, key) { return }
+	f.seen[key] = true
+	a := f.w.defs[w.name]
+	b := f.r.defs[r.name]
+	if a.en != b.en {
+		_bad(f, place, "one is a struct and the other an enum", "keep the old type, ${_other(f)}")
+		return
+	}
+	// The name in the newer program.
+	name := w.name
+	if f.news { name = r.name }
+	if a.en {
+		for i, v in a.names {
+			j := b.at[v] or -1
+			if j < 0 {
+				if _spare(b) >= 0 { continue }
+				if f.news {
+					_bad(f, "${name}.${v}", "programs with the other version send it, and here it is missing", "keep the variant `${v}` in ${name}")
+				} else {
+					_bad(f, "${name}.${v}", "programs with the other version read ${name} and do not know this variant", "leave ${name} as it was where they get it, and give the new one through a new function; an enum with a variant `Unknown` from its first release takes what it does not know")
+				}
+				continue
+			}
+			if len(a.tys[i]) != len(b.tys[j]) {
+				_bad(f, "${name}.${v}", "it has ${len(a.tys[i])} values for the one that sends it and ${len(b.tys[j])} for the one that reads it", "keep the variant as it was and add one with another name")
+				continue
+			}
+			for k, t in a.tys[i] { _fit(f, t, b.tys[j][k], "${name}.${v}") }
+		}
+		return
+	}
+	for j, n in b.names {
+		t := b.tys[j][0]
+		i := a.at[n] or -1
+		if i >= 0 {
+			_fit(f, a.tys[i][0], t, "${name}.${n}")
+		} else if t.k != OPT {
+			form := "`${n} ${shape_text(t)}`"
+			if t.k == FUNC && f.news {
+				_bad(f, "${name}.${n}", "programs with the other version do not offer this function", "make it `${n} ?${shape_text(t)}` and ask `if f := api.${n} { }`")
+			} else if t.k == FUNC {
+				_bad(f, "${name}.${n}", "programs with the other version call this function, and it is gone", "keep ${form}")
+			} else if f.news {
+				_bad(f, "${name}.${n}", "programs with the other version do not send this field", "make it `${n} ?${shape_text(t)}`: it is none from them")
+			} else {
+				_bad(f, "${name}.${n}", "programs with the other version read this field, and it is gone", "keep the field ${form}, beside a new one if its name or meaning changed")
+			}
+		}
+	}
+}
+
+// The variant that stands for all that its enum does not know, or -1.
+fn _spare(d Def) int {
+	i := d.at["Unknown"] or -1
+	if i >= 0 && len(d.tys[i]) > 0 { return -1 }
+	return i
+}

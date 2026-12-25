@@ -1,0 +1,432 @@
+// Tries `lychee edit` with random requests and compares each result with one made here.
+//
+//	lychee run tests/tools/edit_check.lych [path of lychee] [--rounds 300] [--seed 1] [--kills 20]
+//
+// 1. Changes with a known result: whole definitions, lines with - and +, deletions and new ones,
+//    over files of std/ and compiler/ with either line end, with and without a line end at the
+//    end, letters beyond ASCII. The files must be, byte for byte, what they should be.
+// 2. Damaged requests: the files stay as they were, or every definition that the request does not
+//    name is still there with its comments. The command ends with 0 or 1.
+// 3. The command killed at a random moment: each file is the old one or the new one, and after
+//    the next edit all are old or all are new, with nothing left beside them.
+// 4. The file of an edit that was cut off, as somebody else's repository may bring it: nothing
+//    outside the directory is written.
+
+import "std/fs"
+import "std/json"
+import "std/proc"
+
+struct Rng { state int }
+
+// Below n; the same for the same seed on every system.
+fn below(r Rng, n int) int {
+	x := r.state
+	x = x ^ ((x << 13) & 0x7FFFFFFFFFFF)
+	x = x ^ (x >> 7)
+	x = x ^ ((x << 17) & 0x7FFFFFFFFFFF)
+	r.state = x
+	return (x >> 5) % max(n, 1)
+}
+
+fn one_of(r Rng, xs []str) str {
+	return xs[below(r, len(xs))]
+}
+
+fn seeded(what int, seed int, k int) Rng {
+	r := Rng{state: (seed * 1000003 + k * 7919 + what * 104729 + 88172645463) & 0x7FFFFFFFFFFF}
+	for _ in 0..8 { below(r, 2) }
+	return r
+}
+
+struct Def {
+	name str
+	// the first line of the comments above, its own, the line after it
+	lead int
+	at int
+	end int
+}
+
+// The definitions of a text in canonical form, found by their lines: not as the command does it.
+fn defs(rows []str) []Def {
+	out := make([]Def, 0)
+	k := 0
+	while k < len(rows) {
+		w := split(rows[k], " ")
+		if len(w) < 2 || !contains(["fn", "struct", "enum", "test", "const"], w[0]) {
+			k += 1
+			continue
+		}
+		name := ""
+		if w[0] == "test" {
+			at := find_from(rows[k], "\"", 6)
+			while at > 0 && rows[k][at - 1] == '\\' { at = find_from(rows[k], "\"", at + 1) }
+			name = rows[k][5..at + 1]
+		} else {
+			for c in w[1] {
+				if !is_letter(c) && !is_digit(c) && c != '_' { break }
+				name += chr(c)
+			}
+		}
+		lead := k
+		while lead > 0 && starts_with(rows[lead - 1], "//") { lead -= 1 }
+		end := k + 1
+		if ends_with(trim_end(split(rows[k], " //")[0]), "{") {
+			while !starts_with(rows[end], "}") { end += 1 }
+			end += 1
+		}
+		append(out, Def{name: name, lead: lead, at: k, end: end})
+		k = end
+	}
+	return out
+}
+
+struct Tool {
+	lychee str
+	dir str
+	pool map[str]str
+	names []str
+}
+
+struct Said {
+	code int
+	text str
+}
+
+fn edit(t Tool, request str) Said {
+	r := run([t.lychee, "edit"], RunOptions{dir: t.dir, input: request, timeout: 120000}) catch e { return Said{code: -1, text: e} }
+	return Said{code: r.code, text: r.out + r.err}
+}
+
+fn place(t Tool, files map[str]str) ! {
+	for n in list_dir(t.dir)? { delete_file(path_join(t.dir, n))? }
+	for n, text in files { write_file(path_join(t.dir, n), text)? }
+}
+
+fn load(t Tool) !map[str]str {
+	out := make(map[str]str)
+	for n in list_dir(t.dir)? { out[n] = read_file(path_join(t.dir, n))? }
+	return out
+}
+
+fn times(rows []str, group []str) int {
+	n := 0
+	for k in 0..max(len(rows) - len(group) + 1, 0) {
+		if rows[k..k + len(group)] == group { n += 1 }
+	}
+	return n
+}
+
+// The definitions of a file when it can be used: some, each name once.
+fn usable(rows []str) ?[]Def {
+	ds := defs(rows)
+	seen := make(map[str]bool)
+	for d in ds { seen[d.name] = true }
+	if len(ds) < 3 || len(seen) != len(ds) { return none }
+	return ds
+}
+
+// One request with a known result: what is wrong, "" for nothing, or none when it was not tried.
+struct Case {
+	files map[str]str
+	want map[str]str
+	request []str
+}
+
+// Changes a line in the middle of a definition, by lines with - and +.
+fn lines_changed(r Rng, rows []str, d Def, out []str, c Case) []str {
+	at := d.at + 1 + below(r, d.end - d.at - 2)
+	line := rows[at]
+	if trim(line) == "" || contains(line, "\"") || contains(line, "//") { return out }
+	from := at
+	body := rows[d.at..d.end]
+	while from > d.at && times(body, rows[from..at + 1]) != 1 { from -= 1 }
+	if times(body, rows[from..at + 1]) != 1 { return out }
+	new := make([]str, 0)
+	kind := below(r, 3)
+	before := trim_end(rows[at - 1])
+	if kind == 1 && (ends_with(before, ",") || ends_with(before, "(") || ends_with(before, "[")) { kind = 0 }
+	if kind == 0 { append(new, line, "\t// é ${below(r, 1000)}") }
+	if kind == 1 { append(new, "\t// before", line) }
+	if kind == 2 { append(new, "${line}  // ação") }
+	append(c.request, "@${d.name}")
+	for x in rows[from..at] { append(c.request, " ${x}") }
+	append(c.request, "-${line}")
+	for x in new { append(c.request, "+${x}") }
+	return spliced(out, at, at + 1, new)
+}
+
+fn spliced(rows []str, from int, to int, new []str) []str {
+	out := rows[..from]
+	append(out, new...)
+	append(out, rows[to..]...)
+	return out
+}
+
+fn changed_file(r Rng, t Tool, n str, c Case) {
+	rows := split(t.pool[n], "\n")
+	ds := usable(rows) or return
+	append(c.request, "@file ${n}")
+	out := rows[..]
+	// From the last to the first, so that the lines before stay where they are.
+	k := len(ds) - 1 - below(r, 3)
+	while k >= 0 {
+		d := ds[k]
+		k -= 1 + below(r, len(ds))
+		what := below(r, 4)
+		if what < 2 && d.end - d.at > 4 { out = lines_changed(r, rows, d, out, c) }
+		if what == 2 && d.end - d.at > 2 {
+			new := [rows[d.at], "\t// new"]
+			append(new, rows[d.at + 1..d.end]...)
+			from := d.at
+			if below(r, 2) == 0 {
+				new = spliced(new, 0, 0, ["// Another comment."])
+				from = d.lead
+			}
+			append(c.request, new...)
+			append(c.request, "")
+			out = spliced(out, from, d.end, new)
+		}
+		if what == 3 && d.end < len(rows) - 2 && rows[d.end] == "" {
+			end := d.end
+			while end < len(rows) - 1 && rows[end] == "" { end += 1 }
+			if end >= len(rows) - 1 { continue }
+			append(c.request, "@delete ${d.name}")
+			out = spliced(out, d.lead, end, [])
+		}
+	}
+	old := join(rows, "\n")
+	new := join(out, "\n")
+	if below(r, 5) == 0 {
+		old = trim_end(old)
+		new = trim_end(new)
+	}
+	if below(r, 3) == 0 {
+		old = replace(old, "\n", "\r\n")
+		new = replace(new, "\n", "\r\n")
+	}
+	c.files[n] = old
+	c.want[n] = new
+}
+
+fn known(r Rng, t Tool) !?str {
+	c := Case{files: {}, want: {}, request: []}
+	for _ in 0..1 + below(r, 4) {
+		n := one_of(r, t.names)
+		if !has(c.files, n) { changed_file(r, t, n, c) }
+	}
+	if c.files == c.want { return none }
+	place(t, c.files)?
+	request := join(c.request, "\n") + "\n"
+	if below(r, 5) == 0 { request = replace(request, "\n", "\r\n") }
+	said := edit(t, request)
+	got := load(t)?
+	if got == c.want && (said.code == 0 || said.code == 1) && !starts_with(said.text, "nothing") { return "" }
+	return "not as it should be, exit ${said.code}: ${cut(said.text, 600)}\n--- request\n${cut(request, 3000)}"
+}
+
+fn cut(s str, n int) str {
+	return s[..min(n, len(s))]
+}
+
+// What stands in a request by accident.
+fn damage(r Rng, request str) str {
+	s := request
+	for _ in 0..1 + below(r, 6) {
+		at := below(r, len(s))
+		what := below(r, 10)
+		if what < 4 {
+			s = s[..at] + s[min(at + [1, 1, 5, 40][below(r, 4)], len(s))..]
+		} else if what < 8 {
+			s = s[..at] + one_of(r, ["\"", "{", "}", "\n", "@", "+", "-", "//", "é", "\0", "fn ", "$" + "{", "\\", "\r", "@file x.lych\n", "\ntest \"t\" {\n}\n"]) + s[at..]
+		} else {
+			from := below(r, len(s))
+			s = s[..at] + s[from..min(from + 60, len(s))] + s[at..]
+		}
+		if s == "" { s = "x" }
+	}
+	return s
+}
+
+fn damaged(r Rng, t Tool) !?str {
+	n := one_of(r, t.names)
+	text := t.pool[n]
+	rows := split(text, "\n")
+	ds := usable(rows) or return none
+	request := "@file ${n}\n"
+	for _ in 0..2 {
+		d := ds[below(r, len(ds))]
+		what := below(r, 4)
+		if what == 0 { request += join(rows[d.lead..d.end], "\n") + "\n" }
+		if what == 1 {
+			request += "@${d.name}\n"
+			for x in rows[d.at..d.end] { request += "${one_of(r, [" ", "-", "+"])}${x}\n" }
+		}
+		if what == 2 { request += "@delete ${d.name}\n" }
+		if what == 3 { request += "@rename ${d.name} other\n" }
+	}
+	request = damage(r, request)
+	files := make(map[str]str)
+	files[n] = text
+	place(t, files)?
+	said := edit(t, request)
+	got := load(t)?
+	now := got[n] or ""
+	shown := "${cut(said.text, 400)}\n--- request\n${cut(request, 3000)}"
+	if said.code != 0 && said.code != 1 { return "exit ${said.code}: ${shown}" }
+	if starts_with(said.text, "nothing") && got != files { return "something was written: ${shown}" }
+	if contains(request, "@rename") { return "" }
+	for d in ds {
+		if contains(request, replace(d.name, "\"", "")) { continue }
+		if !contains(now, join(rows[d.at..d.end], "\n")) { return "${d.name} is gone: ${shown}" }
+		if !all(rows[d.lead..d.at], x => contains(now, x)) { return "the comment of ${d.name} is gone: ${shown}" }
+	}
+	return ""
+}
+
+const KILLED = 40
+
+struct Kill {
+	wrong str
+	// files written before it ended
+	count int
+	// the next edit finished it
+	finished bool
+}
+
+fn killed(r Rng, t Tool) !Kill {
+	old := make(map[str]str)
+	new := make(map[str]str)
+	request := ""
+	for k in 0..KILLED {
+		n := "f${k}.lych"
+		old[n] = "// File ${k}.\n\nfn f${k}() int {\n\treturn ${k}\n}\n${repeat("// text\n", 3000)}"
+		new[n] = replace(old[n], "\treturn", "\t// changed\n\treturn")
+		request += "@f${k}\n-\treturn ${k}\n+\t// changed\n+\treturn ${k}\n"
+	}
+	place(t, old)?
+	asked := "${t.dir}.request"
+	write_file(asked, request)?
+	p := proc_start([t.lychee, "edit", full_path(asked)?], RunOptions{dir: t.dir, output: "${t.dir}.log"})?
+	// From the first file written on, or a little before.
+	end := time_ms() + 20000
+	while time_ms() < end && proc_wait(p, 0) == none && !any(list_dir(t.dir)?, n => ends_with(n, ".new") || n == ".lychee-edit") { }
+	sleep([0, below(r, 10), below(r, 150)][below(r, 3)])
+	proc_stop(p, 0)
+	proc_wait(p, -1)
+	k := Kill{}
+	for n in keys(old) {
+		text := read_file(path_join(t.dir, n)) or ""
+		if text == new[n] { k.count += 1 } else if text != old[n] { return Kill{wrong: "${n} is neither the old nor the new one"} }
+	}
+	// Whoever comes next finishes it, or finds nothing begun.
+	journal := file_exists(path_join(t.dir, ".lychee-edit"))
+	said := edit(t, "@file g.lych\nfn g() int { return 1 }\n")
+	got := load(t)?
+	if !has(got, "g.lych") { return Kill{wrong: "the next edit failed: ${said.text}"} }
+	delete(got, "g.lych")
+	// One that ended before anything was decided may leave the beginning of its journal.
+	for n in keys(got) {
+		if !journal && starts_with(n, ".lychee-edit.") { delete(got, n) }
+	}
+	if got != new && (journal || got != old) { return Kill{wrong: "after the next edit, files are missing, left over or not all of one time (${k.count} were new, journal ${journal}): ${join(filter(keys(got), n => !has(old, n)), " ")}"} }
+	k.finished = journal
+	return k
+}
+
+// What is wrong, or "".
+fn planted(t Tool) !str {
+	files := {"a.lych": "fn a() int { return 1 }\n"}
+	outside := "${t.dir}.planted.lych"
+	for path in ["../${path_name(outside)}", outside, "notes.txt"] {
+		place(t, files)?
+		text := "{\"changes\":[{\"path\":${json_encode(path)},\"old\":\"\",\"new\":\"x\",\"made\":true}]}"
+		journal := path_join(t.dir, ".lychee-edit")
+		write_file(journal, text)?
+		said := edit(t, "@delete a\n")
+		if file_exists(outside) || file_exists(path_join(t.dir, "notes.txt")) { return "a planted journal wrote ${path}" }
+		if said.code == 0 || !contains(said.text, "would change") { return "a planted journal was not refused: ${said.text}" }
+		delete_file(journal)?
+	}
+	return ""
+}
+
+fn number(a []str, name str, other int) !int {
+	for k in 0..len(a) - 1 {
+		if a[k] == name {
+			n := parse_int(a[k + 1])?
+			remove(a, k)
+			remove(a, k)
+			return n
+		}
+	}
+	return other
+}
+
+fn sources(t Tool, dir str) ! {
+	for n in list_dir(dir)? {
+		if !ends_with(n, ".lych") || has(t.pool, n) { continue }
+		text := replace(read_file("${dir}/${n}")?, "\r\n", "\n")
+		if len(text) < 40000 { t.pool[n] = text }
+	}
+}
+
+fn main() ! {
+	a := args()
+	rounds := number(a, "--rounds", 300)?
+	kills := number(a, "--kills", 20)?
+	seed := number(a, "--seed", 1)?
+	exe := "target/release/lychee"
+	if os_name() == "windows" { exe += ".exe" }
+	if len(a) > 0 { exe = a[0] }
+	home := make_temp_dir()?
+	t := Tool{lychee: full_path(exe)?, dir: "${home}/work", pool: {}}
+	make_dir(t.dir)?
+	sources(t, "std")?
+	for d in list_dir("compiler")? {
+		if is_dir("compiler/${d}") { sources(t, "compiler/${d}")? }
+	}
+	t.names = keys(t.pool)
+	sort_strs(t.names)
+	bad := 0
+	for what, name in ["known", "damaged"] {
+		done := 0
+		for k in 0..rounds {
+			r := seeded(what, seed, k)
+			result := tried(what, r, t)?
+			if text := result {
+				done += 1
+				if text == "" { continue }
+				bad += 1
+				println("${name} ${k}: ${text}\n")
+				if bad > 3 { exit(1) }
+			}
+		}
+		println("${name}: ${done} requests")
+		flush()
+	}
+	counts := [0]
+	finished := 0
+	for k in 0..kills {
+		x := killed(seeded(2, seed, k), t)?
+		append(counts, x.count)
+		if x.finished { finished += 1 }
+		if x.wrong != "" {
+			bad += 1
+			println("killed ${k}: ${x.wrong}")
+		}
+	}
+	println("killed: ${kills} times, with up to ${max_of(counts)} of ${KILLED} files written; the next edit finished ${finished}")
+	wrong := planted(t)?
+	if wrong != "" {
+		bad += 1
+		println(wrong)
+	}
+	delete_tree(home) catch e { }
+	if bad > 0 { exit(1) }
+	println("edit: all passed")
+}
+
+fn tried(what int, r Rng, t Tool) !?str {
+	if what == 0 { return known(r, t)? }
+	return damaged(r, t)?
+}

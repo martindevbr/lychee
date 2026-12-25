@@ -1,0 +1,151 @@
+// Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.lych tries the
+// command with files and random requests.
+//   lychee test compiler/ask_tests.lych
+
+import "ask"
+
+const SHOP = "// The shop.
+import \"money.lych\"
+import \"std/fs\"
+
+struct Item { name str, price int }
+
+// What a list costs.
+fn total(xs []Item) int {
+	n := 0
+	for x in xs { n += x.price }   // every one
+	return n
+}
+
+fn main() { println(cash(total([]))) }
+
+test \"total\" {
+	assert total([Item{name: \"a\", price: 2}]) == 2
+}
+"
+
+const MONEY = "fn cash(cents int) str { return \"\${cents} c\" }
+
+// Unused.
+fn half(n int) int {
+	return n / 2
+}
+"
+
+fn project(shop str) ask.Project {
+	p := ask.Project{files: [], index: {}, dirs: {}}
+	for i, t in [shop, MONEY] {
+		k := ask.add_file(p, ["mem/shop.lych", "mem/money.lych"][i], t)
+		p.files[k].new = true
+	}
+	return p
+}
+
+// The first file after a request.
+fn after(request str) !str {
+	p := project(SHOP)
+	ask.apply(p, ask.parse_request(request)?)?
+	return p.files[0].text
+}
+
+fn why(request str) str {
+	return error_of(after(request)) or ""
+}
+
+test "a whole definition replaces the one of its name" {
+	new := "fn total(xs []Item) int {\n\treturn sum(map(xs, x => x.price))\n}"
+	s := after(new)?
+	assert s == replace(SHOP, SHOP[find(SHOP, "fn total")..find(SHOP, "\n\nfn main")], new)
+	// The comment above stays, unless the request has one.
+	assert contains(s, "// What a list costs.\nfn total")
+	s = after("// Better.\n${new}")?
+	assert contains(s, "\n\n// Better.\nfn total") && !contains(s, "What a list costs")
+}
+
+test "lines with - and +" {
+	s := after("@total\n-\tn := 0\n+\tn := 1\n")?
+	assert s == replace(SHOP, "n := 0", "n := 1")
+	// Two places, with and without an empty line between them; a line that stays.
+	s = after("@total\n-\tn := 0\n+\tn := 1\n\n \treturn n\n+\t// end\n")?
+	assert s == replace(replace(SHOP, "n := 0", "n := 1"), "\treturn n\n", "\treturn n\n\t// end\n")
+	// A place that starts with new lines, after an empty line.
+	s = after("@total\n-\tn := 0\n+\tn := 1\n\n+\t// end\n \treturn n\n")?
+	assert s == replace(replace(SHOP, "n := 0", "n := 1"), "\treturn n\n", "\t// end\n\treturn n\n")
+	// Two places without anything between them.
+	s = after("@total\n-\tn := 0\n-\treturn n\n+\treturn 0\n")?
+	assert s == replace(replace(SHOP, "\tn := 0\n", ""), "\treturn n\n", "\treturn 0\n")
+	// Other spaces before the lines.
+	s = after("@total\n-    n := 0\n+    n := 1\n")?
+	assert s == replace(SHOP, "n := 0", "n := 1")
+	// Only new lines go to the end.
+	s = after("@\"total\"\n+\tassert total([]) == 0\n")?
+	assert contains(s, "== 2\n\tassert total([]) == 0\n}\n")
+	assert contains(why("@total\n-\tm := 0\n+\tn := 1\n"), "not in total: `m := 0`")
+	assert contains(why("@total\n+\tn := 1\n \tx\n"), "not in total")
+	assert contains(why("@Item\n+\tcount int\n"), "Item is one line: write it whole")
+}
+
+test "new, deleted, imports, files" {
+	s := after("@file mem/shop.lych\nfn two() int { return 2 }\n\ntest \"two\" { assert two() == 2 }\n")?
+	assert contains(s, "fn main() { println(cash(total([]))) }\n\nfn two() int { return 2 }\n\ntest \"total\"")
+	assert ends_with(s, "}\n\ntest \"two\" { assert two() == 2 }\n")
+	s = after("@file mem/shop.lych\nimport \"std/time\"\nimport \"std/fs\"\n")?
+	assert s == replace(SHOP, "import \"std/fs\"\n", "import \"std/fs\"\nimport \"std/time\"\n")
+	// A file that the request names keeps to itself; without one, the name decides.
+	p := project(SHOP)
+	k := ask.add_file(p, "mem/other.lych", "fn half(n int) int { return n }\n")
+	p.files[k].new = true
+	ask.apply(p, ask.parse_request("@file mem/other.lych\nfn total() int { return 0 }\n@file mem/shop.lych\nfn main() { }\n")?)?
+	assert contains(p.files[k].text, "fn half(n int) int { return n }\n\nfn total() int") && contains(p.files[0].text, "n := 0")
+	assert contains(error_of(ask.apply(p, ask.parse_request("fn half() { }\n")?)) or "", "half is in mem/money.lych, mem/other.lych")
+	assert contains(why("@file mem/shop.lych\nfn cash() { }"), "has cash from mem/money.lych: write @file mem/money.lych")
+	assert contains(after("fn main() { }\nfn cash(n int) str { return \"\" }")?, "fn main() { }\n\ntest")
+	s = after("@delete total\n")?
+	assert !contains(s, "What a list") && contains(s, "price int }\n\nfn main()")
+	assert contains(why("fn totl() { }"), "totl is new: write @file PATH before it; did you mean total?")
+	assert contains(why("@nothing\n+\tx\n"), "no definition of nothing")
+	assert contains(why("fn total( {\n"), "request:1:")
+	assert contains(why(" x\n"), "x")
+}
+
+test "line ends stay as they are" {
+	p := project(replace(SHOP, "\n", "\r\n"))
+	ask.apply(p, ask.parse_request("@total\n-\tn := 0\n+\tn := 1\n+\tn += 1\nfn main() {\n}\n")?)?
+	s := p.files[0].text
+	assert s == replace(replace(replace(SHOP, "n := 0", "n := 1\n\tn += 1"), "fn main() { println(cash(total([]))) }", "fn main() {\n}"), "\n", "\r\n")
+}
+
+test "rename follows the checker" {
+	p := project(SHOP)
+	ask.apply(p, ask.parse_request("@rename cash coins\n@rename Item.price cost\n")?)?
+	s := p.files[0].text
+	assert contains(s, "coins(total") && contains(s, "cost int }") && contains(s, "x.cost") && contains(s, "cost: 2") && !contains(s, "price")
+	assert starts_with(p.files[1].text, "fn coins(cents int)")
+	assert contains(why("@rename Item.weight w"), "Item has no weight")
+	assert contains(why("@rename Item thing"), "capital letter")
+}
+
+test "errors and tests of a change" {
+	p := project(SHOP)
+	w := ask.apply(p, ask.parse_request("fn cash(cents str) str { return cents }")?)?
+	v := ask.verify(w, "")
+	// The file that calls it is checked too.
+	assert v.checked == 1 && len(v.errors) == 1
+	assert starts_with(v.errors[0], "mem/shop.lych:14:") && ends_with(v.errors[0], "\n  fn main() { println(cash(total([]))) }")
+	q := project(SHOP)
+	w = ask.apply(q, ask.parse_request("@total\n-\tn := 0\n+\tn := 0 + 0\n")?)?
+	assert len(ask.verify(w, "").errors) == 0
+	assert map(ask.touched_tests(w), t => ask.def(q, t).name) == ["total"]
+}
+
+test "context" {
+	p := project(SHOP)
+	s := ask.context(p, ask.named(p, "total"), 800)
+	assert starts_with(s, "// mem/shop.lych\n// What a list costs.\nfn total(xs []Item) int {\n")
+	assert ends_with(s, "}\n// uses\nstruct Item { name str, price int }\n// used by\nmem/shop.lych main: fn main() { println(cash(total([]))) }\n// tests\nmem/shop.lych \"total\"\n")
+	// With no room for more than the source, one line says what is missing.
+	s = ask.context(p, ask.named(p, "total"), 50)
+	assert ends_with(s, "}\n// left out: 1 types, 1 users, 1 tests\n")
+	assert len(ask.named(p, "shop.total")) == 1 && len(ask.named(p, "money.total")) == 0
+	assert ask.tokens("fn add(a int, b int) int {") >= 10
+}

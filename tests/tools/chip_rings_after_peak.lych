@@ -1,0 +1,23 @@
+// Rings that nothing uses go away also after a time with much memory in use. It must end with "rings fine".
+
+struct R { me ?R  xs []int }
+
+fn ring(n int) {
+	r := R{xs: make([]int, n)}
+	r.me = r
+}
+
+fn peak(n int) int {
+	keep := make([]R, 0)
+	for i in 0..n { append(keep, R{xs: make([]int, 40, i)}) }
+	return len(keep)
+}
+
+fn main() {
+	println("peak ${peak(400)}")
+	for i in 0..3000 {
+		ring(40)
+		if i % 100 == 0 { println(i) }
+	}
+	println("rings fine")
+}

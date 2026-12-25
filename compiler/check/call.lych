@@ -187,6 +187,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		if tree.tt_has_err(tt, t) || !json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(json_fn(c, t, false, pos), args, tree.TY_VOID, pos)
 	}
+	if name == "__wire_enc" && n == 2 && trusted(c) { return wire_encode(c, args, pos) }
 	// A value for a page of std/template; what JSON cannot hold is refused as before.
 	if name == "__tpl_val" && n == 1 && trusted(c) {
 		t := args[0].ty

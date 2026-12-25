@@ -1,0 +1,26 @@
+// A device: what other programs may call.
+//   lychee build --target esp32c3 examples/chip/wire.lych        lychee run examples/wire/pc.lych runs it in the simulator
+
+import "std/chip"
+import "std/wire"
+import "../wire/device.lych"
+
+fn light(pin int, on bool) ! {
+	if pin > 10 { fail "no light on pin ${pin}" }
+	pin_out(pin)
+	pin_set(pin, on)
+}
+
+// A reading every `ms` milliseconds, to whoever asked.
+fn watch(ms int, count int, out fn(Reading) !) ! {
+	pin_in(9, true)
+	for i in 0..count {
+		out(Reading{at: time_ms(), celsius: 20.0 + float(i) / 4, pressed: !pin_get(9)})?
+		sleep(ms)
+	}
+}
+
+fn main() ! {
+	println("device ready")
+	wire_answer(Device{name: () => "lychee-c3", light: light, watch: watch})?
+}
