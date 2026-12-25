@@ -106,7 +106,7 @@ fn streams(ws Ws, n int) {
 	big := repeat("a", MB)
 	for id in 1..n + 1 {
 		ws_send_binary(ws, "\x01${size(id)}\x01\0") catch e { return }
-		ws_send_binary(ws, "\x02${size(id)}\0${size(MB)}${big}") catch e { return }
+		ws_send_binary(ws, "\x02${size(id)}\0\0${size(MB)}${big}") catch e { return }
 	}
 }
 
@@ -279,12 +279,12 @@ test "the window of a stream" {
 	// Somebody who goes on when the function takes no more is cut off, also after he was given room once.
 	ws := stranger(s)?
 	ws_send_binary(ws, "\x01\x01\x05\0${size(20)}")?
-	for i in 0..10 { ws_send_binary(ws, "\x02\x01\x01${size(5000)}${repeat("q", 5000)}")? }
+	for i in 0..10 { ws_send_binary(ws, "\x02\x01\x01${size(i)}${size(5000)}${repeat("q", 5000)}")? }
 	assert starts_with(ws_read(ws)?, "\x05\x01\x01")
-	for i in 0..60 { ws_send_binary(ws, "\x02\x01\x01${size(5000)}${repeat("q", 5000)}") catch e { break } }
+	for i in 10..70 { ws_send_binary(ws, "\x02\x01\x01${size(i)}${size(5000)}${repeat("q", 5000)}") catch e { break } }
 	why := ""
 	while why == "" { ws_read(ws) catch e { why = e } }
-	assert contains(why, "1002")
+	assert contains(why, "1002") && !contains(why, "follow")
 	assert api.text(3)? == "ttt"
 	proc_stop(s.p.proc, 0)
 	wait_end(s)

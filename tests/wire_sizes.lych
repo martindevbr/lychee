@@ -1,0 +1,157 @@
+// Every kind of call and stream of std/wire at the sizes where something changes, over TCP, over TLS and over lines.
+//   lychee test tests/wire_sizes.lych
+
+import "std/fs"
+import "std/http"
+import "std/net"
+import "std/proc"
+import "std/wire"
+
+const CERT = "-----BEGIN CERTIFICATE-----
+MIIBqjCCAVGgAwIBAgIUI1nCy4ZYgLRwLCqFiEMdbg/aZrYwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIyMTIzNDAxNVoYDzIxMjYxMTI3
+MjM0MDE1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9NLfujWN5SPT+Q7CJRJ83aNt9C
+HOfaP+Mei8rkT7rjwzp1S6suRvzjisDzo38wfTAdBgNVHQ4EFgQUrMwVnwzqd6db
+/XrNaVvj8E5o5z0wHwYDVR0jBBgwFoAUrMwVnwzqd6db/XrNaVvj8E5o5z0wDwYD
+VR0TAQH/BAUwAwEB/zAqBgNVHREEIzAhgglsb2NhbGhvc3SCDiouZXhhbXBsZS50
+ZXN0hwR/AAABMAoGCCqGSM49BAMCA0cAMEQCIDR/p4iZI7hLzJNHqYrXBM3RrBjV
+YD1W++Yr94f6ZsimAiB3Ktk9kE2yNjqyCHGMjtBYVAhRKQ34DLyRVdq8sBNzOQ==
+-----END CERTIFICATE-----"
+
+const KEY = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg7iSmQs64JNsmmPsM
+IdC7sE56m6hLm2f6/PiRa9I5a4+hRANCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9N
+LfujWN5SPT+Q7CJRJ83aNt9CHOfaP+Mei8rkT7rjwzp1S6suRvzjisDz
+-----END PRIVATE KEY-----"
+
+struct Api {
+	echo fn(str) !str
+	down fn(int, int, fn(str) !) !
+	both fn(int, chan str, fn(str) !) !int
+}
+
+// Without channels, for the side with one thread.
+struct Small {
+	echo fn(str) !str
+	down fn(int, int, fn(str) !) !
+}
+
+fn down(n int, size int, out fn(str) !) ! {
+	for i in 0..n { out(text(size, i))? }
+}
+
+// Gives each text back; `every` of them more than once each time.
+fn both(every int, texts chan str, out fn(str) !) !int {
+	n := 0
+	for s in texts {
+		for _ in 0..every { out(s)? }
+		n += len(s)
+	}
+	return n
+}
+
+fn text(size int, i int) str { return repeat(chr(97 + i % 26), size) }
+
+// The checking mode keeps all that a program gave back.
+fn checked() bool { return env("LYCHEE_INTERP") != none }
+
+test "child process" {
+	if len(args()) == 0 { return }
+	wire_answer(Small{echo: s => s, down: down})?
+	exit(0)
+}
+
+fn sizes(most int) []int {
+	if checked() { return [0, 1, 65535, 65537] }
+	return filter([0, 1, 65535, 65536, 65537, 1048576, most], n => n <= most)
+}
+
+// What a message has beside its text: kind, call, function or parameter, limit or number, and the length.
+const BESIDE = 24
+
+fn stays(what str, n int, ok bool) {
+	if !ok { println("${what} of ${n} bytes") }
+	assert ok
+}
+
+fn calls(w Wire, echo fn(str) !str, down2 fn(int, int, fn(str) !) !, most int) ! {
+	for n in sizes(most - BESIDE) {
+		stays("a call", n, echo(text(n, 1))? == text(n, 1))
+		for count in [1, 5] {
+			got := [0]
+			down2(count, n, s => {
+				stays("a value", n, s == text(n, got[0]))
+				got[0] += 1
+			})?
+			stays("a stream", n, got[0] == count)
+		}
+	}
+	// Small ones between large ones: what was used for both is given back at once.
+	got := [0]
+	for size in [100, 32000, 200000, 7] { down2(20, min(size, most / 2), _s => { got[0] += 1 })? }
+	assert got[0] == 80
+	// One too many: that call fails, and nothing else.
+	assert contains(error_of(echo(text(most + 1, 0))) or "", "bytes")
+	assert contains(error_of(down2(1, most + 1, _s => { })) or "", "bytes")
+	assert echo("still there")? == "still there"
+	assert w.limit > 0
+}
+
+fn feed(c chan str, n int, size int) {
+	for i in 0..n { send(c, text(size, i)) }
+	close(c)
+}
+
+fn whole(address str) ! {
+	w := wire_connect(address)?
+	api := wire_use[Api](w)?
+	calls(w, api.echo, api.down, WIRE_MAX)?
+	for n in sizes(WIRE_MAX - BESIDE) {
+		for every in [0, 1, 3] {
+			count := 4
+			c := make(chan str)
+			spawn(feed, c, count, n)
+			got := [0]
+			sum := api.both(every, c, s => {
+				stays("a value", n, s == text(n, got[0] / every))
+				got[0] += 1
+			})?
+			stays("a stream both ways", n, sum == count * n && got[0] == every * count)
+		}
+	}
+	// One too many from a channel.
+	c := make(chan str)
+	spawn(feed, c, 1, WIRE_MAX + 1)
+	assert contains(error_of(api.both(1, c, _s => { })) or "", "bytes")
+	assert api.echo("still there")? == "still there"
+	wire_close(w)
+}
+
+fn served() !int {
+	server := http_open("127.0.0.1", 0)?
+	spawn((s int) => { wire_serve(s, Api{echo: s => s, down: down, both: both}) catch e { eprintln(e) } }, server)
+	return http_port_of(server)
+}
+
+test "over TCP" { whole("ws://127.0.0.1:${served()?}/")? }
+
+test "over lines" {
+	p := proc_open([exe_path(), "answer"], RunOptions{lines: true})?
+	w := wire_line(p.out, p.input, _s => { })
+	api := wire_use[Small](w)?
+	calls(w, api.echo, api.down, 262136)?
+	close(p.input)
+	for _ in p.out { }
+}
+
+test "over TLS" {
+	dir := "wire-sizes-${random(1000000000)}"
+	make_dir(dir)?
+	write_file("${dir}/a.pem", CERT)?
+	write_file("${dir}/a.key", KEY)?
+	http_tls("${dir}/a.pem", "${dir}/a.key")?
+	net_trust("localhost", CERT)?
+	whole("wss://localhost:${served()?}/")?
+	delete_tree(dir)?
+}

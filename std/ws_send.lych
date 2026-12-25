@@ -52,7 +52,8 @@ fn __ws_put(core int, f int, closing bool, own bool) bool {
 	node := __salloc(16)
 	__os_lock(core)
 	ok := __ld(core + 64) == 0
-	if ok && !own && __ld(core + 88) > __WS_QUEUE {
+	// With an account (std/ws_held) what waits is limited there, and a small message may follow a very large one.
+	if ok && !own && __ld(core + 88) > __WS_QUEUE && __ld(core + 144) == 0 {
 		__ws_kill(core)
 		ok = false
 	}

@@ -19,6 +19,8 @@ const __WIRE_MORES = 256
 const __WIRE_ANY = 4096
 // The same for a byte of a value on its way through a channel.
 const __WIRE_AGAIN = 3
+// Values of a stream that wait for the function.
+const __WIRE_AHEAD = 16
 const __WIRE_THREAD = 131072
 // Threads for the calls of one connection of wire_accept.
 const __WIRE_FEW = 8
@@ -66,6 +68,8 @@ struct __WireMore {
 	left map[int]int
 	given chan int
 	held int
+	// values and ends that came
+	got int
 }
 
 // ---- offering ----
@@ -225,7 +229,7 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 		n := __wire_get_size(r)?
 		if slot < 0 || slot > 1023 || n < 0 { fail "a wrong number" }
 		if !__chan_room(__addr(s.room), 0) { fail "room given again and again" }
-		send(s.room, slot << 40 | min(n, __WIRE_WINDOW))
+		send(s.room, slot << 40 | min(n, __WIRE_ROOM))
 		return
 	}
 	why := __ld(account + 24)
@@ -236,6 +240,8 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 		__wire_drop(s)
 		return
 	}
+	if __wire_get_size(r)? != s.got { fail "values that do not follow each other" }
+	s.got += 1
 	raw := s.raws[slot] or return
 	if kind == __WIRE_END {
 		delete(s.raws, slot)
@@ -246,7 +252,7 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 	// Who sends more than there is room for does not keep to the protocol.
 	while s.left[slot] <= 0 {
 		g := recv(s.given, 0) or fail "more values than there is room for"
-		s.left[g >> 40] += g & 0xffffffffff
+		s.left[g >> 40] += g & __WIRE_ROOM
 	}
 	s.left[slot] -= len(m) + __WIRE_EACH
 	__held_message_end(__ld(s.held + 16))
@@ -256,6 +262,11 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 		return
 	}
 	send(raw, m)
+	if select(s.over, 0) == 0 {
+		// It ended just now, and its thread may have looked before this value was there.
+		delete(open, id)
+		__wire_drop(s)
+	}
 }
 
 fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQuick, account int, id int, r __WireIn) ! {
@@ -286,6 +297,7 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 		}
 		job.held = held
 		__xadd(held, 1)
+		__held_user(held)
 		s := __WireMore{held: held, ws: ws, room: make(chan int, __WIRE_MORES), raws: {}, over: make(chan int), left: {}, given: make(chan int)}
 		for k in 0..len(f.ways) {
 			// Every message costs a caller __WIRE_EACH of his window at least.
@@ -371,6 +383,11 @@ fn __wire_work[T](job __WireJob) {
 	if s := job.more {
 		__wire_out(job.ws, answer) catch e { }
 		close(s.over)
+		// The caller may say nothing for hours: what is left is given back now, not with his next message.
+		for slot, raw in s.raws {
+			while select(raw, 0) == 0 { recv(raw) or break }
+		}
+		__held_user_end(held)
 	} else {
 		// This thread is needed for others: it does not wait until the caller takes his answers.
 		if len(answer) > __WIRE_ANY {
@@ -399,13 +416,15 @@ fn __wire_out(ws Ws, m str) ! {
 // The channel that a function reads. A thread fills it, which gives the caller room as the function goes on.
 fn __wire_inlet[E](c __WireCall, slot int) !chan E {
 	s := c.more or fail "wire: a channel needs threads"
-	to := make(chan E, 16)
+	to := make(chan E, __WIRE_AHEAD)
 	__xadd(s.held, 1)
+	__held_user(s.held)
 	spawn((s2 __WireMore, raw chan str, to2 chan E, id int, k int) => __wire_pump(s2, raw, to2, id, k), s, s.raws[slot], to, c.id, slot)
 	return to
 }
 
 fn __wire_item_of[E](r __WireIn) !E {
+	__wire_get_size(r)?
 	__wire_get_size(r)?
 	__wire_get_size(r)?
 	v := __wire_dec[E](r)?
@@ -419,7 +438,11 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 	// What each value took that the function has not done with: those in the channel, and the one before them.
 	took := make([]int, 0)
 	while select(s.over, raw) == 1 {
-		m := recv(raw) or break
+		// The call may end between the two, which takes the value away.
+		m := recv(raw, 50) catch e {
+			if e == "timeout" { continue }
+			break
+		}
 		size := len(m)
 		// Of the copies that it took to come here one is left.
 		__held_call(held, -size * (__WIRE_TWICE - 1)) catch e { }
@@ -432,16 +455,14 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 		m = ""
 		__held_call(held, -size - __WIRE_EACH) catch e { }
 		// Large ones wait here one by one.
-		while r.most > 65536 && len(took) > 1 && select(s.over, 0) < 0 {
-			sleep(1)
-			__wire_took(held, took, __chan_waits(to))
-		}
+		while r.most > 65536 && select(s.over, 0) < 0 && !__chan_empty(to, 100) { }
+		__wire_took(held, took, __chan_waits(to))
 		while !__chan_room(__addr(to), 100) && select(s.over, 0) < 0 { }
 		if !__chan_room(__addr(to), 0) { break }
 		send(to, v)
 		append(took, (r.most - 1) * __WIRE_AGAIN)
 		// The next large one may come when this one has been taken.
-		while size > __WIRE_WINDOW && __chan_waits(to) > 0 && select(s.over, 0) < 0 { sleep(1) }
+		while size > __WIRE_WINDOW && select(s.over, 0) < 0 && !__chan_empty(to, 100) { }
 		__wire_took(held, took, __chan_waits(to))
 		used += size + __WIRE_EACH
 		if used >= __WIRE_WINDOW / 2 {
@@ -451,7 +472,17 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 		}
 	}
 	close(to)
+	__held_user_end(held)
 	__held_call_drop(held)
+}
+
+// Waits up to ms until everything in a channel has been taken. For the only thread that sends to it.
+fn __chan_empty[E](c chan E, ms int) bool {
+	core := __ld(__addr(c))
+	__set_shared(core + 56, 1)
+	r := __chan_room(__addr(c), ms)
+	__set_shared(core + 56, __WIRE_AHEAD)
+	return r
 }
 
 // How many values wait in a channel.
@@ -459,7 +490,13 @@ fn __chan_waits[E](c chan E) int { return __get_shared(__ld(__addr(c)) + 64) }
 
 fn __wire_took(held int, took []int, waiting int) {
 	while len(took) > waiting + 1 {
-		__held_call(held, -took[0]) catch e { }
+		__held_call(held, -abs(took[0])) catch e { }
 		remove(took, 0)
+	}
+	// The function has the first one now, so its copy in the channel is gone. Below 0 is what was counted so already.
+	if len(took) > waiting && took[0] > 0 {
+		one := took[0] / __WIRE_AGAIN
+		__held_call(held, one - took[0]) catch e { }
+		took[0] = -one
 	}
 }

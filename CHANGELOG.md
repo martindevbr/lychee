@@ -6,7 +6,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
-- `std/wire`: functions of another program (a server, a page, a chip) are called like one's own, with their types checked, streams both ways, cancelling and time limits. The format is in docs/WIRE.md. `wire_max_conn` and `wire_max_all` limit what the calls of one connection and of all may hold.
+- `std/wire`: functions of another program (a server, a page, a chip) are called like one's own, with their types checked, streams both ways, cancelling and time limits. The format is in docs/WIRE.md. `wire_max_conn` and `wire_max_all` limit what the calls of one connection and of all may hold. Over a line (a chip) the values are numbered, so a lost one fails the call, and `w.silence` limits how long a stream may say nothing.
 - `lychee wire release` keeps the types of an interface, and a build reports E054 when released programs would no longer fit. `lychee wire read` shows recorded calls.
 - The simulator of the chips shows an answer before it waits for the next line.
 - `lychee context NAME` prints what a change of a function or type needs: its source, types, signatures, users and tests, cut at `--tokens`.

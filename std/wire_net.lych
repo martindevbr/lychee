@@ -7,7 +7,10 @@ import "std/ws"
 fn wire_connect(url str) !Wire {
 	ws := ws_connect(url)?
 	ws.max = WIRE_MAX + 64
-	return __wire_new(fn(m str) ! { ws_send_binary(ws, m)? }, fn(ms int) !str {
+	return __wire_new(fn(m str) ! {
+		// Once another thread reads (a channel in use), it sends too, and std/ws ends a connection where too much waits.
+		if __ws_is_mine(__ws_core(ws)) { ws_send_binary(ws, m)? } else { __wire_out(ws, m)? }
+	}, fn(ms int) !str {
 		if ms == 0 { ms = 1 }
 		ws.timeout = max(ms, 0)
 		return ws_read(ws) catch e {

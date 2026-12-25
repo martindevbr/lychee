@@ -1,0 +1,323 @@
+// std/wire when something goes wrong: lines that are damaged on their way, a side that falls silent, calls that are
+// cancelled, connections that end.
+//   lychee test tests/wire_lost.lych
+
+import "std/http"
+import "std/net"
+import "std/proc"
+import "std/wire"
+import "std/ws"
+
+struct Dev {
+	inc fn(int) !int
+	count fn(int, fn(int) !) !
+	slow fn(int) !int
+}
+
+struct Api {
+	inc fn(int) !int
+	count fn(int, fn(int) !) !
+	take fn(chan int) !int
+}
+
+fn count(n int, out fn(int) !) ! {
+	for i in 0..n { out(i)? }
+}
+
+fn slow(ms int) !int {
+	sleep(ms)
+	return ms
+}
+
+fn take(c chan int) !int {
+	n := 0
+	for _ in c { n += 1 }
+	return n
+}
+
+test "child process" {
+	if len(args()) == 0 { return }
+	wire_answer(Dev{inc: n => n + 1, count: count, slow: slow})?
+	exit(0)
+}
+
+// Passes lines on, but damages number `bad`, counted from 1 and without what is no message.
+fn relay(from chan str, to chan str, bad int) {
+	n := 0
+	for l in from {
+		if find(l, "\x02") >= 0 { n += 1 }
+		if n == bad { l = "${l[..len(l) - 1]}~${l[len(l) - 1..]}" }
+		send(to, l)
+	}
+	close(to)
+}
+
+struct Child { p ProcOpen  w Wire  api Dev }
+
+// With the answer number `down` damaged, and the line to the device number `up`; 0 for none.
+fn child(down int, up int) !Child {
+	p := proc_open([exe_path(), "answer"], RunOptions{lines: true})?
+	lines := make(chan str)
+	spawn(relay, p.out, lines, down)
+	out := make(chan str)
+	spawn(relay, out, p.input, up)
+	w := wire_line(lines, out, _s => { })
+	return Child{p: p, w: w, api: wire_use[Dev](w)?}
+}
+
+fn over(c Child) {
+	proc_stop(c.p.proc, 0)
+	for _ in c.p.out { }
+}
+
+fn long() int {
+	if env("LYCHEE_INTERP") != none { return 20000 }
+	return 4000
+}
+
+// The greeting is line 1, the values are 2 to 101, and the end is 102.
+test "a damaged line of a stream is no good end" {
+	for bad in [2, 50, 101] {
+		c := child(bad, 0)?
+		got := [0]
+		e := error_of(c.api.count(100, _i => { got[0] += 1 })) or "a good end"
+		assert e == "wire: a value of a stream was lost on the way" && got[0] == bad - 2
+		assert c.api.inc(4)? == 5
+		over(c)
+	}
+}
+
+test "a stream that falls silent" {
+	c := child(102, 0)?
+	c.w.silence = long() / 4
+	from := time_ms()
+	e := error_of(c.api.count(100, _i => { })) or "a good end"
+	assert e == "wire: nothing came for a stream within ${c.w.silence} ms" && time_ms() - from < long() * 3
+	assert c.api.inc(4)? == 5
+	over(c)
+	// The call itself, the room that is given back (the line after greeting and call), and the end of the call.
+	for bad in [2, 3] {
+		x := child(0, bad)?
+		x.w.silence = long() / 4
+		assert starts_with(error_of(x.api.count(20000, _i => { })) or "", "wire: nothing came")
+		assert x.api.inc(4)? == 5
+		n := [0]
+		x.api.count(5000, _i => { n[0] += 1 })?
+		assert n[0] == 5000
+		over(x)
+	}
+	// A damaged cancel is told again with the next call, or the device would wait in the old one for ever.
+	y := child(0, 3)?
+	assert error_of(y.api.count(20000, fn(i int) ! { if i == 5 { fail "enough" } })) == "enough"
+	for i in 0..3 { assert y.api.inc(i)? == i + 1 }
+	over(y)
+}
+
+test "a device that takes its time is not silent" {
+	c := child(0, 0)?
+	c.w.silence = 100
+	c.w.limit = 60000
+	assert c.api.slow(1000)? == 1000
+	// The own function takes its time.
+	c.w.silence = 1000
+	n := [0]
+	c.api.count(3, _i => {
+		n[0] += 1
+		sleep(1100)
+	})?
+	assert n[0] == 3
+	over(c)
+}
+
+test "w.cancel over lines" {
+	c := child(0, 0)?
+	c.w.limit = long() * 4
+	stop := make(chan int)
+	c.w.cancel = stop
+	from := time_ms()
+	assert c.api.inc(6)? == 7
+	n := [0]
+	c.api.count(20000, _i => { n[0] += 1 })?
+	assert n[0] == 20000 && time_ms() - from < long() * 3
+	spawn((s chan int) => {
+		sleep(200)
+		send(s, 1)
+	}, stop)
+	from = time_ms()
+	assert error_of(c.api.slow(long())) == "wire: cancelled"
+	assert time_ms() - from < long()
+	over(c)
+}
+
+fn served() !int {
+	server := http_open("127.0.0.1", 0)?
+	spawn((s int) => { wire_serve(s, Api{inc: n => n + 1, count: count, take: take}) catch e { eprintln(e) } }, server)
+	return http_port_of(server)
+}
+
+test "cancelling in a call inside of a stream" {
+	w := wire_connect("ws://127.0.0.1:${served()?}/")?
+	api := wire_use[Api](w)?
+	inner := [0]
+	outer := [0]
+	e := error_of(api.count(500, fn(_i int) ! {
+		outer[0] += 1
+		// The values of the outer stream arrive while this one runs.
+		api.count(300, k => {
+			inner[0] += 1
+			if k == 299 { wire_cancel(w) }
+		}) catch why { assert why == "wire: cancelled" }
+	}))
+	assert e == "wire: cancelled" && outer[0] == 1 && inner[0] == 300
+	assert api.inc(1)? == 2
+}
+
+test "cancelling when the connection has ended" {
+	port := served()?
+	for how in 0..2 {
+		w := wire_connect("ws://127.0.0.1:${port}/")?
+		api := wire_use[Api](w)?
+		c := make(chan int)
+		for i in 0..10 { send(c, i) }
+		close(c)
+		assert api.take(c)? == 10
+		if how == 0 { wire_close(w) } else { w.stop() }
+		sleep(300)
+		for _ in 0..3 { wire_cancel(w) }
+		assert error_of(api.inc(1)) != none
+		wire_cancel(w)
+	}
+	// Used up cancels do not disturb a connection.
+	w := wire_connect("ws://127.0.0.1:${port}/")?
+	api := wire_use[Api](w)?
+	w.cancel = make(chan int)
+	for i in 0..5 {
+		wire_cancel(w)
+		assert api.inc(i)? == i + 1
+	}
+}
+
+// A number that does not follow, and one that is far too large.
+test "a caller that counts wrongly is cut off" {
+	port := served()?
+	for item in ["\x02\x01\x00\x01\x02", "\x02\x01\x00\xff\xff\xff\xff\xff\xff\xff\xff\xff\x01\x02", "\x03\x01\x00\x03"] {
+		ws := ws_connect("ws://127.0.0.1:${port}/")?
+		ws_send_binary(ws, "LW\x01\0\0\0\0\0\0\0\0")?
+		ws_read(ws)?
+		ws_send_binary(ws, "\x01\x01\x02\0")?
+		ws_send_binary(ws, item)?
+		why := ""
+		while why == "" { ws_read(ws) catch e { why = e } }
+		assert contains(why, "1002")
+	}
+}
+
+// ---- a connection that falls silent and does not close ----
+
+struct Flow {
+	forever fn(fn(int) !) !
+	inc fn(int) !int
+}
+
+// Passes on what comes until `after` bytes have gone to the caller; then it only keeps both sides open.
+fn freezer(l NetListener, port int, after int) {
+	near := net_accept(l) or return
+	far := net_connect("127.0.0.1", port) or return
+	n := 0
+	while n < after {
+		for way in 0..2 {
+			from := [near, far][way]
+			if !(net_wait(from, 5) or return) { continue }
+			s := net_read_some(from) or return
+			if s == "" { return }
+			net_write([far, near][way], s) or return
+			if way == 1 { n += len(s) }
+		}
+	}
+	sleep(200000)
+}
+
+// Runs f with a connection that freezes, and gives what ends the function over there.
+fn frozen(f fn(Wire, Flow) !) !chan str {
+	server := http_open("127.0.0.1", 0)?
+	ended := make(chan str)
+	spawn((s int, told chan str) => {
+		wire_serve(s, Flow{forever: fn(out fn(int) !) ! {
+			i := 0
+			while true {
+				out(i) catch e {
+					send(told, e)
+					return
+				}
+				i += 1
+			}
+		}, inc: n => n + 1}) catch e { eprintln(e) }
+	}, server, ended)
+	l := net_listen(0)?
+	port := net_port(l)
+	spawn(freezer, l, http_port_of(server), 300000)
+	w := wire_connect("ws://127.0.0.1:${port}/")?
+	f(w, wire_use[Flow](w)?)?
+	return ended
+}
+
+test "a WebSocket that falls silent" {
+	frozen((w, api) => {
+		w.silence = 1000
+		from := time_ms()
+		e := error_of(api.forever(_i => { })) or "a good end"
+		assert e == "wire: nothing came for a stream within 1000 ms" && time_ms() - from < long() * 5
+		w.limit = 500
+		assert error_of(api.inc(1)) == "wire: no answer within 500 ms"
+	})?
+}
+
+// Takes more than a minute: WIRE_SLOW=1
+test "a WebSocket that falls silent, without a limit" {
+	if env("WIRE_SLOW") == none { return }
+	for listens in [false, true] {
+		from := time_ms()
+		ended := frozen((w, api) => {
+			if listens { w.cancel = make(chan int) }
+			e := error_of(api.forever(_i => { })) or "a good end"
+			println(e, "after", time_ms() - from, "ms")
+			assert starts_with(e, "wire: the connection is over") && time_ms() - from < 100000
+		})?
+		// The server lets go of the function too.
+		println(recv(ended, 100000)?, "after", time_ms() - from, "ms")
+	}
+}
+
+// ---- values deep inside each other ----
+
+struct Node { next ?Node }
+
+struct Noted { next ?Noted  note ?str }
+
+struct Nodes { echo fn(Node) !Node }
+
+struct NewNodes { echo fn(Noted) !Noted }
+
+fn node(n int) Node {
+	x := Node{}
+	for _ in 0..n { x = Node{next: x} }
+	return x
+}
+
+fn noted(n int) Noted {
+	x := Noted{}
+	for _ in 0..n { x = Noted{next: x} }
+	return x
+}
+
+test "64 deep, in one version and between two" {
+	server := http_open("127.0.0.1", 0)?
+	spawn((s int) => { wire_serve(s, Nodes{echo: x => x}) catch e { eprintln(e) } }, server)
+	url := "ws://127.0.0.1:${http_port_of(server)}/"
+	same := wire_use[Nodes](wire_connect(url)?)?
+	other := wire_use[NewNodes](wire_connect(url)?)?
+	assert same.echo(node(64))? == node(64)
+	assert other.echo(noted(64))? == noted(64)
+	assert error_of(same.echo(node(65))) == "wire: values too deep inside each other"
+	assert error_of(other.echo(noted(65))) == "wire: values too deep inside each other"
+}

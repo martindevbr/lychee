@@ -46,6 +46,7 @@ wire_encode(v) str                   a value as bytes, and back
 wire_decode[T](data) !T
 
 w.limit = 5000                       ms for each call without streams; 30000 at first, 0 for ever
+w.silence = 60000                    ms that may pass in a call with streams with nothing coming; 30000 over lines, else 0
 w.cancel = make(chan int)            a number sent to it by another thread stops the calls under way
 ```
 
@@ -53,7 +54,9 @@ w.cancel = make(chan int)            a number sent to it by another thread stops
 
 A struct whose fields are functions that can fail. Parameters and results are any types that `json_encode` takes: numbers, texts, lists, maps, optionals, structs, enums. A field `more ?fn() !` is a function that a side may leave out: `if f := api.more { f()? }`.
 
-**A stream to the caller** is a parameter that is a function: `out(x)?` in the function calls the one that the caller gave. It waits while the caller is behind, and fails once he has gone. The caller ends the stream by failing: the call then fails with that error. **A stream from the caller** is a channel, which he closes at the end. Either has room for 64 KB on the way.
+**A stream to the caller** is a parameter that is a function: `out(x)?` in the function calls the one that the caller gave. It waits while the caller is behind, and fails once he has gone. The caller ends the stream by failing: the call then fails with that error. **A stream from the caller** is a channel, which he closes at the end. Either has room for 64 KB on the way, and a value larger than that goes alone. No value is lost silently: over a serial line, where one can be, the call fails with `wire: a value of a stream was lost on the way`.
+
+**Silence.** A call without streams has `w.limit`. One with streams may take as long as it likes, but over lines it fails when nothing came for 30 seconds, since the message that would have ended it may have been lost; set `w.silence` higher, or to 0, for a device that is slower than that. The time that your own functions take, and that a channel of yours is empty, does not count. Over a WebSocket a program that has gone is noticed within about 90 seconds without it.
 
 A call fails with the error of the function, or with one that begins with `wire: `: no answer in time, the connection is over, a runtime error over there (its text and place go to the error output of that program only).
 
@@ -106,7 +109,7 @@ wire_max_conn(64 * 1048576)       // 128 MB without it
 wire_max_all(1024 * 1048576)      // 256 MB without it; both before the server starts
 ```
 
-- **What counts:** messages, also those that are still coming in, the values in them, what waits in streams, the threads of streams, and answers that the caller has not taken. A message counts four times until it is read, because it is copied on its way to another thread, so one connection has room for one call of 16 MB at a time, or for many small ones.
+- **What counts:** messages, also those that are still coming in, the values in them, what waits in streams, the threads of streams, and answers that the caller has not taken. A message counts four times until it is read, because it is copied on its way to another thread, so one connection has room for one call of 16 MB at a time, or for many small ones. A call that has ended counts no more, but for 1 KB of one with streams, until the next message of its connection.
 - **Beyond it** the call fails, for the caller too, with `wire: the calls under way of this connection need more than ... bytes (wire_max_conn)` or `wire: the server has too many calls under way; try again later (wire_max_all)`. Its connection and all others go on, and calls that hold less than 16 KB are answered in any case.
 - **What does not count:** what your functions make themselves. A function that gives 16 MB for a small question can run 32 times at once (8 for each connection with `wire_accept`).
 
@@ -143,4 +146,4 @@ The same three routes and a terminal, both sides, without the types and the work
 
 So small calls and streams are no faster than before; large ones are, mostly because a text is copied and not read letter by letter. The bytes on the way are without the headers of HTTP, 185 more for a small call there.
 
-On the ESP32-C3 the example takes 39,904 bytes of flash, 3,700 more than the same device with commands as words that it takes apart itself and 15,300 fewer than with lines of JSON, and in the simulator 1,608 bytes for globals and heap and 544 of stack.
+On the ESP32-C3 the example takes 39,504 bytes of flash, 3,300 more than the same device with commands as words that it takes apart itself and 15,700 fewer than with lines of JSON, and in the simulator 1,608 bytes for globals and heap and 544 of stack.

@@ -295,7 +295,8 @@ fn __wire_func(f __WireFit, w __WireTy, r __WireTy, place str) {
 	beside := "keep `${place}` as it was and add a function with another name"
 	if m > n { __wire_bad(f, place, "it takes ${n} of the ${m} values that it is called with", beside) }
 	for i in m..max(n, m) {
-		if w.of[i].k != __WIRE_OPT { __wire_bad(f, "${place}, parameter ${i + 1}", "programs with the other version do not give this value", "make it `?${__wire_text(w.of[i])}`, which is none for them, or ${beside}") }
+		if w.of[i].k == __WIRE_OPT { continue }
+		if f.news { __wire_bad(f, "${place}, parameter ${i + 1}", "programs with the other version take a value here, and this one gives none", "give it the parameter `${__wire_text(w.of[i])}` again; for one without it add a function with another name and a `?` before its type, which they do not have") } else { __wire_bad(f, "${place}, parameter ${i + 1}", "programs with the other version do not give this value", "make it `?${__wire_text(w.of[i])}`, which is none for them, or ${beside}") }
 	}
 	a := w.of[n]
 	b := r.of[m]
@@ -371,8 +372,12 @@ fn __wire_spare(d __WireDef) int {
 // Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and
 // shown. This is the slow way, without functions made for each type: for programs of different versions.
 
-// More than the readers made for each type allow (64), which have the last word.
-const __WIRE_MAX_DEPTH = 200
+// Lists, maps, optionals and enums inside each other, counted as by the readers made for each type (std/wire_bytes).
+const __WIRE_MAX_DEPTH = 64
+// A depth counts those in steps of __WIRE_INSIDE, and structs in steps of 1: types that another program describes may have
+// a struct that is in itself, which no byte ends.
+const __WIRE_INSIDE = 65536
+const __WIRE_MAX_STRUCTS = 1000
 
 struct __WireBytes { data str  at int }
 
@@ -425,7 +430,7 @@ fn __wire_take(b __WireBytes, n int) !str {
 }
 
 fn __wire_deep(depth int) ! {
-	if depth > __WIRE_MAX_DEPTH { fail "values too deep inside each other" }
+	if depth / __WIRE_INSIDE > __WIRE_MAX_DEPTH || depth % __WIRE_INSIDE > __WIRE_MAX_STRUCTS { fail "values too deep inside each other" }
 }
 
 fn __wire_variant(b __WireBytes, d __WireDef) !int {
@@ -434,33 +439,51 @@ fn __wire_variant(b __WireBytes, d __WireDef) !int {
 	return i
 }
 
+// What stands for a struct without fields.
+fn __wire_empty(b __WireBytes) ! {
+	if __wire_take(b, 1)?[0] != 0 { fail "a struct without fields that is not 0" }
+}
+
 fn __wire_skip(s __WireShape, t __WireTy, b __WireBytes, depth int) ! {
-	__wire_deep(depth)?
 	match t.k {
 		'i' { __wire_size(b)? }
 		'f' { __wire_take(b, 8)? }
 		'b' { __wire_flag(b)? }
 		'y' { __wire_take(b, 1)? }
 		's' { __wire_take(b, __wire_count(b)?)? }
-		'o' { if __wire_flag(b)? { __wire_skip(s, t.of[0], b, depth + 1)? } }
+		'o' {
+			if __wire_flag(b)? {
+				__wire_deep(depth + __WIRE_INSIDE)?
+				__wire_skip(s, t.of[0], b, depth + __WIRE_INSIDE)?
+			}
+		}
 		'l' | 'm' | 'n' {
 			n := __wire_count(b)?
 			if t.of[0].k == __WIRE_BYTE && t.k == __WIRE_LIST {
 				__wire_take(b, n)?
 				return
 			}
+			__wire_deep(depth + __WIRE_INSIDE)?
 			for i in 0..n {
 				if t.k == __WIRE_MAP { __wire_take(b, __wire_count(b)?)? }
 				if t.k == __WIRE_IMAP { __wire_size(b)? }
-				__wire_skip(s, t.of[0], b, depth + 1)?
+				__wire_skip(s, t.of[0], b, depth + __WIRE_INSIDE)?
 			}
 		}
 		'S' {
 			d := s.defs[t.name]
 			ts := d.tys
-			if d.en { ts = [d.tys[__wire_variant(b, d)?]] } else if len(ts) == 0 { __wire_take(b, 1)? }
+			if d.en {
+				ts = [d.tys[__wire_variant(b, d)?]]
+				if len(ts[0]) > 0 { depth += __WIRE_INSIDE }
+				__wire_deep(depth)?
+			} else {
+				if len(ts) == 0 { __wire_empty(b)? }
+				depth += 1
+				__wire_deep(depth)?
+			}
 			for u in ts {
-				for v in u { __wire_skip(s, v, b, depth + 1)? }
+				for v in u { __wire_skip(s, v, b, depth)? }
 			}
 		}
 		else { fail "a function is no value" }
@@ -469,7 +492,6 @@ fn __wire_skip(s __WireShape, t __WireTy, b __WireBytes, depth int) ! {
 
 // Reads a value of type w of the writer from b and writes it to out as type r of the reader. The types fit.
 fn __wire_turn(ws __WireShape, w __WireTy, rs __WireShape, r __WireTy, b __WireBytes, out []byte, depth int) ! {
-	__wire_deep(depth)?
 	if r.k == __WIRE_OPT {
 		if w.k == __WIRE_OPT {
 			some := __wire_flag(b)?
@@ -478,10 +500,12 @@ fn __wire_turn(ws __WireShape, w __WireTy, rs __WireShape, r __WireTy, b __WireB
 				return
 			}
 			append(out, 1)
-			__wire_turn(ws, w.of[0], rs, r.of[0], b, out, depth + 1)?
+			__wire_deep(depth + __WIRE_INSIDE)?
+			__wire_turn(ws, w.of[0], rs, r.of[0], b, out, depth + __WIRE_INSIDE)?
 		} else {
 			append(out, 1)
-			__wire_turn(ws, w, rs, r.of[0], b, out, depth + 1)?
+			__wire_deep(depth + __WIRE_INSIDE)?
+			__wire_turn(ws, w, rs, r.of[0], b, out, depth + __WIRE_INSIDE)?
 		}
 		return
 	}
@@ -503,12 +527,13 @@ fn __wire_turn(ws __WireShape, w __WireTy, rs __WireShape, r __WireTy, b __WireB
 		if w.k != __WIRE_LIST || w.of[0].k != __WIRE_BYTE || r.of[0].k != __WIRE_BYTE {
 			n := __wire_count(b)?
 			__wire_put_size(out, n)
+			__wire_deep(depth + __WIRE_INSIDE)?
 			for i in 0..n {
 				from := b.at
 				if w.k == __WIRE_MAP { __wire_take(b, __wire_count(b)?)? }
 				if w.k == __WIRE_IMAP { __wire_size(b)? }
 				push(out, b.data[from..b.at])
-				__wire_turn(ws, w.of[0], rs, r.of[0], b, out, depth + 1)?
+				__wire_turn(ws, w.of[0], rs, r.of[0], b, out, depth + __WIRE_INSIDE)?
 			}
 			return
 		}
@@ -523,9 +548,11 @@ fn __wire_turn_named(ws __WireShape, a __WireDef, rs __WireShape, d __WireDef, b
 	if a.en != d.en { fail "types that do not fit" }
 	if a.en {
 		i := __wire_variant(b, a)?
+		if len(a.tys[i]) > 0 { depth += __WIRE_INSIDE }
+		__wire_deep(depth)?
 		j := d.at[a.names[i]] or -1
 		if j < 0 {
-			for t in a.tys[i] { __wire_skip(ws, t, b, depth + 1)? }
+			for t in a.tys[i] { __wire_skip(ws, t, b, depth)? }
 			j = __wire_spare(d)
 			if j < 0 { fail "the variant ${a.names[i]}, which the other version does not know" }
 			__wire_put_size(out, j)
@@ -533,16 +560,18 @@ fn __wire_turn_named(ws __WireShape, a __WireDef, rs __WireShape, d __WireDef, b
 		}
 		if len(a.tys[i]) != len(d.tys[j]) { fail "types that do not fit" }
 		__wire_put_size(out, j)
-		for k, t in a.tys[i] { __wire_turn(ws, t, rs, d.tys[j][k], b, out, depth + 1)? }
+		for k, t in a.tys[i] { __wire_turn(ws, t, rs, d.tys[j][k], b, out, depth)? }
 		return
 	}
+	depth += 1
+	__wire_deep(depth)?
 	// Where each field of the writer begins; the reader may have them in another order.
 	at := make([]int, 0)
 	for t in a.tys {
 		append(at, b.at)
-		__wire_skip(ws, t[0], b, depth + 1)?
+		__wire_skip(ws, t[0], b, depth)?
 	}
-	if len(at) == 0 { __wire_take(b, 1)? }
+	if len(at) == 0 { __wire_empty(b)? }
 	end := b.at
 	for j, n in d.names {
 		i := a.at[n] or -1
@@ -552,7 +581,7 @@ fn __wire_turn_named(ws __WireShape, a __WireDef, rs __WireShape, d __WireDef, b
 			continue
 		}
 		b.at = at[i]
-		__wire_turn(ws, a.tys[i][0], rs, d.tys[j][0], b, out, depth + 1)?
+		__wire_turn(ws, a.tys[i][0], rs, d.tys[j][0], b, out, depth)?
 	}
 	if len(d.names) == 0 { append(out, 0) }
 	b.at = end
