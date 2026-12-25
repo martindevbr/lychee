@@ -55,7 +55,7 @@ fn op_select(f ir.Func, floats bool) bool {
 		if to < 0 { continue }
 		f.nv += 1
 		for _ in 0..drop { remove(blk.insts, len(blk.insts) - 1) }
-		for i in made { append(blk.insts, i) }
+		append(blk.insts, made...)
 		append(blk.insts, ir.Inst{op: ir.IR_JMP, d: -1, x: to})
 		npred[to] -= 1
 		changed = true

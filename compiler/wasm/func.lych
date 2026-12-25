@@ -179,7 +179,7 @@ fn inline(e Emit) {
 			for r in ops {
 				if e.inl[r] {
 					need = need | needs[r]
-					for q in reads[r] { append(mine, q) }
+					append(mine, reads[r]...)
 				} else {
 					append(mine, r)
 				}
@@ -221,7 +221,7 @@ fn wx_new(g Gen, me int, f ir.Func) Emit {
 	types = types[..min(len(types), f.nv)]
 	// wc_shape adds registers to a function whose loops have several entries.
 	while len(types) < f.nv { append(types, WT_I64) }
-	for t in [WT_I64, WT_I64, WT_I64, WT_I64, WT_I32, WT_I32] { append(types, t) }
+	append(types, [WT_I64, WT_I64, WT_I64, WT_I64, WT_I32, WT_I32]...)
 	nb := len(f.blocks)
 	e := Emit{g: g, f: f, me: me, shape: shape, types: types, uses: make([]int, f.nv), defs: make([]int, f.nv), inl: make([]bool, f.nv), local: make([]int, f.nv + WX_COUNT, -1), used_temp: make([]bool, WX_COUNT), end_of: make([]int, nb, -1), loop_of: make([]int, nb, -1), traps: {}}
 	nothing := ir.Inst{d: -1}

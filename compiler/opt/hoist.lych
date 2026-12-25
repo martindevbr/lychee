@@ -165,7 +165,7 @@ fn loops_on(f ir.Func, p Paths) ?Loops {
 			if inside[b] { continue }
 			inside[b] = true
 			size += 1
-			for p in preds[b] { append(work, p) }
+			append(work, preds[b]...)
 		}
 		append(loops, Loop{head: h, latches: latches, inside: inside, size: size})
 	}
@@ -239,7 +239,7 @@ fn hoist_loop(f ir.Func, l Loop, preds [][]int, idom []int, ndef []int, buf []bo
 	insts := f.blocks[before].insts
 	last := insts[len(insts) - 1]
 	remove(insts, len(insts) - 1)
-	for i in moved { append(insts, i) }
+	append(insts, moved...)
 	append(insts, last)
 	return true
 }

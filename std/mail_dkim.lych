@@ -31,7 +31,7 @@ fn __mail_sign(k MailKey, domain str, head str, body str, now int) !str {
 		__mail_relaxed(signed, line)
 	}
 	// Named once more than it is there: then nobody can add a second one that is shown.
-	for name in ["from", "to", "cc", "subject", "reply-to", "date", "content-type"] { append(names, name) }
+	append(names, ["from", "to", "cc", "subject", "reply-to", "date", "content-type"]...)
 	out := []
 	push(out, "DKIM-Signature: v=1; a=rsa-sha256; c=relaxed/relaxed; d=${lower(domain)};\r\n s=${k.selector}; t=${now};\r\n bh=${base64_encode(sha256(bytes(__mail_relaxed_body(body))))};\r\n h=")
 	col := 3

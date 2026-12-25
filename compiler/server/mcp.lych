@@ -89,7 +89,7 @@ fn compile(cmd str, path str, exe str) Build {
 
 fn compile_with(cmd str, words []str, exe str) Build {
 	args := [exe_path(), cmd, "--json"]
-	for w in words { append(args, w) }
+	append(args, words...)
 	vars := {}
 	vars["LYCHEE_EXE"] = exe
 	vars["LYCHEE_TIME"] = ""
@@ -129,7 +129,7 @@ fn fix(path str) str {
 		for d in b.diags {
 			if d.file != replace(path, "\\", "/") { continue }
 			if es := d.edits {
-				for e in es { append(edits, e) }
+				append(edits, es...)
 			}
 		}
 		sort(edits, (a, b2) => a.line > b2.line || (a.line == b2.line && a.col > b2.col))
@@ -167,7 +167,7 @@ fn execute(exe str, words []str, stdin str, seconds float, test_run bool) Answer
 	// Test servers listen on this machine only, so the system firewall never asks.
 	if test_run && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	args := [exe]
-	for w in words { append(args, w) }
+	append(args, words...)
 	// The first 6000 bytes of each output and the last 2000 of a longer one are passed on.
 	r := run(args, RunOptions{input: stdin, env: vars, timeout: max(int(seconds * 1000.0), 1), keep: 8000}) catch e { return Answer{text: "cannot run the program: ${replace(e, "cannot run ${exe}: ", "")}", bad: true} }
 	s := trim_end(paths.lossy(r.out))

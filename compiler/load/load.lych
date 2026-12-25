@@ -86,7 +86,7 @@ const MAIN_FILE = 26
 // The files that every program for a system starts with: the prelude and the system layer.
 fn ld_base(t Target) []str {
 	files := ["prelude", "prelude_channels", "prelude_copies", "prelude_cycles", "prelude_cycles_groups", "prelude_cycles_objects", "prelude_cycles_search", "prelude_decimals", "prelude_find", "prelude_floats", "prelude_format", "prelude_heap", "prelude_large", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
-	for f in t.layer { append(files, f) }
+	append(files, t.layer...)
 	return files
 }
 
@@ -120,7 +120,7 @@ fn add_parsed(l Loader, name str, src str, r syntax.Parsed, trusted bool, dir st
 	append(prog.parses, r)
 	while len(l.links) <= file { append(l.links, []) }
 	if len(r.diags) > 0 {
-		for d in r.diags { append(l.diags, d) }
+		append(l.diags, r.diags...)
 		if l.ide == none { return false }
 	}
 	has_global := false

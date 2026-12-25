@@ -127,7 +127,7 @@ fn __tls_write(t TlsState, sock int, kind int, data []byte) bool {
 		append(rec, byte(kind))
 		__tls_put(rec, 0x0303, 2)
 		__tls_put(rec, len(data), 2)
-		for b in data { append(rec, b) }
+		append(rec, data...)
 		return __send_raw(sock, __buf(__addr(rec)), len(rec))
 	}
 	inner := make([]byte, len(data) + 1)
@@ -284,7 +284,7 @@ fn __tls_data(t TlsState, sock int, out []byte) int {
 		}
 		if k == 22 {
 			if len(data) == 0 || len(t.hs) + len(data) > __TLS_MESSAGE { return -1 }
-			for b in data { append(t.hs, b) }
+			append(t.hs, data...)
 			while len(t.hs) >= 4 {
 				n := (t.hs[1] << 16) | (t.hs[2] << 8) | t.hs[3]
 				if len(t.hs) < 4 + n { break }

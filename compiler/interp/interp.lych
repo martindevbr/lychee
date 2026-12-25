@@ -114,7 +114,7 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	copies := opt.copies(true)
 	opt.run_noted(lowered, opt.opts(env("LYCHEE_OPT") or ""), copies)
 	words := ["main"]
-	for a in args { append(words, a) }
+	append(words, args...)
 	vars := []
 	if check { vars = environment() }
 	im := _image(cx, words, vars)

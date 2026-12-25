@@ -255,9 +255,9 @@ fn module_with(std_dir str, name str, type bool) str {
 	marks := ["\nfn ${name}(", "\nfn ${name}[", "\nconst ${name} "]
 	if type { marks = ["\nstruct ${name} ", "\nstruct ${name}[", "\nenum ${name} ", "\nenum ${name}["] }
 	modules := std_modules()
-	for m in std_beside() { append(modules, m) }
+	append(modules, std_beside()...)
 	names := modules[..]
-	for n in std_hidden() { append(names, n) }
+	append(names, std_hidden()...)
 	for n in names {
 		if starts_with(n, "std/tls") || n == "std/host" { continue }
 		src := std_source(n[4..])

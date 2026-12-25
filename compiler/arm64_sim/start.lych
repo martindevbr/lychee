@@ -52,7 +52,7 @@ fn new(path str, file []byte, args []str, vars []str, hwcap int) Sim {
 	p := stack + AX_STACK - 16
 	where := []
 	words := [path]
-	for a in args { append(words, a) }
+	append(words, args...)
 	for list in [words, vars] {
 		for v in list {
 			p -= len(v) + 1
@@ -62,7 +62,7 @@ fn new(path str, file []byte, args []str, vars []str, hwcap int) Sim {
 		append(where, 0)
 	}
 	// What the kernel tells beside: the size of a page and what the processor has.
-	for v in [6, 4096, 16, hwcap, 0, 0] { append(where, v) }
+	append(where, [6, 4096, 16, hwcap, 0, 0]...)
 	sp := (p - 8 * (len(where) + 1)) & -16
 	put(s, sp, len(args) + 1)
 	for k, v in where { put(s, sp + 8 + 8 * k, v) }

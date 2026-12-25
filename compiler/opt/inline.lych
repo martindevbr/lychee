@@ -116,7 +116,7 @@ fn inline(f ir.Func, funcs []?ir.Func, inlinable []bool, copies Copies) bool {
 				f.nv += callee.nv
 				if len(callee.kinds) > 0 {
 					while len(f.kinds) < base { append(f.kinds, ir.IK_ANY) }
-					for k in callee.kinds { append(f.kinds, k) }
+					append(f.kinds, callee.kinds...)
 				}
 				if args := i.args {
 					for k, p in callee.params {

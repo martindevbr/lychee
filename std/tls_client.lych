@@ -34,7 +34,7 @@ fn __tls_message(t TlsState, sock int) ![]byte {
 			fail "the server sent an alert"
 		}
 		if kind[0] != 22 || len(data) == 0 { __tls_bad(t, 10, "the server sent an invalid message")? }
-		for b in data { append(t.hs, b) }
+		append(t.hs, data...)
 	}
 	fail "unreachable"
 }
@@ -48,9 +48,9 @@ fn __tls_hello(t TlsState, random []byte, sid []byte, pub []byte, more []byte) [
 	group := t.group
 	b := []
 	__tls_put(b, 0x0303, 2)
-	for x in random { append(b, x) }
+	append(b, random...)
 	append(b, byte(len(sid)))
-	for x in sid { append(b, x) }
+	append(b, sid...)
 	// Two ciphers, then the only compression, none.
 	for v in [4, 0x1303, 0x1301, 0x0100] { __tls_put(b, v, 2) }
 	ext := []
@@ -74,8 +74,8 @@ fn __tls_hello(t TlsState, random []byte, sid []byte, pub []byte, more []byte) [
 	// key_share.
 	n := len(pub)
 	for v in [0x0033, n + 6, n + 4, group, n] { __tls_put(ext, v, 2) }
-	for x in pub { append(ext, x) }
-	for x in more { append(ext, x) }
+	append(ext, pub...)
+	append(ext, more...)
 	// ALPN, with the one protocol that the connection is for.
 	a := len(t.alpn)
 	if a > 0 {
@@ -84,7 +84,7 @@ fn __tls_hello(t TlsState, random []byte, sid []byte, pub []byte, more []byte) [
 		__pushs(ext, t.alpn)
 	}
 	__tls_put(b, len(ext), 2)
-	for x in ext { append(b, x) }
+	append(b, ext...)
 	return __ts_message(1, b)
 }
 
@@ -189,7 +189,7 @@ fn __tls_handshake(t TlsState, sock int) ! {
 	// The first record says TLS 1.0, as RFC 8446 recommends for compatibility.
 	var rec []byte = [22, 3, 1]
 	__tls_put(rec, len(hello), 2)
-	for b in hello { append(rec, b) }
+	append(rec, hello...)
 	if !__send_raw(sock, __buf(__addr(rec)), len(rec)) { fail "connection failed during the handshake" }
 	sh := __tls_message(t, sock)?
 	retried := false
@@ -199,14 +199,14 @@ fn __tls_handshake(t TlsState, sock int) ! {
 		if t.group != 0x001d { pair = __tls_pair(t.group) }
 		// In the transcript the first hello is replaced by its hash.
 		tr = [254, 0, 0, 32]
-		for b in sha256(hello) { append(tr, b) }
-		for b in sh { append(tr, b) }
+		append(tr, sha256(hello)...)
+		append(tr, sh...)
 		hello = __tls_hello(t, random, sid, pair[1], cookie)
-		for b in hello { append(tr, b) }
+		append(tr, hello...)
 		// change_cipher_spec for middleboxes goes before the second flight.
 		rec = [20, 3, 3, 0, 1, 1, 22, 3, 3]
 		__tls_put(rec, len(hello), 2)
-		for b in hello { append(rec, b) }
+		append(rec, hello...)
 		if !__send_raw(sock, __buf(__addr(rec)), len(rec)) { fail "connection failed during the handshake" }
 		retried = true
 		sh = __tls_message(t, sock)?
@@ -215,7 +215,7 @@ fn __tls_handshake(t TlsState, sock int) ! {
 	skey := __tls_server_hello(t, sh, sid)?
 	// Keys change here, and a message may not go on across that.
 	if len(t.hs) != 0 { __tls_bad(t, 10, "the server sent an invalid message")? }
-	for b in sh { append(tr, b) }
+	append(tr, sh...)
 	shared := __tls_shared(t.group, pair[0], skey)
 	if len(shared) == 0 { __tls_bad(t, 47, "the server sent an invalid key")? }
 	zero := make([]byte, 32)
@@ -281,12 +281,12 @@ fn __tls_handshake(t TlsState, sock int) ! {
 			want := hmac_sha256(__tls_label(ss, "finished", [], 32), sha256(tr))
 			if len(m) != 36 || !__cr_same(m[4..], want) { __tls_bad(t, 51, "the server's Finished message is wrong")? }
 			if len(t.hs) != 0 { __tls_bad(t, 10, bad)? }
-			for b in m { append(tr, b) }
+			append(tr, m...)
 			break
 		} else {
 			__tls_bad(t, 10, "the server sent an unexpected message")?
 		}
-		for b in m { append(tr, b) }
+		append(tr, m...)
 		last = kind
 	}
 	t.done = true
@@ -299,11 +299,11 @@ fn __tls_handshake(t TlsState, sock int) ! {
 	if requested {
 		// No client certificate: an empty Certificate message.
 		var empty_cert []byte = [11, 0, 0, 4, 0, 0, 0, 0]
-		for b in empty_cert { append(tr, b) }
+		append(tr, empty_cert...)
 		if !__tls_write(t, sock, 22, empty_cert) { fail "connection failed during the handshake" }
 	}
 	var fin []byte = [20, 0, 0, 32]
-	for b in hmac_sha256(__tls_label(cs, "finished", [], 32), sha256(tr)) { append(fin, b) }
+	append(fin, hmac_sha256(__tls_label(cs, "finished", [], 32), sha256(tr))...)
 	if !__tls_write(t, sock, 22, fin) { fail "connection failed during the handshake" }
 	__tls_keys(t, cap, true)
 	__tls_keys(t, sap, false)

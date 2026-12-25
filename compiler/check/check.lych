@@ -288,10 +288,10 @@ fn program(c Ck, prog Program) CheckOut {
 		if f.is_ext { bodies[i] = ck_body(c, prog, f, f.name, fptys[i], frets[i], {}, {}, 0, "") }
 		if tf := bodies[i] { append(out.funcs, tf) }
 	}
-	for f in insts { append(out.funcs, f) }
-	for f in c.new_funcs { append(out.funcs, f) }
-	for s in c.new_structs { append(out.structs, s) }
-	for e in c.new_enums { append(out.enums, e) }
+	append(out.funcs, insts...)
+	append(out.funcs, c.new_funcs...)
+	append(out.structs, c.new_structs...)
+	append(out.enums, c.new_enums...)
 	if len(c.diags) == 0 { beside(c, out) }
 	return CheckOut{prog: out, diags: c.diags, by: c}
 }
