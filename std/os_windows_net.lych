@@ -57,6 +57,16 @@ fn __os_accept_end(s int) {
 	__cancel_io(s, 0)
 }
 
+// Whether something has arrived: a connection at a listening socket, else bytes or the end.
+fn __os_input(s int) bool {
+	// WSAPOLLFD: the socket, POLLRDNORM and what there is
+	fd := make([]byte, 16)
+	p := __buf(__addr(fd))
+	__st(p, s)
+	fd[9] = 1
+	return __wsa_poll(p, 1, 0) > 0
+}
+
 // Receives up to n bytes. Returns the count, 0 when the peer closed, negative on failure.
 fn __os_recv(s int, p int, n int) int {
 	return __recv(s, p, n, 0)

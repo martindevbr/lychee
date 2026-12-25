@@ -127,13 +127,25 @@ fn __seats_look(w HttpWorker) {
 			if !__http_spawn(w) { __xadd(all + 40, -1) }
 		}
 	}
-	if busy {
+	if busy || __http_over(w.ctl) {
 		sleep(5)
 		return
 	}
 	__st(all + 48, 1)
 	__os_nap(all + 48, 1, 50)
 	__st(all + 48, 0)
+}
+
+// While the server ends: calls that take long still lose their seat, so that the requests which have arrived there are
+// answered beside them, and the threads without a seat are woken. Whether anybody is left.
+fn __seats_end(w HttpWorker) bool {
+	__seats_look(w)
+	__os_wake(w.seats + 72)
+	if __get_shared(w.ctl) > 0 { return true }
+	for i in 0..__ld(w.seats) {
+		if __get_shared(w.seats + __SEATS + i * __SEAT + 16) == -1 { return true }
+	}
+	return false
 }
 
 // Declares a seat free. The connections that its thread keeps leave the epoll set, which would
@@ -174,13 +186,14 @@ fn __seat_next(w HttpWorker) bool {
 	start := time_ms()
 	w.relieved = false
 	w.slow = 0
-	while !__http_over(w.ctl) && !__http_worn(w) && turns < 10 {
+	while !__http_worn(w) && turns < 10 {
 		turns += 1
 		wakes := __ld(all + 72) & 0xFFFFFFFF
 		for i in 0..__ld(all) {
 			w.seat = all + __SEATS + i * __SEAT
 			if __cas(w.seat + 16, -1, 0) == -1 { return true }
 		}
+		if __http_over(w.ctl) { break }
 		// With a large heap a thread does not wait for long.
 		if __http_heavy(w, 0) && time_ms() - start >= 1000 { break }
 		__xadd(all + 32, 1)

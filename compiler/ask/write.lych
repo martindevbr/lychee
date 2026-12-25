@@ -60,6 +60,7 @@ fn finish_edit() !int {
 	if !file_exists(JOURNAL) { return 0 }
 	j := json_decode[Journal](read_file(JOURNAL)?) catch e { fail "${JOURNAL} is not what an edit writes: ${e}; delete it" }
 	for c in j.changes {
+		if !_below(c.path) { fail "${JOURNAL} would change ${c.path}, which is not a .lych file of this directory; delete it" }
 		now := read_file(c.path) or ""
 		if now != c.new && now != c.old { fail "an edit was cut off, and ${c.path} was changed since: ${JOURNAL} has the texts from before and after that edit; delete it to go on" }
 	}
@@ -70,6 +71,24 @@ fn finish_edit() !int {
 	_sweep(JOURNAL, 0)
 	delete_file(JOURNAL)?
 	return len(j.changes)
+}
+
+// Whether a path of the journal is a program below this directory, also after links: the journal
+// may have come with somebody else's repository.
+fn _below(path str) bool {
+	if !ends_with(path, ".lych") || contains(path, ":") || starts_with(path, "/") || contains(path, "\\") || contains(split(path, "/"), "..") { return false }
+	home := _full(".")
+	if !ends_with(home, "/") { home += "/" }
+	at := path
+	while !file_exists(at) && !is_dir(at) {
+		at = path_parent(at)
+		if at == "." { return true }
+	}
+	return starts_with(_full(at) + "/", home)
+}
+
+fn _full(path str) str {
+	return replace(full_path(path) or "?", "\\", "/")
 }
 
 // Removes what replace_file had begun for a path, `a.lych.123-0.new`, when it is older than some

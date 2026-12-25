@@ -17,9 +17,9 @@ What is put together here: the request names definitions by writing them, severa
 
 ### What was built
 
-`lychee context NAME... --tokens 800` and `lychee edit` ([EDITING.md](../EDITING.md)), and the same two as tools of `lychee mcp`, in the place of `summary` and `check`. The code is `compiler/ask`: definitions are found by their tokens, so a program with errors can be read and repaired; renaming and the answer come from the checker, for every program that has a changed file or uses a name whose signature changed.
+`lychee context NAME... --tokens 800` and `lychee edit` ([EDITING.md](../EDITING.md)) on the command line. The code is `compiler/ask`: definitions are found by their tokens, so a program with errors can be read and repaired; renaming and the answer come from the checker, for every program that has a changed file or uses a name whose signature changed.
 
-An edit never loses what it was not asked to change: each file must parse afterwards, every definition that no step named must be there byte for byte, line ends stay, and a file changed by somebody else meanwhile is left alone. Files are written beside and renamed. A power failure can leave some files of one request new and others old, each of them whole, and a `.new` file beside one; an error while writing puts all of them back.
+An edit never loses what it was not asked to change: each file must parse afterwards, every definition that no step named must be there byte for byte, line ends stay, and a file changed by somebody else meanwhile is left alone. Files are written beside and renamed. Before the first of them the whole edit is written into one file, `.lychee-edit`, and removed after the last: when a power failure or a kill comes between two files, the next `lychee edit` in that directory finishes the edit, unless one of the files was changed since or is not a program below that directory. An error while writing puts all of them back.
 
 ### Recorded sessions
 
@@ -35,7 +35,7 @@ The 40 sessions of Haiku with the depot, their edits replayed. The price is in t
 - **The first line is what the format saves.** The second is saved when the edit runs the tests; a shell that joins two commands does the same.
 - **The third is an upper bound**: whether a model sends all changes at once is its habit, not the protocol's. Other editing tools can be called several times in one message too.
 - **The last is an upper bound as well**: it takes for granted that the signatures and the README are enough to know which definitions to change, and that nothing else is read.
-- So 6% is likely, 19% the most. The long paths of the recorded edits were not counted. Teaching costs 211 tokens in the skill's page on projects, or 398 for `lychee spec edit`: 0.3% of such a session. The tools of `mcp` cost 134 tokens more than before in every session, about 0.4% of a small one, where there is nothing to edit and nothing to gain: the 165 sessions that wrote a new program spent about 1% on text edits and reading source.
+- So 6% is likely, 19% the most. The long paths of the recorded edits were not counted. Teaching costs 211 tokens in the skill's page on projects, or 398 for `lychee spec edit`: 0.3% of such a session. As tools of `lychee mcp`, in the place of `summary` and `check`, they cost 134 tokens more in every session, about 0.4% of a small one, where there is nothing to edit and nothing to gain: the 165 sessions that wrote a new program spent about 1% on text edits and reading source. So the list of tools stays as it was.
 - **It does not reach the goal.** In these tasks Lychee cost 1.37 to 1.64 times as much as Python, which would take a saving of 27 to 39%. And nothing here is a property of the language: a tool of this kind could be made for Python.
 
 ### Real changes
@@ -57,4 +57,4 @@ Random commits that change .lych files, each sent as one request to `lychee edit
 
 ### Decision
 
-The price of a session falls by more than the 5% asked for, mostly by saved messages; the format alone does not win as clearly as hoped. The two commands stay because they cost nothing where they are not used, and their tools take the place of two others. Whether a model uses them well, and sends its changes together, only sessions with a model can say: that is the next trial.
+The price of a session falls by more than the 5% asked for, mostly by saved messages; the format alone does not win as clearly as hoped. The two commands stay because they cost nothing where they are not used; `lychee mcp` does not offer them. Whether a model uses them well, and sends its changes together, needs a trial with a model, which costs money and waits for the owner.

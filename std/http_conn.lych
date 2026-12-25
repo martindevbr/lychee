@@ -501,7 +501,8 @@ fn __http_respond(cn HttpServerConn, w HttpWorker, state int, req Request, keep 
 	if seated && __cas(w.seat + 16, w.turn, 0) != w.turn { w.relieved = true }
 	// A worker that failed requests have left too much behind hands over to a new one:
 	// this connection closes after the answers to all it has asked.
-	if w.lost > __http_lost_max() && cn.start == cn.end { keep = false }
+	// So does one of a server that ends.
+	if cn.start == cn.end && (w.lost > __http_lost_max() || __http_over(w.ctl)) { keep = false }
 	r = __http_gzip(req, r)
 	if len(r.file) > 0 { r = __http_file(cn, req.method, req.headers, r) }
 	out := cn.out

@@ -48,4 +48,4 @@ A package is a git repository; there is no registry. `lychee add github.com/user
 
 For a small program write your own file. `lychee new cli mytool` (also `api`, `site`, `worker`) makes a directory with a working program, tests and notes for agents.
 
-`lychee mcp` offers `spec`, `context`, `edit`, `test` and `run` as tools over MCP, for an agent without a shell.
+`lychee mcp` offers `spec`, `summary`, `check`, `test` and `run` as tools over MCP, for an agent without a shell.

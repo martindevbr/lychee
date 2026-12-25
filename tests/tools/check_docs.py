@@ -68,6 +68,7 @@ CLAIMS = [
     (LIMITS, "count bytes of UTF-8", YES, 'assert len("\u00e9") == 2'),
     (LIMITS, "`is_letter` knows a to z only", YES, 'assert !is_letter("\u00e9"[0]) && upper("\u00e9") == "\u00c9"'),
     (LIMITS, "On Linux there is nothing like it", NO, '--target linux\nextern "libc.so" fn getpid() int\nfn main() { println(getpid()) }'),
+    (LIMITS, "Behind `if os_name() == \"windows\"` they do no harm", YES, '--target linux\nextern "kernel32.dll" fn GetCurrentProcessId() i32\nfn main() {\n if os_name() == "windows" { println(GetCurrentProcessId()) }\n}'),
     (SKILL, "programs without radio for the ESP32-S3", YES, '--target esp32s3\nassert 1 + 1 == 2'),
     (SKILL, "`std/js` calls JavaScript", YES, '--target wasm\nimport "std/js"\nfn main() { js("", []) }'),
     (SKILL, "`http_tls_auto` gets the certificate, `http_tls` takes files", YES, 'import "std/http"\nfn main() ! {\n http_tls("a", "b")?\n http_tls_auto(AutoTls{names: []})?\n}'),

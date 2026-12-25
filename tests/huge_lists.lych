@@ -1,0 +1,28 @@
+// A list of 32 GB or more is made like any other or ends the program: it never takes a page that waits in the heap.
+
+struct Item { a, b int }
+
+fn _last(n int) int {
+	x := make([]int, n)
+	x[n - 1] = 7
+	return x[n - 1] + x[0]
+}
+
+test "a list of 32 GB beside a heap with pages that wait" {
+	keep := make([][]Item, 0)
+	for i in 0..400 {
+		row := make([]Item, 0)
+		for k in 0..1000 { append(row, Item{a: i, b: k}) }
+		append(keep, row)
+	}
+	some := make([]Item, 0)
+	for row in keep {
+		for k, x in row { if k % 50 == 0 { append(some, x) } }
+	}
+	keep = []
+	for i in 0..3000 { append(some, Item{a: i, b: 1}) }
+	before := sum(map(some, x => x.a + x.b))
+	// The interpreter gives a program 3 GB at most.
+	if (env("LYCHEE_INTERP") or "") == "" { assert _last(1 << 32) == 7 }
+	assert sum(map(some, x => x.a + x.b)) == before
+}
