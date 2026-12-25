@@ -117,7 +117,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp/shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp/state | 370 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp/tape | 250 | Part of interp: reads a recording, which std/os_linux_record.lych has written. docs/RECORDING.md describes the file |
-| interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
+| interp_tests | 170 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir/ir | 410 | The intermediate form between the typed tree and machine code |
 | ir/vectors | 270 | Programs for vectors: their operations, and which register each value gets. opt/vec.lych makes them, x64/vec.lych writes them out |
 | ir_tests | 500 | Tests of the back end written in Lychee, from the lowering to the executable files |

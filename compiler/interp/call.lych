@@ -334,6 +334,8 @@ fn trace(vm Vm, all bool) str {
 			f = vm.copies.funcs[copy]
 			pos = vm.copies.ats[copy]
 		} else {
+			// As in machine code, a trace ends where __guard started.
+			if !all && th.frames[at + VF_GUARD] != 0 { at = 0 }
 			at -= VF_SIZE
 			if at >= 0 { pos = th.frames[at + VF_AT] }
 		}

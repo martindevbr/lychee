@@ -46,6 +46,11 @@ test "what a heap gives back in other sizes serves again" {
 	assert _run(src, false)? == 22
 }
 
+test "the trace of a caught error ends where it was caught, as in machine code" {
+	src := "fn item(xs []int, i int) int { return xs[i] }\nfn main() {\n\te := attempt(() => \"\\(item([1], 3))\") catch e { e }\n\tif contains(e, \"at item\") && !contains(e, \"at main\") && !contains(e, \"at attempt\") { exit(22) }\n}"
+	assert _run(replace(src, "\\(item([1], 3))", "$" + "{item([1], 3)}"), false)? == 22
+}
+
 test "a program without an end of its own, and one that stops with an error" {
 	assert _run("fn main() { }", false)? == 0
 	assert _run("fn main() { exit(-1) }", false)? & 255 == 255
