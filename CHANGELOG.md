@@ -9,6 +9,10 @@ New:
 - `lychee run --record FILE` (also `test` and `build`) writes down all that a Linux program gets from outside; `lychee replay FILE` repeats the run exactly, on any system, without its files or network. On Windows the program runs in WSL. A recorded server is 3 to 6 times slower, since its threads take turns.
 - `lychee replay` answers questions about that run: `--why`, `--at LINE EXPR`, `--changes LINE NAME`, `--lines`, `--last N`; `--edited` tries changed files on it. A recording holds what the program read: treat it as secret.
 
+Changed:
+
+- The bytes of texts and lists of numbers in a program can no longer be overwritten, by a DLL or by a fault: such a write ends the program with a report. A text literal given to a DLL as a buffer to write into stops the program now; use `make([]byte, n)`.
+
 Corrected:
 
 - In the interpreter, the trace of an error caught by `attempt` went on to `main`.
