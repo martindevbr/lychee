@@ -208,9 +208,9 @@ test "a caller that sends more than there is room for is cut off" {
 		// lazy reads nothing for a while.
 		ws_send_binary(ws, "\x01\x01\x09\0")?
 		big := repeat("a", 100000)
-		item := "\x02\x01\x00\xa0\x8d\x06${big}"
-		for i in 0..40 { ws_send_binary(ws, item) catch e { break } }
-		assert contains(ended(ws), "1002")
+		for i in 0..40 { ws_send_binary(ws, "\x02\x01\x00${chr(i)}\xa0\x8d\x06${big}") catch e { break } }
+		why := ended(ws)
+		assert contains(why, "1002") && !contains(why, "follow")
 		// Room that nobody uses.
 		ws = ws_connect(url)?
 		ws_send_binary(ws, "LW\x01\0\0\0\0\0\0\0\0")?

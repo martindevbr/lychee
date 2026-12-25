@@ -235,8 +235,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | shape/fit | 180 | Whether a program with one set of types can talk to a program with another: the rule for released versions, used when a program is compiled and when a ... |
 | shape/shape | 190 | The types that two programs exchange (std/wire) as a text, and that text read again |
 | shape/show | 130 | Messages of std/wire as a person reads them: `lychee wire read` |
-| shape/turn | 200 | Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and shown |
-| shape_tests | 360 | Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one into the other.   lychee test ... |
+| shape/turn | 230 | Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and shown |
+| shape_tests | 390 | Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one into the other.   lychee test ... |
 | slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | syntax/ast | 310 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
@@ -518,17 +518,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |
-| wire | 440 | Functions of another program called like one's own, with types that the compiler checks |
+| wire | 500 | Functions of another program called like one's own, with types that the compiler checks |
 | wire_bytes | 240 | Part of std/wire: values as bytes, as docs/WIRE.md says |
-| wire_line | 240 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
+| wire_line | 250 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
 | wire_net | 20 | Part of std/wire: a connection to a server, outside of a browser |
 | wire_page | 80 | Part of std/wire: a connection to a server from a page, over the WebSocket of the browser (or of node) |
-| wire_serve | 470 | Part of std/wire: a program that offers functions to others over the network, with threads |
-| wire_shape | 570 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
+| wire_serve | 510 | Part of std/wire: a program that offers functions to others over the network, with threads |
+| wire_shape | 600 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
-| ws_held | 110 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
+| ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
-| ws_send | 460 | Part of std/ws: output of a connection, and rooms |
+| ws_send | 480 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |

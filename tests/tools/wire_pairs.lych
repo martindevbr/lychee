@@ -164,7 +164,7 @@ fn chip(t Run, target str) ! {
 	x := answer(p)?
 	y := answer(p)?
 	z := answer(p)?
-	ok := starts_with(x, "\x02\x03\x02") && starts_with(y, "\x02\x03\x02") && z == "\x06\x03"
+	ok := starts_with(x, "\x02\x03\x02\x00") && starts_with(y, "\x02\x03\x02\x01") && z == "\x06\x03\x02"
 	check_that(t, "${target}: a stream", ok && last_float(x) == 20.0 && last_float(y) == 20.25, quoted(x + y + z))
 	close(p.input)
 	for _ in p.out { }
@@ -196,6 +196,8 @@ fn versions(t Run) ! {
 	refused(t, "a new field that has to be there", path, ["E054", "note ?str"])?
 	put("id int", "id float")?
 	refused(t, "a field with another type", path, ["E054", "Row.id: it was `int` and is `float`"])?
+	put("get fn(int) !Row", "get fn() !Row")?
+	refused(t, "a released server that takes more than this program gives", path, ["E054", "Api.get, parameter 1: they take a value here, and this one gives none", "give it the parameter `int` again"])?
 	put("name str", "name str\n\tnote ?str")?
 	r2 := lychee(t, ["wire", "release", path, "1.0", "both"], {})?
 	check_that(t, "a release does not change", r2.code == 1 && contains(r2.out, "does not change"), r2.out)

@@ -245,7 +245,7 @@ fn t_wire(r Rnd) str {
 	__wire_put_str(hello, types)
 	greeting := str(hello)
 	if below(r, 4) == 0 { greeting = mutate(r, greeting, tokens) }
-	came := [greeting, mutate(r, "\x06\x01" + wire_bytes(r), tokens), mutate(r, "\x02\x02\x01\x05\x02\x01\x00", tokens), mutate(r, "\x06\x02", tokens), "\x06\x03"]
+	came := [greeting, mutate(r, "\x06\x01" + wire_bytes(r), tokens), mutate(r, "\x02\x02\x01\x00\x05\x02\x01\x00", tokens), mutate(r, "\x06\x02\x01", tokens), "\x06\x03"]
 	if below(r, 2) == 0 { return wire_talked[WApi](came, api => {
 		api.get(1) catch e { WRec{kind: WPlain} }
 		api.tail("x", (_i, _k) => { }) catch e { }
