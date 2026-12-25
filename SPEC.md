@@ -427,6 +427,8 @@ http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one r
 
 HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`; before it `if web_limit(c, "login", 10, 600) { return web_text(c, 429, "wait") }`: 10 per client address in 600 seconds. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.
 
+Tests, without a server: `ann := guest(handle, app, w)`, `guest_post(ann, "/login", {"name": "ann"}).body` sends the token, keeps cookies and follows redirects; also `guest_get(ann, path)`, `guest_files(ann, path, form, {"photo": Upload{...}})`; `guest_send(ann, Request{...})` adds only the cookies, for the 403.
+
 Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 
 ### std/oauth

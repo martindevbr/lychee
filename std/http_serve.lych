@@ -40,8 +40,9 @@ struct HttpWorker {
 	idle int
 	// True when every worker uses the one listening socket in server.
 	shared bool
-	// Objects that this worker's failed requests left behind (each worker has its own copy).
+	// Objects that this worker's failed requests left behind, and whether large requests did (__http_quiet).
 	lost int
+	worn bool
 	// Shared block: +0 the number of running workers and WebSockets, +8 open connections, +16
 	// how many may be open, +24 the number of slots, then the slots, two words each, where
 	// blocking workers publish the connection they wait on: the connection, and 1 when taken.
@@ -356,6 +357,7 @@ fn __http_worker(w HttpWorker) {
 	state := 0
 	if w.state != 0 { state = __unpack_shared(w.state, w.d, w.defs) }
 	w.lost = 0
+	w.worn = false
 	__http_begins(w)
 	w.here = __salloc(16)
 	__st(w.here, -1)
@@ -463,7 +465,7 @@ fn __http_loop(w HttpWorker, state int) {
 	conns := make(map[int]HttpServerConn)
 	max_ev := 256
 	ev := __raw(max_ev * 16)
-	// Draining: no more connections are accepted, the loop ends with the last one.
+	// The server ends: no more connections are accepted, the loop ends with the last one.
 	draining := false
 	swept := time_ms()
 	busy := swept
@@ -479,20 +481,16 @@ fn __http_loop(w HttpWorker, state int) {
 			if !w.relieved { __seat_sweep(w, conns) }
 			if now - busy >= 1000 { __http_quiet(w, len(conns)) }
 		}
-		if !draining && (__http_over(w.ctl) || w.lost > __http_lost_max()) {
+		if !draining && __http_over(w.ctl) {
 			draining = true
 			if !w.relieved {
-				if __http_over(w.ctl) {
-					__os_poll_del(poll, server)
-					__seat_sweep(w, conns)
-					if !w.shared { __os_sock_close(server) }
-				} else {
-					// Another thread takes the seat; the heap of this one goes back with its last connection.
-					w.relieved = true
-					__seat_free(w.seats, w.seat)
-					poll = __seat_leave(w, conns, poll, -1)
-				}
+				__os_poll_del(poll, server)
+				__seat_sweep(w, conns)
+				if !w.shared { __os_sock_close(server) }
 			}
+			n = 0
+		} else if !draining && !w.relieved && __http_worn(w) {
+			poll = __seat_give(w, conns, poll)
 			n = 0
 		}
 		if due || draining {

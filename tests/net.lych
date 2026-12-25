@@ -542,6 +542,95 @@ test "https and wss with an authority of our own" {
 	ws_close(ws, 1000, "")
 }
 
+// Passes bytes on between a client and the server at `port`, and stops for some seconds once the client has sent
+// `at` bytes.
+fn slow_wire(l NetListener, port int, at int) ! {
+	near := net_accept(l)?
+	far := net_connect("127.0.0.1", port)?
+	sent := 0
+	if at == 0 { sleep(2600) }
+	while true {
+		if net_wait(near, 5)? {
+			more := net_read_some(near)?
+			if more == "" { break }
+			if sent <= at && at < sent + len(more) {
+				net_write(far, more[..at - sent])?
+				sleep(2600)
+				net_write(far, more[at - sent..])?
+			} else {
+				net_write(far, more)?
+			}
+			sent += len(more)
+		}
+		if net_wait(far, 5)? {
+			back := net_read_some(far)?
+			if back == "" { break }
+			net_write(near, back)?
+		}
+	}
+	net_close(near)
+	net_close(far)
+}
+
+fn slow_client(port int, at int, done chan str) ! {
+	l := net_listen(0)?
+	spawn((l NetListener, port int, at int) => { slow_wire(l, port, at) catch e { } }, l, port, at)
+	c := net_connect_tls("localhost", net_port(l)) catch e {
+		send(done, "at ${at}, handshake: ${e}")
+		return
+	}
+	for path in ["/one", "/two"] {
+		net_write(c, "GET ${path} HTTP/1.1\r\nHost: x\r\n\r\n")?
+		got := ""
+		while !ends_with(got, "secure true") {
+			more := net_read_some(c) catch e { "" }
+			if more == "" {
+				send(done, "at ${at}, ${path}: closed after ${len(got)} bytes")
+				return
+			}
+			got += more
+		}
+	}
+	net_close(c)
+	send(done, "")
+}
+
+fn much_page(req Request) !Response {
+	r := page(req)?
+	if req.path == "/much" {
+		for i in 0..20000 { r.headers["X-${i}"] = "b ${i}" }
+	}
+	return r
+}
+
+// The threads of a server at rest change places after large requests, and a client may be anywhere in its handshake or
+// in a request by then (the same without TLS is in tests/http_upload_rest.lych).
+test "https while the threads of the server change" {
+	http_tls(own("cert.pem"), own("key.pem"))?
+	net_trust("localhost", CERT)?
+	s := http_open("127.0.0.1", 0)?
+	port := http_port_of(s)
+	t := spawn((s int) => { http_serve(s, much_page) catch e { println(e) } }, s)
+	// Enough to reach every thread.
+	for _ in 0..4 * cpus() {
+		c := net_connect_tls("localhost", port)?
+		net_write(c, "GET /much HTTP/1.1\r\nHost: x\r\n\r\n")?
+		while !ends_with(net_read_some(c)?, "secure true") { }
+		net_close(c)
+	}
+	done := make(chan str)
+	places := [0, 1, 3, 100, 200, 300, 330, 360, 390, 420, 450]
+	for at in places { spawn(slow_client, port, at, done) }
+	wrong := []
+	for _ in places {
+		e := recv(done, 60000)?
+		if e != "" { append(wrong, e) }
+	}
+	assert join(wrong, "; ") == ""
+	http_shutdown(s)
+	wait(t)
+}
+
 // ---- answers in pieces ----
 
 struct Script {

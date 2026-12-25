@@ -275,6 +275,8 @@ test "the handshake" {
 
 test "addresses that ws_connect refuses" {
 	base := start_server(make(chan str))?
+	// A server without TLS waits for the rest of a request, and the client for its answer: no 30 seconds.
+	http_timeout(1000)
 	for url in ["ws://${base}/plain", "wss://${base}/echo", "http://${base}/echo"] {
 		ok := true
 		ws_connect(url) catch e {
@@ -283,6 +285,7 @@ test "addresses that ws_connect refuses" {
 		}
 		assert !ok
 	}
+	http_timeout(30000)
 }
 
 fn files(req Request, w Web) Response {

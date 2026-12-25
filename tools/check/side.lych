@@ -27,6 +27,10 @@ struct Run {
 	fresh ?bool
 	// "2/4": of four parts of the tasks, which other machines share out, the second.
 	part ?str
+	// The files that differ from the branch that the change started from, where that is known, and
+	// whether only the tasks about those are asked for.
+	touched ?[]str
+	only ?bool
 }
 
 struct Plan {
@@ -36,6 +40,12 @@ struct Plan {
 	gone ?[]str
 	// Steps that this machine lacks something for.
 	lacking ?[]str
+	// With --touched: tasks of the change that take too long for it, and files that no task names.
+	long ?[]str
+	untold ?[]str
+	// When tasks were named: others about the change, those that ran all the same and those that did not.
+	added ?[]str
+	missed ?[]str
 	// Seconds of work, as far as they are known.
 	work int
 }
@@ -98,6 +108,8 @@ struct Side {
 	dir str
 	// On a disk of this system: tree, logs and temporary files.
 	local str
+	// The same in memory, "" where there is no such place.
+	ram str
 	run Run
 	project Project
 	entry Entry
@@ -107,6 +119,7 @@ struct Side {
 	needs map[str]int
 	fresh map[str]Past
 	beat int
+	started_at int
 	// The last count of the processors, and since when others are let pass.
 	ticks []int
 	yields int
@@ -215,6 +228,11 @@ fn store_of(d Side) str {
 fn tar(d Side) str {
 	if d.s.name == "windows" { return "${env("SystemRoot") or "C:/Windows"}/System32/tar.exe" }
 	return "/usr/bin/tar"
+}
+
+// The files of the run, on a disk of this system.
+fn tree_tar(d Side) str {
+	return "${d.local}/tree.tar"
 }
 
 // A repository without history, for tools that ask git which files there are.

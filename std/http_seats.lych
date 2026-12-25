@@ -151,6 +151,21 @@ fn __seat_free(all int, seat int) {
 	if __get_shared(all + 48) == 1 { __os_wake(all + 48) }
 }
 
+// Whether this thread is to end, for its heap goes back to the system only with it: after failed requests, or after
+// large ones once the server is at rest.
+fn __http_worn(w HttpWorker) bool {
+	return w.worn || w.lost > __http_lost_max()
+}
+
+// A thread that is to end leaves its seat to another one, with every connection that waits for a request. It keeps
+// what it has begun: half a request, an upload, a handshake, a refusal that the client is still reading, an answer on
+// its way with the requests behind it. Each goes on here to its end, and then to the seat like the others.
+fn __seat_give(w HttpWorker, conns map[int]HttpServerConn, poll int) int {
+	w.relieved = true
+	__seat_free(w.seats, w.seat)
+	return __seat_leave(w, conns, poll, -1)
+}
+
 // Waits for a free seat and takes it. False when the thread should end: it had no luck ten
 // times, in ten seconds at most, or the server stops.
 fn __seat_next(w HttpWorker) bool {
@@ -159,7 +174,7 @@ fn __seat_next(w HttpWorker) bool {
 	start := time_ms()
 	w.relieved = false
 	w.slow = 0
-	while !__http_over(w.ctl) && w.lost <= __http_lost_max() && turns < 10 {
+	while !__http_over(w.ctl) && !__http_worn(w) && turns < 10 {
 		turns += 1
 		wakes := __ld(all + 72) & 0xFFFFFFFF
 		for i in 0..__ld(all) {

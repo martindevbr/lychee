@@ -42,9 +42,8 @@ fn start_server() !str {
 	make_dir(own("dir")) catch e { }
 	write_file(own("dir/a.css"), text())?
 	write_file(own("dir/b.png"), text())?
-	port := 20000 + random(12000)
-	spawn(serve, port)
-	url := "http://127.0.0.1:${port}"
+	spawn(serve, 0)
+	url := "http://127.0.0.1:${http_port()?}"
 	for i in 0..100 {
 		http_get("${url}/short") catch e {
 			sleep(20)

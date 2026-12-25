@@ -111,26 +111,6 @@ fn main() ! {
 	web_serve(port, handle, App{web: w, db: db})?
 }
 
-fn post(path str, cookie str, body str) Request {
-	h := make(map[str]str)
-	h["cookie"] = cookie
-	h["content-type"] = "application/x-www-form-urlencoded"
-	return Request{method: "POST", path: path, body: body, headers: h}
-}
-
-fn get(path str, cookie str) Request {
-	h := make(map[str]str)
-	h["cookie"] = cookie
-	return Request{method: "GET", path: path, headers: h}
-}
-
-// The session cookie an answer sets, or the one given.
-fn session_of(r Response, old str) str {
-	sc := r.headers["Set-Cookie"] or ""
-	if !starts_with(sc, "session=") { return old }
-	return sc[..find(sc, ";")]
-}
-
 test "sign up, log in, notes, attachments and other users" {
 	path := "${exe_path()}-test.db"
 	delete_file(path) catch e { }
@@ -139,51 +119,31 @@ test "sign up, log in, notes, attachments and other users" {
 	db_index(db, "users", "name")?
 	db_index(db, "notes", "user")?
 	app := App{web: Web{key: bytes(repeat("k", 32)), files: "examples/public"}, db: db}
-	// A first visit gives a session and its token.
-	r := handle(get("/", ""), app)?
+	ann := guest(handle, app, app.web)
+	r := guest_get(ann, "/")
 	assert r.status == 200 && contains(r.body, "Log in")
-	cookie := session_of(r, "")
-	csrf := web(get("/", cookie), app.web).csrf
-	assert handle(post("/signup", cookie, "name=ann&password=secret123"), app)?.status == 403
-	r = handle(post("/signup", cookie, "name=ann&password=secret123&csrf=${csrf}"), app)?
-	assert r.status == 303 && r.headers["Location"] == "/"
-	cookie = session_of(r, cookie)
-	csrf = web(get("/", cookie), app.web).csrf
-	page := handle(get("/", cookie), app)?.body
-	assert contains(page, "<p>ann ")
+	assert guest_send(ann, Request{method: "POST", path: "/signup", body: "name=ann&password=secret123"}).status == 403
+	assert contains(guest_post(ann, "/signup", {"name": "ann", "password": "secret123"}).body, "<p>ann ") && ann.at == "/"
 	// A note with an attachment; its title is escaped on the page.
-	up := post("/notes", cookie, "--b\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n${csrf}\r\n--b\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\n<script>x</script>\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.html\"\r\nContent-Type: text/html\r\n\r\n<script>alert(1)</script>\r\n--b--\r\n")
-	up.headers["content-type"] = "multipart/form-data; boundary=b"
-	assert handle(up, app)?.status == 303
-	page = handle(get("/", cookie), app)?.body
+	page := guest_files(ann, "/notes", {"title": "<script>x</script>"}, {"file": Upload{name: "a.html", data: "<script>alert(1)</script>"}}).body
 	assert contains(page, "<b>&lt;script&gt;x&lt;/script&gt;</b>") && contains(page, ">a.html</a>")
-	f := handle(get("/files/1", cookie), app)?
+	f := guest_get(ann, "/files/1")
 	assert f.body == "<script>alert(1)</script>" && f.type == "application/octet-stream"
 	assert f.headers["Content-Disposition"] == "attachment; filename=\"a.html\""
 	// Static files.
-	assert handle(get("/style.css", ""), app)?.type == "text/css; charset=utf-8"
+	assert guest_get(ann, "/style.css").type == "text/css; charset=utf-8"
 	// Another user cannot see or delete ann's note.
-	r = handle(get("/", ""), app)?
-	bob := session_of(r, "")
-	bcsrf := web(get("/", bob), app.web).csrf
-	r = handle(post("/signup", bob, "name=bob&password=hunter222&csrf=${bcsrf}"), app)?
-	bob = session_of(r, bob)
-	bcsrf = web(get("/", bob), app.web).csrf
-	assert handle(get("/files/1", bob), app)?.status == 404
-	assert handle(post("/notes/1/delete", bob, "csrf=${bcsrf}"), app)?.status == 404
+	bob := guest(handle, app, app.web)
+	guest_post(bob, "/signup", {"name": "bob", "password": "hunter222"})
+	assert guest_get(bob, "/files/1").status == 404 && guest_post(bob, "/notes/1/delete", {}).status == 404
 	// Logging in: wrong password, then the right one.
-	r = handle(post("/login", bob, "name=ann&password=nope&csrf=${bcsrf}"), app)?
-	assert contains(r.body, "Wrong name or password.")
-	r = handle(post("/login", bob, "name=nobody&password=secret123&csrf=${bcsrf}"), app)?
-	assert contains(r.body, "Wrong name or password.")
-	r = handle(post("/login", bob, "name=ann&password=secret123&csrf=${bcsrf}"), app)?
-	assert r.status == 303
+	assert contains(guest_post(bob, "/login", {"name": "ann", "password": "nope"}).body, "Wrong name or password.")
+	assert contains(guest_post(bob, "/login", {"name": "nobody", "password": "secret123"}).body, "Wrong name or password.")
+	assert contains(guest_post(bob, "/login", {"name": "ann", "password": "secret123"}).body, "<p>ann ")
 	// The owner deletes it; logged out, nothing is allowed.
-	assert handle(post("/notes/1/delete", cookie, "csrf=${csrf}"), app)?.status == 303
-	assert handle(get("/files/1", cookie), app)?.status == 404
-	r = handle(post("/logout", cookie, "csrf=${csrf}"), app)?
-	out := session_of(r, cookie)
-	assert handle(get("/files/1", out), app)?.status == 403
+	assert guest_post(ann, "/notes/1/delete", {}).status == 200 && guest_get(ann, "/files/1").status == 404
+	guest_post(ann, "/logout", {})
+	assert guest_get(ann, "/files/1").status == 403
 	db_close(db)
 	delete_file(path)?
 }
