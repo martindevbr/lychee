@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `oauth`, `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `oauth`, `ws`, `wire` (functions of another program), `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -438,6 +438,28 @@ Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `
 ### std/ws
 
 `import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_connect("wss://...")?` is a client. `ws_messages(ws)` is a channel of messages for `select`. `Response{status: 200, file: path}` sends a file of any size.
+
+### std/wire
+
+Functions of another program (server, page, chip) called like one's own. Both import the struct:
+
+```
+import "std/wire"
+struct Api {
+	open fn(str) !Opened
+	tail fn(str, fn(Line) !) !      // stream to the caller: out(x)?
+	shell fn(chan str) !int         // from the caller; he closes it
+	more ?fn() !                    // may be left out
+}
+wire_serve(8080, Api{open: open, tail: tail, shell: shell})?   // or return wire_accept(req, api); chip: wire_answer(api)?
+w := wire_connect("ws://127.0.0.1:8080/")?   // wss://; one per thread
+api := wire_use[Api](w)?
+api.open("a.txt")?.text
+api.tail("a.log", x => println(x))?   // failing in it ends the stream
+w.limit = 5000  // ms per call
+```
+
+`lychee wire release api.lych 1.0` keeps the types; later builds report E054 where old programs would not fit. `LYCHEE_WIRE=file` records, `lychee wire read file` shows.
 
 ### std/log
 

@@ -47,3 +47,16 @@ Not chosen: numbers for fields (one more thing to get wrong, and the names are t
 ## What decides
 
 Three endpoints of BlueScreen and its terminal, in Lychee on both sides, against the same over JSON, HTTP and WebSocket. Given up when the tokens of both sides together fall by less than 25%, or when a call on 127.0.0.1 takes longer than one of JSON over a kept connection.
+
+## Result, 25 December 2026
+
+Kept. Both sides of three routes and a terminal took 959 tokens with JSON, HTTP and a WebSocket, written as well as we can, and take 289 with std/wire: 70% fewer. (The code of BlueScreen for the same is longer, since it also does other things there.) A call that carries 100 bytes takes as long as before, 31 to 33 µs against 34 to 37; 20 KB take a fifth, 1 MB a tenth, 40 entries of a map half of the time. A stream of small texts is no faster. The numbers and what they were measured on are in [std/wire](../modules/wire.md).
+
+What changed while building it:
+
+- A function that was quick the last time runs in the thread that reads the connection. Waking another thread took longer than most functions.
+- Cancelling from another thread needed a channel, `w.cancel`: a connection holds functions with captured values, which cannot leave their thread.
+- Released versions are compared for each interface that a file has, not only for those that the program uses; otherwise `lychee check` of the file with the types said nothing.
+- The simulator of the chips asked for the next line of input before it showed the answer to the last one, so no program could talk with it. That was a mistake there.
+
+Not done: opening a serial port on a computer, a chip that calls, callers in JavaScript, a chip with a channel as a parameter.

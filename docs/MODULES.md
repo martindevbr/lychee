@@ -44,6 +44,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/web](modules/web.md) | Websites on top of std/http, safe by default. |
 | [std/oauth](modules/oauth.md) | Sign in with an OpenID provider or GitHub, and passkeys. |
 | [std/ws](modules/ws.md) | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss://. |
+| [std/wire](modules/wire.md) | Functions of another program, server, page or chip, called like one's own; old versions checked at build time. |
 | [std/log](modules/log.md) | Log lines with levels and fields, and counters and times for Prometheus. |
 | [std/jobs](modules/jobs.md) | Work for later in a table of std/db: tried again after failures and restarts, and at set times. |
 | [std/net](modules/net.md) | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own. |
