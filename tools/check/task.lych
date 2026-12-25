@@ -147,6 +147,18 @@ fn next_stage(d Side, l Live) !bool {
 	return false
 }
 
+// For a program that got no memory: whose limit it was, or that it was none of these. From the text of
+// /proc/ID/status as last seen, the limit in MB that this tool set, and the memory of the machine.
+fn memory_story(status str, most int, machine []int) str {
+	parts := ["the limit of this tool is ${most} MB"]
+	for l in lines(status) {
+		for name in ["VmPeak:", "VmData:", "VmRSS:"] {
+			if starts_with(l, name) { append(parts, "${name[..len(name) - 1]} ${(parse_int(split(trim(l[len(name)..]), " ")[0]) or 0) / 1024} MB") }
+		}
+	}
+	return "${join(parts, ", ")} as last seen; the machine has ${machine[1]} of ${machine[0]} MB free"
+}
+
 // A program that has ended, or that has to end because of `why`. Returns whether it has to be
 // tried again.
 fn end_task(d Side, l Live, code int, why str) bool {
@@ -170,6 +182,7 @@ fn end_task(d Side, l Live, code int, why str) bool {
 	blocked := starts_with(said, "blocked: ")
 	if killed { r.note = said[8..] }
 	if blocked { r.note = said[9..] }
+	if said != "" && find(text, "out of memory") >= 0 { r.note += "; " + memory_story(l.status, l.most, s.memory()) }
 	if why == "same" { r.state = "same" }
 	if again { r.state = "again" } else if killed { r.state = "killed" } else if blocked { r.state = "blocked" } else if said != "" { r.state = "failed" }
 	if said != "" {
