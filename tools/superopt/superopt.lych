@@ -1,0 +1,125 @@
+// Finds cheaper forms of short sequences of the intermediate form by search, and proves them. Run by hand now and
+// then, never by a build of a user. README.md says how.
+
+import "std/fs"
+import "program.lych"
+import "prove.lych"
+import "search.lych"
+import "seq.lych"
+import "claims.lych"
+import "general.lych"
+import "harvest.lych"
+import "loops.lych"
+import "match.lych"
+
+const USAGE = "superopt prove RULE...              proves rules that are given to it, or says for which values they are wrong
+superopt claims [NAME]              proves what compiler/opt takes for granted about the ends of values
+superopt count FILE OUT COUNTS      the program for Linux with counters, which it writes to COUNTS at its end
+superopt harvest FILE COUNTS OUT    the sequences that ran, one line each; with - for COUNTS a loop
+                                    counts as ten turns
+superopt search OUT SEQUENCES...    looks for a cheaper form of each of them
+superopt provable FILE COUNTS       how many checks can never fire, by a proof about the loops of each function"
+
+fn main() ! {
+	a := args()
+	if len(a) == 0 || len(a) < 3 && a[0] != "prove" && a[0] != "claims" {
+		println(USAGE)
+		exit(2)
+	}
+	if a[0] == "prove" {
+		if !all(map(a[1..], r => _tell(rule_parse(r) or fail_text(r))), ok => ok) { exit(1) }
+		return
+	}
+	if a[0] == "claims" {
+		funcs := sp_lowered("compiler/lyc.lych")?
+		good := true
+		for c in claims() {
+			if len(a) > 1 && !contains(c.name, a[1]) { continue }
+			start := time_ms()
+			said := settle(c, funcs)?
+			eprintln("${_size(said)}, ${time_ms() - start} ms  ${c.name}")
+			if said.answer != PROVEN { good = false }
+		}
+		if !good { exit(1) }
+		return
+	}
+	if a[0] == "search" {
+		search(a[1], a[2..])?
+		return
+	}
+	p := sp_program(a[1])?
+	if a[0] == "count" {
+		sp_count(p, a[3])
+		sp_write(p, a[2])?
+	} else if a[0] == "provable" {
+		print(provable(p, sp_counts(p, a[2])?, 20000))
+	} else if a[0] == "harvest" {
+		counts := by_depth(p)
+		if a[2] != "-" { counts = sp_counts(p, a[2])? }
+		write_file(a[3], harvest_text(harvest(p, counts, 100000)))?
+	}
+}
+
+fn fail_text(rule str) Rule {
+	eprintln("not a rule: ${rule}")
+	exit(2)
+}
+
+fn _size(v Verdict) str {
+	return "${["proven", "WRONG", "no answer"][v.answer]}: ${v.vars} variables, ${v.clauses} clauses, ${v.steps} steps"
+}
+
+fn _tell(r Rule) bool {
+	v := prove(r, 10 * MOST_CONFLICTS)
+	println("${_size(v)}  ${rule_text(r)}")
+	if v.answer == WRONG { println("  for ${join(map(v.against, x => str(x)), ", ")}") }
+	return v.answer == PROVEN
+}
+
+struct Heavy { text str  weight int  place str }
+
+// Every sequence of these files once, heaviest first; each file counts as much as the others.
+fn sequences(files []str) ![]Heavy {
+	at := make(map[str]int)
+	out := make([]Heavy, 0)
+	for f in files {
+		for line in lines(read_file(f)?) {
+			w := split(line, "\t")
+			if k := at[w[1]] {
+				out[k].weight += parse_int(w[0])?
+			} else {
+				at[w[1]] = len(out)
+				append(out, Heavy{text: w[1], weight: parse_int(w[0])?, place: w[2]})
+			}
+		}
+	}
+	sort_by(out, h => [-h.weight, len(h.text)])
+	return out
+}
+
+fn search(out str, files []str) ! {
+	all := sequences(files)?
+	tried := 0
+	text := []
+	start := time_ms()
+	rules := make([]Rule, 0)
+	for h in all {
+		if h.weight < 30 { break }
+		s := seq_parse(h.text)?
+		if seq_cost(s) < 10 || covered(rules, s) { continue }
+		tried += 1
+		b := best(s)
+		if first := b.rule {
+			r := general(less_known(first))
+			v := prove(r, MOST_CONFLICTS)
+			if v.answer != PROVEN {
+				r = first
+				v = b.verdict
+			}
+			append(rules, r)
+			push(text, "${h.weight}\t${b.saves}\t${rule_text(r)}\t${v.vars} ${v.clauses} ${v.steps} ${v.literals}\t${h.place}\t${rule_text(first)}\n")
+			write_file(out, str(text))?
+		}
+	}
+	println("${len(all)} sequences, ${tried} looked at, ${len(rules)} rules, ${(time_ms() - start) / 1000} s")
+}

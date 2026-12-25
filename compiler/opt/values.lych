@@ -3,12 +3,6 @@
 
 import "../ir"
 
-// The values a register may hold, both ends included. Never changed once made.
-struct Range {
-	lo int
-	hi int
-}
-
 struct Ranges {
 	blocks []ir.Block
 	preds [][]int
@@ -17,9 +11,19 @@ struct Ranges {
 	// block << 32 | index + 1, in the order of the program; 0 is a parameter.
 	def_from []int
 	def_at []int
+	// The same for the checks that register x is below a length: trap_from and trap_at, where 0 is
+	// no place.
+	trap_from []int
+	trap_at []int
 	// range of each register from its writes alone, valid everywhere, once it is known
 	base []?Range
 	busy []bool
+	// Registers whose range was found while one that it depends on was still being looked for: once that
+	// is known they are looked at again, as long as `again` lasts. `cut` says that such a one was met.
+	open int
+	cut bool
+	loose []int
+	again int
 	// blocks visited by the path search with this number
 	seen []int
 	search int
@@ -42,76 +46,17 @@ struct Ranges {
 	hi_out int
 }
 
-// Exact bounds of `a op b` for ir.IB_ADD, ir.IB_SUB and ir.IB_MUL, into c.lo and the rest.
-fn bounds(c Ranges, op int, a Range, b Range) {
-	if op == ir.IB_MUL {
-		bounds_mul(c, a, b)
-		return
-	}
-	bl := b.lo
-	bh := b.hi
-	if op == ir.IB_ADD {
-		c.lo = wrapping_add(a.lo, bl)
-		c.hi = wrapping_add(a.hi, bh)
-		c.lo_out = add_out(a.lo, bl, c.lo)
-		c.hi_out = add_out(a.hi, bh, c.hi)
-	} else {
-		c.lo = wrapping_sub(a.lo, bh)
-		c.hi = wrapping_sub(a.hi, bl)
-		c.lo_out = sub_out(a.lo, bh, c.lo)
-		c.hi_out = sub_out(a.hi, bl, c.hi)
-	}
-}
-
-fn add_out(a int, b int, r int) int {
-	if (a ^ r) & (b ^ r) >= 0 { return 0 }
-	if a < 0 { return -1 }
-	return 1
-}
-
-fn sub_out(a int, b int, r int) int {
-	if (a ^ b) & (a ^ r) >= 0 { return 0 }
-	if a < 0 { return -1 }
-	return 1
-}
-
-fn bounds_mul(c Ranges, a Range, b Range) {
-	xs := [a.lo, a.lo, a.hi, a.hi]
-	ys := [b.lo, b.hi, b.lo, b.hi]
-	// high words of the lowest and the highest product
-	lh := 0
-	hh := 0
-	for k in 0..4 {
-		h := mulh(xs[k], ys[k])
-		l := wrapping_mul(xs[k], ys[k])
-		if k == 0 || h < lh || (h == lh && below(l, c.lo)) {
-			lh = h
-			c.lo = l
-		}
-		if k == 0 || h > hh || (h == hh && below(c.hi, l)) {
-			hh = h
-			c.hi = l
-		}
-	}
-	c.lo_out = mul_out(lh, c.lo)
-	c.hi_out = mul_out(hh, c.hi)
-}
-
-fn mul_out(h int, l int) int {
-	if h == l >> 63 { return 0 }
-	if h < 0 { return -1 }
-	return 1
-}
-
-// True when both bounds found fit in 64 bits.
-fn bounds_fit(c Ranges) bool {
-	return c.lo_out >= 0 && c.hi_out <= 0
-}
-
 fn base(c Ranges, x int) Range {
 	if r := c.base[x] { return r }
-	if c.busy[x] { return c.full }
+	if c.busy[x] {
+		c.cut = true
+		if x < len(c.never_below) && c.never_below[x] { return Range{lo: 0, hi: MAX} }
+		return c.full
+	}
 	c.busy[x] = true
+	c.open += 1
+	before := c.cut
+	c.cut = false
 	// A register that only grows from its other writes by checked additions of a constant (a
 	// loop counter) keeps the lowest of them as lower bound, and the reverse for one that
 	// only shrinks.
@@ -163,6 +108,15 @@ fn base(c Ranges, x int) Range {
 	r := range(c, lo, hi)
 	c.busy[x] = false
 	c.base[x] = r
+	c.open -= 1
+	if c.open == 0 {
+		for y in c.loose {
+			if c.again > 0 { c.base[y] = none }
+			c.again -= 1
+		}
+		cut_ints(c.loose)
+		c.cut = false
+	} else if c.cut { append(c.loose, x) } else { c.cut = before }
 	return r
 }
 
@@ -175,90 +129,18 @@ fn step_at(c Ranges, i ir.Inst, at int) int {
 	return c.def_at[t]
 }
 
-fn range(c Ranges, lo int, hi int) Range {
-	if lo == MIN && hi == MAX { return c.full }
-	return Range{lo: lo, hi: hi}
-}
-
 // Range of the result of instruction k of block b from the ranges of its operands there.
 fn result(c Ranges, i ir.Inst, b int, k int) Range {
 	op := i.op
 	if op == ir.IR_MOV { return op_at(c, i.a, b, k) }
-	if op == ir.IR_BIN { return result_bin(c, i, b, k) }
+	if op == ir.IR_BIN { return of_two(c, i.sub, op_at(c, i.a, b, k), op_at(c, i.b, b, k)) }
 	if op == ir.IR_LOAD {
 		if i.sub == ir.IS_B1 { return Range{lo: 0, hi: 255} }
 		if i.sub == ir.IS_LEN { return Range{lo: 0, hi: 1 << 48} }
 		if i.sub == ir.IS_D4 { return Range{lo: -2147483648, hi: 2147483647} }
 	}
-	if op == ir.IR_UN {
-		if i.sub == ir.IU_SEXT32 { return Range{lo: -2147483648, hi: 2147483647} }
-		if i.sub == ir.IU_NOT {
-			a := op_at(c, i.a, b, k)
-			if a.lo >= 0 && a.hi <= 1 { return Range{lo: 0, hi: 1} }
-		}
-		if i.sub == ir.IU_NEG {
-			a := op_at(c, i.a, b, k)
-			if a.lo > MIN { return Range{lo: -a.hi, hi: -a.lo} }
-		}
-	}
-	return c.full
-}
-
-fn result_bin(c Ranges, i ir.Inst, b int, k int) Range {
-	op := i.sub
-	x := op_at(c, i.a, b, k)
-	y := op_at(c, i.b, b, k)
-	if op <= ir.IB_MUL {
-		bounds(c, op, x, y)
-		if bounds_fit(c) { return range(c, c.lo, c.hi) }
-		return c.full
-	}
-	if op >= ir.IB_ADDO && op <= ir.IB_MULO {
-		// A checked result that would not fit stops the program.
-		bounds(c, op - ir.IB_ADDO, x, y)
-		lo := c.lo
-		hi := c.hi
-		if c.lo_out < 0 { lo = MIN }
-		if c.hi_out > 0 { hi = MAX }
-		return range(c, lo, hi)
-	}
-	if op == ir.IB_SET || op == ir.IB_FSET { return Range{lo: 0, hi: 1} }
-	if op == ir.IB_MIN { return Range{lo: min(x.lo, y.lo), hi: min(x.hi, y.hi)} }
-	if op == ir.IB_MAX { return Range{lo: max(x.lo, y.lo), hi: max(x.hi, y.hi)} }
-	if op == ir.IB_ROL32 { return Range{lo: 0, hi: 4294967295} }
-	if op == ir.IB_AND {
-		if x.lo >= 0 && y.lo >= 0 { return Range{lo: 0, hi: min(x.hi, y.hi)} }
-		if x.lo >= 0 { return Range{lo: 0, hi: x.hi} }
-		if y.lo >= 0 { return Range{lo: 0, hi: y.hi} }
-		return c.full
-	}
-	if op == ir.IB_OR || op == ir.IB_XOR {
-		if x.lo < 0 || y.lo < 0 { return c.full }
-		// All ones below the highest bit that either may have.
-		top := max(x.hi, y.hi)
-		for s in [1, 2, 4, 8, 16, 32] { top = top | (top >> s) }
-		return Range{lo: 0, hi: top}
-	}
-	// The rest needs a constant on the right.
-	n := y.lo
-	if n != y.hi { return c.full }
-	if op == ir.IB_SHR && n >= 1 && n <= 63 {
-		if x.lo >= 0 { return Range{lo: x.lo >> n, hi: x.hi >> n} }
-		return Range{lo: 0, hi: shr(-1, n)}
-	}
-	if op == ir.IB_SAR && n >= 0 && n <= 63 { return range(c, x.lo >> n, x.hi >> n) }
-	if op == ir.IB_SHL && n >= 0 && n <= 62 {
-		lo := x.lo << n
-		hi := x.hi << n
-		if lo >> n == x.lo && hi >> n == x.hi { return range(c, lo, hi) }
-	}
-	if op == ir.IB_DIV && n > 0 { return range(c, x.lo / n, x.hi / n) }
-	if op == ir.IB_REM && n != 0 && n != MIN {
-		m := abs(n) - 1
-		if x.lo >= 0 { return Range{lo: 0, hi: min(m, x.hi)} }
-		if x.hi <= 0 { return Range{lo: -m, hi: 0} }
-		return Range{lo: -m, hi: m}
-	}
+	if op == ir.IR_UN && i.sub <= ir.IU_NOT { return of_one(c, i.sub, op_at(c, i.a, b, k)) }
+	if op == ir.IR_UN && i.sub == ir.IU_SEXT32 { return Range{lo: -2147483648, hi: 2147483647} }
 	return c.full
 }
 
@@ -388,39 +270,56 @@ fn narrowed(c Ranges, v int, b int, k int) Range {
 					other := br.b
 					if br.a != v { other = br.a }
 					o := anywhere(c, other)
-					nlo := MIN
-					nhi := MAX
-					if cc == ir.CC_LT {
-						if o.hi > MIN { nhi = o.hi - 1 }
-					} else if cc == ir.CC_LE {
-						nhi = o.hi
-					} else if cc == ir.CC_GT {
-						if o.lo < MAX { nlo = o.lo + 1 }
-					} else if cc == ir.CC_GE {
-						nlo = o.lo
-					} else if cc == ir.CC_EQ {
-						nlo = o.lo
-						nhi = o.hi
-					} else if cc == ir.CC_ULT {
-						if o.lo >= 0 && o.hi > 0 {
-							nlo = 0
-							nhi = o.hi - 1
-						}
-					} else if cc == ir.CC_ULE && o.lo >= 0 {
-						nlo = 0
-						nhi = o.hi
-					}
 					// An empty meet means the code cannot run: any answer is right.
-					lo = max(lo, nlo)
-					hi = max(min(hi, nhi), lo)
+					lo = max(lo, least(cc, o.lo, o.hi))
+					hi = max(min(hi, most(cc, o.lo, o.hi)), lo)
 				}
 			}
 		}
 		if t == 0 || c.idom[t] == t { break }
 		t = c.idom[t]
 	}
+	if lo < 0 || hi > 1 << 48 {
+		x := ir.num(v)
+		// Behind a check that it is below a length.
+		for n in c.trap_from[x]..c.trap_from[x + 1] {
+			tb := c.trap_at[n] >> 32
+			tk := (c.trap_at[n] & 4294967295) - 1
+			if tb == b && tk >= k || tb != b && !dominates(c.idom, tb, b) { continue }
+			o := anywhere(c, c.blocks[tb].insts[tk].b)
+			if o.lo < 0 || o.hi < 1 || o.hi >= hi && lo >= 0 || !steady(c, x, tb, tk, b, k) { continue }
+			lo = max(lo, least(ir.CC_ULT, o.lo, o.hi))
+			hi = max(min(hi, most(ir.CC_ULT, o.lo, o.hi)), lo)
+		}
+	}
 	if lo == r.lo && hi == r.hi { return r }
 	return range(c, lo, hi)
+}
+
+fn _is_check(i ir.Inst) bool {
+	return i.op == ir.IR_TRAP && i.sub == ir.CC_UGE && ir.is_reg(i.a)
+}
+
+// Fills the lists of the places where registers are checked against a length.
+fn _find_traps(c Ranges, f ir.Func) {
+	from := make([]int, f.nv + 1)
+	for blk in f.blocks {
+		for i in blk.insts {
+			if _is_check(i) { from[ir.num(i.a) + 1] += 1 }
+		}
+	}
+	for x in 0..f.nv { from[x + 1] += from[x] }
+	c.trap_from = from
+	c.trap_at = make([]int, from[f.nv])
+	next := from[..]
+	for b, blk in f.blocks {
+		for k, i in blk.insts {
+			if !_is_check(i) { continue }
+			x := ir.num(i.a)
+			c.trap_at[next[x]] = (b << 32) | (k + 1)
+			next[x] += 1
+		}
+	}
 }
 
 // Fills the lists of the places where registers are written.
@@ -459,8 +358,9 @@ fn new_ranges(f ir.Func) Ranges {
 
 fn ranges_on(f ir.Func, p Paths) Ranges {
 	find_paths(f, p)
-	c := Ranges{blocks: f.blocks, preds: p.preds, idom: p.idom, def_from: [], def_at: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, full: Range{lo: MIN, hi: MAX}}
+	c := Ranges{blocks: f.blocks, preds: p.preds, idom: p.idom, def_from: [], def_at: [], base: make([]?Range, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, again: 2000, full: Range{lo: MIN, hi: MAX}}
 	find_defs(c, f)
+	_find_traps(c, f)
 	find_never_below(c, f)
 	return c
 }

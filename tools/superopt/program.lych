@@ -1,0 +1,135 @@
+// A program on its way to machine code, stopped where the superoptimizer looks at it: the final intermediate form of
+// every function, with how often each block of it ran.
+
+import "std/fs"
+import "../../compiler/back"
+import "../../compiler/check"
+import "../../compiler/ir"
+import "../../compiler/load"
+import "../../compiler/lower"
+import "../../compiler/native"
+import "../../compiler/syntax"
+import "../../compiler/x64"
+
+// The program for Linux after all passes.
+fn sp_program(path str) !back.Prog {
+	cx := _checked(path)?
+	return back.optimize(cx, lower.program(cx), true)
+}
+
+// Its functions before any pass.
+fn sp_lowered(path str) ![]?ir.Func {
+	return lower.program(_checked(path)?)
+}
+
+fn _checked(path str) !lower.Cx {
+	r := load.load(path, load.BUILD + load.LINUX, env("LYCHEE_STD") or "std")
+	diags := r.diags
+	if len(diags) == 0 {
+		out := check.check(r.prog)
+		diags = out.diags
+		if len(diags) == 0 { return lower.new(out.prog) }
+	}
+	fail join(map(diags, d => syntax.diag_text(d)), "\n")
+}
+
+fn sp_write(p back.Prog, out str) ! {
+	write_file(out, str(native.el_build(x64.generate(p, false).out)))?
+	chmod(out, 493)?
+}
+
+// ---- how often each block runs ----
+
+// The functions that end up in the program, in order.
+fn sp_kept(p back.Prog) []int {
+	return filter(numbers(len(p.funcs)), n => p.keep[n] && p.funcs[n] != none)
+}
+
+fn numbers(n int) []int {
+	out := make([]int, n)
+	for k in 0..n { out[k] = k }
+	return out
+}
+
+fn _new(f ir.Func) int {
+	f.nv += 1
+	return f.nv - 1
+}
+
+// Adds a counter at the start of every block, and writes all of them to `file` before the program ends.
+fn sp_count(p back.Prog, file str) {
+	total := 0
+	for n in sp_kept(p) {
+		if f := p.funcs[n] { total += len(f.blocks) }
+	}
+	table := lower.static_str(p.cx.statics, repeat("\0", 8 * total))
+	name := lower.static_str(p.cx.statics, file)
+	at := 0
+	for n in sp_kept(p) {
+		f := p.funcs[n] or continue
+		for b in f.blocks {
+			insts := make([]ir.Inst, 0)
+			t := _new(f)
+			v := _new(f)
+			append(insts, ir.Inst{op: ir.IR_STATIC, d: t, x: table})
+			append(insts, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_Q8, d: v, a: ir.reg(t), x: 1, y: 24 + 8 * at})
+			append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: v, a: ir.reg(v), b: 1})
+			append(insts, ir.Inst{op: ir.IR_STORE, sub: ir.IS_Q8, d: -1, a: ir.reg(t), x: 1, y: 24 + 8 * at, c: ir.reg(v)})
+			for i in b.insts {
+				if i.op == ir.IR_SYSCALL && (i.args or [0])[0] == 231 { _dump(f, insts, table, name, total) }
+				append(insts, i)
+			}
+			b.insts = insts
+			at += 1
+		}
+	}
+}
+
+fn _dump(f ir.Func, insts []ir.Inst, table int, name int, total int) {
+	t := _new(f)
+	s := _new(f)
+	h := _new(f)
+	r := _new(f)
+	append(insts, ir.Inst{op: ir.IR_STATIC, d: t, x: name})
+	append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: s, a: ir.reg(t), b: 24})
+	append(insts, ir.Inst{op: ir.IR_SYSCALL, d: h, args: [2, ir.reg(s), 577, 420, 0, 0, 0]})
+	append(insts, ir.Inst{op: ir.IR_STATIC, d: t, x: table})
+	append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: s, a: ir.reg(t), b: 24})
+	append(insts, ir.Inst{op: ir.IR_SYSCALL, d: r, args: [1, ir.reg(h), ir.reg(s), 8 * total, 0, 0, 0]})
+}
+
+// What such a program wrote: for each function that is kept the counts of its blocks.
+fn sp_counts(p back.Prog, file str) !map[int][]int {
+	data := read_file(file)?
+	out := make(map[int][]int)
+	at := 0
+	for n in sp_kept(p) {
+		f := p.funcs[n] or continue
+		counts := make([]int, len(f.blocks))
+		for k in 0..len(counts) {
+			if at + 8 > len(data) { fail "${file} is of another program" }
+			for j in 0..8 { counts[k] = counts[k] | (int(data[at + j]) << (8 * j)) }
+			at += 8
+		}
+		out[n] = counts
+	}
+	if at != len(data) { fail "${file} is of another program" }
+	return out
+}
+
+// The same for a program that was not run: each loop makes ten turns.
+fn by_depth(p back.Prog) map[int][]int {
+	out := make(map[int][]int)
+	for n in sp_kept(p) {
+		f := p.funcs[n] or continue
+		out[n] = map(f.blocks, b => _turns(b))
+	}
+	return out
+}
+
+fn _turns(b ir.Block) int {
+	if b.cold { return 0 }
+	n := 1
+	for _ in 0..min(b.depth, 6) { n *= 10 }
+	return n
+}

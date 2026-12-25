@@ -712,3 +712,131 @@ test "constants of 64 bits in loops" {
 		assert scramble_crowded(xs, 77, 3, 5, 9, 11, 13) == k ^ t ^ 77 ^ 3 ^ 5 ^ 9 ^ 11 ^ 13
 	}
 }
+
+// x & m without the operation: bit by bit.
+fn masked(x int, m int) int {
+	out := 0
+	for k in 0..64 {
+		if x >> k & 1 == 1 && m >> k & 1 == 1 { out = out | (1 << k) }
+	}
+	return out
+}
+
+// How a masked number compares with 0, one bit for each comparison.
+fn signs(d int) int {
+	return int(d == 0) | int(d != 0) << 1 | int(d < 0) << 2 | int(d <= 0) << 3 | int(d > 0) << 4 | int(d >= 0) << 5
+}
+
+// The same by branches that do the mask and the comparison in one.
+fn by_branch(f fn(int) int, x int, d int) bool {
+	return f(x) == signs(d)
+}
+
+fn mask_6(x int) int {
+	n := 0
+	if x & 6 == 0 { n += 1 }
+	if x & 6 != 0 { n += 2 }
+	if x & 6 < 0 { n += 4 }
+	if x & 6 <= 0 { n += 8 }
+	if x & 6 > 0 { n += 16 }
+	if x & 6 >= 0 { n += 32 }
+	return n
+}
+
+fn mask_byte(x int) int {
+	n := 0
+	if x & 192 == 0 { n += 1 }
+	if x & 192 != 0 { n += 2 }
+	if x & 192 < 0 { n += 4 }
+	if x & 192 <= 0 { n += 8 }
+	if x & 192 > 0 { n += 16 }
+	if x & 192 >= 0 { n += 32 }
+	return n
+}
+
+fn mask_31(x int) int {
+	n := 0
+	if x & 2147483584 == 0 { n += 1 }
+	if x & 2147483584 != 0 { n += 2 }
+	if x & 2147483584 < 0 { n += 4 }
+	if x & 2147483584 <= 0 { n += 8 }
+	if x & 2147483584 > 0 { n += 16 }
+	if x & 2147483584 >= 0 { n += 32 }
+	return n
+}
+
+fn mask_high(x int) int {
+	n := 0
+	if x & -64 == 0 { n += 1 }
+	if x & -64 != 0 { n += 2 }
+	if x & -64 < 0 { n += 4 }
+	if x & -64 <= 0 { n += 8 }
+	if x & -64 > 0 { n += 16 }
+	if x & -64 >= 0 { n += 32 }
+	return n
+}
+
+fn mask_32(x int) int {
+	n := 0
+	if x & 4294967295 == 0 { n += 1 }
+	if x & 2147483648 != 0 { n += 2 }
+	if x & 2147483648 < 0 { n += 4 }
+	if x & 2147483648 <= 0 { n += 8 }
+	if x & 2147483648 > 0 { n += 16 }
+	if x & 2147483648 >= 0 { n += 32 }
+	return n
+}
+
+fn mask_any(x int, m int) int {
+	n := 0
+	if x & m == 0 { n += 1 }
+	if x & m != 0 { n += 2 }
+	if x & m < 0 { n += 4 }
+	if x & m <= 0 { n += 8 }
+	if x & m > 0 { n += 16 }
+	if x & m >= 0 { n += 32 }
+	return n
+}
+
+test "a mask and a comparison with 0 in one" {
+	xs := [0, 1, 2, 5, 6, 63, 64, 128, 191, 192, 255, 256, 2147483584, 2147483647, 2147483648, 4294967295, 4294967296, MAXI, mini(), mini() + 1, -1, -2, -64, -65, -192, -256, -2147483648, -4294967296]
+	for x in xs {
+		assert by_branch(mask_6, x, masked(x, 6))
+		assert by_branch(mask_byte, x, masked(x, 192))
+		assert by_branch(mask_31, x, masked(x, 2147483584))
+		assert by_branch(mask_high, x, masked(x, -64))
+		assert mask_32(x) == signs(masked(x, 2147483648)) & 62 | int(masked(x, 4294967295) == 0)
+		for m in xs { assert mask_any(x, m) == signs(masked(x, m)) }
+	}
+}
+
+fn mask_then_index(xs []int, i int, x int) int {
+	d := x & 6
+	_y := xs[i]
+	if d == 0 { return 100 }
+	return d
+}
+
+fn mask_then_divide(x int, y int) int {
+	d := x | 1024
+	e := x ^ y
+	q := 1000 / y
+	if e == 0 { return q }
+	if d < 0 { return -q }
+	return e
+}
+
+fn mask_then_call(x int, xs []int) int {
+	d := x & 24
+	append(xs, x)
+	if d != 0 { return len(xs) }
+	return -len(xs)
+}
+
+test "what stands between a mask and its comparison does not matter" {
+	xs := [1, 2, 3]
+	assert map([0, 1, 2], i => mask_then_index(xs, i, i * 8)) == [100, 100, 100]
+	assert map([0, 1, 2], i => mask_then_index(xs, i, i * 2)) == [100, 2, 4]
+	assert map([5, 7, -7], x => mask_then_divide(x, 5)) == [200, 2, -200]
+	assert mask_then_call(8, xs) == 4 && mask_then_call(7, xs) == -5
+}

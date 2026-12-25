@@ -101,7 +101,8 @@ fn _func(f _Fit, w Ty, r Ty, place str) {
 	beside := "keep `${place}` as it was and add a function with another name"
 	if m > n { _bad(f, place, "it takes ${n} of the ${m} values that it is called with", beside) }
 	for i in m..max(n, m) {
-		if w.of[i].k != OPT { _bad(f, "${place}, parameter ${i + 1}", "programs with the other version do not give this value", "make it `?${shape_text(w.of[i])}`, which is none for them, or ${beside}") }
+		if w.of[i].k == OPT { continue }
+		if f.news { _bad(f, "${place}, parameter ${i + 1}", "programs with the other version take a value here, and this one gives none", "give it the parameter `${shape_text(w.of[i])}` again; for one without it add a function with another name and a `?` before its type, which they do not have") } else { _bad(f, "${place}, parameter ${i + 1}", "programs with the other version do not give this value", "make it `?${shape_text(w.of[i])}`, which is none for them, or ${beside}") }
 	}
 	a := w.of[n]
 	b := r.of[m]

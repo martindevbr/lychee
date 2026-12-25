@@ -6,10 +6,11 @@
 
 import "std/wire_bytes"
 
-// The longest line.
 // What a byte of a message takes on its way to the thread of its function, in a server.
 const __WIRE_TWICE = 4
+// The longest line, and the longest message that surely fits in one.
 const __WIRE_LINE = 524288
+const __WIRE_LINE_MOST = 262136
 
 // CRC-16/CCITT-FALSE, a bit at a time: a table would cost a chip half a kilobyte.
 fn __wire_crc(s str) int {
@@ -34,7 +35,7 @@ fn __wire_line_byte(out []byte, b int) {
 }
 
 fn __wire_to_line(m str) !str {
-	if len(m) > __WIRE_LINE / 2 - 8 { fail "a message of ${len(m)} bytes is too long for a line" }
+	if len(m) > __WIRE_LINE_MOST { fail "wire: a message of ${len(m)} bytes is too long for a line: ${__WIRE_LINE_MOST} at most" }
 	out := make([]byte, 0)
 	append(out, 2)
 	for i in 0..len(m) { __wire_line_byte(out, int(m[i])) }
@@ -78,17 +79,25 @@ fn __wire_from_line(line str) ?str {
 //	api := wire_use[Device](wire_line(p.out, p.input))?
 // What the other program prints beside its messages goes to `shown`.
 fn wire_line(lines chan str, out chan str, shown fn(str)) Wire {
-	news := make(chan str)
-	return __wire_new(fn(m str) ! { send(out, __wire_to_line(m)?) }, fn(ms int) !str {
+	read := fn(line str) str {
+		if m := __wire_from_line(line) { return m }
+		if line != "" { shown(line) }
+		return ""
+	}
+	w := __wire_new(fn(m str) ! { send(out, __wire_to_line(m)?) }, fn(ms int) !str {
 		until := time_ms() + ms
 		while true {
 			line := ""
 			if ms < 0 { line = recv(lines)? } else { line = recv(lines, max(until - time_ms(), 0))? }
-			if m := __wire_from_line(line) { return m }
-			if line != "" { shown(line) }
+			m := read(line)
+			if m != "" { return m }
 		}
 		return ""
-	}, () => news, () => { })
+	}, () => lines, () => { })
+	w.read = read
+	w.most = __WIRE_LINE_MOST
+	w.silence = 30000
+	return w
 }
 
 // ---- the side that offers ----
@@ -103,6 +112,8 @@ struct __WireCall {
 	// when there is nothing. Fails when the caller has gone or has cancelled.
 	room fn(bool) !int
 	left map[int]int
+	// The values of all its streams so far.
+	sent int
 	// Only with threads: std/wire_serve.
 	more ?__WireMore
 }
@@ -143,10 +154,11 @@ fn __wire_item(c __WireCall, slot int) ![]byte {
 		n := c.room(c.left[slot] <= 0)?
 		if n == 0 { break }
 		k := n >> 40
-		c.left[k] = min((c.left[k] or __WIRE_WINDOW) + (n & 1099511627775), __WIRE_WINDOW)
+		c.left[k] = min((c.left[k] or __WIRE_WINDOW) + (n & __WIRE_ROOM), __WIRE_WINDOW)
 	}
 	m := __wire_head(__WIRE_ITEM, c.id)
 	__wire_put_size(m, slot)
+	__wire_put_size(m, c.sent)
 	return m
 }
 
@@ -154,6 +166,7 @@ fn __wire_push(c __WireCall, slot int, m []byte) ! {
 	if len(m) > WIRE_MAX { fail "wire: a value of ${len(m)} bytes for a stream: ${WIRE_MAX} at most" }
 	c.left[slot] -= len(m) + __WIRE_EACH
 	c.say(__as_str(m))?
+	c.sent += 1
 }
 
 // The answer to a greeting: the hash of the types here, the functions that are none, and the types when the caller
@@ -229,7 +242,7 @@ fn __wire_line_room[T](id int, wait bool, fns []__WireFn) !int {
 		if m[0] == __WIRE_CANCEL { fail "wire: cancelled" }
 		if m[0] != __WIRE_MORE { continue }
 		slot := __wire_get_size(r)?
-		return (slot & 1023) << 40 | min(max(__wire_get_size(r)?, 0), __WIRE_WINDOW)
+		return (slot & 1023) << 40 | min(max(__wire_get_size(r)?, 0), __WIRE_ROOM)
 	}
 	return 0
 }

@@ -1,0 +1,200 @@
+// What the ends of operands say about a result, and a test about its operands. A wrong answer here takes a check
+// away in silence, so tools/superopt/claims_tests.lych proves each function of this file for all values, by following
+// its code: they have no loops and make no lists.
+
+import "../ir"
+
+// The values a register may hold, both ends included. Never changed once made.
+struct Range {
+	lo int
+	hi int
+}
+
+fn range(c Ranges, lo int, hi int) Range {
+	if lo == MIN && hi == MAX { return c.full }
+	return Range{lo: lo, hi: hi}
+}
+
+// Exact bounds of `a op b` for ir.IB_ADD, ir.IB_SUB and ir.IB_MUL, into c.lo and the rest.
+fn bounds(c Ranges, op int, a Range, b Range) {
+	if op == ir.IB_MUL {
+		bounds_mul(c, a, b)
+		return
+	}
+	bl := b.lo
+	bh := b.hi
+	if op == ir.IB_ADD {
+		c.lo = wrapping_add(a.lo, bl)
+		c.hi = wrapping_add(a.hi, bh)
+		c.lo_out = add_out(a.lo, bl, c.lo)
+		c.hi_out = add_out(a.hi, bh, c.hi)
+	} else {
+		c.lo = wrapping_sub(a.lo, bh)
+		c.hi = wrapping_sub(a.hi, bl)
+		c.lo_out = sub_out(a.lo, bh, c.lo)
+		c.hi_out = sub_out(a.hi, bl, c.hi)
+	}
+}
+
+fn add_out(a int, b int, r int) int {
+	if (a ^ r) & (b ^ r) >= 0 { return 0 }
+	if a < 0 { return -1 }
+	return 1
+}
+
+fn sub_out(a int, b int, r int) int {
+	if (a ^ b) & (a ^ r) >= 0 { return 0 }
+	if a < 0 { return -1 }
+	return 1
+}
+
+// A product is between those of the ends: along each factor it only rises or only falls.
+fn bounds_mul(c Ranges, a Range, b Range) {
+	h := mulh(a.lo, b.lo)
+	l := wrapping_mul(a.lo, b.lo)
+	c.lo = l
+	c.hi = l
+	c.lo_out = h
+	c.hi_out = h
+	_corner(c, a.lo, b.hi)
+	_corner(c, a.hi, b.lo)
+	_corner(c, a.hi, b.hi)
+	c.lo_out = mul_out(c.lo_out, c.lo)
+	c.hi_out = mul_out(c.hi_out, c.hi)
+}
+
+// Widens the bounds to x * y; until the last one, c.lo_out and c.hi_out are their high words.
+fn _corner(c Ranges, x int, y int) {
+	h := mulh(x, y)
+	l := wrapping_mul(x, y)
+	if h < c.lo_out || h == c.lo_out && below(l, c.lo) {
+		c.lo_out = h
+		c.lo = l
+	}
+	if h > c.hi_out || h == c.hi_out && below(c.hi, l) {
+		c.hi_out = h
+		c.hi = l
+	}
+}
+
+fn mul_out(h int, l int) int {
+	if h == l >> 63 { return 0 }
+	if h < 0 { return -1 }
+	return 1
+}
+
+// True when both bounds found fit in 64 bits.
+fn bounds_fit(c Ranges) bool {
+	return c.lo_out >= 0 && c.hi_out <= 0
+}
+
+// The same for one operand, of ir.IU_NEG and ir.IU_NOT.
+fn of_one(c Ranges, op int, x Range) Range {
+	if op == ir.IU_NOT && x.lo >= 0 && x.hi <= 1 { return Range{lo: 0, hi: 1} }
+	if op == ir.IU_NEG && x.lo > MIN { return Range{lo: -x.hi, hi: -x.lo} }
+	return c.full
+}
+
+// What `x op y` may be, unless it stops the program.
+fn of_two(c Ranges, op int, x Range, y Range) Range {
+	if op <= ir.IB_MUL {
+		bounds(c, op, x, y)
+		if bounds_fit(c) { return range(c, c.lo, c.hi) }
+		return c.full
+	}
+	if op >= ir.IB_ADDO && op <= ir.IB_MULO {
+		// A checked result that would not fit stops the program.
+		bounds(c, op - ir.IB_ADDO, x, y)
+		lo := c.lo
+		hi := c.hi
+		if c.lo_out < 0 { lo = MIN }
+		if c.hi_out > 0 { hi = MAX }
+		return range(c, lo, hi)
+	}
+	if op == ir.IB_SET || op == ir.IB_FSET { return Range{lo: 0, hi: 1} }
+	if op == ir.IB_MIN { return Range{lo: min(x.lo, y.lo), hi: min(x.hi, y.hi)} }
+	if op == ir.IB_MAX { return Range{lo: max(x.lo, y.lo), hi: max(x.hi, y.hi)} }
+	if op == ir.IB_ROL32 { return Range{lo: 0, hi: 4294967295} }
+	if op == ir.IB_AND {
+		if x.lo >= 0 && y.lo >= 0 { return Range{lo: 0, hi: min(x.hi, y.hi)} }
+		if x.lo >= 0 { return Range{lo: 0, hi: x.hi} }
+		if y.lo >= 0 { return Range{lo: 0, hi: y.hi} }
+		return c.full
+	}
+	if op == ir.IB_OR || op == ir.IB_XOR {
+		if x.lo < 0 || y.lo < 0 { return c.full }
+		// All ones below the highest bit that either may have.
+		top := max(x.hi, y.hi)
+		top = top | (top >> 1)
+		top = top | (top >> 2)
+		top = top | (top >> 4)
+		top = top | (top >> 8)
+		top = top | (top >> 16)
+		top = top | (top >> 32)
+		return Range{lo: 0, hi: top}
+	}
+	// The rest needs a constant on the right.
+	n := y.lo
+	if n != y.hi { return c.full }
+	if op == ir.IB_SHR && n >= 1 && n <= 63 {
+		if x.lo >= 0 { return Range{lo: x.lo >> n, hi: x.hi >> n} }
+		return Range{lo: 0, hi: shr(-1, n)}
+	}
+	if op == ir.IB_SAR && n >= 0 && n <= 63 { return range(c, x.lo >> n, x.hi >> n) }
+	if op == ir.IB_SHL && n >= 0 && n <= 62 {
+		lo := x.lo << n
+		hi := x.hi << n
+		if lo >> n == x.lo && hi >> n == x.hi { return range(c, lo, hi) }
+	}
+	if op == ir.IB_DIV && n > 0 { return range(c, x.lo / n, x.hi / n) }
+	if op == ir.IB_REM && n != 0 && n != MIN {
+		m := abs(n) - 1
+		if x.lo >= 0 { return Range{lo: 0, hi: min(m, x.hi)} }
+		if x.hi <= 0 { return Range{lo: -m, hi: 0} }
+		return Range{lo: -m, hi: m}
+	}
+	return c.full
+}
+
+// The least value that v can have when `v cc w` holds for a w of lo to hi, or MIN when that says nothing.
+fn least(cc int, lo int, hi int) int {
+	if cc == ir.CC_GT && lo < MAX { return lo + 1 }
+	if cc == ir.CC_GE || cc == ir.CC_EQ { return lo }
+	if cc == ir.CC_ULT && lo >= 0 && hi > 0 || cc == ir.CC_ULE && lo >= 0 { return 0 }
+	return MIN
+}
+
+// The same for the largest one, or MAX.
+fn most(cc int, lo int, hi int) int {
+	if cc == ir.CC_LT && hi > MIN || cc == ir.CC_ULT && lo >= 0 && hi > 0 { return hi - 1 }
+	if cc == ir.CC_LE || cc == ir.CC_EQ || cc == ir.CC_ULE && lo >= 0 { return hi }
+	return MAX
+}
+
+// What a signed comparison of a value of range r with a constant gives: 1, 0, or -1 when the
+// range does not settle it.
+fn settled(cc int, r Range, c int) int {
+	yes := false
+	no := false
+	if cc == ir.CC_EQ || cc == ir.CC_NE {
+		yes = r.lo == r.hi && r.lo == c
+		no = r.hi < c || c < r.lo
+	} else if cc == ir.CC_LT || cc == ir.CC_GE {
+		yes = r.hi < c
+		no = r.lo >= c
+	} else {
+		yes = r.hi <= c
+		no = r.lo > c
+	}
+	if !yes && !no { return -1 }
+	if yes != (cc == ir.CC_NE || cc == ir.CC_GE || cc == ir.CC_GT) { return 1 }
+	return 0
+}
+
+// h + off < l, exactly.
+fn sum_below(h int, off int, l int) bool {
+	s := wrapping_add(h, off)
+	if off > 0 && s < h { return false }
+	if off < 0 && s > h { return true }
+	return s < l
+}

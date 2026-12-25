@@ -167,29 +167,31 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt/bytes_values | 550 | What a register holds in a loop over bytes (bytes.lych): bytes, conditions as masks, places, and what is gathered; and the operations on them |
 | opt/flow | 190 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt/fold | 480 | Passes: constants and copies, and dead code |
+| opt/found | 110 | Passes: what tools/superopt found by search and proved for all values |
 | opt/guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt/guards_copy | 150 | Part of the pass guards: writes the copy of the loop and the look before it |
 | opt/hoist | 320 | Pass: work moved out of loops; the loops of a function, and the lists that it makes itself |
 | opt/hold | 120 | Pass: constants of a loop, in registers: floats, and ints of more than 32 bits |
 | opt/inline | 170 | Pass: inlining |
+| opt/limits | 200 | What the ends of operands say about a result, and a test about its operands |
 | opt/opt | 430 | Passes over the intermediate form |
 | opt/proven | 70 | The check of loops that got another form: proof.compare runs both, and a loop that differs is made again without that form |
-| opt/ranges | 330 | Pass: overflow and bounds checks that the values prove unnecessary |
+| opt/ranges | 340 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt/rc | 90 | Pass: reference counts that cancel out |
-| opt/reuse | 350 | Pass: values already at hand |
+| opt/reuse | 360 | Pass: values already at hand |
 | opt/select | 230 | Pass: values chosen without a jump |
 | opt/states | 410 | Pass: a copy of a loop for each state of a flag that its turns hand on |
-| opt/strength | 330 | Passes: strength reduction, address folding and local rewrites |
+| opt/strength | 310 | Passes: strength reduction, address folding and local rewrites |
 | opt/strides | 260 | Pass: addresses that a loop steps instead of adding them up in each turn |
 | opt/sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt/thread | 160 | Pass: ways into a test that settle it go straight on to where it leads |
 | opt/unroll | 160 | Pass: four turns of a short loop at a time |
-| opt/values | 520 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt/values | 420 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | opt/vec | 590 | Pass: loops over lists, two or four turns at a time |
 | opt_bytes_tests | 110 | Tests of the pass for loops over bytes (opt/bytes.lych), on instructions written by hand like those of opt_tests.lych: which loops it takes, and what stands ... |
 | opt_loops_tests | 160 | Tests of the passes that change the shape of loops: opt/states.lych, opt/strides.lych and opt/unroll.lych |
 | opt_make | 60 | Instructions and functions of the intermediate form in short, for the tests opt_*_tests.lych |
-| opt_tests | 520 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 570 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_vec_tests | 260 | Tests of the passes about vectors, floats and calls that change nothing, on instructions written by hand like those of opt_tests.lych |
 | paths/paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pkg_tests | 160 | Tests of packages and of the versions that `upgrade` compares |
@@ -234,8 +236,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | shape/fit | 180 | Whether a program with one set of types can talk to a program with another: the rule for released versions, used when a program is compiled and when a ... |
 | shape/shape | 190 | The types that two programs exchange (std/wire) as a text, and that text read again |
 | shape/show | 130 | Messages of std/wire as a person reads them: `lychee wire read` |
-| shape/turn | 200 | Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and shown |
-| shape_tests | 360 | Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one into the other.   lychee test ... |
+| shape/turn | 230 | Values as bytes (docs/WIRE.md): read by their types, written as another version of these types has them, and shown |
+| shape_tests | 390 | Tests of compiler/shape: the types of std/wire as a text, whether two versions fit, and values turned from one into the other.   lychee test ... |
 | slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.lych): only `build`, for Windows and Linux |
 | syntax/ast | 310 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
@@ -264,12 +266,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm/waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | wasm/wasm | 550 | WebAssembly: from the optimized form (ir/ir.lych) to a module, encoded here byte by byte |
 | wasm_tests | 390 | Tests of the WebAssembly back end |
-| x64/arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
+| x64/arith | 410 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 70 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
 | x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
-| x64/func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
-| x64/inst | 380 | Instructions of the intermediate form to machine code |
+| x64/func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64/inst | 390 | Instructions of the intermediate form to machine code |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
@@ -517,17 +519,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |
-| wire | 440 | Functions of another program called like one's own, with types that the compiler checks |
+| wire | 500 | Functions of another program called like one's own, with types that the compiler checks |
 | wire_bytes | 240 | Part of std/wire: values as bytes, as docs/WIRE.md says |
-| wire_line | 240 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
+| wire_line | 250 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
 | wire_net | 20 | Part of std/wire: a connection to a server, outside of a browser |
 | wire_page | 80 | Part of std/wire: a connection to a server from a page, over the WebSocket of the browser (or of node) |
-| wire_serve | 470 | Part of std/wire: a program that offers functions to others over the network, with threads |
-| wire_shape | 570 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
+| wire_serve | 510 | Part of std/wire: a program that offers functions to others over the network, with threads |
+| wire_shape | 600 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
-| ws_held | 110 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
+| ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
-| ws_send | 460 | Part of std/ws: output of a connection, and rooms |
+| ws_send | 480 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |
