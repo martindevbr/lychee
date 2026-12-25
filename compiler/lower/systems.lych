@@ -1,0 +1,181 @@
+// Code for another system. A program asks `os_name()`, and the answer is known when it is built: branches that this
+// target cannot take are left out before anything looks for what the program reaches. So a function of a DLL may stand
+// behind `if os_name() == "windows"` in a program for every system. All of it has been checked by then.
+
+import "../tree"
+
+struct Here {
+	// what os_name() gives on this target
+	name str
+}
+
+// The answer of __os_name in the system layer of the target, or "" when it is no plain text.
+fn system_name(cx Cx) str {
+	i := cx.index["__os_name"] or -1
+	if i < 0 || len(cx.prog.funcs[i].body) != 1 { return "" }
+	match cx.prog.funcs[i].body[0].k {
+		TsReturn(r) {
+			if e := r { return _plain(e) or "" }
+			return ""
+		}
+		else { return "" }
+	}
+}
+
+fn _plain(e tree.TE) ?str {
+	match e.k {
+		TeStr(s) { return s }
+		else { return none }
+	}
+}
+
+// Leaves out of a body what another system would do.
+fn only_here(name str, body []tree.TS) {
+	h := Here{name: name}
+	_cut(h, body)
+	tree.walk(h, body, _here_stmt, _here_expr)
+}
+
+fn _here_stmt(h Here, s tree.TS) {
+	match s.k {
+		TsIf(c, a, b) {
+			if v := _known(h, c) {
+				// The condition stays when it does more than ask for the system.
+				if _asks(h, c) { c.k = tree.TeBool(v) }
+				if v { b = [] } else { a = [] }
+				s.k = tree.TsIf(c, a, b)
+			}
+			_cut(h, a)
+			_cut(h, b)
+		}
+		TsIfLet(_, _, _, a, b) {
+			_cut(h, a)
+			_cut(h, b)
+		}
+		TsWhile(c, b) {
+			if v := _known(h, c) {
+				if !v { s.k = tree.TsIf(c, [], []) }
+			}
+			_cut(h, b)
+		}
+		TsForRange(_, _, _, _, _, b) { _cut(h, b) }
+		TsForEach(_, _, _, _, b) { _cut(h, b) }
+		TsMatch(_, arms, _, els, _) {
+			for a in arms { _cut(h, a.body) }
+			_cut(h, els)
+		}
+		else { }
+	}
+}
+
+// `os_name() == "windows" && f()`, also as a value.
+fn _here_expr(h Here, e tree.TE) {
+	match e.k {
+		TeCatch(_, _, _, body) { _cut(h, body) }
+		TeBinary(op, a, b) {
+			if op != "&&" && op != "||" { return }
+			if v := _known(h, a) {
+				if !_asks(h, a) { return }
+				if v == (op == "&&") { e.k = b.k } else { e.k = tree.TeBool(v) }
+				_here_expr(h, e)
+			}
+		}
+		else {
+			if _asks(h, e) {
+				if v := _known(h, e) { e.k = tree.TeBool(v) }
+			}
+		}
+	}
+}
+
+// Nothing comes after `if os_name() != "windows" { return }` on another system: the statements of the branch take
+// the place of the `if` and of the rest.
+fn _cut(h Here, body []tree.TS) {
+	for i, s in body {
+		match s.k {
+			TsIf(c, a, b) {
+				v := _known(h, c) or continue
+				if !_asks(h, c) { continue }
+				taken := a
+				if !v { taken = b }
+				if !_leaves(taken) { continue }
+				while len(body) > i { pop(body) }
+				append(body, taken...)
+				_cut(h, body)
+				return
+			}
+			else { }
+		}
+	}
+}
+
+// Whether control never goes on after the block.
+fn _leaves(body []tree.TS) bool {
+	if len(body) == 0 { return false }
+	match body[len(body) - 1].k {
+		TsReturn(_) { return true }
+		TsFail(_) { return true }
+		TsBreak { return true }
+		TsContinue { return true }
+		TsIf(_, a, b) { return _leaves(a) && _leaves(b) }
+		TsIfLet(_, _, _, a, b) { return _leaves(a) && _leaves(b) }
+		TsMatch(_, arms, has_else, els, _) { return all(arms, a => _leaves(a.body)) && (!has_else || _leaves(els)) }
+		TsExpr(e) {
+			name := tree.named(e)
+			return name == "exit" || name == "__trap"
+		}
+		else { return false }
+	}
+}
+
+// What a condition gives on this target, whatever else it asks for; none when that is open.
+fn _known(h Here, e tree.TE) ?bool {
+	match e.k {
+		TeBool(v) { return v }
+		TeUnary(op, x) {
+			if op != "!" { return none }
+			v := _known(h, x) or return none
+			return !v
+		}
+		TeBinary(op, a, b) {
+			if op != "&&" && op != "||" { return none }
+			ends := op == "||"
+			va := _known(h, a)
+			vb := _known(h, b)
+			if x := va { if x == ends { return ends } }
+			if x := vb { if x == ends { return ends } }
+			if va == none || vb == none { return none }
+			return !ends
+		}
+		TeCall(name, xs) {
+			if name != "__streq" { return none }
+			if _is_name(xs[0]) {
+				if s := _plain(xs[1]) { return s == h.name }
+			}
+			if _is_name(xs[1]) {
+				if s := _plain(xs[0]) { return s == h.name }
+			}
+			return none
+		}
+		else { return none }
+	}
+}
+
+fn _is_name(e tree.TE) bool {
+	name := tree.named(e)
+	return name == "os_name" || name == "__os_name"
+}
+
+// Whether the answer comes from the system alone, before anything else is evaluated.
+fn _asks(h Here, e tree.TE) bool {
+	match e.k {
+		TeBool(_) { return true }
+		TeUnary(op, x) { return op == "!" && _asks(h, x) }
+		TeBinary(op, a, b) {
+			if (op != "&&" && op != "||") || !_asks(h, a) { return false }
+			v := _known(h, a) or return false
+			return v == (op == "||") || _asks(h, b)
+		}
+		else { return _known(h, e) != none }
+	}
+}

@@ -6,7 +6,7 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 
 - **Windows on x86-64, Linux on x86-64 and ARM64.** macOS and Windows on ARM are missing. On ARM64 the matrices of std/linalg, std/fourier and SHA-512 do not use the special instructions of the processor yet, there is no `lychee profile`, and nobody has measured the speed on a real processor ([ARM64.md](ARM64.md)). A page or node runs programs built with `--target wasm`; [WASM.md](WASM.md) says what they lack.
 - **Two microcontrollers, without radio.** Programs for the ESP32-S3 were tested on two boards, on one of the two cores of the chip. Those for the ESP32-C3 have only run in a simulator. I2C and SPI exist on the ESP32-S3 (std/bus). Wi-Fi, Bluetooth, interrupts, sleep modes and threads are missing; see [EMBEDDED.md](EMBEDDED.md).
-- **No C libraries.** `extern` calls functions of a Windows DLL. On Linux there is nothing like it. An exception that a DLL throws cannot pass through functions of a program that it calls back.
+- **No C libraries.** `extern` calls functions of a Windows DLL. On Linux there is nothing like it. Behind `if os_name() == "windows"` they do no harm there. An exception that a DLL throws cannot pass through functions of a program that it calls back.
 
 ## Language
 
@@ -33,7 +33,7 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 
 ## Threads
 
-- **Threads share nothing, on purpose.** Values cross threads only as copies, which costs time proportional to their size; a value with a cycle cannot be sent, two references to one list inside a value arrive as two lists, and a function literal that captures values cannot go to another thread. Each thread is one of the system, with a heap of its own.
+- **Threads share nothing, on purpose.** Values cross threads only as copies, which costs time proportional to their size; a value with a cycle cannot be sent, two references to one list inside a value arrive as two lists, and a function literal that captures values cannot go to another thread: a compile error (E012) where the literal or a variable made with it stands in the call, also inside of a struct, list, map or enum, and else a runtime error. Each thread is one of the system, with a heap of its own.
 - **`make(chan T)` takes any number of values.** A producer that is faster than its consumers fills the memory. `make(chan T, n)` makes `send` wait instead.
 - **`stopping()` is polled**: there is no channel for a stop request, so `select` cannot wait for one. The first call is what takes Ctrl+C over from the system.
 
