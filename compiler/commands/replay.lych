@@ -197,16 +197,15 @@ fn _found(s Seen, r interp.Repeat, thread int, k int, text str) {
 		interp.repeat_stop(r, "the value is too long to compare it on every line; ask for a part of it, such as len(x)")
 		return
 	}
-	old := s.value[thread]
+	known := has(s.value, thread)
+	old := s.value[thread] or ""
 	by := s.line[thread] or -1
 	s.line[thread] = -1 - k
 	s.value[thread] = text
-	if v := old {
-		if v == text { return }
-		s.count += 1
-		append(s.changes, Change{id: by, old: v, new: text})
-		if len(s.changes) >= 2 * _KEEP { s.changes = s.changes[_KEEP..] }
-	}
+	if !known || old == text { return }
+	s.count += 1
+	append(s.changes, Change{id: by, old: old, new: text})
+	if len(s.changes) >= 2 * _KEEP { s.changes = s.changes[_KEEP..] }
 }
 
 // The program wrote to its standard error.
