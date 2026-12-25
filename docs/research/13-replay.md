@@ -42,7 +42,7 @@ Measured on a Ryzen 5 5600GT with 6 cores, in WSL 2, with other work on the mach
 | `examples/`, nine of them servers that got 180 requests each and then a stop signal | 16 of 19 | three were ended by the signal itself: the output is the same, the exit code cannot be |
 | a server of a JSON API under 80,000 requests, 1 and 8 connections | all | |
 
-Six things had to go for that, found by programs that left their recording: addresses as a source of random numbers; the vector code for floats, whose sums end in another digit; the limit of addresses, by which the heap chose its blocks; stacks of 8 MB for hundreds of threads in the memory of the interpreter; the cipher of a TLS server, chosen by what the processor can; and its session tickets, which had an address in them. The last two showed in one run of two, 11,000 events after the start.
+Seven things had to go for that, found by programs that left their recording: addresses as a source of random numbers; the vector code for floats, whose sums end in another digit; the limit of addresses, by which the heap chose its blocks; stacks of 8 MB for hundreds of threads in the memory of the interpreter; the cipher of a TLS server, chosen by what the processor can; its session tickets, which had an address in them; and the trace of a caught error, which went on to `main` in the interpreter. The two of TLS showed 11,000 events after the start.
 
 **Slowdown** (median of nine, or two runs for the server):
 
@@ -58,7 +58,7 @@ The aim for a server under load was missed: threads take turns, as with rr, so a
 
 **Size:** the middle suite of `tests/` has 12 KB. A request of the server takes 140 bytes, a small file written and read again 300 bytes, which is about 40 bytes for a call and more than the 10 that were the aim: the structs of the system are written as they are. Programs that read much have large files: a test of std/db that reads its file again and again made 264 MB.
 
-**The repetition** runs in the interpreter: 7.6 s for the program that computes in 0.6 s, 132 s for the 80,000 requests. Suites of ciphers take minutes.
+**The repetition** runs in the interpreter: 7.6 s for the program that computes in 0.6 s, 132 s for the 80,000 requests. Suites of ciphers take minutes; the longest, the TLS server, 15.
 
 **Tokens** (o200k_base; five planted bugs; what an agent writes and reads after the first failure: commands, edits, output). For `println` the first guess of the place is right each time and the edit is taken back with one `git checkout`, which is the best case for it:
 
@@ -73,7 +73,7 @@ The aim for a server under load was missed: threads take turns, as with rr, so a
 
 The aim of half was missed. The first version of `--why` printed the source of each line and took 112%, more than `println`; what an agent has read already was the waste. We wrote the bugs and chose the questions, so this says what the answers cost, not what an agent would do. What the table does not count is in favour of the recording: a wrong first guess costs `println` another edit and run, and a question only its answer.
 
-**What it costs those who do not use it:** nothing in their programs (78 programs for both systems are the same files as before), and 128 KB (2.4%) in the compiler.
+**What it costs those who do not use it:** nothing in their programs (82 programs for both systems are the same files as before), and 128 KB (2.2%) in the compiler.
 
 ## What is missing
 
