@@ -162,8 +162,7 @@ fn unescape(raw str) str {
 }
 
 fn cv_list(cv Conv, es []syntax.Expr) []U {
-	out := []
-	for e in es { append(out, cv_expr(cv, e)) }
+	out := map(es, e => cv_expr(cv, e))
 	return out
 }
 
@@ -298,8 +297,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 }
 
 fn cv_block(cv Conv, b syntax.Block) []US {
-	out := []
-	for s in b.stmts { append(out, cv_stmt(cv, s)) }
+	out := map(b.stmts, s => cv_stmt(cv, s))
 	return out
 }
 

@@ -57,8 +57,8 @@ fn entries(p syntax.Parsed, standard bool) []Entry {
 // The library as `summary` names it: the core and the modules a program can import.
 fn do_modules() []str {
 	out := ["core"]
-	for m in load.std_modules() { append(out, m) }
-	for m in load.std_beside() { append(out, m) }
+	append(out, load.std_modules()...)
+	append(out, load.std_beside()...)
 	return out
 }
 
@@ -88,7 +88,7 @@ fn files(path str) ![]str {
 fn module(path str) ![]Entry {
 	out := []
 	for f in files(path)? {
-		for e in do_file(f)? { append(out, e) }
+		append(out, do_file(f)?...)
 	}
 	return out
 }

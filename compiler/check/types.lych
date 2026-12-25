@@ -24,14 +24,12 @@ fn type(c Ck, t syntax.Type) int {
 		TyMap(k, v) { return tree.tt_map(c.tt, type(c, k), type(c, v)) }
 		TyChan(e) { return tree.tt_chan(c.tt, type(c, e)) }
 		TyFn(ps, r, fallible) {
-			ids := []
-			for p in ps { append(ids, type(c, p)) }
+			ids := map(ps, p => type(c, p))
 			return tree.tt_fn(c.tt, ids, type(c, r), fallible)
 		}
 		TyVoid { return tree.TY_VOID }
 		TyGen(n, args) {
-			ids := []
-			for a in args { append(ids, type(c, a)) }
+			ids := map(args, a => type(c, a))
 			return tree.tt_gen(c.tt, n, ids)
 		}
 	}
@@ -84,13 +82,11 @@ fn subst_with(c Ck, t int, env map[str]int, pos int) int {
 		return tree.tt_map(tt, mk, subst_with(c, tt.b[t], env, pos))
 	}
 	if k == tree.TYK_FN {
-		ps := []
-		for p in tt.params[t] { append(ps, subst_with(c, p, env, pos)) }
+		ps := map(tt.params[t], p => subst_with(c, p, env, pos))
 		return tree.tt_fn(tt, ps, subst_with(c, tt.a[t], env, pos), tt.fallible[t])
 	}
 	if k == tree.TYK_GEN {
-		args := []
-		for p in tt.params[t] { append(args, subst_with(c, p, env, pos)) }
+		args := map(tt.params[t], p => subst_with(c, p, env, pos))
 		return instantiate(c, tt.name[t], args, pos)
 	}
 	return t
@@ -125,8 +121,7 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 	for a in args {
 		if tree.tt_has_err(tt, a) || tree.tt_has_var(tt, a) { return tree.TY_ERR }
 	}
-	shown := []
-	for a in args { append(shown, show(c, a)) }
+	shown := map(args, a => show(c, a))
 	inst := "${n}[${join(shown, ", ")}]"
 	if has(c.structs, inst) || has(c.enums, inst) { return tree.tt_named(tt, inst) }
 	if len(inst) > 300 {
@@ -145,8 +140,7 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 		append(c.s_fields, [])
 		append(c.s_ftys, [])
 		c.file = dfile
-		ftys := []
-		for t in c.gs_ftys[n] { append(ftys, subst_with(c, t, env, dpos)) }
+		ftys := map(c.gs_ftys[n], t => subst_with(c, t, env, dpos))
 		c.file = file
 		for t in ftys { valid_inst(c, t, pos) }
 		c.s_fields[idx] = c.gstructs[n].fields
@@ -160,8 +154,7 @@ fn instantiate(c Ck, n str, args []int, pos int) int {
 		c.file = dfile
 		vtys := []
 		for tys in c.ge_vtys[n] {
-			ids := []
-			for t in tys { append(ids, subst_with(c, t, env, dpos)) }
+			ids := map(tys, t => subst_with(c, t, env, dpos))
 			append(vtys, ids)
 		}
 		c.file = file
@@ -286,8 +279,7 @@ fn subst_partial(c Ck, t int, b map[str]int, tps []str, pos int) int {
 		return tree.tt_map(tt, mk, subst_partial(c, tt.b[t], b, tps, pos))
 	}
 	if k == tree.TYK_FN {
-		ps := []
-		for p in tt.params[t] { append(ps, subst_partial(c, p, b, tps, pos)) }
+		ps := map(tt.params[t], p => subst_partial(c, p, b, tps, pos))
 		return tree.tt_fn(tt, ps, subst_partial(c, tt.a[t], b, tps, pos), tt.fallible[t])
 	}
 	if k == tree.TYK_GEN {
@@ -306,8 +298,7 @@ fn subst_partial(c Ck, t int, b map[str]int, tps []str, pos int) int {
 
 // The generic pattern `Name[T, U]` of a generic definition.
 fn gen_pattern(c Ck, n str, tps []str) int {
-	args := []
-	for t in tps { append(args, tree.tt_named(c.tt, t)) }
+	args := map(tps, t => tree.tt_named(c.tt, t))
 	return tree.tt_gen(c.tt, n, args)
 }
 
@@ -373,10 +364,7 @@ fn deferrable(c Ck, u U) bool {
 			return open_variant(c, resolve(c, n), true)
 		}
 		UList(items) {
-			for i in items {
-				if deferrable(c, i) { return true }
-			}
-			return false
+			return any(items, i => deferrable(c, i))
 		}
 		UTry(x) { return deferrable(c, x) }
 		UCatch(x, n, b) { return deferrable(c, x) }

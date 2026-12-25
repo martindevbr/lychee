@@ -27,7 +27,7 @@ fn __tls_label(secret []byte, label str, ctx []byte, n int) []byte {
 	__pushs(info, "tls13 ")
 	__pushs(info, label)
 	append(info, byte(len(ctx)))
-	for b in ctx { append(info, b) }
+	append(info, ctx...)
 	return hkdf_expand(secret, info, n)
 }
 
@@ -89,7 +89,7 @@ fn __tls_check_cv(leaf X509Cert, alg int, sig []byte, transcript []byte) bool {
 	for i in 0..64 { append(content, 32) }
 	__pushs(content, "TLS 1.3, server CertificateVerify")
 	append(content, 0)
-	for b in sha256(transcript) { append(content, b) }
+	append(content, sha256(transcript)...)
 	if alg == 0x0403 && leaf.key_alg == "P-256" { return ecdsa_verify("P-256", leaf.key, sha256(content), sig) }
 	if alg == 0x0503 && leaf.key_alg == "P-384" { return ecdsa_verify("P-384", leaf.key, sha384(content), sig) }
 	if leaf.key_alg == "rsa" {

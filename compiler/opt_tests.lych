@@ -157,7 +157,7 @@ test "dead results are removed" {
 // for i in 0..n { [between]; if i >= len(xs) stop; t = t + xs[i] }, with xs and n parameters.
 fn _sum_loop(between []ir.Inst) ir.Func {
 	body := [ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(4), b: ot_reg(2)}, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_Q8, d: 5, a: ot_reg(3), b: ot_reg(4), x: 8}]
-	for i in between { append(body, i) }
+	append(body, between...)
 	total := ot_bin(ir.IB_ADDO, 6, ot_reg(6), ot_reg(5))
 	total.x = 1
 	append(body, total)

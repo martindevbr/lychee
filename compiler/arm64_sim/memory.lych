@@ -187,10 +187,7 @@ fn _send(s Sim, t Thread, k int) {
 
 // Whether a store of this thread to the word around a place still waits.
 fn waits(t Thread, at int) bool {
-	for b in t.buf_at {
-		if b & -8 == at & -8 { return true }
-	}
-	return false
+	return any(t.buf_at, b => b & -8 == at & -8)
 }
 
 fn drain(s Sim, t Thread) {

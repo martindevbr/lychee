@@ -207,6 +207,49 @@ fn _region(vm Vm, n int) int {
 	return 0
 }
 
+// The same for when there is no new memory left: the start of regions that lie side by side and
+// have n bytes together, taken from the smallest such place, zero and not usable yet; or 0. A
+// heap that grows seldom asks for a size twice, and could otherwise end with half of it free.
+fn _joined(vm Vm, n int) int {
+	order := make([]int, len(vm.free_at))
+	for k, _ in order { order[k] = k }
+	sort_by(order, k => vm.free_at[k])
+	best := 0
+	room := 0
+	at := 0
+	size := 0
+	for i, k in order {
+		if at + size != vm.free_at[k] {
+			at = vm.free_at[k]
+			size = 0
+		}
+		size += vm.free_size[k]
+		ends := i + 1 == len(order) || vm.free_at[order[i + 1]] != at + size
+		if ends && size >= n && (best == 0 || size < room) {
+			best = at
+			room = size
+		}
+	}
+	if best == 0 { return 0 }
+	places := []
+	sizes := []
+	for k, p in vm.free_at {
+		if p >= best && p < best + room { continue }
+		append(places, p)
+		append(sizes, vm.free_size[k])
+	}
+	vm.free_at = places
+	vm.free_size = sizes
+	host_clear(vm.mem, best - BASE, room)
+	if vm.check { host_clear(vm.shadow.map, best - BASE, room) }
+	if room > n {
+		append(vm.free_at, best + n)
+		append(vm.free_size, room - n)
+		if room - n < LARGE { vm_mark(vm, best + n, room - n, VS_FREED) }
+	}
+	return best
+}
+
 // Addresses without access: a large region given back earlier, or 0.
 fn map_again(vm Vm, n int) int {
 	n = (n + 4095) & -4096
@@ -220,6 +263,7 @@ fn vm_map(vm Vm, n int) int {
 	p := _region(vm, n)
 	if p == 0 {
 		p = grow(vm, n)
+		if p == 0 { p = _joined(vm, n) }
 	} else if n < LARGE {
 		mem_fill(vm.mem, p - BASE, n, 0)
 	}

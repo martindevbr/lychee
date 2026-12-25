@@ -76,8 +76,8 @@ fn __oauth_key(k OauthJwk) ?OauthKey {
 // A point in the uncompressed form.
 fn __oauth_point(x []byte, y []byte) []byte {
 	p := [byte(4)]
-	for b in x { append(p, b) }
-	for b in y { append(p, b) }
+	append(p, x...)
+	append(p, y...)
 	return p
 }
 
@@ -95,7 +95,7 @@ fn __oauth_signed(key OauthKey, data []byte, sig []byte, raw bool) bool {
 		if half[0] >= 128 { half = __cr_cat([byte(0)], half) }
 		append(body, 2)
 		append(body, byte(len(half)))
-		for b in half { append(body, b) }
+		append(body, half...)
 	}
 	return ecdsa_verify("P-256", key.n, digest, __cr_cat([byte(0x30), byte(len(body))], body))
 }

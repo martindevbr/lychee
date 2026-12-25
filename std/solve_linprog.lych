@@ -231,7 +231,7 @@ fn __sv_lp_fill(lp __SvLp, cost []float) ! {
 	}
 	if m > 0 && !simple { all = solve_mat(b, all) catch e { fail "linprog: the numbers of the limits are too different in size; choose units that bring them closer together" } }
 	lp.a = all.data
-	for v in cost { append(lp.a, v) }
+	append(lp.a, cost...)
 	lp.terms = map(cost, v => abs(v))
 	prices := make([]float, m)
 	for i, j in lp.basis {

@@ -152,6 +152,11 @@ fn run_tasks(d Side, tasks []Task) bool {
 			l.peak = max(l.peak, us[n].peak)
 			l.cpu = max(l.cpu, us[n].cpu)
 			l.lease.now = us[n].now
+			if s.name == "linux" {
+				seen := read_file("/proc/${l.proc.id}/status") or ""
+				// One that has just ended has no memory any more.
+				if contains(seen, "VmData:") { l.status = seen }
+			}
 			why := ""
 			if time_ms() - l.start > l.task.secs * 1000 { why = "killed: over its limit of ${l.task.secs} s" }
 			// A program that starts itself again and again, which took WSL down once.

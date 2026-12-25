@@ -120,10 +120,7 @@ fn __ws_refusal(req Request) ?Response {
 }
 
 fn __ws_has_token(list str, token str) bool {
-	for t in split(list, ",") {
-		if lower(trim(t)) == token { return true }
-	}
-	return false
+	return any(split(list, ","), t => lower(trim(t)) == token)
 }
 
 fn __ws_accept_key(key str) str {

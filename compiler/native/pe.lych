@@ -165,8 +165,7 @@ fn pe_build(p Output) []byte {
 	res_size := len(rest) - res_off
 	align8(rest)
 	reloc_off := len(rest)
-	words := []
-	for at in p.data_at { append(words, rest_rva + at) }
+	words := map(p.data_at, at => rest_rva + at)
 	for at in p.code_at { append(words, rest_rva + at) }
 	relocations(rest, words)
 	reloc_size := len(rest) - reloc_off

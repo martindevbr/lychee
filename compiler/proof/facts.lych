@@ -38,7 +38,7 @@ fn facts(f ir.Func, inside []bool, head int) Facts {
 		b := pop(work)
 		if leads[b] || inside[b] { continue }
 		leads[b] = true
-		for p in x.preds[b] { append(work, p) }
+		append(work, x.preds[b]...)
 	}
 	for b, blk in f.blocks {
 		if !leads[b] { continue }
@@ -106,7 +106,7 @@ fn _meets(x Facts, b int) int {
 		seen[at] = true
 		append(order, at)
 		if len(order) > 80 { return -1 }
-		for p in x.preds[at] { append(work, p) }
+		append(work, x.preds[at]...)
 	}
 	for c in order {
 		if _all_through(x, b, c, outer) { return c }
@@ -123,7 +123,7 @@ fn _all_through(x Facts, b int, c int, outer []int) bool {
 		if at == c || at == b || seen[at] { continue }
 		if at == 0 { return false }
 		seen[at] = true
-		for p in x.preds[at] { append(work, p) }
+		append(work, x.preds[at]...)
 	}
 	return true
 }
@@ -189,7 +189,7 @@ fn _leads(x Facts, to int, next int, b int) bool {
 		if at == to || seen[at] { continue }
 		if at == b { return false }
 		seen[at] = true
-		for p in x.preds[at] { append(work, p) }
+		append(work, x.preds[at]...)
 	}
 	return true
 }

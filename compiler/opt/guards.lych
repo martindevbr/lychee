@@ -200,10 +200,7 @@ fn og_form(g Guard, v int) ?Form {
 
 fn og_plain(g Guard, v int) bool {
 	if !ir.is_reg(v) { return true }
-	for e in g.forms {
-		if e.v == ir.num(v) && !e.plain { return false }
-	}
-	return true
+	return !any(g.forms, e => e.v == ir.num(v) && !e.plain)
 }
 
 // Gives inner loops that count up a second copy without the checks that one look before the
@@ -251,7 +248,7 @@ fn guards_on(f ir.Func, paths Paths) bool {
 			order := []
 			for b in 0..n {
 				append(order, b)
-				for x in after[b] { append(order, x) }
+				append(order, after[b]...)
 			}
 			reorder(f, order)
 		}

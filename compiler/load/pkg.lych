@@ -283,10 +283,7 @@ fn all_in(s str, others str) bool {
 // A package path: parts of letters, digits, `.`, `_` and `-`, the first a host name.
 fn valid_path(p str) bool {
 	if !is_package(p) { return false }
-	for s in split(p, "/") {
-		if s == "" || s == "." || s == ".." || starts_with(s, "-") || !all_in(s, "._-") { return false }
-	}
-	return true
+	return !any(split(p, "/"), s => s == "" || s == "." || s == ".." || starts_with(s, "-") || !all_in(s, "._-"))
 }
 
 fn valid_version(v str) bool {
@@ -299,7 +296,7 @@ fn numbers(s str) []int {
 	digits := ""
 	for c in "${s}." {
 		if c >= '0' && c <= '9' {
-			digits = digits + chr(c)
+			digits += chr(c)
 		} else if digits != "" {
 			append(out, parse_int(digits) or 0)
 			digits = ""
@@ -342,7 +339,7 @@ fn have(tool str) bool {
 // Runs git with files exactly as committed, whatever the user's settings.
 fn git(args []str) !str {
 	all := ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
-	for a in args { append(all, a) }
+	append(all, args...)
 	return pk_run(all)?
 }
 

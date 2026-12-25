@@ -28,7 +28,7 @@ fn _apply(src str, diags []syntax.Diag) str {
 	f := syntax.file(src)
 	edits := make([]syntax.Edit, 0)
 	for d in diags {
-		for e in syntax.quick(f, d).edits { append(edits, e) }
+		append(edits, syntax.quick(f, d).edits...)
 	}
 	sort(edits, (a, b) => a.line > b.line || (a.line == b.line && a.col > b.col))
 	lines := split(src, "\n")

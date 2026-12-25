@@ -98,7 +98,7 @@ fn __m_rem_large(x float, out []float) int {
 		p[j + 1] = t & 1073741823
 		carry = t >> 30
 	}
-	p[9] = p[9] + carry
+	p[9] += carry
 	// The product has `sh` bits after the point: two bits of quadrant, then the fraction.
 	sh := 30 * (i0 + 8) - e
 	q := __m_bits(p, sh, 2)
@@ -425,7 +425,7 @@ fn tanh(x float) float {
 		}
 	} else if ax > 0.25541281188299536 {
 		t = expm1(2.0 * ax)
-		t = t / (t + 2.0)
+		t /= t + 2.0
 	} else if ax >= 2.2250738585072014e-308 {
 		t = expm1(-2.0 * ax)
 		t = -t / (t + 2.0)

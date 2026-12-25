@@ -3,13 +3,13 @@
 fn __pk8(v int) {
 	__pkroom(8)
 	__st(__pkb + __pkn, v)
-	__pkn = __pkn + 8
+	__pkn += 8
 }
 
 fn __pkput(p int, n int) {
 	__pkroom(n)
 	__copy(__pkb + __pkn, p, n)
-	__pkn = __pkn + n
+	__pkn += n
 }
 
 fn __pkroom(n int) {
@@ -174,7 +174,7 @@ fn __pack(v int, d int) {
 
 fn __un8() int {
 	v := __ld(__upc)
-	__upc = __upc + 8
+	__upc += 8
 	return v
 }
 
@@ -185,7 +185,7 @@ fn __unpack(d int) int {
 		n := __un8()
 		p := __mk(n, 1, "", 0)
 		__copy(p + 24, __upc, n)
-		__upc = __upc + n
+		__upc += n
 		return p
 	}
 	if c == 63 {
@@ -197,13 +197,13 @@ fn __unpack(d int) int {
 		if __dsmall(d + 1) {
 			p := __mk(n, 1, "", 0)
 			__copy(p + 24, __upc, n)
-			__upc = __upc + n
+			__upc += n
 			return p
 		}
 		if !__dref(d + 1) {
 			p := __mk(n, 8, "", 0)
 			__copy(p + 24, __upc, n * 8)
-			__upc = __upc + n * 8
+			__upc += n * 8
 			return p
 		}
 		p := __mk(n, 8, "", 1)
