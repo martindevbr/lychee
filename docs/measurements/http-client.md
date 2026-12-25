@@ -1,6 +1,6 @@
 # HTTP client
 
-A local server ([docs/bench/http_server.lych](../bench/http_server.lych)) answers each GET with 1 KB. The clients make sequential requests to it: Lychee with `http_get` ([http_get.lych](../bench/http_get.lych)), Rust with a minimal client over `std::net::TcpStream` written for the test, since its standard library has no HTTP client ([http_get.rs](../bench/http_get.rs)), and Python with `http.client` ([http_get.py](../bench/http_get.py)). Windows 11, median of five runs, on a machine that was busy with other work at the time, so the absolute times are high and only the ratios mean much.
+A local server ([docs/bench/http_server.lych](../bench/http_server.lych)) answers each GET with 1 KB. The clients make sequential requests to it: Lychee with `http_get` ([http_get.lych](../bench/http_get.lych)), Rust with a minimal client over `std::net::TcpStream` written for the test, since its standard library has no HTTP client ([http_get.rs](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/http_get.rs)), and Python with `http.client` ([http_get.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/http_get.py)). Windows 11, median of five runs, on a machine that was busy with other work at the time, so the absolute times are high and only the ratios mean much.
 
 | | Lychee | Rust | Python 3.13 |
 |---|---|---|---|

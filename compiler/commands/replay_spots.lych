@@ -1,0 +1,280 @@
+// The statements of a program's own files as places for questions (replay.lych), and the code that is
+// put there: before a statement, or in the body of a loop, on the line of that statement.
+
+import "../check"
+import "../syntax"
+import "../tree"
+
+struct Spot {
+	file int
+	line int
+	// the function around it, by its place among those of the program
+	func int
+	block syntax.Block
+	stmt syntax.Stmt
+	// the names that can be used here, the innermost last
+	names []str
+	// the names that the statement itself makes, and the body in which they stand, or none when that is
+	// what follows
+	makes []str
+	inside ?syntax.Block
+	loop bool
+}
+
+struct Spots {
+	all []Spot
+	file int
+	func int
+	ids syntax.Ids
+}
+
+// All statements in the program's own files, in the order of the text.
+fn sp_all(prog check.Program) []Spot {
+	s := Spots{ids: syntax.Ids{}}
+	for k, f in prog.funcs {
+		if prog.trusted[f.file] || f.is_ext { continue }
+		s.file = f.file
+		s.func = k
+		s.ids = prog.parses[f.file].ids
+		_block(s, f.body, f.params)
+	}
+	sort(s.all, (a, b) => a.file < b.file || (a.file == b.file && a.line < b.line))
+	return s.all
+}
+
+fn _with(names []str, more []str) []str {
+	out := names[..]
+	for n in more {
+		if n != "" && n != "_" { append(out, n) }
+	}
+	return out
+}
+
+fn _block(s Spots, b syntax.Block, names []str) {
+	names = names[..]
+	for st in b.stmts {
+		spot := Spot{file: s.file, line: s.ids.lines[st.id], func: s.func, block: b, stmt: st, names: names[..]}
+		append(s.all, spot)
+		match st.k {
+			StLet(n, _, e) {
+				_expr(s, e, names)
+				spot.makes = [n]
+				append(names, n)
+			}
+			StAssign(a, e) { _exprs(s, [a, e], names) }
+			StOpAssign(_, a, e) { _exprs(s, [a, e], names) }
+			StExpr(e) { _expr(s, e, names) }
+			StIf(_, _, _, _) { _if(s, spot, st, names) }
+			StWhile(n, c, body) { _loop(s, spot, [n], [c], body, names) }
+			StForRange(n, lo, hi, body) { _loop(s, spot, [n], [lo, hi], body, names) }
+			StForEach(i, n, e, body) { _loop(s, spot, [i, n], [e], body, names) }
+			StMatch(e, arms, _) {
+				_expr(s, e, names)
+				for a in arms { _block(s, a.body, _with(names, a.binds)) }
+			}
+			StReturn(e) {
+				if v := e { _expr(s, v, names) }
+			}
+			StFail(e) { _expr(s, e, names) }
+			StAssert(e) { _expr(s, e, names) }
+			else { }
+		}
+	}
+}
+
+fn _loop(s Spots, spot Spot, makes []str, es []syntax.Expr, body syntax.Block, names []str) {
+	_exprs(s, es, names)
+	spot.makes = makes
+	spot.inside = body
+	spot.loop = true
+	_block(s, body, _with(names, makes))
+}
+
+fn _if(s Spots, spot Spot, st syntax.Stmt, names []str) {
+	match st.k {
+		StIf(n, c, then, other) {
+			_expr(s, c, names)
+			if n != "" {
+				spot.makes = [n]
+				spot.inside = then
+			}
+			_block(s, then, _with(names, [n]))
+			match other {
+				ElBlock(b) { _block(s, b, names) }
+				// It is no statement of a block: nothing can stand before it.
+				ElIf(x) { _if(s, Spot{file: s.file, block: syntax.Block{stmts: []}, stmt: x}, x, names) }
+				ElNone { }
+			}
+		}
+		else { }
+	}
+}
+
+fn _exprs(s Spots, es []syntax.Expr, names []str) {
+	for e in es { _expr(s, e, names) }
+}
+
+// The function literals and `catch` blocks in an expression.
+fn _expr(s Spots, e syntax.Expr, names []str) {
+	match e.k {
+		ExStr(parts) {
+			for p in parts {
+				match p {
+					PtCode(x, _) { _expr(s, x, names) }
+					else { }
+				}
+			}
+		}
+		ExCall(c) { _exprs(s, c.args, names) }
+		ExField(x, _) { _expr(s, x, names) }
+		ExIndex(x, i) { _exprs(s, [x, i], names) }
+		ExSlice(x, lo, hi) {
+			_expr(s, x, names)
+			if v := lo { _expr(s, v, names) }
+			if v := hi { _expr(s, v, names) }
+		}
+		ExStruct(_, fields, _, _) { _exprs(s, map(fields, f => f.value), names) }
+		ExLambda(f) {
+			inner := _with(names, f.names)
+			if !f.expr_body {
+				_block(s, f.body, inner)
+				return
+			}
+			for st in f.body.stmts {
+				match st.k {
+					StExpr(x) { _expr(s, x, inner) }
+					else { }
+				}
+			}
+		}
+		ExList(xs, _) { _exprs(s, xs, names) }
+		ExMap(ks, vs, _, _) {
+			_exprs(s, ks, names)
+			_exprs(s, vs, names)
+		}
+		ExListOf(_, xs, _) { _exprs(s, xs, names) }
+		ExUnary(_, x) { _expr(s, x, names) }
+		ExBinary(_, a, b) { _exprs(s, [a, b], names) }
+		ExTry(x) { _expr(s, x, names) }
+		ExOr(a, b) { _exprs(s, [a, b], names) }
+		ExCatch(x, n, b) {
+			_expr(s, x, names)
+			_block(s, b, _with(names, [n]))
+		}
+		ExMake(_, a, b) {
+			if v := a { _expr(s, v, names) }
+			if v := b { _expr(s, v, names) }
+		}
+		ExParen(x) { _expr(s, x, names) }
+		else { }
+	}
+}
+
+// Whether a name stands in the text of an expression.
+fn sp_mentions(expr str, name str) bool {
+	at := 0
+	while name != "" {
+		k := find_from(expr, name, at)
+		if k < 0 { return false }
+		end := k + len(name)
+		before := k == 0 || !(_word(expr[k - 1]) || expr[k - 1] == '.')
+		if before && (end == len(expr) || !_word(expr[end])) { return true }
+		at = end
+	}
+	return false
+}
+
+fn _word(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+// Puts code at a spot: before the statement, or behind it (in its body, when it has one) when the
+// expression has a name that the statement makes. The code of a loop runs each time round. Errors in
+// it stand at column 1000 * (k + 1) and what follows.
+fn sp_put(prog check.Program, s Spot, k int, code str, expr str, diags []syntax.Diag) {
+	new := _parsed(prog, s, k, code, diags)
+	late := any(s.makes, n => sp_mentions(expr, n))
+	if s.loop || late {
+		if body := s.inside {
+			_insert(body, 0, new)
+			return
+		}
+	}
+	for i, st in s.block.stmts {
+		if st.id == s.stmt.id {
+			_insert(s.block, i + int(late), new)
+			return
+		}
+	}
+}
+
+// The statements of a text, on the line of a spot.
+fn _parsed(prog check.Program, s Spot, k int, code str, diags []syntax.Diag) []syntax.Stmt {
+	p := prog.parses[s.file]
+	u := syntax.Unread{start: 0, end: len(code) + 4, line: s.line, col: 1000 * (k + 1)}
+	part := syntax.Parsed{file: p.file, unit: p.unit, ids: p.ids, notes: p.notes, src: "{ ${code} }", enums: p.enums, toks: []}
+	return syntax.parse_body(part, u, diags).stmts
+}
+
+// ---- types of empty lists and maps ----
+// `xs := []` has its type from the first use of xs, so no code can look at it before that use. The
+// types that the program gives them are found once, and written there.
+
+struct _Lets {
+	tt tree.Types
+	file int
+	types map[int]str
+}
+
+// The types of the variables whose first value is an empty list or map, by file and position.
+fn sp_types(out tree.TProg) map[int]str {
+	l := _Lets{tt: out.types, types: {}}
+	for f in out.funcs {
+		if out.trusted[f.file] || f.is_ext { continue }
+		l.file = f.file
+		tree.walk(l, f.body, (c, s) => _let_type(c, s), (c, e) => { })
+	}
+	return l.types
+}
+
+fn _let_type(l _Lets, s tree.TS) {
+	match s.k {
+		TsLet(n, e, _) {
+			if n != "" { l.types[l.file << 48 | s.pos] = tree.tt_show(l.tt, e.ty) }
+		}
+		else { }
+	}
+}
+
+fn sp_typed(prog check.Program, types map[int]str) {
+	for s in sp_all(prog) {
+		match s.stmt.k {
+			StLet(n, declared, e) {
+				empty := false
+				match e.k {
+					ExList(xs, _) { empty = len(xs) == 0 }
+					ExMap(ks, _, _, _) { empty = len(ks) == 0 }
+					else { }
+				}
+				ids := prog.parses[s.file].ids
+				type := types[s.file << 48 | tree.pos(ids.lines[s.stmt.id], ids.cols[s.stmt.id])] or continue
+				if !empty || declared != none || len(prog.funcs[s.func].tparams) > 0 { continue }
+				for new in _parsed(prog, s, 0, "var ${n} ${type} = 0", []) {
+					match new.k {
+						StLet(_, t, _) { s.stmt.k = syntax.StLet(n, t, e) }
+						else { }
+					}
+				}
+			}
+			else { }
+		}
+	}
+}
+
+fn _insert(b syntax.Block, at int, new []syntax.Stmt) {
+	rest := b.stmts[at..]
+	for _ in rest { pop(b.stmts) }
+	append(b.stmts, new...)
+	append(b.stmts, rest...)
+	b.inline = false
+}

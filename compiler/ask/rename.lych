@@ -1,0 +1,134 @@
+// `@rename OLD NEW`: every place that the checker connects with a definition, in all programs
+// that have it.
+
+import "../server"
+import "../syntax"
+import "../tree"
+
+// A name to write anew: the file, where, and how long the old one is.
+struct Mark {
+	file int
+	at int
+	size int
+}
+
+fn rename(w Work, s Step) ! {
+	p := w.p
+	owner := ""
+	member := ""
+	field := ""
+	places := named(p, s.name)
+	if w.cursor.file >= 0 && len(places) > 1 { places = filter(places, x => x.file == w.cursor.file) }
+	if len(places) == 0 && contains(s.name, ".") {
+		// `Rental.start`, a field or a variant.
+		at := find_last(s.name, ".")
+		owner = s.name[..at]
+		field = s.name[at + 1..]
+		places = _having(p, owner, field)
+		if len(places) == 0 { fail "line ${s.line}: ${owner} has no ${field}" }
+	}
+	member = field
+	if len(places) == 0 {
+		// A variant by its name alone.
+		for i, f in p.files {
+			if !contains(f.text, s.name) { continue }
+			for k, d in read(f) {
+				if d.kind == "enum" && contains(d.members, s.name) { append(places, Place{file: i, def: k}) }
+			}
+		}
+		member = s.name
+	}
+	if len(places) != 1 {
+		_one(w, s.name, s.line)?
+		fail "line ${s.line}: ${s.name} has ${len(places)} definitions: write @file PATH before it"
+	}
+	x := places[0]
+	d := def(p, x)
+	src := p.files[x.file]
+	old := d.name
+	if member != "" { old = member }
+	new := s.to
+	if contains(new, ".") { new = new[find_last(new, ".") + 1..] }
+	_valid(new, d.kind != "fn" && d.kind != "const" && (member == "" || d.kind == "enum")) catch e { fail "line ${s.line}: ${e}" }
+	// Where the name stands in the definition.
+	pos := -1
+	for k in d.first + 1..d.last {
+		if src.toks[k].text == old {
+			pos = k
+			break
+		}
+	}
+	if pos < 0 { fail "line ${s.line}: ${s.name} was not found" }
+	marks := _marks(p, x.file, src.toks[pos], old) catch e { fail "line ${s.line}: ${e}" }
+	_replace(w, marks, old, new)
+	_changed_name(w, Def{name: old, members: []})
+	_changed_name(w, Def{name: new, members: []})
+	w.renamed = true
+	w.cursor = Cursor{file: x.file}
+}
+
+fn _having(p Project, owner str, field str) []Place {
+	return filter(named(p, owner), x => contains(def(p, x).members, field))
+}
+
+fn _valid(new str, type bool) ! {
+	valid := new != "" && syntax.is_ident_start(new[0]) && !syntax.is_keyword(new)
+	for c in new {
+		if !syntax.is_ident_start(c) && !syntax.px_is_digit(c) { valid = false }
+	}
+	if !valid { fail "`${new}` is no name" }
+	if type && !syntax.type_like(new) { fail "names of structs, enums and variants start with a capital letter" }
+}
+
+// Every place of the name whose definition is at a token of a file.
+fn _marks(p Project, file int, t syntax.Tok, old str) ![]Mark {
+	need := []
+	for i, s in p.files {
+		if i == file || (contains(s.text, old) && has(closure(p, i), file)) { append(need, i) }
+	}
+	open := _open(p)
+	parses := {}
+	seen := make(map[str]bool)
+	out := []
+	for r in roots(p, need) {
+		s := p.files[r]
+		a := server.check(s.path, s.text, open, parses, "", false)
+		if len(a.diags) > 0 { fail "rename needs a program without errors: ${_shown(p, a.diags[0].d)}" }
+		for f, name in a.prog.files {
+			if !server.is_user(a, f) || file_of(p, name) != file { continue }
+			found := server.resolve(a, f, t.line, t.col) or continue
+			for x in server.references(a, found.sym) {
+				k := file_of(p, a.prog.files[x.file])
+				if k < 0 { fail "${a.prog.files[x.file]} uses it and is not below this directory" }
+				read(p.files[k])
+				m := Mark{file: k, at: _offset(p.files[k], tree.pos_line(x.pos), tree.pos_col(x.pos)), size: x.size}
+				key := "${k} ${m.at}"
+				if has(seen, key) { continue }
+				seen[key] = true
+				if p.files[k].text[m.at..min(m.at + m.size, len(p.files[k].text))] == old { append(out, m) }
+			}
+			break
+		}
+	}
+	return out
+}
+
+fn _replace(w Work, marks []Mark, old str, new str) {
+	for i, s in w.p.files {
+		here := filter(marks, m => m.file == i)
+		if len(here) == 0 { continue }
+		sort_by(here, m => m.at)
+		out := []
+		at := 0
+		for m in here {
+			append(out, s.text[at..m.at])
+			append(out, new)
+			at = m.at + m.size
+			for d in read(s) {
+				if d.from <= m.at && m.at < d.end { w.touched["${i} ${d.kind} ${d.name}"] = true }
+			}
+		}
+		append(out, s.text[at..])
+		put(s, join(out, ""))
+	}
+}

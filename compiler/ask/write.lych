@@ -1,0 +1,106 @@
+// Writes the files of an edit so that all of them are changed or none, also when the power fails
+// between two: what is to be written stands in one file first, and the next edit finishes it.
+
+import "std/fs"
+import "std/json"
+import "../paths"
+
+const JOURNAL = ".lychee-edit"
+
+struct Change {
+	path str
+	old str
+	new str
+	// the file was not there before
+	made bool
+}
+
+struct Journal {
+	changes []Change
+}
+
+fn write_files(changes []Change) ! {
+	for c in changes {
+		if c.made {
+			if file_exists(c.path) { fail "${c.path} was made meanwhile" }
+		} else if (read_file(c.path) or "") != c.old {
+			fail "${c.path} was changed meanwhile by somebody else; send it again"
+		}
+	}
+	_sweep(JOURNAL, 60)
+	// From here on the edit happens: a crash before leaves everything as it was.
+	replace_file(JOURNAL, json_encode(Journal{changes: changes}))?
+	for n, c in changes {
+		_put_file(c) catch e {
+			for b in changes[..n] {
+				if b.made { delete_file(b.path) catch x { } } else {
+					// The next edit finishes this one, then.
+					replace_file(b.path, b.old) catch x { fail "${e}; and ${b.path} is changed already: ${x}" }
+				}
+			}
+			delete_file(JOURNAL) catch x { }
+			fail e
+		}
+	}
+	delete_file(JOURNAL)?
+}
+
+fn _put_file(c Change) ! {
+	dir := path_parent(c.path)
+	if c.made && dir != "" && dir != "." { paths.make_dirs(dir)? }
+	replace_file(c.path, c.new)?
+}
+
+// Finishes the edit that a crash or a power failure cut off in this directory. Gives how many
+// files it had.
+fn finish_edit() !int {
+	if !file_exists(JOURNAL) { return 0 }
+	// Another edit may be at work: it needs less than a second.
+	while file_exists(JOURNAL) && unix_time() * 1000 - (file_time(JOURNAL) or 0) < 10000 { sleep(50) }
+	if !file_exists(JOURNAL) { return 0 }
+	j := json_decode[Journal](read_file(JOURNAL)?) catch e { fail "${JOURNAL} is not what an edit writes: ${e}; delete it" }
+	for c in j.changes {
+		if !_below(c.path) { fail "${JOURNAL} would change ${c.path}, which is not a .lych file of this directory; delete it" }
+		now := read_file(c.path) or ""
+		if now != c.new && now != c.old { fail "an edit was cut off, and ${c.path} was changed since: ${JOURNAL} has the texts from before and after that edit; delete it to go on" }
+	}
+	for c in j.changes {
+		if (read_file(c.path) or "") != c.new || !file_exists(c.path) { _put_file(c)? }
+		_sweep(c.path, 0)
+	}
+	_sweep(JOURNAL, 0)
+	delete_file(JOURNAL)?
+	return len(j.changes)
+}
+
+// Whether a path of the journal is a program below this directory, also after links: the journal
+// may have come with somebody else's repository.
+fn _below(path str) bool {
+	if !ends_with(path, ".lych") || contains(path, ":") || starts_with(path, "/") || contains(path, "\\") || contains(split(path, "/"), "..") { return false }
+	home := _full(".")
+	if !ends_with(home, "/") { home += "/" }
+	at := path
+	while !file_exists(at) && !is_dir(at) {
+		at = path_parent(at)
+		if at == "." { return true }
+	}
+	return starts_with(_full(at) + "/", home)
+}
+
+fn _full(path str) str {
+	return replace(full_path(path) or "?", "\\", "/")
+}
+
+// Removes what replace_file had begun for a path, `a.lych.123-0.new`, when it is older than some
+// seconds.
+fn _sweep(path str, age int) {
+	dir := path_parent(path)
+	if dir == "" { dir = "." }
+	start := "${path_name(path)}."
+	for n in (list_dir(dir) or []) {
+		if !starts_with(n, start) || !ends_with(n, ".new") || len(n) < len(start) + 5 { continue }
+		file := path_join(dir, n)
+		if !all(split(n[len(start)..len(n) - 4], "-"), x => is_digits(x)) { continue }
+		if unix_time() - (file_time(file) or 0) / 1000 >= age { delete_file(file) catch e { } }
+	}
+}

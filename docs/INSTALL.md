@@ -47,10 +47,13 @@ lychee test tests/core.lych         run the test blocks of a file
 lychee build examples/site.lych     write examples/site.exe
 lychee check file.lych              report errors only
 lychee profile file.lych            which lines take the time (Windows, and Linux on x86-64)
+lychee run --record bug.rec file.lych   write down a run; `lychee replay bug.rec` repeats it (docs/RECORDING.md)
 lychee summary file.lych            public signatures without bodies (also a package or std module)
 lychee add github.com/u/repo@v1.0  download a package and pin it in lychee.mod and lychee.lock
 lychee get                         download the packages lychee.lock pins; builds never use the network
 lychee fmt                         put the files of a directory in the canonical layout
+lychee context NAME                what a change of a function or type needs to know
+lychee edit                        change definitions by name (lychee spec edit)
 lychee doc sort_by                 what a function of the library does
 lychee spec                        print the language specification
 lychee spec http csv               how to use modules

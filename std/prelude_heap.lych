@@ -251,7 +251,8 @@ fn __block(n int) int {
 	if __free_lists == 0 { __free_lists = __chunk(512) }
 	slot := __free_lists + c * 8
 	b := __ld(__cyc_ask(slot, c))
-	if b != 0 {
+	// From class 32 on, 16 GB, these are the pages that wait.
+	if b != 0 && c < 32 {
 		__st(slot, __ld(__free_after(b)))
 		__st(b, c << 56)
 		return b + 1

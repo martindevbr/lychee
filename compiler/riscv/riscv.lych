@@ -36,6 +36,8 @@ struct Image {
 	heap_lo int
 	heap_hi int
 	stack int
+	// bytes behind the heap for the report of a trap (aside)
+	aside int
 	// the addresses of the first byte, for reading and for running
 	data_base int
 	code_base int
@@ -140,6 +142,16 @@ fn kept(p back.Prog, name str) bool {
 	return i >= 0 && p.keep[i]
 }
 
+// Bytes at the end of the memory that the heap does not get. The report of a trap has its stack there, since that of
+// the program may be full. A program that catches a trap goes on afterwards, with all its objects as they were; for one
+// that ends with the report the heap has everything. The simulators stop a program whose report takes more.
+fn aside(p back.Prog) int {
+	for name, i in p.cx.index {
+		if starts_with(name, "__guard") && p.keep[i] { return 1024 }
+	}
+	return 0
+}
+
 // Machine code that nothing uses, in the place of `s`.
 fn unless(kept bool, s Stub) Stub {
 	if kept { return s }
@@ -188,6 +200,10 @@ fn static(g Gen, id int) int {
 			room(g, len(st.texts[id]))
 			g.static_at[id] = g.base + len(g.data)
 			push(g.data, st.texts[id])
+			return g.static_at[id]
+		}
+		if st.kinds[id] == lower.LS_ITEMS {
+			g.static_at[id] = static(g, st.nums[id]) + 24
 			return g.static_at[id]
 		}
 		if st.kinds[id] == lower.LS_LIST { return _table(g, id, st.tables[st.nums[id]]) }
@@ -400,7 +416,8 @@ fn generate(p back.Prog, args []str, want bool) Image {
 	img.globals = g.globals
 	img.heap_lo = (RAM + img.stack + g.globals + 15) & -16
 	img.heap_hi = RAM + setting("LYCHEE_RAM", RAM_SIZE)
-	places := [RAM + img.stack, img.heap_lo, img.heap_hi, FLASH_DATA + types_at, FLASH_DATA, FLASH_CODE + code_at, FLASH_DATA + trace_at, FLASH_DATA + messages_at, FLASH_CODE + starts[first + 1] + 1]
+	img.aside = aside(p)
+	places := [RAM + img.stack, img.heap_lo, img.heap_hi, FLASH_DATA + types_at, FLASH_DATA, FLASH_CODE + code_at, FLASH_DATA + trace_at, FLASH_DATA + messages_at, FLASH_CODE + starts[first + 1] + 1, RAM + img.stack, img.heap_hi - img.aside]
 
 	out := img.bytes
 	push(out, str(g.data))

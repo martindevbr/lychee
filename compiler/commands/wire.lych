@@ -1,0 +1,149 @@
+// `lychee wire`: the released versions of the interfaces of std/wire, and the messages of a connection in words.
+
+import "std/encoding"
+import "std/fs"
+import "std/time"
+import "../check"
+import "../load"
+import "../shape"
+import "../tree"
+
+const _WIRE_USAGE = "lychee wire <file>                      the interfaces in a file, and whether released versions still fit
+lychee wire release <file> <name>       keep their types as those of a release, in <file>.wire: from then on each
+                                        compilation says when a program of that release would no longer fit.
+                                        A last word says which programs are in use out there: `clients` (those that
+                                        call; the default), `servers` (those that offer, such as devices) or `both`
+lychee wire read <recording>            the messages that a calling program recorded with LYCHEE_WIRE=<recording>"
+
+fn wire_command(o Args) int {
+	r := ""
+	if len(o.rest) == 1 {
+		r = _wire_status(o.rest[0]) catch e { return _wire_failed(e) }
+	} else if len(o.rest) == 2 && o.rest[0] == "read" {
+		r = _wire_read(o.rest[1]) catch e { return _wire_failed(e) }
+	} else if len(o.rest) > 2 && len(o.rest) < 5 && o.rest[0] == "release" {
+		who := "clients"
+		if len(o.rest) == 4 { who = o.rest[3] }
+		r = _wire_release(o.rest[1], o.rest[2], who) catch e { return _wire_failed(e) }
+	} else {
+		println(_WIRE_USAGE)
+		return 1
+	}
+	print(r)
+	return 0
+}
+
+fn _wire_failed(e str) int {
+	if e != "" { error(e) }
+	return 1
+}
+
+// The text of each interface in a file. Fails with "" after printing what is wrong with the program.
+fn _wire_interfaces(path str, whole bool) ![]str {
+	r := load.load(path, load.CHECK, std())
+	if len(r.diags) > 0 {
+		lyc_report(r.diags, false)
+		fail ""
+	}
+	c := check.new(r.prog)
+	out := check.program(c, r.prog)
+	// Without `whole` an error is no reason to stop: that a version does not fit is what is asked.
+	bad := filter(out.diags, d => whole || d.code != "E054")
+	if len(bad) > 0 {
+		lyc_report(bad, false)
+		fail ""
+	}
+	texts := make([]str, 0)
+	for s in r.prog.structs {
+		if s.file == load.MAIN_FILE && check.wire_is(c, s.name) { append(texts, check.wire_text(c, tree.tt_named(c.tt, s.name))) }
+	}
+	if len(texts) == 0 { fail "${path} has no interface: a struct whose fields are all functions that can fail, as `struct Files { open fn(str) !Opened }`" }
+	return texts
+}
+
+fn _wire_status(path str) !str {
+	texts := _wire_interfaces(path, false)?
+	file := check.wire_file(path)
+	out := []
+	if !file_exists(file) {
+		for t in texts { push(out, "${replace(t, "\n", "\n  ")}\n") }
+		push(out, "no release is kept: lychee wire release ${path} 1.0\n")
+		return str(out)
+	}
+	releases := check.wire_releases(read_file(file)?) catch e { fail "${file}: ${e}" }
+	for t in texts {
+		root := shape.shape_parse(t)?.root
+		push(out, "${root}\n")
+		for r in releases {
+			old := shape.shape_parse(r.text) catch e { fail "${file}: release ${r.name}: ${e}" }
+			if old.root != root { continue }
+			for callers in [true, false] {
+				one := check.Release{name: r.name, who: "servers", text: r.text}
+				words := "programs of ${r.name} that offer, called by this version"
+				if callers {
+					one.who = "clients"
+					words = "programs of ${r.name} that call this version"
+				}
+				kept := r.who == "both" || r.who == one.who
+				bad := check.wire_broken(t, [one])?
+				if len(bad) == 0 {
+					push(out, "  ${words}: fit\n")
+					continue
+				}
+				said := "do not fit"
+				if !kept { said = "do not fit (not asked for: release ${r.name} keeps ${r.who})" }
+				push(out, "  ${words}: ${said}\n")
+				for b in bad { push(out, "    ${b.misfit.place}: ${b.misfit.why}\n      fix: ${b.misfit.fix}\n") }
+			}
+		}
+	}
+	return str(out)
+}
+
+fn _wire_release(path str, name str, who str) !str {
+	if !contains(["clients", "servers", "both"], who) { fail "the last word is clients, servers or both, not ${who}" }
+	if name == "" || contains(name, " ") || contains(name, "\n") { fail "a release has a name without spaces, such as 1.2" }
+	texts := _wire_interfaces(path, true)?
+	file := check.wire_file(path)
+	old := "# The types that released programs use (std/wire), written by `lychee wire release`. Keep this file with the source.\n# Take a release out when no program of it is in use any more.\n"
+	if file_exists(file) { old = read_file(file)? }
+	releases := check.wire_releases(old) catch e { fail "${file}: ${e}" }
+	out := bytes(old)
+	n := 0
+	for t in texts {
+		root := shape.shape_parse(t)?.root
+		same := filter(releases, r => r.who == who && r.text == t)
+		if len(same) > 0 {
+			println("${root} is as in release ${same[0].name}")
+			continue
+		}
+		if any(releases, r => r.name == name && starts_with(r.text, "struct ${root}{")) { fail "${file} has a release ${name} of ${root} with other types: a release that is in use does not change; give this one another name" }
+		push(out, "\nrelease ${name} ${who}\n${t}\n")
+		n += 1
+	}
+	if n == 0 { return "" }
+	replace_file(file, str(out))?
+	return "${file}: release ${name}\n"
+}
+
+// Lines of a recording: `types TEXT` with tabs for its line ends, then `MILLISECONDS > HEX` for what the caller sent and
+// `<` for what he got.
+fn _wire_read(path str) !str {
+	out := []
+	var now ?shape.Watch = none
+	for i, line in split(read_file(path)?, "\n") {
+		if line == "" { continue }
+		if starts_with(line, "types ") {
+			now = shape.Watch{s: shape.shape_parse(replace(line[6..], "\t", "\n")) catch e { fail "line ${i + 1}: ${e}" }, calls: {}}
+			push(out, "-- a connection\n")
+			continue
+		}
+		w := now or fail "line ${i + 1}: no types before it: is this a recording of LYCHEE_WIRE?"
+		p := split(line, " ")
+		if len(p) != 3 { fail "line ${i + 1}: expected a time, > or <, and a message" }
+		data := str(hex_decode(p[2]) catch e { fail "line ${i + 1}: ${e}" })
+		words := shape.message_text(w, data) catch e { "cannot be read: ${e}: ${p[2][..min(80, len(p[2]))]}" }
+		push(out, "${pad_left(p[0], 8)} ${p[1]} ${words}  (${len(data)} bytes)\n")
+	}
+	return str(out)
+}

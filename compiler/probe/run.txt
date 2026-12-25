@@ -1,8 +1,18 @@
+// As long as there are statements: to read a number would take a loop, and those are counted below.
+fn __pb_marks() str { return "" }
+
 // 24 bytes: the statements run, and the most that may; then a byte for each statement.
-fn __pb_map() str { return "" }
+fn __pb_map() int { return __ld(__proc + 8) }
+
+fn __pb_start() {
+	n := 24 + len(__pb_marks())
+	p := __os_pages((n + 65536) & -65536)
+	if p == 0 { __no_memory(n) }
+	__st(__proc_block() + 8, p)
+}
 
 fn __pb_hit(k int) {
-	p := __buf(__addr(__pb_map()))
+	p := __pb_map()
 	c := __ldb(p + 24 + k)
 	if c < 255 { __stb(p + 24 + k, c + 1) }
 	n := __ld(p) + 1
@@ -15,7 +25,7 @@ fn __pb_hit(k int) {
 
 // A turn of a loop of the library.
 fn __pb_turn(k int) {
-	p := __buf(__addr(__pb_map()))
+	p := __pb_map()
 	n := __ld(p) + 1
 	__st(p, n)
 	if n > __ld(p + 8) {
@@ -63,8 +73,8 @@ struct PbState {
 
 // 0 it ran, 1 the input does not count, 2 it stopped, with the report in s.said; 3 it ran and is new.
 fn __pb_once(s PbState, at []int, grow bool, show bool) int {
-	p := __buf(__addr(__pb_map()))
-	n := len(__pb_map()) - 24
+	p := __pb_map()
+	n := len(s.seen)
 	__fill(p + 24, n, 0)
 	__st(p, 0)
 	__st(p + 8, s.steps)
@@ -279,7 +289,7 @@ fn __pb_say(text str) { __os_write(1, __buf(__addr(text)), len(text)) }
 
 fn __pb_state(number int, job PbJob, seed int, plain bool) PbState {
 	t := PbTape{seed: seed * 7919 + 88172645463325252, plain: plain, job: job, ends: [0, 0, 0, 0]}
-	return PbState{number: number, t: t, job: job, seen: make([]byte, max(0, len(__pb_map()) - 24)), pool: [], steps: __pb_steps(), found: [], said: ""}
+	return PbState{number: number, t: t, job: job, seen: make([]byte, len(__pb_marks())), pool: [], steps: __pb_steps(), found: [], said: ""}
 }
 
 // Looks for inputs that stop one function, for `ms` milliseconds at most. In the first pass it ends when

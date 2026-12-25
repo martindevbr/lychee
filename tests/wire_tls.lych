@@ -1,0 +1,93 @@
+// std/wire inside TLS: http_tls on the server, wss:// at the caller, with a certificate of our own.
+//   lychee test tests/wire_tls.lych
+
+import "std/fs"
+import "std/http"
+import "std/net"
+import "std/wire"
+
+const CERT = "-----BEGIN CERTIFICATE-----
+MIIBqjCCAVGgAwIBAgIUI1nCy4ZYgLRwLCqFiEMdbg/aZrYwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIyMTIzNDAxNVoYDzIxMjYxMTI3
+MjM0MDE1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9NLfujWN5SPT+Q7CJRJ83aNt9C
+HOfaP+Mei8rkT7rjwzp1S6suRvzjisDzo38wfTAdBgNVHQ4EFgQUrMwVnwzqd6db
+/XrNaVvj8E5o5z0wHwYDVR0jBBgwFoAUrMwVnwzqd6db/XrNaVvj8E5o5z0wDwYD
+VR0TAQH/BAUwAwEB/zAqBgNVHREEIzAhgglsb2NhbGhvc3SCDiouZXhhbXBsZS50
+ZXN0hwR/AAABMAoGCCqGSM49BAMCA0cAMEQCIDR/p4iZI7hLzJNHqYrXBM3RrBjV
+YD1W++Yr94f6ZsimAiB3Ktk9kE2yNjqyCHGMjtBYVAhRKQ34DLyRVdq8sBNzOQ==
+-----END CERTIFICATE-----"
+
+const KEY = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg7iSmQs64JNsmmPsM
+IdC7sE56m6hLm2f6/PiRa9I5a4+hRANCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9N
+LfujWN5SPT+Q7CJRJ83aNt9CHOfaP+Mei8rkT7rjwzp1S6suRvzjisDz
+-----END PRIVATE KEY-----"
+
+struct Api {
+	add fn(int, int) !int
+	echo fn(str) !str
+	count fn(int, fn(int) !) !
+	join fn(chan str) !int
+}
+
+fn count(n int, out fn(int) !) ! {
+	for i in 0..n { out(i)? }
+}
+
+fn join_all(parts chan str) !int {
+	n := 0
+	for p in parts { n += len(p) }
+	return n
+}
+
+fn api() Api { return Api{add: (a, b) => a + b, echo: s => s, count: count, join: join_all} }
+
+fn page(req Request) Response {
+	if req.path == "/api" { return wire_accept(req, api()) }
+	return Response{status: 404, body: "none\n"}
+}
+
+// Everything that a connection does, over one that is encrypted.
+fn use_it(address str) ! {
+	w := wire_connect(address)?
+	a := wire_use[Api](w)?
+	assert a.add(2, 3)? == 5
+	big := repeat("0123456789", 200000)
+	assert a.echo(big)? == big
+	got := make([]int, 0)
+	a.count(5000, i => append(got, i))?
+	assert len(got) == 5000 && got[4999] == 4999
+	parts := make(chan str)
+	spawn((c chan str) => {
+		for _ in 0..200 { send(c, repeat("p", 5000)) }
+		close(c)
+	}, parts)
+	assert a.join(parts)? == 1000000
+	wire_close(w)
+}
+
+test "wire over TLS" {
+	dir := "wire-tls-${random(1000000000)}"
+	make_dir(dir)?
+	write_file("${dir}/a.pem", CERT)?
+	write_file("${dir}/a.key", KEY)?
+	http_tls("${dir}/a.pem", "${dir}/a.key")?
+
+	own := http_open("127.0.0.1", 0)?
+	spawn((s int) => { wire_serve(s, api()) catch e { eprintln(e) } }, own)
+	base := "localhost:${http_port_of(own)}"
+	// Nobody vouches for the certificate yet.
+	assert contains(error_of(wire_connect("wss://${base}/")) or "", "TLS with localhost")
+	net_trust("localhost", CERT)?
+	use_it("wss://${base}/")?
+	// A name that is not in it, and a caller who does not encrypt.
+	assert contains(error_of(wire_connect("wss://127.0.0.1:${http_port_of(own)}/")) or "", "TLS with 127.0.0.1")
+	assert error_of(wire_connect("ws://${base}/")) != none
+
+	// On one path of a server with others.
+	shared := http_open("127.0.0.1", 0)?
+	spawn((s int) => { http_serve(s, page) catch e { eprintln(e) } }, shared)
+	use_it("wss://localhost:${http_port_of(shared)}/api")?
+	delete_tree(dir)?
+}

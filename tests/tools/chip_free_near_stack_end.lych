@@ -1,0 +1,47 @@
+// Nests of structs, lists and maps are given up with little stack left. Either all of one goes, or the stack is
+// reported as full before anything changes. It must end with "fine".
+
+struct S { v int  kids []S  by map[str]S  one ?S  two ?S  t str  up ?S }
+
+fn nest(d int, k int) S {
+	s := S{v: d, t: "text ${d}"}
+	if d <= 0 { return s }
+	w := (k + d) % 6
+	if w == 0 { s.kids = [nest(d - 1, k), S{v: 1, t: "side ${d}"}] }
+	if w == 1 { s.by["k${d}"] = nest(d - 1, k) }
+	if w == 2 { s.one = nest(d - 1, k) }
+	if w == 3 {
+		s.two = nest(d - 1, k)
+		s.one = S{v: 7, kids: [S{v: 8}]}
+	}
+	if w == 4 { s.kids = [S{v: 2}, S{v: 3}, nest(d - 1, k + 1)] }
+	if w == 5 {
+		s.by["x"] = S{v: 9}
+		s.by["y"] = nest(d - 1, k + 2)
+		s.up = s
+	}
+	return s
+}
+
+fn drop(d int, hold []S) int {
+	if d == 0 {
+		hold[0] = S{v: 0}
+		return 1
+	}
+	return drop(d - 1, hold) + 1
+}
+
+fn main() {
+	keep := make([][]int, 0)
+	for i in 0..60 { append(keep, make([]int, 40, i)) }
+	n := 0
+	for i in 0..60 {
+		hold := [nest(6 + i % 20, i + 1)]
+		n += attempt(() => drop(405 + i * 7 % 80, hold)) catch e { 0 }
+		for k, xs in keep { for v in xs { if v != k {
+			println("BROKEN ${i}")
+			return
+		} } }
+	}
+	if n > 0 { println("fine") }
+}

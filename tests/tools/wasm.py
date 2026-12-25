@@ -37,7 +37,7 @@ NODE = os.environ.get("NODE") or shutil.which("node") or "node"
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
 # Suites about sockets and other programs: too little is left without them. The files
 # part of process.lych is about the native systems, and threads share no memory (db_threads); compiler/wasm_tests.lych has one for this.
-SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "acme", "acme_damage", "acme_renew", "proc", "errors", "db_threads"}
+SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "acme", "acme_damage", "acme_renew", "proc", "errors", "db_threads", "huge_lists"}
 # Tests that read files of Linux, which a module under node finds there and not on Windows, while
 # the native program for Windows asks the system: the time zones, and /proc.
 LINUX_FILES = {"jobs": ["once a day, also when clocks change"], "proc_module": ["files that say that they are empty"]} if os.name == "nt" else {}

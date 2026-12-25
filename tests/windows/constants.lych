@@ -1,0 +1,32 @@
+// The bytes of a text that stands in a program can be read and not written: a DLL that is given one to write into stops the program with a report, where it changed every equal text before. Windows only.
+import "std/fs"
+
+const PROGRAM = "extern \"kernel32.dll\" \"RtlFillMemory\" fn fill(p ptr, n int, v int)
+
+const NUMS = [1, 2, 3, 4]
+
+fn main() {
+	text := \"a constant text\"
+	mine := bytes(text)
+	fill(mine, 3, 65)
+	println(str(mine), text)
+	// A list of constants that is given away is a copy.
+	fill(NUMS, 8, 0)
+	println(NUMS)
+	fill(text, 3, 65)
+	println(text, \"a constant text\", NUMS)
+}
+"
+
+test "nobody writes into constants" {
+	dir := make_temp_dir()?
+	write_file("${dir}/p.lych", PROGRAM)?
+	made := "${dir}/p.exe"
+	built := run(["target/release/lychee.exe", "build", "${dir}/p.lych", "-o", made])?
+	assert built.code == 0
+	r := run([made])?
+	assert r.code == 2 && r.out == "AAAonstant text a constant text\n[1, 2, 3, 4]\n"
+	assert starts_with(r.err, "trap: access to memory that does not exist or is a constant, writing at 0x")
+	assert contains(r.err, "called by this program\n  at main (")
+	delete_tree(dir)?
+}

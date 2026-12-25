@@ -19,8 +19,11 @@ Each part is a file of `docs/research/`; open only the one you need.
 | [9. Numbers and the algorithms of the library](research/09-numbers-and-the-algorithms-of-the-library.md) | **Question.** Are the numbers right, on every path, and are the algorithms under `find`, `split`, maps, sorting and float text the ones a fast language would use? Version 0.11 had never been checked against another implementation. |
 | [10. WebSockets](research/10-websockets.md) | Three shapes were weighed for std/ws |
 | [11. Matrices and equation solvers](research/11-matrices-and-equation-solvers.md) | **Names.** A model that writes Lychee has read far more NumPy and SciPy than any other code of this kind. |
+| [13. Functions between programs](research/13-functions-between-programs.md) | **Built:** std/wire; 70% fewer tokens than JSON over HTTP on both sides, small calls as fast as before, large ones 2 to 10 times faster. |
 | [12. Values that refer to each other](research/12-cycles.md) | **State then:** cycles were never freed. |
 | [14. Inputs that break a function](research/14-inputs-that-break-a-function.md) | `lychee probe`, and what it finds of 40 planted mistakes. |
+| [13. Context by budget and edits by name](research/13-context-and-edits-by-name.md) | An agent that changes a program reads whole files, quotes old text and spends a round trip on each edit. |
+| [13. A failing run that can be repeated](research/13-replay.md) | **Built:** `--record` and `lychee replay`; five planted bugs took 68% of the tokens of `println`, where half was the aim. |
 
 ## Sources
 

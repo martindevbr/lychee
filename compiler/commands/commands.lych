@@ -21,6 +21,8 @@ fn usage() str {
 	return "lychee <command> [file.lych] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run; the arguments may stand after a --
+  run --record <recording> <file> [args...]    the same, and write down all that comes from outside
+  replay <recording>          run it again exactly, touching nothing; --why, --at LINE EXPR, --changes LINE EXPR, --lines
   profile <file> [args...]    run it and say which lines take the time; --memory: which make objects; --for SECONDS
   test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
   probe <file|module> [name]  look for inputs that stop a function, without a test; --for SECONDS, --all, --seed N
@@ -28,12 +30,15 @@ fn usage() str {
   fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
   summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
   doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
+  context <name...>           what a change of these functions or types needs to know; --tokens 800
+  edit [file]                 change definitions by name, all or nothing: `lychee spec edit`; --test
   add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
                               --from <git url or directory> when it is not https://<path>.git
   get                         download the packages that lychee.lock pins (builds stay offline)
   spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
   lsp                         language server for editors, on stdin and stdout
   mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+  wire <file>                 std/wire: whether released versions still fit; also `wire release` and `wire read`
   version                     print the compiler version
   new <template> <dir>        start a project: site, api, cli or worker
   upgrade [--force]           replace this lychee with the latest release
@@ -154,6 +159,11 @@ fn front(path str, job LycJob, clock Clock) ?lower.Cx {
 			if o := job.tests {
 				if o.coverage { cover(r.prog, out.prog) }
 			}
+			if mode & load.RECORD != 0 {
+				for f in out.prog.funcs {
+					if f.name == "__rec_program" { constant(f, rc_program(r.prog, mode, job.tests)) }
+				}
+			}
 			// A check has nothing left to find, unless something may be missing on the target.
 			if r.prog.errors_only || mode == load.CHECK || mode == load.CHECK + load.PACKAGE { return lower.Cx{prog: out.prog, index: {}, tids: {}, statics: lower.statics()} }
 			cx := lower.new(out.prog)
@@ -175,6 +185,7 @@ fn compile(path str, job LycJob) ?[]byte {
 	if cx := front(path, job, clock) {
 		cx.lines = job.lines
 		funcs := lower.program(cx)
+		if job.mode & load.RECORD != 0 { rc_calls(cx, funcs) }
 		step(clock, "lower")
 		if job.mode & load.WASM != 0 {
 			module := lyc_module(cx, funcs)
@@ -220,8 +231,8 @@ fn chip(path str, job LycJob, out str, args []str) int {
 		step(clock, "image")
 		report_time(clock)
 		if out == "" { return simulate(img) }
-		if img.heap_lo + 4096 > img.heap_hi {
-			error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096} bytes more RAM than the chip has")
+		if img.heap_lo + 4096 + img.aside > img.heap_hi {
+			error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096 + img.aside} bytes more RAM than the chip has")
 			return 1
 		}
 		write_file(out, str(chip_file(img, out))) catch e {
@@ -401,6 +412,12 @@ fn out_name(path str, o Args) str {
 }
 
 fn build(o Args) int {
+	mode := load.BUILD
+	if o.rest[0] == "--record" {
+		if len(o.rest) < 2 || !rc_recordable(o) { return 1 }
+		remove(o.rest, 0)
+		mode += load.RECORD
+	}
 	path := o.rest[0]
 	out := out_name(path, o)
 	if len(o.rest) == 3 && o.rest[1] == "-o" {
@@ -410,7 +427,7 @@ fn build(o Args) int {
 		return 1
 	}
 	if o.chip { return chip(path, lyc_job(o, load.BUILD), out, []) }
-	job := lyc_job(o, load.BUILD)
+	job := lyc_job(o, mode)
 	job.last = Held{}
 	if bytes := compile(path, job) {
 		if o.wasm {
@@ -503,11 +520,14 @@ fn lyc_main(o Args) int {
 	if o.cmd == "mcp" { return server.mc_run() }
 	if o.cmd == "lsp" { return server.ls_run(std()) }
 	if o.cmd == "doc" { return server.command(o.rest) }
+	if o.cmd == "context" { return context(o.rest) }
+	if o.cmd == "edit" { return edit(o.rest) }
 	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
+	if o.cmd == "wire" { return wire_command(o) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return load.command(o.cmd, o.rest) }
-	if !contains(["build", "run", "profile", "probe", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
+	if !contains(["build", "run", "replay", "profile", "probe", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1
@@ -518,6 +538,8 @@ fn lyc_main(o Args) int {
 	}
 	if o.cmd == "profile" { return profile(o) }
 	if o.cmd == "probe" { return probe_command(o) }
+	if o.cmd == "replay" { return replay(o) }
+	if o.rest[0] == "--record" && (o.cmd == "run" || o.cmd == "test") { return rc_run(o) }
 	path := o.rest[0]
 	if o.cmd == "summary" { return summary(o, path) }
 	if o.cmd == "build" { return build(o) }

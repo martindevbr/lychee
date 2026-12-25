@@ -96,7 +96,7 @@ fn format(src str, name str) Text {
 }
 
 // The .lych files at a path: the file itself, or those of a directory and the ones inside it,
-// without those whose name starts with a dot.
+// without those whose name starts with a dot and without `target`, where programs are built.
 fn fm_files(path str, depth int, out []str) ! {
 	if !is_dir(path) {
 		append(out, path)
@@ -109,6 +109,7 @@ fn fm_files(path str, depth int, out []str) ! {
 		if starts_with(n, ".") { continue }
 		p := n
 		if path != "." { p = paths.px_join(path, n) }
+		if n == "target" && is_dir(p) { continue }
 		if is_dir(p) { fm_files(p, depth + 1, out)? } else if ends_with(n, ".lych") { append(out, p) }
 	}
 }

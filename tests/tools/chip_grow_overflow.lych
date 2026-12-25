@@ -1,0 +1,36 @@
+// The stack ends while a list grows, and attempt catches it: each request after that has its size or is "trap" (no memory).
+// Never "invalid memory access" or BROKEN:  lychee run --target esp32c3 tests/tools/chip_grow_overflow.lych
+
+fn after(tag str) {
+	attempt(() => {
+		gap := make([]int, 24000)
+		tail := make([]int, 3000)
+		gap = []
+		for i, _ in tail { tail[i] = 5 }
+		for n in [25000, 28000, 32000, 36000, 40000] {
+			big := make([]int, n)
+			for i, _ in big { big[i] = -1 }
+			if sum(tail) != 15000 { println("BROKEN ${tag} ${n}") }
+		}
+		println("all fit")
+	}) catch e { println("${tag}: ${e}") }
+}
+
+fn deep(xs []int, k int) int {
+	for q in 0..1 { append(xs, q) }
+	return deep(xs, k + 1) + k
+}
+
+fn stack(first int) {
+	xs := make([]int, first)
+	attempt(() => {
+		println("${deep(xs, 0)}")
+	}) catch e { println("deep: ${e} ${len(xs)}") }
+}
+
+fn main() {
+	for f in [612, 613, 614, 615] {
+		stack(f)
+		after("deep")
+	}
+}

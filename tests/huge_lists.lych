@@ -1,0 +1,26 @@
+// A list of 32 GB or more is made like any other or ends the program: it never takes a page that waits in the heap.
+
+// 512 GB, whose size class would be the place of the pages with blocks of 256 bytes.
+fn _ask() {
+	keep := make([][]int, 0)
+	for i in 0..60000 { append(keep, make([]int, 25, i)) }
+	some := make([][]int, 0)
+	for i, xs in keep { if i % 50 == 0 { append(some, xs) } }
+	keep = []
+	for i in 0..100 { append(some, make([]int, 25, i)) }
+	x := make([]int, 1 << 36)
+	x[len(x) - 1] = 7
+	print(x[len(x) - 1] + x[0])
+}
+
+test "a list of 512 GB beside a heap with pages that wait" {
+	if len(args()) > 0 && args()[0] == "ask" {
+		_ask()
+		exit(0)
+	}
+	if (env("LYCHEE_INTERP") or "") == "" {
+		r := run("\"${exe_path()}\" ask")?
+		// No machine that runs this has as much memory; one that promises it anyway must hold what was written.
+		assert (r.code == 4 && starts_with(r.err, "out of memory")) || (r.code == 0 && r.out == "7")
+	}
+}

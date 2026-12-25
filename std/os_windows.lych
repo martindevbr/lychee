@@ -6,7 +6,7 @@ extern "kernel32.dll" fn WriteFile(h int, buf ptr, n int, written ptr, ov int) i
 extern "kernel32.dll" fn ExitProcess(code int)
 extern "kernel32.dll" fn VirtualAlloc(addr int, size int, kind int, prot int) int
 extern "kernel32.dll" fn GetFileType(h int) int
-extern "kernel32.dll" "GetCommandLineA" fn __cmdline() int
+extern "kernel32.dll" "GetCommandLineW" fn __cmdline() int
 extern "kernel32.dll" "ReadFile" fn __read_std(h int, buf ptr, n int, got ptr, ov int) int
 extern "kernel32.dll" "GetConsoleMode" fn __con_mode(h int, mode ptr) int
 extern "kernel32.dll" "WriteConsoleW" fn __con_write(h int, buf int, n int, written ptr, reserved int) int
@@ -16,7 +16,7 @@ extern "kernel32.dll" "WideCharToMultiByte" fn __from_wide(page int, flags int, 
 extern "kernel32.dll" "GetTickCount64" fn __ticks() int
 extern "kernel32.dll" "GetSystemTimeAsFileTime" fn __filetime(out ptr)
 extern "kernel32.dll" "Sleep" fn __sleep(ms int)
-extern "kernel32.dll" "GetEnvironmentVariableA" fn __getenv(name ptr, buf ptr, n int) int
+extern "kernel32.dll" "GetEnvironmentVariableW" fn __getenv(name ptr, buf ptr, n int) int
 
 extern "kernel32.dll" "AddVectoredExceptionHandler" fn __add_veh(first int, handler fn(int) int) int
 extern "kernel32.dll" "SetThreadStackGuarantee" fn __stack_guarantee(size int) int
@@ -144,6 +144,8 @@ fn __os_dll_fault(record int, sp int, ctx int, search int) int {
 	if code == 3221225477 {
 		kind := __ld(record + 32)
 		what = "access to memory that does not exist, "
+		// The constants of the program can be read and not written.
+		if kind == 1 { what = "access to memory that does not exist or is a constant, " }
 		if kind == 0 { what = what + "reading" } else if kind == 1 { what = what + "writing" } else { what = what + "running" }
 		what = "${what} at 0x${__hex_text(__ld(record + 40))}"
 	}
@@ -268,7 +270,11 @@ fn __os_tty() bool {
 
 // Command line arguments, without the program name.
 fn __os_args() []str {
-	p := __cmdline()
+	wide := __cmdline()
+	n := __wide_len(wide)
+	text := make([]byte, 3 * n + 1)
+	if n > 0 { __from_wide(65001, 0, wide, n, __buf(__addr(text)), 3 * n, 0, 0) }
+	p := __buf(__addr(text))
 	out := []
 	cur := []
 	quoted := false
@@ -369,16 +375,43 @@ fn __os_sleep(ms int) {
 }
 
 fn __os_env(name str) ?str {
-	buf := make([]byte, 4096)
-	n := __getenv(name, buf, 4096)
-	if n >= 4096 {
+	wide := __wide_text(name)
+	buf := make([]byte, 2048)
+	n := __getenv(wide, buf, 1024)
+	if n >= 1024 {
 		// Longer, as PATH may be: n is the room it needs.
-		buf = make([]byte, n + 1)
-		n = __getenv(name, buf, n + 1)
-		if n >= len(buf) { return none }
+		buf = make([]byte, 2 * n + 2)
+		n = __getenv(wide, buf, n + 1)
+		if 2 * n >= len(buf) { return none }
 	}
 	if n == 0 { return none }
-	return str(buf)[..n]
+	return __from_utf16(__buf(__addr(buf)), n)
+}
+
+// ---- texts for the system ----
+// Names go to the system as UTF-16, to its functions whose names end in W. Those in A take the code page of the
+// process, which is UTF-8 only when the manifest in the file says so, and a program may get another manifest.
+
+// A text in UTF-16 with a zero at the end.
+fn __wide_text(s str) []byte {
+	out := make([]byte, len(s) * 2 + 2)
+	if len(s) > 0 { __to_wide(65001, 0, __buf(__addr(s)), len(s), __buf(__addr(out)), len(s)) }
+	return out
+}
+
+// How many units a text in UTF-16 has before its zero.
+fn __wide_len(p int) int {
+	n := 0
+	while __ldb(p + 2 * n) | __ldb(p + 2 * n + 1) != 0 { n += 1 }
+	return n
+}
+
+// The text of n units of UTF-16.
+fn __from_utf16(p int, n int) str {
+	if n < 1 { return "" }
+	text := make([]byte, 3 * n)
+	k := __from_wide(65001, 0, p, n, __buf(__addr(text)), 3 * n, 0, 0)
+	return str(text)[..k]
 }
 
 // 64 random bits for __hash_seed: rdrand, where the processor has it, and its count of cycles. The body is
@@ -422,6 +455,8 @@ fn __os_join(t int) {
 	__wait_handle(__ld(t + 80), -1)
 	__close_handle(__ld(t + 80))
 }
+
+fn __os_ended(t int) bool { return __wait_handle(__ld(t + 80), 0) == 0 }
 
 fn __os_thread_end(t int) {
 	__exit_thread(0)

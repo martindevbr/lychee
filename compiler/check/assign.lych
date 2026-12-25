@@ -99,7 +99,7 @@ fn assign(c Ck, target U, value U, pos int) tree.TS {
 			// A function literal keeps the values it captured: they cannot change.
 			if lookup(c, n) < 0 && var_type(c, n) >= 0 { error(c, pos, "E019", "cannot assign to '${n}' inside a function literal: the literal has a copy of it, taken when it was created", "keep the value in a struct field or a list, which the literal shares, or return the new value") }
 			s := te_local(t)
-			if s >= 0 && contains(c.captured, s) {
+			if s >= 0 && !c.repeats && contains(c.captured, s) {
 				sn := c.slot_names[s]
 				error(c, pos, "E019", "cannot assign to '${sn}' after a function literal captured it: the literal keeps the value it had", "assign it before the literal, or keep the value in a struct field or a list, which the literal shares")
 			}

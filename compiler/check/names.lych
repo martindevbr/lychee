@@ -30,16 +30,15 @@ fn seen(c Ck, name str, f int) Seen {
 		return SeMany(v)
 	}
 	if !has(c.m.homes, name) { return SeName(name) }
-	// These are no functions that the library has to define.
-	if name == "embed" || name == "error_of" || is_foreign(name) || has(c.m.std_names, name) { return SeName(name) }
+	if answered(name) || has(c.m.std_names, name) { return SeName(name) }
 	if starts_with(name, "_") { return SePrivate(c.m.homes[name][0].file) }
 	return SeHidden
 }
 
-// Names from other languages that the checker reads as Lychee's own (`xs.push_back(v)`), unless
-// the program has a function of that name.
-fn is_foreign(n str) bool {
-	return contains(["add", "push_back", "length", "size", "count", "to_string", "toString", "to_str", "string", "includes", "contains_key", "has_key"], n)
+// Names that the checker answers itself, without a function of the library: `close(c)`, and names from other
+// languages (`xs.push_back(v)`). A program may define functions with them, which count where they are seen.
+fn answered(n str) bool {
+	return contains(["embed", "error_of", "spawn", "wait", "send", "recv", "close", "select", "contains", "add", "push_back", "length", "size", "count", "to_string", "toString", "to_str", "string", "includes", "contains_key", "has_key"], n)
 }
 
 // The internal name of a name written in the file being checked; "" with c.m.scope_err set to

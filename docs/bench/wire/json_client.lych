@@ -1,0 +1,57 @@
+import "std/http"
+import "std/json"
+import "std/url"
+import "std/ws"
+import "types.lych"
+
+struct Paths { paths []str }
+struct Move { from str  to str }
+struct Moved { path str }
+struct Problem { error str }
+struct FromPage { keys ?str  size ?Size }
+struct ToPage { text ?str  code ?int }
+
+const BASE = "http://127.0.0.1:8080"
+
+fn body(r Response) !str {
+	if r.status != 200 { fail json_decode[Problem](r.body)?.error }
+	return r.body
+}
+
+fn open(path str) !Opened {
+	return json_decode[Opened](body(http_get("${BASE}/api/file?path=${url_encode(path)}")?)?)?
+}
+
+fn stat(paths []str) !map[str]?Seen {
+	return json_decode[map[str]?Seen](body(http_post("${BASE}/api/stat", "application/json", json_encode(Paths{paths: paths}))?)?)?
+}
+
+fn move(from str, to str) !str {
+	return json_decode[Moved](body(http_post("${BASE}/api/move", "application/json", json_encode(Move{from: from, to: to}))?)?)?.path
+}
+
+fn terminal(size Size, keys chan str, out fn(str)) !int {
+	ws := ws_connect("ws://127.0.0.1:8080/api/terminal")?
+	ws_send(ws, json_encode(FromPage{size: size}))?
+	came := ws_messages(ws)
+	while true {
+		if select(came, keys) == 0 {
+			m := json_decode[ToPage](recv(came)?)?
+			if text := m.text { out(text) }
+			if code := m.code { return code }
+		} else {
+			k := recv(keys)?
+			ws_send(ws, json_encode(FromPage{keys: k}))?
+		}
+	}
+	return 0
+}
+
+fn main() ! {
+	println(open("a.txt")?.text)
+	println(stat(["a.txt", "b.txt"])?)
+	println(move("a.txt", "b.txt")?)
+	keys := make(chan str)
+	send(keys, "exit")
+	println(terminal(Size{cols: 80, rows: 24}, keys, text => print(text))?)
+}

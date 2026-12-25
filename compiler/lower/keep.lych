@@ -152,7 +152,7 @@ fn element(l Lower, o int, obj tree.TE, idx tree.TE, ty int, pos int) int {
 	if !known { n = load(l, o, LEN, ir.IS_LEN) }
 	trap_if(l, ir.CC_UGE, i, n, "index out of bounds", pos)
 	buf := 0
-	if known { buf = bin(l, ir.IB_ADD, 0, o, INLINE) } else { buf = load(l, o, BUF, ir.IS_BUF) }
+	if known { buf = static_addr(l, static_items(l.cx.statics, static_list(l.cx, obj))) } else { buf = load(l, o, BUF, ir.IS_BUF) }
 	if l.cx.bytes[obj.ty] { return load_at(l, buf, i, 1, 0, ir.IS_B1) }
 	size := ir.IS_Q8
 	if l.cx.counts[ty] != PLAIN { size = ir.IS_REF }

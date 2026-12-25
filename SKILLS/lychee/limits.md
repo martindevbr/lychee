@@ -10,6 +10,6 @@ Say so when a task needs one of these, and offer the way around instead of guess
 - **Not tried with a real provider yet:** `std/ai`, `std/mail`, `std/oauth`. Say so, and let the user try them with their own account.
 - **Numbers:** `int` and `float` of 64 bits, and `byte`. Larger ints, fractions and decimals are functions of std/big and std/decimal, without operators.
 - **Language:** no interfaces, inheritance, reflection, macros, exceptions, operator overloading, default arguments, async or mutexes. Instead: enums with `match`, functions as struct fields, generics, threads with channels and `select`.
-- **Tools:** no debugger. `lychee profile` runs on Windows and Linux x86-64.
+- **Tools:** no debugger; `lychee replay` answers questions about a recorded run (recording: Linux x86-64). `lychee profile` runs on Windows and Linux x86-64.
 
 For anything not listed here, `lychee spec` and `lychee summary std/NAME` decide: a function that is in neither does not exist.

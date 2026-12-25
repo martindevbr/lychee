@@ -103,7 +103,7 @@ No `COPY` to or from the program, no `LISTEN`, no cursors, no prepared statement
 
 ## Speed
 
-Beside libpq from C, on Linux, both with a server on the same machine; median of 7 runs of [postgres.py](../bench/postgres.py), 22 December 2026, on a machine in use by others. The rows as structs were measured again after they stopped going through JSON, in turns with libpq: 117 ms against 116, and 102 ms as maps. The program itself takes 139 million cycles for them, 765 million before.
+Beside libpq from C, on Linux, both with a server on the same machine; median of 7 runs of [postgres.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/bench/postgres.py), 22 December 2026, on a machine in use by others. The rows as structs were measured again after they stopped going through JSON, in turns with libpq: 117 ms against 116, and 102 ms as maps. The program itself takes 139 million cycles for them, 765 million before.
 
 | | std/postgres | libpq |
 |---|---|---|

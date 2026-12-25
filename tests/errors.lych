@@ -463,3 +463,26 @@ test "or fail" {
 	n := m["b"] or m["a"] or fail "neither"
 	assert n == 1
 }
+
+fn _refuse(n int) !int {
+	if n > 2 { fail "too much" }
+	return n
+}
+
+test "catch without a name" {
+	e := "outside"
+	seen := ""
+	x := _refuse(3) catch _ {
+		seen = e
+		4
+	}
+	assert x == 4 && seen == "outside"
+	assert (_refuse(1) catch _ { 9 }) == 1
+	_refuse(5) catch _ { }
+	n := 0
+	for i in 0..6 {
+		_refuse(i) catch _ { continue }
+		n += 1
+	}
+	assert n == 3
+}

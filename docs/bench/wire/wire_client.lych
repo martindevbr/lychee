@@ -1,0 +1,13 @@
+import "std/wire"
+import "types.lych"
+import "wire_api.lych"
+
+fn main() ! {
+	api := wire_use[Editor](wire_connect("ws://127.0.0.1:8080/")?)?
+	println(api.open("a.txt")?.text)
+	println(api.stat(["a.txt", "b.txt"])?)
+	println(api.move("a.txt", "b.txt")?)
+	keys := make(chan str)
+	send(keys, "exit")
+	println(api.terminal(Size{cols: 80, rows: 24}, keys, text => print(text))?)
+}

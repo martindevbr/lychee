@@ -49,11 +49,14 @@ fn ck_embed(c Ck, args []tree.TE, pos int) tree.TE {
 	match args[0].k {
 		TeStr(path) {
 			// Relative to the source file, as an import is.
-			text := read_file(paths.px_join(paths.dir(c.files[c.file]), path)) catch e {
-				error(c, pos, "E002", "cannot read '${path}'", "embed paths are relative to the source file")
-				return ck_bad(pos)
+			full := paths.px_join(paths.dir(c.files[c.file]), path)
+			if !has(c.embeds, full) {
+				c.embeds[full] = read_file(full) catch e {
+					error(c, pos, "E002", "cannot read '${path}'", "embed paths are relative to the source file")
+					return ck_bad(pos)
+				}
 			}
-			return te_at(tree.TeStr(text), tree.TY_STR, pos)
+			return te_at(tree.TeStr(c.embeds[full]), tree.TY_STR, pos)
 		}
 		else {
 			error(c, pos, "E012", "embed needs the path as plain text in quotes", "the file is read when the program is compiled: write `embed(\"file.txt\")`")
@@ -184,6 +187,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 		if tree.tt_has_err(tt, t) || !json_check(c, t, pos) { return ck_bad(pos) }
 		return te_call(json_fn(c, t, false, pos), args, tree.TY_VOID, pos)
 	}
+	if name == "__wire_enc" && n == 2 && trusted(c) { return wire_encode(c, args, pos) }
 	// A value for a page of std/template; what JSON cannot hold is refused as before.
 	if name == "__tpl_val" && n == 1 && trusted(c) {
 		t := args[0].ty

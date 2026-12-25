@@ -149,41 +149,49 @@ fn struct_lit_v(c Ck, name str, names []str, uvals []U, pre []tree.TE, checked b
 	missing := []
 	for i, fname in def {
 		if contains(fnames, fname) { continue }
-		ft := dtys[i]
-		ok := true
-		k := tree.TeNone
-		if ft == tree.TY_INT || ft == tree.TY_BYTE {
-			k = tree.TeInt(0)
-		} else if ft == tree.TY_FLOAT {
-			k = tree.TeFloat("0")
-		} else if ft == tree.TY_BOOL {
-			k = tree.TeBool(false)
-		} else if ft == tree.TY_STR {
-			k = tree.TeStr("")
-		} else if tree.tt_is_list(tt, ft) {
-			k = tree.TeList([])
-		} else if tree.tt_is_opt(tt, ft) {
-			k = tree.TeNone
-		} else if tree.tt_is_map(tt, ft) {
-			k = map_new(c, tt.a[ft], tt.b[ft], ft, pos).k
-		} else {
-			ok = false
-		}
-		if ok {
+		if v := zero(c, dtys[i], pos, [name]) {
 			append(fnames, fname)
 			append(idx, i)
-			append(vals, te_at(k, ft, pos))
+			append(vals, v)
 		} else {
 			append(missing, fname)
 		}
 	}
-	if len(missing) > 0 { error(c, pos, "E022", "${name} literal needs a value for: ${join(missing, ", ")}", "struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out") }
+	if len(missing) > 0 { error(c, pos, "E022", "${name} literal needs a value for: ${join(missing, ", ")}", "enums, functions and channels have no default, and so a struct with one has none; other fields may be left out") }
 	seen := []
 	for f in fnames {
 		if contains(seen, f) { error(c, pos, "E022", "field '${f}' is set twice", "keep one value") }
 		append(seen, f)
 	}
 	return te_at(tree.TeStruct(name, fnames, idx, vals), tree.tt_named(tt, name), pos)
+}
+
+// The zero or empty value of a type, for a field that a literal leaves out; none for an enum. A struct has one when all
+// its fields do. `inside` are the structs around it: one that has itself as a field has no first value.
+fn zero(c Ck, t int, pos int, inside []str) ?tree.TE {
+	tt := c.tt
+	if t == tree.TY_INT || t == tree.TY_BYTE { return te_at(tree.TeInt(0), t, pos) }
+	if t == tree.TY_FLOAT { return te_at(tree.TeFloat("0"), t, pos) }
+	if t == tree.TY_BOOL { return te_at(tree.TeBool(false), t, pos) }
+	if t == tree.TY_STR { return te_at(tree.TeStr(""), t, pos) }
+	if tree.tt_is_list(tt, t) { return te_at(tree.TeList([]), t, pos) }
+	if tree.tt_is_opt(tt, t) { return te_at(tree.TeNone, t, pos) }
+	if tree.tt_is_map(tt, t) { return te_at(map_new(c, tt.a[t], tt.b[t], t, pos).k, t, pos) }
+	if !tree.tt_is_named(tt, t) || !has(c.structs, tt.name[t]) || contains(inside, tt.name[t]) { return none }
+	name := tt.name[t]
+	within := append(inside[..], name)
+	at := c.structs[name]
+	idx := []
+	vals := []
+	for i, ft in c.s_ftys[at] {
+		if v := zero(c, ft, pos, within) {
+			append(idx, i)
+			append(vals, v)
+		} else {
+			return none
+		}
+	}
+	return te_at(tree.TeStruct(name, c.s_fields[at][..], idx, vals), t, pos)
 }
 
 fn cmp_op(op str) bool {

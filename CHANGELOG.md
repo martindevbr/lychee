@@ -6,6 +6,62 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 New:
 
+- `lychee run --record FILE` (also `test` and `build`) writes down all that a Linux program gets from outside; `lychee replay FILE` repeats the run exactly, on any system, without its files or network. On Windows the program runs in WSL. A recorded server is 3 to 6 times slower, since its threads take turns.
+- `lychee replay` answers questions about that run: `--why`, `--at LINE EXPR`, `--changes LINE NAME`, `--lines`, `--last N`; `--edited` tries changed files on it. A recording holds what the program read: treat it as secret.
+
+Changed:
+
+- The bytes of texts and lists of numbers in a program can no longer be overwritten, by a DLL or by a fault: such a write ends the program with a report. A text literal given to a DLL as a buffer to write into stops the program now; use `make([]byte, n)`.
+
+Corrected:
+
+- In the interpreter, the trace of an error caught by `attempt` went on to `main`.
+- Windows: arguments, environment variables, file names and directories keep all their letters also in a program whose manifest was replaced, for example by a tool for icons. Before, letters outside the code page of the system became "?" without an error.
+
+## 0.44.0
+
+New:
+
+- `std/wire`: functions of another program (a server, a page, a chip) are called like one's own, with their types checked, streams both ways, cancelling and time limits. The format is in docs/WIRE.md. `wire_max_conn` and `wire_max_all` limit what the calls of one connection and of all may hold.
+- `lychee wire release` keeps the types of an interface, and a build reports E054 when released programs would no longer fit. `lychee wire read` shows recorded calls.
+- The simulator of the chips shows an answer before it waits for the next line.
+- `lychee context NAME` prints what a change of a function or type needs: its source, types, signatures, users and tests, cut at `--tokens`.
+- `lychee edit` changes, adds, deletes and renames definitions by name, all or nothing, and checks the result. `--test` runs the tests that reach the change. An edit cut off by a crash is finished by the next one.
+
+Corrected:
+
+- A thread that nobody waits for leaves nothing behind in the thread that started it; before, 8 bytes each. A second `wait` for a thread that has long ended may now return instead of being an error.
+- E022 for a left-out function or channel no longer speaks of enums only.
+- On chips, all data is whole after `attempt` has caught a stack overflow, and the program goes on collecting values that refer to each other. Before, the heap could be damaged. It costs about 1.5% in loops that do little but allocate, and 160 to 200 bytes of flash.
+- On chips, objects that point at each other were no longer freed after a peak of memory, and the search for them could itself end a program that had enough memory. It counts first what it needs, runs only where it fits, and asks for 1,536 bytes of stack. Firmware of programs with such types is some 4 KB larger; others are unchanged.
+
+## 0.43.0
+
+New:
+
+- A struct literal may leave out a field that is a struct, when all fields of that struct may be left out.
+- `lychee fmt` leaves out directories named `target`.
+- `catch { ... }` without a name for the error, as `catch _ { ... }`.
+- `current_dir()` in std/fs.
+
+Corrected:
+
+- On chips, a trap that `attempt` caught could damage live data when the heap was full, on the ESP32-S3 with every kind of trap. The report of a trap now has 1,024 bytes of its own, only in programs that use `attempt`; their firmware is 200 to 500 bytes smaller.
+- On the ESP32-S3, `attempt` ended the program when it caught an error with not one free block left.
+- On the ESP32-S3, the report of a caught trap could start the search for rings and need more than its place. It does not search any more, and `run --target` stops a program whose report needs more.
+- Threads that nobody waits for give back their handle and their memory.
+- A server that is asked to end answers the requests that have already arrived, on Windows also the connections that wait to be accepted.
+- A function literal that captures values and goes to another thread is a compile error where the text shows it.
+- A public function named `close`, `send`, `recv`, `spawn`, `wait` or `contains` in a package no longer hides the call of the language in other files, and a function named like a method of another language (`add`) is no longer called in files that do not see it.
+- A list of 32 GB or more could be laid over other data of the program when the heap had been large before. It is made in memory of its own now, or the program ends with "out of memory".
+- Traces show function names as written, also when two files define the same name.
+
+Known: on chips, data may be damaged after `attempt` has caught a stack overflow, also in earlier versions. End such a program and let it start again, rather than go on.
+
+## 0.42.0
+
+New:
+
 - **Names in a row may share a type:** `fn f(a, b int)`, `struct P { x, y int }`. In `(a, b int) => ...` the type now counts for both names.
 - **`match` also works on int, byte and str,** with literals and constants as arms and an `else`: `match n { 1 | 2 { … } else { … } }`.
 
@@ -16,6 +72,13 @@ Faster and lighter:
 Corrected:
 
 - With `LYCHEE_INTERP=1` a program could end with "out of memory" although half of its memory had been given back: regions beside each other are now joined.
+- `lychee add` wrote empty `version` and `lychee` lines into a `lychee.mod` that had none, and the next command refused the file. It now writes only the lines that have a value.
+- The programs in C, Rust, Go, Java, JavaScript and Python that Lychee is measured against moved to a repository of their own, [lychee-comparisons](https://github.com/martindevbr/lychee-comparisons).
+- Lists of empty lists without a type, such as `println([[]])` or `id([[]])`, compiled and printed a memory address. They are an error now (E018) unless their place or another item gives the type; `var x [][]int = id([[]])` and `[[[]], [[1]]]` are accepted. `len([[]])` with no type anywhere is refused too.
+- A struct with the same field twice is an error (E017).
+- On chips, a list that grows takes a smaller block when there is none for twice as much: up to 20,479 whole numbers on the ESP32-C3 and 24,575 on the ESP32-S3. Several lists that grow side by side with texts between them still run out of memory sooner than in 0.41.0 (3,050 rounds against 4,000 on the C3).
+
+Known: on a chip whose heap is full, data may be damaged after `attempt` has caught a stack overflow. The new lists fill the heap further, so it can show more often than in 0.41.0. The repair is under way.
 
 ## 0.41.0
 

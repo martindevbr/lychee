@@ -67,3 +67,9 @@ test "a generic function that does not take every type" {
 	got := _probe("import \"std/db\"\n\nfn all_of[T](d Db, sql str) ![]T { return db_select_as[T](d, sql)? }\n\nfn first(s str) byte { return s[0] }\n", [])?
 	assert contains(got.out, "first(\"\")")
 }
+
+test "a pair changes the argument with another name" {
+	got := _probe("fn box_seal(key str, plain str) str { return key + \":\" + plain }\n\nfn box_open(key str, sealed str) str {\n\tif sealed == \"k:\" { return \"\" }\n\treturn sealed[len(key) + 1..]\n}\n", [])?
+	assert !contains(got.out, "one undoes the other")
+	assert contains(got.out, "box_open: slice out of range")
+}
