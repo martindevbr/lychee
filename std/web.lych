@@ -1,10 +1,9 @@
 // Websites on top of std/http, safe by default. import "std/web"
 //
-// web(req, w) turns a request into a Ctx: cookies, an encrypted session, the form (urlencoded
-// or multipart with files), the query, a CSRF check for every unsafe method, and static
-// files. The answer helpers (web_html, web_page, web_json, web_text, web_redirect,
-// web_file, web_done) add security headers and the session cookie. route matches paths
-// with :name parts. web_serve answers as if one request came after the other, so its state may hold a Db.
+// web(req, w) turns a request into a Ctx: cookies, an encrypted session, the form with its files, the
+// query, a CSRF check for every unsafe method, static files. The answer helpers (web_html, web_page ...)
+// add security headers and the session cookie. route matches paths with :name parts. web_serve answers
+// as if one request came after the other, so its state may hold a Db. guest is a visitor for tests.
 
 import "std/http"
 import "std/crypto"
@@ -18,6 +17,7 @@ import "std/time"
 import "std/web_session"
 import "std/web_answer"
 import "std/web_many"
+import "std/web_guest"
 
 // The settings of a site, made once with web_setup and passed to every request.
 struct Web {
