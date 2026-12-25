@@ -185,7 +185,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | riscv/flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
 | riscv/lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
 | riscv/range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
-| riscv/riscv | 430 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| riscv/riscv | 440 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | riscv/select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
 | riscv/stubs | 320 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | riscv/trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
@@ -246,7 +246,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | xtensa/image | 40 | The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory |
 | xtensa/legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
 | xtensa/stubs | 260 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| xtensa/xtensa | 290 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
+| xtensa/xtensa | 300 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 
 | `std/` | Lines | What it is |
 |---|---|---|

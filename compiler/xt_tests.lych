@@ -417,3 +417,9 @@ test "SPI sends every byte in order, and takes what comes back" {
 	// 80 MHz / 8: a first divider of 1, eight parts, four of them high.
 	assert r.m.devices[0x6002400C] == 0x7 << 12 | 3 << 6 | 7
 }
+
+// The report of a trap has its stack at the end of the memory, where the last objects of a full heap would be.
+test "a trap that is caught leaves a full heap as it was" {
+	r := xx_run("fn deep(k int) int { return deep(k + 1) + k }\n\nfn damaged(keep [][]int) int {\n\tbad := 0\n\tfor i, xs in keep { for v in xs { if v != i { bad += 1 } } }\n\treturn bad\n}\n\nfn main() {\n\tkeep := make([][]int, 0)\n\tattempt(() => {\n\t\tfor i in 0..100000 { append(keep, make([]int, 40, i)) }\n\t}) catch e { println(\"full\") }\n\tn := len(keep)\n\tattempt(() => { println(keep[n][0]) }) catch e { println(\"index \${n > 700} \${damaged(keep)}\") }\n\tattempt(() => { println(1 / (n - len(keep))) }) catch e { println(\"division \${damaged(keep)}\") }\n\tattempt(() => { println(deep(0)) }) catch e { println(\"stack \${damaged(keep)}\") }\n\tattempt(() => {\n\t\tattempt(() => { println(deep(0)) }) catch e { println(keep[n][0]) }\n\t}) catch e { println(\"both \${damaged(keep)}\") }\n}\n")?
+	assert r.out == "full\nindex true 0\ndivision 0\nstack 0\nboth 0\n" && r.code == 0
+}
