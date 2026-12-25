@@ -31,6 +31,10 @@ fn __try[T](f fn(T) int, a T) str {
 	prev := __grec
 	__gtry += 1
 	__st(rec + 16, __gtry)
+	// Until __guard has saved the registers, rec leads nowhere. The stack that it takes for that is touched
+	// before, so that one which ends there ends while the recover point is still that of outside.
+	at := __sp()
+	if at != 0 && __pages() { __st(rec + 8, __ldb(at - 512)) }
 	__grec = rec
 	__guard(rec, f, a)
 	__grec = prev
@@ -40,13 +44,20 @@ fn __try[T](f fn(T) int, a T) str {
 	if !failed { return "" }
 	__free_ended()
 	if __gso != 0 {
+		if !__os_restack() { __pass_on() }
 		__gso = 0
-		__os_restack()
 	}
 	if __gundo != 0 { __call2(__gundo, id, 0) }
 	e := __gerr or "runtime error"
 	__gerr = none
 	return e
+}
+
+// Here is too little stack to go on with: the error belongs to the next recover point outside, or ends the program.
+fn __pass_on() {
+	if __grec != 0 { __unwind(__grec) }
+	__eprint(__gerr or "")
+	__os_exit(2)
 }
 
 struct __Attempt[T] {
@@ -125,7 +136,7 @@ fn __try_id() int {
 // system layer (__os_fault) with the stack pointer and the instruction that faulted.
 fn __fault(what str, sp int, pc int) {
 	if __cyc_fault(__grec, true) != 0 {
-		if what == "stack overflow" { __gso = 1 }
+		if what != "invalid memory access" { __gso = 1 }
 		__gerr = __fault_text(what, sp, pc)
 		__unwind(__grec)
 	}

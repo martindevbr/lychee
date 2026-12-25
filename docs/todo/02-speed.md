@@ -28,6 +28,8 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 
 **What is missing:** P-256 signatures (1.5 times OpenSSL), X25519 (1.2) and SHA-512 (1.4), each worth less than 10 us in a handshake; squaring of its own for RSA on ARM64.
 
+- A `match` of 1,000 arms, nested ones above all, is said to compile slowly (judge two, 25 December): generate one, look with `LYCHEE_TIME=1`, find the quadratic place.
+
 ## 2.6 Better register allocation and instruction choice (P3, M)
 
 **In short:** values share a register in the gaps of each other. Left: splitting the life of a value, and addresses such as `[base + index*8 + disp]`. Look with `lychee profile` before choosing.
