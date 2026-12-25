@@ -142,7 +142,7 @@ fn __trap_at(msg int, place int, sp int, pc int, ra int) {
 	if __grec != 0 {
 		t := __trace_table()
 		file := t + __word_get(t + __word_get(t + 4) + (place >> 20) * 4)
-		__gerr = "trap: ${__as_str(msg)} at ${__str_at(file + 1, __ldb(file))}:${place & 0xFFFFF}\n"
+		__gerr = "trap: ${__as_str(msg)} at ${__str_at(file + 1, __ldb(file))}:${place & 0xFFFFF}"
 		__unwind(__grec)
 	}
 	__serial_text("trap: ")
@@ -156,7 +156,7 @@ fn __trap_at(msg int, place int, sp int, pc int, ra int) {
 
 fn __chip_trap(msg str, where str) {
 	if __grec != 0 {
-		__gerr = "trap: ${msg} at ${where}\n"
+		__gerr = "trap: ${msg} at ${where}"
 		__unwind(__grec)
 	}
 	__serial_text("trap: ")
@@ -166,6 +166,12 @@ fn __chip_trap(msg str, where str) {
 	__serial_text("\n")
 	__walk(__sp(), __pc(), 0, false, 0, false)
 	__stop_chip(2)
+}
+
+// The text above as it is: a copy would need memory after the recover point, where a full heap ends the program.
+fn __chip_attempt_failed(e str) str {
+	if __memcheck & 1 != 0 { __memcheck = __memcheck | 8 }
+	return e
 }
 
 fn __chip_main_failed(e str) {
@@ -180,8 +186,8 @@ fn __chip_main_failed(e str) {
 // what a recover point gets then has no text of its own.
 fn __trap_in(what str, sp int, pc int, ra int, fault bool) {
 	if __cyc_fault(__grec, fault) != 0 {
-		__gerr = "trap\n"
-		if fault { __gerr = "trap: ${what}\n" }
+		__gerr = "trap"
+		if fault { __gerr = "trap: ${what}" }
 		__unwind(__grec)
 	}
 	__serial_text("trap: ")
