@@ -7,7 +7,7 @@
 fn __pow10(k int) float {
 	p := 1.0
 	while k > 22 {
-		p = p * 10000000000000000000000.0
+		p *= 10000000000000000000000.0
 		k -= 22
 	}
 	// Each of these products is exact.
@@ -49,8 +49,8 @@ fn __float_short(x float) int {
 	rest := (f & ((one >> 1) - 1)) * 2
 	gap := 1
 	while true {
-		rest = rest * 10
-		gap = gap * 10
+		rest *= 10
+		gap *= 10
 		d += 1
 		m = m * 10 + (rest >> sh)
 		rest = rest & mask
@@ -98,7 +98,7 @@ fn __float_digits(x float, digits []byte) int {
 		// with both exact as floats, so the division is correctly rounded.
 		p := 1.0
 		for d in 1..17 {
-			p = p * 10.0
+			p *= 10.0
 			y := x * p
 			if y >= 1000000000000000.0 { break }
 			m := int(y + 0.5)
@@ -138,19 +138,19 @@ fn __float_digits(x float, digits []byte) int {
 	k := 0
 	y := x
 	while y >= 10000000000.0 {
-		y = y / 10000000000.0
+		y /= 10000000000.0
 		k += 10
 	}
 	while y >= 10.0 {
-		y = y / 10.0
+		y /= 10.0
 		k += 1
 	}
 	while y < 0.0000000001 {
-		y = y * 10000000000.0
+		y *= 10000000000.0
 		k -= 10
 	}
 	while y < 1.0 {
-		y = y * 10.0
+		y *= 10.0
 		k -= 1
 	}
 	k += 1
@@ -324,9 +324,9 @@ fn __digits_float(digits []byte, exp int) float {
 	e2 := exp + n - k
 	z := float(m)
 	if e2 >= 0 {
-		z = z * __pow10(e2)
+		z *= __pow10(e2)
 	} else if e2 > -300 {
-		z = z / __pow10(0 - e2)
+		z /= __pow10(0 - e2)
 	} else {
 		z = z / __pow10(300) / __pow10(0 - e2 - 300)
 	}
