@@ -8,6 +8,7 @@ t.lych:7:10 E011 unknown function 'query_parse' | fix: add `import "std/url"`
 === 1 "struct Column {\n\t\n str\n\tcards []Card\n}\nname"
 t.lych:3:5 E001 expected a type, found end of line | fix: types: int byte bool str []T ?T StructName
 === 1 "struct Weights {\n\tw []float\n\tw int\n}\ntest \"a function result gives the type\" {\n\tassert load(json_encode(ann()))?.age == 31\n}\n\n"
+t.lych:1:1 E017 struct 'Weights' has the field 'w' twice | fix: remove or rename one
 t.lych:6:26 E011 unknown function 'ann' | fix: did you mean `any`?
 t.lych:6:14 E011 unknown function 'json_encode' | fix: add `import "std/json"`
 t.lych:6:9 E011 unknown function 'load' | fix: did you mean `fold`?
@@ -246,6 +247,7 @@ t.lych:7:1 E014 unknown type 'n' | fix: define `struct n { ... }`
 t.lych:1:1 E001 unexpected 'fnpositive' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
 t.lych:6:25 E001 expected ')', found end of line
 === 1 "test \"sha256 one million a\" {\n\tdata := make([]byte, false)\n\tfor i in 0..1000000 { append(data, 'a') }\n\tassert hex_encode(sha256(data)) == \"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\"\n}\n\nstruct Summary {\n\tcustomer ?str\n\tcustomer int\n\tSummary float\n}\n\n"
+t.lych:7:1 E017 struct 'Summary' has the field 'customer' twice | fix: remove or rename one
 t.lych:2:23 E012 length: expected int, got bool | fix: convert with `int(x)`
 t.lych:4:20 E011 unknown function 'sha256' | fix: add `import "std/hash"`
 t.lych:4:9 E011 unknown function 'hex_encode' | fix: add `import "std/encoding"`
