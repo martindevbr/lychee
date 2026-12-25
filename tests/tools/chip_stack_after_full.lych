@@ -9,16 +9,16 @@ fn deep(k int) int {
 
 fn main() {
 	h := H{}
-	// Memory for the texts at the end.
+	// Memory for the texts below.
 	spare := make([]int, 100)
 	attempt(() => {
 		while true {
 			h.top = N{v: h.n, xs: make([]int, 40, h.n), next: h.top}
 			h.n += 1
 		}
-	}) catch e { println("full ${h.n}") }
+	}) catch e { spare = [] }
+	println("full ${h.n}")
 	attempt(() => { println("${deep(0)}") }) catch e { println("deep") }
-	spare = []
 	bad := 0
 	seen := 0
 	at := h.top
