@@ -178,6 +178,7 @@ struct Block {
 struct Alt {
 	id int
 	variant str
+	value ?Expr
 	binds []str
 	// nodes for the places of the names in binds
 	places []int
@@ -190,6 +191,8 @@ struct Arm {
 	// the catch-all `else { }` arm
 	is_else bool
 	variant str
+	// for `1`, `"a"` and `pkg.MAX`; a plain name may be a variant or a constant, and has none
+	value ?Expr
 	binds []str
 	// the other variants of `A | B { }`
 	also []Alt
@@ -201,6 +204,8 @@ struct Arm {
 struct Param {
 	name str
 	ty Type
+	// `a` of `a, b int`: the type stands behind a later name of the line
+	shared bool
 }
 
 struct Func {
@@ -223,6 +228,8 @@ struct Func {
 struct Member {
 	name str
 	types []Type
+	// the `x` of `x, y int`, as in Param
+	shared bool
 	lead []str
 	trail str
 }

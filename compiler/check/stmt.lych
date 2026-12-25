@@ -385,7 +385,16 @@ fn diverges(c Ck, body []tree.TS) bool {
 		TsFail(e) { return true }
 		TsBreak { return true }
 		TsContinue { return true }
-		TsIf(cond, a, b) { return len(b) > 0 && diverges(c, a) && diverges(c, b) }
+		TsIf(cond, a, b) {
+			if len(a) > 0 && len(b) == 0 {
+				// `match` keeps its subject in a slot without a name, and is all there is.
+				match a[0].k {
+					TsLet(name, _, _) { return name == "" && diverges(c, a) }
+					else { return false }
+				}
+			}
+			return diverges(c, a) && diverges(c, b)
+		}
 		TsIfLet(n, slot, e, a, b) { return len(b) > 0 && diverges(c, a) && diverges(c, b) }
 		TsExpr(e) {
 			match e.k {

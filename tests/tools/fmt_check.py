@@ -90,6 +90,16 @@ def tokens(s):
     return out
 
 
+def named(ts, k):
+    """Whether the comma at k stands between two names of a parameter list that share a type."""
+    if k < 2 or ts[k - 2] not in ("(", ",", "\n"):
+        return False
+    n = k + 1
+    while n + 2 < len(ts) and ts[n + 1] == "," and WORD.match(ts[n][0]):
+        n += 2
+    return ts[n + 1] not in (",", ")", "\n") and bool(WORD.match(ts[n + 1][0]) or ts[n + 1][0] in "[?")
+
+
 def spoil(s, r):
     """Another layout of the same tokens."""
     ts = tokens(s)
@@ -120,7 +130,9 @@ def spoil(s, r):
         tight = not (WORD.match(t[-1]) and WORD.match(after[0])) and (t[-1] in "()[]{},\"" or after[0] in "()[]{},\"")
         # `1 .. 5`, `a - -b`, `x ? y`: only brackets, commas and texts may lose their space.
         out.append(r.choice(["", " ", "  "] if tight else [" ", " ", "   ", "\t"]))
-        if noisy and stack and t in ("(", "[", ",") and stack[-1] in "([" and r.random() < 0.08:
+        # The names of `a, b int` stay on one line.
+        shares = t == "," and WORD.match(before[-1:]) and k + 2 < len(ts) and WORD.match(after[0]) and named(ts, k)
+        if noisy and stack and not shares and t in ("(", "[", ",") and stack[-1] in "([" and r.random() < 0.08:
             out.append(r.choice(["\n", "\n\n", " // why\n", "\n// above\n"]))
     return "".join(out)
 

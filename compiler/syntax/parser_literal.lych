@@ -199,10 +199,14 @@ fn fn_literal(p Parser, t Tok) !Expr {
 	lam := lambda_new()
 	lam.full = true
 	while !at_sym(p, ')') {
-		name := ident(p)?
+		at := tok(p)
+		append(lam.names, ident(p)?)
+		if shares(p, "parameter", at, "; or the short form `x => ...` where the type is known")? {
+			append(lam.types, none)
+			next(p)
+			continue
+		}
 		eat_at(p, ':')
-		if at_sym(p, ',') || at_sym(p, ')') { fail px_fail(p, "parameter '${name}' needs a type", "write `fn(${name} int) int { ... }`, or the short form `${name} => ...` where the type is known") }
-		append(lam.names, name)
 		append(lam.types, type(p)?)
 		if !eat_at(p, ',') { break }
 	}

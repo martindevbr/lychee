@@ -4,6 +4,11 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+New:
+
+- **Names in a row may share a type:** `fn f(a, b int)`, `struct P { x, y int }`. In `(a, b int) => ...` the type now counts for both names.
+- **`match` also works on int, byte and str,** with literals and constants as arms and an `else`: `match n { 1 | 2 { … } else { … } }`.
+
 Faster and lighter:
 
 - **An empty list costs the same in every spelling.** `[]`, `make([]T, 0)` and a list field left out are made in place, and `{}` is as cheap as `make(map[K]V)`.

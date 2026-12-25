@@ -49,6 +49,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
 | check/match | 350 | Checks `match` and `assert`, with the text that a failed assert shows |
+| check/match_values | 120 | Checks `match` on a number or a text |
 | check/names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check/open | 180 | `x := []` and `x := {}`: a variable whose type comes from the first use that shows it |
 | check/ops | 300 | Checks `make`, fields, struct literals and operators |
@@ -59,12 +60,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/scope | 260 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check/shown | 100 | What the program needs to print and compare a value: the descriptor of its type and the layouts of the structs and enums in it, two texts for __show, __eq ... |
 | check/state | 370 | What the checker works on: the program before checking, the state of the checker, and errors |
-| check/stmt | 460 | Checks statements: blocks, conditions and loops, and which of them end a function |
+| check/stmt | 470 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check/threads | 270 | Checks what goes to other threads: `spawn`, channels, and the functions that the library runs on threads of its own |
-| check/tree | 340 | The parser's tree to the untyped tree that the checker reads |
+| check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 580 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 460 | Typed nodes, and conversions between types |
-| check_cases | 910 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 1010 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 330 | Tests of the type checker written in Lychee |
 | chip_sim/riscv | 380 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
@@ -122,7 +123,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/stmt | 500 | Lowers statements |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
 | lower/tables | 200 | Lists of constants that are only read: one object in the data of the program, for every use |
-| lsp_tests | 150 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
+| lsp_tests | 160 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lyc | 20 | The Lychee compiler written in Lychee |
 | native/bytes | 120 | Machine code while it is written, for x86-64 and ARM64: its bytes, labels, and the places to fill in |
 | native/elf | 140 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
@@ -202,18 +203,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | server/summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | slips_tests | 140 | Slips from other languages: the fix of each message, done as it says, gives a program that does what was meant |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| syntax/ast | 300 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| syntax/ast | 310 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
-| syntax/parser | 490 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/parser | 530 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 470 | Parser of expressions and calls |
 | syntax/parser_literal | 220 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
-| syntax/parser_stmt | 330 | Parser of statements and blocks |
+| syntax/parser_stmt | 370 | Parser of statements and blocks |
 | syntax/parser_tokens | 300 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | syntax/printer | 520 | Syntax tree back to canonical Lychee source |
-| syntax/printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
-| syntax/slips | 560 | Slips: forms of other languages that the parser stumbles over, said with the text to write in their place |
+| syntax/printer_items | 130 | Part of printer: functions, structs, enums, the other items of a file, and types |
+| syntax/slips | 520 | Slips: forms of other languages that the parser stumbles over, said with the text to write in their place |
 | syntax/words | 80 | The words and symbols of the language, for the lexer |
 | tests | 370 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 100 | Tests of the commands fmt and doc and of the options of test |

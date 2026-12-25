@@ -1,0 +1,124 @@
+// Checks `match` on a number or a text. It becomes the chain of `if` and `else if` that says the
+// same, so everything behind the checker knows it already.
+
+import "../tree"
+
+// Most arms, and most values in one. What reads the chain calls itself for each, and with many
+// thousands it would end its stack.
+const _MOST = 1000
+
+// What the arms share: the subject, and the values that have an arm.
+struct _Values {
+	subject tree.TE
+	// the subject as written, "" when it is long
+	text str
+	seen map[str]bool
+}
+
+fn match_values(c Ck, u U, e tree.TE, arms []UArm, has_else bool, els []US, pos int) tree.TS {
+	if len(arms) > _MOST || any(arms, a => len(a.also) > _MOST) {
+		error(c, pos, "E024", "more than ${_MOST} arms in one match", "keep the values in a map: `if v := table[x] { ... }`")
+		return tree.TS{k: tree.TsExpr(ck_bad(pos)), pos: pos}
+	}
+	m := _Values{subject: e, text: as_text(u), seen: {}}
+	// The subject is worked out once. The arms are compared before any of them runs, so a local
+	// is read where it is.
+	lets := []
+	if !steady(e) {
+		slot := fresh(c)
+		c.slot_types[slot] = e.ty
+		append(lets, tree.TS{k: tree.TsLet("", e, slot), pos: pos})
+		m.subject = te_at(tree.TeLocal(slot), e.ty, e.pos)
+	}
+	conds := []
+	bodies := []
+	for arm in arms {
+		cond := _arm_is(c, m, arm.value, arm.variant, arm.binds, arm.pos)
+		for x in arm.also { cond = te_at(tree.TeBinary("||", cond, _arm_is(c, m, x.value, x.variant, x.binds, x.pos)), tree.TY_BOOL, x.pos) }
+		append(conds, cond)
+		ck_push(c)
+		// The names of `A(x)` are wrong here; the body is not blamed for them.
+		for name in arm.binds {
+			if name != "_" { declare(c, name, tree.TY_ERR, arm.pos) }
+		}
+		append(bodies, block_noscope(c, arm.body))
+		pop(c)
+	}
+	chain := []
+	if has_else {
+		chain = ck_block(c, els)
+	} else {
+		error(c, pos, "E024", "match does not cover every ${show(c, e.ty)}", "add a final `else { ... }` arm, an empty one to do nothing")
+	}
+	k := len(conds) - 1
+	while k >= 0 {
+		chain = [tree.TS{k: tree.TsIf(conds[k], bodies[k], chain), pos: arms[k].pos}]
+		k -= 1
+	}
+	if len(lets) == 0 && len(chain) == 1 && len(conds) > 0 { return chain[0] }
+	if len(lets) == 0 { append(lets, tree.TS{k: tree.TsLet("", e, fresh(c)), pos: pos}) }
+	for s in chain { append(lets, s) }
+	return tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), lets, []), pos: pos}
+}
+
+// The test for one value of an arm. It is a literal or a constant that no arm before it has.
+fn _arm_is(c Ck, m _Values, value U, name str, binds []str, pos int) tree.TE {
+	t := m.subject.ty
+	no := te_at(tree.TeBool(false), tree.TY_BOOL, pos)
+	if len(binds) > 0 {
+		error(c, pos, "E012", "'${name}(...)' is an arm for an enum, and this match is on ${show(c, t)}", "an arm here is a literal or a constant: `1 | 2 { ... }`, `\"text\" { ... }`")
+		return no
+	}
+	v := ck_expr(c, value)
+	if v.ty == tree.TY_ERR { return no }
+	key := ""
+	match v.k {
+		TeInt(n) { key = str(n) }
+		TeUnary(op, x) {
+			match x.k {
+				TeInt(n) {
+					if op == "-" && n != 0x8000000000000000 { key = str(-n) }
+				}
+				else { }
+			}
+		}
+		TeStr(s) { key = "\"${s}\"" }
+		else { }
+	}
+	text := t == tree.TY_STR
+	if (v.ty == tree.TY_STR) != text || !(text || tree.tt_intlike(v.ty)) {
+		error(c, pos, "E012", "this arm is ${show(c, v.ty)}, and the match is on ${show(c, t)}", _same_type(v, t))
+		return no
+	}
+	if key == "" {
+		x := m.text
+		if x == "" { x = "x" }
+		error(c, pos, "E012", "an arm is a literal or a constant, and '${as_text(value)}' is worked out when the program runs", "write `if ${x} == ${as_text(value)} { ... }`")
+		return no
+	}
+	if t == tree.TY_BYTE {
+		n := parse_int(key) or 0
+		if n < 0 || n > 255 {
+			error(c, pos, "E012", "no byte is ${n}", "a byte is 0 to 255")
+			return no
+		}
+	}
+	if has(m.seen, key) { error(c, pos, "E024", "${key} appears twice in this match", "keep one arm") }
+	m.seen[key] = true
+	return binary(c, "==", m.subject, v, pos)
+}
+
+// How to write the value of an arm in the type of the subject, when that is plain.
+fn _same_type(v tree.TE, t int) str {
+	match v.k {
+		TeInt(n) {
+			if t == tree.TY_STR && n > 32 && n < 127 { return "write `\"${chr(n)}\"` for the text, or `\"${n}\"` for the digits" }
+			if t == tree.TY_STR { return "write `\"${n}\"`" }
+		}
+		TeStr(s) {
+			if len(s) == 1 && t != tree.TY_STR { return "write the byte in single quotes: `'${s}'`" }
+		}
+		else { }
+	}
+	return "an arm has the type of the subject"
+}

@@ -263,10 +263,22 @@ fn item(p Parser) !Ik {
 				break
 			}
 			lead := take_lead(p, len(fields) == 0)
-			f := field_name(p, field_ahead(p))?
+			first := len(fields)
+			while true {
+				at := tok(p)
+				f := field_name(p, field_ahead(p))?
+				if !shares(p, "field", at, "")? {
+					append(fields, Member{name: f, types: [], lead: [], trail: ""})
+					break
+				}
+				append(fields, Member{name: f, types: [], shared: true, lead: [], trail: ""})
+				next(p)
+			}
 			eat_at(p, ':')
 			t := type(p)?
-			append(fields, Member{name: f, types: [t], lead: lead, trail: take_trail(p)})
+			for f in fields[first..] { f.types = [t] }
+			fields[first].lead = lead
+			fields[len(fields) - 1].trail = take_trail(p)
 		}
 		return ItStruct(name, tparams, fields, tail)
 	}
@@ -347,7 +359,7 @@ fn field_ahead(p Parser) bool {
 	n := peek_at(p, 1)
 	m := peek_at(p, 2)
 	if at_item(p) && (n.kind == TK_STR || m.sym == '(' || m.sym == '{' || m.sym == '[' || m.sym == '=') { return false }
-	return n.kind == TK_IDENT || n.sym == ':' || n.sym == '[' || n.sym == '?' || (n.kind == TK_KW && n.text == "fn")
+	return n.kind == TK_IDENT || n.sym == ':' || n.sym == ',' || n.sym == '[' || n.sym == '?' || (n.kind == TK_KW && n.text == "fn")
 }
 
 // Separators between struct fields, enum variants and match arms.
@@ -386,6 +398,19 @@ fn px_tparams(p Parser) ![]str {
 	return out
 }
 
+// Whether the name just read, whose token is t, shares the type behind a later name of its line:
+// at the comma of `a, b int`. A name that has no type at all is an error at that name.
+fn shares(p Parser, what str, t Tok, hint str) !bool {
+	if !at_sym(p, ',') && !at_sym(p, ')') && !at_sym(p, '}') { return false }
+	n := peek_at(p, 1)
+	alone := t.text == "self" || t.text == "this"
+	if at_sym(p, ',') && !alone && n.line == t.line && (n.kind == TK_IDENT || n.kind == TK_KW) { return true }
+	fix := "write `${t.text} int`; only names on one line share a type: `a, b int`${hint}"
+	if contains(["int", "str", "bool", "byte", "float"], t.text) { fix = "a name stands before its type: `a ${t.text}`" }
+	if alone { fix = "write its type: `${t.text} Name`" }
+	fail fail_at(p, t.line, t.col, "${what} '${t.text}' needs a type", fix)
+}
+
 // Parses a function after `fn`: `name(a int, b str) !int { ... }`.
 fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 	name := ident(p)?
@@ -396,9 +421,21 @@ fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 	while !at_sym(p, ')') {
 		item_start(p, lay)
 		// `a int` is the Lychee form; `a: int` is accepted too.
+		at := tok(p)
 		pn := ident(p)?
+		if shares(p, "parameter", at, "")? {
+			append(params, Param{name: pn, ty: TyVoid, shared: true})
+			next(p)
+			continue
+		}
 		eat_at(p, ':')
-		append(params, Param{name: pn, ty: type(p)?})
+		t := type(p)?
+		append(params, Param{name: pn, ty: t})
+		k := len(params) - 2
+		while k >= 0 && params[k].shared {
+			params[k].ty = t
+			k -= 1
+		}
 		if !eat_at(p, ',') { break }
 	}
 	if at_sym(p, ')') { items_close(p, lay) }

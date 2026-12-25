@@ -189,7 +189,7 @@ fn stmt_text(pr Pr, k Sk) {
 				if a.is_else {
 					push(pr.buf, "else")
 				} else {
-					_pattern(pr, a.variant, a.binds)
+					_pattern(pr, a.variant, a.value, a.binds)
 					for x in a.also {
 						push(pr.buf, " |")
 						if x.broken {
@@ -197,7 +197,7 @@ fn stmt_text(pr Pr, k Sk) {
 							tabs(pr)
 							push(pr.buf, "\t")
 						} else { push(pr.buf, " ") }
-						_pattern(pr, x.variant, x.binds)
+						_pattern(pr, x.variant, x.value, x.binds)
 					}
 				}
 				push(pr.buf, " ")
@@ -231,8 +231,8 @@ fn stmt_text(pr Pr, k Sk) {
 }
 
 // A variant in an arm, with the names of its values.
-fn _pattern(pr Pr, variant str, binds []str) {
-	push(pr.buf, variant)
+fn _pattern(pr Pr, variant str, value ?Expr, binds []str) {
+	if v := value { expr_text(pr, v) } else { push(pr.buf, variant) }
 	if len(binds) > 0 { w(pr, "(${join(binds, ", ")})") }
 }
 
