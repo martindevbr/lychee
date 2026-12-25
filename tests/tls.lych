@@ -57,14 +57,22 @@ fn free_port() !int {
 fn serve_and_check(leaf_key str, suite str) ! {
 	dir := "/tmp/lychee-tls-${random(1000000000)}"
 	make_certs(dir, leaf_key)?
-	port := free_port()?
-	server := start("openssl s_server -quiet -accept ${port} -cert ${dir}/leaf.pem -key ${dir}/leaf.key -www -tls1_3 -ciphersuites ${suite}")?
-	url := "https://localhost:${port}/"
+	port := 0
+	server := 0
+	url := ""
 	ok := RunResult{code: 1}
-	for k in 0..50 {
-		ok = fetch(dir, url)?
+	// another program may take the port before openssl does, which then ends: a new port, twice at most
+	for round in 0..3 {
+		port = free_port()?
+		server = start("openssl s_server -quiet -accept ${port} -cert ${dir}/leaf.pem -key ${dir}/leaf.key -www -tls1_3 -ciphersuites ${suite}")?
+		url = "https://localhost:${port}/"
+		for k in 0..50 {
+			ok = fetch(dir, url)?
+			if ok.code == 0 { break }
+			sleep(50)
+		}
 		if ok.code == 0 { break }
-		sleep(50)
+		kill(server)
 	}
 	if ok.code != 0 || !starts_with(ok.out, "200 ") { println("${leaf_key} ${suite}: ${ok.out}") }
 	assert ok.code == 0 && starts_with(ok.out, "200 ")
