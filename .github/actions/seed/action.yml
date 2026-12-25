@@ -18,7 +18,7 @@ runs:
         curl -fsSL --retry 3 -o "$dir/$file" "${url/\{version\}/$(pin .version)}/$file"
         echo "$(pin ".assets.$os.sha256")  $dir/$file" | sha256sum -c -
         case "$file" in
-        *.zip) unzip -q -o "$dir/$file" lychee.exe -d "$dir"; seed="$dir/lychee.exe" ;;
+        *.zip) "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$dir/$file" -C "$dir" lychee.exe; seed="$dir/lychee.exe" ;;
         *) tar -xzf "$dir/$file" -C "$dir" lychee; seed="$dir/lychee" ;;
         esac
         "$seed" version

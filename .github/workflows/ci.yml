@@ -81,13 +81,17 @@ jobs:
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/seed
       - uses: actions/download-artifact@v4
         with:
           name: check
           path: ${{ runner.temp }}/check
       - name: Tests, part ${{ matrix.part }}
         shell: bash
-        run: sh tools/check/run.sh "$(cygpath -m "$RUNNER_TEMP")/check/bin/check.exe" --on windows --part ${{ matrix.part }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/check/seed"
+          cp "$LYCHEE_SEED" "$RUNNER_TEMP/check/seed/lychee.exe"
+          sh tools/check/run.sh "$(cygpath -m "$RUNNER_TEMP")/check/bin/check.exe" --on windows --part ${{ matrix.part }}
 
   # A compiler for ARM64 made on x86-64, with what programs print there. The next job runs both
   # on the processor itself.
