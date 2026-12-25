@@ -40,7 +40,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ask/verify | 180 | Which programs have to be checked after a change, what the checker says about them, and which tests reach the change |
 | ask/write | 110 | Writes the files of an edit so that all of them are changed or none, also when the power fails between two: what is to be written stands in one file first, ... |
 | ask_tests | 150 | Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.lych tries the command with files and random requests. lychee test ... |
-| back/back | 290 | From the lowered program to the homes of its registers: what comes before machine code |
+| back/back | 300 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 450 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
 | back/regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
@@ -89,11 +89,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 110 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 600 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 410 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
 | commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
+| commands/library | 250 | `lychee build --lib`: a .dll or .so, with a header for C and a module for Python beside it |
 | commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
 | commands/profile_perf | 200 | The counters of the Linux kernel for `lychee profile`: samples of a program from outside of it |
@@ -131,12 +132,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 500 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | layers_tests | 40 | Tests that the packages of the compiler are layers: each uses only those before it in the list. lychee test compiler/layers_tests.lych The language allows ... |
 | load/dir | 200 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
+| load/library | 150 | The functions that a library made by `lychee build --lib` gives to programs in other languages |
 | load/load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 310 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| load/target | 260 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| load/std_files | 320 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/target | 290 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
 | lower/call | 360 | Lowers calls and intrinsics |
 | lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |
@@ -147,7 +149,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower/keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower/lower | 160 | Typed tree to intermediate form |
 | lower/missing | 90 | What a program reaches that its target does not have: threads, files, a network |
-| lower/state | 300 | What the lowering works on: constants, the state of a function, static objects |
+| lower/state | 310 | What the lowering works on: constants, the state of a function, static objects |
 | lower/stmt | 510 | Lowers statements |
 | lower/systems | 180 | Code for another system |
 | lower/table | 80 | What every generator and the interpreter put into a program besides its code: the table of its types, and the header of an object that is never freed |
@@ -159,7 +161,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | native/elf_dyn | 260 | Writes the files for Linux that the loader of a C library works on: programs that call C libraries, and shared libraries |
 | native/func | 90 | A function in machine code, for x86-64 and ARM64: where an operand can be, the code placed after the body, and what an emitter has to know before it starts |
 | native/native | 230 | A whole program in machine code, for x86-64 and ARM64: what a generator collects and the file writers (pe.lych, elf.lych) take |
-| native/pe | 280 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
+| native/pe | 320 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
 | native/trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
 | opt/bytes | 540 | Pass: loops over bytes and flags, 16 or 32 turns at a time |
 | opt/bytes_ends | 220 | What a group of turns over bytes leaves behind (bytes.lych): the values that it gathers, those that the next turn or the code behind the loop reads, and ... |
@@ -268,15 +270,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
 | x64/callback | 90 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
-| x64/clib | 330 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
+| x64/clib | 340 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
 | x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
+| x64/lib | 120 | The ways into a library made of Lychee (`lychee build --lib`): from C and whatever speaks its language |
 | x64/operands | 360 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64/shrink | 140 | Jumps in their short form: the code of a function as it would be if it had been written with them from the start |
 | x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/vec_bytes | 130 | Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with SSE2 for what is left, or for all where the processor has ... |
-| x64/x64 | 300 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64/x64 | 320 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | xt_tests | 470 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 | xtensa/emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
 | xtensa/enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
@@ -419,10 +422,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 150 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
+| os_lib | 240 | Libraries made of Lychee (`lychee build --lib`): what stands between the program that loads one and its functions |
 | os_linux | 430 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 170 | Operating system layer for Linux on ARM64: what differs from x86-64 |
-| os_linux_clib | 290 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
+| os_linux_clib | 300 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
 | os_linux_files | 490 | Operating system layer for Linux: files |
+| os_linux_lib | 110 | Libraries made of Lychee, for Linux: threads of the host, faults, the environment |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_profile | 70 | Operating system layer for Linux: the clock of `lychee profile` where the counters of the kernel are forbidden, and its file (std/profile.lych) |
@@ -434,6 +439,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 590 | Operating system layer for Windows |
 | os_windows_files | 540 | Operating system layer for Windows: files |
+| os_windows_lib | 60 | Libraries made of Lychee, for Windows: threads of the host, faults, memory for results |
 | os_windows_net | 450 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 290 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_profile | 150 | Operating system layer for Windows: the clock of `lychee profile` and its file (std/profile.lych) |

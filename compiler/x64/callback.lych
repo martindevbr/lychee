@@ -20,7 +20,7 @@ fn way_in(g native.Gen, f int, floats int) int {
 fn callbacks(g native.Gen) {
 	for k, f in g.ways_to {
 		g.fn_off[g.ways_at + k] = len(g.out.code)
-		if g.p.linux { native.xm_append(g, sysv_way(g, f, g.ways_f32[k])) } else { native.xm_append(g, _way(g, f, g.ways_f32[k])) }
+		if g.p.cx.library != none { native.xm_append(g, lib_way(g, f, g.ways_f32[k])) } else if g.p.linux { native.xm_append(g, sysv_way(g, f, g.ways_f32[k])) } else { native.xm_append(g, _way(g, f, g.ways_f32[k])) }
 	}
 }
 

@@ -112,6 +112,23 @@ struct Statics {
 	place_pos map[int]int
 }
 
+// What `lychee build --lib` makes.
+struct Library {
+	// in the names of the two functions that every library has, and the name of the file
+	name str
+	file str
+	gives []Given
+}
+
+// A function for C: its arguments, one word each, TY_FLOAT or TY_INT, and its result; and the word that is the
+// result after an error.
+struct Given {
+	name str
+	tys []int
+	ret int
+	bad int
+}
+
 struct Cx {
 	prog tree.TProg
 	// function name to index in prog.funcs, or an intrinsic
@@ -163,6 +180,8 @@ struct Cx {
 	outside bool
 	// a program for Linux with the C library in it (std/os_linux_clib.lych)
 	clib bool
+	// a library for other languages (std/os_lib.lych), and what it gives
+	library ?Library
 	// Whether some type can be part of a cycle of references; per type, whether it can; and the
 	// same per struct and then enum, among them the captured values of literals (cycles.lych).
 	cycles bool

@@ -1234,6 +1234,50 @@ extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
 address := decoded(encoded(window_proc))        // lpfnWndProc
 ```
 
+### Libraries for other languages
+
+`lychee build --lib fruit.lych` writes a library that C, Python and others load: `fruit.dll` on Windows, `libfruit.so` with `--target linux` (x86-64), or the name given with `-o`. Beside it stand `fruit.h` for C and `fruit_ctypes.py`, a module for Python that needs nothing else.
+
+```
+// fruit.lych
+import "std/json"
+
+struct Item { name str  price float }
+
+fn total(items str) !float {
+	sum := 0.0
+	for x in json_decode[[]Item](items)? { sum += x.price }
+	return sum
+}
+
+fn label(name str, n int) str { return "${_nice(name)}: ${n}" }
+
+fn _nice(s str) str { return upper(trim(s)) }
+```
+
+```python
+import fruit_ctypes as fruit
+print(fruit.label(" fig ", 3))        # FIG: 3
+fruit.total("[{}]")                   # raises fruit_ctypes.Error
+```
+
+```c
+#include "fruit.h"                    /* cc main.c -L. -lfruit */
+char *s = label(" fig ", 3);
+if (s) puts(s); else fprintf(stderr, "%s\n", fruit_error());
+fruit_free(s);
+```
+
+- **What is given:** every public function of that file. There is no word for it in the language: a name with `_` in front stays inside already, and so does all that the file imports. `main` and tests are left out. For a program whose public functions are not for others, write a file with those that are, which imports it.
+- **Types:** `int` (`int64_t`), `float` (`double`), `bool`, `str` and `?str` (`char *`, UTF-8 with a zero at the end; NULL is `none`), `[]byte` (an address and a length). Others are an error (E014), and so are generic functions; pass lists and structs as JSON. A function cannot have a name that C uses (E015).
+- **Who frees:** what goes in stays with the caller, and the library copies it. What comes out as `char *` or `uint8_t *` belongs to the caller, who gives it back with `fruit_free`, on any thread. The Python module does that itself.
+- **Errors:** after `fail`, a failed check, an overflow or a stack that is full, the function returns 0, NULL, false or not a number, and `fruit_error()` has the text, until the next call on that thread. It is NULL when the call went well, so ask it wherever 0 is a result too. The host goes on. `exit` is such an error as well. Only memory that runs out ends the process.
+- **Threads:** any thread of the host may call, several at once. Each has global state and a heap of its own, made at its first call and gone with the thread: about a microsecond for a call, some 100 for the first. A thread that the library starts with `spawn` and that fails writes to standard error, and the next function that ends reports it.
+- **Start and end:** nothing to call. The library stays in memory until the process ends, also after `dlclose` or `FreeLibrary`. What it prints is written when the function ends. `args()` is empty on Linux and has those of the host on Windows.
+- **Callbacks:** the library may call C with functions that C calls back, on any thread. After an error in one C gets 0, and the function of the library reports the error at its end.
+- **A program in Lychee** loads it like any C library: `extern "fruit.dll|libfruit.so" fn label(name ptr, n int) int`. For parts of one program use `import`.
+- For Visual C++, which wants an import library, use `LoadLibrary` and `GetProcAddress`, or make one from the names in the header; gcc for Windows links the DLL itself.
+
 ## Files, imports and packages
 
 `import "other.lych"` loads a file; the path is relative to the importing file. A file is loaded once however many files import it.
@@ -1388,6 +1432,7 @@ lychee fmt [path...]        put files, or the .lych files of directories, in the
                             directory without a path, `-` for standard input to standard output
 lychee fmt --check          only report the files that are not, with the first line; exit code 1 if any
 lychee build file.lych      write file.exe
+lychee build --lib file.lych   write file.dll or libfile.so for other languages, with a header and a Python module
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package

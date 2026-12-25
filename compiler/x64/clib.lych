@@ -17,7 +17,7 @@ fn is_float(t int) bool { return t == tree.TY_FLOAT || t == tree.TY_F32 }
 
 // Whether calls of the C function f go through c_call.
 fn by_code(g native.Gen, f tree.TFunc) bool {
-	return g.p.linux || is_float(f.ret) || any(f.ptys, t => is_float(t))
+	return g.p.linux || (g.p.cx.library != none && !g.p.cx.prog.trusted[f.file]) || is_float(f.ret) || any(f.ptys, t => is_float(t))
 }
 
 // The program calls the C function whose address is in `slot`.
@@ -111,6 +111,11 @@ fn _c_call_windows(g native.Gen, f tree.TFunc, slot int) native.Asm {
 	n := len(f.ptys)
 	regs := back.arg_regs()
 	frame := 8 * max(n + n % 2, 4) + 8
+	// The program that uses this library may be one in Lychee too, and C may call it back: what gs:[0x28] held
+	// when it called the library is there meanwhile.
+	swap := g.p.cx.library != none && !g.p.cx.prog.trusted[f.file]
+	mine := frame
+	if swap { frame += 16 }
 	alu_i(a, 5, back.RA_RSP, frame)
 	for k, t in f.ptys {
 		if k < 4 {
@@ -131,7 +136,19 @@ fn _c_call_windows(g native.Gen, f tree.TFunc, slot int) native.Asm {
 			store(a, back.RA_RSP, 8 * k, back.RA_RAX)
 		}
 	}
+	if swap {
+		// mov r11, gs:[0x28]
+		native.hex(a.code, "65 4C8B1C25 28000000")
+		store(a, back.RA_RSP, mine, back.RA_R11)
+		load(a, back.RA_R11, back.RA_R11, 8 * lower.xm_global(g.p.cx.prog, "__lib_outer"))
+		// mov gs:[0x28], r11
+		native.hex(a.code, "65 4C891C25 28000000")
+	}
 	_call_slot(g, a, slot)
+	if swap {
+		load(a, back.RA_R11, back.RA_RSP, mine)
+		native.hex(a.code, "65 4C891C25 28000000")
+	}
 	_c_result(g, a, f.ret)
 	alu_i(a, 0, back.RA_RSP, frame)
 	xm_b(a, 0xC3)

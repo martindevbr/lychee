@@ -341,6 +341,20 @@ A program for Linux makes its own threads and has the FS base for its globals. A
 
 **Faults.** The handler for `SIGSEGV` is installed as always. For an address outside of the program's code, `__clib_fault` finds the file in `/proc/self/maps` and the call that led there on the stack. A stack that runs full inside a library ends the program, also under `attempt`: the library may hold a lock at that moment, and its frames cannot be left.
 
+## Libraries (`build --lib`)
+
+A library is the same code as a program with other ways in (`load.LIB`). `compiler/load/library.lych` lists the public functions of the file and writes a function `__lib_call(k, at)` in Lychee that turns words into values and back. For each export `compiler/x64/lib.lych` writes a piece of code that packs the arguments of C into words on its stack and calls `__lib_enter` (`std/os_lib.lych`); that one finds the state of the thread, runs `__lib_call` under a recover point and puts everything back. A callback comes in by the same way, so it runs on any thread.
+
+**Globals on Windows** are found through `gs:[0x28]` as in a program. The host may be a program in Lychee that uses that word too, so each way in keeps the old value and puts it back, and a call out of the library gives the host its value for as long as it lasts.
+
+**Globals on Linux** are at the GS base. The FS base is the C library's, and the model with fixed places behind it, which programs with C libraries use, needs room that glibc keeps scarce for libraries that come late; the general model costs a call for each access. Nobody uses the GS base in user space on x86-64 Linux, apart from Wine and other libraries of ours, and each way in saves and restores it: with `rdgsbase` and `wrgsbase` where the kernel allows it (5.9, `AT_HWCAP2`), else with `arch_prctl`. That a new thread inherits the value does no harm here, since every way in sets it.
+
+**State of a thread** is made at its first call and kept under a key (`pthread_key_create`, `FlsAlloc`), whose destructor gives back heap, chunks and children at the end of the thread. `DllMain` does nothing: under the lock of the loader little is allowed. Since destructors point into the library, it cannot be unloaded (`DF_1_NODELETE`, `GetModuleHandleExW` with the flag to pin).
+
+**Faults.** On Windows a vectored handler, on Linux one for `SIGSEGV` and `SIGBUS` with a stack of its own where the thread has none. Both look at the address of the code first: only a fault in the library's own code becomes an error, all others go to who was there before. A stack that runs full inside a C function is therefore the host's matter.
+
+**Results** come from `malloc`, or the heap of the process on Windows, not from the heap of the thread: the caller may free them on another thread, or after this one has ended. An error in a callback cannot unwind through the frames of C, so C gets 0, and the error waits for the end of the export.
+
 ## Parts of the runtime (`compiler/back/parts.lych`)
 
 Every program starts with the whole runtime in reach: a handler for faults that prints a trace needs texts, texts need the heap, the heap needs locks. What nothing reaches is left out (`back.reached`), so a part goes when the last reference to it goes. There is no option for it: the passes run for every program, and `LYCHEE_OPT=parts` turns them off to compare. `lychee map FILE` prints what is left, with its size and the calls that first lead there.

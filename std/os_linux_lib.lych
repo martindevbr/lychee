@@ -1,0 +1,111 @@
+// Libraries made of Lychee, for Linux: threads of the host, faults, the environment.
+//
+// Globals are at the GS base there: the FS base belongs to the C library, and room in its thread-local block is
+// scarce for a library that is loaded late. Each way in sets the GS base and puts back what was there.
+
+extern "libc.so.6" "malloc" fn __c_alloc(n int) int
+extern "libc.so.6" "free" fn __c_release(p int)
+extern "libc.so.6" "getauxval" fn __c_aux(kind int) int
+extern "libc.so.6" "getenv" fn __c_getenv(name int) int
+extern "libc.so.6" "sched_yield" fn __lib_pause() i32
+extern "libpthread.so.0" "pthread_key_create" fn __c_key(out int, ended int) i32
+extern "libpthread.so.0" "pthread_getspecific" fn __lib_mine(key int) int
+extern "libpthread.so.0" "pthread_setspecific" fn __lib_keep(key int, v int) i32
+extern "libdl.so.2" "dladdr" fn __c_file(at int, out int) i32
+
+// The structure for the stack of signal handlers that this library gave the thread, or 0.
+global __lib_stack int
+
+// Placeholders for machine code of the compiler: the GS base, what the C library calls at the end of a thread, what
+// the kernel calls for a signal, and the call of a handler of the host.
+fn __lib_gs() int { return 0 }
+fn __lib_gs_set(b int) { }
+fn __lib_ended() { }
+fn __lib_signal() { }
+fn __lib_chain(f int, sig int, info int, uc int) { }
+
+// The processor has instructions for the GS base; the kernel says whether they may be used, since 5.9.
+fn __lib_base(p int) {
+	if __ld(__lib_state() + 56) != 0 { __st(p, __lib_gs()) } else { __syscall(158, 0x1004, p, 0, 0, 0, 0) }
+}
+
+fn __lib_set(b int) {
+	if __ld(__lib_state() + 56) != 0 { __lib_gs_set(b) } else { __syscall(158, 0x1001, b, 0, 0, 0, 0) }
+}
+
+// Once in a process, without globals.
+fn __lib_first(s int) {
+	// AT_HWCAP2, FSGSBASE
+	__st(s + 56, __c_aux(26) & 2)
+	__c_key(s + 8, __ld(__addr(__lib_ended)))
+	// What the kernel leaves on the stack of a program: no arguments, and the environment.
+	list := __c_dlsym(0, __buf(__addr("environ")))
+	if list != 0 { list = __ld(list) }
+	n := 0
+	while list != 0 && __ld(list + n * 8) != 0 { n += 1 }
+	p := __os_pages((n * 8 + 64 + 4095) & -4096)
+	if n > 0 { __copy(p + 16, list, n * 8) }
+	__st(s + 24, p)
+	act := s + 128
+	__st(act, __ld(__addr(__lib_signal)))
+	// As in __os_guard.
+	__st(act + 8, 1275068420)
+	__st(act + 16, __ld(__addr(__sigreturn)))
+	__syscall(13, 11, act, s + 64, 8, 0, 0)
+	__syscall(13, 7, act, s + 96, 8, 0, 0)
+}
+
+// A stack for the handler, when the thread has none.
+fn __lib_guard() {
+	ss := __chunk(48)
+	__syscall(131, 0, ss + 24, 0, 0, 0, 0)
+	if __ld(ss + 32) & 2 == 0 { return }
+	__st(ss, __chunk(65536))
+	__st(ss + 8, 0)
+	__st(ss + 16, 65536)
+	__syscall(131, ss, 0, 0, 0, 0, 0)
+	__lib_stack = ss
+}
+
+fn __lib_unguard() {
+	if __lib_stack == 0 { return }
+	__st(__lib_stack + 8, 2)
+	__syscall(131, __lib_stack, 0, 0, 0, 0, 0)
+}
+
+// SIGSEGV and SIGBUS, for the whole process. One in the code of this library becomes an error of the function; all
+// others are for the handler that was there before, or the system.
+fn __lib_fault(sig int, info int, uc int) {
+	if __in_code(__ld(uc + 168)) { __os_fault(0, uc) }
+	old := __lib_state() + 64
+	if sig == 7 { old += 32 }
+	f := __ld(old)
+	if f == 0 || f == 1 {
+		__syscall(13, sig, old, 0, 8, 0, 0)
+		return
+	}
+	__lib_chain(f, sig, info, uc)
+}
+
+fn __lib_ready() {
+	at := __lib_state() + 32
+	if __get_shared(at) != 0 { return }
+	// Twice is no harm.
+	__clib_start()
+	__set_shared(at, 1)
+}
+
+// A C library that the library needs is missing: an error of each function, and not the end of the host.
+fn __lib_lacks(why str) {
+	__gerr = trim_end(replace(why, "error: this program", "this library"))
+	__unwind(__grec)
+}
+
+// The file of this library.
+fn __lib_file() str {
+	out := __scratch()
+	if __c_file(__code_start(), out) == 0 { return "" }
+	return __cstr(__ld(out))
+}
+
+fn __lib_ending() bool { return false }

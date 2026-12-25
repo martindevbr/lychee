@@ -1,0 +1,53 @@
+// A library in Lychee for programs in other languages: its public functions can be called from C, Python and
+// whatever else can load a library. Names that start with `_` stay inside.
+//
+//     lychee build --lib examples/library.lych
+//
+// writes library.dll, or liblibrary.so on Linux, with library.h for C and library_ctypes.py for Python beside it:
+//
+//     import library_ctypes as lib                      #include "library.h"
+//     lib.slug("Olá, World")      # 'ol-world'          char *s = slug("Hello, World");
+//     lib.mean("1 2 x")           # lib.Error           if (!s) puts(library_error());
+//                                                       library_free(s);
+
+// A title as part of an address.
+fn slug(title str) str {
+	out := []
+	for c in lower(title) {
+		if is_letter(c) || is_digit(c) { append(out, c) } else if len(out) > 0 && out[len(out) - 1] != '-' { append(out, '-') }
+	}
+	if len(out) > 0 && out[len(out) - 1] == '-' { pop(out) }
+	return str(out)
+}
+
+// The mean of numbers with spaces between. An error is an exception in Python and library_error() in C.
+fn mean(numbers str) !float {
+	xs := _numbers(numbers)?
+	if len(xs) == 0 { fail "no numbers" }
+	return sum(xs) / float(len(xs))
+}
+
+fn _numbers(text str) ![]float {
+	out := []
+	for word in split(text, " ") {
+		if word != "" { append(out, parse_float(word)?) }
+	}
+	return out
+}
+
+// Bytes go in and out with their length.
+fn checksum(data []byte) int {
+	a := 1
+	b := 0
+	for c in data {
+		a = (a + int(c)) % 65521
+		b = (b + a) % 65521
+	}
+	return b << 16 | a
+}
+
+test "slug and mean" {
+	assert slug("Hello, World!") == "hello-world"
+	assert mean("1 2 6")? == 3.0
+	assert checksum(bytes("Wikipedia")) == 300286872
+}

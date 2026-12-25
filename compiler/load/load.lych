@@ -591,6 +591,7 @@ fn main_rest(l Loader, mode int) Loaded {
 	finish(l)
 	if len(l.diags) > 0 { return Loaded{prog: prog, diags: l.diags} }
 	if mode & RAW != 0 { prog.trusted[l.main_file] = true }
+	if mode & LIB != 0 { return _library_rest(l) }
 	entry := ld_entry(l, mode & 3)
 	if entry == "" { return Loaded{prog: prog, diags: l.diags} }
 	if !ld_add(l, "<entry>", entered(mode, entry), true, "") { return Loaded{prog: prog, diags: l.diags} }

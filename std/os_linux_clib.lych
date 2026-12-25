@@ -219,7 +219,11 @@ fn __clib_fault(uc int) {
 	if __grec == 0 { __c_fault = 1 }
 	if __in_code(pc) || __clib_near(pc) { return }
 	__c_fault = 1
-	if to - sp > -65536 && to - sp < 65536 {
+	// Nothing catches this, not even a second fault while it is reported.
+	__grec = 0
+	// The stack is full where the fault is near its end, or its end is no memory at all: a function with much room of
+	// its own may touch any of it first.
+	if (to - sp > -65536 && to - sp < 65536) || find(__clib_map(sp), " rw") < 0 {
 		// No calls: behind thousands of frames of the library, what looks like one is often left from before.
 		__eprint("trap: stack overflow, ${__clib_where(pc)}called by this program\n")
 		__os_exit(2)
@@ -252,6 +256,13 @@ fn __clib_hex(v int) str {
 
 // "in libc.so.6 at 0x..., ": the file that the address belongs to, from /proc/self/maps.
 fn __clib_where(pc int) str {
+	line := __clib_map(pc)
+	if line == "" { return "" }
+	return "in ${line[find_last(line, "/") + 1..]} at 0x${__clib_hex(pc)}, "
+}
+
+// The line of /proc/self/maps about an address, or "".
+fn __clib_map(pc int) str {
 	fd := __clib_open("/proc/self/maps")
 	if fd < 0 { return "" }
 	text := make([]byte, 0)
@@ -261,9 +272,7 @@ fn __clib_where(pc int) str {
 		dash := find(line, "-")
 		end := find(line, " ")
 		if dash < 0 || end < dash { continue }
-		if __clib_number(line[..dash]) <= pc && pc < __clib_number(line[dash + 1..end]) {
-			return "in ${line[find_last(line, "/") + 1..]} at 0x${__clib_hex(pc)}, "
-		}
+		if __clib_number(line[..dash]) <= pc && pc < __clib_number(line[dash + 1..end]) { return line }
 	}
 	return ""
 }

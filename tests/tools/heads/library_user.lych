@@ -1,0 +1,88 @@
+// A program that calls the library of tests/tools/library.lych as a program in C would.
+
+extern "heads.dll|libheads.so" fn add(a int, b int) int
+extern "heads.dll|libheads.so" fn half(x float) float
+extern "heads.dll|libheads.so" fn even(x int) int
+extern "heads.dll|libheads.so" fn mix(a int, b float, c bool, d ptr, e ptr, e_size int, f float, g int, h ptr) int
+extern "heads.dll|libheads.so" "mix" fn mix_none(a int, b float, c bool, d int, e int, e_size int, f float, g int, h int) int
+extern "heads.dll|libheads.so" fn twice(b ptr, n int, size ptr) int
+extern "heads.dll|libheads.so" "twice" fn twice_at(b int, n int, size int) int
+extern "heads.dll|libheads.so" fn maybe(x int) int
+extern "heads.dll|libheads.so" fn root(x float) float
+extern "heads.dll|libheads.so" fn share(a int, b int) int
+extern "heads.dll|libheads.so" fn zero() int
+extern "heads.dll|libheads.so" fn too_deep(n int) int
+extern "heads.dll|libheads.so" fn leave()
+extern "heads.dll|libheads.so" fn say(s ptr)
+extern "heads.dll|libheads.so" fn sorted(n int, bad bool) int
+extern "heads.dll|libheads.so" fn threads(bad bool) int
+extern "heads.dll|libheads.so" fn work(n int) int
+extern "heads.dll|libheads.so" fn heads_error() int
+extern "heads.dll|libheads.so" fn heads_free(p int)
+extern "msvcrt.dll|libc.so.6" fn strlen(p int) int
+extern "msvcrt.dll|libc.so.6" fn memcpy(to ptr, from int, n int) int
+
+fn copied(p int, n int) str {
+	b := make([]byte, n)
+	memcpy(b, p, n)
+	return str(b)
+}
+
+// A result, whose memory goes back.
+fn text(p int) str {
+	if p == 0 { return "NULL" }
+	s := copied(p, strlen(p))
+	heads_free(p)
+	return s
+}
+
+fn problem() str {
+	p := heads_error()
+	if p == 0 { return "no error" }
+	return split(copied(p, strlen(p)), "\n")[0]
+}
+
+fn many(k int) {
+	for i in 0..1000 {
+		assert add(i, k) == i + k
+		assert work(k + 1) == k + 1
+		if i % 100 == 0 {
+			share(k, 0)
+			assert starts_with(problem(), "trap: division by zero")
+		}
+	}
+}
+
+fn main() {
+	println(add(2, 3), half(5.0), even(4) & 255, even(3) & 255, problem())
+	println(text(mix(-1, 2.5, true, "maçã", "a\0b", 3, 7.25, 9, "opt")))
+	println(text(mix_none(1, 2.0, false, 0, 0, 0, 1.0, 2, 0)), problem())
+	size := [0]
+	p := twice("a\0b", 3, size)
+	println(json_quoted(copied(p, size[0])), size[0])
+	heads_free(p)
+	println(twice_at(0, 3, 0), problem())
+	println(text(maybe(0)), text(maybe(7)), problem())
+	x := root(-4.0)
+	println(x != x, problem())
+	println(root(9.0), problem())
+	println(share(1, 0), problem())
+	println(add(1 << 62, 1 << 62), problem())
+	println(zero(), problem())
+	println(too_deep(0), problem())
+	println(too_deep(0), problem())
+	leave()
+	println(problem())
+	println(sorted(5, false), problem())
+	println(sorted(5, true), problem())
+	println(threads(false), problem())
+	println(threads(true), problem())
+	println(attempt(() => add(share(1, 1) / (even(3) & 255), 1)) or -1)
+	ts := []
+	for k in 0..6 { append(ts, spawn(many, k)) }
+	for t in ts { wait(t) }
+	flush()
+	say("the end")
+}
+
+fn json_quoted(s str) str { return replace(s, "\0", "0") }
