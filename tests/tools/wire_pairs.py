@@ -39,6 +39,9 @@ def node():
     if not shutil.which("node"):
         print("skip node: it is not installed")
         return
+    if subprocess.run(["node", "-e", "process.exit(typeof WebSocket === 'undefined' ? 1 : 0)"]).returncode:
+        print("skip node: this one has no WebSocket (22 and later have)")
+        return
     d = tempfile.mkdtemp(prefix="lychee-wire-")
     try:
         exe = os.path.join(d, "serve.exe")
@@ -48,7 +51,7 @@ def node():
         s = subprocess.Popen([exe], stdout=subprocess.PIPE, env=ENV, cwd=ROOT, preexec_fn=children.WITH_ME)
         try:
             port = s.stdout.readline().decode().strip()
-            code, out = lychee("run", "--target", "wasm", "tests/wire/node.lych", WIRE_URL=f"ws://127.0.0.1:{port}/")
+            code, out = lychee("run", "--target", "wasm", "examples/browser/wire.lych", WIRE_URL=f"ws://127.0.0.1:{port}/")
         finally:
             s.kill()
             s.wait()
