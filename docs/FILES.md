@@ -51,7 +51,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/call | 510 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 420 | Name resolution and type checking |
-| check/consts | 110 | Checks the constants of a program: literals, and lists of literals and of other constants |
+| check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 450 | Checks expressions: names, literals, indexing, error handling |
 | check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
