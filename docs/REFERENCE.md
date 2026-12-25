@@ -885,6 +885,7 @@ match b {
 - `else` is a must, since no list of arms names every number or text; an empty `else { }` says that the rest is left alone. It is the rule of enums: a `match` always runs exactly one arm.
 - The same value in two arms is an error, also when it is written in two ways (`'a'` and `97`, or a constant and its number).
 - Texts are the same when their bytes are, as with `==`. The value after `match` is worked out once. The code is that of the chain of `if` and `else if` which says the same.
+- At most 1,000 arms, and 1,000 values in one; more belong into a map.
 - Not for `float`, `bool`, optionals and lists: use `if`, and `if v := maybe { match v { } }`.
 
 `match` is a statement; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.

@@ -3,6 +3,10 @@
 
 import "../tree"
 
+// Most arms, and most values in one. What reads the chain calls itself for each, and with many
+// thousands it would end its stack.
+const _MOST = 1000
+
 // What the arms share: the subject, and the values that have an arm.
 struct _Values {
 	subject tree.TE
@@ -12,6 +16,10 @@ struct _Values {
 }
 
 fn match_values(c Ck, u U, e tree.TE, arms []UArm, has_else bool, els []US, pos int) tree.TS {
+	if len(arms) > _MOST || any(arms, a => len(a.also) > _MOST) {
+		error(c, pos, "E024", "more than ${_MOST} arms in one match", "keep the values in a map: `if v := table[x] { ... }`")
+		return tree.TS{k: tree.TsExpr(ck_bad(pos)), pos: pos}
+	}
 	m := _Values{subject: e, text: as_text(u), seen: {}}
 	// The subject is worked out once. The arms are compared before any of them runs, so a local
 	// is read where it is.
@@ -49,7 +57,8 @@ fn match_values(c Ck, u U, e tree.TE, arms []UArm, has_else bool, els []US, pos 
 	}
 	if len(lets) == 0 && len(chain) == 1 && len(conds) > 0 { return chain[0] }
 	if len(lets) == 0 { append(lets, tree.TS{k: tree.TsLet("", e, fresh(c)), pos: pos}) }
-	return tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), append(lets, chain...), []), pos: pos}
+	for s in chain { append(lets, s) }
+	return tree.TS{k: tree.TsIf(te_at(tree.TeBool(true), tree.TY_BOOL, pos), lets, []), pos: pos}
 }
 
 // The test for one value of an arm. It is a literal or a constant that no arm before it has.

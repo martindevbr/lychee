@@ -101,7 +101,7 @@ fn ck_match(c Ck, u U, arms []UArm, has_else bool, els []US, pos int) tree.TS {
 	tt := c.tt
 	e := ck_expr(c, u)
 	t := e.ty
-	if tree.tt_intlike(t) || t == tree.TY_STR { return match_values(c, u, e, arms, has_else, els, pos) }
+	if t != tree.TY_ERR && (tree.tt_intlike(t) || t == tree.TY_STR) { return match_values(c, u, e, arms, has_else, els, pos) }
 	en := ""
 	if tree.tt_is_named(tt, t) && has(c.enums, tt.name[t]) {
 		en = tt.name[t]
