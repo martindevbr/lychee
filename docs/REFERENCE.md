@@ -935,6 +935,7 @@ v := f() or 0                  // use a default value
 v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
 v := f() catch e { -1 }        // or ends with a value of the same type as the call
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
+f() catch { }                  // without the message; `lychee fmt` writes `catch _ { }`
 v := f() or continue           // also break, return, return x and fail "message": leave when there is no value
 v := f() or g() or 0           // the first that has a value
 ```

@@ -112,3 +112,7 @@ test "fmt of a directory leaves out target and names with a dot" {
 	commands.fm_files("${dir}/target", 0, files)?
 	assert map(files, f => replace(f, "\\", "/")) == ["${dir}/target/a.lych"]
 }
+
+test "fmt gives a catch without a name its underscore" {
+	assert tlt_format("fn main() { f() catch { return } }\n") == "fn main() { f() catch _ { return } }\n"
+}
