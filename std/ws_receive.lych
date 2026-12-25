@@ -61,7 +61,7 @@ fn __ws_pump(p WsPump) {
 	while true {
 		m := ws_read(p.ws) catch e { break }
 		// The handler is behind: wait for it, but not after the end.
-		while !__chan_room(__addr(p.out), 250) && __get_shared(core + 64) == 0 { }
+		__ws_room(core, __addr(p.out))
 		if __get_shared(core + 64) == 2 { break }
 		if !__chan_room(__addr(p.out), 0) { break }
 		send(p.out, m)

@@ -498,12 +498,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wire_line | 250 | Part of std/wire: messages as lines of a serial port or a pipe, and the side that offers functions there, in one thread: what a microcontroller needs |
 | wire_net | 20 | Part of std/wire: a connection to a server, outside of a browser |
 | wire_page | 80 | Part of std/wire: a connection to a server from a page, over the WebSocket of the browser (or of node) |
-| wire_serve | 500 | Part of std/wire: a program that offers functions to others over the network, with threads |
+| wire_serve | 510 | Part of std/wire: a program that offers functions to others over the network, with threads |
 | wire_shape | 600 | Part of std/wire: the types of another version of a program, whether they fit, and values turned from one into the other |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_held | 120 | Part of std/ws: how much memory the connections hold whose other side is a stranger. std/wire keeps the count, and refuses what goes beyond it |
 | ws_receive | 400 | Part of std/ws: input, frames and their checks |
-| ws_send | 460 | Part of std/ws: output of a connection, and rooms |
+| ws_send | 480 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |

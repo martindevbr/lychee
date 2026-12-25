@@ -315,6 +315,7 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 	}
 	if job.more == none && __wire_alone(f.f) { job.took = quick.took }
 	if !__wire_alone(f.f) {
+		__ws_room(__ws_core(ws), __wire_chan(h.own))
 		send(h.own, job)
 	} else if job.more != none {
 		spawn((j __WireJob) => __wire_work[T](j), job)
@@ -393,7 +394,7 @@ fn __wire_work[T](job __WireJob) {
 		if len(answer) > __WIRE_ANY {
 			__held_call(held, len(answer) * 2) catch e { answer = __wire_failed(job.id, e) }
 		}
-		ws_send_binary(job.ws, answer) catch e { }
+		if __ws_is_mine(__ws_core(job.ws)) { __wire_answer_now(job.ws, answer) } else { ws_send_binary(job.ws, answer) catch e { } }
 	}
 	__held_call_drop(held)
 }
@@ -407,8 +408,19 @@ fn __wire_room(job __WireJob, wait bool) !int {
 // Sends from any thread. A caller who takes his time makes the function wait, not the memory grow.
 fn __wire_out(ws Ws, m str) ! {
 	core := __ws_core(ws)
-	while __get_shared(core + 88) > __WS_AHEAD && __get_shared(core + 64) == 0 { sleep(2) }
+	// The thread that reads sends too, but it may itself be waiting for this one.
+	while __get_shared(core + 88) > __WS_AHEAD && __ws_push(core, 20) { }
 	ws_send_binary(ws, m)?
+}
+
+// The answer of a function that was quick, from the thread that reads. It does not wait until the caller takes what is
+// before it: he may be sending, and that has to be read. The call has just found room in the account, where the answer counts.
+fn __wire_answer_now(ws Ws, m str) {
+	core := __ws_core(ws)
+	f := __ws_frame(2, __buf(__addr(m)), len(m), false)
+	__ws_put(core, f, false, true)
+	__ws_drop(f)
+	__ws_flush(core)
 }
 
 // ---- a channel from the caller ----

@@ -56,7 +56,7 @@ A struct whose fields are functions that can fail. Parameters and results are an
 
 **A stream to the caller** is a parameter that is a function: `out(x)?` in the function calls the one that the caller gave. It waits while the caller is behind, and fails once he has gone. The caller ends the stream by failing: the call then fails with that error. **A stream from the caller** is a channel, which he closes at the end. Either has room for 64 KB on the way, and a value larger than that goes alone. No value is lost silently: over a serial line, where one can be, the call fails with `wire: a value of a stream was lost on the way`.
 
-**Silence.** A call without streams has `w.limit`. One with streams may take as long as it likes, but over lines it fails when nothing came for 30 seconds, since the message that would have ended it may have been lost; set `w.silence` higher, or to 0, for a device that is slower than that. The time that your own functions take, and that a channel of yours is empty, does not count. Over a WebSocket a program that has gone is noticed within about 90 seconds without it.
+**Silence.** A call without streams has `w.limit`. One with streams may take as long as it likes, but over lines it fails when nothing came for 30 seconds, since the message that would have ended it may have been lost; set `w.silence` higher, or to 0, for a device that is slower than that. It does not count while a call is still sending: there a connection on which no byte goes for 30 seconds ends. The time that your own functions take, and that a channel of yours is empty, does not count. Over a WebSocket a program that has gone is noticed within about 90 seconds without it.
 
 A call fails with the error of the function, or with one that begins with `wire: `: no answer in time, the connection is over, a runtime error over there (its text and place go to the error output of that program only).
 
@@ -111,7 +111,7 @@ wire_max_all(1024 * 1048576)      // 256 MB without it; both before the server s
 
 - **What counts:** messages, also those that are still coming in, the values in them, what waits in streams, the threads of streams, and answers that the caller has not taken. A message counts four times until it is read, because it is copied on its way to another thread, so one connection has room for one call of 16 MB at a time, or for many small ones. A call that has ended counts no more, but for 1 KB of one with streams, until the next message of its connection.
 - **Beyond it** the call fails, for the caller too, with `wire: the calls under way of this connection need more than ... bytes (wire_max_conn)` or `wire: the server has too many calls under way; try again later (wire_max_all)`. Its connection and all others go on, and calls that hold less than 16 KB are answered in any case.
-- **What does not count:** what your functions make themselves. A function that gives 16 MB for a small question can run 32 times at once (8 for each connection with `wire_accept`).
+- **What does not count:** what your functions make themselves. A function that gives 16 MB for a small question can run 32 times at once (8 for each connection with `wire_accept`). Nor does the value that a function with streams is giving while it waits for a caller who does not read, with its message: 348 such streams with values of 3 MB took 3.2 GB at a limit of 256 MB.
 
 Measured from outside with the defaults ([tests/wire_held.lych](../../tests/wire_held.lych)), the most that the server used on Windows, and on Linux after it:
 
