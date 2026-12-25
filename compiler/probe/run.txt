@@ -20,8 +20,15 @@ struct PbTape {
 	// The largest number and other values of this input, for "the same again".
 	big int
 	odd bool
+	// The least and the largest int, of the arguments themselves (0, 1) and inside of them (2, 3), and the
+	// longest list or text: an index outside of all lists is the mistake of whoever gives it.
+	ends []int
+	longest int
+	direct int
 	// A value was put together from fields though functions make its type.
 	raw bool
+	// The same for a type that the program itself puts together somewhere.
+	built bool
 	ints []int
 	strs []str
 	job PbJob
@@ -61,7 +68,7 @@ fn __pb_pick(t PbTape, n int) !int {
 		append(t.at, v)
 	}
 	t.pos += 1
-	if t.pos > 4000 { fail "too long" }
+	if t.pos > 2000 { fail "too long" }
 	return v
 }
 
@@ -69,6 +76,10 @@ fn __pb_note(t PbTape, v int) int {
 	if v > t.big { t.big = v }
 	if v < 0 && v != -9223372036854775807 - 1 && -v > t.big { t.big = -v }
 	if v == -9223372036854775807 - 1 { t.big = 9223372036854775807 }
+	i := 0
+	if t.depth > 0 { i = 2 } else { t.direct += 1 }
+	t.ends[i] = min(t.ends[i], v)
+	t.ends[i + 1] = max(t.ends[i + 1], v)
 	append(t.ints, v)
 	if t.show { t.lit = "${v}" }
 	return v
@@ -173,10 +184,15 @@ fn __pb_text(t PbTape) !str {
 		} else if k == 12 {
 			show := t.show
 			big := t.big
+			ends := t.ends
+			direct := t.direct
+			t.ends = [0, 0, 0, 0]
 			t.show = false
 			push(out, "${__pb_int(t)?}")
 			t.show = show
 			t.big = big
+			t.ends = ends
+			t.direct = direct
 		} else if k == 13 {
 			if len(t.strs) > 0 { push(out, t.strs[__pb_pick(t, len(t.strs))?]) }
 		} else if k == 14 {
@@ -193,16 +209,21 @@ fn __pb_text(t PbTape) !str {
 fn __pb_str(t PbTape) !str {
 	s := __pb_text(t)?
 	append(t.strs, s)
-	append(t.ints, len(s))
+	__pb_long(t, len(s))
 	if t.show { t.lit = __pb_quote(s) }
 	return s
 }
 
 fn __pb_bytes(t PbTape) ![]byte {
 	s := __pb_text(t)?
-	append(t.ints, len(s))
+	__pb_long(t, len(s))
 	if t.show { t.lit = "bytes(${__pb_quote(s)})" }
 	return bytes(s)
+}
+
+fn __pb_long(t PbTape, n int) {
+	append(t.ints, n)
+	t.longest = max(t.longest, n)
 }
 
 // A text as a literal. What is valid UTF-8 and can be seen stays as it is.
@@ -250,9 +271,12 @@ fn __pb_quote(s str) str {
 
 // How many elements more: 0 ends a list.
 fn __pb_more(t PbTape) !bool {
-	if t.depth > 5 { return false }
-	return __pb_pick(t, 5)? != 0
+	if __pb_deep(t) { return false }
+	return __pb_pick(t, 5)? >= min(3, max(1, t.depth))
 }
+
+// Lists in lists in lists: from here on they are empty, or a run would only make its input.
+fn __pb_deep(t PbTape) bool { return t.depth > 5 || t.pos > 500 }
 
 fn __pb_in(t PbTape) ! {
 	t.depth += 1
@@ -333,7 +357,7 @@ fn __pb_once(s PbState, at []int, grow bool, show bool) int {
 	__fill(p + 24, n, 0)
 	__st(p, 0)
 	__st(p + 8, s.steps)
-	t := PbTape{at: at, grow: grow, seed: s.t.seed, show: show, job: s.job, plain: s.t.plain}
+	t := PbTape{at: at, grow: grow, seed: s.t.seed, show: show, job: s.job, plain: s.t.plain, ends: [0, 0, 0, 0]}
 	s.t = t
 	s.runs += 1
 	random_seed(1)
@@ -513,17 +537,30 @@ fn __pb_smaller(s PbState, at []int, key str, until int) []int {
 }
 
 fn __pb_try(s PbState, at []int, key str) [][]int {
-	if __pb_once(s, at[..], false, false) == 2 && starts_with(key, __pb_key(s.said)) && (!s.t.raw || ends_with(key, "|raw")) { return [s.t.at] }
+	if __pb_once(s, at[..], false, false) != 2 { return [][]int{} }
+	now := __pb_key(s.said)
+	// Not from a possible value to an impossible one, but the other way.
+	if "${now}${__pb_mark(s, now)}" == key || (starts_with(key, "${now}|") && __pb_mark(s, now) == "") { return [s.t.at] }
 	return [][]int{}
 }
 
-fn __pb_full() bool { return live_objects() > 6000000 || __heap > 700000000 }
+// Marks a stop that comes from an odd value: those with others are looked for on their own.
+fn __pb_mark(s PbState, key str) str {
+	t := s.t
+	if t.raw { return "|raw" }
+	odd := t.ends[2] < 0 || t.ends[3] > t.longest || (t.direct > 0 && (t.ends[0] < 0 || t.ends[1] >= t.longest))
+	if odd && any(["trap: index", "trap: slice", "trap: negative"], w => starts_with(key, w)) { return "|out" }
+	if t.built { return "|built" }
+	return ""
+}
+
+fn __pb_full() bool { return __live > 6000000 || __heap > 700000000 }
 
 fn __pb_say(text str) { __os_write(1, __buf(__addr(text)), len(text)) }
 
 // Looks for inputs that stop one function, for `ms` milliseconds.
 fn __pb_probe(number int, job PbJob, ms int, seed int, plain bool) {
-	t := PbTape{seed: seed * 7919 + 88172645463325252, plain: plain, job: job}
+	t := PbTape{seed: seed * 7919 + 88172645463325252, plain: plain, job: job, ends: [0, 0, 0, 0]}
 	s := PbState{t: t, job: job, seen: make([]byte, max(0, len(__pb_map()) - 24)), pool: [], steps: __pb_steps(), found: [], said: ""}
 	start := __os_ticks()
 	until := start + ms
@@ -547,7 +584,7 @@ fn __pb_probe(number int, job PbJob, ms int, seed int, plain bool) {
 		}
 		if got == 2 {
 			key := __pb_key(s.said)
-			if s.t.raw { key = "${key}|raw" }
+			key = "${key}${__pb_mark(s, key)}"
 			if !contains(s.found, key) {
 				append(s.found, key)
 				if first == 0 { first = max(1, __os_ticks() - start) }
@@ -571,7 +608,6 @@ fn __pb_probe(number int, job PbJob, ms int, seed int, plain bool) {
 		// What the abandoned runs held is never freed.
 		if __pb_full() { break }
 	}
-	reached := 0
-	for b in s.seen { if b != 0 { reached += 1 } }
+	reached := str(map(s.seen, b => byte(48 + min(1, int(b)))))
 	__pb_say("\x1e${number}\x1fdone\x1f${s.runs}\x1f${counted}\x1f${reached}\x1f${__os_ticks() - start}\x1f${first}")
 }

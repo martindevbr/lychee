@@ -32,6 +32,7 @@ struct Subject {
 // What the rounds before have learnt: the functions with effects, and by subject the effect and the constants.
 struct Known {
 	barred map[str]bool
+	built map[str]bool
 	effects map[str]str
 	consts map[str]Consts
 }
@@ -53,7 +54,7 @@ fn chosen(prog check.Program, files []str, library bool) []check.PFunc {
 }
 
 fn plan(prog check.Program, files []str, only str, library bool, known Known) Plan {
-	m := maker(prog, known.barred)
+	m := maker(prog, known)
 	for f in chosen(prog, files, library) { add_fn(m, f) }
 	// Values of types of other files come from the public functions there.
 	for f in prog.funcs {
@@ -142,6 +143,15 @@ fn key_of(s Subject) str {
 fn learn(p Plan, out tree.TProg, known Known) bool {
 	s := seen(out)
 	news := false
+	for f in out.funcs {
+		if out.trusted[f.file] || f.is_test || f.is_ext { continue }
+		tree.walk(known, f.body, (k, x) => { }, (k, e) => {
+			match e.k {
+				TeStruct(n, _, _, _) { k.built[split(n, "[")[0]] = true }
+				else { }
+			}
+		})
+	}
 	for x in p.maker.fns {
 		if has(known.barred, x.f.name) { continue }
 		if starts_with(walk(s, instance(s, x)), "a function of") {

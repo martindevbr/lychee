@@ -54,6 +54,12 @@ fn probe_options(words []str) !ProbeOptions {
 
 // What one round works on.
 struct ProbeRound {
+	// from probe_marks: the place of each mark, and who calls whom
+	marks []Point
+	files []str
+	callers map[str][]str
+	// for each subject that ran, by the name of its function, which marks it reached
+	reached map[str]str
 	plan probe.Plan
 	out tree.TProg
 }
@@ -84,8 +90,6 @@ fn probe_round(o ProbeOptions, job LycJob, known probe.Known) ?ProbeRound {
 		files = filter(r.prog.files, f => f == module || starts_with(f, "${module}_"))
 	} else {
 		for k, f in r.prog.files { if !r.prog.trusted[k] { append(files, f) } }
-		// Only the file named, unless it is a directory.
-		if !is_dir(o.file) { files = [replace(o.file, "\\", "/")] }
 	}
 	plan := probe.plan(r.prog, files, o.only, module != "", known)
 	if env("LYCHEE_PROBE_SOURCE") != none { print(probe.source(plan)) }
@@ -105,9 +109,10 @@ fn probe_round(o ProbeOptions, job LycJob, known probe.Known) ?ProbeRound {
 	return ProbeRound{plan: plan, out: out.prog}
 }
 
-// Marks the statements of the files probed, and gives the number of marks.
-fn probe_marks(r ProbeRound) int {
+// Marks the statements of the files probed.
+fn probe_marks(r ProbeRound) {
 	out := r.out
+	r.callers = probe.callers(out, r.plan.files)
 	cv := Cover{hit: "__pb_hit", at: {}}
 	for f in out.funcs {
 		if f.is_ext || f.is_test || !contains(r.plan.files, out.files[f.file]) { continue }
@@ -117,7 +122,9 @@ fn probe_marks(r ProbeRound) int {
 	}
 	probe.count_turns(out, r.plan.files)
 	for f in out.funcs { if f.name == "__pb_map" { constant(f, repeat("\x00", 24 + len(cv.points))) } }
-	return len(cv.points)
+	r.marks = cv.points
+	// The lowering takes some out.
+	r.files = out.files[..]
 }
 
 // Something that stops a function, as the program reported it.
@@ -203,6 +210,7 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 			} else if w[1] == "done" {
 				over = true
 				notes["runs"] = (notes["runs"] or 0) + (parse_int(w[2]) or 0)
+				if s.fn_name != "" { r.reached[s.fn_name] = w[4] }
 				if w[3] == "0" && !any(stops, x => x.subject.wrapper == s.wrapper) {
 					s.skip = s.effect
 					if s.skip == "" { s.skip = "no input that it takes was found" }
@@ -225,17 +233,43 @@ fn probe_run(o Args, opt ProbeOptions, r ProbeRound, stops []Stop, notes map[str
 }
 
 // Why a stop looks like the mistake of whoever calls the function and not its own, or "".
-fn probe_doubt(s Stop) str {
+fn probe_doubt(r ProbeRound, s Stop) str {
 	if starts_with(s.said, "pair: ") { return "" }
 	what := s.key[6..]
 	if starts_with(what, "says no") { return "the message says what it needs" }
 	if starts_with(what, "division by zero") && any(["div", "mod", "rem", "gcd", "ratio"], w => contains(lower(s.subject.name), w)) { return "a division by an argument" }
+	called := any(r.callers[s.subject.fn_name] or [], n => has(r.reached, n))
+	if ends_with(s.key, "|out") && (called || !s.subject.refuses) { return "an index or a length outside of what it gets" }
 	if ends_with(s.key, "|raw") { return "only with a value that no function makes" }
 	if s.subject.warned { return "its comment says what it needs" }
 	if s.big > 1000000 && any(["integer overflow", "out of memory", "no end", "length too large", "stack overflow"], w => starts_with(what, w)) { return "only with very large numbers" }
 	if s.subject.sums && starts_with(what, "integer overflow") { return "the result does not fit into an int" }
-	if s.big >= 1000 && starts_with(what, "no end") { return "a long way for a large number" }
+	if s.big >= 20 && starts_with(what, "no end") { return "a long way for a large number" }
+	if ends_with(s.key, "|built") && called { return "only with a value that the program may never make" }
+	if probe_kept(r, s) { return "none of the functions that call it does this" }
 	return ""
+}
+
+// Whether every function that calls this one was probed, and called it, without this stop.
+fn probe_kept(r ProbeRound, s Stop) bool {
+	by := r.callers[s.subject.fn_name] or []
+	if len(by) == 0 { return false }
+	first := -1
+	for m in r.marks {
+		if r.files[m.file] == s.subject.file && tree.pos_line(m.pos) >= s.subject.line && first < 0 { first = m.bit }
+	}
+	if first < 0 { return false }
+	for n in by {
+		seen := r.reached[n] or ""
+		if len(seen) <= first || seen[first] != '1' { return false }
+	}
+	return true
+}
+
+// The key without the mark of an odd value.
+fn probe_place(key str) str {
+	for m in ["|raw", "|out", "|built"] { if ends_with(key, m) { return key[..len(key) - len(m)] } }
+	return key
 }
 
 fn probe_what(s Stop) str {
@@ -275,12 +309,12 @@ fn probe_found(o Args, opt ProbeOptions, r ProbeRound, start int) int {
 	sort_by(stops, s => len(s.pre) + len(s.call))
 	told := {}
 	for s in stops {
-		why := probe_doubt(s)
-		if why == "" { told[s.key] = false }
+		why := probe_doubt(r, s)
+		if why == "" { told[probe_place(s.key)] = false }
 	}
 	for s in stops {
-		why := probe_doubt(s)
-		key := replace(s.key, "|raw", "")
+		why := probe_doubt(r, s)
+		key := probe_place(s.key)
 		if starts_with(s.said, "pair: ") { key = s.subject.name }
 		if told[key] or false { continue }
 		if why != "" && (has(told, key) || !opt.all) {

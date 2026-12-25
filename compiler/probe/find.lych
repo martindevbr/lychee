@@ -121,6 +121,22 @@ fn _all(s Seen, e tree.TE) {
 	}
 }
 
+// For each function of the files, the functions there that name it: tests aside.
+fn callers(out tree.TProg, files []str) map[str][]str {
+	s := seen(out)
+	by := make(map[str][]str)
+	for f in out.funcs {
+		if f.is_test || f.is_ext || !contains(files, out.files[f.file]) { continue }
+		s.calls = []
+		tree.walk(s, f.body, (c, x) => { }, _names)
+		for n in s.calls {
+			if !has(by, n) { by[n] = [] }
+			if n != f.name && !contains(by[n], f.name) { append(by[n], f.name) }
+		}
+	}
+	return by
+}
+
 // ---- what a function says about its arguments ----
 
 // The lines of the asserts that a function starts with, when more follows after them: they say what
