@@ -106,7 +106,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/names | 330 | The names each file sees: private names, clashes, `import as` |
 | load/parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | load/pkg | 600 | Packages: libraries kept in git repositories |
-| load/std_files | 280 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| load/std_files | 290 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 440 | Which references need no count of their own |
 | lower/call | 350 | Lowers calls and intrinsics |
@@ -468,6 +468,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 400 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
+| web_guest | 140 | Part of std/web: a visitor for tests, who talks to the handler of a site without a server |
 | web_many | 490 | Part of std/web: web_serve with a handler that answers many requests at once |
 | web_session | 210 | Part of std/web: sessions, logins and cookies |
 | ws | 330 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |

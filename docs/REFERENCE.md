@@ -395,6 +395,7 @@ fn main() ! {
 - `c.session` is a `map[str]str` kept in an encrypted cookie (or in a Db with `w.store`); `web_login(c, user)` starts a new session for the user, `web_logout(c)` ends it. `set_cookie(c, name, value)` sets HttpOnly, SameSite=Lax and Path=/ by itself.
 - `web_limit(c, what, most, seconds)` counts one more `what` from this client address and is true above `most` in that time: call it before a password is checked. `w.rate` limits all requests of one address per minute. `c.ip` is that address, also behind a proxy.
 - Static files under `w.files` get their content type, ETag, Last-Modified and 304, and paths with `..`, encoded dots or slashes, backslashes, drive letters, dot files or device names never reach the disk.
+- Tests need no server: `ann := guest(handle, app, w)` is a visitor who keeps the cookies, sends the CSRF token and follows redirects, with `guest_get(ann, path)`, `guest_post(ann, path, form)` and `guest_files(ann, path, form, files)`; `ann.at` is the path it ended on. `guest_send(ann, request)` adds only the cookies, for a test of the 403, and `guest_token(ann)` gives the token.
 
 std/template escapes each `{{value}}` for its place in the HTML: text and attributes, the start of a URL (`javascript:` is blocked), script strings, event attributes, styles and unquoted attributes. `{{url:x}}`, `{{js:x}}`, `{{attr:x}}`, `{{css:x}}`, `{{enc:x}}` and `{{html:x}}` choose by hand. Details in [MODULES.md](modules/template.md).
 
