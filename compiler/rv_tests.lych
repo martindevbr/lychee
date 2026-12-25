@@ -456,3 +456,10 @@ test "the report of a trap starts no search for rings, and may not leave its pla
 	chip_sim.rm_run(m, 100000000)
 	assert m.stopped && starts_with(m.broken, "the report of a trap needs more than its 100 bytes")
 }
+
+test "a search for rings comes after a peak, and one without memory or stack for it ends no program" {
+	assert ends_with(rx_run(read_file("tests/tools/chip_rings_after_peak.lych")?)?.out, "rings fine\n")
+	assert ends_with(rx_run(read_file("tests/tools/chip_search_lists.lych")?)?.out, "ok 0\n")
+	r := rx_start(rx_image(read_file("tests/tools/chip_search_deep.lych")?, [])?, 1000000000)
+	assert r.m.stopped && r.out == "caught 1200 fine\nindex 1200, the stack ended 0\n"
+}

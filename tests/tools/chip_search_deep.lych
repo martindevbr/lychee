@@ -1,0 +1,45 @@
+// An index error that attempt catches, on a stack that is full but for a little: the text of the report asks for
+// memory, and on the ESP32-C3 it is made on the stack of the program, where that may start a search for rings. It
+// must end with "fine":  lychee run --target esp32c3 FILE
+
+struct T { v int  kids []T  up ?T }
+
+fn tree(d int) T {
+	t := T{v: d}
+	if d > 0 {
+		k := tree(d - 1)
+		k.up = t
+		append(t.kids, k)
+	}
+	return t
+}
+
+fn dive(d int, xs []int) int {
+	if d == 0 { return xs[len(xs)] }
+	return dive(d - 1, xs) + 1
+}
+
+// Calls that leave some 800 bytes of the 16 KB of stack on the ESP32-C3, too few for a search. One that really ends the stack would
+// end all searches of the program, and with them what this is about.
+const DEEP = 1915
+
+fn main() {
+	keep := make([][]int, 0)
+	for i in 0..100 { append(keep, make([]int, 40, i)) }
+	xs := [1, 2, 3]
+	index := 0
+	other := 0
+	for i in 0..1200 {
+		// Rings to find and nested lists to free, of changing size, so that searches begin at any place.
+		for _ in 0..i % 3 + 1 { tree(5 + i % 7) }
+		attempt(() => { println(dive(DEEP + i % 20, xs)) }) catch e {
+			if contains(e, "index out of bounds") { index += 1 } else { other += 1 }
+		}
+		for k, ys in keep { for v in ys { if v != k {
+			println("BROKEN after ${i}: list ${k} has ${v}")
+			return
+		} } }
+	}
+	println("caught ${index + other} fine")
+	println("index ${index}, the stack ended ${other}")
+}
