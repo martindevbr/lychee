@@ -44,7 +44,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/check | 410 | Name resolution and type checking |
 | check/consts | 110 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 450 | Checks expressions: names, literals, indexing, error handling |
-| check/generic | 590 | Checks function literals and calls of generic functions, variants and structs |
+| check/generic | 600 | Checks function literals and calls of generic functions, variants and structs |
 | check/hints | 210 | What to write in place of a slip that the checker finds: lists joined with `+`, a byte compared with a text, one list n times, `match` on a number, and a ... |
 | check/json | 560 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check/keys | 30 | Checks the key that sort_by orders by |
@@ -65,7 +65,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/tree | 370 | The parser's tree to the untyped tree that the checker reads |
 | check/types | 600 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check/values | 460 | Typed nodes, and conversions between types |
-| check_cases | 1010 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 1020 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 330 | Tests of the type checker written in Lychee |
 | chip_sim/riscv | 380 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | chip_sim/riscv_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |

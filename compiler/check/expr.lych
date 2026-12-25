@@ -217,6 +217,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				}
 			}
 			elem := tree.TY_ERR
+			before := len(c.diags)
 			out := []
 			for i, item in items {
 				// Ints ask nothing of the items after them, which may be floats.
@@ -255,7 +256,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				}
 				append(out, e)
 			}
-			if elem == tree.TY_EMPTY && want_elem < 0 {
+			if elem == tree.TY_EMPTY && want_elem < 0 && len(c.diags) == before {
 				error(c, pos, "E018", "nothing tells the type of the elements of this list", "give it a type: `var x [][]int = ...`")
 				elem = tree.TY_ERR
 			}
