@@ -133,7 +133,10 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 	first := -1
 	if n > 0 { first = args[0].ty }
 	known := has(c.sigs, name)
-	if first == tree.TY_EMPTY && _opened(c, name, args) { first = args[0].ty }
+	if first == tree.TY_EMPTY && _opened(c, name, args) {
+		first = args[0].ty
+		if first == tree.TY_ERR { return ck_bad(pos) }
+	}
 	if n == 2 && name == "push" && tree.tt_is_list(tt, first) && (tt.a[first] != tree.TY_BYTE || args[1].ty != tree.TY_STR) {
 		name = "append"
 	} else if n == 2 && (name == "add" || name == "push_back") && tree.tt_is_list(tt, first) && !known {

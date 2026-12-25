@@ -268,6 +268,7 @@ fn lit_to_float(c Ck, e tree.TE, to int) tree.TE {
 		t := c.tt.a[to]
 		if found := found_in(c, e, t) { return found }
 		if box_of(t) != "" { return boxed(c, e, to) }
+		if settle(c, e, t) { return e }
 		// `[]` where a ?[]T is expected.
 		if tree.tt_is_list(c.tt, t) && e.ty == tree.TY_EMPTY { return te_at(e.k, t, e.pos) }
 		if tree.tt_is_list(c.tt, t) { return lit_to_float(c, e, t) }

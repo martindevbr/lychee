@@ -890,7 +890,7 @@ count := {}                    // map[str]int
 count["a"] = 1
 ```
 
-A variable that begins as `[]` or `{}` gets its type from its first use in the text of the function: `append(xs, v)`, `append(xs, ys...)`, `push(buf, "text")` (a `[]byte`, as `append(buf, 'a')` is), `contains(xs, v)`, `m[k] = v`, `xs = other`, an argument, a field or a `return` that wants a list or map. `len(xs)` may come before it. From there on the type is fixed, as if it had been written: `append(xs, 1)` makes a `[]int`, which takes no 1.5 later.
+A variable that begins as `[]` or `{}` gets its type from its first use in the text of the function: `append(xs, v)`, `append(xs, ys...)`, `push(buf, "abc")` and `append(buf, 'a')` (both make a `[]byte`: for a list of texts write `append(xs, "abc")`), `contains(xs, v)`, `m[k] = v`, `xs = other`, an argument, a field or a `return` that wants a list or map. `len(xs)` may come before it. From there on the type is fixed, as if it had been written: `append(xs, 1)` makes a `[]int`, which takes no 1.5 later. A map takes the type of the value as it is used there: after `o := {}`, `o["k"] = m["b"]` makes a `map[str]str` from a `map[str]str` in `m`, and as everywhere a missing key in `m` stops the program; `m["b"] or ""` does not.
 
 Where the first use shows none, the compiler says so (E018) and the type is written: `make([]T, 0)`, `make(map[str]T)`. That is so for a first use that reads (`has(m, k)`, `m[k] or 0`, `for x in xs`), for a function literal that uses the variable before anything else does, and for `append(xs, [])`.
 

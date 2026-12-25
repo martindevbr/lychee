@@ -170,6 +170,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 				}
 			} else {
 				error(c, pos, "E012", "cannot slice ${show(c, t)}", "only str and slices can be sliced")
+				return ck_bad(pos)
 			}
 			return te_call(f, [to, tl, th, here], t, pos)
 		}
@@ -196,7 +197,10 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			return te_at(e.k, t, pos)
 		}
 		UList(items) {
-			if len(items) == 0 { return te_at(tree.TeList([]), tree.TY_EMPTY, pos) }
+			if len(items) == 0 {
+				c.scopes.last_map = false
+				return te_at(tree.TeList([]), tree.TY_EMPTY, pos)
+			}
 			want_elem := -1
 			if expect >= 0 && tree.tt_is_opt(tt, expect) && tree.tt_is_list(tt, tt.a[expect]) { expect = tt.a[expect] }
 			if expect >= 0 && tree.tt_is_list(tt, expect) { want_elem = tt.a[expect] }
