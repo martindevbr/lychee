@@ -118,7 +118,7 @@ const __DEEPEST = 16
 // the stack, so from some depth on they wait: the word that has the room of a list, or of a map, is
 // not needed any more and has the address of the next.
 fn __free_held(p int, t int) {
-	if __deep == __DEEPEST {
+	if __deep == __DEEPEST || __narrow() {
 		if t == 1 { __st(p + 8, __deeper) } else { __st(p + 32, __deeper) }
 		__deeper = p
 		return
@@ -379,4 +379,9 @@ fn __trap_report(msg str, where str, sp int, pc int) str {
 fn __trap_text(what str, where str, calls str) str {
 	line := "${what}${where}\n"
 	return line + calls
+}
+
+// Whether the stack has too little left for freeing one more list inside another. Chips have their own answer.
+fn __narrow() bool {
+	return false
 }

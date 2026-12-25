@@ -233,7 +233,45 @@ fn __chip_pushs(buf []byte, s str) {
 	__st(b, n + m)
 }
 
+// Stack for the functions of the heap. When it ends in the middle of a change and `attempt` catches that, the
+// blocks no longer follow each other; so the heap asks before it changes anything.
+const __HEAP_STACK = 512
+
+// The same for whoever gives up a value, with all that it leads to, and for each list or map inside another one,
+// which waits when there is less (__free_held).
+const __FREE_STACK = 896
+const __HELD_STACK = 704
+
+fn __heap_room(n int) {
+	if __sp() & 4294967295 < __board_ram() + n { __stack_full() }
+}
+
+// Whether a stack that ended at pc left all objects whole. A function takes its stack before it does anything, and
+// where the program calls one of its own, a search for rings might begin as well. Those of the runtime, whose names a
+// trace does not show, may be in the middle of something.
+fn __stack_whole(pc int) bool {
+	if !__cyclic() || __grec == 0 || __freeing != 0 { return false }
+	e := __walk_func(pc)
+	return e != 0 && __word_get(e + 4) != 0
+}
+
+// Nothing is left half done: after `attempt` searches for rings go on.
+fn __stack_full() {
+	if __grec != 0 {
+		__heap_least = 0 // a list may be about to grow, see __heap_grow
+		__gerr = "trap: stack overflow"
+		__unwind(__grec)
+	}
+	// Writes to the end of the stack, which the processor watches: the usual report.
+	__st(__board_ram(), 0)
+}
+
+fn __chip_narrow() bool {
+	return __deep != 0 && __sp() & 4294967295 < __board_ram() + __HELD_STACK
+}
+
 fn __heap_block(n int) int {
+	__heap_room(__HEAP_STACK)
 	b := __heap_take(__class(n) & 255)
 	c := __ldb(b + 7)
 	__fill((b + 8) & 4294967295, (__class_size(c) - 8) & 4294967295, 0)
@@ -268,6 +306,7 @@ fn __chip_chunk(n int) int {
 }
 
 fn __chip_rawfree(p int) {
+	if __freeing == 0 { __heap_room(__HEAP_STACK) }
 	b := (p - 8) & 4294967295
 	c := __ldb(p - 1)
 	if __memcheck & 1 != 0 { __fill(p, __class_size(c) - 8, 221) }
@@ -279,8 +318,17 @@ fn __chip_rawfree(p int) {
 // Without the short ways of the prelude to the free lists that a chip does not have.
 fn __chip_free(p int) {
 	t := __tid(p)
+	outer := __freeing == 0
+	if outer {
+		__heap_room(__FREE_STACK)
+		__freeing = 1
+	}
 	if t >= 4 { __free_parts(p, t) } else { __free_more(p, t) }
+	if outer { __freeing = 0 }
 }
+
+// 1 while a value is freed with what it leads to.
+global __freeing int
 
 fn __chip_free_items(buf int, n int) {
 	for k in 0..n { __dec(__ld(buf + k * 8)) }
