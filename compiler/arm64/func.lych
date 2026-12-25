@@ -186,7 +186,7 @@ fn ae_stub(e Emit, s native.Stub) {
 	set := s.saved
 	// The report of an overflow (LYCHEE_OVF=log) can come anywhere: it keeps everything.
 	if s.kind == native.XT_NOTE { set = AR_CALLER_SAVED | (1 << AR_S0) }
-	regs := make([]int, 0)
+	regs := []
 	for r in 0..17 {
 		if (set >> r) & 1 != 0 { append(regs, r) }
 	}
@@ -243,7 +243,7 @@ fn lead(e Emit, b int) int {
 fn emit(g native.Gen, f ir.Func, al back.Alloc, info native.Info, reach int) Emit {
 	n := len(f.blocks)
 	a := native.asm()
-	e := Emit{g: g, f: f, al: al, info: info, a: a, reach: reach, tails: make(map[int]int), traps: make(map[int]int)}
+	e := Emit{g: g, f: f, al: al, info: info, a: a, reach: reach, tails: {}, traps: {}}
 	for r in am_callee() {
 		if (al.used >> r) & 1 != 0 { append(e.saved, r) }
 	}

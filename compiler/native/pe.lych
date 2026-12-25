@@ -1,7 +1,8 @@
 // Writes a Windows x86-64 executable (PE32+) directly, without a linker.
 //
-// Layout: headers, `.text` (code), `.data` (literals, tables, what is imported, and behind the
-// end of the file the memory that starts as zeros). A program without data that changes has
+// Layout: headers, `.text` (code), `.data` (literals, and behind the end of the file the memory that
+// starts as zeros), `.rdata` (the bytes of texts, tables, what is imported), which can only be
+// read. A program without data that changes has
 // the constants and what is imported behind the code, as linkers do with /MERGE:.rdata=.text:
 // that section can be read and run and never written. Its zeroed memory, if it has any, is a
 // section `.bss`, which takes nothing from the file.
@@ -11,8 +12,8 @@ const PE_FILE_ALIGN = 0x200
 const PE_IMAGE_BASE = 0x140000000
 
 // Asks Windows (10 since version 1903, and 11) to take and give UTF-8 in the functions whose
-// names end in A, which the library calls: file names, arguments, environment variables and
-// command lines. Older versions ignore it and use the code page of the system.
+// names end in A that a program calls by itself. Older versions ignore it and use the code page of
+// the system, and tools put other manifests in its place, so the library calls those in W.
 fn manifest() str {
 	return "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><application><windowsSettings><activeCodePage xmlns=\"http://schemas.microsoft.com/SMI/2019/WindowsSettings\">UTF-8</activeCodePage></windowsSettings></application></assembly>"
 }
@@ -110,23 +111,23 @@ fn group(dlls []str) []Dll {
 fn pe_build(p Output) []byte {
 	code := p.code
 	data := p.data
-	// Everything but the code goes to `rest`, at the address rest_rva: a section of its own, or
-	// the end of the code.
+	// What only is read goes to `rest`, at the address rest_rva: a section of its own, or the end
+	// of the code.
 	apart := len(data) > 0
-	rest := data
-	if !apart {
-		align8(code)
-		rest = []
-	}
+	rest := []
+	if !apart { align8(code) }
 	rest_rva := PE_TEXT_RVA + len(code)
-	if apart { rest_rva = PE_TEXT_RVA + align(max(len(code), 1), 0x1000) }
+	data_rva := 0
+	if apart {
+		align8(data)
+		data_rva = PE_TEXT_RVA + align(max(len(code), 1), 0x1000)
+		rest_rva = align(data_rva + len(data) + p.zeros, 0x1000)
+	}
 	// A word of the data section can hold the address of another place in it, or of code. It
 	// is written for PE_IMAGE_BASE, and listed in the relocations: Windows loads the image at
 	// a random address and corrects these words. Everything else is relative to rip.
-	for k, at in p.data_at { put(data, at, PE_IMAGE_BASE + rest_rva + p.data_to[k], 8) }
+	for k, at in p.data_at { put(data, at, PE_IMAGE_BASE + word_to(p.data_to[k], data_rva, rest_rva), 8) }
 	for k, at in p.code_at { put(data, at, PE_IMAGE_BASE + PE_TEXT_RVA + p.code_to[k], 8) }
-	align8(rest)
-	const_off := len(rest)
 	push(rest, str(p.consts))
 	align8(rest)
 
@@ -146,7 +147,7 @@ fn pe_build(p Output) []byte {
 	iat_end := off
 	// The names of the functions, each after a hint of two bytes, then those of the DLLs.
 	resize(rest, iat_end)
-	hint_off := make([]int, 0)
+	hint_off := []
 	for name in p.syms {
 		append(hint_off, len(rest))
 		xm_zeros(rest, 2)
@@ -165,9 +166,8 @@ fn pe_build(p Output) []byte {
 	res_size := len(rest) - res_off
 	align8(rest)
 	reloc_off := len(rest)
-	words := make([]int, 0)
-	for at in p.data_at { append(words, rest_rva + at) }
-	for at in p.code_at { append(words, rest_rva + at) }
+	words := map(p.data_at, at => data_rva + at)
+	for at in p.code_at { append(words, data_rva + at) }
 	relocations(rest, words)
 	reloc_size := len(rest) - reloc_off
 
@@ -184,23 +184,25 @@ fn pe_build(p Output) []byte {
 		}
 	}
 	rest_size := len(rest)
-	zero_off := align(rest_size, 8)
-	if !apart { zero_off = align(rest_rva + rest_size, 0x1000) - rest_rva }
+	zero_rva := data_rva + len(data)
+	if !apart { zero_rva = align(rest_rva + rest_size, 0x1000) }
 	for k, at in p.fix_at {
 		to := p.fix_to[k]
 		kind := p.fix_kind[k]
-		if kind == IAT { to = iat_slot[to] } else if kind == CONST { to += const_off } else if kind == ZERO { to += zero_off }
-		put(code, at, rest_rva + to - (PE_TEXT_RVA + at + 4), 4)
+		if kind == IAT { to = rest_rva + iat_slot[to] } else { to += [data_rva, 0, rest_rva, zero_rva][kind] }
+		put(code, at, to - (PE_TEXT_RVA + at + 4), 4)
 	}
 	if !apart { push(code, str(rest)) }
 
 	code_raw := align(len(code), PE_FILE_ALIGN)
-	data_raw := 0
-	if apart { data_raw = align(rest_size, PE_FILE_ALIGN) }
+	data_raw := align(len(data), PE_FILE_ALIGN)
+	rest_raw := 0
+	if apart { rest_raw = align(rest_size, PE_FILE_ALIGN) }
 	sections := 1
-	if apart || p.zeros > 0 { sections = 2 }
+	if p.zeros > 0 { sections = 2 }
+	if apart { sections = 3 }
 	image_end := rest_rva + rest_size
-	if p.zeros > 0 { image_end = rest_rva + zero_off + p.zeros }
+	if !apart && p.zeros > 0 { image_end = zero_rva + p.zeros }
 	h := make([]byte, PE_FILE_ALIGN)
 	h[0] = 'M'
 	h[1] = 'Z'
@@ -217,7 +219,7 @@ fn pe_build(p Output) []byte {
 	put(h, o, 0x20B, 2)
 	h[o + 2] = 1
 	put(h, o + 4, code_raw, 4)
-	put(h, o + 8, data_raw, 4)
+	put(h, o + 8, data_raw + rest_raw, 4)
 	if !apart { put(h, o + 12, p.zeros, 4) }
 	put(h, o + 16, PE_TEXT_RVA, 4)
 	put(h, o + 20, PE_TEXT_RVA, 4)
@@ -247,15 +249,20 @@ fn pe_build(p Output) []byte {
 	if !apart { flags = 0x60000060 }
 	section(h, o + 240, ".text", len(code), PE_TEXT_RVA, code_raw, PE_FILE_ALIGN, flags)
 	if apart {
-		section(h, o + 280, ".data", image_end - rest_rva, rest_rva, data_raw, PE_FILE_ALIGN + code_raw, 0xC0000040)
+		section(h, o + 280, ".data", len(data) + p.zeros, data_rva, data_raw, PE_FILE_ALIGN + code_raw, 0xC0000040)
+		section(h, o + 320, ".rdata", rest_size, rest_rva, rest_raw, PE_FILE_ALIGN + code_raw + data_raw, 0x40000040)
 	} else if p.zeros > 0 {
-		section(h, o + 280, ".bss", p.zeros, rest_rva + zero_off, 0, 0, 0xC0000080)
+		section(h, o + 280, ".bss", p.zeros, zero_rva, 0, 0, 0xC0000080)
 	}
 
 	push(h, str(code))
 	resize(h, PE_FILE_ALIGN + code_raw)
-	if apart { push(h, str(rest)) }
-	resize(h, PE_FILE_ALIGN + code_raw + data_raw)
+	if apart {
+		push(h, str(data))
+		resize(h, PE_FILE_ALIGN + code_raw + data_raw)
+		push(h, str(rest))
+		resize(h, PE_FILE_ALIGN + code_raw + data_raw + rest_raw)
+	}
 	return h
 }
 

@@ -123,7 +123,7 @@ A body over the limit gets 413 before it is read, and a client that asks first (
 route(c Ctx, method str, pattern str) bool
 ```
 
-True when the method and path match. `:name` matches one non-empty segment and `*name` at the end matches the rest of the path, even empty; both land in `c.params`, percent-decoded. A GET route also answers HEAD (the server sends the headers without the body). One trailing slash on the path is ignored. Measured with [docs/tokens/count.py](../tokens/count.py), a handler with six routes, three of them with parameters, takes 206 tokens with `route` and 319 with the same tests written by hand ([routes.lych](../tokens/routes.lych), [routes-if.lych](../tokens/routes-if.lych)).
+True when the method and path match. `:name` matches one non-empty segment and `*name` at the end matches the rest of the path, even empty; both land in `c.params`, percent-decoded. A GET route also answers HEAD (the server sends the headers without the body). One trailing slash on the path is ignored. Measured with [docs/tokens/count.py](https://github.com/martindevbr/lychee-comparisons/blob/main/docs/tokens/count.py), a handler with six routes, three of them with parameters, takes 206 tokens with `route` and 319 with the same tests written by hand ([routes.lych](../tokens/routes.lych), [routes-if.lych](../tokens/routes-if.lych)).
 
 ## Answers
 
@@ -274,6 +274,36 @@ Answer headers cannot carry line breaks: a value with `\n` is sent as several he
 
 What one address asks for is limited with `web_limit` and `w.rate`; nothing stops an attack from many addresses. With `web_serve` on one thread a runtime error in the handler ends the program (see [Requests beside each other](#requests-beside-each-other)).
 
+## A visitor for tests
+
+`guest(handle, state, w)` is a visitor who calls the handler directly, without a server or a port. `w` is the `Web` that the handler gives to `web()`. Two guests are two people.
+
+```
+test "ann writes a note" {
+	ann := guest(handle, app, app.web)
+	assert contains(guest_post(ann, "/login", {"name": "ann", "password": "secret"}).body, "Hello ann")
+	assert ann.at == "/"                                                // where the redirect led
+	guest_files(ann, "/notes", {"title": "x"}, {"photo": Upload{name: "a.png", type: "image/png", data: d}})
+	assert guest_send(ann, Request{method: "POST", path: "/notes"}).status == 403      // without the token
+}
+```
+
+| | |
+|---|---|
+| `guest_get(g, path)` | opens a page; the path may have a query |
+| `guest_post(g, path, form)` | sends a form with the CSRF token of the session |
+| `guest_files(g, path, form, files)` | the same as multipart, with `Upload`s by the names of their fields |
+| `guest_send(g, request)` | sends one request with only the cookies added: no token, and a redirect is the answer. For 403 tests, other methods and JSON |
+| `guest_token(g)` | the token, for the header `X-CSRF-Token` of `guest_send` |
+
+- Cookies are kept in `g.cookies` and sent back, `__Host-session` with `w.https` too; one with `Max-Age` of 0 or less is dropped. Path, domain and `Expires` are not looked at.
+- `guest_get`, `guest_post` and `guest_files` follow up to 20 redirects of this site: 301, 302 and 303 with GET, 307 and 308 with the same method and form. A redirect to another site is given as the answer.
+- A handler that fails gives a 500, as in the server, and its error goes to stderr.
+- The limits of the server itself (`http_max_body`, header sizes, time) do not apply, and files arrive in memory. To test those, start the server.
+- A program that does not call `guest` does not contain it.
+
 ## Tests
+
+[tests/web_guest.lych](../../tests/web_guest.lych) tests the visitor above.
 
 [tests/web.lych](../../tests/web.lych) starts the test program again as a server and talks to it with the HTTP client: escaping of an XSS payload in each place of a page, the security headers, CSRF with the token missing, wrong, empty, from another session, without the cookie, and with a foreign `Origin` or `Sec-Fetch-Site`; sessions with one byte changed, another key, a forged payload, an expired cookie, login and logout, and the database store with a replayed cookie after logout; uploads, a body over `max_body` and one over 16 MB; static files with content types, ETag, 304 and HEAD, and sixteen paths over the network that try to list a directory, read a dot file or leave the directory (with more cases tested on `web_safe_path` directly); CR and LF in a header, a cookie value and a redirect; 120 header lines and a chunked request. [tests/tools/http_limits.py](../../tests/tools/http_limits.py) works from raw sockets: uploads cut at every kind of place, temporary files after each way an upload can end, the memory of large uploads, and each limit of the table. [tests/template_ctx.lych](../../tests/template_ctx.lych) has the escaping of each context and [tests/password.lych](../../tests/password.lych) the RFC 7914 vectors.

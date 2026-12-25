@@ -1,0 +1,142 @@
+// Part of std/web: a visitor for tests, who talks to the handler of a site without a server.
+
+import "std/http"
+import "std/url"
+import "std/web"
+import "std/web_session"
+
+// Made with guest(handle, state, web).
+struct Guest[S] {
+	handle fn(Request, S) !Response
+	state S
+	web Web
+	// The cookies that the site has set, as they are sent back.
+	cookies map[str]str
+	// Where the last answer came from, after redirects: "/notes/1?all=1".
+	at str
+}
+
+// A visitor of the site for a test: guest_get and guest_post do what a browser does with the
+// cookies, the CSRF token and redirects, and call the handler with state, as web_serve would. w is
+// the Web that the handler gives to web(). Two guests are two people.
+//     ann := guest(handle, app, app.web)
+//     assert contains(guest_post(ann, "/login", {"name": "ann", "password": "secret"}).body, "Hello ann")
+fn guest[S](handle fn(Request, S) !Response, state S, w Web) Guest[S] {
+	return Guest[S]{handle: handle, state: state, web: w}
+}
+
+// Opens a page: guest_get(ann, "/notes?tag=x").
+fn guest_get[S](g Guest[S], path str) Response {
+	return __guest_follow(g, Request{method: "GET", path: path})
+}
+
+// Sends a form with the CSRF token of the session, and gives the page that the answer leads to.
+fn guest_post[S](g Guest[S], path str, form map[str]str) Response {
+	f := {"csrf": guest_token(g)}
+	for k, v in form { f[k] = v }
+	return __guest_follow(g, Request{method: "POST", path: path, body: query_text(f), headers: {"content-type": "application/x-www-form-urlencoded"}})
+}
+
+// The same with files, by the names of their fields: {"photo": Upload{name: "a.png", type: "image/png", data: d}}.
+fn guest_files[S](g Guest[S], path str, form map[str]str, files map[str]Upload) Response {
+	f := {"csrf": guest_token(g)}
+	for k, v in form { f[k] = v }
+	all := ""
+	for _, v in f { all += v }
+	for _, u in files { all += u.data }
+	line := "lychee-guest"
+	while contains(all, line) { line = "lychee-guest-${random(1000000000)}" }
+	b := make([]byte, 0)
+	for k, v in f { push(b, "--${line}\r\nContent-Disposition: form-data; name=\"${__guest_name(k)}\"\r\n\r\n${v}\r\n") }
+	for k, u in files {
+		type := u.type
+		if type == "" { type = "application/octet-stream" }
+		push(b, "--${line}\r\nContent-Disposition: form-data; name=\"${__guest_name(k)}\"; filename=\"${__guest_name(u.name)}\"\r\nContent-Type: ${type}\r\n\r\n${u.data}\r\n")
+	}
+	push(b, "--${line}--\r\n")
+	return __guest_follow(g, Request{method: "POST", path: path, body: str(b), headers: {"content-type": "multipart/form-data; boundary=${line}"}})
+}
+
+// Sends one request as it is, with nothing added but the cookies: no CSRF token, and a redirect is the
+// answer. For what a browser would not send, and for other methods and JSON.
+//     assert guest_send(ann, Request{method: "POST", path: "/notes"}).status == 403
+fn guest_send[S](g Guest[S], req Request) Response {
+	h := {"host": "localhost"}
+	for k, v in req.headers { h[lower(k)] = v }
+	if !has(h, "cookie") && len(g.cookies) > 0 { h["cookie"] = __guest_cookies(g) }
+	q := Request{method: req.method, path: req.path, query: req.query, body: req.body, headers: h, ip: req.ip, parts: req.parts, https: req.https || g.web.https}
+	cut := find(q.path, "?")
+	if cut >= 0 {
+		q.query = q.path[cut + 1..]
+		q.path = q.path[..cut]
+	}
+	g.at = q.path
+	if q.query != "" { g.at = "${q.path}?${q.query}" }
+	r := g.handle(q, g.state) catch e { __http_failed(q, e) }
+	for k, v in r.headers {
+		if lower(k) == "set-cookie" {
+			for one in split(v, "\n") { __guest_keep(g, one) }
+		}
+	}
+	return r
+}
+
+// The CSRF token of the guest's session, for a request of guest_send that needs it: the header X-CSRF-Token.
+fn guest_token[S](g Guest[S]) str {
+	c := Ctx{req: Request{}, web: g.web, cookies: web_cookies(__guest_cookies(g))}
+	__web_load_session(c)
+	// Without a session yet it gets one, as from any page of the site.
+	if c.saved == "\x00new" { __guest_keep(g, __web_session_cookie(c)) }
+	return c.csrf
+}
+
+fn __guest_cookies[S](g Guest[S]) str {
+	parts := make([]str, 0)
+	for k, v in g.cookies { append(parts, "${k}=${v}") }
+	return join(parts, "; ")
+}
+
+// Takes one line of Set-Cookie.
+fn __guest_keep[S](g Guest[S], line str) {
+	parts := split(line, ";")
+	eq := find(parts[0], "=")
+	if eq <= 0 { return }
+	name := trim(parts[0][..eq])
+	g.cookies[name] = trim(parts[0][eq + 1..])
+	for p in parts[1..] {
+		a := lower(trim(p))
+		if starts_with(a, "max-age=") && (parse_int(a[8..]) or 1) <= 0 { delete(g.cookies, name) }
+	}
+}
+
+fn __guest_follow[S](g Guest[S], first Request) Response {
+	q := first
+	r := guest_send(g, q)
+	for _ in 0..20 {
+		if !contains([301, 302, 303, 307, 308], r.status) { break }
+		to := __guest_goes(g.at, r.headers["Location"] or (r.headers["location"] or ""))
+		if to == "" { break }
+		// 307 and 308 send the form again; after the others a browser asks for a page.
+		if r.status < 307 { q = Request{method: "GET", path: to} } else { q = Request{method: q.method, path: to, body: q.body, headers: q.headers} }
+		r = guest_send(g, q)
+	}
+	return r
+}
+
+// The path of this site that a Location means, "" for another site.
+fn __guest_goes(at str, location str) str {
+	to := split(location, "#")[0]
+	for own in ["http://localhost/", "https://localhost/"] {
+		if starts_with(to, own) { to = to[len(own) - 1..] }
+	}
+	page := split(at, "?")[0]
+	if to == "" || starts_with(to, "//") || contains(split(split(to, "/")[0], "?")[0], ":") { return "" }
+	if to[0] == '/' { return to }
+	if to[0] == '?' { return page + to }
+	return page[..find_last(page, "/") + 1] + to
+}
+
+// A name in a multipart head, as browsers write it.
+fn __guest_name(s str) str {
+	return replace(replace(replace(s, "\"", "%22"), "\r", "%0D"), "\n", "%0A")
+}

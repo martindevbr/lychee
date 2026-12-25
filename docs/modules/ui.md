@@ -63,7 +63,7 @@ reply_as[T](reply) !T                                    its JSON; fails with th
 request_with(Ask{method: , url: , body: , headers: map, pieces: s => ...}, f) int     pieces gets a stream as it comes
 every(ms, f fn()) int   after(ms, f fn()) int            timers
 stop(id)                                                 ends a request or a timer; its function is not called
-place_now() str   go(place)                              the part of the address behind #; views are drawn again when it changes
+place_now() str   set_place(place)                       the part of the address behind #; views are drawn again when it changes
 ```
 
 `<a href='#/task/${t.id}'>` with `split(place_now(), "/")` in the view is a site of several pages.

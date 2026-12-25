@@ -61,9 +61,9 @@ fn vector(e Emit, i ir.Inst) {
 	if v.gathers && !v.bytes { store(a, back.RA_RSP, 8 * XV_FROM, S0) }
 	run := Run{e: e, v: v, wide: true, lanes: 4, regs: ir.registers(v.ops)}
 	// A base whose home is no machine register borrows one.
-	taken := make([]int, 0)
+	taken := []
 	for k in 0..v.bases { append(taken, reg_of(e, args[2 + k])) }
-	borrowed := make([]int, 0)
+	borrowed := []
 	for k in 0..v.bases {
 		r := taken[k]
 		if r < 0 {

@@ -254,7 +254,8 @@ fn take_quiet(home str, who str, until int) bool {
 	return got[0]
 }
 
-// Processors for tasks: all of a small machine, some left over on a large one.
+// Processors for tasks: all of a small machine, such as one of a CI, and six of ten of a large one,
+// where people work beside the tests.
 fn processors() int {
-	return cpus() - cpus() / 6
+	return max(min(cpus(), 4), cpus() * 6 / 10)
 }

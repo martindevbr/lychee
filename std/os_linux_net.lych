@@ -37,6 +37,7 @@ fn __os_listen(s int) bool {
 
 // Only where threads wait in __os_accept.
 fn __os_accept_end(s int) { }
+fn __os_input(s int) bool { return false }
 
 // The next connection, or -1.
 fn __os_accept(s int) int {
@@ -96,7 +97,7 @@ fn __os_sock_close(s int) {
 fn __small_file(path str) str {
 	fd := __os_open(path, 0)
 	if fd == -1 { return "" }
-	out := make([]byte, 0)
+	out := []
 	chunk := make([]byte, 4096)
 	while len(out) < 1048576 {
 		n := __os_read(fd, __buf(__addr(chunk)), 4096)
@@ -180,8 +181,8 @@ fn __parse_ip6(s str) ?[]byte {
 	if find(s, ":") < 0 { return none }
 	z := find(s, "%")
 	if z >= 0 { s = s[..z] }
-	words := make([]int, 0)
-	after := make([]int, 0)
+	words := []
+	after := []
 	gap := find(s, "::")
 	if gap >= 0 {
 		if !__ip6_groups(s[..gap], words) || !__ip6_groups(s[gap + 2..], after) { return none }
@@ -201,7 +202,7 @@ fn __parse_ip6(s str) ?[]byte {
 
 // The words of a line of a system file, split at spaces and tabs.
 fn __words(line str) []str {
-	out := make([]str, 0)
+	out := []
 	for w in split(replace(trim(line), "\t", " "), " ") {
 		if len(w) > 0 { append(out, w) }
 	}
@@ -289,7 +290,7 @@ fn __dns_ask(server []byte, host str, qtype int, port int, out [][]byte) bool {
 // Addresses of a host name or a literal address, each a sockaddr with the port set.
 // IPv4 addresses come first. Empty when the name cannot be resolved.
 fn __os_resolve(host str, port int) [][]byte {
-	out := make([][]byte, 0)
+	out := []
 	if starts_with(host, "[") && ends_with(host, "]") { host = host[1..len(host) - 1] }
 	if v4 := __parse_ip4(host) {
 		append(out, __sa4(v4, port))
@@ -301,7 +302,7 @@ fn __os_resolve(host str, port int) [][]byte {
 	}
 	name := lower(host)
 	if ends_with(name, ".") { name = name[..len(name) - 1] }
-	six := make([][]byte, 0)
+	six := []
 	for line in split(__small_file("/etc/hosts"), "\n") {
 		h := find(line, "#")
 		if h >= 0 { line = line[..h] }
@@ -318,7 +319,7 @@ fn __os_resolve(host str, port int) [][]byte {
 		append(out, __sa4([127, 0, 0, 1], port))
 	}
 	if len(out) == 0 && len(six) == 0 {
-		servers := make([][]byte, 0)
+		servers := []
 		for line in split(__small_file("/etc/resolv.conf"), "\n") {
 			words := __words(line)
 			if len(words) >= 2 && words[0] == "nameserver" {

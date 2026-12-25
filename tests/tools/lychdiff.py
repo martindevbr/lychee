@@ -8,7 +8,8 @@ with what Python computes. Run the scripts from the repository root:
 
 Every script takes --seed (default 1, so runs are repeatable), --cases to
 scale the number of random cases, and --lychee for the compiler path. With LYCHDIFF_ARM=1 in the
-environment, on Linux, the programs are for ARM64 and run in the simulator. They
+environment, on Linux, the programs are for ARM64 and run in the simulator. LYCHDIFF_WORK names
+the directory for the programs, one for each run when several go side by side. They
 print a summary and exit with status 1 when any case differs.
 """
 import argparse
@@ -17,7 +18,7 @@ import subprocess
 import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-WORK = os.path.join(ROOT, "target", "difftest")
+WORK = os.path.join(ROOT, os.environ.get("LYCHDIFF_WORK") or os.path.join("target", "difftest"))
 
 # Lychee helpers pasted into generated programs: fields travel as hex so any
 # byte can be in them. They do not use std/encoding, which is itself under test.

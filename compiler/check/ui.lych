@@ -141,7 +141,7 @@ fn _joined(c Ck, s Slot, us []U, pos int) tree.TE {
 	acc := te_str(s.before[0], pos)
 	for k, u in us {
 		e := _value(c, u)
-		if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { e = te_call("__ui_or", [e], tree.TY_STR, e.pos) } else if !_plain(e.ty) {
+		if tree.tt_is_opt(c.tt, e.ty) && c.tt.a[e.ty] == tree.TY_STR { e = te_call("__ui_or", [e], tree.TY_STR, e.pos) } else if !_ui_plain(e.ty) {
 			error(c, u.pos, "E012", "'${s.attr}' needs a text, got ${show(c, e.ty)}", "write `\${when(condition, \"text\")}`, or `value or \"\"`")
 			e = te_str("", u.pos)
 		}
@@ -151,7 +151,7 @@ fn _joined(c Ck, s Slot, us []U, pos int) tree.TE {
 	return acc
 }
 
-fn _plain(t int) bool { return contains([tree.TY_STR, tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE, tree.TY_BOOL, tree.TY_ERR], t) }
+fn _ui_plain(t int) bool { return contains([tree.TY_STR, tree.TY_INT, tree.TY_FLOAT, tree.TY_BYTE, tree.TY_BOOL, tree.TY_ERR], t) }
 
 fn _attribute(c Ck, s Slot, us []U, pos int) tree.TE {
 	name := lower(s.attr)

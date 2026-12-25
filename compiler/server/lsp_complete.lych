@@ -56,7 +56,7 @@ fn _builtin_result(a Check, name str, recv int) int {
 
 // Functions of the standard modules, read once.
 fn std_funcs() []StdFunc {
-	out := make([]StdFunc, 0)
+	out := []
 	for module in load.std_modules() {
 		for it in syntax.parse_outline(load.std_source(module[4..]), module).unit.items {
 			match it.k {
@@ -102,10 +102,10 @@ fn complete(a Check, line0 int, ch int, snippets bool, std_funcs []StdFunc) []st
 	}
 	word := _word_start(upto, len(upto))
 	if word > 0 && upto[word - 1] == '.' { return _after_dot(a, at, upto[..word - 1]) }
-	out := make([]str, 0)
+	out := []
 	_fields(a, _literal_at(t.src, offset(t, line0, ch) - (len(upto) - word)), out)
 	for d in visible(a, load.MAIN_FILE, at) { append(out, obj(_item(d.name, 6, type(a, d.ty), "0"))) }
-	seen := make(map[str]bool)
+	seen := {}
 	_definitions(a, seen, out)
 	if snippets {
 		for s in _snippets() { append(out, obj(["label", syntax.quote(s[0]), "kind", "15", "detail", syntax.quote(s[2]), "insertText", syntax.quote(s[1]), "insertTextFormat", "2", "sortText", syntax.quote("3${s[0]}")])) }
@@ -194,7 +194,7 @@ fn _definitions(a Check, seen map[str]bool, out []str) {
 
 // The items after `recv.`.
 fn _after_dot(a Check, at int, recv str) []str {
-	out := make([]str, 0)
+	out := []
 	t := ls_names(a)
 	// `csv.`: the public names of the file imported as csv.
 	from := _word_start(recv, len(recv))
@@ -278,7 +278,7 @@ const SEG_INDEX = 2
 // The pieces of the expression at the end of a text, in order; none when it is another kind
 // of expression.
 fn _segments(s str) []Seg {
-	out := make([]Seg, 0)
+	out := []
 	i := len(s)
 	while i > 0 {
 		c := s[i - 1]
@@ -460,7 +460,7 @@ fn signature(a Check, line0 int, ch int) str {
 	names := ls_names(a)
 	v := internal(a, load.MAIN_FILE, c.name)
 	if ty >= 0 && tree.tt_is_fn(a.tt, ty) {
-		params := make([]str, 0)
+		params := []
 		for k, p in a.tt.params[ty] { append(params, "p${k + 1} ${type(a, p)}") }
 		label = ls_label("fn ${check.written(c.name)}", params, result(type_result(a, a.tt.a[ty]), a.tt.fallible[ty]))
 	} else if f >= 0 {

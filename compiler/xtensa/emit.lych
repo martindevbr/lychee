@@ -190,8 +190,8 @@ fn pass_stack(e riscv.Emit, args []int) {
 
 // Words into the argument registers.
 fn pass(e riscv.Emit, args []int) {
-	dst := make([]int, 0)
-	src := make([]int, 0)
+	dst := []
+	src := []
 	args = args[..min(len(args), e.al.bank.words)]
 	for k, a in args {
 		if a != 0 && riscv.home(e, a) < 32 {
@@ -208,8 +208,8 @@ fn pass(e riscv.Emit, args []int) {
 // Words from the argument registers, and with `stack` from the frame of the caller, to their homes.
 fn receive(e riscv.Emit, rets []int, stack bool) {
 	words := e.al.bank.words
-	dst := make([]int, 0)
-	src := make([]int, 0)
+	dst := []
+	src := []
 	for k, r in rets {
 		h := riscv.home(e, r)
 		if k >= words || h < 0 { continue }

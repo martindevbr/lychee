@@ -150,7 +150,7 @@ fn __os_dir(path str) ?[]str {
 }
 
 fn __names(fd int) []str {
-	out := make([]str, 0)
+	out := []
 	buf := make([]byte, 8192)
 	b := __buf(__addr(buf))
 	while true {
@@ -436,14 +436,14 @@ fn __os_memory_now() []int {
 	free := 0
 	fd := __os_open("/proc/meminfo", 0)
 	if fd >= 0 {
-		buf := make([]byte, 0)
+		buf := []
 		while __read_into(fd, buf, 4096) > 0 { }
 		__os_close(fd)
 		for l in split(str(buf), "\n") {
 			if starts_with(l, "MemAvailable:") { free = parse_int(trim(l[13..find(l, "kB")])) or 0 }
 		}
 	}
-	free = free * 1024
+	free *= 1024
 	for pair in [["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"], ["/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"]] {
 		most := __first_number(pair[0])
 		if most > 0 { free = min(free, max(most - __first_number(pair[1]), 0)) }

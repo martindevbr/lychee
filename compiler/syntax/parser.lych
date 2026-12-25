@@ -99,7 +99,7 @@ fn too_deep(toks []Tok, file str, outside int) ?Diag {
 		} else if t.kind == TK_KW {
 			if t.text == "or" || t.text == "catch" { run += 1 }
 			if t.text == "else" {
-				elses[depth] = elses[depth] + 1
+				elses[depth] += 1
 				if elses[depth] > CHAIN { return long(t, file, "`else` in one chain") }
 			}
 		} else if t.kind == TK_NL {
@@ -132,16 +132,16 @@ fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed
 	if !shallow {
 		if d := too_deep(toks, file, 0) { return Parsed{file: file, unit: Unit{items: [], tail: []}, ids: Ids{lines: [], cols: []}, diags: [d]} }
 	}
-	enums := make(map[str]bool)
+	enums := {}
 	for k, t in toks {
 		// With `{` or `[` after the name it is not a field called `enum`.
 		if t.kind == TK_KW && t.text == "enum" && k + 2 < len(toks) && toks[k + 1].kind == TK_IDENT && toks[k + 2].kind == TK_SYM { enums[toks[k + 1].text] = true }
 	}
-	p := parser_new(toks, file, Ids{lines: make([]int, 0), cols: make([]int, 0)}, enums, make(map[int]Note), plain)
+	p := parser_new(toks, file, Ids{lines: [], cols: []}, enums, {}, plain)
 	p.recover = recover
 	p.skipped = []
-	unit := Unit{items: make([]Item, 0), tail: []}
-	diags := make([]Diag, 0)
+	unit := Unit{items: [], tail: []}
+	diags := []
 	while true {
 		skip_nl(p)
 		if kind(p) == TK_EOF { break }
@@ -164,7 +164,7 @@ fn parse_as(toks []Tok, file str, recover bool, plain bool, shallow bool) Parsed
 	unit.tail = take_tail(p, len(unit.items) == 0)
 	settle_methods(p, unit)
 	if len(p.skipped) > 0 {
-		for d in p.skipped { append(diags, d) }
+		append(diags, p.skipped...)
 		sort(diags, (a, b) => a.line < b.line || (a.line == b.line && a.col < b.col))
 	}
 	return Parsed{file: file, unit: unit, ids: p.ids, diags: diags, notes: p.notes, enums: p.enums}
@@ -178,7 +178,7 @@ fn at_item(p Parser) bool {
 
 // Names the checker knows without a declaration: builtins and the core library.
 fn core_names() map[str]bool {
-	m := make(map[str]bool)
+	m := {}
 	for n in split("print println len append remove make str int byte float sqrt has delete keys sort contains flush exit bytes chr push min max abs find_from find starts_with ends_with split join trim replace lower upper parse_int sort_ints sort_strs parse_float live_objects args read_line time_ms unix_time sleep random env floor ceil round fmt repeat pad_left pad_right", " ") { m[n] = true }
 	return m
 }
@@ -197,9 +197,9 @@ fn core_names() map[str]bool {
 //   method syntax.
 fn settle_methods(p Parser, unit Unit) {
 	if len(p.methods) == 0 { return }
-	fns := make(map[str]bool)
-	fields := make(map[str]bool)
-	aliases := make(map[str]bool)
+	fns := {}
+	fields := {}
+	aliases := {}
 	for it in unit.items {
 		match it.k {
 			ItFn(f) { fns[f.name] = true }
@@ -253,8 +253,8 @@ fn item(p Parser) !Ik {
 		name := ident(p)?
 		tparams := px_tparams(p)?
 		expect_sym(p, "{")?
-		fields := make([]Member, 0)
-		tail := make([]str, 0)
+		fields := []
+		tail := []
 		while true {
 			skip_members(p)
 			if at_sym(p, '}') {
@@ -263,10 +263,22 @@ fn item(p Parser) !Ik {
 				break
 			}
 			lead := take_lead(p, len(fields) == 0)
-			f := field_name(p, field_ahead(p))?
+			first := len(fields)
+			while true {
+				at := tok(p)
+				f := field_name(p, field_ahead(p))?
+				if !shares(p, "field", at, "")? {
+					append(fields, Member{name: f, types: [], lead: [], trail: ""})
+					break
+				}
+				append(fields, Member{name: f, types: [], shared: true, lead: [], trail: ""})
+				next(p)
+			}
 			eat_at(p, ':')
 			t := type(p)?
-			append(fields, Member{name: f, types: [t], lead: lead, trail: take_trail(p)})
+			for f in fields[first..] { f.types = [t] }
+			fields[first].lead = lead
+			fields[len(fields) - 1].trail = take_trail(p)
 		}
 		return ItStruct(name, tparams, fields, tail)
 	}
@@ -274,8 +286,8 @@ fn item(p Parser) !Ik {
 		name := ident(p)?
 		tparams := px_tparams(p)?
 		expect_sym(p, "{")?
-		variants := make([]Member, 0)
-		tail := make([]str, 0)
+		variants := []
+		tail := []
 		while true {
 			skip_members(p)
 			if at_sym(p, '}') {
@@ -285,7 +297,7 @@ fn item(p Parser) !Ik {
 			}
 			lead := take_lead(p, len(variants) == 0)
 			v := ident(p)?
-			payload := make([]Type, 0)
+			payload := []
 			if eat_at(p, '(') {
 				while !at_sym(p, ')') {
 					if kind(p) == TK_IDENT && peek_at(p, 1).sym == ':' { fail px_fail(p, "variant values have no names", "write `${v}(int, str)` with types only") }
@@ -347,7 +359,7 @@ fn field_ahead(p Parser) bool {
 	n := peek_at(p, 1)
 	m := peek_at(p, 2)
 	if at_item(p) && (n.kind == TK_STR || m.sym == '(' || m.sym == '{' || m.sym == '[' || m.sym == '=') { return false }
-	return n.kind == TK_IDENT || n.sym == ':' || n.sym == '[' || n.sym == '?' || (n.kind == TK_KW && n.text == "fn")
+	return n.kind == TK_IDENT || n.sym == ':' || n.sym == ',' || n.sym == '[' || n.sym == '?' || (n.kind == TK_KW && n.text == "fn")
 }
 
 // Separators between struct fields, enum variants and match arms.
@@ -369,7 +381,7 @@ fn plain_string(p Parser, what str) !str {
 // Type parameters after a function, struct or enum name: `[T, U]`. `<T, U>` is accepted
 // too, and a constraint after a name (`T any`, `T: Ord`) is skipped.
 fn px_tparams(p Parser) ![]str {
-	out := make([]str, 0)
+	out := []
 	close := "]"
 	if at_sym(p, '<') {
 		close = ">"
@@ -386,19 +398,44 @@ fn px_tparams(p Parser) ![]str {
 	return out
 }
 
+// Whether the name just read, whose token is t, shares the type behind a later name of its line:
+// at the comma of `a, b int`. A name that has no type at all is an error at that name.
+fn shares(p Parser, what str, t Tok, hint str) !bool {
+	if !at_sym(p, ',') && !at_sym(p, ')') && !at_sym(p, '}') { return false }
+	n := peek_at(p, 1)
+	alone := t.text == "self" || t.text == "this"
+	if at_sym(p, ',') && !alone && n.line == t.line && (n.kind == TK_IDENT || n.kind == TK_KW) { return true }
+	fix := "write `${t.text} int`; only names on one line share a type: `a, b int`${hint}"
+	if contains(["int", "str", "bool", "byte", "float"], t.text) { fix = "a name stands before its type: `a ${t.text}`" }
+	if alone { fix = "write its type: `${t.text} Name`" }
+	fail fail_at(p, t.line, t.col, "${what} '${t.text}' needs a type", fix)
+}
+
 // Parses a function after `fn`: `name(a int, b str) !int { ... }`.
 fn func(p Parser, is_extern bool, dll str, sym str) !Func {
 	name := ident(p)?
 	tparams := px_tparams(p)?
 	expect_sym(p, "(")?
-	params := make([]Param, 0)
+	params := []
 	lay := items_new(p)
 	while !at_sym(p, ')') {
 		item_start(p, lay)
 		// `a int` is the Lychee form; `a: int` is accepted too.
+		at := tok(p)
 		pn := ident(p)?
+		if shares(p, "parameter", at, "")? {
+			append(params, Param{name: pn, ty: TyVoid, shared: true})
+			next(p)
+			continue
+		}
 		eat_at(p, ':')
-		append(params, Param{name: pn, ty: type(p)?})
+		t := type(p)?
+		append(params, Param{name: pn, ty: t})
+		k := len(params) - 2
+		while k >= 0 && params[k].shared {
+			params[k].ty = t
+			k -= 1
+		}
 		if !eat_at(p, ',') { break }
 	}
 	if at_sym(p, ')') { items_close(p, lay) }
@@ -426,7 +463,7 @@ fn type(p Parser) !Type {
 	if eat_kw(p, "fn") {
 		// A function type: fn(int, str) bool, fn(str) !int, fn(int).
 		expect_sym(p, "(")?
-		params := make([]Type, 0)
+		params := []
 		while !at_sym(p, ')') {
 			n := peek_at(p, 1)
 			if kind(p) == TK_IDENT && tok(p).text != "chan" && (n.kind == TK_IDENT || n.sym == ':') { fail px_fail(p, "a function type lists types only", "write `fn(int, str) bool`, without parameter names") }
@@ -474,7 +511,7 @@ fn type(p Parser) !Type {
 		close := "]"
 		if at_sym(p, '<') { close = ">" }
 		next(p)
-		args := make([]Type, 0)
+		args := []
 		while true {
 			append(args, type(p)?)
 			if !eat_at(p, ',') { break }

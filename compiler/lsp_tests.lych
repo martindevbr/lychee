@@ -89,6 +89,20 @@ test "an arm for several variants" {
 	assert _refs(a, 9, 4) == "t.lych:3 t.lych:9"
 }
 
+test "a constant as an arm" {
+	a := _checked("const TOP = 3\nfn f(n int) int {\n\tmatch n {\n\t\t1 | TOP { return n }\n\t\telse { return 0 }\n\t}\n}\n")
+	assert _errors(a) == ""
+	assert contains(_hover(a, 4, 8), "TOP = 3")
+	assert _refs(a, 4, 8) == "t.lych:1 t.lych:4" && _refs(a, 1, 8) == "t.lych:1 t.lych:4"
+}
+
+test "names that share a type" {
+	a := _checked("struct P {\n\tx, y int\n}\nfn f(a, b int, p P) int {\n\tg := fn(c, d int) int { return c + d }\n\treturn g(a, p.x) + b\n}\n")
+	assert _errors(a) == ""
+	assert contains(_hover(a, 2, 2), "x int") && contains(_hover(a, 4, 6), "a int") && contains(_hover(a, 5, 34), "c int")
+	assert _refs(a, 6, 11) == "t.lych:4 t.lych:6" && _refs(a, 2, 2) == "t.lych:2 t.lych:6" && _refs(a, 5, 38) == "t.lych:5 t.lych:5"
+}
+
 test "a second check uses the parses of the first" {
 	parses := make(map[str]load.Parse)
 	for k in 0..3 {

@@ -1,0 +1,181 @@
+// `match` on numbers and texts. Run with: lychee test tests/match_values.lych
+import "modules/limits.lych" as limits
+
+const MAX = 10
+const HI = "hi"
+
+fn kind(n int) str {
+	match n {
+		0 { return "zero" }
+		// Several values, also on lines of their own.
+		1 | 2 |
+			-3 { return "small" }
+		'a' { return "letter" }
+		MAX | limits.TOP { return "limit" }
+		0x7FFFFFFFFFFFFFFF { return "huge" }
+		0x8000000000000000 { return "least" }
+		else { return "other" }
+	}
+}
+
+test "numbers" {
+	ns := [0, 1, 2, -3, 3, 97, 10, 9, 0x7FFFFFFFFFFFFFFF, 0x8000000000000000]
+	assert map(ns, n => kind(n)) == ["zero", "small", "small", "small", "other", "letter", "limit", "limit", "huge", "least"]
+}
+
+fn word(s str) int {
+	match s {
+		"a" | "b" { return 1 }
+		HI { return 2 }
+		"" { return 3 }
+		limits.WORD { return 4 }
+		"x\ty" | "a longer text than fits in two words" { return 5 }
+		else { return 0 }
+	}
+}
+
+test "texts are compared by what they hold" {
+	made := lower("A LONGER TEXT THAN FITS IN TWO WORDS")
+	assert map(["a", "b", "hi", "", "wörd", "x\ty", made, "h" + "i", "hi ", "A"], s => word(s)) == [1, 1, 2, 3, 4, 5, 5, 2, 0, 0]
+}
+
+test "bytes" {
+	out := []
+	for c in "a-b\n\xFF" {
+		match c {
+			'-' { append(out, "dash") }
+			'\n' | 255 { append(out, "end") }
+			else { append(out, chr(c)) }
+		}
+	}
+	assert out == ["a", "dash", "b", "end", "end"]
+}
+
+struct Count { n int }
+
+fn next(c Count) int {
+	c.n += 1
+	return c.n
+}
+
+test "the subject is worked out once, and before the arms" {
+	c := Count{}
+	hit := 0
+	match next(c) {
+		5 { hit = 5 }
+		1 { hit = 1 }
+		2 { hit = 2 }
+		else { hit = -1 }
+	}
+	assert hit == 1 && c.n == 1
+	// An arm may change what the match was on; no other arm runs.
+	n := 1
+	match n {
+		1 { n = 2 }
+		2 { n = 3 }
+		else { n = 4 }
+	}
+	assert n == 2
+	match c.n {
+		1 { c.n = 2 }
+		2 { c.n = 3 }
+		else { c.n = 4 }
+	}
+	assert c.n == 2
+	match next(c) {
+		else { hit = 7 }
+	}
+	assert hit == 7 && c.n == 3
+}
+
+test "break and continue belong to the loop around the match" {
+	out := []
+	for i in 0..10 {
+		match i {
+			1 | 3 { continue }
+			6 { break }
+			else { append(out, i) }
+		}
+	}
+	assert out == [0, 2, 4, 5]
+}
+
+struct Item {
+	key, text str
+	n int
+}
+
+fn inner(it Item) str {
+	match it.key {
+		"a" {
+			match it.n {
+				1 { return it.text }
+				else { it.key = "gone" }
+			}
+		}
+		"b" {
+			x := it.key
+			return x + it.text
+		}
+		else { }
+	}
+	return "end ${it.key}"
+}
+
+test "nested, with the texts of a struct" {
+	before := live_objects()
+	for k in 0..3 {
+		assert inner(Item{key: "a", text: "t${k}", n: 1}) == "t${k}"
+		assert inner(Item{key: "a", text: "t${k}", n: k + 2}) == "end gone"
+		assert inner(Item{key: "b" + "", text: "t${k}"}) == "bt${k}"
+		assert inner(Item{key: "c${k}"}) == "end c${k}"
+		match "made${k}" {
+			"made1" { assert k == 1 }
+			else { assert k != 1 }
+		}
+	}
+	assert live_objects() == before
+}
+
+fn same[T](x T, a T) str {
+	match "${x}" {
+		"1" { return "one ${a}" }
+		else { return "none" }
+	}
+}
+
+test "in generic functions, literals and catch blocks" {
+	assert same(1, 2) == "one 2" && same("1", "z") == "one z" && same(2.5, 1.0) == "none"
+	f := (s str) => {
+		match s {
+			"up" { return 1 }
+			"down" { return -1 }
+			else { return 0 }
+		}
+	}
+	assert map(["up", "down", "left"], f) == [1, -1, 0]
+	n := parse_int("x") catch e {
+		match len(e) {
+			0 { assert false }
+			else { }
+		}
+		-1
+	}
+	assert n == -1
+}
+
+fn fails(n int) !int {
+	match n {
+		1 { fail "one" }
+		2 { return fails(1)? }
+		else { return n }
+	}
+}
+
+test "errors go through" {
+	assert error_of(fails(1)) == "one" && error_of(fails(2)) == "one"
+	match fails(3)? {
+		3 { }
+		else { assert false }
+	}
+}

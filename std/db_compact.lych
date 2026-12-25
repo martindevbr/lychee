@@ -51,7 +51,7 @@ fn __db_count_free(db Db) {
 }
 
 fn __db_move_all(db Db) ! {
-	db.nodes = make([]?DbNode, 0)
+	db.nodes = []
 	db.loaded = 0
 	db.near = none
 	// 0: free or lost, 1: a leaf, 2: a leaf with values in overflow pages, 3: any other page.
@@ -99,7 +99,7 @@ fn __db_mark(db Db, p int, live []byte, depth int) {
 		for k in n.kids { __db_mark(db, k, live, depth + 1) }
 		return
 	}
-	chains := make([]int, 0)
+	chains := []
 	count := __db_r16(a + 2)
 	__db_slots(db, a, 8, count)
 	for i in 0..count {

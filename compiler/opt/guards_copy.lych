@@ -48,10 +48,10 @@ fn build(g Guard, o Loop, body []int, before int, latch int, grows int, after []
 	for n, b in body { to[b] = start + n }
 	// what k is multiplied by, and the register of that running sum
 	sums := make([]int, 0)
-	sum_of := make([]int, 0)
-	copy := make([]ir.Block, 0)
+	sum_of := []
+	copy := []
 	for b in body {
-		insts := make([]ir.Inst, 0)
+		insts := []
 		for n, old in f.blocks[b].insts {
 			left := false
 			for s in g.gone {
@@ -107,11 +107,11 @@ fn build(g Guard, o Loop, body []int, before int, latch int, grows int, after []
 		append(insts, ir.Inst{op: ir.IR_BIN, sub: ir.IB_ADD, d: s, a: ir.reg(s), b: by})
 		append(insts, last)
 	}
-	for b in copy { append(f.blocks, b) }
+	append(f.blocks, copy...)
 	// The steps, a block for each condition.
 	looks := len(f.blocks)
 	depth := f.blocks[before].depth
-	cur := make([]ir.Inst, 0)
+	cur := []
 	for i in g.steps {
 		rename(i, name)
 		append(cur, i)
@@ -140,7 +140,7 @@ fn build(g Guard, o Loop, body []int, before int, latch int, grows int, after []
 fn reorder(f ir.Func, order []int) {
 	to := make([]int, len(f.blocks))
 	for n, b in order { to[b] = n }
-	blocks := make([]ir.Block, 0)
+	blocks := []
 	for b in order { append(blocks, f.blocks[b]) }
 	for b in blocks {
 		last := op_last(b)

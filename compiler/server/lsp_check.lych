@@ -62,8 +62,8 @@ fn check(path str, text str, open map[str]str, parses map[str]load.Parse, std_di
 }
 
 fn check_as(path str, text str, open map[str]str, parses map[str]load.Parse, std_dir str, package bool) Check {
-	ide := load.Ide{open: open, texts: make([]str, 0), parses: parses}
-	l := load.start_with(std_dir, mode(), ide, make(map[str]load.Parse))
+	ide := load.Ide{open: open, texts: [], parses: parses}
+	l := load.start_with(std_dir, mode(), ide, {})
 	l.main_dir = paths.dir(path)
 	l.user_ids[load.ld_key(path)] = load.MAIN_FILE
 	load.ld_add(l, replace(path, "\\", "/"), text, false, paths.dir(path))
@@ -76,7 +76,7 @@ fn check_as(path str, text str, open map[str]str, parses map[str]load.Parse, std
 	started := time_ms()
 	c := check.check_recorded(l.prog)
 	if (env("LYCHEE_TIME") or "") != "" { print_err("lychee lsp: check ${time_ms() - started} ms, ${len(c.rec.notes)} notes\n") }
-	a := Check{prog: l.prog, tt: c.tt, rec: c.rec, srcs: ide.texts, deps: l.seen, package: package, texts: make(map[int]Text), files: make(map[int]syntax.File)}
+	a := Check{prog: l.prog, tt: c.tt, rec: c.rec, srcs: ide.texts, deps: l.seen, package: package, texts: {}, files: {}}
 	a.diags = _shown_diags(a, l.diags, c.diags)
 	return a
 }
@@ -99,14 +99,14 @@ fn _shown_diags(a Check, unread []syntax.Diag, checked []syntax.Diag) []LsDiag {
 	for i, f in a.prog.files {
 		if !has(index, f) { index[f] = i }
 	}
-	out := make([]LsDiag, 0)
-	starts := make([]int, 0)
+	out := []
+	starts := []
 	for d in unread {
 		file := index[d.file] or load.MAIN_FILE
 		append(out, LsDiag{file: file, d: d})
 		append(starts, _func_start(a, file, tree.pos(d.line, d.col)))
 	}
-	lost := make([]str, 0)
+	lost := []
 	if len(unread) > 0 { lost = _lost_names(a) }
 	broken := len(out)
 	for d in checked {
@@ -127,12 +127,12 @@ fn _shown_diags(a Check, unread []syntax.Diag, checked []syntax.Diag) []LsDiag {
 
 // The names, in quotes, of the definitions of the program's files that did not parse.
 fn _lost_names(a Check) []str {
-	known := make(map[str]bool)
+	known := {}
 	for f in a.prog.funcs { known[check.written(f.name)] = true }
 	for s in a.prog.structs { known[s.name] = true }
 	for e in a.prog.enums { known[e.name] = true }
 	for n in a.prog.const_names { known[n] = true }
-	out := make([]str, 0)
+	out := []
 	for file, src in a.srcs {
 		if a.prog.trusted[file] { continue }
 		toks := filter(syntax.fx_lex(src, "", []), t => t.kind != syntax.TK_COMMENT)
@@ -174,7 +174,7 @@ fn _place(file int, pos int) int {
 
 fn ls_names(a Check) Names {
 	if n := a.names { return n }
-	n := Names{funcs: make(map[str]int), structs: make(map[str]int), enums: make(map[str]int), variants: make(map[str]int), enum_from: make([]int, 0), consts: make(map[str]int), first: make(map[int]int), next: make([]int, len(a.rec.notes))}
+	n := Names{funcs: {}, structs: {}, enums: {}, variants: {}, enum_from: [], consts: {}, first: {}, next: make([]int, len(a.rec.notes))}
 	for i, f in a.prog.funcs {
 		if !f.is_test && !has(n.funcs, f.name) { n.funcs[f.name] = i }
 	}
@@ -208,7 +208,7 @@ fn ls_names(a Check) Names {
 // The notes at a place, in the order the checker made them.
 fn notes_at(a Check, file int, pos int) []check.Note {
 	n := ls_names(a)
-	out := make([]check.Note, 0)
+	out := []
 	i := n.first[_place(file, pos)] or -1
 	while i >= 0 {
 		append(out, a.rec.notes[i])

@@ -74,6 +74,7 @@ enum Usk {
 // A further variant of an arm, with the places of its names.
 struct UAlt {
 	variant str
+	value U
 	binds []str
 	places []int
 	pos int
@@ -81,6 +82,8 @@ struct UAlt {
 
 struct UArm {
 	variant str
+	// what the arm is as a value: a literal, or the name as written
+	value U
 	binds []str
 	also []UAlt
 	body []US
@@ -96,7 +99,29 @@ struct Conv {
 
 // `csv.Add(x)` is the variant Add: the subject decides the enum.
 fn _variant(v str) str {
+	if !is_word(v) { return v }
 	return v[find(v, ".") + 1..]
+}
+
+// Whether an arm is a name, and no number or text.
+fn is_word(v str) bool {
+	return v != "" && (v[0] == '_' || lower(v)[0] >= 'a' && lower(v)[0] <= 'z')
+}
+
+fn _arm_value(cv Conv, name str, value ?syntax.Expr, id int) U {
+	if v := value { return cv_expr(cv, v) }
+	return U{k: UIdent(name), pos: cv_pos(cv, id)}
+}
+
+// The types of the parameters of a literal: `(a, b int)` gives both the type behind b.
+fn _shared(types []?syntax.Type) []?syntax.Type {
+	out := types[..]
+	k := len(out) - 2
+	while k >= 0 {
+		if out[k] == none { out[k] = out[k + 1] }
+		k -= 1
+	}
+	return out
 }
 
 fn cv_pos(cv Conv, id int) int {
@@ -106,7 +131,7 @@ fn cv_pos(cv Conv, id int) int {
 // The bytes a string literal stands for; its escapes were checked by the lexer.
 fn unescape(raw str) str {
 	if find(raw, "\\") < 0 { return raw }
-	out := make([]byte, 0)
+	out := []
 	i := 0
 	n := len(raw)
 	while i < n {
@@ -137,8 +162,7 @@ fn unescape(raw str) str {
 }
 
 fn cv_list(cv Conv, es []syntax.Expr) []U {
-	out := make([]U, 0)
-	for e in es { append(out, cv_expr(cv, e)) }
+	out := map(es, e => cv_expr(cv, e))
 	return out
 }
 
@@ -162,7 +186,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 					else { }
 				}
 			}
-			items := make([]U, 0)
+			items := []
 			for p in parts {
 				match p {
 					PtLit(raw) { append(items, U{k: UStr(unescape(raw)), pos: pos}) }
@@ -209,8 +233,8 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 			k = URange(cv_expr(cv, o), l, h)
 		}
 		ExStruct(n, fields, lay, targs) {
-			names := make([]str, 0)
-			vals := make([]U, 0)
+			names := []
+			vals := []
 			for f in fields {
 				append(names, f.name)
 				append(vals, cv_expr(cv, f.value))
@@ -218,7 +242,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 			k = UStruct(n, names, vals, targs)
 		}
 		ExLambda(lam) {
-			k = ULambda(lam.names, lam.types, lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
+			k = ULambda(lam.names, _shared(lam.types), lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
 		}
 		ExList(items, lay) { k = UList(cv_list(cv, items)) }
 		ExListOf(t, items, lay) { k = UListOf(t, cv_list(cv, items)) }
@@ -236,7 +260,10 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 			if op == "-" {
 				// A minus in front of a number literal belongs to the literal.
 				match u.k {
-					UInt(v) | UChar(v) { k = UInt(-v) }
+					UInt(v) | UChar(v) {
+						// The smallest int has no counterpart: it overflows when the program runs.
+						if v != 0x8000000000000000 { k = UInt(-v) }
+					}
 					UFloat(t) {
 						if starts_with(t, "-") {
 							k = UFloat(t[1..])
@@ -270,8 +297,7 @@ fn cv_expr(cv Conv, e syntax.Expr) U {
 }
 
 fn cv_block(cv Conv, b syntax.Block) []US {
-	out := make([]US, 0)
-	for s in b.stmts { append(out, cv_stmt(cv, s)) }
+	out := map(b.stmts, s => cv_stmt(cv, s))
 	return out
 }
 
@@ -287,7 +313,7 @@ fn cv_stmt(cv Conv, s syntax.Stmt) US {
 		}
 		StExpr(e) { k = UsExpr(cv_expr(cv, e)) }
 		StIf(bind, c, then, els) {
-			b := make([]US, 0)
+			b := []
 			match els {
 				ElNone { }
 				ElBlock(x) { b = cv_block(cv, x) }
@@ -311,17 +337,17 @@ fn cv_stmt(cv Conv, s syntax.Stmt) US {
 		StForRange(n, lo, hi, b) { k = UsForRange(n, cv_expr(cv, lo), cv_expr(cv, hi), cv_block(cv, b)) }
 		StForEach(i, n, e, b) { k = UsForEach(i, n, cv_expr(cv, e), cv_block(cv, b)) }
 		StMatch(e, arms, tail) {
-			out := make([]UArm, 0)
+			out := []
 			has_else := false
-			els := make([]US, 0)
+			els := []
 			for a in arms {
 				if a.is_else {
 					// The parser allows one else arm.
 					has_else = true
 					els = cv_block(cv, a.body)
 				} else {
-					also := map(a.also, x => UAlt{variant: _variant(x.variant), binds: x.binds, places: map(x.places, i => cv_pos(cv, i)), pos: cv_pos(cv, x.id)})
-					append(out, UArm{variant: _variant(a.variant), binds: a.binds, also: also, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
+					also := map(a.also, x => UAlt{variant: _variant(x.variant), value: _arm_value(cv, x.variant, x.value, x.id), binds: x.binds, places: map(x.places, i => cv_pos(cv, i)), pos: cv_pos(cv, x.id)})
+					append(out, UArm{variant: _variant(a.variant), value: _arm_value(cv, a.variant, a.value, a.id), binds: a.binds, also: also, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
 				}
 			}
 			k = UsMatch(cv_expr(cv, e), out, has_else, els)

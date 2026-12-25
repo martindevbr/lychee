@@ -68,7 +68,7 @@ fn __i2c_all(b I2c, addr int, data []byte, n int) ![]byte {
 		if n > 0 { ask += " get" }
 		if b.played { return __tape_play(t, ask, n)? }
 	}
-	out := make([]byte, 0)
+	out := []
 	if w := b.wire {
 		here := __wire_ask(w, addr, data, out, n) catch e {
 			if t := b.tape { __tape_add(t, "${ask} fails ${e}") }
@@ -101,7 +101,7 @@ fn i2c_ask(b I2c, addr int, data []byte, n int) ![]byte {
 
 // The addresses where somebody answers. It only reads, one byte from each.
 fn i2c_scan(b I2c) ![]int {
-	out := make([]int, 0)
+	out := []
 	for addr in 8..120 {
 		found := true
 		i2c_read(b, addr, 1) catch e {
@@ -143,7 +143,7 @@ fn __spi_both(s Spi, data []byte, both bool) ![]byte {
 			return __tape_play(t, ask, n)?
 		}
 	}
-	out := make([]byte, 0)
+	out := []
 	if l := s.line { __line_move(l, data, out, both)? }
 	if t := s.tape { __tape_add(t, "${ask}${tape_bytes(out)}") }
 	return out

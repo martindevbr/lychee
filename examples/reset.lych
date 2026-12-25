@@ -209,24 +209,6 @@ fn main() ! {
 
 // ---- tests ----
 
-// One visitor: requests with the cookies of the answers before.
-struct Visitor {
-	app App
-	cookie str
-}
-
-fn go(v Visitor, method str, path str, form map[str]str) !Response {
-	r := handle(Request{method: method, path: path, body: query_text(form), headers: {"cookie": v.cookie, "content-type": "application/x-www-form-urlencoded"}}, v.app)?
-	for name, value in r.headers {
-		if starts_with(lower(name), "set-cookie") { v.cookie = split(split(value, "\n")[0], ";")[0] }
-	}
-	return r
-}
-
-fn home(v Visitor) !str {
-	return go(v, "GET", "/", make(map[str]str))?.body
-}
-
 // The messages in a directory of std/mail, in the order in which they were sent.
 fn outbox(dir str) ![]Mail {
 	out := make([]Mail, 0)
@@ -242,16 +224,16 @@ test "a password is set anew by a link that works once" {
 	db := tables(at + ".db")?
 	box := make(chan Mail)
 	t := spawn(postman, mail_open("dir:${at}-outbox")?, box)
-	a := App{web: Web{key: random_bytes(32), no_csrf: ["/"]}, db: db, box: box, site: "https://example.com", from: "Accounts <accounts@example.com>"}
-	ann := Visitor{app: a}
-	other := Visitor{app: a}
-	assert go(ann, "POST", "/signup", {"email": "Ann@Example.org", "password": "first password"})?.status == 303
-	assert contains(home(ann)?, "logged in as ann@example.org")
+	a := App{web: Web{key: random_bytes(32)}, db: db, box: box, site: "https://example.com", from: "Accounts <accounts@example.com>"}
+	ann := guest(handle, a, a.web)
+	other := guest(handle, a, a.web)
+	assert contains(guest_post(ann, "/signup", {"email": "Ann@Example.org", "password": "first password"}).body, "logged in as")
+	assert contains(guest_get(ann, "/").body, "logged in as ann@example.org")
 
 	// The same answer for an address that nobody has; no message, and three at most for one.
-	known := go(other, "POST", "/forgot", {"email": "ann@example.org"})?.body
-	assert go(other, "POST", "/forgot", {"email": "bob@example.org"})?.body == known
-	for i in 0..4 { go(other, "POST", "/forgot", {"email": "ann@example.org"})? }
+	known := guest_post(other, "/forgot", {"email": "ann@example.org"}).body
+	assert guest_post(other, "/forgot", {"email": "bob@example.org"}).body == known
+	for i in 0..4 { guest_post(other, "/forgot", {"email": "ann@example.org"}) }
 	close(box)
 	wait(t)
 	mails := outbox(at + "-outbox")?
@@ -262,16 +244,16 @@ test "a password is set anew by a link that works once" {
 	path := link[len("https://example.com")..]
 	assert contains(mails[0].html, link) && db_count(db, Query{table: "resets", where: "secret", eq: path[7..]}) == 0
 	// To look at the page, twice, uses nothing up, and neither does a password that is too short.
-	for i in 0..2 { assert contains(go(other, "GET", path, make(map[str]str))?.body, "Choose a password") }
-	assert contains(go(other, "POST", path, {"password": "short"})?.body, "10 characters")
-	assert go(other, "POST", path, {"password": "second password"})?.status == 303
-	assert contains(home(other)?, "logged in as ann@example.org")
+	for i in 0..2 { assert contains(guest_get(other, path).body, "Choose a password") }
+	assert contains(guest_post(other, path, {"password": "short"}).body, "10 characters")
+	assert contains(guest_post(other, path, {"password": "second password"}).body, "logged in as")
+	assert contains(guest_get(other, "/").body, "logged in as ann@example.org")
 	// The old session is over, the link is used, and so are the other ones.
-	assert contains(home(ann)?, "not logged in")
-	assert contains(go(ann, "POST", path, {"password": "third password"})?.body, "used or too old")
+	assert contains(guest_get(ann, "/").body, "not logged in")
+	assert contains(guest_post(ann, path, {"password": "third password"}).body, "used or too old")
 	assert db_count(db, Query{table: "resets"}) == 0
-	assert contains(go(ann, "POST", "/login", {"email": "ann@example.org", "password": "first password"})?.body, "Wrong")
-	assert go(ann, "POST", "/login", {"email": "ann@example.org", "password": "second password"})?.status == 303
+	assert contains(guest_post(ann, "/login", {"email": "ann@example.org", "password": "first password"}).body, "Wrong")
+	assert contains(guest_post(ann, "/login", {"email": "ann@example.org", "password": "second password"}).body, "logged in as")
 
 	// A link ends by itself.
 	id := db_insert(db, "resets", {"user": "1", "secret": secret_id("abc"), "until": str(unix_time() + 60)})?

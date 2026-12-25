@@ -84,6 +84,9 @@ const LS_BYTES = 3
 // a list of constants that nothing changes: [len][cap][address of the elements][elements], laid
 // out as any other list; num is its place in Statics.tables
 const LS_LIST = 4
+// what a text or a list of constants holds, without its object: the first byte or element of the static
+// object num. A back end may keep it apart from the object, where nothing can write.
+const LS_ITEMS = 5
 
 struct Table {
 	// the elements are the numbers of static objects, not values
@@ -98,6 +101,8 @@ struct Statics {
 	tables []Table
 	// the static object of each list, by its elements
 	lists map[str]int
+	// the static object for what each of them holds
+	items map[int]int
 	strs map[str]int
 	tags map[int]int
 	funcs map[int]int
@@ -163,6 +168,9 @@ struct Cx {
 	cyclic_ids []bool
 	// every instruction notes its line, for `lychee profile`; the program is the same
 	lines bool
+	// The program records its system calls: every one is made as it is written, so that the
+	// interpreter makes the same ones.
+	recorded bool
 }
 
 struct Loop {
@@ -222,7 +230,7 @@ struct Lower {
 // ---- statics ----
 
 fn statics() Statics {
-	return Statics{lists: make(map[str]int), strs: make(map[str]int), tags: make(map[int]int), funcs: make(map[int]int), places: make(map[int]int), place_pos: make(map[int]int)}
+	return Statics{lists: {}, items: {}, strs: {}, tags: {}, funcs: {}, places: {}, place_pos: {}}
 }
 
 fn static(s Statics, kind int, text str, num int) int {
@@ -237,6 +245,15 @@ fn static_str(s Statics, text str) int {
 	if id < 0 {
 		id = static(s, LS_STR, text, 0)
 		s.strs[text] = id
+	}
+	return id
+}
+
+fn static_items(s Statics, of int) int {
+	id := s.items[of] or -1
+	if id < 0 {
+		id = static(s, LS_ITEMS, "", of)
+		s.items[of] = id
 	}
 	return id
 }

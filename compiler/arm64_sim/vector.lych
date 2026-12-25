@@ -496,7 +496,7 @@ fn av_run(s Sim, t Thread, i Inst) {
 		_set(t, i.rd, out)
 	} else if op == AD_VEXT {
 		all := _bytes_of(t, i.rn)
-		for x in _bytes_of(t, i.rm) { append(all, x) }
+		append(all, _bytes_of(t, i.rm)...)
 		_set(t, i.rd, all[i.imm..i.imm + 16])
 	} else if op == AD_VZERO {
 		t.d[i.rd] = 0

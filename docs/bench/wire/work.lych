@@ -1,0 +1,24 @@
+// The functions themselves, which are the same in both versions.
+
+import "std/fs"
+import "types.lych"
+
+fn open(path str) !Opened {
+	text := read_file(path)?
+	return Opened{text: text, size: len(text), mtime: 1766678400123.0, binary: contains(text, "\0")}
+}
+
+fn stat(paths []str) !map[str]?Seen {
+	out := make(map[str]?Seen)
+	for p in paths {
+		out[p] = none
+		if file_exists(p) { out[p] = Seen{mtime: 1766678400123.0, size: file_size(p)?} }
+	}
+	return out
+}
+
+fn move(from str, to str) !str {
+	if file_exists(to) { fail "${to} is there already" }
+	move_file(from, to)?
+	return to
+}

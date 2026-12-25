@@ -184,7 +184,7 @@ fn __pg_error(p PgConn) !str {
 fn __pg_clean(s str) str {
 	n := min(len(s), 1000)
 	while n < len(s) && n > 0 && (s[n] & 192) == 128 { n -= 1 }
-	out := make([]byte, 0)
+	out := []
 	for c in s[..n] {
 		if c < 32 || c == 127 { append(out, ' ') } else { append(out, c) }
 	}
@@ -231,7 +231,7 @@ const __PG_FLUSH = "H\x00\x00\x00\x04"
 // One statement with its values. An error of the server is in the answer; when this fails, the
 // connection is gone, or nothing was sent.
 fn __pg_ask(p PgConn, sql str, args []str, how int) !PgAnswer {
-	out := make([]byte, 0)
+	out := []
 	__pg_put_parse(out, sql)?
 	__pg_put_bind(out, args)?
 	if how != __PG_COUNT { push(out, __PG_DESCRIBE) }
@@ -246,7 +246,7 @@ fn __pg_ask(p PgConn, sql str, args []str, how int) !PgAnswer {
 
 // Statements without values, in one text.
 fn __pg_simple(p PgConn, sql str) !PgAnswer {
-	out := make([]byte, 0)
+	out := []
 	at := __pg_open_message(out, 'Q')
 	__pg_put_text(out, sql)?
 	__pg_close_message(out, at)?
@@ -261,7 +261,7 @@ fn __pg_simple(p PgConn, sql str) !PgAnswer {
 // part, since both sides would wait for ever if both only sent.
 fn __pg_ask_many(p PgConn, sql str, rows [][]str) !PgAnswer {
 	a := PgAnswer{}
-	out := make([]byte, 0)
+	out := []
 	__pg_put_parse(out, sql)?
 	i := 0
 	part := 0
@@ -277,13 +277,13 @@ fn __pg_ask_many(p PgConn, sql str, rows [][]str) !PgAnswer {
 		if part == 1000 || len(out) > 262144 || i == len(rows) {
 			push(out, __PG_FLUSH)
 			__pg_send(p, out)?
-			out = make([]byte, 0)
+			out = []
 			__pg_answer(p, a, __PG_COUNT, true, part)?
 			part = 0
 		}
 	}
 	// Sync ends the transaction around them. A value that could not be sent fails it first.
-	out = make([]byte, 0)
+	out = []
 	if a.error != "" { __pg_put_parse(out, "this ends the transaction")? }
 	push(out, __PG_SYNC)
 	__pg_send(p, out)?
@@ -390,7 +390,7 @@ fn __pg_extra(p PgConn) ! {
 
 fn __pg_columns(p PgConn, a PgAnswer, how int) ! {
 	n := __pg_int(p, 2)?
-	cols := make([]PgCol, 0)
+	cols := []
 	seen := make(map[str]bool)
 	for i in 0..n {
 		name := __pg_text(p)?
@@ -420,7 +420,7 @@ fn __pg_row(p PgConn, a PgAnswer, how int) ! {
 		__pg_values(p, a)?
 		return
 	}
-	row := make(map[str]str)
+	row := {}
 	for col in a.cols {
 		size := __pg_int(p, 4)?
 		if size == 0xFFFFFFFF { continue }

@@ -262,7 +262,7 @@ global __wasm_envn int
 
 // Command line arguments, without the program name.
 fn __os_args() []str {
-	out := make([]str, 0)
+	out := []
 	v := __scratch()
 	__st(v, 0)
 	__st(v + 8, 0)
@@ -399,6 +399,7 @@ fn __os_cpus() int {
 
 fn __os_thread(t int) bool { return false }
 fn __os_join(t int) { }
+fn __os_ended(t int) bool { return true }
 fn __os_thread_end(t int) { }
 fn __os_shell(cmd str) []str { return [cmd] }
 fn __os_shell_code(code int) int { return code }
@@ -428,6 +429,7 @@ fn __os_sock_port(s int) int { return 0 }
 fn __os_peer(s int) str { return "" }
 fn __os_accept(s int) int { return -1 }
 fn __os_accept_end(s int) { }
+fn __os_input(s int) bool { return false }
 fn __os_peer_gone(fd int) bool { return false }
 fn __os_recv(s int, p int, n int) int { return -1 }
 fn __os_send(s int, p int, n int) int { return -1 }

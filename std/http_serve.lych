@@ -40,8 +40,9 @@ struct HttpWorker {
 	idle int
 	// True when every worker uses the one listening socket in server.
 	shared bool
-	// Objects that this worker's failed requests left behind (each worker has its own copy).
+	// Objects that this worker's failed requests left behind, and whether large requests did (__http_quiet).
 	lost int
+	worn bool
 	// Shared block: +0 the number of running workers and WebSockets, +8 open connections, +16
 	// how many may be open, +24 the number of slots, then the slots, two words each, where
 	// blocking workers publish the connection they wait on: the connection, and 1 when taken.
@@ -356,6 +357,7 @@ fn __http_worker(w HttpWorker) {
 	state := 0
 	if w.state != 0 { state = __unpack_shared(w.state, w.d, w.defs) }
 	w.lost = 0
+	w.worn = false
 	__http_begins(w)
 	w.here = __salloc(16)
 	__st(w.here, -1)
@@ -391,7 +393,8 @@ fn __http_worker(w HttpWorker) {
 		}
 	}
 	spare := max(4 * cpus(), 64)
-	while !__http_over(w.ctl) {
+	// Connections that wait to be accepted when the server is to end are still served.
+	while !__http_over(w.ctl) || w.first != 0 || __os_input(w.server) {
 		flush()
 		c := w.first - 1
 		w.first = 0
@@ -399,7 +402,8 @@ fn __http_worker(w HttpWorker) {
 			c = __os_accept(w.server)
 			if c == -1 {
 				// At the end of the server, or when it rests.
-				if __http_over(w.ctl) || __http_too_many(w) { break }
+				if __http_over(w.ctl) { continue }
+				if __http_too_many(w) { break }
 				// A new worker waits in the place of one whose requests were large.
 				if __http_heavy(w, 0) && __http_spawn(w) { break }
 				continue
@@ -426,7 +430,7 @@ fn __http_worker(w HttpWorker) {
 			st := __http_go(cn, w, state)
 			if cn.up != 0 { __http_upgrade(cn, w) }
 			if st == 2 { __http_linger(cn) }
-			if st < 0 || st == 2 || !__http_room(cn) || __http_over(w.ctl) { break }
+			if st < 0 || st == 2 || !__http_room(cn) || (__http_over(w.ctl) && __http_done(cn)) { break }
 			cn.idle = cn.end == cn.start || cn.load != none
 			n := __http_recv(cn, cn.buf + cn.end, cn.cap - cn.end, false)
 			if n == -4 { continue }
@@ -454,147 +458,7 @@ fn __http_worker(w HttpWorker) {
 	__http_ended()
 }
 
-// The event loop of one worker: the listening socket and all connections of its seat, or, once it
-// has lost the seat, the connections that it could not leave there.
-fn __http_loop(w HttpWorker, state int) {
-	poll := __ld(w.seat)
-	server := __ld(w.seat + 8)
-	w.turn = __ld(w.seat + 56)
-	conns := make(map[int]HttpServerConn)
-	max_ev := 256
-	ev := __raw(max_ev * 16)
-	// Draining: no more connections are accepted, the loop ends with the last one.
-	draining := false
-	swept := time_ms()
-	busy := swept
-	while true {
-		flush()
-		n := __os_poll_wait(poll, ev, max_ev, 250)
-		now := time_ms()
-		if n > 0 { busy = now }
-		// Once a second connections silent for too long close, as the read timeout does on Windows.
-		due := now - swept >= 1000
-		if due {
-			swept = now
-			if !w.relieved { __seat_sweep(w, conns) }
-			if now - busy >= 1000 { __http_quiet(w, len(conns)) }
-		}
-		if !draining && (__http_over(w.ctl) || w.lost > __http_lost_max()) {
-			draining = true
-			if !w.relieved {
-				if __http_over(w.ctl) {
-					__os_poll_del(poll, server)
-					__seat_sweep(w, conns)
-					if !w.shared { __os_sock_close(server) }
-				} else {
-					// Another thread takes the seat; the heap of this one goes back with its last connection.
-					w.relieved = true
-					__seat_free(w.seats, w.seat)
-					poll = __seat_leave(w, conns, poll, -1)
-				}
-			}
-			n = 0
-		}
-		if due || draining {
-			// Draining, connections with no request under way close now, and uploads end where they are.
-			idle := make([]int, 0)
-			for fd, cn in conns {
-				quiet := now - cn.last
-				if quiet > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) || (w.relieved && !cn.held && quiet >= 1000) || (draining && ((cn.end == cn.start && !cn.waiting) || cn.load != none || cn.linger > 1)) { append(idle, fd) }
-			}
-			for fd in idle { __seat_drop(w, conns, poll, fd) }
-		}
-		for i in 0..n {
-			fd := __ld(ev + i * 16)
-			flags := __ld(ev + i * 16 + 8)
-			if fd == server && !w.relieved {
-				while true {
-					c := __os_accept_nb(server)
-					// No descriptor left: a moment for some to close, instead of trying in circles.
-					if c == -1 { sleep(5) }
-					if c < 0 { break }
-					__os_nodelay(c)
-					cn := __http_conn_new(c, w, 0)
-					st := 1
-					if !cn.keep { st = __http_send(cn, w, state) }
-					if st == 2 { __http_linger_nb(cn, now) }
-					if st < 0 {
-						__http_conn_free(cn)
-						continue
-					}
-					conns[c] = cn
-					__os_poll_add(poll, c)
-				}
-				continue
-			}
-			if !w.relieved && !has(conns, fd) { __seat_sweep(w, conns) }
-			if !has(conns, fd) { continue }
-			cn := conns[fd]
-			alive := true
-			if flags & 2 != 0 && cn.waiting {
-				cn.last = now
-				st := __http_send(cn, w, state)
-				poll = __seat_leave(w, conns, poll, fd)
-				if st < 0 { alive = false }
-				if st > 0 {
-					cn.waiting = false
-					__os_poll_out(poll, fd, false)
-				}
-				if st == 2 { __http_linger_nb(cn, now) }
-			}
-			// Input that TLS holds back wakes nobody: it is looked at without the socket after
-			// each turn, and after the output that it waited for.
-			dry := flags & 1 == 0
-			while alive && (!dry || __http_left(cn)) {
-				while alive {
-					if cn.linger > 1 {
-						cn.start = 0
-						cn.end = 0
-					}
-					// A client that does not take its answers may send a little more, not much.
-					if !__http_room(cn) || (cn.waiting && cn.end - cn.start > __HTTP_AHEAD) {
-						alive = false
-						break
-					}
-					want := cn.cap - cn.end
-					k := __http_recv(cn, cn.buf + cn.end, want, dry)
-					if k == -2 || k == -4 { break }
-					if k <= 0 {
-						alive = false
-						break
-					}
-					cn.end += k
-					cn.last = now
-					if cn.tls == none { __http_pace(cn, k, now) }
-					// A short read took everything there was; the poll reports any more. Enough for one
-					// turn is what the request needs, or a piece of an upload.
-					if (k < want && cn.tls == none) || cn.linger > 0 || cn.end - cn.start >= max(cn.want, 65536) { break }
-				}
-				if alive && cn.linger < 2 {
-					st := __http_go(cn, w, state)
-					poll = __seat_leave(w, conns, poll, fd)
-					if st < 0 { alive = false }
-					if st == 2 { __http_linger_nb(cn, now) }
-					if st == 0 && !cn.waiting {
-						cn.waiting = true
-						__os_poll_out(poll, fd, true)
-					}
-				}
-				dry = true
-			}
-			if alive {
-				__seat_mark(w, cn)
-				if !w.relieved || cn.held { continue }
-				// Back to the seat, unless the next request may be as slow.
-				cn.last = time_ms()
-				if fd == w.slow && cn.last - now >= 5 && __ld(w.seats + 40) < __SEAT_THREADS / 2 { continue }
-			} else {
-				cn.held = true
-			}
-			__seat_drop(w, conns, poll, fd)
-		}
-		if (draining || w.relieved) && len(conns) == 0 { break }
-	}
-	__rawfree(ev)
-	__os_poll_close(poll)
+// Whether a connection of a server that is to end has nothing more to answer. Uploads end where they are.
+fn __http_done(cn HttpServerConn) bool {
+	return cn.load != none || (cn.end == cn.start && !__http_left(cn) && !__os_input(cn.fd))
 }

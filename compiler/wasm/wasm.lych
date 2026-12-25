@@ -237,7 +237,7 @@ fn shapes(g Gen) {
 
 // The code of the functions of is_stub.
 fn stub(g Gen, name str) {
-	b := make([]byte, 0)
+	b := []
 	if name == "__mem_grow" {
 		// memory.grow of the argument, sign extended
 		native.hex(b, "00 2000 A7 4000 AC 0B")
@@ -257,7 +257,7 @@ fn stub(g Gen, name str) {
 		native.hex(b, "0700 2000 52 0440 0901 0B 2000 A7 4201 370308 0B 4200 0B")
 	}
 	append(g.bodies, str(b))
-	append(g.sites, make([]int, 0))
+	append(g.sites, [])
 }
 
 // ---- the module ----
@@ -266,7 +266,7 @@ fn stub(g Gen, name str) {
 fn wm_new(p back.Prog, split bool) Gen {
 	cx := p.cx
 	ovf := lower.static_str(cx.statics, "integer overflow")
-	g := Gen{p: p, shapes: [], types: make(map[str]int), type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], tag: false, bodies: [], sites: [], loops: [], split: split}
+	g := Gen{p: p, shapes: [], types: {}, type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], tag: false, bodies: [], sites: [], loops: [], split: split}
 	shapes(g)
 	return g
 }
@@ -280,8 +280,8 @@ fn finish(g Gen) []byte {
 	p := g.p
 	cx := p.cx
 	prog := cx.prog
-	imports := make([]int, 0)
-	defined := make([]int, 0)
+	imports := []
+	defined := []
 	js := false
 	for i, f in prog.funcs {
 		if !p.keep[i] { continue }
@@ -313,11 +313,11 @@ fn finish(g Gen) []byte {
 		if i >= len(prog.funcs) { wm_function(g, i, g.loops[i - len(prog.funcs)].f) } else if f := p.funcs[i] { wm_function(g, i, f) } else { stub(g, check.plain(prog.funcs[i].name)) }
 	}
 
-	out := make([]byte, 0)
+	out := []
 	native.hex(out, "00 61 73 6D 01 00 00 00")
 	tag_type := 0
 	if g.tag { tag_type = type(g, [WT_I64], []) }
-	b := make([]byte, 0)
+	b := []
 	u(b, len(g.type_list))
 	for t in g.type_list { push(b, t) }
 	section(out, 1, b)
@@ -337,7 +337,7 @@ fn finish(g Gen) []byte {
 	for t in func_types { u(b, t) }
 	section(out, 3, b)
 	// The table: functions used as values, from slot 1 on.
-	slots := make([]int, 0)
+	slots := []
 	for s in g.shapes {
 		if s.slot > 0 {
 			while len(slots) < s.slot { append(slots, 0) }
@@ -412,13 +412,13 @@ fn finish(g Gen) []byte {
 	}
 	b = []
 	u(b, len(g.bodies))
-	starts := make([]int, 0)
+	starts := []
 	for body in g.bodies {
 		u(b, len(body))
 		append(starts, len(b))
 		push(b, body)
 	}
-	size := make([]byte, 0)
+	size := []
 	u(size, len(b))
 	code_at := len(out) + 1 + len(size)
 	section(out, 10, b)
@@ -439,7 +439,7 @@ fn finish(g Gen) []byte {
 
 // The standard custom section with the name of every function.
 fn wm_names(g Gen, out []byte, imports []int, defined []int) {
-	names := make([]byte, 0)
+	names := []
 	u(names, len(imports) + len(defined))
 	n := 0
 	for part in [imports, defined] {
@@ -451,7 +451,7 @@ fn wm_names(g Gen, out []byte, imports []int, defined []int) {
 			n += 1
 		}
 	}
-	b := make([]byte, 0)
+	b := []
 	text(b, "name")
 	append(b, 1)
 	u(b, len(names))
@@ -513,10 +513,10 @@ fn wm_copy(c Copies, copy int) int {
 fn wm_sites(g Gen, out []byte, first int, starts []int) {
 	files := g.p.cx.prog.files
 	number := make([]int, len(files), -1)
-	used := make([]int, 0)
-	body := make([]byte, 0)
+	used := []
+	body := []
 	count := 0
-	copies := Copies{g: g, number: number, used: used, at: make(map[int]int), name_at: make(map[int]int)}
+	copies := Copies{g: g, number: number, used: used, at: {}, name_at: {}}
 	for k, sites in g.sites {
 		if len(sites) == 0 { continue }
 		count += 1
@@ -534,7 +534,7 @@ fn wm_sites(g Gen, out []byte, first int, starts []int) {
 			last = at
 		}
 	}
-	b := make([]byte, 0)
+	b := []
 	text(b, "lychee")
 	u(b, len(used))
 	for f in used { text(b, files[f]) }

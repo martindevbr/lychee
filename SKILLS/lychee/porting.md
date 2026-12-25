@@ -20,7 +20,7 @@ Translate what the program does, not line by line. Take over its tests, or recor
 | ints that grow or wrap, `Decimal` | overflow stops the program: std/big, std/decimal; to wrap on purpose `wrapping_mul(a, b)` |
 | classes, methods, `impl` | a struct and functions; `x.f(1)` calls `f(x, 1)` |
 | interfaces, traits, subclasses | an enum and `match`, or a struct with a field `run fn(int) str` |
-| union types, `switch` | `enum E { A, B(int) }`, `match e { A { } B(n) { } }`; `else if` for text and numbers |
+| union types, `switch` | `enum E { A, B(int) }`, `match e { A { } B(n) { } }`, `match n { 1 \| 2 { } else { } }` |
 | globals, module state | a struct that `main` makes and passes on; `const` for numbers, texts and lists of them |
 | closures that change a variable | the variable in a struct or list |
 | `async`, `Promise.all`, goroutines, mutexes | calls that wait, `spawn` and channels: [threads.md](threads.md) |

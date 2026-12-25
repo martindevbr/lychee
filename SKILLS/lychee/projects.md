@@ -2,7 +2,24 @@
 
 ## An existing project
 
-- `lychee summary main.lych`, or of a directory that is a package, prints types and signatures without bodies: read it before the files.
+- Read by name, not whole files: `lychee context late_fee Rental` prints the source, the types and signatures used, the users and the tests. `lychee summary main.lych`, or of a directory that is a package, prints all types and signatures without bodies: read it first.
+- Change by name, all changes of a task in one request, which also checks them and runs the tests that reach them:
+
+```layout
+lychee edit --test <<'END'
+fn late_fee(r Rental) int {
+	return 0
+}
+@pay
+-	old := 1
++	new := 2
+@file billing.lych
+fn is_new(r Rental) bool { return true }
+@rename Rental.start begin
+END
+```
+
+  A whole definition replaces the one of its name or, after `@file`, is new. `@NAME` changes lines inside one. `-` is the old line, `+` the new one, a space before one that stays. The answer is `ok` or the errors, each with its fix; then send only the correction. `@delete`, imports and the rest: `lychee spec edit`.
 - `lychee test DIR` runs the tests of a directory, `--only TEXT` those with that in the name, `--coverage` lists the lines that no test ran.
 - `lychee fmt FILE` puts a file in the usual layout, `lychee fmt --check .` only reports.
 - `lychee check --json main.lych` gives errors as JSON lines, with `edits` to apply from the last to the first.

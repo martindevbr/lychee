@@ -371,7 +371,7 @@ fn slice(vm Vm) {
 					ip = start
 					continue
 				}
-				args := make([]int, 0)
+				args := []
 				for k in 0..n {
 					v := code[ip + 7 + k]
 					if k >= 62 || (code[ip + 6] >> k) & 1 == 0 { v = regs[b + v] }
@@ -427,7 +427,7 @@ fn slice(vm Vm) {
 			vm_block(vm, op == VO_COPY, regs[b + code[ip + 1]], regs[b + code[ip + 2]], regs[b + code[ip + 3]])
 			out = 1
 		} else {
-			w := make([]int, 0)
+			w := []
 			for k in 0..7 { append(w, regs[b + code[ip + 2 + k]]) }
 			set_top(th, VF_IP, ip + 9)
 			if !system(vm, w, code[ip + 1]) {

@@ -38,6 +38,13 @@ struct RvMachine {
 	low_sp int
 	top int
 	stopped bool
+	// the heap of a program that catches traps, 0 for others, how many bytes behind it the report of a trap took at
+	// most, and what stopped a report that went below them
+	heap_lo int
+	heap_end int
+	aside int
+	report int
+	broken str
 	// changes of the pins, as "8=1 at 250 ms"
 	pins []str
 	watch bool
@@ -50,7 +57,7 @@ struct RvMachine {
 }
 
 fn rm_new(image []byte, ram int) RvMachine {
-	words := make([]int, 0)
+	words := []
 	for k in 0..(len(image) + 3) / 4 {
 		w := 0
 		for b in 0..4 {
@@ -58,7 +65,7 @@ fn rm_new(image []byte, ram int) RvMachine {
 		}
 		append(words, w)
 	}
-	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: make(map[int]int), devices: make(map[int]int), low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new()}
+	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: {}, devices: {}, low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new()}
 	return m
 }
 
@@ -70,6 +77,12 @@ fn device_read(m RvMachine, addr int) int {
 		// writing, the program waits for input.
 		m.polls += 1
 		if m.polls > 2 && m.read == len(m.input) && !m.ended {
+			// What the program wrote goes out first: the other side may wait for it before it sends more.
+			if len(m.out) > 0 {
+				print(str(m.out))
+				flush()
+				m.out = []
+			}
 			if line := read_line() { push(m.input, "${line}\n") } else {
 				m.ended = true
 				append(m.input, 4)
@@ -79,6 +92,8 @@ fn device_read(m RvMachine, addr int) int {
 	}
 	if addr == 0x60000000 {
 		if m.read == len(m.input) { return 0 }
+		// Before it writes the answer it asks whether there is room, which is no waiting for more.
+		m.polls = 0
 		m.read += 1
 		return m.input[m.read - 1]
 	}
@@ -205,8 +220,7 @@ fn rm_store(m RvMachine, i RdInst, addr int) {
 			m.ram[k] = (m.ram[k] & (mask ^ 0xFFFFFFFF)) | ((v << shift) & mask)
 		}
 		if addr > m.top { m.top = addr }
-		sp := m.x[2]
-		if sp < m.low_sp { m.low_sp = sp }
+		rm_stack(m, m.x[2], addr)
 	} else if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 && size == 4 {
 		device_write(m, addr, v)
 	} else if at >= -65536 && at < 0 {
@@ -219,6 +233,19 @@ fn rm_store(m RvMachine, i RdInst, addr int) {
 }
 
 // ---- instructions ----
+
+// A word was written while the stack was at sp. The stack of the report of a trap (riscv.aside) may not reach the heap,
+// whose objects stay in use.
+fn rm_stack(m RvMachine, sp int, addr int) {
+	if sp < m.low_sp { m.low_sp = sp }
+	if sp < m.heap_lo || m.heap_end == 0 { return }
+	if sp >= m.heap_end {
+		m.report = max(m.report, m.heap_end + m.aside - sp)
+		return
+	}
+	m.broken = "the report of a trap needs more than its ${m.aside} bytes: its stack is ${m.heap_end - sp} bytes inside the heap, at address ${addr}"
+	m.stopped = true
+}
 
 fn _s32(v int) int {
 	return (v << 32) >> 32

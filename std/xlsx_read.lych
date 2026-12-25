@@ -39,14 +39,14 @@ fn __xlsx_book(b XlsxBook) ![]Sheet {
 		if r.kind == "officeDocument" { path = r.path }
 	}
 	links := __xlsx_links(b, path)?
-	pages := make(map[str]str)
+	pages := {}
 	for r in links {
 		// Sheets that are only a chart have no cells.
 		if r.kind == "worksheet" { pages[r.id] = r.path }
 	}
 	x := XmlReader{text: __xlsx_part(b, path)?}
-	out := make([]Sheet, 0)
-	paths := make([]str, 0)
+	out := []
+	paths := []
 	while true {
 		e := __xml_next(x)?
 		if e == __XML_END { break }
@@ -89,7 +89,7 @@ struct XlsxLink {
 
 // The parts that a part names, in a file beside it; those of the whole archive for "".
 fn __xlsx_links(b XlsxBook, path str) ![]XlsxLink {
-	out := make([]XlsxLink, 0)
+	out := []
 	steps := split(path, "/")
 	file := steps[len(steps) - 1]
 	dir := path[..len(path) - len(file)]
@@ -141,7 +141,7 @@ fn __xlsx_strings(b XlsxBook, path str) ! {
 // looks. How to pronounce it (rPh) is left out.
 fn __xlsx_rich(x XmlReader) !str {
 	depth := len(x.open)
-	pieces := make([]str, 0)
+	pieces := []
 	inside := false
 	aside := 0
 	while true {
@@ -165,7 +165,7 @@ fn __xlsx_rich(x XmlReader) !str {
 // only looks like that.
 fn __xlsx_unescape(s str) str {
 	if find(s, "_x") < 0 { return s }
-	out := make([]byte, 0)
+	out := []
 	i := 0
 	while i < len(s) {
 		code := __xlsx_escaped(s, i)
@@ -189,7 +189,7 @@ fn __xlsx_escaped(s str, i int) int {
 
 fn __xlsx_styles(b XlsxBook, path str) ! {
 	x := XmlReader{text: __xlsx_part(b, path)?}
-	codes := make(map[int]int)
+	codes := {}
 	part := ""
 	while true {
 		e := __xml_next(x)?
@@ -225,7 +225,7 @@ fn __xlsx_cells(b XlsxBook, path str) ![][]str {
 	style := 0
 	value := ""
 	// Comments can cut a value into many pieces: they are joined once, at its end.
-	more := make([]str, 0)
+	more := []
 	in_value := false
 	in_sheet := false
 	while true {

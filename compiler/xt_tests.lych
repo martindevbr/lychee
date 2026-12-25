@@ -35,7 +35,9 @@ struct XxRun {
 fn xx_start(img riscv.Image, limit int) XxRun {
 	r := commands.xtensa_machine(img)
 	r.m.watch = true
+	commands.watch_report(img, r.m)
 	chip_sim.xr_run(r, limit)
+	assert r.m.broken == ""
 	return XxRun{out: str(r.m.out), code: r.m.x[2], m: r.m}
 }
 
@@ -360,6 +362,21 @@ test "the heap: full is an error, and what is freed joins again" {
 	assert contains(r.out, "trap: out of memory in main\n  at main (") && r.code == 2
 	r = xx_run("fn main() {\n\thold := make([]int, 8000, 7)\n\ttotal := 0\n\tfor round in 0..60 {\n\t\tbig := make([]int, 5000 + round * 7 % 1000, round)\n\t\ttotal += sum(big)\n\t\tbig = []\n\t\txs := make([][]int, 0)\n\t\tfor i in 0..60 { append(xs, make([]int, 40 + (i * round) % 90, -1)) }\n\t\tfor x in xs { total += len(x) }\n\t}\n\tprintln(total, sum(hold), live_objects())\n}\n")?
 	assert r.out == "9631810 56000 2\n"
+	// A list that has no room for twice as much takes a smaller block: about half of the memory for one list.
+	r = xx_run("fn main() {\n\tx := []\n\tfor i in 0..20476 { append(x, i) }\n\tprintln(len(x), sum(x))\n}\n")?
+	assert r.out == "20476 209623050\n"
+	// After a list that grew found the memory full, a block has the size asked for.
+	r = xx_run("fn main() {\n\ts := make([][]int, 0)\n\tappend(s, [])\n\tattempt(() => {\n\t\twhile true { append(s[0], 1) }\n\t}) catch e { println(\"caught\") }\n\ts[0] = []\n\ttail := make([]int, 3000)\n\tfor i, _ in tail { tail[i] = 5 }\n\tattempt(() => {\n\t\tbig := make([]int, 60000)\n\t\tprintln(len(big))\n\t}) catch e { println(\"full\") }\n\tprintln(sum(tail))\n}\n")?
+	assert r.out == "caught\nfull\n15000\n"
+	// The same when the stack ended while it grew.
+	r = xx_run(read_file("tests/tools/chip_grow_overflow.lych")?)?
+	assert r.out == repeat("deep: trap: stack overflow 1279\ndeep: trap\n", 4)
+	r = xx_run("fn main() {\n\tx := make([]byte, 0)\n\tfor i in 0..163829 { append(x, byte(i & 127)) }\n\tn := 0\n\tfor b in x { n += b }\n\tprintln(len(x), n)\n}\n")?
+	n := 0
+	for i in 0..163829 { n += i & 127 }
+	assert r.out == "163829 ${n}\n"
+	r = xx_run("fn main() {\n\tx := make([]byte, 0)\n\tfor i in 0..13000 { push(x, \"0123456789\") }\n\tprintln(len(x), str(x[129990..]), find(str(x[..30]), \"90\"))\n}\n")?
+	assert r.out == "130000 0123456789 9\n"
 }
 
 test "pins above 31, and pins that must not be used" {
@@ -401,4 +418,53 @@ test "SPI sends every byte in order, and takes what comes back" {
 	for k, x in r.m.bus.sent { assert int(x) == k % 203 }
 	// 80 MHz / 8: a first divider of 1, eight parts, four of them high.
 	assert r.m.devices[0x6002400C] == 0x7 << 12 | 3 << 6 | 7
+}
+
+// The report of a trap has its stack at the end of the memory, where the last objects of a full heap would be.
+test "a trap that is caught leaves a full heap as it was" {
+	r := xx_run("fn deep(k int) int { return deep(k + 1) + k }\n\nfn damaged(keep [][]int) int {\n\tbad := 0\n\tfor i, xs in keep { for v in xs { if v != i { bad += 1 } } }\n\treturn bad\n}\n\nfn main() {\n\tkeep := make([][]int, 0)\n\tspare := make([]int, 100)\n\tattempt(() => {\n\t\tfor i in 0..100000 { append(keep, make([]int, 40, i)) }\n\t}) catch e { spare = [] }\n\tprintln(\"full\")\n\tn := len(keep)\n\tattempt(() => { println(keep[n][0]) }) catch e { println(\"index \${n > 700} \${damaged(keep)}\") }\n\tattempt(() => { println(1 / (n - len(keep))) }) catch e { println(\"division \${damaged(keep)}\") }\n\tattempt(() => { println(deep(0)) }) catch e { println(\"stack \${damaged(keep)}\") }\n\tattempt(() => {\n\t\tattempt(() => { println(deep(0)) }) catch e { println(keep[n][0]) }\n\t}) catch e { println(\"both \${damaged(keep)}\") }\n}\n")?
+	assert r.out == "full\nindex true 0\ndivision 0\nstack 0\nboth 0\n" && r.code == 0
+	// Not one block is left, also not for the text of the error.
+	r = xx_run("fn main() {\n\tkeep := make([][]int, 0)\n\tattempt(() => {\n\t\tfor i in 0..100000 { append(keep, make([]int, 40, i)) }\n\t}) catch e { }\n\tattempt(() => {\n\t\twhile true { append(keep, [7]) }\n\t}) catch e { println(\"small\") }\n\tprintln(\"n\")\n\tattempt(() => { println(keep[len(keep)][0]) }) catch e { println(\"again\") }\n\tprintln(\"end\")\n}\n")?
+	assert r.out == "small\nn\nagain\nend\n" && r.code == 0
+}
+
+test "the report of a trap starts no search for rings, and may not leave its place" {
+	assert contains(xx_run(replace(read_file("tests/tools/chip_search_in_report.lych")?, "900", "60"))?.out, "fine")
+	// As if the place were only 100 bytes.
+	src := "fn main() {\n\txs := [1]\n\tattempt(() => { println(xs[len(xs)]) }) catch e { }\n\tattempt(() => { println(int(parse_int(\"9\") or 1) / (len(xs) - 1)) }) catch e { }\n\tif deep(0) > 0 { return }\n}\n\nfn deep(k int) int {\n\tattempt(() => { println(down(0)) }) catch e { }\n\treturn 0\n}\n\nfn down(k int) int { return down(k + 1) + k }\n"
+	img := xx_image(src, [], "")?
+	img.aside = 100
+	r := commands.xtensa_machine(img)
+	m := r.m
+	commands.watch_report(img, m)
+	chip_sim.xr_run(r, 100000000)
+	assert m.stopped && starts_with(m.broken, "the report of a trap needs more than its 100 bytes")
+}
+
+test "a search for rings comes after a peak, and one without memory or stack for it ends no program" {
+	assert ends_with(xx_run(read_file("tests/tools/chip_rings_after_peak.lych")?)?.out, "rings fine\n")
+	assert ends_with(xx_run(read_file("tests/tools/chip_search_lists.lych")?)?.out, "ok 0\n")
+	r := xx_start(xx_image(read_file("tests/tools/chip_search_deep.lych")?, [], "")?, 1000000000)
+	assert r.m.stopped && r.out == "caught 1200 fine\nindex 1200, the stack ended 0\n"
+}
+
+// What one of the longer programs in tests/tools prints.
+fn xx_long(src str) !str {
+	r := xx_start(xx_image(src, [], "")?, 1000000000)
+	if !r.m.stopped { fail "it does not end\n${r.out}" }
+	return r.out
+}
+
+test "a full stack leaves the heap whole, and rings are collected after it" {
+	ends := {"stack_end_in_heap": "fine", "free_near_stack_end": "fine", "search_nested_drops": "done 0", "search_after_overflow": "caught 20 bad 0 rings fine"}
+	for name, last in ends {
+		assert xx_long(read_file("tests/tools/chip_${name}.lych")?)? == "${last}\n"
+	}
+	assert starts_with(xx_long(read_file("tests/tools/chip_search_graph.lych")?)?, "fine")
+	src := read_file("tests/tools/chip_search_near_stack_end.lych")?
+	for w in [0, 6, 21] {
+		out := xx_long(replace(src, "for w in 0..3", "for w in ${w}..${w + 3}"))?
+		for bad in ["BROKEN", "damaged heap", "invalid memory access"] { assert !contains(out, bad) }
+	}
 }

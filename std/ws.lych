@@ -19,6 +19,7 @@ import "std/http"
 import "std/encoding"
 import "std/ws_send"
 import "std/ws_receive"
+import "std/ws_held"
 
 struct Ws {
 	// The request that opened the connection: ws.req.query, ws.req.headers.
@@ -39,7 +40,7 @@ struct Ws {
 // state (0 open, 1 a close frame was sent, 2 over), +72 first and +80 last frame waiting to
 // go out, +88 bytes waiting, +96 bytes sent of the first, +104 time of the last progress,
 // +112 input that came with the request, +120 its length, +128 word that counts the workers
-// of http_serve, +136 first output, +144 and +152 used while parked in std/http, +160 thread
+// of http_serve, +136 first output, +144 and +152 used while parked in std/http, +144 later the account of std/ws_held or 0, +160 thread
 // record, +168 rooms joined, +176 owner thread, +184 reader, +192 1 for a client, +200 close
 // code, +208 the thread of ws_messages, +216 the TLS side of the connection (std/tls13), or 0,
 // +224 the count of the open connections of its client address, or 0, +232 the function for the
@@ -89,7 +90,7 @@ fn ws_accept[T](req Request, handler fn(Ws, T) !, state T) Response {
 	spawn(run, WsJob{ws: ws, handler: handler, state: state})
 	__st(core + 160, __park)
 	__park = 0
-	h := make(map[str]str)
+	h := {}
 	h["Sec-WebSocket-Accept"] = __ws_accept_key(req.headers["sec-websocket-key"] or "")
 	return Response{status: 101, headers: h, upgrade: __http_park(core)}
 }
@@ -98,7 +99,7 @@ fn ws_accept[T](req Request, handler fn(Ws, T) !, state T) Response {
 fn __ws_refusal(req Request) ?Response {
 	h := req.headers
 	if req.method != "GET" || !__ws_has_token(h["upgrade"] or "", "websocket") || !__ws_has_token(h["connection"] or "", "upgrade") || (h["sec-websocket-version"] or "") != "13" {
-		out := make(map[str]str)
+		out := {}
 		out["Upgrade"] = "websocket"
 		out["Sec-WebSocket-Version"] = "13"
 		return Response{status: 426, body: "this address speaks WebSocket (version 13)\n", headers: out}
@@ -120,10 +121,7 @@ fn __ws_refusal(req Request) ?Response {
 }
 
 fn __ws_has_token(list str, token str) bool {
-	for t in split(list, ",") {
-		if lower(trim(t)) == token { return true }
-	}
-	return false
+	return any(split(list, ","), t => lower(trim(t)) == token)
 }
 
 fn __ws_accept_key(key str) str {
@@ -182,7 +180,7 @@ fn __ws_sha1(data []byte) []byte {
 		h[4] = (h[4] + e) & mask
 		at += 64
 	}
-	out := make([]byte, 0)
+	out := []
 	for x in h {
 		for i in 0..4 { append(out, byte(x >> (24 - i * 8))) }
 	}
@@ -241,6 +239,7 @@ fn __ws_main[T](job WsJob[T]) {
 	__os_nodelay(__ld(core + 56))
 	// What the worker had left: the rest of the output, and the first input.
 	__ws_take(core)
+	__st(core + 144, 0)
 	out := __ld(core + 136)
 	__ws_put(core, out, false, true)
 	__ws_drop(out)
@@ -263,6 +262,13 @@ fn __ws_main[T](job WsJob[T]) {
 		wait(__ld(core + 208))
 	} else {
 		__ws_finish(job.ws, code, "")
+	}
+	if __ld(core + 144) != 0 {
+		__os_lock(core)
+		held := __ld(core + 144)
+		__st(core + 144, 0)
+		__os_unlock(core)
+		__held_drop(held)
 	}
 	__xadd(__ld(core + 128) + 8, -1)
 	if __ld(core + 224) != 0 { __xadd(__ld(core + 224), -1) }
@@ -305,7 +311,7 @@ fn ws_connect(url str) !Ws {
 		fail "ws_connect: ${t.host} did not accept a WebSocket at ${t.path} (status ${res.status})"
 	}
 	__net_until = 0
-	ws := __ws_new(Request{method: "GET", path: t.path, headers: make(map[str]str)})
+	ws := __ws_new(Request{method: "GET", path: t.path, headers: {}})
 	core := __ws_core(ws)
 	__st(core + 192, 1)
 	__ws_own(core)

@@ -192,7 +192,7 @@ fn x509_parse(der []byte) !X509Cert {
 	}
 	// Extensions in [3].
 	next := spki.end
-	seen := make([]str, 0)
+	seen := []
 	while next < e {
 		x := __der(der, next, e)?
 		next = x.end
@@ -309,7 +309,7 @@ fn x509_signed_by(c X509Cert, issuer X509Cert) bool {
 fn __ip4_bytes(s str) []byte {
 	parts := split(s, ".")
 	if len(parts) != 4 { return [] }
-	out := make([]byte, 0)
+	out := []
 	for p in parts {
 		v := parse_int(p) or -1
 		if v < 0 || v > 255 || p[0] == '-' { return [] }
@@ -326,10 +326,7 @@ fn x509_host_ok(c X509Cert, host str) bool {
 	if ends_with(h, ".") { h = h[..len(h) - 1] }
 	ip := __ip4_bytes(h)
 	if len(ip) == 4 {
-		for a in c.ips {
-			if a == ip { return true }
-		}
-		return false
+		return any(c.ips, a => a == ip)
 	}
 	for name in c.dns {
 		if name == h { return true }

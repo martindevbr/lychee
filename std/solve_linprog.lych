@@ -46,8 +46,8 @@ fn linprog(c []float, limits Limits) !Optimum {
 	shift := make([]float, n)
 	sign := make([]float, n, 1.0)
 	other := make([]int, n, -1)
-	rows := make([][]float, 0)
-	right := make([]float, 0)
+	rows := []
+	right := []
 	cols := n
 	for i, r in limits.a_ub {
 		if limits.b_ub[i] == 1.0 / 0.0 { continue }
@@ -77,7 +77,7 @@ fn linprog(c []float, limits Limits) !Optimum {
 		append(right, limits.b_eq[i])
 	}
 	m := len(rows)
-	lp := __SvLp{m: m, n: cols + less, a: make([]float, 0), basis: make([]int, m, -1)}
+	lp := __SvLp{m: m, n: cols + less, a: [], basis: make([]int, m, -1)}
 	w := lp.n + 1
 	lp.first = make([]float, m * w)
 	lp.cost = make([]float, w)
@@ -231,7 +231,7 @@ fn __sv_lp_fill(lp __SvLp, cost []float) ! {
 	}
 	if m > 0 && !simple { all = solve_mat(b, all) catch e { fail "linprog: the numbers of the limits are too different in size; choose units that bring them closer together" } }
 	lp.a = all.data
-	for v in cost { append(lp.a, v) }
+	append(lp.a, cost...)
 	lp.terms = map(cost, v => abs(v))
 	prices := make([]float, m)
 	for i, j in lp.basis {

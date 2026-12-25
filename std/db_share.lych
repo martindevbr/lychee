@@ -437,7 +437,7 @@ fn __db_refresh(db Db, s int) {
 	db.root = __ld(s + __DB_S_META)
 	db.npages = __ld(s + __DB_S_META + 8)
 	db.near = none
-	if len(db.idx) > 0 { db.idx = make(map[str][]str) }
+	if len(db.idx) > 0 { db.idx = {} }
 }
 
 // Drops page p from the caches.
@@ -454,13 +454,13 @@ fn __db_drop_page(db Db, p int) {
 }
 
 fn __db_forget(db Db) {
-	db.nodes = make([]?DbNode, 0)
+	db.nodes = []
 	db.loaded = 0
 	db.near = none
-	db.fblocks = make([][]byte, 0)
-	db.fpage = make([]int, 0)
-	db.fslot = make([]int, 0)
-	db.fref = make([]int, 0)
+	db.fblocks = []
+	db.fpage = []
+	db.fslot = []
+	db.fref = []
 	db.hand = 0
 }
 
@@ -481,7 +481,7 @@ fn __db_known(db Db) {
 }
 
 fn __db_all() []Db {
-	return __db_here or make([]Db, 0)
+	return __db_here or []
 }
 
 // Whether changes are in memory that no commit has written: those of an open transaction, or of a commit that
@@ -521,7 +521,7 @@ fn __db_settle(db Db) {
 	while db.main == none && __db_follow(db) { db.main = __db_main_of(db) }
 	db.req = 0
 	db.track = false
-	db.marks = make([]int, 0)
+	db.marks = []
 	db.most = __DB_FRAMES_COPY
 	db.seen = 0
 	db.turns = 0
@@ -562,13 +562,13 @@ fn __db_belong(db Db) {
 
 // The changes of a transaction that is over without having been written.
 fn __db_reset(db Db) {
-	db.dirty = make([]int, 0)
-	db.slots = make([]int, 0)
-	db.sums = make([]int, 0)
-	db.idx = make(map[str][]str)
-	db.pend = make([]str, 0)
-	db.seqs = make(map[str]int)
-	db.over = make(map[str]str)
+	db.dirty = []
+	db.slots = []
+	db.sums = []
+	db.idx = {}
+	db.pend = []
+	db.seqs = {}
+	db.over = {}
 	db.over_size = 0
 	db.near = none
 	db.base = 0

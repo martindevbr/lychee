@@ -61,7 +61,7 @@ fn rs_emit(s Sel, i Inst) {
 	i.depth = s.depth
 	append(s.out, i)
 	if i.op == LABEL || i.op == CALL {
-		if len(s.consts) > 0 { s.consts = make(map[int]int) }
+		if len(s.consts) > 0 { s.consts = {} }
 	}
 }
 
@@ -253,13 +253,13 @@ fn rs_words(s Sel, v int, cls int, out []int) {
 fn rs_call(s Sel, to int, reg int, args []int, d int, err int, place int) {
 	sig := Sig{val: RW_WIDE, err: true}
 	if to >= 0 { sig = s.sigs[to] }
-	words := make([]int, 0)
+	words := []
 	for k, a in args {
 		cls := RW_WIDE
 		if to >= 0 { cls = sig.params[k] }
 		rs_words(s, a, cls, words)
 	}
-	rets := make([]int, 0)
+	rets := []
 	lo := 0
 	hi := 0
 	if sig.val != RW_NONE {
@@ -380,7 +380,7 @@ fn rs_inst(s Sel, i ir.Inst) {
 
 fn rs_ret(s Sel, i ir.Inst) {
 	sig := s.sigs[s.me]
-	words := make([]int, 0)
+	words := []
 	if sig.val != RW_NONE {
 		v := 0
 		if i.x == 1 { v = i.a }
@@ -395,11 +395,11 @@ fn rs_ret(s Sel, i ir.Inst) {
 }
 
 fn rs_function(p back.Prog, r Prog, sigs []Sig, me int, f ir.Func, rf RrFunc) RvFunc {
-	s := Sel{p: p, r: r, sigs: sigs, f: f, rf: rf, me: me, out: [], nv: 32 + 2 * f.nv, labels: len(f.blocks), consts: make(map[int]int), traps: make(map[int]int), trap_list: []}
+	s := Sel{p: p, r: r, sigs: sigs, f: f, rf: rf, me: me, out: [], nv: 32 + 2 * f.nv, labels: len(f.blocks), consts: {}, traps: {}, trap_list: []}
 	rf.ranges.budget = 200000
 	// The parameters, each in the halves that the caller gives; the register may need more.
-	words := make([]int, 0)
-	fix := make([]Pair, 0)
+	words := []
+	fix := []
 	for k, v in f.params {
 		cls := sigs[me].params[k]
 		if cls == RW_NONE { continue }
@@ -448,13 +448,13 @@ fn rs_function(p back.Prog, r Prog, sigs []Sig, me int, f ir.Func, rf RrFunc) Rv
 
 // The shapes of all functions.
 fn rs_sigs(p back.Prog, r Prog) []Sig {
-	out := make([]Sig, 0)
+	out := []
 	for i, tf in p.cx.prog.funcs {
 		sig := Sig{params: [], val: RW_NONE, err: tf.fallible}
 		if f := r.funcs[i] {
 			if form := p.funcs[i] {
 				read := make([]bool, form.nv)
-				uses := make([]int, 0)
+				uses := []
 				gives := false
 				for b in form.blocks {
 					for k in b.insts {

@@ -196,7 +196,7 @@ fn emit(g native.Gen, f ir.Func, al back.Alloc, info native.Info) Emit {
 	a := native.asm()
 	a.start = len(g.out.code)
 	a.small = opt.unseen(f.name)
-	e := Emit{g: g, f: f, al: al, info: info, a: a, tails: make(map[int]int), traps: make(map[int]int)}
+	e := Emit{g: g, f: f, al: al, info: info, a: a, tails: {}, traps: {}}
 	// Frame: outgoing arguments at the bottom, then the stack slots of spilled values.
 	e.out_area = 8 * info.out_words
 	for r in back.callee_order() {
@@ -269,10 +269,7 @@ fn xe_stub(e Emit, s native.Stub) {
 	native.bind(a, s.entry)
 	if s.kind == native.XT_RELEASE {
 		if s.place != 0 { native.note_line(a, s.place) }
-		regs := make([]int, 0)
-		for r in back.caller_order() {
-			if (s.saved >> r) & 1 != 0 { append(regs, r) }
-		}
+		regs := filter(back.caller_order(), r => (s.saved >> r) & 1 != 0)
 		for r in regs { xm_push(a, r) }
 		mov(a, back.RA_RCX, s.reg)
 		odd := len(regs) % 2

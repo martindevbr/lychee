@@ -1,0 +1,25 @@
+// What `lychee replay` puts into a program that it repeats to answer a question (compiler/commands/
+// replay_spots.lych). The interpreter answers replay_wants and replay_found itself. In no other program.
+
+// What shows the value that is watched, in this thread.
+global __replay_shows ?fn() str
+
+// Whether question k is to be answered here and now.
+fn replay_wants(k int) bool {
+	return false
+}
+
+// The answer to question k.
+fn replay_found(k int, text str) { }
+
+// Before each statement of the program's own files, with its number.
+fn replay_line(id int) {
+	if !replay_wants(-1 - id) { return }
+	show := __replay_shows or return
+	replay_found(-1 - id, show())
+}
+
+// From here on the value that show gives is watched.
+fn replay_watch(show fn() str) {
+	__replay_shows = show
+}

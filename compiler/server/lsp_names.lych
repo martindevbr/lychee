@@ -178,7 +178,7 @@ fn visible(a Check, file int, at int) []check.Decl {
 			best = f.pos
 		}
 	}
-	out := make([]check.Decl, 0)
+	out := []
 	if func < 0 { return out }
 	for d in a.rec.decls {
 		if d.func != func || d.name == "_" || starts_with(d.name, "__") { continue }
@@ -258,7 +258,7 @@ fn local_type(a Check, file int, at int, name str) int {
 // The tokens that name the fields or variants inside the braces of the definition at `def`.
 fn ls_members(a Check, file int, def int) []syntax.Tok {
 	toks := ls_toks(a, file)
-	out := make([]syntax.Tok, 0)
+	out := []
 	start := _token(a, file, def)
 	if start < 0 { return out }
 	open := start
@@ -311,7 +311,7 @@ fn _literal_struct(a Check, file int, i int) str {
 // The keys written in the struct literal whose name is at `pos`.
 fn literal_keys(a Check, file int, pos int) []syntax.Tok {
 	toks := ls_toks(a, file)
-	out := make([]syntax.Tok, 0)
+	out := []
 	k := _token(a, file, pos)
 	if k < 0 || !_sym_at(toks, k + 1, "{") { return out }
 	close := syntax.matching(toks, k + 1)

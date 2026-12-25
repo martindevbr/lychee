@@ -189,7 +189,7 @@ fn stmt_text(pr Pr, k Sk) {
 				if a.is_else {
 					push(pr.buf, "else")
 				} else {
-					_pattern(pr, a.variant, a.binds)
+					_pattern(pr, a.variant, a.value, a.binds)
 					for x in a.also {
 						push(pr.buf, " |")
 						if x.broken {
@@ -197,7 +197,7 @@ fn stmt_text(pr Pr, k Sk) {
 							tabs(pr)
 							push(pr.buf, "\t")
 						} else { push(pr.buf, " ") }
-						_pattern(pr, x.variant, x.binds)
+						_pattern(pr, x.variant, x.value, x.binds)
 					}
 				}
 				push(pr.buf, " ")
@@ -231,8 +231,8 @@ fn stmt_text(pr Pr, k Sk) {
 }
 
 // A variant in an arm, with the names of its values.
-fn _pattern(pr Pr, variant str, binds []str) {
-	push(pr.buf, variant)
+fn _pattern(pr Pr, variant str, value ?Expr, binds []str) {
+	if v := value { expr_text(pr, v) } else { push(pr.buf, variant) }
 	if len(binds) > 0 { w(pr, "(${join(binds, ", ")})") }
 }
 
@@ -309,8 +309,7 @@ fn expr_text(pr Pr, e Expr) {
 			} else {
 				w(pr, c.name)
 				if len(c.targs) > 0 {
-					ts := make([]str, 0)
-					for a in c.targs { append(ts, type_text(a)) }
+					ts := map(c.targs, a => type_text(a))
 					w(pr, "[${join(ts, ", ")}]")
 				}
 				w(pr, "(")
@@ -339,8 +338,7 @@ fn expr_text(pr Pr, e Expr) {
 		ExStruct(name, fields, lay, targs) {
 			w(pr, name)
 			if len(targs) > 0 {
-				ts := make([]str, 0)
-				for a in targs { append(ts, type_text(a)) }
+				ts := map(targs, a => type_text(a))
 				w(pr, "[${join(ts, ", ")}]")
 			}
 			push(pr.buf, "{")
@@ -481,7 +479,7 @@ fn lay_rest(lay Items) Items {
 // A function literal: `fn(a int) int { }` when written with its types, otherwise the arrow
 // form, `x => x * 2` or `(a, b int) => { ... }`.
 fn lambda_text(pr Pr, lam Lambda) {
-	ps := make([]str, 0)
+	ps := []
 	for k, n in lam.names {
 		if t := lam.types[k] {
 			append(ps, "${n} ${type_text(t)}")

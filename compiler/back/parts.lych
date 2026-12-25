@@ -45,7 +45,7 @@ fn _runs(f ir.Func, set []bool) ir.Func {
 		b := f.blocks[k]
 		append(out.blocks, b)
 		// Registers that hold 0 because of that.
-		zeros := make([]int, 0)
+		zeros := []
 		for n in b.insts {
 			if n.op == ir.IR_LOADG && !set[n.x] {
 				append(zeros, n.d)
@@ -338,7 +338,7 @@ fn bp_guard(p Prog) bool {
 			return true
 		}
 		all := [call]
-		for i in insts { append(all, i) }
+		append(all, insts...)
 		f.blocks[0].insts = all
 	}
 	return false

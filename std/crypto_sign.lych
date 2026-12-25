@@ -186,7 +186,7 @@ fn ecdsa_public(curve str, key []byte) ![]byte {
 		v := make([]int, k)
 		__mont_mul(__wp(v), ap + i * k * 8, __wp(zi), c)
 		__mont_mul(__wp(v), __wp(v), __wp(one), c)
-		for x in __bn_bytes(v, k * 8) { append(out, x) }
+		append(out, __bn_bytes(v, k * 8)...)
 	}
 	return out
 }
@@ -238,7 +238,7 @@ fn ecdsa_sign(curve str, key []byte, digest []byte) ![]byte {
 	s := make([]int, k)
 	rr := __m_rr(qm)
 	while true {
-		t := make([]byte, 0)
+		t := []
 		while len(t) < size {
 			v = __hmac_by(hn, hk, v)
 			t = __cr_cat(t, v)

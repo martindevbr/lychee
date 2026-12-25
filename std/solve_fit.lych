@@ -41,7 +41,7 @@ fn curve_fit_grad[X](f fn(X, []float) float, xs []X, ys []float, p0 []float, df 
 		return out
 	}
 	slopes := (p []float, r []float, both bool) => {
-		j := make([][]float, 0)
+		j := []
 		for c in 0..n { append(j, make([]float, m)) }
 		for i, x in xs {
 			g := df(x, p)
@@ -94,7 +94,7 @@ fn __sv_fit(f fn([]float) []float, slopes fn([]float, []float, bool) [][]float, 
 		}
 		// What J and r say, in n rows: the damping needs no more, whatever m is.
 		// Those of the last turn serve for the errors, when they are the exact ones.
-		kept := make([][]float, 0)
+		kept := []
 		if near { kept = map(j, v => v[..]) }
 		down := vec_scale(r, -1.0)
 		small_j := __sv_triangle(j, down)
@@ -151,7 +151,7 @@ fn __sv_fit(f fn([]float) []float, slopes fn([]float, []float, bool) [][]float, 
 
 // The derivatives of f, a list for each parameter: from both sides, or from r = f(p) and one.
 fn __sv_slopes(f fn([]float) []float, p []float, r []float, p0 []float, both bool) [][]float {
-	out := make([][]float, 0)
+	out := []
 	for c in 0..len(p) {
 		h := max(abs(p[c]), 1e-3 * abs(p0[c]))
 		if h == 0.0 { h = 1.0 }

@@ -11,7 +11,7 @@ fn user(l Loader, f int) bool {
 
 fn note_def(files_of map[str][]int, n str, f int) {
 	w := check.written(n)
-	if !has(files_of, w) { files_of[w] = make([]int, 0) }
+	if !has(files_of, w) { files_of[w] = [] }
 	if !contains(files_of[w], f) { append(files_of[w], f) }
 }
 
@@ -20,8 +20,8 @@ fn note_def(files_of map[str][]int, n str, f int) {
 // has the name of one of the library, whose code keeps using its own.
 fn rename(l Loader, files_of map[str][]int, n str, f int) str {
 	if has(l.library, n) { return "${n}@${number(l, f)}" }
-	// Without a file, `embed` and `error_of` are the calls that the compiler answers.
-	if n == "embed" || n == "error_of" || (f != l.main_file && (len(files_of[check.written(n)]) > 1 || check.is_foreign(n))) { return "${n}@${number(l, f)}" }
+	// Without a file, these are the calls that the compiler answers.
+	if check.answered(n) || (f != l.main_file && len(files_of[check.written(n)]) > 1) { return "${n}@${number(l, f)}" }
 	return n
 }
 
@@ -45,12 +45,12 @@ fn own_add(l Loader, own []Own, n str, f int) {
 	append(o.ns, n)
 	o.has[w] = true
 	homes := l.prog.homes
-	if !has(homes, w) { homes[w] = make([]check.Home, 0) }
+	if !has(homes, w) { homes[w] = [] }
 	append(homes[w], check.Home{file: f, name: n})
 }
 
 fn put(m map[str][]str, w str, n str) bool {
-	if !has(m, w) { m[w] = make([]str, 0) }
+	if !has(m, w) { m[w] = [] }
 	if contains(m[w], n) { return false }
 	append(m[w], n)
 	return true
@@ -61,12 +61,12 @@ fn put(m map[str][]str, w str, n str) bool {
 fn finish(l Loader) {
 	prog := l.prog
 	nfiles := len(prog.files)
-	while len(l.links) < nfiles { append(l.links, make([]check.Link, 0)) }
+	while len(l.links) < nfiles { append(l.links, []) }
 	// A module of the library that was imported after a file with a function of the same name.
 	for f in prog.funcs {
 		if !f.is_test && user(l, f.file) && has(l.core, f.name) { f.name = "${f.name}'" }
 	}
-	l.library = make(map[str]bool)
+	l.library = {}
 	for s in prog.structs { if !user(l, s.file) { l.library[s.name] = true } }
 	for e in prog.enums {
 		if user(l, e.file) { continue }
@@ -74,7 +74,7 @@ fn finish(l Loader) {
 		l.library[e.name] = true
 	}
 	for i, n in prog.const_names { if !user(l, prog.const_files[i]) { l.library[n] = true } }
-	files_of := make(map[str][]int)
+	files_of := {}
 	for f in prog.funcs {
 		if !f.is_test && user(l, f.file) { note_def(files_of, f.name, f.file) }
 	}
@@ -90,8 +90,8 @@ fn finish(l Loader) {
 	for i, n in prog.const_names {
 		if user(l, prog.const_files[i]) { note_def(files_of, n, prog.const_files[i]) }
 	}
-	own := make([]Own, 0)
-	for k in 0..nfiles { append(own, Own{ws: make([]str, 0), ns: make([]str, 0), has: make(map[str]bool)}) }
+	own := []
+	for k in 0..nfiles { append(own, Own{ws: [], ns: [], has: {}}) }
 	for f in prog.funcs {
 		if f.is_test || !user(l, f.file) { continue }
 		f.name = rename(l, files_of, f.name, f.file)
@@ -128,7 +128,7 @@ fn finish(l Loader) {
 	for w, fs in files_of {
 		if len(fs) > 1 && !starts_with(w, "_") && len(filter(fs, f => check.package(prog, f) < 0)) > 1 { clash = true }
 	}
-	for f in 0..nfiles { append(prog.scopes, check.Scope{user: user(l, f), names: make(map[str][]str), aliases: make(map[str]int), links: l.links[f]}) }
+	for f in 0..nfiles { append(prog.scopes, check.Scope{user: user(l, f), names: {}, aliases: {}, links: l.links[f]}) }
 	for sc in prog.scopes {
 		for lk in sc.links {
 			if lk.alias != "" { sc.aliases[lk.alias] = lk.file }
@@ -190,7 +190,7 @@ fn mixed(l Loader) bool {
 }
 
 fn public_names(p check.Package, own []Own) map[str][]str {
-	m := make(map[str][]str)
+	m := {}
 	for f in p.files {
 		for i, w in own[f].ws {
 			if !starts_with(w, "_") { put(m, w, own[f].ns[i]) }
@@ -205,7 +205,7 @@ fn package_names(l Loader, own []Own) {
 	prog := l.prog
 	for k, p in prog.packages {
 		public := public_names(p, own)
-		inside := make(map[str][]str)
+		inside := {}
 		for f in p.files {
 			for i, w in own[f].ws { put(inside, w, own[f].ns[i]) }
 		}
@@ -216,7 +216,7 @@ fn package_names(l Loader, own []Own) {
 				sc.names = inside
 				continue
 			}
-			names := make(map[str][]str)
+			names := {}
 			for w, ns in sc.names { names[w] = ns }
 			for w, ns in inside { names[w] = ns }
 			sc.names = names
@@ -245,7 +245,7 @@ fn by_reach(l Loader, own []Own) {
 		reach(l, f, seen)
 		key := str(seen)
 		if !has(shared, key) {
-			m := make(map[str][]str)
+			m := {}
 			for g in 0..nfiles {
 				if !seen[g] { continue }
 				for k, w in own[g].ws {
@@ -280,7 +280,7 @@ fn by_growth(l Loader, own []Own) {
 			append(exports, public[k])
 			continue
 		}
-		m := make(map[str][]str)
+		m := {}
 		for k, w in own[f].ws {
 			if !starts_with(w, "_") { put(m, w, own[f].ns[k]) }
 		}
@@ -293,8 +293,8 @@ fn by_growth(l Loader, own []Own) {
 			for lk in l.links[f] {
 				g := lk.file
 				if lk.alias != "" || g == f || !user(l, g) { continue }
-				ws := make([]str, 0)
-				ns := make([]str, 0)
+				ws := []
+				ns := []
 				eg := exports[g]
 				for w, vs in eg {
 					for n in vs {
@@ -320,7 +320,7 @@ fn by_growth(l Loader, own []Own) {
 			el := exports[lk.file]
 			for w, vs in el {
 				if has(own[f].has, w) { continue }
-				if !has(sc.names, w) { sc.names[w] = make([]str, 0) }
+				if !has(sc.names, w) { sc.names[w] = [] }
 				for n in vs {
 					if !contains(sc.names[w], n) { append(sc.names[w], n) }
 				}

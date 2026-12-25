@@ -7,12 +7,12 @@
 const __BN = 1000000000
 
 fn __dec_of(n int) []int {
-	out := make([]int, 0)
+	out := []
 	append(out, n % __BN)
-	n = n / __BN
+	n /= __BN
 	while n > 0 {
 		append(out, n % __BN)
-		n = n / __BN
+		n /= __BN
 	}
 	return out
 }
@@ -31,7 +31,7 @@ fn __dec_mul(a []int, k int) {
 	}
 	while carry > 0 {
 		append(a, carry % __BN)
-		carry = carry / __BN
+		carry /= __BN
 	}
 }
 
@@ -111,7 +111,7 @@ fn __dec_cmp_sum(a []int, b []int, c []int) int {
 }
 
 fn __dec_add(a []int, b []int) []int {
-	out := make([]int, 0)
+	out := []
 	carry := 0
 	i := 0
 	while i < len(a) || i < len(b) || carry > 0 {
@@ -324,14 +324,14 @@ fn __float_near(f int, e int, digits []byte) int {
 				m := n / step
 				if up < down { m += 1 }
 				while m % 10 == 0 {
-					m = m / 10
+					m /= 10
 					cut += 1
 				}
 				text := __itoa(m)
 				__pushs(digits, text)
 				return 1000 + len(text) + cut - exp
 			}
-			step = step / 10
+			step /= 10
 			cut -= 1
 		}
 		return 0

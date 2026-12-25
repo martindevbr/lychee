@@ -49,7 +49,7 @@ fn crlf(src str) bool {
 
 // The structs and enums that are on one line, by node id.
 fn fm_flat(p syntax.Parsed, src str, name str) map[int]bool {
-	at := make(map[int]int)
+	at := {}
 	for it in p.unit.items {
 		match it.k {
 			ItStruct(_, _, ms, _) {
@@ -61,7 +61,7 @@ fn fm_flat(p syntax.Parsed, src str, name str) map[int]bool {
 			else { }
 		}
 	}
-	flat := make(map[int]bool)
+	flat := {}
 	last := 0
 	toks := syntax.px_lex(src, name).toks
 	for k, t in toks {
@@ -96,7 +96,7 @@ fn format(src str, name str) Text {
 }
 
 // The .lych files at a path: the file itself, or those of a directory and the ones inside it,
-// without those whose name starts with a dot.
+// without those whose name starts with a dot and without `target`, where programs are built.
 fn fm_files(path str, depth int, out []str) ! {
 	if !is_dir(path) {
 		append(out, path)
@@ -109,6 +109,7 @@ fn fm_files(path str, depth int, out []str) ! {
 		if starts_with(n, ".") { continue }
 		p := n
 		if path != "." { p = paths.px_join(path, n) }
+		if n == "target" && is_dir(p) { continue }
 		if is_dir(p) { fm_files(p, depth + 1, out)? } else if ends_with(n, ".lych") { append(out, p) }
 	}
 }
@@ -185,7 +186,7 @@ fn fm_command(words []str, json bool) int {
 		return 0
 	}
 	if len(paths) == 0 { paths = ["."] }
-	files := make([]str, 0)
+	files := []
 	for p in paths {
 		fm_files(p, 0, files) catch e {
 			print_err("lychee: ${e}\n")

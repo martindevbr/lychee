@@ -14,6 +14,9 @@ global __gso int
 // it fails (std/db_share): it gets the number of that recover point.
 global __gtry int
 global __gundo int
+// 0, or a function value of the library that gives up what this thread keeps only to be fast (std/regex): asked for
+// by a server at rest.
+global __gspare int
 // For std/db_request, which may run the handler of a request a second time: 0 outside of a request, 1 when
 // the request has done nothing that others could see, 2 when it has; 3 when it shares its commit with others
 // and has to run alone before it does; 4 when it has to start again, and 5 when it would have to but cannot.
@@ -211,7 +214,7 @@ const __TR_VALUE = 72057594037927935
 // Reads numbers one after the other: at[0] is the address of the next one.
 fn __tr_next(at []int) int {
 	r := __tr_num(at[0])
-	at[0] = at[0] + (r >> 56)
+	at[0] += r >> 56
 	return r & __TR_VALUE
 }
 
@@ -328,7 +331,7 @@ fn __tr_more(out []byte, n int, what str) {
 fn __trace(sp int, pc int, fault bool) str {
 	t := __trace_table()
 	base := __code_start()
-	out := make([]byte, 0)
+	out := []
 	last := ""
 	same := 0
 	shown := 0

@@ -20,7 +20,7 @@ fn __proc_stat(id str) []str {
 	path := "/proc/${id}/stat"
 	fd := __syscall(2, __buf(__addr(path)), 524288, 0, 0, 0, 0)
 	if fd < 0 { return [] }
-	buf := make([]byte, 0)
+	buf := []
 	while __read_into(fd, buf, 1024) > 0 { }
 	__os_close(fd)
 	// The name is in parentheses and may have some itself.
@@ -47,8 +47,8 @@ fn __os_proc_born(id int) int {
 // The processes that come from the one with this id, and it as the first, each with the bytes of memory it
 // uses and the processor time in ms of it and of those of its children that were waited for.
 fn __proc_tree(root int) [][]int {
-	all := make([][]int, 0)
-	parents := make([]int, 0)
+	all := []
+	parents := []
 	for name in (__os_dir("/proc") or []) {
 		if name[0] < '0' || name[0] > '9' { continue }
 		f := __proc_stat(name)
@@ -58,8 +58,8 @@ fn __proc_tree(root int) [][]int {
 		append(all, [parse_int(name) or 0, __stat_number(f, 21) * __page_size(), cpu * 10])
 		append(parents, __stat_number(f, 1))
 	}
-	out := make([][]int, 0)
-	inside := make(map[int]bool)
+	out := []
+	inside := {}
 	for p in all {
 		if p[0] == root {
 			append(out, p)
@@ -110,7 +110,7 @@ fn __above_two(fd int) int {
 }
 
 fn __copy_texts(xs []str) []str {
-	out := make([]str, 0)
+	out := []
 	for x in xs { append(out, str(bytes(x))) }
 	return out
 }

@@ -72,18 +72,18 @@ fn __log_table() int {
 // The entry of a series, made when it is new; 0 when there are too many. `labels` is JSON.
 fn __log_entry(kind str, name str, labels str) int {
 	given := "${kind}${name}\n${labels}"
-	known := __log_known or make(map[str]int)
+	known := __log_known or {}
 	if has(known, given) { return known[given] }
-	text := make([]byte, 0)
+	text := []
 	suffix := "_total"
 	if kind == "t" { suffix = "_seconds" }
 	__log_name(text, name, true)
 	if !ends_with(name, suffix) { push(text, suffix) }
 	size := len(text)
 	// Two names can become one, and `le` belongs to the limits of a time.
-	pairs := make(map[str]str)
+	pairs := {}
 	for k, v in __log_pairs(labels) {
-		b := make([]byte, 0)
+		b := []
 		__log_name(b, k, false)
 		label := str(b)
 		if label == "le" { label = "le_" }
@@ -108,7 +108,7 @@ fn __log_entry(kind str, name str, labels str) int {
 // The fields of a JSON object as texts. A label has one value, so one that is a list or an
 // object is its JSON.
 fn __log_pairs(s str) map[str]str {
-	out := make(map[str]str)
+	out := {}
 	if s == "\"\"" { return out }
 	if s[0] != '{' { __trap("log_count and log_time take a map, a struct or \"\" as labels", "std/log") }
 	r := JsonReader{text: s, at: 1}
@@ -194,8 +194,8 @@ fn __log_label(out []byte, v str) {
 // Serve it at /metrics, where only the machine that collects it can read it.
 fn log_metrics() str {
 	table := __log_table()
-	rows := make([]str, 0)
-	at := make(map[str]int)
+	rows := []
+	at := {}
 	for i in 0..__LOG_LISTS {
 		e := __ld(table + i * 8)
 		while e != 0 {
@@ -208,7 +208,7 @@ fn log_metrics() str {
 		}
 	}
 	sort_strs(rows)
-	out := make([]byte, 0)
+	out := []
 	last := ""
 	for key in rows {
 		e := at[key]
@@ -304,7 +304,16 @@ fn __log_server(out []byte) {
 		if len(pages) > 1 { push(out, "# TYPE process_resident_memory_bytes gauge\nprocess_resident_memory_bytes ${(parse_int(pages[1]) or 0) * 4096}\n") }
 	}
 	p := __proc_block()
+	// The lock of the servers (std/http_open): one that ends takes its block out under it, before the block goes.
+	__os_lock(p + 3272)
 	ctl := __ld(p + 2360)
+	open := 0
+	threads := 0
+	if ctl != 0 {
+		open = __ld(ctl + 8)
+		threads = __ld(ctl)
+	}
+	__os_unlock(p + 3272)
 	if ctl == 0 { return }
 	if __ld(p + 2352) == 0 {
 		made := __salloc(24 + __LOG_PATHS * 128)
@@ -314,12 +323,12 @@ fn __log_server(out []byte) {
 		__set_shared(p + 2312, __ld(__addr(watch)))
 	}
 	t := __ld(p + 2352)
-	push(out, "# TYPE http_connections gauge\nhttp_connections ${__ld(ctl + 8)}\n# TYPE http_threads gauge\nhttp_threads ${__ld(ctl)}\n# TYPE http_objects gauge\nhttp_objects ${__ld(t + 8)}\n")
-	rows := make([]str, 0)
+	push(out, "# TYPE http_connections gauge\nhttp_connections ${open}\n# TYPE http_threads gauge\nhttp_threads ${threads}\n# TYPE http_objects gauge\nhttp_objects ${__ld(t + 8)}\n")
+	rows := []
 	for k in 0..__LOG_PATHS {
 		n := __ld(t + 24 + k * 128)
 		if n == 0 { continue }
-		path := make([]byte, 0)
+		path := []
 		__log_label(path, __str_at(t + 40 + k * 128, __ld(t + 32 + k * 128)))
 		if k == 0 { push(path, "other") }
 		append(rows, "http_left_objects_total{path=\"${str(path)}\"} ${n}\n")

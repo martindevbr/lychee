@@ -38,7 +38,7 @@ fn xr_new(image []byte, data_base int, code_base int, start int, ram int) XrMach
 	}
 	bytes := image[..]
 	for _ in 0..4 { append(bytes, 0) }
-	return XrMachine{m: m, base: code_base, code: make([]?XdInst, len(image)), bytes: bytes, other: make(map[int]int), watch: [0, 0], ctrl: [0, 0]}
+	return XrMachine{m: m, base: code_base, code: make([]?XdInst, len(image)), bytes: bytes, other: {}, watch: [0, 0], ctrl: [0, 0]}
 }
 
 fn xr_exception(r XrMachine, cause int, addr int) {
@@ -126,7 +126,7 @@ fn xr_store(r XrMachine, i XdInst) {
 			_store_bits(m, k + 1, v >> (32 - shift), 0xFFFFFFFF >> (32 - shift))
 		}
 		if addr > m.top { m.top = addr }
-		if m.x[1] < m.low_sp { m.low_sp = m.x[1] }
+		rm_stack(m, m.x[1], addr)
 	} else if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 && shift == 0 && i.op == XD_S32I {
 		_device_write(m, addr, v)
 	} else {

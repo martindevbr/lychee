@@ -72,15 +72,15 @@ test "lookup" {
 ## Where it differs
 
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`, also of a list), multiple return values, or `a, b = b, a`.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except one that is a struct or an enum. `{"a": 1, "b": 2}` is a map. `xs := []` and `m := {}` get their type from the first use (`append(xs, v)`, `m[k] = v`); if it shows none: `make([]T, 0)`, `make(map[str]int)`. There is no `+` on lists and no step in `for`.
+- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except an enum, a function, a channel, or a struct with one. `{"a": 1, "b": 2}` is a map. `xs := []` and `m := {}` get their type from the first use (`append(xs, v)`, `m[k] = v`); if it shows none: `make([]T, 0)`, `make(map[str]int)`. There is no `+` on lists and no step in `for`.
 - Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, cycles of references too.
 - `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
 - Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value (`"\${"` is the plain characters), and `+` joins text with anything.
 - `==` compares any two values of the same type by content. `/` on int rounds toward zero. An int goes where a float is expected; back with `int(x)`, `floor(x)`, `ceil(x)`, `round(x)`.
 - A missing key in `m[k]` (none where a `?T` is expected), an index or slice out of range (`xs[-1]` too), division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
 - Functions are values: `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`; the type is `fn(int) int`. A literal copies the outer variables it uses; to change shared state, use a struct or a list.
-- Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(w) | Rect(w, _) { } else { } }`, for enums only.
-- Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. Types are inferred; write them where nothing tells them: `Stack[int]{}`.
+- Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(w) | Rect(w, _) { } else { } }`; also on int, byte and str: `match w { "a" | "b" { } else { } }`.
+- Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. Types are inferred; write them where nothing tells them: `Stack[int]{}`. Names may share a type: `fn f(a, b int)`, `struct P { x, y int }`.
 
 ## Errors and optionals
 
@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `oauth`, `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `ui` (browser), `threads` (threads, channels, `select`, child processes, signals), `proc` (background programs, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `oauth`, `ws`, `ui` (pages in the browser without JavaScript), `wire` (functions of another program), `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `mail`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -427,6 +427,8 @@ http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one r
 
 HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`; before it `if web_limit(c, "login", 10, 600) { return web_text(c, 429, "wait") }`: 10 per client address in 600 seconds. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.
 
+Tests, without a server: `ann := guest(handle, app, w)`, `guest_post(ann, "/login", {"name": "ann"}).body` sends the token, keeps cookies and follows redirects; also `guest_get(ann, path)`, `guest_files(ann, path, form, {"photo": Upload{...}})`; `guest_send(ann, Request{...})` adds only the cookies, for the 403.
+
 Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 
 ### std/ui
@@ -463,7 +465,7 @@ fn main() {
 }
 ```
 
-The text stands in the call of `html`, with every tag closed; values are escaped. `oninput=${v => { s.q = v }}` gets the value of the field, `onkeydown` a name such as `"Enter"`. `given(opt, x => html("..."))` for optionals, `raw_html(s)` for trusted HTML. `every(ms, f)`, `after(ms, f)`, `stop(id)`; `place_now()`, `go("/x")` for the address behind `#`; `js_call("app.toast", [text])`, `js_ask(name, args, r => ...)` for a promise, `js_give("app.open", id => { ...; return "" })`. Tests: `html_text(view(s))`.
+The text stands in the call of `html`, with every tag closed; values are escaped. `oninput=${v => { s.q = v }}` gets the value of the field, `onkeydown` a name such as `"Enter"`. `given(opt, x => html("..."))` for optionals, `raw_html(s)` for trusted HTML. `every(ms, f)`, `after(ms, f)`, `stop(id)`; `place_now()`, `set_place("/x")` for the address behind `#`; `js_call("app.toast", [text])`, `js_ask(name, args, r => ...)` for a promise, `js_give("app.open", id => { ...; return "" })`. Tests: `html_text(view(s))`.
 
 ### std/oauth
 
@@ -472,6 +474,30 @@ The text stands in the call of `html`, with every tag closed; values are escaped
 ### std/ws
 
 `import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_connect("wss://...")?` is a client. `ws_messages(ws)` is a channel of messages for `select`. `Response{status: 200, file: path}` sends a file of any size.
+
+### std/wire
+
+Functions of another program (server, page, chip) called like one's own. Both import the struct:
+
+```
+import "std/wire"
+struct Api {
+	open fn(str) !Opened
+	tail fn(str, fn(Line) !) !      // stream to the caller: out(x)?
+	shell fn(chan str) !int         // from the caller; he closes it
+	more ?fn() !                    // may be left out
+}
+wire_serve(8080, Api{open: open, tail: tail, shell: shell})?   // or return wire_accept(req, api); chip: wire_answer(api)?
+w := wire_connect("ws://127.0.0.1:8080/")?   // wss://; one per thread
+api := wire_use[Api](w)?
+api.open("a.txt")?.text
+api.tail("a.log", x => println(x))?   // failing in it ends the stream
+w.limit = 5000  // ms per call
+```
+
+`wire_max_conn(bytes)`, `wire_max_all(bytes)` before the server: what calls under way may hold (128, 256 MB). Encrypt with `http_tls`.
+
+`lychee wire release api.lych 1.0` keeps the types; later builds report E054 where old programs would not fit. `LYCHEE_WIRE=file` records, `lychee wire read file` shows.
 
 ### std/log
 

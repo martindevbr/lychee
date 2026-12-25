@@ -43,7 +43,7 @@ test "a loop has a copy for each state of a flag" {
 	m := _scanner(0)
 	long := make([]ir.Inst, 0)
 	for _ in 0..200 { append(long, ot_bin(ir.IB_ADDO, 8, ot_reg(8), 1)) }
-	for i in m.blocks[1].insts { append(long, i) }
+	append(long, m.blocks[1].insts...)
 	m.blocks[1].insts = long
 	assert !opt.states(m, opt.Paths{})
 }
@@ -142,7 +142,7 @@ test "four turns of a short loop at a time" {
 	step := body[at]
 	remove(body, at)
 	c.blocks[2].insts = [step]
-	for i in body { append(c.blocks[2].insts, i) }
+	append(c.blocks[2].insts, body...)
 	assert opt.unroll(c)
 	late := filter(c.blocks, b => len(b.insts) > 2 * turn)[0]
 	assert map(filter(late.insts, i => i.op == ir.IR_LOAD && i.b == ot_reg(3)), i => i.y) == [8, 16, 24, 32]

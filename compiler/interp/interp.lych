@@ -41,6 +41,12 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 	im.types_end = len(data)
 	st := cx.statics
 	for id in 0..len(st.kinds) {
+		if st.kinds[id] == lower.LS_ITEMS {
+			// It has a greater number than its object.
+			append(im.from, im.from[st.nums[id]] + 24)
+			append(im.to, 0)
+			continue
+		}
 		while len(data) % 8 != 0 { append(data, 0) }
 		_word(data, 0)
 		if st.kinds[id] == lower.LS_LIST {
@@ -80,7 +86,7 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 	im.args = len(data)
 	at := BASE + len(data) + 8 * (len(args) + len(vars) + 5)
 	_word(data, len(args))
-	texts := make([]byte, 0)
+	texts := []
 	for list in [args, vars] {
 		for s in list {
 			_word(data, at + len(texts))
@@ -104,7 +110,20 @@ fn _image(cx lower.Cx, args []str, vars []str) Image {
 // shell command that runs the same program in it.
 fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	check := again != ""
-	natives := map(cx.prog.funcs, f => native_of(f.name, check))
+	words := ["main"]
+	append(words, args...)
+	vars := []
+	if check { vars = environment() }
+	vm := machine(cx, lowered, map(cx.prog.funcs, f => native_of(f.name, check)), words, vars, check)
+	vm.host.again = again
+	_schedule(vm)
+	vm_host_end(vm)
+	for b in [vm.mem, vm.shadow.map, vm.shadow.table] { host_end(b) }
+	return vm.exit
+}
+
+// A program in memory, at its start: its arguments, with its name, and its environment.
+fn machine(cx lower.Cx, lowered []?ir.Func, natives []int, words []str, vars []str, check bool) Vm {
 	for i in 0..len(lowered) {
 		if natives[i] != 0 { lowered[i] = none }
 	}
@@ -113,22 +132,18 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	if main >= 0 && !has(cx.statics.funcs, main) { opt.exit_releases(lowered, cx.index["__entry"], main) }
 	copies := opt.copies(true)
 	opt.run_noted(lowered, opt.opts(env("LYCHEE_OPT") or ""), copies)
-	words := ["main"]
-	for a in args { append(words, a) }
-	vars := make([]str, 0)
-	if check { vars = environment() }
 	im := _image(cx, words, vars)
 	size := 4194304
 	while size < len(im.data) { size = size * 2 }
 	most := MAX_MEM
 	if check { most = MAX_MEM_CHECK }
 	vm := Vm{
-		cx: cx, copies: copies, funcs: lowered, natives: natives, code: make([]int, 0), starts: make([]int, 0),
-		statics: map(im.from, x => BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: make([]Thread, 0), next_tid: 2,
+		cx: cx, copies: copies, funcs: lowered, natives: natives, code: [], starts: [],
+		statics: map(im.from, x => BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: [], next_tid: 2,
 		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: BASE + im.stop_word,
 		nglobals: len(cx.prog.global_names), live_count: max(lower.xm_global(cx.prog, "__live"), 0), free_lists: max(lower.xm_global(cx.prog, "__free_lists"), 0),
-		free_at: make([]int, 0), free_size: make([]int, 0), files: files(), check: check, shadow: new(0),
-		host: Host{again: again, limits: make(map[str]int)}, secrets: Secrets{args: [], insts: make([]ir.Inst, 0), at: make([]int, 0)},
+		free_at: [], free_size: [], files: files(), check: check, shadow: new(0),
+		host: Host{limits: {}}, secrets: Secrets{args: [], insts: [], at: []},
 	}
 	mem_copy(vm.mem, 0, im.data, 0, len(im.data))
 	for _ in lowered { append(vm.starts, -1) }
@@ -136,10 +151,7 @@ fn vm_run(cx lower.Cx, lowered []?ir.Func, args []str, again str) int {
 	vm.started = clock(vm, 1)
 	append(vm.threads, thread(BASE, 0))
 	call(vm, cx.index["__entry"], [], -1, -1, 0)
-	_schedule(vm)
-	vm_host_end(vm)
-	for b in [vm.mem, vm.shadow.map, vm.shadow.table] { host_end(b) }
-	return vm.exit
+	return vm
 }
 
 // What of the image may be written, and what only read.
@@ -151,6 +163,8 @@ fn _protect(vm Vm, im Image, size int) {
 	vs_mark(s, 0, im.types, VS_RW)
 	vs_mark(s, im.types, im.types_end - im.types, VS_RO)
 	for k, from in im.from {
+		// What an object holds is marked with it.
+		if im.to[k] == 0 { continue }
 		vs_head(s, from)
 		vs_mark(s, from, im.to[k] - from, VS_RO)
 	}

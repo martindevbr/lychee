@@ -46,7 +46,7 @@ fn states(f ir.Func, paths Paths) bool {
 	if !_has_flag(f) { return false }
 	changed := false
 	room := _GROWTH
-	tried := make([]int, 0)
+	tried := []
 	while true {
 		ls := loops_on(f, paths) or return changed
 		some := false
@@ -92,7 +92,7 @@ fn _unread_after(f ir.Func, blk ir.Block, k int, v int) bool {
 		if reads(i, ir.reg(v)) { return false }
 		if i.d == v || ir.err(i) == v { return true }
 	}
-	ways := make([]int, 0)
+	ways := []
 	ir.succs(op_last(blk), ways)
 	return all(ways, b => _unread(f, b, v))
 }
@@ -125,7 +125,7 @@ fn _tests_value(i ir.Inst) bool {
 
 // The registers that a loop writes constants to and compares with constants.
 fn _flags(f ir.Func, l Loop, tried []int) []int {
-	out := make([]int, 0)
+	out := []
 	size := 0
 	for b, blk in f.blocks {
 		if !l.inside[b] { continue }
@@ -273,7 +273,7 @@ fn _split(f ir.Func, l Loop, preds [][]int, v int, room int) int {
 	if !g.asked[l.head] { return -1 }
 	// What is reached: places are states and blocks, as in _next.
 	reached := make([]bool, n * (_VALUES + 1))
-	work := make([]int, 0)
+	work := []
 	// The first way in is followed first: blocks that states share stand with the state that came to them first.
 	ways := preds[l.head]
 	for k in 0..len(ways) {
@@ -317,7 +317,7 @@ fn _split(f ir.Func, l Loop, preds [][]int, v int, room int) int {
 	// that all of them share.
 	first := 0
 	while !l.inside[first] { first += 1 }
-	order := make([]int, 0)
+	order := []
 	for b in 0..first { append(order, b) }
 	to := make([]int, len(reached), -1)
 	for at in n..len(reached) {

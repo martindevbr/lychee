@@ -9,7 +9,7 @@ fn block(p Parser) !Block {
 	open := next(p).line
 	saved := p.no_struct
 	p.no_struct = false
-	b := Block{stmts: make([]Stmt, 0), inline: true, open: "", tail: p.no_lines}
+	b := Block{stmts: [], inline: true, open: "", tail: p.no_lines}
 	if len(p.pending) > 0 && !own_line(p.pending[0]) {
 		b.open = p.pending[0].text
 		remove(p.pending, 0)
@@ -140,7 +140,7 @@ fn stmt_kind(p Parser) !Sk {
 	if is_ident(p, "elif") || is_ident(p, "elsif") { fail px_fail(p, "unknown keyword", "write `else if`") }
 	if is_ident(p, "switch") {
 		n := peek_at(p, 1)
-		if !(n.sym == '=' || tok_is_sym(n, ":=") || n.sym == '(') { fail px_fail(p, "there is no switch", "use `match value { Variant { } else { } }` for enums, or `if / else if` for other types") }
+		if !(n.sym == '=' || tok_is_sym(n, ":=") || n.sym == '(') { fail px_fail(p, "there is no switch", "write `match value { A | B { ... } else { ... } }`, for enums, numbers and texts") }
 	}
 	if is_kw(p, "else") { fail px_fail(p, "`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block") }
 	if at_sym(p, '{') { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
@@ -216,10 +216,44 @@ fn px_if(p Parser) !Sk {
 }
 
 // `csv.Add(x)`: the variant of an enum of a file imported with `as`, kept as written.
-fn _variant(p Parser) !str {
+fn _variant(p Parser, value Value) !str {
+	t := tok(p)
+	if t.kind != TK_IDENT { return _literal(p, value)? }
 	variant := ident(p)?
-	if eat_at(p, '.') { variant = "${variant}.${ident(p)?}" }
+	dot := tok(p)
+	if eat_at(p, '.') {
+		name := ident(p)?
+		value.e = node(p, dot, ExField(node(p, t, ExIdent(variant)), name))
+		return "${variant}.${name}"
+	}
 	return variant
+}
+
+// The value of an arm, when it is written as one.
+struct Value {
+	e ?Expr
+}
+
+fn _is_literal(t Tok) bool {
+	return t.kind == TK_INT || t.kind == TK_CHAR || t.kind == TK_STR || t.kind == TK_FLOAT
+}
+
+// A number, a text or `true` as an arm; the text of it for a message.
+fn _literal(p Parser, value Value) !str {
+	t := tok(p)
+	n := peek_at(p, 1)
+	minus := at_sym(p, '-') && (n.kind == TK_INT || n.kind == TK_FLOAT)
+	name := t.text
+	if minus { name = "-${n.text}" }
+	word := t.kind == TK_KW && (t.text == "true" || t.text == "false" || t.text == "none")
+	if !(minus || word || _is_literal(t)) { fail px_fail(p, "expected an arm, found ${px_describe(t)}", "arms are `Variant(x) { ... }`, `1 | 2 { ... }`, `\"text\" { ... }` and `else { ... }`") }
+	if t.kind == TK_STR {
+		if any(tok_parts(t), x => x.code) { fail px_fail(p, "the text of an arm is fixed", "compare a text made at run time with `if x == \"...\" { ... }`") }
+		name = "\"...\""
+	}
+	value.e = unary(p)?
+	if is_sym(p, "..") { fail px_fail(p, "an arm is a value, not a range", "write each value, `1 | 2 | 3 { ... }`, or `if x >= 1 && x < 4 { ... }`") }
+	return name
 }
 
 // The names for the values of a variant, if there are any.
@@ -237,7 +271,7 @@ fn px_match(p Parser) !Sk {
 	subject := px_cond(p)?
 	expect_sym(p, "{")?
 	arms := make([]Arm, 0)
-	tail := make([]str, 0)
+	tail := []
 	while true {
 		skip_members(p)
 		if at_sym(p, '}') {
@@ -255,11 +289,13 @@ fn px_match(p Parser) !Sk {
 			append(arms, Arm{id: id(p, t), is_else: true, variant: "", binds: [], body: body, lead: lead, trail: take_trail(p)})
 			continue
 		}
+		if is_ident(p, "case") && _is_literal(peek_at(p, 1)) { fail px_fail(p, "an arm has no `case`", "write `1 | 2 { ... }`, without `case` and `:`; the catch-all arm is `else { ... }`") }
 		if is_ident(p, "case") || is_ident(p, "_") { fail px_fail(p, "arms are written `Variant(x) { ... }`", "remove `case`; the catch-all arm is `else { ... }`") }
-		variant := _variant(p)?
-		binds := make([]str, 0)
+		value := Value{}
+		variant := _variant(p, value)?
+		binds := []
 		_binds(p, binds, none)?
-		also := make([]Alt, 0)
+		also := []
 		// `A | B { }`; a comma in its place is read too.
 		while true {
 			ahead := 0
@@ -267,7 +303,7 @@ fn px_match(p Parser) !Sk {
 			bar := peek_at(p, ahead)
 			if tok_is_sym(bar, "||") || (bar.kind == TK_KW && bar.text == "or") {
 				two := variant
-				if peek_at(p, ahead + 1).kind == TK_IDENT { two = "${variant} | ${peek_at(p, ahead + 1).text}" }
+				if peek_at(p, ahead + 1).kind != TK_NL && peek_at(p, ahead + 1).kind != TK_STR { two = "${variant} | ${peek_at(p, ahead + 1).text}" }
 				fail fail_at(p, bar.line, bar.col, "variants that share an arm have a `|` between them, not `${bar.text}`", "write `${two} { ... }`")
 			}
 			if bar.sym != '|' && (ahead > 0 || bar.sym != ',') { break }
@@ -275,13 +311,15 @@ fn px_match(p Parser) !Sk {
 			while kind(p) == TK_NL { next(p) }
 			at := tok(p)
 			if is_kw(p, "else") || is_ident(p, "_") { fail px_fail(p, "the arm for every other variant stands alone", "write `else { ... }` as the last arm") }
-			alt := Alt{id: id(p, at), variant: _variant(p)?, broken: at.line > t.line && (ahead > 0 || at.line > bar.line)}
+			other := Value{}
+			name := _variant(p, other)?
+			alt := Alt{id: id(p, at), variant: name, value: other.e, broken: at.line > t.line && (ahead > 0 || at.line > bar.line)}
 			_binds(p, alt.binds, alt.places)?
 			append(also, alt)
 		}
 		if at_sym(p, '=') || is_sym(p, "->") || is_sym(p, "=>") || at_sym(p, ':') { fail px_fail(p, "no arrow or colon after the pattern", "write `${variant} { ... }`") }
 		body := block(p)?
-		append(arms, Arm{id: id(p, t), is_else: false, variant: variant, binds: binds, also: also, body: body, lead: lead, trail: take_trail(p)})
+		append(arms, Arm{id: id(p, t), is_else: false, variant: variant, value: value.e, binds: binds, also: also, body: body, lead: lead, trail: take_trail(p)})
 	}
 	return StMatch(subject, arms, tail)
 }

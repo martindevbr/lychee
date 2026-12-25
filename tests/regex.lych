@@ -740,3 +740,14 @@ test "regex_escape gives a pattern for the text itself" {
 	assert regex_match(regex_compile("[" + regex_escape("]-^") + "]")?, "-")
 	assert regex_escape("") == "" && regex_escape("a1") == "a1"
 }
+
+test "long patterns are not kept" {
+	many := make([]byte, 0)
+	for r in 20000..23000 { append(many, byte(224 + (r >> 12)), byte(128 + ((r >> 6) & 63)), byte(128 + (r & 63))) }
+	letters := str(many)
+	re := regex_compile("[${letters}]x1")?
+	assert regex_match(re, "${letters[3..6]}x1") && !regex_match(re, "ax1")
+	before := live_objects()
+	for k in 0..70 { regex_compile("[${letters}]x${k}")? }
+	assert live_objects() == before
+}

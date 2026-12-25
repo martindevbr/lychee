@@ -1,0 +1,121 @@
+// The visitor for tests of std/web: guest, guest_get, guest_post, guest_files, guest_send.
+
+import "std/web"
+
+struct Site {
+	web Web
+	seen []str
+}
+
+fn site(https bool) Site {
+	return Site{web: Web{key: bytes(repeat("k", 32)), https: https}, seen: make([]str, 0)}
+}
+
+fn handle(req Request, s Site) !Response {
+	c := web(req, s.web)
+	if r := c.stop { return r }
+	append(s.seen, "${req.method} ${req.path}")
+	if route(c, "GET", "/") { return web_text(c, 200, "user=${c.session["user"] or ""} q=${c.query["q"] or ""}") }
+	if route(c, "POST", "/login") {
+		web_login(c, c.form["name"])
+		return web_redirect(c, "/?q=in")
+	}
+	if route(c, "POST", "/logout") {
+		web_logout(c)
+		delete_cookie(c, "theme")
+		return web_redirect(c, "/")
+	}
+	if route(c, "POST", "/theme") {
+		set_cookie(c, "theme", c.form["name"])
+		set_cookie(c, "size", "a b;c")
+		return web_text(c, 200, "ok")
+	}
+	if route(c, "GET", "/cookies") { return web_text(c, 200, "${c.cookies["theme"] or "-"} ${c.cookies["size"] or "-"}") }
+	if route(c, "POST", "/upload") {
+		f := c.files["f"]
+		return web_text(c, 200, "${f.name}|${f.type}|${f.data}|${c.form["note"]}")
+	}
+	if route(c, "GET", "/names") { return web_text(c, 200, join(keys(c.cookies), " ")) }
+	if req.path == "/loop" { return Response{status: 302, headers: {"Location": "/loop"}} }
+	if req.path == "/away" { return Response{status: 302, headers: {"Location": "https://example.com/"}} }
+	if req.path == "/a/near" { return Response{status: 302, headers: {"location": "there?x=1#end"}} }
+	if req.path == "/again" { return Response{status: 307, headers: {"Location": "/echo"}} }
+	if req.path == "/found" { return Response{status: 302, headers: {"Location": "/echo"}} }
+	if req.path == "/echo" || req.path == "/a/there" { return web_text(c, 200, "${req.method} ${req.query} ${c.form["x"] or ""}") }
+	fail "broken page"
+}
+
+test "a session through login and logout" {
+	s := site(false)
+	ann := guest(handle, s, s.web)
+	bob := guest(handle, s, s.web)
+	assert guest_post(ann, "/login", {"name": "ann"}).body == "user=ann q=in"
+	assert ann.at == "/?q=in"
+	assert guest_get(ann, "/").body == "user=ann q="
+	assert guest_get(bob, "/?q=1").body == "user= q=1"
+	assert guest_post(ann, "/logout", {}).body == "user= q="
+	assert guest_get(ann, "/").body == "user= q="
+}
+
+test "cookies are kept, sent back and taken away" {
+	s := site(false)
+	g := guest(handle, s, s.web)
+	assert guest_post(g, "/theme", {"name": "dark"}).status == 200
+	assert guest_get(g, "/cookies").body == "dark a b;c"
+	guest_post(g, "/logout", {})
+	assert !has(g.cookies, "theme") && has(g.cookies, "size")
+	assert guest_get(g, "/cookies").body == "- a b;c"
+}
+
+test "https uses the cookie with the __Host- name" {
+	s := site(true)
+	g := guest(handle, s, s.web)
+	assert guest_post(g, "/login", {"name": "ann"}).body == "user=ann q=in"
+	assert has(g.cookies, "__Host-session") && !has(g.cookies, "session")
+	assert guest_get(g, "/names").body == "__Host-session"
+	guest_post(g, "/logout", {})
+	assert guest_get(g, "/").body == "user= q="
+}
+
+test "a request without the token is refused" {
+	s := site(false)
+	g := guest(handle, s, s.web)
+	guest_post(g, "/login", {"name": "ann"})
+	r := guest_send(g, Request{method: "POST", path: "/logout"})
+	assert r.status == 403 && contains(r.body, "CSRF")
+	assert guest_post(g, "/logout", {"csrf": "wrong"}).status == 403
+	assert guest_get(g, "/").body == "user=ann q="
+	// With the token in the header it passes, and the redirect is the answer.
+	r = guest_send(g, Request{method: "POST", path: "/logout", headers: {"X-CSRF-Token": guest_token(g)}})
+	assert r.status == 303 && r.headers["Location"] == "/"
+	// The token of somebody else is refused too.
+	other := guest(handle, s, s.web)
+	assert guest_post(g, "/logout", {"csrf": guest_token(other)}).status == 403
+}
+
+test "redirects as a browser follows them" {
+	s := site(false)
+	g := guest(handle, s, s.web)
+	assert guest_post(g, "/found", {"x": "1"}).body == "GET  "
+	assert guest_post(g, "/again", {"x": "1"}).body == "POST  1"
+	assert guest_get(g, "/a/near").body == "GET x=1 " && g.at == "/a/there?x=1"
+	assert guest_get(g, "/away").status == 302 && g.at == "/away"
+	before := len(s.seen)
+	assert guest_get(g, "/loop").status == 302
+	assert len(s.seen) - before == 21
+}
+
+test "uploads" {
+	s := site(false)
+	g := guest(handle, s, s.web)
+	r := guest_files(g, "/upload", {"note": "--lychee-guest--"}, {"f": Upload{name: "a.png", type: "image/png", data: "\x00\r\n--lychee-guest\r\n\xff"}})
+	assert r.body == "a.png|image/png|\x00\r\n--lychee-guest\r\n\xff|--lychee-guest--"
+	assert guest_files(g, "/upload", {"note": ""}, {"f": Upload{name: "x\"y", data: ""}}).status == 200
+}
+
+test "an error of the handler is a 500, as in the server" {
+	s := site(false)
+	g := guest(handle, s, s.web)
+	r := guest_get(g, "/nothing")
+	assert r.status == 500 && !contains(r.body, "broken")
+}

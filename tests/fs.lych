@@ -280,3 +280,10 @@ test "permissions" {
 	chmod("${d}/a/ro", 448)?
 	delete_tree(d)?
 }
+
+test "the directory of the program" {
+	d := current_dir()?
+	assert d == full_path(".")?
+	// The interpreter for WebAssembly has none but ".".
+	if os_name() != "wasm" { assert is_dir(d) && len(d) > 1 }
+}

@@ -1,0 +1,399 @@
+// Operating system layer for Linux: what a program built with --record adds to itself. Each system
+// call is made by __rec_call, which writes its answer into the file that LYCHEE_RECORD names.
+//
+// compiler/interp/tape.lych reads the file and runs the program again; docs/RECORDING.md has its
+// form. The compiler puts these functions in the place of the system calls and of __pause and
+// __stop_word (commands/record.lych), and changes some lines of the library (load/target.lych).
+//
+// Threads take turns, so that their order can be written down: a thread has the turn from the
+// moment it gets it until a call that may wait, a wait for another thread, or its end. The turn is
+// a ticket lock, which is fair. Waits on a word of memory (futex) are decided here, under the turn, and
+// only sleeping and waking is left to the system.
+
+// The record of the recording, which all threads share, or 0; and the number of this thread, in
+// the order in which threads were started.
+global __rec int
+global __rec_n int
+
+// In that record: the next ticket and the one whose turn it is.
+const __R_NEXT = 0
+const __R_TURN = 8
+// not 0 in a child process, which records nothing
+const __R_OFF = 16
+// where the next byte goes, and the end of the part of the file that is mapped
+const __R_AT = 24
+const __R_END = 32
+// the first page of the file, its descriptor, and the part that is mapped: address, place, size
+const __R_HEAD = 40
+const __R_FD = 48
+const __R_MAP = 56
+const __R_FROM = 64
+const __R_SIZE = 72
+// the thread of the last event, and the __pause and __stop_word since then
+const __R_LAST = 80
+const __R_PAUSES = 88
+// a signal asked to stop; the program was told
+const __R_STOP = 96
+const __R_TOLD = 104
+// threads ever started, their records, and the first that may still run
+const __R_COUNT = 112
+const __R_THREADS = 120
+const __R_LOW = 128
+// the stack at the start: the variables of the environment are above it
+const __R_SP = 136
+// two clocks, as last written
+const __R_CLOCKS = 144
+// nothing more is written
+const __R_MUTE = 160
+// values of variables are written even when their name says that they are secret
+const __R_SECRETS = 168
+// calls since the turn was given up, and room for a call of the recorder's own
+const __R_KEPT = 4080
+const __R_POLL = 4088
+// how many variables were written, and which
+const __R_SEEN = 176
+const __R_VARS = 184
+
+// A thread's record: the word it sleeps on, 1 while it does, the address of its id, whether it ended.
+const __REC_THREADS = 65536
+const __REC_MOST = 1073741824
+
+// Events. Above 8 stands the number of a system call.
+const __RE_GO = 0
+const __RE_CLOCK = 1
+const __RE_YIELD = 2
+const __RE_STOP = 3
+const __RE_STOP_AT = 4
+const __RE_ENV = 5
+const __RE_END = 6
+const __RE_CALL = 8
+
+// ---- the start ----
+
+// The program as text: the version of the compiler, the mode, and its files. The compiler puts it here.
+fn __rec_program() str {
+	return ""
+}
+
+// Starts to record when LYCHEE_RECORD names a file.
+fn __rec_start() {
+	path := __os_env("LYCHEE_RECORD") or ""
+	if path == "" { return }
+	secrets := (__os_env("LYCHEE_RECORD_SECRETS") or "") == "1"
+	__rec_unset("LYCHEE_RECORD=")
+	__rec_unset("LYCHEE_RECORD_SECRETS=")
+	src := __rec_program()
+	// O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC: always a new file, which only this user can read.
+	fd := __syscall(2, __buf(__addr(path)), 524482, 384, 0, 0, 0)
+	if fd == -17 {
+		__syscall(87, __buf(__addr(path)), 0, 0, 0, 0, 0)
+		fd = __syscall(2, __buf(__addr(path)), 524482, 384, 0, 0, 0)
+	}
+	if fd < 0 { __rec_refuse(path, 0 - fd) }
+	// Out of the way of the program's own descriptors.
+	high := __syscall(72, fd, 1030, 700, 0, 0, 0)
+	if high >= 0 {
+		__syscall(3, fd, 0, 0, 0, 0, 0)
+		fd = high
+	}
+	r := __os_pages(4096)
+	table := __syscall(9, 0, __REC_THREADS * 32, 3, 16418, -1, 0)
+	__st(r + __R_FD, fd)
+	__st(r + __R_THREADS, table)
+	__st(r + __R_SP, __sp0)
+	__st(r + __R_NEXT, 1)
+	__st(r + __R_COUNT, 1)
+	if secrets { __st(r + __R_SECRETS, 1) }
+	k := __rec_map(r, 0, 1048576)
+	if k < 0 { __rec_refuse(path, 0 - k) }
+	head := __syscall(9, 0, 4096, 3, 1, fd, 0)
+	if head < 0 { __rec_refuse(path, 0 - head) }
+	__st(r + __R_HEAD, head)
+	// "LYCHREC1"
+	__st(head, 3549757151000090956)
+	__st(r + __R_AT, __ld(r + __R_MAP) + 64)
+	if __rec_room(r, len(src) + 64) { __rec_text(r, __buf(__addr(src)), len(src)) }
+	argc := __ld(__sp0)
+	__rec_num(r, argc)
+	for i in 0..argc {
+		p := __ld(__sp0 + 8 + i * 8)
+		n := __rec_length(p)
+		if __rec_room(r, n + 64) { __rec_text(r, p, n) }
+	}
+	__rec_done(r)
+	__rec = r
+	// Threads find it in the block of the process.
+	__st(__proc_block() + 48, r)
+	// The compiler calls these by their names.
+	if r == 1 { __rec_call(0, __rec_stop_word(), __rec_born(0, 0), 0, 0, 0, 0) }
+	if r == 1 { __rec_pause() }
+}
+
+fn __rec_refuse(path str, why int) {
+	__eprint("lychee: cannot record into ${path} (os error ${why})\n")
+	__syscall(231, 1, 0, 0, 0, 0, 0)
+}
+
+// Takes a variable out of the environment, so that programs that this one starts do not have it.
+fn __rec_unset(name str) {
+	p := __sp0 + 16 + __ld(__sp0) * 8
+	to := p
+	while __ld(p) != 0 {
+		e := __ld(p)
+		i := 0
+		while i < len(name) && __ldb(e + i) == name[i] { i += 1 }
+		if i < len(name) {
+			__st(to, e)
+			to += 8
+		}
+		p += 8
+	}
+	while to < p {
+		// The pairs behind the variables stay where they are: the list only has more zeros.
+		__st(to, 0)
+		to += 8
+	}
+}
+
+// ---- the file ----
+
+// Maps `size` bytes of the file from `from` on, a multiple of 4096, in place of what was mapped. The
+// kernel keeps what is written there even when the program is killed.
+fn __rec_map(r int, from int, size int) int {
+	fd := __ld(r + __R_FD)
+	// fallocate: a full disk is an answer here, and not a fault later.
+	k := __syscall(285, fd, 0, from, size, 0, 0)
+	if k < 0 { k = __syscall(77, fd, from + size, 0, 0, 0, 0) }
+	if k < 0 { return k }
+	p := __syscall(9, 0, size, 3, 1, fd, from)
+	if p < 0 { return p }
+	if __ld(r + __R_MAP) != 0 { __syscall(11, __ld(r + __R_MAP), __ld(r + __R_SIZE), 0, 0, 0, 0) }
+	__st(r + __R_MAP, p)
+	__st(r + __R_FROM, from)
+	__st(r + __R_SIZE, size)
+	__st(r + __R_END, p + size)
+	return 0
+}
+
+// Makes room for n more bytes. False when nothing is written any more.
+fn __rec_room(r int, n int) bool {
+	if __ld(r + __R_MUTE) != 0 { return false }
+	at := __ld(r + __R_AT)
+	if at + n <= __ld(r + __R_END) { return true }
+	used := at - __ld(r + __R_MAP) + __ld(r + __R_FROM)
+	from := used & -4096
+	size := min(max(__ld(r + __R_SIZE) * 2, (n + 8191) & -4096), max((n + 8191) & -4096, 16777216))
+	if used + n > __REC_MOST || __rec_map(r, from, size) < 0 {
+		__st(r + __R_MUTE, 1)
+		text := "lychee: the recording ends here: it has 1 GB, or the disk is full\n"
+		__syscall(1, 2, __buf(__addr(text)), len(text), 0, 0, 0)
+		return false
+	}
+	__st(r + __R_AT, __ld(r + __R_MAP) + used - from)
+	return true
+}
+
+fn __rec_num(r int, v int) {
+	at := __ld(r + __R_AT)
+	while v < 0 || v > 127 {
+		__stb(at, (v & 127) | 128)
+		v = (v >> 7) & 144115188075855871
+		at += 1
+	}
+	__stb(at, v)
+	__st(r + __R_AT, at + 1)
+}
+
+fn __rec_signed(r int, v int) {
+	__rec_num(r, (v << 1) ^ (v >> 63))
+}
+
+fn __rec_text(r int, p int, n int) {
+	__rec_num(r, n)
+	__copy(__ld(r + __R_AT), p, n)
+	__st(r + __R_AT, __ld(r + __R_AT) + n)
+}
+
+fn __rec_length(p int) int {
+	n := 0
+	while __ldb(p + n) != 0 { n += 1 }
+	return n
+}
+
+// Starts an event of this thread: its kind, and the thread when another one had the last.
+fn __rec_event(r int, kind int) {
+	if __ld(r + __R_STOP) != 0 && __ld(r + __R_TOLD) == 0 {
+		__st(r + __R_TOLD, 1)
+		__st(__stop_word(), 1)
+		__rec_kind(r, __RE_STOP)
+	}
+	__rec_kind(r, kind)
+}
+
+fn __rec_kind(r int, kind int) {
+	if __ld(r + __R_LAST) == __rec_n {
+		__rec_num(r, kind * 2)
+		return
+	}
+	__st(r + __R_LAST, __rec_n)
+	__rec_num(r, kind * 2 + 1)
+	__rec_num(r, __rec_n)
+}
+
+// Ends an event: from here on it counts.
+fn __rec_done(r int) {
+	__st(r + __R_PAUSES, 0)
+	__st(__ld(r + __R_HEAD) + 8, __ld(r + __R_AT) - __ld(r + __R_MAP) + __ld(r + __R_FROM))
+}
+
+// An event with one number.
+fn __rec_say(r int, kind int, v int) {
+	if !__rec_room(r, 64) {
+		if __ld(r + __R_STOP) != 0 { __st(__stop_word(), 1) }
+		return
+	}
+	__rec_event(r, kind)
+	__rec_signed(r, v)
+	__rec_done(r)
+}
+
+// A checksum of n bytes: 32 bits, the same as in compiler/interp/tape.lych.
+fn __rec_sum(p int, n int) int {
+	h := 1469598103934665603
+	end := p + (n & -8)
+	while p < end {
+		h = __wmul(h ^ __ld(p), 1099511628211)
+		h = h ^ ((h >> 32) & 4294967295)
+		p += 8
+	}
+	for i in 0..n & 7 { h = __wmul(h ^ __ldb(p + i), 1099511628211) }
+	return (h ^ (h >> 32)) & 4294967295
+}
+
+// ---- turns ----
+
+// Waits for the turn.
+fn __rec_take(r int) {
+	mine := __xadd(r + __R_NEXT, 1)
+	while true {
+		now := __get_shared(r + __R_TURN)
+		if now == mine { return }
+		__syscall(202, r + __R_TURN, 128, now & 4294967295, 0, 0, 0)
+	}
+}
+
+fn __rec_give(r int) {
+	now := __xadd(r + __R_TURN, 1) + 1
+	if __get_shared(r + __R_NEXT) != now { __syscall(202, r + __R_TURN, 129, 2147483647, 0, 0, 0) }
+}
+
+// In place of __pause: whoever waits for something that another thread has to do lets it.
+fn __rec_pause() {
+	r := __rec
+	if r == 0 || __ld(r + __R_OFF) != 0 {
+		__pause()
+		return
+	}
+	n := __ld(r + __R_PAUSES) + 1
+	__st(r + __R_PAUSES, n)
+	if __get_shared(r + __R_NEXT) - __ld(r + __R_TURN) < 2 {
+		__pause()
+		return
+	}
+	__rec_say(r, __RE_YIELD, n)
+	__rec_give(r)
+	__rec_take(r)
+	__rec_say(r, __RE_GO, 0)
+}
+
+// In place of __stop_word: a program that asks in a loop, and calls nothing else, is told too.
+fn __rec_stop_word() int {
+	r := __rec
+	if r == 0 || __ld(r + __R_OFF) != 0 { return __stop_word() }
+	n := __ld(r + __R_PAUSES) + 1
+	__st(r + __R_PAUSES, n)
+	if __ld(r + __R_STOP) != 0 && __ld(r + __R_TOLD) == 0 {
+		__st(r + __R_TOLD, 1)
+		__st(__stop_word(), 1)
+		__rec_say(r, __RE_STOP_AT, n)
+	}
+	return __stop_word()
+}
+
+// ---- threads ----
+
+// Before a thread is started whose id the system writes to `tid`: the flags without
+// CLONE_CHILD_CLEARTID, because __rec_leave says when it ended.
+fn __rec_born(flags int, tid int) int {
+	r := __rec
+	if r == 0 || __ld(r + __R_OFF) != 0 { return flags }
+	n := __ld(r + __R_COUNT)
+	if n >= __REC_THREADS { __trap("a recording can have ${__REC_THREADS} threads", "") }
+	__st(__ld(r + __R_THREADS) + n * 32 + 16, tid)
+	__st(r + __R_COUNT, n + 1)
+	return flags & -2097153
+}
+
+// The first thing that a new thread does once it has its globals.
+fn __rec_enter(r int, tid int) {
+	if r == 0 || __ld(r + __R_OFF) != 0 { return }
+	__rec = r
+	n := __get_shared(r + __R_COUNT) - 1
+	t := __ld(r + __R_THREADS)
+	while n > 0 && (__ld(t + n * 32 + 16) != tid || __ld(t + n * 32 + 24) != 0) { n -= 1 }
+	__rec_n = n
+	__rec_take(r)
+	__rec_say(r, __RE_GO, 0)
+}
+
+// The last thing before a thread gives its stack back.
+fn __rec_leave(tid int) {
+	r := __rec
+	if r == 0 || __ld(r + __R_OFF) != 0 { return }
+	__st(__ld(r + __R_THREADS) + __rec_n * 32 + 24, 1)
+	__st(tid, 0)
+	__rec_wake(r, tid, 2147483647)
+	__rec_give(r)
+}
+
+fn __rec_wake(r int, p int, most int) int {
+	t := __ld(r + __R_THREADS)
+	low := __ld(r + __R_LOW)
+	count := __ld(r + __R_COUNT)
+	while low < count && __ld(t + low * 32 + 24) != 0 { low += 1 }
+	__st(r + __R_LOW, low)
+	woken := 0
+	for n in low..count {
+		if woken == most { break }
+		at := t + n * 32
+		if __ld(at) == p {
+			__st(at, 0)
+			__set_shared(at + 8, 0)
+			__syscall(202, at + 8, 129, 1, 0, 0, 0)
+			woken += 1
+		}
+	}
+	return woken
+}
+
+fn __rec_futex(r int, p int, op int, v int, limit int) int {
+	if op == 1 { return __rec_wake(r, p, v) }
+	if __ld(p) & 4294967295 != v & 4294967295 { return -11 }
+	at := __ld(r + __R_THREADS) + __rec_n * 32
+	__st(at, p)
+	__set_shared(at + 8, 1)
+	__rec_give(r)
+	k := 0
+	while k == 0 && __get_shared(at + 8) == 1 { k = __syscall(202, at + 8, 128, 1, limit, 0, 0) }
+	__rec_take(r)
+	// Woken after all, or the time was over.
+	got := 0
+	if __ld(at) != 0 {
+		__st(at, 0)
+		__st(at + 8, 0)
+		got = -4
+		if k == -110 { got = k }
+	}
+	__rec_say(r, __RE_GO, got)
+	return got
+}

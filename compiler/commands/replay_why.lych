@@ -1,0 +1,132 @@
+// `lychee replay RECORDING --why`: the error that a recorded run ended with, or that a server reported or
+// a test failed with, the values of the variables on the lines that led there, and the lines before.
+
+import "../check"
+import "../load"
+import "../syntax"
+
+struct Place {
+	func str
+	at str
+	names []str
+}
+
+// The calls in a report: "  at f (file.lych:12)".
+fn _places(report str) []Place {
+	out := []
+	for l in split(report, "\n") {
+		if !starts_with(l, "  at ") || !ends_with(l, ")") { continue }
+		k := find(l, " (")
+		open := find_from(l, "(", 5)
+		if k < 0 || open < 0 { continue }
+		append(out, Place{func: l[5..open - 1], at: l[open + 1..len(l) - 1]})
+	}
+	// `FAIL name: assert failed at file.lych:9: 12 == 13`
+	if len(out) == 0 {
+		for part in split(split(report, "\n")[0], " at ") {
+			at := trim_end(split(part, " ")[0])
+			if ends_with(at, ":") { at = at[..len(at) - 1] }
+			of := split(at, ":")
+			if len(of) > 1 && ends_with(of[len(of) - 2], ".lych") && is_digits(of[len(of) - 1]) { append(out, Place{func: "test", at: at}) }
+		}
+	}
+	return out
+}
+
+fn _why(a Asked) !str {
+	s := _seen()
+	_ask(a, s, fn(p check.Program) ! { })?
+	if s.report == "" { return "the program reported no error; it ended with code ${s.stop}. Ask with --at, --changes or --lines" }
+	places := _places(s.report)
+	spots := make([]Spot, 0)
+	// A name whose value cannot be shown, such as that of a function, is left out when the program does
+	// not compile with it.
+	bad := make(map[str]bool)
+	asked := make([]str, 0)
+	put := fn(prog check.Program) ! {
+		while len(spots) > 0 { pop(spots) }
+		while len(asked) > 0 { pop(asked) }
+		append(spots, sp_all(prog)...)
+		first := spots[..]
+		diags := []
+		for id, x in first { sp_put(prog, x, 0, "replay_line(${id})", "", diags) }
+		k := 0
+		for p in places {
+			p.names = []
+			spot := _spot(prog, first, p.at) catch e { continue }
+			text := _line_text(a, prog.files[spot.file], spot.line)
+			for n in _known(spot, text) {
+				if has(bad, "${p.at} ${n}") { continue }
+				append(p.names, n)
+				append(asked, "${p.at} ${n}")
+				sp_put(prog, spot, k, _probe(k, n), n, diags)
+				k += 1
+			}
+		}
+		if len(diags) > 0 { fail _first(diags) }
+	}
+	for _ in 0..40 {
+		a.wrong = none
+		return _explain(a, places, spots, put) catch e {
+			d := a.wrong or fail e
+			k := d.col / 1000 - 1
+			if k < 0 || k >= len(asked) { fail e }
+			bad[asked[k]] = true
+			continue
+		}
+	}
+	fail "too many variables here have no value that can be shown"
+}
+
+// The names that stand on the line of a spot, or the last ones that it knows when there are none.
+fn _known(s Spot, text str) []str {
+	near := []
+	far := []
+	names := s.names
+	if s.loop { names = _with(names, s.makes) }
+	k := len(names) - 1
+	while k >= 0 {
+		n := names[k]
+		k -= 1
+		if contains(near, n) || contains(far, n) || (!s.loop && contains(s.makes, n)) { continue }
+		if sp_mentions(text, n) || sp_mentions(replace(text, "\${", " "), n) { append(near, n) } else { append(far, n) }
+	}
+	if len(near) == 0 { near = far[..min(len(far), 3)] }
+	return near[..min(len(near), 6)]
+}
+
+fn _explain(a Asked, places []Place, spots []Spot, put fn(check.Program) !) !str {
+	s := _seen()
+	// The first time finds how often each place was reached until the report, the second one the values.
+	for round in 0..2 {
+		last := s
+		s = _seen()
+		if round == 1 {
+			for k, n in last.then { s.from[k] = n }
+		}
+		_ask(a, s, put)?
+	}
+	// What led there: `error: ...` can have several lines.
+	out := [split(s.report, "\n  at ")[0]]
+	k := 0
+	for i, p in places {
+		again := any(places[..i], q => q.at == p.at)
+		values := []
+		// Where the error is there is more room than in the calls that led to it.
+		wide := _WIDE
+		if i > 0 || len(p.names) > 1 { wide = _WIDE / 2 }
+		for n in p.names {
+			vs := s.found[k] or []
+			if len(vs) > 0 && !again && vs[0].text != "chan" { append(values, "${n}=${_clipped(vs[0].text, wide)}") }
+			k += 1
+		}
+		append(out, "${p.at} ${p.func}: ${join(values, " ")}")
+	}
+	// Up to the line of the error, which stands above.
+	ran := s.ran_then
+	n := len(ran)
+	while n > 0 && len(places) > 0 && !ends_with(places[0].at, ":${spots[ran[n - 1]].line}") { n -= 1 }
+	if n > 0 { ran = ran[..n - 1] }
+	append(out, "lines before: ${_numbers(a, spots, ran)}")
+	return join(out, "\n")
+}

@@ -72,7 +72,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1/2, 2/2]
+        part: [1/3, 2/3, 3/3]
     name: windows ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 25
@@ -105,12 +105,22 @@ jobs:
           python3 tests/tools/arm.py --record arm64/expected.json
       - name: The simulator reads the code as LLVM does
         run: python3 tests/tools/arm.py --llvm
-      - name: Threads in the simulator, with memory out of order
-        run: python3 tests/tools/arm.py --weak tests/threads.lych tests/db_threads.lych tests/http_client.lych site/examples/07-threads.lych
       - uses: actions/upload-artifact@v4
         with:
           name: lychee-arm64
           path: arm64
+
+  arm64-weak:
+    # Beside the others: nobody waits for what it makes.
+    name: arm64 (out of order)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the compiler
+        run: python3 tools/build.py --download
+      - name: Threads in the simulator, with memory out of order
+        run: python3 tests/tools/arm.py --weak tests/threads.lych tests/db_threads.lych tests/http_client.lych site/examples/07-threads.lych
 
   arm64:
     needs: arm64-build
@@ -190,8 +200,16 @@ jobs:
         run: |
           set -e
           grep -m1 Features /proc/cpuinfo
-          python3 tests/tools/diff_crypto.py --cases 1000
-          for bits in 0 1 2 12; do python3 tests/tools/diff_crypto.py --cases 300 --cpu $bits; done
+          # Side by side, each in a directory of its own; every one is waited for, and has to pass.
+          one() { name=$1; shift; LYCHDIFF_WORK="target/crypto-$name" python3 tests/tools/diff_crypto.py "$@" > "crypto-$name.txt" 2>&1; }
+          one all --cases 1000 & runs="all:$!"
+          for bits in 0 1 2 12; do one "$bits" --cases 300 --cpu "$bits" & runs="$runs $bits:$!"; done
+          failed=""
+          for r in $runs; do
+            wait "${r#*:}" || failed="$failed ${r%:*}"
+            echo "== ${r%:*}"; cat "crypto-${r%:*}.txt"
+          done
+          test -z "$failed" || { echo "::error::ciphers differ, with the processor's bits:$failed"; exit 1; }
       - name: Speed of ciphers and matrices
         if: ${{ !cancelled() && matrix.part == 'programs' }}
         run: python3 tests/tools/arm.py --speed

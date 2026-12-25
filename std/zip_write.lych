@@ -22,7 +22,7 @@ fn zip_create(path str) !ZipWriter {
 }
 
 fn __zip_writer(h int, path str) ZipWriter {
-	return ZipWriter{file: h, path: path, out: make([]byte, 0), list: make([]byte, 0), names: make(map[str]bool)}
+	return ZipWriter{file: h, path: path, out: [], list: [], names: {}}
 }
 
 // Adds a file with these bytes. The name has / between its parts; one that ends with / is an
@@ -76,7 +76,7 @@ fn __zip_add_open(w ZipWriter, name str, path str, h int) ! {
 // Writes the list of files and closes the archive.
 fn zip_finish(w ZipWriter) ! {
 	at := w.at
-	end := make([]byte, 0)
+	end := []
 	push(end, "PK\x05\x06\x00\x00\x00\x00")
 	__zip_put(end, w.count, 2)
 	__zip_put(end, w.count, 2)
@@ -131,7 +131,7 @@ fn __zip_end(w ZipWriter, name str, at int, method int, crc int, packed int, siz
 	if size > 0xFFFFFFFE || packed > 0xFFFFFFFE { fail "files above 4 GB are not supported" }
 	d := date_from_unix(max(time, 315532800))
 	// Version 2.0, names in UTF-8, then what is only known now.
-	h := make([]byte, 0)
+	h := []
 	__zip_put(h, 20, 2)
 	__zip_put(h, 0x800, 2)
 	__zip_put(h, method, 2)

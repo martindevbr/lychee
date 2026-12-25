@@ -32,6 +32,38 @@ fn test_name(name str) bool {
 	return ends_with(name, "_test.lych") || ends_with(name, "_tests.lych")
 }
 
+// The names of the source files in a directory, in order: those of a program that is given whole
+// (Loader.given), or those on the disk.
+fn _member_names(l Loader, dir str) []str {
+	if len(l.given) == 0 { return dir_names(dir) }
+	key := "${ld_key(dir)}/"
+	if dir == "." { key = "" }
+	out := []
+	for k in keys(l.given) {
+		if starts_with(k, key) && !contains(k[len(key)..], "/") { append(out, l.given_names[k][len(key)..]) }
+	}
+	sort_strs(out)
+	return out
+}
+
+fn dir_there(l Loader, path str) bool {
+	if len(l.given) == 0 { return is_dir(path) }
+	return any(keys(l.given), k => starts_with(k, "${ld_key(path)}/"))
+}
+
+// Loads a program whose files are all given, by their names, the main one first, with those that
+// `embed` names.
+fn load_given(names []str, texts []str, embeds map[str]str, mode int, std_dir str) Loaded {
+	l := start_with(std_dir, mode, none, {})
+	if len(l.diags) > 0 { return Loaded{prog: l.prog, diags: l.diags} }
+	for n, text in embeds { l.prog.embeds[n] = text }
+	for k, n in names {
+		l.given[ld_key(n)] = texts[k]
+		l.given_names[ld_key(n)] = ld_clean(n)
+	}
+	return ld_main(l, names[0], texts[0], mode)
+}
+
 // The names of the source files in a directory, in order.
 fn dir_names(dir str) []str {
 	names := list_dir(dir) or []
@@ -41,8 +73,8 @@ fn dir_names(dir str) []str {
 // The files of the package in a directory: all but programs, which define `main`, and but tests
 // unless they are asked for.
 fn ld_members(l Loader, dir str, tests bool) []Member {
-	out := make([]Member, 0)
-	for n in dir_names(dir) {
+	out := []
+	for n in _member_names(l, dir) {
 		path := n
 		if dir != "." { path = paths.px_join(dir, n) }
 		id := ld_key(path)
@@ -129,7 +161,7 @@ fn beside_main(l Loader, path str, tests bool) {
 // about a name that one of them defines, perhaps instead of the library.
 fn needs_package(path str, prog check.Program, diags []syntax.Diag) bool {
 	shown := replace(path, "\\", "/")
-	missing := make(map[str]bool)
+	missing := {}
 	for d in diags {
 		if d.file != shown { continue }
 		if d.code == "E010" || d.code == "E011" || d.code == "E014" || d.code == "E020" {

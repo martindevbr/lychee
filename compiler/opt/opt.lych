@@ -209,7 +209,7 @@ fn _loop_forms(f ir.Func, n int, o Opts, first int, changed bool) {
 fn unproven(funcs []?ir.Func, o Opts) {
 	j := o.check.judges or return
 	o.check.judges = none
-	again := make([]int, 0)
+	again := []
 	for w in j.hear() {
 		g := o.check.given[w.n]
 		f := funcs[g.func] or continue
@@ -349,7 +349,7 @@ fn _simplify_clean(f ir.Func, o Opts) {
 
 // The functions that function i calls by name.
 fn callees(funcs []?ir.Func, i int) []int {
-	out := make([]int, 0)
+	out := []
 	if f := funcs[i] {
 		for b in f.blocks {
 			for k in b.insts {
@@ -370,8 +370,8 @@ struct Visit {
 fn postorder(funcs []?ir.Func) []int {
 	n := len(funcs)
 	seen := make([]bool, n)
-	order := make([]int, 0)
-	stack := make([]Visit, 0)
+	order := []
+	stack := []
 	for root in 0..n {
 		if funcs[root] == none || seen[root] { continue }
 		seen[root] = true

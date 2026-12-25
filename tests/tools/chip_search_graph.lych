@@ -1,0 +1,77 @@
+// A graph that changes at random while its garbage is collected, checked against what each object should lead to.
+// It must end with "fine".
+
+struct N { id int  aid int  bid int  a ?N  b ?N  kids []N  kid []int  xs []int  by map[str]N }
+
+struct W { all []N  seed int  next int }
+
+fn rnd(w W, n int) int {
+	w.seed = (w.seed * 1103515245 + 12345) & 0x7FFFFFFF
+	return (w.seed >> 8) % n
+}
+
+fn fresh(w W) N {
+	w.next += 1
+	n := N{id: w.next, aid: -1, bid: -1}
+	n.xs = make([]int, rnd(w, 6), w.next)
+	return n
+}
+
+fn link(w W, n N) {
+	t := w.all[rnd(w, len(w.all))]
+	k := rnd(w, 5)
+	if k == 0 {
+		n.a = t
+		n.aid = t.id
+	} else if k == 1 {
+		n.b = n
+		n.bid = n.id
+	} else if k == 2 && len(n.kids) < 9 {
+		append(n.kids, t)
+		append(n.kid, t.id)
+	} else if k == 3 {
+		n.by["k"] = t
+		n.by["self"] = n
+	} else {
+		n.a = none
+		n.aid = -1
+	}
+}
+
+fn good(n N, deep int) bool {
+	for x in n.xs { if x != n.id { return false } }
+	if len(n.kids) != len(n.kid) { return false }
+	if a := n.a { if a.id != n.aid || (deep > 0 && !good(a, deep - 1)) { return false } }
+	if b := n.b { if b.id != n.bid { return false } }
+	for i, k in n.kids { if k.id != n.kid[i] || (deep > 0 && !good(k, deep - 1)) { return false } }
+	if s := n.by["self"] { if s.id != n.id { return false } }
+	return true
+}
+
+fn main() {
+	w := W{seed: 5}
+	for i in 0..60 { append(w.all, fresh(w)) }
+	caught := 0
+	for r in 0..3000 {
+		i := rnd(w, len(w.all))
+		n := fresh(w)
+		link(w, n)
+		link(w, n)
+		w.all[i] = n
+		for _ in 0..3 { link(w, w.all[rnd(w, len(w.all))]) }
+		if r % 200 == 199 { for q in 0..60 { w.all[q] = fresh(w) } }
+		if r % 40 == 0 {
+			w.all[rnd(w, 60)].kids = []
+			for n in w.all { if len(n.kids) == 0 { n.kid = [] } }
+		}
+		if r % 7 == 0 { attempt(() => { println(w.all[60 + r].id) }) catch e { caught += 1 } }
+		if r % 25 == 0 { for n in w.all { if !good(n, 2) {
+			println("BROKEN ${r} ${n.id}")
+			return
+		} } }
+	}
+	println("fine ${caught}")
+	stats()
+}
+
+fn stats() { }

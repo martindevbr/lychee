@@ -548,3 +548,67 @@ test "threads read one list of constants, and change only copies" {
 	for _ in 0..3 { assert recv(out, 20000)? == 3 }
 	assert len(TABLE[0]) == 2
 }
+
+// ---- threads that nobody waits for ----
+
+fn gives_one(out chan int) { send(out, 1) }
+
+fn starts_another(out chan int) {
+	spawn(gives_late, out)
+	send(out, 1)
+}
+
+fn gives_late(out chan int) {
+	sleep(2)
+	send(out, 1)
+}
+
+// The error of waiting for a thread, "" for none.
+fn wait_error(id int) str {
+	why := ""
+	attempt(() => wait(id)) catch e { why = split(e, " at ")[0] }
+	return why
+}
+
+test "wait for a thread twice is an error, and the numbers of others stay right" {
+	out := make(chan int, 100)
+	a := spawn(gives_one, out)
+	b := spawn(gives_one, out)
+	wait(a)
+	assert ends_with(wait_error(a), "is not a running thread started here")
+	wait(b)
+	assert ends_with(wait_error(b), "is not a running thread started here")
+	assert ends_with(wait_error(b + 1000), "is not a running thread started here")
+	// Always the one before the last, so that one still runs at the end of the list.
+	before := spawn(gives_one, out)
+	for _ in 0..500 {
+		next := spawn(gives_one, out)
+		wait(before)
+		recv(out, 20000)?
+		before = next
+	}
+	wait(before)
+}
+
+test "threads that end without wait leave their ids valid" {
+	out := make(chan int, 4)
+	first := spawn(gives_one, out)
+	ids := []
+	for i in 0..300 {
+		append(ids, spawn(gives_one, out))
+		if i % 3 == 0 {
+			spawn(starts_another, out)
+			for _ in 0..2 { recv(out, 20000)? }
+		}
+		recv(out, 20000)?
+	}
+	recv(out, 20000)?
+	// Their records may have gone by now, and wait still knows them, once each.
+	for i, id in ids {
+		if i % 2 == 0 { wait(id) }
+	}
+	wait(first)
+	for i, id in ids {
+		if i % 2 == 1 { wait(id) }
+	}
+}

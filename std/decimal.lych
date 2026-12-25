@@ -113,7 +113,7 @@ fn __decimal_of(units Big, places int) Decimal {
 		x := __big_low2(units.limbs)
 		if x % 10 != 0 { return Decimal{units: units, places: places} }
 		while places > 0 && x % 10 == 0 {
-			x = x / 10
+			x /= 10
 			places -= 1
 		}
 		return Decimal{units: Big{neg: units.neg, limbs: __big_small(x)}, places: places}
@@ -130,7 +130,7 @@ fn __decimal_of(units Big, places int) Decimal {
 				continue
 			}
 		}
-		step = step / 2
+		step /= 2
 	}
 	return Decimal{units: units, places: places}
 }
@@ -164,7 +164,7 @@ fn __decimal_show(units Big, places int, thousands str, point str) str {
 	if len(s) <= places { s = repeat("0", places + 1 - len(s)) + s }
 	whole := s[..len(s) - places]
 	if thousands != "" {
-		parts := make([]str, 0)
+		parts := []
 		at := len(whole)
 		while at > 0 {
 			append(parts, whole[max(at - 3, 0)..at])
@@ -292,7 +292,7 @@ fn dec_split(x Decimal, n int, places int) []Decimal {
 	large := __decimal_of(__big_of(x.units.neg, __big_addm(d.quo, [1])), places)
 	left := __big_low2(d.rem)
 	if len(d.rem) > 2 { left += d.rem[2] << 60 }
-	out := make([]Decimal, 0)
+	out := []
 	for i in 0..n {
 		if i < left { append(out, large) } else { append(out, small) }
 	}

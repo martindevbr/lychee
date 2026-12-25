@@ -1,0 +1,200 @@
+// The types of an interface of std/wire as a text, and the versions of it that were released: a file beside the source,
+// `files.wire` for files.lych, which `lychee wire release` writes. Each compilation compares with it.
+
+import "std/fs"
+import "../paths"
+import "../shape"
+import "../syntax"
+import "../tree"
+
+// The names in the text: letters, digits and _, each for one type.
+struct _Texts { names map[str]str  taken map[str]bool  todo []str }
+
+fn wire_text(c Ck, t int) str {
+	x := _Texts{names: {}, taken: {}, todo: []}
+	_text_of(c, x, t)
+	out := []
+	at := 0
+	while at < len(x.todo) {
+		n := x.todo[at]
+		at += 1
+		name := x.names[n]
+		if has(c.structs, n) {
+			i := c.structs[n]
+			fields := []
+			for k, f in c.s_fields[i] { append(fields, "${f} ${_text_of(c, x, c.s_ftys[i][k])}") }
+			append(out, "struct ${name}{${join(fields, ";")}}")
+		} else {
+			i := c.enums[n]
+			variants := []
+			for k, v in c.e_names[i] {
+				vs := map(c.e_tys[i][k], u => _text_of(c, x, u))
+				if len(vs) == 0 { append(variants, written(v)) } else { append(variants, "${written(v)}(${join(vs, ", ")})") }
+			}
+			append(out, "enum ${name}{${join(variants, ";")}}")
+		}
+	}
+	return join(out, "\n")
+}
+
+fn _text_of(c Ck, x _Texts, t int) str {
+	tt := c.tt
+	if tree.tt_is_named(tt, t) {
+		n := tt.name[t]
+		if has(x.names, n) { return x.names[n] }
+		name := str(map(bytes(written(n)), b => _plain(b)))
+		while has(x.taken, name) { name += "_" }
+		x.names[n] = name
+		x.taken[name] = true
+		append(x.todo, n)
+		return name
+	}
+	if tree.tt_is_list(tt, t) { return "[]${_text_of(c, x, tt.a[t])}" }
+	if tree.tt_is_opt(tt, t) { return "?${_text_of(c, x, tt.a[t])}" }
+	if tree.tt_is_map(tt, t) { return "map[${show(c, tt.a[t])}]${_text_of(c, x, tt.b[t])}" }
+	if tree.tt_is_chan(tt, t) { return "chan ${_text_of(c, x, tt.a[t])}" }
+	if !tree.tt_is_fn(tt, t) { return show(c, t) }
+	out := "fn(${join(map(tt.params[t], p => _text_of(c, x, p)), ", ")})"
+	if tt.fallible[t] { out += " !" }
+	if tt.a[t] == tree.TY_VOID { return out }
+	if !tt.fallible[t] { out += " " }
+	return out + _text_of(c, x, tt.a[t])
+}
+
+fn _plain(b byte) byte {
+	if is_letter(b) || is_digit(b) { return b }
+	return '_'
+}
+
+// ---- released versions ----
+
+// The file with the released versions of what is in a source file.
+fn wire_file(source str) str {
+	if ends_with(source, ".lych") { source = source[..len(source) - 5] }
+	return "${source}.wire"
+}
+
+// A released version: `release NAME clients` and the types, up to an empty line. `clients` says that programs which call
+// are out there with it, `servers` that programs which offer are, such as devices, and `both`.
+struct Release { name str  who str  text str  line int }
+
+fn wire_releases(text str) ![]Release {
+	out := make([]Release, 0)
+	var now ?Release = none
+	for i, line in split(replace(text, "\r", ""), "\n") {
+		if starts_with(line, "#") || trim(line) == "" { continue }
+		if starts_with(line, "release ") {
+			w := split(line, " ")
+			if len(w) != 3 || !contains(["clients", "servers", "both"], w[2]) { fail "line ${i + 1}: expected `release NAME clients`, or `servers`, or `both`" }
+			r := Release{name: w[1], who: w[2], text: "", line: i + 1}
+			append(out, r)
+			now = r
+			continue
+		}
+		r := now or fail "line ${i + 1}: expected `release NAME clients`"
+		if r.text != "" { r.text += "\n" }
+		r.text += line
+	}
+	return out
+}
+
+// One way in which this version does not fit a released one.
+struct Broken { release Release  callers bool  misfit shape.Misfit }
+
+fn wire_broken(text str, releases []Release) ![]Broken {
+	out := make([]Broken, 0)
+	now := shape.shape_parse(text)?
+	for r in releases {
+		old := shape.shape_parse(r.text) catch e { fail "release ${r.name}: ${e}" }
+		if old.root != now.root { continue }
+		if r.who != "servers" {
+			for m in shape.shape_fits(now, old, true) { append(out, Broken{release: r, callers: true, misfit: m}) }
+		}
+		if r.who != "clients" {
+			for m in shape.shape_fits(old, now, false) { append(out, Broken{release: r, callers: false, misfit: m}) }
+		}
+	}
+	return out
+}
+
+// Reports where the interfaces of the program no longer fit their released versions, whether the program uses them or not.
+fn wire_kept(c Ck, prog Program) {
+	if !has(c.m.std_names, "wire_use") { return }
+	file := c.file
+	c.redirect_pos = -1
+	for f, path in c.files {
+		if prog.trusted[f] { continue }
+		record := read_file(wire_file(path)) or continue
+		c.file = f
+		if e := error_of(_file_kept(c, prog, f, record)) { error(c, tree.pos(1, 1), "E002", "cannot read ${paths.px_base(wire_file(path))}: ${e}", "`lychee wire release` writes this file") }
+	}
+	c.file = file
+}
+
+fn _file_kept(c Ck, prog Program, f int, record str) ! {
+	seen := make(map[str]bool)
+	for r in wire_releases(record)? {
+		root := shape.shape_parse(r.text)?.root
+		if has(seen, root) { continue }
+		seen[root] = true
+		found := filter(prog.structs, x => x.file == f && len(x.tparams) == 0 && written(x.name) == root)
+		if len(found) == 0 {
+			error(c, tree.pos(1, 1), "E054", "release ${r.name} has the interface ${root}, which is not in this file any more", "keep it here, or take the release out of ${paths.px_base(wire_file(c.files[f]))} when no program of it is in use")
+			continue
+		}
+		s := found[0]
+		t := tree.tt_named(c.tt, s.name)
+		if wire_api(c, t, s.pos) { _kept(c, s.name, wire_text(c, t), record, f)? }
+	}
+}
+
+fn _kept(c Ck, n str, text str, record str, f int) ! {
+	said := make(map[str]bool)
+	for b in wire_broken(text, wire_releases(record)?)? {
+		m := b.misfit
+		who := "programs of release ${b.release.name} that call"
+		if !b.callers { who = "programs of release ${b.release.name} that offer" }
+		why := replace(m.why, "programs with the other version", "they")
+		msg := "${who} ${written(n)} do not fit any more: ${m.place}: ${why}"
+		if has(said, m.place) { continue }
+		said[m.place] = true
+		error(c, _kept_place(c, f, n, m.place), "E054", msg, replace(m.fix, "programs with the other version", "old programs"))
+	}
+}
+
+// Where "Opened.size, result" is written in file f, as far as it is there; else where struct n is.
+fn _kept_place(c Ck, f int, n str, place str) int {
+	parts := split(split(place, ",")[0], ".")
+	src := split(read_file(c.files[f]) or "", "\n")
+	r := c.parses[f]
+	from := 1
+	for it in r.unit.items {
+		match it.k {
+			ItStruct(name, a, b, d) | ItEnum(name, a, b, d) {
+				line := r.ids.lines[it.id]
+				if name == n || written(name) == written(n) { from = line }
+				if name == parts[0] && len(parts) > 1 && line <= len(src) {
+					for k in line - 1..len(src) {
+						s := trim(src[k])
+						if k >= line && (s == "}" || starts_with(src[k], "struct ")) { break }
+						if starts_with(s, "${parts[1]} ") || starts_with(s, "${parts[1]}(") || s == parts[1] { return tree.pos(k + 1, find(src[k], parts[1]) + 1) }
+					}
+					return tree.pos(line, r.ids.cols[it.id])
+				}
+			}
+			else { }
+		}
+	}
+	return tree.pos(from, 1)
+}
+
+// Whether struct n is an interface: all of its fields are functions that can fail.
+fn wire_is(c Ck, n str) bool {
+	i := c.structs[n] or return false
+	return len(c.s_ftys[i]) > 0 && all(c.s_ftys[i], t => _is_offered(c, t))
+}
+
+fn _is_offered(c Ck, t int) bool {
+	f := _wire_field(c, t)
+	return tree.tt_is_fn(c.tt, f) && c.tt.fallible[f]
+}

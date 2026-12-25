@@ -46,7 +46,7 @@ fn __tape_run(data []byte, at int, size int) int {
 
 // Bytes as the tape writes them, each with a space before it.
 fn tape_bytes(data []byte) str {
-	out := make([]byte, 0)
+	out := []
 	k := 0
 	while k < len(data) {
 		one := __tape_run(data, k, 1)
@@ -79,14 +79,14 @@ fn __tape_byte(w str) !byte {
 
 // Reads what tape_bytes writes.
 fn __tape_read(text str) ![]byte {
-	out := make([]byte, 0)
+	out := []
 	words := split(text, " ")
 	k := 0
 	while k < len(words) {
 		w := words[k]
 		k += 1
 		if w == "" { continue }
-		unit := make([]byte, 0)
+		unit := []
 		if starts_with(w, "(") {
 			append(unit, __tape_byte(w[1..])?)
 			if k == len(words) { fail "a ) is missing" }

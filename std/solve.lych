@@ -222,7 +222,7 @@ fn roots(c []float) ![]Complex {
 	from := 0
 	while from < len(c) && c[from] == 0.0 { from += 1 }
 	if from == len(c) { fail "roots: every coefficient is 0, so every number is a root" }
-	out := make([]Complex, 0)
+	out := []
 	to := len(c)
 	while c[to - 1] == 0.0 {
 		append(out, Complex{re: 0.0, im: 0.0})
@@ -264,7 +264,7 @@ fn roots(c []float) ![]Complex {
 			}
 		}
 	} else if n > 2 {
-		for z in __sv_aberth(a)? { append(out, z) }
+		append(out, __sv_aberth(a)?...)
 	}
 	for z in out {
 		// -0.0 reads badly.
@@ -337,7 +337,7 @@ fn __sv_aberth(a []float) ![]Complex {
 		}
 		append(hull, i)
 	}
-	zs := make([]Complex, 0)
+	zs := []
 	for h in 1..len(hull) {
 		p := hull[h - 1]
 		k := hull[h] - p

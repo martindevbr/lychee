@@ -1,9 +1,9 @@
 // The options of `lychee test`: which tests run, how often, what they cost and which lines they
 // leave out. The entry function that runs the tests is written here, for the tests chosen.
 //
-// Coverage: before each statement of the program's own files a call marks one byte of a text
-// constant, which lies in the data section and so is one for all threads. The table that says
-// which byte is which statement is a text constant too, read when the tests are done.
+// Coverage: before each statement of the program's own files a call marks one byte of a block that
+// all threads share. The table that says which byte is which statement is a text constant, read
+// when the tests are done.
 
 import "../check"
 import "../load"
@@ -20,6 +20,8 @@ struct Options {
 	seed str
 	// set by entry: the program has no test with that name
 	missed bool
+	// see record.lych
+	record bool
 }
 
 // Takes the options out of the words after `test`, wherever they stand, and leaves the files.
@@ -57,8 +59,8 @@ fn parse(words []str) !Options {
 // left out are still checked, but not compiled. Fails when none is left.
 fn entry(prog check.Program, o Options) ! {
 	file := len(prog.files) - 1
-	src := make([]byte, 0)
-	names := make([]str, 0)
+	src := []
+	names := []
 	chosen := 0
 	// Where programs can start others, and have files.
 	system := any(prog.funcs, f => f.name == "__os_setenv")
@@ -89,7 +91,10 @@ fn entry(prog check.Program, o Options) ! {
 		deep = "\t__test_depth()\n"
 		guard = embed("test_depth.txt")
 	}
-	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n${deep}\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
+	start := ""
+	if o.record { start = "\t__rec_start()\n" }
+	if o.coverage { deep = "${deep}\t__cover_start()\n" }
+	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n${start}${deep}\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
 	// Objects still alive after every test has returned were never released, in this thread or
 	// in the threads the tests started.
 	push(src, "\tleaked := live_objects() + __thread_leaks()\n\tif leaked != 0 && __memcheck & 8 == 0 { println(\"leaked: \${leaked} objects\") }\n")
@@ -192,7 +197,7 @@ struct Part {
 }
 
 fn to_parts(p syntax.Parsed) []Part {
-	out := make([]Part, 0)
+	out := []
 	for it in p.unit.items {
 		line := p.ids.lines[it.id]
 		match it.k {
@@ -209,7 +214,7 @@ fn to_parts(p syntax.Parsed) []Part {
 // Marks the statements of the program's own files, and writes the table for the report: for
 // each file `F path`, for each function `N name` and then `line:column byte` for its statements.
 fn cover(prog check.Program, out tree.TProg) {
-	cv := Cover{at: make(map[int]int)}
+	cv := Cover{at: {}}
 	for f in out.funcs {
 		if out.trusted[f.file] || f.is_ext { continue }
 		cv.file = f.file
@@ -217,7 +222,7 @@ fn cover(prog check.Program, out tree.TProg) {
 		tree.walk(cv, f.body, (c, s) => mark_inside(c, s), (c, e) => mark_catch(c, e))
 	}
 	sort(cv.points, (a, b) => a.file < b.file || (a.file == b.file && a.pos < b.pos))
-	table := make([]byte, 0)
+	table := []
 	k := 0
 	for file, name in out.files {
 		if out.trusted[file] { continue }
@@ -234,7 +239,7 @@ fn cover(prog check.Program, out tree.TProg) {
 		}
 	}
 	for f in out.funcs {
-		if f.name == "__cover_bytes" { constant(f, repeat("0", len(cv.points))) }
+		if f.name == "__cover_count" { constant(f, str(len(cv.points))) }
 		if f.name == "__cover_table" { constant(f, str(table)) }
 	}
 }

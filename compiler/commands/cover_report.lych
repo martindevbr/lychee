@@ -15,7 +15,7 @@ struct CrFile {
 // Adds what a program noted to what others did: a statement ran when it ran in one of them.
 fn cr_add(files []CrFile, text str) {
 	f := CrFile{}
-	points := make(map[int]bool)
+	points := {}
 	for row in split(text, "\n") {
 		if row == "" { continue }
 		if starts_with(row, "F ") {
@@ -28,7 +28,7 @@ fn cr_add(files []CrFile, text str) {
 			while at < len(f.names) && f.names[at] != row[2..] { at += 1 }
 			if at == len(f.names) {
 				append(f.names, row[2..])
-				append(f.ran, make(map[int]bool))
+				append(f.ran, {})
 			}
 			points = f.ran[at]
 		} else {
@@ -50,15 +50,15 @@ fn cr_span(from int, to int) str {
 fn cr_report(files []CrFile) str {
 	lines := 0
 	ran := 0
-	out := make([]str, 0)
+	out := []
 	for f in files {
-		parts := make([]str, 0)
-		never := make([]str, 0)
+		parts := []
+		never := []
 		for i, name in f.names {
 			at := keys(f.ran[i])
 			sort_ints(at)
 			called := false
-			spans := make([]str, 0)
+			spans := []
 			from := 0
 			to := 0
 			k := 0

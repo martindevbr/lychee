@@ -8,6 +8,7 @@ t.lych:7:10 E011 unknown function 'query_parse' | fix: add `import "std/url"`
 === 1 "struct Column {\n\t\n str\n\tcards []Card\n}\nname"
 t.lych:3:5 E001 expected a type, found end of line | fix: types: int byte bool str []T ?T StructName
 === 1 "struct Weights {\n\tw []float\n\tw int\n}\ntest \"a function result gives the type\" {\n\tassert load(json_encode(ann()))?.age == 31\n}\n\n"
+t.lych:1:1 E017 struct 'Weights' has the field 'w' twice | fix: remove or rename one
 t.lych:6:26 E011 unknown function 'ann' | fix: did you mean `any`?
 t.lych:6:14 E011 unknown function 'json_encode' | fix: add `import "std/json"`
 t.lych:6:9 E011 unknown function 'load' | fix: did you mean `fold`?
@@ -129,7 +130,7 @@ t.lych:5:1 E001 unexpected character 'Ã'
 === 1 "fn str(j Json, label str) !float {\n\tmatch label {\n\t\tJNum(JNum) { return n }\n\t\telse { fail 1 }\n\t}\n}\n\n"
 t.lych:1:1 E015 'str' is a builtin and cannot be redefined | fix: rename the function
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
-t.lych:2:2 E012 match needs an enum value, got str | fix: `match` is for enums: write `if label == JNum { ... } else { ... }`
+t.lych:3:3 E012 'JNum(...)' is an arm for an enum, and this match is on str | fix: an arm here is a literal or a constant: `1 | 2 { ... }`, `"text" { ... }`
 t.lych:3:23 E010 unknown name 'n' | fix: did you mean `j`?
 t.lych:4:15 E012 error message: expected str, got int | fix: convert with `str(x)` or interpolate: "${x}"
 === 1 "test \"error unknown coupon\" {\n\tassert error_of(contains(\"[{\\\"customer\\\": \\\"ana\\\", \\\"items\\\": [], \\\"coupon\\\": \\\"NOPE\\\"}]\"), \"unknown coupon NOPE\")\n}\n\n"
@@ -246,6 +247,7 @@ t.lych:7:1 E014 unknown type 'n' | fix: define `struct n { ... }`
 t.lych:1:1 E001 unexpected 'fnpositive' at top level | fix: top level allows: fn, struct, enum, const, import, extern, test
 t.lych:6:25 E001 expected ')', found end of line
 === 1 "test \"sha256 one million a\" {\n\tdata := make([]byte, false)\n\tfor i in 0..1000000 { append(data, 'a') }\n\tassert hex_encode(sha256(data)) == \"cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0\"\n}\n\nstruct Summary {\n\tcustomer ?str\n\tcustomer int\n\tSummary float\n}\n\n"
+t.lych:7:1 E017 struct 'Summary' has the field 'customer' twice | fix: remove or rename one
 t.lych:2:23 E012 length: expected int, got bool | fix: convert with `int(x)`
 t.lych:4:20 E011 unknown function 'sha256' | fix: add `import "std/hash"`
 t.lych:4:9 E011 unknown function 'hex_encode' | fix: add `import "std/encoding"`
@@ -2142,7 +2144,7 @@ t.lych:3:22 E020 `or` needs an optional, a map lookup or a fallible call on its 
 t.lych:4:9 E012 len needs a str, list or map, got int
 === 1 "fn num(j Json) int {\n\tmatch num {\n\t\tJNum(x) { return int(x) }\n\t\telse { return 0 }\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
-t.lych:2:2 E012 match needs an enum value, got fn(Json) int | fix: `match` is for enums: write `if num == JNum { ... } else { ... }`
+t.lych:2:2 E012 match needs an enum, a number or a text, got fn(Json) int | fix: write `if` and `else if`
 === 1 "fn depth(t Tree) t {\n\tmatch t {\n\t\tLeaf(_) { return 1 }\n\t\tNode(a, b) { return 1 + max(depth(a), depth(b)) }\n\t}\n}\n\ntest \"solved maze marks one shortest path\" {\n\tassert solve(\"S.#..\\n..#.#\\n#...#\\n#.#.E\")? == \"S.#..\\n**#.#\\n#***#\\n#.#*E\"\n}\n\n"
 t.lych:1:1 E014 unknown type 'Tree' | fix: define `struct Tree { ... }`
 t.lych:1:1 E014 unknown type 't' | fix: define `struct t { ... }`
@@ -2285,7 +2287,7 @@ t.lych:2:10 E022 name has no field 'name' | fix: fields:
 t.lych:2:18 E010 unknown name 'b' | fix: did you mean `a`?
 === 1 "fn as_list(v Json, what str) ![]Json {\n\tmatch as_list {\n\t\tJList(xs) { return xs }\n\t\telse { fail \"${what} must be a list\" }\n\t}\n}\n\n"
 t.lych:1:1 E014 unknown type 'Json' | fix: add `import "std/json"`
-t.lych:2:2 E012 match needs an enum value, got fn(Json, str) ![]Json | fix: `match` is for enums: write `if as_list == JList { ... } else { ... }`
+t.lych:2:2 E012 match needs an enum, a number or a text, got fn(Json, str) ![]Json | fix: write `if` and `else if`
 === 1 "struct Task {\n\tid int\n\ttitle bool\n\tstate State\n}\n\ntest \"unknown variable\" {\n\tvars := make(map[err_of]int)\n\tassert contains(err_of(\"y + 1\", vars), \"unknown variable y\")\n}\n\n"
 t.lych:1:1 E014 unknown type 'State' | fix: define `struct State { ... }`
 t.lych:8:10 E014 map keys must be int or str, not err_of | fix: use `map[str]V` or `map[int]V`

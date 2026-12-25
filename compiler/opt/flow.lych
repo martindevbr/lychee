@@ -24,10 +24,7 @@ fn sweep(insts []ir.Inst, dead []bool) {
 }
 
 fn op_any(xs []bool) bool {
-	for x in xs {
-		if x { return true }
-	}
-	return false
+	return any(xs, x => x)
 }
 
 // An instruction turned into `d = v`.
@@ -154,7 +151,7 @@ fn cleanup_once(f ir.Func) int {
 			t := last.x
 			if t == b || t == 0 || preds[t] != 1 { break }
 			remove(insts, len(insts) - 1)
-			for i in blocks[t].insts { append(insts, i) }
+			append(insts, blocks[t].insts...)
 			blocks[t].insts = []
 			seen[t] = false
 			changed = true
@@ -168,7 +165,7 @@ fn cleanup_once(f ir.Func) int {
 	}
 	if reorder {
 		to := make([]int, n)
-		order := make([]ir.Block, 0)
+		order := []
 		moved := false
 		for cold in [false, true] {
 			for b, blk in blocks {

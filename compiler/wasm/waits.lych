@@ -103,7 +103,7 @@ fn put(f ir.Func, insts []ir.Inst, depth int, cold bool) int {
 
 // Puts every call that may wait at the start of a block. Returns these blocks.
 fn ww_split(w Prog, f ir.Func) []int {
-	out := make([]int, 0)
+	out := []
 	for b in 0..len(f.blocks) {
 		at := b
 		k := 0
@@ -150,17 +150,17 @@ fn ww_function(w Prog, f ir.Func) {
 	st := f.nv
 	p := f.nv + 1
 	f.nv += 2
-	returns := make([]int, 0)
+	returns := []
 	for n, b in calls {
 		blk := f.blocks[b]
 		call := blk.insts[0]
-		saved := make([]int, 0)
+		saved := []
 		for v in 0..nv {
 			if (live.data[b * live.words + v / 64] >> (v & 63)) & 1 == 1 { append(saved, v) }
 		}
 		// The rest of the block, after the results are where they belong: a register that the
 		// call reads and writes must still have its old value when it is saved.
-		rest := make([]ir.Inst, 0)
+		rest := []
 		if call.d >= 0 {
 			append(rest, ir.Inst{op: ir.IR_MOV, d: call.d, a: ir.reg(f.nv)})
 			call.d = f.nv
@@ -174,7 +174,7 @@ fn ww_function(w Prog, f ir.Func) {
 		for i in blk.insts[1..] { append(rest, i) }
 		next := put(f, rest, blk.depth, blk.cold)
 		save := [ir.Inst{op: ir.IR_CALL, d: p, x: w.push, y: -1, args: [8 * (len(saved) + 1)]}, ir.Inst{op: ir.IR_STORE, sub: ir.IS_Q8, d: -1, a: ir.reg(p), c: n}]
-		load := make([]ir.Inst, 0)
+		load := []
 		for k, v in saved {
 			append(save, ir.Inst{op: ir.IR_STORE, sub: ir.IS_Q8, d: -1, a: ir.reg(p), c: ir.reg(v), y: 8 * (k + 1)})
 			append(load, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_Q8, d: v, a: ir.reg(p), y: 8 * (k + 1)})

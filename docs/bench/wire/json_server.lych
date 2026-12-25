@@ -1,0 +1,54 @@
+import "std/http"
+import "std/json"
+import "std/ws"
+import "types.lych"
+import "work.lych"
+
+struct Paths { paths []str }
+struct Move { from str  to str }
+struct Moved { path str }
+struct Problem { error str }
+struct FromPage { keys ?str  size ?Size }
+struct ToPage { text ?str  code ?int }
+
+fn answer[T](v T) Response {
+	return Response{type: "application/json", body: json_encode(v)}
+}
+
+fn route(req Request) !Response {
+	if req.method == "GET" && req.path == "/api/file" {
+		path := query_get(req.query, "path") or fail "path is missing"
+		return answer(open(path)?)
+	}
+	if req.method == "POST" && req.path == "/api/stat" { return answer(stat(json_decode[Paths](req.body)?.paths)?) }
+	if req.method == "POST" && req.path == "/api/move" {
+		m := json_decode[Move](req.body)?
+		return answer(Moved{path: move(m.from, m.to)?})
+	}
+	if req.path == "/api/terminal" { return ws_accept(req, terminal, 0) }
+	return Response{status: 404, type: "application/json", body: json_encode(Problem{error: "no such route"})}
+}
+
+fn handle(req Request) !Response {
+	return route(req) catch e { Response{status: 400, type: "application/json", body: json_encode(Problem{error: e})} }
+}
+
+fn terminal(ws Ws, _state int) ! {
+	first := json_decode[FromPage](ws_read(ws)?)?
+	size := first.size or fail "the first message has the size"
+	ws_send(ws, json_encode(ToPage{text: "${size.cols}x${size.rows}"}))?
+	while true {
+		m := json_decode[FromPage](ws_read(ws)?)?
+		if keys := m.keys {
+			if keys == "exit" {
+				ws_send(ws, json_encode(ToPage{code: 0}))?
+				return
+			}
+			ws_send(ws, json_encode(ToPage{text: keys}))?
+		}
+	}
+}
+
+fn main() ! {
+	http_serve(8080, handle)?
+}

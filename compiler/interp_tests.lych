@@ -39,6 +39,18 @@ test "programs run, with and without the checks" {
 	}
 }
 
+test "what a heap gives back in other sizes serves again" {
+	// Under the interpreter this would be 1 GB inside of another.
+	if (env("LYCHEE_INTERP") or "") != "" { return }
+	src := "fn main() {\n\tfor k in 0..9 {\n\t\txs := make([]byte, (70 + k * 5) << 20)\n\t\tassert xs[len(xs) - 1] == 0\n\t\txs[k] = 1\n\t}\n\tkept := make([][]byte, 0)\n\tfor k in 0..55 { append(kept, make([]byte, 8000000, byte(k + 1))) }\n\tfor k, x in kept { assert x[0] == byte(k + 1) && x[7999999] == byte(k + 1) }\n\texit(22)\n}"
+	assert _run(src, false)? == 22
+}
+
+test "the trace of a caught error ends where it was caught, as in machine code" {
+	src := "fn item(xs []int, i int) int { return xs[i] }\nfn main() {\n\te := attempt(() => \"\\(item([1], 3))\") catch e { e }\n\tif contains(e, \"at item\") && !contains(e, \"at main\") && !contains(e, \"at attempt\") { exit(22) }\n}"
+	assert _run(replace(src, "\\(item([1], 3))", "$" + "{item([1], 3)}"), false)? == 22
+}
+
 test "a program without an end of its own, and one that stops with an error" {
 	assert _run("fn main() { }", false)? == 0
 	assert _run("fn main() { exit(-1) }", false)? & 255 == 255

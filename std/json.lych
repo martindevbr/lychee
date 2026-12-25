@@ -124,7 +124,7 @@ fn __json_string(r JsonReader) !str {
 		return text[start..i]
 	}
 	if i < n && text[i] < 32 { __json_control(r, i)? }
-	out := make([]byte, 0)
+	out := []
 	__json_part(out, text, start, i)
 	r.at = i
 	while true {
@@ -189,7 +189,7 @@ fn __json_value(r JsonReader) !Json {
 		if r.depth >= __JSON_DEPTH { fail __json_fail(r, "too deeply nested") }
 		r.depth += 1
 		r.at += 1
-		fields := make(map[str]Json)
+		fields := {}
 		__json_ws(r)
 		if __json_is(r, '}') {
 			r.at += 1
@@ -221,7 +221,7 @@ fn __json_value(r JsonReader) !Json {
 		if r.depth >= __JSON_DEPTH { fail __json_fail(r, "too deeply nested") }
 		r.depth += 1
 		r.at += 1
-		items := make([]Json, 0)
+		items := []
 		__json_ws(r)
 		if __json_is(r, ']') {
 			r.at += 1
@@ -295,12 +295,12 @@ fn __json_write(buf []byte, j Json) []byte {
 
 // Compact JSON text of a value.
 fn json_text(j Json) str {
-	return str(__json_write(make([]byte, 0), j))
+	return str(__json_write([], j))
 }
 
 // A string as a JSON literal, with quotes and escapes. For building JSON by hand.
 fn json_quote(s str) str {
-	return str(__json_quote(make([]byte, 0), s))
+	return str(__json_quote([], s))
 }
 
 // The value of a key in an object, or none when absent or when j is not an object.
@@ -354,7 +354,7 @@ fn __json_put_float(buf []byte, x float) {
 		}
 	}
 	// The value is 0.<digits> * 10^k.
-	list := make([]byte, 0)
+	list := []
 	k := __float_digits(x, list)
 	digits := __as_str(list)
 	n := len(digits)

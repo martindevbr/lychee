@@ -37,7 +37,7 @@ fn func_text(pr Pr, f Func) {
 	deeper := items_open(pr, f.params_lay)
 	for k, prm in f.params {
 		item_before(pr, f.params_lay, k)
-		w(pr, "${prm.name} ${type_text(prm.ty)}")
+		w(pr, param_text(prm))
 		item_after(pr, f.params_lay, k, n)
 	}
 	items_end(pr, f.params_lay, deeper)
@@ -47,6 +47,12 @@ fn func_text(pr Pr, f Func) {
 		push(pr.buf, " ")
 		block_text(pr, b)
 	}
+}
+
+// `a int`, or `a` alone when the type stands behind the next name.
+fn param_text(p Param) str {
+	if p.shared { return p.name }
+	return "${p.name} ${type_text(p.ty)}"
 }
 
 // Type parameters: `[T, U]`, or nothing.
@@ -63,10 +69,16 @@ fn members(pr Pr, ms []Member, tail []str, fields bool) {
 	}
 	push(pr.buf, "{\n")
 	pr.ind += 1
-	for m in ms {
-		px_lead(pr, m.lead)
-		tabs(pr)
+	for k, m in ms {
+		if k == 0 || !ms[k - 1].shared {
+			px_lead(pr, m.lead)
+			tabs(pr)
+		}
 		push(pr.buf, member_text(m, fields))
+		if m.shared {
+			push(pr.buf, ", ")
+			continue
+		}
 		trail(pr, m.trail)
 		push(pr.buf, "\n")
 	}
@@ -78,6 +90,7 @@ fn members(pr Pr, ms []Member, tail []str, fields bool) {
 
 // A field with its type, or a variant with the types of its values.
 fn member_text(m Member, field bool) str {
+	if m.shared { return m.name }
 	if field { return "${m.name} ${type_text(m.types[0])}" }
 	if len(m.types) == 0 { return m.name }
 	return "${m.name}(${join(map(m.types, t => type_text(t)), ", ")})"
@@ -85,9 +98,13 @@ fn member_text(m Member, field bool) str {
 
 // Members on the line of the name: `{ a int  b str }`, `{ Dot, Circle(float) }`.
 fn flat_members(pr Pr, ms []Member, fields bool) {
-	between := ", "
-	if fields { between = "  " }
-	w(pr, "{ ${join(map(ms, m => member_text(m, fields)), between)} }")
+	push(pr.buf, "{ ")
+	for k, m in ms {
+		push(pr.buf, member_text(m, fields))
+		if k == len(ms) - 1 { break }
+		if fields && !m.shared { push(pr.buf, "  ") } else { push(pr.buf, ", ") }
+	}
+	push(pr.buf, " }")
 }
 
 fn type_text(t Type) str {
@@ -98,14 +115,12 @@ fn type_text(t Type) str {
 		TyMap(k, v) { return "map[${type_text(k)}]${type_text(v)}" }
 		TyChan(e) { return "chan ${type_text(e)}" }
 		TyFn(ps, r, fallible) {
-			ts := make([]str, 0)
-			for t2 in ps { append(ts, type_text(t2)) }
+			ts := map(ps, t2 => type_text(t2))
 			return "fn(${join(ts, ", ")})${result_text(r, fallible)}"
 		}
 		TyVoid { return "" }
 		TyGen(n, args) {
-			ts := make([]str, 0)
-			for a in args { append(ts, type_text(a)) }
+			ts := map(args, a => type_text(a))
 			return "${n}[${join(ts, ", ")}]"
 		}
 	}
