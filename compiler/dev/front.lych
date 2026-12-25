@@ -1,0 +1,285 @@
+// The front of `lychee dev`: it has the ports that the program asks for, for as long as `lychee dev` runs, and
+// passes each request on to the program, which has a port of its own. While a new version starts, requests wait
+// here. Pages get a script that loads them again; everything else goes through as it is, streams and WebSockets
+// too. A thread for each connection, which takes one request and closes.
+
+import "std/net"
+
+// What the threads ask the loop of `lychee dev` (compiler/commands/dev.lych).
+enum Ask {
+	// the port of the program for this one; 0 when no version runs
+	Where(int, chan int)
+	// the state as JSON, once it is another than the one of this number
+	News(int, chan str)
+	// the state as JSON, once all changes are built
+	Built(chan str)
+	// what the script of a page needs to know: the version
+	Version(chan str)
+	// a connection of the front: the last one of a port that is over
+	Lost(int, str)
+}
+
+// The most lines and bytes of the head of a message.
+const LINES = 300
+const HEAD = 1048576
+const PIECE = 65536
+const SCRIPT = "/__lychee_dev.js"
+const STATE = "/__lychee_dev.json"
+
+struct Head {
+	first str
+	lines []str
+}
+
+// Takes the connections of a port.
+fn listen(l NetListener, port int, asks chan Ask) {
+	while true {
+		c := net_accept(l) catch e {
+			send(asks, Lost(port, e))
+			return
+		}
+		spawn(serve, c, port, asks)
+	}
+}
+
+// Reads the head of a message; none at the end of the connection.
+fn head(c NetConn) !?Head {
+	first := net_read_line(c) catch e { return none }
+	h := Head{first: first}
+	size := 0
+	while true {
+		line := net_read_line(c)?
+		if line == "" { return h }
+		size += len(line)
+		append(h.lines, line)
+		if len(h.lines) > LINES || size > HEAD { fail "the head of the message is too long" }
+	}
+}
+
+fn field(h Head, name str) str {
+	for line in h.lines {
+		at := find(line, ":")
+		if at == len(name) && lower(line[..at]) == name { return trim(line[at + 1..]) }
+	}
+	return ""
+}
+
+fn without(h Head, names []str) []str {
+	return filter(h.lines, line => !contains(names, lower(line[..max(find(line, ":"), 0)])))
+}
+
+fn answer(c NetConn, status str, type str, body str) ! {
+	net_write(c, "HTTP/1.1 ${status}\r\nContent-Type: ${type}\r\nContent-Length: ${len(body)}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n${body}")?
+}
+
+// The number after `name=` in the query of an address, or -1.
+fn number(path str, name str) int {
+	at := find(path, "${name}=")
+	if at < 0 { return -1 }
+	return parse_int(split(path[at + len(name) + 1..], "&")[0]) or -1
+}
+
+fn serve(c NetConn, port int, asks chan Ask) {
+	// The other side went away, which happens all the time, or what it sent is no HTTP.
+	one(c, port, asks) catch e { }
+	net_close(c)
+}
+
+fn one(c NetConn, port int, asks chan Ask) ! {
+	h := head(c)? or Head{}
+	words := split(h.first, " ")
+	if len(words) < 3 { return }
+	path := words[1]
+	file := split(path, "?")[0]
+	if file == SCRIPT {
+		answer(c, "200 OK", "text/javascript; charset=utf-8", embed("dev.js"))?
+		return
+	}
+	if file == STATE {
+		reply := make(chan str)
+		if contains(path, "built=") { send(asks, Built(reply)) } else { send(asks, News(number(path, "after"), reply)) }
+		answer(c, "200 OK", "application/json", recv(reply)?)?
+		return
+	}
+	if port == 0 {
+		answer(c, "404 Not Found", "text/plain", "this port of lychee dev has only ${STATE}\n")?
+		return
+	}
+	pass(c, h, words, port, asks)?
+}
+
+// How long the body of a request is; -1 when it comes in chunks.
+fn body_size(h Head) int {
+	if contains(lower(field(h, "transfer-encoding")), "chunked") { return -1 }
+	return parse_int(field(h, "content-length")) or 0
+}
+
+// Passes the bytes of a body on, chunks as they are.
+fn body(from NetConn, to NetConn, size int) ! {
+	if size >= 0 {
+		left := size
+		while left > 0 {
+			piece := net_read(from, min(left, PIECE))?
+			net_write(to, piece)?
+			left -= len(piece)
+		}
+		return
+	}
+	while true {
+		line := net_read_line(from)?
+		net_write(to, "${line}\r\n")?
+		n := chunk(line)?
+		if n == 0 { break }
+		body(from, to, n + 2)?
+	}
+	while true {
+		line := net_read_line(from)?
+		net_write(to, "${line}\r\n")?
+		if line == "" { return }
+	}
+}
+
+// The size of a chunk from its line, which may have more after a `;`.
+fn chunk(line str) !int {
+	text := lower(trim(split(line, ";")[0]))
+	if text == "" || len(text) > 12 { fail "bad chunk" }
+	n := 0
+	for d in text {
+		at := find("0123456789abcdef", str([d]))
+		if at < 0 { fail "bad chunk" }
+		n = n * 16 + at
+	}
+	return n
+}
+
+fn pass(c NetConn, h Head, words []str, port int, asks chan Ask) ! {
+	upgrade := field(h, "upgrade") != ""
+	lines := without(h, ["accept-encoding", "expect"])
+	if !upgrade {
+		lines = without(Head{lines: lines}, ["connection"])
+		append(lines, "Connection: close")
+	}
+	size := body_size(h)
+	if lower(field(h, "expect")) == "100-continue" { net_write(c, "HTTP/1.1 100 Continue\r\n\r\n")? }
+	for round in 0..20 {
+		where := make(chan int)
+		send(asks, Where(port, where))
+		at := recv(where)?
+		if at == 0 {
+			failed(c, asks)?
+			return
+		}
+		to := net_connect("127.0.0.1", at) catch e {
+			// It has just ended: the loop will know in a moment.
+			sleep(50)
+			continue
+		}
+		net_timeout(to, 0)?
+		net_write(to, "${h.first}\r\n${join(lines, "\r\n")}\r\n\r\n") catch e {
+			net_close(to)
+			continue
+		}
+		if size != 0 {
+			body(c, to, size) catch e {
+				net_close(to)
+				fail e
+			}
+		}
+		got := head(to) catch e { none }
+		if back := got {
+			passed(c, to, h, back, asks) catch e { }
+			net_close(to)
+			return
+		}
+		net_close(to)
+		// It ended before it answered. What only reads is asked again.
+		if size != 0 || (words[0] != "GET" && words[0] != "HEAD") { break }
+		sleep(50)
+	}
+	answer(c, "502 Bad Gateway", "text/plain; charset=utf-8", "lychee dev: the program ended before it answered\n")?
+}
+
+// The answer of the program goes to the browser.
+fn passed(c NetConn, to NetConn, asked Head, back Head, asks chan Ask) ! {
+	words := split(back.first, " ")
+	if len(words) > 1 && words[1] == "101" {
+		net_write(c, "${back.first}\r\n${join(back.lines, "\r\n")}\r\n\r\n")?
+		both(c, to)?
+		return
+	}
+	lines := without(back, ["connection", "keep-alive"])
+	append(lines, "Connection: close")
+	// Only what the browser opens as a page: a piece of HTML that a script asks for stays as it is, and so
+	// does everything for curl.
+	page := contains(["document", "iframe"], field(asked, "sec-fetch-dest")) && starts_with(lower(field(back, "content-type")), "text/html") && field(back, "content-encoding") == ""
+	if page && !starts_with(asked.first, "HEAD ") && len(words) > 1 && !contains(["204", "304"], words[1]) {
+		lines = without(Head{lines: lines}, ["content-length", "transfer-encoding", "etag", "last-modified"])
+		version := make(chan str)
+		send(asks, Version(version))
+		mark := recv(version)?
+		net_write(c, "${back.first}\r\n${join(lines, "\r\n")}\r\n\r\n")?
+		plain(to, c, field(back, "content-length"), body_size(back))?
+		net_write(c, script(mark))?
+		return
+	}
+	net_write(c, "${back.first}\r\n${join(lines, "\r\n")}\r\n\r\n")?
+	rest(to, c)?
+}
+
+fn script(version str) str {
+	return "<script src=\"${SCRIPT}?v=${version}\"></script>\n"
+}
+
+// Everything up to the end, as it comes.
+fn rest(from NetConn, to NetConn) ! {
+	while true {
+		piece := net_read_some(from)?
+		if piece == "" { return }
+		net_write(to, piece)?
+	}
+}
+
+// The body without its chunks.
+fn plain(from NetConn, to NetConn, length str, size int) ! {
+	if size >= 0 {
+		if length == "" { rest(from, to)? } else { body(from, to, size)? }
+		return
+	}
+	while true {
+		n := chunk(net_read_line(from)?)?
+		if n == 0 { return }
+		body(from, to, n)?
+		net_read(from, 2)?
+	}
+}
+
+// A WebSocket: both sides at once.
+fn both(a NetConn, b NetConn) ! {
+	while true {
+		quiet := true
+		if net_wait(a, 0)? {
+			piece := net_read_some(a)?
+			if piece == "" { return }
+			net_write(b, piece)?
+			quiet = false
+		}
+		if net_wait(b, if_quiet(quiet))? {
+			piece := net_read_some(b)?
+			if piece == "" { return }
+			net_write(a, piece)?
+		}
+	}
+}
+
+fn if_quiet(quiet bool) int {
+	if quiet { return 10 }
+	return 0
+}
+
+// No version runs: the reason, on a page that loads again when one does.
+fn failed(c NetConn, asks chan Ask) ! {
+	version := make(chan str)
+	send(asks, Version(version))
+	mark := recv(version)?
+	answer(c, "502 Bad Gateway", "text/html; charset=utf-8", "<!doctype html><title>lychee dev</title><p style=\"font: 16px system-ui; margin: 2rem\">No version of the program runs. The reason is in the terminal, and at ${STATE}.</p>${script(mark)}")?
+}

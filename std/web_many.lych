@@ -212,7 +212,7 @@ fn __web_one(job WebJob, more bool, call fn() !Response) Response {
 	__db_again = 0
 	if broken != "" {
 		__eprint("web_serve: ${job.req.method} ${job.req.path}: ${broken}")
-		return Response{status: 500, body: "internal server error\n"}
+		return __dev_failed(broken)
 	}
 	if end & 8 != 0 { return __http_failed(job.req, __http_lost()) }
 	if run.failed != "" { return __http_failed(job.req, run.failed) }

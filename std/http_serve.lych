@@ -209,7 +209,7 @@ fn __http_answer(w HttpWorker, state int, req Request) Response {
 	if j.broken != "" {
 		w.lost += max(__live - live, 0)
 		__eprint("http_serve: ${req.method} ${req.path}: ${j.broken}")
-		return Response{status: 500, body: "internal server error\n"}
+		return __dev_failed(j.broken)
 	}
 	resp := j.resp or Response{status: 0}
 	// 0: the handler has failed.
@@ -227,7 +227,7 @@ fn __http_why(e str) str {
 // The answer when the handler fails: what went wrong goes to stderr, not to the visitor.
 fn __http_failed(req Request, why str) Response {
 	__eprint("http_serve: ${req.method} ${req.path}: ${why}\n")
-	return Response{status: 500, body: "internal server error\n"}
+	return __dev_failed(why)
 }
 
 // ---- https ----
@@ -236,7 +236,8 @@ fn __http_start(w HttpWorker) ! {
 	if !__os_net_start() { fail "network startup failed" }
 	first := -1
 	to_https := 0
-	if w.port > 65535 {
+	asked := w.port
+	if asked > 65535 {
 		// The number of a server of http_open, which left the way to its record.
 		way := __ld(__proc_block() + __HTTP_OPENED)
 		if way == 0 { fail "cannot bind port ${w.port}" }
@@ -248,6 +249,7 @@ fn __http_start(w HttpWorker) ! {
 	} else {
 		w.tls = __ld(__proc_block() + 2232) != 0
 		to_https = __xchg(__proc_block() + 2248, 0)
+		w.port = __dev_takes(asked, w.tls)
 	}
 	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) or http_tls_auto before the server starts" }
 	w.rule = __http_rule
@@ -309,7 +311,7 @@ fn __http_start(w HttpWorker) ! {
 		w.seat = w.seats + __SEATS + i * __SEAT
 		append(workers, spawn(__http_worker, w))
 	}
-	if free { __st(__proc_block() + 2120, w.port) }
+	if free { __st(__proc_block() + 2120, __dev_open(asked, w.port, w.tls)) }
 	// As this thread starts more, they look for a free seat.
 	w.seat = 0
 	if w.tls {
