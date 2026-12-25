@@ -173,45 +173,10 @@ fn main() ! {
 	db_close(app.db)
 }
 
-// ---- tests: a browser without a network ----
-
-struct Browser {
-	app App
-	cookie str
-}
-
-fn visit(b Browser, req Request) Response {
-	req.headers["cookie"] = b.cookie
-	r := handle(req, b.app) or Response{status: 500}
-	set := r.headers["Set-Cookie"] or ""
-	if starts_with(set, "session=") { b.cookie = set[..find(set, ";")] }
-	return r
-}
-
-fn get(b Browser, path str) Response {
-	parts := split(path, "?")
-	query := ""
-	if len(parts) > 1 { query = parts[1] }
-	return visit(b, Request{method: "GET", path: parts[0], query: query, headers: make(map[str]str)})
-}
-
-// Sends a form with the token that the pages put in it, and returns the page it leads to.
-fn post(b Browser, path str, body str) Response {
-	h := make(map[str]str)
-	h["cookie"] = b.cookie
-	token := web(Request{method: "GET", path: "/", headers: h}, b.app.web).csrf
-	h["content-type"] = "application/x-www-form-urlencoded"
-	if contains(body, "\r\n") { h["content-type"] = "multipart/form-data; boundary=b" }
-	r := visit(b, Request{method: "POST", path: path, body: replace(body, "TOKEN", token), headers: h})
-	if r.status == 303 { return get(b, r.headers["Location"]) }
-	return r
-}
-
-fn new_browser(app App, name str) Browser {
-	b := Browser{app: app}
-	get(b, "/")
-	post(b, "/signup", "name=${name}&password=secret123&csrf=TOKEN")
-	return b
+fn new_browser(app App, name str) Guest[App] {
+	v := guest(handle, app, app.web)
+	guest_post(v, "/signup", {"name": name, "password": "secret123"})
+	return v
 }
 
 test "a team at work" {
@@ -221,39 +186,39 @@ test "a team at work" {
 	make_dir(app.files)?
 	ann := new_browser(app, "ann")
 	bob := new_browser(app, "bob")
-	assert contains(post(Browser{app: app}, "/login", "name=ann&password=nope&csrf=TOKEN").body, "missing or wrong CSRF token")
-	r := post(ann, "/boards", "title=Garden+%3Cb%3E&csrf=TOKEN")
+	assert guest_send(guest(handle, app, app.web), Request{method: "POST", path: "/login", body: "name=ann&password=nope"}).status == 403
+	r := guest_post(ann, "/boards", {"title": "Garden <b>"})
 	assert contains(r.body, "<h1>Garden &lt;b&gt;</h1>") && contains(r.body, "Members: ann.")
 	// Bob sees nothing of it until he is a member.
-	assert get(bob, "/boards/1").body == "No such board." && post(bob, "/boards/1/cards", "title=x&csrf=TOKEN").status == 404
-	assert contains(post(ann, "/boards/1/members", "name=carl&csrf=TOKEN").body, "Nobody is called carl.")
-	assert contains(post(ann, "/boards/1/members", "name=bob&csrf=TOKEN").body, "Members: ann, bob.")
-	r = post(bob, "/boards/1/cards", "title=Dig&csrf=TOKEN")
+	assert guest_get(bob, "/boards/1").body == "No such board." && guest_post(bob, "/boards/1/cards", {"title": "x"}).status == 404
+	assert contains(guest_post(ann, "/boards/1/members", {"name": "carl"}).body, "Nobody is called carl.")
+	assert contains(guest_post(ann, "/boards/1/members", {"name": "bob"}).body, "Members: ann, bob.")
+	r = guest_post(bob, "/boards/1/cards", {"title": "Dig"})
 	assert contains(r.body, "href=\"/cards/1\">Dig</a>")
-	r = post(ann, "/cards/1", "title=Dig+deep&text=Two+feet&who=2&due=2026-05-01&csrf=TOKEN")
+	r = guest_post(ann, "/cards/1", {"title": "Dig deep", "text": "Two feet", "who": "2", "due": "2026-05-01"})
 	assert contains(r.body, "Dig deep<small>bob</small><small class=\"due\">2026-05-01</small>")
-	assert contains(get(ann, "/cards/1").body, "<option value=\"2\" selected>bob</option>")
-	assert contains(post(ann, "/cards/1", "title=Dig&who=9&csrf=TOKEN").body, "not on the board")
-	assert contains(post(ann, "/cards/1", "title=Dig&due=soon&csrf=TOKEN").body, "That is no date.")
-	r = post(ann, "/cards/1/move", "column=done&csrf=TOKEN")
+	assert contains(guest_get(ann, "/cards/1").body, "<option value=\"2\" selected>bob</option>")
+	assert contains(guest_post(ann, "/cards/1", {"title": "Dig", "who": "9"}).body, "not on the board")
+	assert contains(guest_post(ann, "/cards/1", {"title": "Dig", "due": "soon"}).body, "That is no date.")
+	r = guest_post(ann, "/cards/1/move", {"column": "done"})
 	assert contains(r.body, "<b>ann</b> moved Dig deep to done")
-	assert contains(get(ann, "/cards/1").body, "Now in done.")
-	assert contains(post(bob, "/cards/1/comments", "text=Hard+soil&csrf=TOKEN").body, "Hard soil")
-	assert contains(get(bob, "/boards/1?q=FEET").body, "Dig deep") && !contains(get(bob, "/boards/1?q=zzz").body, "href=\"/cards/1\"")
-	assert get(ann, "/boards/1/cards.csv").body == "id,column,title,who,due,text\n1,done,Dig deep,bob,2026-05-01,Two feet\n"
+	assert contains(guest_get(ann, "/cards/1").body, "Now in done.")
+	assert contains(guest_post(bob, "/cards/1/comments", {"text": "Hard soil"}).body, "Hard soil")
+	assert contains(guest_get(bob, "/boards/1?q=FEET").body, "Dig deep") && !contains(guest_get(bob, "/boards/1?q=zzz").body, "href=\"/cards/1\"")
+	assert guest_get(ann, "/boards/1/cards.csv").body == "id,column,title,who,due,text\n1,done,Dig deep,bob,2026-05-01,Two feet\n"
 	// Nobody again: an empty choice in the form.
-	r = post(ann, "/cards/1", "title=Dig&who=&due=&csrf=TOKEN")
+	r = guest_post(ann, "/cards/1", {"title": "Dig", "who": "", "due": ""})
 	assert !contains(r.body, "<small>bob")
-	r = post(ann, "/cards/1/files", "--b\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\nTOKEN\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.html\"\r\nContent-Type: text/html\r\n\r\n<script>\r\n--b--\r\n")
+	r = guest_files(ann, "/cards/1/files", {}, {"file": Upload{name: "a.html", data: "<script>"}})
 	assert contains(r.body, ">a.html</a> 8 bytes")
-	r = get(bob, "/files/1")
+	r = guest_get(bob, "/files/1")
 	assert r.type == "application/octet-stream" && read_file(r.file)? == "<script>"
 	carl := new_browser(app, "carl")
-	assert get(carl, "/files/1").status == 404 && get(carl, "/cards/1").status == 404 && get(carl, "/boards/1/live").status == 404
-	r = post(ann, "/cards/1/delete", "csrf=TOKEN")
+	assert guest_get(carl, "/files/1").status == 404 && guest_get(carl, "/cards/1").status == 404 && guest_get(carl, "/boards/1/live").status == 404
+	r = guest_post(ann, "/cards/1/delete", {})
 	assert contains(r.body, "removed Dig") && !file_exists("${app.files}/1")
-	post(ann, "/logout", "csrf=TOKEN")
-	assert contains(get(ann, "/boards/1").body, "<h1>Team board</h1>")
+	guest_post(ann, "/logout", {})
+	assert contains(guest_get(ann, "/boards/1").body, "<h1>Team board</h1>")
 	db_close(db)
 	delete_file(path)?
 	delete_dir(app.files)?
