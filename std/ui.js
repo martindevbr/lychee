@@ -4,23 +4,31 @@
 
     const page = { entry: 0, event: null, busy: false, answer: "", bodies: [], nodes: new Map(), work: new Map(), late: [], fresh: [], selects: new Set() };
     let policy;
-    const safe = html => {
-      if (globalThis.trustedTypes && !policy) policy = trustedTypes.createPolicy("lychee", { createHTML: s => s });
-      return policy ? policy.createHTML(html) : html;
+    const safe = (text, kind) => {
+      if (globalThis.trustedTypes && !policy) policy = trustedTypes.createPolicy("lychee", { createHTML: s => s, createScriptURL: s => s });
+      return policy ? policy[kind](text) : text;
     };
-    const parsed = html => { const t = document.createElement("template"); t.innerHTML = safe(html); return t.content; };
+    const parsed = html => { const t = document.createElement("template"); t.innerHTML = safe(html, "createHTML"); return t.content; };
 
-    // The elements of a shape and the ways to its parts.
+    // The elements of a shape and the ways to its parts. Each mark has the number of its part, so a value goes to
+    // its own place or, when the browser has dropped or doubled a mark, nowhere.
     function shape(html) {
       const body = parsed(html), spots = [];
+      let left = html.split("\x01").length - 1;
+      const mark = (to, text) => {
+        const [, k, name] = /^\x01(\d+):?(.*)/.exec(text);
+        left = spots[k] ? NaN : left - 1;
+        spots[k] = { to, name };
+      };
       (function walk(node, way) {
         node.childNodes.forEach((c, k) => {
           const to = [...way, k], names = c.nodeType === 1 && c.getAttribute("ly");
-          if (c.nodeType === 8) spots.push({ to });
-          if (names) { c.removeAttribute("ly"); for (const name of names.split(" ")) spots.push({ to, name }); }
+          if (c.nodeType === 8) mark(to, c.data);
+          if (names) { c.removeAttribute("ly"); for (const name of names.split(" ")) mark(to, name); }
           walk(c, to);
         });
       })(body, []);
+      if (left !== 0) throw new Error("html: the browser reads this text in another way than it is written: " + html);
       return { body, spots, focus: html.includes(" autofocus") };
     }
 
@@ -37,14 +45,39 @@
       spot(up, part, next).before(body);
     }
 
+    // An address that would run code is not put into the page. std/ui.lych has the same rules for html_text.
+    function address(n, name, v) {
+      const loads = /^(src|srcset|poster)$/.test(name) && !/^(iframe|frame|embed)$/.test(n.localName);
+      const parts = name === "srcset" ? v.split(",") : name === "values" ? v.split(";") : [v];
+      return parts.some(s => {
+        const scheme = /^[^:/?#]*:/.exec(s);
+        return scheme && !/^(https?|mailto|tel):$/i.test(scheme[0].replace(/[\0- ]/g, "")) && !(loads && /^[\0- ]*(data:image\/|blob:)/.test(s));
+      }) ? "#blocked" : v;
+    }
+
     const field = n => /^(INPUT|TEXTAREA|SELECT)$/.test(n.nodeName);
+    // Shows what the view says in a field. A number that is being typed stays as it is, "-" or "1." too.
+    function show(n) {
+      const v = n.lyValue ?? "", t = n.value;
+      if (n.lyNumber && n === document.activeElement && /^[+-]?\d*\.?\d*(e[+-]?\d*)?$/i.test(t) && (isNaN(t) || +t === +v)) return;
+      if (t !== v || n.selectedIndex < 0) n.value = v;
+    }
     function set(p, v) {
       const n = p.node;
       if (!p.name) { if (p.text) p.text.data = v; else n.before(p.text = new Text(v)); }
       // Last, when a <select> has its options; and only a new value, which moves the cursor.
-      else if (p.name === "value" && field(n)) { n.lyValue = v; if (n.nodeName === "SELECT") page.selects.add(n); page.late.push(() => { if (n.value !== v) n.value = v; }); }
+      else if (/^\+?value$/.test(p.name) && field(n)) {
+        n.lyValue = v;
+        if (n.nodeName === "SELECT") page.selects.add(n);
+        else if (p.name === "+value" && !n.lyNumber) { n.lyNumber = true; n.addEventListener("blur", () => { if (n.value !== n.lyValue) n.value = n.lyValue; }); }
+        page.late.push(() => show(n));
+      }
+      else if (p.name === "+checked") page.late.push(() => { n.checked = n.value === v; });
       else if (p.name === "style") n.style.cssText = v;
-      else n.setAttribute(p.name, v);
+      else {
+        if (/^(href|action|formaction|src|srcset|poster|data|values|to|from|by)$/i.test(p.name)) v = address(n, p.name.toLowerCase(), v);
+        n.setAttribute(p.name, /^(embed|object)$/.test(n.localName) ? safe(v, "createScriptURL") : v);
+      }
     }
     function flag(p, on) {
       if (p.name === "checked") p.node.lyChecked = on;
@@ -84,7 +117,7 @@
       // The options of a <select> may have come, gone or changed after its value.
       for (const n of page.selects) {
         if (!n.isConnected || n.lyValue === undefined) page.selects.delete(n);
-        else if (n.value !== n.lyValue) n.value = n.lyValue;
+        else show(n);
       }
       for (const node of page.fresh.splice(0)) each(node, n => {
         const el = n.nodeType === 1 && (n.matches("[autofocus]") ? n : n.querySelector("[autofocus]"));
@@ -99,6 +132,7 @@
       if (e.type === "toggle") return n.open ? "true" : "";
       if (e.type === "input" || e.type === "change") n = e.target;
       if (n.type === "checkbox") return n.checked ? "true" : "";
+      if (n.lyNumber) return n.value.trim().replace(/^\+/, "") || "0";
       return field(n) || n.nodeName === "BUTTON" ? n.value : "";
     }
     function listen(id, k) {
@@ -116,7 +150,7 @@
         // The view decides: what was typed and not taken goes away.
         const t = e.target;
         if (e.type === "input" || e.type === "change") {
-          if (t.lyValue !== undefined && t.value !== t.lyValue) t.value = t.lyValue;
+          if (t.lyValue !== undefined) show(t);
           if (t.lyChecked !== undefined && t.checked !== t.lyChecked) t.checked = t.lyChecked;
         }
       };

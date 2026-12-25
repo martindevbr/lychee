@@ -24,7 +24,7 @@ def main():
     if not exe:
         print("no browser found: nothing tested")
         return 0
-    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+    with tempfile.TemporaryDirectory(dir=os.path.join(wasm.ROOT, "target"), ignore_cleanup_errors=True) as d:
         site = os.path.join(d, "site")
         shutil.copytree(os.path.join(wasm.ROOT, "tests", "ui"), site)
         err = wasm.build("tests/ui/page.lych", os.path.join(site, "page.wasm"))
