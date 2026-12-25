@@ -50,7 +50,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 		}
 		UIdent(name) { return ident(c, name, pos, expect) }
 		UCall(name, args) {
-			if name == "__map_of" && !trusted(c) { return map_lit(c, [], args, pos, expect) }
+			if name == "__map_of" && (!trusted(c) || empty_map(args)) { return map_lit(c, [], args, pos, expect) }
 			if name == "__append_all" && !trusted(c) { return append_all(c, args, pos) }
 			if name == "error_of" && var_type(c, name) < 0 && resolve(c, name) == name && !has(c.sigs, name) { return ck_error_of(c, args, pos) }
 			return call_u(c, name, args, pos, fok, expect)

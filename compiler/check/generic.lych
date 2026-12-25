@@ -267,6 +267,7 @@ fn map_lit(c Ck, written []int, us []U, pos int, expect int) tree.TE {
 		error(c, pos, "E018", "an empty map needs its types", "write `make(map[str]int)`")
 		return ck_bad(pos)
 	}
+	if len(types) == 2 && empty_map(us) { return map_new(c, types[0], types[1], tree.tt_map(tt, types[0], types[1]), pos) }
 	args := make([]tree.TE, 0)
 	for i, u in us {
 		if len(types) == 0 {

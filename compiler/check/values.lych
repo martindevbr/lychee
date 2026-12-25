@@ -201,6 +201,8 @@ fn mismatch(c Ck, e tree.TE, want int, what str) {
 
 fn ck_want(c Ck, e tree.TE, t int, what str) {
 	if !assignable(c, e, t) { mismatch(c, e, t, what) }
+	// `[]` has the type of its place from here on: what is made for it depends on what it will hold.
+	if e.ty == tree.TY_EMPTY && tree.tt_is_list(c.tt, t) { e.ty = t }
 }
 
 // t with float in the place of int, for a number or a list of numbers at any depth.
