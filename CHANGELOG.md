@@ -19,6 +19,8 @@ Corrected:
 - On chips, all data is whole after `attempt` has caught a stack overflow, and the program goes on collecting values that refer to each other. Before, the heap could be damaged. It costs about 1.5% in loops that do little but allocate, and 160 to 200 bytes of flash.
 - On chips, objects that point at each other were no longer freed after a peak of memory, and the search for them could itself end a program that had enough memory. It counts first what it needs, runs only where it fits, and asks for 1,536 bytes of stack. Firmware of programs with such types is some 4 KB larger; others are unchanged.
 
+Known: on Windows, a program that has caught a stack overflow with `attempt` near the end of its stack can end without a message at the next one, also in earlier versions. The repair is under way.
+
 ## 0.43.0
 
 New:
