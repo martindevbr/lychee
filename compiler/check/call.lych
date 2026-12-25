@@ -367,6 +367,7 @@ fn call(c Ck, name str, args []tree.TE, pos int, fok bool) tree.TE {
 			error(c, pos, "E050", "'${name}' is reserved for the standard library", "")
 			return ck_bad(pos)
 		}
+		for a in args { guessed_ints(c, a) }
 		t := tree.TY_VOID
 		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__id" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" || name == "__wide" || name == "__ints" || name == "__rotl32" || name == "__wadd" || name == "__wsub" || name == "__wmul" || name == "__float_bits" {
 			t = tree.TY_INT

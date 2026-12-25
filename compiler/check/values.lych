@@ -44,7 +44,7 @@ fn te_concat(a tree.TE, b tree.TE, pos int) tree.TE {
 	if len(parts) < 4 { size = 3 }
 	while len(args) < size { append(args, te_int(0, pos)) }
 	all := [te_int(ints, pos)]
-	for x in args { append(all, x) }
+	append(all, args...)
 	return te_call("__cat${size}", all, tree.TY_STR, pos)
 }
 
@@ -199,8 +199,19 @@ fn mismatch(c Ck, e tree.TE, want int, what str) {
 	error(c, e.pos, "E012", "${what}: expected ${show(c, want)}, got ${show(c, got)}", fix)
 }
 
+// The raw address of a list in the library: when `[]` became a list of ints by its first use, a number may have
+// been meant as a byte, and nothing after it would show the mistake.
+fn guessed_ints(c Ck, e tree.TE) {
+	slot := tree.local(e)
+	if slot < 0 || e.ty != tree.tt_list(c.tt, tree.TY_INT) { return }
+	for o in c.scopes.opens {
+		if o.slot == slot && o.done { error(c, o.pos, "E018", "'${o.name}' is used by its address, and `[]` made it a list of ints", "write `${o.name} := make([]byte, 0)`, or `make([]int, 0)` if it holds ints") }
+	}
+}
+
 fn ck_want(c Ck, e tree.TE, t int, what str) {
 	if !assignable(c, e, t) { mismatch(c, e, t, what) }
+	if t == tree.TY_PTR && trusted(c) { guessed_ints(c, e) }
 	// `[]` has the type of its place from here on: what is made for it depends on what it will hold.
 	if e.ty == tree.TY_EMPTY && tree.tt_is_list(c.tt, t) { e.ty = t }
 }
