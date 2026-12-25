@@ -296,8 +296,10 @@ fn probe_odd(r ProbeRound, s Stop) str {
 // hands on the same impossible list of tokens from function to function. It counts from where a chain of
 // them starts, a function that is called by nobody else, or only by those that it calls itself.
 fn probe_kept(r ProbeRound, s Stop, stops []Stop) bool {
-	// A text may be anything, and what can refuse one has no reason to stop.
-	if s.subject.texts && s.subject.refuses { return false }
+	// A text may be anything, and what can refuse one has no reason to stop; but who calls a private function
+	// is known.
+	parses := s.subject.texts && s.subject.refuses
+	if parses && !starts_with(s.subject.name, "_") && !contains(s.subject.name, "._") { return false }
 	chain := [s.subject.fn_name]
 	k := 0
 	while k < len(chain) {
@@ -308,7 +310,7 @@ fn probe_kept(r ProbeRound, s Stop, stops []Stop) bool {
 			if contains(by, n) && !contains(chain, n) && probe_place(x.key) == probe_place(s.key) && probe_odd(r, x) == "" { append(chain, n) }
 		}
 	}
-	return !any(chain, f => probe_starts(r, f))
+	return !any(chain, f => probe_starts(r, f, parses))
 }
 
 fn probe_ran(r ProbeRound, name str) []str { return filter(r.callers[name] or [], n => has(r.reached, n)) }
@@ -327,10 +329,10 @@ fn probe_above(r ProbeRound, name str) []str {
 	return above
 }
 
-fn probe_starts(r ProbeRound, name str) bool {
+fn probe_starts(r ProbeRound, name str, parses bool) bool {
 	above := probe_above(r, name)
-	// Of what it gets the callers know more, except for the one that stands in for the user.
-	if len(above) == 0 { return !any(r.callers[name] or [], n => n != "main") }
+	// None ran. Of what it gets they know more, except for the one that stands in for the user.
+	if len(above) == 0 { return parses || !any(r.callers[name] or [], n => n != "main") }
 	return all(above, n => contains(probe_above(r, n), name))
 }
 
