@@ -14,6 +14,8 @@ New:
 
 Corrected:
 
+- A thread that nobody waits for leaves nothing behind in the thread that started it; before, 8 bytes each. A second `wait` for a thread that has long ended may now return instead of being an error.
+- E022 for a left-out function or channel no longer speaks of enums only.
 - On chips, all data is whole after `attempt` has caught a stack overflow, and the program goes on collecting values that refer to each other. Before, the heap could be damaged. It costs about 1.5% in loops that do little but allocate, and 160 to 200 bytes of flash.
 - On chips, objects that point at each other were no longer freed after a peak of memory, and the search for them could itself end a program that had enough memory. It counts first what it needs, runs only where it fits, and asks for 1,536 bytes of stack. Firmware of programs with such types is some 4 KB larger; others are unchanged.
 
