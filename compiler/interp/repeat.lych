@@ -179,6 +179,11 @@ fn _answer(vm Vm, r Repeat, th Thread, e Event) {
 fn repeat_call(vm Vm, r Repeat, w []int, d int) {
 	n := w[0]
 	th := vm_me(vm)
+	if n == 302 && w[2] == 9 {
+		// The limit of addresses is that of another program: here there is none.
+		give(th, d, VE_NOSYS)
+		return
+	}
 	if contains([9, 10, 11, 13, 28, 131], n) {
 		give(th, d, syscall(vm, w))
 		return

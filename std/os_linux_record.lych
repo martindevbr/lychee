@@ -401,7 +401,8 @@ fn __rec_futex(r int, p int, op int, v int, limit int) int {
 // ---- calls ----
 
 // Calls that only concern this process, and give the program nothing that differs: mmap, mprotect, munmap,
-// rt_sigaction, madvise, sigaltstack.
+// rt_sigaction, madvise, sigaltstack. The limit of its addresses (302 for 9) goes with them: it says how large
+// blocks of memory are, and those of the interpreter are others.
 fn __rec_own(n int) bool {
 	return n == 9 || n == 10 || n == 11 || n == 13 || n == 28 || n == 131
 }
@@ -435,7 +436,7 @@ fn __rec_ready(r int, n int, fd int, size int, flags int) bool {
 
 fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
 	r := __rec
-	if r == 0 || __ld(r + __R_OFF) != 0 || __rec_own(n) { return __syscall(n, a, b, c, d, e, f) }
+	if r == 0 || __ld(r + __R_OFF) != 0 || __rec_own(n) || (n == 302 && b == 9) { return __syscall(n, a, b, c, d, e, f) }
 	if n == 228 && (a == 0 || a == 1) {
 		__syscall(228, a, b, 0, 0, 0, 0)
 		if !__rec_room(r, 64) { return 0 }
