@@ -1,0 +1,66 @@
+fn pick(s str) !int {
+	match s {
+		"a" { return 1 }
+		"b" { fail "b" }
+		"c" { exit(3) }
+		else {
+			while true { }
+		}
+	}
+}
+
+fn sum(xs []str) int {
+	n := 0
+	for i, s in xs {
+		match s {
+			"stop" { break }
+			"skip" { continue }
+			"" | "x" { n += 1 }
+			else {
+				match i {
+					0 | 1 { n += 10 }
+					else { return n * 1000 }
+				}
+			}
+		}
+		n += 100
+	}
+	return n
+}
+
+fn deep[T](x T, k int) ?T {
+	match k % 3 {
+		0 { return none }
+		1 { return x }
+		else {
+			if k > 10 { return deep(x, k - 1) }
+			return none
+		}
+	}
+}
+
+test "match on values: ends of functions, loops in arms, a subject that its arm changes" {
+	assert pick("a")? == 1
+	assert error_of(pick("b")) == "b"
+	assert sum(["", "skip", "x", "stop", "x"]) == 202
+	assert sum(["q", "q", "q"]) == 220000
+	assert (deep("s", 1) or "") == "s"
+	assert deep([1], 5) == none
+	xs := [3, 2, 1]
+	t := spawn((c chan int, k int) => {
+		match k {
+			4 { send(c, 40) }
+			else { send(c, 0) }
+		}
+	}, make(chan int, 1), 4)
+	wait(t)
+	match xs[0] {
+		3 {
+			xs[0] = 2
+			append(xs, 9)
+		}
+		2 { assert false }
+		else { assert false }
+	}
+	assert xs == [2, 2, 1, 9]
+}
