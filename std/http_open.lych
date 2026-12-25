@@ -156,12 +156,11 @@ fn __http_finish(w HttpWorker, first int, plain int, workers []int) {
 	events := __os_events()
 	__set_shared(w.ctl - 16, 1)
 	t0 := time_ms()
-	while __get_shared(w.ctl) > 0 && time_ms() - t0 < 10000 {
-		if !events {
-			__os_accept_end(first)
-			if plain != -1 { __os_accept_end(plain) }
-			__http_wake(w)
-		}
+	while events && __seats_end(w) && time_ms() - t0 < 10000 { }
+	while !events && __get_shared(w.ctl) > 0 && time_ms() - t0 < 10000 {
+		__os_accept_end(first)
+		if plain != -1 { __os_accept_end(plain) }
+		__http_wake(w)
 		sleep(10)
 	}
 	if w.shared {
@@ -174,7 +173,10 @@ fn __http_finish(w HttpWorker, first int, plain int, workers []int) {
 // Gives back what a server of http_open had, once nobody is left who knows it.
 fn __http_free(w HttpWorker, workers []int) int {
 	p := __proc_block()
+	// Under the lock, for log_metrics may be reading in it.
+	__os_lock(p + __HTTP_SERVERS + 8)
 	__cas(p + 2360, w.ctl, 0)
+	__os_unlock(p + __HTTP_SERVERS + 8)
 	if __get_shared(w.ctl) <= 0 {
 		for t in workers { wait(t) }
 		__http_reap()
