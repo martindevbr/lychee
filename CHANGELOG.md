@@ -2,6 +2,12 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+Corrected:
+
+- Windows: arguments, environment variables, file names and directories keep all their letters also in a program whose manifest was replaced, for example by a tool for icons. Before, letters outside the code page of the system became "?" without an error.
+
 ## 0.44.0
 
 New:
