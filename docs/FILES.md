@@ -32,13 +32,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | arm_vec_tests | 520 | Tests of vector programs on ARM64: random ones with every operation, over words and over bytes, run by the simulator and compared with a plain reading of ... |
 | ask/answer | 100 | `edit`: a request from its text to the files and the answer, in as few words as say it all |
-| ask/apply | 420 | Applies the steps of a request to the texts of a project, in memory |
+| ask/apply | 430 | Applies the steps of a request to the texts of a project, in memory |
 | ask/context | 400 | `context NAME...`: what a change of these definitions needs, the most useful first, cut at a number of tokens |
 | ask/index | 330 | The files below a directory and the definitions in them, found by their tokens: that works for a program with errors and for files that no program reaches |
 | ask/rename | 130 | `@rename OLD NEW`: every place that the checker connects with a definition, in all programs that have it |
 | ask/request | 120 | The text of a request to change a program: its steps, in order |
 | ask/verify | 180 | Which programs have to be checked after a change, what the checker says about them, and which tests reach the change |
-| ask_tests | 140 | Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.py tries the command with files and random requests. lychee test ... |
+| ask_tests | 150 | Tests of `context` and `edit`, on programs in memory: tests/tools/edit_check.py tries the command with files and random requests. lychee test ... |
 | back/back | 290 | From the lowered program to the homes of its registers: what comes before machine code |
 | back/parts | 450 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back/regalloc | 440 | Register allocation by linear scan over live ranges |
