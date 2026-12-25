@@ -67,6 +67,9 @@ PLANTS = [
 ]
 
 
+DOUBT = r" \((?:only|the|its|an?|none) [^()]*\)$"
+
+
 def probe(path, seconds, plain, std):
     env = dict(os.environ, LYCHEE_HOST="127.0.0.1")
     if plain:
@@ -77,12 +80,13 @@ def probe(path, seconds, plain, std):
     if os.name == "nt":
         flags["creationflags"] = subprocess.BELOW_NORMAL_PRIORITY_CLASS
     t0 = time.time()
-    r = subprocess.run([EXE, "probe", "--for", str(seconds), path], cwd=ROOT, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=seconds * 6 + 60, **flags)
+    r = subprocess.run([EXE, "probe", "--all", "--for", str(seconds), path], cwd=ROOT, env=env, capture_output=True, encoding="utf-8", errors="replace", timeout=seconds * 6 + 60, **flags)
     out = r.stdout + r.stderr
     stops = [m.group(0) for m in re.finditer(r"^\S+:\d+ [^\n]*: [^\n]*\n\ntest \"", out, re.M)]
-    kinds = set(re.sub(r":\d+ ", " ", s.split("\n")[0]) for s in stops)
-    first = re.search(r"first after (\d+) ms", out)
-    return kinds, out, time.time() - t0, int(first.group(1)) if first else 0
+    lines = set(re.sub(r":\d+ ", " ", s.split("\n")[0]) for s in stops)
+    # Those that --all adds end with the reason why they are not shown without it.
+    doubts = set(s for s in lines if re.search(DOUBT, s))
+    return lines - doubts, set(re.sub(DOUBT, "", s) for s in doubts), out, time.time() - t0
 
 
 def main():
@@ -98,6 +102,7 @@ def main():
     ways = o.ways.split(",")
     before = {}
     found = dict((w, 0) for w in ways)
+    hidden = dict((w, 0) for w in ways)
     spent = dict((w, 0.0) for w in ways)
     count = 0
     for k, (name, old, new) in enumerate(PLANTS):
@@ -119,29 +124,32 @@ def main():
             target = os.path.join(copy, os.path.basename(source))
             path, std = target, None
         row = []
+        plain = lambda xs: set(x.replace(copy.replace("\\", "/"), "") for x in xs)
+        key = path if library else name
         for w in ways:
-            if (path if library else name, w) not in before:
-                kinds, _, _, _ = probe(path, o.seconds, w == "random", std)
-                before[(path if library else name, w)] = set(x.replace(copy.replace("\\", "/"), "") for x in kinds)
+            if (key, w) not in before:
+                shown, doubts, _, _ = probe(path, o.seconds, w == "random", std)
+                before[(key, w)] = plain(shown | doubts)
         with open(target, "w", encoding="utf-8", newline="") as f:
             f.write(text.replace(old, new))
         for w in ways:
-            kinds, out, took, _ = probe(path, o.seconds, w == "random", std)
-            kinds = set(x.replace(copy.replace("\\", "/"), "") for x in kinds)
-            news = kinds - before[(path if library else name, w)]
+            shown, doubts, out, took = probe(path, o.seconds, w == "random", std)
+            news = plain(shown) - before[(key, w)]
+            held = plain(doubts) - before[(key, w)]
             spent[w] += took
             found[w] += bool(news)
-            row.append(f"{w}: {'found' if news else 'missed'} {took:.0f} s")
+            hidden[w] += bool(held and not news)
+            row.append(f"{w}: {'found' if news else 'only with --all' if held else 'missed'} {took:.0f} s")
             if o.show:
                 print(out)
-            if news:
-                row.append(min(news, key=len)[:110])
+            if news or held:
+                row.append(min(news or held, key=len)[:110])
             elif " stops" not in out:
                 row.append("NO RESULT " + out.strip()[:200])
         print(f"{k:2} {name}: {'; '.join(row)}", flush=True)
         shutil.rmtree(copy, ignore_errors=True)
     for w in ways:
-        print(f"{w}: {found[w]} of {count} found, {spent[w]:.0f} s, {found[w] / max(spent[w], 1) * 60:.1f} a minute")
+        print(f"{w}: {found[w]} of {count} found, {hidden[w]} more only with --all, {spent[w]:.0f} s, {found[w] / max(spent[w], 1) * 60:.1f} a minute")
 
 
 if __name__ == "__main__":
