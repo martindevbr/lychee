@@ -185,7 +185,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | riscv/flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
 | riscv/lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
 | riscv/range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
-| riscv/riscv | 430 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| riscv/riscv | 440 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | riscv/select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
 | riscv/stubs | 320 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | riscv/trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
@@ -240,13 +240,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64/vec | 440 | Programs for vectors (ir/vectors.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | x64/vec_bytes | 130 | Programs for vectors over bytes (opt/bytes.lych) to machine code: 32 lanes with AVX2, then 16 with SSE2 for what is left, or for all where the processor has ... |
 | x64/x64 | 280 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
-| xt_tests | 420 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
+| xt_tests | 430 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 | xtensa/emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
 | xtensa/enc | 290 | Encodes instructions of Xtensa LX7, the processor of the ESP32-S3: 3 bytes, or 2 where a short form exists |
 | xtensa/image | 40 | The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory |
 | xtensa/legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
 | xtensa/stubs | 260 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| xtensa/xtensa | 290 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
+| xtensa/xtensa | 300 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 
 | `std/` | Lines | What it is |
 |---|---|---|
@@ -378,7 +378,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 150 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
-| os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
+| os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 420 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 160 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_files | 480 | Operating system layer for Linux: files |

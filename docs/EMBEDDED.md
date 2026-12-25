@@ -87,6 +87,7 @@ Everything about the board comes from the reference manual and from memory of ho
 - **The clock** stays as the boot code leaves it, probably at 40 MHz as on the ESP32-S3, where the chip can do 160.
 - **The serial port** is written on both UART0 and the USB of the chip, with the speed that the boot code has set.
 - **A full stack.** On the ESP32-S3 writing below the RAM does nothing and is no error, and the C3 may be the same. So a trigger of the processor watches the last 128 bytes of the stack, set up as the libraries of the maker do it, and the simulator loses writes below the RAM.
+- **The report of a trap** has its stack at the end of the memory, since that of the program may be full. A program that catches traps (`attempt`) goes on afterwards, so its heap ends 1,024 bytes earlier; the report took 448 at most in tests. For other programs the heap has everything.
 - **Interrupts and sleep.** There are none: `sleep` and `read_line` wait by asking again.
 
 `lychee` never opens a serial port and does not write flash memories; that takes a tool such as `esptool`.
