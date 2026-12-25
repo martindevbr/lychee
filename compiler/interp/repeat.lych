@@ -105,6 +105,12 @@ fn _event(vm Vm, r Repeat) bool {
 fn _next(vm Vm, r Repeat) {
 	if !_event(vm, r) { return }
 	e := r.event
+	if e.kind == VT_END && r.questions != none {
+		// What a question held on to can be told as a leak at the end.
+		vm.ended = true
+		vm.exit = e.n
+		return
+	}
 	asked := "ends"
 	if e.thread < len(vm.threads) {
 		th := vm.threads[e.thread]
