@@ -363,6 +363,9 @@ test "the heap: full is an error, and what is freed joins again" {
 	// A list that has no room for twice as much takes a smaller block: about half of the memory for one list.
 	r = xx_run("fn main() {\n\tx := []\n\tfor i in 0..20476 { append(x, i) }\n\tprintln(len(x), sum(x))\n}\n")?
 	assert r.out == "20476 209623050\n"
+	// After a list that grew found the memory full, a block has the size asked for.
+	r = xx_run("fn main() {\n\ts := make([][]int, 0)\n\tappend(s, [])\n\tattempt(() => {\n\t\twhile true { append(s[0], 1) }\n\t}) catch e { println(\"caught\") }\n\ts[0] = []\n\ttail := make([]int, 3000)\n\tfor i, _ in tail { tail[i] = 5 }\n\tattempt(() => {\n\t\tbig := make([]int, 60000)\n\t\tprintln(len(big))\n\t}) catch e { println(\"full\") }\n\tprintln(sum(tail))\n}\n")?
+	assert r.out == "caught\nfull\n15000\n"
 	r = xx_run("fn main() {\n\tx := make([]byte, 0)\n\tfor i in 0..163829 { append(x, byte(i & 127)) }\n\tn := 0\n\tfor b in x { n += b }\n\tprintln(len(x), n)\n}\n")?
 	n := 0
 	for i in 0..163829 { n += i & 127 }
