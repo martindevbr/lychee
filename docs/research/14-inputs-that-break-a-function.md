@@ -50,7 +50,9 @@ Unchanged files, 2,069 functions:
 
 **Nine of twelve are false alarms: the limit of one in four is missed by far.** All nine are inputs that nobody means to give: a matrix that is not square, a chain that leads back to itself, a heap whose two lists differ in length. What a function needs stands nowhere in its text, so no rule can tell. An `assert` at its start does, and is worth having anyway.
 
-So the first condition holds and the second does not. For a function just written, probed by its name, the answer is short and one false alarm costs one `assert`. As a gate over a whole program, such as in a build, it is not good enough.
+So the first condition holds and the second does not. For a function just written, probed by its name, the answer is short and one false alarm costs one `assert`. As a gate over a whole program, such as in a build, it is not good enough. It is therefore a command that is asked for, nothing runs it by itself, and its answer says that a stop may be impossible for the real callers.
+
+After this measurement stops of private functions that no public one leads to were moved to those that are only counted, unless the function is named. That takes away two of the nine, and with them the real one of the desktop program, which is found when its function is named. The table was not taken again.
 
 ## Tried and dropped
 

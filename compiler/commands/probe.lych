@@ -63,6 +63,8 @@ struct ProbeRound {
 	reached map[str]bool
 	// a module, whose functions are there for anybody
 	library bool
+	// one function was asked for by its name
+	named bool
 	plan probe.Plan
 	out tree.TProg
 }
@@ -123,7 +125,7 @@ fn probe_round(o ProbeOptions, job LycJob, known probe.Known) ?ProbeRound {
 		lyc_report(out.diags, job.json)
 		return none
 	}
-	return ProbeRound{plan: plan, out: out.prog, library: module != ""}
+	return ProbeRound{plan: plan, out: out.prog, library: module != "", named: o.only != ""}
 }
 
 // Marks the statements of the files probed.
@@ -272,6 +274,9 @@ fn probe_doubt(r ProbeRound, s Stop, stops []Stop) str {
 	return why
 }
 
+// A name that only its own file or package sees.
+fn probe_private(name str) bool { return starts_with(name, "_") || contains(name, "._") }
+
 // The same from the stop alone.
 fn probe_odd(r ProbeRound, s Stop) str {
 	if starts_with(s.said, "pair: ") { return "" }
@@ -295,23 +300,29 @@ fn probe_odd(r ProbeRound, s Stop) str {
 
 // Whether no caller that ran leads to the stop. One that stops at the same line is not enough: a parser
 // hands on the same impossible list of tokens from function to function. It counts from where a chain of
-// them starts, a function that is called by nobody else, or only by those that it calls itself.
+// them starts, a function that is called by nobody else, or only by those that it calls itself, and that
+// others can call: a private one does not count unless it was asked for.
 fn probe_kept(r ProbeRound, s Stop, stops []Stop) bool {
 	// A text may be anything, and what can refuse one has no reason to stop; but who calls a private function
 	// is known.
 	parses := s.subject.texts && s.subject.refuses
-	if parses && !starts_with(s.subject.name, "_") && !contains(s.subject.name, "._") { return false }
+	if parses && !probe_private(s.subject.name) { return false }
 	chain := [s.subject.fn_name]
+	open := []
+	if r.named || !probe_private(s.subject.name) { append(open, s.subject.fn_name) }
 	k := 0
 	while k < len(chain) {
 		by := probe_ran(r, chain[k])
 		k += 1
 		for x in stops {
 			n := x.subject.fn_name
-			if contains(by, n) && !contains(chain, n) && probe_place(x.key) == probe_place(s.key) && probe_odd(r, x) == "" { append(chain, n) }
+			if contains(by, n) && !contains(chain, n) && probe_place(x.key) == probe_place(s.key) && probe_odd(r, x) == "" {
+				append(chain, n)
+				if !probe_private(x.subject.name) { append(open, n) }
+			}
 		}
 	}
-	return !any(chain, f => probe_starts(r, f, parses))
+	return !any(open, f => probe_starts(r, f, parses))
 }
 
 fn probe_ran(r ProbeRound, name str) []str { return filter(r.callers[name] or [], n => has(r.reached, n)) }
@@ -405,6 +416,7 @@ fn probe_found(o Args, opt ProbeOptions, r ProbeRound, start int) int {
 	}
 	probed := filter(subjects, s => s.skip == "")
 	println("${len(probed)} probed with ${notes["runs"] or 0} inputs in ${fmt(float(time_ms() - start) / 1000.0, 1)} s, ${shown} stops")
+	if shown > 0 { println("a stop may be impossible for the real callers: an assert at the start of the function says what it needs") }
 	if doubts > 0 { println("${doubts} more that look like the caller's mistake: --all shows them") }
 	reasons := make(map[str][]str)
 	for s in subjects {
