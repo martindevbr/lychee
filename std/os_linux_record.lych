@@ -47,6 +47,9 @@ const __R_CLOCKS = 144
 const __R_MUTE = 160
 // values of variables are written even when their name says that they are secret
 const __R_SECRETS = 168
+// calls since the turn was given up, and room for a call of the recorder's own
+const __R_KEPT = 4080
+const __R_POLL = 4088
 // how many variables were written, and which
 const __R_SEEN = 176
 const __R_VARS = 184
@@ -410,6 +413,26 @@ fn __rec_waits(n int) bool {
 	return n == 73 || n == 74 || n == 75 || n == 232 || n == 257 || n == 288
 }
 
+// Whether this thread may go on at a call that does not wait: handing over the turn costs more than
+// the call. Not for ever, when others want it.
+fn __rec_keeps(r int) bool {
+	n := __ld(r + __R_KEPT) + 1
+	__st(r + __R_KEPT, n)
+	return n < 64
+}
+
+// Whether a read, write, recvfrom, sendto or accept would not wait now.
+fn __rec_ready(r int, n int, fd int, size int, flags int) bool {
+	if (n == 44 || n == 45) && flags & 64 != 0 { return true }
+	wants := 0
+	if n == 0 || n == 45 || n == 43 || n == 288 { wants = 1 }
+	if (n == 1 || n == 44) && size <= 4096 { wants = 4 }
+	if wants == 0 { return false }
+	p := r + __R_POLL
+	__st(p, fd & 4294967295 | wants << 32)
+	return __syscall(7, p, 1, 0, 0, 0, 0) == 1
+}
+
 fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
 	r := __rec
 	if r == 0 || __ld(r + __R_OFF) != 0 || __rec_own(n) { return __syscall(n, a, b, c, d, e, f) }
@@ -433,7 +456,19 @@ fn __rec_call(n int, a int, b int, c int, d int, e int, f int) int {
 		return __syscall(231, a, 0, 0, 0, 0, 0)
 	}
 	shares := __ld(r + __R_COUNT) > 1 && __rec_waits(n)
-	if shares { __rec_give(r) }
+	if shares && n == 232 && d != 0 && __rec_keeps(r) {
+		// What is there already needs no other thread to run first.
+		k := __syscall(n, a, b, c, 0, e, f)
+		if k > 0 {
+			__rec_answer(r, n, k, a, b, c, d, e, f)
+			return k
+		}
+	}
+	if shares && __rec_keeps(r) && __rec_ready(r, n, a, c, d) { shares = false }
+	if shares {
+		__st(r + __R_KEPT, 0)
+		__rec_give(r)
+	}
 	k := __syscall(n, a, b, c, d, e, f)
 	if n == 57 && k == 0 {
 		__st(r + __R_OFF, 1)
