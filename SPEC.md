@@ -72,7 +72,7 @@ test "lookup" {
 ## Where it differs
 
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`, also of a list), multiple return values, or `a, b = b, a`.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except an enum or a struct with one. `{"a": 1, "b": 2}` is a map. `xs := []` and `m := {}` get their type from the first use (`append(xs, v)`, `m[k] = v`); if it shows none: `make([]T, 0)`, `make(map[str]int)`. There is no `+` on lists and no step in `for`.
+- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except an enum, a function, a channel, or a struct with one. `{"a": 1, "b": 2}` is a map. `xs := []` and `m := {}` get their type from the first use (`append(xs, v)`, `m[k] = v`); if it shows none: `make([]T, 0)`, `make(map[str]int)`. There is no `+` on lists and no step in `for`.
 - Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, cycles of references too.
 - `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
 - Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value (`"\${"` is the plain characters), and `+` joins text with anything.

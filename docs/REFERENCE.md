@@ -737,7 +737,7 @@ This long form describes the canonical language. Since 0.3 the compiler also acc
 | `return f()` where `f` is fallible | `return f()?` |
 | `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` as a whole statement | `xs = append(xs, v)` and so on |
 | `println(a, b)` | values separated by spaces |
-| a struct literal with fields left out | those fields are zero, empty or `none` (an enum must be given, and a struct that has one) |
+| a struct literal with fields left out | those fields are zero, empty or `none` (an enum, a function or a channel must be given, and a struct that has one) |
 
 Also new: `==` and `!=` compare any two values of the same type by content, `contains(list_or_text, value)`, and `lychee test a.lych b.lych` with several files.
 
@@ -812,7 +812,7 @@ test "total" {
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
-| `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum must be given, and a struct that has one |
+| `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, an enum, a function or a channel must be given, and a struct that has one |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
 Names in a row may share the type behind the last of them, in the parameters of functions and function literals and in the fields of a struct: `fn area(w, h int, unit str) str`, `(a, b int) => a * b`, `struct Point { x, y int }`. They stand on one line, so a name whose type was forgotten is an error at that name. A function type lists types only: `fn(int, int) int`.

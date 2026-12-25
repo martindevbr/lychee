@@ -106,7 +106,7 @@ CLAIMS = [
     (START, "`7 / 2` is 3", YES, "assert 7 / 2 == 3 && 7 / 2.0 == 3.5"),
     (START, "`fmt(x, 2)` rounds to text", YES, 'assert fmt(2.345678, 2) == "2.35" && "n" + 5 + true == "n5true"'),
     (START, "A function literal copies outer variables", NO, "n := 0\n f := () => { n += 1 }"),
-    (START, "has to give the fields that are enums, or structs with one", NO, "enum K { X }\nstruct A { x K }\nstruct B { a A }\nfn main() { println(B{}) }"),
+    (START, "has to give the fields that are enums, functions, channels, or structs with one", NO, "enum K { X }\nstruct A { x K }\nstruct B { a A }\nfn main() { println(B{}) }"),
     (START, "Variants of all enums", NO, "enum A { X }\nenum B { X }\nfn main() { }"),
     (CLI, "and gives 1", YES, 'import "std/fs"\ntest "x" {\n write_file("claim.lych", "fn main() ! { fail \\"boom\\" }")?\n r := run([env("LYCHEE") or "", "run", "claim.lych"])?\n assert r.code == 1 && starts_with(r.err, "error: boom")\n delete_file("claim.lych")?\n}'),
     (CLI, "makes those above it too and is fine when it is there", YES, 'import "std/fs"\ntest "x" {\n make_dir("claimed/a")?\n make_dir("claimed/a")?\n assert is_dir("claimed/a")\n delete_tree("claimed")?\n}'),
