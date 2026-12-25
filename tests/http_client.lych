@@ -1,5 +1,5 @@
 // The HTTP client against a local server. The server is this test program itself, started
-// again with `serve PORT`: the first test turns into the server and never returns.
+// again with `serve PORT NAME`: the first test turns into the server and never returns.
 
 import "std/http"
 
@@ -13,7 +13,7 @@ fn answer(conn int, status str, headers str, body str) {
 	http_write(conn, "HTTP/1.1 ${status}\r\nContent-Length: ${len(body)}\r\n${headers}\r\n${body}")
 }
 
-fn serve(port int) ! {
+fn serve(port int, name str) ! {
 	server := http_listen(port)?
 	conns := 0
 	while true {
@@ -27,6 +27,9 @@ fn serve(port int) ! {
 			if p == "/quit" {
 				http_send(conn, 200, "text/plain", "bye")
 				exit(0)
+			} else if p == "/name" {
+				http_send(conn, 200, "text/plain", name)
+				break
 			} else if p == "/hello" {
 				answer(conn, "200 OK", "X-Test: a\r\nX-Test: b\r\n", "hello ${conns} ${reqs}")
 			} else if p == "/chunked" {
@@ -92,28 +95,38 @@ fn serve(port int) ! {
 
 test "server process" {
 	a := args()
-	if len(a) == 2 && a[0] == "serve" {
-		serve(parse_int(a[1])?) catch e { exit(3) }
+	if len(a) == 3 && a[0] == "serve" {
+		serve(parse_int(a[1])?, a[2]) catch e { exit(3) }
 		exit(0)
 	}
 }
 
-// Starts the server on a free port and waits until it answers.
+// A port that the system has free now. A drawn one could be that of another test server, which would then answer in
+// the place of this one.
+fn free_port() !int {
+	s := http_open("127.0.0.1", 0)?
+	port := http_port_of(s)
+	http_shutdown(s)
+	return port
+}
+
+// Starts the server and waits until it answers, with the name that only this one has.
 fn start_server() !Server {
 	for attempt in 0..5 {
-		port := 20000 + random(12000)
-		pid := start("\"${exe_path()}\" serve ${port}")?
+		port := free_port()?
+		name := "${port}-${random(1000000000)}"
+		pid := start("\"${exe_path()}\" serve ${port} ${name}")?
 		base := "http://127.0.0.1:${port}"
 		// A refused connection takes a second on Windows: give the server time to listen,
 		// and try with a short limit.
 		sleep(150)
 		http_timeout(250)
 		for k in 0..40 {
-			r := http_get("${base}/close") catch e {
+			r := http_get("${base}/name") catch e {
 				sleep(10)
 				continue
 			}
-			if r.body == "closed" {
+			if r.body == name {
 				http_timeout(30000)
 				return Server{pid: pid, port: port, base: base}
 			}

@@ -12,6 +12,8 @@ global __rx_known ?map[str]Regex
 // How many patterns are kept, and up to which size of the program.
 const __RX_PATTERNS = 64
 const __RX_PATTERN = 1000
+// How long the text of a pattern may be that is kept: a class has a place for each letter in it, not in the program.
+const __RX_TEXT = 4096
 
 // Steps that a search may take beyond those for the length of the text.
 const __RX_STEPS = 1000
@@ -31,12 +33,24 @@ struct RxQuick {
 	needed int
 }
 
+struct RxSpare { f fn(int, int) int }
+
 fn __cleanup_regex() {
 	__rx_known = none
 }
 
+fn __rx_forget(a int, b int) int {
+	__rx_known = none
+	__gspare = 0
+	return 0
+}
+
 fn __rx_remember(re Regex) {
-	if len(re.ops) > __RX_PATTERN { return }
+	if len(re.ops) > __RX_PATTERN || len(re.pattern) > __RX_TEXT { return }
+	if __gspare == 0 {
+		spare := RxSpare{f: __rx_forget}
+		__gspare = __ld(__addr(spare))
+	}
 	if known := __rx_known {
 		if len(known) < __RX_PATTERNS {
 			known[re.pattern] = re

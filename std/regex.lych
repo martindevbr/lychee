@@ -274,7 +274,7 @@ fn __rx_start(pr RxProg, classes [][]bool, ranges []RxClass, bol bool, first []b
 // the pattern.
 fn regex_compile(pattern str) !Regex {
 	if known := __rx_known {
-		if has(known, pattern) { return known[pattern] }
+		if len(pattern) <= __RX_TEXT && has(known, pattern) { return known[pattern] }
 	}
 	__rx_only_letters(pattern)?
 	p := RxParse{pat: pattern}

@@ -168,10 +168,19 @@ fn start_server(mode str) !Server {
 	fail "the test server did not start"
 }
 
+// A port that the system has free now. A drawn one could be that of another test server, which would then answer in
+// the place of this one.
+fn free_port() !int {
+	s := http_open("127.0.0.1", 0)?
+	port := http_port_of(s)
+	http_shutdown(s)
+	return port
+}
+
 fn start_fixed(mode str) !Server {
 	make_files()?
 	for attempt in 0..5 {
-		port := 20000 + random(12000)
+		port := free_port()?
 		pid := start("\"${exe_path()}\" ${mode} ${port}")?
 		base := "http://127.0.0.1:${port}"
 		sleep(150)
