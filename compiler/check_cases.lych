@@ -489,6 +489,13 @@ fn ckt_cases() []str {
 		"fn f() { match g() { 1 { } else { } } }\nfn g() { }\nfn main() { }\n",
 		"struct Box[T] { v T }\nfn id[T](x T) T { return x }\nfn main() {\n\tprintln(\"\${id([[]])}\")\n\tb := Box{v: [[]]}\n\tprintln([[]])\n\tx := [[[]], []]\n\tm := {\"a\": [[]]}\n\tf := () => [[]]\n\tprintln(id([{}]), id([none]))\n}\n",
 		"struct S { a, a int }\nstruct T {\n\tb int\n\tc str\n\tb str\n}\nstruct U { n, m, n str }\n\nstruct G[T] {\n\tv T\n\tv int\n}\nfn main() { println(\"\${S{a: 1}}\") }\n",
+		"import \"std/wire\"\nimport \"std/json\"\nstruct Api { f fn(int) int }\nfn main() ! { wire_serve(1, Api{f: x => x})? }\n",
+		"import \"std/wire\"\nimport \"std/json\"\nstruct Api { f fn() !chan int }\nfn main() ! { wire_serve(1, Api{f: () => make(chan int)})? }\n",
+		"import \"std/wire\"\nimport \"std/json\"\nstruct Api { n int }\nfn main() ! { wire_serve(1, Api{n: 1})? }\n",
+		"import \"std/wire\"\nimport \"std/json\"\nfn main() ! { wire_serve(1, 5)? }\n",
+		"import \"std/wire\"\nimport \"std/json\"\nstruct S { g fn(int) int }\nfn main() { println(len(wire_encode(S{g: x => x}))) }\n",
+		"import \"std/wire\"\nimport \"std/json\"\nstruct Api { f fn(fn(int) !int) ! }\nfn main() ! { wire_serve(1, Api{f: _x => { }})? }\n",
+		"fn main() { println(wire_connect(\"x\")) }\n",
 	]
 }
 
@@ -980,6 +987,13 @@ fn ckt_expected() []str {
 		"t.lych:1:10 E012 match needs an enum, a number or a text, got nothing | fix: write `if` and `else if`",
 		"t.lych:4:16 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:5:14 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:6:10 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:7:8 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:8:7 E018 nothing tells the type of the values of this map | fix: write it: `map[str][]int{...}`\nt.lych:9:13 E018 nothing tells the type of the elements of this list | fix: give it a type: `var x [][]int = ...`\nt.lych:10:14 E018 an empty map needs its types | fix: write `make(map[str]int)`\nt.lych:10:24 E018 cannot infer the element type | fix: start from `make([]?Type, 0)` and append",
 		"t.lych:1:1 E017 struct 'S' has the field 'a' twice | fix: remove or rename one\nt.lych:2:1 E017 struct 'T' has the field 'b' twice | fix: remove or rename one\nt.lych:7:1 E017 struct 'U' has the field 'n' twice | fix: remove or rename one\nt.lych:9:1 E017 struct 'G' has the field 'v' twice | fix: remove or rename one",
+		"t.lych:4:15 E012 function 'f' of Api cannot fail, but the connection can in '__wire_host' | fix: write `f fn(int) !int`",
+		"t.lych:4:15 E012 chan int cannot cross to another program: it has chan int in '__wire_host' | fix: bytes hold int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums; leave the other values out of the type",
+		"t.lych:4:15 E012 field 'n' of Api is int, and std/wire offers functions in '__wire_host' | fix: leave it out, or give it with a function: `n fn() !int`",
+		"t.lych:3:15 E012 std/wire needs a struct whose fields are functions, not int in '__wire_host' | fix: struct Files { open fn(str) !Opened }",
+		"t.lych:4:25 E012 S cannot cross to another program: it has fn(int) int in 'wire_encode' | fix: bytes hold int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums; leave the other values out of the type",
+		"t.lych:4:15 E012 'f' of Api takes fn(int) !int, which is no stream in '__wire_host' | fix: a stream to the caller is a function that takes a value and can fail: `fn(T) !`",
+		"t.lych:1:21 E011 unknown function 'wire_connect' | fix: add `import \"std/wire\"`",
 	]
 }
 

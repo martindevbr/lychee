@@ -51,7 +51,7 @@ w.cancel = make(chan int)            a number sent to it by another thread stops
 
 ## The interface
 
-A struct whose fields are functions that can fail. Parameters and results are any types that `json_encode` takes, but `Json`: numbers, texts, lists, maps, optionals, structs, enums. A field `more ?fn() !` is a function that a side may leave out: `if f := api.more { f()? }`.
+A struct whose fields are functions that can fail. Parameters and results are any types that `json_encode` takes: numbers, texts, lists, maps, optionals, structs, enums. A field `more ?fn() !` is a function that a side may leave out: `if f := api.more { f()? }`.
 
 **A stream to the caller** is a parameter that is a function: `out(x)?` in the function calls the one that the caller gave. It waits while the caller is behind, and fails once he has gone. The caller ends the stream by failing: the call then fails with that error. **A stream from the caller** is a channel, which he closes at the end. Either has room for 64 KB on the way.
 
