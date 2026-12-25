@@ -17,6 +17,12 @@ struct Own {
 	pos int
 }
 
+// A loop `for j in 0..w` in a turn: j stands at place `at` of the names that the turn made.
+struct Counter {
+	at int
+	end U
+}
+
 struct Body {
 	c Ck
 	// the variable that counts the turns, "" when the loop has none
@@ -30,6 +36,9 @@ struct Body {
 	// loops and function literals around the place, in the body
 	loops int
 	inside int
+	counters []Counter
+	// names made in a turn that it assigns to later
+	changed []str
 	// a turn can pass an error up
 	fails bool
 }
@@ -142,12 +151,21 @@ fn _turn_place(b Body, idx U, at Own) ?U {
 			}
 			if x := w {
 				at.width = x
+				if _within(b, j, x) { return idx }
 				return U{k: UCall("#par_place", [U{k: UIdent(b.index), pos: idx.pos}, x, _expr(b, j)]), pos: idx.pos}
 			}
 			return none
 		}
 		else { return none }
 	}
+}
+
+// Whether u counts from 0 up to w, so that no turn has to look.
+fn _within(b Body, u U, w U) bool {
+	n := _named(u)
+	if n == "" || contains(b.changed, n) { return false }
+	at := _last(b.own, n)
+	return any(b.counters, x => x.at == at && _alike(x.end, w))
 }
 
 fn _same_width(a Own, b Own) bool {
@@ -330,6 +348,8 @@ fn _stmt(b Body, s US) US {
 		}
 		UsAssign(t, v) {
 			n := _named(t)
+			if n != "" && n == b.index { error(b.c, s.pos, "E019", "a turn cannot change '${n}': it says which elements belong to the turn", "work with a variable of the turn: `k := ${n}`") }
+			if n != "" { append(b.changed, n) }
 			if n != "" && _outer(b, n) { return US{k: UsAssign(t, _assigned(b, n, t, v, s.pos)), pos: s.pos} }
 			match t.k {
 				UIndex(o, i) {
@@ -358,7 +378,17 @@ fn _stmt(b Body, s US) US {
 		UsIf(x, y, z) { k = UsIf(_expr(b, x), _block(b, y), _block(b, z)) }
 		UsIfLet(n, x, y, z) { k = UsIfLet(n, _expr(b, x), _named_block(b, n, y), _block(b, z)) }
 		UsWhile(x, y) { k = UsWhile(_expr(b, x), _loop(b, [], y)) }
-		UsForRange(n, lo, hi, y) { k = UsForRange(n, _expr(b, lo), _expr(b, hi), _loop(b, [n], y)) }
+		UsForRange(n, lo, hi, y) {
+			mark := len(b.counters)
+			match lo.k {
+				UInt(x) {
+					if x >= 0 { append(b.counters, Counter{at: len(b.own), end: hi}) }
+				}
+				else { }
+			}
+			k = UsForRange(n, _expr(b, lo), _expr(b, hi), _loop(b, [n], y))
+			while len(b.counters) > mark { remove(b.counters, len(b.counters) - 1) }
+		}
 		UsForEach(i, n, x, y) { k = UsForEach(i, n, _expr(b, x), _loop(b, [i, n], y)) }
 		UsParallel(x) { k = UsParallel(_stmt(b, x)) }
 		UsReturn(x) {
