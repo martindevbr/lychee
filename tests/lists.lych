@@ -505,3 +505,11 @@ test "a stack" {
 	}
 	assert n == 1999000
 }
+
+test "a list of a negative length stops, with a value to fill it too" {
+	n := parse_int("-1")?
+	assert starts_with(error_of(attempt(() => make([]int, n))) or "", "trap: negative length at tests/lists.lych:")
+	assert starts_with(error_of(attempt(() => make([]int, n, 7))) or "", "trap: negative length at tests/lists.lych:")
+	assert starts_with(error_of(attempt(() => make([]str, n, "x"))) or "", "trap: negative length at tests/lists.lych:")
+	assert make([]int, n + 1, 7) == [] && make([]int, n + 3, 7) == [7, 7]
+}

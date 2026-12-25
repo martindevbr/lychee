@@ -58,6 +58,7 @@ fn kind(c Ck, u U, fok bool, discard bool, expect int) tree.TE {
 			if name == "__map_of" && !trusted(c) { return map_lit(c, map(targs, t => type_written(c, t, pos)), args, pos, expect) }
 			e := gen_call(c, name, targs, args, pos, fok, expect)
 			if name == "__filled" && !trusted(c) && tree.tt_is_list(tt, e.ty) { same_everywhere(c, tt.a[e.ty], args[0], args[1], pos) }
+			if name == "__filled" && !trusted(c) { counted(c, e, pos) }
 			return e
 		}
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
