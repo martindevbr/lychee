@@ -103,7 +103,7 @@ Messages have at most 16 MB (`WIRE_MAX`), values are at most 64 deep, a connecti
 
 In a program for WebAssembly `wire_connect("/api")` uses the WebSocket of the browser. A call waits while the page goes on. Only one thing can wait at a time, so functions given to `js_on` should send to a channel that `main` reads.
 
-A chip offers with `wire_answer`; [examples/wire](../../examples/wire) has one and the program that calls it, with the simulator in the place of the board. It may still print lines for people. A computer has no function to open a serial port yet: `wire_line` takes the lines from whatever program does.
+A chip offers with `wire_answer`; [examples/chip/wire.lych](../../examples/chip/wire.lych) is one and [examples/wire](../../examples/wire) has the program that calls it, with the simulator in the place of the board. It may still print lines for people. A computer has no function to open a serial port yet: `wire_line` takes the lines from whatever program does.
 
 ## What it costs
 

@@ -8,6 +8,7 @@ few lines of docs/WIRE.md, talks to that chip and reads what it answers. Then an
 
 import os
 import queue
+import re
 import shutil
 import struct
 import subprocess
@@ -110,7 +111,7 @@ def from_line(line):
 
 
 def chip(target):
-    p = subprocess.Popen([LYCHEE, "run", "--target", target, "examples/wire/chip.lych"], cwd=ROOT, env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, preexec_fn=children.WITH_ME)
+    p = subprocess.Popen([LYCHEE, "run", "--target", target, "examples/chip/wire.lych"], cwd=ROOT, env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, preexec_fn=children.WITH_ME)
     lines = queue.Queue()
     threading.Thread(target=lambda: [lines.put(x.rstrip(b"\r\n")) for x in p.stdout], daemon=True).start()
 
@@ -188,6 +189,12 @@ def main():
     children.end_with_me()
     r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "gen_wire.py"), "--check"], capture_output=True, text=True)
     check("std/wire_shape.lych is what compiler/shape makes", r.returncode == 0, r.stdout + r.stderr)
+    with open(os.path.join(ROOT, "docs", "WIRE.md"), encoding="utf-8") as f:
+        doc = f.read()
+    with open(os.path.join(ROOT, "tests", "wire_format.lych"), encoding="utf-8") as f:
+        vectors = re.findall(r'(?:both\(.*, |line == )"([0-9a-f]+)"', f.read())
+    lost = [v for v in vectors if f"`{v}`" not in doc]
+    check(f"docs/WIRE.md has the {len(vectors)} vectors", len(vectors) > 20 and not lost, lost)
     versions()
     for target in ["esp32c3", "esp32s3"]:
         chip(target)

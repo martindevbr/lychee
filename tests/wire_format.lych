@@ -1,7 +1,7 @@
-// The test vectors of docs/WIRE.md, and bytes that std/wire refuses. lychee test tests/wire_format.lych
+// The test vectors of docs/WIRE.md (tests/tools/wire_pairs.py sees that they stand there), and bytes that std/wire refuses.
+//   lychee test tests/wire_format.lych
 
 import "std/encoding"
-import "std/fs"
 import "std/wire"
 
 struct P { x int  y ?str }
@@ -25,7 +25,6 @@ fn raw(s str) !str { return str(hex_decode(replace(s, " ", ""))?) }
 fn both[T](v T, want str) ! {
 	assert hex(wire_encode(v)) == want
 	assert wire_decode[T](raw(want)?)? == v
-	assert contains(read_file("docs/WIRE.md")?, "`${want}`")
 }
 
 test "values" {
@@ -79,5 +78,4 @@ test "the greeting, as a line" {
 	assert starts_with(error_of(wire_use[Api](wire_line(lines, out, _s => { }))) or "", "wire: the other side does not answer")
 	line := hex(recv(out)?)
 	assert line == "024c5701cbbb9c2364520e5a4eff0a"
-	assert contains(read_file("docs/WIRE.md")?, "`${line}`")
 }

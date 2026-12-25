@@ -1,6 +1,6 @@
 # A device and the program that calls it
 
-`device.lych` has the functions that the device offers, `chip.lych` is the device, `pc.lych` the program beside it. Without a board:
+`device.lych` has the functions that the device offers, [examples/chip/wire.lych](../chip/wire.lych) is the device, `pc.lych` the program beside it. Without a board:
 
 ```
 lychee run examples/wire/pc.lych

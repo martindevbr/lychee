@@ -6,7 +6,7 @@ import "std/wire"
 import "device.lych"
 
 fn main() ! {
-	chip := proc_open([env("LYCHEE") or "lychee", "run", "--target", "esp32c3", "examples/wire/chip.lych"], RunOptions{lines: true})?
+	chip := proc_open([env("LYCHEE") or "lychee", "run", "--target", "esp32c3", "examples/chip/wire.lych"], RunOptions{lines: true})?
 	w := wire_line(chip.out, chip.input, line => println("the device says:", line))
 	device := wire_use[Device](w)?
 

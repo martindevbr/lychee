@@ -321,10 +321,10 @@ fn _wire_ask(c Ck, ft int, k int) str {
 		}
 	}
 	back := ""
-	end := "\t\t__wire_done(__wire_ask(c)?)?\n"
+	end := "\t\t__wire_done(__wire_request(c)?)?\n"
 	if tt.a[ft] != tree.TY_VOID {
 		back = show(c, tt.a[ft])
-		end = "\t\tr := __wire_ask(c)?\n\t\tv := __wire_dec[${back}](r)?\n\t\t__wire_done(r)?\n\t\treturn v\n"
+		end = "\t\tr := __wire_request(c)?\n\t\tv := __wire_dec[${back}](r)?\n\t\t__wire_done(r)?\n\t\treturn v\n"
 	}
 	return "fn(${join(params, ", ")}) !${back} {\n\t\tc := __wire_ask_new(w, ${k})\n${str(s)}${end}\t}"
 }
