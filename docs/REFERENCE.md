@@ -483,7 +483,7 @@ A program can run functions on several threads at once. Threads share nothing: e
 ```
 spawn(f, a, b) int       runs f(a, b) on a new thread and returns its number; the values are copied
 spawn(f) int             the same for a function without parameters
-wait(t)                  waits until thread t has finished
+wait(t)                  waits until thread t has finished; once for each thread
 make(chan T) chan T      a channel that carries values of type T
 make(chan T, n) chan T   the same with room for n values: send waits while n are waiting
 send(c, value)           puts a copy of value into the channel; does not wait without that n
