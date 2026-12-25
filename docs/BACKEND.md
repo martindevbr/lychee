@@ -339,7 +339,7 @@ A program for Linux makes its own threads and has the FS base for its globals. A
 
 **The end** is `exit` of C, for files of C that are not written out and for destructors; after a fault it is the system call.
 
-**Faults.** The handler for `SIGSEGV` is installed as always. For an address outside of the program's code, `__clib_fault` finds the file in `/proc/self/maps` and the call that led there on the stack.
+**Faults.** The handler for `SIGSEGV` is installed as always. For an address outside of the program's code, `__clib_fault` finds the file in `/proc/self/maps` and the call that led there on the stack. A stack that runs full inside a library ends the program, also under `attempt`: the library may hold a lock at that moment, and its frames cannot be left.
 
 ## Parts of the runtime (`compiler/back/parts.lych`)
 

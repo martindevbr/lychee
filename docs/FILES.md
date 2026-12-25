@@ -49,7 +49,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check/assign | 200 | Checks assignments and the forms that change a value in place |
 | check/beside | 240 | Which sites may answer several requests at the same time: `web_serve` of std/web |
 | check/call | 510 | Checks calls: the builtins, methods of other languages, and plain functions |
-| check/callbacks | 40 | Functions of a program that the system calls: what may be given to an `extern` function |
+| check/callbacks | 60 | Functions of a program that the system calls: what may be given to an `extern` function |
 | check/check | 420 | Name resolution and type checking |
 | check/consts | 160 | Checks the constants of a program: literals, and lists of literals and of other constants |
 | check/expr | 450 | Checks expressions: names, literals, indexing, error handling |
@@ -89,9 +89,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip_stack_tests | 90 | How much stack the heap of a chip asks for before it changes anything (std/os_chip_heap.lych) was measured, and a change of the compiler can make its ... |
 | commands/ask | 60 | The commands `context` and `edit`: what a change needs to know, and the change, by name |
 | commands/chip | 110 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| commands/commands | 610 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
+| commands/commands | 580 | The commands: what each word after `lychee` does, their options, and the way of a program through the stages |
 | commands/cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
 | commands/dev | 410 | `lychee dev main.lych`: runs a program and starts it anew when its files change |
+| commands/externs | 40 | Which functions of C libraries a program may call on the system it is built for |
 | commands/fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | commands/new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | commands/profile | 100 | `lychee profile`: builds a program, runs it and says in which lines its time goes, or with --memory which lines make its objects |
@@ -137,7 +138,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load/std_files | 310 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | load/target | 260 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | lower/borrow | 430 | Which references need no count of their own |
-| lower/call | 350 | Lowers calls and intrinsics |
+| lower/call | 360 | Lowers calls and intrinsics |
 | lower/cycles | 530 | Which types of a program can form cycles of references, so that only these pay for finding them |
 | lower/emit | 280 | Writes blocks and instructions, and the reference counting of values |
 | lower/expr | 430 | Lowers expressions |
@@ -242,7 +243,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | syntax/fixes | 310 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | syntax/lexer | 500 | Source text to tokens |
 | syntax/lexer_texts | 110 | Lexer of texts and characters: escapes, and the code inside `${ }` |
-| syntax/parser | 540 | Tokens to syntax tree, or error messages with fix hints |
+| syntax/parser | 530 | Tokens to syntax tree, or error messages with fix hints |
 | syntax/parser_expr | 470 | Parser of expressions and calls |
 | syntax/parser_literal | 220 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | syntax/parser_stmt | 370 | Parser of statements and blocks |
@@ -266,8 +267,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_tests | 390 | Tests of the WebAssembly back end |
 | x64/arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
 | x64/asm | 330 | Encoding of x86-64 instructions, labels and jumps |
-| x64/callback | 80 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
-| x64/clib | 320 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
+| x64/callback | 90 | What stands between the system and a function of the program that it calls: the ways in for callbacks |
+| x64/clib | 330 | Calls of C functions through a piece of code of their own, which turns the convention of Lychee functions into that of the system; and the start of a ... |
 | x64/crypto_code | 1110 | Written by tools/gen_stubs.py; do not edit |
 | x64/func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64/inst | 380 | Instructions of the intermediate form to machine code |
@@ -420,7 +421,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 430 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 170 | Operating system layer for Linux on ARM64: what differs from x86-64 |
-| os_linux_clib | 270 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
+| os_linux_clib | 290 | Programs for Linux that call C libraries: the loader is found, the libraries are opened, threads are made as C makes them |
 | os_linux_files | 490 | Operating system layer for Linux: files |
 | os_linux_net | 580 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 510 | Operating system layer for Linux: programs that std/proc starts, watches and ends |

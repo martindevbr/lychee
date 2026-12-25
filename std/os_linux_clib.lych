@@ -173,6 +173,8 @@ fn __clib_library(name str) int {
 global __c_fault int
 
 fn __clib_exit(code int) {
+	// What functions of the program print that C calls now goes out at once: nobody writes it out later.
+	__tty = 2
 	if __c_fault == 0 { __c_exit(code) }
 	__syscall(231, code, 0, 0, 0, 0, 0)
 }
@@ -208,20 +210,33 @@ fn __clib_thread_end(t int) {
 // ---- faults ----
 
 // A fault in the code of a C library ends the program with what was read or written, where, and the
-// calls that led there. For one in the program's own code, or a stack that is full, it returns.
+// calls that led there. For one in the program's own code it returns. A stack that is full in there ends the program
+// too, though one in the program's own code can be caught: the library may hold a lock, or be half done.
 fn __clib_fault(uc int) {
 	sp := __ld(uc + 160)
 	pc := __ld(uc + 168)
 	to := __ld(uc + 216)
 	if __grec == 0 { __c_fault = 1 }
-	if (to - sp > -65536 && to - sp < 65536) || __in_code(pc) { return }
+	if __in_code(pc) || __clib_near(pc) { return }
 	__c_fault = 1
+	if to - sp > -65536 && to - sp < 65536 {
+		// No calls: behind thousands of frames of the library, what looks like one is often left from before.
+		__eprint("trap: stack overflow, ${__clib_where(pc)}called by this program\n")
+		__os_exit(2)
+	}
 	what := "reading"
 	if __ld(uc + 192) & 2 != 0 { what = "writing" }
 	if to == pc { what = "running" }
 	text := __fault_text("access to memory that does not exist, ${what} at 0x${__clib_hex(to)}, ${__clib_where(pc)}called", sp, pc)
 	__eprint(text)
 	__os_exit(2)
+}
+
+// Whether pc is in what the compiler put before the first function: the start, and the way out of the program,
+// where the library has not begun yet.
+fn __clib_near(pc int) bool {
+	off := pc - __code_start()
+	return off >= 0 && off < __tr_word(__trace_table() + 16)
 }
 
 fn __clib_hex(v int) str {

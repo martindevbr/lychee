@@ -30,12 +30,12 @@ fn _call_slot(g native.Gen, a native.Asm, slot int) {
 }
 
 // cvtsd2ss x, x: the C float of a float; and back.
-fn _narrow(a native.Asm, x int) { sse(a, 0xF2, 0x5A, x, x) }
-fn _widen(a native.Asm, x int) { sse(a, 0xF3, 0x5A, x, x) }
+fn narrow(a native.Asm, x int) { sse(a, 0xF2, 0x5A, x, x) }
+fn widen(a native.Asm, x int) { sse(a, 0xF3, 0x5A, x, x) }
 
 // The result of the C function, from where it leaves it to rax.
 fn _c_result(g native.Gen, a native.Asm, t int) {
-	if t == tree.TY_F32 { _widen(a, 0) }
+	if t == tree.TY_F32 { widen(a, 0) }
 	if is_float(t) { movq_rx(a, back.RA_RAX, 0) }
 	// movzx eax, al: a bool of C has only that byte.
 	if t == tree.TY_BOOL && g.p.linux { native.hex(a.code, "0FB6C0") }
@@ -75,7 +75,7 @@ fn c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 		if k < 4 { r = from[k] } else { load(a, r, back.RA_RSP, frame + 24 + 8 * k) }
 		if t == tree.TY_F32 {
 			movq_xr(a, 8, r)
-			_narrow(a, 8)
+			narrow(a, 8)
 			movq_rx(a, back.RA_RAX, 8)
 			r = back.RA_RAX
 		}
@@ -90,7 +90,7 @@ fn c_call(g native.Gen, f tree.TFunc, slot int) native.Asm {
 		if r < 0 { continue }
 		if r >= 100 {
 			if k < 4 { movq_xr(a, r - 100, early[k]) } else { load_x(a, r - 100, back.RA_RSP, -1, 1, frame + 24 + 8 * k) }
-			if t == tree.TY_F32 { _narrow(a, r - 100) }
+			if t == tree.TY_F32 { narrow(a, r - 100) }
 		} else if k < 4 { mov(a, r, early[k]) } else { load(a, r, back.RA_RSP, frame + 24 + 8 * k) }
 	}
 	// A function with `...` reads in al how many float registers are in use.
@@ -117,14 +117,14 @@ fn _c_call_windows(g native.Gen, f tree.TFunc, slot int) native.Asm {
 			if !is_float(t) { continue }
 			movq_xr(a, k, regs[k])
 			if t == tree.TY_F32 {
-				_narrow(a, k)
+				narrow(a, k)
 				movq_rx(a, regs[k], k)
 			}
 			continue
 		}
 		if t == tree.TY_F32 {
 			load_x(a, 4, back.RA_RSP, -1, 1, frame + 8 + 8 * k)
-			_narrow(a, 4)
+			narrow(a, 4)
 			store_x(a, 4, back.RA_RSP, -1, 1, 8 * k)
 		} else {
 			load(a, back.RA_RAX, back.RA_RSP, frame + 8 + 8 * k)
@@ -235,7 +235,7 @@ fn c_setgb(prog tree.TProg) str {
 
 // The way into function f for C on Linux, as _way of callback.lych is on Windows. The C side keeps none
 // of the float registers and all that Lychee functions keep.
-fn sysv_way(g native.Gen, f int) native.Asm {
+fn sysv_way(g native.Gen, f int, floats int) native.Asm {
 	a := native.asm()
 	fun := g.p.cx.prog.funcs[f]
 	n := len(fun.ptys)
@@ -249,6 +249,9 @@ fn sysv_way(g native.Gen, f int) native.Asm {
 	alu(a, 0x85, back.RA_RAX, back.RA_RAX)
 	jcc(a, ir.CC_EQ, stray)
 	_sysv_args(a, fun.ptys, 0, frame + 8)
+	for k in 0..n {
+		if floats >> k & 1 != 0 { wide_at(a, 8 * k) }
+	}
 	tls_c(a, 0x8B, back.RA_RAX, grec, globals)
 	store(a, back.RA_RSP, prev, back.RA_RAX)
 	native.hex(a.code, "31C0")
@@ -260,6 +263,7 @@ fn sysv_way(g native.Gen, f int) native.Asm {
 	load(a, S0, back.RA_RSP, prev)
 	tls_c(a, 0x89, S0, grec, globals)
 	if fun.ret == tree.TY_FLOAT { movq_xr(a, 0, back.RA_RAX) }
+	if floats >> 62 != 0 { narrow(a, 0) }
 	alu_i(a, 0, back.RA_RSP, frame)
 	xm_b(a, 0xC3)
 	native.bind(a, stray)

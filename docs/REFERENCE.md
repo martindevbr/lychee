@@ -1220,7 +1220,7 @@ fn main() {
 }
 ```
 
-- It takes any number of `int` and `float` and returns `int`, `float`, `bool` or nothing (E014). A pointer arrives as its address. Of an argument that has 32 bits in C only those are certain: `x & 0xFFFFFFFF`, and for one with a sign `((x & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000`.
+- It takes any number of `int` and `float` and returns `int`, `float`, `bool` or nothing (E014). Where C has a `float` of 32 bits, the declaration says so, `extern "x.dll" fn each(f fn(f32, int) f32)`; the function itself has `float`. A pointer arrives as its address. Of an argument that has 32 bits in C only those are certain: `x & 0xFFFFFFFF`, and for one with a sign `((x & 0xFFFFFFFF) ^ 0x80000000) - 0x80000000`.
 - In the call stands the name of the function, or a literal that captures nothing. A variable, a parameter or a field that holds a function is an error (E012), since it may hold a literal with captured values, which the system cannot call.
 - It may do what any function may: make objects, send to channels, call the system again, which may call it again. What it needs beyond its numbers comes from the system (`SetWindowLongPtrW` keeps a number for a window), or from another thread over a channel.
 - **It runs on the thread that called the system**, inside that call. On a thread that the system made (timer queues, `CreateThread`, `pthread_create`, handlers for the console) it cannot run: the program ends with exit code 2 and says so. Start the thread with `spawn`, and call from there what calls back.

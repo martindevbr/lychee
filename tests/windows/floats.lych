@@ -7,6 +7,7 @@ extern "ucrtbase.dll" "powf" fn c_powf(x f32, y f32) f32
 extern "ucrtbase.dll" "strtof" fn c_strtof(s ptr, end int) f32
 extern "msvcrt.dll" "_snprintf" fn format(to ptr, n int, form ptr, a float, b int, c float, d float) i32
 extern "kernel32.dll" "EncodePointer" fn encoded(f fn(float, int, float, int, float, float) float) int
+extern "kernel32.dll" "EncodePointer" fn encoded_small(f fn(f32, int, f32, int, f32, f32) f32) int
 extern "kernel32.dll" "DecodePointer" fn decoded(p int) int
 extern "kernel32.dll" "VirtualAlloc" fn pages(at int, n int, kind int, access int) int
 extern "kernel32.dll" "RtlMoveMemory" fn poke(to int, from ptr, n int)
@@ -40,4 +41,17 @@ test "the system calls a function with floats" {
 	call_at(code, decoded(encoded(mixed)), 0, at, 0)
 	peek(xs, at, 8)
 	assert xs[0] == 654321.0
+}
+
+test "and with those of 32 bits" {
+	code := pages(0, 4096, 12288, 64)
+	poke(code, CALLER, len(CALLER))
+	// 1, 3, 5 and 6 as C floats, in the low half of each word.
+	xs := [0x3F800000, 0, 0x40400000, 0, 0x40A00000, 0x40C00000]
+	at := pages(0, 4096, 12288, 4)
+	poke(at, xs, 48)
+	call_at(code, decoded(encoded_small(mixed)), 0, at, 0)
+	peek(xs, at, 8)
+	// 654321
+	assert xs[0] & 0xFFFFFFFF == 0x491FBF10
 }
