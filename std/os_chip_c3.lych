@@ -52,12 +52,15 @@ fn __board_frame() int { return 512 }
 // Where an exception of the processor goes, with its stack at the end of the memory: the cause,
 // the address it is about, and the registers of the place.
 fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
+	whole := __stack_whole(pc)
+	__freeing = 0
 	__heap_least = 0 // the stack may end while a list grows, see __heap_grow
 	what := "invalid memory access"
 	if cause == 2 { what = "invalid instruction" }
 	if cause == 4 || cause == 6 { what = "memory access at an odd address" }
 	// The trigger that watches the end of the stack.
 	if cause == 3 { what = "stack overflow" }
+	if cause == 3 && whole { __stack_full() }
 	__trap_in(what, sp, pc, ra, true)
 }
 

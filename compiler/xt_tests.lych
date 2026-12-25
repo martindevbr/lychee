@@ -448,3 +448,23 @@ test "a search for rings comes after a peak, and one without memory or stack for
 	r := xx_start(xx_image(read_file("tests/tools/chip_search_deep.lych")?, [], "")?, 1000000000)
 	assert r.m.stopped && r.out == "caught 1200 fine\nindex 1200, the stack ended 0\n"
 }
+
+// What one of the longer programs in tests/tools prints.
+fn xx_long(src str) !str {
+	r := xx_start(xx_image(src, [], "")?, 1000000000)
+	if !r.m.stopped { fail "it does not end\n${r.out}" }
+	return r.out
+}
+
+test "a full stack leaves the heap whole, and rings are collected after it" {
+	ends := {"stack_end_in_heap": "fine", "free_near_stack_end": "fine", "search_nested_drops": "done 0", "search_after_overflow": "caught 20 bad 0 rings fine"}
+	for name, last in ends {
+		assert xx_long(read_file("tests/tools/chip_${name}.lych")?)? == "${last}\n"
+	}
+	assert starts_with(xx_long(read_file("tests/tools/chip_search_graph.lych")?)?, "fine")
+	src := read_file("tests/tools/chip_search_near_stack_end.lych")?
+	for w in [0, 6, 21] {
+		out := xx_long(replace(src, "for w in 0..3", "for w in ${w}..${w + 3}"))?
+		for bad in ["BROKEN", "damaged heap", "invalid memory access"] { assert !contains(out, bad) }
+	}
+}
