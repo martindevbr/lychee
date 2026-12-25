@@ -84,8 +84,9 @@ fn much(req Request, st State) !Response {
 	return Response{body: "${len(m)} ${req.path} ${st.first != none}"}
 }
 
-// Memory of the program in KB, 0 where the system has no such file.
+// Memory of the program in KB, 0 where the system has no such file and in the interpreter, whose own it would be.
 fn own_memory() int {
+	if env("LYCHEE_INTERP") != none { return 0 }
 	for l in lines(read_file("/proc/self/status") or "") {
 		if starts_with(l, "RssAnon:") { return parse_int(trim(replace(l[8..], "kB", ""))) or 0 }
 	}
