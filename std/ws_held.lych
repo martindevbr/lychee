@@ -5,16 +5,19 @@
 // that ws_read gave last, +24 why the rest of that message was left out (1 or 2, below), or 0. What a call holds is a
 // block too: +0 references, +8 bytes, +16 the account of its connection, +24 why it was stopped, or 0.
 //
+// The bytes are those of the memory, not of the messages: a block of shared memory has a power of two, and a value
+// that goes from one thread to another one is there twice for a while.
+//
 // In the block of the process: +2432 bytes held by all, +2440 the limit for a connection, +2448 the one for all.
 
 const __HELD = 2432
-const __HELD_CONN = 67108864
+const __HELD_CONN = 134217728
 const __HELD_ALL = 268435456
 // A connection may have this much whatever the others hold, so that small calls go on.
 const __HELD_FREE = 16384
 
 // The most bytes that all calls under way of one connection may hold: messages, values, streams and answers that the
-// caller has not taken. Beyond it a call fails, and the others go on. 64 MB at first; for std/wire.
+// caller has not taken. Beyond it a call fails, and the others go on. 128 MB at first; for std/wire.
 fn wire_max_conn(bytes int) { __st(__proc_block() + __HELD + 8, max(bytes, __HELD_FREE)) }
 
 // The same for all connections of the program together. 256 MB at first. Small calls are still answered beyond it.

@@ -7,6 +7,8 @@
 import "std/wire_bytes"
 
 // The longest line.
+// What a byte of a message takes on its way to the thread of its function, in a server.
+const __WIRE_TWICE = 4
 const __WIRE_LINE = 524288
 
 // CRC-16/CCITT-FALSE, a bit at a time: a table would cost a chip half a kilobyte.
@@ -110,7 +112,7 @@ fn __wire_taken(c __WireCall) ! {
 	__wire_done(c.args)?
 	n := len(c.args.data)
 	c.args.data = ""
-	if pay := c.args.pay { pay(-n)? }
+	if pay := c.args.pay { pay(-n * __WIRE_TWICE)? }
 }
 
 // One function: the address of its value, 0 for none; for each parameter `.`, `o` for a function, `i` for a channel.

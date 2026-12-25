@@ -17,6 +17,8 @@ const __WIRE_WAITING = 64
 const __WIRE_MORES = 256
 // What a call holds besides its values, and what a thread does (measured: 40 to 120 KB).
 const __WIRE_ANY = 4096
+// The same for a byte of a value on its way through a channel.
+const __WIRE_AGAIN = 3
 const __WIRE_THREAD = 131072
 // Threads for the calls of one connection of wire_accept.
 const __WIRE_FEW = 8
@@ -240,7 +242,7 @@ fn __wire_message[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQ
 		s.left[g >> 40] += g & (1 << 40) - 1
 	}
 	s.left[slot] -= len(m) + __WIRE_EACH
-	__held_call(s.held, len(m) + __WIRE_EACH) catch e {
+	__held_call(s.held, len(m) * __WIRE_TWICE + __WIRE_EACH) catch e {
 		delete(open, id)
 		__wire_drop(s)
 		return
@@ -270,7 +272,7 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 			ws_send_binary(ws, __wire_failed(id, "wire: more than ${__WIRE_STREAMS} streams at once"))?
 			return
 		}
-		held := __wire_hold(account, len(r.data) + __WIRE_THREAD) catch e {
+		held := __wire_hold(account, len(r.data) * __WIRE_TWICE + __WIRE_THREAD) catch e {
 			ws_send_binary(ws, __wire_failed(id, e))?
 			return
 		}
@@ -286,7 +288,7 @@ fn __wire_begin[T](h __WireHost, ws Ws, open map[int]__WireMore, quick __WireQui
 		open[id] = s
 		job.more = s
 	} else {
-		job.held = __wire_hold(account, len(r.data) + __WIRE_ANY) catch e {
+		job.held = __wire_hold(account, len(r.data) * __WIRE_TWICE + __WIRE_ANY) catch e {
 			ws_send_binary(ws, __wire_failed(id, e))?
 			return
 		}
@@ -364,7 +366,7 @@ fn __wire_work[T](job __WireJob) {
 	} else {
 		// This thread is needed for others: it does not wait until the caller takes his answers.
 		if len(answer) > __WIRE_ANY {
-			__held_call(held, len(answer)) catch e { answer = __wire_failed(job.id, e) }
+			__held_call(held, len(answer) * 2) catch e { answer = __wire_failed(job.id, e) }
 		}
 		ws_send_binary(job.ws, answer) catch e { }
 	}
@@ -410,7 +412,7 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 	took := make([]int, 0)
 	while select(s.over, raw) == 1 {
 		m := recv(raw) or break
-		r := __WireIn{data: m, at: 1, most: 1, pay: n => __held_call(held, n)?}
+		r := __WireIn{data: m, at: 1, most: 1, pay: n => __held_call(held, n * __WIRE_AGAIN)?}
 		v := __wire_item_of[E](r) catch e {
 			if __ld(held + 24) == 0 { ws_close(s.ws, 1002, e) }
 			break
@@ -418,7 +420,7 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 		r.data = ""
 		size := len(m)
 		m = ""
-		__held_call(held, -size - __WIRE_EACH) catch e { }
+		__held_call(held, -size * __WIRE_TWICE - __WIRE_EACH) catch e { }
 		// Large ones wait here one by one.
 		while r.most > 65536 && len(took) > 1 && select(s.over, 0) < 0 {
 			sleep(1)
@@ -427,7 +429,7 @@ fn __wire_pump[E](s __WireMore, raw chan str, to chan E, id int, slot int) {
 		while !__chan_room(__addr(to), 100) && select(s.over, 0) < 0 { }
 		if !__chan_room(__addr(to), 0) { break }
 		send(to, v)
-		append(took, r.most - 1)
+		append(took, (r.most - 1) * __WIRE_AGAIN)
 		__wire_took(held, took, __chan_waits(to))
 		used += size + __WIRE_EACH
 		if used >= __WIRE_WINDOW / 2 {

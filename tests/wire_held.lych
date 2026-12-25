@@ -1,0 +1,224 @@
+// What strangers can make a server of std/wire hold, with its defaults: many large streams, calls, values, answers that
+// nobody reads and messages that never end, over one connection and over many. The server is a program of its own (this
+// one, started again), and what it uses is measured from outside. WIRE_SHOW=1 prints it.
+//   lychee test tests/wire_held.lych
+
+import "std/http"
+import "std/net"
+import "std/proc"
+import "std/wire"
+import "std/ws"
+
+const MB = 1048576
+
+struct Api {
+	add fn(int) !int
+	keep fn(chan str) !int
+	texts fn([]str, int) !int
+	text fn(int) !str
+}
+
+fn keep(_in chan str) !int {
+	sleep(20000)
+	return 0
+}
+
+fn texts(xs []str, ms int) !int {
+	sleep(ms)
+	return len(xs)
+}
+
+test "child process" {
+	if len(args()) == 0 { return }
+	if len(args()) == 3 {
+		wire_max_conn(parse_int(args()[1])?)
+		wire_max_all(parse_int(args()[2])?)
+	}
+	server := http_open("127.0.0.1", 0)?
+	println(http_port_of(server))
+	flush()
+	wire_serve(server, Api{add: n => n + 1, keep: keep, texts: texts, text: n => repeat("t", n)})?
+	exit(0)
+}
+
+struct Server { p ProcOpen  port int }
+
+fn start(words []str) !Server {
+	cmd := [exe_path(), "serve"]
+	append(cmd, words...)
+	p := proc_open(cmd, RunOptions{lines: true})?
+	return Server{p: p, port: parse_int(trim(recv(p.out, 60000)?))?}
+}
+
+fn address(s Server) str { return "ws://127.0.0.1:${s.port}/" }
+
+// What the server uses at most within ms, in MB.
+fn peak(s Server, ms int) !int {
+	most := 0
+	until := time_ms() + ms
+	while time_ms() < until {
+		u := proc_use(s.p.proc)
+		most = max(most, max(u.memory, u.peak))
+		sleep(20)
+	}
+	return most / MB
+}
+
+fn size(n int) str {
+	out := make([]byte, 0)
+	while n > 127 {
+		append(out, byte(n & 127 | 128))
+		n = n >> 7
+	}
+	append(out, byte(n))
+	return str(out)
+}
+
+// A connection of somebody who keeps to no window and reads nothing.
+fn stranger(s Server) !Ws {
+	ws := ws_connect(address(s))?
+	ws.max = WIRE_MAX + 64
+	ws_send_binary(ws, "LW\x01\0\0\0\0\0\0\0\0")?
+	ws_read(ws)?
+	return ws
+}
+
+// n streams of a megabyte each on one connection, from call id on.
+fn streams(ws Ws, n int) {
+	big := repeat("a", MB)
+	for id in 1..n + 1 {
+		ws_send_binary(ws, "\x01${size(id)}\x01\0") catch e { return }
+		ws_send_binary(ws, "\x02${size(id)}\0${size(MB)}${big}") catch e { return }
+	}
+}
+
+// Whether others are still served, and quickly.
+fn others(s Server) ! {
+	api := wire_use[Api](wire_connect(address(s))?)?
+	from := time_ms()
+	for i in 0..20 { assert api.add(i)? == i + 1 }
+	assert time_ms() - from < 5000
+}
+
+fn attack(name str, f fn(Server) ![]Ws) ! {
+	s := start([])?
+	others(s)?
+	before := peak(s, 50)?
+	held := f(s)?
+	most := peak(s, 1500)?
+	if env("WIRE_SHOW") != none { println("${name}: ${before} MB before, ${most} MB at most") }
+	if env("WIRE_SHOW") != "only" {
+		others(s)?
+		assert most < 900
+	}
+	proc_stop(s.p.proc, 0)
+	wait_end(s)
+	assert len(held) < 1000
+}
+
+fn wait_end(s Server) { for _ in s.p.out { } }
+
+test "many large streams from one connection" {
+	attack("250 streams of 1 MB, one connection", s => {
+		ws := stranger(s)?
+		streams(ws, 250)
+		return [ws]
+	})?
+}
+
+test "many large streams from many connections" {
+	attack("40 connections with 25 streams of 1 MB", s => {
+		all := make([]Ws, 0)
+		for i in 0..40 {
+			ws := stranger(s)?
+			streams(ws, 25)
+			append(all, ws)
+		}
+		return all
+	})?
+}
+
+test "small messages with large values" {
+	attack("40 calls with 2,000,000 empty texts", s => {
+		all := make([]Ws, 0)
+		m := "\x01\x01\x02\0${size(2000000)}${repeat("\0", 2000000)}${size(20000)}"
+		for i in 0..40 {
+			ws := stranger(s)?
+			ws_send_binary(ws, m)?
+			append(all, ws)
+		}
+		return all
+	})?
+}
+
+test "answers that nobody reads" {
+	attack("40 connections with 20 answers of 8 MB", s => {
+		all := make([]Ws, 0)
+		for i in 0..40 {
+			ws := stranger(s)?
+			for id in 1..21 { ws_send_binary(ws, "\x01${size(id)}\x03\0${size(8 * MB)}") catch e { break } }
+			append(all, ws)
+		}
+		return all
+	})?
+}
+
+test "messages that never end" {
+	s := start([])?
+	all := make([]NetConn, 0)
+	half := repeat("\0", 12 * MB)
+	for i in 0..60 {
+		c := net_connect("127.0.0.1", s.port)?
+		net_write(c, "GET / HTTP/1.1\r\nHost: x\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n")?
+		net_write(c, "\x82\x8b\0\0\0\0LW\x01\0\0\0\0\0\0\0\0")?
+		net_write(c, "\x82\xff\0\0\0\0\x01\0\0\0\0\0\0\0${half}") catch e { }
+		append(all, c)
+	}
+	most := peak(s, 1500)?
+	if env("WIRE_SHOW") != none { println("60 connections with 12 of 16 MB: ${most} MB at most") }
+	if env("WIRE_SHOW") != "only" {
+		others(s)?
+		assert most < 900
+	}
+	assert len(all) == 60
+	proc_stop(s.p.proc, 0)
+	wait_end(s)
+}
+
+test "what is refused, and that it ends" {
+	s := start(["3000000", "5000000"])?
+	w := wire_connect(address(s))?
+	api := wire_use[Api](w)?
+	large := make([]str, 0)
+	for i in 0..150 { append(large, repeat("x", 20000)) }
+	e := error_of(api.texts(large, 0)) or ""
+	assert starts_with(e, "wire: the calls under way of this connection need more than 3000000 bytes")
+	// The connection goes on, and what was held is given back each time.
+	for i in 0..50 { assert api.texts(large[..20], 0)? == 20 }
+	assert len(api.text(400000)?) == 400000
+	assert starts_with(error_of(api.text(2000000)) or "", "wire: the calls under way")
+	assert api.add(1)? == 2
+	// All together: others hold what there is.
+	all := make([]Ws, 0)
+	m := "\x01\x01\x02\0${size(1)}${size(300000)}${repeat("y", 300000)}${size(8000)}"
+	for i in 0..12 {
+		ws := stranger(s)?
+		ws_send_binary(ws, m)?
+		append(all, ws)
+		sleep(100)
+	}
+	sleep(300)
+	assert starts_with(error_of(api.texts(large[..20], 0)) or "", "wire: the server has too many calls under way")
+	assert api.add(1)? == 2
+	for ws in all { ws_close(ws, 1000, "") }
+	// The functions of those who have gone still sleep: 4 seconds each.
+	until := time_ms() + 30000
+	while error_of(api.texts(large[..20], 0)) != none && time_ms() < until { sleep(200) }
+	assert api.texts(large[..20], 0)? == 20
+	// More room than the server has for a value: the stream ends with the reason.
+	keys := make(chan str)
+	send(keys, repeat("k", 700000))
+	assert starts_with(error_of(api.keep(keys)) or "", "wire: the calls under way")
+	proc_stop(s.p.proc, 0)
+	wait_end(s)
+}
