@@ -33,7 +33,7 @@ Programs for Linux on x86-64 record; on Windows, `lychee run --target linux --re
 
 - **Threads take turns** while a program records, so one that computes on several processors takes as long as on one.
 - Vector instructions for floats are not used, so that the interpreter gets the same digits. The last digit of a sum in std/linalg, std/stats or std/fourier can differ from that of the same program without `--record`.
-- The interpreter is 20 to 100 times slower than machine code when a program computes. Waiting takes no time.
+- The interpreter is 10 to 100 times slower than machine code when a program computes, and more in the ciphers of std/crypto. Waiting takes no time.
 - A recording ends at 1 GB, and the program goes on without it.
 - A program that is killed leaves a recording up to there. One that ran out of memory in the interpreter, which has 1 GB, or that ended because its stack was full, may end elsewhere.
 - Other programs that it started are not recorded, only what they gave back.

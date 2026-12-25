@@ -13,6 +13,10 @@ struct Ran {
 	data str
 }
 
+fn records() bool {
+	return os_name() == "linux" && !load.on_arm()
+}
+
 // Records a program, with these arguments and variables.
 fn record(src str, args []str, vars map[str]str) !Ran {
 	path := "${exe_path()}-t.lych"
@@ -73,7 +77,7 @@ fn main() ! {
 "
 
 test "a program with threads, files, time, random numbers and another program is repeated" {
-	if os_name() != "linux" { return }
+	if !records() { return }
 	for _ in 0..5 {
 		x := record(WORK, ["${exe_path()}-t.txt", "a b"], {"REPLAY_NAME": "abc"})?
 		assert x.r.code == 2
@@ -84,7 +88,7 @@ test "a program with threads, files, time, random numbers and another program is
 }
 
 test "secret variables are left out, and only what the program reads is there" {
-	if os_name() != "linux" { return }
+	if !records() { return }
 	src := "fn main() { println(len(env(\"MY_TOKEN\") or \"\"), env(\"PLAIN\")) }\n"
 	vars := {"MY_TOKEN": "sesame", "PLAIN": "seen", "OTHER": "unread"}
 	x := record(src, [], vars)?
@@ -121,7 +125,7 @@ fn main() {
 "
 
 test "questions" {
-	if os_name() != "linux" { return }
+	if !records() { return }
 	x := record(SUMS, [], {})?
 	assert x.r.code == 2 && same(x)?
 	at := commands.rp_answer(x.data, ["--at", "9", "b.left", "n"])?
@@ -143,7 +147,7 @@ test "questions" {
 }
 
 test "an edited program gets what came from outside then" {
-	if os_name() != "linux" { return }
+	if !records() { return }
 	src := "fn main() {\n\tn := random(1000) + 5\n\txs := [n]\n\tprintln(\"n\", n)\n\tprintln(xs[1])\n}\n"
 	x := record(src, [], {})?
 	assert x.r.code == 2
@@ -197,7 +201,7 @@ test "damaged recordings end with a message" {
 }
 
 test "a damaged recording of a program is repeated until it does not fit" {
-	if os_name() != "linux" { return }
+	if !records() { return }
 	x := record(SUMS, [], {})?
 	from := (find(x.data, "\n}\n")) + 200
 	for _ in 0..60 {
