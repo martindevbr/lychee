@@ -2,11 +2,8 @@
 
 fn all(xs []int) str {
 	c := make(chan int, 2)
-	t := spawn((c chan int) => {
-		send(c, 7)
-		close(c)
-	}, c)
-	wait(t)
+	send(c, 7)
+	close(c)
 	xs.add(8)
 	return "${select(c, c, 100)} ${recv(c) or 0} ${recv(c) or -1} ${contains(xs, 8)} ${contains("abc", "b")}"
 }

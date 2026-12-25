@@ -1,0 +1,8 @@
+// As packages/uses, with the calls that need threads, which chips do not have.
+
+fn both() int {
+	c := make(chan int, 2)
+	t := spawn((c chan int) => send(c, 7), c)
+	wait(t)
+	return recv(c) or 0
+}
