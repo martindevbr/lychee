@@ -23,6 +23,7 @@ Each part is a file of `docs/research/`; open only the one you need.
 | [12. Values that refer to each other](research/12-cycles.md) | **State then:** cycles were never freed. |
 | [13. Context by budget and edits by name](research/13-context-and-edits-by-name.md) | An agent that changes a program reads whole files, quotes old text and spends a round trip on each edit. |
 | [13. A failing run that can be repeated](research/13-replay.md) | **Built:** `--record` and `lychee replay`; five planted bugs took 68% of the tokens of `println`, where half was the aim. |
+| [14. Optimizations found by search](research/14-superoptimizer.md) | **Problem:** nobody knows which rules the optimizer lacks. |
 
 ## Sources
 

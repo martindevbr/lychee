@@ -1,0 +1,104 @@
+// Goes over what the solver wrote down when it said that clauses cannot hold together: each learned clause must
+// follow by unit propagation from those before it (negate it, set what has to be set, and something breaks), and at
+// the end the empty clause must. It shares nothing with the solver but the way literals are written, so a fault
+// of the solver cannot make a wrong proof pass here.
+
+struct Checker {
+	clauses [][]int
+	// per literal the clauses that may break when it becomes false: two literals of each clause are watched
+	watch [][]int
+	value []int
+	trail []int
+	head int
+	broken bool
+}
+
+fn _put(c Checker, l int) {
+	if c.value[l] == 1 { return }
+	if c.value[l] == -1 {
+		c.broken = true
+		return
+	}
+	c.value[l] = 1
+	c.value[l ^ 1] = -1
+	append(c.trail, l)
+}
+
+fn _run(c Checker) {
+	while c.head < len(c.trail) && !c.broken {
+		no := c.trail[c.head] ^ 1
+		c.head += 1
+		stay := make([]int, 0)
+		for n in c.watch[no] {
+			lits := c.clauses[n]
+			if c.broken {
+				append(stay, n)
+				continue
+			}
+			if lits[0] == no { swap(lits, 0, 1) }
+			found := false
+			if c.value[lits[0]] != 1 {
+				for k in 2..len(lits) {
+					if c.value[lits[k]] != -1 {
+						swap(lits, 1, k)
+						append(c.watch[lits[1]], n)
+						found = true
+						break
+					}
+				}
+			}
+			if found { continue }
+			append(stay, n)
+			_put(c, lits[0])
+		}
+		c.watch[no] = stay
+	}
+}
+
+fn _add(c Checker, lits []int) {
+	// A literal that is false for good is no help, and one that is true makes the clause idle.
+	open := make([]int, 0)
+	for l in lits {
+		if c.value[l] == 1 { return }
+		if c.value[l] == 0 && !contains(open, l) { append(open, l) }
+	}
+	if len(open) == 0 {
+		c.broken = true
+	} else if len(open) == 1 {
+		_put(c, open[0])
+		_run(c)
+	} else {
+		append(c.clauses, open)
+		append(c.watch[open[0]], len(c.clauses) - 1)
+		append(c.watch[open[1]], len(c.clauses) - 1)
+	}
+}
+
+// Whether the trace shows that the clauses, over so many variables, cannot all hold.
+fn refuted(vars int, clauses [][]int, trace []int) bool {
+	c := Checker{value: make([]int, 2 * vars)}
+	for _ in 0..2 * vars { append(c.watch, []) }
+	for x in clauses {
+		_add(c, x)
+		if c.broken { return true }
+	}
+	at := 0
+	while at < len(trace) {
+		lits := trace[at + 1..at + 1 + trace[at]]
+		at += 1 + trace[at]
+		from := len(c.trail)
+		for l in lits { _put(c, l ^ 1) }
+		_run(c)
+		if !c.broken { return false }
+		c.broken = false
+		while len(c.trail) > from {
+			l := pop(c.trail)
+			c.value[l] = 0
+			c.value[l ^ 1] = 0
+		}
+		c.head = from
+		_add(c, lits)
+		if c.broken { return true }
+	}
+	return false
+}

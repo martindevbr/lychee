@@ -515,3 +515,58 @@ test "a value from before the length was read again comes back by another regist
 	opt.ranges(f)
 	assert _checks(f) == 1
 }
+
+// v2 = v0 + `more`; v1 = 0; while v1 `cc` v0 { trap if v1 >= v2; v1 = v1 + 1 }: a list made of n + `more` elements.
+fn _filling(more int, cc int) ir.Func {
+	check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(1), b: ot_reg(2)}
+	return ot_func([0], 9, [[ot_bin(ir.IB_ADDO, 2, ot_reg(0), more), ot_mov(1, 0), ot_jmp(1)], [ot_br(cc, ot_reg(1), ot_reg(0), 2, 3)], [check, ot_bin(ir.IB_ADDO, 3, ot_reg(1), 1), ot_mov(1, ot_reg(3)), ot_jmp(1)], [ot_ret(ot_reg(1))]])
+}
+
+test "a list of n + 1 elements takes every index up to n" {
+	left := (f ir.Func) => {
+		opt.ranges(f)
+		return _checks(f)
+	}
+	assert left(_filling(1, ir.CC_LE)) == 0 && left(_filling(1, ir.CC_LT)) == 0 && left(_filling(2, ir.CC_LE)) == 0
+	assert left(_filling(-1, ir.CC_LT)) == 1 && left(_filling(-1, ir.CC_LE)) == 1 && left(_filling(1, ir.CC_NE)) == 1
+	// Counting down from n + 1 itself: one too high, and nothing that is taken for granted on the way says else.
+	down := (first int) => {
+		check := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(1), b: ot_reg(2)}
+		return ot_func([0], 9, [[ot_bin(ir.IB_ADDO, 2, ot_reg(0), 1), ot_bin(ir.IB_ADDO, 1, ot_reg(0), first), ot_jmp(1)], [ot_br(ir.CC_GE, ot_reg(1), 0, 2, 3)], [check, ot_bin(ir.IB_ADDO, 3, ot_reg(1), -1), ot_mov(1, ot_reg(3)), ot_jmp(1)], [ot_ret(ot_reg(1))]])
+	}
+	assert left(down(0)) == 0 && left(down(1)) == 1
+}
+
+test "what passed a check of its index is not negative and below the longest list" {
+	// trap if v1 >= len; v3 = v1 + 1; and the same where v1 was written in between
+	index := ir.Inst{op: ir.IR_TRAP, sub: ir.CC_UGE, d: -1, a: ot_reg(1), b: ot_reg(2)}
+	plain := (insts []ir.Inst) => {
+		f := ot_func([0, 1], 9, [insts])
+		opt.ranges(f)
+		return any(f.blocks[0].insts, i => i.d == 3 && i.sub == ir.IB_ADD)
+	}
+	next := () => ot_bin(ir.IB_ADDO, 3, ot_reg(1), 1)
+	assert plain([ot_load(2, 0, 0, ir.IS_LEN), index, next(), ot_ret(ot_reg(3))])
+	assert !plain([ot_load(2, 0, 0, ir.IS_LEN), next(), index, ot_ret(ot_reg(3))])
+	assert !plain([ot_load(2, 0, 0, ir.IS_LEN), index, ot_load(1, 0, 8, ir.IS_Q8), next(), ot_ret(ot_reg(3))])
+	// Below a number that may be anything it is only known to be small when that one is not negative.
+	assert !plain([ot_load(2, 0, 8, ir.IS_Q8), index, next(), ot_ret(ot_reg(3))])
+	// In code that nothing leads to, the length may have no write at all.
+	plain([index, next(), ot_ret(ot_reg(3))])
+}
+
+test "the length of a new list is known until the list or the number changes" {
+	// v2 = a new list of v0; [change]; v3 = len [v2]
+	known := (change ir.Inst) => {
+		new_list := ot_call(2, [ot_reg(0), 8, 0, 0])
+		new_list.b = ir.IR_QUIET | ir.IR_NEW_LIST
+		f := ot_func([0, 1], 9, [[new_list, change, ot_load(3, 2, 0, ir.IS_LEN), ot_ret(ot_reg(3))]])
+		opt.reuse(f)
+		return f.blocks[0].insts[2].op == ir.IR_MOV
+	}
+	grow := ot_call(-1, [ot_reg(2), 8, 9])
+	grow.b = ir.IR_GROWS
+	assert known(ot_mov(4, 1))
+	assert !known(ot_mov(0, 1)) && !known(grow) && !known(ot_call(-1, [ot_reg(2)]))
+	assert !known(ir.Inst{op: ir.IR_STORE, sub: ir.IS_LEN, d: -1, a: ot_reg(2), c: 5})
+}

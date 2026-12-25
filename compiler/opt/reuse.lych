@@ -312,6 +312,7 @@ fn reuse(f ir.Func) bool {
 				if same && i.a != v && i.b != v { append(known, i) }
 			}
 			if op == ir.IR_CALL && i.y >= 0 { unknow(known, i.y) }
+			if op == ir.IR_CALL && i.b & ir.IR_NEW_LIST != 0 && d >= 0 { _know_length(known, i) }
 			if len(known) > MOST { remove(known, 0) }
 			if w != k { insts[w] = i }
 			w += 1
@@ -323,6 +324,12 @@ fn reuse(f ir.Func) bool {
 		}
 	}
 	return changed
+}
+
+// A new list is as long as the call that makes it was asked for (__mk).
+fn _know_length(known []ir.Inst, i ir.Inst) {
+	n := (i.args or [0])[0]
+	if ir.is_reg(n) && ir.num(n) != i.d { append(known, ir.Inst{op: ir.IR_LOAD, sub: ir.IS_LEN, d: ir.num(n), a: ir.reg(i.d), x: 1}) }
 }
 
 fn _through(copied []int, v int) int {

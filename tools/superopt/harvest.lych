@@ -1,0 +1,209 @@
+// Which short sequences a program runs, and how often: every operation with what computes its operands, cut off at
+// several places.
+
+import "../../compiler/back"
+import "../../compiler/ir"
+import "../../compiler/opt"
+import "seq.lych"
+
+// The most operations of a sequence, and the most inputs.
+const MOST = 5
+const MOST_INPUTS = 4
+// The most ways to cut the sequence at one place.
+const MOST_CUTS = 60
+
+struct Harvest {
+	weight map[str]int
+	// the places that weigh most of each one
+	place map[str]str
+	heaviest map[str]int
+	total int
+}
+
+struct Place {
+	f ir.Func
+	ranges opt.Ranges
+	b int
+	uses []int
+}
+
+// The instruction that computes operand v as instruction k of the block reads it, as block << 32 | index, or -1
+// when it cannot be a part of the sequence.
+fn _source(p Place, v int, root int) int {
+	x := ir.num(v)
+	insts := p.f.blocks[p.b].insts
+	k := root - 1
+	while k >= 0 && insts[k].d != x && ir.err(insts[k]) != x { k -= 1 }
+	c := p.ranges
+	at := -1
+	if k >= 0 && insts[k].d == x { at = (p.b << 32) | k } else if k < 0 && c.def_from[x + 1] == c.def_from[x] + 1 {
+		at = c.def_at[c.def_from[x]] - 1
+	}
+	if at < 0 { return -1 }
+	i := p.f.blocks[at >> 32].insts[at & 4294967295]
+	if i.op != ir.IR_BIN && i.op != ir.IR_UN { return -1 }
+	op := i.sub
+	if i.op == ir.IR_UN { op += N_UN }
+	if !known_op(op) { return -1 }
+	// What it reads must still be there at the root.
+	for r in [i.a, i.b] {
+		if !ir.is_reg(r) { continue }
+		if at >> 32 == p.b {
+			for j in (at & 4294967295)..root {
+				if insts[j].d == ir.num(r) || ir.err(insts[j]) == ir.num(r) { return -1 }
+			}
+		} else if c.def_from[ir.num(r) + 1] != c.def_from[ir.num(r)] + 1 { return -1 }
+	}
+	return at
+}
+
+// Whether nothing happens between a check and the root that a stop would have to come before.
+fn _free_way(p Place, at int, root int) bool {
+	if at >> 32 != p.b { return false }
+	return all(p.f.blocks[p.b].insts[(at & 4294967295) + 1..root], i => ir.pure(i))
+}
+
+struct Cut {
+	// the instructions inside, as places
+	inside []int
+}
+
+struct Build {
+	p Place
+	root int
+	inside []int
+	seq Seq
+	regs []int
+	// the node of each place
+	made map[int]int
+	// how often the sequence itself reads each place
+	reads map[int]int
+}
+
+fn _operand(x Build, v int) int {
+	if !ir.is_reg(v) { return add_node(x.seq, Node{op: N_CONST, a: -1, b: -1, x: v}) }
+	at := _source(x.p, v, x.root)
+	if at >= 0 && contains(x.inside, at) {
+		x.reads[at] = (x.reads[at] or 0) + 1
+		if n := x.made[at] { return n }
+		n := _node(x, at)
+		x.made[at] = n
+		return n
+	}
+	for k, r in x.regs {
+		if r == v {
+			for j, n in x.seq.nodes {
+				if n.op == N_INPUT && n.x == k { return j }
+			}
+		}
+	}
+	append(x.regs, v)
+	r := opt.op_at(x.p.ranges, v, x.p.b, x.root)
+	return add_node(x.seq, Node{op: N_INPUT, a: -1, b: -1, x: len(x.regs) - 1, fact: fact_of(r.lo, r.hi)})
+}
+
+fn _node(x Build, at int) int {
+	i := x.p.f.blocks[at >> 32].insts[at & 4294967295]
+	if i.op == ir.IR_UN { return add_node(x.seq, Node{op: N_UN + i.sub, a: _operand(x, i.a), b: -1}) }
+	n := Node{op: i.sub, a: _operand(x, i.a), b: _operand(x, i.b)}
+	if i.op == ir.IR_BR || i.op == ir.IR_TRAP {
+		n.op = ir.IB_SET
+		n.x = i.sub
+	} else if i.sub == ir.IB_SET { n.x = i.x }
+	return add_node(x.seq, n)
+}
+
+fn _made(p Place, root int, inside []int) Build {
+	x := Build{p: p, root: root, inside: inside, seq: Seq{}, made: {}, reads: {}}
+	_node(x, (p.b << 32) | root)
+	for at, n in x.made {
+		d := p.f.blocks[at >> 32].insts[at & 4294967295].d
+		i := p.f.blocks[at >> 32].insts[at & 4294967295]
+		x.seq.nodes[n].shared = p.uses[d] > (x.reads[at] or 0) || (opt.checked(i) && !_free_way(p, at, root))
+	}
+	// What a node that stays reads stays too.
+	k := len(x.seq.nodes) - 1
+	while k >= 0 {
+		n := x.seq.nodes[k]
+		if n.shared {
+			for o in [n.a, n.b] {
+				if o >= 0 && x.seq.nodes[o].op < N_INPUT || o >= 0 && x.seq.nodes[o].op >= N_UN { x.seq.nodes[o].shared = true }
+			}
+		}
+		k -= 1
+	}
+	x.seq.asked = p.f.blocks[p.b].insts[root].op != ir.IR_BIN && p.f.blocks[p.b].insts[root].op != ir.IR_UN
+	return x
+}
+
+fn harvest_function(h Harvest, f ir.Func, counts []int, least int) {
+	heavy := any(counts, c => c >= least)
+	if !heavy { return }
+	p := Place{f: f, ranges: opt.new_ranges(f), uses: opt.use_counts(f)}
+	for b, blk in f.blocks {
+		h.total += counts[b] * len(blk.insts)
+		if counts[b] < least { continue }
+		p.b = b
+		for k, i in blk.insts {
+			good := i.op == ir.IR_BR || i.op == ir.IR_TRAP || i.op == ir.IR_BIN && known_op(i.sub) || i.op == ir.IR_UN && known_op(N_UN + i.sub)
+			if !good { continue }
+			// All sets of instructions that hang together with the root, smallest first.
+			cuts := [Cut{inside: []}]
+			n := 0
+			while n < len(cuts) && len(cuts) < MOST_CUTS {
+				cut := cuts[n]
+				n += 1
+				if len(cut.inside) >= MOST - 1 { continue }
+				reads := [i.a, i.b]
+				for at in cut.inside {
+					j := f.blocks[at >> 32].insts[at & 4294967295]
+					append(reads, j.a)
+					append(reads, j.b)
+				}
+				for v in reads {
+					if !ir.is_reg(v) { continue }
+					at := _source(p, v, k)
+					if at < 0 || contains(cut.inside, at) { continue }
+					more := cut.inside[..]
+					append(more, at)
+					sort_ints(more)
+					if !any(cuts, c => c.inside == more) { append(cuts, Cut{inside: more}) }
+				}
+			}
+			for cut in cuts {
+				x := _made(p, k, cut.inside)
+				if len(x.regs) > MOST_INPUTS { continue }
+				t := seq_text(x.seq)
+				h.weight[t] = (h.weight[t] or 0) + counts[b]
+				if counts[b] > (h.heaviest[t] or -1) {
+					h.heaviest[t] = counts[b]
+					h.place[t] = "${f.name} b${b}:${k}"
+				}
+			}
+		}
+	}
+}
+
+fn harvest(p back.Prog, counts map[int][]int, share int) Harvest {
+	h := Harvest{weight: {}, place: {}, heaviest: {}}
+	total := 0
+	for n, row in counts {
+		if f := p.funcs[n] {
+			for k, b in f.blocks { total += row[k] * len(b.insts) }
+		}
+	}
+	for n, row in counts {
+		if f := p.funcs[n] { harvest_function(h, f, row, max(total / share, 1)) }
+	}
+	h.total = total
+	return h
+}
+
+// One line for each sequence, heaviest first: how many of a million instructions its root is, the sequence, where.
+fn harvest_text(h Harvest) str {
+	names := keys(h.weight)
+	sort_by(names, n => -(h.weight[n] or 0))
+	out := []
+	for n in names { push(out, "${(h.weight[n] or 0) * 1000000 / max(h.total, 1)}\t${n}\t${h.place[n]}\n") }
+	return str(out)
+}
