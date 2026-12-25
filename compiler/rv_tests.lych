@@ -446,7 +446,7 @@ test "a trap that is caught leaves a full heap as it was" {
 }
 
 test "the report of a trap starts no search for rings, and may not leave its place" {
-	assert contains(rx_run(replace(embed("../tests/tools/chip_search_in_report.lych"), "900", "60"))?.out, "fine")
+	assert contains(rx_run(replace(read_file("tests/tools/chip_search_in_report.lych")?, "900", "60"))?.out, "fine")
 	// As if the place were only 100 bytes.
 	src := "fn main() {\n\txs := [1]\n\tattempt(() => { println(xs[len(xs)]) }) catch e { }\n\tattempt(() => { println(int(parse_int(\"9\") or 1) / (len(xs) - 1)) }) catch e { }\n\tif deep(0) > 0 { return }\n}\n\nfn deep(k int) int {\n\tattempt(() => { println(down(0)) }) catch e { }\n\treturn 0\n}\n\nfn down(k int) int { return down(k + 1) + k }\n"
 	img := rx_image(src, [])?
