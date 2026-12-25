@@ -1,0 +1,76 @@
+// Views of std/ui as text. What needs a browser is in tests/tools/ui_browser.py.
+// Run with: lychee test tests/ui.lych
+import "std/ui"
+
+struct Row { id int  name str }
+
+struct State { name str  count int  on bool  rows []Row  link str  note ?str }
+
+fn text(h Html) str { return html_text(h) }
+
+test "values are escaped by their place" {
+	s := State{name: "<b>\"&'", link: "javascript:alert(1)"}
+	assert text(html("<p title=${s.name}>${s.name}</p>")) == "<p title=\"&lt;b&gt;&quot;&amp;&#39;\">&lt;b&gt;&quot;&amp;&#39;</p>"
+	assert text(html("<a href=${s.link}>x</a>")) == "<a href=\"#blocked\">x</a>"
+	assert text(html("<a href='${s.link}?a=${s.count}'>x</a>")) == "<a href=\"#blocked\">x</a>"
+	assert text(html("<a href='/x/${s.count}'>x</a>")) == "<a href=\"/x/0\">x</a>"
+	assert text(html("<img src=${s.link}><img src=${"data:image/png;base64,AA=="}>")) == "<img src=\"#blocked\"><img src=\"data:image/png;base64,AA==\">"
+	assert text(html("<i>${"<u>"}</i>${raw_html("<u>x</u>")}")) == "<i>&lt;u&gt;</i><u>x</u>"
+	assert text(raw_html("<hr>")) == "<hr>" && text(html("a &lt; b")) == "a &lt; b"
+}
+
+test "lists, optionals, numbers and bools" {
+	s := State{rows: [Row{id: 1, name: "a"}, Row{id: 2, name: "b"}], count: 3}
+	assert text(html("<ul>${map(s.rows, r => html("<li key=${r.id}>${r.name}</li>"))}</ul>")) == "<ul><li>a</li><li>b</li></ul>"
+	assert map(s.rows, r => html("<li key='r${r.id}'></li>").key) == ["r1", "r2"]
+	assert text(html("${s.count} ${1.5} ${s.on} ${s.note}|${given(s.note, n => html("<b>${n}</b>"))}")) == "3 1.5 false |"
+	s.note = "n"
+	assert text(html("${s.note} ${given(s.note, n => html("<b>${n}</b>"))}")) == "n <b>n</b>"
+	assert text(html("<p class='a ${when(s.count > 2, "big")} ${when(s.on, "on")}'></p>")) == "<p class=\"a big \"></p>"
+	assert text(html("<p class=${when(s.on, "on")} hidden=${s.on} aria-busy=${s.on} data-n=${s.count}></p>")) == "<p aria-busy=\"false\" data-n=\"3\"></p>"
+	s.on = true
+	assert text(html("<p class=${when(s.on, "on")} hidden=${s.on} aria-busy=${s.on}></p>")) == "<p class=\"on\" hidden aria-busy=\"true\"></p>"
+}
+
+test "the second value of when is worked out only when it is needed" {
+	s := State{}
+	assert (when(len(s.rows) > 0, s.rows[0].name) or "none") == "none"
+	assert text(html("${when(len(s.rows) > 0, html("<b>${s.rows[0].name}</b>")) or html("<i>none</i>")}")) == "<i>none</i>"
+	assert (when(true, () => 5) or 0) == 5
+}
+
+test "fields and handlers" {
+	s := State{name: "Ana", count: 2, on: true}
+	assert text(html("<input bind=${s.name}><input bind=${s.count}><input type=checkbox bind=${s.on}>")) == "<input value=\"Ana\"><input value=\"2\"><input type=\"checkbox\" checked>"
+	assert text(html("<select value='a'><option value='a'>A</option></select>")) == "<select value=\"a\"><option value=\"a\">A</option></select>"
+	pressed := html("<button onclick=${() => { s.count += 1 }}>+</button><input oninput=${v => { s.name = v }}>")
+	match pressed.parts[0] {
+		UiRun(f) { f() }
+		else { }
+	}
+	match pressed.parts[1] {
+		UiGive(f) { f("Bo") }
+		else { }
+	}
+	assert s.count == 3 && s.name == "Bo" && text(pressed) == "<button>+</button><input>"
+	match html("<input bind=${s.count}>").parts[1] {
+		UiGive(f) { f("41") }
+		else { }
+	}
+	assert s.count == 41
+}
+
+test "the text of a page" {
+	assert text(html("<ul>
+		<li>a</li>
+		<!-- not in the page -->
+		<li>b  c</li>
+	</ul>")) == "<ul> <li>a</li>  <li>b  c</li> </ul>"
+	assert text(html("<pre>a
+	b</pre><br><div/><img alt='a \"b\"'>")) == "<pre>a\n\tb</pre><br><div></div><img alt=\"a &quot;b&quot;\">"
+}
+
+test "a name of the program wins" {
+	when := (a int) => a + 1
+	assert when(1) == 2
+}

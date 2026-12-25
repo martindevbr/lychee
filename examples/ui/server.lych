@@ -1,0 +1,60 @@
+// The server of tasks.lych: the page, and the list in memory. Run it from the root of the repository.
+import "std/fs"
+import "std/http"
+import "std/json"
+
+struct Task { id int  title str  done bool }
+
+struct New { title str }
+
+struct State { next int  tasks []Task }
+
+fn change(req Request, s State) ! {
+	id := parse_int(path_name(req.path)) or 0
+	if req.method == "DELETE" {
+		s.tasks = filter(s.tasks, t => t.id != id)
+	} else if req.method == "POST" && id == 0 {
+		title := trim(json_decode[New](req.body)?.title)
+		if title == "" { fail "Give the task a title" }
+		append(s.tasks, Task{id: s.next, title: title})
+		s.next += 1
+	} else if req.method == "POST" {
+		for t in s.tasks {
+			if t.id == id { t.done = !t.done }
+		}
+	}
+}
+
+fn answer(conn int, req Request, s State) {
+	if starts_with(req.path, "/tasks") && !contains(req.path, ".") {
+		if e := error_of(change(req, s)) {
+			http_send(conn, 400, "text/plain", e)
+		} else {
+			http_send(conn, 200, "application/json", json_encode(s.tasks))
+		}
+		return
+	}
+	name := when_empty(path_name(req.path), "index.html")
+	types := {"index.html": "text/html; charset=utf-8", "tasks.js": "text/javascript", "tasks.wasm": "application/wasm"}
+	if type := types[name] {
+		http_send(conn, 200, type, read_file("examples/ui/${name}") or "")
+	} else {
+		http_send(conn, 404, "text/plain", "not found")
+	}
+}
+
+fn when_empty(s str, other str) str {
+	if s == "" { return other }
+	return s
+}
+
+fn main() ! {
+	server := http_listen(8000)?
+	s := State{next: 3, tasks: [Task{id: 1, title: "water the plants"}, Task{id: 2, title: "call Ana", done: true}]}
+	println("http://127.0.0.1:8000")
+	while true {
+		conn := http_accept(server)?
+		req := http_read(conn) catch e { continue }
+		answer(conn, req, s)
+	}
+}
