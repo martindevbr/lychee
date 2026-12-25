@@ -38,9 +38,17 @@ fn if_windows(system str, a str, b str) str {
 	return b
 }
 
-// What a program prints; an error when it fails.
+// Runs a program that has to end within so many seconds: one that does not is stopped, and an error.
+fn run_within(seconds int, cmd []str, o RunOptions) !RunResult {
+	o.timeout = seconds * 1000
+	r := run(cmd, o)?
+	if r.timed_out { fail "it did not end in ${seconds} s: ${join(cmd, " ")}" }
+	return r
+}
+
+// What a program prints; an error when it fails or goes on for ten minutes.
 fn must_run(cmd []str) !str {
-	r := run(cmd)?
+	r := run_within(600, cmd, RunOptions{})?
 	if r.code != 0 { fail "${join(cmd, " ")} ended with ${r.code}: ${trim(r.err + r.out)}" }
 	return r.out
 }

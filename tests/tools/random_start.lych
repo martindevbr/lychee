@@ -25,7 +25,9 @@ fn main() ! {
 	numbers := make([]int, 0)
 	different := make(map[int]bool)
 	for i, p in ps {
-		expect(c, "program ${i}", (proc_wait(p, 120000) or -1) == 0, "it did not end well")
+		code := proc_wait(p, 120000) or -1
+		proc_stop(p, 0)
+		expect(c, "program ${i}", code == 0, "it ended with ${code}, or not within two minutes")
 		for l in lines(read_file("${dir}/${i}.txt")?) {
 			append(numbers, parse_int(l)?)
 			different[parse_int(l)?] = true

@@ -53,7 +53,7 @@ fn build(compiler str, target str, out str, source str, std str) ?str {
 	words := [compiler, "build", "--target", target, source, "-o", out]
 	if starts_with(path_name(compiler), "stage1") { words = [compiler, target, source, out] }
 	started := time_ms()
-	r := run(words, RunOptions{env: vars}) catch e { return e }
+	r := run_within(1200, words, RunOptions{env: vars}) catch e { return e }
 	if r.code != 0 || !file_exists(out) {
 		said := lines(trim(r.err + r.out))
 		return join(said[..min(3, len(said))], "\n")
@@ -126,7 +126,7 @@ fn seeds(o Opts) ![]str {
 	if s := o.seed { return [s] }
 	out := make([]str, 0)
 	for path in [env("LYCHEE_SEED") or "", "lychee", RELEASE + "/" + name(os_name())] {
-		if path != "" && error_of(run([path, "version"])) == none { append(out, path) }
+		if path != "" && error_of(run_within(60, [path, "version"], RunOptions{})) == none { append(out, path) }
 	}
 	return out
 }

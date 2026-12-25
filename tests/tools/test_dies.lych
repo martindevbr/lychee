@@ -49,7 +49,7 @@ fn main() ! {
 	leaves := "test \"leaves\" { exit(0) }\ntest \"never\" { println(\"never\") }\n"
 	r = go(leaves, [], {"LYCHEE_INTERP": "1"})
 	expect(c, "in the interpreter", r.code == 1 && contains(r.err, "ended with code 0 in the test \"leaves\"") && !contains(r.out, "never"), str(r))
-	if error_of(run(["node", "--version"])) == none {
+	if error_of(run_within(60, ["node", "--version"], RunOptions{})) == none {
 		r = go(leaves, ["--target", "wasm"], plain)
 		expect(c, "as WebAssembly", r.code == 1 && contains(r.err, "ended with code 0 in the test \"leaves\"") && !contains(r.out, "never"), str(r))
 	}

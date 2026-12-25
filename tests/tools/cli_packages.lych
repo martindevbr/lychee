@@ -70,7 +70,7 @@ fn _git(at str, args []str) ! {
 	append(cmd, args...)
 	day := "2026-01-01T00:00:00Z"
 	who := {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "GIT_AUTHOR_DATE": day, "GIT_COMMITTER_DATE": day}
-	r := run(cmd, RunOptions{dir: at, env: who})?
+	r := run_within(300, cmd, RunOptions{dir: at, env: who})?
 	if r.code != 0 { fail "git ${join(args, " ")}: ${r.err}" }
 }
 

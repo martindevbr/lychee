@@ -29,7 +29,7 @@ fn main() ! {
 		expect(c, told[0], good, "exit ${r.code}\n${r.out}${r.err}")
 	}
 	// Without the mode the first line gives nothing away.
-	expect(c, "raw memory without the checking mode", run([lychee, "check", path])?.code != 0, "it was allowed")
+	expect(c, "raw memory without the checking mode", run_within(60, [lychee, "check", path], RunOptions{})?.code != 0, "it was allowed")
 	delete_tree(dir)?
 	finish(c, "memory check")
 }
