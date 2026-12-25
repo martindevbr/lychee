@@ -2,6 +2,7 @@
 // number of tokens.
 
 import "../check"
+import "../paths"
 import "../server"
 import "../syntax"
 
@@ -27,7 +28,7 @@ struct Uses {
 fn tokens(s str) int {
 	n := 0
 	i := 0
-	for i < len(s) {
+	while i < len(s) {
 		a := i
 		c := s[i]
 		if is_letter(c) {
@@ -356,25 +357,29 @@ fn _near(p Project, name str) str {
 
 // The answer to `context` for the words of a request.
 fn context_text(words []str, budget int) !str {
-	p := open_project(".")
+	p := open_project(".")?
 	places := []
 	rest := []
 	for w in words {
 		found := named(p, w)
+		// `Rental.start`: its type.
+		at := find_last(w, ".")
+		if len(found) == 0 && at > 0 { found = filter(named(p, w[..at]), x => contains(def(p, x).members, w[at + 1..])) }
+		cost := sum(map(found, x => tokens(source(p, x, true))))
 		if len(found) == 0 {
 			append(rest, w)
 			continue
 		}
-		if len(found) > 4 { fail "${len(found)} definitions of ${w}, such as in ${p.files[found[0].file].path} and ${p.files[found[1].file].path}; write directory.${w} or file.${w}" }
+		if len(found) > 1 && (len(found) > 4 || cost > budget) { fail "${len(found)} definitions of ${w}, such as in ${p.files[found[0].file].path} and ${p.files[found[1].file].path}; write directory.${w} or file.${w}, such as ${paths.px_base(p.files[found[0].file].path[..len(p.files[found[0].file].path) - 5])}.${w}" }
 		append(places, found...)
 	}
 	out := ""
 	if len(places) > 0 { out = context(p, places, budget) }
 	if len(rest) == 0 { return out }
 	// Files, directories, modules, and functions of the library.
-	paths := filter(rest, w => server.is_module(w))
+	modules := filter(rest, w => server.is_module(w))
 	names := filter(rest, w => !server.is_module(w))
-	for w in paths {
+	for w in modules {
 		s := server.SmState{}
 		out += server.summary(s, w)
 		if len(s.diags) > 0 { fail syntax.diag_text(s.diags[0]) }

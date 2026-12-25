@@ -50,11 +50,6 @@ fn rename(w Work, s Step) ! {
 	new := s.to
 	if contains(new, ".") { new = new[find_last(new, ".") + 1..] }
 	_valid(new, d.kind != "fn" && d.kind != "const" && (member == "" || d.kind == "enum")) catch e { fail "line ${s.line}: ${e}" }
-	if d.kind == "test" {
-		at := find_from(src.text, "\"", d.from)
-		put(src, "${src.text[..at + 1]}${syntax.between(s.to, "\"")}${src.text[at + 1 + len(d.name)..]}")
-		return
-	}
 	// Where the name stands in the definition.
 	pos := -1
 	for k in d.first + 1..d.last {

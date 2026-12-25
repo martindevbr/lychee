@@ -47,7 +47,7 @@ def main():
         c.raw(json.dumps({"jsonrpc": "2.0", "method": "notifications/initialized"}))
         assert c.ask("ping")["result"] == {}
         tools = c.ask("tools/list")["result"]["tools"]
-        assert [t["name"] for t in tools] == ["spec", "summary", "check", "test", "run"]
+        assert [t["name"] for t in tools] == ["spec", "context", "edit", "test", "run"]
         assert all(t["inputSchema"]["type"] == "object" for t in tools)
 
         s, bad = c.tool("spec")
@@ -109,6 +109,22 @@ def main():
         assert c.tool("check", file="bad.lych") == ("ok", False)
         s, bad = c.tool("check", file="missing.lych")
         assert bad and "cannot read" in s, s
+
+        # A change by name: what it needs, all or nothing, with the tests.
+        os.mkdir(os.path.join(d, "shop"))
+        with open(os.path.join(d, "shop", "fee.lych"), "w", encoding="utf-8", newline="\n") as f:
+            f.write('fn late_fee(n int) int { return n * 2 }\n\ntest "late é" { assert late_fee(2) == 4 }\n')
+        s, bad = c.tool("context", names='late_fee, "late é"', tokens=500)
+        assert not bad and "fn late_fee(n int) int { return n * 2 }" in s and "test \"late é\"" in s, s
+        assert "fn sort_by" in c.tool("context", names="sort_by")[0] and "json_encode" in c.tool("context", names="std/json")[0]
+        s, bad = c.tool("context", names="late_fe")
+        assert bad and "did you mean late_fee?" in s, s
+        s, bad = c.tool("edit", edits="fn late_fee(n int) int { return n * 3 }\n", test=True)
+        assert bad and "FAIL late é" in s and "exit code" not in s, s
+        s, bad = c.tool("edit", edits='@"late é"\n-test "late é" { assert late_fee(2) == 4 }\n+test "late é" { assert late_fee(2) == 6 }\n', test=True)
+        assert (s, bad) == ("ok\ntests: 1 passed, 0 failed", False), s
+        s, bad = c.tool("edit", edits="fn late_fee(n int) int { return n }\n@delete nothing\n")
+        assert bad and s.startswith("nothing written") and "n * 3" in open(os.path.join(d, "shop", "fee.lych"), encoding="utf-8").read(), s
 
         # Wrong requests get an error, and the server goes on.
         assert c.ask("tools/call", name="nothing", arguments={})["error"]["code"] == -32602

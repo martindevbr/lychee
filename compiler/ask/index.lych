@@ -51,14 +51,19 @@ struct Project {
 	index map[str]int
 }
 
-fn open_project(dir str) Project {
+// Fails above a directory that is no project, such as a whole disk.
+fn open_project(dir str) !Project {
 	p := Project{files: [], index: {}}
-	_scan(p, dir, 0)
+	_scan(p, dir, {})?
 	return p
 }
 
-fn _scan(p Project, dir str, depth int) {
-	if depth > 30 { return }
+// `seen` has the directories by their real paths: a link may lead back.
+fn _scan(p Project, dir str, seen map[str]bool) ! {
+	place := full_path(dir) or dir
+	if has(seen, place) { return }
+	seen[place] = true
+	if len(seen) > 20000 { fail "more than 20,000 directories here: go to the directory of the program" }
 	names := list_dir(dir) or []
 	sort_strs(names)
 	for n in names {
@@ -69,7 +74,7 @@ fn _scan(p Project, dir str, depth int) {
 			add_file(p, path, load.ld_read(path) or "")
 		} else if n != "target" && n != "node_modules" && is_dir(path) {
 			// Those two hold what tools made, not what people wrote.
-			_scan(p, path, depth + 1)
+			_scan(p, path, seen)?
 		}
 	}
 }
@@ -120,7 +125,7 @@ fn read(s Source) []Def {
 	s.defs = []
 	k := 0
 	from := 0
-	for k < len(all) {
+	while k < len(all) {
 		t := all[k]
 		if !_begins(all, k) {
 			if t.kind != syntax.TK_COMMENT && t.kind != syntax.TK_NL && t.kind != syntax.TK_EOF { s.broken = true }

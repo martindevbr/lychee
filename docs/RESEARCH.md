@@ -20,6 +20,7 @@ Each part is a file of `docs/research/`; open only the one you need.
 | [10. WebSockets](research/10-websockets.md) | Three shapes were weighed for std/ws |
 | [11. Matrices and equation solvers](research/11-matrices-and-equation-solvers.md) | **Names.** A model that writes Lychee has read far more NumPy and SciPy than any other code of this kind. |
 | [12. Values that refer to each other](research/12-cycles.md) | **State then:** cycles were never freed. |
+| [13. Context by budget and edits by name](research/13-context-and-edits-by-name.md) | An agent that changes a program reads whole files, quotes old text and spends a round trip on each edit. |
 
 ## Sources
 

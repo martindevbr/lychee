@@ -14,7 +14,7 @@ struct Answer {
 }
 
 fn edit_program(request str, std_dir str) Answer {
-	p := open_project(".")
+	p := open_project(".") catch e { return _refuse(e) }
 	steps := parse_request(request) catch e { return _refuse(e) }
 	old := map(p.files, s => s.text)
 	w := apply(p, steps) catch e { return _refuse(e) }

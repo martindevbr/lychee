@@ -7,13 +7,15 @@ Run `lychee spec` and read it. Write the program in Lychee, then use
 `lychee test` and `lychee run` until it works. Apply the "fix:" text of each error.
 ```
 
-`lychee mcp` gives the same as tools, over the Model Context Protocol: `spec`, `summary`, `check` (which can apply the mechanical fixes itself), `test` (all tests or some, with the lines they leave out) and `run`, with a time limit and long output cut in the middle. In Claude Code:
+`lychee mcp` gives the same as tools, over the Model Context Protocol: `spec`, `context` (what a change of a function or type needs to know, cut at a number of tokens; also the signatures of files and modules), `edit` (changes definitions by name, all or nothing, and checks the result), `test` (all tests or some, with the lines they leave out; it can apply the mechanical fixes first) and `run`, with a time limit and long output cut in the middle. The tools `summary` and `check` of earlier versions still answer. In Claude Code:
 
 ```
 claude mcp add lychee -- lychee mcp
 ```
 
 Other clients take the command `lychee` with the argument `mcp`. The tools run the programs with your rights, so let the client ask before `run` and `test` where you do not trust the code.
+
+On the command line the same is `lychee context` and `lychee edit`: [EDITING.md](EDITING.md). What they save in recorded sessions and in real changes, and what they do not, is in [the research notes](research/13-context-and-edits-by-name.md).
 
 For a chat model without tools, paste the content of [SPEC.md](../SPEC.md) before the request.
 

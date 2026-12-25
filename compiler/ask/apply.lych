@@ -334,9 +334,9 @@ fn _old(l str) str {
 
 fn _groups(lines []str) [][]str {
 	out := make([][]str, 0)
-	now := []
+	now := make([]str, 0)
 	for k, l in lines {
-		if k > 0 && !starts_with(l, "+") && starts_with(lines[k - 1], "+") {
+		if k > 0 && !starts_with(l, "+") && starts_with(lines[k - 1], "+") && !all(now, x => starts_with(x, "+")) {
 			append(out, now)
 			now = []
 		}
