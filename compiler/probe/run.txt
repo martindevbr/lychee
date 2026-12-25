@@ -181,7 +181,10 @@ fn __pb_change(s PbState, from []int) []int {
 		} else {
 			i := 0
 			if n > 0 { i = __pb_draw(t) % n }
-			a = __pb_join(__pb_join(a[..i], [__pb_draw(t) % 64]), a[i..])
+			// A piece of a text takes three choices, an element of a list two and more.
+			more := []
+			for _ in 0..1 + __pb_draw(t) % 4 { append(more, __pb_draw(t) % 176) }
+			a = __pb_join(__pb_join(a[..i], more), a[i..])
 		}
 	}
 	return a[..min(len(a), 3000)]
